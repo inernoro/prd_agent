@@ -466,6 +466,11 @@
   overflow: hidden;
   border-radius: var(--radius-control);
   background: var(--bg-well);
+  /* 里面是缩放过的 iframe（独立合成层），只靠 overflow 裁圆角时边缘会出锯齿；
+     遮罩让浏览器按圆角整体裁一次。isolation 让角上的标和细线圈仍在同一层里。 */
+  isolation: isolate;
+  -webkit-mask-image: linear-gradient(white 0 0);
+  mask-image: linear-gradient(white 0 0);
 }
 
 /* 卡片上的「⋯」。手机上点按范围 44px，看得见的只有 28px，不挡缩略图。 */
@@ -683,6 +688,13 @@
   padding: 6px 10px 4px;
   color: var(--text-muted);
   font-size: 12px;
+}
+
+.menu-heading {
+  padding: 4px 10px 2px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .menu-divider {

@@ -1,69 +1,16 @@
-aside .flex-col.hidden.overflow-y-auto.shrink-0.xl:flex {gap:14px;overscroll-behavior:contain;padding:4px 20px 24px 8px;width:296px}
-  p
-    "最近动过"
-  div {aspect-ratio:16 / 10}
-    div .h-full.w-full {overflow:hidden;position:relative}
-      div .absolute.flex.flex-col.gap-1.inset-0.items-center.justify-center
-        svg
-  div
-    h2 .line-clamp-2
+section
+  h3
+    "访问最多"
+  button [type=button]
+    span
       "多租户架构设计"
-    p
-      "11.0 KB · 更新于 12 小时前"
-  div
+    small
+      "9 次"
+section
+  h3
+    "最近动过"
+  button [type=button]
     span
-      "这个站点有"
-    button [type=button]
-      "1"
-    span
-      "条有效链接"
-    span
-      "，其中 1 条"
-    button [type=button]
-      "7 天后过期"
-    span
-      "；累计"
-    button [type=button]
-      "9"
-    span
-      "次访问"
-    span
-      "来自"
-    button [type=button]
-      "4"
-    span
-      "位访客。"
-  div .flex.gap-2
-    button .flex-1.gap-1.5.h-[34px].inline-flex.items-center.justify-center [type=button]
-      svg
-      "再建一条链接"
-    button .h-[34px].inline-flex.items-center.justify-center.shrink-0.w-[34px] [data-tour-id=webpages-guest-preview aria-label=以访客身份预览 type=button]
-      svg
-  div .flex.flex-col {gap:6px}
-    h2
-      "这条站点的链接"
-    div .flex.items-center {gap:8px;padding:8px 10px}
-      svg .shrink-0
-      div .flex-1.min-w-0
-        div .truncate
-          "多租户架构设计 ·"
-          span
-            "仅我和协作者"
-        div
-          "9 次 · 剩 7 天 · 有密码"
-      button .shrink-0 [type=button]
-        "数据"
-  div .flex.flex-col {gap:6px}
-    h2
-      "本周分享动态"
-    div
-      div .flex.items-baseline {gap:7px}
-        span
-          "·"
-        span
-          "本周新增 2 个站点"
-      div .flex.items-baseline {gap:7px}
-        span
-          "·"
-        span
-          "本周新建 4 条分享链接"
+      "多租户架构设计"
+    small
+      "12 小时前"

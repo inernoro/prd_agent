@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent } from 'react';
-import { getBezierPath, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps, type Viewport } from '@xyflow/react';
+import { getBezierPath, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps, type Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Check, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -280,6 +280,15 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
   /* 只在换了一棵树、开始或结束生成、右侧开合时重新取景；生成过程中镜头不动 */
   const scene = `${session.id}|${narrow}|${growing ? `${growing.id}` : session.directions.length}|${session.directions.filter(isMain).length}|${session.works.length}|${sizes.size > 0}`;
   const store = useStoreApi();
+  /* 卡刚露出来时 React Flow 先量好、记下连接点，我们的尺寸要等下一次更新才跟上。这期间滑动动画每帧都在重建卡片，
+     它若收到一张不带尺寸的卡，会当成没量过、把刚记下的连接点丢掉；卡的大小之后不再变，它也不会再量，连向这张卡的线就一直不画。
+     所以每次交给它新卡之后检查一遍：有尺寸却没有连接点的，请它重新量 */
+  const remeasure = useUpdateNodeInternals();
+  useEffect(() => {
+    const { nodeLookup } = store.getState();
+    const lost = nodes.filter(n => { const known = nodeLookup.get(n.id); return known && !known.hidden && known.measured?.width && !known.internals.handleBounds; }).map(n => n.id);
+    if (lost.length) remeasure(lost);
+  }, [nodes, store, remeasure]);
   /* 关掉右侧以后，镜头还留在刚才看的那一条附近 */
   const seen = useRef(selected); if (selected) seen.current = selected;
   const focus = growing && session.directions.some(d => d.id === growing.nodeId) ? growing.nodeId : ghost?.id ?? selected ?? seen.current;

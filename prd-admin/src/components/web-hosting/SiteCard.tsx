@@ -19,6 +19,7 @@ import {
   Video,
   Users,
   MoreHorizontal,
+  Play,
 } from 'lucide-react';
 import { QuickVideoJobLink, quickVideoJobLabel } from '@/pages/quick-creation-agent/QuickVideoLauncher';
 import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
@@ -39,7 +40,7 @@ import { SiteCardMetrics } from './SiteCardMetrics';
 import type { RelatedSummary } from '@/services/real/relatedDocuments';
 import { WEB_HOSTING_UPLOAD_ACCEPT } from '@/lib/webHostingUploadLimits';
 
-/** 网页托管卡片拖进 ShareDock 投放槽时用的 MIME（页面与卡片共用同一个常量，不各写一份）。 */
+/** 网页托管卡片拖进右侧快捷面板与文件夹时用的 MIME（页面与卡片共用同一个常量，不各写一份）。 */
 export const WEB_PAGE_MIME = 'application/x-map-site-id';
 
 /** 卡片尺寸档：宽度是每列的下限（小 176 / 中 264 / 大 360），富余的宽度由整行平分。 */
@@ -122,6 +123,8 @@ export function buildCardActionLayers(args: {
   caps: SiteCaps;
   shared?: boolean;
   linkCount?: number;
+  /** 右栏已经有分享按钮，菜单里不再重复 */
+  omitShare?: boolean;
   onShare: (anchor: HTMLElement) => void;
   onEdit: () => void;
   onQrCode: () => void;
@@ -151,27 +154,27 @@ export function buildCardActionLayers(args: {
     { label: '二维码', icon: <QrCode size={13} />, onClick: args.onQrCode },
   ].filter(Boolean) as CardMoreAction[];
 
+  const busyVideo = Boolean(args.videoJob && ['queued', 'running', 'trial-ready'].includes(args.videoJob.status));
+  // 按用途分组，同组连续：AI 操作 → 公开与互动 → 整理，删除由菜单固定垫底
   const lowFrequency: CardMoreAction[] = [
-    c.canEdit && args.onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: args.onAiEdit } : null,
-    args.onGenerateVideo ? { label: args.videoJob && ['queued', 'running', 'trial-ready'].includes(args.videoJob.status)
-      ? quickVideoJobLabel(args.videoJob) : '生成视频', icon: <Video size={13} />,
-      disabled: Boolean(args.videoJob && ['queued', 'running', 'trial-ready'].includes(args.videoJob.status)),
-      onClick: args.onGenerateVideo } : null,
+    c.canEdit && args.onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: args.onAiEdit, group: 'ai' } : null,
+    args.onGenerateVideo ? { label: busyVideo ? quickVideoJobLabel(args.videoJob!) : '生成视频', icon: <Video size={13} />,
+      disabled: busyVideo, onClick: args.onGenerateVideo, group: 'ai' } : null,
     c.canSetVisibility
       ? isPublic
-        ? { label: '取消公开', icon: <Lock size={13} />, onClick: args.onTogglePublic }
-        : { label: '发布到公开页', icon: <Globe size={13} />, onClick: args.onTogglePublic }
+        ? { label: '取消公开', icon: <Lock size={13} />, onClick: args.onTogglePublic, group: 'share' }
+        : { label: '发布到公开页', icon: <Globe size={13} />, onClick: args.onTogglePublic, group: 'share' }
       : null,
-    isPublic ? { label: '转存到知识库', icon: <BookOpen size={13} />, onClick: args.onTransferToLibrary } : null,
-    args.onComments ? { label: '评论管理', icon: <MessageSquare size={13} />, onClick: args.onComments } : null,
-    args.onAskConfig ? { label: '提问设置', icon: <MessageCircleQuestion size={13} />, onClick: args.onAskConfig } : null,
-    args.onViewers ? { label: '查看访客', icon: <Eye size={13} />, onClick: args.onViewers } : null,
-    c.canEdit && args.onMove ? { label: '移动到空间或文件夹', icon: <FolderInput size={13} />, onClick: args.onMove } : null,
+    args.onComments ? { label: '评论管理', icon: <MessageSquare size={13} />, onClick: args.onComments, group: 'share' } : null,
+    args.onAskConfig ? { label: '提问设置', icon: <MessageCircleQuestion size={13} />, onClick: args.onAskConfig, group: 'share' } : null,
+    args.onViewers ? { label: '查看访客', icon: <Eye size={13} />, onClick: args.onViewers, group: 'share' } : null,
+    c.canEdit && args.onMove ? { label: '移动到空间或文件夹', icon: <FolderInput size={13} />, onClick: args.onMove, group: 'organize' } : null,
+    isPublic ? { label: '转存到知识库', icon: <BookOpen size={13} />, onClick: args.onTransferToLibrary, group: 'organize' } : null,
     c.canDelete ? { label: '删除', icon: <Trash2 size={13} />, onClick: args.onDelete, danger: true } : null,
   ].filter(Boolean) as CardMoreAction[];
 
   // 分享必须在所有尺寸与触屏的菜单中可达；菜单关闭后仍用常驻的更多按钮锚定分享面板。
-  const share: CardMoreAction[] = c.canShare ? [{
+  const share: CardMoreAction[] = c.canShare && !args.omitShare ? [{
     label: args.shared ? `管理分享${args.linkCount ? ` · ${args.linkCount}` : ''}` : '分享',
     icon: args.shared ? <Link2 size={13} /> : <Share2 size={13} />,
     onClick: args.onShare,
@@ -234,8 +237,8 @@ export function SiteCard({
   const closeRelatedMenu = useCallback(() => setRelatedMenuAnchor(null), []);
   const detailsButton = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  // 拖卡片到 ShareDock 投放槽（把站点投给别的功能用）；与「拖文件进卡片替换内容」是两个方向，互不干扰
-  const { onPointerDown } = useDockDrag({ mime: WEB_PAGE_MIME, id: site.id, label: site.title, icon: 'WEB' });
+  // 拖卡片到右侧快捷面板或文件夹（把站点投给别的功能用）；与「拖文件进卡片替换内容」是两个方向，互不干扰
+  const { onPointerDown } = useDockDrag({ mime: WEB_PAGE_MIME, id: site.id, label: site.title });
 
   // 三档尺寸的规格：圆角、文字区 padding/gap、标题字号
   const SPEC = {
@@ -292,7 +295,10 @@ export function SiteCard({
     onAiEdit, onGenerateVideo, videoJob,
   });
   if (relatedNavigation === undefined && !relatedSummary?.count) {
-    menuActions.push({ label: '关联与合集', icon: <FolderInput size={13} />, onClick: setRelatedMenuAnchor });
+    // 归进「整理」，放在删除之前
+    const dangerAt = menuActions.findIndex(action => action.danger);
+    menuActions.splice(dangerAt < 0 ? menuActions.length : dangerAt, 0,
+      { label: '关联与合集', icon: <FolderInput size={13} />, onClick: setRelatedMenuAnchor, group: 'organize' });
   }
 
   const statusItems = [
@@ -389,6 +395,15 @@ export function SiteCard({
                 menuAnchor={relatedMenuAnchor} onMenuClose={closeRelatedMenu}
                 onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
             </div> : relatedNavigation}
+            {/* 关联里有视频：单独一个「视频」标，点了直接看，不用先展开关联再找 */}
+            {relatedSummary?.video && !video && onNavigateRelated && <button type="button" data-no-drag data-site-card-video
+              className="inline-flex h-5 items-center gap-1 rounded-[var(--radius-tag)] px-1.5 text-[11px] font-medium backdrop-blur-md"
+              style={{ color: 'var(--text-primary)', background: 'var(--scrim-badge-bg)', border: '1px solid var(--scrim-badge-border)' }}
+              title={`看视频：${relatedSummary.video.title}`} aria-label={`看视频：${relatedSummary.video.title}`}
+              onClick={() => onNavigateRelated(relatedSummary.video!.id)}><Play size={10} fill="currentColor" />视频</button>}
+            {/* 视频还在做、或做好了还没挂进关联时才显示进度；挂进关联后由上面的「视频」标接替 */}
+            {videoJob && !(videoJob.status === 'done' && relatedSummary?.video) && <QuickVideoJobLink job={videoJob} from="web-pages"
+              className="h-5 max-w-[160px] truncate !py-0 text-[11px]" />}
             {statusItems.length > 0 && <span data-site-shared-badge={shared ? '' : undefined} className="inline-flex items-center">
               <span className="hidden items-center gap-1 @[235px]:inline-flex" aria-label={statusItems.map(item => item.label).join('、')}>
                 {statusItems.map(item => <span key={item.label} title={item.label} className="inline-flex h-4 w-4 items-center justify-center rounded" style={{ color: 'var(--text-secondary)', background: 'var(--scrim-badge-bg)' }}>{item.icon}</span>)}
@@ -400,16 +415,14 @@ export function SiteCard({
               </button>
             </span>}
           </div>
-          {/* 普通网页不挂类型标：这一页全是网页，每张都标一遍等于没标。只标视频、PDF 这类例外 */}
-          {video && <span className="pointer-events-none absolute bottom-2 left-2 z-10 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white" aria-hidden>
-            <FormIcon size={15} />
+          {/* 类型只在左下角放一枚圆形图标，不再写字（2026-12-07 用户要求去掉右上角的文字类型标）。
+              普通单网页不挂：这一页大多是网页，每张都标一遍等于没标；视频、ZIP、PDF、MD、幻灯片、图片才标。
+              悬停看类型名、说明和文件数；hover 操作条出现时会盖住它，不和操作抢位置。 */}
+          {form !== 'html' && <span data-site-card-type={form} role="img" aria-label={`类型：${formConfig.label}`}
+            title={[formConfig.label, formConfig.hint, formBadge].filter(Boolean).join(' · ')}
+            className="absolute bottom-2 left-2 z-10 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white">
+            <FormIcon size={video ? 15 : 13} aria-hidden />
           </span>}
-          {videoJob ? <QuickVideoJobLink job={videoJob} from="web-pages" className="absolute right-2 top-2 z-20 max-w-[calc(100%-2.75rem)] truncate" />
-            : form !== 'html' && <span data-site-card-type
-            className={`absolute top-2 z-20 inline-flex items-center gap-[3px] backdrop-blur-md transition-[right] [@media(hover:none)]:right-11 group-hover:right-11 group-focus-within:right-11 ${selected || selectionMode ? 'right-11' : 'right-2'}`}
-            style={{ height: 20, padding: '0 4px', borderRadius: 'var(--radius-tag)', fontFamily: 'var(--font-code)', fontSize: 9,
-              background: 'var(--scrim-badge-bg)', color: 'var(--text-secondary)', border: '1px solid var(--scrim-badge-border)' }}
-            title={[formConfig.hint, formBadge].filter(Boolean).join(' · ')}><FormIcon size={10} />{formConfig.label}</span>}
 
           {/* 触屏没有 hover：中卡和大卡必须另有常驻菜单入口，不能把唯一 kebab 藏在 hover 条里。 */}
           {!isSmall && (

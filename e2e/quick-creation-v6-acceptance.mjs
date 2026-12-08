@@ -85,6 +85,7 @@ async function verifyHostingEntry(page, mobile = false) {
   const hosting = page.locator('nav a[href="/web-pages"]:visible, nav button[title^="网页"]:visible')
     .or(page.getByRole('button', { name: /^网页(?:托管)?$/ }).filter({ visible: true })).first();
   await hosting.click();
+  if (!mobile) await page.locator('[data-tour-id=webpages-new-menu]').click();
   const generate = mobile
     ? page.getByRole('button', { name: '生成', exact: true }).filter({ visible: true })
     : page.locator('[data-tour-id=webpages-generate-primary]');

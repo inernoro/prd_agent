@@ -16,7 +16,7 @@ const EMPTY_MEMBERS: CollectionMember[] = [];
 const COLLECTIONS_CHANGED = 'hosted-collections-changed';
 const changed = () => window.dispatchEvent(new Event(COLLECTIONS_CHANGED));
 
-export function HostedCollectionLibrary({ onClose }: { onClose: () => void }) {
+function useCollectionLibrary() {
   const [items, setItems] = useState<HostedCollection[]>([]);
   const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
@@ -33,15 +33,36 @@ export function HostedCollectionLibrary({ onClose }: { onClose: () => void }) {
     }).catch(() => { if (alive) { setLoading(false); setError('合集加载失败，请重试'); } });
     return () => { alive = false; };
   }, [keyword, page, selected]);
+  const body = <>
+    <div className="collection-search"><Search size={16} /><input aria-label="搜索合集" placeholder="搜索合集名称" value={keyword} onChange={e => { setKeyword(e.target.value); setPage(1); }} /></div>
+    {loading ? <MapSpinner size={22} /> : items.length ? items.map(item => <button key={item.id} className="collection-library-row" onClick={() => setSelected(item.id)}><span><strong>{item.title}</strong><small>{item.siteIds.length} 份文档 · 可管理名称、成员、主文档和分享</small></span><ExternalLink size={16} /></button>) : <p>还没有可管理合集。可新建合集，或从旧合集分享页选择“管理合集”导入。</p>}
+    {error && <p role="alert" className="collection-error">{error}</p>}
+    {total > 20 || page > 1 ? <div className="collection-pager"><Button disabled={page === 1 || loading} onClick={() => setPage(x => x - 1)}>上一页</Button><span>第 {page} 页 · 共 {total} 个</span><Button disabled={page * 20 >= total || loading} onClick={() => setPage(x => x + 1)}>下一页</Button></div> : null}
+  </>;
+  return { body, total, loading, selected, setSelected };
+}
+
+/** 手机端「筛选」里的「我的合集」仍用弹窗；电脑上合集直接显示在资产库右侧（HostedCollectionPanel）。 */
+export function HostedCollectionLibrary({ onClose }: { onClose: () => void }) {
+  const { body, selected, setSelected } = useCollectionLibrary();
   if (selected) return <HostedCollectionEditor collectionId={selected === 'new' ? undefined : selected} onClose={() => setSelected(null)} />;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }} title="我的合集" description="管理合集，保留原文档与独立分享。" maxWidth={800} zIndex={800}
-    content={<div className="collection-manager" style={{ maxHeight: '65dvh', overflowY: 'auto', minHeight: 0 }}>
-      <div className="collection-search"><Search size={16} /><input aria-label="搜索合集" placeholder="搜索合集名称" value={keyword} onChange={e => { setKeyword(e.target.value); setPage(1); }} /></div>
-      {loading ? <MapSpinner size={22} /> : items.length ? items.map(item => <button key={item.id} className="collection-library-row" onClick={() => setSelected(item.id)}><span><strong>{item.title}</strong><small>{item.siteIds.length} 份文档 · 可管理名称、成员、主文档和分享</small></span><ExternalLink size={16} /></button>) : <p>还没有可管理合集。可新建合集，或从旧合集分享页选择“管理合集”导入。</p>}
-      {error && <p role="alert" className="collection-error">{error}</p>}
-      <div className="collection-pager"><Button disabled={page === 1 || loading} onClick={() => setPage(x => x - 1)}>上一页</Button><span>第 {page} 页 · 共 {total} 个</span><Button disabled={page * 20 >= total || loading} onClick={() => setPage(x => x + 1)}>下一页</Button></div>
-    </div>}
+    content={<div className="collection-manager" style={{ maxHeight: '65dvh', overflowY: 'auto', minHeight: 0 }}>{body}</div>}
     actions={<><Button onClick={onClose}>关闭</Button><Button variant="primary" onClick={() => setSelected('new')}><Plus size={15} />新建合集</Button></>} />;
+}
+
+/** 网页资产库左栏选「合集」后，右侧显示的合集清单。打开或新建合集仍走侧边编辑面板，关掉后回到清单。 */
+export function HostedCollectionPanel({ onChanged }: { onChanged?: () => void }) {
+  const { body, total, loading, selected, setSelected } = useCollectionLibrary();
+  return <section aria-label="我的合集" className="collection-manager collection-panel">
+    <div className="collection-panel__head">
+      <strong>我的合集</strong>
+      <span>{loading ? '' : `${total} 个`}</span>
+      <Button variant="primary" size="sm" onClick={() => setSelected('new')}><Plus size={14} />新建合集</Button>
+    </div>
+    {body}
+    {selected && <HostedCollectionEditor collectionId={selected === 'new' ? undefined : selected} onClose={() => { setSelected(null); onChanged?.(); }} />}
+  </section>;
 }
 
 export function HostedCollectionEditor({ collectionId, shareToken, initialSites = EMPTY_MEMBERS, onClose, demo = false, initialSharing = false, initialTitle }: {

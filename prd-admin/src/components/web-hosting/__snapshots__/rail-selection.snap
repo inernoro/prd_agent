@@ -1,19 +1,51 @@
-aside .flex-col.hidden.overflow-y-auto.shrink-0.xl:flex {gap:11px;overscroll-behavior:contain;padding:4px 20px 24px 8px;width:296px}
-  p
-    "选中的站点"
+div
+  span
+    "选中的网页"
+  button [type=button]
+    "取消选择"
+div {aspect-ratio:16 / 10}
+  div .h-full.w-full {overflow:hidden;position:relative}
+    div .absolute.flex.flex-col.gap-1.inset-0.items-center.justify-center
+      svg
+div
   h2
     "多租户架构设计"
-  button .gap-2.inline-flex.items-center.justify-center {height:38px} [type=button]
+  p {margin-top:2px}
+    "11.0 KB · 更新于 12 小时前"
+div
+  div
+    b
+      "1"
+    "链接"
+  div
+    b
+      "9"
+    "访问"
+  div
+    b
+      "4"
+    "访客"
+div
+  button [type=button]
     svg
-    "以访客身份预览这条链接"
+    "再建一条链接"
+  button [data-tour-id=webpages-guest-preview aria-label=以访客身份预览 type=button]
+    svg
+section
+  h3
+    "链接"
+    button [type=button]
+      "管理"
   div
-    "用它真实的访客链接打开，看到的和访客一样。"
-  button .h-[34px].inline-flex.items-center.justify-center [type=button]
-    "管理分享"
-  div
-    "这条站点的链接：1 条有效"
-    br
-    "累计 9 次访问 · 4 位访客"
-  div .flex-1
-  button .h-[34px] [type=button]
-    "取消选择"
+    div
+      b
+        "多租户架构设计 ·"
+        span
+          "仅我和协作者"
+      span
+        "9 次 ·"
+        span
+          "剩 7 天"
+        "· 有密码"
+    button [type=button]
+      "数据"

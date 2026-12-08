@@ -136,6 +136,8 @@ export function QuickCreationAgentPage() {
   const [attachments, setAttachments] = useState<QcAttachment[]>([]);
   const [ask, setAsk] = useState('');
   const [plusOpen, setPlusOpen] = useState(false);
+  /* 「+」菜单里要开弹窗的选项，等菜单真正卸载后再开：菜单的 Esc 监听还在时，刚打开的弹窗按 Esc 关不掉 */
+  const afterPlusClose = useRef<(() => void) | null>(null);
   const [styleSheetOpen, setStyleSheetOpen] = useState(false);
   const recentWorks = useRef<HTMLElement>(null);
   const [recentTab, setRecentTab] = useState<'mine' | 'team'>('mine');
@@ -754,14 +756,23 @@ export function QuickCreationAgentPage() {
             </Popover.Trigger>
             <Popover.Portal>
               <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={12} data-qc="plus-menu"
+                onCloseAutoFocus={e => {
+                  const next = afterPlusClose.current;
+                  afterPlusClose.current = null;
+                  if (next) { e.preventDefault(); next(); }
+                }}
                 className="qc-menu-surface z-[110] flex w-60 flex-col rounded-xl border border-[var(--border-default)] p-1 shadow-lg">
                 {[
                   { qc: 'plus-upload', icon: Paperclip, label: '上传稿件或图片', on: () => fileInput.current?.click() },
-                  { qc: 'plus-knowledge', icon: BookOpen, label: '从知识库选择', on: openKnowledge },
+                  { qc: 'plus-knowledge', icon: BookOpen, label: '从知识库选择', on: openKnowledge, afterClose: true },
                   { qc: 'plus-sample', icon: FileText, label: '用示例稿件试一下', on: () => void addKnowledge(SAMPLE_KB_ENTRY) },
                 ].map(o => (
                   <button key={o.qc} type="button" data-qc={o.qc} className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-token-primary hover-bg-soft md:h-10"
-                    onClick={() => { setPlusOpen(false); o.on(); }}><o.icon size={16} className="text-token-secondary" aria-hidden />{o.label}</button>
+                    onClick={() => {
+                      // 文件选择框只能在点击当下打开，其余等菜单收起
+                      if (o.afterClose) afterPlusClose.current = o.on; else o.on();
+                      setPlusOpen(false);
+                    }}><o.icon size={16} className="text-token-secondary" aria-hidden />{o.label}</button>
                 ))}
               </Popover.Content>
             </Popover.Portal>

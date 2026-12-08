@@ -74,6 +74,9 @@ export function SitePreview({
   const [attempt, setAttempt] = useState(0);
   const iframeWidth = 1280;
   const iframeHeight = 800;
+  // 网页自己的滚动条缩小后会在缩略图右边、底边留一道细线，看着像裁剪毛刺。
+  // iframe 比按比例算的多出一圈，让滚动条落到容器外面被裁掉；缩放仍按 1280 算，画面不变。
+  const scrollbarGutter = 24;
   const active = inView && !paused;
 
   // 只有进入视口才去取正文，和 iframe 懒挂同一个开关，列表不会一次性打几十个接口
@@ -202,8 +205,8 @@ export function SitePreview({
           onLoad={() => setLoaded(true)}
           onError={() => setAttempt((a) => (a < MAX_RETRIES ? a + 1 : a))}
           style={{
-            width: iframeWidth,
-            height: iframeHeight,
+            width: iframeWidth + scrollbarGutter,
+            height: iframeHeight + scrollbarGutter,
             transform: `scale(${scale})`,
             transformOrigin: 'top left',
             border: 'none',

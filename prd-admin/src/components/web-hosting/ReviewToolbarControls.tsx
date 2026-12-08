@@ -8,9 +8,10 @@ export function ReviewBubbleToggle({ annotations, readerLayout = false }: { anno
   const annotationCount = useMemo(() => annotations.threads.filter(thread => thread.anchor && !thread.parentId).length, [annotations.threads]);
   const showAll = annotations.hasHiddenPreviews;
   const bubbleAction = showAll ? '显示全部气泡' : '隐藏全部气泡';
-  if (!annotationCount && !readerLayout) return null;
+  // 没有批注就不占位置：阅读页头原来会留一个灰掉的「批注 0」
+  if (!annotationCount) return null;
   return <button type="button" className="review-tool review-bubble-toggle" aria-label={bubbleAction}
-      title={bubbleAction} disabled={annotationCount === 0} onClick={showAll ? annotations.showAllPreviews : annotations.hideAllPreviews}>
+      title={bubbleAction} onClick={showAll ? annotations.showAllPreviews : annotations.hideAllPreviews}>
       {showAll ? <EyeOff size={15} /> : <Eye size={15} />}<span className="review-bubble-toggle-label">{readerLayout && annotations.allPreviewsHidden ? '批注已隐藏' : '批注'}</span>
       {(!readerLayout || !annotations.allPreviewsHidden) && <span className="review-count">{annotationCount}</span>}
     </button>;

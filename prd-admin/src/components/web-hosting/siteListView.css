@@ -170,6 +170,23 @@
   min-width: 0;
 }
 
+.site-list__video-pin {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-tag);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.site-list__video-pin:hover { border-color: var(--accent-primary); color: var(--accent-primary); }
+
 .site-list__title {
   min-width: 0;
   overflow: hidden;
@@ -382,6 +399,7 @@
   .site-list__pick,
   .site-list__actions,
   .site-list__name-line .related-documents-bar,
+  .site-list__video-pin,
   .site-list__meta .site-list__video {
     position: relative;
     z-index: 1;

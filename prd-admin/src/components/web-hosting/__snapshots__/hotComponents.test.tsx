@@ -130,25 +130,17 @@ describe('热点组件结构基线', () => {
     )).toMatchFileSnapshot('./rail-batch.snap');
   });
 
-  it('右栏 · 未选中（讲最近动过的那个站点）', async () => {
+  it('右栏 · 未选中（要处理、访问最多、最近动过）', async () => {
     await expect(snap(
       <SiteContextPanel
-        site={site} links={[link]} visitorCount={4}
-        pulse={[
-          { key: 'new-sites', text: '本周新增 2 个站点', tone: 'success' },
-          { key: 'new-links', text: '本周新建 4 条分享链接', tone: 'success' },
-        ]}
-        onCreateShare={noop} onManageShares={noop} onAnalytics={noop} onRenew={noop} onGuestPreview={noop}
+        sites={[site]} links={[link]} onPick={noop} onRenew={noop}
       />,
     )).toMatchFileSnapshot('./rail-context.snap');
   });
 
   it('右栏 · 一个站点都没有（空库）', async () => {
     await expect(snap(
-      <SiteContextPanel
-        site={null} links={[]} pulse={[]}
-        onCreateShare={noop} onManageShares={noop} onAnalytics={noop} onRenew={noop} onGuestPreview={noop}
-      />,
+      <SiteContextPanel sites={[]} links={[]} onPick={noop} onRenew={noop} />,
     )).toMatchFileSnapshot('./rail-context-empty.snap');
   });
 });

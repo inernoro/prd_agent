@@ -178,18 +178,31 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   });
   await page.goto('/web-pages');
   const workspace = page.locator('[data-tour-id="webpages-root"]');
-  const workspaceTabs = workspace.getByRole('group', { name: '工作区' });
+  // 左栏：最上面是空间切换，下面是「资产库 | 合集」；分享是资产库里的一个筛选，不再是顶部切换栏
+  const rail = workspace.locator('[data-tour-id="webpages-library-rail"]');
+  const sections = rail.getByRole('group', { name: '资产库或合集' });
+  await expect(workspace.getByRole('group', { name: '工作区' })).toHaveCount(0);
   await expect(workspace).toHaveAttribute('data-workspace-tab', 'library');
-  await workspaceTabs.getByRole('button', { name: /^分享/ }).click();
+  await rail.getByRole('group', { name: '网页筛选' }).getByRole('button', { name: /^分享中/ }).click();
   await expect(workspace).toHaveAttribute('data-workspace-tab', 'shares');
-  await workspaceTabs.getByRole('button', { name: '资产库', exact: true }).click();
+  await expect(sections.getByRole('button', { name: '资产库', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await sections.getByRole('button', { name: '合集', exact: true }).click();
+  await expect(workspace).toHaveAttribute('data-workspace-tab', 'collections');
+  await expect(workspace.getByRole('region', { name: '我的合集' })).toBeVisible();
+  await sections.getByRole('button', { name: '资产库', exact: true }).click();
   await expect(workspace).toHaveAttribute('data-workspace-tab', 'library');
   const toolbar = page.locator('.web-hosting-toolbar-actions');
   await expect(toolbar.getByRole('button', { name: '合集', exact: true })).toHaveCount(0);
-  await expect(toolbar.getByRole('button', { name: '上传网页', exact: true })).toBeVisible();
-  await testInfo.attach('网页托管工具条', { body: await toolbar.screenshot(), contentType: 'image/png' });
-  const desktopGenerate = toolbar.getByRole('button', { name: '生成', exact: true });
-  await expect(desktopGenerate, '视频小技巧的桌面生成按钮需要保留锚点').toHaveAttribute('data-tour-id', 'webpages-generate-primary');
+  // 生成、上传、按模版新建文档与生成设置都收进顶栏唯一的「新建」菜单
+  const newMenu = toolbar.locator('[data-tour-id="webpages-new-menu"]');
+  await expect(newMenu, '教程锚在常驻的「新建」按钮上').toBeVisible();
+  await expect(toolbar.getByRole('button', { name: '上传网页', exact: true })).toHaveCount(0);
+  await newMenu.click();
+  const menu = page.getByRole('menu', { name: '新建' });
+  await expect(menu.getByRole('menuitem')).toHaveText(['AI 生成网页或视频', '上传网页', '按模版新建文档', '生成设置']);
+  await testInfo.attach('网页托管新建菜单', { body: await page.screenshot(), contentType: 'image/png' });
+  const desktopGenerate = menu.getByRole('menuitem', { name: 'AI 生成网页或视频' });
+  await expect(desktopGenerate).toHaveAttribute('data-tour-id', 'webpages-generate-primary');
   await desktopGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
   const landingBackground = page.locator('img.qc-landing-background');
@@ -414,7 +427,7 @@ for (const resume of ['点重试', '读回已保存回复']) {
   });
 }
 
-test('右侧快捷上传直接提交 ZIP，上传窗口遇到多个网页时先看预览再选首页', async ({ page }) => {
+test('右侧快捷面板「上传并分享」直接提交 ZIP，收起后只剩展开按钮；上传窗口遇到多个网页时先看预览再选首页', async ({ page }) => {
   const { ZipWriter, TextReader, Uint8ArrayWriter } = createRequire(new URL('../../prd-admin/package.json', import.meta.url))('@zip.js/zip.js');
   const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
   await zip.add('bundle/compare.html', new TextReader('<title>三种对比</title><link rel="stylesheet" href="css/a.css"><h1 id="compare">对比</h1>'));
@@ -464,18 +477,22 @@ test('右侧快捷上传直接提交 ZIP，上传窗口遇到多个网页时先�
     await route.fulfill({ json: { success: true, data, error: null } });
   });
   await page.goto('/web-pages');
-  await page.getByRole('button', { name: '展开投放面板' }).click();
   const dock = page.locator('[data-tour-id="share-dock-panel"]');
   const [chooser] = await Promise.all([
-    page.waitForEvent('filechooser'), dock.getByRole('button', { name: '点击或拖文件到此上传' }).click(),
+    page.waitForEvent('filechooser'), dock.getByRole('button', { name: '拖文件到这里上传并分享，或点这里选择' }).click(),
   ]);
   await chooser.setFiles({ name: 'scan.zip', mimeType: 'application/zip', buffer });
   await expect(dock.getByRole('button', { name: '无密码分享' })).toBeVisible();
   expect(uploadBody).toContain('filename="scan.zip"');
   expect(uploadBody).not.toMatch(/name="(?:entryFile|openAsDirectory)"/);
 
-  await dock.getByRole('button', { name: '收起投放面板' }).click();
-  await page.getByRole('button', { name: '上传网页', exact: true }).click();
+  await dock.getByRole('button', { name: '收起快捷面板' }).click();
+  // 收起后只剩一个展开按钮，不占卡片的位置
+  await expect(dock.getByRole('button', { name: '展开快捷面板' })).toBeVisible();
+  await expect(dock.locator('button')).toHaveCount(1);
+  // 顶栏的上传收进了「新建」菜单
+  await page.locator('[data-tour-id="webpages-new-menu"]').click();
+  await page.getByRole('menuitem', { name: '上传网页' }).click();
   const dialog = page.getByRole('dialog', { name: '上传网页' });
   const fileInput = dialog.locator('input[type="file"]');
   // 上次的检查还没查完，也不挡着人传新文件
@@ -1333,4 +1350,64 @@ test('单篇分享的标题与说明保持紧凑且底边留空', async ({ page 
   });
   expect.soft(geometry.gap, '标题到说明的间距').toBeLessThanOrEqual(5);
   expect.soft(geometry.bottom, '说明到工具栏底边的间距').toBeGreaterThanOrEqual(7);
+});
+
+test('文件拖到网页卡片上只走替换不新建上传；批量关联不把评论引用写成成员', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const date = new Date().toISOString();
+  const sites = ['drop-a', 'drop-b'].map((id, i) => ({
+    id, title: `拖放验证 ${i + 1}`, sourceType: 'upload', cosPrefix: '', entryFile: 'index.html', siteUrl: '',
+    files: [{ path: 'index.html', cosKey: '', size: 1024, mimeType: 'text/html' }], totalSize: 1024, tags: [],
+    folderCanonicalName: '', ownerUserId: 'qa-drop-user', viewCount: 0, visibility: 'private', description: '',
+    createdAt: date, updatedAt: date,
+  }));
+  const uploads: string[] = [];
+  const saved: unknown[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('webpages.pref.viewMode', 'grid');
+    localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
+      isAuthenticated: true, user: { userId: 'qa-drop-user', username: 'qa-drop-user', displayName: '拖放验收', role: 'ADMIN' },
+      token: 'qa-drop-token', refreshToken: 'qa-drop-refresh', sessionKey: 'qa-drop-session',
+      permissions: ['access', 'web-pages.read'], permissionsLoaded: true, isRoot: false,
+      menuCatalog: [], menuCatalogLoaded: true, cdnBaseUrl: '', permFingerprint: 'qa-drop',
+    }, version: 0 }));
+  });
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && /upload/.test(path)) uploads.push(path);
+    let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [] };
+    if (path === '/api/web-pages') data = { items: sites, total: sites.length };
+    else if (path === '/api/web-pages/related-documents/summaries') data = { items: {} };
+    else if (path.endsWith('/related-documents') && request.method() === 'GET') data = { canManage: true, version: 3, mainSiteId: 'drop-a',
+      items: [{ id: 'drop-a', title: '拖放验证 1', isManual: true }, { id: 'mentioned-elsewhere', title: '评论里提到的文档', isManual: false }] };
+    else if (path.endsWith('/related-documents')) { saved.push(request.postDataJSON()); data = { version: 4, items: [] }; }
+    else if (path === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
+    await route.fulfill({ json: { success: true, data, error: null } });
+  });
+  await page.goto('/web-pages');
+  const cards = page.locator('[data-tour-id="webpages-card"]');
+  await expect(cards).toHaveCount(2);
+
+  // 卡片处理了 drop（替换内容）就不该再冒泡成页面级「新建上传」
+  await cards.first().evaluate(card => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['<h1>new</h1>'], 'replace.html', { type: 'text/html' }));
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      card.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    }
+  });
+  await expect(page.getByRole('dialog', { name: '替换网页内容' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '上传网页' })).toHaveCount(0);
+  expect(uploads).toEqual([]);
+  await page.getByRole('dialog', { name: '替换网页内容' }).getByRole('button', { name: '取消' }).click();
+
+  // 批量关联：沿用已有手动成员，评论引用不写进去
+  for (const card of [cards.nth(0), cards.nth(1)]) {
+    await card.hover();
+    await card.getByRole('button', { name: '选择', exact: true }).click();
+  }
+  await page.getByRole('button', { name: '关联这 2 个' }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toEqual({ siteIds: ['drop-a', 'drop-b'], mainSiteId: 'drop-a', version: 3 });
 });
