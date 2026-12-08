@@ -201,6 +201,9 @@ export function ReportsPage(): JSX.Element {
   const monitorTarget = searchParams.get('target') || '';
   // 项目作用域：从 URL ?project= 取（项目卡右上角入口带）。空 = 全局（CDS 自身）报告。
   const projectId = searchParams.get('project') || '';
+  const branchId = projectId ? searchParams.get('branchId') || '' : '';
+  const branchName = projectId ? searchParams.get('branch') || '' : '';
+  const branchScoped = Boolean(branchId || branchName);
   // 直达深链：?report=<id> 自动打开该报告；?folder=<id> 自动激活该文件夹。
   const reportParam = searchParams.get('report') || '';
   const folderParam = searchParams.get('folder') || '';
@@ -502,7 +505,12 @@ export function ReportsPage(): JSX.Element {
   const allReports = state.status === 'ok' ? state.reports : [];
   // 监控告警是系统自动写的，没有验收结论；和验收报告混排时，一次抖动就能把真正的报告挤出首屏。
   const eventsSection = !showOverview && (searchParams.get('view') === 'events' || Boolean(monitorTarget) || Boolean(selected?.monitorEvent));
-  const sectionReports = useMemo(() => allReports.filter((r) => Boolean(r.monitorEvent) === eventsSection), [allReports, eventsSection]);
+  const sectionReports = useMemo(() => {
+    const reports = allReports.filter((r) => Boolean(r.monitorEvent) === eventsSection);
+    if (!branchScoped) return reports;
+    return reports.filter((report) => report.projectId === projectId
+      && (branchId && report.branchId ? report.branchId === branchId : Boolean(branchName && report.branch === branchName)));
+  }, [allReports, eventsSection, projectId, branchScoped, branchId, branchName]);
   const projectFilteredReports = useMemo(() => {
     if (activeProjectFilter === 'all') return sectionReports;
     if (activeProjectFilter === 'self') return sectionReports.filter((r) => !r.projectId);
@@ -871,6 +879,7 @@ export function ReportsPage(): JSX.Element {
     const next = new URLSearchParams(searchParams);
     next.set('project', id);
     next.delete('task'); next.delete('case'); next.delete('report');
+    if (id !== projectId) { next.delete('branchId'); next.delete('branch'); }
     setSearchParams(next);
   };
 
@@ -960,6 +969,14 @@ export function ReportsPage(): JSX.Element {
           {state.status === 'error' ? <div role="alert" className="space-y-2"><ErrorBlock message={selected ? `报告清单未读取成功，当前报告仍可阅读。${state.message}` : state.transient ? '报告暂时无法读取，请稍后重试。' : state.message} /><Button data-reports-retry variant="outline" disabled={refreshing} onClick={() => void load()}>重试读取报告</Button></div> : null}
 
           {state.status === 'ok' && !selected && !showOverview && overviewState.status === 'error' ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><span className="min-w-0 flex-1 break-words">版本关系汇总未读取成功，当前保留原始报告清单，暂不折叠历史版本。{overviewState.message}</span><Button size="sm" variant="outline" onClick={() => void loadOverview()}>重试版本汇总</Button></div> : null}
+          {state.status === 'ok' && !selected && !showOverview && branchScoped ? <div className="flex min-w-0 items-center gap-2">
+            <span className="break-all text-xs text-muted-foreground">分支 · {branchName || branchId}</span>
+            <Button size="sm" variant="outline" onClick={() => setSearchParams(current => {
+              const next = new URLSearchParams(current);
+              next.delete('branchId'); next.delete('branch');
+              return next;
+            })}>查看项目全部报告</Button>
+          </div> : null}
           </div>
           {state.status === 'loading' && !selected && directReport?.status !== 'loading' ? <ReportsSkeleton overview={showOverview} /> : null}
           {/* 清单只有这一份，打开报告时收窄、关上时展开，不换组件：筛选、分组和位置因此天然不变。
@@ -1012,6 +1029,7 @@ export function ReportsPage(): JSX.Element {
               }, { replace: true })}
               overviewState={overviewState}
               pipelineState={pipelineState}
+              branchScoped={branchScoped}
               // 「全局」= 既没有 URL 的 ?project=，筛选也停在「全部项目」。
               // 只有这时首页才是跨项目流水线；否则读者已经选定了一个项目，该看明细。
               isGlobalScope={!projectId && activeProjectFilter === 'all'}
@@ -1115,7 +1133,7 @@ export function ReportsPage(): JSX.Element {
  */
 function ReportsHome({
   eventsSection, sectionTotal, eventCount, onSectionChange, lead, classification, onClassificationChange, monitorTarget, onClearUrlFilters,
-  onRememberOverview, onShowReports, showOverview = false, folderActionsAvailable = true, overviewState, pipelineState, isGlobalScope, onOpenProject, onRetryOverview, allReports, reports, folders, scopedFolders, projects, projectCounts, folderCounts,
+  onRememberOverview, onShowReports, showOverview = false, folderActionsAvailable = true, overviewState, pipelineState, isGlobalScope, branchScoped, onOpenProject, onRetryOverview, allReports, reports, folders, scopedFolders, projects, projectCounts, folderCounts,
   activeProjectFilter, activeFolder, searchQuery, onSearchChange, showProjectFilter, onProjectFilterSelect, onFilterSelect,
   onCreateFolder, onRenameFolder, onDeleteFolder, foldersConfirmed, selectedId, drawerOpen, onCreate, onSelect, onDelete, onMove, onCopy, onSync, onManageConnections,
 }: {
@@ -1142,6 +1160,7 @@ function ReportsHome({
   overviewState: OverviewState;
   pipelineState: PipelineState;
   isGlobalScope: boolean;
+  branchScoped: boolean;
   onOpenProject: (projectId: string) => void;
   onRetryOverview: () => void;
   allReports: AcceptanceReport[];
@@ -1190,9 +1209,10 @@ function ReportsHome({
   const kindFor = useCallback((report: AcceptanceReport) => refById.get(report.id)?.kind ?? (report.monitorEvent ? '其他' : parseReportMetadata(report).kind), [refById]);
   const supersededIds = useMemo(() => {
     const set = new Set<string>();
+    if (branchScoped) return set;
     for (const ref of overview?.reports ?? []) for (const id of ref.supersedes) set.add(id);
     return set;
-  }, [overview]);
+  }, [overview, branchScoped]);
   const projectName = useCallback((id: string | null): string => {
     if (!id) return 'CDS 自身';
     const p = projects.find((x) => x.id === id);

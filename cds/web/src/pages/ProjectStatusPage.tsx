@@ -1,6 +1,6 @@
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Bell, CircleAlert, RefreshCw, ShieldCheck } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
@@ -23,6 +23,8 @@ const SKIP_REASON: Record<string, string> = { 'recovery-stabilizing-10m': '恢�
 
 export function ProjectStatusPage(): JSX.Element {
   const { projectId = '' } = useParams();
+  const [params] = useSearchParams();
+  const branchId = params.get('branchId') || '';
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [query, setQuery] = useState(''), [onlyIssues, setOnlyIssues] = useState(false), [now, setNow] = useState(Date.now());
   const sequence = useRef(0), controller = useRef<AbortController | null>(null);
   const load = useCallback(async (): Promise<void> => {
@@ -31,18 +33,19 @@ export function ProjectStatusPage(): JSX.Element {
       const project = await apiRequest<Project>(`/api/projects/${encodeURIComponent(projectId)}`, { signal: ctrl.signal });
       const results = await Promise.allSettled([
         apiRequest<UptimeSummary>('/api/uptime/summary?segments=12', { signal: ctrl.signal }),
-        apiRequest<{ inspections: ProjectInspection[] }>(`/api/projects/${encodeURIComponent(project.id)}/inspection-checks`, { signal: ctrl.signal }),
-        apiRequest<{ jobs: Job[] }>(`/api/scheduled-jobs?project=${encodeURIComponent(project.id)}`, { signal: ctrl.signal }),
-        apiRequest<{ deliveries: Delivery[]; suppressed: Delivery[]; truncated?: boolean }>('/api/cds-system/alarm-deliveries?hours=24', { signal: ctrl.signal }),
+        branchId ? null : apiRequest<{ inspections: ProjectInspection[] }>(`/api/projects/${encodeURIComponent(project.id)}/inspection-checks`, { signal: ctrl.signal }),
+        branchId ? null : apiRequest<{ jobs: Job[] }>(`/api/scheduled-jobs?project=${encodeURIComponent(project.id)}`, { signal: ctrl.signal }),
+        branchId ? null : apiRequest<{ deliveries: Delivery[]; suppressed: Delivery[]; truncated?: boolean }>('/api/cds-system/alarm-deliveries?hours=24', { signal: ctrl.signal }),
       ]);
       if (seq !== sequence.current) return;
       const [checks, inspections, jobs, deliveries] = results;
       const labels = ['常设检查暂时无法读取', '定期巡检暂时无法读取', '调度计划暂时无法读取', '通知记录暂时无法读取或当前账号无权查看'];
-      setData({ project, summary: checks.status === 'fulfilled' ? checks.value : null, inspections: inspections.status === 'fulfilled' ? inspections.value.inspections : null, jobs: jobs.status === 'fulfilled' ? jobs.value.jobs : null, deliveries: deliveries.status === 'fulfilled' ? deliveries.value.deliveries.filter(d => d.projectId === project.id) : null, suppressed: deliveries.status === 'fulfilled' ? deliveries.value.suppressed.filter(d => d.projectId === project.id) : [], truncated: deliveries.status === 'fulfilled' && !!deliveries.value.truncated, errors: results.flatMap((r, i) => r.status === 'rejected' ? [labels[i]] : []), loadedAt: Date.now() });
+      const delivery = deliveries.status === 'fulfilled' ? deliveries.value : null;
+      setData({ project, summary: checks.status === 'fulfilled' ? checks.value : null, inspections: inspections.status === 'fulfilled' ? inspections.value?.inspections ?? null : null, jobs: jobs.status === 'fulfilled' ? jobs.value?.jobs ?? null : null, deliveries: delivery?.deliveries.filter(d => d.projectId === project.id) ?? null, suppressed: delivery?.suppressed.filter(d => d.projectId === project.id) ?? [], truncated: !!delivery?.truncated, errors: results.flatMap((r, i) => r.status === 'rejected' ? [labels[i]] : []), loadedAt: Date.now() });
       setNow(Date.now()); setError(null);
     } catch { if (seq === sequence.current) setError('项目状态暂时无法读取，请确认项目存在并检查访问权限后重试。'); }
     finally { if (seq === sequence.current) setBusy(false); }
-  }, [projectId]);
+  }, [projectId, branchId]);
   useEffect(() => { setData(null); setError(null); void load(); const timer = window.setInterval(() => void load(), 30_000); return () => { window.clearInterval(timer); sequence.current++; controller.current?.abort(); }; }, [load]);
   const targets = data?.summary?.targets.filter(t => t.projectId === data.project.id) ?? [];
   const checks = targets.filter(t => t.source !== 'branch'), previews = targets.filter(t => t.source === 'branch');
@@ -57,10 +60,25 @@ export function ProjectStatusPage(): JSX.Element {
   const expiredProber = !!data?.summary && (!data.summary.enabled || !!proberLiveness(data.summary)?.stalled);
   const title = data?.project.aliasName || data?.project.name || projectId;
   const detailUrl = (id: string): string => `/status?target=${encodeURIComponent(id)}`;
+  const branchTargets = branchId ? sortHomeTargets(targets.filter(t => t.branchId === branchId), now) : [];
   return <AppShell active="status" topbar={<TopBar left={<Crumb items={[{ label: '监控中心', href: '/status' }, { label: title }]} />} right={<Button variant="outline" onClick={() => void load()} disabled={busy}><RefreshCw className={busy ? 'animate-spin' : ''} />{busy ? '正在更新' : '刷新'}</Button>} />}>
     <Workspace fluid className="cds-workspace--fill">{!data && !error ? <ProjectStatusSkeleton /> : <div className="status-home project-status-page">
       {error && <div role="alert" className="status-home-guidance border-destructive">{error}<Button onClick={() => void load()}>重新读取</Button></div>}
-      {data && <>
+      {data && branchId && <section className="status-home-panel">
+        <div className="status-home-section-heading">
+          <h1>分支监控 · {branchTargets[0]?.branchName || params.get('branch') || branchId}</h1>
+          <Link to={`/status/${encodeURIComponent(data.project.id)}`}>查看项目全部监控</Link>
+        </div>
+        {expiredProber && <p role="alert" className="text-destructive">探测器未持续运行，当前显示最近一次检查结果。</p>}
+        {data.summary === null ? <p role="alert">分支监控暂时无法读取。</p> : branchTargets.length === 0 ? <p>这个分支暂无监控目标。</p> : <ul className="space-y-3">
+          {branchTargets.map(target => <li key={target.id} className="flex flex-wrap items-center gap-2">
+            <Link to={detailUrl(target.id)}>{target.name}</Link>
+            <HomeStateBadge state={homeState(target, now)} />
+            <small>{target.lastSample ? formatRelative(target.lastSample.t, now) : '尚无样本'}</small>
+          </li>)}
+        </ul>}
+      </section>}
+      {data && !branchId && <>
         <header className="status-home-panel"><div className="project-status-title"><div><p className="status-home-muted">项目运行总览</p><h1>{title} · 检查与通知</h1></div><ShieldCheck className="h-8 w-8 text-primary" /></div>
           <p>{issues.length + inspectionIssues.length ? `${issues.length + inspectionIssues.length} 项检查需要处理` : expiredProber || data.errors.length || uncertain ? '当前有检查缺少可靠的最新结论' : '已接入的检查暂未发现异常'}。{uncertain ? `另有 ${uncertain} 项待确认或逾期。` : ''} 结果只覆盖下面已列出的检查。</p>
           <div className="project-status-stats"><a href="#checks"><strong>{data.summary === null ? '未知' : checks.length}</strong>常设检查</a><a href="#inspections"><strong>{data.inspections === null ? '未知' : inspections.reduce((n, i) => n + i.checks.length, 0)}</strong>定期实测项</a><a href="#notifications"><strong>{channels === undefined ? '未知' : liveChannels.length}</strong>已验证通知通道</a><a href="#delivery"><strong>{data.deliveries?.filter(d => d.status === 'failed').length ?? '未知'}</strong>近 24 小时发送失败</a></div>

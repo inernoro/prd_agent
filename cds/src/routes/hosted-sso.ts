@@ -1,4 +1,4 @@
-import { Router, urlencoded, type Request, type Response } from 'express';
+import { Router, urlencoded, type Request, type RequestHandler, type Response } from 'express';
 import { GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
 import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
@@ -8,6 +8,7 @@ import type { CdsUser } from '../domain/auth.js';
 import type { Collection } from 'mongodb';
 import type Provider from 'oidc-provider';
 import { loadOidcSigningMaterial, mongoOidcAdapter, type OidcArtifact } from '../infra/auth-store/oidc-store.js';
+import { protectControlBrowser } from '../middleware/browser-origin.js';
 
 function escape(value: string): string {
   return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
@@ -40,7 +41,34 @@ function accountPage(res: Response, site: Site, accounts: CdsUser[], target: str
 
 const CLIENT_PREFIX = 'cds-site:';
 const INTERACTION_PATH = '/api/hosted-sso/interaction/';
+const PANEL_SESSION_PATH = '/hosted-sso/panel/session';
+const CURRENT_ACCOUNT_HINT = 'cds-current-account';
 const OIDC_SESSION_MS = 8 * 60 * 60_000;
+
+function panelSessionSite(req: Request, sso: HostedSso): Site | undefined {
+  if (req.get('x-cds-internal') === '1' || req.get('host')?.toLowerCase() !== sso.authority.host) return;
+  const origin = trustedAuthOrigin(req.get('origin'));
+  const site = origin && sso.siteForHost(origin.host);
+  if (site && req.get('origin') === site.origin.origin) return site;
+}
+
+export function protectHostedSsoControlBrowser(authority: URL, resolveSso: () => HostedSso | undefined): RequestHandler {
+  const protect = protectControlBrowser(authority);
+  return (req, res, next) => {
+    // The registered preview can read this one boolean via CORS. All other
+    // requests retain the control-plane origin and cookie boundary.
+    if (req.method === 'GET' && req.path === `/api${PANEL_SESSION_PATH}`
+      && req.get('sec-fetch-mode') === 'cors' && req.get('sec-fetch-site') === 'same-site') {
+      const sso = resolveSso();
+      if (sso && panelSessionSite(req, sso)) {
+        res.set({ 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' });
+        next();
+        return;
+      }
+    }
+    protect(req, res, next);
+  };
+}
 
 async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Collection<OidcArtifact>): Promise<Provider> {
   const { default: Provider, interactionPolicy } = await import('oidc-provider');
@@ -120,8 +148,8 @@ export function createHostedSsoRouter(deps: {
     next();
   });
 
-  // Only the preview proxy supplies this source host. The response is a public capability
-  // flag or a same-site link, and never carries a browser session or a CDS identity.
+  // Only the preview proxy supplies this source host. These public responses
+  // never carry a browser session or a CDS identity.
   function panelSite(req: Request): Site | undefined {
     if (!oidcStore || !deps.accepting() || req.get('x-cds-internal') !== '1'
       || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '')) return;
@@ -129,8 +157,22 @@ export function createHostedSsoRouter(deps: {
   }
 
   router.get('/hosted-sso/panel/status', (req, res) => {
-    res.json({ enabled: Boolean(panelSite(req)) });
+    const site = panelSite(req);
+    res.json(site ? { enabled: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href } : { enabled: false });
   });
+
+  router.get(PANEL_SESSION_PATH, (req, res, next) => { void (async () => {
+    res.vary('Origin');
+    const site = panelSessionSite(req, sso);
+    if (!oidcStore || !deps.accepting() || !site) {
+      res.sendStatus(403);
+      return;
+    }
+    res.set('Access-Control-Allow-Origin', site.origin.origin);
+    res.set('Access-Control-Allow-Credentials', 'true');
+    const token = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
+    res.json({ ready: Boolean(await sso.authorized(site, token)) });
+  })().catch(next); });
 
   router.get('/hosted-sso/panel/start', (req, res) => {
     const site = panelSite(req);
@@ -175,11 +217,12 @@ export function createHostedSsoRouter(deps: {
       const browser = await sso.browser(req.get('cookie'));
       if (!browser) { res.sendStatus(429); return; }
       if (browser.newCookie) res.append('Set-Cookie', browser.newCookie);
-      await sso.rememberCurrent(browser.accounts, req.get('cookie'));
+      const current = await sso.rememberCurrent(browser.accounts, req.get('cookie'));
       const prompts = typeof detail.params.prompt === 'string' ? detail.params.prompt.split(/\s+/) : [];
       const reauthenticate = prompts.includes('login');
       const selectExplicitly = reauthenticate || prompts.includes('select_account');
-      const selected = req.method === 'POST' ? req.body?.account : selectExplicitly ? undefined : browser.accounts.preferences.get(preferenceKey(site));
+      const automatic = detail.params.login_hint === CURRENT_ACCOUNT_HINT ? current : browser.accounts.preferences.get(preferenceKey(site));
+      const selected = req.method === 'POST' ? req.body?.account : selectExplicitly ? undefined : automatic;
       if (typeof selected === 'string') {
         const cdsToken = browser.accounts.sessions.get(selected);
         const verified = cdsToken && await sso.authorized(site, cdsToken);
