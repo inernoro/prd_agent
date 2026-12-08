@@ -9,6 +9,11 @@ export const designStates = { policy: 'states-v1', file: 'checks/states.json', w
   machines: ['减少动态', '慢机器', '手机打字'], slowdown: 4, keyboard: 336, openMs: 5000, idleCpu: 50 };
 /** G-14 真实模型。每处模型输出的材料要有平常、很短、很长三种，每种至少跑两次 */
 export const designModel = { policy: 'model-v1', kinds: ['normal', 'short', 'long'], runs: 2 };
+/** 演示数据只认这两份源码，一份不多一份不少（CDS 解析稿件包和本地门禁共用） */
+export const designDemoDataFiles = Object.freeze(['src/fixtures.ts', 'src/data-design.ts']);
+/** 交接场景 attach 步骤的虚构附件：没有目录的 .txt、.md、.markdown 文本 */
+export const designAttachmentExtensions = Object.freeze(['.txt', '.md', '.markdown']);
+export const isDesignAttachmentName = name => typeof name === 'string' && !/[\u0000-\u001f\\/:]/.test(name) && /\.(?:txt|md|markdown)$/i.test(name);
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
 const text = value => typeof value === 'string' && Boolean(value.trim());

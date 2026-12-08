@@ -11,7 +11,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './browser.mjs';
 import { MOVING_FN, TYPING_FN } from './states-core.mjs';
-import { auditScreen } from './states.mjs';
+import { auditScreen, entryReadyProblem } from './states.mjs';
 
 let browser, page;
 before(async () => { browser = await launchBrowser(); page = await browser.newPage({ viewport: { width: 800, height: 600 } }); });
@@ -111,5 +111,36 @@ test('一份稿件：第一版全查并写回执；只改一屏时别的沿用�
     write('dist/index.html', html('二').replace('<main>', `${spin}<main>`));
     const busy = check('--all');
     assert.equal(busy.code, 1); assert.ok(busy.receipt.kinds.some(k => k.rule === '没有显卡时，停着不动也占着处理器'), busy.log);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('就绪选择器在画面里匹配到不止一个：报出来，一个就不报', async () => {
+  const screen = { id: 'ask', entryReadySelector: '.card' };
+  await page.setContent('<main><div class="card">甲</div><div class="card">乙</div><div class="card">丙</div></main>');
+  assert.match(await entryReadyProblem(page, screen), /ask 的 entryReadySelector「\.card」匹配到 3 个元素，CDS 按严格模式等它，生成不了缩略图/);
+  await page.setContent('<main><div class="card">甲</div></main>');
+  assert.equal(await entryReadyProblem(page, screen), undefined);
+});
+
+test('一份稿件的画面就绪选择器不唯一：画面检查不通过，回执写明是哪一屏', { timeout: 240_000 }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'states-ready-')), tool = fileURLToPath(new URL('states.mjs', import.meta.url));
+  const write = (name, body) => { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), typeof body === 'string' ? body : JSON.stringify(body)); };
+  const cards = n => `<!doctype html><style>body{margin:0;font:14px sans-serif}main{padding:20px}</style><main>${'<p class="card">一段材料</p>'.repeat(n)}</main>`;
+  const check = () => { const r = spawnSync(process.execPath, [tool, '--dir', dir], { encoding: 'utf8' }); return { code: r.status, log: r.stderr, receipt: JSON.parse(readFileSync(path.join(dir, 'checks/states.json'), 'utf8')) }; };
+  try {
+    write('design.json', { prototype: 'dist/index.html', screens: [{ id: 'ask', name: '围绕材料提问', route: '#/ask', viewport: 'phone', themes: ['light'], entryReadySelector: '.card' }] });
+    write('versions.json', { versions: [] }); write('dist/index.html', cards(3));
+    const bad = check();
+    assert.equal(bad.code, 1); assert.equal(bad.receipt.status, 'failed');
+    assert.ok(bad.receipt.kinds.some(k => k.rule === '就绪选择器不唯一，CDS 生成不了缩略图' && /ask 的 entryReadySelector「\.card」匹配到 3 个元素/.test(k.what)), bad.log);
+    /* 上一版就是这样发的：内容没变的画面会沿用上一版，这一条也不能因此漏掉 */
+    const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    git('init', '-q'); git('add', '-A'); git('-c', 'user.name=a', '-c', 'user.email=a@example.com', 'commit', '-qm', 'v1');
+    write('versions.json', { path: '', versions: [{ version: 1, commit: git('rev-parse', 'HEAD') }] });
+    const kept = check();
+    assert.ok(kept.receipt.kinds.some(k => k.rule === '就绪选择器不唯一，CDS 生成不了缩略图'), kept.log);
+    write('dist/index.html', cards(1));
+    const good = check();
+    assert.ok(!good.receipt.kinds.some(k => k.rule.startsWith('就绪选择器')), good.log);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

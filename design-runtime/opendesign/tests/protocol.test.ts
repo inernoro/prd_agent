@@ -302,14 +302,14 @@ describe('POST /v1/tasks', () => {
       original('reference/screenshot-01.png', 'image/png', reference),
     ];
     const request = taskRequest(map, pkg);
-    const parse = (inputs: typeof files, browserFilm = false) => {
+    const parse = (inputs: typeof files, browserFilm = false, target = 180, scenes = 13) => {
       const bytes = Buffer.from(JSON.stringify({
         schemaVersion: MAP_DESIGN_WORKSPACE_SCHEMA, runId: pkg.runId, baseRevision: pkg.baseRevision, files: inputs,
       }));
       const task = normalizeTaskRequest({
         ...request,
         envelope: { schemaVersion: 'map-code-film-command-v1', runId: pkg.runId, command: '制作视频',
-          ...(browserFilm ? { browserFilm: { target: 180, scenes: 13, trial: true } } : {}) },
+          ...(browserFilm ? { browserFilm: { target, scenes, trial: true } } : {}) },
         transfer: { ...(request.transfer as object), inputSha256: sha256(bytes),
           allowedOutputPaths: [browserFilm ? 'film-bundle.json' : 'film.mp4', 'film.json'] },
       });
@@ -317,6 +317,8 @@ describe('POST /v1/tasks', () => {
     };
     expect(parse(files).map(file => file.bytes)).toEqual([source, secondSource, guide, reference]);
     expect(parse(files, true).map(file => file.bytes)).toEqual([source, secondSource, guide, reference]);
+    expect(parse(files, true, 120, 9).map(file => file.bytes)).toEqual([source, secondSource, guide, reference]);
+    expect(() => parse(files, true, 90, 6)).toThrow('invalid browser film contract');
     expect(() => parse([files[0], files[1], files[3]], true)).toThrow('one original STYLE.md');
     const userRequests = Buffer.from('只展示第二部分\n\n不要出现联系方式');
     const brief = original('brief/user-requests.txt', 'text/plain', userRequests);
@@ -407,7 +409,7 @@ describe('POST /v1/tasks', () => {
     }
   });
 
-  it('keeps partially written browser scenes editable and protects completed scene/audio pairs', () => {
+  it('drops scene programs that fail the packaging check on resume and protects completed scene/audio pairs', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-film-checkpoint-'));
     try {
       const work = path.join(directory, 'work');
@@ -451,9 +453,13 @@ describe('POST /v1/tasks', () => {
       const restored = recoveredStore.restore('first', 'owner', 'inputs', next)!;
       expect(restored.protectedMedia.filter(asset => asset.absolute.endsWith('.mjs'))
         .map(asset => path.basename(asset.absolute))).toEqual(['1.mjs']);
-      const draft = path.join(restored.root, 'scenes', '2.mjs');
-      expect(fs.readFileSync(draft, 'utf8')).toBe(partial);
-      fs.writeFileSync(draft, finished);
+      // A rejected program next to its finished narration would look like a finished scene; it is not restored.
+      expect(fs.existsSync(path.join(restored.root, 'scenes', '2.mjs'))).toBe(false);
+      expect(fs.existsSync(path.join(restored.root, 'voice', 'out', '2.wav'))).toBe(true);
+      expect(restored.rejectedScenes).toEqual([
+        { scene: 2, path: 'scenes/2.mjs', reason: expect.stringMatching(/^the module does not parse \(line 1\): SyntaxError/) },
+      ]);
+      expect(restored.rejectedScenes[0].reason).not.toContain('prepare(');
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }

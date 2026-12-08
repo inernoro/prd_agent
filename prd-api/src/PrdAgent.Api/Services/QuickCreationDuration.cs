@@ -11,7 +11,8 @@ internal sealed record QuickCreationTimingSample(string TemplateId, int Seconds)
 internal static class QuickCreationDuration
 {
     private const double CharactersPerSecond = 4.2;
-    private static readonly int[] Options = [60, 180, 300, 600];
+    private static readonly int[] Options = [60, 120, 180, 300, 600];
+    private static readonly int[] AutomaticOptions = [60, 180, 300];
 
     internal static bool TryRead(JsonElement? value, out int? seconds)
     {
@@ -84,7 +85,7 @@ internal static class QuickCreationDuration
     {
         int? full = characters > 0 ? SpokenSeconds(characters) : null;
         var automatic = full is { } sourceSeconds
-            ? Options.Take(3).MinBy(seconds => Math.Abs(seconds - sourceSeconds * 0.35))
+            ? AutomaticOptions.MinBy(seconds => Math.Abs(seconds - sourceSeconds * 0.35))
             : 60;
         var target = selection ?? automatic;
         var minutes = target / 60;
