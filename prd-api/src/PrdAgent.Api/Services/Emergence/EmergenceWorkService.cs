@@ -284,10 +284,13 @@ public sealed partial class EmergenceWorkService(
             ?? throw new EmergenceWorkException($"从涌现带来的内容已经不在了，回到方向重新点一次「{name}」。");
         var tree = await db.EmergenceTrees.Find(x => x.Id == work.TreeId && x.OwnerId == userId).FirstOrDefaultAsync(CancellationToken.None)
             ?? throw new EmergenceWorkException("这次涌现已经被删除，方向带不过来了。");
-        var readable = await ReadableAsync(tree, userId, work.Refs);
+        var loaded = work.Refs.Count == 0
+            ? new List<LoadedMaterial>()
+            : await materials.LoadAsync(tree, userId, includeRemoved: true, CancellationToken.None);
+        var readable = work.Refs.Count == 0 ? work.Refs : EmergenceMaterialService.Redact(work.Refs, loaded.ToDictionary(x => x.Material.Id));
         if (work.Refs.Count > 0 && readable.All(x => x.Quote.Length == 0))
             throw new EmergenceWorkException($"这条方向引用的原文，你现在都没有权限查看，不能用它们做{name}。");
-        return (work, EmergenceHandoff.Material(work, readable.Where(x => x.Quote.Length > 0).ToList()));
+        return (work, EmergenceHandoff.Material(work, readable.Where(x => x.Quote.Length > 0).ToList(), loaded));
     }
 
     /// <summary>送评审的方案全文，和这次是第几版。没送之前每次都按方向上最新的内容重排</summary>

@@ -50,6 +50,15 @@ export function isPrebuiltImageWorkflow(run: { path?: string; name?: string }): 
     : (run.name || '').trim() === CI_PREBUILT_WORKFLOW_NAME;
 }
 
+export function isPrebuiltWorkflowProgress(payload: unknown): boolean {
+  const event = payload as GitHubWorkflowRunEvent | undefined;
+  const run = event?.workflow_run;
+  return event?.action === 'in_progress' && run?.status === 'in_progress'
+    && typeof run.path === 'string' && !!run.path.trim() && typeof run.head_branch === 'string' && !!run.head_branch
+    && typeof run.head_sha === 'string' && /^[0-9a-f]{40}$/i.test(run.head_sha)
+    && isPrebuiltImageWorkflow(run);
+}
+
 
 /**
  * Validate a git ref (branch/tag) name against a strict allow-list before
@@ -496,6 +505,9 @@ export interface GitHubWorkflowRunEvent {
     conclusion?: string | null;
     html_url?: string;
     event?: string;
+    created_at?: string;
+    run_started_at?: string;
+    run_attempt?: number;
   };
   repository?: { full_name: string };
   installation?: { id: number };
@@ -1084,15 +1096,15 @@ export class GitHubWebhookDispatcher {
   /**
    * 2026-06-23 极速版（CI 预构建）—— GitHub Actions 构建完成。
    *
-   * 只处理 `completed` + 来自预构建镜像工作流（branch-image.yml）的 run,按
+   * 构建中回执只更新进度。完成回执必须来自预构建镜像工作流，按
    * head_sha 找到「等待中」的极速版分支:
    *   - success → 置 ready + 返回 deployRequest（路由层触发 docker pull + 部署）
    *   - 其它   → 置 failed（前端提示修复后重试 CI,不自动回退）
    */
   private async handleWorkflowRun(event: GitHubWorkflowRunEvent, dryRun: boolean): Promise<WebhookDispatchResult> {
     const run = event.workflow_run;
-    if (!run || event.action !== 'completed') {
-      return { action: 'workflow-acknowledged', message: `workflow_run ${event.action} 已 ack（只处理 completed）` };
+    if (!run || (event.action !== 'completed' && !isPrebuiltWorkflowProgress(event))) {
+      return { action: 'workflow-acknowledged', message: `workflow_run ${event.action} 已确认` };
     }
     if (!event.repository) {
       return { action: 'workflow-acknowledged', message: 'workflow_run 缺 repository,已 ack' };
@@ -1159,7 +1171,7 @@ export class GitHubWebhookDispatcher {
     if (!target) {
       // 没有分支匹配:很可能是 push webhook 还没处理到(延迟/重试),分支尚未 stamp。
       // 暂存结果,等稍后 push 把分支置 express-waiting 时认领(takeCompletedRun)。
-      if (!dryRun) {
+      if (!dryRun && event.action === 'completed') {
         this.rememberCompletedRun(repoFullName, headSha, run.head_branch, run.conclusion || 'unknown', run.html_url, project.id);
       }
       return {
@@ -1168,6 +1180,32 @@ export class GitHubWebhookDispatcher {
       };
     }
     const branchId = target.id;
+    const at = nowIso();
+    const attempt = run.run_attempt || 1;
+    const previous = target.ciRunTiming?.targetSha === headSha ? target.ciRunTiming : undefined;
+    const sameRun = !!previous && previous.runId === run.id && previous.attempt === attempt;
+    const timestamp = (value?: string) => value && Number.isFinite(Date.parse(value)) ? value : undefined;
+    const timing = Number.isSafeInteger(run.id) && run.id > 0 ? {
+      targetSha: headSha, runId: run.id, attempt,
+      queuedAt: timestamp(run.created_at) || (sameRun ? previous.queuedAt : target.ciWaitingSince),
+      startedAt: timestamp(run.run_started_at) || (sameRun ? previous.startedAt : undefined),
+      receivedAt: event.action === 'completed' ? (sameRun ? previous.receivedAt : undefined) || at : undefined,
+    } : undefined;
+    if (event.action === 'in_progress') {
+      const newerRun = previous && (run.id > previous.runId || (run.id === previous.runId && attempt > previous.attempt));
+      if (!dryRun && timing && run.head_branch === target.branch && headSha.length === 40 && run.status === 'in_progress'
+        && (target.ciImageStatus === 'waiting' || newerRun) && (!previous || newerRun || (sameRun && !previous.receivedAt))) {
+        const actionUrl = run.html_url || `https://github.com/${repoFullName}/actions/runs/${run.id}`;
+        this.deps.stateService.updateBranchGithubMeta(branchId, {
+          ciImageStatus: 'waiting', ciWorkflowRunUrl: actionUrl, ciWorkflowConclusion: '', ciImageError: '', ciRunTiming: timing,
+          ciDiagnosis: { code: 'building', targetSha: headSha, checkedAt: at, title: 'CI 正在构建',
+            message: 'GitHub 已开始构建镜像，完成后自动部署。', actionUrl, actionLabel: '查看构建' },
+        });
+        this.deps.stateService.save();
+        this.emitCiStatus(branchId, target.projectId, 'waiting', headSha, actionUrl);
+      }
+      return { action: 'workflow-acknowledged', branchId, message: 'GitHub 构建进度回执已确认' };
+    }
     const conclusion = run.conclusion || 'unknown';
 
     if (conclusion === 'success') {
@@ -1180,6 +1218,7 @@ export class GitHubWebhookDispatcher {
           ciTargetSha: headSha,
           ciWorkflowConclusion: conclusion,
           ciWorkflowRunUrl: run.html_url,
+          ciRunTiming: timing,
           // 真 CI 完成事件到达 → 清掉看门狗计时与超时文案（若此前已被判超时 failed,
           // 这里允许 failed → ready 恢复,见下方 matcher 的 waiting||failed 条件）。
           ciWaitingSince: '',
@@ -1203,6 +1242,7 @@ export class GitHubWebhookDispatcher {
         ciTargetSha: headSha, // 同上:保持 ciTargetSha 与本次 run 的 head_sha 一致
         ciWorkflowConclusion: conclusion,
         ciWorkflowRunUrl: run.html_url,
+        ciRunTiming: timing,
         // 真 CI 失败有了归因（conclusion + run 链接），停掉看门狗计时并写明原因,
         // 区别于「超时无 run」的看门狗失败。
         ciWaitingSince: '',

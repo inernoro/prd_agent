@@ -95,7 +95,7 @@ public sealed class CdsSsoClient
         }
     }
 
-    internal async Task<string> AuthorizationUrlAsync(CdsSsoFlow flow, bool switchAccount, CancellationToken ct)
+    internal async Task<string> AuthorizationUrlAsync(CdsSsoFlow flow, bool switchAccount, CancellationToken ct, bool useCurrentAccount = false)
     {
         var config = await _metadata!.GetConfigurationAsync(ct);
         var query = new Dictionary<string, string?>
@@ -110,6 +110,7 @@ public sealed class CdsSsoClient
             ["code_challenge_method"] = "S256"
         };
         if (switchAccount) query["prompt"] = "select_account";
+        else if (useCurrentAccount) query["login_hint"] = "cds-current-account";
         return QueryHelpers.AddQueryString(config.AuthorizationEndpoint, query);
     }
 

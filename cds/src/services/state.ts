@@ -3062,6 +3062,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       ciWaitingSince?: string;
       ciImageError?: string;
       ciDiagnosis?: BranchEntry['ciDiagnosis'];
+      ciRunTiming?: BranchEntry['ciRunTiming'];
     },
   ): void {
     const branch = this.state.branches[id];
@@ -3082,7 +3083,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if ('ciImageStatus' in updates) branch.ciImageStatus = updates.ciImageStatus;
     if ('ciDiagnosis' in updates) branch.ciDiagnosis = updates.ciDiagnosis;
     else if ('ciImageStatus' in updates || 'ciTargetSha' in updates) branch.ciDiagnosis = null;
-    if ('ciTargetSha' in updates) branch.ciTargetSha = updates.ciTargetSha;
+    if ('ciTargetSha' in updates) {
+      if (branch.ciTargetSha !== updates.ciTargetSha) branch.ciRunTiming = undefined;
+      branch.ciTargetSha = updates.ciTargetSha;
+    }
+    if ('ciRunTiming' in updates) branch.ciRunTiming = updates.ciRunTiming;
     if ('ciWorkflowConclusion' in updates) branch.ciWorkflowConclusion = updates.ciWorkflowConclusion;
     if ('ciWorkflowRunUrl' in updates) branch.ciWorkflowRunUrl = updates.ciWorkflowRunUrl;
     if ('ciWaitingSince' in updates) branch.ciWaitingSince = updates.ciWaitingSince;

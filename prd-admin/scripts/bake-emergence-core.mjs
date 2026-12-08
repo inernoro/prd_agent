@@ -25,8 +25,8 @@ const images = await page.evaluate(async () => {
     runner.render(0);
     const px = Math.round(side * dpr), pic = document.createElement('canvas'), ctx = pic.getContext('2d'); pic.width = pic.height = px; ctx.drawImage(canvas, 0, 0);
     if (clear) {
-      /* 画布是不透明的夜色底。把底色减掉换成透明度，放到任何底上都不露方框，光晕照样是加上去的 */
-      const img = ctx.getImageData(0, 0, px, px), d = img.data, bg = [21, 13, 15];
+      /* 画布是不透明的深色底。把底色减掉换成透明度，放到任何底上都不露方框，光晕照样是加上去的 */
+      const img = ctx.getImageData(0, 0, px, px), d = img.data, bg = [20, 20, 24];
       for (let i = 0; i < d.length; i += 4) {
         const x = (i / 4) % px - px / 2 + 0.5, y = Math.floor(i / 4 / px) - px / 2 + 0.5, fade = Math.min(1, Math.max(0, (px / 2 - Math.hypot(x, y)) / (px * 0.06)));
         const a = Math.min(1, Math.max(0, 1.04 * Math.max(...[0, 1, 2].map(c => (d[i + c] - bg[c] - 3) / (255 - bg[c])))));

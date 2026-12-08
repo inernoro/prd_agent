@@ -1,10 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent } from 'react';
 import { getBezierPath, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps, type Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { ArrowUpRight, Check, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
+import { Check, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import type { EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
-import { cracksOf, foundOf, goalRefs, growingAt, isMain, kidsOf, openPairs, ORIGIN, parentsOf, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
+import type { EmergenceDrive, EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
+import ContextMenu from '@/components/ui/ContextMenu';
+import { cracksOf, DRIVE_REGISTRY, foundOf, goalRefs, growingAt, isMain, kidsOf, nearestParent, openPairs, ORIGIN, parentsOf, STANCE_REGISTRY, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
 import { isStill } from './hero/motion';
 import { ArmedHint } from './LensRail';
 import { growingRun, probingRun, useSession, useWorkbench } from './store';
@@ -12,7 +13,7 @@ import { Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { NodeBar } from './NodeBar';
 import { Cracks, DreamFace, SplitFace } from './FlatArt';
 import { DirectionFace, Planet, planetOf, Sun } from './Stars';
-import { DREAM_PORT, LANE, layoutTree, needsCompact, openingView, reveal, shelfOf, wholeView, type Box } from './treeLayout';
+import { LANE, latestOpen, layoutTree, openingView, pathTo, reveal, shelfOf, wholeView, type Box } from './treeLayout';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
@@ -25,7 +26,7 @@ const spine = { left: 15 };
 const ShelfNode = memo(function ShelfNode({ data }: NodeProps & { data: { works: EmergenceWork[]; description: string } }) {
   const open = useOpenWork();
   return <div className="emw-shelf" data-testid="shelf" data-many={data.works.length > 2 || undefined}>
-    <Dock type="target" side={Position.Left} />
+    <Dock type="target" side={Position.Left} /><Dock type="source" side={Position.Bottom} />
     {data.works.map(work => (
       <button type="button" className="nodrag" key={work.id} data-testid="work-node" data-kind={work.kind} data-state={work.state} title={`${WORK_LABEL[work.kind]}，${work.stateLabel}`} onClick={event => { event.stopPropagation(); void open(work); }}>
         <WorkThumb work={work} description={data.description} /><span><strong>{WORK_LABEL[work.kind]}</strong><em>{work.stateLabel}</em></span></button>))}
@@ -50,13 +51,27 @@ const SlotNode = memo(function SlotNode() {
   return <button type="button" className="emw-slot nodrag" data-testid="slot" onClick={event => { event.stopPropagation(); patch({ selected: 'origin' }); toComposer('root-wish'); }}><span><Plus size={30} strokeWidth={1.6} aria-hidden /></span>再长一个方向</button>;
 });
 
+/** 原点前面那个词：它是目标、想法还是点子。点开换一个；早先的原点没分过类，自己的写「选类型」 */
+export function DriveChip({ own }: { own: boolean }) {
+  const drive = useSession().origin?.drive, setDrive = useWorkbench(state => state.setDrive);
+  const ref = useRef<HTMLButtonElement>(null), [at, setAt] = useState<{ x: number; y: number }>();
+  const label = drive ? DRIVE_REGISTRY[drive].label : '选类型';
+  if (!own) return drive ? <span className="emw-drive" data-testid="origin-drive" data-drive={drive}>{label}</span> : null;
+  return <>
+    <button ref={ref} type="button" className="emw-drive nodrag" data-testid="origin-drive" data-drive={drive ?? 'none'} aria-haspopup="menu" title={drive ? DRIVE_REGISTRY[drive].hint : '这句话是目标、想法还是点子'}
+      onClick={event => { event.stopPropagation(); const r = event.currentTarget.getBoundingClientRect(); setAt({ x: r.left, y: r.bottom + 6 }); }}>{label}</button>
+    {at && <ContextMenu x={at.x} y={at.y} anchorRef={ref} onClose={() => setAt(undefined)} label="原点是哪一种" minWidth={220}
+      items={(Object.keys(DRIVE_REGISTRY) as EmergenceDrive[]).map(key => ({ key, label: DRIVE_REGISTRY[key].label, hint: DRIVE_REGISTRY[key].hint, checked: key === drive, onClick: () => void setDrive(key) }))} />}
+  </>;
+}
+
 /** 原点：一直陪着用户的那颗核，停在这里。点它看参考的原文，点下面那行回到讨论 */
 const OriginNode = memo(function OriginNode({ data, selected }: NodeProps & { data: { title: string; turns: number; count: number; articles: number; own: boolean } }) {
   const patch = useWorkbench(state => state.patch), armed = useWorkbench(state => state.armed);
   const session = useSession(), states = cracksOf(session, session.origin?.id);
   return <div className="emw-origin"><Asking id={session.origin?.id} />
     <button type="button" className="emw-sun nodrag" data-testid="sun" aria-pressed={Boolean(selected)} aria-label={`目标和参考的 ${data.articles} 份材料`} onClick={event => { if (armed) return; event.stopPropagation(); patch({ selected: selected ? undefined : 'origin' }); }}><Sun large />{states.length > 0 && <i className="emw-tree-crack" data-left={states.includes('open') || undefined} aria-hidden="true" />}<span><b>{data.articles}</b>份材料</span></button>
-    <h2>{data.title}</h2>
+    <div className="emw-origin-title"><DriveChip own={data.own} /><h2>{data.title}</h2></div>
     {data.own && <button type="button" className="emw-origin-back nodrag" onClick={event => { event.stopPropagation(); patch({ view: 'discussion', selected: undefined }); }}><MessagesSquare size={14} aria-hidden />{data.turns ? `来自 ${data.turns} 轮讨论，${data.count} 段原文` : data.count ? `来自 ${data.count} 段原文` : '回到讨论'}</button>}
     <Dock type="source" side={Position.Bottom} />
   </div>;
@@ -69,45 +84,49 @@ function useLit(id: string) {
     return me && sun ? Math.round(Math.atan2(sun.y + 74 - me.y, sun.x + 215 - me.x - 50) / Math.PI * 12) / 12 * Math.PI : undefined;
   });
 }
-type DirectionData = { direction: Direction; depth: number; tones: string[] };
-/** 方向、组合和设想是同一种卡：状态、依据、价值难度、要先弄清的事、说一句、继续探索 */
+type DirectionData = { direction: Direction; tones: string[]; /** 在正展开的那一支上 */ onPath: boolean };
+/** 每一层都是同一种整卡：状态、依据、价值难度、要先弄清的事、说一句、继续探索。下面还有的写「往下 N 条」，点开就展开 */
 const DirectionNode = memo(function DirectionNode({ id, data, selected }: NodeProps & { data: DirectionData }) {
   const lit = useLit(id);
   const session = useSession();
-  const busy = useWorkbench(s => s.busy), { grow, patch, move } = useWorkbench.getState();
-  const { direction: d, depth, tones } = data;
+  const busy = useWorkbench(s => s.busy), { grow, patch } = useWorkbench.getState();
+  const { direction: d, tones, onPath } = data;
   const run = growingRun(session), mine = run?.nodeId === d.id;
   const kids = kidsOf(session, d.id).length, tried = triedOf(session, d.id), failed = tried?.find(r => r.held === false);
-  const explore = !kids && session.canEdit && <button type="button" className="nodrag" data-tour-id="emergence-explore-btn" disabled={busy || Boolean(run)} onClick={event => { event.stopPropagation(); void grow({ kind: 'explore', nodeId: d.id }); }} aria-label={`继续探索：${d.title}`}>{mine ? <MapSpinner size={13} /> : <Compass size={14} aria-hidden />}{depth === 0 && (mine ? '探索中' : '继续探索')}</button>;
-  if (depth > 0) return <article className="emw-kid" data-planet={planetOf(session, d)} data-selected={selected || undefined}>
-    <Dock type="target" side={Position.Left} /><Asking id={d.id} />
-    <h3>{d.title}</h3><p>{d.description}</p><ProbeMark session={session} id={d.id} />
-    <span className="emw-kid-acts">{session.canEdit && <button type="button" className="nodrag" data-testid="kid-promote" aria-label={`升为主方向：${d.title}`} title="升为主方向" onClick={event => { event.stopPropagation(); void move(d.id, true); }}><ArrowUpRight size={15} aria-hidden /></button>}{explore}</span>
-    <Dock type="source" side={Position.Bottom} style={spine} />
-  </article>;
-  return <article className="emw-dir" data-planet={planetOf(session, d)} data-kind={d.kind} data-selected={selected || undefined}>
+  const explore = !kids && session.canEdit && <button type="button" className="nodrag" data-tour-id="emergence-explore-btn" disabled={busy || Boolean(run)} onClick={event => { event.stopPropagation(); void grow({ kind: 'explore', nodeId: d.id }); }} aria-label={`继续探索：${d.title}`}>{mine ? <MapSpinner size={13} /> : <Compass size={14} aria-hidden />}{mine ? '探索中' : '继续探索'}</button>;
+  return <article className="emw-dir" data-planet={planetOf(session, d)} data-kind={d.kind} data-selected={selected || undefined} data-path={onPath || undefined}>
     <Dock type="target" side={Position.Top} style={d.kind ? { top: -34 } : { left: 50, top: -34 }} />
-    {d.kind === 'dream' && <><Dock id="tl" type="target" side={Position.Left} style={{ top: DREAM_PORT }} /><Dock id="tr" type="target" side={Position.Right} style={{ top: DREAM_PORT }} /></>}
     <DirectionFace session={session} direction={d} lit={lit} /><Cracks states={cracksOf(session, d.id)} /><Asking id={d.id} />
-    {d.kind ? <small className="emw-kind">{d.kind === 'combo' ? '组合' : '设想'}</small> : <StatusChip direction={d} />}
+    {d.kind ? <KindLabel session={session} direction={d} /> : <StatusChip direction={d} />}
+    {d.stance && <small className="emw-stance" data-testid="stance" data-stance={d.stance} title={STANCE_REGISTRY[d.stance].hint}>{STANCE_REGISTRY[d.stance].label}</small>}
     <h3>{d.title}</h3><p>{d.description}</p>
     {tried ? <p className="emw-need" data-held={!failed}>{failed ? <TriangleAlert size={13} aria-hidden /> : <Check size={13} aria-hidden />}<span><b>{failed ? '试过，有问题' : '试过，没问题'}</b>{failed ? foundOf(failed) ?? failed.ask : `${tried.length} 件事都试过了`}</span></p>
       : d.unknown && <p className="emw-need"><TriangleAlert size={13} aria-hidden /><span><b>{d.kind ? '要先成立' : '要先弄清'}</b>{d.unknown}</span></p>}
     <div className="emw-scores"><Score label="价值" value={d.value} /><Score label="难度" value={d.difficulty} />{d.refs.length > 0 && <span className="emw-dots" title={`${d.refs.length} 段依据`}>{tones.map(t => <i key={t} style={{ background: t }} />)}<em>{d.refs.length} 段</em></span>}</div>
-    {session.canEdit && <footer><button type="button" className="nodrag" data-testid="add-note" onClick={event => { event.stopPropagation(); patch({ selected: d.id }); toComposer('note-text'); }}><PencilLine size={14} aria-hidden />{d.notes.length ? `带着 ${d.notes.length} 句` : '说一句'}</button>{explore}</footer>}
+    {(session.canEdit || kids > 0) && <footer>
+      {session.canEdit && <button type="button" className="nodrag" data-testid="add-note" onClick={event => { event.stopPropagation(); patch({ selected: d.id }); toComposer('note-text'); }}><PencilLine size={14} aria-hidden />{d.notes.length ? `带着 ${d.notes.length} 句` : '说一句'}</button>}
+      {kids > 0 ? <span className="emw-down" data-testid="kid-count">往下 {kids} 条</span> : explore}
+    </footer>}
     <Dock id="l" type="source" side={Position.Left} style={{ top: 104 }} /><Dock id="r" type="source" side={Position.Right} style={{ top: 104 }} />
     <Dock id="c" type="source" side={Position.Bottom} /><Dock id="b" type="source" side={Position.Bottom} style={spine} />
   </article>;
 });
 
+/** 组合、设想从哪几条来：线只连最近的一条，其余的写在这里，悬浮看名字 */
+function KindLabel({ session, direction: d }: { session: Session; direction: Direction }) {
+  const from = parentsOf(session, d);
+  const verb = d.kind === 'combo' ? '接自' : '想自';
+  return <small className="emw-kind" data-testid="kind-label" title={from.length ? `${verb}${from.map(p => `「${p.title}」`).join('、')}` : undefined}>
+    {d.kind === 'combo' ? '组合' : '设想'}{from.length > 1 && ` · ${verb} ${from.length} 条`}</small>;
+}
+
 /** 正在写的这一条：先占好完整的位置，字一个个出来，别的卡不动 */
-const GhostNode = memo(function GhostNode({ data }: NodeProps & { data: { direction: Direction; depth: number; run: EmergenceRun } }) {
-  const { direction: d, depth, run } = data;
-  return <div className={depth ? 'emw-kid emw-ghost' : 'emw-dir emw-ghost'} data-kind={d.kind} data-testid="growing">
-    <Dock type="target" side={depth ? Position.Left : Position.Top} style={depth ? undefined : { top: -34 }} />
-    {d.kind === 'dream' && <><Dock id="tl" type="target" side={Position.Left} style={{ top: DREAM_PORT }} /><Dock id="tr" type="target" side={Position.Right} style={{ top: DREAM_PORT }} /></>}
-    {depth === 0 && <><DreamFace /><small className="emw-kind" role="status">正在想第 {run.landed + 1} 条，共 {run.expected} 条</small></>}
-    <h3>{d.title || (depth ? `正在想第 ${run.landed + 1} 条` : '正在对照材料')}</h3><p>{d.description || run.thinkingTail || '\u00a0'}</p>
+const GhostNode = memo(function GhostNode({ data }: NodeProps & { data: { direction: Direction; run: EmergenceRun } }) {
+  const { direction: d, run } = data;
+  return <div className="emw-dir emw-ghost" data-kind={d.kind} data-testid="growing">
+    <Dock type="target" side={Position.Top} style={d.kind ? { top: -34 } : { left: 50, top: -34 }} />
+    <DreamFace /><small className="emw-kind" role="status">正在想第 {run.landed + 1} 条，共 {run.expected} 条</small>
+    <h3>{d.title || '正在对照材料'}</h3><p>{d.description || run.thinkingTail || '\u00a0'}</p>
   </div>;
 });
 
@@ -125,21 +144,20 @@ function TwigEdge({ sourceX: x, sourceY: y, targetX: tx, targetY: ty, data }: Ed
   const r = Math.min(12, Math.max(0, ty - y), Math.abs(tx - x));
   return <path d={`M${x} ${y}V${ty - r}Q${x} ${ty} ${x + r} ${ty}H${tx}`} className="emw-strand emw-twig" pathLength={1} style={{ stroke: data!.color as string }} />;
 }
-/** 两个方向从侧面伸过来，接成一个组合 */
+/** 两个方向从侧面伸过来，接成一个组合；设想用虚线 */
 function JoinEdge({ sourceX: x, sourceY: y, targetX: tx, targetY: ty, data }: EdgeProps) {
-  return <path d={`M${x} ${y}C${x + (tx - x) * 0.72} ${y} ${tx} ${y + (ty - y) * 0.2} ${tx} ${ty}`} className="emw-strand" pathLength={1} style={{ stroke: data!.color as string }} />;
+  return <path d={`M${x} ${y}C${x + (tx - x) * 0.72} ${y} ${tx} ${y + (ty - y) * 0.2} ${tx} ${ty}`} {...(data!.dashed ? { className: 'emw-strand emw-dashed' } : { className: 'emw-strand', pathLength: 1, style: { stroke: data!.color as string } })} />;
 }
-/** 到设想的线：直着落到底，再从侧面拐进去，不从别的卡上横穿 */
-function DropEdge({ sourceX: x, sourceY: y, targetX: tx, targetY: ty }: EdgeProps) {
-  const r = Math.min(22, Math.max(0, ty - y), Math.abs(tx - x)), way = Math.sign(tx - x);
-  return <path d={`M${x} ${y}V${ty - r}${way ? `Q${x} ${ty} ${x + way * r} ${ty}H${tx}` : ''}`} className="emw-strand emw-dashed" />;
+/** 上一级到下一层：从卡片底边正中落下来，弯进下一张的行星 */
+function BranchEdge({ sourceX, sourceY, targetX, targetY, data }: EdgeProps) {
+  const mid = (sourceY + targetY) / 2;
+  return <path d={`M${sourceX} ${sourceY}C${sourceX} ${mid} ${targetX} ${mid} ${targetX} ${targetY}`} className="emw-strand" pathLength={1} style={{ stroke: data!.color as string }} />;
 }
 const nodeTypes = { origin: OriginNode, slot: SlotNode, emergence: DirectionNode, shelf: ShelfNode, ghost: GhostNode };
-const edgeTypes = { strand: StrandEdge, twig: TwigEdge, join: JoinEdge, drop: DropEdge };
+const edgeTypes = { strand: StrandEdge, twig: TwigEdge, join: JoinEdge, branch: BranchEdge };
 
 const tonesOf = (s: Session, refs: EmergenceRef[]) => { const all = [...new Set(refs.map(r => toneVar(s, r.materialId)))]; return all.length ? all : ['var(--border-default)']; };
 const planetVar = (s: Session, d: Direction) => `var(--emw-planet-${planetOf(s, d)})`;
-const depthOf = (s: Session, d: Direction): number => isMain(d) ? 0 : 1 + depthOf(s, s.directions.find(x => x.id === d.parentId)!);
 
 /** 这棵树长到哪了，还能往哪长 */
 function TreeCard() {
@@ -201,15 +219,14 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
   const { directions, works } = session;
   const width = useStore(state => state.width), height = useStore(state => state.height);
   const dense = works.length > 0 || directions.some(d => d.parentId !== 'origin');
-  /* 整棵缩进来以后正文看不清，就换成字更大的矮卡，细节点开在右侧。按完整卡的高度算，换过去以后不会又换回来 */
-  const tall = useRef(new Map<string, number>());
-  const wanted = useMemo(() => needsCompact({ directions, works }, id => tall.current.get(id), { width, height, card: cardSize(), dense }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 量到新的高度时重算
-    [directions, works, width, height, dense, sizes]);
-  /* 生成到一半不换卡，镜头不会跟着跳 */
-  const small = useRef(wanted); if (!growing) small.current = wanted;
-  const compact = small.current;
-  const target = useMemo(() => layoutTree({ directions, works }, ghost, id => sizes.get(id)?.height, compact), [directions, works, ghost, sizes, compact]);
+  /* 展开哪一支：点到哪条就是哪条，正在往下想的那条先展开，都没有就停在最近拆出来的那一层。关掉右侧也不收起 */
+  const [chosen, setChosen] = useState(() => latestOpen(session));
+  const exploring = growing?.kind === 'explore' ? growing.nodeId : undefined;
+  useEffect(() => { if (selected && session.directions.some(d => d.id === selected)) setChosen(selected); }, [selected, session.directions]);
+  useEffect(() => { if (exploring) setChosen(exploring); }, [exploring]);
+  const open = exploring ?? chosen;
+  /* 每一层都是完整的卡，放不下就按原大看一部分，往下拖 */
+  const target = useMemo(() => layoutTree({ directions, works }, ghost, id => sizes.get(id)?.height, open), [directions, works, ghost, sizes, open]);
   const glide = useGlide(target);
   const { nodes, edges } = useMemo(() => {
     const boxes = new Map([...target].map(([id, b]) => [id, glide.get(id) ?? b]));
@@ -221,67 +238,82 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
     };
     const nodes: Node[] = [{ ...base('origin'), type: 'origin', ariaLabel: `目标：${session.origin!.title}`, data: { title: session.origin!.title, turns: session.messages.filter(m => m.role === 'user').length, count: session.fed || goalRefs(session).length, articles: session.materials.length, own: session.canEdit }, selected: selected === 'origin' }];
     const edges: Edge[] = [];
-    const side = (from: string, to: string) => { const gap = boxes.get(from)!.x - boxes.get(to)!.x; return Math.abs(gap) < LANE / 2 ? {} : { targetHandle: gap < 0 ? 'tl' : 'tr' }; };
     const link = (d: Direction) => {
-      if (d.kind === 'dream') return parentsOf(session, d).forEach(p => edges.push({ id: `${p.id}>${d.id}`, source: p.id, ...(isMain(p) ? { sourceHandle: 'c' } : {}), target: d.id, ...side(p.id, d.id), type: 'drop' }));
-      if (d.kind === 'combo') return parentsOf(session, d).forEach(p => edges.push({ id: `${p.id}>${d.id}`, source: p.id, ...(isMain(p) ? { sourceHandle: boxes.get(p.id)!.x > boxes.get(d.id)!.x ? 'l' : 'r' } : {}), target: d.id, type: 'join', data: { color: planetVar(session, p) } }));
-      if (d.parentId === 'origin') return edges.push({ id: `origin>${d.id}`, source: 'origin', target: d.id, type: 'strand', data: { tones: tonesOf(session, d.refs) } });
+      /* 组合和设想从两条的侧面接过来；没展开的那几条不在画布上，线也不画 */
+      /* 组合和设想只从离它最近的那一条接过来，其余几条写在卡上：一排卡之间拉几条线，必然从别的卡后面穿过去 */
+      if (d.kind) {
+        const at = boxes.get(d.id), p = at && nearestParent(session, d, id => boxes.get(id)?.x, at.x);
+        return p && edges.push({ id: `${p.id}>${d.id}`, source: p.id, sourceHandle: boxes.get(p.id)!.x > at.x ? 'l' : 'r', target: d.id, type: 'join', data: { color: planetVar(session, p), dashed: d.kind === 'dream' } });
+      }
+      if (d.parentId === ORIGIN) return edges.push({ id: `origin>${d.id}`, source: 'origin', target: d.id, type: 'strand', data: { tones: tonesOf(session, d.refs) } });
       const parent = session.directions.find(x => x.id === d.parentId)!;
-      if (isMain(d)) return edges.push({ id: `${parent.id}>>${d.id}`, source: parent.id, ...(isMain(parent) ? { sourceHandle: 'r' } : {}), target: d.id, type: 'join', data: { color: planetVar(session, parent) } });
-      return edges.push({ id: `${parent.id}>${d.id}`, source: parent.id, ...(depthOf(session, parent) ? {} : { sourceHandle: 'b' }), target: d.id, type: 'twig', data: { color: planetVar(session, parent) } });
+      /* 上一级下面挂着作品，线从作品架底下出来，不从架子上穿过去 */
+      const shelf = boxes.has(shelfOf(parent.id));
+      return edges.push({ id: `${parent.id}>${d.id}`, source: shelf ? shelfOf(parent.id) : parent.id, ...(shelf ? {} : { sourceHandle: 'c' }), target: d.id, type: 'branch', data: { color: planetVar(session, parent) } });
     };
+    const path = new Set(pathTo(session, open));
     for (const d of session.directions) {
-      nodes.push({ ...base(d.id), type: 'emergence', ariaLabel: d.title, selected: selected === d.id, data: { direction: d, depth: depthOf(session, d), tones: tonesOf(session, d.refs) } satisfies DirectionData });
+      if (!target.has(d.id)) continue;
+      nodes.push({ ...base(d.id), type: 'emergence', ariaLabel: d.title, selected: selected === d.id, data: { direction: d, tones: tonesOf(session, d.refs), onPath: path.has(d.id) } satisfies DirectionData });
       link(d);
     }
     for (const d of session.directions) {
       const mine = session.works.filter(w => w.nodeId === d.id), id = shelfOf(d.id);
-      if (!mine.length) continue;
+      if (!mine.length || !target.has(id)) continue;
       nodes.push({ ...base(id), type: 'shelf', selectable: false, data: { works: mine, description: d.description } });
-      edges.push({ id: `${d.id}>${id}`, source: d.id, ...(depthOf(session, d) ? {} : { sourceHandle: 'b' }), target: id, type: 'twig', data: { color: planetVar(session, d) } });
+      edges.push({ id: `${d.id}>${id}`, source: d.id, sourceHandle: 'b', target: id, type: 'twig', data: { color: planetVar(session, d) } });
     }
-    if (ghost && growing) {
-      nodes.push({ ...base(ghost.id), id: ghost.id, type: 'ghost', draggable: false, selectable: false, data: { direction: draft ?? ghost, depth: depthOf(session, ghost), run: growing } });
+    if (ghost && growing && target.has(ghost.id)) {
+      nodes.push({ ...base(ghost.id), id: ghost.id, type: 'ghost', draggable: false, selectable: false, data: { direction: draft ?? ghost, run: growing } });
       link(ghost);
     }
     if (growing?.kind !== 'root' && session.canEdit) nodes.push({ ...base('slot'), type: 'slot', draggable: false, selectable: false, data: {} });
     return { nodes, edges: edges.map(e => dark.has(e.target) ? { ...e, className: 'emw-dim' } : e) };
-  }, [lit, session, selected, ghost, draft, growing, sizes, moved, target, glide]);
+  }, [lit, session, selected, ghost, draft, growing, sizes, moved, target, glide, open]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const measured = changes.filter(c => c.type === 'dimensions' && c.dimensions), dragged = changes.filter(c => c.type === 'position' && c.position);
-    if (measured.length && !small.current) for (const c of measured) if (c.type === 'dimensions' && c.dimensions) tall.current.set(c.id, c.dimensions.height);
     if (measured.length) setSizes(old => { const next = new Map(old); for (const c of measured) if (c.type === 'dimensions' && c.dimensions) next.set(c.id, c.dimensions); return next; });
     if (dragged.length) setMoved(old => { const next = new Map(old); for (const c of dragged) if (c.type === 'position' && c.position) next.set(c.id, c.position); return next; });
   }, []);
 
   /* 只在换了一棵树、开始或结束生成、右侧开合时重新取景；生成过程中镜头不动 */
-  const scene = `${session.id}|${narrow}|${compact}|${growing ? `${growing.id}` : session.directions.length}|${session.directions.filter(isMain).length}|${session.works.length}|${sizes.size > 0}`;
+  const scene = `${session.id}|${narrow}|${growing ? `${growing.id}` : session.directions.length}|${session.directions.filter(isMain).length}|${session.works.length}|${sizes.size > 0}`;
   const store = useStoreApi();
   /* 关掉右侧以后，镜头还留在刚才看的那一条附近 */
   const seen = useRef(selected); if (selected) seen.current = selected;
   const focus = growing && session.directions.some(d => d.id === growing.nodeId) ? growing.nodeId : ghost?.id ?? selected ?? seen.current;
-  const latest = useRef({ target, sizes, focus, dense, compact, picked: selected });
-  latest.current = { target, sizes, focus, dense, compact, picked: selected };
+  const latest = useRef({ target, sizes, focus, dense, picked: selected });
+  latest.current = { target, sizes, focus, dense, picked: selected };
   const held = useRef(moved); held.current = moved;
   /* 这张卡整个露出来的镜头。外圈最宽的是论点拖在上面的时候，按那时候留 */
-  const shown = useCallback((view: Viewport, id?: string): Viewport => {
-    const { width, height, nodeLookup } = store.getState(), now = latest.current, node = id ? nodeLookup.get(id) : undefined, box = id ? now.target.get(id) : undefined;
-    if (!id || !box || !width) return view;
-    const at = held.current.get(id) ?? box, ring = 10, kid = node?.type !== 'emergence' || (node.data as DirectionData).depth > 0;
-    const card = id === 'origin' ? { l: at.x + box.w / 2 - 62, t: at.y, r: at.x + box.w / 2 + 62, b: at.y + 138 }
-      : { l: at.x - ring, t: at.y - ring - (kid ? 0 : 34), r: at.x + box.w + ring, b: at.y + (now.sizes.get(id)?.height ?? 90) + ring };
-    const map = document.querySelector('[data-testid=direction-map]')!.getBoundingClientRect();
+  /** 一块地方整个露出来：离画布的边有空，不压在浮着的东西下面 */
+  const bare = useCallback((view: Viewport, card: { l: number; t: number; r: number; b: number }) => {
+    const { width, height } = store.getState(), map = document.querySelector('[data-testid=direction-map]')!.getBoundingClientRect();
     const over = [...document.querySelectorAll('.emw-tree, .emw-mini, .emw-zoom')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - map.left, t: r.top - map.top, r: r.right - map.left, b: r.bottom - map.top }));
-    return reveal(view, card, { width, height, below: now.dense ? 92 : 14, over });
+    return reveal(view, card, { width, height, below: latest.current.dense ? 92 : 14, over });
   }, [store]);
-  const show = useCallback((id: string) => { const view = flow.getViewport(), next = shown(view, id); if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 260 }); }, [flow, shown]);
+  const shown = useCallback((view: Viewport, id?: string): Viewport => {
+    const { width, nodeLookup } = store.getState(), now = latest.current, node = id ? nodeLookup.get(id) : undefined, box = id ? now.target.get(id) : undefined;
+    if (!id || !box || !width) return view;
+    const at = held.current.get(id) ?? box, ring = 10, planet = node?.type === 'emergence' || node?.type === 'ghost' ? 34 : 0;
+    return bare(view, id === 'origin' ? { l: at.x + box.w / 2 - 62, t: at.y, r: at.x + box.w / 2 + 62, b: at.y + 138 }
+      : { l: at.x - ring, t: at.y - ring - planet, r: at.x + box.w + ring, b: at.y + (now.sizes.get(id)?.height ?? 90) + ring });
+  }, [store, bare]);
+  /* 点开一张，先把它自己整个露出来；连下一层一起也放得下、它自己还露全，镜头就带上下一层。键盘走过去只露出那一张 */
+  const show = useCallback((id: string, down = true) => {
+    const view = flow.getViewport(), now = latest.current, at = now.target.get(id), height = (k: string) => now.sizes.get(k)?.height ?? 300;
+    const row = !down || !at ? [] : kidsOf(session, id).filter(k => now.target.has(k.id)).map(k => ({ id: k.id, ...now.target.get(k.id)! }));
+    const card = shown(view, id), both = row.length ? bare(card, { l: Math.min(at!.x, ...row.map(b => b.x)) - 10, t: at!.y - 44, r: Math.max(at!.x + at!.w, ...row.map(b => b.x + b.w)) + 10, b: Math.max(...row.map(b => b.y + height(b.id))) + 10 }) : card;
+    const next = shown(both, id) === both ? both : card;
+    if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 260 });
+  }, [flow, shown, bare, session]);
   /* 按最终位置取景，不按滑到一半的位置。点「整理」就是要看整棵 */
   const frame = useCallback((all = false) => {
     const { width, height } = store.getState(), now = latest.current;
     if (!width || !now.target.size) return;
     const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
-    void flow.setViewport(all ? wholeView(now.target, size, room) : shown(openingView(now.target, size, room, now.compact, now.focus), now.picked), { duration: isStill() ? 0 : 420 });
+    void flow.setViewport(all ? wholeView(now.target, size, room) : shown(openingView(now.target, size, room, now.focus), now.picked), { duration: isStill() ? 0 : 420 });
   }, [flow, store, shown]);
   useEffect(() => {
     const timer = window.setTimeout(() => frame(), 120);
@@ -303,13 +335,13 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
   /* 键盘走到没露全的卡上也一样。浏览器自己滚的那一下会被画布弹回去 */
   const seek = (event: ReactFocusEvent<HTMLElement>) => {
     const el = event.target as HTMLElement, pane = event.currentTarget, id = el.closest<HTMLElement>('.react-flow__node')?.dataset.id;
-    if (id && el.matches(':focus-visible')) requestAnimationFrame(() => { pane.scrollTo(0, 0); show(id); });
+    if (id && el.matches(':focus-visible')) requestAnimationFrame(() => { pane.scrollTo(0, 0); show(id, false); });
   };
   const tidy = () => { setMoved(new Map()); frame(true); };
 
   return (
     <>
-      <ReactFlow data-armed={armed ? '' : undefined} data-compact={compact || undefined} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} nodeDragThreshold={5}
+      <ReactFlow data-armed={armed ? '' : undefined} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} nodeDragThreshold={5}
         onNodeClick={(_, node) => take(node.id, node.type)} onFocus={seek} autoPanOnNodeFocus={false}
         onKeyDown={event => { const el = event.target as HTMLElement; if (event.key !== 'Enter' || !el.classList.contains('react-flow__node') || !el.dataset.id) return; const node = nodes.find(n => n.id === el.dataset.id); if (node?.type === 'origin' && !armed) patch({ selected: ORIGIN }); else take(el.dataset.id, node?.type); }}
         onPaneClick={() => patch({ selected: undefined })}

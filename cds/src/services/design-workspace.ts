@@ -152,6 +152,8 @@ const missing = (message: string): never => rejectPlanning(404, 'design_not_foun
 const conflict = (message: string): never => rejectPlanning(409, 'design_conflict', message);
 const intakeConflict = (message: string): never => rejectPlanning(409, 'design_intake_conflict', message);
 const forbidden = (message: string): never => rejectPlanning(403, 'design_forbidden', message);
+/** 独立复验没对上时，同条件最多拍几次；渲染偶发差 1 像素约一半机会，5 次后仍不一致才记差异 */
+export const designRecheckAttempts = 5;
 const identity = ({ id, label }: DesignActor) => ({ id, label });
 const authorIdentity = ({ id, label, kind, designRole }: DesignActor): DesignAuthor =>
   ({ id, label, kind: kind === 'human' ? 'person' : designRole ?? 'agent' });
@@ -2377,6 +2379,7 @@ export class DesignWorkspaceService {
     }
     this.acceptanceJobs.add(key);
     let result: ReturnType<DesignAcceptanceCapture> | undefined;
+    let retake: (() => ReturnType<DesignAcceptanceCapture>) | undefined;
     let binding: string | undefined;
     let alternatives: Awaited<ReturnType<DesignWorkspaceService['comparisonReferences']>> | undefined;
     try {
@@ -2416,22 +2419,35 @@ export class DesignWorkspaceService {
           } else {
             const request = await this.captureRequest(projectId, actor, entry, run, version, screen, slot, scene, Boolean(item));
             alternatives = request.alternatives;
-            result = capture({ ...request.input, ...(recheck ? { fresh: true } : {}) });
+            if (recheck) retake = () => capture({ ...request.input, fresh: true });
+            result = retake ? retake() : capture(request.input);
           }
           binding = captureBinding;
         }
         if (binding !== captureBinding) conflict('画面绑定或规则已经变化，请重新取证');
-        const value = await result;
+        let value = await result;
         await this.requireCurrentPreview(projectId, entry, run);
         if (!value) return rejectPlanning(422, 'design_capture_incomplete', '未能进入原型和实现的同一画面。请核对绑定和进入状态后重试。');
+        const digestOf = (shot: NonNullable<typeof value>) => designDigest(stableJson([run.commit, version.sha256,
+          ...(version.demoData ? [version.demoData.sha256] : []), captureBinding, shot.fixtureDigest,
+          designDigest(shot.reference), designDigest(shot.implementation), shot.checks, shot.rules,
+          ...(run.taskId && shot.pixelDifference !== undefined ? [shot.pixelDifference, shot.comparisons ?? {}] : []),
+          ...(shot.layoutIssues !== undefined && (!recheck || run.visual?.[rowKey]?.layoutIssues !== undefined) ? [shot.layoutIssues] : []),
+          ...(shot.smokeFailure ? [shot.smokeFailure] : [])]));
+        let digest = digestOf(value);
+        // A fresh browser can rasterise a frozen prototype one sub-pixel differently. Retake under the same
+        // conditions before recording a mismatch: forged or genuinely different evidence still never matches.
+        for (let attempt = 1; recheck && previous && !previous.review && retake && digest !== previous.digest
+          && attempt < designRecheckAttempts; attempt += 1) {
+          const again = await retake();
+          await this.requireCurrentPreview(projectId, entry, run);
+          if (!again) break;
+          value = again;
+          digest = digestOf(value);
+        }
         const fixtureDigest = value.fixtureDigest;
         if (!/^[0-9a-f]{64}$/.test(fixtureDigest)) throw new Error('Invalid program fixture digest');
         const provenance = { dataset: version.demoData?.sha256 ?? fixtureDigest, commit: run.commit, capturedBy: 'cds' as const };
-        const digest = designDigest(stableJson([run.commit, version.sha256, ...(version.demoData ? [provenance.dataset] : []), captureBinding, fixtureDigest,
-          designDigest(value.reference), designDigest(value.implementation), value.checks, value.rules,
-          ...(run.taskId && value.pixelDifference !== undefined ? [value.pixelDifference, value.comparisons ?? {}] : []),
-          ...(value.layoutIssues !== undefined && (!recheck || run.visual?.[rowKey]?.layoutIssues !== undefined) ? [value.layoutIssues] : []),
-          ...(value.smokeFailure ? [value.smokeFailure] : [])]));
         const assets: ProjectRevisionAsset[] = [];
         if (recheck && previous) {
           if (previous.review) conflict('此画面已有独立复验记录');
@@ -3020,12 +3036,16 @@ export class DesignWorkspaceService {
 
   private async designCarryPlan(context: Pick<Context, 'projectId' | 'state'>, entry: DesignEntry, target: DesignVersion,
     cases: AcceptanceCase[]): Promise<{ carry: NonNullable<AcceptanceTask['carryFrom']>; changedScreens: string[] } | undefined> {
-    const priorRun = entry.runs.slice().reverse().find(run => run.taskId && run.version <= target.version);
     const tasks = this.deps.acceptanceTasks;
-    if (!priorRun?.taskId || !tasks) return;
+    if (!tasks) return;
+    const priorRun = entry.runs.slice().reverse().find(run => {
+      if (!run.taskId || run.version > target.version || !Object.keys(run.programEvidence ?? {}).length) return false;
+      const version = implementationVersion(entry, versionOf(entry, run.version));
+      return !designProgramStatus(version, run).invalid;
+    });
+    if (!priorRun?.taskId) return;
     const priorVersion = implementationVersion(entry, versionOf(entry, priorRun.version));
-    if (priorVersion.framework !== target.framework || priorVersion.frameworkVersion !== target.frameworkVersion
-      || designProgramStatus(priorVersion, priorRun).invalid) return;
+    if (priorVersion.framework !== target.framework || priorVersion.frameworkVersion !== target.frameworkVersion) return;
     const prior = tasks.getTask(priorRun.taskId);
     const wrong = tasks.designWrongQuestions(context.projectId, entry.id, new Set(entry.runs.flatMap(row => row.taskId ? [row.taskId] : [])));
     const priorCases = new Map(prior.cases.map(item => [item.caseId, item]));
@@ -3041,7 +3061,10 @@ export class DesignWorkspaceService {
     }
     const changedScreens = target.screens.filter(screen => changed.has(screen.id)).map(screen => screen.id);
     if (changedScreens.length * 2 > target.screens.length) return;
-    const signature = (row: AcceptanceCase) => stableJson([row.title, row.wayVersion, row.assertions, row.steps, row.ruleIds, row.screenId, row.slot]);
+    // MongoDB can read an unset expected value back as null.
+    const signature = (row: AcceptanceCase) => stableJson([row.title, row.wayVersion,
+      row.assertions.map(assertion => ({ ...assertion, expected: assertion.expected ?? undefined })),
+      row.steps, row.ruleIds, row.screenId, row.slot]);
     const items = cases.filter(item => {
       const former = priorCases.get(item.caseId);
       const result = prior.results[item.caseId];

@@ -477,6 +477,7 @@ public class MongoDbContext
     public IMongoCollection<EmergenceMessage> EmergenceMessages => _database.GetCollection<EmergenceMessage>("emergence_messages");
     public IMongoCollection<EmergenceRun> EmergenceRuns => _database.GetCollection<EmergenceRun>("emergence_runs");
     public IMongoCollection<EmergenceLens> EmergenceLenses => _database.GetCollection<EmergenceLens>("emergence_lenses");
+    public IMongoCollection<EmergenceLensPins> EmergenceLensPins => _database.GetCollection<EmergenceLensPins>("emergence_lens_pins");
     public IMongoCollection<EmergenceProbe> EmergenceProbes => _database.GetCollection<EmergenceProbe>("emergence_probes");
     public IMongoCollection<EmergenceWork> EmergenceWorks => _database.GetCollection<EmergenceWork>("emergence_works");
 
@@ -851,25 +852,16 @@ public class MongoDbContext
         ImageAssets.Indexes.CreateOne(new CreateIndexModel<ImageAsset>(
             Builders<ImageAsset>.IndexKeys.Ascending(x => x.OwnerUserId).Descending(x => x.CreatedAt)));
 
-        // ImageAssets（Workspace 场景）：按 workspace + createdAt；按 workspace + sha256 去重（仅对存在 workspaceId 的文档生效）
+        // ImageAssets：按工作区查历史和相同文件。文件相同的资产记录仍有各自的引用。
         ImageAssets.Indexes.CreateOne(new CreateIndexModel<ImageAsset>(
             Builders<ImageAsset>.IndexKeys.Ascending(x => x.WorkspaceId).Descending(x => x.CreatedAt)));
-        try
-        {
-            ImageAssets.Indexes.CreateOne(new CreateIndexModel<ImageAsset>(
-                Builders<ImageAsset>.IndexKeys.Ascending(x => x.WorkspaceId).Ascending(x => x.Sha256),
-                new CreateIndexOptions<ImageAsset>
-                {
-                    Name = "uniq_image_assets_workspace_sha256",
-                    // 兼容旧 Mongo：partial index 不支持 $ne（会被解析成 $not/$eq 导致 createIndexes 失败）
-                    // 约束由业务保证：workspaceId 必须是非空字符串；legacy 数据应清空（你已选择清库）。
-                    PartialFilterExpression = new BsonDocument("workspaceId", new BsonDocument("$type", "string"))
-                }));
-        }
-        catch (MongoCommandException ex) when (IsIndexConflict(ex))
-        {
-            // ignore：可能已存在 unique 版本
-        }
+        ImageAssets.Indexes.CreateOne(new CreateIndexModel<ImageAsset>(
+            Builders<ImageAsset>.IndexKeys.Ascending(x => x.WorkspaceId).Ascending(x => x.Sha256),
+            new CreateIndexOptions<ImageAsset>
+            {
+                Name = "idx_image_assets_workspace_sha256",
+                PartialFilterExpression = new BsonDocument(nameof(ImageAsset.WorkspaceId), new BsonDocument("$type", "string"))
+            }));
 
         // ImageMasterCanvases：按 owner + session 查询（不做唯一约束，避免历史脏数据/字段缺失导致启动失败或写入冲突）
         ImageMasterCanvases.Indexes.CreateOne(new CreateIndexModel<ImageMasterCanvas>(

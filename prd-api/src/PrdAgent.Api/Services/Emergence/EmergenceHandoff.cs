@@ -96,20 +96,67 @@ public static partial class EmergenceHandoff
         return at < 0 ? instruction : instruction[..at];
     }
 
+    /// <summary>带给生成服务的原文最多多少字。上传文件一共能放 6 万字，留出余量</summary>
+    public const int MaterialCharacters = 24_000;
+    /// <summary>整篇放不下时，引用的那一段前后各留几段</summary>
+    private const int Around = 3;
+
     /// <summary>
     /// 可以写进作品的原文。只有原文本身：不带材料名、段号，也不带标题，
     /// 生成服务会把资料里的标题当成页面必须有的章节。
+    /// 方向引用了哪几篇，就把那几篇的正文都带上：只带引用的两三句，做出来的页面只有几行。
     /// </summary>
-    public static DesignUploadedSource Material(EmergenceWork work, IReadOnlyList<EmergenceRef> refs)
+    public static DesignUploadedSource Material(EmergenceWork work, IReadOnlyList<EmergenceRef> refs, IReadOnlyList<LoadedMaterial>? loaded = null)
     {
-        var text = refs.Count > 0
-            ? string.Join("\n\n", refs.Select(x => x.Quote.Trim()).Distinct())
-            : work.Description.Trim();
+        var text = refs.Count > 0 ? Body(refs, loaded ?? Array.Empty<LoadedMaterial>()) : work.Description.Trim();
         var hash = Hash(text);
         return new DesignUploadedSource
         {
             AttachmentId = hash[..32], FileName = "带入的原文.md", MimeType = "text/markdown", Content = text, ContentHash = hash,
         };
+    }
+
+    /// <summary>
+    /// 引用到的几篇按第一次引用的先后排。看得到的整篇带上，放不下就只留引用那几段前后各三段，
+    /// 中间省掉的地方写省略号；系统能力是菜单清单，看不到的只剩引用，这两种只带引用的原句。
+    /// </summary>
+    public static string Body(IReadOnlyList<EmergenceRef> refs, IReadOnlyList<LoadedMaterial> loaded)
+    {
+        var room = MaterialCharacters;
+        var parts = new List<string>();
+        foreach (var id in refs.Select(x => x.MaterialId).Distinct())
+        {
+            var mine = refs.Where(x => x.MaterialId == id).ToList();
+            var quotes = string.Join("\n\n", mine.Select(x => x.Quote.Trim()).Where(x => x.Length > 0).Distinct());
+            var material = loaded.FirstOrDefault(x => x.Material.Id == id);
+            if (material is not { Readable: true } || material.Material.Kind == EmergenceMaterialKind.System || material.Paragraphs.Count == 0)
+            {
+                Take(quotes);
+                continue;
+            }
+            var paragraphs = material.Paragraphs.Select(x => x.Trim()).ToList();
+            var whole = string.Join("\n\n", paragraphs.Where(x => x.Length > 0));
+            if (whole.Length <= room) { Take(whole); continue; }
+            var cited = mine.Select(x => EmergenceSources.Locate(material.Paragraphs, x)).OfType<int>().Where(x => x > 0).ToList();
+            var sb = new StringBuilder();
+            var last = 0;
+            for (var at = 1; at <= paragraphs.Count; at++)
+            {
+                if (!cited.Any(c => Math.Abs(c - at) <= Around) || paragraphs[at - 1].Length == 0) continue;
+                if (sb.Length > 0) sb.Append(at - last > 1 ? "\n\n……\n\n" : "\n\n");
+                sb.Append(paragraphs[at - 1]);
+                last = at;
+            }
+            Take(sb.Length > 0 ? sb.ToString() : quotes);
+        }
+        return string.Join("\n\n", parts);
+
+        void Take(string text)
+        {
+            if (text.Length == 0 || room <= 0) return;
+            parts.Add(text.Length > room ? text[..room] : text);
+            room -= text.Length + 2;
+        }
     }
 
     /// <summary>

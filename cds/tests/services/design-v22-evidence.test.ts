@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import express from 'express';
+import { BSON } from 'mongodb';
 import { chromium, errors, type Browser, type Page } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
@@ -13,7 +14,7 @@ import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { createDesignAcceptanceBrowser, takeScreenshot, type DesignAcceptanceCapture, type OpenDesignPreviewBuild } from '../../src/services/design-acceptance-browser.js';
 import { designBrowserPath, readPrototypeScreen } from '../../src/services/design-framework-browser.js';
 import { runDesignHandoff, type DesignHandoffExecutor } from '../../src/services/design-handoff-browser.js';
-import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
+import { DesignWorkspaceService, designRecheckAttempts, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { PlanningError } from '../../src/services/engineering-planning-input.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import { StateService } from '../../src/services/state.js';
@@ -589,14 +590,29 @@ describe('程序验收的签收门槛', () => {
     expect(await fixture.store.read(projectId, 1)).toEqual([]);
   });
 
+  it('独立复验偶发渲染差 1 像素时同条件重拍，对上就算一致，不作废整轮', async () => {
+    const result = observed();
+    const noisy = { ...result, reference: Buffer.concat([result.reference, Buffer.from([0])]) };
+    const capture = vi.fn(async () => result).mockImplementationOnce(async () => result)
+      .mockImplementationOnce(async () => noisy);
+    const fixture = await setup(22, capture);
+    await fixture.command('acceptance.capture', implementer, comparison);
+    await fixture.command('acceptance.recheck', designer, comparison);
+    expect(capture).toHaveBeenCalledTimes(3);
+    expect(capture.mock.calls.slice(1).map(([row]) => (row as { fresh?: boolean }).fresh)).toEqual([true, true]);
+    expect((await fixture.entry()).runs[0]).toMatchObject({
+      programEvidence: { 'main/desktop-light': { review: { by: designer.id, matched: true } } },
+    });
+    await expect(fixture.command('acceptance.recheck', designer, comparison)).rejects.toMatchObject({ status: 409 });
+  });
+
   it.each([
     ['演示数据指纹不同', () => ({ ...observed(), fixtureDigest: 'e'.repeat(64) })],
     ['逐项测量不同', () => ({
       ...observed(), rules: { 'A-1': { status: 'passed' as const, actual: '实际宽度 1279 px，横向溢出 0 px。' } },
     })],
   ] as const)('独立复验发现%s时记下差异，整次运行不能签收', async (_difference, changed) => {
-    const capture = vi.fn(async () => observed()).mockImplementationOnce(async () => observed())
-      .mockImplementationOnce(async () => changed());
+    const capture = vi.fn(async () => changed()).mockImplementationOnce(async () => observed());
     const fixture = await setup(22, capture);
     await fixture.command('acceptance.capture', implementer, comparison);
     await fixture.command('acceptance.recheck', designer, comparison);
@@ -604,7 +620,7 @@ describe('程序验收的签收门槛', () => {
       programEvidence: { 'main/desktop-light': { review: { by: designer.id, matched: false } } },
     });
     await expect(fixture.command('acceptance.recheck', designer, comparison)).rejects.toMatchObject({ status: 409 });
-    expect(capture).toHaveBeenCalledTimes(2);
+    expect(capture).toHaveBeenCalledTimes(1 + designRecheckAttempts);
     await expect(fixture.command('acceptance.sign')).rejects.toMatchObject({ status: 409 });
     expect((await fixture.entry()).implementedVersion).toBeUndefined();
   });
@@ -1264,6 +1280,67 @@ describe('V37 锁题后的程序取证', () => {
     expect(answered[compareId]).toEqual(retaken[compareId]);
     expect(priorRound.read().results).toEqual(earlier.results);
   }, 60_000);
+
+  it.each([
+    { name: '旧断言的空预期经 MongoDB 保存为 null', persisted: true, emptyRound: false },
+    { name: '最近一轮还没有程序取证', persisted: false, emptyRound: true },
+  ])('$name 时仍沿用同条件、已通过的对照', async ({ persisted, emptyRound }) => {
+    const nextCommit = 'e'.repeat(40);
+    const capture = vi.fn<DesignAcceptanceCapture>(async () => ({
+      ...observed(), readyMs: 120, pixelDifference: 0, comparisons: { last: 0 }, layoutIssues: [],
+    }));
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true });
+    const prior = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, prior.input);
+    const source = prior.read();
+    expect(source.results[compareId]).toMatchObject({ status: 'pass' });
+
+    if (persisted) {
+      const stored = BSON.deserialize(BSON.serialize(source, { ignoreUndefined: false })) as typeof source;
+      expect(stored.cases.find(item => item.caseId === compareId)?.assertions[0].expected).toBeNull();
+      const getTask = prior.tasks.getTask.bind(prior.tasks);
+      vi.spyOn(prior.tasks, 'getTask').mockImplementation(id => id === source.id ? stored : getTask(id));
+    }
+
+    fixture.publishPreview({ commit: nextCommit, url: privatePreview.url });
+    if (emptyRound) {
+      const empty = await startRound(fixture, 'all', 'v37-empty-redeployed-round', nextCommit);
+      expect(empty.read().results).toEqual({});
+    }
+
+    const changed = await startRound(fixture, 'changed', 'v37-changed-redeployed-round', nextCommit);
+    expect(changed.read().carryFrom).toMatchObject({ taskId: source.id, runId: prior.input.runId, items: [compareId] });
+    await vi.waitFor(() => expect(changed.read().replay).toMatchObject({ requested: 1, remaining: 0, finishedAt: expect.any(String) }));
+    expect(changed.read().results[compareId]).toMatchObject({ status: 'pass', from: { taskId: source.id },
+      evidence: expect.arrayContaining([expect.objectContaining({ commit: nextCommit, value: 0 })]),
+    });
+  });
+
+  it('最近一轮独立复验不一致时，从有效旧轮复拍并保留失败记录', async () => {
+    const scored = { ...observed(), readyMs: 120, pixelDifference: 0, comparisons: { last: 0 }, layoutIssues: [] };
+    const capture = vi.fn<DesignAcceptanceCapture>(async () => scored);
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true });
+    const older = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, older.input);
+    expect(older.read().results[compareId]).toMatchObject({ status: 'pass', submittedBy: 'cds:program' });
+
+    const failed = await startRound(fixture, 'all', 'v37-failed-recheck-round');
+    await fixture.command('acceptance.capture', implementer, failed.input);
+    for (let attempt = 0; attempt < designRecheckAttempts; attempt += 1) capture.mockResolvedValueOnce({ ...scored, fixtureDigest: 'd'.repeat(64) });
+    await fixture.command('acceptance.recheck', designer, failed.input);
+    const invalidRun = (await fixture.entry()).runs.find(run => run.id === failed.input.runId);
+    expect(invalidRun?.programEvidence?.['main/desktop-light']?.review).toMatchObject({ matched: false });
+
+    const nextCommit = 'e'.repeat(40);
+    fixture.publishPreview({ commit: nextCommit, url: privatePreview.url });
+    const changed = await startRound(fixture, 'changed', 'v37-after-failed-recheck', nextCommit);
+    expect(changed.read().carryFrom).toMatchObject({ taskId: older.read().id, runId: older.input.runId, items: [compareId] });
+    await vi.waitFor(() => expect(changed.read().replay).toMatchObject({ requested: 1, remaining: 0, finishedAt: expect.any(String) }));
+    expect(changed.read().results[compareId]).toMatchObject({ status: 'pass', from: { taskId: older.read().id },
+      evidence: expect.arrayContaining([expect.objectContaining({ commit: nextCommit })]),
+    });
+    expect((await fixture.entry()).runs.find(run => run.id === failed.input.runId)).toEqual(invalidRun);
+  });
 });
 
 describe('V37 项目验收方式版本', () => {

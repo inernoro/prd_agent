@@ -9,7 +9,7 @@ import { designSlots, designViewports, type DesignDeliveryFile, type DesignDemoD
 import { designHandoffCaseLimit, designHandoffChecks, type DesignHandoffPlan, type DesignHandoffStep } from '../shared/design-handoff.js';
 import { designDimensions, designObjectiveMethods, type DesignAcceptancePlan, type DesignCoverageRecord, type DesignDimension } from '../shared/design-methods.js';
 import { inspectDesignAcceptance, type DesignAcceptanceIssue } from '../shared/design-acceptance-standard.mjs';
-import { inspectDesignModel } from '../shared/design-publication-rules.mjs';
+import { designDemoDataFiles, inspectDesignModel, isDesignAttachmentName } from '../shared/design-publication-rules.mjs';
 import { DesignAcceptanceGateError, rejectDesignGate, validateDesignPublicationGate, type DesignPublicationGateContext } from './design-publication-gate.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 
@@ -193,8 +193,8 @@ function parseDesignGoals(value: unknown, acceptance: DesignRule[]): DesignGoal[
 function parseDesignDemoData(value: unknown, read: (name: string) => string | undefined): DesignDemoData | undefined {
   if (value === undefined) return undefined;
   const data = designRecord(value, '演示数据', ['files', 'sha256', 'note']);
-  const files = unique(list(data.files, '演示数据文件', 2, relativeFile), file => file, '演示数据文件');
-  if (files.length !== 2 || !['src/fixtures.ts', 'src/data-design.ts'].every(file => files.includes(file))) {
+  const files = unique(list(data.files, '演示数据文件', designDemoDataFiles.length, relativeFile), file => file, '演示数据文件');
+  if (files.length !== designDemoDataFiles.length || !designDemoDataFiles.every(file => files.includes(file))) {
     return invalidDesign('演示数据应声明 fixtures.ts 和 data-design.ts 两份源码');
   }
   const sources = files.map(name => read(name) ?? invalidDesign('请在稿件包内提供演示数据源码'));
@@ -430,7 +430,7 @@ function parseHandoffStep(value: unknown, remembered: Set<string>): DesignHandof
   if (step.action === 'attach') {
     designRecord(value, '添加文本附件', ['action', 'selector', 'name', 'value']);
     const name = planningText(step.name, '虚构附件名称', 120);
-    if (/[\u0000-\u001f\\/:]/.test(name) || !/\.(txt|md|markdown)$/i.test(name)) {
+    if (!isDesignAttachmentName(name)) {
       invalidDesign('请提供没有目录的文本附件名称');
     }
     return { action: step.action, selector, name, value: handoffValue(step.value) };

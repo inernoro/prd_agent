@@ -232,6 +232,16 @@ public class EmergenceLens
 }
 
 /// <summary>
+/// 一个人置顶的论点，按置顶的先后排。Id 就是这个人的 Id，一人一份；没有这份时用内置的默认几张。
+/// </summary>
+public class EmergenceLensPins
+{
+    public string Id { get; set; } = string.Empty;
+    public List<string> LensIds { get; set; } = new();
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
 /// 一次追问的结果。同一张论点对同一条方向只有一份：Id 由两者算出来，再问一次就是打开它，不重复调用模型。
 /// </summary>
 public class EmergenceProbe

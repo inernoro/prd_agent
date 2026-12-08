@@ -92,6 +92,9 @@ print(json.dumps({'ok': True, 'data': data}))
     const changes = run('changes-index.mjs', '--dir', 'draft', '--to', '3');
     assert.equal(changes.status, 0, changes.stderr);
     assert.deepEqual(JSON.parse(readFileSync(path.join(draft, 'changes', 'index.json'), 'utf8')).from.map(item => [item.version, item.commit]), [[1, v1], [2, v2]]);
+    /* 差异用本地快照算，但摘要里写 CDS 记录的发布提交：G-07 按它核对，写成快照号发布会被退回 */
+    const summary = JSON.parse(readFileSync(path.join(draft, 'changes', 'v2-v3', 'summary.json'), 'utf8'));
+    assert.equal(summary.from.commit, v2); assert.notEqual(summary.from.commit, row.snapshot);
     rmSync(remote, { recursive: true, force: true });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

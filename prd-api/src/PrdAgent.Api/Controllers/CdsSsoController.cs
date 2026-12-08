@@ -29,7 +29,7 @@ public sealed class CdsSsoController(
     private readonly ITimeLimitedDataProtector _flowProtector = protection.CreateProtector("MAP.CdsSso.Flow.v1", settings.Scope).ToTimeLimitedDataProtector();
 
     [HttpGet("start")]
-    public async Task<IActionResult> Start(string? returnUrl, bool switchAccount, CancellationToken ct)
+    public async Task<IActionResult> Start(string? returnUrl, bool switchAccount, CancellationToken ct, bool useCurrentAccount = false)
     {
         if (!settings.IsForRequest(Request)) return NotFound();
         Response.Headers["Referrer-Policy"] = "no-referrer";
@@ -37,7 +37,7 @@ public sealed class CdsSsoController(
         var flow = new CdsSsoFlow(RandomProof(), RandomProof(), RandomProof(), RandomProof(), local);
         try
         {
-            var authorizeUrl = await client.AuthorizationUrlAsync(flow, switchAccount, ct);
+            var authorizeUrl = await client.AuthorizationUrlAsync(flow, switchAccount, ct, useCurrentAccount);
             Response.Cookies.Delete(ReadyCookie, Cookie());
             Response.Cookies.Append(FlowCookie, _flowProtector.Protect(JsonSerializer.Serialize(flow), FlowLifetime), Cookie(FlowLifetime));
             return Redirect(authorizeUrl);

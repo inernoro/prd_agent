@@ -1,7 +1,16 @@
 /**
  * 涌现的固定数据：全部接口被截获，不连后端、不调模型、不写任何真实数据。
- * 几次涌现各停在一种样子：t-talk 在聊，t-run 正在汇聚，t-map 有完整的一棵树，t-big 大到换精简卡。
+ * 几次涌现各停在一种样子：t-talk 在聊，t-run 正在汇聚，t-map 有完整的一棵树，t-big 主方向多到一屏放不下，t-deep 每层拆三条、一路往下想了七层。
  */
+import { readFileSync } from 'node:fs';
+
+/* 什么都没放时首页用的示例文章：读服务端同一份文件，和线上一致。段落按空行切，标题行不算 */
+const SAMPLE = (() => {
+  const [head, ...rest] = readFileSync(new URL('../../prd-api/src/PrdAgent.Api/Resources/emergence-sample.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n').trim().split('\n');
+  const content = rest.join('\n').trim();
+  return { title: head.replace(/^#+/, '').trim(), content, paragraphs: content.split(/\n\s*\n/).map((x) => x.trim()).filter((x) => x && !x.startsWith('#')) };
+})();
+let pinned = [];
 const AT = '2026-12-04T10:00:00Z';
 const TEXT = {
   talk: ['受访者甲：价目表我看过，列了十几行功能，我不知道哪一行跟我有关。', '受访者乙：我们三个人一起审稿，买完才发现基础套餐没有审阅。', '受访者丙：要是一开始就问我几个人用，我十秒就能选好。'],
@@ -22,6 +31,10 @@ const ROOTS = [node('a', '问人数的选择器', { face: 0, notes: [{ id: 'n1',
 const MAP = [seed, ...ROOTS, kid('b1', 'b', '套餐卡片的第一行'), kid('b2', 'b', '买错了能换'), kid('c1', 'c', '咨询次数每周看一眼'),
   node('join', '选完直接给客服看', { nodeType: 'combination', parentId: 'a', parentIds: ['a', 'b'] }), node('dream', '不用选的套餐', { nodeType: 'fantasy', parentId: 'a', parentIds: ['a', 'c'] })];
 const BIG = [seed, ...Array.from({ length: 7 }, (_, i) => node(`r${i}`, `第 ${i + 1} 个主方向的名字`, { face: i })), ...Array.from({ length: 16 }, (_, i) => kid(`k${i}`, `r${i % 7}`, `往下拆的第 ${i + 1} 条`))];
+/* 一条一直往下想到第七层，每层的标题和说明都长，看分栏里会不会被截 */
+const STEPS = [['先找到愿意讲的客户', '用真实的故事', '和同行联名'], ['从订单里筛出名单', '答谢怎么给', '不愿露名怎么办'], ['请数据组本周导出', '销售认领的规则', '先打十个电话试'], ['表里要哪几列', '谁来核对数字', '周五前交'], ['先导出前五十家', '复购次数怎么算', '退款的算不算'], ['用表格，不做对接', '按金额排序', '标出负责的销售']];
+/* 每层拆三条，正中那条接着往下拆，一路到第七层 */
+const DEEP = [seed, ...ROOTS, ...STEPS.flatMap((titles, i) => titles.map((title, k) => node(`d${i + 1}${'abc'[k]}`, title, { parentId: i ? `d${i}b` : 'a', parentIds: [i ? `d${i}b` : 'a'], description: `第 ${i + 2} 层：${title}。说清楚这一步谁来做、做到什么程度才算数，做完看哪个数字。`, unknown: '这一步现在有没有人能接' })))];
 const page = { id: 'site', siteUrl: 'https://fixture.invalid/page.html', entryFile: 'index.html', wrappedAssetType: null, contentShape: 'self-contained-html', requiresPreviewBridge: false };
 export const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#f4efe4"/><text x="300" y="130" font-size="84" font-weight="700" text-anchor="middle" fill="#16324f">几个人用</text><circle cx="300" cy="450" r="210" fill="#ff8f4d"/><text x="300" y="830" font-size="60" text-anchor="middle" fill="#16324f">十秒选好</text></svg>')}`;
 const work = (id, nodeId, kind, state, stateLabel, over = {}) => ({ id, treeId: 't', nodeId, kind, title: '问人数的选择器', state, stateLabel, createdAt: AT, ...over });
@@ -44,6 +57,7 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
     't-talk': detail('t-talk', { messages: MESSAGES }), 't-run': detail('t-run', { run: run({ treeId: 't-run', picked: [ref('talk', 3), ref('service', 2), ref('price', 1), ref('talk', 1)] }) }),
     't-map': detail('t-map', { messages: MESSAGES, nodes: MAP, works: WORKS, probes: PROBES, inherited: { b1: [{ id: 'n9', kind: 'must', text: '手机上十秒看完', fromId: 'b', fromTitle: '把差别写成一句话' }] } }),
     't-big': detail('t-big', { nodes: BIG }),
+    't-deep': detail('t-deep', { nodes: DEEP }),
   };
   const history = [['t-talk', { directions: 0, quote: '两篇文章哪里矛盾？' }], ['t-map', { directions: 3, works: ['web', 'poster', 'plan', 'knowledge'] }], ['t-big', { directions: 7 }], ['t-web', { directions: 4, works: ['web'], page }], ['t-poster', { directions: 4, works: ['poster'], imageUrl: PICTURE }]]
     .flatMap(([id, over]) => [0, 1].map((n) => ({ id: n ? `${id}-${n}` : id, title: n ? '名字很长很长，一行放不下的那一次涌现，看它怎么收' : '客户自己选不出该买哪个', nodeCount: 6, directions: 3, quote: '本月有 214 次套餐咨询，其中 131 次问的是同一句：「两个套餐到底差在哪？」', works: [], updatedAt: AT, ...over })));
@@ -72,7 +86,8 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
         if (method === 'GET') return send(t);
         return send({ updated: true });
       }
-      if (kind === 'lenses') return send({ items: LENSES });
+      if (kind === 'sample') return send(SAMPLE);
+      if (kind === 'lenses') { if (id === 'pins') pinned = body().lensIds ?? []; return send({ items: LENSES, pinned }); }
       if (kind === 'runs' && id.startsWith('go-')) {
         const t = trees[id.slice(3)], past = Date.now() - launched - thinkMs, landed = Math.max(0, Math.min(3, Math.floor(past / 900)));
         if (past > 0) { t.nodes = [seed, ...ROOTS.slice(0, landed)]; t.run = { ...(t.run ?? run({ id, treeId: id.slice(3) })), phase: past < 900 ? 'origin' : 'spread', landed, revision: 2 + landed + (past < 900 ? 0 : 1) }; }

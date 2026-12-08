@@ -176,9 +176,8 @@ import { createAccountProposalsRouter } from './routes/account-proposals.js';
 import { AccountActionError } from './services/account-actions.js';
 import { githubAccountOAuth, googleAccountOAuth, type AccountOAuthDriver } from './services/account-oauth.js';
 import { authCookie, createPasskeyRouter, isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './routes/passkeys.js';
-import { createHostedSsoRouter } from './routes/hosted-sso.js';
+import { createHostedSsoRouter, protectHostedSsoControlBrowser } from './routes/hosted-sso.js';
 import { HostedSso } from './services/hosted-sso.js';
-import { protectControlBrowser } from './middleware/browser-origin.js';
 import { buildAccountSignoutCookie } from './services/account-signout-proof.js';
 import { ACCOUNT_SIGNOUT_PROOF_COOKIE, LEGACY_SESSION_COOKIE, readBrowserCookie, sessionCookieName } from './services/browser-session-cookies.js';
 import { toPublicUser, type CdsUser } from './domain/auth.js';
@@ -1313,6 +1312,7 @@ export function resolveApiLabel(method: string, path: string): string {
     'POST /auth/passkeys/login/verify': '验证免密登录',
     'POST /auth/passkeys/logout-everywhere': '退出所有站点',
     'GET /hosted-sso/panel/status': '查询项目 CDS 登录',
+    'GET /hosted-sso/panel/session': '检查预览登录会话',
     'GET /hosted-sso/panel/start': '跳转项目登录入口',
     'GET /hosted-sso/sites': '列出站点授权',
     'GET /instance-mode': '获取实例模式',
@@ -2497,7 +2497,8 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     next();
   });
-  if (passkeyOrigin && hostSessionCookies) app.use(protectControlBrowser(passkeyOrigin));
+  let resolvePanelSso: () => HostedSso | undefined = () => undefined;
+  if (passkeyOrigin && hostSessionCookies) app.use(protectHostedSsoControlBrowser(passkeyOrigin, () => resolvePanelSso()));
   // SSE 长连接计数（2026-10-08 卡顿复盘，药方第 1 步）：挂在所有路由之前，一处覆盖
   // 全部 text/event-stream 端点；非 SSE 响应只多两个闭包。数据见
   // GET /api/cds-system/diagnostics/main-thread 的 mainThread.sseOpen / sse。
@@ -3242,6 +3243,9 @@ export function createServer(deps: ServerDeps): express.Express {
     }));
     const sso = new HostedSso(passkeyOrigin, deps.stateService, authService,
       () => deps.getPublishedRoutes?.() ?? [], authStore.oidcArtifacts);
+    if (authStore.oidcArtifacts && Number(process.versions.node.split('.')[0]) >= 22) {
+      resolvePanelSso = () => acceptingPasskeys() ? sso : undefined;
+    }
     app.use('/api', createHostedSsoRouter({
       sso, auth: authService, state: deps.stateService, accepting: acceptingPasskeys, oidcStore: authStore.oidcArtifacts,
     }));

@@ -1,4 +1,14 @@
 import type { IncomingMessage } from 'node:http';
+import { readFileSync } from 'node:fs';
+
+const v13PanelSource = readFileSync(new URL('./widget-v13/cds-panel.js', import.meta.url), 'utf8');
+const v13HoleSource = readFileSync(new URL('./widget-v13/cds-hole.js', import.meta.url), 'utf8');
+const v13Styles = readFileSync(new URL('./widget-v13/cds-panel.css', import.meta.url), 'utf8');
+const v13IntegrationStyles = `
+.cds-panel { overflow-y: auto; overscroll-behavior: contain; }
+.cds-log-source { max-width: 100%; padding: 4px 8px; margin: 2px 0; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+`;
 
 /** API HTML 是应用产物，fetch 正文也可能进入 srcDoc 或离线文件，均保持原字节。 */
 export function isPreviewWidgetNavigation(req: Pick<IncomingMessage, 'method' | 'headers' | 'url'>): boolean {
@@ -44,7 +54,7 @@ export function buildWidgetScript(
   const safeSha = String(initialSha || '').replace(/[^a-fA-F0-9]/g, '').slice(0, 40);
   const safeMode = String(initialModeLabel || '').replace(/[^一-龥A-Za-z]/g, '').slice(0, 8);
   const bridgeEnabled = process.env.CDS_BRIDGE_ENABLED === '1';
-  const mobileIdleBadge = '#cds-widget .cds-badge:not(:is(.is-expanded,.is-syncing,.is-sync-success,.is-sync-error))';
+  const mobileIdleBadge = '#cds-widget .cds-badge:not(:is(.cds-badge--compact,.is-expanded,.is-syncing,.is-sync-success,.is-sync-error,.has-delivery))';
 
   return `
 <script data-cds-widget>
@@ -57,6 +67,9 @@ export function buildWidgetScript(
   var BRIDGE_ENABLED=${bridgeEnabled ? 'true' : 'false'};
   var DEPLOY_MODE_LABEL='${safeMode}';
   var HOSTED_CDS=${hostedCds ? 'true' : 'false'};
+
+${v13HoleSource}
+${v13PanelSource}
 
   // ── Styles ──
   var css=document.createElement('style');
@@ -73,59 +86,106 @@ export function buildWidgetScript(
     .cds-ai-badge-stop:hover{background:rgba(248,81,73,0.3);border-color:#f85149;color:#fff}
     .cds-ai-badge-stop:disabled{opacity:0.5;cursor:wait}
     .cds-ai-badge-dot{width:6px;height:6px;border-radius:50%;background:#60a5fa;box-shadow:0 0 6px #60a5fa;animation:cds-blink 1.5s ease-in-out infinite}
-    #cds-widget{--cds-safe-top:env(safe-area-inset-top,0px);--cds-safe-right:env(safe-area-inset-right,0px);--cds-safe-bottom:env(safe-area-inset-bottom,0px);--cds-safe-left:env(safe-area-inset-left,0px);position:fixed;left:12px;bottom:12px;z-index:99999;font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;color:#e2e8f0;user-select:none;font-size:12px}
+    #cds-widget{--cds-safe-top:env(safe-area-inset-top,0px);--cds-safe-right:env(safe-area-inset-right,0px);--cds-safe-bottom:env(safe-area-inset-bottom,0px);--cds-safe-left:env(safe-area-inset-left,0px);--cds-control-size:44px;--cds-ring-size:28px;
+      --cds-surface:#1c1c1c;--cds-control:#292929;--cds-control-hover:#363636;--cds-border:#484848;--cds-text:#f4f4f2;--cds-muted:#b6b6b0;--cds-accent:#deded9;--cds-danger:#ffb4a7;--cds-warn:#f2c38f;--cds-ring-edge:#f5f5f1;--cds-ring-shade:#a1a19a;--cds-ring-halo:rgba(245,245,241,.22);
+      position:fixed;left:12px;bottom:12px;z-index:99999;font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;color:var(--cds-text);user-select:none;font-size:12px}
     #cds-widget *{box-sizing:border-box}
-    #cds-widget:not([data-cds-connection="connected"]) .cds-badge{background:rgba(130,95,25,.9);border-color:rgba(240,136,62,.5)}
-    #cds-widget .cds-badge{position:relative;display:inline-flex;flex-direction:column;align-items:stretch;padding:5px 10px;border-radius:8px;background:rgba(35,134,54,0.85);backdrop-filter:blur(8px);border:1px solid rgba(63,185,80,0.3);box-shadow:0 2px 8px rgba(0,0,0,0.25);cursor:grab;line-height:1;overflow:hidden;transition:background .22s ease,border-color .22s ease,box-shadow .22s ease}
+    [data-theme="light"] #cds-widget{--cds-surface:#faf9f6;--cds-control:#efeee9;--cds-control-hover:#e5e3dd;--cds-border:#cac8c0;--cds-text:#20201d;--cds-muted:#5d5b53;--cds-accent:#34332e;--cds-danger:#9f3028;--cds-warn:#80501f;--cds-ring-edge:#474641;--cds-ring-shade:#77756b;--cds-ring-halo:rgba(45,44,39,.22)}
+    #cds-widget .cds-badge{position:relative;display:inline-flex;height:var(--cds-control-size);flex-direction:column;align-items:stretch;justify-content:center;padding:0 10px;border-radius:10px;background:var(--cds-control);box-shadow:inset 0 0 0 1px var(--cds-border),0 2px 8px rgba(0,0,0,.20);cursor:grab;line-height:1;overflow:hidden;transition:background .22s ease,box-shadow .22s ease}
     #cds-widget .cds-badge:active{cursor:grabbing}
     #cds-widget .cds-badge::before{content:'';position:absolute;inset:0;pointer-events:none;opacity:0}
-    #cds-widget .cds-badge.is-syncing{background:rgba(17,24,39,0.94);border-color:rgba(148,163,184,0.4);box-shadow:0 8px 24px rgba(15,23,42,0.35),inset 0 1px 0 rgba(255,255,255,0.05)}
     #cds-widget .cds-badge.is-syncing::before{opacity:1;background:linear-gradient(120deg,transparent 0%,rgba(255,255,255,0.1) 42%,transparent 72%);animation:cds-sync-sweep 1.7s ease-in-out infinite}
-    #cds-widget .cds-badge.is-sync-success{background:rgba(19,41,28,0.95);border-color:rgba(63,185,80,0.45)}
-    #cds-widget .cds-badge.is-sync-error{background:rgba(52,23,27,0.95);border-color:rgba(248,81,73,0.45)}
-    #cds-widget .cds-badge.is-hosted-cds{background:rgba(12,46,30,0.96);border-color:rgba(74,222,128,0.34);box-shadow:0 2px 10px rgba(0,0,0,0.35),inset 0 1px 0 rgba(255,255,255,0.05)}
-    #cds-widget .cds-badge.is-hosted-cds .cds-sha{background:rgba(74,222,128,0.14);border-color:rgba(74,222,128,0.32);color:#dcfce7}
-    #cds-widget .cds-hosted-label{font-size:10px;font-weight:700;letter-spacing:0.06em;padding:2px 6px;border-radius:4px;background:rgba(74,222,128,0.16);border:1px solid rgba(74,222,128,0.34);color:#bbf7d0;white-space:nowrap}
-    #cds-widget .cds-hosted-note{font-size:10px;color:#86efac;opacity:0.85;white-space:nowrap}
-    #cds-widget .cds-hosted-panel-note{margin-top:2px;padding:6px 8px;border-radius:6px;background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.22);font-size:10px;line-height:1.5;color:#bbf7d0}
+    #cds-widget .cds-badge.is-sync-error{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cds-border),var(--cds-danger) 50%)}
+    #cds-widget .cds-hosted-label{font-size:10px;font-weight:700;padding:3px 6px;border-radius:4px;background:var(--cds-surface);color:var(--cds-accent);white-space:nowrap}
+    #cds-widget .cds-hosted-note{font-size:10px;color:var(--cds-muted);white-space:nowrap}
+    #cds-widget .cds-hosted-panel-note{margin:8px 0;font-size:11px;line-height:1.5;color:var(--cds-muted)}
     #cds-widget .cds-badge-main{position:relative;z-index:1;display:flex;align-items:center;gap:6px}
-    #cds-widget .cds-badge--compact{padding:0;width:36px;height:36px;border-radius:18px;align-items:center;justify-content:center;cursor:pointer}
-    #cds-widget .cds-badge--compact button{display:flex;align-items:center;justify-content:center;width:36px;height:36px;margin:0;padding:0;border:none;background:transparent;color:#e2e8f0;cursor:pointer}
-    #cds-widget .cds-badge--compact .cds-compact-sha{position:absolute;right:-2px;bottom:-2px;font-size:8px;line-height:1;padding:1px 3px;border-radius:4px;background:rgba(56,139,253,0.9);color:#fff;font-family:ui-monospace,SFMono-Regular,monospace;pointer-events:none}
+    #cds-widget .cds-badge.cds-badge--compact{width:var(--cds-control-size);padding:0;border-radius:50%;overflow:visible;background:transparent;box-shadow:none}
+    #cds-widget .cds-badge--compact .cds-ring-button{position:relative;width:var(--cds-control-size);height:var(--cds-control-size);border-radius:50%;padding:0;opacity:1}
+    #cds-widget .cds-ring-outline{position:absolute;inset:0;margin:auto;width:var(--cds-ring-size);height:var(--cds-ring-size);pointer-events:none}
+    #cds-widget .cds-ring-outline::before,#cds-widget .cds-ring-outline::after{content:'';position:absolute;inset:0;border-radius:50%}
+    #cds-widget .cds-ring-outline::before{background:linear-gradient(145deg,var(--cds-ring-edge) 15%,var(--cds-ring-shade) 85%);mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 2px))}
+    #cds-widget .cds-ring-outline::after{box-shadow:0 0 5px var(--cds-ring-halo);transition:box-shadow .18s ease}
+    #cds-widget .cds-ring-button:hover .cds-ring-outline::after{box-shadow:0 0 8px var(--cds-ring-halo)}
+    #cds-widget .cds-collapse-ghost{position:fixed;pointer-events:none;transform-origin:bottom left}
+    @media (prefers-reduced-motion:reduce){#cds-widget .cds-ring-outline::after{transition:none}}
     #cds-widget .cds-badge-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
     #cds-widget .cds-badge.is-syncing .cds-badge-icon svg{animation:cds-spin .95s linear infinite}
     #cds-widget .cds-branch{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #cds-widget .cds-tag{font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,0.15);margin-left:2px}
-    #cds-widget .cds-sha{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:5px;background:rgba(56,139,253,0.18);color:#dbeafe;font-family:ui-monospace,SFMono-Regular,monospace;letter-spacing:0.6px;border:1px solid rgba(56,139,253,0.32)}
-    #cds-widget .cds-mode{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:5px;letter-spacing:0.3px;background:rgba(255,255,255,0.12);color:#e6edf3}
-    #cds-widget .cds-mode.fast{background:rgba(34,197,94,0.20);color:#86efac;border:1px solid rgba(34,197,94,0.36)}
-    #cds-widget .cds-mode.source{background:rgba(245,158,11,0.20);color:#fcd34d;border:1px solid rgba(245,158,11,0.36)}
-    #cds-widget .cds-sync-chip{display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:999px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.12);font-size:9px;color:#f8fafc;letter-spacing:0.2px}
-    #cds-widget .cds-sync-chip.done{background:rgba(63,185,80,0.16);border-color:rgba(63,185,80,0.34);color:#bef3c0}
-    #cds-widget .cds-sync-chip.error{background:rgba(248,81,73,0.18);border-color:rgba(248,81,73,0.34);color:#ffb4ae}
+    #cds-widget .cds-sha{font-size:11px;font-weight:600;padding:3px 6px;border-radius:5px;background:var(--cds-surface);color:var(--cds-accent);letter-spacing:.35px}
+    #cds-widget .cds-mode{font-size:10.5px;font-weight:600;padding:3px 6px;border-radius:5px;background:var(--cds-surface);color:var(--cds-muted)}
+    #cds-widget .cds-sync-chip{display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:999px;border:1px solid var(--cds-border);background:var(--cds-surface);font-size:9px;color:var(--cds-accent);letter-spacing:.2px}
+    #cds-widget .cds-sync-chip.error{color:var(--cds-danger)}
     #cds-widget .cds-sync-chip .cds-spinner{width:8px;height:8px;border-width:1.5px}
     #cds-widget .cds-sync-rail{position:absolute;left:0;right:0;bottom:0;height:2px;background:rgba(255,255,255,0.08);overflow:hidden}
-    #cds-widget .cds-sync-rail span{display:block;height:100%;width:0;background:linear-gradient(90deg,#e5e7eb 0%,#93c5fd 45%,#3fb950 100%);box-shadow:0 0 10px rgba(147,197,253,0.5);transition:width .24s ease}
+    #cds-widget .cds-sync-rail span{display:block;height:100%;width:0;background:var(--cds-accent);transition:width .24s ease}
     #cds-widget .cds-badge.is-sync-error .cds-sync-rail span{background:linear-gradient(90deg,#fecaca 0%,#f87171 100%);box-shadow:0 0 10px rgba(248,81,73,0.45)}
-    #cds-widget .cds-status-row{display:flex;align-items:center;gap:6px;margin-bottom:4px}
     #cds-widget .cds-status-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
-    #cds-widget .cds-status-dot.cds-status-blink{animation:cds-blink 1.5s ease-in-out infinite;box-shadow:0 0 6px currentColor}
-    @keyframes cds-blink{0%,100%{opacity:1}50%{opacity:0.3}}
-    #cds-widget .cds-commit-sha{font-size:12px;font-weight:600;padding:2px 8px;border-radius:5px;background:rgba(56,139,253,0.18);color:#dbeafe;font-family:ui-monospace,SFMono-Regular,monospace;letter-spacing:0.6px;border:1px solid rgba(56,139,253,0.32);margin-left:auto;flex-shrink:0}
     #cds-widget .cds-commit-msg{font-size:10px;color:#8b949e;margin-bottom:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
     #cds-widget button{display:flex;align-items:center;justify-content:center;padding:2px;border-radius:4px;border:none;background:transparent;color:inherit;cursor:pointer;opacity:0.6}
     #cds-widget button:hover{opacity:1}
-    #cds-widget button:focus-visible{outline:2px solid #93c5fd;outline-offset:2px;opacity:1}
-    #cds-widget .cds-panel{margin-bottom:4px;padding:10px 12px;border-radius:8px;background:rgba(22,27,34,0.95);backdrop-filter:blur(12px);border:1px solid rgba(63,185,80,0.3);box-shadow:0 4px 16px rgba(0,0,0,0.4);min-width:260px;width:max-content;max-width:min(480px,calc(100vw - 40px));overflow:hidden}
-    #cds-widget .cds-panel-header{display:flex;min-height:36px;align-items:center;justify-content:space-between;gap:12px;margin:-6px -6px 8px;padding:2px 2px 8px 6px;border-bottom:1px solid rgba(148,163,184,0.16)}
-    #cds-widget .cds-panel-title{font-size:11px;font-weight:600;color:#f8fafc}
-    #cds-widget .cds-panel-close{width:36px;height:36px;flex-shrink:0;border:1px solid rgba(148,163,184,0.22);background:rgba(255,255,255,0.04)}
+    #cds-widget button:focus-visible{outline:2px solid var(--cds-accent);outline-offset:2px;opacity:1}
+    #cds-widget .cds-panel{margin-bottom:6px;padding:12px;border-radius:14px;background:var(--cds-surface);border:1px solid var(--cds-border);box-shadow:0 8px 30px rgba(0,0,0,.21);min-width:260px;width:330px;max-width:calc(100vw - 24px);max-height:calc(100vh - 76px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;font:12px/1.45 system-ui,sans-serif}
+    #cds-widget .cds-panel-header{position:sticky;top:-12px;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-6px -6px 9px;padding:4px 4px 6px 6px;background:var(--cds-surface)}
+    #cds-widget .cds-panel-title{font-size:14px;font-weight:650;color:var(--cds-text)}
+    #cds-widget .cds-panel-close{width:36px;height:36px;flex-shrink:0;background:var(--cds-control);opacity:1}
+    #cds-widget .cds-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+    #cds-widget .cds-shortcut{display:flex;align-items:center;gap:7px;min-height:44px;padding:5px 9px;border:1px solid var(--cds-border);border-radius:9px;background:var(--cds-control);color:var(--cds-text);font-weight:600;text-decoration:none}
+    #cds-widget .cds-shortcut:hover{background:var(--cds-control-hover)}
+    #cds-widget .cds-shortcut:focus-visible{outline:2px solid var(--cds-accent);outline-offset:2px}
+    #cds-widget .cds-shortcut .cds-icon{width:15px;height:15px;flex-shrink:0;color:var(--cds-accent)}
+    #cds-widget .cds-shortcut .cds-icon:last-child{width:11px;height:11px;margin-left:auto;color:var(--cds-muted)}
+    #cds-widget .cds-overview{margin-bottom:8px;padding:9px 10px;border:1px solid var(--cds-border);border-radius:9px;background:var(--cds-control)}
+    #cds-widget .cds-overview-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    #cds-widget .cds-overview-status{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--cds-accent)}
+    #cds-widget .cds-overview-status[data-status="error"]{color:var(--cds-danger)}
+    #cds-widget .cds-overview-status .cds-status-dot{background:currentColor}
+    #cds-widget .cds-overview .cds-commit-msg{font-size:11px;color:var(--cds-muted);margin:4px 0 0}
+    #cds-widget .cds-delivery{padding:8px 9px;margin-bottom:8px;border:1px solid var(--cds-border);border-radius:9px}
+    #cds-widget .cds-delivery-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+    #cds-widget .cds-delivery-top strong{font-size:12px}
+    #cds-widget .cds-delivery-version{color:var(--cds-muted);font-size:11px;white-space:nowrap}
+    #cds-widget .cds-version-label{color:var(--cds-muted)}
+    #cds-widget .cds-delivery p{margin:4px 0 0;color:var(--cds-muted);font-size:11px}
+    #cds-widget .cds-delivery a{display:inline-block;margin-top:5px;color:var(--cds-accent)}
+    #cds-widget .cds-delivery,#cds-widget .cds-pipeline-chip{color:var(--cds-accent)}
+    #cds-widget [data-delivery-tone="failed"]{color:var(--cds-danger);border-color:color-mix(in srgb,var(--cds-danger),var(--cds-border) 55%)}
+    #cds-widget .cds-pipeline-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 6px;border:1px solid var(--cds-border);border-radius:6px;background:var(--cds-surface);white-space:nowrap;font-size:10px;line-height:1}
+    #cds-widget .is-compact .cds-pipeline-chip{min-height:var(--cds-ring-size);padding:4px 9px;border-radius:8px;font:600 12px/1.25 system-ui,sans-serif}
+    #cds-widget .cds-copy-btn,#cds-widget .cds-retry-btn{min-height:28px;gap:5px;padding:3px 7px;border-radius:6px;color:var(--cds-accent);font-size:11px;opacity:1}
+    #cds-widget .cds-copy-btn:hover,#cds-widget .cds-retry-btn:hover,#cds-widget .cds-panel-close:hover{background:var(--cds-control-hover)}
+    #cds-widget .cds-notice{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;color:var(--cds-warn)}
+    #cds-widget .cds-entry{display:flex;align-items:center;gap:6px;min-height:44px;border-bottom:1px solid var(--cds-border)}
+    #cds-widget .cds-entry:last-child{border-bottom:0}
+    #cds-widget .cds-entry-link{display:flex;align-items:center;gap:8px;min-width:0;min-height:44px;flex:1;color:var(--cds-text);text-decoration:none;border-radius:6px}
+    #cds-widget .cds-entry-link:hover{color:var(--cds-accent)}
+    #cds-widget .cds-entry-link>span{display:grid;min-width:0}
+    #cds-widget .cds-entry-link strong,#cds-widget .cds-entry-link small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #cds-widget .cds-entry-link strong{font-weight:600}
+    #cds-widget .cds-entry-link small,#cds-widget .cds-entry-empty{color:var(--cds-muted);font-size:11px}
+    #cds-widget .cds-entry-link>svg{flex-shrink:0;color:var(--cds-muted)}
+    #cds-widget .cds-panel-fold{border-top:1px solid var(--cds-border)}
+    #cds-widget .cds-panel-fold>summary{padding:8px 0;cursor:pointer;color:var(--cds-text);font-weight:550}
+    #cds-widget .cds-panel-fold>summary:hover{color:var(--cds-accent)}
+    #cds-widget .cds-tool-list{display:grid;gap:4px;margin:2px 0 8px}
+    #cds-widget .cds-tool-list .cds-log-btn{width:100%;min-height:32px;justify-content:flex-start;gap:6px;padding:4px 8px;opacity:1}
+    #cds-widget .cds-panel-feedback{font-size:11px;color:var(--cds-accent)}
+    #cds-widget .cds-badge-actions{display:flex;align-items:stretch;width:max-content}
+    #cds-widget .cds-badge-actions.is-compact{align-items:center;gap:4px}
+    #cds-widget .cds-badge-actions.has-site-login{--cds-badge-radius:10px;border-radius:var(--cds-badge-radius);box-shadow:0 2px 8px rgba(0,0,0,.20)}
+    #cds-widget .cds-badge-actions.has-site-login .cds-badge:not(.cds-badge--compact){border-radius:var(--cds-badge-radius) 0 0 var(--cds-badge-radius);box-shadow:inset 0 0 0 1px var(--cds-border)}
+    #cds-widget .cds-login-button{min-height:var(--cds-control-size);flex-shrink:0;gap:5px;padding:0 11px;border:1px solid var(--cds-border);border-left:0;border-radius:0 var(--cds-badge-radius) var(--cds-badge-radius) 0;background:var(--cds-surface);color:var(--cds-text);font:600 12px system-ui,sans-serif;white-space:nowrap;opacity:1}
+    #cds-widget .cds-login-button:hover{background:var(--cds-control-hover)}
+    #cds-widget .cds-login-button svg{width:16px;height:16px;flex-shrink:0;color:var(--cds-accent)}
+    #cds-widget .cds-badge-actions.has-site-login.is-compact{box-shadow:none}
+    #cds-widget .is-compact .cds-login-button{border:1px solid var(--cds-border);border-radius:var(--cds-badge-radius)}
     #cds-widget .cds-sync-panel{margin-bottom:8px;padding:7px 8px 8px;border-radius:7px;background:rgba(255,255,255,0.03);border:1px solid rgba(148,163,184,0.16)}
     #cds-widget .cds-sync-panel.done{background:rgba(63,185,80,0.06);border-color:rgba(63,185,80,0.26)}
     #cds-widget .cds-sync-panel.error{background:rgba(248,81,73,0.06);border-color:rgba(248,81,73,0.26)}
-    #cds-widget .cds-sync-panel-head{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:10px;color:#cbd5e1}
-    #cds-widget .cds-sync-panel-head strong{color:#f8fafc;font-weight:600}
-    #cds-widget .cds-sync-percent{margin-left:auto;color:#e2e8f0}
+    #cds-widget .cds-sync-panel-head{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:10px;color:var(--cds-muted)}
+    #cds-widget .cds-sync-panel-head strong{color:var(--cds-text);font-weight:600}
+    #cds-widget .cds-sync-percent{margin-left:auto;color:var(--cds-accent)}
     #cds-widget .cds-sync-panel .cds-sync-rail{position:static;height:4px;border-radius:999px;background:rgba(255,255,255,0.06)}
     #cds-widget .cds-sync-panel .cds-sync-rail span{border-radius:999px}
     #cds-widget .cds-deploy-btn{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;border:1px solid #30363d;background:#21262d;color:#c9d1d9;font-size:11px;cursor:pointer;flex:1;min-width:0;opacity:1;white-space:nowrap}
@@ -151,25 +211,33 @@ export function buildWidgetScript(
     #cds-widget .cds-mode-select{font-size:10px;padding:2px 4px;border-radius:4px;border:1px solid #30363d;background:#161b22;color:#c9d1d9;cursor:pointer;flex:1;min-width:0}
     #cds-widget .cds-mode-select:hover{border-color:#58a6ff}
     #cds-widget .cds-mode-select:focus{outline:none;border-color:#58a6ff}
+    #cds-widget .cds-panel .cds-deploy-btn,#cds-widget .cds-panel .cds-log-btn,#cds-widget .cds-panel .cds-mode-select,#cds-widget .cds-panel .cds-log-panel{background:var(--cds-control);border-color:var(--cds-border);color:var(--cds-text)}
+    #cds-widget .cds-panel .cds-deploy-btn:hover,#cds-widget .cds-panel .cds-log-btn:hover,#cds-widget .cds-panel .cds-mode-select:hover{background:var(--cds-control-hover)}
+    #cds-widget .cds-panel .cds-mode-select:focus-visible{outline:2px solid var(--cds-accent);outline-offset:2px}
     @media (max-width:640px){
       #cds-widget{width:max-content;max-width:calc(100vw - 24px)}
-      #cds-widget .cds-badge{max-width:calc(100vw - 24px);padding:4px 6px}
+      #cds-widget .cds-badge{max-width:calc(100vw - 24px);padding:0 6px}
+      #cds-widget .cds-badge-actions.has-site-login{--cds-badge-radius:12px}
+      #cds-widget .is-compact .cds-login-button{min-height:44px}
       ${mobileIdleBadge}{width:44px;height:44px;min-width:44px;max-width:44px;padding:0;border-radius:12px}
       ${mobileIdleBadge} .cds-badge-main{width:100%;height:100%;justify-content:center;gap:0}
       ${mobileIdleBadge} .cds-badge-main>:not(button[data-action="toggle"]){display:none}
       ${mobileIdleBadge} button[data-action="toggle"]{width:44px;height:44px;padding:0;opacity:1}
       #cds-widget .cds-branch,#cds-widget .cds-mode,#cds-widget .cds-tag{display:none}
       #cds-widget .cds-hosted-label,#cds-widget .cds-hosted-note{display:none}
+      #cds-widget .has-site-login .has-delivery .cds-sha{display:none}
       #cds-widget .cds-panel{width:calc(100vw - 24px);min-width:min(260px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100vh - 176px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
-      #cds-widget .cds-panel-header{position:sticky;top:-10px;z-index:2;background:rgba(22,27,34,0.98)}
       #cds-widget .cds-panel-close{width:44px;height:44px}
       #cds-widget button{min-width:44px;min-height:44px}
+      #cds-widget .cds-panel .cds-copy-btn,#cds-widget .cds-panel .cds-retry-btn{min-height:44px}
+      #cds-widget .cds-panel-fold>summary{min-height:44px;padding-block:12px}
+      #cds-widget .cds-tool-list .cds-log-btn{min-height:44px}
       #cds-widget .cds-deploy-btn{min-width:0}
       #cds-widget .cds-mode-select{min-height:44px}
     }
     #cds-widget .cds-spinner{display:inline-block;width:11px;height:11px;border:2px solid #30363d;border-top-color:#58a6ff;border-radius:50%;animation:cds-spin .8s linear infinite;flex-shrink:0}
     #cds-widget .cds-step{display:flex;align-items:center;gap:4px;font-size:10px;color:#8b949e}
-    #cds-widget .cds-step.done{color:#3fb950}
+    #cds-widget .cds-step.done{color:var(--cds-accent)}
     #cds-widget .cds-step.error{color:#f85149}
     #cds-widget .cds-icon{flex-shrink:0;width:13px;height:13px}
     #cds-bridge-ops{position:fixed;z-index:99999;min-width:280px;max-width:380px;padding:0;border-radius:10px;background:rgba(22,27,34,0.95);backdrop-filter:blur(12px);border:1px solid rgba(96,165,250,0.3);box-shadow:0 4px 20px rgba(0,0,0,0.4);font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;font-size:12px;color:#e2e8f0;overflow:hidden;transition:opacity 0.3s,transform 0.3s}
@@ -211,16 +279,48 @@ export function buildWidgetScript(
   var ICON_COPY='<svg viewBox="0 0 16 16" fill="currentColor" style="width:12px;height:12px"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 010 1.5h-1.5a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-1.5a.75.75 0 011.5 0v1.5A1.75 1.75 0 019.25 16h-7.5A1.75 1.75 0 010 14.25v-7.5z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0114.25 11h-7.5A1.75 1.75 0 015 9.25v-7.5zm1.75-.25a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-7.5a.25.25 0 00-.25-.25h-7.5z"/></svg>';
   var ICON_EXPAND='<svg viewBox="0 0 16 16" fill="currentColor" style="width:12px;height:12px"><path d="M3.25 1A2.25 2.25 0 001 3.25v2a.75.75 0 001.5 0v-2a.75.75 0 01.75-.75h2a.75.75 0 000-1.5h-2zm9.5 0a.75.75 0 000 1.5h2a.75.75 0 01.75.75v2a.75.75 0 001.5 0v-2A2.25 2.25 0 0014.75 1h-2zM2.5 10.75a.75.75 0 00-1.5 0v2A2.25 2.25 0 003.25 15h2a.75.75 0 000-1.5h-2a.75.75 0 01-.75-.75v-2zm13 0a.75.75 0 00-1.5 0v2a.75.75 0 01-.75.75h-2a.75.75 0 000 1.5h2A2.25 2.25 0 0015.5 12.75v-2z"/></svg>';
 
+  var ICON_LOGIN='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M3 12h12m-5-5 5 5-5 5"/></svg>';
+  var ICON_OPEN_ENTRY='<svg aria-hidden="true" class="cds-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7m0-7-10 10m7 0v7H4V6h7"/></svg>';
+
   // ── State ──
   var expanded=false;
+  var siteLoginEntry;
   var siteSignInEnabled=false;
+  var siteSignInCheck=0;
   // 手机上整条徽章压在业务内容上（2026-09-14 稳定冒烟：移动首页底部被分支状态条遮挡）。
-  // 窄屏进入 4 秒后收成 36px 的圆形小钮，只在用户点它时展开；桌面端不受影响。
+  // 窄屏闲置后自动收起，桌面端由用户主动收起。
   var compact=false;
   var compactTimer=null;
   var deploying=false;
   var deployProfileId=null;
   var profiles=[];
+  var previewEntries=[];
+  var consoleOrigin='';
+  var projectId='';
+  var v13Host=null;
+  var v13Panel=null;
+  var v13Root=null;
+  var v13Dispose=null;
+  var v13Log='';
+  var v13DeployNotice='';
+  var v13RollbackPending=false;
+  var v13Payload='';
+  var v13VisibleDelivery=null;
+  var v13StageShownAt=0;
+  var v13StageTimer=null;
+  var v13LastPush='';
+  var v13PushNotice='';
+  var v13PushTimer=null;
+  var v13RetryTarget='';
+  var v13LogSequence=0;
+  var v13LogKey='';
+  var v13LastFrame=null;
+  var deliveryFacts={};
+  var liveDeliverySnapshot=null;
+  var activeDeliveryTarget='';
+  var deliveryNoticeTimer=null;
+  var completedDeliveryTarget='';
+  var panelFolds={preview:false,logs:false,deployment:false};
   var branchStatus='';
   var branchConnectionState='connecting';
   var commitSha='${safeSha}';
@@ -230,6 +330,7 @@ export function buildWidgetScript(
   var resultMsg='';
   var resultOk=true;
   var logProfileId=null;
+  var logReadSequence=0;
   var logContent='';
   var logLoading=false;
   var logModalOpen=false;
@@ -481,6 +582,7 @@ export function buildWidgetScript(
 
   function initBranchStream(){
     invalidateBranchInfoRefresh();
+    liveDeliverySnapshot=null;
     if(branchStreamRetryTimer){clearTimeout(branchStreamRetryTimer);branchStreamRetryTimer=null;}
     if(branchEventSource)branchEventSource.close();
     var source;
@@ -490,7 +592,10 @@ export function buildWidgetScript(
       if(branchEventSource!==source)return;
       try{
         var transport=JSON.parse(msg.data);
-        if(transport.state!=='connected')invalidateBranchInfoRefresh();
+        if(transport.state!=='connected'){
+          invalidateBranchInfoRefresh();
+          liveDeliverySnapshot=null;
+        }
         if(transport.state==='connected'){
           if(branchConnectionState!=='connecting'&&branchConnectionState!=='connected')branchConnectionState='refreshing';
         }
@@ -513,12 +618,8 @@ export function buildWidgetScript(
         if(!branch||branch.id!==BRANCH_ID)return;
         branchStatus=branch.status||branchStatus;
         branchTags=branch.tags||branchTags;
-        if(evt.source==='github-webhook'){
-          activateSync(14,'收到 GitHub 更新，正在刷新预览',branch.githubCommitSha||'');
-          queueBranchInfoRefresh(900);
-        }else{
-          render();
-        }
+        if(evt.source==='github-webhook')queueBranchInfoRefresh(120);
+        render();
       }catch(e){}
     });
 
@@ -529,9 +630,12 @@ export function buildWidgetScript(
         if(!evt||evt.branchId!==BRANCH_ID)return;
         var patch=evt.patch||{};
         if(patch.tags)branchTags=patch.tags;
-        if(patch.githubCommitSha||patch.githubRepoFullName){
-          activateSync(16,'收到 GitHub 更新，正在刷新预览',patch.githubCommitSha||'');
-          queueBranchInfoRefresh(900);
+        if(evt.branch&&evt.branch.id===BRANCH_ID&&'runningCommitSha' in evt.branch){
+          liveDeliverySnapshot=evt.branch;
+          render();
+        }else if(!Object.keys(patch).length||'githubCommitSha' in patch||'ciImageStatus' in patch||'ciDiagnosis' in patch||'ciTargetSha' in patch||'lastDeployDispatchStatus' in patch){
+          liveDeliverySnapshot=null;
+          queueBranchInfoRefresh(1100);
         }else{
           render();
         }
@@ -543,6 +647,7 @@ export function buildWidgetScript(
       try{
         var evt=JSON.parse(msg.data);
         if(!evt||evt.branchId!==BRANCH_ID)return;
+        if(evt.branch&&evt.branch.id===BRANCH_ID&&'runningCommitSha' in evt.branch)liveDeliverySnapshot=evt.branch;
         syncFromBranchStatus(evt.status,evt.previousStatus||'');
         if(evt.status==='running'||evt.status==='error'||evt.status==='starting'||evt.status==='building'){
           queueBranchInfoRefresh(evt.status==='running'?180:700);
@@ -564,12 +669,14 @@ export function buildWidgetScript(
       try{
         var evt=JSON.parse(msg.data);
         if(!evt||evt.branchId!==BRANCH_ID)return;
+        liveDeliverySnapshot=null;deliveryFacts={};commitSha='';branchStatus='';
         finishSync(false,'分支已被移除');
       }catch(e){}
     });
 
     source.onerror=function(){
       if(branchEventSource!==source)return;
+      liveDeliverySnapshot=null;
       if(branchConnectionState!=='forbidden'&&branchConnectionState!=='unavailable')branchConnectionState='reconnecting';
       render();
       invalidateBranchInfoRefresh();
@@ -585,6 +692,8 @@ export function buildWidgetScript(
   var root=document.createElement('div');
   root.id='cds-widget';
   root.setAttribute('data-cds-widget-root','');
+  var widgetContent=document.createElement('div');
+  root.appendChild(widgetContent);
   document.body.appendChild(root);
 
   // ── Drag support ──
@@ -603,30 +712,64 @@ export function buildWidgetScript(
   }
   function scheduleMobileCompact(delayMs){
     if(compactTimer){clearTimeout(compactTimer);compactTimer=null;}
-    if(!isMobileViewport()||expanded)return;
+    if(!isMobileViewport()||expanded||compact||v13Panel)return;
     compactTimer=setTimeout(function(){
       compactTimer=null;
-      if(!isMobileViewport()||expanded)return;
+      if(!isMobileViewport()||expanded||compact||v13Panel)return;
+      if(root.contains(document.activeElement)){scheduleMobileCompact(delayMs);return;}
       compact=true;
-      render();
+      renderCollapsed();
     },delayMs);
   }
 
   var pos={x:defaultWidgetLeft(),y:defaultWidgetBottom()};
   var panelOrigin=null;
   function setPanelExpanded(value){
-    if(value&&!expanded){
-      panelOrigin={x:pos.x,y:pos.y};
-      fetch('/_cds/api/hosted-sso/panel/status',{credentials:'omit',cache:'no-store'}).then(function(response){
-        return response.ok?response.json():null;
-      }).then(function(status){
-        if(!status||typeof status.enabled!=='boolean'||status.enabled===siteSignInEnabled)return;
-        siteSignInEnabled=status.enabled;
-        if(expanded)render();
-      }).catch(function(){});
-    }
+    if(value&&!expanded)panelOrigin={x:pos.x,y:pos.y};
     expanded=value;
     if(!value&&panelOrigin){pos.x=panelOrigin.x;pos.y=panelOrigin.y;panelOrigin=null;}
+  }
+
+  function loginEntry(){
+    if(window.top!==window||!/^\\/login\\/?$/.test(location.pathname))return;
+    var link=document.querySelector('a[data-cds-login-entry][href]');
+    if(link&&link.origin===location.origin)return link.href;
+  }
+
+  function checkSiteSignIn(force){
+    if(!root.isConnected)return;
+    var entry=loginEntry();
+    if(entry===siteLoginEntry&&(!force||!entry))return;
+    if(entry!==siteLoginEntry&&siteSignInEnabled){
+      siteSignInEnabled=false;
+      render();
+    }
+    siteLoginEntry=entry;
+    var check=++siteSignInCheck;
+    if(!entry)return;
+    var signal=AbortSignal.timeout(5000);
+    fetch(API+'/hosted-sso/panel/status',{credentials:'omit',cache:'no-store',signal:signal}).then(function(response){
+      return response.ok?response.json():null;
+    }).then(function(status){
+      if(!status||status.enabled!==true||typeof status.sessionCheckUrl!=='string')return null;
+      return fetch(status.sessionCheckUrl,{credentials:'include',cache:'no-store',redirect:'error',signal:signal});
+    }).then(function(response){
+      return response&&response.ok?response.json():null;
+    }).catch(function(){return null;}).then(function(status){
+      if(!root.isConnected||check!==siteSignInCheck||loginEntry()!==entry)return;
+      var enabled=Boolean(status&&status.ready===true);
+      if(enabled===siteSignInEnabled)return;
+      siteSignInEnabled=enabled;
+      render();
+    });
+  }
+  function recheckSiteSignIn(){checkSiteSignIn(true);}
+  function signInToPreview(){
+    var entry=loginEntry();
+    if(!siteSignInEnabled||!entry||entry!==siteLoginEntry)return;
+    var login=new URL(entry);
+    login.searchParams.set('useCurrentAccount','true');
+    location.assign(login.href);
   }
   var dragState=null;
   var widgetWasDragged=false;
@@ -650,6 +793,7 @@ export function buildWidgetScript(
 
   function avoidSemanticOverlays(){
     if(!root.isConnected)return;
+    if(v13Panel)return;
     if(!isMobileViewport()||expanded){root.removeAttribute('data-cds-placement');return;}
     if(dragState)return;
     var obstacles=[],seen=[];
@@ -708,10 +852,16 @@ export function buildWidgetScript(
     avoidanceFrame=requestAnimationFrame(function(){avoidanceFrame=null;avoidSemanticOverlays();});
   }
   var avoidanceObserver=new MutationObserver(function(records){
-    if(records.some(function(record){return !root.contains(record.target);}))scheduleWidgetAvoidance();
+    if(records.some(function(record){return !root.contains(record.target);})){
+      scheduleWidgetAvoidance();
+      checkSiteSignIn();
+    }
   });
-  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-live']});
+  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-live','href','data-cds-login-entry']});
   document.addEventListener('scroll',scheduleWidgetAvoidance,true);
+  window.addEventListener('focus',recheckSiteSignIn);
+  window.addEventListener('pageshow',recheckSiteSignIn);
+  checkSiteSignIn();
   if(window.visualViewport){
     var refreshVisualViewport=function(){if(expanded)setWidgetPosition(pos.x,pos.y);else scheduleWidgetAvoidance();};
     window.visualViewport.addEventListener('resize',refreshVisualViewport);
@@ -730,7 +880,7 @@ export function buildWidgetScript(
       panel.style.maxHeight=Math.max(0,safeHeight-otherHeight)+'px';
     }
     var widgetWidth=Math.max(compactMobile?44:180,root.offsetWidth||0);
-    var widgetHeight=Math.max(compactMobile?44:50,root.offsetHeight||0);
+    var widgetHeight=Math.max(compactMobile?44:50,Math.ceil(root.getBoundingClientRect().height));
     var maxX=Math.max(0,window.innerWidth-widgetWidth);
     var maxY=Math.max(0,window.innerHeight-widgetHeight);
     var minY=0;
@@ -764,8 +914,7 @@ export function buildWidgetScript(
   document.addEventListener('mouseup',function(){dragState=null;scheduleWidgetAvoidance();});
   window.addEventListener('resize',function(){
     if(panelOrigin&&!widgetWasDragged)panelOrigin={x:defaultWidgetLeft(),y:defaultWidgetBottom()};
-    if(!isMobileViewport()&&compact){compact=false;render();}
-    else if(isMobileViewport()&&!compact&&!compactTimer)scheduleMobileCompact(4000);
+    if(isMobileViewport()&&!compact&&!compactTimer)scheduleMobileCompact(4000);
     if(widgetWasDragged){
       setWidgetPosition(pos.x,pos.y);
       return;
@@ -773,24 +922,501 @@ export function buildWidgetScript(
     setWidgetPosition(defaultWidgetLeft(),defaultWidgetBottom());
   });
 
+  function renderCollapsed(){
+    var restoreFocus=widgetContent.contains(document.activeElement);
+    var animate=(!syncState.visible||getPreviewDelivery(liveDeliverySnapshot||deliveryFacts,commitSha,branchStatus))&&typeof widgetContent.animate==='function'
+      &&!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var before=animate&&widgetContent.getBoundingClientRect();
+    var ghost=before&&before.width>0?widgetContent.cloneNode(true):null;
+    render();
+    var ring=widgetContent.querySelector('.cds-ring-button');
+    if(restoreFocus)(ring||widgetContent.querySelector('[data-action="toggle"]'))?.focus({preventScroll:true});
+    if(!ghost||!ring)return;
+
+    // Keep the outgoing panel inert and out of layout while it contracts into the real ring.
+    ghost.className='cds-collapse-ghost';
+    ghost.inert=true;
+    ghost.setAttribute('aria-hidden','true');
+    ghost.querySelectorAll('[id]').forEach(function(el){el.removeAttribute('id');});
+    Object.assign(ghost.style,{left:before.left+'px',top:before.top+'px',width:before.width+'px',height:before.height+'px'});
+    root.appendChild(ghost);
+    var outline=ring.firstElementChild;
+    var after=outline.getBoundingClientRect();
+    var intoRing='translate('+(after.left-before.left)+'px,'+(after.bottom-before.bottom)+'px) scale('+(after.width/before.width)+','+(after.height/before.height)+')';
+    var shrink=ghost.animate([
+      {transform:'none',opacity:1},
+      {transform:intoRing,opacity:0}
+    ],{duration:260,easing:'cubic-bezier(.3,.72,.32,1)'});
+    shrink.onfinish=function(){ghost.remove();};
+    outline.animate([{transform:'scale(.76)',opacity:0},{transform:'scale(1)',opacity:1}],
+      {duration:205,delay:55,fill:'backwards',easing:'cubic-bezier(.2,.75,.3,1)'});
+  }
+
+  function escapeWidgetHtml(value){
+    return String(value).replace(/[&<>"']/g,function(char){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char];});
+  }
+
+  async function copyWidgetText(value){
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(value);
+      return;
+    }
+    var previous=document.activeElement;
+    var input=document.createElement('textarea');
+    input.value=value;
+    input.style.cssText='position:fixed;left:-9999px';
+    document.body.appendChild(input);
+    input.select();
+    try{
+      if(!document.execCommand('copy'))throw new Error('clipboard unavailable');
+    }finally{
+      input.remove();
+      if(previous&&previous.isConnected)previous.focus({preventScroll:true});
+    }
+  }
+
+  function renderShortcuts(){
+    if(!consoleOrigin||!projectId)return '';
+    var base;
+    try{base=new URL(consoleOrigin);}catch(_error){return '';}
+    if(base.protocol!=='https:'||base.username||base.password)return '';
+    var monitor=new URL('/status/'+encodeURIComponent(projectId),base);
+    var reports=new URL('/reports',base);
+    reports.searchParams.set('project',projectId);
+    [monitor,reports].forEach(function(url){
+      if(BRANCH_ID)url.searchParams.set('branchId',BRANCH_ID);
+      var branch=deliveryFacts.branch||BRANCH_NAME;
+      if(branch)url.searchParams.set('branch',branch);
+    });
+    var pulse='<svg aria-hidden="true" class="cds-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-7 4 14 3-7h5"/></svg>';
+    var report='<svg aria-hidden="true" class="cds-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 15l2 2 4-5"/></svg>';
+    return '<nav class="cds-shortcuts" aria-label="项目快捷入口">'+shortcut(monitor,pulse,'监控')+shortcut(reports,report,'验收报告')+'</nav>';
+    function shortcut(url,icon,label){
+      return '<a class="cds-shortcut" href="'+escapeWidgetHtml(url.href)+'" target="_blank" rel="noopener noreferrer">'+icon+'<span>'+label+'</span>'+ICON_OPEN_ENTRY+'</a>';
+    }
+  }
+
+  function renderPreviewEntries(){
+    var rows='';
+    previewEntries.forEach(function(entry){
+      if(!entry||typeof entry.url!=='string')return;
+      var url;
+      try{url=new URL(entry.url);}catch(_error){return;}
+      if((url.protocol!=='http:'&&url.protocol!=='https:')||url.username||url.password)return;
+      var name=escapeWidgetHtml(entry.name||url.hostname);
+      var href=escapeWidgetHtml(url.href);
+      var destination=escapeWidgetHtml(url.host+(url.pathname==='/'?'':url.pathname));
+      rows+='<div class="cds-entry"><a class="cds-entry-link" href="'+href+'" target="_blank" rel="noopener noreferrer">'+ICON_OPEN_ENTRY+'<span><strong>'+name+'</strong><small>'+destination+'</small></span></a><button type="button" class="cds-copy-btn" data-action="copy-preview" data-copy="'+href+'" aria-label="复制 '+name+' 的地址">'+ICON_COPY+'复制</button></div>';
+    });
+    return '<details class="cds-panel-fold" data-panel-fold="preview"'+(panelFolds.preview?' open':'')+'><summary>预览入口</summary><div class="cds-tool-list">'+(rows||'<span class="cds-entry-empty">暂无已发布入口</span>')+'</div></details>';
+  }
+
+  function getPreviewDelivery(facts,runningSha,runtimeStatus){
+    var runTarget=facts.previewDeployment?.commitSha;
+    var target=runTarget&&runTarget===facts.githubCommitSha?runTarget:facts.targetCommitSha||facts.ciTargetSha||facts.githubCommitSha;
+    if(!target)return null;
+    var ci=facts.ciTargetSha===target?facts.ciImageStatus:'';
+    var diagnosis=facts.ciDiagnosis&&facts.ciDiagnosis.targetSha===target?facts.ciDiagnosis:null;
+    var deployment=facts.previewDeployment&&facts.previewDeployment.commitSha===target?facts.previewDeployment.status:'';
+    var dispatch=facts.lastDeployDispatchCommitSha===target?facts.lastDeployDispatchStatus:'';
+    var ciReceipt=facts.ciRunTiming?.targetSha===target?facts.ciRunTiming.receivedAt:'';
+    var deploymentStartedAfterCiFailure=deployment&&Date.parse(facts.previewDeployment.phases?.[0]?.at)>=Date.parse(ciReceipt||diagnosis?.checkedAt);
+    var ciLink=ci?(facts.ciWorkflowRunUrl||(diagnosis&&diagnosis.actionUrl))||'':'';
+    function stage(phase,label,chip,tone,message){return {phase:phase,label:label,chip:chip,tone:tone,target:target,message:message||'',ciLink:ciLink};}
+
+    if(runtimeStatus==='restarting')return stage('restarting','正在重启预览','正在重启','active');
+    if(ci==='failed'&&!deploymentStartedAfterCiFailure){
+      var failureLabel=diagnosis&&diagnosis.title;
+      if(!failureLabel){
+        if(facts.ciWorkflowConclusion==='cancelled')failureLabel='CI 构建已取消';
+        else if(facts.ciWorkflowConclusion==='timed_out')failureLabel='CI 构建超时';
+        else if(facts.ciWorkflowConclusion==='timed_out_no_run'||facts.ciWorkflowConclusion==='status_unknown')failureLabel='未确认 CI 构建结果';
+        else if(!facts.ciWorkflowConclusion)failureLabel='CI 镜像未就绪';
+        else failureLabel='CI 构建失败';
+      }
+      return stage('build_failed',failureLabel,failureLabel,'failed',diagnosis?.message||facts.ciImageError||'');
+    }
+    if(ci==='waiting'){
+      if(diagnosis?.code==='building')return stage('building','CI 正在构建','CI 构建中','active');
+      if(diagnosis?.code==='queued')return stage('ci_wait','CI 等待执行','CI 排队中','active');
+      if(diagnosis?.code==='result_unsynced')return stage('building',diagnosis.title,'等待构建产物','active',diagnosis.message);
+      return stage('ci_wait','已推送，等待 CI','等待 CI','active');
+    }
+    if(deployment==='failed'||(!deployment&&(dispatch==='failed'||dispatch==='interrupted'))){
+      var failure=deployment?facts.lastDeploymentCiFailure:null;
+      var ownership=deployment?facts.previewDeployment.failure:null;
+      if(failure?.actionUrl)ciLink=failure.actionUrl;
+      var result=stage(failure?'build_failed':'deploy_failed',failure?.title||'部署失败',failure?'CI 失败':'部署失败','failed',failure?.message||'可展开服务日志查看原因。');
+      if(ownership?.owner==='code'){
+        result.phase=ownership.code.startsWith('build.compile.')?'compile_failed':'code_failed';
+        result.label=result.phase==='compile_failed'?'开发代码编译失败':'开发代码执行失败';
+        result.message=ownership.suggestedAction||result.message;
+      }else if(ownership?.owner==='cds'||dispatch==='interrupted'){
+        result.phase=ownership?.code?.startsWith('cds.run.interrupted')||dispatch==='interrupted'?'cds_interrupted':'cds_failed';
+        result.label=result.phase==='cds_interrupted'?'CDS 中断了部署':'CDS 部署失败';
+        result.message=ownership?.suggestedAction||result.message;
+        result.retry=Boolean(ownership?.retryable||dispatch==='interrupted');
+      }
+      return result;
+    }
+    if(deployment==='cancelled')return stage('deploy_cancelled','部署已取消','部署已取消','failed');
+    if(deployment==='pending'||deployment==='queued')return stage('await_deploy','部署排队中','部署排队中','active');
+    if(deployment==='building'&&!ci)return stage('local_building','CDS 本地构建中','本地构建中','active');
+    if(deployment==='preparing'||deployment==='building'||deployment==='starting'||deployment==='verifying'
+      ||(dispatch&&['building','starting','restarting'].includes(runtimeStatus)))return stage('deploying','正在部署','正在部署','active');
+    if(runtimeStatus==='running'&&runningSha===target)return stage('deployed','部署完成','部署完成','done');
+    if(deployment==='running'&&runtimeStatus==='error')return stage('deploy_failed','预览运行异常','运行异常','failed','可展开服务日志查看原因。');
+    if(deployment==='running')return stage('confirming','部署完成，运行版本待确认','版本待确认','active');
+    if(ci==='ready')return stage('await_deploy','CI 构建完成，等待部署','等待部署','active');
+    return stage('pushed','已推送','已推送','active');
+  }
+
+  function showV13Delivery(candidate){
+    var now=performance.now();
+    var changed=v13VisibleDelivery?.phase!==candidate.phase;
+    var remaining=3000-(now-v13StageShownAt);
+    if(v13VisibleDelivery&&changed&&remaining>0){
+      // 只在截止时重新读取最新的 CDS 状态。中间回执不排队补播。
+      if(!v13StageTimer)v13StageTimer=setTimeout(function(){v13StageTimer=null;render();},Math.ceil(remaining)+16);
+      return v13VisibleDelivery;
+    }
+    clearTimeout(v13StageTimer);
+    v13StageTimer=null;
+    v13VisibleDelivery=candidate;
+    return candidate;
+  }
+
+  function readV13Log(runId,profileId){
+    var sequence=++v13LogSequence;
+    v13Log=runId?'正在读取部署记录…':'正在读取容器日志…';
+    var request=runId?fetch(API+'/deployment-runs/'+encodeURIComponent(runId)):fetch(API+'/branches/'+encodeURIComponent(BRANCH_ID)+'/container-logs',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(profileId?{profileId:profileId}:{})
+    });
+    request.then(function(response){
+      if(!response.ok)throw new Error('log unavailable');
+      return response.json();
+    }).then(function(data){
+      if(sequence!==v13LogSequence)return;
+      var events=data.run?.branchId===BRANCH_ID&&data.run?.id===runId?data.run.events:null;
+      v13Log=Array.isArray(events)?events.slice(-60).map(function(event){return new Date(event.at).toLocaleTimeString()+' '+event.message;}).join('\\n')
+        :typeof data.logs==='string'?data.logs:'';
+    }).catch(function(){if(sequence===v13LogSequence)v13Log='无法读取日志，重新展开可重试。';})
+      .finally(function(){if(sequence===v13LogSequence)render();});
+  }
+
+  function syncV13Log(visible,facts){
+    var select=v13Root.querySelector('.cds-log-source');
+    var details=select.closest('details');
+    if(!details.open)return;
+    var serviceIds=Object.keys(facts.services||{});
+    if(!serviceIds.length)serviceIds=profiles.map(function(profile){return profile.id;});
+    var sources=serviceIds.map(function(id){
+      var name=profiles.find(function(profile){return profile.id===id;})?.name||id;
+      return ['service:'+id,'容器日志 · '+name];
+    });
+    if(!sources.length)sources.push(['service:','容器日志']);
+    if(visible.runId)sources.push(['run','部署记录']);
+    var source=select.dataset.selected;
+    if(!sources.some(function(option){return option[0]===source;})){
+      source=visible.runId&&visible.phase!=='deployed'?'run':sources[0][0];
+    }
+    var optionsKey=JSON.stringify(sources);
+    if(select.dataset.options!==optionsKey){
+      select.replaceChildren(...sources.map(function(option){return new Option(option[1],option[0]);}));
+      select.dataset.options=optionsKey;
+    }
+    select.value=source;
+    select.hidden=sources.length===1;
+    var key=source==='run'?'run:'+visible.runId:source+':'+visible.running;
+    if(key===v13LogKey)return;
+    v13LogKey=key;
+    readV13Log(source==='run'?visible.runId:'',source==='run'?'':source.slice(8));
+  }
+
+  function fitV13Panel(root){
+    var panel=root.querySelector('.cds-panel');
+    var viewport=window.visualViewport;
+    function fit(){
+      var bounds=root.getBoundingClientRect();
+      var top=viewport?.offsetTop||0;
+      var bottom=top+(viewport?.height||window.innerHeight);
+      var space=root.dataset.v==='top'?bottom-bounds.bottom:bounds.top-top;
+      panel.style.maxHeight=Math.max(0,Math.floor(space-18))+'px';
+    }
+    var resize=new ResizeObserver(fit);
+    var move=new MutationObserver(fit);
+    var cleanup=new AbortController();
+    resize.observe(root);
+    move.observe(root,{attributes:true,attributeFilter:['style','data-v']});
+    window.addEventListener('resize',fit,{signal:cleanup.signal});
+    viewport?.addEventListener('resize',fit,{signal:cleanup.signal});
+    viewport?.addEventListener('scroll',fit,{signal:cleanup.signal});
+    fit();
+    return function(){cleanup.abort();resize.disconnect();move.disconnect();};
+  }
+
+  function v13PhaseTiming(facts,visible){
+    var stages=visible.runId&&facts.previewDeployment?.id===visible.runId?facts.previewDeployment.phases||[]:[];
+    var lookup={pending:'部署受理',queued:'部署排队',preparing:'部署准备',building:'构建或准备产物',starting:'启动服务',verifying:'验证服务'};
+    var ci=facts.ciRunTiming?.targetSha===visible.target?facts.ciRunTiming:null;
+    var parts=[];
+    function elapsed(from,to){
+      var millis=Date.parse(to)-Date.parse(from);
+      if(!Number.isFinite(millis)||millis<0)return '';
+      return (millis/1000).toFixed(1)+' 秒';
+    }
+    if(ci){
+      var queue=elapsed(ci.queuedAt,ci.startedAt);
+      var build=elapsed(ci.startedAt,ci.receivedAt);
+      if(queue)parts.push('等待 GitHub CI '+queue);
+      if(build)parts.push('GitHub 构建开始至 CDS 收到结果 '+build);
+    }
+    stages.forEach(function(phase,index){
+      var duration=elapsed(phase.at,stages[index+1]?.at);
+      if(duration&&lookup[phase.status])parts.push(lookup[phase.status]+' '+duration);
+    });
+    var phaseStatuses={await_deploy:['pending','queued'],local_building:['building'],deploying:['preparing','building','starting','verifying'],restarting:['starting'],confirming:['verifying','running']}[visible.phase]||[];
+    var current=stages.filter(function(phase){return phaseStatuses.includes(phase.status);}).at(-1);
+    var since=visible.phase==='restarting'?Date.parse(facts.lastDeployStartedAt):current?Date.parse(current.at)
+      :visible.phase==='building'?Date.parse(ci?.startedAt):undefined;
+    return {summary:parts.join('\\n'),since:since};
+  }
+
+  function deployFromV13(action){
+    if(HOSTED_CDS||deploying||v13RollbackPending)return;
+    if(action==='redeploy'||action==='recover'){
+      if(action==='recover'&&!v13RetryTarget)return;
+      v13DeployNotice='正在提交部署请求…';doDeploy(undefined,action==='recover'?v13RetryTarget:undefined);return;
+    }
+    if(action!=='rollback')return;
+    v13RollbackPending=true;
+    v13DeployNotice='正在提交回滚请求…';render();
+    fetch(API+'/branches/'+encodeURIComponent(BRANCH_ID)+'/rollback',{method:'POST'}).then(function(response){
+      v13DeployNotice=response.ok?'回滚请求已受理，等待 CDS 部署。':'CDS 未接受回滚，请在分支详情核对可回滚版本。';
+      if(response.ok)fetchBranchInfo();
+    }).catch(function(){v13DeployNotice='回滚结果尚未确认，请先核对 CDS 部署记录。';})
+      .finally(function(){v13RollbackPending=false;render();});
+  }
+
+  function setV13Links(){
+    var branchOnly=v13Root.querySelector('.cds-seg [data-all=""]').getAttribute('aria-pressed')==='true';
+    var monitor=v13Root.querySelector('.cds-monitor');
+    var report=v13Root.querySelector('.cds-report');
+    try{
+      var origin=new URL(consoleOrigin);
+      if(origin.protocol!=='https:'||origin.username||origin.password||!projectId)throw new Error('no console');
+      var monitorUrl=new URL('/status/'+encodeURIComponent(projectId),origin);
+      var reportUrl=new URL('/reports',origin);
+      reportUrl.searchParams.set('project',projectId);
+      if(branchOnly){
+        [monitorUrl,reportUrl].forEach(function(url){
+          url.searchParams.set('branchId',BRANCH_ID);
+          url.searchParams.set('branch',deliveryFacts.branch||BRANCH_NAME);
+        });
+      }
+      monitor.href=monitorUrl.href;
+      report.href=reportUrl.href;
+    }catch(_error){monitor.removeAttribute('href');report.removeAttribute('href');}
+  }
+
+  function renderV13(delivery,facts,runningSha){
+    if(!v13Panel){
+      // 原样加载模板到隔离的样式树，业务页面和已有挂件的 CSS 均不参与模板渲染。
+      v13Host=document.createElement('div');
+      v13Host.id='cds-v13-widget';
+      var shadow=v13Host.attachShadow({mode:'open'});
+      var style=document.createElement('style');
+      style.setAttribute('data-cds-v13-template','');
+      style.textContent=${JSON.stringify(v13Styles)};
+      var integrationStyle=document.createElement('style');
+      integrationStyle.textContent=${JSON.stringify(v13IntegrationStyles)};
+      var mount=document.createElement('div');
+      shadow.append(style,integrationStyle,mount);
+      shadow.addEventListener('pointerdown',function(event){event.stopPropagation();});
+      document.body.appendChild(v13Host);
+      v13Panel=mountCdsPanel(mount,{hole:mountCdsHole,login:signInToPreview,action:deployFromV13});
+      v13Root=mount.firstElementChild;
+      v13Dispose=fitV13Panel(v13Root);
+      v13Root.querySelector('.cds-seg').addEventListener('click',setV13Links);
+      var log=v13Root.querySelector('.cds-log');
+      var logDetails=log.closest('details');
+      var logSource=document.createElement('select');
+      logSource.className='cds-log-source';logSource.hidden=true;
+      logSource.setAttribute('aria-label','日志来源');
+      log.before(logSource);
+      logSource.addEventListener('change',function(){logSource.dataset.selected=logSource.value;render();});
+      logDetails.addEventListener('toggle',function(){
+        if(!logDetails.open){delete logSource.dataset.selected;v13LogKey=v13Log='';v13LogSequence++;}
+        render();
+      });
+      var recover=document.createElement('button');
+      recover.type='button';recover.className='cds-act';recover.textContent='手动恢复部署';
+      recover.setAttribute('data-cds-recovery','');recover.hidden=true;
+      recover.addEventListener('click',function(){deployFromV13('recover');});
+      v13Root.querySelector('.cds-now').appendChild(recover);
+      var receipt=document.createElement('button');
+      receipt.type='button';receipt.className='cds-cta';receipt.textContent='已收到新提交';
+      receipt.setAttribute('data-cds-receipt','');receipt.hidden=true;
+      receipt.addEventListener('click',function(){
+        if(v13Root.classList.contains('open'))return;
+        v13Root.querySelector(v13Root.classList.contains('x')?'.cds-open':'.cds-fold').click();
+      });
+      v13Root.querySelector('.cds-bar').appendChild(receipt);
+      root.hidden=true;
+    }
+    if(facts.githubCommitSha&&facts.githubCommitSha!==v13LastPush){
+      if(v13LastPush){
+        v13DeployNotice='';
+        v13PushNotice='已收到提交 '+shortSha(facts.githubCommitSha)+'，等待 CDS 确认更新。';
+        clearTimeout(v13PushTimer);
+        v13PushTimer=setTimeout(function(){v13PushNotice='';v13PushTimer=null;render();},3100);
+      }
+      v13LastPush=facts.githubCommitSha;
+    }
+    var stale=branchConnectionState!=='connected'&&branchConnectionState!=='connecting';
+    var visible=stale&&v13VisibleDelivery?v13VisibleDelivery:showV13Delivery({phase:delivery.phase,target:delivery.target,running:runningSha,
+      label:delivery.label,ciLink:delivery.ciLink,message:delivery.message||(facts.githubCommitSha===delivery.target?facts.subject:'')||'',
+      runId:facts.previewDeployment?.commitSha===delivery.target?facts.previewDeployment.id:'',
+      fast:facts.ciTargetSha===delivery.target&&Boolean(facts.ciImageStatus),
+      since:delivery.phase==='pushed'?Date.parse(facts.lastPushAt):delivery.phase==='ci_wait'?Date.parse(facts.ciWaitingSince):undefined});
+    syncV13Log(visible,facts);
+    var phase=visible.phase;
+    var ciUrl='';
+    if(visible.ciLink){
+      try{
+        var url=new URL(visible.ciLink);
+        if(url.protocol==='https:'&&url.hostname==='github.com'&&!url.username&&!url.password)ciUrl=url.href;
+      }catch(_error){}
+    }
+    var failedPhase=['deploy_failed','deploy_cancelled','compile_failed','code_failed','cds_interrupted','cds_failed'].includes(phase);
+    var stage=phase==='confirming'?'deployed':failedPhase?'build_failed'
+      :phase==='await_deploy'||phase==='restarting'?'deploying':phase==='local_building'?'building':phase;
+    var length=7;
+    if(visible.running&&visible.running!==visible.target){
+      while(visible.running.slice(0,length)===visible.target.slice(0,length))length++;
+    }
+    var timing=v13PhaseTiming(facts,visible);
+    var connectionNotice=stale?'CDS 状态暂未同步，以下是上次确认的进度。':'';
+    var details=[connectionNotice||v13DeployNotice||v13PushNotice,visible.fast?'极速版 · GitHub Actions':'',visible.message].filter(Boolean).join(' · ');
+    var payload={project:projectId,branch:deliveryFacts.branch||BRANCH_NAME,stage:stage,since:visible.since||timing.since,
+      target:{sha:visible.target.slice(0,length),msg:details},running:{sha:visible.running?.slice(0,length)||'待确认'},
+      ciUrl:ciUrl,links:{monitor:'',report:''},log:[timing.summary,v13Log].filter(Boolean).join('\\n\\n'),onLoginPage:Boolean(loginEntry()),sessionValid:siteSignInEnabled};
+    var key=JSON.stringify([phase,payload]);
+    if(key!==v13Payload){
+      v13Panel.update(payload);
+      v13Payload=key;
+    }
+    if(failedPhase){
+      v13Root.querySelector('.cds-head').textContent=visible.label;
+      v13Root.querySelector('.cds-status').textContent=visible.label;
+      if(phase!=='compile_failed'){
+        var buildStep=v13Root.querySelector('.cds-segs li:nth-child(2)');
+        var deployStep=v13Root.querySelector('.cds-segs li:nth-child(3)');
+        buildStep.className='done';buildStep.textContent='构建';
+        deployStep.className='now';deployStep.textContent=phase==='cds_interrupted'?'部署中断':phase==='deploy_cancelled'?'部署取消':'部署失败';
+      }
+    }else if(phase==='await_deploy'){
+      v13Root.querySelector('.cds-head').textContent='等待部署';
+      v13Root.querySelector('.cds-status').textContent='等待部署';
+      v13Root.querySelector('.cds-sub').textContent=visible.label;
+    }else if(phase==='pushed'||phase==='local_building'||phase==='restarting'){
+      var title=phase==='pushed'?'已收到新提交':visible.label;
+      v13Root.querySelector('.cds-head').textContent=title;
+      v13Root.querySelector('.cds-status').textContent=title;
+      if(phase==='pushed')v13Root.querySelector('.cds-sub').textContent='提交 '+payload.target.sha+' 已送达 CDS，正在确认更新。';
+    }
+    v13Root.querySelector('.cds-msg').title=details;
+    var latestTarget=!facts.githubCommitSha||facts.githubCommitSha===delivery.target;
+    v13RetryTarget=!stale&&!HOSTED_CDS&&latestTarget&&delivery.retry&&delivery.target===visible.target&&phase===delivery.phase?delivery.target:'';
+    var recovery=v13Root.querySelector('[data-cds-recovery]');
+    recovery.hidden=!v13RetryTarget;
+    recovery.disabled=deploying||v13RollbackPending;
+    var pushReceipt=v13Root.querySelector('[data-cds-receipt]');
+    pushReceipt.hidden=!v13PushNotice||phase==='pushed'&&facts.githubCommitSha===visible.target;
+    pushReceipt.title=v13PushNotice;
+    setV13Links();
+    v13Root.querySelectorAll('[data-act]').forEach(function(button){button.disabled=HOSTED_CDS||deploying||v13RollbackPending;});
+    if(v13Host.getAttribute('data-cds-stage')!==phase){
+      v13Host.setAttribute('data-cds-stage',phase);
+      v13StageShownAt=performance.now();
+    }
+    v13Host.setAttribute('data-cds-connection',branchConnectionState);
+  }
+
+  function renderDelivery(delivery,facts){
+    var h='<div class="cds-delivery" data-delivery-tone="'+delivery.tone+'"><div class="cds-delivery-top"><strong>'+escapeWidgetHtml(delivery.label)+'</strong><span class="cds-delivery-version">目标 <code>'+escapeWidgetHtml(shortSha(delivery.target))+'</code></span></div>';
+    if(facts.githubCommitSha&&facts.githubCommitSha!==delivery.target){
+      h+='<p>最新推送 '+escapeWidgetHtml(shortSha(facts.githubCommitSha))+'</p>';
+    }
+    if(delivery.message)h+='<p>'+escapeWidgetHtml(delivery.message)+'</p>';
+    if(delivery.ciLink){
+      try{
+        var url=new URL(delivery.ciLink);
+        if(url.protocol==='https:'&&url.hostname==='github.com'&&!url.username&&!url.password){
+          h+='<a href="'+escapeWidgetHtml(url.href)+'" target="_blank" rel="noopener noreferrer">查看 GitHub 构建</a>';
+        }
+      }catch(_error){}
+    }
+    return h+'</div>';
+  }
+
+  function noteDeliveryCompletion(delivery){
+    if(delivery?.tone==='done'&&activeDeliveryTarget===delivery.target){
+      completedDeliveryTarget=delivery.target;
+      activeDeliveryTarget='';
+      clearTimeout(deliveryNoticeTimer);
+      deliveryNoticeTimer=setTimeout(function(){completedDeliveryTarget='';deliveryNoticeTimer=null;render();},6000);
+    }else if(delivery?.tone!=='done'){
+      activeDeliveryTarget=delivery?.tone==='active'?delivery.target:'';
+      if(deliveryNoticeTimer)clearTimeout(deliveryNoticeTimer);
+      deliveryNoticeTimer=null;
+      completedDeliveryTarget='';
+    }
+  }
+
   // ── Render ──
   function render(){
     var h='';
+    var badgeActionsClass='cds-badge-actions'+(siteSignInEnabled?' has-site-login':'');
+    var loginButton=siteSignInEnabled?'<button class="cds-login-button" type="button" data-action="site-sign-in">'+ICON_LOGIN+'一键登录</button>':'';
     // 同步（自动更新）进行中或失败时不许缩成圆钮：缩了就看不见转圈、进度轨和失败态，
     // 用户会以为什么都没发生；同步结束（visible 归位）后下一次渲染自然回到紧凑态。
-    var compactNow=compact&&!expanded&&!syncState.visible;
+    var facts=liveDeliverySnapshot||deliveryFacts;
+    var runningSha=liveDeliverySnapshot?liveDeliverySnapshot.runningCommitSha:commitSha;
+    var currentStatus=liveDeliverySnapshot?.status||branchStatus;
+    var delivery=getPreviewDelivery(facts,runningSha,currentStatus);
+    if(v13Panel&&branchConnectionState!=='connected'&&v13LastFrame){
+      renderV13(v13LastFrame.delivery,v13LastFrame.facts,v13LastFrame.runningSha);return;
+    }
+    if(delivery&&projectId){
+      v13LastFrame={delivery:delivery,facts:facts,runningSha:runningSha};
+      renderV13(delivery,facts,runningSha);return;
+    }
+    if(v13Panel){
+      v13Dispose();
+      v13Panel.destroy();v13Host.remove();
+      clearTimeout(v13StageTimer);
+      clearTimeout(v13PushTimer);
+      v13Panel=v13Host=v13Root=v13VisibleDelivery=v13StageTimer=v13LastFrame=v13Dispose=null;
+      v13Payload=v13LastPush=v13PushNotice=v13RetryTarget='';
+      v13LogKey=v13Log='';v13LogSequence++;
+      root.hidden=false;
+    }
+    var showSync=syncState.visible&&!delivery;
+    var compactNow=compact&&!expanded&&!showSync;
+    noteDeliveryCompletion(delivery);
+    var showCompleted=delivery&&delivery.target===completedDeliveryTarget;
+    var deliveryChip=delivery?'<span class="cds-pipeline-chip" data-delivery-tone="'+delivery.tone+'">'+escapeWidgetHtml(delivery.chip+(compactNow&&showCompleted?' · '+shortSha(runningSha):''))+'</span>':'';
     root.setAttribute('data-cds-layout',compactNow?'compact':'full');
     root.setAttribute('data-cds-connection',branchConnectionState);
     var connectionLabel=branchConnectionState==='connected'||branchConnectionState==='connecting'?'':branchConnectionState==='forbidden'?'状态读取无权限':branchConnectionState==='unavailable'?'状态暂不可用':branchConnectionState==='refreshing'?'正在核对状态':'状态重连中';
-    if(connectionLabel&&!compactNow)h+='<div role="status" style="color:#f0883e;font-size:11px;padding:3px 0">'+connectionLabel+'，当前信息可能过期</div>';
+    if(connectionLabel&&!compactNow&&!expanded)h+='<div role="status" style="color:var(--cds-warn);font-size:11px;padding:3px 0">'+connectionLabel+'，当前信息可能过期</div>';
 
     if(compactNow){
-      // 紧凑态：一颗 36px 圆钮 + 角标短 sha，不再有整行分支名、模式 chip 和两颗按钮。
-      h+='<div class="cds-badge cds-badge--compact" onmousedown="return false">';
-      h+='<button data-action="expand-compact" aria-label="显示分支信息 '+BRANCH_NAME+'" title="'+BRANCH_NAME+(commitSha?' @ '+shortSha(commitSha):'')+'">'+ICON_BRANCH+'</button>';
-      if(commitSha)h+='<span class="cds-compact-sha">'+shortSha(commitSha).slice(0,4)+'</span>';
-      h+='</div>';
-      root.innerHTML=h;
+      h+='<div class="'+badgeActionsClass+' is-compact"><div class="cds-badge cds-badge--compact">';
+      h+='<button class="cds-ring-button" type="button" data-action="expand-compact" aria-label="展开 CDS 操纵面板" aria-expanded="false" aria-controls="cds-widget-panel" title="'+BRANCH_NAME+(runningSha?' @ '+escapeWidgetHtml(shortSha(runningSha)):'')+'"><span class="cds-ring-outline" aria-hidden="true"></span></button>';
+      h+='</div>'+(delivery&&(delivery.tone!=='done'||showCompleted)?deliveryChip:'')+loginButton+'</div>';
+      widgetContent.innerHTML=h;
       root.style.left=pos.x+'px';
       root.style.bottom=pos.y+'px';
       scheduleWidgetAvoidance();
@@ -800,22 +1426,23 @@ export function buildWidgetScript(
 
     // Panel
     if(expanded){
-      h+='<div class="cds-panel" id="cds-widget-panel" role="region" aria-label="CDS 分支诊断">';
-      h+='<div class="cds-panel-header"><span class="cds-panel-title">CDS 分支诊断</span><button class="cds-panel-close" data-action="close-panel" title="关闭 CDS 诊断面板" aria-label="关闭 CDS 诊断面板">'+ICON_X+'</button></div>';
-      if(siteSignInEnabled){
-        h+='<div class="cds-status-row"><button type="button" data-action="site-sign-in">使用 CDS 登录</button><button type="button" data-action="site-switch">切换 CDS 账号</button></div>';
+      h+='<div class="cds-panel" id="cds-widget-panel" role="region" aria-label="CDS 操纵面板">';
+      h+='<div class="cds-panel-header"><span class="cds-panel-title">CDS 操纵面板</span><button class="cds-panel-close" data-action="close-panel" title="关闭 CDS 操纵面板" aria-label="关闭 CDS 操纵面板">'+ICON_X+'</button></div>';
+      if(connectionLabel){
+        h+='<div class="cds-notice" role="status">'+connectionLabel+'<button type="button" class="cds-retry-btn" data-action="retry-status"'+(branchConnectionState==='refreshing'?' disabled':'')+'>重新读取</button></div>';
       }
-      if(!profiles.length && !branchStatus){
-        h+='<div style="color:#8b949e;font-size:11px;padding:4px 0"><span class="cds-spinner"></span> 加载中...</div>';
-      }else if(!branchStatus){
-        h+='<div style="color:#8b949e;font-size:11px;padding:4px 0">分支 "'+BRANCH_ID+'" 未在 CDS 中注册</div>';
+      if(!currentStatus){
+        if(branchConnectionState==='connecting')h+='<div class="cds-entry-empty" role="status">正在读取分支状态</div>';
+        else if(branchConnectionState==='connected')h+='<div class="cds-entry-empty">当前分支未在 CDS 注册</div>';
       }else{
-        if(syncState.visible){
+        h+=renderShortcuts();
+        if(delivery)h+=renderDelivery(delivery,facts);
+        if(showSync){
           var syncPanelClass='cds-sync-panel'+(syncState.phase==='done'?' done':syncState.phase==='error'?' error':'');
           h+='<div class="'+syncPanelClass+'" title="'+syncLabelText().replace(/"/g,'&quot;')+'">';
           h+='<div class="cds-sync-panel-head">';
           if(syncState.phase==='syncing')h+='<span class="cds-spinner" style="width:9px;height:9px;border-width:1.5px"></span>';
-          else if(syncState.phase==='done')h+='<span style="color:#3fb950">OK</span>';
+          else if(syncState.phase==='done')h+='<span>完成</span>';
           else h+='<span style="color:#f85149">!</span>';
           h+='<strong>'+syncLabelText()+'</strong>';
           h+='<span class="cds-sync-percent">'+Math.round(syncState.progress)+'%</span>';
@@ -823,23 +1450,29 @@ export function buildWidgetScript(
           h+='<span class="cds-sync-rail"><span style="width:'+Math.max(0,Math.min(100,Math.round(syncState.progress)))+'%"></span></span>';
           h+='</div>';
         }
-        var statusColor=connectionLabel?'#8b949e':branchStatus==='running'?'#3fb950':branchStatus==='error'||branchStatus==='stopped'?'#f85149':'#f0883e';
-        var statusBlink=!connectionLabel&&branchStatus==='running'?' cds-status-blink':'';
-        h+='<div class="cds-status-row">';
-        h+='<span style="font-size:11px;color:#8b949e">'+(connectionLabel?'上次状态: ':'状态: ')+'</span>';
-        h+='<span class="cds-status-dot'+statusBlink+'" style="background:'+statusColor+'"></span>';
-        h+='<span style="font-size:11px;color:'+statusColor+';font-style:italic;font-weight:600">'+branchStatus+'</span>';
-        if(commitSha)h+='<span class="cds-commit-sha" title="'+commitSha+'">'+shortSha(commitSha)+'</span>';
+        var captions={running:'运行中',building:'构建中',starting:'启动中',restarting:'重启中',stopping:'停止中',stopped:'已停止',idle:'未运行',error:'运行异常'};
+        var statusLabel=Object.prototype.hasOwnProperty.call(captions,currentStatus)?captions[currentStatus]:'状态未知';
+        h+='<div class="cds-overview"><div class="cds-overview-top"><span class="cds-overview-status"'+(currentStatus==='error'?' data-status="error"':'')+'><span class="cds-status-dot"></span>'+(connectionLabel?'上次状态 · ':'')+statusLabel+'</span>';
+        if(runningSha)h+='<button type="button" class="cds-copy-btn" data-action="copy-version" data-copy="'+escapeWidgetHtml(runningSha)+'" title="复制运行版本 '+escapeWidgetHtml(runningSha)+'" aria-label="复制运行版本"><span class="cds-version-label">运行版本</span><code>'+escapeWidgetHtml(shortSha(runningSha))+'</code>'+ICON_COPY+'</button>';
+        else h+='<span class="cds-entry-empty">运行版本未知</span>';
         h+='</div>';
-        if(commitMsg)h+='<div class="cds-commit-msg" title="'+commitMsg.replace(/"/g,'&quot;')+'">'+commitMsg+'</div>';
-        if(HOSTED_CDS){
-          h+='<div class="cds-hosted-panel-note">这是 CDS 托管的 CDS 预览实例：由父实例按分支部署，推送新 commit 即自动重建；实例内的部署 / docker 操作已禁用。</div>';
-          h+='<div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">';
-          for(var hi=0;hi<profiles.length;hi++){
-            h+='<div class="cds-deploy-row"><button class="cds-log-btn" data-log-profile="'+profiles[hi].id+'" title="查看 '+profiles[hi].name+' 日志" style="width:auto;padding:0 8px;gap:6px">'+ICON_LOG+' '+profiles[hi].name+' 日志</button></div>';
+        if(commitMsg&&runningSha===commitSha)h+='<div class="cds-commit-msg" title="'+escapeWidgetHtml(commitMsg)+'">'+escapeWidgetHtml(commitMsg)+'</div>';
+        h+='</div>'+renderPreviewEntries()+'<div class="cds-panel-feedback" role="status"></div>';
+        if(HOSTED_CDS)h+='<div class="cds-hosted-panel-note">此预览由父实例部署，更新时请从父实例操作。</div>';
+        if(profiles.length){
+          h+='<details class="cds-panel-fold" data-panel-fold="logs"'+(panelFolds.logs?' open':'')+'><summary>服务日志</summary><div class="cds-tool-list">';
+          for(var li=0;li<profiles.length;li++){
+            h+='<button class="cds-log-btn" data-log-profile="'+escapeWidgetHtml(profiles[li].id)+'">'+ICON_LOG+' 查看 '+escapeWidgetHtml(profiles[li].name)+' 日志</button>';
           }
           h+='</div>';
+          if(logProfileId){
+            var activeLog=profiles.find(function(profile){return profile.id===logProfileId;});
+            h+='<div class="cds-log-header"><span>'+escapeWidgetHtml(activeLog?activeLog.name:logProfileId)+' 日志</span><div style="display:flex;gap:4px"><button data-action="open-log-modal" title="弹窗查看" aria-label="弹窗查看日志">'+ICON_EXPAND+'</button><button data-action="close-log" title="关闭日志" aria-label="关闭日志">'+ICON_X+'</button></div></div>';
+            h+='<div class="cds-log-panel">'+(logLoading?'<span class="cds-spinner"></span> 正在读取日志':escapeWidgetHtml(logContent||'暂无日志'))+'</div>';
+          }
+          h+='</details>';
         }
+        if(profiles.length&&!HOSTED_CDS)h+='<details class="cds-panel-fold" data-panel-fold="deployment"'+(panelFolds.deployment?' open':'')+'><summary>部署操作</summary>';
         // Deploy mode selectors
         for(var mi=0;mi<profiles.length&&!HOSTED_CDS;mi++){
           var mp=profiles[mi];
@@ -847,19 +1480,19 @@ export function buildWidgetScript(
             var modes=mp.deployModes;
             var activeMode=mp.activeDeployMode||'';
             h+='<div class="cds-mode-row">';
-            h+='<span class="cds-mode-label">'+mp.name+':</span>';
-            h+='<select class="cds-mode-select" data-mode-profile="'+mp.id+'">';
+            h+='<span class="cds-mode-label">'+escapeWidgetHtml(mp.name)+'</span>';
+            h+='<select class="cds-mode-select" data-mode-profile="'+escapeWidgetHtml(mp.id)+'" aria-label="'+escapeWidgetHtml(mp.name)+' 部署模式">';
             var modeKeys=Object.keys(modes);
             for(var mk=0;mk<modeKeys.length;mk++){
               var mKey=modeKeys[mk];
               var mLabel=modes[mKey].label||mKey;
               var sel=activeMode===mKey?' selected':'';
-              h+='<option value="'+mKey+'"'+sel+'>'+mLabel+'</option>';
+              h+='<option value="'+escapeWidgetHtml(mKey)+'"'+sel+'>'+escapeWidgetHtml(mLabel)+'</option>';
             }
             h+='</select></div>';
           }
         }
-        h+='<div style="display:flex;flex-direction:column;gap:4px">';
+        if(profiles.length&&!HOSTED_CDS)h+='<div class="cds-tool-list">';
         for(var i=0;i<profiles.length&&!HOSTED_CDS;i++){
           var p=profiles[i];
           var modeTag='';
@@ -868,10 +1501,9 @@ export function buildWidgetScript(
           }
           var isThis=deploying&&deployProfileId===p.id;
           h+='<div class="cds-deploy-row">';
-          h+='<button class="cds-deploy-btn" data-profile="'+p.id+'"'+(deploying?' disabled':'')+' style="opacity:'+(deploying&&!isThis?'0.5':'1')+'">';
+          h+='<button class="cds-deploy-btn" data-profile="'+escapeWidgetHtml(p.id)+'"'+(deploying?' disabled':'')+' style="opacity:'+(deploying&&!isThis?'0.5':'1')+'">';
           h+=(isThis?'<span class="cds-spinner"></span>':ICON_REFRESH);
-          h+=' 更新 '+p.name+modeTag+'</button>';
-          h+='<button class="cds-log-btn" data-log-profile="'+p.id+'" title="查看 '+p.name+' 日志">'+ICON_LOG+'</button>';
+          h+=' 更新 '+escapeWidgetHtml(p.name+modeTag)+'</button>';
           h+='</div>';
         }
         if(profiles.length>1&&!HOSTED_CDS){
@@ -880,7 +1512,7 @@ export function buildWidgetScript(
           h+=(isAll?'<span class="cds-spinner"></span>':ICON_REFRESH);
           h+=' 全量更新</button>';
         }
-        h+='</div>';
+        if(profiles.length&&!HOSTED_CDS)h+='</div></details>';
 
         // Steps
         if(steps.length){
@@ -897,17 +1529,9 @@ export function buildWidgetScript(
           h+='</div>';
         }
 
-        // Log panel (inline preview + open modal button)
-        if(logProfileId){
-          var _logPName=logProfileId;
-          for(var lpi=0;lpi<profiles.length;lpi++){if(profiles[lpi].id===logProfileId)_logPName=profiles[lpi].name;}
-          h+='<div class="cds-log-header"><span>'+_logPName+' 日志</span><div style="display:flex;gap:4px"><button data-action="open-log-modal" title="弹窗查看" style="background:none;border:none;color:#8b949e;cursor:pointer;font-size:12px;padding:2px 4px">'+ICON_EXPAND+'</button><button data-action="close-log" style="background:none;border:none;color:#8b949e;cursor:pointer;font-size:12px;padding:2px 4px">'+ICON_X+'</button></div></div>';
-          h+='<div class="cds-log-panel">'+(logLoading?'<span class="cds-spinner"></span> 加载中...':logContent||'(空)')+'</div>';
-        }
-
         // Result
         if(resultMsg){
-          h+='<div style="margin-top:6px;font-size:10px;color:'+(resultOk?'#3fb950':'#f85149')+'">'+resultMsg+'</div>';
+          h+='<div style="margin-top:6px;font-size:10px;color:'+(resultOk?'var(--cds-accent)':'var(--cds-danger)')+'">'+resultMsg+'</div>';
         }
       }
       h+='</div>';
@@ -917,21 +1541,23 @@ export function buildWidgetScript(
     var badgeClass='cds-badge';
     if(expanded)badgeClass+=' is-expanded';
     if(HOSTED_CDS)badgeClass+=' is-hosted-cds';
-    if(syncState.visible){
+    if(deliveryChip)badgeClass+=' has-delivery';
+    if(showSync){
       if(syncState.phase==='syncing')badgeClass+=' is-syncing';
       else if(syncState.phase==='done')badgeClass+=' is-sync-success';
       else if(syncState.phase==='error')badgeClass+=' is-sync-error';
     }
-    h+='<div class="'+badgeClass+'" onmousedown="return false">';
+    h+='<div class="'+badgeActionsClass+'"><div class="'+badgeClass+'" onmousedown="return false">';
     h+='<div class="cds-badge-main">';
-    h+='<span class="cds-badge-icon">'+(syncState.visible&&syncState.phase==='syncing'?ICON_REFRESH:ICON_BRANCH)+'</span>';
+    h+='<span class="cds-badge-icon">'+(showSync&&syncState.phase==='syncing'?ICON_REFRESH:ICON_BRANCH)+'</span>';
     if(HOSTED_CDS)h+='<span class="cds-hosted-label">CDS 托管 CDS</span>';
     // 版本信息放最前（紧跟图标），避免被很长的分支名挤到看不见；sha / 模式各自配色。
-    if(commitSha)h+='<span class="cds-sha" title="'+commitSha+'">'+shortSha(commitSha)+'</span>';
+    if(runningSha)h+='<span class="cds-sha" title="'+escapeWidgetHtml(runningSha)+'">'+escapeWidgetHtml(shortSha(runningSha))+'</span>';
     if(DEPLOY_MODE_LABEL)h+='<span class="cds-mode'+(DEPLOY_MODE_LABEL==='极速'?' fast':' source')+'">'+DEPLOY_MODE_LABEL+'</span>';
     h+='<span class="cds-branch">'+BRANCH_NAME+'</span>';
     if(HOSTED_CDS)h+='<span class="cds-hosted-note">部署 / docker 已禁用</span>';
-    if(syncState.visible){
+    if(deliveryChip)h+=deliveryChip;
+    else if(showSync){
       var syncChipClass='cds-sync-chip'+(syncState.phase==='done'?' done':syncState.phase==='error'?' error':'');
       h+='<span class="'+syncChipClass+'" title="'+syncLabelText().replace(/"/g,'&quot;')+'">';
       if(syncState.phase==='syncing')h+='<span class="cds-spinner"></span>';
@@ -943,14 +1569,16 @@ export function buildWidgetScript(
     // 分支自定义标签照常显示；不再显示默认的「CDS」泛标签——部署类型已由前面的
     // 极速/发布 chip 表达（用户 2026-06-24：分支标改为极速或发布标）。
     if(branchTags.length){for(var ti=0;ti<branchTags.length;ti++){h+='<span class="cds-tag">'+branchTags[ti]+'</span>';}}
-    h+='<button data-action="toggle" aria-expanded="'+expanded+'" aria-controls="cds-widget-panel" aria-label="'+(expanded?'收起 CDS 诊断面板':'展开 CDS 诊断面板')+'" title="'+(expanded?'收起':'展开更新面板')+'">'+(expanded?ICON_DOWN:ICON_UP)+'</button>';
+    h+='<button data-action="toggle" aria-expanded="'+expanded+'" aria-controls="cds-widget-panel" aria-label="'+(expanded?'收起 CDS 操纵面板':'展开 CDS 操纵面板')+'" title="'+(expanded?'收起操纵面板':'展开操纵面板')+'">'+(expanded?ICON_DOWN:ICON_UP)+'</button>';
     h+='<button data-action="dismiss" aria-label="关闭 CDS 调试工具" title="关闭 CDS 调试工具">'+ICON_X+'</button>';
     h+='</div>';
-    if(syncState.visible)h+='<span class="cds-sync-rail"><span style="width:'+Math.max(0,Math.min(100,Math.round(syncState.progress)))+'%"></span></span>';
-    h+='</div>';
+    if(showSync)h+='<span class="cds-sync-rail"><span style="width:'+Math.max(0,Math.min(100,Math.round(syncState.progress)))+'%"></span></span>';
+    h+='</div>'+loginButton+'</div>';
 
-    root.innerHTML=h;
+    var scrollTop=expanded?(widgetContent.querySelector('.cds-panel')?.scrollTop||0):0;
+    widgetContent.innerHTML=h;
     setWidgetPosition(pos.x,pos.y);
+    if(scrollTop)widgetContent.querySelector('.cds-panel').scrollTop=scrollTop;
 
     // Attach drag to badge bar
     var badge=root.querySelector('.cds-badge');
@@ -975,7 +1603,7 @@ export function buildWidgetScript(
     mh+='<button class="cds-log-modal-btn" data-action="copy-log">'+ICON_COPY+' 复制全部</button>';
     mh+='<button class="cds-log-modal-btn" data-action="close-log-modal">'+ICON_X+'</button>';
     mh+='</div></div>';
-    mh+='<div class="cds-log-modal-body">'+(logModalContent||'(空)')+'</div>';
+    mh+='<div class="cds-log-modal-body">'+escapeWidgetHtml(logModalContent||'暂无日志')+'</div>';
     mh+='</div>';
     overlay.innerHTML=mh;
     if(!existing){
@@ -986,21 +1614,13 @@ export function buildWidgetScript(
         var act=btn.getAttribute('data-action');
         if(act==='close-log-modal'){logModalOpen=false;renderLogModal();}
         if(act==='copy-log'){
-          var text=logModalContent||'';
-          if(navigator.clipboard&&navigator.clipboard.writeText){
-            navigator.clipboard.writeText(text).then(function(){
-              btn.classList.add('copied');
-              btn.innerHTML=ICON_COPY+' 已复制';
-              setTimeout(function(){btn.classList.remove('copied');btn.innerHTML=ICON_COPY+' 复制全部';},1500);
-            });
-          }else{
-            var ta=document.createElement('textarea');
-            ta.value=text;ta.style.cssText='position:fixed;left:-9999px';
-            document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);
-            btn.classList.add('copied');
-            btn.innerHTML=ICON_COPY+' 已复制';
+          copyWidgetText(logModalContent||'').then(function(){
+            btn.classList.add('copied');btn.innerHTML=ICON_COPY+' 已复制';
+          }).catch(function(){
+            btn.textContent='复制失败，请重试';
+          }).finally(function(){
             setTimeout(function(){btn.classList.remove('copied');btn.innerHTML=ICON_COPY+' 复制全部';},1500);
-          }
+          });
         }
       });
       // ESC to close
@@ -1017,32 +1637,48 @@ export function buildWidgetScript(
     var btn=e.target.closest('button');
     if(!btn)return;
     var action=btn.getAttribute('data-action');
-    if(action==='site-sign-in'||action==='site-switch'){
-      var returnPath=location.pathname+location.search;
-      location.assign('/_cds/api/hosted-sso/panel/start?returnUrl='+encodeURIComponent(returnPath)+(action==='site-switch'?'&switchAccount=true':''));
+    if(action==='copy-version'||action==='copy-preview'){
+      var copiedMessage=action==='copy-version'?'已复制运行版本':'已复制预览地址';
+      copyWidgetText(btn.getAttribute('data-copy')||'').then(function(){return copiedMessage;}).catch(function(){return '复制失败，请重试';}).then(function(message){
+        var feedback=widgetContent.querySelector('.cds-panel-feedback');
+        if(feedback)feedback.textContent=message;
+      });
+      return;
+    }
+    if(action==='retry-status'){
+      branchConnectionState='refreshing';
+      render();
+      fetchBranchInfo();
+      return;
+    }
+    if(action==='site-sign-in'){
+      signInToPreview();
       return;
     }
     if(action==='dismiss'){
       avoidanceObserver.disconnect();
+      if(deliveryNoticeTimer)clearTimeout(deliveryNoticeTimer);
+      window.removeEventListener('focus',recheckSiteSignIn);
+      window.removeEventListener('pageshow',recheckSiteSignIn);
       if(avoidanceFrame)cancelAnimationFrame(avoidanceFrame);
       document.removeEventListener('scroll',scheduleWidgetAvoidance,true);
       if(window.visualViewport){window.visualViewport.removeEventListener('resize',refreshVisualViewport);window.visualViewport.removeEventListener('scroll',refreshVisualViewport);}
       root.remove();return;
     }
-    // 两侧各加了一个独立动作，语义不冲突，都保留。
-    // close-panel 是本分支的面板关闭钮；收起之后照 main 的新约定安排手机端重新收成徽章，
-    // 否则同样是「收起」，走 toggle 会收、走关闭钮不会收，两条路各行其是。
-    if(action==='close-panel'){
-      setPanelExpanded(false);
-      render();
-      scheduleMobileCompact(8000);
-      return;
-    }
-    if(action==='expand-compact'){
-      compact=false;
-      render();
-      // 看完 8 秒自动收回去，手机上不留整条徽章。
-      scheduleMobileCompact(8000);
+    if(action==='close-panel'||action==='toggle'||action==='expand-compact'){
+      root.querySelector('.cds-collapse-ghost')?.remove();
+      if(action==='close-panel'||expanded){
+        setPanelExpanded(false);
+        compact=true;
+        renderCollapsed();
+      }else{
+        var restoreFocus=widgetContent.contains(document.activeElement);
+        compact=false;
+        setPanelExpanded(true);
+        render();
+        if(restoreFocus)widgetContent.querySelector('[data-action="close-panel"]')?.focus({preventScroll:true});
+        fetchBranchInfo();
+      }
       return;
     }
     if(action==='close-log'){logProfileId=null;logContent='';render();return;}
@@ -1055,13 +1691,6 @@ export function buildWidgetScript(
       renderLogModal();
       return;
     }
-    if(action==='toggle'){
-      setPanelExpanded(!expanded);
-      if(expanded)fetchBranchInfo();
-      render();
-      if(!expanded)scheduleMobileCompact(8000);
-      return;
-    }
     var logPid=btn.getAttribute('data-log-profile');
     if(logPid){fetchContainerLog(logPid);return;}
     var profileId=btn.getAttribute('data-profile');
@@ -1069,6 +1698,15 @@ export function buildWidgetScript(
       doDeploy(profileId==='__all__'?undefined:profileId);
     }
   });
+
+  root.addEventListener('toggle',function(e){
+    var details=e.target;
+    var fold=details.getAttribute('data-panel-fold');
+    if(Object.prototype.hasOwnProperty.call(panelFolds,fold)&&widgetContent.contains(details)){
+      panelFolds[fold]=details.open;
+      setWidgetPosition(pos.x,pos.y);
+    }
+  },true);
 
   // Deploy mode change handler
   root.addEventListener('change',function(e){
@@ -1115,7 +1753,11 @@ export function buildWidgetScript(
       var branchRes=res.branchRes||{};
       var profileRes=res.profileRes||{};
       var found=res.found||null;
+      consoleOrigin=branchRes.consoleOrigin||'';
+      projectId=found?.projectId||'';
       branchStatus=found?found.status:'';
+      deliveryFacts=found||{};
+      previewEntries=found&&Array.isArray(found.previewEntries)?found.previewEntries:[];
       // 每次刷新采用最新运行事实；缺证据时清空，不能保留注入的旧版本。
       commitSha=(found&&found.runningCommitSha)||'';
       commitMsg=found&&found.githubCommitSha===commitSha&&found.subject?found.subject:'';
@@ -1158,13 +1800,15 @@ export function buildWidgetScript(
 
   function fetchContainerLog(pid){
     if(logProfileId===pid){logProfileId=null;logContent='';render();return;}
+    var readSequence=++logReadSequence;
     logProfileId=pid;logContent='';logLoading=true;render();
     fetch(API+'/branches/'+BRANCH_ID+'/container-logs',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({profileId:pid})
-    }).then(function(r){return r.json();}).then(function(d){
-      logContent=d.logs||d.error||'(空)';
+    }).then(function(r){if(!r.ok)throw new Error('log read unavailable');return r.json();}).then(function(d){
+      if(readSequence!==logReadSequence||logProfileId!==pid)return;
+      logContent=typeof d.logs==='string'?d.logs:'';
       // Keep last 80 lines for inline panel
       var lines=logContent.split('\\n');
       if(lines.length>80)logContent=lines.slice(-80).join('\\n');
@@ -1175,10 +1819,13 @@ export function buildWidgetScript(
       // Scroll log panel to bottom
       var lp=root.querySelector('.cds-log-panel');
       if(lp)lp.scrollTop=lp.scrollHeight;
-    }).catch(function(e){logContent='Error: '+e.message;logLoading=false;render();});
+    }).catch(function(){
+      if(readSequence!==logReadSequence||logProfileId!==pid)return;
+      logContent='无法读取服务日志，请关闭后重试。';logLoading=false;render();
+    });
   }
 
-  function doDeploy(profileId){
+  function doDeploy(profileId,commitSha){
     deploying=true;
     deployProfileId=profileId||null;
     steps=[];
@@ -1190,15 +1837,18 @@ export function buildWidgetScript(
       ?API+'/branches/'+BRANCH_ID+'/deploy/'+profileId
       :API+'/branches/'+BRANCH_ID+'/deploy';
 
-    fetch(url,{method:'POST'}).then(function(res){
+    var options=commitSha?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({commitSha:commitSha})}:{method:'POST'};
+    fetch(url,options).then(function(res){
       if(!res.ok||!res.body){
         deploying=false;
+        if(v13Panel)v13DeployNotice='CDS 未接受部署请求，请核对当前分支状态。';
         resultMsg='HTTP '+res.status;
         resultOk=false;
         finishSync(false,'预览刷新失败');
         render();
         return;
       }
+      if(v13Panel){v13DeployNotice='CDS 已接受部署请求。';render();}
       var reader=res.body.getReader();
       var decoder=new TextDecoder();
       var buffer='';
@@ -1229,6 +1879,7 @@ export function buildWidgetScript(
                   render();
                 }else if(evt==='complete'){
                   deploying=false;
+                  if(v13Panel)v13DeployNotice='';
                   resultMsg=d.message||'完成';
                   resultOk=true;
                   finishSync(true,d.message||'预览已同步');
@@ -1236,6 +1887,7 @@ export function buildWidgetScript(
                   setTimeout(function(){resultMsg='';render();},3000);
                 }else if(evt==='error'){
                   deploying=false;
+                  if(v13Panel)v13DeployNotice='部署遇到错误，请查看服务日志。';
                   resultMsg=d.message||'错误';
                   resultOk=false;
                   finishSync(false,d.message||'预览刷新失败');
@@ -1247,6 +1899,7 @@ export function buildWidgetScript(
           read();
         }).catch(function(err){
           deploying=false;
+          if(v13Panel)v13DeployNotice='部署回执已断开，请先核对 CDS 状态。';
           resultMsg=err.message||'流读取错误';
           resultOk=false;
           finishSync(false,err.message||'预览刷新失败');
@@ -1256,6 +1909,7 @@ export function buildWidgetScript(
       read();
     }).catch(function(err){
       deploying=false;
+      if(v13Panel)v13DeployNotice='部署结果尚未确认，请先核对 CDS 状态。';
       resultMsg=err.message;
       resultOk=false;
       finishSync(false,err.message||'预览刷新失败');
@@ -1912,6 +2566,7 @@ export function buildWidgetScript(
   function checkUrlChange(){
     if(location.href!==bridgeLastUrl){
       bridgeLastUrl=location.href;
+      checkSiteSignIn();
       // Re-extract DOM for new page and send heartbeat immediately
       if(bridgeActive){
         setTimeout(bridgePoll,500);

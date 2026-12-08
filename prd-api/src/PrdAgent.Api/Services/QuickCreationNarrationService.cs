@@ -66,10 +66,10 @@ public sealed class QuickCreationNarrationService(
 
     internal async Task<(byte[] Audio, string Mime)> PreviewAsync(string owner, QuickCreationNarrationChoice choice, CancellationToken ct)
     {
-        var sample = await speech.SynthesizeNarrationAsync(owner, Guid.NewGuid().ToString("N"), choice, [SampleText], ct);
+        var sample = await speech.SynthesizeNarrationAsync(owner, Guid.NewGuid().ToString("N"), choice, [SampleText], ct, previewOnly: true);
         return sample.Format == "pcm"
-            ? (SpeechAudioMedia.WrapPcm16(sample.Clips[0], SampleRate, channels: 1), "audio/wav")
-            : (sample.Clips[0], "audio/mpeg");
+            ? (SpeechAudioMedia.WrapPcm16(sample.Clips[0][0], SampleRate, channels: 1), "audio/wav")
+            : (sample.Clips[0][0], "audio/mpeg");
     }
 
     internal async Task<QuickCreationNarrationMix> CreateMixAsync(DesignArtifactRun run, byte[] original,
@@ -79,8 +79,7 @@ public sealed class QuickCreationNarrationService(
         var scenes = film["scenes"]!.AsArray();
         var captions = film["captions"]!.Deserialize<List<QuickCreationCaption>>(Json)!
             .Where(cue => !string.IsNullOrWhiteSpace(cue.Text)).OrderBy(cue => cue.FromSec).ToArray();
-        var narration = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, captions.Select(cue => cue.Text).ToArray(), ct,
-            waitForProviderWindow: true);
+        var narration = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, captions.Select(cue => cue.Text).ToArray(), ct);
         var mix = new QuickCreationNarrationMix { Choice = choice, SceneSourcesSha256 = SceneHash(scenes), SpeechLogIds = narration.LogIds };
         var workspace = Directory.CreateTempSubdirectory("map-quick-voice-");
         try
@@ -107,10 +106,13 @@ public sealed class QuickCreationNarrationService(
                         var localTo = Math.Clamp(Math.Min(cue.ToSec - sourceStart, nextStart), localFrom, sourceDuration);
                         samples += WriteSilence(pcm, localFrom - previousEnd);
                         anchors.Add(new((samples - sceneStart) / (double)SampleRate, localFrom));
-                        var audio = await NormalizeAsync(narration.Clips[cueIndex++], narration.Format, workspace.FullName, ct);
                         var subtitleFrom = samples / (double)SampleRate;
-                        await pcm.WriteAsync(audio, ct);
-                        samples += audio.Length / 2;
+                        foreach (var clip in narration.Clips[cueIndex++])
+                        {
+                            var audio = await NormalizeAsync(clip, narration.Format, workspace.FullName, ct);
+                            await pcm.WriteAsync(audio, ct);
+                            samples += audio.Length / 2;
+                        }
                         mix.Captions.Add(new(subtitleFrom, samples / (double)SampleRate, cue.Text));
                         anchors.Add(new((samples - sceneStart) / (double)SampleRate, localTo));
                         previousEnd = localTo;

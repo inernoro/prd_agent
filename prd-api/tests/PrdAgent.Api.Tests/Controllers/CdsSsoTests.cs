@@ -143,6 +143,11 @@ public sealed class CdsSsoTests
         Assert.EndsWith("/jwks", calls[1]);
 
         calls.Clear();
+        var currentAccount = await ClientFor(Issuer + "/jwks").AuthorizationUrlAsync(flow, false, default, useCurrentAccount: true);
+        Assert.Contains("login_hint=cds-current-account", currentAccount);
+        Assert.DoesNotContain("prompt=", currentAccount);
+
+        calls.Clear();
         await Assert.ThrowsAsync<InvalidOperationException>(() => ClientFor("https://elsewhere.test/jwks").AuthorizationUrlAsync(flow, false, default));
         Assert.Single(calls);
     }

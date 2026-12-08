@@ -29,6 +29,7 @@ import {
   addTextAttachment, getQuickCreationNarration, getQuickCreationPreferences, setQuickCreationPreferences, publishQuickCreationRun, replaceQuickCreationNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
 import { HandoffBar, HandoffStrip } from '@/components/emergence/Handoff';
+import { clearEmergenceReturn, emergenceReturn } from '@/components/emergence/returnTo';
 import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { useEmergenceHandoff } from '@/components/emergence/useHandoff';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
@@ -42,6 +43,7 @@ import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
 import { RunNoteComposer, RunNoteHistory } from './RunNotes';
 import { FilmCoverSettings } from './FilmCoverSettings';
 import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
+import { readNarrationCommand, type NarrationCommand } from './narrationCommand';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
 import { WorksList } from './WorksList';
@@ -311,14 +313,32 @@ export function QuickCreationAgentPage() {
   const changeRunNarration = async (item: QcRun, choice: QcNarrationChoice) => {
     setChangingNarration(true);
     setNarrationChangeError(undefined);
-    const result = await replaceQuickCreationNarration(item.id, narrationOptions ? refreshNarrationChoice(narrationOptions, choice) : choice, item.status === 'trial-ready').finally(() => setChangingNarration(false));
-    if (result.success) {
+    const result = await replaceQuickCreationNarration(item.id, narrationOptions ? refreshNarrationChoice(narrationOptions, choice) : choice, item.status === 'trial-ready')
+      .catch(() => undefined).finally(() => setChangingNarration(false));
+    if (result?.success) {
       setRun(current => current?.id === item.id ? result.data : current);
       setVoiceEditChoice(undefined);
       toast.success('已换配音', '原画面已保留，字幕已对齐');
-    } else {
-      setNarrationChangeError(result.error?.message || '这次配音没有换成功，原影片仍可播放。');
+      return { applied: true, message: `${result.data.voice ? `当前配音为「${result.data.voice}」。` : '配音已更新。'}原画面已保留，字幕已对齐。` };
     }
+    const message = result?.error?.message || '这次配音没有换成功，原影片仍可播放。';
+    setNarrationChangeError(message);
+    return { applied: false, message };
+  };
+  const applyNarrationCommand = async (item: QcRun, command: NarrationCommand) => {
+    if (item.status !== 'trial-ready' && item.status !== 'done') {
+      return { message: '视频还在生成。试看或成片就绪后，可以在这里换配音。' };
+    }
+    if (!item.bundleUrl) return { message: '这条视频暂时无法单独换配音，原影片仍可播放。' };
+    if (approving || changingNarration) return { message: '当前操作还在处理，请完成后再换配音。' };
+    if (command.kind === 'message') return { message: command.text };
+    if (command.kind === 'choose' && narrationOptions) {
+      setNarrationChangeError(undefined);
+      setVoiceEditChoice(item.narration ?? defaultNarration(narrationOptions));
+      return { message: '请在上方选一个音色，再点「只换配音」。' };
+    }
+    return command.kind === 'apply' ? changeRunNarration(item, command.choice)
+      : { message: '当前没有可用的音色。' };
   };
   const startNew = () => {
     speech.cancel();
@@ -581,9 +601,14 @@ export function QuickCreationAgentPage() {
   }, [chatting]);
   const badge = run && view !== 'works' ? runBadge(run) : null;
   const inCreationProject = Boolean(runId || view === 'works' || chatting);
+  const backToEmergence = emergenceReturn(handoff?.work.id ?? workId ?? (runId ? run?.emergenceWorkId : null));
   const header = (
     <header className={`flex min-h-14 shrink-0 items-center gap-2 px-2 py-2 md:gap-3 md:px-5 ${runId || view === 'works' ? 'border-b border-token-subtle' : ''}`}>
-      <button type="button" aria-label={inCreationProject ? '返回快速创作首页' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} onClick={() => inCreationProject ? startNew() : navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
+      <button type="button" aria-label={backToEmergence ? '回到涌现' : inCreationProject ? '返回快速创作首页' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} title={backToEmergence ? '回到涌现里的这条方向' : undefined} data-testid="qc-back" onClick={() => {
+        /* 从涌现出来做的短片，回到那条方向，不停在快速创作首页 */
+        if (backToEmergence) { clearEmergenceReturn(); navigate(backToEmergence); return; }
+        if (inCreationProject) startNew(); else navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox');
+      }} className="qc-icon-btn"><ChevronLeft size={18} /></button>
       <div className="min-w-0 flex-1">
         {runId && <div className="flex items-center gap-2">
           <span className="text-[11px] text-token-muted">快速创作</span>
@@ -978,7 +1003,11 @@ export function QuickCreationAgentPage() {
     </>
   );
   const runFooter = run?.isOwner !== false && run && (
-    <RunNoteComposer key={run.id} run={run} onSaved={updated => {
+    <RunNoteComposer key={run.id} run={run} onChangeNarration={text => {
+      if (run.kind !== 'video' || run.status === 'failed') return;
+      const command = readNarrationCommand(text, narrationOptions, run.narration);
+      if (command) return applyNarrationCommand(run, command);
+    }} onSaved={updated => {
       setRun(current => current?.id === run.id ? updated : current);
       if (updated.id !== run.id) showPage({ run: updated.id }, true);
     }} onOpenWebEdit={async (instruction, requestId) => {

@@ -104,6 +104,31 @@ public class EmergenceTreeTests
     }
 
     [Fact]
+    public void Material_carries_the_whole_cited_article_not_just_the_quotes()
+    {
+        var work = Work();
+        var loaded = new[] { Sources.Items[0].Source };
+        EmergenceHandoff.Material(work, work.Refs, loaded).Content.ShouldBe("一\n\n二\n\n三", "放得下就整篇带上，只带两句做出来的页面只有几行");
+
+        var system = loaded[0] with { Material = new EmergenceMaterial { Id = "a", Title = "客服问题", Kind = EmergenceMaterialKind.System } };
+        EmergenceHandoff.Body(work.Refs, new[] { system }).ShouldBe("二\n\n三", "系统能力是菜单清单，只带引用");
+        var denied = new LoadedMaterial(new EmergenceMaterial { Id = "a" }, Array.Empty<string>(), EmergenceMaterialState.Denied);
+        EmergenceHandoff.Body(work.Refs, new[] { denied }).ShouldBe("二\n\n三");
+
+        var paragraphs = Enumerable.Range(1, 40).Select(i => $"第{i}段" + new string('字', 1000)).ToArray();
+        var big = new LoadedMaterial(new EmergenceMaterial { Id = "b", Title = "长文" }, paragraphs, EmergenceMaterialState.Ok);
+        var body = EmergenceHandoff.Body(new[] { EmergenceSources.ToRef(big, 20) }, new[] { big });
+        body.ShouldStartWith("第17段");
+        body.ShouldEndWith(paragraphs[22]);
+        body.ShouldNotContain("第16段");
+        body.ShouldNotContain("第24段");
+
+        var two = EmergenceHandoff.Body(new[] { EmergenceSources.ToRef(big, 5), EmergenceSources.ToRef(big, 30) }, new[] { big });
+        two.ShouldContain("\n\n……\n\n第27段", customMessage: "中间省掉的地方写省略号");
+        two.Length.ShouldBeLessThanOrEqualTo(EmergenceHandoff.MaterialCharacters);
+    }
+
+    [Fact]
     public void Entry_body_has_no_brief_and_old_grounding_is_named_as_such()
     {
         var work = Work();

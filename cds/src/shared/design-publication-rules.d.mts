@@ -21,6 +21,9 @@ export const designStates: {
   readonly slowdown: number; readonly keyboard: number; readonly openMs: number; readonly idleCpu: number;
 };
 export const designModel: { readonly policy: 'model-v1'; readonly kinds: readonly string[]; readonly runs: number };
+export const designDemoDataFiles: readonly string[];
+export const designAttachmentExtensions: readonly string[];
+export function isDesignAttachmentName(name: unknown): name is string;
 export function designContentDigest(bytes: Buffer): string;
 export function inspectDesignModel(manifest: Record<string, unknown>, files: ReadonlyMap<string, Buffer>): { issues: string[]; gaps: string[] };
 export function inspectDesignPublication(input: DesignPublicationInput, context: DesignPublicationContext): Array<{ rule: DesignGateNumber; message: string }>;

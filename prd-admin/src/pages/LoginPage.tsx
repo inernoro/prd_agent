@@ -703,7 +703,7 @@ function LoginCard({
             <div className="grid gap-2">
               {!passwordLoginDisabled && <p className="text-center text-[12px] text-token-muted">或</p>}
               {cdsEnabled && (
-                <a href={ssoLoading ? undefined : cdsHref} aria-disabled={ssoLoading} className="login-sso">
+                <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry aria-disabled={ssoLoading} className="login-sso">
                   <Lock className="h-4 w-4" /> 使用 CDS 登录
                 </a>
               )}

@@ -16,6 +16,7 @@ import { isLocallyOwned } from './executor-ownership.js';
 import { isSealedSecret } from '../infra/secret-seal.js';
 import { remoteIdentity, RemoteExecutionWaits, sameRemoteOwner, type RemoteDeploymentIdentity } from './remote-deployment-owner.js';
 import type { ArtifactAdmission } from './artifact-admission.js';
+import { branchEvents } from './branch-events.js';
 
 /**
  * 部署 run 的终态。导出是为了让「这条 run 还在跑吗」只有一个判据——
@@ -129,7 +130,17 @@ export class DeploymentRunService {
     const intent = input.executionInput ? captureDeploymentIntent(run, input.executionInput, this.intentKeyDirectory) : undefined;
     const persisted = this.stateService.addDeploymentRun(run, intent);
     await this.confirmAcceptance(persisted, intent);
+    this.emitBranchUpdate(persisted);
     return persisted;
+  }
+
+  private emitBranchUpdate(run: DeploymentRun): void {
+    const branch = this.stateService.getBranch(run.branchId);
+    if (!run.commitSha || branch?.lastDeploymentRunId !== run.id) return;
+    branchEvents.emitEvent({
+      type: 'branch.updated',
+      payload: { branchId: run.branchId, projectId: run.projectId, patch: {}, ts: run.updatedAt },
+    });
   }
 
   private async confirmAcceptance(run: DeploymentRun, intent?: PersistedDeploymentIntent): Promise<void> {
@@ -393,6 +404,7 @@ export class DeploymentRunService {
       });
     });
     if (nextStatus === 'running') this.stateService.recordEnvironmentAuditEffect(updated);
+    this.emitBranchUpdate(updated);
     return updated;
   }
 
