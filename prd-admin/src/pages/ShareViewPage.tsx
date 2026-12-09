@@ -50,6 +50,7 @@ import {
   shouldFetchPreviewHtml,
   resolvePreviewSource,
   withPreviewBase,
+  withSrcDocFragmentHistory,
 } from '@/components/web-hosting/previewHtml';
 import type { PreviewSource } from '@/components/web-hosting/previewHtml';
 import { planSourceDownload } from '@/components/web-hosting/sourceDownload';
@@ -1189,7 +1190,8 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             // siteUrl 为空时必须给 undefined 而不是 ''：空串在 HTML 里是「相对当前文档」，
             // iframe 会把分享页自己再加载一遍。下面那块空态提示正是为这种站点准备的。
             src={previewSource === 'direct' ? packageReader.url || site.siteUrl || undefined : undefined}
-            srcDoc={previewSource === 'srcdoc' && iframeHtml ? pdfDownload.decorateHtml(withAnnotationRuntime(iframeHtml)) : undefined}
+            srcDoc={previewSource === 'srcdoc' && iframeHtml
+              ? pdfDownload.decorateHtml(withAnnotationRuntime(withSrcDocFragmentHistory(iframeHtml))) : undefined}
             title={site.title}
             style={{ border: 'none', height: '100%', minHeight: 0, display: 'block', background: '#fff' }}
             className="w-full"
