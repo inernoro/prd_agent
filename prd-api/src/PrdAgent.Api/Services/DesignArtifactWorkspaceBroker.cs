@@ -68,6 +68,9 @@ public interface IDesignArtifactWorkspaceBroker
 
     Task<TaskExecutionIdentity> RestoreExecutionAsync(string runId, string token, CancellationToken ct);
 
+    Task<(DesignArtifactRun Run, TaskExecutionIdentity Execution)> AuthorizeFilmNarrationAsync(
+        string runId, string token, CancellationToken ct);
+
     Task<DesignArtifactRun> ValidateModelTicketAsync(string runId, string token, CancellationToken ct);
 
     /// <summary>
@@ -831,8 +834,26 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
     public async Task<TaskExecutionIdentity> RestoreExecutionAsync(string runId, string token, CancellationToken ct)
     {
         ValidateTicket(token, runId, "model");
-        var payload = JsonSerializer.Deserialize<RuntimeTicket>(_protector.Unprotect(token));
         var run = await _db.DesignArtifactRuns.Find(x => x.Id == runId).FirstOrDefaultAsync(ct);
+        return await RestoreBoundExecutionAsync(run, runId, token, ct);
+    }
+
+    public async Task<(DesignArtifactRun Run, TaskExecutionIdentity Execution)> AuthorizeFilmNarrationAsync(
+        string runId, string token, CancellationToken ct)
+    {
+        ValidateTicket(token, runId, "workspace");
+        var run = await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current
+            && item.Id == runId && item.ArtifactType == DesignArtifactTypes.CodeFilm
+            && item.Status == RunStatuses.Running).FirstOrDefaultAsync(ct)
+            ?? throw new KeyNotFoundException("影片任务不存在");
+        EnsureActiveWorkspaceWindow(run);
+        return (run, await RestoreBoundExecutionAsync(run, runId, token, ct));
+    }
+
+    private async Task<TaskExecutionIdentity> RestoreBoundExecutionAsync(
+        DesignArtifactRun? run, string runId, string token, CancellationToken ct)
+    {
+        var payload = JsonSerializer.Deserialize<RuntimeTicket>(_protector.Unprotect(token));
         if (payload?.Execution is not { Lease: { } lease } identity || identity.PermitId != run?.TaskPermitId
             || identity.RunId != runId || _taskExecutions is null
             || !await _taskExecutions.ValidateAsync(lease, false, ct))

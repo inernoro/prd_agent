@@ -125,7 +125,6 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
     if (path === `${base}/templates`) data = {
       items: [{ id: 'sketchnote', name: '视觉笔记', nameEn: 'Sketchnote', categoryId: 'presentation', line: '纸面笔记' }],
       categories: [{ id: 'presentation', name: '知识讲解' }],
-      source: { name: 'Lemo-Opuscar by Lemomo (LemoLab)', url: 'https://example.invalid/', posterLicense: 'CC BY 4.0' },
     };
     if (path === `${base}/works`) data = { items: [{
       runId, title: '测试中的影片', kind: 'video', templateId: 'sketchnote', status: 'running',
@@ -366,7 +365,6 @@ for (const resume of ['点重试', '读回已保存回复']) {
       if (pathname === `${base}/templates`) data = {
         items: [{ id: 'sketchnote', name: '视觉笔记', nameEn: 'Sketchnote', categoryId: 'presentation', line: '纸面笔记' }],
         categories: [{ id: 'presentation', name: '知识讲解' }],
-        source: { name: 'Lemo-Opuscar by Lemomo (LemoLab)', url: 'https://example.invalid/', posterLicense: 'CC BY 4.0' },
       };
       if (pathname === briefPath) data = brief;
       if (pathname === `${base}/runs` && request.method() === 'POST') runRequests++;

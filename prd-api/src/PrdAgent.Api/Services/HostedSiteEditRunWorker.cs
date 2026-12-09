@@ -431,7 +431,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 if (browserFilm && filmMetadata != null) filmMetadata.BundleBytes = film.Size;
                 QuickCreationNarrationMix? mix = null;
                 string? narrationError = null;
-                if (browserFilm && run.QuickCreation?.Narration is { } voice)
+                if (browserFilm && filmMetadata?.PlatformNarration != true && run.QuickCreation?.Narration is { } voice)
                 {
                     await UpdatePhaseAsync(db, run, leaseOwner, publicLifecycle, projection,
                         Math.Max(run.Progress, 96), "正在合成配音并对齐字幕", DesignArtifactPhaseCodes.ComposingPage);

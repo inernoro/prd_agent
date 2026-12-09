@@ -484,9 +484,11 @@ public sealed partial class DesignArtifactsController
         if (aspect == QuickCreationAspect.Portrait && !browserFilm)
             return Conflict(ApiResponse<object>.Fail("PORTRAIT_UNAVAILABLE", "当前视频服务暂不支持竖屏，请稍后再试或改为横屏"));
         QuickCreationNarrationChoice? voice = null;
-        if (browserFilm && filmComparison == null && narration != null)
+        if (film)
         {
-            try { voice = await narration.ResolveAsync(request.Narration, required: false); }
+            if (narration == null)
+                return StatusCode(503, ApiResponse<object>.Fail("VOICE_UNAVAILABLE", "视频配音暂不可用，稿件仍可改做网页。"));
+            try { voice = await narration.ResolveAsync(filmComparison == null ? request.Narration : null, required: true); }
             catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
         }
         var input = new QuickCreationInput
@@ -1305,7 +1307,7 @@ public sealed partial class DesignArtifactsController
             expectedCompleteAt = remainSec is > 0 && run.ExecutionStartedAt.HasValue ? now.AddSeconds(remainSec.Value) : (DateTime?)null,
             estimateBasis = workEstimate?.Basis,
             durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
-            voice = run.QuickCreationNarrationMix?.Choice.VoiceName,
+            voice = run.QuickCreationNarrationMix?.Choice.VoiceName ?? (run.QuickCreationMedia?.PlatformNarration == true ? input.Narration?.VoiceName : null),
             narration = includePrivate ? run.QuickCreationNarrationMix?.Choice ?? input.Narration : null,
             narrationRevision = run.QuickCreationNarrationMix?.Revision,
             narrationError = includePrivate ? run.QuickCreationNarrationError : null,

@@ -70,6 +70,8 @@ public sealed class QuickCreationMedia
     public double DurationSec { get; set; }
     public int? SceneCount { get; set; }
     public bool HasAudio { get; set; }
+    /// <summary>当前产物的场景音轨均核对为本轮 MAP 配音工具的输出。</summary>
+    public bool PlatformNarration { get; set; }
     public long? BundleBytes { get; set; }
     public bool CaptionsBurnedIn { get; set; }
     public bool HasSubtitleFreePreview { get; set; }

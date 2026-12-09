@@ -72,6 +72,32 @@ public sealed class QuickCreationNarrationService(
             : (sample.Clips[0][0], "audio/mpeg");
     }
 
+    internal async Task<byte[]> RenderRuntimeLineAsync(DesignArtifactRun run, string text, CancellationToken ct)
+    {
+        var choice = run.QuickCreation?.Narration ?? await ResolveAsync(null, required: true)
+            ?? throw new SpeechException("VOICE_UNAVAILABLE", "当前环境没有可用配音，请配置后再试。", 503);
+        var result = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, [text], ct);
+        var workspace = Directory.CreateTempSubdirectory("map-film-voice-");
+        try
+        {
+            using var pcm = new MemoryStream();
+            var hasSignal = false;
+            foreach (var clip in result.Clips.SelectMany(line => line))
+            {
+                var bytes = await NormalizeAsync(clip, result.Format, workspace.FullName, ct);
+                if (bytes.Length + pcm.Length > 8 * 1024 * 1024 - 44)
+                    throw new SpeechException("NARRATION_TOO_LONG", "这一段旁白太长，请分段重试。", 409);
+                for (var i = 0; !hasSignal && i + 1 < bytes.Length; i += 2)
+                    hasSignal = Math.Abs((int)System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(i, 2))) > 32;
+                await pcm.WriteAsync(bytes, ct);
+            }
+            if (!hasSignal)
+                throw new SpeechException("NARRATION_AUDIO_UNAVAILABLE", "没有取得可用配音，请检查旁白后重试。", 409);
+            return SpeechAudioMedia.WrapPcm16(pcm.ToArray(), SampleRate, channels: 1);
+        }
+        finally { workspace.Delete(recursive: true); }
+    }
+
     internal async Task<QuickCreationNarrationMix> CreateMixAsync(DesignArtifactRun run, byte[] original,
         QuickCreationNarrationChoice choice, CancellationToken ct)
     {

@@ -46,6 +46,22 @@ public sealed class DesignArtifactRuntimeAuthBeforeBodyTests
         broker.VerifyNoOtherCalls();
     }
 
+    [Fact]
+    public async Task FilmNarration_RejectsInvalidTicketBeforeReadingOrPayingForSpeech()
+    {
+        var broker = new Mock<IDesignArtifactWorkspaceBroker>(MockBehavior.Strict);
+        broker.Setup(x => x.AuthorizeFilmNarrationAsync("run-1", "forged", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new UnauthorizedAccessException());
+        var (controller, body) = Build(broker.Object, "Bearer forged");
+
+        var result = await controller.SynthesizeFilmNarration("run-1", null!, CancellationToken.None);
+
+        Assert.Equal(401, Assert.IsType<ObjectResult>(result).StatusCode);
+        Assert.Equal(0, body.ReadCalls);
+        broker.VerifyAll();
+        broker.VerifyNoOtherCalls();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -36,7 +36,8 @@ import {
   BrowserFilmProgress, browserSceneRepairMessage, describeBrowserSceneRejections, findBrowserFilm, findBrowserSceneRejections,
   makeBrowserFilmContract, packageBrowserFilm,
 } from './engine/browser-film.js';
-import { codeFilmDefaultAnswers, collectCodeFilm, collectCodeFilmMetadata, registerCodeFilmSkill, verifyCodeFilmInput } from './engine/code-film.js';
+import { CODE_FILM_SKILL_ID, codeFilmDefaultAnswers, collectCodeFilm, collectCodeFilmMetadata, registerCodeFilmSkill, verifyCodeFilmInput, type CodeFilmSkillProof } from './engine/code-film.js';
+import { startFilmSpeechTool, type FilmSpeechTool } from './engine/film-speech.js';
 import { observeCodeFilmWork } from './engine/code-film-timing.js';
 import type { FilmRecoveryStore } from './engine/film-recovery.js';
 import { FilmProjectCheckpointStore, filmProjectInputHash } from './engine/film-project-checkpoint.js';
@@ -215,6 +216,7 @@ interface PreparedWorkspace {
   mapRunId: string;
   inputFiles: Array<{ path: string; sha256: string; size: number }>;
   visualReferenceHtml?: string;
+  filmSkill?: CodeFilmSkillProof;
 }
 
 interface PreviewPusher {
@@ -373,8 +375,9 @@ export class DesignTaskExecutor {
       repairCandidateRestored: repairCandidateSeed !== undefined,
     });
     const isPresentation = collectDesignTaskContext(workspaceDir).presentation !== undefined;
+    let filmSkill: CodeFilmSkillProof | undefined;
     if (task.codeFilm) {
-      registerCodeFilmSkill(this.options.paths.dataDir, (target) => this.chownForEngine(target));
+      filmSkill = registerCodeFilmSkill(this.options.paths.dataDir, (target) => this.chownForEngine(target));
     } else if (isPresentation) {
       registerPresentationSkill(
         {
@@ -405,6 +408,7 @@ export class DesignTaskExecutor {
       mapRunId: workspacePackage.runId,
       inputFiles: files.map((file) => ({ path: file.path, sha256: file.sha256, size: file.bytes.byteLength })),
       visualReferenceHtml: visualReference?.bytes.toString('utf8'),
+      filmSkill,
     };
   }
 
@@ -562,6 +566,7 @@ export class DesignTaskExecutor {
     };
     let activeRunId: string | undefined;
     let closeFilmNotes: (() => void) | undefined;
+    let filmSpeech: FilmSpeechTool | undefined;
     let previewPusher: PreviewPusher | undefined;
     try {
       this.writeCodexConfig(buildOpenDesignCodexConfig(relay.proxiedBaseUrl, model.model));
@@ -579,7 +584,15 @@ export class DesignTaskExecutor {
           throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'OpenDesign did not retain the freeform coding project');
         }
         const dataDir = this.options.paths.dataDir;
-        const proof = verifyCodeFilmInput(dataDir, workspaceDir, inputs);
+        const filmSkill = prepared.filmSkill;
+        if (!filmSkill) throw new AgentWorkspaceRuntimeError('code_film_skill_not_loaded', 'The MAP code-film skill was not registered');
+        const proof = verifyCodeFilmInput(dataDir, workspaceDir, inputs, filmSkill);
+        filmSpeech = await startFilmSpeechTool(transfer.resultCommitUrl, transferToken, this.fetchImpl, signal);
+        const speech = filmSpeech;
+        const voiceFile = path.join(workspaceDir, 'brief/map-film-voice.json');
+        fs.mkdirSync(path.dirname(voiceFile), { recursive: true });
+        fs.writeFileSync(voiceFile, JSON.stringify({ endpoint: speech.endpoint, token: speech.token }), { flag: 'wx', mode: 0o600 });
+        this.chownForEngine(voiceFile);
         const startFilmTurn = async (message: string, assistantMessageId: string, attachments: string[]) => {
           const started = await client.odJson('/api/runs', {
             method: 'POST',
@@ -616,7 +629,7 @@ export class DesignTaskExecutor {
         const getFilm = () => {
           daemon.freeze();
           try {
-            verifyCodeFilmInput(dataDir, workspaceDir, inputs);
+            verifyCodeFilmInput(dataDir, workspaceDir, inputs, filmSkill);
             const film = collectCodeFilm(workspaceDir, transfer.maxOutputBytes);
             if (film && restoredFilm && (path.dirname(film.source) !== restoredFilm.root
               || (task.retryFilmScene !== undefined && !FilmProjectCheckpointStore.hasCompletedScene(restoredFilm.root, task.retryFilmScene))
@@ -637,7 +650,7 @@ export class DesignTaskExecutor {
           const deliveryPath = 'brief/film-delivery.json';
           const deliveryFile = path.join(workspaceDir, deliveryPath);
           fs.mkdirSync(path.dirname(deliveryFile), { recursive: true });
-          // The user's command, skill and style stay byte-for-byte identical.
+          // Keep the film delivery contract separate from the user's manuscript and style notes.
           // This separate delivery descriptor is about the player's media formats.
           fs.writeFileSync(deliveryFile, JSON.stringify({
             master: '<film-name>.mp4', timedCaptions: '<film-name>.srt or subtitles_<language>.srt',
@@ -665,9 +678,10 @@ export class DesignTaskExecutor {
           pollFilmNotes = notes.poll;
           await pollFilmNotes('starting');
         }
-        const firstRunId = await startFilmTurn(instruction, assistantMessageId, attachments);
+        const filmInstruction = `Use the native $${CODE_FILM_SKILL_ID} skill for this task. Run its speech helper from the workspace root; the task's private brief/map-film-voice.json is already configured. Its token is for this tool only and must not be included in any output.\n\n${instruction}`;
+        const firstRunId = await startFilmTurn(filmInstruction, assistantMessageId, attachments);
         onStage('code_film_input_verified', {
-          ...proof, runId: firstRunId, instructionSha256: sha256(instruction),
+          ...proof, runId: firstRunId, instructionSha256: sha256(instruction), filmInstructionSha256: sha256(filmInstruction),
           openDesignPrompt: task.includeOpenDesignPrompt ? 'design' : 'native',
         });
         const retainFilm = (film: WorkspacePackageFile): boolean => {
@@ -685,7 +699,7 @@ export class DesignTaskExecutor {
           if (!filmInputHash || !this.options.filmProjects) return false;
           daemon.freeze();
           try {
-            verifyCodeFilmInput(dataDir, workspaceDir, inputs);
+            verifyCodeFilmInput(dataDir, workspaceDir, inputs, filmSkill);
             return this.options.filmProjects.capture(sessionId, model.userId, filmInputHash, workspaceDir);
           } finally {
             daemon.thaw();
@@ -756,7 +770,7 @@ export class DesignTaskExecutor {
             if (!browserProject) throw new AgentWorkspaceRuntimeError('design_output_missing', 'OpenDesign did not return a playable browser film project');
             daemon.freeze();
             try {
-              verifyCodeFilmInput(dataDir, workspaceDir, inputs);
+              verifyCodeFilmInput(dataDir, workspaceDir, inputs, filmSkill);
               if (restoredFilm && (browserProject.root !== restoredFilm.root
                 || (task.retryFilmScene !== undefined && !browserProject.indexes.includes(task.retryFilmScene))
                 || (task.filmRevision && (browserProject.indexes.length !== task.filmRevision.scenes
@@ -767,7 +781,12 @@ export class DesignTaskExecutor {
               }
               onStage('code_film_packaging', { scenes: browserProject.indexes.length });
               const outputs = await packageBrowserFilm(browserProject, task.browserFilm.target, task.browserFilm.trial,
-                signalForDeadline(executionDeadline, signal), task.browserFilm.aspect, task.browserFilm.defaultCaptions);
+                signalForDeadline(executionDeadline, signal), task.browserFilm.aspect, task.browserFilm.defaultCaptions,
+                {
+                  isVerified: (file, digest) => speech.includesAudioSha256(digest)
+                    || restoredFilm?.protectedMedia.some(media => media.absolute === file && media.sha === digest) === true,
+                  allNew: restoredFilm == null,
+                });
               let retained = false;
               try {
                 retained = !!filmInputHash && !!this.options.filmProjects?.capture(sessionId, model.userId, filmInputHash, workspaceDir);
@@ -1075,6 +1094,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
       closeFilmNotes?.();
       previewPusher?.close();
       if (activeRunId) await client.cancelRun(activeRunId);
+      await filmSpeech?.close().catch(() => undefined);
       await relay.close().catch(() => undefined);
       fs.rmSync(browserEvidenceDir, { recursive: true, force: true });
     }

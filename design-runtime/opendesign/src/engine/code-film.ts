@@ -8,70 +8,46 @@ import { readRegularFileNoFollow } from '../workspace/output-preflight.js';
 import { sha256 } from '../workspace/primitives.js';
 import type { WorkspacePackageFile } from '../workspace/transfer.js';
 
-export const CODE_FILM_SKILL_ID = 'lemo-opuscar';
-const SKILL_SOURCE = '/opt/map-design-runtime/lemo-opuscar';
-const LIBRARY_SOURCE = '/opt/map-design-runtime/opuscar-library';
-const LIBRARY_REVISION = '439b98af08b04400f8fd8a8dd19cd773c0c96532';
-const WATERCOLOR_DEMO_SHA256 = 'bc140bd92ec602768416503d5954c1997810f35f936f6810f755104eedf76e18';
-
-function codeFilmLibraryDirectory(dataDir: string): string {
-  return path.join(path.dirname(path.join(dataDir, OPEN_DESIGN_CODEX_HOME_RELATIVE)), 'lemo-opuscar');
-}
-const SKILL_FILES = {
-  'SKILL.md': '17c2f1c2a337becf28ec1e23eec46b42a6f0ffa2691b40d8b97b35d043b79f65',
-  'scripts/setup.sh': '6b5e39efe99e42d671edb365e11b89d065ccda7188a45e81fe5757f5f46661be',
-} as const;
+export const CODE_FILM_SKILL_ID = 'map-code-film';
+const SKILL_SOURCE = '/opt/map-design-runtime/skills/map-code-film';
+const SKILL_FILES = ['SKILL.md', 'scripts/speak.mjs'] as const;
+export type CodeFilmSkillProof = Readonly<Record<typeof SKILL_FILES[number], string>>;
 
 function codexSkillDirectory(dataDir: string): string {
   return path.join(dataDir, OPEN_DESIGN_CODEX_HOME_RELATIVE, 'skills', CODE_FILM_SKILL_ID);
 }
 
-export function registerCodeFilmSkill(dataDir: string, chownForEngine: (target: string) => void): void {
-  // Register on the coding agent's native surface. OpenDesign's catalogue
-  // classifies the upstream guide as an image skill because it mentions an
-  // image generator for other styles, then enforces direct media dispatch.
+export function registerCodeFilmSkill(dataDir: string, chownForEngine: (target: string) => void,
+  source = SKILL_SOURCE): CodeFilmSkillProof {
   const target = codexSkillDirectory(dataDir);
-  for (const [file, digest] of Object.entries(SKILL_FILES)) {
-    const bytes = readRegularFileNoFollow(path.join(SKILL_SOURCE, file), 1024 * 1024);
-    if (sha256(bytes) !== digest) {
-      throw new AgentWorkspaceRuntimeError('code_film_skill_invalid', 'Lemo-Opuscar skill does not match its upstream revision');
-    }
+  const files = SKILL_FILES.map(file => ({ file, bytes: readRegularFileNoFollow(path.join(source, file), 128 * 1024) }));
+  const proof = {} as Record<typeof SKILL_FILES[number], string>;
+  for (const { file, bytes } of files) {
     const output = path.join(target, file);
     fs.mkdirSync(path.dirname(output), { recursive: true, mode: 0o755 });
     fs.writeFileSync(output, bytes, { flag: 'wx', mode: 0o644 });
+    proof[file] = sha256(bytes);
   }
-  // The original setup script looks for the library in this task's HOME.
-  // Each job can install its own dependencies without changing the image or
-  // leaving files visible to later jobs.
-  fs.cpSync(LIBRARY_SOURCE, codeFilmLibraryDirectory(dataDir), {
-    recursive: true, force: false, errorOnExist: true, mode: fs.constants.COPYFILE_FICLONE,
-  });
   chownForEngine(path.join(dataDir, 'sandbox'));
+  return proof;
 }
 
 export function verifyCodeFilmInput(
-  dataDir: string,
-  workspaceDir: string,
+  dataDir: string, workspaceDir: string,
   inputs: ReadonlyArray<{ path: string; sha256: string; size: number }>,
+  skill: CodeFilmSkillProof,
 ): Record<string, unknown> {
   const staged = codexSkillDirectory(dataDir);
-  for (const [file, digest] of Object.entries(SKILL_FILES)) {
-    if (sha256(readRegularFileNoFollow(path.join(staged, file), 1024 * 1024)) !== digest) {
-      throw new AgentWorkspaceRuntimeError('code_film_skill_not_loaded', 'The Codex skill directory did not retain the original Lemo-Opuscar skill');
-    }
+  for (const file of SKILL_FILES) {
+    if (sha256(readRegularFileNoFollow(path.join(staged, file), 128 * 1024)) !== skill[file])
+      throw new AgentWorkspaceRuntimeError('code_film_skill_not_loaded', 'The original MAP code-film skill did not remain intact');
   }
   for (const input of inputs) {
     const actual = sha256(readRegularFileNoFollow(path.join(workspaceDir, input.path), input.size));
-    if (actual !== input.sha256) {
+    if (actual !== input.sha256)
       throw new AgentWorkspaceRuntimeError('workspace_input_changed', 'The original material inside the OpenDesign workspace changed');
-    }
   }
-  const demoPath = path.join(codeFilmLibraryDirectory(dataDir), 'styles/watercolor/DEMO.md');
-  if (sha256(readRegularFileNoFollow(demoPath, 128 * 1024)) !== WATERCOLOR_DEMO_SHA256) {
-    throw new AgentWorkspaceRuntimeError('code_film_library_changed', 'The pinned Lemo-Opuscar library is incomplete or has changed');
-  }
-  return { skillId: CODE_FILM_SKILL_ID, skillSha256: SKILL_FILES['SKILL.md'],
-    libraryRevision: LIBRARY_REVISION, watercolorDemoSha256: WATERCOLOR_DEMO_SHA256,
+  return { skillId: CODE_FILM_SKILL_ID, skillSha256: skill['SKILL.md'], speechToolSha256: skill['scripts/speak.mjs'],
     sourceSha256: inputs[0]?.sha256, inputHashes: inputs.map(input => ({ path: input.path, sha256: input.sha256 })) };
 }
 

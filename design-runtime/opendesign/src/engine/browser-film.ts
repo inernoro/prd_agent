@@ -143,7 +143,7 @@ export function makeBrowserFilmContract(target: number, scenes: number, trial: b
     mode: trial ? 'trial' : 'complete',
     targetSeconds: trial ? Math.max(12, Math.min(45, Math.round(target * 2 / scenes))) : target,
     expectedScenes: trial ? 2 : scenes,
-    delivery: 'Organize a playable project with the original style and skill. Render the user\'s source as deterministic Canvas frames and audio assets. Do not encode or render video on the server.',
+    delivery: 'Organize a playable project with the MAP code-film skill and any supplied visual notes. Render the user\'s source as deterministic Canvas frames and audio assets. Do not encode or render video on the server.',
     projectFolder: '<film-slug>', treatment: 'TREATMENT.md',
     deliverables: {
       readyManifest: 'browser-film.json (JSON object: { "scenes": number[], "captionsInFrame": boolean }; scenes in exact consecutive 1-based'
@@ -154,7 +154,7 @@ export function makeBrowserFilmContract(target: number, scenes: number, trial: b
       captions: 'subtitles_zh.srt (complete timed subtitle cues synchronized to the delivered narration. For a silent title, the voice WAV still sets its actual duration.)',
     },
     opening: {
-      scene: 1, firstFrame: 'A complete, readable cover with title, subtitle, and a visual cue in the original style.',
+      scene: 1, firstFrame: 'A complete, readable cover with title, subtitle, and a visual cue that expresses the manuscript and any supplied visual notes.',
       hold: 'Keep the full cover visible for about two seconds before the narration and main action.',
     },
     userNotes: {
@@ -336,7 +336,8 @@ export function playerShowsCaptionsByDefault(templateDefault: boolean, project: 
 }
 
 export async function packageBrowserFilm(project: BrowserFilmProject, target: number,
-    trial: boolean, signal: AbortSignal, aspect?: 'landscape' | 'portrait', defaultCaptions = true): Promise<WorkspacePackageFile[]> {
+    trial: boolean, signal: AbortSignal, aspect?: 'landscape' | 'portrait', defaultCaptions = true,
+    narration?: { isVerified: (path: string, audioSha256: string) => boolean; allNew: boolean }): Promise<WorkspacePackageFile[]> {
   if (trial && project.indexes.length !== 2) invalid('Trial must contain the title and first scene');
   const rejections = findBrowserSceneRejections(project);
   if (rejections.length) invalid(describeBrowserSceneRejections(rejections));
@@ -350,7 +351,10 @@ export async function packageBrowserFilm(project: BrowserFilmProject, target: nu
     const concat: string[] = [];
     for (const index of project.indexes) {
       const code = regular(path.join(project.root, 'scenes', `${index}.mjs`), BROWSER_SCENE_LIMITS.maxBytes);
-      const wav = regular(path.join(project.root, 'voice', 'out', `${index}.wav`), 16 * MiB);
+      const voicePath = path.join(project.root, 'voice', 'out', `${index}.wav`);
+      const wav = regular(voicePath, 16 * MiB);
+      if (narration && !narration.isVerified(voicePath, sha256(wav)))
+        invalid(`Scene ${index} does not contain the task's verified narration audio`);
       if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') invalid(`Scene ${index} has no valid narration`);
       const input = path.join(scratch, `${index}.wav`);
       const pcm = path.join(scratch, `${index}-normalized.wav`);
@@ -390,7 +394,8 @@ export async function packageBrowserFilm(project: BrowserFilmProject, target: nu
       .map(cue => ({ ...cue, fromSec: Math.max(openingHoldSeconds, cue.fromSec + introPaddingSec), toSec: cue.toSec + introPaddingSec }))
       .filter(cue => cue.toSec > cue.fromSec);
     if (!captions.length) invalid('Browser film is missing timed captions');
-    const metadata = { durationSec: elapsed, sceneCount: scenes.length, hasAudio: true, captionsBurnedIn: false, hasSubtitleFreePreview: false, captions };
+    const metadata = { durationSec: elapsed, sceneCount: scenes.length, hasAudio: true, captionsBurnedIn: false, hasSubtitleFreePreview: false,
+      ...(narration?.allNew ? { platformNarration: true } : {}), captions };
     const bundle = { version: 1, ...filmCanvas(aspect), durationSec: elapsed, openingCover: true, openingHoldSeconds,
       defaultCaptions: playerShowsCaptionsByDefault(defaultCaptions, project), scenes,
       aac: aac.toString('base64'), opus: opus.toString('base64'), captions };

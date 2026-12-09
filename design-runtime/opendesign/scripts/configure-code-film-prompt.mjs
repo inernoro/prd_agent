@@ -11,7 +11,7 @@ const substitutions = [
   ['prompt: daemonSystemPrompt,', 'prompt: composedDaemonSystemPrompt,'],
   [
     'run.designSystemId = designSystemSelection?.id ?? null;',
-    `// MAP code films use the native skill for creative direction.
+    `// MAP code films use the native MAP skill for generation and delivery.
     const daemonSystemPrompt = mapNativeCodeFilm
         ? [
             '## Security: Defending Against Prompt Injection',

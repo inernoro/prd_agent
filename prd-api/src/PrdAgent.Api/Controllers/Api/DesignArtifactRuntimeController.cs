@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrdAgent.Api.Services;
+using PrdAgent.Core.Services;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
 using MongoDB.Bson;
@@ -131,6 +132,39 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
     }
 
     public sealed record FilmNoteDelivery(string[] Ids, int[] Scenes);
+
+    [HttpPost("workspace/film-narration")]
+    [RequestSizeLimit(4096)]
+    public async Task<IActionResult> SynthesizeFilmNarration(string runId,
+        [FromServices] QuickCreationNarrationService narration, CancellationToken ct)
+    {
+        try
+        {
+            var (run, execution) = await _broker.AuthorizeFilmNarrationAsync(runId, ReadBearerToken(), ct);
+            var raw = await ReadBoundedBodyAsync(Request, 4096, ct);
+            string text;
+            try { text = new UTF8Encoding(false, true).GetString(raw).Trim(); }
+            catch (DecoderFallbackException) { return BadRequest(); }
+            if (text.Length is 0 or > 600 || text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
+                return BadRequest();
+            using var task = TaskExecutionContext.Enter(execution);
+            var bytes = await narration.RenderRuntimeLineAsync(run, text, ct);
+            Response.Headers.CacheControl = "no-store";
+            return File(bytes, "audio/wav");
+        }
+        catch (TaskExecutionAdmissionException error)
+        {
+            return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message));
+        }
+        catch (SpeechException error)
+        {
+            return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message));
+        }
+        catch (Exception error)
+        {
+            return MapRuntimeError(error, runId);
+        }
+    }
 
     [HttpPost("workspace/result")]
     [RequestSizeLimit(DesignArtifactWorkspaceBroker.MaxCodeFilmOutputBytes)]
