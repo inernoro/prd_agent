@@ -5,6 +5,8 @@
 原事故：Actions run 39374522104 / job 118469606598 在 checkout 前启动 Mongo 失败。
 """
 
+import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -106,10 +108,10 @@ class MongoCiContractTests(unittest.TestCase):
         self.assertNotIn(f"run: {command}", release)
         required = block(self.workflow, "server-required", 2)
         self.assertEqual(re.findall(r"(?m)^    (?:name|needs|if): (.+)$", required),
-                         ["Server Build & Test", "[changes, server-build]", "always()"])
+                         ["Server Build & Test", "[changes, repository-layout, server-build, server-branch-build]", "always()"])
         self.assertNotRegex(required, r"(?m)^    (?:continue-on-error|services|defaults):")
-        self.assertEqual(self.executable_run(required, "MongoDB CI compatibility contract"), command)
-        self.assertLess(required.index("uses: actions/checkout@v4"), required.index(f"run: {command}"))
+        self.assertNotIn(f"run: {command}", required)
+        self.assertIn("needs.repository-layout.result", required)
         server = block(self.workflow, "server-build", 2)
         self.assertEqual(re.findall(r"(?m)^    name: (.+)$", server), ["Server Build & Test (execution)"])
         self.assertNotIn(f"run: {command}", server)
@@ -131,73 +133,67 @@ class MongoCiContractTests(unittest.TestCase):
         self.assertNotRegex(body, r"(?m)^        (?:if|continue-on-error):")
         self.assertNotRegex(body, r"(?i)printenv|\bsecrets\b|process\.env")
 
-    def aggregate_script(self):
+    def test_aggregate_rejects_failed_required_jobs_and_missing_selected_jobs(self):
         summary = block(self.workflow, "ci-status", 2)
         self.assertRegex(summary, r"(?m)^    if: always\(\)$")
-        needs = re.findall(r"(?m)^    needs: \[([^\]]+)\]$", summary)
-        self.assertEqual(len(needs), 1)
-        jobs = [job.strip() for job in needs[0].split(",")]
-        self.assertIn("repository-layout", jobs)
-        self.assertNotIn("release-script-test", jobs)
-        source = re.search(r"(?ms)^      - name: Check CI status\n        run: \|\n(.*)\Z", summary)
-        self.assertIsNotNone(source)
-        return textwrap.dedent(source.group(1))
+        job_names = re.search(r"(?m)^    needs: \[([^\]]+)\]$", summary).group(1).split(', ')
+        self.assertIn('release-script-test', job_names)
+        self.assertIn('release-browser-test', job_names)
+        step = summary.split('      - name: Enforce the ten-minute CI budget')[0]
+        script = textwrap.dedent(step.split('        run: |\n', 1)[1])
+        self.assertIn('RESULTS: ${{ toJSON(needs) }}', step)
+        for job in ('repository-layout', 'release-script-test', 'release-browser-test'):
+            for result in ('success', 'failure', 'cancelled', 'skipped'):
+                with self.subTest(job=job, result=result):
+                    jobs = {key: {'result': 'success'} for key in job_names}
+                    jobs['changes']['outputs'] = {'release_scripts': 'true', 'main_full': 'true'}
+                    jobs[job]['result'] = result
+                    actual = subprocess.run(['bash', '-e'], input=script, text=True, capture_output=True,
+                                            env={**os.environ, 'RESULTS': json.dumps(jobs)}, timeout=10)
+                    self.assertEqual(actual.returncode, 0 if result == 'success' else 1,
+                                     actual.stdout + actual.stderr)
+                    if result != 'success':
+                        self.assertIn(job, actual.stderr)
 
-    def aggregate_result(self, script, layout_result, release_result="success", overrides=None):
-        main = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
-        values = {main: "false", "needs.repository-layout.result": layout_result,
-                  "needs.release-script-test.result": release_result,
-                  "github.event_name == 'workflow_dispatch' && inputs.llmgw_provider": "false",
-                  "needs.llmgw-provider.result": "skipped"}
-        for output in ("server", "admin", "cds", "design_runtime", "docs", "acceptance_report"):
-            values[f"needs.changes.outputs.{output}"] = "true"
-            values[f"needs.changes.outputs.{output} == 'true' || ({main})"] = "true"
-        for job in ("server-build", "admin-build", "cds-build",
-                    "design-runtime-test", "docs-readability", "acceptance-report-gate"):
-            values[f"needs.{job}.result"] = "success"
-        values.update(overrides or {})
-        def render(match):
-            expression = match.group(1).strip()
-            self.assertIn(expression, values)
-            return values[expression]
-        rendered = re.sub(r"\$\{\{(.*?)\}\}", render, script)
-        self.assertNotIn("${{", rendered)
-        return subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail"],
-                              input=rendered, text=True, capture_output=True, check=False, timeout=10)
+    def test_ci_budget_rejects_an_attempt_over_ten_minutes(self):
+        summary = block(self.workflow, "ci-status", 2)
+        step = summary.split('      - name: Enforce the ten-minute CI budget', 1)[1]
+        script = textwrap.dedent(step.split('        run: |\n', 1)[1])
+        with tempfile.TemporaryDirectory(prefix='ci-budget-') as directory:
+            binaries = {
+                'gh': '#!/bin/sh\nprintf "%s\\n" 2026-12-09T09:00:00Z\n',
+                'date': '#!/bin/sh\nif [ "$2" = +%s ]; then echo "$NOW"; else echo 1000; fi\n',
+            }
+            for name, code in binaries.items():
+                executable = Path(directory) / name
+                executable.write_text(code)
+                executable.chmod(0o755)
+            for now, expected in ((1599, 0), (1600, 0), (1601, 1)):
+                env = {**os.environ, 'PATH': f"{directory}:{os.environ['PATH']}", 'NOW': str(now),
+                       'GITHUB_REPOSITORY': 'fixture/repo', 'GITHUB_RUN_ID': '1', 'GITHUB_RUN_ATTEMPT': '2'}
+                result = subprocess.run(['bash'], input=script, text=True, capture_output=True, env=env, timeout=10)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
-    def test_aggregate_shell_requires_layout_not_the_whole_release_job(self):
-        script = self.aggregate_script()
-        for result in ("success", "failure", "cancelled", "skipped"):
-            with self.subTest(layout=result):
-                actual = self.aggregate_result(script, result)
-                self.assertEqual(actual.returncode, 0 if result == "success" else 1,
-                                 actual.stdout + actual.stderr)
-                self.assertIn("All required checks passed!" if result == "success" else
-                              f"Repository layout: {result}", actual.stdout)
-        # release 整批仍不是新阻断条件；本次只借用原 layout 消费者。
-        self.assertEqual(self.aggregate_result(script, "success", "failure").returncode, 0)
-        mutant = script.replace('"$layout_ok" == "true" && ', "", 1)
-        self.assertNotEqual(mutant, script)
-        # 摘掉真实最终消费者后，失败会实际漏成 exit0；上面的正常断言必须能抓住它。
-        self.assertEqual(self.aggregate_result(mutant, "failure").returncode, 0)
-
-    def test_required_wrapper_shell_rejects_failure_and_illegal_skip(self):
+    def test_required_wrapper_shell_rejects_missing_scope_evidence(self):
         required = block(self.workflow, "server-required", 2)
         self.executable_run(required, "Forward server result")
-        source = re.search(r"(?ms)^      - name: Forward server result\n        run: \|\n(.*)\Z", required)
-        self.assertIsNotNone(source)
-        script = textwrap.dedent(source.group(1))
-        needed = "needs.changes.outputs.server == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
-        accepted = {("success", "true", "success"), ("success", "false", "success"),
-                    ("success", "false", "skipped")}
-        for changes in ("success", "failure", "cancelled", "skipped"):
-            for needs_server in ("true", "false"):
-                for result in ("success", "failure", "cancelled", "skipped"):
-                    with self.subTest(changes=changes, needs_server=needs_server, result=result):
-                        actual = self.aggregate_result(script, "success", overrides={
-                            "needs.changes.result": changes, needed: needs_server, "needs.server-build.result": result})
-                        self.assertEqual(actual.returncode, 0 if (changes, needs_server, result) in accepted else 1,
-                                         actual.stdout + actual.stderr)
+        script = textwrap.dedent(required.split('        run: |\n', 1)[1])
+        cases = [
+            ('true', 'true', 'success', 'skipped', 'success', 0),
+            ('true', 'false', 'skipped', 'success', 'success', 0),
+            ('true', 'true', 'skipped', 'success', 'success', 1),
+            ('true', 'false', 'success', 'skipped', 'success', 1),
+            ('false', 'false', 'skipped', 'skipped', 'failure', 1),
+            ('false', 'false', 'skipped', 'skipped', 'success', 0),
+        ]
+        for selected, main, full, branch, layout, expected in cases:
+            with self.subTest(selected=selected, main=main, full=full, branch=branch, layout=layout):
+                values = {'needs.changes.result': 'success', 'needs.repository-layout.result': layout,
+                          'needs.changes.outputs.server': selected, 'needs.changes.outputs.main_full': main,
+                          'needs.server-build.result': full, 'needs.server-branch-build.result': branch}
+                rendered = re.sub(r"\$\{\{(.*?)\}\}", lambda m: values[m.group(1).strip()], script)
+                result = subprocess.run(['bash', '-e'], input=rendered, text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
     def test_guard_process_rejects_real_old_runner_fixture_without_recursion(self):
         with tempfile.TemporaryDirectory(prefix="mongo-ci-contract-") as directory:

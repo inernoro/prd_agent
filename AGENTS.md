@@ -99,14 +99,16 @@ python3 .claude/skills/cds/cli/cdscli.py deployment-run diagnose <runId>
 
 | 改动 | 最低验证要求 |
 |---|---|
-| `prd-api/**/*.cs` | 有 SDK 时先 build。API 镜像构建成功只证明 API 项目编译；sln 与非集成、非手工 xUnit 以 CI `Server Build & Test` 为远端判据。 |
+| `prd-api/**/*.cs` | 有 SDK 时先 build。API 镜像构建成功只证明 API 项目编译；分支以 `Server Solution Build` 验证 sln，受影响的 main 提交以 `Server Build & Test (execution)` 验证非集成、非手工 xUnit。 |
 | `prd-admin/` 的 TS/TSX | 在对应模块跑 `pnpm tsc --noEmit`、`pnpm lint`，改动文件零新增告警；改 CSS 另跑 `pnpm build`。 |
 | 含测试的模块 | 跑模块测试套件。C# 常规测试过滤为 `Category!=Integration&Category!=Manual`。 |
 | C# Integration / Manual | 仅按 `FullyQualifiedName` 点名受影响用例，先确认外部依赖和费用，禁止无过滤全跑；模块旧文档中的无过滤示例也须按此收窄。 |
 | `prd-api/tests/PrdAgent.Tests/` | 不引用 API 项目；测试 API 源文件时核对 csproj 的链接编译项，防止只编生产镜像遗漏测试编译错误。 |
 | `llmgw/` | 按 [模块校验表](llmgw/AGENTS.md)；`cds/` 与其他模块以其约定、package scripts 和实际 workflow 为准。 |
 
-CI 的触发范围与步骤以 `.github/workflows/` 为准：当前 `ci.yml` 跑 main/develop push、对应 PR 或手动 dispatch；feature push 本身不会触发它。已有 PR 会自动触发时不要重复 dispatch；也不能为触发 CI 擅自创建 PR。详细判据见 [验证规则](.claude/rules/cds-first-verification.md)。
+CI 的触发范围与步骤以 `.github/workflows/` 为准：当前 `ci.yml` 跑 main/develop 和约定热修分支的 push、对应 PR 或手动 dispatch；一般 feature push 由预览镜像任务处理。已有 PR 会自动触发时不要重复 dispatch；也不能为触发 CI 擅自创建 PR。详细判据见 [验证规则](.claude/rules/cds-first-verification.md)。
+
+**5.2.1 CI 时限与热修**：自动构建按改动范围选择任务，单次 CI 从开始执行到汇总限十分钟，超时失败。分支只执行受影响模块的轻量构建和回归，重型环境演练只在相关改动进入主干或明确手动触发后执行。同提交 CI、真实产物和最终公网验证仍是上线依据。生产热修必须取得 CDS 中绑定正式目标与完整提交的单次批准；批准人本人在审批页点击「确认批准」，Agent 不代行。详见 [线上热修发布](.claude/skills/production-hotfix-release/SKILL.md)。
 
 **5.3 PR 授权**：默认开发交付为 commit + push。用户显式调用 [game-over](.claude/skills/game-over/SKILL.md)，即委托本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。其他任务仅在明确授权时创建 PR 或合并。用户限定本地修改、只读、先审视或暂缓合并时从其要求。新建 PR 使用 GitHub Ready 状态并关闭 GitHub 自动合并，由受托 Agent 复核当前提交后执行合并。提交仅包含本任务的可交付改动。
 
@@ -130,7 +132,7 @@ LLM 调用必须展示流式内容、可用的 thinking 内容、批次进度或
 
 **项目发布合同（不可绕过）**：默认 `cds-release.sh` 由项目提交与 CI 测试，CDS 只执行同提交脚本并记录正文哈希，不猜业务部署类型；独立脚本仅做明确备选，旧模式仅兼容。代码/资源变化须同步发布验证，禁借旧 CI、删校验、热改服务器或换旧模式绕过；须有同提交 CI、真实发布与公网证据。细则见 `.claude/rules/project-release-contract.md`。
 
-声称完成前必须全部满足：后端编译零错误（判据见 `cds-first-verification.md` 的权威位置表：Branch Image 绿 = API 编得出来，CI 的 `Server Build & Test` 绿 = sln 零 error + 非集成非手工 xUnit；CDS 只负责运行、不负责编译）／前端页面能通过预览地址打开并正常渲染／核心业务流程端到端跑通（不是只有 CRUD）／直连预览域名测试（container-exec 是诊断工具不是验收工具）／依赖的外部服务已确认可用。
+声称完成前必须全部满足：后端编译零错误（判据见 `cds-first-verification.md` 的权威位置表：Branch Image 绿 = API 编得出来，分支 `Server Solution Build` 绿 = sln 能编译，主干 `Server Build & Test (execution)` 绿 = sln 能编译且非集成非手工 xUnit 通过；CDS 只负责运行、不负责编译）／前端页面能通过预览地址打开并正常渲染／核心业务流程端到端跑通（不是只有 CRUD）／直连预览域名测试（container-exec 是诊断工具不是验收工具）／依赖的外部服务已确认可用。
 
 **验收技能自动触发**：用户要求「页面验收、功能验收、回归验收、验收报告」或交付需要这些产物时，即使未写斜杠命令，也必须读取 [create-visual-test-to-kb](.claude/skills/create-visual-test-to-kb/SKILL.md)，按其前置要求执行 [acceptance-test-design](.claude/skills/acceptance-test-design/SKILL.md) → [acceptance-scenario-orchestrator](.claude/skills/acceptance-scenario-orchestrator/SKILL.md) → 取证归档。宿主未列出技能时按这些仓库路径读取；`human-verify`、`/uat`、交接清单和 CDS 上传回执均不能替代。执行类验收报告必须经标准 `archive_report.py` 生成、准入校验和 `verify-open.mjs`；缺步骤保持验收未完成，不得手写 HTML、改档位或补模板标记绕过。禁止：骨架完成就报「已实现」；绕过真实访问路径测试；不主动查系统能力。**理解与纠偏**：先读真实源码、样式和用户素材，明确必留特征；重大视觉改动先自查并展示可运行关键场景，再按已有授权继续扩展，不增设审批（见 `.claude/rules/visual-anchor-first.md`）；收到否定反馈先对照原始要求与证据，说明具体偏差和修正动作，再实施并重跑能暴露偏差的路径，交付验证结果与证据，未验证就明说。禁止反复道歉、换措辞或堆功能代替纠偏，反馈不自动授权扩范围。
 

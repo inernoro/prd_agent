@@ -1,12 +1,12 @@
 ---
 name: production-hotfix-release
-version: 1.0.2
+version: 1.1.0
 description: Performs a production hotfix release by merging a specific branch or commit into the currently deployed production baseline, building release artifacts, deploying through the existing production script, and verifying live status. Activates only when the user explicitly requests "热发布线上版本", "线上热修", "hotfix production", "把特定分支发到正式环境", or mentions a production SSH host plus a branch/commit to release. Includes strict rules forbidding secrets from being saved in code or exposed in logs.
 ---
 
 # 线上热修发布
 
-> **版本**：v1.0.2 | **状态**：已落地 | **触发**：`/hotfix-prod`、"热发布线上版本"、"线上热修"、"把特定分支发到正式环境"、"production hotfix"
+> **版本**：v1.1.0 | **状态**：已落地 | **触发**：`/hotfix-prod`、"热发布线上版本"、"线上热修"、"把特定分支发到正式环境"、"production hotfix"
 
 把"正式环境当前版本 + 指定分支/提交"做成最小热修发布。适用于用户明确点名要求某个已经合并或未合并的功能进入正式环境，但不希望把当前 `main` 上其它大改动一起带上线。
 
@@ -30,7 +30,7 @@ description: Performs a production hotfix release by merging a specific branch o
 | cherry-pick 指定提交 | 只融合用户点名的功能提交和必要依赖 |
 | 推送热修分支 | 供 CI 构建发布产物，不自动创建 PR |
 | 触发发布 workflow | 使用现有 GitHub Actions 或仓库脚本产出 release artifact |
-| 执行生产部署脚本 | 仅使用仓库已有脚本，例如 `exec_dep.sh`，不手写临时部署逻辑 |
+| 在 CDS 申请单次生产热修 | 核对目标、完整提交、现网基线和验证结果，等待真实人员在审批页点击「确认批准」 |
 | 公网和生产机内网验证 | 只验证状态、版本、非敏感业务接口和页面可访问性 |
 
 这些授权不等于无限制生产权限。任何破坏性操作、数据库写入、删除数据、改密钥、改 `.env`、回滚到未知版本，都必须另行取得用户明确确认。
@@ -64,6 +64,10 @@ grep -R "SECRET\|TOKEN\|PASSWORD\|KEY" .
 
 ### 发布行为
 
+- 热修必须取得真实人员对本次生产目标和完整提交的单次批准。Agent 可以准备材料和发起申请，人类负责在 CDS 审批页点击「确认批准」。聊天授权、调试窗口、自动任务或以人类会话代为点击均不能替代该动作。
+- 产品通过 CDS 使用所批准的 SHA 执行正式发布，禁止直接 SSH 执行部署、借用上次批准或换用普通发布入口绕过。
+- 热修仅执行适用于该改动的构建和测试。保留同提交产物、身份、恢复点、用户入口及本次受影响服务的校验。无关模块的全量或演练检查留在对应主干流程，不能卡住不涉及它们的热修。
+
 - 禁止直接在生产机手改源码再发布。
 - 禁止把当前 `main` 整体发布到生产，除非用户明确要求发布 `main`。
 - 禁止在未确认 CI 构建成功时执行生产部署脚本。
@@ -84,7 +88,7 @@ Task Progress:
 - [ ] Step 6: 确认热修分支包含不可变发布基础设施
 - [ ] Step 7: 推送热修分支并触发 release artifact 构建
 - [ ] Step 8: 等待 CI 成功
-- [ ] Step 9: 执行生产部署脚本
+- [ ] Step 9: 人类在 CDS 点击确认批准后，按批准的提交执行发布
 - [ ] Step 10: 验证线上 revision、容器状态、页面和关键接口
 - [ ] Step 11: 汇报发布结果、验证结果、未改动的配置开关
 ```
@@ -170,12 +174,11 @@ git diff --check HEAD~1..HEAD
 
 ```bash
 git push -u origin codex/hotfix-<short-name>-prod
-gh workflow run server-deploy.yml --ref codex/hotfix-<short-name>-prod -f docker_platforms=linux/amd64 -f publish_latest=false
 gh workflow run web-latest-pages.yml --ref codex/hotfix-<short-name>-prod -f publish_latest=false
 gh run watch <run-id> --exit-status
 ```
 
-具体 workflow 名以仓库实际存在的发布流程为准。当前项目的发布 workflow 会同时产出：
+热修分支 push 自动执行同提交 CI 和 Branch Image。后者已发布不可变 API 镜像组，无需再触发 Server Deploy。Web Latest 的手动分支执行只发布该提交的不可变 Web 包。产物包括：
 
 - 后端镜像：`prdagent-server:sha-<hotfix-commit>`
 - 前端包：`prd-admin-dist-sha-<hotfix-commit>.zip`
@@ -184,22 +187,13 @@ gh run watch <run-id> --exit-status
 
 禁止跳过 CI 直接上生产。生产部署必须使用不可变 commit ref，不使用 `latest`。只有用户明确要求刷新 `latest` 时，手动 workflow 才允许设置 `publish_latest=true`。
 
-### Step 8：执行生产部署脚本
+### Step 8：取得人工批准并发起 CDS 发布
 
-只使用仓库已有发布脚本，并把热修 commit 明确传入。示例：
+使用 CDS 的 `release-target approval-request` 申请单次发布。提供正式目标、候选分支、完整 SHA、当前生产基线和验证结果。目标尚未启用独立审批时，请真实的管理员在发布中心处理。目标策略会同时约束该目标的其他发布，请先说明作用范围。
 
-```bash
-ssh root@host 'cd /root/inernoro/prd_agent && set -eu; ./fast.sh --commit <完整40位hotfix-commit>; ./exec_dep.sh --commit <完整40位hotfix-commit>'
-```
+将申请链接交给获授权的人类。在 CDS 看到「确认批准」时交还浏览器控制权，由此人亲自点击。回读审批记录，核对批准人、目标、SHA、有效期和消费状态。候选或生产基线变化后重新申请。
 
-如果脚本会下载前端包、拉取后端镜像、重建 compose，必须检查输出中是否出现：
-
-- `Deploy target: immutable ref sha-<完整40位hotfix-commit>`
-- `Release manifest: .../release-manifest-sha-<完整40位hotfix-commit>.json`
-- 前端包下载成功
-- sha256 校验成功或明确按用户要求跳过
-- 后端镜像拉取成功
-- compose recreate/start 成功
+沿用 [CDS 正式发布配置技能](../cds-release/SKILL.md) 发起该提交的发布。保持目标授权、同提交 CI、产物校验、回滚点、公网入口与受影响专项探针。已存在的无关服务异常遵循生产安全合同的依赖归因，保留为告警，不新增重复门禁。
 
 ### Step 9：发布后验证
 
@@ -265,8 +259,8 @@ feature-flag=<true|false|not-applicable>
 2. 只读查生产容器 label，当前线上 revision 为 47a8d7af。
 3. 从 47a8d7af 创建 codex/hotfix-sso-password-login-prod。
 4. cherry-pick b805ee581，得到 b74cea9d4。
-5. 推送热修分支，触发 server-deploy.yml 和 web-latest-pages.yml。
-6. 两个 workflow 成功后，在生产机执行 ./exec_dep.sh --commit b74cea9d4。
+5. 推送热修分支，自动运行同提交 CI 和 Branch Image，单次构建固定提交的 Web 包。
+6. 人类在 CDS 审批页点击「确认批准」后，向 CDS 申请同提交发布。
 7. 验证生产容器 revision 为 b74cea9d4，登录页 200，SSO options 接口 success=true。
 8. 发现 passwordLoginDisabled=false，汇报能力已上线但未擅自开启生产开关。
 ```

@@ -115,6 +115,8 @@ export interface ReleasePreflightResult {
 
 export interface ReleaseStartInput {
   forceReason?: string;
+  /** History retries keep hotfix approval even when they use ordinary readiness checks. */
+  retryHotfix?: boolean;
   authorizationId?: string;
   /** Internal batch source: version selection is validated by ReleaseBatchService. */
   batchSource?: import('../domain/release-batch.js').ReleaseBatchSource;
@@ -565,6 +567,8 @@ export class ReleaseService {
     const projectId = branch?.projectId || target?.projectId || 'default';
     const strategy = target ? effectiveReleaseStrategy(target) : { mode: 'existing-script' as const, command: '' };
     const mapRelease = isMapProductionRelease(target);
+    const productionHotfix = isProductionHotfix(target, branch, input);
+    const scriptUsesProjectCI = strategy.mode === 'project-script' || strategy.mode === 'managed-script';
     const planTemplate = strategy.mode === 'existing-script' ? 'ssh-script' : strategy.mode;
     const plan = this.ensureDefaultPlans(projectId).find((item) => item.template === planTemplate);
 
@@ -587,9 +591,9 @@ export class ReleaseService {
     } else {
       push({ id: 'commit', label: 'commit 明确', status: 'pass', message: commitSha, blocking: false });
     }
-    if (input.forceReason && mapRelease && branch && commitSha && !projectMismatch) {
+    if (productionHotfix && !scriptUsesProjectCI && branch && commitSha && !projectMismatch) {
       const ci = await this.verifyProjectCI(branch, commitSha, { mode: 'project-script' });
-      push({ id: 'release-ci', label: '强制发布的同提交 CI', status: ci.ok ? 'pass' : 'fail',
+      push({ id: 'release-ci', label: '生产热修的同提交 CI', status: ci.ok ? 'pass' : 'fail',
         message: ci.message, blocking: !ci.ok });
     }
 
@@ -873,9 +877,13 @@ export class ReleaseService {
       push({ id: 'rollback-version', label: '可回滚版本', status: 'warn', message: '这是该目标首次发布，成功前没有可回滚版本', blocking: false });
     }
 
-    if (target?.governance?.required) {
+    if (productionHotfix && !target?.governance?.required) {
+      push({ id: 'independent-approval', label: '独立发布批准', status: 'fail', blocking: true,
+        message: '请由管理员在发布中心启用独立审批，再申请该提交的单次批准' });
+    } else if (target?.governance?.required) {
       const approval = this.governance?.availability({ runId: '', projectId, targetId: target.id,
-        branchId: input.branchId, commitSha, operator: input.operator || 'unknown', action: 'release', authorizationId: input.authorizationId });
+        branchId: input.branchId, commitSha, operator: input.operator || 'unknown', action: 'release', authorizationId: input.authorizationId,
+        requireSingleApproval: productionHotfix });
       push({ id: 'independent-approval', label: '独立发布批准', status: approval?.ok ? 'pass' : 'fail',
         message: approval?.message || '发布审批服务不可用，尚未放行；请恢复服务后重试', blocking: true });
     }
@@ -968,7 +976,7 @@ export class ReleaseService {
     const mode = effectiveReleaseStrategy(target).mode;
     // Always read authoritative project CI again: a newer rerun can invalidate
     // this commit's old green result without changing any branch/image fields.
-    if (mode === 'project-script' || mode === 'managed-script') return undefined;
+    if (mode === 'project-script' || mode === 'managed-script' || isProductionHotfix(target, branch, input)) return undefined;
 
     return {
       ok: true,
@@ -988,12 +996,20 @@ export class ReleaseService {
 
   async startRelease(input: ReleaseStartInput): Promise<ReleaseRun> {
     const forceReason = input.forceReason?.trim();
+    const target = this.stateService.getReleaseTarget(input.targetId);
+    const productionHotfix = isProductionHotfix(target, this.resolveSourceBranch(input), input);
     if (input.forceReason !== undefined && (!forceReason || forceReason.length > 300 || /[\r\n]/.test(forceReason))) {
       throw new ReleaseNotStartedError('强制发布须填写一行原因，最多 300 个字符');
     }
-    if (forceReason && (!isMapProductionRelease(this.stateService.getReleaseTarget(input.targetId))
+    if (forceReason && (!isMapProductionRelease(target)
       || !/^[a-f0-9]{40}$/i.test(input.expectedCommitSha || ''))) {
       throw new ReleaseNotStartedError('强制发布需要支持此模式的生产目标和完整提交 SHA');
+    }
+    if (productionHotfix && !target?.governance?.required) {
+      throw new ReleaseNotStartedError('生产热修需要人工确认。请让管理员在发布中心启用独立审批，再申请该提交的单次批准');
+    }
+    if (productionHotfix && !/^[a-f0-9]{40}$/i.test(input.expectedCommitSha || '')) {
+      throw new ReleaseNotStartedError('生产热修必须固定完整提交 SHA 后再申请发布');
     }
     const preflight = await this.resolvePreflight(input).catch(rejectBeforeReleaseStart);
     if (!preflight.ok || !preflight.artifact || !preflight.target || !preflight.plan) {
@@ -1053,7 +1069,8 @@ export class ReleaseService {
         seq: 0,
       };
       const governanceInput: GovernanceAdmission = { runId: releaseId, projectId: run.projectId, targetId: run.targetId,
-        branchId: run.branchId, commitSha: run.commitSha, operator: run.operator || 'unknown', action: 'release', authorizationId: input.authorizationId };
+        branchId: run.branchId, commitSha: run.commitSha, operator: run.operator || 'unknown', action: 'release', authorizationId: input.authorizationId,
+        requireSingleApproval: productionHotfix };
       if (preflight.target.governance?.required) {
         if (!this.governance) throw new ReleaseNotStartedError('发布审批服务不可用，已停止发布');
         run.governance = await this.governance.authorize(governanceInput).catch(rejectBeforeReleaseStart);
@@ -2284,6 +2301,12 @@ export function buildRemoteRepositoryCheckCommand(target: ReleaseTarget): string
 export function parseRemoteRepositoryIdentity(output: string): string {
   const line = output.split(/\r?\n/).find((item) => item.startsWith('CDS_REPO_ORIGIN='));
   return normalizeRepositoryIdentity(line?.slice('CDS_REPO_ORIGIN='.length));
+}
+
+function isProductionHotfix(target: ReleaseTarget | undefined, branch: BranchEntry | undefined, input: ReleaseStartInput): boolean {
+  return target?.environment === 'production' && (
+    Boolean(input.forceReason?.trim() || input.retryHotfix) || /(?:^|\/)hotfix(?:\/|-)/i.test(branch?.branch ?? '')
+  );
 }
 
 function isMapProductionRelease(target?: ReleaseTarget): boolean {

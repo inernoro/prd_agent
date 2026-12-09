@@ -13,7 +13,8 @@ export class ReleaseGovernanceError extends Error {}
 export type MergeBackReader = (projectId: string, number: number) => Promise<Omit<ReleaseMergeBack,
   'id' | 'projectId' | 'targetId' | 'sourceSha' | 'owner' | 'linkedBy'>>;
 export interface GovernanceAdmission { runId: string; projectId: string; targetId: string; branchId: string;
-  commitSha: string; operator: string; action: 'release' | 'rollback'; rollbackReleaseId?: string; authorizationId?: string }
+  commitSha: string; operator: string; action: 'release' | 'rollback'; rollbackReleaseId?: string; authorizationId?: string;
+  requireSingleApproval?: boolean }
 const human = (actor: string) => /^user:[^:]+:[^:]+$/.test(actor);
 const actorId = (actor: string) => human(actor) ? actor.split(':').slice(0, 2).join(':') : actor;
 const known = (actor: string) => human(actor) || /^ai:key:[A-Za-z0-9_-]+$/.test(actor);
@@ -228,6 +229,9 @@ export class ReleaseGovernanceService {
   }
   private validate(record: ReleaseAuthorization, input: GovernanceAdmission, approved = true): void {
     if (!record) throw new ReleaseGovernanceError('批准记录不存在或已被撤销');
+    if (input.requireSingleApproval && (record.kind !== 'single' || record.scheduledJobId)) {
+      throw new ReleaseGovernanceError('生产热修需要人工确认的单次发布批准');
+    }
     if (this.writeUnconfirmed) throw new ReleaseGovernanceError('治理存储状态未确认，请恢复后再发布');
     if (approved && record.status !== 'approved') throw new ReleaseGovernanceError('申请尚未批准或已撤销');
     if (!Number.isFinite(Date.parse(record.expiresAt)) || Date.parse(record.expiresAt) <= this.now().getTime()) throw new ReleaseGovernanceError('批准已过期，请重新申请');

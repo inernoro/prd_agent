@@ -1,15 +1,7 @@
 name: Preview Acceptance
 
 on:
-  # 性能对比一轮要十几到二十分钟，只在 perf/** 分支或手动触发时跑，不再挂在每个 PR 上。
-  # 要测某个分支的性能：推到 perf/<名字>，或在 Actions 里手动运行并填 perf_ref。
-  push:
-    branches: ['perf/**']
-    paths:
-      - 'prd-api/**'
-      - 'prd-admin/**'
-      - 'e2e/performance/**'
-      - '.github/workflows/preview-acceptance.yml'
+  # 选定目标环境和 perf_ref 后显式运行性能对比。
   workflow_dispatch:
     inputs:
       smoke_host:
@@ -71,7 +63,7 @@ env:
 jobs:
   performance-isolated:
     name: MAP Performance (Isolated)
-    if: github.event_name == 'push' || github.event.inputs.perf_ref != ''
+    if: inputs.perf_ref != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:

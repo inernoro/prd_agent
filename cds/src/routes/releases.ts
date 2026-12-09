@@ -736,6 +736,7 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
         targetId: source.targetId,
         previewUrl: source.artifact?.previewUrl || '',
         expectedCommitSha: source.commitSha,
+        retryHotfix: Boolean(source.forceReason),
         authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : undefined,
         operator: resolveReleaseActorFromRequest(req),
       });
