@@ -14,6 +14,7 @@ import { resolveAvatarUrl } from '@/lib/avatar';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import { useAuthStore } from '@/stores/authStore';
 import { changePassword, uploadMyAvatar } from '@/services';
+import { CdsBindingCard } from './CdsBindingCard';
 
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp';
 
@@ -136,6 +137,7 @@ export function AccountSettings() {
         )}
       </GlassCard>
 
+      <CdsBindingCard />
       <PasswordCard />
     </div>
   );
