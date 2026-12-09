@@ -45,6 +45,7 @@ jobs:
       cds: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.cds == 'true' }}
       docs: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.docs == 'true' }}
       release_scripts: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.release_scripts == 'true' }}
+      recording_browser: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.recording_browser == 'true' }}
       acceptance_report: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.acceptance_report == 'true' }}
       design_runtime: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.design_runtime == 'true' }}
     steps:
@@ -307,6 +308,13 @@ jobs:
               - '.claude/skills/**'
               - 'scripts/**'
               - '.github/workflows/ci.yml'
+            recording_browser:
+              - 'scripts/tests/recording-pointer.test.mjs'
+              - '.claude/skills/create-visual-test-to-kb/scripts/recording-pointer.mjs'
+              - '.claude/skills/create-visual-test-to-kb/scripts/playwright-runtime.mjs'
+              - 'cds/pnpm-lock.yaml'
+              - 'scripts/ci/normalize-ubuntu-apt-sources.py'
+              - '.github/workflows/ci.yml'
             acceptance_report:
               # 验收报告的归档门禁（结论语义分层 + 给你的一页结论 + HTML 模板契约）。
               # 这两个守卫此前躺在仓库里没有任何 workflow 引用，只有人手动跑才会红
@@ -485,15 +493,16 @@ jobs:
       - name: Prototype export audit tests
         run: python3 .agents/skills/prototype-export/tests/test_audit_prototype_package.py
 
-      # scripts/tests/ 下的 *.test.mjs 此前没有任何 workflow 引用（写了等于没写）。
-      # 用 node --test 一次跑完；shopt -s nullglob 保证「一个都没有」时是空跑而不是
-      # 把字面量 '*.test.mjs' 当文件名传进去炸掉。
+      # 录制指针需要真实 Chromium，在主干浏览器任务验证。
       - name: Script guards (node --test)
         shell: bash
         run: |
           set -e
           shopt -s nullglob
-          files=(scripts/tests/*.test.mjs)
+          files=()
+          for test in scripts/tests/*.test.mjs; do
+            [[ "$test" == scripts/tests/recording-pointer.test.mjs ]] || files+=("$test")
+          done
           if [ ${#files[@]} -eq 0 ]; then
             echo "没有 *.test.mjs —— 这道步骤本该有东西可跑，请检查是不是被误删了"
             exit 1
@@ -503,7 +512,7 @@ jobs:
   release-browser-test:
     name: Production Release Browser Test
     needs: changes
-    if: needs.changes.outputs.release_scripts == 'true' && needs.changes.outputs.main_full == 'true'
+    if: needs.changes.outputs.main_full == 'true' && (needs.changes.outputs.release_scripts == 'true' || needs.changes.outputs.recording_browser == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
@@ -521,9 +530,13 @@ jobs:
           sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
           pnpm --dir cds exec playwright install --with-deps chromium
       - name: Static release through nginx worker and browser
+        if: needs.changes.outputs.release_scripts == 'true'
         env:
           STATIC_RELEASE_BROWSER_TEST: "1"
         run: sh scripts/tests/static-release-nginx.test.sh
+      - name: Verify the recording pointer in Chromium
+        if: needs.changes.outputs.recording_browser == 'true'
+        run: node --test scripts/tests/recording-pointer.test.mjs
 
   acceptance-report-gate:
     name: Acceptance Report Gate
@@ -1129,7 +1142,7 @@ jobs:
                              'release-script-test': 'release_scripts', 'acceptance-report-gate': 'acceptance_report'}.items():
               if selected.get(scope) == 'true':
                   required.add(job)
-          if selected.get('release_scripts') == 'true' and selected.get('main_full') == 'true':
+          if selected.get('main_full') == 'true' and (selected.get('release_scripts') == 'true' or selected.get('recording_browser') == 'true'):
               required.add('release-browser-test')
           failed = [name for name, job in jobs.items()
                     if job['result'] != 'success' and (name in required or job['result'] != 'skipped')]
