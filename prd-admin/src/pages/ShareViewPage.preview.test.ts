@@ -409,6 +409,15 @@ describe('分享预览的章节历史', () => {
   ])('保留页面原有脚本限制和无脚本正文', source => {
     expect(withSrcDocFragmentHistory(source)).toBe(source);
   });
+
+  it('忽略模板里的脚本和 CSP，在真实脚本前安装', () => {
+    const template = '<template><template><meta http-equiv="content-security-policy"><script>templateOnly()</script></template></template>';
+    const executable = '<script>start()</script>';
+    expect(withSrcDocFragmentHistory(template)).toBe(template);
+    const output = withSrcDocFragmentHistory(template + executable);
+    expect(output.startsWith(`${template}<script data-map-fragment-history>`)).toBe(true);
+    expect(output.endsWith(`</script>${executable}`)).toBe(true);
+  });
 });
 
 /**

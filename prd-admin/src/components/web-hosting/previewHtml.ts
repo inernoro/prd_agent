@@ -329,19 +329,22 @@ function scanHtmlStartTags(html: string, acceptedNames?: ReadonlySet<string>): H
   return scanHtmlTags(html, acceptedNames).filter((tag) => !tag.closing);
 }
 
+function scanActiveHtmlTags(html: string, acceptedNames: ReadonlySet<string>): HtmlTag[] {
+  let templateDepth = 0;
+  return scanHtmlTags(html, new Set([...acceptedNames, 'template'])).filter((tag) => {
+    if (tag.name !== 'template') return templateDepth === 0;
+    templateDepth = Math.max(0, templateDepth + (tag.closing ? -1 : 1));
+    return false;
+  });
+}
+
 /** 只认真实 head 上下文里的首个 base；模板、RCDATA 与 raw-text 中的字样均为惰性文本。 */
 function findActiveHeadBase(html: string): HtmlStartTag | undefined {
-  const tags = scanHtmlTags(html, new Set(['base', 'body', 'head', 'template']));
+  const tags = scanActiveHtmlTags(html, new Set(['base', 'body', 'head']));
   const hasExplicitHead = tags.some((tag) => tag.name === 'head' && !tag.closing);
   let inHead = !hasExplicitHead;
-  let templateDepth = 0;
 
   for (const tag of tags) {
-    if (tag.name === 'template') {
-      templateDepth = Math.max(0, templateDepth + (tag.closing ? -1 : 1));
-      continue;
-    }
-    if (templateDepth > 0) continue;
     if (tag.name === 'head') {
       inHead = !tag.closing;
       continue;
@@ -472,7 +475,7 @@ export function withPreviewBase(html: string, siteUrl: string, parentOrigin = ty
 /** 把分享预览脚本写入的纯片段地址指回当前文档，沿用浏览器原生历史记录和安全校验。 */
 export function withSrcDocFragmentHistory(html: string): string {
   if (/data-map-artifact-mode\s*=\s*["']declarative-only["']/i.test(html)) return html;
-  const tags = scanHtmlStartTags(html, new Set(['html', 'head', 'meta', 'script']));
+  const tags = scanActiveHtmlTags(html, new Set(['html', 'head', 'meta', 'script'])).filter(tag => !tag.closing);
   const firstScript = tags.find(tag => tag.name === 'script');
   if (!firstScript) return html;
   const hasContentSecurityPolicy = tags.some(tag => {
