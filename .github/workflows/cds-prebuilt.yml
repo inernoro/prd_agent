@@ -172,6 +172,10 @@ jobs:
     if: needs.prepare.outputs.reuse != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 6
+    # The visual assertions need Playwright's OS font set and browser revision.
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a
+      options: --init --shm-size=1g
     permissions:
       contents: read
     steps:
@@ -199,10 +203,6 @@ jobs:
         run: |
           pnpm -C cds install --frozen-lockfile
           pnpm -C cds/web install --frozen-lockfile
-
-      - name: Install pinned Chromium
-        timeout-minutes: 2
-        run: pnpm -C cds exec playwright install chromium
 
       # 类型门：把 self-update 现有的 tsc --noEmit 校验挪到 CI。两端都过才出产物，
       # 等于「预构建产物天生已通过类型检查」，本机自更新不必再花 52s 跑 tsc。

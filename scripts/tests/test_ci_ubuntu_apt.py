@@ -280,7 +280,7 @@ class WorkflowAptWiring(unittest.TestCase):
             self.assertIsNotNone(condition, f'APT consumer {job[1]} must declare its change filter')
             outputs = set(re.findall(r'needs\.changes\.outputs\.([a-z_]+)', condition[1]))
             consumers.update(outputs - {'main_full'})
-        self.assertEqual(consumers, {'server', 'release_scripts', 'recording_browser', 'cds'})
+        self.assertEqual(consumers, {'server', 'release_scripts', 'playwright_checks', 'cds'})
         for section in consumers:
             block = re.search(rf'(?ms)^            {section}:\n(.*?)(?=^            [a-z_]+:)', source)
             self.assertIsNotNone(block)
