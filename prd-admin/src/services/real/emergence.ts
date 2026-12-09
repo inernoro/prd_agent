@@ -10,7 +10,6 @@ import type {
   EmergenceLens,
   EmergenceLensKind,
   EmergenceLensList,
-  EmergenceSample,
   EmergenceMaterialText,
   EmergenceRun,
   EmergenceTreeSummary,
@@ -97,7 +96,6 @@ export async function watchEmergenceRunReal(runId: string, onSnapshot: (run: Eme
 
 // ── 论点和追问 ──
 
-export const getEmergenceSampleReal = () => need<EmergenceSample>(api.emergence.sample());
 
 export const listEmergenceLensesReal = () => need<EmergenceLensList>(api.emergence.lenses.list());
 

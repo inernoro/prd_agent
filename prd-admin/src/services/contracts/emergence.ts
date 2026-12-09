@@ -30,8 +30,6 @@ export type EmergenceLens = {
 };
 /** 论点清单。pinned 是置顶的几张，按置顶的先后 */
 export type EmergenceLensList = { items: EmergenceLens[]; pinned: string[] };
-/** 第一篇材料：什么都没放时，点涌现就从这篇长方向 */
-export type EmergenceSample = { title: string; content: string; paragraphs: string[] };
 /** 没处理、加固过、长成了方向、不算问题、没问出问题 */
 export type EmergenceProbeState = 'open' | 'firm' | 'grown' | 'dropped' | 'clear';
 /** 一次追问的结果。同一张论点对同一条方向只有一份 */

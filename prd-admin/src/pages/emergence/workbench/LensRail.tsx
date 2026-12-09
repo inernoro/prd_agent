@@ -19,12 +19,6 @@ const nodeAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closes
 export const pickKey = (p: LensPick) => p.lensId ?? `deck:${p.deck}`;
 const Art = ({ held }: { held: Pick<Held, 'lens'> }) => held.lens ? <LensArt glyph={glyphOf(held.lens)} letter={letterOf(held.lens)} severe={held.lens.severe} /> : <DeckArt />;
 
-/** 牌上的类别：一类一个字，颜色认类别 */
-const Kinds = ({ lens }: { lens: EmergenceLens }) => {
-  const kinds = lens.kinds?.length ? lens.kinds : [kindOf(lens)];
-  return <small className="emw-lens-kinds" data-testid="lens-kinds" aria-label={`类别：${kinds.map(kindLabel).join('、')}`}>{kinds.map((k) => <i key={k} data-kind-tone={k} title={kindLabel(k)}>{PROBE_KINDS[k].name}</i>)}</small>;
-};
-
 /** 左边一排论点。拖到任何一条方向、组合、设想或太阳上，它就替你追问一次；也可以点一张，再点节点 */
 export function LensRail() {
   const lenses = useWorkbench((s) => s.lenses), deck = useWorkbench((s) => s.deck), armed = useWorkbench((s) => s.armed), lensError = useWorkbench((s) => s.lensError), pinned = useWorkbench((s) => s.pinned);
@@ -90,7 +84,7 @@ export function LensRail() {
     onPointerMove={(e) => { if (e.pointerType === 'mouse' || e.pointerType === 'pen') move(e); }} onPointerUp={(e) => drop(e)} onPointerCancel={(e) => drop(e, true)}
     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(held); } }}
     onMouseEnter={(e) => setTip({ held, top: e.currentTarget.getBoundingClientRect().top, left: (rail.current?.getBoundingClientRect().right ?? 0) + 4 })} onMouseLeave={() => setTip(undefined)}>
-    <Art held={held} /><span>{held.lens ? held.title : '整副问一遍'}</span>{held.lens && <Kinds lens={held.lens} />}</button>;
+    <Art held={held} /><span>{held.lens ? held.title : '整副问一遍'}</span></button>;
   /* 一张牌带一枚图钉：鼠标移上来才出现，置顶了的一直亮着 */
   const cell = (lens: EmergenceLens) => { const on = pinned.includes(lens.id); return <div className="emw-lens-cell" key={lens.id}>{card(one(lens))}
     <button type="button" className="emw-lens-pin" data-testid="lens-pin" aria-pressed={on} aria-label={on ? `取消置顶「${lens.title}」` : `置顶「${lens.title}」`} title={on ? '取消置顶' : '置顶'} onClick={() => void togglePin(lens.id)}><Pin size={13} aria-hidden fill={on ? 'currentColor' : 'none'} /></button>

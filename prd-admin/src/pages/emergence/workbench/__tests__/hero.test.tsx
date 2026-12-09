@@ -46,7 +46,7 @@ it('没有 WebGL：有静态图，不建画布，按钮照样能点', async () =
   expect(scene.create).not.toHaveBeenCalled();
   expect(document.querySelector('[data-testid=hero-fx] canvas')).toBeNull();
   expect(document.querySelector('[data-testid=launch]')!.tagName).toBe('BUTTON');
-  expect(home().textContent).toContain('不想提问，就点这颗太阳，从系统能力里长出三个方向。');
+  expect(home().textContent).toContain('不想提问，就点这颗太阳，从本系统里长出三个方向。');
 });
 it('系统减少动态：先是静帧，点「播放动效」就动，记在这个浏览器里', async () => {
   reduced = true;

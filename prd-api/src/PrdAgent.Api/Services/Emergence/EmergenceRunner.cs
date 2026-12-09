@@ -83,7 +83,7 @@ public sealed class EmergenceRunner(
         var sources = EmergenceSources.Plan(loaded);
         if (sources.Items.Count == 0)
             throw new EmergenceRunException(loaded.Count == 0
-                ? "范围里还没有材料。选一份材料，或打开「系统能力」再试。"
+                ? "范围里还没有材料。上传或选一份资料，或打开「本系统」再试。"
                 : "圈定的材料现在都读不到。换一份材料，或者确认你还有权限查看它们。");
         await SetAsync(run, x => x.Set(r => r.Phase, EmergenceRunPhase.Think));
         return run.Kind switch

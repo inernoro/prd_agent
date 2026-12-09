@@ -1631,7 +1631,6 @@ export const api = {
       settleTrial: (workId: string) => `/api/emergence/works/${workId}/trial/settle`,
       plan: (workId: string) => `/api/emergence/works/${workId}/plan`,
     },
-    sample: () => '/api/emergence/sample',
     lenses: {
       list: () => '/api/emergence/lenses',
       removeDeck: () => '/api/emergence/lenses/remove-deck',

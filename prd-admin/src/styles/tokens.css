@@ -1744,7 +1744,7 @@ html[data-perf-mode="performance"] .app-aurora {
   --emw-core: var(--accent-primary); --emw-sky: var(--bg-base); --emw-mini-mask: #141418a6; --emw-paper: #f7f7fb; --emw-ink: #000;
 }
 /* 推演五类各自的颜色：崩、推、攻、守、算。问题那一行和卡上的动效都用它 */
-:is(.emw, body[data-emw-night] [role='dialog']) { --emw-kind-break: #ff8a5c; --emw-kind-push: #74b8ff; --emw-kind-attack: #ff6474; --emw-kind-guard: #ebc56b; --emw-kind-weigh: #bc9dff; }
+:is(.emw, body[data-emw-night] [role='dialog']) { --emw-kind-break: #ff8a5c; --emw-kind-push: #74b8ff; --emw-kind-attack: #ff6474; --emw-kind-guard: #ebc56b; --emw-kind-weigh: #bc9dff; --emw-blast-core: #ffd778; --emw-blast: #ff8a3d; }
 [data-kind-tone='break'] { --kind: var(--emw-kind-break); } [data-kind-tone='push'] { --kind: var(--emw-kind-push); } [data-kind-tone='attack'] { --kind: var(--emw-kind-attack); }
 [data-kind-tone='guard'] { --kind: var(--emw-kind-guard); } [data-kind-tone='weigh'] { --kind: var(--emw-kind-weigh); }
 /* 五颗行星各自的光，和 FlatArt 里的画面对应 */

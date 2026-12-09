@@ -146,15 +146,16 @@ const DirectionNode = memo(function DirectionNode({ id, data, selected }: NodePr
 
 /* 正在追问时卡上头那个在动的标记，一类一种 */
 const WAITING: Record<EmergenceLensKind, JSX.Element> = {
-  break: <svg viewBox="0 0 40 40"><circle cx="18" cy="24" r="13" fill="var(--emw-ink)" /><circle cx="13" cy="19" r="3.5" fill="var(--emw-paper)" opacity=".35" /><path d="M24 12 Q28 6 33 6" fill="none" stroke="var(--emw-paper)" strokeWidth="2.2" strokeLinecap="round" /><circle className="emw-fuse" cx="33" cy="6" r="3.5" fill="var(--kind)" /></svg>,
+  break: <svg viewBox="0 0 40 40"><circle cx="18" cy="24" r="13" fill="var(--emw-ink)" /><circle cx="13" cy="19" r="3.5" fill="var(--emw-paper)" opacity=".35" /><path d="M24 12 Q28 6 33 6" fill="none" stroke="var(--emw-paper)" strokeWidth="2.2" strokeLinecap="round" /><circle className="emw-fuse" cx="33" cy="6" r="3.5" fill="var(--emw-blast-core)" /></svg>,
   push: <svg viewBox="0 0 64 20"><path d="M6 10h52" stroke="var(--kind)" strokeWidth="2" opacity=".5" />{[6, 23, 41, 58].map((x, i) => <circle key={x} className="emw-tick" style={{ animationDelay: `${i * .25}s` }} cx={x} cy="10" r="5" fill="var(--kind)" />)}</svg>,
   attack: <svg viewBox="0 0 48 24"><g className="emw-draw-back"><path d="M2 12h34" stroke="var(--kind)" strokeWidth="3" strokeLinecap="round" /><path d="M34 5l12 7-12 7Z" fill="var(--kind)" /></g></svg>,
   guard: <svg viewBox="0 0 36 40"><path className="emw-pulse" d="M18 3l14 6v10c0 9-6 15-14 18C10 34 4 28 4 19V9Z" fill="var(--kind)" /></svg>,
   weigh: <svg viewBox="0 0 56 40"><path d="M28 12v24M18 36h20" stroke="var(--kind)" strokeWidth="2.5" strokeLinecap="round" /><g className="emw-beam"><path d="M6 12h44" stroke="var(--kind)" strokeWidth="2.5" strokeLinecap="round" /><path d="M6 12l-5 10h10ZM50 12l-5 10h10Z" fill="var(--kind)" /></g></svg>,
 };
 /* 问出问题的那一下打在卡上的样子：崩是炸开、推是时间轴走到红点、攻是一支箭、守是描一圈金边、算是天平一沉 */
+const SHARDS = [[-70, -30], [-40, -76], [10, -88], [56, -54], [70, 10], [-60, 34], [30, 44]];
 const HIT: Record<EmergenceLensKind, JSX.Element> = {
-  break: <span className="emw-boom" />,
+  break: <><span className="emw-flash" /><span className="emw-wave" /><span className="emw-boom" />{SHARDS.map(([dx, dy], i) => <span key={i} className="emw-shard" style={{ '--dx': `${dx}px`, '--dy': `${dy}px` } as CSSProperties} />)}</>,
   push: <svg className="emw-hit-line" viewBox="0 0 300 20" preserveAspectRatio="none"><path d="M6 10H294" stroke="var(--kind)" strokeWidth="2" pathLength={1} vectorEffect="non-scaling-stroke" />{[6, 102, 198, 294].map((x, i) => <circle key={x} style={{ animationDelay: `${i * .22}s` }} cx={x} cy="10" r="6" fill={i === 3 ? 'var(--emw-kind-attack)' : 'var(--kind)'} />)}</svg>,
   attack: <svg className="emw-hit-arrow" viewBox="0 0 110 30"><g><path d="M0 15h90" stroke="var(--kind)" strokeWidth="3" strokeLinecap="round" /><path d="M88 6l16 9-16 9Z" fill="var(--kind)" /></g><path className="emw-hit-crack" d="M104 15l9-7 6 12 9-5" stroke="var(--kind)" strokeWidth="2.5" fill="none" pathLength={1} /></svg>,
   guard: <><svg className="emw-hit-ring" viewBox="0 0 100 100" preserveAspectRatio="none"><rect x="1" y="1" width="98" height="98" rx="9" fill="none" stroke="var(--kind)" strokeWidth="2" pathLength={1} vectorEffect="non-scaling-stroke" /></svg><svg className="emw-hit-seal" viewBox="0 0 36 40"><path d="M18 3l14 6v10c0 9-6 15-14 18C10 34 4 28 4 19V9Z" fill="var(--kind)" /></svg></>,

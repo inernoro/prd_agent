@@ -326,7 +326,14 @@
 @keyframes emw-tilt { from { rotate: -9deg; } to { rotate: 9deg; } }
 
 .emw-hit { position: absolute; z-index: 3; inset: 0; pointer-events: none; }
-.emw-hit[data-kind=break] .emw-boom { position: absolute; right: -26px; top: -30px; width: 72px; height: 72px; border-radius: 50%; background: radial-gradient(circle, var(--emw-paper) 0 14%, var(--kind) 15% 44%, transparent 46%); animation: emw-boom .6s ease-out forwards; }
+.emw-hit[data-kind=break] .emw-boom { position: absolute; right: -40px; top: -44px; width: 100px; height: 100px; border-radius: 50%; background: radial-gradient(circle, var(--emw-blast-core) 0 24%, var(--emw-blast) 25% 46%, transparent 48%); animation: emw-boom .65s ease-out forwards; }
+/* 炸开时一圈冲击波往外推，几块碎片飞出去，卡面闪一下再猛晃 */
+.emw-hit[data-kind=break] .emw-wave { position: absolute; right: -60px; top: -64px; width: 140px; height: 140px; border-radius: 50%; border: 3px solid var(--emw-blast-core); animation: emw-wave .7s ease-out forwards; }
+.emw-hit[data-kind=break] .emw-shard { position: absolute; right: 6px; top: 4px; width: 10px; height: 10px; border-radius: 2px; background: var(--emw-blast); animation: emw-shard .75s cubic-bezier(.2, .7, .4, 1) forwards; }
+.emw-hit[data-kind=break] .emw-flash { position: absolute; inset: 0; border-radius: var(--radius-panel); box-shadow: inset 0 0 0 2px var(--emw-blast), 0 0 40px color-mix(in srgb, var(--emw-blast) 55%, transparent); animation: emw-flash .9s ease-out forwards; }
+@keyframes emw-wave { from { scale: .2; opacity: 1; } to { scale: 1.6; opacity: 0; border-width: 1px; } }
+@keyframes emw-shard { from { translate: 0 0; rotate: 0deg; opacity: 1; } to { translate: var(--dx) var(--dy); rotate: 220deg; opacity: 0; } }
+@keyframes emw-flash { 0% { opacity: 0; } 12% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes emw-boom { from { scale: .2; opacity: 1; } to { scale: 1.8; opacity: 0; } }
 .emw-hit-line { position: absolute; left: 14px; right: 14px; top: -14px; width: calc(100% - 28px); height: 20px; overflow: visible; }
 .emw-hit-line path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: emw-line .9s ease-out forwards; }
@@ -350,10 +357,10 @@
 .emw-hit[data-kind=weigh] { animation: emw-fade .4s ease-in 1.4s forwards; }
 @keyframes emw-fade { to { opacity: 0; } }
 /* 打在卡上那一下：崩是往下一沉，攻是被撞得一晃，推和算是轻轻一顿，守不动 */
-.emw-dir[data-hit=break] { animation: emw-sink-card .5s ease-in-out; }
+.emw-dir[data-hit=break] { animation: emw-blow .55s ease-in-out; }
 .emw-dir[data-hit=attack] { animation: emw-shake .45s ease-in-out .4s; }
 .emw-dir:is([data-hit=push], [data-hit=weigh]) { animation: emw-nudge .4s ease-in-out .5s; }
-@keyframes emw-sink-card { 40% { translate: 0 6px; } 70% { translate: 0 -2px; } }
+@keyframes emw-blow { 10% { translate: -8px 3px; rotate: -1.6deg; } 25% { translate: 8px -2px; rotate: 1.4deg; } 42% { translate: -6px 2px; rotate: -.8deg; } 60% { translate: 4px 0; rotate: .4deg; } 80% { translate: -2px 0; rotate: 0deg; } }
 @keyframes emw-shake { 20% { translate: -5px 0; } 40% { translate: 5px 0; } 60% { translate: -3px 0; } 80% { translate: 2px 0; } }
 @keyframes emw-nudge { 50% { translate: 0 3px; } }
 
@@ -812,9 +819,7 @@ body[data-emw-motion=still] :is(.emw, .emw-picker, .emw-trial, .emw-past) * { an
 .emw-lens-from { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 0 0 7px; font-size: 12.5px; line-height: 1.45; }
 .emw-lens-from dt { opacity: .6; }
 .emw-lens-from dd { margin: 0; }
-/* 牌上的类别：一类一个小字块，颜色认类别 */
-.emw-lens-kinds { display: inline-flex; gap: 3px; }
-.emw-lens-kinds > i { display: grid; place-items: center; min-width: 17px; height: 17px; padding: 0 3px; border-radius: var(--radius-tag); font-style: normal; font-size: 10.5px; font-weight: 700; color: var(--kind); background: color-mix(in srgb, var(--kind) 16%, transparent); }
+/* 自己的牌：悬停时左上角出一个改类别的按钮。类别本身写在牌的详情里 */
 .emw .emw-lens-sort { position: absolute; top: 1px; left: -2px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; color: var(--text-muted); opacity: 0; transition: opacity .12s ease, background-color .12s ease; }
 .emw-lens-cell:hover .emw-lens-sort, .emw .emw-lens-sort:focus-visible, .emw .emw-lens-sort[aria-expanded=true] { opacity: 1; }
 .emw .emw-lens-sort:hover { background: var(--bg-tertiary); color: var(--text-primary); }
