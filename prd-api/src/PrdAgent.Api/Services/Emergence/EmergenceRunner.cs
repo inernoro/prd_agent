@@ -165,12 +165,12 @@ public sealed class EmergenceRunner(
         {
             if (EmergenceTreeRules.IsOrigin(item))
             {
-                if (!placed) await PutOriginAsync(EmergenceTreeRules.Text(item, "title", 60)!, sources.ResolveAll(EmergenceTreeRules.Strings(item, "refs")), EmergenceDrive.Parse(EmergenceTreeRules.Text(item, "drive", 10)));
+                if (!placed) await PutOriginAsync(EmergenceTreeRules.Text(item, "title", 60)!, sources.ResolveAll(EmergenceTreeRules.Strings(item, "refs")), EmergenceDrive.Parse(EmergenceTreeRules.Text(item, "drive", 10)), OriginGoals.Read(item));
                 return;
             }
             if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources) is not { } direction) return;
             // 模型漏写原点时，用目标或最后问的那句顶上，不让方向没有来处
-            if (!placed) await PutOriginAsync(questions.LastOrDefault() ?? direction.Title, direction.Refs, null);
+            if (!placed) await PutOriginAsync(questions.LastOrDefault() ?? direction.Title, direction.Refs, null, OriginGoals.None);
             direction.Stance = EmergenceStance.Parse(EmergenceTreeRules.Text(item, "stance", 10));
             direction.ParentId = origin!.Id;
             direction.ParentIds = new List<string> { origin.Id };
@@ -178,7 +178,7 @@ public sealed class EmergenceRunner(
             await LandAsync(run, tree, direction, nodes);
         }
 
-        async Task PutOriginAsync(string title, List<EmergenceRef> refs, string? drive)
+        async Task PutOriginAsync(string title, List<EmergenceRef> refs, string? drive, OriginGoals goals)
         {
             placed = true;
             // 用户说了要做什么，太阳就是它；没说，就是从材料里看出来的那句话
@@ -188,7 +188,7 @@ public sealed class EmergenceRunner(
             {
                 origin = new EmergenceNode
                 {
-                    TreeId = tree.Id, Title = title, Drive = drive, NodeType = EmergenceNodeType.Seed, Refs = refs, RunId = run.Id,
+                    TreeId = tree.Id, Title = title, Drive = drive, NodeType = EmergenceNodeType.Seed, Refs = refs, RunId = run.Id, Asked = goals.Asked, Stated = goals.Stated, Gap = goals.Gap,
                     GroundingType = EmergenceGroundingType.Document, GroundingContent = string.Join("\n", refs.Select(x => x.Quote)),
                     ValueScore = 5, DifficultyScore = 1, Status = EmergenceNodeStatus.Done,
                 };
@@ -203,7 +203,9 @@ public sealed class EmergenceRunner(
                 // 用户自己定过分类的不覆盖
                 origin.Drive ??= drive;
                 await db.EmergenceNodes.UpdateOneAsync(x => x.Id == origin.Id,
-                    Builders<EmergenceNode>.Update.Set(x => x.Title, title).Set(x => x.Refs, refs).Set(x => x.GoalRef, null).Set(x => x.Drive, origin.Drive), cancellationToken: CancellationToken.None);
+                    Builders<EmergenceNode>.Update.Set(x => x.Title, title).Set(x => x.Refs, refs).Set(x => x.GoalRef, null).Set(x => x.Drive, origin.Drive)
+                        .Set(x => x.Asked, goals.Asked).Set(x => x.Stated, goals.Stated).Set(x => x.Gap, goals.Gap), cancellationToken: CancellationToken.None);
+                origin.Asked = goals.Asked; origin.Stated = goals.Stated; origin.Gap = goals.Gap;
             }
             await db.EmergenceTrees.UpdateOneAsync(x => x.Id == tree.Id,
                 Builders<EmergenceTree>.Update.Set(x => x.Title, title).Set(x => x.FedCount, pickedRefs.Count), cancellationToken: CancellationToken.None);

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { Check, ChevronDown, FileUp, Pin, Plus, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, FileUp, Pin, Plus, Tags, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { systemDialog } from '@/lib/systemDialog';
-import type { EmergenceLens } from '@/services/contracts/emergence';
+import type { EmergenceLens, EmergenceLensKind } from '@/services/contracts/emergence';
+import { KIND_ORDER, kindLabel, kindOf, PROBE_KINDS } from './probeKinds';
 import { DeckArt, LensArt } from './FlatArt';
 import { glyphOf, letterOf, MAX_CARDS, originOf, readLensFile, toLenses, type LensDraft } from './lens';
 import { useWorkbench, type LensPick } from './store';
@@ -18,14 +19,21 @@ const nodeAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closes
 export const pickKey = (p: LensPick) => p.lensId ?? `deck:${p.deck}`;
 const Art = ({ held }: { held: Pick<Held, 'lens'> }) => held.lens ? <LensArt glyph={glyphOf(held.lens)} letter={letterOf(held.lens)} severe={held.lens.severe} /> : <DeckArt />;
 
+/** 牌上的类别：一类一个字，颜色认类别 */
+const Kinds = ({ lens }: { lens: EmergenceLens }) => {
+  const kinds = lens.kinds?.length ? lens.kinds : [kindOf(lens)];
+  return <small className="emw-lens-kinds" data-testid="lens-kinds" aria-label={`类别：${kinds.map(kindLabel).join('、')}`}>{kinds.map((k) => <i key={k} data-kind-tone={k} title={kindLabel(k)}>{PROBE_KINDS[k].name}</i>)}</small>;
+};
+
 /** 左边一排论点。拖到任何一条方向、组合、设想或太阳上，它就替你追问一次；也可以点一张，再点节点 */
 export function LensRail() {
   const lenses = useWorkbench((s) => s.lenses), deck = useWorkbench((s) => s.deck), armed = useWorkbench((s) => s.armed), lensError = useWorkbench((s) => s.lensError), pinned = useWorkbench((s) => s.pinned);
-  const { arm, probe, setDeck, loadLenses, removeDeck, togglePin } = useWorkbench.getState();
+  const { arm, probe, setDeck, loadLenses, removeDeck, togglePin, setLensKinds } = useWorkbench.getState();
   const [choosing, setChoosing] = useState(false);
   const [drag, setDrag] = useState<{ held: Held; x: number; y: number; over?: string }>();
   const [tip, setTip] = useState<{ held: Held; top: number; left: number }>();
   const [adding, setAdding] = useState<{ files?: File[] }>();
+  const [sorting, setSorting] = useState<{ id: string; top: number; left: number }>();
   const rail = useRef<HTMLElement>(null);
   const press = useRef<{ held: Held; x: number; y: number; moved: boolean; node?: HTMLElement } | undefined>(undefined);
   const mark = (node?: HTMLElement) => { const p = press.current; if (p && p.node !== node) { p.node?.removeAttribute('data-over'); node?.setAttribute('data-over', ''); p.node = node; } };
@@ -37,6 +45,13 @@ export function LensRail() {
     window.addEventListener('keydown', off);
     return () => window.removeEventListener('keydown', off);
   }, [armed, arm]);
+  useEffect(() => {
+    if (!sorting) return;
+    const shut = (e: Event) => { if (!(e.target as Element).closest?.('.emw-kind-menu, .emw-lens-sort')) setSorting(undefined); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setSorting(undefined); };
+    window.addEventListener('pointerdown', shut); window.addEventListener('keydown', esc);
+    return () => { window.removeEventListener('pointerdown', shut); window.removeEventListener('keydown', esc); };
+  }, [sorting]);
   useEffect(() => {
     if (!choosing) return;
     const shut = (e: Event) => { if (!(e.target as Element).closest?.('.emw-decks, .emw-deck-pick')) setChoosing(false); };
@@ -75,10 +90,12 @@ export function LensRail() {
     onPointerMove={(e) => { if (e.pointerType === 'mouse' || e.pointerType === 'pen') move(e); }} onPointerUp={(e) => drop(e)} onPointerCancel={(e) => drop(e, true)}
     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(held); } }}
     onMouseEnter={(e) => setTip({ held, top: e.currentTarget.getBoundingClientRect().top, left: (rail.current?.getBoundingClientRect().right ?? 0) + 4 })} onMouseLeave={() => setTip(undefined)}>
-    <Art held={held} /><span>{held.lens ? held.title : '整副问一遍'}</span></button>;
+    <Art held={held} /><span>{held.lens ? held.title : '整副问一遍'}</span>{held.lens && <Kinds lens={held.lens} />}</button>;
   /* 一张牌带一枚图钉：鼠标移上来才出现，置顶了的一直亮着 */
   const cell = (lens: EmergenceLens) => { const on = pinned.includes(lens.id); return <div className="emw-lens-cell" key={lens.id}>{card(one(lens))}
-    <button type="button" className="emw-lens-pin" data-testid="lens-pin" aria-pressed={on} aria-label={on ? `取消置顶「${lens.title}」` : `置顶「${lens.title}」`} title={on ? '取消置顶' : '置顶'} onClick={() => void togglePin(lens.id)}><Pin size={13} aria-hidden fill={on ? 'currentColor' : 'none'} /></button></div>; };
+    <button type="button" className="emw-lens-pin" data-testid="lens-pin" aria-pressed={on} aria-label={on ? `取消置顶「${lens.title}」` : `置顶「${lens.title}」`} title={on ? '取消置顶' : '置顶'} onClick={() => void togglePin(lens.id)}><Pin size={13} aria-hidden fill={on ? 'currentColor' : 'none'} /></button>
+    {lens.own && <button type="button" className="emw-lens-sort" data-testid="lens-sort" aria-expanded={sorting?.id === lens.id} aria-label={`改「${lens.title}」属于哪几类推演`} title="改类别"
+      onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setSorting(sorting?.id === lens.id ? undefined : { id: lens.id, top: r.top, left: (rail.current?.getBoundingClientRect().right ?? r.right) + 4 }); }}><Tags size={13} aria-hidden /></button>}</div>; };
   const parts = [...new Set(cards.map((l) => l.part))];
   const forget = async (name: string) => {
     setChoosing(false);
@@ -101,8 +118,15 @@ export function LensRail() {
     </div>
     <button type="button" className="emw-lens-add" data-testid="lens-add" onClick={() => setAdding({})}><Plus size={17} aria-hidden />放进来</button>
     {tip && !drag && !armed && <div className="emw-lens-tip" role="tooltip" style={{ top: Math.min(tip.top, window.innerHeight - 150), left: tip.left }}><b>{tip.held.lens?.code && `${tip.held.lens.code} `}{tip.held.title}</b><p>{tip.held.ask}</p>
-      <dl className="emw-lens-from"><dt>出自</dt><dd>{tip.held.from.place}</dd>{tip.held.from.view && <><dt>观点</dt><dd>{tip.held.from.view}</dd></>}</dl><small>拖到一条方向上，或点一下再点方向</small></div>}
+      <dl className="emw-lens-from">{tip.held.lens && <><dt>类别</dt><dd>{(tip.held.lens.kinds?.length ? tip.held.lens.kinds : ['weigh' as const]).map(kindLabel).join('、')}{tip.held.lens.kindsGuessed && '（自动归的）'}</dd></>}<dt>出自</dt><dd>{tip.held.from.place}</dd>{tip.held.from.view && <><dt>观点</dt><dd>{tip.held.from.view}</dd></>}</dl><small>拖到一条方向上，或点一下再点方向</small></div>}
     {drag && <div className="emw-lens-ghost" style={{ left: drag.x, top: drag.y }} aria-hidden="true"><Art held={drag.held} /><span>{drag.held.title}</span>{drag.over && <em>追问「{drag.over}」</em>}</div>}
+    {sorting && (() => { const lens = lenses.find((l) => l.id === sorting.id); if (!lens) return null; const now = lens.kinds?.length ? lens.kinds : [kindOf(lens)];
+      const flip = (k: EmergenceLensKind) => { const next = now.includes(k) ? now.filter((x) => x !== k) : [...now, k].slice(-3); if (next.length) void setLensKinds(lens.id, next); };
+      return <div className="emw-kind-menu" role="group" aria-label={`「${lens.title}」属于哪几类`} data-testid="kind-menu" style={{ top: Math.min(sorting.top, window.innerHeight - 330), left: sorting.left }}>
+        <b>「{lens.title}」属于哪几类</b><small>最多三类，第一类决定卡上的动效{lens.kindsGuessed ? '。现在是按内容自动归的' : ''}</small>
+        {KIND_ORDER.map((k) => <button type="button" key={k} data-kind-tone={k} data-testid="kind-option" data-kind={k} aria-pressed={now.includes(k)} disabled={now.length === 1 && now.includes(k)} onClick={() => flip(k)}>
+          <i aria-hidden>{now.includes(k) ? <Check size={12} /> : null}</i><span><strong>{kindLabel(k)}</strong><em>{PROBE_KINDS[k].does}</em></span></button>)}
+      </div>; })()}
     {adding && <LensDialog files={adding.files} onClose={() => setAdding(undefined)} />}
   </aside>;
 }

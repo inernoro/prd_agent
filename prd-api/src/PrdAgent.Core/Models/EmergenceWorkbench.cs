@@ -224,6 +224,18 @@ public class EmergenceLens
     public bool Severe { get; set; }
     public string? Source { get; set; }
 
+    /// <summary>用户自己改过的推演类别。没改过是 null，按牌面自动归类</summary>
+    [JsonIgnore]
+    public List<string>? ChosenKinds { get; set; }
+
+    /// <summary>这张牌属于哪几类推演，第一类决定卡片上播哪种动效。见 <see cref="EmergenceLensKinds"/></summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnore]
+    public List<string> Kinds => ChosenKinds is { Count: > 0 } ? ChosenKinds : EmergenceLensKinds.Classify(this);
+
+    /// <summary>类别是自动归的，用户还没确认过</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnore]
+    public bool KindsGuessed => ChosenKinds is not { Count: > 0 };
+
     /// <summary>自己放进来的，可以去掉</summary>
     public bool Own => OwnerId.Length > 0;
 

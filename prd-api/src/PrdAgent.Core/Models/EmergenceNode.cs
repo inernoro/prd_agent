@@ -114,6 +114,15 @@ public class EmergenceNode
     /// <summary>那句话是要求、限制还是创意。早先长出来的没有</summary>
     public string? WishKind { get; set; }
 
+    /// <summary>原点专用：用户想要什么，从他说的要做的事和问过的问题里提炼。早先长出来的没有</summary>
+    public string? Asked { get; set; }
+
+    /// <summary>原点专用：材料里本来写明的目标或问题</summary>
+    public string? Stated { get; set; }
+
+    /// <summary>原点专用：上面两句没对上的地方，写成一个要拍板的问题。对得上就没有</summary>
+    public string? Gap { get; set; }
+
     /// <summary>原点是哪一种：目标、想法还是点子。见 <see cref="EmergenceDrive"/>，早先长出来的没有</summary>
     public string? Drive { get; set; }
 

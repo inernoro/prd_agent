@@ -70,6 +70,15 @@ public sealed class EmergenceLensService(MongoDbContext db)
         return ids.Where(known.Contains).Distinct().ToList();
     }
 
+    /// <summary>改一张自己的牌属于哪几类。内置的牌不能改。返回没改成的原因</summary>
+    public async Task<string?> SetKindsAsync(string userId, string lensId, IEnumerable<string>? kinds)
+    {
+        if (EmergenceLensKinds.Valid(kinds) is not { } valid) return "至少选一类";
+        var changed = await db.EmergenceLenses.UpdateOneAsync(x => x.Id == lensId && x.OwnerId == userId,
+            Builders<EmergenceLens>.Update.Set(x => x.ChosenKinds, valid), cancellationToken: CancellationToken.None);
+        return changed.MatchedCount == 0 ? "只有自己放进来的牌能改类别" : null;
+    }
+
     public Task RemoveDeckAsync(string userId, string deck) =>
         db.EmergenceLenses.DeleteManyAsync(x => x.OwnerId == userId && x.Deck == deck, CancellationToken.None);
 
@@ -91,7 +100,7 @@ public sealed class EmergenceLensService(MongoDbContext db)
         {
             Id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"emergence-lens\n{userId}\n{deck}\n{title}"))).ToLowerInvariant()[..32],
             OwnerId = userId, Deck = deck, Title = title, Ask = ask, Part = Text(card.Part, 40), Code = Text(card.Code, 12), Source = Text(card.Source, 80),
-            Breaks = Text(card.Breaks, 600), See = Text(card.See, 600), Fix = Text(card.Fix, 600), Order = order, CreatedAt = at,
+            Breaks = Text(card.Breaks, 600), See = Text(card.See, 600), Fix = Text(card.Fix, 600), ChosenKinds = EmergenceLensKinds.Valid(card.ChosenKinds), Order = order, CreatedAt = at,
         };
     }
 
@@ -165,5 +174,5 @@ public static class EmergenceProbes
 
     /// <summary>问的时候这张牌写的是什么。牌以后改了或去掉了，结果仍说得清</summary>
     private static EmergenceLens Snapshot(EmergenceLens x) => new()
-    { Id = x.Id, Deck = x.Deck, Part = x.Part, Code = x.Code, Title = x.Title, Ask = x.Ask, Source = x.Source, Severe = x.Severe };
+    { Id = x.Id, Deck = x.Deck, Part = x.Part, Code = x.Code, Title = x.Title, Ask = x.Ask, Source = x.Source, Severe = x.Severe, ChosenKinds = x.ChosenKinds };
 }

@@ -4,10 +4,10 @@
  */
 import { create } from 'zustand';
 import {
-  addEmergenceLenses, addEmergenceMaterials, getEmergenceSample, addEmergenceUpload, cancelEmergenceRun, createEmergenceTree, deleteEmergenceTree, getEmergenceTree, listEmergenceLenses, listEmergenceTrees, makeEmergenceWork, markEmergenceTrial, pinEmergenceLenses, removeEmergenceDeck, settleEmergenceProbe, settleEmergenceTrial,
+  addEmergenceLenses, addEmergenceMaterials, getEmergenceSample, addEmergenceUpload, cancelEmergenceRun, createEmergenceTree, deleteEmergenceTree, getEmergenceTree, listEmergenceLenses, listEmergenceTrees, makeEmergenceWork, markEmergenceTrial, pinEmergenceLenses, removeEmergenceDeck, setEmergenceLensKinds, settleEmergenceProbe, settleEmergenceTrial,
   removeEmergenceMaterial, startEmergenceRun, updateEmergenceNode, updateEmergenceTree, watchEmergenceRun,
 } from '@/services';
-import type { EmergenceDrive, EmergenceLens, EmergenceNoteKind, EmergenceSample, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
+import type { EmergenceDrive, EmergenceLens, EmergenceLensKind, EmergenceNoteKind, EmergenceSample, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
 import { toast } from '@/lib/toast';
 import type { LensDraft } from './lens';
 import { gathered, ORIGIN, refKey, toSession, type Session } from './model';
@@ -103,6 +103,8 @@ type Workbench = {
   removeDeck: (deck: string) => Promise<void>;
   /** 置顶或取消置顶一张。先在画面上变，没存上再退回去 */
   togglePin: (lensId: string) => Promise<void>;
+  /** 改自己那张牌属于哪几类。先在画面上变，没存上再退回去 */
+  setLensKinds: (lensId: string, kinds: EmergenceLensKind[]) => Promise<void>;
   setDeck: (deck: string) => void;
   arm: (pick?: LensPick) => void;
   /** target 是方向的编号，或者 origin */
@@ -366,6 +368,14 @@ export const useWorkbench = create<Workbench>((set, get) => {
       if (result.success) return set({ pinned: result.data.pinned });
       set({ pinned: was });
       fail(result.error?.message ?? '没有置顶成功，请再试一次');
+    },
+    setLensKinds: async (lensId, kinds) => {
+      const was = get().lenses;
+      set({ lenses: was?.map((l) => l.id === lensId ? { ...l, kinds, kindsGuessed: false } : l) });
+      const result = await setEmergenceLensKinds(lensId, kinds);
+      if (result.success) return set({ lenses: result.data.items });
+      set({ lenses: was });
+      fail(result.error?.message ?? '类别没有改成，请再试一次');
     },
     setDeck: (deck) => set({ deck, armed: undefined }),
     arm: (armed) => set({ armed: armed && { lensId: armed.lensId, deck: armed.deck } }),

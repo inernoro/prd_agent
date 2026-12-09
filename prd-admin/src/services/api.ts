@@ -1636,6 +1636,7 @@ export const api = {
       list: () => '/api/emergence/lenses',
       removeDeck: () => '/api/emergence/lenses/remove-deck',
       pins: () => '/api/emergence/lenses/pins',
+      kinds: (lensId: string) => `/api/emergence/lenses/${lensId}/kinds`,
     },
     probes: {
       settle: (probeId: string) => `/api/emergence/probes/${probeId}/settle`,

@@ -100,13 +100,18 @@ export function DirectionPanel({ direction, onClose }: { direction: Direction; o
         {works.length > 0 && <section aria-label="已经做出来的"><h3>已经做出来的</h3><ul className="emw-works">{works.map((w) => <WorkRow key={w.id} work={w} description={direction.description} onTrace={() => setTracing(w)} />)}</ul></section>}
 
         <p className="emw-lead">{direction.description}</p>
-        <section className="emw-plain" aria-label="要交给下一步的内容">
-          <Field label="做什么" long testId="direction-task" value={direction.task} disabled={!session.canEdit} onSave={(task) => void editNode(direction.id, { task })} />
-          <Field label="给谁看" placeholder="写一个具体的人" testId="direction-audience" value={direction.audience} disabled={!session.canEdit} onSave={(audience) => void editNode(direction.id, { audience })} />
-        </section>
         {tried && <section data-testid="panel-tried"><h3>试过的结果</h3>{tried.map((r) => <p key={r.id} className="emw-unknown" data-held={Boolean(r.held)}><b>{r.held ? '没问题' : '有问题'}</b>{r.ask}{foundOf(r) && <q>{foundOf(r)}</q>}</p>)}</section>}
         {direction.unknown && !tried?.some((r) => r.ask === direction.unknown) && <section data-testid="panel-unknown"><h3>{direction.kind ? '要先成立' : '要先弄清'}</h3><p className="emw-unknown">{direction.unknown}</p></section>}
         <section><h3>依据</h3><Evidence session={session} direction={direction} /></section>
+        {/* 做成网页、视频、方案时才用到：交给下一步的那一句，和看它的人。平时不是这个方向的属性，所以收起来 */}
+        <details className="emw-handoff-fields" data-testid="handoff-fields">
+          <summary><span>做成网页、视频时用</span><small>{direction.audience ? `给${direction.audience}` : '可以不填'}</small></summary>
+          <p>把这个方向做成东西时，下一步按这两句来做。不填就按上面的说明做，看的人由做的时候再定。</p>
+          <section className="emw-plain" aria-label="交给下一步的内容">
+            <Field label="要做成什么" long testId="direction-task" value={direction.task} disabled={!session.canEdit} onSave={(task) => void editNode(direction.id, { task })} />
+            <Field label="做给谁" placeholder="写一个具体的人，比如：第一次来的客户" testId="direction-audience" value={direction.audience} disabled={!session.canEdit} onSave={(audience) => void editNode(direction.id, { audience })} />
+          </section>
+        </details>
       </div>
       {session.canEdit && <NoteComposer direction={direction} />}
       {tracing && <TraceDialog workId={tracing.id} onClose={() => setTracing(undefined)} onRead={(ref) => { setTracing(undefined); patch({ reading: ref }); }} onDirection={() => setTracing(undefined)} />}

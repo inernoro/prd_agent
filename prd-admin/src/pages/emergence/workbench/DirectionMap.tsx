@@ -1,12 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent } from 'react';
 import { getBezierPath, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps, type Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Check, ChevronsDownUp, ChevronsUpDown, Compass, CornerDownRight, FileText, Maximize, MessagesSquare, Minus, PencilLine, Plus, ShieldCheck, ShoppingBag, Shuffle, Sparkles, TriangleAlert, X } from 'lucide-react';
+import { Check, ChevronsDownUp, ChevronsUpDown, Compass, CornerDownRight, FileText, Maximize, MessagesSquare, Minus, PencilLine, Plus, ShieldCheck, ShoppingBag, Shuffle, Sparkles, Sprout, TriangleAlert, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import type { EmergenceDrive, EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
+import type { EmergenceDrive, EmergenceLensKind, EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
+import { kindLabel, kindOf, PROBE_KINDS } from './probeKinds';
 import ContextMenu from '@/components/ui/ContextMenu';
-import { cracksOf, DRIVE_REGISTRY, foundOf, goalRefs, growingAt, isMain, kidsOf, nearestParent, openPairs, ORIGIN, parentsOf, ROLE_REGISTRY, STANCE_REGISTRY, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
+import { clip, cracksOf, DRIVE_REGISTRY, foundOf, goalRefs, growingAt, isMain, kidsOf, nearestParent, openPairs, ORIGIN, parentsOf, ROLE_REGISTRY, STANCE_REGISTRY, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
 import { isStill, useStill } from './hero/motion';
 import { ArmedHint } from './LensRail';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
@@ -74,9 +75,28 @@ const OriginNode = memo(function OriginNode({ data, selected }: NodeProps & { da
     <button type="button" className="emw-sun nodrag" data-testid="sun" aria-pressed={Boolean(selected)} aria-label={`目标和参考的 ${data.articles} 份材料`} onClick={event => { if (armed) return; event.stopPropagation(); patch({ selected: selected ? undefined : 'origin' }); }}><Sun large />{states.length > 0 && <i className="emw-tree-crack" data-left={states.includes('open') || undefined} aria-hidden="true" />}<span><b>{data.articles}</b>份材料</span></button>
     <div className="emw-origin-title"><DriveChip own={data.own} /><h2>{data.title}</h2></div>
     {data.own && <button type="button" className="emw-origin-back nodrag" onClick={event => { event.stopPropagation(); patch({ view: 'discussion', selected: undefined }); }}><MessagesSquare size={14} aria-hidden />{data.turns ? `来自 ${data.turns} 轮讨论，${data.count} 段原文` : data.count ? `来自 ${data.count} 段原文` : '回到讨论'}</button>}
+    <OriginGoals />
     <Dock type="source" side={Position.Bottom} />
   </div>;
 });
+
+/**
+ * 原点下面三行：你说想要的、材料里本来写的目标、两者没对上的地方。没对上的那一句往往才是真正要解决的矛盾，
+ * 可以冲着它直接长一个方向。早先的原点没有这三样，就只写当时要做的那句或者最后问的那句
+ */
+function OriginGoals() {
+  const session = useSession(), busy = useWorkbench(s => s.busy), grow = useWorkbench(s => s.grow);
+  const o = session.origin;
+  if (!o) return null;
+  const asked = o.asked ?? (session.focus || [...session.messages].reverse().find(m => m.role === 'user')?.text);
+  if (!asked && !o.stated) return null;
+  return <dl className="emw-goals nodrag" data-testid="origin-goals" onClick={event => event.stopPropagation()}>
+    {asked && <div><dt>你说的</dt><dd data-testid="goal-asked">{clip(asked, 80)}</dd></div>}
+    {o.stated && <div><dt>文档里写的</dt><dd data-testid="goal-stated">{o.stated}</dd></div>}
+    {o.gap && <div data-gap><dt>没对上</dt><dd data-testid="goal-gap">{o.gap}
+      {session.canEdit && <button type="button" data-testid="grow-gap" disabled={busy || Boolean(runningOf(session))} onClick={() => void grow({ kind: 'root', prompt: o.gap })}><Sprout size={13} aria-hidden />冲着这个矛盾长一个方向</button>}</dd></div>}
+  </dl>;
+}
 
 /** 行星的亮面朝着核。挪动以后跟着变，粗到十五度一档，拖着走的时候不会一直重画 */
 function useLit(id: string) {
@@ -102,11 +122,13 @@ const DirectionNode = memo(function DirectionNode({ id, data, selected }: NodePr
   const explore = !kids && session.canEdit && <button type="button" className="nodrag" data-tour-id="emergence-explore-btn" disabled={busy || Boolean(run)} onClick={event => { event.stopPropagation(); void grow({ kind: 'explore', nodeId: d.id }); }} aria-label={`继续探索：${d.title}`}>{mine ? <MapSpinner size={13} /> : <Compass size={14} aria-hidden />}{mine ? '探索中' : '继续探索'}</button>;
   return <article className="emw-dir" data-planet={planetOf(session, d)} data-kind={d.kind} data-selected={selected || undefined} data-path={onPath || undefined} data-testid="direction-card" data-id={d.id}>
     <Dock type="target" side={Position.Top} style={TOP} />
-    <Bomb id={d.id} /><Asking id={d.id} />
+    <ProbeFx id={d.id} /><Asking id={d.id} />
     <header className="emw-dir-head">
       <span className="emw-face"><DirectionFace session={session} direction={d} lit={lit} size={28} /><Cracks states={cracksOf(session, d.id)} /></span>
       <span className="emw-dir-tag">{d.kind ? <KindLabel session={session} direction={d} /> : d.stance ? <small className="emw-stance" data-testid="stance" data-stance={d.stance} title={STANCE_REGISTRY[d.stance].hint}>{STANCE_REGISTRY[d.stance].label}</small>
         : d.role ? <small className="emw-stance" data-testid="role" data-role={d.role} title={ROLE_REGISTRY[d.role].hint}>{ROLE_REGISTRY[d.role].label}</small> : null}</span>
+      {session.canEdit && <button type="button" className="emw-keep nodrag" data-testid="keep" aria-pressed={Boolean(d.kept)} aria-label={d.kept ? `「${d.title}」在好想法袋子里，点一下拿出来` : `把「${d.title}」收进好想法袋子`} title={d.kept ? '在好想法袋子里，点一下拿出来' : '收进好想法袋子，以后挑几个一起出方案'}
+        onClick={event => { event.stopPropagation(); if (!d.kept) flyToBag(event.currentTarget); void keep(d.id, !d.kept); }}><ShoppingBag size={16} aria-hidden fill={d.kept ? 'currentColor' : 'none'} fillOpacity={.22} /></button>}
     </header>
     <h3>{d.title}</h3><p>{d.description}</p>
     {tried ? <p className="emw-need" data-held={!failed}>{failed ? <TriangleAlert size={13} aria-hidden /> : <Check size={13} aria-hidden />}<span><b>{failed ? '试过，有问题' : '试过，没问题'}</b>{failed ? foundOf(failed) ?? failed.ask : `${tried.length} 件事都试过了`}</span></p>
@@ -114,8 +136,6 @@ const DirectionNode = memo(function DirectionNode({ id, data, selected }: NodePr
     <div className="emw-scores"><Score label="价值" value={d.value} /><Score label="难度" value={d.difficulty} />{d.refs.length > 0 && <span className="emw-dots" title={`${d.refs.length} 段依据`}>{tones.map(t => <i key={t} style={{ background: t }} />)}<em>{d.refs.length} 段</em></span>}</div>
     {(session.canEdit || kids > 0) && <footer>
       {session.canEdit && <button type="button" className="nodrag" data-testid="add-note" onClick={event => { event.stopPropagation(); patch({ selected: d.id }); toComposer('note-text'); }}><PencilLine size={14} aria-hidden />{d.notes.length ? `带着 ${d.notes.length} 句` : '说一句'}</button>}
-      {session.canEdit && <button type="button" className="nodrag" data-testid="keep" aria-pressed={Boolean(d.kept)} title={d.kept ? '已经在好想法袋子里，点一下拿出来' : '收进顶部的好想法袋子，以后挑几个一起出方案'}
-        onClick={event => { event.stopPropagation(); if (!d.kept) flyToBag(event.currentTarget); void keep(d.id, !d.kept); }}><ShoppingBag size={14} aria-hidden />{d.kept ? '在袋子里' : '收进袋子'}</button>}
       {kids > 0 ? <span className="emw-down" data-testid="kid-count">往下 {kids} 条</span> : explore}
     </footer>}
     <CrackStrip id={d.id} />
@@ -124,35 +144,65 @@ const DirectionNode = memo(function DirectionNode({ id, data, selected }: NodePr
   </article>;
 });
 
-/** 推演开始时卡上放一颗炸弹，引线在烧；问出问题的那一下炸开，卡晃一下，行星裂开 */
-function Bomb({ id }: { id: string }) {
-  const session = useSession(), run = probingRun(session), lit = run?.nodeId === id;
-  const open = session.probes.filter(p => p.nodeId === id && p.state === 'open').length;
-  const [boom, setBoom] = useState(0), still = useStill();
-  const was = useRef(open);
+/* 正在追问时卡上头那个在动的标记，一类一种 */
+const WAITING: Record<EmergenceLensKind, JSX.Element> = {
+  break: <svg viewBox="0 0 40 40"><circle cx="18" cy="24" r="13" fill="var(--emw-ink)" /><circle cx="13" cy="19" r="3.5" fill="var(--emw-paper)" opacity=".35" /><path d="M24 12 Q28 6 33 6" fill="none" stroke="var(--emw-paper)" strokeWidth="2.2" strokeLinecap="round" /><circle className="emw-fuse" cx="33" cy="6" r="3.5" fill="var(--kind)" /></svg>,
+  push: <svg viewBox="0 0 64 20"><path d="M6 10h52" stroke="var(--kind)" strokeWidth="2" opacity=".5" />{[6, 23, 41, 58].map((x, i) => <circle key={x} className="emw-tick" style={{ animationDelay: `${i * .25}s` }} cx={x} cy="10" r="5" fill="var(--kind)" />)}</svg>,
+  attack: <svg viewBox="0 0 48 24"><g className="emw-draw-back"><path d="M2 12h34" stroke="var(--kind)" strokeWidth="3" strokeLinecap="round" /><path d="M34 5l12 7-12 7Z" fill="var(--kind)" /></g></svg>,
+  guard: <svg viewBox="0 0 36 40"><path className="emw-pulse" d="M18 3l14 6v10c0 9-6 15-14 18C10 34 4 28 4 19V9Z" fill="var(--kind)" /></svg>,
+  weigh: <svg viewBox="0 0 56 40"><path d="M28 12v24M18 36h20" stroke="var(--kind)" strokeWidth="2.5" strokeLinecap="round" /><g className="emw-beam"><path d="M6 12h44" stroke="var(--kind)" strokeWidth="2.5" strokeLinecap="round" /><path d="M6 12l-5 10h10ZM50 12l-5 10h10Z" fill="var(--kind)" /></g></svg>,
+};
+/* 问出问题的那一下打在卡上的样子：崩是炸开、推是时间轴走到红点、攻是一支箭、守是描一圈金边、算是天平一沉 */
+const HIT: Record<EmergenceLensKind, JSX.Element> = {
+  break: <span className="emw-boom" />,
+  push: <svg className="emw-hit-line" viewBox="0 0 300 20" preserveAspectRatio="none"><path d="M6 10H294" stroke="var(--kind)" strokeWidth="2" pathLength={1} vectorEffect="non-scaling-stroke" />{[6, 102, 198, 294].map((x, i) => <circle key={x} style={{ animationDelay: `${i * .22}s` }} cx={x} cy="10" r="6" fill={i === 3 ? 'var(--emw-kind-attack)' : 'var(--kind)'} />)}</svg>,
+  attack: <svg className="emw-hit-arrow" viewBox="0 0 110 30"><g><path d="M0 15h90" stroke="var(--kind)" strokeWidth="3" strokeLinecap="round" /><path d="M88 6l16 9-16 9Z" fill="var(--kind)" /></g><path className="emw-hit-crack" d="M104 15l9-7 6 12 9-5" stroke="var(--kind)" strokeWidth="2.5" fill="none" pathLength={1} /></svg>,
+  guard: <><svg className="emw-hit-ring" viewBox="0 0 100 100" preserveAspectRatio="none"><rect x="1" y="1" width="98" height="98" rx="9" fill="none" stroke="var(--kind)" strokeWidth="2" pathLength={1} vectorEffect="non-scaling-stroke" /></svg><svg className="emw-hit-seal" viewBox="0 0 36 40"><path d="M18 3l14 6v10c0 9-6 15-14 18C10 34 4 28 4 19V9Z" fill="var(--kind)" /></svg></>,
+  weigh: <svg className="emw-hit-scale" viewBox="0 0 56 40"><path d="M28 12v24M18 36h20" stroke="var(--kind)" strokeWidth="2.5" strokeLinecap="round" /><g className="emw-beam"><path d="M6 12h44" stroke="var(--kind)" strokeWidth="2.5" strokeLinecap="round" /><path d="M6 12l-5 10h10ZM50 12l-5 10h10Z" fill="var(--kind)" /></g></svg>,
+};
+
+/** 推演时卡上头是这一类的标记在动；问出问题的那一下按这一类打在卡上，「补上」的那一下描一圈金边。五类共用这一套，新的论点归了类就有动效 */
+function ProbeFx({ id }: { id: string }) {
+  const session = useSession(), run = probingRun(session), lenses = useWorkbench(s => s.lenses), still = useStill();
+  const waiting = run?.nodeId === id ? kindOf(lenses?.find(l => l.id === run.lensId) ?? lenses?.find(l => l.deck === run.deck)) : undefined;
+  const mine = session.probes.filter(p => p.nodeId === id), open = mine.filter(p => p.state === 'open'), firm = mine.filter(p => p.state === 'firm').length;
+  const newest = open.length ? kindOf(open[open.length - 1].lens) : undefined;
+  const [hit, setHit] = useState<{ n: number; kind: EmergenceLensKind }>();
+  const was = useRef({ open: open.length, firm });
   useEffect(() => {
-    if (open > was.current && !still) { setBoom(n => n + 1); const card = document.querySelector<HTMLElement>(`.emw-dir[data-id="${id}"]`); card?.removeAttribute('data-shake'); void card?.offsetWidth; card?.setAttribute('data-shake', ''); }
-    was.current = open;
-  }, [open, id, still]);
-  return <>{lit && <span className="emw-bomb" data-still={still || undefined} aria-hidden="true"><svg viewBox="0 0 40 40"><circle cx="18" cy="24" r="13" fill="var(--emw-ink)" /><circle cx="13" cy="19" r="3.5" fill="var(--emw-paper)" opacity=".35" /><path d="M24 12 Q28 6 33 6" fill="none" stroke="var(--emw-paper)" strokeWidth="2.2" strokeLinecap="round" /><circle className="emw-fuse" cx="33" cy="6" r="3.4" fill="#ffbd57" /></svg></span>}
-    {boom > 0 && <span key={boom} className="emw-boom" aria-hidden="true" />}</>;
+    const before = was.current;
+    was.current = { open: open.length, firm };
+    const kind = open.length > before.open ? newest : firm > before.firm ? 'guard' : undefined;
+    if (!kind || still) return;
+    setHit(h => ({ n: (h?.n ?? 0) + 1, kind }));
+    const card = document.querySelector<HTMLElement>(`.emw-dir[data-id="${id}"]`);
+    card?.removeAttribute('data-hit'); void card?.offsetWidth; card?.setAttribute('data-hit', kind);
+  }, [open.length, firm, newest, id, still]);
+  return <>
+    {waiting && <span className="emw-probing" data-still={still || undefined} data-kind-tone={waiting} data-testid="probe-waiting" data-kind={waiting} aria-hidden="true">{WAITING[waiting]}</span>}
+    {hit && <span key={hit.n} className="emw-hit" data-kind-tone={hit.kind} data-kind={hit.kind} aria-hidden="true">{HIT[hit.kind]}</span>}
+  </>;
 }
 
-/** 追问出来还没处理的，就贴在被问的卡底下：一句塌在哪，三个按钮，过程在右边 */
+/**
+ * 追问出来还没处理的，就贴在被问的卡底下。从上到下：哪一类推演问出来的、问题本身（这一类的颜色）、
+ * 建议怎么补（普通字），最下面一排才是按钮，长得都像按钮
+ */
 function CrackStrip({ id }: { id: string }) {
   const session = useSession(), { settle, patch } = useWorkbench.getState();
   const open = session.probes.filter(p => p.nodeId === id && p.state === 'open');
   if (!open.length) return null;
-  const p = open[open.length - 1];
-  return <section className="emw-crack nodrag" data-testid="crack" onClick={event => event.stopPropagation()}>
-    <small>{p.lens.title} · 塌在这里{open.length > 1 && `（还有 ${open.length - 1} 处）`}</small>
-    <p>{p.title}</p>
-    {session.canEdit && <div>
-      {p.fix && <button type="button" data-testid="crack-firm" title={`以后这条方向一直带着这句：${p.fix}`} onClick={() => void settle(p.id, 'firm')}><ShieldCheck size={13} aria-hidden /><span>补上：{p.fix}</span></button>}
-      <button type="button" data-testid="crack-grow" title="把这个问题拆成一条新方向，往下单独想" onClick={() => void settle(p.id, 'grow')}><CornerDownRight size={13} aria-hidden />拆出来单独想</button>
-      <button type="button" data-testid="crack-drop" onClick={() => void settle(p.id, 'drop')}>不算问题</button>
-    </div>}
-    <button type="button" className="emw-crack-more" onClick={() => patch({ selected: id })}>看推演过程</button>
+  const p = open[open.length - 1], kind = kindOf(p.lens);
+  return <section className="emw-crack nodrag" data-testid="crack" data-kind-tone={kind} data-kind={kind} onClick={event => event.stopPropagation()}>
+    <small className="emw-crack-tag" data-testid="crack-kind" title={PROBE_KINDS[kind].does}><i aria-hidden />{kindLabel(kind)} · {p.lens.title}{open.length > 1 && `（还有 ${open.length - 1} 处）`}</small>
+    <p className="emw-crack-title">{p.title}</p>
+    {p.fix && <p className="emw-crack-fix"><span>建议补上</span>{p.fix}</p>}
+    <div className="emw-crack-acts">
+      {session.canEdit && p.fix && <button type="button" className="emw-pill" data-tone="main" data-testid="crack-firm" title={`以后这条方向一直带着这句：${p.fix}`} onClick={() => void settle(p.id, 'firm')}><ShieldCheck size={13} aria-hidden />补上</button>}
+      {session.canEdit && <button type="button" className="emw-pill" data-testid="crack-grow" title="把这个问题拆成一条新方向，往下单独想" onClick={() => void settle(p.id, 'grow')}><CornerDownRight size={13} aria-hidden />拆出来单独想</button>}
+      {session.canEdit && <button type="button" className="emw-pill" data-tone="quiet" data-testid="crack-drop" onClick={() => void settle(p.id, 'drop')}>不算问题</button>}
+      <button type="button" className="emw-crack-more" onClick={() => patch({ selected: id })}>看推演过程</button>
+    </div>
   </section>;
 }
 

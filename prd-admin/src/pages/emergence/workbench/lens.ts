@@ -5,7 +5,7 @@
 import type { EmergenceLens } from '@/services/contracts/emergence';
 
 /** 还没存的卡：编号只在这个窗口里用 */
-export type LensDraft = Omit<EmergenceLens, 'own'>;
+export type LensDraft = Omit<EmergenceLens, 'own' | 'kinds' | 'kindsGuessed'>;
 
 /** 有图的牌。其余有编号用编号，没有用第一个字 */
 const GLYPHS: Record<string, number> = {

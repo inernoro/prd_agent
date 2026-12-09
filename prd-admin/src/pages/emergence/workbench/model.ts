@@ -62,7 +62,7 @@ export type Session = Tree & {
   id: string; title: string; focus: string; fed: number; system: boolean; legacy: boolean; canEdit: boolean;
   materials: EmergenceMaterial[];
   messages: EmergenceDetail['messages'];
-  origin?: { id?: string; title: string; refs: EmergenceRef[]; /** 目标取自哪一段 */ goalRef?: EmergenceRef; /** 目标、想法还是点子；早先的没有 */ drive?: EmergenceDrive; /** 加固目标留下的，整棵树都带着 */ notes: EmergenceNote[] };
+  origin?: { id?: string; title: string; refs: EmergenceRef[]; /** 目标取自哪一段 */ goalRef?: EmergenceRef; /** 目标、想法还是点子；早先的没有 */ drive?: EmergenceDrive; /** 用户想要的、材料里写的、两者没对上的地方；早先的没有 */ asked?: string; stated?: string; gap?: string; /** 加固目标留下的，整棵树都带着 */ notes: EmergenceNote[] };
   probes: EmergenceProbe[];
   probeFailed?: NonNullable<EmergenceDetail['probeFailed']>;
   run?: EmergenceRun;
@@ -96,7 +96,8 @@ export function toSession(detail: EmergenceDetail): Session {
     materials: detail.materials, messages: detail.messages, works: detail.works, run: detail.run ?? undefined,
     probes: detail.probes ?? [], probeFailed: detail.probeFailed ?? undefined,
     directions,
-    origin: directions.length ? { id: seed?.id, title: seed?.title ?? detail.tree.title, refs: seed?.refs ?? [], goalRef: seed?.goalRef ?? undefined, drive: seed?.drive ?? undefined, notes: seed?.notes ?? [] } : undefined,
+    origin: directions.length ? { id: seed?.id, title: seed?.title ?? detail.tree.title, refs: seed?.refs ?? [], goalRef: seed?.goalRef ?? undefined, drive: seed?.drive ?? undefined, notes: seed?.notes ?? [],
+      asked: seed?.asked || undefined, stated: seed?.stated || undefined, gap: seed?.gap || undefined } : undefined,
   };
 }
 
@@ -182,6 +183,30 @@ export const probesOf = (s: Pick<Session, 'probes'>, nodeId?: string) => s.probe
 export const cracksOf = (s: Pick<Session, 'probes'>, nodeId?: string) =>
   probesOf(s, nodeId).map((p) => p.state).filter((x): x is 'open' | 'firm' | 'grown' => x === 'open' || x === 'firm' || x === 'grown');
 
+/** 回答里的一条要点：一句话，和它用到的第几条引用（从 1 数） */
+export type AnswerPoint = { text: string; refs: number[] };
+const BULLET = /^(?:[-*+•·]\s*|\d+[.、)）]\s*|[（(]?[一二三四五六七八九十]+[、.）)]\s*)/;
+const markers = (text: string) => [...text.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1]));
+/**
+ * 回答拆成几条要点：按句号、分号、问号和换行断开，去掉列表符号和小标题；角标跟着它前面那句走。
+ * 回答本来就是带引用的结论，按句拆开就是要点，不另调模型。一两个字的半句并进上一条
+ */
+export function answerPoints(text: string): AnswerPoint[] {
+  const out: AnswerPoint[] = [];
+  for (const raw of text.split(/(?<=[。；;！!？?])|\n+/)) {
+    let piece = raw.trim();
+    const lead = piece.match(/^(?:\[\d+\]\s*)+/);
+    if (lead && out.length) { out[out.length - 1].refs.push(...markers(lead[0])); piece = piece.slice(lead[0].length).trim(); }
+    /* 小标题和「如下：」这种引出句不算一条 */
+    if (/^#{1,6}\s/.test(piece) || /[：:]$/.test(piece)) continue;
+    const body = piece.replace(/\s*\[\d+\]/g, '').replace(BULLET, '').replace(/\*\*/g, '').replace(/[。；;，,、：:\s]+$/, '').trim();
+    if (!body) { if (out.length) out[out.length - 1].refs.push(...markers(piece)); continue; }
+    if (body.length <= 2 && out.length) { out[out.length - 1].text += `，${body}`; out[out.length - 1].refs.push(...markers(piece)); continue; }
+    out.push({ text: body, refs: markers(piece) });
+  }
+  return out.map((p) => ({ ...p, refs: [...new Set(p.refs)] }));
+}
+
 /** 截断处不留半个英文词和孤零零的标点 */
 export const clip = (text: string, size: number) =>
   text.length > size ? `${text.slice(0, size).replace(/[A-Za-z0-9]+$/, '').replace(/[\s，。、：；「『（《]+$/, '')}…` : text;
@@ -205,6 +230,33 @@ export function growingAt(s: Session): Direction | undefined {
 }
 
 /** 整棵树写成一份 Markdown，层级和画布一致 */
+/** 改回原文的一条：补上一句、写进一个新方向，或者先对齐目标。where 是原文里大概的位置 */
+export type Revision = { id: string; kind: 'fix' | 'idea' | 'goal'; title: string; text: string; where: string[] };
+/**
+ * 这次涌现里值得拿回去改原文的：加固过的追问（原文该补的那句）、收进袋子的方向（可以写进去的新想法）、
+ * 目标没对上的地方（改之前先想清楚的）。位置取这条方向用到的原文段落，没有就不写
+ */
+export function revisionsOf(s: Session): Revision[] {
+  const at = (refs: EmergenceRef[]) => [...new Set(refs.map((r) => `《${r.materialTitle}》${placeOf(r)}`))].slice(0, 3);
+  const of = (id: string) => s.directions.find((d) => d.id === id);
+  return [
+    ...(s.origin?.gap ? [{ id: 'goal', kind: 'goal' as const, title: s.origin.gap, text: [s.origin.asked && `你说的：${s.origin.asked}`, s.origin.stated && `文档里写的：${s.origin.stated}`].filter(Boolean).join('；'), where: at(s.origin.refs).slice(0, 1) }] : []),
+    ...s.probes.filter((p) => p.state === 'firm' && p.fix).map((p) => ({ id: p.id, kind: 'fix' as const, title: p.fix, text: `${p.lens.title}问「${of(p.nodeId)?.title ?? s.origin?.title ?? '目标'}」：${p.title}`, where: at(of(p.nodeId)?.refs ?? []) })),
+    ...s.directions.filter((d) => d.kept).map((d) => ({ id: d.id, kind: 'idea' as const, title: d.title, text: d.description, where: at(d.refs) })),
+  ];
+}
+const REVISION_PART = { goal: '改之前先对齐目标', fix: '原文要补上的', idea: '可以写进原文的新方向' } as const;
+/** 选中的几条写成修订清单，按「先对齐目标、再补漏洞、最后加新东西」的顺序 */
+export function revisionMarkdown(s: Session, items: Revision[]) {
+  const parts = (['goal', 'fix', 'idea'] as const).map((kind) => {
+    const list = items.filter((r) => r.kind === kind);
+    if (!list.length) return '';
+    const rows = list.map((r, i) => [`${i + 1}. **${r.title}**`, ...(r.text ? [`   ${r.text}`] : []), ...(r.where.length ? [`   位置：${r.where.join('、')}`] : [])].join('\n'));
+    return `\n## ${REVISION_PART[kind]}\n\n${rows.join('\n')}\n`;
+  }).join('');
+  return `# 修订清单：${s.origin?.title ?? s.title}\n\n来自这次涌现，共 ${items.length} 条。\n${parts}`;
+}
+
 export function treeMarkdown(s: Session) {
   const line = (d: Direction, depth: number): string => {
     const pad = '  '.repeat(depth + 1);

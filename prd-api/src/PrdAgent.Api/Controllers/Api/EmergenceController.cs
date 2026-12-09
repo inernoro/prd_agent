@@ -626,9 +626,14 @@ public class EmergenceController : ControllerBase
     public async Task<IActionResult> AddLenses([FromBody] AddEmergenceLensesRequest request)
     {
         var cards = (request.Items ?? new()).Select(x => new EmergenceLens
-        { Deck = x.Deck ?? string.Empty, Part = x.Part, Code = x.Code, Title = x.Title ?? string.Empty, Ask = x.Ask ?? string.Empty, Breaks = x.Breaks, See = x.See, Fix = x.Fix, Source = x.Source }).ToList();
+        { Deck = x.Deck ?? string.Empty, Part = x.Part, Code = x.Code, Title = x.Title ?? string.Empty, Ask = x.Ask ?? string.Empty, Breaks = x.Breaks, See = x.See, Fix = x.Fix, Source = x.Source, ChosenKinds = x.Kinds }).ToList();
         return await _lenses.AddAsync(GetUserId(), cards) is { } problem ? Bad(problem) : await ListLenses();
     }
+
+    /// <summary>改一张自己的牌属于哪几类推演</summary>
+    [HttpPost("lenses/{lensId}/kinds")]
+    public async Task<IActionResult> SetLensKinds(string lensId, [FromBody] SetEmergenceLensKindsRequest request) =>
+        await _lenses.SetKindsAsync(GetUserId(), lensId, request.Kinds) is { } problem ? Bad(problem) : await ListLenses();
 
     /// <summary>去掉自己放进来的一副。问过的结果留着</summary>
     [HttpPost("lenses/remove-deck")]
@@ -927,6 +932,8 @@ public class EmergenceLensRequest
     public string? See { get; set; }
     public string? Fix { get; set; }
     public string? Source { get; set; }
+    /// <summary>放进来时就选好的类别；不给就按牌面自动归</summary>
+    public List<string>? Kinds { get; set; }
 }
 
 public class AddEmergenceLensesRequest
@@ -937,6 +944,11 @@ public class AddEmergenceLensesRequest
 public class RemoveEmergenceDeckRequest
 {
     public string? Deck { get; set; }
+}
+
+public class SetEmergenceLensKindsRequest
+{
+    public List<string>? Kinds { get; set; }
 }
 
 public class PinEmergenceLensesRequest

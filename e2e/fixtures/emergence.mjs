@@ -25,7 +25,7 @@ const node = (id, title, over = {}) => ({
   id, treeId: 't', parentId: 'seed', parentIds: ['seed'], title, description: '进价目表之前先问「几个人一起用」，按答案直接指给一个套餐，另一个收起来。', groundingContent: '', bridgeAssumptions: [], missingCapabilities: [], nodeType: 'capability',
   valueScore: 5, difficultyScore: 2, status: 'idea', tags: [], createdAt: AT, refs: [ref('talk', 1), ref('service', 2), ref('price', 1)], task: '做一张一屏的选择页：先问几个人用，再给出推荐套餐和一句理由', audience: '第一次来看套餐的客户', unknown: '三个人以上但不审稿的人，该推荐哪个', ...over,
 });
-const seed = { ...node('seed', '客户自己选不出该买哪个'), nodeType: 'seed', parentId: undefined, parentIds: [], goalRef: null, refs: [ref('service', 2), ref('talk', 1)] };
+const seed = { ...node('seed', '客户自己选不出该买哪个'), nodeType: 'seed', parentId: undefined, parentIds: [], goalRef: null, asked: '让客户少问一句该买哪个', stated: '用户可以自行对照套餐说明选择', gap: '客户到底是看不懂说明，还是根本不想自己对照？', refs: [ref('service', 2), ref('talk', 1)] };
 const kid = (id, up, title) => node(id, title, { parentId: up, parentIds: [up], description: '第一次开协作套餐的人，先看一分钟就能做第一件事' });
 const ROOTS = [node('a', '问人数的选择器', { face: 0, notes: [{ id: 'n1', kind: 'limit', text: '不改现有价目表' }, { id: 'n2', kind: 'must', text: '手机上十秒看完' }] }), node('b', '把差别写成一句话', { face: 1, status: 'planned' }), node('c', '客服用的两问一答', { face: 2, status: 'done', refs: [ref('price', 2)] })];
 const MAP = [seed, ...ROOTS, kid('b1', 'b', '套餐卡片的第一行'), kid('b2', 'b', '买错了能换'), kid('c1', 'c', '咨询次数每周看一眼'),
@@ -41,10 +41,10 @@ const work = (id, nodeId, kind, state, stateLabel, over = {}) => ({ id, treeId: 
 const ROWS = [{ id: 'unknown', ask: '三个人以上但不审稿的人，该推荐哪个', how: '问三位这样的客户', from: '还没弄清的', held: true, finding: '推荐协作套餐' }, { id: 'r2', ask: '改了价格，页面没跟着改', how: '后台把价格改一个数', from: '追问', held: false, finding: '' }, { id: 'r3', ask: '手机上一屏放不下', how: '用 375 宽看一眼', from: '要求', held: null }];
 const WORKS = [work('w-web', 'a', 'web', 'done', '已做好', { siteId: 'site', page }), work('w-video', 'a', 'video', 'running', '生成中 40%'), work('w-poster', 'a', 'poster', 'done', '已做好', { workspaceId: 'ws', imageUrl: PICTURE }),
   work('w-plan', 'b', 'plan', 'review', '评审没通过，64 分', { submissionId: 'sub' }), work('w-trial', 'c', 'trial', 'review', '3 件试了 1 件', { rows: ROWS }), work('w-know', 'c', 'knowledge', 'done', '已存入「涌现的方向」', { entryId: 'e1', storeId: 's3', storeName: '涌现的方向' })];
-const lens = (i, title, severe) => ({ id: `A-0${i}`, deck: i < 9 ? '关键假设' : '我的评分表', code: i < 9 ? `A-0${i}` : undefined, title, ask: '我们默认有人在。周五晚上坏了，谁会第一个知道？', breaks: '周五晚上发布', see: '看上一次半夜出错到有人处理隔了多久', fix: '写明谁值守、多久没人应就找谁', severe, source: '《研发质量审查标准》', own: i >= 9 });
-const LENSES = ['网络', '部署', '外部系统', '规模', '使用者', '身份', '数据', '值守'].map((t, i) => lens(i + 1, t, i === 7)).concat(lens(9, '给谁用'));
+const lens = (i, title, severe) => ({ id: `A-0${i}`, deck: i < 9 ? '关键假设' : '我的评分表', code: i < 9 ? `A-0${i}` : undefined, title, ask: '我们默认有人在。周五晚上坏了，谁会第一个知道？', breaks: '周五晚上发布', see: '看上一次半夜出错到有人处理隔了多久', fix: '写明谁值守、多久没人应就找谁', severe, source: '《研发质量审查标准》', own: i >= 9, kinds: i < 9 ? ['break'] : ['weigh'], kindsGuessed: i < 9 ? undefined : true });
+const LENSES = ['网络', '部署', '外部系统', '规模', '使用者', '身份', '数据', '值守'].map((t, i) => lens(i + 1, t, i === 7)).concat(lens(9, '给谁用'), { ...lens(10, '换成反对者'), title: '换成反对者', ask: '站到反对的人那边，他最先从哪里打进来？', kinds: ['attack', 'guard'] });
 const probe = (id, nodeId, state, l) => ({ id, treeId: 't', nodeId, lens: LENSES[l], title: '页面改了价格没跟着改', text: '「问人数的选择器」里写着两个套餐的价钱，活动期间后台调了价，页面上还是旧的，客户按旧价来问客服。', see: '后台把价格改一个数，看页面多久跟着变', fix: '价格只从后台取，页面里不另写一份', state, createdAt: AT });
-const PROBES = [probe('p1', 'a', 'open', 7), probe('p2', 'a', 'firm', 0), probe('p3', 'b', 'firm', 3), probe('p4', 'a', 'clear', 5)];
+const PROBES = [probe('p1', 'a', 'open', 9), probe('p2', 'a', 'firm', 0), probe('p3', 'b', 'firm', 3), probe('p4', 'a', 'clear', 5)];
 const run = (over) => ({ id: 'run', treeId: 't', kind: 'launch', status: 'Running', phase: 'think', picked: [], liveText: '', expected: 3, landed: 0, resolvedModel: 'fixture-model', resolvedPlatform: '固定数据', estimateSeconds: 90, revision: 1, createdAt: new Date().toISOString(), thinkingTail: '先看几份材料各说了什么，再找对不上的地方。', ...over });
 const MESSAGES = [{ id: 'q1', role: 'user', text: '两篇文章哪里矛盾？', refs: [], createdAt: AT }, { id: 'a1', role: 'assistant', text: '客服的标准答复是发价目表，可发完以后还有 58 人接着问该买哪个 [1]。访谈里的人也说看不出哪一行跟自己有关 [2]，套餐说明却写着用户可以自行对照 [3]。', refs: [ref('service', 2), ref('talk', 1), ref('price', 3)], createdAt: AT }];
 const tree = (id, over = {}) => ({ id, title: '客户自己选不出该买哪个', isPublic: false, focus: '', fedCount: 3, useSystem: false, legacy: false, createdAt: AT, updatedAt: AT, ...over });
@@ -89,7 +89,7 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
       /* 收进袋子要记住，刷新后还在 */
       if (kind === 'nodes' && method === 'PUT' && 'kept' in body()) { const kept = Boolean(body().kept); for (const t of Object.values(trees)) t.nodes = t.nodes.map((n) => n.id === id ? { ...n, kept } : n); return send({ updated: true }); }
       if (kind === 'sample') return send(SAMPLE);
-      if (kind === 'lenses') { if (id === 'pins') pinned = body().lensIds ?? []; return send({ items: LENSES, pinned }); }
+      if (kind === 'lenses') { if (id === 'pins') pinned = body().lensIds ?? []; if (sub === 'kinds') { const l = LENSES.find((x) => x.id === id); if (l) { l.kinds = body().kinds; l.kindsGuessed = false; } } return send({ items: LENSES, pinned }); }
       if (kind === 'runs' && id.startsWith('go-')) {
         const t = trees[id.slice(3)], past = Date.now() - launched - thinkMs, landed = Math.max(0, Math.min(3, Math.floor(past / 900)));
         if (past > 0) { t.nodes = [seed, ...ROOTS.slice(0, landed)]; t.run = { ...(t.run ?? run({ id, treeId: id.slice(3) })), phase: past < 900 ? 'origin' : 'spread', landed, revision: 2 + landed + (past < 900 ? 0 : 1) }; }

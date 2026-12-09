@@ -31,12 +31,13 @@ export async function screens({ page, check: audit, phone, url }) {
     await tap(page.locator('.emw-chip button', { hasText: '产品访谈' })); await wait(500); await check('放好以后在首页看原文');
   });
   await group('讨论', async (check) => {
-    await go('/emergence?tree=t-talk'); await t('answer-refs').waitFor(); await check('');
-    await tap(t('citation')); await t('source-reader').first().waitFor(); await check('看原文'); await page.keyboard.press('Escape'); if (!phone) await page.locator('[aria-label="关闭原文"]').click().catch(() => {});
+    await go('/emergence?tree=t-talk'); await t('answer-points').waitFor(); await check('');
+    await tap(t('citation').first()); await t('point-quote').waitFor(); await check('就地看原文');
+    await tap(t('read-context')); await t('source-reader').first().waitFor(); await check('看原文'); await page.keyboard.press('Escape'); if (!phone) await page.locator('[aria-label="关闭原文"]').click().catch(() => {});
   });
   await group('选择台', async (check) => {
-    /* 原文、要做什么、开始涌现都在右栏，不再另开一页。手机上右栏只剩按钮 */
-    await go('/emergence?tree=t-talk'); if (!phone) { await t('setup-ref').first().waitFor(); await tap(t('setup-ref').first()); } await check('勾掉一段');
+    /* 开始涌现接在回答下面：点一条要点当这次的目标 */
+    await go('/emergence?tree=t-talk'); await t('launch-pick').first().waitFor(); await tap(t('launch-pick').first()); await check('挑一条当目标');
   });
   await group('汇聚', async (check) => { await go('/emergence?tree=t-run'); await t('gather-stage').waitFor(); await wait(1300); await check('', { states: ['静止', '悬停', '聚焦'] }); });
 

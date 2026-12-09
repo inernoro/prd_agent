@@ -8,6 +8,7 @@ import type {
   EmergenceDetail,
   EmergenceHandoff,
   EmergenceLens,
+  EmergenceLensKind,
   EmergenceLensList,
   EmergenceSample,
   EmergenceMaterialText,
@@ -100,11 +101,15 @@ export const getEmergenceSampleReal = () => need<EmergenceSample>(api.emergence.
 
 export const listEmergenceLensesReal = () => need<EmergenceLensList>(api.emergence.lenses.list());
 
-export const addEmergenceLensesReal = (items: Omit<EmergenceLens, 'id' | 'own'>[]) =>
+export const addEmergenceLensesReal = (items: Omit<EmergenceLens, 'id' | 'own' | 'kinds' | 'kindsGuessed'>[]) =>
   need<EmergenceLensList>(api.emergence.lenses.list(), { method: 'POST', body: { items } });
 
 export const removeEmergenceDeckReal = (deck: string) =>
   need<EmergenceLensList>(api.emergence.lenses.removeDeck(), { method: 'POST', body: { deck } });
+
+/** 改一张自己的牌属于哪几类推演 */
+export const setEmergenceLensKindsReal = (lensId: string, kinds: EmergenceLensKind[]) =>
+  need<EmergenceLensList>(api.emergence.lenses.kinds(e(lensId)), { method: 'POST', body: { kinds } });
 
 /** 换一份置顶：传整份，按先后 */
 export const pinEmergenceLensesReal = (lensIds: string[]) =>
