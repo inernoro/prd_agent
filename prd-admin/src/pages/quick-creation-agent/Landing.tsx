@@ -197,15 +197,16 @@ export function RecentWorks({ works, total, templates, onOpenWork, onAllWorks, o
         </div>
       )}
       <Sheet open={!!detail} onOpenChange={v => { if (!v) setDetail(null); }} title={detail?.title ?? ''} qc="asset-detail" attrs={{ 'data-asset-id': detail?.id }}>
-        {detail && detailStyle && (
+        {detail && (
           <div className="px-5 pb-5">
-            <div className="overflow-hidden rounded-xl"><StyleFrame template={detailStyle} scene={2} /></div>
+            {detail.posterUrl ? <img src={detail.posterUrl} alt="" className="aspect-video w-full rounded-xl object-contain" />
+              : detailStyle && <div className="overflow-hidden rounded-xl"><StyleFrame template={detailStyle} scene={2} /></div>}
             <div className="mt-3 text-[13px] text-token-secondary">
-              {detail.ownerName} 做的 · {detail.kind === 'video' ? `视频 ${formatClock(detail.durationSec ?? 0)}` : `网页 ${detail.sections ?? 0} 节`} · 风格 {detailStyle.name} · {detail.updatedAt}
+              {detail.ownerName} 做的 · {detail.kind === 'video' ? `视频 ${formatClock(detail.durationSec ?? 0)}` : `网页 ${detail.sections ?? 0} 节`} · {detailStyle?.name ?? '历史风格'} · {detail.updatedAt}
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" data-qc="asset-use-style" disabled={currentStyleId === detailStyle.id} onClick={() => { onUseStyle(detail); setDetail(null); }}
-                className="qc-face qc-face-primary-plain relative inline-flex items-center gap-1.5 px-3.5 text-[13px] font-medium disabled:opacity-50"><Palette size={14} />{currentStyleId === detailStyle.id ? '正在用这个风格' : '用这个风格'}</button>
+              {detailStyle && <button type="button" data-qc="asset-use-style" disabled={currentStyleId === detailStyle.id} onClick={() => { onUseStyle(detail); setDetail(null); }}
+                className="qc-face qc-face-primary-plain relative inline-flex items-center gap-1.5 px-3.5 text-[13px] font-medium disabled:opacity-50"><Palette size={14} />{currentStyleId === detailStyle.id ? '正在用这个风格' : '用这个风格'}</button>}
               <button type="button" data-qc="asset-open" onClick={() => onOpenAsset(detail)} className="qc-face qc-face-chip relative inline-flex items-center gap-1.5 px-3.5 text-[13px] text-token-primary"><FolderOpen size={14} />打开看看</button>
               {detail.publishStatus === 'done' && detail.siteId && (
                 <button type="button" data-qc="asset-hosting" onClick={() => onOpenHosting(detail)} className="qc-face qc-face-quiet relative inline-flex items-center gap-1.5 px-3 text-[13px] text-token-secondary"><ExternalLink size={14} />网页托管</button>

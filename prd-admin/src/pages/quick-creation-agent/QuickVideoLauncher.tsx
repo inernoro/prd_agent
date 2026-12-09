@@ -234,7 +234,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted, onEmergence }: 
                 key={style.templateId} disabled={busy} onClick={() => setTemplate(style.templateId)}
                 className={cn('min-w-0 overflow-hidden rounded-xl border p-2 text-left text-sm',
                   template === style.templateId ? 'border-[var(--accent-primary)]' : 'border-token-subtle')}>
-                <img alt="" className="aspect-video w-full rounded-md object-cover" src={style.posterUrl} />
+                {style.posterUrl && <img alt="" className="aspect-video w-full rounded-md object-cover" src={style.posterUrl} />}
                 <span className="mt-2 block font-medium">{style.name}</span>
                 <span className="block text-xs text-token-secondary">{style.reason}</span>
               </button>)}

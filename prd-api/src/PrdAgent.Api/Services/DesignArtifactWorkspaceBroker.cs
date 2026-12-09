@@ -174,7 +174,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         {
             var files = (run.UploadedSources ?? []).Select((source, index) => DesignArtifactWorkspaceContract.ToFile(
                 $"source-{index + 1}.md", "text/markdown", Encoding.UTF8.GetBytes(source.Content))).ToList();
-            files.Add(QuickCreationCatalog.FreezeWorkspaceGuide(quickCreation));
+            if (QuickCreationCatalog.FreezeWorkspaceGuide(quickCreation) is { } guide) files.Add(guide);
             if (referenceFiles != null) files.AddRange(referenceFiles);
             package = new DesignWorkspacePackage(SchemaVersion, run.Id, $"film-{run.Id}", files);
         }
@@ -191,8 +191,8 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         else
         {
             package = DesignArtifactWorkspaceContract.BuildInputPackage(run, currentHtml, currentFiles, originals, referenceFiles);
-            if (run.QuickCreation is { } webInput)
-                package = package with { Files = [.. package.Files, QuickCreationCatalog.FreezeWorkspaceGuide(webInput)] };
+            if (run.QuickCreation is { } webInput && QuickCreationCatalog.FreezeWorkspaceGuide(webInput) is { } guide)
+                package = package with { Files = [.. package.Files, guide] };
         }
         if (run.QuickCreation?.BriefUserRequests is { Length: > 0 } userRequests)
         {

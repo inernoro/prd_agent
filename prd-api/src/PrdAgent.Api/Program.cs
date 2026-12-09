@@ -35,10 +35,8 @@ using Microsoft.Extensions.Configuration;
 
 if (args is ["--verify-quick-creation-resources"])
 {
-    var templates = QuickCreationCatalog.Get().Items;
-    foreach (var template in templates)
-        QuickCreationCatalog.ReadGuide(template);
-    Console.WriteLine($"快捷创作风格说明校验通过：{templates.Count} 份");
+    QuickCreationCatalog.VerifyResources();
+    Console.WriteLine("快速创作发布包未内嵌风格资源");
     return;
 }
 

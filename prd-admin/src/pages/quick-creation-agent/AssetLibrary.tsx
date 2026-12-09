@@ -42,10 +42,11 @@ export function AssetLibrary({ assets, loading, scope, onScopeChange, templates,
 
   return (
     <div className="h-full overflow-y-auto" style={{ overscrollBehavior: 'contain' }} data-qc="asset-library" data-scope={scope}>
-      {selected && selectedStyle ? (
+      {selected ? (
         <section className="grid gap-4 p-2.5 sm:p-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:p-5" aria-label="选中的产物" data-qc="asset-detail" data-asset-id={selected.id}>
           <div key={selected.id} className="qc-rise relative self-start overflow-hidden rounded-lg border border-token-subtle shadow-[var(--shadow-card-sm)]">
-            <StyleFrame template={selectedStyle} scene={2} />
+            {selected.posterUrl ? <img src={selected.posterUrl} alt="" className="aspect-video w-full object-contain" />
+              : selectedStyle ? <StyleFrame template={selectedStyle} scene={2} /> : <div className="aspect-video bg-[var(--bg-secondary)]" />}
           </div>
           <div className="flex min-w-0 flex-col">
             <div className="flex items-center gap-2 text-[12px] text-token-muted">
@@ -58,18 +59,18 @@ export function AssetLibrary({ assets, loading, scope, onScopeChange, templates,
               {selected.kind === 'video' ? <Video size={13} aria-hidden /> : <Globe size={13} aria-hidden />}{selected.kind === 'video' ? '视频' : '网页'} · {assetSize(selected)}
             </div>
             <div className="mt-2 flex items-center gap-2 text-[13px] text-token-secondary">
-              <span className="w-12 shrink-0 overflow-hidden rounded"><StyleFrame template={{ ...selectedStyle, frame: undefined }} /></span>
-              <span className="min-w-0 truncate">风格 · {selectedStyle.name}</span>
-              {currentStyleId === selectedStyle.id && <span className="shrink-0 text-[11.5px] text-[color:var(--accent-primary)]">当前正在用</span>}
+              {selectedStyle && <span className="w-12 shrink-0 overflow-hidden rounded"><StyleFrame template={{ ...selectedStyle, frame: undefined }} /></span>}
+              <span className="min-w-0 truncate">风格 · {selectedStyle?.name ?? '历史风格'}</span>
+              {selectedStyle && currentStyleId === selectedStyle.id && <span className="shrink-0 text-[11.5px] text-[color:var(--accent-primary)]">当前正在用</span>}
             </div>
             <p className="m-0 mt-3 text-[12.5px] leading-5 text-token-muted">
-              {selected.mine ? '打开可以继续发布或改做另一种产出。' : '打开只能查看；想做同样的效果，把风格带回输入框，再放进你自己的稿件。'}
+              {selected.mine ? '打开可以继续发布或改做另一种产出。' : '打开只能查看；可查看团队已有成品。'}
             </p>
             <div className="mt-auto flex flex-wrap gap-2 pt-3">
               <Button size="sm" variant="secondary" className="max-md:min-h-11" data-qc="asset-open" onClick={() => onOpen(selected)}><FolderOpen size={13} />打开</Button>
-              <Button size="sm" variant="secondary" className="max-md:min-h-11" data-qc="asset-use-style" disabled={currentStyleId === selectedStyle.id} onClick={() => onUseStyle(selected)}>
+              {selectedStyle && <Button size="sm" variant="secondary" className="max-md:min-h-11" data-qc="asset-use-style" disabled={currentStyleId === selectedStyle.id} onClick={() => onUseStyle(selected)}>
                 <Palette size={13} />用这个风格
-              </Button>
+              </Button>}
               {selected.publishStatus === 'done' && selected.siteId && (
                 <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="asset-hosting" onClick={() => onOpenHosting(selected)}><ExternalLink size={13} />在网页托管中查看</Button>
               )}

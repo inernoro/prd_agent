@@ -1,4 +1,4 @@
-/** 快速创作：一份文档 + 一个模板 → 能播放（视频）或能浏览（网页）、能发布到网页托管的成品。 */
+/** 快速创作：一份文档 + 可选风格 → 能播放（视频）或能浏览（网页）、能发布到网页托管的成品。 */
 
 export type OutputKind = 'video' | 'web';
 export type DurationChoice = 'auto' | 60 | 120 | 180 | 300 | 600;
@@ -39,16 +39,16 @@ export interface QcAttachment {
 }
 
 /**
- * 模板 = 风格库里的一种风格（分类与风格取自 Lemo-Opuscar 风格库：15 类 99 种）。
+ * 模板是「不指定风格」或用户上传的私有风格。
  * 同一个风格既能出视频也能出网页：视频按风格说明逐帧画出成片，网页按它的配色、字体与版式出页面。
  */
 export interface QcTemplate {
-  /** 风格编号，等于风格库的文件夹名（例如 sketchnote） */
+  /** 服务端分配的风格编号 */
   id: string;
   /** 中文名 */
   name: string;
   nameEn: string;
-  /** 分类编号 01–15 */
+  /** 风格类别 */
   categoryId: string;
   /** 样片海报（缩略图地址） */
   posterUrl: string;
@@ -56,7 +56,7 @@ export interface QcTemplate {
   film: string;
   line: string;
   durationSec: number;
-  /** 生成时交给智能体的风格说明位置（风格库 styles/<id>/STYLE.md）；界面只显示来源，不显示原文 */
+  /** 生成工作区中的风格说明位置；界面不显示原文 */
   promptRef: string;
   /** 需要用户自备生图工具的风格（人物要另外画），选中时提示 */
   needsImageTool?: boolean;

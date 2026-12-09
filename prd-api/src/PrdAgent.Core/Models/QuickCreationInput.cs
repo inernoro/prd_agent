@@ -10,6 +10,8 @@ public sealed class QuickCreationInput
     public string Aspect { get; set; } = QuickCreationAspect.Landscape;
     public string TemplateId { get; set; } = string.Empty;
     public string StyleSha256 { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public QuickCreationUserStyle? UserStyle { get; set; }
     public string Ask { get; set; } = string.Empty;
     public List<string> AttachmentIds { get; set; } = new();
     /// <summary>其中哪些是服务端从涌现的方向放进来的。改一版时会重新放，不重复带</summary>
@@ -37,6 +39,15 @@ public sealed class QuickCreationInput
         resumed.Trial = false;
         return resumed;
     }
+}
+
+public sealed record QuickCreationUserStyle(string Id, string Name, string Markdown, string Sha256);
+
+/// <summary>个人风格库的一条记录，Id 为拥有者用户 ID；不随共享作品发布。</summary>
+public sealed class QuickCreationStyleLibrary
+{
+    public string Id { get; set; } = string.Empty;
+    public List<QuickCreationUserStyle> Styles { get; set; } = [];
 }
 
 public sealed record QuickCreationRevision(string ParentRunId, int Number, string RequestId, int Scene, int SceneCount, string Text);

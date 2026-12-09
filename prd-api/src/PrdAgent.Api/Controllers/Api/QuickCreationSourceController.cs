@@ -95,22 +95,10 @@ public sealed partial class DesignArtifactsController
         throw new InvalidOperationException("请选择要生成视频的网页或知识库文档");
     }
 
-    internal static object[] RecommendSourceStyles(string text)
-    {
-        var report = new[] { "统计", "进展", "公告", "数据", "同比", "增长" }.Any(word => text.Contains(word, StringComparison.Ordinal));
-        var story = new[] { "故事", "回忆", "从前", "童年" }.Any(word => text.Contains(word, StringComparison.Ordinal));
-        var options = new List<(string Id, string Reason)>
-        {
-            ("sketchnote", "把段落和要点变成可跟随的视觉笔记"),
-            ("watercolor", "用柔和画面串起正文的叙述和转折"),
-            ("caption-news", "让关键信息随配音逐条出现"),
-        };
-        var priority = story ? 1 : report ? 2 : 0;
-        return options.OrderByDescending(option => option == options[priority])
-            .Select(option => QuickCreationCatalog.Find(option.Id) is { } template
-                ? new { templateId = template.Id, template.Name, template.PosterUrl, reason = option.Reason } : null)
-            .Where(option => option != null).Cast<object>().ToArray();
-    }
+    internal static object[] RecommendSourceStyles(string _) =>
+        [new { templateId = QuickCreationCatalog.DefaultId, name = QuickCreationCatalog.Default.Name, posterUrl = "",
+            reason = "不套用预设，按原稿内容决定画面。" }];
+
 }
 
 public sealed record QuickCreationSourceRequest(string? Kind, string? Id, string? StoreId = null, string? ContentHash = null);

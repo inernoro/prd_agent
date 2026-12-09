@@ -12,7 +12,7 @@ const base = '/api/quick-creation';
 
 export function listQuickCreationTemplates(signal?: AbortSignal) {
   /* 风格库目录：分类、风格（含海报地址与风格说明位置）和来源授权，由服务端维护 */
-  return apiRequest<{ items: QcTemplate[]; categories: QcTemplateCategory[]; source: QcTemplateSource; browserFilm?: boolean }>(`${base}/templates`, { signal });
+  return apiRequest<{ items: QcTemplate[]; categories: QcTemplateCategory[]; source?: QcTemplateSource; browserFilm?: boolean }>(`${base}/templates`, { signal });
 }
 
 export function listQuickCreationWorks(options?: { activeWeb?: boolean }) {
@@ -187,18 +187,22 @@ export function addTextAttachment(input: { name?: string; text: string }) {
   return apiRequest<QcAttachment>(`${base}/attachments/text`, { method: 'POST', body: input });
 }
 
-export async function uploadQuickCreationAttachment(file: File): Promise<ApiResponse<QcAttachment>> {
+export const uploadQuickCreationAttachment = (file: File) => uploadQuickCreationFile<QcAttachment>('attachments', file);
+export const uploadQuickCreationStyle = (file: File) => uploadQuickCreationFile<QcTemplate>('styles', file);
+
+async function uploadQuickCreationFile<T>(route: 'attachments' | 'styles', file: File): Promise<ApiResponse<T>> {
   const token = useAuthStore.getState().token;
   const fd = new FormData();
   fd.append('file', file);
   try {
-    const res = await fetch(resolveApiUrl(`${base}/attachments`), {
+    const res = await fetch(resolveApiUrl(`${base}/${route}`), {
       method: 'POST',
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       body: fd,
       credentials: 'include',
     });
-    return (await res.json()) as ApiResponse<QcAttachment>;
+    if (res.status === 413) return fail('FILE_TOO_LARGE', '上传的文件太大，请缩小后再试');
+    return (await res.json()) as ApiResponse<T>;
   } catch {
     return fail('NETWORK_ERROR', '上传没有完成，请检查网络后重试');
   }

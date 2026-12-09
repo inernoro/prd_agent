@@ -1,14 +1,15 @@
 /**
- * 风格（模板）选择。风格库按「画面像什么」分 15 类，共 99 种（Lemo-Opuscar 的分类与风格）。
+ * 风格选择：可不指定风格，或选择本账号上传的说明。
  * 两个入口选同一个状态：
  * - 输入框里的风格按钮：就地弹出，按类别或名字找，选完回到输入，不离开对话；
  * - 右栏的风格库：看大图、样片说明和全部风格，适合第一次挑。
- * 风格说明（给智能体的英文 STYLE.md）只按编号引用，界面不显示原文。
+ * 风格说明只按编号引用，列表不返回原文。
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { Check, ChevronDown, PanelRight, Search, X } from 'lucide-react';
+import { Check, ChevronDown, PanelRight, Search, Upload, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
+import { uploadQuickCreationStyle } from '@/services/real/quickCreation';
 import { cn } from '@/lib/cn';
 import { StyleFrame } from './TemplateFrames';
 import type { OutputKind, QcTemplate, QcTemplateCategory, QcTemplateSource } from './types';
@@ -36,7 +37,7 @@ function SearchBox({ value, onChange, id }: { value: string; onChange: (v: strin
     <div className="relative min-w-0 flex-1">
       <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-token-muted" aria-hidden />
       <label htmlFor={id} className="sr-only">搜索风格</label>
-      <input id={id} value={value} onChange={e => onChange(e.target.value)} placeholder="搜风格名或类别，如：水墨、蓝图、像素"
+      <input id={id} value={value} onChange={e => onChange(e.target.value)} placeholder="搜索我的风格"
         className="h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] pl-8 pr-8 text-[13px] text-token-primary outline-none placeholder:text-token-muted focus:border-[color:var(--accent-primary)] max-md:h-11" />
       {value && (
         <button type="button" aria-label="清空搜索" onClick={() => onChange('')} className="absolute right-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-token-muted hover-bg-soft max-md:h-11 max-md:w-11">
@@ -102,12 +103,13 @@ export function CompactStyleBrowser({ filter: f, templates, categories, selected
 }
 
 /** 输入框里的风格按钮 + 就地弹出的选择面板 */
-export function StylePickerChip({ templates, categories, selected, onSelect, onBrowse, outputLabel, outputControl, durationControl }: {
+export function StylePickerChip({ templates, categories, selected, onSelect, onBrowse, onUploaded, outputLabel, outputControl, durationControl }: {
   templates: QcTemplate[];
   categories: QcTemplateCategory[];
   selected?: QcTemplate;
   onSelect: (id: string) => void;
   onBrowse: () => void;
+  onUploaded?: (item: QcTemplate) => void;
   outputLabel?: string;
   outputControl?: ReactNode;
   durationControl?: ReactNode;
@@ -116,6 +118,23 @@ export function StylePickerChip({ templates, categories, selected, onSelect, onB
   const [draftId, setDraftId] = useState<string>();
   const draft = templates.find(template => template.id === draftId);
   const filter = useStyleFilter(templates, categories);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const upload = async (file: File) => {
+    setUploadError('');
+    if (!file.name.toLowerCase().endsWith('.md') || file.size === 0 || file.size > 24 * 1024) {
+      setUploadError('请选择不超过 24 KB 的 UTF-8 Markdown 文件。');
+      return;
+    }
+    setUploading(true);
+    try {
+      const result = await uploadQuickCreationStyle(file);
+      if (!result.success) { setUploadError(result.error.message); return; }
+      onUploaded?.(result.data);
+      setOpen(false);
+    } finally { setUploading(false); }
+  };
   return (
     <Popover.Root open={open} onOpenChange={next => {
       if (next) setDraftId(selected?.id);
@@ -141,10 +160,21 @@ export function StylePickerChip({ templates, categories, selected, onSelect, onB
           {durationControl && <div className="mb-2 border-b border-token-subtle pb-2">{durationControl}</div>}
           <CompactStyleBrowser filter={filter} templates={templates} categories={categories} selectedId={draftId} searchId="qc-style-search-pop"
             onSelect={setDraftId} />
+          {onUploaded && <div className="mt-2 shrink-0 border-t border-token-subtle px-1 pt-2">
+            <input ref={fileInput} type="file" accept=".md" aria-label="选择风格文件" className="hidden" onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file && !uploading) void upload(file);
+            }} />
+            <Button type="button" size="sm" variant="secondary" disabled={uploading} className="max-md:min-h-11"
+              onClick={() => fileInput.current?.click()}><Upload size={14} aria-hidden />{uploading ? '正在上传' : '上传我的风格'}</Button>
+            <p className="mb-0 mt-1 text-xs text-token-muted">UTF-8 .md，首行写「# 风格名」，下面写说明。限 24 KB；仅自己可选，请上传有权使用的内容。</p>
+            {uploadError && <p role="alert" className="mb-0 mt-1 text-xs text-[color:var(--semantic-error-text)]">{uploadError}</p>}
+          </div>}
           <div className="mt-2 flex shrink-0 items-center gap-2 border-t border-token-subtle pt-2">
             <Button type="button" size="sm" variant="ghost" className="mr-auto max-md:min-h-11"
               onClick={() => { setOpen(false); onBrowse(); }}>
-              <PanelRight size={13} aria-hidden />看大图和样片说明
+              <PanelRight size={13} aria-hidden />浏览全部风格
             </Button>
             <Button type="button" size="sm" variant="ghost" className="max-md:min-h-11" onClick={() => setOpen(false)}>取消</Button>
             <Button type="button" size="sm" variant="primary" className="max-md:min-h-11" disabled={!draft} onClick={() => {
@@ -183,7 +213,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
           <div className="mt-2 text-[20px] font-semibold leading-7 text-token-primary">{selected.name}</div>
           <div className="text-[12.5px] text-token-muted">{selected.nameEn}</div>
           <div className="mt-3 text-[13px] leading-6 text-token-secondary">
-            <span className="font-medium text-token-primary">样片《{selected.film}》</span> · {formatClock(selected.durationSec)}
+            {selected.film && <><span className="font-medium text-token-primary">样片《{selected.film}》</span> · {formatClock(selected.durationSec)}</>}
             <p className="m-0 mt-1">{selected.line}</p>
           </div>
           <div className="mt-3 rounded-lg bg-[var(--bg-secondary)] px-3 py-2.5 text-[12.5px] leading-5 text-token-secondary">
@@ -214,7 +244,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
               </span>
               <span className="block px-2.5 py-2">
                 <span className="block truncate text-[13px] font-medium text-token-primary">{t.name}</span>
-                <span className="block truncate text-[11.5px] text-token-muted">{f.catName.get(t.categoryId)} · {formatClock(t.durationSec)} 样片</span>
+                <span className="block truncate text-[11.5px] text-token-muted">{f.catName.get(t.categoryId)}{t.durationSec > 0 && ` · ${formatClock(t.durationSec)} 样片`}</span>
               </span>
             </button>
           );

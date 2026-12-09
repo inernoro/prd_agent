@@ -9,7 +9,7 @@ const emergence = vi.hoisted(() => ({ bySite: vi.fn(), byEntry: vi.fn(), makeWor
 vi.mock('@/services', () => ({ getEmergenceHandoffBySite: emergence.bySite, getEmergenceHandoffByEntry: emergence.byEntry, makeEmergenceWork: emergence.makeWork }));
 vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ isMobile: false }) }));
 vi.mock('@/services/real/quickCreation', () => {
-  const recommendation = { templateId: 'sketchnote', name: '视觉笔记', posterUrl: '', reason: '文档适用' };
+  const recommendation = { templateId: 'unstyled', name: '不指定风格', posterUrl: '', reason: '文档适用' };
   const makeTemplate = (id: string, name: string) => ({ id, name, nameEn: id, categoryId: '01',
     posterUrl: '', line: '', film: '', promptRef: '', durationSec: 60 });
   return {
@@ -20,7 +20,7 @@ vi.mock('@/services/real/quickCreation', () => {
         basis: '', trialDefault: false, trialMin: [3, 6] },
     } })),
     listQuickCreationTemplates: vi.fn(async () => ({ success: true, data: {
-      items: [makeTemplate('sketchnote', '视觉笔记'), makeTemplate('ink', '中国水墨')],
+      items: [makeTemplate('unstyled', '不指定风格'), makeTemplate('ink', '中国水墨')],
       categories: [{ id: '01', name: '手绘', nameEn: 'Drawn' }],
     } })),
     getQuickCreationNarration: vi.fn(async () => ({ success: true, data: { options: {
@@ -58,7 +58,7 @@ it('等音色就绪后提交，试听所选配音，并在配置更新后保留�
     expect(document.body.textContent).toContain('已勾选 中国水墨');
     expect(button('开始生成')).toBeUndefined();
     await act(async () => button('取消')!.click());
-    expect(document.body.textContent).toContain('当前风格 · 视觉笔记');
+    expect(document.body.textContent).toContain('当前风格 · 不指定风格');
     await act(async () => button('全部 2 种风格')!.click());
     await act(async () => button('中国水墨')!.click());
     await act(async () => button('确定风格')!.click());

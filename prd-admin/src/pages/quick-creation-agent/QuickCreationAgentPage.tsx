@@ -227,12 +227,10 @@ export function QuickCreationAgentPage() {
     return () => { stop = true; };
   }, [rightTab, assetScope]);
 
-  /* 风格与产出相互独立：同一个风格既能出视频也能出网页；默认选「视觉笔记」 */
-  const DEFAULT_STYLE = 'sketchnote';
-  const template = templates.find(t => t.id === (run?.templateId ?? templateId)) ?? templates.find(t => t.id === DEFAULT_STYLE) ?? templates[0];
-  useEffect(() => {
-    if (!templateId && templates.length) setTemplateId((templates.find(t => t.id === DEFAULT_STYLE) ?? templates[0]).id);
-  }, [templates, templateId]);
+  const defaultTemplate = templates.find(item => item.id === 'unstyled') ?? templates[0];
+  const template = run ? templates.find(item => item.id === run.templateId)
+    : templateId ? templates.find(item => item.id === templateId) : defaultTemplate;
+  const styleUnavailable = !run && !!templateId && templates.length > 0 && !template;
 
   /* 首次进入与自动恢复都按地址里的任务编号读取。 */
   useEffect(() => {
@@ -351,6 +349,8 @@ export function QuickCreationAgentPage() {
     setDuration('auto');
     setTrialChoice(null);
     setAsk('');
+    setTemplateId('');
+    setStylePicked(false);
     setAttachments([]);
     setPanel(null);
     setPane('chat');
@@ -512,7 +512,7 @@ export function QuickCreationAgentPage() {
   else if (attachmentBlockReason) quickBlockReason = attachmentBlockReason;
   else if (updatingBrief) quickBlockReason = '正在同步资料和设置，请稍候';
   else if (briefError) quickBlockReason = briefError;
-  else if (!template) quickBlockReason = '正在加载风格，请稍候';
+  else if (!template) quickBlockReason = styleUnavailable ? '原风格已不提供，请重新选择或不指定风格。' : '正在加载风格，请稍候';
   else if (brief && !brief.brief.ready) quickBlockReason = `请补充${brief.brief.missing.join('、') || '创作要求'}，然后发送`;
   else if (!brief && !hasText) quickBlockReason = '写下想做什么，或添加一份稿件';
 
@@ -554,6 +554,10 @@ export function QuickCreationAgentPage() {
     await continueBrief(await briefFlow.send({ id, turnId: crypto.randomUUID().replaceAll('-', ''), mode: 'message', text, context: briefContext }));
   };
   const selectStyle = (id: string) => { setStylePicked(true); setTemplateId(id); setPanel(null); };
+  const selectUploadedStyle = (item: QcTemplate) => {
+    setTemplates(current => current.some(style => style.id === item.id) ? current : [...current, item]);
+    selectStyle(item.id);
+  };
   const retryBrief = () => {
     if (briefNeedsSync && briefContext.templateId) {
       void syncBrief(briefContext);
@@ -778,7 +782,7 @@ export function QuickCreationAgentPage() {
             </Popover.Portal>
           </Popover.Root>
           {outputChip}
-          <StylePickerChip templates={templates} categories={categories} selected={template} onSelect={selectStyle}
+          <StylePickerChip templates={templates} categories={categories} selected={template} onSelect={selectStyle} onUploaded={selectUploadedStyle}
             onBrowse={() => setStyleSheetOpen(true)} />
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {speech.supported && (
@@ -845,11 +849,11 @@ export function QuickCreationAgentPage() {
       <div className="mx-auto w-full max-w-[780px] shrink-0 px-4 pb-4 pt-2">{composer}</div>
     </div>
   );
-  /* 新建时的两个浮层：风格库（全部 99 种）与资料管理 */
+  /* 新建时的两个浮层：风格库与资料管理 */
   const composeSheets = (
     <>
       <Sheet open={styleSheetOpen} onOpenChange={setStyleSheetOpen} title={`风格库 · ${templates.length} 种`} qc="style-sheet" wide>
-        {template && <StyleLibrary templates={templates} categories={categories} source={styleSource} selected={template} onSelect={selectStyle} kind={kind} />}
+        {(template ?? defaultTemplate) && <StyleLibrary templates={templates} categories={categories} source={styleSource} selected={(template ?? defaultTemplate)!} onSelect={selectStyle} kind={kind} />}
       </Sheet>
       <Sheet open={!run && panel?.mode === 'manage'} onOpenChange={v => { if (!v) setPanel(null); }} title={`资料 · ${sum.total} 份`} qc="materials-sheet" wide>
         <MaterialsPanel mode="manage" items={attachments} activeId={panel?.id} onSelect={id => setPanel({ mode: 'manage', id })}
@@ -862,7 +866,11 @@ export function QuickCreationAgentPage() {
   );
 
   /* ---------- 左栏 · 任务：你的那一条 + 助手这一轮 ---------- */
-  const runTemplate = templates.find(t => t.id === run?.templateId);
+  const runTemplate: QcTemplate | undefined = !run ? undefined
+    : templates.find(style => style.id === run.templateId) ?? {
+      id: run.templateId, name: '历史风格', nameEn: '', categoryId: '', posterUrl: '',
+      film: '', line: '', durationSec: 0, promptRef: '',
+    };
   const approvalIssue = trialApprovalError?.runId === run?.id ? trialApprovalError : undefined;
   const agentStatus = run?.status === 'failed' ? '需要你处理'
     : run?.status === 'trial-ready' ? (approvalIssue?.notRetained ? '试看可播放' : '等你确认试看') : null;
@@ -1035,7 +1043,7 @@ export function QuickCreationAgentPage() {
   /* ---------- 右栏 ---------- */
   let previewTitle = '风格库';
   let previewNote = `${categories.length} 类 · ${templates.length} 种风格，按画面像什么分类；当前做${OUTPUT_LABEL[kind]}`;
-  let nextHint = '选好风格后，在左边放进稿件，点「快捷生成」；也可以在输入框的风格按钮里就地换。';
+  let nextHint = '放进稿件就可以生成；如需指定风格，可在输入框的风格按钮里选择或上传。';
   let toolbar: ReactNode = null;
   let actions: ReactNode = null;
   let body: ReactNode = null;

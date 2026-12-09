@@ -2,6 +2,7 @@ import type { QcTemplate, QcWebSection } from './types';
 
 /** 可辨认的风格海报。任务的实际画面由预览和成片播放器承担。 */
 export function StyleFrame({ template }: { template: Pick<QcTemplate, 'name' | 'posterUrl' | 'frame'>; scene?: number }) {
+  if (!template.posterUrl) return <div aria-hidden className="aspect-video w-full bg-[var(--bg-secondary)]" />;
   return (
     <div role="img" aria-label={`${template.name} · 样片海报`} className="aspect-video w-full overflow-hidden bg-[var(--bg-secondary)]">
       <img src={template.posterUrl} alt="" loading="lazy" decoding="async" className="block h-full w-full object-cover" />
