@@ -286,3 +286,25 @@ test('做成海报就在涌现页里画：要求已写好，默认竖版，画�
   expect(sent).toEqual(['832x1248']);
   expect(new URL(page.url()).pathname).toBe('/emergence');
 });
+
+test('放开了想先问一句往哪放开：写了就带上，不写照旧', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-map');
+  const sent: Record<string, unknown>[] = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && /\/trees\/[^/]+\/runs$/.test(r.url())) sent.push(r.postDataJSON()); });
+  await page.locator(id('mix-dream')).click();
+  await expect(page.locator(id('dream-ask'))).toBeVisible();
+  await expect(page.locator(id('dream-wish'))).toBeFocused();
+  await expect(page.locator(id('dream-go'))).toHaveText(/开始想/);
+  await page.locator(id('dream-wish')).fill('门店里的大屏');
+  await expect(page.locator(id('dream-go'))).toHaveText(/往这边想/);
+  await page.keyboard.press('Enter');
+  await expect(page.locator(id('dream-ask'))).toHaveCount(0);
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({ kind: 'dream', prompt: '门店里的大屏' });
+  await page.locator(id('mix-dream')).click();
+  await page.locator(id('dream-go')).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toMatchObject({ kind: 'dream' }); expect(sent[1]).not.toHaveProperty('prompt');
+});

@@ -155,7 +155,7 @@ public static class EmergencePrompts
         - task 写这个画面里最先能做出来的一件小东西，写清它长什么样。unknown 写这个画面要先成立什么。
         """;
 
-    public static string DreamRequest(IReadOnlyCollection<EmergenceNode> from, IReadOnlyCollection<EmergenceNote> notes)
+    public static string DreamRequest(IReadOnlyCollection<EmergenceNode> from, IReadOnlyCollection<EmergenceNote> notes, string? wish = null)
     {
         var sb = new StringBuilder("从这些出发，假设它们都已经做成了：\n");
         foreach (var node in from) sb.AppendLine($"- {node.Title}：{Clip(node.Description, 200)}{(string.IsNullOrWhiteSpace(node.Audience) ? string.Empty : $"（给{node.Audience}）")}");
@@ -164,6 +164,8 @@ public static class EmergencePrompts
             sb.AppendLine("底线，画面里不能违反，但它们不是要写的内容，标题、说明和 task 都不要讲它们：");
             foreach (var note in notes) sb.AppendLine($"- {note.Text}");
         }
+        // 用户说了往哪放开，画面就落在那边；没说就照上面自己去想
+        if (wish != null) sb.AppendLine($"我想往这边放开：{wish}\n画面要落在这个方向上，直接回应这句话。");
         return sb.ToString();
     }
 

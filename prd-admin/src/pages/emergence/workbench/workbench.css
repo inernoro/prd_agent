@@ -11,7 +11,7 @@
    自己会滚、四周又贴着边的地方，里面留出 --emw-room，再用同样大的负外边距让内容留在原来的位置。
    用键盘走到没露出来的一项，也多滚出这一圈 */
 .emw, :is(.emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export) { --emw-room: 6px; }
-:is(.emw, .emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export, .emw-poster) :is(button, textarea, input, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: 2px; }
+:is(.emw, .emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export, .emw-poster, .emw-dream-ask) :is(button, textarea, input, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: 2px; }
 :is(.emw .emw-lenses section button[data-testid=lens], .emw .emw-decks button, .emw-lens-dialog li > button, .emw-revise li > button, .emw-picker .emw-pick, .emw .emw-root-list li > button, .emw-trial .emw-finding input):focus-visible { outline-offset: -2px; }
 .emw-dir[data-selected] { outline: 3px solid var(--planet); }
 .emw .emw-lenses section button[data-testid=lens][aria-pressed=true] { outline: 2px solid var(--emw-paper); outline-offset: -2px; }
@@ -99,6 +99,11 @@
 .emw-poster-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .emw-poster-side > small { font-size: 12px; color: var(--text-muted); }
 @media (max-width: 767px) { .emw-poster { grid-template-columns: 1fr; gap: 14px; } .emw-poster-stage > img, .emw-poster-wait { max-height: 36vh; } .emw-poster-side textarea { height: 132px; min-height: 0; } }
+/* 放开了想：一句往哪放开，可以不写 */
+.emw-dream-ask { display: grid; gap: 12px; }
+.emw-dream-ask > p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-secondary); }
+.emw-dream-ask > input { width: 100%; padding: 10px 12px; border: 0; border-radius: var(--radius-control); background: var(--bg-secondary); color: var(--text-primary); font: inherit; font-size: 14px; }
+.emw-dream-ask > div { display: flex; justify-content: flex-end; }
 .emw-history small { display: block; margin-top: 3px; font-size: 12px; color: var(--text-muted); }
 .emw-cover { position: relative; display: block; aspect-ratio: 16 / 10.4; border-radius: var(--radius-card); overflow: hidden; isolation: isolate; background: color-mix(in srgb, var(--planet) 22%, var(--bg-base)); }
 .emw-cover > img { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transition: scale .6s cubic-bezier(.2, .8, .3, 1); } .emw-history > div > button:first-child:hover .emw-cover > img { scale: 1.03; }

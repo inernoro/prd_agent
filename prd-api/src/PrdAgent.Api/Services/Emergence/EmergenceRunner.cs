@@ -226,7 +226,7 @@ public sealed class EmergenceRunner(
             EmergenceRunKind.Explore => await ExploreAsync(run, nodes),
             EmergenceRunKind.Root => Root(run, nodes, sources),
             EmergenceRunKind.Combine => Combine(run, nodes),
-            _ => Dream(nodes),
+            _ => Dream(run, nodes),
         };
         var goal = EmergenceTreeRules.Origin(nodes) is { } origin ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
         var repeated = new List<string>();
@@ -319,17 +319,18 @@ public sealed class EmergenceRunner(
             });
     }
 
-    private static GrowPlan Dream(List<EmergenceNode> nodes)
+    private static GrowPlan Dream(EmergenceRun run, List<EmergenceNode> nodes)
     {
+        var wish = Wish(run);
         var combos = nodes.Where(x => x.NodeType == EmergenceNodeType.Combination).ToList();
         var from = combos.Count > 0 ? combos : EmergenceTreeRules.Roots(nodes);
         if (from.Count == 0) throw new EmergenceRunException("先涌现出几个方向，再放开了想。");
         var notes = NotesOf(nodes, from.ToArray());
-        return new(EmergencePrompts.DreamJob, EmergencePrompts.DreamRequest(from.Take(6).ToList(), notes),
+        return new(EmergencePrompts.DreamJob, EmergencePrompts.DreamRequest(from.Take(6).ToList(), notes, wish),
             AppCallerRegistry.EmergenceExplorer.Emerge.Chat, 0.9,
             (_, node) =>
             {
-                node.ParentId = from[0].Id; node.ParentIds = from.Select(x => x.Id).ToList();
+                node.ParentId = from[0].Id; node.ParentIds = from.Select(x => x.Id).ToList(); node.Wish = wish;
                 Assume(node, EmergenceNodeType.Fantasy, 3);
             }, Repeats: node => EmergenceTreeRules.SameAs(node, nodes, notes));
     }

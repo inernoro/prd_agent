@@ -24,6 +24,7 @@ import { CitedText, ExportDialog, ReviseDialog, QuoteRef, RunClock, SourceReader
 import { WORK_REGISTRY } from '@/components/emergence/works';
 import { TrialSheet } from './TrialSheet';
 import { PosterSheet } from './PosterSheet';
+import { DreamAsk } from './DreamAsk';
 import { Sky } from './FlatArt';
 import { Core, DirectionFace, Planet, planetOf } from './Stars';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
@@ -164,6 +165,7 @@ function DirectionList({ session, onScroll }: { session: Session; onScroll: (top
   const flat = (d: Direction, depth: number): { d: Direction; depth: number }[] => [{ d, depth }, ...kidsOf(session, d.id).flatMap(k => flat(k, Math.min(depth + 1, 3)))];
   const combos = session.directions.filter(d => d.kind === 'combo'), dreams = session.directions.filter(d => d.kind === 'dream');
   const run = growingRun(session), busy = waiting || Boolean(run);
+  const [dreaming, setDreaming] = useState(false);
   const rows = (list: Direction[]) => <ul>{list.flatMap(d => flat(d, 1)).map(({ d, depth }) => (
     <li key={d.id} data-planet={planetOf(session, d)} data-depth={depth}>
       <button type="button" data-testid="direction-item" aria-pressed={selected === d.id} onClick={() => patch({ selected: d.id })}>
@@ -178,7 +180,8 @@ function DirectionList({ session, onScroll }: { session: Session; onScroll: (top
     {(combos.length > 0 || session.canEdit) && <h3>组合</h3>}
     {combos.length ? rows(combos) : session.canEdit && rootsOf(session).length > 1 && <Button variant="secondary" data-testid="mix-combo" disabled={busy} onClick={() => void grow({ kind: 'combine' })}>把方向接起来</Button>}
     {(dreams.length > 0 || session.canEdit) && <h3>设想</h3>}
-    {dreams.length ? rows(dreams) : session.canEdit && <Button variant="secondary" data-testid="mix-dream" disabled={busy} onClick={() => void grow({ kind: 'dream' })}>放开了想</Button>}
+    {dreams.length ? rows(dreams) : session.canEdit && <Button variant="secondary" data-testid="mix-dream" disabled={busy} onClick={() => setDreaming(true)}>放开了想</Button>}
+    {dreaming && <DreamAsk onClose={() => setDreaming(false)} />}
     {run && <div className="emw-thinking" role="status"><MapSpinner size={15} />正在写第 {Math.min(run.expected, run.landed + 1)} 条，共 {run.expected} 条{run.draftTitle && `：${run.draftTitle}`}</div>}
   </div>;
 }

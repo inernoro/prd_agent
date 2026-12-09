@@ -14,6 +14,7 @@ import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './s
 import { Score, useOpenWork, WorkThumb } from './pieces';
 import { NodeBar } from './NodeBar';
 import { Cracks, DreamFace } from './FlatArt';
+import { DreamAsk } from './DreamAsk';
 import { DirectionFace, planetOf, Sun } from './Stars';
 import { LANE, latestOpen, layoutTree, openingView, pathTo, reveal, shelfOf, wholeView, type Box } from './treeLayout';
 
@@ -277,15 +278,17 @@ function MapBar({ expandAll, onJump }: { expandAll: boolean; onJump: (id: string
   const pairs = openPairs(session).length, run = growingRun(session), busy = waiting || Boolean(run), own = session.canEdit;
   const open = session.probes.filter(p => p.state === 'open' && session.directions.some(d => d.id === p.nodeId));
   const kept = session.directions.filter(d => d.kept).length;
+  const [dreaming, setDreaming] = useState(false);
   return <aside className="emw-tree emw-mapbar" aria-label="这棵树" data-testid="tree-card">
     {own && <button type="button" data-testid="mix-combo" disabled={busy || !pairs} title={pairs ? '相邻的方向两两接成一件新的事' : combos ? `相邻的都接过了，已有 ${combos} 个组合` : '至少要两个方向'}
       onClick={() => void grow({ kind: 'combine' })}>{run?.kind === 'combine' ? <MapSpinner size={13} /> : <Shuffle size={14} aria-hidden />}{combos ? '把新方向也接起来' : '把方向接起来'}</button>}
     {own && <button type="button" data-testid="mix-dream" disabled={busy} title={dreams ? `已有 ${dreams} 个设想，再想一个` : '先不管现在能不能做到'}
-      onClick={() => void grow({ kind: 'dream' })}>{run?.kind === 'dream' ? <MapSpinner size={13} /> : <Sparkles size={14} aria-hidden />}放开了想</button>}
+      onClick={() => setDreaming(true)}>{run?.kind === 'dream' ? <MapSpinner size={13} /> : <Sparkles size={14} aria-hidden />}放开了想</button>}
     {open.length > 0 && <button type="button" className="emw-todo" data-testid="todo" title="追问出来、还没处理的问题。点一下跳到那张卡" onClick={() => onJump(open[0].nodeId)}><i aria-hidden />待处理 {open.length}</button>}
     <span className="emw-mapbar-gap" />
     <button type="button" data-testid="expand-toggle" aria-pressed={expandAll} title={expandAll ? '只看选中的那一支，其余收起' : '每一支都展开'} onClick={() => setExpandAll(!expandAll)}>
       {expandAll ? <ChevronsDownUp size={14} aria-hidden /> : <ChevronsUpDown size={14} aria-hidden />}{expandAll ? '只看选中的这一支' : '全部展开'}</button>
+    {dreaming && <DreamAsk onClose={() => setDreaming(false)} />}
     <button type="button" className="emw-bag-btn" data-testid="bag" aria-expanded={bagOpen} data-count={kept} onClick={() => patch({ bagOpen: !bagOpen })}><ShoppingBag size={15} aria-hidden />好想法<b>{kept}</b></button>
   </aside>;
 }
