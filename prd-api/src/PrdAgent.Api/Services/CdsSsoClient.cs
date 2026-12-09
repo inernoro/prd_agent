@@ -37,6 +37,7 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
 
     public string Scope => $"{Issuer}|{ClientId}|{RedirectUri}";
     internal string? LocalAccount(string subject) => _accounts.GetValueOrDefault(subject);
+    internal bool HasLocalAccount(string userId) => _accounts.ContainsValue(userId);
 
     public static CdsSsoSettings Read(IConfiguration config)
     {
@@ -114,7 +115,7 @@ public sealed class CdsSsoClient
         return QueryHelpers.AddQueryString(config.AuthorizationEndpoint, query);
     }
 
-    internal async Task<CdsSsoDelegation?> RedeemAsync(string code, CdsSsoFlow flow, CancellationToken ct)
+    internal async Task<CdsSsoAuthorization?> RedeemAsync(string code, CdsSsoFlow flow, CancellationToken ct)
     {
         var config = await _metadata!.GetConfigurationAsync(ct);
         using var client = _clients.CreateClient(nameof(CdsSsoClient));
@@ -148,10 +149,9 @@ public sealed class CdsSsoClient
 
         if (subject is null) return null;
         var identity = await GetIdentityAsync(tokens.AccessToken, ct);
-        var localAccount = _settings.LocalAccount(subject);
-        if (identity?.Subject != subject || localAccount is null) return null;
+        if (identity?.Subject != subject) return null;
 
-        return new(subject, localAccount, tokens.AccessToken,
+        return new(subject, tokens.AccessToken,
             startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)));
     }
 
@@ -235,6 +235,9 @@ public sealed class CdsSsoClient
         [property: JsonPropertyName("token_type")] string? TokenType);
 }
 
-internal sealed record CdsSsoFlow(string State, string Nonce, string Verifier, string SessionProof, string ReturnUrl);
+internal sealed record CdsSsoFlow(string State, string Nonce, string Verifier, string SessionProof, string ReturnUrl,
+    string? BindingUser = null, string? BindingSession = null);
+internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, DateTime ExpiresAt);
 internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject);
-internal sealed record CdsSsoDelegation(string Subject, string LocalAccount, string AccessToken, DateTime ExpiresAt);
+internal sealed record CdsSsoDelegation(string Subject, string LocalAccount, string AccessToken, DateTime ExpiresAt,
+    string? BindingSession = null);

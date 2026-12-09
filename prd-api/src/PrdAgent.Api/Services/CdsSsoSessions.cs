@@ -14,6 +14,7 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
     private const string SessionPrefix = "cds-";
     internal static readonly TimeSpan RedeemLifetime = TimeSpan.FromMinutes(1);
     private readonly IMongoCollection<CdsSsoSession> _sessions = db.CdsSsoSessions;
+    private readonly IMongoCollection<CdsSsoAccountBinding> _bindings = db.CdsSsoAccountBindings;
     private readonly IDataProtector _protector = protection.CreateProtector("MAP.CdsSso.Session.v1", settings.Scope);
 
     internal static bool IsDelegated(string? sessionKey) => sessionKey?.StartsWith(SessionPrefix, StringComparison.Ordinal) == true;
@@ -53,7 +54,7 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
         var now = DateTime.UtcNow;
         var id = SessionId(sessionKey);
         var delegation = Read(await _sessions.Find(x => x.Id == id && x.Redeemed && x.ExpiresAt > now).FirstOrDefaultAsync(ct));
-        if (delegation is null || delegation.LocalAccount != userId) return false;
+        if (delegation is null || delegation.BindingSession is not null || delegation.LocalAccount != userId) return false;
 
         var user = await FindLoginUserAsync(userId, ct);
         if (user is not null && user.Role.ToString() == role && await IsAuthorizedAsync(delegation, ct)) return true;
@@ -64,10 +65,56 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
 
     internal async Task<bool> IsAuthorizedAsync(CdsSsoDelegation delegation, CancellationToken ct)
     {
-        if (delegation.ExpiresAt <= DateTime.UtcNow || settings.LocalAccount(delegation.Subject) != delegation.LocalAccount) return false;
+        if (delegation.ExpiresAt <= DateTime.UtcNow
+            || await ResolveLocalAccountAsync(delegation.Subject, ct) != delegation.LocalAccount) return false;
+        return await HasValidAuthorizationAsync(delegation, ct);
+    }
+
+    internal async Task<string?> ResolveLocalAccountAsync(string subject, CancellationToken ct)
+    {
+        var configured = settings.LocalAccount(subject);
+        if (configured is not null) return configured;
+        var id = BindingId(subject);
+        var binding = await _bindings.Find(x => x.Id == id).FirstOrDefaultAsync(ct);
+        return binding?.LocalAccount;
+    }
+
+    internal async Task<bool> BindAsync(CdsSsoDelegation delegation, CancellationToken ct)
+    {
+        if (delegation.ExpiresAt <= DateTime.UtcNow || !await HasValidAuthorizationAsync(delegation, ct)) return false;
+        var configured = settings.LocalAccount(delegation.Subject);
+        if (configured is not null) return configured == delegation.LocalAccount;
+
+        var id = BindingId(delegation.Subject);
+        try
+        {
+            await _bindings.InsertOneAsync(new CdsSsoAccountBinding
+            {
+                Id = id, Scope = ScopeId(settings.Scope), LocalAccount = delegation.LocalAccount
+            }, cancellationToken: ct);
+            return true;
+        }
+        catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return await ResolveLocalAccountAsync(delegation.Subject, ct) == delegation.LocalAccount;
+        }
+    }
+
+    internal async Task<bool> HasBindingAsync(string userId, CancellationToken ct)
+    {
+        if (settings.HasLocalAccount(userId)) return true;
+        var scope = ScopeId(settings.Scope);
+        return await _bindings.Find(x => x.Scope == scope && x.LocalAccount == userId).AnyAsync(ct);
+    }
+
+    private async Task<bool> HasValidAuthorizationAsync(CdsSsoDelegation delegation, CancellationToken ct)
+    {
         var identity = await client.GetIdentityAsync(delegation.AccessToken, ct);
         return identity?.Subject == delegation.Subject;
     }
+
+    private string BindingId(string subject) => ScopeId($"{settings.Scope}|{subject}");
+    private static string ScopeId(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     internal async Task<User?> FindLoginUserAsync(string localAccount, CancellationToken ct)
     {
