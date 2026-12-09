@@ -23,6 +23,7 @@ import { answerPoints, clip, halfRead, kidsOf, ORIGIN, paragraphCount, refKey, r
 import { CitedText, ExportDialog, ReviseDialog, QuoteRef, RunClock, SourceReader, tone, toneOf, useOpenWork } from './pieces';
 import { WORK_REGISTRY } from '@/components/emergence/works';
 import { TrialSheet } from './TrialSheet';
+import { PosterSheet } from './PosterSheet';
 import { Sky } from './FlatArt';
 import { Core, DirectionFace, Planet, planetOf } from './Stars';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
@@ -96,7 +97,7 @@ function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void 
         <Button variant="ghost" size="sm" data-testid="upload" aria-label="上传材料" disabled={busy} onClick={() => file.current?.click()}>{adding ? <MapSpinner size={14} /> : <Paperclip size={16} />}上传材料</Button>
         <span />
         {(typed || !canLaunch) && <Button variant="secondary" size="sm" data-testid="ask" disabled={busy || !typed} onClick={() => void ask(draft)}>{run?.kind === 'discuss' ? <MapSpinner size={14} /> : <ArrowUp size={15} />}问一句</Button>}
-        {canLaunch && <Button variant="primary" size="sm" data-testid="compose-launch" disabled={busy} onClick={launch}><Sparkles size={15} />{typed ? (again ? '用这句再涌现一次' : '用这句开始涌现') : again ? '再涌现一次' : '开始涌现'}</Button>}
+        {canLaunch && <Button variant="primary" size="sm" data-testid="compose-launch" data-tour-id={studio ? undefined : 'emergence-dimensions'} disabled={busy} onClick={launch}><Sparkles size={15} />{typed ? (again ? '用这句再涌现一次' : '用这句开始涌现') : again ? '再涌现一次' : '开始涌现'}</Button>}
       </div>
       <input ref={file} data-testid="files" hidden type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.pdf,.docx" onChange={async e => { const list = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ''; setAdding(true); await addFiles(list); setAdding(false); }} />
       {canLaunch && <p className="emw-launch-hint" data-testid="launch-hint">{typed ? '回车是提问；点「开始涌现」就带着这句去长方向' : again ? '再涌现一次会另开一次，已有的方向留在历史里' : `不写也能涌现：从${own.length ? `这 ${own.length} 份材料` : '本系统'}长出 1 个原点、3 个方向`}</p>}
@@ -199,7 +200,6 @@ export function EmergenceWorkbench() {
     view: s.view, selected: s.selected, reading: s.reading, settling: s.settling, opening: s.opening, missingReason: s.missingReason, missingId: s.missingId, history: s.history, historyError: s.historyError,
   })));
   const { patch, open, startNew, launch, loadHistory, refresh, stop, remove } = useWorkbench.getState();
-  const waiting = useWorkbench(s => s.busy);
   const isMobile = useIsMobile();
   const [whole, toggleWhole] = useWholeScreen();
   const [params] = useSearchParams();
@@ -299,9 +299,8 @@ export function EmergenceWorkbench() {
         {opening === 'missing' && (missingId ? <ReadAgain text={missingReason} onRetry={() => void open(missingId)} /> : <p className="emw-error" role="alert">{missingReason}</p>)}
         <section className="emw-hero">
           <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} onLaunch={() => void go()} /></div>
-          <div className="emw-ignite" data-tour-id="emergence-dimensions"><button type="button" className="emw-corebtn" data-testid="launch" disabled={waiting} onClick={() => void go()}>{waiting ? <MapSpinner size={22} /> : <>直接<br />涌现</>}</button></div>
         </section>
-        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid row items={past.slice(0, 4)} onOpen={pickHistory} /> : <p>做过的涌现会出现在这里。</p>}</section>
+        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid row items={past.slice(0, 4)} onOpen={pickHistory} onRemove={item => void drop(item)} /> : <p>做过的涌现会出现在这里。</p>}</section>
       </div>}
       {mode === 'home' && reading && <SourceReader over />}
 
@@ -330,6 +329,7 @@ export function EmergenceWorkbench() {
       </div>}
 
       {session.canEdit && <TrialSheet />}
+      {session.canEdit && <PosterSheet />}
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
       {revising && <ReviseDialog onClose={() => setRevising(false)} />}
       {allHistory && <HistoryDialog current={session.id} onOpen={pickHistory} onRemove={drop} onClose={() => setAllHistory(false)} />}

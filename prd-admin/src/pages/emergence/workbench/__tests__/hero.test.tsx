@@ -32,20 +32,21 @@ beforeEach(() => {
   HTMLCanvasElement.prototype.getContext = ((kind: string) => kind === 'webgl2' ? { RENDERER: 1, getExtension: () => null, getParameter: () => 'ANGLE (NVIDIA GeForce RTX 4060)' } : null) as never;
   Range.prototype.getBoundingClientRect = () => new DOMRect();
   reduced = false; scene.webgl = true; localStorage.clear();
-  scene.create.mockReset().mockImplementation((h: { canvas: HTMLCanvasElement }) => ({ canvas: h.canvas, lines: vi.fn(), typed: vi.fn(), pointer: vi.fn(), hover: vi.fn(), press: vi.fn(), launch: vi.fn(), land: vi.fn(), redraw: vi.fn(), dispose: vi.fn() }));
+  scene.create.mockReset().mockImplementation((h: { canvas: HTMLCanvasElement }) => ({ canvas: h.canvas, lines: vi.fn(), typed: vi.fn(), pointer: vi.fn(), press: vi.fn(), launch: vi.fn(), land: vi.fn(), redraw: vi.fn(), dispose: vi.fn() }));
   api.trees.mockResolvedValue({ success: true, data: { total: 0, items: [] } }); api.material.mockReset();
   useWorkbench.setState(untouched, true);
   host = document.body.appendChild(document.createElement('div')); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-it('没有 WebGL：有静态图，不建画布，按钮照样能点', async () => {
+it('没有 WebGL：有静态图，不建画布，开始涌现照样能点', async () => {
   scene.webgl = false;
   await show();
   expect(document.querySelector<HTMLImageElement>('[data-testid=hero-fx] img')!.src).toContain('river');
   expect(scene.create).not.toHaveBeenCalled();
   expect(document.querySelector('[data-testid=hero-fx] canvas')).toBeNull();
-  expect(document.querySelector('[data-testid=launch]')!.tagName).toBe('BUTTON');
+  expect(document.querySelector('[data-testid=launch]'), '首页只留输入框里一个开始涌现').toBeNull();
+  expect(document.querySelector('[data-testid=compose-launch]')!.tagName).toBe('BUTTON');
   expect(home().textContent).toContain('不写也能涌现：从本系统长出 1 个原点、3 个方向');
 });
 it('系统减少动态：先是静帧，点「播放动效」就动，记在这个浏览器里', async () => {

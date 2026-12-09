@@ -53,7 +53,7 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
     't-deep': detail('t-deep', { nodes: DEEP }),
   };
   const history = [['t-talk', { directions: 0, quote: '两篇文章哪里矛盾？' }], ['t-map', { directions: 3, works: ['web', 'poster', 'plan', 'knowledge'] }], ['t-big', { directions: 7 }], ['t-web', { directions: 4, works: ['web'], page }], ['t-poster', { directions: 4, works: ['poster'], imageUrl: PICTURE }]]
-    .flatMap(([id, over]) => [0, 1].map((n) => ({ id: n ? `${id}-${n}` : id, title: n ? '名字很长很长，一行放不下的那一次涌现，看它怎么收' : '客户自己选不出该买哪个', nodeCount: 6, directions: 3, quote: '本月有 214 次套餐咨询，其中 131 次问的是同一句：「两个套餐到底差在哪？」', works: [], updatedAt: AT, ...over })));
+    .flatMap(([id, over]) => [0, 1].map((n) => ({ id: n ? `${id}-${n}` : id, title: n ? '名字很长很长，一行放不下的那一次涌现，看它怎么收' : '客户自己选不出该买哪个', nodeCount: 6, directions: 3, quote: '本月有 214 次套餐咨询，其中 131 次问的是同一句：「两个套餐到底差在哪？」', works: [], updatedAt: AT, ...(over.directions ? { origin: '客户分不清两个套餐', heads: ['先问几个人用', '把差别写成一句话', '给一个默认推荐'].slice(0, over.directions) } : {}), ...over })));
   const handoff = (id) => { const w = WORKS.find((x) => x.id === id) ?? WORKS[0], d = MAP.find((n) => n.id === w.nodeId); return { work: w.kind === 'plan' ? { ...w, submissionId: undefined, state: 'draft' } : w.kind === 'web' ? { ...w, state: 'draft', siteId: undefined, page: null } : w.kind === 'video' ? { ...w, state: 'draft', upstream: { siteId: 'site', title: '两问选套餐', versionAt: AT } } : w, nodeTitle: d.title, originTitle: seed.title, rounds: 1, description: d.description, task: d.task, audience: d.audience, unknown: d.unknown, notes: d.notes ?? [], refs: d.refs, request: '做一张一屏的选择页：先问几个人用，再给出推荐套餐和一句理由。\n给第一次来看套餐的客户看。\n限制：不改现有价目表' }; };
   const entries = Object.keys(NAME).map((id) => ({ id: `e-${id}`, title: NAME[id], summary: TEXT[id][0], storeId: id === 'price' ? 's2' : 's1' }));
   const stores = [['s1', '用户研究', 2], ['s2', '产品资料', 1], ['s3', '涌现的方向', 4], ['s4', '一个名字很长很长、长到一行放不下的知识库', 12]].map(([id, name, n]) => ({ id, name, documentCount: n, recentEntries: [], updatedAt: AT, createdAt: AT, ownerId: 'fixture', tags: [] }));
@@ -61,7 +61,7 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
     localStorage.setItem('prd-admin-auth', JSON.stringify({ state: { isAuthenticated: true, user: { userId: 'fixture', username: 'fixture', displayName: '验收', role: 'ADMIN' }, token: 'fixture-not-a-real-token', isRoot: true, permissions: ['access', 'super'], permissionsLoaded: true, menuCatalog: [], menuCatalogLoaded: true }, version: 0 }));
     localStorage.setItem('tipsAutoStartedGuidesForever', JSON.stringify(['emergence-page-guide', 'emergence-first-seed'])); sessionStorage.setItem('tipsAutoStartedGuides', JSON.stringify(['emergence-page-guide']));
   });
-  let made = 0;
+  let made = 0, drawnAt = 0, drawnSize = '';
   await target.route('https://fixture.invalid/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body style="margin:0;background:#f4efe4;font:700 90px sans-serif;padding:60px;color:#16324f">先问几个人用' }));
   await target.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const url = new URL(route.request().url()), method = route.request().method(), at = url.pathname.split('/').slice(3), body = () => { try { return route.request().postDataJSON() ?? {}; } catch { return {}; } };
@@ -97,8 +97,12 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
     if (url.pathname.startsWith('/api/document-store/stores')) return send({ items: url.searchParams.get('scope') === 'team' ? [] : stores, total: stores.length });
     if (url.pathname.includes('plan-intake')) return send({ checks: [{ id: 'c1', category: '安全', text: '权限控制：谁能看、谁能改写清楚了' }, { id: 'c2', category: '数据', text: '旧数据怎么办写清楚了' }], notifies: [{ name: '产品评审群', channel: 'wecom', mentionAll: true }] });
     if (url.pathname.includes('/changelog/')) return send({ fragments: [], releases: [], items: [], dataSourceAvailable: false, hasMore: false });
-    if (url.pathname.startsWith('/api/visual-agent/image-gen/models')) return send([]);
-    if (/workspaces\/ws/.test(url.pathname)) return send({ workspace: { id: 'ws', title: '海报', emergenceWorkId: 'w-poster' }, assets: [], messages: [], canvas: null });
+    /* 海报在涌现页里就画：一个默认生图模型、两种尺寸，画一张要 1.5 秒 */
+    if (url.pathname.startsWith('/api/visual-agent/image-gen/models')) return send([{ id: 'pool-image', code: 'fixture-image', name: '示例生图', modelType: 'generation', resolutionType: 'LogicalModel', isDefault: true, priority: 1, models: [{ healthStatus: 'Healthy', priority: 1 }] }]);
+    if (url.pathname.startsWith('/api/visual-agent/image-gen/adapter-info')) return send({ matched: true, sizesByResolution: { '1k': [{ size: '1024x1024', aspectRatio: '1:1' }, { size: '832x1248', aspectRatio: '2:3' }] } });
+    if (/workspaces\/ws\/image-gen\/runs$/.test(url.pathname) && method === 'POST') { drawnAt = Date.now(); drawnSize = body().size; return send({ runId: 'run-poster' }); }
+    if (url.pathname.endsWith('/image-gen/runs/run-poster')) { const done = Date.now() - drawnAt > 1500; return send({ run: { id: 'run-poster', status: done ? 'Completed' : 'Running' }, items: done ? [{ url: PICTURE }] : [] }); }
+    if (/workspaces\/ws/.test(url.pathname)) return send({ workspace: { id: 'ws', title: '海报', emergenceWorkId: 'w-poster' }, assets: drawnAt && Date.now() - drawnAt > 1500 ? [{ id: 'a1', url: PICTURE, createdAt: AT, prompt: drawnSize }] : [], messages: [], canvas: null });
     return send({ items: [], total: 0, tags: [], folders: [], teams: [], categories: [], list: [], runtimes: [], models: [], styles: [], options: [] });
   });
 }

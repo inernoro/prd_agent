@@ -26,6 +26,8 @@ export function useOpenWork() {
     const { make, patch } = useWorkbench.getState();
     const at = work.kind === 'poster' && !work.workspaceId ? await make(work.nodeId, work.kind) : work;
     if (!at) return;
+    /* 海报就在这一页画、这一页看；要细改再从里面去视觉创作 */
+    if (at.kind === 'poster') return patch({ trying: at.id });
     const { path } = WORK_REGISTRY[at.kind];
     if (!path) return patch({ trying: at.id });
     /* 做完关掉回到这条方向，不停在接手页面的列表上 */

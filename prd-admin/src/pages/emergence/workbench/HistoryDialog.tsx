@@ -17,7 +17,8 @@ const FEW = 8;
 export function HistoryGrid({ items, onOpen, onRemove, row }: { items: EmergenceTreeSummary[]; /** 首页那一排，手机上横着滑 */ row?: boolean; onOpen: (id: string) => void; onRemove?: (item: EmergenceTreeSummary) => void }) {
   const Box = row ? Slide : 'div';
   return <Box className="emw-history">{items.map((s) => <div key={s.id}><button type="button" data-testid="history-item" data-session={s.id} onClick={() => onOpen(s.id)}>
-    <HistoryCover item={s} /><strong>{s.title}</strong><small><RelativeTime value={s.updatedAt} refreshIntervalMs={0} />{s.directions > 0 ? ` · ${s.directions} 个方向` : ' · 还在聊'}</small></button>
+    <HistoryCover item={s} /><strong>{s.title}</strong>
+    {(s.origin || (s.heads?.length ?? 0) > 0) && <span className="emw-history-inside" data-testid="history-inside">{s.origin && <b>{s.origin}</b>}{s.heads?.map((h) => <i key={h}>{h}</i>)}</span>}<small><RelativeTime value={s.updatedAt} refreshIntervalMs={0} />{s.directions > 0 ? ` · ${s.directions} 个方向` : ' · 还在聊'}</small></button>
     {onRemove && <Button variant="ghost" size="sm" aria-label={`删除 ${s.title}`} title="删除" onClick={() => onRemove(s)}><Trash2 size={14} /></Button>}</div>)}</Box>;
 }
 

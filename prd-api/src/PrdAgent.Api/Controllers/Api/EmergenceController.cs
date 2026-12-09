@@ -136,6 +136,9 @@ public class EmergenceController : ControllerBase
                 {
                     tree.Id, tree.Title, tree.Description, tree.NodeCount, tree.IsPublic, tree.CreatedAt, tree.UpdatedAt,
                     directions = roots.Count,
+                    // 卡片上看得见里面是什么：原点和前几个方向的名字
+                    origin = EmergenceTreeRules.Origin(nodes[tree.Id].ToList())?.Title,
+                    heads = roots.Take(3).Select(x => x.Title),
                     quote = EmergencePrompts.Clip(cover ?? roots.FirstOrDefault()?.Description ?? asked[tree.Id].LastOrDefault()
                         ?? EmergenceSources.Split(seeds.GetValueOrDefault(tree.Id)).FirstOrDefault()
                         ?? (placed[tree.Id].Any() ? $"放好了 {placed[tree.Id].Count()} 份材料，还没有提问" : string.Empty), 60),

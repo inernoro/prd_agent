@@ -258,6 +258,10 @@ export type EmergenceTreeSummary = {
   title: string;
   nodeCount: number;
   directions: number;
+  /** 原点，还没涌现的没有 */
+  origin?: string | null;
+  /** 前三个方向的名字 */
+  heads?: string[];
   /** 封面上的那句原文 */
   quote: string;
   /** 做出来的几种，只带过去没开始做的不算 */

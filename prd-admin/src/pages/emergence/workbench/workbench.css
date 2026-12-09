@@ -11,7 +11,7 @@
    自己会滚、四周又贴着边的地方，里面留出 --emw-room，再用同样大的负外边距让内容留在原来的位置。
    用键盘走到没露出来的一项，也多滚出这一圈 */
 .emw, :is(.emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export) { --emw-room: 6px; }
-:is(.emw, .emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export) :is(button, textarea, input, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: 2px; }
+:is(.emw, .emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export, .emw-poster) :is(button, textarea, input, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: 2px; }
 :is(.emw .emw-lenses section button[data-testid=lens], .emw .emw-decks button, .emw-lens-dialog li > button, .emw-revise li > button, .emw-picker .emw-pick, .emw .emw-root-list li > button, .emw-trial .emw-finding input):focus-visible { outline-offset: -2px; }
 .emw-dir[data-selected] { outline: 3px solid var(--planet); }
 .emw .emw-lenses section button[data-testid=lens][aria-pressed=true] { outline: 2px solid var(--emw-paper); outline-offset: -2px; }
@@ -43,10 +43,6 @@
 .emw[data-flying] .emw-core { opacity: 0; transition: opacity .22s; } .emw[data-flying][data-landed] .emw-core { opacity: 1; } .emw[data-flying] .emw-core > img { transition: none; }
 .emw[data-mode=map] .emw-core { left: 34%; top: 22%; transform: translate(-50%, -50%) scale(.6); opacity: 0; transition-duration: .4s; }
 /* 星就是按钮：按钮本身是透明的，只管字、焦点和点击 */
-.emw .emw-corebtn.emw-corebtn { z-index: 1; display: grid; place-content: center; width: 132px; height: 132px; border-radius: 50%; font-size: 22px; line-height: 1.28; font-weight: 720; text-align: center; letter-spacing: .04em; white-space: nowrap; color: var(--button-primary-fg); -webkit-tap-highlight-color: transparent; transition: scale .2s, opacity .2s; }
-.emw[data-away] .emw-corebtn { opacity: 0; }
-.emw .emw-corebtn:hover { scale: 1.05; } .emw .emw-corebtn:active { scale: .96; } .emw .emw-corebtn:focus-visible { outline-offset: 9px; }
-.emw .emw-corebtn:disabled { cursor: default; scale: none; }
 
 /* 顶栏 */
 .emw-top { flex: none; display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 8px 22px 8px 28px; }
@@ -71,9 +67,7 @@
 .emw-hero-fx > img { position: absolute; left: var(--cx); top: var(--cy); width: calc(var(--cr) * 2 * var(--span)); max-width: none; aspect-ratio: 1; translate: -50% -50%; -webkit-mask: radial-gradient(closest-side, black 62%, transparent 100%); mask: radial-gradient(closest-side, black 62%, transparent 100%); }
 .emw-hero-fx > canvas { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity .5s ease-out; } .emw-hero-fx[data-ready] > canvas { opacity: 1; }
 /* 首页往下滑，主视觉和它上面的按钮跟着走，不压在文字上 */
-.emw[data-mode=home] :is(.emw-hero-fx, .emw-ignite, .emw-motion) { translate: 0 var(--slide, 0px); }
-.emw-ignite { position: absolute; left: var(--cx); top: var(--cy); width: 0; height: 0; display: grid; place-items: center; }
-.emw .emw-ignite > .emw-corebtn.emw-corebtn { position: absolute; translate: -50% -50%; left: 0; top: 0; width: calc(var(--cr) * 2); height: calc(var(--cr) * 2); font-size: max(12.5px, calc(var(--cr) * .285)); }
+.emw[data-mode=home] :is(.emw-hero-fx, .emw-motion) { translate: 0 var(--slide, 0px); }
 .emw .emw-motion { position: absolute; z-index: 3; right: 22px; top: 62px; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 9px; border-radius: 999px; font-size: 12px; color: var(--text-secondary); background: var(--bg-secondary); box-shadow: inset 0 0 0 1px var(--border-subtle); } .emw .emw-motion:hover { color: var(--text-primary); }
 .emw-hero > div > p { margin: 14px 2px 0; font-size: 13px; color: var(--text-muted); }
 .emw-recent { flex: none; }
@@ -83,6 +77,28 @@
 .emw-recent .emw-history { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .emw[data-size=narrow] .emw-recent .emw-history { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; } .emw[data-size=narrow] .emw-recent .emw-history > :nth-child(4) { display: none; } .emw[data-size=narrow] .emw-recent .emw-cover { aspect-ratio: 16 / 8.2; } .emw[data-size=wide] .emw-recent .emw-cover { aspect-ratio: 16 / 9.2; }
 .emw-history strong { display: block; margin-top: 11px; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
+/* 卡片上看得见里面是什么：原点一行，方向各一行，都不换行 */
+.emw-history-inside { display: grid; gap: 2px; margin-top: 6px; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
+.emw-history-inside > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
+.emw-history-inside > b { font-weight: 600; color: var(--text-primary); }
+.emw-history-inside > i::before { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 7px 2px 1px; border-radius: 50%; background: var(--emw-core); vertical-align: middle; }
+/* 做成海报：左边看图，右边写要求、点画出来 */
+.emw-poster { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; }
+.emw-poster-stage { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.emw-poster-stage > img { display: block; width: 100%; max-height: 62vh; object-fit: contain; border-radius: var(--radius-card); background: var(--bg-secondary); }
+.emw-poster-wait { display: grid; place-content: center; justify-items: center; gap: 8px; width: 100%; max-height: 62vh; padding: 20px; border-radius: var(--radius-card); background: var(--bg-secondary); color: var(--text-muted); font-size: 13px; text-align: center; }
+.emw-poster-wait > b { font-size: 15px; font-weight: 620; color: var(--text-primary); }
+.emw-poster-thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+.emw-poster-thumbs > button { flex: none; width: 56px; height: 72px; padding: 0; border: 0; border-radius: var(--radius-control); overflow: hidden; cursor: pointer; background: var(--bg-secondary); opacity: .6; }
+.emw-poster-thumbs > button[aria-pressed=true] { opacity: 1; outline: 2px solid var(--emw-core); outline-offset: 1px; }
+.emw-poster-thumbs img { width: 100%; height: 100%; object-fit: cover; }
+.emw-poster-side { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.emw-poster-side > label { display: grid; gap: 6px; font-size: 12.5px; color: var(--text-muted); }
+.emw-poster-side textarea, .emw-poster-side select { width: 100%; padding: 10px 12px; border: 0; border-radius: var(--radius-control); background: var(--bg-secondary); color: var(--text-primary); font: inherit; font-size: 14px; line-height: 1.6; }
+.emw-poster-side textarea { resize: vertical; min-height: 180px; }
+.emw-poster-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.emw-poster-side > small { font-size: 12px; color: var(--text-muted); }
+@media (max-width: 767px) { .emw-poster { grid-template-columns: 1fr; gap: 14px; } .emw-poster-stage > img, .emw-poster-wait { max-height: 36vh; } .emw-poster-side textarea { height: 132px; min-height: 0; } }
 .emw-history small { display: block; margin-top: 3px; font-size: 12px; color: var(--text-muted); }
 .emw-cover { position: relative; display: block; aspect-ratio: 16 / 10.4; border-radius: var(--radius-card); overflow: hidden; isolation: isolate; background: color-mix(in srgb, var(--planet) 22%, var(--bg-base)); }
 .emw-cover > img { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transition: scale .6s cubic-bezier(.2, .8, .3, 1); } .emw-history > div > button:first-child:hover .emw-cover > img { scale: 1.03; }

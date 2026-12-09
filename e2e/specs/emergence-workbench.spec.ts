@@ -46,7 +46,7 @@ const standing = (page: Page) => page.evaluate(() => {
     const r = range.getBoundingClientRect(); return { text: p.textContent!, opacity: Number(e.style.opacity), l: r.left, t: r.top, r: r.right, b: r.bottom };
   }) };
 });
-const home = async (page: Page) => { await page.goto('/emergence'); await page.locator(id('launch')).waitFor(); await page.waitForTimeout(600); };
+const home = async (page: Page) => { await page.goto('/emergence'); await page.locator(id('compose-launch')).waitFor(); await page.waitForTimeout(600); };
 const stands = (at: Awaited<ReturnType<typeof standing>>, phone: boolean) => {
   expect(at.strips.length, '站出来的句子').toBeGreaterThanOrEqual(phone ? 3 : 6);
   expect(apart(at.strips), '句子互不重叠').toBe(true);
@@ -67,7 +67,7 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
       await page.locator(id('play-motion')).click();
       await expect(page.locator('body')).toHaveAttribute('data-emw-motion', 'on');
       await expect(page.locator(`${id('hero-fx')}[data-ready]:not([data-still])`)).toBeAttached({ timeout: 20_000 });
-      await page.locator(id('launch')).click();
+      await page.locator(id('compose-launch')).click();
       await expect(page.locator(`.emw[data-flying] ${id('gather-stage')}`)).toBeAttached();
       await expect.poll(async () => (await standing(page)).strips.filter((s) => s.opacity > 0.95).length, { timeout: 20_000 }).toBeGreaterThanOrEqual(phone ? 3 : 6);
       await expect(async () => stands(await standing(page), phone)).toPass({ timeout: 2000 });
@@ -83,7 +83,7 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
 
     test('没点就都静着，句子也站对位置，写方向时不留淡字', async ({ page }) => {
       await home(page);
-      await page.locator(id('launch')).click();
+      await page.locator(id('compose-launch')).click();
       await page.locator(id('gather-stage')).waitFor();
       await expect.poll(async () => (await standing(page)).strips.every((s) => s.opacity > 0.95)).toBe(true);
       await expect(async () => stands(await standing(page), phone)).toPass({ timeout: 5000 });
@@ -106,7 +106,7 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
     await page.goto('/emergence');
     await expect(page.locator(`${id('hero-fx')}[data-ready]`)).toBeAttached({ timeout: 20_000 });
     await page.evaluate(() => (window as unknown as { slow(): void }).slow());
-    await page.locator(id('launch')).click();
+    await page.locator(id('compose-launch')).click();
     await expect(page.locator('.emw[data-flying]')).toBeAttached();
     await expect(page.locator('.emw-gather-origin[data-on]')).toBeVisible({ timeout: 8000 });
     await expect(page.locator(id(phone ? 'direction-list' : 'direction-map'))).toBeVisible({ timeout: 40_000 });
@@ -266,4 +266,23 @@ test('竖图封面整张放进去，作品标签不压在图上', async ({ page 
     const tag = img.closest('.emw-cover')!.querySelector('.emw-cover-works')!.getBoundingClientRect();
     return { fit: s.objectFit, whole: width <= box.width, behind: Boolean(img.parentElement!.querySelector('.emw-behind')), clear: tag.right <= left };
   })).toEqual({ fit: 'contain', whole: true, behind: true, clear: true });
+});
+
+test('做成海报就在涌现页里画：要求已写好，默认竖版，画完在原地看，不跳走', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-map');
+  const sent: string[] = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/image-gen/runs')) sent.push(r.postDataJSON()?.size); });
+  await page.locator(`${id('work-node')}[data-kind="poster"]`).first().click();
+  const sheet = page.locator(id('poster-sheet'));
+  await expect(sheet).toBeVisible();
+  await expect(page.locator(id('poster-prompt'))).toHaveValue(/做一张一屏的选择页/);
+  await expect(page.locator(id('poster-size'))).toHaveValue('832x1248');
+  await page.locator(id('poster-draw')).click();
+  await expect(page.locator(id('poster-drawing'))).toBeVisible();
+  await expect(page.locator(id('poster-preview'))).toBeVisible({ timeout: 15000 });
+  await expect(page.locator(id('poster-draw'))).toHaveText(/再画一张/);
+  expect(sent).toEqual(['832x1248']);
+  expect(new URL(page.url()).pathname).toBe('/emergence');
 });
