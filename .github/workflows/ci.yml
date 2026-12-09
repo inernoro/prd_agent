@@ -137,6 +137,7 @@ jobs:
             cds:
               - 'cds/**'
               - 'cds-instances.json'
+              - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - '.github/workflows/ci.yml'
               # 下面两份是 cds/tests 里守卫的被守文件：全量用例只在这个 job 跑，
               # 不登记的话只改它们的 PR 会整个跳过守卫（形状 7）。
@@ -954,10 +955,11 @@ jobs:
         run: pnpm exec tsc --noEmit
 
       - name: Start isolated loopback OpenSSH for release lifecycle tests
+        timeout-minutes: 3
         shell: bash
         run: |
           if [[ ! -x /usr/sbin/sshd ]]; then
-            sudo python3 "${GITHUB_WORKSPACE}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
+            sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends openssh-server
           fi

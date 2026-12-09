@@ -239,7 +239,7 @@ class WorkflowAptWiring(unittest.TestCase):
 
     def test_all_host_apt_consumers_explicitly_select_the_fixed_backup(self):
         source = WORKFLOW.read_text()
-        self.assertEqual(source.count('scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical'), 2)
+        self.assertEqual(source.count('scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical'), 3)
 
     def test_all_host_consumers_prepare_sources_before_unchanged_dependency_commands(self):
         source = WORKFLOW.read_text()
@@ -247,6 +247,9 @@ class WorkflowAptWiring(unittest.TestCase):
         steps = {
             'Install video test dependencies': ['sudo apt-get update', 'sudo apt-get install -y ffmpeg'],
             'Install browser regression dependencies': ['pnpm --dir cds exec playwright install --with-deps chromium'],
+            'Start isolated loopback OpenSSH for release lifecycle tests': [
+                'sudo apt-get update', 'sudo apt-get install -y --no-install-recommends openssh-server',
+            ],
         }
         for name, commands in steps.items():
             with self.subTest(step=name):
@@ -254,7 +257,10 @@ class WorkflowAptWiring(unittest.TestCase):
                 self.assertEqual(len(matches), 1)
                 step = matches[0]
                 executable = '\n'.join(line for line in step.splitlines() if not line.lstrip().startswith('#'))
-                self.assertIn('timeout-minutes: 10', step)
+                timeout = re.search(r'(?m)^        timeout-minutes: ([0-9]+)$', step)
+                self.assertIsNotNone(timeout)
+                self.assertGreater(int(timeout[1]), 0)
+                self.assertLessEqual(int(timeout[1]), 10)
                 self.assertNotRegex(step, r'(?m)^        (?:continue-on-error|if):')
                 self.assertIn(helper, executable)
                 for command in commands:
@@ -273,7 +279,7 @@ class WorkflowAptWiring(unittest.TestCase):
             condition = re.search(r'(?m)^    if: needs\.changes\.outputs\.([a-z_]+)', job[2])
             self.assertIsNotNone(condition, f'APT consumer {job[1]} must declare its change filter')
             consumers.append(condition[1])
-        self.assertEqual(set(consumers), {'server', 'release_scripts'})
+        self.assertEqual(set(consumers), {'server', 'release_scripts', 'cds'})
         for section in consumers:
             block = re.search(rf'(?ms)^            {section}:\n(.*?)(?=^            [a-z_]+:)', source)
             self.assertIsNotNone(block)
