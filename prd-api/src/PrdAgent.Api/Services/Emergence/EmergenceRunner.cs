@@ -259,7 +259,8 @@ public sealed class EmergenceRunner(
         }
         var wish = Wish(run);
         return new("你在帮用户把一个方向往下想：它要做成，先得把哪几件具体的事想清楚、做出来。每一条都能单独动手，合起来让这个方向更容易成。"
-                + "每个对象多写一个 \"role\"，说它回答上一级的哪个问题：step（拆步骤：要做到它，先做哪一步）、evidence（补证据：凭什么相信它成立，去查或去证实什么）、counter（找反例：什么情况下它不成立，怎么提前挡住）。几条里尽量不全是同一种。",
+                + "每个对象多写一个 \"role\"，说它回答上一级的哪个问题：step（拆步骤：要做到它，先做哪一步）、evidence（补证据：凭什么相信它成立，去查或去证实什么）、counter（找反例：什么情况下它不成立，怎么提前挡住）。"
+                + (wish == null ? "几条里尽量不全是同一种。" : "用户说了一句话，每一条都要直接回应它：问怎么做、先做什么，就都写成按先后排的 step；怀疑它成不成立，再写 evidence 或 counter。不要为了凑齐三种去写和这句话无关的。"),
             EmergencePrompts.Describe(parent) + Notes(nodes, parent) + (wish == null ? string.Empty : EmergencePrompts.Wish(wish, run.PromptKind)),
             AppCallerRegistry.EmergenceExplorer.Explore.Chat, 0.6,
             (item, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; node.Role = EmergenceRole.Parse(EmergenceTreeRules.Text(item, "role", 10)); });

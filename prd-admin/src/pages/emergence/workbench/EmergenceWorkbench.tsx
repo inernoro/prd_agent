@@ -54,7 +54,7 @@ function useWholeScreen() {
 const QUESTIONS = ['几份材料哪里矛盾？', '真正的问题是什么？', '从哪里破局，能产生什么价值？'];
 
 /* ── 输入框只管提问。涌现是另一件事，有自己的位置：首页在星系核下面，聊天时接在回答下面 ── */
-function Composer({ studio }: { studio: boolean }) {
+function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void }) {
   const session = useSession();
   const { draft, note, waiting } = useWorkbench(useShallow(s => ({ draft: s.draft, note: s.note, waiting: s.busy })));
   const { patch, ask, addFiles, removeMaterial, setSystem } = useWorkbench.getState();
@@ -64,7 +64,10 @@ function Composer({ studio }: { studio: boolean }) {
   const run = runningOf(session), busy = waiting || adding || Boolean(run);
   const own = session.materials.filter(m => m.kind !== 'system');
   const asked = session.messages.filter(m => m.role === 'user').map(m => m.text);
-  const suggestions = own.length && asked.length < 3 ? QUESTIONS.slice(own.length > 1 ? 0 : 1).filter(q => !asked.includes(q)) : [];
+  const typed = draft.trim(), again = session.directions.length > 0, canLaunch = session.canEdit && run?.kind !== 'discuss';
+  /* 写的那句就是这次要解决的问题：带着它涌现，输入框清空 */
+  const launch = () => { useWorkbench.setState(s => ({ session: { ...s.session, focus: typed }, draft: '' })); onLaunch(); };
+  const suggestions = own.length && !asked.length ? QUESTIONS.slice(own.length > 1 ? 0 : 1).filter(q => !asked.includes(q)) : [];
   const partial = halfRead(session);
 
   return (
@@ -85,42 +88,22 @@ function Composer({ studio }: { studio: boolean }) {
       {partial.length > 0 && <p className="emw-partial" data-testid="partial">材料太长，一次读不完：{partial.map(m => `《${clip(m.title, 14)}》读到第 ${m.readTo} 段，共 ${m.paragraphs} 段`).join('；')}。没读到的不会被引用。</p>}
       {own.some(m => m.state !== 'ok') && <p className="emw-error" role="alert">{own.filter(m => m.state !== 'ok').map(m => `《${m.title}》：${m.message}`).join('；')}</p>}
       <label className="emw-question"><span className="sr-only">围绕材料提问</span>
-        <textarea data-testid="question" rows={1} value={draft} placeholder={studio ? '接着问' : '围绕材料问一句'} onChange={e => patch({ draft: e.target.value })}
+        <textarea data-testid="question" rows={1} value={draft} placeholder={!canLaunch ? '接着问' : asked.length ? '接着问，或者写下这次要解决的问题' : '这次要解决什么问题？写一句就能涌现'} onChange={e => patch({ draft: e.target.value })}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) void ask(draft); } }} /></label>
-      {suggestions.length > 0 && <Slide className="emw-suggest">{suggestions.map(q => <button type="button" key={q} data-testid="suggestion" disabled={busy} onClick={() => void ask(q)}>{q}</button>)}</Slide>}
+      {suggestions.length > 0 && <Slide className="emw-suggest">{suggestions.map(q => <button type="button" key={q} data-testid="suggestion" disabled={busy} onClick={() => patch({ draft: q })}>{q}</button>)}</Slide>}
       <div className="emw-tools" data-tour-id="emergence-steps">
-        <Button variant="ghost" size="sm" data-testid="open-picker" disabled={busy} onClick={() => setPicking(true)}><BookOpen size={16} />选知识库</Button>
-        <Button variant="ghost" size="sm" data-testid="upload" disabled={busy} onClick={() => file.current?.click()}>{adding ? <MapSpinner size={14} /> : <Paperclip size={16} />}上传材料</Button>
+        <Button variant="ghost" size="sm" data-testid="open-picker" aria-label="选知识库" disabled={busy} onClick={() => setPicking(true)}><BookOpen size={16} />选知识库</Button>
+        <Button variant="ghost" size="sm" data-testid="upload" aria-label="上传材料" disabled={busy} onClick={() => file.current?.click()}>{adding ? <MapSpinner size={14} /> : <Paperclip size={16} />}上传材料</Button>
         <span />
-        <Button variant="secondary" size="sm" data-testid="ask" disabled={busy || !draft.trim()} onClick={() => void ask(draft)}>{run?.kind === 'discuss' ? <MapSpinner size={14} /> : <ArrowUp size={15} />}提问</Button>
+        {(typed || !canLaunch) && <Button variant="secondary" size="sm" data-testid="ask" disabled={busy || !typed} onClick={() => void ask(draft)}>{run?.kind === 'discuss' ? <MapSpinner size={14} /> : <ArrowUp size={15} />}问一句</Button>}
+        {canLaunch && <Button variant="primary" size="sm" data-testid="compose-launch" disabled={busy} onClick={launch}><Sparkles size={15} />{typed ? (again ? '用这句再涌现一次' : '用这句开始涌现') : again ? '再涌现一次' : '开始涌现'}</Button>}
       </div>
       <input ref={file} data-testid="files" hidden type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.pdf,.docx" onChange={async e => { const list = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ''; setAdding(true); await addFiles(list); setAdding(false); }} />
+      {canLaunch && <p className="emw-launch-hint" data-testid="launch-hint">{typed ? '回车是提问；点「开始涌现」就带着这句去长方向' : again ? '再涌现一次会另开一次，已有的方向留在历史里' : `不写也能涌现：从${own.length ? `这 ${own.length} 份材料` : '本系统'}长出 1 个原点、3 个方向`}</p>}
       {note && <p className="emw-error" role="alert" data-testid="upload-error">{note}</p>}
       {picking && <ScopePicker onClose={() => setPicking(false)} />}
     </div>
   );
-}
-
-/* ── 开始涌现就接在回答下面：要点就是候选目标，点一个当这次要解决的，也可以自己写一句 ── */
-function LaunchCard() {
-  const session = useSession();
-  const waiting = useWorkbench(s => s.busy), launch = useWorkbench(s => s.launch);
-  const again = session.directions.length > 0;
-  const [focus, setFocus] = useState(again ? '' : session.focus);
-  const last = [...session.messages].reverse().find(m => m.role === 'assistant');
-  const picks = last ? answerPoints(last.text).slice(0, 5) : [];
-  const read = session.materials.reduce((n, m) => n + m.readTo, 0);
-  const go = () => { useWorkbench.setState(s => ({ session: { ...s.session, focus: focus.trim() } })); void launch(); };
-  return <section className="emw-go" data-testid="launch-card" aria-label="开始涌现">
-    <h3>{again ? '换个目标再涌现一次' : picks.length > 1 ? `从这 ${picks.length} 点开始涌现` : '开始涌现'}</h3>
-    {picks.length > 1 && <div className="emw-go-picks" role="group" aria-label="这次要解决哪一个，可以不选">{picks.map((p, i) => (
-      <button type="button" key={i} data-testid="launch-pick" aria-pressed={focus === clip(p.text, 200)} title={p.text} onClick={() => setFocus(focus === clip(p.text, 200) ? '' : clip(p.text, 200))}><em>{i + 1}</em>{clip(p.text, 26)}</button>))}</div>}
-    <div className="emw-go-row">
-      <label><span className="sr-only">这次要做什么，可以不填</span><input data-testid="setup-focus" value={focus} maxLength={200} placeholder={picks.length > 1 ? '点上面一条当目标，或者自己写：这次要解决什么' : '要做什么，可以不填。比如：明年多做 100 万，先想清楚钱花在哪'} onChange={e => setFocus(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !waiting) go(); }} /></label>
-      <Button variant="primary" data-testid="launch" disabled={waiting || Boolean(runningOf(session))} onClick={go}><Sparkles size={17} />{again ? '再涌现一次' : '开始涌现'}</Button>
-    </div>
-    <small>{again ? '会另开一次，已有的方向留在历史里' : `会读完整份材料${read ? `（${read} 段）` : ''}，长出 1 个原点、3 个方向`}</small>
-  </section>;
 }
 
 /** 回答拆成几条要点，一条一行。后面的小圆点是它用到的原文，点一下就在这条下面展开，不用往别处看 */
@@ -130,6 +113,9 @@ function AnswerPoints({ session, text, refs }: { session: Session; text: string;
   const points = answerPoints(text);
   if (points.length < 2) return <><CitedText session={session} text={text} refs={refs} />{refs.length > 0 && <AnswerRefs session={session} refs={refs} />}</>;
   const used = new Set(points.flatMap(p => p.refs)).size;
+  const canLaunch = session.canEdit && runningOf(session)?.kind !== 'discuss';
+  /* 拿这条涌现：填进下面的输入框，用户再看一眼，点「用这句开始涌现」 */
+  const take = (text: string) => { patch({ draft: clip(text, 200) }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid=question]')?.focus()); };
   return <>
     <ol className="emw-points" data-testid="answer-points">{points.map((p, i) => {
       const shown = p.refs.map(n => ({ n, ref: refs[n - 1] })).filter(x => x.ref), at = shown.find(x => open === `${i}-${x.n}`);
@@ -138,6 +124,7 @@ function AnswerPoints({ session, text, refs }: { session: Session; text: string;
           {shown.length > 0 && <span className="emw-point-refs">{shown.map(({ n, ref }) => (
             <button type="button" key={n} className="emw-sup" data-testid="citation" style={tone(session, ref.materialId)} disabled={!ref.quote} aria-pressed={open === `${i}-${n}`} aria-label={`看原文 ${n}：${whereOf(ref)}`} title={whereOf(ref)}
               onClick={() => setOpen(open === `${i}-${n}` ? undefined : `${i}-${n}`)}>{n}</button>))}</span>}
+          {canLaunch && <button type="button" className="emw-take" data-testid="take-point" onClick={() => take(p.text)}>拿这条涌现</button>}
         </div>
         {at && <blockquote className="emw-point-quote" data-testid="point-quote" style={tone(session, at.ref.materialId)}>{at.ref.quote}
           <small>{whereOf(at.ref)} · <button type="button" data-testid="read-context" onClick={() => patch({ reading: at.ref })}>在原文里看上下文</button></small></blockquote>}
@@ -311,7 +298,7 @@ export function EmergenceWorkbench() {
       {mode === 'home' && <div className="emw-home" onScroll={e => slide(e.currentTarget.scrollTop)}>
         {opening === 'missing' && (missingId ? <ReadAgain text={missingReason} onRetry={() => void open(missingId)} /> : <p className="emw-error" role="alert">{missingReason}</p>)}
         <section className="emw-hero">
-          <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} /><p>不想提问，就点这颗太阳，从{session.materials.some(m => m.kind !== 'system') ? `这 ${session.materials.length} 份材料` : '本系统'}里长出三个方向。</p></div>
+          <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} onLaunch={() => void go()} /></div>
           <div className="emw-ignite" data-tour-id="emergence-dimensions"><button type="button" className="emw-corebtn" data-testid="launch" disabled={waiting} onClick={() => void go()}>{waiting ? <MapSpinner size={22} /> : <>直接<br />涌现</>}</button></div>
         </section>
         <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid row items={past.slice(0, 4)} onOpen={pickHistory} /> : <p>做过的涌现会出现在这里。</p>}</section>
@@ -325,9 +312,8 @@ export function EmergenceWorkbench() {
               <article key={m.id} className="emw-assistant" data-testid="answer"><AnswerPoints session={session} text={m.text} refs={m.refs} /></article>))}
             <Answering session={session} />
             {session.directions.length > 0 && <ResultCard />}
-            {session.canEdit && run?.kind !== 'discuss' && <LaunchCard />}
           </div>
-          <Composer studio />
+          <Composer studio onLaunch={() => void launch()} />
         </div>
         {reading && <SourceReader />}
       </div>)}

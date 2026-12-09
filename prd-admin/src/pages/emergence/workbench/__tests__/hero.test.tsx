@@ -46,7 +46,7 @@ it('没有 WebGL：有静态图，不建画布，按钮照样能点', async () =
   expect(scene.create).not.toHaveBeenCalled();
   expect(document.querySelector('[data-testid=hero-fx] canvas')).toBeNull();
   expect(document.querySelector('[data-testid=launch]')!.tagName).toBe('BUTTON');
-  expect(home().textContent).toContain('不想提问，就点这颗太阳，从本系统里长出三个方向。');
+  expect(home().textContent).toContain('不写也能涌现：从本系统长出 1 个原点、3 个方向');
 });
 it('系统减少动态：先是静帧，点「播放动效」就动，记在这个浏览器里', async () => {
   reduced = true;
@@ -89,7 +89,7 @@ it('放进材料还在首页；原文没读到前用系统能力的，读到就�
   expect(sent().every(x => SYSTEM_LINES.includes(x))).toBe(true);
   await act(async () => useWorkbench.setState(s => ({ session: { ...s.session, id: 't', system: false, materials: [material] } })));
   expect(home().dataset.mode).toBe('home');
-  expect(home().textContent).toContain('从这 1 份材料里长出三个方向');
+  expect(home().textContent).toContain('从这 1 份材料长出 1 个原点、3 个方向');
   expect(sent().every(x => SYSTEM_LINES.includes(x))).toBe(true);
   await act(async () => answer({ success: true, data: { paragraphs: ['受访者丙：要是一开始就问我几个人用，我十秒就能选好。', '买完才发现基础套餐没有审阅。'] } }));
   expect(sent(), '短的先进河').toEqual(['买完才发现基础套餐没有审阅。', '受访者丙：要是一开始就问我几个人用，我十秒就能选好。']);

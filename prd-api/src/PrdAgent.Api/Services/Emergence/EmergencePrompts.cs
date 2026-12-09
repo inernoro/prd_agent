@@ -173,7 +173,7 @@ public static class EmergencePrompts
         EmergenceNoteKind.Must => $"我补一条要求：{wish}\n先想怎么做到它。\n",
         EmergenceNoteKind.Limit => $"我补一条限制：{wish}\n不碰它的前提下怎么做。\n",
         EmergenceNoteKind.Idea => $"我有个创意：{wish}\n照它换一种做法，只用在这一次。\n",
-        _ => $"我补一句：{wish}\n先照这句话想。\n",
+        _ => $"我对这条说：{wish}\n往下的每一条都在回答这句话。\n",
     };
 
     public static string Clip(string text, int size) => text.Length <= size ? text : text[..size] + "…";

@@ -147,6 +147,13 @@
 .emw-point { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: baseline; column-gap: 10px; }
 .emw-point > span[aria-hidden] { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-size: 12.5px; font-weight: 700; color: var(--text-secondary); background: var(--bg-tertiary); translate: 0 -2px; }
 .emw-point > p { margin: 0; font-size: 17px; line-height: 1.7; text-wrap: pretty; }
+/* 拿这条涌现：悬停时出现在这条右上角，点了填进下面的输入框 */
+.emw-point { position: relative; }
+.emw .emw-take { position: absolute; top: 2px; right: 0; min-height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--emw-core); background: var(--bg-elevated); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--emw-core) 55%, transparent); opacity: 0; transition: opacity .15s; }
+.emw-points > li:hover .emw-take, .emw .emw-take:focus-visible { opacity: 1; }
+.emw .emw-take:hover { background: color-mix(in srgb, var(--emw-core) 12%, var(--bg-elevated)); }
+/* 输入框下面一行：没写字时说不写也能涌现，写了字说回车和按钮的区别 */
+.emw-launch-hint { margin: 8px 4px 0; font-size: 12.5px; color: var(--text-muted); }
 .emw-point-refs { grid-column: 2; display: inline-flex; flex-wrap: wrap; gap: 2px; margin: 0 0 6px -3px; }
 .emw .emw-point-refs .emw-sup { display: inline-grid; place-items: center; min-width: 21px; height: 21px; margin: 0 3px 0 0; padding: 0 5px; border-radius: 999px; font-size: 11.5px; font-weight: 700; text-align: center; color: var(--tone); background: color-mix(in srgb, var(--tone) 18%, transparent); }
 .emw .emw-point-refs .emw-sup[aria-pressed=true] { color: var(--bg-base); background: var(--tone); }
@@ -156,20 +163,6 @@
 .emw .emw-point-quote button:hover { color: var(--text-primary); }
 .emw-points-from { display: block; margin-top: 10px; font-size: 12.5px; color: var(--text-muted); }
 /* 开始涌现接在回答下面：要点可以点来当目标，输入框和按钮一行 */
-.emw-go { margin-top: 6px; padding: 16px 18px; border-radius: var(--radius-panel); background: var(--bg-elevated); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--emw-core) 35%, transparent); }
-.emw-go > h3 { margin: 0; font-size: 15px; font-weight: 650; }
-.emw-go-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.emw .emw-go-picks > button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 30px; padding: 0 11px 0 5px; border-radius: 999px; font-size: 12.5px; color: var(--text-secondary); box-shadow: inset 0 0 0 1px var(--border-default); }
-.emw .emw-go-picks > button:hover { color: var(--text-primary); background: var(--bg-secondary); }
-.emw .emw-go-picks > button[aria-pressed=true] { color: var(--text-primary); box-shadow: inset 0 0 0 1.5px var(--emw-core); background: color-mix(in srgb, var(--emw-core) 10%, transparent); }
-.emw-go-picks em { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-style: normal; font-size: 11px; font-weight: 700; background: var(--bg-tertiary); }
-.emw-go-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
-.emw-go-row > label { flex: 1; min-width: 0; }
-.emw-go-row input { display: block; width: 100%; height: 42px; padding: 0 12px; border: 0; border-radius: var(--radius-control); background: var(--bg-base); box-shadow: inset 0 0 0 1px var(--border-default); color: var(--text-primary); font: inherit; font-size: 14px; }
-.emw .emw-go-row input:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--emw-core); }
-.emw-go-row input::placeholder { color: var(--text-muted); }
-.emw-go-row > .map-btn { flex: none; height: 42px; padding-inline: 18px; border-radius: 999px; font-size: 14.5px; font-weight: 660; }
-.emw-go > small { display: block; margin-top: 8px; font-size: 12px; color: var(--text-muted); }
 .emw .emw-quote { display: block; padding: 1px 0 1px 16px; border-left: 2px solid var(--tone); }
 .emw-quote q { display: block; quotes: none; font-size: 14px; line-height: 1.7; color: var(--text-secondary); }
 .emw-quote:hover q { color: var(--text-primary); }
@@ -426,12 +419,12 @@
 .emw-say-box { padding: 6px 6px 6px 16px; border-radius: var(--radius-panel); background: var(--bg-base); }
 .emw-say-box:focus-within { outline: 2px solid color-mix(in srgb, var(--emw-core) 70%, transparent); }
 .emw-say-box > div { display: flex; align-items: center; gap: 4px; min-height: 36px; margin-left: -8px; }
-.emw-say-box [role=radiogroup] { display: flex; }
+.emw-say-box [role=group] { display: flex; }
 .emw-say input { width: 100%; height: 38px; padding: 0; border: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 15px; }
 .emw-panel .emw-say input:focus-visible { outline: 0; }
 .emw-panel .emw-say-box > div button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 9px; border-radius: 999px; font-size: 13px; color: var(--text-muted); }
 .emw-panel .emw-say-box > div button:hover { color: var(--text-primary); }
-.emw-panel .emw-say-box [role=radio][aria-checked=true] { background: var(--bg-elevated); color: var(--text-primary); font-weight: 620; }
+.emw-panel .emw-say-box [aria-pressed=true] { background: var(--bg-elevated); color: var(--text-primary); font-weight: 620; }
 .emw-panel .emw-say-box > div .emw-say-go { margin-left: auto; justify-content: center; width: 36px; min-height: 36px; padding: 0; background: var(--emw-core); color: var(--button-primary-fg); }
 .emw-panel .emw-say-box > div .emw-say-go:hover:not(:disabled) { background: var(--button-primary-bg-hover); color: var(--button-primary-fg); }
 .emw-panel .emw-say-box > div .emw-say-go:disabled { background: var(--bg-tertiary); color: var(--text-muted); cursor: default; }
@@ -552,7 +545,6 @@
 .emw-lens-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .emw-panel .emw-lens-row button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 14px 0 8px; border-radius: var(--radius-control); background: var(--bg-secondary); font-size: 14px; }
 .emw-lens-row .emw-lens-art { width: 30px; height: 32px; }
-.emw-goal textarea { font-size: 17px !important; font-weight: 620; line-height: 1.5 !important; }
 .emw-panel .emw-roots-title { margin: 4px 0 -10px; font-size: 14px; color: var(--text-primary); }
 .emw-notes > ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
 .emw-notes li { display: grid; grid-template-columns: 14px minmax(0, 1fr) 26px; gap: 9px; align-items: start; font-size: 14px; line-height: 1.5; color: var(--text-primary); }
@@ -679,8 +671,7 @@
 .emw-picker > footer { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; font-size: 13px; color: var(--text-secondary); }
 
 @media (max-width: 767px) {
-  .emw-go-row { flex-wrap: wrap; } .emw-go-row > label { flex-basis: 100%; } .emw-go-row > .map-btn { flex: 1; height: 44px; }
-  .emw .emw-go-picks > button { width: 100%; min-height: 36px; border-radius: var(--radius-control); } .emw-go { padding: 14px; } .emw-point > p { font-size: 16px; } .emw-point-quote { margin-left: 0; }
+  .emw .emw-take { position: static; grid-column: 2; justify-self: start; margin-top: 2px; opacity: 1; } .emw-point > p { font-size: 16px; } .emw-point-quote { margin-left: 0; }
   /* 键盘弹出时地方小，只留正在写的和前后文 */
   .emw[data-typing]:not([data-mode=home]) .emw-core { opacity: 0; } .emw-panel-body :is(input, textarea) { scroll-margin-block: 40px; }
   .emw[data-typing] :is(.emw-suggest, .emw-top, .emw-outlets) { display: none; }
@@ -704,6 +695,8 @@
   .emw .emw-suggest > button { min-height: 44px; }
   .emw-tools .map-btn { padding-inline: 8px; font-size: 13px; white-space: nowrap; flex: none; }
   .emw-tools { gap: 0; }
+  /* 手机上选知识库、上传材料只留图标，把地方让给「开始涌现」 */
+  .emw-tools [data-testid=open-picker], .emw-tools [data-testid=upload] { gap: 0; font-size: 0; padding-inline: 10px; }
   .emw-core { width: 88px; }
   .emw[data-mode=discussion] .emw-core { left: 50px; top: 85px; transform: translate(-50%, -50%) scale(.23); }
   .emw[data-mode=gather] .emw-core { top: calc(27% + 34px); transform: translate(-50%, -50%) scale(.9); }
@@ -835,15 +828,6 @@ body[data-emw-motion=still] :is(.emw, .emw-picker, .emw-trial, .emw-past) * { an
 .emw-kind-menu strong { display: block; font-size: 13px; font-weight: 640; color: var(--kind); }
 .emw-kind-menu em { display: block; font-style: normal; font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
 /* 原点下面：你说的、文档里写的、没对上。没对上那一行用核的颜色，它常常才是真正的矛盾 */
-.emw-goals { position: relative; display: grid; gap: 6px; width: 100%; margin: 14px 0 0; padding: 12px 14px; border-radius: var(--radius-panel); background: var(--bg-elevated); box-shadow: var(--emw-lift); text-align: left; cursor: default; }
-.emw-goals > div { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 10px; }
-.emw-goals dt { padding-top: 1px; font-size: 12px; font-weight: 620; color: var(--text-muted); }
-.emw-goals dd { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--text-primary); text-wrap: pretty; }
-.emw-goals > div[data-gap] { margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--border-default); }
-.emw-goals > div[data-gap] dt, .emw-goals > div[data-gap] dd { color: var(--emw-core); font-weight: 640; }
-.emw .emw-goals dd > button { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; min-height: 30px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--emw-ink); background: var(--emw-core); }
-.emw .emw-goals dd > button:hover:not(:disabled) { filter: brightness(1.08); }
-.emw .emw-goals dd > button:disabled { opacity: .45; cursor: default; }
 /* 做成东西时才用的两句：默认收起，只在标题里露一句现在的状态 */
 .emw-handoff-fields { margin-top: 4px; border-top: 1px solid var(--border-default); padding-top: 10px; }
 .emw-handoff-fields > summary { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; list-style: none; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
