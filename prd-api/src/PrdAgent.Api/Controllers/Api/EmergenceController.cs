@@ -438,6 +438,7 @@ public class EmergenceController : ControllerBase
         if (request.PositionX.HasValue) changes.Add(set.Set(n => n.PositionX, request.PositionX.Value));
         if (request.PositionY.HasValue) changes.Add(set.Set(n => n.PositionY, request.PositionY.Value));
         if (request.Tags != null) changes.Add(set.Set(n => n.Tags, request.Tags));
+        if (request.Kept.HasValue) changes.Add(set.Set(n => n.Kept, request.Kept.Value));
         var all = request.Main == null && request.AddNote == null ? new List<EmergenceNode>() : await _db.EmergenceNodes.Find(x => x.TreeId == node.TreeId).ToListAsync(None);
         if (request.Main is { } main && main != node.Main)
         {
@@ -524,6 +525,16 @@ public class EmergenceController : ControllerBase
                 break;
             case EmergenceRunKind.Root: expected = 1; break;
             case EmergenceRunKind.Combine:
+                if (request.NodeIds is { Count: > 0 } chosen)
+                {
+                    chosen = chosen.Distinct().ToList();
+                    if (chosen.Count < 2) return Bad("至少挑两条才能接起来");
+                    if (chosen.Count > 6) return Bad("一次最多接 6 条，先少挑几条");
+                    if (chosen.Any(id => nodes.All(x => x.Id != id || x.NodeType == EmergenceNodeType.Seed))) return Bad("挑的有一条已经不在了，刷新后再试");
+                    request.NodeIds = chosen;
+                    expected = 1;
+                    break;
+                }
                 expected = Math.Min(4, EmergenceTreeRules.OpenPairs(nodes).Count);
                 if (expected == 0) return Bad("相邻的方向都已经接起来了");
                 break;
@@ -568,6 +579,7 @@ public class EmergenceController : ControllerBase
             TreeId = tree.Id, OwnerId = userId, Kind = kind, Prompt = string.IsNullOrEmpty(prompt) ? null : prompt,
             PromptKind = kind == EmergenceRunKind.Explore && !string.IsNullOrEmpty(prompt) ? request.PromptKind : null,
             NodeId = kind is EmergenceRunKind.Explore or EmergenceRunKind.Probe ? request.NodeId : null,
+            NodeIds = kind == EmergenceRunKind.Combine ? request.NodeIds ?? new List<string>() : new List<string>(),
             LensId = kind == EmergenceRunKind.Probe ? request.LensId : null, Deck = kind == EmergenceRunKind.Probe && request.LensId == null ? request.Deck : null, Picked = picked, Expected = expected,
             EstimateSeconds = await EmergenceRunStore.EstimateSecondsAsync(_db, kind, None),
             TaskPermitId = TaskExecutionContext.Current?.PermitId, DeploymentSlug = DeploymentScope.Current,
@@ -967,6 +979,8 @@ public class UpdateEmergenceNodeRequest
     public double? PositionX { get; set; }
     public double? PositionY { get; set; }
     public List<string>? Tags { get; set; }
+    /// <summary>收进或拿出「好想法」袋子</summary>
+    public bool? Kept { get; set; }
 }
 
 public class CreateEmergenceRunRequest
@@ -984,6 +998,8 @@ public class CreateEmergenceRunRequest
     public string? Deck { get; set; }
     /// <summary>选择台上留下的原文，写成「材料编号:段号」</summary>
     public List<string>? Picked { get; set; }
+    /// <summary>接起来时指定的那几条（至少两条）。不给就按相邻两两接</summary>
+    public List<string>? NodeIds { get; set; }
     /// <summary>我要做什么</summary>
     public string? Focus { get; set; }
     /// <summary>同一次点击的重试用同一个值，不会跑两次</summary>

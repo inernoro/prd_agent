@@ -123,6 +123,9 @@ public class EmergenceRun : ITaskAuthorizedRun
     /// <summary>追问时用的是哪一整副</summary>
     public string? Deck { get; set; }
 
+    /// <summary>从「好想法」袋子里挑出来、要接成一件的那几条。空的就是按相邻两两接</summary>
+    public List<string> NodeIds { get; set; } = new();
+
     /// <summary>用户在选择台上留下的原文</summary>
     public List<EmergenceRef> Picked { get; set; } = new();
 

@@ -256,10 +256,11 @@ public sealed class EmergenceRunner(
                 Builders<EmergenceNode>.Update.Set(x => x.Main, true).Set(x => x.Face, face), cancellationToken: CancellationToken.None);
         }
         var wish = Wish(run);
-        return new("你在帮用户把一个方向往下想：它要做成，先得把哪几件具体的事想清楚、做出来。每一条都能单独动手，合起来让这个方向更容易成。",
+        return new("你在帮用户把一个方向往下想：它要做成，先得把哪几件具体的事想清楚、做出来。每一条都能单独动手，合起来让这个方向更容易成。"
+                + "每个对象多写一个 \"role\"，说它回答上一级的哪个问题：step（拆步骤：要做到它，先做哪一步）、evidence（补证据：凭什么相信它成立，去查或去证实什么）、counter（找反例：什么情况下它不成立，怎么提前挡住）。几条里尽量不全是同一种。",
             EmergencePrompts.Describe(parent) + Notes(nodes, parent) + (wish == null ? string.Empty : EmergencePrompts.Wish(wish, run.PromptKind)),
             AppCallerRegistry.EmergenceExplorer.Explore.Chat, 0.6,
-            (_, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; });
+            (item, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; node.Role = EmergenceRole.Parse(EmergenceTreeRules.Text(item, "role", 10)); });
     }
 
     private static GrowPlan Root(EmergenceRun run, List<EmergenceNode> nodes, EmergenceSources sources)
@@ -281,6 +282,7 @@ public sealed class EmergenceRunner(
 
     private static GrowPlan Combine(EmergenceRun run, List<EmergenceNode> nodes)
     {
+        if (run.NodeIds.Count > 0) return Bundle(run, nodes);
         var pairs = EmergenceTreeRules.OpenPairs(nodes).Take(run.Expected).ToList();
         if (pairs.Count == 0) throw new EmergenceRunException("相邻的方向都已经接起来了。");
         var taken = new HashSet<int>();
@@ -294,6 +296,22 @@ public sealed class EmergenceRunner(
                 var at = asked >= 0 && asked < pairs.Count && !taken.Contains(asked) ? asked : Enumerable.Range(0, pairs.Count).First(i => !taken.Contains(i));
                 taken.Add(at);
                 node.ParentId = pairs[at].A.Id; node.ParentIds = new List<string> { pairs[at].A.Id, pairs[at].B.Id };
+                Assume(node, EmergenceNodeType.Combination, 2);
+            });
+    }
+
+    /// <summary>用户从袋子里挑的几条，接成一件</summary>
+    private static GrowPlan Bundle(EmergenceRun run, List<EmergenceNode> nodes)
+    {
+        var chosen = run.NodeIds.Select(id => nodes.FirstOrDefault(x => x.Id == id)).OfType<EmergenceNode>().ToList();
+        if (chosen.Count < 2) throw new EmergenceRunException("挑的几条有的已经不在了，回到袋子里再挑一次。");
+        var names = "甲乙丙丁戊己";
+        return new("你在帮用户把他挑出来的几个好想法接成一件新的事：一个的结果正好给另一个用，合起来能做到单独做不到的。不是把几件事并排放。只写一条。unknown 写这件事要先成立什么。",
+            string.Concat(chosen.Select((x, i) => EmergencePrompts.Describe(x, names[i].ToString()))) + Notes(nodes, chosen.ToArray()),
+            AppCallerRegistry.EmergenceExplorer.Emerge.Chat, 0.6,
+            (_, node) =>
+            {
+                node.ParentId = chosen[0].Id; node.ParentIds = chosen.Select(x => x.Id).ToList();
                 Assume(node, EmergenceNodeType.Combination, 2);
             });
     }

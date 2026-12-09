@@ -86,6 +86,8 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
         if (method === 'GET') return send(t);
         return send({ updated: true });
       }
+      /* 收进袋子要记住，刷新后还在 */
+      if (kind === 'nodes' && method === 'PUT' && 'kept' in body()) { const kept = Boolean(body().kept); for (const t of Object.values(trees)) t.nodes = t.nodes.map((n) => n.id === id ? { ...n, kept } : n); return send({ updated: true }); }
       if (kind === 'sample') return send(SAMPLE);
       if (kind === 'lenses') { if (id === 'pins') pinned = body().lensIds ?? []; return send({ items: LENSES, pinned }); }
       if (kind === 'runs' && id.startsWith('go-')) {

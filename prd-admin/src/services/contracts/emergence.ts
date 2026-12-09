@@ -105,12 +105,17 @@ export type EmergenceNode = {
   drive?: EmergenceDrive | null;
   /** 直接涌现的方向从哪一边入手。模型没写或别的方式长出来的没有 */
   stance?: EmergenceStance | null;
+  /** 往下拆的这一条回答上一级哪个问题。早先长出来的没有 */
+  role?: EmergenceRole | null;
+  /** 收进了「好想法」袋子 */
+  kept?: boolean;
   notes?: EmergenceNote[];
   runId?: string;
 };
 
 export type EmergenceDrive = 'goal' | 'idea' | 'spark';
 export type EmergenceStance = 'support' | 'diverge' | 'expand';
+export type EmergenceRole = 'step' | 'evidence' | 'counter';
 
 export type EmergenceMessage = {
   id: string;
@@ -132,6 +137,8 @@ export type EmergenceRun = {
   phase: 'read' | 'think' | 'origin' | 'spread';
   prompt?: string;
   nodeId?: string;
+  /** 从袋子里挑出来接成一件的那几条 */
+  nodeIds?: string[];
   picked: EmergenceRef[];
   liveText: string;
   /** 追问时，正在用的那张论点。还在挑的时候是空 */
@@ -276,6 +283,8 @@ export type UpdateEmergenceNodeInput = {
   main?: boolean;
   addNote?: { kind: EmergenceNoteKind; text: string };
   removeNoteId?: string;
+  /** 收进或拿出「好想法」袋子 */
+  kept?: boolean;
 };
 
 export type UpdateEmergenceTreeInput = {
@@ -298,6 +307,8 @@ export type StartEmergenceRunInput = {
   /** 选择台上留下的原文，「材料编号:段号」 */
   picked?: string[];
   focus?: string;
+  /** 接起来时指定的那几条 */
+  nodeIds?: string[];
 };
 
 // ── Contract 签名 ──

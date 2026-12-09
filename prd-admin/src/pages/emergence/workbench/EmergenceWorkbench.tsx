@@ -24,7 +24,7 @@ import { CitedText, ExportDialog, QuoteRef, RunClock, SourceReader, tone, toneOf
 import { WORK_REGISTRY } from '@/components/emergence/works';
 import { TrialSheet } from './TrialSheet';
 import { Sky } from './FlatArt';
-import { Core, DirectionFace, Orbits, Planet, planetOf } from './Stars';
+import { Core, DirectionFace, Planet, planetOf } from './Stars';
 import { growingRun, probingRun, runningOf, sampleOn, useSession, useWorkbench } from './store';
 import { useKeyboardInset } from './useKeyboardInset';
 import { Hero, type Flight } from './hero/Hero';
@@ -103,50 +103,37 @@ function Composer({ studio }: { studio: boolean }) {
   );
 }
 
-/* ── 右边那颗核：引用过的原文一段段攒进来，攒了什么、能拿来做什么，一直看得见 ── */
+/* ── 右边：讨论里用到的原文。涌现读整份材料，这几段只是优先参考；勾掉不要的、说一句要做什么，就地开始 ── */
 function GatherRail() {
   const session = useSession();
-  const waiting = useWorkbench(s => s.busy);
+  const waiting = useWorkbench(s => s.busy), setup = useWorkbench(s => s.setup);
   const { patch, launch } = useWorkbench.getState();
-  const used = gathered(session), count = used.length;
-  const list = useRef<HTMLUListElement>(null);
-  useEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [count]);
-  return <aside className="emw-rail" aria-label="攒下的原文" data-count={count}>
-    <div className="emw-rail-sky"><b aria-hidden="true">{count || ''}</b><Orbits tones={used.map(r => toneVar(session, r.materialId))} /></div>
-    <div className="emw-rail-head"><h2>{count ? `攒下 ${count} 段原文` : '还没有攒下原文'}</h2>{!count && <p>提问时引用过的原文会一段段攒到这里。不提问也可以直接涌现。</p>}</div>
-    <ul ref={list}>{used.map(ref => <li key={refKey(ref)} style={tone(session, ref.materialId)}><button type="button" onClick={() => patch({ reading: ref })}><i aria-hidden /><span>{clip(ref.quote, 30)}</span></button></li>)}</ul>
-    <Button variant="primary" data-testid="launch" disabled={waiting || Boolean(runningOf(session))} onClick={() => count ? patch({ setup: { off: [] }, reading: undefined }) : void launch()}><Sparkles size={17} />{session.directions.length ? '再涌现一次' : count ? '用它们涌现' : '直接涌现'}</Button>
+  const [focus, setFocus] = useState(session.directions.length ? '' : session.focus);
+  const used = gathered(session), count = used.length, off = setup?.off ?? [];
+  const kept = used.filter(r => !off.includes(refKey(r))).length;
+  const read = session.materials.reduce((n, m) => n + m.readTo, 0);
+  const go = () => { useWorkbench.setState(s => ({ session: { ...s.session, focus: focus.trim() } })); void launch(); };
+  return <aside className="emw-rail" aria-label="重点原文" data-count={count}>
+    <div className="emw-rail-head">
+      <h2>{count ? `重点原文 · ${kept === count ? count : `${kept}/${count}`} 段` : '还没有重点原文'}</h2>
+      <p>{count ? `涌现会读完整份材料${read ? `（共 ${read} 段）` : ''}。这几段是讨论里用到的，会优先参考；点一下可以不用它。` : `提问时用到的原文会列在这里。不提问也可以直接涌现，会读完整份材料${read ? `（共 ${read} 段）` : ''}。`}</p>
+    </div>
+    <ul>{used.map(ref => { const on = !off.includes(refKey(ref)); return <li key={refKey(ref)} style={tone(session, ref.materialId)}>
+      <button type="button" data-testid="setup-ref" aria-pressed={on} title={whereOf(ref)} onClick={() => patch({ setup: { off: on ? [...off, refKey(ref)] : off.filter(k => k !== refKey(ref)) } })}>
+        <span className="emw-check" aria-hidden>{on && <Check size={12} />}</span><span>{clip(ref.quote, 46)}</span></button></li>; })}</ul>
+    <label className="emw-focus"><span>我要做什么<small>可以不填</small></span><input data-testid="setup-focus" value={focus} maxLength={200} placeholder="比如：明年多做 100 万，先想清楚钱花在哪" onChange={e => setFocus(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) go(); }} /></label>
+    <Button variant="primary" data-testid="launch" disabled={waiting || Boolean(runningOf(session))} onClick={go}><Sparkles size={17} />{session.directions.length ? '再涌现一次' : '开始涌现'}</Button>
+    <small className="emw-rail-foot">{session.directions.length ? '会另开一次，已有的方向留在历史里' : '会长出 1 个原点、3 个方向'}</small>
   </aside>;
 }
 
-/* ── 涌现选择台：从「聊天」换到「涌现」之前停一下，看清用什么、会得到什么 ── */
-function SetupStage() {
-  const session = useSession();
-  const setup = useWorkbench(s => s.setup), waiting = useWorkbench(s => s.busy);
-  const { patch, launch } = useWorkbench.getState();
-  const [focus, setFocus] = useState(session.directions.length ? '' : session.focus);
-  const off = setup?.off ?? [];
-  const used = gathered(session), kept = used.filter(r => !off.includes(refKey(r)));
-  const stage = useRef<HTMLElement>(null);
-  useEffect(() => { stage.current?.focus({ preventScroll: true }); }, []);
-  const rest = session.materials.reduce((n, m) => n + m.readTo, 0) - used.length;
-  const back = () => patch({ setup: undefined });
-  return <section ref={stage} tabIndex={-1} className="emw-setup" data-testid="setup" aria-label="准备涌现" onKeyDown={e => { if (e.key === 'Escape') back(); }}>
-    <header><Button variant="ghost" size="sm" data-testid="setup-back" onClick={back}><ArrowLeft size={15} />接着聊</Button></header>
-    <div className="emw-setup-body">
-      <h2>让这几句话汇到一起</h2>
-      <ul>{used.map(ref => { const on = !off.includes(refKey(ref)); return <li key={refKey(ref)} style={tone(session, ref.materialId)}>
-        <button type="button" data-testid="setup-ref" aria-pressed={on} onClick={() => patch({ setup: { off: on ? [...off, refKey(ref)] : off.filter(k => k !== refKey(ref)) } })}>
-          <span className="emw-check" aria-hidden>{on && <Check size={13} />}</span><span><q>{ref.quote}</q><small>{whereOf(ref)}</small></span></button></li>; })}</ul>
-      <label className="emw-focus"><span>我要做什么</span><input data-testid="setup-focus" value={focus} maxLength={200} placeholder="可以不填，从原文里看出来。比如：让客户自己就能选对" onChange={e => setFocus(e.target.value)} /></label>
-      {session.directions.length > 0 && <p className="emw-partial">这次会另开一次涌现，已有的方向和作品留在历史里。</p>}
-    </div>
-    <footer>
-      <Orbits tones={kept.map(r => toneVar(session, r.materialId))} />
-      <p><b>{kept.length}</b> 段原文<ArrowRight size={14} aria-hidden /><b>1</b> 个原点<ArrowRight size={14} aria-hidden /><b>3</b> 个方向{rest > 0 && <small>其余 {rest} 段也会读</small>}</p>
-      <button type="button" className="emw-corebtn" data-testid="setup-go" disabled={waiting} onClick={() => { useWorkbench.setState(s => ({ session: { ...s.session, focus: focus.trim() } })); void launch(); }}>开始<br />涌现</button>
-    </footer>
-  </section>;
+/** 回答下面的依据：先收成一行，要看再点开，不和回答抢眼 */
+function AnswerRefs({ session, refs }: { session: Session; refs: Session['messages'][number]['refs'] }) {
+  const [open, setOpen] = useState(false);
+  return <footer className="emw-quotes" data-testid="answer-refs" data-count={refs.length} data-open={open || undefined}>
+    <button type="button" className="emw-quotes-toggle" aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight size={13} aria-hidden />依据 {refs.length} 段原文</button>
+    {open && refs.map(ref => <QuoteRef key={refKey(ref)} session={session} value={ref} />)}
+  </footer>;
 }
 
 /* ── 涌现的结果也是对话里的一条：对话没有变成别的东西 ── */
@@ -201,8 +188,8 @@ function Answering({ session }: { session: Session }) {
 
 export function EmergenceWorkbench() {
   const session = useSession();
-  const { view, selected, reading, setup, settling, opening, missingReason, missingId, history, historyError } = useWorkbench(useShallow(s => ({
-    view: s.view, selected: s.selected, reading: s.reading, setup: s.setup, settling: s.settling, opening: s.opening, missingReason: s.missingReason, missingId: s.missingId, history: s.history, historyError: s.historyError,
+  const { view, selected, reading, settling, opening, missingReason, missingId, history, historyError } = useWorkbench(useShallow(s => ({
+    view: s.view, selected: s.selected, reading: s.reading, settling: s.settling, opening: s.opening, missingReason: s.missingReason, missingId: s.missingId, history: s.history, historyError: s.historyError,
   })));
   const { patch, open, startNew, launch, loadHistory, refresh, stop, remove } = useWorkbench.getState();
   const waiting = useWorkbench(s => s.busy);
@@ -283,7 +270,7 @@ export function EmergenceWorkbench() {
   useLayoutEffect(() => slide(0), [screen, slide]);
 
   return (
-    <main ref={page} className="emw surface-tone-dark" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-flying={flying || undefined} data-held={held || undefined} data-phase={launching ? gatherPhase : undefined} data-setup={setup && mode === 'discussion' ? '' : undefined} data-session-id={session.id}>
+    <main ref={page} className="emw surface-tone-dark" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-flying={flying || undefined} data-held={held || undefined} data-phase={launching ? gatherPhase : undefined} data-session-id={session.id}>
       <Sky />
       {(mode === 'home' || flying) && !arriving && <Hero phone={isMobile} lines={river.lines} fed={river.fed} held={held} flying={flying} flight={flight} onLive={setLive} onLanded={landed} />}
       <Core />
@@ -316,14 +303,13 @@ export function EmergenceWorkbench() {
           <div className="emw-log" ref={log} role="log" aria-label="讨论记录">
             {session.messages.map(m => m.role === 'user' ? <p key={m.id} className="emw-user">{m.text}</p> : (
               <article key={m.id} className="emw-assistant" data-testid="answer"><CitedText session={session} text={m.text} refs={m.refs} />
-                {m.refs.length > 0 && <footer className="emw-quotes" data-testid="answer-refs" data-count={m.refs.length}><small>引用 {m.refs.length} 段</small>{m.refs.map(ref => <QuoteRef key={refKey(ref)} session={session} value={ref} />)}</footer>}</article>))}
+                {m.refs.length > 0 && <AnswerRefs session={session} refs={m.refs} />}</article>))}
             <Answering session={session} />
             {session.directions.length > 0 && <ResultCard />}
           </div>
           <Composer studio />
         </div>
         {reading ? <SourceReader /> : <GatherRail />}
-        {setup && <SetupStage />}
       </div>)}
 
       {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} lines={from.home || session.materials.every(m => m.kind === 'system') ? river.lines : []} flight={flight} />}

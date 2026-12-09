@@ -144,6 +144,8 @@ test.describe('画布', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
   for (const tree of ['t-map', 't-big']) test(`${tree}：点哪条，哪条连外圈和行星整个露出来，不压在浮着的东西下面`, async ({ page }) => {
     await installEmergenceFixture(page);
+    /* 这条量的是「只看选中的这一支」：默认全部展开，先切过去 */
+    await page.addInitScript(() => localStorage.setItem('emergence.expandAll', '0'));
     await page.goto(`/emergence?tree=${tree}`);
     await page.locator('.react-flow__node-emergence').first().waitFor();
     await page.waitForTimeout(900);
@@ -173,9 +175,11 @@ test.describe('画布', () => {
         const pane = document.querySelector('.react-flow')!.getBoundingClientRect(), el = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${n}"] > *`)!, r = el.getBoundingClientRect(), ring = 3 * r.width / el.offsetWidth;
         const face = el.querySelector(':scope > .emw-planet')?.getBoundingClientRect(), a = { l: r.left - ring, r: r.right + ring, t: Math.min(r.top - ring, face?.top ?? Infinity), b: r.bottom + ring };
         const out = Object.entries({ 左: pane.left - a.l, 右: a.r - pane.right, 上: pane.top - a.t, 下: a.b - pane.bottom }).filter(([, v]) => v > 0.5).map(([side, v]) => `${n} 出${side}边 ${Math.round(v)}`);
-        for (const [what, css] of [['操作条', '.emw-bar > div'], ['说明', '.emw-tree'], ['小地图', '.emw-mini'], ['整理', '.emw-zoom']]) {
-          const q = document.querySelector(css)?.getBoundingClientRect();
-          if (q?.width && Math.min(a.r, q.right) - Math.max(a.l, q.left) > 0.5 && Math.min(a.b, q.bottom) - Math.max(a.t, q.top) > 0.5) out.push(`${n} 被${what}压住`);
+        for (const [what, css] of [['操作条', '.emw-bar > div'], ['画布按钮', '.emw-mapbar > button'], ['小地图', '.emw-mini'], ['整理', '.emw-zoom']]) {
+          for (const el of document.querySelectorAll(css)) {
+            const q = el.getBoundingClientRect();
+            if (q.width && Math.min(a.r, q.right) - Math.max(a.l, q.left) > 0.5 && Math.min(a.b, q.bottom) - Math.max(a.t, q.top) > 0.5) { out.push(`${n} 被${what}压住`); break; }
+          }
         }
         return out;
       }, node));
@@ -188,6 +192,7 @@ test.describe('画布', () => {
 });
 
 test('往下拆：每一层都是整卡，横着铺在上一级下面，一排行星各不一样；点哪支展开哪支', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('emergence.expandAll', '0'));
   await page.setViewportSize({ width: 1440, height: 900 });
   await installEmergenceFixture(page);
   await page.goto('/emergence?tree=t-deep');
@@ -217,6 +222,10 @@ test('往下拆：每一层都是整卡，横着铺在上一级下面，一排�
   await expect(card('d2b')).toBeAttached();
   await expect(card('d3a')).toHaveCount(0);
   await expect(card('d1b').locator('[data-testid=kid-count]')).toHaveText('往下 3 条');
+  /* 切到「全部展开」：每一支都出来，不用一条条点 */
+  await page.locator(id('expand-toggle')).click();
+  await expect(card('d2a')).toBeAttached();
+  await expect(card('d3a')).toBeAttached();
 });
 
 const threeSources = async (page: Page) => {

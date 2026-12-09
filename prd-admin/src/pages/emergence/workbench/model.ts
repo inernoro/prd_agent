@@ -6,7 +6,7 @@ import { WORK_REGISTRY } from '@/components/emergence/works';
 import { isAssumption } from './lens';
 import { locateParagraph, placeOf, refKey } from '@/components/emergence/paragraph';
 import type {
-  EmergenceDetail, EmergenceDrive, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceNote, EmergenceNoteKind, EmergenceProbe, EmergenceRef, EmergenceRun, EmergenceStance, EmergenceTrialRow, EmergenceWork, EmergenceWorkKind, InheritedNote,
+  EmergenceDetail, EmergenceDrive, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceNote, EmergenceNoteKind, EmergenceProbe, EmergenceRef, EmergenceRole, EmergenceRun, EmergenceStance, EmergenceTrialRow, EmergenceWork, EmergenceWorkKind, InheritedNote,
 } from '@/services/contracts/emergence';
 
 export const ORIGIN = 'origin';
@@ -21,6 +21,12 @@ export const STANCE_REGISTRY: Record<EmergenceStance, { label: string; hint: str
   support: { label: '支撑', hint: '顺着原点往下做，让它最直接地成立' },
   diverge: { label: '发散', hint: '换个角度或反过来想，另找一条路' },
   expand: { label: '扩张', hint: '做成以后还能延伸到哪里、放大到多大' },
+};
+/** 往下拆的每一条回答上一级的一个问题（《金字塔原理》的「怎么做到」，图尔敏论证的依据与反驳） */
+export const ROLE_REGISTRY: Record<EmergenceRole, { label: string; hint: string }> = {
+  step: { label: '拆步骤', hint: '要做到上一级，先做哪一步' },
+  evidence: { label: '补证据', hint: '凭什么相信上一级成立，去查或去证实什么' },
+  counter: { label: '找反例', hint: '什么情况下上一级不成立，怎么提前挡住' },
 };
 export type Direction = {
   id: string;
@@ -46,6 +52,10 @@ export type Direction = {
   face?: number;
   /** 直接涌现的方向从哪一边入手 */
   stance?: EmergenceStance;
+  /** 往下拆的这一条回答上一级哪个问题 */
+  role?: EmergenceRole;
+  /** 收进了「好想法」袋子 */
+  kept?: boolean;
 };
 export type Tree = { directions: Direction[]; works: EmergenceWork[] };
 export type Session = Tree & {
@@ -97,7 +107,7 @@ function toDirection(n: EmergenceNode, byId: Map<string, EmergenceNode>, nextFac
     task: n.task || n.techPlan || n.description, audience: n.audience ?? '',
     unknown: n.unknown || [...n.bridgeAssumptions, ...n.missingCapabilities].join('；'),
     ...(n.refs?.length ? {} : { grounding: n.groundingContent }),
-    value: n.valueScore, difficulty: n.difficultyScore, status: n.status, wish: n.wish || undefined, wishKind: n.wishKind, stance: n.stance ?? undefined,
+    value: n.valueScore, difficulty: n.difficultyScore, status: n.status, wish: n.wish || undefined, wishKind: n.wishKind, stance: n.stance ?? undefined, role: n.role ?? undefined, kept: Boolean(n.kept),
     notes: n.notes ?? [], inherited,
   };
   if (n.nodeType === 'fantasy' && parents.length) return { ...base, parentId: 'mix', kind: 'dream', parents };
@@ -185,6 +195,7 @@ export function growingAt(s: Session): Direction | undefined {
     task: '', audience: '', unknown: '', refs: [], notes: [], inherited: [], value: 0, difficulty: 0, status: 'idea',
   };
   if (run.kind === 'explore') return s.directions.some((d) => d.id === run.nodeId) ? { ...draft, parentId: run.nodeId! } : undefined;
+  if (run.kind === 'combine' && run.nodeIds?.length) return { ...draft, parentId: 'mix', kind: 'combo', parents: run.nodeIds.filter((id) => s.directions.some((d) => d.id === id)) };
   if (run.kind === 'combine') { const pair = openPairs(s)[0]; return pair && { ...draft, parentId: 'mix', kind: 'combo', parents: pair.map((d) => d.id) }; }
   if (run.kind === 'dream') {
     const combos = s.directions.filter((d) => d.kind === 'combo');

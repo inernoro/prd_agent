@@ -88,24 +88,24 @@ export function reveal(view: Viewport, card: Frame, room: { width: number; heigh
 const GUESS = { origin: 236, card: 300, work: 70 };
 
 /** open 是正在看的那一条：从第一排到它一路展开，每一层在上一层下面横着排 */
-export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: string) => number | undefined, open?: string) {
+export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: string) => number | undefined, open?: string, /** 每一支都展开 */ all = false) {
   const boxes = new Map<string, Box>();
-  const all: Tree = ghost ? { ...s, directions: [...s.directions, ghost] } : s;
+  const tree: Tree = ghost ? { ...s, directions: [...s.directions, ghost] } : s;
   const h = (id: string, kind: keyof typeof GUESS) => size(id) ?? GUESS[kind];
   /** 一张卡和它的作品架，返回占到多低 */
   const place = (id: string, x: number, y: number) => {
     boxes.set(id, { x, y, w: LANE });
     let bottom = y + h(id, 'card');
-    if (all.works.some(w => w.nodeId === id)) {
+    if (tree.works.some(w => w.nodeId === id)) {
       boxes.set(shelfOf(id), { x: x + TWIG, y: bottom + STACK, w: LANE - TWIG });
       bottom += STACK + h(shelfOf(id), 'work');
     }
     return bottom;
   };
 
-  const roots = rootsOf(all), combos = all.directions.filter(d => d.kind === 'combo'), dreams = all.directions.filter(d => d.kind === 'dream');
+  const roots = rootsOf(tree), combos = tree.directions.filter(d => d.kind === 'combo'), dreams = tree.directions.filter(d => d.kind === 'dream');
   /* 旧树里的组合可以接自任何一条，按它们各在哪一列算 */
-  const gapOf = (d: Direction) => Math.min(...d.parents!.map(id => rootIndex(all, id)));
+  const gapOf = (d: Direction) => Math.min(...d.parents!.map(id => rootIndex(tree, id)));
   /* 原点下面留出操作条的位置 */
   const top = h('origin', 'origin') + 128;
   let x = 0, floor = top;
@@ -126,8 +126,26 @@ export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: str
   /* 往下的每一层对着上一级居中，靠边时收在第一排的宽度里，太多才往右伸 */
   const right = Math.max(LANE, x - GAP);
   let y = floor + ROW_GAP;
-  for (const id of pathTo(all, open)) {
-    const kids = kidsOf(all, id);
+  if (all) {
+    /* 全部展开：一层一层往下排。每组对着上一级居中，和左边那组挤了就往右让 */
+    let level = [...roots, ...combos, ...dreams].map(d => d.id);
+    while (level.length) {
+      const next: string[] = [];
+      let edge = 0, bottom = y;
+      for (const id of [...level].sort((a, b) => boxes.get(a)!.x - boxes.get(b)!.x)) {
+        const kids = kidsOf(tree, id).filter(k => !boxes.has(k.id));
+        if (!kids.length) continue;
+        const w = kids.length * (LANE + GAP) - GAP, at = boxes.get(id)!, left = Math.max(edge, at.x + LANE / 2 - w / 2);
+        kids.forEach((k, i) => { bottom = Math.max(bottom, place(k.id, left + i * (LANE + GAP), y)); next.push(k.id); });
+        edge = left + w + GAP;
+      }
+      if (!next.length) break;
+      level = next; y = bottom + ROW_GAP;
+    }
+    return boxes;
+  }
+  for (const id of pathTo(tree, open)) {
+    const kids = kidsOf(tree, id);
     if (!kids.length) break;
     const w = kids.length * (LANE + GAP) - GAP, at = boxes.get(id)!, left = Math.max(0, Math.min(right - w, at.x + LANE / 2 - w / 2));
     let bottom = y;

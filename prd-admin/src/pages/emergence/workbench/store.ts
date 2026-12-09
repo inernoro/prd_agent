@@ -12,6 +12,10 @@ import { toast } from '@/lib/toast';
 import type { LensDraft } from './lens';
 import { gathered, ORIGIN, refKey, toSession, type Session } from './model';
 
+/** 画布展开方式是纯界面偏好，换版本沿用旧值也无害，存在设备本地 */
+const EXPAND_KEY = 'emergence.expandAll';
+function readExpandAll() { try { return localStorage.getItem(EXPAND_KEY) !== '0'; } catch { return true; } }
+
 /** 拿哪一张，或者哪一整副 */
 export type LensPick = { lensId?: string; deck?: string };
 
@@ -64,8 +68,15 @@ type Workbench = {
   busy: boolean;
   /** 涌现的动画还在收尾：方向已经齐了，等它们走到位再换画布 */
   settling: boolean;
+  /** 画布上每一支都展开，还是只看选中的那一支。设备本地的偏好 */
+  expandAll: boolean;
+  /** 「好想法」袋子开着 */
+  bagOpen: boolean;
 
-  patch: (change: Partial<Pick<Workbench, 'trying' | 'view' | 'selected' | 'reading' | 'lit' | 'setup' | 'draft' | 'note' | 'settling'>>) => void;
+  patch: (change: Partial<Pick<Workbench, 'trying' | 'view' | 'selected' | 'reading' | 'lit' | 'setup' | 'draft' | 'note' | 'settling' | 'bagOpen'>>) => void;
+  setExpandAll: (on: boolean) => void;
+  /** 收进或拿出「好想法」袋子 */
+  keep: (nodeId: string, on: boolean) => Promise<void>;
   loadHistory: () => Promise<void>;
   open: (treeId: string, at?: { node?: string }) => Promise<void>;
   startNew: () => void;
@@ -200,8 +211,11 @@ export const useWorkbench = create<Workbench>((set, get) => {
 
   return {
     session: EMPTY, opening: 'idle', missingReason: '', view: 'discussion', draft: '', note: '', busy: false, settling: false, pinned: [], useSample: true, deck: '关键假设',
+    expandAll: readExpandAll(), bagOpen: false,
 
     patch: (change) => set(change),
+    setExpandAll: (on) => { set({ expandAll: on }); try { localStorage.setItem(EXPAND_KEY, on ? '1' : '0'); } catch { /* 存不下就只管这一次 */ } },
+    keep: async (nodeId, on) => { await get().editNode(nodeId, { kept: on }); },
     refresh,
     loadHistory: async () => {
       const result = await listEmergenceTrees(1, 6);
@@ -212,7 +226,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
     open: async (treeId, at) => {
       const mine = ++generation;
       watching?.abort.abort(); watching = undefined;
-      set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined });
+      set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, bagOpen: false, armed: undefined, focusProbe: undefined, trying: undefined });
       const result = await getEmergenceTree(treeId);
       if (mine !== generation) return;
       if (!result.success) { set({ session: EMPTY, opening: 'missing', missingReason: result.error?.message ?? '这次涌现打不开，请稍后再试', missingId: result.error?.code === 'NOT_FOUND' ? undefined : treeId }); return; }
@@ -222,7 +236,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
     },
     startNew: () => {
       generation += 1; watching?.abort.abort(); watching = undefined;
-      set({ session: { ...EMPTY, system: !get().sample }, useSample: true, opening: 'idle', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined });
+      set({ session: { ...EMPTY, system: !get().sample }, useSample: true, opening: 'idle', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, bagOpen: false, armed: undefined, focusProbe: undefined, trying: undefined });
     },
 
     addMaterials: async (entryIds) => {
