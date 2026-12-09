@@ -106,9 +106,7 @@ python3 .claude/skills/cds/cli/cdscli.py deployment-run diagnose <runId>
 | `prd-api/tests/PrdAgent.Tests/` | 不引用 API 项目；测试 API 源文件时核对 csproj 的链接编译项，防止只编生产镜像遗漏测试编译错误。 |
 | `llmgw/` | 按 [模块校验表](llmgw/AGENTS.md)；`cds/` 与其他模块以其约定、package scripts 和实际 workflow 为准。 |
 
-CI 的触发范围与步骤以 `.github/workflows/` 为准：当前 `ci.yml` 跑 main/develop 和约定热修分支的 push、对应 PR 或手动 dispatch；一般 feature push 由预览镜像任务处理。已有 PR 会自动触发时不要重复 dispatch；也不能为触发 CI 擅自创建 PR。详细判据见 [验证规则](.claude/rules/cds-first-verification.md)。
-
-**5.2.1 CI 时限与热修**：自动构建按改动范围选择任务，单次 CI 从开始执行到汇总限十分钟，超时失败。分支只执行受影响模块的轻量构建和回归，重型环境演练只在相关改动进入主干或明确手动触发后执行。同提交 CI、真实产物和最终公网验证仍是上线依据。生产热修必须取得 CDS 中绑定正式目标与完整提交的单次批准；批准人本人在审批页点击「确认批准」，Agent 不代行。详见 [线上热修发布](.claude/skills/production-hotfix-release/SKILL.md)。
+自动构建按改动选择任务，单次 CI 从开始执行到汇总限十分钟，超时失败。分支运行轻量回归，重型验证留在相关主干提交或手动演练。触发与验收判据见 [验证规则](.claude/rules/cds-first-verification.md)，已有自动 CI 时勿重复触发，勿为触发擅建 PR。生产热修须在 CDS 取得绑定正式目标与完整提交的单次批准，由批准人本人点击「确认批准」。详见 [线上热修发布](.claude/skills/production-hotfix-release/SKILL.md)。
 
 **5.3 PR 授权**：默认开发交付为 commit + push。用户显式调用 [game-over](.claude/skills/game-over/SKILL.md)，即委托本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。其他任务仅在明确授权时创建 PR 或合并。用户限定本地修改、只读、先审视或暂缓合并时从其要求。新建 PR 使用 GitHub Ready 状态并关闭 GitHub 自动合并，由受托 Agent 复核当前提交后执行合并。提交仅包含本任务的可交付改动。
 
