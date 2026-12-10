@@ -758,6 +758,7 @@ jobs:
         run: |
           node scripts/test-official-skill-bundles.mjs
           bash scripts/verify-dotnet-test-projects.sh
+          python3 scripts/tests/llmgw-compat-regression.test.py
       - name: Compile solution and test projects
         run: dotnet build prd-api/PrdAgent.sln -c Release
 
@@ -1127,6 +1128,7 @@ jobs:
       - name: Check required and selected jobs
         env:
           RESULTS: ${{ toJSON(needs) }}
+          PROVIDER_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.llmgw_provider }}
         run: |
           python3 - <<'PYCODE'
           import json, os
@@ -1139,6 +1141,8 @@ jobs:
                   required.add(job)
           if selected.get('main_full') == 'true' and (selected.get('release_scripts') == 'true' or selected.get('playwright_checks') == 'true'):
               required.add('release-browser-test')
+          if os.environ.get('PROVIDER_REQUESTED') == 'true':
+              required.add('llmgw-provider')
           failed = [name for name, job in jobs.items()
                     if job['result'] != 'success' and (name in required or job['result'] != 'skipped')]
           if failed:
