@@ -1,17 +1,37 @@
 // 设计临时区：写想法、挂多个稿件版本、留评论，把出稿过程记下来。
 // 不是交付：不进验收、不能定稿、签收或交接，也不占正式版本号。
 import { useEffect, useMemo, useState } from 'react';
-import { Archive, FileUp, MessageSquare, NotebookPen, Plus, RotateCcw } from 'lucide-react';
+import { Archive, FileUp, MessageSquare, NotebookPen, Plus, Presentation, RotateCcw } from 'lucide-react';
+import { MotionLink } from '@/components/layout/RouteMotion';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { apiRequest, apiUrl } from '@/lib/api';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import type { DesignScratchItem, DesignScratchList } from '../../../../src/shared/design-scratch';
+import type { DesignModuleRef, DesignSystem } from '../../../../src/shared/design-workspace';
 import { designDate, designPath } from './design-ui';
 import './design-scratch.css';
 
 const scratchPath = (project: string) => `${designPath(project)}/scratch`;
 const errorText = (error: unknown) => (error as { message?: string })?.message ?? '操作没有完成，请重试';
 const time = (value: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+
+const scopeValue = (scope?: DesignModuleRef) => scope ? `${scope.systemId}/${scope.moduleId}` : '';
+const scopeOf = (value: string): DesignModuleRef | null => {
+  const [systemId, moduleId] = value.split('/');
+  return systemId && moduleId ? { systemId, moduleId } : null;
+};
+const scopeName = (systems: DesignSystem[], scope?: DesignModuleRef) => {
+  const system = systems.find(row => row.id === scope?.systemId);
+  const module = system?.modules.find(row => row.id === scope?.moduleId);
+  return system && module ? `${system.name} / ${module.name}` : undefined;
+};
+function ModuleSelect({ systems, value, onChange, name }: { systems: DesignSystem[]; value?: string; onChange?: (value: string) => void; name?: string }) {
+  return <select className="dsc-module" name={name} aria-label="归属模块" {...(value !== undefined ? { value } : { defaultValue: '' })} onChange={event => onChange?.(event.target.value)}>
+    <option value="">未归入模块</option>
+    {systems.map(system => <optgroup key={system.id} label={system.name}>
+      {system.modules.map(module => <option key={module.id} value={`${system.id}/${module.id}`}>{module.name}</option>)}</optgroup>)}
+  </select>;
+}
 
 export function DesignScratch({ project, itemId, onSelect }: {
   project: string; itemId?: string; onSelect: (id: string) => void;
@@ -31,7 +51,8 @@ export function DesignScratch({ project, itemId, onSelect }: {
     setError('');
     try {
       const receipt = await apiRequest<{ result: { itemId: string } }>(scratchPath(project), { method: 'POST',
-        body: { requestId: crypto.randomUUID(), title: String(data.get('title') ?? ''), notes: String(data.get('notes') ?? '') } });
+        body: { requestId: crypto.randomUUID(), title: String(data.get('title') ?? ''), notes: String(data.get('notes') ?? ''),
+          ...(scopeOf(String(data.get('scope') ?? '')) ? { scope: scopeOf(String(data.get('scope'))) } : {}) } });
       setCreating(false);
       setReload(value => value + 1);
       onSelect(receipt.result.itemId);
@@ -44,10 +65,15 @@ export function DesignScratch({ project, itemId, onSelect }: {
         <h1>临时区 <span className="dsc-badge">非正式</span></h1>
         <p>把想法、方向稿和讨论先放在这里。这里的内容不算交付：不进验收，不能定稿、签收或交接；要交付时按正式流程发布。</p>
       </div>
-      {canWrite && <button type="button" className="ep-button ep-button--primary" onClick={() => setCreating(value => !value)}><Plus />新建临时稿</button>}
+      <div className="dsc-row">
+        <MotionLink className="ep-button" to={`/design?${new URLSearchParams({ project, view: 'present', ...(selected ? { item: selected } : {}) })}`}
+          title="按系统和模块整理好的只读展示页，可以复制链接给老板或评审"><Presentation />作品展示</MotionLink>
+        {canWrite && <button type="button" className="ep-button ep-button--primary" onClick={() => setCreating(value => !value)}><Plus />新建临时稿</button>}
+      </div>
     </header>
     {creating && <form className="dsc-create" onSubmit={event => { event.preventDefault(); void create(event.currentTarget); }}>
       <input name="title" required maxLength={120} placeholder="标题，例如：首页三种方向" aria-label="标题" />
+      {(list.data?.systems.length ?? 0) > 0 && <ModuleSelect systems={list.data!.systems} name="scope" />}
       <textarea name="notes" rows={3} maxLength={20000} placeholder="先写想法：想试什么、为什么、拿不准的地方" aria-label="想法" />
       <div className="dsc-row"><button type="submit" className="ep-button ep-button--primary">建立</button>
         <button type="button" className="ep-button" onClick={() => setCreating(false)}>取消</button></div>
@@ -63,19 +89,19 @@ export function DesignScratch({ project, itemId, onSelect }: {
           : visible.map(item => <button type="button" key={item.id} className="dsc-item" aria-current={item.id === selected || undefined} onClick={() => onSelect(item.id)}>
             <strong>{item.title}</strong>
             <span>{item.excerpt || '还没有写想法'}</span>
-            <small>{item.versions.length} 稿 · {item.commentCount} 条评论 · {designDate(item.updatedAt)}{item.status === 'archived' ? ' · 已收起' : ''}{item.promoted ? ` · 已转为 ${item.promoted.designId} V${item.promoted.version}` : ''}</small>
+            <small>{scopeName(list.data?.systems ?? [], item.scope) ? `${scopeName(list.data!.systems, item.scope)} · ` : ''}{item.versions.length} 稿 · {item.commentCount} 条评论 · {designDate(item.updatedAt)}{item.status === 'archived' ? ' · 已收起' : ''}{item.promoted ? ` · 已转为 ${item.promoted.designId} V${item.promoted.version}` : ''}</small>
           </button>)}
         {items.some(item => item.status === 'archived') && <label className="dsc-toggle"><input type="checkbox" checked={showArchived} onChange={event => setShowArchived(event.target.checked)} />显示已收起的</label>}
       </nav>
-      {selected ? <ScratchDetail key={selected} project={project} itemId={selected} canWrite={canWrite}
+      {selected ? <ScratchDetail key={selected} project={project} itemId={selected} canWrite={canWrite} systems={list.data?.systems ?? []}
         canComment={Boolean(list.data?.permissions.comment)} onChanged={() => setReload(value => value + 1)} />
         : <section className="dsc-detail dsc-detail--empty"><p className="dsc-muted">选一份临时稿查看想法、稿件和讨论。</p></section>}
     </div>
   </div>;
 }
 
-function ScratchDetail({ project, itemId, canWrite, canComment, onChanged }: {
-  project: string; itemId: string; canWrite: boolean; canComment: boolean; onChanged: () => void;
+function ScratchDetail({ project, itemId, canWrite, canComment, onChanged, systems }: {
+  project: string; itemId: string; canWrite: boolean; canComment: boolean; onChanged: () => void; systems: DesignSystem[];
 }) {
   const base = `${scratchPath(project)}/${encodeURIComponent(itemId)}`;
   const [reload, setReload] = useState(0);
@@ -112,6 +138,12 @@ function ScratchDetail({ project, itemId, canWrite, canComment, onChanged }: {
     <div className="dsc-notes">
       {canWrite ? <input className="dsc-title" value={draft.title} maxLength={120} aria-label="标题" onChange={event => setDraft({ ...draft, title: event.target.value })} />
         : <h2 className="dsc-title">{item.title}</h2>}
+      <div className="dsc-row dsc-meta">
+        {canWrite && systems.length ? <ModuleSelect systems={systems} value={scopeValue(item.scope)} onChange={value => void run('/edit', {
+          baseRevision: draft.revision, scope: scopeOf(value) }, () => setDraft({ ...draft, revision: draft.revision + 1 }))} />
+          : <span className="dsc-muted">{scopeName(systems, item.scope) ?? '未归入模块'}</span>}
+        <MotionLink className="ep-button" to={`/design?${new URLSearchParams({ project, view: 'present', item: item.id, ...(current ? { v: String(current) } : {}) })}`}><Presentation />展示</MotionLink>
+      </div>
       <p className="dsc-muted">{item.id} · {item.author.label} 建于 {time(item.createdAt)}{item.designKey ? ` · ${item.designKey}` : ''}{item.designId ? ` · 关联 ${item.designId}` : ''}</p>
       {item.promoted && <p className="dsc-promoted">已转为正式稿件 {item.promoted.designId} V{item.promoted.version}（正式版本按完整门禁和真人自检发布）</p>}
       {canWrite ? <textarea className="dsc-notes-text" value={draft.notes} rows={4} maxLength={20000} aria-label="想法"

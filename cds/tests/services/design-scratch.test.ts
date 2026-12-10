@@ -22,6 +22,7 @@ describe('设计临时区', () => {
     service = new DesignScratchService(new FileProjectRevisionStore<DesignScratchCommit>(directory), {
       publicBaseUrl: 'https://cds.miduo.example.org',
       formalLatestVersion: async (_projectId, _actor, id) => formal[id],
+      systems: async () => [{ id: 'cds', name: 'CDS 控制台', modules: [{ id: 'branches', name: '分支' }, { id: 'design', name: '设计' }] }],
     });
   });
   afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
@@ -101,6 +102,19 @@ describe('设计临时区', () => {
     await service.create('p1', agent, { title: '方向' });
     expect((await service.list('p2', agent)).items).toEqual([]);
     expect((await readdir(directory)).length).toBe(1);
+  });
+
+  it('临时稿绑定到项目登记的系统和模块，可以改归属，未登记的模块被拒', async () => {
+    const id = (await service.create('p1', agent, { title: '分支列表', scope: { systemId: 'cds', moduleId: 'branches' } })).result.itemId;
+    expect((await service.detail('p1', agent, id)).scope).toEqual({ systemId: 'cds', moduleId: 'branches' });
+    await expect(service.create('p1', agent, { title: 'x', scope: { systemId: 'cds', moduleId: 'nope' } })).rejects.toMatchObject({ status: 400 });
+    await service.edit('p1', agent, id, { scope: { systemId: 'cds', moduleId: 'design' }, baseRevision: 1 });
+    await service.edit('p1', agent, id, { scope: null, baseRevision: 2 });
+    const item = await service.detail('p1', agent, id);
+    expect(item.scope).toBeUndefined();
+    expect(item.records.slice(-2).map(row => row.summary)).toEqual(['归入 cds/design', '取消模块归属']);
+    const list = await service.list('p1', agent);
+    expect(list.systems[0].modules.map(row => row.id)).toEqual(['branches', 'design']);
   });
 
   it('访问路径归一化：项目 Key 的放行表和日志都认得临时区', () => {

@@ -6287,6 +6287,7 @@ export function createServer(deps: ServerDeps): express.Express {
     publicBaseUrl,
     formalLatestVersion: async (projectId, actor, designId) =>
       (await designWorkspace.intake(projectId, actor)).designs.find(row => row.designId === designId)?.latestVersion,
+    systems: async (projectId, actor) => (await designWorkspace.intake(projectId, actor)).systems ?? [],
   });
   app.use('/api', createDesignScratchRouter({
     service: designScratch,

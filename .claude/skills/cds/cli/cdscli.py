@@ -4707,6 +4707,12 @@ def _design_scratch(args: argparse.Namespace, request: Any) -> None:
                 die("无法读取想法文件，请提供 UTF-8 文本")
         return args.notes
 
+    def module_ref() -> dict:
+        parts = (args.module or "").split("/")
+        if len(parts) != 2 or not all(parts):
+            die("--module 写成 <系统编号>/<模块编号>，从 design intake 的 systems 里取")
+        return {"systemId": parts[0], "moduleId": parts[1]}
+
     def post(endpoint: str, body: dict) -> None:
         ok(request("POST", path + endpoint, {**body, "requestId": request_id}, retry_id=request_id))
 
@@ -4722,17 +4728,21 @@ def _design_scratch(args: argparse.Namespace, request: Any) -> None:
             body["designKey"] = args.design_key
         if args.design:
             body["designId"] = args.design
+        if args.module:
+            body["scope"] = module_ref()
         post("", body)
     elif op == "edit":
         text = notes()
-        if args.title is None and text is None:
-            die("design scratch edit 需要 --title 或 --notes / --notes-file")
+        if args.title is None and text is None and not args.module:
+            die("design scratch edit 需要 --title、--notes / --notes-file 或 --module")
         current = request("GET", path, artifact_receipt=True)
         body = {"baseRevision": current.get("revision")}
         if args.title is not None:
             body["title"] = args.title
         if text is not None:
             body["notes"] = text
+        if args.module:
+            body["scope"] = None if args.module == "none" else module_ref()
         post("/edit", body)
     elif op == "upload":
         if not args.html:
@@ -5603,6 +5613,7 @@ def _register_design_parser(sub: Any) -> None:
     scratch.add_argument("--notes", help="想法正文；长文用 --notes-file")
     scratch.add_argument("--notes-file", help="从文件读想法正文（UTF-8）")
     scratch.add_argument("--design-key", help="create：关联的设计接入标识 模块/稿件")
+    scratch.add_argument("--module", help="create/edit：归到项目登记的 <系统编号>/<模块编号>，作品展示按它分组；edit 写 none 取消归属")
     scratch.add_argument("--design", help="create：关联已有稿件；promote：已正式发布的稿件编号")
     scratch.add_argument("--version", type=int, help="promote：已正式发布的版本号")
     scratch.add_argument("--html", help="upload：单文件 HTML 原型，例如 dist/index.html")

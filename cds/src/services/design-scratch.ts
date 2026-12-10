@@ -7,10 +7,10 @@ import {
   applyDesignScratchEvent, designScratchLimits, designScratchSummary,
   type DesignScratchEvent, type DesignScratchItem, type DesignScratchList, type DesignScratchStatus,
 } from '../shared/design-scratch.js';
-import type { DesignAuthor } from '../shared/design-workspace.js';
+import type { DesignAuthor, DesignModuleRef, DesignSystem } from '../shared/design-workspace.js';
 import { designPublicationGateLimit, inspectDesignPrivacy } from '../shared/design-publication-rules.mjs';
 import { hostedDomain } from './design-publication-gate.js';
-import { designId } from './design-package.js';
+import { designId, designScopeId } from './design-package.js';
 import { rejectPlanning } from './engineering-planning-input.js';
 import type { ProjectRevisionAsset, ProjectRevisionStore } from './project-revision-store.js';
 import type { DesignActor } from './design-workspace.js';
@@ -66,7 +66,20 @@ export class DesignScratchService {
     now?: () => Date;
     /** 转正登记时核对正式版本存在：返回该稿件的最新正式版本号，没有这份稿件返回 undefined */
     formalLatestVersion?: (projectId: string, actor: DesignActor, designId: string) => Promise<number | undefined>;
+    /** 项目登记的系统和模块（设计接入清单）。归属只能选这里有的 */
+    systems?: (projectId: string, actor: DesignActor) => Promise<DesignSystem[]>;
   } = {}) {}
+
+  private async scope(projectId: string, actor: DesignActor, value: unknown): Promise<DesignModuleRef | null | undefined> {
+    if (value === undefined || value === null) return value;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid('归属写成 { systemId, moduleId }');
+    const input = object(value, ['systemId', 'moduleId']);
+    const ref = { systemId: designScopeId(input.systemId, '系统编号'), moduleId: designScopeId(input.moduleId, '模块编号') };
+    const systems = await this.deps.systems?.(projectId, actor) ?? [];
+    const system = systems.find(row => row.id === ref.systemId);
+    if (!system?.modules.some(row => row.id === ref.moduleId)) invalid('所选系统或模块没有在本项目登记，请在设计页的系统和模块里选');
+    return ref;
+  }
 
   private async load(projectId: string): Promise<ScratchState> {
     const base = this.latest.get(projectId);
@@ -126,7 +139,8 @@ export class DesignScratchService {
   async list(projectId: string, actor: DesignActor): Promise<DesignScratchList> {
     const state = await this.load(projectId);
     const items = [...state.items.values()].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).map(designScratchSummary);
-    return { projectId, permissions: { write: canWrite(actor), comment: canComment(actor) }, items };
+    return { projectId, permissions: { write: canWrite(actor), comment: canComment(actor) }, items,
+      systems: await this.deps.systems?.(projectId, actor) ?? [] };
   }
 
   async detail(projectId: string, _actor: DesignActor, itemId: unknown): Promise<DesignScratchItem> {
@@ -135,7 +149,8 @@ export class DesignScratchService {
 
   async create(projectId: string, actor: DesignActor, body: unknown) {
     if (!canWrite(actor)) forbidden('当前身份无权写入临时区');
-    const input = object(body, ['requestId', 'title', 'notes', 'designId', 'designKey']);
+    const input = object(body, ['requestId', 'title', 'notes', 'designId', 'designKey', 'scope']);
+    const scope = await this.scope(projectId, actor, input.scope ?? undefined);
     const title = text(input.title, '标题', designScratchLimits.title)!;
     const notes = text(input.notes ?? '', '想法', designScratchLimits.notes, { empty: true })!;
     const linked = input.designId === undefined ? undefined : designId(input.designId, '稿件编号');
@@ -146,16 +161,17 @@ export class DesignScratchService {
       if (state.items.size >= designScratchLimits.itemsPerProject) invalid(`临时区最多 ${designScratchLimits.itemsPerProject} 份，请先把不用的收起后整理`);
       const itemId = `TMP-${randomUUID().slice(0, 8).toUpperCase()}`;
       return { event: { type: 'create', itemId, at: now, by: author(actor), title, notes,
-        ...(linked ? { designId: linked } : {}), ...(designKey ? { designKey } : {}) }, result: { itemId, revision: 1 } };
+        ...(linked ? { designId: linked } : {}), ...(designKey ? { designKey } : {}), ...(scope ? { scope } : {}) }, result: { itemId, revision: 1 } };
     });
   }
 
   async edit(projectId: string, actor: DesignActor, itemId: unknown, body: unknown) {
     if (!canWrite(actor)) forbidden('当前身份无权修改临时区');
-    const input = object(body, ['requestId', 'title', 'notes', 'baseRevision']);
+    const input = object(body, ['requestId', 'title', 'notes', 'baseRevision', 'scope']);
     const title = text(input.title, '标题', designScratchLimits.title, { optional: true });
     const notes = input.notes === undefined ? undefined : text(input.notes, '想法', designScratchLimits.notes, { empty: true });
-    if (title === undefined && notes === undefined) invalid('请提交要修改的标题或想法');
+    const scope = await this.scope(projectId, actor, input.scope);
+    if (title === undefined && notes === undefined && scope === undefined) invalid('请提交要修改的标题、想法或归属');
     const baseRevision = positive(input.baseRevision, '修改号（baseRevision）');
     this.privacy([['标题', title], ['想法', notes]]);
     return this.write(projectId, actor, input.requestId, { edit: itemId, input }, async (state, now) => {
@@ -163,10 +179,13 @@ export class DesignScratchService {
       if (item.revision !== baseRevision) {
         rejectPlanning(409, 'design_scratch_stale', `这份临时稿已被 ${item.records.at(-1)?.by.label ?? '别人'} 改到第 ${item.revision} 次修改，请刷新后在新内容上再改`);
       }
-      if ((title === undefined || title === item.title) && (notes === undefined || notes === item.notes)) invalid('内容没有变化');
+      const sameScope = scope === undefined || (scope === null ? !item.scope
+        : item.scope?.systemId === scope.systemId && item.scope.moduleId === scope.moduleId);
+      if ((title === undefined || title === item.title) && (notes === undefined || notes === item.notes) && sameScope) invalid('内容没有变化');
       return { event: { type: 'edit', itemId: item.id, at: now, by: author(actor),
         ...(title !== undefined && title !== item.title ? { title } : {}),
-        ...(notes !== undefined && notes !== item.notes ? { notes } : {}) }, result: { itemId: item.id, revision: item.revision + 1 } };
+        ...(notes !== undefined && notes !== item.notes ? { notes } : {}),
+        ...(sameScope ? {} : { scope }) }, result: { itemId: item.id, revision: item.revision + 1 } };
     });
   }
 

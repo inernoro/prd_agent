@@ -1,5 +1,5 @@
 /* 设计临时区。颜色全部走 dw token（双主题），尺寸用 rem；手机自然流，lg 以上三栏填满。 */
-.dsc { display: flex; flex-direction: column; gap: .75rem; min-height: 0; height: 100%; }
+.dsc { display: flex; flex-direction: column; gap: .75rem; min-height: 0; }
 .dsc-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem; }
 .dsc-head h1 { display: flex; align-items: center; gap: .5rem; margin: 0; font-size: 1.25rem; font-weight: 650; color: var(--dw-ink); }
 .dsc-head p { margin: .25rem 0 0; max-width: 46rem; color: var(--dw-muted); }
@@ -44,6 +44,7 @@
 .dsc-records details p { margin: .25rem 0 0; white-space: pre-wrap; color: var(--dw-muted); }
 .dsc-comment { display: grid; gap: .375rem; justify-items: end; }
 @media (min-width: 1024px) {
+  .dsc { height: 100%; }
   .dsc-body { flex-direction: row; }
   .dsc-list { flex: none; width: 17.5rem; max-height: none; }
   .dsc-detail { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 20rem; grid-template-rows: auto minmax(0, 1fr); align-items: start; min-height: 0; overflow: auto; }
@@ -53,3 +54,5 @@
   .dsc-side { max-height: 100%; overflow: auto; }
   .dsc-detail-error { grid-column: 1 / -1; }
 }
+.dsc-module { border: 1px solid var(--dw-control-line); border-radius: .375rem; padding: .3125rem .5rem; background: var(--dw-bg); color: var(--dw-ink); font: inherit; max-width: 100%; }
+.dsc-meta { gap: .5rem; }

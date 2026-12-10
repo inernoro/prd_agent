@@ -1,7 +1,7 @@
 import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { ChevronLeft, Layers, Maximize, MoreHorizontal, NotebookPen, PanelRightOpen, Upload, X } from 'lucide-react';
+import { ChevronLeft, Layers, Maximize, MoreHorizontal, NotebookPen, PanelRightOpen, Presentation, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
 import { MotionLink, rememberRouteFocus } from '@/components/layout/RouteMotion';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -28,6 +28,7 @@ import { DesignLibrary, libraryStatus } from './design-workspace/DesignLibrary';
 import { DesignShareDialog } from './design-workspace/DesignShareDialog';
 import { DesignFrameworkView, FrameworkBadge, frameworkTabs } from './design-workspace/DesignFramework';
 import { DesignScratch } from './design-workspace/DesignScratch';
+import { DesignScratchPresent } from './design-workspace/DesignScratchPresent';
 import { CopyDesignBuildPrompt, designBuildPrompt, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
 import { defaultDesignScreen, designDate, designDetailPath, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, designStatus, emptyDesignViewer, failedBaseline, latestDesign, legacyRequirementGroup, materialNames, openReviews, scopePath, statusNames, type DesignCommand } from './design-workspace/design-ui';
 import './engineering-planning/planning.css';
@@ -135,6 +136,7 @@ export function DesignWorkspacePage() {
   const frameworkList = params.get('view') === 'frameworks';
   const waysLibrary = params.get('view') === 'ways';
   const scratchView = params.get('view') === 'scratch';
+  const presentView = params.get('view') === 'present';
   const version = entry?.versions.find(row => row.version === Number(versionParam)) ?? (entry ? latestDesign(entry) : undefined);
   const handoffBlocks = Boolean(version?.handoff && version.handoff.status !== 'passed' && version.handoff.status !== 'legacy'
     && entry?.frozen !== version.version);
@@ -229,7 +231,7 @@ export function DesignWorkspacePage() {
   const viewedRecord = tab === 'log' && draftVisible && entry ? latestDesignRecordAt(entry) || undefined : undefined;
   const viewedBrief = requirement?.designKey;
   const viewedBriefAt = requirement?.sharedAt;
-  const viewingLibrary = !requirementKey && !draftId && !framework && !frameworkList && !waysLibrary && !scratchView;
+  const viewingLibrary = !requirementKey && !draftId && !framework && !frameworkList && !waysLibrary && !scratchView && !presentView;
   const serverReading = Boolean(workspace?.viewer);
   useEffect(() => {
     if (!readKey) return;
@@ -431,7 +433,7 @@ export function DesignWorkspacePage() {
     : objectModule && objectScope ? { name: objectModule.name, href: scopePath(project, objectScope) }
     : folder && folder !== '未分组' ? { name: folder, href: scopePath(project, undefined, folder) }
     : undefined;
-  const inDetail = authorized && Boolean(entry || requirementKey || framework || frameworkList || waysLibrary || scratchView || group || module);
+  const inDetail = authorized && Boolean(entry || requirementKey || framework || frameworkList || waysLibrary || scratchView || presentView || group || module);
   const projectSwitcher = options.length > 0 && <select className="dw-crumb-project" aria-label="设计项目" value={authorized ? project : ''}
     onChange={event => setParams(new URLSearchParams({ project: event.target.value }))}>
     {!authorized && <option value="" disabled>选择设计项目</option>}
@@ -448,6 +450,7 @@ export function DesignWorkspacePage() {
       {parent && <><span aria-hidden="true">/</span><MotionLink className="dw-crumb-parent" to={parent.href}>{parent.name}</MotionLink></>}
       {waysLibrary && <><span aria-hidden="true">/</span><span aria-current="page">验收方式</span></>}
       {scratchView && <><span aria-hidden="true">/</span><span aria-current="page">临时区</span></>}
+      {presentView && <><span aria-hidden="true">/</span><span aria-current="page">作品展示</span></>}
       {draftVisible && entry && version && <><span aria-hidden="true">/</span><span className="dw-crumb-draft" aria-current="page">
         <strong title={version.title}>{version.title}</strong><span className="dw-status" data-state={draftState}>{statusText}</span>
       </span></>}
@@ -600,7 +603,7 @@ export function DesignWorkspacePage() {
     </p>}
   </>;
   return <AppShell active="design" topbar={breadcrumbs} wide>
-    <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
+    <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}${(presentView || scratchView) && !draftId ? ' cds-workspace--fill' : ''}`}>
       {!draftVisible && messages}
       {!workspace ? (projects.error || (authorized && source.error))
         ? <p role="alert" className="dw-placeholder">{projects.error ?? source.error} <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>重试</button></p>
@@ -743,13 +746,17 @@ export function DesignWorkspacePage() {
               ? onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', part: 'feedback', fb: key.slice(2), thread: '' })
               : onChange({ ...deliveryQuery, tab: 'delivery', pane: 'comments', thread: key, side: '', screen: '' })} />}
         </>}
-      </> : scratchView && !draftId ? <DesignScratch project={workspace.projectId} itemId={params.get('item') ?? undefined}
+      </> : presentView && !draftId ? <DesignScratchPresent project={workspace.projectId} projectName={option?.aliasName || option?.name || workspace.projectId}
+        itemId={params.get('item') ?? undefined} versionNumber={Number(params.get('v')) || undefined}
+        device={params.get('device') === 'phone' ? 'phone' : 'desktop'} onChange={fields => onChange(fields, true)} />
+      : scratchView && !draftId ? <DesignScratch project={workspace.projectId} itemId={params.get('item') ?? undefined}
         onSelect={id => onChange({ item: id }, true)} />
       : waysLibrary ? <DesignWays workspace={workspace} way={params.get('way') ?? undefined}
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
         <DesignLibrary workspace={workspace} query={query} onChange={changeLibrary} mode={mode}
           viewer={viewer} frameworkList={frameworkList} onFramework={selectFramework}
           onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
+            <MotionLink className="ep-button" to={`${libraryPath}&view=present`} title="按系统和模块整理好的只读展示页，可以复制链接给老板或评审"><Presentation />作品展示</MotionLink>
             <MotionLink className="ep-button" to={`${libraryPath}&view=scratch`} title="写想法、挂方向稿、收评论；不算交付"><NotebookPen />临时区</MotionLink>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
               dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} />

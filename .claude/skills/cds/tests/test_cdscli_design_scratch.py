@@ -51,7 +51,7 @@ class DesignScratchCli(unittest.TestCase):
     def test_create_upload_comment_edit_use_only_scratch_routes(self):
         (self.root / 'a.html').write_text('<!doctype html><main>方向 A</main>', encoding='utf-8')
         (self.root / 'notes.md').write_text('倾向 A', encoding='utf-8')
-        for args in (('create', '--title', '首页方向', '--notes', 'A 和 B', '--design-key', 'home/landing'),
+        for args in (('create', '--title', '首页方向', '--notes', 'A 和 B', '--design-key', 'home/landing', '--module', 'map/home'),
                      ('upload', 'TMP-0000AAAA', '--html', 'a.html', '--label', 'A'),
                      ('comment', 'TMP-0000AAAA', '--body', 'A 更清楚', '--on', '1'),
                      ('edit', 'TMP-0000AAAA', '--notes-file', 'notes.md')):
@@ -61,6 +61,7 @@ class DesignScratchCli(unittest.TestCase):
         self.assertEqual([path for path, _ in writes], [BASE, BASE + '/TMP-0000AAAA/versions',
                                                        BASE + '/TMP-0000AAAA/comments', BASE + '/TMP-0000AAAA/edit'])
         self.assertEqual(writes[0][1]['designKey'], 'home/landing')
+        self.assertEqual(writes[0][1]['scope'], {'systemId': 'map', 'moduleId': 'home'})
         self.assertIn('方向 A', writes[1][1]['html'])
         self.assertEqual(writes[2][1]['versionNumber'], 1)
         # 编辑带上读到的修改号，别人先改过时服务端会拒绝覆盖
