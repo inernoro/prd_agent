@@ -108,16 +108,16 @@ public static class OfficialMarketplaceSkillInjector
     /// Fork 特判：返回官方技能的下载响应（不 +1 count、不查 DB）。
     /// </summary>
     public static object BuildForkResponse(Microsoft.AspNetCore.Http.HttpRequest request, IConfiguration config, string currentUserId)
-        => BuildForkResponse(request.ResolveServerUrl(config), currentUserId);
+        => BuildForkResponse(request.ResolveServerUrl(config), currentUserId, request.PathBase);
 
-    public static object BuildForkResponse(string baseUrl, string currentUserId)
+    public static object BuildForkResponse(string baseUrl, string currentUserId, PathString pathBase = default)
     {
         var dto = BuildFindMapSkillsDto(baseUrl, currentUserId);
         var zipUrl = $"{baseUrl.TrimEnd('/')}/api/official-skills/{OfficialSkillTemplates.FindMapSkillsKey}/download";
         return new
         {
             downloadUrl = zipUrl,
-            projectDownloadUrl = $"/api/official-skills/{OfficialSkillTemplates.FindMapSkillsKey}/download",
+            projectDownloadUrl = $"{pathBase}/api/official-skills/{OfficialSkillTemplates.FindMapSkillsKey}/download",
             fileName = "findmapskills.zip",
             item = dto,
         };
@@ -294,7 +294,7 @@ public static class OfficialMarketplaceSkillInjector
         if (string.IsNullOrEmpty(key)) return null;
         var baseUrl = request.ResolveServerUrl(config);
         if (key == OfficialSkillTemplates.FindMapSkillsKey)
-            return BuildForkResponse(baseUrl, currentUserId);
+            return BuildForkResponse(baseUrl, currentUserId, request.PathBase);
         var bundle = OfficialSkillCatalog.FindBundle(key);
         if (bundle != null)
         {

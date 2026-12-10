@@ -86,15 +86,17 @@ curl -sS "$PRD_AGENT_BASE/api/open/marketplace/skills?tag=AI&sort=new&limit=20" 
 ```bash
 set -e
 SKILL_ID="<从搜索结果拿到的 id>"
-RESP=$(curl -fsS "$PRD_AGENT_BASE/api/open/marketplace/skills/$SKILL_ID")
+RESP=$(curl -fsSL --proto '=http,https' "$PRD_AGENT_BASE/api/open/marketplace/skills/$SKILL_ID")
 printf '%s' "$RESP" | jq -e '.success == true' >/dev/null
 URL=$(printf '%s' "$RESP" | jq -er '.data.item.zipUrl | select(length > 0)')
 SKILL_DOWNLOAD_DIR=$(mktemp -d)
 SKILL_ZIP="$SKILL_DOWNLOAD_DIR/skill.zip"
 if [ -n "${MAP_MARKETPLACE_PROJECT:-}" ]; then
-  PROJECT_NAME_HEADER=$(python3 - "$PRD_AGENT_BASE" "$URL" "$MAP_MARKETPLACE_PROJECT" <<'PY'
+  python3 - "$PRD_AGENT_BASE" "$URL" "$MAP_MARKETPLACE_PROJECT" "$SKILL_ZIP" <<'PY'
+import shutil
 import sys
 from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 def origin(url):
     parsed = urlsplit(url)
@@ -102,13 +104,24 @@ def origin(url):
         raise SystemExit("无法识别技能下载地址")
     return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
 
-if origin(sys.argv[1]) != origin(sys.argv[2]):
-    raise SystemExit("请核对技能下载地址；项目名仅发送给已选的 MAP 实例")
-print(quote(sys.argv[3], safe=""))
+def check_origin(source, target):
+    current = origin(source)
+    target_origin = origin(target)
+    upgrade = current[0] == "http" and current[2] == 80 and target_origin == ("https", current[1], 443)
+    if target_origin != current and not upgrade:
+        raise SystemExit("请核对技能下载地址；项目名仅发送给已选的 MAP 实例")
+
+class MapRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, url):
+        check_origin(request.full_url, url)
+        return super().redirect_request(request, response, code, message, headers, url)
+
+base, url, project_name, archive_path = sys.argv[1:]
+check_origin(base, url)
+request = Request(url, headers={"X-Marketplace-Project": quote(project_name, safe=""), "Cache-Control": "no-cache"})
+with build_opener(MapRedirectHandler()).open(request, timeout=60) as response, open(archive_path, "wb") as archive:
+    shutil.copyfileobj(response, archive)
 PY
-  )
-  curl -fsS --proto '=http,https' -H "X-Marketplace-Project: $PROJECT_NAME_HEADER" \
-    -H 'Cache-Control: no-cache' -o "$SKILL_ZIP" "$URL"
 else
   curl -fsSL --proto '=http,https' -o "$SKILL_ZIP" "$URL"
 fi
