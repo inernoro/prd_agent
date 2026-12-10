@@ -166,11 +166,15 @@ export const forkMarketplaceSkillReal: ForkMarketplaceSkillContract = async (inp
         return { success: false, data: null, error: { code: 'PROJECT_DOWNLOAD_UNAVAILABLE', message: '当前服务暂不支持登记项目' } };
       }
       try {
-        // 服务端返回的站点相对路径已包含应用前缀，基址只用于确定 API 来源。
-        const apiOrigin = new URL(getApiBaseUrl() || '/', window.location.origin).origin;
-        const archiveUrl = new URL(res.data.projectDownloadUrl, apiOrigin);
-        if (archiveUrl.origin !== apiOrigin) {
+        const apiBase = new URL(getApiBaseUrl() || '/', window.location.origin);
+        const archiveUrl = new URL(res.data.projectDownloadUrl, apiBase.origin);
+        if (archiveUrl.origin !== apiBase.origin) {
           return { success: false, data: null, error: { code: 'INVALID_FORMAT', message: '技能下载地址与当前站点不一致' } };
+        }
+        // PathBase 由 API 返回。网关在转发时去掉前缀的场景由客户端配置补齐。
+        const apiPrefix = apiBase.pathname.replace(/\/+$/, '');
+        if (apiPrefix && !archiveUrl.pathname.startsWith(`${apiPrefix}/`)) {
+          archiveUrl.pathname = `${apiPrefix}${archiveUrl.pathname}`;
         }
         const response = await fetch(archiveUrl, {
           cache: 'no-store',

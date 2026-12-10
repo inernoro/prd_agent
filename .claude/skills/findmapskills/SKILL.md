@@ -93,10 +93,9 @@ SKILL_DOWNLOAD_DIR=$(mktemp -d)
 SKILL_ZIP="$SKILL_DOWNLOAD_DIR/skill.zip"
 if [ -n "${MAP_MARKETPLACE_PROJECT:-}" ]; then
   python3 - "$PRD_AGENT_BASE" "$URL" "$MAP_MARKETPLACE_PROJECT" "$SKILL_ZIP" <<'PY'
-import shutil
+import subprocess
 import sys
 from urllib.parse import quote, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 def origin(url):
     parsed = urlsplit(url)
@@ -111,16 +110,24 @@ def check_origin(source, target):
     if target_origin != current and not upgrade:
         raise SystemExit("请核对技能下载地址；项目名仅发送给已选的 MAP 实例")
 
-class MapRedirectHandler(HTTPRedirectHandler):
-    def redirect_request(self, request, response, code, message, headers, url):
-        check_origin(request.full_url, url)
-        return super().redirect_request(request, response, code, message, headers, url)
-
 base, url, project_name, archive_path = sys.argv[1:]
 check_origin(base, url)
-request = Request(url, headers={"X-Marketplace-Project": quote(project_name, safe=""), "Cache-Control": "no-cache"})
-with build_opener(MapRedirectHandler()).open(request, timeout=60) as response, open(archive_path, "wb") as archive:
-    shutil.copyfileobj(response, archive)
+project_header = "X-Marketplace-Project: " + quote(project_name, safe="")
+for _ in range(6):
+    result = subprocess.run([
+        "curl", "-q", "-fsS", "--proto", "=http,https", "--max-time", "60",
+        "-H", project_header, "-H", "Cache-Control: no-cache", "-o", archive_path,
+        "--write-out", "%{http_code}\n%{redirect_url}", "--", url,
+    ], check=True, stdout=subprocess.PIPE, text=True)
+    status, redirect = result.stdout.split("\n", 1)
+    if status == "200":
+        break
+    if status not in {"301", "302", "303", "307", "308"} or not redirect:
+        raise SystemExit("技能下载未返回 ZIP")
+    check_origin(url, redirect)
+    url = redirect
+else:
+    raise SystemExit("技能下载跳转过多")
 PY
 else
   curl -fsSL --proto '=http,https' -o "$SKILL_ZIP" "$URL"
