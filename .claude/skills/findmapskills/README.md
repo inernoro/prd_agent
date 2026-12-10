@@ -5,6 +5,8 @@ PrdAgent 海鲜市场的官方操作技能。支持搜索、下载、用户上�
 版本见 `SKILL.md` 头部的「版本」行。最新版下载：`$PRD_AGENT_BASE/api/official-skills/findmapskills/download`
 （`$PRD_AGENT_BASE` 在下发的技能包里已经预置成实际地址，无需自己设）。
 
+下载或更新时可以用 `MAP_MARKETPLACE_PROJECT` 登记已确认可展示的项目名，个人使用可以留空。操作见 [下载与安装](SKILL.md#下载与安装)。
+
 ## 安装到哪
 
 **装到项目级技能目录，不是用户主目录。** 技能跟着项目的版本库走，团队每个人 clone 下来都有；

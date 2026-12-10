@@ -447,6 +447,7 @@ public static class DataSyncScope
         ["invitecodes"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["llmrequestlogs"] = "日志与埋点：量大且只对源站有意义",
         ["marketplace_fork_logs"] = "日志与埋点：量大且只对源站有意义",
+        ["marketplace_skill_project_usages"] = "项目身份只同意在登记实例展示，使用统计保留在本实例",
         ["marketplace_skill_share_links"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["mcp_call_logs"] = "日志与埋点：智能体经 MCP 调用平台能力的流水，量大且只对源站有意义",
         ["mcp_usage_counters"] = "运行时会话/缓存/派生数据：接入台按日的配额计数，跨实例没有意义，新的一天自然重置",

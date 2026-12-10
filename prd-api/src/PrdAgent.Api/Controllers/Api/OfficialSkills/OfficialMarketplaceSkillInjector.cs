@@ -117,6 +117,7 @@ public static class OfficialMarketplaceSkillInjector
         return new
         {
             downloadUrl = zipUrl,
+            projectDownloadUrl = $"/api/official-skills/{OfficialSkillTemplates.FindMapSkillsKey}/download",
             fileName = "findmapskills.zip",
             item = dto,
         };
@@ -300,6 +301,7 @@ public static class OfficialMarketplaceSkillInjector
             return new
             {
                 downloadUrl = $"{baseUrl.TrimEnd('/')}/api/official-skills/{bundle.Key}/download",
+                projectDownloadUrl = $"{request.PathBase}/api/official-skills/{bundle.Key}/download",
                 fileName = $"{bundle.Key}.zip",
                 item = BuildBundleDto(bundle, baseUrl),
             };
@@ -310,6 +312,7 @@ public static class OfficialMarketplaceSkillInjector
         return new
         {
             downloadUrl = zipUrl,
+            projectDownloadUrl = $"{request.PathBase}/api/official-skills/{entry.Key}/download",
             fileName = $"{entry.Key}.zip",
             item = BuildCatalogDto(entry, baseUrl),
         };

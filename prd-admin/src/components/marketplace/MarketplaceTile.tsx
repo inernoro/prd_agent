@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Download, Edit3, ExternalLink, Globe, Share2, ThumbsUp } from 'lucide-react';
+import { Download, Edit3, ExternalLink, Folders, Globe, Share2, ThumbsUp } from 'lucide-react';
 import { PersonAvatar } from '@/components/ui/PersonAvatar';
 import { formatDistanceToNow } from '@/lib/dateUtils';
 import { isNewMarketplaceUpload, marketplaceReleaseTime, MARKETPLACE_HOT_DOWNLOADS } from '@/lib/marketplaceActivity';
 import { CONFIG_TYPE_REGISTRY, type MarketplaceSkill, type MixedMarketplaceItem } from '@/lib/marketplaceTypes';
+import { systemDialog } from '@/lib/systemDialog';
 import { getCoverImageUrl, getDescriptionText, getDownloadCount, getPreviewLink, getShareCount, getTags, promptForkName } from './marketplaceItem';
 import { SkillDetailModal } from './SkillDetailModal';
 import { SkillFavorite } from './SkillFavorite';
@@ -14,9 +15,10 @@ import { skillShareDialog } from './skillShareDialogStore';
  * 市场列表里的一格。读者要判断的只有「是什么、谁做的、新不新、有多少人用」：
  * 标题、一行来历、两行说明。下载一直在，收藏、分享和编辑移上去才出现（已收藏的一直亮着）。
  */
-export function MarketplaceTile({ item, onFork, onEdit, currentUserId, forking = false, onFavoriteChange, onPick, picked = false }: {
+export function MarketplaceTile({ item, onFork, onEdit, onShowProjects, currentUserId, forking = false, onFavoriteChange, onPick, picked = false }: {
   item: MixedMarketplaceItem;
-  onFork: (typeKey: string, id: string, customName?: string) => Promise<void>;
+  onFork: (typeKey: string, input: { id: string; name?: string; projectName?: string }) => Promise<void>;
+  onShowProjects?: (skill: MarketplaceSkill) => void;
   onEdit?: (item: MixedMarketplaceItem) => void;
   currentUserId?: string;
   forking?: boolean;
@@ -39,14 +41,25 @@ export function MarketplaceTile({ item, onFork, onEdit, currentUserId, forking =
   const tags = getTags(item);
   const release = marketplaceReleaseTime(item.data.createdAt, skill ? skill.contentUpdatedAt ?? undefined : item.data.updatedAt);
   const version = skill?.version?.trim();
+  const projectCount = skill?.projectCount ?? 0;
   const busy = forking || naming;
   const TypeIcon = typeDef.icon;
 
   const download = async () => {
     setNaming(true);
     try {
+      if (skill) {
+        const projectName = await systemDialog.prompt({
+          title: '下载技能包',
+          message: '项目名会显示在该技能的使用项目列表中。个人使用可以留空。',
+          placeholder: '项目名（选填，最多 80 字）',
+          confirmText: '下载',
+        });
+        if (projectName !== null) await onFork(item.type, { id: skill.id, projectName: projectName.trim() });
+        return;
+      }
       const name = await promptForkName(title);
-      if (name !== null) await onFork(item.type, item.data.id, name);
+      if (name !== null) await onFork(item.type, { id: item.data.id, name });
     } finally {
       setNaming(false);
     }
@@ -65,6 +78,13 @@ export function MarketplaceTile({ item, onFork, onEdit, currentUserId, forking =
               : <span className="mkt-tile-name" title={title}>{title}</span>}
             {isNewMarketplaceUpload(item.data.createdAt) && <span className="mkt-tile-mark" data-kind="new" role="img" aria-label="七天内新上传" title="上传未满七天">新</span>}
             {item.data.forkCount >= MARKETPLACE_HOT_DOWNLOADS && <span className="mkt-tile-mark" data-kind="hot" role="img" aria-label="热门内容" title={`下载量达到 ${MARKETPLACE_HOT_DOWNLOADS} 次`}>热</span>}
+            {skill && projectCount > 0 && onShowProjects && (
+              <button type="button" className="mkt-tile-projects" aria-label={`查看使用项目（${projectCount} 个）`}
+                title={`${projectCount} 个项目已获取`}
+                onClick={event => { event.stopPropagation(); onShowProjects(skill); }}>
+                <Folders size={13} aria-hidden="true" />{projectCount}
+              </button>
+            )}
           </h3>
           <p className="mkt-tile-meta">
             {!isOfficial && <PersonAvatar name={item.data.ownerUserName || '未知'} file={item.data.ownerUserAvatar} size={18} />}

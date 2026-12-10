@@ -8,6 +8,7 @@ import type {
   FavoriteMarketplaceSkillContract,
   ForkMarketplaceSkillContract,
   GetMarketplaceSkillTagsContract,
+  ListMarketplaceSkillProjectsContract,
   ListMarketplaceSkillsContract,
   ListMyFavoriteSkillsContract,
   MarketplaceSkillDto,
@@ -40,7 +41,18 @@ export const listMarketplaceSkillsReal: ListMarketplaceSkillsContract = async (i
   if (input.scope && input.scope !== 'all') params.append('scope', input.scope);
   const qs = params.toString();
   const url = qs ? `${api.marketplaceSkills.list()}?${qs}` : api.marketplaceSkills.list();
-  return await apiRequest(url, { method: 'GET' });
+  const res = await apiRequest<{ items: MarketplaceSkillDto[]; projectCounts?: Record<string, number> }>(url, { method: 'GET' });
+  if (res.success && res.data?.projectCounts) {
+    const counts = res.data.projectCounts;
+    return { ...res, data: { items: res.data.items.map(skill => ({
+      ...skill, projectCount: counts[skill.id] ?? 0,
+    })) } };
+  }
+  return res;
+};
+
+export const listMarketplaceSkillProjectsReal: ListMarketplaceSkillProjectsContract = ({ id, offset = 0 }) => {
+  return apiRequest(`${api.marketplaceSkills.projects(encodeURIComponent(id))}?offset=${offset}`, { method: 'GET' });
 };
 
 /**
@@ -142,15 +154,41 @@ export const updateMarketplaceSkillReal: UpdateMarketplaceSkillContract = async 
  * 本函数同时触发浏览器下载，让海鲜市场的通用 Fork 按钮"即点即下"。
  */
 export const forkMarketplaceSkillReal: ForkMarketplaceSkillContract = async (input) => {
-  const res = await apiRequest<{ downloadUrl: string; fileName: string; item: MarketplaceSkillDto }>(
+  const res = await apiRequest<{ downloadUrl: string; projectDownloadUrl?: string; fileName: string; item: MarketplaceSkillDto }>(
     api.marketplaceSkills.fork(encodeURIComponent(input.id)),
     { method: 'POST', body: {} },
   );
   if (res.success && res.data?.downloadUrl) {
+    let downloadUrl = res.data.downloadUrl;
+    const projectName = input.projectName?.trim();
+    if (projectName) {
+      if (!res.data.projectDownloadUrl) {
+        return { success: false, data: null, error: { code: 'PROJECT_DOWNLOAD_UNAVAILABLE', message: '当前服务暂不支持登记项目' } };
+      }
+      const archiveUrl = joinUrl(getApiBaseUrl(), res.data.projectDownloadUrl);
+      try {
+        const response = await fetch(archiveUrl, {
+          cache: 'no-store',
+          headers: { 'X-Marketplace-Project': encodeURIComponent(projectName) },
+        });
+        if (!response.ok) {
+          const error = await response.json().catch(() => null);
+          return { success: false, data: null, error: error?.error ?? { code: 'DOWNLOAD_FAILED', message: `技能包下载失败（HTTP ${response.status}）` } };
+        }
+        if (!response.headers.get('content-type')?.startsWith('application/zip')) {
+          return { success: false, data: null, error: { code: 'INVALID_FORMAT', message: '服务返回的文件格式有误，请稍后重试' } };
+        }
+        downloadUrl = URL.createObjectURL(await response.blob());
+        const objectUrl = downloadUrl;
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      } catch {
+        return { success: false, data: null, error: { code: 'DOWNLOAD_FAILED', message: '技能包下载失败，请稍后重试' } };
+      }
+    }
     // 触发浏览器下载：新开窗口，浏览器按 Content-Disposition 或 URL 自行保存
     try {
       const a = document.createElement('a');
-      a.href = res.data.downloadUrl;
+      a.href = downloadUrl;
       a.download = res.data.fileName || 'skill.zip';
       a.rel = 'noopener noreferrer';
       a.target = '_blank';
@@ -159,7 +197,7 @@ export const forkMarketplaceSkillReal: ForkMarketplaceSkillContract = async (inp
       document.body.removeChild(a);
     } catch {
       // 降级：直接打开
-      window.open(res.data.downloadUrl, '_blank', 'noopener,noreferrer');
+      window.open(downloadUrl, '_blank', 'noopener,noreferrer');
     }
   }
   return res;
