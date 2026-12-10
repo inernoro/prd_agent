@@ -121,8 +121,16 @@
 /* 顶上两栏：推荐和最近。和首页一样只是几行字，不做成卡片。 */
 .mkt-highlights { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px 36px; margin: 0 -6px 24px; }
 .mkt-highlights > section:only-of-type { grid-column: 1 / -1; }
-.mkt-highlights h2 { margin: 0 0 6px; padding-left: 6px; color: var(--text-primary); font-size: 14px; font-weight: 600; line-height: 22px; }
-.mkt-highlights ul { margin: 0; padding: 0; list-style: none; }
+.mkt-highlight-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.mkt-highlight-heading h2 { margin: 0; padding-left: 6px; color: var(--text-primary); font-size: 14px; font-weight: 600; line-height: 22px; }
+.mkt-highlight-list, .mkt-project-rows { margin: 0; padding: 0; list-style: none; }
+.mkt-tile-projects { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 4px; min-width: 28px; min-height: 28px; margin-left: auto; padding: 0 6px; border-radius: var(--radius-item); background: var(--bg-card-hover); color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.mkt-tile-projects:hover { color: var(--text-primary); }
+.mkt-project-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 0; }
+.mkt-project-icon { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: var(--radius-item); background: var(--semantic-info-soft); color: var(--accent-fg-blue); }
+.mkt-project-name { color: var(--text-primary); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.mkt-project-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.mkt-activity-status { margin: 6px 0; color: var(--text-secondary); font-size: 13px; }
 .mkt-pick { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; height: 32px; padding: 0 6px; border-radius: var(--radius-item); text-align: left; cursor: pointer; }
 .mkt-pick:hover { background: var(--bg-card-hover); }
 .mkt-pick:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--selection-bg); }
@@ -134,8 +142,8 @@
 .mkt-pick-by { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 @media (max-width: 767px) {
   .mkt-highlights { grid-template-columns: minmax(0, 1fr); gap: 18px; margin: 0 0 20px; }
-  .mkt-highlights h2 { padding-left: 0; font-size: 17px; }
-  .mkt-highlights li:nth-child(n + 3) { display: none; }
+  .mkt-highlight-heading h2 { padding-left: 0; font-size: 17px; }
+  .mkt-highlight-more, .mkt-tile-projects { min-height: 44px; }
   .mkt-pick { gap: 10px; height: 52px; padding: 0; }
   .mkt-pick-icon { width: 36px; height: 36px; border-radius: var(--radius-control); }
   .mkt-pick-icon :is(.skill-glyph-wrap, .skill-glyph) { width: 26px; height: 26px; }

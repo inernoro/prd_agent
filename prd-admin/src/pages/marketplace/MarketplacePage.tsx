@@ -15,6 +15,7 @@ import { useSearchParams, useLocation } from 'react-router-dom';
 import { ArrowLeft, Search, Store, UploadCloud, Zap } from 'lucide-react';
 import { MarketplaceTile } from '@/components/marketplace/MarketplaceTile';
 import { MarketplaceHighlights } from '@/components/marketplace/MarketplaceHighlights';
+import { SkillProjectsDialog } from '@/components/marketplace/SkillProjectsDialog';
 import { QuickConnectPanel } from './QuickConnectPanel';
 import { Button } from '@/components/design/Button';
 import {
@@ -362,14 +363,15 @@ export const MarketplacePage: React.FC = () => {
     setPicks(list => [res.data.item, ...list.filter(item => item.skillId !== skill.id)]);
   };
 
+  const [projectsSkill, setProjectsSkill] = useState<MarketplaceSkill | null>(null);
   const viewLoading = loading || !snapshotMatches;
 
-  const handleFork = async (typeKey: string, id: string, customName?: string) => {
+  const handleFork = async (typeKey: string, input: { id: string; name?: string; projectName?: string }) => {
     const typeDef = CONFIG_TYPE_REGISTRY[typeKey];
     if (!typeDef) return;
-    setForkingId(id);
+    setForkingId(input.id);
     try {
-      const res = await typeDef.api.fork({ id, name: customName });
+      const res = await typeDef.api.fork(input);
       if (res.success) {
         toast.success(typeKey === 'skill' ? '已开始下载技能包' : '已添加到我的配置');
         await refreshCurrentList();
@@ -537,6 +539,7 @@ export const MarketplacePage: React.FC = () => {
                     <MarketplaceTile key={`${item.type}-${item.data.id}`} item={item} onFork={handleFork}
                       onEdit={selected => { if (selected.type === 'skill') setEditingSkill(selected.data as MarketplaceSkillDto); }}
                       currentUserId={currentUserId} forking={forkingId === item.data.id} onFavoriteChange={handleFavoriteChange}
+                      onShowProjects={currentUserId ? setProjectsSkill : undefined}
                       onPick={isAdmin ? togglePick : undefined} picked={picks.some(pick => pick.skillId === item.data.id)} />
                   ))}
                 </div>
@@ -567,6 +570,7 @@ export const MarketplacePage: React.FC = () => {
       )}
 
       {openApiOpen && <SkillOpenApiDialog onClose={closeOpenApi} />}
+      {projectsSkill && <SkillProjectsDialog key={projectsSkill.id} skill={projectsSkill} onClose={() => setProjectsSkill(null)} />}
     </div>
   );
 };

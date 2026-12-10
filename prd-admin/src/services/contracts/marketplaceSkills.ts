@@ -57,6 +57,7 @@ export interface MarketplaceSkillDto {
   originalFileName: string;
   hasSkillMd: boolean;
   downloadCount: number;
+  projectCount?: number;
   /** 有效公开分享链接数量 */
   shareCount: number;
   favoriteCount: number;
@@ -97,6 +98,17 @@ export type GetMarketplaceSkillTagsContract = () => Promise<
   ApiResponse<{ tags: MarketplaceSkillTagCount[] }>
 >;
 
+export interface MarketplaceSkillProject {
+  projectName: string;
+  version?: string | null;
+  lastDownloadedAt: string;
+}
+
+export type ListMarketplaceSkillProjectsContract = (input: {
+  id: string;
+  offset?: number;
+}) => Promise<ApiResponse<{ items: MarketplaceSkillProject[]; hasMore: boolean }>>;
+
 export type UploadMarketplaceSkillContract = (input: {
   file: File;
   /** 为空则使用文件名（去扩展名）兜底 */
@@ -132,6 +144,7 @@ export type ForkMarketplaceSkillContract = (input: {
   id: string;
   /** 与其他市场类型签名对齐（此处被忽略） */
   name?: string;
+  projectName?: string;
 }) => Promise<ApiResponse<{ downloadUrl: string; fileName: string; item: MarketplaceSkillDto }>>;
 
 export type FavoriteMarketplaceSkillContract = (input: {
