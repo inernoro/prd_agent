@@ -246,13 +246,19 @@ describe('ReleaseService 阶段一止血', () => {
     expect(calls.filter(call => isDeployCommand(call.command))).toHaveLength(1);
   });
 
-  it('通过授权检查后传递强制模式，失败仍记录完整回滚回执', async () => {
+  it.each([
+    { branchName: 'main', event: undefined, retryMessage: '等待该提交的 Branch Image 完成' },
+    { branchName: 'hotfix/recovery', event: undefined, retryMessage: '等待该提交的 Branch Image 完成' },
+    { branchName: 'codex/hotfix-recovery', event: undefined, retryMessage: '等待该提交的 Branch Image 完成' },
+    { branchName: 'feature/recovery', event: 'workflow_dispatch', retryMessage: '为同一提交构建完整镜像组' },
+  ])('强制热修从 $branchName 验证完整镜像并记录回滚回执', async ({ branchName, event, retryMessage }) => {
     stateService.updateProject('p1', { githubRepoFullName: 'owner/map' });
     const target = releaseTarget(healthUrl);
     const reviewer = 'user:reviewer:Reviewer';
     const operator = 'ai:key:hotfix-test';
-    const branch = { ...stateService.getBranch('b1')!, id: 'force-source', branch: 'feature/recovery' };
-    stateService.addBranch(branch);
+    const main = stateService.getBranch('b1')!;
+    const branch = branchName === 'main' ? main : { ...main, id: 'force-source', branch: branchName };
+    if (branch !== main) stateService.addBranch(branch);
     stateService.upsertReleaseTarget({ ...target, environment: 'production', ssh: {
       ...target.ssh!, deployCommand: './exec_dep.sh --commit "$CDS_COMMIT_SHA"',
     } });
@@ -269,8 +275,8 @@ describe('ReleaseService 阶段一止血', () => {
     let completeBundle = false;
     const service = new ReleaseService(stateService, {
       governance,
-      verifyProjectCI: async (_branch, _sha, strategy, event) => ({
-        ok: strategy.ciWorkflowFile !== 'branch-image.yml' || (event === 'workflow_dispatch' && completeBundle),
+      verifyProjectCI: async (_branch, _sha, strategy, actualEvent) => ({
+        ok: strategy.ciWorkflowFile !== 'branch-image.yml' || (actualEvent === event && completeBundle),
         message: '构建状态已核对',
       }),
       sshExecutor: async (req) => {
@@ -296,7 +302,7 @@ describe('ReleaseService 阶段一止血', () => {
       branchId: branch.id, targetId: 'target-prod', previewUrl: 'https://preview.example.test',
       expectedCommitSha: sha, forceReason: '恢复外部依赖中断后的业务', operator, authorizationId: approval.id,
     };
-    await expect(service.startRelease(input)).rejects.toThrow('为同一提交构建完整镜像组');
+    await expect(service.startRelease(input)).rejects.toThrow(retryMessage);
     expect(dispatched).toHaveLength(0);
     readiness.length = 0;
     completeBundle = true;

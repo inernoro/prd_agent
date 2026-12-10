@@ -592,19 +592,24 @@ export class ReleaseService {
     } else {
       push({ id: 'commit', label: 'commit 明确', status: 'pass', message: commitSha, blocking: false });
     }
-    if (productionHotfix && !scriptUsesProjectCI && branch && commitSha && !projectMismatch) {
-      const ci = await this.verifyProjectCI(branch, commitSha, { mode: 'project-script' });
-      push({ id: 'release-ci', label: '生产热修的同提交 CI', status: ci.ok ? 'pass' : 'fail',
+    if (productionHotfix && branch && commitSha && !projectMismatch) {
+      // Match the full-bundle push branches in branch-image.yml. Other branches
+      // need a dispatch run because their preview build may omit some images.
+      const bundleRunsOnPush = branch.branch === 'main'
+        || branch.branch.startsWith('hotfix/') || branch.branch.startsWith('codex/hotfix-');
+      const [ci, bundle] = await Promise.all([
+        !scriptUsesProjectCI ? this.verifyProjectCI(branch, commitSha, { mode: 'project-script' }) : undefined,
+        mapRelease ? this.verifyProjectCI(branch, commitSha, { mode: 'project-script', ciWorkflowFile: 'branch-image.yml' },
+          bundleRunsOnPush ? undefined : 'workflow_dispatch') : undefined,
+      ]);
+      if (ci) push({ id: 'release-ci', label: '生产热修的同提交 CI', status: ci.ok ? 'pass' : 'fail',
         message: ci.message, blocking: !ci.ok });
-    }
-    // Match the full-bundle push branches in branch-image.yml. Other production
-    // candidates need a dispatch run because their normal preview build is scoped.
-    if (productionHotfix && mapRelease && branch && commitSha && !projectMismatch
-      && branch.branch !== 'main' && !branch.branch.startsWith('hotfix/') && !branch.branch.startsWith('codex/hotfix-')) {
-      const bundle = await this.verifyProjectCI(branch, commitSha,
-        { mode: 'project-script', ciWorkflowFile: 'branch-image.yml' }, 'workflow_dispatch');
-      push({ id: 'hotfix-images', label: '完整热修镜像', status: bundle.ok ? 'pass' : 'fail', blocking: !bundle.ok,
-        message: bundle.ok ? bundle.message : `请在此分支手动运行 Branch Image，为同一提交构建完整镜像组。 ${bundle.message}` });
+      if (bundle) {
+        const recovery = bundleRunsOnPush ? '等待该提交的 Branch Image 完成，或重跑失败的构建。'
+          : '请在此分支手动运行 Branch Image，为同一提交构建完整镜像组。';
+        push({ id: 'hotfix-images', label: '完整热修镜像', status: bundle.ok ? 'pass' : 'fail', blocking: !bundle.ok,
+          message: bundle.ok ? bundle.message : `${recovery} ${bundle.message}` });
+      }
     }
 
     const previewUrl = input.previewUrl || '';
