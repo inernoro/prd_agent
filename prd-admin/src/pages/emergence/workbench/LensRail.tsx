@@ -115,10 +115,13 @@ export function LensRail() {
       <dl className="emw-lens-from">{tip.held.lens && <><dt>类别</dt><dd>{(tip.held.lens.kinds?.length ? tip.held.lens.kinds : ['weigh' as const]).map(kindLabel).join('、')}{tip.held.lens.kindsGuessed && '（自动归的）'}</dd></>}<dt>出自</dt><dd>{tip.held.from.place}</dd>{tip.held.from.view && <><dt>观点</dt><dd>{tip.held.from.view}</dd></>}</dl><small>拖到一条方向上，或点一下再点方向</small></div>}
     {drag && <div className="emw-lens-ghost" style={{ left: drag.x, top: drag.y }} aria-hidden="true"><Art held={drag.held} /><span>{drag.held.title}</span>{drag.over && <em>追问「{drag.over}」</em>}</div>}
     {sorting && (() => { const lens = lenses.find((l) => l.id === sorting.id); if (!lens) return null; const now = lens.kinds?.length ? lens.kinds : [kindOf(lens)];
-      const flip = (k: EmergenceLensKind) => { const next = now.includes(k) ? now.filter((x) => x !== k) : [...now, k].slice(-3); if (next.length) void setLensKinds(lens.id, next); };
+      const flip = (k: EmergenceLensKind) => {
+        const next = now.includes(k) ? now.filter((x) => x !== k) : [...now, k];
+        if (next.length >= 1 && next.length <= 3) void setLensKinds(lens.id, next);
+      };
       return <div className="emw-kind-menu" role="group" aria-label={`「${lens.title}」属于哪几类`} data-testid="kind-menu" style={{ top: Math.min(sorting.top, window.innerHeight - 330), left: sorting.left }}>
         <b>「{lens.title}」属于哪几类</b><small>最多三类，第一类决定卡上的动效{lens.kindsGuessed ? '。现在是按内容自动归的' : ''}</small>
-        {KIND_ORDER.map((k) => <button type="button" key={k} data-kind-tone={k} data-testid="kind-option" data-kind={k} aria-pressed={now.includes(k)} disabled={now.length === 1 && now.includes(k)} onClick={() => flip(k)}>
+        {KIND_ORDER.map((k) => <button type="button" key={k} data-kind-tone={k} data-testid="kind-option" data-kind={k} aria-pressed={now.includes(k)} disabled={now.includes(k) ? now.length === 1 : now.length >= 3} onClick={() => flip(k)}>
           <i aria-hidden>{now.includes(k) ? <Check size={12} /> : null}</i><span><strong>{kindLabel(k)}</strong><em>{PROBE_KINDS[k].does}</em></span></button>)}
       </div>; })()}
     {adding && <LensDialog files={adding.files} onClose={() => setAdding(undefined)} />}

@@ -80,7 +80,7 @@ type Workbench = {
   setSystem: (on: boolean) => Promise<void>;
   ask: (question: string) => Promise<void>;
   launch: () => Promise<void>;
-  grow: (input: StartEmergenceRunInput) => Promise<void>;
+  grow: (input: StartEmergenceRunInput) => Promise<boolean>;
   stop: () => Promise<void>;
   editNode: (nodeId: string, change: UpdateEmergenceNodeInput) => Promise<void>;
   /** 记下或去掉一句一直带着的话 */
@@ -283,7 +283,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
       set({ reading: undefined, settling: false });
       await start({ kind: 'launch', picked, focus: session.focus });
     },
-    grow: async (input) => { await start(input); },
+    grow: start,
     stop: async () => {
       const run = active(get().session.run);
       if (!run) return;

@@ -16,8 +16,8 @@ import type { ImageAsset } from '@/services/contracts/visualAgent';
 import type { ModelGroupForApp } from '@/types/modelGroup';
 import { useSession, useWorkbench } from './store';
 
-/** 关掉再打开还在画的那一张：服务端照常画完，回来接着等 */
-const drawing = new Map<string, { runId: string; at: number }>();
+/** 同一张海报的创建请求在关闭弹窗后仍可能在路上。 */
+const submitting = new Map<string, Promise<Awaited<ReturnType<typeof createWorkspaceImageGenRun>>>>();
 const POLL_MS = 3000;
 
 /** 做成海报就在这一页：写好的要求可以改，点「画出来」，画好的就在旁边看 */
@@ -38,7 +38,11 @@ function PosterBody({ work, workspaceId }: { work: EmergenceWork; workspaceId: s
   const [size, setSize] = useState<string>();
   const [pictures, setPictures] = useState<ImageAsset[]>();
   const [shown, setShown] = useState<string>();
-  const [run, setRun] = useState(drawing.get(work.id));
+  const [run, setRun] = useState<string>();
+  const [sending, setSending] = useState(false);
+  const [checking, setChecking] = useState(true);
+  const [checkAttempt, setCheckAttempt] = useState(0);
+  const [startedAt, setStartedAt] = useState(Date.now);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
   const close = () => useWorkbench.getState().patch({ trying: undefined });
@@ -49,11 +53,38 @@ function PosterBody({ work, workspaceId }: { work: EmergenceWork; workspaceId: s
     const result = await getVisualAgentWorkspaceDetail({ id: workspaceId, messageLimit: 1, assetLimit: 60 });
     if (!result.success) { setError(result.error?.message ?? '画过的海报暂时读不出来'); return; }
     setPictures([...(result.data.assets ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    return result.data;
   }, [workspaceId]);
   useEffect(() => {
-    void load();
+    let alive = true;
+    void (async () => {
+      const pending = await submitting.get(workspaceId);
+      if (!alive) return;
+      const detail = await load();
+      if (!alive) return;
+      const runId = pending?.success ? pending.data.runId : undefined;
+      if (runId) {
+        setRun(runId);
+      } else if (detail?.canvas?.payloadJson) {
+        // 工作台详情会用服务端仍在执行的任务补齐画布快照。
+        try {
+          const snapshot = JSON.parse(detail.canvas.payloadJson) as { elements?: Array<{ kind?: string; status?: string; runId?: string; src?: string }> } | null;
+          const active = Array.isArray(snapshot?.elements)
+            ? [...snapshot.elements].reverse().find((item) => item?.kind === 'image' && item.status === 'running' && !item.src && typeof item.runId === 'string')
+            : undefined;
+          setRun(active?.runId);
+        } catch {
+          setError('暂时无法确认海报任务状态，请重试读取。');
+          setPictures(undefined);
+        }
+      }
+      setChecking(false);
+    })();
+    return () => { alive = false; };
+  }, [workspaceId, load, checkAttempt]);
+  useEffect(() => {
     void getVisualAgentImageGenModels().then((r) => setPools(r.success ? r.data ?? [] : []));
-  }, [load]);
+  }, []);
   const model = useMemo(() => pools && selectVisualModel(buildVisualAgentModelOptions(pools), true), [pools]);
   useEffect(() => {
     if (!model?.modelName) return;
@@ -72,39 +103,65 @@ function PosterBody({ work, workspaceId }: { work: EmergenceWork; workspaceId: s
     const clock = window.setInterval(() => setNow(Date.now()), 1000);
     void (async () => {
       while (alive) {
-        await new Promise((r) => window.setTimeout(r, POLL_MS));
+        const result = await getImageGenRun({ runId: run, includeItems: true, includeImages: true });
         if (!alive) return;
-        const result = await getImageGenRun({ runId: run.runId, includeItems: true, includeImages: true });
-        if (!alive || !result.success || !result.data?.run) continue;
-        const { status } = result.data.run;
-        if (status !== 'Completed' && status !== 'Failed' && status !== 'Cancelled') continue;
-        drawing.delete(work.id); setRun(undefined);
-        if (status === 'Completed') {
-          const url = result.data.items?.find((i) => i.url)?.url;
-          await load();
-          if (url) setShown(url);
-          void useWorkbench.getState().refresh();
-        } else setError(status === 'Cancelled' ? '这次停下了，没有画完。可以再画一次。' : result.data.items?.find((i) => i.errorMessage)?.errorMessage ?? '这次没有画出来，可以再画一次。');
-        return;
+        if (result.success && result.data.run) {
+          const { status, createdAt } = result.data.run;
+          const started = Date.parse(createdAt);
+          if (Number.isFinite(started)) setStartedAt(started);
+          if (status === 'Completed') {
+            const url = result.data.items?.find((i) => i.url)?.url;
+            await load();
+            if (!alive) return;
+            if (url) setShown(url);
+            setRun(undefined);
+            void useWorkbench.getState().refresh();
+            return;
+          }
+          if (status === 'Failed' || status === 'Cancelled') {
+            setError(status === 'Cancelled' ? '这次停下了，没有画完。可以再画一次。' : result.data.items?.find((i) => i.errorMessage)?.errorMessage ?? '这次没有画出来，可以再画一次。');
+            setRun(undefined);
+            return;
+          }
+        } else if (!result.success && result.error?.code === 'IMAGE_GEN_RUN_NOT_FOUND') {
+          setError('这次海报任务已找不到，可以再画一次。');
+          setRun(undefined);
+          return;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, POLL_MS));
       }
     })();
     return () => { alive = false; window.clearInterval(clock); };
-  }, [run, work.id, load]);
+  }, [run, load]);
 
   const text = prompt?.trim() ?? '';
-  const ready = Boolean(model && size && text) && !run;
+  const busy = checking || sending || Boolean(run);
+  const ready = Boolean(model && size && text && pictures) && !busy;
   const draw = async () => {
-    if (!model || !size || !text) return;
+    if (!ready || !model || !size || submitting.has(workspaceId)) return;
     setError('');
-    const key = `emw_${Date.now().toString(36)}`, [w, h] = size.split('x').map(Number);
-    const result = await createWorkspaceImageGenRun({
+    setSending(true);
+    const key = `emw_${crypto.randomUUID()}`, [w, h] = size.split('x').map(Number);
+    const request = createWorkspaceImageGenRun({
       id: workspaceId,
       input: { prompt: text, targetKey: key, x: (pictures?.length ?? 0) * ((w || 1024) + 48), y: 0, w: w || 1024, h: h || 1024, platformId: 'logical-model', modelId: model.modelName, size, responseFormat: 'url', expectedImageRefCount: 0, userMessageContent: `(@size:${size}) ${text}` },
       idempotencyKey: `imRun_${workspaceId}_${key}`,
     });
-    if (!result.success || !result.data?.runId) { setError(result.success ? '没有开始画，请再试一次。' : result.error?.message ?? '没有开始画，请再试一次。'); return; }
-    const next = { runId: result.data.runId, at: Date.now() };
-    drawing.set(work.id, next); setNow(Date.now()); setRun(next);
+    submitting.set(workspaceId, request);
+    try {
+      const result = await request;
+      if (!result.success || !result.data?.runId) {
+        setError(result.success ? '没有开始画，请再试一次。' : result.error?.message ?? '没有开始画，请再试一次。');
+        return;
+      }
+      const now = Date.now();
+      setNow(now);
+      setStartedAt(now);
+      setRun(result.data.runId);
+    } finally {
+      submitting.delete(workspaceId);
+      setSending(false);
+    }
   };
   const refine = () => { const path = WORK_REGISTRY.poster.path?.(work); if (!path) return; leaveEmergence(work); navigate(path); };
 
@@ -113,9 +170,9 @@ function PosterBody({ work, workspaceId }: { work: EmergenceWork; workspaceId: s
   return <ResponsiveDialog open onOpenChange={(open) => { if (!open) close(); }} title={`做成海报「${work.title}」`} maxWidth={900} mobileHeight="full" content={
     <div className="emw-poster" data-testid="poster-sheet">
       <div className="emw-poster-stage">
-        {run ? <div className="emw-poster-wait" style={frame} role="status" data-testid="poster-drawing"><MapSpinner size={22} /><b>正在画</b><span>已等 {Math.max(0, Math.round((now - run.at) / 1000))} 秒，关掉也会画完</span></div>
+        {run || sending ? <div className="emw-poster-wait" style={frame} role="status" data-testid="poster-drawing"><MapSpinner size={22} /><b>{run ? '正在画' : '正在提交绘制'}</b>{run && <span>已等 {Math.max(0, Math.round((now - startedAt) / 1000))} 秒，关掉也会画完</span>}</div>
           : current ? <img src={current} alt={`海报：${work.title}`} data-testid="poster-preview" />
-            : <div className="emw-poster-wait" style={frame}>{pictures ? <span>还没画。看一眼要画什么，点「画出来」</span> : <MapSpinner size={20} />}</div>}
+            : <div className="emw-poster-wait" style={frame}>{checking ? <MapSpinner size={20} /> : pictures ? <span>还没画。看一眼要画什么，点「画出来」</span> : null}</div>}
         {(pictures?.length ?? 0) > 1 && <div className="emw-poster-thumbs" role="group" aria-label="最近画的几张">{pictures!.slice(0, 8).map((p) => (
           <button type="button" key={p.id} data-testid="poster-thumb" aria-pressed={p.url === current} onClick={() => setShown(p.url)}><img src={p.url} alt="" /></button>))}</div>}
       </div>
@@ -126,7 +183,9 @@ function PosterBody({ work, workspaceId }: { work: EmergenceWork; workspaceId: s
           <select data-testid="poster-size" value={size} onChange={(e) => setSize(e.target.value)}>{sizes.map((s) => <option key={s.size} value={s.size}>{s.aspectRatio}（{s.size}）</option>)}</select></label>}
         {error && <p className="emw-error" role="alert">{error}</p>}
         <div className="emw-poster-actions">
-          <Button variant="primary" data-testid="poster-draw" disabled={!ready} onClick={() => void draw()}>{run ? <MapSpinner size={14} /> : <Sparkles size={15} />}{pictures?.length ? '再画一张' : '画出来'}</Button>
+          {!pictures && !busy
+            ? <Button variant="primary" onClick={() => { setError(''); setChecking(true); setCheckAttempt((n) => n + 1); }}>重试读取海报</Button>
+            : <Button variant="primary" data-testid="poster-draw" disabled={!ready} onClick={() => void draw()}>{busy ? <MapSpinner size={14} /> : <Sparkles size={15} />}{pictures?.length ? '再画一张' : '画出来'}</Button>}
           <Button variant="ghost" size="sm" data-testid="poster-refine" onClick={refine}>去视觉创作细改</Button>
         </div>
         <small>{model ? `用「${model.name}」画，写在海报上的原文和不能出现的话会自动带上` : pools ? '现在没有能用的生图模型，请联系管理员' : '正在读取生图模型'}</small>

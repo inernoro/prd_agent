@@ -287,6 +287,93 @@ test('做成海报就在涌现页里画：要求已写好，默认竖版，画�
   expect(new URL(page.url()).pathname).toBe('/emergence');
 });
 
+test('合成好想法失败，袋子开放并保留选中的两条', async ({ page }) => {
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-map');
+  const keep = (direction: string) => page.locator(`.react-flow__node[data-id="${direction}"]`).getByTestId('keep');
+  for (const direction of ['a', 'b']) {
+    await expect(keep(direction)).toBeAttached();
+    await keep(direction).evaluate((button: HTMLButtonElement) => button.click());
+    await expect(keep(direction)).toHaveAttribute('aria-pressed', 'true');
+  }
+  await page.getByTestId('bag').click();
+  const bag = page.getByTestId('bag-panel');
+  const choices = bag.getByTestId('bag-item');
+  await choices.nth(0).click();
+  await choices.nth(1).click();
+  const responsePromise = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/trees/t-map/runs'));
+  await bag.getByTestId('bag-join').click();
+  const response = await responsePromise;
+  expect(response.request().postDataJSON()).toMatchObject({ kind: 'combine', nodeIds: ['a', 'b'] });
+  await expect(bag.getByTestId('bag-join')).toBeEnabled();
+  await expect(bag.locator('[data-testid="bag-item"][aria-pressed="true"]')).toHaveCount(2);
+});
+
+test('论点已有三类时保留原来的第一类，要先移除一类才能换', async ({ page }) => {
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-map');
+  await page.getByTestId('deck-pick').click();
+  await page.getByRole('menuitemradio', { name: /我的评分表/ }).click();
+  const settings = page.getByRole('button', { name: '改「换成反对者」属于哪几类推演' });
+  await settings.evaluate((button: HTMLButtonElement) => button.click());
+  const option = (kind: string) => page.locator(`[data-testid="kind-option"][data-kind="${kind}"]`);
+  await option('weigh').click();
+  await expect(option('weigh')).toHaveAttribute('aria-pressed', 'true');
+  await expect(option('break')).toBeDisabled();
+  await expect(option('attack')).toHaveAttribute('aria-pressed', 'true');
+  await option('guard').click();
+  await expect(option('break')).toBeEnabled();
+  await option('break').click();
+  await expect(option('break')).toHaveAttribute('aria-pressed', 'true');
+  await expect(option('attack')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('待处理数包括原点追问，点击能打开原点里的问题', async ({ page }) => {
+  await installEmergenceFixture(page, { withOriginProbe: true });
+  await page.goto('/emergence?tree=t-map');
+  const todo = page.getByTestId('todo');
+  await expect(todo).toHaveText('待处理 2');
+  await todo.click();
+  await expect(page.getByTestId('origin-panel').getByTestId('probe')).toContainText('原点还有一个问题');
+});
+
+test('海报提交未返回时，连续点击只发起一次生成', async ({ page }) => {
+  await installEmergenceFixture(page, { posterSubmitMs: 900 });
+  await page.goto('/emergence?tree=t-map');
+  const requests: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/image-gen/runs')) requests.push(r.url());
+  });
+  await page.locator(`${id('work-node')}[data-kind="poster"]`).first().click();
+  const draw = page.getByTestId('poster-draw');
+  await expect(draw).toBeEnabled();
+  await draw.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(draw).toBeDisabled({ timeout: 500 });
+  await expect(page.getByTestId('poster-preview')).toBeVisible({ timeout: 15000 });
+  expect(requests).toHaveLength(1);
+});
+
+test('生成海报时刷新，重开后跟进原任务直至显示图片', async ({ page }) => {
+  await installEmergenceFixture(page, { posterDrawMs: 6000 });
+  await page.goto('/emergence?tree=t-map');
+  const poster = page.locator(`${id('work-node')}[data-kind="poster"]`).first();
+  const requests: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/image-gen/runs')) requests.push(r.url());
+  });
+  await poster.click();
+  await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/image-gen/runs')),
+    page.getByTestId('poster-draw').click(),
+  ]);
+  await page.reload();
+  await poster.click();
+  await expect(page.getByTestId('poster-drawing')).toContainText('正在画', { timeout: 3000 });
+  await expect(page.getByTestId('poster-draw')).toBeDisabled();
+  await expect(page.getByTestId('poster-preview')).toBeVisible({ timeout: 15000 });
+  expect(requests).toHaveLength(1);
+});
+
 test('放开了想先问一句往哪放开：写了就带上，不写照旧', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installEmergenceFixture(page);

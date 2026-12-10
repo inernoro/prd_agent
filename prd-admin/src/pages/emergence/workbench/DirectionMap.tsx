@@ -276,7 +276,10 @@ function MapBar({ expandAll, onJump }: { expandAll: boolean; onJump: (id: string
   const { grow, patch, setExpandAll } = useWorkbench.getState();
   const combos = session.directions.filter(d => d.kind === 'combo').length, dreams = session.directions.filter(d => d.kind === 'dream').length;
   const pairs = openPairs(session).length, run = growingRun(session), busy = waiting || Boolean(run), own = session.canEdit;
-  const open = session.probes.filter(p => p.state === 'open' && session.directions.some(d => d.id === p.nodeId));
+  const targets = new Set(session.directions.map(d => d.id));
+  const originId = session.origin?.id;
+  if (originId) targets.add(originId);
+  const open = session.probes.filter(p => p.state === 'open' && targets.has(p.nodeId));
   const kept = session.directions.filter(d => d.kept).length;
   const [dreaming, setDreaming] = useState(false);
   return <aside className="emw-tree emw-mapbar" aria-label="这棵树" data-testid="tree-card">
@@ -284,7 +287,7 @@ function MapBar({ expandAll, onJump }: { expandAll: boolean; onJump: (id: string
       onClick={() => void grow({ kind: 'combine' })}>{run?.kind === 'combine' ? <MapSpinner size={13} /> : <Shuffle size={14} aria-hidden />}{combos ? '把新方向也接起来' : '把方向接起来'}</button>}
     {own && <button type="button" data-testid="mix-dream" disabled={busy} title={dreams ? `已有 ${dreams} 个设想，再想一个` : '先不管现在能不能做到'}
       onClick={() => setDreaming(true)}>{run?.kind === 'dream' ? <MapSpinner size={13} /> : <Sparkles size={14} aria-hidden />}放开了想</button>}
-    {open.length > 0 && <button type="button" className="emw-todo" data-testid="todo" title="追问出来、还没处理的问题。点一下跳到那张卡" onClick={() => onJump(open[0].nodeId)}><i aria-hidden />待处理 {open.length}</button>}
+    {open.length > 0 && <button type="button" className="emw-todo" data-testid="todo" title="追问出来、还没处理的问题。点一下跳到那张卡" onClick={() => onJump(open[0].nodeId === originId ? ORIGIN : open[0].nodeId)}><i aria-hidden />待处理 {open.length}</button>}
     <span className="emw-mapbar-gap" />
     <button type="button" data-testid="expand-toggle" aria-pressed={expandAll} title={expandAll ? '只看选中的那一支，其余收起' : '每一支都展开'} onClick={() => setExpandAll(!expandAll)}>
       {expandAll ? <ChevronsDownUp size={14} aria-hidden /> : <ChevronsUpDown size={14} aria-hidden />}{expandAll ? '只看选中的这一支' : '全部展开'}</button>
@@ -301,7 +304,12 @@ function Bag({ onJump }: { onJump: (id: string) => void }) {
   const [picked, setPicked] = useState<string[]>([]);
   const chosen = picked.filter(id => kept.some(d => d.id === id)), busy = waiting || Boolean(runningOf(session));
   const plan = async () => { const work = session.works.find(w => w.nodeId === chosen[0] && w.kind === 'plan') ?? await make(chosen[0], 'plan'); if (work) { patch({ bagOpen: false }); void open(work); } };
-  const join = async () => { await grow({ kind: 'combine', nodeIds: chosen }); setPicked([]); patch({ bagOpen: false }); };
+  const join = async () => {
+    if (await grow({ kind: 'combine', nodeIds: chosen })) {
+      setPicked([]);
+      patch({ bagOpen: false });
+    }
+  };
   return <section className="emw-bag" data-testid="bag-panel" aria-label="好想法">
     <header><h2>好想法 · {kept.length}</h2><button type="button" aria-label="收起" onClick={() => patch({ bagOpen: false })}><X size={15} /></button></header>
     {kept.length ? <ul>{kept.map(d => { const on = chosen.includes(d.id); return <li key={d.id} data-planet={planetOf(session, d)}>
