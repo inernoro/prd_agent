@@ -44,4 +44,5 @@ ARG BUILD_TIME_UTC=""
 ENV GIT_COMMIT=$GIT_COMMIT
 ENV BUILD_TIME_UTC=$BUILD_TIME_UTC
 COPY --from=build /app/publish .
-ENTRYPOINT ["dotnet", "PrdAgent.Api.dll"]
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/map-api-entrypoint
+ENTRYPOINT ["/usr/local/bin/map-api-entrypoint"]
