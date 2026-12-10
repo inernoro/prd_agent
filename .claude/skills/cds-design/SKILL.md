@@ -41,10 +41,11 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「发�
 1. **找到稿件**：读设计接入清单，按 `designKey`（`<模块>/<稿件>`）匹配。匹配到就同稿续版，没有就新建（`cdscli design scaffold`）。
 2. **从 CDS 读上下文**：未关闭的评论、实施反馈、验收结果、实施基线。续版先读原稿「记录 → 反馈和资料」，包括已结案的业务变更。将已确认的实施行为沿用到原型和验收项，交付说明引用原反馈编号。需要改动已确认的行为时，先在原线程澄清并记录结论。
    - 续版动手前先对齐：`node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录>`。别人（包括实现方）在你之前发过版本时，它从 CDS 取回缺的版本并登记；加 `--merge` 合并进你手上的稿子。不跳号，不覆盖别人的版本。
-3. **出稿**：按 [设计闭环](../cds/reference/design-loop.md#三出稿) 先分大小。小改直接改；大改先定下五件事，重大视觉给 2 到 4 套能玩的样张挑一次，再打通一条最短的真实路径，走通了才铺开。`design.json` 写目标、验收项、画面、演示数据和 `modelOutputs`，验收计划按接入清单的 `acceptancePolicy` 填。
+3. **出稿**：按 [设计闭环](../cds/reference/design-loop.md#三出稿) 先分大小。小改直接改；大改先定下五件事，重大视觉给 2 到 4 套能玩的样张挑一次，再打通一条最短的真实路径，走通了才铺开。
+   - **样张放临时区**：方向稿、A/B/C 对比、还在讨论的想法，用 `node <技能根>/cds/scripts/design/release.mjs scratch --workspace-credential --dir design/<目录> --label A` 传进 CDS「设计 → 临时区」，把临时区地址交给用户挑和评论。临时区不过自检、不跑门禁、不登记版本，只拒绝凭据、真实邮箱、本部署站点和超过 3.8 MiB 的原型；想法用 `cdscli design scratch edit`，评论用 `cdscli design scratch comment`，过程自动记下。临时区不算交付：不能定稿、签收或交接，选定方向后照常走下面的门禁和发布。`design.json` 写目标、验收项、画面、演示数据和 `modelOutputs`，验收计划按接入清单的 `acceptancePolicy` 填。
 4. **门禁**：`node <技能根>/cds/scripts/design/release.mjs check --workspace-credential --dir design/<目录> --checkout <检出>`。一条命令查完画面的各种状态和机器、交接场景、真实模型和全部规则，并生成 `交接清单.md`。被驳回就按编号改完重跑，**没过之前不请用户看**。
 5. **私有发布**：`cdscli --workspace-credential design publish --private`，回读核对版本和来源提交。
-6. **登记**：`release.mjs register --workspace-credential --dir design/<目录> --commit <来源提交>`。用自检通过的主机和项目核对稿件地址。使用已通过默认 CLI 自检的环境授权时，在同一环境省略该标志。
+6. **登记**：`release.mjs register --workspace-credential --dir design/<目录> --commit <来源提交>`。用自检通过的主机和项目核对稿件地址。使用已通过默认 CLI 自检的环境授权时，在同一环境省略该标志。 这一版来自临时稿时，再用 `cdscli --workspace-credential design scratch promote <TMP-编号> --design <稿件编号> --version <版本号>` 登记转正。
 7. **程序交接检查**：`register` 会等 CDS 跑完。机器忙时 CDS 自己排队重试，不用点；同一步连着失败两次才是稿件的问题，在同稿修正。
 8. **交接**：在实施反馈线程回复，指向 `交接清单.md`，请实现方按验收项编号逐条回复。交接只走 CDS，不让用户转述。
 

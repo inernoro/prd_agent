@@ -22,6 +22,12 @@
 //     任何一条不满足就不登记：这一版不算完成。
 //     第一次登记（首发后，或给已有稿件补登记）要带 --design；给已有稿件补登记时再加 --version <已发布的最新版>。
 //
+//   node release.mjs scratch  [--workspace-credential] [--dir <稿件目录>] [--id <TMP-编号>] [--label A] [--note "<这一稿想试什么>"]
+//     发非正式版本（临时区）：给人看方向、收反馈，不算交付。不跑自检、不过门禁、不登记 versions.json，也不占正式版本号。
+//     把 design.json 指向的原型（默认 dist/index.html）作为新的一稿传进临时区；没带 --id 时先按 design.json 的标题新建一份。
+//     CDS 只拒绝凭据、真实邮箱和本部署站点（和 G-08 同一份判据）以及超过 3.8 MiB 的原型。
+//     要交付时照常走 check → publish → register；发布成功后用 cdscli design scratch promote 登记转正。
+//
 // 退出码：0 成功；1 门禁驳回或核对不一致；2 参数错误。
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -85,6 +91,28 @@ if (command === 'sync') {
     : '门禁通过。首发：cdscli --workspace-credential design publish --private --intent create --design-key <模块>/<稿件> --dir ' + rel + ' --note "<本版修改>"（或按已有稿件的接入口令续版）');
   console.log('沿用默认 CLI 自检通过的环境凭据时，在同一环境执行并省略 --workspace-credential。');
   console.log(`发布成功后：node ${path.join(tools, 'release.mjs').split(path.sep).join('/')} register --workspace-credential --dir ${rel} --commit <来源提交>${registry.design ? '' : ' --design <发布结果里的稿件编号>'}${last ? '' : ' [--version <已发布的最新版，仅补登记时>]'}`);
+} else if (command === 'scratch') {
+  /* 非正式版本：不读 checks/result.json，不跑 gate.mjs，不碰 versions.json 和 changes/ */
+  const manifest = JSON.parse(readFileSync(path.join(dir, 'design.json'), 'utf8'));
+  const prototype = path.join(dir, typeof manifest.prototype === 'string' ? manifest.prototype : 'dist/index.html');
+  if (!existsSync(prototype)) fail(`没有原型 ${path.relative(process.cwd(), prototype)}：先用 prototype-build.mjs 构建`);
+  const cli = (args) => {
+    const out = spawnSync(process.env.CDSCLI_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3'),
+      ['-I', '-X', 'utf8', process.env.CDS_DESIGN_CLI ?? path.join(tools, '..', '..', 'cli', 'cdscli.py'),
+        ...(argv.includes('--workspace-credential') ? ['--workspace-credential'] : []), 'design', 'scratch', ...args],
+      { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 26 });
+    if (out.status !== 0) fail((out.stderr || out.stdout || '').trim() || 'cdscli design scratch 失败', 1);
+    try { return JSON.parse(out.stdout).data; } catch { return undefined; }
+  };
+  let id = opt('id');
+  if (!id) {
+    const title = typeof manifest.title === 'string' && manifest.title.trim() ? manifest.title.trim().slice(0, 120) : path.basename(dir);
+    id = cli(['create', '--title', title, '--notes', opt('note') ?? '', ...(registry.design ? ['--design', registry.design] : [])])?.result?.itemId;
+    if (!id) fail('临时区没有返回临时稿编号', 1);
+  }
+  const uploaded = cli(['upload', id, '--html', prototype, ...(opt('label') ? ['--label', opt('label')] : []), ...(opt('note') ? ['--note', opt('note')] : [])]);
+  console.log(`已传入临时区 ${id} 第 ${uploaded?.result?.number ?? '?'} 稿（非正式，不算交付）。在 CDS 设计页点「临时区」查看和评论。`);
+  console.log(`再传一稿：node ${path.join(tools, 'release.mjs').split(path.sep).join('/')} scratch --dir ${path.relative(process.cwd(), dir).split(path.sep).join('/') || '.'} --id ${id} --label <B>`);
 } else if (command === 'register') {
   const commit = String(opt('commit') ?? '');
   if (!/^[0-9a-f]{7,40}$/.test(commit)) fail('register 需要 --commit <来源提交>');
@@ -177,5 +205,5 @@ if (command === 'sync') {
     ? `稿件地址：${String(host).replace(/\/+$/, '')}/design?project=${encodeURIComponent(project)}&design=${encodeURIComponent(design)}&version=${version}`
     : '没有拿到 CDS 地址或项目编号（CDS_HOST、CDS_PROJECT_ID 或 .cds/credentials.json），稿件地址请从 cdscli design list 的结果里取，并交给用户。');
 } else {
-  fail('用法：node release.mjs sync [--workspace-credential] [--dir <稿件目录>] [--merge]\n      node release.mjs check [--dir <稿件目录>] [--full 1,11]\n      node release.mjs register [--workspace-credential] --commit <来源提交> [--design <稿件编号>] [--version <N>] [--dir <稿件目录>]');
+  fail('用法：node release.mjs scratch [--workspace-credential] [--dir <稿件目录>] [--id <TMP-编号>] [--label A] [--note <说明>]\n      node release.mjs sync [--workspace-credential] [--dir <稿件目录>] [--merge]\n      node release.mjs check [--dir <稿件目录>] [--full 1,11]\n      node release.mjs register [--workspace-credential] --commit <来源提交> [--design <稿件编号>] [--version <N>] [--dir <稿件目录>]');
 }

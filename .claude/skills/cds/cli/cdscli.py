@@ -4691,6 +4691,79 @@ def _design_control_state() -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _design_scratch(args: argparse.Namespace, request: Any) -> None:
+    """临时区：只拒绝凭据、真实邮箱和本部署站点（服务端判定），不要求自检、门禁或版本登记。"""
+    op, item = args.op, args.id
+    if op not in ("list", "create") and not item:
+        die(f"design scratch {op} 需要临时稿编号")
+    path = "/scratch" + ("/" + urllib.parse.quote(item, safe="") if item and op != "create" else "")
+    request_id = args.request_id or secrets.token_hex(18)
+
+    def notes() -> str | None:
+        if args.notes_file:
+            try:
+                return Path(args.notes_file).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                die("无法读取想法文件，请提供 UTF-8 文本")
+        return args.notes
+
+    def post(endpoint: str, body: dict) -> None:
+        ok(request("POST", path + endpoint, {**body, "requestId": request_id}, retry_id=request_id))
+
+    if op == "list":
+        ok(request("GET", "/scratch"))
+    elif op == "show":
+        ok(request("GET", path, artifact_receipt=True))
+    elif op == "create":
+        if not args.title:
+            die("design scratch create 需要 --title")
+        body: dict[str, Any] = {"title": args.title, "notes": notes() or ""}
+        if args.design_key:
+            body["designKey"] = args.design_key
+        if args.design:
+            body["designId"] = args.design
+        post("", body)
+    elif op == "edit":
+        text = notes()
+        if args.title is None and text is None:
+            die("design scratch edit 需要 --title 或 --notes / --notes-file")
+        current = request("GET", path, artifact_receipt=True)
+        body = {"baseRevision": current.get("revision")}
+        if args.title is not None:
+            body["title"] = args.title
+        if text is not None:
+            body["notes"] = text
+        post("/edit", body)
+    elif op == "upload":
+        if not args.html:
+            die("design scratch upload 需要 --html <单文件 HTML>")
+        try:
+            html = Path(args.html).read_bytes()
+        except OSError:
+            die("无法读取原型文件")
+        if len(html) > 3_984_588:
+            die("原型超过 3.8 MiB：用 scripts/design/prototype-build.mjs 构建单文件原型，或去掉无关大图", code=2, extra={"gate": "G-09"})
+        try:
+            body = {"html": html.decode("utf-8")}
+        except UnicodeDecodeError:
+            die("原型须为 UTF-8 编码的 HTML")
+        if args.label:
+            body["label"] = args.label
+        if args.note:
+            body["note"] = args.note
+        post("/versions", body)
+    elif op == "comment":
+        if not args.body:
+            die("design scratch comment 需要 --body")
+        post("/comments", {"body": args.body, **({"versionNumber": args.on} if args.on else {})})
+    elif op in ("archive", "reopen"):
+        post("/status", {"status": "archived" if op == "archive" else "open"})
+    elif op == "promote":
+        if not args.design or not args.version:
+            die("design scratch promote 需要 --design <稿件编号> --version <正式版本号>；正式版本先用 release.mjs check 走完整门禁和真人自检后发布")
+        post("/promote", {"designId": args.design, "version": args.version})
+
+
 def cmd_design_workspace(args: argparse.Namespace) -> None:
     bound = os.environ.get("CDS_PROJECT_ID", "").strip()
     project = (args.project or bound).strip()
@@ -4761,6 +4834,9 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         return "data:image/png;base64," + base64.b64encode(content).decode("ascii")
 
     action = args.design_action
+    if action == "scratch":
+        _design_scratch(args, request)
+        return
     if action == "intake":
         intake = request("GET", "/intake")
         if intake.get("protocolVersion") != 1:
@@ -5514,6 +5590,26 @@ def _register_design_parser(sub: Any) -> None:
     preview.add_argument("--screen", help="画面编号，默认第一张")
     preview.add_argument("--theme", choices=("light", "dark"), default="light")
     preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
+    scratch = design.add_parser("scratch", help="临时区：写想法、传方向稿、评论，不算交付、不过门禁自检")
+    scratch.set_defaults(func=cmd_design_workspace)
+    scratch.add_argument("op", choices=("list", "show", "create", "edit", "upload", "comment", "archive", "reopen", "promote"),
+                         help="list 列出；show 读一份；create 新建；edit 改标题或想法；upload 传一稿 HTML；comment 评论；archive/reopen 收起或重开；promote 登记已正式发布的版本")
+    scratch.add_argument("id", nargs="?", help="临时稿编号 TMP-xxxxxxxx（create、list 不填）")
+    scratch.add_argument("--project", help="默认使用当前仓库绑定的项目")
+    scratch.add_argument("--host", help="使用 --workspace-credential 时核对已绑定的 CDS 主机")
+    scratch.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
+    scratch.add_argument("--request-id")
+    scratch.add_argument("--title")
+    scratch.add_argument("--notes", help="想法正文；长文用 --notes-file")
+    scratch.add_argument("--notes-file", help="从文件读想法正文（UTF-8）")
+    scratch.add_argument("--design-key", help="create：关联的设计接入标识 模块/稿件")
+    scratch.add_argument("--design", help="create：关联已有稿件；promote：已正式发布的稿件编号")
+    scratch.add_argument("--version", type=int, help="promote：已正式发布的版本号")
+    scratch.add_argument("--html", help="upload：单文件 HTML 原型，例如 dist/index.html")
+    scratch.add_argument("--label", help="upload：这一稿的标签，例如 A")
+    scratch.add_argument("--note", help="upload：这一稿的说明")
+    scratch.add_argument("--body", help="comment：评论内容")
+    scratch.add_argument("--on", type=int, help="comment：针对第几稿")
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
     for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):

@@ -10,14 +10,16 @@ import type { DesignReviewer } from '../shared/design-workspace.js';
 
 const route = '/projects/:projectId/design';
 const readVersion = (value: unknown) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
-const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff))?\/?$/i;
+const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|scratch(?:\/[^/]+(?:\/(?:edit|versions(?:\/[^/]+)?|comments|status|promote))?)?))?\/?$/i;
 export function normalizedDesignPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0];
   if (/^(?:\/_cds)?\/api\/auth\/design\/notices\/?$/i.test(path)) return '/api/auth/design/notices';
   const match = path.match(normalize);
   if (!match) return undefined;
   return '/api/projects/:projectId/design' + (match[1] ? '/' + match[1].toLowerCase().replace(/^artifacts\/.+$/, 'artifacts/:artifactId')
-    .replace(/^shares\/[^/]+\/handoff$/, 'shares/:preparationId/handoff') : '');
+    .replace(/^shares\/[^/]+\/handoff$/, 'shares/:preparationId/handoff')
+    .replace(/^scratch\/[^/]+(\/versions\/[^/]+|\/[a-z]+)?$/, (_whole, tail: string | undefined) =>
+      'scratch/:itemId' + (tail?.startsWith('/versions/') ? '/versions/:number' : tail ?? '')) : '');
 }
 
 export function createDesignWorkspaceRouter(deps: {

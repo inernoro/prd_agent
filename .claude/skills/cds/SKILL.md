@@ -435,6 +435,8 @@ $CLI debt stats
 
 出稿按 [设计闭环](reference/design-loop.md#三出稿)：先分大小，重大视觉给几套能玩的样张挑一次，先打通最短的真实路径。发布只走两条程序命令：`node scripts/design/release.mjs check --dir design/<目录>` 查完全部规则（G-01 至 G-14），被驳回就按编号修改；发布成功后 `release.mjs register --commit <来源提交>`。没过检查之前不请用户看。
 
+只想给人看方向、收反馈时用**临时区**（非正式版本），不走上面的检查：`node scripts/design/release.mjs scratch --dir design/<目录> [--id <TMP-编号>] --label A` 把原型作为新的一稿传进 CDS「设计 → 临时区」。临时区可以写想法、改想法、传多稿、评论，每次写入都留在过程记录里；它不算交付，不进验收，不能定稿、签收或交接，也不占正式版本号。CDS 只拒绝凭据、真实邮箱和本部署站点（同 G-08）以及超过 3.8 MiB 的原型。详见 [临时区](reference/design-intake.md#临时区非正式版本)。
+
 从 CDS「设计」页的「接入 Agent」复制设计发布口令。用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish` 验证并复用当前工作区的设计发布授权。缺少权限时，由智能体用 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>` 发起申请。系统所有者在「项目」页右下角「授权申请」核对项目和智能体，点击「批准设计发布」。等待中断时，在同一工作区用原命令继续领取。保存后再次自检。已有普通项目绑定且需要设计授权时，在独立工作区接入。实施反馈和只读任务可分别申请 `feedback` 与 `read`。
 
 在同一工作区读稿、续发或回填反馈时，每条 CLI 命令均带 `--workspace-credential`。MCP 从已接入目录启动 `node <CDS 源码>/cds/mcp/src/server.mjs --design`，换工作区后重启。自检会回显 CDS 实际收到的凭据类型，项目凭据还会显示编号。若提示收到实例凭据，先核对代理与工作区配置，已有项目授权时直接复用。
@@ -455,6 +457,11 @@ $CLI design scaffold --framework <框架编号> --dir design/<目录> --title "�
 $CLI design reviewers
 $CLI design publish --private --intent create --design-key <模块>/<稿件> --dir design/<目录> --note "本版修改" --reviewer <成员ID>
 $CLI design request-review <稿件编号> --reviewer <成员ID>
+$CLI design scratch create --title "首页方向" --notes "A 走卡片，B 走列表" --design-key <模块>/<稿件>
+$CLI design scratch upload <TMP-编号> --html design/<目录>/dist/index.html --label A
+$CLI design scratch edit <TMP-编号> --notes-file 想法.md
+$CLI design scratch comment <TMP-编号> --body "倾向 B" --on 2
+$CLI design scratch promote <TMP-编号> --design <稿件编号> --version <正式版本号>
 $CLI design publish <稿件编号> --private --intent revise --expected-version <最新版本> --dir design/<目录> --resolves "<评论编号>=如何处理"
 $CLI design list
 $CLI design comments <稿件编号> --open

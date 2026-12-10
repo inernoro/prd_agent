@@ -230,6 +230,7 @@ const CDS_AGENT_CAPABILITY_SEEDS = [
   ['acceptance-tasks', '结构化功能清单、领取任务与历史矩阵', 'acceptance-tasks.ts', 'project', 'project', 'write', 'direct', 'cds', 'acceptance', '先读冻结清单再领取，按真实业务路径回填断言、线上证据与清理；正式环境无需发布分支，报告绑定不等于线上验真通过'],
   ['engineering-planning', '工程规划与债务', 'engineering-planning.ts', 'project', 'project', 'write', 'guided', 'cds', 'planning / debt', 'MCP 读取当前项目并提交提案或明确授权的直接登记。项目成员确认提案及处理债务。'],
   ['design-workspace', '项目设计稿件', 'design-workspace.ts', 'project', 'project', 'write', 'guided', 'cds-design', 'design / framework', '读取和发布授权项目的稿件及框架版本。定稿、框架采用和签收由项目成员确认。'],
+  ['design-scratch', '设计临时区', 'design-scratch.ts', 'project', 'project', 'write', 'guided', 'cds-design', 'design scratch', '写想法、上传方向稿、留评论并记录过程；不算交付，不进验收，不能定稿、签收或交接。只拒绝凭据、真实邮箱和本部署站点。'],
   ['preview-workspace-demo', '隔离预览工作区演示', 'preview-workspace-demo.ts', 'project', 'public', 'read-only', 'internal-only', 'cds', '', '仅无登录的子预览提供固定演示数据，无项目存储读取、访问凭据或写入能力'],
   ['planning-preview-access', '分支预览进入票据', 'planning-preview-access.ts', 'system', 'protocol-token', 'write', 'protocol-only', 'cds', '', '票据只用于当前分支的登录。访问申请由项目授权流程审批。'],
   ['scheduled-jobs', '定时任务与运行记录', 'scheduled-jobs.ts', 'project', 'project', 'write', 'direct', 'cds', 'schedule', '先 parse 和 test，默认不直接创建或执行危险命令'],

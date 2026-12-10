@@ -196,6 +196,13 @@ function inspectPrivacy(files, allowances, privateHosts, add) {
   }
 }
 
+/** 临时区（不进交付）只查会造成实际伤害的那一条：凭据、真实邮箱、敏感站点。判据和 G-08 是同一份函数 */
+export function inspectDesignPrivacy(files, privateHosts = []) {
+  const issues = [];
+  inspectPrivacy(files, {}, privateHosts, (rule, message) => { issues.push({ rule, message }); });
+  return issues;
+}
+
 /** 每个画面走过全部状态和机器，一处问题都没有；和上一版一模一样的画面可以沿用 */
 function inspectStates(input, history, add) {
   if (!input.screens.length) return;
