@@ -232,13 +232,13 @@ public sealed class EmergenceRunner(
             _ => Dream(run, nodes),
         };
         var goal = EmergenceTreeRules.Origin(nodes) is { } origin ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
-        var repeated = new List<string>();
+        var repeated = new List<(string Title, string Match)>();
         await WriteObjectsAsync(run, tree, _ => EmergencePrompts.Grow(sources.ToPrompt(), plan.Job, answering),
             count => $"{goal}{plan.Ask}\n{exists}{RetryNote()}写出 {count} 条。", plan.Caller, plan.Temperature,
             async item =>
             {
                 if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources, plan.Only, answering) is not { } node) return;
-                if (plan.Repeats?.Invoke(node) is { } same) { repeated.Add($"「{node.Title}」说的还是{same}"); return; }
+                if (plan.Repeats?.Invoke(node) is { } same) { repeated.Add((node.Title, same)); return; }
                 plan.Place(item, node);
                 await LandAsync(run, tree, node, nodes);
             }, Landed, ct);
@@ -249,8 +249,8 @@ public sealed class EmergenceRunner(
         List<EmergenceNode> Landed() => nodes.Where(x => x.RunId == run.Id).ToList();
 
         string RetryNote() => answering && repeated.Count > 0
-            ? "刚才重复了同一张卡。写出能直接回答追问的新内容，每条给出不同的一部分。\n"
-            : string.Concat(repeated.Select(x => $"刚才写的不能用：{x}。换一件完全不同的。\n"));
+            ? $"这些标题刚被判为重复，不能使用：{string.Join("、", repeated.Select(x => x.Title).Distinct())}。换个角度直接回答追问。\n"
+            : string.Concat(repeated.Select(x => $"刚才写的不能用：「{x.Title}」说的还是{x.Match}。换一件完全不同的。\n"));
     }
 
     private async Task<GrowPlan> ExploreAsync(EmergenceRun run, List<EmergenceNode> nodes)

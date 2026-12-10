@@ -95,12 +95,12 @@ public static class EmergencePrompts
         问怎么做或先做什么，就按先后给可执行步骤。问证据或风险，就给相应证据或风险。缺的事实用待填项。不要把父卡「还没弄清」的事当成本轮追问。
         """;
 
-    public const int BranchAnswerDescriptionLimit = 1200;
+    public const int BranchAnswerTextLimit = 1000;
 
     private static readonly string AnswerFields = $$"""
         每行一个 JSON 对象，只输出对象：
         {"title":"这张卡给出的答案，4 到 12 个字","description":"直接给完整提纲、步骤或短例","task":"可照着填或做的具体内容","audience":"给谁用","unknown":"仍缺的事实，可省略","role":"step","refs":["M1-2"],"valueScore":4,"difficultyScore":2,"tags":["关键词"]}
-        - description 必须包含实际答案，最多 {{BranchAnswerDescriptionLimit}} 字。写作提纲要在 description 里明列每个栏目和该填的内容，不能只说该达成什么共识。
+        - description 必须包含实际答案。写作提纲要在 description 里明列每个栏目和该填的内容，不能只说该达成什么共识。description 和 task 各最多 {{BranchAnswerTextLimit}} 字。
         - 写作和步骤用 step。回答证据用 evidence，回答反例用 counter。
         - refs 至少引用一个真实存在的依据。标题、说明和 task 不写材料编号。按要求的条数输出，写完立刻停止。
         """;
@@ -115,7 +115,7 @@ public static class EmergencePrompts
                 || !QuestionText(note.Text).Equals(normalized, StringComparison.Ordinal)).ToList();
         }
 
-        return $"本轮追问：{question}\n{Describe(parent, "被追问的方向", BranchAnswerDescriptionLimit)}{Carried(notes)}"
+        return $"本轮追问：{question}\n{Describe(parent, "被追问的方向", BranchAnswerTextLimit)}{Carried(notes)}"
             + (kind == null ? string.Empty : Wish(question, kind));
     }
 
