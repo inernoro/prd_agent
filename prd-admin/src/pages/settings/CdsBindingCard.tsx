@@ -24,6 +24,7 @@ const actionMessages: Record<string, string> = {
 export function CdsBindingCard() {
   const [search, setSearch] = useSearchParams();
   const result = search.get('cdsBinding');
+  const openRequested = search.get('bindCds') === '1';
   const completion = useRef<ReturnType<typeof completeCdsBinding> | null>(null);
   const [binding, setBinding] = useState<{ eligible: boolean; linked: boolean } | null>(null);
   const [editing, setEditing] = useState(false);
@@ -59,6 +60,7 @@ export function CdsBindingCard() {
         const current = await getCdsBinding();
         if (!active || !current.success || !current.data.eligible) return;
         setBinding(current.data);
+        if (openRequested && !current.data.linked) setEditing(true);
       } catch {
         if (active && result) setMessage('暂时无法验证 CDS 账号，请稍后重试。');
       } finally {
@@ -72,7 +74,7 @@ export function CdsBindingCard() {
       }
     })();
     return () => { active = false; };
-  }, [result, setSearch]);
+  }, [openRequested, result, setSearch]);
 
   if (!binding?.eligible) {
     return message ? <p className="mb-5 text-[12px] text-token-primary" role="status">{message}</p> : null;
@@ -117,6 +119,7 @@ export function CdsBindingCard() {
             <input
               type="password"
               autoComplete="current-password"
+              autoFocus={openRequested}
               required
               maxLength={256}
               value={password}
@@ -125,7 +128,15 @@ export function CdsBindingCard() {
             />
           </label>
           <Button type="submit" size="sm" disabled={busy || !password}>{busy ? '正在验证…' : '继续选择 CDS 账号'}</Button>
-          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { setEditing(false); setPassword(''); }}>
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => {
+            setEditing(false);
+            setPassword('');
+            if (openRequested) setSearch((currentSearch) => {
+              const next = new URLSearchParams(currentSearch);
+              next.delete('bindCds');
+              return next;
+            }, { replace: true });
+          }}>
             取消
           </Button>
         </form>

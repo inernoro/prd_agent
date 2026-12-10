@@ -60,6 +60,7 @@ import { getLauncherCatalog } from '@/lib/launcherCatalog';
 import { resolveMobileDrawerUtilities } from '@/lib/mobileDrawerUtilities';
 import { getShortLabel } from '@/lib/shortLabel';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
+import { CdsQuickLoginOffer } from './CdsQuickLoginOffer';
 import { SystemDialogHost } from '@/components/ui/SystemDialogHost';
 import { PrivateSourceConfirmHost } from '@/components/web-hosting/PrivateSourceConfirmHost';
 import { InlinePageLoader, MapSpinner } from '@/components/ui/VideoLoader';
@@ -1339,6 +1340,7 @@ export default function AppShell() {
             </div>
           </div>
         </main>
+        <CdsQuickLoginOffer key={user?.userId} userId={user?.userId} />
       </div>
     </div>
   );

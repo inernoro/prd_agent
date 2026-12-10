@@ -60,7 +60,9 @@ public sealed class CdsSsoController(
         var userId = this.GetRequiredUserId();
         var eligible = FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)
             && await sessions.FindLoginUserAsync(userId, ct) is not null;
-        return Ok(ApiResponse<object>.Ok(new { eligible, linked = eligible && await sessions.HasBindingAsync(userId, ct) }));
+        var linked = eligible && await sessions.HasBindingAsync(userId, ct);
+        var sessionCheckUrl = eligible && !linked ? new Uri(settings.Issuer!, "/api/hosted-sso/panel/session").AbsoluteUri : null;
+        return Ok(ApiResponse<object>.Ok(new { eligible, linked, sessionCheckUrl }));
     }
 
     [Authorize]
