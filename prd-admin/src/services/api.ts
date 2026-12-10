@@ -1635,11 +1635,11 @@ export const api = {
       settleTrial: (workId: string) => `/api/emergence/works/${workId}/trial/settle`,
       plan: (workId: string) => `/api/emergence/works/${workId}/plan`,
     },
-    sample: () => '/api/emergence/sample',
     lenses: {
       list: () => '/api/emergence/lenses',
       removeDeck: () => '/api/emergence/lenses/remove-deck',
       pins: () => '/api/emergence/lenses/pins',
+      kinds: (lensId: string) => `/api/emergence/lenses/${lensId}/kinds`,
     },
     probes: {
       settle: (probeId: string) => `/api/emergence/probes/${probeId}/settle`,

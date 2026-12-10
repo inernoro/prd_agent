@@ -8,8 +8,8 @@ import type {
   EmergenceDetail,
   EmergenceHandoff,
   EmergenceLens,
+  EmergenceLensKind,
   EmergenceLensList,
-  EmergenceSample,
   EmergenceMaterialText,
   EmergenceRun,
   EmergenceTreeSummary,
@@ -96,21 +96,24 @@ export async function watchEmergenceRunReal(runId: string, onSnapshot: (run: Eme
 
 // ── 论点和追问 ──
 
-export const getEmergenceSampleReal = () => need<EmergenceSample>(api.emergence.sample());
 
 export const listEmergenceLensesReal = () => need<EmergenceLensList>(api.emergence.lenses.list());
 
-export const addEmergenceLensesReal = (items: Omit<EmergenceLens, 'id' | 'own'>[]) =>
+export const addEmergenceLensesReal = (items: Omit<EmergenceLens, 'id' | 'own' | 'kinds' | 'kindsGuessed'>[]) =>
   need<EmergenceLensList>(api.emergence.lenses.list(), { method: 'POST', body: { items } });
 
 export const removeEmergenceDeckReal = (deck: string) =>
   need<EmergenceLensList>(api.emergence.lenses.removeDeck(), { method: 'POST', body: { deck } });
 
+/** 改一张自己的牌属于哪几类推演 */
+export const setEmergenceLensKindsReal = (lensId: string, kinds: EmergenceLensKind[]) =>
+  need<EmergenceLensList>(api.emergence.lenses.kinds(e(lensId)), { method: 'POST', body: { kinds } });
+
 /** 换一份置顶：传整份，按先后 */
 export const pinEmergenceLensesReal = (lensIds: string[]) =>
   need<EmergenceLensList>(api.emergence.lenses.pins(), { method: 'POST', body: { lensIds } });
 
-/** firm 加固，grow 单独做一条，drop 不算问题 */
+/** firm 补上（以后都带着），grow 拆出来单独想，drop 不算问题 */
 export const settleEmergenceProbeReal = (probeId: string, how: 'firm' | 'grow' | 'drop') =>
   need<{ settled: boolean; nodeId?: string }>(api.emergence.probes.settle(e(probeId)), { method: 'POST', body: { how } });
 

@@ -16,7 +16,7 @@ export const SYSTEM_LINES = [
   '通用对话智能体：打开就能聊的多轮对话入口',
   '产品评审智能体：提交方案并查看自己的评审结果',
 ];
-export const systemSource = (tone: string): RiverSource => ({ id: 'system', title: '系统能力', tone, paragraphs: SYSTEM_LINES });
+export const systemSource = (tone: string): RiverSource => ({ id: 'system', title: '本系统', tone, paragraphs: SYSTEM_LINES });
 
 /** 排出来有多宽，单位是一个汉字 */
 const wide = (text: string) => [...text].reduce((n, ch) => n + (ch.charCodeAt(0) < 0x250 ? 0.56 : 1), 0);

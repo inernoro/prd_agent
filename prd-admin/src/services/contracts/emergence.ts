@@ -18,14 +18,18 @@ export type EmergenceNote = { id: string; kind: EmergenceNoteKind; text: string 
 export type InheritedNote = EmergenceNote & { fromId: string; fromTitle: string };
 
 /** 论点：一张牌问一件事。own 是自己放进来的 */
+/** 推演的五类：崩（动根基）、推（往前推演）、攻（找破绽）、守（加固）、算（掂量）。服务端归类，第一类决定动效 */
+export type EmergenceLensKind = 'break' | 'push' | 'attack' | 'guard' | 'weigh';
 export type EmergenceLens = {
   id: string; deck: string; part?: string; code?: string; title: string; ask: string;
   breaks?: string; see?: string; fix?: string; severe?: boolean; source?: string; own?: boolean;
+  /** 属于哪几类。早先存下的追问没有，按「算」处理 */
+  kinds?: EmergenceLensKind[];
+  /** 类别是自动归的，用户还没改过 */
+  kindsGuessed?: boolean;
 };
 /** 论点清单。pinned 是置顶的几张，按置顶的先后 */
 export type EmergenceLensList = { items: EmergenceLens[]; pinned: string[] };
-/** 第一篇材料：什么都没放时，点涌现就从这篇长方向 */
-export type EmergenceSample = { title: string; content: string; paragraphs: string[] };
 /** 没处理、加固过、长成了方向、不算问题、没问出问题 */
 export type EmergenceProbeState = 'open' | 'firm' | 'grown' | 'dropped' | 'clear';
 /** 一次追问的结果。同一张论点对同一条方向只有一份 */
@@ -97,6 +101,10 @@ export type EmergenceNode = {
   unknown?: string;
   /** 原点专用：目标取自哪一段原文 */
   goalRef?: EmergenceRef | null;
+  /** 原点专用：用户想要什么、材料里写的目标、两者没对上的地方。早先的原点没有 */
+  asked?: string | null;
+  stated?: string | null;
+  gap?: string | null;
   main?: boolean;
   face?: number;
   wish?: string;
@@ -105,12 +113,17 @@ export type EmergenceNode = {
   drive?: EmergenceDrive | null;
   /** 直接涌现的方向从哪一边入手。模型没写或别的方式长出来的没有 */
   stance?: EmergenceStance | null;
+  /** 往下拆的这一条回答上一级哪个问题。早先长出来的没有 */
+  role?: EmergenceRole | null;
+  /** 收进了「好想法」袋子 */
+  kept?: boolean;
   notes?: EmergenceNote[];
   runId?: string;
 };
 
 export type EmergenceDrive = 'goal' | 'idea' | 'spark';
 export type EmergenceStance = 'support' | 'diverge' | 'expand';
+export type EmergenceRole = 'step' | 'evidence' | 'counter';
 
 export type EmergenceMessage = {
   id: string;
@@ -132,6 +145,8 @@ export type EmergenceRun = {
   phase: 'read' | 'think' | 'origin' | 'spread';
   prompt?: string;
   nodeId?: string;
+  /** 从袋子里挑出来接成一件的那几条 */
+  nodeIds?: string[];
   picked: EmergenceRef[];
   liveText: string;
   /** 追问时，正在用的那张论点。还在挑的时候是空 */
@@ -243,6 +258,12 @@ export type EmergenceTreeSummary = {
   title: string;
   nodeCount: number;
   directions: number;
+  /** 原点，还没涌现的没有 */
+  origin?: string | null;
+  /** 前三个方向的名字 */
+  heads?: string[];
+  /** 只讨论时的第一个问题 */
+  question?: string | null;
   /** 封面上的那句原文 */
   quote: string;
   /** 做出来的几种，只带过去没开始做的不算 */
@@ -276,6 +297,8 @@ export type UpdateEmergenceNodeInput = {
   main?: boolean;
   addNote?: { kind: EmergenceNoteKind; text: string };
   removeNoteId?: string;
+  /** 收进或拿出「好想法」袋子 */
+  kept?: boolean;
 };
 
 export type UpdateEmergenceTreeInput = {
@@ -298,6 +321,8 @@ export type StartEmergenceRunInput = {
   /** 选择台上留下的原文，「材料编号:段号」 */
   picked?: string[];
   focus?: string;
+  /** 接起来时指定的那几条 */
+  nodeIds?: string[];
 };
 
 // ── Contract 签名 ──

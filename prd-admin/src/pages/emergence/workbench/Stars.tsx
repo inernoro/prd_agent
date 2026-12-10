@@ -1,5 +1,5 @@
 /** 夜空里的三样东西：贯穿全程的核、代表方向的行星、历史封面。图形在 FlatArt */
-import { useState, type CSSProperties } from 'react';
+import { useState } from 'react';
 import coreLarge from '@/assets/emergence/core.webp';
 import coreSmall from '@/assets/emergence/core-small.webp';
 import bareStar from '@/assets/emergence/star.webp';
@@ -58,14 +58,6 @@ export function DirectionFace({ session, direction, size, lit }: { session: Pick
 export const Sun = ({ large }: { large?: boolean }) => <span className="emw-star" aria-hidden="true"><img src={large ? coreLarge : coreSmall} alt="" /></span>;
 /** 同一颗核从首页走到画布：位置和大小由页面所处的阶段决定，不会消失再出现。汇聚时光尘已经落完，只剩星 */
 export const Core = () => <div className="emw-core emw-star" aria-hidden="true"><img src={coreLarge} alt="" /><img className="emw-star-bare" src={bareStar} alt="" /></div>;
-
-/** 攒进来的原文排在核外面的一圈：一段一颗，颜色认材料 */
-export function Orbits({ tones }: { tones: string[] }) {
-  return <svg className="emw-orbits" viewBox="-100 -100 200 200" aria-hidden="true">
-    <circle r="90" className="emw-orbit" />
-    {tones.slice(0, 12).map((tone, i) => { const a = -Math.PI / 2 + i * 0.52; return <circle key={i} cx={Math.cos(a) * 90} cy={Math.sin(a) * 90} r="7" style={{ '--tone': tone } as CSSProperties} className="emw-orbit-dot" />; })}
-  </svg>;
-}
 
 /** 作品的画面放进横着的小框。网页截图看顶上那一屏；竖图（海报、竖版短片）整张放进去不裁，背后用同一张放大虚化垫底 */
 export function WorkPicture({ src, onBroken }: { src: string; onBroken: () => void }) {

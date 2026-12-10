@@ -1218,10 +1218,10 @@ public sealed class DailyTipsController : ControllerBase
                     },
                 }),
 
-            // 17. 涌现探索 —— 本页 3 步教程。先讲涌现解决什么、范围就是边界，最后一步就是点太阳用示例跑一次
+            // 17. 涌现探索 —— 本页 3 步教程。先讲涌现解决什么、范围就是边界，最后一步就是在输入框里写一句、点「开始涌现」
             T("emergence-page-guide", "card",
                 "涌现探索：本页 3 步上手教程",
-                "一个大目标拆到能动手。首页放好了一篇示例材料，教程的最后一步就是点太阳，用它跑一次。",
+                "一个大目标拆到能动手。写一句要解决的问题，点「开始涌现」，就长出三个方向。",
                 "/emergence",
                 "开始本页教程",
                 // 锚点用逗号兜底：首页有 hero-title/scope/dimensions，
@@ -1235,8 +1235,8 @@ public sealed class DailyTipsController : ControllerBase
                     Steps = new List<DailyTipTourStep>
                     {
                         new() { Selector = "[data-tour-id=emergence-hero-title], [data-tour-id=emergence-about]", Title = "涌现解决什么", Body = "目标很大、不知道从哪下手，或者几份材料各说各的，就来这里。比如「销售额多做 100 万」，会长出开源、节流这样的方向，每个方向还能一层层往下拆，拆到能动手为止。每一条都能点回原文。", NavigateTo = "/emergence" },
-                        new() { Selector = "[data-tour-id=emergence-scope], [data-tour-id=emergence-create-tree]", Title = "第一篇材料就是边界", Body = "涌现只从「本次范围」里的材料长方向，不凭空想。什么都还没放时，这里放好了一篇示例《明年销售额多做 100 万》。换成你自己的：从知识库选几篇或上传文件，示例会自动让开。正打开一次涌现时，点「新的涌现」重新开始。" },
-                        new() { Selector = "[data-tour-id=emergence-dimensions], [data-tour-id=emergence-skills], [data-tour-id=emergence-about]", Title = "点太阳，用示例跑一次", Body = "点「完成」，再点这颗「直接涌现」，就从这篇示例长出三个方向。长出来以后：点方向上的「继续探索」再拆一层；画布左边置顶着假设崩塌、实时推演、进攻推演，拖到方向上就能追问；鼠标停在牌上看它出自哪里，点图钉把常用的置顶。" },
+                        new() { Selector = "[data-tour-id=emergence-scope], [data-tour-id=emergence-create-tree]", Title = "第一篇材料就是边界", Body = "涌现只从「本次范围」里的材料长方向，不凭空想。什么都还没放时，用的是「本系统」，也就是平台自己的能力介绍。换成你自己的：从知识库选几篇或上传文件。正打开一次涌现时，点「新的涌现」重新开始。" },
+                        new() { Selector = "[data-tour-id=emergence-dimensions], [data-tour-id=emergence-skills], [data-tour-id=emergence-about]", Title = "写一句，开始涌现", Body = "在输入框里写一句这次要解决的问题，点右下角「开始涌现」，就长出三个方向；不写也能直接点。长出来以后：点方向上的「继续探索」再拆一层；画布左边置顶着假设崩塌、实时推演、进攻推演，拖到方向上就能追问；鼠标停在牌上看它出自哪里，点图钉把常用的置顶。" },
                     },
                 }),
 

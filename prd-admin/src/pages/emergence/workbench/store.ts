@@ -4,31 +4,28 @@
  */
 import { create } from 'zustand';
 import {
-  addEmergenceLenses, addEmergenceMaterials, getEmergenceSample, addEmergenceUpload, cancelEmergenceRun, createEmergenceTree, deleteEmergenceTree, getEmergenceTree, listEmergenceLenses, listEmergenceTrees, makeEmergenceWork, markEmergenceTrial, pinEmergenceLenses, removeEmergenceDeck, settleEmergenceProbe, settleEmergenceTrial,
+  addEmergenceLenses, addEmergenceMaterials, addEmergenceUpload, cancelEmergenceRun, createEmergenceTree, deleteEmergenceTree, getEmergenceTree, listEmergenceLenses, listEmergenceTrees, makeEmergenceWork, markEmergenceTrial, pinEmergenceLenses, removeEmergenceDeck, setEmergenceLensKinds, settleEmergenceProbe, settleEmergenceTrial,
   removeEmergenceMaterial, startEmergenceRun, updateEmergenceNode, updateEmergenceTree, watchEmergenceRun,
 } from '@/services';
-import type { EmergenceDrive, EmergenceLens, EmergenceNoteKind, EmergenceSample, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
+import type { EmergenceDrive, EmergenceLens, EmergenceLensKind, EmergenceNoteKind, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
 import { toast } from '@/lib/toast';
 import type { LensDraft } from './lens';
 import { gathered, ORIGIN, refKey, toSession, type Session } from './model';
+
+/** 画布展开方式是纯界面偏好，换版本沿用旧值也无害，存在设备本地 */
+const EXPAND_KEY = 'emergence.expandAll';
+function readExpandAll() { try { return localStorage.getItem(EXPAND_KEY) !== '0'; } catch { return true; } }
 
 /** 拿哪一张，或者哪一整副 */
 export type LensPick = { lensId?: string; deck?: string };
 
 const EMPTY: Session = {
-  id: '', title: '', focus: '', fed: 0, system: false, legacy: false, canEdit: true, materials: [], messages: [], works: [], directions: [], probes: [],
+  id: '', title: '', focus: '', fed: 0, system: true, legacy: false, canEdit: true, materials: [], messages: [], works: [], directions: [], probes: [],
 };
 const active = (run?: EmergenceRun) => run && (run.status === 'Queued' || run.status === 'Running') ? run : undefined;
-/** 首页还没放材料、示例开着：点涌现或提问时先把示例放进来 */
-export const sampleOn = (s: Pick<Workbench, 'sample' | 'useSample' | 'session'>) =>
-  Boolean(s.sample) && s.useSample && !s.session.id && !s.session.materials.some((m) => m.kind !== 'system');
 
 type Workbench = {
   session: Session;
-  /** 第一篇材料。什么都没放就涌现时用它当边界，读不到时退回系统能力 */
-  sample?: EmergenceSample;
-  /** 首页的示例在不在范围里。放进自己的材料后自然让开 */
-  useSample: boolean;
   /** 打开已有的一次：loading 时画面还没有内容；missing 是打不开 */
   opening: 'idle' | 'loading' | 'missing';
   missingReason: string;
@@ -64,8 +61,15 @@ type Workbench = {
   busy: boolean;
   /** 涌现的动画还在收尾：方向已经齐了，等它们走到位再换画布 */
   settling: boolean;
+  /** 画布上每一支都展开，还是只看选中的那一支。设备本地的偏好 */
+  expandAll: boolean;
+  /** 「好想法」袋子开着 */
+  bagOpen: boolean;
 
-  patch: (change: Partial<Pick<Workbench, 'trying' | 'view' | 'selected' | 'reading' | 'lit' | 'setup' | 'draft' | 'note' | 'settling'>>) => void;
+  patch: (change: Partial<Pick<Workbench, 'trying' | 'view' | 'selected' | 'reading' | 'lit' | 'setup' | 'draft' | 'note' | 'settling' | 'bagOpen'>>) => void;
+  setExpandAll: (on: boolean) => void;
+  /** 收进或拿出「好想法」袋子 */
+  keep: (nodeId: string, on: boolean) => Promise<void>;
   loadHistory: () => Promise<void>;
   open: (treeId: string, at?: { node?: string }) => Promise<void>;
   startNew: () => void;
@@ -74,11 +78,9 @@ type Workbench = {
   addFiles: (files: File[]) => Promise<void>;
   removeMaterial: (materialId: string) => Promise<void>;
   setSystem: (on: boolean) => Promise<void>;
-  loadSample: () => Promise<void>;
-  setSample: (on: boolean) => void;
   ask: (question: string) => Promise<void>;
   launch: () => Promise<void>;
-  grow: (input: StartEmergenceRunInput) => Promise<void>;
+  grow: (input: StartEmergenceRunInput) => Promise<boolean>;
   stop: () => Promise<void>;
   editNode: (nodeId: string, change: UpdateEmergenceNodeInput) => Promise<void>;
   /** 记下或去掉一句一直带着的话 */
@@ -92,6 +94,8 @@ type Workbench = {
   removeDeck: (deck: string) => Promise<void>;
   /** 置顶或取消置顶一张。先在画面上变，没存上再退回去 */
   togglePin: (lensId: string) => Promise<void>;
+  /** 改自己那张牌属于哪几类。先在画面上变，没存上再退回去 */
+  setLensKinds: (lensId: string, kinds: EmergenceLensKind[]) => Promise<void>;
   setDeck: (deck: string) => void;
   arm: (pick?: LensPick) => void;
   /** target 是方向的编号，或者 origin */
@@ -176,15 +180,8 @@ export const useWorkbench = create<Workbench>((set, get) => {
     if (get().busy || active(get().session.run)) return false;
     set({ busy: true });
     try {
-      const sample = sampleOn(get()) ? get().sample : undefined;
       const treeId = await ensureTree();
       if (!treeId) return false;
-      /* 什么都没放：先把示例放进范围，再从它长，范围里就有了边界 */
-      if (sample) {
-        const added = await addEmergenceUpload(treeId, sample.title, sample.content);
-        if (!added.success) { fail(added.error?.message); return false; }
-        await refresh();
-      }
       const result = await startEmergenceRun(treeId, input, crypto.randomUUID());
       if (!result.success) { fail(result.error?.message); if (result.error?.code === 'EMERGENCE_BUSY') await refresh(); return false; }
       /* 已经有方向的再涌现一次，服务端另开了一棵，跟过去 */
@@ -199,9 +196,12 @@ export const useWorkbench = create<Workbench>((set, get) => {
   }
 
   return {
-    session: EMPTY, opening: 'idle', missingReason: '', view: 'discussion', draft: '', note: '', busy: false, settling: false, pinned: [], useSample: true, deck: '关键假设',
+    session: EMPTY, opening: 'idle', missingReason: '', view: 'discussion', draft: '', note: '', busy: false, settling: false, pinned: [], deck: '关键假设',
+    expandAll: readExpandAll(), bagOpen: false,
 
     patch: (change) => set(change),
+    setExpandAll: (on) => { set({ expandAll: on }); try { localStorage.setItem(EXPAND_KEY, on ? '1' : '0'); } catch { /* 存不下就只管这一次 */ } },
+    keep: async (nodeId, on) => { await get().editNode(nodeId, { kept: on }); },
     refresh,
     loadHistory: async () => {
       const result = await listEmergenceTrees(1, 6);
@@ -212,7 +212,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
     open: async (treeId, at) => {
       const mine = ++generation;
       watching?.abort.abort(); watching = undefined;
-      set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined });
+      set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, bagOpen: false, armed: undefined, focusProbe: undefined, trying: undefined });
       const result = await getEmergenceTree(treeId);
       if (mine !== generation) return;
       if (!result.success) { set({ session: EMPTY, opening: 'missing', missingReason: result.error?.message ?? '这次涌现打不开，请稍后再试', missingId: result.error?.code === 'NOT_FOUND' ? undefined : treeId }); return; }
@@ -222,7 +222,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
     },
     startNew: () => {
       generation += 1; watching?.abort.abort(); watching = undefined;
-      set({ session: { ...EMPTY, system: !get().sample }, useSample: true, opening: 'idle', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined });
+      set({ session: EMPTY, opening: 'idle', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, bagOpen: false, armed: undefined, focusProbe: undefined, trying: undefined });
     },
 
     addMaterials: async (entryIds) => {
@@ -261,15 +261,6 @@ export const useWorkbench = create<Workbench>((set, get) => {
       if (!session.materials.some((m) => m.id !== materialId)) await updateEmergenceTree(session.id, { useSystem: true });
       await refresh();
     },
-    loadSample: async () => {
-      if (get().sample) return;
-      const result = await getEmergenceSample();
-      /* 示例到了、这一次还没开始：范围换成示例，系统能力让开（点开还能加回来） */
-      if (result.success) { set((s) => ({ sample: result.data, session: s.session.id ? s.session : { ...s.session, system: false } })); return; }
-      /* 示例读不到：还没开始的那次退回系统能力，不让范围空着 */
-      if (!get().session.id) set((s) => ({ session: { ...s.session, system: true } }));
-    },
-    setSample: (on) => set({ useSample: on }),
     setSystem: async (on) => {
       const { session } = get();
       set({ session: { ...session, system: on } });
@@ -292,7 +283,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
       set({ reading: undefined, settling: false });
       await start({ kind: 'launch', picked, focus: session.focus });
     },
-    grow: async (input) => { await start(input); },
+    grow: start,
     stop: async () => {
       const run = active(get().session.run);
       if (!run) return;
@@ -352,6 +343,14 @@ export const useWorkbench = create<Workbench>((set, get) => {
       if (result.success) return set({ pinned: result.data.pinned });
       set({ pinned: was });
       fail(result.error?.message ?? '没有置顶成功，请再试一次');
+    },
+    setLensKinds: async (lensId, kinds) => {
+      const was = get().lenses;
+      set({ lenses: was?.map((l) => l.id === lensId ? { ...l, kinds, kindsGuessed: false } : l) });
+      const result = await setEmergenceLensKinds(lensId, kinds);
+      if (result.success) return set({ lenses: result.data.items });
+      set({ lenses: was });
+      fail(result.error?.message ?? '类别没有改成，请再试一次');
     },
     setDeck: (deck) => set({ deck, armed: undefined }),
     arm: (armed) => set({ armed: armed && { lensId: armed.lensId, deck: armed.deck } }),

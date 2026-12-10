@@ -62,7 +62,7 @@ export function ProbeList({ target }: { target?: string }) {
   return <section className="emw-probes" data-testid="probes" data-open={open.length}>
     <h3>{list.length > 0 ? <>经过 {list.length} 个论点{open.length ? `，${open.length} 处还没处理` : '，都处理了'}</> : asking ? '正在追问' : '追问'}</h3>
     {asking && <div className="emw-asking-row" role="status" data-testid="asking"><MapSpinner size={15} />
-      <span><b>{asking.asking ? `正在用「${asking.asking}」追问` : asking.status === 'Queued' || asking.phase === 'read' ? '正在读材料' : `正在从「${asking.deck}」里挑要紧的`}</b>
+      <span><b>{asking.asking ? `正在用「${asking.asking}」追问` : asking.status === 'Queued' || asking.phase === 'read' ? '正在读材料' : asking.deck ? `正在从「${asking.deck}」里挑要紧的` : '正在挑最要紧的问题'}</b>
         <small>{asking.expected > 1 ? `第 ${Math.min(asking.expected, asking.landed + 1)} 张，最多 ${asking.expected} 张` : '就这一张'}，<RunClock /></small></span>
       <button type="button" data-testid="stop-probe" onClick={() => void stop()}><Square size={11} fill="currentColor" aria-hidden />停下</button></div>}
     {failed && <div className="emw-asking-row" role="alert" data-testid="probe-failed"><span><b>没有问成</b><small>{failed.notice}</small></span>
@@ -73,7 +73,7 @@ export function ProbeList({ target }: { target?: string }) {
         {session.canEdit && <button type="button" aria-label={`不算问题：${p.title}`} title="不算问题" onClick={() => void settle(p.id, 'drop')}><X size={14} /></button>}</header>
       <h4>{p.title}</h4>
       <p>{p.text}</p><dl><dt>{see}</dt><dd>{p.see}</dd><dt>{fix}</dt><dd>{p.fix}</dd></dl>
-      {session.canEdit && <footer><button type="button" data-testid="firm" onClick={() => void settle(p.id, 'firm')}><ShieldCheck size={15} aria-hidden />加固，以后都带着</button><button type="button" data-testid="probe-grow" onClick={() => void settle(p.id, 'grow')}><CornerDownRight size={15} aria-hidden />单独做一条</button></footer>}
+      {session.canEdit && <footer><button type="button" data-testid="firm" onClick={() => void settle(p.id, 'firm')}><ShieldCheck size={15} aria-hidden />补上，以后都带着</button><button type="button" data-testid="probe-grow" onClick={() => void settle(p.id, 'grow')}><CornerDownRight size={15} aria-hidden />拆出来单独想</button></footer>}
     </li>; })}</ul>
     {/* 处理过的收成一行。点开还看得到当时的问题和办法，去掉了那条要求也在 */}
     {rest.length > 0 && <ul className="emw-mended">{rest.map((p) => { const on = Boolean(opened[p.id]), [see, fix] = words(p); return <li key={p.id} {...mark(p)}>
