@@ -1,6 +1,6 @@
 import { Router, urlencoded, type Request, type RequestHandler, type Response } from 'express';
 import { GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
-import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
+import { readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
 import type { AuthService } from '../services/auth-service.js';
 import type { StateService } from '../services/state.js';
@@ -269,8 +269,8 @@ export function createHostedSsoRouter(deps: {
 
   router.put('/hosted-sso/sites/:branchId', (req, res, next) => { void (async () => {
     const verified = primaryHost(req) && req.get('origin') === sso.authority.origin ? await validate(req) : null;
-    if (!verified?.user.isSystemOwner || !isRecentAuthentication(verified.session, true)) {
-      res.status(403).json({ error: '请先在 CDS 用户菜单重新验证通行密钥，再修改站点授权。', code: 'passkey_verification_required' });
+    if (!verified?.user.isSystemOwner) {
+      res.status(403).json({ error: '请使用 CDS 系统所有者账号登录后审批站点接入。', code: 'hosted_sso_owner_required' });
       return;
     }
     const branch = state.getBranch(req.params.branchId);

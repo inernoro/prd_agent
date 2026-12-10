@@ -14,12 +14,13 @@ const origin = new URL('https://cds.example.net');
 const siteAddress = 'https://preview.example.net';
 
 describe('hosted SSO administration', () => {
-  it('requires a supported runtime, a published same-domain origin and verified owner step-up', async () => {
+  it('lets the signed-in owner approve a published site without a passkey', async () => {
     const auth = new AuthService({ store: new MemoryAuthStore(), github: null, config: {} });
     const owner = await auth.createLocalUser({ username: 'site-owner', password: 'isolated-owner-password', isSystemOwner: true });
     const meta = { userAgent: null, ipAddress: null };
     const ordinary = await auth.createSessionForUser(owner.id, meta);
-    const verified = await auth.createSessionForUser(owner.id, { ...meta, passkeyAuthenticated: true });
+    const member = await auth.createLocalUser({ username: 'site-member', password: 'isolated-member-password' });
+    const memberSession = await auth.createSessionForUser(member.id, meta);
     const branch = { id: 'site-a', projectId: 'project-a', branch: 'feat/test', services: {} } as BranchEntry;
     const state = {
       getBranch: (id: string) => id === branch.id ? branch : undefined,
@@ -58,9 +59,11 @@ describe('hosted SSO administration', () => {
       const session = panel + '/session';
       const previewOrigin = { Origin: siteAddress, 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'same-site' };
       const projectProxy = { 'X-CDS-Internal': '1', 'X-CDS-Source-Host': 'preview.example.net' };
-      expect((await request(sites + '/site-a', ordinary.token, payload)).status).toBe(403);
+      expect((await request(sites + '/site-a', '', payload)).status).toBe(403);
+      expect((await request(sites + '/site-a', memberSession.token, payload)).status).toBe(403);
+      expect((await request(sites + '/site-a', ordinary.token, payload, previewOrigin)).status).toBe(403);
       if (Number(process.versions.node.split('.')[0]) < 22) {
-        expect((await request(sites + '/site-a', verified.token, payload)).status).toBe(400);
+        expect((await request(sites + '/site-a', ordinary.token, payload)).status).toBe(400);
         expect(branch.hostedSso).toBeUndefined();
         expect(JSON.parse((await request(panel + '/status', '', undefined, projectProxy)).body)).toEqual({ enabled: false });
         branch.hostedSso = sso.configure(branch.id, new URL(siteAddress), [], payload.application);
@@ -70,10 +73,10 @@ describe('hosted SSO administration', () => {
         expect(JSON.parse((await request(sites, ordinary.token, undefined, previewOrigin)).body).code).toBe('cds_browser_origin_required');
         return;
       }
-      expect((await request(sites + '/site-a', verified.token, { ...payload, origin: 'https://unpublished.example.net' })).status).toBe(409);
-      expect((await request(sites + '/site-a', verified.token, payload)).status).toBe(200);
+      expect((await request(sites + '/site-a', ordinary.token, { ...payload, origin: 'https://unpublished.example.net' })).status).toBe(409);
+      expect((await request(sites + '/site-a', ordinary.token, payload)).status).toBe(200);
       expect(sso.site(branch.id)?.origin.origin).toBe(siteAddress);
-      const read = JSON.parse((await request(sites, verified.token)).body) as { sites: unknown[] };
+      const read = JSON.parse((await request(sites, ordinary.token)).body) as { sites: unknown[] };
       expect(read.sites).toMatchObject([{ id: 'site-a', origins: [siteAddress], config: { origin: siteAddress } }]);
       expect(JSON.parse((await request(panel + '/status', '', undefined, projectProxy)).body)).toEqual({
         enabled: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
@@ -95,9 +98,9 @@ describe('hosted SSO administration', () => {
       expect((await request(session, ordinary.token, undefined, { ...previewOrigin, 'Sec-Fetch-Mode': 'no-cors' })).status).toBe(403);
       expect((await request(session, ordinary.token, undefined, { ...previewOrigin, ...projectProxy })).status).toBe(403);
       expect((await request(panel + '/start?returnUrl=/work&switchAccount=true', '', undefined, projectProxy)).status).toBe(303);
-      expect((await request(sites + '/site-a', verified.token, { ...payload, deniedUserIds: [owner.id] })).status).toBe(200);
+      expect((await request(sites + '/site-a', ordinary.token, { ...payload, deniedUserIds: [owner.id] })).status).toBe(200);
       expect(JSON.parse((await request(session, ordinary.token, undefined, previewOrigin)).body)).toEqual({ ready: false });
-      expect((await request(sites + '/site-a', verified.token, { ...payload, suspended: true })).status).toBe(200);
+      expect((await request(sites + '/site-a', ordinary.token, { ...payload, suspended: true })).status).toBe(200);
       expect(sso.site(branch.id)).toBeUndefined();
       expect((await request(session, ordinary.token, undefined, previewOrigin)).status).toBe(403);
       expect((await request(panel + '/start', '', undefined, projectProxy)).status).toBe(404);

@@ -49,7 +49,7 @@ export function HostedSsoSettings(): JSX.Element {
   return <section className="space-y-4 rounded-md border border-border bg-card p-4" aria-label="CDS 托管站点登录">
     <div className="space-y-1">
       <h2 className="font-medium">CDS 托管站点登录</h2>
-      <p className="text-sm text-muted-foreground">登记项目实现的登录和回调路径。项目维护自己的账号绑定和访问权限。保存前请在用户菜单用通行密钥重新验证。</p>
+      <p className="text-sm text-muted-foreground">由 CDS 系统所有者批准站点接入。项目内的账号绑定由用户在各自项目中确认。</p>
     </div>
     {message ? <p role="status" className="text-sm text-muted-foreground">{message}</p> : null}
     {loading ? <ContentLoading label="读取托管站点" variant="rows" /> : null}
@@ -87,8 +87,8 @@ function SitePolicyForm({ site, users, issuer, onSaved }: { site: SiteOption; us
       setMessage(suspended ? '站点 CDS 登录已暂停。' : '站点登录配置已保存。');
       await onSaved();
     } catch (error) {
-      setMessage(error instanceof ApiError && error.status === 403
-        ? '请在用户菜单用通行密钥重新验证，再保存。'
+      setMessage(error instanceof ApiError && (error.status === 401 || error.status === 403)
+        ? '请在 CDS 控制台使用系统所有者账号登录，再批准站点接入。'
         : '无法保存。请核对同域托管入口及项目实现的登录和回调路径。');
     } finally {
       setBusy(false);
