@@ -220,7 +220,10 @@ public sealed class EmergenceRunner(
     private async Task<string?> GrowAsync(EmergenceRun run, EmergenceTree tree, EmergenceSources sources, CancellationToken ct)
     {
         var nodes = await NodesAsync(tree.Id);
-        var exists = string.Join("、", nodes.Where(x => x.NodeType != EmergenceNodeType.Seed).TakeLast(40).Select(x => x.Title));
+        var answering = run.Kind == EmergenceRunKind.Explore && Wish(run) != null;
+        // 追问只带选中方向与资料，别把别的方向和旧答案喂回去让模型复述。
+        var exists = answering ? string.Empty
+            : $"已经有的，不要重复：{string.Join("、", nodes.Where(x => x.NodeType != EmergenceNodeType.Seed).TakeLast(40).Select(x => x.Title))}\n";
         var plan = run.Kind switch
         {
             EmergenceRunKind.Explore => await ExploreAsync(run, nodes),
@@ -230,8 +233,8 @@ public sealed class EmergenceRunner(
         };
         var goal = EmergenceTreeRules.Origin(nodes) is { } origin ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
         var repeated = new List<string>();
-        await WriteObjectsAsync(run, tree, _ => EmergencePrompts.Grow(sources.ToPrompt(), plan.Job),
-            count => $"{goal}{plan.Ask}\n已经有的，不要重复：{exists}\n{string.Concat(repeated.Select(x => $"刚才写的不能用：{x}。换一件完全不同的。\n"))}写出 {count} 条。", plan.Caller, plan.Temperature,
+        await WriteObjectsAsync(run, tree, _ => EmergencePrompts.Grow(sources.ToPrompt(), plan.Job, answering),
+            count => $"{goal}{plan.Ask}\n{exists}{RetryNote()}写出 {count} 条。", plan.Caller, plan.Temperature,
             async item =>
             {
                 if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources, plan.Only) is not { } node) return;
@@ -244,6 +247,10 @@ public sealed class EmergenceRunner(
         return null;
 
         List<EmergenceNode> Landed() => nodes.Where(x => x.RunId == run.Id).ToList();
+
+        string RetryNote() => answering && repeated.Count > 0
+            ? "刚才重复了同一张卡。写出能直接回答追问的新内容，每条给出不同的一部分。\n"
+            : string.Concat(repeated.Select(x => $"刚才写的不能用：{x}。换一件完全不同的。\n"));
     }
 
     private async Task<GrowPlan> ExploreAsync(EmergenceRun run, List<EmergenceNode> nodes)
@@ -258,12 +265,17 @@ public sealed class EmergenceRunner(
                 Builders<EmergenceNode>.Update.Set(x => x.Main, true).Set(x => x.Face, face), cancellationToken: CancellationToken.None);
         }
         var wish = Wish(run);
-        return new("你在帮用户把一个方向往下想：它要做成，先得把哪几件具体的事想清楚、做出来。每一条都能单独动手，合起来让这个方向更容易成。"
-                + "每个对象多写一个 \"role\"，说它回答上一级的哪个问题：step（拆步骤：要做到它，先做哪一步）、evidence（补证据：凭什么相信它成立，去查或去证实什么）、counter（找反例：什么情况下它不成立，怎么提前挡住）。"
-                + (wish == null ? "几条里尽量不全是同一种。" : "用户说了一句话，每一条都要直接回应它：问怎么做、先做什么，就都写成按先后排的 step；怀疑它成不成立，再写 evidence 或 counter。不要为了凑齐三种去写和这句话无关的。"),
-            EmergencePrompts.Describe(parent) + Notes(nodes, parent) + (wish == null ? string.Empty : EmergencePrompts.Wish(wish, run.PromptKind)),
-            AppCallerRegistry.EmergenceExplorer.Explore.Chat, 0.6,
-            (item, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; node.Role = EmergenceRole.Parse(EmergenceTreeRules.Text(item, "role", 10)); });
+        const string exploreJob = "你在帮用户把一个方向往下想：它要做成，先得把哪几件具体的事想清楚、做出来。每一条都能单独动手，合起来让这个方向更容易成。"
+            + "每个对象多写一个 \"role\"，说它回答上一级的哪个问题：step（拆步骤：要做到它，先做哪一步）、evidence（补证据：凭什么相信它成立，去查或去证实什么）、counter（找反例：什么情况下它不成立，怎么提前挡住）。"
+            + "几条里尽量不全是同一种。";
+        var ask = wish == null ? EmergencePrompts.Describe(parent) + Notes(nodes, parent)
+            : EmergencePrompts.ExploreAnswer(parent, wish, run.PromptKind, NotesOf(nodes, parent));
+        return new(wish == null ? exploreJob : EmergencePrompts.AnswerInBranch, ask,
+            AppCallerRegistry.EmergenceExplorer.Explore.Chat, wish == null ? 0.6 : 0.3,
+            (item, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; node.Role = EmergenceRole.Parse(EmergenceTreeRules.Text(item, "role", 10)); },
+            Repeats: wish == null ? null : node => nodes.Any(x => x.ParentId == parent.Id
+                && string.Equals(x.Title.Trim(), node.Title, StringComparison.OrdinalIgnoreCase))
+                    ? "同一方向下已经有的卡片" : null);
     }
 
     private static GrowPlan Root(EmergenceRun run, List<EmergenceNode> nodes, EmergenceSources sources)

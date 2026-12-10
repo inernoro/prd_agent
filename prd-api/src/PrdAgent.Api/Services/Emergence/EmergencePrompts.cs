@@ -77,10 +77,10 @@ public static class EmergencePrompts
         {{sources}}
         """;
 
-    public static string Grow(string sources, string job) => $$"""
+    public static string Grow(string sources, string job, bool answering = false) => $$"""
         {{job}}
 
-        {{Fields}}
+        {{(answering ? AnswerFields : Fields)}}
 
         {{Grounding}}
         {{Plain}}
@@ -88,6 +88,36 @@ public static class EmergencePrompts
         材料：
         {{sources}}
         """;
+
+    public const string AnswerInBranch = """
+        你在回答用户对一张方向卡的本轮追问。先用父卡确认用户指的对象，再直接回答追问。每张新卡的标题和说明都要给出答案的一部分，合起来要覆盖用户问的范围。
+        问「怎么写」时，第一张给完整提纲，列出交付物的全部栏目和每栏怎么写。其余卡给同一交付物的可套用句式、填空模板或短例。提纲里的栏目按父卡每项交付要求的原意写，材料里的细节可以填进对应栏目，不能替换栏目。比如通知要求写时间、地点、报名方式和限制，提纲四项都列，不能只给两种时间写法。
+        问怎么做或先做什么，就按先后给可执行步骤。问证据或风险，就给相应证据或风险。缺的事实用待填项。不要把父卡「还没弄清」的事当成本轮追问。
+        """;
+
+    private const string AnswerFields = """
+        每行一个 JSON 对象，只输出对象：
+        {"title":"这张卡给出的答案，4 到 12 个字","description":"直接给完整提纲、步骤或短例","task":"可照着填或做的具体内容","audience":"给谁用","unknown":"仍缺的事实，可省略","role":"step","refs":["M1-2"],"valueScore":4,"difficultyScore":2,"tags":["关键词"]}
+        - description 必须包含实际答案。写作提纲要在 description 里明列每个栏目和该填的内容，不能只说该达成什么共识。
+        - 写作和步骤用 step。回答证据用 evidence，回答反例用 counter。
+        - refs 至少引用一个真实存在的依据。标题、说明和 task 不写材料编号。按要求的条数输出，写完立刻停止。
+        """;
+
+    public static string ExploreAnswer(EmergenceNode parent, string question, string? kind, IReadOnlyCollection<EmergenceNote> notes)
+    {
+        if (kind == null)
+        {
+            // 旧版会把追问误存为要求。本轮已明确提交了同一句，只在这里按追问使用，不改历史记录。
+            var normalized = QuestionText(question);
+            notes = notes.Where(note => note.Kind != EmergenceNoteKind.Must
+                || !QuestionText(note.Text).Equals(normalized, StringComparison.Ordinal)).ToList();
+        }
+
+        return $"本轮追问：{question}\n{Describe(parent, "被追问的方向")}{Carried(notes)}"
+            + (kind == null ? string.Empty : Wish(question, kind));
+    }
+
+    private static string QuestionText(string text) => text.Trim().TrimEnd('?', '？').TrimEnd();
 
     /// <summary>用论点追问。one 是只拿了一张，否则是从一副里挑</summary>
     public static string Probe(string sources, string cards, bool one) => $$"""

@@ -50,6 +50,24 @@ public class EmergenceTreeTests
         node.GroundingContent.ShouldBe("二\n三", "旧的导出和展示仍能读到依据");
     }
 
+    [Fact]
+    public void Explore_answers_the_current_question_and_preserves_other_requirements()
+    {
+        var parent = new EmergenceNode { Title = "写四项方案首页", Description = "写清目标、验收、起步和边界" };
+        var legacy = new EmergenceNote { Kind = EmergenceNoteKind.Must, Text = "怎么写?" };
+        var limit = new EmergenceNote { Kind = EmergenceNoteKind.Limit, Text = "一页内写完" };
+        var question = EmergencePrompts.ExploreAnswer(parent, "怎么写？", null, new[] { legacy, limit });
+
+        question.ShouldStartWith("本轮追问：怎么写？");
+        question.ShouldContain("被追问的方向：写四项方案首页");
+        question.ShouldContain("写清目标、验收、起步和边界");
+        question.ShouldContain("限制：一页内写完");
+        question.ShouldNotContain("要求：怎么写?");
+        legacy.Text.ShouldBe("怎么写?");
+        EmergencePrompts.ExploreAnswer(parent, "怎么写？", EmergenceNoteKind.Must, new[] { legacy })
+            .ShouldContain("要求：怎么写?");
+    }
+
     // ── 老数据 ──
 
     [Fact]
