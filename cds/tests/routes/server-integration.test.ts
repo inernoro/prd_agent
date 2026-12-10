@@ -18,6 +18,7 @@ const AUTH_ENV_KEYS = [
   'CDS_GOOGLE_CLIENT_ID',
   'CDS_GOOGLE_CLIENT_SECRET',
   'CDS_PASSKEYS_ENABLED',
+  'CDS_HOSTED_SSO_ENABLED',
   'CDS_SYSTEM_PASSWORD_APPROVER_IDS',
   'CDS_SSO_ENABLED',
   'CDS_SSO_AUTHORIZATION_URL',
@@ -2046,6 +2047,62 @@ describe('Server route ordering (regression)', () => {
       delete process.env.CDS_GITHUB_CLIENT_ID;
       delete process.env.CDS_GITHUB_CLIENT_SECRET;
       delete process.env.CDS_PUBLIC_BASE_URL;
+    }
+  });
+
+  it('keeps ordinary password login available when only hosted-site SSO is enabled', async () => {
+    const authority = 'https://cds.example.org';
+    const version = Object.getOwnPropertyDescriptor(process.versions, 'node')!;
+    vi.stubEnv('CDS_AUTH_MODE', 'basic');
+    vi.stubEnv('CDS_USERNAME', 'fixture-operator');
+    vi.stubEnv('CDS_PASSWORD', 'fixture-operator-password');
+    vi.stubEnv('CDS_PUBLIC_BASE_URL', authority);
+    vi.stubEnv('CDS_HOSTED_SSO_ENABLED', '1');
+    Object.defineProperty(process.versions, 'node', { ...version, value: '22.0.0' });
+    try {
+      const store = Object.assign(new MemoryAuthStore(), {
+        passkeys: {
+          find: async () => null,
+          list: async () => [],
+          insert: async () => {},
+          advanceCounter: async () => false,
+        },
+        oidcArtifacts: {},
+      }) as unknown as MemoryAuthStore;
+      const app = buildRealServerWithEvents([], undefined, store);
+      const password = 'fixture-account-password';
+      await app.locals.cdsAuthService.createLocalUser({ username: 'fixture-member', password });
+      await app.locals.cdsAuthService.createLocalUser({ username: 'fixture-site-owner', password, isSystemOwner: true });
+      const listener = await startServer(app);
+      server = listener;
+      const browser = { Host: new URL(authority).host, Origin: authority };
+
+      const status = await request(listener, '/api/auth/public-status', browser);
+      expect(JSON.parse(status.body).loginMethods).toMatchObject({ local: true });
+      expect(JSON.parse(status.body).loginMethods.passkey).toBeUndefined();
+      expect((await requestJson(listener, 'POST', '/api/auth/passkeys/login/options', {}, browser)).status).toBe(404);
+
+      for (const username of ['fixture-member', 'fixture-site-owner']) {
+        const loggedIn = await requestJson(listener, 'POST', '/api/auth/login', { username, password }, browser);
+        expect(loggedIn.status).toBe(200);
+        const cookie = loggedIn.headers['set-cookie']?.find(value => value.startsWith('__Host-cds_gh_session='))?.split(';')[0];
+        expect(cookie).toBeTruthy();
+        const signedIn = { ...browser, Cookie: cookie };
+        const who = JSON.parse((await request(listener, '/api/auth/status', signedIn)).body);
+        expect(who.user.username).toBe(username);
+        if (username === 'fixture-member') {
+          expect(who.canUsePasskeys).toBeUndefined();
+          expect((await requestJson(listener, 'POST', '/api/auth/passkeys/register/options', {}, signedIn)).status).toBe(401);
+        } else {
+          expect(who).toMatchObject({ canUsePasskeys: true, hostedSiteSso: true });
+          expect((await request(listener, '/api/hosted-sso/sites', signedIn)).status).toBe(200);
+          const saved = await requestJson(listener, 'PUT', '/api/hosted-sso/sites/fixture', {}, signedIn);
+          expect(JSON.parse(saved.body).code).toBe('passkey_verification_required');
+        }
+      }
+    } finally {
+      Object.defineProperty(process.versions, 'node', version);
+      vi.unstubAllEnvs();
     }
   });
 
