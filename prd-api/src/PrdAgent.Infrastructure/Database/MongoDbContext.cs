@@ -77,6 +77,8 @@ public class MongoDbContext
         _database.GetCollection<BsonDocument>("console_sso_tickets");
     public IMongoCollection<CdsSsoSession> CdsSsoSessions =>
         _database.GetCollection<CdsSsoSession>("cds_sso_sessions");
+    public IMongoCollection<CdsSsoAccountBinding> CdsSsoAccountBindings =>
+        _database.GetCollection<CdsSsoAccountBinding>("cds_sso_account_bindings");
     /// <summary>本站作为「源站」签发的一次性数据导出授权（含导出令牌散列）</summary>
     public IMongoCollection<BsonDocument> DataSyncGrants =>
         _database.GetCollection<BsonDocument>("data_sync_grants");
