@@ -124,6 +124,7 @@ jobs:
     needs: retain-existing
     if: always() && !cancelled() && (needs.retain-existing.result == 'success' || needs.retain-existing.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     env:
       PRD_AGENT_ARTIFACT_AUDIT_PATH: /tmp/map-release-artifact-audit-${{ github.run_id }}-${{ github.run_attempt }}-build.jsonl
       PRD_AGENT_ARTIFACT_AUDIT_REQUEST_ID: ${{ github.run_id }}-${{ github.run_attempt }}-build
@@ -176,6 +177,7 @@ jobs:
     needs: build
     if: always() && !cancelled() && needs.build.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     env:
       PRD_AGENT_ARTIFACT_AUDIT_PATH: /tmp/map-release-artifact-audit-${{ github.run_id }}-${{ github.run_attempt }}-retain.jsonl
       PRD_AGENT_ARTIFACT_AUDIT_REQUEST_ID: ${{ github.run_id }}-${{ github.run_attempt }}-retain
@@ -218,6 +220,7 @@ jobs:
     # retained bundle without requesting a Pages deployment.
     if: always() && !cancelled() && needs.retain.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     env:
       PRD_AGENT_ARTIFACT_AUDIT_PATH: /tmp/map-release-artifact-audit-${{ github.run_id }}-${{ github.run_attempt }}-pages.jsonl
       PRD_AGENT_ARTIFACT_AUDIT_REQUEST_ID: ${{ github.run_id }}-${{ github.run_attempt }}-pages

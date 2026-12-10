@@ -829,7 +829,7 @@ check("scripts/tests/doc-readability-ratchet.test.py" in ci, "CI 里跑了本测
 check("doc-readability-check.py --ratchet" in ci, "CI 里跑了棘轮闸门")
 # 下面三条守的是「接了一半」：filter 写了但 output 没导出、job 建了但没人依赖，
 # 都会让这道闸在 PR 上静默不跑（predicate-and-wiring-discipline 形状 2）。
-check("docs: ${{ steps.filter.outputs.docs }}" in ci, "changes job 导出了 docs 变更信号")
+check(bool(re.search(r"(?m)^      docs: \$\{\{ .*steps\.filter\.outputs\.docs.* \}\}", ci)), "changes job 导出了 docs 变更信号")
 check("needs.changes.outputs.docs" in ci, "docs-readability job 消费了该信号")
 # 判的是「docs-readability 在不在 ci-status 的 needs 里」，不是「它是不是最后一项」。
 # 原来写死 "cds-build, docs-readability]"，任何人往 needs 末尾追加一个新 job

@@ -77,6 +77,14 @@ describe('独立批准与连续调试的服务层约束', () => {
     const receipt = await service.authorize(input({ operator: agent, authorizationId: record.id }));
     expect(receipt).toMatchObject({ requestedBy: agent, approvedBy: reviewer, candidateSha: B, baselineReleaseId: 'baseline' });
   });
+  it('热修每个提交都要单次批准，已批准的调试窗口无法放行', async () => {
+    const debug = await approve({ actor: agent, kind: 'debug', allowedPaths: ['allowed/'] });
+    await expect(service.authorize(input({ operator: agent, authorizationId: debug.id, requireSingleApproval: true })))
+      .rejects.toThrow('单次发布批准');
+    const single = await approve({ actor: agent });
+    await expect(service.authorize(input({ operator: agent, authorizationId: single.id, requireSingleApproval: true })))
+      .resolves.toMatchObject({ kind: 'single', approvedBy: reviewer, candidateSha: B });
+  });
   it('固定部署版本的单次批准可绑定A，分支已到B时不回退分支且批次仍可使用A',async()=>{
     state.addDeploymentVersion({id:'accepted-a',projectId:'p',branchId:'feature',commitSha:A,configHash:'fixture',profiles:[],migrations:[],capabilities:[],createdByRunId:'build-a',createdAt:new Date(now).toISOString()});
     const pending=await service.request({targetId:'prod',branchId:'feature',kind:'single',deploymentVersionId:'accepted-a',actor:alice,reason:'核对已有固定部署版本而不回退分支',expiresAt:new Date(now+3600000).toISOString()} as Parameters<typeof service.request>[0]&{deploymentVersionId:string});
