@@ -89,6 +89,35 @@ public class EmergenceSourcesTests
     }
 
     [Fact]
+    public void Branch_context_keeps_the_original_goal_and_links_in_branch_order()
+    {
+        const string focus = "验收条件由产品负责人和使用部门确认，研发负责技术选型。";
+        var original = Material("plan", "员工痛点", focus, "技术选型");
+        var denied = Material("private", "已收回权限的资料");
+        var sources = EmergenceSources.Plan(new[]
+        {
+            Material("other", "本系统能力"), Material("plan", "后来加的引言", "员工痛点已更新", focus, "技术选型"),
+            denied with { State = EmergenceMaterialState.Denied },
+        });
+        var origin = new EmergenceNode { GoalRef = EmergenceSources.ToRef(original, 2) };
+        var parent = new EmergenceNode
+        {
+            Refs = new()
+            {
+                EmergenceSources.ToRef(original, 2), EmergenceSources.ToRef(original, 1),
+                EmergenceSources.ToRef(denied, 1), EmergenceSources.ToRef(original, 3),
+                EmergenceSources.ToRef(original, 2),
+            },
+        };
+
+        sources.BranchContext(focus, origin, parent).Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).ShouldBe(new[]
+        {
+            $"我要做的事：{focus}", "原点依据：M2-3", "被追问的方向依据：M2-3、M2-4",
+        });
+        sources.BranchContext(null, null, new EmergenceNode()).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void Reference_follows_its_paragraph_and_notices_edits()
     {
         var reference = EmergenceSources.ToRef(Material("a", "一", "二"), 2);

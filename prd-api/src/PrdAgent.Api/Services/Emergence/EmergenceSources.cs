@@ -127,6 +127,22 @@ public sealed partial class EmergenceSources
         return paragraph is > 0 && paragraph <= item.ReadCount ? Code(item, paragraph.Value) : null;
     }
 
+    /// <summary>把原始目标和这条方向的出处接回追问。只用本次读到的材料编号，不带旧引用的原文副本。</summary>
+    public string BranchContext(string? focus, EmergenceNode? origin, EmergenceNode parent)
+    {
+        var context = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(focus)) context.AppendLine($"我要做的事：{focus}");
+        if (origin != null) AppendLinks("原点依据", origin);
+        AppendLinks("被追问的方向依据", parent);
+        return context.ToString();
+
+        void AppendLinks(string label, EmergenceNode node)
+        {
+            var codes = EmergenceTreeRules.Cited(new[] { node }).Select(CodeOf).OfType<string>().Distinct().ToArray();
+            if (codes.Length > 0) context.AppendLine($"{label}：{string.Join("、", codes)}");
+        }
+    }
+
     /// <summary>这次读到、但还没被任何方向和目标用过的段落</summary>
     public List<string> UnusedCodes(IReadOnlyCollection<EmergenceRef> cited) => Items.SelectMany(item =>
     {
