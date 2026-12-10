@@ -44,7 +44,7 @@ const tree = (id, over = {}) => ({ id, title: '客户自己选不出该买哪个
 const detail = (id, over = {}) => ({ tree: tree(id), canEdit: true, materials: ALL, nodes: [], messages: [], works: [], inherited: {}, probes: [], run: null, ...over });
 
 /** 从首页点「直接涌现」也走得完：先想一会儿，再写原点和三个方向，最后写完。thinkMs 是想多久 */
-export async function installEmergenceFixture(target, { thinkMs = 5000, posterSubmitMs = 0, posterDrawMs = 1500, withOriginProbe = false } = {}) {
+export async function installEmergenceFixture(target, { thinkMs = 5000, posterSubmitMs = 0, posterDrawMs = 1500, withOriginProbe = false, posterAdaptive = false } = {}) {
   let launched = 0;
   const trees = {
     't-talk': detail('t-talk', { messages: MESSAGES }), 't-run': detail('t-run', { run: run({ treeId: 't-run', picked: [ref('talk', 3), ref('service', 2), ref('price', 1), ref('talk', 1)] }) }),
@@ -109,7 +109,7 @@ export async function installEmergenceFixture(target, { thinkMs = 5000, posterSu
     if (url.pathname.includes('/changelog/')) return send({ fragments: [], releases: [], items: [], dataSourceAvailable: false, hasMore: false });
     /* 海报在涌现页里就画：一个默认生图模型、两种尺寸，画一张要 1.5 秒 */
     if (url.pathname.startsWith('/api/visual-agent/image-gen/models')) return send([{ id: 'pool-image', code: 'fixture-image', name: '示例生图', modelType: 'generation', resolutionType: 'LogicalModel', isDefault: true, priority: 1, models: [{ healthStatus: 'Healthy', priority: 1 }] }]);
-    if (url.pathname.startsWith('/api/visual-agent/image-gen/adapter-info')) return send({ matched: true, sizesByResolution: { '1k': [{ size: '1024x1024', aspectRatio: '1:1' }, { size: '832x1248', aspectRatio: '2:3' }] } });
+    if (url.pathname.startsWith('/api/visual-agent/image-gen/adapter-info')) return send(posterAdaptive ? { matched: true, sizesNotApplicable: true } : { matched: true, sizesByResolution: { '1k': [{ size: '1024x1024', aspectRatio: '1:1' }, { size: '832x1248', aspectRatio: '2:3' }] } });
     if (/workspaces\/ws\/image-gen\/runs$/.test(url.pathname) && method === 'POST') {
       drawnAt = Date.now();
       drawnSize = body().size;

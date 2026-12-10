@@ -136,15 +136,18 @@ function PosterBody({ work, workspaceId }: { work: EmergenceWork; workspaceId: s
 
   const text = prompt?.trim() ?? '';
   const busy = checking || sending || Boolean(run);
-  const ready = Boolean(model && size && text && pictures) && !busy;
+  const adaptive = info?.sizesNotApplicable === true;
+  const requestedSize = adaptive ? undefined : size;
+  const ready = Boolean(model && (adaptive || requestedSize) && text && pictures) && !busy;
   const draw = async () => {
-    if (!ready || !model || !size || submitting.has(workspaceId)) return;
+    if (!ready || !model || submitting.has(workspaceId)) return;
     setError('');
     setSending(true);
-    const key = `emw_${crypto.randomUUID()}`, [w, h] = size.split('x').map(Number);
+    const key = `emw_${crypto.randomUUID()}`;
+    const [w, h] = (requestedSize ?? '1024x1024').split('x').map(Number);
     const request = createWorkspaceImageGenRun({
       id: workspaceId,
-      input: { prompt: text, targetKey: key, x: (pictures?.length ?? 0) * ((w || 1024) + 48), y: 0, w: w || 1024, h: h || 1024, platformId: 'logical-model', modelId: model.modelName, size, responseFormat: 'url', expectedImageRefCount: 0, userMessageContent: `(@size:${size}) ${text}` },
+      input: { prompt: text, targetKey: key, x: (pictures?.length ?? 0) * ((w || 1024) + 48), y: 0, w: w || 1024, h: h || 1024, platformId: 'logical-model', modelId: model.modelName, size: requestedSize, responseFormat: 'url', expectedImageRefCount: 0, userMessageContent: requestedSize ? `(@size:${requestedSize}) ${text}` : text },
       idempotencyKey: `imRun_${workspaceId}_${key}`,
     });
     submitting.set(workspaceId, request);
@@ -179,6 +182,7 @@ function PosterBody({ work, workspaceId }: { work: EmergenceWork; workspaceId: s
       <div className="emw-poster-side">
         <label><span>画什么</span>
           <textarea data-testid="poster-prompt" rows={9} value={prompt ?? ''} placeholder={handoffError ?? '正在读取这条方向'} onChange={(e) => setPrompt(e.target.value)} /></label>
+        {adaptive && <p>尺寸 <b>自适应</b></p>}
         {sizes.length > 1 && <label><span>尺寸</span>
           <select data-testid="poster-size" value={size} onChange={(e) => setSize(e.target.value)}>{sizes.map((s) => <option key={s.size} value={s.size}>{s.aspectRatio}（{s.size}）</option>)}</select></label>}
         {error && <p className="emw-error" role="alert">{error}</p>}

@@ -374,6 +374,22 @@ test('生成海报时刷新，重开后跟进原任务直至显示图片', async
   expect(requests).toHaveLength(1);
 });
 
+test('海报自适应模型可以生成，请求省略尺寸字段和尺寸标记', async ({ page }) => {
+  await installEmergenceFixture(page, { posterAdaptive: true });
+  await page.goto('/emergence?tree=t-map');
+  await page.locator(`${id('work-node')}[data-kind="poster"]`).first().click();
+  await expect(page.getByTestId('poster-size')).toHaveCount(0);
+  const draw = page.getByTestId('poster-draw');
+  await expect(draw).toBeEnabled();
+  await expect(page.getByTestId('poster-sheet').getByText('自适应', { exact: true })).toBeVisible();
+  const requestPromise = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/image-gen/runs'));
+  await draw.click();
+  const body = (await requestPromise).postDataJSON();
+  expect(body).not.toHaveProperty('size');
+  expect(body.userMessageContent).toEqual(body.prompt);
+  await expect(page.getByTestId('poster-preview')).toBeVisible({ timeout: 15000 });
+});
+
 test('放开了想先问一句往哪放开：写了就带上，不写照旧', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installEmergenceFixture(page);
