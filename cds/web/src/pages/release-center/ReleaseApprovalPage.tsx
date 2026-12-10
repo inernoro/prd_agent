@@ -248,7 +248,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
         const result = await apiRequest<{authorization: { id: string }}>(`/api/releases/targets/${encodeURIComponent(record.targetId)}/authorizations`, {
           method:'POST', body: { branchId: record.branchId, kind: record.kind, action: record.action,
             allowedPaths: record.allowedPaths, rollbackReleaseId: record.rollbackReleaseId,
-            deploymentVersionId: record.deploymentVersionId, scheduledJobId: record.scheduledJobId,
+            deploymentVersionId: record.deploymentVersionId, scheduledJobId: record.scheduledJobId, productionHotfix: record.productionHotfix,
             expiresAt: new Date(Date.now() + Number(minutes) * 60_000).toISOString(), reason: reason.trim() },
         });
         onChanged(); navigate(releaseApprovalPath(result.authorization.id, record), { replace: true }); return;

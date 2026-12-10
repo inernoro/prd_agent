@@ -901,16 +901,6 @@ jobs:
             [[ "$compile" == skipped && "$tests" == skipped ]]
           fi
 
-  # 桌面端已删除。main 的必过检查里还有这个名字，所以留一个永远跳过的空任务；
-  # 从分支保护里去掉「Desktop Client Check」后，这一段可以删掉。
-  desktop-check:
-    name: Desktop Client Check
-    if: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-    steps:
-      - run: exit 0
-
   # 主干按影响范围跑完整 CDS 测试，分支只编译并验证关键契约。
   # 全量用例一台机器要跑十几分钟，五片并行把整轮压到五分钟内；必过检查仍是下面汇总的「CDS Build & Test」。
   cds-tests:
@@ -1061,6 +1051,7 @@ jobs:
           pnpm exec tsc --noEmit
           pnpm exec vitest run tests/lint \
             tests/services/release-run-lifecycle.test.ts tests/services/release-governance.test.ts \
+            tests/routes/release-governance.test.ts \
             tests/services/build-scope-ci-parity.test.ts tests/services/open-design-runtime-supply-chain.test.ts
 
   cds-build:

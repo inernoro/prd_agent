@@ -203,7 +203,7 @@ describe('ReleaseService 阶段一止血', () => {
     expect(stateService.getReleaseRuns()).toHaveLength(0);
   });
 
-  it.each(['hotfix/share', 'codex/hotfix-share-prod'])('未启用人工审批时在预检前拒绝热修 %s', async (branch) => {
+  it.each(['hotfix/share', 'codex/hotfix-share-prod'])('审批服务不可用时在预检前拒绝热修 %s', async (branch) => {
     stateService.addBranch({ ...stateService.getBranch('b1')!, id: 'hotfix-test', branch });
     stateService.upsertReleaseTarget({ ...releaseTarget(healthUrl), environment: 'production' });
     const { service, calls } = createService(async () => 'deployed');
@@ -219,8 +219,7 @@ describe('ReleaseService 阶段一止血', () => {
     const operator = 'ai:key:hotfix-test';
     const branch = { ...stateService.getBranch('b1')!, id: 'hotfix-test', branch: 'hotfix/share' };
     stateService.addBranch(branch);
-    stateService.upsertReleaseTarget({ ...releaseTarget(healthUrl), environment: 'production',
-      governance: { required: true, enabledBy: reviewer, enabledAt: new Date().toISOString() } });
+    stateService.upsertReleaseTarget({ ...releaseTarget(healthUrl), environment: 'production' });
     const git = new ReleaseGovernanceGit(() => stateDir, () => 'main');
     vi.spyOn(git, 'inspect').mockResolvedValue({ projectId: 'p1', candidateSha: sha, mainSha: sha,
       checkedAt: new Date().toISOString(), status: 'clean', changedPaths: [], conflicts: [], includesBaseline: true });
@@ -241,6 +240,10 @@ describe('ReleaseService 阶段一止血', () => {
     expect(verifyProjectCI).toHaveBeenLastCalledWith(expect.objectContaining({ branch: branch.branch }), sha, { mode: 'project-script' });
     expect(calls.some(call => isDeployCommand(call.command))).toBe(false);
     expect(stateService.getReleaseRuns()).toHaveLength(0);
+    const normal = await service.startRelease({ ...input, branchId: 'b1', authorizationId: undefined });
+    await waitFor(() => isReleaseRunTerminal(stateService.getReleaseRun(normal.releaseId)!.status));
+    expect(normal.governance).toBeUndefined();
+    expect(calls.filter(call => isDeployCommand(call.command))).toHaveLength(1);
   });
 
   it('通过授权检查后传递强制模式，失败仍记录完整回滚回执', async () => {
@@ -248,8 +251,7 @@ describe('ReleaseService 阶段一止血', () => {
     const target = releaseTarget(healthUrl);
     const reviewer = 'user:reviewer:Reviewer';
     const operator = 'ai:key:hotfix-test';
-    stateService.upsertReleaseTarget({ ...target, environment: 'production',
-      governance: { required: true, enabledBy: reviewer, enabledAt: new Date().toISOString() }, ssh: {
+    stateService.upsertReleaseTarget({ ...target, environment: 'production', ssh: {
       ...target.ssh!, deployCommand: './exec_dep.sh --commit "$CDS_COMMIT_SHA"',
     } });
     const sha = 'a'.repeat(40);
@@ -257,7 +259,7 @@ describe('ReleaseService 阶段一止血', () => {
     vi.spyOn(git, 'inspect').mockResolvedValue({ projectId: 'p1', candidateSha: sha, mainSha: sha,
       checkedAt: new Date().toISOString(), status: 'clean', changedPaths: [], conflicts: [], includesBaseline: true });
     const governance = new ReleaseGovernanceService(stateService, git);
-    const approval = await governance.request({ targetId: 'target-prod', branchId: 'b1', kind: 'single', actor: operator,
+    const approval = await governance.request({ targetId: 'target-prod', branchId: 'b1', kind: 'single', actor: operator, productionHotfix: true,
       expiresAt: new Date(Date.now() + 60_000).toISOString(), reason: '恢复外部依赖中断后的业务' });
     await governance.decide(approval.id, 'approved', reviewer, '已核对版本与范围');
     const dispatched: string[] = [];
@@ -272,6 +274,8 @@ describe('ReleaseService 阶段一止血', () => {
           return '{"status":503,"components":["scenario-capability"]}';
         }
         if (!isDeployCommand(req.command)) return 'ok';
+        expect(req.beforeExec).toBeTypeOf('function');
+        req.beforeExec?.();
         dispatched.push(req.command);
         req.onOutput('warn', 'CDS_RELEASE_ROLL');
         req.onOutput('info', 'CDS_RELEASE_ROLLBACK=ver');
@@ -296,6 +300,7 @@ describe('ReleaseService 阶段一止血', () => {
     }));
     expect(dispatched[0]).toContain("CDS_RELEASE_FORCE_EXTERNAL='1'");
     expect(stateService.getReleaseRun(run.releaseId)).toMatchObject({
+      productionHotfix: true, governance: { approvedBy: reviewer, authorizationId: approval.id },
       forceReason: '恢复外部依赖中断后的业务', status: 'failed',
       autoRestoreStartedAt: expect.any(String), autoRestoredAt: expect.any(String),
     });
