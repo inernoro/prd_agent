@@ -19,7 +19,6 @@ export interface Scene {
   lines(list: RiverLine[], fed: boolean): void;
   typed(text: string): void;
   pointer(x: number, y: number, on: boolean): void;
-  hover(on: boolean): void;
   press(on: boolean): void;
   /** 核走到正中，这几句逐字落到页面上的位置；false 是走回首页 */
   launch(on: boolean): void;
@@ -49,7 +48,7 @@ const BACK = 0.9;
 export function createScene(host: SceneHost): Scene {
   /* 前面垫着同一颗核的静态图，画布直接以完整的样子淡进来，不从暗变亮 */
   const sig: Signals = { time: 0, intro: 1, pointer: { x: 0, y: 0, on: 0 }, near: 0, typing: 0, fed: 0, press: 0, launch: 0, still: host.still };
-  const want = { px: 0, py: 0, on: 0, press: 0, hover: false, fed: 0, launch: 0 };
+  const want = { px: 0, py: 0, on: 0, press: 0, fed: 0, launch: 0 };
   let fx: Fx | undefined, clock = 0;
   const layout = () => layoutAt(host.home(), sig.launch > 0 ? host.next() : host.home().core, sig.launch);
   const runner = new Runner({
@@ -59,7 +58,7 @@ export function createScene(host: SceneHost): Scene {
       const l = layout(), damp = (rate: number) => host.still ? 1 : 1 - Math.exp(-dt * rate), p = sig.pointer;
       p.x += (want.px - p.x) * damp(9); p.y += (want.py - p.y) * damp(9); p.on += (want.on - p.on) * damp(5);
       const far = Math.hypot(p.x - l.core.x, p.y - l.core.y), reach = Math.max(l.core.r * 3.2, l.field * 0.9);
-      const near = Math.max(want.hover ? 1 : 0, p.on * (1 - Math.min(1, Math.max(0, (far - l.core.r) / (reach - l.core.r)))) ** 1.5);
+      const near = Math.max(0, p.on * (1 - Math.min(1, Math.max(0, (far - l.core.r) / (reach - l.core.r)))) ** 1.5);
       sig.near += (near - sig.near) * damp(4);
       sig.typing = Math.max(0, sig.typing - dt * 0.7);
       sig.fed += (want.fed - sig.fed) * damp(2.2);
@@ -79,7 +78,6 @@ export function createScene(host: SceneHost): Scene {
     lines(list, fed) { want.fed = fed ? 1 : 0; fx!.lines(list, host.rgb); runner.invalidate(); },
     typed(text) { const more = fx!.typed(text); sig.typing = Math.min(1, sig.typing + 0.34 * more); runner.invalidate(); },
     pointer(x, y, on) { want.px = x; want.py = y; want.on = on ? 1 : 0; runner.invalidate(); },
-    hover(on) { want.hover = on; runner.invalidate(); },
     press(on) { want.press = on ? 1 : 0; runner.invalidate(); },
     launch(on) { want.launch = on ? 1 : 0; clock = performance.now(); runner.invalidate(); },
     land(strips) { fx!.land(strips); },

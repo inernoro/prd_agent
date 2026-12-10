@@ -302,4 +302,14 @@ public class EmergenceTreeTests
         ask.ShouldNotContain("做一张选购卡"); ask.ShouldNotContain("三个人推荐哪个");
         EmergencePrompts.DreamRequest(Array.Empty<EmergenceNode>(), Array.Empty<EmergenceNote>()).ShouldNotContain("底线");
     }
+
+    [Fact]
+    public void Dream_follows_where_the_user_wants_to_go_and_stays_open_when_silent()
+    {
+        var from = new[] { new EmergenceNode { Title = "两问选套餐", Description = "先问人数" } };
+        var steered = EmergencePrompts.DreamRequest(from, new[] { Rule }, "门店里的大屏");
+        steered.ShouldContain("我想往这边放开：门店里的大屏");
+        steered.IndexOf("门店里的大屏", StringComparison.Ordinal).ShouldBeGreaterThan(steered.IndexOf("底线", StringComparison.Ordinal), customMessage: "方向放在最后，紧挨着要写的那一条");
+        EmergencePrompts.DreamRequest(from, new[] { Rule }).ShouldNotContain("我想往这边放开", customMessage: "不写就照旧自己去想");
+    }
 }
