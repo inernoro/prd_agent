@@ -855,6 +855,7 @@ export const api = {
     list: () => '/api/marketplace/skills',
     favorites: () => '/api/marketplace/skills/favorites',
     tags: () => '/api/marketplace/skills/tags',
+    projects: (id: string) => `/api/marketplace/skills/${id}/projects`,
     picks: () => '/api/marketplace/skills/picks',
     pick: (id: string) => `/api/marketplace/skills/${id}/pick`,
     upload: () => '/api/marketplace/skills/upload',

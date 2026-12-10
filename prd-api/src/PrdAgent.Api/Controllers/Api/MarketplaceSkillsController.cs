@@ -147,11 +147,38 @@ public class MarketplaceSkillsController : ControllerBase
 
         var items = await query.Limit(dbLimit).ToListAsync(ct);
         var shareCounts = await LoadActiveShareCountsAsync(items.Select(x => x.Id), ct);
+        IEnumerable<string> ids = items.Select(x => x.Id);
+        if (officialDtos.Count > 0)
+        {
+            ids = ids.Concat(OfficialSkillCatalog.All.Select(x => OfficialMarketplaceSkillInjector.OfficialIdPrefix + x.Key))
+                .Concat(OfficialSkillCatalog.AllBundles.Select(x => OfficialMarketplaceSkillInjector.OfficialIdPrefix + x.Key))
+                .Append(OfficialMarketplaceSkillInjector.OfficialFindMapSkillsId);
+        }
+        var projectCounts = await SkillProjectUsage.CountBySkillAsync(_db, ids, ct);
         var dtos = items.Select(s => ToDto(s, userId, shareCounts.GetValueOrDefault(s.Id))).Cast<object>().ToList();
 
         dtos.InsertRange(0, officialDtos);
 
-        return Ok(ApiResponse<object>.Ok(new { items = dtos }));
+        return Ok(ApiResponse<object>.Ok(new { items = dtos, projectCounts }));
+    }
+
+    [HttpGet("{id}/projects")]
+    public async Task<IActionResult> Projects(string id, [FromQuery] int offset, CancellationToken ct)
+    {
+        var exists = OfficialMarketplaceSkillInjector.IsOfficialId(id)
+            ? OfficialMarketplaceSkillInjector.BuildDtoById(id, Request, _config, this.GetRequiredUserId()) != null
+            : await _db.MarketplaceSkills.Find(x => x.Id == id && x.IsPublic).AnyAsync(ct);
+        if (!exists)
+            return NotFound(ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_NOT_FOUND, "技能不存在或已下架"));
+
+        const int pageSize = 25;
+        offset = Math.Clamp(offset, 0, int.MaxValue - pageSize);
+        var items = await _db.MarketplaceSkillProjectUsages.Find(x => x.SkillId == id)
+            .SortByDescending(x => x.LastDownloadedAt).ThenBy(x => x.Id).Skip(offset).Limit(pageSize + 1)
+            .Project(x => new { projectName = x.ProjectName, version = x.Version, lastDownloadedAt = x.LastDownloadedAt })
+            .ToListAsync(ct);
+
+        return Ok(ApiResponse<object>.Ok(new { items = items.Take(pageSize), hasMore = items.Count > pageSize }));
     }
 
     /// <summary>
@@ -845,6 +872,7 @@ public class MarketplaceSkillsController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new
         {
             downloadUrl = skill.ZipUrl,
+            projectDownloadUrl = Url.Action(nameof(MarketplaceSkillsOpenApiController.Download), "MarketplaceSkillsOpenApi", new { id }),
             fileName = skill.OriginalFileName,
             item = ToDto(skill, userId, await CountActiveShareLinksAsync(skill.Id, ct))
         }));

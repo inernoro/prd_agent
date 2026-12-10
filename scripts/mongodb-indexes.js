@@ -639,6 +639,12 @@ db.defect_share_links.createIndex(
   { name: "idx_defect_share_links_creator" }
 )
 
+// collection: marketplace_skill_project_usages
+db.marketplace_skill_project_usages.createIndex(
+  { SkillId: 1, LastDownloadedAt: -1, _id: 1 },
+  { name: "idx_marketplace_skill_projects_recent" }
+);
+
 // collection: marketplace_skill_share_links
 db.marketplace_skill_share_links.createIndex(
   { "Token": 1 },
