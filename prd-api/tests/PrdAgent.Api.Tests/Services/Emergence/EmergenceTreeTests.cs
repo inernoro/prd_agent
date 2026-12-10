@@ -68,6 +68,22 @@ public class EmergenceTreeTests
             .ShouldContain("要求：怎么写?");
     }
 
+    [Fact]
+    public void Complete_follow_up_answers_survive_storage_and_the_next_question()
+    {
+        const string finalSection = "第四项：明确本版不做什么。";
+        var completeAnswer = new string('文', EmergencePrompts.BranchAnswerDescriptionLimit - finalSection.Length) + finalSection;
+        var item = new JsonObject { ["title"] = "方案提纲", ["description"] = completeAnswer, ["refs"] = new JsonArray("M1-1") };
+
+        var answer = EmergenceTreeRules.ReadDirection(item, Sources, answering: true)!;
+        answer.Description.ShouldBe(completeAnswer);
+        EmergencePrompts.ExploreAnswer(answer, "继续写最后一项", null, Array.Empty<EmergenceNote>()).ShouldContain(finalSection);
+        EmergenceTreeRules.ReadDirection(item, Sources)!.Description.ShouldNotContain(finalSection);
+
+        item["description"] = completeAnswer + "尾";
+        EmergenceTreeRules.ReadDirection(item, Sources, answering: true).ShouldBeNull();
+    }
+
     // ── 老数据 ──
 
     [Fact]

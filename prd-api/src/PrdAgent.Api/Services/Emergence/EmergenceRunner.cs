@@ -237,7 +237,7 @@ public sealed class EmergenceRunner(
             count => $"{goal}{plan.Ask}\n{exists}{RetryNote()}写出 {count} 条。", plan.Caller, plan.Temperature,
             async item =>
             {
-                if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources, plan.Only) is not { } node) return;
+                if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources, plan.Only, answering) is not { } node) return;
                 if (plan.Repeats?.Invoke(node) is { } same) { repeated.Add($"「{node.Title}」说的还是{same}"); return; }
                 plan.Place(item, node);
                 await LandAsync(run, tree, node, nodes);
