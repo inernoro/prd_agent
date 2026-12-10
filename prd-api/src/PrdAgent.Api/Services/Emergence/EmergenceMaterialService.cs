@@ -59,7 +59,7 @@ public sealed class EmergenceMaterialService(MongoDbContext db, IKnowledgeEntryR
         yield return new EmergenceMaterial
         {
             Id = EmergenceMaterialKind.SystemId, TreeId = tree.Id, OwnerId = tree.OwnerId,
-            Kind = EmergenceMaterialKind.System, Title = "系统能力", Order = -2,
+            Kind = EmergenceMaterialKind.System, Title = "本系统", Order = -2,
         };
         if (!string.IsNullOrWhiteSpace(tree.SeedContent))
             yield return new EmergenceMaterial

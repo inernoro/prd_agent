@@ -13,7 +13,8 @@ import { describe, expect, it } from 'vitest';
 const cds = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const repo = path.dirname(cds);
 type Job = { if?: string; steps: Array<{ name?: string; run?: string; if?: string }>; strategy?: { matrix: { part: number[] } } };
-const workflow = yaml.load(fs.readFileSync(path.join(repo, '.github/workflows/cds.yml'), 'utf8')) as {
+const source = fs.readFileSync(path.join(repo, '.github/workflows/cds.yml'), 'utf8');
+const workflow = yaml.load(source) as {
   jobs: Record<string, Job & { steps: Array<{ with?: { filters?: string } }> }>;
 };
 const filters = yaml.load(workflow.jobs.changes.steps.find(step => step.with?.filters)!.with!.filters!) as Record<string, string[]>;
@@ -55,9 +56,10 @@ describe('浏览器布局检查的触发范围', () => {
     for (const step of steps) expect(parts.map(part => `matrix.part == ${part}`), step.name).toContain(step.if);
   });
 
-  it('main 推送与手动触发不受范围限制', () => {
+  it('主干按范围运行，手动触发保留完整检查', () => {
     expect(workflow.jobs['web-smoke'].if).toContain("needs.changes.outputs.web == 'true'");
-    expect(workflow.jobs['web-smoke'].if).toContain("github.ref == 'refs/heads/main'");
     expect(workflow.jobs['web-smoke'].if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(source).toMatch(/push:\s*\n\s*branches: \[main\]/);
+    expect(source).not.toMatch(/^  pull_request:/m);
   });
 });

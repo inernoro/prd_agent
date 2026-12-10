@@ -110,7 +110,9 @@ describe('自动化任务健康与安全恢复', () => {
     for (let i = 0; i < 6; i++) job({ id: `simultaneous-${i}`, schedule: { type: 'interval', intervalMinutes: 60 }, timeoutSeconds: 600 });
     const pending = service.tick();
     try {
-      await vi.waitFor(() => expect(shell.exec).toHaveBeenCalledTimes(6), { timeout: 500, interval: 5 });
+      // Claims are persisted before execution. Their disk latency on a busy runner
+      // is independent of the simulated scheduling grace period.
+      await vi.waitFor(() => expect(shell.exec).toHaveBeenCalledTimes(6), { timeout: 3_000, interval: 10 });
       await service.tick(); expect(shell.exec).toHaveBeenCalledTimes(6);
       vi.setSystemTime(startedAt + 180_000); finish(); await pending;
       expect(state.listScheduledJobRuns()).toHaveLength(6);

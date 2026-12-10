@@ -1,7 +1,5 @@
 name: Entry Motion Cloud Acceptance
 on:
-  push:
-    branches: [codex/map-orbital-entry]
   workflow_dispatch:
     inputs:
       phase:

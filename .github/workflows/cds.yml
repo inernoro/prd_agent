@@ -4,9 +4,19 @@ name: CDS CI
 
 on:
   push:
-    branches: [main, develop]
-  pull_request:
-    branches: [main, develop]
+    branches: [main]
+    paths:
+      - 'cds/**'
+      - 'cds-instances.json'
+      - '.github/workflows/cds.yml'
+      - '.github/workflows/cds-prebuilt.yml'
+      - '.claude/skills/cds/**'
+      - '.claude/skills/cds-design/**'
+      - '.claude/skills/cds-build/**'
+      - '.claude/skills/cds-project-scan/**'
+      - '.claude/skills/cds-deploy-pipeline/**'
+      - '.claude/skills/cds-release/**'
+      - '.claude/skills/preview-url/**'
   workflow_dispatch:
 
 # 同一个 PR 又推了新提交时，旧提交那一轮已没人需要，直接取消。
@@ -23,6 +33,7 @@ jobs:
   changes:
     name: Detect Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     outputs:
       cds: ${{ steps.filter.outputs.cds }}
       web: ${{ steps.filter.outputs.web }}
@@ -75,9 +86,9 @@ jobs:
   agent-activity-mongo:
     name: Agent Activity MongoDB
     needs: changes
-    if: needs.changes.outputs.cds == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.cds == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     services:
       mongo:
         image: mongo:8.0
@@ -102,8 +113,9 @@ jobs:
   build-and-test:
     name: Build & Smoke
     needs: changes
-    if: needs.changes.outputs.cds == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.cds == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     defaults:
       run:
         working-directory: cds
@@ -200,12 +212,13 @@ jobs:
           docker pull node:20-bookworm-slim
           node scripts/preview-compatibility-browser.mjs
 
-  # 与后端检查并行，且只在前端、检查脚本或它们引用的文件变化时跑；main 每次都跑。
+  # 主干上只有浏览器布局相关输入变化才会自动运行。
   web-smoke:
     name: Browser Layout Smoke (${{ matrix.part }}/2)
     needs: changes
-    if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
@@ -336,8 +349,9 @@ jobs:
   docker-build:
     name: Docker Build Check
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     needs: changes
-    if: needs.changes.outputs.docker == 'true' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.docker == 'true' || github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout

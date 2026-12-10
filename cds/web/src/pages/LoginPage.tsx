@@ -73,7 +73,6 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
   const [accountGithubLogin, setAccountGithubLogin] = useState(false);
   const [googleLoginEnabled, setGoogleLoginEnabled] = useState(false);
   const [passkeyEnabled, setPasskeyEnabled] = useState(false);
-  const [showOtherMethods, setShowOtherMethods] = useState(false);
   const [signInNotice, setSignInNotice] = useState<{ action: string; at: string; receiptId?: string } | null>(null);
   const [ssoLogin, setSsoLogin] = useState<{ enabled: boolean; label: string }>({
     enabled: false,
@@ -122,7 +121,6 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
 
   const showLocalLogin = needsBootstrap || localLoginEnabled;
   const hasExternalLogin = ssoLogin.enabled || githubLoginEnabled || googleLoginEnabled || passkeyEnabled;
-  const showPasswordForm = showLocalLogin && (needsBootstrap || !hasExternalLogin || showOtherMethods);
 
   function resetFirstPasswordPrompt() {
     setNeedsPersonalPassword(false);
@@ -278,46 +276,7 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
           第三方登录未完成。可重试，或先用个人口令登录并在「我的账号」完成绑定。
         </div>
       ) : null}
-      {!loginMethodsReady || needsBootstrap || !hasExternalLogin ? null : (
-        <>
-          <div className="grid gap-2">
-            {passkeyEnabled ? (
-              <Button type="button" variant="outline" className="cds-auth-github" disabled={busy}
-                onClick={() => { void signInPasskey(); }}>
-                <ShieldCheck />
-                使用通行密钥登录
-              </Button>
-            ) : null}
-            {ssoLogin.enabled ? (
-              <Button asChild type="button" variant="outline" className="cds-auth-github">
-                <a href={apiUrl(`/api/auth/sso/start?redirect=${encodeURIComponent(target)}`)}>
-                  <KeyRound />
-                  {ssoLogin.label}
-                </a>
-              </Button>
-            ) : null}
-            {githubLoginEnabled ? (
-              <Button asChild type="button" variant="outline" className="cds-auth-github">
-                <a href={githubLoginHref}>
-                  <Github />
-                  使用 GitHub 登录
-                </a>
-              </Button>
-            ) : null}
-            {googleLoginEnabled ? (
-              <Button asChild variant={githubLoginEnabled ? 'outline' : 'default'} className="cds-auth-github">
-                <a href={googleLoginHref}><KeyRound />使用 Google 登录</a>
-              </Button>
-            ) : null}
-          </div>
-          {showLocalLogin ? (
-            <Button type="button" variant="ghost" aria-expanded={showOtherMethods}
-              onClick={() => setShowOtherMethods(value => !value)}>其他登录方式</Button>
-          ) : null}
-        </>
-      )}
-
-      {loginMethodsReady && showPasswordForm ? <div className="cds-auth-fields">
+      {loginMethodsReady && showLocalLogin ? <div className="cds-auth-fields">
         <label className="cds-auth-field">
           <span>用户名</span>
           <input
@@ -377,7 +336,7 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
         </div>
       ) : null}
 
-      {loginMethodsReady && showPasswordForm ? (
+      {loginMethodsReady && showLocalLogin ? (
         <Button type="submit" disabled={busy} className="cds-auth-submit h-10">
           {busy ? <Loader2 className="animate-spin" /> : null}
           {busy
@@ -386,6 +345,39 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
           {busy ? null : <ArrowRight />}
         </Button>
       ) : null}
+
+      {!loginMethodsReady || needsBootstrap || !hasExternalLogin ? null : (
+        <div className="grid gap-2">
+          {passkeyEnabled ? (
+            <Button type="button" variant="outline" className="cds-auth-github" disabled={busy}
+              onClick={() => { void signInPasskey(); }}>
+              <ShieldCheck />
+              使用通行密钥登录
+            </Button>
+          ) : null}
+          {ssoLogin.enabled ? (
+            <Button asChild type="button" variant="outline" className="cds-auth-github">
+              <a href={apiUrl(`/api/auth/sso/start?redirect=${encodeURIComponent(target)}`)}>
+                <KeyRound />
+                {ssoLogin.label}
+              </a>
+            </Button>
+          ) : null}
+          {githubLoginEnabled ? (
+            <Button asChild type="button" variant="outline" className="cds-auth-github">
+              <a href={githubLoginHref}>
+                <Github />
+                使用 GitHub 登录
+              </a>
+            </Button>
+          ) : null}
+          {googleLoginEnabled ? (
+            <Button asChild variant={githubLoginEnabled ? 'outline' : 'default'} className="cds-auth-github">
+              <a href={googleLoginHref}><KeyRound />使用 Google 登录</a>
+            </Button>
+          ) : null}
+        </div>
+      )}
 
       <p className="cds-auth-hint"><a className="font-medium text-primary underline" href="/login?recovery=1">申请身份恢复</a></p>
     </form>

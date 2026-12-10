@@ -11,11 +11,8 @@
  *   - 声明得比 CI **宽**：白白错过复用，退回宿主全量重编（本 PR 要治的事故）。
  *
  * 三轮首版这条测试对拍的是**同名 filter**，那是错的 SSOT —— 真正决定「这个镜像会不会
- * 被重建」的是 job 的 `if:` 条件，而它可以引用**多个** filter。llmgw / llmgw-web /
- * llmgw-serve 三个镜像的条件里都含 `api == 'true'`（Dockerfile 编译 prd-api 的
- * Core/Infrastructure），只按同名 filter 对拍就漏掉了 `prd-api/**`，于是一个只改
- * prd-api 的提交在拉取失败时会被判「serving 组件没变」而复用陈旧镜像（五轮 P1）。
- * 现在直接从 job 条件解析出它引用的全部 filter 再求并集。
+ * 被重建」的是 job 的 `if:` 条件，而它可以引用多个 filter。直接解析条件中的
+ * filter 并求并集。正式候选通过 release_bundle 构建同提交镜像，与实际输入范围独立。
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
@@ -112,9 +109,22 @@ describe('cds-compose 的 buildScope 与 branch-image.yml 的构建触发条件�
     }
   });
 
-  it('三个 llmgw 镜像都必须含 prd-api/**（其 Dockerfile 编译 prd-api 的 Core/Infrastructure）', () => {
-    for (const svc of ['llmgw', 'llmgw-web', 'llmgw-serve']) {
-      expect(modes[svc].express.buildScope, svc).toContain('prd-api/**');
+  it('网关镜像按各自的 Dockerfile 输入构建，只有 serving 依赖完整后端范围', () => {
+    expect(ciScopeFor('llmgw-serve-image')).toContain('prd-api/**');
+    expect(ciScopeFor('llmgw-image')).toContain('prd-api/src/LlmGateway.Transport/**');
+    expect(ciScopeFor('llmgw-image')).not.toContain('prd-api/**');
+    expect(ciScopeFor('llmgw-web-image')).not.toContain('prd-api/**');
+    expect(ciScopeFor('design-opendesign-image')).not.toContain('prd-api/**');
+  });
+
+  it('正式候选和人工补建仍生成全套同提交镜像', () => {
+    const outputs = (jobs.changes as unknown as { outputs?: Record<string, string> }).outputs || {};
+    expect(outputs.release_bundle).toContain("'refs/heads/main'");
+    expect(outputs.release_bundle).toContain("'refs/heads/hotfix/'");
+    expect(outputs.release_bundle).toContain("'refs/heads/codex/hotfix-'");
+    expect(outputs.release_bundle).toContain("'workflow_dispatch'");
+    for (const jobId of Object.keys(JOB_TO_SERVICE)) {
+      expect(jobs[jobId]?.if, jobId).toContain("needs.changes.outputs.release_bundle == 'true'");
     }
   });
 

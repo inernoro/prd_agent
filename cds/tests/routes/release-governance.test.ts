@@ -53,6 +53,24 @@ describe('发布治理 HTTP 契约与认证边界夹具', () => {
     expect((await call('GET','/releases/governance?projectId=other')).status).toBe(403);
     expect((await call('POST','/releases/targets/other-target/authorizations','agent',body())).status).toBe(403);
   });
+  it('正式环境只开启热修审批时，项目凭据可申请，登录的人可以确认批准', async () => {
+    state.upsertReleaseTarget({ ...state.getReleaseTarget('p-target')!, id: 'p-hotfix-only', environment: 'production', governance: undefined });
+    const endpoint = '/releases/targets/p-hotfix-only/authorizations';
+    const single = { ...body(), kind: 'single' };
+    expect((await call('POST', endpoint, 'agent', single)).status).toBe(409);
+    expect((await call('POST', endpoint, 'agent', { ...body(), productionHotfix: true })).status).toBe(409);
+    const request = await call('POST', endpoint, 'agent', { ...single, productionHotfix: true });
+    expect(request.status).toBe(200);
+    const route = '/releases/authorizations/' + request.body.authorization.id;
+    expect((await call('GET', route, 'human')).body).toMatchObject({
+      authorization: { productionHotfix: true, candidateSha: sha },
+      viewer: { mayReview: true },
+    });
+    expect((await call('POST', route + '/approve', 'agent', { reason: '尝试代为审批' })).status).toBe(403);
+    expect((await call('POST', route + '/approve', 'unverified-human', { reason: '未经会话验证' })).status).toBe(403);
+    expect((await call('POST', route + '/approve', 'human', { reason: '已核对热修版本' })).status).toBe(200);
+    expect(state.getReleaseTarget('p-hotfix-only')?.governance).toBeUndefined();
+  });
   it('单笔链接按项目授权，可独立审批但不能访问管理面', async () => {
     state.addProjectGrant({ id:'member-grant', principalId:humanPrincipalId('member'), projectId:'p', origin:'approved', grantedAt:new Date().toISOString() });
     const own = await call('POST','/releases/targets/p-target/authorizations','human',body());

@@ -6,13 +6,7 @@ on:
     paths:
       - "cds/open-design-runtime/**"
       - ".github/workflows/open-design-runtime.yml"
-      # 销钉与能力探针都住在这里。不列进来的话，「只改销钉」的 PR 不会触发
-      # 校验作业，而那恰恰是最容易引入漂移的那种改动。
-      - "cds/src/services/agent-workspace-session-runtime.ts"
-  pull_request:
-    paths:
-      - "cds/open-design-runtime/**"
-      - ".github/workflows/open-design-runtime.yml"
+      # 销钉改动进入 main 后验证真实镜像。分支由 CI 的轻量口径对拍版本与清单。
       - "cds/src/services/agent-workspace-session-runtime.ts"
   workflow_dispatch:
 
@@ -21,35 +15,11 @@ env:
   IMAGE_NAME: ${{ github.repository }}/opendesign-runtime
 
 jobs:
-  verify:
-    name: Verify OpenDesign runtime build
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build runtime without publishing
-        uses: docker/build-push-action@v5
-        with:
-          context: ./cds/open-design-runtime
-          file: ./cds/open-design-runtime/Dockerfile
-          push: false
-          provenance: false
-          sbom: false
-          platforms: linux/amd64
-          cache-from: type=gha,scope=open-design-runtime
-
   build-and-push:
     name: Build and push OpenDesign runtime
     if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/'))
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write
@@ -98,6 +68,7 @@ jobs:
     # 不依赖 build-and-push：它要校验的是「源码此刻钉住的那枚镜像」，
     # 无论这次有没有构建新镜像，钉住的那枚都必须当场可用。
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: read

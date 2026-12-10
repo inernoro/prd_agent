@@ -48,8 +48,14 @@ public static class EmergencePrompts
         你在帮用户从材料里找出真正要解决的事，再给出几个可以动手的方向。
 
         先写一个原点，再写 {{count}} 个方向：
-        {"type":"origin","drive":"goal","title":"一句话点出最要紧的矛盾或目标，不超过 20 个字","refs":["M1-2"]}
+        {"type":"origin","drive":"goal","title":"一句话点出最要紧的矛盾或目标，不超过 20 个字","asked":"用户想要什么","stated":"材料里写的目标","gap":"两者没对上的地方","refs":["M1-2"]}
         {"type":"direction","stance":"support", ...}
+
+        原点上再写三句，帮用户看清真正要解决的矛盾，每句不超过 50 个字：
+        - asked：用户自己想要什么，从他说的要做的事和问过的问题里提炼。用户什么都没说就不写。
+        - stated：材料里本来写明的目标或要解决的问题，尽量用材料原话，refs 里要有这一段。材料没写明就不写。
+        - gap：asked 和 stated 没对上的地方，写成一个要用户拍板的问题，例如「你问怎么追责到人，材料说个人疏忽不算根因：先追人还是先修流程？」。两者对得上、或缺一句，就不写。
+        - 三句都只写看得出来的，不要编。
 
         原点的 drive 写它是哪一种：
         - goal（目标）：要达成的一个结果，做到没有能看出来，例如「明年销售额多做 100 万」。
@@ -149,7 +155,7 @@ public static class EmergencePrompts
         - task 写这个画面里最先能做出来的一件小东西，写清它长什么样。unknown 写这个画面要先成立什么。
         """;
 
-    public static string DreamRequest(IReadOnlyCollection<EmergenceNode> from, IReadOnlyCollection<EmergenceNote> notes)
+    public static string DreamRequest(IReadOnlyCollection<EmergenceNode> from, IReadOnlyCollection<EmergenceNote> notes, string? wish = null)
     {
         var sb = new StringBuilder("从这些出发，假设它们都已经做成了：\n");
         foreach (var node in from) sb.AppendLine($"- {node.Title}：{Clip(node.Description, 200)}{(string.IsNullOrWhiteSpace(node.Audience) ? string.Empty : $"（给{node.Audience}）")}");
@@ -158,6 +164,8 @@ public static class EmergencePrompts
             sb.AppendLine("底线，画面里不能违反，但它们不是要写的内容，标题、说明和 task 都不要讲它们：");
             foreach (var note in notes) sb.AppendLine($"- {note.Text}");
         }
+        // 用户说了往哪放开，画面就落在那边；没说就照上面自己去想
+        if (wish != null) sb.AppendLine($"我想往这边放开：{wish}\n画面要落在这个方向上，直接回应这句话。");
         return sb.ToString();
     }
 
@@ -167,7 +175,7 @@ public static class EmergencePrompts
         EmergenceNoteKind.Must => $"我补一条要求：{wish}\n先想怎么做到它。\n",
         EmergenceNoteKind.Limit => $"我补一条限制：{wish}\n不碰它的前提下怎么做。\n",
         EmergenceNoteKind.Idea => $"我有个创意：{wish}\n照它换一种做法，只用在这一次。\n",
-        _ => $"我补一句：{wish}\n先照这句话想。\n",
+        _ => $"我对这条说：{wish}\n往下的每一条都在回答这句话。\n",
     };
 
     public static string Clip(string text, int size) => text.Length <= size ? text : text[..size] + "…";

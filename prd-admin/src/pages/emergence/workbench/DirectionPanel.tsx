@@ -31,6 +31,8 @@ const NOTE_UI: Record<EmergenceNoteKind, { icon: LucideIcon; hint: string; tips:
   idea: { icon: Lightbulb, hint: '换个什么想法试试', tips: ['让客户先说自己要做什么', '做成一个小游戏', '反着做会怎样'] },
 };
 const NOTE_KINDS = Object.keys(NOTE_UI) as EmergenceNoteKind[];
+/* 没点要求、限制、创意：只是对这条说一句，往下长的时候照这句想，不会一直带着 */
+const SAY_UI = { hint: '对这条说一句，比如：怎么写？', tips: ['怎么写？', '先做哪一步？', '最容易在哪出错？'] };
 
 /** 带着的话：要求和限制会留下来，往下拆和做成作品时都算数。目标带着的，整棵树都算数 */
 export function NoteList({ title, nodeId, own, inherited = [] }: { title: string; nodeId: string; own: EmergenceNote[]; inherited?: InheritedNote[] }) {
@@ -46,18 +48,18 @@ export function NoteList({ title, nodeId, own, inherited = [] }: { title: string
     })}</ul></section>;
 }
 
-/** 面板底部一直在的输入框：说一句，马上往下长。要求、限制、创意各管各的事 */
+/** 面板底部一直在的输入框：说一句，马上往下长。默认只是说一句；点了要求、限制才会一直带着，创意只用这一次 */
 function NoteComposer({ direction }: { direction: Direction }) {
   const session = useSession();
   const grow = useWorkbench((s) => s.grow), keepNote = useWorkbench((s) => s.keepNote), waiting = useWorkbench((s) => s.busy);
-  const [kind, setKind] = useState<EmergenceNoteKind>('must');
+  const [kind, setKind] = useState<EmergenceNoteKind>();
   const [text, setText] = useState('');
-  const ui = NOTE_UI[kind], have = [...direction.notes, ...direction.inherited].map((n) => n.text), tips = ui.tips.filter((t) => !have.includes(t));
+  const ui = kind ? NOTE_UI[kind] : SAY_UI, have = [...direction.notes, ...direction.inherited].map((n) => n.text), tips = ui.tips.filter((t) => !have.includes(t));
   const kids = kidsOf(session, direction.id).length, busy = waiting || Boolean(growingRun(session));
   const say = (value: string) => {
     const prompt = value.trim();
     if (busy || (!prompt && kids)) return;
-    void grow({ kind: 'explore', nodeId: direction.id, ...(prompt ? { prompt, promptKind: kind } : {}) });
+    void grow({ kind: 'explore', nodeId: direction.id, ...(prompt ? { prompt, ...(kind ? { promptKind: kind } : {}) } : {}) });
     setText('');
   };
   const label = busy ? '正在长' : text.trim() || kids ? '往下长' : '继续探索';
@@ -66,8 +68,8 @@ function NoteComposer({ direction }: { direction: Direction }) {
     {tips.length > 0 && <div className="emw-tips"><Slide>{tips.map((t) => <button type="button" key={t} data-testid="note-tip" disabled={busy} onClick={() => say(t)}>{t}</button>)}</Slide></div>}
     <div className="emw-say-box">
       <label><span className="sr-only">{ui.hint}</span><input data-testid="note-text" value={text} maxLength={200} placeholder={ui.hint} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) say(text); }} /></label>
-      <div><span role="radiogroup" aria-label="这句话是">{NOTE_KINDS.map((k) => { const Icon = NOTE_UI[k].icon; return <button type="button" role="radio" key={k} data-testid={`note-${k}`} aria-checked={k === kind} onClick={() => setKind(k)}><Icon size={14} aria-hidden />{NOTE_LABEL[k]}</button>; })}</span>
-        {text.trim() && kind !== 'idea' && <button type="button" className="emw-say-keep" data-testid="note-keep" onClick={() => { void keepNote(direction.id, { add: { kind, text: text.trim() } }); setText(''); }}>只记下</button>}
+      <div><span role="group" aria-label="这句话要不要一直带着">{NOTE_KINDS.map((k) => { const Icon = NOTE_UI[k].icon; return <button type="button" key={k} data-testid={`note-${k}`} aria-pressed={k === kind} title={k === kind ? '再点一下取消，只是说一句' : undefined} onClick={() => setKind(k === kind ? undefined : k)}><Icon size={14} aria-hidden />{NOTE_LABEL[k]}</button>; })}</span>
+        {text.trim() && (kind === 'must' || kind === 'limit') && <button type="button" className="emw-say-keep" data-testid="note-keep" onClick={() => { void keepNote(direction.id, { add: { kind, text: text.trim() } }); setText(''); }}>只记下</button>}
         <button type="button" className="emw-say-go" data-testid="say-go" aria-label={label} title={label} disabled={busy || (!text.trim() && kids > 0)} onClick={() => say(text)}>{busy ? <MapSpinner size={15} /> : text.trim() || kids ? <ArrowUp size={18} aria-hidden /> : <Compass size={17} aria-hidden />}</button></div>
     </div>
   </div>;
@@ -100,13 +102,18 @@ export function DirectionPanel({ direction, onClose }: { direction: Direction; o
         {works.length > 0 && <section aria-label="已经做出来的"><h3>已经做出来的</h3><ul className="emw-works">{works.map((w) => <WorkRow key={w.id} work={w} description={direction.description} onTrace={() => setTracing(w)} />)}</ul></section>}
 
         <p className="emw-lead">{direction.description}</p>
-        <section className="emw-plain" aria-label="要交给下一步的内容">
-          <Field label="做什么" long testId="direction-task" value={direction.task} disabled={!session.canEdit} onSave={(task) => void editNode(direction.id, { task })} />
-          <Field label="给谁看" placeholder="写一个具体的人" testId="direction-audience" value={direction.audience} disabled={!session.canEdit} onSave={(audience) => void editNode(direction.id, { audience })} />
-        </section>
         {tried && <section data-testid="panel-tried"><h3>试过的结果</h3>{tried.map((r) => <p key={r.id} className="emw-unknown" data-held={Boolean(r.held)}><b>{r.held ? '没问题' : '有问题'}</b>{r.ask}{foundOf(r) && <q>{foundOf(r)}</q>}</p>)}</section>}
         {direction.unknown && !tried?.some((r) => r.ask === direction.unknown) && <section data-testid="panel-unknown"><h3>{direction.kind ? '要先成立' : '要先弄清'}</h3><p className="emw-unknown">{direction.unknown}</p></section>}
         <section><h3>依据</h3><Evidence session={session} direction={direction} /></section>
+        {/* 做成网页、视频、方案时才用到：交给下一步的那一句，和看它的人。平时不是这个方向的属性，所以收起来 */}
+        <details className="emw-handoff-fields" data-testid="handoff-fields">
+          <summary><span>做成网页、视频时用</span><small>{direction.audience ? `给${direction.audience}` : '可以不填'}</small></summary>
+          <p>把这个方向做成东西时，下一步按这两句来做。不填就按上面的说明做，看的人由做的时候再定。</p>
+          <section className="emw-plain" aria-label="交给下一步的内容">
+            <Field label="要做成什么" long testId="direction-task" value={direction.task} disabled={!session.canEdit} onSave={(task) => void editNode(direction.id, { task })} />
+            <Field label="做给谁" placeholder="写一个具体的人，比如：第一次来的客户" testId="direction-audience" value={direction.audience} disabled={!session.canEdit} onSave={(audience) => void editNode(direction.id, { audience })} />
+          </section>
+        </details>
       </div>
       {session.canEdit && <NoteComposer direction={direction} />}
       {tracing && <TraceDialog workId={tracing.id} onClose={() => setTracing(undefined)} onRead={(ref) => { setTracing(undefined); patch({ reading: ref }); }} onDirection={() => setTracing(undefined)} />}

@@ -1217,15 +1217,15 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
   const loadLiteraryPromptsRef = useRef<() => Promise<void>>();
   const loadReferenceImageConfigsRef = useRef<() => Promise<void>>();
 
-  const handleMarketplaceFork = useCallback(async (typeKey: string, id: string, customName?: string) => {
+  const handleMarketplaceFork = useCallback(async (typeKey: string, input: { id: string; name?: string; projectName?: string }) => {
     const typeDef = CONFIG_TYPE_REGISTRY[typeKey];
     if (!typeDef) return;
 
-    setForkingId(id);
+    setForkingId(input.id);
     try {
-      const res = await typeDef.api.fork({ id, name: customName });
+      const res = await typeDef.api.fork(input);
       if (res.success) {
-        toast.success('下载成功，已添加到「我的」');
+        toast.success(typeKey === 'skill' ? '已开始下载技能包' : '下载成功，已添加到「我的」');
         // 刷新市场数据
         void loadMarketplaceData();
         // 刷新对应类型的"我的"数据

@@ -3,6 +3,42 @@ import { installMarketplaceFixture } from '../fixtures/marketplace';
 
 test.use({ video: 'off', ...(process.env.E2E_CHROMIUM_EXECUTABLE ? { launchOptions: { executablePath: process.env.E2E_CHROMIUM_EXECUTABLE } } : {}) });
 
+test('新版海鲜市场可展开动态并查看下载时登记的项目', async ({ page }) => {
+  const items = await installMarketplaceFixture(page);
+  for (const index of [1, 2, 4, 5]) items[index].ownerUserId = `author-${index}`;
+  await page.goto('/marketplace');
+
+  for (const title of ['大家在用', '最近']) {
+    const section = page.getByRole('region', { name: title, exact: true });
+    await expect(section.getByRole('listitem')).toHaveCount(3, { timeout: 30_000 });
+    await section.getByRole('button', { name: `${title} · 更多` }).click();
+    const details = page.getByRole('dialog', { name: title });
+    await expect(details.getByRole('listitem')).toHaveCount(title === '大家在用' ? 23 : 6);
+    await details.getByRole('button', { name: '关闭', exact: true }).click();
+  }
+
+  const card = page.locator('.mkt-tile').filter({ has: page.getByTitle('goal-pipeline-board', { exact: true }) });
+  await card.getByTitle('下载', { exact: true }).click();
+  const prompt = page.getByRole('dialog', { name: '下载技能包' });
+  await prompt.getByPlaceholder(/项目名/).fill('项目验收');
+  const download = page.waitForEvent('download');
+  await prompt.getByRole('button', { name: '下载', exact: true }).click();
+  expect((await download).suggestedFilename()).toBe('fixture.zip');
+
+  await card.getByRole('button', { name: '查看使用项目（1 个）' }).click();
+  const projects = page.getByRole('dialog', { name: '使用项目' });
+  await expect(projects.getByText('项目验收')).toBeVisible();
+  await expect(projects.getByText('v2.0.0')).toBeVisible();
+  await projects.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await card.getByTitle('下载', { exact: true }).click();
+  await expect(prompt.getByPlaceholder(/项目名/)).toHaveValue('');
+  const personal = page.waitForEvent('download');
+  await prompt.getByRole('button', { name: '下载', exact: true }).click();
+  expect((await personal).suggestedFilename()).toBe('fixture.zip');
+  await expect(card.getByRole('button', { name: '查看使用项目（1 个）' })).toBeVisible();
+});
+
 test('市场平铺：实际组件铺满可用宽度，搜索、分类与角色筛选仍使用原逻辑', async ({ page }) => {
   await installMarketplaceFixture(page);
   await page.setViewportSize({ width: 2560, height: 1200 });

@@ -2081,6 +2081,7 @@ export type ReleaseRunStatus =
 
 export interface ReleaseRun {
   forceReason?: string;
+  productionHotfix?: boolean;
   governance?: import('./domain/release-governance.js').ReleaseGovernanceReceipt;
   batchId?: string;
   batchAttemptId?: string;

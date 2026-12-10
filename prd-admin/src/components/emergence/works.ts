@@ -12,8 +12,8 @@ export const WORK_REGISTRY: Record<EmergenceWorkKind, { icon: LucideIcon; label:
   deck: { icon: Presentation, label: '演示', action: '', path: (w) => `/web-pages?openSite=${w.siteId ?? ''}` },
   poster: { icon: Image, label: '海报', action: '做成一张海报', path: (w) => `/visual-agent/${w.workspaceId}?emergenceWork=${w.id}` },
   plan: { icon: ClipboardCheck, label: '方案', action: '写成方案，送去评审', path: (w) => w.submissionId ? `/review-agent/submissions/${w.submissionId}` : `/review-agent/submit?emergenceWork=${w.id}` },
-  trial: { icon: FlaskConical, label: '试一次', action: '找人试一次，把结果写回来' },
-  knowledge: { icon: BookOpenText, label: '条目', action: '存进知识库', path: (w) => `/document-store?store=${w.storeId ?? ''}&entry=${w.entryId ?? ''}&emergenceWork=${w.id}` },
+  trial: { icon: FlaskConical, label: '找人试', action: '找人试一次，把结果写回来' },
+  knowledge: { icon: BookOpenText, label: '知识库条目', action: '存进知识库', path: (w) => `/document-store?store=${w.storeId ?? ''}&entry=${w.entryId ?? ''}&emergenceWork=${w.id}` },
 };
 
 /** 三种去处：讲给别人、往前推、留下来 */

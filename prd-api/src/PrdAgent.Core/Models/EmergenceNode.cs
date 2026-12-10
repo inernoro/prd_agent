@@ -114,11 +114,26 @@ public class EmergenceNode
     /// <summary>那句话是要求、限制还是创意。早先长出来的没有</summary>
     public string? WishKind { get; set; }
 
+    /// <summary>原点专用：用户想要什么，从他说的要做的事和问过的问题里提炼。早先长出来的没有</summary>
+    public string? Asked { get; set; }
+
+    /// <summary>原点专用：材料里本来写明的目标或问题</summary>
+    public string? Stated { get; set; }
+
+    /// <summary>原点专用：上面两句没对上的地方，写成一个要拍板的问题。对得上就没有</summary>
+    public string? Gap { get; set; }
+
     /// <summary>原点是哪一种：目标、想法还是点子。见 <see cref="EmergenceDrive"/>，早先长出来的没有</summary>
     public string? Drive { get; set; }
 
     /// <summary>直接涌现的方向从哪一边入手：支撑、发散还是扩张。见 <see cref="EmergenceStance"/>，模型没写或别的方式长出来的没有</summary>
     public string? Stance { get; set; }
+
+    /// <summary>往下拆出来的这一条在回答上一级的哪个问题：拆步骤、补证据还是找反例。见 <see cref="EmergenceRole"/>，早先长出来的没有</summary>
+    public string? Role { get; set; }
+
+    /// <summary>用户收进「好想法」袋子里的</summary>
+    public bool Kept { get; set; }
 
     /// <summary>自己带着的要求和限制。继承来的不存在这里，沿着上级现算</summary>
     public List<EmergenceNote> Notes { get; set; } = new();
@@ -138,7 +153,6 @@ public static class EmergenceNodeType
     public const string Fantasy = "fantasy";
 }
 
-/// <summary>节点状态常量</summary>
 /// <summary>原点是哪一种，决定方向往哪儿长：目标要达成、想法要做成、点子要想清楚</summary>
 public static class EmergenceDrive
 {
@@ -164,6 +178,21 @@ public static class EmergenceStance
     public static string? Parse(string? value) => All.FirstOrDefault(x => string.Equals(x, value?.Trim(), StringComparison.OrdinalIgnoreCase));
 }
 
+/// <summary>
+/// 往下拆的每一条回答上一级的一个问题。取自《金字塔原理》的「怎么做到」与图尔敏论证模型的依据、反驳：
+/// 拆步骤回答怎么做到，补证据回答凭什么成立，找反例回答什么时候不成立
+/// </summary>
+public static class EmergenceRole
+{
+    public const string Step = "step";
+    public const string Evidence = "evidence";
+    public const string Counter = "counter";
+    public static readonly IReadOnlyList<string> All = new[] { Step, Evidence, Counter };
+
+    public static string? Parse(string? value) => All.FirstOrDefault(x => string.Equals(x, value?.Trim(), StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>节点状态常量</summary>
 public static class EmergenceNodeStatus
 {
     public const string Idea = "idea";
