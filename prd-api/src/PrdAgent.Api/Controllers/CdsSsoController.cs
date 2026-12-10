@@ -164,7 +164,9 @@ public sealed class CdsSsoController(
                 || await sessions.FindLoginUserAsync(delegation.LocalAccount, ct) is null)
                 return InvalidBinding();
 
-            if (!await sessions.BindAsync(delegation, ct))
+            var binding = await sessions.BindAsync(delegation, ct);
+            if (binding == CdsSsoSessions.BindingResult.AuthorizationExpired) return InvalidBinding();
+            if (binding == CdsSsoSessions.BindingResult.AccountConflict)
                 return Conflict(ApiResponse<object>.Fail("CDS_BINDING_DENIED", "无法绑定此 CDS 账号，请选择其他账号后重试。"));
             logger.LogInformation("MAP user {UserId} linked a CDS account", delegation.LocalAccount);
             return Ok(ApiResponse<object>.Ok(new { linked = true }));

@@ -16,6 +16,7 @@ const callbackMessages: Record<string, string> = {
 const actionMessages: Record<string, string> = {
   CDS_BINDING_PASSWORD: 'MAP 密码未通过验证，请检查后重试。',
   CDS_BINDING_LOCKED: '密码验证次数过多，请稍后重试。',
+  CDS_BINDING_EXPIRED: '绑定验证已失效，请从账户管理重新开始。',
   CDS_BINDING_DENIED: '无法绑定此 CDS 账号，请选择其他账号后重试。',
   CDS_BINDING_UNAVAILABLE: '暂时无法验证 CDS 账号，请稍后重试。',
 };
@@ -34,37 +35,43 @@ export function CdsBindingCard() {
     let active = true;
     void (async () => {
       try {
+        if (result === 'complete') {
+          completion.current ??= completeCdsBinding();
+          const completed = await completion.current;
+          if (!active) return;
+          if (completed.success) {
+            setBinding({ eligible: true, linked: true });
+            setMessage('CDS 账号已绑定。下次可用一键登录。');
+          } else {
+            setMessage(actionMessages[completed.error?.code ?? ''] ?? '绑定未完成，请重新开始。');
+          }
+          return;
+        }
+
         const options = await getSsoOptions();
         if (!await isCdsHostedLoginReady(options.success && options.data.cdsEnabled === true) || !active) return;
         const current = await getCdsBinding();
         if (!active || !current.success || !current.data.eligible) return;
         setBinding(current.data);
-        if (!result) return;
-
-        if (result === 'complete') {
-          completion.current ??= completeCdsBinding();
-          const completed = await completion.current;
-          if (!active) return;
-          if (completed.success) setBinding({ eligible: true, linked: true });
-          setMessage(completed.success ? 'CDS 账号已绑定。下次可用一键登录。'
-            : actionMessages[completed.error?.code ?? ''] ?? '绑定未完成，请重新开始。');
-        } else {
-          setMessage(callbackMessages[result] || '绑定未完成，请重新开始。');
-        }
-
-        setSearch((currentSearch) => {
-          const next = new URLSearchParams(currentSearch);
-          next.delete('cdsBinding');
-          return next;
-        }, { replace: true });
+        if (result) setMessage(callbackMessages[result] || '绑定未完成，请重新开始。');
       } catch {
         if (active && result) setMessage('暂时无法验证 CDS 账号，请稍后重试。');
+      } finally {
+        if (active && result) {
+          setSearch((currentSearch) => {
+            const next = new URLSearchParams(currentSearch);
+            next.delete('cdsBinding');
+            return next;
+          }, { replace: true });
+        }
       }
     })();
     return () => { active = false; };
   }, [result, setSearch]);
 
-  if (!binding?.eligible) return null;
+  if (!binding?.eligible) {
+    return message ? <p className="mb-5 text-[12px] text-token-primary" role="status">{message}</p> : null;
+  }
 
   async function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

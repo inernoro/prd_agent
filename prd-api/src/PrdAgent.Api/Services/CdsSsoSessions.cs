@@ -11,6 +11,13 @@ namespace PrdAgent.Api.Services;
 
 public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client, MongoDbContext db, IDataProtectionProvider protection)
 {
+    internal enum BindingResult
+    {
+        Linked,
+        AuthorizationExpired,
+        AccountConflict
+    }
+
     private const string SessionPrefix = "cds-";
     internal static readonly TimeSpan RedeemLifetime = TimeSpan.FromMinutes(1);
     private readonly IMongoCollection<CdsSsoSession> _sessions = db.CdsSsoSessions;
@@ -79,11 +86,13 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
         return binding?.LocalAccount;
     }
 
-    internal async Task<bool> BindAsync(CdsSsoDelegation delegation, CancellationToken ct)
+    internal async Task<BindingResult> BindAsync(CdsSsoDelegation delegation, CancellationToken ct)
     {
-        if (delegation.ExpiresAt <= DateTime.UtcNow || !await HasValidAuthorizationAsync(delegation, ct)) return false;
+        if (delegation.ExpiresAt <= DateTime.UtcNow || !await HasValidAuthorizationAsync(delegation, ct))
+            return BindingResult.AuthorizationExpired;
         var configured = settings.LocalAccount(delegation.Subject);
-        if (configured is not null) return configured == delegation.LocalAccount;
+        if (configured is not null)
+            return configured == delegation.LocalAccount ? BindingResult.Linked : BindingResult.AccountConflict;
 
         var id = BindingId(delegation.Subject);
         try
@@ -92,11 +101,13 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
             {
                 Id = id, Scope = ScopeId(settings.Scope), LocalAccount = delegation.LocalAccount
             }, cancellationToken: ct);
-            return true;
+            return BindingResult.Linked;
         }
         catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
         {
-            return await ResolveLocalAccountAsync(delegation.Subject, ct) == delegation.LocalAccount;
+            return await ResolveLocalAccountAsync(delegation.Subject, ct) == delegation.LocalAccount
+                ? BindingResult.Linked
+                : BindingResult.AccountConflict;
         }
     }
 
