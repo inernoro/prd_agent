@@ -597,6 +597,15 @@ export class ReleaseService {
       push({ id: 'release-ci', label: '生产热修的同提交 CI', status: ci.ok ? 'pass' : 'fail',
         message: ci.message, blocking: !ci.ok });
     }
+    // Match the full-bundle push branches in branch-image.yml. Other production
+    // candidates need a dispatch run because their normal preview build is scoped.
+    if (productionHotfix && mapRelease && branch && commitSha && !projectMismatch
+      && branch.branch !== 'main' && !branch.branch.startsWith('hotfix/') && !branch.branch.startsWith('codex/hotfix-')) {
+      const bundle = await this.verifyProjectCI(branch, commitSha,
+        { mode: 'project-script', ciWorkflowFile: 'branch-image.yml' }, 'workflow_dispatch');
+      push({ id: 'hotfix-images', label: '完整热修镜像', status: bundle.ok ? 'pass' : 'fail', blocking: !bundle.ok,
+        message: bundle.ok ? bundle.message : `请在此分支手动运行 Branch Image，为同一提交构建完整镜像组。 ${bundle.message}` });
+    }
 
     const previewUrl = input.previewUrl || '';
     const artifact = branch && commitSha ? buildArtifact(branch, commitSha, previewUrl) : undefined;

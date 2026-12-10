@@ -231,7 +231,7 @@ describe('源码守卫：createServer 真的接了收割器', () => {
     // 实例自 2026-07-28 起由收割器与漂移巡检共用（同一个 ReleaseService），
     // 故构造与标注不再同行；两件事仍必须都在，缺哪一半都退回「空壳收割器」。
     expect(body).toMatch(/const releaseService = new ReleaseService\(deps\.stateService, \{\s*verifyProjectCI:/);
-    expect(body).toContain('verifyProjectReleaseCI(deps.stateService.getProject(branch.projectId), githubAppClient, branch, sha, strategy)');
+    expect(body).toContain('verifyProjectReleaseCI(deps.stateService.getProject(branch.projectId), githubAppClient, branch, sha, strategy, undefined, event)');
     expect(body).toMatch(/const releaseReconciler: ReleaseRunReconciler = releaseService/);
   });
 });

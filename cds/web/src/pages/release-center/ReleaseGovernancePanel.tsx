@@ -132,7 +132,8 @@ export function ReleaseGovernancePanel({ projectId, row, targets, onSelectTarget
             {targets.map(item => <option key={item.target.id} value={item.target.id}>{item.target.name}</option>)}
           </select></label> : <p className="mt-2 text-sm font-medium">{row.target.name}</p>}</div>
       <div className="flex flex-wrap gap-2">
-        {hotfixOnly ? <Chip tone="ok">热修须人工批准</Chip> : !row.target.governance?.required ? <Button variant="outline" disabled={!!busy} onClick={() => void perform('启用发布审批', () => apiRequest(`${base}/governance/enable`, { method: 'POST' }), '本环境已启用独立审批，所有发布入口均受约束')}><ShieldCheck />启用本环境审批</Button> : <Chip tone="ok">执行审批已启用</Chip>}
+        {hotfixOnly ? <Chip tone="ok">热修须人工批准</Chip> : null}
+        {!row.target.governance?.required ? <Button variant="outline" disabled={!!busy} onClick={() => void perform('启用发布审批', () => apiRequest(`${base}/governance/enable`, { method: 'POST' }), '本环境已启用独立审批，所有发布入口均受约束')}><ShieldCheck />启用本环境全量审批</Button> : <Chip tone="ok">执行审批已启用</Chip>}
         <Button asChild><Link to={releaseApprovalInboxPath(projectId, targetId)}><ClipboardList />审批列表</Link></Button>
         <Button variant="ghost" disabled={!!busy} onClick={() => void perform('刷新审批记录', () => Promise.resolve(), '已刷新审批记录')}><RefreshCw />刷新记录</Button>
         <Button variant="outline" disabled={!!busy || !loaded || !(hotfixOnly || row.target.governance?.required)} onClick={() => { setKind('single'); setAction('release');setDeploymentVersionId(''); setScheduledJobId(''); setBranchId(hotfixOnly ? '' : branches.find(b => b.status === 'running')?.id || branches[0]?.id || ''); setDialog(true); }}><Plus />{hotfixOnly ? '申请热修批准' : '新建申请'}</Button>

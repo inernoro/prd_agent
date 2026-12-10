@@ -178,7 +178,7 @@ gh workflow run web-latest-pages.yml --ref codex/hotfix-<short-name>-prod -f pub
 gh run watch <run-id> --exit-status
 ```
 
-热修分支 push 自动执行同提交 CI 和 Branch Image。后者已发布不可变 API 镜像组，无需再触发 Server Deploy。Web Latest 的手动分支执行只发布该提交的不可变 Web 包。产物包括：
+`hotfix/**` 和 `codex/hotfix-*` 分支 push 自动执行同提交 CI 和 Branch Image。普通分支用于强制热修时，手动运行同提交的 CI 和 Branch Image 以补齐整套镜像。Web Latest 的手动分支执行只发布该提交的不可变 Web 包。产物包括：
 
 - 后端镜像：`prdagent-server:sha-<hotfix-commit>`
 - 前端包：`prd-admin-dist-sha-<hotfix-commit>.zip`

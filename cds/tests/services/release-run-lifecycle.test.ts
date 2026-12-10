@@ -251,6 +251,8 @@ describe('ReleaseService 阶段一止血', () => {
     const target = releaseTarget(healthUrl);
     const reviewer = 'user:reviewer:Reviewer';
     const operator = 'ai:key:hotfix-test';
+    const branch = { ...stateService.getBranch('b1')!, id: 'force-source', branch: 'feature/recovery' };
+    stateService.addBranch(branch);
     stateService.upsertReleaseTarget({ ...target, environment: 'production', ssh: {
       ...target.ssh!, deployCommand: './exec_dep.sh --commit "$CDS_COMMIT_SHA"',
     } });
@@ -259,14 +261,18 @@ describe('ReleaseService 阶段一止血', () => {
     vi.spyOn(git, 'inspect').mockResolvedValue({ projectId: 'p1', candidateSha: sha, mainSha: sha,
       checkedAt: new Date().toISOString(), status: 'clean', changedPaths: [], conflicts: [], includesBaseline: true });
     const governance = new ReleaseGovernanceService(stateService, git);
-    const approval = await governance.request({ targetId: 'target-prod', branchId: 'b1', kind: 'single', actor: operator, productionHotfix: true,
+    const approval = await governance.request({ targetId: 'target-prod', branchId: branch.id, kind: 'single', actor: operator, productionHotfix: true,
       expiresAt: new Date(Date.now() + 60_000).toISOString(), reason: '恢复外部依赖中断后的业务' });
     await governance.decide(approval.id, 'approved', reviewer, '已核对版本与范围');
     const dispatched: string[] = [];
     const readiness: string[] = [];
+    let completeBundle = false;
     const service = new ReleaseService(stateService, {
       governance,
-      verifyProjectCI: async () => ({ ok: true, message: '同提交通过' }),
+      verifyProjectCI: async (_branch, _sha, strategy, event) => ({
+        ok: strategy.ciWorkflowFile !== 'branch-image.yml' || (event === 'workflow_dispatch' && completeBundle),
+        message: '构建状态已核对',
+      }),
       sshExecutor: async (req) => {
         if (req.command.includes('CDS_REPO_ORIGIN=')) return 'CDS_REPO_ORIGIN=https://github.com/owner/map.git\n';
         if (req.command.includes('label=com.docker.compose.service=llmgw-serve')) {
@@ -286,10 +292,15 @@ describe('ReleaseService 阶段一止血', () => {
       },
     });
     services.push(service);
-    const run = await service.startRelease({
-      branchId: 'b1', targetId: 'target-prod', previewUrl: 'https://preview.example.test',
+    const input = {
+      branchId: branch.id, targetId: 'target-prod', previewUrl: 'https://preview.example.test',
       expectedCommitSha: sha, forceReason: '恢复外部依赖中断后的业务', operator, authorizationId: approval.id,
-    });
+    };
+    await expect(service.startRelease(input)).rejects.toThrow('为同一提交构建完整镜像组');
+    expect(dispatched).toHaveLength(0);
+    readiness.length = 0;
+    completeBundle = true;
+    const run = await service.startRelease(input);
     await waitFor(() => isReleaseRunTerminal(stateService.getReleaseRun(run.releaseId)!.status));
     expect(dispatched).toHaveLength(1);
     expect(readiness).toHaveLength(1);
