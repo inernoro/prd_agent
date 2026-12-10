@@ -32,7 +32,7 @@ function CurrentQuery() {
   return <output aria-label="当前查询参数">{useLocation().search}</output>;
 }
 
-async function renderReturn() {
+async function renderReturn(result = 'complete') {
   const container = document.createElement('div');
   document.body.append(container);
   host = container;
@@ -41,7 +41,7 @@ async function renderReturn() {
   await act(async () => {
     mounted.render(
       <StrictMode>
-        <MemoryRouter initialEntries={['/settings?tab=account&cdsBinding=complete']}>
+        <MemoryRouter initialEntries={['/settings?tab=account&cdsBinding=' + result]}>
           <CdsBindingCard />
           <CurrentQuery />
         </MemoryRouter>
@@ -69,5 +69,15 @@ it('状态查询失败也会显示回跳验证失效，并保留账户管理选�
   const container = await renderReturn();
 
   expect(container.querySelector('[role="status"]')?.textContent).toContain('绑定验证已失效');
+  expect(container.querySelector('[aria-label="当前查询参数"]')?.textContent).toBe('?tab=account');
+});
+
+it('状态查询失败时仍显示用户取消绑定的结果', async () => {
+  auth.isCdsHostedLoginReady.mockResolvedValue(false);
+
+  const container = await renderReturn('cancelled');
+
+  expect(auth.completeCdsBinding).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('已取消绑定');
   expect(container.querySelector('[aria-label="当前查询参数"]')?.textContent).toBe('?tab=account');
 });

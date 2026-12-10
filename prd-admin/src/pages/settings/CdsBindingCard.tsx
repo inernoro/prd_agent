@@ -6,12 +6,12 @@ import { GlassCard } from '@/components/design/GlassCard';
 import { getSsoOptions } from '@/services';
 import { completeCdsBinding, getCdsBinding, isCdsHostedLoginReady, startCdsBinding } from '@/services/real/auth';
 
-const callbackMessages: Record<string, string> = {
-  cancelled: '已取消绑定。你可以重新选择 CDS 账号。',
-  denied: '无法验证此 CDS 账号。请重新选择账号。',
-  expired: '绑定验证已失效，请重新开始。',
-  unavailable: '暂时无法验证 CDS 账号，请稍后重试。',
-};
+const callbackMessages = new Map([
+  ['cancelled', '已取消绑定。你可以重新选择 CDS 账号。'],
+  ['denied', '无法验证此 CDS 账号。请重新选择账号。'],
+  ['expired', '绑定验证已失效，请重新开始。'],
+  ['unavailable', '暂时无法验证 CDS 账号，请稍后重试。'],
+]);
 
 const actionMessages: Record<string, string> = {
   CDS_BINDING_PASSWORD: 'MAP 密码未通过验证，请检查后重试。',
@@ -48,12 +48,17 @@ export function CdsBindingCard() {
           return;
         }
 
+        if (result) {
+          const message = callbackMessages.get(result);
+          if (message) setMessage(message);
+          return;
+        }
+
         const options = await getSsoOptions();
         if (!await isCdsHostedLoginReady(options.success && options.data.cdsEnabled === true) || !active) return;
         const current = await getCdsBinding();
         if (!active || !current.success || !current.data.eligible) return;
         setBinding(current.data);
-        if (result) setMessage(callbackMessages[result] || '绑定未完成，请重新开始。');
       } catch {
         if (active && result) setMessage('暂时无法验证 CDS 账号，请稍后重试。');
       } finally {
