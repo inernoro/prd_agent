@@ -23,6 +23,12 @@ describe('mobile web hosting layout', () => {
     expect(reviewStyles).toMatch(/> \.review-reader-mobile-nav \{ grid-column: 2; grid-row: 1; \}/);
   });
 
+  it('keeps the replacement file input outside the collapsed status row', () => {
+    const versionBar = readFileSync(new URL('./ReviewVersionBar.tsx', import.meta.url), 'utf8');
+    expect(versionBar).toContain('type="file" accept=".html,.htm,.zip" className="sr-only" tabIndex={-1}');
+    expect(versionBar).toMatch(/inputRef\) return canUpload \? <>\s*\{uploadInput\}\s*<div className="review-version-control" data-idle=/);
+  });
+
   it('keeps preview actions together and tucks secondary actions into the menu on narrow screens', () => {
     expect(previewSource).toContain('review-reader-toolbar');
     expect(previewSource).toContain('review-reader-actions');
