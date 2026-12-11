@@ -216,7 +216,8 @@ jobs:
     if: needs.prepare.outputs.reuse != 'true'
     # 浏览器验收与管理端使用同一受支持LTS，避免新runner字体依赖安装超时。
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    # 冷缓存时先构建候选镜像，再给同一份产物的浏览器验收留足 10 分钟。
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
