@@ -88,6 +88,9 @@ describe('device confirmation for an existing project member', () => {
         const callback = new URL(String(approved.json.callback));
         expect(callback.origin + callback.pathname).toBe('http://127.0.0.1:38153/cds-device/callback');
         expect(callback.searchParams.get('state')).toBe(callbackState);
+        expect((await request(confirmation, checked, { 'x-test-session': 'outsider' })).status).toBe(409);
+        expect((await request(confirmation, { ...checked, projectId: 'different-project' }, memberHeaders)).status).toBe(409);
+        expect((await request(confirmation, checked, memberHeaders)).json.callback).toBe(approved.json.callback);
         const proof = { ...poll, 'x-cds-device-code': callback.searchParams.get('code')!, 'x-cds-device-verifier': verifier };
         expect((await request(nativePath, undefined, poll)).status).toBe(403);
         expect((await request(nativePath, undefined, { ...proof, 'x-cds-device-verifier': 'x'.repeat(43) })).status).toBe(403);
@@ -95,6 +98,7 @@ describe('device confirmation for an existing project member', () => {
         expect(keys).toHaveLength(0);
         expect((await request(nativePath, undefined, proof)).json).toMatchObject({ status: 'approved', projectId: project.id });
         expect(keys).toHaveLength(1);
+        expect((await request(confirmation, checked, memberHeaders)).status).toBe(409);
         expect((await request(nativePath + '/ack', {}, poll)).status).toBe(403);
         expect((await request(nativePath + '/ack', {}, proof)).json).toEqual({ delivered: true });
         expect((await request(nativePath, undefined, proof)).json).toEqual({ status: 'delivered' });

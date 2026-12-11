@@ -1,6 +1,6 @@
 /** 原账号/原项目的批准式设备交接；无身份时只收申请，不猜归属、不增Grant。 */
 import { Router, type Request, type Response } from 'express';
-import { createHash, randomBytes, timingSafeEqual, createCipheriv, createDecipheriv } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual, createCipheriv, createDecipheriv } from 'node:crypto';
 import type { StateService } from '../services/state.js';
 import type { AuthService } from '../services/auth-service.js';
 import type { IdentityConnection, UserCredential, AgentKey } from '../types.js';
@@ -43,6 +43,8 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
   stateService: StateService; authService: AuthService; publicOrigin?: URL | null;
 }): Router {
   const router = Router(); const issuing = new Set<string>(); const deciding = new Set<string>();
+  // Derive the same callback during a retry in this process. Only its hash is persisted.
+  const callbackKey = randomBytes(32);
   const owner = (req: Request, res: Response): boolean => {
     if (isHumanSystemOwner(req)) return true;
     res.status(403).json({ error: 'human_owner_required', message: '请系统所有者登录后核对原账号与原项目。' }); return false;
@@ -102,7 +104,11 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       res.status(403).json({ error: 'invalid_device_confirmation' }); return;
     }
     const approving = req.body?.approve === true;
-    if (r.status !== 'pending' || !live(r) || (approving && deciding.has(r.id))) {
+    const canConfirm = () => live(r) && (r.status === 'pending' || (
+      approving && r.status === 'approved' && Boolean(r.loopback?.codeHash)
+      && r.approvedByAccountId === accountId && !r.userCredentialId && !issuing.has(r.id)
+    ));
+    if (!canConfirm() || (approving && deciding.has(r.id))) {
       res.status(409).json({ error: 'request_unavailable' }); return;
     }
     if (r.expectedAccountId && r.expectedAccountId !== accountId) {
@@ -116,7 +122,7 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       if (!account || !project || await block({ ...r, userId: accountId, projectId: project.id })) {
         res.status(403).json({ error: 'device_project_access_required' }); return;
       }
-      if (r.status !== 'pending' || !live(r)) {
+      if (!canConfirm()) {
         res.status(409).json({ error: 'request_unavailable' }); return;
       }
       if (approving) {
@@ -125,8 +131,13 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
         }
         const local = r.loopback;
         if (local) {
-          const authorizationCode = randomBytes(32).toString('base64url');
-          await approve(r, req, accountId, project.id, { loopback: { ...local, codeHash: hash(authorizationCode) } });
+          const authorizationCode = createHmac('sha256', callbackKey).update(r.id).digest('base64url');
+          const codeHash = hash(authorizationCode);
+          if (r.status === 'pending') {
+            await approve(r, req, accountId, project.id, { loopback: { ...local, codeHash } });
+          } else if (r.projectId !== project.id || !local.codeHash || !matchesSecret(codeHash, local.codeHash)) {
+            res.status(409).json({ error: 'request_unavailable' }); return;
+          }
           // The client can only request this fixed loopback path, never an arbitrary redirect.
           const callback = new URL(`http://127.0.0.1:${local.port}/cds-device/callback`);
           callback.searchParams.set('code', authorizationCode);
