@@ -546,14 +546,16 @@ def test_original_identity_recovery_saves_both_credentials_without_user_input(wo
     assert calls[-1] == ('POST', '/api/identity-connections/ic_test/ack')
 
 
-def test_identity_recovery_keeps_ticket_until_both_files_saved_and_resumes_without_reapproval(workspace, monkeypatch):
+def test_identity_recovery_keeps_ticket_until_both_files_saved_and_resumes_without_reapproval(workspace, monkeypatch, capsys):
     monkeypatch.setattr(cdscli, '_USER_CREDENTIALS_PATH', str(workspace / 'private/user.json'))
     monkeypatch.setattr(cdscli, '_origin_repository', lambda: 'https://github.com/example/original')
     calls = []
     def request(method, path, **kwargs):
         calls.append((method, path))
         if path == '/api/identity-connections':
-            return 201, {'requestId': 'ic_resume', 'pollToken': 'private-ticket'}, {}
+            return 201, {'requestId': 'ic_resume', 'pollToken': 'private-ticket',
+                         'confirmationCode': 'abcdef0123456789',
+                         'confirmationUrl': 'https://authority.example/connect-device?request=ic_resume'}, {}
         if path.endswith('/ack'): return 200, {'delivered': True}, {}
         if path == '/api/identity-connections/ic_resume':
             return 200, {'status': 'approved', 'projectId': 'project-a', 'authorizationKey': 'cdsp_saved_key', 'userCredential': 'cdsu_saved_identity'}, {}
@@ -570,6 +572,10 @@ def test_identity_recovery_keeps_ticket_until_both_files_saved_and_resumes_witho
     monkeypatch.setattr(cdscli, '_save_local_credentials', save)
     code, output = run_command(['connect', '--host', 'https://cds.example', '--recover'])
     assert code == 0 and 'private-ticket' not in output
+    instructions = capsys.readouterr().err
+    assert 'https://authority.example/connect-device?request=ic_resume' in instructions
+    assert 'abcdef0123456789' in instructions
+    assert 'private-ticket' not in instructions
     assert sum(p == '/api/identity-connections' for _, p in calls) == 1
     assert not ticket.exists()
 
