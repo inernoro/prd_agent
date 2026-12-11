@@ -799,7 +799,8 @@ public sealed partial class DesignArtifactsController
         try
         {
             var choice = await narration.ResolveAsync(request, required: true);
-            if (run.QuickCreationNarrationMix?.Choice == choice && run.QuickCreationNarrationError == null)
+            if (run.QuickCreationNarrationMix is { } existing && existing.Choice == choice && run.QuickCreationNarrationError == null
+                && existing.Captions.All(cue => QuickCreationNarrationService.SpokenCaptionText(cue.Text) == cue.Text))
                 return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
             var original = await ReadBrowserFilmBundleAsync(run, broker, ct);
             var mix = await narration.CreateMixAsync(run, original, choice!, ct);
@@ -843,8 +844,14 @@ public sealed partial class DesignArtifactsController
         await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, "code-film:" + run.Id, ct);
         var filters = Builders<DesignArtifactRun>.Filter;
         var owner = filters.Eq(row => row.Id, run.Id) & filters.Eq(row => row.UserId, run.UserId);
-        await _db.DesignArtifactRuns.UpdateOneAsync(owner & (filters.Eq(row => row.BrowserFilmExport, null)
-            | filters.Eq(row => row.BrowserFilmExport!.Status, "failed")),
+        var canQueue = filters.Eq(row => row.BrowserFilmExport, null) | filters.Eq(row => row.BrowserFilmExport!.Status, "failed");
+        if (QuickCreationExportWorker.NeedsCaptionRefresh(run))
+        {
+            canQueue |= filters.Eq(row => row.BrowserFilmExport!.Status, "done")
+                & filters.Eq(row => row.BrowserFilmExport!.AssetKey, run.BrowserFilmExport!.AssetKey)
+                & filters.Ne(row => row.BrowserFilmExport!.CaptionPolicyVersion, QuickCreationExportWorker.CaptionPolicyVersion);
+        }
+        await _db.DesignArtifactRuns.UpdateOneAsync(owner & canQueue,
             Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmExport, new QuickCreationBrowserExport()), cancellationToken: ct);
         worker.NotifyQueuedExport(run.Id);
         return await ReadQuickCreationExport(runId, ct);
@@ -856,7 +863,7 @@ public sealed partial class DesignArtifactsController
         if (!QuickCreationEnabled()) return NotFound();
         var run = await FindOwnedQuickRunAsync(runId, ct);
         if (run?.QuickCreation is not { BrowserFilm: true, Trial: false } || run.Status != RunStatuses.Done) return NotFound();
-        var export = run.BrowserFilmExport;
+        var export = QuickCreationExportWorker.NeedsCaptionRefresh(run) ? null : run.BrowserFilmExport;
         var queuedAt = export?.QueuedAt;
         var ahead = export?.Status == "queued" && queuedAt.HasValue ? await _db.DesignArtifactRuns.CountDocumentsAsync(QuickCreationExportWorker.Scope
             & Builders<DesignArtifactRun>.Filter.Where(row => row.Id != run.Id && row.BrowserFilmExport != null
@@ -875,6 +882,8 @@ public sealed partial class DesignArtifactsController
         if (!QuickCreationEnabled()) return NotFound();
         var run = await FindOwnedQuickRunAsync(runId, ct);
         if (run?.BrowserFilmExport is not { Status: "done", AssetKey: { } key }) return NotFound();
+        if (QuickCreationExportWorker.NeedsCaptionRefresh(run))
+            return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_EXPORT_CAPTIONS_OUTDATED", "这份导出使用了旧字幕，请回到作品重新导出。"));
         var bytes = await storage.TryDownloadBytesAsync(key, ct);
         if (bytes == null) return NotFound();
         Response.Headers.CacheControl = "private, no-store";

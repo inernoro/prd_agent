@@ -55,7 +55,8 @@ internal static class QuickCreationBrowserPlayback
         }
     }
 
-    internal static string RenderSandbox(byte[] bundle, string? cover = null, bool captureOnly = false, bool useSelectedCover = false)
+    internal static string RenderSandbox(byte[] bundle, string? cover = null, bool captureOnly = false,
+        bool useSelectedCover = false, bool suppressCaptionOverlay = false)
     {
         using var document = JsonDocument.Parse(bundle);
         // JSON is inert inside the HTML script element. Escape each less-than sign to
@@ -67,6 +68,7 @@ internal static class QuickCreationBrowserPlayback
         return Sandbox.Replace("__MAP_FILM_COVER__", coverAttribute, StringComparison.Ordinal)
             .Replace("__MAP_CAPTURE_ONLY__", captureOnly ? "true" : "false", StringComparison.Ordinal)
             .Replace("__MAP_USE_SELECTED_COVER__", useSelectedCover ? "true" : "false", StringComparison.Ordinal)
+            .Replace("__MAP_SUPPRESS_CAPTION_OVERLAY__", suppressCaptionOverlay ? "true" : "false", StringComparison.Ordinal)
             .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
     }
 
@@ -100,7 +102,7 @@ internal static class QuickCreationBrowserPlayback
     private const string HostedPlayerFramePrefix = "<iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\"";
     private const string HostedPlayerDataPrefix = "<script type=\"application/json\" id=\"film\">";
 
-    internal static string RefreshHostedPlayer(string html, string? cover)
+    internal static string RefreshHostedPlayer(string html, string? cover, bool suppressCaptionOverlay = false)
     {
         // A retained site can carry the old player forever. Replace only the inner
         // shell of a recognized generated player, preserving the saved film and outer site.
@@ -124,7 +126,8 @@ internal static class QuickCreationBrowserPlayback
                 || !root.TryGetProperty("aac", out var aac) || aac.ValueKind != JsonValueKind.String
                 || !root.TryGetProperty("opus", out var opus) || opus.ValueKind != JsonValueKind.String)
                 return html;
-            var shell = HtmlEncoder.Default.Encode(RenderSandbox(Encoding.UTF8.GetBytes(root.GetRawText()), cover));
+            var shell = HtmlEncoder.Default.Encode(RenderSandbox(Encoding.UTF8.GetBytes(root.GetRawText()), cover,
+                suppressCaptionOverlay: suppressCaptionOverlay));
             return string.Concat(html.AsSpan(0, attributeStart), shell.AsSpan(), html.AsSpan(attributeEnd));
         }
         catch (JsonException) { return html; }
@@ -222,7 +225,9 @@ internal static class QuickCreationBrowserPlayback
           ?cover.decode().then(()=>true,()=>false):Promise.resolve(false);
         const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
         audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
-        let showCaptions=film.defaultCaptions!==false, raf=0, rendering=false, asked=captureOnly, started=false, needsPaint=false, activeScene=-1;
+        const canShowCaptions=!__MAP_SUPPRESS_CAPTION_OVERLAY__ && film.defaultCaptions!==false && !!film.captions?.length;
+        let showCaptions=canShowCaptions, raf=0, rendering=false, asked=captureOnly, started=false, needsPaint=false, activeScene=-1;
+        toggle.hidden=!canShowCaptions;
         toggle.setAttribute('aria-pressed',String(showCaptions));
         let previewFrame=Promise.resolve();
         const duration=film.durationSec;
@@ -315,7 +320,7 @@ internal static class QuickCreationBrowserPlayback
         seek.oninput=()=>{audio.currentTime=Number(seek.value);};
         previous.onclick=()=>{audio.currentTime=end[sceneAt(audio.currentTime)-2]??0;};
         next.onclick=()=>{audio.currentTime=end[sceneAt(audio.currentTime)];};
-        toggle.onclick=()=>{showCaptions=!showCaptions;toggle.setAttribute('aria-pressed',String(showCaptions));paint();};
+        if(canShowCaptions)toggle.onclick=()=>{showCaptions=!showCaptions;toggle.setAttribute('aria-pressed',String(showCaptions));paint();};
         mute.onclick=()=>{
           audio.muted=!audio.muted;
           mute.setAttribute('aria-pressed',String(audio.muted));
@@ -329,7 +334,7 @@ internal static class QuickCreationBrowserPlayback
           const reply=(msg,transfer=[])=>parent.postMessage({id:req.id,...msg},'*',transfer);
           asked=true;audio.pause();cancelAnimationFrame(raf);updateControls();
           frames=frames.then(async()=>{
-            try{await previewFrame.catch(()=>{});await draw(req.time,false);const bitmap=await createImageBitmap(canvas);const caption=film.defaultCaptions===false?'':film.captions.find(item=>item.fromSec<=req.time&&req.time<item.toSec)?.text??'';reply({type:'map-film-bitmap',bitmap,caption},[bitmap]);}
+            try{await previewFrame.catch(()=>{});await draw(req.time,false);const bitmap=await createImageBitmap(canvas);const caption=canShowCaptions?film.captions.find(item=>item.fromSec<=req.time&&req.time<item.toSec)?.text??'':'';reply({type:'map-film-bitmap',bitmap,caption},[bitmap]);}
             catch{reply({type:'map-film-frame-error'});}
           });
         });

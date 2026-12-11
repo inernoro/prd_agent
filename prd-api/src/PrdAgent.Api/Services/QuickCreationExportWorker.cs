@@ -15,6 +15,7 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
 {
     // 与 OpenDesign browser-film-export 的受管渲染边界一致。
     internal const int MaximumBrowserFilmSeconds = 690;
+    internal const int CaptionPolicyVersion = 1;
     private const int MaxExportBytes = 384 * 1024 * 1024;
     private static readonly TimeSpan LeaseTime = TimeSpan.FromMinutes(50);
     private static readonly TimeSpan Poll = TimeSpan.FromSeconds(4);
@@ -22,6 +23,10 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
 
     internal static FilterDefinition<DesignArtifactRun> Scope
         => DesignArtifactTimingStats.ScopeFilter(DeploymentScope.CurrentDurable);
+
+    internal static bool NeedsCaptionRefresh(DesignArtifactRun run) =>
+        run.BrowserFilmExport is { Status: "done", CaptionPolicyVersion: < CaptionPolicyVersion }
+        && !QuickCreationCatalog.ShowCaptionsByDefault(run.QuickCreation?.TemplateId);
 
     internal void NotifyQueuedExport(string runId)
     {
@@ -92,6 +97,7 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 var change = updates.Set(row => row.BrowserFilmExport!.Status, state)
                     .Set(row => row.BrowserFilmExport!.AssetKey, key)
+                    .Set(row => row.BrowserFilmExport!.CaptionPolicyVersion, key is null ? 0 : CaptionPolicyVersion)
                     .Set(row => row.BrowserFilmExport!.Error, error)
                     .Set(row => row.BrowserFilmExport!.Lease, null)
                     .Set(row => row.BrowserFilmExport!.ExpiresAt, null);

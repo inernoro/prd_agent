@@ -150,8 +150,8 @@ export function makeBrowserFilmContract(target: number, scenes: number, trial: b
         + ' playback order; captionsInFrame is true when the scene modules draw the narration subtitles into the canvas themselves,'
         + ' so the player does not overlay the subtitle file as a second caption layer)',
       sceneModule: 'scenes/<number>.mjs (self-contained ES module, exports async prepare(canvas) and renderFrame(canvas, seconds); preload any assets from data URLs. No I/O, clocks, random, or animation loops.)',
-      voiceFile: 'voice/out/<number>.wav (natural narration and any soundtrack for that scene, already aligned)',
-      captions: 'subtitles_zh.srt (complete timed subtitle cues synchronized to the delivered narration. For a silent title, the voice WAV still sets its actual duration.)',
+      voiceFile: 'voice/out/<number>.wav (natural narration and any soundtrack for that scene, already aligned). Use the language requested by the user, or the main language of the source. Never narrate a second translation solely because a style sample uses bilingual graphics.',
+      captions: 'subtitles_zh.srt (complete timed cues containing only the words spoken in each cue, regardless of the style sample. Put any visual translation in the scene only. For a silent title, the voice WAV still sets its actual duration.)',
     },
     opening: {
       scene: 1, firstFrame: 'A complete, readable cover with title, subtitle, and a visual cue in the original style.',

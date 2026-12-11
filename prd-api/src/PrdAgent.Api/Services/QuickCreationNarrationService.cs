@@ -79,7 +79,8 @@ public sealed class QuickCreationNarrationService(
         var scenes = film["scenes"]!.AsArray();
         var captions = film["captions"]!.Deserialize<List<QuickCreationCaption>>(Json)!
             .Where(cue => !string.IsNullOrWhiteSpace(cue.Text)).OrderBy(cue => cue.FromSec).ToArray();
-        var narration = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, captions.Select(cue => cue.Text).ToArray(), ct);
+        var spokenCaptions = captions.Select(cue => SpokenCaptionText(cue.Text)).ToArray();
+        var narration = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, spokenCaptions, ct);
         var mix = new QuickCreationNarrationMix { Choice = choice, SceneSourcesSha256 = SceneHash(scenes), SpeechLogIds = narration.LogIds };
         var workspace = Directory.CreateTempSubdirectory("map-quick-voice-");
         try
@@ -107,13 +108,14 @@ public sealed class QuickCreationNarrationService(
                         samples += WriteSilence(pcm, localFrom - previousEnd);
                         anchors.Add(new((samples - sceneStart) / (double)SampleRate, localFrom));
                         var subtitleFrom = samples / (double)SampleRate;
-                        foreach (var clip in narration.Clips[cueIndex++])
+                        foreach (var clip in narration.Clips[cueIndex])
                         {
                             var audio = await NormalizeAsync(clip, narration.Format, workspace.FullName, ct);
                             await pcm.WriteAsync(audio, ct);
                             samples += audio.Length / 2;
                         }
-                        mix.Captions.Add(new(subtitleFrom, samples / (double)SampleRate, cue.Text));
+                        mix.Captions.Add(new(subtitleFrom, samples / (double)SampleRate, spokenCaptions[cueIndex]));
+                        cueIndex++;
                         anchors.Add(new((samples - sceneStart) / (double)SampleRate, localTo));
                         previousEnd = localTo;
                     }
@@ -140,15 +142,32 @@ public sealed class QuickCreationNarrationService(
         finally { workspace.Delete(recursive: true); }
     }
 
+    // Older bilingual styles put the Chinese narration and an English gloss on separate cue lines.
+    internal static string SpokenCaptionText(string cue)
+    {
+        var lines = cue.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return lines.Length > 1 && ContainsHan(lines[0]) && lines.Skip(1).Any(IsEnglishGlossLine)
+            ? string.Join('\n', lines.Where(line => !IsEnglishGlossLine(line)))
+            : cue;
+    }
+
+    private static bool IsEnglishGlossLine(string line) => !ContainsHan(line) && line.Any(char.IsAsciiLetter);
+
+    private static bool ContainsHan(string value) =>
+        value.Any(character => character is >= '\u3400' and <= '\u4dbf' or >= '\u4e00' and <= '\u9fff');
+
     internal async Task<byte[]> ReadPlaybackAsync(DesignArtifactRun run, IDesignArtifactWorkspaceBroker broker, CancellationToken ct)
     {
         var package = await broker.ReadCommittedCodeFilmAsync(run, ct);
         var bytes = Convert.FromBase64String(package.Files.Single(file => file.Path == "film-bundle.json").ContentBase64);
-        if (run.QuickCreationNarrationMix is not { } mix) return bytes;
+        var suppressCaptionOverlay = !QuickCreationCatalog.ShowCaptionsByDefault(run.QuickCreation?.TemplateId);
+        if (!suppressCaptionOverlay && run.QuickCreationNarrationMix == null) return bytes;
+        var film = JsonNode.Parse(bytes)!.AsObject();
+        if (suppressCaptionOverlay) film["defaultCaptions"] = false;
+        if (run.QuickCreationNarrationMix is not { } mix) return JsonSerializer.SerializeToUtf8Bytes(film, Json);
         var overlayBytes = await storage.TryDownloadBytesAsync(mix.AssetKey, ct)
             ?? throw new InvalidOperationException("没能读取已保存的配音");
         var overlay = JsonSerializer.Deserialize<NarrationOverlay>(Protector(run, mix).Unprotect(overlayBytes), Json)!;
-        var film = JsonNode.Parse(bytes)!.AsObject();
         var scenes = film["scenes"]!.AsArray();
         if (SceneHash(scenes) != mix.SceneSourcesSha256 || overlay.Timings.Count != scenes.Count)
             throw new InvalidOperationException("新配音与原画面不匹配");

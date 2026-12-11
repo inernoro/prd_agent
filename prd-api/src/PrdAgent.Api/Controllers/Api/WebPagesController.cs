@@ -1438,8 +1438,8 @@ public partial class WebPagesController : ControllerBase
             return QuickCreationBrowserPlayback.RefreshHostedPlayer(savedHtml, site.CoverImageUrl);
         var runId = source[prefix.Length..];
         var run = await _db.DesignArtifactRuns.Find(row => row.Id == runId && row.QuickCreationPublishedSiteId == site.Id
-            && row.UserId == site.OwnerUserId && row.QuickCreationHostedNarrationOverride).FirstOrDefaultAsync(ct);
-        if (run?.QuickCreationNarrationMix != null)
+            && row.UserId == site.OwnerUserId).FirstOrDefaultAsync(ct);
+        if (run is { QuickCreationHostedNarrationOverride: true, QuickCreationNarrationMix: not null })
         {
             try
             {
@@ -1454,7 +1454,8 @@ public partial class WebPagesController : ControllerBase
                     .LogWarning(ex, "网页托管新版配音读取失败，使用原已保存影片 site={SiteId}", site.Id);
             }
         }
-        return QuickCreationBrowserPlayback.RefreshHostedPlayer(savedHtml, site.CoverImageUrl);
+        return QuickCreationBrowserPlayback.RefreshHostedPlayer(savedHtml, site.CoverImageUrl,
+            suppressCaptionOverlay: !QuickCreationCatalog.ShowCaptionsByDefault(run?.QuickCreation?.TemplateId));
     }
 
     private IActionResult LargeSiteHtmlBusy() => StatusCode(StatusCodes.Status429TooManyRequests,
