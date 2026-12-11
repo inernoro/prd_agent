@@ -25504,6 +25504,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     // 外层finally同时覆盖首次分支/SHA await和原流程的全部失败出口。
     try {
     branch = resolveSelfUpdateTargetBranch(typeof branch === 'string' ? branch : '');
+    const explicitBranch = Boolean(branch);
     if (!branch) {
       try {
         const currentBranch = resolveSelfUpdateTargetBranch(
@@ -25672,7 +25673,20 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // Step 1: fetch latest
       send('fetch', 'running', '正在拉取远程更新...');
       const fetchAuth = await gitAuthForRepo(repoRoot);
-      const fetchRes = await shell.exec('git fetch --all --prune', { cwd: repoRoot, env: fetchAuth.env, timeout: 60_000 });
+      // 明确指定分支时，继承检查需要目标的完整历史，新鲜度提示还需要 main。
+      // 不做浅克隆，也不让配置中的通配 refspec、标签或 prune 改动其它分支。
+      const fetchDeadline = performance.now() + 60_000;
+      const fetchOptions = () => ({ cwd: repoRoot, env: fetchAuth.env, timeout: Math.max(1, Math.ceil(fetchDeadline - performance.now())) });
+      const refs = [...new Set([selectedBranch, 'main'])]
+        .map(name => `+refs/heads/${name}:refs/remotes/origin/${name}`).join(' ');
+      const scoped = explicitBranch && !forceMode
+        ? await shell.exec(`git fetch --atomic --no-tags --no-prune --refmap= origin ${refs}`, fetchOptions())
+        : undefined;
+      // 旧版 Git、没有 main 的仓库等仍走原拉取路径，共用同一个超时预算。
+      const fullFetch = scoped?.exitCode !== 0;
+      const fetchRes = fullFetch
+        ? await shell.exec('git fetch --all --prune', fetchOptions())
+        : scoped;
       if (fetchRes.exitCode !== 0) {
         const errMsg = (combinedOutput(fetchRes) || 'git fetch --all --prune 失败').trim();
         send('fetch', 'error', `拉取远程更新失败: ${errMsg.slice(0, 240)}`);
@@ -25682,6 +25696,21 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         });
         return;
       }
+      // 单分支克隆或自定义 refspec 下，即使 --all --prune 成功，本地仍可能保留
+      // 已被删除或不再跟踪的目标。只有远端明确返回该分支，且本地一致，才允许切换。
+      let fullFetchSha: string | undefined;
+      if (scoped && fullFetch) {
+        const ref = `refs/heads/${selectedBranch}`;
+        const remote = await shell.exec(`git ls-remote --exit-code --refs origin '${ref}'`, fetchOptions());
+        const match = /^([0-9a-f]{40})\s+(\S+)$/i.exec(remote.stdout.trim());
+        if (remote.exitCode !== 0 || !match || match[2] !== ref) {
+          const message = `无法确认远端分支 origin/${selectedBranch} 的最新提交，已停止更新。`;
+          send('fetch', 'error', message);
+          failWith('fetch', { message, raw: remote.stderr });
+          return;
+        }
+        fullFetchSha = match[1].toLowerCase();
+      }
       send('fetch', 'done', '远程更新已拉取');
 
       // Step 2: switch branch if specified
@@ -25690,7 +25719,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         // 快进更新；只有会丢掉当前控制面提交的非快进切换，才要求明确声明
         // release/rollback、当前 SHA 和原因。
         const refCheck = await shell.exec(
-          `git rev-parse --verify --quiet origin/${branch}`,
+          `git rev-parse --verify --quiet ${scoped ? 'refs/remotes/' : ''}origin/${branch}`,
           { cwd: repoRoot },
         );
         if (refCheck.exitCode !== 0) {
@@ -25708,6 +25737,10 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           const message = '无法解析当前或目标 CDS 的完整提交 SHA，已在切换代码前停止。';
           send('transition-guard', 'error', message);
           failWith('gate', { code: 'invalid_transition_sha', message });
+          return;
+        }
+        if (scoped && (refCheck.stdout.trim() !== targetFullSha || (fullFetchSha && fullFetchSha !== targetFullSha.toLowerCase()))) {
+          failWith('gate', { code: 'self_update_target_changed', message: '本地目标与拉取的分支版本不一致。请重新拉取后确认。' });
           return;
         }
         if (requestedTargetSha && (currentFullSha.toLowerCase() !== requestedBaseSha || targetFullSha.toLowerCase() !== requestedTargetSha)) {
