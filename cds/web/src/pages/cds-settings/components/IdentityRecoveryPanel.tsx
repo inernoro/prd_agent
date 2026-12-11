@@ -50,36 +50,36 @@ export function IdentityRecoveryPanel({ onToast, showLegacy = true }: { onToast:
         return <section key={r.id} aria-label={`接入核对 ${r.agentName}`} className="rounded-md border border-border bg-card p-4">
           <div className="flex flex-wrap items-center gap-2"><b>{r.agentName}</b><span className="text-xs text-muted-foreground">{r.status === 'pending' && r.selfService ? '等待成员本人确认' : STATUS[r.status] || r.status}</span></div>
           <p className="my-2 break-all text-sm text-muted-foreground">申请仓库：{r.repository}</p>
-          {r.status === 'pending' && r.selfService
+          {r.status === 'pending' ? (r.selfService
             ? <p className="text-sm text-muted-foreground">由发起人在接入页面确认，管理员可在此查看进度。</p>
-            : r.status === 'pending' ? <>
-            <div className="grid gap-3 md:grid-cols-2">
-              <label className="space-y-1 text-sm">原项目<select aria-label={`原项目 ${r.agentName}`} className={inputCls} value={projectId} disabled={Boolean(busy)}
-                onChange={e => setChoices(v => ({ ...v, [r.id]: { projectId: e.target.value, userId: '' } }))}>
-                <option value="">选择原项目</option>{r.candidates.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select></label>
-              <label className="space-y-1 text-sm">归属账号<select aria-label={`归属账号 ${r.agentName}`} className={inputCls} value={userId} disabled={Boolean(busy)}
-                onChange={e => setChoices(v => ({ ...v, [r.id]: { projectId, userId: e.target.value } }))}>
-                <option value="">核对账号后选择</option>{users.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
-              </select></label>
-            </div>
-            {users.some(user => user.id === userId && user.isAdministrator) ? (
-              <label className="mt-3 flex items-start gap-2 text-sm">
-                <input type="checkbox" className="mt-1" checked={choices[r.id]?.accountProposals === true}
-                  onChange={event => setChoices(value => ({ ...value, [r.id]: { projectId, userId, accountProposals: event.target.checked } }))}
-                  disabled={Boolean(busy)} />
-                允许该设备为本项目成员提交账号操作提案，执行仍由系统所有者逐次确认。
-              </label>
-            ) : null}
-            {!r.candidates.length ? <p className="mt-2 text-sm text-muted-foreground">没有匹配仓库的原项目，不会自动新建。请核对Agent所在仓库。</p> : null}
-            {projectId && !users.length ? <p className="mt-2 text-sm text-muted-foreground">尚无正常账号获此项目授权。先在用户管理开通账号或恢复其原项目授权，再刷新。</p> : null}
-            <div className="mt-3 flex gap-2"><Button size="sm" disabled={!projectId || !users.some(u => u.id === userId) || Boolean(busy)}
-              onClick={() => void perform(`/api/identity/connections/${r.id}/approve`, {
-                projectId, userId, ...(choices[r.id]?.accountProposals ? { allowAccountProposals: true } : {}),
-              }, '已核对原账号与原项目，Agent将自动保存并验证连接', r.id)}>
-              {busy === r.id ? '正在保存' : '批准原项目接入'}</Button>
-              <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void perform(`/api/identity/connections/${r.id}/reject`, {}, '已拒绝这条设备接入申请', r.id)}>拒绝</Button></div>
-          </> : r.status === 'expired' || r.status === 'cancelled' || (!r.userId && r.status === 'rejected') ? null : <p className="text-xs text-muted-foreground">账号：{data.users.find(u => u.id === r.userId)?.name || '已核对'} · 原项目：{r.candidates.find(p => p.id === r.projectId)?.name || '已核对'}</p>}
+            : <>
+              <div className="grid gap-3 md:grid-cols-2">
+                <label className="space-y-1 text-sm">原项目<select aria-label={`原项目 ${r.agentName}`} className={inputCls} value={projectId} disabled={Boolean(busy)}
+                  onChange={e => setChoices(v => ({ ...v, [r.id]: { projectId: e.target.value, userId: '' } }))}>
+                  <option value="">选择原项目</option>{r.candidates.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select></label>
+                <label className="space-y-1 text-sm">归属账号<select aria-label={`归属账号 ${r.agentName}`} className={inputCls} value={userId} disabled={Boolean(busy)}
+                  onChange={e => setChoices(v => ({ ...v, [r.id]: { projectId, userId: e.target.value } }))}>
+                  <option value="">核对账号后选择</option>{users.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+                </select></label>
+              </div>
+              {users.some(user => user.id === userId && user.isAdministrator) ? (
+                <label className="mt-3 flex items-start gap-2 text-sm">
+                  <input type="checkbox" className="mt-1" checked={choices[r.id]?.accountProposals === true}
+                    onChange={event => setChoices(value => ({ ...value, [r.id]: { projectId, userId, accountProposals: event.target.checked } }))}
+                    disabled={Boolean(busy)} />
+                  允许该设备为本项目成员提交账号操作提案，执行仍由系统所有者逐次确认。
+                </label>
+              ) : null}
+              {!r.candidates.length ? <p className="mt-2 text-sm text-muted-foreground">没有匹配仓库的原项目，不会自动新建。请核对Agent所在仓库。</p> : null}
+              {projectId && !users.length ? <p className="mt-2 text-sm text-muted-foreground">尚无正常账号获此项目授权。先在用户管理开通账号或恢复其原项目授权，再刷新。</p> : null}
+              <div className="mt-3 flex gap-2"><Button size="sm" disabled={!projectId || !users.some(u => u.id === userId) || Boolean(busy)}
+                onClick={() => void perform(`/api/identity/connections/${r.id}/approve`, {
+                  projectId, userId, ...(choices[r.id]?.accountProposals ? { allowAccountProposals: true } : {}),
+                }, '已核对原账号与原项目，Agent将自动保存并验证连接', r.id)}>
+                {busy === r.id ? '正在保存' : '批准原项目接入'}</Button>
+                <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void perform(`/api/identity/connections/${r.id}/reject`, {}, '已拒绝这条设备接入申请', r.id)}>拒绝</Button></div>
+            </>) : r.status === 'expired' || r.status === 'cancelled' || (!r.userId && r.status === 'rejected') ? null : <p className="text-xs text-muted-foreground">账号：{data.users.find(u => u.id === r.userId)?.name || '已核对'} · 原项目：{r.candidates.find(p => p.id === r.projectId)?.name || '已核对'}</p>}
         </section>;
       })}</div>
     </Section>
