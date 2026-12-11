@@ -126,7 +126,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          # 审计和停止演练会读取其它提交。保留完整历史，按需读取历史文件内容。
           fetch-depth: 0
+          filter: blob:none
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -181,7 +183,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          # SkillGuide 在类型检查时直接导入技能目录的 menu-intents.json。
+          sparse-checkout: |
+            cds
+            .claude/skills
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -228,7 +234,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          # Cone 模式保留根目录的 cds-instances.json，Vite 会将其写入产物。
+          sparse-checkout: |
+            cds
+            .claude/skills
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
