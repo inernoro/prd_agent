@@ -87,7 +87,8 @@ export function DeviceConnectPage(): JSX.Element {
         setReview(await confirmDevice<Review>(path, { code }));
       }
     } catch (error) {
-      setReview(undefined);
+      const retryable = !(error instanceof ApiError) || error.status >= 500;
+      if (!local || !retryable) setReview(undefined);
       if (error instanceof ApiError && error.status === 401) {
         setCode('');
         setSignedIn(false);
