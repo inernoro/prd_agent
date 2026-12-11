@@ -4716,7 +4716,10 @@ export interface IdentityConnection {
   agentName: string;
   pollTokenHash: string;
   confirmationCodeHash?: string;
-  status: 'pending' | 'approved' | 'delivered' | 'rejected';
+  expectedAccountId?: string;
+  selfService?: boolean;
+  loopback?: { port: number; state: string; challenge: string; codeHash?: string };
+  status: 'pending' | 'approved' | 'delivered' | 'rejected' | 'cancelled';
   createdAt: string;
   expiresAt: string;
   projectId?: string;

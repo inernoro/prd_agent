@@ -10,6 +10,7 @@ function recoveryHint(error: unknown): string {
       case 'invalid_device_confirmation': return '确认码有误。请核对本机终端显示的确认码。';
       case 'request_unavailable': return '这次设备申请已处理或过期。请在终端重跑接入命令。';
       case 'device_project_access_required': return '当前账号没有唯一可接入的项目。请核对登录账号和仓库，或联系管理员检查项目授权。';
+      case 'device_account_mismatch': return '当前登录的 CDS 账号与接入命令指定的账号不同。请切换账号后重新打开此页。';
       case 'device_confirmation_changed': return '账号或项目已变化。请重新核对这台设备。';
     }
   }
@@ -19,7 +20,9 @@ function recoveryHint(error: unknown): string {
 export function DeviceConnectPage(): JSX.Element {
   const [requestId] = useState(() => new URLSearchParams(window.location.search).get('request') ?? '');
   const validRequest = /^ic_[a-f0-9]{24}$/.test(requestId);
-  const loginUrl = '/login?redirect=' + encodeURIComponent('/connect-device?request=' + requestId);
+  const [local] = useState(() => new URLSearchParams(window.location.search).get('mode') === 'local');
+  const loginUrl = '/login?redirect=' + encodeURIComponent('/connect-device?request=' + requestId + (local ? '&mode=local' : ''));
+  const path = '/api/identity/connections/' + requestId + '/self-confirm';
   const [signedIn, setSignedIn] = useState<boolean>();
   const [code, setCode] = useState('');
   const [review, setReview] = useState<Review>();
@@ -35,16 +38,32 @@ export function DeviceConnectPage(): JSX.Element {
     return () => { active = false; };
   }, [validRequest]);
 
+  useEffect(() => {
+    if (!local || !signedIn) return;
+    const controller = new AbortController();
+    void apiRequest<Review>(path, { method: 'POST', body: {}, signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) setReview(value); })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 401) setSignedIn(false);
+        else setHint(recoveryHint(error));
+      });
+    return () => controller.abort();
+  }, [local, path, signedIn]);
+
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     setBusy(true);
     setHint('');
     try {
-      const path = '/api/identity/connections/' + requestId + '/self-confirm';
       if (review) {
-        await apiRequest(path, { method: 'POST', body: {
-          code, approve: true, accountId: review.accountId, projectId: review.projectId,
+        const result = await apiRequest<{ callback?: string }>(path, { method: 'POST', body: {
+          ...(local ? {} : { code }), approve: true, accountId: review.accountId, projectId: review.projectId,
         } });
+        if (result.callback) {
+          window.location.replace(result.callback);
+          return;
+        }
         setDone(true);
         setCode('');
       } else {
@@ -69,6 +88,7 @@ export function DeviceConnectPage(): JSX.Element {
           : done ? <p role="status">设备已确认。返回终端，接入命令会保存并验证项目连接。</p>
           : signedIn === undefined ? <p role="status">正在检查 CDS 登录状态。</p>
           : !signedIn ? <Button asChild><a href={loginUrl}>登录 CDS</a></Button>
+          : local && !review ? (hint ? <p role="alert">{hint}</p> : <p role="status">正在核对账号和项目权限。</p>)
           : <form onSubmit={(event) => { void submit(event); }} className="space-y-4">
             {review ? <dl className="space-y-2 text-sm">
               <div><dt className="text-muted-foreground">当前 CDS 账号</dt><dd>{review.accountName}</dd></div>
@@ -83,10 +103,10 @@ export function DeviceConnectPage(): JSX.Element {
             <p className="text-sm text-muted-foreground">只确认你刚刚在自己设备的终端发起的请求。</p>
             {hint ? <p role="alert" className="text-sm">{hint}</p> : null}
             <div className="flex gap-2">
-              <Button type="submit" disabled={busy || !/^[a-f0-9]{16}$/.test(code)}>
-                {busy ? '正在处理' : review ? '确认这台设备' : '核对接入信息'}
+              <Button type="submit" disabled={busy || (!review && !/^[a-f0-9]{16}$/.test(code))}>
+                {busy ? '正在处理' : local ? '确认接入' : review ? '确认这台设备' : '核对接入信息'}
               </Button>
-              {review ? <Button type="button" variant="outline" disabled={busy} onClick={() => { setReview(undefined); setCode(''); }}>返回</Button> : null}
+              {review && !local ? <Button type="button" variant="outline" disabled={busy} onClick={() => { setReview(undefined); setCode(''); }}>返回</Button> : null}
             </div>
           </form>}
       </div>

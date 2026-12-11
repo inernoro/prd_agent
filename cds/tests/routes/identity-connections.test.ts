@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import express from 'express';
 import { describe, expect, it } from 'vitest';
 import { createIdentityConnectionsRouter } from '../../src/routes/identity-connections.js';
@@ -9,7 +10,7 @@ import type { StateService } from '../../src/services/state.js';
 import type { IdentityConnection, UserCredential, AgentKey } from '../../src/types.js';
 
 describe('device confirmation for an existing project member', () => {
-  it('requires a personal session, independent confirmation code and existing repository grant', async () => {
+  it.each(['device-code', 'local'] as const)('requires a personal session and existing project grant in %s mode', async mode => {
     const origin = new URL('https://cds.example.test');
     const auth = new AuthService({ store: new MemoryAuthStore(), github: null, config: {} });
     const member = await auth.createLocalUser({ username: 'fixture-member', password: 'test-member-password' });
@@ -60,6 +61,45 @@ describe('device confirmation for an existing project member', () => {
         req.end(payload && JSON.stringify(payload));
       });
     try {
+      if (mode === 'local') {
+        const verifier = 'v'.repeat(43);
+        const callbackState = 's'.repeat(43);
+        const loopback = { port: 38153, state: callbackState, challenge: createHash('sha256').update(verifier).digest('base64url') };
+        expect((await request('/api/identity-connections', { repository: project.gitRepoUrl, loopback: { ...loopback, port: '443' } })).status).toBe(400);
+        const native = await request('/api/identity-connections', { repository: project.gitRepoUrl, expectedAccountId: member.id, loopback });
+        expect(native.status).toBe(201);
+        expect(native.json).toMatchObject({ mode: 'local', accountBound: true });
+        expect(native.json.confirmationCode).toBeUndefined();
+        const nativePath = '/api/identity-connections/' + native.json.requestId;
+        const confirmation = '/api/identity/connections/' + native.json.requestId + '/self-confirm';
+        const memberHeaders = { 'x-test-session': 'member' };
+        const poll = { 'x-poll-token': String(native.json.pollToken) };
+        expect((await request(confirmation, {})).status).toBe(401);
+        expect((await request(confirmation, {}, { ...memberHeaders, Origin: 'https://preview.example.test' })).status).toBe(403);
+        expect((await request(confirmation, {}, { 'x-test-session': 'outsider' })).json.error).toBe('device_account_mismatch');
+        expect((await request(confirmation, {}, memberHeaders)).json).toMatchObject({ accountId: member.id, projectId: project.id });
+        expect((await request(nativePath, undefined, poll)).json).toEqual({ status: 'pending' });
+        const checked = { approve: true, accountId: member.id, projectId: project.id };
+        const originalGrant = grants.pop()!;
+        expect((await request(confirmation, checked, memberHeaders)).json.error).toBe('device_project_access_required');
+        grants.push(originalGrant);
+        const approved = await request(confirmation, checked, memberHeaders);
+        expect(approved.status).toBe(200);
+        const callback = new URL(String(approved.json.callback));
+        expect(callback.origin + callback.pathname).toBe('http://127.0.0.1:38153/cds-device/callback');
+        expect(callback.searchParams.get('state')).toBe(callbackState);
+        const proof = { ...poll, 'x-cds-device-code': callback.searchParams.get('code')!, 'x-cds-device-verifier': verifier };
+        expect((await request(nativePath, undefined, poll)).status).toBe(403);
+        expect((await request(nativePath, undefined, { ...proof, 'x-cds-device-verifier': 'x'.repeat(43) })).status).toBe(403);
+        expect((await request(nativePath, undefined, { ...proof, 'x-cds-device-code': 'x'.repeat(43) })).status).toBe(403);
+        expect(keys).toHaveLength(0);
+        expect((await request(nativePath, undefined, proof)).json).toMatchObject({ status: 'approved', projectId: project.id });
+        expect(keys).toHaveLength(1);
+        expect((await request(nativePath + '/ack', {}, poll)).status).toBe(403);
+        expect((await request(nativePath + '/ack', {}, proof)).json).toEqual({ delivered: true });
+        expect((await request(nativePath, undefined, proof)).json).toEqual({ status: 'delivered' });
+        return;
+      }
       const created = await request('/api/identity-connections', { repository: project.gitRepoUrl });
       expect(created.status).toBe(201);
       const { requestId, confirmationCode, confirmationUrl, pollToken } = created.json;

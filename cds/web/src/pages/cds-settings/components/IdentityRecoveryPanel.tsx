@@ -6,11 +6,11 @@ import { Section, ErrorBlock, LoadingBlock } from '../components';
 
 type User = { id: string; name: string; status: string; isAdministrator?: boolean; projectIds: string[] };
 type Project = { id: string; name: string; repository?: string };
-type Connection = { id: string; agentName: string; repository: string; status: string; projectId?: string; userId?: string; candidates: Project[] };
+type Connection = { id: string; agentName: string; repository: string; status: string; selfService?: boolean; projectId?: string; userId?: string; candidates: Project[] };
 type Legacy = { id: string; projectId: string; projectName: string; label?: string; scope: string; createdAt: string };
 type Data = { users: User[]; requests: Connection[]; unclaimed: Legacy[] };
 const inputCls = 'w-full rounded-md border border-border bg-input px-3 py-2 text-sm text-foreground';
-const STATUS: Record<string, string> = { pending: '待核对', approved: '已批准，等待设备保存', delivered: '已接入', rejected: '已拒绝' };
+const STATUS: Record<string, string> = { pending: '待核对', approved: '已批准，等待设备保存', delivered: '已接入', rejected: '已拒绝', cancelled: '已取消', expired: '已过期' };
 
 export function IdentityRecoveryPanel({ onToast, showLegacy = true }: { onToast: (s: string) => void; showLegacy?: boolean }): JSX.Element {
   const [data, setData] = useState<Data | null>(null);
@@ -48,9 +48,11 @@ export function IdentityRecoveryPanel({ onToast, showLegacy = true }: { onToast:
         const userId = choices[r.id]?.userId || '';
         const users = data.users.filter(u => u.status === 'active' && u.projectIds.includes(projectId));
         return <section key={r.id} aria-label={`接入核对 ${r.agentName}`} className="rounded-md border border-border bg-card p-4">
-          <div className="flex flex-wrap items-center gap-2"><b>{r.agentName}</b><span className="text-xs text-muted-foreground">{STATUS[r.status] || r.status}</span></div>
+          <div className="flex flex-wrap items-center gap-2"><b>{r.agentName}</b><span className="text-xs text-muted-foreground">{r.status === 'pending' && r.selfService ? '等待成员本人确认' : STATUS[r.status] || r.status}</span></div>
           <p className="my-2 break-all text-sm text-muted-foreground">申请仓库：{r.repository}</p>
-          {r.status === 'pending' ? <>
+          {r.status === 'pending' && r.selfService
+            ? <p className="text-sm text-muted-foreground">由发起人在接入页面确认，管理员可在此查看进度。</p>
+            : r.status === 'pending' ? <>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="space-y-1 text-sm">原项目<select aria-label={`原项目 ${r.agentName}`} className={inputCls} value={projectId} disabled={Boolean(busy)}
                 onChange={e => setChoices(v => ({ ...v, [r.id]: { projectId: e.target.value, userId: '' } }))}>
@@ -77,7 +79,7 @@ export function IdentityRecoveryPanel({ onToast, showLegacy = true }: { onToast:
               }, '已核对原账号与原项目，Agent将自动保存并验证连接', r.id)}>
               {busy === r.id ? '正在保存' : '批准原项目接入'}</Button>
               <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void perform(`/api/identity/connections/${r.id}/reject`, {}, '已拒绝这条设备接入申请', r.id)}>拒绝</Button></div>
-          </> : <p className="text-xs text-muted-foreground">账号：{data.users.find(u => u.id === r.userId)?.name || '已核对'} · 原项目：{r.candidates.find(p => p.id === r.projectId)?.name || '已核对'}</p>}
+          </> : r.status === 'expired' || r.status === 'cancelled' || (!r.userId && r.status === 'rejected') ? null : <p className="text-xs text-muted-foreground">账号：{data.users.find(u => u.id === r.userId)?.name || '已核对'} · 原项目：{r.candidates.find(p => p.id === r.projectId)?.name || '已核对'}</p>}
         </section>;
       })}</div>
     </Section>

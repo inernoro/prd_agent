@@ -37,6 +37,7 @@ import http.cookiejar
 import html
 import io
 import http.client  # noqa: F401  -- 用于 IncompleteRead 类型捕获
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import math
 import os
@@ -53,12 +54,13 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.42"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.43"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -6696,6 +6698,94 @@ def _pending_identity_request(host: str, repository: str) -> dict[str, Any]:
     return {}
 
 
+def _new_device_request(args: argparse.Namespace, host: str, repository: str, project_hint: str,
+                        deadline: float) -> dict[str, Any]:
+    expected_id = getattr(args, "user_id", None)
+    payload = {
+        "repository": repository, "agentName": str(getattr(args, "agent", "Agent") or "Agent"), "selfService": True,
+        **({"projectId": project_hint} if project_hint else {}),
+        **({"expectedAccountId": expected_id} if expected_id else {}),
+    }
+
+    def start_request() -> dict[str, Any]:
+        status, body, _ = _request("POST", "/api/identity-connections", body=payload, timeout=30, follow_redirects=False)
+        if status != 201 or not isinstance(body, dict) or not body.get("requestId") or not body.get("pollToken"):
+            die("无法发起设备接入，请核对 CDS 地址或稍后重试。", code=2)
+        if expected_id and body.get("accountBound") is not True:
+            die("此 CDS 版本无法核对指定账号，请使用已支持本人确认的 CDS。", code=2)
+        return body
+
+    if getattr(args, "device_code", False):
+        return start_request()
+
+    verifier = secrets.token_urlsafe(32)
+    state = secrets.token_urlsafe(32)
+    code = ""
+    callback_path = "/cds-device/callback"
+
+    class Callback(BaseHTTPRequestHandler):
+        def setup(self) -> None:
+            self.request.settimeout(2)
+            super().setup()
+
+        def log_message(self, *args: Any) -> None:
+            pass  # The request path contains the one-time code.
+
+        def do_GET(self) -> None:
+            nonlocal code
+            url = urllib.parse.urlsplit(self.path)
+            params = urllib.parse.parse_qs(url.query)
+            candidate = params.get("code", [""])
+            if (url.path != callback_path or url.netloc or url.scheme
+                    or self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}"
+                    or params.get("state") != [state] or len(candidate) != 1
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{43}", candidate[0])):
+                self.send_error(400, "Invalid CDS device callback")
+                return
+            code = candidate[0]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write("已确认接入。请返回终端查看连接结果。".encode("utf-8"))
+
+    if urllib.parse.urlsplit(host).scheme != "https":
+        die("同机接入需要 CDS 的 HTTPS 地址，请核对接入地址。", code=1)
+    with HTTPServer(("127.0.0.1", 0), Callback) as listener:
+        listener.timeout = 0.5
+        payload["loopback"] = {
+            "port": listener.server_port, "state": state,
+            "challenge": base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii"),
+        }
+        body = start_request()
+        if body.get("mode") != "local":
+            return body  # Compatibility with an older CDS that only supports device codes.
+        request_path = "/api/identity-connections/" + urllib.parse.quote(str(body["requestId"]), safe="")
+        cancel_headers = {"X-Poll-Token": body["pollToken"]}
+        try:
+            url = urllib.parse.urlsplit(str(body.get("confirmationUrl") or ""))
+            authority = urllib.parse.urlsplit(host)
+            if (url.scheme != "https" or url.netloc.lower() != authority.netloc.lower()
+                    or url.path != "/connect-device" or url.fragment
+                    or urllib.parse.parse_qs(url.query) != {"request": [body["requestId"]], "mode": ["local"]}):
+                die("CDS 返回的确认地址不匹配，请核对目标实例。", code=2)
+            print(f"请在本机浏览器确认接入：{url.geturl()}", file=sys.stderr, flush=True)
+            try:
+                webbrowser.open(url.geturl())
+            except (OSError, webbrowser.Error):
+                pass  # The printed link is available on the same machine.
+            while not code and time.monotonic() < deadline:
+                listener.handle_request()
+            if not code:
+                die("等待浏览器确认超时。请在本机重跑；浏览器不在同一台设备时，加 --device-code。", code=2)
+            return {**body, "callbackCode": code, "codeVerifier": verifier}
+        finally:
+            if not code:
+                _request("POST", request_path + "/cancel", body={}, timeout=3, extra_headers=cancel_headers,
+                         fatal_network_errors=False, follow_redirects=False)
+
+
 def _connect_original_identity(args: argparse.Namespace, host: str, repository: str, project_hint: str = "") -> None:
     """没有本地身份时，通过 CDS 网页确认原项目的设备接入。"""
     if not repository:
@@ -6711,19 +6801,22 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
         ticket_path = os.path.join(_workspace_root(), ".cds", "identity-recovery.json")
         if body and body.get("projectHint") and body["projectHint"] != project_hint and project_hint:
             die("本地未完成申请对应不同项目，未覆盖原申请。", code=2)
+        expected = getattr(args, "user_id", None)
+        if body and expected and body.get("expectedAccountId") != expected:
+            die("有一条接入仍在进行，归属账号不同。请先完成原接入或等待它过期。", code=2)
         if not body:
-            status, body, _ = _request("POST", "/api/identity-connections", body={
-                "repository": repository, "agentName": str(getattr(args, "agent", "Agent") or "Agent"),
-                **({"projectId": project_hint} if project_hint else {}),
-            }, timeout=30)
-            if status != 201 or not isinstance(body, dict) or not body.get("requestId") or not body.get("pollToken"):
-                die("无法发起原身份恢复申请，未保存任何凭据。", code=2)
-            body = {**body, "host": host, "repository": _repository_identity(repository), "projectHint": project_hint, "expires": time.time() + 15 * 60}
+            body = _new_device_request(args, host, repository, project_hint, deadline)
+            body = {**body, "host": host, "repository": _repository_identity(repository), "projectHint": project_hint,
+                    "expectedAccountId": getattr(args, "user_id", None), "expires": time.time() + 15 * 60}
             _exclude_local_path(_workspace_root(), "/.cds/identity-recovery.json")
             _exclude_local_path(_workspace_root(), "/.cds/*.tmp")
             _write_private_json(ticket_path, body)
         path = "/api/identity-connections/" + urllib.parse.quote(str(body["requestId"]))
         headers = {"X-Poll-Token": str(body["pollToken"])}
+        local = body.get("mode") == "local"
+        if local:
+            headers.update({"X-CDS-Device-Code": str(body["callbackCode"]), "X-CDS-Device-Verifier": str(body["codeVerifier"])})
+            deadline = max(deadline, time.monotonic() + 15)  # Allow delivery after the last-second confirmation.
         confirmation_code = str(body.get("confirmationCode") or "")
         confirmation_url = urllib.parse.urlsplit(str(body.get("confirmationUrl") or ""))
         self_confirm = (bool(re.fullmatch(r"[a-f0-9]{16}", confirmation_code))
@@ -6731,7 +6824,9 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
                         and not confirmation_url.username and not confirmation_url.password
                         and confirmation_url.path == "/connect-device" and not confirmation_url.fragment
                         and urllib.parse.parse_qs(confirmation_url.query) == {"request": [body["requestId"]]})
-        if self_confirm:
+        if local:
+            print("浏览器已确认，正在保存并验证连接。", file=sys.stderr)
+        elif self_confirm:
             print(f"请打开 {confirmation_url.geturl()}，"
                   f"使用自己的 CDS 账号登录，输入本机确认码 {confirmation_code}，核对项目后确认。"
                   "确认码有效期 15 分钟，请只在此 CDS 页面输入。", file=sys.stderr)
@@ -6764,7 +6859,8 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
         last = 0.0
         while time.monotonic() < deadline:
             _instance_store()
-            code, result, _ = _request("GET", path, timeout=10, extra_headers=headers, fatal_network_errors=False)
+            code, result, _ = _request("GET", path, timeout=10, extra_headers=headers, fatal_network_errors=False,
+                                       follow_redirects=False)
             if code == 0:
                 result = {"status": "pending"}
             elif code in (403, 404, 410):
@@ -6793,13 +6889,16 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
                 save_user_credential(host, user_key)
                 _save_local_credentials(host=host, project_id=project_id, project_key=project_key,
                     project_name=result.get("projectName"), project_slug=result.get("projectSlug"), repository=repository)
-                ack, _, _ = _request("POST", path + "/ack", body={}, timeout=10, extra_headers=headers, fatal_network_errors=False)
+                ack, _, _ = _request("POST", path + "/ack", body={}, timeout=10, extra_headers=headers, fatal_network_errors=False, follow_redirects=False)
                 if ack == 200:
                     clear_ticket()
                 if ack != 200:
                     print("原连接已验证保存，领取回执暂未确认；重跑原口令会直接复用。", file=sys.stderr)
                 ok({"projectId": project_id, "identityRecovered": True, "verified": True}, note="原账号与原项目已接通，无需复制密钥。")
                 return
+            if state == "cancelled":
+                clear_ticket()
+                die("接入已取消，请重跑原命令。", code=2)
             if state in ("rejected", "delivered"):
                 if state == "delivered" and reuse_saved_receipt(): return
                 clear_ticket()
@@ -6816,6 +6915,16 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
         _restore_auth_env(previous)
 
 
+def _verify_connect_account(credential: str, expected_id: str | None) -> None:
+    if not expected_id:
+        return
+    status, data, _ = _request("GET", "/api/identity/whoami", timeout=10,
+                                extra_headers={"X-AI-Access-Key": credential}, follow_redirects=False)
+    principal = data.get("principal") if isinstance(data, dict) else None
+    if status != 200 or not isinstance(principal, dict) or principal.get("id") != "human:" + expected_id:
+        die("已保存的 CDS 身份与指定账号不一致或无法验证，请核对当前设备的 CDS 身份。", code=2)
+
+
 def cmd_connect(args: argparse.Namespace) -> None:
     """免密发起页面授权，并把一次性结果保存为当前项目凭据。"""
     raw_host = str(getattr(args, "host", "") or os.environ.get("CDS_HOST", "")).strip()
@@ -6828,6 +6937,12 @@ def cmd_connect(args: argparse.Namespace) -> None:
     new_project = bool(getattr(args, "new_project", False))
     recover = bool(getattr(args, "recover", False))
     design_access = getattr(args, "design_access", None)
+    expected_id = getattr(args, "user_id", None)
+    device_code = getattr(args, "device_code", False)
+    if expected_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", expected_id):
+        die("请使用 CDS 的用户 ID。", code=1)
+    if (expected_id or device_code) and (design_access or new_project):
+        die("本人设备确认用于接入已有项目。", code=1)
     if sum((bool(project_id), new_project, recover)) != 1:
         die("请选择项目接入、新建或原身份恢复中的一项", code=1)
     if design_access:
@@ -6850,7 +6965,8 @@ def cmd_connect(args: argparse.Namespace) -> None:
     if recover:
         repo = _safe_repository_url(_origin_repository())
         pending = _pending_identity_request(host, repo)
-        if pending:
+        if pending.get("receivedProjectId"):
+            # Complete a partial write/ack before treating either credential as the whole connection.
             _connect_original_identity(args, host, repo, str(pending.get("projectHint") or ""))
             return
         known = _connection_context() or _read_local_credentials_file()
@@ -6864,6 +6980,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
             previous_host = os.environ.get("CDS_HOST")
             os.environ["CDS_HOST"] = host
             try:
+                _verify_connect_account(saved, expected_id)
                 code, body, _ = _request("GET", "/api/projects", extra_headers={"X-AI-Access-Key": saved}, timeout=10)
             finally:
                 if previous_host is None: os.environ.pop("CDS_HOST", None)
@@ -6877,7 +6994,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
             args.project = matches[0]["id"]; args.recover = False
             cmd_connect(args)
             return
-        _connect_original_identity(args, host, _safe_repository_url(_origin_repository()))
+        _connect_original_identity(args, host, repo)
         return
     # --create-project 的校验必须在发起申请**之前**做完。放到批准之后再报错，等于让用户
     # 白批一次、还把已经换来的一次性授权丢掉（明文只发一次），下一轮得重新申请重新批。
@@ -6955,13 +7072,22 @@ def cmd_connect(args: argparse.Namespace) -> None:
 
     saved_user_cred = _load_user_credential(host)
     recovery_deadline = time.monotonic() + timeout_seconds
-    if not new_project and not design_access and _pending_identity_request(host, git_url):
-        _restore_auth_env(previous)
-        _connect_original_identity(args, host, git_url, project_id)
-        return
+    if saved_user_cred and expected_id:
+        try:
+            _verify_connect_account(saved_user_cred, expected_id)
+        except SystemExit:
+            _restore_auth_env(previous)
+            raise
     local_key = ""
     if not new_project and not design_access:
+        pending = _pending_identity_request(host, git_url)
+        if pending.get("receivedProjectId"):
+            _restore_auth_env(previous)
+            _connect_original_identity(args, host, git_url, project_id)
+            return
         local_key = str(local.get("projectKey") or "") if str(local.get("host") or "").rstrip("/") == host and local.get("projectId") == project_id else ""
+        if expected_id and not saved_user_cred:
+            local_key = ""
         if local_key:
             check_status, check_body, _ = _request(
                 "GET", f"/api/projects/{urllib.parse.quote(project_id)}", timeout=10,
@@ -7022,7 +7148,12 @@ def cmd_connect(args: argparse.Namespace) -> None:
                 _restore_auth_env(previous)
                 ok(healed, note="已恢复原项目授权，无需复制密钥。")
                 return
-            print("正在申请恢复原项目访问；批准后自动保存凭据。", file=sys.stderr)
+            if not expected_id and not device_code and not pending:
+                print("正在申请恢复原项目访问；批准后自动保存凭据。", file=sys.stderr)
+        if expected_id or device_code or pending:
+            _restore_auth_env(previous)
+            _connect_original_identity(args, host, git_url, project_id)
+            return
 
     approval_url = host + "/project-list"
     safe_transport = {"follow_redirects": False, "fatal_network_errors": False} if design_access else {}
@@ -13732,7 +13863,9 @@ def _build_parser() -> argparse.ArgumentParser:
                      help="批准后立刻用一次性授权创建该项目并换成项目级授权（与 --new-project 搭配，一条命令走完接入全链路）")
     con.add_argument("--git-url", help="随 --create-project 一起给新项目绑定的 Git 仓库地址（可选）")
     con.add_argument("--slug", help="随 --create-project 一起指定 slug（可选，默认后端从名称推导）")
-    con.add_argument("--agent", default="Agent", help="审批盒中显示的 Agent 名称")
+    con.add_argument("--agent", default="Agent", help="接入页面显示的 Agent 名称")
+    con.add_argument("--user-id", help="期望接入的 CDS 用户 ID，仍由本人登录确认")
+    con.add_argument("--device-code", action="store_true", help="CLI 与浏览器不在同一台设备时使用确认码")
     con.add_argument("--design-access", choices=("read", "feedback", "publish"), help="申请所选范围的设计权限")
     con.add_argument("--timeout", type=int, default=300, help="等待批准秒数（默认 300）")
     con.add_argument("--interval", type=int, default=2, help="轮询间隔秒数（默认 2）")

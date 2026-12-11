@@ -4089,8 +4089,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   addIdentityConnection(item: IdentityConnection): void {
     const now = Date.now();
-    this.state.identityConnections = (this.state.identityConnections || []).filter(r => Date.parse(r.expiresAt) > now);
-    this.state.identityConnections.push(item);
+    const rows = this.state.identityConnections || [];
+    const current = rows.filter(r => Date.parse(r.expiresAt) > now);
+    const history = rows.filter(r => Date.parse(r.expiresAt) <= now).slice(-50).map(r => ({
+      ...r, envelope: undefined, confirmationCodeHash: undefined, loopback: undefined,
+      selfService: Boolean(r.selfService || r.loopback || r.expectedAccountId),
+    }));
+    this.state.identityConnections = [...history, ...current, item];
     this.save();
   }
 
