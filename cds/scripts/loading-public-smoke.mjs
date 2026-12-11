@@ -57,6 +57,14 @@ async function verifyHomeOpening(browser, base, out) {
       assert(!requested.some(url => /\/assets\/BranchlineScene-/.test(url)), '3D narrative must remain deferred until scroll');
       assert.deepEqual(errors, []);
       await page.screenshot({ path: path.join(out, `home-${scenario.name}.jpg`) });
+      // 键盘或浏览器按元素顶部定位后，吸顶栏不能挡住入口。
+      const consoleAction = page.locator('.cdsh-hero .cdsh-cta button.cdsh-btn-primary');
+      await consoleAction.click({ trial: true, timeout: 5500 });
+      assert(await consoleAction.evaluate(button => {
+        button.scrollIntoView({ block: 'start', behavior: 'instant' });
+        const rect = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      }), 'sticky navigation must not cover the console button after scrolling to it');
       results.push({ kind: 'home', scenario: scenario.name, ...opening, deferred3D: true, errors });
       console.log(`PASS standalone home ${scenario.name}`);
     } finally { session.release(); await context.close(); }
