@@ -325,7 +325,22 @@ jobs:
         run: node cds/scripts/verify-design-handoff-browser.mjs
 
       - name: Push design cover candidate
-        run: docker push ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:candidate-${{ github.sha }}
+        shell: bash
+        run: |
+          image="$IMAGES/cds-design-cover:candidate-$GITHUB_SHA"
+          log=$(mktemp "$RUNNER_TEMP/cds-design-cover-push.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          if docker push "$image" 2>&1 | tee "$log"; then
+            exit 0
+          else
+            status=("${PIPESTATUS[@]}")
+          fi
+          if (( status[1] != 0 )); then exit "${status[1]}"; fi
+          if [[ $(tail -n 1 "$log") != 'unknown blob' ]]; then exit "${status[0]}"; fi
+          # GHCR can acknowledge all layers and then reject the manifest with this error.
+          echo 'GHCR reported unknown blob. Retrying the same design cover candidate in 2 seconds.'
+          sleep 2
+          docker push "$image"
 
       - name: Build & push CDS prebuilt candidate
         uses: docker/build-push-action@v5
