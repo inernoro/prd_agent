@@ -728,6 +728,7 @@ function tokenMatches(actual: string | undefined, expected: string): boolean {
 
 function isAccountCredentialRequest(req: express.Request): boolean {
   const path = req.path.replace(/^\/_cds\/api\//i, '/api/');
+  if (/^\/api\/(?:identity-connections(?:\/|$)|identity\/connections\/[^/]+\/self-confirm\/?$)/i.test(path)) return true;
   if (/^\/api\/auth\/(?:recovery-requests|account-action-audit|my-sessions|account-proposals|key-notification-owners|external\/(?:github|google))(?:\/|$)/i.test(path)) return true;
   if (req.method !== 'POST' && req.method !== 'PATCH') return false;
   return /^\/api\/(?:login|auth\/(?:login|bootstrap|change-password(?:\/approval)?|users(?:\/[^/]+)?|account-actions(?:\/[^/]+\/[^/]+)?|system-password\/.*|invitations\/activate))\/?$/i.test(path);
@@ -1685,6 +1686,8 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/projects\/[^/]+\/infra\/[^/]+\/credential-rotation$/, '执行共享凭据轮换'],
     [/^GET \/projects\/[^/]+\/backup-health$/, '查看周期备份'],
     [/^POST \/infra\/(.+)\/query$/, '查询数据库'],
+    [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
+    [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
     [/^PUT \/hosted-sso\/sites\/[^/]+$/, '保存站点授权'],
     [/^(GET|POST) \/hosted-sso\/interaction\/[^/]+$/, '验证应用登录'],
     [/^GET \/infra\/(.+)\/lifecycle-events$/, '查基础设施生命周期'],
@@ -1910,7 +1913,7 @@ function isPublicAccessRequestRoute(method: string, path: string): boolean {
   if (isMonitorOnboardingAgentRoute(method, path)) return true;
   if (method === 'POST' && path === '/api/identity-connections') return true;
   if (method === 'GET' && /^\/api\/identity-connections\/[^/]+$/.test(path)) return true;
-  if (method === 'POST' && /^\/api\/identity-connections\/[^/]+\/ack$/.test(path)) return true;
+  if (method === 'POST' && /^\/api\/identity-connections\/[^/]+\/(?:ack|cancel)$/.test(path)) return true;
   if (isPublicAgentSetupRoute(method, path)) return true;
   if (method === 'GET' && /^\/api\/projects\/[^/]+\/access-status$/.test(path)) return true;
   if (method === 'POST' && /^\/api\/projects\/[^/]+\/access-requests$/.test(path)) return true;
@@ -1964,6 +1967,18 @@ function projectKeyAllowsRequest(
   state: StateService,
   member?: PairingMember,
 ): boolean {
+  if (key.memberPrincipalId) {
+    // These routes also pass through the member project guard and its response projections.
+    // A device key cannot delegate to another node or acquire a separate machine capability.
+    const url = req.path.replace(/\/+$/, '');
+    if (member || !dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
+    return req.method === 'GET' && (
+      /^\/api\/(?:config|credentials\/self-check|remote-branches|build-profiles)$/i.test(url)
+      || /^\/api\/projects(?:\/[^/]+(?:\/(?:access-status|preview-mode))?)?$/i.test(url)
+      || /^\/api\/branches(?:\/[^/]+(?:\/logs)?)?$/i.test(url)
+      || /^\/api\/deployment-runs(?:\/[^/]+(?:\/(?:stream|diagnosis))?)?$/i.test(url)
+    ) || req.method === 'POST' && /^\/api\/branches(?:\/[^/]+\/(?:pull|deploy|stop|restart|container-logs))?$/i.test(url);
+  }
   const project = state.getProject(key.projectId);
   const collaboration = project?.agentKeyCollaboration === true;
   const legacy = isLegacyProjectAgentKey(key);
@@ -2122,6 +2137,8 @@ function resolveAiSession(req: express.Request, stateService?: StateService, mem
       if (!userCredentialRouteAllowed(req.method, req.path)) return null;
       const principalCtx = resolveUserCredential(stateService, headerKey);
       if (principalCtx) {
+        if (member && stateService.getUserCredentials().some(credential =>
+          credential.id === principalCtx.credentialId && credential.memberScoped)) return null;
         (req as unknown as { cdsPrincipal?: { principalId: string; credentialId: string } })
           .cdsPrincipal = principalCtx;
         return {
@@ -2525,7 +2542,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // 之前识别并脱敏；否则畸形或超限 JSON 会在 Express 解析阶段提前失败，
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
-    if (/^\/(?:login|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
+    if (/^\/(?:login|connect-device|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
     if (req.method === 'POST' && req.path === '/api/client-performance') {
       res.locals.cdsSkipHttpLog = true;
       res.locals.cdsSuppressActivity = true;
@@ -2547,6 +2564,9 @@ export function createServer(deps: ServerDeps): express.Express {
         error, message: '当前凭据没有此操作权限，请联系项目负责人签发所需权限的项目密钥。',
       });
       return;
+    }
+    if (match?.memberPrincipalId) {
+      Object.assign(req, { cdsMemberDevice: { projectId: match.projectId, principalId: match.memberPrincipalId } });
     }
     next();
   });
@@ -3659,7 +3679,7 @@ export function createServer(deps: ServerDeps): express.Express {
       if (authMode === 'disabled' && !ssoGateEnabled) return next();
       if (req.path === '/') return next();
       if ((req as typeof req & { cdsSsoIdentity?: unknown }).cdsSsoIdentity) return next();
-      if (req.path === '/login' || req.path === '/login.html' || req.path === '/auth/sso' || req.path === '/api/login' || req.path === '/api/logout') return next();
+      if (req.path === '/login' || req.path === '/connect-device' || req.path === '/login.html' || req.path === '/auth/sso' || req.path === '/api/login' || req.path === '/api/logout') return next();
       // 本地登录和首启状态必须先放行到 auth-local router；旧版服务未挂载
       // 时仍会落到 404，登录页据此回退 /api/login，保住原始单账号部署。
       if (req.path === '/api/auth/login' || req.path === '/api/auth/bootstrap' || req.path === '/api/auth/bootstrap-status') return next();
@@ -5698,7 +5718,7 @@ export function createServer(deps: ServerDeps): express.Express {
 
   // 身份层：主体 / 用户级凭证 / 项目授权 / 权限总览。
   app.use('/api', createIdentityRouter({ stateService: deps.stateService, authService: authService ?? undefined }));
-  if (authService) app.use('/api', createIdentityConnectionsRouter({ stateService: deps.stateService, authService }));
+  if (authService) app.use('/api', createIdentityConnectionsRouter({ stateService: deps.stateService, authService, publicOrigin: passkeyOrigin }));
   // 项目初始化 —— 匿名可访问（客户拿到任何凭据之前就要能装技能）。
   // 放行清单同步在 github-auth.ts PUBLIC_PATHS 与 isPublicAccessRequestRoute。
   app.use('/api', createBootstrapRouter({
