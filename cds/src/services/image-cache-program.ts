@@ -47,7 +47,7 @@ def read_catalog():
  except FileNotFoundError:pass
  if state.get('schema')!=1:raise ValueError('cache-schema-unconfirmed')
  return state
-state=read_catalog();now=req.get('nowMs',int(time.time()*1000));instance=req['instanceId']
+state=read_catalog();now=req.get('nowMs',int(time.time()*1000));instance=req['instanceId'];pull_snapshot={}
 def save():
  if directory(root)[1]!=root_identity:raise ValueError('catalog-replaced')
  name='image-write-'+secrets.token_hex(8);fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=root_fd)
@@ -55,7 +55,7 @@ def save():
  os.replace(name,'images.json',src_dir_fd=root_fd,dst_dir_fd=root_fd);os.fsync(root_fd)
 def preview_unavailable(reason):
  if action!='preview':raise ValueError(reason)
- print(json.dumps({'scanStatus':'partial','catalogError':reason,'budgetBytes':req.get('budgetBytes',0),'imageBytesEstimate':None,'protectedBytesEstimate':None,'canExecute':False,'counts':{'candidates':None,'held':None,'unknown':None,'pending':None},'unknown':[{'reason':reason}]}));sys.exit(0)
+ print(json.dumps({'scanStatus':'partial','catalogError':reason,'budgetBytes':req.get('budgetBytes',0),'imageBytesEstimate':None,'protectedBytesEstimate':None,'canExecute':False,'counts':{'candidates':None,'held':None,'unknown':None,'pending':None},'unknown':[{'reason':reason}],**pull_snapshot}));sys.exit(0)
 def docker(args,seconds=8):
  if time.monotonic()>deadline:preview_unavailable('inspection-budget-exceeded')
  check()
@@ -413,6 +413,10 @@ if action=='execute-pull':
           'diagnostic':{**pull_evidence(stdout,stderr,execution_state,outcome),
                        'stdoutTailBytes':len(stdout_bytes),'stderrTailBytes':len(stderr_bytes)},
           'diagnosticSha256':hashlib.sha256(stdout_bytes+b'\n'+stderr_bytes).hexdigest()}
+ # Docker CLI distinguishes a daemon rejection from a client transport error.
+ # Store only the presence of this terminal response, never the error body.
+ if completed and exit_code>0 and stderr.lstrip().startswith('Error response from daemon: '):
+  receipt['daemonRejected']=True
  write_pull_receipt(token,receipt)
  print(json.dumps({'outcome':outcome,'recorded':completed}));sys.exit(0)
 
@@ -568,8 +572,9 @@ def settle_preboot_capacity(pull,boot):
  created=pull.get('createdAt')
  started=pull.get('startedAt',created)
  if not boot or not pull.get('reserveBytes') or type(created) is not int or type(started) is not int:return None
- if max(created,started)>=boot-PULL_OVERDUE_MS or not pull_has_been_overdue(pull):return None
- pull['capacitySettledAt']=now
+ # Kernel boot evidence has second-level precision. Entries from the same
+ # second stay unresolved, while the normal overdue window is applied once.
+ if max(created,started)>=boot or not pull_has_been_overdue(pull):return None
  return {'outcome':'host-reboot-ended-write','completedAt':boot,'referenceRetained':True}
 
 def settle_pull(token,pull,release_unstarted=False,fresh=None):
@@ -581,6 +586,17 @@ def settle_pull(token,pull,release_unstarted=False,fresh=None):
   return {'outcome':'never-started','completedAt':now}
  receipt=read_pull_receipt(token,pull)
  if not receipt or receipt['exitCode'] is None:return None
+ failed=receipt['exitCode']>0 and (receipt['outcome'] in ('missing','access-denied') or (
+  receipt.get('executionState')=='exited' and receipt.get('daemonRejected') is True))
+ if failed:
+  # The transfer ended. A missing post-pull observation does not hold its
+  # peak indefinitely. Keep its reference protected if identity is uncertain.
+  try:row=inspect_image(pull['image'])
+  except (OSError,ValueError,KeyError):return {**receipt,'referenceRetained':True}
+  current_id=row['Id'] if row else None
+  return {**receipt,'observation':'present' if row else 'absent','observedId':current_id,
+          'referenceRetained':bool(row and current_id!=pull.get('beforeId'))}
+ if receipt['outcome']!='success' or receipt['exitCode']!=0:return None
  row=inspect_image(pull['image'])
  current_id=row['Id'] if row else None
  if receipt['observation']!=('present' if row else 'absent') or receipt['observedId']!=current_id:
@@ -588,17 +604,15 @@ def settle_pull(token,pull,release_unstarted=False,fresh=None):
           and matches_pull_digest(receipt,pull['image'],row.get('RepoDigests') or [])):
    return None
   receipt={**receipt,'observation':'present','observedId':current_id,'reobserved':True}
- if receipt['outcome']=='success' and receipt['exitCode']==0 and row:
-  confirm_pull(pull,row)
-  if fresh is not None:
-   # Expose only the fields used for admission. Never persist this observation:
-   # a caller replaying an existing receipt must inspect its current Docker image.
-   revision=((row.get('Config') or {}).get('Labels') or {}).get('org.opencontainers.image.revision')
-   labels={'org.opencontainers.image.revision':revision.strip()} if isinstance(revision,str) and re.fullmatch(r'[0-9a-fA-F]{40}',revision.strip()) else {}
-   digests=[ref for ref in row.get('RepoDigests') or [] if isinstance(ref,str) and repository(ref)==repository(pull['image'])]
-   fresh['freshImage']={'Id':row['Id'],'RepoDigests':digests,'Os':row.get('Os'),'Architecture':row.get('Architecture'),'Config':{'Labels':labels}}
- elif receipt['exitCode']<=0 or receipt['outcome'] not in ('missing','access-denied') or (row and current_id!=pull['beforeId']):
-  return None
+ if not row:return None
+ confirm_pull(pull,row)
+ if fresh is not None:
+  # Expose only the fields used for admission. Never persist this observation:
+  # a caller replaying an existing receipt must inspect its current Docker image.
+  revision=((row.get('Config') or {}).get('Labels') or {}).get('org.opencontainers.image.revision')
+  labels={'org.opencontainers.image.revision':revision.strip()} if isinstance(revision,str) and re.fullmatch(r'[0-9a-fA-F]{40}',revision.strip()) else {}
+  digests=[ref for ref in row.get('RepoDigests') or [] if isinstance(ref,str) and repository(ref)==repository(pull['image'])]
+  fresh['freshImage']={'Id':row['Id'],'RepoDigests':digests,'Os':row.get('Os'),'Architecture':row.get('Architecture'),'Config':{'Labels':labels}}
  return receipt
 
 if action=='settle-pulls':
@@ -628,7 +642,9 @@ if action=='settle-pulls':
          'reservedBytesEstimate':pull['reserveBytes'],'reconciledAt':now,'source':'caller' if specific else 'scheduled'}
   if pull.get('recovery'):entry['recovery']=True
   history[token]=entry
-  if receipt.get('referenceRetained'):pull['reserveBytes']=0
+  if receipt.get('referenceRetained'):
+   pull['capacitySettledAt']=now
+   pull['reserveBytes']=0
   elif not pull.get('confirmed'):del state['pulls'][token]
   settled.append({**entry,**(fresh or {})});written.append(token)
  if written or client_stops:
@@ -642,7 +658,46 @@ if action=='settle-pulls':
   os.fsync(root_fd)
  print(json.dumps({'settled':settled,'unreadable':pending,'clientStops':client_stops,'localBootProof':bool(boot) if need_boot_proof else None}));sys.exit(0)
 
+def pull_reservation_report(token,pull):
+ confirmed=bool(pull.get('confirmed'))
+ report={'identity':pull_public_id(token),'image':pull['image'],'instanceId':pull['instanceId'],'createdAt':pull['createdAt'],
+         'confirmed':confirmed,'reservedBytesEstimate':pull.get('reserveBytes',0),'slotState':pull_slot_state(pull),
+         'overdue':not confirmed and not pull.get('capacitySettledAt') and pull_has_been_overdue(pull),
+         'reason':'awaiting-current-and-inflight-reference-publication' if confirmed or pull.get('capacitySettledAt') else 'native-pull-result-unconfirmed'}
+ if pull.get('recovery'):report['recovery']=True
+ if pull.get('clientStopRequestedAt'):report['clientStopRequestedAt']=pull['clientStopRequestedAt']
+ if not confirmed and pull.get('nativePull') and 'startedAt' in pull:
+  try:
+   receipt=read_pull_receipt(cache_token(token),pull)
+   if receipt and receipt.get('diagnostic'):report['diagnostic']=receipt['diagnostic']
+  except (OSError,ValueError,TypeError):pass
+ return report
+
+def pull_budget_report(filesystem_available=None,image_bytes=None):
+ reservations=[pull_reservation_report(token,pull) for token,pull in state['pulls'].items()]
+ unconfirmed=[pull for pull in reservations if not pull['confirmed']]
+ reserved=sum(pull['reservedBytesEstimate'] for pull in unconfirmed)
+ overdue=[pull for pull in unconfirmed if pull['overdue']]
+ budget_bytes=req.get('budgetBytes',0)
+ available=None
+ if filesystem_available is not None:
+  available=max(0,filesystem_available-disk_reserve-reserved)
+ elif budget_bytes and image_bytes is not None:
+  available=budget_bytes-image_bytes-reserved
+ peak=req.get('peakBytes',DEFAULT_PULL_PEAK_BYTES)
+ headroom=None if available is None else 'blocked' if available<peak else 'low' if available<2*peak else 'normal'
+ budget={'reservedBytes':reserved,'overdueCount':len(overdue),'overdueReservedBytes':sum(pull['reservedBytesEstimate'] for pull in overdue),
+         'availableBytes':available,'headroom':headroom,'peakBytes':peak,'overdueAfterMs':PULL_OVERDUE_MS,
+         'activeSlotCount':sum(pull['slotState']=='active' for pull in unconfirmed),'slotLimit':MAX_UNSETTLED_PULLS,
+         'reconciliationCount':sum(pull['slotState']=='awaiting-reconciliation' for pull in unconfirmed)}
+ if filesystem_available is not None:
+  budget.update({'diskReserveBytes':disk_reserve,'filesystemAvailableBytes':filesystem_available})
+ return {'pullBudget':budget,'pullReservations':reservations,'recentPullSettlements':list(state.get('settledPulls',{}).values())[-16:][::-1]}
+
 if action not in ['preview','reconcile','adopt']:raise ValueError('cache-action-unsupported')
+if action=='preview' and disk_reserve and local_socket:
+ # Capacity uses the ledger and statvfs even when full inventory cannot finish.
+ pull_snapshot=pull_budget_report(filesystem_available=docker_filesystem_available(local_socket))
 observed_receipts=state['images'] if action=='reconcile' else {}
 rows=images();by_ref={reference_key(value):row for row in rows for value in refs(row)}
 refs_now=containers()
@@ -666,34 +721,8 @@ def masters_without_pins(rows):
  return {((r.get('Config') or {}).get('Labels') or {}).get('cds.instance') for r in rows}-set(state['masters'])-{None,'',instance}
 foreign_masters=masters_without_pins(refs_now)
 out={'scanStatus':'complete','daemonId':state['daemonId'],'platform':{'os':info.get('OSType'),'architecture':{'x86_64':'amd64','aarch64':'arm64'}.get(info.get('Architecture'),info.get('Architecture'))},'budgetBytes':req.get('budgetBytes',0),'imageBytesEstimate':sum(r['Size'] for r in rows),'protectedBytesEstimate':0,'candidates':[],'held':[],'removed':[],'failed':[],'pending':[],'unknown':[],'measurement':'unique-image-logical-size-is-a-conservative-budget-not-released-bytes'}
-def pull_reservation_report(token,pull):
- confirmed=bool(pull.get('confirmed'))
- report={'identity':pull_public_id(token),'image':pull['image'],'instanceId':pull['instanceId'],'createdAt':pull['createdAt'],
-         'confirmed':confirmed,'reservedBytesEstimate':pull.get('reserveBytes',0),'slotState':pull_slot_state(pull),
-         'overdue':not confirmed and not pull.get('capacitySettledAt') and pull_has_been_overdue(pull),
-         'reason':'awaiting-current-and-inflight-reference-publication' if confirmed or pull.get('capacitySettledAt') else 'native-pull-result-unconfirmed'}
- if pull.get('recovery'):report['recovery']=True
- if pull.get('clientStopRequestedAt'):report['clientStopRequestedAt']=pull['clientStopRequestedAt']
- if not confirmed and pull.get('nativePull') and 'startedAt' in pull:
-  try:
-   receipt=read_pull_receipt(cache_token(token),pull)
-   if receipt and receipt.get('diagnostic'):report['diagnostic']=receipt['diagnostic']
-  except (OSError,ValueError,TypeError):pass
- return report
-out['pullReservations']=[pull_reservation_report(token,pull) for token,pull in state['pulls'].items()]
-unconfirmed=[p for p in out['pullReservations'] if not p['confirmed']]
-reserved=sum(p['reservedBytesEstimate'] for p in unconfirmed)
-overdue=[p for p in unconfirmed if p['overdue']]
 filesystem_available=docker_filesystem_available(local_socket) if disk_reserve else None
-available=max(0,filesystem_available-disk_reserve-reserved) if disk_reserve else out['budgetBytes']-out['imageBytesEstimate']-reserved if out['budgetBytes'] else None
-default_peak=req.get('peakBytes',DEFAULT_PULL_PEAK_BYTES)
-headroom=None if available is None else 'blocked' if available<default_peak else 'low' if available<2*default_peak else 'normal'
-out['pullBudget']={'reservedBytes':reserved,'overdueCount':len(overdue),'overdueReservedBytes':sum(p['reservedBytesEstimate'] for p in overdue),
-                   'availableBytes':available,'headroom':headroom,'peakBytes':default_peak,'overdueAfterMs':PULL_OVERDUE_MS,
-                   'activeSlotCount':sum(p['slotState']=='active' for p in unconfirmed),'slotLimit':MAX_UNSETTLED_PULLS,
-                   'reconciliationCount':sum(p['slotState']=='awaiting-reconciliation' for p in unconfirmed)}
-if disk_reserve:out['pullBudget'].update({'diskReserveBytes':disk_reserve,'filesystemAvailableBytes':filesystem_available})
-out['recentPullSettlements']=list(state.get('settledPulls',{}).values())[-16:][::-1]
+out.update(pull_budget_report(filesystem_available,out['imageBytesEstimate']))
 out['unknown'].extend({'identity':pull['identity'],'reason':pull['reason']} for pull in out['pullReservations'] if not pull['confirmed'])
 for row in rows:
  identity=row['Id'];receipt=state['images'].get(identity);reason=None
