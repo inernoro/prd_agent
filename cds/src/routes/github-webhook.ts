@@ -37,6 +37,8 @@ import {
   classifyWebhookNoise,
   type WebhookNoiseStats,
 } from '../services/github-webhook-noise.js';
+import { wakeArtifactWaitersAfterWorkflow } from '../services/artifact-admission-wait.js';
+import type { BranchOperationCoordinator } from '../services/branch-operation-coordinator.js';
 import type { StateService } from '../services/state.js';
 import { projectIdentityResponse, projectIdentityActorFromRequest } from '../services/project-identity-history.js';
 import type { GithubWebhookDelivery, GithubAppWhitelistSettings } from '../types.js';
@@ -51,6 +53,7 @@ import {
 import {
   GitHubWebhookDispatcher,
   type WebhookDispatchResult,
+  type GitHubWorkflowRunEvent,
 } from '../services/github-webhook-dispatcher.js';
 import {
   evaluateGitHubOwner,
@@ -75,6 +78,7 @@ import type { PlanningGithubObserver } from '../services/engineering-planning-pu
 
 export interface GitHubWebhookRouterDeps {
   stateService: StateService;
+  branchOperationCoordinator?: BranchOperationCoordinator;
   /** Receives repository facts only after the existing signature and owner gates. */
   observePlanningGithubEvent?: PlanningGithubObserver;
   /**
@@ -528,6 +532,15 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
         message: (err as Error).message,
       });
       return;
+    }
+
+    if (eventName === 'workflow_run' && deps.branchOperationCoordinator && config.mode !== 'executor') {
+      try {
+        wakeArtifactWaitersAfterWorkflow(deps.branchOperationCoordinator, stateService, payload as GitHubWorkflowRunEvent);
+      } catch {
+        // 提前复核异常时仍保留原巡检和 dispatcher 已返回的正常部署请求。
+        console.warn(`[webhook] 镜像等待复核调度失败，等待巡检 (delivery=${deliveryId || '?'})`);
+      }
     }
 
     /*

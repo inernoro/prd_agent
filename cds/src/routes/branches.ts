@@ -48,7 +48,7 @@ import { appendEnvironmentAudit, freezeEnvironmentAudit } from '../services/envi
 import { admittedArtifactProfile, artifactInspectionContext, verifyArtifactAdmission, type ArtifactAdmission } from '../services/artifact-admission.js';
 import { ArtifactVerificationAttempt, artifactVerificationMonitorEnabled } from '../services/artifact-verification-probe.js';
 import { resolveArtifactCommitIdentity } from '../services/artifact-commit-identity.js';
-import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh } from '../services/artifact-admission-wait.js';
+import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck } from '../services/artifact-admission-wait.js';
 import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
 import { diagnoseCiImage, mapArtifactProducer } from '../services/ci-image-diagnosis.js';
 import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployReadinessFloorSeconds, applyDeployReadinessFloor } from '../services/container.js';
@@ -3234,7 +3234,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   async function inspectArtifactInput(entry: BranchEntry, input: DeploymentInputSnapshot, profileId: string | null | undefined,
-    assertCurrent: () => void, explicitTarget?: string, measurement?: ArtifactVerificationAttempt): Promise<ArtifactAdmission> {
+    assertCurrent: () => void, explicitTarget?: string, measurement?: ArtifactVerificationAttempt, fresh = false): Promise<ArtifactAdmission> {
     const profiles = input.profiles.filter(profile => !profileId || profile.id === profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(input, entry)));
     const target = input.artifactAdmission!.targetCommitSha;
@@ -3248,7 +3248,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     };
     const context = artifactInspectionContext(shell, worktreeService, repoRoot, assertOwner, undefined, measurement);
     const compare = context.isComponentUnchangedSince;
-    const retry = input.artifactAdmission?.checkedAt ? { profileId: input.artifactAdmission.profileIds?.[0] } : undefined;
+    // 回执到达后按首次核验读取远端，避免精确 SHA 的旧缺失回执遮住刚发布的镜像。
+    const retry = !fresh && input.artifactAdmission?.checkedAt ? { profileId: input.artifactAdmission.profileIds?.[0] } : undefined;
     // 当前单服务入口执行于本机；整分支按其实际派发执行器核验，不借Master架构冒充。
     const executor = profileId ? null : resolveDeployTarget(entry, explicitTarget);
     measurement?.onExecutor(executor?.id || 'local', profiles.filter(profile => profile.prebuiltImage && !profile.managedBuild && !profile.localArtifact).length);
@@ -3290,15 +3291,15 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return { ...result, artifacts: result.state === 'ready' ? result.artifacts : [], executorId: executor.id };
   }
 
-  if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async () => {
-    const ready = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService,
-      getBranch: id => stateService.getBranch(id), inspect: async (pending, input, entry, assertCurrent) => {
+  if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async targetKeys => {
+    const ready = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService, targetKeys,
+      getBranch: id => stateService.getBranch(id), inspect: async (pending, input, entry, assertCurrent, fresh) => {
         const monitoredRun = artifactVerificationMonitorEnabled()
           ? deploymentRunService?.getForOperation(pending.operationId, pending.generation) : undefined;
         const measurement = monitoredRun && new ArtifactVerificationAttempt(Boolean(input.artifactAdmission?.checkedAt));
         let result: ArtifactAdmission | undefined;
         try {
-          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement)
+          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement, fresh)
             .catch((): ArtifactAdmission => {
               assertCurrent();
               return { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
@@ -3364,6 +3365,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
               && ['startup_failed', 'build_failed', 'cancelled', 'build_timed_out'].includes(ci.code)) {
               await finishWait(`upstream.ci.${ci.code}`, 'external', ci.title, ci.message, [diagnosis.ciWorkflowRunUrl]);
               return result;
+            }
+            if (ci?.code === 'result_unsynced' && diagnosis?.ciWorkflowConclusion === 'success' && diagnosis.ciWorkflowRunUrl) {
+              scheduleArtifactRecheck(branchOperationCoordinator, pending, diagnosis.ciWorkflowRunUrl);
             }
             unresolvedCi = ci?.code === 'unknown' || !ci;
           }
