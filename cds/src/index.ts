@@ -5,7 +5,8 @@ import { BranchLifecycleService, stopBranchForLifecycle } from './services/branc
 import { inspectionHealthDocument } from './services/project-inspections.js';
 import { createProjectInspectionsRouter } from './routes/project-inspections.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
-import { requestArtifactWaitRefresh, wakeArtifactWaitersAfterDiagnosis } from './services/artifact-admission-wait.js';
+import { requestArtifactWaitRefresh } from './services/artifact-admission-wait.js';
+import { createArtifactReceiptCheck } from './services/artifact-workflow-receipts.js';
 import { AlarmRelay, registerAlarmRelayRoutes } from './services/alarm-relay.js';
 import { identityForAlarm } from './services/alarm-identity.js';
 import { resumeMaintenanceDeploys, unresolvedWebhookDispatches } from './services/webhook-maintenance-retry.js';
@@ -5548,9 +5549,6 @@ function startCiWaitWatchdog(): ReturnType<typeof setInterval> {
             stateService.updateBranchGithubMeta(b.id, patch);
             stateService.save();
             branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: b.id, projectId: b.projectId, patch, ts: nowIso() } });
-            if (config.mode !== 'executor' && patch.ciDiagnosis?.code === 'result_unsynced') {
-              wakeArtifactWaitersAfterDiagnosis(branchOperationCoordinator, stateService, fresh, repository, installationId, patch);
-            }
             if (previousStatus === 'waiting' && patch.ciImageStatus === 'failed') {
               void ciWaitCheckRunRunner?.concludeWithoutDeploy(fresh, { conclusion: 'failure',
                 title: patch.ciDiagnosis?.title || 'CI image unavailable', summary: patch.ciImageError || '' }).catch(() => {});
@@ -5628,6 +5626,12 @@ function startCiWaitWatchdog(): ReturnType<typeof setInterval> {
   return timer;
 }
 startCiWaitWatchdog();
+// 手工部署常无 ciImageStatus。仅为仍等精确镜像的操作读回执，不加快常规 Docker 巡检。
+if (config.mode !== 'executor' && ciWaitGithubApp && activeServerEventLogStore) {
+  const check = createArtifactReceiptCheck({ coordinator: branchOperationCoordinator, state: stateService,
+    getInstallationToken: id => ciWaitGithubApp.getInstallationToken(id), audit: activeServerEventLogStore });
+  setInterval(() => { void check().catch(() => {}); }, 15_000).unref();
+}
 
 // Current dispatcher strategy — mutable so the Dashboard's strategy radio
 // can change it at runtime. Read fresh on every deploy by both the branch

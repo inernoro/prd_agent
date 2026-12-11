@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { beginSelfUpdateDrain, endSelfUpdateDrain } from '../../src/services/deploy-drain.js';
 import { BranchOperationCoordinator, pendingDeployBody } from '../../src/services/branch-operation-coordinator.js';
-import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck, wakeArtifactWaitersAfterDiagnosis } from '../../src/services/artifact-admission-wait.js';
+import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck } from '../../src/services/artifact-admission-wait.js';
 import type { DeploymentInputSnapshot } from '../../src/services/deployment-input.js';
 import type { ArtifactAdmission } from '../../src/services/artifact-admission.js';
 import type { BranchEntry } from '../../src/types.js';
@@ -164,35 +164,6 @@ describe('精确镜像发布回执与等待复核', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(targeted).toEqual([false, true]);
     expect(dispatched).toEqual([decision.operationId]);
-  });
-
-  it('既有 CI 对账只唤醒同项目、同分支、完整 SHA 一致的成功构建，缺镜像继续等待', async () => {
-    vi.useFakeTimers();
-    const { coordinator, decision } = fixture();
-    const current = { ...branch, ciTargetSha: target };
-    const repo = 'owned/api';
-    const state = { getBranch: () => current, getProject: () => ({
-      id: 'p', slug: 'p', name: 'p', kind: 'git' as const, createdAt: '', updatedAt: '',
-      githubRepoFullName: repo, githubInstallationId: 42,
-    }) };
-    const patch = { ciWorkflowConclusion: 'success', ciWorkflowRunUrl: `https://github.com/${repo}/actions/runs/123`,
-      ciDiagnosis: { code: 'result_unsynced' as const, title: '', message: '', checkedAt: '', targetSha: target, actionUrl: '', actionLabel: '' } };
-    let available = false;
-    const { targeted, dispatched } = watch(coordinator, async () => available ? ready : missing);
-    wakeArtifactWaitersAfterDiagnosis(coordinator, state, { ...current, id: 'other' }, repo, 42, patch);
-    wakeArtifactWaitersAfterDiagnosis(coordinator, state, { ...current, ciTargetSha: 'a'.repeat(40) }, repo, 42, patch);
-    wakeArtifactWaitersAfterDiagnosis(coordinator, state, current, repo, 91, patch);
-    wakeArtifactWaitersAfterDiagnosis(coordinator, state, current, repo, 42, { ...patch, ciWorkflowConclusion: 'failure' });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(targeted).toEqual([]);
-    wakeArtifactWaitersAfterDiagnosis(coordinator, state, current, repo, 42, patch);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(targeted).toEqual([true]); expect(dispatched).toEqual([]);
-    available = true;
-    wakeArtifactWaitersAfterDiagnosis(coordinator, state, current, repo, 42,
-      { ...patch, ciWorkflowRunUrl: `https://github.com/${repo}/actions/runs/124` });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(targeted).toEqual([true, true]); expect(dispatched).toEqual([decision.operationId]);
   });
 
   it('无回执的缺失镜像只补查一次，未通过仍等待，常规巡检不受影响', async () => {

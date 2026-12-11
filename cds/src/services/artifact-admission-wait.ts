@@ -6,7 +6,6 @@ import { deploymentInputBranch } from './deployment-input.js';
 import { resolveEffectiveProfile, type ContainerService } from './container.js';
 import type { ArtifactAdmission } from './artifact-admission.js';
 import { isSelfUpdateDraining } from './deploy-drain.js';
-import type { CiDiagnosisPatch } from './ci-image-diagnosis.js';
 import type { GitHubWorkflowRunEvent } from './github-webhook-dispatcher.js';
 import type { StateService } from './state.js';
 
@@ -174,40 +173,17 @@ export function wakeArtifactWaitersAfterWorkflow(coordinator: BranchOperationCoo
   const sha = run.head_sha.toLowerCase();
   const attempt = run.run_attempt && run.run_attempt > 1 ? `/attempts/${run.run_attempt}` : '';
   const receipt = `https://github.com/${repository}/actions/runs/${run.id}${attempt}`;
-  wakeMatchingWaiters(coordinator, state, { repository, sha, path, receipt, branchName: run.head_branch,
-    installationId: event.installation?.id });
-}
-
-/** 旧控制面的 CI 对账只核验 branch-image.yml，不能据此唤醒 CDS 专用工作流。 */
-export function wakeArtifactWaitersAfterDiagnosis(coordinator: BranchOperationCoordinator,
-  state: Pick<StateService, 'getBranch' | 'getProject'>, branch: BranchEntry, repository: string,
-  installationId: number, patch: CiDiagnosisPatch): void {
-  const sha = patch.ciDiagnosis?.targetSha;
-  const receipt = patch.ciWorkflowRunUrl;
-  const prefix = `https://github.com/${repository}/actions/runs/`;
-  if (patch.ciDiagnosis?.code !== 'result_unsynced' || patch.ciWorkflowConclusion !== 'success'
-    || !receipt?.startsWith(prefix) || !/^[1-9][0-9]*$/.test(receipt.slice(prefix.length))
-    || !sha || !/^[a-f0-9]{40}$/i.test(sha) || sha !== branch.ciTargetSha || isSelfUpdateDraining(Date.now())) return;
-  wakeMatchingWaiters(coordinator, state, { repository: repository.toLowerCase(), sha: sha.toLowerCase(),
-    path: '.github/workflows/branch-image.yml', receipt: receipt.toLowerCase(), branchName: branch.branch,
-    installationId, branchId: branch.id });
-}
-
-function wakeMatchingWaiters(coordinator: BranchOperationCoordinator, state: Pick<StateService, 'getBranch' | 'getProject'>,
-  match: { repository: string; sha: string; path: string; receipt: string; branchName: string; installationId?: number; branchId?: string }): void {
-  const { repository, sha, path, receipt } = match;
   for (const { pending, input } of coordinator.getArtifactWaiters(MAX_BATCH, 0, { targetCommitSha: sha })) {
-    if (match.branchId && pending.branchId !== match.branchId) continue;
     const branch = state.getBranch(pending.branchId);
     const projectId = pending.request.projectId || 'default';
     const project = state.getProject(projectId);
     const admission = input.artifactAdmission!;
     if (admission.checkedAt && admission.reason !== 'missing') continue;
-    if (!branch || (branch.projectId || 'default') !== projectId || branch.branch !== match.branchName
+    if (!branch || (branch.projectId || 'default') !== projectId || branch.branch !== run.head_branch
       || project?.githubRepoFullName?.toLowerCase() !== repository
       || (branch.githubRepoFullName && branch.githubRepoFullName.toLowerCase() !== repository)
-      || (branch.githubInstallationId && branch.githubInstallationId !== match.installationId)
-      || (project.githubInstallationId && project.githubInstallationId !== match.installationId)) continue;
+      || (branch.githubInstallationId && branch.githubInstallationId !== event.installation?.id)
+      || (project.githubInstallationId && project.githubInstallationId !== event.installation?.id)) continue;
     const target = deploymentInputBranch(input, branch);
     const relevant = input.profiles.some(raw => {
       if (pending.request.profileId && pending.request.profileId !== raw.id) return false;

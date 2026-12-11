@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { BranchEntry, CiImageDiagnosis } from '../types.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
 
-type Run = { id: number; name?: string; path?: string; head_sha: string; head_branch: string; status: string; conclusion: string | null };
+type Run = { id: number; run_attempt?: number; repository?: { full_name?: string }; head_repository?: { full_name?: string };
+  name?: string; path?: string; head_sha: string; head_branch: string; status: string; conclusion: string | null };
 export interface CiDiagnosisInput {
   repository: string;
   branch: string;
@@ -17,6 +18,8 @@ export interface CiDiagnosisInput {
   fetchImpl?: typeof fetch;
   now?: () => number;
   requestId?: string;
+  /** 仅读取一次精确工作流运行列表，不扩展到源码、日志或其他诊断。 */
+  receiptWorkflow?: 'branch-image.yml' | 'cds-prebuilt.yml';
 }
 export type CiDiagnosisPatch = Pick<BranchEntry, 'ciImageStatus' | 'ciWorkflowConclusion' | 'ciWorkflowRunUrl' | 'ciImageError' | 'ciDiagnosis'>;
 
@@ -134,8 +137,20 @@ async function readCiImageDiagnosis(input: CiDiagnosisInput): Promise<CiDiagnosi
     if (listed.status !== 200 || !Array.isArray(listed.body?.workflow_runs)) throw new Error('runs-unavailable');
     const runs = (listed.body.workflow_runs as Run[]).filter(r => Number.isSafeInteger(r.id) && r.id > 0
       && r.head_branch === input.branch && r.head_sha === input.targetSha);
-    const imageRuns = runs.filter(r => (r.path || '').split('@')[0] === '.github/workflows/branch-image.yml');
+    const expectedWorkflow = input.receiptWorkflow || 'branch-image.yml';
+    const imageRuns = runs.filter(r => (r.path || '').split('@')[0] === `.github/workflows/${expectedWorkflow}`);
     const run = imageRuns.sort((a, b) => b.id - a.id)[0];
+    if (input.receiptWorkflow) {
+      const repo = input.repository.toLowerCase();
+      if (run?.status !== 'completed' || run.conclusion !== 'success' || !run.run_attempt
+        || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1
+        || run.repository?.full_name?.toLowerCase() !== repo || run.head_repository?.full_name?.toLowerCase() !== repo) {
+        return result('unknown', '构建回执待确认', '保留当前部署等待，继续按原规则核验镜像。', '', true);
+      }
+      const attempt = run.run_attempt > 1 ? `/attempts/${run.run_attempt}` : '';
+      runUrl = `https://github.com/${repo}/actions/runs/${run.id}${attempt}`;
+      return result('result_unsynced', 'CI 构建已完成', '等待原部署核验必需镜像。', 'success');
+    }
     if (run) {
       runUrl = `https://github.com/${input.repository}/actions/runs/${run.id}`;
       if (run.status !== 'completed') {
