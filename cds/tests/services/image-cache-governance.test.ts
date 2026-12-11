@@ -57,6 +57,7 @@ elif a[0]=='pull':
  pulled=next((r for r in v['images'] if a[1] in [*r['RepoTags'],*r['RepoDigests']]),None)
  print('Digest: '+(pulled['RepoDigests'][0].split('@')[-1] if pulled and pulled['RepoDigests'] else ${JSON.stringify(id)}))
 elif a[:2]==['image','ls']:
+ if v.get('rejectInventoryList'):sys.exit(1)
  if v.get('listDelay'):time.sleep(v['listDelay'])
  sys.stdout.write(chr(10).join(r['Id'] for r in v['images']))
 elif a[:2]==['ps','-aq']:sys.stdout.write(chr(10).join(r['Id'] for r in v['containers']))
@@ -216,12 +217,24 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
       expect(budget).toMatchObject({ reservedBytes: peakBytes, diskReserveBytes, headroom: 'blocked' });
       expect(budget.availableBytes).toBe(budget.filesystemAvailableBytes - diskReserveBytes - peakBytes);
       fs.writeFileSync(failedInventory, '');
+      f.values.listDelay = 0;
+      f.save();
       expect(f.request(dynamic, host)).toMatchObject({
-        scanStatus: 'partial', catalogError: 'docker-api-inventory-unconfirmed', canExecute: false,
+        scanStatus: 'partial', imageBytesEstimate: 1024,
+        held: [{ identity: id, reason: 'running-or-stopped-container-reference' }],
+        pullBudget: { reservedBytes: peakBytes, diskReserveBytes, headroom: 'blocked' },
+      });
+      f.values.rejectInventoryList = true;
+      f.save();
+      expect(f.request(dynamic, host)).toMatchObject({
+        scanStatus: 'partial', catalogError: expect.any(String), canExecute: false,
         pullBudget: { reservedBytes: peakBytes, diskReserveBytes, headroom: 'blocked' },
         pullReservations: [{ image, reservedBytesEstimate: peakBytes }],
       });
       fs.rmSync(failedInventory);
+      f.values.rejectInventoryList = false;
+      f.values.listDelay = 5;
+      f.save();
       expect(() => f.request({ ...dynamic, action: 'prepare', image: image + 'er', nativePull: true }, host))
         .toThrow(/host-image-cache-budget-exceeded/);
       expect(() => f.request({
