@@ -187,3 +187,72 @@ describe('verified build reuse', () => {
     expect(full.run!.indexOf(':$LAYERS"')).toBeGreaterThan(full.run!.indexOf(':verified-$INPUTS"'));
   });
 });
+
+describe('parallel build and promotion gates', () => {
+  const steps = workflow.jobs['build-and-push'].steps;
+  const build = steps.find(step => step.name === 'Build CDS and prefetch the pinned acceptance browser')!;
+  const design = steps.find(step => step.name === 'Verify isolated design cover and Chromium handoff')!;
+  const promote = workflow.jobs.publish.steps.find(step => step.name === 'Publish the candidate that passed every check')!;
+  const check = (run: string, mocks: string, failure: string) => spawnSync('bash', ['-ec', mocks + '\n' + run], {
+    cwd: repoRoot, encoding: 'utf8', timeout: 5000,
+    env: { ...process.env, FAILURE: failure, GITHUB_SHA: 'commit', IMAGES: 'test', RUNTIME: 'true', INPUTS: 'key', LAYERS: 'layers' },
+  });
+
+  it('only prefetches the digest used by the stamped browser gate', () => {
+    const digest = build.run!.match(/mcr\.microsoft\.com\/playwright:v[\d.]+-noble@sha256:[a-f0-9]{64}/)?.[0];
+    expect(digest).toBeDefined();
+    expect(steps.find(step => step.run?.includes('verify-prebuilt-web.sh'))?.run).toContain(digest);
+    expect(steps.indexOf(design)).toBeLessThan(steps.findIndex(step => step.name === 'Push design cover candidate'));
+  });
+
+  it.each(['', 'pull', 'install', 'chromium', 'backend', 'vitest', 'web'])('requires the browser and the full build (%s)', failure => {
+    const result = check(build.run!, `
+      docker() { [[ "$1" == pull && "$FAILURE" != pull ]]; }
+      pnpm() {
+        case "$*" in
+          *vitest*) [[ "$FAILURE" != vitest ]] ;;
+          *build*) echo "built"; [[ "$FAILURE" != web ]] ;;
+          *) [[ "$FAILURE" != install ]] ;;
+        esac
+      }
+      timeout() { [[ "$FAILURE" != chromium ]]; }
+      node() { [[ "$FAILURE" != backend ]]; }
+    `, failure);
+    expect(result.status).toBe(failure ? 1 : 0);
+    expect(result.stdout.includes('built')).toBe(['', 'pull', 'web'].includes(failure));
+  });
+
+  it.each(['', 'cover', 'handoff'])('waits for both design checks and rejects either failure (%s)', failure => {
+    const result = check(design.run!, `
+      node() {
+        echo "$1"
+        case "$1" in
+          *cover*) [[ "$2" == test/cds-design-cover:candidate-commit && "$FAILURE" != cover ]] ;;
+          *handoff*) [[ "$FAILURE" != handoff ]] ;;
+          *) return 99 ;;
+        esac
+      }
+    `, failure);
+    expect(result.stdout).toContain('verify-design-cover-container.mjs');
+    expect(result.stdout).toContain('verify-design-handoff-browser.mjs');
+    expect(result.status).toBe(failure ? 1 : 0);
+  });
+
+  it.each(['', 'cds-runtime:sha', 'cds-preview:sha', 'cds-design-cover:sha', 'cds-dist:sha', 'cds-preview:verified-key'])(
+    'publishes dist last and waits for every required tag (%s)', failure => {
+      const result = check(promote.run!, `
+        docker() { echo "$6"; [[ -z "$FAILURE" || "$6" != *"$FAILURE"* ]]; }
+      `, failure);
+      expect(result.status).toBe(failure ? 1 : 0);
+      const tags = result.stdout.trim().split('\n');
+      expect(tags.slice(0, 3).sort()).toEqual(['test/cds-design-cover:sha-commit', 'test/cds-preview:sha-commit', 'test/cds-runtime:sha-commit']);
+      if (failure.endsWith(':sha') && !failure.startsWith('cds-dist')) {
+        expect(tags).toHaveLength(3);
+      } else {
+        expect(tags[3]).toBe('test/cds-dist:sha-commit');
+        if (failure === 'cds-dist:sha') expect(tags).toHaveLength(4);
+        else expect(tags.slice(4, 7).every(tag => tag.endsWith(':verified-key'))).toBe(true);
+      }
+    },
+  );
+});
