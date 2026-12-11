@@ -72,7 +72,7 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
   }
 
   async function approve(r: IdentityConnection, req: Request, userId: string, projectId: string,
-    updates: Pick<IdentityConnection, 'accountProposals' | 'loopback'> = {}): Promise<void> {
+    updates: Pick<IdentityConnection, 'accountProposals' | 'loopback' | 'memberScoped'> = {}): Promise<void> {
     const priorLoopback = r.loopback;
     try {
       state.updateIdentityConnection(r.id, { status: 'approved', userId, principalId: humanPrincipalId(userId),
@@ -81,7 +81,7 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       await state.flush();
     } catch (error) {
       Object.assign(r, { status: 'pending', userId: undefined, principalId: undefined, projectId: undefined,
-        decidedAt: undefined, decidedBy: undefined, approvedByAccountId: undefined, accountProposals: undefined, loopback: priorLoopback });
+        decidedAt: undefined, decidedBy: undefined, approvedByAccountId: undefined, accountProposals: undefined, memberScoped: undefined, loopback: priorLoopback });
       try { state.save(); } catch { /* 原存储错误仍由统一处理器返回。 */ }
       throw error;
     }
@@ -134,7 +134,7 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
           const authorizationCode = createHmac('sha256', callbackKey).update(r.id).digest('base64url');
           const codeHash = hash(authorizationCode);
           if (r.status === 'pending') {
-            await approve(r, req, accountId, project.id, { loopback: { ...local, codeHash } });
+            await approve(r, req, accountId, project.id, { memberScoped: true, loopback: { ...local, codeHash } });
           } else if (r.projectId !== project.id || !local.codeHash || !matchesSecret(codeHash, local.codeHash)) {
             res.status(409).json({ error: 'request_unavailable' }); return;
           }
@@ -144,7 +144,7 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
           callback.searchParams.set('state', local.state);
           res.json({ approved: true, callback: callback.href });
         } else {
-          await approve(r, req, accountId, project.id);
+          await approve(r, req, accountId, project.id, { memberScoped: true });
           res.json({ approved: true });
         }
         return;
@@ -212,6 +212,7 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
           const user: UserCredential = { id: id('uc_'), principalId, projectIds: [project.id], hash: hash(userPlain),
             createdAt: new Date().toISOString(), createdBy: r.decidedBy, issuedByAccountId: r.approvedByAccountId ?? null,
             ...(r.accountProposals ? { accountProposals: true } : {}),
+            ...(r.memberScoped ? { memberScoped: true } : {}),
             expiresAt: daysFromNow(USER_CREDENTIAL_TTL_DAYS), issuedCount: 1 };
           const key: AgentKey = { id: id(''), principalId, hash: hash(projectPlain), scope: 'rw', label: `设备接入 ${r.agentName}`,
             createdAt: new Date().toISOString(), issuer: 'agent', createdBy: r.decidedBy, issuedByAccountId: r.approvedByAccountId ?? null,

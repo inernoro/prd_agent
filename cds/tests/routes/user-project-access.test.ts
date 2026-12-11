@@ -100,7 +100,7 @@ describe('human project grants through the production server', () => {
     vi.stubEnv('CDS_AUTH_MODE', 'basic');
     vi.stubEnv('CDS_USERNAME', 'owner');
     vi.stubEnv('CDS_PASSWORD', 'test-owner-password');
-    vi.stubEnv('CDS_PUBLIC_BASE_URL', 'http://localhost');
+    vi.stubEnv('CDS_PUBLIC_BASE_URL', 'https://localhost');
     vi.stubEnv('CDS_UPSTREAM', '');
     vi.stubEnv('CDS_SSO_ENABLED', 'false');
     vi.stubEnv('CDS_GRANT_RECONCILE_MS', '20');
@@ -2400,6 +2400,61 @@ describe('human project grants through the production server', () => {
     expect((await t.poll()).body.status).toBe('blocked');
     await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'active' });
     expect((await t.poll()).body.authorizationKey).toBe(first.authorizationKey);
+  });
+
+  it('limits self-confirmed and refreshed CLI credentials to the member view of their original project', async () => {
+    state.getProject('project-a')!.gitRepoUrl = 'https://github.com/test/original.git';
+    state.getProject('project-a')!.customEnv = { API_TOKEN: 'member-project-fixture-secret' };
+    expect((await grant(['project-a', 'project-b'])).status).toBe(200);
+    const request = await call('POST', '/api/identity-connections', '', {
+      repository: 'https://github.com/test/original.git', selfService: true, expectedAccountId: memberId,
+    });
+    expect(request.status).toBe(201);
+    const { requestId, confirmationCode, pollToken } = request.body;
+    const approval = JSON.stringify({ code: confirmationCode, accountId: memberId, projectId: 'project-a', approve: true });
+    const approved = await new Promise<number | undefined>((resolve, reject) => {
+      const req = http.request(base + `/api/identity/connections/${requestId}/self-confirm`, {
+        method: 'POST',
+        headers: { Cookie: member, Origin: 'https://localhost', Host: 'localhost', 'Content-Type': 'application/json' },
+      }, res => { res.resume(); resolve(res.statusCode); });
+      req.on('error', reject);
+      req.end(approval);
+    });
+    expect(approved).toBe(200);
+    const poll = await fetch(base + `/api/identity-connections/${requestId}`, {
+      headers: { 'x-poll-token': pollToken },
+    });
+    expect(poll.status).toBe(200);
+    const { authorizationKey, userCredential } = await poll.json();
+    const visible = await credentialCall('GET', '/api/projects', userCredential);
+    expect(visible.status).toBe(200);
+    expect(visible.body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
+    expect(visible.body.projects[0].customEnv).toBeUndefined();
+    const renewed = await credentialCall('POST', '/api/identity/project-credentials', userCredential, { projectId: 'project-a' });
+    expect(renewed.status).toBe(201);
+    expect((await credentialCall('POST', '/api/identity/project-credentials', userCredential, { projectId: 'project-b' })).status).toBe(403);
+
+    for (const key of [authorizationKey, renewed.body.plaintext]) {
+      const projects = await credentialCall('GET', '/api/projects', key);
+      expect(projects.status).toBe(200);
+      expect(projects.body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
+      expect(JSON.stringify(projects.body)).not.toContain('member-project-fixture-secret');
+      const detail = await credentialCall('GET', '/api/projects/project-a', key);
+      expect(detail.status).toBe(200);
+      expect(detail.body.customEnv).toBeUndefined();
+      expect(await credentialCall('GET', '/api/projects/project-a/access-status?include=project-principal', key))
+        .toMatchObject({ status: 200, body: { principalId: humanPrincipalId(memberId) } });
+      expect((await credentialCall('GET', '/api/credentials/self-check', key)).status).toBe(200);
+      expect((await credentialCall('GET', '/api/branches/branch-project-a', key)).status).toBe(200);
+      expect((await credentialCall('GET', '/api/branches/branch-project-b', key)).status).toBe(403);
+      expect((await credentialCall('POST', '/api/branches/branch-project-a/container-exec', key)).status).toBe(403);
+      expect((await credentialCall('POST', '/api/branches/branch-project-a/container-logs?unmask=1', key)).status).toBe(403);
+      expect((await credentialCall('GET', '/api/projects/project-a/agent-keys', key)).status).toBe(403);
+      expect((await credentialCall('PATCH', '/api/projects/project-a', key, { name: 'not authorized' })).status).toBe(403);
+    }
+    expect((await grant(['project-b'])).status).toBe(200);
+    expect((await credentialCall('GET', '/api/projects/project-a', authorizationKey)).status).toBe(401);
+    expect((await credentialCall('GET', '/api/projects/project-a', renewed.body.plaintext)).status).toBe(401);
   });
 
   it('rejects unknown poll tickets, expired requests, approval replay and approval by a member', async () => {
