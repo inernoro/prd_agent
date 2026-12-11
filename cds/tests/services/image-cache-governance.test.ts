@@ -62,6 +62,7 @@ elif a[:2]==['image','ls']:
  sys.stdout.write(chr(10).join(r['Id'] for r in v['images']))
 elif a[:2]==['ps','-aq']:sys.stdout.write(chr(10).join(r['Id'] for r in v['containers']))
 elif a[:2]==['image','inspect']:
+ if a[2:] == [v.get('slowImageIdentity')]:time.sleep(4)
  if v.get('removed') and v.get('rejectPostRemovalInspect'):print('daemon unavailable',file=sys.stderr);sys.exit(1)
  rows=[r for r in v['images'] if any(q in [r['Id'],*r['RepoTags'],*r['RepoDigests']] for q in a[2:])]
  if not rows and len(a)==3:print('Error response from daemon: No such image: '+a[2],file=sys.stderr);sys.exit(1)
@@ -283,8 +284,16 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
           held: [{ identity: id, reason: 'running-or-stopped-container-reference' }],
         });
         fs.writeFileSync(entered, '');
+        const slowIdentity = 'sha256:' + '0'.repeat(64);
+        const saved = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+        saved.images[slowIdentity] = { ...saved.images[id], id: slowIdentity };
+        delete saved.scanAfterImage;
+        fs.writeFileSync(ledgerPath, JSON.stringify(saved));
+        f.values.slowImageIdentity = slowIdentity;
+        f.save();
         const batch = f.request({ ...dynamic, knownBatch: true }, host);
         expect(batch.nextBatch).toMatchObject([{ identity: id }]);
+        expect(batch.scanCursor).toBe(id);
         expect(f.request({ ...dynamic, action: 'reconcile', knownBatch: true, scanCursor: batch.scanCursor,
           targetIdentities: [id], registryProofs: { [digest]: { manifest: { config: { digest: id } }, verifiedAt: Date.now() } },
         }, host)).toMatchObject({ knownBatch: true, removed: [id] });
@@ -294,7 +303,7 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
         await closed;
       }
     } finally { server.kill(); await exited; }
-  }, 20_000);
+  }, 25_000);
   it('retires all known aliases once by physical identity with exact registry config proof', () => {
     const f = fixture();f.born();expect(f.request({}).candidates).toHaveLength(1);
     expect(f.reconcile().removed).toEqual([id]);expect(JSON.parse(fs.readFileSync(path.join(f.root, 'docker.json'), 'utf8')).images).toEqual([]);

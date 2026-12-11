@@ -259,11 +259,11 @@ def reference_key(reference):
 def matches_pull_digest(receipt,image,digests):
  digest=receipt.get('registryDigest')
  return isinstance(digest,str) and re.fullmatch(r'sha256:[a-f0-9]{64}',digest) and repository(image)+'@'+digest in digests
-def inspect_image(reference):
+def inspect_image(reference,timeout_seconds=8):
  reference=reference_key(reference)
  if not isinstance(reference,str) or not reference or reference.startswith('-'):raise ValueError('image-reference-invalid')
  check()
- try:p=subprocess.run(['docker','image','inspect',reference],capture_output=True,text=True,timeout=max(.1,min(8,deadline-time.monotonic())))
+ try:p=subprocess.run(['docker','image','inspect',reference],capture_output=True,text=True,timeout=max(.1,min(timeout_seconds,deadline-time.monotonic())))
  except (subprocess.TimeoutExpired,OSError):raise ValueError('docker-image-inspect-unconfirmed')
  if p.returncode:
   if p.stderr.strip().endswith('No such image: '+reference):return None
@@ -705,8 +705,10 @@ if known_batch:
   ids=[identity for identity in req.get('targetIdentities',[]) if identity in state['images']][:2]
  rows=[]
  for identity in ids:
+  # Leave time for the mandatory container inventory and the scan cursor.
+  if time.monotonic()>=deadline-12:break
   scan_cursor=identity
-  try:row=inspect_image(identity)
+  try:row=inspect_image(identity,2)
   except (OSError,ValueError,KeyError):continue
   if row:rows.append(row)
 else:rows=images()
