@@ -76,9 +76,9 @@ class DockerUnixConnection(http.client.HTTPConnection):
   self.sock.settimeout(self.timeout)
   self.sock.connect(self.unix_path)
 
-def local_docker_json(socket_path,endpoint):
+def local_docker_json(socket_path,endpoint,timeout_seconds=20):
  check()
- conn=DockerUnixConnection('localhost',timeout=max(.1,min(20,deadline-time.monotonic())))
+ conn=DockerUnixConnection('localhost',timeout=max(.1,min(timeout_seconds,deadline-time.monotonic())))
  conn.unix_path=socket_path
  try:
   conn.request('GET',endpoint)
@@ -189,12 +189,12 @@ def stop_expired_pull_client(pull):
 
 def docker_summary(endpoint):
  try:
-  rows=local_docker_json(local_socket,endpoint)
+  rows=local_docker_json(local_socket,endpoint,5)
   if not isinstance(rows,list) or len(rows)>5000 or any(not isinstance(row,dict) for row in rows):
    raise ValueError('docker-api-inventory-unconfirmed')
   if len({row.get('Id') for row in rows})!=len(rows):raise ValueError('docker-api-duplicate-id')
   return rows
- except (OSError,ValueError,http.client.HTTPException):preview_unavailable('docker-api-inventory-unconfirmed')
+ except (OSError,ValueError,http.client.HTTPException):return None
 
 def created_second(value):
  if isinstance(value,int):return value
@@ -227,9 +227,9 @@ def image_content_size(row):
  return row['Size']
 
 def images(include_content_sizes=True):
- if local_socket:
-  endpoint='/images/json?all=1&digests=1'
-  rows=docker_summary(endpoint+'&manifests=1' if include_content_sizes else endpoint)
+ endpoint='/images/json?all=1&digests=1'
+ rows=docker_summary(endpoint+'&manifests=1' if include_content_sizes else endpoint) if local_socket else None
+ if rows is not None:
   for row in rows:
    if not isinstance(row.get('Id'),str) or not row['Id'].startswith('sha256:') or type(row.get('Size')) is not int or row['Size']<0 or type(row.get('Created')) is not int:
     preview_unavailable('docker-api-image-summary-unconfirmed')
@@ -239,6 +239,8 @@ def images(include_content_sizes=True):
    row['RepoDigests']=[ref for ref in row.get('RepoDigests') or [] if ref!='<none>@<none>']
    row['Config']={'Labels':row.get('Labels') or {}}
   return rows
+ # If the daemon cannot return one bulk response, use its CLI to read the
+ # same inventory in bounded batches and verify identities before using it.
  ids=sorted(set(docker(['image','ls','-aq','--no-trunc']).splitlines()))
  if len(ids)>5000:raise ValueError('image-inventory-budget')
  rows=[]
@@ -420,8 +422,8 @@ def remove_image_reference(reference):
   # Only an exact not-found result proves that the mutation took effect.
   if str(e)!='docker-query-timeout' or inspect_image(reference) is not None:raise
 def containers():
- if local_socket:
-  rows=docker_summary('/containers/json?all=1')
+ rows=docker_summary('/containers/json?all=1') if local_socket else None
+ if rows is not None:
   for row in rows:
    if not isinstance(row.get('Id'),str) or not isinstance(row.get('ImageID'),str) or not row['ImageID'].startswith('sha256:'):
     preview_unavailable('docker-api-container-reference-unconfirmed')
