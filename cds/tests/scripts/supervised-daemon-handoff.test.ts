@@ -44,9 +44,12 @@ it.runIf(process.platform === 'linux').each(['daemon', 'migrated'])(
     fs.writeFileSync(path.join(cds, 'dist/index.js'), `
       const fs = require('node:fs'), http = require('node:http');
       const read = f => fs.existsSync(f) && fs.readFileSync(f, 'utf8');
-      const server = http.createServer((req, res) => {
+      const server = http.createServer(async (req, res) => {
         if (req.url === '/exit') { res.end('bye'); setTimeout(() => process.exit(0), 20); return; }
         fs.appendFileSync('probed', process.pid + ':' + req.url + '\\n');
+        if (read('pause-probe')) await new Promise(resolve => {
+          const timer = setInterval(() => { if (!read('pause-probe')) { clearInterval(timer); resolve(); } }, 20);
+        });
         const healthy = read('healthy') === String(process.pid);
         res.writeHead(healthy ? 200 : 503).end(JSON.stringify({ ok:healthy, checks:{ routesHttp:{ok:healthy} } }));
       });
@@ -88,4 +91,17 @@ it.runIf(process.platform === 'linux').each(['daemon', 'migrated'])(
     expect(result).toEqual({ code: 0, output: expect.stringContaining('PID:        ' + fresh) });
     expect(result.output).toContain('Supervisor: ' + processOwner.pid);
     expect(fs.readFileSync(mode === 'daemon' ? supFile : path.join(state, 'cds-master.supervisor.pid'), 'utf8').trim()).toBe(String(processOwner.pid));
+    if (mode === 'daemon') {
+      fs.writeFileSync(path.join(cds, 'pause-probe'), '1');
+      fs.writeFileSync(path.join(cds, 'probed'), '');
+      const ambiguous = observe(old);
+      await eventually(() => text('probed')?.includes(fresh) || undefined);
+      const secondEnv = { ...env };
+      delete secondEnv.CDS_CHILD_PID_FILE; delete secondEnv.CDS_SUPERVISOR_PID_FILE;
+      const contender = spawn('bash', ['./cds-supervisor.sh', 'master'], { cwd: path.join(cds, 'scripts'), env: secondEnv, stdio: 'ignore' });
+      supervisors.push(contender);
+      await eventually(() => fs.existsSync(path.join(state, 'cds-master.pid')) || undefined);
+      fs.unlinkSync(path.join(cds, 'pause-probe'));
+      await expect(ambiguous.result).resolves.toMatchObject({ code: 1 });
+    }
   }, 15000);

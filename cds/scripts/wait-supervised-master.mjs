@@ -73,7 +73,7 @@ function ownsListener(pid) {
   return sockets.size === 0;
 }
 
-async function waitForChild(owner, ownerFile, pidFile) {
+async function waitForChild(owner, pidFile) {
   const deadline = Date.now() + 60000;
   const child = () => {
     const next = recorded(pidFile);
@@ -81,8 +81,8 @@ async function waitForChild(owner, ownerFile, pidFile) {
       && sameScript(next, 'dist/index.js')) return next;
   };
   const stillOwned = () => {
-    const current = supervisor(ownerFile);
-    return current?.pid === owner.pid && current.started === owner.started;
+    const current = owners();
+    return current.length === 1 && current[0][0].pid === owner.pid && current[0][0].started === owner.started;
   };
   let diagnostic = '等待新 master 监听';
   while (Date.now() < deadline && stillOwned()) {
@@ -115,7 +115,7 @@ function owners() {
   const found = new Map();
   for (const [ownerFile, pidFile] of records) {
     const owner = supervisor(ownerFile);
-    if (owner) found.set(owner.pid, [owner, ownerFile, pidFile]);
+    if (owner) found.set(owner.pid, [owner, pidFile]);
   }
   return [...found.values()];
 }
