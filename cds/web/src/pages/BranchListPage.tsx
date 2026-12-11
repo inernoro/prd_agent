@@ -14,7 +14,7 @@ import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import type { ReleasePreflightResult } from './release-center/types';
 import { projectUnavailable } from '../lib/project-availability.js';
 import { BranchListOverview } from '@/components/branch/BranchListOverview';
-import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import {
@@ -62,7 +62,7 @@ import {
 
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE } from '@/components/layout/AppShell';
 import { BranchListSkeleton } from '@/components/skeletons/PageSkeletons';
-import { BranchDetailDrawer, type BranchDeploymentItem, type BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
+import type { BranchDeploymentItem, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
 import { DatabaseDirectoryDialog } from '@/components/branch/DatabaseDirectoryDialog';
 import { useNowTick } from '@/hooks/useNowTick';
 import { buildProjectGroups } from '@/lib/replicaGroups';
@@ -1665,6 +1665,14 @@ function closePreviewTarget(target: PreviewTarget): void {
   }
 }
 
+// 先请求列表，再预热包含日志、数据工作台和配置编辑器的详情抽屉。
+const loadBranchDrawer = () => import('@/components/BranchDetailDrawer');
+const BranchDetailDrawer = lazy(() => loadBranchDrawer()
+  .then(({ BranchDetailDrawer }) => ({ default: BranchDetailDrawer })));
+function warmBranchDrawer() {
+  void loadBranchDrawer().catch(() => { /* 实际打开失败时交给路由错误边界 */ });
+}
+
 export function BranchListPage(): JSX.Element {
   const { projectId: projectIdParam } = useParams();
   const projectId = projectIdParam || projectIdFromQuery();
@@ -2246,6 +2254,13 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     void refresh(true);
     return () => { refreshVersion.current++; };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!projectId || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+    if (typeof window.requestIdleCallback !== 'function') return;
+    const work = window.requestIdleCallback(warmBranchDrawer);
+    return () => window.cancelIdleCallback(work);
+  }, [projectId]);
 
   // 主 refresh 完成后再异步拉远程分支,首次用 ?nofetch=true 走 cache
   useEffect(() => {
@@ -4545,52 +4560,56 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           setDetailDrawerResourceFocus({ resourceId: entry.resource.id, detailTab, directWorkbench: detailTab === 'data' });
           setDetailDrawerBranchId(entry.branchId);
         }} />
-        <BranchDetailDrawer
-          key={detailDrawerBranchId || 'closed'}
-          open={!!detailDrawerBranchId}
-          branchId={detailDrawerBranchId}
-          initialTab={restoredRelationTask?.branchId === detailDrawerBranchId ? 'overview' : returnToBranchSettings && detailDrawerBranchId === returnBranchId ? 'config' : undefined}
-          initialConfigSection={returnToBranchSettings && detailDrawerBranchId === returnBranchId ? 'settings' : undefined}
-          projectId={projectId}
-          onOpenRelations={openRelations}
-          initialRelationExpanded={pendingRelationExpanded && restoredRelationTask?.branchId === detailDrawerBranchId}
-          onRelationRestoreConsumed={() => setPendingRelationExpanded(false)}
-          deployments={deployments}
-          activityEvents={activityEvents}
-          previewUrl={(() => {
-            // Compute preview URL once at the call site so the Drawer
-            // doesn't need to load /api/config separately. running 时
-            // 直接给 Drawer 顶部展示 URL chip(Week 4.8 Round 4b)。
-            if (state.status !== 'ok' || !detailDrawerBranchId) return '';
-            const target = state.branches.find((b) => b.id === detailDrawerBranchId);
-            if (!target) return '';
-            // 父实例镜像来的分支：地址是父实例算好的，本实例的域名推不出它
-            if (target.mirror?.previewUrl) return target.mirror.previewUrl;
-            if (state.previewMode === 'simple') return simplePreviewUrl(state.config);
-            return multiPreviewUrl(target, state.config);
-          })()}
-          previewMode={state.status === 'ok' ? state.previewMode : 'multi'}
-          initialResourceId={detailDrawerResourceFocus?.resourceId || null}
-          initialResourceDetailTab={detailDrawerResourceFocus?.detailTab || null}
-          resourceWorkbenchDirect={detailDrawerResourceFocus?.directWorkbench || false}
-          branchStatus={(() => {
-            if (state.status !== 'ok' || !detailDrawerBranchId) return undefined;
-            const target = state.branches.find((b) => b.id === detailDrawerBranchId);
-            return target?.status;
-          })()}
-          onClose={() => {
-            const source = detailDrawerBranchId ? document.querySelector(`[data-branch-card-id="${CSS.escape(detailDrawerBranchId)}"]`) : null;
-            runSurfaceMotion(() => { flushSync(() => { setDetailDrawerBranchId(null); setDetailDrawerResourceFocus(null); }); if (source instanceof HTMLElement && source.isConnected) source.focus({ preventScroll: true }); }, source, true, true);
-            if (returnBranchId) {
-              const next = new URLSearchParams(location.search);
-              for (const key of ['branch', 'branchTab', 'configSection']) next.delete(key);
-              navigate(`${location.pathname}${next.size ? `?${next}` : ''}${location.hash}`, { replace: true, preventScrollReset: true });
-            }
-          }}
-          onToast={setToast}
-          onActionComplete={() => void refresh()}
-          onRelease={(branchId) => setReleaseBranchId(branchId)}
-        />
+        {detailDrawerBranchId && (
+          <Suspense fallback={<ContentLoading variant="panel" label="读取分支详情" className="pointer-events-none fixed right-4 top-4 z-50 w-64 rounded-lg bg-background p-4 shadow-lg" />}>
+            <BranchDetailDrawer
+              key={detailDrawerBranchId}
+              open={!!detailDrawerBranchId}
+              branchId={detailDrawerBranchId}
+              initialTab={restoredRelationTask?.branchId === detailDrawerBranchId ? 'overview' : returnToBranchSettings && detailDrawerBranchId === returnBranchId ? 'config' : undefined}
+              initialConfigSection={returnToBranchSettings && detailDrawerBranchId === returnBranchId ? 'settings' : undefined}
+              projectId={projectId}
+              onOpenRelations={openRelations}
+              initialRelationExpanded={pendingRelationExpanded && restoredRelationTask?.branchId === detailDrawerBranchId}
+              onRelationRestoreConsumed={() => setPendingRelationExpanded(false)}
+              deployments={deployments}
+              activityEvents={activityEvents}
+              previewUrl={(() => {
+                // Compute preview URL once at the call site so the Drawer
+                // doesn't need to load /api/config separately. running 时
+                // 直接给 Drawer 顶部展示 URL chip(Week 4.8 Round 4b)。
+                if (state.status !== 'ok' || !detailDrawerBranchId) return '';
+                const target = state.branches.find((b) => b.id === detailDrawerBranchId);
+                if (!target) return '';
+                // 父实例镜像来的分支：地址是父实例算好的，本实例的域名推不出它
+                if (target.mirror?.previewUrl) return target.mirror.previewUrl;
+                if (state.previewMode === 'simple') return simplePreviewUrl(state.config);
+                return multiPreviewUrl(target, state.config);
+              })()}
+              previewMode={state.status === 'ok' ? state.previewMode : 'multi'}
+              initialResourceId={detailDrawerResourceFocus?.resourceId || null}
+              initialResourceDetailTab={detailDrawerResourceFocus?.detailTab || null}
+              resourceWorkbenchDirect={detailDrawerResourceFocus?.directWorkbench || false}
+              branchStatus={(() => {
+                if (state.status !== 'ok' || !detailDrawerBranchId) return undefined;
+                const target = state.branches.find((b) => b.id === detailDrawerBranchId);
+                return target?.status;
+              })()}
+              onClose={() => {
+                const source = detailDrawerBranchId ? document.querySelector(`[data-branch-card-id="${CSS.escape(detailDrawerBranchId)}"]`) : null;
+                runSurfaceMotion(() => { flushSync(() => { setDetailDrawerBranchId(null); setDetailDrawerResourceFocus(null); }); if (source instanceof HTMLElement && source.isConnected) source.focus({ preventScroll: true }); }, source, true, true);
+                if (returnBranchId) {
+                  const next = new URLSearchParams(location.search);
+                  for (const key of ['branch', 'branchTab', 'configSection']) next.delete(key);
+                  navigate(`${location.pathname}${next.size ? `?${next}` : ''}${location.hash}`, { replace: true, preventScrollReset: true });
+                }
+              }}
+              onToast={setToast}
+              onActionComplete={() => void refresh()}
+              onRelease={(branchId) => setReleaseBranchId(branchId)}
+            />
+          </Suspense>
+        )}
 
         {state.status === 'ok' ? (
           <MonitoringDialog
@@ -6113,6 +6132,8 @@ const BranchCard = memo(function BranchCard({
     <article
       ref={cardRef}
       data-branch-card-id={branch.id}
+      onPointerEnter={warmBranchDrawer}
+      onFocus={warmBranchDrawer}
       data-deploy-phase={deployPhaseAttr}
       draggable={draggableToGroup || undefined}
       className={`group relative flex cursor-pointer flex-col ${finishAnimating ? 'cds-finish-ring ' : ''}${phase === 'leaving' ? 'cds-branch-card-leave overflow-hidden' : phase === 'entering' ? 'cds-branch-card-enter' : ''} ${tagEditorOpen || tagDeleteTarget || aiPanelOpen || commitMenuOpen || portsPopoverOpen ? 'z-40 overflow-visible' : showsIssue ? 'overflow-visible' : phase ? 'overflow-hidden' : 'overflow-hidden cds-cv-auto'} rounded-md border ${
