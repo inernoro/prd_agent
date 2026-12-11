@@ -95,8 +95,9 @@ export function refreshArtifactWaiters(options: {
         if (coordinator.updateArtifactWaiter(item.pending, result)) {
           if (result.state === 'ready') verified = true;
           options.onChecked?.(item.pending, previous, result);
-          // 无回执也只补查一次；缺权限、预算不足、核验失败仍由原巡检退避。
-          if (!previous.checkedAt && result.state === 'waiting' && result.reason === 'missing'
+          // 缺失或核验暂不可用时只补查一次。权限、预算及版本不匹配仍由原巡检退避。
+          if (!previous.checkedAt && result.state === 'waiting'
+            && (result.reason === 'missing' || result.reason === 'verification-unavailable')
             && /^[a-f0-9]{40}$/.test(result.targetCommitSha)
             && profiles.some(p => p.prebuiltImage && p.dockerImage?.endsWith(`:sha-${result.targetCommitSha}`))) {
             scheduleArtifactRecheck(coordinator, item.pending);
