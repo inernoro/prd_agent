@@ -114,13 +114,17 @@ def docker_summary(endpoint):`);
       `def verified_docker_host_boot_ms():return ${boot}\ndef settle_preboot_capacity(pull,boot):`);
     const image = 'registry.example/test:old';
     f.request({ action: 'prepare', image, peakBytes: 1024, nowMs: boot - 700_000 });
+    f.request({ action: 'prepare', image, peakBytes: 512, nowMs: boot - 5_000 });
     f.request({ action: 'prepare', image, peakBytes: 2048, nowMs: boot + 1 });
     f.request({ action: 'prepare', image, instanceId: 'other-master', peakBytes: 4096, nowMs: boot - 700_000 });
     expect(f.request({ action: 'settle-pulls' }).settled).toEqual([]);
     const first = f.request({ action: 'settle-pulls' }, undefined, diagnostic);
-    expect(first.settled).toMatchObject([{ outcome: 'host-reboot-ended-write', completedAt: boot, referenceRetained: true, reservedBytesEstimate: 1024 }]);
+    expect(first.settled).toMatchObject([1024, 512].map(reservedBytesEstimate => ({
+      outcome: 'host-reboot-ended-write', completedAt: boot, referenceRetained: true, reservedBytesEstimate,
+    })));
     expect(f.request({ action: 'settle-pulls' }, undefined, diagnostic).settled).toEqual([]);
     expect(f.request({}).pullReservations).toMatchObject([
+      { image, reservedBytesEstimate: 0, slotState: 'reference-only' },
       { image, reservedBytesEstimate: 0, slotState: 'reference-only' },
       { image, reservedBytesEstimate: 2048 },
       { image, reservedBytesEstimate: 4096 },
@@ -165,12 +169,15 @@ def docker_summary(endpoint):`);
     const socket = path.join(f.root, 'engine.sock');
     const gate = path.join(f.root, 'scan-gate');
     const entered = path.join(f.root, 'scan-entered');
+    const failedInventory = path.join(f.root, 'failed-inventory');
     const server = spawn('python3', ['-c', `
 import socketserver,http.server,json,pathlib,time
 gate=pathlib.Path(${JSON.stringify(gate)})
 class Handler(http.server.BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def do_GET(self):
+  if self.path.startswith('/images/json') and pathlib.Path(${JSON.stringify(failedInventory)}).exists():
+   self.send_error(503);return
   gated=gate.exists()
   if gated and self.path.startswith('/images/json'):
    pathlib.Path(${JSON.stringify(entered)}).touch()
@@ -207,6 +214,13 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
       const budget = f.request(dynamic, host).pullBudget;
       expect(budget).toMatchObject({ reservedBytes: peakBytes, diskReserveBytes, headroom: 'blocked' });
       expect(budget.availableBytes).toBe(budget.filesystemAvailableBytes - diskReserveBytes - peakBytes);
+      fs.writeFileSync(failedInventory, '');
+      expect(f.request(dynamic, host)).toMatchObject({
+        scanStatus: 'partial', catalogError: 'docker-api-inventory-unconfirmed', canExecute: false,
+        pullBudget: { reservedBytes: peakBytes, diskReserveBytes, headroom: 'blocked' },
+        pullReservations: [{ image, reservedBytesEstimate: peakBytes }],
+      });
+      fs.rmSync(failedInventory);
       expect(() => f.request({ ...dynamic, action: 'prepare', image: image + 'er', nativePull: true }, host))
         .toThrow(/host-image-cache-budget-exceeded/);
       expect(() => f.request({
@@ -372,6 +386,26 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     expect(f.request({action:'settle-pulls'}).settled).toMatchObject([{outcome:'missing',source:'scheduled'}]);
     expect(f.request({}).pullReservations).toEqual([]);
   });
+  it('settles six terminal daemon errors and admits a subsequent pull without deleting images', () => {
+    const f = fixture();
+    const budget = { budgetBytes: 6 * 4096, peakBytes: 4096, nativePull: true };
+    const prepare = (image: string) => f.request({ ...budget, action: 'prepare', image });
+    f.values.pullError = 'Error response from daemon: registry returned an unexpected status';
+    f.save();
+    for (let index = 0; index < 6; index++) {
+      const image = `registry.example/test:failed-${index}`;
+      const { token } = prepare(image);
+      expect(f.request({ action: 'execute-pull', token, image, pullTimeoutMs: 1_000 }))
+        .toEqual({ outcome: 'verification-unavailable', recorded: true });
+    }
+    expect(() => prepare('registry.example/test:next')).toThrow(/host-image-cache-budget-exceeded/);
+    const { settled } = f.request({ action: 'settle-pulls' });
+    expect(settled).toHaveLength(6);
+    expect(settled.every((row: any) => row.outcome === 'verification-unavailable' && row.daemonRejected)).toBe(true);
+    expect(f.request({ action: 'settle-pulls' }).settled).toEqual([]);
+    expect(prepare('registry.example/test:next').token).toBeTruthy();
+    expect(fs.readFileSync(f.calls, 'utf8')).not.toContain('"rm"');
+  }, 15_000);
   it('bypasses inventory briefly only for an exact, locally absent tag with a conclusive missing receipt', () => {
     const f = fixture(), revision = 'e'.repeat(40);
     const image = `registry.example/test:sha-${revision}`;
