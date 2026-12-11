@@ -10,6 +10,36 @@ describe('部署阶段容量准入', () => {
   beforeEach(() => { __resetBuildGateForTest(); setBuildGateHostLoadProvider(() => ({ load1: 0, cores: 18 })); });
   afterEach(() => { __resetBuildGateForTest(); setBuildGateHostLoadProvider(null); });
 
+  it('只在真实启动进入内存队列时立即重查有完整容器 ID 的冷预约', async () => {
+    const budget = new DeploymentPhaseBudget(() => 3200);
+    for (let i = 1; i <= 4; i++) budget.reserveKnownMemory(`old-${i}`, 512, { projectId: 'existing' }, 64, true, String(i).repeat(64));
+    const retry = vi.fn(() => budget.reconcileMemoryReservations(async (_key, _owner, id) =>
+      id === '1'.repeat(64) || id === '2'.repeat(64), { recoveredOnly: true }));
+    budget.setRecoveredMemoryPressureHandler(retry);
+    const pending = budget.acquire('start', { branchId: 'new' }, { memoryMB: 768, reservationKey: 'new' });
+    expect(budget.snapshot().start.queued).toEqual([expect.objectContaining({ reason: 'memory-headroom',
+      memory: expect.objectContaining({ availableMB: 3200, reservedMB: 2048, requestedMB: 768, headroomMB: 1024, requiredMB: 3840 }) })]);
+    const release = await pending;
+    try {
+      expect(retry).toHaveBeenCalledTimes(1);
+      expect(budget.memorySnapshot().map(row => row.key).sort()).toEqual(['new', 'old-3', 'old-4']);
+    } finally { release(); budget.releaseMemory('new'); }
+  });
+
+  it('宿主真的缺内存时保留无 CID 和本代在途预约，取消排队不触发盘点', async () => {
+    const budget = new DeploymentPhaseBudget(() => 1000);
+    const retry = vi.fn(); budget.setRecoveredMemoryPressureHandler(retry);
+    budget.reserveKnownMemory('unknown', 512, {}, 64, true);
+    budget.reserveKnownMemory('active', 512, {}, 64, false, '1'.repeat(64));
+    const controller = new AbortController();
+    const pending = budget.acquire('start', {}, { signal: controller.signal }).catch(() => undefined);
+    await Promise.resolve(); expect(retry).not.toHaveBeenCalled();
+    budget.reserveKnownMemory('recovered', 512, {}, 64, true, '2'.repeat(64));
+    const aborted = budget.acquire('start', {}, { signal: controller.signal }).catch(() => undefined);
+    controller.abort(); await Promise.all([pending, aborted]);
+    expect(retry).not.toHaveBeenCalled(); expect(budget.memorySnapshot()).toHaveLength(3);
+  });
+
   it('编译槽不足时首次启动不占半份资源，既有启动可以先推进', async () => {
     setMaxConcurrentBuildsProvider(() => 1);
     const occupied = await acquireBuildSlot({ holder: { projectId: 'existing' } });
@@ -203,7 +233,11 @@ describe('部署阶段容量准入', () => {
     const ac = new AbortController();
     const cancelled = budget.acquire('start', { projectId: 'b' }, { memoryMB: 512, signal: ac.signal });
     const rejection = expect(cancelled).rejects.toThrow('取消');
-    expect((budget.snapshot().start as { queued: Array<{ reason: string }> }).queued[0].reason).toBe('memory-headroom');
+    expect(budget.snapshot().start.queued[0]).toMatchObject({ reason: 'memory-headroom',
+      memory: { availableMB: 1600, reservedMB: 512, requestedMB: 512, headroomMB: 1024, requiredMB: 2048, deficitMB: 448 } });
+    memory = Number.NaN;
+    expect(budget.snapshot().start.queued[0]).toMatchObject({ reason: 'memory-headroom',
+      memory: { availableMB: null, requiredMB: 2048, deficitMB: null } });
     ac.abort(); await rejection;
     memory = 1200;
     const waiting = budget.acquire('start', { projectId: 'c' }, { memoryMB: 512 });
@@ -260,7 +294,7 @@ describe('重启后的部署内存预留', () => {
       hostPort: 10001, status: 'error',
     } } } as unknown as BranchEntry;
     const shell = new MockShellExecutor();
-    shell.addResponsePattern(/docker inspect/, () => ({ stdout: JSON.stringify({ id, status, project: 'project', branch: 'branch', profile: 'web', ...receipt }), stderr: '', exitCode: 0 }));
+    shell.addResponsePattern(/docker inspect/, () => ({ stdout: JSON.stringify({ id, status, running: status === 'running', restarting: status === 'restarting', project: 'project', branch: 'branch', profile: 'web', ...receipt }), stderr: '', exitCode: 0 }));
     const budget = new DeploymentPhaseBudget(() => 2000);
     return { branch, shell, budget };
   }
@@ -282,10 +316,60 @@ describe('重启后的部署内存预留', () => {
     expect(f.budget.memorySnapshot()).toHaveLength(1);
   });
 
-  it.each([{ id: 'b'.repeat(64) }, { project: 'other' }, { branch: 'other' }, { profile: 'other' }])('停止证据身份不一致时保持预留 %j', async receipt => {
+  it.each([{ id: 'b'.repeat(64) }, { project: 'other' }, { branch: 'other' }, { profile: 'other' }, { running: true }, { restarting: true }])('停止证据身份或状态不一致时保持预留 %j', async receipt => {
     const f = fixture('exited', receipt);
     await restoreDeploymentMemoryReservations([f.branch], () => [], { shell: f.shell, budget: f.budget });
     expect(f.budget.memorySnapshot()).toHaveLength(1);
+  });
+
+  it('一次恢复可分批核完数百个历史容器，保留状态不明和仍在运行的预约', async () => {
+    const f = fixture('exited');
+    f.branch.services = {};
+    const kindById = new Map<string, number>();
+    for (let i = 0; i < 562; i++) {
+      const profile = `web-${i}`;
+      const containerId = (i + 1).toString(16).padStart(64, '0');
+      kindById.set(containerId, i);
+      f.branch.services[profile] = { profileId: profile, containerName: profile, containerId, creationIssued: true,
+        hostPort: 10000 + i, status: 'error' } as BranchEntry['services'][string];
+    }
+    f.shell.addResponsePatternFirst(/docker inspect/, match => {
+      const ids = match.input!.match(/\b[a-f0-9]{64}\b/g)!;
+      expect(ids.length).toBeLessThanOrEqual(64);
+      const stdout: string[] = [], stderr: string[] = [];
+      for (const id of ids) {
+        const i = kindById.get(id)!;
+        if (i % 3 === 0) stderr.push(`Error response from daemon: No such container: ${id}`);
+        else stdout.push(JSON.stringify({ id, status: i < 560 ? 'exited' : 'running', running: i >= 560,
+          restarting: false, project: i === 1 ? 'foreign' : 'project', branch: 'branch', profile: `web-${i}` }));
+      }
+      return { stdout: stdout.join('\n'), stderr: stderr.join('\n'), exitCode: stderr.length ? 1 : 0 };
+    });
+    const result = await restoreDeploymentMemoryReservations([f.branch], () => [], { shell: f.shell, budget: f.budget });
+    expect(f.shell.commands).toHaveLength(9);
+    expect(result).toEqual({ confirmedFinished: 560, retained: 2 });
+    expect(f.budget.memorySnapshot().map(item => item.key)).toEqual(['web-1', 'web-560']);
+  });
+
+  it.each(['daemon error', 'conflicting receipt', 'prefixed error'])('缺席证据不明确时保留预约 (%s)', async kind => {
+    const f = fixture('exited');
+    const absent = `Error: No such object: ${id}`;
+    f.shell.addResponsePatternFirst(/docker inspect/, () => ({
+      stdout: kind === 'conflicting receipt' ? JSON.stringify({ id, status: 'running', running: true }) : '',
+      stderr: kind === 'daemon error' ? `${absent}\ndaemon unavailable` : kind === 'prefixed error' ? `Warning: ${absent}` : absent,
+      exitCode: 1,
+    }));
+    await restoreDeploymentMemoryReservations([f.branch], () => [], { shell: f.shell, budget: f.budget });
+    expect(f.budget.memorySnapshot()).toHaveLength(1);
+  });
+
+  it('超过启动读取的总时限时保留预约', async () => {
+    const f = fixture('exited');
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(15_001);
+    try {
+      const result = await restoreDeploymentMemoryReservations([f.branch], () => [], { shell: f.shell, budget: f.budget });
+      expect(result).toEqual({ confirmedFinished: 0, retained: 1 });
+    } finally { clock.mockRestore(); }
   });
 
   it('无法读取 Docker 时保持未知运行的预留，不执行清理', async () => {

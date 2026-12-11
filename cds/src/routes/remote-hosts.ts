@@ -2761,7 +2761,7 @@ async function startCdsManagedRuntimeContainer(
         if (logs.length > 20) logs.splice(0, logs.length - 20);
       },
       stateService.getCustomEnv(project.id),
-      { preserveContainerNames: preserveReplacementNames(branch, target), assertCurrent,
+      { preserveContainerNames: preserveReplacementNames(branch, target), assertCurrent, readinessFollows: true,
         onRuntimeCreated: target !== serviceState ? async runtime => {
           assertCurrent();
           serviceState.pendingRuntime = runtimeRef(runtime); stateService.save([{ kind: 'branches', id: branch.id }]); await stateService.flush();

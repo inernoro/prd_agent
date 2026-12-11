@@ -476,6 +476,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
               actor: actor || 'executor',
               trigger: trigger || 'executor-deploy',
               preserveContainerNames: preserveReplacementNames(entry, target),
+              readinessFollows: true,
               onRuntimeCreated: target !== svc ? async runtime => {
                 assertCurrent(); svc.pendingRuntime = runtimeRef(runtime);
                 stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush(); assertCurrent();

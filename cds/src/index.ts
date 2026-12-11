@@ -137,7 +137,7 @@ import { shouldRetryInterruptedWebhookDispatch, isDeployDispatchRetryEnabled } f
 import { ResourceUsageSampler, getObservedRunningContainerNames, forgetConfirmedStoppedContainers } from './services/resource-usage-sampler.js';
 import { serviceRuntimeRefs, servingRuntime } from './services/service-runtime.js';
 import { stopServiceForCooling } from './services/scheduler-service-stop.js';
-import { restoreDeploymentMemoryReservations } from './services/deployment-phase-budget.js';
+import { deploymentPhaseBudget, restoreDeploymentMemoryReservations } from './services/deployment-phase-budget.js';
 import { isRemoteExecutorOwned } from './services/executor-ownership.js';
 import { httpLogStoreFromEnv } from './services/http-log-store.js';
 import { serverEventLogStoreFromEnv } from './services/server-event-log-store.js';
@@ -2651,16 +2651,11 @@ await containerService.restoreStaticWebRuntimes(stateService.getAllBranches());
 // 对外受理部署前恢复并核对历史预约；只读 Docker 实况，未知结果保留，绝不停止或删除容器。
 const localMemoryBranches = stateService.getAllBranches().filter(branch =>
   config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
-await restoreDeploymentMemoryReservations(localMemoryBranches, branch => stateService.getEffectiveProfilesForBranch(branch));
-const memoryRecovery = await containerService.reconcileDeploymentMemoryReservations(localMemoryBranches, {
-  recoveredOnly: true,
-  // 旧CLI结束不等于daemon创建结束；无不可变CID时不能凭一次缺席释放未知创建责任。
-  creationSettled: (_owner, runtime) => Boolean(runtime.containerId && /^[a-f0-9]{64}$/.test(runtime.containerId)),
-});
-if (memoryRecovery.released.length || memoryRecovery.retained.length) console.log(
-  `  [deployment-memory] 已核实释放 ${memoryRecovery.released.length} 项历史预约，保留 ${memoryRecovery.retained.length} 项待确认预约`,
+const memoryRecovery = await restoreDeploymentMemoryReservations(localMemoryBranches,
+  branch => stateService.getEffectiveProfilesForBranch(branch), { shell });
+if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
+  `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,
 );
-
 
 // 2026-09-08 宿主过载复盘：托管容器挂低权重 slice。探测一次 docker cgroup driver，
 // 决定 docker run 要不要带 --cgroup-parent（systemd driver 才有权重效果）。
@@ -2907,8 +2902,10 @@ let workerHttpServer: http.Server | null = null;
 let shutdownInProgress = false;
 // 首轮盘点有读取上限。后台仅续扫原冷恢复预约，不把新操作的额度当历史尾项释放。
 let memoryReconciliationRunning = false;
-const deploymentMemoryReconciler = setInterval(() => {
-  if (shutdownInProgress || memoryReconciliationRunning) return;
+let lastMemoryReconciliation = -Infinity;
+function reconcileRecoveredMemory() {
+  if (shutdownInProgress || memoryReconciliationRunning || performance.now() - lastMemoryReconciliation < 15_000) return;
+  lastMemoryReconciliation = performance.now();
   memoryReconciliationRunning = true;
   const localBranches = stateService.getAllBranches().filter(branch =>
     config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
@@ -2919,8 +2916,10 @@ const deploymentMemoryReconciler = setInterval(() => {
     if (result.released.length) console.log(`[deployment-memory] 后台已核实释放 ${result.released.length} 项历史预约`);
   }).catch(() => console.warn('[deployment-memory] 后台盘点未确认，保留历史预约'))
     .finally(() => { memoryReconciliationRunning = false; });
-}, 60_000);
+}
+const deploymentMemoryReconciler = setInterval(reconcileRecoveredMemory, 60_000);
 deploymentMemoryReconciler.unref?.();
+deploymentPhaseBudget.setRecoveredMemoryPressureHandler(reconcileRecoveredMemory);
 
 
 
@@ -4903,6 +4902,7 @@ async function shutdown(signal: string): Promise<void> {
   if (acceptanceRetentionTimer) clearInterval(acceptanceRetentionTimer);
   if (imageCacheRetentionTimer) clearInterval(imageCacheRetentionTimer);
   clearInterval(deploymentMemoryReconciler);
+  deploymentPhaseBudget.setRecoveredMemoryPressureHandler(undefined);
   clearInterval(rotationRecoveryCleanup);
   if (externalPortAuditWatchdog) clearInterval(externalPortAuditWatchdog);
   if (infrastructureHealthWatchdog) clearInterval(infrastructureHealthWatchdog);

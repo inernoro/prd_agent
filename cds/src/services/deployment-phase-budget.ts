@@ -40,10 +40,10 @@ function sampleHostMemoryMB(): number {
     }).catch(() => { memorySample = { mb: os.freemem() / 1048576, at: Date.now() }; })
       .finally(() => { memoryRead = undefined; });
   }
-  const physical = process.platform !== 'linux' ? os.freemem() / 1048576 : Date.now() - memorySample.at > 5000 ? 0 : memorySample.mb;
+  const physical = process.platform !== 'linux' ? os.freemem() / 1048576 : Date.now() - memorySample.at > 5000 ? Number.NaN : memorySample.mb;
   const budget = deploymentHostMemoryBudgetMB();
   if (budget === null) return physical;
-  if (!budget || !daemonMemory || Date.now() - daemonMemory.at > daemonMemory.maxAgeMs) return 0;
+  if (!budget || !daemonMemory || Date.now() - daemonMemory.at > daemonMemory.maxAgeMs) return Number.NaN;
   return Math.max(0, Math.min(physical, budget - daemonMemory.usedMB));
 }
 let memoryProvider = sampleHostMemoryMB;
@@ -78,6 +78,7 @@ export class DeploymentPhaseBudget {
   private readonly memoryReservations = new Map<string, { memoryMB: number; pids: number; owner: DeploymentPhaseOwner;
     startup?: { check?: () => void }; recovered?: boolean; containerId?: string }>();
   private timer?: NodeJS.Timeout;
+  private onRecoveredMemoryPressure?: () => void;
   private readonly limits: Record<DeploymentPhase, number>;
   constructor(private readonly availableMemoryMB: () => number = () => memoryProvider(),
     limits: Partial<Record<DeploymentPhase, number>> = {},
@@ -87,11 +88,17 @@ export class DeploymentPhaseBudget {
   snapshot() {
     return Object.fromEntries((['pull', 'start', 'ready', 'cleanup', 'terminal'] as const).map(phase => [phase, {
       limit: this.limits[phase], active: [...(this.active.get(phase) || [])].map(request => ({ ...request.owner, memoryMB: request.memoryMB })),
-      queued: (this.waiting.get(phase) || []).map(request => ({ ...request.owner, enqueuedAt: request.enqueuedAt,
-        reason: phase === 'start' && !this.memoryAllows(request.memoryMB, request.reservationKey) ? 'memory-headroom'
-          : phase === 'start' && !this.pidsAllow(request) ? 'pid-headroom'
-          : phase === 'start' && !this.cpuAllows(request) ? 'cpu-startup-capacity'
-          : phase === 'start' && request.tryAcquireBuild && (this.active.get(phase)?.size || 0) < this.limits[phase] ? 'build-capacity' : 'phase-capacity' })),
+      queued: (this.waiting.get(phase) || []).map(request => {
+        const memory = phase === 'start' ? this.startupMemory(request.memoryMB, request.reservationKey) : undefined;
+        const blocked = memory && (memory.availableMB === null || memory.availableMB < memory.requiredMB);
+        return { ...request.owner, enqueuedAt: request.enqueuedAt,
+          ...(blocked ? { memory: { ...memory,
+            deficitMB: memory.availableMB === null ? null : memory.requiredMB - memory.availableMB } } : {}),
+          reason: blocked ? 'memory-headroom'
+            : phase === 'start' && !this.pidsAllow(request) ? 'pid-headroom'
+            : phase === 'start' && !this.cpuAllows(request) ? 'cpu-startup-capacity'
+            : phase === 'start' && request.tryAcquireBuild && (this.active.get(phase)?.size || 0) < this.limits[phase] ? 'build-capacity' : 'phase-capacity' };
+      }),
     }]));
   }
 
@@ -143,11 +150,19 @@ export class DeploymentPhaseBudget {
     }
     return { released, retained };
   }
-  private memoryAllows(memoryMB: number, key?: string): boolean {
+  setRecoveredMemoryPressureHandler(handler?: () => void): void { this.onRecoveredMemoryPressure = handler; }
+
+  private startupMemory(requestedMB: number, key?: string) {
     const available = this.availableMemoryMB();
-    const reserved = [...this.memoryReservations].reduce((sum, [name, reservation]) => sum + (name === key ? 0 : reservation.memoryMB), 0)
+    const reservedMB = [...this.memoryReservations].reduce((sum, [name, reservation]) => sum + (name === key ? 0 : reservation.memoryMB), 0)
       + [...(this.active.get('start') || [])].filter(request => !request.reservationKey).reduce((sum, request) => sum + request.memoryMB, 0);
-    return Number.isFinite(available) && available >= this.headroomMB + reserved + memoryMB;
+    return { availableMB: Number.isFinite(available) ? available : null, reservedMB,
+      requestedMB, headroomMB: this.headroomMB, requiredMB: this.headroomMB + reservedMB + requestedMB };
+  }
+
+  private memoryAllows(memoryMB: number, key?: string): boolean {
+    const { availableMB, requiredMB } = this.startupMemory(memoryMB, key);
+    return availableMB !== null && availableMB >= requiredMB;
   }
   private pidsAllow(request: Request): boolean {
     const reserved = [...this.memoryReservations].reduce((sum, [key, value]) => sum + (key === request.reservationKey ? 0 : value.pids), 0)
@@ -191,6 +206,12 @@ export class DeploymentPhaseBudget {
       };
       options.signal?.addEventListener('abort', request.abort, { once: true });
       waiting.push(request); this.pump();
+      if (phase === 'start' && this.onRecoveredMemoryPressure && waiting.includes(request)
+        && !this.memoryAllows(request.memoryMB, request.reservationKey)
+        && [...this.memoryReservations].some(([key, reservation]) => key !== request.reservationKey && reservation.recovered && reservation.containerId)) {
+        // Start the same bounded read-only reconciliation as the periodic sweep without waiting for the next tick.
+        queueMicrotask(() => { if (waiting.includes(request)) this.onRecoveredMemoryPressure?.(); });
+      }
       if (!this.timer && [...this.waiting.values()].some(queue => queue.length)) {
         this.timer = setInterval(() => this.pump(), 500); this.timer.unref();
       }
@@ -302,10 +323,68 @@ export class DeploymentPhaseBudget {
 
 export const deploymentPhaseBudget = new DeploymentPhaseBudget();
 
+const RECOVERY_INSPECT_BATCH_SIZE = 64;
+const RECOVERY_INSPECT_MAX_BATCHES = 16;
+const RECOVERY_INSPECT_BUDGET_MS = 15_000;
+const CONTAINER_ID = /^[a-f0-9]{64}$/;
+const MISSING_CONTAINER = /^(?:error(?::| response from daemon:)\s*)?no such (?:container|object):\s*([a-f0-9]{64})$/i;
+const RECOVERY_INSPECT_FORMAT = '{"id":{{json .Id}},"status":{{json .State.Status}},"running":{{json .State.Running}},"restarting":{{json .State.Restarting}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}}}';
+
+interface RecoveryContainerReceipt {
+  id: string;
+  status: string;
+  running: boolean;
+  restarting: boolean;
+  project: string;
+  branch: string;
+  profile: string;
+}
+
+type RecoveryContainers = Map<string, RecoveryContainerReceipt | 'missing'>;
+
+async function inspectRecoveryContainers(shell: IShellExecutor, ids: readonly string[]): Promise<RecoveryContainers> {
+  const deadline = performance.now() + RECOVERY_INSPECT_BUDGET_MS;
+  const verified: RecoveryContainers = new Map();
+  for (let offset = 0; offset < ids.length && offset < RECOVERY_INSPECT_BATCH_SIZE * RECOVERY_INSPECT_MAX_BATCHES;
+    offset += RECOVERY_INSPECT_BATCH_SIZE) {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) break;
+    const batch = ids.slice(offset, offset + RECOVERY_INSPECT_BATCH_SIZE);
+    const expected = new Set(batch);
+    try {
+      const result = await shell.exec(`docker inspect --type container --format '${RECOVERY_INSPECT_FORMAT}' ${batch.join(' ')}`,
+        { timeout: Math.min(5000, remaining), executionLane: 'observation' });
+      if (performance.now() >= deadline) break;
+      const errors = result.stderr.split('\n').map(line => line.trim()).filter(Boolean);
+      const missing = errors.map(line => MISSING_CONTAINER.exec(line)?.[1]);
+      // Docker can return JSON for containers it found together with one exact error per missing ID.
+      // Any other failure leaves the batch unconfirmed and the background reconciler can retry.
+      if (result.exitCode !== 0 && (result.exitCode !== 1 || !missing.length || missing.some(id => !id || !expected.has(id)))) break;
+      if (result.exitCode === 0 && errors.length) break;
+      const receipts: RecoveryContainers = new Map();
+      const conflicts = new Set<string>();
+      for (const line of result.stdout.split('\n')) {
+        try {
+          const receipt = JSON.parse(line) as RecoveryContainerReceipt | null;
+          if (!receipt || !expected.has(receipt.id)) continue;
+          if (receipts.has(receipt.id)) conflicts.add(receipt.id);
+          receipts.set(receipt.id, receipt);
+        } catch { /* Missing or malformed receipts retain their reservation. */ }
+      }
+      if (result.exitCode === 1) for (const id of missing) {
+        if (id && receipts.has(id)) conflicts.add(id);
+        else if (id) receipts.set(id, 'missing');
+      }
+      for (const [id, receipt] of receipts) if (!conflicts.has(id)) verified.set(id, receipt);
+    } catch { break; }
+  }
+  return verified;
+}
+
 export async function restoreDeploymentMemoryReservations(
   branches: readonly BranchEntry[], profiles: (branch: BranchEntry) => BuildProfile[],
   options: { shell?: IShellExecutor; budget?: DeploymentPhaseBudget } = {},
-): Promise<void> {
+): Promise<{ confirmedFinished: number; retained: number }> {
   const budget = options.budget || deploymentPhaseBudget;
   const candidates: Array<{ branch: BranchEntry; profileId: string; runtime: ServiceRuntimeRef; memoryMB: number }> = [];
   for (const branch of branches) {
@@ -320,31 +399,20 @@ export async function restoreDeploymentMemoryReservations(
       if (incomplete) candidates.push({ branch, profileId: service.profileId, runtime, memoryMB: hints.get(service.profileId) || 512 });
     }
   }
-  // A stopped immutable container cannot consume a startup reservation. Verify its
-  // identity and terminal Docker state without changing the retained runtime or container.
-  const receipts = new Map<string, { status: string; project: string; branch: string; profile: string }>();
-  const absentIds = new Set<string>();
-  const ids = [...new Set(candidates.map(item => item.runtime.containerId).filter((id): id is string => !!id && /^[a-f0-9]{64}$/.test(id)))].slice(0, 64);
-  if (options.shell && ids.length) {
-    const format = '{"id":{{json .Id}},"status":{{json .State.Status}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}}}';
-    try {
-      const result = await options.shell.exec(`docker inspect --format '${format}' ${ids.join(' ')}`, { timeout: 5000, executionLane: 'observation' });
-      for (const line of result.stdout.trim().split('\n')) {
-        try {
-          const receipt = JSON.parse(line);
-          if (ids.includes(receipt.id)) receipts.set(receipt.id, receipt);
-        } catch { /* Missing or malformed receipts retain their reservation. */ }
-      }
-      if (result.exitCode !== 0) for (const match of result.stderr.matchAll(/No such (?:container|object):\s*([a-f0-9]{64})\b/gi)) {
-        if (ids.includes(match[1]) && !receipts.has(match[1])) absentIds.add(match[1]);
-      }
-    } catch { /* Unavailable Docker is unknown, not evidence of a stopped runtime. */ }
-  }
+  const ids = [...new Set(candidates.map(item => item.runtime.containerId).filter((id): id is string => !!id && CONTAINER_ID.test(id)))];
+  const receipts: RecoveryContainers = options.shell ? await inspectRecoveryContainers(options.shell, ids) : new Map();
+  let confirmedFinished = 0;
   for (const { branch, profileId, runtime, memoryMB } of candidates) {
     const receipt = runtime.containerId ? receipts.get(runtime.containerId) : undefined;
-    const stopped = receipt && ['exited', 'dead'].includes(receipt.status)
+    const stopped = receipt && receipt !== 'missing' && ['exited', 'dead'].includes(receipt.status)
+      && receipt.running === false && receipt.restarting === false
       && receipt.project === (branch.projectId || '_unknown') && receipt.branch === branch.id && receipt.profile === profileId;
-    if (!stopped && !(runtime.containerId && absentIds.has(runtime.containerId))) budget.reserveKnownMemory(runtime.containerName, memoryMB,
+    if (stopped || receipt === 'missing') {
+      confirmedFinished += 1;
+      continue;
+    }
+    budget.reserveKnownMemory(runtime.containerName, memoryMB,
       { projectId: branch.projectId, branchId: branch.id, profileId }, 64, true, runtime.containerId);
   }
+  return { confirmedFinished, retained: candidates.length - confirmedFinished };
 }
