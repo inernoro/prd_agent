@@ -41,6 +41,42 @@ def run_command(argv: list[str]) -> tuple[int, str]:
     return code, buf.getvalue()
 
 
+@pytest.mark.parametrize("project_principal,reused", [("human:member-b", True), ("human:member-a", False), (None, False)])
+def test_connect_verifies_project_key_belongs_to_selected_user(workspace, monkeypatch, project_principal, reused):
+    host = "https://cds.example"
+    original_key = "cdsp_saved"
+    member_key = "cdsp_issued_to_b"
+    user_key = "cdsu_member_b"
+    cdscli._save_local_credentials(host=host, project_id="proj-a", project_key=original_key)
+    monkeypatch.setattr(cdscli, "_load_user_credential", lambda _host: user_key)
+
+    def request(method, path, **kwargs):
+        credential = next(iter(kwargs["extra_headers"].values()))
+        if path == "/api/identity/whoami":
+            assert credential == user_key
+            return 200, {"principal": {"id": "human:member-b"}}, {}
+        if path == "/api/projects/proj-a/access-status?include=project-principal":
+            assert credential == original_key and kwargs["follow_redirects"] is False
+            return 200, {"projectId": "proj-a", "principalId": project_principal}, {}
+        if path == "/api/projects/proj-a":
+            assert reused and credential == original_key
+            return 200, {"id": "proj-a"}, {}
+        if path == "/api/projects/proj-a/access-status":
+            assert not reused and credential == user_key
+            return 200, {"state": "ready"}, {}
+        assert method == "POST" and path == "/api/identity/project-credentials"
+        assert not reused and credential == user_key
+        return 201, {"plaintext": member_key}, {}
+
+    monkeypatch.setattr(cdscli, "_request", request)
+    code, output = run_command(["connect", "--host", host, "--project", "proj-a", "--user-id", "member-b"])
+    assert code == 0, output
+    assert json.loads(output)["data"].get("reused" if reused else "healed") is True
+    saved = json.loads((workspace / ".cds" / "credentials.json").read_text())
+    assert saved["projectKey"] == (original_key if reused else member_key)
+    assert all(key not in output for key in (original_key, member_key, user_key))
+
+
 def test_connect_existing_project_saves_local_credential_without_printing_secret(workspace, monkeypatch):
     secret = "cdsp_demo_secret-never-print"
     calls: list[tuple[str, str, int]] = []
