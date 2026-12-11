@@ -30,7 +30,10 @@ export function mapArtifactProducer(repository: string, image: string, sha: stri
   if (Object.hasOwn(MAP_ARTIFACT_PRODUCERS, component)) return MAP_ARTIFACT_PRODUCERS[component];
 }
 
-type Run = { id: number; name?: string; path?: string; head_sha: string; head_branch: string; status: string; conclusion: string | null };
+type Run = {
+  id: number; name?: string; path?: string; head_sha: string; head_branch: string; status: string; conclusion: string | null;
+  run_attempt?: number; repository?: { full_name?: string }; head_repository?: { full_name?: string };
+};
 export interface CiDiagnosisInput {
   repository: string;
   branch: string;
@@ -45,6 +48,8 @@ export interface CiDiagnosisInput {
   now?: () => number;
   requestId?: string;
   artifactProducer?: ArtifactProducer;
+  /** 只核对生产工作流的完成回执，无证据时不查询源码、作业或注释。 */
+  receiptWorkflow?: 'branch-image.yml' | 'cds-prebuilt.yml';
 }
 export type CiDiagnosisPatch = Pick<BranchEntry, 'ciImageStatus' | 'ciWorkflowConclusion' | 'ciWorkflowRunUrl' | 'ciImageError' | 'ciDiagnosis'>;
 
@@ -81,7 +86,7 @@ async function readCiImageDiagnosis(input: CiDiagnosisInput): Promise<CiDiagnosi
   const requestId = input.requestId!;
   const root = `https://api.github.com/repos/${input.repository}`;
   const actionsUrl = `https://github.com/${input.repository}/actions?query=${encodeURIComponent(`branch:${input.branch}`)}`;
-  const workflowPath = `.github/workflows/${input.artifactProducer?.workflow || 'branch-image.yml'}`;
+  const workflowPath = `.github/workflows/${input.receiptWorkflow || input.artifactProducer?.workflow || 'branch-image.yml'}`;
   const workflowUrl = `https://github.com/${input.repository}/blob/${input.targetSha}/${workflowPath}`;
   let runUrl = '';
   const result = (code: CiImageDiagnosis['code'], title: string, message: string, conclusion = '', waiting = false,
@@ -143,6 +148,7 @@ async function readCiImageDiagnosis(input: CiDiagnosisInput): Promise<CiDiagnosi
         sourceBytes: typeof body?.content === 'string' ? body.content.length : undefined,
         items: (Array.isArray(rows) ? rows : []).slice(0, 100).map((x: any) => ({ id: x.id, name: x.name, path: x.path, headSha: x.head_sha,
           headBranch: x.head_branch, status: x.status, conclusion: x.conclusion,
+          runAttempt: x.run_attempt, repository: x.repository?.full_name, headRepository: x.head_repository?.full_name,
           cancellation: typeof x.message === 'string' ? /^The run was canceled by @[A-Za-z0-9-]+\.$/.exec(x.message)?.[0] : undefined })),
         omitted: 'workflow source, build logs and unrelated response fields', responseBytes: size,
       };
@@ -164,7 +170,19 @@ async function readCiImageDiagnosis(input: CiDiagnosisInput): Promise<CiDiagnosi
     const runs = (listed.body.workflow_runs as Run[]).filter(r => Number.isSafeInteger(r.id) && r.id > 0
       && r.head_branch === input.branch && r.head_sha === input.targetSha);
     const imageRuns = runs.filter(r => (r.path || '').split('@')[0] === workflowPath);
-    const run = imageRuns.sort((a, b) => b.id - a.id)[0];
+    const run = imageRuns.sort((a, b) => b.id - a.id || (b.run_attempt || 0) - (a.run_attempt || 0))[0];
+    // 只认最新一轮；同 SHA 的旧成功不能遮住重跑、失败或来自 fork 的回执。
+    const repository = input.repository.toLowerCase();
+    const attempt = run?.run_attempt;
+    const receipt = run?.status === 'completed' && run.conclusion === 'success'
+      && typeof attempt === 'number' && Number.isSafeInteger(attempt) && attempt > 0
+      && run.repository?.full_name?.toLowerCase() === repository && run.head_repository?.full_name?.toLowerCase() === repository
+      ? `https://github.com/${repository}/actions/runs/${run.id}${attempt > 1 ? `/attempts/${attempt}` : ''}` : '';
+    if (input.receiptWorkflow) {
+      if (!receipt) return result('unknown', '构建完成回执尚未确认', '继续等待原部署的镜像核验。', 'status_unknown', true);
+      runUrl = receipt;
+      return result('result_unsynced', 'CI 构建成功', '等待核验目标提交的镜像。', 'success', true);
+    }
     if (run) {
       runUrl = `https://github.com/${input.repository}/actions/runs/${run.id}`;
       if (run.status !== 'completed') {
@@ -188,6 +206,9 @@ async function readCiImageDiagnosis(input: CiDiagnosisInput): Promise<CiDiagnosi
         }
         if (conclusion === 'cancelled') return result('cancelled', 'CI 构建已取消', '请查看取消原因，重试 CI 并在镜像发布后重新部署。', conclusion);
         if (conclusion === 'timed_out') return result('build_timed_out', 'CI 构建超时', '请查看耗时步骤，重试 CI 并在镜像发布后重新部署。', conclusion);
+        // 常规诊断也只用同一份可信成功回执提前复核，单个 job 成功不等于工作流成功。
+        if (receipt) runUrl = receipt;
+        if (conclusion === 'success' && !receipt) conclusion = null;
         return result('result_unsynced', '等待部署产物', '正在等待核验所需镜像，请查看构建记录。', conclusion || '', true);
       }
       if (run.conclusion === 'cancelled') {
@@ -232,6 +253,6 @@ async function readCiImageDiagnosis(input: CiDiagnosisInput): Promise<CiDiagnosi
     const expired = input.waitedMs >= input.timeoutMs;
     return result('not_triggered', expired ? '未找到镜像构建' : '等待 CI 触发', '尚未找到该分支和提交的镜像构建记录，请检查触发条件或手动运行镜像工作流。', expired ? 'not_triggered' : '', !expired);
   } catch {
-    return result('unknown', 'CI 状态未确认', '暂时无法核对 GitHub 状态，请稍后重试或打开 Actions 查看；这不代表构建失败。', 'status_unknown', input.waitedMs < input.timeoutMs);
+    return result('unknown', 'CI 状态未确认', '暂时无法核对 GitHub 状态，请稍后重试或打开 Actions 查看；这不代表构建失败。', 'status_unknown', !!input.receiptWorkflow || input.waitedMs < input.timeoutMs);
   }
 }

@@ -6,6 +6,7 @@ import { inspectionHealthDocument } from './services/project-inspections.js';
 import { createProjectInspectionsRouter } from './routes/project-inspections.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import { requestArtifactWaitRefresh } from './services/artifact-admission-wait.js';
+import { createArtifactReceiptCheck } from './services/artifact-workflow-receipts.js';
 import { AlarmRelay, registerAlarmRelayRoutes } from './services/alarm-relay.js';
 import { identityForAlarm } from './services/alarm-identity.js';
 import { resumeMaintenanceDeploys, unresolvedWebhookDispatches } from './services/webhook-maintenance-retry.js';
@@ -2306,6 +2307,7 @@ installProcessFuse({ store: activeServerEventLogStore, processName: 'cds-master'
 const branchOperationCoordinator = new BranchOperationCoordinator(activeServerEventLogStore);
 const masterMemoryMonitor = startMasterMemoryMonitor(activeServerEventLogStore);
 const buildGateWatchdog = startBuildGateWatchdog(activeServerEventLogStore, stateService);
+let artifactReceiptTimer: NodeJS.Timeout | undefined;
 const entrypointReachabilityWatchdog = startEntrypointReachabilityWatchdog(activeServerEventLogStore);
 // 存量暴露面看门狗：单测只管得住「新建时怎么拼参数」，管不了已经在跑的容器，
 // 也管不了不经 CDS 起的容器。这一层按运行态真值持续盯。
@@ -5077,6 +5079,7 @@ async function shutdown(signal: string): Promise<void> {
   const resourceShutdown = Promise.allSettled([...resourceShutdownTasks].map(close => close()));
   if (masterMemoryMonitor) clearInterval(masterMemoryMonitor);
   if (buildGateWatchdog) clearInterval(buildGateWatchdog);
+  if (artifactReceiptTimer) clearInterval(artifactReceiptTimer);
   if (staleDeployDispatchReconciler) clearInterval(staleDeployDispatchReconciler);
   if (infraExposureAudit) clearInterval(infraExposureAudit);
   if (infraAutoBackup) clearInterval(infraAutoBackup);
@@ -5809,6 +5812,18 @@ function startCiWaitWatchdog(): ReturnType<typeof setInterval> {
   return timer;
 }
 startCiWaitWatchdog();
+
+// 手工部署可在未设置 ciImageStatus 时等待精确 SHA 镜像。仅补读与现有等待项有关的成功回执。
+if (config.mode !== 'executor' && ciWaitGithubApp && activeServerEventLogStore) {
+  const check = createArtifactReceiptCheck({
+    coordinator: branchOperationCoordinator, state: stateService, audit: activeServerEventLogStore,
+    getInstallationToken: id => ciWaitGithubApp.getInstallationToken(id),
+  });
+  artifactReceiptTimer = setInterval(() => {
+    if (!shutdownInProgress && !isSelfUpdateDraining(Date.now())) void check().catch(() => {});
+  }, 15_000);
+  artifactReceiptTimer.unref();
+}
 
 // Current dispatcher strategy — mutable so the Dashboard's strategy radio
 // can change it at runtime. Read fresh on every deploy by both the branch
