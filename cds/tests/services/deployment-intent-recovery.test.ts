@@ -15,7 +15,7 @@ import type { BranchOperationLease, BranchOperationRequest } from '../../src/ser
 import type { ServerEventLogSink } from '../../src/services/server-event-log-store.js';
 import { waitForFlushWithTimeout } from '../../src/services/bounded-flush.js';
 import { MongoSplitStateBackingStore, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
-import { CDS_RESTART_PERMIT_COMMAND, createSelfUpdateCheckpoint, prepareDetachedCdsRestart } from '../../src/services/self-update-handoff.js';
+import { CDS_RESTART_PERMIT_COMMAND, createSelfUpdateCheckpoint, plannedMasterExitCode, prepareDetachedCdsRestart } from '../../src/services/self-update-handoff.js';
 import { SelfMaintenanceRuntime } from '../../src/services/self-maintenance-runtime.js';
 import { IsolatedShellExecutor } from '../../src/services/isolated-shell-executor.js';
 import { ShellExecutor } from '../../src/services/shell-executor.js';
@@ -382,7 +382,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
     const selfMaintenance = maintenanceRuntime();
     const maintenanceOwner = selfMaintenance.acquire({ source: 'self-update', actor: 'owned-exit-boundary' })!;
     const schedule = vm.runInNewContext(code.outputText, {
-      config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, prepareDetachedCdsRestart, selfMaintenance,
+      config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, selfMaintenance,
       process: { env, exit }, console: { warn: vi.fn() },
       getRestartWait: () => null, setRestartWait: vi.fn(), endSelfUpdateDrain: vi.fn(),
       releaseSelfMaintenance: vi.fn((owner: typeof maintenanceOwner) => selfMaintenance.release(owner)),
@@ -554,7 +554,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
       if (scenario.flush !== 'flushed') await writing;
       if (scenario.flush === 'flushed' && scenario.pid) settleAdmissionBlocker(coordinator, blocker);
       const schedule = vm.runInNewContext(code.outputText, {
-        config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, prepareDetachedCdsRestart, selfMaintenance,
+        config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, selfMaintenance,
         process: { env, exit }, console: { warn: vi.fn() },
         getRestartWait: () => null, setRestartWait: restartWait, endSelfUpdateDrain: releaseGate,
         releaseSelfMaintenance: vi.fn((owner: typeof maintenanceOwner) => selfMaintenance.release(owner)),
@@ -714,7 +714,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
     const exit = vi.fn();
     const interrupt = vi.spyOn(coordinator, 'interruptAll');
     const schedule = vm.runInNewContext(code.outputText, {
-      config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, prepareDetachedCdsRestart, selfMaintenance,
+      config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, selfMaintenance,
       process: { env: { PATH: '/usr/bin:/bin', TZ: 'UTC', LANG: 'C' }, exit }, console: { warn: vi.fn() },
       getRestartWait: () => null, setRestartWait: vi.fn(), endSelfUpdateDrain: () => { trace.push('drain-open'); },
       releaseSelfMaintenance: vi.fn((owner: typeof maintenanceOwner) => selfMaintenance.release(owner)),
@@ -798,7 +798,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
     const launch = routes.slice(routes.indexOf('async function scheduleDetachedCdsRestart'), routes.indexOf('async function flushBranchStateBeforeSuccess'));
     expect(launch).toContain('input.preserveQueued === true && permit?.hasChildPid === true');
     expect(launch.indexOf('stateService.flush()')).toBeGreaterThan(launch.indexOf('interruptAll('));
-    expect(launch.indexOf('await permit.release()')).toBeLessThan(launch.indexOf('process.exit(0)'));
+    expect(launch.indexOf('await permit.release()')).toBeLessThan(launch.indexOf('process.exit(plannedMasterExitCode(input.source))'));
     expect(routes.match(/await scheduleDetachedCdsRestart\(/g)).toHaveLength(3);
     expect(routes.match(/rollback: rollbackCheckpoint/g)).toHaveLength(2);
     const rollbacks = routes.match(/const rollbackCheckpoint = async \(\): Promise<void> => \{[\s\S]*?\n    \};/g);

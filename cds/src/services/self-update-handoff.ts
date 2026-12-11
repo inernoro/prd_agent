@@ -2,6 +2,12 @@ import type { spawn } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import type { SelfMaintenanceRuntime, SelfMaintenanceOwner, SelfMaintenanceCheckpoint } from './self-maintenance-runtime.js';
 
+/** 仅已获许可的自更新向直属新版 supervisor 回传 85，其余启动方式保持原来的正常退出码。 */
+export function plannedMasterExitCode(source: string): 0 | 85 {
+  const parent = process.ppid;
+  return source === 'api.self-update' && parent > 1 && process.env.CDS_MASTER_HANDOFF_PARENT_PID === String(parent) ? 85 : 0;
+}
+
 export const CDS_RESTART_PERMIT_COMMAND = 'IFS= read -r permit <&3 && [ "$permit" = restart ] && exec bash ./exec_cds.sh daemon';
 
 /** 子脚本只等待本次pipe许可；关闭pipe即撤销，尚未调用任何daemon/supervisor。 */

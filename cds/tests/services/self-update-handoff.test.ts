@@ -279,7 +279,7 @@ describe('CDS 可撤销重启交接', () => {
     const owner = runtime.acquire({ source: 'self-update', actor: 'fixture-no-owned' })!;
     // 仅隔离Git配置；仍调用实际ShellExecutor/真实Git，不伪造能力或命令成功。
     const execute = vi.spyOn(shell, 'exec').mockImplementation((command, options) => exec(command, { ...options, env }));
-    const copy = vi.spyOn(fs.promises, 'cp');
+    const copy = vi.spyOn(fs.promises, 'cp'), copySync = vi.spyOn(fs, 'cpSync');
     const backup = vi.spyOn(fs, 'mkdtempSync');
     let checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>> | undefined;
     let rejected: unknown;
@@ -293,6 +293,7 @@ describe('CDS 可撤销重启交接', () => {
       expect.soft(fs.existsSync(backupRoot)).toBe(false);
       expect.soft(backup.mock.calls.filter(([prefix]) => String(prefix).startsWith(path.join(backupRoot, 'restart-rollback-')))).toEqual([]);
       expect.soft(copy).not.toHaveBeenCalled();
+      expect.soft(copySync).not.toHaveBeenCalled();
       expect(git('rev-parse', 'HEAD')).toBe(head);
       expect(git('branch', '--show-current')).toBe('before');
       expect(git('status', '--porcelain=v1', '--untracked-files=all')).toBe('');
@@ -301,7 +302,7 @@ describe('CDS 可撤销重启交接', () => {
     } finally {
       // 仅清理旧实现已产生的自有副本；不把事后清理当作改树前拒绝证据。
       try { await checkpoint?.commit(); }
-      finally { runtime.finish(owner); execute.mockRestore(); copy.mockRestore(); backup.mockRestore(); }
+      finally { runtime.finish(owner); execute.mockRestore(); copy.mockRestore(); copySync.mockRestore(); backup.mockRestore(); }
     }
   });
 
