@@ -37,6 +37,13 @@ async function verifyHomeOpening(browser, base, out) {
       await page.goto(base + '/');
       await page.getByRole('heading', { name: '分支，即环境。', exact: true }).waitFor({ state: 'attached' });
       await page.locator('.cdsh-boot').waitFor({ state: 'attached' });
+      assert(await page.evaluate(() => {
+        const button = document.querySelector('.cdsh-cta button');
+        return document.querySelector('.cdsh-bg > .cdsh-boot') && button &&
+          !button.closest('.cdsh-rise') && !button.disabled && getComputedStyle(button).opacity === '1';
+      }), 'opening animation must leave the console action immediately available');
+      assert(!requested.some(url => /\/assets\/(SkillDownloadDialog|ProjectListPage|LoginPage)-/.test(url)),
+        'before the session probe resolves, do not speculate on the next page or load a closed dialog');
       if (scenario.reducedMotion === 'reduce') {
         assert.equal(await page.locator('.cdsh-boot').evaluate(e => getComputedStyle(e).display), 'none');
       } else {
