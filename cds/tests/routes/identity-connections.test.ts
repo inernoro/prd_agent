@@ -2,6 +2,7 @@ import http from 'node:http';
 import express from 'express';
 import { describe, expect, it } from 'vitest';
 import { createIdentityConnectionsRouter } from '../../src/routes/identity-connections.js';
+import { createHumanProjectAccessMiddleware } from '../../src/middleware/human-project-access.js';
 import { AuthService } from '../../src/services/auth-service.js';
 import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
 import type { StateService } from '../../src/services/state.js';
@@ -41,6 +42,7 @@ describe('device confirmation for an existing project member', () => {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => { Object.assign(req, sessions.get(req.get('x-test-session') ?? '')); next(); });
+    app.use(createHumanProjectAccessMiddleware(state));
     app.use('/api', createIdentityConnectionsRouter({ authService: auth, stateService: state, publicOrigin: origin }));
     const server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));

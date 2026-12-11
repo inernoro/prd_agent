@@ -37,6 +37,10 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
     try { segments = req.path.replace(/\/+$/, '').split('/').slice(2).map(decodeURIComponent); }
     catch { res.status(400).json({ error: '项目地址无效，请重新从项目列表进入。' }); return; }
     const [kind, id, action] = segments;
+    // The device route resolves the repository and the member's existing grant from its one-time request.
+    if (method === 'POST' && /^\/api\/identity\/connections\/ic_[a-f0-9]{24}\/self-confirm$/.test(path)) {
+      next(); return;
+    }
     if (path === '/api/auth/preview/access' && (method === 'GET' || method === 'POST')) { next(); return; }
     // Review handlers resolve task/report ownership after their bounded upload parser.
     // They apply canHumanAccessProject to every read, mutation and report body.
