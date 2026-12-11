@@ -26,6 +26,19 @@ describe('preview image bundled skill inputs', () => {
     expect([...bundledSkills].sort()).toEqual([...CDS_SKILL_KEYS].sort());
   });
 
+  it.each(['web-verification', 'build-and-push'])('checks out all required sources for %s', job => {
+    const checkout = workflow.jobs[job].steps.find(step => step.name === 'Checkout')!;
+    const sparse = checkout.with?.['sparse-checkout'];
+    if (typeof sparse !== 'string') return;
+    // Cone mode keeps the root catalog. Without it Vite silently writes an empty catalog.
+    expect(String(checkout.with?.['sparse-checkout-cone-mode'] ?? true)).toBe('true');
+    const directories = sparse.trim().split(/\s+/);
+    const skills = job === 'web-verification' ? ['cds'] : CDS_SKILL_KEYS;
+    for (const input of ['cds', ...skills.map(key => `.claude/skills/${key}`)]) {
+      expect(directories.some(dir => input === dir || input.startsWith(dir + '/')), input).toBe(true);
+    }
+  });
+
   it.each(CDS_SKILL_KEYS)('rebuilds the image for CLI, instructions and nested references in %s', skill => {
     expect(bundledSkills).toContain(skill);
     expect(workflow.on.push.paths).toContain(`.claude/skills/${skill}/**`);
