@@ -273,6 +273,21 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
         expect(JSON.parse(output)).toMatchObject({ removed: [], held: [{ identity: id, reason: 'current-rollback-or-inflight-reference' }] });
         expect(f.request({ action: 'settle-pulls', token: next.token, releaseUnstarted: true }, host).settled)
           .toMatchObject([{ outcome: 'never-started' }]);
+        f.request({ action: 'publish', references: [] }, host);
+        fs.writeFileSync(failedInventory, '');
+        f.values.rejectInventoryList = true;
+        f.save();
+        fs.rmSync(entered);
+        expect(f.request({ ...dynamic, knownBatch: true }, host)).toMatchObject({
+          knownBatch: true, scanStatus: 'partial', imageBytesEstimate: null, nextBatch: [],
+          held: [{ identity: id, reason: 'running-or-stopped-container-reference' }],
+        });
+        fs.writeFileSync(entered, '');
+        const batch = f.request({ ...dynamic, knownBatch: true }, host);
+        expect(batch.nextBatch).toMatchObject([{ identity: id }]);
+        expect(f.request({ ...dynamic, action: 'reconcile', knownBatch: true, scanCursor: batch.scanCursor,
+          targetIdentities: [id], registryProofs: { [digest]: { manifest: { config: { digest: id } }, verifiedAt: Date.now() } },
+        }, host)).toMatchObject({ knownBatch: true, removed: [id] });
       } finally {
         fs.rmSync(gate, { force: true });
         reconciliation.kill();
