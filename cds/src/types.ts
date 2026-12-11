@@ -4718,6 +4718,7 @@ export interface IdentityConnection {
   confirmationCodeHash?: string;
   expectedAccountId?: string;
   selfService?: boolean;
+  memberScoped?: true;
   loopback?: { port: number; state: string; challenge: string; codeHash?: string };
   status: 'pending' | 'approved' | 'delivered' | 'rejected' | 'cancelled';
   createdAt: string;
@@ -4861,6 +4862,8 @@ export interface UserCredential extends KeyNotificationMetadata {
   principalId: string;
   /** 设备交接只恢复当前项目；缺省保留旧用户凭据行为。 */
   projectIds?: string[];
+  /** 本人确认的设备凭据及其补发项目凭据限于成员权限。 */
+  memberScoped?: true;
   /** sha256(明文 `cdsu_<suffix>`) */
   hash: string;
   label?: string;

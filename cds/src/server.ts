@@ -1957,6 +1957,18 @@ function projectKeyAllowsRequest(
   state: StateService,
   member?: PairingMember,
 ): boolean {
+  if (key.memberPrincipalId) {
+    // These routes also pass through the member project guard and its response projections.
+    // A device key cannot delegate to another node or acquire a separate machine capability.
+    const url = req.path.replace(/\/+$/, '');
+    if (member || !dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
+    return req.method === 'GET' && (
+      /^\/api\/(?:config|credentials\/self-check|remote-branches|build-profiles)$/i.test(url)
+      || /^\/api\/projects(?:\/[^/]+(?:\/(?:access-status|preview-mode))?)?$/i.test(url)
+      || /^\/api\/branches(?:\/[^/]+(?:\/logs)?)?$/i.test(url)
+      || /^\/api\/deployment-runs(?:\/[^/]+(?:\/(?:stream|diagnosis))?)?$/i.test(url)
+    ) || req.method === 'POST' && /^\/api\/branches(?:\/[^/]+\/(?:pull|deploy|stop|restart|container-logs))?$/i.test(url);
+  }
   const project = state.getProject(key.projectId);
   const collaboration = project?.agentKeyCollaboration === true;
   const legacy = isLegacyProjectAgentKey(key);
@@ -2111,6 +2123,8 @@ function resolveAiSession(req: express.Request, stateService?: StateService, mem
       if (!userCredentialRouteAllowed(req.method, req.path)) return null;
       const principalCtx = resolveUserCredential(stateService, headerKey);
       if (principalCtx) {
+        if (member && stateService.getUserCredentials().some(credential =>
+          credential.id === principalCtx.credentialId && credential.memberScoped)) return null;
         (req as unknown as { cdsPrincipal?: { principalId: string; credentialId: string } })
           .cdsPrincipal = principalCtx;
         return {
@@ -2536,6 +2550,9 @@ export function createServer(deps: ServerDeps): express.Express {
         error, message: '当前凭据没有此操作权限，请联系项目负责人签发所需权限的项目密钥。',
       });
       return;
+    }
+    if (match?.memberPrincipalId) {
+      Object.assign(req, { cdsMemberDevice: { projectId: match.projectId, principalId: match.memberPrincipalId } });
     }
     next();
   });
