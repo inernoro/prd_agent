@@ -254,26 +254,28 @@ jobs:
             cds/pnpm-lock.yaml
             cds/web/pnpm-lock.yaml
 
-      - name: Install CDS deps
-        timeout-minutes: 10
+      # 两条路径在同一个 shell 收尾。只提前拉取，浏览器仍验证写入提交号后的同一份 dist。
+      - name: Build CDS and prefetch the pinned acceptance browser
+        timeout-minutes: 14
+        shell: bash
         run: |
-          pnpm -C cds install --frozen-lockfile
-          pnpm -C cds/web install --frozen-lockfile
-
-      - name: Install pinned Chromium
-        timeout-minutes: 2
-        run: pnpm -C cds exec playwright install chromium
-
-      - name: Build backend (esbuild → cds/dist)
-        run: |
-          cd cds
-          OUT_DIR=dist node scripts/build-dist-esbuild.mjs
-
-      - name: Verify backend imports without source checkout
-        run: pnpm -C cds exec vitest run tests/services/prebuilt-source-free-import.test.ts
-
-      - name: Build web (vite → cds/web/dist)
-        run: pnpm -C cds/web build
+          set -euo pipefail
+          docker pull --quiet mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a &
+          pull_pid=$!
+          (
+            pnpm -C cds install --frozen-lockfile
+            pnpm -C cds/web install --frozen-lockfile
+            timeout 2m pnpm -C cds exec playwright install chromium
+            (cd cds && OUT_DIR=dist node scripts/build-dist-esbuild.mjs)
+            pnpm -C cds exec vitest run tests/services/prebuilt-source-free-import.test.ts
+            pnpm -C cds/web build
+          ) &
+          build_pid=$!
+          pull=0 build=0
+          wait "$pull_pid" || pull=$?
+          wait "$build_pid" || build=$?
+          echo "Browser pull exit=$pull, CDS build exit=$build"
+          (( pull == 0 && build == 0 ))
 
       - name: Write prebuilt manifest
         run: |
@@ -328,11 +330,18 @@ jobs:
           cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:${{ needs.prepare.outputs.layers }}
           cache-to: type=inline
 
-      - name: Verify isolated design cover capture
-        run: node cds/scripts/verify-design-cover-container.mjs ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:candidate-${{ github.sha }}
-
-      - name: Verify design handoff counterexamples in Chromium
-        run: node cds/scripts/verify-design-handoff-browser.mjs
+      - name: Verify isolated design cover and Chromium handoff
+        shell: bash
+        run: |
+          node cds/scripts/verify-design-cover-container.mjs "$IMAGES/cds-design-cover:candidate-$GITHUB_SHA" &
+          cover_pid=$!
+          node cds/scripts/verify-design-handoff-browser.mjs &
+          handoff_pid=$!
+          cover=0 handoff=0
+          wait "$cover_pid" || cover=$?
+          wait "$handoff_pid" || handoff=$?
+          echo "Design cover exit=$cover, Chromium handoff exit=$handoff"
+          (( cover == 0 && handoff == 0 ))
 
       - name: Push design cover candidate
         shell: bash
@@ -556,14 +565,28 @@ jobs:
           LAYERS: ${{ needs.prepare.outputs.layers }}
         run: |
           set -euo pipefail
-          images="cds-design-cover cds-preview cds-dist"
+          wait_all() {
+            local pid status=0
+            for pid in "$@"; do wait "$pid" || status=$?; done
+            return "$status"
+          }
+          # 先发布各独立运行镜像，全部就绪才允许主控看到 cds-dist。
+          images="cds-design-cover cds-preview"
           if [ "$RUNTIME" = true ]; then images="cds-runtime $images"; fi
+          pids=()
           for image in $images; do
-            docker buildx imagetools create --prefer-index=false -t "$IMAGES/$image:sha-$GITHUB_SHA" "$IMAGES/$image:candidate-$GITHUB_SHA"
+            docker buildx imagetools create --prefer-index=false -t "$IMAGES/$image:sha-$GITHUB_SHA" "$IMAGES/$image:candidate-$GITHUB_SHA" &
+            pids+=("$!")
           done
+          wait_all "${pids[@]}"
+          docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-dist:sha-$GITHUB_SHA" "$IMAGES/cds-dist:candidate-$GITHUB_SHA"
+
+          pids=()
           for image in cds-design-cover cds-preview cds-dist; do
-            docker buildx imagetools create --prefer-index=false -t "$IMAGES/$image:verified-$INPUTS" "$IMAGES/$image:candidate-$GITHUB_SHA"
+            docker buildx imagetools create --prefer-index=false -t "$IMAGES/$image:verified-$INPUTS" "$IMAGES/$image:candidate-$GITHUB_SHA" &
+            pids+=("$!")
           done
+          wait_all "${pids[@]}"
           docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-design-cover:$LAYERS" "$IMAGES/cds-design-cover:candidate-$GITHUB_SHA"
           docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-preview:verified-layers" "$IMAGES/cds-preview:candidate-$GITHUB_SHA" \
             || echo "::warning::Could not update the preview build cache"
