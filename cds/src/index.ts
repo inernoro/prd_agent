@@ -3034,8 +3034,10 @@ let workerHttpServer: http.Server | null = null;
 let shutdownInProgress = false;
 // 首轮盘点有读取上限。后台仅续扫原冷恢复预约，不把新操作的额度当历史尾项释放。
 let memoryReconciliationRunning = false;
-const deploymentMemoryReconciler = setInterval(() => {
-  if (shutdownInProgress || memoryReconciliationRunning) return;
+let lastMemoryReconciliation = -Infinity;
+function reconcileRecoveredMemory() {
+  if (shutdownInProgress || memoryReconciliationRunning || performance.now() - lastMemoryReconciliation < 15_000) return;
+  lastMemoryReconciliation = performance.now();
   memoryReconciliationRunning = true;
   const localBranches = stateService.getAllBranches().filter(branch =>
     config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
@@ -3046,8 +3048,10 @@ const deploymentMemoryReconciler = setInterval(() => {
     if (result.released.length) console.log(`[deployment-memory] 后台已核实释放 ${result.released.length} 项历史预约`);
   }).catch(() => console.warn('[deployment-memory] 后台盘点未确认，保留历史预约'))
     .finally(() => { memoryReconciliationRunning = false; });
-}, 60_000);
+}
+const deploymentMemoryReconciler = setInterval(reconcileRecoveredMemory, 60_000);
 deploymentMemoryReconciler.unref?.();
+deploymentPhaseBudget.setRecoveredMemoryPressureHandler(reconcileRecoveredMemory);
 
 
 
@@ -5070,6 +5074,7 @@ async function shutdown(signal: string): Promise<void> {
   stopAcceptanceRetention?.();
   stopImageCacheRetention?.();
   clearInterval(deploymentMemoryReconciler);
+  deploymentPhaseBudget.setRecoveredMemoryPressureHandler(undefined);
   clearInterval(rotationRecoveryCleanup);
   if (externalPortAuditWatchdog) clearInterval(externalPortAuditWatchdog);
   if (infrastructureHealthWatchdog) clearInterval(infrastructureHealthWatchdog);

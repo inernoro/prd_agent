@@ -7314,6 +7314,35 @@ describe('Branch Routes', () => {
     });
 
     it.each(['/deploy', '/deploy/api'].flatMap(endpoint =>
+      [false, true].map(noHttp => ({ endpoint, noHttp }))))
+    ('使用同一次部署冻结的分支存活、信号与端口探针配置 ($endpoint, noHttp=$noHttp)', async ({ endpoint, noHttp }) => {
+      const id = 'effective-probe';
+      const branchProbe = { path: '/branch-ready', noHttp, intervalSeconds: 1, timeoutSeconds: 1500 };
+      stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'API', dockerImage: 'node',
+        workDir: '.', command: 'node server.js', containerPort: 3000, startupSignal: 'project-ready',
+        readinessProbe: { path: '/project-ready', noHttp: !noHttp, intervalSeconds: 3 } });
+      stateService.addBranch({ id, projectId: 'default', branch: 'feature/effective-probe',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'idle', createdAt: new Date().toISOString(), services: {} });
+      stateService.setBranchProfileOverride(id, 'api', { startupSignal: 'branch-ready', readinessProbe: branchProbe });
+
+      const run = vi.spyOn(containerService, 'runService');
+      const signal = vi.spyOn(containerService as any, 'waitForStartupSignalUnbudgeted').mockResolvedValue(true);
+      // Exercise the real readiness loop with a reachable port and an independently observable HTTP request.
+      (containerService as any).waitForReadinessUnbudgeted = (ContainerService.prototype as any).waitForReadinessUnbudgeted;
+      const tcp = vi.spyOn(containerService as any, 'probeTcp').mockResolvedValue({ ok: true });
+      const http = vi.spyOn(containerService as any, 'probeHttp').mockResolvedValue({ ok: true, status: 200 });
+      const response = await request(server, 'POST', `/api/branches/${id}${endpoint}`, { commitSha: 'a'.repeat(40) });
+      expect(response.status).toBe(200);
+      expect(run.mock.calls[0]?.[1]).toMatchObject({ readinessProbe: branchProbe, startupSignal: 'branch-ready' });
+      expect(run.mock.calls[0]?.[5]?.readinessFollows).toBe(true);
+      expect(signal.mock.calls[0]?.[1]).toBe('branch-ready');
+      expect(tcp).toHaveBeenCalledOnce();
+      if (noHttp) expect(http).not.toHaveBeenCalled();
+      else expect(http).toHaveBeenCalledWith('127.0.0.1', expect.any(Number), branchProbe.path, 1000);
+      expect(stateService.getBranch(id)?.services.api.status).toBe('running');
+    });
+
+    it.each(['/deploy', '/deploy/api'].flatMap(endpoint =>
       ['ready', 'probe-error', 'diagnostic', 'port-error', 'port-inspection'].map(stage => [endpoint, stage])))
     ('心跳收割后%s的%s迟到结果不能覆盖后继服务状态', async (endpoint, stage) => {
       await request(server, 'POST', '/api/build-profiles', {

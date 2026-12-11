@@ -14995,18 +14995,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
               payload: { branchId: id, projectId: entry.projectId, status: 'starting', previousStatus: 'building', ts: nowIso() },
             });
 
+            const diagnosticTarget = svc.containerId && /^[a-f0-9]{64}$/.test(svc.containerId) ? svc.containerId : svc.containerName;
             let ready = false;
-            if (profile.startupSignal) {
+            if (effectiveProfile.startupSignal) {
               const elapsed = Date.now() - serviceStartTime;
               logEvent({
                 step: `build-${profile.id}`,
                 status: 'done',
                 title: `${profile.name} 容器已启动，等待启动信号 :${svc.hostPort}`,
-                detail: { elapsedMs: elapsed, startupSignal: profile.startupSignal },
+                detail: { elapsedMs: elapsed, startupSignal: effectiveProfile.startupSignal },
                 timestamp: new Date().toISOString(),
               });
 
-              ready = await containerService.waitForStartupSignal(svc.containerName, profile.startupSignal, (chunk) => {
+              ready = await containerService.waitForStartupSignal(svc.containerName, effectiveProfile.startupSignal, (chunk) => {
                 heartbeatDeploymentRun(deploymentRun?.id);
                 for (const line of chunk.split('\n')) {
                   if (line.trim()) logDeploy(id, line);
@@ -15019,12 +15020,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
             // startup signal succeeded) so we never mark a service running
             // while its host-port binding is still racing. Default TCP
             // probe when no `readinessProbe` is configured.
-            if (!profile.startupSignal || ready) {
-              const probeReady = await containerService.waitForReadiness(
+            if (!effectiveProfile.startupSignal || ready) {
+              ready = await containerService.waitForReadiness(
                 svc.hostPort,
                 // 发布阶段就绪探测：抬到部署下限(默认 1200s)，避免慢首启被误杀。运行期重启/唤醒不走这里。
                 applyDeployReadinessFloor(
-                  profile.readinessProbe,
+                  effectiveProfile.readinessProbe,
                   resolveDeployReadinessFloorSeconds(
                     stateService.getState().deployReadinessFloorSeconds,
                     stateService.getProject(entry.projectId || 'default')?.deployReadinessFloorSeconds,
@@ -15050,7 +15051,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
                 // 容器活性早退：崩溃容器不再让持有的构建槽白等满就绪下限。
                 svc.containerName,
               );
-              ready = ready ? probeReady : probeReady;
             }
 
             assertBranchOperationCurrent(branchOperationLease, `after-readiness-${profile.id}`);
@@ -15072,7 +15072,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
                 timestamp: new Date().toISOString(),
               });
             } else {
-              const errorMessage = await buildReadinessTimeoutMessage(containerService, svc.containerName);
+              const errorMessage = await buildReadinessTimeoutMessage(containerService, diagnosticTarget);
               assertBranchOperationCurrent(branchOperationLease, `after-readiness-error-${profile.id}`);
               svc.status = 'error';
               svc.errorMessage = errorMessage;
@@ -16075,9 +16075,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
         });
         logEvent({ step: `build-${profile.id}`, status: 'done', title: `${profile.name} 容器已启动，等待就绪 :${svc.hostPort}`, timestamp: new Date().toISOString() });
 
+        const diagnosticTarget = svc.containerId && /^[a-f0-9]{64}$/.test(svc.containerId) ? svc.containerId : svc.containerName;
         let ready = false;
-        if (profile.startupSignal) {
-          const signalReady = await containerService.waitForStartupSignal(svc.containerName, profile.startupSignal, (chunk) => {
+        if (effectiveProfile.startupSignal) {
+          const signalReady = await containerService.waitForStartupSignal(svc.containerName, effectiveProfile.startupSignal, (chunk) => {
             heartbeatDeploymentRun(deploymentRun?.id);
             for (const line of chunk.split('\n')) {
               if (line.trim()) logDeploy(id, line);
@@ -16086,7 +16087,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           ready = signalReady;
           if (signalReady) releaseBuildSlot();
         }
-        if (!profile.startupSignal || ready) {
+        if (!effectiveProfile.startupSignal || ready) {
           advanceDeploymentRun(deploymentRun?.id, 'verifying', {
             phase: 'ready',
             message: `开始验证 ${profile.name} 就绪状态`,
@@ -16097,7 +16098,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             svc.hostPort,
             // 发布阶段就绪探测：抬到部署下限(默认 1200s)，避免慢首启被误杀。运行期重启/唤醒不走这里。
             applyDeployReadinessFloor(
-              profile.readinessProbe,
+              effectiveProfile.readinessProbe,
               resolveDeployReadinessFloorSeconds(
                 stateService.getState().deployReadinessFloorSeconds,
                 stateService.getProject(entry.projectId || 'default')?.deployReadinessFloorSeconds,
@@ -16128,7 +16129,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           svc.deployedMode = svc.deployedMode || effectiveProfile.activeDeployMode || '';
           logDeploy(id, `${profile.name} 启动成功 OK`);
         } else {
-          const errorMessage = await buildReadinessTimeoutMessage(containerService, svc.containerName);
+          const errorMessage = await buildReadinessTimeoutMessage(containerService, diagnosticTarget);
           assertBranchOperationCurrent(branchOperationLease, `after-readiness-error-${profile.id}`);
           svc.status = 'error';
           svc.errorMessage = errorMessage;
@@ -27627,6 +27628,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       buildGate: { active: gate.active, queued: gate.queued, max: gate.max, load: gate.load },
       deploymentPhases: deploymentPhaseBudget.snapshot(),
       deploymentMemoryReservations: deploymentPhaseBudget.memorySnapshot(),
+      deploymentMemoryReconciliation: containerService.deploymentMemoryReconciliation,
       warnings,
       generatedAt: new Date().toISOString(),
     });
