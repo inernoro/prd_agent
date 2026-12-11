@@ -24,7 +24,7 @@ const NATIVE_PULL_STARTUP_WINDOW_MS = 9_000;
 type NativePullOutcome = 'success' | 'missing' | 'access-denied' | 'verification-unavailable';
 interface PullSettlement {
   identity: string;
-  outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write';
+  outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write' | 'completed-without-artifact';
   source: 'caller' | 'scheduled';
   reservedBytesEstimate: number;
 }
