@@ -800,7 +800,7 @@ public sealed partial class DesignArtifactsController
         {
             var choice = await narration.ResolveAsync(request, required: true);
             if (run.QuickCreationNarrationMix is { } existing && existing.Choice == choice && run.QuickCreationNarrationError == null
-                && existing.Captions.All(cue => QuickCreationNarrationService.SpokenCaptionText(cue.Text) == cue.Text))
+                && (existing.UsesSpokenCaptions || existing.Captions.All(cue => QuickCreationNarrationService.SpokenCaptionText(cue.Text) == cue.Text)))
                 return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
             var original = await ReadBrowserFilmBundleAsync(run, broker, ct);
             var mix = await narration.CreateMixAsync(run, original, choice!, ct);

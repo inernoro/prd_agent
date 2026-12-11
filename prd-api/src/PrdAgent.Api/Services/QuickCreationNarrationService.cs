@@ -79,9 +79,14 @@ public sealed class QuickCreationNarrationService(
         var scenes = film["scenes"]!.AsArray();
         var captions = film["captions"]!.Deserialize<List<QuickCreationCaption>>(Json)!
             .Where(cue => !string.IsNullOrWhiteSpace(cue.Text)).OrderBy(cue => cue.FromSec).ToArray();
-        var spokenCaptions = captions.Select(cue => SpokenCaptionText(cue.Text)).ToArray();
+        var hasSpokenCaptionTrack = film["captionSource"] != null;
+        var spokenCaptions = captions.Select(cue => hasSpokenCaptionTrack ? cue.Text : SpokenCaptionText(cue.Text)).ToArray();
         var narration = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, spokenCaptions, ct);
-        var mix = new QuickCreationNarrationMix { Choice = choice, SceneSourcesSha256 = SceneHash(scenes), SpeechLogIds = narration.LogIds };
+        var mix = new QuickCreationNarrationMix
+        {
+            Choice = choice, SceneSourcesSha256 = SceneHash(scenes), SpeechLogIds = narration.LogIds,
+            UsesSpokenCaptions = true,
+        };
         var workspace = Directory.CreateTempSubdirectory("map-quick-voice-");
         try
         {
@@ -163,7 +168,7 @@ public sealed class QuickCreationNarrationService(
         var suppressCaptionOverlay = !QuickCreationCatalog.ShowCaptionsByDefault(run.QuickCreation?.TemplateId);
         if (!suppressCaptionOverlay && run.QuickCreationNarrationMix == null) return bytes;
         var film = JsonNode.Parse(bytes)!.AsObject();
-        if (suppressCaptionOverlay) film["defaultCaptions"] = false;
+        if (suppressCaptionOverlay && film["captionSource"] == null) film["defaultCaptions"] = false;
         if (run.QuickCreationNarrationMix is not { } mix) return JsonSerializer.SerializeToUtf8Bytes(film, Json);
         var overlayBytes = await storage.TryDownloadBytesAsync(mix.AssetKey, ct)
             ?? throw new InvalidOperationException("没能读取已保存的配音");

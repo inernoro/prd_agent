@@ -86,10 +86,10 @@ public sealed class QuickCreationBrowserPlaybackTests
         var refreshed = System.Net.WebUtility.HtmlDecode(QuickCreationBrowserPlayback.RefreshHostedPlayer(
             html, null, suppressCaptionOverlay: !QuickCreationCatalog.ShowCaptionsByDefault("sketchnote")));
 
-        Assert.Contains("const canShowCaptions=!true", refreshed);
+        Assert.Contains("film.captionSource ?? (true || film.defaultCaptions===false", refreshed);
         Assert.Contains("toggle.hidden=!canShowCaptions", refreshed);
         Assert.Contains("const caption=canShowCaptions?", refreshed);
-        Assert.Contains("const canShowCaptions=!false", System.Net.WebUtility.HtmlDecode(html));
+        Assert.Contains("film.captionSource ?? (false || film.defaultCaptions===false", System.Net.WebUtility.HtmlDecode(html));
     }
 
     [Theory]

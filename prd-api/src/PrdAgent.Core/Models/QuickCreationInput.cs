@@ -74,6 +74,7 @@ public sealed record QuickCreationFilmCheckpoint(string AssetKey, string Content
 
 public sealed class QuickCreationNarrationMix
 {
+    public bool UsesSpokenCaptions { get; set; }
     public string Revision { get; set; } = Guid.NewGuid().ToString("N");
     public QuickCreationNarrationChoice Choice { get; set; } = null!;
     public string AssetKey { get; set; } = string.Empty;
