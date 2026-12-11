@@ -88,6 +88,9 @@ export async function maintainFiles(input: MaintenanceFilesInput): Promise<Maint
   // 专属可终止的文件子进程内同步遍历，避免每个文件多轮异步调度；主控仍异步等待子进程终态。
   const copyDirectory = (copy: typeof copies[number], target: string) => fs.cpSync(copy.currentPath, target, {
     recursive: true, dereference: !copy.preserveLinks, verbatimSymlinks: copy.preserveLinks,
+    // Node 24 的无 filter 原生快速路径可能原样复制悬空链接并报告成功。
+    // 产物逐项确认引用可读，依赖目录仍原样保留 pnpm 链接。
+    filter: copy.preserveLinks ? undefined : source => { fs.statSync(source); return true; },
     mode: fs.constants.COPYFILE_FICLONE,
   });
   if (input.action === 'snapshot') {

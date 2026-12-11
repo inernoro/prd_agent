@@ -166,6 +166,23 @@ describe('精确镜像发布回执与等待复核', () => {
     expect(dispatched).toEqual([decision.operationId]);
   });
 
+  it.each(['verification-unavailable', 'access-denied', 'cache-budget', 'revision-mismatch', 'platform-mismatch'] as const)(
+    '首次核验结果为 %s 时只给暂不可用的镜像一次提前补查，不直接放行',
+    async reason => {
+      vi.useFakeTimers();
+      const { coordinator } = fixture();
+      const result = { ...missing, reason };
+      const { retries, dispatched } = watch(coordinator, async () => result);
+      await requestArtifactWaitRefresh(coordinator);
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(retries).toEqual([false]);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(retries).toEqual(reason === 'verification-unavailable' ? [false, true] : [false]);
+      expect(dispatched).toEqual([]);
+      expect(coordinator.getArtifactWaiters()[0].input.artifactAdmission).toEqual(result);
+    },
+  );
+
   it('无回执的缺失镜像只补查一次，未通过仍等待，定期巡检仍用重试缓存', async () => {
     vi.useFakeTimers();
     const { coordinator } = fixture();
