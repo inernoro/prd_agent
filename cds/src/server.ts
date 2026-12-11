@@ -6640,6 +6640,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // other endpoints return 503 — the frontend hides the integration UI.
   app.use('/api', createGithubWebhookRouter({
     stateService: deps.stateService,
+    branchOperationCoordinator: deps.branchOperationCoordinator,
     worktreeService: deps.worktreeService,
     shell: deps.shell,
     config: deps.config,
