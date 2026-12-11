@@ -8,7 +8,7 @@ export const CDS_RESTART_PERMIT_COMMAND = 'IFS= read -r permit <&3 && [ "$permit
 export function prepareDetachedCdsRestart(spawnProcess: typeof spawn, cwd: string, env: NodeJS.ProcessEnv,
   stdio: ['ignore', number | 'ignore', number | 'ignore']) {
   const child = spawnProcess('bash', ['-p', '-c', CDS_RESTART_PERMIT_COMMAND], {
-    cwd, env, detached: true, stdio: [...stdio, 'pipe'],
+    cwd, env: { ...env, CDS_RESTART_FROM_MASTER_PID: String(process.pid) }, detached: true, stdio: [...stdio, 'pipe'],
   });
   const pipe = child.stdio[3] as Writable | null;
   let failure: Error | undefined;

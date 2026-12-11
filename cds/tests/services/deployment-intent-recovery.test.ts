@@ -371,7 +371,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
       },
       spawn: (command: string, args: string[], options: SpawnOptions) => {
         expect(command).toBe('bash'); expect(args).toEqual(['-p', '-c', CDS_RESTART_PERMIT_COMMAND]);
-        expect(options.cwd).toBe(cdsDir); expect(options.env).toEqual(env);
+        expect(options.cwd).toBe(cdsDir); expect(options.env).toEqual({ ...env, CDS_RESTART_FROM_MASTER_PID: String(process.pid) });
         child = spawn(command, args, options);
         closed = new Promise(resolve => child!.once('close', () => resolve()));
         child.once('error', error => { errors.push((error as NodeJS.ErrnoException).code || error.name); });
@@ -539,7 +539,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
         setTimeout: (callback: () => void, ms: number) => { timers.push({ callback, ms }); trace.push(`timer:${ms}`); return { unref() {} }; },
         spawn: (command: string, args: string[], options: SpawnOptions) => {
           if (command !== 'bash' || JSON.stringify(args) !== JSON.stringify(['-p', '-c', CDS_RESTART_PERMIT_COMMAND])
-            || options.cwd !== cdsDir || JSON.stringify(options.env) !== JSON.stringify(env)) {
+            || options.cwd !== cdsDir || JSON.stringify(options.env) !== JSON.stringify({ ...env, CDS_RESTART_FROM_MASTER_PID: String(process.pid) })) {
             boundaryError = new Error('restart fixture received an unexpected command or environment'); throw boundaryError;
           }
           child = spawn(command, args, options); pidAtReturn = child.pid;
@@ -610,7 +610,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
         release(); await write.catch(() => {}); rename?.mockRestore(); tap.mockRestore();
         for (const fd of fds) if (!closedFdSet.has(fd)) { fs.closeSync(fd); closedFds++; }
         console.info('[cds-owned-restart-receipt]', JSON.stringify({ scenario: scenario.name, flush: scenario.flush,
-          command: 'bash', args: ['-p', '-c', CDS_RESTART_PERMIT_COMMAND], cwd: cdsDir, envKeys: Object.keys(env), inheritedEnv: false,
+          command: 'bash', args: ['-p', '-c', CDS_RESTART_PERMIT_COMMAND], cwd: cdsDir, envKeys: [...Object.keys(env), 'CDS_RESTART_FROM_MASTER_PID'], inheritedEnv: false,
           pidAtReturn: pidAtReturn ?? null, errors, close: closeResult, childClosed, timedOut,
           status: service.get(run.id)?.status, intentPresent: Boolean(state.getState().deploymentIntents?.[run.id]),
           timers: timers.map(timer => timer.ms), exitCalls: exit.mock.calls.length, openedFds: fds.length, closedFds }));
