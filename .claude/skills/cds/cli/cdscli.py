@@ -6900,7 +6900,9 @@ def _cancel_device_request(body: dict[str, Any]) -> bool:
     if status == 409:  # The previous process may have cancelled before clearing the local record.
         status, result, _ = _request("GET", path, timeout=3, extra_headers=headers,
                                      fatal_network_errors=False, follow_redirects=False)
-        return status in (404, 410) or (status == 200 and isinstance(result, dict) and result.get("status") == "cancelled")
+        return status in (404, 410) or (
+            status == 200 and isinstance(result, dict) and result.get("status") in ("cancelled", "rejected")
+        )
     return status in (200, 404, 410)
 
 
@@ -6917,11 +6919,7 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
     try:
         body = _pending_identity_request(host, repository)
         ticket_path = os.path.join(_workspace_root(), ".cds", "identity-recovery.json")
-        if body and body.get("projectHint") and body["projectHint"] != project_hint and project_hint:
-            die("本地未完成申请对应不同项目，未覆盖原申请。", code=2)
         expected = getattr(args, "user_id", None)
-        if body and expected and body.get("expectedAccountId") != expected:
-            die("有一条接入仍在进行，归属账号不同。请先完成原接入或等待它过期。", code=2)
         def clear_ticket() -> None:
             try: os.unlink(ticket_path)
             except FileNotFoundError: pass
@@ -6945,6 +6943,10 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
                     die("暂时无法清理上一次接入，请稍后重跑原命令。", code=2)
                 clear_ticket()
             body = {}
+        if body and body.get("projectHint") and body["projectHint"] != project_hint and project_hint:
+            die("本地未完成申请对应不同项目，未覆盖原申请。", code=2)
+        if body and expected and body.get("expectedAccountId") != expected:
+            die("有一条接入仍在进行，归属账号不同。请先完成原接入或等待它过期。", code=2)
         if not body:
             body = save_ticket(_new_device_request(args, host, repository, project_hint, deadline, save_ticket, clear_ticket))
         path = "/api/identity-connections/" + urllib.parse.quote(str(body["requestId"]))
