@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
@@ -107,14 +107,41 @@ describe('verified build reuse', () => {
     const builders = Object.keys(workflow.jobs).filter(job => run(job).includes('pnpm -C cds/web build'));
     expect(builders).toEqual(['build-and-push']);
     const steps = workflow.jobs['build-and-push'].steps;
-    const smoke = steps.find(step => step.name === 'Smoke CDS preview runtime')!;
-    expect(steps.findIndex(step => step.run?.includes('pnpm -C cds/web build'))).toBeLessThan(steps.indexOf(smoke));
-    expect(smoke.run).toContain('bash cds/scripts/verify-prebuilt-web.sh');
-    expect(smoke.run).toMatch(/docker run --rm --init --shm-size=1g[\s\S]*mcr\.microsoft\.com\/playwright:v[\d.]+-noble@sha256:[a-f0-9]{64}\s*\\\s*bash cds\/scripts\/verify-prebuilt-web\.sh/);
-    expect(smoke.run).toContain('$GITHUB_WORKSPACE/cds:/checkout/cds');
-    expect(smoke.run).toContain('$RUNNER_TEMP/cds-web-evidence:/evidence');
-    expect(smoke.run).toContain('if ! wait "$web_check"');
-    expect(smoke['continue-on-error']).not.toBe(true);
+    const stamp = steps.findIndex(step => step.run?.includes('> cds/web/dist/.build-sha'));
+    const start = steps.findIndex(step => step.name === 'Start pinned browser acceptance for the stamped web build');
+    const packaging = steps.findIndex(step => step.with?.file === './cds/Dockerfile.design-cover');
+    const runtime = steps.findIndex(step => step.name === 'Smoke CDS preview runtime');
+    const join = steps.findIndex(step => step.name === 'Require successful browser acceptance before promotion');
+    const push = steps.findIndex(step => step.name === 'Push CDS preview candidate');
+    expect(stamp).toBeGreaterThan(steps.findIndex(step => step.run?.includes('pnpm -C cds/web build')));
+    expect(start).toBeGreaterThan(stamp);
+    expect(start).toBeLessThan(packaging);
+    expect(join).toBeGreaterThan(runtime);
+    expect(join).toBeLessThan(push);
+    expect(steps[start].run).toContain('docker run --detach --name "$CDS_WEB_SMOKE_CONTAINER" --init --shm-size=1g');
+    expect(steps[start].run).toMatch(/mcr\.microsoft\.com\/playwright:v[\d.]+-noble@sha256:[a-f0-9]{64}\s*\\\s*timeout -k 5s 10m bash cds\/scripts\/verify-prebuilt-web\.sh/);
+    expect(steps[start].run).toContain('$GITHUB_WORKSPACE/cds/web/dist:/checkout/cds/web/dist:ro');
+    expect(steps[start].run).toContain('$RUNNER_TEMP/cds-web-evidence:/evidence');
+    expect(steps[start]['continue-on-error']).not.toBe(true);
+    expect(steps[join]['continue-on-error']).not.toBe(true);
+    expect(steps.find(step => step.run?.includes('docker logs --timestamps "$CDS_WEB_SMOKE_CONTAINER"'))?.if).toBe('always()');
+    expect(steps.find(step => step.run?.includes('docker rm -f "$CDS_WEB_SMOKE_CONTAINER"'))?.if).toBe('always()');
+  });
+
+  it.each([
+    ['success', '0', 0, true], ['test failure', '1', 0, false],
+    ['timeout', '124', 0, false], ['missing container', '', 1, false],
+  ] as const)('requires an observed successful browser exit (%s)', (_, containerExit, dockerExit, passes) => {
+    const gate = workflow.jobs['build-and-push'].steps.find(step => step.name === 'Require successful browser acceptance before promotion')!;
+    const result = spawnSync('bash', ['-ec', `
+      docker() {
+        [[ "$*" == "wait $CDS_WEB_SMOKE_CONTAINER" ]] || return 99
+        printf '%s\\n' "$CONTAINER_EXIT"
+        return "$DOCKER_EXIT"
+      }
+      ${gate.run}
+    `], { env: { ...process.env, CDS_WEB_SMOKE_CONTAINER: 'test-browser', CONTAINER_EXIT: containerExit, DOCKER_EXIT: String(dockerExit) } });
+    expect(result.status === 0).toBe(passes);
   });
 
   it('marks inputs as verified only from a full run, after the commit tags exist', () => {

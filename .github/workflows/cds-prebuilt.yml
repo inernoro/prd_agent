@@ -216,8 +216,10 @@ jobs:
     if: needs.prepare.outputs.reuse != 'true'
     # 浏览器验收与管理端使用同一受支持LTS，避免新runner字体依赖安装超时。
     runs-on: ubuntu-24.04
-    # 冷缓存时先构建候选镜像，再给同一份产物的浏览器验收留足 10 分钟。
+    # 冷缓存打包和同一份产物的十分钟浏览器验收共用此作业。
     timeout-minutes: 20
+    env:
+      CDS_WEB_SMOKE_CONTAINER: cds-web-smoke-${{ github.run_id }}-${{ github.run_attempt }}
     permissions:
       contents: read
       packages: write
@@ -275,6 +277,18 @@ jobs:
           }
           JSON
           printf '%s\n' "$GITHUB_SHA" > cds/web/dist/.build-sha
+
+      - name: Start pinned browser acceptance for the stamped web build
+        timeout-minutes: 10
+        run: |
+          mkdir -p "$RUNNER_TEMP/cds-web-evidence"
+          docker run --detach --name "$CDS_WEB_SMOKE_CONTAINER" --init --shm-size=1g \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA -e RUNNER_TEMP=/evidence \
+            -v "$GITHUB_WORKSPACE/cds:/checkout/cds" -w /checkout \
+            -v "$GITHUB_WORKSPACE/cds/web/dist:/checkout/cds/web/dist:ro" \
+            -v "$RUNNER_TEMP/cds-web-evidence:/evidence" \
+            mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a \
+            timeout -k 5s 10m bash cds/scripts/verify-prebuilt-web.sh
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -344,19 +358,6 @@ jobs:
 
       - name: Smoke CDS preview runtime
         run: |
-          # Both checks run against these exact build outputs. Start the web smoke
-          # alongside container readiness, then require both exit codes before pushing.
-          # The visual assertions use the release's pinned Chromium and OS fonts.
-          # Mount the same web/dist and dependencies that produced the image.
-          mkdir -p "$RUNNER_TEMP/cds-web-evidence"
-          timeout -k 5s 10m docker run --rm --init --shm-size=1g \
-            --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA -e RUNNER_TEMP=/evidence \
-            -v "$GITHUB_WORKSPACE/cds:/checkout/cds" -w /checkout \
-            -v "$RUNNER_TEMP/cds-web-evidence:/evidence" \
-            mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a \
-            bash cds/scripts/verify-prebuilt-web.sh > "$RUNNER_TEMP/cds-web-smoke.log" 2>&1 &
-          web_check=$!
-          trap 'kill "$web_check" 2>/dev/null || true; wait "$web_check" 2>/dev/null || true' EXIT
           docker run --pull=never --rm -i --entrypoint sh \
             ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }} -e <<'OPENSSL_SMOKE'
           set -eu
@@ -373,20 +374,35 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}
           python3 cds/scripts/smoke-preview-runtime.py http://127.0.0.1:19900
           node cds/scripts/smoke-preview-workspaces.mjs http://127.0.0.1:19900
-          if ! wait "$web_check"; then
-            cat "$RUNNER_TEMP/cds-web-smoke.log"
+
+      - name: Require successful browser acceptance before promotion
+        run: |
+          # docker wait prints the container exit code. Its own exit code only covers the daemon request.
+          status=$(docker wait "$CDS_WEB_SMOKE_CONTAINER")
+          if [[ "$status" != 0 ]]; then
+            echo "CDS web acceptance exited with status $status" >&2
             exit 1
           fi
-          trap - EXIT
-
 
       - name: Push CDS preview candidate
         if: success()
         run: docker push ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}
 
+      - name: Collect pinned browser logs
+        if: always()
+        run: |
+          if docker container inspect "$CDS_WEB_SMOKE_CONTAINER" >/dev/null 2>&1; then
+            # On an earlier packaging failure, finish writing evidence before archiving it.
+            docker stop --time 2 "$CDS_WEB_SMOKE_CONTAINER" >/dev/null
+            docker inspect --format 'Browser acceptance {{.State.StartedAt}} to {{.State.FinishedAt}} (exit {{.State.ExitCode}})' "$CDS_WEB_SMOKE_CONTAINER"
+            docker logs --timestamps "$CDS_WEB_SMOKE_CONTAINER" > "$RUNNER_TEMP/cds-web-smoke.log" 2>&1
+          fi
+
       - name: Preview smoke logs
         if: failure()
-        run: docker logs cds-preview-smoke 2>&1 || true
+        run: |
+          docker logs cds-preview-smoke 2>&1 || true
+          if [[ -f "$RUNNER_TEMP/cds-web-smoke.log" ]]; then cat "$RUNNER_TEMP/cds-web-smoke.log"; fi
 
       - name: Archive loading acceptance failure
         if: failure()
@@ -398,9 +414,11 @@ jobs:
             ${{ runner.temp }}/cds-web-smoke.log
           retention-days: 7
 
-      - name: Remove preview smoke container
+      - name: Remove smoke containers
         if: always()
-        run: docker rm -f cds-preview-smoke 2>/dev/null || true
+        run: |
+          docker rm -f "$CDS_WEB_SMOKE_CONTAINER" 2>/dev/null || true
+          docker rm -f cds-preview-smoke 2>/dev/null || true
 
       # 标准运行镜像保留仓库既有用户与工作目录；仅显式验收时发布。
       # 不改变预览实例的环境隔离，也不在部署端绕过提交一致性门禁。
