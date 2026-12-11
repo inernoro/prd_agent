@@ -56,7 +56,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
@@ -6699,7 +6699,8 @@ def _pending_identity_request(host: str, repository: str) -> dict[str, Any]:
 
 
 def _new_device_request(args: argparse.Namespace, host: str, repository: str, project_hint: str,
-                        deadline: float) -> dict[str, Any]:
+                        deadline: float, save_ticket: Callable[[dict[str, Any]], dict[str, Any]],
+                        clear_ticket: Callable[[], None]) -> dict[str, Any]:
     expected_id = getattr(args, "user_id", None)
     payload = {
         "repository": repository, "agentName": str(getattr(args, "agent", "Agent") or "Agent"), "selfService": True,
@@ -6761,9 +6762,8 @@ def _new_device_request(args: argparse.Namespace, host: str, repository: str, pr
         body = start_request()
         if body.get("mode") != "local":
             return body  # Compatibility with an older CDS that only supports device codes.
-        request_path = "/api/identity-connections/" + urllib.parse.quote(str(body["requestId"]), safe="")
-        cancel_headers = {"X-Poll-Token": body["pollToken"]}
         try:
+            save_ticket({**body, "listenerPort": listener.server_port})
             url = urllib.parse.urlsplit(str(body.get("confirmationUrl") or ""))
             authority = urllib.parse.urlsplit(host)
             if (url.scheme != "https" or url.netloc.lower() != authority.netloc.lower()
@@ -6781,9 +6781,20 @@ def _new_device_request(args: argparse.Namespace, host: str, repository: str, pr
                 die("等待浏览器确认超时。请在本机重跑；浏览器不在同一台设备时，加 --device-code。", code=2)
             return {**body, "callbackCode": code, "codeVerifier": verifier}
         finally:
-            if not code:
-                _request("POST", request_path + "/cancel", body={}, timeout=3, extra_headers=cancel_headers,
-                         fatal_network_errors=False, follow_redirects=False)
+            if not code and _cancel_device_request(body):
+                clear_ticket()
+
+
+def _cancel_device_request(body: dict[str, Any]) -> bool:
+    path = "/api/identity-connections/" + urllib.parse.quote(str(body["requestId"]), safe="")
+    headers = {"X-Poll-Token": str(body["pollToken"])}
+    status, _, _ = _request("POST", path + "/cancel", body={}, timeout=3, extra_headers=headers,
+                            fatal_network_errors=False, follow_redirects=False)
+    if status == 409:  # The previous process may have cancelled before clearing the local record.
+        status, result, _ = _request("GET", path, timeout=3, extra_headers=headers,
+                                     fatal_network_errors=False, follow_redirects=False)
+        return status in (404, 410) or (status == 200 and isinstance(result, dict) and result.get("status") == "cancelled")
+    return status in (200, 404, 410)
 
 
 def _connect_original_identity(args: argparse.Namespace, host: str, repository: str, project_hint: str = "") -> None:
@@ -6804,13 +6815,31 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
         expected = getattr(args, "user_id", None)
         if body and expected and body.get("expectedAccountId") != expected:
             die("有一条接入仍在进行，归属账号不同。请先完成原接入或等待它过期。", code=2)
-        if not body:
-            body = _new_device_request(args, host, repository, project_hint, deadline)
-            body = {**body, "host": host, "repository": _repository_identity(repository), "projectHint": project_hint,
-                    "expectedAccountId": getattr(args, "user_id", None), "expires": time.time() + 15 * 60}
+        def clear_ticket() -> None:
+            try: os.unlink(ticket_path)
+            except FileNotFoundError: pass
+
+        def save_ticket(ticket: dict[str, Any]) -> dict[str, Any]:
+            saved = {**ticket, "host": host, "repository": _repository_identity(repository),
+                     "projectHint": project_hint, "expectedAccountId": expected, "expires": time.time() + 15 * 60}
             _exclude_local_path(_workspace_root(), "/.cds/identity-recovery.json")
             _exclude_local_path(_workspace_root(), "/.cds/*.tmp")
-            _write_private_json(ticket_path, body)
+            _write_private_json(ticket_path, saved)
+            return saved
+
+        if body.get("mode") == "local" and not body.get("callbackCode"):
+            # Avoid cancelling a concurrent CLI that still owns this loopback port.
+            with socket.socket() as probe:
+                try:
+                    probe.bind(("127.0.0.1", int(body["listenerPort"])))
+                except (OSError, KeyError, ValueError, TypeError, OverflowError):
+                    die("本工作区已有接入正在等待确认。请返回原命令，或等待原接入结束后再重跑。", code=2)
+                if not _cancel_device_request(body):
+                    die("暂时无法清理上一次接入，请稍后重跑原命令。", code=2)
+                clear_ticket()
+            body = {}
+        if not body:
+            body = save_ticket(_new_device_request(args, host, repository, project_hint, deadline, save_ticket, clear_ticket))
         path = "/api/identity-connections/" + urllib.parse.quote(str(body["requestId"]))
         headers = {"X-Poll-Token": str(body["pollToken"])}
         local = body.get("mode") == "local"
@@ -6834,10 +6863,6 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
             print(f"设备接入申请 {body['requestId']} 已提交。请系统所有者打开 "
                   f"{host}/cds-settings?accountView=recovery#users，在「设备接入与身份恢复」核对原账号和原项目。"
                   "申请有效期 15 分钟，无需复制密钥。", file=sys.stderr)
-
-        def clear_ticket() -> None:
-            try: os.unlink(ticket_path)
-            except FileNotFoundError: pass
 
         def reuse_saved_receipt() -> bool:
             local = _read_local_credentials_file()
