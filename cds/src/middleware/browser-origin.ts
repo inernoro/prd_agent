@@ -3,6 +3,7 @@ import { CDS_BROWSER_COOKIE_NAMES, readBrowserCookie } from '../services/browser
 
 const loginNavigation = /^\/api\/(?:oidc\/auth(?:\/[A-Za-z0-9_-]+)?|hosted-sso\/interaction\/[A-Za-z0-9_-]+|auth\/github\/(?:login|callback)|auth\/sso\/start)$/;
 const loginMutation = /^\/api\/(?:login|auth\/(?:login|bootstrap|sso\/exchange))\/?$/i;
+const reportImage = /^\/api\/reports\/assets\/[a-f0-9]{64}\.(?:png|jpe?g|gif|webp|svg)\/?$/i;
 
 function originOf(value: string | undefined): string | undefined {
   if (!value) return undefined;
@@ -23,7 +24,16 @@ export function protectControlBrowser(authority: URL): RequestHandler {
     res.set('X-Frame-Options', 'SAMEORIGIN');
     res.set('X-Content-Type-Options', 'nosniff');
     if (!/^\/api(?:\/|$)/i.test(req.path)) { next(); return; }
-    res.set('Cross-Origin-Resource-Policy', 'same-origin');
+    const publicReportImage = req.method === 'GET' && reportImage.test(req.path);
+    res.set('Cross-Origin-Resource-Policy', publicReportImage ? 'cross-origin' : 'same-origin');
+    const mode = req.get('sec-fetch-mode');
+    if (publicReportImage) {
+      // A report srcdoc is sandboxed and sends cross-origin image requests.
+      // Keep the exception limited to embedding the existing public image.
+      res.vary('Sec-Fetch-Mode');
+      res.vary('Sec-Fetch-Dest');
+      if (mode === 'no-cors' && req.get('sec-fetch-dest') === 'image') { next(); return; }
+    }
 
     const origin = req.get('origin');
     const referer = originOf(req.get('referer'));
@@ -31,7 +41,6 @@ export function protectControlBrowser(authority: URL): RequestHandler {
     const external = source === 'same-site' || source === 'cross-site'
       || Boolean(origin && origin !== authority.origin) || Boolean(referer && referer !== authority.origin);
     const sameOrigin = origin === authority.origin || referer === authority.origin || source === 'same-origin';
-    const mode = req.get('sec-fetch-mode');
     const navigation = req.method === 'GET'
       && (mode === 'navigate' && req.get('sec-fetch-dest') === 'document' || !mode && !origin);
     const cookieAuth = CDS_BROWSER_COOKIE_NAMES.some(name => readBrowserCookie(req.get('cookie'), name) !== undefined);
