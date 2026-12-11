@@ -548,7 +548,10 @@ def test_display_rename_keeps_original_creation_command_reusable(workspace, monk
     assert context["creationSlug"] == "demo"
 
 
-def test_interrupted_local_connect_cancels_original_ticket_before_starting_again(workspace, monkeypatch):
+@pytest.mark.parametrize("old_account", [None, "member-a", "member-b"])
+@pytest.mark.parametrize("was_rejected", [False, True])
+def test_interrupted_local_connect_retires_original_ticket_before_starting_again(
+        workspace, monkeypatch, old_account, was_rejected):
     host = "https://cds.example"
     repository = "git@github.com:example/original.git"
     monkeypatch.setattr(cdscli, "_origin_repository", lambda: repository)
@@ -557,10 +560,12 @@ def test_interrupted_local_connect_cancels_original_ticket_before_starting_again
     calls = []
     def request(method, endpoint, **kwargs):
         calls.append(endpoint)
-        assert method == "POST"
-        assert endpoint == "/api/identity-connections/ic_old/cancel"
         assert kwargs["extra_headers"] == {"X-Poll-Token": "private-poll"}
-        return 200, {"cancelled": True}, {}
+        if method == "GET":
+            assert was_rejected and endpoint == "/api/identity-connections/ic_old"
+            return 200, {"status": "rejected"}, {}
+        assert method == "POST" and endpoint == "/api/identity-connections/ic_old/cancel"
+        return (409, {"error": "request_unavailable"}, {}) if was_rejected else (200, {"cancelled": True}, {})
 
     def start(*_args):
         assert not path.exists()
@@ -576,7 +581,7 @@ def test_interrupted_local_connect_cancels_original_ticket_before_starting_again
         cdscli._write_private_json(str(path), {
             "host": host, "repository": cdscli._repository_identity(repository),
             "requestId": "ic_old", "pollToken": "private-poll", "mode": "local",
-            "listenerPort": listener.getsockname()[1], "expectedAccountId": "member-a",
+            "listenerPort": listener.getsockname()[1], "expectedAccountId": old_account,
             "expires": time.time() + 120,
         })
         code, output = run_command(args)
@@ -585,7 +590,10 @@ def test_interrupted_local_connect_cancels_original_ticket_before_starting_again
 
     code, _ = run_command(args)
     assert code == 0 and not path.exists()
-    assert calls == ["/api/identity-connections/ic_old/cancel", "start-new"]
+    expected_calls = ["/api/identity-connections/ic_old/cancel"]
+    if was_rejected:
+        expected_calls.append("/api/identity-connections/ic_old")
+    assert calls == [*expected_calls, "start-new"]
 
 
 @pytest.mark.parametrize('explicit', [True, False, 'empty-ticket'])
