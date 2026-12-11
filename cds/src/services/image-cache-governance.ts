@@ -195,7 +195,12 @@ export class ImageCacheGovernance {
     const run = async () => {
       if (dryRun) return this.request('preview', { references: this.options.protectedReferences() });
       await this.publish();
-      const preview = await this.request('preview', { references: this.options.protectedReferences() });
+      const references = this.options.protectedReferences();
+      let preview = await this.request('preview', { references });
+      if (preview.catalogError && this.options.diskReserveBytes) {
+        preview = await this.request('preview', { references, knownBatch: true });
+      }
+      if (preview.catalogError) return preview;
       const batch: any[] = preview.nextBatch || [];
       const audit = createExternalResponseAudit(this.options.audit, { projectId: '__system', remoteProjectId: 'registry', policy: 'host-image-cache', dryRun: false },
         { source: 'image-cache-registry-audit', action: 'image-cache.registry.response', message: '镜像回收 registry 清单一致性证据' });
@@ -206,6 +211,7 @@ export class ImageCacheGovernance {
         } catch { failed.push({ identity:item.identity, reason:'registry 清单或持久审计未确认，已保留' }); }
       }
       const report = await this.request('reconcile', () => ({ maxRemovals:2, targetIdentities:batch.filter(item=>!failed.some(f=>f.identity===item.identity)).map(item=>item.identity), attemptedIdentities:batch.map(item=>item.identity), registryProofs:proofs,
+        ...(preview.knownBatch ? { knownBatch: true, scanCursor: preview.scanCursor } : {}),
         registryAuditId:audit.operationId, references:this.options.protectedReferences(),...(executionId?{executionId}:{}) }));
       const retainedFailures=failed.filter(f=>!report.held.some((row:any)=>row.identity===f.identity));
       report.pending=report.pending.filter((id:string)=>!retainedFailures.some(f=>f.identity===id));report.counts.pending=report.pending.length;
