@@ -2,7 +2,8 @@
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { buildZipPagePreview, resolveZipPath } from './zipPagePreview';
+import { resolveZipPath } from '@/lib/resolveZipPath';
+import { buildZipPagePreview } from './zipPagePreview';
 import { decideHomepage, readZipFiles, type ZipFileEntry } from './zipPages';
 
 // jsdom 的 Blob 没有 arrayBuffer，压缩包读写都要它

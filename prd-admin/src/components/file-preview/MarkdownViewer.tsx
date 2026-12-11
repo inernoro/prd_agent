@@ -234,7 +234,9 @@ function MarkdownViewerBase({ content, compact = false }: {
             h5: mkHeading('h5'),
             h6: mkHeading('h6'),
             p: ({ children }) => <p className="my-3.5 whitespace-pre-wrap break-words" style={{ color: 'var(--text-secondary, var(--text-secondary))' }}>{children}</p>,
-            a: ({ href, children }) => {
+            a: ({ href, id, children }) => {
+              // 保留净化器处理过的文档锚点，例如 <a id="case-001"></a>。
+              if (!href && id) return <span id={id}>{children}</span>;
               // 双链 [[xxx]] → #wikilink/ hash 锚（preprocessWikilinks 转出）。
               // 必须放在通用 # 锚点分支之前，否则会被当成 in-page anchor 处理。
               if (href && href.startsWith('#wikilink/')) {
