@@ -30,7 +30,12 @@ export function canManageAccountScope(state: StateService | undefined, actor: im
   return assigned.length ? assigned.every(row => scope.has(row.projectId)) : target.createdByAccountId === actor.id;
 }
 
+export function memberDeviceScope(req: unknown): { projectId: string; principalId: string } | undefined {
+  return (req as { cdsMemberDevice?: { projectId: string; principalId: string } } | undefined)?.cdsMemberDevice;
+}
+
 export function isScopedHuman(req: unknown): boolean {
+  if (memberDeviceScope(req)) return true;
   // Ticket SSO is synthesized by verified authentication middleware, not a
   // persisted account that the owner can grant. Preserve its existing project
   // access without treating it as a system owner or creating a new role map.
@@ -187,6 +192,13 @@ export function supportsHumanProjectGrant(project: Project | undefined): project
 
 export function canHumanAccessProject(req: unknown, state: StateService, projectId: string): boolean {
   if (!isScopedHuman(req)) return true;
+  const device = memberDeviceScope(req);
+  if (device) {
+    return device.projectId === projectId && supportsHumanProjectGrant(state.getProject(projectId))
+      && !isHumanProjectGrantUpdatePending(state, device.principalId)
+      && state.getPrincipal(device.principalId)?.status === 'active'
+      && hasActiveGrant(state.getProjectGrants(), device.principalId, projectId);
+  }
   const cluster = trustedClusterIdentity(req);
   if (cluster) return cluster.humanProjects?.includes(projectId) === true;
   const user = (req as { cdsUser?: { id: string; status?: string } }).cdsUser;
