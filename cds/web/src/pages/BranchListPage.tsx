@@ -1667,7 +1667,7 @@ function closePreviewTarget(target: PreviewTarget): void {
 
 // 先请求列表，再预热包含日志、数据工作台和配置编辑器的详情抽屉。
 const loadBranchDrawer = () => import('@/components/BranchDetailDrawer');
-const BranchDetailDrawer = lazy(() => loadBranchDrawer()
+const LazyBranchDetailDrawer = lazy(() => loadBranchDrawer()
   .then(({ BranchDetailDrawer }) => ({ default: BranchDetailDrawer })));
 function warmBranchDrawer() {
   void loadBranchDrawer().catch(() => { /* 实际打开失败时交给路由错误边界 */ });
@@ -3018,20 +3018,42 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     navigate(`/branch-relations/${encodeURIComponent(branchId)}`, { state: token ? { relationReturn: token } : undefined });
   }, [projectId, activeTagFilter, showArchived, selectedBranchIds, relationActor, location.key, navigate]);
 
-  const openBranchDetail = useCallback((branchId: string) => {
+  // 首次渲染 React.lazy 即便命中浏览器缓存也会挂起。先取回组件，再同步挂载，
+  // 让相机过渡捕获真实抽屉。深链、任务恢复等没有相机过渡的入口仍走 Suspense。
+  const [readyDrawer, setReadyDrawer] = useState<Awaited<ReturnType<typeof loadBranchDrawer>>['BranchDetailDrawer']>();
+  const BranchDetailDrawer = readyDrawer ?? LazyBranchDetailDrawer;
+  const drawerRequest = useRef(0);
+  useEffect(() => () => { drawerRequest.current++; }, [location.key]);
+  const showDrawer = useCallback(async (branchId: string, show: () => void) => {
+    const request = ++drawerRequest.current;
     const source = document.querySelector(`[data-branch-card-id="${CSS.escape(branchId)}"]`);
-    runSurfaceMotion(() => flushSync(() => { setDetailDrawerResourceFocus(null); setDetailDrawerBranchId(branchId); }), source, false, true);
+    // 加载失败则交给 lazy 的现有错误边界处理；慢网下不冻结整个视图。
+    const module = await loadBranchDrawer().catch(() => null);
+    if (request !== drawerRequest.current || (source && !source.isConnected)) return;
+    runSurfaceMotion(() => flushSync(() => {
+      if (request !== drawerRequest.current) return;
+      if (module) setReadyDrawer(() => module.BranchDetailDrawer);
+      show();
+    }), source, false, true);
   }, []);
 
-  const openBranchResourcePanel = useCallback((branch: BranchSummary, resource: BranchResource) => {
-    const source = document.querySelector(`[data-branch-card-id="${CSS.escape(branch.id)}"]`);
-    runSurfaceMotion(() => flushSync(() => { setDetailDrawerResourceFocus({
-      resourceId: resource.id,
-      detailTab: resource.kind === 'app' ? 'logs' : 'data',
-      directWorkbench: resource.kind === 'database',
+  const openBranchDetail = useCallback((branchId: string) => {
+    void showDrawer(branchId, () => {
+      setDetailDrawerResourceFocus(null);
+      setDetailDrawerBranchId(branchId);
     });
-    setDetailDrawerBranchId(branch.id); }), source, false, true);
-  }, []);
+  }, [showDrawer]);
+
+  const openBranchResourcePanel = useCallback((branch: BranchSummary, resource: BranchResource) => {
+    void showDrawer(branch.id, () => {
+      setDetailDrawerResourceFocus({
+        resourceId: resource.id,
+        detailTab: resource.kind === 'app' ? 'logs' : 'data',
+        directWorkbench: resource.kind === 'database',
+      });
+      setDetailDrawerBranchId(branch.id);
+    });
+  }, [showDrawer]);
 
   const deployBranch = useCallback(async (
     branch: BranchSummary,
