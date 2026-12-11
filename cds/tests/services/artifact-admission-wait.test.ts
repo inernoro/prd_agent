@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beginSelfUpdateDrain, endSelfUpdateDrain } from '../../src/services/deploy-drain.js';
 import { BranchOperationCoordinator, pendingDeployBody } from '../../src/services/branch-operation-coordinator.js';
-import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh } from '../../src/services/artifact-admission-wait.js';
+import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck, wakeArtifactWaitersAfterDiagnosis } from '../../src/services/artifact-admission-wait.js';
 import type { DeploymentInputSnapshot } from '../../src/services/deployment-input.js';
 import type { ArtifactAdmission } from '../../src/services/artifact-admission.js';
 import type { BranchEntry } from '../../src/types.js';
@@ -105,5 +106,172 @@ describe('原任务的产物等待与领取', () => {
     expect(first).toBe(second); await first; expect(rounds).toBe(1); expect(checks).toBe(1);
     await requestArtifactWaitRefresh(coordinator); expect(checks).toBe(1);
     now += 30_000; await requestArtifactWaitRefresh(coordinator); expect(checks).toBe(2);
+  });
+});
+
+describe('精确镜像发布回执与等待复核', () => {
+  afterEach(() => { endSelfUpdateDrain(); vi.useRealTimers(); });
+
+  function watch(coordinator: BranchOperationCoordinator, inspect: () => Promise<ArtifactAdmission>) {
+    const targeted: boolean[] = [];
+    const dispatched: string[] = [];
+    registerArtifactWaitRefresher(coordinator, async targetKeys => {
+      const ready = await refreshArtifactWaiters({ coordinator, targetKeys, now: () => Date.now(), getBranch: id => ({ ...branch, id }),
+        containerService: { inspectDeploymentArtifacts: async (_profiles, _target, assertCurrent) => {
+          assertCurrent(); targeted.push(!!targetKeys);
+          return inspect();
+        } } });
+      dispatched.push(...ready.map(p => p.operationId));
+    });
+    return { targeted, dispatched };
+  }
+
+  const missing = { ...waiting, checkedAt: '2026-12-11', profileIds: ['api'] };
+  const ready: ArtifactAdmission = { ...waiting, state: 'ready', checkedAt: '2026-12-11' };
+
+  it('另一项核验已取快照时受理的新部署，旧轮结束立即初查，无需等下一次巡检', async () => {
+    vi.useFakeTimers();
+    const { coordinator, request, input } = fixture();
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const { targeted, dispatched } = watch(coordinator, async () => { await hold; return ready; });
+    const first = requestArtifactWaitRefresh(coordinator);
+    await vi.advanceTimersByTimeAsync(0);
+    const next = coordinator.begin({ ...request, branchId: 'next' }, { waitForArtifacts: true });
+    coordinator.rememberDeploymentInput(next.operationId, next.generation, input);
+    const second = requestArtifactWaitRefresh(coordinator);
+    expect(targeted).toEqual([false]);
+    release(); await Promise.all([first, second]);
+    expect(targeted).toEqual([false, false]);
+    expect(dispatched).toHaveLength(2); expect(dispatched[1]).toBe(next.operationId);
+  });
+
+  it('初查途中到达的重复回执合并成一次新鲜复核，保持原操作身份并且只派发一次', async () => {
+    vi.useFakeTimers();
+    const { coordinator, decision } = fixture();
+    const [{ pending }] = coordinator.getArtifactWaiters();
+    let finish!: (result: ArtifactAdmission) => void;
+    const first = new Promise<ArtifactAdmission>(resolve => { finish = resolve; });
+    let available = false;
+    const { targeted, dispatched } = watch(coordinator, async () => available ? ready : first);
+    const round = requestArtifactWaitRefresh(coordinator);
+    await vi.advanceTimersByTimeAsync(0);
+    scheduleArtifactRecheck(coordinator, pending, '9/1');
+    scheduleArtifactRecheck(coordinator, pending, '9/1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(targeted).toEqual([false]); expect(dispatched).toEqual([]);
+    available = true; finish(missing); await round;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(targeted).toEqual([false, true]);
+    expect(dispatched).toEqual([decision.operationId]);
+  });
+
+  it('既有 CI 对账只唤醒同项目、同分支、完整 SHA 一致的成功构建，缺镜像继续等待', async () => {
+    vi.useFakeTimers();
+    const { coordinator, decision } = fixture();
+    const current = { ...branch, ciTargetSha: target };
+    const repo = 'owned/api';
+    const state = { getBranch: () => current, getProject: () => ({
+      id: 'p', slug: 'p', name: 'p', kind: 'git' as const, createdAt: '', updatedAt: '',
+      githubRepoFullName: repo, githubInstallationId: 42,
+    }) };
+    const patch = { ciWorkflowConclusion: 'success', ciWorkflowRunUrl: `https://github.com/${repo}/actions/runs/123`,
+      ciDiagnosis: { code: 'result_unsynced' as const, title: '', message: '', checkedAt: '', targetSha: target, actionUrl: '', actionLabel: '' } };
+    let available = false;
+    const { targeted, dispatched } = watch(coordinator, async () => available ? ready : missing);
+    wakeArtifactWaitersAfterDiagnosis(coordinator, state, { ...current, id: 'other' }, repo, 42, patch);
+    wakeArtifactWaitersAfterDiagnosis(coordinator, state, { ...current, ciTargetSha: 'a'.repeat(40) }, repo, 42, patch);
+    wakeArtifactWaitersAfterDiagnosis(coordinator, state, current, repo, 91, patch);
+    wakeArtifactWaitersAfterDiagnosis(coordinator, state, current, repo, 42, { ...patch, ciWorkflowConclusion: 'failure' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(targeted).toEqual([]);
+    wakeArtifactWaitersAfterDiagnosis(coordinator, state, current, repo, 42, patch);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(targeted).toEqual([true]); expect(dispatched).toEqual([]);
+    available = true;
+    wakeArtifactWaitersAfterDiagnosis(coordinator, state, current, repo, 42,
+      { ...patch, ciWorkflowRunUrl: `https://github.com/${repo}/actions/runs/124` });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(targeted).toEqual([true, true]); expect(dispatched).toEqual([decision.operationId]);
+  });
+
+  it('无回执的缺失镜像只补查一次，未通过仍等待，常规巡检不受影响', async () => {
+    vi.useFakeTimers();
+    const { coordinator } = fixture();
+    const { targeted, dispatched } = watch(coordinator, async () => missing);
+    await requestArtifactWaitRefresh(coordinator);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(targeted).toEqual([false]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(targeted).toEqual([false, true]);
+    expect(dispatched).toEqual([]);
+    expect(coordinator.getArtifactWaiters()[0].input.artifactAdmission).toEqual(missing);
+    await requestArtifactWaitRefresh(coordinator);
+    expect(targeted).toEqual([false, true, false]);
+  });
+
+  it('重复成功回执不能反复重拉，另一个工作流可唤醒，仍缺镜像时受单任务上限约束', async () => {
+    vi.useFakeTimers();
+    const { coordinator } = fixture();
+    const [{ pending }] = coordinator.getArtifactWaiters();
+    const { targeted, dispatched } = watch(coordinator, async () => missing);
+    await requestArtifactWaitRefresh(coordinator);
+    for (const receipt of ['one', 'one', 'two', 'two', 'three', 'four', 'five']) {
+      scheduleArtifactRecheck(coordinator, pending, receipt);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(targeted).toEqual([false, true, true, true, true]);
+    expect(dispatched).toEqual([]);
+    expect(coordinator.isArtifactWaiterCurrent(pending)).toBe(true);
+  });
+
+  it('按 SHA 和原操作代次筛选后再限制单轮数量，目标之外的等待不参与抢占', async () => {
+    vi.useFakeTimers();
+    const { coordinator, input, request } = fixture();
+    for (let index = 1; index < 20; index++) {
+      const queued = coordinator.begin({ ...request, branchId: `other-${index}` }, { waitForArtifacts: true });
+      coordinator.rememberDeploymentInput(queued.operationId, queued.generation, input);
+    }
+    const sha = 'a'.repeat(40);
+    const queued = coordinator.begin({ ...request, branchId: 'late', commitSha: sha }, { waitForArtifacts: true });
+    coordinator.rememberDeploymentInput(queued.operationId, queued.generation,
+      { ...input, targetCommitSha: sha, artifactAdmission: { ...missing, targetCommitSha: sha } });
+    const [{ pending }] = coordinator.getArtifactWaiters(16, 0, { targetCommitSha: sha });
+    const { targeted, dispatched } = watch(coordinator, async () => ({ ...ready, targetCommitSha: sha }));
+    scheduleArtifactRecheck(coordinator, pending, '9/1');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(targeted).toEqual([true]);
+    expect(dispatched).toEqual([queued.operationId]);
+    expect(coordinator.getArtifactWaiterKeys()).toHaveLength(20);
+  });
+
+  it.each(['stop', 'drain', 'supersede'] as const)('回执到达后在领取前%s，不重查、不领取、不覆盖其他目标', async action => {
+    vi.useFakeTimers();
+    const { coordinator, input, request } = fixture();
+    const [{ pending }] = coordinator.getArtifactWaiters();
+    const { targeted, dispatched } = watch(coordinator, async () => ready);
+    scheduleArtifactRecheck(coordinator, pending, '9/1');
+    if (action === 'stop') coordinator.cancelBranch('b', 'stop');
+    if (action === 'drain') beginSelfUpdateDrain(Date.now());
+    if (action === 'supersede') {
+      const next = 'a'.repeat(40);
+      const decision = coordinator.begin({ ...request, commitSha: next }, { waitForArtifacts: true });
+      coordinator.rememberDeploymentInput(decision.operationId, decision.generation,
+        { ...input, targetCommitSha: next, artifactAdmission: { ...waiting, targetCommitSha: next } });
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(targeted).toEqual([]); expect(dispatched).toEqual([]);
+  });
+
+  it('复核完成前进入排空，已通过的镜像不能领取，原任务留待后续巡检', async () => {
+    vi.useFakeTimers();
+    const { coordinator } = fixture();
+    const [{ pending }] = coordinator.getArtifactWaiters();
+    const { targeted, dispatched } = watch(coordinator, async () => { beginSelfUpdateDrain(Date.now()); return ready; });
+    scheduleArtifactRecheck(coordinator, pending, '9/1');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(targeted).toEqual([true]); expect(dispatched).toEqual([]);
+    expect(coordinator.isArtifactWaiterCurrent(pending)).toBe(true);
   });
 });

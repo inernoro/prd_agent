@@ -491,6 +491,8 @@ export interface GitHubWorkflowRunEvent {
     /** 触发该 run 的 workflow 文件路径（如 `.github/workflows/branch-image.yml`）。 */
     path?: string;
     head_branch?: string;
+    head_repository?: { full_name?: string } | null;
+    run_attempt?: number;
     head_sha?: string;
     status?: string;
     conclusion?: string | null;

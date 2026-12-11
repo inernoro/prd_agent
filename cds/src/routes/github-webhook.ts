@@ -37,6 +37,8 @@ import {
   classifyWebhookNoise,
   type WebhookNoiseStats,
 } from '../services/github-webhook-noise.js';
+import { wakeArtifactWaitersAfterWorkflow } from '../services/artifact-admission-wait.js';
+import type { BranchOperationCoordinator } from '../services/branch-operation-coordinator.js';
 import type { StateService } from '../services/state.js';
 import { projectIdentityResponse, projectIdentityActorFromRequest } from '../services/project-identity-history.js';
 import type { GithubWebhookDelivery, GithubAppWhitelistSettings } from '../types.js';
@@ -51,6 +53,7 @@ import {
 import {
   GitHubWebhookDispatcher,
   type WebhookDispatchResult,
+  type GitHubWorkflowRunEvent,
 } from '../services/github-webhook-dispatcher.js';
 import {
   evaluateGitHubOwner,
@@ -74,6 +77,7 @@ import { resolveProjectScope } from '../services/project-scope.js';
 
 export interface GitHubWebhookRouterDeps {
   stateService: StateService;
+  branchOperationCoordinator?: BranchOperationCoordinator;
   /**
    * 发布中心「自动发布规则」的触发钩子，由 server 接 ScheduledJobService.runPushRules。
    * 不接就等于整条规则链路静默失效，所以 tests/services 有一条接线守卫盯着。
@@ -509,6 +513,15 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
         message: (err as Error).message,
       });
       return;
+    }
+
+    if (eventName === 'workflow_run' && deps.branchOperationCoordinator && config.mode !== 'executor') {
+      try {
+        wakeArtifactWaitersAfterWorkflow(deps.branchOperationCoordinator, stateService, payload as GitHubWorkflowRunEvent);
+      } catch {
+        // 提前复核异常时仍保留原巡检和 dispatcher 已返回的正常部署请求。
+        console.warn(`[webhook] 镜像等待复核调度失败，等待巡检 (delivery=${deliveryId || '?'})`);
+      }
     }
 
     /*

@@ -5,7 +5,7 @@ import { BranchLifecycleService, stopBranchForLifecycle } from './services/branc
 import { inspectionHealthDocument } from './services/project-inspections.js';
 import { createProjectInspectionsRouter } from './routes/project-inspections.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
-import { requestArtifactWaitRefresh } from './services/artifact-admission-wait.js';
+import { requestArtifactWaitRefresh, wakeArtifactWaitersAfterDiagnosis } from './services/artifact-admission-wait.js';
 import { AlarmRelay, registerAlarmRelayRoutes } from './services/alarm-relay.js';
 import { identityForAlarm } from './services/alarm-identity.js';
 import { resumeMaintenanceDeploys, unresolvedWebhookDispatches } from './services/webhook-maintenance-retry.js';
@@ -5548,6 +5548,9 @@ function startCiWaitWatchdog(): ReturnType<typeof setInterval> {
             stateService.updateBranchGithubMeta(b.id, patch);
             stateService.save();
             branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: b.id, projectId: b.projectId, patch, ts: nowIso() } });
+            if (config.mode !== 'executor' && patch.ciDiagnosis?.code === 'result_unsynced') {
+              wakeArtifactWaitersAfterDiagnosis(branchOperationCoordinator, stateService, fresh, repository, installationId, patch);
+            }
             if (previousStatus === 'waiting' && patch.ciImageStatus === 'failed') {
               void ciWaitCheckRunRunner?.concludeWithoutDeploy(fresh, { conclusion: 'failure',
                 title: patch.ciDiagnosis?.title || 'CI image unavailable', summary: patch.ciImageError || '' }).catch(() => {});

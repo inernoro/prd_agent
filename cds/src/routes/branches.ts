@@ -3226,8 +3226,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return { ...result, executorId: executor.id };
   }
 
-  if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async () => {
-    const ready = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService,
+  if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async targetKeys => {
+    const ready = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService, targetKeys,
       getBranch: id => stateService.getBranch(id), inspect: (pending, input, entry, assertCurrent) =>
         inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent),
       onChecked: (pending, previous, result) => {
