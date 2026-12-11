@@ -23,6 +23,7 @@ const CdsSettingsPage = lazy(() => import('@/pages/CdsSettingsPage').then((m) =>
 const PersonalSettingsPage = lazy(() => import('@/pages/PersonalSettingsPage').then((m) => ({ default: m.PersonalSettingsPage })));
 const HelloPage = lazy(() => import('@/pages/HelloPage').then((m) => ({ default: m.HelloPage })));
 const LoginPage = lazy(() => import('@/pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const DeviceConnectPage = lazy(() => import('@/pages/DeviceConnectPage').then((m) => ({ default: m.DeviceConnectPage })));
 const TicketSsoPage = lazy(() => import('@/pages/LoginPage').then((m) => ({ default: m.TicketSsoPage })));
 const PreviewAccessPage = lazy(() => import('@/pages/PreviewAccessPage').then(m => ({ default: m.PreviewAccessPage })));
 const PreviewPreparingPage = lazy(() => import('@/pages/PreviewPreparingPage').then((m) => ({ default: m.PreviewPreparingPage })));
@@ -276,6 +277,7 @@ export function App(): JSX.Element {
             {/* 独立页面:营销首页 / 登录 / 预览过渡 / 基建演示,不带控制台外壳。 */}
             <Route path="/" element={<HomePage />} />
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/connect-device" element={<DeviceConnectPage />} />
             <Route path="/preview-access" element={<PreviewAccessPage />} />
             <Route path="/auth/sso" element={<TicketSsoPage />} />
             <Route path="/preview-preparing" element={<PreviewPreparingPage />} />

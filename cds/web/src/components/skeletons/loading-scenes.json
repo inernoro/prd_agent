@@ -155,6 +155,14 @@
     "scope": "standalone"
   },
   {
+    "route": "/connect-device",
+    "name": "设备接入",
+    "page": "pages/DeviceConnectPage.tsx",
+    "kind": "auth",
+    "workspace": "standalone",
+    "scope": "standalone"
+  },
+  {
     "route": "/preview-access",
     "name": "分支预览访问",
     "page": "pages/PreviewAccessPage.tsx",

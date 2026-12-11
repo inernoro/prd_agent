@@ -12,6 +12,19 @@ import { principalRecoveryBlock, recoveryMessage } from '../services/access-reco
 import { mintUserCredentialPlaintext, mintProjectCredentialPlaintext } from './identity.js';
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+const proofPattern = /^[A-Za-z0-9_-]{43}$/;
+function matchesSecret(actual: string, expected: string): boolean {
+  return actual.length === expected.length && timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
+function hasLoopbackProof(req: Request, r: IdentityConnection): boolean {
+  const local = r.loopback;
+  if (!local) return true;
+  const code = req.get('x-cds-device-code') ?? '';
+  const verifier = req.get('x-cds-device-verifier') ?? '';
+  return Boolean(local.codeHash && proofPattern.test(code) && proofPattern.test(verifier)
+    && matchesSecret(hash(code), local.codeHash)
+    && matchesSecret(createHash('sha256').update(verifier).digest('base64url'), local.challenge));
+}
 const id = (prefix: string) => prefix + randomBytes(12).toString('hex');
 const live = (r: IdentityConnection) => Date.parse(r.expiresAt) > Date.now();
 function encrypt(payload: object, token: string, requestId: string): NonNullable<IdentityConnection['envelope']> {
@@ -26,8 +39,8 @@ function decrypt(r: IdentityConnection, token: string): object {
   return JSON.parse(Buffer.concat([cipher.update(Buffer.from(e.ciphertext, 'hex')), cipher.final()]).toString());
 }
 
-export function createIdentityConnectionsRouter({ stateService: state, authService: auth }: {
-  stateService: StateService; authService: AuthService;
+export function createIdentityConnectionsRouter({ stateService: state, authService: auth, publicOrigin }: {
+  stateService: StateService; authService: AuthService; publicOrigin?: URL | null;
 }): Router {
   const router = Router(); const issuing = new Set<string>(); const deciding = new Set<string>();
   const owner = (req: Request, res: Response): boolean => {
@@ -56,20 +69,116 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       || (!hasActiveGrant(state.getProjectGrants(), principalId, r.projectId) ? 'project-access-revoked' : undefined);
   }
 
+  async function approve(r: IdentityConnection, req: Request, userId: string, projectId: string,
+    updates: Pick<IdentityConnection, 'accountProposals' | 'loopback'> = {}): Promise<void> {
+    const priorLoopback = r.loopback;
+    try {
+      state.updateIdentityConnection(r.id, { status: 'approved', userId, principalId: humanPrincipalId(userId),
+        projectId, decidedAt: new Date().toISOString(), decidedBy: actor(req),
+        approvedByAccountId: verifiedHumanAccountId(req), ...updates });
+      await state.flush();
+    } catch (error) {
+      Object.assign(r, { status: 'pending', userId: undefined, principalId: undefined, projectId: undefined,
+        decidedAt: undefined, decidedBy: undefined, approvedByAccountId: undefined, accountProposals: undefined, loopback: priorLoopback });
+      try { state.save(); } catch { /* 原存储错误仍由统一处理器返回。 */ }
+      throw error;
+    }
+  }
+
+  router.post('/identity/connections/:id/self-confirm', async (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    const accountId = verifiedHumanAccountId(req);
+    if (!accountId) {
+      res.status(401).json({ error: 'personal_account_required' }); return;
+    }
+    if (!publicOrigin || req.get('origin') !== publicOrigin.origin || req.get('host')?.toLowerCase() !== publicOrigin.host
+      || req.get('x-cds-internal') === '1' || req.get('x-cds-source-host')) {
+      res.status(403).json({ error: 'control_origin_required' }); return;
+    }
+    const r = state.getIdentityConnections().find(row => row.id === req.params.id);
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    if (!r || (!r.loopback && (!r.confirmationCodeHash || !/^[a-f0-9]{16}$/.test(code)
+      || !matchesSecret(hash(code), r.confirmationCodeHash)))) {
+      res.status(403).json({ error: 'invalid_device_confirmation' }); return;
+    }
+    const approving = req.body?.approve === true;
+    if (r.status !== 'pending' || !live(r) || (approving && deciding.has(r.id))) {
+      res.status(409).json({ error: 'request_unavailable' }); return;
+    }
+    if (r.expectedAccountId && r.expectedAccountId !== accountId) {
+      res.status(403).json({ error: 'device_account_mismatch' }); return;
+    }
+    if (approving) deciding.add(r.id);
+    try {
+      const account = await auth.findUserById(accountId);
+      const matches = candidates(r).filter(project => hasActiveGrant(state.getProjectGrants(), humanPrincipalId(accountId), project.id));
+      const project = matches.length === 1 ? matches[0] : undefined;
+      if (!account || !project || await block({ ...r, userId: accountId, projectId: project.id })) {
+        res.status(403).json({ error: 'device_project_access_required' }); return;
+      }
+      if (r.status !== 'pending' || !live(r)) {
+        res.status(409).json({ error: 'request_unavailable' }); return;
+      }
+      if (approving) {
+        if (req.body.accountId !== accountId || req.body.projectId !== project.id) {
+          res.status(409).json({ error: 'device_confirmation_changed' }); return;
+        }
+        const local = r.loopback;
+        if (local) {
+          const authorizationCode = randomBytes(32).toString('base64url');
+          await approve(r, req, accountId, project.id, { loopback: { ...local, codeHash: hash(authorizationCode) } });
+          // The client can only request this fixed loopback path, never an arbitrary redirect.
+          const callback = new URL(`http://127.0.0.1:${local.port}/cds-device/callback`);
+          callback.searchParams.set('code', authorizationCode);
+          callback.searchParams.set('state', local.state);
+          res.json({ approved: true, callback: callback.href });
+        } else {
+          await approve(r, req, accountId, project.id);
+          res.json({ approved: true });
+        }
+        return;
+      }
+      res.json({ accountId, accountName: account.username || account.githubLogin || account.name,
+        projectId: project.id, projectName: project.aliasName || project.name, repository: r.repository });
+    } catch (error) { next(error); }
+    finally { if (approving) deciding.delete(r.id); }
+  });
+
   router.post('/identity-connections', (req, res) => {
     const repository = bootstrapRepository(req.body?.repository);
     if (!repository) { res.status(400).json({ error: 'repository_required', message: '请让Agent自动读取原仓库origin，不需要你填写编号。' }); return; }
+    const local = req.body?.loopback;
+    const expectedAccountId = req.body?.expectedAccountId;
+    const selfService = req.body?.selfService === true || Boolean(local || expectedAccountId);
+    if ((selfService && !publicOrigin) || (expectedAccountId !== undefined && (typeof expectedAccountId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(expectedAccountId)))
+      || (local !== undefined && (!publicOrigin || !local || !Number.isInteger(local.port) || local.port < 1024 || local.port > 65535
+        || typeof local.state !== 'string' || !proofPattern.test(local.state)
+        || typeof local.challenge !== 'string' || !proofPattern.test(local.challenge)))) {
+      res.status(400).json({ error: 'invalid_device_request', message: '设备接入参数无效，请重新运行接入命令。' }); return;
+    }
     const active = state.getIdentityConnections().filter(live);
     if (active.length >= 100 || active.filter(r => r.status === 'pending').length >= 32
       || active.filter(r => r.repository === repository && r.status === 'pending').length >= 3) {
       res.status(429).json({ error: 'too_many_pending', message: '接入申请过多，请管理员先处理已有申请。' }); return;
     }
-    const token = randomBytes(32).toString('base64url'); const now = Date.now();
+    const token = randomBytes(32).toString('base64url');
+    const confirmationCode = publicOrigin && !local ? randomBytes(8).toString('hex') : undefined;
+    const confirmationUrl = publicOrigin && new URL('/connect-device', publicOrigin);
+    const now = Date.now();
     const r: IdentityConnection = { id: id('ic_'), repository, agentName: String(req.body?.agentName || 'Agent').slice(0, 100),
       ...(typeof req.body?.projectId === 'string' ? { projectHint: req.body.projectId.slice(0, 100) } : {}),
-      pollTokenHash: hash(token), status: 'pending', createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 15 * 60_000).toISOString() };
+      ...(local ? { loopback: { port: local.port, state: local.state, challenge: local.challenge } } : {}),
+      ...(expectedAccountId ? { expectedAccountId } : {}),
+      ...(selfService ? { selfService } : {}),
+      pollTokenHash: hash(token), ...(confirmationCode ? { confirmationCodeHash: hash(confirmationCode) } : {}), status: 'pending', createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 15 * 60_000).toISOString() };
     state.addIdentityConnection(r);
-    res.status(201).json({ requestId: r.id, pollToken: token, status: 'pending' });
+    if (confirmationUrl) {
+      confirmationUrl.searchParams.set('request', r.id);
+      if (local) confirmationUrl.searchParams.set('mode', 'local');
+    }
+    res.status(201).set('Cache-Control', 'private, no-store').json({ requestId: r.id, pollToken: token,
+      confirmationCode, confirmationUrl: confirmationUrl?.href, ...(local ? { mode: 'local' } : {}),
+      ...(r.expectedAccountId ? { accountBound: true } : {}), status: 'pending' });
   });
 
   router.get('/identity-connections/:id', async (req, res, next) => {
@@ -78,6 +187,7 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
     try {
       if (deciding.has(r.id)) { res.json({ status: 'pending' }); return; }
       if (r.status !== 'approved') { res.json({ status: r.status }); return; }
+      if (!hasLoopbackProof(req, r)) { res.status(403).json({ error: 'device_proof_required' }); return; }
       const blocked = await block(r);
       if (blocked) { res.json({ status: 'blocked', message: recoveryMessage(blocked as Parameters<typeof recoveryMessage>[0]) }); return; }
       if (issuing.has(r.id)) { res.json({ status: 'pending' }); return; }
@@ -123,8 +233,24 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       } finally { issuing.delete(r.id); }
     } catch (error) { next(error); }
   });
+  router.post('/identity-connections/:id/cancel', async (req, res, next) => {
+    const found = ticket(req, res);
+    if (!found) return;
+    const { r } = found;
+    if (!r.loopback || r.userCredentialId || deciding.has(r.id) || issuing.has(r.id)
+      || (r.status !== 'pending' && r.status !== 'approved')) {
+      res.status(409).json({ error: 'request_unavailable' }); return;
+    }
+    try {
+      state.updateIdentityConnection(r.id, { status: 'cancelled', decidedAt: new Date().toISOString() });
+      await state.flush();
+      res.json({ cancelled: true });
+    } catch (error) { next(error); }
+  });
+
   router.post('/identity-connections/:id/ack', async (req, res, next) => {
     const found = ticket(req, res); if (!found) return;
+    if (!hasLoopbackProof(req, found.r)) { res.status(403).json({ error: 'device_proof_required' }); return; }
     if (issuing.has(found.r.id)) { res.status(409).json({ error: 'delivery_in_progress' }); return; }
     if (!['approved', 'delivered'].includes(found.r.status) || !found.r.userCredentialId) {
       res.status(409).json({ error: 'not_issued' }); return;
@@ -141,9 +267,11 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       const users = (await auth.listUsers()).filter(u => !u.isSystemOwner).map(u => ({ id: u.id, name: u.name || u.username || u.githubLogin,
         status: u.status, isAdministrator: u.isAdministrator === true,
         projectIds: state.getProjectGrants().filter(g => g.principalId === humanPrincipalId(u.id) && !g.revokedAt).map(g => g.projectId) }));
-      res.json({ users, requests: state.getIdentityConnections().filter(live).map(r => ({ id: r.id, agentName: r.agentName,
-        repository: r.repository, status: r.status, createdAt: r.createdAt, expiresAt: r.expiresAt,
+      res.json({ users, requests: state.getIdentityConnections().slice().reverse().map(r => ({ id: r.id, agentName: r.agentName,
+        repository: r.repository, status: !live(r) && (r.status === 'pending' || r.status === 'approved') ? 'expired' : r.status,
+        createdAt: r.createdAt, expiresAt: r.expiresAt,
         projectId: r.projectId, userId: r.userId, decidedBy: r.decidedBy,
+        selfService: Boolean(r.selfService || r.loopback || r.expectedAccountId),
         candidates: candidates(r).map(p => ({ id: p.id, name: p.aliasName || p.name, repository: p.gitRepoUrl })) })),
         unclaimed: state.getAllAgentKeysWithProject().filter(k => !k.principalId && !k.revokedAt && credentialUsability(k, undefined).usable)
           .map(k => ({ id: k.id, projectId: k.projectId, projectName: k.projectName, label: k.label, scope: k.scope, createdAt: k.createdAt })) });
@@ -153,6 +281,9 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
     if (!owner(req, res)) return;
     const r = state.getIdentityConnections().find(r => r.id === req.params.id);
     if (!r || !live(r) || r.status !== 'pending' || deciding.has(r.id)) { res.status(409).json({ error: 'request_unavailable', message: '申请已处理或过期，请刷新。' }); return; }
+    if (r.selfService || r.loopback || r.expectedAccountId) {
+      res.status(409).json({ error: 'self_confirmation_required', message: '请由成员本人确认设备接入。' }); return;
+    }
     const project = candidates(r).find(p => p.id === req.body?.projectId);
     if (!project) { res.status(409).json({ error: 'repository_mismatch', message: '所选项目不属于申请仓库，未签发任何凭据。' }); return; }
     deciding.add(r.id);
@@ -165,22 +296,16 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       if (proposals && !(await auth.findUserById(selected.userId))?.isAdministrator) {
         res.status(400).json({ error: 'account_proposal_scope_denied', message: '只有在用管理员的设备可以单独授权提交账号提案' }); return;
       }
-      state.updateIdentityConnection(r.id, { status: 'approved', userId: selected.userId, principalId: humanPrincipalId(selected.userId),
-        projectId: project.id, decidedAt: new Date().toISOString(), decidedBy: actor(req),
-        approvedByAccountId: verifiedHumanAccountId(req), ...(proposals ? { accountProposals: true } : {}) });
-      await state.flush(); res.json({ approved: true });
-    } catch (error) {
-      // 先恢复内存中的授权决定；存储本身故障时仍把原错误交给统一处理器。
-      Object.assign(r, { status: 'pending', userId: undefined, principalId: undefined, projectId: undefined,
-        decidedAt: undefined, decidedBy: undefined, approvedByAccountId: undefined, accountProposals: undefined });
-      try { state.save(); } catch { /* 原错误仍由 next 处理，故障期间不会签发。 */ }
-      next(error);
+      if (r.status !== 'pending' || !live(r)) { res.status(409).json({ error: 'request_unavailable' }); return; }
+      await approve(r, req, selected.userId, project.id, proposals ? { accountProposals: true } : {});
+      res.json({ approved: true });
+    } catch (error) { next(error);
     } finally { deciding.delete(r.id); }
   });
   router.post('/identity/connections/:id/reject', async (req, res, next) => {
     if (!owner(req, res)) return;
     const r = state.getIdentityConnections().find(r => r.id === req.params.id);
-    if (!r || r.status !== 'pending') { res.status(409).json({ error: 'request_unavailable' }); return; }
+    if (!r || r.status !== 'pending' || deciding.has(r.id)) { res.status(409).json({ error: 'request_unavailable' }); return; }
     try { state.updateIdentityConnection(r.id, { status: 'rejected', decidedAt: new Date().toISOString(), decidedBy: actor(req) });
       await state.flush(); res.json({ rejected: true }); } catch (error) { next(error); }
   });
