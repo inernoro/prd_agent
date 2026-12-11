@@ -111,12 +111,15 @@
 .cdsh-navlinks button:hover { color: var(--cdsh-text); background: var(--cdsh-panel-2); }
 .cdsh-navcta { display: flex; align-items: center; gap: 0.625rem; }
 
-.cdsh-btn { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-family: inherit; font-size: 0.875rem; font-weight: 600; text-decoration: none; border-radius: 0.625rem; padding: 0.625rem 1.125rem; border: 1px solid transparent; transition: transform .18s, background .18s, border-color .18s, box-shadow .18s; white-space: nowrap; }
+.cdsh-btn { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-family: inherit; font-size: 0.875rem; font-weight: 600; text-decoration: none; border-radius: 0.625rem; padding: 0.625rem 1.125rem; border: 1px solid transparent; transition: background .18s, border-color .18s, box-shadow .18s; white-space: nowrap; }
+/* 键盘或浏览器定位时为 4.5rem 吸顶导航留出空间。 */
+.cdsh-wrap .cdsh-btn { scroll-margin-block-start: 5.25rem; }
 .cdsh-btn svg { width: 1rem; height: 1rem; }
 .cdsh-btn-ghost { color: var(--cdsh-text); border-color: var(--cdsh-line); background: var(--cdsh-panel); }
 .cdsh-btn-ghost:hover { background: var(--cdsh-panel-2); border-color: rgba(255,255,255,0.18); }
 .cdsh-btn-primary { color: #111; font-weight: 700; background: #fff; box-shadow: 0 0.5rem 1.875rem rgba(255,255,255,0.1); }
-.cdsh-btn-primary:hover { transform: translateY(-1px); box-shadow: 0 0.75rem 2.5rem rgba(255,255,255,0.18); }
+/* 悬停只移动箭头，保留按钮本身的稳定点击区域。 */
+.cdsh-btn-primary:hover { box-shadow: 0 0.75rem 2.5rem rgba(255,255,255,0.18); }
 .cdsh-btn-primary svg { transition: transform .2s; }
 .cdsh-btn-primary:hover svg { transform: translateX(3px); }
 
