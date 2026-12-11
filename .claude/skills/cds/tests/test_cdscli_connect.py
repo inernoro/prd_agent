@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -545,6 +546,47 @@ def test_display_rename_keeps_original_creation_command_reusable(workspace, monk
     context = json.loads((workspace / ".cds/connection.json").read_text())
     assert context["projectName"] == "Renamed" and context["creationName"] == "Demo"
     assert context["creationSlug"] == "demo"
+
+
+def test_interrupted_local_connect_cancels_original_ticket_before_starting_again(workspace, monkeypatch):
+    host = "https://cds.example"
+    repository = "git@github.com:example/original.git"
+    monkeypatch.setattr(cdscli, "_origin_repository", lambda: repository)
+    monkeypatch.setattr(cdscli, "_load_user_credential", lambda _host: "")
+    path = workspace / ".cds/identity-recovery.json"
+    calls = []
+    def request(method, endpoint, **kwargs):
+        calls.append(endpoint)
+        assert method == "POST"
+        assert endpoint == "/api/identity-connections/ic_old/cancel"
+        assert kwargs["extra_headers"] == {"X-Poll-Token": "private-poll"}
+        return 200, {"cancelled": True}, {}
+
+    def start(*_args):
+        assert not path.exists()
+        calls.append("start-new")
+        raise SystemExit(0)
+
+    monkeypatch.setattr(cdscli, "_request", request)
+    monkeypatch.setattr(cdscli, "_new_device_request", start)
+    args = ["connect", "--host", host, "--recover", "--user-id", "member-a"]
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        cdscli._write_private_json(str(path), {
+            "host": host, "repository": cdscli._repository_identity(repository),
+            "requestId": "ic_old", "pollToken": "private-poll", "mode": "local",
+            "listenerPort": listener.getsockname()[1], "expectedAccountId": "member-a",
+            "expires": time.time() + 120,
+        })
+        code, output = run_command(args)
+        assert code == 2 and not calls
+        assert "已有接入正在等待确认" in output and "private-poll" not in output
+
+    code, _ = run_command(args)
+    assert code == 0 and not path.exists()
+    assert calls == ["/api/identity-connections/ic_old/cancel", "start-new"]
+
 
 @pytest.mark.parametrize('explicit', [True, False, 'empty-ticket'])
 def test_original_identity_recovery_saves_both_credentials_without_user_input(workspace, monkeypatch, explicit):
