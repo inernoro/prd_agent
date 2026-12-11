@@ -33,6 +33,10 @@ function recoveryHint(error: unknown): string {
   return '暂时无法确认设备。请稍后重试。';
 }
 
+function isTemporaryFailure(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500;
+}
+
 export function DeviceConnectPage(): JSX.Element {
   const [requestId] = useState(() => new URLSearchParams(window.location.search).get('request') ?? '');
   const validRequest = /^ic_[a-f0-9]{24}$/.test(requestId);
@@ -45,6 +49,8 @@ export function DeviceConnectPage(): JSX.Element {
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState('');
+  const [reviewAttempt, setReviewAttempt] = useState(0);
+  const [canRetryReview, setCanRetryReview] = useState(false);
 
   useEffect(() => {
     if (!validRequest) return;
@@ -63,10 +69,13 @@ export function DeviceConnectPage(): JSX.Element {
       .catch(error => {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.status === 401) setSignedIn(false);
-        else setHint(recoveryHint(error));
+        else {
+          setHint(recoveryHint(error));
+          setCanRetryReview(isTemporaryFailure(error));
+        }
       });
     return () => controller.abort();
-  }, [local, path, signedIn]);
+  }, [local, path, signedIn, reviewAttempt]);
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -87,8 +96,7 @@ export function DeviceConnectPage(): JSX.Element {
         setReview(await confirmDevice<Review>(path, { code }));
       }
     } catch (error) {
-      const retryable = !(error instanceof ApiError) || error.status >= 500;
-      if (!local || !retryable) setReview(undefined);
+      if (!local || !isTemporaryFailure(error)) setReview(undefined);
       if (error instanceof ApiError && error.status === 401) {
         setCode('');
         setSignedIn(false);
@@ -106,7 +114,14 @@ export function DeviceConnectPage(): JSX.Element {
           : done ? <p role="status">设备已确认。返回终端，接入命令会保存并验证项目连接。</p>
           : signedIn === undefined ? <p role="status">正在检查 CDS 登录状态。</p>
           : !signedIn ? <Button asChild><a href={loginUrl}>登录 CDS</a></Button>
-          : local && !review ? (hint ? <p role="alert">{hint}</p> : <p role="status">正在核对账号和项目权限。</p>)
+          : local && !review ? (hint ? <div className="space-y-3">
+            <p role="alert">{hint}</p>
+            {canRetryReview ? <Button type="button" onClick={() => {
+              setHint('');
+              setCanRetryReview(false);
+              setReviewAttempt(attempt => attempt + 1);
+            }}>重试核对</Button> : null}
+          </div> : <p role="status">正在核对账号和项目权限。</p>)
           : <form onSubmit={(event) => { void submit(event); }} className="space-y-4">
             {review ? <dl className="space-y-2 text-sm">
               <div><dt className="text-muted-foreground">当前 CDS 账号</dt><dd>{review.accountName}</dd></div>
