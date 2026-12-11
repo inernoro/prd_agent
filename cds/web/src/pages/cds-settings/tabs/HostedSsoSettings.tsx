@@ -11,6 +11,7 @@ interface SitePolicy {
 }
 
 interface SiteOption {
+  scope?: 'project';
   id: string;
   projectId: string;
   name: string;
@@ -59,7 +60,7 @@ export function HostedSsoSettings(): JSX.Element {
   return <section className="space-y-4 rounded-md border border-border bg-card p-4" aria-label="CDS 托管站点登录">
     <div className="space-y-1">
       <h2 className="font-medium">CDS 托管站点登录</h2>
-      <p className="text-sm text-muted-foreground">系统所有者可为整个项目的托管预览启用 CDS 登录。用户在各自项目中确认账号绑定。</p>
+      <p className="text-sm text-muted-foreground">系统所有者可为项目预览和正式入口分别启用 CDS 登录。正式入口需由个人系统所有者重新登录后授权。</p>
     </div>
     {message ? <p role="status" className="text-sm text-muted-foreground">{message}</p> : null}
     {loading ? <ContentLoading label="读取托管站点" variant="rows" /> : null}
@@ -76,10 +77,10 @@ export function HostedSsoSettings(): JSX.Element {
       {project ? <ProjectPolicyForm key={project.id} project={project} issuer={catalog.issuer} onSaved={load} /> : null}
       {!project ? <>
       <label className="block text-sm">
-        分支预览
+        正式项目或分支预览
         <select className="mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2" value={selected} onChange={event => setSelected(event.target.value)}>
-          <option value="">选择分支</option>
-          {catalog.sites.filter(item => !catalog.projects?.find(project => project.id === item.projectId)?.policy).map(item => <option key={item.id} value={item.id}>{item.projectId} / {item.name}</option>)}
+          <option value="">选择登录站点</option>
+          {catalog.sites.filter(item => item.scope === 'project' || !catalog.projects?.find(project => project.id === item.projectId)?.policy).map(item => <option key={item.id} value={item.id}>{item.scope === 'project' ? item.name + '（正式项目）' : item.projectId + ' / ' + item.name}</option>)}
         </select>
       </label>
       {site ? <SitePolicyForm key={site.id} site={site} users={catalog.users} issuer={catalog.issuer} onSaved={load} /> : null}
@@ -177,7 +178,7 @@ function SitePolicyForm({ site, users, issuer, onSaved }: { site: SiteOption; us
       </select>
     </label>
     {!issuer ? <p className="text-sm text-muted-foreground">CDS 身份签发服务尚未就绪，请联系控制面管理员。</p> : null}
-    {!origins.length ? <p className="text-sm text-muted-foreground">发布与 CDS 同注册域的独立 HTTPS 主机后即可登记。</p> : null}
+    {!origins.length ? <p className="text-sm text-muted-foreground">{site.scope === 'project' ? '设置项目正式发布目标的 HTTPS 入口后即可登记。' : '发布与 CDS 同注册域的独立 HTTPS 主机后即可登记。'}</p> : null}
     <fieldset disabled={busy} className="space-y-1 rounded-md border border-border p-3 text-sm">
       <legend className="px-1">限制以下 CDS 账号通过此站点授权</legend>
       {users.map(user => <label key={user.id} className="flex min-h-8 items-center gap-2">

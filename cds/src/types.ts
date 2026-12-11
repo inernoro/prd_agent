@@ -4105,6 +4105,8 @@ export interface OpenDesignWorkspaceVersionState {
 
 export interface Project {
   hostedSso?: import('./services/hosted-sso.js').HostedSsoProjectPolicy;
+  /** Owner-managed OIDC registration for the project's canonical production HTTPS origin. */
+  productionHostedSso?: import('./services/hosted-sso.js').HostedSsoConfig;
   /** Server-owned OpenDesign versions, keyed by the hash of the paired MAP origin. */
   openDesignWorkspaceVersions?: Record<string, OpenDesignWorkspaceVersionState>;
   /** 定期实测的执行方回填，不能冒充 CDS 主动探测或已验证的通知送达。 */
