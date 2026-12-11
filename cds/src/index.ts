@@ -3740,13 +3740,24 @@ const imageCacheGovernance = new ImageCacheGovernance({ shell, catalog: path.joi
   protectedReferences: () => collectImageCacheReferences(stateService, config.scheduler?.pinnedBranches || [], 5,
     7, Date.now(), (profile, branch) => resolveEffectiveProfile(profile, branch).dockerImage) });
 if (configuredImageCacheBudgetGiB > 0) configureImageCacheGovernance(imageCacheGovernance);
+// Reconcile transfer receipts on every executor, independently of inventory.
+// Begin on boot so a control-plane restart does not delay capacity recovery.
+const stopImagePullRecovery = configuredImageCacheBudgetGiB > 0 && !isPreviewInstance()
+  ? startReclaimSchedule({
+    firstDelayMs: 0,
+    intervalMs: 60_000,
+    run: () => imageCacheGovernance.settlePulls(),
+    onError: () => {
+      activeServerEventLogStore?.record({ category: 'system', severity: 'warn', source: 'image-cache-retention',
+        action: 'image.cache.pulls.reconcile-failed', message: '镜像拉取回执暂未结清，下轮会继续对账。' });
+    },
+  }) : null;
 // The hourly general Janitor cannot drain a two-image batch at deployment speed.
 // Share its global reclaim lock and native cross-process catalog lock.
 const stopImageCacheRetention = configuredImageCacheBudgetGiB > 0 && scheduleHostRetention
   ? startReclaimSchedule({
     intervalMs: 60_000,
     run: async () => {
-      await imageCacheGovernance.settlePulls();
       const report = await imageCacheGovernance.inspect(false);
       imageCacheGovernance.observePullBudget(report.pullBudget);
       activeServerEventLogStore?.record({ category: 'system', severity: 'scanStatus' in report && report.scanStatus === 'complete' ? 'info' : 'warn', source: 'image-cache-retention', action: 'image.cache.reconciled', message: '宿主镜像总量与引用对账', details: { report } });
@@ -5072,6 +5083,7 @@ async function shutdown(signal: string): Promise<void> {
   stopBackupRetention?.();
   stopAcceptanceRetention?.();
   stopImageCacheRetention?.();
+  stopImagePullRecovery?.();
   clearInterval(deploymentMemoryReconciler);
   deploymentPhaseBudget.setRecoveredMemoryPressureHandler(undefined);
   clearInterval(rotationRecoveryCleanup);

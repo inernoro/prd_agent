@@ -397,18 +397,11 @@ if action=='execute-pull':
  completed=execution_state=='exited'
  outcome='verification-unavailable'
  if completed:outcome='success' if exit_code==0 else pull_diagnostic(stdout,stderr,image)
- observation='unconfirmed';observed_id=None
- if completed:
-  deadline=min(time.monotonic()+8,pull_deadline-PULL_RECEIPT_WRITE_MARGIN_SECONDS)
-  try:
-   if json.loads(docker(['info','--format','{{json .}}'],3))['ID']!=state['daemonId']:raise ValueError('pull-daemon-identity-changed')
-   observed=inspect_image(image)
-   observation='present' if observed else 'absent'
-   observed_id=observed['Id'] if observed else None
-  except (OSError,ValueError,KeyError):pass
+ # Persist the transfer result before any post-pull Docker read. A later
+ # process can re-observe the artifact by digest if this caller disappears.
  digest=re.search(r'^Digest:\s+(sha256:[a-f0-9]{64})\s*$',stdout,re.M)
  receipt={**pull_receipt_identity(token,pull),'completedAt':max(pull['startedAt'],int(time.time()*1000)),
-          'exitCode':exit_code,'executionState':execution_state,'outcome':outcome,'observation':observation,'observedId':observed_id,
+          'exitCode':exit_code,'executionState':execution_state,'outcome':outcome,'observation':'unconfirmed','observedId':None,
           'registryDigest':digest.group(1) if digest else None,
           'diagnostic':{**pull_evidence(stdout,stderr,execution_state,outcome),
                        'stdoutTailBytes':len(stdout_bytes),'stderrTailBytes':len(stderr_bytes)},
@@ -511,6 +504,11 @@ if action=='prepare':
      evidence={'Id':present['Id'],'RepoDigests':digests,'Os':present['Os'],'Architecture':arch,
                'Config':{'Labels':{'org.opencontainers.image.revision':revision}}}
      save();print(json.dumps({'confirmedImage':evidence}));sys.exit(0)
+ if req.get('nativePull') and any(pull.get('nativePull') and not pull.get('confirmed') and not pull.get('capacitySettledAt')
+                                  and reference_key(pull['image'])==reference_key(image) for pull in state['pulls'].values()):
+  # Same daemon and same reference share the pending transfer's budget across
+  # callers. Each caller keeps its own deployment ownership and artifact checks.
+  print(json.dumps({'awaitingPullResult':True}));sys.exit(0)
  if req.get('requirePresent') or not force_new and '@sha256:' in image:
   # A present immutable reference cannot create a new image. Pin its exact identity without scanning unrelated images.
   present=inspect_image(image)
@@ -597,14 +595,15 @@ def settle_pull(token,pull,release_unstarted=False,fresh=None):
   return {**receipt,'observation':'present' if row else 'absent','observedId':current_id,
           'referenceRetained':bool(row and current_id!=pull.get('beforeId'))}
  if receipt['outcome']!='success' or receipt['exitCode']!=0:return None
- row=inspect_image(pull['image'])
+ capacity_only={**receipt,'outcome':'completed-without-artifact','referenceRetained':True}
+ try:row=inspect_image(pull['image'])
+ except (OSError,ValueError,KeyError):return capacity_only
  current_id=row['Id'] if row else None
  if receipt['observation']!=('present' if row else 'absent') or receipt['observedId']!=current_id:
-  if not (receipt['observation']=='unconfirmed' and receipt['exitCode']==0 and receipt['outcome']=='success' and row
-          and matches_pull_digest(receipt,pull['image'],row.get('RepoDigests') or [])):
-   return None
+  if not (receipt['observation']=='unconfirmed' and row and matches_pull_digest(receipt,pull['image'],row.get('RepoDigests') or [])):
+   return capacity_only
   receipt={**receipt,'observation':'present','observedId':current_id,'reobserved':True}
- if not row:return None
+ if not row:return capacity_only
  confirm_pull(pull,row)
  if fresh is not None:
   # Expose only the fields used for admission. Never persist this observation:
