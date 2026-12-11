@@ -7086,8 +7086,23 @@ def cmd_connect(args: argparse.Namespace) -> None:
             _connect_original_identity(args, host, git_url, project_id)
             return
         local_key = str(local.get("projectKey") or "") if str(local.get("host") or "").rstrip("/") == host and local.get("projectId") == project_id else ""
-        if expected_id and not saved_user_cred:
-            local_key = ""
+        if expected_id:
+            if not saved_user_cred:
+                local_key = ""
+            elif local_key:
+                status, ownership, _ = _request(
+                    "GET", f"/api/projects/{urllib.parse.quote(project_id, safe='')}/access-status?include=project-principal",
+                    timeout=10, extra_headers={"X-AI-Access-Key": local_key},
+                    fatal_network_errors=False, follow_redirects=False,
+                )
+                if status not in (200, 401, 403, 404, 405):
+                    _restore_auth_env(previous)
+                    die("暂时无法核对项目凭据归属，当前连接已保留，请稍后重试。", code=2)
+                if (status != 200 or not isinstance(ownership, dict)
+                        or ownership.get("projectId") != project_id
+                        or ownership.get("principalId") != "human:" + expected_id):
+                    # Only the verified user credential can replace an unverified project key.
+                    local_key = ""
         if local_key:
             check_status, check_body, _ = _request(
                 "GET", f"/api/projects/{urllib.parse.quote(project_id)}", timeout=10,

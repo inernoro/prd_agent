@@ -1118,6 +1118,10 @@ describe('human project grants through the production server', () => {
     expect(state.getProject('project-a')!.agentKeys).toHaveLength(keyCount);
     expect((await credentialCall('GET', '/api/projects/project-b/access-status', key)).status).toBe(401);
     expect((await credentialCall('GET', '/api/projects/project-a/access-status', 'cdsu_unknown')).status).toBe(401);
+    const ownershipPath = '/api/projects/project-a/access-status?include=project-principal';
+    expect((await credentialCall('GET', ownershipPath, key)).body.principalId).toBe(principalId);
+    expect((await credentialCall('GET', ownershipPath, userKey)).body).not.toHaveProperty('principalId');
+    expect((await credentialCall('GET', ownershipPath, 'cdsp_unknown')).body).not.toHaveProperty('principalId');
     if (reason === 'account') await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'active' });
     else await grant(['project-a']);
     expect((await credentialCall('GET', '/api/projects/project-a/access-status', key)).body.state).toBe('ready');
