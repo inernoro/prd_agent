@@ -259,11 +259,11 @@ def reference_key(reference):
 def matches_pull_digest(receipt,image,digests):
  digest=receipt.get('registryDigest')
  return isinstance(digest,str) and re.fullmatch(r'sha256:[a-f0-9]{64}',digest) and repository(image)+'@'+digest in digests
-def inspect_image(reference):
+def inspect_image(reference,timeout_seconds=8):
  reference=reference_key(reference)
  if not isinstance(reference,str) or not reference or reference.startswith('-'):raise ValueError('image-reference-invalid')
  check()
- try:p=subprocess.run(['docker','image','inspect',reference],capture_output=True,text=True,timeout=max(.1,min(8,deadline-time.monotonic())))
+ try:p=subprocess.run(['docker','image','inspect',reference],capture_output=True,text=True,timeout=max(.1,min(timeout_seconds,deadline-time.monotonic())))
  except (subprocess.TimeoutExpired,OSError):raise ValueError('docker-image-inspect-unconfirmed')
  if p.returncode:
   if p.stderr.strip().endswith('No such image: '+reference):return None
@@ -699,8 +699,28 @@ if action not in ['preview','reconcile','adopt']:raise ValueError('cache-action-
 if action=='preview' and disk_reserve and local_socket:
  # Capacity uses the ledger and statvfs even when full inventory cannot finish.
  pull_snapshot=pull_budget_report(filesystem_available=docker_filesystem_available(local_socket))
-observed_receipts=state['images'] if action=='reconcile' else {}
-rows=images();by_ref={reference_key(value):row for row in rows for value in refs(row)}
+known_batch=req.get('knownBatch') is True and bool(disk_reserve) and action in ('preview','reconcile')
+observed_receipts=state['images'] if action=='reconcile' and not known_batch else {}
+scan_cursor=None
+if known_batch:
+ # Only already-owned IDs are eligible. Container inventory and registry
+ # proof are still required by the same deletion path below.
+ ids=sorted(state['images'])
+ if action=='preview':
+  cursor=next((index for index,identity in enumerate(ids) if identity>state.get('scanAfterImage','')),0)
+  ids=(ids[cursor:]+ids[:cursor])[:4]
+ else:
+  ids=[identity for identity in req.get('targetIdentities',[]) if identity in state['images']][:2]
+ rows=[]
+ for identity in ids:
+  # Leave time for the mandatory container inventory and the scan cursor.
+  if time.monotonic()>=deadline-12:break
+  scan_cursor=identity
+  try:row=inspect_image(identity,2)
+  except (OSError,ValueError,KeyError):continue
+  if row:rows.append(row)
+else:rows=images()
+by_ref={reference_key(value):row for row in rows for value in refs(row)}
 refs_now=containers()
 if action=='reconcile':
  # A slow inventory must not hold the catalog gate used by deployments. Read
@@ -803,7 +823,9 @@ def assert_unref_for_retirement(identity):
 
 if action=='reconcile':
  selected=[v for v in ordered if v['identity'] in req.get('targetIdentities',[])][:maximum]
- if req.get('attemptedIdentities'):state['scanAfterImage']=req['attemptedIdentities'][-1];save()
+ if known_batch and req.get('scanCursor') in state['images']:
+  state['scanAfterImage']=req['scanCursor'];save()
+ elif req.get('attemptedIdentities'):state['scanAfterImage']=req['attemptedIdentities'][-1];save()
  for index,item in enumerate(selected):
   if not req.get('attemptedIdentities'):state['scanAfterImage']=item['identity'];save()
   try:
@@ -841,6 +863,8 @@ if action=='reconcile' and req.get('executionId'):
  except FileNotFoundError:pass
 if out['unknown'] or out['pending']:out['scanStatus']='partial'
 out['capacityGapEstimate']=max(0,out['protectedBytesEstimate']-req['budgetBytes']) if req.get('budgetBytes') and not disk_reserve else None
+if known_batch:
+ out.update({'scanStatus':'partial','imageBytesEstimate':None,'protectedBytesEstimate':None,'knownBatch':True,'scanCursor':scan_cursor})
 out['counts']={key:len(out[key]) for key in ['candidates','held','removed','failed','pending','unknown']}
 print(json.dumps(out,separators=(',',':')))
 `;
