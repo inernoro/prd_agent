@@ -4,7 +4,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { EventEmitter, once } from 'node:events';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawnSync, type ChildProcess } from 'node:child_process';
 import { Writable } from 'node:stream';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -117,7 +117,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
       if (cmd === 'git rev-parse --short HEAD') return ok(sha.slice(0, 8));
       if (cmd === 'git rev-parse HEAD') return ok(fullWorkflow ? sha : 'invalid');
       if (cmd === "git ls-remote --exit-code --refs origin 'refs/heads/main'") return ok(`${sha}\trefs/heads/main\n`);
-      if (cmd.startsWith('git rev-parse origin/') || cmd.includes('--verify --quiet origin/')) return ok(sha);
+      if (cmd.startsWith('git rev-parse origin/') || cmd.includes('--verify --quiet origin/') || cmd.includes('--verify --quiet refs/remotes/origin/')) return ok(sha);
       if (cmd.startsWith('git diff --name-only')) return ok('cds/package.json');
       if (cmd === 'node scripts/build-dist-esbuild.mjs') {
         fs.mkdirSync(path.join(root, 'cds/dist.next'), { recursive: true });
@@ -368,6 +368,10 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     expect(git(['status', '--porcelain=v1', '--untracked-files=all'])).toBe('');
     expect(git(['show', ':tracked.txt'])).toBe('committed tracked');
     expect(fs.readFileSync(path.join(root, 'tracked.txt'), 'utf8')).toBe('committed tracked\n');
+    expect(gitJobs.filter(job => job.command.startsWith('git fetch')).map(job => job.command)).toEqual([
+      endpoint === 'self-force-sync' ? 'git fetch --all --prune'
+        : 'git fetch --atomic --no-tags --no-prune --refmap= origin +refs/heads/main:refs/remotes/origin/main',
+    ]);
     expect(gitJobs.some(job => job.command === 'git checkout -f main')).toBe(true);
     expect(gitJobs.some(job => job.command === 'git reset --hard origin/main')).toBe(endpoint === 'self-force-sync');
     for (const job of [...gitJobs, ...fileJobs]) {
@@ -384,6 +388,82 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     expect.soft(fileJobs.map(job => job.action)).toEqual([]);
     expect.soft(backup.mock.calls.filter(([name]) => String(name).startsWith(backupPrefix))).toEqual([]);
     expect(fs.readFileSync(retentionFile, 'utf8')).toBe('unknown historical retention record\n');
+  });
+
+  it.each(['scoped', 'no-main', 'deleted', 'stale', 'diverged'] as const)(
+    '指定更新分支，真实本地 Git 核对目标、main 和继承关系 (%s)', async scenario => {
+      const env = { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: '/usr/bin/false' };
+      const git = (...args: string[]) => execFileSync('/usr/bin/git', ['-C', root, '-c', 'user.name=Fixture',
+        '-c', 'user.email=fixture@example.test', ...args], { env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      git('init', '-q', '--initial-branch=before');
+      git('commit', '-q', '--allow-empty', '-m', 'base');
+      const branch = 'release/check', base = git('rev-parse', 'HEAD');
+      const next = git('commit-tree', 'HEAD^{tree}', '-m', 'target', ...(scenario === 'diverged' ? [] : ['-p', base]));
+      git('remote', 'add', 'origin', root); // 只允许当前夹具的 file 传输。
+      git('update-ref', 'refs/remotes/origin/' + branch, base);
+      git('branch', 'unrelated', next);
+      if (scenario !== 'deleted') git('branch', branch, next);
+      if (!['no-main', 'stale'].includes(scenario)) git('branch', 'main', base);
+      if (scenario === 'stale' || scenario === 'deleted') {
+        // 全量 fetch 成功但不负责更新或清理目标分支，旧的远端引用仍在。
+        git('config', 'remote.origin.fetch', '+refs/heads/before:refs/remotes/origin/before');
+      }
+      fs.writeFileSync(path.join(root, 'cds/web/dist/.build-sha'), next);
+      // 上面的 main 测试覆盖真实维护进程。分支矩阵直接运行本地 Git，避免为每条
+      // 只读命令重复启动 Node worker。只允许当前目录、固定的 Git 子命令和 file 协议。
+      transport = async (cmd, options, result) => {
+        if (!options?.beforeStart) return result; // 终态后的缓存后台刷新独立于本次维护。
+        expect(options.cwd).toBe(root);
+        expect(cmd).toMatch(/^git (checkout|symbolic-ref|ls-remote|fetch|rev-list|rev-parse|merge-base) /);
+        const args = cmd.slice(4).split(' ').map(arg => arg.replace(/^'([^']+)'$/, '$1'));
+        const child = spawnSync('/usr/bin/git', ['-C', root, ...args], { env, encoding: 'utf8', timeout: 5000 });
+        if (child.error) throw child.error;
+        return { stdout: child.stdout, stderr: child.stderr, exitCode: child.status ?? 1 };
+      };
+      const reply = await post('self-update', { branch, drainTimeoutMs: 0 });
+      while (maintenance.observe() !== null) await nextTurn();
+      const scoped = 'git fetch --atomic --no-tags --no-prune --refmap= origin ' +
+        '+refs/heads/release/check:refs/remotes/origin/release/check +refs/heads/main:refs/remotes/origin/main';
+      const fallback = ['no-main', 'stale', 'deleted'].includes(scenario);
+      expect(ownedCommands.filter(cmd => cmd.startsWith('git fetch'))).toEqual(
+        fallback ? [scoped, 'git fetch --all --prune'] : [scoped]);
+      if (scenario === 'scoped' || scenario === 'no-main') {
+        expect(reply.raw).toContain('"mode":"noOp"');
+        expect(git('rev-parse', 'HEAD')).toBe(next);
+        expect(git('rev-parse', 'origin/' + branch)).toBe(next);
+        expect(ownedCommands).toContain('git rev-list --count origin/release/check..origin/main');
+        if (scenario === 'scoped') {
+          expect(git('rev-parse', 'origin/main')).toBe(base);
+          expect(git('branch', '-r')).not.toContain('origin/unrelated');
+          expect(git('rev-list', '--count', 'origin/' + branch)).toBe('2');
+        }
+      } else {
+        expect(reply.raw).toContain('event: error');
+        if (scenario === 'diverged') expect(reply.raw).toContain('non_fast_forward_update_requires_intent');
+        if (scenario === 'stale') expect(reply.raw).toContain('self_update_target_changed');
+        expect(ownedCommands.some(cmd => /^git (checkout|reset)/.test(cmd))).toBe(false);
+        expect(git('rev-parse', 'HEAD')).toBe(base);
+      }
+      expect(restartSpawn).not.toHaveBeenCalled();
+    });
+
+  it('未指定分支保留原全量拉取', async () => {
+    await post('self-update', { drainTimeoutMs: 0 });
+    expect(ownedCommands.filter(cmd => /^git (fetch|ls-remote)/.test(cmd))).toEqual(['git fetch --all --prune']);
+  });
+
+  it('旧版 Git 不支持原子拉取，全量拉取后仍须确认目标存在', async () => {
+    fullWorkflow = true;
+    transport = async (cmd, _options, result) => cmd.startsWith('git fetch --atomic')
+      ? { ...ok(), exitCode: 129 } : cmd.startsWith('git ls-remote') ? { ...ok(), exitCode: 2 } : result;
+    const reply = await post('self-update', { branch: 'main', drainTimeoutMs: 0 });
+    expect(ownedCommands.filter(cmd => /^git (fetch|ls-remote)/.test(cmd))).toEqual([
+      'git fetch --atomic --no-tags --no-prune --refmap= origin +refs/heads/main:refs/remotes/origin/main',
+      'git fetch --all --prune', "git ls-remote --exit-code --refs origin 'refs/heads/main'",
+    ]);
+    expect(reply.raw).toContain('event: error');
+    expect(ownedCommands.some(cmd => /^git (checkout|reset)/.test(cmd))).toBe(false);
   });
 
   it.each([
