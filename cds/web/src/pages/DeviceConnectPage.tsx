@@ -1,8 +1,24 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
-import { ApiError, apiRequest, fetchSessionAuthed } from '@/lib/api';
+import { ApiError } from '@/lib/api';
 
 type Review = { accountId: string; accountName: string; projectId: string; projectName: string; repository: string };
+
+// Browser proofs must stay on this control origin. Widget passthrough strips
+// dashboard credentials and is intentionally rejected by self-confirm.
+async function confirmDevice<T>(path: string, body: object, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new ApiError(response.status, data, '暂时无法确认设备');
+  return data as T;
+}
 
 function recoveryHint(error: unknown): string {
   if (error instanceof ApiError && typeof error.body === 'object' && error.body) {
@@ -33,7 +49,8 @@ export function DeviceConnectPage(): JSX.Element {
   useEffect(() => {
     if (!validRequest) return;
     let active = true;
-    void fetchSessionAuthed().then(value => { if (active) setSignedIn(value); })
+    void fetch('/api/me', { credentials: 'same-origin', redirect: 'error' })
+      .then(response => { if (active) setSignedIn(response.ok); })
       .catch(() => { if (active) setSignedIn(false); });
     return () => { active = false; };
   }, [validRequest]);
@@ -41,7 +58,7 @@ export function DeviceConnectPage(): JSX.Element {
   useEffect(() => {
     if (!local || !signedIn) return;
     const controller = new AbortController();
-    void apiRequest<Review>(path, { method: 'POST', body: {}, signal: controller.signal })
+    void confirmDevice<Review>(path, {}, controller.signal)
       .then(value => { if (!controller.signal.aborted) setReview(value); })
       .catch(error => {
         if (controller.signal.aborted) return;
@@ -57,9 +74,9 @@ export function DeviceConnectPage(): JSX.Element {
     setHint('');
     try {
       if (review) {
-        const result = await apiRequest<{ callback?: string }>(path, { method: 'POST', body: {
+        const result = await confirmDevice<{ callback?: string }>(path, {
           ...(local ? {} : { code }), approve: true, accountId: review.accountId, projectId: review.projectId,
-        } });
+        });
         if (result.callback) {
           window.location.replace(result.callback);
           return;
@@ -67,7 +84,7 @@ export function DeviceConnectPage(): JSX.Element {
         setDone(true);
         setCode('');
       } else {
-        setReview(await apiRequest<Review>(path, { method: 'POST', body: { code } }));
+        setReview(await confirmDevice<Review>(path, { code }));
       }
     } catch (error) {
       setReview(undefined);
