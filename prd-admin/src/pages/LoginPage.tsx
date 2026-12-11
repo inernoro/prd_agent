@@ -70,6 +70,8 @@ export default function LoginPage() {
   const cdsSsoResult = searchParams.get('cdsSso');
   const cdsLoginRequest = useRef<ReturnType<typeof completeCdsLogin> | null>(null);
   const [cdsEnabled, setCdsEnabled] = useState(false);
+  const cdsChecked = useRef(searchParams.has('cdsChecked'));
+  const hasEnterpriseCallback = ['ssoProvider', 'token', 'ssoToken', 'miduoToken'].some((key) => searchParams.has(key));
   /**
    * returnUrl 有两种形态，用错地方会把授权码泄出去：
    *
@@ -160,14 +162,36 @@ export default function LoginPage() {
   }, [isAuthed, navigate]);
 
   useEffect(() => {
+    if (searchParams.has('cdsChecked')) {
+      const address = new URL(window.location.href);
+      address.searchParams.delete('cdsChecked');
+      window.history.replaceState(window.history.state, '', address);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
     let alive = true;
     getSsoOptions()
       .then((res) => {
         if (!alive) return;
         setSsoOptions(res.success ? res.data.items : []);
         setPasswordLoginDisabled(res.success ? res.data.passwordLoginDisabled : false);
-        return isCdsHostedLoginReady(res.success && res.data.cdsEnabled === true).then((ready) => {
-          if (alive) setCdsEnabled(ready);
+        const options = res.success ? res.data : null;
+        return isCdsHostedLoginReady(options?.cdsEnabled === true, options?.cdsProjectStatusUrl).then((ready) => {
+          if (!alive) return;
+          if (!ready || !options?.cdsProjectStatusUrl) {
+            setCdsEnabled(ready);
+            return;
+          }
+          if (options.cdsProjectBrowserReady) {
+            setCdsEnabled(true);
+            return;
+          }
+          if (!isAuthed && !cdsSsoResult && !cdsChecked.current && !hasEnterpriseCallback && !window.location.hash) {
+            cdsChecked.current = true;
+            const params = new URLSearchParams({ returnUrl: returnUrlWithRef });
+            window.location.replace(`${api.auth.cdsStatusStart()}?${params}`);
+          }
         });
       })
       .catch(() => {
@@ -180,7 +204,7 @@ export default function LoginPage() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [cdsSsoResult, hasEnterpriseCallback, isAuthed, returnUrlWithRef]);
 
   useEffect(() => {
     if (!cdsSsoResult) return;

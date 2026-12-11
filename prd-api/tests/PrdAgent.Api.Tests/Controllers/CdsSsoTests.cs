@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -71,6 +72,27 @@ public sealed class CdsSsoTests
         Assert.False(settings.IsForRequest(request));
         request.Headers[CdsSsoSettings.ForwardedHostHeader] = new[] { "map.shared.test", "other.shared.test" };
         Assert.False(settings.IsForRequest(request));
+    }
+
+    [Fact]
+    public void EnterpriseBindingProofIsBoundToTheCurrentMapAccountAndSession()
+    {
+        var provider = new EphemeralDataProtectionProvider();
+        var callback = new Uri("https://map.external.test/api/v1/auth/cds/callback");
+        var settings = new CdsSsoSettings(new Uri(Issuer), "cds-site:project:map", callback);
+        var browser = new DefaultHttpContext();
+
+        Assert.False(CdsSsoBindingProof.Verify(browser.Request, provider, settings, "person", "session"));
+        CdsSsoBindingProof.Record(browser.Response, provider, settings, "person", "session");
+        var cookie = browser.Response.Headers.SetCookie.ToString();
+        Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        browser.Request.Headers.Cookie = cookie.Split(';', 2)[0];
+
+        Assert.True(CdsSsoBindingProof.Verify(browser.Request, provider, settings, "person", "session"));
+        Assert.False(CdsSsoBindingProof.Verify(browser.Request, provider, settings, "other", "session"));
+        Assert.False(CdsSsoBindingProof.Verify(browser.Request, provider, settings, "person", "different-session"));
+        Assert.False(CdsSsoBindingProof.Verify(browser.Request, provider, settings with { ClientId = "cds-site:other" }, "person", "session"));
     }
 
     [Theory]

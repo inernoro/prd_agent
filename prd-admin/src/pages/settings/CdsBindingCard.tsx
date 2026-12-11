@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Link2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { GlassCard } from '@/components/design/GlassCard';
 import { getSsoOptions } from '@/services';
+import { useAuthStore } from '@/stores/authStore';
 import { completeCdsBinding, getCdsBinding, isCdsHostedLoginReady, startCdsBinding } from '@/services/real/auth';
 
 const callbackMessages = new Map([
@@ -14,6 +15,7 @@ const callbackMessages = new Map([
 ]);
 
 const actionMessages: Record<string, string> = {
+  CDS_BINDING_REAUTH: '验证已过期，请重新通过企业单点登录。',
   CDS_BINDING_PASSWORD: 'MAP 密码未通过验证，请检查后重试。',
   CDS_BINDING_LOCKED: '密码验证次数过多，请稍后重试。',
   CDS_BINDING_EXPIRED: '绑定验证已失效，请从账户管理重新开始。',
@@ -23,9 +25,11 @@ const actionMessages: Record<string, string> = {
 
 export function CdsBindingCard() {
   const [search, setSearch] = useSearchParams();
+  const navigate = useNavigate();
+  const logout = useAuthStore((state) => state.logout);
   const result = search.get('cdsBinding');
   const completion = useRef<ReturnType<typeof completeCdsBinding> | null>(null);
-  const [binding, setBinding] = useState<{ eligible: boolean; linked: boolean } | null>(null);
+  const [binding, setBinding] = useState<{ eligible: boolean; linked: boolean; verification?: 'enterprise' | 'password' | 'enterprise_required' } | null>(null);
   const [editing, setEditing] = useState(false);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -55,7 +59,8 @@ export function CdsBindingCard() {
         }
 
         const options = await getSsoOptions();
-        if (!await isCdsHostedLoginReady(options.success && options.data.cdsEnabled === true) || !active) return;
+        if (!await isCdsHostedLoginReady(options.success && options.data.cdsEnabled === true,
+          options.success ? options.data.cdsProjectStatusUrl : undefined) || !active) return;
         const current = await getCdsBinding();
         if (!active || !current.success || !current.data.eligible) return;
         setBinding(current.data);
@@ -88,6 +93,9 @@ export function CdsBindingCard() {
         window.location.assign(response.data.url);
         return;
       }
+      if (response.error?.code === 'CDS_BINDING_REAUTH') {
+        setBinding((current) => current ? { ...current, verification: 'enterprise_required' } : current);
+      }
       setMessage(actionMessages[response.error?.code ?? ''] ?? '无法开始绑定，请稍后重试。');
     } catch {
       setMessage('无法开始绑定，请稍后重试。');
@@ -106,13 +114,20 @@ export function CdsBindingCard() {
         <div>
           <h2 className="text-[14px] font-bold text-token-primary">CDS 账号</h2>
           <p className="mt-0.5 text-[11px] text-token-muted">
-            {binding.linked ? '已绑定。你可以绑定另一个 CDS 账号。' : '绑定后，可从本预览的登录页一键登录。'}
+            {binding.linked ? '已绑定。你可以绑定另一个 CDS 账号。' : '绑定后，可从 MAP 登录页一键登录。'}
           </p>
         </div>
       </div>
-      {editing ? (
+      {binding.verification === 'enterprise_required' ? (
+        <Button type="button" size="sm" variant="secondary" onClick={() => {
+          logout();
+          navigate('/login?' + new URLSearchParams({ returnUrl: '/settings?tab=account' }), { replace: true });
+        }}>
+          重新登录以验证 MAP 账号
+        </Button>
+      ) : editing ? (
         <form className="flex flex-wrap items-end gap-2" onSubmit={start}>
-          <label className="grid gap-1 text-[12px] text-token-primary">
+          {binding.verification !== 'enterprise' && <label className="grid gap-1 text-[12px] text-token-primary">
             当前 MAP 密码
             <input
               type="password"
@@ -123,8 +138,8 @@ export function CdsBindingCard() {
               onChange={(event) => setPassword(event.target.value)}
               className="surface-inset rounded-lg px-3 py-2"
             />
-          </label>
-          <Button type="submit" size="sm" disabled={busy || !password}>{busy ? '正在验证…' : '继续选择 CDS 账号'}</Button>
+          </label>}
+          <Button type="submit" size="sm" disabled={busy || (binding.verification !== 'enterprise' && !password)}>{busy ? '正在验证…' : '继续选择 CDS 账号'}</Button>
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { setEditing(false); setPassword(''); }}>
             取消
           </Button>
