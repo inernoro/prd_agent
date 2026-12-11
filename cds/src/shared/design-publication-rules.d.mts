@@ -27,3 +27,4 @@ export function isDesignAttachmentName(name: unknown): name is string;
 export function designContentDigest(bytes: Buffer): string;
 export function inspectDesignModel(manifest: Record<string, unknown>, files: ReadonlyMap<string, Buffer>): { issues: string[]; gaps: string[] };
 export function inspectDesignPublication(input: DesignPublicationInput, context: DesignPublicationContext): Array<{ rule: DesignGateNumber; message: string }>;
+export function inspectDesignPrivacy(files: ReadonlyMap<string, Buffer>, privateHosts?: readonly string[]): Array<{ rule: 'G-08'; message: string }>;

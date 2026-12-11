@@ -76,6 +76,8 @@ import { hasActiveGrant } from './services/identity.js';
 
 import { rejectPlanning } from './services/engineering-planning-input.js';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from './routes/design-workspace.js';
+import { createDesignScratchRouter } from './routes/design-scratch.js';
+import { DesignScratchService, type DesignScratchCommit } from './services/design-scratch.js';
 import { DesignWorkspaceService, type DesignWorkspaceCommit } from './services/design-workspace.js';
 import { createDesignFrameworkBrowser, createDesignReferenceBrowser } from './services/design-framework-browser.js';
 import { createDesignAcceptanceContainer, createDesignCoverContainer, createDesignHandoffContainer, createDesignReferenceContainer } from './services/design-cover-container.js';
@@ -1456,6 +1458,15 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/projects\/[^/]+\/design\/handoff\/check$/, '运行设计交接检查'],
     [/^POST \/projects\/[^/]+\/design\/frameworks\/publish$/, '发布设计框架'],
     [/^POST \/projects\/[^/]+\/design\/acceptance\/recheck$/, '独立复验设计'],
+    [/^GET \/projects\/[^/]+\/design\/scratch$/, '查看设计临时区'],
+    [/^POST \/projects\/[^/]+\/design\/scratch$/, '新建临时稿'],
+    [/^GET \/projects\/[^/]+\/design\/scratch\/[^/]+$/, '查看临时稿'],
+    [/^POST \/projects\/[^/]+\/design\/scratch\/[^/]+\/edit$/, '修改临时稿'],
+    [/^POST \/projects\/[^/]+\/design\/scratch\/[^/]+\/versions$/, '上传临时稿件'],
+    [/^GET \/projects\/[^/]+\/design\/scratch\/[^/]+\/versions\/[^/]+$/, '打开临时稿件'],
+    [/^POST \/projects\/[^/]+\/design\/scratch\/[^/]+\/comments$/, '评论临时稿'],
+    [/^POST \/projects\/[^/]+\/design\/scratch\/[^/]+\/status$/, '整理临时稿'],
+    [/^POST \/projects\/[^/]+\/design\/scratch\/[^/]+\/promote$/, '登记临时稿转正'],
     [/^POST \/projects\/[^/]+\/design\/feedback$/, '保存实施反馈'],
     [/^POST \/projects\/[^/]+\/design\/feedback\/attachments$/, '保存实施反馈对照图'],
     [/^POST \/projects\/[^/]+\/design\/shares\/[^/]+\/handoff$/, '交接稿件分享'],
@@ -2047,7 +2058,11 @@ function projectKeyAllowsRequest(
         && (path === `${route}/feedback` || path === `${route}/feedback/attachments`))
       || (key.designAccess === 'publish' && method === 'POST'
         && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
-          || path === `${route}/acceptance/recheck`));
+          || path === `${route}/acceptance/recheck`))
+      // 临时区：有设计权限就能读；反馈权限能评论；发布权限能写想法、传稿件、整理和登记转正
+      || Boolean(path?.startsWith(`${route}/scratch`) && (read
+        || method === 'POST' && (key.designAccess === 'publish'
+          || key.designAccess === 'feedback' && path === `${route}/scratch/:itemId/comments`)));
   }
   if (/^\/planning(?:\/|$)/.test(suffix)) {
     const path = normalizedPlanningPath(url);
@@ -6277,22 +6292,39 @@ export function createServer(deps: ServerDeps): express.Express {
     },
   });
   const designShareHandoff = isPreviewInstance() ? undefined : designShareHandoffConfig(publicBaseUrl, process.env);
+  const resolveDesignAccess = (req: express.Request, projectId: string) => {
+    if ((req as express.Request & { _aiSession?: ApprovedAiSession })._aiSession?.id === 'static') {
+      return rejectPlanning(403, 'design_project_credential_required',
+        'CDS 收到的是实例凭据。请核对工作区自检回显的凭据类型，并检查网络代理是否替换了已获项目授权的凭据。');
+    }
+    const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
+    const user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
+    return actor ? { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
+      feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true } : null;
+  };
+  // 设计临时区：独立的修订序列，不读写正式稿件的状态
+  const designScratchStore: ProjectRevisionStore<DesignScratchCommit> = planningMongoUri
+    ? new MongoProjectRevisionStore<DesignScratchCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_scratch_commits')
+    : new FileProjectRevisionStore<DesignScratchCommit>(path.join(
+      path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-scratch'));
+  const designScratch = new DesignScratchService(designScratchStore, {
+    publicBaseUrl,
+    formalLatestVersion: async (projectId, actor, designId) =>
+      (await designWorkspace.intake(projectId, actor)).designs.find(row => row.designId === designId)?.latestVersion,
+    systems: async (projectId, actor) => (await designWorkspace.intake(projectId, actor)).systems ?? [],
+  });
+  app.use('/api', createDesignScratchRouter({
+    service: designScratch,
+    resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
+    resolveAccess: resolveDesignAccess,
+  }));
   app.use('/api', createDesignWorkspaceRouter({
     service: designWorkspace,
     resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
     mapShareHandoff: () => designShareHandoff,
     reviewCandidates: async projectId => (await projectMemberDirectory(projectId))
       .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin })),
-    resolveAccess: (req, projectId) => {
-      if ((req as express.Request & { _aiSession?: ApprovedAiSession })._aiSession?.id === 'static') {
-        return rejectPlanning(403, 'design_project_credential_required',
-          'CDS 收到的是实例凭据。请核对工作区自检回显的凭据类型，并检查网络代理是否替换了已获项目授权的凭据。');
-      }
-      const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
-      const user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
-      return actor ? { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
-        feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true } : null;
-    },
+    resolveAccess: resolveDesignAccess,
   }));
   app.get('/api/auth/design/notices', async (req, res) => {
     res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' });
