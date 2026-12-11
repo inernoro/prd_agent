@@ -175,10 +175,6 @@ jobs:
     if: needs.prepare.outputs.reuse != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 6
-    # The visual assertions need Playwright's OS font set and browser revision.
-    container:
-      image: mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a
-      options: --init --shm-size=1g
     permissions:
       contents: read
     steps:
@@ -349,7 +345,15 @@ jobs:
         run: |
           # Both checks run against these exact build outputs. Start the web smoke
           # alongside container readiness, then require both exit codes before pushing.
-          timeout -k 5s 10m bash cds/scripts/verify-prebuilt-web.sh > "$RUNNER_TEMP/cds-web-smoke.log" 2>&1 &
+          # The visual assertions use the release's pinned Chromium and OS fonts.
+          # Mount the same web/dist and dependencies that produced the image.
+          mkdir -p "$RUNNER_TEMP/cds-web-evidence"
+          timeout -k 5s 10m docker run --rm --init --shm-size=1g \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA -e RUNNER_TEMP=/evidence \
+            -v "$GITHUB_WORKSPACE/cds:/checkout/cds" -w /checkout \
+            -v "$RUNNER_TEMP/cds-web-evidence:/evidence" \
+            mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a \
+            bash cds/scripts/verify-prebuilt-web.sh > "$RUNNER_TEMP/cds-web-smoke.log" 2>&1 &
           web_check=$!
           trap 'kill "$web_check" 2>/dev/null || true; wait "$web_check" 2>/dev/null || true' EXIT
           docker run --pull=never --rm -i --entrypoint sh \
@@ -389,7 +393,7 @@ jobs:
         with:
           name: cds-loading-failure-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/cds-loading-*
+            ${{ runner.temp }}/cds-web-evidence/
             ${{ runner.temp }}/cds-web-smoke.log
           retention-days: 7
 
