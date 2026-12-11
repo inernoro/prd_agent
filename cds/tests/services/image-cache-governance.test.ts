@@ -54,8 +54,10 @@ elif a[0]=='pull':
  if v.get('pullDelay'):time.sleep(v['pullDelay'])
  if v.get('pullError'):print(v['pullError'],file=sys.stderr);sys.exit(1)
  if v.get('pullImage'):v['images']=[v['pullImage']];p.write_text(json.dumps(v))
- print('Digest: '+${JSON.stringify(id)})
+ pulled=next((r for r in v['images'] if a[1] in [*r['RepoTags'],*r['RepoDigests']]),None)
+ print('Digest: '+(pulled['RepoDigests'][0].split('@')[-1] if pulled and pulled['RepoDigests'] else ${JSON.stringify(id)}))
 elif a[:2]==['image','ls']:
+ if v.get('rejectInventoryList'):sys.exit(1)
  if v.get('listDelay'):time.sleep(v['listDelay'])
  sys.stdout.write(chr(10).join(r['Id'] for r in v['images']))
 elif a[:2]==['ps','-aq']:sys.stdout.write(chr(10).join(r['Id'] for r in v['containers']))
@@ -215,12 +217,24 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
       expect(budget).toMatchObject({ reservedBytes: peakBytes, diskReserveBytes, headroom: 'blocked' });
       expect(budget.availableBytes).toBe(budget.filesystemAvailableBytes - diskReserveBytes - peakBytes);
       fs.writeFileSync(failedInventory, '');
+      f.values.listDelay = 0;
+      f.save();
       expect(f.request(dynamic, host)).toMatchObject({
-        scanStatus: 'partial', catalogError: 'docker-api-inventory-unconfirmed', canExecute: false,
+        scanStatus: 'partial', imageBytesEstimate: 1024,
+        held: [{ identity: id, reason: 'running-or-stopped-container-reference' }],
+        pullBudget: { reservedBytes: peakBytes, diskReserveBytes, headroom: 'blocked' },
+      });
+      f.values.rejectInventoryList = true;
+      f.save();
+      expect(f.request(dynamic, host)).toMatchObject({
+        scanStatus: 'partial', catalogError: expect.any(String), canExecute: false,
         pullBudget: { reservedBytes: peakBytes, diskReserveBytes, headroom: 'blocked' },
         pullReservations: [{ image, reservedBytesEstimate: peakBytes }],
       });
       fs.rmSync(failedInventory);
+      f.values.rejectInventoryList = false;
+      f.values.listDelay = 5;
+      f.save();
       expect(() => f.request({ ...dynamic, action: 'prepare', image: image + 'er', nativePull: true }, host))
         .toThrow(/host-image-cache-budget-exceeded/);
       expect(() => f.request({
@@ -420,32 +434,69 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     expect(f.request({ ...prepare, nowMs: firstStartedAt + 30_000 })).toEqual({ knownMissing: true });
     const retryCommands = fs.readFileSync(f.calls, 'utf8').trim().split('\n').slice(callsBefore).map(line => JSON.parse(line));
     expect(retryCommands).toEqual([['info', '--format', '{{json .}}'], ['image', 'inspect', image]]);
-    expect(f.request({ ...prepare, instanceId: 'other-master', nowMs: firstStartedAt + 30_000 }).token).toBeTruthy();
-    expect(f.request({ ...prepare, nowMs: firstStartedAt + 120_000 }).token).toBeTruthy();
+    const other = f.request({ ...prepare, instanceId: 'other-master', nowMs: firstStartedAt + 30_000 });
+    expect(other.token).toBeTruthy();
+    expect(f.request({ ...prepare, nowMs: firstStartedAt + 120_000 })).toEqual({ awaitingPullResult: true });
+    f.request({ action: 'settle-pulls', instanceId: 'other-master', token: other.token, releaseUnstarted: true });
+    const later = f.request({ ...prepare, nowMs: firstStartedAt + 120_000 });
+    expect(later.token).toBeTruthy();
+    f.request({ action: 'settle-pulls', token: later.token, releaseUnstarted: true });
     f.values.images = [f.image([image])]; f.save();
     expect(f.request({ ...prepare, nowMs: firstStartedAt + 30_000 })).toMatchObject({ token: expect.any(String), alreadyPresent: true });
   });
-  it('retains incomplete, changed, malformed and legacy pull reservations', () => {
+  it('keeps one unresolved reservation across native retries and admits another image', () => {
+    const f = fixture(), image = 'registry.example/test:interrupted';
+    const request = { action: 'prepare', image, nativePull: true, peakBytes: 4096, budgetBytes: 8192 };
+    const first = f.request(request);
+    f.values.pullDelay = 0.25;
+    f.save();
+    expect(f.request({ action: 'execute-pull', token: first.token, image, pullTimeoutMs: 20 }).recorded).toBe(false);
+    for (let index = 0; index < 5; index++) {
+      expect(f.request({ ...request, nowMs: now + 700_000 })).toEqual({ awaitingPullResult: true });
+    }
+    expect(f.request({ budgetBytes: 8192 }).pullBudget.reservedBytes).toBe(4096);
+    expect(f.request({ ...request, image: 'registry.example/test:healthy' }).token).toBeTruthy();
+  });
+  it('replays a durable completion across a CDS interruption before the local image can be inspected', () => {
+    const f = fixture(), image = 'registry.example/test:old';
+    const pin = f.request({ action: 'prepare', image, nativePull: true, peakBytes: 4096 });
+    f.values.pullImage = { ...f.image(), RepoDigests: [`registry.example/test@${id}`] };
+    f.save();
+    const entry = path.join(f.root, 'catalog', `pull-receipt-${pin.token}`);
+    // Simulate loss of the whole request as soon as its terminal record has reached disk.
+    const crash = IMAGE_CACHE_PROGRAM.replace(' write_pull_receipt(token,receipt)\n print(',
+      ' write_pull_receipt(token,receipt)\n os.kill(os.getpid(),signal.SIGKILL)\n print(');
+    expect(() => f.request({ action: 'execute-pull', token: pin.token, image, pullTimeoutMs: 1_000 }, undefined, crash)).toThrow();
+    const receipt = JSON.parse(fs.readFileSync(entry, 'utf8'));
+    expect(receipt).toMatchObject({ exitCode: 0, observation: 'unconfirmed', registryDigest: id });
+    expect(f.request({ action: 'settle-pulls' }).settled).toMatchObject([{ outcome: 'success', observedId: id }]);
+    expect(f.request({ action: 'settle-pulls' }).settled).toEqual([]);
+    expect(f.request({}).pullBudget.reservedBytes).toBe(0);
+  });
+  it('retains incomplete, malformed and legacy capacity and protects the changed image reference', () => {
     const f=fixture(), image='registry.example/test:old';
     const old=now-700_000;
     f.request({action:'prepare',image,peakBytes:1024,nowMs:old});
     const timed=f.request({action:'prepare',image,nativePull:true,peakBytes:1024,nowMs:old});
-    const drifted=f.request({action:'prepare',image,nativePull:true,peakBytes:1024,nowMs:old});
-    const invalid=f.request({action:'prepare',image,nativePull:true,peakBytes:1024,nowMs:old});
+    const driftedImage='registry.example/test:drifted', invalidImage='registry.example/test:invalid';
+    const drifted=f.request({action:'prepare',image:driftedImage,nativePull:true,peakBytes:1024,nowMs:old});
+    const invalid=f.request({action:'prepare',image:invalidImage,nativePull:true,peakBytes:1024,nowMs:old});
     f.values.pullDelay=0.25;f.save();
     expect(f.request({action:'execute-pull',token:timed.token,image,pullTimeoutMs:20,nowMs:old}).recorded).toBe(false);
     expect(f.request({}).pullReservations).toEqual(expect.arrayContaining([
       expect.objectContaining({confirmed:false,diagnostic:{executionState:'timeout',summary:'拉取等待超时，完成结果未知',signals:[],stdoutTailBytes:0,stderrTailBytes:0}}),
     ]));
-    f.values.pullDelay=0;f.values.pullImage=f.image();f.save();
-    for(const pin of [drifted,invalid]) f.request({action:'execute-pull',token:pin.token,image,pullTimeoutMs:1_000,nowMs:old});
+    f.values.pullDelay=0;f.values.pullImage=f.image([driftedImage,invalidImage]);f.save();
+    for(const [pin,ref] of [[drifted,driftedImage],[invalid,invalidImage]] as const)
+      f.request({action:'execute-pull',token:pin.token,image:ref,pullTimeoutMs:1_000,nowMs:old});
     const proofPath=path.join(f.root,'catalog','pull-receipt-'+invalid.token);
     const proof=JSON.parse(fs.readFileSync(proofPath,'utf8'));
     fs.writeFileSync(proofPath,JSON.stringify({...proof,daemonId:'other-daemon'}));
-    f.values.images=[{...f.image(),Id:'sha256:'+'d'.repeat(64)}];f.save();
-    expect(f.request({action:'settle-pulls'}).settled).toEqual([]);
+    f.values.images=[{...f.image([driftedImage]),Id:'sha256:'+'d'.repeat(64),RepoDigests:[]}];f.save();
+    expect(f.request({action:'settle-pulls'}).settled)
+      .toMatchObject([{ image: driftedImage, outcome:'completed-without-artifact', referenceRetained:true }]);
     expect(f.request({budgetBytes:6144,peakBytes:2048,nowMs:Date.now()+700_000}).pullBudget)
-      .toMatchObject({reservedBytes:4096,availableBytes:1024,overdueCount:4,overdueReservedBytes:4096,headroom:'blocked'});
+      .toMatchObject({reservedBytes:3072,availableBytes:2048,overdueCount:3,overdueReservedBytes:3072,headroom:'low'});
   });
   it('keeps a queryable safe diagnostic for an unknown native failure with arbitrary stderr', () => {
     const f=fixture(), image='registry.example/test:old';
@@ -470,7 +521,8 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
   });
   it('returns a never-started reservation to the caller immediately and keeps a started pull with unknown outcome', () => {
     const f = fixture(), image = 'registry.example/test:old';
-    const notStarted = f.request({ action: 'prepare', image, nativePull: true, peakBytes: 1024 });
+    const idleImage = 'registry.example/test:idle';
+    const notStarted = f.request({ action: 'prepare', image: idleImage, nativePull: true, peakBytes: 1024 });
     const started = f.request({ action: 'prepare', image, nativePull: true, peakBytes: 1024 });
     f.values.pullDelay = 0.25;
     f.save();
@@ -480,7 +532,7 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     expect(f.request({ action: 'settle-pulls', token: notStarted.token, releaseUnstarted: true }).settled)
       .toMatchObject([{ outcome: 'never-started', source: 'caller' }]);
     expect(f.request({}).pullBudget.reservedBytes).toBe(1024);
-    expect(() => f.request({ action: 'execute-pull', token: notStarted.token, image, pullTimeoutMs: 1_000 }))
+    expect(() => f.request({ action: 'execute-pull', token: notStarted.token, image: idleImage, pullTimeoutMs: 1_000 }))
       .toThrow(/pull-authorization-unconfirmed/);
   });
   it('reuses a settled SHA-tag pull only for the same local identity, revision, platform and repository digest', () => {
@@ -606,7 +658,7 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     expect(after.settled).toMatchObject([{ outcome: 'never-started', source: 'scheduled' }]);
     expect(f.request({}).pullReservations).toEqual([]);
   });
-  it('settles a successful pull after a failed post-pull Docker read using its exact repository digest', () => {
+  it('releases the bytes of a completed pull whose image can no longer be verified', () => {
     const f = fixture();
     const image = 'registry.example/test:old';
     const pin = f.request({ action: 'prepare', image, nativePull: true, peakBytes: 1024 });
@@ -618,11 +670,10 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     fs.writeFileSync(receiptPath, JSON.stringify({ ...proof, observation: 'unconfirmed', observedId: null }));
     f.values.images = [f.image()];
     f.save();
-    expect(f.request({ action: 'settle-pulls' }).settled).toEqual([]);
-    f.values.images = [f.values.pullImage];
-    f.save();
-    expect(f.request({ action: 'settle-pulls' }).settled).toMatchObject([{ outcome: 'success', observation: 'present', observedId: id }]);
+    expect(f.request({ action: 'settle-pulls' }).settled)
+      .toMatchObject([{ outcome: 'completed-without-artifact', referenceRetained: true }]);
     expect(f.request({}).pullBudget.reservedBytes).toBe(0);
+    expect(f.request({}).pullReservations).toMatchObject([{ image, confirmed: false, slotState: 'reference-only' }]);
   });
   it('settles completed failed refreshes of unchanged cached IDs across independent worker invocations', () => {
     const f=fixture();f.values.images=[f.image()];f.save();f.request({action:'publish',references:[]});

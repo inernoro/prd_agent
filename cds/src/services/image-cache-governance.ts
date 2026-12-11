@@ -31,7 +31,7 @@ export interface ObservedImageMetadata {
 }
 interface PullSettlement {
   identity: string;
-  outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write';
+  outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write' | 'completed-without-artifact';
   source: 'caller' | 'scheduled';
   reservedBytesEstimate: number;
   /** Only the caller settling its own successful pull may receive this current Docker observation. */

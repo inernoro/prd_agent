@@ -76,9 +76,9 @@ class DockerUnixConnection(http.client.HTTPConnection):
   self.sock.settimeout(self.timeout)
   self.sock.connect(self.unix_path)
 
-def local_docker_json(socket_path,endpoint):
+def local_docker_json(socket_path,endpoint,timeout_seconds=20):
  check()
- conn=DockerUnixConnection('localhost',timeout=max(.1,min(20,deadline-time.monotonic())))
+ conn=DockerUnixConnection('localhost',timeout=max(.1,min(timeout_seconds,deadline-time.monotonic())))
  conn.unix_path=socket_path
  try:
   conn.request('GET',endpoint)
@@ -189,12 +189,12 @@ def stop_expired_pull_client(pull):
 
 def docker_summary(endpoint):
  try:
-  rows=local_docker_json(local_socket,endpoint)
+  rows=local_docker_json(local_socket,endpoint,5)
   if not isinstance(rows,list) or len(rows)>5000 or any(not isinstance(row,dict) for row in rows):
    raise ValueError('docker-api-inventory-unconfirmed')
   if len({row.get('Id') for row in rows})!=len(rows):raise ValueError('docker-api-duplicate-id')
   return rows
- except (OSError,ValueError,http.client.HTTPException):preview_unavailable('docker-api-inventory-unconfirmed')
+ except (OSError,ValueError,http.client.HTTPException):return None
 
 def created_second(value):
  if isinstance(value,int):return value
@@ -227,9 +227,9 @@ def image_content_size(row):
  return row['Size']
 
 def images(include_content_sizes=True):
- if local_socket:
-  endpoint='/images/json?all=1&digests=1'
-  rows=docker_summary(endpoint+'&manifests=1' if include_content_sizes else endpoint)
+ endpoint='/images/json?all=1&digests=1'
+ rows=docker_summary(endpoint+'&manifests=1' if include_content_sizes else endpoint) if local_socket else None
+ if rows is not None:
   for row in rows:
    if not isinstance(row.get('Id'),str) or not row['Id'].startswith('sha256:') or type(row.get('Size')) is not int or row['Size']<0 or type(row.get('Created')) is not int:
     preview_unavailable('docker-api-image-summary-unconfirmed')
@@ -239,6 +239,8 @@ def images(include_content_sizes=True):
    row['RepoDigests']=[ref for ref in row.get('RepoDigests') or [] if ref!='<none>@<none>']
    row['Config']={'Labels':row.get('Labels') or {}}
   return rows
+ # If the daemon cannot return one bulk response, use its CLI to read the
+ # same inventory in bounded batches and verify identities before using it.
  ids=sorted(set(docker(['image','ls','-aq','--no-trunc']).splitlines()))
  if len(ids)>5000:raise ValueError('image-inventory-budget')
  rows=[]
@@ -397,18 +399,11 @@ if action=='execute-pull':
  completed=execution_state=='exited'
  outcome='verification-unavailable'
  if completed:outcome='success' if exit_code==0 else pull_diagnostic(stdout,stderr,image)
- observation='unconfirmed';observed_id=None
- if completed:
-  deadline=min(time.monotonic()+8,pull_deadline-PULL_RECEIPT_WRITE_MARGIN_SECONDS)
-  try:
-   if json.loads(docker(['info','--format','{{json .}}'],3))['ID']!=state['daemonId']:raise ValueError('pull-daemon-identity-changed')
-   observed=inspect_image(image)
-   observation='present' if observed else 'absent'
-   observed_id=observed['Id'] if observed else None
-  except (OSError,ValueError,KeyError):pass
+ # Persist the transfer result before any post-pull Docker read. A later
+ # process can re-observe the artifact by digest if this caller disappears.
  digest=re.search(r'^Digest:\s+(sha256:[a-f0-9]{64})\s*$',stdout,re.M)
  receipt={**pull_receipt_identity(token,pull),'completedAt':max(pull['startedAt'],int(time.time()*1000)),
-          'exitCode':exit_code,'executionState':execution_state,'outcome':outcome,'observation':observation,'observedId':observed_id,
+          'exitCode':exit_code,'executionState':execution_state,'outcome':outcome,'observation':'unconfirmed','observedId':None,
           'registryDigest':digest.group(1) if digest else None,
           'diagnostic':{**pull_evidence(stdout,stderr,execution_state,outcome),
                        'stdoutTailBytes':len(stdout_bytes),'stderrTailBytes':len(stderr_bytes)},
@@ -427,8 +422,8 @@ def remove_image_reference(reference):
   # Only an exact not-found result proves that the mutation took effect.
   if str(e)!='docker-query-timeout' or inspect_image(reference) is not None:raise
 def containers():
- if local_socket:
-  rows=docker_summary('/containers/json?all=1')
+ rows=docker_summary('/containers/json?all=1') if local_socket else None
+ if rows is not None:
   for row in rows:
    if not isinstance(row.get('Id'),str) or not isinstance(row.get('ImageID'),str) or not row['ImageID'].startswith('sha256:'):
     preview_unavailable('docker-api-container-reference-unconfirmed')
@@ -511,6 +506,11 @@ if action=='prepare':
      evidence={'Id':present['Id'],'RepoDigests':digests,'Os':present['Os'],'Architecture':arch,
                'Config':{'Labels':{'org.opencontainers.image.revision':revision}}}
      save();print(json.dumps({'confirmedImage':evidence}));sys.exit(0)
+ if req.get('nativePull') and any(pull.get('nativePull') and not pull.get('confirmed') and not pull.get('capacitySettledAt')
+                                  and reference_key(pull['image'])==reference_key(image) for pull in state['pulls'].values()):
+  # Same daemon and same reference share the pending transfer's budget across
+  # callers. Each caller keeps its own deployment ownership and artifact checks.
+  print(json.dumps({'awaitingPullResult':True}));sys.exit(0)
  if req.get('requirePresent') or not force_new and '@sha256:' in image:
   # A present immutable reference cannot create a new image. Pin its exact identity without scanning unrelated images.
   present=inspect_image(image)
@@ -597,14 +597,15 @@ def settle_pull(token,pull,release_unstarted=False,fresh=None):
   return {**receipt,'observation':'present' if row else 'absent','observedId':current_id,
           'referenceRetained':bool(row and current_id!=pull.get('beforeId'))}
  if receipt['outcome']!='success' or receipt['exitCode']!=0:return None
- row=inspect_image(pull['image'])
+ capacity_only={**receipt,'outcome':'completed-without-artifact','referenceRetained':True}
+ try:row=inspect_image(pull['image'])
+ except (OSError,ValueError,KeyError):return capacity_only
  current_id=row['Id'] if row else None
  if receipt['observation']!=('present' if row else 'absent') or receipt['observedId']!=current_id:
-  if not (receipt['observation']=='unconfirmed' and receipt['exitCode']==0 and receipt['outcome']=='success' and row
-          and matches_pull_digest(receipt,pull['image'],row.get('RepoDigests') or [])):
-   return None
+  if not (receipt['observation']=='unconfirmed' and row and matches_pull_digest(receipt,pull['image'],row.get('RepoDigests') or [])):
+   return capacity_only
   receipt={**receipt,'observation':'present','observedId':current_id,'reobserved':True}
- if not row:return None
+ if not row:return capacity_only
  confirm_pull(pull,row)
  if fresh is not None:
   # Expose only the fields used for admission. Never persist this observation:
