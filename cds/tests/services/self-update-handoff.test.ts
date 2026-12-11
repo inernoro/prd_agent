@@ -111,7 +111,8 @@ describe('CDS 可撤销重启交接', () => {
       if (cmd === 'pnpm build --outDir dist.next --emptyOutDir') fs.cpSync(path.join(root, 'stage/web'), path.join(root, 'cds/web/dist.next'), { recursive: true });
       const stdout = cmd === 'git rev-parse HEAD' ? head : cmd.includes('--short HEAD') ? head.slice(0, 8)
         : cmd.includes('--abbrev-ref HEAD') || cmd.includes('symbolic-ref') ? 'main'
-        : cmd.startsWith('git rev-parse origin/') ? 'b'.repeat(40) : 'cds/src/index.ts';
+        : cmd.startsWith('git rev-parse origin/') || cmd.startsWith('git rev-parse --verify --quiet refs/remotes/origin/')
+          ? 'b'.repeat(40) : 'cds/src/index.ts';
       return { stdout, stderr: '', exitCode: 0 };
     });
     const originalExec = shell.exec.bind(shell);
