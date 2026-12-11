@@ -692,7 +692,7 @@ function hasOwnerAccess(req: unknown, projectId: string): boolean {
     cdsProjectKey?: { projectId: string };
   };
   if (isHumanSystemOwner(req)) return true;
-  if (r.cdsProjectKey && r.cdsProjectKey.projectId === projectId) return true;
+  if (!isScopedHuman(req) && r.cdsProjectKey?.projectId === projectId) return true;
   return false;
 }
 
@@ -1816,7 +1816,11 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       ).cdsPrincipal?.principalId;
       const grants = principalId ? stateService.getProjectGrants() : [];
       const credentialId = (req as unknown as { cdsPrincipal?: { credentialId: string } }).cdsPrincipal?.credentialId;
-      const projectIds = stateService.getUserCredentials().find(c => c.id === credentialId)?.projectIds;
+      const credential = stateService.getUserCredentials().find(c => c.id === credentialId);
+      const projectIds = credential?.projectIds;
+      if (credential?.memberScoped && projectIds?.length === 1) {
+        Object.assign(req, { cdsMemberDevice: { projectId: projectIds[0], principalId: credential.principalId } });
+      }
       const projects = stateService
         .getProjects()
         .filter((project) => canHumanAccessProject(req, stateService, project.id))

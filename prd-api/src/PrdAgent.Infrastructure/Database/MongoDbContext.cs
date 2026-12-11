@@ -77,6 +77,8 @@ public class MongoDbContext
         _database.GetCollection<BsonDocument>("console_sso_tickets");
     public IMongoCollection<CdsSsoSession> CdsSsoSessions =>
         _database.GetCollection<CdsSsoSession>("cds_sso_sessions");
+    public IMongoCollection<CdsSsoAccountBinding> CdsSsoAccountBindings =>
+        _database.GetCollection<CdsSsoAccountBinding>("cds_sso_account_bindings");
     /// <summary>本站作为「源站」签发的一次性数据导出授权（含导出令牌散列）</summary>
     public IMongoCollection<BsonDocument> DataSyncGrants =>
         _database.GetCollection<BsonDocument>("data_sync_grants");
@@ -201,6 +203,7 @@ public class MongoDbContext
 
     // 海鲜市场「技能」条目（用户上传的 zip 技能包）
     public IMongoCollection<MarketplaceSkill> MarketplaceSkills => _database.GetCollection<MarketplaceSkill>("marketplace_skills");
+    public IMongoCollection<MarketplaceSkillProjectUsage> MarketplaceSkillProjectUsages => _database.GetCollection<MarketplaceSkillProjectUsage>("marketplace_skill_project_usages");
     public IMongoCollection<MarketplaceSkillPick> MarketplaceSkillPicks => _database.GetCollection<MarketplaceSkillPick>("marketplace_skill_picks");
     public IMongoCollection<MarketplaceSkillShareLink> MarketplaceSkillShareLinks => _database.GetCollection<MarketplaceSkillShareLink>("marketplace_skill_share_links");
 

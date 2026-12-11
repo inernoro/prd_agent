@@ -83,7 +83,7 @@ public sealed class EmergenceRunner(
         var sources = EmergenceSources.Plan(loaded);
         if (sources.Items.Count == 0)
             throw new EmergenceRunException(loaded.Count == 0
-                ? "范围里还没有材料。选一份材料，或打开「系统能力」再试。"
+                ? "范围里还没有材料。上传或选一份资料，或打开「本系统」再试。"
                 : "圈定的材料现在都读不到。换一份材料，或者确认你还有权限查看它们。");
         await SetAsync(run, x => x.Set(r => r.Phase, EmergenceRunPhase.Think));
         return run.Kind switch
@@ -165,12 +165,12 @@ public sealed class EmergenceRunner(
         {
             if (EmergenceTreeRules.IsOrigin(item))
             {
-                if (!placed) await PutOriginAsync(EmergenceTreeRules.Text(item, "title", 60)!, sources.ResolveAll(EmergenceTreeRules.Strings(item, "refs")), EmergenceDrive.Parse(EmergenceTreeRules.Text(item, "drive", 10)));
+                if (!placed) await PutOriginAsync(EmergenceTreeRules.Text(item, "title", 60)!, sources.ResolveAll(EmergenceTreeRules.Strings(item, "refs")), EmergenceDrive.Parse(EmergenceTreeRules.Text(item, "drive", 10)), OriginGoals.Read(item));
                 return;
             }
             if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources) is not { } direction) return;
             // 模型漏写原点时，用目标或最后问的那句顶上，不让方向没有来处
-            if (!placed) await PutOriginAsync(questions.LastOrDefault() ?? direction.Title, direction.Refs, null);
+            if (!placed) await PutOriginAsync(questions.LastOrDefault() ?? direction.Title, direction.Refs, null, OriginGoals.None);
             direction.Stance = EmergenceStance.Parse(EmergenceTreeRules.Text(item, "stance", 10));
             direction.ParentId = origin!.Id;
             direction.ParentIds = new List<string> { origin.Id };
@@ -178,7 +178,7 @@ public sealed class EmergenceRunner(
             await LandAsync(run, tree, direction, nodes);
         }
 
-        async Task PutOriginAsync(string title, List<EmergenceRef> refs, string? drive)
+        async Task PutOriginAsync(string title, List<EmergenceRef> refs, string? drive, OriginGoals goals)
         {
             placed = true;
             // 用户说了要做什么，太阳就是它；没说，就是从材料里看出来的那句话
@@ -188,7 +188,7 @@ public sealed class EmergenceRunner(
             {
                 origin = new EmergenceNode
                 {
-                    TreeId = tree.Id, Title = title, Drive = drive, NodeType = EmergenceNodeType.Seed, Refs = refs, RunId = run.Id,
+                    TreeId = tree.Id, Title = title, Drive = drive, NodeType = EmergenceNodeType.Seed, Refs = refs, RunId = run.Id, Asked = goals.Asked, Stated = goals.Stated, Gap = goals.Gap,
                     GroundingType = EmergenceGroundingType.Document, GroundingContent = string.Join("\n", refs.Select(x => x.Quote)),
                     ValueScore = 5, DifficultyScore = 1, Status = EmergenceNodeStatus.Done,
                 };
@@ -203,7 +203,9 @@ public sealed class EmergenceRunner(
                 // 用户自己定过分类的不覆盖
                 origin.Drive ??= drive;
                 await db.EmergenceNodes.UpdateOneAsync(x => x.Id == origin.Id,
-                    Builders<EmergenceNode>.Update.Set(x => x.Title, title).Set(x => x.Refs, refs).Set(x => x.GoalRef, null).Set(x => x.Drive, origin.Drive), cancellationToken: CancellationToken.None);
+                    Builders<EmergenceNode>.Update.Set(x => x.Title, title).Set(x => x.Refs, refs).Set(x => x.GoalRef, null).Set(x => x.Drive, origin.Drive)
+                        .Set(x => x.Asked, goals.Asked).Set(x => x.Stated, goals.Stated).Set(x => x.Gap, goals.Gap), cancellationToken: CancellationToken.None);
+                origin.Asked = goals.Asked; origin.Stated = goals.Stated; origin.Gap = goals.Gap;
             }
             await db.EmergenceTrees.UpdateOneAsync(x => x.Id == tree.Id,
                 Builders<EmergenceTree>.Update.Set(x => x.Title, title).Set(x => x.FedCount, pickedRefs.Count), cancellationToken: CancellationToken.None);
@@ -224,7 +226,7 @@ public sealed class EmergenceRunner(
             EmergenceRunKind.Explore => await ExploreAsync(run, nodes),
             EmergenceRunKind.Root => Root(run, nodes, sources),
             EmergenceRunKind.Combine => Combine(run, nodes),
-            _ => Dream(nodes),
+            _ => Dream(run, nodes),
         };
         var goal = EmergenceTreeRules.Origin(nodes) is { } origin ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
         var repeated = new List<string>();
@@ -256,10 +258,12 @@ public sealed class EmergenceRunner(
                 Builders<EmergenceNode>.Update.Set(x => x.Main, true).Set(x => x.Face, face), cancellationToken: CancellationToken.None);
         }
         var wish = Wish(run);
-        return new("你在帮用户把一个方向往下想：它要做成，先得把哪几件具体的事想清楚、做出来。每一条都能单独动手，合起来让这个方向更容易成。",
+        return new("你在帮用户把一个方向往下想：它要做成，先得把哪几件具体的事想清楚、做出来。每一条都能单独动手，合起来让这个方向更容易成。"
+                + "每个对象多写一个 \"role\"，说它回答上一级的哪个问题：step（拆步骤：要做到它，先做哪一步）、evidence（补证据：凭什么相信它成立，去查或去证实什么）、counter（找反例：什么情况下它不成立，怎么提前挡住）。"
+                + (wish == null ? "几条里尽量不全是同一种。" : "用户说了一句话，每一条都要直接回应它：问怎么做、先做什么，就都写成按先后排的 step；怀疑它成不成立，再写 evidence 或 counter。不要为了凑齐三种去写和这句话无关的。"),
             EmergencePrompts.Describe(parent) + Notes(nodes, parent) + (wish == null ? string.Empty : EmergencePrompts.Wish(wish, run.PromptKind)),
             AppCallerRegistry.EmergenceExplorer.Explore.Chat, 0.6,
-            (_, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; });
+            (item, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; node.Role = EmergenceRole.Parse(EmergenceTreeRules.Text(item, "role", 10)); });
     }
 
     private static GrowPlan Root(EmergenceRun run, List<EmergenceNode> nodes, EmergenceSources sources)
@@ -281,6 +285,7 @@ public sealed class EmergenceRunner(
 
     private static GrowPlan Combine(EmergenceRun run, List<EmergenceNode> nodes)
     {
+        if (run.NodeIds.Count > 0) return Bundle(run, nodes);
         var pairs = EmergenceTreeRules.OpenPairs(nodes).Take(run.Expected).ToList();
         if (pairs.Count == 0) throw new EmergenceRunException("相邻的方向都已经接起来了。");
         var taken = new HashSet<int>();
@@ -298,17 +303,34 @@ public sealed class EmergenceRunner(
             });
     }
 
-    private static GrowPlan Dream(List<EmergenceNode> nodes)
+    /// <summary>用户从袋子里挑的几条，接成一件</summary>
+    private static GrowPlan Bundle(EmergenceRun run, List<EmergenceNode> nodes)
     {
+        var chosen = run.NodeIds.Select(id => nodes.FirstOrDefault(x => x.Id == id)).OfType<EmergenceNode>().ToList();
+        if (chosen.Count < 2) throw new EmergenceRunException("挑的几条有的已经不在了，回到袋子里再挑一次。");
+        var names = "甲乙丙丁戊己";
+        return new("你在帮用户把他挑出来的几个好想法接成一件新的事：一个的结果正好给另一个用，合起来能做到单独做不到的。不是把几件事并排放。只写一条。unknown 写这件事要先成立什么。",
+            string.Concat(chosen.Select((x, i) => EmergencePrompts.Describe(x, names[i].ToString()))) + Notes(nodes, chosen.ToArray()),
+            AppCallerRegistry.EmergenceExplorer.Emerge.Chat, 0.6,
+            (_, node) =>
+            {
+                node.ParentId = chosen[0].Id; node.ParentIds = chosen.Select(x => x.Id).ToList();
+                Assume(node, EmergenceNodeType.Combination, 2);
+            });
+    }
+
+    private static GrowPlan Dream(EmergenceRun run, List<EmergenceNode> nodes)
+    {
+        var wish = Wish(run);
         var combos = nodes.Where(x => x.NodeType == EmergenceNodeType.Combination).ToList();
         var from = combos.Count > 0 ? combos : EmergenceTreeRules.Roots(nodes);
         if (from.Count == 0) throw new EmergenceRunException("先涌现出几个方向，再放开了想。");
         var notes = NotesOf(nodes, from.ToArray());
-        return new(EmergencePrompts.DreamJob, EmergencePrompts.DreamRequest(from.Take(6).ToList(), notes),
+        return new(EmergencePrompts.DreamJob, EmergencePrompts.DreamRequest(from.Take(6).ToList(), notes, wish),
             AppCallerRegistry.EmergenceExplorer.Emerge.Chat, 0.9,
             (_, node) =>
             {
-                node.ParentId = from[0].Id; node.ParentIds = from.Select(x => x.Id).ToList();
+                node.ParentId = from[0].Id; node.ParentIds = from.Select(x => x.Id).ToList(); node.Wish = wish;
                 Assume(node, EmergenceNodeType.Fantasy, 3);
             }, Repeats: node => EmergenceTreeRules.SameAs(node, nodes, notes));
     }

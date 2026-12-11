@@ -2,7 +2,7 @@ name: CDS DTS Native Runtime
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     paths:
       - "cds/dts-runtime/**"
       - "cds/src/services/dts*.ts"
@@ -16,7 +16,7 @@ on:
 jobs:
   build-test-publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write

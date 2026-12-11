@@ -1743,6 +1743,10 @@ html[data-perf-mode="performance"] .app-aurora {
   --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62;
   --emw-core: var(--accent-primary); --emw-sky: var(--bg-base); --emw-mini-mask: #141418a6; --emw-paper: #f7f7fb; --emw-ink: #000;
 }
+/* 推演五类各自的颜色：崩、推、攻、守、算。问题那一行和卡上的动效都用它 */
+:is(.emw, body[data-emw-night] [role='dialog']) { --emw-kind-break: #ff8a5c; --emw-kind-push: #74b8ff; --emw-kind-attack: #ff6474; --emw-kind-guard: #ebc56b; --emw-kind-weigh: #bc9dff; --emw-blast-core: #ffd778; --emw-blast: #ff8a3d; }
+[data-kind-tone='break'] { --kind: var(--emw-kind-break); } [data-kind-tone='push'] { --kind: var(--emw-kind-push); } [data-kind-tone='attack'] { --kind: var(--emw-kind-attack); }
+[data-kind-tone='guard'] { --kind: var(--emw-kind-guard); } [data-kind-tone='weigh'] { --kind: var(--emw-kind-weigh); }
 /* 五颗行星各自的光，和 FlatArt 里的画面对应 */
 [data-planet='0'] { --planet: #ff7c8c; } [data-planet='1'] { --planet: #ffbd57; } [data-planet='2'] { --planet: #4fd8b9; } [data-planet='3'] { --planet: #bb95ff; } [data-planet='4'] { --planet: #ff8b4a; }
 [data-planet='5'] { --planet: #c3d24e; } [data-planet='6'] { --planet: #ffab92; } [data-planet='7'] { --planet: #dc9a68; }

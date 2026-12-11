@@ -232,11 +232,11 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
           )}
         </Section>
       ) : null}
+      {view === 'approvals' && owner && !subject && !readError ? <IdentityRecoveryPanel onToast={onToast} showLegacy={false} /> : null}
       {view === 'recovery' ? (
         <>
+          {owner ? <IdentityRecoveryPanel onToast={onToast} /> : null}
           <RecoveryRequestsPanel owner={owner} viewerId={viewerId} selectionId={selectionId} onSelect={id => changeView('recovery', id)} />
-          {owner ? <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">设备接入与项目凭据恢复</summary>
-            <IdentityRecoveryPanel onToast={onToast} /></details> : null}
         </>
       ) : null}
       {view === 'system' ? <SystemPasswordPanel owner={owner} /> : null}

@@ -87,7 +87,7 @@ export interface ProjectNetworkResolver {
    * 唯一实现见 preview-entrypoints.resolveBranchEntrypointsEnv;index.ts 负责接线。
    * 可选方法:测试与旧适配器不实现时不注入该表(等同「未声明入口」)。
    */
-  getPublishedEntrypointsEnv?(entry: BranchEntry): PublishedEntrypointsEnv | undefined;
+  getPublishedEntrypointsEnv?(entry: BranchEntry, profileId: string): PublishedEntrypointsEnv | undefined;
   /** 跨项目引用解析（cross-project-refs）：容器层不认识别的项目，经适配器解析成公网地址 */
   resolveCdsRef?(entry: BranchEntry, raw: string): string | null;
   /**
@@ -1302,7 +1302,7 @@ export class ContainerService {
         // 已发布入口表（2026-07-29）：让容器里的应用不必自己按 hostname 推算兄弟服务的
         // 公网地址（根 CLAUDE.md 规则 #11）。算这张表要 StateService,容器层不依赖它,
         // 故经适配器注入；适配器未实现则整张表缺席，应用据此显示「未发布该入口」。
-        publishedEntrypoints: this.networkResolver?.getPublishedEntrypointsEnv?.(entry),
+        publishedEntrypoints: this.networkResolver?.getPublishedEntrypointsEnv?.(entry, profile.id),
         resolveCdsRef: this.networkResolver?.resolveCdsRef
           ? (raw) => this.networkResolver!.resolveCdsRef!(entry, raw)
           : undefined,

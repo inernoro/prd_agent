@@ -48,6 +48,61 @@ export const getSsoOptionsReal: GetSsoOptionsContract = async (): Promise<ApiRes
   });
 };
 
+const CDS_HOSTED_STATUS_PATH = '/_cds/api/hosted-sso/panel/status';
+const CDS_HOSTED_SESSION_PATH = '/api/hosted-sso/panel/session';
+
+async function readCdsHostedStatus(url: string, credentials: 'omit' | 'include') {
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      credentials,
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return null;
+    return await response.json() as { enabled?: unknown; sessionCheckUrl?: unknown; ready?: unknown } | null;
+  } catch {
+    return null;
+  }
+}
+
+export async function isCdsHostedLoginReady(configured: boolean): Promise<boolean> {
+  return configured && (await readCdsHostedStatus(CDS_HOSTED_STATUS_PATH, 'omit'))?.enabled === true;
+}
+
+export const getCdsBinding = () =>
+  apiRequest<{ eligible: boolean; linked: boolean; sessionCheckUrl?: string | null }>(api.auth.cdsBinding(), { method: 'GET' });
+
+export async function canOfferCdsQuickLogin(): Promise<boolean> {
+  const options = await getSsoOptionsReal();
+  if (!options.success || options.data.cdsEnabled !== true) return false;
+
+  const status = await readCdsHostedStatus(CDS_HOSTED_STATUS_PATH, 'omit');
+  if (status?.enabled !== true || typeof status.sessionCheckUrl !== 'string') return false;
+
+  const binding = await getCdsBinding();
+  if (!binding.success || binding.data.eligible !== true || binding.data.linked !== false
+      || binding.data.sessionCheckUrl !== status.sessionCheckUrl) return false;
+
+  let check: URL;
+  try {
+    check = new URL(status.sessionCheckUrl);
+  } catch {
+    return false;
+  }
+  if (check.protocol !== 'https:' || check.pathname !== CDS_HOSTED_SESSION_PATH
+      || check.username || check.password || check.search || check.hash) return false;
+
+  return (await readCdsHostedStatus(check.href, 'include'))?.ready === true;
+}
+
+export const startCdsBinding = (password: string) =>
+  apiRequest<{ url: string }>(api.auth.cdsBindingStart(), { method: 'POST', body: { password } });
+
+export const completeCdsBinding = () =>
+  apiRequest<{ linked: boolean }>(api.auth.cdsBindingComplete(), { method: 'POST' });
+
 export const completeCdsLoginReal = (): Promise<ApiResponse<LoginResponse>> =>
   apiRequest<LoginResponse>(api.auth.cdsComplete(), { method: 'POST', auth: false });
 

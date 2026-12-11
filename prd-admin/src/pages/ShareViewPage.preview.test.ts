@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { shouldMaskDirectPreview, DIRECT_FALLBACK_TIMEOUT_MS } from './ShareViewPage';
 // 判据本体已抽到 web-hosting/previewHtml.ts，让缩略图、站内大预览、分享页共用同一份
 // （原先只长在分享页里，卡片缩略图另走一套，于是同一个「空白」在列表页复发）。
-import { canUseSrcDocPreview, hasFetchableHtml, withPreviewBase } from '@/components/web-hosting/previewHtml';
+import { canUseSrcDocPreview, hasFetchableHtml, withPreviewBase, withSrcDocFragmentHistory } from '@/components/web-hosting/previewHtml';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SHARE_VIEW = path.join(HERE, 'ShareViewPage.tsx');
@@ -363,6 +364,59 @@ describe('withPreviewBase', () => {
     expect(out.match(/<base\b/gi)?.length).toBe(1);
     // 位置要保持：base 仍在 title 之前（<head> 里的先后顺序会影响它之后的相对 URL）
     expect(out.indexOf('<base')).toBeLessThan(out.indexOf('<title>'));
+  });
+});
+
+describe('分享预览的章节历史', () => {
+  it('在页面脚本前安装，保留原生 history 参数和跨页限制', () => {
+    const source = '<!doctype html><html><head><script>start()</script></head></html>';
+    const output = withSrcDocFragmentHistory(source);
+    const runtime = output.match(/<script data-map-fragment-history>([\s\S]*?)<\/script>/)?.[1];
+    expect(output.startsWith('<!doctype html><html><head><script data-map-fragment-history>')).toBe(true);
+    expect(runtime).toBeDefined();
+    if (!runtime) return;
+
+    const calls: Array<{ method: string; args: unknown[] }> = [];
+    const relativePathError = new DOMException('different document', 'SecurityError');
+    const history = {
+      pushState(...args: unknown[]) { calls.push({ method: 'push', args }); },
+      replaceState(...args: unknown[]) {
+        calls.push({ method: 'replace', args });
+        if (args[2] === './other.html') throw relativePathError;
+      },
+    };
+    const location = { protocol: 'about:', pathname: 'srcdoc' };
+    runInNewContext(runtime, { history, location });
+
+    const chapter = { index: 1 };
+    history.pushState(chapter, '', '#main-changes');
+    history.replaceState(chapter, '', '#flow');
+    history.pushState(chapter, '');
+    expect(() => history.replaceState(null, '', './other.html')).toThrow(relativePathError);
+    expect(calls).toEqual([
+      { method: 'push', args: [chapter, '', 'about:srcdoc#main-changes'] },
+      { method: 'replace', args: [chapter, '', 'about:srcdoc#flow'] },
+      { method: 'push', args: [chapter, ''] },
+      { method: 'replace', args: [null, '', './other.html'] },
+    ]);
+  });
+
+  it.each([
+    '<head><meta http-equiv=Content-Security-Policy content="script-src none"><script>start()</script></head>',
+    '<head><meta http-equiv="content&#45;security-policy" content="script-src none"><script>start()</script></head>',
+    '<html data-map-artifact-mode="declarative-only"><script>start()</script></html>',
+    '<a href="#chapter">目录</a>',
+  ])('保留页面原有脚本限制和无脚本正文', source => {
+    expect(withSrcDocFragmentHistory(source)).toBe(source);
+  });
+
+  it('忽略模板里的脚本和 CSP，在真实脚本前安装', () => {
+    const template = '<template><template><meta http-equiv="content-security-policy"><script>templateOnly()</script></template></template>';
+    const executable = '<script>start()</script>';
+    expect(withSrcDocFragmentHistory(template)).toBe(template);
+    const output = withSrcDocFragmentHistory(template + executable);
+    expect(output.startsWith(`${template}<script data-map-fragment-history>`)).toBe(true);
+    expect(output.endsWith(`</script>${executable}`)).toBe(true);
   });
 });
 

@@ -1,13 +1,13 @@
 ---
 name: findmapskills
 metadata:
-  version: "1.4.0"
-description: 搜索、下载、上传和订阅 MAP 海鲜市场技能；区分用户上传与仓库官方目录同步，核验发布后的版本和下载内容。用于找市场技能、安装技能、发布技能、官方上架、同步官方技能或检查更新。
+  version: "1.5.0"
+description: 搜索、下载、上传和订阅 MAP 海鲜市场技能，下载与更新时可登记项目名。区分用户上传与官方目录同步，核验发布后的版本和下载内容。用于找市场技能、安装技能、发布技能、官方上架、同步官方技能或检查更新。
 ---
 
 # 海鲜市场全操作（findmapskills）
 
-> **版本**：v1.4.0 | **状态**：已落地 | **触发**：`/findmapskills`、"海鲜市场"、"从市场装技能"、"官方技能同步"、"发布到市场"、"订阅新技能"
+> **版本**：v1.5.0 | **状态**：已落地 | **触发**：`/findmapskills`、"海鲜市场"、"从市场装技能"、"官方技能同步"、"发布到市场"、"订阅新技能"
 
 > **来源**：$PRD_AGENT_BASE —— PrdAgent 官方内置技能，持续跟随后端 API 契约更新
 > **最新版下载**：`curl -sSLo findmapskills.zip $PRD_AGENT_BASE/api/official-skills/findmapskills/download`
@@ -79,15 +79,59 @@ curl -sS "$PRD_AGENT_BASE/api/open/marketplace/skills?tag=AI&sort=new&limit=20" 
 
 只取公开包时，直接使用搜索或详情响应的 `zipUrl`，不必先做 POST fork，也不必附带 Key。MCP 的搜索、详情或取包工具可用时优先复用；取包工具的 schema 不满足服务端操作标识要求时，公开 GET 下载链路仍可使用。
 
+项目身份选填。项目已配置 `MAP_MARKETPLACE_PROJECT` 时，下载或更新沿用该名称。也可以用用户已确认可在市场展示的项目名。项目名最多 80 字，已登录用户可以查看名称、最近获取版本和时间。个人使用或没有可展示的项目名时留空。仓库绝对路径、Git 远端地址、分支和账号均无需提供。
+
+登记项目时，若 MCP 取包工具未提供项目名字段，使用下面的 ZIP 下载命令；搜索、预览和检查版本均不发送项目名。
+
 ```bash
 set -e
 SKILL_ID="<从搜索结果拿到的 id>"
-RESP=$(curl -fsS "$PRD_AGENT_BASE/api/open/marketplace/skills/$SKILL_ID")
+RESP=$(curl -fsSL --proto '=http,https' "$PRD_AGENT_BASE/api/open/marketplace/skills/$SKILL_ID")
 printf '%s' "$RESP" | jq -e '.success == true' >/dev/null
 URL=$(printf '%s' "$RESP" | jq -er '.data.item.zipUrl | select(length > 0)')
 SKILL_DOWNLOAD_DIR=$(mktemp -d)
 SKILL_ZIP="$SKILL_DOWNLOAD_DIR/skill.zip"
-curl -fsSL --proto '=http,https' -o "$SKILL_ZIP" "$URL"
+if [ -n "${MAP_MARKETPLACE_PROJECT:-}" ]; then
+  python3 - "$PRD_AGENT_BASE" "$URL" "$MAP_MARKETPLACE_PROJECT" "$SKILL_ZIP" <<'PY'
+import subprocess
+import sys
+from urllib.parse import quote, urlsplit
+
+def origin(url):
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
+        raise SystemExit("无法识别技能下载地址")
+    return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+
+def check_origin(source, target):
+    current = origin(source)
+    target_origin = origin(target)
+    upgrade = current[0] == "http" and current[2] == 80 and target_origin == ("https", current[1], 443)
+    if target_origin != current and not upgrade:
+        raise SystemExit("请核对技能下载地址；项目名仅发送给已选的 MAP 实例")
+
+base, url, project_name, archive_path = sys.argv[1:]
+check_origin(base, url)
+project_header = "X-Marketplace-Project: " + quote(project_name, safe="")
+for _ in range(6):
+    result = subprocess.run([
+        "curl", "-q", "-fsS", "--proto", "=http,https", "--max-time", "60",
+        "-H", project_header, "-H", "Cache-Control: no-cache", "-o", archive_path,
+        "--write-out", "%{http_code}\n%{redirect_url}", "--", url,
+    ], check=True, stdout=subprocess.PIPE, text=True)
+    status, redirect = result.stdout.split("\n", 1)
+    if status == "200":
+        break
+    if status not in {"301", "302", "303", "307", "308"} or not redirect:
+        raise SystemExit("技能下载未返回 ZIP")
+    check_origin(url, redirect)
+    url = redirect
+else:
+    raise SystemExit("技能下载跳转过多")
+PY
+else
+  curl -fsSL --proto '=http,https' -o "$SKILL_ZIP" "$URL"
+fi
 unzip -t "$SKILL_ZIP"
 # 先检查包内路径、SKILL.md 与版本，再安装；发布验证还要比对预期文件内容。
 unzip -l "$SKILL_ZIP"
@@ -190,4 +234,4 @@ printf '远端版本: %s\n' "$REMOTE_VERSION"
 # 用同一详情响应的 data.item.zipUrl 取真实包，按“下载与安装”复核。
 ```
 
-确认远端更新后，更新项目里实际存在的宿主目录；软链指向同一源时更新真实源。遇到 404、`UNKNOWN_FIELD` 或工具 schema 不匹配，先核对目标实例、路由和实时工具定义，不把所有错误都当成重装信号。不因本节的检查建议自动创建定时任务。
+确认远端更新后，按「下载与安装」获取 ZIP，沿用原项目名，再更新项目里实际存在的宿主目录；软链指向同一源时更新真实源。遇到 404、`UNKNOWN_FIELD` 或工具 schema 不匹配，先核对目标实例、路由和实时工具定义，不把所有错误都当成重装信号。不因本节的检查建议自动创建定时任务。

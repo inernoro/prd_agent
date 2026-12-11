@@ -6,6 +6,7 @@ import { Check, Circle, Eye, EyeOff, Lock } from 'lucide-react';
 import { MapBrandMark } from '@/components/ui/MapBrandMark';
 import { takeReturnFragment } from '@/app/returnFragment';
 import { useAuthStore } from '@/stores/authStore';
+import { isCdsHostedLoginReady } from '@/services/real/auth';
 import { completeCdsLogin, getAdminAuthzMe, getSsoOptions, login, loginWithMiduoPlanetToken, resetPassword } from '@/services';
 import { api } from '@/services/api';
 import type { SsoLoginOption } from '@/services/contracts/auth';
@@ -23,6 +24,7 @@ const MIDUO_SSO_STATE_KEY = 'prd-miduo-sso-state';
 const CDS_SSO_ERRORS = new Map([
   ['cancelled', '已取消 CDS 登录，可以重新选择账号。'],
   ['denied', '当前 CDS 账号无法登录 MAP，请选择已绑定且有权访问的账号。'],
+  ['unbound', '此 CDS 账号尚未绑定。请先登录 MAP，在「设置 → 账户管理」中绑定。'],
   ['expired', 'CDS 登录链接已失效，请重新登录。'],
   ['unavailable', '暂时无法连接 CDS 登录服务，请稍后重试。'],
 ]);
@@ -163,8 +165,10 @@ export default function LoginPage() {
       .then((res) => {
         if (!alive) return;
         setSsoOptions(res.success ? res.data.items : []);
-        setCdsEnabled(res.success && res.data.cdsEnabled === true);
         setPasswordLoginDisabled(res.success ? res.data.passwordLoginDisabled : false);
+        return isCdsHostedLoginReady(res.success && res.data.cdsEnabled === true).then((ready) => {
+          if (alive) setCdsEnabled(ready);
+        });
       })
       .catch(() => {
         if (alive) {
@@ -704,7 +708,7 @@ function LoginCard({
               {!passwordLoginDisabled && <p className="text-center text-[12px] text-token-muted">或</p>}
               {cdsEnabled && (
                 <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry aria-disabled={ssoLoading} className="login-sso">
-                  <Lock className="h-4 w-4" /> 使用 CDS 登录
+                  <Lock className="h-4 w-4" /> 一键登录
                 </a>
               )}
               {ssoOptions.map((option) => {

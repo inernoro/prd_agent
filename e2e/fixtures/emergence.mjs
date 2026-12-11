@@ -2,14 +2,7 @@
  * 涌现的固定数据：全部接口被截获，不连后端、不调模型、不写任何真实数据。
  * 几次涌现各停在一种样子：t-talk 在聊，t-run 正在汇聚，t-map 有完整的一棵树，t-big 主方向多到一屏放不下，t-deep 每层拆三条、一路往下想了七层。
  */
-import { readFileSync } from 'node:fs';
 
-/* 什么都没放时首页用的示例文章：读服务端同一份文件，和线上一致。段落按空行切，标题行不算 */
-const SAMPLE = (() => {
-  const [head, ...rest] = readFileSync(new URL('../../prd-api/src/PrdAgent.Api/Resources/emergence-sample.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n').trim().split('\n');
-  const content = rest.join('\n').trim();
-  return { title: head.replace(/^#+/, '').trim(), content, paragraphs: content.split(/\n\s*\n/).map((x) => x.trim()).filter((x) => x && !x.startsWith('#')) };
-})();
 let pinned = [];
 const AT = '2026-12-04T10:00:00Z';
 const TEXT = {
@@ -25,7 +18,7 @@ const node = (id, title, over = {}) => ({
   id, treeId: 't', parentId: 'seed', parentIds: ['seed'], title, description: '进价目表之前先问「几个人一起用」，按答案直接指给一个套餐，另一个收起来。', groundingContent: '', bridgeAssumptions: [], missingCapabilities: [], nodeType: 'capability',
   valueScore: 5, difficultyScore: 2, status: 'idea', tags: [], createdAt: AT, refs: [ref('talk', 1), ref('service', 2), ref('price', 1)], task: '做一张一屏的选择页：先问几个人用，再给出推荐套餐和一句理由', audience: '第一次来看套餐的客户', unknown: '三个人以上但不审稿的人，该推荐哪个', ...over,
 });
-const seed = { ...node('seed', '客户自己选不出该买哪个'), nodeType: 'seed', parentId: undefined, parentIds: [], goalRef: null, refs: [ref('service', 2), ref('talk', 1)] };
+const seed = { ...node('seed', '客户自己选不出该买哪个'), nodeType: 'seed', parentId: undefined, parentIds: [], goalRef: null, asked: '让客户少问一句该买哪个', stated: '用户可以自行对照套餐说明选择', gap: '客户到底是看不懂说明，还是根本不想自己对照？', refs: [ref('service', 2), ref('talk', 1)] };
 const kid = (id, up, title) => node(id, title, { parentId: up, parentIds: [up], description: '第一次开协作套餐的人，先看一分钟就能做第一件事' });
 const ROOTS = [node('a', '问人数的选择器', { face: 0, notes: [{ id: 'n1', kind: 'limit', text: '不改现有价目表' }, { id: 'n2', kind: 'must', text: '手机上十秒看完' }] }), node('b', '把差别写成一句话', { face: 1, status: 'planned' }), node('c', '客服用的两问一答', { face: 2, status: 'done', refs: [ref('price', 2)] })];
 const MAP = [seed, ...ROOTS, kid('b1', 'b', '套餐卡片的第一行'), kid('b2', 'b', '买错了能换'), kid('c1', 'c', '咨询次数每周看一眼'),
@@ -41,26 +34,26 @@ const work = (id, nodeId, kind, state, stateLabel, over = {}) => ({ id, treeId: 
 const ROWS = [{ id: 'unknown', ask: '三个人以上但不审稿的人，该推荐哪个', how: '问三位这样的客户', from: '还没弄清的', held: true, finding: '推荐协作套餐' }, { id: 'r2', ask: '改了价格，页面没跟着改', how: '后台把价格改一个数', from: '追问', held: false, finding: '' }, { id: 'r3', ask: '手机上一屏放不下', how: '用 375 宽看一眼', from: '要求', held: null }];
 const WORKS = [work('w-web', 'a', 'web', 'done', '已做好', { siteId: 'site', page }), work('w-video', 'a', 'video', 'running', '生成中 40%'), work('w-poster', 'a', 'poster', 'done', '已做好', { workspaceId: 'ws', imageUrl: PICTURE }),
   work('w-plan', 'b', 'plan', 'review', '评审没通过，64 分', { submissionId: 'sub' }), work('w-trial', 'c', 'trial', 'review', '3 件试了 1 件', { rows: ROWS }), work('w-know', 'c', 'knowledge', 'done', '已存入「涌现的方向」', { entryId: 'e1', storeId: 's3', storeName: '涌现的方向' })];
-const lens = (i, title, severe) => ({ id: `A-0${i}`, deck: i < 9 ? '关键假设' : '我的评分表', code: i < 9 ? `A-0${i}` : undefined, title, ask: '我们默认有人在。周五晚上坏了，谁会第一个知道？', breaks: '周五晚上发布', see: '看上一次半夜出错到有人处理隔了多久', fix: '写明谁值守、多久没人应就找谁', severe, source: '《研发质量审查标准》', own: i >= 9 });
-const LENSES = ['网络', '部署', '外部系统', '规模', '使用者', '身份', '数据', '值守'].map((t, i) => lens(i + 1, t, i === 7)).concat(lens(9, '给谁用'));
+const lens = (i, title, severe) => ({ id: `A-0${i}`, deck: i < 9 ? '关键假设' : '我的评分表', code: i < 9 ? `A-0${i}` : undefined, title, ask: '我们默认有人在。周五晚上坏了，谁会第一个知道？', breaks: '周五晚上发布', see: '看上一次半夜出错到有人处理隔了多久', fix: '写明谁值守、多久没人应就找谁', severe, source: '《研发质量审查标准》', own: i >= 9, kinds: i < 9 ? ['break'] : ['weigh'], kindsGuessed: i < 9 ? undefined : true });
+const LENSES = ['网络', '部署', '外部系统', '规模', '使用者', '身份', '数据', '值守'].map((t, i) => lens(i + 1, t, i === 7)).concat(lens(9, '给谁用'), { ...lens(10, '换成反对者'), title: '换成反对者', ask: '站到反对的人那边，他最先从哪里打进来？', kinds: ['attack', 'guard'] });
 const probe = (id, nodeId, state, l) => ({ id, treeId: 't', nodeId, lens: LENSES[l], title: '页面改了价格没跟着改', text: '「问人数的选择器」里写着两个套餐的价钱，活动期间后台调了价，页面上还是旧的，客户按旧价来问客服。', see: '后台把价格改一个数，看页面多久跟着变', fix: '价格只从后台取，页面里不另写一份', state, createdAt: AT });
-const PROBES = [probe('p1', 'a', 'open', 7), probe('p2', 'a', 'firm', 0), probe('p3', 'b', 'firm', 3), probe('p4', 'a', 'clear', 5)];
+const PROBES = [probe('p1', 'a', 'open', 9), probe('p2', 'a', 'firm', 0), probe('p3', 'b', 'firm', 3), probe('p4', 'a', 'clear', 5)];
 const run = (over) => ({ id: 'run', treeId: 't', kind: 'launch', status: 'Running', phase: 'think', picked: [], liveText: '', expected: 3, landed: 0, resolvedModel: 'fixture-model', resolvedPlatform: '固定数据', estimateSeconds: 90, revision: 1, createdAt: new Date().toISOString(), thinkingTail: '先看几份材料各说了什么，再找对不上的地方。', ...over });
 const MESSAGES = [{ id: 'q1', role: 'user', text: '两篇文章哪里矛盾？', refs: [], createdAt: AT }, { id: 'a1', role: 'assistant', text: '客服的标准答复是发价目表，可发完以后还有 58 人接着问该买哪个 [1]。访谈里的人也说看不出哪一行跟自己有关 [2]，套餐说明却写着用户可以自行对照 [3]。', refs: [ref('service', 2), ref('talk', 1), ref('price', 3)], createdAt: AT }];
 const tree = (id, over = {}) => ({ id, title: '客户自己选不出该买哪个', isPublic: false, focus: '', fedCount: 3, useSystem: false, legacy: false, createdAt: AT, updatedAt: AT, ...over });
 const detail = (id, over = {}) => ({ tree: tree(id), canEdit: true, materials: ALL, nodes: [], messages: [], works: [], inherited: {}, probes: [], run: null, ...over });
 
 /** 从首页点「直接涌现」也走得完：先想一会儿，再写原点和三个方向，最后写完。thinkMs 是想多久 */
-export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
+export async function installEmergenceFixture(target, { thinkMs = 5000, posterSubmitMs = 0, posterDrawMs = 1500, withOriginProbe = false, posterAdaptive = false } = {}) {
   let launched = 0;
   const trees = {
     't-talk': detail('t-talk', { messages: MESSAGES }), 't-run': detail('t-run', { run: run({ treeId: 't-run', picked: [ref('talk', 3), ref('service', 2), ref('price', 1), ref('talk', 1)] }) }),
-    't-map': detail('t-map', { messages: MESSAGES, nodes: MAP, works: WORKS, probes: PROBES, inherited: { b1: [{ id: 'n9', kind: 'must', text: '手机上十秒看完', fromId: 'b', fromTitle: '把差别写成一句话' }] } }),
+    't-map': detail('t-map', { messages: MESSAGES, nodes: MAP, works: WORKS, probes: withOriginProbe ? [{ ...probe('p-origin', 'seed', 'open', 9), title: '原点还有一个问题' }, ...PROBES] : PROBES, inherited: { b1: [{ id: 'n9', kind: 'must', text: '手机上十秒看完', fromId: 'b', fromTitle: '把差别写成一句话' }] } }),
     't-big': detail('t-big', { nodes: BIG }),
     't-deep': detail('t-deep', { nodes: DEEP }),
   };
-  const history = [['t-talk', { directions: 0, quote: '两篇文章哪里矛盾？' }], ['t-map', { directions: 3, works: ['web', 'poster', 'plan', 'knowledge'] }], ['t-big', { directions: 7 }], ['t-web', { directions: 4, works: ['web'], page }], ['t-poster', { directions: 4, works: ['poster'], imageUrl: PICTURE }]]
-    .flatMap(([id, over]) => [0, 1].map((n) => ({ id: n ? `${id}-${n}` : id, title: n ? '名字很长很长，一行放不下的那一次涌现，看它怎么收' : '客户自己选不出该买哪个', nodeCount: 6, directions: 3, quote: '本月有 214 次套餐咨询，其中 131 次问的是同一句：「两个套餐到底差在哪？」', works: [], updatedAt: AT, ...over })));
+  const history = [['t-talk', { directions: 0, question: '两篇文章哪里矛盾？', quote: '你能再举个例子吗？' }], ['t-map', { directions: 3, works: ['web', 'poster', 'plan', 'knowledge'] }], ['t-big', { directions: 7 }], ['t-web', { directions: 4, works: ['web'], page }], ['t-poster', { directions: 4, works: ['poster'], imageUrl: PICTURE }]]
+    .flatMap(([id, over]) => [0, 1].map((n) => ({ id: n ? `${id}-${n}` : id, title: n ? '名字很长很长，一行放不下的那一次涌现，看它怎么收' : '客户自己选不出该买哪个', nodeCount: 6, directions: 3, quote: '本月有 214 次套餐咨询，其中 131 次问的是同一句：「两个套餐到底差在哪？」', works: [], updatedAt: AT, ...(over.directions ? { origin: '客户分不清两个套餐', heads: ['先问几个人用', '把差别写成一句话', '给一个默认推荐'].slice(0, over.directions) } : {}), ...over })));
   const handoff = (id) => { const w = WORKS.find((x) => x.id === id) ?? WORKS[0], d = MAP.find((n) => n.id === w.nodeId); return { work: w.kind === 'plan' ? { ...w, submissionId: undefined, state: 'draft' } : w.kind === 'web' ? { ...w, state: 'draft', siteId: undefined, page: null } : w.kind === 'video' ? { ...w, state: 'draft', upstream: { siteId: 'site', title: '两问选套餐', versionAt: AT } } : w, nodeTitle: d.title, originTitle: seed.title, rounds: 1, description: d.description, task: d.task, audience: d.audience, unknown: d.unknown, notes: d.notes ?? [], refs: d.refs, request: '做一张一屏的选择页：先问几个人用，再给出推荐套餐和一句理由。\n给第一次来看套餐的客户看。\n限制：不改现有价目表' }; };
   const entries = Object.keys(NAME).map((id) => ({ id: `e-${id}`, title: NAME[id], summary: TEXT[id][0], storeId: id === 'price' ? 's2' : 's1' }));
   const stores = [['s1', '用户研究', 2], ['s2', '产品资料', 1], ['s3', '涌现的方向', 4], ['s4', '一个名字很长很长、长到一行放不下的知识库', 12]].map(([id, name, n]) => ({ id, name, documentCount: n, recentEntries: [], updatedAt: AT, createdAt: AT, ownerId: 'fixture', tags: [] }));
@@ -68,7 +61,8 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
     localStorage.setItem('prd-admin-auth', JSON.stringify({ state: { isAuthenticated: true, user: { userId: 'fixture', username: 'fixture', displayName: '验收', role: 'ADMIN' }, token: 'fixture-not-a-real-token', isRoot: true, permissions: ['access', 'super'], permissionsLoaded: true, menuCatalog: [], menuCatalogLoaded: true }, version: 0 }));
     localStorage.setItem('tipsAutoStartedGuidesForever', JSON.stringify(['emergence-page-guide', 'emergence-first-seed'])); sessionStorage.setItem('tipsAutoStartedGuides', JSON.stringify(['emergence-page-guide']));
   });
-  let made = 0;
+  let made = 0, drawnAt = 0, drawnSize = '', posterKey = '';
+  const posterDrawing = () => drawnAt > 0 && Date.now() - drawnAt < posterDrawMs;
   await target.route('https://fixture.invalid/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body style="margin:0;background:#f4efe4;font:700 90px sans-serif;padding:60px;color:#16324f">先问几个人用' }));
   await target.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const url = new URL(route.request().url()), method = route.request().method(), at = url.pathname.split('/').slice(3), body = () => { try { return route.request().postDataJSON() ?? {}; } catch { return {}; } };
@@ -83,11 +77,21 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
         if (sub === 'materials') { t.materials = [...t.materials, ...(body().entryIds ?? []).map((e) => material(e.replace('e-', '')))]; t.tree.useSystem = false; return send({ skipped: [] }); }
         if (sub === 'runs' && body().kind === 'launch') { launched = Date.now(); t.run = run({ id: `go-${id}`, treeId: id, picked: [] }); return send({ treeId: id, run: t.run }); }
         if (sub === 'runs') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: false, data: null, error: { code: 'FIXTURE', message: '固定数据里不跑模型' } }) });
-        if (method === 'GET') return send(t);
+        if (method === 'DELETE' && !sub) {
+          const at = history.findIndex((item) => item.id === id);
+          if (at !== -1) history.splice(at, 1);
+          delete trees[id];
+          return send({ deleted: true });
+        }
+        if (method === 'GET') {
+          const works = posterDrawing() ? t.works?.map((work) => work.id === 'w-poster' ? { ...work, state: 'running', stateLabel: '正在画' } : work) : t.works;
+          return send({ ...t, works });
+        }
         return send({ updated: true });
       }
-      if (kind === 'sample') return send(SAMPLE);
-      if (kind === 'lenses') { if (id === 'pins') pinned = body().lensIds ?? []; return send({ items: LENSES, pinned }); }
+      /* 收进袋子要记住，刷新后还在 */
+      if (kind === 'nodes' && method === 'PUT' && 'kept' in body()) { const kept = Boolean(body().kept); for (const t of Object.values(trees)) t.nodes = t.nodes.map((n) => n.id === id ? { ...n, kept } : n); return send({ updated: true }); }
+      if (kind === 'lenses') { if (id === 'pins') pinned = body().lensIds ?? []; if (sub === 'kinds') { const l = LENSES.find((x) => x.id === id); if (l) { l.kinds = body().kinds; l.kindsGuessed = false; } } return send({ items: LENSES, pinned }); }
       if (kind === 'runs' && id.startsWith('go-')) {
         const t = trees[id.slice(3)], past = Date.now() - launched - thinkMs, landed = Math.max(0, Math.min(3, Math.floor(past / 900)));
         if (past > 0) { t.nodes = [seed, ...ROOTS.slice(0, landed)]; t.run = { ...(t.run ?? run({ id, treeId: id.slice(3) })), phase: past < 900 ? 'origin' : 'spread', landed, revision: 2 + landed + (past < 900 ? 0 : 1) }; }
@@ -103,8 +107,25 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
     if (url.pathname.startsWith('/api/document-store/stores')) return send({ items: url.searchParams.get('scope') === 'team' ? [] : stores, total: stores.length });
     if (url.pathname.includes('plan-intake')) return send({ checks: [{ id: 'c1', category: '安全', text: '权限控制：谁能看、谁能改写清楚了' }, { id: 'c2', category: '数据', text: '旧数据怎么办写清楚了' }], notifies: [{ name: '产品评审群', channel: 'wecom', mentionAll: true }] });
     if (url.pathname.includes('/changelog/')) return send({ fragments: [], releases: [], items: [], dataSourceAvailable: false, hasMore: false });
-    if (url.pathname.startsWith('/api/visual-agent/image-gen/models')) return send([]);
-    if (/workspaces\/ws/.test(url.pathname)) return send({ workspace: { id: 'ws', title: '海报', emergenceWorkId: 'w-poster' }, assets: [], messages: [], canvas: null });
+    /* 海报在涌现页里就画：一个默认生图模型、两种尺寸，画一张要 1.5 秒 */
+    if (url.pathname.startsWith('/api/visual-agent/image-gen/models')) return send([{ id: 'pool-image', code: 'fixture-image', name: '示例生图', modelType: 'generation', resolutionType: 'LogicalModel', isDefault: true, priority: 1, models: [{ healthStatus: 'Healthy', priority: 1 }] }]);
+    if (url.pathname.startsWith('/api/visual-agent/image-gen/adapter-info')) return send(posterAdaptive ? { matched: true, sizesNotApplicable: true } : { matched: true, sizesByResolution: { '1k': [{ size: '1024x1024', aspectRatio: '1:1' }, { size: '832x1248', aspectRatio: '2:3' }] } });
+    if (/workspaces\/ws\/image-gen\/runs$/.test(url.pathname) && method === 'POST') {
+      drawnAt = Date.now();
+      drawnSize = body().size;
+      posterKey = body().targetKey;
+      if (posterSubmitMs) await new Promise((resolve) => setTimeout(resolve, posterSubmitMs));
+      return send({ runId: 'run-poster' });
+    }
+    if (url.pathname.endsWith('/image-gen/runs/run-poster')) {
+      const done = !posterDrawing();
+      return send({ run: { id: 'run-poster', status: done ? 'Completed' : 'Running', createdAt: new Date(drawnAt).toISOString() }, items: done ? [{ url: PICTURE }] : [] });
+    }
+    if (/workspaces\/ws/.test(url.pathname)) {
+      const canvas = posterDrawing() ? { payloadJson: JSON.stringify({ schemaVersion: 1, elements: [{ id: posterKey, kind: 'image', status: 'running', runId: 'run-poster' }] }) } : null;
+      const assets = drawnAt && !posterDrawing() ? [{ id: 'a1', url: PICTURE, createdAt: AT, prompt: drawnSize }] : [];
+      return send({ workspace: { id: 'ws', title: '海报', emergenceWorkId: 'w-poster' }, assets, messages: [], canvas });
+    }
     return send({ items: [], total: 0, tags: [], folders: [], teams: [], categories: [], list: [], runtimes: [], models: [], styles: [], options: [] });
   });
 }

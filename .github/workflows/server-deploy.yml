@@ -1,8 +1,7 @@
 name: Server Deploy
 
 on:
-  push:
-    branches: [main]
+  # Branch Image publishes main's SHA and latest from the same build.
   workflow_dispatch:
     inputs:
       docker_platforms:
@@ -14,7 +13,7 @@ on:
         required: false
         default: ""
       publish_latest:
-        description: "Also publish mutable latest on manual dispatch. Pushes to main always publish latest."
+        description: "Also publish mutable latest on manual dispatch."
         type: boolean
         required: false
         default: false
@@ -29,6 +28,7 @@ jobs:
   build-and-push:
     name: Build & Push Docker Image
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write
@@ -62,8 +62,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            # push main 兼容现有一键部署路径；手动热修默认只产出不可变 ref，避免污染 latest。
-            type=raw,value=latest,enable=${{ github.event_name == 'push' || inputs.publish_latest == true }}
+            type=raw,value=latest,enable=${{ inputs.publish_latest == true }}
             type=raw,value=sha-${{ github.sha }}
             type=raw,value=${{ inputs.release_tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
 

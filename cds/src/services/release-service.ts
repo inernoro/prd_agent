@@ -40,6 +40,7 @@ import {
 import { releaseTargetConfigFingerprint } from './release-target-history.js';
 import { acquireReleaseTargetLock, peekReleaseTargetLock } from './release-target-lock.js';
 import { ReleaseGovernanceError, type ReleaseGovernanceService, type GovernanceAdmission } from './release-governance.js';
+import { isHotfixBranch } from '../domain/release-governance.js';
 import {
   buildReleaseInventoryCommand,
   buildReleaseReclaimCommand,
@@ -115,6 +116,8 @@ export interface ReleasePreflightResult {
 
 export interface ReleaseStartInput {
   forceReason?: string;
+  /** History retries keep hotfix approval even when they use ordinary readiness checks. */
+  retryHotfix?: boolean;
   authorizationId?: string;
   /** Internal batch source: version selection is validated by ReleaseBatchService. */
   batchSource?: import('../domain/release-batch.js').ReleaseBatchSource;
@@ -565,6 +568,8 @@ export class ReleaseService {
     const projectId = branch?.projectId || target?.projectId || 'default';
     const strategy = target ? effectiveReleaseStrategy(target) : { mode: 'existing-script' as const, command: '' };
     const mapRelease = isMapProductionRelease(target);
+    const productionHotfix = isProductionHotfix(target, branch, input);
+    const scriptUsesProjectCI = strategy.mode === 'project-script' || strategy.mode === 'managed-script';
     const planTemplate = strategy.mode === 'existing-script' ? 'ssh-script' : strategy.mode;
     const plan = this.ensureDefaultPlans(projectId).find((item) => item.template === planTemplate);
 
@@ -587,10 +592,24 @@ export class ReleaseService {
     } else {
       push({ id: 'commit', label: 'commit 明确', status: 'pass', message: commitSha, blocking: false });
     }
-    if (input.forceReason && mapRelease && branch && commitSha && !projectMismatch) {
-      const ci = await this.verifyProjectCI(branch, commitSha, { mode: 'project-script' });
-      push({ id: 'release-ci', label: '强制发布的同提交 CI', status: ci.ok ? 'pass' : 'fail',
+    if (productionHotfix && branch && commitSha && !projectMismatch) {
+      // Match the full-bundle push branches in branch-image.yml. Other branches
+      // need a dispatch run because their preview build may omit some images.
+      const bundleRunsOnPush = branch.branch === 'main'
+        || branch.branch.startsWith('hotfix/') || branch.branch.startsWith('codex/hotfix-');
+      const [ci, bundle] = await Promise.all([
+        !scriptUsesProjectCI ? this.verifyProjectCI(branch, commitSha, { mode: 'project-script' }) : undefined,
+        mapRelease ? this.verifyProjectCI(branch, commitSha, { mode: 'project-script', ciWorkflowFile: 'branch-image.yml' },
+          bundleRunsOnPush ? undefined : 'workflow_dispatch') : undefined,
+      ]);
+      if (ci) push({ id: 'release-ci', label: '生产热修的同提交 CI', status: ci.ok ? 'pass' : 'fail',
         message: ci.message, blocking: !ci.ok });
+      if (bundle) {
+        const recovery = bundleRunsOnPush ? '等待该提交的 Branch Image 完成，或重跑失败的构建。'
+          : '请在此分支手动运行 Branch Image，为同一提交构建完整镜像组。';
+        push({ id: 'hotfix-images', label: '完整热修镜像', status: bundle.ok ? 'pass' : 'fail', blocking: !bundle.ok,
+          message: bundle.ok ? bundle.message : `${recovery} ${bundle.message}` });
+      }
     }
 
     const previewUrl = input.previewUrl || '';
@@ -889,9 +908,10 @@ export class ReleaseService {
       push({ id: 'rollback-version', label: '可回滚版本', status: 'warn', message: '这是该目标首次发布，成功前没有可回滚版本', blocking: false });
     }
 
-    if (target?.governance?.required) {
+    if (target && (productionHotfix || target.governance?.required)) {
       const approval = this.governance?.availability({ runId: '', projectId, targetId: target.id,
-        branchId: input.branchId, commitSha, operator: input.operator || 'unknown', action: 'release', authorizationId: input.authorizationId });
+        branchId: input.branchId, commitSha, operator: input.operator || 'unknown', action: 'release', authorizationId: input.authorizationId,
+        requireSingleApproval: productionHotfix });
       push({ id: 'independent-approval', label: '独立发布批准', status: approval?.ok ? 'pass' : 'fail',
         message: approval?.message || '发布审批服务不可用，尚未放行；请恢复服务后重试', blocking: true });
     }
@@ -984,7 +1004,7 @@ export class ReleaseService {
     const mode = effectiveReleaseStrategy(target).mode;
     // Always read authoritative project CI again: a newer rerun can invalidate
     // this commit's old green result without changing any branch/image fields.
-    if (mode === 'project-script' || mode === 'managed-script') return undefined;
+    if (mode === 'project-script' || mode === 'managed-script' || isProductionHotfix(target, branch, input)) return undefined;
 
     return {
       ok: true,
@@ -1004,16 +1024,24 @@ export class ReleaseService {
 
   async startRelease(input: ReleaseStartInput): Promise<ReleaseRun> {
     const forceReason = input.forceReason?.trim();
+    const target = this.stateService.getReleaseTarget(input.targetId);
+    const productionHotfix = isProductionHotfix(target, this.resolveSourceBranch(input), input);
     if (input.forceReason !== undefined && (!forceReason || forceReason.length > 300 || /[\r\n]/.test(forceReason))) {
       throw new ReleaseNotStartedError('强制发布须填写一行原因，最多 300 个字符');
     }
-    if (forceReason && (!isMapProductionRelease(this.stateService.getReleaseTarget(input.targetId))
+    if (forceReason && (!isMapProductionRelease(target)
       || !/^[a-f0-9]{40}$/i.test(input.expectedCommitSha || ''))) {
       throw new ReleaseNotStartedError('强制发布需要支持此模式的生产目标和完整提交 SHA');
     }
+    if (productionHotfix && !this.governance) {
+      throw new ReleaseNotStartedError('生产热修需要人工确认，发布审批服务不可用');
+    }
+    if (productionHotfix && !/^[a-f0-9]{40}$/i.test(input.expectedCommitSha || '')) {
+      throw new ReleaseNotStartedError('生产热修必须固定完整提交 SHA 后再申请发布');
+    }
     const preflight = await this.resolvePreflight(input).catch(rejectBeforeReleaseStart);
     if (!preflight.ok || !preflight.artifact || !preflight.target || !preflight.plan) {
-      if (preflight.target?.governance?.required && this.governance) {
+      if (preflight.target && (productionHotfix || preflight.target.governance?.required) && this.governance) {
         await this.governance.attempt({ runId: '', projectId: preflight.target.projectId, targetId: preflight.target.id,
           branchId: input.branchId, commitSha: preflight.artifact?.commitSha || '', operator: input.operator || 'unknown',
           action: 'release', authorizationId: input.authorizationId }, 'denied',
@@ -1042,14 +1070,16 @@ export class ReleaseService {
     if (releaseTargetConfigFingerprint(this.stateService.getReleaseTarget(preflight.target.id)) !== acceptedFingerprint) {
       throw new ReleaseNotStartedError('发布环境配置已变化，请重新预检后再发布');
     }
-    const unlock = preflight.target.governance?.required ? acquireReleaseTargetLock(preflight.target.id, '发布审批') : undefined;
-    if (preflight.target.governance?.required && !unlock) throw new ReleaseNotStartedError('发布环境正被其他操作占用，请稍后重试');
+    const approvalRequired = productionHotfix || preflight.target.governance?.required;
+    const unlock = approvalRequired ? acquireReleaseTargetLock(preflight.target.id, '发布审批') : undefined;
+    if (approvalRequired && !unlock) throw new ReleaseNotStartedError('发布环境正被其他操作占用，请稍后重试');
     let acceptedRunId: string | undefined;
     try {
       const releaseId = `rel_${crypto.randomBytes(8).toString('hex')}`;
       const startedAt = this.nowIso();
       const run: ReleaseRun = {
         ...(forceReason ? { forceReason } : {}),
+        ...(productionHotfix ? { productionHotfix: true } : {}),
         releaseId,
         batchId: input.batchId,
         batchAttemptId: input.batchAttemptId,
@@ -1069,8 +1099,9 @@ export class ReleaseService {
         seq: 0,
       };
       const governanceInput: GovernanceAdmission = { runId: releaseId, projectId: run.projectId, targetId: run.targetId,
-        branchId: run.branchId, commitSha: run.commitSha, operator: run.operator || 'unknown', action: 'release', authorizationId: input.authorizationId };
-      if (preflight.target.governance?.required) {
+        branchId: run.branchId, commitSha: run.commitSha, operator: run.operator || 'unknown', action: 'release', authorizationId: input.authorizationId,
+        requireSingleApproval: productionHotfix };
+      if (approvalRequired) {
         if (!this.governance) throw new ReleaseNotStartedError('发布审批服务不可用，已停止发布');
         run.governance = await this.governance.authorize(governanceInput).catch(rejectBeforeReleaseStart);
         if (releaseTargetConfigFingerprint(this.stateService.getReleaseTarget(run.targetId)) !== acceptedFingerprint) throw new ReleaseNotStartedError('发布环境配置已变化，请重新预检后再发布');
@@ -1676,7 +1707,8 @@ export class ReleaseService {
     if (!run) throw new Error(`ReleaseRun not found: ${releaseId}`);
     const target = this.stateService.getReleaseTarget(run.targetId);
     if (!target?.ssh) throw new Error('SSH target not found');
-    if (target.governance?.required) {
+    const approvalRequired = target.governance?.required || run.productionHotfix;
+    if (approvalRequired) {
       if (!this.governance) throw new Error('发布审批服务不可用');
       this.governance.assertExecution(run);
     }
@@ -1691,7 +1723,7 @@ export class ReleaseService {
     }
     this.beginStep(releaseId, 'plan', `${execution.summary} · sha256=${execution.scriptSha256}`);
     this.finishStep(releaseId, 'plan');
-    if (target.governance?.required) this.governance!.assertExecution(run);
+    if (approvalRequired) this.governance!.assertExecution(run);
     try {
       await this.runDeployCommand(releaseId, executionTarget, run, execution.command);
     } catch (error) {
@@ -2062,7 +2094,8 @@ export class ReleaseService {
         passphrase,
         password,
         command: cmd,
-        beforeExec: releaseId && context !== 'automatic-recovery' && target.governance?.required ? () => {
+        beforeExec: releaseId && context !== 'automatic-recovery'
+          && (target.governance?.required || this.stateService.getReleaseRun(releaseId)?.productionHotfix) ? () => {
           const current = this.stateService.getReleaseRun(releaseId);
           if (!current || !this.governance) throw new ReleaseGovernanceError('运行审批不可用，已停止执行');
           this.governance.assertExecution(current);
@@ -2300,6 +2333,12 @@ export function buildRemoteRepositoryCheckCommand(target: ReleaseTarget): string
 export function parseRemoteRepositoryIdentity(output: string): string {
   const line = output.split(/\r?\n/).find((item) => item.startsWith('CDS_REPO_ORIGIN='));
   return normalizeRepositoryIdentity(line?.slice('CDS_REPO_ORIGIN='.length));
+}
+
+function isProductionHotfix(target: ReleaseTarget | undefined, branch: BranchEntry | undefined, input: ReleaseStartInput): boolean {
+  return target?.environment === 'production' && (
+    Boolean(input.forceReason?.trim() || input.retryHotfix) || isHotfixBranch(branch?.branch ?? '')
+  );
 }
 
 function isMapProductionRelease(target?: ReleaseTarget): boolean {
