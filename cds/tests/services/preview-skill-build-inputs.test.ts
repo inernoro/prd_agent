@@ -110,6 +110,9 @@ describe('verified build reuse', () => {
     const smoke = steps.find(step => step.name === 'Smoke CDS preview runtime')!;
     expect(steps.findIndex(step => step.run?.includes('pnpm -C cds/web build'))).toBeLessThan(steps.indexOf(smoke));
     expect(smoke.run).toContain('bash cds/scripts/verify-prebuilt-web.sh');
+    expect(smoke.run).toMatch(/docker run --rm --init --shm-size=1g[\s\S]*mcr\.microsoft\.com\/playwright:v[\d.]+-noble@sha256:[a-f0-9]{64}\s*\\\s*bash cds\/scripts\/verify-prebuilt-web\.sh/);
+    expect(smoke.run).toContain('$GITHUB_WORKSPACE/cds:/checkout/cds');
+    expect(smoke.run).toContain('$RUNNER_TEMP/cds-web-evidence:/evidence');
     expect(smoke.run).toContain('if ! wait "$web_check"');
     expect(smoke['continue-on-error']).not.toBe(true);
   });

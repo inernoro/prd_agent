@@ -177,3 +177,19 @@ public static class EmergenceTreeRules
     private static int Score(JsonObject item, string name) =>
         item[name] is JsonValue value && double.TryParse(value.ToString(), out var score) ? Math.Clamp((int)Math.Round(score), 1, 5) : 3;
 }
+
+/// <summary>原点上的三句：用户想要的、材料里写的、两者没对上的地方。缺一句时不写矛盾，免得凭空编一个</summary>
+public sealed record OriginGoals(string? Asked, string? Stated, string? Gap)
+{
+    public const int MaxLength = 80;
+
+    public static readonly OriginGoals None = new(null, null, null);
+
+    public static OriginGoals Read(System.Text.Json.Nodes.JsonObject item)
+    {
+        var asked = EmergenceTreeRules.Text(item, "asked", MaxLength);
+        var stated = EmergenceTreeRules.Text(item, "stated", MaxLength);
+        var gap = asked != null && stated != null ? EmergenceTreeRules.Text(item, "gap", MaxLength) : null;
+        return new(asked, stated, gap);
+    }
+}

@@ -1432,6 +1432,7 @@ import type {
   FavoriteMarketplaceSkillContract,
   ForkMarketplaceSkillContract,
   GetMarketplaceSkillTagsContract,
+  ListMarketplaceSkillProjectsContract,
   ListMarketplaceSkillsContract,
   ListMyFavoriteSkillsContract,
   UnfavoriteMarketplaceSkillContract,
@@ -1445,6 +1446,7 @@ import {
   forkMarketplaceSkillReal,
   getMarketplaceSkillTagsReal,
   listMarketplaceSkillPicksReal,
+  listMarketplaceSkillProjectsReal,
   listMarketplaceSkillsReal,
   listMyFavoriteSkillsReal,
   pickMarketplaceSkillReal,
@@ -1459,6 +1461,7 @@ export const pickMarketplaceSkill = withAuth(pickMarketplaceSkillReal);
 export const unpickMarketplaceSkill = withAuth(unpickMarketplaceSkillReal);
 export const listMyFavoriteSkills: ListMyFavoriteSkillsContract = withAuth(listMyFavoriteSkillsReal);
 export const getMarketplaceSkillTags: GetMarketplaceSkillTagsContract = withAuth(getMarketplaceSkillTagsReal);
+export const listMarketplaceSkillProjects: ListMarketplaceSkillProjectsContract = withAuth(listMarketplaceSkillProjectsReal);
 export const uploadMarketplaceSkill: UploadMarketplaceSkillContract = withAuth(uploadMarketplaceSkillReal);
 export const updateMarketplaceSkill: UpdateMarketplaceSkillContract = withAuth(updateMarketplaceSkillReal);
 export const forkMarketplaceSkill: ForkMarketplaceSkillContract = withAuth(forkMarketplaceSkillReal);
@@ -2144,11 +2147,11 @@ export {
   cancelEmergenceRunReal as cancelEmergenceRun,
   watchEmergenceRunReal as watchEmergenceRun,
   makeEmergenceWorkReal as makeEmergenceWork,
-  getEmergenceSampleReal as getEmergenceSample,
   listEmergenceLensesReal as listEmergenceLenses,
   addEmergenceLensesReal as addEmergenceLenses,
   removeEmergenceDeckReal as removeEmergenceDeck,
   pinEmergenceLensesReal as pinEmergenceLenses,
+  setEmergenceLensKindsReal as setEmergenceLensKinds,
   settleEmergenceProbeReal as settleEmergenceProbe,
   getEmergenceHandoffByEntryReal as getEmergenceHandoffByEntry,
   markEmergenceTrialReal as markEmergenceTrial,

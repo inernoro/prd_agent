@@ -8,7 +8,7 @@ const protect = protectControlBrowser(authority);
 function request(method: string, path: string, headers: Record<string, string> = {}) {
   const req = { method, path, get: (name: string) => name === 'host' ? authority.host : headers[name] } as Request;
   const next = vi.fn();
-  const res = { set: vi.fn(), json: vi.fn(), status: vi.fn().mockReturnThis() };
+  const res = { set: vi.fn(), vary: vi.fn(), json: vi.fn(), status: vi.fn().mockReturnThis() };
   protect(req, res as unknown as Response, next);
   return { next, res };
 }
@@ -23,6 +23,40 @@ describe('CDS browser origin boundary on a shared domain', () => {
       expect(result.res.set).toHaveBeenCalledWith('X-Frame-Options', 'SAMEORIGIN');
     }
     expect(request('GET', '/api/users', { referer: 'https://app.shared.test/' }).res.status).toHaveBeenCalledWith(403);
+  });
+
+  it('lets sandboxed report pages embed their public, content-addressed images', () => {
+    const headers = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image' };
+    for (const ext of ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']) {
+      const path = '/api/reports/assets/' + 'a'.repeat(64) + '.' + ext;
+      const direct = request('GET', path);
+      const embedded = request('GET', path, headers);
+      for (const result of [direct, embedded]) {
+        expect(result.next).toHaveBeenCalledOnce();
+        expect(result.res.set).toHaveBeenCalledWith('Cross-Origin-Resource-Policy', 'cross-origin');
+        expect(result.res.set).not.toHaveBeenCalledWith('Access-Control-Allow-Origin', expect.anything());
+        expect(result.res.vary).toHaveBeenCalledWith('Sec-Fetch-Dest');
+        expect(result.res.vary).toHaveBeenCalledWith('Sec-Fetch-Mode');
+      }
+    }
+  });
+
+  it('keeps report bodies, uploads and other cross-origin use behind the control-plane rule', () => {
+    const hash = 'a'.repeat(64);
+    const asset = '/api/reports/assets/' + hash + '.png';
+    const imageHeaders = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image' };
+    for (const result of [
+      request('GET', '/api/reports/fixture/raw', imageHeaders),
+      request('GET', '/api/reports/assets/logo.png', imageHeaders),
+      request('GET', '/api/reports/assets/' + hash + '.html', imageHeaders),
+      request('POST', '/api/reports/assets', imageHeaders),
+      request('POST', asset, imageHeaders),
+      request('GET', asset, { ...imageHeaders, 'sec-fetch-dest': 'script' }),
+      request('GET', asset, { ...imageHeaders, 'sec-fetch-mode': 'cors' }),
+    ]) {
+      expect(result.next).not.toHaveBeenCalled();
+      expect(result.res.status).toHaveBeenCalledWith(403);
+    }
   });
 
   it('allows the intended top-level authorization redirect and rejects sibling fetches of the same entry', () => {

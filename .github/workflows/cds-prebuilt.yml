@@ -1,6 +1,7 @@
 name: CDS Prebuilt (self-update express)
 
 # CDS 自更新「极速版」—— push 修改 CDS 或镜像内技能时，在 GitHub Actions 上把 CDS 编译好
+# 需要验证分支镜像时显式手动触发；日常分支只走相关检查。
 # （esbuild 后端 + vite 前端 + tsc 类型门），打成 ghcr OCI 产物镜像 cds-dist:sha-<40hex>，
 # 供 CDS 自更新直接 docker pull + 解出，跳过本机编译（tsc 52s + vite 1.6min 卸到 CI）。
 # 自更新逻辑找不到对应 SHA 的预构建产物时，回退到现有「本机现编」路径——故本 workflow
@@ -18,7 +19,7 @@ name: CDS Prebuilt (self-update express)
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     paths:
       - "cds/**"
       - "cds-instances.json"
@@ -52,6 +53,7 @@ jobs:
   prepare:
     name: Find verified build
     runs-on: ubuntu-24.04
+    timeout-minutes: 2
     permissions:
       contents: read
       packages: read
@@ -109,16 +111,17 @@ jobs:
 
   # 验证与打包并行，任何一个失败 publish 都不会运行，也就不会有可部署的 sha 镜像。
   tests:
-    name: Test CDS (${{ matrix.shard }}/3)
+    name: Test CDS (${{ matrix.shard }}/5)
     needs: prepare
     if: needs.prepare.outputs.reuse != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 6
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -145,7 +148,12 @@ jobs:
         run: |
           pnpm -C cds install --frozen-lockfile
           pnpm -C cds/web install --frozen-lockfile
-          pnpm -C cds exec playwright install --with-deps chromium
+
+      # Ubuntu 24.04 already includes Chrome system libraries. Keep Chromium pinned
+      # by Playwright without re-running APT on each worker.
+      - name: Install pinned Chromium
+        timeout-minutes: 2
+        run: pnpm -C cds exec playwright install chromium
 
       - name: Install design runtime test dependencies
         run: pnpm -C design-runtime/opendesign install --frozen-lockfile
@@ -159,13 +167,14 @@ jobs:
           time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
 
       - name: Test CDS before publishing executable artifacts
-        run: pnpm -C cds exec vitest run --shard=${{ matrix.shard }}/3
+        run: pnpm -C cds exec vitest run --shard=${{ matrix.shard }}/5
 
   web-verification:
     name: Type-check CDS and web
     needs: prepare
     if: needs.prepare.outputs.reuse != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 6
     permissions:
       contents: read
     steps:
@@ -207,6 +216,7 @@ jobs:
     if: needs.prepare.outputs.reuse != 'true'
     # 浏览器验收与管理端使用同一受支持LTS，避免新runner字体依赖安装超时。
     runs-on: ubuntu-24.04
+    timeout-minutes: 6
     permissions:
       contents: read
       packages: write
@@ -236,7 +246,10 @@ jobs:
         run: |
           pnpm -C cds install --frozen-lockfile
           pnpm -C cds/web install --frozen-lockfile
-          pnpm -C cds exec playwright install --with-deps chromium
+
+      - name: Install pinned Chromium
+        timeout-minutes: 2
+        run: pnpm -C cds exec playwright install chromium
 
       - name: Build backend (esbuild → cds/dist)
         run: |
@@ -332,7 +345,15 @@ jobs:
         run: |
           # Both checks run against these exact build outputs. Start the web smoke
           # alongside container readiness, then require both exit codes before pushing.
-          timeout -k 5s 10m bash cds/scripts/verify-prebuilt-web.sh > "$RUNNER_TEMP/cds-web-smoke.log" 2>&1 &
+          # The visual assertions use the release's pinned Chromium and OS fonts.
+          # Mount the same web/dist and dependencies that produced the image.
+          mkdir -p "$RUNNER_TEMP/cds-web-evidence"
+          timeout -k 5s 10m docker run --rm --init --shm-size=1g \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA -e RUNNER_TEMP=/evidence \
+            -v "$GITHUB_WORKSPACE/cds:/checkout/cds" -w /checkout \
+            -v "$RUNNER_TEMP/cds-web-evidence:/evidence" \
+            mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a \
+            bash cds/scripts/verify-prebuilt-web.sh > "$RUNNER_TEMP/cds-web-smoke.log" 2>&1 &
           web_check=$!
           trap 'kill "$web_check" 2>/dev/null || true; wait "$web_check" 2>/dev/null || true' EXIT
           docker run --pull=never --rm -i --entrypoint sh \
@@ -372,7 +393,7 @@ jobs:
         with:
           name: cds-loading-failure-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/cds-loading-*
+            ${{ runner.temp }}/cds-web-evidence/
             ${{ runner.temp }}/cds-web-smoke.log
           retention-days: 7
 
@@ -431,6 +452,7 @@ jobs:
       !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.reuse == 'true' ||
       (needs.tests.result == 'success' && needs.web-verification.result == 'success' && needs.build-and-push.result == 'success'))
     runs-on: ubuntu-24.04
+    timeout-minutes: 2
     permissions:
       contents: read
       packages: write

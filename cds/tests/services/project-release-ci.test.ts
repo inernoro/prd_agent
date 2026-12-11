@@ -53,6 +53,16 @@ describe('authoritative project release CI', () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({workflow_runs:[{...run,path:'.github/workflows/release-check.yaml'}]})));
     expect((await verifyProjectReleaseCI(project,app,branch,sha,{mode:'project-script',ciWorkflowFile:'release-check.yaml'},fetcher as typeof fetch)).ok).toBe(true);
   });
+  it('a scoped image push is not proof of a manually built release bundle', async () => {
+    const strategy = { mode: 'project-script' as const, ciWorkflowFile: 'branch-image.yml' };
+    const imageRun = { ...run, path: '.github/workflows/branch-image.yml', event: 'push' };
+    const fetcher = vi.fn(async (_url: string | URL | Request) =>
+      new Response(JSON.stringify({ workflow_runs: [imageRun] })));
+    expect((await verifyProjectReleaseCI(project, app, branch, sha, strategy, fetcher, 'workflow_dispatch')).ok).toBe(false);
+    expect(String(fetcher.mock.calls[0][0])).toContain('event=workflow_dispatch');
+    fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ workflow_runs: [{ ...imageRun, event: 'workflow_dispatch' }] })));
+    expect((await verifyProjectReleaseCI(project, app, branch, sha, strategy, fetcher, 'workflow_dispatch')).ok).toBe(true);
+  });
   it.each(['project-script','managed-script'] as const)('inventories %s at the same protected worktree root as Compose', mode => {
     const target = {id:'target',ssh:{appPath:'/opt/repo'}} as ReleaseTarget;
     const expected = buildReleaseInventoryCommand(target,{mode:'generated-compose'});

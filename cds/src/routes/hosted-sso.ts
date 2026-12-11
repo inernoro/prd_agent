@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { Router, urlencoded, type Request, type RequestHandler, type Response } from 'express';
 import { GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
-import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
+import { readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
 import type { AuthService } from '../services/auth-service.js';
 import type { StateService } from '../services/state.js';
@@ -9,6 +10,7 @@ import type { Collection } from 'mongodb';
 import type Provider from 'oidc-provider';
 import { loadOidcSigningMaterial, mongoOidcAdapter, type OidcArtifact } from '../infra/auth-store/oidc-store.js';
 import { protectControlBrowser } from '../middleware/browser-origin.js';
+import { supportsHumanProjectGrant } from '../services/human-project-access.js';
 
 function escape(value: string): string {
   return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
@@ -264,13 +266,45 @@ export function createHostedSsoRouter(deps: {
     res.json({ sites: state.getAllBranches().filter(branch => branch.hostedSso || sso.originsForBranch(branch.id).length > 0).map(branch => ({
       id: branch.id, name: branch.branch, projectId: branch.projectId, origins: sso.originsForBranch(branch.id), config: branch.hostedSso ?? null,
       clientId: `${CLIENT_PREFIX}${branch.id}`,
+    })), projects: state.getProjects().filter(project => supportsHumanProjectGrant(project) && !project.mirror).map(project => ({
+      id: project.id, name: project.aliasName || project.name, policy: project.hostedSso ?? null,
+      profiles: state.getBuildProfiles().filter(profile => profile.projectId === project.id)
+        .map(profile => ({ id: profile.id, name: profile.name })),
     })), users, issuer: oidcStore ? new URL('/api/oidc', sso.authority).toString() : null });
+  })().catch(next); });
+
+  router.put('/hosted-sso/projects/:projectId', (req, res, next) => { void (async () => {
+    const verified = primaryHost(req) && req.get('origin') === sso.authority.origin ? await validate(req) : null;
+    if (!verified?.user.isSystemOwner) {
+      res.status(403).json({ error: '请使用 CDS 系统所有者账号登录后审批项目接入。', code: 'hosted_sso_owner_required' });
+      return;
+    }
+    const project = state.getProject(req.params.projectId);
+    if (!supportsHumanProjectGrant(project) || project.id !== req.params.projectId || project.mirror) {
+      res.status(404).json({ error: '找不到可接入的项目，请刷新后重试。' });
+      return;
+    }
+    const { apiProfileId, application, deniedUserIds, suspended } = req.body ?? {};
+    const profileExists = state.getBuildProfiles().some(profile => profile.projectId === project.id && profile.id === apiProfileId);
+    if (!oidcStore || !profileExists || !isApplicationPath(application?.loginPath)
+      || !isApplicationPath(application?.callbackPath) || application.loginPath === application.callbackPath
+      || !Array.isArray(deniedUserIds) || deniedUserIds.some(id => typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id))) {
+      res.status(400).json({ error: '请核对项目的登录服务、登录路径和回调路径。' });
+      return;
+    }
+    await sso.updateProjectPolicy(project.id, { apiProfileId, application: {
+      loginPath: application.loginPath, callbackPath: application.callbackPath,
+    }, deniedUserIds: [...new Set<string>(deniedUserIds)], revision: randomUUID(), ...(suspended === true ? { suspended: true } : {}) });
+    await auth.recordActivity({ userId: verified.user.id, userLogin: verified.user.username || verified.user.githubLogin,
+      action: 'hosted-sso.configure-project', targetType: 'project', targetId: project.id,
+      summary: suspended === true ? '暂停项目预览 CDS 登录' : '批准项目预览 CDS 登录' });
+    res.json({ success: true });
   })().catch(next); });
 
   router.put('/hosted-sso/sites/:branchId', (req, res, next) => { void (async () => {
     const verified = primaryHost(req) && req.get('origin') === sso.authority.origin ? await validate(req) : null;
-    if (!verified?.user.isSystemOwner || !isRecentAuthentication(verified.session, true)) {
-      res.status(403).json({ error: '请先在 CDS 用户菜单重新验证通行密钥，再修改站点授权。', code: 'passkey_verification_required' });
+    if (!verified?.user.isSystemOwner) {
+      res.status(403).json({ error: '请使用 CDS 系统所有者账号登录后审批站点接入。', code: 'hosted_sso_owner_required' });
       return;
     }
     const branch = state.getBranch(req.params.branchId);

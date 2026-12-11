@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
@@ -220,6 +221,9 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Download(string id, CancellationToken ct)
     {
+        if (!SkillProjectUsage.TryReadProjectName(Request, out var projectName))
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, SkillProjectUsage.InvalidProjectMessage));
+
         if (OfficialMarketplaceSkillInjector.IsOfficialId(id))
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_NOT_FOUND, "官方技能请使用 fork 返回的官方下载地址"));
 
@@ -237,6 +241,9 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
                 ApiResponse<object>.Fail("SKILL_ARCHIVE_UNAVAILABLE", "技能包暂时不可下载，请稍后重试"));
         }
 
+        await SkillProjectUsage.RecordAsync(_db, skill.Id, projectName, skill.Version);
+        Response.Headers.Append("Vary", SkillProjectUsage.ProjectHeader);
+        if (projectName.Length > 0) Response.Headers.CacheControl = "no-store";
         return File(bytes, "application/zip", SanitizeFileName(skill.OriginalFileName));
     }
 
@@ -325,7 +332,10 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
 
         var id = existing?.Id ?? Guid.NewGuid().ToString("N");
         var safeName = SanitizeFileName(file.FileName);
-        var key = $"marketplace-skills/{id}/{safeName}";
+        // 覆盖发布先写独立对象，正在下载的请求仍可用旧记录里的 ZipKey 取到对应版本。
+        var key = existing == null
+            ? $"marketplace-skills/{id}/{safeName}"
+            : $"marketplace-skills/{id}/{Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()}/{safeName}";
         try
         {
             await _assetStorage.UploadToKeyAsync(key, bytes, "application/zip", ct);

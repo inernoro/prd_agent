@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ExternalLink, X } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MaterialReader } from '@/components/emergence/Handoff';
@@ -10,7 +10,9 @@ import { WORK_REGISTRY } from '@/components/emergence/works';
 import { leaveEmergence } from '@/components/emergence/returnTo';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { EmergenceRef, EmergenceWork } from '@/services/contracts/emergence';
-import { clip, STATUS_LABEL, STATUS_ORDER, toneVar, treeMarkdown, type Direction, type Session } from './model';
+import { clip, revisionMarkdown, revisionsOf, STATUS_LABEL, STATUS_ORDER, toneVar, treeMarkdown, type Direction, type Revision, type Session } from './model';
+import { copyToClipboard } from '@/lib/clipboard';
+import { toast } from '@/lib/toast';
 import { WorkPicture } from './Stars';
 import { useSession, useWorkbench } from './store';
 
@@ -24,6 +26,8 @@ export function useOpenWork() {
     const { make, patch } = useWorkbench.getState();
     const at = work.kind === 'poster' && !work.workspaceId ? await make(work.nodeId, work.kind) : work;
     if (!at) return;
+    /* 海报就在这一页画、这一页看；要细改再从里面去视觉创作 */
+    if (at.kind === 'poster') return patch({ trying: at.id });
     const { path } = WORK_REGISTRY[at.kind];
     if (!path) return patch({ trying: at.id });
     /* 做完关掉回到这条方向，不停在接手页面的列表上 */
@@ -131,6 +135,32 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const save = () => { const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' })); const a = document.createElement('a'); a.href = url; a.download = `${session.origin?.title ?? session.title}.md`; a.click(); URL.revokeObjectURL(url); };
   return <ResponsiveDialog open onOpenChange={(open) => { if (!open) onClose(); }} title="导出整棵树" maxWidth={720} mobileHeight="full" content={
     <div className="emw-export"><pre data-testid="export-text" tabIndex={0}>{text}</pre><footer><span>{session.directions.length} 条，含依据、已做成的作品{session.probes.length > 0 && `和 ${session.probes.length} 次追问`}</span><Button variant="primary" size="sm" onClick={save}>下载 Markdown</Button></footer></div>} />;
+}
+
+const REVISION_TAG: Record<Revision['kind'], string> = { goal: '先对齐目标', fix: '原文要补', idea: '新方向' };
+const download = (name: string, text: string) => { const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' })); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url); };
+/**
+ * 改回原文：这次涌现里加固过的、收进袋子的、目标没对上的，挑几条写成修订清单，复制或下载回去改原文档。
+ * 只出清单，不动原文；原文怎么改还是人来定
+ */
+export function ReviseDialog({ onClose }: { onClose: () => void }) {
+  const session = useSession();
+  const items = revisionsOf(session);
+  const [off, setOff] = useState<string[]>([]);
+  const chosen = items.filter((r) => !off.includes(r.id)), text = revisionMarkdown(session, chosen);
+  const copy = async () => { if (await copyToClipboard(text)) toast.success('修订清单已复制'); else toast.error('没复制成功，可以下载成文件'); };
+  return <ResponsiveDialog open onOpenChange={(open) => { if (!open) onClose(); }} title="改回原文" maxWidth={640} mobileHeight="full" content={
+    <div className="emw-export emw-revise" data-testid="revise">
+      {items.length ? <>
+        <p>挑几条拿回去改原文档。只出一份修订清单，原文不会被改动。</p>
+        <ul aria-label="可以改回原文的">{items.map((r) => { const on = !off.includes(r.id); return <li key={r.id}>
+          <button type="button" data-testid="revise-item" data-kind={r.kind} aria-pressed={on} onClick={() => setOff(on ? [...off, r.id] : off.filter((x) => x !== r.id))}>
+            <i aria-hidden>{on && <Check size={12} />}</i><span><small>{REVISION_TAG[r.kind]}</small><b>{r.title}</b>{r.text && <em>{clip(r.text, 90)}</em>}{r.where.length > 0 && <q>{r.where.join('、')}</q>}</span></button></li>; })}</ul>
+        <footer><span>选了 {chosen.length} 条</span><span>
+          <Button variant="secondary" size="sm" data-testid="revise-copy" disabled={!chosen.length} onClick={() => void copy()}><Copy size={14} />复制清单</Button>
+          <Button variant="primary" size="sm" data-testid="revise-download" disabled={!chosen.length} onClick={() => download(`修订清单-${session.origin?.title ?? session.title}.md`, text)}><Download size={14} />下载 Markdown</Button></span></footer>
+      </> : <p className="emw-revise-empty" data-testid="revise-empty">还没有可以拿回去改的。卡上的问题点「补上」、好想法收进袋子，或者原点下面出现「没对上」，都会列在这里。</p>}
+    </div>} />;
 }
 
 /** 生成用了多久、通常多久、用的哪个模型 */

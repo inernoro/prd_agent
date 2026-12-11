@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, 'hotfix/**', 'codex/hotfix-*']
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
@@ -22,6 +22,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
 env:
   DOTNET_VERSION: '8.0.x'
   NODE_VERSION: '20'
@@ -32,22 +37,48 @@ jobs:
   changes:
     name: Detect Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     outputs:
-      server: ${{ steps.filter.outputs.server }}
-      admin: ${{ steps.filter.outputs.admin }}
-      cds: ${{ steps.filter.outputs.cds }}
-      docs: ${{ steps.filter.outputs.docs }}
-      release_scripts: ${{ steps.filter.outputs.release_scripts }}
-      acceptance_report: ${{ steps.filter.outputs.acceptance_report }}
-      design_runtime: ${{ steps.filter.outputs.design_runtime }}
+      main_full: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      server: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.server == 'true' }}
+      admin: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.admin == 'true' }}
+      cds: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.cds == 'true' }}
+      docs: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.docs == 'true' }}
+      release_scripts: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.release_scripts == 'true' }}
+      playwright_checks: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.playwright_checks == 'true' }}
+      acceptance_report: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.acceptance_report == 'true' }}
+      design_runtime: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.design_runtime == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Find last validated main ancestor
+        id: baseline
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if candidates=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f event=push -f status=success -F per_page=25 --jq '.workflow_runs[].head_sha') &&
+            git fetch --no-tags --deepen=40 origin "$GITHUB_SHA"; then
+            while IFS= read -r prior; do
+              if [[ "$prior" =~ ^[a-f0-9]{40}$ && "$prior" != "$GITHUB_SHA" ]] && git merge-base --is-ancestor "$prior" HEAD; then
+                echo "sha=$prior" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done <<< "$candidates"
+          fi
+          echo 'No validated main ancestor found. Validate all release inputs.'
+          echo 'full=true' >> "$GITHUB_OUTPUT"
+
       - name: Path filter
+        if: steps.baseline.outputs.full != 'true'
         uses: dorny/paths-filter@v3
         id: filter
         with:
+          base: ${{ steps.baseline.outputs.sha }}
           filters: |
             server:
               - 'prd-api/**'
@@ -104,16 +135,17 @@ jobs:
               - 'scripts/fixtures/generated-html-normalization-v1.json'
               - 'scripts/fixtures/opendesign-task-v1.json'
               - 'scripts/fixtures/opendesign-task-v1-direction.json'
-              - '.github/workflows/ci.yml'
             cds:
               - 'cds/**'
               - 'cds-instances.json'
+              - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - '.github/workflows/ci.yml'
               # 下面两份是 cds/tests 里守卫的被守文件：全量用例只在这个 job 跑，
               # 不登记的话只改它们的 PR 会整个跳过守卫（形状 7）。
               - '.github/workflows/cds.yml'
               - '.github/workflows/cds-external-port-audit.yml'
               - '.github/workflows/cds-prebuilt.yml'
+              - '.github/workflows/open-design-runtime.yml'
               - '.claude/skills/cds/**'
               - '.claude/skills/cds-design/**'
               - '.claude/skills/cds-build/**'
@@ -276,6 +308,16 @@ jobs:
               - '.claude/skills/**'
               - 'scripts/**'
               - '.github/workflows/ci.yml'
+            playwright_checks:
+              - 'scripts/tests/recording-pointer.test.mjs'
+              - 'scripts/tests/stable-smoke-diagnostics.test.mjs'
+              - 'scripts/stable-smoke*.mjs'
+              - 'e2e/utils/stableSmokeDiagnostics.mjs'
+              - '.claude/skills/create-visual-test-to-kb/scripts/recording-pointer.mjs'
+              - '.claude/skills/create-visual-test-to-kb/scripts/playwright-runtime.mjs'
+              - 'cds/pnpm-lock.yaml'
+              - 'scripts/ci/normalize-ubuntu-apt-sources.py'
+              - '.github/workflows/ci.yml'
             acceptance_report:
               # 验收报告的归档门禁（结论语义分层 + 给你的一页结论 + HTML 模板契约）。
               # 这两个守卫此前躺在仓库里没有任何 workflow 引用，只有人手动跑才会红
@@ -299,6 +341,7 @@ jobs:
   repository-layout:
     name: Repository Root Layout
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -338,8 +381,9 @@ jobs:
   docs-readability:
     name: Docs Readability Ratchet
     needs: changes
-    if: needs.changes.outputs.docs == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 4
     steps:
       - name: Checkout
         # 要跟目标分支算「本次碰过哪些文档」，浅克隆没有共同祖先，算不出来
@@ -391,33 +435,16 @@ jobs:
   release-script-test:
     name: Production Release Script Test
     needs: changes
-    if: needs.changes.outputs.release_scripts == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.release_scripts == 'true'
     # 与现有浏览器验收使用相同 LTS，避免 latest 升级后 Playwright 系统依赖不兼容。
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Static release layout
         run: sh scripts/tests/static-release-layout.test.sh
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: "9"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-      - name: Install browser regression dependencies
-        timeout-minutes: 10
-        run: |
-          pnpm --dir cds install --frozen-lockfile
-          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
-          pnpm --dir cds exec playwright install --with-deps chromium
-
-      - name: Static release through nginx worker and browser
-        env:
-          STATIC_RELEASE_BROWSER_TEST: "1"
-        run: sh scripts/tests/static-release-nginx.test.sh
 
       - name: Production disk governance regression
         run: |
@@ -455,6 +482,10 @@ jobs:
         run: |
           set -e
           for t in scripts/tests/test_*.py; do
+            case "${t##*/}" in
+              # Repository Root Layout already runs these for every commit.
+              test_ci_ubuntu_apt.py|test_root_layout_contract.py|test_root_document_locations.py|test_monitor_discovery_contract.py|test_cdscli_monitor.py|test_cdscli_release_governance.py) continue ;;
+            esac
             echo "--- $t"
             python3 "$t"
           done
@@ -465,26 +496,58 @@ jobs:
       - name: Prototype export audit tests
         run: python3 .agents/skills/prototype-export/tests/test_audit_prototype_package.py
 
-      # scripts/tests/ 下的 *.test.mjs 此前没有任何 workflow 引用（写了等于没写）。
-      # 用 node --test 一次跑完；shopt -s nullglob 保证「一个都没有」时是空跑而不是
-      # 把字面量 '*.test.mjs' 当文件名传进去炸掉。
+      # 依赖 Playwright 的录制指针和诊断报告测试在主干浏览器任务验证。
       - name: Script guards (node --test)
         shell: bash
         run: |
           set -e
           shopt -s nullglob
-          files=(scripts/tests/*.test.mjs)
+          files=()
+          for test in scripts/tests/*.test.mjs; do
+            case "${test##*/}" in recording-pointer.test.mjs|stable-smoke-diagnostics.test.mjs) continue ;; esac
+            files+=("$test")
+          done
           if [ ${#files[@]} -eq 0 ]; then
             echo "没有 *.test.mjs —— 这道步骤本该有东西可跑，请检查是不是被误删了"
             exit 1
           fi
           node --test "${files[@]}"
 
+  release-browser-test:
+    name: Production Release Browser Test
+    needs: changes
+    if: needs.changes.outputs.main_full == 'true' && (needs.changes.outputs.release_scripts == 'true' || needs.changes.outputs.playwright_checks == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install browser regression dependencies
+        timeout-minutes: 10
+        run: |
+          pnpm --dir cds install --frozen-lockfile
+          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
+          pnpm --dir cds exec playwright install --with-deps chromium
+      - name: Static release through nginx worker and browser
+        if: needs.changes.outputs.release_scripts == 'true'
+        env:
+          STATIC_RELEASE_BROWSER_TEST: "1"
+        run: sh scripts/tests/static-release-nginx.test.sh
+      - name: Verify the recording pointer and diagnostic reporters
+        if: needs.changes.outputs.playwright_checks == 'true'
+        run: node --test scripts/tests/recording-pointer.test.mjs scripts/tests/stable-smoke-diagnostics.test.mjs
+
   acceptance-report-gate:
     name: Acceptance Report Gate
     needs: changes
-    if: needs.changes.outputs.acceptance_report == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.acceptance_report == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -502,10 +565,11 @@ jobs:
   server-build:
     name: Server Build & Test (execution)
     needs: changes
-    if: needs.changes.outputs.server == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.server == 'true' && needs.changes.outputs.main_full == 'true'
     # 临时兼容：24.04 镜像 20261018.339.1 的 Azure 7.0 内核被 Mongo 8.0 拒绝。
     # SERVER-131779 修复在 8.0.35；可用并在原 runner 真验后回迁，见 debt.platform.md。
     runs-on: ubuntu-22.04
+    timeout-minutes: 6
     services:
       mongodb:
         image: mongo:8.0
@@ -674,33 +738,55 @@ jobs:
           path: work/llmgw-compat-provider/
           if-no-files-found: error
 
-  server-required:
-    name: Server Build & Test
-    needs: [changes, server-build]
-    if: always()
-    runs-on: ubuntu-latest
+  server-branch-build:
+    name: Server Solution Build
+    needs: changes
+    if: needs.changes.outputs.server == 'true' && needs.changes.outputs.main_full != 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-      - name: MongoDB CI compatibility contract
-        run: python3 scripts/tests/mongo-ci-contract.test.py
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/**.csproj') }}
+          restore-keys: ${{ runner.os }}-nuget-
+      - name: Verify official skill catalog and test project discovery
+        run: |
+          node scripts/test-official-skill-bundles.mjs
+          bash scripts/verify-dotnet-test-projects.sh
+          python3 scripts/tests/llmgw-compat-regression.test.py
+      - name: Compile solution and test projects
+        run: dotnet build prd-api/PrdAgent.sln -c Release
+
+  server-required:
+    name: Server Build & Test
+    needs: [changes, repository-layout, server-build, server-branch-build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
       - name: Forward server result
         run: |
-          [[ "${{ needs.changes.result }}" == success &&
-             ( "${{ needs.server-build.result }}" == success ||
-               ( "${{ needs.changes.outputs.server == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" == false &&
-                 "${{ needs.server-build.result }}" == skipped ) ) ]]
+          [[ "${{ needs.changes.result }}" == success && "${{ needs.repository-layout.result }}" == success ]]
+          if [[ "${{ needs.changes.outputs.server }}" == true ]]; then
+            if [[ "${{ needs.changes.outputs.main_full }}" == true ]]; then
+              [[ "${{ needs.server-build.result }}" == success ]]
+            else
+              [[ "${{ needs.server-branch-build.result }}" == success ]]
+            fi
+          fi
 
-  # Web 管理后台：编译与单测拆成两台机器并行，必过检查仍是下面汇总的「Admin Dashboard Build」。
-  # main 分支发布不能只依赖本次 push 的路径变更:
-  # 如果上一轮某个模块构建失败,后续只改其他模块会导致失败模块永久 skipped。
-  # PR/develop 仍按路径过滤节省资源。
-  # 浏览器验收（e2e/specs/*）不在这里跑：它们是各功能 PR 顺手加进来的，一轮四分钟以上且偶有不稳，
-  # 需要时在本地或预览域名上点名运行。
+  # PR 镜像工作流已执行完整 Vite 构建；必过检查在分支验证类型并运行单测。
   admin-compile:
     name: Admin Type Check & Build
     needs: changes
-    if: needs.changes.outputs.admin == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.admin == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: prd-admin
@@ -745,13 +831,19 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
           VITE_ENTRY_MEDIA_CDN_ORIGIN: ${{ vars.VITE_ENTRY_MEDIA_CDN_ORIGIN }}
           VITE_ENTRY_SHORT_MEDIA_CDN_ORIGIN: ${{ vars.VITE_ENTRY_SHORT_MEDIA_CDN_ORIGIN }}
-        run: pnpm build
+        run: |
+          if [[ "${{ needs.changes.outputs.main_full }}" == true ]]; then
+            pnpm build
+          else
+            pnpm tsc --noEmit
+          fi
 
   admin-tests:
     name: Admin Unit Tests
     needs: changes
-    if: needs.changes.outputs.admin == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.admin == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: prd-admin
@@ -795,10 +887,11 @@ jobs:
     needs: [changes, admin-compile, admin-tests]
     if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 1
     steps:
       - name: Forward admin result
         run: |
-          required="${{ needs.changes.outputs.admin == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
+          required="${{ needs.changes.outputs.admin == 'true' }}"
           compile="${{ needs.admin-compile.result }}"
           tests="${{ needs.admin-tests.result }}"
           echo "required=$required compile=$compile tests=$tests"
@@ -809,32 +902,19 @@ jobs:
             [[ "$compile" == skipped && "$tests" == skipped ]]
           fi
 
-  # 桌面端已删除。main 的必过检查里还有这个名字，所以留一个永远跳过的空任务；
-  # 从分支保护里去掉「Desktop Client Check」后，这一段可以删掉。
-  desktop-check:
-    name: Desktop Client Check
-    if: false
-    runs-on: ubuntu-latest
-    steps:
-      - run: exit 0
-
-  # CDS dashboard (Node/Express) — tsc + vitest (738 tests baseline).
-  # Mirrors the dedicated `cds.yml` workflow so every aggregate `ci.yml`
-  # run reports a unified ci-status for branch protection, even though
-  # cds.yml still exists for operator familiarity. The jobs are
-  # path-filtered so a PR that only touches cds/** doesn't pay the
-  # full admin+server price here.
+  # 主干按影响范围跑完整 CDS 测试，分支只编译并验证关键契约。
   # 全量用例一台机器要跑十几分钟，五片并行把整轮压到五分钟内；必过检查仍是下面汇总的「CDS Build & Test」。
   cds-tests:
     name: CDS Tests (${{ matrix.shard }}/5)
     needs: changes
-    if: needs.changes.outputs.cds == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.cds == 'true' && needs.changes.outputs.main_full == 'true'
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5]
     # Playwright 1.59 的系统依赖尚不支持 ubuntu-latest 正在迁移的 Ubuntu 26。
     runs-on: ubuntu-24.04
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: cds
@@ -887,10 +967,14 @@ jobs:
         run: pnpm exec tsc --noEmit
 
       - name: Start isolated loopback OpenSSH for release lifecycle tests
+        timeout-minutes: 3
         shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends openssh-server
+          if [[ ! -x /usr/sbin/sshd ]]; then
+            sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends openssh-server
+          fi
           cds_ssh_dir="$RUNNER_TEMP/cds-release-e2e"
           mkdir -p "$cds_ssh_dir/evidence"
           chmod 700 "$cds_ssh_dir"
@@ -942,18 +1026,52 @@ jobs:
             sudo kill "$(sudo cat "$CDS_NATIVE_SSH_DIR/sshd.pid")"
           fi
 
+  cds-branch-checks:
+    name: CDS Branch Checks
+    needs: changes
+    if: needs.changes.outputs.cds == 'true' && needs.changes.outputs.main_full != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: cds
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: cds/pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile && pnpm run install:web
+      - name: Compile and run repository and release contract tests
+        run: |
+          pnpm exec tsc --noEmit
+          pnpm exec vitest run tests/lint \
+            tests/services/release-run-lifecycle.test.ts tests/services/release-governance.test.ts \
+            tests/routes/release-governance.test.ts \
+            tests/services/build-scope-ci-parity.test.ts tests/services/open-design-runtime-supply-chain.test.ts
+
   cds-build:
     name: CDS Build & Test
-    needs: [changes, cds-tests]
+    needs: [changes, cds-tests, cds-branch-checks]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 1
     steps:
       - name: Forward CDS test result
         run: |
-          [[ "${{ needs.changes.result }}" == success &&
-             ( "${{ needs.cds-tests.result }}" == success ||
-               ( "${{ needs.changes.outputs.cds == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" == false &&
-                 "${{ needs.cds-tests.result }}" == skipped ) ) ]]
+          [[ "${{ needs.changes.result }}" == success ]]
+          if [[ "${{ needs.changes.outputs.cds }}" == true ]]; then
+            if [[ "${{ needs.changes.outputs.main_full }}" == true ]]; then
+              [[ "${{ needs.cds-tests.result }}" == success ]]
+            else
+              [[ "${{ needs.cds-branch-checks.result }}" == success ]]
+            fi
+          fi
 
   # 设计执行服务（design-runtime/opendesign）—— tsc + vitest。
   # 镜像构建在 branch-image.yml 里，而镜像的构建阶段只跑 `pnpm run build`（不编译测试、不跑 vitest），
@@ -961,9 +1079,10 @@ jobs:
   design-runtime-test:
     name: Design Runtime Test
     needs: changes
-    if: needs.changes.outputs.design_runtime == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.changes.outputs.design_runtime == 'true'
     # 固定已验证的 LTS，避免 latest 切换后原有字体依赖在 26.04 缺失。
     runs-on: ubuntu-24.04
+    timeout-minutes: 6
     container:
       image: mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a
       options: --init --shm-size=1g
@@ -1002,62 +1121,40 @@ jobs:
   ci-status:
     name: CI Status
     runs-on: ubuntu-latest
-    needs: [changes, repository-layout, server-build, admin-build, cds-build, design-runtime-test, docs-readability, acceptance-report-gate, llmgw-provider]
+    timeout-minutes: 1
+    needs: [changes, repository-layout, server-required, admin-build, cds-build, design-runtime-test, docs-readability, release-script-test, release-browser-test, acceptance-report-gate, llmgw-provider]
     if: always()
     steps:
-      - name: Check CI status
+      - name: Check required and selected jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          PROVIDER_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.llmgw_provider }}
         run: |
-          echo "Changes detected:"
-          echo "  Server: ${{ needs.changes.outputs.server }}"
-          echo "  Admin: ${{ needs.changes.outputs.admin }}"
-          echo "  CDS: ${{ needs.changes.outputs.cds }}"
-          echo "  Design runtime: ${{ needs.changes.outputs.design_runtime }}"
-          echo "  Docs: ${{ needs.changes.outputs.docs }}"
-          echo "  Acceptance report: ${{ needs.changes.outputs.acceptance_report }}"
-
-          if [[ "${{ github.event_name == 'workflow_dispatch' && inputs.llmgw_provider }}" == "true" && "${{ needs.llmgw-provider.result }}" != "success" ]]; then
-            echo 'Real LLMGW provider verification failed; simulation cannot override it.'
-            exit 1
-          fi
-
-          # main push 是发布线,所有关键 job 都必须成功。
-          # PR/develop 仍只要求本次改动涉及的模块成功。
-          main_push="${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
-          server_required="${{ needs.changes.outputs.server == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
-          admin_required="${{ needs.changes.outputs.admin == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
-          cds_required="${{ needs.changes.outputs.cds == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
-          design_runtime_required="${{ needs.changes.outputs.design_runtime == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
-          docs_required="${{ needs.changes.outputs.docs == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
-          acceptance_required="${{ needs.changes.outputs.acceptance_report == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
-
-          echo "Main push: $main_push"
-          echo "Required jobs:"
-          echo "  Server: $server_required"
-          echo "  Admin: $admin_required"
-          echo "  CDS: $cds_required"
-          echo "  Design runtime: $design_runtime_required"
-          echo "  Docs: $docs_required"
-          echo "  Acceptance report: $acceptance_required"
-
-          server_ok="$([[ "$server_required" != "true" || "${{ needs.server-build.result }}" == "success" ]] && echo true || echo false)"
-          admin_ok="$([[ "$admin_required" != "true" || "${{ needs.admin-build.result }}" == "success" ]] && echo true || echo false)"
-          cds_ok="$([[ "$cds_required" != "true" || "${{ needs.cds-build.result }}" == "success" ]] && echo true || echo false)"
-          design_runtime_ok="$([[ "$design_runtime_required" != "true" || "${{ needs.design-runtime-test.result }}" == "success" ]] && echo true || echo false)"
-          docs_ok="$([[ "$docs_required" != "true" || "${{ needs.docs-readability.result }}" == "success" ]] && echo true || echo false)"
-          acceptance_ok="$([[ "$acceptance_required" != "true" || "${{ needs.acceptance-report-gate.result }}" == "success" ]] && echo true || echo false)"
-          layout_ok="$([[ "${{ needs.repository-layout.result }}" == "success" ]] && echo true || echo false)"
-
-          if [[ "$layout_ok" == "true" && "$server_ok" == "true" && "$admin_ok" == "true" && "$cds_ok" == "true" && "$design_runtime_ok" == "true" && "$docs_ok" == "true" && "$acceptance_ok" == "true" ]]; then
-            echo "All required checks passed!"
-            exit 0
-          else
-            echo "Some checks failed"
-            echo "  Repository layout: ${{ needs.repository-layout.result }}"
-            echo "  Server: ${{ needs.server-build.result }}"
-            echo "  Admin: ${{ needs.admin-build.result }}"
-            echo "  CDS: ${{ needs.cds-build.result }}"
-            echo "  Design runtime: ${{ needs.design-runtime-test.result }}"
-            echo "  Docs: ${{ needs.docs-readability.result }}"
-            echo "  Acceptance report: ${{ needs.acceptance-report-gate.result }}"
-            exit 1
-          fi
+          python3 - <<'PYCODE'
+          import json, os
+          jobs = json.loads(os.environ['RESULTS'])
+          selected = jobs['changes']['outputs']
+          required = {'changes', 'repository-layout', 'server-required', 'admin-build', 'cds-build'}
+          for job, scope in {'design-runtime-test': 'design_runtime', 'docs-readability': 'docs',
+                             'release-script-test': 'release_scripts', 'acceptance-report-gate': 'acceptance_report'}.items():
+              if selected.get(scope) == 'true':
+                  required.add(job)
+          if selected.get('main_full') == 'true' and (selected.get('release_scripts') == 'true' or selected.get('playwright_checks') == 'true'):
+              required.add('release-browser-test')
+          if os.environ.get('PROVIDER_REQUESTED') == 'true':
+              required.add('llmgw-provider')
+          failed = [name for name, job in jobs.items()
+                    if job['result'] != 'success' and (name in required or job['result'] != 'skipped')]
+          if failed:
+              raise SystemExit('Checks failed or were not completed: ' + ', '.join(failed))
+          PYCODE
+      - name: Enforce the ten-minute CI budget
+        if: github.event_name != 'workflow_dispatch' || !inputs.llmgw_provider
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --jq .run_started_at)
+          elapsed=$(( $(date -u +%s) - $(date -u -d "$started" +%s) ))
+          echo "CI elapsed: ${elapsed}s / 600s"
+          (( elapsed >= 0 && elapsed <= 600 )) || { echo '::error::CI exceeded the ten-minute budget'; exit 1; }

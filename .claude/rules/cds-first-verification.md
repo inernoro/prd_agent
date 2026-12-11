@@ -10,6 +10,8 @@
 
 ## 一、这个仓库的验证权威位置
 
+当前分支 CI 有三条范围规则。`Server Solution Build` 验证分支的 sln 编译，受影响的主干提交由 `Server Build & Test (execution)` 运行非集成、非手工 xUnit。分支 Web 用类型检查与单测，预览镜像负责 Vite 构建。CDS 分支用类型检查和关键契约，涉及 CDS 的 main 提交才运行完整套件与浏览器演练。三个必过检查名继续汇总它们各自的真实结果，证据以实际执行的子作业为准。
+
 每一行都要能被第三个人照着核一遍，不需要问你。
 
 **这张表是快照，不是 SSOT——SSOT 是 `.github/workflows/`。** 它写于 2026-09-15，而流水线会增减：
@@ -42,7 +44,7 @@ grep -rn "prd-api" .github/workflows/ | grep -v "^.*#"
 | 改了什么 | 权威判据 | 在哪跑 | 什么时候才有结论 |
 |---|---|---|---|
 | `prd-api/**/*.cs`（API 项目能不能编出来） | **Branch Image workflow 绿**，产出 `sha-<commit>` 镜像 | GitHub Actions `branch-image.yml` | **push 之后**（它由 push 触发），每次 push 都跑 |
-| `prd-api` 整个 sln 编译 + 非集成非手工的 xUnit | **CI workflow 的 `Server Build & Test` job 绿** | GitHub Actions `ci.yml` | push 之后，且 **feature 分支不自动跑**（见第三节） |
+| `prd-api` sln 编译和常规 xUnit | 分支 `Server Solution Build` 验证编译，主干 `Server Build & Test (execution)` 同时跑常规 xUnit | GitHub Actions `ci.yml` | 受影响的分支 PR 或热修 push，受影响的 main push |
 | `prd-api` 的 Integration / Manual 类测试 | 本地**按 `--filter FullyQualifiedName~<类名>` 点名跑受影响的那几条**，并写清它各自要什么前置（见第二节末）。**不许去掉 filter 全跑**——那一档里有会真的打外部服务、真的花钱的用例 | 只能本地 | 没有任何 CI 会跑它们 |
 | `prd-admin` 的 **tsc + vite build** | **Branch Image workflow 的 `Build prd-admin image` 绿**——`prd-admin/Dockerfile` 里跑的 `pnpm run build` 就是 `tsc && vite build`，编不过镜像就建不出来（本地 `pnpm build` 跑一遍更快） | GitHub Actions `branch-image.yml` | push 之后，**每次 push 都跑**（它由 push 触发、`prd-admin/**` 在它的 path filter 里） |
 | `prd-admin` 的 **vitest** | CI 的 `Admin Dashboard Build` 绿（它汇总并行的 `Admin Unit Tests` 与 `Admin Type Check & Build`；本地 `pnpm test` 跑一遍更快） | 本地 或 Actions | 本地即时；那个 job 在 `ci.yml` 里，**普通 feature 分支 push 不会跑**——要么开 PR 到 main/develop，要么手动 dispatch。镜像构建不覆盖它：`pnpm run build` 里没有测试 |
@@ -81,7 +83,7 @@ CDS 收到 workflow_run.completed 后按 SHA docker pull + run，**不再在 CDS
 所以：
 
 - 要说「API 能编出来」→ 引 Branch Image 的 run 号
-- 要说「`dotnet build` 零 error」→ 只能引 `ci.yml` 的 `Server Build & Test`
+- 要说「`dotnet build` 零 error」→ 只能引 `ci.yml` 实际执行的 `Server Solution Build` 或 `Server Build & Test (execution)`
 - 要说测试→ 同上，但**那一档不是全量**：`ci.yml` 跑的是
   `--filter "Category!=Integration&Category!=Manual"`，而仓库里确实有这两类用例
   （`ImageGenIntegrationTests`、`ApiRequestLogTwoPhaseStorageTests` 等，它们要真

@@ -117,8 +117,6 @@ export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded
         onLaunch: at => {
           flight.current.at = at;
           if (at >= 0.86 && now.current.flying) el.dataset.landed = ''; else delete el.dataset.landed;
-          /* 半路停下：星正往回走，按钮上的字等它到了再出来 */
-          if (at > 0.04 && !now.current.flying) el.dataset.away = ''; else delete el.dataset.away;
           if (at >= 1 && now.current.flying) now.current.onLanded();
         },
       });
@@ -127,13 +125,6 @@ export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded
       const local = (e: PointerEvent) => { const b = host.getBoundingClientRect(); made.pointer(e.clientX - b.left, e.clientY - b.top, true); };
       el.addEventListener('pointermove', e => { if (e.pointerType !== 'touch') local(e); }, on);
       el.addEventListener('pointerleave', () => made.pointer(0, 0, false), on);
-      const core = (e: Event) => (e.target as Element).closest?.('.emw-corebtn');
-      el.addEventListener('pointerover', e => made.hover(Boolean(core(e))), on);
-      el.addEventListener('focusin', e => made.hover(Boolean(core(e) && (e.target as Element).matches(':focus-visible'))), on);
-      el.addEventListener('focusout', () => made.hover(false), on);
-      el.addEventListener('pointerdown', e => { if (core(e)) made.press(true); }, on);
-      for (const name of ['pointerup', 'pointercancel', 'pointerleave', 'keyup'] as const) el.addEventListener(name, () => { if (!now.current.held) made.press(false); }, on);
-      el.addEventListener('keydown', e => { if (core(e) && (e.key === ' ' || e.key === 'Enter')) made.press(true); }, on);
       /* 拼音还没选字的时候不往河里送 */
       let composing = false;
       el.addEventListener('compositionstart', () => { composing = true; }, on);
@@ -142,7 +133,7 @@ export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded
     }).catch(() => { if (!gone) stop(); });
     return () => {
       gone = true; off.abort(); scene.current?.dispose(); scene.current = undefined; canvas.remove(); host.querySelector('i')?.remove();
-      flight.current = { at: 1 }; delete el.dataset.landed; delete el.dataset.away; now.current.onLive(false);
+      flight.current = { at: 1 }; delete el.dataset.landed; now.current.onLive(false);
     };
   }, [still, flight]);
 

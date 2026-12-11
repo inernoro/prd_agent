@@ -46,7 +46,7 @@ const standing = (page: Page) => page.evaluate(() => {
     const r = range.getBoundingClientRect(); return { text: p.textContent!, opacity: Number(e.style.opacity), l: r.left, t: r.top, r: r.right, b: r.bottom };
   }) };
 });
-const home = async (page: Page) => { await page.goto('/emergence'); await page.locator(id('launch')).waitFor(); await page.waitForTimeout(600); };
+const home = async (page: Page) => { await page.goto('/emergence'); await page.locator(id('compose-launch')).waitFor(); await page.waitForTimeout(600); };
 const stands = (at: Awaited<ReturnType<typeof standing>>, phone: boolean) => {
   expect(at.strips.length, '站出来的句子').toBeGreaterThanOrEqual(phone ? 3 : 6);
   expect(apart(at.strips), '句子互不重叠').toBe(true);
@@ -67,7 +67,7 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
       await page.locator(id('play-motion')).click();
       await expect(page.locator('body')).toHaveAttribute('data-emw-motion', 'on');
       await expect(page.locator(`${id('hero-fx')}[data-ready]:not([data-still])`)).toBeAttached({ timeout: 20_000 });
-      await page.locator(id('launch')).click();
+      await page.locator(id('compose-launch')).click();
       await expect(page.locator(`.emw[data-flying] ${id('gather-stage')}`)).toBeAttached();
       await expect.poll(async () => (await standing(page)).strips.filter((s) => s.opacity > 0.95).length, { timeout: 20_000 }).toBeGreaterThanOrEqual(phone ? 3 : 6);
       await expect(async () => stands(await standing(page), phone)).toPass({ timeout: 2000 });
@@ -83,7 +83,7 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
 
     test('没点就都静着，句子也站对位置，写方向时不留淡字', async ({ page }) => {
       await home(page);
-      await page.locator(id('launch')).click();
+      await page.locator(id('compose-launch')).click();
       await page.locator(id('gather-stage')).waitFor();
       await expect.poll(async () => (await standing(page)).strips.every((s) => s.opacity > 0.95)).toBe(true);
       await expect(async () => stands(await standing(page), phone)).toPass({ timeout: 5000 });
@@ -106,7 +106,7 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
     await page.goto('/emergence');
     await expect(page.locator(`${id('hero-fx')}[data-ready]`)).toBeAttached({ timeout: 20_000 });
     await page.evaluate(() => (window as unknown as { slow(): void }).slow());
-    await page.locator(id('launch')).click();
+    await page.locator(id('compose-launch')).click();
     await expect(page.locator('.emw[data-flying]')).toBeAttached();
     await expect(page.locator('.emw-gather-origin[data-on]')).toBeVisible({ timeout: 8000 });
     await expect(page.locator(id(phone ? 'direction-list' : 'direction-map'))).toBeVisible({ timeout: 40_000 });
@@ -144,6 +144,8 @@ test.describe('画布', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
   for (const tree of ['t-map', 't-big']) test(`${tree}：点哪条，哪条连外圈和行星整个露出来，不压在浮着的东西下面`, async ({ page }) => {
     await installEmergenceFixture(page);
+    /* 这条量的是「只看选中的这一支」：默认全部展开，先切过去 */
+    await page.addInitScript(() => localStorage.setItem('emergence.expandAll', '0'));
     await page.goto(`/emergence?tree=${tree}`);
     await page.locator('.react-flow__node-emergence').first().waitFor();
     await page.waitForTimeout(900);
@@ -173,9 +175,11 @@ test.describe('画布', () => {
         const pane = document.querySelector('.react-flow')!.getBoundingClientRect(), el = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${n}"] > *`)!, r = el.getBoundingClientRect(), ring = 3 * r.width / el.offsetWidth;
         const face = el.querySelector(':scope > .emw-planet')?.getBoundingClientRect(), a = { l: r.left - ring, r: r.right + ring, t: Math.min(r.top - ring, face?.top ?? Infinity), b: r.bottom + ring };
         const out = Object.entries({ 左: pane.left - a.l, 右: a.r - pane.right, 上: pane.top - a.t, 下: a.b - pane.bottom }).filter(([, v]) => v > 0.5).map(([side, v]) => `${n} 出${side}边 ${Math.round(v)}`);
-        for (const [what, css] of [['操作条', '.emw-bar > div'], ['说明', '.emw-tree'], ['小地图', '.emw-mini'], ['整理', '.emw-zoom']]) {
-          const q = document.querySelector(css)?.getBoundingClientRect();
-          if (q?.width && Math.min(a.r, q.right) - Math.max(a.l, q.left) > 0.5 && Math.min(a.b, q.bottom) - Math.max(a.t, q.top) > 0.5) out.push(`${n} 被${what}压住`);
+        for (const [what, css] of [['操作条', '.emw-bar > div'], ['画布按钮', '.emw-mapbar > button'], ['小地图', '.emw-mini'], ['整理', '.emw-zoom']]) {
+          for (const el of document.querySelectorAll(css)) {
+            const q = el.getBoundingClientRect();
+            if (q.width && Math.min(a.r, q.right) - Math.max(a.l, q.left) > 0.5 && Math.min(a.b, q.bottom) - Math.max(a.t, q.top) > 0.5) { out.push(`${n} 被${what}压住`); break; }
+          }
         }
         return out;
       }, node));
@@ -188,6 +192,7 @@ test.describe('画布', () => {
 });
 
 test('往下拆：每一层都是整卡，横着铺在上一级下面，一排行星各不一样；点哪支展开哪支', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('emergence.expandAll', '0'));
   await page.setViewportSize({ width: 1440, height: 900 });
   await installEmergenceFixture(page);
   await page.goto('/emergence?tree=t-deep');
@@ -217,6 +222,10 @@ test('往下拆：每一层都是整卡，横着铺在上一级下面，一排�
   await expect(card('d2b')).toBeAttached();
   await expect(card('d3a')).toHaveCount(0);
   await expect(card('d1b').locator('[data-testid=kid-count]')).toHaveText('往下 3 条');
+  /* 切到「全部展开」：每一支都出来，不用一条条点 */
+  await page.locator(id('expand-toggle')).click();
+  await expect(card('d2a')).toBeAttached();
+  await expect(card('d3a')).toBeAttached();
 });
 
 const threeSources = async (page: Page) => {
@@ -258,3 +267,214 @@ test('竖图封面整张放进去，作品标签不压在图上', async ({ page 
     return { fit: s.objectFit, whole: width <= box.width, behind: Boolean(img.parentElement!.querySelector('.emw-behind')), clear: tag.right <= left };
   })).toEqual({ fit: 'contain', whole: true, behind: true, clear: true });
 });
+
+test('做成海报就在涌现页里画：要求已写好，默认竖版，画完在原地看，不跳走', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-map');
+  const sent: string[] = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/image-gen/runs')) sent.push(r.postDataJSON()?.size); });
+  await page.locator(`${id('work-node')}[data-kind="poster"]`).first().click();
+  const sheet = page.locator(id('poster-sheet'));
+  await expect(sheet).toBeVisible();
+  await expect(page.locator(id('poster-prompt'))).toHaveValue(/做一张一屏的选择页/);
+  await expect(page.locator(id('poster-size'))).toHaveValue('832x1248');
+  await page.locator(id('poster-draw')).click();
+  await expect(page.locator(id('poster-drawing'))).toBeVisible();
+  await expect(page.locator(id('poster-preview'))).toBeVisible({ timeout: 15000 });
+  await expect(page.locator(id('poster-draw'))).toHaveText(/再画一张/);
+  expect(sent).toEqual(['832x1248']);
+  expect(new URL(page.url()).pathname).toBe('/emergence');
+});
+
+test('合成好想法失败，袋子开放并保留选中的两条', async ({ page }) => {
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-map');
+  const keep = (direction: string) => page.locator(`.react-flow__node[data-id="${direction}"]`).getByTestId('keep');
+  for (const direction of ['a', 'b']) {
+    await expect(keep(direction)).toBeAttached();
+    await keep(direction).evaluate((button: HTMLButtonElement) => button.click());
+    await expect(keep(direction)).toHaveAttribute('aria-pressed', 'true');
+  }
+  await page.getByTestId('bag').click();
+  const bag = page.getByTestId('bag-panel');
+  const choices = bag.getByTestId('bag-item');
+  await choices.nth(0).click();
+  await choices.nth(1).click();
+  const responsePromise = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/trees/t-map/runs'));
+  await bag.getByTestId('bag-join').click();
+  const response = await responsePromise;
+  expect(response.request().postDataJSON()).toMatchObject({ kind: 'combine', nodeIds: ['a', 'b'] });
+  await expect(bag.getByTestId('bag-join')).toBeEnabled();
+  await expect(bag.locator('[data-testid="bag-item"][aria-pressed="true"]')).toHaveCount(2);
+});
+
+test('论点已有三类时保留原来的第一类，要先移除一类才能换', async ({ page }) => {
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-map');
+  await page.getByTestId('deck-pick').click();
+  await page.getByRole('menuitemradio', { name: /我的评分表/ }).click();
+  const settings = page.getByRole('button', { name: '改「换成反对者」属于哪几类推演' });
+  await settings.evaluate((button: HTMLButtonElement) => button.click());
+  const option = (kind: string) => page.locator(`[data-testid="kind-option"][data-kind="${kind}"]`);
+  await option('weigh').click();
+  await expect(option('weigh')).toHaveAttribute('aria-pressed', 'true');
+  await expect(option('break')).toBeDisabled();
+  await expect(option('attack')).toHaveAttribute('aria-pressed', 'true');
+  await option('guard').click();
+  await expect(option('break')).toBeEnabled();
+  await option('break').click();
+  await expect(option('break')).toHaveAttribute('aria-pressed', 'true');
+  await expect(option('attack')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('待处理数包括原点追问，点击能打开原点里的问题', async ({ page }) => {
+  await installEmergenceFixture(page, { withOriginProbe: true });
+  await page.goto('/emergence?tree=t-map');
+  const todo = page.getByTestId('todo');
+  await expect(todo).toHaveText('待处理 2');
+  await todo.click();
+  await expect(page.getByTestId('origin-panel').getByTestId('probe')).toContainText('原点还有一个问题');
+});
+
+test('海报提交未返回时，连续点击只发起一次生成', async ({ page }) => {
+  await installEmergenceFixture(page, { posterSubmitMs: 900 });
+  await page.goto('/emergence?tree=t-map');
+  const requests: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/image-gen/runs')) requests.push(r.url());
+  });
+  await page.locator(`${id('work-node')}[data-kind="poster"]`).first().click();
+  const draw = page.getByTestId('poster-draw');
+  await expect(draw).toBeEnabled();
+  await draw.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(draw).toBeDisabled({ timeout: 500 });
+  await expect(page.getByTestId('poster-preview')).toBeVisible({ timeout: 15000 });
+  expect(requests).toHaveLength(1);
+});
+
+test('生成海报时刷新，重开后跟进原任务直至显示图片', async ({ page }) => {
+  await installEmergenceFixture(page, { posterDrawMs: 6000 });
+  await page.goto('/emergence?tree=t-map');
+  const poster = page.locator(`${id('work-node')}[data-kind="poster"]`).first();
+  const requests: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/image-gen/runs')) requests.push(r.url());
+  });
+  await poster.click();
+  await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/image-gen/runs')),
+    page.getByTestId('poster-draw').click(),
+  ]);
+  await page.reload();
+  await poster.click();
+  await expect(page.getByTestId('poster-drawing')).toContainText('正在画', { timeout: 3000 });
+  await expect(page.getByTestId('poster-draw')).toBeDisabled();
+  await expect(page.getByTestId('poster-preview')).toBeVisible({ timeout: 15000 });
+  expect(requests).toHaveLength(1);
+});
+
+test('海报自适应模型可以生成，请求省略尺寸字段和尺寸标记', async ({ page }) => {
+  await installEmergenceFixture(page, { posterAdaptive: true });
+  await page.goto('/emergence?tree=t-map');
+  await page.locator(`${id('work-node')}[data-kind="poster"]`).first().click();
+  await expect(page.getByTestId('poster-size')).toHaveCount(0);
+  const draw = page.getByTestId('poster-draw');
+  await expect(draw).toBeEnabled();
+  await expect(page.getByTestId('poster-sheet').getByText('自适应', { exact: true })).toBeVisible();
+  const requestPromise = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/image-gen/runs'));
+  await draw.click();
+  const body = (await requestPromise).postDataJSON();
+  expect(body).not.toHaveProperty('size');
+  expect(body.userMessageContent).toEqual(body.prompt);
+  await expect(page.getByTestId('poster-preview')).toBeVisible({ timeout: 15000 });
+});
+
+test('放开了想先问一句往哪放开：写了就带上，不写照旧', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-map');
+  const sent: Record<string, unknown>[] = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && /\/trees\/[^/]+\/runs$/.test(r.url())) sent.push(r.postDataJSON()); });
+  await page.locator(id('mix-dream')).click();
+  await expect(page.locator(id('dream-ask'))).toBeVisible();
+  await expect(page.locator(id('dream-wish'))).toBeFocused();
+  await expect(page.locator(id('dream-go'))).toHaveText(/开始想/);
+  await page.locator(id('dream-wish')).fill('门店里的大屏');
+  await expect(page.locator(id('dream-go'))).toHaveText(/往这边想/);
+  await page.keyboard.press('Enter');
+  await expect(page.locator(id('dream-ask'))).toHaveCount(0);
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({ kind: 'dream', prompt: '门店里的大屏' });
+  await page.locator(id('mix-dream')).click();
+  await page.locator(id('dream-go')).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toMatchObject({ kind: 'dream' }); expect(sent[1]).not.toHaveProperty('prompt');
+});
+
+for (const [name, viewport] of [
+  ['桌面', { width: 1440, height: 900 }],
+  ['手机', { width: 390, height: 844 }],
+] as const) {
+  test.describe(name + '最近涌现', () => {
+    const mobile = name === '手机';
+    test.use({ viewport, hasTouch: mobile, isMobile: mobile, contextOptions: { reducedMotion: 'reduce' } });
+
+    test('纯聊天保留原问题，画布封面展开方向，作品显示在封面下方', async ({ page }) => {
+      await installEmergenceFixture(page);
+      await home(page);
+      const recent = page.getByRole('region', { name: '最近涌现' });
+      const chat = recent.locator('[data-session="t-talk"]');
+      const session = recent.locator('[data-session="t-map"]');
+      const cover = session.getByTestId('recent-canvas');
+      await expect(chat.getByTestId('recent-question')).toContainText('两篇文章哪里矛盾？');
+      await expect(chat.getByTestId('recent-question')).not.toContainText('你能再举个例子吗？');
+      await expect(cover).toContainText('客户分不清两个套餐');
+      await expect(cover).toContainText('先问几个人用');
+      await expect(cover.locator('svg circle')).toHaveCount(3);
+      await expect(cover.locator('img, iframe')).toHaveCount(0);
+      const works = session.locator('.emw-recent-works');
+      await expect(works).toHaveText('网页、海报、方案、知识库条目');
+      if (mobile) {
+        const strip = recent.locator('.emw-history');
+        expect(await strip.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+        await session.scrollIntoViewIfNeeded();
+      }
+      const coverBox = (await cover.boundingBox())!;
+      const worksBox = (await works.boundingBox())!;
+      expect(worksBox.y).toBeGreaterThan(coverBox.y + coverBox.height);
+      if (mobile) await session.tap();
+      else await session.click();
+      await expect(page.getByTestId('emergence-workbench')).toHaveAttribute('data-session-id', 't-map');
+      if (mobile) {
+        await page.getByTestId('mix-dream').tap();
+        await expect(page.getByTestId('dream-go')).toHaveText(/开始想/);
+      }
+    });
+
+    test('取消保留会话，确认删除后刷新仍不显示', async ({ page }) => {
+      await installEmergenceFixture(page);
+      await home(page);
+      const recent = page.getByRole('region', { name: '最近涌现' });
+      const card = recent.locator('[data-session="t-talk"]');
+      const remove = card.locator('..').getByRole('button', { name: /^删除 / });
+      const deletes: string[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'DELETE' && request.url().endsWith('/trees/t-talk')) deletes.push(request.url());
+      });
+      if (!mobile) await card.hover();
+      await remove.click();
+      const cancel = page.getByRole('button', { name: '留着', exact: true });
+      await cancel.click();
+      await expect(card).toBeVisible();
+      expect(deletes).toHaveLength(0);
+      await remove.click();
+      await page.getByRole('button', { name: '删除', exact: true }).click();
+      await expect(card).toHaveCount(0);
+      expect(deletes).toHaveLength(1);
+      await page.reload();
+      await expect(recent.getByTestId('history-item').first()).toBeVisible();
+      await expect(card).toHaveCount(0);
+    });
+  });
+}
