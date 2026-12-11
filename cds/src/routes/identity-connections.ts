@@ -26,8 +26,8 @@ function decrypt(r: IdentityConnection, token: string): object {
   return JSON.parse(Buffer.concat([cipher.update(Buffer.from(e.ciphertext, 'hex')), cipher.final()]).toString());
 }
 
-export function createIdentityConnectionsRouter({ stateService: state, authService: auth }: {
-  stateService: StateService; authService: AuthService;
+export function createIdentityConnectionsRouter({ stateService: state, authService: auth, publicOrigin }: {
+  stateService: StateService; authService: AuthService; publicOrigin?: URL | null;
 }): Router {
   const router = Router(); const issuing = new Set<string>(); const deciding = new Set<string>();
   const owner = (req: Request, res: Response): boolean => {
@@ -56,6 +56,64 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       || (!hasActiveGrant(state.getProjectGrants(), principalId, r.projectId) ? 'project-access-revoked' : undefined);
   }
 
+  async function approve(r: IdentityConnection, req: Request, userId: string, projectId: string, proposals = false): Promise<void> {
+    try {
+      state.updateIdentityConnection(r.id, { status: 'approved', userId, principalId: humanPrincipalId(userId),
+        projectId, decidedAt: new Date().toISOString(), decidedBy: actor(req),
+        approvedByAccountId: verifiedHumanAccountId(req), ...(proposals ? { accountProposals: true } : {}) });
+      await state.flush();
+    } catch (error) {
+      Object.assign(r, { status: 'pending', userId: undefined, principalId: undefined, projectId: undefined,
+        decidedAt: undefined, decidedBy: undefined, approvedByAccountId: undefined, accountProposals: undefined });
+      try { state.save(); } catch { /* 原存储错误仍由统一处理器返回。 */ }
+      throw error;
+    }
+  }
+
+  router.post('/identity/connections/:id/self-confirm', async (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    const accountId = verifiedHumanAccountId(req);
+    if (!accountId) {
+      res.status(401).json({ error: 'personal_account_required' }); return;
+    }
+    if (!publicOrigin || req.get('origin') !== publicOrigin.origin || req.get('host')?.toLowerCase() !== publicOrigin.host
+      || req.get('x-cds-internal') === '1' || req.get('x-cds-source-host')) {
+      res.status(403).json({ error: 'control_origin_required' }); return;
+    }
+    const r = state.getIdentityConnections().find(row => row.id === req.params.id);
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    if (!r?.confirmationCodeHash || !/^[a-f0-9]{16}$/.test(code)
+      || !timingSafeEqual(Buffer.from(hash(code), 'hex'), Buffer.from(r.confirmationCodeHash, 'hex'))) {
+      res.status(403).json({ error: 'invalid_device_confirmation' }); return;
+    }
+    if (r.status !== 'pending' || !live(r) || deciding.has(r.id)) {
+      res.status(409).json({ error: 'request_unavailable' }); return;
+    }
+    deciding.add(r.id);
+    try {
+      const account = await auth.findUserById(accountId);
+      const matches = candidates(r).filter(project => hasActiveGrant(state.getProjectGrants(), humanPrincipalId(accountId), project.id));
+      const project = matches.length === 1 ? matches[0] : undefined;
+      if (!account || !project || await block({ ...r, userId: accountId, projectId: project.id })) {
+        res.status(403).json({ error: 'device_project_access_required' }); return;
+      }
+      if (r.status !== 'pending' || !live(r)) {
+        res.status(409).json({ error: 'request_unavailable' }); return;
+      }
+      if (req.body.approve === true) {
+        if (req.body.accountId !== accountId || req.body.projectId !== project.id) {
+          res.status(409).json({ error: 'device_confirmation_changed' }); return;
+        }
+        await approve(r, req, accountId, project.id);
+        res.json({ approved: true });
+        return;
+      }
+      res.json({ accountId, accountName: account.username || account.githubLogin || account.name,
+        projectId: project.id, projectName: project.aliasName || project.name, repository: r.repository });
+    } catch (error) { next(error); }
+    finally { deciding.delete(r.id); }
+  });
+
   router.post('/identity-connections', (req, res) => {
     const repository = bootstrapRepository(req.body?.repository);
     if (!repository) { res.status(400).json({ error: 'repository_required', message: '请让Agent自动读取原仓库origin，不需要你填写编号。' }); return; }
@@ -64,12 +122,17 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       || active.filter(r => r.repository === repository && r.status === 'pending').length >= 3) {
       res.status(429).json({ error: 'too_many_pending', message: '接入申请过多，请管理员先处理已有申请。' }); return;
     }
-    const token = randomBytes(32).toString('base64url'); const now = Date.now();
+    const token = randomBytes(32).toString('base64url');
+    const confirmationCode = publicOrigin ? randomBytes(8).toString('hex') : undefined;
+    const confirmationUrl = publicOrigin && new URL('/connect-device', publicOrigin);
+    const now = Date.now();
     const r: IdentityConnection = { id: id('ic_'), repository, agentName: String(req.body?.agentName || 'Agent').slice(0, 100),
       ...(typeof req.body?.projectId === 'string' ? { projectHint: req.body.projectId.slice(0, 100) } : {}),
-      pollTokenHash: hash(token), status: 'pending', createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 15 * 60_000).toISOString() };
+      pollTokenHash: hash(token), ...(confirmationCode ? { confirmationCodeHash: hash(confirmationCode) } : {}), status: 'pending', createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 15 * 60_000).toISOString() };
     state.addIdentityConnection(r);
-    res.status(201).json({ requestId: r.id, pollToken: token, status: 'pending' });
+    if (confirmationUrl) confirmationUrl.searchParams.set('request', r.id);
+    res.status(201).set('Cache-Control', 'private, no-store').json({ requestId: r.id, pollToken: token,
+      confirmationCode, confirmationUrl: confirmationUrl?.href, status: 'pending' });
   });
 
   router.get('/identity-connections/:id', async (req, res, next) => {
@@ -165,22 +228,16 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
       if (proposals && !(await auth.findUserById(selected.userId))?.isAdministrator) {
         res.status(400).json({ error: 'account_proposal_scope_denied', message: '只有在用管理员的设备可以单独授权提交账号提案' }); return;
       }
-      state.updateIdentityConnection(r.id, { status: 'approved', userId: selected.userId, principalId: humanPrincipalId(selected.userId),
-        projectId: project.id, decidedAt: new Date().toISOString(), decidedBy: actor(req),
-        approvedByAccountId: verifiedHumanAccountId(req), ...(proposals ? { accountProposals: true } : {}) });
-      await state.flush(); res.json({ approved: true });
-    } catch (error) {
-      // 先恢复内存中的授权决定；存储本身故障时仍把原错误交给统一处理器。
-      Object.assign(r, { status: 'pending', userId: undefined, principalId: undefined, projectId: undefined,
-        decidedAt: undefined, decidedBy: undefined, approvedByAccountId: undefined, accountProposals: undefined });
-      try { state.save(); } catch { /* 原错误仍由 next 处理，故障期间不会签发。 */ }
-      next(error);
+      if (r.status !== 'pending' || !live(r)) { res.status(409).json({ error: 'request_unavailable' }); return; }
+      await approve(r, req, selected.userId, project.id, proposals);
+      res.json({ approved: true });
+    } catch (error) { next(error);
     } finally { deciding.delete(r.id); }
   });
   router.post('/identity/connections/:id/reject', async (req, res, next) => {
     if (!owner(req, res)) return;
     const r = state.getIdentityConnections().find(r => r.id === req.params.id);
-    if (!r || r.status !== 'pending') { res.status(409).json({ error: 'request_unavailable' }); return; }
+    if (!r || r.status !== 'pending' || deciding.has(r.id)) { res.status(409).json({ error: 'request_unavailable' }); return; }
     try { state.updateIdentityConnection(r.id, { status: 'rejected', decidedAt: new Date().toISOString(), decidedBy: actor(req) });
       await state.flush(); res.json({ rejected: true }); } catch (error) { next(error); }
   });

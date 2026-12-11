@@ -1,0 +1,95 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Button } from '@/components/ui/button';
+import { ApiError, apiRequest, fetchSessionAuthed } from '@/lib/api';
+
+type Review = { accountId: string; accountName: string; projectId: string; projectName: string; repository: string };
+
+function recoveryHint(error: unknown): string {
+  if (error instanceof ApiError && typeof error.body === 'object' && error.body) {
+    switch ((error.body as { error?: string }).error) {
+      case 'invalid_device_confirmation': return '确认码有误。请核对本机终端显示的确认码。';
+      case 'request_unavailable': return '这次设备申请已处理或过期。请在终端重跑接入命令。';
+      case 'device_project_access_required': return '当前账号没有唯一可接入的项目。请核对登录账号和仓库，或联系管理员检查项目授权。';
+      case 'device_confirmation_changed': return '账号或项目已变化。请重新核对这台设备。';
+    }
+  }
+  return '暂时无法确认设备。请稍后重试。';
+}
+
+export function DeviceConnectPage(): JSX.Element {
+  const [requestId] = useState(() => new URLSearchParams(window.location.search).get('request') ?? '');
+  const validRequest = /^ic_[a-f0-9]{24}$/.test(requestId);
+  const loginUrl = '/login?redirect=' + encodeURIComponent('/connect-device?request=' + requestId);
+  const [signedIn, setSignedIn] = useState<boolean>();
+  const [code, setCode] = useState('');
+  const [review, setReview] = useState<Review>();
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [hint, setHint] = useState('');
+
+  useEffect(() => {
+    if (!validRequest) return;
+    let active = true;
+    void fetchSessionAuthed().then(value => { if (active) setSignedIn(value); })
+      .catch(() => { if (active) setSignedIn(false); });
+    return () => { active = false; };
+  }, [validRequest]);
+
+  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    setBusy(true);
+    setHint('');
+    try {
+      const path = '/api/identity/connections/' + requestId + '/self-confirm';
+      if (review) {
+        await apiRequest(path, { method: 'POST', body: {
+          code, approve: true, accountId: review.accountId, projectId: review.projectId,
+        } });
+        setDone(true);
+        setCode('');
+      } else {
+        setReview(await apiRequest<Review>(path, { method: 'POST', body: { code } }));
+      }
+    } catch (error) {
+      setReview(undefined);
+      if (error instanceof ApiError && error.status === 401) {
+        setCode('');
+        setSignedIn(false);
+      } else setHint(recoveryHint(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <main className="cds-auth-page cds-grain">
+    <section className="mx-auto flex min-h-screen max-w-lg items-center px-6">
+      <div className="cds-auth-card w-full space-y-4">
+        <h1 className="cds-auth-title">接入 CDS 设备</h1>
+        {!validRequest ? <p>请在本机运行 CDS 接入命令，然后打开终端提供的链接。</p>
+          : done ? <p role="status">设备已确认。返回终端，接入命令会保存并验证项目连接。</p>
+          : signedIn === undefined ? <p role="status">正在检查 CDS 登录状态。</p>
+          : !signedIn ? <Button asChild><a href={loginUrl}>登录 CDS</a></Button>
+          : <form onSubmit={(event) => { void submit(event); }} className="space-y-4">
+            {review ? <dl className="space-y-2 text-sm">
+              <div><dt className="text-muted-foreground">当前 CDS 账号</dt><dd>{review.accountName}</dd></div>
+              <div><dt className="text-muted-foreground">接入项目</dt><dd>{review.projectName}</dd></div>
+              <div><dt className="text-muted-foreground">仓库</dt><dd className="break-all">{review.repository}</dd></div>
+            </dl> : <label className="block space-y-1 text-sm">
+              <span>本机终端显示的确认码</span>
+              <input className="block min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono"
+                value={code} onChange={event => setCode(event.target.value.trim().toLowerCase())}
+                autoComplete="off" spellCheck={false} maxLength={16} required />
+            </label>}
+            <p className="text-sm text-muted-foreground">只确认你刚刚在自己设备的终端发起的请求。</p>
+            {hint ? <p role="alert" className="text-sm">{hint}</p> : null}
+            <div className="flex gap-2">
+              <Button type="submit" disabled={busy || !/^[a-f0-9]{16}$/.test(code)}>
+                {busy ? '正在处理' : review ? '确认这台设备' : '核对接入信息'}
+              </Button>
+              {review ? <Button type="button" variant="outline" disabled={busy} onClick={() => { setReview(undefined); setCode(''); }}>返回</Button> : null}
+            </div>
+          </form>}
+      </div>
+    </section>
+  </main>;
+}

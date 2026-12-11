@@ -80,7 +80,7 @@ CDS 登录页直接显示已配置的账号密码入口。`CDS_PASSKEYS_ENABLED=
 
 ### MAP 接入
 
-MAP 试点使用已发布的同域预览。设置 `CdsSso__Enabled=true`、`CdsSso__Issuer`、`CdsSso__ClientId` 和 `CdsSso__RedirectUri`。签发方和客户端标识来自 CDS 登记。回调使用 MAP 预览的 HTTPS 地址与 `/api/v1/auth/cds/callback`，项目登录入口登记 `/api/v1/auth/cds/start`。
+在 CDS 的「系统设置 › 账号与登录 › 托管站点登录」选择 MAP 项目，再选择 API 服务。登记项目登录入口 `/api/v1/auth/cds/start` 和回调路径 `/api/v1/auth/cds/callback`。这项授权覆盖 MAP 的同域 HTTPS 托管预览。每个预览下次部署 API 时，CDS 会提供该分支自己的客户端标识与回调地址。
 
 如果 CDS 代理将 `Host` 改写为服务地址，在 MAP 用 `CdsSso__TrustedProxyIps__0`、`CdsSso__TrustedProxyIps__1` 等登记直连 API 的 CDS 代理 IP。限制 API 上游端口的访问范围，只登记由运维独占的代理地址。MAP 只从这些代理接收由 CDS 覆盖写入的 `X-CDS-Forwarded-Host`，并与配置的回调主机和端口逐一核对。
 

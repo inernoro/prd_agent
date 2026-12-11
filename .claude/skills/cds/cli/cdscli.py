@@ -6697,7 +6697,7 @@ def _pending_identity_request(host: str, repository: str) -> dict[str, Any]:
 
 
 def _connect_original_identity(args: argparse.Namespace, host: str, repository: str, project_hint: str = "") -> None:
-    """无本地身份时只申请恢复，原账号/项目由所有者核对，秘密自动落地。"""
+    """没有本地身份时，通过 CDS 网页确认原项目的设备接入。"""
     if not repository:
         die("无法读取原仓库origin；请让Agent先核对所在仓库，不要另建项目。", code=1)
     previous = {key: os.environ.get(key) for key in ("CDS_HOST", "CDS_PROJECT_ID", "CDS_PROJECT_KEY", "AI_ACCESS_KEY")}
@@ -6724,7 +6724,22 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
             _write_private_json(ticket_path, body)
         path = "/api/identity-connections/" + urllib.parse.quote(str(body["requestId"]))
         headers = {"X-Poll-Token": str(body["pollToken"])}
-        print(f"已自动读取原仓库。请管理员在 {host}/cds-settings#users 核对原账号与原项目后批准。无需复制密钥。", file=sys.stderr)
+        confirmation_code = str(body.get("confirmationCode") or "")
+        confirmation_url = urllib.parse.urlsplit(str(body.get("confirmationUrl") or ""))
+        self_confirm = (bool(re.fullmatch(r"[a-f0-9]{16}", confirmation_code))
+                        and confirmation_url.scheme == "https" and bool(confirmation_url.hostname)
+                        and not confirmation_url.username and not confirmation_url.password
+                        and confirmation_url.path == "/connect-device" and not confirmation_url.fragment
+                        and urllib.parse.parse_qs(confirmation_url.query) == {"request": [body["requestId"]]})
+        if self_confirm:
+            print(f"请打开 {confirmation_url.geturl()}，"
+                  f"使用自己的 CDS 账号登录，输入本机确认码 {confirmation_code}，核对项目后确认。"
+                  "确认码有效期 15 分钟，请只在此 CDS 页面输入。", file=sys.stderr)
+        else:
+            print(f"设备接入申请 {body['requestId']} 已提交。请系统所有者打开 "
+                  f"{host}/cds-settings?accountView=recovery#users，在「设备接入与身份恢复」核对原账号和原项目。"
+                  "申请有效期 15 分钟，无需复制密钥。", file=sys.stderr)
+
         def clear_ticket() -> None:
             try: os.unlink(ticket_path)
             except FileNotFoundError: pass
@@ -6792,10 +6807,11 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
             if state not in ("pending", "blocked"):
                 die("恢复状态无法识别，未保存凭据。", code=2)
             if time.monotonic() - last >= 10:
-                print(str(result.get("message") or "等待管理员核对原账号与原项目；原命令将自动继续。"), file=sys.stderr)
+                waiting = "等待你在 CDS 页面确认设备" if self_confirm else "等待管理员核对原账号与原项目"
+                print(str(result.get("message") or waiting + "；原命令将自动继续。"), file=sys.stderr)
                 last = time.monotonic()
             time.sleep(interval)
-        die("等待原身份恢复超时；没有另建项目，请管理员核对后重跑原口令。", code=2)
+        die("设备确认等待超时；请在 CDS 页面确认后重跑原口令。", code=2)
     finally:
         _restore_auth_env(previous)
 

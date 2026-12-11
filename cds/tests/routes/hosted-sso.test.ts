@@ -22,9 +22,14 @@ describe('hosted SSO administration', () => {
     const member = await auth.createLocalUser({ username: 'site-member', password: 'isolated-member-password' });
     const memberSession = await auth.createSessionForUser(member.id, meta);
     const branch = { id: 'site-a', projectId: 'project-a', branch: 'feat/test', services: {} } as BranchEntry;
+    const project = { id: branch.projectId, kind: 'git', name: 'MAP', hostedSso: undefined as unknown };
+    const profiles = [{ id: 'api', name: 'API', projectId: project.id }];
     const state = {
       getBranch: (id: string) => id === branch.id ? branch : undefined,
-      getProject: () => ({ id: branch.projectId, kind: 'git' }),
+      getProject: () => project,
+      getProjects: () => [project],
+      getBuildProfiles: () => profiles,
+      updateProject: (_id: string, fields: object) => Object.assign(project, fields),
       getAllBranches: () => [branch],
       save: () => {},
       flush: async () => {},
@@ -78,6 +83,11 @@ describe('hosted SSO administration', () => {
       expect(sso.site(branch.id)?.origin.origin).toBe(siteAddress);
       const read = JSON.parse((await request(sites, ordinary.token)).body) as { sites: unknown[] };
       expect(read.sites).toMatchObject([{ id: 'site-a', origins: [siteAddress], config: { origin: siteAddress } }]);
+      const projects = '/api/hosted-sso/projects/' + project.id;
+      const policy = { apiProfileId: 'api', deniedUserIds: [], application: payload.application };
+      expect((await request(projects, memberSession.token, policy)).status).toBe(403);
+      expect((await request(projects, ordinary.token, { ...policy, apiProfileId: 'another-project' })).status).toBe(400);
+
       expect(JSON.parse((await request(panel + '/status', '', undefined, projectProxy)).body)).toEqual({
         enabled: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
       });
@@ -104,6 +114,11 @@ describe('hosted SSO administration', () => {
       expect(sso.site(branch.id)).toBeUndefined();
       expect((await request(session, ordinary.token, undefined, previewOrigin)).status).toBe(403);
       expect((await request(panel + '/start', '', undefined, projectProxy)).status).toBe(404);
+      if (Number(process.versions.node.split('.')[0]) >= 22) {
+        const policy = { apiProfileId: 'api', deniedUserIds: [], application: { loginPath: '/auth/start', callbackPath: '/auth/callback' } };
+        expect((await request('/api/hosted-sso/projects/' + project.id, ordinary.token, policy)).status).toBe(200);
+        expect(project.hostedSso).toMatchObject(policy);
+      }
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

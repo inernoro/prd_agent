@@ -4104,6 +4104,7 @@ export interface OpenDesignWorkspaceVersionState {
 }
 
 export interface Project {
+  hostedSso?: import('./services/hosted-sso.js').HostedSsoProjectPolicy;
   /** Server-owned OpenDesign versions, keyed by the hash of the paired MAP origin. */
   openDesignWorkspaceVersions?: Record<string, OpenDesignWorkspaceVersionState>;
   /** 定期实测的执行方回填，不能冒充 CDS 主动探测或已验证的通知送达。 */
@@ -4714,6 +4715,7 @@ export interface IdentityConnection {
   projectHint?: string;
   agentName: string;
   pollTokenHash: string;
+  confirmationCodeHash?: string;
   status: 'pending' | 'approved' | 'delivered' | 'rejected';
   createdAt: string;
   expiresAt: string;

@@ -12,7 +12,7 @@ type Data = { users: User[]; requests: Connection[]; unclaimed: Legacy[] };
 const inputCls = 'w-full rounded-md border border-border bg-input px-3 py-2 text-sm text-foreground';
 const STATUS: Record<string, string> = { pending: '待核对', approved: '已批准，等待设备保存', delivered: '已接入', rejected: '已拒绝' };
 
-export function IdentityRecoveryPanel({ onToast }: { onToast: (s: string) => void }): JSX.Element {
+export function IdentityRecoveryPanel({ onToast, showLegacy = true }: { onToast: (s: string) => void; showLegacy?: boolean }): JSX.Element {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState(''); const [busy, setBusy] = useState('');
   const [choices, setChoices] = useState<Record<string, { userId?: string; projectId?: string; accountProposals?: boolean }>>({});
@@ -35,7 +35,7 @@ export function IdentityRecoveryPanel({ onToast }: { onToast: (s: string) => voi
     finally { setBusy(''); }
   }
   return <div className="space-y-5">
-    <Section title="设备接入与身份恢复" description="Agent自动读取仓库；核对原账号和原项目后批准。新人无需复制密钥，身份与连接都丢失也沿用这里。">
+    <Section title="设备接入与身份恢复" description="有项目权限的成员可以在自己的设备上确认接入。旧版客户端或需要协助的成员可在这里处理。">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">只恢复已授权的项目；账号停用或项目授权撤回时，请先恢复原权限。</p>
         <Button variant="outline" size="sm" onClick={() => void load()}><RefreshCw />刷新接入申请</Button>
@@ -81,7 +81,7 @@ export function IdentityRecoveryPanel({ onToast }: { onToast: (s: string) => voi
         </section>;
       })}</div>
     </Section>
-    {data && data.unclaimed.length > 0 ? <Section title="历史匿名凭据归属" description="仅由管理员核对确切凭据与账号，不按显示名推断、不批量认领。原密钥无需复制或更换，归属后跟随原账号和项目权限。">
+    {showLegacy && data && data.unclaimed.length > 0 ? <Section title="历史匿名凭据归属" description="仅由管理员核对确切凭据与账号，不按显示名推断、不批量认领。原密钥无需复制或更换，归属后跟随原账号和项目权限。">
       <label className="mb-3 block space-y-1 text-sm">定位待核对的凭据
         <input aria-label="筛选历史凭据" className={inputCls} placeholder="搜索项目、凭据名称或编号" value={legacySearch} onChange={e => setLegacySearch(e.target.value)} />
       </label>
