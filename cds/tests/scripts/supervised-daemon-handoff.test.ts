@@ -1,4 +1,5 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { plannedMasterExitCode } from '../../src/services/self-update-handoff.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -22,6 +23,7 @@ async function eventually<T>(read: () => T | undefined) {
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const proc of supervisors.splice(0)) {
     if (proc.exitCode !== null || proc.signalCode !== null) continue;
     const exited = once(proc, 'exit');
@@ -29,6 +31,16 @@ afterEach(async () => {
     await exited;
   }
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+it('只在支持交接协议的直属 supervisor 下为自更新选择快速交接码', () => {
+  vi.stubEnv('CDS_MASTER_HANDOFF_PARENT_PID', undefined);
+  expect(plannedMasterExitCode('api.self-update')).toBe(0);
+  vi.stubEnv('CDS_MASTER_HANDOFF_PARENT_PID', String(process.ppid + 1));
+  expect(plannedMasterExitCode('api.self-update')).toBe(0);
+  vi.stubEnv('CDS_MASTER_HANDOFF_PARENT_PID', String(process.ppid));
+  expect(plannedMasterExitCode('api.self-update')).toBe(process.ppid > 1 ? 85 : 0);
+  for (const source of ['api.self-force-sync', 'api.self-restart']) expect(plannedMasterExitCode(source)).toBe(0);
 });
 
 it.runIf(process.platform === 'linux').each(['daemon', 'migrated'])(
@@ -44,8 +56,9 @@ it.runIf(process.platform === 'linux').each(['daemon', 'migrated'])(
     fs.writeFileSync(path.join(cds, 'dist/index.js'), `
       const fs = require('node:fs'), http = require('node:http');
       const read = f => fs.existsSync(f) && fs.readFileSync(f, 'utf8');
+      const exitCode = (${plannedMasterExitCode.toString()})('api.self-update');
       const server = http.createServer(async (req, res) => {
-        if (req.url === '/exit') { res.end('bye'); setTimeout(() => process.exit(0), 20); return; }
+        if (req.url === '/exit') { res.end('bye'); setTimeout(() => process.exit(exitCode), 20); return; }
         fs.appendFileSync('probed', process.pid + ':' + req.url + '\\n');
         if (read('pause-probe')) await new Promise(resolve => {
           const timer = setInterval(() => { if (!read('pause-probe')) { clearInterval(timer); resolve(); } }, 20);
@@ -59,7 +72,8 @@ it.runIf(process.platform === 'linux').each(['daemon', 'migrated'])(
     `);
     const pidFile = path.join(state, 'cds.pid'), supFile = path.join(state, 'cds-supervisor.pid');
     const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, CDS_NODE_BIN: process.execPath,
-      CDS_REPO_ROOT: root, CDS_RESTART_DELAY_SEC: '1', CDS_RUN_DIR: state };
+      CDS_REPO_ROOT: root, CDS_RUN_DIR: state };
+    if (mode === 'migrated') env.CDS_RESTART_DELAY_SEC = '1';
     if (mode === 'daemon') Object.assign(env, { CDS_CHILD_PID_FILE: pidFile, CDS_SUPERVISOR_PID_FILE: supFile });
     const processOwner = spawn('bash', [supervisor, 'master'], { env, cwd: root, stdio: 'ignore' });
     supervisors.push(processOwner);
@@ -86,6 +100,8 @@ it.runIf(process.platform === 'linux').each(['daemon', 'migrated'])(
     const fresh = await eventually(() => { const pid = text('serving'); return pid && pid !== old ? pid : undefined; });
     await eventually(() => text('probed')?.includes(fresh + ':/healthz?probe=routes') || undefined);
     expect(handoff.child.exitCode).toBeNull(); // the new child's deep probe still fails
+    expect(text('.cds/logs/cds-master.log')).toMatch(mode === 'daemon'
+      ? /child exited code=85,.*自更新交接，立即重启/ : /child exited code=0,.*1s 后重启/);
     fs.writeFileSync(path.join(cds, 'healthy'), fresh);
     const result = await handoff.result;
     expect(result).toEqual({ code: 0, output: expect.stringContaining('PID:        ' + fresh) });
@@ -105,3 +121,22 @@ it.runIf(process.platform === 'linux').each(['daemon', 'migrated'])(
       await expect(ambiguous.result).resolves.toMatchObject({ code: 1 });
     }
   }, 15000);
+
+it.runIf(process.platform === 'linux').each([
+  { code: 1, limit: 5, log: /child exited code=1,.*2s 后重启/ },
+  { code: 85, limit: 1, log: /连续 1 次快速退出，熔断 1s/ },
+])('异常退出退避和快速退出熔断优先于交接，code=$code', async ({ code, limit, log }) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-supervisor-delay-'));
+  roots.push(root);
+  const cds = path.join(root, 'cds');
+  fs.mkdirSync(path.join(cds, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(cds, 'dist/index.js'), `process.exit(${code});`);
+  const logfile = path.join(root, 'supervisor.log');
+  supervisors.push(spawn('bash', [path.join(scripts, 'cds-supervisor.sh'), 'master'], {
+    cwd: root, stdio: 'ignore',
+    env: { PATH: process.env.PATH, CDS_NODE_BIN: process.execPath, CDS_REPO_ROOT: root, CDS_LOG_FILE: logfile,
+      CDS_RAPID_FAILURE_LIMIT: String(limit), CDS_CIRCUIT_BREAK_SEC: '1' },
+  }));
+  await eventually(() => fs.existsSync(logfile) && log.test(fs.readFileSync(logfile, 'utf8')) || undefined);
+  expect(fs.readFileSync(logfile, 'utf8')).not.toContain('自更新交接，立即重启');
+});

@@ -694,7 +694,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     const entered = gate(), arrivals = new Map<number, ReturnType<typeof deferred>>();
     const realSet = global.setTimeout, realClear = global.clearTimeout;
     vi.spyOn(global, 'setTimeout').mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
-      const exit = String(fn).includes('process.exit(0)');
+      const exit = String(fn).includes('process.exit(') && String(fn).includes('plannedMasterExitCode');
       const drainPoll = drainPollMs !== undefined && ms === drainPollMs;
       const delay = !exit && (ms === 0 || ms === 500 || drainPoll);
       if (delay || exit || ms === 1000 || ms === 15_000) {
