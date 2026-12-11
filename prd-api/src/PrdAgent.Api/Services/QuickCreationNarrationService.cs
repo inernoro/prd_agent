@@ -79,8 +79,7 @@ public sealed class QuickCreationNarrationService(
         var scenes = film["scenes"]!.AsArray();
         var captions = film["captions"]!.Deserialize<List<QuickCreationCaption>>(Json)!
             .Where(cue => !string.IsNullOrWhiteSpace(cue.Text)).OrderBy(cue => cue.FromSec).ToArray();
-        var hasSpokenCaptionTrack = film["captionSource"] != null;
-        var spokenCaptions = captions.Select(cue => hasSpokenCaptionTrack ? cue.Text : SpokenCaptionText(cue.Text)).ToArray();
+        var spokenCaptions = ReadSpokenCaptionTrack(run.QuickCreation, film["captionSource"] != null, captions);
         var narration = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, spokenCaptions, ct);
         var mix = new QuickCreationNarrationMix
         {
@@ -147,7 +146,17 @@ public sealed class QuickCreationNarrationService(
         finally { workspace.Delete(recursive: true); }
     }
 
-    // Older bilingual styles put the Chinese narration and an English gloss on separate cue lines.
+    internal static string[] ReadSpokenCaptionTrack(QuickCreationInput? input, bool hasDeclaredCaptionSource,
+        IReadOnlyList<QuickCreationCaption> captions)
+    {
+        var text = captions.Select(cue => cue.Text).ToArray();
+        if (hasDeclaredCaptionSource || input?.TemplateId != "caption-news" || text.Length < 2) return text;
+        var legacyGloss = text.Select(SpokenCaptionText).ToArray();
+        // The old caption-news recipe put an English gloss in every Chinese cue.
+        // An isolated switch of language could be part of the author's narration.
+        return text.Zip(legacyGloss).All(pair => pair.First != pair.Second) ? legacyGloss : text;
+    }
+
     internal static string SpokenCaptionText(string cue)
     {
         var lines = cue.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

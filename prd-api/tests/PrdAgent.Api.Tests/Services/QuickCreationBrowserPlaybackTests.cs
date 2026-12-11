@@ -116,6 +116,20 @@ public sealed class QuickCreationBrowserPlaybackTests
     public void NarrationUsesThePrimarySpokenTextWithoutReadingItsVisualTranslation(string caption, string expected)
         => Assert.Equal(expected, QuickCreationNarrationService.SpokenCaptionText(caption));
 
+    [Theory]
+    [InlineData("caption-news", false, false, true)]
+    [InlineData("caption-news", true, false, false)]
+    [InlineData("sketchnote", false, false, false)]
+    [InlineData("caption-news", false, true, false)]
+    public void OnlyTheLegacyCaptionNewsTrackWithConsistentGlossesIsShortened(string template, bool declared, bool isolated, bool shortened)
+    {
+        QuickCreationCaption[] captions = [new(1, 2, "先想清楚。\nThink it through."),
+            new(2, 3, isolated ? "接着画图。" : "接着画图。\nThen draw it.")];
+        var track = QuickCreationNarrationService.ReadSpokenCaptionTrack(new QuickCreationInput { TemplateId = template }, declared, captions);
+        var expected = shortened ? new[] { "先想清楚。", "接着画图。" } : captions.Select(cue => cue.Text).ToArray();
+        Assert.Equal(expected, track);
+    }
+
     [Fact]
     public void ChosenCoverSamplesOnlyTheRequestedScene()
     {
