@@ -70,8 +70,8 @@ export default function LoginPage() {
   const cdsSsoResult = searchParams.get('cdsSso');
   const cdsLoginRequest = useRef<ReturnType<typeof completeCdsLogin> | null>(null);
   const [cdsEnabled, setCdsEnabled] = useState(false);
-  const cdsChecked = useRef(searchParams.has('cdsChecked'));
   const hasEnterpriseCallback = ['ssoProvider', 'token', 'ssoToken', 'miduoToken'].some((key) => searchParams.has(key));
+  const cdsChecked = useRef(searchParams.has('cdsChecked') || Boolean(cdsSsoResult) || hasEnterpriseCallback);
   /**
    * returnUrl 有两种形态，用错地方会把授权码泄出去：
    *
