@@ -1,9 +1,9 @@
 {
  "policy": "states-v1",
  "status": "passed",
- "prototype": "7ecd69ed407ab2e186a8ec9fd3da30aeed9e0e1a6d94fd6f695361b2094f6e38",
- "checkedAt": "2026-12-12T17:54:36.568Z",
- "seconds": 61,
+ "prototype": "ebd23618bae3a95fa7ac2f695613702fcffe9bbd165c2e9f370a1ee61781d997",
+ "checkedAt": "2026-12-12T19:19:31.052Z",
+ "seconds": 68,
  "screens": {
   "fw-canvas": [
    "1000",
@@ -15,6 +15,15 @@
    "手机打字"
   ],
   "fw-hub": [
+   "1000",
+   "1440",
+   "1920",
+   "375",
+   "减少动态",
+   "慢机器",
+   "手机打字"
+  ],
+  "fw-home": [
    "1000",
    "1440",
    "1920",
@@ -75,7 +84,7 @@
    "手机打字"
   ]
  },
- "tried": 841,
+ "tried": 978,
  "kinds": [],
  "excused": {},
  "allow": []

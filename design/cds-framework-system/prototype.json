@@ -10,7 +10,8 @@
   "added": {
     "src/pages/design-workspace/design-framework-v2.css": "src/overrides/design-framework-v2.css",
     "src/pages/design-workspace/framework-spec-data.ts": "src/data-design.ts",
-    "src/pages/design-workspace/framework-governance-data.ts": "src/fixtures.ts"
+    "src/pages/design-workspace/framework-governance-data.ts": "src/fixtures.ts",
+    "src/pages/design-workspace/framework-live-shots.ts": "src/live-shots.ts"
   },
   "skipPreloads": [
     "@/pages/ProjectListPage",
@@ -21,5 +22,5 @@
     "@/pages/TaskSchedulePage",
     "@/pages/StatusPage"
   ],
-  "title": "CDS 设计框架体系重塑与三级约束治理"
+  "title": "MAP · CDS · LLMGW 三大系统设计框架体系与全景五画板工作台"
 }

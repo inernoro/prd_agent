@@ -1,32 +1,32 @@
 {
-  "total": 13,
-  "passed": 13,
+  "total": 14,
+  "passed": 14,
   "items": [
     {
       "id": "A-01",
       "ruleId": "R-01",
-      "name": "A-01 R-01 公共导航与全屏画布双向切换",
+      "name": "A-01 R-01 公共导航与全屏五画板舞台双向切换",
       "status": "passed",
       "pass": true
     },
     {
       "id": "A-02",
       "ruleId": "R-02",
-      "name": "A-02 R-02 双主题纸感画板与无外框横线表层次",
+      "name": "A-02 R-02 双主题开放画廊、便签导读卡与纸感画板层次",
       "status": "passed",
       "pass": true
     },
     {
       "id": "A-03",
       "ruleId": "R-03",
-      "name": "A-03 R-03 字体层级与最小 12px 界面尺度",
+      "name": "A-03 R-03 原生矢量字阶与最小 12px 界面尺度",
       "status": "passed",
       "pass": true
     },
     {
       "id": "A-04",
       "ruleId": "R-04",
-      "name": "A-04 R-04 00画板十大板块全集覆盖",
+      "name": "A-04 R-04 01画板十大原则与信息架构板块全集覆盖",
       "status": "passed",
       "pass": true
     },
@@ -40,37 +40,37 @@
     {
       "id": "A-06",
       "ruleId": "R-11",
-      "name": "A-06 R-11 框架版本、Git 核验与参照框架并存",
+      "name": "A-06 R-11 MAP、CDS、LLMGW 三大系统框架同台陈列与协同对照",
       "status": "passed",
       "pass": true
     },
     {
       "id": "A-07",
-      "name": "A-07 框架总览主屏三级约束默认隐藏、点击查看",
+      "name": "A-07 框架总览显式展示约束机制·当前【宽松】并按需弹窗查看",
       "status": "passed",
       "pass": true
     },
     {
       "id": "A-08",
-      "name": "A-08 01设计规范无外框色卡复制根令牌与32图标",
+      "name": "A-08 02设计规范无外框色卡复制根令牌与32图标",
       "status": "passed",
       "pass": true
     },
     {
       "id": "A-09",
-      "name": "A-09 02组件规范十四宫格活标本交互与解剖",
+      "name": "A-09 03组件规范十四宫格活标本交互与解剖",
       "status": "passed",
       "pass": true
     },
     {
       "id": "A-10",
-      "name": "A-10 03通用状态十态高拟真微缩屏与遮罩弹窗",
+      "name": "A-10 04通用状态十态高拟真微缩屏与遮罩弹窗",
       "status": "passed",
       "pass": true
     },
     {
       "id": "A-11",
-      "name": "A-11 采用页收起约束巨卡并支持配置宽松多框架并行",
+      "name": "A-11 采用页显式展示当前【宽松】并配置跨系统多框架并行",
       "status": "passed",
       "pass": true
     },
@@ -82,7 +82,13 @@
     },
     {
       "id": "A-13",
-      "name": "A-13 全屏规范画布四板全景并排与通栏长卷连读切换",
+      "name": "A-13 全屏五画板全景舞台切换三大系统与实时切换生效约束",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-14",
+      "name": "A-14 00框架首页实时基准截图墙、五要素外壳约定与智能体机器契约",
       "status": "passed",
       "pass": true
     }

@@ -1,19 +1,26 @@
 {
  "policy": "local-prototype-v1",
  "status": "passed",
- "binding": "9bc3489a53ac84770ca01667fbc70cc6c7a166be8f9178d820e9681633476091",
- "runAt": "2026-12-12T17:53:35.234Z",
+ "binding": "78751bc059df6f1f2ba094c012b63dbb9267874532b551d3b1d261e94cb95276",
+ "runAt": "2026-12-12T19:18:22.986Z",
  "runner": "cds/src/services/design-handoff-browser.ts",
  "cases": [
   {
-   "caseId": "canvas-panorama-and-scroll",
+   "caseId": "canvas-three-systems-and-active-constraint",
    "status": "passed",
    "ruleIds": [
     "A-13"
    ]
   },
   {
-   "caseId": "hub-hidden-meta-gov-and-filter",
+   "caseId": "home-live-screenshots-and-agent-manifest",
+   "status": "passed",
+   "ruleIds": [
+    "A-14"
+   ]
+  },
+  {
+   "caseId": "hub-explicit-constraint-and-filter",
    "status": "passed",
    "ruleIds": [
     "A-07"

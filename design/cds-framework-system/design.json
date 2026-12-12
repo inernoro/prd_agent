@@ -1,11 +1,11 @@
 {
   "id": "DSN-18841FB8",
   "project": "prd-agent",
-  "title": "CDS 设计框架体系重塑（四画板全景画布 + 默认收起外层约束机制）",
+  "title": "MAP · CDS · LLMGW 三大系统设计框架体系与全景五画板工作台",
   "framework": "FW-CDS-UI",
   "frameworkVersion": 3,
   "acceptanceMode": "objective",
-  "prototypeVersion": 2,
+  "prototypeVersion": 3,
   "date": "2026-12-13",
   "prototype": "dist/index.html",
   "rationale": "思路.md",
@@ -13,18 +13,18 @@
   "docs": [
     "交付说明.md"
   ],
-  "notes": "V2 按审阅反馈完成三项升级：1. 主屏与采用页收起外层三级约束大卡，改为系统级「约束机制（框架的框架）」默认隐藏、点击弹窗查看；2. 新增 100vw 全屏规范画布（支持 00-03 四画板横向全景并排与通栏长卷连读）；3. 补齐参考画册全部板块与排版格式（00 十板块含工作台统一入口与关怀增强档、01 清爽无套框色卡与 32 枚图标、02 扩充至 14 类组件标本含抽屉解剖/照片上传/进度条、03 十态微缩屏含半透明遮罩弹窗）。",
+  "notes": "V3 按审阅意见完成四项核心升级：1. 全屏视图升级为大气开放的五画板全景画廊舞台（对齐「全部 5 板 / 单板精读 / 长卷连读 + 适应同屏 / 100% 宽幅」画板控制器，画布直印无外框总宣言，每块画板上方配「定义 / 怎么做到 / 越界代价与门禁」三段便签导读卡）；2. 约束机制按钮与弹窗显式展示当前约束状态（默认展示「约束机制 · 当前【宽松】」，支持在弹窗内实时切换）；3. 新增 00 框架首页（嵌入实时更新的系统基准截图与 1:1 真实外壳快照、01–05 导航/顶部菜单等重要元素硬约定、初衷边界及人与智能体双读机器契约）；4. 从仓库真实源码完整提炼 MAP（FW-MAP-ADMIN v4）、CDS（FW-CDS-UI v3）、LLMGW（FW-LLMGW v2）三大核心系统框架并同台对照，既一眼可辨又相得益彰。",
   "source": "src",
   "demoData": {
     "files": [
       "src/fixtures.ts",
       "src/data-design.ts"
     ],
-    "sha256": "3ea25b8957f4068235416106fb9ed4bbca3b6e833065301970a361254022ec0b",
-    "note": "三套设计框架（FW-CDS-UI 公共界面、FW-FIELD-MOBILE 标识助手移动端参照原稿全集、FW-DATA-CANVAS 自由画布）全量四画板规范数据，以及六个模块外层约束绑定与补充提议样例"
+    "sha256": "d10345eb5fc38db965c0a40c33bab9810344d91796d4a3644bd7602b54a224e2",
+    "note": "完整提炼仓库内 MAP (FW-MAP-ADMIN v4)、CDS (FW-CDS-UI v3)、LLMGW (FW-LLMGW v2) 三大真实系统框架及 FW-FIELD-MOBILE 移动端参照基线的 00–04 五画板全量规范数据、三系统协同分工对照表与外层约束绑定样例"
   },
   "modelOutputs": {
-    "none": "本稿为设计框架四画板全景规范画册与确定性外层约束配置界面，全部文案与交互均由结构化规范数据渲染，无大模型动态输出。"
+    "none": "本稿为三大系统设计框架五画板全景规范工作台与确定性外层约束配置界面，全部文案、外壳快照与交互均由结构化规范数据渲染，无大模型动态输出。"
   },
   "acceptancePlan": {
     "mece": {
@@ -47,28 +47,36 @@
     },
     "smoke": {
       "applicable": false,
-      "reason": "本轮仅交付前端设计原型稿件包，未变更正式后端接口与数据库结构，待进入实施阶段后再执行线上接口冒烟。"
+      "reason": "本轮仅交付前端设计原型稿件包 V3 供拍板定稿，尚未修改正式后端接口与数据库结构，定稿后开新对话进入正式工程实施。"
     },
     "debt": {
       "applicable": false,
-      "reason": "本稿 V2 已将参考画册全部板块与全屏画布完整落地，无遗留豁免验收债务。"
+      "reason": "本稿 V3 已将 MAP、CDS、LLMGW 三大系统五画板框架、实时截图首页与显式当前约束机制全部闭环落地，无遗留豁免验收债务。"
     }
   },
   "goals": [
     {
       "id": "G1",
-      "goal": "新增 100vw 全屏规范画布，支持 00–03 四张完整规范大画板「横向全景并排总览」与「纵向通栏长卷连读」，采用清爽无套框纸感排版消除逐个点开页签的阅读疲劳",
-      "doneWhen": "全屏画布首屏一次铺开 00 至 03 四张大画板，支持双板同屏/宽幅原寸与通栏长卷连读切换、支持切换 FW-CDS-UI 与 FW-FIELD-MOBILE 全集并一键返回工作台。",
+      "goal": "升级大气开放的 100vw 全屏五画板全景画廊舞台：复刻开放画布总宣言 + 每板上方「定义 / 怎么做到 / 越界代价」三段便签导读卡 + 「全部 5 板 / 单板精读 / 长卷连读」与「适应同屏 / 100% 宽幅」画板控制器",
+      "doneWhen": "全屏画布在桌面宽屏下一次并排铺开 00 至 04 五张垂直画板列，顶部可一键在 CDS、MAP、LLMGW 与移动参照框架之间切换并保持双主题高对比可读。",
       "items": [
         "A-13"
       ]
     },
     {
       "id": "G2",
-      "goal": "100% 覆盖并超越参考画册全部内容板块与格式：00 十板块（含工作台统一入口与关怀大字增强档）、01 二十色无外框色卡+九态对照表+三态品牌标+32枚图标、02 十四类活体与解剖组件标本、03 十态高拟真微缩屏（含暗色遮罩弹窗）",
-      "doneWhen": "四张画板内容条目数大于或等于参考原稿，深浅双主题对比度不低于 4.5:1，承载字号不小于 12px，375px 手机视口整页零横向溢出。",
+      "goal": "新增 00 框架首页（实时截图与外壳约定）：首屏直接展示随主干更新的真实系统基准截图与 1:1 外壳快照，逐项约定全局导航、顶部菜单、视图切换、主内容面与移动壳五要素，并附人与智能体双读接入契约",
+      "doneWhen": "人类打开 00 首页 3 秒内即可认出所属系统骨架与禁区，智能体可直接读取 shellMarker、唯一令牌源、权威规则源与一键复制脚手架口令。",
       "items": [
         "A-01",
+        "A-14"
+      ]
+    },
+    {
+      "id": "G3",
+      "goal": "完整提炼 MAP（FW-MAP-ADMIN v4）、CDS（FW-CDS-UI v3）、LLMGW（FW-LLMGW v2）三大核心系统框架并保留移动参照基线，覆盖 01 十板块原则架构、02 二十色与 32 图标规范、03 十四类组件标本与 04 十态微缩屏，做到各具辨识度且相得益彰",
+      "doneWhen": "框架总览同台展示三大系统的实时外壳快照与九维协同分工对照表；五张画板内容体量大于或等于参照画册，全站承载字号不小于 12px，375px 手机视口零横向溢出。",
+      "items": [
         "A-02",
         "A-03",
         "A-04",
@@ -80,9 +88,9 @@
       ]
     },
     {
-      "id": "G3",
-      "goal": "将「严格、标准、宽松」外层三级约束归位为系统集成级元机制（框架的框架）：所有主屏默认隐藏不占首屏版面，点击「约束机制」按需查看；模块绑定台账保留按需配置、多框架并行与严格模式补充提议闭环",
-      "doneWhen": "框架总览、框架详情、采用页与全屏画布默认均不平铺三大约束说明卡，点击「约束机制」按钮才弹出系统元机制说明；模块配置与补充框架提议完整跑通。",
+      "id": "G4",
+      "goal": "约束机制显式展示当前生效等级（如「约束机制 · 当前【宽松】」）：默认收起不占主屏版面，点击弹窗后顶部醒目展示当前工作区约束状态并支持实时切换等级、多框架并行配置与严格模式补充提议",
+      "doneWhen": "全屏画布、框架总览、框架详情与采用页的约束按钮均直接显示「约束机制 · 当前【宽松】」，弹窗内可实时切换生效约束等级，模块多框架并行与移动端提议闭环跑通。",
       "items": [
         "A-07",
         "A-11",
@@ -93,7 +101,7 @@
   "screens": [
     {
       "id": "fw-canvas",
-      "name": "全屏规范画布 · 四大画板全景并排与长卷连读",
+      "name": "全屏五画板全景舞台 · 三大系统切换与便签导读",
       "route": "#/design?project=star-portal&framework=FW-CDS-UI&mode=canvas",
       "viewport": "desktop",
       "themes": [
@@ -105,7 +113,7 @@
     },
     {
       "id": "fw-hub",
-      "name": "设计框架总览（三级约束元机制默认收起）",
+      "name": "三大系统框架总览（MAP · CDS · LLMGW 相得益彰）",
       "route": "#/design?project=star-portal&view=frameworks",
       "viewport": "desktop",
       "themes": [
@@ -116,8 +124,8 @@
       "entryReadySelector": "[data-fw-screen='hub']"
     },
     {
-      "id": "fw-principles",
-      "name": "00 交互原则与信息架构（十板块全集）",
+      "id": "fw-home",
+      "name": "00 框架首页 · 实时基准截图与外壳五要素约定",
       "route": "#/design?project=star-portal&framework=FW-CDS-UI&tab=overview",
       "viewport": "desktop",
       "themes": [
@@ -128,8 +136,20 @@
       "entryReadySelector": "[data-fw-screen='overview']"
     },
     {
+      "id": "fw-principles",
+      "name": "01 交互原则与信息架构（十板块全集）",
+      "route": "#/design?project=star-portal&framework=FW-CDS-UI&tab=principles",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/design?project=prd-agent&framework=FW-CDS-UI&tab=principles",
+      "entryReadySelector": "[data-fw-screen='principles']"
+    },
+    {
       "id": "fw-tokens",
-      "name": "01 设计规范 · 色彩字阶32图标与状态映射",
+      "name": "02 设计规范 · 色彩字阶32图标与状态映射",
       "route": "#/design?project=star-portal&framework=FW-CDS-UI&tab=tokens",
       "viewport": "desktop",
       "themes": [
@@ -141,7 +161,7 @@
     },
     {
       "id": "fw-components",
-      "name": "02 组件规范 · 十四宫格活标本与解剖",
+      "name": "03 组件规范 · 十四宫格活标本与解剖",
       "route": "#/design?project=star-portal&framework=FW-CDS-UI&tab=components",
       "viewport": "desktop",
       "themes": [
@@ -153,7 +173,7 @@
     },
     {
       "id": "fw-states",
-      "name": "03 通用状态 · 十态微缩页面与异常契约",
+      "name": "04 通用状态 · 十态微缩页面与异常契约",
       "route": "#/design?project=star-portal&framework=FW-CDS-UI&tab=states",
       "viewport": "desktop",
       "themes": [
@@ -165,7 +185,7 @@
     },
     {
       "id": "fw-governance",
-      "name": "采用与绑定台账（约束元机制默认隐藏点击查看）",
+      "name": "采用与绑定台账（显式展示当前约束【宽松】）",
       "route": "#/design?project=star-portal&framework=FW-CDS-UI&tab=adoption",
       "viewport": "desktop",
       "themes": [
@@ -191,7 +211,7 @@
   "acceptance": [
     {
       "id": "A-01",
-      "rule": "常规工作台路由复用 CDS 正式公共壳体（ConsoleLayout + AppShell），并可与全屏规范画布（?mode=canvas）双向一键无损切换。",
+      "rule": "常规工作台路由复用 CDS 正式公共壳体（ConsoleLayout + AppShell），并可与全屏五画板工作台（?mode=canvas）双向一键无损切换。",
       "how": "measure",
       "dimension": "experience",
       "ruleId": "R-01",
@@ -200,11 +220,11 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "检查：正式壳体 .cds-main 挂载唯一且可见，框架总览提供醒目「全屏展开规范画布」主入口。"
+      "expected": "检查：正式壳体 .cds-main 挂载唯一且可见，框架总览提供「打开全屏五画板工作台」主入口。"
     },
     {
       "id": "A-02",
-      "rule": "白天与黑天双主题均走根主题令牌，纸感规范大画板在亮色下采用清爽白底与无外框横线表，绝无深黑硬编码底块或灰框套娃。",
+      "rule": "白天与黑天双主题均走根主题令牌，开放画廊背景、三段式便签导读卡与纸感规范画板层次分明，无硬编码死黑底块或多余灰框套娃。",
       "how": "measure",
       "dimension": "experience",
       "ruleId": "R-02",
@@ -217,7 +237,7 @@
     },
     {
       "id": "A-03",
-      "rule": "画板大标题、正文、无外框键值表与等宽统计数字层级分明，全站承载文字不小于 12px。",
+      "rule": "全屏五画板适应同屏模式采用原生矢量字阶与响应式子网格排布（禁用 CSS 缩小变换），全站承载文字不小于 12px。",
       "how": "measure",
       "dimension": "experience",
       "ruleId": "R-03",
@@ -226,11 +246,11 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "检查：00 画板全部十个板块（含工作台统一入口与关怀大字增强档）文字字号不小于 12px，零文字重叠或裁切。"
+      "expected": "检查：01 画板全部十个板块（含工作台统一入口与关怀增强档）文字字号不小于 12px，零文字重叠或裁切。"
     },
     {
       "id": "A-04",
-      "rule": "00 交互原则与信息架构完整覆盖八大原则、主流程箭头链、信息架构四区、9 项现行规则调整、用语对照、可读性底线、工作台统一入口、提醒不重复规则、13 项交互约定与特定场景关怀增强档共十个板块。",
+      "rule": "01 交互原则与信息架构完整覆盖八大原则、主流程箭头链、信息架构四区、9 项现行规则调整、用语对照、可读性底线、工作台统一入口、提醒不重复规则、13 项交互约定与特定场景关怀增强档共十个板块。",
       "how": "measure",
       "dimension": "correctness",
       "ruleId": "R-04",
@@ -239,11 +259,11 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "检查：[data-fw-screen='overview'] 内十个规范章节标题与横线表完整渲染，内容体量大于或等于参考原稿。"
+      "expected": "检查：[data-fw-screen='principles'] 内十个规范章节标题与无外框横线表完整渲染，内容体量大于或等于参考原稿。"
     },
     {
       "id": "A-05",
-      "rule": "375px 手机视口下整页零横向溢出，全景画板自动降级为单列纵向阅读流，所有页签与提议按钮完整可触达。",
+      "rule": "375px 手机视口下整页零横向溢出，五画板全景轨道自动降级为单列纵向阅读流，所有页签与提议按钮完整可触达。",
       "how": "measure",
       "dimension": "compatibility",
       "ruleId": "R-07",
@@ -256,7 +276,7 @@
     },
     {
       "id": "A-06",
-      "rule": "已登记框架列表完整展示 FW-CDS-UI（公共界面）、FW-FIELD-MOBILE（标识助手移动端参照全集）、FW-DATA-CANVAS（自由画布）的版本号、Git 来源核验与四画板直达按钮。",
+      "rule": "框架总览同台提炼展示 MAP（FW-MAP-ADMIN v4）、CDS（FW-CDS-UI v3）、LLMGW（FW-LLMGW v2）三大核心系统框架卡片（每张顶部带实时外壳快照）及九维「三大系统如何相得益彰」协同分工对照表。",
       "how": "measure",
       "dimension": "correctness",
       "ruleId": "R-11",
@@ -265,11 +285,11 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "检查：框架总览三张框架卡片均带框架编号版本、配色字阶预览、00–03 画板直达入口与全屏画布按钮。"
+      "expected": "检查：框架总览并列展示 FW-CDS-UI、FW-MAP-ADMIN、FW-LLMGW 三张带实时外壳快照的主卡与九维协同分工对照表。"
     },
     {
       "id": "A-07",
-      "rule": "框架总览主屏默认不展示三级约束规则大卡，仅通过「约束机制（框架的框架）」按钮按需点击弹窗查看，下方采用台账支持轻量胶囊过滤。",
+      "rule": "框架总览主屏默认收起三级约束大卡，顶栏约束按钮显式展示「约束机制 · 当前【宽松】」，点击可弹窗查看并支持按约束等级过滤跨系统绑定表。",
       "how": "measure",
       "dimension": "correctness",
       "interaction": true,
@@ -278,11 +298,11 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "检查：首屏默认未打开约束机制说明框；点击宽松过滤胶囊将绑定表筛为 2 项，点击「约束机制（框架的框架）」才弹出三级约束说明。"
+      "expected": "检查：首屏约束按钮文案为「约束机制 · 当前【宽松】」且弹窗默认关闭；点击宽松过滤胶囊筛出 2 项绑定，点击按钮弹出约束机制弹窗。"
     },
     {
       "id": "A-08",
-      "rule": "01 设计规范采用无多余外框的圆角大色块排版，支持浅色/深色/双色对比切换，点击色块复制根变量并显示轻回执。",
+      "rule": "02 设计规范采用无多余外框的圆角大色块排版，支持浅色/深色/双色对比切换，点击色块复制根变量并显示轻回执。",
       "how": "measure",
       "dimension": "experience",
       "interaction": true,
@@ -295,7 +315,7 @@
     },
     {
       "id": "A-09",
-      "rule": "02 组件画板完整覆盖 14 类组件标本（含按钮内嵌 4 行层级表、3 态业务单据卡、摘要与下一步卡、字段行、3 组状态标签、提示条、常规+红色破坏性选项卡片、步进器、3 态动作栏、底部抽屉解剖、筛选条件栏、照片证据上传、3 态流程进度条、尺度分段器）。",
+      "rule": "03 组件画板完整覆盖 14 类组件标本（含按钮内嵌 4 行层级表、3 态业务单据卡、摘要与下一步卡、字段行、3 组状态标签、提示条、常规+红色破坏性选项卡片、步进器、3 态动作栏、底部抽屉解剖、筛选条件栏、照片证据上传、3 态流程进度条、尺度分段器）。",
       "how": "measure",
       "dimension": "experience",
       "interaction": true,
@@ -308,7 +328,7 @@
     },
     {
       "id": "A-10",
-      "rule": "03 通用状态画板以 10 个微缩屏幕画框还原骨架屏、无数据、筛选无结果、零错误码重试、无权限、带半透明暗色遮罩的 409 冲突弹窗、锁死原按钮的提交结果不确定态、暗色遮罩单按钮错误弹窗、顶部弱网常驻条与悬浮 2 秒成功胶囊。",
+      "rule": "04 通用状态画板以 10 个微缩屏幕画框还原骨架屏、无数据、筛选无结果、零错误码重试、无权限、带半透明暗色遮罩的 409 冲突弹窗、锁死原按钮的提交结果不确定态、暗色遮罩单按钮错误弹窗、顶部弱网常驻条与悬浮 2 秒成功胶囊。",
       "how": "measure",
       "dimension": "experience",
       "screenId": "fw-states",
@@ -320,7 +340,7 @@
     },
     {
       "id": "A-11",
-      "rule": "采用与绑定页主屏直接展示模块绑定台账（不平铺三大约束说明巨卡），支持对具体模块配置严格、标准或宽松（多框架并行 + 局部重构说明）约束等级。",
+      "rule": "采用与绑定页显式展示「约束机制 · 当前【宽松】」，主屏直接展示跨系统绑定台账，支持对具体模块配置宽松模式并勾选跨系统多框架并行（如并行引入 FW-MAP-ADMIN）。",
       "how": "measure",
       "dimension": "correctness",
       "interaction": true,
@@ -329,7 +349,7 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "检查：采用页默认未展开三级约束机制说明；点开工程规划模块配置弹窗切换为宽松并勾选并行 FW-DATA-CANVAS 后保存成功。"
+      "expected": "检查：采用页约束按钮显示「约束机制 · 当前【宽松】」；点开工程规划模块配置弹窗切换为宽松并勾选并行 FW-MAP-ADMIN 后保存成功。"
     },
     {
       "id": "A-12",
@@ -346,7 +366,7 @@
     },
     {
       "id": "A-13",
-      "rule": "全屏规范画布（?mode=canvas）摆脱侧栏遮挡一次铺开 00–03 四张完整规范大画板，支持「全景四板并排」与「通栏长卷连读」一键切换，且三级约束机制默认隐藏、点击才展开。",
+      "rule": "全屏五画板全景舞台（?mode=canvas）一次铺开 00–04 五张带三段便签导读卡的画板列，支持一键切换 CDS / MAP / LLMGW 三大系统框架，且显式展示「约束机制 · 当前【宽松】」并可在弹窗内实时切换生效约束。",
       "how": "measure",
       "dimension": "experience",
       "interaction": true,
@@ -355,31 +375,44 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "检查：全屏画布默认未展开约束机制弹窗；点击「通栏长卷连读」将画布轨道切换为 scroll 模式，点击「约束机制」弹出系统外层三级约束说明。"
+      "expected": "检查：全屏画布切换 MAP 与 LLMGW 时总宣言标题同步刷新；点开「约束机制 · 当前【宽松】」在弹窗内切换为标准后，顶栏按钮即时更新为「约束机制 · 当前【标准】」。"
+    },
+    {
+      "id": "A-14",
+      "rule": "00 框架首页首屏嵌入实时更新的系统基准截图墙与 1:1 真实外壳快照，逐项陈列 01–05 外壳重要元素硬约定（导航、顶部菜单、视图切换、主内容面、移动壳）、设计初衷边界以及人与智能体双读机器接入契约。",
+      "how": "measure",
+      "dimension": "correctness",
+      "interaction": true,
+      "screenId": "fw-home",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "expected": "检查：00 首页正式壳体实拍图集与五要素硬约定完整可见，点击智能体接入契约盒中的复制脚手架按钮后即时显示「已复制口令」。"
     }
   ],
   "risks": [
     {
       "dimension": "performance",
-      "risk": "全屏规范画布一次性同台挂载 00 至 03 四张完整大画板（含 14 类活体组件与 10 态微缩屏），需确保慢机器首屏就绪时间与无显卡空闲 CPU 达标。",
+      "risk": "全屏五画板全景舞台同屏挂载 00 至 04 五张完整规范画板（含 5 张 WebP 实拍截图、14 类活体组件与 10 态微缩屏），需确保慢速设备首屏就绪时间与无显卡空闲 CPU 达标。",
       "reason": "由 G-13 画面状态检查统一通过四倍 CPU 降速首屏就绪预算（5000ms 内）与无显卡静态空闲处理器占用门禁验证。"
     },
     {
       "dimension": "security",
-      "risk": "框架规范中的命令脚手架、脱敏码值示例与状态文案若混入真实站点域名、邮箱或密钥样式会造成敏感信息外泄。",
-      "reason": "原型运行于离线无源沙箱且全部示例均采用虚构域名与脱敏码值占位，由 G-08 隐私门禁全文件静态扫描兜底。"
+      "risk": "跨三大系统提炼的智能体脚手架命令、网关脱敏示例与实拍截图元数据若混入真实站点域名、邮箱或密钥样式会造成敏感信息外泄。",
+      "reason": "原型运行于离线无源沙箱且全部命令与示例均采用占位域名与脱敏码值，由 G-08 隐私门禁全文件静态扫描兜底。"
     },
     {
       "dimension": "operations",
-      "risk": "正式落地多框架并行绑定与三级约束元数据字段时需兼容既有单框架稿件记录。",
-      "reason": "本阶段仅发布前端设计原型稿件 V2 供评审拍板，不涉及容器编排、数据库迁移或线上运维变更。"
+      "risk": "正式工程实施阶段将 MAP、CDS、LLMGW 三套框架同步注册入库并开启 CI 自动重拍实时基准截图时，需兼容既有单框架历史稿件记录。",
+      "reason": "本阶段仅发布前端设计原型稿件 V3 作为定稿基线，不涉及容器编排、数据库迁移或线上运维变更。"
     }
   ],
   "handoff": {
     "cases": [
       {
-        "id": "canvas-panorama-and-scroll",
-        "title": "全屏规范画布默认收起约束机制并切换通栏长卷与点开约束机制",
+        "id": "canvas-three-systems-and-active-constraint",
+        "title": "全屏五画板切换三大系统框架并验证显式展示与实时切换当前【宽松】约束",
         "screenId": "fw-canvas",
         "theme": "light",
         "ruleIds": [
@@ -393,15 +426,30 @@
             "equals": false
           },
           {
+            "action": "expect",
+            "selector": "[data-testid='canvas-open-meta-gov']",
+            "check": "text",
+            "equals": "约束机制 · 当前【宽松】"
+          },
+          {
             "action": "click",
-            "selector": "[data-testid='canvas-layout-scroll']"
+            "selector": "[data-testid='canvas-sys-FW-MAP-ADMIN']"
           },
           {
             "action": "expect",
-            "selector": "[data-testid='canvas-track']",
-            "check": "attribute",
-            "attribute": "data-layout",
-            "equals": "scroll"
+            "selector": "[data-testid='canvas-hero-title']",
+            "check": "text",
+            "equals": "MAP 产品协作平台框架 · 一叠温润白纸 + 最多一圈边的全员创作工作台"
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid='canvas-sys-FW-LLMGW']"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid='canvas-hero-title']",
+            "check": "text",
+            "equals": "LLMGW 统一模型网关框架 · 七档锁死字阶 + 贴边全宽遥测表与 42em 阅读带"
           },
           {
             "action": "click",
@@ -412,12 +460,59 @@
             "selector": "[data-testid='meta-governance-dialog']",
             "check": "visible",
             "equals": true
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid='switch-active-tier-standard']"
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid='close-meta-governance']"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid='canvas-open-meta-gov']",
+            "check": "text",
+            "equals": "约束机制 · 当前【标准】"
           }
         ]
       },
       {
-        "id": "hub-hidden-meta-gov-and-filter",
-        "title": "框架总览主屏验证三级约束默认隐藏并按需点开查看",
+        "id": "home-live-screenshots-and-agent-manifest",
+        "title": "00框架首页核验实时基准截图墙、五要素外壳约定与复制智能体脚手架口令",
+        "screenId": "fw-home",
+        "theme": "light",
+        "ruleIds": [
+          "A-14"
+        ],
+        "steps": [
+          {
+            "action": "expect",
+            "selector": "[aria-label='正式壳体实拍图集']",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "expect",
+            "selector": "[aria-label='核心外壳与重要元素约定']",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid='agent-manifest-card'] button.ep-button"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid='agent-manifest-card'] button.ep-button",
+            "check": "text",
+            "equals": "已复制口令"
+          }
+        ]
+      },
+      {
+        "id": "hub-explicit-constraint-and-filter",
+        "title": "三大系统框架总览主屏验证显式当前【宽松】约束按钮与跨系统绑定过滤",
         "screenId": "fw-hub",
         "theme": "dark",
         "ruleIds": [
@@ -431,6 +526,12 @@
             "equals": false
           },
           {
+            "action": "expect",
+            "selector": "[data-testid='hub-open-meta-gov']",
+            "check": "text",
+            "equals": "约束机制 · 当前【宽松】"
+          },
+          {
             "action": "click",
             "selector": "[data-testid='hub-filter-loose']"
           },
@@ -438,7 +539,7 @@
             "action": "expect",
             "selector": "[aria-label='模块与稿件框架采用速览'] .fw2-sec-title",
             "check": "text",
-            "equals": "模块与稿件绑定速览 (2)"
+            "equals": "跨系统模块与稿件绑定速览 (2)"
           },
           {
             "action": "click",
@@ -454,7 +555,7 @@
       },
       {
         "id": "tokens-swatch-copy",
-        "title": "01设计规范点击清爽色块复制根变量并展示回执",
+        "title": "02设计规范点击清爽色块复制根变量并展示回执",
         "screenId": "fw-tokens",
         "theme": "light",
         "ruleIds": [
@@ -475,7 +576,7 @@
       },
       {
         "id": "components-live-specimen",
-        "title": "02组件画板操作配对选项卡片与数量步进器",
+        "title": "03组件画板操作配对选项卡片与数量步进器",
         "screenId": "fw-components",
         "theme": "light",
         "ruleIds": [
@@ -507,7 +608,7 @@
       },
       {
         "id": "governance-tier-loose-parallel",
-        "title": "采用页默认收起约束巨卡并配置宽松模式多框架并行",
+        "title": "采用页验证显式当前【宽松】约束并配置跨系统多框架并行",
         "screenId": "fw-governance",
         "theme": "dark",
         "ruleIds": [
@@ -516,9 +617,9 @@
         "steps": [
           {
             "action": "expect",
-            "selector": "[data-testid='meta-governance-dialog']",
-            "check": "visible",
-            "equals": false
+            "selector": "[data-testid='adoption-open-meta-gov']",
+            "check": "text",
+            "equals": "约束机制 · 当前【宽松】"
           },
           {
             "action": "click",
@@ -530,12 +631,12 @@
           },
           {
             "action": "click",
-            "selector": "[data-testid='parallel-fw-FW-DATA-CANVAS']"
+            "selector": "[data-testid='parallel-fw-FW-MAP-ADMIN']"
           },
           {
             "action": "fill",
             "selector": "[data-testid='loose-refactor-input']",
-            "value": "重构规划看板为全屏时间轴画布，保留根主题令牌与字号底线"
+            "value": "重构规划看板为跨系统时间轴画布，保留根主题令牌与字号底线"
           },
           {
             "action": "click",
@@ -565,12 +666,12 @@
           {
             "action": "fill",
             "selector": "[data-testid='proposal-title-input']",
-            "value": "补充多框架并行差异摘要徽章规范"
+            "value": "补充三大系统共享状态回执徽章规范"
           },
           {
             "action": "fill",
             "selector": "[data-testid='proposal-summary-input']",
-            "value": "严格模式评审遇到框架缺口时提议纳入公共组件规范统一维护"
+            "value": "严格模式评审遇到跨系统组件缺口时提议纳入公共框架统一维护"
           },
           {
             "action": "click",

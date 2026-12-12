@@ -5,6 +5,7 @@ import {
   Archive,
   ArrowLeft,
   ArrowUpDown,
+  Bot,
   Building2,
   Camera,
   Check,
@@ -22,6 +23,7 @@ import {
   Home,
   Info,
   Layers,
+  LayoutGrid,
   List,
   Lock,
   LogOut,
@@ -58,29 +60,45 @@ import { designDate, latestDesign, materialNames } from './design-ui';
 import { describeDesignValue } from './design-structure';
 import { ReadableNotes } from './DesignMarkdown';
 import {
+  ECOSYSTEM_SYNERGY_ROWS,
   FRAMEWORK_PROFILES,
   GOVERNANCE_TIERS,
+  PRIMARY_SYSTEM_FRAMEWORK_IDS,
+  type ArtboardStickyBrief,
   type ColorSwatchSpec,
   type FrameworkRichProfile,
   type GovernanceTierId,
 } from './framework-spec-data';
 import {
+  DEFAULT_ACTIVE_GOVERNANCE_TIER,
   INITIAL_FRAMEWORK_PROPOSALS,
   INITIAL_GOVERNANCE_BINDINGS,
   type FrameworkProposalItem,
   type ModuleGovernanceBinding,
 } from './framework-governance-data';
+import { CDS_LIVE_SHOTS } from './framework-live-shots';
 import './design-framework-v2.css';
 
-/* 包含 4 大规范画板 + 采用与绑定 + 提议与版本；保留 skeleton / rules 兼容历史深链 */
-export const frameworkTabs = ['overview', 'tokens', 'components', 'states', 'adoption', 'history', 'skeleton', 'rules'] as const;
+/* 00 首页（实时截图与外壳约定）+ 01 原则架构 + 02 设计规范 + 03 组件 + 04 通用状态 + 采用绑定 + 提议版本 */
+export const frameworkTabs = [
+  'overview',
+  'principles',
+  'tokens',
+  'components',
+  'states',
+  'adoption',
+  'history',
+  'skeleton',
+  'rules',
+] as const;
 export type FrameworkTab = (typeof frameworkTabs)[number];
 
 const PRIMARY_TABS: Array<{ id: FrameworkTab; no?: string; label: string }> = [
-  { id: 'overview', no: '00', label: '交互原则与信息架构' },
-  { id: 'tokens', no: '01', label: '设计规范' },
-  { id: 'components', no: '02', label: '组件 (14)' },
-  { id: 'states', no: '03', label: '通用状态 (10)' },
+  { id: 'overview', no: '00', label: '首页 · 截图与外壳' },
+  { id: 'principles', no: '01', label: '交互原则与架构' },
+  { id: 'tokens', no: '02', label: '设计规范' },
+  { id: 'components', no: '03', label: '组件 (14)' },
+  { id: 'states', no: '04', label: '通用状态 (10)' },
   { id: 'adoption', label: '采用与绑定' },
   { id: 'history', label: '提议与版本' },
 ];
@@ -89,7 +107,7 @@ export const charterOf = (revision?: FrameworkRevision) => revision?.charter;
 const statusLabel = { adopted: '已采用', draft: '草案', deprecated: '已停用' } as const;
 
 export function GovernanceTierBadge({ tier }: { tier: GovernanceTierId }) {
-  const spec = GOVERNANCE_TIERS.find(row => row.id === tier) ?? GOVERNANCE_TIERS[1];
+  const spec = GOVERNANCE_TIERS.find(row => row.id === tier) ?? GOVERNANCE_TIERS[2];
   return (
     <span className="fw2-tier-badge" data-tier={spec.id} title={spec.tagline}>
       {spec.name}
@@ -97,7 +115,25 @@ export function GovernanceTierBadge({ tier }: { tier: GovernanceTierId }) {
   );
 }
 
-/** 框架标识：在稿件卡片、稿件页头、侧栏和列表里统一写法 */
+/** 显式展示当前约束等级的触发按钮：「约束机制 · 当前【宽松】」 */
+function ConstraintTriggerButton({
+  activeTier,
+  testId,
+  onClick,
+}: {
+  activeTier: GovernanceTierId;
+  testId: string;
+  onClick: () => void;
+}) {
+  const spec = GOVERNANCE_TIERS.find(t => t.id === activeTier) ?? GOVERNANCE_TIERS[2];
+  return (
+    <button type="button" className="fw2-constraint-btn" data-testid={testId} onClick={onClick}>
+      <ShieldCheck size={14} />
+      <span>约束机制 · 当前【{spec.name}】</span>
+    </button>
+  );
+}
+
 export function FrameworkBadge({
   id,
   version,
@@ -171,7 +207,7 @@ export function FrameworkPreview({ material }: { material: DesignMaterial }) {
         ) : (
           <b>Aa</b>
         )}
-        <small>{rules ? `${rules} 条核心规则 · 4 大规范画板` : '4 大规范画板齐全'}</small>
+        <small>{rules ? `${rules} 条核心规则 · 5 大规范画板` : '5 大规范画板齐全'}</small>
       </span>
     </span>
   );
@@ -209,7 +245,7 @@ export function FrameworkOverview({
         )}
         {!!rules && <small>{rules} 条规则</small>}
       </div>
-      {charter ? <p className="dw-fw-intent">{charter.intent}</p> : <p className="dw-fw-intent dw-muted">完整包含四大设计规范画板</p>}
+      {charter ? <p className="dw-fw-intent">{charter.intent}</p> : <p className="dw-fw-intent dw-muted">完整包含实时截图首页与四大规范画板</p>}
       <small>{[`${used} 份稿件使用`, outdated ? `${outdated} 份可升级` : ''].filter(Boolean).join(' · ')}</small>
     </div>
   );
@@ -233,34 +269,146 @@ function profileOf(frameworkId: string): FrameworkRichProfile {
 }
 
 /* ============================================================================
- * 默认隐藏的系统级元机制弹窗：「框架的框架 · 三级约束机制」（点击才展开）
+ * 1:1 真实源码特征渲染的系统外壳实时快照（让人类一眼分辨 MAP / CDS / LLMGW！）
+ * ============================================================================ */
+function LiveSystemShellSnapshot({
+  profile,
+  compact,
+}: {
+  profile: FrameworkRichProfile;
+  compact?: boolean;
+}) {
+  const p = profile.livePreview;
+  return (
+    <div className="fw2-shell-mockup" data-sys={profile.systemKey} aria-label={`${profile.systemName} 实时外壳快照`}>
+      <div className="fw2-mockup-frame" style={compact ? { minHeight: '158px' } : undefined}>
+        <aside className="fw2-mockup-rail" aria-label="全局导航示意">
+          <div style={{ fontWeight: 700, padding: '2px 6px', color: p.accentHex }}>{profile.systemKey.toUpperCase()}</div>
+          {p.railItems.slice(0, compact ? 5 : 7).map((item, idx) => (
+            <div key={item} className="fw2-mockup-nav-item" data-active={idx === 1 || undefined}>
+              {item}
+            </div>
+          ))}
+        </aside>
+        <div className="fw2-mockup-body">
+          <div className="fw2-mockup-topbar">
+            <strong style={{ fontSize: '12px' }}>01/02 {p.topBarBreadcrumb}</strong>
+            <div className="fw2-btn-row">
+              {!compact &&
+                p.topBarPills.slice(0, 2).map(pill => (
+                  <span key={pill} style={{ fontSize: '12px', opacity: 0.78, padding: '1px 6px', borderRadius: '5px', background: 'rgba(128,128,128,0.14)' }}>
+                    {pill}
+                  </span>
+                ))}
+              <span className="fw2-mockup-cta" style={{ backgroundColor: p.accentHex }}>
+                {p.primaryCta}
+              </span>
+            </div>
+          </div>
+          <div className="fw2-mockup-rows">
+            {p.workspaceRows.slice(0, compact ? 2 : 3).map(row => (
+              <div key={row.title} className="fw2-mockup-row">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 600 }}>{row.title}</div>
+                  {!compact && <div style={{ opacity: 0.68 }}>{row.meta}</div>}
+                </div>
+                <span className="fw2-stag" data-tone={row.tone}>
+                  {row.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 画板上方三段式便签导读卡（定义 / 怎么做到 / 越界代价与门禁）
+ * ============================================================================ */
+function StickyArtboardBriefCard({ brief }: { brief: ArtboardStickyBrief }) {
+  return (
+    <div className="fw2-sticky-brief">
+      <div className="fw2-sticky-block">
+        <span className="fw2-sticky-label">定义</span>
+        <p className="fw2-sticky-text">{brief.definition}</p>
+      </div>
+      <div className="fw2-sticky-block">
+        <span className="fw2-sticky-label">怎么做到（人 + 智能体）</span>
+        <p className="fw2-sticky-text">{brief.howTo}</p>
+      </div>
+      <div className="fw2-sticky-block">
+        <span className="fw2-sticky-label" data-warn="true">
+          越界代价与门禁
+        </span>
+        <p className="fw2-sticky-text">{brief.costOfViolation}</p>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 系统外层约束机制弹窗：显式展示「当前是什么约束（如【宽松】）」并支持实时切换
  * ============================================================================ */
 function MetaGovernanceDialog({
   open,
+  activeTier,
+  onChangeActiveTier,
   onClose,
 }: {
   open: boolean;
+  activeTier: GovernanceTierId;
+  onChangeActiveTier: (next: GovernanceTierId) => void;
   onClose: () => void;
 }) {
   if (!open) return null;
+  const currentSpec = GOVERNANCE_TIERS.find(t => t.id === activeTier) ?? GOVERNANCE_TIERS[2];
+
   return (
     <Dialog open onOpenChange={next => !next && onClose()}>
       <DialogContent
         className="dw-modal dw-surface fw2-meta-modal"
         data-testid="meta-governance-dialog"
-        aria-label="框架外层约束机制说明"
+        aria-label="框架外层约束机制与当前约束状态"
       >
-        <DialogTitle>系统外层约束机制（框架的框架 · 默认收起）</DialogTitle>
+        <DialogTitle>系统外层约束机制（框架的框架）</DialogTitle>
         <DialogDescription>
-          设计框架本身只专注定义「00 原则架构、01 设计规范、02 组件、03 通用状态」四份纯粹的设计内容；在系统集成层，当业务模块或稿件绑定框架时，由外层引擎按以下三个等级执行约束管理：
+          设计框架本身纯粹定义该系统的外壳、原则、令牌、组件与通用状态；模块或稿件在引用框架时，由系统外层按以下三个等级执行约束管理。
         </DialogDescription>
+
+        {/* 显式展示当前生效约束 + 实时切换器 */}
+        <div className="fw2-current-tier-banner" data-testid="current-constraint-banner">
+          <div style={{ display: 'grid', gap: '3px' }}>
+            <div className="fw2-btn-row">
+              <strong>当前工作区生效约束：【{currentSpec.name}】</strong>
+              <GovernanceTierBadge tier={currentSpec.id} />
+            </div>
+            <span className="dw-muted" style={{ fontSize: '12.5px' }}>
+              {currentSpec.tagline} — {currentSpec.gatePolicy}
+            </span>
+          </div>
+          <div className="fw2-seg" role="group" aria-label="切换当前生效约束">
+            {GOVERNANCE_TIERS.map(t => (
+              <button
+                key={t.id}
+                type="button"
+                data-testid={`switch-active-tier-${t.id}`}
+                aria-pressed={activeTier === t.id}
+                onClick={() => onChangeActiveTier(t.id)}
+              >
+                设为【{t.name}】
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="fw2-tiers-grid">
           {GOVERNANCE_TIERS.map(tier => (
-            <article key={tier.id} className="fw2-tier-card">
+            <article key={tier.id} className="fw2-tier-card" data-active={activeTier === tier.id || undefined}>
               <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
                 <GovernanceTierBadge tier={tier.id} />
-                <span className="fw2-chip">等级 {tier.order}</span>
+                <span className="fw2-chip">{activeTier === tier.id ? '当前生效' : `等级 ${tier.order}`}</span>
               </div>
               <h3>
                 {tier.order}、{tier.name}（{tier.tagline}）
@@ -275,7 +423,7 @@ function MetaGovernanceDialog({
                 <dd>{tier.multiFrameworkPolicy}</dd>
                 <dt>门禁力度</dt>
                 <dd>{tier.gatePolicy}</dd>
-                <dt>典型场景</dt>
+                <dt>适用场景</dt>
                 <dd>{tier.bestFor}</dd>
               </dl>
             </article>
@@ -284,7 +432,7 @@ function MetaGovernanceDialog({
 
         <footer style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button type="button" className="ep-button ep-button--primary" data-testid="close-meta-governance" onClick={onClose}>
-            知道了，收起机制说明
+            完成并收起
           </button>
         </footer>
       </DialogContent>
@@ -293,9 +441,214 @@ function MetaGovernanceDialog({
 }
 
 /* ============================================================================
- * 画板 00：交互原则与信息架构（完整 10 大板块，无遗漏覆盖参考画册全部条目与格式）
+ * 画板 00（框架首页）：实时基准截图 + 01–05 外壳重要元素硬约定 + 初衷边界 + Agent 机器契约
  * ============================================================================ */
-function Artboard00Principles({
+function Artboard00Home({
+  profile,
+  showAgentFirst,
+  standalone,
+}: {
+  profile: FrameworkRichProfile;
+  showAgentFirst?: boolean;
+  standalone?: boolean;
+}) {
+  const [copiedCli, setCopiedCli] = useState(false);
+  const manifest = profile.agentManifest;
+
+  const copyScaffold = () => {
+    setCopiedCli(true);
+    try {
+      void navigator.clipboard?.writeText(manifest.scaffoldCli);
+    } catch {
+      /* sandbox fallback */
+    }
+  };
+
+  return (
+    <div className="fw2-paper" data-fw-screen={standalone ? 'overview' : undefined}>
+      <header className="fw2-sheet-hero">
+        <div className="fw2-sheet-eyebrow-row">
+          <span className="fw2-eyebrow-pill">
+            {profile.systemName} · Git 同步 {profile.livePreview.capturedCommit} · {profile.livePreview.capturedAt}
+          </span>
+          <div className="fw2-btn-row">
+            {profile.aestheticKeywords.slice(0, 3).map(kw => (
+              <span key={kw} className="fw2-chip">
+                {kw}
+              </span>
+            ))}
+          </div>
+        </div>
+        <h2 className="fw2-sheet-title">{profile.displayTitle} · 实时概览与外壳约定</h2>
+        <p className="fw2-sheet-lead">
+          <strong>3 秒辨识特征：</strong>
+          {profile.humanRecognitionOneLiner}。本页既是人类一眼认出系统骨架的视觉首页，也是智能体落稿前必读的外壳挂载契约。
+        </p>
+      </header>
+
+      {/* 智能体接入契约盒（当开启 Agent 优先或常规置于首页第 2/3 段，始终清晰可读） */}
+      {showAgentFirst && (
+        <section className="fw2-agent-box" aria-label="智能体机器接入契约" data-testid="agent-manifest-card">
+          <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+            <strong>
+              <Bot size={15} style={{ display: 'inline', verticalAlign: '-2px', marginRight: '6px' }} />
+              Agent 机器可读契约（{manifest.frameworkId} v{manifest.version}）
+            </strong>
+            <span className="fw2-chip" data-ok="true">
+              shellMarker: {manifest.shellMarker}
+            </span>
+          </div>
+          <dl className="fw2-field-dl">
+            <dt>正式模块</dt>
+            <dd>
+              <code>{manifest.repoModule}</code> · 壳组件 <code>{manifest.shellComponent}</code>
+            </dd>
+            <dt>唯一令牌源</dt>
+            <dd>
+              <code>{manifest.tokensSource}</code>
+            </dd>
+            <dt>权威规则源</dt>
+            <dd>
+              <code>{manifest.rulesSource}</code>
+            </dd>
+            <dt>自动门禁</dt>
+            <dd>{manifest.hardGates.join('；')}</dd>
+          </dl>
+          <div className="fw2-agent-cli">
+            <code>{manifest.scaffoldCli}</code>
+            <button type="button" className="ep-button" onClick={copyScaffold}>
+              <Copy size={13} />
+              {copiedCli ? '已复制口令' : '复制 Agent 脚手架'}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* 1. 实时更新的系统基准截图墙 + 1:1 真实外壳快照 */}
+      <section className="fw2-sec" aria-label="实时更新的系统基准画面截图">
+        <div className="fw2-sec-heading-stack">
+          <h3 className="fw2-sec-title">实时画面截图（随主干构建自动刷新）</h3>
+          <p className="fw2-sec-sub">{profile.livePreview.workspaceHeadline}</p>
+        </div>
+
+        <LiveSystemShellSnapshot profile={profile} />
+
+        {profile.id === 'FW-CDS-UI' && (
+          <div className="fw2-shots-hero-grid" aria-label="正式壳体实拍图集">
+            {CDS_LIVE_SHOTS.map(shot => (
+              <article key={shot.id} className="fw2-live-shot-card">
+                <div className="fw2-live-shot-img-wrap">
+                  <img src={shot.uri} alt={shot.alt} />
+                </div>
+                <div className="fw2-live-shot-meta">
+                  <strong>{shot.title}（实拍）</strong>
+                  <small>{shot.sub}</small>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 2. 核心外壳与重要元素硬约定（导航、顶部菜单、分区切换、主内容面、移动壳） */}
+      <section className="fw2-sec" aria-label="核心外壳与重要元素约定">
+        <div className="fw2-sec-heading-stack">
+          <h3 className="fw2-sec-title">重要元素硬约定（全局导航 · 顶部菜单 · 视图切换 · 主内容面 · 移动壳）</h3>
+          <p className="fw2-sec-sub">任何新页面或设计原型只准在 04 主内容面内创作，01–03 与 05 必须原样复用系统公共壳。</p>
+        </div>
+        <div className="fw2-anatomy-list">
+          {profile.shellConventions.map(item => (
+            <article key={item.pin} className="fw2-anatomy-card">
+              <span className="fw2-pin-badge">{item.pin}</span>
+              <div style={{ display: 'grid', gap: '4px', minWidth: 0 }}>
+                <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                  <strong>{item.element}</strong>
+                  <code style={{ fontSize: '12px' }} className="dw-muted">
+                    {item.selectorOrFile}
+                  </code>
+                </div>
+                <div style={{ fontSize: '12.5px' }}>{item.spec}</div>
+                <div style={{ fontSize: '12px', color: 'var(--dw-bad-ink)' }}>禁止：{item.forbidden}</div>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* 3. 继承自现行框架的「设计初衷与适用边界（Charter）」 */}
+      <section className="fw2-sec" aria-label="框架初衷与适用范围">
+        <h3 className="fw2-sec-title">设计初衷与系统边界（Charter）</h3>
+        <div className="fw2-clean-table-wrap">
+          <table className="fw2-clean-table">
+            <tbody>
+              <tr>
+                <td className="fw2-kv-key">设计初衷</td>
+                <td>{profile.charterSummary.intent}</td>
+              </tr>
+              <tr>
+                <td className="fw2-kv-key">适用范围</td>
+                <td>
+                  {profile.charterSummary.scopeText}（维护：{profile.charterSummary.owner}）
+                </td>
+              </tr>
+              <tr>
+                <td className="fw2-kv-key">解决什么</td>
+                <td>{profile.charterSummary.problems.join('；')}</td>
+              </tr>
+              <tr>
+                <td className="fw2-kv-key">不解决什么</td>
+                <td className="dw-muted">{profile.charterSummary.nonGoals.join('；')}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 4. 默认底部的智能体接入契约 */}
+      {!showAgentFirst && (
+        <section className="fw2-agent-box" aria-label="智能体机器接入契约" data-testid="agent-manifest-card">
+          <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+            <strong>
+              <Bot size={15} style={{ display: 'inline', verticalAlign: '-2px', marginRight: '6px' }} />
+              给智能体的接入契约（{manifest.frameworkId} v{manifest.version}）
+            </strong>
+            <span className="fw2-chip" data-ok="true">
+              壳标记: {manifest.shellMarker}
+            </span>
+          </div>
+          <dl className="fw2-field-dl">
+            <dt>源码与壳体</dt>
+            <dd>
+              <code>{manifest.repoModule}</code> · <code>{manifest.shellComponent}</code>
+            </dd>
+            <dt>唯一令牌源</dt>
+            <dd>
+              <code>{manifest.tokensSource}</code>
+            </dd>
+            <dt>权威规则源</dt>
+            <dd>
+              <code>{manifest.rulesSource}</code>
+            </dd>
+            <dt>门禁硬判据</dt>
+            <dd>{manifest.hardGates.join('；')}</dd>
+          </dl>
+          <div className="fw2-agent-cli">
+            <code>{manifest.scaffoldCli}</code>
+            <button type="button" className="ep-button" onClick={copyScaffold}>
+              <Copy size={13} />
+              {copiedCli ? '已复制口令' : '复制 Agent 脚手架'}
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 画板 01：交互原则与信息架构（10 大板块全集）
+ * ============================================================================ */
+function Artboard01Principles({
   profile,
   standalone,
 }: {
@@ -303,7 +656,7 @@ function Artboard00Principles({
   standalone?: boolean;
 }) {
   return (
-    <div className="fw2-paper" data-fw-screen={standalone ? 'overview' : undefined}>
+    <div className="fw2-paper" data-fw-screen={standalone ? 'principles' : undefined}>
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow00}</span>
@@ -313,7 +666,6 @@ function Artboard00Principles({
         <p className="fw2-sheet-lead">{profile.summary00}</p>
       </header>
 
-      {/* 1. 八大核心交互原则 */}
       <section className="fw2-sec" aria-label="核心交互原则">
         <div className="fw2-principles-grid">
           {profile.principles.map(item => (
@@ -329,7 +681,6 @@ function Artboard00Principles({
         </div>
       </section>
 
-      {/* 2. 主流程箭头衔接步骤链 */}
       <section className="fw2-sec" aria-label="核心主流程">
         <h3 className="fw2-sec-title">{profile.flowTitle}</h3>
         <div className="fw2-flow-chain">
@@ -349,7 +700,6 @@ function Artboard00Principles({
         </div>
       </section>
 
-      {/* 3 & 4. 信息架构 + 对现行 9 项规则的调整 */}
       <div className="fw2-split-2">
         <section className="fw2-sec" aria-label="跨端信息架构">
           <h3 className="fw2-sec-title">信息架构</h3>
@@ -377,8 +727,8 @@ function Artboard00Principles({
             <table className="fw2-clean-table">
               <thead>
                 <tr>
-                  <th scope="col">原规则 / 旧痛点</th>
-                  <th scope="col">本方案</th>
+                  <th scope="col">原规则 / 历史痛点</th>
+                  <th scope="col">本框架方案</th>
                 </tr>
               </thead>
               <tbody>
@@ -399,7 +749,6 @@ function Artboard00Principles({
         </section>
       </div>
 
-      {/* 5. 用语对照：系统术语 → 界面用语 */}
       <section className="fw2-sec" aria-label="系统术语与界面用语对照">
         <div className="fw2-sec-heading-stack">
           <h3 className="fw2-sec-title">用语对照：系统术语 → 界面用语</h3>
@@ -409,8 +758,8 @@ function Artboard00Principles({
           <table className="fw2-clean-table">
             <thead>
               <tr>
-                <th scope="col">系统术语（不在界面出现）</th>
-                <th scope="col">界面用语</th>
+                <th scope="col">系统术语（禁上界面）</th>
+                <th scope="col">标准界面用语</th>
                 <th scope="col">补充说明</th>
               </tr>
             </thead>
@@ -429,7 +778,6 @@ function Artboard00Principles({
         </div>
       </section>
 
-      {/* 6. 可读性底线 */}
       <section className="fw2-sec" aria-label="可读性底线">
         <h3 className="fw2-sec-title">可读性底线（所有页面必须满足）</h3>
         <div className="fw2-clean-table-wrap">
@@ -446,7 +794,6 @@ function Artboard00Principles({
         </div>
       </section>
 
-      {/* 7. 工作台：所有应用的统一入口（补齐参考图完整板块） */}
       <section className="fw2-sec" aria-label="工作台统一入口契约">
         <div className="fw2-sec-heading-stack">
           <h3 className="fw2-sec-title">{profile.workbenchTitle}</h3>
@@ -476,7 +823,6 @@ function Artboard00Principles({
         </div>
       </section>
 
-      {/* 8. 提醒规则：同一件事只提醒一次（通栏舒展排布） */}
       <section className="fw2-sec" aria-label="提醒不重复规则">
         <h3 className="fw2-sec-title">提醒规则：同一件事只提醒一次</h3>
         <div className="fw2-clean-table-wrap">
@@ -501,7 +847,6 @@ function Artboard00Principles({
         </div>
       </section>
 
-      {/* 9. 跨端统一交互约定（完整 12–13 项） */}
       <section className="fw2-sec" aria-label="开发实现统一交互约定">
         <h3 className="fw2-sec-title">{profile.conventionsTitle}</h3>
         <div className="fw2-clean-table-wrap">
@@ -518,7 +863,6 @@ function Artboard00Principles({
         </div>
       </section>
 
-      {/* 10. 特定场景关怀增强档（补齐参考图底部中老年/强光大字高对比样式档） */}
       <section className="fw2-sec" aria-label="特定场景关怀增强模式">
         <div className="fw2-sec-heading-stack">
           <h3 className="fw2-sec-title">{profile.specialModeTitle}</h3>
@@ -542,7 +886,7 @@ function Artboard00Principles({
 }
 
 /* ============================================================================
- * 画板 01：设计规范（清爽无外框色卡 + 9态状态表 + 3态品牌标 + 字阶 + 32图标 + 代码映射）
+ * 画板 02：视觉与设计规范（20 色无套框色卡 + 9 态状态表 + 3 态品牌标 + 字阶 + 32 图标 + 代码映射）
  * ============================================================================ */
 const ICON_SPECIMENS_32 = [
   ['返回', ChevronLeft],
@@ -632,7 +976,7 @@ function SwatchGroup({
   );
 }
 
-function Artboard01DesignSpec({
+function Artboard02DesignSpec({
   profile,
   standalone,
 }: {
@@ -669,7 +1013,7 @@ function Artboard01DesignSpec({
                 aria-pressed={swatchMode === 'light'}
                 onClick={() => setSwatchMode('light')}
               >
-                浅色色板
+                浅色
               </button>
               <button
                 type="button"
@@ -677,10 +1021,10 @@ function Artboard01DesignSpec({
                 aria-pressed={swatchMode === 'dark'}
                 onClick={() => setSwatchMode('dark')}
               >
-                深色色板
+                深色
               </button>
               <button type="button" aria-pressed={swatchMode === 'dual'} onClick={() => setSwatchMode('dual')}>
-                双色对比
+                双色并排
               </button>
             </div>
           </div>
@@ -690,12 +1034,11 @@ function Artboard01DesignSpec({
       </header>
 
       <div className="fw2-spec-columns">
-        {/* 左栏：颜色 + 状态色对照 + 品牌标 */}
         <div className="fw2-spec-col">
           <section className="fw2-sec" aria-label="颜色体系">
             <div className="fw2-sec-head">
               <h3 className="fw2-sec-title">颜色</h3>
-              <span className="fw2-sec-sub">点击任一色块复制根变量名</span>
+              <span className="fw2-sec-sub">点击色块复制根变量</span>
             </div>
             <SwatchGroup title="主色" items={profile.palettes.primary} mode={swatchMode} onCopy={handleCopy} />
             <SwatchGroup title="中性色" items={profile.palettes.neutral} mode={swatchMode} onCopy={handleCopy} />
@@ -737,23 +1080,22 @@ function Artboard01DesignSpec({
           <section className="fw2-sec" aria-label="品牌与系统标识">
             <h3 className="fw2-sec-title">品牌标</h3>
             <div className="fw2-brand-showcase">
-              <span className="fw2-brand-box" data-size="lg" aria-label="登录页 72px 主标">
-                <Layers size={28} />
-                <i className="fw2-brand-dot" />
+              <span className="fw2-brand-box" data-size="lg" aria-label="登录页主标">
+                <Layers size={26} />
+                <i className="fw2-brand-dot" style={{ backgroundColor: profile.livePreview.accentHex }} />
               </span>
-              <span className="fw2-brand-box" data-size="md" aria-label="顶栏 48px 导航标">
-                <Layers size={22} />
-                <i className="fw2-brand-dot" />
+              <span className="fw2-brand-box" data-size="md" aria-label="导航栏方标">
+                <Layers size={20} />
+                <i className="fw2-brand-dot" style={{ backgroundColor: profile.livePreview.accentHex }} />
               </span>
-              <span className="fw2-brand-box" data-size="round" aria-label="圆形头像裁切标">
-                <Layers size={19} />
+              <span className="fw2-brand-box" data-size="round" aria-label="圆形头像标">
+                <Layers size={18} />
               </span>
             </div>
             <p className="fw2-sec-sub">{profile.brandNote}</p>
           </section>
         </div>
 
-        {/* 右栏：字号层级 + 间距 + 圆角 + 阴影 + 32 图标 + 代码组件对应表 */}
         <div className="fw2-spec-col">
           <section className="fw2-sec" aria-label="字号与排版层级">
             <h3 className="fw2-sec-title">字号层级</h3>
@@ -777,7 +1119,7 @@ function Artboard01DesignSpec({
                         ) : (
                           <span
                             className={row.mono ? 'fw2-mono' : undefined}
-                            style={{ fontSize: `${Math.min(28, Math.max(12, row.px))}px`, fontWeight: row.weight, lineHeight: 1.25 }}
+                            style={{ fontSize: `${Math.min(26, Math.max(12, row.px))}px`, fontWeight: row.weight, lineHeight: 1.25 }}
                           >
                             {row.sample}
                           </span>
@@ -821,8 +1163,8 @@ function Artboard01DesignSpec({
             </div>
           </section>
 
-          <section className="fw2-sec" aria-label="阴影层级">
-            <h3 className="fw2-sec-title">阴影</h3>
+          <section className="fw2-sec" aria-label="阴影与抬升层级">
+            <h3 className="fw2-sec-title">表面与阴影</h3>
             <div className="fw2-elev-stage">
               {profile.elevations.map(el => (
                 <div key={el.name} className="fw2-elev-demo" data-kind={el.kind}>
@@ -837,8 +1179,8 @@ function Artboard01DesignSpec({
 
           <section className="fw2-sec" aria-label="32枚线性图标规范">
             <div className="fw2-sec-heading-stack">
-              <h3 className="fw2-sec-title">图标</h3>
-              <p className="fw2-sec-sub">线性图标，描边 1.8px，尺寸 16 / 20 / 24，颜色跟随文字，全站严禁 Emoji。</p>
+              <h3 className="fw2-sec-title">图标（32 枚标准语义集）</h3>
+              <p className="fw2-sec-sub">Lucide 线性图标，描边 1.8px，颜色跟随文字，全仓零 Emoji。</p>
             </div>
             <div className="fw2-icon-grid-32">
               {ICON_SPECIMENS_32.map(([label, Icon]) => (
@@ -875,11 +1217,11 @@ function Artboard01DesignSpec({
 }
 
 /* ============================================================================
- * 画板 02：组件规范（14 类全量活体交互与结构解剖标本，严格 >= 参考图 13 类！）
+ * 画板 03：标准组件活标本（14 类全量可交互 DOM 标本）
  * ============================================================================ */
 type CompCategory = 'all' | 'action' | 'card' | 'form' | 'feedback';
 
-function Artboard02Components({
+function Artboard03Components({
   profile,
   standalone,
 }: {
@@ -892,7 +1234,7 @@ function Artboard02Components({
   const [qty, setQty] = useState(11800);
   const [density, setDensity] = useState<'compact' | 'standard' | 'loose'>('standard');
   const [activeFilter, setActiveFilter] = useState<'signed' | 'all'>('signed');
-  const [photos, setPhotos] = useState<string[]>(['实拍 01', '实拍 02']);
+  const [photos, setPhotos] = useState<string[]>(['证据 01', '证据 02']);
 
   const show = (c: Exclude<CompCategory, 'all'>) => cat === 'all' || cat === c;
 
@@ -903,37 +1245,36 @@ function Artboard02Components({
           <span className="fw2-eyebrow-pill">{profile.eyebrow02}</span>
           <div className="fw2-seg" role="group" aria-label="组件分类筛选">
             <button type="button" aria-pressed={cat === 'all'} onClick={() => setCat('all')}>
-              全部组件 (14)
+              全部 (14)
             </button>
             <button type="button" aria-pressed={cat === 'action'} onClick={() => setCat('action')}>
-              按钮与动作栏
+              动作栏
             </button>
             <button type="button" aria-pressed={cat === 'card'} onClick={() => setCat('card')}>
-              单据卡片与字段
+              卡片字段
             </button>
             <button type="button" aria-pressed={cat === 'form'} onClick={() => setCat('form')}>
-              选项、步进与上传
+              表单上传
             </button>
             <button type="button" aria-pressed={cat === 'feedback'} onClick={() => setCat('feedback')}>
-              状态、弹窗与进度
+              状态弹窗
             </button>
           </div>
         </div>
         <h2 className="fw2-sheet-title">组件</h2>
         <p className="fw2-sheet-lead">
-          全部 14 类标准组件均由真实 DOM 与根令牌实时驱动（可直接点击操作单选卡片、步进器、证据上传与筛选栏），覆盖桌面与移动现场作业全场景。
+          14 类核心组件全部由真实 DOM 与根令牌实时渲染，支持直接点击操作单选卡片、数量步进器、证据增删与筛选栏。
         </p>
       </header>
 
       <div className="fw2-comp-grid">
-        {/* 1. 按钮（含内嵌 4 行层级用途表） */}
         {show('action') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
                 按钮 <code>Button</code>
               </h3>
-              <small>主 / 次 / 危险 / 文字，一套写法</small>
+              <small>主 / 次 / 危险 / 文字，四级严格分工</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-btn-row">
@@ -948,68 +1289,56 @@ function Artboard02Components({
                 </button>
               </div>
               <div className="fw2-btn-row">
+                <button type="button" className="ep-button fw2-btn-danger-outline">
+                  退回修改
+                </button>
+                <button type="button" className="ep-button" disabled>
+                  等待前序
+                </button>
                 <button type="button" className="ep-link">
                   查看明细
                 </button>
               </div>
-              <div className="fw2-btn-row">
-                <button type="button" className="ep-button fw2-btn-danger-outline">
-                  退回修改
-                </button>
-                <button type="button" className="ep-button">
-                  关闭差异
-                </button>
-                <button type="button" className="ep-button" disabled>
-                  确认签收
-                </button>
-              </div>
               <table className="fw2-clean-table" style={{ fontSize: '12px' }}>
-                <thead>
-                  <tr>
-                    <th>类型</th>
-                    <th>用途</th>
-                  </tr>
-                </thead>
                 <tbody>
                   <tr>
                     <td>
                       <strong>主 Primary</strong>
                     </td>
-                    <td className="dw-muted">每屏最多 1 个；当前流程唯一推进动作</td>
+                    <td className="dw-muted">每屏最多 1 个；当前唯一推进动作</td>
                   </tr>
                   <tr>
                     <td>
                       <strong>次 Secondary</strong>
                     </td>
-                    <td className="dw-muted">继续核验、关闭差异、上一步等辅助动作</td>
+                    <td className="dw-muted">继续核验、关闭差异等辅助操作</td>
                   </tr>
                   <tr>
                     <td>
                       <strong>危险 Danger</strong>
                     </td>
-                    <td className="dw-muted">实底仅用于拒绝/撤销的最终确认提交</td>
+                    <td className="dw-muted">实底仅限不可逆最终确认提交</td>
                   </tr>
                   <tr>
                     <td>
                       <strong>文字 Text</strong>
                     </td>
-                    <td className="dw-muted">展开、查看明细、清除筛选条件</td>
+                    <td className="dw-muted">展开、查看明细、清除筛选</td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <p className="fw2-comp-rule">桌面高 32–36px / 移动高 44（底栏 48）· 圆角 6–8px · 禁用态由服务端 enabled=false 驱动；无权限动作不渲染。</p>
+            <p className="fw2-comp-rule">桌面高 32–34px / 移动高 44（底栏 48）· 无权限动作由服务端控制不渲染。</p>
           </article>
         )}
 
-        {/* 2. 业务单据卡片（3 张叠放：常规 / 双行长标题 / 已签收终态） */}
         {show('card') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
                 业务单据卡片 <code>ObjectCard</code>
               </h3>
-              <small>列表、差异来源、验收结果共用</small>
+              <small>常规 / 双行长标题 / 已完结三态</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-mini-obj">
@@ -1023,12 +1352,10 @@ function Artboard02Components({
                   <span className="fw2-mini-metric">12,000 张</span>
                   <span className="dw-muted">尚未走查 ›</span>
                 </div>
-                <small className="dw-muted">星图交付一组 · 回传 12-12 15:32</small>
               </div>
-
               <div className="fw2-mini-obj">
                 <div className="fw2-mini-obj-top">
-                  <strong>礼盒外箱（大号 · 双层瓦楞 · 含烫金工艺与防伪贴标双行完整折行不截断）</strong>
+                  <strong>礼盒外箱（大号 · 双层瓦楞 · 长标题双行自然换行绝不硬截断）</strong>
                   <span className="fw2-stag" data-tone="active">
                     正在实施
                   </span>
@@ -1037,34 +1364,31 @@ function Artboard02Components({
                   <span className="fw2-mini-metric">8,000 张</span>
                   <span className="dw-muted">已核验 · 待决定 ›</span>
                 </div>
-                <small className="dw-muted">东莞恒信彩印包装科技第二分厂 · 12-12 09:10</small>
               </div>
-
               <div className="fw2-mini-obj">
                 <div className="fw2-mini-obj-top">
-                  <strong>设计工作台全屏规范画布模块</strong>
+                  <strong>三大系统框架全景工作台 V3</strong>
                   <span className="fw2-stag" data-tone="ok">
                     已签收
                   </span>
                 </div>
                 <div className="fw2-mini-obj-mid">
                   <span className="fw2-mini-metric">52 项</span>
-                  <span className="dw-muted">实核 52 项 · 12-13 01:20 ›</span>
+                  <span className="dw-muted">实核 52 项 ›</span>
                 </div>
               </div>
             </div>
-            <p className="fw2-comp-rule">整卡可点击进入详情，卡内不放独立零碎小按钮；右侧明确写出这张单当前卡在哪一步。</p>
+            <p className="fw2-comp-rule">整卡可点，内部不堆零碎小按钮；右侧写明当前卡在哪一步。</p>
           </article>
         )}
 
-        {/* 3. 详情摘要卡 · 下一步卡 */}
         {show('card') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
                 详情摘要卡 · 下一步卡 <code>NextStepCard</code>
               </h3>
-              <small>详情页首屏顶部核心</small>
+              <small>双指标并排对照 + 唯一行动引导</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-mini-obj" style={{ gap: '8px' }}>
@@ -1076,7 +1400,7 @@ function Artboard02Components({
                     DSN-18841FB8
                   </code>
                 </div>
-                <strong style={{ fontSize: '15px' }}>CDS 设计框架体系重塑（V2）</strong>
+                <strong>MAP · CDS · LLMGW 框架体系 V3</strong>
                 <div className="fw2-summary-pair">
                   <div>
                     <div className="dw-muted" style={{ fontSize: '12px' }}>
@@ -1091,59 +1415,50 @@ function Artboard02Components({
                     <span className="fw2-mini-metric">11,800 张</span>
                   </div>
                 </div>
-                <dl className="fw2-field-dl">
-                  <dt>所属模块</dt>
-                  <dd>CDS 交付平台 / 设计工作台</dd>
-                  <dt>最后同步</dt>
-                  <dd>今天 01:35</dd>
-                </dl>
               </div>
-
               <div className="fw2-next-card">
                 <small>下一步</small>
                 <strong>四视口状态走查</strong>
                 <span className="dw-muted" style={{ fontSize: '12px' }}>
-                  至少核验 5 个交互场景，全部通过后才可定为基线。
+                  至少跑通 6 个交互场景，通过后即可定为实施基线。
                 </span>
               </div>
             </div>
-            <p className="fw2-comp-rule">摘要卡并排对比计划数与实核数；下一步卡采用主色标记 + 一句话动作 + 原因，并与底部/顶栏主按钮严格同名。</p>
+            <p className="fw2-comp-rule">下一步卡主色左竖标 + 人话动作 + 原因，标题与主按钮严格同名。</p>
           </article>
         )}
 
-        {/* 4. 字段行 FieldRow */}
         {show('card') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
                 字段行 <code>FieldRow</code>
               </h3>
-              <small>长文案与多级路径完整可读</small>
+              <small>长文本与完整路径左对齐折行</small>
             </div>
             <div className="fw2-comp-stage">
               <dl className="fw2-field-dl">
-                <dt>负责团队</dt>
-                <dd>星图平台工程效能与设计系统组</dd>
-                <dt>稿件编号</dt>
-                <dd className="fw2-mono">DSN-18841FB8 · V2</dd>
+                <dt>所属系统</dt>
+                <dd>{profile.systemName}</dd>
+                <dt>令牌源</dt>
+                <dd className="fw2-mono">{profile.agentManifest.tokensSource}</dd>
                 <dt>来源提交</dt>
-                <dd className="fw2-mono">20fd404f2d70 · Git 已核验</dd>
-                <dt>归属长路径</dt>
-                <dd>广东省东莞市长安镇恒信彩印包装科技股份有限公司第二分厂（支持多行自然换行绝不右对齐截断）</dd>
+                <dd className="fw2-mono">20fd404f · Git 已核验</dd>
+                <dt>长归属项</dt>
+                <dd>支持多行自然折行展示完整路径与分厂名称，绝不做右对齐单行省略号截断。</dd>
               </dl>
             </div>
-            <p className="fw2-comp-rule">字段名固定 82–96px 左对齐；字段值左对齐、自然折行，严禁做右对齐单行省略号截断。</p>
+            <p className="fw2-comp-rule">字段名固定左对齐；值左对齐自然换行，标识码用等宽字体。</p>
           </article>
         )}
 
-        {/* 5. 状态标签 StatusTag（三组正交维度） */}
         {show('feedback') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
                 状态标签 <code>StatusTag</code>
               </h3>
-              <small>单一映射表驱动，双维度互不覆盖</small>
+              <small>单一映射表输出，双维度正交并列</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-btn-row">
@@ -1157,7 +1472,7 @@ function Artboard02Components({
                   已签收
                 </span>
                 <span className="fw2-stag" data-tone="danger-soft">
-                  验收未通过
+                  未通过
                 </span>
                 <span className="fw2-stag" data-tone="danger-solid">
                   阻断异常
@@ -1173,30 +1488,17 @@ function Artboard02Components({
                 <span className="fw2-stag" data-tone="muted">
                   已关闭
                 </span>
-                <span className="fw2-stag" data-tone="active">
-                  处理中
-                </span>
               </div>
               <div className="fw2-btn-row">
-                <span className="fw2-stag" data-tone="ok">
-                  合格
-                </span>
-                <span className="fw2-stag" data-tone="warn">
-                  不合格
-                </span>
-                <span className="fw2-stag" data-tone="danger-soft">
-                  已作废
-                </span>
-                <span className="fw2-stag" data-tone="muted">
-                  作废结果待确认
-                </span>
+                <GovernanceTierBadge tier="strict" />
+                <GovernanceTierBadge tier="standard" />
+                <GovernanceTierBadge tier="loose" />
               </div>
             </div>
-            <p className="fw2-comp-rule">高 22px · 圆角 4px · 12px/600 · 浅底深墨字保证双主题对比度不低于 5:1；同一状态全局同色。</p>
+            <p className="fw2-comp-rule">高 22px · 12px/600 · 浅底深墨字双主题对比度 &gt;= 5:1；实心红底仅限阻断异常。</p>
           </article>
         )}
 
-        {/* 6. 提示条 NoticeBar */}
         {show('feedback') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
@@ -1208,29 +1510,28 @@ function Artboard02Components({
             <div className="fw2-comp-stage">
               <div className="fw2-notice" data-tone="info">
                 <Info aria-hidden="true" />
-                <span>至少走通 5 个交互场景，跑完即可解锁签收。</span>
+                <span>跑通 6 个交接场景后自动解锁基线签收。</span>
               </div>
               <div className="fw2-notice" data-tone="warn">
                 <AlertTriangle aria-hidden="true" />
-                <span>实核数量与计划数量不一致，请补充差异说明。</span>
+                <span>检测到 1 项模块专属增补组件，请确认增补说明。</span>
               </div>
               <div className="fw2-notice" data-tone="danger">
                 <AlertOctagon aria-hidden="true" />
-                <span>确认后将作废本批次剩余未回传记录，不可恢复。</span>
+                <span>确认后将作废剩余未回传批次记录，不可恢复。</span>
               </div>
             </div>
-            <p className="fw2-comp-rule">同一屏最多出现 1 条提示条；禁止在页面顶部堆叠多个同色或彩色横幅挤压正文。</p>
+            <p className="fw2-comp-rule">同一屏最多 1 条常驻提示条；严禁在页头叠放多条彩色横幅。</p>
           </article>
         )}
 
-        {/* 7. 选项卡片 OptionCards（常规纵向 + 并排红色破坏性二选一） */}
         {show('form') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
                 选项卡片 <code>OptionCards</code>
               </h3>
-              <small>替代 2–5 项下拉框，直接点击切换</small>
+              <small>替代 2–5 项下拉框，破坏性后果标红</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-opt-list" role="radiogroup" aria-label="核验方式选择">
@@ -1244,7 +1545,7 @@ function Artboard02Components({
                 >
                   <span className="fw2-opt-dot" />
                   <span className="fw2-opt-body">
-                    <strong>只核外层主画面（只扫外码）</strong>
+                    <strong>只核主画面（只扫外码）</strong>
                     <small>1 个主路由算 1 屏，快速完成冒烟核验</small>
                   </span>
                 </button>
@@ -1259,12 +1560,11 @@ function Artboard02Components({
                   <span className="fw2-opt-dot" />
                   <span className="fw2-opt-body">
                     <strong>主画面 + 弹层配对核验（外码 + 内码）</strong>
-                    <small>先核主屏，再点开内部模态框逐一配对取证</small>
+                    <small>先核主屏，再点开模态框逐一配对取证</small>
                   </span>
                 </button>
               </div>
-
-              <div className="fw2-opt-pair" role="radiogroup" aria-label="是否破坏性操作">
+              <div className="fw2-opt-pair" role="radiogroup" aria-label="破坏性后果选择">
                 <button
                   type="button"
                   role="radio"
@@ -1275,7 +1575,7 @@ function Artboard02Components({
                   <span className="fw2-opt-dot" />
                   <span className="fw2-opt-body">
                     <strong>不会，核完还能用</strong>
-                    <small>原基线继续保留生效</small>
+                    <small>原基线继续保留</small>
                   </span>
                 </button>
                 <button
@@ -1289,24 +1589,23 @@ function Artboard02Components({
                 >
                   <span className="fw2-opt-dot" />
                   <span className="fw2-opt-body">
-                    <strong>会作废，核完不能再用</strong>
-                    <small>旧候选码将永久作废</small>
+                    <strong>会作废，不能再用</strong>
+                    <small>旧候选码永久作废</small>
                   </span>
                 </button>
               </div>
             </div>
-            <p className="fw2-comp-rule">选项写成用户能对上号的现场情况（问句 + 后果）而非系统术语；破坏性选项选中时呈红色警示。</p>
+            <p className="fw2-comp-rule">写成现场能对上号的「动作 + 后果」，不可逆分支选中亮红框。</p>
           </article>
         )}
 
-        {/* 8. 数量步进器 QuantityStepper */}
         {show('form') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
                 数量步进器 <code>QuantityStepper</code>
               </h3>
-              <small>实收数量、抽样阈值微调</small>
+              <small>直接键入 + 上下限自动置灰</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-stepper" aria-label="数量步进器标本">
@@ -1327,18 +1626,17 @@ function Artboard02Components({
                 </button>
               </div>
             </div>
-            <p className="fw2-comp-rule">高 44–48px；中间数值支持直接键入；达到本批上限（12,000）或下限时对应加减按钮自动置灰。</p>
+            <p className="fw2-comp-rule">高 44px；触达上限（12,000）或下限时对应按钮自动置灰防越界。</p>
           </article>
         )}
 
-        {/* 9. 底部与页尾受控动作栏 ActionBar（三种真实形态叠放） */}
         {show('action') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
                 受控动作栏 <code>ActionBar</code>
               </h3>
-              <small>严格按服务端返回动作集合渲染</small>
+              <small>单主动作 / 次+主并排 / 带汇总确认三态</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-mini-obj">
@@ -1346,12 +1644,12 @@ function Artboard02Components({
                   开始全屏走查
                 </button>
               </div>
-              <div className="fw2-mini-obj" style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: '8px' }}>
+              <div className="fw2-mini-obj" style={{ display: 'grid', gridTemplateColumns: '1fr 1.5fr', gap: '8px' }}>
                 <button type="button" className="ep-button" style={{ justifyContent: 'center' }}>
                   继续取证
                 </button>
                 <button type="button" className="ep-button ep-button--primary" style={{ justifyContent: 'center' }}>
-                  作出评审决定
+                  作出决定
                 </button>
               </div>
               <div className="fw2-mini-obj">
@@ -1364,18 +1662,17 @@ function Artboard02Components({
                 </button>
               </div>
             </div>
-            <p className="fw2-comp-rule">移动端固定在底部并含 34px 安全区；按钮集合严格等于服务端 actions 允许集，为空时整条动作栏不渲染。</p>
+            <p className="fw2-comp-rule">严格按服务端 actions 允许集渲染，为空时整条底栏不出现。</p>
           </article>
         )}
 
-        {/* 10. 底部弹窗与模态确认框 BottomSheet（补齐参考图独立解剖卡） */}
         {show('feedback') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
-                底部抽屉与确认框 <code>BottomSheet & Dialog</code>
+                抽屉与确认弹窗 <code>BottomSheet & Dialog</code>
               </h3>
-              <small>固定标题 + 独立滚动内容区 + 固定底栏</small>
+              <small>固定标题 + 独立滚动区 + 首屏固定底栏</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-sheet-mini">
@@ -1393,18 +1690,17 @@ function Artboard02Components({
                 </div>
               </div>
             </div>
-            <p className="fw2-comp-rule">标题栏高 52–56px + 关闭热区 44px；最大高度不超过屏高减 52px；底栏固定，确保提交按钮永远在首屏内。</p>
+            <p className="fw2-comp-rule">最大高度不超过屏高减 52px；提交底栏固定，确保按钮永远在首屏内。</p>
           </article>
         )}
 
-        {/* 11. 筛选：条件栏 + 弹出选择 FilterBar */}
         {show('form') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
-                筛选：条件栏 + 选择器 <code>FilterBar</code>
+                筛选与排序栏 <code>FilterBar</code>
               </h3>
-              <small>已选值主色高亮 + 独立排序图标</small>
+              <small>选中值主色高亮 + 一键清除</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
@@ -1418,10 +1714,7 @@ function Artboard02Components({
                     {activeFilter === 'signed' ? '已签收' : '全部状态'} <ChevronDown size={13} />
                   </button>
                   <button type="button" className="ep-button">
-                    回传时间 <ChevronDown size={13} />
-                  </button>
-                  <button type="button" className="ep-button">
-                    归属模块 <ChevronDown size={13} />
+                    时间 <ChevronDown size={13} />
                   </button>
                 </div>
                 <button type="button" className="ep-button" aria-label="切换排序">
@@ -1430,25 +1723,24 @@ function Artboard02Components({
               </div>
               {activeFilter === 'signed' && (
                 <div className="fw2-btn-row">
-                  <span className="fw2-chip">已应用 1 个筛选：已签收</span>
+                  <span className="fw2-chip">已筛选：已签收</span>
                   <button type="button" className="ep-link" onClick={() => setActiveFilter('all')}>
                     清除筛选
                   </button>
                 </div>
               )}
             </div>
-            <p className="fw2-comp-rule">所有筛选条件集中在一处，选中后标题直接显示选中值；超过 4 个条件时低频项收进「更多筛选」，文本编号一律走搜索框。</p>
+            <p className="fw2-comp-rule">同屏条件 &lt;= 4 项，低频项收进更多筛选；编号/名称统一走搜索框。</p>
           </article>
         )}
 
-        {/* 12. 现场照片与证据上传 EvidenceUploader（补齐参考图独立卡片，可增删交互！） */}
         {show('form') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
                 照片与证据上传 <code>EvidenceUploader</code>
               </h3>
-              <small>实拍证据 / 现场照片（选填）</small>
+              <small>实拍截图 / 现场照片（选填，可点击增删）</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-upload-row">
@@ -1469,26 +1761,25 @@ function Artboard02Components({
                   <button
                     type="button"
                     className="fw2-upload-add"
-                    onClick={() => setPhotos(prev => [...prev, `实拍 0${prev.length + 1}`])}
+                    onClick={() => setPhotos(prev => [...prev, `证据 0${prev.length + 1}`])}
                   >
-                    <Camera size={16} />
-                    <span>拍照 {photos.length}/9</span>
+                    <Camera size={15} />
+                    <span>上传 {photos.length}/9</span>
                   </button>
                 )}
               </div>
             </div>
-            <p className="fw2-comp-rule">选填项标题后注明「（选填）」；上传中可继续填写表单，单张失败显示「重新上传」支持独立重传。</p>
+            <p className="fw2-comp-rule">选填项注明「（选填）」；上传中不阻塞填表，单张失败支持原地重传。</p>
           </article>
         )}
 
-        {/* 13. 流程进度 · 阶段统计 StepProgress（补齐参考图底部进度三态卡） */}
         {show('feedback') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
-                流程进度 · 阶段统计 <code>StepProgress</code>
+                流程进度条 <code>StepProgress</code>
               </h3>
-              <small>详情页与核验页三态演进</small>
+              <small>初始 / 进行中 / 全完成三态对照</small>
             </div>
             <div className="fw2-comp-stage">
               <div className="fw2-step-rows">
@@ -1496,78 +1787,75 @@ function Artboard02Components({
                   <span className="fw2-step-dot" data-state="active">
                     1
                   </span>
-                  <strong>扫码/取证</strong>
+                  <strong>取证</strong>
                   <span className="fw2-step-bar" />
                   <span className="fw2-step-dot">2</span>
-                  <span className="dw-muted">评审决定</span>
+                  <span className="dw-muted">决定</span>
                   <span className="fw2-step-bar" />
                   <span className="fw2-step-dot">3</span>
-                  <span className="dw-muted">签收完成</span>
+                  <span className="dw-muted">完成</span>
                 </div>
-
                 <div className="fw2-step-line">
                   <span className="fw2-step-dot" data-state="done">
                     ✓
                   </span>
-                  <span className="dw-muted">扫码/取证</span>
+                  <span className="dw-muted">取证</span>
                   <span className="fw2-step-bar" data-done="true" />
                   <span className="fw2-step-dot" data-state="active">
                     2
                   </span>
-                  <strong>评审决定</strong>
+                  <strong>决定</strong>
                   <span className="fw2-step-bar" />
                   <span className="fw2-step-dot">3</span>
-                  <span className="dw-muted">签收完成</span>
+                  <span className="dw-muted">完成</span>
                 </div>
-
                 <div className="fw2-step-line">
                   <span className="fw2-step-dot" data-state="done">
                     ✓
                   </span>
-                  <span className="dw-muted">扫码/取证</span>
+                  <span className="dw-muted">取证</span>
                   <span className="fw2-step-bar" data-done="true" />
                   <span className="fw2-step-dot" data-state="done">
                     ✓
                   </span>
-                  <span className="dw-muted">评审决定</span>
+                  <span className="dw-muted">决定</span>
                   <span className="fw2-step-bar" data-done="true" />
                   <span className="fw2-step-dot" data-state="done">
                     ✓
                   </span>
-                  <strong>签收完成</strong>
+                  <strong>完成</strong>
                 </div>
               </div>
             </div>
-            <p className="fw2-comp-rule">当前激活步骤用主色实底圆号突出，已完成步骤翻转为对勾与实线连杆，一眼定位全链路所处环节。</p>
+            <p className="fw2-comp-rule">当前环节主色圆号高亮，已完结环节翻转为对勾与绿色连杆。</p>
           </article>
         )}
 
-        {/* 14. 分段视图与全局尺度控制器 SegmentedControl（CDS 桌面扩展第 14 项） */}
         {show('form') && (
           <article className="fw2-comp-card">
             <div className="fw2-comp-head">
               <h3>
-                分段视图与尺度切换 <code>SegmentedControl</code>
+                分段视图切换器 <code>SegmentedControl</code>
               </h3>
-              <small>2–3 态同级视图瞬时切换</small>
+              <small>同级视图或全局尺度瞬时切换</small>
             </div>
             <div className="fw2-comp-stage">
-              <div className="fw2-seg" role="group" aria-label="全局尺度切换标本">
+              <div className="fw2-seg" role="group" aria-label="尺度分段切换标本">
                 <button type="button" aria-pressed={density === 'compact'} onClick={() => setDensity('compact')}>
-                  80% 紧凑档
+                  80% 紧凑
                 </button>
                 <button type="button" aria-pressed={density === 'standard'} onClick={() => setDensity('standard')}>
-                  85% 标准档
+                  85% 标准
                 </button>
                 <button type="button" aria-pressed={density === 'loose'} onClick={() => setDensity('loose')}>
-                  100% 舒展档
+                  100% 舒展
                 </button>
               </div>
               <small className="dw-muted">
-                当前预览档位：{density === 'compact' ? '80% 高密控制台' : density === 'standard' ? '85% 默认生产力尺度' : '100% 投屏关怀尺度'}
+                已选档位：{density === 'compact' ? '80% 高密运维档' : density === 'standard' ? '85% 标准工程档' : '100% 投屏关怀档'}
               </small>
             </div>
-            <p className="fw2-comp-rule">凹陷槽底 + 抬升滑块，切换即时生效无加载闪烁；选项严控在 2 至 4 项以内。</p>
+            <p className="fw2-comp-rule">凹陷槽底 + 抬升白块，2–4 个互斥视图单行瞬切无闪烁。</p>
           </article>
         )}
       </div>
@@ -1576,30 +1864,29 @@ function Artboard02Components({
 }
 
 /* ============================================================================
- * 画板 03：通用状态（10 种高拟真微缩屏幕，含暗色半透明遮罩弹窗还原）
+ * 画板 04：通用状态契约（10 种高拟真微缩屏幕）
  * ============================================================================ */
-function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
+function Artboard04UniversalStates({ standalone }: { standalone?: boolean }) {
   return (
     <div className="fw2-paper" data-fw-screen={standalone ? 'states' : undefined}>
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
-          <span className="fw2-eyebrow-pill">PageState · ErrorDialog · 全站统一状态组件</span>
+          <span className="fw2-eyebrow-pill">PageState · ErrorDialog · 三大系统统一异常恢复契约</span>
           <span className="fw2-chip" data-ok="true">
-            10 态完整覆盖 · 零错误码裸露
+            10 态全覆盖 · 零错误码裸露
           </span>
         </div>
         <h2 className="fw2-sheet-title">通用状态</h2>
         <p className="fw2-sheet-lead">
-          所有页面使用同一套页面状态与异常弹窗组件；界面文案绝不出现内部编号、英文枚举或 HTTP 状态码。提交相关的异常状态（409 并发冲突、超时结果不确定）只认服务端真实返回回执，严禁在前端臆测成功。
+          所有页面共用同一套状态与异常弹窗语义：界面绝不裸露内部编码、英文枚举或 HTTP 状态码；409 并发冲突与超时结果不确定态只认服务端真实回执，严禁诱导重复提交。
         </p>
       </header>
 
       <div className="fw2-states-grid">
-        {/* 1. 加载中 */}
         <article className="fw2-state-col">
           <div className="fw2-state-caption">
-            <strong>加载中</strong>
-            <small>骨架屏占位，避免闪现上一身份旧数据</small>
+            <strong>1. 加载中</strong>
+            <small>同构骨架占位，超 2 秒必给阶段进度</small>
           </div>
           <div className="fw2-phone-viewport" style={{ padding: '12px', gap: '9px' }}>
             <div className="fw2-skel-card">
@@ -1611,45 +1898,39 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
               <span className="fw2-skel-line" style={{ width: '54%' }} />
               <span className="fw2-skel-line" style={{ width: '75%' }} />
             </div>
-            <div className="fw2-skel-card">
-              <span className="fw2-skel-line" style={{ width: '68%' }} />
-              <span className="fw2-skel-line" style={{ width: '46%' }} />
-            </div>
-            <div className="dw-muted" style={{ textAlign: 'center', fontSize: '12px', marginTop: '4px' }}>
-              正在加载...
+            <div className="dw-muted" style={{ textAlign: 'center', fontSize: '12px', marginTop: 'auto' }}>
+              正在同步最新状态...
             </div>
           </div>
         </article>
 
-        {/* 2. 空列表 · 无数据 */}
         <article className="fw2-state-col">
           <div className="fw2-state-caption">
-            <strong>空列表 · 无数据</strong>
-            <small>只说明何时会有数据，不放无效按钮</small>
+            <strong>2. 空列表 · 无数据</strong>
+            <small>说明何时产生数据，不放无效按钮</small>
           </div>
           <div className="fw2-phone-viewport">
             <div className="fw2-phone-center">
               <span className="fw2-state-icon-circle">
                 <FileText size={18} />
               </span>
-              <strong>暂无待审单据</strong>
-              <p>成员提交新设计稿或补充提议后，待办事项会自动出现在这里。</p>
+              <strong>暂无待审记录</strong>
+              <p>成员发布新稿件或发起提议后，待处理项会自动汇总在此。</p>
             </div>
           </div>
         </article>
 
-        {/* 3. 空列表 · 筛选无结果 */}
         <article className="fw2-state-col">
           <div className="fw2-state-caption">
-            <strong>空列表 · 筛选无结果</strong>
-            <small>给出已应用条件数，可一键重置</small>
+            <strong>3. 空列表 · 筛选无结果</strong>
+            <small>写明已应用条件数，提供一键重置</small>
           </div>
           <div className="fw2-phone-viewport">
             <div className="fw2-phone-center">
               <span className="fw2-state-icon-circle">
                 <Search size={18} />
               </span>
-              <strong>没有符合条件的单据</strong>
+              <strong>没有符合条件的条目</strong>
               <p>已应用 2 个筛选条件</p>
               <button type="button" className="ep-button">
                 重置筛选
@@ -1658,11 +1939,10 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
           </div>
         </article>
 
-        {/* 4. 加载失败 */}
         <article className="fw2-state-col">
           <div className="fw2-state-caption">
-            <strong>加载失败</strong>
-            <small>可原地重试；不展示 502 / ECONN 错误码</small>
+            <strong>4. 加载失败</strong>
+            <small>可原地重试；不抛 502 / ECONN 代码</small>
           </div>
           <div className="fw2-phone-viewport">
             <div className="fw2-phone-center">
@@ -1670,7 +1950,7 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
                 <WifiOff size={18} />
               </span>
               <strong>加载失败</strong>
-              <p>网络不稳定，请检查连接后重试。</p>
+              <p>网络连接不稳定，请检查后重试。</p>
               <button type="button" className="ep-button ep-button--primary">
                 重新加载
               </button>
@@ -1678,11 +1958,10 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
           </div>
         </article>
 
-        {/* 5. 无权限 */}
         <article className="fw2-state-col">
           <div className="fw2-state-caption">
-            <strong>无权限</strong>
-            <small>不暴露内部原因码；指向平台支持</small>
+            <strong>5. 无权限</strong>
+            <small>不暴露资源存在性，指向申请路径</small>
           </div>
           <div className="fw2-phone-viewport">
             <div className="fw2-phone-center">
@@ -1690,7 +1969,7 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
                 <Lock size={18} />
               </span>
               <strong>无权查看</strong>
-              <p>当前账号没有该资源的访问权限。如需开通，请联系项目管理员。</p>
+              <p>当前身份暂无访问权限。如需开通，请联系项目管理员。</p>
               <button type="button" className="ep-button">
                 返回列表
               </button>
@@ -1698,18 +1977,17 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
           </div>
         </article>
 
-        {/* 6. 单据已被他人更新（暗色遮罩 + 居中白底弹窗） */}
         <article className="fw2-state-col">
           <div className="fw2-state-caption">
-            <strong>内容已被他人更新</strong>
-            <small>409 冲突：关闭旧弹窗、刷新、重新核对</small>
+            <strong>6. 内容已被他人更新</strong>
+            <small>409 冲突：半透明遮罩 + 刷新重核</small>
           </div>
           <div className="fw2-phone-viewport">
             <div className="fw2-phone-scrim">
               <div className="fw2-phone-dialog">
                 <RefreshCw size={20} style={{ color: 'var(--dw-info-ink)' }} />
                 <strong>单据内容已更新</strong>
-                <p>其他人刚刚修改了这份单据。请刷新后在最新基线上重新核对结果。</p>
+                <p>其他成员刚刚更新了此记录。请刷新后在最新基线上重新核对。</p>
                 <button type="button" className="ep-button" style={{ width: '100%', justifyContent: 'center', marginTop: '4px' }}>
                   刷新并重新核对
                 </button>
@@ -1718,11 +1996,10 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
           </div>
         </article>
 
-        {/* 7. 提交结果不确定（顶部警示 + 底部主色刷新 + 禁用原提交） */}
         <article className="fw2-state-col">
           <div className="fw2-state-caption">
-            <strong>提交结果不确定</strong>
-            <small>超时 / 断连 / 5xx：禁用提交，沿用原请求</small>
+            <strong>7. 提交结果不确定</strong>
+            <small>超时 / 断连：锁死原按钮防重提</small>
           </div>
           <div className="fw2-phone-viewport" style={{ padding: '10px', justifyContent: 'space-between', gap: '10px' }}>
             <div style={{ display: 'grid', gap: '8px' }}>
@@ -1732,12 +2009,12 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
               </div>
               <div className="fw2-skel-card" style={{ fontSize: '12px' }}>
                 <strong>确认签收 · 实核 11,800 张</strong>
-                <span className="dw-muted">提交结果待服务端确认</span>
+                <span className="dw-muted">等待服务端回执确认</span>
               </div>
             </div>
             <div style={{ display: 'grid', gap: '6px' }}>
               <button type="button" className="ep-button ep-button--primary" style={{ width: '100%', justifyContent: 'center' }}>
-                刷新单据回执
+                刷新核对回执
               </button>
               <button type="button" className="ep-button" disabled style={{ width: '100%', justifyContent: 'center' }}>
                 确认签收
@@ -1746,18 +2023,17 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
           </div>
         </article>
 
-        {/* 8. 单按钮错误弹窗（暗色遮罩 + 明确未保存边界） */}
         <article className="fw2-state-col">
           <div className="fw2-state-caption">
-            <strong>单按钮错误弹窗</strong>
-            <small>居中，仅「知道了」，讲清未保存边界</small>
+            <strong>8. 单按钮错误弹窗</strong>
+            <small>明确告知什么没保存、原有数据完好</small>
           </div>
           <div className="fw2-phone-viewport">
             <div className="fw2-phone-scrim">
               <div className="fw2-phone-dialog">
                 <AlertTriangle size={20} style={{ color: 'var(--dw-bad-ink)' }} />
-                <strong>附件上传失败</strong>
-                <p>网络中断，新增截图未保存。原有单据与表单内容没有任何变化。</p>
+                <strong>附件上传未完成</strong>
+                <p>连接中断，新增截图未保存。原有单据与已填内容没有任何变化。</p>
                 <button type="button" className="ep-button" style={{ width: '100%', justifyContent: 'center', marginTop: '4px' }}>
                   知道了
                 </button>
@@ -1766,16 +2042,15 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
           </div>
         </article>
 
-        {/* 9. 网络不稳定 */}
         <article className="fw2-state-col">
           <div className="fw2-state-caption">
-            <strong>网络不稳定</strong>
-            <small>顶部常驻提示条；网络恢复后自动消失</small>
+            <strong>9. 网络不稳定</strong>
+            <small>顶部常驻轻提示条，恢复后自动收起</small>
           </div>
           <div className="fw2-phone-viewport" style={{ gap: '10px' }}>
-            <div className="fw2-notice" data-tone="warn" style={{ borderRadius: 0, borderLeft: 0, borderRight: 0, borderTop: 0 }}>
+            <div className="fw2-notice" data-tone="warn" style={{ borderRadius: '11px 11px 0 0', borderLeft: 0, borderRight: 0, borderTop: 0 }}>
               <WifiOff aria-hidden="true" />
-              <span>网络不稳定，提交前请确认网络已恢复</span>
+              <span>网络不稳定，提交前请确认连接已恢复</span>
             </div>
             <div style={{ padding: '0 12px 12px', display: 'grid', gap: '9px' }}>
               <div className="fw2-skel-card">
@@ -1790,11 +2065,10 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
           </div>
         </article>
 
-        {/* 10. 操作成功提示 */}
         <article className="fw2-state-col">
           <div className="fw2-state-caption">
-            <strong>操作成功提示</strong>
-            <small>轻提示 2 秒自动消失，告知结果和剩余数量</small>
+            <strong>10. 操作成功轻回执</strong>
+            <small>2 秒自动消失，写明结果与剩余待办数</small>
           </div>
           <div className="fw2-phone-viewport" style={{ padding: '12px', justifyContent: 'space-between', gap: '8px' }}>
             <div className="fw2-skel-card">
@@ -1803,7 +2077,7 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
             </div>
             <div style={{ display: 'grid', placeItems: 'center' }}>
               <span className="fw2-toast-pill">
-                <Check size={14} /> 已签收 · 还剩 11 单
+                <Check size={14} /> 已签收 · 还剩 11 项
               </span>
             </div>
             <div className="fw2-skel-card">
@@ -1818,9 +2092,11 @@ function Artboard03UniversalStates({ standalone }: { standalone?: boolean }) {
 }
 
 /* ============================================================================
- * 全屏全景规范画布（#/design?project=...&framework=...&mode=canvas）
- * 一次展开 00 / 01 / 02 / 03 四张完整大画板，支持「全景四板横向并排」与「通栏长卷连读」！
+ * 100vw 大气五画板全景舞台（#/design?project=...&framework=...&mode=canvas）
+ * 融合 Claude Design 开放画板墙（便签导读卡 + 多板同屏）与 CDS「全部 N 屏 / 单屏 + 适应」控制体验！
  * ============================================================================ */
+type BoardKey = '00' | '01' | '02' | '03' | '04';
+
 export function FrameworkFullscreenCanvas() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -1828,8 +2104,11 @@ export function FrameworkFullscreenCanvas() {
   const fwId = params.get('framework') || 'FW-CDS-UI';
   const profile = profileOf(fwId);
 
-  const [layout, setLayout] = useState<'board' | 'scroll'>('board');
-  const [scale, setScale] = useState<'panorama' | 'full'>('panorama');
+  const [viewMode, setViewMode] = useState<'board' | 'single' | 'scroll'>('board');
+  const [boardScale, setBoardScale] = useState<'wall' | 'wide'>('wall');
+  const [focusedBoard, setFocusedBoard] = useState<BoardKey>('00');
+  const [agentFirst, setAgentFirst] = useState(false);
+  const [activeTier, setActiveTier] = useState<GovernanceTierId>(DEFAULT_ACTIVE_GOVERNANCE_TIER);
   const [metaGovOpen, setMetaGovOpen] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
@@ -1850,14 +2129,25 @@ export function FrameworkFullscreenCanvas() {
     setParams(next);
   };
 
-  const jumpToArtboard = (id: string) => {
-    const node = document.getElementById(id);
-    node?.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'start' });
+  const openSingleBoard = (no: BoardKey) => {
+    setFocusedBoard(no);
+    setViewMode('single');
+    stageRef.current?.scrollTo({ top: 0, left: 0 });
   };
 
   const exitCanvas = () => {
     navigate(`/design?project=${encodeURIComponent(projectId)}&framework=${encodeURIComponent(fwId)}&tab=overview`);
   };
+
+  const boards: Array<{ no: BoardKey; render: () => JSX.Element }> = [
+    { no: '00', render: () => <Artboard00Home profile={profile} showAgentFirst={agentFirst} /> },
+    { no: '01', render: () => <Artboard01Principles profile={profile} /> },
+    { no: '02', render: () => <Artboard02DesignSpec profile={profile} /> },
+    { no: '03', render: () => <Artboard03Components profile={profile} /> },
+    { no: '04', render: () => <Artboard04UniversalStates /> },
+  ];
+
+  const visibleBoards = viewMode === 'single' ? boards.filter(b => b.no === focusedBoard) : boards;
 
   return (
     <main className="fw2-canvas-page" data-fw-screen="canvas">
@@ -1867,80 +2157,128 @@ export function FrameworkFullscreenCanvas() {
             <ArrowLeft size={14} />
             返回工作台
           </button>
-          <select
-            className="fw2-studio-select"
-            aria-label="切换全屏查阅的设计框架"
-            value={profile.id}
-            onChange={e => changeFramework(e.target.value)}
-          >
-            <option value="FW-CDS-UI">FW-CDS-UI v3 · CDS 公共界面规范（4 画板全集）</option>
-            <option value="FW-FIELD-MOBILE">FW-FIELD-MOBILE v2 · 标识助手移动端规范（参照原稿全集）</option>
-            <option value="FW-DATA-CANVAS">FW-DATA-CANVAS v1 · 自由画布与演示舞台扩展规范</option>
-          </select>
-        </div>
 
-        <nav className="fw2-studio-center" aria-label="画板快速定位">
-          <button type="button" className="ep-button" onClick={() => jumpToArtboard('artboard-00')}>
-            00 原则与架构
-          </button>
-          <button type="button" className="ep-button" onClick={() => jumpToArtboard('artboard-01')}>
-            01 设计规范
-          </button>
-          <button type="button" className="ep-button" onClick={() => jumpToArtboard('artboard-02')}>
-            02 组件 (14)
-          </button>
-          <button type="button" className="ep-button" onClick={() => jumpToArtboard('artboard-03')}>
-            03 通用状态 (10)
-          </button>
-        </nav>
-
-        <div className="fw2-studio-right">
-          <div className="fw2-seg" role="group" aria-label="全屏阅读排布">
+          {/* 三大真实系统一键切换（MAP / CDS / LLMGW + 移动参照） */}
+          <div className="fw2-seg" role="group" aria-label="切换系统设计框架">
             <button
               type="button"
-              data-testid="canvas-layout-board"
-              aria-pressed={layout === 'board'}
-              onClick={() => setLayout('board')}
+              data-testid="canvas-sys-FW-CDS-UI"
+              aria-pressed={profile.id === 'FW-CDS-UI'}
+              onClick={() => changeFramework('FW-CDS-UI')}
             >
-              <Columns2 size={13} style={{ marginRight: '4px', display: 'inline' }} />
-              全景四板并排
+              CDS 交付平台
             </button>
             <button
               type="button"
-              data-testid="canvas-layout-scroll"
-              aria-pressed={layout === 'scroll'}
-              onClick={() => setLayout('scroll')}
+              data-testid="canvas-sys-FW-MAP-ADMIN"
+              aria-pressed={profile.id === 'FW-MAP-ADMIN'}
+              onClick={() => changeFramework('FW-MAP-ADMIN')}
             >
-              <Rows3 size={13} style={{ marginRight: '4px', display: 'inline' }} />
-              通栏长卷连读
+              MAP 产品平台
+            </button>
+            <button
+              type="button"
+              data-testid="canvas-sys-FW-LLMGW"
+              aria-pressed={profile.id === 'FW-LLMGW'}
+              onClick={() => changeFramework('FW-LLMGW')}
+            >
+              LLMGW 模型网关
+            </button>
+            <button
+              type="button"
+              data-testid="canvas-sys-FW-FIELD-MOBILE"
+              aria-pressed={profile.id === 'FW-FIELD-MOBILE'}
+              onClick={() => changeFramework('FW-FIELD-MOBILE')}
+            >
+              移动参照稿
+            </button>
+          </div>
+        </div>
+
+        <div className="fw2-studio-right">
+          {/* 类似 CDS 顶栏的「单板 / 全部 5 板 + 适应画布 / 宽幅」控制器 */}
+          <div className="fw2-seg" role="group" aria-label="画板陈列模式">
+            <button
+              type="button"
+              data-testid="canvas-view-board"
+              aria-pressed={viewMode === 'board'}
+              onClick={() => setViewMode('board')}
+            >
+              <LayoutGrid size={13} style={{ display: 'inline', marginRight: '4px', verticalAlign: '-2px' }} />
+              全部 5 板
+            </button>
+            <button
+              type="button"
+              data-testid="canvas-view-single"
+              aria-pressed={viewMode === 'single'}
+              onClick={() => setViewMode('single')}
+            >
+              单板精读
+            </button>
+            <button
+              type="button"
+              data-testid="canvas-view-scroll"
+              aria-pressed={viewMode === 'scroll'}
+              onClick={() => setViewMode('scroll')}
+            >
+              <Rows3 size={13} style={{ display: 'inline', marginRight: '4px', verticalAlign: '-2px' }} />
+              长卷连读
             </button>
           </div>
 
-          {layout === 'board' && (
-            <div className="fw2-seg" role="group" aria-label="并排画板宽幅">
-              <button type="button" aria-pressed={scale === 'panorama'} onClick={() => setScale('panorama')}>
-                双板同屏
+          {viewMode === 'board' && (
+            <div className="fw2-seg" role="group" aria-label="画板尺度适应">
+              <button
+                type="button"
+                data-testid="canvas-scale-wall"
+                aria-pressed={boardScale === 'wall'}
+                onClick={() => setBoardScale('wall')}
+              >
+                <Columns2 size={13} style={{ display: 'inline', marginRight: '4px', verticalAlign: '-2px' }} />
+                适应同屏
               </button>
-              <button type="button" aria-pressed={scale === 'full'} onClick={() => setScale('full')}>
-                宽幅原寸
+              <button
+                type="button"
+                data-testid="canvas-scale-wide"
+                aria-pressed={boardScale === 'wide'}
+                onClick={() => setBoardScale('wide')}
+              >
+                100% 宽幅
               </button>
             </div>
           )}
 
-          <button type="button" className="ep-button" onClick={toggleTheme}>
-            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-            {theme === 'dark' ? '切浅色纸面' : '切深色画板'}
-          </button>
+          {viewMode === 'single' && (
+            <div className="fw2-seg" role="group" aria-label="选择精读画板">
+              {(['00', '01', '02', '03', '04'] as const).map(no => (
+                <button key={no} type="button" aria-pressed={focusedBoard === no} onClick={() => setFocusedBoard(no)}>
+                  {no}
+                </button>
+              ))}
+            </div>
+          )}
 
           <button
             type="button"
             className="ep-button"
-            data-testid="canvas-open-meta-gov"
-            aria-expanded={metaGovOpen}
-            onClick={() => setMetaGovOpen(true)}
+            data-testid="toggle-agent-view"
+            aria-pressed={agentFirst}
+            onClick={() => setAgentFirst(v => !v)}
           >
-            <ShieldCheck size={14} />
-            约束机制
+            <Bot size={14} />
+            {agentFirst ? 'Agent 契约置顶' : '人 + Agent'}
+          </button>
+
+          {/* 显式展示当前生效约束等级（默认【宽松】） */}
+          <ConstraintTriggerButton
+            activeTier={activeTier}
+            testId="canvas-open-meta-gov"
+            onClick={() => setMetaGovOpen(true)}
+          />
+
+          <button type="button" className="ep-button" onClick={toggleTheme} aria-label="切换画布主题">
+            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+            {theme === 'dark' ? '浅色' : '深色'}
           </button>
         </div>
       </header>
@@ -1971,61 +2309,68 @@ export function FrameworkFullscreenCanvas() {
           setGrabbing(false);
         }}
       >
+        {/* 直接印在开放画布上的无外框大气总标题与系统宣言 */}
+        <section className="fw2-canvas-thesis" aria-label="当前系统设计框架总览宣言">
+          <div className="fw2-canvas-thesis-top">
+            <span className="fw2-canvas-index-box">{profile.id}</span>
+            <h1 data-testid="canvas-hero-title">{profile.canvasHeroTitle}</h1>
+            {profile.aestheticKeywords.map(tag => (
+              <span key={tag} className="fw2-chip">
+                {tag}
+              </span>
+            ))}
+          </div>
+          <p>{profile.canvasHeroThesis}</p>
+        </section>
+
         <div
           data-testid="canvas-track"
-          data-layout={layout}
-          data-scale={layout === 'board' ? scale : 'scroll'}
-          className={layout === 'board' ? 'fw2-board-track' : 'fw2-scroll-track'}
+          data-layout={viewMode}
+          data-scale={viewMode === 'board' ? boardScale : viewMode}
+          className={
+            viewMode === 'board' ? 'fw2-board-track' : viewMode === 'single' ? 'fw2-single-track' : 'fw2-scroll-track'
+          }
         >
-          <section id="artboard-00" className="fw2-artboard-col" aria-label="00 交互原则与信息架构">
-            <div className="fw2-artboard-float-head">
-              <span className="fw2-artboard-float-title">
-                <span className="fw2-artboard-float-no">00</span> 交互原则与信息架构
-              </span>
-              <span className="fw2-chip">10 大板块完整契约</span>
-            </div>
-            <Artboard00Principles profile={profile} />
-          </section>
-
-          <section id="artboard-01" className="fw2-artboard-col" aria-label="01 设计规范">
-            <div className="fw2-artboard-float-head">
-              <span className="fw2-artboard-float-title">
-                <span className="fw2-artboard-float-no">01</span> 设计规范
-              </span>
-              <span className="fw2-chip">20 色令牌 · 9 态对照 · 32 图标</span>
-            </div>
-            <Artboard01DesignSpec profile={profile} />
-          </section>
-
-          <section id="artboard-02" className="fw2-artboard-col" aria-label="02 组件">
-            <div className="fw2-artboard-float-head">
-              <span className="fw2-artboard-float-title">
-                <span className="fw2-artboard-float-no">02</span> 组件
-              </span>
-              <span className="fw2-chip">14 类真实 DOM 活标本</span>
-            </div>
-            <Artboard02Components profile={profile} />
-          </section>
-
-          <section id="artboard-03" className="fw2-artboard-col" aria-label="03 通用状态">
-            <div className="fw2-artboard-float-head">
-              <span className="fw2-artboard-float-title">
-                <span className="fw2-artboard-float-no">03</span> 通用状态
-              </span>
-              <span className="fw2-chip">10 态微缩屏与冲突防重提</span>
-            </div>
-            <Artboard03UniversalStates />
-          </section>
+          {visibleBoards.map(({ no, render }) => {
+            const brief = profile.artboardBriefs[no];
+            return (
+              <section key={no} id={`artboard-${no}`} className="fw2-artboard-col" aria-label={`${no} ${brief.shortTitle}`}>
+                <div className="fw2-artboard-float-head">
+                  <span className="fw2-artboard-float-title">
+                    <span className="fw2-artboard-pill-no">{no}</span>
+                    {brief.shortTitle}
+                  </span>
+                  {viewMode === 'board' ? (
+                    <button type="button" className="ep-link" onClick={() => openSingleBoard(no)}>
+                      单板精读
+                    </button>
+                  ) : viewMode === 'single' ? (
+                    <button type="button" className="ep-button" onClick={() => setViewMode('board')}>
+                      返回全部 5 板
+                    </button>
+                  ) : null}
+                </div>
+                <StickyArtboardBriefCard brief={brief} />
+                {render()}
+              </section>
+            );
+          })}
         </div>
       </div>
 
-      <MetaGovernanceDialog open={metaGovOpen} onClose={() => setMetaGovOpen(false)} />
+      <MetaGovernanceDialog
+        open={metaGovOpen}
+        activeTier={activeTier}
+        onChangeActiveTier={setActiveTier}
+        onClose={() => setMetaGovOpen(false)}
+      />
     </main>
   );
 }
 
 /* ============================================================================
- * 框架总览主屏（?view=frameworks）：聚焦设计框架本身！三级约束默认隐藏，点击才查看！
+ * 框架总览主屏（?view=frameworks）：
+ * 同台陈列 MAP · CDS · LLMGW 三大真实系统框架（带顶部实时外壳快照），并展示它们如何相得益彰！
  * ============================================================================ */
 export function DesignFrameworkHub({
   frameworks,
@@ -2039,6 +2384,7 @@ export function DesignFrameworkHub({
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const projectId = params.get('project') || 'star-portal';
+  const [activeTier, setActiveTier] = useState<GovernanceTierId>(DEFAULT_ACTIVE_GOVERNANCE_TIER);
   const [metaGovOpen, setMetaGovOpen] = useState(false);
   const [tierFilter, setTierFilter] = useState<GovernanceTierId | 'all'>('all');
   const bindings = INITIAL_GOVERNANCE_BINDINGS;
@@ -2048,26 +2394,27 @@ export function DesignFrameworkHub({
     navigate(`/design?project=${encodeURIComponent(projectId)}&framework=${encodeURIComponent(fwId)}&mode=canvas`);
   };
 
+  /* 优先呈现三大核心系统框架（CDS、MAP、LLMGW），再附移动现场参照框架 */
+  const orderedFrameworks = [...frameworks].sort((a, b) => {
+    const order = [...PRIMARY_SYSTEM_FRAMEWORK_IDS, 'FW-FIELD-MOBILE'];
+    return order.indexOf(a.id as never) - order.indexOf(b.id as never);
+  });
+
   return (
     <div className="fw2-root" data-fw-screen="hub">
       <div className="fw2-toolbar-row">
         <div className="fw2-toolbar-heading">
-          <strong>项目已登记设计框架（每套完整交付 00–03 四张规范大画板）</strong>
+          <strong>三大核心系统设计框架体系（MAP 产品平台 · CDS 交付平台 · LLMGW 模型网关）</strong>
           <span className="dw-muted">
-            推荐点击「全屏画布总览」一次横向铺开全部规范画板阅读，免去逐个点开页签来回切换。
+            既是给人一眼认出系统气质的实时视觉画册，也是给智能体零偏差落稿的机器契约；三套框架共享底层铁律又各具辨识度。
           </span>
         </div>
         <div className="fw2-btn-row">
-          <button
-            type="button"
-            className="ep-button"
-            data-testid="hub-open-meta-gov"
-            aria-expanded={metaGovOpen}
+          <ConstraintTriggerButton
+            activeTier={activeTier}
+            testId="hub-open-meta-gov"
             onClick={() => setMetaGovOpen(true)}
-          >
-            <ShieldCheck size={14} />
-            约束机制（框架的框架）
-          </button>
+          />
           <button
             type="button"
             className="ep-button ep-button--primary"
@@ -2075,15 +2422,15 @@ export function DesignFrameworkHub({
             onClick={() => openCanvas('FW-CDS-UI')}
           >
             <Maximize2 size={14} />
-            全屏展开规范画布
+            打开全屏五画板工作台
           </button>
         </div>
       </div>
 
-      {/* 已登记设计框架画廊（主屏第一视觉核心） */}
-      <section className="fw2-sec" aria-label="项目已登记设计框架">
+      {/* 三大核心系统框架并列主卡（每张顶部直接带实时系统外壳快照！） */}
+      <section className="fw2-sec" aria-label="三大系统设计框架卡片">
         <div className="fw2-fw-gallery">
-          {frameworks.map(fw => {
+          {orderedFrameworks.slice(0, 3).map(fw => {
             const latest = fw.versions.at(-1)!;
             const prof = profileOf(fw.id);
             const usedCount = frameworkUses(fw.id, designs).length;
@@ -2094,32 +2441,40 @@ export function DesignFrameworkHub({
                   <FrameworkBadge id={fw.id} version={latest.version} compact />
                   <FrameworkStatus revision={latest} />
                 </div>
-                <FrameworkPreview material={latest.material} />
+
+                {/* 顶部直接展示该系统的实时外壳快照，1 秒认出是谁的框架！ */}
+                <LiveSystemShellSnapshot profile={prof} compact />
+
                 <div>
                   <h3>{latest.title}</h3>
-                  <p style={{ marginTop: '4px' }}>{prof.summary00}</p>
+                  <p style={{ marginTop: '4px' }}>{prof.humanRecognitionOneLiner}</p>
                 </div>
-                <div className="fw2-fw-pillars" aria-label="直达具体画板">
+
+                <div className="fw2-btn-row">
+                  <span className="fw2-chip">壳标记: {prof.agentManifest.shellMarker}</span>
+                  <span className="fw2-chip">{prof.agentManifest.repoModule}</span>
+                </div>
+
+                <div className="fw2-fw-pillars" aria-label="直达框架分板">
                   <button type="button" className="ep-button" onClick={() => onSelectFramework(fw.id, 'overview')}>
-                    00 原则架构
+                    00 实时截图首页
+                  </button>
+                  <button type="button" className="ep-button" onClick={() => onSelectFramework(fw.id, 'principles')}>
+                    01 原则架构
                   </button>
                   <button type="button" className="ep-button" onClick={() => onSelectFramework(fw.id, 'tokens')}>
-                    01 设计规范
+                    02 设计规范
                   </button>
                   <button type="button" className="ep-button" onClick={() => onSelectFramework(fw.id, 'components')}>
-                    02 组件 (14)
-                  </button>
-                  <button type="button" className="ep-button" onClick={() => onSelectFramework(fw.id, 'states')}>
-                    03 通用状态 (10)
+                    03 组件 (14)
                   </button>
                 </div>
+
                 <div className="fw2-fw-foot">
-                  <span>
-                    {prof.targetEnv} · {Math.max(usedCount, boundCount)} 处引用
-                  </span>
+                  <span>{Math.max(usedCount, boundCount)} 处模块/稿件引用</span>
                   <button type="button" className="ep-button ep-button--primary" onClick={() => openCanvas(fw.id)}>
                     <Maximize2 size={13} />
-                    全屏画布总览
+                    全屏五画板
                   </button>
                 </div>
               </article>
@@ -2128,10 +2483,51 @@ export function DesignFrameworkHub({
         </div>
       </section>
 
-      {/* 紧凑采用速览台账（不放三大约束巨卡，仅提供轻量筛选胶囊） */}
+      {/* 三大系统如何相得益彰：生态设计基因与智能体契约对照表 */}
+      <section className="fw2-sec" aria-label="三大系统设计基因与协同分工对照">
+        <div className="fw2-sec-head">
+          <div className="fw2-sec-heading-stack">
+            <h2 className="fw2-sec-title">三大系统如何相得益彰：MAP × CDS × LLMGW 设计基因与边界对照</h2>
+            <p className="fw2-sec-sub">拒绝千篇一律套同一张后台模板；三套系统按业务心智差异化分工，同时严守同一套无障碍、脱敏审计与可观测底线。</p>
+          </div>
+          {orderedFrameworks[3] && (
+            <button type="button" className="ep-button" onClick={() => openCanvas('FW-FIELD-MOBILE')}>
+              查看移动端参照基线（FW-FIELD-MOBILE）
+            </button>
+          )}
+        </div>
+        <div className="fw2-table-wrap">
+          <table className="fw2-table">
+            <thead>
+              <tr>
+                <th scope="col">对比维度</th>
+                <th scope="col">MAP 产品平台（FW-MAP-ADMIN）</th>
+                <th scope="col">CDS 交付平台（FW-CDS-UI）</th>
+                <th scope="col">LLMGW 模型网关（FW-LLMGW）</th>
+                <th scope="col">全仓共用工程不变量</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ECOSYSTEM_SYNERGY_ROWS.map(row => (
+                <tr key={row.dimension}>
+                  <td>
+                    <strong>{row.dimension}</strong>
+                  </td>
+                  <td>{row.mapSpec}</td>
+                  <td>{row.cdsSpec}</td>
+                  <td>{row.llmgwSpec}</td>
+                  <td className="dw-muted">{row.sharedInvariant}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 模块与稿件绑定台账 */}
       <section className="fw2-sec" aria-label="模块与稿件框架采用速览">
         <div className="fw2-sec-head">
-          <h2 className="fw2-sec-title">模块与稿件绑定速览 ({filteredBindings.length})</h2>
+          <h2 className="fw2-sec-title">跨系统模块与稿件绑定速览 ({filteredBindings.length})</h2>
           <div className="fw2-seg" role="group" aria-label="按约束等级过滤绑定">
             <button type="button" aria-pressed={tierFilter === 'all'} onClick={() => setTierFilter('all')}>
               全部 ({bindings.length})
@@ -2156,10 +2552,10 @@ export function DesignFrameworkHub({
           <table className="fw2-table">
             <thead>
               <tr>
-                <th scope="col">模块 / 稿件</th>
+                <th scope="col">所属系统与模块</th>
                 <th scope="col">绑定框架（含并行）</th>
-                <th scope="col">采用约束</th>
-                <th scope="col">增补 / 提议 / 局部重构</th>
+                <th scope="col">当前约束</th>
+                <th scope="col">门禁状态 · 增补 / 重构说明</th>
                 <th scope="col">操作</th>
               </tr>
             </thead>
@@ -2201,18 +2597,24 @@ export function DesignFrameworkHub({
         </div>
       </section>
 
-      <MetaGovernanceDialog open={metaGovOpen} onClose={() => setMetaGovOpen(false)} />
+      <MetaGovernanceDialog
+        open={metaGovOpen}
+        activeTier={activeTier}
+        onChangeActiveTier={setActiveTier}
+        onClose={() => setMetaGovOpen(false)}
+      />
     </div>
   );
 }
 
 /* ============================================================================
- * 采用与绑定页（?tab=adoption）：主屏直接展示台账，三级约束机制默认收起，点击查看！
+ * 采用与绑定页（?tab=adoption）
  * ============================================================================ */
 function GovernanceAndAdoptionView({
   framework,
   allFrameworks,
   bindings,
+  activeTier,
   onSaveBinding,
   onOpenProposalModal,
   onOpenMetaGov,
@@ -2220,6 +2622,7 @@ function GovernanceAndAdoptionView({
   framework: Framework;
   allFrameworks: Framework[];
   bindings: ModuleGovernanceBinding[];
+  activeTier: GovernanceTierId;
   onSaveBinding: (updated: ModuleGovernanceBinding) => void;
   onOpenProposalModal: (fromDesign?: string) => void;
   onOpenMetaGov: () => void;
@@ -2258,8 +2661,8 @@ function GovernanceAndAdoptionView({
       draftTier === 'strict'
         ? '严格门禁已启用 · 锁定单一框架零越界，未覆盖诉求统一走补充框架提议'
         : draftTier === 'standard'
-          ? `标准门禁已启用 · 根令牌不可覆盖，已登记 ${nextSupplements.length} 项模块专属增补`
-          : `宽松规劝模式 · 并行 ${1 + nextParallel.length} 套框架，框架作为审美引导不阻断局部重构`;
+          ? `标准门禁已启用 · 外壳与根令牌不可覆盖，已登记 ${nextSupplements.length} 项模块专属增补`
+          : `宽松规劝模式 · 并行 ${1 + nextParallel.length} 套系统框架，框架作为审美引导不阻断局部重构`;
 
     const next: ModuleGovernanceBinding = {
       ...editing,
@@ -2306,10 +2709,11 @@ function GovernanceAndAdoptionView({
           </div>
         </div>
         <div className="fw2-btn-row">
-          <button type="button" className="ep-button" data-testid="adoption-open-meta-gov" onClick={onOpenMetaGov}>
-            <ShieldCheck size={14} />
-            查看三级约束机制（框架的框架）
-          </button>
+          <ConstraintTriggerButton
+            activeTier={activeTier}
+            testId="adoption-open-meta-gov"
+            onClick={onOpenMetaGov}
+          />
           <button type="button" className="ep-button" onClick={() => onOpenProposalModal()}>
             补充框架提议
           </button>
@@ -2322,7 +2726,7 @@ function GovernanceAndAdoptionView({
             <tr>
               <th scope="col">对象与版本</th>
               <th scope="col">主框架与并行框架</th>
-              <th scope="col">外层约束</th>
+              <th scope="col">当前约束</th>
               <th scope="col">门禁状态 · 增补清单 / 重构范围</th>
               <th scope="col">负责人</th>
               <th scope="col">操作</th>
@@ -2388,7 +2792,6 @@ function GovernanceAndAdoptionView({
         </table>
       </div>
 
-      {/* 配置单个模块的外层约束弹窗 */}
       {editing && (
         <Dialog open onOpenChange={open => !open && setEditing(null)}>
           <DialogContent className="dw-modal dw-surface fw2-modal-box" aria-label="配置框架外层约束">
@@ -2426,7 +2829,7 @@ function GovernanceAndAdoptionView({
                 <ShieldCheck aria-hidden="true" />
                 <div>
                   <strong>严格模式零越界保护已开启：</strong>
-                  自动锁定单一框架并关闭局部覆盖。遇到框架未包含的组件或状态时，请直接发起「补充框架提议」。
+                  自动锁定单一系统框架并禁止覆盖。遇到框架未包含的场景时，请直接发起「补充框架提议」。
                   <div style={{ marginTop: '6px' }}>
                     <button
                       type="button"
@@ -2446,7 +2849,7 @@ function GovernanceAndAdoptionView({
 
             {draftTier === 'standard' && (
               <label>
-                模块专属增补声明（框架未覆盖部分允许增补，既有框架规范不可覆盖，以分号分隔）
+                模块专属增补声明（框架未覆盖部分允许增补，既有框架不可覆盖，以分号分隔）
                 <textarea
                   value={draftSupplement}
                   onChange={e => setDraftSupplement(e.target.value)}
@@ -2458,7 +2861,7 @@ function GovernanceAndAdoptionView({
             {draftTier === 'loose' && (
               <>
                 <div>
-                  <span style={{ fontSize: '13px', fontWeight: 600 }}>并行绑定多套框架（宽松模式专属）</span>
+                  <span style={{ fontSize: '13px', fontWeight: 600 }}>并行绑定多套系统框架（宽松模式专属）</span>
                   <div className="fw2-check-list" style={{ marginTop: '5px' }}>
                     {otherFrameworks.map(fwId => (
                       <label key={fwId} className="fw2-check-row">
@@ -2469,19 +2872,19 @@ function GovernanceAndAdoptionView({
                           onChange={() => toggleParallel(fwId)}
                         />
                         <span>
-                          并行引入 <code>{fwId}</code>（{FRAMEWORK_PROFILES[fwId]?.targetEnv ?? '扩展框架'}）
+                          并行引入 <code>{fwId}</code>（{FRAMEWORK_PROFILES[fwId]?.systemName ?? '扩展框架'}）
                         </span>
                       </label>
                     ))}
                   </div>
                 </div>
                 <label>
-                  框架细节调整或局部重构范围说明（框架作为引导与规劝，不阻断交付）
+                  框架细节调整或局部重构范围说明（框架作为审美引导与规劝，不阻断交付）
                   <textarea
                     data-testid="loose-refactor-input"
                     value={draftRefactor}
                     onChange={e => setDraftRefactor(e.target.value)}
-                    placeholder="例如：重构常规居中容器为全屏自由画布，四角采用空闲自动退隐悬浮工具条"
+                    placeholder="例如：重构单页签容器为 100vw 全屏五画板画廊舞台"
                   />
                 </label>
               </>
@@ -2626,13 +3029,16 @@ function ProposalsAndHistoryView({
   );
 }
 
-/* 保留旧接口导出供稿件规范抽屉调用 */
+/* 保留旧导出供稿件规范抽屉调用 */
 export function DesignMaterialView({ material, tab }: { material: DesignMaterial; tab: DesignMaterialKey }) {
   if (tab === 'tokens') {
-    return <Artboard01DesignSpec profile={FRAMEWORK_PROFILES['FW-CDS-UI']} />;
+    return <Artboard02DesignSpec profile={FRAMEWORK_PROFILES['FW-CDS-UI']} />;
   }
   if (tab === 'components') {
-    return <Artboard02Components profile={FRAMEWORK_PROFILES['FW-CDS-UI']} />;
+    return <Artboard03Components profile={FRAMEWORK_PROFILES['FW-CDS-UI']} />;
+  }
+  if (tab === 'skeleton') {
+    return <Artboard00Home profile={FRAMEWORK_PROFILES['FW-CDS-UI']} />;
   }
   const detail = material[tab];
   if (!detail) return <p className="dw-placeholder">没有附加{materialNames[tab]}。</p>;
@@ -2661,11 +3067,12 @@ export function DesignFrameworkView({
   const navigate = useNavigate();
   const [copied, setCopied] = useState(false);
   const [showCli, setShowCli] = useState(false);
+  const [activeTier, setActiveTier] = useState<GovernanceTierId>(DEFAULT_ACTIVE_GOVERNANCE_TIER);
   const [metaGovOpen, setMetaGovOpen] = useState(false);
   const [bindings, setBindings] = useState<ModuleGovernanceBinding[]>(INITIAL_GOVERNANCE_BINDINGS);
   const [proposals, setProposals] = useState<FrameworkProposalItem[]>(INITIAL_FRAMEWORK_PROPOSALS);
   const [proposalModalOpen, setProposalModalOpen] = useState(false);
-  const [propPillar, setPropPillar] = useState<FrameworkProposalItem['pillar']>('02 组件规范');
+  const [propPillar, setPropPillar] = useState<FrameworkProposalItem['pillar']>('00 外壳与截图');
   const [propFrom, setPropFrom] = useState('DSN-AC303（严格模式）');
   const [propTitle, setPropTitle] = useState('');
   const [propSummary, setPropSummary] = useState('');
@@ -2680,13 +3087,13 @@ export function DesignFrameworkView({
             projectId: framework.projectId,
             versions: [
               {
-                version: id === 'FW-FIELD-MOBILE' ? 2 : 1,
-                title: id === 'FW-FIELD-MOBILE' ? '标识助手 · 移动端现场作业设计框架' : '自由画布与演示舞台扩展框架',
+                version: id === 'FW-MAP-ADMIN' ? 4 : 2,
+                title: FRAMEWORK_PROFILES[id]?.systemName ?? id,
                 sourceCommit: '20fd404f2d70487d758dd3a788e2c04b057ae3b1',
-                at: '2026-12-12T10:00:00.000Z',
+                at: '2026-12-13T02:00:00.000Z',
                 by: '林岚',
                 material: {},
-                adoption: { at: '2026-12-12T11:00:00.000Z', by: '林岚' },
+                adoption: { at: '2026-12-13T02:05:00.000Z', by: '林岚' },
               },
             ],
           },
@@ -2696,9 +3103,9 @@ export function DesignFrameworkView({
   const latest = framework.versions.at(-1)!;
   const current = revision ?? latest;
   const profile = profileOf(framework.id);
-  const normalizedTab: FrameworkTab = tab === 'skeleton' || tab === 'rules' ? 'overview' : tab;
+  const normalizedTab: FrameworkTab = tab === 'skeleton' ? 'overview' : tab === 'rules' ? 'principles' : tab;
   const pendingProposals = proposals.filter(p => p.status === 'pending').length;
-  const cli = `cdscli design scaffold --framework ${framework.id} --framework-version ${current.version} --dir design/new-draft --title "新稿件"`;
+  const cli = profile.agentManifest.scaffoldCli;
 
   const switchFramework = (nextId: string) => {
     const next = new URLSearchParams(params);
@@ -2750,34 +3157,33 @@ export function DesignFrameworkView({
           <p className="fw2-head-sub">
             {profile.subtitle} ·{' '}
             <Link className="ep-link" to={`/design?project=${encodeURIComponent(framework.projectId)}&view=frameworks`}>
-              返回框架列表
+              返回三大系统框架总览
             </Link>
           </p>
         </div>
 
         <div className="fw2-head-actions">
-          <select aria-label="切换查看框架" value={framework.id} onChange={e => switchFramework(e.target.value)}>
-            <option value="FW-CDS-UI">FW-CDS-UI · CDS 公共界面框架</option>
-            <option value="FW-FIELD-MOBILE">FW-FIELD-MOBILE · 标识助手移动端框架</option>
-            <option value="FW-DATA-CANVAS">FW-DATA-CANVAS · 自由画布扩展框架</option>
+          <select aria-label="切换查看系统框架" value={framework.id} onChange={e => switchFramework(e.target.value)}>
+            <option value="FW-CDS-UI">FW-CDS-UI v3 · CDS 自动交付平台框架</option>
+            <option value="FW-MAP-ADMIN">FW-MAP-ADMIN v4 · MAP 产品协作平台框架</option>
+            <option value="FW-LLMGW">FW-LLMGW v2 · LLMGW 统一模型网关框架</option>
+            <option value="FW-FIELD-MOBILE">FW-FIELD-MOBILE v2 · 标识助手移动端参照框架</option>
           </select>
-          <button
-            type="button"
-            className="ep-button"
-            data-testid="detail-open-meta-gov"
-            aria-expanded={metaGovOpen}
+
+          <ConstraintTriggerButton
+            activeTier={activeTier}
+            testId="detail-open-meta-gov"
             onClick={() => setMetaGovOpen(true)}
-          >
-            <ShieldCheck size={14} />
-            约束机制
-          </button>
+          />
+
           <button type="button" className="ep-button" aria-expanded={showCli} onClick={() => setShowCli(v => !v)}>
             <Terminal size={14} />
-            脚手架
+            Agent 脚手架
           </button>
+
           <button type="button" className="ep-button ep-button--primary" data-testid="detail-open-canvas" onClick={openCanvas}>
             <Maximize2 size={14} />
-            全屏展开全部规范
+            全屏五画板工作台
           </button>
         </div>
       </header>
@@ -2797,7 +3203,7 @@ export function DesignFrameworkView({
               setCopied(true);
             }}
           >
-            <Copy />
+            <Copy size={13} />
             {copied ? '已复制命令' : '复制命令'}
           </button>
         </div>
@@ -2822,15 +3228,17 @@ export function DesignFrameworkView({
       </nav>
 
       <div style={{ marginTop: '14px' }}>
-        {normalizedTab === 'overview' && <Artboard00Principles profile={profile} standalone />}
-        {normalizedTab === 'tokens' && <Artboard01DesignSpec profile={profile} standalone />}
-        {normalizedTab === 'components' && <Artboard02Components profile={profile} standalone />}
-        {normalizedTab === 'states' && <Artboard03UniversalStates standalone />}
+        {normalizedTab === 'overview' && <Artboard00Home profile={profile} standalone />}
+        {normalizedTab === 'principles' && <Artboard01Principles profile={profile} standalone />}
+        {normalizedTab === 'tokens' && <Artboard02DesignSpec profile={profile} standalone />}
+        {normalizedTab === 'components' && <Artboard03Components profile={profile} standalone />}
+        {normalizedTab === 'states' && <Artboard04UniversalStates standalone />}
         {normalizedTab === 'adoption' && (
           <GovernanceAndAdoptionView
             framework={framework}
             allFrameworks={allFrameworks}
             bindings={bindings}
+            activeTier={activeTier}
             onSaveBinding={updated => setBindings(prev => prev.map(row => (row.id === updated.id ? updated : row)))}
             onOpenProposalModal={openProposalModal}
             onOpenMetaGov={() => setMetaGovOpen(true)}
@@ -2848,9 +3256,13 @@ export function DesignFrameworkView({
         )}
       </div>
 
-      <MetaGovernanceDialog open={metaGovOpen} onClose={() => setMetaGovOpen(false)} />
+      <MetaGovernanceDialog
+        open={metaGovOpen}
+        activeTier={activeTier}
+        onChangeActiveTier={setActiveTier}
+        onClose={() => setMetaGovOpen(false)}
+      />
 
-      {/* 提交补充框架提议模态框 */}
       {proposalModalOpen && (
         <Dialog open onOpenChange={open => !open && setProposalModalOpen(false)}>
           <DialogContent className="dw-modal dw-surface fw2-modal-box" aria-label="提交补充框架提议">
@@ -2861,10 +3273,11 @@ export function DesignFrameworkView({
             <label>
               扩充画板
               <select value={propPillar} onChange={e => setPropPillar(e.target.value as FrameworkProposalItem['pillar'])}>
-                <option value="00 原则与架构">00 交互原则与信息架构</option>
-                <option value="01 设计规范">01 设计规范（色彩 / 状态映射 / 字阶 / 图标）</option>
-                <option value="02 组件规范">02 组件（新增公共组件或状态变体）</option>
-                <option value="03 通用状态">03 通用状态（新增标准异常或反馈契约）</option>
+                <option value="00 外壳与截图">00 首页 · 实时截图与外壳重要元素约定</option>
+                <option value="01 原则与架构">01 交互原则与信息架构</option>
+                <option value="02 设计规范">02 设计规范（色彩 / 状态映射 / 字阶 / 图标）</option>
+                <option value="03 组件规范">03 组件（新增公共组件或状态变体）</option>
+                <option value="04 通用状态">04 通用状态（新增标准异常或反馈契约）</option>
               </select>
             </label>
             <label>
@@ -2877,7 +3290,7 @@ export function DesignFrameworkView({
                 data-testid="proposal-title-input"
                 value={propTitle}
                 onChange={e => setPropTitle(e.target.value)}
-                placeholder="例如：补充抽检批次条码分段脱敏展示组件"
+                placeholder="例如：为框架首页增加主干合并自动重拍截图钩子"
               />
             </label>
             <label>
