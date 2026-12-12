@@ -184,6 +184,7 @@ body:has([role='dialog'][data-state='open'], dialog[open], [aria-modal='true']) 
     --foreground-muted: 240 5% 74%;
     --code-bg: 222 16% 4%;
     --code-fg: 240 6% 86%;
+    --scrim: 222 24% 4%;
   }
 
   [data-theme='light'] {
@@ -301,6 +302,7 @@ body:has([role='dialog'][data-state='open'], dialog[open], [aria-modal='true']) 
     --foreground-muted: 24 12% 32%;
     --code-bg: 30 24% 93%;
     --code-fg: 24 20% 20%;
+    --scrim: 24 24% 8%;
   }
 
   :root {
@@ -309,6 +311,7 @@ body:has([role='dialog'][data-state='open'], dialog[open], [aria-modal='true']) 
        或 fluid(去上限),禁止再写第四种 max-width。 */
     --workspace-standard: 77.5rem;
     --workspace-wide: 90rem;
+    --stage-rem: 1rem;
 
     /*
      * 全站英文字形的**唯一来源**。
@@ -6414,6 +6417,10 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 .cds-relation-sheet > button:last-child { min-width: 3.25rem; min-height: 3.25rem; right: .5rem; top: .5rem; display: inline-flex; align-items: center; justify-content: center; }
 
 /* 抽屉与运行架构大屏焦点环内缩校准：避免滚动容器边缘切掉键盘焦点环，并确保未展开 details 子菜单不外溢 */
+.cds-stage-text-sm { font-size: calc(0.71875 * var(--stage-rem)); }
+.cds-stage-text-base { font-size: calc(0.75 * var(--stage-rem)); }
+.cds-stage-text-md { font-size: calc(0.78125 * var(--stage-rem)); }
+.cds-stage-text-lg { font-size: calc(0.8125 * var(--stage-rem)); }
 details:not([open]) > :not(summary) { display: none; }
 .cds-branch-detail-drawer [aria-label='部署事实更新时间'],
 .cds-branch-detail-header .text-\[0\.625rem\] { font-size: 0.71875rem; }
