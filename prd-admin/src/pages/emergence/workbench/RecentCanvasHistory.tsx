@@ -85,15 +85,19 @@ export function RecentCanvasHistory({ cache, items, onOpen, onRemove }: {
   const [job, setJob] = useState<{ key: string; session: Session }>();
   const item = items.find(row => row.directions > 0 && !cache.has(version(row)) && !attempted.has(version(row)));
   const id = item?.id, key = item && version(item);
+  useEffect(() => {
+    // 只保留首页当前展示的版本。中间一张被删除时，最早生成的截图仍可能排在第一张。
+    const visible = new Set(items.map(version));
+    for (const cached of cache.keys()) if (!visible.has(cached)) cache.delete(cached);
+    setAttempted(previous => {
+      const retained = [...previous].filter(entry => visible.has(entry));
+      return retained.length === previous.size ? previous : new Set(retained);
+    });
+  }, [cache, items]);
+
   const finish = useCallback((preview?: CanvasPreview) => {
     if (!key) return;
-    if (preview) {
-      cache.set(key, preview);
-      if (cache.size > 4) {
-        const oldest = cache.keys().next().value;
-        if (oldest) cache.delete(oldest);
-      }
-    }
+    if (preview) cache.set(key, preview);
     setJob(undefined);
     setAttempted(previous => new Set(previous).add(key));
   }, [cache, key]);

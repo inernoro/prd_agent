@@ -462,6 +462,28 @@ for (const [name, viewport] of [
       }
     });
 
+    test('删除第二张后第五张补位，第一张的截图仍然可见', async ({ page }) => {
+      await installEmergenceFixture(page);
+      const items = Array.from({ length: 5 }, (_, i) => ({
+        id: `t-map-${i}`, title: `画布 ${i}`, directions: 3, nodeCount: 6, quote: '', works: [], updatedAt: '2026-12-04T00:00:00Z',
+      }));
+      await page.route(url => url.pathname === '/api/emergence/trees', route => route.fulfill({
+        status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { items, total: items.length }, error: null }),
+      }));
+      await home(page);
+      const recent = page.getByRole('region', { name: '最近涌现' });
+      const images = recent.getByTestId('recent-canvas').locator('img');
+      await expect(images).toHaveCount(4, { timeout: 20000 });
+      const first = await images.first().getAttribute('src');
+      const second = recent.locator('[data-session="t-map-1"]');
+      if (!mobile) await second.hover();
+      await second.locator('..').getByRole('button', { name: /^删除 / }).click();
+      await page.getByRole('button', { name: '删除', exact: true }).click();
+      await expect(recent.locator('[data-session="t-map-4"] img')).toBeVisible({ timeout: 10000 });
+      await expect(images).toHaveCount(4);
+      await expect(recent.locator('[data-session="t-map-0"] img')).toHaveAttribute('src', first!);
+    });
+
     test('取消保留会话，确认删除后刷新仍不显示', async ({ page }) => {
       await installEmergenceFixture(page);
       await home(page);
