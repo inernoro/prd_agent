@@ -15,7 +15,7 @@ export class DesignAcceptanceGateError extends PlanningError {
   }
 }
 
-export function hostedDomain(publicBaseUrl?: string): string[] {
+function hostedDomain(publicBaseUrl?: string): string[] {
   if (!publicBaseUrl) return [];
   try {
     const hostname = new URL(publicBaseUrl).hostname;
