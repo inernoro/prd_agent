@@ -7,6 +7,7 @@ import {
   type ServiceGraphView,
 } from '../../web/src/components/branch/ReplicaSetPanel';
 import {
+  computeNextWheelScale,
   isProjectGroupDraftAction,
   parseTopology,
   resolvePendingWeight,
@@ -186,5 +187,11 @@ describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', (
     expect(memberDirectUrl(veryLongUrl, 'llmgw-serving', 'res-1')).toBe(
       `https://${'a'.repeat(56)}.preview.example.test/?__rs=llmgw-serving%3Ares-1`,
     );
+  });
+
+  it('computeNextWheelScale 在 fitScale 低于 75% 时允许继续向下缩小与恢复适应比例，不会反向跳大', () => {
+    expect(computeNextWheelScale(0.5, 0.5, 100)).toBe(0.46);
+    expect(computeNextWheelScale(0.46, 0.5, -100)).toBe(0.5);
+    expect(computeNextWheelScale(0.8, 1.0, 100)).toBe(0.75);
   });
 });

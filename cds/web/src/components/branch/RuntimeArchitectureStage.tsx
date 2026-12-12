@@ -130,6 +130,13 @@ export function isProjectGroupDraftAction(action: DraftAction): boolean {
   return action.steps.some((s) => s.kind === 'add-replica' && Boolean(s.params?.projectGroupId));
 }
 
+export function computeNextWheelScale(currentScale: number, fitScale: number, deltaY: number): number {
+  const factor = deltaY < 0 ? 1.08 : 0.92;
+  const safeFit = Number.isFinite(fitScale) && fitScale > 0 ? fitScale : 0.75;
+  const minScale = Math.min(0.75, Math.max(0.08, Math.floor(safeFit * 85) / 100));
+  return Math.min(1.5, Math.max(minScale, Math.round(currentScale * factor * 100) / 100));
+}
+
 /* ── 拓扑语义解析 ── */
 interface SiteGroup {
   id: string;
@@ -1526,17 +1533,15 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
   const activePanEl = fullscreen ? modalPanEl : inlinePanEl;
   const scaleRef = useRef(scale);
   scaleRef.current = scale;
+  const fitScaleRef = useRef(fitScale);
+  fitScaleRef.current = fitScale;
 
   useEffect(() => {
     if (!activePanEl) return undefined;
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.08 : 0.92;
-      setWheelScale((cur) => {
-        const base = cur ?? scaleRef.current;
-        return Math.min(1.5, Math.max(0.75, Math.round(base * factor * 100) / 100));
-      });
+      setWheelScale((cur) => computeNextWheelScale(cur ?? scaleRef.current, fitScaleRef.current, e.deltaY));
     };
     activePanEl.addEventListener('wheel', onWheel, { passive: false });
     return () => activePanEl.removeEventListener('wheel', onWheel);
