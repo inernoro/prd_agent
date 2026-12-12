@@ -44,7 +44,9 @@ describe('hosted SSO administration', () => {
     app.use(protectHostedSsoControlBrowser(origin, () => sso));
     app.use(express.json());
     app.use('/api', createHostedSsoRouter({
-      auth, state, sso, accepting: () => true, oidcStore: {} as Collection<OidcArtifact>,
+      auth, state, sso, accepting: () => true,
+      hasSystemSession: req => req.headers.cookie === '__Host-cds_token=verified-fixture',
+      oidcStore: {} as Collection<OidcArtifact>,
     }));
     const server = http.createServer(app);
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -119,6 +121,10 @@ describe('hosted SSO administration', () => {
       expect(allowed.headers['cache-control']).toBe('no-store');
       const anonymous = await request(session, '', undefined, previewOrigin);
       expect(JSON.parse(anonymous.body)).toEqual({ ready: false });
+      const system = await request(session, '', undefined, { ...previewOrigin, Cookie: '__Host-cds_token=verified-fixture' });
+      expect(JSON.parse(system.body)).toEqual({ ready: false, switchAccount: true });
+      const invalid = await request(session, '', undefined, { ...previewOrigin, Cookie: '__Host-cds_token=expired' });
+      expect(JSON.parse(invalid.body)).toEqual({ ready: false });
       const unregistered = await request(session, ordinary.token, undefined, { ...previewOrigin, Origin: 'https://unpublished.example.net' });
       expect(unregistered.status).toBe(403);
       expect(unregistered.headers['access-control-allow-origin']).toBeUndefined();
@@ -128,7 +134,7 @@ describe('hosted SSO administration', () => {
       expect((await request(session, ordinary.token, undefined, { ...previewOrigin, ...projectProxy })).status).toBe(403);
       expect((await request(panel + '/start?returnUrl=/work&switchAccount=true', '', undefined, projectProxy)).status).toBe(303);
       expect((await request(sites + '/site-a', verified.token, { ...payload, deniedUserIds: [owner.id] })).status).toBe(200);
-      expect(JSON.parse((await request(session, ordinary.token, undefined, previewOrigin)).body)).toEqual({ ready: false });
+      expect(JSON.parse((await request(session, ordinary.token, undefined, previewOrigin)).body)).toEqual({ ready: false, switchAccount: true });
       expect((await request(sites + '/site-a', verified.token, { ...payload, suspended: true })).status).toBe(200);
       expect(sso.site(branch.id)).toBeUndefined();
       expect((await request(session, ordinary.token, undefined, previewOrigin)).status).toBe(403);

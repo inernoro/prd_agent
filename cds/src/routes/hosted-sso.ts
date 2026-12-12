@@ -59,7 +59,7 @@ function panelSessionSite(req: Request, sso: HostedSso): Site | undefined {
 export function protectHostedSsoControlBrowser(authority: URL, resolveSso: () => HostedSso | undefined): RequestHandler {
   const protect = protectControlBrowser(authority);
   return (req, res, next) => {
-    // The registered preview can read this one boolean via CORS. All other
+    // The registered preview can read only the panel action via CORS. All other
     // requests retain the control-plane origin and cookie boundary.
     if (req.method === 'GET' && req.path === `/api${PANEL_SESSION_PATH}`
       && req.get('sec-fetch-mode') === 'cors' && req.get('sec-fetch-site') === 'same-site') {
@@ -150,6 +150,7 @@ export function createHostedSsoRouter(deps: {
   auth: AuthService;
   state: StateService;
   accepting: () => boolean;
+  hasSystemSession?: (req: Request) => boolean;
   oidcStore?: Collection<OidcArtifact>;
 }): Router {
   const { sso, auth, state } = deps;
@@ -188,7 +189,7 @@ export function createHostedSsoRouter(deps: {
     res.set('Access-Control-Allow-Origin', site.origin.origin);
     res.set('Access-Control-Allow-Credentials', 'true');
     const token = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
-    res.json({ ready: Boolean(await sso.authorized(site, token)) });
+    res.json(await sso.panelSession(site, token, () => deps.hasSystemSession?.(req) === true));
   })().catch(next); });
 
   router.get('/hosted-sso/panel/start', (req, res) => {

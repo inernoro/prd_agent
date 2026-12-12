@@ -18,6 +18,7 @@ function client(fetch: typeof globalThis.fetch) {
   const state = {
     API: '/_cds/api', authEntry: () => entry, root: { isConnected: true },
     siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInRefresh: false, siteSignInEnabled: false,
+    URL, siteAccountAction: '', siteAccountLogin: '', accountTip: '',
     fetch, setTimeout, AbortSignal, render: vi.fn(),
     checkSiteSignIn: (_force?: boolean) => Promise.resolve(),
   };
@@ -72,10 +73,11 @@ it.each([false, true])('coalesces focus events and ignores a stale ready=%s resu
 
   expect(fetch).toHaveBeenCalledTimes(4);
   expect(state.siteSignInEnabled).toBe(!stale);
-  expect(state.render).toHaveBeenCalledTimes(stale ? 0 : 1);
+  expect(state.siteAccountAction).toBe(stale ? 'login' : '');
+  expect(state.render).toHaveBeenCalledOnce();
 });
 
-it('hides the action when CDS explicitly reports no eligible session', async () => {
+it('offers a CDS login without enabling one-click for a guest', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl }))
     .mockResolvedValueOnce(Response.json({ ready: false }));
@@ -86,8 +88,40 @@ it('hides the action when CDS explicitly reports no eligible session', async () 
 
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(state.siteSignInEnabled).toBe(false);
-  expect(state.render).not.toHaveBeenCalled();
+  expect(state.siteAccountAction).toBe('login');
+  expect(state.siteAccountLogin).toBe('https://cds.example.test/login?choose_account=1');
+  expect(state.render).toHaveBeenCalledOnce();
 });
+
+it('offers a switch without binding, then rechecks in the same document', async () => {
+  const site = () => Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl });
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(site)
+    .mockResolvedValueOnce(Response.json({ ready: false, switchAccount: true }))
+    .mockImplementationOnce(site).mockResolvedValueOnce(Response.json({ ready: true }));
+  const { state, setEntry } = client(fetch);
+  setEntry('bind');
+  await state.checkSiteSignIn();
+  expect(state.siteSignInEnabled).toBe(false);
+  expect(state.siteAccountAction).toBe('switch');
+  await state.checkSiteSignIn(true);
+  expect(state.siteSignInEnabled).toBe(true);
+  expect(state.siteAccountAction).toBe('');
+  setEntry('');
+  await state.checkSiteSignIn();
+  expect(state.siteAccountLogin).toBe('');
+  expect(state.siteSignInEnabled).toBe(false);
+});
+
+it.each([{}, { enabled: false }, { enabled: true, sessionCheckUrl: 'javascript:alert(1)' }])(
+  'does not advertise CDS on an unregistered or invalid site %o', async data => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({ enabled: false, ...data }));
+    const { state } = client(fetch);
+    await state.checkSiteSignIn();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(state.siteAccountAction).toBe('');
+    expect(state.siteSignInEnabled).toBe(false);
+  },
+);
 
 it('discards delayed results and stops retries after leaving the login page', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response('', { status: 503 }));

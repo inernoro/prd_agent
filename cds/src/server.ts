@@ -3315,6 +3315,10 @@ export function createServer(deps: ServerDeps): express.Express {
     resolvePanelSso = () => acceptingPasskeys() ? sso : undefined;
     app.use('/api', createHostedSsoRouter({
       sso, auth: authService, state: deps.stateService, accepting: acceptingPasskeys, oidcStore: authStore.oidcArtifacts,
+      hasSystemSession: req => authEnabled && verifyHumanSessionToken(
+        readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),
+        cdsUser!, browserPassword(), sessionTtlMs,
+      ),
     }));
   } else {
     app.get('/api/hosted-sso/panel/status', (_req, res) => {

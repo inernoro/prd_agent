@@ -17,7 +17,7 @@ import { computePreviewSlug, previewProjectSlugCandidates } from './preview-slug
 import { classifyDeployRuntime } from './deploy-runtime.js';
 import { isAutoWakeEligible } from './branch-wake-eligibility.js';
 import { computeWaitTiming } from './wait-timing.js';
-import { WAITING_GEM_CSS, WAITING_GEM_DARK_CSS, buildWaitingGemSvg } from '../loading-pages/gem.js';
+import { HOLE_CSS, HOLE_ICON, buildHoleSvg } from '../loading-pages/gem.js';
 import { resolveProfileForPath } from './route-conventions.js';
 import { isTrustedProbeRequest, stripProbeMarker } from './probe-marker.js';
 import { resolveEffectiveProfile } from './container.js';
@@ -1738,7 +1738,7 @@ void main(){
         ? `CDS 正在等待服务 ${safeWaitingProfile} 完成启动，稳定后会自动切换到真实页面。`
         : '服务就绪后将自动打开。';
 
-    const gemSvg = buildWaitingGemSvg(40);
+    const holeSvg = buildHoleSvg(40);
     const readyServices = services.filter((svc) => svc.status === 'running').length;
     const serviceSummary = services.length === 0 ? '正在准备服务'
       : readyServices === services.length ? `${services.length} 个服务已就绪`
@@ -1748,6 +1748,7 @@ void main(){
     const html = `<!DOCTYPE html>
 <html lang="zh-CN"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+${HOLE_ICON}
 <title>${heading} · ${safeBranch}</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
@@ -1797,14 +1798,13 @@ h1{font-size:clamp(30px,3.1vw,56px);line-height:1.2;letter-spacing:-.02em;margin
 .links a{color:var(--text);text-decoration:none;text-underline-offset:5px;padding:8px 0}
 .links a:hover{text-decoration:underline}
 a:focus-visible,summary:focus-visible{outline:2px solid var(--text);outline-offset:5px;border-radius:2px}
-${isRestarting ? WAITING_GEM_DARK_CSS : WAITING_GEM_CSS}
+${HOLE_CSS}
 ${isRestarting ? '' : `
 @media(prefers-color-scheme:light){
   :root{color-scheme:light;--text:#28252d;--muted:#625d69;--surface:#f6f5f7;--veil:246,245,247;--veil-center:.1;--line:rgba(40,37,45,.16);--track:rgba(40,37,45,.18);--ring-line:rgba(86,72,113,.32);--ring-glow:rgba(133,111,176,.2)}
   .magic-rings-bg{filter:invert(1);opacity:.48}
   .content{text-shadow:none}
   .svc-dot{filter:brightness(.55)}
-  .cds-waiting-gem{filter:invert(1)}
   .summary-dot{box-shadow:none}
 }
 `}
@@ -1815,7 +1815,7 @@ ${isRestarting ? '' : `
 <canvas class="magic-rings-bg" id="magic-rings" aria-hidden="true"></canvas>
 <main class="shell">
   <section class="content">
-    <div class="brand"><span aria-hidden="true">${gemSvg}</span><span class="eyebrow">CDS Waiting Room</span></div>
+    <div class="brand"><span aria-hidden="true">${holeSvg}</span><span class="eyebrow">CDS Waiting Room</span></div>
     <h1><span data-role="heading">${heading}</span></h1>
     <p class="subtitle" data-role="subheading">${subheading}</p>
     <span class="branch" data-role="branch-name">${safeBranch}</span>
