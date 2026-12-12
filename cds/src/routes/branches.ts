@@ -2028,6 +2028,7 @@ export function resolveSmokeScriptDir(): { dir: string; entry: string; exists: b
 }
 
 export interface RouterDeps {
+  subscribeBranchActivity?: (res: import('express').Response) => void;
   sqlConsoleExecutor?: (options: SqlConsoleOptions) => Promise<SqlConsoleResult>;
   stateService: StateService;
   worktreeService: WorktreeService;
@@ -5475,6 +5476,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const { projectFilter, branchFilter, denied } = branchReadScope(req);
     if (denied) { res.status(denied.status).json(denied.body); return; }
 
+    // HTTP/1.1 has six sockets per origin. A verified owner can receive the
+    // existing global activity feed on this same connection. Never infer that
+    // privilege from permission to view this project or access its widget.
+    const activity = req.query.activity === '1' && projectFilter && !branchFilter &&
+      !('_cdsSourceProject' in req) && !('cdsProjectKey' in req) && isHumanSystemOwner(req)
+      ? deps.subscribeBranchActivity : undefined;
+
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
@@ -5528,8 +5536,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 挂件只订阅当前分支；控制台按项目或其授权范围发送快照。
     timeMainThreadSection(projectFilter ? 'sse.branches.snapshot.project' : 'sse.branches.snapshot.all', () => {
       for (const branch of snapshot) reconcileBranchStatus(branch);
-      safeSend('snapshot', { branches: snapshot.map(branch => branchForHumanView(req, branchForView(branch))), projectId: projectFilter || undefined, ts: nowIso() });
+      safeSend('snapshot', { branches: snapshot.map(branch => branchForHumanView(req, branchForView(branch))),
+        projectId: projectFilter || undefined, ts: nowIso(), ...(activity ? { activity: true } : {}) });
     });
+    activity?.(res);
 
     // Subscribe to the 'any' channel so we get one envelope per emit
     // with {type, payload} and can route with a single listener.

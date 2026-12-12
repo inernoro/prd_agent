@@ -25,7 +25,9 @@ import {
   summarizeCpuProfile,
 } from '../services/cpu-profile.js';
 import { isScopedHuman } from '../services/human-project-access.js';
-import { isAuthenticatedHuman } from '../services/human-auth.js';
+import type { ExperienceArchive } from '../services/experience-archive.js';
+import { experienceTrace, parseEvidence, type EvidenceInput } from '../shared/experience-diagnostics.js';
+import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from '../services/human-auth.js';
 import { collectBrowserExperience, getExperienceSamples } from '../services/experience-diagnostics.js';
 
 function denySystemScope(req: Request, res: Response): boolean {
@@ -44,7 +46,16 @@ function mb(bytes: number): number {
   return Math.round(bytes / 1024 / 1024);
 }
 
-export function createCdsSystemDiagnosticsRouter(): Router {
+interface BrowserArchive {
+  store: Pick<ExperienceArchive, 'append' | 'read'>;
+  currentBuild(): Promise<string>;
+}
+
+export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive): Router {
+  // Limit storage pressure without allowing one noisy tab to exhaust every user's quota.
+  const perAccount = new Map<string, number>();
+  let minute = 0;
+  let total = 0;
   const router = Router();
 
   router.get('/cds-system/diagnostics/main-thread', (req, res) => {
@@ -72,13 +83,65 @@ export function createCdsSystemDiagnosticsRouter(): Router {
     });
   });
 
-  router.post('/client-performance', (req, res) => {
+  router.get('/cds-system/diagnostics/browser-evidence', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!isHumanSystemOwner(req)) return void res.status(403).json({ error: 'owner_required' });
+    if (!archive) return void res.status(503).json({ error: 'archive_unavailable' });
+    const { after, limit } = req.query;
+    if ((after !== undefined && typeof after !== 'string') ||
+        (limit !== undefined && (typeof limit !== 'string' || !/^[1-9]\d{0,2}$/.test(limit)))) {
+      return void res.status(400).json({ error: 'invalid_page' });
+    }
+    try {
+      res.json(await archive.store.read(after, limit === undefined ? undefined : Number(limit)));
+    } catch (error) {
+      if (error instanceof RangeError) return void res.status(400).json({ error: 'invalid_page' });
+      res.status(503).json({ error: 'archive_unavailable' });
+    }
+  });
+
+  router.post('/client-performance', async (req, res) => {
     if (!isAuthenticatedHuman(req)) {
       res.status(403).json({ error: 'browser_session_required' });
       return;
     }
-    collectBrowserExperience(req.body);
-    res.sendStatus(204);
+    const input: unknown = req.body?.events;
+    if (input === undefined) {
+      // Existing explicit diagnostics beacons have no durable delivery contract.
+      collectBrowserExperience(req.body);
+      res.sendStatus(204);
+      return;
+    }
+    if (!archive) return void res.status(503).json({ error: 'archive_unavailable' });
+    if (!Array.isArray(input) || !input.length || input.length > 12) {
+      return void res.status(400).json({ error: 'invalid_batch' });
+    }
+    const now = Math.floor(Date.now() / 60_000);
+    if (now !== minute) { minute = now; total = 0; perAccount.clear(); }
+    const key = verifiedHumanAccountId(req) || 'legacy';
+    const count = (perAccount.get(key) ?? 0) + input.length;
+    if (count > 480 || total + input.length > 2_400) {
+      return void res.set('Retry-After', '60').status(429).json({ error: 'retry_later' });
+    }
+    total += input.length;
+    perAccount.set(key, count);
+    const events: EvidenceInput[] = [];
+    const ids = new Set<string>();
+    for (const raw of input) {
+      if (!experienceTrace(raw?.id) || ids.has(raw.id)) return void res.status(400).json({ error: 'invalid_id' });
+      ids.add(raw.id);
+      const event = parseEvidence(raw);
+      if (event) events.push(event);
+    }
+    try {
+      const build = await archive.currentBuild();
+      if (!/^[0-9a-f]{40}$/.test(build)) throw new Error('Unstamped build');
+      const acknowledged = await archive.store.append(events, build);
+      for (const id of acknowledged) ids.delete(id);
+      res.json({ acknowledged, rejected: [...ids] });
+    } catch {
+      res.status(503).json({ error: 'archive_unavailable' });
+    }
   });
 
   router.post('/cds-system/diagnostics/cpu-profile', async (req, res) => {

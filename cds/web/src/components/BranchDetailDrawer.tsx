@@ -1,3 +1,4 @@
+import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
 import { partialRead } from '@/lib/partialRead';
 import { MotionLink } from '@/components/layout/RouteMotion';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
@@ -1093,6 +1094,10 @@ export function BranchDetailDrawer({
   const currentActionBusy = actionBusy?.branchId === branchId ? actionBusy.action : null;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [logsMode, setLogsMode] = useState<LogsMode>('system');
+  useExperienceReady('branch-detail', open && branchId ? branchId : null,
+    !loading && branch?.id === branchId && Boolean(branch), Boolean(error));
+  useExperienceReady('system-logs', open && branchId && activeTab === 'logs' && logsMode === 'system' ? branchId : null,
+    systemLogsState.status === 'ok', systemLogsState.status === 'error');
   const [selectedBuildLog, setSelectedBuildLog] = useState<BuildLogSelection | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null);
@@ -2539,7 +2544,12 @@ export function BranchDetailDrawer({
 
               <nav className={DRAWER_TAB_NAV_CLASS}>
                 {drawerTabs.map((tab) => (
-                  <DrawerTabButton key={tab.key} tab={tab} active={activeTab === tab.key} onClick={() => setActiveTab(tab.key)} />
+                  <DrawerTabButton key={tab.key} tab={tab} active={activeTab === tab.key} onClick={() => {
+                    if (tab.key === 'logs' && activeTab !== 'logs' && logsMode === 'system' && branchId) {
+                      beginExperience('system-logs', branchId);
+                    }
+                    setActiveTab(tab.key);
+                  }} />
                 ))}
               </nav>
 
