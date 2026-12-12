@@ -167,8 +167,8 @@ export async function inspectDeploymentArtifacts(
   if (!arch || typeof system !== 'string' || !system) return waiting('verification-unavailable');
   type Inspection = { reason: ArtifactWaitReason; absent?: boolean } | { image: string; revision: string; platform: string };
   const inspections = new Map<string, Promise<Inspection>>();
-  const inspect = (image: string, needsPull: boolean, exactTarget = false): Promise<Inspection> => {
-    const key = JSON.stringify([image, needsPull, exactTarget]);
+  const inspect = (image: string, needsPull: boolean, exactTarget = false, allowPendingFallback = false): Promise<Inspection> => {
+    const key = JSON.stringify([image, needsPull, exactTarget, allowPendingFallback]);
     const cached = inspections.get(key); if (cached) return cached;
     const promise = (async (): Promise<Inspection> => {
       const cache = configuredImageCacheGovernance();let pin: { token: string } | undefined;
@@ -182,10 +182,13 @@ export async function inspectDeploymentArtifacts(
       if (cache && !storagePinned) {
         const reuseRevision = options.retry && exactTarget && image.endsWith(`:sha-${target}`) ? target : undefined;
         try {
-          const prepared = await time('reserve', () => cache.prepare(image, checkInspection, !needsPull, needsPull && !digestPinned, needsPull, reuseRevision));
+          // Only a configured same-repository fallback can use an independently
+          // pinned local digest during a pending pull. It still needs the proof below.
+          const args = [image, checkInspection, !needsPull, needsPull && !digestPinned, needsPull, reuseRevision] as const;
+          const prepared = await time('reserve', () => allowPendingFallback ? cache.prepare(...args, true) : cache.prepare(...args));
           if (prepared.knownMissing) return { reason: 'missing' };
           if (prepared.awaitingPullResult) {
-            measurement?.signal('pull-result-unknown');
+            measurement?.signal('pull-reservation-pending');
             return { reason: 'verification-unavailable' };
           }
           if (prepared.absent) return { reason: 'verification-unavailable', absent: true };
@@ -212,21 +215,31 @@ export async function inspectDeploymentArtifacts(
           return undefined;
         });
         if (!pull?.recorded) {
-          // The host lock fences late launches. Started pulls with no proof remain reserved.
+          // A lost reply may follow a durable receipt. Only the host's single
+          // token-specific settlement can recover it. Still validate the image below.
           const settled = await time('receipt', () => cache.settlePulls(token, true)).catch(() => []);
-          measurement?.signal(settled.some(item => item.outcome === 'never-started') ? 'pull-never-started' : 'pull-result-unknown');
-          assertCurrent(); return { reason: budgetChanged ? 'cache-budget' : 'verification-unavailable' };
+          const receipt = settled.length === 1 ? settled[0] : undefined;
+          if (receipt?.outcome === 'success') {
+            measurement?.succeedPull();
+            confirmedImage = receipt.freshImage;
+          } else if (receipt?.outcome === 'missing' || receipt?.outcome === 'access-denied') {
+            failure = receipt.outcome;
+          } else {
+            measurement?.signal(receipt?.outcome === 'never-started' ? 'pull-never-started' : 'pull-result-unknown');
+            assertCurrent(); return { reason: budgetChanged ? 'cache-budget' : 'verification-unavailable' };
+          }
+        } else {
+          // The native receipt is durable. Try the fast path before rechecking
+          // this caller's deadline. The scheduled pass can finish without it.
+          if (pull.outcome === 'success') measurement?.succeedPull();
+          const settlements = await time('receipt', () => cache.settlePulls(token)).catch(() => []);
+          const settled = settlements.find(row => row.outcome === 'success');
+          if (pull.outcome !== 'success') failure = pull.outcome;
+          else if (!settled) {
+            measurement?.signal('receipt-unconfirmed');
+            assertCurrent();return { reason: 'verification-unavailable' };
+          } else confirmedImage = settled.freshImage;
         }
-        // The native receipt is durable. Try the fast path before rechecking
-        // this caller's deadline. The scheduled pass can finish without it.
-        if (pull.outcome === 'success') measurement?.succeedPull();
-        const settlements = await time('receipt', () => cache.settlePulls(token)).catch(() => []);
-        const settled = settlements.find(row => row.outcome === 'success');
-        if (pull.outcome !== 'success') failure = pull.outcome;
-        else if (!settled) {
-          measurement?.signal('receipt-unconfirmed');
-          assertCurrent();return { reason: 'verification-unavailable' };
-        } else confirmedImage = settled.freshImage;
         pin = undefined;
       } else if (needsPull && !cache) {
         measurement?.requestPull();
@@ -296,7 +309,7 @@ export async function inspectDeploymentArtifacts(
       for (const [index, selectedImage] of allowed.entries()) {
         if (index && !allowFallback) break;
         const exactTarget = !index && primaryNeedsTarget(profile, primary);
-        const result = await inspect(selectedImage, index > 0 || !profile.localArtifact, exactTarget);
+        const result = await inspect(selectedImage, index > 0 || !profile.localArtifact, exactTarget, index > 0);
         assertCurrent();
         if ('reason' in result) {
           if (result.reason !== 'missing') return waiting(result.reason, [profile.id]);
