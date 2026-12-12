@@ -2061,15 +2061,7 @@ describe('Server route ordering (regression)', () => {
     vi.stubEnv('CDS_HOSTED_SSO_ENABLED', '1');
     Object.defineProperty(process.versions, 'node', { ...version, value: '22.0.0' });
     try {
-      const store = Object.assign(new MemoryAuthStore(), {
-        passkeys: {
-          find: async () => null,
-          list: async () => [],
-          insert: async () => {},
-          advanceCounter: async () => false,
-        },
-        oidcArtifacts: {},
-      }) as unknown as MemoryAuthStore;
+      const store = Object.assign(new MemoryAuthStore(), { oidcArtifacts: {} }) as MemoryAuthStore;
       const app = buildRealServerWithEvents([], undefined, store);
       const password = 'fixture-account-password';
       await app.locals.cdsAuthService.createLocalUser({ username: 'fixture-member', password });
@@ -2081,7 +2073,7 @@ describe('Server route ordering (regression)', () => {
       const status = await request(listener, '/api/auth/public-status', browser);
       expect(JSON.parse(status.body).loginMethods).toMatchObject({ local: true });
       expect(JSON.parse(status.body).loginMethods.passkey).toBeUndefined();
-      expect((await requestJson(listener, 'POST', '/api/auth/passkeys/login/options', {}, browser)).status).toBe(404);
+      expect((await requestJson(listener, 'POST', '/api/auth/passkeys/login/options', {}, browser)).status).toBe(401);
 
       for (const username of ['fixture-member', 'fixture-site-owner']) {
         const loggedIn = await requestJson(listener, 'POST', '/api/auth/login', { username, password }, browser);
@@ -2091,14 +2083,18 @@ describe('Server route ordering (regression)', () => {
         const signedIn = { ...browser, Cookie: cookie };
         const who = JSON.parse((await request(listener, '/api/auth/status', signedIn)).body);
         expect(who.user.username).toBe(username);
+        expect(who.canUsePasskeys).toBeUndefined();
+        const passkeyRegistration = await requestJson(listener, 'POST', '/api/auth/passkeys/register/options', {}, signedIn);
+        expect([403, 404]).toContain(passkeyRegistration.status);
         if (username === 'fixture-member') {
-          expect(who.canUsePasskeys).toBeUndefined();
-          expect((await requestJson(listener, 'POST', '/api/auth/passkeys/register/options', {}, signedIn)).status).toBe(401);
+          const denied = await requestJson(listener, 'PUT', '/api/hosted-sso/sites/fixture', {}, signedIn);
+          expect(denied.status).toBe(403);
+          expect(JSON.parse(denied.body).code).toBe('hosted_sso_owner_required');
         } else {
-          expect(who).toMatchObject({ canUsePasskeys: true, hostedSiteSso: true });
+          expect(who.hostedSiteSso).toBe(true);
           expect((await request(listener, '/api/hosted-sso/sites', signedIn)).status).toBe(200);
           const saved = await requestJson(listener, 'PUT', '/api/hosted-sso/sites/fixture', {}, signedIn);
-          expect(JSON.parse(saved.body).code).toBe('passkey_verification_required');
+          expect(saved.status).toBe(404);
         }
       }
     } finally {

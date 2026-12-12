@@ -1691,6 +1691,7 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
     [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
     [/^PUT \/hosted-sso\/sites\/[^/]+$/, '保存站点授权'],
+    [/^PUT \/hosted-sso\/projects\/[^/]+$/, '保存项目登录授权'],
     [/^(GET|POST) \/hosted-sso\/interaction\/[^/]+$/, '验证应用登录'],
     [/^GET \/infra\/(.+)\/lifecycle-events$/, '查基础设施生命周期'],
     [/^GET \/infra\/(.+)\/schema$/, '查看数据库结构'],
@@ -2344,7 +2345,7 @@ export function createServer(deps: ServerDeps): express.Express {
   const hostedSiteLogin = process.env.CDS_HOSTED_SSO_ENABLED === '1'
     && Boolean(deps.authStore?.oidcArtifacts) && Number(process.versions.node.split('.')[0]) >= 22;
   // Both features need host-only sessions. A preview origin must never provide an issuer session.
-  const hostSessionCookies = Boolean(passkeyOrigin && deps.authStore?.passkeys && (dashboardPasskeys || hostedSiteLogin));
+  const hostSessionCookies = Boolean(passkeyOrigin && (hostedSiteLogin || (dashboardPasskeys && deps.authStore?.passkeys)));
   const credentialRotationService = new InfraCredentialRotationService(
     new StateInfraCredentialRotationStore(deps.stateService),
     new ProjectSharedCredentialRotationBackend(
@@ -3274,15 +3275,16 @@ export function createServer(deps: ServerDeps): express.Express {
   });
   app.use((req, res, next) => { void clusterIdentity.middleware(req, res, next).catch(next); });
 
-  const acceptingPasskeys = () => hostSessionCookies && Boolean(authService) && clusterIdentity.getConfig()?.role !== 'member';
+  const acceptingHostSessions = () => hostSessionCookies && Boolean(authService) && clusterIdentity.getConfig()?.role !== 'member';
+  const acceptingPasskeys = () => dashboardPasskeys && Boolean(authStore?.passkeys) && acceptingHostSessions();
   const passkeysEnabled = (req: express.Request) => acceptingPasskeys() && req.get('host')?.toLowerCase() === passkeyOrigin?.host;
-  if (hostSessionCookies && passkeyOrigin && authService && authStore?.passkeys) {
+  if (dashboardPasskeys && hostSessionCookies && passkeyOrigin && authService && authStore?.passkeys) {
     app.use('/api', createPasskeyRouter({
       origin: passkeyOrigin, auth: authService, store: authStore.passkeys,
-      enabled: acceptingPasskeys, ownerVerificationOnly: !dashboardPasskeys,
+      enabled: acceptingPasskeys,
     }));
     app.use((req, res, next) => {
-      if (!dashboardPasskeys || !acceptingPasskeys() || !requiresSensitivePasskey(req.method, req.path)) { next(); return; }
+      if (!acceptingPasskeys() || !requiresSensitivePasskey(req.method, req.path)) { next(); return; }
       const token = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
       void authService.validateSession(token, { renew: false }).then(verified => {
         if (verified && !isRecentAuthentication(verified.session, true)) {
@@ -3296,10 +3298,10 @@ export function createServer(deps: ServerDeps): express.Express {
 
   if (hostedSiteLogin && hostSessionCookies && passkeyOrigin && authService && authStore?.oidcArtifacts) {
     const sso = new HostedSso(passkeyOrigin, deps.stateService, authService,
-      () => deps.getPublishedRoutes?.() ?? [], authStore.oidcArtifacts);
-    resolvePanelSso = () => acceptingPasskeys() ? sso : undefined;
+      () => deps.getPublishedRoutes?.() ?? [], authStore.oidcArtifacts, deps.config.previewDomain || deps.config.rootDomains?.[0]);
+    resolvePanelSso = () => acceptingHostSessions() ? sso : undefined;
     app.use('/api', createHostedSsoRouter({
-      sso, auth: authService, state: deps.stateService, accepting: acceptingPasskeys, oidcStore: authStore.oidcArtifacts,
+      sso, auth: authService, state: deps.stateService, accepting: acceptingHostSessions, oidcStore: authStore.oidcArtifacts,
     }));
   } else {
     app.get('/api/hosted-sso/panel/status', (_req, res) => {
@@ -4680,8 +4682,10 @@ export function createServer(deps: ServerDeps): express.Express {
             : null,
       postLogoutRedirect: ssoIdentity ? '/login' : null,
       ...(passkeysEnabled(req) && sessionUser?.id && !ssoIdentity && sessionUser.authProvider !== 'legacy'
-        && (dashboardPasskeys || sessionUser.isSystemOwner)
-        ? { canUsePasskeys: true, ...(hostedSiteLogin && sessionUser.isSystemOwner ? { hostedSiteSso: true } : {}) } : {}),
+        ? { canUsePasskeys: true } : {}),
+      ...(hostedSiteLogin && acceptingHostSessions() && req.get('host')?.toLowerCase() === passkeyOrigin?.host
+        && sessionUser?.isSystemOwner && !ssoIdentity && sessionUser.authProvider !== 'legacy'
+        ? { hostedSiteSso: true } : {}),
       user,
     });
   });
