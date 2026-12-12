@@ -31,7 +31,7 @@ function fixture() {
   const first = queue('b');
   const runs: unknown[] = [completed];
   const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ workflow_runs: runs })));
-  const getInstallationToken = vi.fn(async () => 'private-test-token');
+  const getInstallationToken = vi.fn(async (_id: number, _signal: AbortSignal) => 'private-test-token');
   const audit = { record: vi.fn(), recordImmediate: vi.fn(async () => {}) };
   const check = createArtifactReceiptCheck({ coordinator, state, audit, getInstallationToken, fetchImpl: fetchImpl as typeof fetch });
   const claimed: string[] = [];
@@ -51,7 +51,7 @@ describe('手工部署无 Webhook 时只读查证构建回执', () => {
   it('没有分支 CI 缓存仍按精确目标查询，同一回执与 webhook 去重，只有完整准入通过才可领取', async () => {
     const f = fixture();
     await f.check(); await vi.advanceTimersByTimeAsync(1);
-    expect(f.getInstallationToken).toHaveBeenCalledWith(9);
+    expect(f.getInstallationToken).toHaveBeenCalledWith(9, expect.any(AbortSignal));
     expect(f.fetchImpl).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(f.audit.recordImmediate.mock.calls)).not.toContain('private-test-token');
     expect(f.inspect).toHaveBeenCalledTimes(1); expect(f.claimed).toEqual([]);
@@ -86,6 +86,45 @@ describe('手工部署无 Webhook 时只读查证构建回执', () => {
     });
     await f.check(); await vi.advanceTimersByTimeAsync(1);
     expect(f.inspect).not.toHaveBeenCalled(); expect(f.claimed).toEqual([]);
+  });
+
+  it('凭据提供方忽略取消时仍释放轮询，迟到的凭据不会发起查询或唤醒部署', async () => {
+    const f = fixture();
+    let finish!: (token: string) => void;
+    f.getInstallationToken.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+    const first = f.check();
+    const signal = f.getInstallationToken.mock.calls[0][1];
+    expect(signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(signal.aborted).toBe(true);
+    await first;
+    finish('late-token');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    expect(f.inspect).not.toHaveBeenCalled();
+    expect(f.claimed).toEqual([]);
+    await f.check();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.getInstallationToken).toHaveBeenCalledTimes(2);
+    expect(f.fetchImpl).toHaveBeenCalledTimes(1);
+    expect(f.inspect).toHaveBeenCalledTimes(1);
+  });
+
+  it('凭据请求超时主动取消，其他等待项照常核验', async () => {
+    const f = fixture();
+    f.queue('another');
+    const cancelled = vi.fn();
+    f.getInstallationToken.mockImplementationOnce((_id, signal) => new Promise<string>((_, reject) => {
+      signal.addEventListener('abort', () => { cancelled(); reject(signal.reason); }, { once: true });
+    }));
+    const check = f.check();
+    await vi.advanceTimersByTimeAsync(5_001);
+    await check;
+    expect(cancelled).toHaveBeenCalledTimes(1);
+    expect(f.getInstallationToken.mock.calls[1][1].aborted).toBe(false);
+    expect(f.fetchImpl).toHaveBeenCalledTimes(1);
+    expect(f.inspect).toHaveBeenCalledTimes(1);
+    expect(f.claimed).toEqual([]);
   });
 
   it('每轮最多六项，不与下一轮重叠，凭据失败不发未授权请求', async () => {

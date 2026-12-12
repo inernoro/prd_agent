@@ -5818,7 +5818,7 @@ startCiWaitWatchdog();
 if (config.mode !== 'executor' && ciWaitGithubApp && activeServerEventLogStore) {
   const check = createArtifactReceiptCheck({
     coordinator: branchOperationCoordinator, state: stateService, audit: activeServerEventLogStore,
-    getInstallationToken: id => ciWaitGithubApp.getInstallationToken(id),
+    getInstallationToken: (id, signal) => ciWaitGithubApp.getInstallationToken(id, signal),
   });
   artifactReceiptTimer = setInterval(() => {
     if (!shutdownInProgress && !isSelfUpdateDraining(Date.now())) void check().catch(() => {});

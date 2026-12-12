@@ -9,6 +9,26 @@ import type { StateService } from './state.js';
 
 type Waiter = ReturnType<BranchOperationCoordinator['getArtifactWaiters']>[number];
 type Projects = Pick<StateService, 'getBranch' | 'getProject'>;
+type TokenProvider = (id: number, signal: AbortSignal) => Promise<string>;
+
+// Leave room for the 8s workflow query within the 15s polling interval.
+// Race the provider as well as cancelling its HTTP request so an ignored
+// abort cannot hold the shared polling guard or authorize a late request.
+async function receiptToken(provider: TokenProvider, installationId: number): Promise<string> {
+  const controller = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('artifact-receipt-token-timeout'));
+      controller.abort();
+    }, 5_000);
+  });
+  try {
+    return await Promise.race([provider(installationId, controller.signal), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function receiptTarget(state: Projects, { pending, input }: Waiter) {
   const { request } = pending;
@@ -45,7 +65,7 @@ function receiptTarget(state: Projects, { pending, input }: Waiter) {
 export function createArtifactReceiptCheck(deps: {
   coordinator: BranchOperationCoordinator;
   state: Projects;
-  getInstallationToken: (id: number) => Promise<string>;
+  getInstallationToken: TokenProvider;
   audit: ServerEventLogSink;
   fetchImpl?: typeof fetch;
 }): () => Promise<void> {
@@ -70,7 +90,7 @@ export function createArtifactReceiptCheck(deps: {
         const { installationId, image: _image, profileId: _profileId, ...query } = target;
         const diagnosis = await diagnoseCiImage({ ...query, waitedMs: 0, timeoutMs: 8_000,
           audit: deps.audit, fetchImpl: deps.fetchImpl, authorization: async () => {
-            const token = await deps.getInstallationToken(installationId);
+            const token = await receiptToken(deps.getInstallationToken, installationId);
             if (!token || !current()) throw new Error('artifact-receipt-unavailable');
             return `Bearer ${token}`;
           } });

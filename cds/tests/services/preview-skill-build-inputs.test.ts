@@ -9,7 +9,7 @@ import { CDS_SKILL_KEYS } from '../../src/shared/agent-setup.js';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const workflow = yaml.load(fs.readFileSync(path.join(repoRoot, '.github/workflows/cds-prebuilt.yml'), 'utf8')) as {
   on: { push: { paths: string[] } };
-  jobs: Record<string, { if?: string; needs?: string | string[]; steps: Array<{
+  jobs: Record<string, { 'timeout-minutes': number | string; if?: string; needs?: string | string[]; steps: Array<{
     name?: string;
     run?: string;
     if?: string;
@@ -80,6 +80,15 @@ describe('preview image bundled skill inputs', () => {
 
 describe('verified build reuse', () => {
   const run = (job: string) => workflow.jobs[job].steps.map(step => step.run ?? '').join('\n');
+
+  it('caps automatic preparation, parallel validation and publication at ten minutes in total', () => {
+    const { prepare, tests, 'web-verification': web, 'build-and-push': build, publish } = workflow.jobs;
+    const manual = /^\$\{\{ github\.event_name == 'workflow_dispatch' && (\d+) \|\| (\d+) \}\}$/;
+    const limits = String(build['timeout-minutes']).match(manual);
+    expect(limits).not.toBeNull();
+    const parallel = Math.max(Number(tests['timeout-minutes']), Number(web['timeout-minutes']), Number(limits![2]));
+    expect(Number(prepare['timeout-minutes']) + parallel + Number(publish['timeout-minutes'])).toBeLessThanOrEqual(10);
+  });
 
   it('fingerprints exactly the inputs that trigger a build', () => {
     const listed = run('prepare').match(/git ls-tree HEAD -- ([\s\S]*?) \| sha256sum/)?.[1].split(/[\s\\]+/).filter(Boolean);

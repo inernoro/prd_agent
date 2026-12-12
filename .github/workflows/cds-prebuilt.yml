@@ -222,8 +222,8 @@ jobs:
     if: needs.prepare.outputs.reuse != 'true'
     # 浏览器验收与管理端使用同一受支持LTS，避免新runner字体依赖安装超时。
     runs-on: ubuntu-24.04
-    # 冷缓存打包和同一份产物的十分钟浏览器验收共用此作业。
-    timeout-minutes: 20
+    # 自动路径为准备 2 分钟、并行验证与打包 6 分钟、发布 2 分钟。冷缓存长验证仅限手动触发。
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 20 || 6 }}
     env:
       CDS_WEB_SMOKE_CONTAINER: cds-web-smoke-${{ github.run_id }}-${{ github.run_attempt }}
     permissions:
