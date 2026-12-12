@@ -2548,7 +2548,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   }, [projectId, state]);
 
   // SSE 连接状态只用于故障兜底。在线状态不再渲染绿点,避免无意义状态噪音。
-  const [streamState, setStreamState] = useState<'online' | 'offline' | 'recovering'>('online');
+  const [streamState, setStreamState] = useState<'online' | 'offline' | 'recovering' | 'resuming'>('online');
   const [streamGeneration, setStreamGeneration] = useState(0);
   const streamFailures = useRef(0);
   // HTTP/1.1 的两个分支页开六路 SSE 会耗尽同源连接，连详情 GET 都发不出去。
@@ -2558,6 +2558,17 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       ?.nextHopProtocol?.startsWith('http/1.') === true);
   const combineActivity = http1 && canManageConsole && Boolean(projectId);
   const [separateActivity, setSeparateActivity] = useState(false);
+  // 三张 HTTP/1.1 分支页即使合流也能占满六个连接。后台只暂停分支与活动，
+  // 保留全局通知；重新可见后由服务端回放活动，分支终态必须另读权威列表。
+  const [hidden, setHidden] = useState(() => http1 && document.hidden);
+  const pauseStream = combineActivity && hidden;
+  useEffect(() => {
+    if (!http1) return;
+    const sync = () => setHidden(document.hidden);
+    document.addEventListener('visibilitychange', sync);
+    sync();
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, [http1]);
   const acceptActivity = useCallback((event: ActivityEvent | null) => {
     if (!event?.id || !event.path) return;
     setActivityEvents(current => {
@@ -2567,7 +2578,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     });
   }, []);
   useEffect(() => {
-    if (streamState === 'online') return;
+    if (pauseStream || streamState === 'online' || streamState === 'resuming') return;
     let controller: AbortController | undefined;
     const sync = async () => {
       // 上一轮仍未返回就取消，避免补读本身长挂，或旧响应盖掉重连后的权威列表。
@@ -2583,7 +2594,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     void sync();
     const timer = window.setInterval(() => { void sync(); }, 15_000);
     return () => { controller?.abort(); window.clearInterval(timer); };
-  }, [streamState, refreshLiveBranches]);
+  }, [pauseStream, streamState, refreshLiveBranches]);
   /*
    * 卡片生命周期动效(2026-06-23 用户反馈「webhook 回收分支没有动效」):
    *   - 新分支(branch.created)→ enteringIds → 卡片淡入长出来
@@ -2596,6 +2607,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const cardPhaseTimersRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     if (!projectId) return;
+    if (pauseStream) {
+      setSeparateActivity(false);
+      setStreamState('resuming');
+      return;
+    }
     const query = combineActivity ? '&activity=1' : '';
     const diagnostics = observeExperienceStream(`/api/branches/stream?project=${encodeURIComponent(projectId)}${query}`);
     const source = new EventSource(diagnostics.url);
@@ -2641,7 +2657,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         streamFailures.current = 0;
         activityConfirmed = combineActivity && data.activity === true;
         setSeparateActivity(combineActivity && !activityConfirmed);
-        setStreamState(current => current === 'offline' ? 'recovering' : current);
+        setStreamState(current => current === 'offline' || current === 'resuming' ? 'recovering' : current);
       }
       applySseAction({ type: 'sseSnapshot', branches: data.branches, source: '实时快照' });
     });
@@ -2771,7 +2787,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       setEnteringIds((prev) => (prev.size ? new Set() : prev));
       setLeavingIds((prev) => (prev.size ? new Set() : prev));
     };
-  }, [confirmEmptyBranchList, projectId, streamGeneration, combineActivity, acceptActivity]);
+  }, [confirmEmptyBranchList, projectId, streamGeneration, combineActivity, pauseStream, acceptActivity]);
 
   useEffect(() => {
     if (!toast) return;
@@ -2780,7 +2796,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   }, [toast]);
 
   useEffect(() => {
-    if (combineActivity && !separateActivity) return;
+    if (pauseStream || (combineActivity && !separateActivity)) return;
     if (!canManageConsole) return;
     const diagnostics = observeExperienceStream(apiUrl('/api/activity-stream'));
     const source = new EventSource(diagnostics.url);
@@ -2794,7 +2810,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       try { source.close(); } catch { /* tolerate */ }
     };
     return () => { diagnostics.stop(); source.close(); };
-  }, [canManageConsole, combineActivity, separateActivity, acceptActivity]);
+  }, [canManageConsole, combineActivity, separateActivity, pauseStream, acceptActivity]);
 
   const allBranches = state.status === 'ok' ? state.branches : [];
   const archivedCount = allBranches.filter(branch => branch.archive).length;
@@ -4348,7 +4364,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 ) : null}
               </Button>
               </> : null}
-              {streamState !== 'online' ? (
+              {streamState === 'offline' || streamState === 'recovering' ? (
                 <Button
                   variant="ghost"
                   size="icon"
