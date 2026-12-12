@@ -24,7 +24,7 @@ vi.mock('@/stores/authStore', async () => {
 vi.mock('@/components/effects/entryMotion', () => ({ prepareEntryScene: () => new Promise(() => {}), profileEntryMotion: vi.fn() }));
 let host: HTMLDivElement;
 let root: Root;
-async function mount() { await act(async () => { root.render(<MemoryRouter><LoginPage /></MemoryRouter>); }); }
+async function mount(entry = '/login') { await act(async () => { root.render(<MemoryRouter initialEntries={[entry]}><LoginPage /></MemoryRouter>); }); }
 async function fill(input: HTMLInputElement, value: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
@@ -103,6 +103,32 @@ describe('登录表单与快速入场', () => {
     expect(entry?.hidden).toBe(hidden);
     expect(host.textContent?.includes('一键登录')).toBe(!hidden);
     expect(host.textContent?.includes('切换 CDS 账号')).toBe(!hidden);
+  });
+
+  it('已登录的用户先完成企业 SSO 回跳，再返回业务页面', async () => {
+    useAuthStore.setState({ isAuthenticated: true });
+    sessionStorage.setItem('prd-miduo-sso-state', 'test-state');
+    let finish!: (value: unknown) => void;
+    api.loginWithMiduoPlanetToken.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    api.getAdminAuthzMe.mockResolvedValue({ success: true, data: { effectivePermissions: ['admin.access'] } });
+    await mount('/login?ssoProvider=miduo-planet&token=test-token&state=test-state&returnUrl=%2Fsettings');
+    expect(api.loginWithMiduoPlanetToken).toHaveBeenCalledWith('test-token');
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    await act(async () => finish({ success: true, data: { user: { username: 'admin' }, accessToken: 'next-token' } }));
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+    expect(navigation.navigate).toHaveBeenCalledWith('/settings', { replace: true });
+  });
+
+  it('绑定验证回跳失败后保留原会话和返回入口', async () => {
+    useAuthStore.setState({ isAuthenticated: true });
+    sessionStorage.setItem('prd-miduo-sso-state', 'test-state');
+    api.loginWithMiduoPlanetToken.mockResolvedValue({ success: false, error: { message: '企业登录失败' } });
+    await mount('/login?ssoProvider=miduo-planet&token=test-token&state=test-state&returnUrl=%2Fsettings&cdsBindingReauth=1');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('企业登录失败');
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(navigation.navigate).toHaveBeenCalledWith('/login?returnUrl=%2Fsettings&cdsBindingReauth=1', { replace: true });
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === '返回原页面')!.click());
+    expect(navigation.navigate).toHaveBeenLastCalledWith('/settings', { replace: true });
   });
 
   it('权限返回前保留原表单，权限通过后直接进入且无需等素材', async () => {

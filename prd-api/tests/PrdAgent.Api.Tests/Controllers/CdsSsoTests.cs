@@ -75,16 +75,29 @@ public sealed class CdsSsoTests
         Assert.False(settings.IsForRequest(request));
     }
 
-    [Fact]
-    public void EnterpriseBindingProofIsBoundToTheCurrentMapAccountAndSession()
+    [Theory]
+    [InlineData("cds-site:project:map")]
+    [InlineData("cds-site:map-preview")]
+    public void EnterpriseBindingProofIsBoundToTheCurrentMapHostAccountAndSession(string clientId)
     {
         var provider = new EphemeralDataProtectionProvider();
         var callback = new Uri("https://map.external.test/api/v1/auth/cds/callback");
-        var settings = new CdsSsoSettings(new Uri(Issuer), "cds-site:project:map", callback);
+        var settings = new CdsSsoSettings(new Uri(Issuer), clientId, callback);
         var browser = new DefaultHttpContext();
 
         Assert.False(CdsSsoBindingProof.Verify(browser.Request, provider, settings, "person", "session"));
-        CdsSsoBindingProof.Record(browser.Response, provider, settings, "person", "session");
+        browser.Request.Host = new HostString("other.external.test");
+        browser.Request.Headers.Origin = "https://map.external.test";
+        CdsSsoBindingProof.RecordForRequest(browser.Request, provider, settings, "person", "session");
+        Assert.False(browser.Response.Headers.ContainsKey("Set-Cookie"));
+
+        browser.Request.Host = new HostString("map.external.test");
+        browser.Request.Headers.Origin = "https://other.external.test";
+        CdsSsoBindingProof.RecordForRequest(browser.Request, provider, settings, "person", "session");
+        Assert.False(browser.Response.Headers.ContainsKey("Set-Cookie"));
+
+        browser.Request.Headers.Origin = "https://map.external.test";
+        CdsSsoBindingProof.RecordForRequest(browser.Request, provider, settings, "person", "session");
         var cookie = browser.Response.Headers.SetCookie.ToString();
         Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);

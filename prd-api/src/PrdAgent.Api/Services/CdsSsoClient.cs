@@ -255,11 +255,14 @@ internal sealed record CdsSsoBindingProof(string UserId, string SessionKey)
     private const string Name = "__Host-map-cds-enterprise-binding";
     private static readonly TimeSpan Validity = TimeSpan.FromMinutes(5);
 
-    internal static void Record(HttpResponse response, IDataProtectionProvider protection, CdsSsoSettings settings,
+    internal static void RecordForRequest(HttpRequest request, IDataProtectionProvider protection, CdsSsoSettings settings,
         string userId, string sessionKey)
     {
+        if (!settings.IsForRequest(request) || request.Headers.Origin.ToString() != settings.RedirectUri!.GetLeftPart(UriPartial.Authority))
+            return;
+
         var payload = JsonSerializer.Serialize(new CdsSsoBindingProof(userId, sessionKey));
-        response.Cookies.Append(Name, Protector(protection, settings).Protect(payload, Validity), new CookieOptions
+        request.HttpContext.Response.Cookies.Append(Name, Protector(protection, settings).Protect(payload, Validity), new CookieOptions
         {
             Path = "/", HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, MaxAge = Validity
         });

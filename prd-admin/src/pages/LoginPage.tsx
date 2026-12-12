@@ -68,8 +68,8 @@ export default function LoginPage() {
   const isAuthed = useAuthStore((s) => s.isAuthenticated);
   const currentUsername = useAuthStore((s) => s.user?.username);
   const { state } = useLocation();
-  const verifyingBinding = isAuthed && state?.cdsBindingReauth === true;
   const [searchParams] = useSearchParams();
+  const verifyingBinding = isAuthed && (state?.cdsBindingReauth === true || searchParams.get('cdsBindingReauth') === '1');
   const cdsSsoResult = searchParams.get('cdsSso');
   const cdsLoginRequest = useRef<ReturnType<typeof completeCdsLogin> | null>(null);
   const selectingProjectAccount = useRef(false);
@@ -166,9 +166,9 @@ export default function LoginPage() {
   const canResetSubmit = useMemo(() => Boolean(newPassword.trim() && confirmPassword.trim()), [newPassword, confirmPassword]);
 
   useEffect(() => {
-    if (isAuthed && !verifyingBinding && !cdsSsoResult && !completingLogin.current) navigate(resolveReturnUrl(), { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthed, navigate, verifyingBinding]);
+    if (isAuthed && !verifyingBinding && !hasEnterpriseCallback && !cdsSsoResult && !completingLogin.current)
+      navigate(resolveReturnUrl(), { replace: true });
+  }, [cdsSsoResult, hasEnterpriseCallback, isAuthed, navigate, resolveReturnUrl, verifyingBinding]);
 
   useEffect(() => {
     if (searchParams.has('cdsChecked')) {
@@ -705,6 +705,7 @@ function LoginCard({
     const callback = new URL(option.redirectUri, window.location.origin);
     callback.searchParams.set('returnUrl', returnUrl);
     callback.searchParams.set('ssoProvider', option.provider);
+    if (onCancelVerification) callback.searchParams.set('cdsBindingReauth', '1');
     const bridge = `/sso/bridge?appCode=${encodeURIComponent(option.appCode)}&redirect_uri=${encodeURIComponent(callback.toString())}&state=${encodeURIComponent(state)}`;
     const url = new URL('/login', baseUrl);
     url.searchParams.set('redirect', bridge);
