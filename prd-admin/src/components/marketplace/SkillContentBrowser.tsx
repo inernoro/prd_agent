@@ -159,8 +159,27 @@ function scrollToSection(pane: HTMLElement, anchor: string) {
   }
   // 标题使用原始 slug，HTML 锚点经过 rehype-sanitize 后带 user-content- 前缀。
   const target = pane.querySelector('#' + CSS.escape(id))
-    ?? pane.querySelector('#' + CSS.escape('user-content-' + id));
-  target?.scrollIntoView({ block: 'start' });
+    ?? pane.querySelector('#' + CSS.escape('user-content-' + id))
+    ?? pane.querySelector('a[name="' + CSS.escape('user-content-' + id) + '"]');
+  if (!target) return;
+  const align = () => target.scrollIntoView({ block: 'start' });
+  align();
+
+  // 短文中的图片或图表加载后才撑开正文。读者开始操作后，滚动位置交还给读者。
+  const content = pane.firstElementChild;
+  if (!content || typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(align);
+  const inputs = new AbortController();
+  const stop = () => {
+    observer.disconnect();
+    inputs.abort();
+  };
+  for (const type of ['wheel', 'touchstart', 'pointerdown']) {
+    pane.addEventListener(type, stop, { passive: true, signal: inputs.signal });
+  }
+  pane.ownerDocument.addEventListener('keydown', stop, { signal: inputs.signal });
+  observer.observe(content);
+  return stop;
 }
 
 export function SkillContentBrowser({
@@ -180,6 +199,7 @@ export function SkillContentBrowser({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const previewPane = useRef<HTMLDivElement>(null);
   const pendingAnchor = useRef('');
+  const stopFollowingAnchor = useRef<(() => void) | undefined>(undefined);
   const filesRef = useRef<Map<string, JSZip.JSZipObject>>(new Map());
   // 仅保留"当前预览"的 blob URL —— 切文件即回收上一个，避免内存堆积
   const currentUrlRef = useRef<string | null>(null);
@@ -306,7 +326,8 @@ export function SkillContentBrowser({
 
   useLayoutEffect(() => {
     if (!preview || !previewPane.current) return;
-    scrollToSection(previewPane.current, pendingAnchor.current);
+    stopFollowingAnchor.current = scrollToSection(previewPane.current, pendingAnchor.current);
+    return () => stopFollowingAnchor.current?.();
   }, [preview]);
 
   function followLink(event: MouseEvent<HTMLDivElement>) {
@@ -324,8 +345,12 @@ export function SkillContentBrowser({
     }
     const hash = href.indexOf('#');
     const fragment = hash < 0 ? '' : href.slice(hash + 1);
-    if (path === selectedPath) scrollToSection(event.currentTarget, fragment);
-    else void loadFile(path, fragment);
+    stopFollowingAnchor.current?.();
+    if (path === selectedPath) {
+      stopFollowingAnchor.current = scrollToSection(event.currentTarget, fragment);
+    } else {
+      void loadFile(path, fragment);
+    }
   }
 
   const toggleDir = useCallback((path: string) => {

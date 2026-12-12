@@ -234,9 +234,11 @@ function MarkdownViewerBase({ content, compact = false }: {
             h5: mkHeading('h5'),
             h6: mkHeading('h6'),
             p: ({ children }) => <p className="my-3.5 whitespace-pre-wrap break-words" style={{ color: 'var(--text-secondary, var(--text-secondary))' }}>{children}</p>,
-            a: ({ href, id, children }) => {
+            a: ({ href, id, node, children }) => {
+              const name = node?.properties.name;
+              const anchor = { id, name: typeof name === 'string' ? name : undefined };
               // 保留净化器处理过的文档锚点，例如 <a id="case-001"></a>。
-              if (!href && id) return <span id={id}>{children}</span>;
+              if (!href && (id || anchor.name)) return <a {...anchor}>{children}</a>;
               // 双链 [[xxx]] → #wikilink/ hash 锚（preprocessWikilinks 转出）。
               // 必须放在通用 # 锚点分支之前，否则会被当成 in-page anchor 处理。
               if (href && href.startsWith('#wikilink/')) {
@@ -246,7 +248,7 @@ function MarkdownViewerBase({ content, compact = false }: {
                 const exists = cached !== null;
                 return (
                   <a
-                    href={href}
+                    {...anchor} href={href}
                     className={exists ? 'wikilink-anchor' : 'wikilink-anchor wikilink-broken'}
                     data-wikilink={title}
                     style={{
@@ -282,7 +284,7 @@ function MarkdownViewerBase({ content, compact = false }: {
               // 锚点 → SPA 内 scroll，不新开标签页
               if (href && href.startsWith('#')) {
                 return (
-                  <a href={href} className="underline underline-offset-2" style={{ color: 'var(--accent-fg-blue)' }}
+                  <a {...anchor} href={href} className="underline underline-offset-2" style={{ color: 'var(--accent-fg-blue)' }}
                     onClick={(e) => {
                       e.preventDefault();
                       const id = decodeURIComponent(href.slice(1));
@@ -293,7 +295,7 @@ function MarkdownViewerBase({ content, compact = false }: {
                   </a>
                 );
               }
-              return <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2" style={{ color: 'var(--accent-fg-blue)' }}>{children}</a>;
+              return <a {...anchor} href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2" style={{ color: 'var(--accent-fg-blue)' }}>{children}</a>;
             },
             ul: ({ children, className }) => {
               const isTaskList = className?.includes('contains-task-list');
