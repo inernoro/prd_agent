@@ -280,7 +280,7 @@ describe('ProxyService', () => {
       expect(written.body).not.toContain('rings-orbit');
       expect(written.body).not.toContain('class="panel"');
       expect(written.body).toContain('/_cds/waiting-status');
-      expect(written.body).toContain('cds-waiting-gem');
+      expect(written.body).toContain('cds-black-hole');
       expect(written.body).not.toContain('setTimeout(function(){location.reload');
     });
 
@@ -435,11 +435,10 @@ describe('ProxyService', () => {
       const match = htmlWritten.body.match(/data-role="progress-percent">([0-9.]+)%/);
       expect(match).not.toBeNull();
       expect(Number(match![1])).toBeGreaterThan(50);
-      // 等待页保留品牌几何与原版动作，只将中央暗面改为纯黑。
-      expect(htmlWritten.body).toContain('cds-waiting-gem');
-      expect(htmlWritten.body).toContain('cds-waiting-core-black');
-      expect(htmlWritten.body).toContain('43%,47%{opacity:1;fill:#000000;stroke:#000000}');
-      expect(htmlWritten.body).not.toContain('cds-waiting-gem-edge');
+      expect(htmlWritten.body).toContain('cds-black-hole');
+      expect(htmlWritten.body).toContain('href="data:image/png;base64,');
+      expect(htmlWritten.body).toContain('cds-hole-load');
+      expect(htmlWritten.body).not.toContain('cds-gem-story-facet');
       expect(htmlWritten.body).not.toContain('fill="#22d3ee"');
     });
 

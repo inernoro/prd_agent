@@ -85,7 +85,7 @@
 }
 .cdsh-nav { display: flex; align-items: center; justify-content: space-between; height: 4.5rem; }
 .cdsh-brand { display: flex; align-items: center; gap: 0.6875rem; text-decoration: none; color: var(--cdsh-text); }
-/* 2026-07-04 去边框盒:大屏下 34px 小盒里的 logo 看不清细节,裸宝石放大直陈 */
+/* 2026-07-04 去边框盒:大屏下 34px 小盒里的 logo 看不清细节,品牌图标放大直陈 */
 .cdsh-logo { width: 1.625rem; height: 1.625rem; display: grid; place-items: center; }
 /* 永动旋转是廉价感来源:改为 hover 时优雅转半圈。 */
 .cdsh-logo svg { transition: transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }

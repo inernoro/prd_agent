@@ -21,7 +21,7 @@ const { chromium } = loadPlaywright();
 
 declare global {
   interface Window {
-    widgetFixture: { calls: string[]; unknown: string[]; status: string; accountEnabled?: boolean; cdsSessionReady?: boolean; copied?: string; runningSha: string; delivery: Record<string, unknown>; updateDelivery: (patch: Record<string, unknown>) => void; emit: (status: string) => void; showOwnedPanel?: (kind: 'handshake' | 'navigate') => void; detachedReads?: number };
+    widgetFixture: { calls: string[]; unknown: string[]; status: string; accountEnabled?: boolean; cdsSessionReady?: boolean; switchAccount?: boolean; copied?: string; runningSha: string; delivery: Record<string, unknown>; updateDelivery: (patch: Record<string, unknown>) => void; emit: (status: string) => void; showOwnedPanel?: (kind: 'handshake' | 'navigate') => void; detachedReads?: number };
   }
 }
 
@@ -41,7 +41,7 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
   const page = await browser.newPage({ viewport: { width, height: 664 } });
   page.on('pageerror', error => { pageErrors.push(error.message); });
   await page.route('**/*', route => { externalRequests.push(route.request().url()); return route.abort(); });
-  const pageHtml = '<html><head><title>deterministic-fixture</title></head><body style="margin:0;min-height:1200px;background:#faf9f6"><h1 style="margin:16px;font:20px sans-serif">业务主任务</h1>';
+  const pageHtml = '<html><head><meta charset="utf-8"><title>deterministic-fixture</title></head><body style="margin:0;min-height:1200px;background:#faf9f6"><h1 style="margin:16px;font:20px sans-serif">业务主任务</h1>';
   if (firstLogin) {
     await page.route(fixtureLoginUrl, route => route.fulfill({ contentType: 'text/html', body:
       pageHtml + '<a hidden href="/api/v1/auth/cds/start?returnUrl=%2Fsettings" data-cds-login-entry data-cds-project-account-selector></a></body></html>' }));
@@ -92,11 +92,11 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
       else if (url === '/_cds/api/hosted-sso/panel/status') {
         if (firstLogin && window.widgetFixture.calls.filter(call => call === url).length === 1)
           return new Response('', { status: 503 });
-        body = { enabled: Boolean(window.widgetFixture.accountEnabled), sessionCheckUrl: '/fixture/session' };
-      } else if (url === '/fixture/session') {
+        body = { enabled: Boolean(window.widgetFixture.accountEnabled), sessionCheckUrl: 'https://cds.example.test/api/hosted-sso/panel/session' };
+      } else if (url === 'https://cds.example.test/api/hosted-sso/panel/session') {
         if (firstLogin && window.widgetFixture.calls.filter(call => call === url).length === 1)
           return new Response('', { status: 502 });
-        body = { ready: Boolean(window.widgetFixture.cdsSessionReady) };
+        body = { ready: Boolean(window.widgetFixture.cdsSessionReady), switchAccount: window.widgetFixture.switchAccount };
       }
       else if (url === '/_cds/api/branches/fixture-branch/container-logs') {
         const profileId = JSON.parse(typeof init?.body === 'string' ? init.body : '{}').profileId;
@@ -173,7 +173,7 @@ async function check(name: string, run: (page: Page) => Promise<void>, hosted = 
   } catch (error) {
     results.push({ name, status: 'FAIL', detail: String(error), geometry: await geometry(page).catch(() => ({ detached: true })) });
   } finally {
-    await page.screenshot({ path: path.join(output, `${name}.png`) });
+    await page.screenshot({ path: path.join(output, `${name}.png`), animations: 'disabled' });
     await page.close();
   }
 }
@@ -235,7 +235,25 @@ try {
     assert.equal(page.url(), fixtureLoginUrl);
     const calls = await page.evaluate(() => window.widgetFixture.calls);
     assert.equal(calls.filter(url => url === '/_cds/api/hosted-sso/panel/status').length, 2);
-    assert.equal(calls.filter(url => url === '/fixture/session').length, 2);
+    assert.equal(calls.filter(url => url === 'https://cds.example.test/api/hosted-sso/panel/session').length, 2);
+    await page.setViewportSize({ width: 375, height: 664 });
+    await page.evaluate(() => {
+      const submit = document.createElement('button');
+      submit.type = 'submit';
+      submit.style.cssText = 'position:fixed;left:8px;right:8px;bottom:12px;height:50px';
+      document.body.append(submit);
+    });
+    await page.waitForFunction(() => {
+      const bar = document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('.cds-bar');
+      return !!bar && bar.getBoundingClientRect().bottom < document.querySelector('button[type="submit"]')!.getBoundingClientRect().top;
+    });
+    await page.evaluate(() => {
+      window.widgetFixture.cdsSessionReady = false;
+      window.widgetFixture.switchAccount = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await widget.getByRole('button', { name: '切换个人账号', exact: true }).waitFor();
+    assert.equal(await login.isVisible(), false);
   }, false, 1440, [], 0, undefined, true);
   await check('v13-account-action-clears-fixed-bottom-navigation', async page => {
     await page.evaluate(() => {
@@ -305,14 +323,33 @@ try {
       window.widgetFixture.accountEnabled = true;
       window.dispatchEvent(new Event('focus'));
     });
-    await page.waitForFunction(() => window.widgetFixture.calls.includes('/fixture/session'));
+    await page.waitForFunction(() => window.widgetFixture.calls.includes('https://cds.example.test/api/hosted-sso/panel/session'));
+    assert.equal(await bind.isVisible(), false);
+    await widget.getByRole('button', { name: '登录 CDS 后绑定' }).waitFor();
+    await page.evaluate(() => {
+      window.widgetFixture.switchAccount = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await widget.getByRole('button', { name: '切换个人账号绑定' }).waitFor();
     assert.equal(await bind.isVisible(), false);
     await page.evaluate(() => {
+      window.widgetFixture.switchAccount = false;
       window.widgetFixture.cdsSessionReady = true;
       window.dispatchEvent(new Event('focus'));
     });
     await bind.waitFor({ state: 'visible' });
     assert.equal(await bind.getAttribute('title'), 'local-editor');
+    const offer = widget.getByRole('button', { name: '暂不绑定' });
+    await offer.waitFor();
+    assert.equal(await page.locator('body').getAttribute('data-binding-started'), null);
+    await offer.click();
+    await page.evaluate(() => {
+      for (const state of ['hidden', 'ready']) document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+        detail: { state, account: 'local-editor' },
+      }));
+    });
+    await bind.waitFor();
+    assert.equal(await offer.isVisible(), false);
     await bind.click();
     assert.equal(await page.locator('body').getAttribute('data-binding-started'), 'yes');
     assert.equal(await page.locator('body').getAttribute('data-binding-confirmed'), null);
@@ -322,8 +359,18 @@ try {
     await consent.getByRole('button', { name: '确认绑定' }).click();
     await consent.waitFor({ state: 'hidden' });
     assert.equal(await page.locator('body').getAttribute('data-binding-confirmed'), 'yes');
-    assert.equal(await bind.getAttribute('title'), 'CDS 账号已绑定');
-    await page.screenshot({ path: path.join(output, 'project-account-link.png') });
+    const manage = widget.getByRole('button', { name: '已绑定 · 管理' });
+    assert.equal(await manage.getAttribute('title'), 'CDS 账号已绑定');
+    await manage.click();
+    await widget.getByRole('button', { name: '切换 CDS 账号' }).waitFor();
+    assert.equal(await consent.isVisible(), false);
+    await page.screenshot({ path: path.join(output, 'project-account-link.png'), animations: 'disabled' });
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+      detail: { state: 'ineligible' },
+    })));
+    await widget.getByRole('button', { name: '需使用个人项目账号' }).click();
+    await widget.getByText(/此项目账号不支持绑定/).waitFor();
+    assert.equal(await consent.isVisible(), false);
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
       detail: { state: 'hidden' },
     })));
