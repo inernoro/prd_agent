@@ -1066,7 +1066,7 @@ ${v13PanelSource}
       ||(dispatch&&['building','starting','restarting'].includes(runtimeStatus)))return stage('deploying','正在部署','正在部署','active');
     if(runtimeStatus==='running'&&runningSha===target)return stage('deployed','部署完成','部署完成','done');
     if(deployment==='running'&&runtimeStatus==='error')return stage('deploy_failed','预览运行异常','运行异常','failed','可展开服务日志查看原因。');
-    if(deployment==='running'&&runtimeStatus==='running')return stage('deployed_unverified','部署完成','部署完成','done','运行版本待确认');
+    if(deployment==='running'&&runtimeStatus==='running')return stage('deployed_unverified','部署完成，运行版本待确认','部署完成','done');
     if(deployment==='running')return stage('confirming','部署完成，运行版本待确认','版本待确认','active');
     if(ci==='ready')return stage('await_deploy','CI 构建完成，等待部署','等待部署','active');
     return stage('pushed','已推送','已推送','active');
