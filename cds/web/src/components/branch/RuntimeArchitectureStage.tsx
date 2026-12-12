@@ -2,7 +2,7 @@
  *   1. 屏幕比例自适应排布：根据当前容器宽度动态决定站点与服务每行列数（常规抽屉 2 列均衡排布、宽屏/大屏最多 3 列封顶、手机 375px 单列纵向拓扑流），彻底消除超宽一字长蛇阵。
  *   2. 基础设施按引用聚焦：默认仅展开与当前分支有连线引用的存储实例，未引用的项目临时实例收纳为「+N 未引用实例」折叠胶囊；展开与复制隔离草稿均向纵向多行生长，永不横向撑爆画布。
  *   3. 缩放、平移与缩略导览：专属画布顶栏承载公开入口直达胶囊、单一缩放选择菜单（支持 Ctrl/Cmd + 滚轮缩放）、归中、可开关缩略导览图（Minimap）与大屏弹窗，所有浮层与节点零遮挡。 */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity,
@@ -95,7 +95,7 @@ function useMeasuredBox(defaultW = 780): [(node: HTMLDivElement | null) => void,
     if (!el) return undefined;
     const measure = () => {
       if (el.clientWidth > 0) {
-        setSize({ w: el.clientWidth, h: Math.max(400, el.clientHeight || 560) });
+        setSize({ w: el.clientWidth, h: Math.max(240, el.clientHeight || 560) });
       }
     };
     const ro = new ResizeObserver(measure);
@@ -152,6 +152,8 @@ interface ParsedTopology {
   referencedInfra: PanelInfraInfo[];
   unreferencedInfra: PanelInfraInfo[];
   mainDbId: string | null;
+  isolatableDbIds: Set<string>;
+  isoMirrorInfra: PanelInfraInfo[];
   conflictsOf: (pid: string) => string[];
   neighborsOf: (id: string) => Set<string>;
 }
@@ -237,18 +239,31 @@ export function parseTopology(
   );
 
   const dbInfra = infra.filter((s) => /mongo|mysql|mariadb|postgres|redis/i.test(s.dockerImage || s.id));
+  const isPrimaryDbEngine = (s: PanelInfraInfo) => /mongo|mysql|mariadb|postgres/i.test(s.dockerImage || s.id);
   const infraIdSet = new Set(dbInfra.map((s) => s.id));
   const infraEdges = graph.edges
     .map((e) => ({ from: stripSvc(e.from), to: stripInfra(e.to), envKeys: e.envKeys ?? [] }))
     .filter((e) => profileIds.includes(e.from) && infraIdSet.has(e.to));
 
   const referencedIds = new Set(infraEdges.map((e) => e.to));
-  const primaryDb =
-    dbInfra.find((s) => /mongo|mysql|mariadb|postgres/i.test(s.dockerImage || s.id)) ?? dbInfra[0] ?? null;
-  if (referencedIds.size === 0 && primaryDb) referencedIds.add(primaryDb.id);
+  let primaryDb: PanelInfraInfo | null = null;
+  if (referencedIds.size > 0) {
+    primaryDb = dbInfra.find((s) => referencedIds.has(s.id) && isPrimaryDbEngine(s)) ?? null;
+  } else {
+    primaryDb = dbInfra.find(isPrimaryDbEngine) ?? dbInfra[0] ?? null;
+    if (primaryDb) referencedIds.add(primaryDb.id);
+  }
 
   const referencedInfra = dbInfra.filter((s) => referencedIds.has(s.id));
   const unreferencedInfra = dbInfra.filter((s) => !referencedIds.has(s.id));
+  const referencedPrimaryDbs = referencedInfra.filter(isPrimaryDbEngine);
+  const isolatableDbIds = new Set(referencedPrimaryDbs.map((s) => s.id));
+  const isoMirrorInfra: PanelInfraInfo[] =
+    referencedPrimaryDbs.length > 0
+      ? referencedPrimaryDbs
+      : primaryDb
+        ? [primaryDb]
+        : [{ id: 'isolated-db', name: '专用隔离库', dockerImage: 'mongo:8', status: 'running' }];
 
   const conflictsOf = (pid: string): string[] =>
     sites.flatMap((site) => site.conflicts.filter((c) => c.ids.includes(pid)).map((c) => c.prefix));
@@ -291,6 +306,8 @@ export function parseTopology(
     referencedInfra,
     unreferencedInfra,
     mainDbId: primaryDb?.id ?? null,
+    isolatableDbIds,
+    isoMirrorInfra,
     conflictsOf,
     neighborsOf,
   };
@@ -758,6 +775,7 @@ function InfraStoreCard({
   isMainDb,
   referenced,
   locked,
+  lockPending,
   draftMirror,
   selected,
   dimmed,
@@ -768,6 +786,7 @@ function InfraStoreCard({
   isMainDb?: boolean;
   referenced: boolean;
   locked?: boolean;
+  lockPending?: boolean;
   draftMirror?: boolean;
   selected?: boolean;
   dimmed?: boolean;
@@ -798,7 +817,7 @@ function InfraStoreCard({
       {locked ? (
         <span
           className="absolute right-2 top-2 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground"
-          title="隔离生效后写流量转移至右侧专用隔离实例"
+          title={lockPending ? '保存变更后写流量将切换至右侧专用隔离库' : '写流量已切换至右侧专用隔离库'}
         >
           <Lock className="h-3 w-3" />
         </span>
@@ -846,7 +865,9 @@ function InfraStoreCard({
               ? '隔离副本库 · 待保存'
               : '隔离副本 · 待保存'
             : locked
-              ? '保存后上锁'
+              ? lockPending
+                ? '保存后上锁'
+                : '已上锁 · 流量已隔离'
               : isMainDb
                 ? '主库 · 已连接'
                 : referenced
@@ -1048,7 +1069,7 @@ function FullscreenStageModal({
             退出大屏
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">{children}</div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3 sm:p-4">{children}</div>
       </div>
     </div>,
     document.body,
@@ -1180,6 +1201,31 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
   const [fullscreen, setFullscreen] = useState(false);
   const hostSize = fullscreen ? modalSize : inlineSize;
   const dragOrigin = useRef<{ mx: number; my: number; px: number; py: number } | null>(null);
+  const [inlinePanEl, setInlinePanEl] = useState<HTMLDivElement | null>(null);
+  const [modalPanEl, setModalPanEl] = useState<HTMLDivElement | null>(null);
+  const bindModalViewport = useCallback(
+    (node: HTMLDivElement | null) => {
+      modalRef(node);
+      setModalPanEl(node);
+    },
+    [modalRef],
+  );
+  const [inlineIsoEl, setInlineIsoEl] = useState<HTMLDivElement | null>(null);
+  const [modalIsoEl, setModalIsoEl] = useState<HTMLDivElement | null>(null);
+  const activeIsoEl = fullscreen ? modalIsoEl : inlineIsoEl;
+  const [isoZoneH, setIsoZoneH] = useState(0);
+
+  useEffect(() => {
+    if (!activeIsoEl) return undefined;
+    const sync = () => {
+      const h = Math.ceil(activeIsoEl.offsetHeight);
+      if (h > 0) setIsoZoneH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
+    };
+    const ro = new ResizeObserver(sync);
+    ro.observe(activeIsoEl);
+    sync();
+    return () => ro.disconnect();
+  }, [activeIsoEl]);
 
   const neighbors = useMemo(() => (selected ? topo.neighborsOf(selected) : new Set<string>()), [selected, topo]);
   const toggleSelect = (id: string) => setSelected((cur) => (cur === id ? null : id));
@@ -1373,13 +1419,22 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
       cursorY = internalFrame.y + internalFrame.h + 26;
     }
 
-    const INFRA_H = 84;
+    const INFRA_H = 88;
     const infraRowCount = Math.max(1, Math.ceil(shownInfra.length / infraCols));
     const previewIso = branchIso.state === 'idle' && draftIsoCount > 0;
-    const isoMirrorList = topo.referencedInfra.slice(0, 2);
-    const rightInnerRows = previewIso ? Math.max(1, isoMirrorList.length) : 1;
-    const leftDataH = Math.max(128, 34 + infraRowCount * INFRA_H + (infraRowCount - 1) * 10 + 14);
-    const rightDataH = Math.max(128, 34 + rightInnerRows * INFRA_H + (rightInnerRows - 1) * 10 + 14);
+    const isoMirrorList = topo.isoMirrorInfra;
+    const estIsoContentH = previewIso
+      ? Math.max(1, isoMirrorList.length) * INFRA_H + Math.max(0, isoMirrorList.length - 1) * 10
+      : branchIso.state === 'partial'
+        ? 156
+        : branchIso.state === 'done'
+          ? 142
+          : branchIso.state === 'cloning' || branchIso.state === 'switching'
+            ? 104
+            : INFRA_H;
+    const rightContentH = Math.max(estIsoContentH, isoZoneH);
+    const leftDataH = Math.max(132, 34 + infraRowCount * INFRA_H + (infraRowCount - 1) * 10 + 14);
+    const rightDataH = Math.max(132, 32 + rightContentH + 16);
 
     const dataStartX = (naturalW - dataBlockW) / 2;
     const leftDataFrame = { x: dataStartX, y: cursorY, w: leftDataW, h: leftDataH };
@@ -1431,13 +1486,14 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
     branchIso.state,
     draftIsoCount,
     showMinimap,
+    isoZoneH,
   ]);
 
   const availW = Math.max(320, hostSize.w - 20);
   const widthFitScale = Math.min(1, availW / layout.naturalW);
-  // 容器高度随纵向展开内容平滑自适应（480~1080px），保证默认「适应屏幕」始终处于 94%~100% 清晰比例且画布四边零裁切
+  // 容器高度随纵向展开内容平滑自适应（480~1080px）；全屏弹窗中直接采用受限 flex 视口实测高度，避免工具栏折行引起测高反馈循环
   const viewportH = fullscreen
-    ? Math.max(580, hostSize.h - 44)
+    ? Math.max(320, hostSize.h)
     : Math.min(1080, Math.max(480, Math.ceil(layout.naturalH * widthFitScale) + 20));
   const fitScale = useMemo(() => {
     const hScale = (viewportH - 16) / layout.naturalH;
@@ -1445,6 +1501,24 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
   }, [widthFitScale, viewportH, layout.naturalH]);
 
   const scale = wheelScale ?? (zoomMode === 'fit' ? fitScale : Number(zoomMode) / 100);
+  const activePanEl = fullscreen ? modalPanEl : inlinePanEl;
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
+
+  useEffect(() => {
+    if (!activePanEl) return undefined;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.08 : 0.92;
+      setWheelScale((cur) => {
+        const base = cur ?? scaleRef.current;
+        return Math.min(1.5, Math.max(0.75, Math.round(base * factor * 100) / 100));
+      });
+    };
+    activePanEl.addEventListener('wheel', onWheel, { passive: false });
+    return () => activePanEl.removeEventListener('wheel', onWheel);
+  }, [activePanEl]);
   const centeredOffset = useMemo(
     () => ({
       x: Math.max(10, (hostSize.w - layout.naturalW * scale) / 2),
@@ -1608,15 +1682,19 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
             </button>
           ) : null}
         </div>
-        {(expandUnref ? [...topo.referencedInfra, ...topo.unreferencedInfra] : topo.referencedInfra).map((inf) => (
-          <InfraStoreCard
-            key={inf.id}
-            item={inf}
-            referenced={topo.referencedInfra.some((r) => r.id === inf.id)}
-            isMainDb={inf.id === topo.mainDbId}
-            locked={(inf.id === topo.mainDbId && branchIso.state === 'done') || previewIso}
-          />
-        ))}
+        {(expandUnref ? [...topo.referencedInfra, ...topo.unreferencedInfra] : topo.referencedInfra).map((inf) => {
+          const isTargetDb = topo.isolatableDbIds.has(inf.id);
+          return (
+            <InfraStoreCard
+              key={inf.id}
+              item={inf}
+              referenced={topo.referencedInfra.some((r) => r.id === inf.id)}
+              isMainDb={inf.id === topo.mainDbId || isTargetDb}
+              locked={isTargetDb && (branchIso.state === 'done' || previewIso)}
+              lockPending={previewIso}
+            />
+          );
+        })}
       </div>
 
       <div className="rounded-xl border border-dashed border-ok/55 bg-ok-soft/20 p-2.5">
@@ -1625,7 +1703,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
           branchIso={branchIso}
           previewIso={previewIso}
           draftRevertCount={draftRevertCount}
-          isoMirrorList={topo.referencedInfra.slice(0, 2)}
+          isoMirrorList={topo.isoMirrorInfra}
           mainDbId={topo.mainDbId}
           isolateTargets={isolateTargets}
           revertTargets={revertTargets}
@@ -1641,13 +1719,15 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
   /* ── 桌面/平板空间缩放导览画布（专属顶栏不压节点 + 屏幕自适应多列排布） ── */
   const renderDesktopZoomCanvas = (inModal = false) => (
     <div
-      ref={inModal ? modalRef : inlineRef}
+      ref={inModal ? undefined : inlineRef}
       data-testid={inModal ? 'runtime-zoom-stage-modal' : 'runtime-zoom-stage'}
       data-layout-mode={`cols-${layout.maxSiteCols}`}
-      className="overflow-hidden rounded-xl border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))]"
+      className={`overflow-hidden rounded-xl border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] ${
+        inModal ? 'flex min-h-0 flex-1 flex-col' : ''
+      }`}
     >
       {/* 专属画布工具栏（独立于画布区上方，绝不遮挡任何拓扑节点） */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]/90 px-3 py-1.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]/90 px-3 py-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {entries.slice(0, 3).map((e) => (
             <a
@@ -1737,16 +1817,8 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
 
       {/* 可缩放与拖拽平移视口（带 data-pannable 标记，与 states.mjs 漫游画布规范对齐） */}
       <div
+        ref={inModal ? bindModalViewport : setInlinePanEl}
         data-pannable="true"
-        onWheel={(e) => {
-          if (!e.ctrlKey && !e.metaKey) return;
-          e.preventDefault();
-          const factor = e.deltaY < 0 ? 1.08 : 0.92;
-          setWheelScale((cur) => {
-            const base = cur ?? scale;
-            return Math.min(1.5, Math.max(0.75, Math.round(base * factor * 100) / 100));
-          });
-        }}
         onPointerDown={(e) => {
           if ((e.target as HTMLElement).closest('[data-canvas-interactive]')) return;
           setDragging(true);
@@ -1768,12 +1840,12 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
           dragOrigin.current = null;
         }}
         style={{
-          height: `${viewportH}px`,
+          height: inModal ? undefined : `${viewportH}px`,
           backgroundImage: 'radial-gradient(hsl(var(--hairline)) 1px, transparent 1px)',
           backgroundSize: '22px 22px',
           cursor: dragging ? 'grabbing' : 'grab',
         }}
-        className="relative w-full select-none overflow-hidden"
+        className={`relative w-full select-none overflow-hidden ${inModal ? 'min-h-0 flex-1' : ''}`}
       >
         <div
           style={{
@@ -1979,7 +2051,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               const a = layout.serviceBoxes.get(ie.from);
               const ib = layout.infraBoxes.get(ie.to);
               if (!a || !ib) return null;
-              const toIso = Boolean(replicaSets[ie.from]?.isolated) && ie.to === topo.mainDbId;
+              const toIso = Boolean(replicaSets[ie.from]?.isolated) && topo.isolatableDbIds.has(ie.to);
               const targetX = toIso
                 ? layout.rightDataFrame.x + layout.rightDataFrame.w / 2
                 : ib.x + ib.w / 2;
@@ -2103,7 +2175,8 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
             const box = layout.infraBoxes.get(inf.id);
             if (!box) return null;
             const isRef = topo.referencedInfra.some((r) => r.id === inf.id);
-            const isMain = inf.id === topo.mainDbId;
+            const isTargetDb = topo.isolatableDbIds.has(inf.id);
+            const isMain = inf.id === topo.mainDbId || isTargetDb;
             return (
               <div
                 key={inf.id}
@@ -2114,7 +2187,8 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                   item={inf}
                   referenced={isRef}
                   isMainDb={isMain}
-                  locked={(isMain && branchIso.state === 'done') || previewIso}
+                  locked={isTargetDb && (branchIso.state === 'done' || previewIso)}
+                  lockPending={previewIso}
                   selected={selected === `infra:${inf.id}`}
                   dimmed={selected !== null && !neighbors.has(`infra:${inf.id}`)}
                   onClick={() => toggleSelect(`infra:${inf.id}`)}
@@ -2125,6 +2199,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
 
           {/* 右侧统一战线隔离区（单列紧凑排布，草稿镜像向下堆叠，永不横向撑宽画布） */}
           <div
+            ref={inModal ? setModalIsoEl : setInlineIsoEl}
             data-canvas-interactive
             style={{
               position: 'absolute',
@@ -2694,15 +2769,19 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
               ) : null}
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {shownInfra.map((inf) => (
-                <InfraStoreCard
-                  key={inf.id}
-                  item={inf}
-                  referenced={topo.referencedInfra.some((r) => r.id === inf.id)}
-                  isMainDb={inf.id === topo.mainDbId}
-                  locked={(inf.id === topo.mainDbId && branchIso.state === 'done') || previewIso}
-                />
-              ))}
+              {shownInfra.map((inf) => {
+                const isTargetDb = topo.isolatableDbIds.has(inf.id);
+                return (
+                  <InfraStoreCard
+                    key={inf.id}
+                    item={inf}
+                    referenced={topo.referencedInfra.some((r) => r.id === inf.id)}
+                    isMainDb={inf.id === topo.mainDbId || isTargetDb}
+                    locked={isTargetDb && (branchIso.state === 'done' || previewIso)}
+                    lockPending={previewIso}
+                  />
+                );
+              })}
             </div>
           </div>
 
@@ -2718,7 +2797,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
               branchIso={branchIso}
               previewIso={previewIso}
               draftRevertCount={draftRevertCount}
-              isoMirrorList={topo.referencedInfra.slice(0, 2)}
+              isoMirrorList={topo.isoMirrorInfra}
               mainDbId={topo.mainDbId}
               isolateTargets={isolateTargets}
               revertTargets={revertTargets}

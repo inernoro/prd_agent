@@ -78,6 +78,42 @@ describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', (
     expect(topo.referencedInfra.map((i) => i.id)).toEqual(['mongodb', 'redis']);
     expect(topo.unreferencedInfra.map((i) => i.id)).toEqual(['redis-pr1716', 'redis-notify-tmp', 'redis-accept-iso']);
     expect(topo.mainDbId).toBe('mongodb');
+    expect(Array.from(topo.isolatableDbIds)).toEqual(['mongodb']);
+    expect(topo.isoMirrorInfra.map((i) => i.id)).toEqual(['mongodb']);
+  });
+
+  it('未引用的前置数据库与多组前置缓存不会抢占主库定位，隔离草稿镜像精确锁定真实引用的数据库', () => {
+    const mixedInfra: PanelInfraInfo[] = [
+      { id: 'legacy-postgres', name: '历史遗留 PG', dockerImage: 'postgres:16', status: 'running' },
+      { id: 'redis-session', name: '会话缓存', dockerImage: 'redis:7.2', status: 'running' },
+      { id: 'redis-queue', name: '队列缓存', dockerImage: 'redis:7.2', status: 'running' },
+      { id: 'branch-mongodb', name: '分支业务主库', dockerImage: 'mongo:8.0', status: 'running' },
+    ];
+    const mixedGraph: ServiceGraphView = {
+      ...graph,
+      edges: [
+        { from: 'service:api', to: 'infra:redis-session', envKeys: ['REDIS_SESSION_URL'], dependsOn: true },
+        { from: 'service:doc-worker', to: 'infra:redis-queue', envKeys: ['REDIS_QUEUE_URL'], dependsOn: true },
+        { from: 'service:api', to: 'infra:branch-mongodb', envKeys: ['MONGODB_URI'], dependsOn: true },
+      ],
+    };
+    const topo = parseTopology(profileIds, mixedGraph, mixedInfra);
+    expect(topo.mainDbId).toBe('branch-mongodb');
+    expect(Array.from(topo.isolatableDbIds)).toEqual(['branch-mongodb']);
+    expect(topo.isoMirrorInfra.map((i) => i.id)).toEqual(['branch-mongodb']);
+    expect(topo.unreferencedInfra.map((i) => i.id)).toEqual(['legacy-postgres']);
+  });
+
+  it('仅引用 Redis 缓存而未引用任何数据库的分支不会将未引用数据库误标为主库', () => {
+    const cacheOnlyGraph: ServiceGraphView = {
+      ...graph,
+      edges: [{ from: 'service:doc-worker', to: 'infra:redis', envKeys: ['REDIS_URL'], dependsOn: true }],
+    };
+    const topo = parseTopology(profileIds, cacheOnlyGraph, infra);
+    expect(topo.mainDbId).toBeNull();
+    expect(topo.isolatableDbIds.size).toBe(0);
+    expect(topo.referencedInfra.map((i) => i.id)).toEqual(['redis']);
+    expect(topo.unreferencedInfra.some((i) => i.id === 'mongodb')).toBe(true);
   });
 
   it('单站点分支下的独调内网服务保留在 internalServices 中，不被静默丢弃', () => {
