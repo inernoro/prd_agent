@@ -1,3 +1,4 @@
+import { resolveZipPath } from '@/lib/resolveZipPath';
 import type { ZipFileEntry } from './zipPages';
 
 /** 预览只为认出「这是哪一页」，超出预算的资源直接不放，不拖慢选择 */
@@ -11,18 +12,6 @@ const MIME: Record<string, string> = {
 };
 
 export interface PagePreview { title: string; html: string }
-
-/** 把相对地址换成压缩包里的路径；外站地址、锚点和内联数据返回 null */
-export function resolveZipPath(owner: string, reference: string): string | null {
-  const value = reference.trim();
-  if (!value || value.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith('//')) return null;
-  try {
-    const url = new URL(value, `https://zip.local/${owner.split('/').map(encodeURIComponent).join('/')}`);
-    return decodeURIComponent(url.pathname.slice(1));
-  } catch {
-    return null;
-  }
-}
 
 /**
  * 在浏览器里拼出一页能独立显示的 HTML：样式和脚本内联，图片换成 data URL。

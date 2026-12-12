@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useLayoutEffect, type MouseEvent, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import JSZip from 'jszip';
+import { resolveZipPath } from '@/lib/resolveZipPath';
+import { toast } from '@/lib/toast';
 import { ChevronDown, ChevronRight, Folder, FolderOpen, ExternalLink } from 'lucide-react';
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
@@ -146,6 +148,40 @@ function FileRow({
   );
 }
 
+function scrollToSection(pane: HTMLElement, anchor: string) {
+  pane.scrollTop = 0;
+  if (!anchor) return;
+  let id: string;
+  try {
+    id = decodeURIComponent(anchor);
+  } catch {
+    return;
+  }
+  // 标题使用原始 slug，HTML 锚点经过 rehype-sanitize 后带 user-content- 前缀。
+  const target = pane.querySelector('#' + CSS.escape(id))
+    ?? pane.querySelector('#' + CSS.escape('user-content-' + id))
+    ?? pane.querySelector('a[name="' + CSS.escape('user-content-' + id) + '"]');
+  if (!target) return;
+  const align = () => target.scrollIntoView({ block: 'start' });
+  align();
+
+  // 短文中的图片或图表加载后才撑开正文。读者开始操作后，滚动位置交还给读者。
+  const content = pane.firstElementChild;
+  if (!content || typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(align);
+  const inputs = new AbortController();
+  const stop = () => {
+    observer.disconnect();
+    inputs.abort();
+  };
+  for (const type of ['wheel', 'touchstart', 'pointerdown']) {
+    pane.addEventListener(type, stop, { passive: true, signal: inputs.signal });
+  }
+  pane.ownerDocument.addEventListener('keydown', stop, { signal: inputs.signal });
+  observer.observe(content);
+  return stop;
+}
+
 export function SkillContentBrowser({
   zipUrl,
   defaultFileName = 'SKILL.md',
@@ -161,6 +197,9 @@ export function SkillContentBrowser({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [preview, setPreview] = useState<EntryPreview | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const previewPane = useRef<HTMLDivElement>(null);
+  const pendingAnchor = useRef('');
+  const stopFollowingAnchor = useRef<(() => void) | undefined>(undefined);
   const filesRef = useRef<Map<string, JSZip.JSZipObject>>(new Map());
   // 仅保留"当前预览"的 blob URL —— 切文件即回收上一个，避免内存堆积
   const currentUrlRef = useRef<string | null>(null);
@@ -180,11 +219,19 @@ export function SkillContentBrowser({
     }
   }, []);
 
-  const loadFile = useCallback(async (path: string) => {
+  const loadFile = useCallback(async (path: string, anchor = '') => {
     const obj = filesRef.current.get(path);
     if (!obj) return;
     const seq = ++loadSeqRef.current;
+    pendingAnchor.current = anchor;
     setSelectedPath(path);
+    setExpanded(previous => {
+      const next = new Set(previous);
+      for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) {
+        next.add(path.slice(0, i));
+      }
+      return next;
+    });
     // 立刻清空旧预览：selectedPath 已同步切到新文件，若保留旧 preview，
     // syntheticEntry 会用新文件名 + 旧 contentType/blob 渲染出错误内容（闪一下）
     setPreview(null);
@@ -256,17 +303,7 @@ export function SkillContentBrowser({
         setTree(buildTree(paths));
         const def = pickDefault(paths, defaultFileName);
 
-        // 默认展开通往选中文件的目录链
-        if (def) {
-          const segs = def.split('/').filter(Boolean);
-          const dirChain = new Set<string>();
-          let acc = '';
-          for (let i = 0; i < segs.length - 1; i++) {
-            acc = acc ? `${acc}/${segs[i]}` : segs[i];
-            dirChain.add(acc);
-          }
-          setExpanded(dirChain);
-        }
+        setExpanded(new Set());
         setStatus('ready');
         if (def) await loadFile(def);
       } catch (e) {
@@ -286,6 +323,35 @@ export function SkillContentBrowser({
       revokeUrls();
     };
   }, [zipUrl, defaultFileName, loadFile, revokeUrls]);
+
+  useLayoutEffect(() => {
+    if (!preview || !previewPane.current) return;
+    stopFollowingAnchor.current = scrollToSection(previewPane.current, pendingAnchor.current);
+    return () => stopFollowingAnchor.current?.();
+  }, [preview]);
+
+  function followLink(event: MouseEvent<HTMLDivElement>) {
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    const href = link?.getAttribute('href')?.trim();
+    if (!selectedPath || !href || href.startsWith('#wikilink/') || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return;
+
+    // 浏览器会把包内链接当成 MAP 路由，即使文件缺失也不能让它跳走。
+    event.preventDefault();
+    event.stopPropagation();
+    const path = href.startsWith('#') ? selectedPath : resolveZipPath(selectedPath, href);
+    if (!path || !filesRef.current.has(path)) {
+      toast.error('技能包里找不到这个文件', '请从文件列表中选择其他文件');
+      return;
+    }
+    const hash = href.indexOf('#');
+    const fragment = hash < 0 ? '' : href.slice(hash + 1);
+    stopFollowingAnchor.current?.();
+    if (path === selectedPath) {
+      stopFollowingAnchor.current = scrollToSection(event.currentTarget, fragment);
+    } else {
+      void loadFile(path, fragment);
+    }
+  }
 
   const toggleDir = useCallback((path: string) => {
     setExpanded((prev) => {
@@ -348,7 +414,10 @@ export function SkillContentBrowser({
 
       {/* 右：内容 */}
       <div
-        className="flex-1 px-3 py-3 sm:px-6 sm:py-5"
+        ref={previewPane}
+        onClickCapture={followLink}
+        onAuxClickCapture={event => { if (event.button === 1) followLink(event); }}
+        className="flex-1 min-w-0 px-3 py-3 sm:px-6 sm:py-5"
         style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
       >
         {status === 'loading' && <MapSectionLoader text={`正在解压技能包${sizeHint}…`} />}
