@@ -16,6 +16,13 @@
    "tag": "design/DSN-18841FB8/v2",
    "committedAt": "2026-12-13T01:54:59+08:00",
    "subject": "feat(design): 升级 DSN-18841FB8 V2 新增全屏四画板全景画布并默认收起外层约束机制"
+  },
+  {
+   "version": 3,
+   "commit": "525721ffe5aa9b50dad54f62a538f58235f7b022",
+   "tag": "design/DSN-18841FB8/v3",
+   "committedAt": "2026-12-13T03:19:53+08:00",
+   "subject": "feat(design): 升级 DSN-18841FB8 V3 提炼 MAP/CDS/LLMGW 三大系统框架与全景五画板舞台"
   }
  ]
 }
