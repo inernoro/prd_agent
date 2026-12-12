@@ -20,8 +20,16 @@ interface SiteOption {
   config: SitePolicy | null;
 }
 
+type ProjectOption = {
+  id: string;
+  name: string;
+  profiles: Array<{ id: string; name: string }>;
+  policy: { apiProfileId: string; application: NonNullable<SitePolicy['application']>; deniedUserIds: string[]; suspended?: boolean } | null;
+};
+
 type Catalog = {
   sites: SiteOption[];
+  projects: ProjectOption[];
   users: Array<{ id: string; name: string; username: string }>;
   issuer: string | null;
 };
@@ -30,6 +38,7 @@ const endpoint = '/api/hosted-sso/sites';
 export function HostedSsoSettings(): JSX.Element {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [selected, setSelected] = useState('');
+  const [projectId, setProjectId] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -46,26 +55,90 @@ export function HostedSsoSettings(): JSX.Element {
 
   useEffect(() => { void load(); }, []);
   const site = catalog?.sites.find(item => item.id === selected);
+  const project = catalog?.projects?.find(item => item.id === projectId);
 
   return <section className="space-y-4 rounded-md border border-border bg-card p-4" aria-label="CDS 托管站点登录">
     <div className="space-y-1">
       <h2 className="font-medium">CDS 托管站点登录</h2>
-      <p className="text-sm text-muted-foreground">登记项目实现的登录和回调路径。项目维护自己的账号绑定和访问权限。正式项目由个人系统所有者重新登录后授权，分支预览沿用通行密钥验证。</p>
+      <p className="text-sm text-muted-foreground">系统所有者可为项目预览和正式入口分别启用 CDS 登录。正式入口需由个人系统所有者重新登录后授权。</p>
     </div>
     {message ? <p role="status" className="text-sm text-muted-foreground">{message}</p> : null}
     {loading ? <ContentLoading label="读取托管站点" variant="rows" /> : null}
     {!catalog && !loading ? <Button variant="outline" type="button" onClick={() => { setMessage(''); void load(); }}>重试读取</Button> : null}
     {catalog ? <>
       <label className="block text-sm">
-        登录站点
+        项目
+        <select className="mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2"
+          value={projectId} onChange={event => { setProjectId(event.target.value); setSelected(''); }}>
+          <option value="">选择项目</option>
+          {catalog.projects?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      </label>
+      {project ? <ProjectPolicyForm key={project.id} project={project} issuer={catalog.issuer} onSaved={load} /> : null}
+      {!project ? <>
+      <label className="block text-sm">
+        正式项目或分支预览
         <select className="mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2" value={selected} onChange={event => setSelected(event.target.value)}>
-          <option value="">选择正式项目或分支预览</option>
-          {catalog.sites.map(item => <option key={item.id} value={item.id}>{item.scope === 'project' ? item.name + '（正式项目）' : item.projectId + ' / ' + item.name}</option>)}
+          <option value="">选择登录站点</option>
+          {catalog.sites.filter(item => item.scope === 'project' || !catalog.projects?.find(project => project.id === item.projectId)?.policy).map(item => <option key={item.id} value={item.id}>{item.scope === 'project' ? item.name + '（正式项目）' : item.projectId + ' / ' + item.name}</option>)}
         </select>
       </label>
       {site ? <SitePolicyForm key={site.id} site={site} users={catalog.users} issuer={catalog.issuer} onSaved={load} /> : null}
+      </> : null}
     </> : null}
   </section>;
+}
+
+function ProjectPolicyForm({ project, issuer, onSaved }: { project: ProjectOption; issuer: string | null; onSaved: () => Promise<void> }): JSX.Element {
+  const [profileId, setProfileId] = useState(project.policy?.apiProfileId ?? '');
+  const [callbackPath, setCallbackPath] = useState(project.policy?.application.callbackPath ?? '');
+  const [loginPath, setLoginPath] = useState(project.policy?.application.loginPath ?? '');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const active = Boolean(project.policy && !project.policy.suspended);
+
+  async function save(suspended: boolean): Promise<void> {
+    setBusy(true);
+    setMessage('');
+    try {
+      await apiRequest('/api/hosted-sso/projects/' + encodeURIComponent(project.id), { method: 'PUT', body: {
+        apiProfileId: profileId, application: { loginPath, callbackPath }, deniedUserIds: project.policy?.deniedUserIds ?? [], suspended,
+      } });
+      setMessage(suspended ? '该项目的预览 CDS 登录已暂停。' : '项目已获授权。分支预览重新部署登录服务后即可使用。');
+      await onSaved();
+    } catch (error) {
+      setMessage(error instanceof ApiError && (error.status === 401 || error.status === 403)
+        ? '请重新登录 CDS 系统所有者账号后再批准。'
+        : '无法保存。请核对登录服务和站内路径，然后重试。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const input = 'mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2';
+  return <div className="space-y-3 rounded-md border border-border p-3 text-sm">
+    <p className="text-muted-foreground">{active ? '已开启项目预览登录。' : '项目预览登录待开启。'} 每个预览使用自己的回调地址。</p>
+    <label className="block">登录服务
+      <select value={profileId} onChange={event => setProfileId(event.target.value)} className={input}>
+        <option value="">选择承接 SSO 回调的服务</option>
+        {project.profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+      </select>
+    </label>
+    <label className="block">项目登录入口
+      <input value={loginPath} onChange={event => setLoginPath(event.target.value)} placeholder="/api/v1/auth/cds/start" className={input} />
+    </label>
+    <label className="block">站内回调路径
+      <input value={callbackPath} onChange={event => setCallbackPath(event.target.value)} placeholder="/api/v1/auth/cds/callback" className={input} />
+    </label>
+    {!issuer ? <p className="text-muted-foreground">CDS 身份签发服务尚未就绪，请联系控制面管理员。</p> : null}
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" disabled={!issuer || !profileId || !loginPath || !callbackPath || busy} onClick={() => { void save(false); }}>
+        {active ? '保存项目授权' : '启用项目预览登录'}
+      </Button>
+      {active ? <Button type="button" variant="outline" disabled={busy} onClick={() => { void save(true); }}>暂停项目预览登录</Button> : null}
+    </div>
+    {message ? <p role="status" className="text-muted-foreground">{message}</p> : null}
+  </div>;
 }
 
 function SitePolicyForm({ site, users, issuer, onSaved }: { site: SiteOption; users: Catalog['users']; issuer: string | null; onSaved: () => Promise<void> }): JSX.Element {
@@ -93,7 +166,7 @@ function SitePolicyForm({ site, users, issuer, onSaved }: { site: SiteOption; us
         setMessage(forbidden ? '请重新登录个人系统所有者账号，再保存项目登录授权。'
           : '无法保存。请核对项目正式发布目标的 HTTPS 入口和登录回调路径。');
       } else {
-        setMessage(forbidden ? '请在用户菜单用通行密钥重新验证，再保存。'
+        setMessage(forbidden ? '请使用 CDS 系统所有者账号，并在用户菜单重新验证通行密钥后再保存分支站点。'
           : '无法保存。请核对同域托管入口及项目实现的登录和回调路径。');
       }
     } finally {

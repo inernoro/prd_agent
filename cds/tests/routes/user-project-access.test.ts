@@ -7,7 +7,7 @@ import { createHash, createDecipheriv } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import express from 'express';
 import * as sqlConsole from '../../src/services/sql-console-executor.js';
-import { createServer } from '../../src/server.js';
+import { broadcastActivity, createServer, nextActivitySeq } from '../../src/server.js';
 import { StateService } from '../../src/services/state.js';
 import { readDesignSourceZip } from '../../src/services/design-package.js';
 import { WorktreeService } from '../../src/services/worktree.js';
@@ -2256,6 +2256,43 @@ describe('human project grants through the production server', () => {
     const legacy = seedLegacyProjectKey();
     expect((await credentialCall('GET', scope + '/capabilities', legacy.plaintext)).body.permissions)
       .toEqual(['read', 'propose', 'write']);
+  });
+
+  it('multiplexes replay and live activity only for an opted-in system owner', async () => {
+    await grant(['project-a']);
+    const emit = (marker: string) => broadcastActivity({ id: nextActivitySeq(), ts: new Date().toISOString(),
+      method: 'GET', path: '/api/' + marker, status: 200, duration: 1, source: 'user' });
+    emit('prior-activity');
+    const open = async (cookie: string, query: string, key?: string) => {
+      const response = await fetch(base + '/api/branches/stream?project=project-a' + query, {
+        headers: key ? { 'x-ai-access-key': key } : { Cookie: cookie }, signal: AbortSignal.timeout(4000),
+      });
+      expect(response.status).toBe(200);
+      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let data = '';
+      const until = async (marker: string) => {
+        while (!data.includes(marker)) {
+          const part = await reader.read();
+          if (part.done) throw new Error('stream ended');
+          data += part.value;
+        }
+        return data;
+      };
+      return { until, close: () => reader.cancel() };
+    };
+    for (const [cookie, query, key] of [[member, '&activity=1'], [owner, ''],
+        [owner, '&activity=1&branch=branch-project-a'], ['', '&activity=1', seedLegacyProjectKey().plaintext]]) {
+      const stream = await open(cookie, query, key);
+      try {
+        expect(await stream.until('\n\n')).not.toMatch(/"activity":true|event: activity|prior-activity/);
+      } finally { await stream.close(); }
+    }
+    const stream = await open(owner, '&activity=1');
+    try {
+      expect(await stream.until('prior-activity')).toMatch(/"activity":true[\s\S]*event: activity/);
+      emit('current-activity');
+      expect(await stream.until('current-activity')).toMatch(/prior-activity[\s\S]*event: activity[\s\S]*current-activity/);
+    } finally { await stream.close(); }
   });
 
   it('filters stream snapshot and live events, rechecking grants after subscription', async () => {

@@ -51,6 +51,7 @@
     "echarts": "^6.0.0",
     "echarts-for-react": "^3.0.5",
     "github-slugger": "^2.0.0",
+    "html-to-image": "1.11.13",
     "jszip": "^3.10.1",
     "katex": "^0.16.40",
     "lexical": "^0.39.0",
