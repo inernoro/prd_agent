@@ -27,6 +27,8 @@ export type FetchLike = (url: string, init?: {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+  signal?: AbortSignal;
+  redirect?: 'error';
 }) => Promise<{
   ok: boolean;
   status: number;
@@ -164,7 +166,7 @@ export class GitHubAppClient {
    * Mint (or reuse a cached) installation access token. Tokens live an hour
    * on GitHub's side; we refresh when <60s remain.
    */
-  async getInstallationToken(installationId: number): Promise<string> {
+  async getInstallationToken(installationId: number, signal?: AbortSignal): Promise<string> {
     const cached = this.tokenCache.get(installationId);
     if (cached && cached.expiresAtMs - Date.now() > 60_000) {
       return cached.token;
@@ -174,6 +176,7 @@ export class GitHubAppClient {
       `https://api.github.com/app/installations/${installationId}/access_tokens`,
       {
         method: 'POST',
+        ...(signal && { signal, redirect: 'error' as const }),
         headers: {
           Authorization: `Bearer ${jwt}`,
           Accept: 'application/vnd.github+json',

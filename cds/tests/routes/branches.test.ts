@@ -398,6 +398,8 @@ describe('Branch Routes', () => {
       const h = req.headers['x-test-key'] as string | undefined;
       if (h === 'A') (req as any).cdsProjectKey = { projectId: 'proj-a', keyId: 'key-a' };
       if (h === 'B') (req as any).cdsProjectKey = { projectId: 'proj-b', keyId: 'key-b' };
+      const source = req.headers['x-test-resolved-source'];
+      if (typeof source === 'string') (req as any)._cdsSourceProject = { projectId: source || null };
       next();
     });
     app.use('/api', createBranchRouter({
@@ -678,6 +680,82 @@ describe('Branch Routes', () => {
       if (!initializationSource) expect(f.entry.services.api.sourceCheckoutPath).toBeUndefined();
       if (coldCanonical) expect(fs.existsSync(f.entry.worktreePath)).toBe(false);
       expect(mock.commands.filter(command => command.startsWith('docker pull')).every(command => !command.includes(f.shaA) && !command.includes(shaC))).toBe(true);
+    }, 20_000);
+
+    it.each([
+      { endpoint: '/deploy', complete: true }, { endpoint: '/deploy/api', complete: true },
+      { endpoint: '/deploy', complete: false },
+      { endpoint: '/deploy', complete: false, wrongOrigin: true },
+    ])('CDS Self express $endpoint uses the admitted SHA tree or falls back to Git (complete=$complete)', async ({ endpoint, complete, wrongOrigin }) => {
+      const f = await sourceFixture();
+      // The remote has a new commit while the canonical clone still contains only A/B.
+      fs.writeFileSync(path.join(f.repo, 'version.txt'), 'C');
+      f.git(['commit', '-am', 'C'], f.repo);
+      const target = f.git(['rev-parse', 'HEAD'], f.repo), tree = f.git(['rev-parse', 'HEAD^{tree}'], f.repo);
+      const blob = f.git(['rev-parse', 'HEAD:version.txt'], f.repo);
+      expect(() => f.git(['cat-file', '-e', target], f.current)).toThrow();
+      const repository = 'inernoro/prd_agent';
+      const remote = wrongOrigin ? 'https://example.invalid/?@github.com/' : 'https://github.com/';
+      f.git(['remote', 'set-url', 'origin', remote + repository + '.git'], f.current);
+      stateService.updateProject('default', { repoPath: f.current, githubRepoFullName: repository, githubInstallationId: 12345 });
+      stateService.removeBuildProfile('web');
+      const image = 'ghcr.io/inernoro/prd_agent/cds-preview:sha-${CDS_COMMIT_SHA}';
+      stateService.updateBuildProfile('api', { activeDeployMode: 'express', deployModes: {
+        express: { label: 'Express', prebuilt: true, dockerImage: image, command: 'cd /app/cds && node dist/index.js' },
+      }, cacheMounts: [] });
+      const fetchGit = vi.fn(), original = mock.exec.bind(mock);
+      mock.exec = async (command, options) => {
+        if (/^git fetch/.test(command)) {
+          fetchGit(command);
+          return { stdout: '', stderr: 'GnuTLS recv error in fixture', exitCode: 128 };
+        }
+        return original(command, options);
+      };
+      readyArtifactFixture();
+      const getInstallationToken = vi.fn(async () => 'fixture');
+      const app = express();
+      app.use(express.json());
+      app.use('/api', createBranchRouter({ stateService, worktreeService: new WorktreeService(mock, config.repoRoot), containerService, shell: mock, config,
+        branchOperationCoordinator, serverEventLogStore, deploymentRunService, deploymentVersionService,
+        managedProjectService, githubApp: { getInstallationToken } as any }));
+      const proofServer = await new Promise<http.Server>(resolve => {
+        const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+      });
+      config.masterPort = (proofServer.address() as {port: number}).port;
+      const urls: string[] = [];
+      const nativeFetch = globalThis.fetch;
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, options?: RequestInit) => {
+        const url = String(input);
+        if (/^http:\/\/127\.0\.0\.1:/.test(url)) return nativeFetch(input, options);
+        urls.push(url);
+        const root = 'https://api.github.com/repos/' + repository + '/git/';
+        if (url === root + 'commits/' + target) return Response.json({ sha: target, tree: { sha: tree } });
+        if (url === root + 'trees/' + tree + '?recursive=1') return Response.json({ sha: tree, truncated: !complete,
+          tree: [{ path: 'version.txt', type: 'blob', mode: '100644', sha: blob }] });
+        throw new Error('Unexpected fixture URL');
+      });
+      try {
+        const res = await request(proofServer, 'POST', '/api/branches/' + f.entry.id + endpoint, { commitSha: target });
+        await requestArtifactWaitRefresh(branchOperationCoordinator);
+        const run = await waitForAcceptedRun(res);
+        if (wrongOrigin) expect(getInstallationToken).not.toHaveBeenCalled();
+        else expect(getInstallationToken).toHaveBeenCalledWith(12345, expect.any(AbortSignal));
+        expect(urls).toHaveLength(wrongOrigin ? 0 : 2);
+        expect(run.status).toBe(complete ? 'running' : 'failed');
+        if (complete) {
+          expect(fetchGit).toHaveBeenCalledTimes(1);
+          expect(f.entry.services.api.deployedImage).toContain('cds-preview:sha-' + target + '@sha256:');
+          expect(f.runtimeMetadata.some(env => env.CDS_COMMIT_SHA === target)).toBe(true);
+          expect(f.entry.services.api.sourceCheckoutPath).toBeUndefined();
+        } else {
+          expect(fetchGit).toHaveBeenCalled();
+          expect(f.runtimeMetadata).toEqual([]);
+        }
+        expect(f.git(['rev-parse', 'HEAD'], f.current)).toBe(f.shaB);
+      } finally {
+        vi.unstubAllGlobals();
+        await new Promise<void>(resolve => proofServer.close(() => resolve()));
+      }
     }, 20_000);
 
     it('manual migration freezes local B through the official canonical link and mounts only a detached B source', async () => {
@@ -3065,6 +3143,27 @@ describe('Branch Routes', () => {
       const res = await request(server, 'GET', '/api/branches');
       expect((res.body as any).branches).toHaveLength(1);
       expect((res.body as any).branches[0].id).toBe('main');
+    });
+
+    it('limits the preview widget to its branch without changing cached project lists', async () => {
+      for (const branch of ['main', 'other']) await request(server, 'POST', '/api/branches', { branch });
+      const list = async (query: string) => {
+        const response = await request(server, 'GET', '/api/branches' + query);
+        expect(response.status).toBe(200);
+        return (response.body as { branches: { id: string }[] }).branches.map(b => b.id).sort();
+      };
+      expect(await list('?project=default')).toEqual(['main', 'other']);
+      expect(await list('?branch=main&project=default')).toEqual(['main']);
+      expect(await list('?branch=other&project=absent')).toEqual([]);
+      expect(await list('?branch=removed')).toEqual([]);
+      expect(await list('?project=default')).toEqual(['main', 'other']);
+      const foreignSource = { 'x-test-resolved-source': 'other-project' };
+      const scoped = await request(server, 'GET', '/api/branches?branch=main', undefined, foreignSource);
+      expect((scoped.body as { branches: unknown[] }).branches).toEqual([]);
+      for (const endpoint of ['/api/branches', '/api/branches/stream']) {
+        const denied = await request(server, 'GET', endpoint + '?branch=main&project=default', undefined, foreignSource);
+        expect(denied.status).toBe(403);
+      }
     });
 
     it('returns named Web pages, deduplicates the main profile, and excludes stopped routes', async () => {
@@ -7212,6 +7311,35 @@ describe('Branch Routes', () => {
 
       const events = operationEvents.filter((event) => event.branchId === 'race-delete-before-run');
       expect(events.map((event) => event.action)).toContain('branch.operation.cancelled');
+    });
+
+    it.each(['/deploy', '/deploy/api'].flatMap(endpoint =>
+      [false, true].map(noHttp => ({ endpoint, noHttp }))))
+    ('使用同一次部署冻结的分支存活、信号与端口探针配置 ($endpoint, noHttp=$noHttp)', async ({ endpoint, noHttp }) => {
+      const id = 'effective-probe';
+      const branchProbe = { path: '/branch-ready', noHttp, intervalSeconds: 1, timeoutSeconds: 1500 };
+      stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'API', dockerImage: 'node',
+        workDir: '.', command: 'node server.js', containerPort: 3000, startupSignal: 'project-ready',
+        readinessProbe: { path: '/project-ready', noHttp: !noHttp, intervalSeconds: 3 } });
+      stateService.addBranch({ id, projectId: 'default', branch: 'feature/effective-probe',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'idle', createdAt: new Date().toISOString(), services: {} });
+      stateService.setBranchProfileOverride(id, 'api', { startupSignal: 'branch-ready', readinessProbe: branchProbe });
+
+      const run = vi.spyOn(containerService, 'runService');
+      const signal = vi.spyOn(containerService as any, 'waitForStartupSignalUnbudgeted').mockResolvedValue(true);
+      // Exercise the real readiness loop with a reachable port and an independently observable HTTP request.
+      (containerService as any).waitForReadinessUnbudgeted = (ContainerService.prototype as any).waitForReadinessUnbudgeted;
+      const tcp = vi.spyOn(containerService as any, 'probeTcp').mockResolvedValue({ ok: true });
+      const http = vi.spyOn(containerService as any, 'probeHttp').mockResolvedValue({ ok: true, status: 200 });
+      const response = await request(server, 'POST', `/api/branches/${id}${endpoint}`, { commitSha: 'a'.repeat(40) });
+      expect(response.status).toBe(200);
+      expect(run.mock.calls[0]?.[1]).toMatchObject({ readinessProbe: branchProbe, startupSignal: 'branch-ready' });
+      expect(run.mock.calls[0]?.[5]?.readinessFollows).toBe(true);
+      expect(signal.mock.calls[0]?.[1]).toBe('branch-ready');
+      expect(tcp).toHaveBeenCalledOnce();
+      if (noHttp) expect(http).not.toHaveBeenCalled();
+      else expect(http).toHaveBeenCalledWith('127.0.0.1', expect.any(Number), branchProbe.path, 1000);
+      expect(stateService.getBranch(id)?.services.api.status).toBe('running');
     });
 
     it.each(['/deploy', '/deploy/api'].flatMap(endpoint =>

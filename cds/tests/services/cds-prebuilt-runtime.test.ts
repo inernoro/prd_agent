@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
+  ownedPrebuiltWebContainer,
   prebuiltStagingPaths,
   parseDockerCreateId,
   fetchCdsPrebuilt,
@@ -106,6 +107,65 @@ describe('fetchCdsPrebuilt', () => {
     expect(outcome).toEqual({ ok: false, reason: '预构建拉取异常: fixture cleanup failed' });
     expect(made).toEqual([]);
     expect(cmds).toEqual([]);
+  });
+
+  it('容器名在重启后可恢复且限本实例，损坏记录不触发清理', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-prebuilt-id-'));
+    try {
+      const record = path.join(root, 'id');
+      expect(await ownedPrebuiltWebContainer(record, false)).toBeUndefined();
+      const name = await ownedPrebuiltWebContainer(record, true);
+      expect(name).toMatch(/^cds-prebuilt-web-[a-f0-9-]{36}$/);
+      expect(await ownedPrebuiltWebContainer(record, false)).toBe(name);
+      expect(await ownedPrebuiltWebContainer(path.join(root, 'sibling-id'), true)).not.toBe(name);
+      fs.writeFileSync(record, 'other-container');
+      await expect(ownedPrebuiltWebContainer(record, false)).rejects.toThrow('标识无效');
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it.each(['create', 'cp', 'rm'] as const)('可选 web %s 超时在 owner watchdog 前结束并按持久化身份清理', async step => {
+    const name = 'cds-prebuilt-web-ce541514-b5c7-48bf-bc02-9ffbaef812d7';
+    const attempts: string[] = [];
+    const { deps } = makeDeps(() => ok, JSON.stringify({ sha: FULL, schema: 1 }));
+    deps.webContainerName = async () => name;
+    let created = false, available = true;
+    deps.exec = async (raw, options) => {
+      const match = /^timeout -k 2s (\d+)s (docker .+)$/.exec(raw);
+      if (!match) throw new Error('missing recoverable deadline: ' + raw);
+      expect(options?.timeout).toBeGreaterThan((Number(match[1]) + 2) * 1000);
+      const cmd = match[2]; attempts.push(cmd);
+      if (cmd.startsWith('docker create ')) {
+        expect(cmd).toContain('--name ' + name);
+        created = true;
+        if (step === 'create') return { ...ok, exitCode: 124 }; // daemon accepted it, no ID returned
+        return { ...ok, stdout: 'cafe1234beef' };
+      }
+      if (cmd.startsWith('docker rm ')) {
+        expect(cmd).toBe('docker rm -f ' + name);
+        if (created && !available) return { ...ok, exitCode: 124 };
+        created = false; return ok;
+      }
+      if (cmd.includes(':/web-dist/.') && step === 'cp') return { ...ok, exitCode: 124 };
+      if (cmd.includes(':/manifest.json') && step === 'rm') available = false;
+      return ok;
+    };
+    const result = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/controlled-stage', { webOnly: true });
+    expect(result.ok).toBe(false);
+    expect(attempts.at(-1)).toBe('docker rm -f ' + name);
+    expect(created).toBe(step === 'rm');
+    if (step === 'rm') {
+      expect(result.reason).toContain('已保留标识');
+      expect(attempts.slice(-2)).toEqual(Array(2).fill('docker rm -f ' + name));
+      const next: string[] = [];
+      deps.exec = async cmd => {
+        next.push(cmd);
+        if (cmd.includes('docker rm ')) { created = false; return ok; }
+        return { ...ok, exitCode: 1 };
+      };
+      await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/next-stage');
+      expect(next[0]).toContain('docker rm -f ' + name);
+      expect(created).toBe(false);
+    }
   });
 
   it('全程成功 → ok + 解出目录 + manifest', async () => {

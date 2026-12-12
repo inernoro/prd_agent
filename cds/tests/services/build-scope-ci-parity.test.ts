@@ -70,6 +70,53 @@ function ciScopeFor(jobId: string): string[] {
 }
 
 describe('cds-compose 的 buildScope 与 branch-image.yml 的构建触发条件对拍', () => {
+  it('每个构建工作区都完整包含其 Docker 构建输入', () => {
+    for (const jobId of Object.keys(JOB_TO_SERVICE)) {
+      const steps = jobs[jobId].steps!;
+      const inputs = steps.find(step => String(step.uses).startsWith('docker/build-push-action@'))!.with as { context: string; file: string };
+      const checkout = steps.find(step => String(step.uses).startsWith('actions/checkout@'))!.with as Record<string, string>;
+      const dirs = checkout['sparse-checkout'].trim().split(/\s+/).map(pattern => pattern.replace(/^\/|\/$/g, ''));
+      const includes = (file: string) => dirs.some(dir => file === dir || file.startsWith(dir + '/'));
+      const context = path.posix.normalize(inputs.context);
+      if (context !== '.') {
+        expect(includes(context), `${jobId}: ${context}`).toBe(true);
+        continue;
+      }
+      expect(dirs, `${jobId}: root .dockerignore`).toContain('.dockerignore');
+      // Root-context .NET images use plain COPY or its JSON form. Sources of
+      // multi-stage COPY --from come from the builder rather than the checkout.
+      const dockerfile = fs.readFileSync(path.join(repoRoot, inputs.file), 'utf8');
+      const sources = [...dockerfile.matchAll(/^COPY\s+(?!\s*--from=)(.+)$/gmi)].flatMap(([, args]) => {
+        const paths: string[] = args.startsWith('[') ? JSON.parse(args) : args.trim().split(/\s+/);
+        return paths.slice(0, -1).map(src => path.posix.normalize(src).replace(/\/$/, ''));
+      });
+      for (const src of sources.filter(src => src !== '.')) {
+        expect(includes(src), `${jobId}: COPY ${src}`).toBe(true);
+      }
+      if (!sources.includes('.')) continue;
+      // Serving's COPY . . builds the projects named by its restore layer.
+      const projects = sources.filter(src => src.endsWith('.csproj'));
+      expect(projects.length).toBeGreaterThan(0);
+      const ancestors = new Set<string>();
+      for (const project of projects) {
+        const dir = path.posix.dirname(project);
+        expect(includes(dir), `${jobId}: ${dir}`).toBe(true);
+        const xml = fs.readFileSync(path.join(repoRoot, project), 'utf8');
+        for (const [, ref] of xml.matchAll(/<ProjectReference\s+Include="([^"]+)"/g)) {
+          expect(projects).toContain(path.posix.join(dir, ref.replaceAll('\\', '/')));
+        }
+        for (let ancestor = dir; !ancestors.has(ancestor); ancestor = path.posix.dirname(ancestor)) {
+          ancestors.add(ancestor);
+        }
+      }
+      for (const dir of ancestors) {
+        const configs = fs.readdirSync(path.join(repoRoot, dir)).filter(file =>
+          /^(?:\.editorconfig|global\.json|nuget\.config|Directory\.(?:Build\.(?:props|targets)|Packages\.props))$/i.test(file));
+        for (const file of configs) expect(includes(path.posix.join(dir, file)), `${jobId}: ${dir}/${file}`).toBe(true);
+      }
+    }
+  });
+
   it('每个镜像 job 在 compose 里都声明了 buildScope', () => {
     for (const [jobId, svc] of Object.entries(JOB_TO_SERVICE)) {
       expect(jobs[jobId], `工作流缺少 job: ${jobId}`).toBeTruthy();

@@ -6,6 +6,7 @@ import { inspectionHealthDocument } from './services/project-inspections.js';
 import { createProjectInspectionsRouter } from './routes/project-inspections.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import { requestArtifactWaitRefresh } from './services/artifact-admission-wait.js';
+import { createArtifactReceiptCheck } from './services/artifact-workflow-receipts.js';
 import { AlarmRelay, registerAlarmRelayRoutes } from './services/alarm-relay.js';
 import { identityForAlarm } from './services/alarm-identity.js';
 import { resumeMaintenanceDeploys, unresolvedWebhookDispatches } from './services/webhook-maintenance-retry.js';
@@ -2305,6 +2306,7 @@ installProcessFuse({ store: activeServerEventLogStore, processName: 'cds-master'
 const branchOperationCoordinator = new BranchOperationCoordinator(activeServerEventLogStore);
 const masterMemoryMonitor = startMasterMemoryMonitor(activeServerEventLogStore);
 const buildGateWatchdog = startBuildGateWatchdog(activeServerEventLogStore, stateService);
+let artifactReceiptTimer: NodeJS.Timeout | undefined;
 const entrypointReachabilityWatchdog = startEntrypointReachabilityWatchdog(activeServerEventLogStore);
 // 存量暴露面看门狗：单测只管得住「新建时怎么拼参数」，管不了已经在跑的容器，
 // 也管不了不经 CDS 起的容器。这一层按运行态真值持续盯。
@@ -3034,8 +3036,10 @@ let workerHttpServer: http.Server | null = null;
 let shutdownInProgress = false;
 // 首轮盘点有读取上限。后台仅续扫原冷恢复预约，不把新操作的额度当历史尾项释放。
 let memoryReconciliationRunning = false;
-const deploymentMemoryReconciler = setInterval(() => {
-  if (shutdownInProgress || memoryReconciliationRunning) return;
+let lastMemoryReconciliation = -Infinity;
+function reconcileRecoveredMemory() {
+  if (shutdownInProgress || memoryReconciliationRunning || performance.now() - lastMemoryReconciliation < 15_000) return;
+  lastMemoryReconciliation = performance.now();
   memoryReconciliationRunning = true;
   const localBranches = stateService.getAllBranches().filter(branch =>
     config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
@@ -3046,8 +3050,10 @@ const deploymentMemoryReconciler = setInterval(() => {
     if (result.released.length) console.log(`[deployment-memory] 后台已核实释放 ${result.released.length} 项历史预约`);
   }).catch(() => console.warn('[deployment-memory] 后台盘点未确认，保留历史预约'))
     .finally(() => { memoryReconciliationRunning = false; });
-}, 60_000);
+}
+const deploymentMemoryReconciler = setInterval(reconcileRecoveredMemory, 60_000);
 deploymentMemoryReconciler.unref?.();
+deploymentPhaseBudget.setRecoveredMemoryPressureHandler(reconcileRecoveredMemory);
 
 
 
@@ -5074,6 +5080,7 @@ async function shutdown(signal: string): Promise<void> {
   const resourceShutdown = Promise.allSettled([...resourceShutdownTasks].map(close => close()));
   if (masterMemoryMonitor) clearInterval(masterMemoryMonitor);
   if (buildGateWatchdog) clearInterval(buildGateWatchdog);
+  if (artifactReceiptTimer) clearInterval(artifactReceiptTimer);
   if (staleDeployDispatchReconciler) clearInterval(staleDeployDispatchReconciler);
   if (infraExposureAudit) clearInterval(infraExposureAudit);
   if (infraAutoBackup) clearInterval(infraAutoBackup);
@@ -5082,6 +5089,7 @@ async function shutdown(signal: string): Promise<void> {
   stopImageCacheRetention?.();
   stopImagePullRecovery?.();
   clearInterval(deploymentMemoryReconciler);
+  deploymentPhaseBudget.setRecoveredMemoryPressureHandler(undefined);
   clearInterval(rotationRecoveryCleanup);
   if (externalPortAuditWatchdog) clearInterval(externalPortAuditWatchdog);
   if (infrastructureHealthWatchdog) clearInterval(infrastructureHealthWatchdog);
@@ -5805,6 +5813,18 @@ function startCiWaitWatchdog(): ReturnType<typeof setInterval> {
   return timer;
 }
 startCiWaitWatchdog();
+
+// 手工部署可在未设置 ciImageStatus 时等待精确 SHA 镜像。仅补读与现有等待项有关的成功回执。
+if (config.mode !== 'executor' && ciWaitGithubApp && activeServerEventLogStore) {
+  const check = createArtifactReceiptCheck({
+    coordinator: branchOperationCoordinator, state: stateService, audit: activeServerEventLogStore,
+    getInstallationToken: id => ciWaitGithubApp.getInstallationToken(id),
+  });
+  artifactReceiptTimer = setInterval(() => {
+    if (!shutdownInProgress && !isSelfUpdateDraining(Date.now())) void check().catch(() => {});
+  }, 15_000);
+  artifactReceiptTimer.unref();
+}
 
 // Current dispatcher strategy — mutable so the Dashboard's strategy radio
 // can change it at runtime. Read fresh on every deploy by both the branch

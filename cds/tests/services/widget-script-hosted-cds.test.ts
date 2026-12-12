@@ -46,9 +46,9 @@ describe('profileHostsPreviewInstance', () => {
 });
 
 describe('接线守卫：父实例注入时真的判了，子实例真的让位了', () => {
-  it('proxy.ts 把 hostedCds 传进了 buildWidgetScript', () => {
+  it('proxy.ts 把 hostedCds 传进了预览角标', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../src/services/proxy.ts'), 'utf8');
-    expect(src).toMatch(/buildWidgetScript\([\s\S]*?hostedCds,\s*\)/);
+    expect(src).toMatch(/buildPreviewWidgetTag\([\s\S]*?hostedCds,\s*\)/);
     expect(src).toContain('profileHostsPreviewInstance(');
   });
   it('AppShell 只在没有父徽章（#cds-widget）时才画自己的 pill', () => {
@@ -73,7 +73,7 @@ describe('预览角标运行版本刷新', () => {
     const context: Record<string, unknown> = {
       API: '/api', BRANCH_ID: 'b', commitSha: 'a'.repeat(40), syncState: { visible: false }, branchInfoFetchSequence: 0,
       unwatchTitle: () => {},
-      fetch: async (url: string) => ({ ok: true, json: async () => url.endsWith('/branches')
+      fetch: async (url: string) => ({ ok: true, json: async () => url.split('?')[0].endsWith('/branches')
         ? { tabTitleEnabled: false, branches: [{ id: 'b', status: 'running', runningCommitSha: latest }] }
         : { profiles: [] } }),
     };

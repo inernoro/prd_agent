@@ -715,6 +715,9 @@ export class ContainerRemovalPrerequisiteError extends Error {
   constructor() { super('旧入口已失效或身份未确认，保留未发布候选'); }
 }
 
+type MemoryHoldReason = 'running' | 'restarting' | 'created' | 'identity-unconfirmed' | 'observation-unconfirmed'
+  | 'creation-unconfirmed' | 'scan-budget' | 'active-or-changed';
+
 export class ContainerService {
   private staticSites?: StaticWebService;
   private readonly stoppedStaticSites = new Map<string, { runtime: import('../types.js').StaticWebRuntime; port: number }>();
@@ -784,6 +787,8 @@ export class ContainerService {
 
   private readonly runtimePhaseOwners = new Map<string, { owner: DeploymentPhaseOwner; check?: () => void }>();
   private recoveredMemoryAfterKey?: string;
+  private lastMemoryScan?: { completedAt: string; released: number; retained: number; retainedByReason: Partial<Record<MemoryHoldReason, number>> };
+  get deploymentMemoryReconciliation() { return this.lastMemoryScan; }
 
   /** 冷恢复与已确认结束的创建共用同一真实盘点；未知或在途创建不能仅凭缺席快照释放。 */
   async reconcileDeploymentMemoryReservations(branches: readonly BranchEntry[], options: {
@@ -800,7 +805,8 @@ export class ContainerService {
         || previous.entry.projectId !== entry.projectId || previous.profileId !== service.profileId)) refs.set(runtime.containerName, null);
       else refs.set(runtime.containerName, { entry, profileId: service.profileId, runtime: runtimeRef(runtime) });
     }
-    return deploymentPhaseBudget.reconcileMemoryReservations(async (key, owner, containerId) => {
+    const holds = new Map<string, MemoryHoldReason>();
+    const result = await deploymentPhaseBudget.reconcileMemoryReservations(async (key, owner, containerId) => {
       let item = refs.get(key);
       // 冷恢复预约可能比服务记录活得更久：替换/清理会移走旧引用，不能因此永远漏回收。
       // 只使用预约捕获的不可变CID，不以可复用名称或服务状态推断Docker已终结。
@@ -811,29 +817,50 @@ export class ContainerService {
         };
       }
       if (!item || item.entry.id !== owner.branchId || item.entry.projectId !== owner.projectId
-        || item.profileId !== owner.profileId || !options.creationSettled(owner, item.runtime)) return false;
+        || item.profileId !== owner.profileId) { holds.set(key, 'identity-unconfirmed'); return false; }
+      if (!options.creationSettled(owner, item.runtime)) { holds.set(key, 'creation-unconfirmed'); return false; }
       const remaining = deadline - performance.now();
-      if (checked >= 64 || remaining <= 0) return false;
+      if (checked >= 64 || remaining <= 0) { holds.set(key, 'scan-budget'); return false; }
       checked += 1;
       if (options.recoveredOnly) this.recoveredMemoryAfterKey = key;
-      const unused = await this.isDeploymentRuntimeUnused(item.entry, item.profileId, item.runtime, Math.min(5000, remaining));
-      return unused && options.creationSettled(owner, item.runtime);
+      // An observation executor exception is caught by the budget and retains the reservation.
+      holds.set(key, 'observation-unconfirmed');
+      const use = await this.inspectDeploymentMemoryUse(item.entry, item.profileId, item.runtime, Math.min(5000, remaining));
+      if (use !== 'unused') { holds.set(key, use); return false; }
+      if (!options.creationSettled(owner, item.runtime)) { holds.set(key, 'creation-unconfirmed'); return false; }
+      holds.delete(key);
+      return true;
     }, { recoveredOnly: options.recoveredOnly, afterKey: options.recoveredOnly ? this.recoveredMemoryAfterKey : undefined });
+    const retainedByReason: Partial<Record<MemoryHoldReason, number>> = {};
+    for (const key of result.retained) {
+      const reason = holds.get(key) ?? 'active-or-changed';
+      retainedByReason[reason] = (retainedByReason[reason] ?? 0) + 1;
+    }
+    this.lastMemoryScan = { completedAt: new Date().toISOString(), released: result.released.length,
+      retained: result.retained.length, retainedByReason };
+    return result;
   }
 
-  private async isDeploymentRuntimeUnused(entry: BranchEntry, profileId: string, runtime: import('../types.js').ServiceRuntimeRef, timeoutMs = 5000, activationSettled = false): Promise<boolean> {
+  private async inspectDeploymentMemoryUse(entry: BranchEntry, profileId: string, runtime: import('../types.js').ServiceRuntimeRef,
+    timeoutMs = 5000, activationSettled = false): Promise<MemoryHoldReason | 'unused'> {
     const format = '{"id":{{json .Id}},"running":{{json .State.Running}},"restarting":{{json .State.Restarting}},"status":{{json .State.Status}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}}}';
     const result = await this.shell.exec(`docker inspect --format ${this.shellQuote(format)} ${this.shellQuote(runtime.containerId || runtime.containerName)}`,
       { timeout: Math.max(1, Math.floor(timeoutMs)), executionLane: 'observation' });
-    if (result.exitCode !== 0) return /No such (?:container|object):/i.test(combinedOutput(result));
+    if (result.exitCode !== 0) {
+      const missing = /^(?:error(?::| response from daemon:)\s*)?no such (?:container|object):\s*([^\s]+)$/i.exec(result.stderr.trim());
+      return result.exitCode === 1 && ['', '[]'].includes(result.stdout.trim()) && missing?.[1] === (runtime.containerId || runtime.containerName)
+        ? 'unused' : 'observation-unconfirmed';
+    }
     let value: { id?: string; running?: boolean; restarting?: boolean; status?: string; project?: string; branch?: string; profile?: string };
-    try { value = JSON.parse(result.stdout); } catch { return false; }
-    return typeof value?.id === 'string' && /^[a-f0-9]{64}$/.test(value.id)
-      && (!runtime.containerId || value.id === runtime.containerId)
-      && value.project === (entry.projectId || '_unknown') && value.branch === entry.id && value.profile === profileId
-      && value.running === false && value.restarting === false
-      // 冷恢复的CID只证明create已返回，created仍可能有旧start在途；当前命令已终结才可退还。
-      && (value.status === 'exited' || value.status === 'dead' || activationSettled && value.status === 'created');
+    try { value = JSON.parse(result.stdout); } catch { return 'observation-unconfirmed'; }
+    if (typeof value?.id !== 'string' || !/^[a-f0-9]{64}$/.test(value.id) || (runtime.containerId && value.id !== runtime.containerId)
+      || value.project !== (entry.projectId || '_unknown') || value.branch !== entry.id || value.profile !== profileId) return 'identity-unconfirmed';
+    if (value.restarting === true) return 'restarting';
+    if (value.running === true) return 'running';
+    if (value.running !== false || value.restarting !== false) return 'observation-unconfirmed';
+    // A restored 'created' container can still have an outstanding start command.
+    if (value.status === 'created' && !activationSettled) return 'created';
+    return value.status === 'exited' || value.status === 'dead' || value.status === 'created' ? 'unused' : 'observation-unconfirmed';
   }
 
   /** Private receipts cannot be asserted by an HTTP profile or transferred across daemons. */
@@ -1491,7 +1518,7 @@ export class ContainerService {
       ].join('|');
 
       for (const name of list.stdout.trim().split('\n').map((line) => line.trim()).filter(Boolean)) {
-        if (name === service.containerName) continue;
+        if (name === service.containerName || context.preserveContainerNames?.includes(name)) continue;
         const inspect = await shell.exec(
           `docker inspect --format=${this.shellQuote(format)} ${this.shellQuote(name)}`,
         );
@@ -1512,8 +1539,11 @@ export class ContainerService {
       }
     }
 
+    // An unlabeled candidate must have this literal service prefix. Let Docker narrow
+    // the shared-network inventory before inspecting the remaining IDs and aliases.
+    const serviceNamePattern = service.containerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const networkContainers = await shell.exec(
-      `docker ps -aq --filter ${this.shellQuote(`network=${network}`)}`,
+      `docker ps -aq --filter ${this.shellQuote(`network=${network}`)} --filter ${this.shellQuote(`name=^/${serviceNamePattern}-`)}`,
     );
     if (networkContainers.exitCode === 0 && networkContainers.stdout.trim()) {
       const format = [
@@ -1701,7 +1731,7 @@ export class ContainerService {
        * 失败风暴让编译绕过闸门（2026-07-16 队列堵死复盘）。
        */
       onSourceCompileFallback?: () => Promise<void>;
-      /** 调用方随后会做 waitForReadiness，存活检查查不到状态时可以留给它确认。 */
+      /** 调用方在容器存活检查后还会执行服务端口就绪探测。 */
       readinessFollows?: boolean;
       sourceStartAdmission?: SourceStartAdmission;
       /**
@@ -2474,17 +2504,24 @@ export class ContainerService {
       // docker run -d returns immediately; the process inside may crash shortly after.
       // Poll a few times to catch early exits (e.g., ENOSPC, missing deps, syntax errors).
       try {
-        await this.waitForContainerAlive(service.containerName, onOutput, { readinessFollows: context.readinessFollows, assertCurrent: context.assertCurrent });
+        const intervalSeconds = profile.readinessProbe?.intervalSeconds ?? 2;
+        // The previous liveness interval is 2 s; longer HTTP retry intervals still apply in waitForReadiness.
+        const pinnedHttp = context.readinessFollows && !profile.readinessProbe?.noHttp && attemptRuntime.containerId
+          && Number.isFinite(intervalSeconds) && intervalSeconds > 0
+          ? { id: attemptRuntime.containerId, intervalMs: Math.min(2, Math.max(1, intervalSeconds)) * 1000 } : undefined;
+        await this.waitForContainerAlive(service.containerName, onOutput, {
+          assertCurrent: context.assertCurrent, pinnedHttp,
+        });
         phaseCheck();
       } catch (err) {
         phaseCheck();
-        const diagnostics = await this.captureContainerDiagnostics(service.containerName, 300);
+        const diagnostics = await this.captureContainerDiagnostics(attemptRuntime.containerId || service.containerName, 300);
         phaseCheck();
         const state = diagnostics.inspect?.state as Record<string, unknown> | undefined;
         this.recordContainerEvent({
           severity: 'error',
           source: 'cds-container-service',
-          action: 'app.early-exit',
+          action: isObservationUnknown(err) ? 'app.liveness.unconfirmed' : 'app.early-exit',
           message: (err as Error).message,
           projectId: entry.projectId,
           branchId: entry.id,
@@ -2509,7 +2546,7 @@ export class ContainerService {
         if (!creationIssued) releaseOwnMemory?.();
         else if (runtimeCommandSettled && attemptRuntime) {
           try {
-            if (await this.isDeploymentRuntimeUnused(entry, profile.id, attemptRuntime, 5000, activationIssued)) releaseOwnMemory?.();
+            if (await this.inspectDeploymentMemoryUse(entry, profile.id, attemptRuntime, 5000, activationIssued) === 'unused') releaseOwnMemory?.();
           } catch { /* 物理核验未知时保留原预约和原错误，不重新认领同名新责任。 */ }
         }
       }
@@ -2687,53 +2724,55 @@ export class ContainerService {
     }
   }
 
-  /**
-   * Phase 1: Liveness check — poll container status to catch early crashes.
-   * Checks 3 times over ~6 seconds. If the container exits during this window,
-   * it grabs the last 30 lines of logs and throws an error so deploy is marked failed.
-   */
+  /** Confirm container liveness before handing off to any startup signal and port-level readiness checks. */
   private async waitForContainerAlive(
     containerName: string,
     onOutput?: (chunk: string) => void,
-    options: { readinessFollows?: boolean; assertCurrent?: (step: string) => void } = {},
+    options: {
+      assertCurrent?: (step: string) => void;
+      pinnedHttp?: { id: string; intervalMs: number };
+    } = {},
   ): Promise<void> {
-    const CHECKS = 3;
-    const INTERVAL_MS = 2000;
-
-    for (let i = 0; i < CHECKS; i++) {
-      await new Promise(r => setTimeout(r, INTERVAL_MS));
-
-      let inspect: ExecResult;
-      try {
-        inspect = await execDeploymentCheck(this.shell,
-          `docker inspect --format="{{.State.Status}}|{{.State.ExitCode}}" ${containerName}`, { timeout: 5000 }, options.assertCurrent);
-      } catch (error) {
-        // 查不到不等于容器退出。后面还有直连端口的就绪探测时由它下结论；没有就如实报「未确认」。
-        if (!options.readinessFollows || !isObservationUnknown(error)) throw error;
-        onOutput?.('── 存活检查没有查到容器状态，不按失败处理，交给就绪探测确认 ──\n');
-        return;
-      }
-      if (inspect.exitCode !== 0) {
-        throw new Error(`容器 "${containerName}" 已消失`);
-      }
-
-      const [status, exitCode] = inspect.stdout.trim().split('|');
-
+    const required = 3;
+    const pinned = options.pinnedHttp;
+    const format = '{{.State.Status}}|{{.State.ExitCode}}' + (pinned ? '|{{.Id}}|{{.State.StartedAt}}|{{.RestartCount}}' : '');
+    let generation: string | undefined;
+    let running = 0;
+    // A pinned HTTP service can be sampled as soon as Docker acknowledges startup. Leave
+    // a bounded allowance for a restart to establish a fresh sequence on one process.
+    const maxAttempts = 2 * required;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (!pinned || attempt > 0) await new Promise(r => setTimeout(r, pinned?.intervalMs ?? 2000));
+      options.assertCurrent?.('before container liveness check');
+      // Queue/transport uncertainty gets bounded retries in the deployment-check lane.
+      // Exhausting them reports an unconfirmed observation and cannot promote a candidate.
+      const inspect = await execDeploymentCheck(this.shell,
+        `docker inspect --format="${format}" ${containerName}`, { timeout: 5000 }, options.assertCurrent);
+      options.assertCurrent?.('after container liveness check');
+      if (inspect.exitCode !== 0) throw new Error(`容器 "${containerName}" 已消失`);
+      const [status, exitCode, id, startedAt, restartCount] = inspect.stdout.trim().split('|');
+      if (pinned && id !== pinned.id) throw new Error(`容器 "${containerName}" 身份已改变，无法确认本次启动`);
       if (status === 'running') {
-        onOutput?.(`── 存活检查 ${i + 1}/${CHECKS}: 容器运行中 ──\n`);
-        continue;
+        if (pinned) {
+          if (!Number.isFinite(Date.parse(startedAt)) || !/^\d+$/.test(restartCount)) {
+            throw new Error(`容器 "${containerName}" 的启动时间或重启次数未确认`);
+          }
+          const observed = `${startedAt}|${restartCount}`;
+          if (generation !== observed) running = 0;
+          generation = observed;
+        }
+        running++;
+        onOutput?.(`── 存活检查 ${running}/${required}: 容器运行中 ──\n`);
+        if (running === required) return;
+      } else if (status === 'exited' || status === 'dead') {
+        const logs = await this.getLogs(pinned?.id || containerName, 30).catch(() => '（容器日志暂时没有查到）');
+        throw new Error(`容器 "${containerName}" 启动后退出 (exit code: ${exitCode}):\n${logs}`);
+      } else {
+        running = 0;
+        onOutput?.(`── 容器状态: ${status}, 等待中... ──\n`);
       }
-
-      if (status === 'exited' || status === 'dead') {
-        // 日志查不到也要如实报退出，不能被查询超时盖掉真正的失败。
-        const logs = await this.getLogs(containerName, 30).catch(() => '（容器日志暂时没有查到）');
-        throw new Error(
-          `容器 "${containerName}" 启动后退出 (exit code: ${exitCode}):\n${logs}`,
-        );
-      }
-
-      onOutput?.(`── 容器状态: ${status}, 等待中... ──\n`);
     }
+    throw new Error(`容器 "${containerName}" 未连续通过 ${required} 次存活检查`);
   }
 
   /**

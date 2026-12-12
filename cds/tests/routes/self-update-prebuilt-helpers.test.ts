@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +10,7 @@ import { shellQuote } from '../../src/services/sidecar/sidecar-deployer.js';
 import type { ExecAssignment } from '../../src/types.js';
 import {
   parseGitHubRepoFullName,
+  readWebBuildInputKey,
   replaceDirectoriesAtomically,
   validateWebDistCandidate,
   WEB_DIST_BUILD_COMMAND,
@@ -45,6 +47,35 @@ afterEach(async () => {
   for (const dir of tmpRoots.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
+});
+
+describe('web build input key', () => {
+  it('reuses identical build inputs and invalidates shared modules, catalog, skill data and dependencies', async () => {
+    const root = makeTmpRoot(), shell = new ShellExecutor();
+    const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], {
+      stdio: 'pipe', env: { ...process.env, GIT_AUTHOR_NAME: 'CDS', GIT_AUTHOR_EMAIL: 'cds@example.test',
+        GIT_COMMITTER_NAME: 'CDS', GIT_COMMITTER_EMAIL: 'cds@example.test' },
+    });
+    const commit = (name: string, contents: string) => {
+      fs.mkdirSync(path.join(root, path.dirname(name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), contents);
+      git('add', '--', name); git('commit', '-m', 'fixture');
+    };
+    expect(await readWebBuildInputKey(shell, root)).toBe('');
+    git('init');
+    commit('cds/web/src/App.tsx', 'same UI');
+    let prior = await readWebBuildInputKey(shell, root);
+    expect(prior).toMatch(/^tree-v1:[a-f0-9]{64}$/);
+    commit('README.md', 'unrelated');
+    expect(await readWebBuildInputKey(shell, root)).toBe(prior);
+    for (const input of ['cds/src/shared/instance-catalog.ts', 'cds/src/services/monitor-incident-link.ts',
+      'cds-instances.json', '.claude/skills/cds/reference/menu-intents.json', 'cds/pnpm-lock.yaml', 'cds/web/pnpm-lock.yaml']) {
+      commit(input, 'new input');
+      const next = await readWebBuildInputKey(shell, root);
+      expect(next).toMatch(/^tree-v1:[a-f0-9]{64}$/);
+      expect(next).not.toBe(prior); prior = next;
+    }
+  });
 });
 
 describe('parseGitHubRepoFullName', () => {

@@ -22,7 +22,90 @@ function fixture() {
   return shell;
 }
 
+function lostResponse() {
+  const shell = fixture();
+  const measurement = new ArtifactVerificationAttempt();
+  const cache = new ImageCacheGovernance({ shell, catalog: '/unused', instanceId: 'replay', budgetBytes: 1, protectedReferences: () => [] });
+  configureImageCacheGovernance(cache);
+  const prepare = vi.spyOn(cache, 'prepare').mockResolvedValue({ token: 'owned-pin' });
+  const execute = vi.spyOn(cache, 'executePull').mockRejectedValue(new Error('lost response'));
+  const settle = vi.spyOn(cache, 'settlePulls').mockResolvedValue([]);
+  const inspect = () => inspectDeploymentArtifacts(shell, [profile('api')], target, () => {}, { measurement });
+  return { shell, measurement, prepare, execute, settle, inspect };
+}
+
 describe('完整预构建产物准入', () => {
+  it('已存在同一引用的预留时标明等待，不误报本轮首次拉取结果丢失', async () => {
+    const { prepare, execute, settle, inspect, measurement } = lostResponse();
+    prepare.mockResolvedValue({ awaitingPullResult: true });
+    expect(await inspect()).toMatchObject({ state: 'waiting', reason: 'verification-unavailable' });
+    expect(measurement.snapshot()).toMatchObject({ signals: ['pull-reservation-pending'], lastStep: 'reserve', pullRequests: 0 });
+    expect(execute).not.toHaveBeenCalled();
+    expect(settle).not.toHaveBeenCalled();
+  });
+  it.each(['unchanged', 'changed', 'no-scope', 'wrong-platform', 'wrong-repository', 'still-pending'] as const)(
+    '仅在已配置回退镜像的固定内容和构建输入都核验通过时复用（%s）', async scenario => {
+      const { shell, prepare, execute, settle, measurement } = lostResponse();
+      const fallback = 'ghcr.io/owned/worker:branch-main';
+      const otherRepo = 'ghcr.io/other/worker:branch-main';
+      const revision = 'a'.repeat(40);
+      const buildScope = scenario === 'no-scope' ? undefined : ['llmgw/console-api/**', '.github/workflows/branch-image.yml'];
+      const isComponentUnchangedSince = vi.fn(async () => scenario !== 'changed');
+      prepare.mockResolvedValueOnce({ knownMissing: true }).mockResolvedValueOnce({
+        awaitingPullResult: scenario === 'still-pending',
+        confirmedImage: {
+          Id: id, RepoDigests: [scenario === 'wrong-repository' ? digest.replace('/owned/', '/other/') : digest],
+          Os: 'linux', Architecture: scenario === 'wrong-platform' ? 'arm64' : 'amd64',
+          Config: { Labels: { 'org.opencontainers.image.revision': revision } },
+        },
+      });
+      const result = await inspectDeploymentArtifacts(shell,
+        [{ ...profile('llmgw'), fallbackImage: [otherRepo, fallback], buildScope }], target, () => {},
+        { retry: { profileId: 'llmgw' }, measurement, isComponentUnchangedSince });
+      expect(prepare.mock.calls.map(args => [args[0], args[6]])).toEqual([[image, undefined], [fallback, true]]);
+      expect(execute).not.toHaveBeenCalled();
+      expect(settle).not.toHaveBeenCalled();
+      expect(shell.commands.filter(command => command.startsWith('docker image inspect'))).toHaveLength(0);
+      if (scenario === 'unchanged' || scenario === 'changed') {
+        expect(isComponentUnchangedSince).toHaveBeenCalledWith(revision, target, buildScope);
+      } else expect(isComponentUnchangedSince).not.toHaveBeenCalled();
+      if (scenario === 'unchanged') {
+        expect(result).toMatchObject({ state: 'ready', artifacts: [{ selectedImage: fallback, requestedImage: image, image: digest,
+          revision, proof: { kind: 'component-unchanged', buildScope } }] });
+        expect(measurement.snapshot()).toMatchObject({ pullRequests: 0, reusedImages: 1 });
+      } else expect(result).toMatchObject({ state: 'waiting', artifacts: [] });
+    });
+  it('本轮拉取响应与回执均未收到时继续等待', async () => {
+    const { inspect, measurement, settle } = lostResponse();
+    expect(await inspect()).toMatchObject({ state: 'waiting', reason: 'verification-unavailable' });
+    expect(measurement.snapshot()).toMatchObject({ signals: ['pull-result-unknown'], lastStep: 'receipt', pullRequests: 1 });
+    expect(settle).toHaveBeenCalledWith('owned-pin', true);
+  });
+  it.each(['missing', 'access-denied'] as const)('本轮响应丢失时使用同一预留的明确收据 %s', async outcome => {
+    const { inspect, settle, measurement } = lostResponse();
+    settle.mockResolvedValue([{ identity: 'pull:owned', outcome, source: 'scheduled', reservedBytesEstimate: 1024 }]);
+    expect(await inspect()).toMatchObject({ state: 'waiting', reason: outcome });
+    expect(settle).toHaveBeenCalledTimes(1);
+    expect(settle).toHaveBeenCalledWith('owned-pin', true);
+    expect(measurement.snapshot().signals).toBeUndefined();
+  });
+  it('本轮响应丢失但后台已有成功回执时重新核验本地镜像', async () => {
+    const { shell, inspect, settle, measurement } = lostResponse();
+    settle.mockResolvedValue([{ identity: 'pull:owned', outcome: 'success', source: 'scheduled', reservedBytesEstimate: 1024 }]);
+    expect(await inspect()).toMatchObject({ state: 'ready', artifacts: [{ image: digest, revision: target, platform: 'linux/amd64' }] });
+    expect(shell.commands.filter(command => command.startsWith('docker image inspect'))).toHaveLength(1);
+    expect(settle).toHaveBeenCalledTimes(1);
+    expect(measurement.snapshot()).toMatchObject({ pullRequests: 1, pullsSucceeded: 1 });
+    expect(measurement.snapshot().signals).toBeUndefined();
+  });
+  it('本轮响应丢失且结清回执附带的镜像平台不符时拒绝准入', async () => {
+    const { inspect, settle, execute } = lostResponse();
+    execute.mockResolvedValue({ outcome: 'verification-unavailable', recorded: false });
+    settle.mockResolvedValue([{ identity: 'pull:owned', outcome: 'success', source: 'caller', reservedBytesEstimate: 1024,
+      freshImage: { Id: id, RepoDigests: [digest], Os: 'linux', Architecture: 'arm64',
+        Config: { Labels: { 'org.opencontainers.image.revision': target } } } }]);
+    expect(await inspect()).toMatchObject({ state: 'waiting', reason: 'platform-mismatch', artifacts: [] });
+  });
   it('没有原生完成回执时只请求结清有安全证据的预留', async () => {
     const shell=fixture();const cache=new ImageCacheGovernance({shell,catalog:'/unused',instanceId:'pull-failure',budgetBytes:1,protectedReferences:()=>[]});
     vi.spyOn(cache,'prepare').mockResolvedValue({token:'owned-pin'});
@@ -38,6 +121,19 @@ describe('完整预构建产物准入', () => {
     const settle=vi.spyOn(cache,'settlePulls').mockResolvedValue([]);configureImageCacheGovernance(cache);
     expect(await inspectDeploymentArtifacts(shell,[profile('api')],target)).toMatchObject({state:'waiting'});
     expect(settle).toHaveBeenCalledWith('owned-pin');
+  });
+  it.each([target, 'a'.repeat(40)])('拉取结清已现场观察的内容仍须核对目标，不重复调用 Docker（%s）', async revision => {
+    const shell = fixture();
+    const cache = new ImageCacheGovernance({ shell, catalog: '/unused', instanceId: 'current', budgetBytes: 1, protectedReferences: () => [] });
+    configureImageCacheGovernance(cache);
+    vi.spyOn(cache, 'prepare').mockResolvedValue({ token: 'owned-pin' });
+    vi.spyOn(cache, 'executePull').mockResolvedValue({ outcome: 'success', recorded: true });
+    vi.spyOn(cache, 'settlePulls').mockResolvedValue([{ identity: 'pull:fixture', outcome: 'success', source: 'caller', reservedBytesEstimate: 0,
+      freshImage: { Id: id, RepoDigests: [digest], Os: 'linux', Architecture: 'amd64', Config: { Labels: { 'org.opencontainers.image.revision': revision } } } }]);
+    const result = await inspectDeploymentArtifacts(shell, [profile('api')], target);
+    expect(result).toMatchObject(revision === target ? { state: 'ready', artifacts: [{ image: digest, revision }] }
+      : { state: 'waiting', reason: 'revision-mismatch' });
+    expect(shell.commands.filter(command => command.startsWith('docker image inspect'))).toHaveLength(0);
   });
   it.each([0, 1])('原生拉取已完成时，即使全轮校验到期也结清预留（退出码 %i）', async exitCode => {
     const shell = fixture();
