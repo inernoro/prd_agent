@@ -140,6 +140,9 @@ describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', (
     const topo = parseTopology(singleSiteProfiles, singleSiteGraph, infra);
     expect(topo.internalServices).toEqual(['sidecar']);
     expect(topo.svcEdges).toEqual([{ from: 'api', to: 'sidecar', envKeys: ['SIDECAR_URL'], dependsOn: true }]);
+    expect(topo.referencedInfra).toEqual([]);
+    expect(topo.mainDbId).toBeNull();
+    expect(topo.isoMirrorInfra).toEqual([]);
   });
 
   it('点击任意节点时 neighborsOf 精确返回上下游关联集合（含入口、前缀、服务间调用与基础设施）', () => {

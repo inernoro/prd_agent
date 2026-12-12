@@ -246,24 +246,12 @@ export function parseTopology(
     .filter((e) => profileIds.includes(e.from) && infraIdSet.has(e.to));
 
   const referencedIds = new Set(infraEdges.map((e) => e.to));
-  let primaryDb: PanelInfraInfo | null = null;
-  if (referencedIds.size > 0) {
-    primaryDb = dbInfra.find((s) => referencedIds.has(s.id) && isPrimaryDbEngine(s)) ?? null;
-  } else {
-    primaryDb = dbInfra.find(isPrimaryDbEngine) ?? dbInfra[0] ?? null;
-    if (primaryDb) referencedIds.add(primaryDb.id);
-  }
-
   const referencedInfra = dbInfra.filter((s) => referencedIds.has(s.id));
   const unreferencedInfra = dbInfra.filter((s) => !referencedIds.has(s.id));
   const referencedPrimaryDbs = referencedInfra.filter(isPrimaryDbEngine);
+  const primaryDb = referencedPrimaryDbs[0] ?? null;
   const isolatableDbIds = new Set(referencedPrimaryDbs.map((s) => s.id));
-  const isoMirrorInfra: PanelInfraInfo[] =
-    referencedPrimaryDbs.length > 0
-      ? referencedPrimaryDbs
-      : primaryDb
-        ? [primaryDb]
-        : [{ id: 'isolated-db', name: '专用隔离库', dockerImage: 'mongo:8', status: 'running' }];
+  const isoMirrorInfra: PanelInfraInfo[] = referencedPrimaryDbs;
 
   const conflictsOf = (pid: string): string[] =>
     sites.flatMap((site) => site.conflicts.filter((c) => c.ids.includes(pid)).map((c) => c.prefix));
@@ -644,7 +632,7 @@ function ServiceRuntimeCard({
         <ReplicaRow
           dotToken={badgeToken}
           mono="主实例"
-          sub={rs?.isolated ? '隔离库' : undefined}
+          sub={rs?.isolated ? '共享库' : undefined}
           weight={weightFor === 'primary' ? undefined : `${replicaSharePct(primaryWeightState.weight, tw, true)}%`}
           weightPending={primaryWeightState.pending}
           onWeightClick={() => {
@@ -682,7 +670,9 @@ function ServiceRuntimeCard({
                     ? '待下线'
                     : m.reachable === false
                       ? '不可达'
-                      : undefined
+                      : m.dbMode === 'isolated'
+                        ? '隔离库'
+                        : undefined
             }
             danger={m.status === 'error' || (m.status === 'running' && m.reachable === false)}
             boot={m.status === 'provisioning'}
@@ -795,6 +785,20 @@ function InfraStoreCard({
 }): JSX.Element {
   const isRedis = /redis/i.test(item.dockerImage || item.id);
   const badgeToken = isRedis ? '--badge-r' : '--badge-db';
+  const st = item.status ?? 'running';
+  const isBad = st === 'error' || st === 'failed';
+  const isStarting = st === 'starting' || st === 'building' || st === 'restarting' || st === 'provisioning';
+  const isStopped = st === 'stopped' || st === 'idle' || st === 'stopping';
+  const connLabel = isBad ? '异常' : isStarting ? '启动中' : isStopped ? '未运行' : '已连接';
+  const dotColor = draftMirror
+    ? 'hsl(var(--warn))'
+    : isBad
+      ? 'hsl(var(--bad))'
+      : isStarting
+        ? 'hsl(var(--warn))'
+        : isStopped || !referenced
+          ? 'hsl(var(--muted-foreground))'
+          : 'hsl(var(--ok))';
   return (
     <div
       data-infra-card={draftMirror ? `iso-${item.id}` : item.id}
@@ -806,9 +810,11 @@ function InfraStoreCard({
           ? 'hsl(var(--warn) / 0.7)'
           : selected
             ? 'hsl(var(--primary))'
-            : referenced
-              ? 'hsl(var(--hairline-strong))'
-              : 'hsl(var(--hairline))',
+            : isBad && referenced
+              ? 'hsl(var(--bad) / 0.65)'
+              : referenced
+                ? 'hsl(var(--hairline-strong))'
+                : 'hsl(var(--hairline))',
       }}
       className={`relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-background text-[12px] transition-[opacity,border-color] ${
         draftMirror ? 'border-[1.5px] border-dashed bg-warn-soft/50' : ''
@@ -853,13 +859,12 @@ function InfraStoreCard({
         </span>
       </div>
       <div className="flex items-center gap-1.5 px-2.5 pb-1.5 pt-1 text-[11px] text-muted-foreground">
-        <span
-          className="h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{
-            background: draftMirror ? 'hsl(var(--warn))' : referenced ? 'hsl(var(--ok))' : 'hsl(var(--muted-foreground))',
-          }}
-        />
-        <span className="truncate">
+        {!draftMirror && isStarting ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
+        ) : (
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: dotColor }} />
+        )}
+        <span className={`truncate ${!draftMirror && isBad && referenced ? 'font-semibold text-destructive' : ''}`}>
           {draftMirror
             ? isMainDb
               ? '隔离副本库 · 待保存'
@@ -868,11 +873,15 @@ function InfraStoreCard({
               ? lockPending
                 ? '保存后上锁'
                 : '已上锁 · 流量已隔离'
-              : isMainDb
-                ? '主库 · 已连接'
-                : referenced
-                  ? '共享实例 · 已连接'
-                  : '本分支未引用'}
+              : !referenced
+                ? isBad
+                  ? '本分支未引用 · 异常'
+                  : isStopped
+                    ? '本分支未引用 · 未运行'
+                    : '本分支未引用'
+                : isMainDb
+                  ? `主库 · ${connLabel}`
+                  : `共享实例 · ${connLabel}`}
         </span>
       </div>
       <div className="truncate border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
@@ -908,6 +917,23 @@ function IsolationZoneContent({
   onRunAudit: () => void;
 }): JSX.Element {
   if (previewIso) {
+    if (isoMirrorList.length === 0) {
+      return (
+        <div className="relative rounded-xl border-[1.5px] border-dashed border-warn/70 bg-warn-soft/45 p-2.5 pr-9 text-[12px] text-[hsl(var(--warn-ink))]">
+          <div className="font-bold">复制隔离草稿 · 待保存</div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">保存后按服务端数据库配置克隆隔离库</div>
+          <button
+            type="button"
+            aria-label="撤销隔离草稿"
+            onClick={removeIsoDrafts}
+            className="absolute right-2 top-2 inline-flex h-6 w-6 items-center justify-center rounded-md border border-warn/60 bg-background text-[hsl(var(--warn-ink))] hover:text-destructive"
+            title="撤销复制隔离草稿"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="flex flex-col gap-2.5">
         {isoMirrorList.map((inf) => (
@@ -1346,11 +1372,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
         : 0;
 
     // 数据与统一战线隔离层：左框 2 列网格（展开未引用实例时向下增行，绝不横向撑爆！）+ 右框单列（草稿镜像也向下叠放）
-    const shownInfra = expandUnref
-      ? [...topo.referencedInfra, ...topo.unreferencedInfra]
-      : topo.referencedInfra.length > 0
-        ? topo.referencedInfra
-        : [{ id: 'db', name: '默认数据库', dockerImage: 'mongo:8', status: 'running' }];
+    const shownInfra = expandUnref ? [...topo.referencedInfra, ...topo.unreferencedInfra] : topo.referencedInfra;
     const INFRA_W = compactCols ? 138 : 166;
     const INFRA_GAP = compactCols ? 10 : 12;
     const infraCols = Math.min(wideScreen ? 3 : 2, Math.max(1, shownInfra.length));
@@ -1682,19 +1704,25 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
             </button>
           ) : null}
         </div>
-        {(expandUnref ? [...topo.referencedInfra, ...topo.unreferencedInfra] : topo.referencedInfra).map((inf) => {
-          const isTargetDb = topo.isolatableDbIds.has(inf.id);
-          return (
-            <InfraStoreCard
-              key={inf.id}
-              item={inf}
-              referenced={topo.referencedInfra.some((r) => r.id === inf.id)}
-              isMainDb={inf.id === topo.mainDbId || isTargetDb}
-              locked={isTargetDb && (branchIso.state === 'done' || previewIso)}
-              lockPending={previewIso}
-            />
-          );
-        })}
+        {(expandUnref ? [...topo.referencedInfra, ...topo.unreferencedInfra] : topo.referencedInfra).length === 0 ? (
+          <div className="rounded-lg border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 py-3 text-center text-[11.5px] text-muted-foreground">
+            本分支未引用共享基础设施
+          </div>
+        ) : (
+          (expandUnref ? [...topo.referencedInfra, ...topo.unreferencedInfra] : topo.referencedInfra).map((inf) => {
+            const isTargetDb = topo.isolatableDbIds.has(inf.id);
+            return (
+              <InfraStoreCard
+                key={inf.id}
+                item={inf}
+                referenced={topo.referencedInfra.some((r) => r.id === inf.id)}
+                isMainDb={inf.id === topo.mainDbId}
+                locked={isTargetDb && (branchIso.state === 'done' || previewIso)}
+                lockPending={previewIso}
+              />
+            );
+          })
+        )}
       </div>
 
       <div className="rounded-xl border border-dashed border-ok/55 bg-ok-soft/20 p-2.5">
@@ -2171,31 +2199,45 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
           ) : null}
 
           {/* 左侧基础设施卡片 */}
-          {layout.shownInfra.map((inf) => {
-            const box = layout.infraBoxes.get(inf.id);
-            if (!box) return null;
-            const isRef = topo.referencedInfra.some((r) => r.id === inf.id);
-            const isTargetDb = topo.isolatableDbIds.has(inf.id);
-            const isMain = inf.id === topo.mainDbId || isTargetDb;
-            return (
-              <div
-                key={inf.id}
-                data-canvas-interactive
-                style={{ position: 'absolute', left: box.x, top: box.y, width: box.w }}
-              >
-                <InfraStoreCard
-                  item={inf}
-                  referenced={isRef}
-                  isMainDb={isMain}
-                  locked={isTargetDb && (branchIso.state === 'done' || previewIso)}
-                  lockPending={previewIso}
-                  selected={selected === `infra:${inf.id}`}
-                  dimmed={selected !== null && !neighbors.has(`infra:${inf.id}`)}
-                  onClick={() => toggleSelect(`infra:${inf.id}`)}
-                />
-              </div>
-            );
-          })}
+          {layout.shownInfra.length === 0 ? (
+            <div
+              style={{
+                position: 'absolute',
+                left: layout.leftDataFrame.x + 12,
+                top: layout.leftDataFrame.y + 38,
+                width: layout.leftDataFrame.w - 24,
+              }}
+              className="rounded-lg border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 py-3.5 text-center text-[11.5px] text-muted-foreground"
+            >
+              本分支未引用共享基础设施
+            </div>
+          ) : (
+            layout.shownInfra.map((inf) => {
+              const box = layout.infraBoxes.get(inf.id);
+              if (!box) return null;
+              const isRef = topo.referencedInfra.some((r) => r.id === inf.id);
+              const isTargetDb = topo.isolatableDbIds.has(inf.id);
+              const isMain = inf.id === topo.mainDbId;
+              return (
+                <div
+                  key={inf.id}
+                  data-canvas-interactive
+                  style={{ position: 'absolute', left: box.x, top: box.y, width: box.w }}
+                >
+                  <InfraStoreCard
+                    item={inf}
+                    referenced={isRef}
+                    isMainDb={isMain}
+                    locked={isTargetDb && (branchIso.state === 'done' || previewIso)}
+                    lockPending={previewIso}
+                    selected={selected === `infra:${inf.id}`}
+                    dimmed={selected !== null && !neighbors.has(`infra:${inf.id}`)}
+                    onClick={() => toggleSelect(`infra:${inf.id}`)}
+                  />
+                </div>
+              );
+            })
+          )}
 
           {/* 右侧统一战线隔离区（单列紧凑排布，草稿镜像向下堆叠，永不横向撑宽画布） */}
           <div
@@ -2465,11 +2507,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
     if (steps.length) onAction(`整组副本 ${k + 1} 权重 → ${v}`, steps);
   };
 
-  const shownInfra = expandUnref
-    ? [...topo.referencedInfra, ...topo.unreferencedInfra]
-    : topo.referencedInfra.length > 0
-      ? topo.referencedInfra
-      : [{ id: 'db', name: '默认数据库', dockerImage: 'mongo:8', status: 'running' }];
+  const shownInfra = expandUnref ? [...topo.referencedInfra, ...topo.unreferencedInfra] : topo.referencedInfra;
 
   return (
     <StageChrome
@@ -2768,21 +2806,27 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                 </button>
               ) : null}
             </div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {shownInfra.map((inf) => {
-                const isTargetDb = topo.isolatableDbIds.has(inf.id);
-                return (
-                  <InfraStoreCard
-                    key={inf.id}
-                    item={inf}
-                    referenced={topo.referencedInfra.some((r) => r.id === inf.id)}
-                    isMainDb={inf.id === topo.mainDbId || isTargetDb}
-                    locked={isTargetDb && (branchIso.state === 'done' || previewIso)}
-                    lockPending={previewIso}
-                  />
-                );
-              })}
-            </div>
+            {shownInfra.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 py-3.5 text-center text-[11.5px] text-muted-foreground">
+                本分支未引用共享基础设施
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {shownInfra.map((inf) => {
+                  const isTargetDb = topo.isolatableDbIds.has(inf.id);
+                  return (
+                    <InfraStoreCard
+                      key={inf.id}
+                      item={inf}
+                      referenced={topo.referencedInfra.some((r) => r.id === inf.id)}
+                      isMainDb={inf.id === topo.mainDbId}
+                      locked={isTargetDb && (branchIso.state === 'done' || previewIso)}
+                      lockPending={previewIso}
+                    />
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div
