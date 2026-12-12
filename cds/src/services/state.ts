@@ -2899,6 +2899,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         | 'composeVersion'
         | 'composeSource'
         | 'openDesignWorkspaceVersions'
+        | 'hostedSso'
         | 'productionHostedSso'
       >
     >,

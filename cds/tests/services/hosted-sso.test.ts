@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { AuthService } from '../../src/services/auth-service.js';
 import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
-import { HostedSso, isCommonSite, isApplicationPath, siteReturnPath, type HostedSsoConfig } from '../../src/services/hosted-sso.js';
+import { HostedSso, hostedProjectDeploymentEnv, isCommonSite, isApplicationPath, siteReturnPath, type HostedSsoConfig } from '../../src/services/hosted-sso.js';
+import type { BranchEntry } from '../../src/types.js';
+import type { RouteRecord } from '../../src/forwarder/types.js';
 import type { StateService } from '../../src/services/state.js';
 
 const authority = new URL('https://cds.shared.test');
@@ -71,6 +73,44 @@ describe('CDS hosted SSO', () => {
     branch.hostedSso.deniedUserIds.length = 0;
     await auth.logoutAllForUser(user.id);
     expect(await sso.authorized(site, session.token)).toBeNull();
+  });
+
+  it('inherits one project policy across separately registered preview clients', async () => {
+    const { auth } = await fixture();
+    const project = { id: 'map', slug: 'map', kind: 'git', hostedSso: { apiProfileId: 'api', application, deniedUserIds: [], revision: 'test' } };
+    const first = { id: 'first-id', projectId: project.id, branch: 'main', services: {} } as BranchEntry;
+    const second = { id: 'second-id', projectId: project.id, branch: 'preview', services: {} } as BranchEntry;
+    const branchEntries = [first, second];
+    const state = {
+      getProject: (id: string) => id === project.id ? project : undefined,
+      getBranch: (id: string) => branchEntries.find(branch => branch.id === id),
+      getAllBranches: () => branchEntries,
+      getEffectiveProfilesForBranch: () => [],
+    } as unknown as StateService;
+    const firstEnv = hostedProjectDeploymentEnv(state, first, 'api', 'shared.test', authority);
+    const secondEnv = hostedProjectDeploymentEnv(state, second, 'api', 'shared.test', authority);
+    expect(firstEnv.CdsSso__ClientId).toBe('cds-site:first-id');
+    expect(secondEnv.CdsSso__ClientId).toBe('cds-site:second-id');
+    expect(firstEnv.CdsSso__RedirectUri).not.toBe(secondEnv.CdsSso__RedirectUri);
+    expect(hostedProjectDeploymentEnv(state, second, 'web', 'shared.test', authority)).toEqual({});
+    expect(hostedProjectDeploymentEnv(state, second, 'api', 'external.test', authority)).toEqual({});
+
+    const routes: RouteRecord[] = branchEntries.flatMap((branch, idx) => {
+      const host = new URL([firstEnv, secondEnv][idx].CdsSso__RedirectUri).host;
+      return [
+        { _id: branch.id + '-web', host, branchId: branch.id, profileId: 'web', upstreamPort: 9010, weight: 100 },
+        { _id: branch.id + '-api', host, branchId: branch.id, profileId: 'api', pathPrefix: '/auth', upstreamPort: 9020, weight: 100 },
+      ];
+    });
+    const sso = new HostedSso(authority, state, auth, () => routes, undefined, 'shared.test');
+    expect(sso.site(first.id)?.id).toBe(first.id);
+    expect(sso.site(second.id)?.id).toBe(second.id);
+    expect(sso.siteForHost('external.shared.test')).toBeUndefined();
+
+    const blocked = { ...routes[3], _id: 'misrouted-callback', pathPrefix: application.callbackPath, profileId: 'web' };
+    routes.push(blocked);
+    expect(sso.site(second.id)).toBeUndefined();
+    expect(sso.site(first.id)?.id).toBe(first.id);
   });
 
   it('accepts only the host-prefixed CDS sign-in cookie for site selection', async () => {

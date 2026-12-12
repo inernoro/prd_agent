@@ -43,7 +43,8 @@ import { runEntrypointSelfCheck, resolveSelfCheckBaseUrl } from './services/entr
 import { WorktreeService } from './services/worktree.js';
 import { ContainerService, resolveEffectiveProfile, computeProfileAliases } from './services/container.js';
 import { deploymentInputBranch } from './services/deployment-input.js';
-import { branchEntrypointDepsFromState, resolveBranchEntrypointsEnv, resolveBranchPublishedEntrypoints } from './services/preview-entrypoints.js';
+import { branchEntrypointDepsFromState, resolveBranchPublishedEntrypoints } from './services/preview-entrypoints.js';
+import { hostedPreviewEntrypointsEnv } from './services/hosted-sso.js';
 import { parseCdsRefs, resolveCdsRef, cdsRefResolverDepsFromState } from './services/cross-project-refs.js';
 import { describeListenDecision, resolveListenHost, type ListenHostDecision } from './services/listen-host.js';
 import {
@@ -2764,10 +2765,8 @@ const containerService = new ContainerService(shell, config, {
   // 2026-07-29：把「本分支实际发布了哪几个公网入口」注入容器 env,取消应用侧
   // 自己按 hostname 拼兄弟服务域名的权力（根 CLAUDE.md 规则 #11）。previewDomain
   // 缺失时退到首个 rootDomain,与 /api/branches 下发 previewUrls 的口径一致。
-  getPublishedEntrypointsEnv: (entry) => resolveBranchEntrypointsEnv(
-    entry,
-    branchEntrypointDepsFromState(stateService, config.previewDomain || config.rootDomains?.[0]),
-  ),
+  getPublishedEntrypointsEnv: (entry, profileId) => hostedPreviewEntrypointsEnv(
+    stateService, entry, profileId, config.previewDomain || config.rootDomains?.[0]),
   // 跨项目引用（plan.cds.service-relations 第三批）：`${CDS_REF:项目/服务[@分支]}` → 目标公网入口
   resolveCdsRef: (_entry, raw) => {
     const [ref] = parseCdsRefs(raw);
