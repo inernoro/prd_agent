@@ -304,6 +304,7 @@ ${v13PanelSource}
   var siteSignInEnabled=false;
   var siteSignInCheck=0;
   var siteSignInPending=false;
+  var siteSignInRefresh=false;
   var projectAccount={state:'hidden',account:'',notice:'',cdsAccount:''};
   var accountConsent=null;
   // 手机上整条徽章压在业务内容上（2026-09-14 稳定冒烟：移动首页底部被分支状态条遮挡）。
@@ -780,8 +781,13 @@ ${v13PanelSource}
   async function checkSiteSignIn(force){
     if(!root.isConnected)return;
     var entry=authEntry();
-    if(entry===siteLoginEntry&&(!force||!entry||siteSignInPending))return;
     var changed=entry!==siteLoginEntry;
+    if(!changed){
+      if(!force||!entry)return;
+      // Coalesce focus/pageshow while checking. The session may have changed in another tab.
+      if(siteSignInPending){siteSignInRefresh=true;return;}
+    }
+    siteSignInRefresh=false;
     siteLoginEntry=entry;
     var check=++siteSignInCheck;
     siteSignInPending=Boolean(entry);
@@ -794,8 +800,10 @@ ${v13PanelSource}
     var status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
     var session=status&&status.enabled&&typeof status.sessionCheckUrl==='string'
       ?await readSiteSignInStatus(status.sessionCheckUrl,'include','ready',isCurrent):null;
-    if(!isCurrent())return;
+    if(!root.isConnected||check!==siteSignInCheck)return;
     siteSignInPending=false;
+    if(authEntry()!==entry)return checkSiteSignIn();
+    if(siteSignInRefresh)return checkSiteSignIn(true);
     var enabled=Boolean(session&&session.ready===true);
     if(enabled===siteSignInEnabled)return;
     siteSignInEnabled=enabled;

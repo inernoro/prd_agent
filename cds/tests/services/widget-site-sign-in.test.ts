@@ -17,7 +17,7 @@ function client(fetch: typeof globalThis.fetch) {
   let entry = loginEntry;
   const state = {
     API: '/_cds/api', authEntry: () => entry, root: { isConnected: true },
-    siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInEnabled: false,
+    siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInRefresh: false, siteSignInEnabled: false,
     fetch, setTimeout, AbortSignal, render: vi.fn(),
     checkSiteSignIn: (_force?: boolean) => Promise.resolve(),
   };
@@ -39,7 +39,7 @@ it('recovers both checks on the first page and does not duplicate an in-flight c
   const { state } = client(fetch);
 
   const initialCheck = state.checkSiteSignIn();
-  await state.checkSiteSignIn(true);
+  await state.checkSiteSignIn();
   await vi.runAllTimersAsync();
   await initialCheck;
 
@@ -50,6 +50,29 @@ it('recovers both checks on the first page and does not duplicate an in-flight c
   expect(new Set(fetch.mock.calls.map(([, init]) => init?.signal)).size).toBe(4);
   expect(state.siteSignInEnabled).toBe(true);
   expect(state.render).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('coalesces focus events and ignores a stale ready=%s result', async (stale) => {
+  let finish!: (result: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const site = () => Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl });
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(site()).mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(site()).mockResolvedValueOnce(Response.json({ ready: !stale }));
+  const { state } = client(fetch);
+
+  const first = state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await state.checkSiteSignIn(true);
+  await state.checkSiteSignIn(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  finish(Response.json({ ready: stale }));
+  await first;
+
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(state.siteSignInEnabled).toBe(!stale);
+  expect(state.render).toHaveBeenCalledTimes(stale ? 0 : 1);
 });
 
 it('hides the action when CDS explicitly reports no eligible session', async () => {
