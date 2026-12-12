@@ -363,7 +363,7 @@ function WeightInput({
         if (e.key === 'Escape') onCancel();
       }}
       aria-label="实例分流权重"
-      className="h-5 w-12 shrink-0 rounded border border-primary bg-background px-1 text-center font-mono cds-stage-text-sm text-foreground outline-none"
+      className="cds-stage-input shrink-0 rounded border border-primary bg-background px-1 text-center font-mono cds-stage-text-sm text-foreground outline-none"
     />
   );
 }
@@ -397,7 +397,7 @@ function ReplicaRow({
 }): JSX.Element {
   return (
     <div
-      className={`flex h-7 items-center gap-1.5 border-t border-[hsl(var(--hairline))] px-2.5 cds-stage-text-sm ${
+      className={`flex cds-stage-row items-center gap-1.5 border-t border-[hsl(var(--hairline))] px-2.5 cds-stage-text-sm ${
         danger ? 'bg-bad-soft text-destructive' : ghost ? 'bg-warn-soft text-[hsl(var(--warn-ink))]' : ''
       } ${dim ? 'opacity-55' : ''}`}
     >
@@ -537,7 +537,7 @@ function ServiceRuntimeCard({
     >
       <div className="flex items-center gap-2 px-2.5 pt-2">
         <span
-          className={`inline-flex h-6 w-7 shrink-0 items-center justify-center rounded-md cds-stage-text-sm font-extrabold tracking-tight ${
+          className={`inline-flex cds-stage-badge shrink-0 items-center justify-center rounded-md cds-stage-text-sm font-extrabold tracking-tight ${
             roleInferred ? 'border border-dashed' : ''
           }`}
           style={{
@@ -558,7 +558,7 @@ function ServiceRuntimeCard({
             </span>
             {members.length > 0 ? (
               <span
-                className="inline-flex h-4 shrink-0 items-center rounded-full bg-info-soft px-1.5 font-mono cds-stage-text-sm font-bold text-info"
+                className="inline-flex cds-stage-pill shrink-0 items-center rounded-full bg-info-soft px-1.5 font-mono cds-stage-text-sm font-bold text-info"
                 title={`1 主实例 + ${members.length} 副本`}
               >
                 x{1 + members.length}
@@ -566,7 +566,7 @@ function ServiceRuntimeCard({
             ) : null}
             {conflicts.length > 0 ? (
               <span
-                className="inline-flex h-4 shrink-0 items-center rounded-full border border-warn/60 bg-warn-soft px-1.5 cds-stage-text-sm font-semibold text-[hsl(var(--warn-ink))]"
+                className="inline-flex cds-stage-pill shrink-0 items-center rounded-full border border-warn/60 bg-warn-soft px-1.5 cds-stage-text-sm font-semibold text-[hsl(var(--warn-ink))]"
                 title={`前缀冲突：${conflicts.join('、')}`}
               >
                 冲突
@@ -880,7 +880,7 @@ function InfraStoreCard({
       ) : null}
       <div className="flex items-center gap-2 px-2.5 pt-2">
         <span
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
+          className="inline-flex cds-stage-badge-sq shrink-0 items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
           style={{ background: tone(badgeToken), color: 'hsl(var(--badge-ink))' }}
         >
           {isRedis ? 'R' : 'DB'}
@@ -1610,7 +1610,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
     >
       <div className="flex items-center gap-2.5 rounded-xl border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background px-3 py-2">
         <span
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
+          className="inline-flex cds-stage-badge-gw shrink-0 items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
           style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
         >
           GW
@@ -2156,7 +2156,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
             className="flex cursor-pointer items-center gap-2.5 rounded-xl border-[1.5px] bg-background px-3 shadow-sm"
           >
             <span
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
+              className="inline-flex cds-stage-badge-gw shrink-0 items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
               style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
             >
               GW
@@ -2227,7 +2227,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                 top: layout.leftDataFrame.y + 5,
                 width: UNREF_TOGGLE_W,
               }}
-              className="inline-flex h-6 items-center justify-center gap-1 rounded-md border border-[hsl(var(--hairline-strong))] bg-background px-2 cds-stage-text-sm font-medium text-foreground transition-colors hover:border-primary"
+              className="inline-flex cds-stage-btn-sm items-center justify-center gap-1 rounded-md border border-[hsl(var(--hairline-strong))] bg-background px-2 cds-stage-text-sm font-medium text-foreground transition-colors hover:border-primary"
               title={topo.unreferencedInfra.map((u) => u.name || u.id).join('、')}
             >
               {expandUnref ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
@@ -2565,7 +2565,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 rounded-xl border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background px-3.5 py-2 shadow-sm">
             <span
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
+              className="inline-flex cds-stage-badge-gw items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
               style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
             >
               GW
@@ -2609,7 +2609,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
           <div className="rounded-xl border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background p-3 text-xs shadow-sm">
             <div className="flex items-center gap-2 cds-stage-text-lg font-bold">
               <span
-                className="inline-flex h-6 w-7 items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
+                className="inline-flex cds-stage-badge items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
                 style={{ background: tone('--badge-web'), color: 'hsl(var(--badge-ink))' }}
               >
                 PRJ
@@ -2684,7 +2684,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
               >
                 <div className="flex items-center gap-2 cds-stage-text-lg font-bold">
                   <span
-                    className="inline-flex h-6 w-7 items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
+                    className="inline-flex cds-stage-badge items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
                     style={{ background: tone('--badge-api'), color: 'hsl(var(--badge-ink))' }}
                   >
                     PRJ
@@ -2787,7 +2787,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
             >
               <div className="flex items-center gap-2 cds-stage-text-lg font-bold text-[hsl(var(--warn-ink))]">
                 <span
-                  className="inline-flex h-6 w-7 items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
+                  className="inline-flex cds-stage-badge items-center justify-center rounded-md cds-stage-text-sm font-extrabold"
                   style={{ background: 'hsl(var(--warn))', color: 'hsl(var(--status-ink))' }}
                 >
                   PRJ

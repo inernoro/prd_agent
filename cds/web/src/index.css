@@ -6421,6 +6421,28 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 .cds-stage-text-base { font-size: calc(0.75 * var(--stage-rem)); }
 .cds-stage-text-md { font-size: calc(0.78125 * var(--stage-rem)); }
 .cds-stage-text-lg { font-size: calc(0.8125 * var(--stage-rem)); }
+.cds-stage-badge {
+  min-width: calc(1.9375 * var(--stage-rem));
+  height: calc(1.5 * var(--stage-rem));
+  padding-inline: calc(0.25 * var(--stage-rem));
+}
+.cds-stage-badge-sq {
+  min-width: calc(1.625 * var(--stage-rem));
+  height: calc(1.5 * var(--stage-rem));
+  padding-inline: calc(0.25 * var(--stage-rem));
+}
+.cds-stage-badge-gw {
+  min-width: calc(1.9375 * var(--stage-rem));
+  height: calc(1.75 * var(--stage-rem));
+  padding-inline: calc(0.25 * var(--stage-rem));
+}
+.cds-stage-row { height: calc(1.75 * var(--stage-rem)); }
+.cds-stage-pill { height: calc(1.125 * var(--stage-rem)); }
+.cds-stage-btn-sm { height: calc(1.5 * var(--stage-rem)); }
+.cds-stage-input {
+  width: calc(3.125 * var(--stage-rem));
+  height: calc(1.3125 * var(--stage-rem));
+}
 details:not([open]) > :not(summary) { display: none; }
 .cds-branch-detail-drawer [aria-label='部署事实更新时间'],
 .cds-branch-detail-header .text-\[0\.625rem\] { font-size: 0.71875rem; }
