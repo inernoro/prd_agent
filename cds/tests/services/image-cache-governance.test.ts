@@ -1073,6 +1073,24 @@ describe('image cache orchestration and durable status', () => {
     const state = { getDeploymentVersions: () => Array.from({ length: 8 }, (_, i) => ({ id: String(i), projectId: 'p', branchId: 'b', createdAt: '2026-11-' + String(10 - i).padStart(2, '0'), profiles: [{ profileId: 'web', artifactImage: 'image:' + i, reusable: true }] })), getBranch: () => ({ id: 'b', projectId: 'p', status: 'idle', currentVersionId: '7', lastAccessedAt: '2026-01-01' }), getProject: () => undefined, getDefaultBranchFor: () => undefined, getDeploymentIntents: () => [], getReleaseBatches: () => [] };
     const refs = collectImageCacheReferences(state as any);expect(refs).toContain('image:7');expect(refs).toContain('image:0');
   });
+  it('checks idle retention once per branch, without sharing a decision across branches or inventories', () => {
+    const versions = ['idle', 'active'].flatMap(branchId => Array.from({ length: 8 }, (_, i) => ({
+      id: branchId + i, projectId: 'p', branchId, createdAt: '2026-11-0' + (8 - i),
+      profiles: [{ profileId: 'web', artifactImage: branchId + ':' + i, reusable: true }],
+    })));
+    const getReleaseBatches = vi.fn(() => []);
+    const state = {
+      getDeploymentVersions: () => versions, getDeploymentIntents: () => [], getReleaseBatches,
+      getProject: () => undefined, getDefaultBranchFor: () => undefined,
+      getBranch: (id: string) => ({ id, projectId: 'p', status: id === 'idle' ? 'idle' : 'running', lastAccessedAt: '2026-01-01' }),
+    };
+    const collect = (pinned: string[]) => collectImageCacheReferences(state as any, pinned, 5, 7, Date.parse('2026-12-01'));
+    const refs = collect([]);
+    expect(refs).toContain('active:4');
+    expect(refs).not.toContain('idle:2');
+    expect(getReleaseBatches.mock.calls.filter(args => args.length)).toHaveLength(1);
+    expect(collect(['idle'])).toContain('idle:4');
+  });
   it('pins the real default reusable rollback even when it lies outside both cache-generation windows', () => {
     const state = { getDeploymentVersions: () => Array.from({ length: 8 }, (_, i) => ({ id: String(i), projectId: 'p', branchId: 'b', createdAt: '2026-11-' + String(10 - i).padStart(2, '0'), profiles: [{ profileId: 'web', artifactImage: 'image:' + i, reusable: i === 7 }] })), getBranch: () => ({ id: 'b', projectId: 'p', status: 'idle', currentVersionId: '0', lastAccessedAt: '2026-01-01' }), getProject: () => undefined, getDefaultBranchFor: () => undefined, getDeploymentIntents: () => [], getReleaseBatches: () => [] };
     const refs = collectImageCacheReferences(state as any);expect(refs).toEqual(expect.arrayContaining(['image:0', 'image:1', 'image:7']));expect(refs).not.toContain('image:3');

@@ -267,33 +267,50 @@ export function collectImageCacheReferences(state: import('./state.js').StateSer
   const references: string[] = [];
   const groups = new Map<string, string[]>();
   const versions = [...state.getDeploymentVersions()].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  const versionById = new Map(versions.map(version => [version.id, version]));
   const batchVersions = new Set(state.getReleaseBatches().filter(releaseBatchProtectsInputs).map(batch => batch.versionId));
-  if ([...batchVersions].some(id => !versions.some(version => version.id === id))) throw new Error('固定批次的版本或镜像引用未确认，保持镜像保护。');
+  if ([...batchVersions].some(id => !versionById.has(id))) throw new Error('固定批次的版本或镜像引用未确认，保持镜像保护。');
   const byBranch = new Map<string, typeof versions>();
   for (const version of versions) { const entries = byBranch.get(version.branchId) || [];entries.push(version);byBranch.set(version.branchId, entries); }
-  const rollbacks = new Set<string>();
   for (const [branchId, entries] of byBranch) {
     const branch = state.getBranch(branchId);
     const rollback = branch && selectDefaultRollbackVersion(entries, branch.currentVersionId);
-    if (rollback) rollbacks.add(rollback.id);
-  }
-  for (const version of versions) {
-    const branch = state.getBranch(version.branchId);
     const last = branch?.lastAccessedAt ? Date.parse(branch.lastAccessedAt) : NaN;
-    const idle = branch && !resolveBranchProtection(branch, state, pinned).protected && ['idle','error'].includes(branch.status)
-      && Number.isFinite(last) && nowMs-last>idleDays*86_400_000;
-    for (const profile of Object.values(version.profiles || {})) {
-      if (!profile.artifactImage) continue;
-      if (branch?.currentVersionId === version.id || rollbacks.has(version.id) || batchVersions.has(version.id)) references.push(profile.artifactImage);
-      const key = JSON.stringify([version.projectId,version.branchId,profile.profileId]);
-      const kept=groups.get(key)||[];
-      if (!kept.includes(profile.artifactImage) && kept.length<(idle?Math.min(2,keepGenerations):keepGenerations)) { kept.push(profile.artifactImage);references.push(profile.artifactImage);groups.set(key,kept); }
+    const idle = branch && ['idle','error'].includes(branch.status) && Number.isFinite(last)
+      && nowMs-last>idleDays*86_400_000 && !resolveBranchProtection(branch, state, pinned).protected;
+    const limit = idle ? Math.min(2, keepGenerations) : keepGenerations;
+    for (const version of entries) {
+      for (const profile of Object.values(version.profiles || {})) {
+        if (!profile.artifactImage) continue;
+        if (branch?.currentVersionId === version.id || rollback?.id === version.id || batchVersions.has(version.id)) references.push(profile.artifactImage);
+        const key = JSON.stringify([version.projectId,version.branchId,profile.profileId]);
+        const kept = groups.get(key) || [];
+        if (kept.length < limit && !kept.includes(profile.artifactImage)) {
+          kept.push(profile.artifactImage);
+          references.push(profile.artifactImage);
+          groups.set(key, kept);
+        }
+      }
     }
   }
   for(const intent of state.getDeploymentIntents()) {
     const run=state.getDeploymentRun(intent.runId);
     if(!run)throw new Error('恢复记录的镜像引用未确认。');
-    const input=readDeploymentIntent(run,intent,'image-protection',intent.keyScope === 'node' ? state.getDeploymentIntentKeyDirectory() : undefined);
+    // 源码回退或单角色部署可能在执行时挂接不同配置的完整版本。
+    // 先核对版本，再用原受理身份验证封存输入。排队重放不使用此投影。
+    let admission = run;
+    if (run.admissionConfigHash !== undefined) {
+      const version = run.versionId && versionById.get(run.versionId);
+      if (!version || intent.request.versionId || !['preparing', 'building', 'starting', 'verifying'].includes(run.status)
+        || version.projectId !== run.projectId || version.branchId !== run.branchId
+        || !run.commitSha || version.commitSha.toLowerCase() !== run.commitSha.toLowerCase()
+        || !run.configHash || version.configHash !== run.configHash) {
+        throw new Error('在途部署版本归属或配置未确认，保持镜像保护。');
+      }
+      admission = { ...run, configHash: run.admissionConfigHash };
+      for (const profile of version.profiles) if (profile.artifactImage) references.push(profile.artifactImage);
+    }
+    const input=readDeploymentIntent(admission,intent,'image-protection',intent.keyScope === 'node' ? state.getDeploymentIntentKeyDirectory() : undefined);
     const branch=state.getBranch(intent.request.branchId);
     if(!branch)throw new Error('在途部署归属未确认。');
     const captured=deploymentInputBranch(input,branch);
