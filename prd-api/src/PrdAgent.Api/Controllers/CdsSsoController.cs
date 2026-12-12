@@ -100,14 +100,17 @@ public sealed class CdsSsoController(
     {
         if (!settings.IsForRequest(Request)) return NotFound();
         var userId = this.GetRequiredUserId();
-        var local = FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)
+        var independent = FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User);
+        // A CDS login has already passed the live binding check in JWT validation.
+        // Show its existing link, but require a fresh independent login before any change.
+        var local = (panel ? FederatedConsoleSessionPolicy.CanReadBindingPanel(User) : independent)
             ? await sessions.FindLoginUserAsync(userId, ct) : null;
-        var eligible = local is not null;
+        var linked = local is not null && await sessions.HasBindingAsync(userId, ct);
+        var eligible = local is not null && (independent || linked);
         var verification = panel
-            ? HasFreshIdentityProof(userId) ? "recent" : "reauth"
+            ? independent && HasFreshIdentityProof(userId) ? "recent" : "reauth"
             : !settings.IsProjectClient ? "password" : HasFreshIdentityProof(userId) ? "enterprise" : "enterprise_required";
-        return Ok(ApiResponse<object>.Ok(new { eligible, linked = eligible && await sessions.HasBindingAsync(userId, ct),
-            verification, account = panel ? local?.Username : null }));
+        return Ok(ApiResponse<object>.Ok(new { eligible, linked, verification, account = panel && eligible ? local?.Username : null }));
     }
 
     [Authorize]
