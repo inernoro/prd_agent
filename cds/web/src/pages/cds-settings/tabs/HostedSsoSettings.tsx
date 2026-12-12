@@ -166,7 +166,7 @@ function SitePolicyForm({ site, users, issuer, onSaved }: { site: SiteOption; us
         setMessage(forbidden ? '请重新登录个人系统所有者账号，再保存项目登录授权。'
           : '无法保存。请核对项目正式发布目标的 HTTPS 入口和登录回调路径。');
       } else {
-        setMessage(forbidden ? '请使用 CDS 系统所有者账号登录后审批站点接入。'
+        setMessage(forbidden ? '请使用 CDS 系统所有者账号，并在用户菜单重新验证通行密钥后再保存分支站点。'
           : '无法保存。请核对同域托管入口及项目实现的登录和回调路径。');
       }
     } finally {

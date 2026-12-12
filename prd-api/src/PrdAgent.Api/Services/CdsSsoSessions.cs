@@ -107,6 +107,16 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
         return binding is null ? [] : [binding.LocalAccount, .. binding.AdditionalAccounts];
     }
 
+    internal async Task<IReadOnlyList<User>> BoundLoginUsersAsync(string subject, CancellationToken ct)
+    {
+        var users = new List<User>();
+        foreach (var account in await BoundAccountsAsync(subject, ct))
+        {
+            if (await FindLoginUserAsync(account, ct) is { } user) users.Add(user);
+        }
+        return users;
+    }
+
     private async Task<bool> IsAccountBoundAsync(string subject, string localAccount, CancellationToken ct)
         => (await BoundAccountsAsync(subject, ct)).Contains(localAccount, StringComparer.Ordinal);
 

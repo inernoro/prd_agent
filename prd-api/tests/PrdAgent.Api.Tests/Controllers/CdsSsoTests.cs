@@ -361,6 +361,14 @@ public sealed class CdsSsoTests
         Assert.Equal(second.LocalAccount, await sessions.ResolveLocalAccountAsync(first.Subject, ct));
         Assert.True(await sessions.IsAuthorizedAsync(first, ct));
         Assert.False(await sessions.IsAuthorizedAsync(first with { LocalAccount = "unbound-user" }, ct));
+        await mongo.Db.Users.InsertManyAsync([
+            new User { UserId = first.LocalAccount, Username = "map-editor" },
+            new User { UserId = second.LocalAccount, Username = "map-reviewer", Status = UserStatus.Disabled },
+            new User { UserId = "unbound-user", Username = "unbound-user" }
+        ], cancellationToken: ct);
+        var available = Assert.Single(await sessions.BoundLoginUsersAsync(first.Subject, ct));
+        Assert.Equal(first.LocalAccount, available.UserId);
+        Assert.Null(await sessions.FindLoginUserAsync(second.LocalAccount, ct));
 
         var otherSite = new CdsSsoSessions(settings with { ClientId = "cds-site:another-preview" },
             client, mongo.Db, protection);
