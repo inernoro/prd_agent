@@ -542,6 +542,7 @@ type OkLoadState = Extract<LoadState, { status: 'ok' }>;
 function applyBranchListAction(
   current: OkLoadState,
   action: BranchListAction<BranchSummary>,
+  snapshot?: ReturnType<typeof trackBranchSnapshot>,
 ): { state: OkLoadState; needsEmptyRecheck: boolean } {
   const slice: BranchListSlice<BranchSummary> = {
     branches: current.branches,
@@ -549,11 +550,13 @@ function applyBranchListAction(
     projectWarning: current.projectWarning,
   };
   const result = reduceBranchListState(slice, action);
+  // 先保留原来的空列表复核语义，再合并在途事件。避免“空快照 + 一条新增”误删其他卡片。
+  const branches = snapshot?.apply(result.state.branches) ?? result.state.branches;
   return {
     state: {
       ...current,
-      branches: result.state.branches,
-      lastKnownGoodBranches: result.state.lastKnownGoodBranches,
+      branches,
+      lastKnownGoodBranches: branches === result.state.branches ? result.state.lastKnownGoodBranches : branches,
       projectWarning: result.state.projectWarning,
     },
     needsEmptyRecheck: result.needsEmptyRecheck,
@@ -723,6 +726,44 @@ function activityStatusClass(status: number): string {
 function activitySourceLabel(event: ActivityEvent): string {
   if (event.source === 'ai') return event.agent ? `AI ${event.agent}` : 'AI';
   return event.type === 'web' ? 'Web' : 'API';
+}
+
+// 每个在途 HTTP 请求只记录自己开始后收到的分支变更。按 ID 合并高频事件，
+// 让晚到的旧快照补齐其他分支和未推送字段，同时不能回退状态或复活已删除分支。
+export function trackBranchSnapshot(projectId: string) {
+  type Change = { kind: 'remove' } | { kind: 'patch'; fields: Partial<BranchSummary> }
+    | { kind: 'upsert'; fields: BranchSummary; recreated: boolean };
+  const changes = new Map<string, Change>();
+  function accept(action: BranchListAction<BranchSummary>) {
+    if (!('projectId' in action) || action.projectId !== projectId) return;
+    const id = action.type === 'sseBranchUpsert' ? action.branch.id : action.branchId;
+    const prior = changes.get(id);
+    if (action.type === 'sseBranchRemove') changes.set(id, { kind: 'remove' });
+    else if (action.type === 'sseBranchUpsert') {
+      if (action.branch.projectId !== projectId) return;
+      const recreated = prior?.kind === 'remove' || (prior?.kind === 'upsert' && prior.recreated);
+      const fields = prior && prior.kind !== 'remove' ? { ...prior.fields, ...action.branch } : action.branch;
+      changes.set(id, { kind: 'upsert', fields, recreated });
+    } else if (prior?.kind !== 'remove') {
+      const fields = { ...prior?.fields, ...action.patch, id, projectId };
+      changes.set(id, prior?.kind === 'upsert' ? { ...prior, fields: { ...prior.fields, ...fields } } : { kind: 'patch', fields });
+    }
+  }
+  function apply(rows: BranchSummary[]) {
+    if (!changes.size) return rows;
+    const remaining = new Map(changes);
+    const result: BranchSummary[] = [];
+    for (const row of rows) {
+      const change = row.projectId === projectId && remaining.get(row.id);
+      if (!change) { remaining.delete(row.id); result.push(row); continue; }
+      remaining.delete(row.id);
+      if (change.kind === 'remove') continue;
+      result.push(change.kind === 'upsert' && change.recreated ? change.fields : { ...row, ...change.fields });
+    }
+    const added = [...remaining.values()].flatMap(change => change.kind === 'upsert' ? [change.fields] : []);
+    return added.reverse().concat(result);
+  }
+  return { accept, apply };
 }
 
 // 首屏补读、断流轮询仍以 HTTP 快照为准。只复用 JSON 内容相同的卡片；
@@ -1771,6 +1812,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const viewPreferencesKey = account ? branchViewsStorageKey(`${authStatus?.mode ?? 'local'}:${account}`, projectId) : null;
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const refreshVersion = useRef(0);
+  const pendingSnapshots = useRef(new Set<ReturnType<typeof trackBranchSnapshot>>());
   useExperienceReady('branches', projectId, state.status === 'ok');
   const canOpenPreview = canUseConsolePreview(state.status === 'ok' ? state.previewMode : undefined, canManageConsole);
   const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>(() => [...(restoredRelationTask?.selectedBranchIds || [])]);
@@ -2094,6 +2136,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   //   - UI 在远程区独立显示"加载远程分支..."chip,不阻塞主链路
   const confirmEmptyBranchList = useCallback(async (source: string) => {
     if (!projectId) return;
+    const snapshot = trackBranchSnapshot(projectId);
+    pendingSnapshots.current.add(snapshot);
     try {
       const [projectResult, branchesResult] = await Promise.allSettled([
         apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}`),
@@ -2123,6 +2167,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const projectWarning = projectResult.status === 'rejected'
         ? `项目元信息复核失败，分支列表已保留当前可用内容。${readableError(projectResult.reason)}`
         : undefined;
+      pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
         if (prev.status !== 'ok') return prev;
         const applied = applyBranchListAction(prev, {
@@ -2132,7 +2177,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           confirmedEmpty: true,
           projectBranchCount: project?.branchCount,
           warning: projectWarning,
-        });
+        }, snapshot);
         return {
           ...applied.state,
           project: project || prev.project,
@@ -2150,14 +2195,19 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           message: `${source} 复核失败，已保留上次可用内容。${message}`,
         }).state;
       });
+    } finally {
+      pendingSnapshots.current.delete(snapshot);
     }
   }, [projectId]);
 
   const refreshLiveBranches = useCallback(async () => {
     if (!projectId) return;
+    const snapshot = trackBranchSnapshot(projectId);
+    pendingSnapshots.current.add(snapshot);
     try {
       const branchesRes = await apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&live=false`);
       let needsEmptyRecheck = false;
+      pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
         if (prev.status !== 'ok') return prev;
         const applied = applyBranchListAction(prev, {
@@ -2165,7 +2215,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           branches: reuseBranchSnapshot(prev.branches, branchesRes.branches || []),
           source: '后台刷新',
           projectBranchCount: prev.project.branchCount,
-        });
+        }, snapshot);
         needsEmptyRecheck = needsEmptyRecheck || applied.needsEmptyRecheck;
         return {
           ...applied.state,
@@ -2189,6 +2239,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         }).state;
       });
       // 首屏已显示缓存态;后台快照刷新失败时保留现状,让 SSE 和手动刷新兜底。
+    } finally {
+      pendingSnapshots.current.delete(snapshot);
     }
   }, [confirmEmptyBranchList, projectId]);
 
@@ -2198,6 +2250,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     if (showLoading) {
       setState((prev) => prev.status === 'ok' ? prev : { status: 'loading' });
     }
+    const snapshot = trackBranchSnapshot(projectId);
+    pendingSnapshots.current.add(snapshot);
     try {
       const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
@@ -2244,6 +2298,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const buildProfiles = profilesResult.status === 'fulfilled' ? (profilesResult.value.profiles || []) : [];
       const buildProfilesLoaded = profilesResult.status === 'fulfilled';
       let needsEmptyRecheck = false;
+      pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
         if (prev.status !== 'ok' && projectResult.status === 'rejected' && branchesRes.branches.length === 0) {
           return { status: 'error', message: `项目读取失败，请刷新重试。${readableError(projectResult.reason)}` };
@@ -2271,7 +2326,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           source: '分支列表刷新',
           projectBranchCount: project.branchCount,
           warning: projectWarning,
-        });
+        }, snapshot);
         needsEmptyRecheck = needsEmptyRecheck || applied.needsEmptyRecheck;
         return {
           ...applied.state,
@@ -2307,6 +2362,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (version !== refreshVersion.current) return;
       const message = err instanceof ApiError ? err.message : String(err);
       setState({ status: 'error', message });
+    } finally {
+      pendingSnapshots.current.delete(snapshot);
     }
   }, [confirmEmptyBranchList, projectId, refreshLiveBranches, canManageConsole]);
 
@@ -2522,6 +2579,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       try { source.close(); } catch { /* tolerate */ }
     };
     const applySseAction = (action: BranchListAction<BranchSummary>) => {
+      for (const pending of pendingSnapshots.current) pending.accept(action);
       let needsEmptyRecheck = false;
       setState((current) => {
         if (current.status !== 'ok') return current;

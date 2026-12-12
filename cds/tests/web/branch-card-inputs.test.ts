@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBranchResourceLookup, indexBranchActivity, reuseBranchSnapshot } from '../../web/src/pages/BranchListPage';
+import { createBranchResourceLookup, indexBranchActivity, reuseBranchSnapshot, trackBranchSnapshot } from '../../web/src/pages/BranchListPage';
 import { reduceBranchListState } from '../../web/src/lib/branch-list-state';
 
 type Branch = Parameters<ReturnType<typeof createBranchResourceLookup>>[0];
@@ -69,5 +69,42 @@ describe('分支卡片事件增量更新', () => {
       expect(indexed.get(id)?.map((e) => e.id)).toEqual([0, 2, 3, 4, 5]);
     }
     expect(indexed.has('unknown')).toBe(false);
+  });
+});
+
+describe('HTTP 补读与推送交错', () => {
+  const projectId = 'project';
+  it('慢快照到来时保留 20 个端口更新和新增，同时补入其余分支的最新字段', () => {
+    const read = trackBranchSnapshot(projectId);
+    const rows = Array.from({ length: 190 }, (_, i) => branch(i));
+    for (let i = 0; i < 20; i++) {
+      const updated = branch(i);
+      updated.services.api.hostPort += 1000;
+      read.accept({ type: 'sseBranchUpsert', branch: updated, projectId });
+    }
+    read.accept({ type: 'sseBranchUpsert', branch: branch(191), projectId });
+    read.accept({ type: 'sseBranchPatch', branchId: rows[0].id, projectId, patch: { status: 'stopped' } });
+    rows[30].services.api.hostPort = 12001;
+    const result = read.apply(rows);
+    expect(result).toHaveLength(191);
+    expect(result[0].id).toBe(branch(191).id);
+    expect(result[1].status).toBe('stopped');
+    expect(result.slice(1, 21).map(b => b.services.api.hostPort)).toEqual(Array.from({ length: 20 }, (_, i) => 10000 + i));
+    expect(result[31]).toBe(rows[30]);
+    expect(read.apply(rows)).toEqual(result);
+    expect(trackBranchSnapshot(projectId).apply(rows)).toBe(rows);
+  });
+
+  it('删除后晚到的局部状态不能复活卡片，重新创建不继承旧字段，其他项目不影响当前项目', () => {
+    const read = trackBranchSnapshot(projectId);
+    const rows = [branch(1), branch(2), branch(3)];
+    for (const { id } of rows.slice(0, 2)) {
+      read.accept({ type: 'sseBranchRemove', branchId: id, projectId });
+      read.accept({ type: 'sseBranchPatch', branchId: id, projectId, patch: { status: 'stopped' } });
+    }
+    rows[1].stateFlushFailed = true;
+    read.accept({ type: 'sseBranchUpsert', branch: branch(2), projectId });
+    read.accept({ type: 'sseBranchRemove', branchId: rows[2].id, projectId: 'other' });
+    expect(read.apply(rows)).toEqual([branch(2), branch(3)]);
   });
 });
