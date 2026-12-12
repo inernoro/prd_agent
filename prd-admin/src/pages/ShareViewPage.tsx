@@ -209,6 +209,15 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   const readsSingleSite = data?.sites.length === 1 && (embedded || !!requestedRelatedSiteId || data.shareType !== 'collection');
   const readerWidth = useReviewReaderWidth(singleViewRef, !!readsSingleSite);
   const isMobile = readsSingleSite ? readerWidth < 768 : viewportMobile;
+  const mobileSiteTitle = !embedded && isMobile && readsSingleSite ? data.sites[0].title.trim() : '';
+  useEffect(() => {
+    if (!mobileSiteTitle) return;
+    const previousTitle = document.title;
+    document.title = mobileSiteTitle;
+    return () => {
+      if (document.title === mobileSiteTitle) document.title = previousTitle;
+    };
+  }, [mobileSiteTitle]);
   const sideBySide = !isMobile && readerWidth >= 1024;
   const [relatedAccountSite, setRelatedAccountSite] = useState<HostedSite | null>(null);
   const [relatedSharedSite, setRelatedSharedSite] = useState<RelatedDocument | null>(null);
@@ -991,6 +1000,9 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 onNavigate={openRelatedDocument} />
             </div>
             {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar readerStage={reviewFrameRef} inputRef={replaceInputRef} />}
+            {isMobile && token && <ReviewReaderTabs discussion={showComments} count={commentCount}
+              documentId={documentPanelId} discussionId={discussionPanelId} onChange={setShowComments}
+              trailing={!liveSite.wrappedAssetType && <ReviewBubbleToggle annotations={annotations} readerLayout />} />}
             {/* 常用操作用图标直达；低频操作收进更多，避免挤压网页标题。 */}
             <div className="share-topbar-actions">
               {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
@@ -1119,9 +1131,6 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               </SharePageActions>
               {currentUser && <UserAvatar className="review-reader-portrait" title={currentUser.displayName} src={resolveAvatarUrl(currentUser)} />}
             </div>
-            {isMobile && token && <ReviewReaderTabs discussion={showComments} count={commentCount}
-              documentId={documentPanelId} discussionId={discussionPanelId} onChange={setShowComments}
-              trailing={!liveSite.wrappedAssetType && <ReviewBubbleToggle annotations={annotations} readerLayout />} />}
           </div>
 
           {/* 一闪而过的 toast 读不完，所以两种说明都占一行。来源见 visibleNote 的注释。 */}

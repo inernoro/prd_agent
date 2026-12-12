@@ -278,6 +278,7 @@
     },
     {
       "id": "sketchnote",
+      "embedsNarrationText": true,
       "name": "视觉笔记",
       "nameEn": "Sketchnote",
       "categoryId": "03",

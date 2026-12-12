@@ -14,8 +14,8 @@ export function openReviewHistory(review: HostedReview) {
 }
 
 /**
- * 阅读页头「⋯」里的替换 / 上传新版本。文件框留在页头的 ReviewVersionBar 里（菜单关掉就卸载，放在菜单里选完文件没人接），
- * 这里只负责点开它，所以两处共用同一个 inputRef。
+ * 阅读页头「⋯」里的替换 / 上传新版本。文件框由 ReviewVersionBar 持续挂载，避免菜单关闭后收不到文件。
+ * 菜单和版本栏共用同一个 inputRef。
  */
 export function ReviewUploadMenuItem({ review, inputRef }: { review: HostedReview; inputRef: RefObject<HTMLInputElement> }) {
   return <button type="button" role="menuitem" className="share-topbar-btn" disabled={review.loading || review.uploading}
@@ -46,7 +46,7 @@ export function ReviewVersionBar({ review, canUpload, renderPreview = true, read
     if (open) list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
   }, [open]);
   useEffect(() => { if (!review.versionPreview) setHistoryUpload(false); }, [review.versionPreview]);
-  const uploadInput = canUpload && <input ref={input} type="file" accept=".html,.htm,.zip" className="hidden"
+  const uploadInput = canUpload && <input ref={input} type="file" accept=".html,.htm,.zip" className="sr-only" tabIndex={-1} aria-hidden="true"
     aria-label={review.showVersionHistory ? '上传新版本文件' : '替换内容文件'} onChange={event => {
       const file = event.target.files?.[0]; event.target.value = '';
       if (!file) return;
@@ -58,14 +58,14 @@ export function ReviewVersionBar({ review, canUpload, renderPreview = true, read
         if (!success && !review.showVersionHistory) setReplacementFailed(true);
       });
     }} />;
-  // 替换入口在「⋯」里：页头只留文件框和进行中 / 失败的提示，不再时有时无地占中间的位置
-  // 空闲时这一格只有隐藏的文件框：标 data-idle，页头就不再给它留出中间一栏
-  if (!review.showVersionHistory && inputRef) return canUpload ? <div className="review-version-control"
-    data-idle={review.uploading || replacementFailed ? undefined : ''}>
-    {review.uploading && <span className="review-replace-status" role="status"><MapSpinner size={14} />正在替换内容…</span>}
+  // 空闲时页头会隐藏状态栏，文件框须保留在状态栏外供更多菜单使用。
+  if (!review.showVersionHistory && inputRef) return canUpload ? <>
     {uploadInput}
-    {replacementFailed && <span className="review-version-error" role="alert">{review.error || '替换未完成，请重试。'}</span>}
-  </div> : null;
+    <div className="review-version-control" data-idle={review.uploading || replacementFailed ? undefined : ''}>
+      {review.uploading && <span className="review-replace-status" role="status"><MapSpinner size={14} />正在替换内容…</span>}
+      {replacementFailed && <span className="review-version-error" role="alert">{review.error || '替换未完成，请重试。'}</span>}
+    </div>
+  </> : null;
   if (!review.showVersionHistory) return canUpload ? <div className="review-version-control">
     <button type="button" className="review-tool max-sm:min-h-11" onClick={() => input.current?.click()} disabled={busy}>
       {review.uploading ? <MapSpinner size={14} /> : <Upload size={14} />}{review.uploading ? '正在替换…' : '替换内容'}

@@ -147,11 +147,11 @@ export function makeBrowserFilmContract(target: number, scenes: number, trial: b
     projectFolder: '<film-slug>', treatment: 'TREATMENT.md',
     deliverables: {
       readyManifest: 'browser-film.json (JSON object: { "scenes": number[], "captionsInFrame": boolean }; scenes in exact consecutive 1-based'
-        + ' playback order; captionsInFrame is true when the scene modules draw the narration subtitles into the canvas themselves,'
-        + ' so the player does not overlay the subtitle file as a second caption layer)',
+        + ' playback order. Use one narration subtitle source for the whole film. Set captionsInFrame true when the scene modules draw all narration cues.'
+        + ' Set it false when the player should draw the timed cues, and leave narration subtitles out of the scene modules. Keep ordinary titles and graphic text in the scene.)',
       sceneModule: 'scenes/<number>.mjs (self-contained ES module, exports async prepare(canvas) and renderFrame(canvas, seconds); preload any assets from data URLs. No I/O, clocks, random, or animation loops.)',
-      voiceFile: 'voice/out/<number>.wav (natural narration and any soundtrack for that scene, already aligned)',
-      captions: 'subtitles_zh.srt (complete timed subtitle cues synchronized to the delivered narration. For a silent title, the voice WAV still sets its actual duration.)',
+      voiceFile: 'voice/out/<number>.wav (natural narration and any soundtrack for that scene, already aligned). Use the language requested by the user, or the main language of the source. Never narrate a second translation solely because a style sample uses bilingual graphics.',
+      captions: 'subtitles_zh.srt (complete timed cues containing only the words spoken in each cue, regardless of the style sample. Put any visual translation in the scene only. For a silent title, the voice WAV still sets its actual duration.)',
     },
     opening: {
       scene: 1, firstFrame: 'A complete, readable cover with title, subtitle, and a visual cue in the original style.',
@@ -184,12 +184,15 @@ function regular(file: string, maxBytes: number) {
   return readRegularFileNoFollow(file, maxBytes);
 }
 
-export function parseBrowserFilmManifest(text: string): { indexes: number[]; captionsInFrame: boolean } | undefined {
+export function parseBrowserFilmManifest(text: string): { indexes: number[]; captionsInFrame?: boolean } | undefined {
   try {
     const manifest = JSON.parse(text) as { scenes?: unknown; captionsInFrame?: unknown } | null;
     const scenes = manifest?.scenes;
     if (Array.isArray(scenes) && scenes.length > 0 && scenes.length <= 40
-        && scenes.every((value, index) => value === index + 1)) return { indexes: scenes, captionsInFrame: manifest?.captionsInFrame === true };
+        && scenes.every((value, index) => value === index + 1)) {
+      const captionsInFrame = manifest?.captionsInFrame;
+      return typeof captionsInFrame === 'boolean' ? { indexes: scenes, captionsInFrame } : { indexes: scenes };
+    }
   } catch {
     // A partially written manifest cannot certify completed scenes.
   }
@@ -330,9 +333,10 @@ function leadingSilence(wav: Buffer): number {
   return 0;
 }
 
-/** Captions the scenes already draw must not get a second overlay by default; the viewer can still turn the track on. */
-export function playerShowsCaptionsByDefault(templateDefault: boolean, project: BrowserFilmProject): boolean {
-  return templateDefault && project.captionsInFrame !== true;
+/** The delivered film declares its subtitle source. The template is a fallback for older manifests. */
+export function browserFilmCaptionSource(templateDefault: boolean, project: BrowserFilmProject): 'embedded' | 'overlay' {
+  const captionsInFrame = project.captionsInFrame ?? !templateDefault;
+  return captionsInFrame ? 'embedded' : 'overlay';
 }
 
 export async function packageBrowserFilm(project: BrowserFilmProject, target: number,
@@ -391,8 +395,9 @@ export async function packageBrowserFilm(project: BrowserFilmProject, target: nu
       .filter(cue => cue.toSec > cue.fromSec);
     if (!captions.length) invalid('Browser film is missing timed captions');
     const metadata = { durationSec: elapsed, sceneCount: scenes.length, hasAudio: true, captionsBurnedIn: false, hasSubtitleFreePreview: false, captions };
+    const captionSource = browserFilmCaptionSource(defaultCaptions, project);
     const bundle = { version: 1, ...filmCanvas(aspect), durationSec: elapsed, openingCover: true, openingHoldSeconds,
-      defaultCaptions: playerShowsCaptionsByDefault(defaultCaptions, project), scenes,
+      captionSource, defaultCaptions: captionSource === 'overlay', scenes,
       aac: aac.toString('base64'), opus: opus.toString('base64'), captions };
     return [file('film-bundle.json', 'application/json', Buffer.from(JSON.stringify(bundle))),
       file('film.json', 'application/json', Buffer.from(JSON.stringify(metadata)))];

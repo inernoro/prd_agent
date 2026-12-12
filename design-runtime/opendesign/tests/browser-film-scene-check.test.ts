@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   BROWSER_SCENE_LIMITS, browserSceneRepairMessage, describeBrowserSceneRejections, findBrowserFilm, findBrowserSceneRejections,
-  inspectBrowserSceneProgram, makeBrowserFilmContract, packageBrowserFilm, playerShowsCaptionsByDefault,
+  browserFilmCaptionSource, inspectBrowserSceneProgram, makeBrowserFilmContract, packageBrowserFilm, parseBrowserFilmManifest,
 } from '../src/engine/browser-film.js';
 
 const valid = 'export async function prepare(canvas) {}\nexport function renderFrame(canvas, seconds) { return seconds; }\n';
@@ -93,10 +93,14 @@ describe('browser scene packaging check', () => {
     }
   });
 
-  it('turns the player overlay off when the scenes draw their own captions', () => {
-    expect(playerShowsCaptionsByDefault(true, { root: '', indexes: [1, 2] })).toBe(true);
-    expect(playerShowsCaptionsByDefault(true, { root: '', indexes: [1, 2], captionsInFrame: true })).toBe(false);
-    expect(playerShowsCaptionsByDefault(false, { root: '', indexes: [1, 2] })).toBe(false);
+  it.each([
+    [true, {}, 'overlay'],
+    [false, {}, 'embedded'],
+    [true, { captionsInFrame: true }, 'embedded'],
+    [false, { captionsInFrame: false }, 'overlay'],
+  ] as const)('prefers the actual film declaration over the template default %s (%j)', (fallback, declaration, expected) => {
+    const manifest = parseBrowserFilmManifest(JSON.stringify({ scenes: [1, 2], ...declaration }));
+    expect(browserFilmCaptionSource(fallback, { root: '', ...manifest! })).toBe(expected);
   });
 
   it('carries captionsInFrame from the manifest into the packaged bundle', async () => {
@@ -118,6 +122,7 @@ describe('browser scene packaging check', () => {
       fs.writeFileSync(path.join(root, 'subtitles_zh.srt'), '1\n00:00:03,000 --> 00:00:06,000\n玩具城的早高峰\n');
       const outputs = await packageBrowserFilm(findBrowserFilm(workspace)!, 30, false, new AbortController().signal);
       const bundle = JSON.parse(Buffer.from(outputs.find(file => file.path === 'film-bundle.json')!.contentBase64, 'base64').toString('utf8'));
+      expect(bundle.captionSource).toBe('embedded');
       expect(bundle.defaultCaptions).toBe(false);
       expect(bundle.captions.length).toBe(1);
     } finally {
