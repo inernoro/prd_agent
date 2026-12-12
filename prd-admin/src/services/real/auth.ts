@@ -48,10 +48,10 @@ export const getSsoOptionsReal: GetSsoOptionsContract = async (): Promise<ApiRes
   });
 };
 
-export async function isCdsHostedLoginReady(configured: boolean): Promise<boolean> {
+export async function isCdsHostedLoginReady(configured: boolean, projectStatusUrl?: string | null): Promise<boolean> {
   if (!configured) return false;
   try {
-    const response = await fetch('/_cds/api/hosted-sso/panel/status', {
+    const response = await fetch(projectStatusUrl || '/_cds/api/hosted-sso/panel/status', {
       headers: { Accept: 'application/json' },
       credentials: 'omit',
       redirect: 'error',
@@ -67,7 +67,7 @@ export async function isCdsHostedLoginReady(configured: boolean): Promise<boolea
 }
 
 export const getCdsBinding = () =>
-  apiRequest<{ eligible: boolean; linked: boolean }>(api.auth.cdsBinding(), { method: 'GET' });
+  apiRequest<{ eligible: boolean; linked: boolean; verification?: 'enterprise' | 'password' | 'enterprise_required' }>(api.auth.cdsBinding(), { method: 'GET' });
 
 export const startCdsBinding = (password: string) =>
   apiRequest<{ url: string }>(api.auth.cdsBindingStart(), { method: 'POST', body: { password } });

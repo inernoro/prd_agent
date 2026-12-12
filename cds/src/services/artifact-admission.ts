@@ -169,6 +169,10 @@ export async function inspectDeploymentArtifacts(
         try {
           const prepared = await time('reserve', () => cache.prepare(image, checkInspection, !needsPull, needsPull && !digestPinned, needsPull, reuseRevision));
           if (prepared.knownMissing) return { reason: 'missing' };
+          if (prepared.awaitingPullResult) {
+            measurement?.signal('pull-result-unknown');
+            return { reason: 'verification-unavailable' };
+          }
           if (prepared.absent) return { reason: 'verification-unavailable', absent: true };
           if (prepared.token) pin = { token: prepared.token };
           confirmedImage = prepared.confirmedImage;

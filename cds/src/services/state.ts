@@ -2899,6 +2899,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         | 'composeVersion'
         | 'composeSource'
         | 'openDesignWorkspaceVersions'
+        | 'productionHostedSso'
       >
     >,
     context: ProjectIdentityActor = { actor: 'unknown' },
@@ -4030,7 +4031,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
    * Returns null on any failure (malformed prefix, no
    * matching hash, key revoked).
    */
-  findAgentKeyForAuth(plaintextKey: string): ({ projectId: string; keyId: string } & ProjectAgentKeyPermissions) | null {
+  findAgentKeyForAuth(plaintextKey: string): ({ projectId: string; keyId: string; memberPrincipalId?: string } & ProjectAgentKeyPermissions) | null {
     if (!plaintextKey || !plaintextKey.startsWith('cdsp_')) return null;
     // Strict shape: cdsp_<slugHead>_<suffix>
     const parts = plaintextKey.split('_');
@@ -4047,7 +4048,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
           const entryBuf = Buffer.from(entry.hash, 'hex');
           if (entryBuf.length !== hashBuf.length) continue;
           if (crypto.timingSafeEqual(entryBuf, hashBuf)) {
+            const source = entry.issuedByCredentialId
+              && this.getUserCredentials().find(credential => credential.id === entry.issuedByCredentialId);
             return { projectId: project.id, keyId: entry.id,
+              ...(source && source.memberScoped ? { memberPrincipalId: source.principalId } : {}),
               ...(entry.projectAccess ? { projectAccess: entry.projectAccess } : {}),
               ...(entry.planningAccess ? { planningAccess: entry.planningAccess } : {}),
               ...(entry.designAccess ? { designAccess: entry.designAccess } : {}) };
@@ -4088,8 +4092,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   addIdentityConnection(item: IdentityConnection): void {
     const now = Date.now();
-    this.state.identityConnections = (this.state.identityConnections || []).filter(r => Date.parse(r.expiresAt) > now);
-    this.state.identityConnections.push(item);
+    const rows = this.state.identityConnections || [];
+    const current = rows.filter(r => Date.parse(r.expiresAt) > now);
+    const history = rows.filter(r => Date.parse(r.expiresAt) <= now).slice(-50).map(r => ({
+      ...r, envelope: undefined, confirmationCodeHash: undefined, loopback: undefined,
+      selfService: Boolean(r.selfService || r.loopback || r.expectedAccountId),
+    }));
+    this.state.identityConnections = [...history, ...current, item];
     this.save();
   }
 

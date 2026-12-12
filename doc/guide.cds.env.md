@@ -84,6 +84,10 @@ MAP 试点使用已发布的同域预览。设置 `CdsSso__Enabled=true`、`CdsS
 
 如果 CDS 代理将 `Host` 改写为服务地址，在 MAP 用 `CdsSso__TrustedProxyIps__0`、`CdsSso__TrustedProxyIps__1` 等登记直连 API 的 CDS 代理 IP。限制 API 上游端口的访问范围，只登记由运维独占的代理地址。MAP 只从这些代理接收由 CDS 覆盖写入的 `X-CDS-Forwarded-Host`，并与配置的回调主机和端口逐一核对。
 
+正式 MAP 使用项目授权。个人系统所有者用账号密码重新登录 CDS 后，在托管站点登录中选择 MAP 正式项目，登记正式发布目标的 HTTPS 入口、登录路径和回调路径。正式 MAP 的发布配置读取 `MAP_CDS_SSO_ENABLED`、`MAP_CDS_SSO_ISSUER`、`MAP_CDS_SSO_CLIENT_ID` 和 `MAP_CDS_SSO_REDIRECT_URI`。签发方、客户端 ID 和正式回调地址取自这个项目登记。正式登记独立于预览，分支更换无需重新登记。
+
+正式 MAP 用户先通过现有的企业单点登录验证身份，再到「设置 → 账号管理 → CDS 账号」关联自己的 CDS 账号。浏览器登录 MAP 时可以检查当前 CDS 会话，CDS 仅返回是否可用。点击一键登录仍需经过完整的授权码验证和 MAP 账号绑定校验。项目访问权限与 MAP 的本地角色分别校验。
+
 在 MAP 部署中通过 `CdsSso__Accounts__<CDS用户ID>` 填入经核实的 MAP 本地用户 ID。更改绑定随 MAP 配置生效。停用账号、机器人、破窗账号和未完成首次改密的账号无法通过此入口。MAP 按本地角色授权，并在处理受保护请求前核对 CDS 授权。实验室身份切换和跨系统控制台票据使用 MAP 自有登录。过期会话的清理索引见 [MongoDB 索引指南](guide.platform.mongodb-indexes.md)。
 
 回退时可以暂停该站点的 CDS 登记，并关闭 MAP 的 CDS 登录开关。随后核对 MAP 的项目登录与本地权限。

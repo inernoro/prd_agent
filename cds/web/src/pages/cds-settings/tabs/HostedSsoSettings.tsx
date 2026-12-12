@@ -11,6 +11,7 @@ interface SitePolicy {
 }
 
 interface SiteOption {
+  scope?: 'project';
   id: string;
   projectId: string;
   name: string;
@@ -49,17 +50,17 @@ export function HostedSsoSettings(): JSX.Element {
   return <section className="space-y-4 rounded-md border border-border bg-card p-4" aria-label="CDS 托管站点登录">
     <div className="space-y-1">
       <h2 className="font-medium">CDS 托管站点登录</h2>
-      <p className="text-sm text-muted-foreground">登记项目实现的登录和回调路径。项目维护自己的账号绑定和访问权限。保存前请在用户菜单用通行密钥重新验证。</p>
+      <p className="text-sm text-muted-foreground">登记项目实现的登录和回调路径。项目维护自己的账号绑定和访问权限。正式项目由个人系统所有者重新登录后授权，分支预览沿用通行密钥验证。</p>
     </div>
     {message ? <p role="status" className="text-sm text-muted-foreground">{message}</p> : null}
     {loading ? <ContentLoading label="读取托管站点" variant="rows" /> : null}
     {!catalog && !loading ? <Button variant="outline" type="button" onClick={() => { setMessage(''); void load(); }}>重试读取</Button> : null}
     {catalog ? <>
       <label className="block text-sm">
-        分支预览
+        登录站点
         <select className="mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2" value={selected} onChange={event => setSelected(event.target.value)}>
-          <option value="">选择分支</option>
-          {catalog.sites.map(item => <option key={item.id} value={item.id}>{item.projectId} / {item.name}</option>)}
+          <option value="">选择正式项目或分支预览</option>
+          {catalog.sites.map(item => <option key={item.id} value={item.id}>{item.scope === 'project' ? item.name + '（正式项目）' : item.projectId + ' / ' + item.name}</option>)}
         </select>
       </label>
       {site ? <SitePolicyForm key={site.id} site={site} users={catalog.users} issuer={catalog.issuer} onSaved={load} /> : null}
@@ -87,9 +88,14 @@ function SitePolicyForm({ site, users, issuer, onSaved }: { site: SiteOption; us
       setMessage(suspended ? '站点 CDS 登录已暂停。' : '站点登录配置已保存。');
       await onSaved();
     } catch (error) {
-      setMessage(error instanceof ApiError && error.status === 403
-        ? '请在用户菜单用通行密钥重新验证，再保存。'
-        : '无法保存。请核对同域托管入口及项目实现的登录和回调路径。');
+      const forbidden = error instanceof ApiError && error.status === 403;
+      if (site.scope === 'project') {
+        setMessage(forbidden ? '请重新登录个人系统所有者账号，再保存项目登录授权。'
+          : '无法保存。请核对项目正式发布目标的 HTTPS 入口和登录回调路径。');
+      } else {
+        setMessage(forbidden ? '请在用户菜单用通行密钥重新验证，再保存。'
+          : '无法保存。请核对同域托管入口及项目实现的登录和回调路径。');
+      }
     } finally {
       setBusy(false);
     }
@@ -99,12 +105,12 @@ function SitePolicyForm({ site, users, issuer, onSaved }: { site: SiteOption; us
     <label className="block text-sm">
       CDS 托管入口
       <select className="mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2" value={origin} onChange={event => setOrigin(event.target.value)}>
-        <option value="">选择已发布的同域 HTTPS 入口</option>
+        <option value="">{site.scope === 'project' ? '选择正式发布 HTTPS 入口' : '选择已发布的同域 HTTPS 入口'}</option>
         {origins.map(item => <option key={item} value={item}>{item}</option>)}
       </select>
     </label>
     {!issuer ? <p className="text-sm text-muted-foreground">CDS 身份签发服务尚未就绪，请联系控制面管理员。</p> : null}
-    {!origins.length ? <p className="text-sm text-muted-foreground">发布与 CDS 同注册域的独立 HTTPS 主机后即可登记。</p> : null}
+    {!origins.length ? <p className="text-sm text-muted-foreground">{site.scope === 'project' ? '设置项目正式发布目标的 HTTPS 入口后即可登记。' : '发布与 CDS 同注册域的独立 HTTPS 主机后即可登记。'}</p> : null}
     <fieldset disabled={busy} className="space-y-1 rounded-md border border-border p-3 text-sm">
       <legend className="px-1">限制以下 CDS 账号通过此站点授权</legend>
       {users.map(user => <label key={user.id} className="flex min-h-8 items-center gap-2">

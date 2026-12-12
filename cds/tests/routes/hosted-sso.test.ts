@@ -7,7 +7,7 @@ import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
 import { AuthService } from '../../src/services/auth-service.js';
 import { HostedSso } from '../../src/services/hosted-sso.js';
 import { createHostedSsoRouter, protectHostedSsoControlBrowser } from '../../src/routes/hosted-sso.js';
-import type { BranchEntry } from '../../src/types.js';
+import type { BranchEntry, Project, ReleaseTarget } from '../../src/types.js';
 import type { StateService } from '../../src/services/state.js';
 
 const origin = new URL('https://cds.example.net');
@@ -21,9 +21,16 @@ describe('hosted SSO administration', () => {
     const ordinary = await auth.createSessionForUser(owner.id, meta);
     const verified = await auth.createSessionForUser(owner.id, { ...meta, passkeyAuthenticated: true });
     const branch = { id: 'site-a', projectId: 'project-a', branch: 'feat/test', services: {} } as BranchEntry;
+    const production = 'https://map.example.org';
+    const project = { id: branch.projectId, kind: 'git', name: 'Example' } as Project;
+    const target = { projectId: project.id, isEnabled: true,
+      ssh: { healthcheckUrl: production + '/api/version' } } as ReleaseTarget;
     const state = {
+      getProjects: () => [project],
+      getReleaseTargets: () => [target],
+      updateProject: (_id: string, changes: Partial<Project>) => Object.assign(project, changes),
       getBranch: (id: string) => id === branch.id ? branch : undefined,
-      getProject: () => ({ id: branch.projectId, kind: 'git' }),
+      getProject: () => project,
       getAllBranches: () => [branch],
       save: () => {},
       flush: async () => {},
@@ -74,7 +81,29 @@ describe('hosted SSO administration', () => {
       expect((await request(sites + '/site-a', verified.token, payload)).status).toBe(200);
       expect(sso.site(branch.id)?.origin.origin).toBe(siteAddress);
       const read = JSON.parse((await request(sites, verified.token)).body) as { sites: unknown[] };
-      expect(read.sites).toMatchObject([{ id: 'site-a', origins: [siteAddress], config: { origin: siteAddress } }]);
+      expect(read.sites).toMatchObject([
+        { id: 'project:project-a', origins: [production], config: null },
+        { id: 'site-a', origins: [siteAddress], config: { origin: siteAddress } },
+      ]);
+      const projectSite = sites + '/project:project-a';
+      expect((await request(projectSite, ordinary.token, { ...payload, origin: siteAddress })).status).toBe(409);
+      expect((await request(projectSite, ordinary.token, { ...payload, origin: production })).status).toBe(200);
+      expect(sso.site('project:project-a')?.origin.origin).toBe(production);
+      const clientQuery = '?client_id=cds-site%3Aproject%3Aproject-a';
+      const projectReady = '/api/hosted-sso/project-ready' + clientQuery;
+      const projectSession = '/api/hosted-sso/project-session' + clientQuery + '&state=' + 'A'.repeat(43);
+      const productionOrigin = { Origin: production, 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'cross-site' };
+      expect(JSON.parse((await request(projectReady, '', undefined, productionOrigin)).body)).toEqual({ enabled: true });
+      expect((await request(projectReady, '', undefined, { ...productionOrigin, Origin: 'https://unrelated.example.org' })).status).toBe(403);
+      expect((await request(projectSession, ordinary.token, undefined, productionOrigin)).status).toBe(403);
+      const navigation = { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': 'cross-site' };
+      expect((await request(projectSession, ordinary.token, undefined, navigation)).headers.location)
+        .toBe(production + '/auth/callback/status?state=' + 'A'.repeat(43) + '&ready=1');
+      expect((await request(projectSession, '', undefined, navigation)).headers.location)
+        .toBe(production + '/auth/callback/status?state=' + 'A'.repeat(43) + '&ready=0');
+      target.isEnabled = false;
+      expect(sso.site('project:project-a')).toBeUndefined();
+      target.isEnabled = true;
       expect(JSON.parse((await request(panel + '/status', '', undefined, projectProxy)).body)).toEqual({
         enabled: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
       });
