@@ -43,11 +43,13 @@ describe('设计交接服务端门禁', () => {
   let servers: Server[];
   let checkHandoff: Mock<DesignHandoffExecutor>;
   let retryDelays: number[] | undefined;
+  let nowAt: string;
 
   beforeEach(async () => {
     directory = await mkdtemp(path.join(tmpdir(), 'cds-design-handoff-'));
     servers = [];
     retryDelays = undefined;
+    nowAt = '2026-11-26T08:00:00Z';
     checkHandoff = vi.fn<DesignHandoffExecutor>().mockResolvedValue(undefined);
   });
 
@@ -57,7 +59,7 @@ describe('设计交接服务端门禁', () => {
   });
 
   async function openApi(gate: 'enabled' | 'legacy' | 'unavailable' = 'enabled', executor: DesignHandoffExecutor = checkHandoff) {
-    const dependencies = { now: () => new Date('2026-11-26T08:00:00Z'),
+    const dependencies = { now: () => new Date(nowAt),
       ...(gate === 'legacy' ? {} : { handoff: gate === 'enabled' ? { check: executor, ...(retryDelays ? { retryDelays } : {}) } : {} }),
     };
     const service = new DesignWorkspaceService(new FileProjectRevisionStore<DesignWorkspaceCommit>(directory), dependencies);
@@ -405,6 +407,22 @@ describe('设计交接服务端门禁', () => {
     }
     await Promise.all(ids.map(id => api.readHandoff(id, 1, 'passed')));
     expect(checkHandoff).toHaveBeenCalledTimes(9);
+  });
+
+  it('CDS 重启丢了排队中的检查：最新版发布满十分钟仍没有回执，有人读取时自动补跑，不用再点', async () => {
+    const lost = vi.fn<DesignHandoffExecutor>().mockReturnValue(new Promise(() => { /* The old process never finishes. */ }));
+    const before = await openApi('enabled', lost);
+    const designId = await before.publish(draft(1, { handoff: handoffPlan }));
+    await vi.waitFor(() => expect(lost).toHaveBeenCalledTimes(1));
+    checkHandoff.mockResolvedValue([{ caseId: 'open-entry', status: 'passed' }]);
+    const restarted = await openApi();
+    // Right after publishing, another instance leaves the check to the one that started it.
+    expect(await restarted.readHandoff(designId, 1)).toMatchObject({ status: 'pending' });
+    expect(checkHandoff).not.toHaveBeenCalled();
+    nowAt = '2026-11-26T08:10:00Z';
+    expect(await restarted.readHandoff(designId, 1, 'passed')).toMatchObject({ cases: [{ caseId: 'open-entry', status: 'passed' }] });
+    expect(checkHandoff).toHaveBeenCalledTimes(1);
+    expect((await restarted.command('design.freeze', { designId, version: 1, expectedBaseline: null })).status).toBe(201);
   });
 
   it('机器忙没跑完不算稿件失败：写明什么时候再试，自动只补没跑完的场景；稿件真的错了不重试', async () => {

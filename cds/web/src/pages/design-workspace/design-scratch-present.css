@@ -12,6 +12,7 @@
 .dsp-seg svg, .dsp-step svg { width: 1rem; height: 1rem; }
 .dsp-empty { margin: 1rem 0; padding: 1.25rem; border: 1px dashed var(--dw-line); border-radius: .5rem; color: var(--dw-muted); }
 .dsp-muted { margin: 0; color: var(--dw-muted); font-size: .8125rem; }
+.dsp-notice { margin: 0 0 .75rem; padding: .5rem .75rem; border: 1px solid var(--dw-warn); border-radius: .375rem; color: var(--dw-warn-ink); background: hsl(var(--warn) / .1); font-size: .8125rem; }
 .dsp-body { display: flex; flex-direction: column; gap: .75rem; min-height: 0; flex: 1; }
 .dsp-index { display: flex; flex-direction: column; gap: .75rem; }
 .dsp-index-select { width: 100%; border: 1px solid var(--dw-control-line); border-radius: .375rem; padding: .4375rem .5rem; background: var(--dw-pane); color: var(--dw-ink); font: inherit; }

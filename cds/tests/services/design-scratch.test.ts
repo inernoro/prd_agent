@@ -69,6 +69,11 @@ describe('设计临时区', () => {
     await expect(service.addVersion('p1', agent, id, { html: html('x'.repeat(4 * 1024 * 1024)) })).rejects.toMatchObject({ code: 'G-09' });
     // 虚构数据照常放行
     await expect(service.addVersion('p1', agent, id, { html: html('demo@example.com') })).resolves.toMatchObject({ result: { number: 1 } });
+    // 评论永久留在过程记录里，和想法走同一份判据
+    await expect(service.comment('p1', person, id, { body: '用这个 token ghp_' + 'b'.repeat(30) + ' 试试' })).rejects.toMatchObject({ code: 'G-08' });
+    await expect(service.comment('p1', person, id, { body: '问一下 someone@realcorp.com' })).rejects.toMatchObject({ code: 'G-08' });
+    await expect(service.comment('p1', person, id, { body: '演示账号 demo@example.com 就行' })).resolves.toBeTruthy();
+    expect((await service.detail('p1', agent, id)).comments.map(row => row.body)).toEqual(['演示账号 demo@example.com 就行']);
   });
 
   it('评论要反馈或写权限，写入要写权限', async () => {
@@ -84,6 +89,23 @@ describe('设计临时区', () => {
     formal['DSN-1'] = 2;
     await service.promote('p1', agent, id, { designId: 'DSN-1', version: 2 });
     expect((await service.detail('p1', agent, id)).promoted).toMatchObject({ designId: 'DSN-1', version: 2 });
+  });
+
+  it('转正只往前走：关联了稿件就只能转进它，重复登记只接受更新的版本', async () => {
+    formal['DSN-1'] = 3;
+    formal['DSN-2'] = 5;
+    const linked = (await service.create('p1', agent, { title: '方向', designId: 'DSN-1' })).result.itemId;
+    await expect(service.promote('p1', agent, linked, { designId: 'DSN-2', version: 5 })).rejects.toMatchObject({ status: 409, code: 'design_scratch_promote_mismatch' });
+    await service.promote('p1', agent, linked, { designId: 'DSN-1', version: 2 });
+    await expect(service.promote('p1', agent, linked, { designId: 'DSN-1', version: 2 })).rejects.toMatchObject({ code: 'design_scratch_promote_stale' });
+    await expect(service.promote('p1', agent, linked, { designId: 'DSN-1', version: 1 })).rejects.toMatchObject({ code: 'design_scratch_promote_stale' });
+    await service.promote('p1', agent, linked, { designId: 'DSN-1', version: 3 });
+    expect((await service.detail('p1', agent, linked)).promoted).toMatchObject({ designId: 'DSN-1', version: 3 });
+
+    const free = (await service.create('p1', agent, { title: '未关联' })).result.itemId;
+    await service.promote('p1', agent, free, { designId: 'DSN-2', version: 5 });
+    await expect(service.promote('p1', agent, free, { designId: 'DSN-1', version: 3 })).rejects.toMatchObject({ code: 'design_scratch_promote_stale' });
+    expect((await service.detail('p1', agent, free)).records.filter(row => row.type === 'promote')).toHaveLength(1);
   });
 
   it('同一请求编号重试只写一次；收起和重新打开都留痕', async () => {

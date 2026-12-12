@@ -16,7 +16,7 @@ const conflict = (message: string): never => rejectPlanning(409, 'design_control
 /** 会话标识由智能体自己生成并保管，服务端只留摘要：两个会话用同一把 Key 时也分得开。 */
 export function controlSession(value: unknown): string | undefined {
   if (value === undefined || value === '') return undefined;
-  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(value)) return invalidDesign('会话标识格式不正确，请用 cdscli design control 收到');
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(value)) return invalidDesign('会话标识格式不正确，请用 cdscli design control-accept 收到');
   return createHash('sha256').update(value).digest('hex');
 }
 
@@ -111,7 +111,7 @@ export async function advanceDesignControl(type: DesignControlType, input: Recor
     designRecord(input, '收到，开始做', [...common, 'doing', 'expectMinutes', 'feedbackId']);
     const doing = input.doing === undefined && current ? current.note : planningText(input.doing, '在做什么', 80);
     const expectMinutes = expectedMinutes(who, input.expectMinutes);
-    if (!actor.human && !actor.session) invalidDesign('请用 cdscli design control accept 收到，它会带上会话标识');
+    if (!actor.human && !actor.session) invalidDesign('请用 cdscli design control-accept 收到，它会带上会话标识');
     if (current) {
       if (current.holder.id !== who.id) { requireDesignControl(history, actor); return held(`控制权在 ${current.holder.label} 手上`); }
       if (expected !== current.id) return conflict('控制权已经换手，请先回读');

@@ -7,6 +7,9 @@ export const designHandoffCaseLimit = 160;
 export const designHandoffBatchSize = 6;
 // A busy host is retried by CDS after these waits. Nobody has to click again.
 export const designHandoffRetryDelays = [30_000, 120_000, 300_000, 600_000];
+// The latest version still without a receipt this long after publishing lost its check (usually to a restart) and queues again.
+// Long enough for a busy full run to finish first, and well inside the 30 minutes release.mjs register waits.
+export const designHandoffRecoverAfterMs = 10 * 60_000;
 export const designHandoffChecks = [
   'text', 'value', 'attribute', 'visible', 'enabled', 'media-playing', 'audio-playing', 'fullscreen',
 ] as const;

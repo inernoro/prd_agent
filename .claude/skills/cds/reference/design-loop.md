@@ -62,7 +62,7 @@ node <技能根>/cds/scripts/design/release.mjs check --dir design/<目录> --fu
    - 报出来的边缘、状态和机器问题要改稿件。有意这样画的，写进 `tools/states-allow.json`，选择器要具体，写明原因。只想看几屏：`states.mjs --dir design/<目录> --only <画面> --out <截图目录>`。
    - 没有模型凭据时记为缺项：可以发布给人看，补上真实样例之前，CDS 不让开始实施。把缺的告诉用户。
 2. 提交稿件目录，用 `check` 打印的命令私有发布，续版带上 `--resolves "<评论编号>=如何处理"`。
-3. 登记：`release.mjs register --dir design/<目录> --commit <来源提交>`，首发后第一次带 `--design <稿件编号>`。它逐文件回读，并等 CDS 的交接检查跑完。机器忙时 CDS 自己排队重试；同一步连着失败两次才算稿件的问题，在同一稿件修正。
+3. 登记：`release.mjs register --dir design/<目录> --commit <来源提交>`，首发后第一次带 `--design <稿件编号>`。它逐文件回读，并等 CDS 的交接检查跑完。机器忙时 CDS 自己排队重试；CDS 正好重启丢了检查，发布满十分钟后它会自己重排。同一步连着失败两次才算稿件的问题，在同一稿件修正。输出里 `handoff` 是 `missing-model` 时，`modelGaps` 列出还缺真实模型的内容，`implementable` 为 false：这一版可以给人看，但还不能开始实施。
 4. 回复实施反馈：MCP `cds_design_feedback {type:"feedback.reply", revision:<新版本>}`，正文指向 `交接清单.md`，请实现方按验收项编号逐条回复。实现方从 CDS 读到回复，不用用户转告。
 
 ## 五、告诉用户

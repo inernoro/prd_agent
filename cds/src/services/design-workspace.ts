@@ -1,4 +1,4 @@
-import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
+import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRecoverAfterMs, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
 import { randomUUID } from 'node:crypto';
 import type { AcceptanceCase, AcceptanceTask } from '../acceptance-types.js';
@@ -605,15 +605,27 @@ export class DesignWorkspaceService {
     if (!version.handoffPlan && (entry.frozen === version.version || entry.freezes?.some(record => record.version === version.version))) {
       return { status: 'legacy' };
     }
-    if (this.handoffJobs.has(this.handoffKey(projectId, entry.id, version.version))) return { status: 'running' };
+    const key = this.handoffKey(projectId, entry.id, version.version);
+    if (this.handoffJobs.has(key)) return { status: 'running' };
     const receipt = currentHandoff(version);
+    const latestVersion = version.version === entry.versions.at(-1)!.version;
     // A restart loses the timers. The latest version plans its wait again from the stored receipt. Older versions stay as they are.
-    if (receipt?.status === 'unavailable' && version.version === entry.versions.at(-1)!.version && !this.handoffRetries.has(this.handoffKey(projectId, entry.id, version.version))) this.retryHandoff(projectId, entry.id, version);
+    if (receipt?.status === 'unavailable' && latestVersion && !this.handoffRetries.has(key)) this.retryHandoff(projectId, entry.id, version);
+    // A restart also loses checks that were queued or running and never stored a receipt. Once the publish has had time to
+    // settle, the latest version queues again by itself, so nobody has to press the button after a CDS update.
+    if (!receipt && version.handoffPlan && latestVersion && !this.handoffRetries.has(key) && this.handoffSettled(version)
+      && this.queueHandoff(projectId, entry.id, version) && this.handoffJobs.has(key)) return { status: 'running' };
     const retry = this.handoffRetries.get(this.handoffKey(projectId, entry.id, version.version));
     if (receipt?.status === 'passed' && version.modelGaps?.length) return { ...receipt, status: 'missing-model', gaps: version.modelGaps };
     if (receipt) return retry && receipt.status === 'unavailable' ? { ...receipt, retryAt: retry.at } : receipt;
     if (!version.handoffPlan) return { status: 'missing-plan' };
     return { status: this.deps.handoff.check ? 'pending' : 'unavailable', ...(retry ? { retryAt: retry.at } : {}) };
+  }
+
+  /** A check without a receipt this long after publishing was lost, usually to a restart, rather than still on its way. */
+  private handoffSettled(version: DesignVersion): boolean {
+    const published = Date.parse(version.createdAt);
+    return Number.isFinite(published) && (this.deps.now ?? (() => new Date()))().getTime() - published >= designHandoffRecoverAfterMs;
   }
 
   /** Plans the next automatic run. A busy host, not the draft, kept these scenes from finishing. */

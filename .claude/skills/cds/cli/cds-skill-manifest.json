@@ -27,8 +27,8 @@
     "cds/reference/acceptance-reports.md": "dc7a834ec6e41a4eb51be4054cf7e3dea5752a0f4a2892e928c5457cc4ac31d5",
     "cds/reference/api.md": "6309ef6683f7e4b73779c69c0c3b37efb8fa69403ccb63bf4cec5c9fb27ca708",
     "cds/reference/auth.md": "958f28c4f5eaa60e3b245984cd978110b4969f1baf54fd00ed59ef579fe189bd",
-    "cds/reference/design-intake.md": "a9d2b48ab875e57bb9a02f6f3023aa7a5e2ee23022ccafe92ed58b35f7180837",
-    "cds/reference/design-loop.md": "b3dfedf02d20e6005152a53710cd3d7ee3e532843c53151e360bb772d0cccda5",
+    "cds/reference/design-intake.md": "c4ff19da579104d78c5574661d7c2c57b2c540b875ca1cda306378ec95001bfa",
+    "cds/reference/design-loop.md": "db2ee8f6d0f142db38e6dd9f4dd555e923b5533181b0dd88798498f58957a910",
     "cds/reference/diagnose.md": "0b4d1c3957f560c095f3cbca5e43f277e3cc75f92b5573d6833e85a6ce248b78",
     "cds/reference/drop-in.md": "f4cde6d2f3705d3bea763ffc33f01dbafd48e04afdd52da4e29f3eccd98fcbb4",
     "cds/reference/instance-catalog.json": "ba7e9fe58f72fc6eddd2a016ee15ff4cf09d57b588e017d7e99be2f8272fbb92",
@@ -47,8 +47,8 @@
     "cds/scripts/design/model-run.mjs": "c767c73019fff27477f15dc79dc9aab7b4c81375e24cf6acdeb5c9c6a2ac159e",
     "cds/scripts/design/model-run.test.mjs": "4924f3aba6210beb9027c5e9cfc455cd99fc5ae7921a8a3f305de90095c53bd9",
     "cds/scripts/design/prototype-build.mjs": "06fddd5b6904269ab4ffbe46d63c6a358a3f1b2b16eef1c329b7f22061a51eed",
-    "cds/scripts/design/release-scratch.test.mjs": "07fad01f68a0908a0d1dc0974eb14a33588d9281e0c8ab3897b31297e1cb7cf8",
-    "cds/scripts/design/release.mjs": "b742eb999fda2f76383248c01511b848d5001be9f298419e55e7c45ddebd7acf",
+    "cds/scripts/design/release-scratch.test.mjs": "2c2af08525c4a581fadd30df828495f86a3bac043988d768dac15ee02d8efbf3",
+    "cds/scripts/design/release.mjs": "143440574bc7ad07a618fd8ee4f9cb20ae68f5634c61de591bfcfbb853ddd74a",
     "cds/scripts/design/states-core.mjs": "4f3016f2499cd6b4ccb50c17e00cbb582726f64c5262d84d6b46b183330f66c0",
     "cds/scripts/design/states.mjs": "0e09d788de9b7f1d8d921ae5d3cb46ccc9ee045fc2d68c147acf5fa2a1870d05",
     "cds/scripts/design/states.test.mjs": "1c90d6ee8474501b554b40157e82e3d931f8b451a83a42134f223b067d5b0f67",
@@ -110,5 +110,5 @@
     "cds-release/SKILL.md": "7a80c34792d75c327d360f5c84963de33b78e43b818465cfbe6213db6b70ee90",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-11T14:13:39.297891+00:00"
+  "generatedAt": "2026-12-12T12:12:20.887594+00:00"
 }

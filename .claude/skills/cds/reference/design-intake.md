@@ -374,13 +374,13 @@ CDS 按以下规则校验稿件。驳回回执返回规则编号。用 `intake` 
 
 做法：
 
-1. 传一稿：`release.mjs scratch --dir design/<目录> --label A`。没带 `--id` 时按 `design.json` 的标题新建一份临时稿；再传就带上 `--id <TMP-编号>`。也可以直接用 `cdscli design scratch upload`，或在页面上「上传一稿」。
+1. 传一稿：`release.mjs scratch --dir design/<目录> --label A`。没带 `--id` 时按 `design.json` 的标题新建一份临时稿；再传就带上 `--id <TMP-编号>`。新建时可加 `--module <系统编号>/<模块编号>` 和 `--design-key <模块>/<稿件>`；已有临时稿带 `--module` 时，归属变了才改。也可以直接用 `cdscli design scratch upload`，或在页面上「上传一稿」。
 2. 写想法：`cdscli design scratch edit <TMP-编号> --notes-file 想法.md`。命令会带上读到的修改号；别人先改过时 CDS 拒绝覆盖，回读后在新内容上再改。
-3. 收反馈：在页面或用 `cdscli design scratch comment` 评论，可以指定针对第几稿。
+3. 收反馈：在页面或用 `cdscli design scratch comment` 评论，可以指定针对第几稿。评论和想法一样过隐私判据，带凭据或真实邮箱会被拒。
 4. 过程记录：建立、改想法（连同当时的全文）、传稿、评论、收起、转正都按时间留下，不能删改。
 5. 归属：每份临时稿可以归到项目登记的系统和模块（`--module <系统编号>/<模块编号>`，或页面上的模块下拉）。没有归属的放在「未归入模块」。
-6. 作品展示：设计页「临时区 → 作品展示」是只读的展示页，按系统和模块列出这个项目的作品，桌面稿按 1280 宽、手机稿按 390 宽缩放进舞台，可切稿（左右方向键）、看讨论、全屏。每份作品、每一稿都有固定地址，用「复制展示链接」发给老板或评审；对方用 CDS 账号登录，需要这个项目的设计查看权限。
-7. 转正：选定方向后照正式流程 `release.mjs check` → `design publish` → `release.mjs register`，门禁和真人自检一条都不少。发布成功后用 `cdscli design scratch promote <TMP-编号> --design <稿件编号> --version <版本号>` 在临时稿上登记，CDS 会核对这一版确实已经发布。
+6. 作品展示：设计页「临时区 → 作品展示」是只读的展示页，按系统和模块列出这个项目的作品，桌面稿按 1280 宽、手机稿按 390 宽缩放进舞台，可切稿（左右方向键）、看讨论、全屏。每份作品、每一稿都有固定地址，用「复制展示链接」发给老板或评审；对方用 CDS 账号登录，需要这个项目的设计查看权限。链接里的作品已收起或那一稿不存在时，页面写明现在放的是哪一份，不悄悄换成别的。
+7. 转正：选定方向后照正式流程 `release.mjs check` → `design publish` → `release.mjs register`，门禁和真人自检一条都不少。发布成功后用 `cdscli design scratch promote <TMP-编号> --design <稿件编号> --version <版本号>` 在临时稿上登记，CDS 会核对这一版确实已经发布。建立时关联了稿件的，只能转进那份稿件；重复登记只接受同一稿件更新的版本。
 
 接口在 `/api/projects/<项目>/design/scratch` 下：`GET` 列表、`GET /<编号>` 详情、`POST` 新建、`POST /<编号>/edit`、`/versions`、`/comments`、`/status`、`/promote`，`GET /<编号>/versions/<N>` 打开原型。项目设计凭据：`read` 能看，`feedback` 能评论，`publish` 能写入。
 

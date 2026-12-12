@@ -16,6 +16,24 @@ type Device = keyof typeof devices;
 const time = (value: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric' }).format(new Date(value));
 
 type Group = { key: string; system?: string; module?: string; items: DesignScratchSummary[] };
+
+/** 链接点名的作品或稿件不在展示里时，写明现在放的是哪一份：发给老板的链接不能悄悄变成别的作品 */
+export function presentFallbackNotice(input: {
+  itemId?: string; versionNumber?: number;
+  shown?: { id: string; title: string };
+  versions?: ReadonlyArray<{ number: number }>;
+}): string | undefined {
+  const { itemId, versionNumber, shown, versions } = input;
+  if (!shown) return undefined;
+  if (itemId && itemId !== shown.id) {
+    return `链接里的作品 ${itemId} 已收起、不存在，或还没有稿件，不在展示里。现在放的是「${shown.title}」。`;
+  }
+  const latest = versions?.at(-1);
+  if (versionNumber !== undefined && versions?.length && latest && !versions.some(row => row.number === versionNumber)) {
+    return `「${shown.title}」没有第 ${versionNumber} 稿，现在放的是最新的第 ${latest.number} 稿。`;
+  }
+  return undefined;
+}
 /** 按项目登记的系统和模块分组；没归属的放最后。展示页只放已经有稿件、没收起的作品 */
 export function groupScratchWorks(list: DesignScratchList | undefined): Group[] {
   if (!list) return [];
@@ -45,6 +63,7 @@ export function DesignScratchPresent({ project, projectName, itemId, versionNumb
   const detail = usePlanningRead<DesignScratchItem>(selected ? `${base}/${encodeURIComponent(selected.id)}` : null, 0);
   const item = detail.data?.id === selected?.id ? detail.data : undefined;
   const current = item?.versions.find(row => row.number === versionNumber) ?? item?.versions.at(-1);
+  const notice = presentFallbackNotice({ itemId, versionNumber, shown: selected, versions: item?.versions });
   const stage = useRef<HTMLDivElement>(null);
   const [discussion, setDiscussion] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -106,6 +125,7 @@ export function DesignScratchPresent({ project, projectName, itemId, versionNumb
           </section>)}
         </nav>
         <main className="dsp-main">
+          {notice && <p role="status" className="dsp-notice" data-testid="design-present-fallback">{notice}</p>}
           {!item ? <ContentLoading label="正在打开作品" variant="table" /> : <>
             <div className="dsp-head">
               <div>

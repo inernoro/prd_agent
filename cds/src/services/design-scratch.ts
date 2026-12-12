@@ -216,6 +216,8 @@ export class DesignScratchService {
     const input = object(body, ['requestId', 'body', 'versionNumber']);
     const content = text(input.body, '评论', designScratchLimits.comment)!;
     const versionNumber = input.versionNumber === undefined ? undefined : positive(input.versionNumber, '稿件序号');
+    // Comments are kept forever in the process record, so they are held to the same privacy check as titles and notes.
+    this.privacy([['评论', content]]);
     return this.write(projectId, actor, input.requestId, { comment: itemId, input }, async (state, now) => {
       const item = this.item(state, itemId);
       if (item.comments.length >= designScratchLimits.commentsPerItem) invalid('这份临时稿的评论已满，请新建一份继续');
@@ -250,6 +252,16 @@ export class DesignScratchService {
     }
     return this.write(projectId, actor, input.requestId, { promote: itemId, formalId, version }, async (state, now) => {
       const item = this.item(state, itemId);
+      // A scratch item linked to a formal draft can only be promoted into that draft.
+      if (item.designId && item.designId !== formalId) {
+        rejectPlanning(409, 'design_scratch_promote_mismatch', `这份临时稿关联的是正式稿件 ${item.designId}，不能登记成 ${formalId} 的转正`);
+      }
+      // Promotion moves forward only: a repeat may name a newer version of the same draft, never an older or another one.
+      if (item.promoted && (item.promoted.designId !== formalId || version <= item.promoted.version)) {
+        rejectPlanning(409, 'design_scratch_promote_stale', item.promoted.designId !== formalId
+          ? `这份临时稿已经转为 ${item.promoted.designId} V${item.promoted.version}，不能再登记到另一份稿件`
+          : `这份临时稿已经登记到 ${formalId} V${item.promoted.version}，只能再登记更新的版本`);
+      }
       return { event: { type: 'promote', itemId: item.id, at: now, by: author(actor), designId: formalId, version }, result: { itemId: item.id, revision: item.revision } };
     });
   }

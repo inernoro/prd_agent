@@ -24,7 +24,8 @@ async function fixture() {
 describe('CDS full skill export receipt', () => {
   it('ships the same acceptance gate and catalog that CDS runs and displays', async () => {
     const repo = fileURLToPath(new URL('../../..', import.meta.url));
-    for (const name of ['design-acceptance-policy.json', 'design-acceptance-standard.mjs', 'design-publication-rules.mjs']) {
+    // Same list refresh_manifest.py copies into the skill bundle; a file missing here can drift silently.
+    for (const name of ['design-preview-contract.json', 'design-acceptance-policy.json', 'design-acceptance-standard.mjs', 'design-publication-rules.mjs']) {
       expect(await fs.readFile(path.join(repo, '.claude/skills/cds/cli', name)))
         .toEqual(await fs.readFile(path.join(repo, 'cds/src/shared', name)));
     }

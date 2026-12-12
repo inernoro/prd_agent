@@ -107,8 +107,14 @@ if (command === 'sync') {
   let id = opt('id');
   if (!id) {
     const title = typeof manifest.title === 'string' && manifest.title.trim() ? manifest.title.trim().slice(0, 120) : path.basename(dir);
-    id = cli(['create', '--title', title, '--notes', opt('note') ?? '', ...(registry.design ? ['--design', registry.design] : [])])?.result?.itemId;
+    id = cli(['create', '--title', title, '--notes', opt('note') ?? '', ...(registry.design ? ['--design', registry.design] : []),
+      ...(opt('design-key') ? ['--design-key', opt('design-key')] : []), ...(opt('module') ? ['--module', opt('module')] : [])])?.result?.itemId;
     if (!id) fail('临时区没有返回临时稿编号', 1);
+  } else if (opt('module')) {
+    /* 已有临时稿改归属：归属没变就不写（CDS 会以「内容没有变化」拒绝）；变了交给 cdscli edit，它会先读到最新的修改号 */
+    const current = cli(['show', id]);
+    const scope = current?.scope ? `${current.scope.systemId}/${current.scope.moduleId}` : 'none';
+    if (scope !== opt('module')) cli(['edit', id, '--module', opt('module')]);
   }
   const uploaded = cli(['upload', id, '--html', prototype, ...(opt('label') ? ['--label', opt('label')] : []), ...(opt('note') ? ['--note', opt('note')] : [])]);
   console.log(`已传入临时区 ${id} 第 ${uploaded?.result?.number ?? '?'} 稿（非正式，不算交付）。在 CDS 设计页点「临时区」查看和评论。`);
@@ -180,6 +186,7 @@ if (command === 'sync') {
     for (const name of remote.keys()) if (!tracked.includes(name)) bad.push(`CDS 上多出 ${name}`);
     if (bad.length) fail(`回读不一致（${bad.length} 处），这一版不算完成：\n  ${bad.slice(0, 12).join('\n  ')}`, 1);
     const manifest = JSON.parse(readFileSync(path.join(dir, 'design.json'), 'utf8'));
+    let handoffStatus = 'none', modelGaps = [];
     if (manifest.handoff || (manifest.acceptance ?? []).some(rule => rule.interaction)) {
       const readHandoff = () => cds('design', 'handoff', designId, '--version', String(version)).handoff ?? {};
       let handoff = readHandoff();
@@ -195,8 +202,15 @@ if (command === 'sync') {
           : '同一步连着失败两次，是稿件的问题：在同一稿件续版修好场景或原型，按新版的回执登记';
         fail(`CDS 交接检查是「${handoff.status ?? '没有'}」，这一版不算完成。${how}`, 1);
       }
+      handoffStatus = handoff.status;
+      modelGaps = Array.isArray(handoff.gaps) ? handoff.gaps : [];
     }
-    console.log(JSON.stringify({ readback: 'identical', files: tracked.length, handoff: manifest.handoff ? 'passed' : 'none' }));
+    /* 只差真实模型时可以登记，但要如实说清楚：补上真实样例之前 CDS 不让开始实施 */
+    if (handoffStatus === 'missing-model') {
+      console.log(`注意：${modelGaps.length ? modelGaps.join('、') : '有的模型输出'}还没用真实模型跑过。这一版可以给人看，但在同一稿件续版补上真实样例之前，CDS 不让开始实施。请把这一点告诉用户。`);
+    }
+    console.log(JSON.stringify({ readback: 'identical', files: tracked.length, handoff: handoffStatus,
+      ...(handoffStatus === 'missing-model' ? { modelGaps, implementable: false } : {}) }));
   }
   const status = run('version-diff.mjs', ['--dir', dir, '--register', String(version), '--commit', full, ...(opt('design') ? ['--design', opt('design')] : [])]);
   if (status) process.exit(status);
