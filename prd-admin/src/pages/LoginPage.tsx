@@ -71,7 +71,9 @@ export default function LoginPage() {
   const cdsLoginRequest = useRef<ReturnType<typeof completeCdsLogin> | null>(null);
   const [cdsEnabled, setCdsEnabled] = useState(false);
   const hasEnterpriseCallback = ['ssoProvider', 'token', 'ssoToken', 'miduoToken'].some((key) => searchParams.has(key));
-  const cdsChecked = useRef(searchParams.has('cdsChecked') || Boolean(cdsSsoResult) || hasEnterpriseCallback);
+  const returnedFromLogin = useRef(Boolean(cdsSsoResult) || hasEnterpriseCallback);
+  const cdsChecked = useRef(searchParams.has('cdsChecked') || returnedFromLogin.current);
+  const [canRecheckCds, setCanRecheckCds] = useState(false);
   /**
    * returnUrl 有两种形态，用错地方会把授权码泄出去：
    *
@@ -179,6 +181,7 @@ export default function LoginPage() {
         const options = res.success ? res.data : null;
         return isCdsHostedLoginReady(options?.cdsEnabled === true, options?.cdsProjectStatusUrl).then((ready) => {
           if (!alive) return;
+          setCanRecheckCds(Boolean(ready && options?.cdsProjectStatusUrl && returnedFromLogin.current));
           if (!ready || !options?.cdsProjectStatusUrl) {
             setCdsEnabled(ready);
             return;
@@ -187,6 +190,7 @@ export default function LoginPage() {
             setCdsEnabled(true);
             return;
           }
+          setCdsEnabled(false);
           if (!isAuthed && !cdsSsoResult && !cdsChecked.current && !hasEnterpriseCallback && !window.location.hash) {
             cdsChecked.current = true;
             const params = new URLSearchParams({ returnUrl: returnUrlWithRef });
@@ -197,6 +201,7 @@ export default function LoginPage() {
       .catch(() => {
         if (alive) {
           setSsoOptions([]);
+          setCanRecheckCds(false);
           setCdsEnabled(false);
           setPasswordLoginDisabled(false);
         }
@@ -453,6 +458,7 @@ export default function LoginPage() {
             rememberUsername={rememberUsername}
             ssoOptions={ssoOptions}
             cdsEnabled={cdsEnabled}
+            canRecheckCds={canRecheckCds}
             ssoLoading={ssoLoading}
             passwordLoginDisabled={passwordLoginDisabled}
             // 给 SSO 的必须是带 fragRef 的那份：它会被拼进外部地址。
@@ -577,6 +583,7 @@ interface LoginCardProps {
   rememberUsername: boolean;
   ssoOptions: SsoLoginOption[];
   cdsEnabled: boolean;
+  canRecheckCds: boolean;
   ssoLoading: boolean;
   passwordLoginDisabled: boolean;
   returnUrl: string;
@@ -596,6 +603,7 @@ function LoginCard({
   rememberUsername,
   ssoOptions,
   cdsEnabled,
+  canRecheckCds,
   ssoLoading,
   passwordLoginDisabled,
   returnUrl,
@@ -607,7 +615,7 @@ function LoginCard({
 }: LoginCardProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
-  const hasSso = cdsEnabled || ssoOptions.length > 0;
+  const hasSso = cdsEnabled || canRecheckCds || ssoOptions.length > 0;
   const cdsHref = `${api.auth.cdsStart()}?${new URLSearchParams({ returnUrl })}`;
   const buildSsoHref = (option: SsoLoginOption) => {
     if (!option.baseUrl || !option.appCode || !option.redirectUri) return '#';
@@ -733,6 +741,11 @@ function LoginCard({
               {cdsEnabled && (
                 <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry aria-disabled={ssoLoading} className="login-sso">
                   <Lock className="h-4 w-4" /> 一键登录
+                </a>
+              )}
+              {!cdsEnabled && canRecheckCds && !ssoLoading && (
+                <a href={`${api.auth.cdsStatusStart()}?${new URLSearchParams({ returnUrl })}`} className="login-sso">
+                  <Lock className="h-4 w-4" /> 重新检查 CDS 登录状态
                 </a>
               )}
               {ssoOptions.map((option) => {

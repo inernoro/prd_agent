@@ -44,7 +44,8 @@ export function CdsBindingCard() {
           const completed = await completion.current;
           if (!active) return;
           if (completed.success) {
-            setBinding({ eligible: true, linked: true });
+            setBinding((current) => current ? { ...current, linked: true } : null);
+            setEditing(false);
             setMessage('CDS 账号已绑定。下次可用一键登录。');
           } else {
             setMessage(actionMessages[completed.error?.code ?? ''] ?? '绑定未完成，请重新开始。');
