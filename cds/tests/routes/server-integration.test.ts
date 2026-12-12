@@ -2051,7 +2051,7 @@ describe('Server route ordering (regression)', () => {
     }
   });
 
-  it('keeps ordinary password login available when only hosted-site SSO is enabled', async () => {
+  it.each([true, false])('keeps password and hosted project login available (passkey store: %s)', async (withPasskeys) => {
     const authority = 'https://cds.example.org';
     const version = Object.getOwnPropertyDescriptor(process.versions, 'node')!;
     vi.stubEnv('CDS_AUTH_MODE', 'basic');
@@ -2062,12 +2062,12 @@ describe('Server route ordering (regression)', () => {
     Object.defineProperty(process.versions, 'node', { ...version, value: '22.0.0' });
     try {
       const store = Object.assign(new MemoryAuthStore(), {
-        passkeys: {
+        passkeys: withPasskeys ? {
           find: async () => null,
           list: async () => [],
           insert: async () => {},
           advanceCounter: async () => false,
-        },
+        } : undefined,
         oidcArtifacts: {},
       }) as unknown as MemoryAuthStore;
       const app = buildRealServerWithEvents([], undefined, store);
@@ -2081,7 +2081,7 @@ describe('Server route ordering (regression)', () => {
       const status = await request(listener, '/api/auth/public-status', browser);
       expect(JSON.parse(status.body).loginMethods).toMatchObject({ local: true });
       expect(JSON.parse(status.body).loginMethods.passkey).toBeUndefined();
-      expect((await requestJson(listener, 'POST', '/api/auth/passkeys/login/options', {}, browser)).status).toBe(404);
+      expect((await requestJson(listener, 'POST', '/api/auth/passkeys/login/options', {}, browser)).status).toBe(withPasskeys ? 404 : 401);
 
       for (const username of ['fixture-member', 'fixture-site-owner']) {
         const loggedIn = await requestJson(listener, 'POST', '/api/auth/login', { username, password }, browser);
@@ -2093,9 +2093,10 @@ describe('Server route ordering (regression)', () => {
         expect(who.user.username).toBe(username);
         if (username === 'fixture-member') {
           expect(who.canUsePasskeys).toBeUndefined();
-          expect((await requestJson(listener, 'POST', '/api/auth/passkeys/register/options', {}, signedIn)).status).toBe(401);
+          expect((await requestJson(listener, 'POST', '/api/auth/passkeys/register/options', {}, signedIn)).status).toBe(withPasskeys ? 401 : 403);
         } else {
-          expect(who).toMatchObject({ canUsePasskeys: true, hostedSiteSso: true });
+          expect(who.hostedSiteSso).toBe(true);
+          expect(who.canUsePasskeys).toBe(withPasskeys ? true : undefined);
           expect((await request(listener, '/api/hosted-sso/sites', signedIn)).status).toBe(200);
           const saved = await requestJson(listener, 'PUT', '/api/hosted-sso/sites/fixture', {}, signedIn);
           expect(JSON.parse(saved.body).code).toBe('passkey_verification_required');
