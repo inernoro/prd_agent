@@ -184,17 +184,22 @@ public sealed class CdsSsoController(
             if (flow.PanelBinding && (string.IsNullOrWhiteSpace(authorization.PreferredUsername)
                 || authorization.PreferredUsername.Length > 120 || authorization.PreferredUsername.Any(char.IsControl)))
                 return Result("unavailable");
-            if (flow.BindingUser is null && flow.ChooseProjectAccount
-                && (await sessions.BoundAccountsAsync(authorization.Subject, ct)).Count > 1)
-            {
-                var choice = new CdsSsoDelegation(authorization.Subject, "", authorization.AccessToken, authorization.ExpiresAt);
-                if (!await sessions.AddAsync(CdsSsoSessions.SessionKey(flow.SessionProof), choice, ct)) return Result("expired");
-                Response.Cookies.Append(AccountChoiceCookie, flow.SessionProof, Cookie(CdsSsoSessions.RedeemLifetime));
-                return Result("choose");
-            }
             var local = flow.BindingUser ?? await sessions.ResolveLocalAccountAsync(authorization.Subject, ct);
             if (local is null) return Result("unbound");
-            if (await sessions.FindLoginUserAsync(local, ct) is null) return Result("denied");
+            var localUser = await sessions.FindLoginUserAsync(local, ct);
+            if (flow.BindingUser is null && (flow.ChooseProjectAccount || localUser is null))
+            {
+                var candidates = await sessions.BoundLoginUsersAsync(authorization.Subject, ct);
+                // If the saved account can no longer sign in, let the user confirm a different identity.
+                if (candidates.Count > 0)
+                {
+                    var choice = new CdsSsoDelegation(authorization.Subject, "", authorization.AccessToken, authorization.ExpiresAt);
+                    if (!await sessions.AddAsync(CdsSsoSessions.SessionKey(flow.SessionProof), choice, ct)) return Result("expired");
+                    Response.Cookies.Append(AccountChoiceCookie, flow.SessionProof, Cookie(CdsSsoSessions.RedeemLifetime));
+                    return Result("choose");
+                }
+            }
+            if (localUser is null) return Result("denied");
 
             var delegation = new CdsSsoDelegation(authorization.Subject, local, authorization.AccessToken,
                 authorization.ExpiresAt, flow.BindingSession, flow.PanelBinding ? authorization.PreferredUsername : null);
@@ -303,13 +308,10 @@ public sealed class CdsSsoController(
             if (choice is not { LocalAccount: "", BindingSession: null } || !await sessions.HasValidAuthorizationAsync(choice, ct))
                 return InvalidLogin();
 
-            var accounts = new List<ProjectAccountOption>();
-            foreach (var id in await sessions.BoundAccountsAsync(choice.Subject, ct))
-            {
-                if (await sessions.FindLoginUserAsync(id, ct) is { } user)
-                    accounts.Add(new ProjectAccountOption(user.UserId, user.Username, user.DisplayName));
-            }
-            return accounts.Count == 0 ? InvalidLogin() : Ok(ApiResponse<object>.Ok(new { accounts }));
+            var users = await sessions.BoundLoginUsersAsync(choice.Subject, ct);
+            if (users.Count == 0) return InvalidLogin();
+            var accounts = users.Select(user => new ProjectAccountOption(user.UserId, user.Username, user.DisplayName)).ToArray();
+            return Ok(ApiResponse<object>.Ok(new { accounts }));
         }
         catch (Exception ex) when (IsUpstreamFailure(ex, ct))
         {
