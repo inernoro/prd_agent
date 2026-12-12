@@ -37,6 +37,20 @@ import {
 } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import type { ProjectRevisionAsset, ProjectRevisionStore } from './project-revision-store.js';
+import {
+  BUILTIN_FRAMEWORK_PROFILES,
+  DEFAULT_ACTIVE_GOVERNANCE_TIER,
+  GOVERNANCE_TIERS,
+  INITIAL_FRAMEWORK_PROPOSALS,
+  INITIAL_GOVERNANCE_BINDINGS,
+  resolveFrameworkProfile,
+  type CustomFrameworkBoard,
+  type CustomFrameworkSection,
+  type DesignFrameworkGovernance,
+  type FrameworkProposalItem,
+  type GovernanceTierId,
+  type ModuleGovernanceBinding,
+} from '../shared/design-framework-profile.js';
 
 export type DesignActor = PlanningActor & { steward?: boolean; feedbackSupplement?: boolean; gitPublishOnly?: boolean; requireGitSource?: boolean; feedback?: boolean;
   designRole?: 'design-agent' | 'impl-agent';
@@ -67,14 +81,16 @@ export type DesignWorkspaceCommit = {
     methodSetting?: { version: number; method: string; setting: DesignMethodSetting }; knownIssue?: DesignKnownIssue;
     question?: { version: number; value: DesignQuestion } };
   framework?: DesignFramework;
+  frameworkGovernance?: DesignFrameworkGovernance;
   system?: DesignSystem;
   viewing?: { actorId: string; state: DesignViewerState };
   brief?: { designKey: string; value: DesignRequirement | null };
 };
-type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'system' | 'brief' | 'viewing'>;
+type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkGovernance' | 'system' | 'brief' | 'viewing'>;
 type Preview = { commit: string; url: string };
 type WorkspaceState = {
   revision: number; designs: Map<string, DesignEntry>; frameworks: Map<string, DesignFramework>;
+  frameworkGovernance?: DesignFrameworkGovernance;
   requests: Map<string, RequestReceipt>; assets: Map<string, number>;
   reviewNotices: Map<string, DesignReviewNotice[]>;
   requirements: Map<string, DesignRequirement>;
@@ -220,6 +236,7 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
   state.requests.set(commit.request.key, commit.request);
   for (const asset of commit.assets ?? []) state.assets.set(asset.id, commit.revision);
   if (commit.framework) state.frameworks.set(commit.framework.id, commit.framework);
+  if (commit.frameworkGovernance) state.frameworkGovernance = structuredClone(commit.frameworkGovernance);
   if (commit.system) state.systems.set(commit.system.id, commit.system);
   if (commit.viewing) state.viewers.set(commit.viewing.actorId, commit.viewing.state);
   if (commit.brief) {
@@ -533,9 +550,102 @@ function visualImage(value: unknown, { width, height }: { width: number; height:
 function parseMaterial(value: unknown): DesignMaterial {
   const input = designRecord(value, '框架材料', [...designMaterialKeys]);
   const tokens = input.tokens === undefined ? undefined : designRecord(input.tokens, '设计令牌');
-  if (tokens && JSON.stringify(tokens).length > 120_000) invalidDesign('设计令牌超过字数限制');
+  if (tokens && JSON.stringify(tokens).length > 600_000) invalidDesign('设计令牌超过字数限制');
   return { tokens, rules: optionalText(input.rules, '规则', 64 * 1024),
     components: optionalText(input.components, '组件', 64 * 1024), skeleton: optionalText(input.skeleton, '骨架', 64 * 1024) };
+}
+
+function parseGovernanceTier(value: unknown): GovernanceTierId {
+  if (value === 'strict' || value === 'standard' || value === 'loose') return value;
+  return invalidDesign('请选择严格、标准或宽松约束等级');
+}
+
+function parseCustomFrameworkSection(value: unknown): CustomFrameworkSection {
+  const row = designRecord(value, '自定义画板区块', [
+    'id', 'kind', 'title', 'subtitle', 'cards', 'columns', 'rows', 'items', 'codeLanguage', 'codeSample', 'sandboxPrompt', 'ruleNote',
+  ]);
+  const id = designId(row.id, '自定义区块编号');
+  const kind = row.kind;
+  if (kind !== 'cards' && kind !== 'table' && kind !== 'kv' && kind !== 'code' && kind !== 'sandbox') {
+    return invalidDesign('自定义区块类型须为 cards、table、kv、code 或 sandbox');
+  }
+  const title = planningText(row.title, '自定义区块标题', 120);
+  const subtitle = optionalText(row.subtitle, '自定义区块副标题', 300);
+  const ruleNote = optionalText(row.ruleNote, '自定义区块规则说明', 600);
+  const cards = row.cards === undefined ? undefined : (() => {
+    if (!Array.isArray(row.cards) || row.cards.length > 24) return invalidDesign('自定义卡片最多 24 项');
+    return row.cards.map(item => {
+      const card = designRecord(item, '自定义卡片', ['badge', 'title', 'body', 'rule']);
+      return {
+        ...(card.badge === undefined ? {} : { badge: planningText(card.badge, '卡片角标', 40) }),
+        title: planningText(card.title, '卡片标题', 120),
+        body: planningText(card.body, '卡片正文', 800),
+        ...(card.rule === undefined ? {} : { rule: planningText(card.rule, '卡片规则', 300) }),
+      };
+    });
+  })();
+  const columns = row.columns === undefined ? undefined : (() => {
+    if (!Array.isArray(row.columns) || !row.columns.length || row.columns.length > 10) return invalidDesign('自定义表头列数为 1 至 10 列');
+    return row.columns.map(col => planningText(col, '表头列名', 60));
+  })();
+  const rows = row.rows === undefined ? undefined : (() => {
+    if (!Array.isArray(row.rows) || row.rows.length > 40) return invalidDesign('自定义表格最多 40 行');
+    return row.rows.map(cells => {
+      if (!Array.isArray(cells) || cells.length > 10) return invalidDesign('自定义表格行单元格数量无效');
+      return cells.map(cell => planningText(cell, '表格单元格', 500));
+    });
+  })();
+  const items = row.items === undefined ? undefined : (() => {
+    if (!Array.isArray(row.items) || row.items.length > 32) return invalidDesign('自定义键值项最多 32 条');
+    return row.items.map(pair => {
+      const kv = designRecord(pair, '自定义键值项', ['label', 'value']);
+      return { label: planningText(kv.label, '键名', 80), value: planningText(kv.value, '键值', 500) };
+    });
+  })();
+  return {
+    id, kind, title,
+    ...(subtitle ? { subtitle } : {}),
+    ...(cards ? { cards } : {}),
+    ...(columns ? { columns } : {}),
+    ...(rows ? { rows } : {}),
+    ...(items ? { items } : {}),
+    ...(row.codeLanguage === undefined ? {} : { codeLanguage: planningText(row.codeLanguage, '代码语言', 40) }),
+    ...(row.codeSample === undefined ? {} : { codeSample: planningText(row.codeSample, '代码示例', 8000) }),
+    ...(row.sandboxPrompt === undefined ? {} : { sandboxPrompt: planningText(row.sandboxPrompt, '交互沙盒提示', 600) }),
+    ...(ruleNote ? { ruleNote } : {}),
+  };
+}
+
+function parseCustomFrameworkBoard(value: unknown): CustomFrameworkBoard {
+  const board = designRecord(value, '自定义框架画板', ['no', 'shortTitle', 'eyebrow', 'headline', 'lead', 'brief', 'sections']);
+  const no = planningText(board.no, '自定义画板编号', 8);
+  if (!/^(?:0[5-9]|[1-9][0-9])$/.test(no)) return invalidDesign('自定义扩展画板编号须从 05 开始（如 05、06）');
+  const shortTitle = planningText(board.shortTitle, '自定义画板短标题', 60);
+  const briefObj = designRecord(board.brief, '画板导读便签', ['definition', 'howTo', 'costOfViolation']);
+  if (!Array.isArray(board.sections) || !board.sections.length || board.sections.length > 12) {
+    return invalidDesign('每张自定义画板须包含 1 至 12 个内容区块');
+  }
+  return {
+    no,
+    shortTitle,
+    ...(board.eyebrow === undefined ? {} : { eyebrow: planningText(board.eyebrow, '画板眉标', 160) }),
+    ...(board.headline === undefined ? {} : { headline: planningText(board.headline, '画板主标题', 180) }),
+    ...(board.lead === undefined ? {} : { lead: planningText(board.lead, '画板导语', 600) }),
+    brief: {
+      definition: planningText(briefObj.definition, '导读定义', 300),
+      howTo: planningText(briefObj.howTo, '导读用法', 300),
+      costOfViolation: planningText(briefObj.costOfViolation, '违规代价', 300),
+    },
+    sections: board.sections.map(parseCustomFrameworkSection),
+  };
+}
+
+function currentGovernance(state: WorkspaceState): DesignFrameworkGovernance {
+  return structuredClone(state.frameworkGovernance ?? {
+    activeTier: DEFAULT_ACTIVE_GOVERNANCE_TIER,
+    bindings: INITIAL_GOVERNANCE_BINDINGS,
+    proposals: INITIAL_FRAMEWORK_PROPOSALS,
+  });
 }
 
 function draftCharter(projectId: string, version: DesignVersion): DesignFrameworkCharter | undefined {
@@ -742,7 +852,9 @@ export class DesignWorkspaceService {
     const commits = await this.store.read(projectId, base?.revision ?? 0);
     if (base && !commits.length) return base;
     const state: WorkspaceState = { revision: base?.revision ?? 0, requests: new Map(base?.requests),
-      designs: new Map(base?.designs), frameworks: new Map(base?.frameworks), assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
+      designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
+      frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
+      assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
       requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) };
     for (const commit of commits) {
       if (commit.projectId !== projectId || commit.revision !== state.revision + 1) throw new Error('Design revision history is inconsistent');
@@ -854,6 +966,7 @@ export class DesignWorkspaceService {
       ...(coverPending ? { coverPending: true } : {}),
       requirements: visibleRequirements(state),
       ...(state.systems.size ? { systems: structuredClone([...state.systems.values()]) } : {}),
+      ...(state.frameworkGovernance ? { frameworkGovernance: structuredClone(state.frameworkGovernance) } : {}),
       ...(actor.kind === 'human' ? { viewer: structuredClone(state.viewers.get(actor.id) ?? { designs: {}, briefs: {} }) } : {}),
       permissions: { write: actor.permissions.includes('write'), feedback: canLeaveFeedback(actor), visual: !actor.gitPublishOnly && actor.permissions.includes('write'), review: actor.kind === 'human' && actor.permissions.includes('approve'),
         ...(canManageImplementation(actor) ? { implementation: true } : {}),
@@ -1959,6 +2072,11 @@ export class DesignWorkspaceService {
     const receipt = await this.mutate(projectId, actor, requestId, input, async context => {
       if (type === 'framework.import' || type === 'framework.extract') return this.framework(type, input, context);
       if (type === 'framework.adopt') return this.adoptFramework(input, context);
+      if (type === 'framework.governance.tier' || type === 'framework.governance.bind'
+        || type === 'framework.proposal.create' || type === 'framework.proposal.status'
+        || type === 'framework.custom.board') {
+        return this.frameworkGovernanceCommand(type, input, context);
+      }
       const id = designId(input.designId, '稿件编号');
       const entry = context.state.designs.get(id) ?? missing('该稿件不存在');
       if (type.startsWith('comment.')) return this.comment(type, input, context, entry);
@@ -3350,6 +3468,183 @@ export class DesignWorkspaceService {
     if (input.type !== 'framework.publish') return invalidDesign('请提交框架发布请求');
     const requestId = designId(input.requestId, '请求编号');
     return this.mutate(projectId, actor, requestId, input, context => this.framework('framework.publish', input, context));
+  }
+
+  private frameworkGovernanceCommand(
+    type: 'framework.governance.tier' | 'framework.governance.bind' | 'framework.proposal.create' | 'framework.proposal.status' | 'framework.custom.board',
+    input: Record<string, unknown>,
+    { projectId, actor, state, now }: Context,
+  ): Update {
+    const stamp = now.slice(5, 16).replace('T', ' ');
+    if (type === 'framework.governance.tier') {
+      designRecord(input, '切换框架约束等级', ['type', 'requestId', 'tier', 'bindingId']);
+      const tier = parseGovernanceTier(input.tier);
+      const bindingId = input.bindingId === undefined ? 'bind-framework-studio' : designId(input.bindingId, '约束绑定编号');
+      const governance = currentGovernance(state);
+      governance.activeTier = tier;
+      const tierMeta = GOVERNANCE_TIERS.find(item => item.id === tier)!;
+      governance.bindings = governance.bindings.map(binding => binding.id !== bindingId ? binding : {
+        ...binding,
+        tier,
+        parallelFrameworks: tier === 'loose' ? binding.parallelFrameworks : [],
+        gateSummary: `当前【${tierMeta.name}】模式 · ${tierMeta.gatePolicy}`,
+        updatedAt: stamp,
+        owner: actor.label,
+      });
+      return { result: { type, id: tier }, changes: { frameworkGovernance: governance } };
+    }
+    if (type === 'framework.governance.bind') {
+      designRecord(input, '保存框架约束绑定', [
+        'type', 'requestId', 'id', 'targetType', 'systemLabel', 'moduleName', 'title', 'designId',
+        'versionLabel', 'tier', 'primaryFramework', 'primaryVersion', 'parallelFrameworks', 'supplements', 'refactorScope', 'gateSummary',
+      ]);
+      const tier = parseGovernanceTier(input.tier);
+      const targetType = input.targetType === '模块' || input.targetType === '稿件' ? input.targetType : invalidDesign('绑定对象类型须为模块或稿件');
+      const primaryFramework = designId(input.primaryFramework, '主框架编号');
+      const primaryVersion = input.primaryVersion === undefined ? 1 : number(input.primaryVersion, '主框架版本', 999);
+      const parallelFrameworks = input.parallelFrameworks === undefined ? [] : (() => {
+        if (!Array.isArray(input.parallelFrameworks) || input.parallelFrameworks.length > 8) return invalidDesign('并行框架最多 8 套');
+        return [...new Set(input.parallelFrameworks.map(fw => designId(fw, '并行框架编号')).filter(fw => fw !== primaryFramework))];
+      })();
+      if (tier !== 'loose' && parallelFrameworks.length > 0) {
+        invalidDesign('仅宽松模式允许绑定多套并行框架');
+      }
+      const supplements = input.supplements === undefined ? [] : (() => {
+        if (!Array.isArray(input.supplements) || input.supplements.length > 20) return invalidDesign('模块增补项最多 20 条');
+        return input.supplements.map(item => planningText(item, '模块增补说明', 300));
+      })();
+      if (tier === 'strict' && supplements.length > 0) {
+        invalidDesign('严格模式不允许私自登记模块增补项，请改走补充框架提议');
+      }
+      const tierMeta = GOVERNANCE_TIERS.find(item => item.id === tier)!;
+      const binding: ModuleGovernanceBinding = {
+        id: input.id === undefined ? `bind-${randomUUID().slice(0, 8)}` : designId(input.id, '约束绑定编号'),
+        targetType,
+        systemLabel: planningText(input.systemLabel ?? 'CDS', '所属系统标签', 40),
+        moduleName: planningText(input.moduleName, '模块或稿件路径', 120),
+        title: planningText(input.title, '职责标题', 180),
+        ...(input.designId === undefined ? {} : { designId: designId(input.designId, '关联稿件编号') }),
+        versionLabel: planningText(input.versionLabel ?? 'V1 · 当前生效', '版本标签', 60),
+        tier,
+        primaryFramework,
+        primaryVersion,
+        parallelFrameworks,
+        supplements,
+        ...(input.refactorScope === undefined ? {} : { refactorScope: planningText(input.refactorScope, '重构范围说明', 400) }),
+        gateSummary: optionalText(input.gateSummary, '门禁结论', 300) ?? `【${tierMeta.name}】模式 · ${tierMeta.gatePolicy}`,
+        updatedAt: stamp,
+        owner: actor.label,
+      };
+      const governance = currentGovernance(state);
+      replace(governance.bindings, binding);
+      return { result: { type, id: binding.id, frameworkId: primaryFramework }, changes: { frameworkGovernance: governance } };
+    }
+    if (type === 'framework.proposal.create') {
+      designRecord(input, '提交补充框架提议', [
+        'type', 'requestId', 'frameworkId', 'pillar', 'title', 'fromDesign', 'fromTier', 'targetVersion', 'summary', 'customBoard',
+      ]);
+      const frameworkId = designId(input.frameworkId, '目标框架编号');
+      const fromTier = input.fromTier === undefined ? 'strict' : parseGovernanceTier(input.fromTier);
+      const customBoard = input.customBoard === undefined ? undefined : parseCustomFrameworkBoard(input.customBoard);
+      const governance = currentGovernance(state);
+      const nextIndex = 101 + governance.proposals.length;
+      const id = governance.proposals.some(p => p.id === `FWP-${nextIndex}`)
+        ? `FWP-${randomUUID().slice(0, 6).toUpperCase()}`
+        : `FWP-${nextIndex}`;
+      const proposal: FrameworkProposalItem = {
+        id,
+        frameworkId,
+        pillar: planningText(input.pillar ?? (customBoard ? `${customBoard.no} ${customBoard.shortTitle}` : '03 组件规范'), '目标画板分栏', 80),
+        title: planningText(input.title, '提议标题', 160),
+        fromDesign: planningText(input.fromDesign ?? '当前工作台', '来源稿件或模块', 120),
+        fromTier,
+        author: actor.label,
+        createdAt: stamp,
+        status: 'pending',
+        targetVersion: planningText(input.targetVersion ?? '下一修订版', '目标合入版本', 40),
+        summary: planningText(input.summary, '提议说明与复用场景', 1000),
+        ...(customBoard ? { customBoard } : {}),
+      };
+      governance.proposals = [proposal, ...governance.proposals];
+      return { result: { type, id, frameworkId }, changes: { frameworkGovernance: governance } };
+    }
+    if (type === 'framework.proposal.status') {
+      designRecord(input, '更新框架提议状态', ['type', 'requestId', 'proposalId', 'status']);
+      const proposalId = designId(input.proposalId, '提议编号');
+      const status = input.status;
+      if (status !== 'pending' && status !== 'accepted' && status !== 'merged') {
+        return invalidDesign('提议状态须为 pending、accepted 或 merged');
+      }
+      const governance = currentGovernance(state);
+      const found = governance.proposals.find(item => item.id === proposalId) ?? missing('未找到该框架补充提议');
+      found.status = status;
+      return { result: { type, id: proposalId, frameworkId: found.frameworkId }, changes: { frameworkGovernance: governance } };
+    }
+    // framework.custom.board：在线为特殊框架追加/更新/移除 05+ 自定义扩展画板或豁免不适用的标准小节
+    designRecord(input, '更新特殊框架自定义画板', ['type', 'requestId', 'frameworkId', 'board', 'removeNo', 'disabledSections']);
+    const frameworkId = designId(input.frameworkId, '框架编号');
+    const board = input.board === undefined ? undefined : parseCustomFrameworkBoard(input.board);
+    const removeNo = input.removeNo === undefined ? undefined : planningText(input.removeNo, '移除画板编号', 8);
+    const disabledSections = input.disabledSections === undefined ? undefined : (() => {
+      const record = designRecord(input.disabledSections, '豁免标准小节清单');
+      const entries = Object.entries(record);
+      if (entries.length > 32) invalidDesign('豁免小节最多 32 项');
+      return Object.fromEntries(entries.map(([key, reason]) => [
+        planningText(key, '豁免小节标识', 80),
+        planningText(reason, '豁免理由', 300),
+      ]));
+    })();
+    if (!board && !removeNo && !disabledSections) {
+      invalidDesign('请提供要保存的自定义画板、要移除的画板编号或豁免小节清单');
+    }
+    const existing = state.frameworks.get(frameworkId);
+    const builtin = BUILTIN_FRAMEWORK_PROFILES[frameworkId];
+    if (!existing && !builtin) missing('当前项目没有该框架');
+    const baseFramework: DesignFramework = existing ?? {
+      id: frameworkId,
+      projectId,
+      versions: [{
+        version: 1,
+        title: builtin!.displayTitle,
+        sourceCommit: '0000000000000000000000000000000000000000',
+        sourceVerification: 'declared',
+        at: now,
+        by: actor.id,
+        material: { tokens: { profile: structuredClone(builtin) } },
+        adoption: { at: now, by: actor.id },
+      }],
+    };
+    const latest = baseFramework.versions.at(-1)!;
+    const resolved = structuredClone(resolveFrameworkProfile(baseFramework, latest));
+    let nextBoards = [...(resolved.customBoards ?? [])];
+    if (removeNo) nextBoards = nextBoards.filter(item => item.no !== removeNo);
+    if (board) {
+      const idx = nextBoards.findIndex(item => item.no === board.no);
+      if (idx < 0) nextBoards.push(board);
+      else nextBoards[idx] = board;
+      nextBoards.sort((a, b) => a.no.localeCompare(b.no));
+    }
+    resolved.customBoards = nextBoards;
+    if (disabledSections !== undefined) resolved.disabledSections = disabledSections;
+    resolved.customPermission = resolved.customPermission ?? {
+      allowCustomBoards: true,
+      allowSectionExemption: true,
+      customScopeNote: '已启用特殊框架自定义扩展权限（05+ 专属画板与标准小节显式豁免）。',
+    };
+    const nextTokens = { ...(latest.material.tokens ?? {}), profile: resolved };
+    if (JSON.stringify(nextTokens).length > 600_000) invalidDesign('设计令牌超过字数限制');
+    const updatedRevision = {
+      ...latest,
+      material: { ...latest.material, tokens: nextTokens },
+    };
+    const updatedFramework: DesignFramework = {
+      ...baseFramework,
+      versions: [...baseFramework.versions.slice(0, -1), updatedRevision],
+    };
+    return {
+      result: { type, frameworkId, version: updatedRevision.version, id: board?.no ?? removeNo ?? frameworkId },
+      changes: { framework: updatedFramework },
+    };
   }
 
   private adoptFramework(input: Record<string, unknown>, { actor, state, now }: Context): Update {

@@ -1,0 +1,338 @@
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import type { Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
+import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
+import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
+import {
+  BUILTIN_FRAMEWORK_ORDER,
+  BUILTIN_FRAMEWORK_PROFILES,
+} from '../../src/shared/builtin-framework-profiles.js';
+import { resolveFrameworkProfile } from '../../src/shared/design-framework-profile.js';
+import type { DesignWorkspace } from '../../src/shared/design-workspace.js';
+import { DesignFrameworkHub, DesignFrameworkView, FrameworkFullscreenCanvas } from '../../web/src/pages/design-workspace/DesignFramework.js';
+
+const fromWeb = createRequire(path.resolve('web/package.json'));
+const { MemoryRouter } = fromWeb('react-router-dom');
+
+const EMOJI_OR_CIRCLED_RE = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2139}\u{2460}-\u{2473}]/u;
+const FORBIDDEN_DARK_HEX_IN_WEB_RE = /#(?:0a0a0f|0d0f12|03080a|121a24|141923)\b/i;
+
+const projectId = 'fixture-v3-framework-system';
+const actor: DesignActor = {
+  kind: 'human',
+  id: 'fixture-steward',
+  label: '林岚',
+  steward: true,
+  permissions: ['read', 'write', 'propose', 'approve'],
+};
+
+describe('CDS V3 four-system design framework & custom permission contract', () => {
+  let directory: string;
+  let server: Server;
+  let api: string;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), 'cds-framework-v3-'));
+    const store = new FileProjectRevisionStore<DesignWorkspaceCommit>(directory);
+    const service = new DesignWorkspaceService(store, { now: () => new Date('2026-12-13T04:00:00.000Z') });
+    const app = express();
+    app.use(
+      '/api',
+      createDesignWorkspaceRouter({
+        service,
+        resolveAccess: (_req, project) => (project === projectId ? actor : null),
+      }),
+    );
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Missing test server address');
+    api = `http://127.0.0.1:${addr.port}/api/projects/${projectId}/design`;
+  });
+
+  afterEach(async () => {
+    if (server) await new Promise<void>(resolve => server.close(() => resolve()));
+    if (directory) await rm(directory, { recursive: true, force: true });
+  });
+
+  async function postCommand(type: string, fields: Record<string, unknown>) {
+    return fetch(`${api}/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, requestId: randomUUID(), ...fields }),
+    });
+  }
+
+  async function publishFramework(frameworkId: string, expectedVersion: number, title: string, tokens: Record<string, unknown>) {
+    return fetch(`${api}/frameworks/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'framework.publish',
+        requestId: randomUUID(),
+        frameworkId,
+        expectedVersion,
+        title,
+        sourceCommit: '1f5abd00c5f371eed56dbd1fc3a0e9c17b581f8d',
+        material: {
+          tokens,
+          rules: '### R-01 公共壳挂载\n所有画面复用正式壳体。',
+          components: '## 标准组件\n14 类活体交互标本。',
+        },
+      }),
+    });
+  }
+
+  async function getWorkspace(): Promise<DesignWorkspace> {
+    const res = await fetch(api);
+    expect(res.status).toBe(200);
+    return res.json();
+  }
+
+  it('validates all 4 built-in frameworks (CDS, MAP, LLMGW, FIELD-MOBILE) have 100% populated 00-04 artboards and zero Emoji/dark-hex leaks', async () => {
+    expect(BUILTIN_FRAMEWORK_ORDER).toEqual(['FW-CDS-UI', 'FW-MAP-ADMIN', 'FW-LLMGW', 'FW-FIELD-MOBILE']);
+
+    for (const id of BUILTIN_FRAMEWORK_ORDER) {
+      const p = BUILTIN_FRAMEWORK_PROFILES[id];
+      expect(p, `${id} profile exists`).toBeDefined();
+      expect(p.id).toBe(id);
+
+      // 00 Home
+      expect(p.shellConventions.map(s => s.pin)).toEqual(['01', '02', '03', '04', '05']);
+      expect(p.agentManifest.shellMarker.length).toBeGreaterThan(2);
+      expect(p.agentManifest.hardGates.length).toBeGreaterThanOrEqual(4);
+      expect(p.charterSummary.intent.length).toBeGreaterThan(10);
+
+      // Briefs 00..04
+      for (const boardNo of ['00', '01', '02', '03', '04'] as const) {
+        expect(p.artboardBriefs[boardNo].definition.length).toBeGreaterThan(8);
+        expect(p.artboardBriefs[boardNo].howTo.length).toBeGreaterThan(8);
+        expect(p.artboardBriefs[boardNo].costOfViolation.length).toBeGreaterThan(8);
+      }
+
+      // 01 Principles & IA (10 sections)
+      expect(p.principles).toHaveLength(8);
+      expect(p.flowSteps.length).toBeGreaterThanOrEqual(4);
+      expect(p.archZones.length).toBeGreaterThanOrEqual(2);
+      expect(p.adjustments).toHaveLength(9);
+      expect(p.terms.length).toBeGreaterThanOrEqual(5);
+      expect(p.readability.length).toBeGreaterThanOrEqual(4);
+      expect(p.workbenchEntries.length).toBeGreaterThanOrEqual(4);
+      expect(p.reminders.length).toBeGreaterThanOrEqual(3);
+      expect(p.conventions).toHaveLength(13);
+      expect(p.specialModeRows.length).toBeGreaterThanOrEqual(5);
+
+      // 02 Design Spec
+      expect(
+        p.palettes.primary.length + p.palettes.neutral.length + p.palettes.semantic.length + p.palettes.dedicated.length,
+      ).toBe(20);
+      expect(p.statusMappings).toHaveLength(9);
+      expect(p.typeScale.length).toBeGreaterThanOrEqual(6);
+      expect(p.spacingScale.length).toBeGreaterThanOrEqual(6);
+      expect(p.radii.length).toBeGreaterThanOrEqual(4);
+      expect(p.elevations).toHaveLength(4);
+      expect(p.codeMappings.length).toBeGreaterThanOrEqual(5);
+
+      // 03 Components (14 domain-specific interactive specimens)
+      expect(p.componentSpecimens, `${id} has 14 component specimens`).toHaveLength(14);
+      for (const comp of p.componentSpecimens) {
+        expect(comp.title.length).toBeGreaterThan(2);
+        expect(comp.codeRef.length).toBeGreaterThan(2);
+        expect(comp.rule.length).toBeGreaterThan(6);
+      }
+
+      // 04 Universal States (10 domain-specific recovery contracts)
+      expect(p.stateSpecimens, `${id} has 10 state specimens`).toHaveLength(10);
+      for (const st of p.stateSpecimens) {
+        expect(st.headline.length).toBeGreaterThan(2);
+        expect(st.description.length).toBeGreaterThan(4);
+        expect(st.ruleContract.length).toBeGreaterThan(4);
+      }
+
+      // Zero Emoji & zero circled numbers
+      expect(EMOJI_OR_CIRCLED_RE.test(JSON.stringify(p)), `${id} must contain zero Emoji or U+2460-U+2473 circled numbers`).toBe(false);
+    }
+
+    // Domain distinctiveness & real shellMarker checks across the 4 systems
+    expect(BUILTIN_FRAMEWORK_PROFILES['FW-LLMGW'].agentManifest.shellMarker).toBe('lg-console-shell');
+    expect(JSON.stringify(BUILTIN_FRAMEWORK_PROFILES['FW-MAP-ADMIN'].componentSpecimens)).toContain('SegmentPills');
+    expect(JSON.stringify(BUILTIN_FRAMEWORK_PROFILES['FW-LLMGW'].componentSpecimens)).toContain('GenerationDetailsDrawer');
+    expect(JSON.stringify(BUILTIN_FRAMEWORK_PROFILES['FW-LLMGW'].stateSpecimens)).toContain('服务网关设置');
+    expect(JSON.stringify(BUILTIN_FRAMEWORK_PROFILES['FW-FIELD-MOBILE'].componentSpecimens)).toContain('GloveStepper');
+    expect(JSON.stringify(BUILTIN_FRAMEWORK_PROFILES['FW-FIELD-MOBILE'].stateSpecimens)).toContain('离线');
+
+    // Light-theme zero-dark-hardcode check on formal web CSS (zero hex even in comments!) & TSX
+    const cssText = await readFile(path.resolve('web/src/pages/design-workspace/design-framework-v2.css'), 'utf8');
+    const tsxText = await readFile(path.resolve('web/src/pages/design-workspace/DesignFramework.tsx'), 'utf8');
+    expect(/#[0-9a-f]{3,8}\b/i.test(cssText)).toBe(false);
+    expect(FORBIDDEN_DARK_HEX_IN_WEB_RE.test(cssText)).toBe(false);
+    expect(FORBIDDEN_DARK_HEX_IN_WEB_RE.test(tsxText)).toBe(false);
+    expect(EMOJI_OR_CIRCLED_RE.test(cssText)).toBe(false);
+    expect(EMOJI_OR_CIRCLED_RE.test(tsxText)).toBe(false);
+  });
+
+  it('accepts >120KB tokens (up to 600KB) and persists customBoards, disabledSections, and outer governance commands with SSR rendering', async () => {
+    const baseProfile = structuredClone(BUILTIN_FRAMEWORK_PROFILES['FW-FIELD-MOBILE']);
+    // Simulate a rich 180KB tokens payload with embedded custom assets/metadata (> old 120KB limit, < 600KB limit)
+    const paddingNote = '结构化令牌扩展说明'.repeat(11_000);
+    const publishRes = await publishFramework('FW-SPECIAL-VIDEO', 0, '视频分镜创作特殊框架', {
+      profile: {
+        ...baseProfile,
+        id: 'FW-SPECIAL-VIDEO',
+        systemKey: 'custom',
+        systemName: '视频分镜工坊',
+        displayTitle: '视频分镜创作特殊框架',
+      },
+      extendedMetadataNote: paddingNote,
+    });
+    expect(publishRes.status).toBe(201);
+
+    // 1. Add custom board 05 + exempt inapplicable 01.workbench section via framework.custom.board
+    const customBoardRes = await postCommand('framework.custom.board', {
+      frameworkId: 'FW-SPECIAL-VIDEO',
+      board: {
+        no: '05',
+        shortTitle: '分镜时间轴与音画同步',
+        headline: '05 · 分镜时间轴与音画轨同步协议',
+        lead: '针对视频分镜特殊画布追加的专属时间轴帧率、字幕安全区与转场动效契约。',
+        brief: {
+          definition: '定义 Remotion 分镜轨道、30/60fps 关键帧吸附与底部 15% 字幕安全区。',
+          howTo: '所有镜头卡片按时间轴刻度对齐，预览播放保持音画零漂移。',
+          costOfViolation: '突破底部字幕安全区会导致成片导出时字幕裁切重叠。',
+        },
+        sections: [
+          {
+            id: 'timeline-rules',
+            kind: 'cards',
+            title: '分镜轨道与字幕安全区硬规则',
+            cards: [
+              {
+                badge: '05.1',
+                title: '底部 15% 字幕防裁切安全带',
+                body: '画面底部预留安全区，核心主体与按钮严禁压入字幕轨道带。',
+                rule: '成片导出自动门禁校验',
+              },
+            ],
+          },
+        ],
+      },
+      disabledSections: {
+        '01.workbench': '视频分镜采用全屏时间轴轨道画布，显式豁免常规桌面管理后台多区块入口表。',
+      },
+    });
+    expect(customBoardRes.status).toBe(201);
+
+    // 2. Outer governance tier switching, parallel multi-framework binding (loose), strict guard, and FWP proposal
+    expect((await postCommand('framework.governance.tier', { tier: 'strict' })).status).toBe(201);
+    // Strict mode rejects multi-framework parallel binding
+    const badParallel = await postCommand('framework.governance.bind', {
+      id: 'bind-video-canvas',
+      targetType: '模块',
+      systemLabel: 'VIDEO',
+      moduleName: '视频工坊 / 时间轴画布',
+      title: '多轨分镜编排舞台',
+      tier: 'strict',
+      primaryFramework: 'FW-SPECIAL-VIDEO',
+      primaryVersion: 1,
+      parallelFrameworks: ['FW-MAP-ADMIN'],
+    });
+    expect(badParallel.status).toBe(400);
+
+    // Switch back to explicit loose mode & bind parallel frameworks
+    expect((await postCommand('framework.governance.tier', { tier: 'loose' })).status).toBe(201);
+    const okParallel = await postCommand('framework.governance.bind', {
+      id: 'bind-video-canvas',
+      targetType: '模块',
+      systemLabel: 'VIDEO',
+      moduleName: '视频工坊 / 时间轴画布',
+      title: '多轨分镜编排舞台',
+      tier: 'loose',
+      primaryFramework: 'FW-SPECIAL-VIDEO',
+      primaryVersion: 1,
+      parallelFrameworks: ['FW-MAP-ADMIN', 'FW-LLMGW'],
+      refactorScope: '全屏多轨时间轴替代常规单列列表',
+    });
+    expect(okParallel.status).toBe(201);
+
+    const propCreate = await postCommand('framework.proposal.create', {
+      frameworkId: 'FW-SPECIAL-VIDEO',
+      pillar: '05 分镜时间轴与音画同步',
+      title: '新增多语种双行字幕轨高度令牌',
+      fromDesign: 'DSN-VIDEO-01',
+      summary: '支持中英双语字幕同时渲染不遮挡前景人物。',
+    });
+    expect(propCreate.status).toBe(201);
+    const propReceipt = await propCreate.json();
+    const proposalId = propReceipt.result.id as string;
+    expect(proposalId).toMatch(/^FWP-/);
+    expect((await postCommand('framework.proposal.status', { proposalId, status: 'accepted' })).status).toBe(201);
+
+    // 3. Read workspace & verify SSR DOM rendering of 6-board fullscreen canvas + exempted section + detail tabs
+    const ws = await getWorkspace();
+    expect(ws.frameworkGovernance?.activeTier).toBe('loose');
+    expect(ws.frameworkGovernance?.bindings.find(b => b.id === 'bind-video-canvas')?.parallelFrameworks).toEqual([
+      'FW-MAP-ADMIN',
+      'FW-LLMGW',
+    ]);
+    expect(ws.frameworkGovernance?.proposals.find(p => p.id === proposalId)?.status).toBe('accepted');
+
+    const specialFw = ws.frameworks.find(f => f.id === 'FW-SPECIAL-VIDEO')!;
+    const resolved = resolveFrameworkProfile(specialFw, specialFw.versions.at(-1));
+    expect(resolved.customBoards).toHaveLength(1);
+    expect(resolved.customBoards?.[0].no).toBe('05');
+    expect(resolved.disabledSections?.['01.workbench']).toContain('显式豁免');
+
+    const canvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-SPECIAL-VIDEO&mode=canvas`] },
+        createElement(FrameworkFullscreenCanvas, { workspace: ws }),
+      ),
+    );
+    expect(canvasHtml).toContain('全部 6 板');
+    expect(canvasHtml).toContain('分镜时间轴与音画同步');
+    expect(canvasHtml).toContain('特殊框架自定义豁免');
+    expect(canvasHtml).toContain('约束机制 · 当前【宽松】');
+
+    const detailHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-SPECIAL-VIDEO&tab=overview`] },
+        createElement(DesignFrameworkView, {
+          framework: specialFw,
+          tab: 'overview',
+          onTab: () => {},
+          workspace: ws,
+        }),
+      ),
+    );
+    expect(detailHtml).toContain('aria-label="框架标签"');
+    expect(detailHtml).toContain('初衷与范围');
+    expect(detailHtml).toContain('全屏 6 画板工作台');
+    expect(detailHtml).toContain('分镜时间轴与音画同步');
+
+    const hubHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&view=frameworks`] },
+        createElement(DesignFrameworkHub, {
+          workspace: ws,
+          frameworks: ws.frameworks,
+          designs: [],
+          onSelectFramework: () => {},
+        }),
+      ),
+    );
+    expect(hubHtml).toContain('dw-framework-card');
+    expect(hubHtml).toContain('6 张规范画板');
+  });
+});

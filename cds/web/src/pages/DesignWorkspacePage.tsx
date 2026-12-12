@@ -26,7 +26,7 @@ import { DesignControlBar } from './design-workspace/DesignControl';
 import { HighlightStrip } from './design-workspace/DesignHighlights';
 import { DesignLibrary, libraryStatus } from './design-workspace/DesignLibrary';
 import { DesignShareDialog } from './design-workspace/DesignShareDialog';
-import { DesignFrameworkView, FrameworkBadge, frameworkTabs } from './design-workspace/DesignFramework';
+import { DesignFrameworkView, FrameworkBadge, FrameworkFullscreenCanvas, frameworkTabs } from './design-workspace/DesignFramework';
 import { DesignScratch } from './design-workspace/DesignScratch';
 import { DesignScratchPresent } from './design-workspace/DesignScratchPresent';
 import { CopyDesignBuildPrompt, designBuildPrompt, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
@@ -344,7 +344,8 @@ export function DesignWorkspacePage() {
       ...(!id && !module && !group && entry ? (entry.scope ? { system: entry.scope.systemId, module: entry.scope.moduleId }
         : { group: latestDesign(entry).group ?? '' }) : {}) });
   };
-  const selectFramework = (id: string) => onChange({ design: '', framework: id, tab: 'overview', version: '', view: '', compareFrom: '', panel: '', baseline: '' });
+  const selectFramework = (id: string, targetTab: (typeof frameworkTabs)[number] = 'overview') =>
+    onChange({ design: '', framework: id, tab: targetTab, version: '', view: '', compareFrom: '', panel: '', baseline: '', mode: '' });
   const changeLibrary = (fields: Record<string, string>) => {
     const keepFrameworkFilter = frameworkId && libraryFilter && fields.framework !== '' && !fields.view;
     onChange(keepFrameworkFilter ? { ...fields, view: 'library' } : fields, Object.hasOwn(fields, 'q'));
@@ -602,6 +603,10 @@ export function DesignWorkspacePage() {
           `撤回实施切换：V${visibleSwitch.from} 改为 V${visibleSwitch.to}`, true)}>{tab === 'accept' ? '撤回' : '改回'} V{visibleSwitch.from}</button>}
     </p>}
   </>;
+  const fullscreenFrameworkCanvas = params.get('mode') === 'canvas' && !draftId;
+  if (fullscreenFrameworkCanvas) {
+    return <FrameworkFullscreenCanvas workspace={workspace} command={command} />;
+  }
   return <AppShell active="design" topbar={breadcrumbs} wide>
     <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}${(presentView || scratchView) && !draftId ? ' cds-workspace--fill' : ''}`}>
       {!draftVisible && messages}
@@ -624,6 +629,7 @@ export function DesignWorkspacePage() {
       </article>
       : requirementKey ? <DesignRequirementView key={`${project}/${requirementKey}`} project={project} requirement={requirement} workspace={workspace} command={command} busy={busy} startOpen={panel === 'brief-start'} />
       : framework ? <DesignFrameworkView key={framework.id} framework={framework} revision={frameworkVersion} tab={frameworkTab} designs={workspace.designs}
+        workspace={workspace} command={command}
         onTab={value => onChange({ tab: value })} busy={busy}
         onAdopt={workspace.permissions.review ? value => command('framework.adopt', { frameworkId: framework.id, version: value }) : undefined} />
       : entry && version ? <>
@@ -754,7 +760,7 @@ export function DesignWorkspacePage() {
       : waysLibrary ? <DesignWays workspace={workspace} way={params.get('way') ?? undefined}
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
         <DesignLibrary workspace={workspace} query={query} onChange={changeLibrary} mode={mode}
-          viewer={viewer} frameworkList={frameworkList} onFramework={selectFramework}
+          viewer={viewer} frameworkList={frameworkList} onFramework={selectFramework} command={command}
           onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
             <MotionLink className="ep-button" to={`${libraryPath}&view=present`} title="按系统和模块整理好的只读展示页，可以复制链接给老板或评审"><Presentation />作品展示</MotionLink>
             <MotionLink className="ep-button" to={`${libraryPath}&view=scratch`} title="写想法、挂方向稿、收评论；不算交付"><NotebookPen />临时区</MotionLink>
