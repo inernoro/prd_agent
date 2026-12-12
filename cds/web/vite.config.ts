@@ -3,6 +3,9 @@ import react from '@vitejs/plugin-react';
 import path from 'node:path';
 import fs from 'node:fs';
 import { parseInstanceCatalog } from '../src/shared/instance-catalog';
+import { cdsHoleImage, cdsHoleImageHash } from '../src/shared/cds-hole';
+
+const favicon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192"><image width="192" height="192" href="' + cdsHoleImage + '"/></svg>\n';
 
 // CDS web build config (React + Vite + Tailwind + shadcn/ui).
 //
@@ -14,6 +17,21 @@ import { parseInstanceCatalog } from '../src/shared/instance-catalog';
 export default defineConfig({
   base: '/',
   plugins: [react(), {
+    name: 'cds-favicon',
+    transformIndexHtml() {
+      return [{ tag: 'link', attrs: { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg?v=' + cdsHoleImageHash.slice(0, 12) }, injectTo: 'head-prepend' }];
+    },
+    configureServer(server) {
+      server.middlewares.use('/favicon.svg', (_req, res) => {
+        res.setHeader('Content-Type', 'image/svg+xml');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.end(favicon);
+      });
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'favicon.svg', source: favicon });
+    },
+  }, {
     name: 'cds-route-preload',
     apply: 'build',
     transformIndexHtml(_html, { bundle }) {
