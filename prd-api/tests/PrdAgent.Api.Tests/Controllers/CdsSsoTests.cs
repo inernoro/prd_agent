@@ -282,11 +282,19 @@ public sealed class CdsSsoTests
         Assert.Equal("complete_body", summary.GetProperty("fingerprintScope").GetString());
     }
 
-    [Fact]
-    public void DelegatedSessionsCannotIssueExternalConsoleTickets()
+    [Theory]
+    [InlineData("admin", "cds-fixture-session", "", true, false)]
+    [InlineData("admin", "local-session", "", true, true)]
+    [InlineData("admin", "cds-fixture-session", "synthetic-test", false, false)]
+    [InlineData("admin", "cds-fixture-session", "agent-apikey", false, false)]
+    [InlineData("desktop", "cds-fixture-session", "", false, false)]
+    [InlineData("admin", "", "", false, false)]
+    public void BindingPanelReadDoesNotGrantFederation(string client, string key, string type, bool read, bool issue)
     {
-        var session = new ClaimsPrincipal(new ClaimsIdentity([new Claim("clientType", "admin"), new Claim("sessionKey", "cds-fixture-session")]));
-        Assert.False(FederatedConsoleSessionPolicy.IsEligibleBrowserSession(session));
+        var session = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("clientType", client), new Claim("sessionKey", key), new Claim("authType", type)], "jwt"));
+        Assert.Equal(read, FederatedConsoleSessionPolicy.CanReadBindingPanel(session));
+        Assert.Equal(issue, FederatedConsoleSessionPolicy.IsEligibleBrowserSession(session));
     }
 
     [Fact]
@@ -369,6 +377,22 @@ public sealed class CdsSsoTests
         var available = Assert.Single(await sessions.BoundLoginUsersAsync(first.Subject, ct));
         Assert.Equal(first.LocalAccount, available.UserId);
         Assert.Null(await sessions.FindLoginUserAsync(second.LocalAccount, ct));
+
+        var context = new DefaultHttpContext();
+        context.Request.Host = new HostString("map.shared.test");
+        context.Request.Headers.Origin = "https://map.shared.test";
+        context.User = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("sub", first.LocalAccount), new Claim("clientType", "admin"),
+            new Claim("sessionKey", CdsSsoSessions.SessionKey("fixture-login"))], "jwt"));
+        var controller = new CdsSsoController(settings, client, sessions, protection, null!, null!, null!,
+            Configuration(ReturnUri), NullLogger<CdsSsoController>.Instance) { ControllerContext = new() { HttpContext = context } };
+        var panel = Assert.IsType<OkObjectResult>(await controller.Binding(ct, panel: true));
+        var data = JsonSerializer.SerializeToElement(panel.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
+        Assert.True(data.GetProperty("linked").GetBoolean());
+        Assert.True(data.GetProperty("eligible").GetBoolean());
+        Assert.Equal("reauth", data.GetProperty("verification").GetString());
+        Assert.Equal(first.LocalAccount, data.GetProperty("account").GetString());
+        Assert.IsType<ForbidResult>(await controller.StartBinding(new(PanelReturnUrl: "/"), null!, ct));
 
         var otherSite = new CdsSsoSessions(settings with { ClientId = "cds-site:another-preview" },
             client, mongo.Db, protection);
