@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Core.Helpers;
@@ -34,6 +35,9 @@ public class ReviewAssessmentController : ControllerBase
     private const string InterruptedMessage = "评估超时或已中断。已评分条目会保留，可点击重试继续。";
     private const string UpstreamTimeoutMessage = "模型服务响应超时。已评分条目会保留，可点击重试继续。";
     private const string FailedMessage = "评估未完成。已评分条目会保留，可点击重试继续。";
+
+    private sealed class ModelTimeoutException(Exception? inner = null)
+        : TimeoutException("需求评估单批模型请求超时。", inner);
 
     /// <summary>并发评分批次数：3 路同跑约把总耗时压到串行的 1/3</summary>
     private const int MaxConcurrentBatches = 3;
@@ -166,12 +170,13 @@ public class ReviewAssessmentController : ControllerBase
     }
 
     /// <summary>按名称列把数据行物化为待评估条目</summary>
-    private static List<RequirementAssessmentItem> MaterializeItems(RequirementAssessmentRun run)
+    private static List<RequirementAssessmentItem> MaterializeItems(RequirementAssessmentRun run, HashSet<int> existingRows)
     {
         var nameCol = run.NameColumnIndex is int n && n >= 0 && n < run.Headers.Count ? n : 0;
         var items = new List<RequirementAssessmentItem>();
         for (int r = 0; r < run.Rows.Count; r++)
         {
+            if (existingRows.Contains(r + 1)) continue;
             var row = run.Rows[r];
             var name = nameCol < row.Count ? row[nameCol].Trim() : string.Empty;
             if (string.IsNullOrEmpty(name)) name = $"第 {r + 1} 行需求";
@@ -183,8 +188,11 @@ public class ReviewAssessmentController : ControllerBase
                     rawFields[run.Headers[c]] = row[c];
             }
 
+            // 同一行在重试中使用同一个 ID，避免一次部分写入后重复物化。
+            var rowHash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes($"{run.Id}/{r + 1}"));
             items.Add(new RequirementAssessmentItem
             {
+                Id = Convert.ToHexString(rowHash.AsSpan(0, 16)).ToLowerInvariant(),
                 RunId = run.Id,
                 RowIndex = r + 1,
                 Name = name.Length > 200 ? name[..200] : name,
@@ -260,9 +268,12 @@ public class ReviewAssessmentController : ControllerBase
         if (run.Status != RequirementAssessmentStatuses.Error && !run.HasExecutionExpired(DateTime.UtcNow))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "仅评估失败或已中断的任务可以重试"));
 
-        // 同一代次只允许一次重试申请。只有实际取得执行权的连接才重置未完成条目。
+        // 与条目写入共用 MongoDB 时间，避免不同 API 实例时钟偏差造成提前接管。
+        var retryFilter = MatchAttempt(run);
+        if (run.Status == RequirementAssessmentStatuses.Running)
+            retryFilter &= MatchDeadline<RequirementAssessmentRun>(run, "$gte");
         var queued = await _db.RequirementAssessmentRuns.UpdateOneAsync(
-            MatchAttempt(run),
+            retryFilter,
             Builders<RequirementAssessmentRun>.Update
                 .Set(x => x.Status, RequirementAssessmentStatuses.Queued)
                 .Set(x => x.TaskPermitId, TaskExecutionContext.Current?.PermitId)
@@ -338,15 +349,17 @@ public class ReviewAssessmentController : ControllerBase
 
         if (run.Status == RequirementAssessmentStatuses.Running)
         {
-            var message = run.HasExecutionExpired(DateTime.UtcNow)
-                ? InterruptedMessage
-                : "该任务正在评估中，请刷新查看进度。";
-            await WriteSseEventAsync("error", new { message });
+            if (run.HasExecutionExpired(DateTime.UtcNow))
+                await WriteSseEventAsync("error", new { message = InterruptedMessage });
+            else
+                await WriteSseEventAsync("phase", new { phase = "running", message = "评估正在进行，可继续查看进度。" });
             return;
         }
 
         // 先原子领取这次评估，避免两个浏览器同时启动同一任务。
         var startedAt = DateTime.UtcNow;
+        if (run.StartedAt is { } previousStart && startedAt < previousStart.AddMilliseconds(1))
+            startedAt = previousStart.AddMilliseconds(1); // MongoDB 日期精度为毫秒。
         var claimed = await _db.RequirementAssessmentRuns.UpdateOneAsync(
             MatchAttempt(run),
             Builders<RequirementAssessmentRun>.Update
@@ -370,23 +383,28 @@ public class ReviewAssessmentController : ControllerBase
             _logger.LogError(ex, "需求评估执行失败: {RunId}", id);
             var message = ex switch
             {
-                TimeoutException => UpstreamTimeoutMessage,
+                ModelTimeoutException => UpstreamTimeoutMessage,
                 OperationCanceledException => InterruptedMessage,
                 _ => FailedMessage,
             };
-            await _db.RequirementAssessmentRuns.UpdateOneAsync(
+            var failed = await _db.RequirementAssessmentRuns.UpdateOneAsync(
                 MatchAttempt(run),
                 Builders<RequirementAssessmentRun>.Update
                     .Set(x => x.Status, RequirementAssessmentStatuses.Error)
                     .Set(x => x.ErrorMessage, message),
                 cancellationToken: CancellationToken.None);
-            await WriteSseEventAsync("error", new { message });
+            if (failed.MatchedCount > 0)
+                await WriteSseEventAsync("error", new { message });
         }
     }
 
     private static FilterDefinition<RequirementAssessmentRun> MatchAttempt(RequirementAssessmentRun run)
         => Builders<RequirementAssessmentRun>.Filter.Where(
             x => x.Id == run.Id && x.Status == run.Status && x.StartedAt == run.StartedAt);
+
+    private static FilterDefinition<T> MatchDeadline<T>(RequirementAssessmentRun run, string comparison)
+        => new BsonDocument("$expr", new BsonDocument(comparison,
+            new BsonArray { "$$NOW", new BsonDateTime(run.ExecutionDeadline()) }));
 
     private async Task RunAssessmentAsync(RequirementAssessmentRun run, CancellationToken executionToken)
     {
@@ -446,30 +464,46 @@ public class ReviewAssessmentController : ControllerBase
                 cancellationToken: ct);
         }
 
-        // 2) 物化条目（首次；重试/断点续评时已存在则跳过）
+        var itemFilters = Builders<RequirementAssessmentItem>.Filter;
+        var itemUpdates = Builders<RequirementAssessmentItem>.Update;
+        var runItems = itemFilters.Eq(x => x.RunId, run.Id);
+        var itemDeadline = MatchDeadline<RequirementAssessmentItem>(run, "$lt");
+        var currentAttemptItems = runItems & itemDeadline & itemFilters.Eq(x => x.WriteAttemptStartedAt, run.StartedAt);
+
+        // 物化缺少的行。仅插入，旧执行者即使迟到也无法覆盖已保存的结果。
+        var existingRows = await _db.RequirementAssessmentItems.Find(runItems).Project(x => x.RowIndex).ToListAsync(ct);
+        var missing = MaterializeItems(run, existingRows.ToHashSet());
+        if (missing.Count > 0)
+        {
+            var inserts = missing.Select(item => new UpdateOneModel<RequirementAssessmentItem>(
+                itemFilters.Eq(x => x.Id, item.Id),
+                itemUpdates.SetOnInsert(x => x.RunId, item.RunId)
+                    .SetOnInsert(x => x.RowIndex, item.RowIndex)
+                    .SetOnInsert(x => x.Name, item.Name)
+                    .SetOnInsert(x => x.RawFields, item.RawFields)
+                    .SetOnInsert(x => x.Status, RequirementItemStatuses.Pending)) { IsUpsert = true });
+            await _db.RequirementAssessmentItems.BulkWriteAsync(inserts, cancellationToken: ct);
+        }
+
+        // 一旦新执行者接管，旧执行者的评分、错误和排序写入均不能命中。
         await _db.RequirementAssessmentItems.UpdateManyAsync(
-            x => x.RunId == run.Id && x.Status == RequirementItemStatuses.Error,
-            Builders<RequirementAssessmentItem>.Update
-                .Set(x => x.Status, RequirementItemStatuses.Pending)
-                .Set(x => x.ErrorMessage, null),
+            runItems & itemDeadline & (itemFilters.Eq(x => x.WriteAttemptStartedAt, null)
+                | itemFilters.Lt(x => x.WriteAttemptStartedAt, run.StartedAt)),
+            itemUpdates.Set(x => x.WriteAttemptStartedAt, run.StartedAt),
+            cancellationToken: ct);
+        await _db.RequirementAssessmentItems.UpdateManyAsync(
+            currentAttemptItems & itemFilters.Eq(x => x.Status, RequirementItemStatuses.Error),
+            itemUpdates.Set(x => x.Status, RequirementItemStatuses.Pending).Set(x => x.ErrorMessage, null),
             cancellationToken: ct);
 
-        var allItems = await _db.RequirementAssessmentItems
-            .Find(x => x.RunId == run.Id)
-            .SortBy(x => x.RowIndex)
-            .ToListAsync(ct);
-
+        var allItems = await _db.RequirementAssessmentItems.Find(currentAttemptItems)
+            .SortBy(x => x.RowIndex).ToListAsync(ct);
         if (allItems.Count == 0)
-        {
-            allItems = MaterializeItems(run);
-            if (allItems.Count == 0)
-                throw new InvalidOperationException("需求表中没有可评估的数据行");
-            await _db.RequirementAssessmentItems.InsertManyAsync(allItems, cancellationToken: ct);
-            await _db.RequirementAssessmentRuns.UpdateOneAsync(
-                MatchAttempt(run),
-                Builders<RequirementAssessmentRun>.Update.Set(x => x.ItemCount, allItems.Count),
-                cancellationToken: ct);
-        }
+            throw new InvalidOperationException("评估执行已结束或需求表中没有可评估的数据行");
+        await _db.RequirementAssessmentRuns.UpdateOneAsync(
+            MatchAttempt(run),
+            Builders<RequirementAssessmentRun>.Update.Set(x => x.ItemCount, allItems.Count),
+            cancellationToken: ct);
 
         var pending = allItems.Where(x => x.Status != RequirementItemStatuses.Scored).ToList();
         int scoredCount = allItems.Count - pending.Count;
@@ -515,8 +549,9 @@ public class ReviewAssessmentController : ControllerBase
                     // 解析类失败：仅标记本批条目失败，其余批次继续
                     var batchIds = batch.Select(b => b.Id).ToList();
                     await _db.RequirementAssessmentItems.UpdateManyAsync(
-                        x => batchIds.Contains(x.Id) && x.Status != RequirementItemStatuses.Scored,
-                        Builders<RequirementAssessmentItem>.Update
+                        currentAttemptItems & itemFilters.In(x => x.Id, batchIds)
+                            & itemFilters.Ne(x => x.Status, RequirementItemStatuses.Scored),
+                        itemUpdates
                             .Set(x => x.Status, RequirementItemStatuses.Error)
                             .Set(x => x.ErrorMessage, batchError),
                         cancellationToken: ct);
@@ -529,7 +564,8 @@ public class ReviewAssessmentController : ControllerBase
                     item.Status = RequirementItemStatuses.Scored;
                     item.ScoredAt = DateTime.UtcNow;
                     var written = await _db.RequirementAssessmentItems.ReplaceOneAsync(
-                        x => x.Id == item.Id && x.Status != RequirementItemStatuses.Scored,
+                        currentAttemptItems & itemFilters.Eq(x => x.Id, item.Id)
+                            & itemFilters.Ne(x => x.Status, RequirementItemStatuses.Scored),
                         item, cancellationToken: ct);
                     if (written.MatchedCount == 0) continue;
 
@@ -541,7 +577,7 @@ public class ReviewAssessmentController : ControllerBase
                     await WriteSseEventAsync("item_scored", new { item, done, total = allItems.Count });
                 }
             }
-            catch (TimeoutException ex)
+            catch (ModelTimeoutException ex)
             {
                 Interlocked.CompareExchange(ref fatalError, ex, null);
             }
@@ -557,9 +593,7 @@ public class ReviewAssessmentController : ControllerBase
             throw fatalError;
 
         // 全量重新加载，计算全局排序（含历史已评分条目）
-        var finalItems = await _db.RequirementAssessmentItems
-            .Find(x => x.RunId == run.Id)
-            .ToListAsync(ct);
+        var finalItems = await _db.RequirementAssessmentItems.Find(currentAttemptItems).ToListAsync(ct);
 
         var scoredItems = finalItems.Where(x => x.Status == RequirementItemStatuses.Scored).ToList();
         var failedItems = finalItems.Where(x => x.Status != RequirementItemStatuses.Scored).ToList();
@@ -573,8 +607,8 @@ public class ReviewAssessmentController : ControllerBase
         foreach (var item in scoredItems)
         {
             await _db.RequirementAssessmentItems.UpdateOneAsync(
-                x => x.Id == item.Id,
-                Builders<RequirementAssessmentItem>.Update
+                currentAttemptItems & itemFilters.Eq(x => x.Id, item.Id),
+                itemUpdates
                     .Set(x => x.Priority, item.Priority)
                     .Set(x => x.Tier, item.Tier),
                 cancellationToken: ct);
@@ -583,8 +617,8 @@ public class ReviewAssessmentController : ControllerBase
         var globalHints = BuildGlobalMissingHints(scoredItems);
         var report = BuildReportMarkdown(run, scoredItems, failedItems, globalHints);
 
-        await _db.RequirementAssessmentRuns.UpdateOneAsync(
-            MatchAttempt(run),
+        var completed = await _db.RequirementAssessmentRuns.UpdateOneAsync(
+            MatchAttempt(run) & MatchDeadline<RequirementAssessmentRun>(run, "$lt"),
             Builders<RequirementAssessmentRun>.Update
                 .Set(x => x.Status, RequirementAssessmentStatuses.Done)
                 .Set(x => x.ScoredCount, scoredItems.Count)
@@ -593,6 +627,8 @@ public class ReviewAssessmentController : ControllerBase
                 .Set(x => x.CompletedAt, DateTime.UtcNow)
                 .Set(x => x.ErrorMessage, failedItems.Count > 0 ? $"{failedItems.Count} 条需求评估失败，未纳入排序" : null),
             cancellationToken: ct);
+        if (completed.MatchedCount == 0)
+            throw new OperationCanceledException("评估执行已过期或由另一执行者接管。");
 
         try
         {
@@ -671,11 +707,11 @@ public class ReviewAssessmentController : ControllerBase
 
             catch (OperationCanceledException ex) when (request.IsCancellationRequested && !ct.IsCancellationRequested)
             {
-                throw new TimeoutException("需求评估单批模型请求超时。", ex);
+                throw new ModelTimeoutException(ex);
             }
             ct.ThrowIfCancellationRequested();
             if (request.IsCancellationRequested)
-                throw new TimeoutException("需求评估单批模型请求超时。");
+                throw new ModelTimeoutException();
 
             if (gatewayError != null)
                 return (new List<RequirementAssessmentItem>(), $"LLM 网关错误: {gatewayError}");
