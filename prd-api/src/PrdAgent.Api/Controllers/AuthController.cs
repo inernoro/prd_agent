@@ -269,10 +269,9 @@ public class AuthController : ControllerBase
         var accessToken = _jwtService.GenerateAccessToken(user, ct, sessionKey, tokenVersion);
         if (ct == "admin" && user.UserType == UserType.Human && !user.MustResetPassword
             && HttpContext?.RequestServices?.GetService<CdsSsoSettings>() is { IsProjectClient: false } cds
-            && cds.IsForRequest(Request) && Request.Headers.Origin.ToString() == cds.RedirectUri!.GetLeftPart(UriPartial.Authority)
             && HttpContext.RequestServices.GetService<IDataProtectionProvider>() is { } bindingProtection)
         {
-            try { CdsSsoBindingProof.Record(Response, bindingProtection, cds, user.UserId, sessionKey); }
+            try { CdsSsoBindingProof.RecordForRequest(Request, bindingProtection, cds, user.UserId, sessionKey); }
             catch (Exception ex) when (ex is CryptographicException or InvalidOperationException)
             {
                 _logger.LogWarning("CDS account binding proof unavailable ({Reason})", ex.GetType().Name);
