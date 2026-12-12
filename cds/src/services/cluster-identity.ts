@@ -351,7 +351,7 @@ export class ClusterIdentityService {
         const canonicalManagement = /^\/api\/(?:auth\/users\/[^/]+\/projects|identity\/(?:connections|legacy-credentials))(?:\/|$)/.test(pathname);
         const reply = await this.call(req, this.authorityPath(req), ['GET', 'HEAD'].includes(req.method) ? undefined
           : canonicalManagement ? req.body : this.translated(req.body, true), req.method,
-          pathname === '/api/ai/pairing-stream' ? res : undefined);
+          pathname === '/api/ai/pairing-stream' ? res : undefined, /^\/api\/identity-connections(?:\/|$)/.test(pathname));
         if (res.headersSent) return;
         this.copyCookies(res, reply.cookies);
         if (reply.location) {
