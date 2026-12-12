@@ -42,8 +42,12 @@ describe('human project access UI wiring', () => {
   it('loads project capability before polling owner-only maintenance and import APIs', () => {
     const refresh = list.slice(list.indexOf('const refresh = useCallback'), list.indexOf('// 暂停 / 恢复一个项目。'));
     expect(refresh).toContain('const projectsRes = await apiRequest<ProjectsResponse>');
-    expect(refresh).toMatch(/const legacyRes = canManageProjects\s*\?/);
-    expect(refresh).toMatch(/if \(canManageProjects\) void loadPendingImports\(\);/);
+    const ready = refresh.indexOf("status: 'ok'");
+    const ownerGuard = refresh.indexOf('if (!canManageProjects) return;');
+    expect(ready).toBeGreaterThan(-1);
+    expect(ownerGuard).toBeGreaterThan(ready);
+    expect(refresh.indexOf("await apiRequest<LegacyCleanupStatus>('/api/legacy-cleanup/status')")).toBeGreaterThan(ownerGuard);
+    expect(refresh.indexOf('void loadPendingImports();')).toBeGreaterThan(ownerGuard);
     expect(list).toContain('open={canManageProjects && pendingImportOpen}');
     expect(list).toContain('{canManageProjects ? <CreateProjectDialog');
   });

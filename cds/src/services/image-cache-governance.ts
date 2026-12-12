@@ -22,11 +22,20 @@ const NATIVE_PULL_LIMIT_MS = 90_000;
 const NATIVE_PULL_STARTUP_WINDOW_MS = 9_000;
 
 type NativePullOutcome = 'success' | 'missing' | 'access-denied' | 'verification-unavailable';
+export interface ObservedImageMetadata {
+  Id: string;
+  RepoDigests: string[];
+  Os: string;
+  Architecture: string;
+  Config: { Labels: Record<string, string> };
+}
 interface PullSettlement {
   identity: string;
-  outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write' | 'completed-without-artifact';
+  outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write' | 'host-idle-ended-write' | 'completed-without-artifact';
   source: 'caller' | 'scheduled';
   reservedBytesEstimate: number;
+  /** Only the caller settling its own successful pull may receive this current Docker observation. */
+  freshImage?: ObservedImageMetadata;
 }
 interface PullBudget {
   reservedBytes: number;
@@ -48,6 +57,7 @@ export class ImageCacheGovernance {
   private slotsFull = false;
   private headroom: 'normal' | 'low' | 'blocked' = 'normal';
   private localBootProof?: boolean;
+  private lastIdleEvidence?: string;
   constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; diskReserveBytes?: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
   private persist() { recordReclaimExecution(this.options.journal, this.execution); }
   private async registryManifest(reference: string, audit: ReturnType<typeof createExternalResponseAudit>) {
@@ -121,8 +131,8 @@ export class ImageCacheGovernance {
   }
   async publish(assertCurrent?: () => void) { return this.request('publish', () => ({ references: this.options.protectedReferences() }), assertCurrent); }
   async prepare(image: string, assertCurrent: () => void, requirePresent = false, forceNew = false, nativePull = false,
-    reuseVerifiedRevision?: string) {
-    return this.request('prepare', () => ({ image, requirePresent, forceNew, nativePull, reuseVerifiedRevision,
+    reuseVerifiedRevision?: string, allowPendingFallback = false) {
+    return this.request('prepare', () => ({ image, requirePresent, forceNew, nativePull, reuseVerifiedRevision, allowPendingFallback,
       references: this.options.protectedReferences() }), assertCurrent);
   }
   confirm(token: string, assertCurrent: () => void) { return this.request('confirm', { token }, assertCurrent); }
@@ -135,7 +145,7 @@ export class ImageCacheGovernance {
     }), assertCurrent, limit);
   }
   async settlePulls(token?: string, releaseUnstarted = false): Promise<PullSettlement[]> {
-    const result: { settled: PullSettlement[]; clientStops?: string[]; localBootProof?: boolean | null } = await this.request('settle-pulls',
+    const result: { settled: PullSettlement[]; clientStops?: string[]; localBootProof?: boolean | null; idleEvidence?: string | null } = await this.request('settle-pulls',
       token ? { token, releaseUnstarted } : {}, undefined, releaseUnstarted ? 3_000 : IMAGE_CACHE_REQUEST_TIMEOUT_MS);
     if (!token && result.settled.length) {
       this.options.audit?.record({
@@ -147,6 +157,16 @@ export class ImageCacheGovernance {
       this.options.audit?.record({
         category: 'system', severity: 'warn', source: 'image-cache-retention', action: 'image.cache.pulls.client-stopped',
         message: '已终止身份匹配的超时拉取进程，等待 Docker 侧结果对账。', details: { reservations: result.clientStops },
+      });
+    }
+    if (!token && result.idleEvidence !== this.lastIdleEvidence) {
+      this.lastIdleEvidence = result.idleEvidence ?? undefined;
+      if (result.idleEvidence) this.options.audit?.record({
+        category: 'system', severity: 'info', source: 'image-cache-retention',
+        action: 'image.cache.pulls.host-observation',
+        message: result.idleEvidence === 'observed' ? '宿主未见拉取写入，按同一执行器的两次独立观察复核旧预留。'
+          : '宿主仍在拉取或停写证据不全，继续保留原额度。',
+        details: { stage: result.idleEvidence },
       });
     }
     if (typeof result.localBootProof === 'boolean' && result.localBootProof !== this.localBootProof) {

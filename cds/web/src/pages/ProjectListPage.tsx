@@ -439,6 +439,7 @@ export function ProjectListPage(): JSX.Element {
   const events = useCdsEvents();
   const navigate = useNavigate();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const refreshVersion = useRef(0);
   const lastKnownGoodProjectsRef = useRef<ProjectSummary[]>([]);
   const [toast, setToast] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -565,33 +566,38 @@ export function ProjectListPage(): JSX.Element {
   }, []);
 
   const refresh = useCallback(async (showLoading = false) => {
+    const version = ++refreshVersion.current;
     if (showLoading) setState((previous) => previous.status === 'ok' ? previous : { status: 'loading' });
     try {
       const projectsRes = await apiRequest<ProjectsResponse>('/api/projects');
+      if (version !== refreshVersion.current) return;
       const nextProjects = projectsRes.projects || [];
       const lastKnownGood = lastKnownGoodProjectsRef.current;
       const canManageProjects = projectsRes.canManageProjects !== false;
-      const legacyRes = canManageProjects
-        ? await apiRequest<LegacyCleanupStatus>('/api/legacy-cleanup/status').catch(() => null)
-        : null;
       if (nextProjects.length > 0 || !canManageProjects) {
         lastKnownGoodProjectsRef.current = nextProjects;
       }
       const suspiciousEmpty =
         canManageProjects && nextProjects.length === 0 &&
         ((projectsRes.total || 0) > 0 || lastKnownGood.length > 0);
-      setState({
+      setState(previous => ({
         status: 'ok',
         projects: suspiciousEmpty ? lastKnownGood : nextProjects,
-        legacy: legacyRes,
+        legacy: canManageProjects && previous.status === 'ok' ? previous.legacy : null,
         canManageProjects,
-      });
+      }));
       if (!suspiciousEmpty) setLastRefreshedAt(new Date().toISOString());
       if (suspiciousEmpty) {
         setToast('项目列表返回可疑空结果，已保留上一次有效列表');
       }
-      if (canManageProjects) void loadPendingImports();
+      if (!canManageProjects) return;
+      void loadPendingImports();
+      const legacy = await apiRequest<LegacyCleanupStatus>('/api/legacy-cleanup/status').catch(() => null);
+      if (version !== refreshVersion.current) return;
+      setState(previous => previous.status === 'ok' && previous.canManageProjects && previous.legacy !== legacy
+        ? { ...previous, legacy } : previous);
     } catch (err) {
+      if (version !== refreshVersion.current) return;
       const message = err instanceof ApiError ? err.message : String(err);
       setState({ status: 'error', message });
     }
@@ -618,6 +624,7 @@ export function ProjectListPage(): JSX.Element {
 
   useEffect(() => {
     void refresh(true);
+    return () => { refreshVersion.current++; };
   }, [refresh]);
 
   useEffect(() => {

@@ -19,6 +19,36 @@ describe('部署阶段容量准入', () => {
     expect(calculatePreviewMemoryCapacity(100_000, undefined)).toBeNull();
   });
 
+  it('只在真实启动进入内存队列时立即重查有完整容器 ID 的冷预约', async () => {
+    const budget = new DeploymentPhaseBudget(() => 3200);
+    for (let i = 1; i <= 4; i++) budget.reserveKnownMemory(`old-${i}`, 512, { projectId: 'existing' }, 64, true, String(i).repeat(64));
+    const retry = vi.fn(() => budget.reconcileMemoryReservations(async (_key, _owner, id) =>
+      id === '1'.repeat(64) || id === '2'.repeat(64), { recoveredOnly: true }));
+    budget.setRecoveredMemoryPressureHandler(retry);
+    const pending = budget.acquire('start', { branchId: 'new' }, { memoryMB: 768, reservationKey: 'new' });
+    expect(budget.snapshot().start.queued).toEqual([expect.objectContaining({ reason: 'memory-headroom',
+      memory: expect.objectContaining({ availableMB: 3200, reservedMB: 2048, requestedMB: 768, headroomMB: 1024, requiredMB: 3840 }) })]);
+    const release = await pending;
+    try {
+      expect(retry).toHaveBeenCalledTimes(1);
+      expect(budget.memorySnapshot().map(row => row.key).sort()).toEqual(['new', 'old-3', 'old-4']);
+    } finally { release(); budget.releaseMemory('new'); }
+  });
+
+  it('宿主真的缺内存时保留无 CID 和本代在途预约，取消排队不触发盘点', async () => {
+    const budget = new DeploymentPhaseBudget(() => 1000);
+    const retry = vi.fn(); budget.setRecoveredMemoryPressureHandler(retry);
+    budget.reserveKnownMemory('unknown', 512, {}, 64, true);
+    budget.reserveKnownMemory('active', 512, {}, 64, false, '1'.repeat(64));
+    const controller = new AbortController();
+    const pending = budget.acquire('start', {}, { signal: controller.signal }).catch(() => undefined);
+    await Promise.resolve(); expect(retry).not.toHaveBeenCalled();
+    budget.reserveKnownMemory('recovered', 512, {}, 64, true, '2'.repeat(64));
+    const aborted = budget.acquire('start', {}, { signal: controller.signal }).catch(() => undefined);
+    controller.abort(); await Promise.all([pending, aborted]);
+    expect(retry).not.toHaveBeenCalled(); expect(budget.memorySnapshot()).toHaveLength(3);
+  });
+
   it('编译槽不足时首次启动不占半份资源，既有启动可以先推进', async () => {
     setMaxConcurrentBuildsProvider(() => 1);
     const occupied = await acquireBuildSlot({ holder: { projectId: 'existing' } });
@@ -212,7 +242,11 @@ describe('部署阶段容量准入', () => {
     const ac = new AbortController();
     const cancelled = budget.acquire('start', { projectId: 'b' }, { memoryMB: 512, signal: ac.signal });
     const rejection = expect(cancelled).rejects.toThrow('取消');
-    expect((budget.snapshot().start as { queued: Array<{ reason: string }> }).queued[0].reason).toBe('memory-headroom');
+    expect(budget.snapshot().start.queued[0]).toMatchObject({ reason: 'memory-headroom',
+      memory: { availableMB: 1600, reservedMB: 512, requestedMB: 512, headroomMB: 1024, requiredMB: 2048, deficitMB: 448 } });
+    memory = Number.NaN;
+    expect(budget.snapshot().start.queued[0]).toMatchObject({ reason: 'memory-headroom',
+      memory: { availableMB: null, requiredMB: 2048, deficitMB: null } });
     ac.abort(); await rejection;
     memory = 1200;
     const waiting = budget.acquire('start', { projectId: 'c' }, { memoryMB: 512 });

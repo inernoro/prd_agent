@@ -1,3 +1,4 @@
+import { IMAGE_PULL_QUIESCENCE } from './image-pull-quiescence.js';
 import { DISK_RESOURCE_NATIVE } from './disk-resource-native.js';
 
 export const IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS = 9_000;
@@ -475,6 +476,36 @@ def observe_pull_birth_baseline():
  state['seenForeignIds']=sorted(foreign|(ids-set(state['images'])))
  return True
 
+def pending_fallback(image):
+ # The old pull remains charged. A local tag is only a lookup hint. Reopen
+ # the exact digest and pin the content ID, without claiming cache ownership.
+ tagged=inspect_image(image)
+ if not tagged:return None
+ identity=tagged['Id']
+ if not re.fullmatch(r'sha256:[0-9a-f]{64}',identity):return None
+ digests={d for d in tagged.get('RepoDigests') or [] if isinstance(d,str) and
+          repository(d)==repository(image) and re.fullmatch(r'.+@sha256:[0-9a-f]{64}',d)}
+ if len(digests)!=1:return None
+ digest=next(iter(digests))
+ pinned=inspect_image(digest)
+ if not pinned or pinned['Id']!=identity or digest not in (pinned.get('RepoDigests') or []):return None
+ def revision(row):return ((row.get('Config') or {}).get('Labels') or {}).get('org.opencontainers.image.revision')
+ rev=revision(pinned)
+ if not isinstance(rev,str) or not re.fullmatch('[a-f0-9]{40}',rev) or revision(tagged)!=rev:return None
+ arch={'x86_64':'amd64','aarch64':'arm64'}.get(info.get('Architecture'),info.get('Architecture'))
+ if pinned.get('Os')!=info.get('OSType') or pinned.get('Architecture')!=arch:return None
+ if any(not pinned.get(k) or pinned[k]!=tagged.get(k) for k in ('Os','Architecture')):return None
+ pin=next((p for p in state['pulls'].values() if p.get('localFallback') and p.get('confirmed') and
+           p['instanceId']==instance and p['image']==digest and p['identity']==identity),None)
+ if not pin:
+  pin={'image':digest,'identity':identity,'instanceId':instance,'createdAt':now,'reserveBytes':0,
+       'beforeId':identity,'localFallback':True,'confirmed':True}
+  state['pulls'][secrets.token_hex(16)]=pin
+ pin['reuseUntil']=now+PULL_OVERDUE_MS
+ save()
+ return {'Id':identity,'RepoDigests':[digest],'Os':pinned['Os'],'Architecture':pinned['Architecture'],
+         'Config':{'Labels':{'org.opencontainers.image.revision':rev}}}
+
 if action=='prepare':
  if 'references' in req:publish_references(req['references'])
  image=req['image'];force_new=req.get('forceNew')
@@ -506,10 +537,14 @@ if action=='prepare':
      evidence={'Id':present['Id'],'RepoDigests':digests,'Os':present['Os'],'Architecture':arch,
                'Config':{'Labels':{'org.opencontainers.image.revision':revision}}}
      save();print(json.dumps({'confirmedImage':evidence}));sys.exit(0)
- if req.get('nativePull') and any(pull.get('nativePull') and not pull.get('confirmed') and not pull.get('capacitySettledAt')
-                                  and reference_key(pull['image'])==reference_key(image) for pull in state['pulls'].values()):
-  # Same daemon and same reference share the pending transfer's budget across
-  # callers. Each caller keeps its own deployment ownership and artifact checks.
+ pending=[p for p in state['pulls'].values() if p.get('nativePull') and not p.get('confirmed')
+          and not p.get('capacitySettledAt') and reference_key(p['image'])==reference_key(image)]
+ if req.get('nativePull') and pending:
+  if req.get('allowPendingFallback') is True and '@' not in image and all(pull_has_been_overdue(p) for p in pending):
+   try:evidence=pending_fallback(image)
+   except (OSError,ValueError,KeyError,TypeError,AttributeError):evidence=None
+   if evidence:
+    print(json.dumps({'confirmedImage':evidence}));sys.exit(0)
   print(json.dumps({'awaitingPullResult':True}));sys.exit(0)
  if req.get('requirePresent') or not force_new and '@sha256:' in image:
   # A present immutable reference cannot create a new image. Pin its exact identity without scanning unrelated images.
@@ -568,16 +603,18 @@ if action=='abort':
 
 def pull_public_id(token):return 'pull:'+hashlib.sha256(token.encode()).hexdigest()[:16]
 
+${IMAGE_PULL_QUIESCENCE}
+
 def settle_preboot_capacity(pull,boot):
  created=pull.get('createdAt')
  started=pull.get('startedAt',created)
- if not boot or not pull.get('reserveBytes') or type(created) is not int or type(started) is not int:return None
+ if not boot or not (pull.get('reserveBytes') or pull.get('nativePull')) or type(created) is not int or type(started) is not int:return None
  # Kernel boot evidence has second-level precision. Entries from the same
  # second stay unresolved, while the normal overdue window is applied once.
  if max(created,started)>=boot or not pull_has_been_overdue(pull):return None
  return {'outcome':'host-reboot-ended-write','completedAt':boot,'referenceRetained':True}
 
-def settle_pull(token,pull,release_unstarted=False):
+def settle_pull(token,pull,release_unstarted=False,fresh=None):
  if not pull or pull['instanceId']!=instance or not pull.get('nativePull') or pull.get('confirmed'):
   return None
  if 'startedAt' not in pull:
@@ -607,6 +644,13 @@ def settle_pull(token,pull,release_unstarted=False):
   receipt={**receipt,'observation':'present','observedId':current_id,'reobserved':True}
  if not row:return capacity_only
  confirm_pull(pull,row)
+ if fresh is not None:
+  # Expose only the fields used for admission. Never persist this observation:
+  # a caller replaying an existing receipt must inspect its current Docker image.
+  revision=((row.get('Config') or {}).get('Labels') or {}).get('org.opencontainers.image.revision')
+  labels={'org.opencontainers.image.revision':revision.strip()} if isinstance(revision,str) and re.fullmatch(r'[0-9a-fA-F]{40}',revision.strip()) else {}
+  digests=[ref for ref in row.get('RepoDigests') or [] if isinstance(ref,str) and repository(ref)==repository(pull['image'])]
+  fresh['freshImage']={'Id':row['Id'],'RepoDigests':digests,'Os':row.get('Os'),'Architecture':row.get('Architecture'),'Config':{'Labels':labels}}
  return receipt
 
 if action=='settle-pulls':
@@ -614,8 +658,16 @@ if action=='settle-pulls':
  settled=[];written=[];pending=[];client_stops=[]
  candidates=[(specific,state['pulls'].get(specific))] if specific else list(state['pulls'].items())
  history=state.setdefault('settledPulls',{})
- need_boot_proof=not specific and any(p.get('reserveBytes') and not p.get('confirmed') and pull_has_been_overdue(p) for _,p in candidates)
+ def overdue(p):
+  return p and p['instanceId']==instance and not p.get('confirmed') and not p.get('capacitySettledAt') and (
+   p.get('reserveBytes') or p.get('nativePull')) and pull_has_been_overdue(p)
+ need_boot_proof=not specific and any(overdue(p) for _,p in candidates)
  boot=verified_docker_host_boot_ms() if need_boot_proof else None
+ # Two independent scheduled observations bound to the same process and
+ # reservation. No sleeping under the lock. Missing evidence resets the pair.
+ inspect_idle=bool(boot and any(overdue(p) and not settle_preboot_capacity(p,boot) for _,p in candidates))
+ idle=verified_idle_pull_runtime() if inspect_idle else None
+ changed=False
  for token,pull in candidates:
   if specific:
    prior=history.get(token)
@@ -623,11 +675,26 @@ if action=='settle-pulls':
     settled.append(prior);continue
   if not pull or pull['instanceId']!=instance or pull.get('confirmed') or pull.get('capacitySettledAt'):continue
   if time.monotonic()>deadline-4:break
+  fresh={} if specific else None
   try:
    cache_token(token)
-   receipt=settle_preboot_capacity(pull,boot) or settle_pull(token,pull,bool(specific) and req.get('releaseUnstarted') is True)
+   receipt=settle_preboot_capacity(pull,boot) or settle_pull(token,pull,bool(specific) and req.get('releaseUnstarted') is True,fresh)
   except (OSError,ValueError,KeyError,TypeError):
    pending.append(pull_public_id(token));continue
+  if not receipt and not specific and overdue(pull):
+   previous=pull.get('idleObservation') or {}
+   at=previous.get('at')
+   if not idle or not original_client_gone(pull):
+    if 'idleObservation' in pull:
+     del pull['idleObservation'];changed=True
+   elif previous.get('runtime')==idle and type(at) is int and 30000<=now-at<=180000:
+    # A quiet runtime proves the peak is no longer needed, not that the
+    # tag, digest, revision, pull result or ownership can be trusted.
+    receipt={'outcome':'host-idle-ended-write','completedAt':now,'referenceRetained':True,
+             'firstIdleAt':at,'lastIdleAt':now}
+    del pull['idleObservation']
+   elif previous.get('runtime')!=idle or type(at) is not int or not 0<=now-at<30000:
+    pull['idleObservation']={'at':now,'runtime':idle};changed=True
   if not receipt:
    if not specific and stop_expired_pull_client(pull):client_stops.append(pull_public_id(token))
    continue
@@ -639,8 +706,8 @@ if action=='settle-pulls':
    pull['capacitySettledAt']=now
    pull['reserveBytes']=0
   elif not pull.get('confirmed'):del state['pulls'][token]
-  settled.append(entry);written.append(token)
- if written or client_stops:
+  settled.append({**entry,**(fresh or {})});written.append(token)
+ if written or client_stops or changed:
   while len(history)>64:del history[next(iter(history))]
   save()
   # The receipt now lives in the atomic ledger. A crash before unlink leaves
@@ -649,7 +716,7 @@ if action=='settle-pulls':
    try:os.unlink('pull-receipt-'+token,dir_fd=root_fd)
    except FileNotFoundError:pass
   os.fsync(root_fd)
- print(json.dumps({'settled':settled,'unreadable':pending,'clientStops':client_stops,'localBootProof':bool(boot) if need_boot_proof else None}));sys.exit(0)
+ print(json.dumps({'settled':settled,'unreadable':pending,'clientStops':client_stops,'idleEvidence':('observed' if idle else idle_stage) if inspect_idle else None,'localBootProof':bool(boot) if need_boot_proof else None}));sys.exit(0)
 
 def pull_reservation_report(token,pull):
  confirmed=bool(pull.get('confirmed'))

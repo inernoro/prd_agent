@@ -27,7 +27,7 @@ function client(bootFromActualEntry = false) {
     EventSource: Source, setTimeout, clearTimeout,
     render: () => { terminal.push(state.syncState.phase); },
     unwatchTitle: () => {},
-    fetch: async (url: string) => ({ ok: true, json: async () => url.endsWith('/branches')
+    fetch: async (url: string) => ({ ok: true, json: async () => url.split('?')[0].endsWith('/branches')
       ? { tabTitleEnabled: false, branches: [{ id: 'owned', projectId: 'project-owned', status: 'error', runningCommitSha: 'a'.repeat(40) }] }
       : { profiles: [] } }),
   };
@@ -146,8 +146,8 @@ it('先发后到的旧权威读取不能覆盖已恢复的失败终态', async (
   const first = new Promise(resolve => { release = resolve; });
   let reads = 0;
   state.fetch = async (url: string) => {
-    if (url.endsWith('/branches') && ++reads === 1) return first;
-    return { ok: true, json: async () => url.endsWith('/branches')
+    if (url.split('?')[0].endsWith('/branches') && ++reads === 1) return first;
+    return { ok: true, json: async () => url.split('?')[0].endsWith('/branches')
       ? { tabTitleEnabled: false, branches: [{ id: 'owned', status: 'error' }] }
       : { profiles: [] } };
   };
@@ -172,7 +172,7 @@ it('传输恢复不是分支健康，必须等权威补读；读取失败明确�
   await vi.advanceTimersByTimeAsync(1);
   expect(state.branchConnectionState).toBe('unavailable');
   expect(state.branchStatus).toBe('running');
-  state.fetch = async (url: string) => ({ ok: true, json: async () => url.endsWith('/branches')
+  state.fetch = async (url: string) => ({ ok: true, json: async () => url.split('?')[0].endsWith('/branches')
     ? { tabTitleEnabled: false, branches: [{ id: 'owned', status: 'error' }] } : { profiles: [] } });
   source.emit('snapshot', {});
   await vi.advanceTimersByTimeAsync(1);
@@ -184,7 +184,7 @@ it('上游明确进入恢复后，之前尚未返回的读取不能把未知状�
   const { state } = client();
   let release!: (value: unknown) => void;
   const pending = new Promise(resolve => { release = resolve; });
-  state.fetch = async (url: string) => url.endsWith('/branches') ? pending
+  state.fetch = async (url: string) => url.split('?')[0].endsWith('/branches') ? pending
     : { ok: true, json: async () => ({ profiles: [] }) };
   state.fetchBranchInfo();
   Source.instances[0].emit('cds.transport', { state: 'reconnecting' });

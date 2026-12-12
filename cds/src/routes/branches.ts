@@ -41,20 +41,21 @@ import { StateService } from '../services/state.js';
 import { recordContainerSample, queryContainerSeries } from '../services/container-metrics-history.js';
 import { resolveActorFromRequest } from '../services/actor-resolver.js';
 import { WorktreeService, deploymentNeedsSourceCheckout, hasDeploymentSource, type DeploymentSourceRecoveryPolicy } from '../services/worktree.js';
+import { proveNoRepositoryInitialization } from '../services/deployment-source-tree-proof.js';
 import { worktreePathActivity, WorktreeClaimHeldError } from '../services/worktree-path-activity.js';
 import { captureDeploymentInput, deploymentInputBranch, type DeploymentInputSnapshot } from '../services/deployment-input.js';
 import { appendEnvironmentAudit, freezeEnvironmentAudit } from '../services/environment-audit.js';
 import { admittedArtifactProfile, artifactInspectionContext, verifyArtifactAdmission, type ArtifactAdmission } from '../services/artifact-admission.js';
 import { ArtifactVerificationAttempt, artifactVerificationMonitorEnabled } from '../services/artifact-verification-probe.js';
 import { resolveArtifactCommitIdentity } from '../services/artifact-commit-identity.js';
-import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh } from '../services/artifact-admission-wait.js';
+import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck } from '../services/artifact-admission-wait.js';
 import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
 import { diagnoseCiImage, mapArtifactProducer } from '../services/ci-image-diagnosis.js';
 import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployReadinessFloorSeconds, applyDeployReadinessFloor } from '../services/container.js';
 import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
 import { diskGuard } from '../services/disk-guard.js';
 import { createJanitorObservationRouter } from './janitor-observation.js';
-import { createSelfUpdateCheckpoint, prepareDetachedCdsRestart } from '../services/self-update-handoff.js';
+import { createSelfUpdateCheckpoint, plannedMasterExitCode, prepareDetachedCdsRestart } from '../services/self-update-handoff.js';
 import { settleMemberAfterStop } from '../services/replica-stop.js';
 import { shellQuote } from '../services/sidecar/sidecar-deployer.js';
 import { isCommitShaLike } from '../services/release-commit-clock.js';
@@ -183,11 +184,11 @@ import { analyzeChangeImpact, isWebOnlyChange } from '../services/change-impact-
 import { computeBundleFreshness } from '../services/bundle-freshness.js';
 import { waitForFlushWithTimeout, type BoundedFlushResult } from '../services/bounded-flush.js';
 import { readBundledCdsCliVersion } from '../services/cdscli-version.js';
-import { shouldTryCdsPrebuilt } from '../services/cds-prebuilt.js';
+import { isFullCommitSha, shouldTryCdsPrebuilt } from '../services/cds-prebuilt.js';
 import { isPreviewInstance, profileHostsPreviewInstance } from '../services/preview-instance.js';
 import { buildPreviewMirror, findMirrorLeaks, replayPreviewMirrorSeries, writePreviewMirror } from '../services/preview-mirror.js';
 import { computeCdsInstanceId } from '../services/orphan-container-reaper.js';
-import { fetchCdsPrebuilt } from '../services/cds-prebuilt-runtime.js';
+import { fetchCdsPrebuilt, ownedPrebuiltWebContainer } from '../services/cds-prebuilt-runtime.js';
 import { preparePrebuiltImageClaim, verifyPrebuiltWorkflowRun } from '../services/prebuilt-image-claim.js';
 import { ProxyService } from '../services/proxy.js';
 import { archiveBranchContainerLogs } from '../services/container-log-archiver.js';
@@ -1244,7 +1245,7 @@ export async function validateBuildReadiness(
 
   // Round 2: tsc --noEmit (cds + cds/web 并行,后者仅在 web install 通过时跑)
   // tsc 子树锚点 fast-path:cds/src 子树自上次成功 tsc 以来没变过 → 跳过 tsc。
-  // 与 .web-input-sha 同思路:用 `git log -1 --format=%H HEAD -- <paths>` 锚点。
+  // 后端依提交范围复用，前端使用与 Vite 构建相同的完整输入范围。
   // 第一次 self-update 写 stamp,从第二次开始命中。tsc 增量本身已是 5-15s,
   // 但纯后端非 .ts 提交(如 changelog / doc / cds/web 改动)走这条 0s,叠加效益可观。
   const repoRoot = path.resolve(cdsDir, '..');
@@ -1259,15 +1260,7 @@ export async function validateBuildReadiness(
       { cwd: repoRoot },
     )).stdout.trim();
   } catch { /* 失败就走正式 tsc */ }
-  let webLastTscChange = '';
-  if (webExists) {
-    try {
-      webLastTscChange = (await shell.exec(
-        'git log -1 --format=%H HEAD -- cds/web/src cds/web/tsconfig.json cds/web/package.json cds/web/pnpm-lock.yaml',
-        { cwd: repoRoot },
-      )).stdout.trim();
-    } catch { /* */ }
-  }
+  const webLastTscChange = webExists ? await readWebBuildInputKey(shell, repoRoot) : '';
   const cdsCachedTscSha = (() => { try { return fs.readFileSync(tscStampFile, 'utf8').trim(); } catch { return ''; } })();
   const webCachedTscSha = (() => { try { return fs.readFileSync(webTscStampFile, 'utf8').trim(); } catch { return ''; } })();
   const skipCdsTsc = !!cdsLastTscChange && cdsCachedTscSha === cdsLastTscChange;
@@ -2180,6 +2173,30 @@ export type WebDistValidation =
 // 否则 Vite 5 会忽略 outDir 并回退到在线 dist。
 export const WEB_DIST_BUILD_COMMAND = 'pnpm build --outDir dist.next --emptyOutDir';
 
+// A local Vite deployment can supply its own public URLs through the process
+// environment or dotenv files. Git/CI cannot identify those build inputs.
+const LOCAL_WEB_BUILD_INPUT = 'local-vite-config-v1';
+function hasLocalWebBuildConfig(repoRoot: string): boolean {
+  return Object.keys(process.env).some(name => name.startsWith('VITE_')) ||
+    ['.env', '.env.local', '.env.production', '.env.production.local'].some(name =>
+      fs.existsSync(path.join(repoRoot, 'cds', 'web', name)));
+}
+
+// Vite also imports control-plane modules, skill JSON and the root instance catalog.
+// Directory object IDs cover transitive imports without a recursive checkout scan.
+export async function readWebBuildInputKey(shell: IShellExecutor, repoRoot: string, revision = 'HEAD'): Promise<string> {
+  const ref = revision.trim();
+  if (ref !== 'HEAD' && !isFullCommitSha(ref)) return '';
+  const command = `git ls-tree ${ref} -- cds/web cds/src cds/package.json cds/pnpm-lock.yaml cds/pnpm-workspace.yaml cds/tsconfig.json cds-instances.json .claude/skills`;
+  try {
+    const tree = await shell.exec(command, { cwd: repoRoot });
+    if (tree.exitCode !== 0 || !/^040000 tree [0-9a-f]+\tcds\/web$/m.test(tree.stdout)) return '';
+    return 'tree-v1:' + createHash('sha256').update(tree.stdout).digest('hex');
+  } catch {
+    return '';
+  }
+}
+
 /**
  * 验证 Vite 候选产物的 HTML 和实际入口资源。
  * 不能只检查 index.html 存在，否则缺失入口 JS/CSS 仍会被切到线上。
@@ -2244,10 +2261,12 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   shell: IShellExecutor;
   repoRoot: string;
   targetFullSha: string;
+  webOnly?: boolean;
   send: (step: string, status: string, title: string) => void;
   createCleanup: (stagingRoot: string) => MaintenanceArtifactCleanup;
 }): Promise<{ applied: boolean; reason?: string }> {
   const { shell, repoRoot, targetFullSha, send } = input;
+  if (hasLocalWebBuildConfig(repoRoot)) return { applied: false, reason: '本机 Vite 配置需要本地构建' };
   const repoFullName = await resolveSelfUpdatePrebuiltRepoFullName(shell, repoRoot);
   const decision = shouldTryCdsPrebuilt({
     enabled: selfUpdatePrebuiltEnabled(),
@@ -2266,6 +2285,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   const fetched = await fetchCdsPrebuilt(
     {
       exec: (cmd, opts) => shell.exec(cmd, { cwd: repoRoot, timeout: opts?.timeout }),
+      webContainerName: (create) => ownedPrebuiltWebContainer(path.join(cdsDir, '.cds', 'prebuilt-web-container-id'), create),
       readManifest: async (manifestPath) => {
         try {
           return fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath, 'utf8') : null;
@@ -2281,16 +2301,15 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     decision.imageRef,
     targetFullSha,
     stagingRoot,
-    { pullTimeoutMs: 45_000 },
+    { pullTimeoutMs: 45_000, webOnly: input.webOnly },
   );
-  if (!fetched.ok || !fetched.distDir || !fetched.webDistDir) {
+  if (!fetched.ok || !fetched.webDistDir || (!input.webOnly && !fetched.distDir)) {
     await cleanup.remove(stagingRoot);
     return { applied: false, reason: fetched.reason || 'prebuilt fetch failed' };
   }
 
-  const distEntry = path.join(fetched.distDir, 'index.js');
   const webValidation = validateWebDistCandidate(fetched.webDistDir);
-  if (!fs.existsSync(distEntry)) {
+  if (!input.webOnly && !fs.existsSync(path.join(fetched.distDir!, 'index.js'))) {
     await cleanup.remove(stagingRoot);
     return { applied: false, reason: 'prebuilt artifact missing dist/index.js' };
   }
@@ -2300,16 +2319,27 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   }
 
   try {
-    await replaceDirectoriesAtomically([
-      { currentPath: path.join(cdsDir, 'dist'), nextPath: fetched.distDir },
-      {
-        currentPath: path.join(cdsDir, 'web', 'dist'),
-        nextPath: fetched.webDistDir,
-        previousPath: path.join(cdsDir, 'web', 'dist.previous'),
-      },
-    ], cleanup);
-    try { fs.writeFileSync(path.join(cdsDir, 'dist', '.build-sha'), `${targetFullSha}\n`); } catch { /* ignore */ }
-    try { fs.writeFileSync(path.join(cdsDir, 'web', 'dist', '.build-sha'), `${targetFullSha}\n`); } catch { /* ignore */ }
+    const webInputKey = await readWebBuildInputKey(shell, repoRoot, targetFullSha);
+    if (webInputKey) {
+      // The optional reuse marker is tied to the exact immutable revision in the manifest.
+      await fs.promises.writeFile(path.join(fetched.webDistDir, '.web-input-sha'), webInputKey + '\n').catch(() => undefined);
+    }
+    const webSwap = {
+      currentPath: path.join(cdsDir, 'web', 'dist'),
+      nextPath: fetched.webDistDir,
+      previousPath: path.join(cdsDir, 'web', 'dist.previous'),
+    };
+    if (input.webOnly) {
+      const stamp = await fs.promises.readFile(path.join(fetched.webDistDir, '.build-sha'), 'utf8');
+      if (stamp.trim() !== targetFullSha) return { applied: false, reason: '预构建前端提交与目标不一致' };
+      await replaceDirectoriesAtomically([webSwap], cleanup);
+    } else {
+      await replaceDirectoriesAtomically([
+        { currentPath: path.join(cdsDir, 'dist'), nextPath: fetched.distDir! }, webSwap,
+      ], cleanup);
+      try { fs.writeFileSync(path.join(cdsDir, 'dist', '.build-sha'), `${targetFullSha}\n`); } catch { /* ignore */ }
+      try { fs.writeFileSync(path.join(cdsDir, 'web', 'dist', '.build-sha'), `${targetFullSha}\n`); } catch { /* ignore */ }
+    }
     send('prebuilt', 'done', `已应用 CI 预构建产物 ${targetFullSha.slice(0, 8)},跳过本机编译`);
     return { applied: true };
   } catch (err) {
@@ -2741,7 +2771,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
         await permit.release();
         // 原一秒退出期限从本次launch开始计算；不串联新的等待预算。
-        setTimeout(() => process.exit(0), Math.max(0, deadline - Date.now()));
+        setTimeout(() => process.exit(plannedMasterExitCode(input.source)), Math.max(0, deadline - Date.now()));
         setTimeout(() => {
           if (releaseSelfMaintenance(input.maintenanceOwner)) {
             endSelfUpdateDrain();
@@ -3204,7 +3234,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   async function inspectArtifactInput(entry: BranchEntry, input: DeploymentInputSnapshot, profileId: string | null | undefined,
-    assertCurrent: () => void, explicitTarget?: string, measurement?: ArtifactVerificationAttempt): Promise<ArtifactAdmission> {
+    assertCurrent: () => void, explicitTarget?: string, measurement?: ArtifactVerificationAttempt, fresh = false): Promise<ArtifactAdmission> {
     const profiles = input.profiles.filter(profile => !profileId || profile.id === profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(input, entry)));
     const target = input.artifactAdmission!.targetCommitSha;
@@ -3218,7 +3248,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     };
     const context = artifactInspectionContext(shell, worktreeService, repoRoot, assertOwner, undefined, measurement);
     const compare = context.isComponentUnchangedSince;
-    const retry = input.artifactAdmission?.checkedAt ? { profileId: input.artifactAdmission.profileIds?.[0] } : undefined;
+    // 回执到达后按首次核验读取远端，避免精确 SHA 的旧缺失回执遮住刚发布的镜像。
+    const retry = !fresh && input.artifactAdmission?.checkedAt ? { profileId: input.artifactAdmission.profileIds?.[0] } : undefined;
     // 当前单服务入口执行于本机；整分支按其实际派发执行器核验，不借Master架构冒充。
     const executor = profileId ? null : resolveDeployTarget(entry, explicitTarget);
     measurement?.onExecutor(executor?.id || 'local', profiles.filter(profile => profile.prebuiltImage && !profile.managedBuild && !profile.localArtifact).length);
@@ -3260,15 +3291,15 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return { ...result, artifacts: result.state === 'ready' ? result.artifacts : [], executorId: executor.id };
   }
 
-  if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async () => {
-    const ready = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService,
-      getBranch: id => stateService.getBranch(id), inspect: async (pending, input, entry, assertCurrent) => {
+  if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async targetKeys => {
+    const ready = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService, targetKeys,
+      getBranch: id => stateService.getBranch(id), inspect: async (pending, input, entry, assertCurrent, fresh) => {
         const monitoredRun = artifactVerificationMonitorEnabled()
           ? deploymentRunService?.getForOperation(pending.operationId, pending.generation) : undefined;
         const measurement = monitoredRun && new ArtifactVerificationAttempt(Boolean(input.artifactAdmission?.checkedAt));
         let result: ArtifactAdmission | undefined;
         try {
-          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement)
+          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement, fresh)
             .catch((): ArtifactAdmission => {
               assertCurrent();
               return { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
@@ -3334,6 +3365,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
               && ['startup_failed', 'build_failed', 'cancelled', 'build_timed_out'].includes(ci.code)) {
               await finishWait(`upstream.ci.${ci.code}`, 'external', ci.title, ci.message, [diagnosis.ciWorkflowRunUrl]);
               return result;
+            }
+            if (ci?.code === 'result_unsynced' && diagnosis?.ciWorkflowConclusion === 'success' && diagnosis.ciWorkflowRunUrl) {
+              scheduleArtifactRecheck(branchOperationCoordinator, pending, diagnosis.ciWorkflowRunUrl);
             }
             unresolvedCi = ci?.code === 'unknown' || !ci;
           }
@@ -5419,9 +5453,25 @@ export function createBranchRouter(deps: RouterDeps): Router {
   //
   // server-authority rule: client disconnect does NOT cancel any backend
   // work; only the listener handle is detached.
+  function requestedBranches(id: string | undefined): BranchEntry[] {
+    if (!id) return stateService.getAllBranches();
+    const branch = stateService.getBranch(id);
+    return branch ? [branch] : [];
+  }
+
+  function branchReadScope(req: Request) {
+    const sourceScope = (req as { _cdsSourceProject?: { projectId: string | null } })._cdsSourceProject;
+    const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
+    const projectFilter = resolveProjectIdParam(req.query.project) ?? projectKey?.projectId ?? sourceScope?.projectId ?? null;
+    const denied = sourceScope && (!sourceScope.projectId || sourceScope.projectId !== projectFilter)
+      ? { status: 403, body: { error: 'source_project_mismatch' } }
+      : assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], projectFilter ?? undefined);
+    const branchFilter = typeof req.query.branch === 'string' ? req.query.branch : undefined;
+    return { projectKey, projectFilter, branchFilter, denied };
+  }
+
   router.get('/branches/stream', (req, res) => {
-    const projectFilter = resolveProjectIdParam(req.query.project) ?? (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId ?? null;
-    const denied = assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], projectFilter ?? undefined);
+    const { projectFilter, branchFilter, denied } = branchReadScope(req);
     if (denied) { res.status(denied.status).json(denied.body); return; }
 
     res.writeHead(200, {
@@ -5450,6 +5500,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // branch.projectId. Legacy/global events without project identity are
     // ignored so a malformed event cannot blank or mutate another project.
     const eventMatchesFilter = (type: string, payload: any): boolean => {
+      if (branchFilter && (payload?.branchId ?? payload?.branch?.id) !== branchFilter) return false;
       if (isScopedHuman(req)) {
         const projectId = payload?.branch?.projectId || payload?.projectId
           || (payload?.branchId && stateService.getBranch(payload.branchId)?.projectId);
@@ -5458,6 +5509,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (!projectFilter) return true;
       if (payload?.branch?.projectId) return payload.branch.projectId === projectFilter;
       if (payload?.projectId) return payload.projectId === projectFilter;
+      if (branchFilter && payload?.branchId === branchFilter) {
+        const branch = stateService.getBranch(branchFilter);
+        return !!branch && (branch.projectId || 'default') === projectFilter;
+      }
       return false;
     };
 
@@ -5465,12 +5520,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // hints. Dashboard list authority is GET /api/branches?project=...
     // so clients must not treat this event as permission to replace the
     // full branch list.
-    const all = stateService.getAllBranches().filter(b => canHumanAccessProject(req, stateService, b.projectId || 'default'));
+    const all = requestedBranches(branchFilter).filter(b => canHumanAccessProject(req, stateService, b.projectId || 'default'));
     const snapshot = projectFilter
       ? all.filter((b) => (b.projectId || 'default') === projectFilter)
       : all;
-    // 每条新连接都把（范围内的）全部分支脱敏并序列化一遍；预览页挂件不带 project，
-    // 拿到的是全平台所有分支。断线重连同样走这里。
+    // 挂件只订阅当前分支；控制台按项目或其授权范围发送快照。
     timeMainThreadSection(projectFilter ? 'sse.branches.snapshot.project' : 'sse.branches.snapshot.all', () => {
       for (const branch of snapshot) reconcileBranchStatus(branch);
       safeSend('snapshot', { branches: snapshot.map(branch => branchForHumanView(req, branchForView(branch))), projectId: projectFilter || undefined, ts: nowIso() });
@@ -5540,9 +5594,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
   const branchesListInflight = new Map<string, Promise<BranchesListResult>>();
 
   async function computeBranchesListPayload(
-    opts: { projectFilter: string | null; live: boolean; requestId?: string },
+    opts: { projectFilter: string | null; branchFilter?: string; live: boolean; requestId?: string },
   ): Promise<BranchesListResult> {
-    const { projectFilter, live, requestId } = opts;
+    const { projectFilter, branchFilter, live, requestId } = opts;
     const startedAt = Date.now();
     const timings: Record<string, number> = {};
     let lastTimingAt = startedAt;
@@ -5557,7 +5611,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // explicit operator action (`?live=true`) so passive page loads, polling,
     // widgets, and preview pages cannot silently turn reads into expensive
     // reconciliation work.
-    const branches = Object.values(state.branches).filter(
+    const branches = requestedBranches(branchFilter).filter(
       (b) => !projectFilter || (b.projectId || 'default') === projectFilter,
     );
     markTiming('filterBranches');
@@ -5843,13 +5897,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 显式 docker 对账（写状态）走真实路径，永不缓存/去重。
     const live = req.query.live === 'true' || req.query.live === '1';
     // P4 Part 3b: optional ?project=<id> filter（缺省=全部，与历史一致）。
-    const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
-    const projectFilter = resolveProjectIdParam(req.query.project) ?? projectKey?.projectId ?? null;
-    const denied = assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], projectFilter ?? undefined);
+    const { projectKey, projectFilter, branchFilter, denied } = branchReadScope(req);
     if (denied) { res.status(denied.status).json(denied.body); return; }
     let result: BranchesListResult;
-    if (live || req.query.fresh === '1' || BRANCHES_CACHE_TTL_MS === 0) {
-      result = await computeBranchesListPayload({ projectFilter, live, requestId });
+    // Narrow reads stay outside the project-list cache, including unknown or removed branch IDs.
+    if (branchFilter || live || req.query.fresh === '1' || BRANCHES_CACHE_TTL_MS === 0) {
+      result = await computeBranchesListPayload({ projectFilter, branchFilter, live, requestId });
     } else {
       const key = projectFilter || 'all';
       const cached = branchesListCache.get(key);
@@ -11906,12 +11959,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const webDistNext = path.join(webDir, 'dist.next');
     const webDistPrevious = path.join(webDir, 'dist.previous');
     const webShaFile = path.join(webDist, '.build-sha');
-    // .web-input-sha 是 cds/web 子树的"上次构建快照锚点":存的是
-    // `git log -1 --format=%H HEAD -- cds/web` 的输出(最近一次触动 cds/web
-    // 的 commit)。下次自更新时如果这个值没变,说明 cds/web 自上次成功
-    // 构建以来内容上完全一致 —— 即便 HEAD 已经动到别的 commit,bundle 仍是
-    // 二进制等价的,可以直接复用。这条 fast-path 覆盖了"纯后端 .ts 改动"
-    // 的常见自更新,把 web build 那 30-90s 直接砍掉。详见 perf 提交说明。
+    // 旧版本只记录 cds/web 的提交号，无法覆盖共享源码及清单；新格式首次使用时重新构建。
     const webInputShaFile = path.join(webDist, '.web-input-sha');
     const webBuildLogPath = path.join(repoRoot, 'cds', '.cds', 'web-build.log');
     const abortWebBuild = (message: string): never => {
@@ -11941,34 +11989,34 @@ export function createBranchRouter(deps: RouterDeps): Router {
         if (fs.existsSync(errFile)) fs.unlinkSync(errFile);
       } catch { /* ignore */ }
     };
-    // ① 最廉价的 fast-path:HEAD 与上次构建一致(没出过新 commit)
-    if (existingWebSha && existingWebSha.startsWith(newHead) && fs.existsSync(path.join(webDist, 'index.html'))) {
-      clearStaleBuildError();
-      send('web-build', 'done', `web/dist 已是最新 (${newHead}) — 跳过重建`);
-      return finishWebBuildTiming(true, 'head-match');
-    }
-    // ② cds/web 子树 fast-path:HEAD 变了,但 cds/web 子树自上次成功构建
-    // 以来没变过(纯后端改动)。bundle 内容必然等价,复用即可,顺手把
-    // .build-sha 滚到当前 HEAD 让 server.ts 的 bundleStale 判定满足。
-    let lastWebChange = '';
+    let fullHead = '';
     try {
-      lastWebChange = (await shell.exec('git log -1 --format=%H HEAD -- cds/web', { cwd: repoRoot })).stdout.trim();
-    } catch { /* git 失败就走正式构建 */ }
+      const head = await shell.exec('git rev-parse HEAD', { cwd: repoRoot });
+      const revision = head.stdout.trim();
+      if (head.exitCode === 0 && isFullCommitSha(revision) && revision.startsWith(newHead)) fullHead = revision;
+    } catch { /* 缺少完整身份时不复用同提交标记 */ }
+    const localWebConfig = hasLocalWebBuildConfig(repoRoot);
     let existingWebInput = '';
     try {
       if (fs.existsSync(webInputShaFile)) existingWebInput = fs.readFileSync(webInputShaFile, 'utf8').trim();
     } catch { /* ignore */ }
+    if (!localWebConfig && existingWebInput !== LOCAL_WEB_BUILD_INPUT && fullHead && existingWebSha === fullHead && fs.existsSync(path.join(webDist, 'index.html'))) {
+      clearStaleBuildError();
+      send('web-build', 'done', `web/dist 已是最新 (${newHead}) — 跳过重建`);
+      return finishWebBuildTiming(true, 'head-match');
+    }
+    const webInputKey = localWebConfig ? '' : await readWebBuildInputKey(shell, repoRoot, fullHead || 'HEAD');
     if (
-      lastWebChange &&
-      existingWebInput === lastWebChange &&
+      fullHead && webInputKey &&
+      existingWebInput === webInputKey &&
       fs.existsSync(path.join(webDist, 'index.html'))
     ) {
-      try { fs.writeFileSync(webShaFile, newHead + '\n'); } catch { /* 写不上不致命 */ }
+      try { fs.writeFileSync(webShaFile, fullHead + '\n'); } catch { /* 写不上不致命 */ }
       clearStaleBuildError();
       send(
         'web-build',
         'done',
-        `cds/web 自 ${lastWebChange.slice(0, 7)} 起未变 — 跳过 web 构建,复用现有 bundle`,
+        '前端及其共享输入未变，复用已有构建产物',
       );
       return finishWebBuildTiming(true, 'web-input-match');
     }
@@ -12043,18 +12091,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
               } catch { /* ignore */ }
               abortWebBuild(message);
             }
-            // 写 FULL sha(40字符)与 'git rev-parse HEAD' 输出一致(no-op 检测要求)
-            let fullHeadForSha = '';
-            try {
-              fullHeadForSha = (await shell.exec('git rev-parse HEAD', { cwd: repoRoot })).stdout.trim();
-            } catch { /* fallback 用 short */ }
             try {
               fs.writeFileSync(
                 path.join(webDistNext, '.build-sha'),
-                (fullHeadForSha || newHead) + '\n',
+                (fullHead || newHead) + '\n',
               );
-              if (lastWebChange) {
-                fs.writeFileSync(path.join(webDistNext, '.web-input-sha'), lastWebChange + '\n');
+              const webInputStamp = localWebConfig ? LOCAL_WEB_BUILD_INPUT : webInputKey;
+              if (webInputStamp) {
+                fs.writeFileSync(path.join(webDistNext, '.web-input-sha'), webInputStamp + '\n');
               }
             } catch (err) {
               const message = `web build 产物标记写入失败: ${(err as Error).message}`;
@@ -13236,7 +13280,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     };
     check();
     if (!project || path.resolve(directory) !== path.resolve(WorktreeService.worktreePathFor(base, projectId, entry.id))) {
-      return { kind: 'existing-only' };
+      return { kind: 'existing-only', assertCurrent: check };
     }
     return { kind: 'managed-missing', worktreeBase: base, projectId, branchId: entry.id, assertCurrent: check };
   }
@@ -13246,6 +13290,62 @@ export function createBranchRouter(deps: RouterDeps): Router {
     try { fs.lstatSync(entry.worktreePath); return undefined; }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     return stateService.getProjectSourceRoot(entry.projectId || 'default', config.repoRoot);
+  }
+
+  async function prepareDeployRuntimeSource(entry: BranchEntry, effective: BuildProfile[], commitSha: string | undefined,
+    repoRoot: string, input: DeploymentInputSnapshot, assertCurrent: () => void, deploymentRunId?: string) {
+    const recovery = deploymentSourceRecovery(entry, assertCurrent);
+    if (deploymentNeedsSourceCheckout(effective)) {
+      return worktreeService.prepareDeploymentSource(entry.branch, entry.worktreePath, commitSha, repoRoot, recovery);
+    }
+    const workDirs = effective.map(profile => profile.workDir || '.');
+    const projectId = entry.projectId || 'default', project = stateService.getProject(projectId);
+    const repository = project?.githubRepoFullName, installationId = project?.githubInstallationId;
+    const admission = input.artifactAdmission;
+    // Fallback images can prove component equivalence but do not prove the target repository tree.
+    const exactImages = admission?.state === 'ready' && admission.targetCommitSha === commitSha?.toLowerCase()
+      && effective.every(profile => admission.artifacts.some(artifact => artifact.profileIds.includes(profile.id)
+        && artifact.requestedImage === profile.dockerImage && artifact.revision === admission.targetCommitSha
+        && artifact.proof?.kind === 'exact-target' && /@sha256:[a-f0-9]{64}$/.test(artifact.image)));
+    const proveRemoteTree = exactImages && repository && githubApp && installationId
+      && (!entry.githubInstallationId || entry.githubInstallationId === installationId)
+      ? async (gitCwd: string, target: string) => {
+        assertCurrent();
+        const origin = await shell.exec('git remote get-url origin', { cwd: gitCwd, timeout: 1500 }).catch(() => undefined);
+        // Bind the API proof to the same authenticated GitHub repository that Git would fetch.
+        if (origin?.exitCode !== 0) return false;
+        const remote = origin.stdout.trim();
+        if (/[\\\s]/.test(remote)) return false;
+        let originRepo = /^git@github\.com:([\w.-]+\/[\w.-]+)$/i.exec(remote)?.[1];
+        if (!originRepo) {
+          try {
+            const url = new URL(remote);
+            if (!['https:', 'ssh:'].includes(url.protocol) || url.hostname !== 'github.com'
+              || url.port || url.search || url.hash) return false;
+            originRepo = /^\/([\w.-]+\/[\w.-]+)\/?$/.exec(url.pathname)?.[1];
+          } catch { return false; }
+        }
+        if (originRepo?.replace(/\.git$/i, '').toLowerCase() !== repository.toLowerCase()) return false;
+        const proven = await proveNoRepositoryInitialization({ repository, commitSha: target, workDirs,
+          audit: serverEventLogStore, projectId, branchId: entry.id, deploymentRunId,
+          instanceId: config.storageInstanceId, configUpdatedAt: project.updatedAt,
+          authorization: async signal => `Bearer ${await githubApp.getInstallationToken(installationId, signal)}` });
+        assertCurrent();
+        const current = stateService.getProject(projectId);
+        if (current !== project || current.githubRepoFullName !== repository || current.githubInstallationId !== installationId
+          || (entry.githubInstallationId && entry.githubInstallationId !== installationId)) {
+          throw new BranchOperationSupersededError('', entry.id, 'deployment-source-owner');
+        }
+        return proven;
+      } : undefined;
+    const result = await worktreeService.resolveDeploymentCommit(entry.branch, entry.worktreePath, commitSha, repoRoot, recovery, proveRemoteTree);
+    if (result.initializationTreeProven || !await worktreeService.needsDatabaseInitializationSource(
+      fs.existsSync(entry.worktreePath) ? entry.worktreePath : repoRoot, result.afterFull, workDirs)) return result;
+    return worktreeService.prepareDeploymentSource(entry.branch, entry.worktreePath, result.afterFull, repoRoot, recovery);
+  }
+
+  function preparedSourceTitle(source: { head: string; initializationTreeProven?: boolean }): string {
+    return source.initializationTreeProven ? `已核对目标提交及仓库树：${source.head}，无需下载源码` : `已拉取: ${source.head}`;
   }
 
   // ── Pull latest code ──
@@ -14209,27 +14309,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // Reject known-invalid declarations before any full source snapshot is allocated.
       // Runtime preflight still revalidates native identity and current references.
       for (const profile of profiles) assertProfileStorageBoundary(resolveEffectiveProfile(profile, inputBranch()), entry.worktreePath);
-      let pullResult = selectedDeploymentVersion
+      const pullResult = selectedDeploymentVersion
         ? { head: selectedDeploymentVersion.commitSha, skipped: true, reason: 'deployment-version' }
         : isSyntheticCdsManagedRuntimeBranch(entry, deployProject)
         ? { head: entry.githubCommitSha || 'cds-managed-runtime', skipped: true, reason: 'synthetic-cds-managed-runtime' }
-        : deploymentNeedsSourceCheckout(profiles.map(p => resolveEffectiveProfile(p, inputBranch())))
-        ? await worktreeService.prepareDeploymentSource(entry.branch, entry.worktreePath, requestCommitSha, deploymentRepoRoot, deploymentSourceRecovery(entry, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery')))
-        : await worktreeService.resolveDeploymentCommit(entry.branch, entry.worktreePath, requestCommitSha, deploymentRepoRoot, deploymentSourceRecovery(entry, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery')));
-      // Automatic database initialization reads repository files even for image-only services.
-      // Inspect the resolved target tree, never the mutable canonical checkout, before skipping source.
-      if ('afterFull' in pullResult && !hasDeploymentSource(pullResult)
-        && await worktreeService.needsDatabaseInitializationSource(fs.existsSync(entry.worktreePath) ? entry.worktreePath : deploymentRepoRoot, pullResult.afterFull,
-          profiles.map(p => resolveEffectiveProfile(p, inputBranch()).workDir || '.'))) {
-        pullResult = await worktreeService.prepareDeploymentSource(entry.branch, entry.worktreePath, pullResult.afterFull, deploymentRepoRoot, deploymentSourceRecovery(entry, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery')));
-      }
+        : await prepareDeployRuntimeSource(entry, profiles.map(p => resolveEffectiveProfile(p, inputBranch())),
+          requestCommitSha, deploymentRepoRoot, deploymentInput, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery'), deploymentRun?.id);
       const deploymentSourceEntry = hasDeploymentSource(pullResult)
         ? { ...inputBranch(), worktreePath: pullResult.sourcePath, githubCommitSha: pullResult.afterFull }
         : inputBranch();
       logEvent({
         step: selectedDeploymentVersion ? 'version-resolve' : 'pull',
         status: 'done',
-        title: selectedDeploymentVersion ? `已锁定版本: ${selectedDeploymentVersion.id}` : `已拉取: ${pullResult.head}`,
+        title: selectedDeploymentVersion ? `已锁定版本: ${selectedDeploymentVersion.id}` : preparedSourceTitle(pullResult),
         detail: pullResult as unknown as Record<string, unknown>,
         timestamp: new Date().toISOString(),
       });
@@ -14909,18 +15001,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
               payload: { branchId: id, projectId: entry.projectId, status: 'starting', previousStatus: 'building', ts: nowIso() },
             });
 
+            const diagnosticTarget = svc.containerId && /^[a-f0-9]{64}$/.test(svc.containerId) ? svc.containerId : svc.containerName;
             let ready = false;
-            if (profile.startupSignal) {
+            if (effectiveProfile.startupSignal) {
               const elapsed = Date.now() - serviceStartTime;
               logEvent({
                 step: `build-${profile.id}`,
                 status: 'done',
                 title: `${profile.name} 容器已启动，等待启动信号 :${svc.hostPort}`,
-                detail: { elapsedMs: elapsed, startupSignal: profile.startupSignal },
+                detail: { elapsedMs: elapsed, startupSignal: effectiveProfile.startupSignal },
                 timestamp: new Date().toISOString(),
               });
 
-              ready = await containerService.waitForStartupSignal(svc.containerName, profile.startupSignal, (chunk) => {
+              ready = await containerService.waitForStartupSignal(svc.containerName, effectiveProfile.startupSignal, (chunk) => {
                 heartbeatDeploymentRun(deploymentRun?.id);
                 for (const line of chunk.split('\n')) {
                   if (line.trim()) logDeploy(id, line);
@@ -14933,12 +15026,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
             // startup signal succeeded) so we never mark a service running
             // while its host-port binding is still racing. Default TCP
             // probe when no `readinessProbe` is configured.
-            if (!profile.startupSignal || ready) {
-              const probeReady = await containerService.waitForReadiness(
+            if (!effectiveProfile.startupSignal || ready) {
+              ready = await containerService.waitForReadiness(
                 svc.hostPort,
                 // 发布阶段就绪探测：抬到部署下限(默认 1200s)，避免慢首启被误杀。运行期重启/唤醒不走这里。
                 applyDeployReadinessFloor(
-                  profile.readinessProbe,
+                  effectiveProfile.readinessProbe,
                   resolveDeployReadinessFloorSeconds(
                     stateService.getState().deployReadinessFloorSeconds,
                     stateService.getProject(entry.projectId || 'default')?.deployReadinessFloorSeconds,
@@ -14964,7 +15057,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
                 // 容器活性早退：崩溃容器不再让持有的构建槽白等满就绪下限。
                 svc.containerName,
               );
-              ready = ready ? probeReady : probeReady;
             }
 
             assertBranchOperationCurrent(branchOperationLease, `after-readiness-${profile.id}`);
@@ -14986,7 +15078,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
                 timestamp: new Date().toISOString(),
               });
             } else {
-              const errorMessage = await buildReadinessTimeoutMessage(containerService, svc.containerName);
+              const errorMessage = await buildReadinessTimeoutMessage(containerService, diagnosticTarget);
               assertBranchOperationCurrent(branchOperationLease, `after-readiness-error-${profile.id}`);
               svc.status = 'error';
               svc.errorMessage = errorMessage;
@@ -15675,20 +15767,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const deployProject = entry.projectId ? stateService.getProject(entry.projectId) : undefined;
       const deploymentRepoRoot = stateService.getProjectSourceRoot(entry.projectId || 'default', config.repoRoot) ?? entry.worktreePath;
       assertProfileStorageBoundary(resolveEffectiveProfile(profile, inputBranch()), entry.worktreePath);
-      let pullResult = isSyntheticCdsManagedRuntimeBranch(entry, deployProject)
+      const pullResult = isSyntheticCdsManagedRuntimeBranch(entry, deployProject)
         ? { head: entry.githubCommitSha || 'cds-managed-runtime', skipped: true, reason: 'synthetic-cds-managed-runtime' }
-        : deploymentNeedsSourceCheckout([resolveEffectiveProfile(profile, inputBranch())])
-        ? await worktreeService.prepareDeploymentSource(entry.branch, entry.worktreePath, profileRequestCommitSha, deploymentRepoRoot, deploymentSourceRecovery(entry, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery')))
-        : await worktreeService.resolveDeploymentCommit(entry.branch, entry.worktreePath, profileRequestCommitSha, deploymentRepoRoot, deploymentSourceRecovery(entry, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery')));
-      if ('afterFull' in pullResult && !hasDeploymentSource(pullResult)
-        && await worktreeService.needsDatabaseInitializationSource(fs.existsSync(entry.worktreePath) ? entry.worktreePath : deploymentRepoRoot, pullResult.afterFull,
-          [resolveEffectiveProfile(profile, inputBranch()).workDir || '.'])) {
-        pullResult = await worktreeService.prepareDeploymentSource(entry.branch, entry.worktreePath, pullResult.afterFull, deploymentRepoRoot, deploymentSourceRecovery(entry, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery')));
-      }
+        : await prepareDeployRuntimeSource(entry, [resolveEffectiveProfile(profile, inputBranch())],
+          profileRequestCommitSha, deploymentRepoRoot, deploymentInput, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery'), deploymentRun?.id);
       const deploymentSourceEntry = hasDeploymentSource(pullResult)
         ? { ...inputBranch(), worktreePath: pullResult.sourcePath, githubCommitSha: pullResult.afterFull }
         : inputBranch();
-      logEvent({ step: 'pull', status: 'done', title: `已拉取: ${pullResult.head}`, detail: pullResult as unknown as Record<string, unknown>, timestamp: new Date().toISOString() });
+      logEvent({ step: 'pull', status: 'done', title: preparedSourceTitle(pullResult), detail: pullResult as unknown as Record<string, unknown>, timestamp: new Date().toISOString() });
       // 同主 deploy 路径:**非极速版**才用 pull 后真实 HEAD 刷新 githubCommitSha;极速版
       // 镜像锁定 CI 就绪的 ciTargetSha,不跟随 pull 后新 HEAD（Codex P2: refresh prebuilt
       // SHA after pulling latest code + require CI readiness for the deployed SHA）。
@@ -15995,9 +16081,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
         });
         logEvent({ step: `build-${profile.id}`, status: 'done', title: `${profile.name} 容器已启动，等待就绪 :${svc.hostPort}`, timestamp: new Date().toISOString() });
 
+        const diagnosticTarget = svc.containerId && /^[a-f0-9]{64}$/.test(svc.containerId) ? svc.containerId : svc.containerName;
         let ready = false;
-        if (profile.startupSignal) {
-          const signalReady = await containerService.waitForStartupSignal(svc.containerName, profile.startupSignal, (chunk) => {
+        if (effectiveProfile.startupSignal) {
+          const signalReady = await containerService.waitForStartupSignal(svc.containerName, effectiveProfile.startupSignal, (chunk) => {
             heartbeatDeploymentRun(deploymentRun?.id);
             for (const line of chunk.split('\n')) {
               if (line.trim()) logDeploy(id, line);
@@ -16006,7 +16093,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           ready = signalReady;
           if (signalReady) releaseBuildSlot();
         }
-        if (!profile.startupSignal || ready) {
+        if (!effectiveProfile.startupSignal || ready) {
           advanceDeploymentRun(deploymentRun?.id, 'verifying', {
             phase: 'ready',
             message: `开始验证 ${profile.name} 就绪状态`,
@@ -16017,7 +16104,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             svc.hostPort,
             // 发布阶段就绪探测：抬到部署下限(默认 1200s)，避免慢首启被误杀。运行期重启/唤醒不走这里。
             applyDeployReadinessFloor(
-              profile.readinessProbe,
+              effectiveProfile.readinessProbe,
               resolveDeployReadinessFloorSeconds(
                 stateService.getState().deployReadinessFloorSeconds,
                 stateService.getProject(entry.projectId || 'default')?.deployReadinessFloorSeconds,
@@ -16048,7 +16135,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           svc.deployedMode = svc.deployedMode || effectiveProfile.activeDeployMode || '';
           logDeploy(id, `${profile.name} 启动成功 OK`);
         } else {
-          const errorMessage = await buildReadinessTimeoutMessage(containerService, svc.containerName);
+          const errorMessage = await buildReadinessTimeoutMessage(containerService, diagnosticTarget);
           assertBranchOperationCurrent(branchOperationLease, `after-readiness-error-${profile.id}`);
           svc.status = 'error';
           svc.errorMessage = errorMessage;
@@ -25419,6 +25506,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     // 外层finally同时覆盖首次分支/SHA await和原流程的全部失败出口。
     try {
     branch = resolveSelfUpdateTargetBranch(typeof branch === 'string' ? branch : '');
+    const explicitBranch = Boolean(branch);
     if (!branch) {
       try {
         const currentBranch = resolveSelfUpdateTargetBranch(
@@ -25587,7 +25675,20 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // Step 1: fetch latest
       send('fetch', 'running', '正在拉取远程更新...');
       const fetchAuth = await gitAuthForRepo(repoRoot);
-      const fetchRes = await shell.exec('git fetch --all --prune', { cwd: repoRoot, env: fetchAuth.env, timeout: 60_000 });
+      // 明确指定分支时，继承检查需要目标的完整历史，新鲜度提示还需要 main。
+      // 不做浅克隆，也不让配置中的通配 refspec、标签或 prune 改动其它分支。
+      const fetchDeadline = performance.now() + 60_000;
+      const fetchOptions = () => ({ cwd: repoRoot, env: fetchAuth.env, timeout: Math.max(1, Math.ceil(fetchDeadline - performance.now())) });
+      const refs = [...new Set([selectedBranch, 'main'])]
+        .map(name => `+refs/heads/${name}:refs/remotes/origin/${name}`).join(' ');
+      const scoped = explicitBranch && !forceMode
+        ? await shell.exec(`git fetch --atomic --no-tags --no-prune --refmap= origin ${refs}`, fetchOptions())
+        : undefined;
+      // 旧版 Git、没有 main 的仓库等仍走原拉取路径，共用同一个超时预算。
+      const fullFetch = scoped?.exitCode !== 0;
+      const fetchRes = fullFetch
+        ? await shell.exec('git fetch --all --prune', fetchOptions())
+        : scoped;
       if (fetchRes.exitCode !== 0) {
         const errMsg = (combinedOutput(fetchRes) || 'git fetch --all --prune 失败').trim();
         send('fetch', 'error', `拉取远程更新失败: ${errMsg.slice(0, 240)}`);
@@ -25597,6 +25698,21 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         });
         return;
       }
+      // 单分支克隆或自定义 refspec 下，即使 --all --prune 成功，本地仍可能保留
+      // 已被删除或不再跟踪的目标。只有远端明确返回该分支，且本地一致，才允许切换。
+      let fullFetchSha: string | undefined;
+      if (scoped && fullFetch) {
+        const ref = `refs/heads/${selectedBranch}`;
+        const remote = await shell.exec(`git ls-remote --exit-code --refs origin '${ref}'`, fetchOptions());
+        const match = /^([0-9a-f]{40})\s+(\S+)$/i.exec(remote.stdout.trim());
+        if (remote.exitCode !== 0 || !match || match[2] !== ref) {
+          const message = `无法确认远端分支 origin/${selectedBranch} 的最新提交，已停止更新。`;
+          send('fetch', 'error', message);
+          failWith('fetch', { message, raw: remote.stderr });
+          return;
+        }
+        fullFetchSha = match[1].toLowerCase();
+      }
       send('fetch', 'done', '远程更新已拉取');
 
       // Step 2: switch branch if specified
@@ -25605,7 +25721,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         // 快进更新；只有会丢掉当前控制面提交的非快进切换，才要求明确声明
         // release/rollback、当前 SHA 和原因。
         const refCheck = await shell.exec(
-          `git rev-parse --verify --quiet origin/${branch}`,
+          `git rev-parse --verify --quiet ${scoped ? 'refs/remotes/' : ''}origin/${branch}`,
           { cwd: repoRoot },
         );
         if (refCheck.exitCode !== 0) {
@@ -25623,6 +25739,10 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           const message = '无法解析当前或目标 CDS 的完整提交 SHA，已在切换代码前停止。';
           send('transition-guard', 'error', message);
           failWith('gate', { code: 'invalid_transition_sha', message });
+          return;
+        }
+        if (scoped && (refCheck.stdout.trim() !== targetFullSha || (fullFetchSha && fullFetchSha !== targetFullSha.toLowerCase()))) {
+          failWith('gate', { code: 'self_update_target_changed', message: '本地目标与拉取的分支版本不一致。请重新拉取后确认。' });
           return;
         }
         if (requestedTargetSha && (currentFullSha.toLowerCase() !== requestedBaseSha || targetFullSha.toLowerCase() !== requestedTargetSha)) {
@@ -25888,13 +26008,26 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (!forceMode && suDiffOk && isWebOnlyChange(suImpact, suChangedPaths)) {
         send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
         try {
-          timingRecorder.merge(await runInProcessWebBuild(newHead, send, res, shell, maintenanceOwner, ensureDependenciesSaved));
+          const started = Date.now();
+          const prebuilt = await tryApplyCdsPrebuiltForSelfUpdate({
+            shell, repoRoot, targetFullSha: newFullHead, webOnly: true, send,
+            createCleanup: stagingRoot => maintenanceArtifactCleanup(maintenanceOwner, 'prebuilt', stagingRoot),
+          });
+          timingRecorder.merge({ prebuiltMs: Date.now() - started });
+          if (prebuilt.applied) {
+            timingRecorder.merge({ webBuildSkipped: true, webBuildReason: 'verified-prebuilt' });
+          } else {
+            if (prebuilt.reason && prebuilt.reason !== 'prebuilt disabled or target sha invalid') {
+              send('prebuilt', 'warning', `前端预构建产物未命中，将在本机生成：${prebuilt.reason.slice(0, 240)}`);
+            }
+            timingRecorder.merge(await runInProcessWebBuild(newHead, send, res, shell, maintenanceOwner, ensureDependenciesSaved));
+          }
         } catch (webBuildErr) {
           recordFailure(`web-only build 失败: ${(webBuildErr as Error).message}`);
           return;
         }
         const webElapsed = Math.floor((Date.now() - startedAt) / 1000);
-        send('web-only', 'done', `cds/web/dist 已重建到 ${newHead} (${webElapsed}s) — daemon 不重启,前端立即生效`);
+        send('web-only', 'done', `cds/web/dist 已更新到 ${newHead} (${webElapsed}s) — daemon 不重启,前端立即生效`);
         sendSSE(res, 'done', {
           message: `零停机前端更新完成 (${webElapsed}s) — HEAD=${newHead},刷新页面即看到新版`,
           commitHash: newHead,
@@ -27534,6 +27667,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       buildGate: { active: gate.active, queued: gate.queued, max: gate.max, load: gate.load },
       deploymentPhases: deploymentPhaseBudget.snapshot(),
       deploymentMemoryReservations: deploymentPhaseBudget.memorySnapshot(),
+      deploymentMemoryReconciliation: containerService.deploymentMemoryReconciliation,
       warnings,
       generatedAt: new Date().toISOString(),
     });
