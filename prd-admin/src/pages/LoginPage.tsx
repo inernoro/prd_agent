@@ -1,7 +1,7 @@
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, Circle, Eye, EyeOff, Lock } from 'lucide-react';
 import { MapBrandMark } from '@/components/ui/MapBrandMark';
 import { takeReturnFragment } from '@/app/returnFragment';
@@ -66,6 +66,9 @@ export default function LoginPage() {
   const setCdnBaseUrl = useAuthStore((s) => s.setCdnBaseUrl);
   const logout = useAuthStore((s) => s.logout);
   const isAuthed = useAuthStore((s) => s.isAuthenticated);
+  const currentUsername = useAuthStore((s) => s.user?.username);
+  const { state } = useLocation();
+  const verifyingBinding = isAuthed && state?.cdsBindingReauth === true;
   const [searchParams] = useSearchParams();
   const cdsSsoResult = searchParams.get('cdsSso');
   const cdsLoginRequest = useRef<ReturnType<typeof completeCdsLogin> | null>(null);
@@ -126,6 +129,7 @@ export default function LoginPage() {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const [username, setUsername] = useState(() => {
+    if (verifyingBinding && currentUsername) return currentUsername;
     try {
       return sessionStorage.getItem('prd-login-remember-username') || 'admin';
     } catch {
@@ -161,9 +165,9 @@ export default function LoginPage() {
   const canResetSubmit = useMemo(() => Boolean(newPassword.trim() && confirmPassword.trim()), [newPassword, confirmPassword]);
 
   useEffect(() => {
-    if (isAuthed && !cdsSsoResult && !completingLogin.current) navigate(resolveReturnUrl(), { replace: true });
+    if (isAuthed && !verifyingBinding && !cdsSsoResult && !completingLogin.current) navigate(resolveReturnUrl(), { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthed, navigate]);
+  }, [isAuthed, navigate, verifyingBinding]);
 
   useEffect(() => {
     if (searchParams.has('cdsChecked')) {
@@ -521,8 +525,8 @@ export default function LoginPage() {
             canSubmit={canSubmit}
             rememberUsername={rememberUsername}
             ssoOptions={ssoOptions}
-            cdsEnabled={cdsEnabled}
-            canRecheckCds={canRecheckCds}
+            cdsEnabled={cdsEnabled && !verifyingBinding}
+            canRecheckCds={canRecheckCds && !verifyingBinding}
             ssoLoading={ssoLoading}
             passwordLoginDisabled={passwordLoginDisabled}
             // 给 SSO 的必须是带 fragRef 的那份：它会被拼进外部地址。
@@ -531,6 +535,7 @@ export default function LoginPage() {
             onUsernameChange={setUsername}
             onPasswordChange={setPassword}
             onRememberChange={setRememberUsername}
+            onCancelVerification={verifyingBinding ? () => navigate(resolveReturnUrl(), { replace: true }) : undefined}
             onSubmit={onSubmit}
           />
         ) : (
@@ -655,6 +660,7 @@ interface LoginCardProps {
   onUsernameChange: (v: string) => void;
   onPasswordChange: (v: string) => void;
   onRememberChange: (v: boolean) => void;
+  onCancelVerification?: () => void;
   onSubmit: () => void;
 }
 
@@ -675,6 +681,7 @@ function LoginCard({
   onUsernameChange,
   onPasswordChange,
   onRememberChange,
+  onCancelVerification,
   onSubmit,
 }: LoginCardProps) {
   const [showPassword, setShowPassword] = useState(false);
@@ -710,7 +717,7 @@ function LoginCard({
     }
   };
   return (
-    <LoginForm title="登录 MAP">
+    <LoginForm title={onCancelVerification ? '验证当前 MAP 账号' : '登录 MAP'}>
       {passwordLoginDisabled && <p className="cinema-form-description">使用企业单点登录</p>}
 
       {/* Form */}
@@ -843,7 +850,12 @@ function LoginCard({
           </div>
         )}
 
-        {!passwordLoginDisabled && (
+        {onCancelVerification && (
+          <button type="button" className="login-back" disabled={loading || ssoLoading} onClick={onCancelVerification}>
+            返回原页面
+          </button>
+        )}
+        {!passwordLoginDisabled && !onCancelVerification && (
           <div>
             <details className="login-help">
               <summary className="cursor-pointer">首次管理员登录帮助</summary>

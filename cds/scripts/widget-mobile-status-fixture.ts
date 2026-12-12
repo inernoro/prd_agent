@@ -197,6 +197,46 @@ try {
     await panel.getByRole('button', { name: '关闭 CDS 操纵面板' }).click();
     assert.equal((await page.locator('.cds-ring-button').boundingBox())!.height, badgeHeight);
   }, false, width, [], 4);
+  await check('v13-account-action-clears-fixed-bottom-navigation', async page => {
+    await page.evaluate(() => {
+      window.widgetFixture.accountEnabled = true;
+      window.widgetFixture.cdsSessionReady = true;
+      const target = 'a'.repeat(40);
+      window.widgetFixture.updateDelivery({ githubCommitSha: target, targetCommitSha: target });
+      document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state: 'ready', account: 'local-editor' } }));
+    });
+    const widget = page.locator('#cds-v13-widget');
+    const bind = widget.getByRole('button', { name: '绑定当前账号' });
+    await bind.waitFor({ state: 'visible' });
+    const initial = (await bind.boundingBox())!;
+    await page.evaluate(() => {
+      const nav = document.createElement('nav');
+      nav.id = 'fixture-bottom-nav';
+      nav.style.cssText = 'position:fixed;bottom:0;left:0;right:0;height:56px';
+      document.body.append(nav);
+    });
+    await page.waitForFunction(() => {
+      const nav = document.querySelector('#fixture-bottom-nav')!;
+      const widget = document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('.cds');
+      return !!widget && widget.getBoundingClientRect().bottom <= nav.getBoundingClientRect().top - 8;
+    });
+    await page.locator('#fixture-bottom-nav').evaluate(nav => { (nav as HTMLElement).style.height = '74px'; });
+    await page.waitForFunction(() => {
+      const nav = document.querySelector('#fixture-bottom-nav')!;
+      const bind = document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('[data-cds-project-account="bind"]');
+      return !!bind && bind.getBoundingClientRect().bottom <= nav.getBoundingClientRect().top - 8;
+    });
+    await page.locator('#fixture-bottom-nav').evaluate(nav => nav.remove());
+    await page.waitForFunction(y => {
+      const bind = document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('[data-cds-project-account="bind"]');
+      return !!bind && Math.abs(bind.getBoundingClientRect().y - y) < 1;
+    }, initial.y);
+    await page.evaluate(() => {
+      document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state: 'hidden' } }));
+      window.widgetFixture.updateDelivery({ githubCommitSha: null, targetCommitSha: null });
+    });
+    await widget.waitFor({ state: 'detached' });
+  });
   await check('v13-project-account-link-requires-project-and-cds-session', async page => {
     await page.evaluate(() => {
       const target = 'a'.repeat(40);

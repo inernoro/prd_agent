@@ -27,7 +27,7 @@ export function HostedAccountLink() {
   const notice = useRef('');
 
   useEffect(() => {
-    if (window.top !== window || !authenticated) {
+    if (window.top !== window || !authenticated || /^\/login\/?$/.test(location.pathname)) {
       notice.current = '';
       publishLink('hidden');
       return;
@@ -62,8 +62,7 @@ export function HostedAccountLink() {
     async function start() {
       if (busy || current.state === 'hidden' || result) return;
       if (current.state === 'reauth') {
-        useAuthStore.getState().logout();
-        navigate('/login?' + new URLSearchParams({ returnUrl: back }), { replace: true });
+        navigate('/login?' + new URLSearchParams({ returnUrl: back }), { state: { cdsBindingReauth: true } });
         return;
       }
       busy = true;
