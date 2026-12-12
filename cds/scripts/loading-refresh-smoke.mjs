@@ -127,7 +127,11 @@ export async function verifyLoadingRefresh(browser, base, out) {
     failRelation = false; await page.getByRole('button', { name: '刷新', exact: true }).click(); await page.getByRole('alert').filter({ hasText: '合成：关系读取失败' }).waitFor({ state: 'hidden' });
     await page.goto(base + '/release-center?project=fixture-project');
     await page.getByRole('button',{name:/^全部环境/}).waitFor();
-    // 分区导航先于首次数据就绪；先确认可用，再挂起下一次刷新请求，避免把首次请求一起冻结。
+    // 环境选择器也包含同名 option；必须验证可见矩阵行，而不是第一个同名文本。
+    const retainedTargetRow = page.getByRole('region', { name: '全部环境', exact: true }).getByRole('button', { name: /^fixture-release-target / })
+      .filter({ has: page.getByText('fixture-release-target', { exact: true }) });
+    // 导航和刷新按钮可能先于首次请求出现。矩阵行可见后才能拦截下一次手动刷新。
+    await retainedTargetRow.waitFor({ state: 'visible' });
     await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(button => button.textContent?.trim() === '刷新' && !button.disabled));
     centerRequested = new Promise(r=>centerRequestSeen=r); centerGate = new Promise(r=>releaseCenter=r);
     await page.getByRole('button',{name:'刷新',exact:true}).first().click(); await centerRequested;
@@ -137,9 +141,6 @@ export async function verifyLoadingRefresh(browser, base, out) {
     await page.getByRole('button',{name:'刷新',exact:true}).first().waitFor({state:'visible'});
     failCenter=true; await page.getByRole('button',{name:'刷新',exact:true}).first().click();
     await page.getByRole('alert').filter({hasText:'合成：发布中心刷新失败'}).waitFor();
-    // 环境选择器也包含同名 option；必须验证可见矩阵行，而不是第一个同名文本。
-    const retainedTargetRow = page.getByRole('region', { name: '全部环境', exact: true }).getByRole('button', { name: /^fixture-release-target / })
-      .filter({ has: page.getByText('fixture-release-target', { exact: true }) });
     assert(await retainedTargetRow.isVisible(), '刷新失败后仍保留目标环境的矩阵行');
     assert.equal(await page.locator('[data-release-center-skeleton]').count(),0);
     failCenter=false; await page.getByRole('alert').getByRole('button',{name:'重试',exact:true}).click();
