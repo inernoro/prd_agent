@@ -78,6 +78,7 @@ export interface RuntimeStageProps {
 }
 
 const ROLE_BADGE: Record<ServiceRoleView, string> = { web: 'WEB', api: 'API', worker: 'JOB' };
+const UNREF_TOGGLE_W = 124;
 const ROLE_TOKEN: Record<ServiceRoleView, string> = { web: '--badge-web', api: '--badge-api', worker: '--badge-job' };
 const tone = (token: string, alpha?: number): string =>
   alpha === undefined ? `hsl(var(${token}))` : `hsl(var(${token}) / ${alpha})`;
@@ -361,7 +362,7 @@ function WeightInput({
         if (e.key === 'Escape') onCancel();
       }}
       aria-label="实例分流权重"
-      className="h-5 w-12 shrink-0 rounded border border-primary bg-background px-1 text-center font-mono text-[11px] text-foreground outline-none"
+      className="h-5 w-12 shrink-0 rounded border border-primary bg-background px-1 text-center font-mono text-[0.71875rem] text-foreground outline-none"
     />
   );
 }
@@ -395,7 +396,7 @@ function ReplicaRow({
 }): JSX.Element {
   return (
     <div
-      className={`flex h-7 items-center gap-1.5 border-t border-[hsl(var(--hairline))] px-2.5 text-[11px] ${
+      className={`flex h-7 items-center gap-1.5 border-t border-[hsl(var(--hairline))] px-2.5 text-[0.71875rem] ${
         danger ? 'bg-bad-soft text-destructive' : ghost ? 'bg-warn-soft text-[hsl(var(--warn-ink))]' : ''
       } ${dim ? 'opacity-55' : ''}`}
     >
@@ -424,7 +425,7 @@ function ReplicaRow({
                 ? '点击调整分流权重（进变更清单）'
                 : undefined
           }
-          className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+          className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[0.71875rem] font-semibold ${
             weightPending
               ? 'border-warn/65 bg-warn-soft text-[hsl(var(--warn-ink))]'
               : 'border-info/50 bg-info-soft text-info'
@@ -531,11 +532,11 @@ function ServiceRuntimeCard({
             : 'hsl(var(--hairline-strong))',
         boxShadow: selected ? '0 0 0 2px hsl(var(--primary) / 0.25)' : 'var(--shadow-chip)',
       }}
-      className="relative flex cursor-pointer flex-col overflow-hidden rounded-xl border-[1.5px] bg-background text-[12px] transition-[opacity,border-color,box-shadow] duration-150"
+      className="relative flex cursor-pointer flex-col overflow-hidden rounded-xl border-[1.5px] bg-background text-xs transition-[opacity,border-color,box-shadow] duration-150"
     >
       <div className="flex items-center gap-2 px-2.5 pt-2">
         <span
-          className={`inline-flex h-6 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-extrabold tracking-tight ${
+          className={`inline-flex h-6 w-7 shrink-0 items-center justify-center rounded-md text-[0.71875rem] font-extrabold tracking-tight ${
             roleInferred ? 'border border-dashed' : ''
           }`}
           style={{
@@ -551,12 +552,12 @@ function ServiceRuntimeCard({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-[13px] font-bold text-foreground" title={pid}>
+            <span className="truncate text-[0.8125rem] font-bold text-foreground" title={pid}>
               {node?.name || pid}
             </span>
             {members.length > 0 ? (
               <span
-                className="inline-flex h-4 shrink-0 items-center rounded-full bg-info-soft px-1.5 font-mono text-[11px] font-bold text-info"
+                className="inline-flex h-4 shrink-0 items-center rounded-full bg-info-soft px-1.5 font-mono text-[0.71875rem] font-bold text-info"
                 title={`1 主实例 + ${members.length} 副本`}
               >
                 x{1 + members.length}
@@ -564,7 +565,7 @@ function ServiceRuntimeCard({
             ) : null}
             {conflicts.length > 0 ? (
               <span
-                className="inline-flex h-4 shrink-0 items-center rounded-full border border-warn/60 bg-warn-soft px-1.5 text-[11px] font-semibold text-[hsl(var(--warn-ink))]"
+                className="inline-flex h-4 shrink-0 items-center rounded-full border border-warn/60 bg-warn-soft px-1.5 text-[0.71875rem] font-semibold text-[hsl(var(--warn-ink))]"
                 title={`前缀冲突：${conflicts.join('、')}`}
               >
                 冲突
@@ -623,7 +624,7 @@ function ServiceRuntimeCard({
       </div>
 
       <div
-        className={`flex items-center gap-1.5 px-2.5 pb-2 pt-1 text-[11.5px] ${
+        className={`flex items-center gap-1.5 px-2.5 pb-2 pt-1 text-[0.71875rem] ${
           danger ? 'font-semibold text-destructive' : 'text-muted-foreground'
         }`}
       >
@@ -657,7 +658,7 @@ function ServiceRuntimeCard({
                       : '单实例'}
           {routeTag ? <span className="ml-1 font-mono text-foreground/85">· {routeTag}</span> : null}
         </span>
-        <span className="shrink-0 font-mono text-[11px]">
+        <span className="shrink-0 font-mono text-[0.71875rem]">
           {hostPort ? `:${hostPort}` : node?.containerPort ? `:${node.containerPort}` : ''}
         </span>
       </div>
@@ -850,7 +851,7 @@ function InfraStoreCard({
                 ? 'hsl(var(--hairline-strong))'
                 : 'hsl(var(--hairline))',
       }}
-      className={`relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-background text-[12px] transition-[opacity,border-color] ${
+      className={`relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-background text-xs transition-[opacity,border-color] ${
         draftMirror ? 'border-[1.5px] border-dashed bg-warn-soft/50' : ''
       } ${onClick ? 'cursor-pointer' : ''}`}
     >
@@ -878,13 +879,13 @@ function InfraStoreCard({
       ) : null}
       <div className="flex items-center gap-2 px-2.5 pt-2">
         <span
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11px] font-extrabold"
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[0.71875rem] font-extrabold"
           style={{ background: tone(badgeToken), color: 'hsl(var(--badge-ink))' }}
         >
           {isRedis ? 'R' : 'DB'}
         </span>
         <span
-          className={`min-w-0 flex-1 truncate pr-5 text-[12.5px] font-bold ${
+          className={`min-w-0 flex-1 truncate pr-5 text-[0.78125rem] font-bold ${
             draftMirror ? 'text-[hsl(var(--warn-ink))]' : 'text-foreground'
           }`}
           title={item.name || item.id}
@@ -892,7 +893,7 @@ function InfraStoreCard({
           {item.name || item.id}
         </span>
       </div>
-      <div className="flex items-center gap-1.5 px-2.5 pb-1.5 pt-1 text-[11px] text-muted-foreground">
+      <div className="flex items-center gap-1.5 px-2.5 pb-1.5 pt-1 text-[0.71875rem] text-muted-foreground">
         {!draftMirror && isStarting ? (
           <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
         ) : (
@@ -918,7 +919,7 @@ function InfraStoreCard({
                   : `共享实例 · ${connLabel}`}
         </span>
       </div>
-      <div className="truncate border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
+      <div className="truncate border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 py-1 font-mono text-[0.71875rem] text-muted-foreground">
         {draftMirror ? `${item.id}-iso` : `${item.id}-vol`}
       </div>
     </div>
@@ -953,9 +954,9 @@ function IsolationZoneContent({
   if (previewIso) {
     if (isoMirrorList.length === 0) {
       return (
-        <div className="relative rounded-xl border-[1.5px] border-dashed border-warn/70 bg-warn-soft/45 p-2.5 pr-9 text-[12px] text-[hsl(var(--warn-ink))]">
+        <div className="relative rounded-xl border-[1.5px] border-dashed border-warn/70 bg-warn-soft/45 p-2.5 pr-9 text-xs text-[hsl(var(--warn-ink))]">
           <div className="font-bold">复制隔离草稿 · 待保存</div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground">保存后按服务端数据库配置克隆隔离库</div>
+          <div className="mt-0.5 text-[0.71875rem] text-muted-foreground">保存后按服务端数据库配置克隆隔离库</div>
           <button
             type="button"
             aria-label="撤销隔离草稿"
@@ -989,13 +990,13 @@ function IsolationZoneContent({
         type="button"
         data-testid="isolate-db-btn"
         onClick={isolateAll}
-        className="flex min-h-[84px] w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-ok/55 bg-background/90 px-2 py-2 text-[12px] font-semibold text-[hsl(var(--ok-ink))] transition-colors hover:border-ok hover:bg-ok-soft"
+        className="flex min-h-[5.25rem] w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-ok/55 bg-background/90 px-2 py-2 text-xs font-semibold text-[hsl(var(--ok-ink))] transition-colors hover:border-ok hover:bg-ok-soft"
       >
         <span className="inline-flex items-center gap-1">
           <Copy className="h-4 w-4" />
           复制隔离到此
         </span>
-        <span className="text-[11px] font-normal text-muted-foreground">
+        <span className="text-[0.71875rem] font-normal text-muted-foreground">
           覆盖 {isolateTargets.length} 个有状态服务
         </span>
       </button>
@@ -1003,12 +1004,12 @@ function IsolationZoneContent({
   }
   if (branchIso.state === 'cloning' || branchIso.state === 'switching') {
     return (
-      <div className="rounded-xl border border-warn/60 bg-warn-soft/35 p-2.5 text-[12px]">
+      <div className="rounded-xl border border-warn/60 bg-warn-soft/35 p-2.5 text-xs">
         <div className="flex items-center gap-1.5 font-bold text-[hsl(var(--warn-ink))]">
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
           <span>{branchIso.state === 'cloning' ? '正在克隆专用隔离库' : '正在切换连接至隔离库'}</span>
         </div>
-        <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+        <div className="mt-1 truncate font-mono text-[0.71875rem] text-muted-foreground">
           {branchIso.dbNames.join(' · ') || '进度见下方变更清单'}
         </div>
       </div>
@@ -1016,11 +1017,11 @@ function IsolationZoneContent({
   }
   if (branchIso.state === 'partial') {
     return (
-      <div className="rounded-xl border border-warn/60 bg-warn-soft/35 p-2.5 text-[12px]">
+      <div className="rounded-xl border border-warn/60 bg-warn-soft/35 p-2.5 text-xs">
         <div className="font-bold text-[hsl(var(--warn-ink))]">
           部分服务已隔离（{branchIso.isolatedProfiles.length}/{branchIso.effectiveProfiles.length}）
         </div>
-        <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+        <div className="mt-0.5 truncate font-mono text-[0.71875rem] text-muted-foreground">
           {branchIso.dbNames.join(' · ') || 'isolated-db'}
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1028,7 +1029,7 @@ function IsolationZoneContent({
             <button
               type="button"
               onClick={isolateAll}
-              className="rounded border border-warn/60 bg-background px-2 py-0.5 text-[11px] font-semibold text-[hsl(var(--warn-ink))]"
+              className="rounded border border-warn/60 bg-background px-2 py-0.5 text-[0.71875rem] font-semibold text-[hsl(var(--warn-ink))]"
             >
               补齐隔离
             </button>
@@ -1036,7 +1037,7 @@ function IsolationZoneContent({
           <button
             type="button"
             onClick={onRunAudit}
-            className="rounded border border-info/50 bg-info-soft px-2 py-0.5 text-[11px] font-semibold text-info"
+            className="rounded border border-info/50 bg-info-soft px-2 py-0.5 text-[0.71875rem] font-semibold text-info"
           >
             隔离审计
           </button>
@@ -1044,7 +1045,7 @@ function IsolationZoneContent({
             <button
               type="button"
               onClick={revertAll}
-              className="rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-[11px] font-semibold text-[hsl(var(--ok-ink))]"
+              className="rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-[0.71875rem] font-semibold text-[hsl(var(--ok-ink))]"
             >
               回切主库
             </button>
@@ -1055,21 +1056,21 @@ function IsolationZoneContent({
   }
   return (
     <div
-      className={`rounded-xl border bg-background p-2.5 text-[12px] ${
+      className={`rounded-xl border bg-background p-2.5 text-xs ${
         draftRevertCount > 0 ? 'border-dashed border-warn/65 bg-warn-soft/30' : 'border-ok/50'
       }`}
     >
       <div className="font-bold text-foreground">
         {draftRevertCount > 0 ? '专用隔离库 · 待保存回切主库' : '专用隔离库已生效'}
       </div>
-      <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+      <div className="mt-0.5 truncate font-mono text-[0.71875rem] text-muted-foreground">
         {branchIso.dbNames.join(' · ') || 'isolated-db'}
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         <button
           type="button"
           onClick={onRunAudit}
-          className="rounded border border-info/50 bg-info-soft px-2 py-0.5 text-[11px] font-semibold text-info"
+          className="rounded border border-info/50 bg-info-soft px-2 py-0.5 text-[0.71875rem] font-semibold text-info"
         >
           隔离审计
         </button>
@@ -1077,7 +1078,7 @@ function IsolationZoneContent({
           <button
             type="button"
             onClick={revertAll}
-            className="rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-[11px] font-semibold text-[hsl(var(--ok-ink))]"
+            className="rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-[0.71875rem] font-semibold text-[hsl(var(--ok-ink))]"
           >
             回切主库
           </button>
@@ -1113,7 +1114,10 @@ function FullscreenStageModal({
 
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/55 p-2 sm:p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-[260] flex items-center justify-center bg-[hsl(var(--surface-sunken)/0.82)] p-2 backdrop-blur-xs sm:p-4"
+      onClick={onClose}
+    >
       <div
         role="dialog"
         aria-modal="true"
@@ -1153,24 +1157,24 @@ function StageChrome({
     <section className="cds-surface-raised cds-hairline">
       <div className="flex flex-wrap items-center gap-2.5 border-b border-[hsl(var(--hairline))] px-4 py-2.5 sm:px-5">
         {headerLeft}
-        <span className="inline-flex max-w-full items-center gap-1 truncate rounded-md border border-info/45 bg-info-soft px-2 py-0.5 text-[11.5px] font-semibold text-info">
+        <span className="inline-flex max-w-full items-center gap-1 truncate rounded-md border border-info/45 bg-info-soft px-2 py-0.5 text-[0.71875rem] font-semibold text-info">
           <Layers className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{badgeText}</span>
         </span>
         {branchIso.state === 'done' ? (
-          <span className="rounded-md border border-ok/50 bg-ok-soft px-2 py-0.5 text-[11.5px] font-semibold text-[hsl(var(--ok-ink))]">
+          <span className="rounded-md border border-ok/50 bg-ok-soft px-2 py-0.5 text-[0.71875rem] font-semibold text-[hsl(var(--ok-ink))]">
             已隔离 · 统一战线
           </span>
         ) : null}
         {branchIso.state === 'partial' ? (
-          <span className="rounded-md border border-warn/60 bg-warn-soft px-2 py-0.5 text-[11.5px] font-semibold text-[hsl(var(--warn-ink))]">
+          <span className="rounded-md border border-warn/60 bg-warn-soft px-2 py-0.5 text-[0.71875rem] font-semibold text-[hsl(var(--warn-ink))]">
             部分隔离 {branchIso.isolatedProfiles.length}/{branchIso.effectiveProfiles.length}
           </span>
         ) : null}
         {draftActions.length > 0 ? (
           <span
             data-testid="draft-count-badge"
-            className="rounded-md border border-warn/60 bg-warn-soft px-2 py-0.5 text-[11.5px] font-semibold text-[hsl(var(--warn-ink))]"
+            className="rounded-md border border-warn/60 bg-warn-soft px-2 py-0.5 text-[0.71875rem] font-semibold text-[hsl(var(--warn-ink))]"
           >
             {draftActions.length} 项变更待保存
           </span>
@@ -1203,7 +1207,7 @@ function StageChrome({
           <Activity />
           压测
         </Button>
-        <span className="min-w-0 flex-1 text-[11.5px] leading-4 text-muted-foreground">{footerHint}</span>
+        <span className="min-w-0 flex-1 text-[0.71875rem] leading-4 text-muted-foreground">{footerHint}</span>
       </div>
     </section>
   );
@@ -1605,14 +1609,14 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
     >
       <div className="flex items-center gap-2.5 rounded-xl border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background px-3 py-2">
         <span
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-extrabold"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[0.71875rem] font-extrabold"
           style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
         >
           GW
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-bold text-foreground">公网入口网关</div>
-          <div className="truncate font-mono text-[11px] text-muted-foreground">{topo.entryHost}</div>
+          <div className="text-[0.8125rem] font-bold text-foreground">公网入口网关</div>
+          <div className="truncate font-mono text-[0.71875rem] text-muted-foreground">{topo.entryHost}</div>
         </div>
       </div>
 
@@ -1624,7 +1628,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               href={e.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border border-ok/45 bg-ok-soft px-2.5 text-[11.5px] font-medium text-[hsl(var(--ok-ink))]"
+              className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border border-ok/45 bg-ok-soft px-2.5 text-[0.71875rem] font-medium text-[hsl(var(--ok-ink))]"
             >
               <span className="truncate">{e.name}</span>
               <ExternalLink className="h-3.5 w-3.5 shrink-0" />
@@ -1640,7 +1644,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
         >
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="font-bold text-foreground">{site.title}</span>
-            <span className="text-[11px] text-muted-foreground">{site.subtitle}</span>
+            <span className="text-[0.71875rem] text-muted-foreground">{site.subtitle}</span>
           </div>
           {site.shell ? (
             <ServiceRuntimeCard
@@ -1730,14 +1734,14 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               type="button"
               data-testid="toggle-unref-infra"
               onClick={() => setExpandUnref((v) => !v)}
-              className="rounded border border-[hsl(var(--hairline-strong))] bg-background px-2 py-0.5 text-[11px] font-medium text-foreground"
+              className="rounded border border-[hsl(var(--hairline-strong))] bg-background px-2 py-0.5 text-[0.71875rem] font-medium text-foreground"
             >
               {expandUnref ? `收起未引用 (${topo.unreferencedInfra.length})` : `+${topo.unreferencedInfra.length} 未引用实例`}
             </button>
           ) : null}
         </div>
         {(expandUnref ? [...topo.referencedInfra, ...topo.unreferencedInfra] : topo.referencedInfra).length === 0 ? (
-          <div className="rounded-lg border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 py-3 text-center text-[11.5px] text-muted-foreground">
+          <div className="rounded-lg border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 py-3 text-center text-[0.71875rem] text-muted-foreground">
             本分支未引用共享基础设施
           </div>
         ) : (
@@ -1795,7 +1799,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               href={e.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex h-7 max-w-[160px] items-center gap-1 rounded-md border border-ok/45 bg-ok-soft px-2.5 text-[11.5px] font-medium text-[hsl(var(--ok-ink))] transition-colors hover:border-ok"
+              className="inline-flex h-7 max-w-[10rem] items-center gap-1 rounded-md border border-ok/45 bg-ok-soft px-2.5 text-[0.71875rem] font-medium text-[hsl(var(--ok-ink))] transition-colors hover:border-ok"
               title={`${e.name}：${e.url}`}
             >
               <span className="truncate">{e.name}</span>
@@ -1902,7 +1906,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
         style={{
           height: inModal ? undefined : `${viewportH}px`,
           backgroundImage: 'radial-gradient(hsl(var(--hairline)) 1px, transparent 1px)',
-          backgroundSize: '22px 22px',
+          backgroundSize: '1.375rem 1.375rem',
           cursor: dragging ? 'grabbing' : 'grab',
         }}
         className={`relative w-full select-none overflow-hidden ${inModal ? 'min-h-0 flex-1' : ''}`}
@@ -2149,17 +2153,17 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
             className="flex cursor-pointer items-center gap-2.5 rounded-xl border-[1.5px] bg-background px-3 shadow-sm"
           >
             <span
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-extrabold"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[0.71875rem] font-extrabold"
               style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
             >
               GW
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <span className="text-[13px] font-bold text-foreground">公网入口网关</span>
+                <span className="text-[0.8125rem] font-bold text-foreground">公网入口网关</span>
                 <span className="h-1.5 w-1.5 rounded-full bg-ok" />
               </div>
-              <div className="truncate font-mono text-[11px] text-muted-foreground" title={topo.entryHost}>
+              <div className="truncate font-mono text-[0.71875rem] text-muted-foreground" title={topo.entryHost}>
                 {topo.entryHost}
               </div>
             </div>
@@ -2216,11 +2220,11 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               onClick={() => setExpandUnref((v) => !v)}
               style={{
                 position: 'absolute',
-                left: layout.leftDataFrame.x + layout.leftDataFrame.w - 134,
+                left: layout.leftDataFrame.x + layout.leftDataFrame.w - (UNREF_TOGGLE_W + 10),
                 top: layout.leftDataFrame.y + 5,
-                width: 124,
+                width: UNREF_TOGGLE_W,
               }}
-              className="inline-flex h-6 items-center justify-center gap-1 rounded-md border border-[hsl(var(--hairline-strong))] bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:border-primary"
+              className="inline-flex h-6 items-center justify-center gap-1 rounded-md border border-[hsl(var(--hairline-strong))] bg-background px-2 text-[0.71875rem] font-medium text-foreground transition-colors hover:border-primary"
               title={topo.unreferencedInfra.map((u) => u.name || u.id).join('、')}
             >
               {expandUnref ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
@@ -2239,7 +2243,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                 top: layout.leftDataFrame.y + 38,
                 width: layout.leftDataFrame.w - 24,
               }}
-              className="rounded-lg border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 py-3.5 text-center text-[11.5px] text-muted-foreground"
+              className="rounded-lg border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 py-3.5 text-center text-[0.71875rem] text-muted-foreground"
             >
               本分支未引用共享基础设施
             </div>
@@ -2318,7 +2322,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               setPan({ x: desiredTx - centeredOffset.x, y: desiredTy - centeredOffset.y });
             }}
             title="缩略导览图：点击任意位置快速居中视口"
-            className="absolute bottom-2.5 right-2.5 z-20 hidden h-[72px] w-[124px] cursor-pointer overflow-hidden rounded-lg border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/92 shadow-md backdrop-blur sm:block"
+            className="absolute bottom-2.5 right-2.5 z-20 hidden h-[4.5rem] w-[7.75rem] cursor-pointer overflow-hidden rounded-lg border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/92 shadow-md backdrop-blur sm:block"
           >
             <svg viewBox={`0 0 ${layout.naturalW} ${layout.naturalH}`} className="h-full w-full">
               <rect
@@ -2558,14 +2562,14 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 rounded-xl border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background px-3.5 py-2 shadow-sm">
             <span
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[11px] font-extrabold"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[0.71875rem] font-extrabold"
               style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
             >
               GW
             </span>
             <div>
-              <div className="text-[13px] font-bold text-foreground">公网入口网关</div>
-              <div className="font-mono text-[11px] text-muted-foreground">{topo.entryHost}</div>
+              <div className="text-[0.8125rem] font-bold text-foreground">公网入口网关</div>
+              <div className="font-mono text-[0.71875rem] text-muted-foreground">{topo.entryHost}</div>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -2575,7 +2579,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                 href={e.url}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-ok/45 bg-ok-soft px-2.5 text-[11.5px] font-medium text-[hsl(var(--ok-ink))]"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-ok/45 bg-ok-soft px-2.5 text-[0.71875rem] font-medium text-[hsl(var(--ok-ink))]"
               >
                 <span>{e.name}</span>
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -2600,9 +2604,9 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           <div className="rounded-xl border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background p-3 text-xs shadow-sm">
-            <div className="flex items-center gap-2 text-[13px] font-bold">
+            <div className="flex items-center gap-2 text-[0.8125rem] font-bold">
               <span
-                className="inline-flex h-6 w-7 items-center justify-center rounded-md text-[11px] font-extrabold"
+                className="inline-flex h-6 w-7 items-center justify-center rounded-md text-[0.71875rem] font-extrabold"
                 style={{ background: tone('--badge-web'), color: 'hsl(var(--badge-ink))' }}
               >
                 PRJ
@@ -2610,7 +2614,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
               <span>项目主实例组</span>
             </div>
             <div
-              className={`mt-1 flex items-center gap-1.5 text-[11.5px] ${
+              className={`mt-1 flex items-center gap-1.5 text-[0.71875rem] ${
                 primaryFailedCount > 0 ? 'font-semibold text-destructive' : 'text-muted-foreground'
               }`}
             >
@@ -2649,14 +2653,14 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                 return (
                   <div
                     key={pid}
-                    className="flex h-6 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-2 text-[11.5px]"
+                    className="flex h-6 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-2 text-[0.71875rem]"
                   >
                     <span className={`h-1.5 w-1.5 rounded-full ${dotCls}`} />
                     <span className="min-w-0 flex-1 truncate font-mono">{pid}</span>
                     {services?.[pid]?.hostPort ? (
-                      <span className="font-mono text-[11px] text-muted-foreground">:{services[pid].hostPort}</span>
+                      <span className="font-mono text-[0.71875rem] text-muted-foreground">:{services[pid].hostPort}</span>
                     ) : st !== 'running' ? (
-                      <span className="font-mono text-[11px] text-muted-foreground">{st}</span>
+                      <span className="font-mono text-[0.71875rem] text-muted-foreground">{st}</span>
                     ) : null}
                   </div>
                 );
@@ -2675,9 +2679,9 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                   danger ? 'border-destructive/65' : 'border-info/55'
                 }`}
               >
-                <div className="flex items-center gap-2 text-[13px] font-bold">
+                <div className="flex items-center gap-2 text-[0.8125rem] font-bold">
                   <span
-                    className="inline-flex h-6 w-7 items-center justify-center rounded-md text-[11px] font-extrabold"
+                    className="inline-flex h-6 w-7 items-center justify-center rounded-md text-[0.71875rem] font-extrabold"
                     style={{ background: tone('--badge-api'), color: 'hsl(var(--badge-ink))' }}
                   >
                     PRJ
@@ -2705,7 +2709,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                         setWeightFor(k);
                         setWeightDraft(String(curW));
                       }}
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[0.71875rem] font-semibold ${
                         st.weightPending
                           ? 'border-warn/65 bg-warn-soft text-[hsl(var(--warn-ink))]'
                           : 'border-info/50 bg-info-soft text-info'
@@ -2724,7 +2728,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
-                <div className={`mt-1 flex items-center gap-1.5 text-[11.5px] ${danger ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
+                <div className={`mt-1 flex items-center gap-1.5 text-[0.71875rem] ${danger ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
                   {st.boot > 0 ? (
                     <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
                   ) : (
@@ -2758,11 +2762,11 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                     return (
                       <div
                         key={pid}
-                        className="flex h-6 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-2 text-[11.5px]"
+                        className="flex h-6 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-2 text-[0.71875rem]"
                       >
                         <span className={`h-1.5 w-1.5 rounded-full ${dotCls}`} />
                         <span className="min-w-0 flex-1 truncate font-mono">{pid}</span>
-                        <span className="font-mono text-[11px] text-muted-foreground">
+                        <span className="font-mono text-[0.71875rem] text-muted-foreground">
                           {m?.hostPort ? `:${m.hostPort}` : m?.id ?? '缺'}
                         </span>
                       </div>
@@ -2778,9 +2782,9 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
               key={a.key}
               className="rounded-xl border-[1.5px] border-dashed border-warn/70 bg-warn-soft/30 p-3 text-xs"
             >
-              <div className="flex items-center gap-2 text-[13px] font-bold text-[hsl(var(--warn-ink))]">
+              <div className="flex items-center gap-2 text-[0.8125rem] font-bold text-[hsl(var(--warn-ink))]">
                 <span
-                  className="inline-flex h-6 w-7 items-center justify-center rounded-md text-[11px] font-extrabold"
+                  className="inline-flex h-6 w-7 items-center justify-center rounded-md text-[0.71875rem] font-extrabold"
                   style={{ background: 'hsl(var(--warn))', color: 'hsl(var(--status-ink))' }}
                 >
                   PRJ
@@ -2799,11 +2803,11 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                 {profileIds.map((pid) => (
                   <div
                     key={pid}
-                    className="flex h-6 items-center gap-1.5 rounded-md border border-warn/40 bg-background/70 px-2 text-[11.5px] text-[hsl(var(--warn-ink))]"
+                    className="flex h-6 items-center gap-1.5 rounded-md border border-warn/40 bg-background/70 px-2 text-[0.71875rem] text-[hsl(var(--warn-ink))]"
                   >
                     <span className="h-1.5 w-1.5 rounded-full bg-warn" />
                     <span className="min-w-0 flex-1 truncate font-mono">{pid}</span>
-                    <span className="font-mono text-[11px]">待创建</span>
+                    <span className="font-mono text-[0.71875rem]">待创建</span>
                   </div>
                 ))}
               </div>
@@ -2814,18 +2818,18 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
             type="button"
             data-testid="add-project-group-btn"
             onClick={addGroup}
-            className="flex min-h-[168px] flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-info/50 bg-info-soft/40 p-4 text-xs font-semibold text-info transition-colors hover:border-info hover:bg-info-soft"
+            className="flex min-h-[10.5rem] flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-info/50 bg-info-soft/40 p-4 text-xs font-semibold text-info transition-colors hover:border-info hover:bg-info-soft"
           >
             <Plus className="h-5 w-5" />
             <span>新增整组副本</span>
-            <span className="text-[11.5px] font-normal text-muted-foreground">
+            <span className="text-[0.71875rem] font-normal text-muted-foreground">
               {profileIds.length} 个容器同步各起 1 个副本（进变更清单）
             </span>
           </button>
         </div>
 
         {/* 数据与统一战线隔离双栏 */}
-        <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1.35fr)_minmax(220px,0.85fr)]">
+        <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1.35fr)_minmax(13.75rem,0.85fr)]">
           <div className="rounded-xl border border-dashed border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/45 p-3">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-foreground">
@@ -2835,7 +2839,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                 <button
                   type="button"
                   onClick={() => setExpandUnref((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-md border border-[hsl(var(--hairline-strong))] bg-background px-2 py-1 text-[11.5px] font-medium text-foreground"
+                  className="inline-flex items-center gap-1 rounded-md border border-[hsl(var(--hairline-strong))] bg-background px-2 py-1 text-[0.71875rem] font-medium text-foreground"
                 >
                   {expandUnref ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                   {expandUnref ? `收起未引用 (${topo.unreferencedInfra.length})` : `+${topo.unreferencedInfra.length} 未引用实例`}
@@ -2843,7 +2847,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
               ) : null}
             </div>
             {shownInfra.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 py-3.5 text-center text-[11.5px] text-muted-foreground">
+              <div className="rounded-lg border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 py-3.5 text-center text-[0.71875rem] text-muted-foreground">
                 本分支未引用共享基础设施
               </div>
             ) : (
