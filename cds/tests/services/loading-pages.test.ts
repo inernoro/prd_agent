@@ -8,17 +8,16 @@
 
 import vm from 'node:vm';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { cdsHoleImage } from '../../src/shared/cds-hole.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { cdsHoleImage, cdsHoleImageHash, cdsHoleShaderHash, cdsHoleStyleHash } from '../../src/shared/cds-hole.js';
 import { buildHoleSvg, HOLE_CSS, HOLE_ICON } from '../../src/loading-pages/gem.js';
 import { describe, expect, it } from 'vitest';
 import { buildForwarderWaitingPageHtml, buildNginxWaitingHtml } from '../../src/loading-pages/index.js';
 import { buildForwarderWaitingPageHtml as legacyExport } from '../../src/forwarder/waiting-page.js';
 
-// Keep byte-level coverage without duplicating the base64 image four times.
-const imageHash = createHash('sha256').update(cdsHoleImage).digest('hex');
+// The generated module owns the image fingerprint. Snapshots lock the page markup.
 function snapshotHtml(html: string) {
-  return html.replaceAll(cdsHoleImage, '[V13 PNG sha256=' + imageHash + ']');
+  return html.replaceAll(cdsHoleImage, '[CDS brand PNG]');
 }
 
 describe('loading-pages SSOT', () => {
@@ -103,12 +102,28 @@ describe('loading-pages SSOT', () => {
 
 
 describe('V13 黑洞标识', () => {
-  it('两个站点图标和离线等待页均使用同一份着色器输出', () => {
+  it('浮窗源文件或导出图变化后必须同步静态标识', () => {
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+    const source = (name: string) => readFileSync(new URL('../../src/widget-v13/' + name, import.meta.url), 'utf8');
+    expect(digest(source('cds-hole.js')), 'pnpm -C cds brand:sync').toBe(cdsHoleShaderHash);
+    expect(digest(source('cds-panel.css')), 'pnpm -C cds brand:sync').toBe(cdsHoleStyleHash);
+    expect(digest(cdsHoleImage)).toBe(cdsHoleImageHash);
+    expect(cdsHoleImage).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
+  });
+
+  it('旧页面与控制台共用构建产物，不允许另外维护 favicon', () => {
     for (const dir of ['web/public', 'web-legacy']) {
-      const svg = readFileSync(new URL(`../../${dir}/favicon.svg`, import.meta.url), 'utf8');
-      expect(svg).toContain(cdsHoleImage);
-      expect(svg).not.toContain('<polygon');
+      expect(existsSync(new URL(`../../${dir}/favicon.svg`, import.meta.url))).toBe(false);
     }
+    for (const page of ['cds-settings', 'index', 'login-gh', 'project-list', 'settings']) {
+      const html = readFileSync(new URL(`../../web-legacy/${page}.html`, import.meta.url), 'utf8');
+      expect(html).toContain('href="../web/dist/favicon.svg"');
+    }
+  });
+
+  it('离线等待页和执行器不依赖控制面静态目录', () => {
+    const executor = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
+    expect(executor).toContain('${HOLE_ICON}');
     expect(buildHoleSvg(40)).toContain('width="40" height="40"');
     expect(buildHoleSvg(40)).toContain(cdsHoleImage);
     expect(HOLE_CSS).toContain('@media(prefers-reduced-motion:reduce){.cds-black-hole{animation:none}}');
