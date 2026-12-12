@@ -1,12 +1,19 @@
 {
  "policy": "local-prototype-v1",
  "status": "passed",
- "binding": "dd8f48ad8fd6ee22f96a813b6388b428051e6cc45591b8c775ef1818544731e3",
- "runAt": "2026-12-12T16:50:04.636Z",
+ "binding": "9bc3489a53ac84770ca01667fbc70cc6c7a166be8f9178d820e9681633476091",
+ "runAt": "2026-12-12T17:53:35.234Z",
  "runner": "cds/src/services/design-handoff-browser.ts",
  "cases": [
   {
-   "caseId": "hub-tier-filter",
+   "caseId": "canvas-panorama-and-scroll",
+   "status": "passed",
+   "ruleIds": [
+    "A-13"
+   ]
+  },
+  {
+   "caseId": "hub-hidden-meta-gov-and-filter",
    "status": "passed",
    "ruleIds": [
     "A-07"

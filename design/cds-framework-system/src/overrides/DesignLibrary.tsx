@@ -235,7 +235,7 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
   return <>
     <div className="dw-library-bar dw-row">
       <div className="dw-row dw-library-scope">
-        <h1>{frameworkList ? '设计框架与三级约束体系' : module?.name ?? (query.group ? folderTitle(query.group) : '设计')}</h1>
+        <h1>{frameworkList ? '设计框架' : module?.name ?? (query.group ? folderTitle(query.group) : '设计')}</h1>
         {frameworkList && (
           <button type="button" className="ep-button" onClick={() => onChange({ view: '', framework: '' })}>
             返回设计库
@@ -277,11 +277,11 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
     {frameworksOpen && !frameworkList && <>
       <div className="dw-fw-scrim" aria-hidden="true" onClick={() => setFrameworksOpen(false)} />
       <aside className="dw-fw-drawer" role="dialog" aria-modal="true" aria-label="框架">
-        <header><h2>框架与三级约束<small>{visibleFrameworks.length}</small></h2>
+        <header><h2>设计框架<small>{visibleFrameworks.length}</small></h2>
           <button type="button" className="ep-button ep-icon-button" aria-label="关闭" onClick={() => setFrameworksOpen(false)}><X /></button></header>
-        <p className="dw-muted">每套框架内含四大支柱（原则架构 · 设计规范 · 组件标本 · 通用状态），外层支持严格 / 标准 / 宽松三级约束。</p>
+        <p className="dw-muted">每套框架内含四张完整规范画板（00 原则架构 · 01 设计规范 · 02 组件 · 03 通用状态），支持全屏全景展开阅读。</p>
         <div className="dw-fw-drawer-list">{frameworkTiles('drawer')}</div>
-        <button type="button" className="ep-link" onClick={() => { setFrameworksOpen(false); onChange({ view: 'frameworks', framework: '', frameworkFilter: '' }); }}>打开框架与三级约束总览</button>
+        <button type="button" className="ep-link" onClick={() => { setFrameworksOpen(false); onChange({ view: 'frameworks', framework: '', frameworkFilter: '' }); }}>打开设计框架总览</button>
         <div className="dw-fw-ways"><Link className="ep-link" to={designWayLibraryPath(workspace.projectId)} onClick={() => setFrameworksOpen(false)}>验收方式</Link></div>
       </aside>
     </>}

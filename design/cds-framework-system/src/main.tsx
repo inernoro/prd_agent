@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ConsoleLayout } from '@/components/layout/AppShell';
 import { DesignWorkspacePage } from '@/pages/DesignWorkspacePage';
+import { FrameworkFullscreenCanvas } from '@/pages/design-workspace/DesignFramework';
 import '@/index.css';
 import { createFrameworkDemoWorkspace, DEMO_TIME, PROJECT_ID } from './fixtures';
 
@@ -153,12 +154,28 @@ function installMocks() {
   window.EventSource = PreviewEventSource as unknown as typeof EventSource;
 }
 
-const DEFAULT_ROUTE = `/design?project=${PROJECT_ID}&view=frameworks`;
+const DEFAULT_ROUTE = `/design?project=${PROJECT_ID}&framework=FW-CDS-UI&mode=canvas`;
 
 function resolveInitialRoute(): string {
   const raw = (window.location.hash || window.__CDS_SCREEN__ || '').replace(/^#/, '');
   if (raw.startsWith('/design')) return raw;
   return DEFAULT_ROUTE;
+}
+
+function PrototypeRouterView() {
+  const location = useLocation();
+  const isCanvas = new URLSearchParams(location.search).get('mode') === 'canvas';
+  if (isCanvas) {
+    return <FrameworkFullscreenCanvas />;
+  }
+  return (
+    <Routes>
+      <Route element={<ConsoleLayout />}>
+        <Route path="/design" element={<DesignWorkspacePage />} />
+        <Route path="*" element={<Navigate to={DEFAULT_ROUTE} replace />} />
+      </Route>
+    </Routes>
+  );
 }
 
 function HashBridge() {
@@ -203,12 +220,7 @@ if (root) {
   createRoot(root).render(
     <MemoryRouter initialEntries={[resolveInitialRoute()]}>
       <HashBridge />
-      <Routes>
-        <Route element={<ConsoleLayout />}>
-          <Route path="/design" element={<DesignWorkspacePage />} />
-          <Route path="*" element={<Navigate to={DEFAULT_ROUTE} replace />} />
-        </Route>
-      </Routes>
+      <PrototypeRouterView />
     </MemoryRouter>,
   );
 }
