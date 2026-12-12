@@ -285,11 +285,23 @@ export class HostedSso {
 
   async authorized(site: Site, token: string | null): Promise<Identity | null> {
     const identity = await this.auth.validateSession(token, { renew: false });
+    return this.authorizedIdentity(site, identity);
+  }
+
+  private authorizedIdentity(site: Site, identity: Identity | null): Identity | null {
     const live = this.site(site.id);
     if (!identity || live?.revision !== site.revision || live.deniedUserIds.includes(identity.user.id)) return null;
     const project = this.state.getProject(site.projectId);
     if (!supportsHumanProjectGrant(project) || !canHumanAccessProject({ cdsUser: identity.user, cdsSession: identity.session }, this.state, site.projectId)) return null;
     return identity;
+  }
+
+  // Only give a registered preview the next action. Never distinguish a
+  // system session from a signed-in account without a project grant.
+  async panelSession(site: Site, token: string | null, hasSystemSession: () => boolean) {
+    const identity = await this.auth.validateSession(token, { renew: false });
+    if (this.authorizedIdentity(site, identity)) return { ready: true };
+    return identity || hasSystemSession() ? { ready: false, switchAccount: true } : { ready: false };
   }
 
   async browser(cookie: string | undefined): Promise<{ accounts: BrowserAccounts; newCookie?: string } | undefined> {

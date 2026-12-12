@@ -5,6 +5,20 @@ const v13PanelSource = readFileSync(new URL('./widget-v13/cds-panel.js', import.
 const v13HoleSource = readFileSync(new URL('./widget-v13/cds-hole.js', import.meta.url), 'utf8');
 const v13Styles = readFileSync(new URL('./widget-v13/cds-panel.css', import.meta.url), 'utf8');
 const v13IntegrationStyles = `
+.cds-bar { max-width:calc(100vw - 24px); flex-wrap:wrap; }
+.cds[data-h="right"] .cds-bar { justify-content:flex-end; }
+.cds-account-tip {
+  position:absolute; left:0; bottom:calc(100% + 10px); width:min(300px,calc(100vw - 24px));
+  padding:14px 16px; background:var(--bg); color:var(--ink); border:1px solid var(--line);
+  border-radius:14px; box-shadow:0 6px 20px rgba(0,0,0,.18); overflow-wrap:anywhere;
+}
+.cds[data-h="right"] .cds-account-tip { left:auto; right:0; }
+.cds[data-v="top"] .cds-account-tip { bottom:auto; top:calc(100% + 10px); }
+.cds.open .cds-account-tip { display:none; }
+.cds-account-tip p { margin:0 0 12px; }
+.cds-account-tip footer { display:flex; align-items:center; justify-content:flex-end; gap:14px; }
+.cds-account-tip button { min-height:32px; }
+.cds-account-tip button:first-child { color:var(--dim); }
 .cds-panel { overflow-y: auto; overscroll-behavior: contain; }
 .cds-log-source { max-width: 100%; padding: 4px 8px; margin: 2px 0; color: var(--ink); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; font: inherit; }
@@ -302,6 +316,10 @@ ${v13PanelSource}
   var expanded=false;
   var siteLoginEntry;
   var siteSignInEnabled=false;
+  var siteAccountAction='';
+  var siteAccountLogin='';
+  var accountTip='';
+  var offeredAccount='';
   var siteSignInCheck=0;
   var siteSignInPending=false;
   var siteSignInRefresh=false;
@@ -791,21 +809,33 @@ ${v13PanelSource}
     siteLoginEntry=entry;
     var check=++siteSignInCheck;
     siteSignInPending=Boolean(entry);
-    if(changed&&siteSignInEnabled){
+    if(changed&&(siteSignInEnabled||siteAccountAction)){
       siteSignInEnabled=false;
+      siteAccountAction=siteAccountLogin=accountTip='';
       render();
     }
     if(!entry)return;
     function isCurrent(){return root.isConnected&&check===siteSignInCheck&&authEntry()===entry;}
     var status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
-    var session=status&&status.enabled&&typeof status.sessionCheckUrl==='string'
-      ?await readSiteSignInStatus(status.sessionCheckUrl,'include','ready',isCurrent):null;
+    var authority=null;
+    if(status&&status.enabled&&typeof status.sessionCheckUrl==='string'){
+      try{
+        var endpoint=new URL(status.sessionCheckUrl);
+        if(endpoint.protocol==='https:'&&!endpoint.username&&!endpoint.password&&endpoint.pathname==='/api/hosted-sso/panel/session')authority=endpoint;
+      }catch(_invalid){}
+    }
+    var session=authority?await readSiteSignInStatus(authority.href,'include','ready',isCurrent):null;
     if(!root.isConnected||check!==siteSignInCheck)return;
     siteSignInPending=false;
     if(authEntry()!==entry)return checkSiteSignIn();
     if(siteSignInRefresh)return checkSiteSignIn(true);
     var enabled=Boolean(session&&session.ready===true);
-    if(enabled===siteSignInEnabled)return;
+    // A recovery action never enables login or account binding.
+    var action=!authority||enabled?'':!session?'retry':session.switchAccount===true?'switch':'login';
+    siteAccountLogin=authority?authority.origin+'/login?choose_account=1':'';
+    if(enabled===siteSignInEnabled&&action===siteAccountAction)return;
+    siteAccountAction=action;
+    accountTip='';
     siteSignInEnabled=enabled;
     render();
   }
@@ -847,12 +877,14 @@ ${v13PanelSource}
   }
   function projectAccountChanged(event){
     var next=event.detail;
-    if(!next||!['ready','reauth','linked','busy','confirm','hidden'].includes(next.state))return;
+    if(!next||!['ready','reauth','linked','busy','confirm','hidden','ineligible'].includes(next.state))return;
     var account=typeof next.account==='string'?next.account.slice(0,120):'';
     var notice=typeof next.notice==='string'?next.notice.slice(0,160):'';
     var cdsAccount=typeof next.cdsAccount==='string'?next.cdsAccount.slice(0,120):'';
-    if(projectAccount.state===next.state&&projectAccount.account===account&&projectAccount.notice===notice&&projectAccount.cdsAccount===cdsAccount)return;
-    projectAccount={state:next.state,account:account,notice:notice,cdsAccount:cdsAccount};
+    var linked=next.state==='linked'||next.linked===true;
+    if(projectAccount.linked===linked&&projectAccount.state===next.state&&projectAccount.account===account&&projectAccount.notice===notice&&projectAccount.cdsAccount===cdsAccount)return;
+    accountTip='';
+    projectAccount={state:next.state,account:account,notice:notice,cdsAccount:cdsAccount,linked:linked};
     updateAccountConsent();
     checkSiteSignIn();
     render();
@@ -860,9 +892,17 @@ ${v13PanelSource}
 
   function recheckSiteSignIn(){checkSiteSignIn(true);probeProjectAccount();}
 
+  function resumeSiteSignIn(){if(document.visibilityState==='visible')recheckSiteSignIn();}
+
   function siteActionLabel(){
+    var binding=siteLoginEntry==='bind';
+    if(binding&&projectAccount.state==='ineligible')return '需使用个人项目账号';
+    if(siteAccountAction==='retry')return '重新检查 CDS 登录';
+    if(siteAccountAction==='switch')return binding?'切换个人账号绑定':'切换个人账号';
+    if(siteAccountAction==='login')return binding?'登录 CDS 后绑定':'登录 CDS';
     if(siteLoginEntry!=='bind')return '一键登录';
     if(projectAccount.state==='busy')return '正在绑定…';
+    if(projectAccount.linked)return '已绑定 · 管理';
     if(projectAccount.state==='reauth')return '验证身份后绑定';
     return '绑定当前账号';
   }
@@ -872,11 +912,55 @@ ${v13PanelSource}
     return Boolean(document.querySelector('a[data-cds-login-entry][data-cds-project-account-selector][href]'));
   }
 
-  function signInToPreview(choose){
+  function openPersonalLogin(){
+    if(siteAccountLogin)window.open(siteAccountLogin,'_blank','noopener,noreferrer');
+  }
+
+  function syncAccountTip(){
+    var tip=v13Root.querySelector('.cds-account-tip');
+    if(siteLoginEntry!=='bind'||(!siteAccountAction&&!siteSignInEnabled))accountTip='';
+    if(siteSignInEnabled&&siteLoginEntry==='bind'&&projectAccount.state==='ready'&&!projectAccount.linked&&
+        !projectAccount.notice&&projectAccount.account&&offeredAccount!==projectAccount.account){
+      offeredAccount=projectAccount.account;
+      // One prompt per browser tab and project account. Do not persist credentials or a grant.
+      var key='cds:binding-offered:'+projectId+':'+offeredAccount;
+      try{
+        if(!sessionStorage.getItem(key)){
+          sessionStorage.setItem(key,'1');
+          accountTip='offer';
+        }
+      }catch(_storage){accountTip='offer';}
+    }
+    if(!accountTip){tip.hidden=true;return;}
+    var manage=accountTip==='manage',blocked=accountTip==='blocked';
+    tip.querySelector('p').textContent=blocked?'此项目账号不支持绑定。请退出项目，用个人账号登录后再试。':
+      manage?'项目账号 '+projectAccount.account+' 已设置快捷登录。你可以切换 CDS 账号，再确认新的绑定。':
+      '将当前项目账号 '+projectAccount.account+' 保存为 CDS 快捷登录账号？';
+    tip.querySelector('[data-dismiss]').textContent=accountTip==='offer'?'暂不绑定':'关闭';
+    tip.querySelector('[data-switch]').hidden=!manage;
+    var bind=tip.querySelector('[data-accept]');
+    bind.hidden=blocked;
+    bind.textContent=manage?'确认当前组合':'绑定账号';
+    tip.hidden=false;
+  }
+
+  function signInToPreview(choose,confirmed){
     var entry=authEntry();
-    if(!siteSignInEnabled||!entry||entry!==siteLoginEntry)return;
+    if(!entry||entry!==siteLoginEntry)return;
+    if(entry==='bind'&&v13Root?.classList.contains('open'))v13Root.querySelector('.cds-open').click();
+    if(entry==='bind'&&projectAccount.state==='ineligible'){
+      accountTip='blocked';render();return;
+    }
+    if(siteAccountAction==='retry'){recheckSiteSignIn();return;}
+    if(siteAccountAction){openPersonalLogin();return;}
+    if(!siteSignInEnabled)return;
     if(entry==='bind'){
-      if(projectAccount.state!=='busy')document.dispatchEvent(new Event('cds:account-link-start'));
+      if(projectAccount.state==='busy'||projectAccount.state==='confirm')return;
+      if(projectAccount.linked&&!confirmed&&v13Panel){
+        accountTip='manage';render();return;
+      }
+      accountTip='';
+      document.dispatchEvent(new Event('cds:account-link-start'));
       return;
     }
     var login=new URL(entry);
@@ -977,6 +1061,7 @@ ${v13PanelSource}
   probeProjectAccount();
   window.addEventListener('focus',recheckSiteSignIn);
   window.addEventListener('pageshow',recheckSiteSignIn);
+  document.addEventListener('visibilitychange',resumeSiteSignIn);
   checkSiteSignIn();
   if(window.visualViewport){
     var refreshVisualViewport=function(){if(expanded)setWidgetPosition(pos.x,pos.y);else scheduleWidgetAvoidance();};
@@ -1252,6 +1337,37 @@ ${v13PanelSource}
   function fitV13Panel(root){
     var panel=root.querySelector('.cds-panel');
     var viewport=window.visualViewport;
+    var dx=0,dy=0;
+    function avoidAccountControls(bounds,top,bottom){
+      // Keep the user's anchor intact. Temporarily shift the entire bar when
+      // its wider account buttons would cover sign-in or the account menu.
+      var left=(viewport?.offsetLeft||0)+8,right=left+(viewport?.width||window.innerWidth)-16;
+      var x=bounds.left-dx,y=bounds.top-dy,w=bounds.width,h=bounds.height;
+      var tip=root.querySelector('.cds-account-tip');
+      if(tip&&!tip.hidden&&tip.offsetWidth){
+        var rect=tip.getBoundingClientRect();
+        x=Math.min(x,rect.left-dx);y=Math.min(y,rect.top-dy);
+        w=Math.max(bounds.right,rect.right)-dx-x;h=Math.max(bounds.bottom,rect.bottom)-dy-y;
+      }
+      var nx=Math.max(left,Math.min(x,right-w));
+      var ny=Math.max(top+8,Math.min(y,bottom-h-8));
+      if(siteLoginEntry&&!root.classList.contains('open')){
+        var obstacles=Array.from(document.querySelectorAll('[role="menu"],button[type="submit"],input[type="submit"]'))
+          .map(visibleObstacle).filter(Boolean);
+        var positions=[[nx,ny],[left,bottom-h-8],[right-w,bottom-h-8],[left,top+8],[right-w,top+8]];
+        var pos=positions.find(function(point){
+          return obstacles.every(function(r){
+            return point[0]+w+6<=r.left||point[0]>=r.right+6||point[1]+h+6<=r.top||point[1]>=r.bottom+6;
+          });
+        });
+        if(pos){nx=pos[0];ny=pos[1];}
+      }
+      var nextX=Math.round(nx-x),nextY=Math.round(ny-y);
+      if(nextX===dx&&nextY===dy)return bounds;
+      dx=nextX;dy=nextY;
+      root.style.translate=dx||dy?dx+'px '+dy+'px':'';
+      return root.getBoundingClientRect();
+    }
     function fit(){
       var bounds=root.getBoundingClientRect();
       var previous=parseFloat(root.style.marginBottom)||0;
@@ -1272,6 +1388,7 @@ ${v13PanelSource}
       }
       var top=viewport?.offsetTop||0;
       var bottom=top+(viewport?.height||window.innerHeight);
+      bounds=avoidAccountControls(bounds,top,bottom);
       var space=root.dataset.v==='top'?bottom-bounds.bottom:bounds.top-top;
       panel.style.maxHeight=Math.max(0,Math.floor(space-18))+'px';
     }
@@ -1279,7 +1396,8 @@ ${v13PanelSource}
     var move=new MutationObserver(fit);
     var cleanup=new AbortController();
     resize.observe(root);
-    move.observe(root,{attributes:true,attributeFilter:['style','data-v']});
+    resize.observe(root.querySelector('.cds-account-tip'));
+    move.observe(root,{attributes:true,attributeFilter:['style','data-v','class']});
     window.addEventListener('resize',fit,{signal:cleanup.signal});
     viewport?.addEventListener('resize',fit,{signal:cleanup.signal});
     viewport?.addEventListener('scroll',fit,{signal:cleanup.signal});
@@ -1378,6 +1496,16 @@ ${v13PanelSource}
         button.addEventListener('click',function(){signInToPreview(action[1]);});
         accountBar.append(button);
       });
+      var tip=document.createElement('aside');
+      tip.className='cds-account-tip';
+      tip.setAttribute('aria-label','快捷登录设置');
+      tip.setAttribute('aria-live','polite');
+      tip.hidden=true;
+      tip.innerHTML='<p></p><footer><button type="button" data-dismiss></button><button type="button" data-switch>切换 CDS 账号</button><button type="button" class="cds-cta" data-accept></button></footer>';
+      tip.querySelector('[data-dismiss]').onclick=function(){accountTip='';render();};
+      tip.querySelector('[data-switch]').onclick=openPersonalLogin;
+      tip.querySelector('[data-accept]').onclick=function(){signInToPreview(false,true);};
+      v13Root.appendChild(tip);
       v13Layout=fitV13Panel(v13Root);
       v13Root.querySelector('.cds-seg').addEventListener('click',setV13Links);
       var log=v13Root.querySelector('.cds-log');
@@ -1449,10 +1577,12 @@ ${v13PanelSource}
       v13Payload=key;
     }
     var bindButton=v13Root.querySelector('[data-cds-project-account="bind"]');
-    bindButton.hidden=!siteSignInEnabled||siteLoginEntry!=='bind';
+    bindButton.hidden=!(siteSignInEnabled&&siteLoginEntry==='bind'||siteAccountAction)||projectAccount.state==='confirm';
     bindButton.disabled=projectAccount.state==='busy';
     bindButton.textContent=siteActionLabel();
-    bindButton.title=projectAccount.notice||projectAccount.account;
+    bindButton.title=siteAccountAction==='switch'?'请使用有项目权限的个人 CDS 账号':
+      siteAccountAction==='login'?'登录个人 CDS 账号后，回到此页继续':projectAccount.notice||projectAccount.account;
+    syncAccountTip();
     var accountChoice=v13Root.querySelector('[data-cds-project-account="choose"]');
     accountChoice.hidden=!canChooseProjectAccount();
     accountChoice.textContent='切换项目账号';
@@ -1527,9 +1657,9 @@ ${v13PanelSource}
   // ── Render ──
   function render(){
     var h='';
-    var badgeActionsClass='cds-badge-actions'+(siteSignInEnabled?' has-site-login':'');
+    var badgeActionsClass='cds-badge-actions'+(siteSignInEnabled||siteAccountAction?' has-site-login':'');
     var chooseButton=siteSignInEnabled&&canChooseProjectAccount()?'<button class="cds-login-button" type="button" data-action="site-switch-account">切换项目账号</button>':'';
-    var loginButton=siteSignInEnabled?'<button class="cds-login-button" type="button" data-action="site-sign-in" title="'+escapeWidgetHtml(projectAccount.notice||projectAccount.account)+'">'+ICON_LOGIN+escapeWidgetHtml(siteActionLabel())+'</button>':'';
+    var loginButton=siteSignInEnabled||siteAccountAction?'<button class="cds-login-button" type="button" data-action="site-sign-in" title="'+escapeWidgetHtml(projectAccount.notice||projectAccount.account)+'">'+ICON_LOGIN+escapeWidgetHtml(siteActionLabel())+'</button>':'';
     loginButton+=chooseButton;
     // 同步（自动更新）进行中或失败时不许缩成圆钮：缩了就看不见转圈、进度轨和失败态，
     // 用户会以为什么都没发生；同步结束（visible 归位）后下一次渲染自然回到紧凑态。
@@ -1815,6 +1945,7 @@ ${v13PanelSource}
       closeAccountConsent();
       window.removeEventListener('focus',recheckSiteSignIn);
       window.removeEventListener('pageshow',recheckSiteSignIn);
+      document.removeEventListener('visibilitychange',resumeSiteSignIn);
       if(avoidanceFrame)cancelAnimationFrame(avoidanceFrame);
       document.removeEventListener('scroll',scheduleWidgetAvoidance,true);
       if(window.visualViewport){window.visualViewport.removeEventListener('resize',refreshVisualViewport);window.visualViewport.removeEventListener('scroll',refreshVisualViewport);}
