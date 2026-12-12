@@ -1,4 +1,5 @@
 import { notificationFunction } from './shared/notification-templates.js';
+import { HOLE_ICON } from './loading-pages/gem.js';
 import { NotificationReportRecorder, systemForProject } from './services/notification-report.js';
 import type { AlarmEvent } from './services/alarm-route.js';
 import { BranchLifecycleService, stopBranchForLifecycle } from './services/branch-lifecycle.js';
@@ -6127,7 +6128,7 @@ if (mode === 'executor') {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CDS Executor · ${hostname}</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=hole">
+${HOLE_ICON}
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0d1117;color:#c9d1d9;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}

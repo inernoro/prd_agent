@@ -4,7 +4,7 @@ exports[`loading-pages SSOT > forwarder 等待页：关键结构锚点不漂移 
 "<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" type="image/png" href="[V13 PNG sha256=d20f12e622ee456e5e4c30a301ac533363b8293b60d255fb705dfbe112ee8822]">
+<link rel="icon" type="image/png" href="[CDS brand PNG]">
 <title>分支环境正在构建</title>
 <style>
 *{box-sizing:border-box}html,body{min-height:100%}
@@ -36,7 +36,7 @@ h1{margin:0 0 22px;font-size:clamp(44px,6vw,86px);line-height:.96;letter-spacing
 <body>
 <div class="grid" aria-hidden="true"></div><div class="shade" aria-hidden="true"></div>
 <main class="shell"><section class="content">
-  <div class="brand-row" aria-hidden="true"><svg class="cds-black-hole" width="64" height="64" viewBox="0 0 192 192" role="img" aria-label="CDS"><image width="192" height="192" href="[V13 PNG sha256=d20f12e622ee456e5e4c30a301ac533363b8293b60d255fb705dfbe112ee8822]"/></svg></div>
+  <div class="brand-row" aria-hidden="true"><svg class="cds-black-hole" width="64" height="64" viewBox="0 0 192 192" role="img" aria-label="CDS"><image width="192" height="192" href="[CDS brand PNG]"/></svg></div>
   <div class="eyebrow">CDS Waiting Room</div>
   <h1>分支环境正在构建</h1>
   <p class="desc">CDS 正在同步分支、启动容器并等待服务健康检查通过。服务稳定后会自动进入真实页面。</p>
@@ -87,7 +87,7 @@ exports[`loading-pages SSOT > nginx 等待页：单主题 token 块不再携带�
 "<!DOCTYPE html>
 <html lang="zh"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" type="image/png" href="[V13 PNG sha256=d20f12e622ee456e5e4c30a301ac533363b8293b60d255fb705dfbe112ee8822]">
+<link rel="icon" type="image/png" href="[CDS brand PNG]">
 <title>CDS 自升级中</title>
 <style>
 :root{
@@ -142,7 +142,7 @@ h1{font-size:28px;font-weight:750;color:var(--text-primary);letter-spacing:.1px;
 <div class="shape-grid-vignette" aria-hidden="true"></div>
 <div class="card">
   <div class="header">
-    <svg class="cds-black-hole" width="36" height="36" viewBox="0 0 192 192" role="img" aria-label="CDS"><image width="192" height="192" href="[V13 PNG sha256=d20f12e622ee456e5e4c30a301ac533363b8293b60d255fb705dfbe112ee8822]"/></svg>
+    <svg class="cds-black-hole" width="36" height="36" viewBox="0 0 192 192" role="img" aria-label="CDS"><image width="192" height="192" href="[CDS brand PNG]"/></svg>
     <h1>CDS 自升级中</h1>
   </div>
   <div class="subtitle">控制面正在重启，分支预览几秒后自动恢复</div>
