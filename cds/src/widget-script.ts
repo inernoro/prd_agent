@@ -1066,6 +1066,7 @@ ${v13PanelSource}
       ||(dispatch&&['building','starting','restarting'].includes(runtimeStatus)))return stage('deploying','正在部署','正在部署','active');
     if(runtimeStatus==='running'&&runningSha===target)return stage('deployed','部署完成','部署完成','done');
     if(deployment==='running'&&runtimeStatus==='error')return stage('deploy_failed','预览运行异常','运行异常','failed','可展开服务日志查看原因。');
+    if(deployment==='running'&&runtimeStatus==='running')return stage('deployed_unverified','部署完成','部署完成','done','运行版本待确认');
     if(deployment==='running')return stage('confirming','部署完成，运行版本待确认','版本待确认','active');
     if(ci==='ready')return stage('await_deploy','CI 构建完成，等待部署','等待部署','active');
     return stage('pushed','已推送','已推送','active');
@@ -1289,7 +1290,8 @@ ${v13PanelSource}
       }catch(_error){}
     }
     var failedPhase=['deploy_failed','deploy_cancelled','compile_failed','code_failed','cds_interrupted','cds_failed'].includes(phase);
-    var stage=phase==='confirming'?'deployed':failedPhase?'build_failed'
+    var deploymentVersionUnverified=phase==='deployed_unverified';
+    var stage=phase==='confirming'||deploymentVersionUnverified?'deployed':failedPhase?'build_failed'
       :phase==='await_deploy'||phase==='restarting'?'deploying':phase==='local_building'?'building':phase;
     var length=7;
     if(visible.running&&visible.running!==visible.target){
@@ -1298,7 +1300,7 @@ ${v13PanelSource}
     var timing=v13PhaseTiming(facts,visible);
     var connectionNotice=stale?'CDS 状态暂未同步，以下是上次确认的进度。':'';
     var details=[connectionNotice||v13DeployNotice||v13PushNotice,visible.fast?'极速版 · GitHub Actions':'',visible.message].filter(Boolean).join(' · ');
-    var payload={project:projectId,branch:deliveryFacts.branch||BRANCH_NAME,stage:stage,since:visible.since||timing.since,
+    var payload={project:projectId,branch:deliveryFacts.branch||BRANCH_NAME,stage:stage,since:visible.since||timing.since,deploymentVersionUnverified:deploymentVersionUnverified,
       target:{sha:visible.target.slice(0,length),msg:details},running:{sha:visible.running?.slice(0,length)||'待确认'},
       ciUrl:ciUrl,links:{monitor:'',report:''},log:[timing.summary,v13Log].filter(Boolean).join('\\n\\n'),onLoginPage:Boolean(loginEntry()),sessionValid:siteSignInEnabled};
     var key=JSON.stringify([phase,payload]);

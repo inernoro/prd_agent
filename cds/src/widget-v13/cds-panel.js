@@ -6,6 +6,7 @@
    panel.update({
      project, branch,                       // branch 可以为空（没有分支上下文）
      stage,                                 // pushed | ci_wait | building | build_failed | deploying | deployed
+     deploymentVersionUnverified,           // 部署有完成回执，但尚无可确认的统一运行版本，可选
      since,                                 // 进入当前阶段的时间戳（毫秒），可选，用来显示已用时长
      target:  { sha, msg },                 // 这次要部署的提交；msg 是提交说明，可选
      running: { sha },                      // 预览里实际在跑的提交，只在确认新版本运行后才由调用方更新
@@ -195,10 +196,11 @@ function mountCdsPanel(host, on = {}) {
     s = next;
     const t = s.target.sha, r = s.running.sha;
     if (loaded === undefined) loaded = r;                      // 页面打开时在跑的版本
-    // 新版本确认在运行之前，「部署完成」仍按部署中显示，运行版本也不动
-    const confirmed = r === t, confirming = s.stage === 'deployed' && !confirmed;
+    const confirmed = r === t;
+    const completedUnverified = s.stage === 'deployed' && s.deploymentVersionUnverified && !confirmed;
+    const confirming = s.stage === 'deployed' && !confirmed && !completedUnverified;
     const stage = confirming ? 'deploying' : s.stage;
-    const stale = stage === 'deployed' && r !== loaded;        // 新版本已经在跑，但眼前的页面还是旧的
+    const stale = stage === 'deployed' && confirmed && r !== loaded;        // 新版本已经在跑，但眼前的页面还是旧的
     const first = !root.dataset.stage, changed = root.dataset.stage !== stage;
     const f = confirming ? .88 : STAGE[stage][1];
     label = stale ? '新版本已上线' : STAGE[stage][0];
@@ -216,7 +218,8 @@ function mountCdsPanel(host, on = {}) {
       building:     [code(t), ' 正在构建，预览仍是 ', code(r)],
       build_failed: [code(t), ' 没能上线，预览仍是 ', code(r)],
       deploying:    confirming ? [code(t), ' 已部署，正在确认它跑起来了'] : [code(t), ' 正在部署，预览仍是 ', code(r)],
-      deployed:     stale ? [code(t), ' 已在运行，这个页面还是旧的'] : [code(t), ' 正在运行，已是最新提交']
+      deployed:     completedUnverified ? [code(t), ' 已完成部署，运行版本待确认']
+        : stale ? [code(t), ' 已在运行，这个页面还是旧的'] : [code(t), ' 正在运行，已是最新提交']
     }[stage]);
     clock();
 
@@ -227,7 +230,7 @@ function mountCdsPanel(host, on = {}) {
     $('.cds-from').textContent = r;
     $('.cds-to').textContent = t;
     host.querySelectorAll('.cds-segs li').forEach((li, i) => {
-      li.className = confirming || i < now ? 'done' : i === now ? 'now' : '';
+      li.className = confirming || completedUnverified || i < now ? 'done' : i === now ? 'now' : '';
       if (i === 1) li.textContent = stage === 'build_failed' ? '构建失败' : '构建';
     });
     const ci = $('.cds-ci');

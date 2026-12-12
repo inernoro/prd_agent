@@ -21,7 +21,7 @@ const { chromium } = loadPlaywright();
 
 declare global {
   interface Window {
-    widgetFixture: { calls: string[]; unknown: string[]; status: string; copied?: string; runningSha: string; delivery: Record<string, unknown>; updateDelivery: (patch: Record<string, unknown>) => void; emit: (status: string) => void; showOwnedPanel?: (kind: 'handshake' | 'navigate') => void; detachedReads?: number };
+    widgetFixture: { calls: string[]; unknown: string[]; status: string; copied?: string; runningSha: string | null; delivery: Record<string, unknown>; updateDelivery: (patch: Record<string, unknown>) => void; emit: (status: string) => void; showOwnedPanel?: (kind: 'handshake' | 'navigate') => void; detachedReads?: number };
   }
 }
 
@@ -235,6 +235,20 @@ try {
     const retry = { id: 'fixture-run', commitSha: target, status: 'starting', phases: [{ status: 'starting', at: '2026-01-01T00:01:00Z' }] };
     await update({ previewDeployment: retry });
     await page.locator('#cds-v13-widget[data-cds-stage="deploying"]').waitFor({ state: 'attached' });
+    await page.evaluate(retry => {
+      window.widgetFixture.runningSha = null;
+      window.widgetFixture.updateDelivery({ ciImageStatus: 'ready', previewDeployment: { ...retry, status: 'running' } });
+    }, retry);
+    assert.equal(await widget.getAttribute('data-cds-stage'), 'deploying');
+    await page.locator('#cds-v13-widget[data-cds-stage="deployed_unverified"]').waitFor({ state: 'attached' });
+    assert.equal(await widget.locator('.cds-status').innerText(), '部署完成');
+    assert.equal(await panel.locator('.cds-head').innerText(), '部署完成');
+    assert.match(await panel.locator('.cds-sub').innerText(), /运行版本待确认/);
+    assert.equal(await panel.locator('.cds-from').innerText(), '待确认');
+    assert.equal(await panel.locator('.cds-segs .done').count(), 3);
+    assert.equal(await widget.locator('.cds[data-live]').count(), 0);
+    assert.equal(await panel.locator('.cds-fresh').isVisible(), false);
+    await page.screenshot({ path: path.join(output, 'deployment-complete-running-version-unconfirmed.png') });
     await page.evaluate(({ target, retry }) => {
       window.widgetFixture.runningSha = target;
       window.widgetFixture.updateDelivery({ previewDeployment: { ...retry, status: 'running' } });
