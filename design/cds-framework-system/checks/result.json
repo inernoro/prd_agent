@@ -1,0 +1,84 @@
+{
+  "total": 12,
+  "passed": 12,
+  "items": [
+    {
+      "id": "A-01",
+      "ruleId": "R-01",
+      "name": "A-01 R-01 公共导航与正式壳体挂载",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-02",
+      "ruleId": "R-02",
+      "name": "A-02 R-02 双主题和三层表面令牌一致性",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-03",
+      "ruleId": "R-03",
+      "name": "A-03 R-03 字体层级与最小 12px 界面尺度",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-04",
+      "ruleId": "R-04",
+      "name": "A-04 R-04 模块规则与四大规范支柱完整性",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-05",
+      "ruleId": "R-07",
+      "name": "A-05 R-07 375px 窄屏可达性与零横向溢出",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-06",
+      "ruleId": "R-11",
+      "name": "A-06 R-11 框架版本、Git 核验与对照依据",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-07",
+      "name": "A-07 框架总览外层三级约束矩阵点击筛选交互",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-08",
+      "name": "A-08 01设计规范色板主题切换与点击复制根令牌",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-09",
+      "name": "A-09 02组件规范十宫格活体交互标本与解剖",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-10",
+      "name": "A-10 03通用状态十态画框覆盖与零错误码裸露",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-11",
+      "name": "A-11 三级约束配置切换宽松模式、多框架并行与局部重构",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-12",
+      "name": "A-12 严格模式补充框架提议提交与队列更新",
+      "status": "passed",
+      "pass": true
+    }
+  ]
+}
