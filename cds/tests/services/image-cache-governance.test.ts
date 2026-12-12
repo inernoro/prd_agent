@@ -89,6 +89,50 @@ else:sys.exit(2)
   const reconcile = () => request({ action: 'reconcile', targetIdentities: [id], registryProofs: { [digest]: { manifest: { config: { digest: id } }, verifiedAt: Date.now() } } });
   return { root, request, invocation, image, born, reconcile, save, values, calls };
 }
+async function batchFixture() {
+  const f = fixture();
+  const socket = path.join(f.root, 'batch.sock');
+  const engine = spawn('python3', ['-c', `
+import socketserver,http.server,json
+class Handler(http.server.BaseHTTPRequestHandler):
+ def log_message(self,*args):pass
+ def do_GET(self):
+  assert self.path=='/info'
+  data=json.dumps({'ID':'owned-daemon','DockerRootDir':${JSON.stringify(f.root)}}).encode()
+  self.send_response(200);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+with socketserver.UnixStreamServer(${JSON.stringify(socket)},Handler) as server:
+ print('ready',flush=True);server.serve_forever()
+`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const exited = once(engine, 'exit');
+  const stop = async () => { engine.kill(); await exited; };
+  try {
+    await once(engine.stdout!, 'data');
+    const revision = 'e'.repeat(40), label = 'org.opencontainers.image.revision';
+    const first = 'registry.example/test:sha-' + revision, second = 'registry.example/second:sha-' + revision;
+    const secondDigest = 'registry.example/second@sha256:' + 'c'.repeat(64);
+    const a = { ...f.image([first]), Config: { Labels: { [label]: revision, private: 'not-public' }, Env: ['SECRET=not-public'] } };
+    const b = { ...a, Id: 'sha256:' + 'd'.repeat(64), RepoTags: [second], RepoDigests: [secondDigest] };
+    // The daemon deliberately returns the tags in the opposite order to the arguments.
+    f.values.images = [b, a];
+    f.save();
+    const tokens = [first, second].map(image => {
+      const { token } = f.request({ action: 'prepare', image, forceNew: true, nativePull: true, peakBytes: 4096 });
+      f.request({ action: 'execute-pull', token, image, pullTimeoutMs: 2500 });
+      expect(f.request({ action: 'settle-pulls', token, nowMs: Date.now() }).settled[0].outcome).toBe('success');
+      return token;
+    });
+    const input = { action: 'reuse-batch', imageDigests: { [first]: digest, [second]: secondDigest },
+      references: ['current:protected'], nowMs: Date.now() + 1000, budgetBytes: 1 };
+    const ledger = path.join(f.root, 'catalog', 'images.json');
+    const read = () => JSON.parse(fs.readFileSync(ledger, 'utf8'));
+    const restore = (data: unknown) => fs.writeFileSync(ledger, JSON.stringify(data));
+    const reuse = (opts = {}) => f.request({ ...input, ...opts }, 'unix://' + socket);
+    const before = fs.readFileSync(f.calls, 'utf8').length;
+    const commands = () => fs.readFileSync(f.calls, 'utf8').slice(before).trim().split('\n').map(row => JSON.parse(row));
+    return { ...f, stop, first, second, a, b, tokens, input, read, restore, reuse, commands, label, revision };
+  } catch (e) { await stop(); throw e; }
+}
+
 function idleProof(engine: string | null) {
   return IMAGE_CACHE_PROGRAM.replace('def settle_preboot_capacity(pull,boot):',
     `def verified_docker_host_boot_ms():return 1000
@@ -720,6 +764,84 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
       expect(() => f.request(reuse)).toThrow(/host-image-cache-budget-exceeded/);
     }
   });
+  it('rechecks local native receipts by tag in one inspect and only renews their original pins', async () => {
+    const f = await batchFixture();
+    try {
+      const before = f.read();
+      const result = f.reuse();
+      const expected = (row: typeof f.a) => ({ Id: row.Id, RepoDigests: row.RepoDigests, Architecture: 'amd64', Os: 'linux',
+        Config: { Labels: { [f.label]: f.revision } } });
+      expect(result).toEqual({ images: { [f.first]: expected(f.a), [f.second]: expected(f.b) } });
+      expect(f.commands()).toEqual([['info', '--format', '{{json .}}'], ['image', 'inspect', f.first, f.second]]);
+      const after = f.read();
+      expect(after.images).toEqual(before.images);
+      expect(after.settledPulls).toEqual(before.settledPulls);
+      expect(after.masters['master-a'].references).toEqual(f.input.references);
+      for (const token of f.tokens) before.pulls[token].reuseUntil = f.input.nowMs + 600_000;
+      expect(after.pulls).toEqual(before.pulls);
+      expect(f.reuse()).toEqual(result);
+      expect(f.read().pulls).toEqual(after.pulls);
+    } finally { await f.stop(); }
+  }, 15_000);
+
+  it('does not turn a changed, missing, duplicate or ambiguous Docker result into batch evidence', async () => {
+    const f = await batchFixture();
+    try {
+      const before = f.read();
+      const { a, b } = f;
+      for (const rows of [
+        [a], [a, a], [a, { ...b, RepoTags: [f.first] }], [b, { ...a, RepoTags: [f.first, f.second] }],
+        [b, { ...a, RepoTags: ['registry.example/test:other'] }], [b, { ...a, Id: b.Id }],
+        [b, { ...a, RepoDigests: [digest, digest] }], [b, { ...a, RepoDigests: [digest, 'registry.example/test@' + id] }],
+        [b, { ...a, RepoDigests: b.RepoDigests }], [b, { ...a, Architecture: 'arm64' }], [b, { ...a, Os: 'windows' }],
+        [b, { ...a, Config: { Labels: { [f.label]: '1'.repeat(40) } } }], [b, { ...a, Config: {} }],
+      ]) {
+        f.values.images = rows; f.save();
+        expect(f.reuse()).toEqual({ images: {} });
+      }
+      expect(f.read()).toEqual(before);
+      expect(f.commands().every(cmd => cmd[0] === 'info' || cmd[1] === 'inspect')).toBe(true);
+    } finally { await f.stop(); }
+  }, 15_000);
+
+  it('rejects stale, foreign, unbound and superseded receipts without consulting negative cache or starting a pull', async () => {
+    const f = await batchFixture();
+    try {
+      const base = f.read(), token = f.tokens[0], success = base.settledPulls[token], pin = base.pulls[token];
+      const one = { imageDigests: { [f.first]: digest } };
+      for (const opts of [
+        { ...one, references: 'bad' }, { ...one, instanceId: 'other' }, { ...one, nowMs: success.startedAt - 1 }, { ...one, nowMs: success.startedAt + 120_000 },
+        { imageDigests: {} }, { imageDigests: { [f.first]: 'registry.example/other@' + id } },
+        { imageDigests: { [f.first]: 'registry.example/test@' + id } }, { imageDigests: { 'registry.example/test:main': digest } },
+        { imageDigests: Object.fromEntries(Array.from({ length: 17 }, (_, i) => ['registry.example/test:sha-' + i.toString().padStart(40, '0'), digest])) },
+      ]) expect(f.reuse(opts)).toEqual({ images: {} });
+      for (const patch of [
+        { daemonId: 'another' }, { instanceId: 'another' }, { reservation: 'invalid' }, { observedId: f.b.Id },
+        { registryDigest: id }, { observation: 'absent' }, { exitCode: 1 }, { outcome: 'missing' }, { executionState: 'timeout' },
+      ]) {
+        f.restore({ ...base, settledPulls: { [token]: { ...success, ...patch } } });
+        expect(f.reuse(one)).toEqual({ images: {} });
+      }
+      for (const patch of [
+        { daemonId: 'other-daemon' }, { pulls: {} }, { pulls: { [token]: { ...pin, nativePull: false } } },
+        { settledPulls: {} }, { settledPulls: { ...base.settledPulls, duplicate: success } },
+        { settledPulls: { conflict: { ...success, startedAt: success.startedAt - 1, completedAt: success.startedAt + 1 }, ...base.settledPulls } },
+        { settledPulls: { ...base.settledPulls, newer: { image: f.first, startedAt: success.startedAt + 1, outcome: 'missing' } } },
+        { settledPulls: { ...base.settledPulls, unconfirmed: { image: f.first, outcome: 'host-idle-ended-write' } } },
+      ]) {
+        f.restore({ ...base, ...patch });
+        expect(f.reuse(one)).toEqual({ images: {} });
+      }
+      expect(f.commands().every(cmd => cmd[0] === 'info')).toBe(true);
+      f.restore({ ...base, pulls: { ...base.pulls, pending: { ...pin, instanceId: 'other', confirmed: false } } });
+      expect(Object.keys(f.reuse().images)).toEqual([f.second]);
+      expect(f.commands().at(-1)).toEqual(['image', 'inspect', f.second]);
+      expect(f.read().pulls[token]).toEqual(pin);
+      f.restore(base);
+      expect(f.request(f.input, 'unix://' + path.join(f.root, 'no-engine.sock'))).toEqual({ images: {} });
+      expect(f.read()).toEqual(base);
+    } finally { await f.stop(); }
+  }, 20_000);
   it('spends the original deadline on daemon startup before launching a native pull', () => {
     const f=fixture(), image='registry.example/test:old';
     const pin=f.request({action:'prepare',image,nativePull:true,peakBytes:1024});

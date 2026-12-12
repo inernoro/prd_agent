@@ -130,6 +130,12 @@ export class ImageCacheGovernance {
     try { return JSON.parse(result.stdout); } catch { throw new Error('镜像盘点不完整，不能判断零占用。'); }
   }
   async publish(assertCurrent?: () => void) { return this.request('publish', () => ({ references: this.options.protectedReferences() }), assertCurrent); }
+  /** Host must recheck the current tag, daemon, settled receipt and pin under the same catalog lock. */
+  async reuseBatch(imageDigests: Record<string, string>, assertCurrent: () => void, remainingMs?: number): Promise<Record<string, ObservedImageMetadata>> {
+    const result = await this.request('reuse-batch', () => ({ imageDigests, references: this.options.protectedReferences() }),
+      assertCurrent, Math.min(remainingMs ?? Infinity, 8_000));
+    return result?.images ?? {};
+  }
   async prepare(image: string, assertCurrent: () => void, requirePresent = false, forceNew = false, nativePull = false,
     reuseVerifiedRevision?: string, allowPendingFallback = false) {
     return this.request('prepare', () => ({ image, requirePresent, forceNew, nativePull, reuseVerifiedRevision, allowPendingFallback,

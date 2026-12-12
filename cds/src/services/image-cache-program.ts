@@ -10,6 +10,7 @@ PULL_OVERDUE_MS=10*60*1000
 MAX_UNSETTLED_PULLS=32
 DEFAULT_PULL_PEAK_BYTES=4*1024**3
 EXACT_MISSING_REUSE_MS=2*60*1000
+BATCH_RECEIPT_MAX_AGE_MS=2*60*1000
 PULL_BIRTH_LIST_SECONDS=1
 PULL_RECEIPT_WRITE_MARGIN_SECONDS=1
 PULL_RECEIPT_MAX_WINDOW_SECONDS=${IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS}/1000
@@ -69,6 +70,8 @@ info=json.loads(docker(['info','--format','{{json .}}']))
 def bind_daemon():
  if state.get('daemonId') and state['daemonId']!=info['ID']:raise ValueError('daemon-identity-changed')
  state['daemonId']=info['ID']
+if action=='reuse-batch' and (not state.get('daemonId') or state['daemonId']!=info.get('ID')):
+ print(json.dumps({'images':{}}));sys.exit(0)
 bind_daemon()
 
 class DockerUnixConnection(http.client.HTTPConnection):
@@ -505,6 +508,78 @@ def pending_fallback(image):
  save()
  return {'Id':identity,'RepoDigests':[digest],'Os':pinned['Os'],'Architecture':pinned['Architecture'],
          'Config':{'Labels':{'org.opencontainers.image.revision':rev}}}
+
+def batch_pull_pin(image,digest):
+ # The ledger is append-ordered. A later settlement of any kind supersedes
+ # an earlier success, even if it came from another master on this daemon.
+ history=[(token,r) for token,r in state.get('settledPulls',{}).items() if r['image']==image]
+ if not history:return None
+ token,last=history[-1]
+ started=last.get('startedAt')
+ if type(started) is not int or not 0<=now-started<BATCH_RECEIPT_MAX_AGE_MS:return None
+ for _,other in history[:-1]:
+  times=[other[k] for k in ('startedAt','completedAt','reconciledAt') if k in other]
+  if not times or any(type(at) is not int or at>=started for at in times):return None
+ pin=state['pulls'].get(cache_token(token))
+ if not pin or pin.get('nativePull') is not True or pin.get('confirmed') is not True or pin.get('image')!=image or pin.get('instanceId')!=instance:return None
+ if any(last.get(k)!=v for k,v in pull_receipt_identity(token,pin).items()):return None
+ if (last.get('outcome')!='success' or last.get('executionState')!='exited' or
+     type(last.get('exitCode')) is not int or last['exitCode']!=0 or last.get('observation')!='present' or
+     type(last.get('completedAt')) is not int or not started<=last['completedAt']<=now or
+     not matches_pull_digest(last,image,[digest]) or last.get('observedId')!=pin.get('identity') or
+     not re.fullmatch(r'sha256:[a-f0-9]{64}',last.get('observedId') or '')):return None
+ for other in state['pulls'].values():
+  if other is pin or other.get('image')!=image:continue
+  if not other.get('confirmed') and not other.get('capacitySettledAt'):return None
+  if other.get('capacitySettledAt',0)>=started or other.get('startedAt',other['createdAt'])>=started:return None
+ return pin
+
+def reuse_batch():
+ requested=req.get('imageDigests')
+ if not isinstance(requested,dict) or not 1<=len(requested)<=16 or not instance:return {}
+ references=req.get('references',[])
+ if not isinstance(references,list) or any(not isinstance(ref,str) for ref in references):return {}
+ candidates={}
+ for image,digest in requested.items():
+  if (len(image)>512 or not re.fullmatch(r'[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/(?:[a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*:sha-[a-f0-9]{40}',image)
+      or not isinstance(digest,str) or not digest.startswith(repository(image)+'@') or not re.fullmatch(r'[^@]+@sha256:[a-f0-9]{64}',digest)):return {}
+  pin=batch_pull_pin(image,digest)
+  if pin:candidates[image]=pin
+ if not candidates or not matched_local_docker_socket():return {}
+ arch={'x86_64':'amd64','aarch64':'arm64'}.get(info['Architecture'],info['Architecture'])
+ if not arch or not info.get('OSType'):return {}
+ rows=json.loads(docker(['image','inspect',*candidates]))
+ if not isinstance(rows,list) or len(rows)!=len(candidates):return {}
+ # Docker may reorder output or list several aliases per ID. Require an
+ # unambiguous bijection by exact tag, never match by argument position.
+ result={}
+ for row in rows:
+  tags=row['RepoTags']
+  if not isinstance(tags,list) or not all(isinstance(tag,str) for tag in tags):return {}
+  names=[tag for tag in tags if tag in candidates]
+  if len(names)!=1 or names[0] in result:return {}
+  image=names[0];digest=requested[image];revision=image[-40:]
+  digests=row['RepoDigests']
+  if (row['Id']!=candidates[image]['identity'] or created_second(row['Created']) is None or
+      row['Architecture']!=arch or row['Os']!=info['OSType'] or
+      row['Config']['Labels']['org.opencontainers.image.revision']!=revision or
+      not isinstance(digests,list) or not all(isinstance(d,str) for d in digests) or
+      [d for d in digests if repository(d)==repository(image)]!=[digest]):return {}
+  result[image]={'Id':row['Id'],'RepoDigests':[digest],'Os':row['Os'],'Architecture':arch,
+                 'Config':{'Labels':{'org.opencontainers.image.revision':revision}}}
+ # Only renew the original pins, in the same atomic publication as the
+ # caller's current references. Reuse creates no pin, transfer or ownership.
+ checked=req.get('nowMs',int(time.time()*1000))
+ if any(not 0<=checked-p['startedAt']<BATCH_RECEIPT_MAX_AGE_MS for p in candidates.values()):return {}
+ for pin in candidates.values():pin['reuseUntil']=max(pin.get('reuseUntil',0),checked+PULL_OVERDUE_MS)
+ if 'references' in req:publish_references(req['references'])
+ else:save()
+ return result
+
+if action=='reuse-batch':
+ try:result=reuse_batch()
+ except (OSError,ValueError,KeyError,TypeError,AttributeError):result={}
+ print(json.dumps({'images':result}));sys.exit(0)
 
 if action=='prepare':
  if 'references' in req:publish_references(req['references'])

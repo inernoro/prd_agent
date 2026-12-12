@@ -725,9 +725,53 @@ function activitySourceLabel(event: ActivityEvent): string {
   return event.type === 'web' ? 'Web' : 'API';
 }
 
-function activityBranchMatches(event: ActivityEvent, branchId: string): boolean {
-  if (!branchId) return true;
-  return event.branchId === branchId || (event.branchTags || []).includes(branchId);
+// 首屏补读、断流轮询仍以 HTTP 快照为准。只复用 JSON 内容相同的卡片；
+// 按响应的顺序返回，新增、删除、跨项目同名分支都不能从旧快照补回。
+export function reuseBranchSnapshot(previous: BranchSummary[], incoming: BranchSummary[]): BranchSummary[] {
+  if (!previous.length || !incoming.length) return incoming;
+  const byId = new Map(previous.map((branch) => [branch.id, branch]));
+  const next = incoming.map((branch) => {
+    const old = byId.get(branch.id);
+    return old && old.projectId === branch.projectId && JSON.stringify(old) === JSON.stringify(branch) ? old : branch;
+  });
+  return next.length === previous.length && next.every((branch, i) => branch === previous[i]) ? previous : next;
+}
+
+export function indexBranchActivity(events: ActivityEvent[]): Map<string, ActivityEvent[]> {
+  const byBranch = new Map<string, ActivityEvent[]>();
+  for (const event of events) {
+    if (event.source !== 'ai') continue;
+    // 空分支匹配全部，branchId 和 branchTags 重叠时去重，保持原顺序只取最近五条。
+    for (const id of new Set(['', event.branchId || '', ...(event.branchTags || [])])) {
+      const matches = byBranch.get(id);
+      if (!matches) byBranch.set(id, [event]);
+      else if (matches.length < 5) matches.push(event);
+    }
+  }
+  return byBranch;
+}
+
+// SSE 只替换命中分支的对象。配置不变时，让其余卡片沿用本地推导的资源数组。
+// WeakMap 不持有被替换、移除的分支，切换配置时整个解析器随 useMemo 一起更换。
+export function createBranchResourceLookup(
+  { buildProfiles, infraServices, config, previewMode }: Pick<OkLoadState, 'buildProfiles' | 'infraServices' | 'config' | 'previewMode'>,
+) {
+  const fallback = new WeakMap<BranchSummary, BranchResource[]>();
+  return (branch: BranchSummary): BranchResource[] => {
+    if (branch.resources?.length) return branch.resources;
+    const cached = fallback.get(branch);
+    if (cached) return cached;
+    const resources = buildBranchResources({
+      branchId: branch.id,
+      branchName: branch.branch,
+      services: branch.services || {},
+      profiles: buildProfiles,
+      infraServices,
+      previewUrl: previewMode === 'simple' ? simplePreviewUrl(config) : multiPreviewUrl(branch, config),
+    });
+    fallback.set(branch, resources);
+    return resources;
+  };
 }
 
 function estimatedNewContainers(branch: BranchSummary): number {
@@ -2118,7 +2162,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         if (prev.status !== 'ok') return prev;
         const applied = applyBranchListAction(prev, {
           type: 'authoritativeLoaded',
-          branches: branchesRes.branches || [],
+          branches: reuseBranchSnapshot(prev.branches, branchesRes.branches || []),
           source: '后台刷新',
           projectBranchCount: prev.project.branchCount,
         });
@@ -2253,7 +2297,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         // 只有 SQL 类型的服务才需要显示 schema.sql 初始化提示。
         const hasSchemafulInfra = infraServices.some(service =>
           /(mysql|mariadb|postgres)/i.test(`${service.dockerImage || ''} ${service.id || ''}`));
-        setState(previous => previous.status === 'ok' ? { ...previous, infraServices, hasSchemafulInfra } : previous);
+        setState((previous) => {
+          if (previous.status !== 'ok') return previous;
+          if (!infraServices.length && !previous.infraServices.length && !previous.hasSchemafulInfra) return previous;
+          return { ...previous, infraServices, hasSchemafulInfra };
+        });
       }
     } catch (err) {
       if (version !== refreshVersion.current) return;
@@ -2661,11 +2709,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     [branches, selectedBranchIds],
   );
   // 项目构建配置 id：认「僵尸服务」（配置已删、条目还留在分支上）的依据；没取到就是 null，判据不过滤。
-  const projectProfileIds = useMemo<ReadonlySet<string> | null>(() => (
-    state.status === 'ok' && state.buildProfilesLoaded
-      ? new Set(state.buildProfiles.map((profile) => profile.id))
-      : null
-  ), [state]);
+  const loadedProfiles = state.status === 'ok' && state.buildProfilesLoaded ? state.buildProfiles : null;
+  const projectProfileIds = useMemo(
+    () => loadedProfiles ? new Set(loadedProfiles.map((profile) => profile.id)) : null,
+    [loadedProfiles],
+  );
   const failedDeployTargets = useMemo<FailedDeployTarget[]>(() => {
     const targets: FailedDeployTarget[] = [];
     for (const branch of branches) {
@@ -2709,38 +2757,20 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     branches.forEach((b) => (b.tags || []).forEach((t) => set.add(t)));
     return Array.from(set).sort();
   }, [branches]);
-  // 2026-07-09 性能重构：卡片的派生数据一次性建 Map，不再在渲染循环里
-  // 逐卡重算（旧写法每次渲染都对每张卡跑 buildBranchResources + 全量
-  // activityEvents.filter，且产生新数组引用，React.memo 永远打不中）。
+  const resourceConfig = state.status === 'ok' ? state : null;
+  const resourcesFor = useMemo(
+    () => resourceConfig && createBranchResourceLookup(resourceConfig),
+    [resourceConfig?.buildProfiles, resourceConfig?.infraServices, resourceConfig?.config, resourceConfig?.previewMode],
+  );
   const branchResourcesById = useMemo(() => {
     const map = new Map<string, BranchResource[]>();
-    if (state.status !== 'ok') return map;
-    for (const branch of state.branches) {
-      map.set(branch.id, branch.resources && branch.resources.length > 0 ? branch.resources : buildBranchResources({
-        branchId: branch.id,
-        branchName: branch.branch,
-        services: branch.services || {},
-        profiles: state.buildProfiles,
-        infraServices: state.infraServices,
-        previewUrl: state.previewMode === 'simple'
-          ? simplePreviewUrl(state.config)
-          : multiPreviewUrl(branch, state.config),
-      }));
-    }
+    if (resourcesFor) for (const branch of allBranches) map.set(branch.id, resourcesFor(branch));
     return map;
-  }, [state]);
+  }, [allBranches, resourcesFor]);
   const databaseDirectoryEntries = useMemo(() => branches.flatMap((branch) =>
     (branchResourcesById.get(branch.id) || []).filter((resource) => resource.kind === 'database')
       .map((resource) => ({ branchId: branch.id, branchName: branch.branch, resource }))), [branches, branchResourcesById]);
-  const aiActivityByBranch = useMemo(() => {
-    const map = new Map<string, ActivityEvent[]>();
-    const aiEvents = activityEvents.filter((event) => event.source === 'ai');
-    for (const branch of branches) {
-      const matched = aiEvents.filter((event) => activityBranchMatches(event, branch.id)).slice(0, 5);
-      if (matched.length > 0) map.set(branch.id, matched);
-    }
-    return map;
-  }, [activityEvents, branches]);
+  const aiActivityByBranch = useMemo(() => indexBranchActivity(activityEvents), [activityEvents]);
   /* 网格上方的一句话汇总 + 共享基础设施 + 构建槽（2026-09-29）：先给结论，再给明细。
      分类走卡片页脚同一个判定源 branchCardPhase，两处不会各说各的。 */
   const activeBranches = useMemo(

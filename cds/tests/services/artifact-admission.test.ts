@@ -429,3 +429,84 @@ describe('完整预构建产物准入', () => {
     expect(shell.commands.filter(command => command.startsWith('docker image inspect'))).toHaveLength(0);
   });
 });
+describe('同轮本机精确镜像复核', () => {
+  const profiles = Array.from({ length: 6 }, (_, i) => ({
+    ...profile('service-' + i), dockerImage: image.replace('worker:', 'worker-' + i + ':'),
+  }));
+  const evidence = (ref: string) => ({
+    Id: id, RepoDigests: [ref.split(':')[0] + '@' + id], Os: 'linux', Architecture: 'amd64',
+    Config: { Labels: { 'org.opencontainers.image.revision': target } },
+  });
+  function setup() {
+    const shell = fixture();
+    const cache = new ImageCacheGovernance({ shell, catalog: '/unused', instanceId: 'round', budgetBytes: 1, protectedReferences: () => [] });
+    configureImageCacheGovernance(cache);
+    const reuse = vi.spyOn(cache, 'reuseBatch').mockImplementation(async hints =>
+      Object.fromEntries(Object.keys(hints).map(name => [name, evidence(name)])));
+    const prepare = vi.spyOn(cache, 'prepare').mockImplementation(async ref => ({ token: ref }));
+    const execute = vi.spyOn(cache, 'executePull').mockResolvedValue({ recorded: true, outcome: 'success' });
+    vi.spyOn(cache, 'settlePulls').mockImplementation(async token => [{
+      identity: 'pull:fixture', outcome: 'success', reservedBytesEstimate: 0, source: 'caller', freshImage: evidence(token!),
+    }]);
+    const roundPulls = new Map<string, string>();
+    const inspect = (measurement?: ArtifactVerificationAttempt, list = profiles, check = () => {}) =>
+      inspectDeploymentArtifacts(shell, list, target, check, { roundPulls, measurement });
+    return { reuse, prepare, execute, inspect, roundPulls };
+  }
+
+  it('首个分支实际拉取六次，第二分支一次宿主批量重验，仍逐项准入并保留固定摘要', async () => {
+    const { inspect, execute, prepare, reuse } = setup();
+    const first = await inspect();
+    expect(first.state).toBe('ready');
+    expect(execute).toHaveBeenCalledTimes(6);
+    expect(reuse).not.toHaveBeenCalled();
+    const measure = new ArtifactVerificationAttempt();
+    const second = await inspect(measure);
+    expect(second.state).toBe('ready');
+    expect(second.artifacts).toEqual(first.artifacts);
+    expect(prepare).toHaveBeenCalledTimes(6);
+    expect(execute).toHaveBeenCalledTimes(6);
+    expect(reuse).toHaveBeenCalledTimes(1);
+    expect(reuse.mock.calls[0][0]).toEqual(Object.fromEntries(profiles.map(p => [p.dockerImage, evidence(p.dockerImage).RepoDigests[0]])));
+    expect(measure.snapshot()).toMatchObject({ pullRequests: 0, reusedImages: 6 });
+  });
+
+  it('批量响应缺项、错仓、摘要有歧义或宿主超时时，逐项回原始预留和拉取', async () => {
+    const { inspect, execute, reuse } = setup();
+    await inspect();
+    const [one, two, three] = profiles.map(p => p.dockerImage);
+    reuse.mockResolvedValueOnce({ [one]: evidence(one), [two]: evidence(one),
+      [three]: { ...evidence(three), RepoDigests: [evidence(three).RepoDigests[0], digest] } });
+    execute.mockClear();
+    expect((await inspect()).state).toBe('ready');
+    expect(execute.mock.calls.map(call => call[1])).toEqual(profiles.slice(1).map(p => p.dockerImage));
+    reuse.mockRejectedValueOnce(new Error('catalog timed out'));
+    execute.mockClear();
+    expect((await inspect()).state).toBe('ready');
+    expect(execute).toHaveBeenCalledTimes(6);
+  });
+
+  it('整批仍重新核验当前平台、提交和部署资格', async () => {
+    const { inspect, reuse, execute } = setup();
+    const ref = profiles[0].dockerImage;
+    await inspect();
+    reuse.mockResolvedValueOnce({ [ref]: { ...evidence(ref), Architecture: 'arm64' } });
+    expect(await inspect()).toMatchObject({ state: 'waiting', reason: 'platform-mismatch' });
+    reuse.mockResolvedValueOnce({ [ref]: { ...evidence(ref), Config: { Labels: {} } } });
+    expect(await inspect()).toMatchObject({ state: 'waiting', reason: 'revision-mismatch' });
+    let current = true;
+    reuse.mockImplementationOnce(async () => { current = false; return {}; });
+    await expect(inspect(undefined, profiles, () => { if (!current) throw new Error('superseded'); })).rejects.toThrow('superseded');
+    expect(execute).toHaveBeenCalledTimes(6);
+  });
+
+  it('非精确提交、旧回执复用及明确缺失不能成为下一分支的批量提示', async () => {
+    const { inspect, prepare, reuse, roundPulls } = setup();
+    const list = [{ ...profiles[0], dockerImage: 'ghcr.io/owned/worker:branch-main' }];
+    expect((await inspect(undefined, list)).state).toBe('ready');
+    prepare.mockResolvedValueOnce({ confirmedImage: evidence(profiles[0].dockerImage) }).mockResolvedValueOnce({ knownMissing: true });
+    expect(await inspect()).toMatchObject({ state: 'waiting', reason: 'missing' });
+    expect(roundPulls.size).toBe(0);
+    expect(reuse).not.toHaveBeenCalled();
+  });
+});

@@ -24,6 +24,8 @@ export interface VerifiedDeploymentArtifact {
 export interface ArtifactInspectionOptions {
   inspectLocalArtifacts?: boolean;
   retry?: { profileId?: string };
+  /** Local-only hints from successful exact-tag pulls in this project and waiter snapshot. */
+  roundPulls?: Map<string, string>;
   /** Private progress from the same queued target and executor. Digests are rechecked before admission. */
   previousArtifacts?: readonly VerifiedDeploymentArtifact[];
   measurement?: ArtifactVerificationAttempt;
@@ -165,21 +167,45 @@ export async function inspectDeploymentArtifacts(
   const arch = platformArchitecture(info?.Architecture);
   const system = info?.OSType;
   if (!arch || typeof system !== 'string' || !system) return waiting('verification-unavailable');
+  const cache = configuredImageCacheGovernance();
+  const reused = new Map<string, ObservedImageMetadata>();
+  if (cache && options.roundPulls?.size) {
+    const hints = new Map<string, string>();
+    for (const profile of required) {
+      const image = profile.dockerImage.trim();
+      const digest = options.roundPulls.get(image);
+      if (!progress.has(profile.id) && primaryNeedsTarget(profile, image) && image.endsWith(`:sha-${target}`) && digest) {
+        hints.set(image, digest);
+        if (hints.size === 16) break;
+      }
+    }
+    if (hints.size) {
+      const checked = await time('reserve', () => cache.reuseBatch(Object.fromEntries(hints), checkInspection, options.remainingMs?.()))
+        .catch(() => undefined);
+      checkInspection();
+      for (const [image, digest] of hints) {
+        const row = checked?.[image];
+        if (row?.RepoDigests?.length === 1 && row.RepoDigests[0] === digest) reused.set(image, row);
+      }
+    }
+  }
   type Inspection = { reason: ArtifactWaitReason; absent?: boolean } | { image: string; revision: string; platform: string };
   const inspections = new Map<string, Promise<Inspection>>();
   const inspect = (image: string, needsPull: boolean, exactTarget = false, allowPendingFallback = false): Promise<Inspection> => {
     const key = JSON.stringify([image, needsPull, exactTarget, allowPendingFallback]);
     const cached = inspections.get(key); if (cached) return cached;
     const promise = (async (): Promise<Inspection> => {
-      const cache = configuredImageCacheGovernance();let pin: { token: string } | undefined;
-      let confirmedImage: ObservedImageMetadata | undefined;
+      let pin: { token: string } | undefined;
+      let confirmedImage = needsPull && exactTarget ? reused.get(image) : undefined;
+      if (confirmedImage) measurement?.reuseImage();
+      let pulled = false;
       const digestPinned = /^.+@sha256:[0-9a-f]{64}$/.test(image);
       const storagePinned = !needsPull && options.localStorageImageId &&
         (digestPinned || /^sha256:[0-9a-f]{64}$/.test(image));
       // This local image already belongs to the admitted deployment graph. Do
       // not issue another pull receipt in parallel startup; still verify Docker's
       // current identity, revision and platform against that graph.
-      if (cache && !storagePinned) {
+      if (cache && !storagePinned && !confirmedImage) {
         const reuseRevision = options.retry && exactTarget && image.endsWith(`:sha-${target}`) ? target : undefined;
         try {
           // Only a configured same-repository fallback can use an independently
@@ -241,6 +267,7 @@ export async function inspectDeploymentArtifacts(
           } else confirmedImage = settled.freshImage;
         }
         pin = undefined;
+        pulled = !failure;
       } else if (needsPull && !cache) {
         measurement?.requestPull();
         const pull = await time('pull', () => startCommand(`docker pull ${shellQuoteArg(image)}`, 90_000, 'operation')).catch(() => undefined);
@@ -279,6 +306,7 @@ export async function inspectDeploymentArtifacts(
         ? metadata.RepoDigests.find((value: unknown) => typeof value === 'string' && /^.+@sha256:[0-9a-f]{64}$/.test(value)
           && imageRepositoryOf(value) === imageRepositoryOf(image)) : undefined;
       if (!digest) return { reason: 'verification-unavailable' };
+      if (pulled && exactTarget && image.endsWith(`:sha-${target}`)) options.roundPulls?.set(image, digest);
       return { image: digest, revision, platform: `${system}/${arch}` };
     })();
     inspections.set(key, promise); return promise;
