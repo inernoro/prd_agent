@@ -85,6 +85,12 @@ public class RequirementAssessmentRun : PrdAgent.Core.Interfaces.ITaskAuthorized
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? StartedAt { get; set; }
     public DateTime? CompletedAt { get; set; }
+
+    // 300 行、每批 5 行、3 路并发。每批最多两次 4 分钟的模型请求。
+    public static readonly TimeSpan ExecutionTimeout = TimeSpan.FromHours(3);
+
+    public bool HasExecutionExpired(DateTime utcNow)
+        => Status == RequirementAssessmentStatuses.Running && utcNow - (StartedAt ?? CreatedAt) >= ExecutionTimeout;
 }
 
 public static class RequirementAssessmentStatuses
