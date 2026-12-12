@@ -42,6 +42,7 @@ describe('ProxyService', () => {
     await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
     const port = (upstream.address() as { port: number }).port;
     const server = http.createServer((req, res) => {
+      if (req.url?.startsWith('/_cds/assets/')) return proxy.handleRequest(req, res);
       (proxy as any).proxyRequest(req, res, `http://127.0.0.1:${port}`, { branchId: 'owned', branchName: 'owned' });
     });
     try {
@@ -53,8 +54,14 @@ describe('ProxyService', () => {
       expect(response.status).toBe(200);
       expect(forwardedHost).toBe(`127.0.0.1:${address.port}`);
       const body = await response.text();
-      if (inject) expect(body).toContain('data-cds-widget');
-      else expect(body).toBe(original);
+      if (inject) {
+        const src = body.match(/data-cds-widget[^>]+src="([^"]+)"/)?.[1];
+        expect(src).toBeDefined();
+        const asset = await fetch(`http://127.0.0.1:${address.port}${src}`);
+        expect(asset.status).toBe(200);
+        expect(asset.headers.get('cache-control')).toContain('immutable');
+        expect(await asset.text()).toContain('document.currentScript.dataset.branchId');
+      } else expect(body).toBe(original);
     } finally {
       server.closeAllConnections(); upstream.closeAllConnections();
       await Promise.all([new Promise<void>(resolve => server.close(() => resolve())),

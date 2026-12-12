@@ -55,17 +55,36 @@ export default function ShapeGrid({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
-    const drawHex = (cx: number, cy: number, tileSize: number) => {
-      ctx.beginPath();
+    // 两列一行正好覆盖交错蜂窝的一个周期。复用纹理，逐帧只画有悬停效果的格子。
+    const hex = new Path2D();
+    if (isHex) {
       for (let i = 0; i < 6; i += 1) {
         const angle = (Math.PI / 3) * i;
-        const vx = cx + tileSize * Math.cos(angle);
-        const vy = cy + tileSize * Math.sin(angle);
-        if (i === 0) ctx.moveTo(vx, vy);
-        else ctx.lineTo(vx, vy);
+        hex.lineTo(resolvedSquareSize * Math.cos(angle), resolvedSquareSize * Math.sin(angle));
       }
-      ctx.closePath();
+      hex.closePath();
+    }
+    const createHexPattern = () => {
+      const tile = document.createElement('canvas');
+      tile.width = Math.ceil(4 * hexHoriz);
+      tile.height = Math.ceil(2 * hexVert);
+      const pen = tile.getContext('2d');
+      if (!pen) return null;
+      pen.scale(tile.width / (2 * hexHoriz), tile.height / hexVert);
+      pen.strokeStyle = borderColor;
+      for (let col = 0; col <= 2; col += 1) {
+        for (let row = 0; row <= 1; row += 1) {
+          pen.save();
+          pen.translate(col * hexHoriz, (row + (col % 2) / 2) * hexVert);
+          pen.stroke(hex);
+          pen.restore();
+        }
+      }
+      const pattern = ctx.createPattern(tile, 'repeat');
+      pattern?.setTransform(new DOMMatrix().scale(2 * hexHoriz / tile.width, hexVert / tile.height));
+      return pattern;
     };
+    const hexPattern = isHex ? createHexPattern() : null;
 
     const drawCircle = (cx: number, cy: number, tileSize: number) => {
       ctx.beginPath();
@@ -130,26 +149,22 @@ export default function ShapeGrid({
         const colShift = Math.floor(gridOffset.current.x / hexHoriz);
         const offsetX = ((gridOffset.current.x % hexHoriz) + hexHoriz) % hexHoriz;
         const offsetY = ((gridOffset.current.y % hexVert) + hexVert) % hexVert;
-        const cols = Math.ceil(width / hexHoriz) + 3;
-        const rows = Math.ceil(height / hexVert) + 3;
-
-        for (let col = -2; col < cols; col += 1) {
-          for (let row = -2; row < rows; row += 1) {
-            const cx = col * hexHoriz + offsetX;
-            const cy = row * hexVert + ((col + colShift) % 2 !== 0 ? hexVert / 2 : 0) + offsetY;
-            const alpha = cellOpacities.current.get(`${col},${row}`);
-            if (alpha) {
-              ctx.globalAlpha = alpha;
-              drawHex(cx, cy, resolvedSquareSize);
-              ctx.fillStyle = hoverFillColor;
-              ctx.fill();
-              ctx.globalAlpha = 1;
-            }
-
-            drawHex(cx, cy, resolvedSquareSize);
-            ctx.strokeStyle = borderColor;
-            ctx.stroke();
-          }
+        for (const [key, alpha] of cellOpacities.current) {
+          const [col, row] = key.split(',').map(Number);
+          ctx.save();
+          ctx.translate(col * hexHoriz + offsetX, row * hexVert + ((col + colShift) % 2 !== 0 ? hexVert / 2 : 0) + offsetY);
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = hoverFillColor;
+          ctx.fill(hex);
+          ctx.restore();
+        }
+        if (hexPattern) {
+          const { x, y } = gridOffset.current;
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.fillStyle = hexPattern;
+          ctx.fillRect(-x, -y, width, height);
+          ctx.restore();
         }
       } else if (isTri) {
         const halfW = resolvedSquareSize / 2;
@@ -226,18 +241,6 @@ export default function ShapeGrid({
           }
         }
       }
-
-      const gradient = ctx.createRadialGradient(
-        width / 2,
-        height / 2,
-        0,
-        width / 2,
-        height / 2,
-        Math.sqrt(width ** 2 + height ** 2) / 2,
-      );
-      gradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = gradient;
-      ctx.fillRect(0, 0, width, height);
     };
 
     const updateAnimation = () => {
@@ -338,14 +341,24 @@ export default function ShapeGrid({
     window.addEventListener('resize', resizeCanvas);
     canvas.addEventListener('mousemove', handleMouseMove);
     canvas.addEventListener('mouseleave', handleMouseLeave);
-    requestRef.current = requestAnimationFrame(updateAnimation);
+    const visibility = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && requestRef.current === null) {
+        requestRef.current = requestAnimationFrame(updateAnimation);
+      } else if (!entry.isIntersecting && requestRef.current !== null) {
+        cancelAnimationFrame(requestRef.current);
+        requestRef.current = null;
+      }
+    });
+    visibility.observe(canvas);
 
     return () => {
+      visibility.disconnect();
       window.removeEventListener('resize', resizeCanvas);
       resizeObserver.disconnect();
       canvas.removeEventListener('mousemove', handleMouseMove);
       canvas.removeEventListener('mouseleave', handleMouseLeave);
       if (requestRef.current !== null) cancelAnimationFrame(requestRef.current);
+      requestRef.current = null;
     };
   }, [borderColor, direction, hoverFillColor, hoverTrailAmount, resolvedSquareSize, shape, speed]);
 

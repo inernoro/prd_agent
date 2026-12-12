@@ -4,11 +4,11 @@ import path from 'node:path';
 import http from 'node:http';
 import { EventEmitter, once } from 'node:events';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawnSync, type ChildProcess } from 'node:child_process';
 import { Writable } from 'node:stream';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createBranchRouter, WEB_DIST_BUILD_COMMAND } from '../../src/routes/branches.js';
+import { readWebBuildInputKey, createBranchRouter, WEB_DIST_BUILD_COMMAND } from '../../src/routes/branches.js';
 import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { ContainerService } from '../../src/services/container.js';
@@ -117,7 +117,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
       if (cmd === 'git rev-parse --short HEAD') return ok(sha.slice(0, 8));
       if (cmd === 'git rev-parse HEAD') return ok(fullWorkflow ? sha : 'invalid');
       if (cmd === "git ls-remote --exit-code --refs origin 'refs/heads/main'") return ok(`${sha}\trefs/heads/main\n`);
-      if (cmd.startsWith('git rev-parse origin/') || cmd.includes('--verify --quiet origin/')) return ok(sha);
+      if (cmd.startsWith('git rev-parse origin/') || cmd.includes('--verify --quiet origin/') || cmd.includes('--verify --quiet refs/remotes/origin/')) return ok(sha);
       if (cmd.startsWith('git diff --name-only')) return ok('cds/package.json');
       if (cmd === 'node scripts/build-dist-esbuild.mjs') {
         fs.mkdirSync(path.join(root, 'cds/dist.next'), { recursive: true });
@@ -368,6 +368,10 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     expect(git(['status', '--porcelain=v1', '--untracked-files=all'])).toBe('');
     expect(git(['show', ':tracked.txt'])).toBe('committed tracked');
     expect(fs.readFileSync(path.join(root, 'tracked.txt'), 'utf8')).toBe('committed tracked\n');
+    expect(gitJobs.filter(job => job.command.startsWith('git fetch')).map(job => job.command)).toEqual([
+      endpoint === 'self-force-sync' ? 'git fetch --all --prune'
+        : 'git fetch --atomic --no-tags --no-prune --refmap= origin +refs/heads/main:refs/remotes/origin/main',
+    ]);
     expect(gitJobs.some(job => job.command === 'git checkout -f main')).toBe(true);
     expect(gitJobs.some(job => job.command === 'git reset --hard origin/main')).toBe(endpoint === 'self-force-sync');
     for (const job of [...gitJobs, ...fileJobs]) {
@@ -384,6 +388,82 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     expect.soft(fileJobs.map(job => job.action)).toEqual([]);
     expect.soft(backup.mock.calls.filter(([name]) => String(name).startsWith(backupPrefix))).toEqual([]);
     expect(fs.readFileSync(retentionFile, 'utf8')).toBe('unknown historical retention record\n');
+  });
+
+  it.each(['scoped', 'no-main', 'deleted', 'stale', 'diverged'] as const)(
+    '指定更新分支，真实本地 Git 核对目标、main 和继承关系 (%s)', async scenario => {
+      const env = { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: '/usr/bin/false' };
+      const git = (...args: string[]) => execFileSync('/usr/bin/git', ['-C', root, '-c', 'user.name=Fixture',
+        '-c', 'user.email=fixture@example.test', ...args], { env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      git('init', '-q', '--initial-branch=before');
+      git('commit', '-q', '--allow-empty', '-m', 'base');
+      const branch = 'release/check', base = git('rev-parse', 'HEAD');
+      const next = git('commit-tree', 'HEAD^{tree}', '-m', 'target', ...(scenario === 'diverged' ? [] : ['-p', base]));
+      git('remote', 'add', 'origin', root); // 只允许当前夹具的 file 传输。
+      git('update-ref', 'refs/remotes/origin/' + branch, base);
+      git('branch', 'unrelated', next);
+      if (scenario !== 'deleted') git('branch', branch, next);
+      if (!['no-main', 'stale'].includes(scenario)) git('branch', 'main', base);
+      if (scenario === 'stale' || scenario === 'deleted') {
+        // 全量 fetch 成功但不负责更新或清理目标分支，旧的远端引用仍在。
+        git('config', 'remote.origin.fetch', '+refs/heads/before:refs/remotes/origin/before');
+      }
+      fs.writeFileSync(path.join(root, 'cds/web/dist/.build-sha'), next);
+      // 上面的 main 测试覆盖真实维护进程。分支矩阵直接运行本地 Git，避免为每条
+      // 只读命令重复启动 Node worker。只允许当前目录、固定的 Git 子命令和 file 协议。
+      transport = async (cmd, options, result) => {
+        if (!options?.beforeStart) return result; // 终态后的缓存后台刷新独立于本次维护。
+        expect(options.cwd).toBe(root);
+        expect(cmd).toMatch(/^git (checkout|symbolic-ref|ls-remote|fetch|rev-list|rev-parse|merge-base) /);
+        const args = cmd.slice(4).split(' ').map(arg => arg.replace(/^'([^']+)'$/, '$1'));
+        const child = spawnSync('/usr/bin/git', ['-C', root, ...args], { env, encoding: 'utf8', timeout: 5000 });
+        if (child.error) throw child.error;
+        return { stdout: child.stdout, stderr: child.stderr, exitCode: child.status ?? 1 };
+      };
+      const reply = await post('self-update', { branch, drainTimeoutMs: 0 });
+      while (maintenance.observe() !== null) await nextTurn();
+      const scoped = 'git fetch --atomic --no-tags --no-prune --refmap= origin ' +
+        '+refs/heads/release/check:refs/remotes/origin/release/check +refs/heads/main:refs/remotes/origin/main';
+      const fallback = ['no-main', 'stale', 'deleted'].includes(scenario);
+      expect(ownedCommands.filter(cmd => cmd.startsWith('git fetch'))).toEqual(
+        fallback ? [scoped, 'git fetch --all --prune'] : [scoped]);
+      if (scenario === 'scoped' || scenario === 'no-main') {
+        expect(reply.raw).toContain('"mode":"noOp"');
+        expect(git('rev-parse', 'HEAD')).toBe(next);
+        expect(git('rev-parse', 'origin/' + branch)).toBe(next);
+        expect(ownedCommands).toContain('git rev-list --count origin/release/check..origin/main');
+        if (scenario === 'scoped') {
+          expect(git('rev-parse', 'origin/main')).toBe(base);
+          expect(git('branch', '-r')).not.toContain('origin/unrelated');
+          expect(git('rev-list', '--count', 'origin/' + branch)).toBe('2');
+        }
+      } else {
+        expect(reply.raw).toContain('event: error');
+        if (scenario === 'diverged') expect(reply.raw).toContain('non_fast_forward_update_requires_intent');
+        if (scenario === 'stale') expect(reply.raw).toContain('self_update_target_changed');
+        expect(ownedCommands.some(cmd => /^git (checkout|reset)/.test(cmd))).toBe(false);
+        expect(git('rev-parse', 'HEAD')).toBe(base);
+      }
+      expect(restartSpawn).not.toHaveBeenCalled();
+    });
+
+  it('未指定分支保留原全量拉取', async () => {
+    await post('self-update', { drainTimeoutMs: 0 });
+    expect(ownedCommands.filter(cmd => /^git (fetch|ls-remote)/.test(cmd))).toEqual(['git fetch --all --prune']);
+  });
+
+  it('旧版 Git 不支持原子拉取，全量拉取后仍须确认目标存在', async () => {
+    fullWorkflow = true;
+    transport = async (cmd, _options, result) => cmd.startsWith('git fetch --atomic')
+      ? { ...ok(), exitCode: 129 } : cmd.startsWith('git ls-remote') ? { ...ok(), exitCode: 2 } : result;
+    const reply = await post('self-update', { branch: 'main', drainTimeoutMs: 0 });
+    expect(ownedCommands.filter(cmd => /^git (fetch|ls-remote)/.test(cmd))).toEqual([
+      'git fetch --atomic --no-tags --no-prune --refmap= origin +refs/heads/main:refs/remotes/origin/main',
+      'git fetch --all --prune', "git ls-remote --exit-code --refs origin 'refs/heads/main'",
+    ]);
+    expect(reply.raw).toContain('event: error');
+    expect(ownedCommands.some(cmd => /^git (checkout|reset)/.test(cmd))).toBe(false);
   });
 
   it.each([
@@ -694,7 +774,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     const entered = gate(), arrivals = new Map<number, ReturnType<typeof deferred>>();
     const realSet = global.setTimeout, realClear = global.clearTimeout;
     vi.spyOn(global, 'setTimeout').mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
-      const exit = String(fn).includes('process.exit(0)');
+      const exit = String(fn).includes('process.exit(') && String(fn).includes('plannedMasterExitCode');
       const drainPoll = drainPollMs !== undefined && ms === drainPollMs;
       const delay = !exit && (ms === 0 || ms === 500 || drainPoll);
       if (delay || exit || ms === 1000 || ms === 15_000) {
@@ -944,6 +1024,95 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     // 主流程和真实产物先硬确认；旧生产应只在以下来源/归属谓词语义变红。
     expect.soft(masterRemovals).toEqual([]);
     assertOwnedDeletes(owner.id, [next, orphan]);
+  });
+
+  it.each([true, false])('后端提交切换时按完整前端输入决定是否构建 (共享输入变化=%s)', async changed => {
+    fullWorkflow = true;
+    const web = path.join(root, 'cds/web'), previous = new MockShellExecutor();
+    const tree = (backend: string) => `040000 tree ${backend.repeat(40)}\tcds/src\n040000 tree ${'c'.repeat(40)}\tcds/web\n`;
+    previous.addResponsePattern(/^git ls-tree /, () => ok(tree('b')));
+    fs.writeFileSync(path.join(web, 'package.json'), '{}');
+    fs.writeFileSync(path.join(web, 'dist/.web-input-sha'), await readWebBuildInputKey(previous, root));
+    fs.writeFileSync(path.join(web, 'dist/.build-sha'), 'b'.repeat(40));
+    fs.writeFileSync(path.join(web, 'dist/index.html'), '<script src="/app.js"></script>');
+    fs.writeFileSync(path.join(web, 'dist/app.js'), 'previous');
+    transport = async (cmd, _options, result) => {
+      if (cmd.startsWith('git diff --name-only')) return ok(changed ? 'cds/src/shared/instance-catalog.ts' : 'cds/exec_cds.sh');
+      if (cmd.startsWith('git ls-tree ')) return ok(tree(changed ? 'd' : 'b'));
+      if (cmd === WEB_DIST_BUILD_COMMAND) {
+        const next = path.join(web, 'dist.next');
+        fs.mkdirSync(next, { recursive: true });
+        fs.writeFileSync(path.join(next, 'index.html'), '<script src="/app.js"></script>');
+        fs.writeFileSync(path.join(next, 'app.js'), 'rebuilt');
+      }
+      return result;
+    };
+    const { entered, fire } = observeRestartTimers();
+    const update = post('self-update', { branch: 'main', drainTimeoutMs: 0, force: false });
+    await entered; fire(500);
+    const reply = await update;
+    expect(reply.raw).toContain('event: done');
+    expect(ownedCommands.includes(WEB_DIST_BUILD_COMMAND)).toBe(changed);
+    expect(fs.readFileSync(path.join(web, 'dist/app.js'), 'utf8')).toBe(changed ? 'rebuilt' : 'previous');
+    expect(fs.readFileSync(path.join(web, 'dist/.build-sha'), 'utf8').trim()).toBe(sha);
+    expect(fs.readFileSync(path.join(web, 'dist/.web-input-sha'), 'utf8').trim()).toBe(await readWebBuildInputKey(shell, root));
+  });
+
+  it.each(['hit', 'wrong-sha', 'unavailable', 'copy-timeout', 'cleanup-unconfirmed', 'host-env', 'host-file', 'host-removed'] as const)('纯 Web 自更新沿用同提交产物，缺失或提交不符时本机重建 (%s)', async mode => {
+    fullWorkflow = true;
+    vi.stubEnv('CDS_SELFUPDATE_PREBUILT', '1');
+    vi.stubEnv('CDS_SELFUPDATE_PREBUILT_REPO', 'fixture/owned-cds');
+    const web = path.join(root, 'cds/web');
+    fs.writeFileSync(path.join(web, 'package.json'), '{}');
+    fs.writeFileSync(path.join(web, 'dist/index.html'), '<script src="/old.js"></script>');
+    fs.writeFileSync(path.join(web, 'dist/old.js'), 'previous');
+    const writeWeb = (directory: string, source: string) => {
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, 'index.html'), '<script src="/app.js"></script>');
+      fs.writeFileSync(path.join(directory, 'app.js'), source);
+    };
+    if (mode.startsWith('host-')) {
+      fs.writeFileSync(path.join(web, 'dist/.build-sha'), sha);
+      fs.writeFileSync(path.join(web, 'dist/.web-input-sha'), mode === 'host-removed' ? 'local-vite-config-v1' : 'tree-v1:previous');
+      if (mode === 'host-env') vi.stubEnv('VITE_CDS_PUBLIC_BASE_URL', 'https://fixture.invalid/custom');
+      if (mode === 'host-file') fs.writeFileSync(path.join(web, '.env.production.local'), 'VITE_SKILL_MARKETPLACE_URL=https://fixture.invalid/custom');
+      if (mode === 'host-removed') vi.stubEnv('CDS_SELFUPDATE_PREBUILT', '0');
+    }
+    let created = false, resetDone = false;
+    transport = async (raw, _options, result) => {
+      const cmd = raw.replace(/^timeout -k 2s \d+s /, '');
+      if (cmd.startsWith('git reset --hard ')) resetDone = true;
+      if (mode.startsWith('host-') && cmd === 'git rev-parse HEAD' && !resetDone) return ok('b'.repeat(40));
+      if (cmd.startsWith('git diff --name-only')) return ok('cds/web/src/App.tsx');
+      if (cmd.includes('docker pull ') && mode === 'unavailable') return { ...ok(), exitCode: 124 };
+      if (cmd.startsWith('docker create ')) { created = true; return ok('c'.repeat(64)); }
+      if (created && mode === 'cleanup-unconfirmed' && cmd.startsWith('docker rm -f ')) return { ...ok(), exitCode: 124 };
+      const copy = /^docker cp \S+:(\/\S+) (\S+)$/.exec(cmd);
+      if (copy?.[1] === '/manifest.json') fs.writeFileSync(copy[2], JSON.stringify({ schema: 1, sha }));
+      if (copy?.[1] === '/web-dist/.') {
+        if (mode === 'copy-timeout') return { ...ok(), exitCode: 124 };
+        writeWeb(copy[2], 'prebuilt');
+        fs.writeFileSync(path.join(copy[2], '.build-sha'), mode === 'wrong-sha' ? 'b'.repeat(40) : sha);
+      }
+      if (cmd === WEB_DIST_BUILD_COMMAND) writeWeb(path.join(web, 'dist.next'), 'local');
+      return result;
+    };
+    const reply = await post('self-update', { branch: 'main', drainTimeoutMs: 0 });
+    expect(reply.raw).toContain('event: done');
+    expect(reply.raw).toContain('"mode":"web-only"');
+    expect(reply.raw).not.toContain('event: error');
+    if (mode.startsWith('host-')) {
+      expect(ownedCommands.some(cmd => cmd.includes('docker pull '))).toBe(false);
+      if (mode !== 'host-removed') expect(fs.readFileSync(path.join(web, 'dist/.web-input-sha'), 'utf8').trim()).toBe('local-vite-config-v1');
+    }
+    expect(ownedCommands.includes(WEB_DIST_BUILD_COMMAND)).toBe(mode !== 'hit');
+    expect(ownedCommands.some(cmd => /docker cp \S+:\/dist\//.test(cmd))).toBe(false);
+    expect(fs.readFileSync(path.join(web, 'dist/app.js'), 'utf8')).toBe(mode === 'hit' ? 'prebuilt' : 'local');
+    expect(fs.readFileSync(path.join(web, 'dist/.build-sha'), 'utf8').trim()).toBe(sha);
+    expect(fs.readFileSync(path.join(web, 'dist.previous/old.js'), 'utf8')).toBe('previous');
+    expect(fs.readFileSync(path.join(root, 'cds/dist/index.js'), 'utf8')).toBe('old backend');
+    expect(restartSpawn).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(maintenance.observe()).toBeNull(), { timeout: 15_000 });
   });
 
   it('self-update真实预构建失败暂存与web换代收尾经同票归属，不在Master递归删除', async () => {
