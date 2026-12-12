@@ -25,6 +25,7 @@ public sealed class CdsSsoController(
 {
     private const string FlowCookie = "__Host-map-cds-flow";
     private const string ReadyCookie = "__Host-map-cds-ready";
+    private const string AccountChoiceCookie = "__Host-map-cds-account-choice";
     private const string BindingReadyCookie = "__Host-map-cds-binding";
     private const string ProjectCheckCookie = "__Host-map-cds-project-check";
     private const string AccountSettings = "/settings?tab=account";
@@ -33,16 +34,19 @@ public sealed class CdsSsoController(
 
     [AllowAnonymous]
     [HttpGet("start")]
-    public async Task<IActionResult> Start(string? returnUrl, bool switchAccount, CancellationToken ct, bool useCurrentAccount = false)
+    public async Task<IActionResult> Start(string? returnUrl, bool switchAccount, CancellationToken ct, bool useCurrentAccount = false,
+        bool chooseProjectAccount = false)
     {
         if (!settings.IsForRequest(Request)) return NotFound();
         Response.Headers["Referrer-Policy"] = "no-referrer";
         var local = SafeReturnUrl(returnUrl);
-        var flow = new CdsSsoFlow(RandomProof(), RandomProof(), RandomProof(), RandomProof(), local);
+        var flow = new CdsSsoFlow(RandomProof(), RandomProof(), RandomProof(), RandomProof(), local,
+            ChooseProjectAccount: chooseProjectAccount);
         try
         {
             var authorizeUrl = await client.AuthorizationUrlAsync(flow, switchAccount, ct, useCurrentAccount);
             Response.Cookies.Delete(ReadyCookie, Cookie());
+            Response.Cookies.Delete(AccountChoiceCookie, Cookie());
             SaveFlow(flow);
             return Redirect(authorizeUrl);
         }
@@ -92,14 +96,18 @@ public sealed class CdsSsoController(
 
     [Authorize]
     [HttpGet("binding")]
-    public async Task<IActionResult> Binding(CancellationToken ct)
+    public async Task<IActionResult> Binding(CancellationToken ct, bool panel = false)
     {
         if (!settings.IsForRequest(Request)) return NotFound();
         var userId = this.GetRequiredUserId();
-        var eligible = FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)
-            && await sessions.FindLoginUserAsync(userId, ct) is not null;
-        var verification = !settings.IsProjectClient ? "password" : HasEnterpriseProof(userId) ? "enterprise" : "enterprise_required";
-        return Ok(ApiResponse<object>.Ok(new { eligible, linked = eligible && await sessions.HasBindingAsync(userId, ct), verification }));
+        var local = FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)
+            ? await sessions.FindLoginUserAsync(userId, ct) : null;
+        var eligible = local is not null;
+        var verification = panel
+            ? HasFreshIdentityProof(userId) ? "recent" : "reauth"
+            : !settings.IsProjectClient ? "password" : HasFreshIdentityProof(userId) ? "enterprise" : "enterprise_required";
+        return Ok(ApiResponse<object>.Ok(new { eligible, linked = eligible && await sessions.HasBindingAsync(userId, ct),
+            verification, account = panel ? local?.Username : null }));
     }
 
     [Authorize]
@@ -110,10 +118,12 @@ public sealed class CdsSsoController(
         if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
         var local = await sessions.FindLoginUserAsync(this.GetRequiredUserId(), ct);
         if (local is null) return Forbid();
-        if (settings.IsProjectClient)
+        var panelBinding = request.PanelReturnUrl is not null;
+        if (panelBinding || settings.IsProjectClient)
         {
-            if (!HasEnterpriseProof(local.UserId))
-                return StatusCode(403, ApiResponse<object>.Fail("CDS_BINDING_REAUTH", "请重新使用 MAP 企业单点登录验证账号。"));
+            if (!HasFreshIdentityProof(local.UserId))
+                return StatusCode(403, ApiResponse<object>.Fail("CDS_BINDING_REAUTH",
+                    settings.IsProjectClient ? "请重新使用 MAP 企业单点登录验证账号。" : "请重新登录 MAP 验证当前账号。"));
         }
         else
         {
@@ -131,11 +141,14 @@ public sealed class CdsSsoController(
             await attempts.ResetAttemptsAsync(local.Username);
         }
 
-        var flow = new CdsSsoFlow(RandomProof(), RandomProof(), RandomProof(), RandomProof(), AccountSettings,
-            local.UserId, User.FindFirst("sessionKey")!.Value);
+        var returnUrl = panelBinding ? SafeReturnUrl(request.PanelReturnUrl) : AccountSettings;
+        if (QueryHelpers.ParseQuery(new Uri(new Uri("https://return.invalid"), returnUrl).Query).ContainsKey("cdsPanelBinding"))
+            returnUrl = "/";
+        var flow = new CdsSsoFlow(RandomProof(), RandomProof(), RandomProof(), RandomProof(), returnUrl,
+            local.UserId, User.FindFirst("sessionKey")!.Value, PanelBinding: panelBinding);
         try
         {
-            var url = await client.AuthorizationUrlAsync(flow, switchAccount: true, ct: ct);
+            var url = await client.AuthorizationUrlAsync(flow, switchAccount: !panelBinding, ct: ct, useCurrentAccount: panelBinding);
             Response.Cookies.Delete(BindingReadyCookie, Cookie());
             SaveFlow(flow);
             return Ok(ApiResponse<object>.Ok(new { url }));
@@ -159,7 +172,7 @@ public sealed class CdsSsoController(
         Response.Cookies.Delete(FlowCookie, Cookie());
         IActionResult Result(string status) => flow.BindingUser is null
             ? Back(status, flow.ReturnUrl)
-            : LocalRedirect(QueryHelpers.AddQueryString(AccountSettings, "cdsBinding", status));
+            : LocalRedirect(QueryHelpers.AddQueryString(flow.ReturnUrl, flow.PanelBinding ? "cdsPanelBinding" : "cdsBinding", status));
 
         if (error == "access_denied") return Result("cancelled");
         if (error is not null || string.IsNullOrEmpty(code) || code.Length > 4096) return Result("denied");
@@ -168,12 +181,28 @@ public sealed class CdsSsoController(
         {
             var authorization = await client.RedeemAsync(code, flow, ct);
             if (authorization is null) return Result("denied");
+            if (flow.PanelBinding && (string.IsNullOrWhiteSpace(authorization.PreferredUsername)
+                || authorization.PreferredUsername.Length > 120 || authorization.PreferredUsername.Any(char.IsControl)))
+                return Result("unavailable");
             var local = flow.BindingUser ?? await sessions.ResolveLocalAccountAsync(authorization.Subject, ct);
             if (local is null) return Result("unbound");
-            if (await sessions.FindLoginUserAsync(local, ct) is null) return Result("denied");
+            var localUser = await sessions.FindLoginUserAsync(local, ct);
+            if (flow.BindingUser is null && (flow.ChooseProjectAccount || localUser is null))
+            {
+                var candidates = await sessions.BoundLoginUsersAsync(authorization.Subject, ct);
+                // If the saved account can no longer sign in, let the user confirm a different identity.
+                if (candidates.Count > 0)
+                {
+                    var choice = new CdsSsoDelegation(authorization.Subject, "", authorization.AccessToken, authorization.ExpiresAt);
+                    if (!await sessions.AddAsync(CdsSsoSessions.SessionKey(flow.SessionProof), choice, ct)) return Result("expired");
+                    Response.Cookies.Append(AccountChoiceCookie, flow.SessionProof, Cookie(CdsSsoSessions.RedeemLifetime));
+                    return Result("choose");
+                }
+            }
+            if (localUser is null) return Result("denied");
 
             var delegation = new CdsSsoDelegation(authorization.Subject, local, authorization.AccessToken,
-                authorization.ExpiresAt, flow.BindingSession);
+                authorization.ExpiresAt, flow.BindingSession, flow.PanelBinding ? authorization.PreferredUsername : null);
             if (!await sessions.AddAsync(CdsSsoSessions.SessionKey(flow.SessionProof), delegation, ct))
                 return Result("expired");
 
@@ -194,20 +223,61 @@ public sealed class CdsSsoController(
     }
 
     [Authorize]
+    [HttpGet("binding/confirmation")]
+    public async Task<IActionResult> BindingConfirmation(CancellationToken ct)
+    {
+        if (!settings.IsForRequest(Request)) return NotFound();
+        if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+        var key = ReadPendingBindingKey();
+        if (key is null) return InvalidBinding();
+        try
+        {
+            var binding = await sessions.ReadPendingAsync(key, ct);
+            if (binding is null || !BindingMatchesCurrentSession(binding) || string.IsNullOrEmpty(binding.CdsAccountName)
+                || await sessions.FindLoginUserAsync(binding.LocalAccount, ct) is not { } local)
+                return InvalidBinding();
+            return Ok(ApiResponse<object>.Ok(new { account = local.Username, cdsAccount = binding.CdsAccountName }));
+        }
+        catch (Exception ex) when (IsUpstreamFailure(ex, ct))
+        {
+            logger.LogWarning("CDS account binding confirmation unavailable ({Reason})", ex.GetBaseException().GetType().Name);
+            return BindingUnavailable();
+        }
+    }
+
+    [Authorize]
+    [HttpPost("binding/cancel")]
+    public async Task<IActionResult> CancelBinding(CancellationToken ct)
+    {
+        if (!settings.IsForRequest(Request)) return NotFound();
+        if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+        var key = ReadPendingBindingKey();
+        Response.Cookies.Delete(BindingReadyCookie, Cookie());
+        if (key is not null && await sessions.ReadPendingAsync(key, ct) is { } binding && BindingMatchesCurrentSession(binding))
+            await sessions.RedeemAsync(key, ct);
+        return Ok(ApiResponse<object>.Ok(new { cancelled = true }));
+    }
+
+    private string? ReadPendingBindingKey() =>
+        Request.Cookies.TryGetValue(BindingReadyCookie, out var proof) && proof.Length == 43 ? CdsSsoSessions.SessionKey(proof) : null;
+
+    private bool BindingMatchesCurrentSession(CdsSsoDelegation binding)
+        => binding.BindingSession == User.FindFirst("sessionKey")?.Value && binding.LocalAccount == this.GetRequiredUserId();
+
+    [Authorize]
     [HttpPost("binding/complete")]
     public async Task<IActionResult> CompleteBinding(CancellationToken ct)
     {
         if (!settings.IsForRequest(Request)) return NotFound();
         if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
-        if (!Request.Cookies.TryGetValue(BindingReadyCookie, out var proof) || proof.Length != 43)
-            return InvalidBinding();
+        var key = ReadPendingBindingKey();
+        if (key is null) return InvalidBinding();
 
         Response.Cookies.Delete(BindingReadyCookie, Cookie());
         try
         {
-            var delegation = await sessions.RedeemAsync(CdsSsoSessions.SessionKey(proof), ct);
-            if (delegation is null || delegation.BindingSession != User.FindFirst("sessionKey")?.Value
-                || delegation.LocalAccount != this.GetRequiredUserId()
+            var delegation = await sessions.RedeemAsync(key, ct);
+            if (delegation is null || !BindingMatchesCurrentSession(delegation)
                 || await sessions.FindLoginUserAsync(delegation.LocalAccount, ct) is null)
                 return InvalidBinding();
 
@@ -224,6 +294,69 @@ public sealed class CdsSsoController(
             return BindingUnavailable();
         }
     }
+
+    [AllowAnonymous]
+    [HttpGet("accounts")]
+    public async Task<IActionResult> Accounts(CancellationToken ct)
+    {
+        if (!settings.IsForRequest(Request)) return NotFound();
+        var key = ReadAccountChoiceKey();
+        if (key is null) return InvalidLogin();
+        try
+        {
+            var choice = await sessions.ReadPendingAsync(key, ct);
+            if (choice is not { LocalAccount: "", BindingSession: null } || !await sessions.HasValidAuthorizationAsync(choice, ct))
+                return InvalidLogin();
+
+            var users = await sessions.BoundLoginUsersAsync(choice.Subject, ct);
+            if (users.Count == 0) return InvalidLogin();
+            var accounts = users.Select(user => new ProjectAccountOption(user.UserId, user.Username, user.DisplayName)).ToArray();
+            return Ok(ApiResponse<object>.Ok(new { accounts }));
+        }
+        catch (Exception ex) when (IsUpstreamFailure(ex, ct))
+        {
+            logger.LogWarning("CDS account choices unavailable ({Reason})", ex.GetBaseException().GetType().Name);
+            return LoginUnavailable();
+        }
+    }
+
+    [AllowAnonymous]
+    [HttpPost("accounts/select")]
+    public async Task<IActionResult> SelectAccount([FromBody] SelectAccountRequest request, CancellationToken ct)
+    {
+        if (!settings.IsForRequest(Request)) return NotFound();
+        if (!IsSameOrigin()) return Forbid();
+        var key = ReadAccountChoiceKey();
+        if (key is null || request.AccountId is not { Length: > 0 and <= 256 }) return InvalidLogin();
+
+        Response.Cookies.Delete(AccountChoiceCookie, Cookie());
+        try
+        {
+            var choice = await sessions.RedeemAsync(key, ct);
+            if (choice is not { LocalAccount: "", BindingSession: null }) return InvalidLogin();
+            var delegation = choice with { LocalAccount = request.AccountId };
+            if (await sessions.FindLoginUserAsync(delegation.LocalAccount, ct) is null
+                || !await sessions.IsAuthorizedAsync(delegation, ct)) return InvalidLogin();
+
+            var proof = RandomProof();
+            if (!await sessions.AddAsync(CdsSsoSessions.SessionKey(proof), delegation, ct)) return InvalidLogin();
+            await sessions.RememberAccountAsync(delegation.Subject, delegation.LocalAccount, ct);
+            Response.Cookies.Append(ReadyCookie, proof, Cookie(CdsSsoSessions.RedeemLifetime));
+            return Ok(ApiResponse<object>.Ok(new { selected = true }));
+        }
+        catch (Exception ex) when (IsUpstreamFailure(ex, ct))
+        {
+            logger.LogWarning("CDS account selection unavailable ({Reason})", ex.GetBaseException().GetType().Name);
+            return LoginUnavailable();
+        }
+    }
+
+    private string? ReadAccountChoiceKey() =>
+        Request.Cookies.TryGetValue(AccountChoiceCookie, out var proof) && proof.Length == 43
+            ? CdsSsoSessions.SessionKey(proof) : null;
+
+    public sealed record SelectAccountRequest(string AccountId);
+    public sealed record ProjectAccountOption(string Id, string Username, string DisplayName);
 
     [AllowAnonymous]
     [HttpPost("complete")]
@@ -281,13 +414,13 @@ public sealed class CdsSsoController(
         catch (Exception ex) when (IsUpstreamFailure(ex, ct))
         {
             logger.LogWarning("CDS SSO completion unavailable ({Reason})", ex.GetBaseException().GetType().Name);
-            return StatusCode(503, ApiResponse<object>.Fail("CDS_SSO_UNAVAILABLE", "暂时无法验证 CDS 登录，请稍后重试。"));
+            return LoginUnavailable();
         }
     }
 
-    public sealed record BindingRequest(string Password);
+    public sealed record BindingRequest(string? Password = null, string? PanelReturnUrl = null);
 
-    private bool HasEnterpriseProof(string userId) =>
+    private bool HasFreshIdentityProof(string userId) =>
         CdsSsoBindingProof.Verify(Request, protection, settings, userId, User.FindFirst("sessionKey")?.Value);
 
     private bool IsSameOrigin() => Request.Headers.Origin.ToString() == settings.RedirectUri!.GetLeftPart(UriPartial.Authority);
@@ -316,6 +449,9 @@ public sealed class CdsSsoController(
 
     private IActionResult Back(string status, string returnUrl) => LocalRedirect(QueryHelpers.AddQueryString("/login",
         new Dictionary<string, string?> { ["cdsSso"] = status, ["returnUrl"] = returnUrl }));
+
+    private ObjectResult LoginUnavailable() =>
+        StatusCode(503, ApiResponse<object>.Fail("CDS_SSO_UNAVAILABLE", "暂时无法验证 CDS 登录，请稍后重试。"));
 
     private UnauthorizedObjectResult InvalidLogin() =>
         Unauthorized(ApiResponse<object>.Fail("CDS_SSO_INVALID", "CDS 登录已失效或该账号未获授权，请重新登录。"));

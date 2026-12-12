@@ -5,7 +5,7 @@ import { Button } from '@/components/design/Button';
 import { GlassCard } from '@/components/design/GlassCard';
 import { getSsoOptions } from '@/services';
 import { useAuthStore } from '@/stores/authStore';
-import { completeCdsBinding, getCdsBinding, isCdsHostedLoginReady, startCdsBinding } from '@/services/real/auth';
+import { completeCdsBinding, getCdsBinding, getCdsHostedLoginStatus, startCdsBinding } from '@/services/real/auth';
 
 const callbackMessages = new Map([
   ['cancelled', '已取消绑定。你可以重新选择 CDS 账号。'],
@@ -60,8 +60,9 @@ export function CdsBindingCard() {
         }
 
         const options = await getSsoOptions();
-        if (!await isCdsHostedLoginReady(options.success && options.data.cdsEnabled === true,
-          options.success ? options.data.cdsProjectStatusUrl : undefined) || !active) return;
+        const status = await getCdsHostedLoginStatus(options.success && options.data.cdsEnabled === true,
+          options.success ? options.data.cdsProjectStatusUrl : undefined);
+        if (!status.enabled || status.panelBinding || !active) return;
         const current = await getCdsBinding();
         if (!active || !current.success || !current.data.eligible) return;
         setBinding(current.data);

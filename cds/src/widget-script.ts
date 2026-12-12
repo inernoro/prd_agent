@@ -54,19 +54,35 @@ export function buildWidgetScript(
   const safeSha = String(initialSha || '').replace(/[^a-fA-F0-9]/g, '').slice(0, 40);
   const safeMode = String(initialModeLabel || '').replace(/[^一-龥A-Za-z]/g, '').slice(0, 8);
   const bridgeEnabled = process.env.CDS_BRIDGE_ENABLED === '1';
+  const quoted = (value: string) => "'" + JSON.stringify(value).slice(1, -1) + "'";
+  return '\n<script data-cds-widget>' + widgetJavaScript({
+    id: quoted(safeId), name: quoted(safeName), sha: quoted(safeSha), mode: quoted(safeMode),
+    bridge: String(bridgeEnabled), hosted: String(hostedCds),
+  }) + '</script>';
+}
+
+/** This source is identical for all branches. The HTML supplies its own context. */
+export function sharedWidgetJavaScript(): string {
+  return widgetJavaScript({
+    id: 'document.currentScript.dataset.branchId', name: 'document.currentScript.dataset.branchName',
+    sha: "document.currentScript.dataset.sha||''", mode: "document.currentScript.dataset.mode||''",
+    bridge: "document.currentScript.hasAttribute('data-bridge')", hosted: "document.currentScript.hasAttribute('data-hosted')",
+  });
+}
+
+function widgetJavaScript(context: { id: string; name: string; sha: string; mode: string; bridge: string; hosted: string }): string {
   const mobileIdleBadge = '#cds-widget .cds-badge:not(:is(.cds-badge--compact,.is-expanded,.is-syncing,.is-sync-success,.is-sync-error,.has-delivery))';
 
   return `
-<script data-cds-widget>
 (function(){
   if(document.querySelector('[data-cds-widget-root]'))return;
 
-  var BRANCH_ID='${safeId}';
-  var BRANCH_NAME='${safeName}';
+  var BRANCH_ID=${context.id};
+  var BRANCH_NAME=${context.name};
   var API='/_cds/api';
-  var BRIDGE_ENABLED=${bridgeEnabled ? 'true' : 'false'};
-  var DEPLOY_MODE_LABEL='${safeMode}';
-  var HOSTED_CDS=${hostedCds ? 'true' : 'false'};
+  var BRIDGE_ENABLED=${context.bridge};
+  var DEPLOY_MODE_LABEL=${context.mode};
+  var HOSTED_CDS=${context.hosted};
 
 ${v13HoleSource}
 ${v13PanelSource}
@@ -287,6 +303,8 @@ ${v13PanelSource}
   var siteLoginEntry;
   var siteSignInEnabled=false;
   var siteSignInCheck=0;
+  var projectAccount={state:'hidden',account:'',notice:'',cdsAccount:''};
+  var accountConsent=null;
   // 手机上整条徽章压在业务内容上（2026-09-14 稳定冒烟：移动首页底部被分支状态条遮挡）。
   // 窄屏闲置后自动收起，桌面端由用户主动收起。
   var compact=false;
@@ -300,7 +318,7 @@ ${v13PanelSource}
   var v13Host=null;
   var v13Panel=null;
   var v13Root=null;
-  var v13Dispose=null;
+  var v13Layout=null;
   var v13Log='';
   var v13DeployNotice='';
   var v13RollbackPending=false;
@@ -323,7 +341,7 @@ ${v13PanelSource}
   var panelFolds={preview:false,logs:false,deployment:false};
   var branchStatus='';
   var branchConnectionState='connecting';
-  var commitSha='${safeSha}';
+  var commitSha=${context.sha};
   var commitMsg='';
   var branchTags=[];
   var steps=[];
@@ -586,7 +604,7 @@ ${v13PanelSource}
     if(branchStreamRetryTimer){clearTimeout(branchStreamRetryTimer);branchStreamRetryTimer=null;}
     if(branchEventSource)branchEventSource.close();
     var source;
-    try{source=new EventSource(API+'/branches/stream');}catch(e){branchEventSource=null;return;}
+    try{source=new EventSource(API+'/branches/stream?branch='+encodeURIComponent(BRANCH_ID));}catch(e){branchEventSource=null;return;}
     branchEventSource=source;
     source.addEventListener('cds.transport',function(msg){
       if(branchEventSource!==source)return;
@@ -736,9 +754,13 @@ ${v13PanelSource}
     if(link&&link.origin===location.origin)return link.href;
   }
 
+  function authEntry(){
+    return loginEntry()||(window.top===window&&projectAccount.state!=='hidden'?'bind':'');
+  }
+
   function checkSiteSignIn(force){
     if(!root.isConnected)return;
-    var entry=loginEntry();
+    var entry=authEntry();
     if(entry===siteLoginEntry&&(!force||!entry))return;
     if(entry!==siteLoginEntry&&siteSignInEnabled){
       siteSignInEnabled=false;
@@ -756,19 +778,86 @@ ${v13PanelSource}
     }).then(function(response){
       return response&&response.ok?response.json():null;
     }).catch(function(){return null;}).then(function(status){
-      if(!root.isConnected||check!==siteSignInCheck||loginEntry()!==entry)return;
+      if(!root.isConnected||check!==siteSignInCheck||authEntry()!==entry)return;
       var enabled=Boolean(status&&status.ready===true);
       if(enabled===siteSignInEnabled)return;
       siteSignInEnabled=enabled;
       render();
     });
   }
-  function recheckSiteSignIn(){checkSiteSignIn(true);}
-  function signInToPreview(){
-    var entry=loginEntry();
+  function probeProjectAccount(){document.dispatchEvent(new Event('cds:account-link-probe'));}
+  function closeAccountConsent(){
+    if(accountConsent){accountConsent.remove();accountConsent=null;}
+  }
+  function updateAccountConsent(){
+    closeAccountConsent();
+    if(projectAccount.state!=='confirm'||!projectAccount.account||!projectAccount.cdsAccount)return;
+    var dialog=document.createElement('dialog');
+    dialog.id='cds-account-confirmation';
+    dialog.setAttribute('aria-labelledby','cds-account-confirmation-title');
+    var style=document.createElement('style');
+    style.textContent='#cds-account-confirmation{position:fixed;inset:0;margin:auto;width:min(25rem,calc(100vw - 2rem));height:fit-content;max-height:calc(100dvh - 2rem);overflow:auto;color-scheme:light dark;color:CanvasText;background:Canvas;border:1px solid GrayText;border-radius:14px;max-width:min(26rem,calc(100vw - 2rem));padding:20px;font:16px system-ui,sans-serif}#cds-account-confirmation::backdrop{background:rgb(0 0 0 / .48)}#cds-account-confirmation h2{font-size:18px;margin:0 0 16px}#cds-account-confirmation p{margin:0 0 10px;overflow-wrap:anywhere}#cds-account-confirmation footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}#cds-account-confirmation button{min-height:44px;padding:0 14px;border:1px solid GrayText;border-radius:8px;background:ButtonFace;color:ButtonText;font:inherit;cursor:pointer}';
+    var title=document.createElement('h2');
+    title.id='cds-account-confirmation-title';
+    title.textContent='确认账号绑定';
+    var projectText=document.createElement('p');
+    projectText.textContent='项目账号 '+projectAccount.account;
+    var cdsText=document.createElement('p');
+    cdsText.textContent='CDS 账号 '+projectAccount.cdsAccount;
+    var actions=document.createElement('footer');
+    function decide(confirm){
+      actions.querySelectorAll('button').forEach(function(button){button.disabled=true;});
+      document.dispatchEvent(new Event(confirm?'cds:account-link-confirm':'cds:account-link-cancel'));
+    }
+    [['取消',false],['确认绑定',true]].forEach(function(action){
+      var button=document.createElement('button');
+      button.type='button';button.textContent=action[0];
+      button.addEventListener('click',function(){decide(action[1]);});
+      actions.append(button);
+    });
+    dialog.addEventListener('cancel',function(event){event.preventDefault();decide(false);});
+    dialog.append(style,title,projectText,cdsText,actions);
+    document.body.append(dialog);
+    accountConsent=dialog;
+    dialog.showModal();
+  }
+  function projectAccountChanged(event){
+    var next=event.detail;
+    if(!next||!['ready','reauth','linked','busy','confirm','hidden'].includes(next.state))return;
+    var account=typeof next.account==='string'?next.account.slice(0,120):'';
+    var notice=typeof next.notice==='string'?next.notice.slice(0,160):'';
+    var cdsAccount=typeof next.cdsAccount==='string'?next.cdsAccount.slice(0,120):'';
+    if(projectAccount.state===next.state&&projectAccount.account===account&&projectAccount.notice===notice&&projectAccount.cdsAccount===cdsAccount)return;
+    projectAccount={state:next.state,account:account,notice:notice,cdsAccount:cdsAccount};
+    updateAccountConsent();
+    checkSiteSignIn();
+    render();
+  }
+
+  function recheckSiteSignIn(){checkSiteSignIn(true);probeProjectAccount();}
+
+  function siteActionLabel(){
+    if(siteLoginEntry!=='bind')return '一键登录';
+    if(projectAccount.state==='busy')return '正在绑定…';
+    if(projectAccount.state==='reauth')return '验证身份后绑定';
+    return '绑定当前账号';
+  }
+
+  function canChooseProjectAccount(){
+    if(!siteSignInEnabled||!loginEntry())return false;
+    return Boolean(document.querySelector('a[data-cds-login-entry][data-cds-project-account-selector][href]'));
+  }
+
+  function signInToPreview(choose){
+    var entry=authEntry();
     if(!siteSignInEnabled||!entry||entry!==siteLoginEntry)return;
+    if(entry==='bind'){
+      if(projectAccount.state!=='busy')document.dispatchEvent(new Event('cds:account-link-start'));
+      return;
+    }
     var login=new URL(entry);
     login.searchParams.set('useCurrentAccount','true');
+    if(choose===true)login.searchParams.set('chooseProjectAccount','true');
     location.assign(login.href);
   }
   var dragState=null;
@@ -793,7 +882,7 @@ ${v13PanelSource}
 
   function avoidSemanticOverlays(){
     if(!root.isConnected)return;
-    if(v13Panel)return;
+    if(v13Layout){v13Layout.fit();return;}
     if(!isMobileViewport()||expanded){root.removeAttribute('data-cds-placement');return;}
     if(dragState)return;
     var obstacles=[],seen=[];
@@ -859,6 +948,9 @@ ${v13PanelSource}
   });
   avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-live','href','data-cds-login-entry']});
   document.addEventListener('scroll',scheduleWidgetAvoidance,true);
+  document.addEventListener('cds:account-link-client-ready',probeProjectAccount);
+  document.addEventListener('cds:account-link-state',projectAccountChanged);
+  probeProjectAccount();
   window.addEventListener('focus',recheckSiteSignIn);
   window.addEventListener('pageshow',recheckSiteSignIn);
   checkSiteSignIn();
@@ -1138,6 +1230,22 @@ ${v13PanelSource}
     var viewport=window.visualViewport;
     function fit(){
       var bounds=root.getBoundingClientRect();
+      var previous=parseFloat(root.style.marginBottom)||0;
+      var clearance=0;
+      if(isMobileViewport()&&root.dataset.v!=='top'){
+        var naturalBottom=bounds.bottom+previous;
+        // Respect the host's fixed bottom navigation without changing the V13 template or its saved drag position.
+        document.querySelectorAll('nav,[role="navigation"]').forEach(function(nav){
+          if(getComputedStyle(nav).position!=='fixed')return;
+          var rect=visibleObstacle(nav);
+          if(!rect||rect.left>12||rect.right<window.innerWidth-12||rect.bottom<window.innerHeight-2)return;
+          clearance=Math.max(clearance,Math.ceil(naturalBottom-rect.top+8));
+        });
+      }
+      if(clearance!==previous){
+        root.style.marginBottom=clearance?clearance+'px':'';
+        bounds=root.getBoundingClientRect();
+      }
       var top=viewport?.offsetTop||0;
       var bottom=top+(viewport?.height||window.innerHeight);
       var space=root.dataset.v==='top'?bottom-bounds.bottom:bounds.top-top;
@@ -1152,7 +1260,7 @@ ${v13PanelSource}
     viewport?.addEventListener('resize',fit,{signal:cleanup.signal});
     viewport?.addEventListener('scroll',fit,{signal:cleanup.signal});
     fit();
-    return function(){cleanup.abort();resize.disconnect();move.disconnect();};
+    return {fit:fit,dispose:function(){cleanup.abort();resize.disconnect();move.disconnect();}};
   }
 
   function v13PhaseTiming(facts,visible){
@@ -1236,7 +1344,17 @@ ${v13PanelSource}
       document.body.appendChild(v13Host);
       v13Panel=mountCdsPanel(mount,{hole:mountCdsHole,login:signInToPreview,action:deployFromV13});
       v13Root=mount.firstElementChild;
-      v13Dispose=fitV13Panel(v13Root);
+      var accountBar=v13Root.querySelector('.cds-bar');
+      [['bind',false],['choose',true]].forEach(function(action){
+        var button=document.createElement('button');
+        button.className='cds-cta';
+        button.type='button';
+        button.dataset.cdsProjectAccount=action[0];
+        button.hidden=true;
+        button.addEventListener('click',function(){signInToPreview(action[1]);});
+        accountBar.append(button);
+      });
+      v13Layout=fitV13Panel(v13Root);
       v13Root.querySelector('.cds-seg').addEventListener('click',setV13Links);
       var log=v13Root.querySelector('.cds-log');
       var logDetails=log.closest('details');
@@ -1297,7 +1415,7 @@ ${v13PanelSource}
     }
     var timing=v13PhaseTiming(facts,visible);
     var connectionNotice=stale?'CDS 状态暂未同步，以下是上次确认的进度。':'';
-    var details=[connectionNotice||v13DeployNotice||v13PushNotice,visible.fast?'极速版 · GitHub Actions':'',visible.message].filter(Boolean).join(' · ');
+    var details=[connectionNotice||v13DeployNotice||v13PushNotice,projectAccount.notice,visible.fast?'极速版 · GitHub Actions':'',visible.message].filter(Boolean).join(' · ');
     var payload={project:projectId,branch:deliveryFacts.branch||BRANCH_NAME,stage:stage,since:visible.since||timing.since,
       target:{sha:visible.target.slice(0,length),msg:details},running:{sha:visible.running?.slice(0,length)||'待确认'},
       ciUrl:ciUrl,links:{monitor:'',report:''},log:[timing.summary,v13Log].filter(Boolean).join('\\n\\n'),onLoginPage:Boolean(loginEntry()),sessionValid:siteSignInEnabled};
@@ -1306,6 +1424,14 @@ ${v13PanelSource}
       v13Panel.update(payload);
       v13Payload=key;
     }
+    var bindButton=v13Root.querySelector('[data-cds-project-account="bind"]');
+    bindButton.hidden=!siteSignInEnabled||siteLoginEntry!=='bind';
+    bindButton.disabled=projectAccount.state==='busy';
+    bindButton.textContent=siteActionLabel();
+    bindButton.title=projectAccount.notice||projectAccount.account;
+    var accountChoice=v13Root.querySelector('[data-cds-project-account="choose"]');
+    accountChoice.hidden=!canChooseProjectAccount();
+    accountChoice.textContent='切换项目账号';
     if(failedPhase){
       v13Root.querySelector('.cds-head').textContent=visible.label;
       v13Root.querySelector('.cds-status').textContent=visible.label;
@@ -1378,7 +1504,9 @@ ${v13PanelSource}
   function render(){
     var h='';
     var badgeActionsClass='cds-badge-actions'+(siteSignInEnabled?' has-site-login':'');
-    var loginButton=siteSignInEnabled?'<button class="cds-login-button" type="button" data-action="site-sign-in">'+ICON_LOGIN+'一键登录</button>':'';
+    var chooseButton=siteSignInEnabled&&canChooseProjectAccount()?'<button class="cds-login-button" type="button" data-action="site-switch-account">切换项目账号</button>':'';
+    var loginButton=siteSignInEnabled?'<button class="cds-login-button" type="button" data-action="site-sign-in" title="'+escapeWidgetHtml(projectAccount.notice||projectAccount.account)+'">'+ICON_LOGIN+escapeWidgetHtml(siteActionLabel())+'</button>':'';
+    loginButton+=chooseButton;
     // 同步（自动更新）进行中或失败时不许缩成圆钮：缩了就看不见转圈、进度轨和失败态，
     // 用户会以为什么都没发生；同步结束（visible 归位）后下一次渲染自然回到紧凑态。
     var facts=liveDeliverySnapshot||deliveryFacts;
@@ -1393,11 +1521,11 @@ ${v13PanelSource}
       renderV13(delivery,facts,runningSha);return;
     }
     if(v13Panel){
-      v13Dispose();
+      v13Layout.dispose();
       v13Panel.destroy();v13Host.remove();
       clearTimeout(v13StageTimer);
       clearTimeout(v13PushTimer);
-      v13Panel=v13Host=v13Root=v13VisibleDelivery=v13StageTimer=v13LastFrame=v13Dispose=null;
+      v13Panel=v13Host=v13Root=v13VisibleDelivery=v13StageTimer=v13LastFrame=v13Layout=null;
       v13Payload=v13LastPush=v13PushNotice=v13RetryTarget='';
       v13LogKey=v13Log='';v13LogSequence++;
       root.hidden=false;
@@ -1651,13 +1779,16 @@ ${v13PanelSource}
       fetchBranchInfo();
       return;
     }
-    if(action==='site-sign-in'){
-      signInToPreview();
+    if(action==='site-sign-in'||action==='site-switch-account'){
+      signInToPreview(action==='site-switch-account');
       return;
     }
     if(action==='dismiss'){
       avoidanceObserver.disconnect();
       if(deliveryNoticeTimer)clearTimeout(deliveryNoticeTimer);
+      document.removeEventListener('cds:account-link-client-ready',probeProjectAccount);
+      document.removeEventListener('cds:account-link-state',projectAccountChanged);
+      closeAccountConsent();
       window.removeEventListener('focus',recheckSiteSignIn);
       window.removeEventListener('pageshow',recheckSiteSignIn);
       if(avoidanceFrame)cancelAnimationFrame(avoidanceFrame);
@@ -1736,7 +1867,7 @@ ${v13PanelSource}
   // ── CDS API calls ──
   function fetchBranchInfo(){
     var refreshSequence=++branchInfoFetchSequence;
-    fetch(API+'/branches').then(function(r){if(!r.ok)throw new Error('branch read unavailable');return r.json();}).then(function(branchRes){
+    fetch(API+'/branches?branch='+encodeURIComponent(BRANCH_ID)).then(function(r){if(!r.ok)throw new Error('branch read unavailable');return r.json();}).then(function(branchRes){
       var branchList=(branchRes&&branchRes.branches)||[];
       var found=null;
       for(var i=0;i<branchList.length;i++){
@@ -2796,5 +2927,5 @@ ${v13PanelSource}
   fetchBranchInfo();
   initAiStream();
 })();
-</script>`;
+`;
 }

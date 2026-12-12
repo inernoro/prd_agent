@@ -18,6 +18,7 @@ function fixture({ mapReady = () => true, mapMedia = () => bytes, mapCommit = ()
       fetcher: async input => {
         const url = new URL(input); calls.push(url.href);
         const isMap = url.hostname === 'map.test';
+        if (isMap && url.pathname === '/') return new Response('<script type="module" src="/assets/index.js"></script><script defer data-cds-widget data-branch-id="map.test" src="/_cds/assets/widget-example.js"></script>');
         if (url.pathname === '/') return new Response(`<script type="module" src="/assets/index.js"></script><script>var BRANCH_ID='${url.hostname}'</script>`);
         if (url.pathname === '/_cds/api/branches') return Response.json({ branches: [{ id: url.hostname, runningCommitSha: isMap ? mapCommit(tick) : expectedCommit }] });
         if (url.pathname === '/assets/index.js') return new Response(`direct-scene ${isMap && !mapReady(tick) ? 'portrait-motion-older.mp4' : motion.fileName} ${day.url}`);

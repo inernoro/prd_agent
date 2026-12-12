@@ -42,8 +42,12 @@ describe('human project access UI wiring', () => {
   it('loads project capability before polling owner-only maintenance and import APIs', () => {
     const refresh = list.slice(list.indexOf('const refresh = useCallback'), list.indexOf('// 暂停 / 恢复一个项目。'));
     expect(refresh).toContain('const projectsRes = await apiRequest<ProjectsResponse>');
-    expect(refresh).toMatch(/const legacyRes = canManageProjects\s*\?/);
-    expect(refresh).toMatch(/if \(canManageProjects\) void loadPendingImports\(\);/);
+    const ready = refresh.indexOf("status: 'ok'");
+    const ownerGuard = refresh.indexOf('if (!canManageProjects) return;');
+    expect(ready).toBeGreaterThan(-1);
+    expect(ownerGuard).toBeGreaterThan(ready);
+    expect(refresh.indexOf("await apiRequest<LegacyCleanupStatus>('/api/legacy-cleanup/status')")).toBeGreaterThan(ownerGuard);
+    expect(refresh.indexOf('void loadPendingImports();')).toBeGreaterThan(ownerGuard);
     expect(list).toContain('open={canManageProjects && pendingImportOpen}');
     expect(list).toContain('{canManageProjects ? <CreateProjectDialog');
   });
@@ -108,7 +112,10 @@ describe('human project access UI wiring', () => {
     const effect = branches.slice(branches.lastIndexOf('useEffect(() => {', activity), branches.indexOf('const branches =', activity));
     expect(effect).toMatch(/if \(!canManageConsole\) return;\s*const diagnostics = observeExperienceStream/);
     expect(effect).toContain('const source = new EventSource(diagnostics.url);');
-    expect(effect).toContain('}, [canManageConsole]);');
+    expect(effect).toContain('}, [canManageConsole, combineActivity, separateActivity, acceptActivity]);');
+    expect(branches).toContain('const combineActivity = http1 && canManageConsole && Boolean(projectId)');
+    expect(branches).toContain("const query = combineActivity ? '&activity=1' : ''");
+    expect(branches).toContain('activityConfirmed = combineActivity && data.activity === true');
   });
   it('passes the owner capability through stable card handlers to the cooling editor entry and mount', () => {
     const branches = read('pages/BranchListPage.tsx');

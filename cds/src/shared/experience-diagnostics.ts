@@ -1,7 +1,7 @@
 /** Fixed diagnostic labels. No request URLs, payloads, project IDs, or identity fields. */
-export const EXPERIENCE_ROUTES = ['projects', 'branches', 'design'] as const;
+export const EXPERIENCE_ROUTES = ['projects', 'branches', 'design', 'branch-detail', 'system-logs'] as const;
 export const EXPERIENCE_STREAMS = ['cds-events', 'branches-stream', 'activity-stream'] as const;
-export const EXPERIENCE_RESOURCES = ['projects', 'project', 'branches', 'design', 'config', 'profiles', 'infra', 'preview-mode'] as const;
+export const EXPERIENCE_RESOURCES = ['projects', 'project', 'branches', 'design', 'config', 'profiles', 'infra', 'preview-mode', 'system-logs', 'deployments', 'versions', 'logs'] as const;
 export const EXPERIENCE_TRACE_QUERY = '_cdsTrace';
 
 type Label<T extends readonly string[]> = T[number];
@@ -18,8 +18,18 @@ export interface ExperienceResourceTiming {
   bytes: number;
 }
 
+const PAGE_PHASES = ['start', 'ready', 'waiting', 'long-task', 'error', 'abandoned', 'hidden'] as const;
+
+export interface EvidenceInput {
+  id: string;
+  clientBuild: string;
+  source: 'browser' | 'automation' | 'diagnostic';
+  sample: BrowserExperience;
+}
+
 export type BrowserExperience =
-  | { kind: 'page'; route: ExperienceRoute; phase: 'ready' | 'waiting' | 'long-task'; view: string; from: 'navigation' | 'route'; elapsedMs: number; browserAt: number; longestTaskMs: number | null; resources: ExperienceResourceTiming[] }
+  | { kind: 'interaction'; route: ExperienceRoute; visitId: string; view: string; action: 'click' | 'input'; elapsedMs: number; browserAt: number }
+  | { kind: 'page'; route: ExperienceRoute; phase: Label<typeof PAGE_PHASES>; visitId?: string; view: string; from: 'navigation' | 'route' | 'action'; elapsedMs: number; browserAt: number; longestTaskMs: number | null; resources: ExperienceResourceTiming[] }
   | { kind: 'stream'; trace: string; view: string; stream: ExperienceStream; phase: 'frame' | 'error' | 'waiting'; openedMs: number | null; firstFrameMs: number | null; parseMs: number | null; browserAt: number; chars: number | null };
 
 export function experienceTrace(value: unknown): value is string {
@@ -39,6 +49,10 @@ export function experienceResource(path: string): ExperienceResource | null {
   const resource = path.replace(/^\/_cds(?=\/api\/)/, '');
   if (resource === '/api/projects') return 'projects';
   if (resource === '/api/branches') return 'branches';
+  if (resource === '/api/deployment-runs') return 'deployments';
+  if (resource === '/api/deployment-versions') return 'versions';
+  if (/^\/api\/branches\/[^/]+\/activity-logs$/.test(resource)) return 'system-logs';
+  if (/^\/api\/branches\/[^/]+\/logs$/.test(resource)) return 'logs';
   if (resource === '/api/config') return 'config';
   if (resource === '/api/build-profiles') return 'profiles';
   if (resource === '/api/infra') return 'infra';
@@ -72,9 +86,13 @@ export function parseBrowserExperience(input: unknown): BrowserExperience | null
       openedMs: ms(data.openedMs), firstFrameMs: ms(data.firstFrameMs), parseMs: ms(data.parseMs),
       chars: number(data.chars, 20_000_000) };
   }
-  const elapsedMs = ms(data.elapsedMs);
+  const elapsedMs = number(data.elapsedMs, 86_400_000);
+  if (data.kind === 'interaction' && elapsedMs !== null && experienceTrace(data.visitId)
+      && label(EXPERIENCE_ROUTES, data.route) && (data.action === 'click' || data.action === 'input')) {
+    return { kind: 'interaction', route: data.route, visitId: data.visitId, view, action: data.action, elapsedMs, browserAt };
+  }
   if (data.kind !== 'page' || elapsedMs === null || !label(EXPERIENCE_ROUTES, data.route)
-      || !label(['ready', 'waiting', 'long-task'] as const, data.phase) || !label(['navigation', 'route'] as const, data.from)) return null;
+      || !label(PAGE_PHASES, data.phase) || !label(['navigation', 'route', 'action'] as const, data.from)) return null;
   const resources: ExperienceResourceTiming[] = [];
   for (const input of Array.isArray(data.resources) ? data.resources.slice(0, 8) : []) {
     const row = object(input);
@@ -83,6 +101,16 @@ export function parseBrowserExperience(input: unknown): BrowserExperience | null
       resources.push({ resource: row.resource, startMs, endMs, bytes, firstByteMs: ms(row.firstByteMs), appMs: ms(row.appMs) });
     }
   }
-  return { kind: 'page', route: data.route, phase: data.phase, view, from: data.from, elapsedMs, browserAt,
+  return { kind: 'page', route: data.route, phase: data.phase, ...(experienceTrace(data.visitId) ? { visitId: data.visitId } : {}), view, from: data.from, elapsedMs, browserAt,
     longestTaskMs: ms(data.longestTaskMs), resources };
+}
+
+// Reconstruct the allowlist, including nested resource timings. Never archive a request body.
+export function parseEvidence(input: unknown): EvidenceInput | null {
+  const data = object(input);
+  if (!experienceTrace(data.id) || typeof data.clientBuild !== 'string' || !/^[0-9a-f]{40}$/.test(data.clientBuild)
+      || !label(['browser', 'automation', 'diagnostic'] as const, data.source)) return null;
+  const sample = parseBrowserExperience(data.sample);
+  if (!sample || (sample.kind === 'page' && !sample.visitId)) return null;
+  return { id: data.id, source: data.source, clientBuild: data.clientBuild, sample };
 }

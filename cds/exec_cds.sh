@@ -2013,7 +2013,25 @@ cds_start_background() {
   build_ts
   build_web
 
-  if cds_is_running; then
+  # A self-update invokes this script from the outgoing master. Its original
+  # supervisor also restarts it. Reuse the verified owner even between children.
+  local foreground_handoff=false outgoing_master_pid="${CDS_RESTART_FROM_MASTER_PID:-$PPID}"
+  if [ -d /proc/self ] && { [ -n "${CDS_RESTART_FROM_MASTER_PID:-}" ] || [ -r "$SUPERVISOR_PID_FILE" ] || [ -r "${CDS_RUN_DIR:-$STATE_DIR}/cds-master.supervisor.pid" ] || [ -r "${CDS_SUPERVISOR_PID_FILE:-}" ]; }; then
+    local supervised_port probe_status
+    supervised_port="$(read_port masterPort "${CDS_MASTER_PORT:-9900}")"
+    if node "$SCRIPT_DIR/scripts/wait-supervised-master.mjs" "$SCRIPT_DIR" "$SUPERVISOR_PID_FILE" "$PID_FILE" "$outgoing_master_pid" "$supervised_port"; then
+      return 0
+    else
+      probe_status=$?
+      case "$probe_status" in
+        3) ;;
+        4) foreground_handoff=true ;;
+        *) return "$probe_status" ;;
+      esac
+    fi
+  fi
+
+  if [ "$foreground_handoff" = false ] && cds_is_running; then
     ok "CDS 已在运行 (PID: $(cat "$PID_FILE"))"
     return 0
   fi
@@ -2035,6 +2053,10 @@ cds_start_background() {
 
   # Reuse listener if another shell already started CDS on master port
   local existing; existing="$(cds_find_pid_on_port "$mp" || true)"
+  if [ "$foreground_handoff" = true ] && { [ -n "$existing" ] || cds_port_is_listening "$mp"; }; then
+    err "原 master 已退出，但端口 $mp 另有监听者，无法确认交接"
+    return 1
+  fi
   if [ -n "$existing" ]; then
     echo "$existing" > "$PID_FILE"
     ok "复用已运行的 CDS (PID: $existing, port: $mp)"
@@ -2051,6 +2073,7 @@ cds_start_background() {
   local supervisor="$SCRIPT_DIR/scripts/cds-supervisor.sh"
   local node_bin; node_bin="$(command -v node)"
   info "启动 CDS (后台保活模式) ..."
+  unset CDS_RESTART_FROM_MASTER_PID
   CDS_REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)" \
   CDS_NODE_BIN="$node_bin" \
   CDS_RUN_DIR="$STATE_DIR" \
@@ -2061,6 +2084,11 @@ cds_start_background() {
     nohup bash "$supervisor" master > /dev/null 2>&1 &
   local supervisor_pid=$!
   echo "$supervisor_pid" > "$SUPERVISOR_PID_FILE"
+
+  if [ "$foreground_handoff" = true ]; then
+    node "$SCRIPT_DIR/scripts/wait-supervised-master.mjs" "$SCRIPT_DIR" "$SUPERVISOR_PID_FILE" "$PID_FILE" "$outgoing_master_pid" "$mp" "$supervisor_pid"
+    return $?
+  fi
 
   local pid="$supervisor_pid"
   local pid_wait=0

@@ -9,7 +9,7 @@ import type { BranchEntry, BuildProfile, EnvKeyProvenance, EnvSource } from '../
 import type { StateService } from './state.js';
 import { resolveEffectiveProfile, sanitizeProfileOverride } from './container.js';
 import { resolveProfileRuntimeEnvWithProvenance, type EnvLayer } from './env-provenance.js';
-import { branchEntrypointDepsFromState, resolveBranchEntrypointsEnv } from './preview-entrypoints.js';
+import { hostedPreviewEntrypointsEnv } from './hosted-sso.js';
 import { cdsRefResolverDepsFromState, parseCdsRefs, resolveCdsRef } from './cross-project-refs.js';
 
 export interface BranchEnvProfileResolution {
@@ -68,7 +68,6 @@ export function resolveBranchEnvLayers(
     { source: 'cds-derived' as const, env: derivedReserved },
   ].filter((l) => Object.keys(l.env).length > 0);
 
-  const entrypointDeps = branchEntrypointDepsFromState(stateService, opts.previewHost);
   const refDeps = cdsRefResolverDepsFromState(stateService, opts.previewHost);
   const resolveRef = (raw: string): string | null => {
     const [ref] = parseCdsRefs(raw);
@@ -88,7 +87,7 @@ export function resolveBranchEnvLayers(
       const resolved = resolveProfileRuntimeEnvWithProvenance(entry, effective, customLayers, profileLayers, {
         jwtIssuer: opts.jwtIssuer,
         injectBullmqPrefix: process.env.CDS_BULLMQ_PREFIX_INJECTION !== '0',
-        publishedEntrypoints: resolveBranchEntrypointsEnv(entry, entrypointDeps),
+        publishedEntrypoints: hostedPreviewEntrypointsEnv(stateService, entry, effective.id, opts.previewHost),
         resolveCdsRef: resolveRef,
       });
       provenance = resolved.provenance;

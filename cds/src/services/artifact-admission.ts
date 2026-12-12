@@ -1,7 +1,7 @@
 import type { BuildProfile, IShellExecutor } from '../types.js';
 import type { WorktreeService } from './worktree.js';
 import { shellQuoteArg } from './secure-database-cli.js';
-import { configuredImageCacheGovernance, ImageCacheBudgetError, ImageCachePullSlotLimitError } from './image-cache-governance.js';
+import { configuredImageCacheGovernance, ImageCacheBudgetError, ImageCachePullSlotLimitError, type ObservedImageMetadata } from './image-cache-governance.js';
 import type { ArtifactVerificationStep, ArtifactWaitReason } from '../shared/artifact-verification-metrics.js';
 import type { ArtifactVerificationAttempt } from './artifact-verification-probe.js';
 import {
@@ -24,6 +24,8 @@ export interface VerifiedDeploymentArtifact {
 export interface ArtifactInspectionOptions {
   inspectLocalArtifacts?: boolean;
   retry?: { profileId?: string };
+  /** Local-only hints from successful exact-tag pulls in this project and waiter snapshot. */
+  roundPulls?: Map<string, string>;
   /** Private progress from the same queued target and executor. Digests are rechecked before admission. */
   previousArtifacts?: readonly VerifiedDeploymentArtifact[];
   measurement?: ArtifactVerificationAttempt;
@@ -47,9 +49,24 @@ export function artifactInspectionContext(shell: IShellExecutor, worktree: Pick<
     return remaining;
   };
   const compare = componentInputComparator(shell, repoRoot, () => { remainingMs(); }, remainingMs);
+  // Several service roles may use the same immutable build inputs. Keep
+  // successful proofs only for this repository, owner and verification round.
+  const availableCommits = new Set<string>();
+  const unchangedInputs = new Set<string>();
   return { remainingMs, measurement, isComponentUnchangedSince: async (from, to, scope) => {
-    if (worktree) for (const sha of [from, to]) await worktree.ensureCommitAvailable(repoRoot, sha, assertCurrent, remainingMs);
-    return compare(from, to, scope);
+    remainingMs();
+    const key = JSON.stringify([from, to, scope]);
+    if (unchangedInputs.has(key)) return true;
+    if (worktree) {
+      for (const sha of [from, to]) {
+        if (availableCommits.has(sha)) continue;
+        await worktree.ensureCommitAvailable(repoRoot, sha, assertCurrent, remainingMs);
+        availableCommits.add(sha);
+      }
+    }
+    const unchanged = await compare(from, to, scope);
+    if (unchanged) unchangedInputs.add(key);
+    return unchanged;
   } };
 }
 
@@ -150,27 +167,54 @@ export async function inspectDeploymentArtifacts(
   const arch = platformArchitecture(info?.Architecture);
   const system = info?.OSType;
   if (!arch || typeof system !== 'string' || !system) return waiting('verification-unavailable');
+  const cache = configuredImageCacheGovernance();
+  const reused = new Map<string, ObservedImageMetadata>();
+  if (cache && options.roundPulls?.size) {
+    const hints = new Map<string, string>();
+    for (const profile of required) {
+      const image = profile.dockerImage.trim();
+      const digest = options.roundPulls.get(image);
+      if (!progress.has(profile.id) && primaryNeedsTarget(profile, image) && image.endsWith(`:sha-${target}`) && digest) {
+        hints.set(image, digest);
+        if (hints.size === 16) break;
+      }
+    }
+    if (hints.size) {
+      const checked = await time('reserve', () => cache.reuseBatch(Object.fromEntries(hints), checkInspection, options.remainingMs?.()))
+        .catch(() => undefined);
+      checkInspection();
+      for (const [image, digest] of hints) {
+        const row = checked?.[image];
+        if (row?.RepoDigests?.length === 1 && row.RepoDigests[0] === digest) reused.set(image, row);
+      }
+    }
+  }
   type Inspection = { reason: ArtifactWaitReason; absent?: boolean } | { image: string; revision: string; platform: string };
   const inspections = new Map<string, Promise<Inspection>>();
-  const inspect = (image: string, needsPull: boolean, exactTarget = false): Promise<Inspection> => {
-    const key = JSON.stringify([image, needsPull, exactTarget]);
+  const inspect = (image: string, needsPull: boolean, exactTarget = false, allowPendingFallback = false): Promise<Inspection> => {
+    const key = JSON.stringify([image, needsPull, exactTarget, allowPendingFallback]);
     const cached = inspections.get(key); if (cached) return cached;
     const promise = (async (): Promise<Inspection> => {
-      const cache = configuredImageCacheGovernance();let pin: { token: string } | undefined;
-      let confirmedImage: { Id: string; RepoDigests: string[]; Os: string; Architecture: string; Config: { Labels: Record<string, string> } } | undefined;
+      let pin: { token: string } | undefined;
+      let confirmedImage = needsPull && exactTarget ? reused.get(image) : undefined;
+      if (confirmedImage) measurement?.reuseImage();
+      let pulled = false;
       const digestPinned = /^.+@sha256:[0-9a-f]{64}$/.test(image);
       const storagePinned = !needsPull && options.localStorageImageId &&
         (digestPinned || /^sha256:[0-9a-f]{64}$/.test(image));
       // This local image already belongs to the admitted deployment graph. Do
       // not issue another pull receipt in parallel startup; still verify Docker's
       // current identity, revision and platform against that graph.
-      if (cache && !storagePinned) {
+      if (cache && !storagePinned && !confirmedImage) {
         const reuseRevision = options.retry && exactTarget && image.endsWith(`:sha-${target}`) ? target : undefined;
         try {
-          const prepared = await time('reserve', () => cache.prepare(image, checkInspection, !needsPull, needsPull && !digestPinned, needsPull, reuseRevision));
+          // Only a configured same-repository fallback can use an independently
+          // pinned local digest during a pending pull. It still needs the proof below.
+          const args = [image, checkInspection, !needsPull, needsPull && !digestPinned, needsPull, reuseRevision] as const;
+          const prepared = await time('reserve', () => allowPendingFallback ? cache.prepare(...args, true) : cache.prepare(...args));
           if (prepared.knownMissing) return { reason: 'missing' };
           if (prepared.awaitingPullResult) {
-            measurement?.signal('pull-result-unknown');
+            measurement?.signal('pull-reservation-pending');
             return { reason: 'verification-unavailable' };
           }
           if (prepared.absent) return { reason: 'verification-unavailable', absent: true };
@@ -197,21 +241,33 @@ export async function inspectDeploymentArtifacts(
           return undefined;
         });
         if (!pull?.recorded) {
-          // The host lock fences late launches. Started pulls with no proof remain reserved.
+          // A lost reply may follow a durable receipt. Only the host's single
+          // token-specific settlement can recover it. Still validate the image below.
           const settled = await time('receipt', () => cache.settlePulls(token, true)).catch(() => []);
-          measurement?.signal(settled.some(item => item.outcome === 'never-started') ? 'pull-never-started' : 'pull-result-unknown');
-          assertCurrent(); return { reason: budgetChanged ? 'cache-budget' : 'verification-unavailable' };
-        }
-        // The native receipt is durable. Try the fast path before rechecking
-        // this caller's deadline. The scheduled pass can finish without it.
-        if (pull.outcome === 'success') measurement?.succeedPull();
-        const settlements = await time('receipt', () => cache.settlePulls(token)).catch(() => []);
-        if (pull.outcome !== 'success') failure = pull.outcome;
-        else if (!settlements.some(row => row.outcome === 'success')) {
-          measurement?.signal('receipt-unconfirmed');
-          assertCurrent();return { reason: 'verification-unavailable' };
+          const receipt = settled.length === 1 ? settled[0] : undefined;
+          if (receipt?.outcome === 'success') {
+            measurement?.succeedPull();
+            confirmedImage = receipt.freshImage;
+          } else if (receipt?.outcome === 'missing' || receipt?.outcome === 'access-denied') {
+            failure = receipt.outcome;
+          } else {
+            measurement?.signal(receipt?.outcome === 'never-started' ? 'pull-never-started' : 'pull-result-unknown');
+            assertCurrent(); return { reason: budgetChanged ? 'cache-budget' : 'verification-unavailable' };
+          }
+        } else {
+          // The native receipt is durable. Try the fast path before rechecking
+          // this caller's deadline. The scheduled pass can finish without it.
+          if (pull.outcome === 'success') measurement?.succeedPull();
+          const settlements = await time('receipt', () => cache.settlePulls(token)).catch(() => []);
+          const settled = settlements.find(row => row.outcome === 'success');
+          if (pull.outcome !== 'success') failure = pull.outcome;
+          else if (!settled) {
+            measurement?.signal('receipt-unconfirmed');
+            assertCurrent();return { reason: 'verification-unavailable' };
+          } else confirmedImage = settled.freshImage;
         }
         pin = undefined;
+        pulled = !failure;
       } else if (needsPull && !cache) {
         measurement?.requestPull();
         const pull = await time('pull', () => startCommand(`docker pull ${shellQuoteArg(image)}`, 90_000, 'operation')).catch(() => undefined);
@@ -250,6 +306,7 @@ export async function inspectDeploymentArtifacts(
         ? metadata.RepoDigests.find((value: unknown) => typeof value === 'string' && /^.+@sha256:[0-9a-f]{64}$/.test(value)
           && imageRepositoryOf(value) === imageRepositoryOf(image)) : undefined;
       if (!digest) return { reason: 'verification-unavailable' };
+      if (pulled && exactTarget && image.endsWith(`:sha-${target}`)) options.roundPulls?.set(image, digest);
       return { image: digest, revision, platform: `${system}/${arch}` };
     })();
     inspections.set(key, promise); return promise;
@@ -280,7 +337,7 @@ export async function inspectDeploymentArtifacts(
       for (const [index, selectedImage] of allowed.entries()) {
         if (index && !allowFallback) break;
         const exactTarget = !index && primaryNeedsTarget(profile, primary);
-        const result = await inspect(selectedImage, index > 0 || !profile.localArtifact, exactTarget);
+        const result = await inspect(selectedImage, index > 0 || !profile.localArtifact, exactTarget, index > 0);
         assertCurrent();
         if ('reason' in result) {
           if (result.reason !== 'missing') return waiting(result.reason, [profile.id]);

@@ -178,7 +178,18 @@ describe('受管恢复副本的真实Node换代与完整替代点', () => {
     pools.push(operation);
     const releaseFile = path.join(root, '.owned/release-copy'); releases.push(releaseFile);
     const heldFile = path.join(root, '.owned/held-copy.json'), holdToken = 'retention-fixture-B-copy-held';
-    const preload = `const fs=require('node:fs');const cp=fs.promises.cp.bind(fs.promises);fs.promises.cp=async(source,target,options)=>{await cp(source,target,options);if(String(target).startsWith(${JSON.stringify(path.join(root, 'cds/.cds/restart-rollback-'))})&&String(target).endsWith('/0')){fs.writeFileSync(${JSON.stringify(heldFile)},JSON.stringify({target}));process.stderr.write(${JSON.stringify(holdToken)});while(!fs.existsSync(${JSON.stringify(releaseFile)}))await new Promise(resolve=>setTimeout(resolve,10));}};`;
+    const preload = `
+      const fs = require('node:fs'), cp = fs.cpSync;
+      fs.cpSync = (source, target, options) => {
+        cp(source, target, options);
+        if (String(target).startsWith(${JSON.stringify(path.join(root, 'cds/.cds/restart-rollback-'))}) && String(target).endsWith('/0')) {
+          fs.writeFileSync(${JSON.stringify(heldFile)}, JSON.stringify({ target }));
+          fs.writeSync(2, ${JSON.stringify(holdToken)});
+          const sleep = new Int32Array(new SharedArrayBuffer(4));
+          while (!fs.existsSync(${JSON.stringify(releaseFile)})) Atomics.wait(sleep, 0, 0, 10);
+        }
+      };
+    `;
     fs.writeFileSync(path.join(root, '.owned/copy-gate.cjs'), preload);
     const run = (generation: 'A' | 'B', onData?: (chunk: string) => void) => {
       const runner = writeRunner(root, generation, holdToken);

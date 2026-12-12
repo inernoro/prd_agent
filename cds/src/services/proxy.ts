@@ -9,7 +9,9 @@ import { StateService } from './state.js';
 import { servingRuntime } from './service-runtime.js';
 import type { WorktreeService } from './worktree.js';
 import type { SchedulerService } from './scheduler.js';
-import { buildWidgetScript, isPreviewWidgetNavigation } from '../widget-script.js';
+import { isPreviewWidgetNavigation } from '../widget-script.js';
+import { applyPreviewCachePolicy } from './preview-cache-policy.js';
+import { buildPreviewWidgetTag, servePreviewWidgetAsset } from './preview-widget-asset.js';
 import { profileHostsPreviewInstance } from './preview-instance.js';
 import { computePreviewSlug, previewProjectSlugCandidates } from './preview-slug.js';
 import { classifyDeployRuntime } from './deploy-runtime.js';
@@ -459,6 +461,7 @@ export class ProxyService {
   handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
     const host = req.headers.host || '';
     const url = req.url || '/';
+    if (servePreviewWidgetAsset(req, res)) return;
     const handleStart = Date.now();
 
     if (url.startsWith('/_cds/waiting-status')) {
@@ -2577,15 +2580,7 @@ ${shouldAutoRefresh ? `;(function(){
       if (branchCtx?.branchId) proxyRes.headers['x-cds-branch'] = branchCtx.branchId;
       else delete proxyRes.headers['x-cds-branch'];
       const headers = { ...proxyRes.headers };
-      // When routing via cookie (same URL serves different branches), prevent
-      // browser disk-cache from mixing assets across branch switches.
-      if (clientReq.headers.cookie?.includes('cds_branch')) {
-        headers['cache-control'] = 'no-store, must-revalidate';
-        headers['vary'] = 'Cookie';
-      }
-      if (branchCtx && this.isStaticAssetRequest(clientReq.url || '/')) {
-        headers['cache-control'] = 'no-cache, must-revalidate';
-      }
+      applyPreviewCachePolicy(clientReq, headers, !!branchCtx && this.isStaticAssetRequest(clientReq.url || '/'));
 
       // ── Widget injection: only for HTML 200 responses with branch context ──
       const contentType = proxyRes.headers['content-type'] || '';
@@ -2638,7 +2633,8 @@ ${shouldAutoRefresh ? `;(function(){
           const hostedCds = this.stateService.getBuildProfiles()
             .filter((p) => p.projectId === entry?.projectId)
             .some((p) => profileHostsPreviewInstance(p, this.stateService.getCustomEnv(entry?.projectId)));
-          const widget = buildWidgetScript(
+          const widget = buildPreviewWidgetTag(
+            body, headers,
             branchCtx.branchId,
             branchCtx.branchName,
             badgeSha,

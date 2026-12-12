@@ -449,7 +449,8 @@ describe('Server route ordering (regression)', () => {
       const download = await request(server, new URL(asset.url, 'http://localhost').pathname);
       expect(download.status).toBe(200);
       expect(download.contentType).toContain('image/png');
-      expect(fs.readFileSync(path.join(tmpDir, 'report-assets', asset.name))).toEqual(png);
+      const savedPng = fs.readFileSync(path.join(tmpDir, 'report-assets', asset.name));
+      expect(savedPng.equals(png)).toBe(true);
       const log = logs.find((row) => row.path === '/api/reports/assets');
       expect(log?.status).toBe(201);
       expect(log?.request?.bodyBytes).toBe(png.length);
@@ -2570,6 +2571,22 @@ describe('Server route ordering (regression)', () => {
     expect(hello.status).toBe(404);
     expect(hello.contentType).toContain('text/html');
     expect(hello.body).not.toContain('DASHBOARD');
+  });
+
+  it('uses the served stamp even after a doc-only release, never injects arbitrary stamp data', async () => {
+    const app = buildApp();
+    app.locals.browserEvidence = true;
+    const dist = path.join(tmpDir, 'stamped');
+    fs.mkdirSync(dist);
+    fs.writeFileSync(path.join(dist, 'index.html'), '<html><head></head><body>CDS</body></html>');
+    installSpaFallback(app, webDir, dist);
+    server = await startServer(app);
+    for (const stamp of ['a'.repeat(40), 'b'.repeat(40)]) {
+      fs.writeFileSync(path.join(dist, '.build-sha'), stamp);
+      expect((await request(server, '/project-list')).body).toContain(`__CDS_EVIDENCE_BUILD__="${stamp}"`);
+    }
+    fs.writeFileSync(path.join(dist, '.build-sha'), '</script><script>private');
+    expect((await request(server, '/project-list')).body).not.toMatch(/private|__CDS_EVIDENCE_BUILD__/);
   });
 
   it('react mount: serves all dashboard routes from React and leaves recovery API intact', async () => {
