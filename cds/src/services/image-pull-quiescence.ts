@@ -18,9 +18,31 @@ def idle_engine_profile(body):
  # Detect both the original handler and work surviving client cancellation.
  return not re.search(r'postImagesCreate|/router/image\.|pull|download|unpack|ingest|/transfer/|distribution/xfer|applyLayer|remotes/docker\.',body,re.I)
 
+containerd_epoch=None
+def containerd_ingest_closed(address):
+ global containerd_epoch
+ # "content active" includes abandoned resumable uploads. Only accept a
+ # direct local containerd peer with a complete FD walk and no open ingest.
+ with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
+  connection.settimeout(1)
+  connection.connect(address)
+  pid,_,_=struct.unpack('3i',connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i')))
+  if pid<=1:return False
+  proc=pathlib.Path('/proc',str(pid))
+  birth=pull_client_birth(pid)
+  if not birth or pathlib.Path(os.readlink(proc/'exe')).name!='containerd':return False
+  for fd in (proc/'fd').iterdir():
+   check()
+   try:target=os.readlink(fd)
+   except FileNotFoundError:continue
+   if '/ingest/' in target:return False
+  if pull_client_birth(pid)!=birth:return False
+  containerd_epoch=birth
+  return True
+
 def idle_containerd():
- # On the containerd image store, the engine can delegate work to a second
- # process. Require its own content and lease inventory in Docker's namespace.
+ global idle_stage
+ idle_stage='containerd-config'
  driver=info.get('Driver')
  status=info.get('DriverStatus')
  if not isinstance(status,list):return False
@@ -34,7 +56,24 @@ def idle_containerd():
   p=subprocess.run(['ctr','--address',address,'--namespace',namespace,*args],
                    capture_output=True,timeout=2)
   return p.stdout.split() if p.returncode==0 else None
- return query(['content','active'])==[b'REF',b'SIZE',b'AGE'] and query(['leases','list','--quiet'])==[]
+ # Docker 28/29 daemon/containerd/leases.go: withLease(true) tags image
+ # pulls with moby/prune.images. Container snapshots keep permanent leases
+ # named after their container ID. Never delete either kind of lease.
+ known=bool(re.match(r'^(28|29)\.',info.get('ServerVersion','')) and
+            ['driver-type','io.containerd.snapshotter.v1'] in status)
+ idle_stage='containerd-lease-query'
+ leases=query(['leases','list','--quiet']+(['labels."moby/prune.images"'] if known else []))
+ if leases is None:return False
+ if leases:
+  idle_stage='containerd-lease-present'
+  return False
+ idle_stage='containerd-content-query'
+ active=query(['content','active'])
+ if not active or active[:3]!=[b'REF',b'SIZE',b'AGE']:return False
+ if len(active)>3:
+  idle_stage='containerd-ingest'
+  if not known or not containerd_ingest_closed(address):return False
+ return True
 
 def host_pull_clients_idle():
  # Legacy records predate per-client PID receipts. Check the host process
@@ -100,6 +139,6 @@ def verified_idle_pull_runtime():
   idle_stage='engine-process'
   engines=[pull_client_birth(int(p.name)) for p in pathlib.Path('/proc').iterdir() if p.name.isdecimal() and is_dockerd_process(p)]
   if len(engines)!=1 or not engines[0]:return None
-  return hashlib.sha256(json.dumps([info['ID'],engines[0]],sort_keys=True).encode()).hexdigest()
+  return hashlib.sha256(json.dumps([info['ID'],engines[0],containerd_epoch],sort_keys=True).encode()).hexdigest()
  except (OSError,ValueError,AttributeError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):return None
 `;
