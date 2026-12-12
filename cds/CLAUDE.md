@@ -13,11 +13,7 @@
 
 详见根 `CLAUDE.md` §0。违反一律 reject。
 
----
-
-## CDS 图标
-
-图形唯一来源是 `src/widget-v13/cds-hole.js`，沿用 V13 的配色。换图后在仓库根运行 `pnpm -C cds brand:sync`，用 Playwright Chromium 导出静态帧，连同生成的 `src/shared/cds-hole.ts` 一起提交。`pnpm -C cds brand:check` 可离线检查是否同步。不要手改静态帧或另存 favicon。控制台开发和构建都使用该帧，旧页面对照用 `pnpm -C cds/web build` 的产物，离线等待页与执行器直接内嵌。
+**CDS 图标**只改 `src/widget-v13/cds-hole.js`。在仓库根运行 `pnpm -C cds brand:sync` 导出静态帧并一并提交，`pnpm -C cds brand:check` 核对同步。不要手改静态帧或另存 favicon。
 
 ## 构建 & 运行
 
