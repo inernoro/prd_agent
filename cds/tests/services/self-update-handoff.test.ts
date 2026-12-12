@@ -111,7 +111,8 @@ describe('CDS 可撤销重启交接', () => {
       if (cmd === 'pnpm build --outDir dist.next --emptyOutDir') fs.cpSync(path.join(root, 'stage/web'), path.join(root, 'cds/web/dist.next'), { recursive: true });
       const stdout = cmd === 'git rev-parse HEAD' ? head : cmd.includes('--short HEAD') ? head.slice(0, 8)
         : cmd.includes('--abbrev-ref HEAD') || cmd.includes('symbolic-ref') ? 'main'
-        : cmd.startsWith('git rev-parse origin/') ? 'b'.repeat(40) : 'cds/src/index.ts';
+        : cmd.startsWith('git rev-parse origin/') || cmd.startsWith('git rev-parse --verify --quiet refs/remotes/origin/')
+          ? 'b'.repeat(40) : 'cds/src/index.ts';
       return { stdout, stderr: '', exitCode: 0 };
     });
     const originalExec = shell.exec.bind(shell);
@@ -279,7 +280,7 @@ describe('CDS 可撤销重启交接', () => {
     const owner = runtime.acquire({ source: 'self-update', actor: 'fixture-no-owned' })!;
     // 仅隔离Git配置；仍调用实际ShellExecutor/真实Git，不伪造能力或命令成功。
     const execute = vi.spyOn(shell, 'exec').mockImplementation((command, options) => exec(command, { ...options, env }));
-    const copy = vi.spyOn(fs.promises, 'cp');
+    const copy = vi.spyOn(fs.promises, 'cp'), copySync = vi.spyOn(fs, 'cpSync');
     const backup = vi.spyOn(fs, 'mkdtempSync');
     let checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>> | undefined;
     let rejected: unknown;
@@ -293,6 +294,7 @@ describe('CDS 可撤销重启交接', () => {
       expect.soft(fs.existsSync(backupRoot)).toBe(false);
       expect.soft(backup.mock.calls.filter(([prefix]) => String(prefix).startsWith(path.join(backupRoot, 'restart-rollback-')))).toEqual([]);
       expect.soft(copy).not.toHaveBeenCalled();
+      expect.soft(copySync).not.toHaveBeenCalled();
       expect(git('rev-parse', 'HEAD')).toBe(head);
       expect(git('branch', '--show-current')).toBe('before');
       expect(git('status', '--porcelain=v1', '--untracked-files=all')).toBe('');
@@ -301,7 +303,7 @@ describe('CDS 可撤销重启交接', () => {
     } finally {
       // 仅清理旧实现已产生的自有副本；不把事后清理当作改树前拒绝证据。
       try { await checkpoint?.commit(); }
-      finally { runtime.finish(owner); execute.mockRestore(); copy.mockRestore(); backup.mockRestore(); }
+      finally { runtime.finish(owner); execute.mockRestore(); copy.mockRestore(); copySync.mockRestore(); backup.mockRestore(); }
     }
   });
 

@@ -85,8 +85,12 @@ export async function maintainFiles(input: MaintenanceFilesInput): Promise<Maint
     preserveLinks: isDependency(relative), dependency: isDependency(relative),
   }));
   const covered = copies.filter(copy => !(input.withoutDependencies && copy.dependency));
-  const copyDirectory = (copy: typeof copies[number], target: string) => fs.promises.cp(copy.currentPath, target, {
+  // 专属可终止的文件子进程内同步遍历，避免每个文件多轮异步调度；主控仍异步等待子进程终态。
+  const copyDirectory = (copy: typeof copies[number], target: string) => fs.cpSync(copy.currentPath, target, {
     recursive: true, dereference: !copy.preserveLinks, verbatimSymlinks: copy.preserveLinks,
+    // Node 24 的无 filter 原生快速路径可能原样复制悬空链接并报告成功。
+    // 产物逐项确认引用可读，依赖目录仍原样保留 pnpm 链接。
+    filter: copy.preserveLinks ? undefined : source => { fs.statSync(source); return true; },
     mode: fs.constants.COPYFILE_FICLONE,
   });
   if (input.action === 'snapshot') {
@@ -94,7 +98,7 @@ export async function maintainFiles(input: MaintenanceFilesInput): Promise<Maint
     if (existing.length && (!input.recoveryProgramReady || existing.length !== 1 || existing[0] !== 'maintenance-recovery.mjs')) {
       throw new Error('CDS 维护恢复点并非原准备状态，已停止复制。');
     }
-    for (const copy of covered) if (copy.existed) await copyDirectory(copy, copy.nextPath);
+    for (const copy of covered) if (copy.existed) copyDirectory(copy, copy.nextPath);
     if (input.preserveSourceProgram) {
       await preserveRecoveryProgram(input);
     }
@@ -105,7 +109,7 @@ export async function maintainFiles(input: MaintenanceFilesInput): Promise<Maint
         throw new Error('CDS 依赖目录已变化或已保存过，已停止补存。');
       }
       if (!copy.existed) continue;
-      await copyDirectory(copy, `${copy.nextPath}.partial`);
+      copyDirectory(copy, `${copy.nextPath}.partial`);
       fs.renameSync(`${copy.nextPath}.partial`, copy.nextPath);
     }
   } else if (input.action === 'restore') {

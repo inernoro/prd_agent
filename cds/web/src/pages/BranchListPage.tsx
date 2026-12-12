@@ -14,7 +14,7 @@ import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import type { ReleasePreflightResult } from './release-center/types';
 import { projectUnavailable } from '../lib/project-availability.js';
 import { BranchListOverview } from '@/components/branch/BranchListOverview';
-import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import {
@@ -62,7 +62,7 @@ import {
 
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE } from '@/components/layout/AppShell';
 import { BranchListSkeleton } from '@/components/skeletons/PageSkeletons';
-import { BranchDetailDrawer, type BranchDeploymentItem, type BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
+import type { BranchDeploymentItem, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
 import { DatabaseDirectoryDialog } from '@/components/branch/DatabaseDirectoryDialog';
 import { useNowTick } from '@/hooks/useNowTick';
 import { buildProjectGroups } from '@/lib/replicaGroups';
@@ -542,6 +542,7 @@ type OkLoadState = Extract<LoadState, { status: 'ok' }>;
 function applyBranchListAction(
   current: OkLoadState,
   action: BranchListAction<BranchSummary>,
+  snapshot?: ReturnType<typeof trackBranchSnapshot>,
 ): { state: OkLoadState; needsEmptyRecheck: boolean } {
   const slice: BranchListSlice<BranchSummary> = {
     branches: current.branches,
@@ -549,11 +550,13 @@ function applyBranchListAction(
     projectWarning: current.projectWarning,
   };
   const result = reduceBranchListState(slice, action);
+  // 先保留原来的空列表复核语义，再合并在途事件。避免“空快照 + 一条新增”误删其他卡片。
+  const branches = snapshot?.apply(result.state.branches) ?? result.state.branches;
   return {
     state: {
       ...current,
-      branches: result.state.branches,
-      lastKnownGoodBranches: result.state.lastKnownGoodBranches,
+      branches,
+      lastKnownGoodBranches: branches === result.state.branches ? result.state.lastKnownGoodBranches : branches,
       projectWarning: result.state.projectWarning,
     },
     needsEmptyRecheck: result.needsEmptyRecheck,
@@ -725,9 +728,91 @@ function activitySourceLabel(event: ActivityEvent): string {
   return event.type === 'web' ? 'Web' : 'API';
 }
 
-function activityBranchMatches(event: ActivityEvent, branchId: string): boolean {
-  if (!branchId) return true;
-  return event.branchId === branchId || (event.branchTags || []).includes(branchId);
+// 每个在途 HTTP 请求只记录自己开始后收到的分支变更。按 ID 合并高频事件，
+// 让晚到的旧快照补齐其他分支和未推送字段，同时不能回退状态或复活已删除分支。
+export function trackBranchSnapshot(projectId: string) {
+  type Change = { kind: 'remove' } | { kind: 'patch'; fields: Partial<BranchSummary> }
+    | { kind: 'upsert'; fields: BranchSummary; recreated: boolean };
+  const changes = new Map<string, Change>();
+  function accept(action: BranchListAction<BranchSummary>) {
+    if (!('projectId' in action) || action.projectId !== projectId) return;
+    const id = action.type === 'sseBranchUpsert' ? action.branch.id : action.branchId;
+    const prior = changes.get(id);
+    if (action.type === 'sseBranchRemove') changes.set(id, { kind: 'remove' });
+    else if (action.type === 'sseBranchUpsert') {
+      if (action.branch.projectId !== projectId) return;
+      const recreated = prior?.kind === 'remove' || (prior?.kind === 'upsert' && prior.recreated);
+      const fields = prior && prior.kind !== 'remove' ? { ...prior.fields, ...action.branch } : action.branch;
+      changes.set(id, { kind: 'upsert', fields, recreated });
+    } else if (prior?.kind !== 'remove') {
+      const fields = { ...prior?.fields, ...action.patch, id, projectId };
+      changes.set(id, prior?.kind === 'upsert' ? { ...prior, fields: { ...prior.fields, ...fields } } : { kind: 'patch', fields });
+    }
+  }
+  function apply(rows: BranchSummary[]) {
+    if (!changes.size) return rows;
+    const remaining = new Map(changes);
+    const result: BranchSummary[] = [];
+    for (const row of rows) {
+      const change = row.projectId === projectId && remaining.get(row.id);
+      if (!change) { remaining.delete(row.id); result.push(row); continue; }
+      remaining.delete(row.id);
+      if (change.kind === 'remove') continue;
+      result.push(change.kind === 'upsert' && change.recreated ? change.fields : { ...row, ...change.fields });
+    }
+    const added = [...remaining.values()].flatMap(change => change.kind === 'upsert' ? [change.fields] : []);
+    return added.reverse().concat(result);
+  }
+  return { accept, apply };
+}
+
+// 首屏补读、断流轮询仍以 HTTP 快照为准。只复用 JSON 内容相同的卡片；
+// 按响应的顺序返回，新增、删除、跨项目同名分支都不能从旧快照补回。
+export function reuseBranchSnapshot(previous: BranchSummary[], incoming: BranchSummary[]): BranchSummary[] {
+  if (!previous.length || !incoming.length) return incoming;
+  const byId = new Map(previous.map((branch) => [branch.id, branch]));
+  const next = incoming.map((branch) => {
+    const old = byId.get(branch.id);
+    return old && old.projectId === branch.projectId && JSON.stringify(old) === JSON.stringify(branch) ? old : branch;
+  });
+  return next.length === previous.length && next.every((branch, i) => branch === previous[i]) ? previous : next;
+}
+
+export function indexBranchActivity(events: ActivityEvent[]): Map<string, ActivityEvent[]> {
+  const byBranch = new Map<string, ActivityEvent[]>();
+  for (const event of events) {
+    if (event.source !== 'ai') continue;
+    // 空分支匹配全部，branchId 和 branchTags 重叠时去重，保持原顺序只取最近五条。
+    for (const id of new Set(['', event.branchId || '', ...(event.branchTags || [])])) {
+      const matches = byBranch.get(id);
+      if (!matches) byBranch.set(id, [event]);
+      else if (matches.length < 5) matches.push(event);
+    }
+  }
+  return byBranch;
+}
+
+// SSE 只替换命中分支的对象。配置不变时，让其余卡片沿用本地推导的资源数组。
+// WeakMap 不持有被替换、移除的分支，切换配置时整个解析器随 useMemo 一起更换。
+export function createBranchResourceLookup(
+  { buildProfiles, infraServices, config, previewMode }: Pick<OkLoadState, 'buildProfiles' | 'infraServices' | 'config' | 'previewMode'>,
+) {
+  const fallback = new WeakMap<BranchSummary, BranchResource[]>();
+  return (branch: BranchSummary): BranchResource[] => {
+    if (branch.resources?.length) return branch.resources;
+    const cached = fallback.get(branch);
+    if (cached) return cached;
+    const resources = buildBranchResources({
+      branchId: branch.id,
+      branchName: branch.branch,
+      services: branch.services || {},
+      profiles: buildProfiles,
+      infraServices,
+      previewUrl: previewMode === 'simple' ? simplePreviewUrl(config) : multiPreviewUrl(branch, config),
+    });
+    fallback.set(branch, resources);
+    return resources;
+  };
 }
 
 function estimatedNewContainers(branch: BranchSummary): number {
@@ -892,6 +977,38 @@ function branchHasDeployFailure(
   projectProfileIds: ReadonlySet<string> | null,
 ): boolean {
   return branch.status === 'error' || failedLiveServices(branch, projectProfileIds).length > 0;
+}
+
+export function sortBranchList(
+  branches: readonly BranchSummary[],
+  activeTagFilter: string | null,
+  projectProfileIds: ReadonlySet<string> | null,
+): BranchSummary[] {
+  const filtered = activeTagFilter
+    ? branches.filter((b) => (b.tags || []).includes(activeTagFilter))
+    : branches;
+  if (filtered.length < 2) return filtered.slice();
+
+  // 和页头、卡片共用失败判据。先按标签筛选，每个可见分支只扫描一次服务，每个时间字段只解析一次。
+  const isErrored = (b: BranchSummary): boolean => branchHasDeployFailure(b, projectProfileIds);
+  const timestamp = (value?: string) => value ? Date.parse(value) || 0 : 0;
+  return filtered.map((branch) => ({
+    branch,
+    rank: branchSortRank(branch.branch),
+    failed: isErrored(branch) ? 1 : 0,
+    favorite: branch.isFavorite ? 1 : 0,
+    activity: Math.max(
+      timestamp(branch.lastPushAt),
+      timestamp(branch.lastAccessedAt),
+      timestamp(branch.lastDeployAt),
+      timestamp(branch.createdAt),
+    ),
+  })).sort((left, right) =>
+    left.rank - right.rank
+    || right.failed - left.failed
+    || right.favorite - left.favorite
+    || right.activity - left.activity,
+  ).map(({ branch }) => branch);
 }
 
 function deployFailureMessage(branch: BranchSummary | undefined, projectProfileIds: ReadonlySet<string> | null): string {
@@ -1665,6 +1782,14 @@ function closePreviewTarget(target: PreviewTarget): void {
   }
 }
 
+// 先请求列表，再预热包含日志、数据工作台和配置编辑器的详情抽屉。
+const loadBranchDrawer = () => import('@/components/BranchDetailDrawer');
+const LazyBranchDetailDrawer = lazy(() => loadBranchDrawer()
+  .then(({ BranchDetailDrawer }) => ({ default: BranchDetailDrawer })));
+function warmBranchDrawer() {
+  void loadBranchDrawer().catch(() => { /* 实际打开失败时交给路由错误边界 */ });
+}
+
 export function BranchListPage(): JSX.Element {
   const { projectId: projectIdParam } = useParams();
   const projectId = projectIdParam || projectIdFromQuery();
@@ -1686,6 +1811,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const account = authStatus?.enabled === false ? 'local' : authStatus?.user?.githubLogin || authStatus?.user?.username;
   const viewPreferencesKey = account ? branchViewsStorageKey(`${authStatus?.mode ?? 'local'}:${account}`, projectId) : null;
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const refreshVersion = useRef(0);
+  const pendingSnapshots = useRef(new Set<ReturnType<typeof trackBranchSnapshot>>());
   useExperienceReady('branches', projectId, state.status === 'ok');
   const canOpenPreview = canUseConsolePreview(state.status === 'ok' ? state.previewMode : undefined, canManageConsole);
   const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>(() => [...(restoredRelationTask?.selectedBranchIds || [])]);
@@ -2009,6 +2136,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   //   - UI 在远程区独立显示"加载远程分支..."chip,不阻塞主链路
   const confirmEmptyBranchList = useCallback(async (source: string) => {
     if (!projectId) return;
+    const snapshot = trackBranchSnapshot(projectId);
+    pendingSnapshots.current.add(snapshot);
     try {
       const [projectResult, branchesResult] = await Promise.allSettled([
         apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}`),
@@ -2038,6 +2167,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const projectWarning = projectResult.status === 'rejected'
         ? `项目元信息复核失败，分支列表已保留当前可用内容。${readableError(projectResult.reason)}`
         : undefined;
+      pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
         if (prev.status !== 'ok') return prev;
         const applied = applyBranchListAction(prev, {
@@ -2047,7 +2177,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           confirmedEmpty: true,
           projectBranchCount: project?.branchCount,
           warning: projectWarning,
-        });
+        }, snapshot);
         return {
           ...applied.state,
           project: project || prev.project,
@@ -2065,22 +2195,27 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           message: `${source} 复核失败，已保留上次可用内容。${message}`,
         }).state;
       });
+    } finally {
+      pendingSnapshots.current.delete(snapshot);
     }
   }, [projectId]);
 
   const refreshLiveBranches = useCallback(async () => {
     if (!projectId) return;
+    const snapshot = trackBranchSnapshot(projectId);
+    pendingSnapshots.current.add(snapshot);
     try {
       const branchesRes = await apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&live=false`);
       let needsEmptyRecheck = false;
+      pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
         if (prev.status !== 'ok') return prev;
         const applied = applyBranchListAction(prev, {
           type: 'authoritativeLoaded',
-          branches: branchesRes.branches || [],
+          branches: reuseBranchSnapshot(prev.branches, branchesRes.branches || []),
           source: '后台刷新',
           projectBranchCount: prev.project.branchCount,
-        });
+        }, snapshot);
         needsEmptyRecheck = needsEmptyRecheck || applied.needsEmptyRecheck;
         return {
           ...applied.state,
@@ -2104,26 +2239,33 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         }).state;
       });
       // 首屏已显示缓存态;后台快照刷新失败时保留现状,让 SSE 和手动刷新兜底。
+    } finally {
+      pendingSnapshots.current.delete(snapshot);
     }
   }, [confirmEmptyBranchList, projectId]);
 
   const refresh = useCallback(async (showLoading = false, forceLive = false, fresh = false) => {
     if (!projectId) return;
+    const version = ++refreshVersion.current;
     if (showLoading) {
       setState((prev) => prev.status === 'ok' ? prev : { status: 'loading' });
     }
+    const snapshot = trackBranchSnapshot(projectId);
+    pendingSnapshots.current.add(snapshot);
     try {
       const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
-      const [projectResult, branchesResult, previewModeResult, configResult, infraResult, profilesResult] = await Promise.allSettled([
+      const infraRequest = canManageConsole ? apiRequest<{ services: InfraServiceSummary[] }>(infraUrl)
+        .catch(() => null) : null;
+      const [projectResult, branchesResult, previewModeResult, configResult, profilesResult] = await Promise.allSettled([
         apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}`),
         apiRequest<BranchesResponse>(branchUrl),
         apiRequest<PreviewModeResponse>(`/api/projects/${encodeURIComponent(projectId)}/preview-mode`),
         apiRequest<CdsConfigResponse>('/api/config'),
-        canManageConsole ? apiRequest<{ services: InfraServiceSummary[] }>(infraUrl) : Promise.resolve({ services: [] }),
         apiRequest<{ profiles: BuildProfileSummary[] }>(profilesUrl),
       ]);
+      if (version !== refreshVersion.current) return;
       const unavailable = projectResult.status === 'rejected' ? projectUnavailable(projectResult.reason) : null;
       if (unavailable) {
         setState({ status: 'unavailable', message: unavailable });
@@ -2153,17 +2295,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         ? previewModeResult.value
         : { mode: 'multi' as const };
       const config = configResult.status === 'fulfilled' ? configResult.value : {};
-      const infraRes = infraResult.status === 'fulfilled' ? infraResult.value : { services: [] };
       const buildProfiles = profilesResult.status === 'fulfilled' ? (profilesResult.value.profiles || []) : [];
       const buildProfilesLoaded = profilesResult.status === 'fulfilled';
-      // Codex review(PR #590):banner 显示条件来自 infra dockerImage,不是 branch.services key。
-      // 兜底也看 id(用户用 'db' 等命名,但 image 字段是真实信号)。
-      // Bugbot review(PR #590):**不**含 mongo。banner 文案专写 "schema.sql / mysql / postgres",
-      // MongoDB 的 init 走 .js/.sh 不走 SQL,放进来会误导用户上传 SQL。
-      const hasSchemafulInfra = (infraRes.services || []).some((s) =>
-        /(mysql|mariadb|postgres)/i.test(`${s.dockerImage || ''} ${s.id || ''}`),
-      );
       let needsEmptyRecheck = false;
+      pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
         if (prev.status !== 'ok' && projectResult.status === 'rejected' && branchesRes.branches.length === 0) {
           return { status: 'error', message: `项目读取失败，请刷新重试。${readableError(projectResult.reason)}` };
@@ -2180,10 +2315,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             config,
             buildProfiles,
             buildProfilesLoaded,
-            infraServices: infraRes.services || [],
+            infraServices: [],
             capacity: branchesRes.capacity,
             projectWarning,
-            hasSchemafulInfra,
+            hasSchemafulInfra: false,
           };
         const applied = applyBranchListAction(base, {
           type: 'authoritativeLoaded',
@@ -2191,7 +2326,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           source: '分支列表刷新',
           projectBranchCount: project.branchCount,
           warning: projectWarning,
-        });
+        }, snapshot);
         needsEmptyRecheck = needsEmptyRecheck || applied.needsEmptyRecheck;
         return {
           ...applied.state,
@@ -2202,17 +2337,33 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           config,
           buildProfiles,
           buildProfilesLoaded,
-          infraServices: infraRes.services || [],
+          infraServices: canManageConsole ? base.infraServices : [],
           capacity: branchesRes.capacity,
           projectWarning: applied.state.projectWarning || projectWarning,
-          hasSchemafulInfra,
+          hasSchemafulInfra: canManageConsole && base.hasSchemafulInfra,
         };
       });
       if (needsEmptyRecheck) void confirmEmptyBranchList('分支列表刷新');
       if (showLoading) window.setTimeout(() => { void refreshLiveBranches(); }, 0);
+      if (infraRequest) {
+        const infra = await infraRequest;
+        if (version !== refreshVersion.current) return;
+        const infraServices = infra?.services || [];
+        // 只有 SQL 类型的服务才需要显示 schema.sql 初始化提示。
+        const hasSchemafulInfra = infraServices.some(service =>
+          /(mysql|mariadb|postgres)/i.test(`${service.dockerImage || ''} ${service.id || ''}`));
+        setState((previous) => {
+          if (previous.status !== 'ok') return previous;
+          if (!infraServices.length && !previous.infraServices.length && !previous.hasSchemafulInfra) return previous;
+          return { ...previous, infraServices, hasSchemafulInfra };
+        });
+      }
     } catch (err) {
+      if (version !== refreshVersion.current) return;
       const message = err instanceof ApiError ? err.message : String(err);
       setState({ status: 'error', message });
+    } finally {
+      pendingSnapshots.current.delete(snapshot);
     }
   }, [confirmEmptyBranchList, projectId, refreshLiveBranches, canManageConsole]);
 
@@ -2238,7 +2389,15 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   useEffect(() => {
     void refresh(true);
+    return () => { refreshVersion.current++; };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!projectId || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+    if (typeof window.requestIdleCallback !== 'function') return;
+    const work = window.requestIdleCallback(warmBranchDrawer);
+    return () => window.cancelIdleCallback(work);
+  }, [projectId]);
 
   // 主 refresh 完成后再异步拉远程分支,首次用 ?nofetch=true 走 cache
   useEffect(() => {
@@ -2420,6 +2579,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       try { source.close(); } catch { /* tolerate */ }
     };
     const applySseAction = (action: BranchListAction<BranchSummary>) => {
+      for (const pending of pendingSnapshots.current) pending.accept(action);
       let needsEmptyRecheck = false;
       setState((current) => {
         if (current.status !== 'ok') return current;
@@ -2607,11 +2767,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     [branches, selectedBranchIds],
   );
   // 项目构建配置 id：认「僵尸服务」（配置已删、条目还留在分支上）的依据；没取到就是 null，判据不过滤。
-  const projectProfileIds = useMemo<ReadonlySet<string> | null>(() => (
-    state.status === 'ok' && state.buildProfilesLoaded
-      ? new Set(state.buildProfiles.map((profile) => profile.id))
-      : null
-  ), [state]);
+  const loadedProfiles = state.status === 'ok' && state.buildProfilesLoaded ? state.buildProfiles : null;
+  const projectProfileIds = useMemo(
+    () => loadedProfiles ? new Set(loadedProfiles.map((profile) => profile.id)) : null,
+    [loadedProfiles],
+  );
   const failedDeployTargets = useMemo<FailedDeployTarget[]>(() => {
     const targets: FailedDeployTarget[] = [];
     for (const branch of branches) {
@@ -2645,68 +2805,30 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       && service.status !== 'restarting'
     )).length
   ), 0), [branches]);
-  const sortedBranches = useMemo(() => {
-    const score = (branch: BranchSummary) => Math.max(
-      Date.parse(branch.lastPushAt || '') || 0,
-      Date.parse(branch.lastAccessedAt || '') || 0,
-      Date.parse(branch.lastDeployAt || '') || 0,
-      Date.parse(branch.createdAt || '') || 0,
-    );
-    // 2026-05-04 排序优先级:失败/异常 > 收藏 > 最近活跃。失败分支必须置顶,
-    // 否则 14 个分支卡均权重渲染,异常分支淹没,接班场景要肉眼扫一遍。
-    // 与页头「出错需要处理」、卡片出错呈现同一判据：单服务失败（分支仍 running）也要置顶（Codex P2，PR #1646）。
-    const isErrored = (b: BranchSummary): boolean => branchHasDeployFailure(b, projectProfileIds);
-    // 标签过滤:activeTagFilter 不为空时,只保留 tags 包含该标签的分支
-    const filtered = activeTagFilter
-      ? branches.filter((b) => (b.tags || []).includes(activeTagFilter))
-      : branches;
-    return filtered.slice().sort((left, right) => {
-      const leftRank = branchSortRank(left.branch);
-      const rightRank = branchSortRank(right.branch);
-      if (leftRank !== rightRank) return leftRank - rightRank;
-      if (isErrored(left) !== isErrored(right)) return isErrored(left) ? -1 : 1;
-      if (!!left.isFavorite !== !!right.isFavorite) return left.isFavorite ? -1 : 1;
-      return score(right) - score(left);
-    });
-  }, [branches, activeTagFilter, projectProfileIds]);
+  const sortedBranches = useMemo(
+    () => sortBranchList(branches, activeTagFilter, projectProfileIds),
+    [branches, activeTagFilter, projectProfileIds],
+  );
   // 所有已存在的标签集合(去重 + 排序),用于过滤 chip 自动消失等逻辑
   const allTags = useMemo(() => {
     const set = new Set<string>();
     branches.forEach((b) => (b.tags || []).forEach((t) => set.add(t)));
     return Array.from(set).sort();
   }, [branches]);
-  // 2026-07-09 性能重构：卡片的派生数据一次性建 Map，不再在渲染循环里
-  // 逐卡重算（旧写法每次渲染都对每张卡跑 buildBranchResources + 全量
-  // activityEvents.filter，且产生新数组引用，React.memo 永远打不中）。
+  const resourceConfig = state.status === 'ok' ? state : null;
+  const resourcesFor = useMemo(
+    () => resourceConfig && createBranchResourceLookup(resourceConfig),
+    [resourceConfig?.buildProfiles, resourceConfig?.infraServices, resourceConfig?.config, resourceConfig?.previewMode],
+  );
   const branchResourcesById = useMemo(() => {
     const map = new Map<string, BranchResource[]>();
-    if (state.status !== 'ok') return map;
-    for (const branch of state.branches) {
-      map.set(branch.id, branch.resources && branch.resources.length > 0 ? branch.resources : buildBranchResources({
-        branchId: branch.id,
-        branchName: branch.branch,
-        services: branch.services || {},
-        profiles: state.buildProfiles,
-        infraServices: state.infraServices,
-        previewUrl: state.previewMode === 'simple'
-          ? simplePreviewUrl(state.config)
-          : multiPreviewUrl(branch, state.config),
-      }));
-    }
+    if (resourcesFor) for (const branch of allBranches) map.set(branch.id, resourcesFor(branch));
     return map;
-  }, [state]);
+  }, [allBranches, resourcesFor]);
   const databaseDirectoryEntries = useMemo(() => branches.flatMap((branch) =>
     (branchResourcesById.get(branch.id) || []).filter((resource) => resource.kind === 'database')
       .map((resource) => ({ branchId: branch.id, branchName: branch.branch, resource }))), [branches, branchResourcesById]);
-  const aiActivityByBranch = useMemo(() => {
-    const map = new Map<string, ActivityEvent[]>();
-    const aiEvents = activityEvents.filter((event) => event.source === 'ai');
-    for (const branch of branches) {
-      const matched = aiEvents.filter((event) => activityBranchMatches(event, branch.id)).slice(0, 5);
-      if (matched.length > 0) map.set(branch.id, matched);
-    }
-    return map;
-  }, [activityEvents, branches]);
+  const aiActivityByBranch = useMemo(() => indexBranchActivity(activityEvents), [activityEvents]);
   /* 网格上方的一句话汇总 + 共享基础设施 + 构建槽（2026-09-29）：先给结论，再给明细。
      分类走卡片页脚同一个判定源 branchCardPhase，两处不会各说各的。 */
   const activeBranches = useMemo(
@@ -2996,20 +3118,42 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     navigate(`/branch-relations/${encodeURIComponent(branchId)}`, { state: token ? { relationReturn: token } : undefined });
   }, [projectId, activeTagFilter, showArchived, selectedBranchIds, relationActor, location.key, navigate]);
 
-  const openBranchDetail = useCallback((branchId: string) => {
+  // 首次渲染 React.lazy 即便命中浏览器缓存也会挂起。先取回组件，再同步挂载，
+  // 让相机过渡捕获真实抽屉。深链、任务恢复等没有相机过渡的入口仍走 Suspense。
+  const [readyDrawer, setReadyDrawer] = useState<Awaited<ReturnType<typeof loadBranchDrawer>>['BranchDetailDrawer']>();
+  const BranchDetailDrawer = readyDrawer ?? LazyBranchDetailDrawer;
+  const drawerRequest = useRef(0);
+  useEffect(() => () => { drawerRequest.current++; }, [location.key]);
+  const showDrawer = useCallback(async (branchId: string, show: () => void) => {
+    const request = ++drawerRequest.current;
     const source = document.querySelector(`[data-branch-card-id="${CSS.escape(branchId)}"]`);
-    runSurfaceMotion(() => flushSync(() => { setDetailDrawerResourceFocus(null); setDetailDrawerBranchId(branchId); }), source, false, true);
+    // 加载失败则交给 lazy 的现有错误边界处理；慢网下不冻结整个视图。
+    const module = await loadBranchDrawer().catch(() => null);
+    if (request !== drawerRequest.current || (source && !source.isConnected)) return;
+    runSurfaceMotion(() => flushSync(() => {
+      if (request !== drawerRequest.current) return;
+      if (module) setReadyDrawer(() => module.BranchDetailDrawer);
+      show();
+    }), source, false, true);
   }, []);
 
-  const openBranchResourcePanel = useCallback((branch: BranchSummary, resource: BranchResource) => {
-    const source = document.querySelector(`[data-branch-card-id="${CSS.escape(branch.id)}"]`);
-    runSurfaceMotion(() => flushSync(() => { setDetailDrawerResourceFocus({
-      resourceId: resource.id,
-      detailTab: resource.kind === 'app' ? 'logs' : 'data',
-      directWorkbench: resource.kind === 'database',
+  const openBranchDetail = useCallback((branchId: string) => {
+    void showDrawer(branchId, () => {
+      setDetailDrawerResourceFocus(null);
+      setDetailDrawerBranchId(branchId);
     });
-    setDetailDrawerBranchId(branch.id); }), source, false, true);
-  }, []);
+  }, [showDrawer]);
+
+  const openBranchResourcePanel = useCallback((branch: BranchSummary, resource: BranchResource) => {
+    void showDrawer(branch.id, () => {
+      setDetailDrawerResourceFocus({
+        resourceId: resource.id,
+        detailTab: resource.kind === 'app' ? 'logs' : 'data',
+        directWorkbench: resource.kind === 'database',
+      });
+      setDetailDrawerBranchId(branch.id);
+    });
+  }, [showDrawer]);
 
   const deployBranch = useCallback(async (
     branch: BranchSummary,
@@ -4538,52 +4682,56 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           setDetailDrawerResourceFocus({ resourceId: entry.resource.id, detailTab, directWorkbench: detailTab === 'data' });
           setDetailDrawerBranchId(entry.branchId);
         }} />
-        <BranchDetailDrawer
-          key={detailDrawerBranchId || 'closed'}
-          open={!!detailDrawerBranchId}
-          branchId={detailDrawerBranchId}
-          initialTab={restoredRelationTask?.branchId === detailDrawerBranchId ? 'overview' : returnToBranchSettings && detailDrawerBranchId === returnBranchId ? 'config' : undefined}
-          initialConfigSection={returnToBranchSettings && detailDrawerBranchId === returnBranchId ? 'settings' : undefined}
-          projectId={projectId}
-          onOpenRelations={openRelations}
-          initialRelationExpanded={pendingRelationExpanded && restoredRelationTask?.branchId === detailDrawerBranchId}
-          onRelationRestoreConsumed={() => setPendingRelationExpanded(false)}
-          deployments={deployments}
-          activityEvents={activityEvents}
-          previewUrl={(() => {
-            // Compute preview URL once at the call site so the Drawer
-            // doesn't need to load /api/config separately. running 时
-            // 直接给 Drawer 顶部展示 URL chip(Week 4.8 Round 4b)。
-            if (state.status !== 'ok' || !detailDrawerBranchId) return '';
-            const target = state.branches.find((b) => b.id === detailDrawerBranchId);
-            if (!target) return '';
-            // 父实例镜像来的分支：地址是父实例算好的，本实例的域名推不出它
-            if (target.mirror?.previewUrl) return target.mirror.previewUrl;
-            if (state.previewMode === 'simple') return simplePreviewUrl(state.config);
-            return multiPreviewUrl(target, state.config);
-          })()}
-          previewMode={state.status === 'ok' ? state.previewMode : 'multi'}
-          initialResourceId={detailDrawerResourceFocus?.resourceId || null}
-          initialResourceDetailTab={detailDrawerResourceFocus?.detailTab || null}
-          resourceWorkbenchDirect={detailDrawerResourceFocus?.directWorkbench || false}
-          branchStatus={(() => {
-            if (state.status !== 'ok' || !detailDrawerBranchId) return undefined;
-            const target = state.branches.find((b) => b.id === detailDrawerBranchId);
-            return target?.status;
-          })()}
-          onClose={() => {
-            const source = detailDrawerBranchId ? document.querySelector(`[data-branch-card-id="${CSS.escape(detailDrawerBranchId)}"]`) : null;
-            runSurfaceMotion(() => { flushSync(() => { setDetailDrawerBranchId(null); setDetailDrawerResourceFocus(null); }); if (source instanceof HTMLElement && source.isConnected) source.focus({ preventScroll: true }); }, source, true, true);
-            if (returnBranchId) {
-              const next = new URLSearchParams(location.search);
-              for (const key of ['branch', 'branchTab', 'configSection']) next.delete(key);
-              navigate(`${location.pathname}${next.size ? `?${next}` : ''}${location.hash}`, { replace: true, preventScrollReset: true });
-            }
-          }}
-          onToast={setToast}
-          onActionComplete={() => void refresh()}
-          onRelease={(branchId) => setReleaseBranchId(branchId)}
-        />
+        {detailDrawerBranchId && (
+          <Suspense fallback={<ContentLoading variant="panel" label="读取分支详情" className="pointer-events-none fixed right-4 top-4 z-50 w-64 rounded-lg bg-background p-4 shadow-lg" />}>
+            <BranchDetailDrawer
+              key={detailDrawerBranchId}
+              open={!!detailDrawerBranchId}
+              branchId={detailDrawerBranchId}
+              initialTab={restoredRelationTask?.branchId === detailDrawerBranchId ? 'overview' : returnToBranchSettings && detailDrawerBranchId === returnBranchId ? 'config' : undefined}
+              initialConfigSection={returnToBranchSettings && detailDrawerBranchId === returnBranchId ? 'settings' : undefined}
+              projectId={projectId}
+              onOpenRelations={openRelations}
+              initialRelationExpanded={pendingRelationExpanded && restoredRelationTask?.branchId === detailDrawerBranchId}
+              onRelationRestoreConsumed={() => setPendingRelationExpanded(false)}
+              deployments={deployments}
+              activityEvents={activityEvents}
+              previewUrl={(() => {
+                // Compute preview URL once at the call site so the Drawer
+                // doesn't need to load /api/config separately. running 时
+                // 直接给 Drawer 顶部展示 URL chip(Week 4.8 Round 4b)。
+                if (state.status !== 'ok' || !detailDrawerBranchId) return '';
+                const target = state.branches.find((b) => b.id === detailDrawerBranchId);
+                if (!target) return '';
+                // 父实例镜像来的分支：地址是父实例算好的，本实例的域名推不出它
+                if (target.mirror?.previewUrl) return target.mirror.previewUrl;
+                if (state.previewMode === 'simple') return simplePreviewUrl(state.config);
+                return multiPreviewUrl(target, state.config);
+              })()}
+              previewMode={state.status === 'ok' ? state.previewMode : 'multi'}
+              initialResourceId={detailDrawerResourceFocus?.resourceId || null}
+              initialResourceDetailTab={detailDrawerResourceFocus?.detailTab || null}
+              resourceWorkbenchDirect={detailDrawerResourceFocus?.directWorkbench || false}
+              branchStatus={(() => {
+                if (state.status !== 'ok' || !detailDrawerBranchId) return undefined;
+                const target = state.branches.find((b) => b.id === detailDrawerBranchId);
+                return target?.status;
+              })()}
+              onClose={() => {
+                const source = detailDrawerBranchId ? document.querySelector(`[data-branch-card-id="${CSS.escape(detailDrawerBranchId)}"]`) : null;
+                runSurfaceMotion(() => { flushSync(() => { setDetailDrawerBranchId(null); setDetailDrawerResourceFocus(null); }); if (source instanceof HTMLElement && source.isConnected) source.focus({ preventScroll: true }); }, source, true, true);
+                if (returnBranchId) {
+                  const next = new URLSearchParams(location.search);
+                  for (const key of ['branch', 'branchTab', 'configSection']) next.delete(key);
+                  navigate(`${location.pathname}${next.size ? `?${next}` : ''}${location.hash}`, { replace: true, preventScrollReset: true });
+                }
+              }}
+              onToast={setToast}
+              onActionComplete={() => void refresh()}
+              onRelease={(branchId) => setReleaseBranchId(branchId)}
+            />
+          </Suspense>
+        )}
 
         {state.status === 'ok' ? (
           <MonitoringDialog
@@ -6106,6 +6254,8 @@ const BranchCard = memo(function BranchCard({
     <article
       ref={cardRef}
       data-branch-card-id={branch.id}
+      onPointerEnter={warmBranchDrawer}
+      onFocus={warmBranchDrawer}
       data-deploy-phase={deployPhaseAttr}
       draggable={draggableToGroup || undefined}
       className={`group relative flex cursor-pointer flex-col ${finishAnimating ? 'cds-finish-ring ' : ''}${phase === 'leaving' ? 'cds-branch-card-leave overflow-hidden' : phase === 'entering' ? 'cds-branch-card-enter' : ''} ${tagEditorOpen || tagDeleteTarget || aiPanelOpen || commitMenuOpen || portsPopoverOpen ? 'z-40 overflow-visible' : showsIssue ? 'overflow-visible' : phase ? 'overflow-hidden' : 'overflow-hidden cds-cv-auto'} rounded-md border ${

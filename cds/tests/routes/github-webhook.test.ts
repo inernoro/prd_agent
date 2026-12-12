@@ -16,6 +16,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHmac, randomUUID } from 'node:crypto';
 import { StateService } from '../../src/services/state.js';
+import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
+import { registerArtifactWaitRefresher, refreshArtifactWaiters, requestArtifactWaitRefresh } from '../../src/services/artifact-admission-wait.js';
 import { createProjectsRouter } from '../../src/routes/projects.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import type { IShellExecutor, CdsConfig } from '../../src/types.js';
@@ -128,6 +130,7 @@ describe('GitHub webhook route', () => {
   function startServer(
     configOverrides?: Partial<CdsConfig>,
     dispatchOverride?: (branchId: string, commitSha: string) => Promise<void>,
+    branchOperationCoordinator?: BranchOperationCoordinator,
   ): http.Server {
     const app = express();
     // Same verify hook production uses — stashes rawBody on the request.
@@ -142,6 +145,7 @@ describe('GitHub webhook route', () => {
     const config = buildConfig(configOverrides);
     app.use('/api', createGithubWebhookRouter({
       stateService,
+      branchOperationCoordinator,
       worktreeService: worktree,
       shell,
       config,
@@ -164,6 +168,68 @@ describe('GitHub webhook route', () => {
     await flushAllJsonStateStores();
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  it.each([
+    ['inernoro/prd_agent', 'cds-preview', 'cds-prebuilt.yml'],
+    ['octocat/repo', 'api', 'branch-image.yml'],
+  ])('仅验签通过、项目与完整目标一致的 %s 构建成功回执唤醒原手工操作', async (repository, component, workflow) => {
+    const sha = 'b'.repeat(40), owner = repository.split('/')[0];
+    const coordinator = new BranchOperationCoordinator();
+    stateService.setGithubAppWhitelistOwners([owner]);
+    stateService.addProject({ id: 'p', slug: 'sample', name: 'Sample', kind: 'git', createdAt: '', updatedAt: '',
+      githubRepoFullName: repository, githubInstallationId: 42, githubAutoDeploy: false });
+    stateService.addBranch({ id: 'branch', projectId: 'p', branch: 'feature/test', status: 'running', createdAt: '',
+      services: {}, worktreePath: tmp });
+    server = startServer(undefined, undefined, coordinator);
+    const run = { id: 42, path: `.github/workflows/${workflow}`, status: 'completed', conclusion: 'success',
+      head_branch: 'feature/test', head_sha: sha, head_repository: { full_name: repository } };
+    const send = async (fields: Record<string, unknown> = {}, repo = repository, installation = 42, key = 'whsec-test') => {
+      const body = JSON.stringify({ action: 'completed', repository: { full_name: repo }, installation: { id: installation },
+        workflow_run: { ...run, ...fields } });
+      return request(server, 'POST', '/api/github/webhook', body, { 'X-GitHub-Event': 'workflow_run',
+        'X-GitHub-Delivery': randomUUID(), 'X-Hub-Signature-256': sign(key, body) });
+    };
+    // 回执先于受理，不得凭空创建任何部署。
+    expect((await send()).status).toBe(200);
+    expect(coordinator.getArtifactWaiters()).toEqual([]);
+    const decision = coordinator.begin({ branchId: 'branch', projectId: 'p', kind: 'deploy',
+      trigger: 'manual', commitSha: sha, commitPinned: true, configHash: 'cfg' }, { waitForArtifacts: true });
+    const waiting = { state: 'waiting' as const, reason: 'missing' as const, targetCommitSha: sha,
+      profileIds: ['api'], checkedAt: '2026-12-11', artifacts: [] };
+    coordinator.rememberDeploymentInput(decision.operationId, decision.generation, {
+      profiles: [{ id: 'api', name: 'API', workDir: '.', command: '', containerPort: 3000, prebuiltImage: true,
+        dockerImage: `ghcr.io/${repository}/${component}:sha-\${CDS_COMMIT_SHA}` }],
+      profileOverrides: undefined, ciTargetSha: sha, targetCommitSha: sha, configuredEnv: {}, artifactAdmission: waiting });
+    const retries: boolean[] = [], claimed: string[] = [];
+    registerArtifactWaitRefresher(coordinator, async targetKeys => {
+      const ready = await refreshArtifactWaiters({ coordinator, targetKeys, getBranch: id => stateService.getBranch(id),
+        containerService: { inspectDeploymentArtifacts: async (_profiles, _sha, _assert, options) => {
+          retries.push(!!options?.retry);
+          return options?.retry ? waiting : { ...waiting, state: 'ready' };
+        } } });
+      claimed.push(...ready.map(item => item.operationId));
+    });
+    await requestArtifactWaitRefresh(coordinator);
+    expect((await send({}, repository, 42, 'wrong')).status).toBe(401);
+    stateService.setGithubAppWhitelistOwners(['unrelated']);
+    expect((await send()).body.action).toBe('ignored-github-owner-not-allowed');
+    stateService.setGithubAppWhitelistOwners([owner]);
+    await send({ head_branch: 'other' });
+    await send({ head_sha: sha.slice(0, 7) });
+    await send({ head_sha: 'c'.repeat(40) });
+    await send({ conclusion: 'failure' });
+    await send({ path: '.github/workflows/checks.yml' });
+    await send({ head_repository: { full_name: 'fork/repo' } });
+    await send({}, repository, 91);
+    await send({ head_repository: { full_name: `${owner}/other` } }, `${owner}/other`);
+    if (component === 'cds-preview') await send({ path: '.github/workflows/branch-image.yml' });
+    expect(retries).toEqual([true]); expect(claimed).toEqual([]);
+    expect((await send()).status).toBe(200);
+    await vi.waitFor(() => expect(claimed).toEqual([decision.operationId]));
+    await send();
+    expect(retries).toEqual([true, false]); expect(deployCalls).toEqual([]);
+    expect(stateService.getBranch('branch')?.status).toBe('running');
   });
 
   it('returns 503 when GitHub App is not configured', async () => {

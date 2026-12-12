@@ -324,6 +324,29 @@ describe('增量 CI 与完整产物准入的复用契约', () => {
     expect(shell.commands.filter(command => command.includes('docker pull'))).toHaveLength(2);
   });
 
+  it('同轮只复用同提交与完整范围的成功比较，重试或资格失效时重新核验', async () => {
+    const { shell } = reusable();
+    let allowed = true;
+    const prepare = vi.fn(async (_repo: string, sha: string) => sha);
+    const read = vi.fn(async (command: string) => ({ stdout: '', stderr: '', exitCode: command.includes('changed') ? 1 : 0 }));
+    Object.assign(shell, { execBackgroundObservation: read });
+    const context = () => artifactInspectionContext(shell, { ensureCommitAvailable: prepare }, '/owned',
+      () => { if (!allowed) throw new Error('expired owner'); }).isComponentUnchangedSince!;
+    const compare = context();
+    expect(await compare(actualRevision, target, ['api'])).toBe(true);
+    expect(await compare(actualRevision, target, ['api'])).toBe(true);
+    expect(await compare(actualRevision, target, ['api', 'changed'])).toBe(false);
+    expect(await compare(actualRevision, target, ['api', 'changed'])).toBe(false);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(3);
+    allowed = false;
+    await expect(compare(actualRevision, target, ['api'])).rejects.toThrow('expired owner');
+    allowed = true;
+    expect(await context()(actualRevision, target, ['api'])).toBe(true);
+    expect(prepare).toHaveBeenCalledTimes(4);
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
   it('比较完成后的旧资格不能发布ready', async () => {
     const { shell, profile } = reusable(); let current = true;
     await expect(inspectDeploymentArtifacts(shell, [profile], target, () => { if (!current) throw new Error('superseded'); }, {

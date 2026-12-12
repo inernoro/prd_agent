@@ -54,19 +54,35 @@ export function buildWidgetScript(
   const safeSha = String(initialSha || '').replace(/[^a-fA-F0-9]/g, '').slice(0, 40);
   const safeMode = String(initialModeLabel || '').replace(/[^一-龥A-Za-z]/g, '').slice(0, 8);
   const bridgeEnabled = process.env.CDS_BRIDGE_ENABLED === '1';
+  const quoted = (value: string) => "'" + JSON.stringify(value).slice(1, -1) + "'";
+  return '\n<script data-cds-widget>' + widgetJavaScript({
+    id: quoted(safeId), name: quoted(safeName), sha: quoted(safeSha), mode: quoted(safeMode),
+    bridge: String(bridgeEnabled), hosted: String(hostedCds),
+  }) + '</script>';
+}
+
+/** This source is identical for all branches. The HTML supplies its own context. */
+export function sharedWidgetJavaScript(): string {
+  return widgetJavaScript({
+    id: 'document.currentScript.dataset.branchId', name: 'document.currentScript.dataset.branchName',
+    sha: "document.currentScript.dataset.sha||''", mode: "document.currentScript.dataset.mode||''",
+    bridge: "document.currentScript.hasAttribute('data-bridge')", hosted: "document.currentScript.hasAttribute('data-hosted')",
+  });
+}
+
+function widgetJavaScript(context: { id: string; name: string; sha: string; mode: string; bridge: string; hosted: string }): string {
   const mobileIdleBadge = '#cds-widget .cds-badge:not(:is(.cds-badge--compact,.is-expanded,.is-syncing,.is-sync-success,.is-sync-error,.has-delivery))';
 
   return `
-<script data-cds-widget>
 (function(){
   if(document.querySelector('[data-cds-widget-root]'))return;
 
-  var BRANCH_ID='${safeId}';
-  var BRANCH_NAME='${safeName}';
+  var BRANCH_ID=${context.id};
+  var BRANCH_NAME=${context.name};
   var API='/_cds/api';
-  var BRIDGE_ENABLED=${bridgeEnabled ? 'true' : 'false'};
-  var DEPLOY_MODE_LABEL='${safeMode}';
-  var HOSTED_CDS=${hostedCds ? 'true' : 'false'};
+  var BRIDGE_ENABLED=${context.bridge};
+  var DEPLOY_MODE_LABEL=${context.mode};
+  var HOSTED_CDS=${context.hosted};
 
 ${v13HoleSource}
 ${v13PanelSource}
@@ -325,7 +341,7 @@ ${v13PanelSource}
   var panelFolds={preview:false,logs:false,deployment:false};
   var branchStatus='';
   var branchConnectionState='connecting';
-  var commitSha='${safeSha}';
+  var commitSha=${context.sha};
   var commitMsg='';
   var branchTags=[];
   var steps=[];
@@ -588,7 +604,7 @@ ${v13PanelSource}
     if(branchStreamRetryTimer){clearTimeout(branchStreamRetryTimer);branchStreamRetryTimer=null;}
     if(branchEventSource)branchEventSource.close();
     var source;
-    try{source=new EventSource(API+'/branches/stream');}catch(e){branchEventSource=null;return;}
+    try{source=new EventSource(API+'/branches/stream?branch='+encodeURIComponent(BRANCH_ID));}catch(e){branchEventSource=null;return;}
     branchEventSource=source;
     source.addEventListener('cds.transport',function(msg){
       if(branchEventSource!==source)return;
@@ -1851,7 +1867,7 @@ ${v13PanelSource}
   // ── CDS API calls ──
   function fetchBranchInfo(){
     var refreshSequence=++branchInfoFetchSequence;
-    fetch(API+'/branches').then(function(r){if(!r.ok)throw new Error('branch read unavailable');return r.json();}).then(function(branchRes){
+    fetch(API+'/branches?branch='+encodeURIComponent(BRANCH_ID)).then(function(r){if(!r.ok)throw new Error('branch read unavailable');return r.json();}).then(function(branchRes){
       var branchList=(branchRes&&branchRes.branches)||[];
       var found=null;
       for(var i=0;i<branchList.length;i++){
@@ -2911,5 +2927,5 @@ ${v13PanelSource}
   fetchBranchInfo();
   initAiStream();
 })();
-</script>`;
+`;
 }

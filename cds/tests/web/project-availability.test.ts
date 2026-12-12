@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { trackBranchSnapshot } from '../../web/src/pages/BranchListPage';
 import { ApiError } from '../../web/src/lib/api.js';
 import { projectUnavailable } from '../../web/src/lib/project-availability.js';
 import { reduceBranchListState } from '../../web/src/lib/branch-list-state.js';
@@ -48,6 +49,7 @@ async function runLoad(name: 'refresh' | 'confirmEmptyBranchList', project: unkn
   const requests: string[] = [];
   const ctx: any = {
     ApiError, projectUnavailable, reduceBranchListState, projectId: 'current-project', canManageConsole: false,
+    refreshVersion: { current: 0 }, pendingSnapshots: { current: new Set() }, trackBranchSnapshot,
     setState: (next: any) => { state = typeof next === 'function' ? next(state) : next; },
     apiRequest: async (url: string) => {
       requests.push(url);
