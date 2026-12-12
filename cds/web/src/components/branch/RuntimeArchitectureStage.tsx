@@ -83,16 +83,15 @@ const tone = (token: string, alpha?: number): string =>
   alpha === undefined ? `hsl(var(${token}))` : `hsl(var(${token}) / ${alpha})`;
 
 function roleTitle(node: GraphNodeView | undefined): string {
-  if (!node?.role) return '角色未声明';
+  if (!node?.role) return '角色未声明（服务端未返回，按默认展示）';
   const base = `${ROLE_BADGE[node.role]} · ${node.roleReason || ''}`.trim();
   return node.roleSource === 'declared' ? base : `${base}（推断，可在 compose 用 cds.role 声明覆盖）`;
 }
 
-function useMeasuredBox(defaultW = 780): [React.RefObject<HTMLDivElement>, { w: number; h: number }] {
-  const ref = useRef<HTMLDivElement>(null);
+function useMeasuredBox(defaultW = 780): [(node: HTMLDivElement | null) => void, { w: number; h: number }] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: defaultW, h: 560 });
   useEffect(() => {
-    const el = ref.current;
     if (!el) return undefined;
     const measure = () => {
       if (el.clientWidth > 0) {
@@ -103,8 +102,32 @@ function useMeasuredBox(defaultW = 780): [React.RefObject<HTMLDivElement>, { w: 
     ro.observe(el);
     measure();
     return () => ro.disconnect();
-  }, []);
-  return [ref, size];
+  }, [el]);
+  return [setEl, size];
+}
+
+export function resolvePendingWeight(
+  draftSteps: DraftStepEx[],
+  profileId: string,
+  memberId: string,
+  savedWeight: number,
+): { weight: number; pending: boolean } {
+  let latest: number | undefined;
+  for (const step of draftSteps) {
+    if (
+      step.profileId === profileId &&
+      step.kind === 'set-weight' &&
+      step.params?.memberId === memberId &&
+      typeof step.params?.weight === 'number'
+    ) {
+      latest = step.params.weight;
+    }
+  }
+  return latest !== undefined ? { weight: latest, pending: true } : { weight: savedWeight, pending: false };
+}
+
+export function isProjectGroupDraftAction(action: DraftAction): boolean {
+  return action.steps.some((s) => s.kind === 'add-replica' && Boolean(s.params?.projectGroupId));
 }
 
 /* ── 拓扑语义解析 ── */
@@ -116,7 +139,6 @@ interface SiteGroup {
   subtitle: string;
   shell?: string;
   members: Array<{ id: string; prefixes: string[]; viaConvention: boolean }>;
-  attached: string[];
 }
 
 interface ParsedTopology {
@@ -187,7 +209,6 @@ export function parseTopology(
         subtitle,
         shell,
         members,
-        attached: [] as string[],
       };
     })
     .filter((g) => g.shell || g.members.length > 0);
@@ -202,19 +223,6 @@ export function parseTopology(
     }))
     .filter((e) => profileIds.includes(e.from) && profileIds.includes(e.to));
 
-  const remaining = profileIds.filter((id) => !placed.has(id));
-  for (const id of remaining) {
-    const callers = rawSvcEdges.filter((e) => e.to === id).map((e) => e.from);
-    if (callers.length === 1 && siteGroups.length === 1) {
-      const ownerSite = siteGroups.find((g) =>
-        callers.every((c) => c === g.shell || g.members.some((m) => m.id === c)),
-      );
-      if (ownerSite) {
-        ownerSite.attached.push(id);
-        placed.add(id);
-      }
-    }
-  }
   const internalServices = profileIds.filter((id) => !placed.has(id));
 
   const prefixEdges = siteGroups.flatMap((g) =>
@@ -324,6 +332,7 @@ function ReplicaRow({
   mono,
   sub,
   weight,
+  weightPending,
   onWeightClick,
   weightInput,
   actions,
@@ -336,6 +345,7 @@ function ReplicaRow({
   mono: string;
   sub?: string;
   weight?: string;
+  weightPending?: boolean;
   onWeightClick?: () => void;
   weightInput?: JSX.Element;
   actions?: JSX.Element;
@@ -368,10 +378,18 @@ function ReplicaRow({
           type="button"
           disabled={!onWeightClick}
           onClick={onWeightClick}
-          title={onWeightClick ? '点击调整分流权重（进变更清单）' : undefined}
-          className={`shrink-0 rounded border border-info/50 bg-info-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-info ${
-            onWeightClick ? 'cursor-pointer hover:border-info' : ''
-          }`}
+          title={
+            weightPending
+              ? '待保存分流权重预览（点击继续调整）'
+              : onWeightClick
+                ? '点击调整分流权重（进变更清单）'
+                : undefined
+          }
+          className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+            weightPending
+              ? 'border-warn/65 bg-warn-soft text-[hsl(var(--warn-ink))]'
+              : 'border-info/50 bg-info-soft text-info'
+          } ${onWeightClick ? 'cursor-pointer hover:border-primary' : ''}`}
         >
           {weight}
         </button>
@@ -385,6 +403,7 @@ function ServiceRuntimeCard({
   pid,
   node,
   hostPort,
+  serviceStatus,
   rs,
   candidates,
   memberLimit,
@@ -404,6 +423,7 @@ function ServiceRuntimeCard({
   pid: string;
   node?: GraphNodeView;
   hostPort?: number;
+  serviceStatus?: string;
   rs?: ProfileReplicaSetView;
   candidates: ReplicaCandidateView[];
   memberLimit: number;
@@ -424,15 +444,25 @@ function ServiceRuntimeCard({
   const [weightDraft, setWeightDraft] = useState('');
 
   const role: ServiceRoleView = node?.role ?? 'api';
+  const roleInferred = !node?.role || (Boolean(node.roleSource) && node.roleSource !== 'declared');
   const badgeToken = ROLE_TOKEN[role];
   const members = rs?.enabled ? rs.members : [];
   const running = members.filter((m) => m.status === 'running');
-  const tw = (rs?.primaryWeight ?? 100) + running.reduce((s, m) => s + m.weight, 0);
+  const primaryWeightState = resolvePendingWeight(draftSteps, pid, 'primary', rs?.primaryWeight ?? 100);
+  const memberWeightStates = new Map(
+    running.map((m) => [m.id, resolvePendingWeight(draftSteps, pid, m.id, m.weight)]),
+  );
+  const tw =
+    primaryWeightState.weight +
+    running.reduce((s, m) => s + (memberWeightStates.get(m.id)?.weight ?? m.weight), 0);
   const myDraft = draftSteps.filter((d) => d.profileId === pid);
   const draftAdds = myDraft.filter((d) => d.kind === 'add-replica');
   const draftRemovals = new Set(myDraft.filter((d) => d.kind === 'remove-member').map((d) => d.params?.memberId));
   const canAdd = members.length + draftAdds.length < memberLimit;
-  const danger = rs?.primaryReachable === false || members.some((m) => m.status === 'error');
+  const primaryStopped = serviceStatus === 'stopped' || serviceStatus === 'idle' || serviceStatus === 'stopping';
+  const primaryStarting = serviceStatus === 'building' || serviceStatus === 'starting' || serviceStatus === 'restarting';
+  const primaryFailed = serviceStatus === 'error' || rs?.primaryReachable === false;
+  const danger = primaryFailed || members.some((m) => m.status === 'error');
   const availOld = candidates.filter(
     (row) => !row.isCurrent && !members.some((m) => m.versionId === row.versionId && m.status !== 'error'),
   );
@@ -467,13 +497,12 @@ function ServiceRuntimeCard({
       <div className="flex items-center gap-2 px-2.5 pt-2">
         <span
           className={`inline-flex h-6 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-extrabold tracking-tight ${
-            node?.roleSource && node.roleSource !== 'declared' ? 'border border-dashed' : ''
+            roleInferred ? 'border border-dashed' : ''
           }`}
           style={{
             background: tone(badgeToken),
             color: 'hsl(var(--badge-ink))',
-            borderColor:
-              node?.roleSource && node.roleSource !== 'declared' ? 'hsl(var(--badge-ink) / 0.65)' : undefined,
+            borderColor: roleInferred ? 'hsl(var(--badge-ink) / 0.65)' : undefined,
           }}
           title={roleTitle(node)}
           data-role={role}
@@ -559,18 +588,34 @@ function ServiceRuntimeCard({
           danger ? 'font-semibold text-destructive' : 'text-muted-foreground'
         }`}
       >
-        <span
-          className="h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{ background: danger ? 'hsl(var(--bad))' : 'hsl(var(--ok))' }}
-        />
+        {primaryStarting ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
+        ) : (
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{
+              background: danger
+                ? 'hsl(var(--bad))'
+                : primaryStopped
+                  ? 'hsl(var(--muted-foreground))'
+                  : 'hsl(var(--ok))',
+            }}
+          />
+        )}
         <span className="min-w-0 flex-1 truncate">
-          {rs?.primaryReachable === false
-            ? '主实例不可达'
-            : members.some((m) => m.status === 'provisioning')
-              ? '创建中'
-              : members.length > 0
-                ? '按权重分流'
-                : '单实例'}
+          {serviceStatus === 'error'
+            ? '主实例异常'
+            : rs?.primaryReachable === false
+              ? '主实例不可达'
+              : primaryStarting
+                ? '主实例启动中'
+                : primaryStopped
+                  ? '主实例已停止'
+                  : members.some((m) => m.status === 'provisioning')
+                    ? '创建中'
+                    : members.length > 0
+                      ? '按权重分流'
+                      : '单实例'}
           {routeTag ? <span className="ml-1 font-mono text-foreground/85">· {routeTag}</span> : null}
         </span>
         <span className="shrink-0 font-mono text-[11px]">
@@ -583,10 +628,11 @@ function ServiceRuntimeCard({
           dotToken={badgeToken}
           mono="主实例"
           sub={rs?.isolated ? '隔离库' : undefined}
-          weight={weightFor === 'primary' ? undefined : `${replicaSharePct(rs?.primaryWeight ?? 100, tw, true)}%`}
+          weight={weightFor === 'primary' ? undefined : `${replicaSharePct(primaryWeightState.weight, tw, true)}%`}
+          weightPending={primaryWeightState.pending}
           onWeightClick={() => {
             setWeightFor('primary');
-            setWeightDraft(String(rs?.primaryWeight ?? 100));
+            setWeightDraft(String(primaryWeightState.weight));
           }}
           weightInput={
             weightFor === 'primary' ? (
@@ -604,6 +650,7 @@ function ServiceRuntimeCard({
       {members.map((m) => {
         const removal = draftRemovals.has(m.id);
         const url = memberDirectUrl(previewUrl, pid, m.id);
+        const mw = memberWeightStates.get(m.id);
         return (
           <ReplicaRow
             key={m.id}
@@ -624,13 +671,16 @@ function ServiceRuntimeCard({
             boot={m.status === 'provisioning'}
             dim={removal}
             weight={
-              m.status === 'running' && weightFor !== m.id ? `${replicaSharePct(m.weight, tw, false)}%` : undefined
+              m.status === 'running' && weightFor !== m.id
+                ? `${replicaSharePct(mw?.weight ?? m.weight, tw, false)}%`
+                : undefined
             }
+            weightPending={mw?.pending}
             onWeightClick={
               m.status === 'running'
                 ? () => {
                     setWeightFor(m.id);
-                    setWeightDraft(String(m.weight));
+                    setWeightDraft(String(mw?.weight ?? m.weight));
                   }
                 : undefined
             }
@@ -811,6 +861,151 @@ function InfraStoreCard({
   );
 }
 
+function IsolationZoneContent({
+  branchIso,
+  previewIso,
+  draftRevertCount,
+  isoMirrorList,
+  mainDbId,
+  isolateTargets,
+  revertTargets,
+  isolateAll,
+  revertAll,
+  removeIsoDrafts,
+  onRunAudit,
+}: {
+  branchIso: BranchIso;
+  previewIso: boolean;
+  draftRevertCount: number;
+  isoMirrorList: PanelInfraInfo[];
+  mainDbId: string | null;
+  isolateTargets: string[];
+  revertTargets: string[];
+  isolateAll: () => void;
+  revertAll: () => void;
+  removeIsoDrafts: () => void;
+  onRunAudit: () => void;
+}): JSX.Element {
+  if (previewIso) {
+    return (
+      <div className="flex flex-col gap-2.5">
+        {isoMirrorList.map((inf) => (
+          <InfraStoreCard
+            key={`iso-${inf.id}`}
+            item={inf}
+            referenced
+            isMainDb={inf.id === mainDbId}
+            draftMirror
+            onRemoveDraft={removeIsoDrafts}
+          />
+        ))}
+      </div>
+    );
+  }
+  if (branchIso.state === 'idle') {
+    return (
+      <button
+        type="button"
+        data-testid="isolate-db-btn"
+        onClick={isolateAll}
+        className="flex min-h-[84px] w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-ok/55 bg-background/90 px-2 py-2 text-[12px] font-semibold text-[hsl(var(--ok-ink))] transition-colors hover:border-ok hover:bg-ok-soft"
+      >
+        <span className="inline-flex items-center gap-1">
+          <Copy className="h-4 w-4" />
+          复制隔离到此
+        </span>
+        <span className="text-[11px] font-normal text-muted-foreground">
+          覆盖 {isolateTargets.length} 个有状态服务
+        </span>
+      </button>
+    );
+  }
+  if (branchIso.state === 'cloning' || branchIso.state === 'switching') {
+    return (
+      <div className="rounded-xl border border-warn/60 bg-warn-soft/35 p-2.5 text-[12px]">
+        <div className="flex items-center gap-1.5 font-bold text-[hsl(var(--warn-ink))]">
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+          <span>{branchIso.state === 'cloning' ? '正在克隆专用隔离库' : '正在切换连接至隔离库'}</span>
+        </div>
+        <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+          {branchIso.dbNames.join(' · ') || '进度见下方变更清单'}
+        </div>
+      </div>
+    );
+  }
+  if (branchIso.state === 'partial') {
+    return (
+      <div className="rounded-xl border border-warn/60 bg-warn-soft/35 p-2.5 text-[12px]">
+        <div className="font-bold text-[hsl(var(--warn-ink))]">
+          部分服务已隔离（{branchIso.isolatedProfiles.length}/{branchIso.effectiveProfiles.length}）
+        </div>
+        <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+          {branchIso.dbNames.join(' · ') || 'isolated-db'}
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {isolateTargets.length > 0 ? (
+            <button
+              type="button"
+              onClick={isolateAll}
+              className="rounded border border-warn/60 bg-background px-2 py-0.5 text-[11px] font-semibold text-[hsl(var(--warn-ink))]"
+            >
+              补齐隔离
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onRunAudit}
+            className="rounded border border-info/50 bg-info-soft px-2 py-0.5 text-[11px] font-semibold text-info"
+          >
+            隔离审计
+          </button>
+          {revertTargets.length > 0 ? (
+            <button
+              type="button"
+              onClick={revertAll}
+              className="rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-[11px] font-semibold text-[hsl(var(--ok-ink))]"
+            >
+              回切主库
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div
+      className={`rounded-xl border bg-background p-2.5 text-[12px] ${
+        draftRevertCount > 0 ? 'border-dashed border-warn/65 bg-warn-soft/30' : 'border-ok/50'
+      }`}
+    >
+      <div className="font-bold text-foreground">
+        {draftRevertCount > 0 ? '专用隔离库 · 待保存回切主库' : '专用隔离库已生效'}
+      </div>
+      <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+        {branchIso.dbNames.join(' · ') || 'isolated-db'}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={onRunAudit}
+          className="rounded border border-info/50 bg-info-soft px-2 py-0.5 text-[11px] font-semibold text-info"
+        >
+          隔离审计
+        </button>
+        {revertTargets.length > 0 ? (
+          <button
+            type="button"
+            onClick={revertAll}
+            className="rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-[11px] font-semibold text-[hsl(var(--ok-ink))]"
+          >
+            回切主库
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /* ── 全屏弹窗外壳 ── */
 function FullscreenStageModal({
   open,
@@ -958,6 +1153,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
     draftSteps,
     branchIso,
     draftIsoCount,
+    draftRevertCount,
     isolateTargets,
     revertTargets,
     isolateAll,
@@ -1323,6 +1519,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               pid={site.shell}
               node={topo.nodeById.get(site.shell)}
               hostPort={services?.[site.shell]?.hostPort}
+              serviceStatus={services?.[site.shell]?.status}
               rs={replicaSets[site.shell]}
               candidates={candidates[site.shell] ?? []}
               memberLimit={memberLimit}
@@ -1346,6 +1543,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               pid={m.id}
               node={topo.nodeById.get(m.id)}
               hostPort={services?.[m.id]?.hostPort}
+              serviceStatus={services?.[m.id]?.status}
               rs={replicaSets[m.id]}
               candidates={candidates[m.id] ?? []}
               memberLimit={memberLimit}
@@ -1375,6 +1573,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               pid={pid}
               node={topo.nodeById.get(pid)}
               hostPort={services?.[pid]?.hostPort}
+              serviceStatus={services?.[pid]?.status}
               rs={replicaSets[pid]}
               candidates={candidates[pid] ?? []}
               memberLimit={memberLimit}
@@ -1422,35 +1621,19 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
 
       <div className="rounded-xl border border-dashed border-ok/55 bg-ok-soft/20 p-2.5">
         <div className="mb-2 text-xs font-bold text-foreground">统一战线隔离区</div>
-        {previewIso ? (
-          <div className="flex flex-col gap-2">
-            {topo.referencedInfra.slice(0, 2).map((inf) => (
-              <InfraStoreCard
-                key={`iso-${inf.id}`}
-                item={inf}
-                referenced
-                isMainDb={inf.id === topo.mainDbId}
-                draftMirror
-                onRemoveDraft={removeIsoDrafts}
-              />
-            ))}
-          </div>
-        ) : (
-          <button
-            type="button"
-            data-testid="isolate-db-btn"
-            onClick={isolateAll}
-            className="flex min-h-[72px] w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-ok/55 bg-background px-3 py-2 text-xs font-semibold text-[hsl(var(--ok-ink))]"
-          >
-            <span className="inline-flex items-center gap-1">
-              <Copy className="h-4 w-4" />
-              复制隔离到此
-            </span>
-            <span className="text-[11px] font-normal text-muted-foreground">
-              统一战线 · 覆盖 {isolateTargets.length} 个有状态服务
-            </span>
-          </button>
-        )}
+        <IsolationZoneContent
+          branchIso={branchIso}
+          previewIso={previewIso}
+          draftRevertCount={draftRevertCount}
+          isoMirrorList={topo.referencedInfra.slice(0, 2)}
+          mainDbId={topo.mainDbId}
+          isolateTargets={isolateTargets}
+          revertTargets={revertTargets}
+          isolateAll={isolateAll}
+          revertAll={revertAll}
+          removeIsoDrafts={removeIsoDrafts}
+          onRunAudit={() => onRunAudit()}
+        />
       </div>
     </div>
   );
@@ -1871,6 +2054,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                   pid={pid}
                   node={topo.nodeById.get(pid)}
                   hostPort={services?.[pid]?.hostPort}
+                  serviceStatus={services?.[pid]?.status}
                   rs={replicaSets[pid]}
                   candidates={candidates[pid] ?? []}
                   memberLimit={memberLimit}
@@ -1949,60 +2133,19 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               width: layout.rightDataFrame.w - 24,
             }}
           >
-            {previewIso ? (
-              <div className="flex flex-col gap-2.5">
-                {layout.isoMirrorList.map((inf) => (
-                  <InfraStoreCard
-                    key={`iso-${inf.id}`}
-                    item={inf}
-                    referenced
-                    isMainDb={inf.id === topo.mainDbId}
-                    draftMirror
-                    onRemoveDraft={removeIsoDrafts}
-                  />
-                ))}
-              </div>
-            ) : branchIso.state === 'idle' ? (
-              <button
-                type="button"
-                data-testid="isolate-db-btn"
-                onClick={isolateAll}
-                className="flex h-[84px] w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-ok/55 bg-background/90 px-2 text-[12px] font-semibold text-[hsl(var(--ok-ink))] transition-colors hover:border-ok hover:bg-ok-soft"
-              >
-                <span className="inline-flex items-center gap-1">
-                  <Copy className="h-4 w-4" />
-                  复制隔离到此
-                </span>
-                <span className="text-[11px] font-normal text-muted-foreground">
-                  覆盖 {isolateTargets.length} 个有状态服务
-                </span>
-              </button>
-            ) : (
-              <div className="rounded-xl border border-ok/50 bg-background p-2.5 text-[12px]">
-                <div className="font-bold text-foreground">专用隔离库已生效</div>
-                <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                  {branchIso.dbNames.join(' · ') || 'isolated-db'}
-                </div>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onRunAudit()}
-                    className="rounded border border-info/50 bg-info-soft px-2 py-0.5 text-[11px] font-semibold text-info"
-                  >
-                    隔离审计
-                  </button>
-                  {revertTargets.length > 0 ? (
-                    <button
-                      type="button"
-                      onClick={revertAll}
-                      className="rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-[11px] font-semibold text-[hsl(var(--ok-ink))]"
-                    >
-                      回切主库
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            )}
+            <IsolationZoneContent
+              branchIso={branchIso}
+              previewIso={previewIso}
+              draftRevertCount={draftRevertCount}
+              isoMirrorList={layout.isoMirrorList}
+              mainDbId={topo.mainDbId}
+              isolateTargets={isolateTargets}
+              revertTargets={revertTargets}
+              isolateAll={isolateAll}
+              revertAll={revertAll}
+              removeIsoDrafts={removeIsoDrafts}
+              onRunAudit={() => onRunAudit()}
+            />
           </div>
         </div>
 
@@ -2130,6 +2273,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
     draftSteps,
     branchIso,
     draftIsoCount,
+    draftRevertCount,
     isolateTargets,
     revertTargets,
     isolateAll,
@@ -2158,16 +2302,24 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
     return membersOf(p).length + adds < memberLimit;
   });
   const limitBlocked = profileIds.filter((p) => !addable.includes(p));
-  const ghostGroupActions = draftActions.filter((a) => a.steps.some((s) => s.kind === 'add-replica'));
+  const ghostGroupActions = draftActions.filter(isProjectGroupDraftAction);
   const previewIso = branchIso.state === 'idle' && draftIsoCount > 0;
+  const primaryOnlineCount = profileIds.filter((pid) => (services?.[pid]?.status ?? 'running') === 'running').length;
+  const primaryFailedCount = profileIds.filter((pid) => services?.[pid]?.status === 'error').length;
+  const primaryStartingCount = profileIds.filter((pid) =>
+    ['building', 'starting', 'restarting'].includes(services?.[pid]?.status ?? ''),
+  ).length;
 
-  const groupStatus = (k: number): { ok: number; boot: number; bad: number; missing: number; weightPct: number } => {
+  const groupStatus = (
+    k: number,
+  ): { ok: number; boot: number; bad: number; missing: number; weightPct: number; weightPending: boolean } => {
     let ok = 0;
     let boot = 0;
     let bad = 0;
     let missing = 0;
     let pct = 0;
     let pctN = 0;
+    let weightPending = false;
     for (const pid of profileIds) {
       const m = groups[k]?.[pid];
       if (!m) {
@@ -2179,14 +2331,21 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
       else bad += 1;
       const rs = replicaSets[pid];
       if (rs && m.status === 'running') {
-        const tw = rs.primaryWeight + rs.members.filter((x) => x.status === 'running').reduce((s, x) => s + x.weight, 0);
+        const pw = resolvePendingWeight(draftSteps, pid, 'primary', rs.primaryWeight);
+        const mw = resolvePendingWeight(draftSteps, pid, m.id, m.weight);
+        if (pw.pending || mw.pending) weightPending = true;
+        const tw =
+          pw.weight +
+          rs.members
+            .filter((x) => x.status === 'running')
+            .reduce((s, x) => s + resolvePendingWeight(draftSteps, pid, x.id, x.weight).weight, 0);
         if (tw > 0) {
-          pct += (m.weight / tw) * 100;
+          pct += (mw.weight / tw) * 100;
           pctN += 1;
         }
       }
     }
-    return { ok, boot, bad, missing, weightPct: pctN ? Math.round(pct / pctN) : 0 };
+    return { ok, boot, bad, missing, weightPct: pctN ? Math.round(pct / pctN) : 0, weightPending };
   };
 
   const addGroup = (): void => {
@@ -2301,23 +2460,58 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
               </span>
               <span>项目主实例组</span>
             </div>
-            <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-ok" />
-              {profileIds.length} 容器全部在线
+            <div
+              className={`mt-1 flex items-center gap-1.5 text-[11.5px] ${
+                primaryFailedCount > 0 ? 'font-semibold text-destructive' : 'text-muted-foreground'
+              }`}
+            >
+              {primaryStartingCount > 0 ? (
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
+              ) : (
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    primaryFailedCount > 0
+                      ? 'bg-destructive'
+                      : primaryOnlineCount === profileIds.length && profileIds.length > 0
+                        ? 'bg-ok'
+                        : 'bg-muted-foreground/65'
+                  }`}
+                />
+              )}
+              {primaryFailedCount > 0
+                ? `${primaryFailedCount} 容器异常 · 在线 ${primaryOnlineCount}/${profileIds.length}`
+                : primaryStartingCount > 0
+                  ? `${primaryStartingCount} 容器启动中 · 在线 ${primaryOnlineCount}/${profileIds.length}`
+                  : primaryOnlineCount === profileIds.length
+                    ? `${profileIds.length} 容器全部在线`
+                    : `在线 ${primaryOnlineCount}/${profileIds.length} 容器`}
             </div>
             <div className="mt-2.5 flex flex-col gap-1">
-              {profileIds.map((pid) => (
-                <div
-                  key={pid}
-                  className="flex h-6 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-2 text-[11.5px]"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-ok" />
-                  <span className="min-w-0 flex-1 truncate font-mono">{pid}</span>
-                  {services?.[pid]?.hostPort ? (
-                    <span className="font-mono text-[11px] text-muted-foreground">:{services[pid].hostPort}</span>
-                  ) : null}
-                </div>
-              ))}
+              {profileIds.map((pid) => {
+                const st = services?.[pid]?.status ?? 'running';
+                const dotCls =
+                  st === 'error'
+                    ? 'bg-destructive'
+                    : st === 'building' || st === 'starting' || st === 'restarting'
+                      ? 'bg-warn'
+                      : st === 'running'
+                        ? 'bg-ok'
+                        : 'bg-muted-foreground/55';
+                return (
+                  <div
+                    key={pid}
+                    className="flex h-6 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-2 text-[11.5px]"
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${dotCls}`} />
+                    <span className="min-w-0 flex-1 truncate font-mono">{pid}</span>
+                    {services?.[pid]?.hostPort ? (
+                      <span className="font-mono text-[11px] text-muted-foreground">:{services[pid].hostPort}</span>
+                    ) : st !== 'running' ? (
+                      <span className="font-mono text-[11px] text-muted-foreground">{st}</span>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -2351,10 +2545,22 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                     <button
                       type="button"
                       onClick={() => {
+                        const curW = firstMember
+                          ? resolvePendingWeight(
+                              draftSteps,
+                              profileIds.find((p) => groups[k]?.[p]?.id === firstMember.id) ?? profileIds[0] ?? '',
+                              firstMember.id,
+                              firstMember.weight,
+                            ).weight
+                          : 50;
                         setWeightFor(k);
-                        setWeightDraft(String(firstMember?.weight ?? 50));
+                        setWeightDraft(String(curW));
                       }}
-                      className="rounded border border-info/50 bg-info-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-info"
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+                        st.weightPending
+                          ? 'border-warn/65 bg-warn-soft text-[hsl(var(--warn-ink))]'
+                          : 'border-info/50 bg-info-soft text-info'
+                      }`}
                       title="点击调整这一组的整组统一权重（进变更清单）"
                     >
                       {st.ok > 0 ? `${st.weightPct}%` : `权重 ${firstMember?.weight ?? 50}`}
@@ -2391,12 +2597,21 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                 <div className="mt-2.5 flex flex-col gap-1">
                   {profileIds.map((pid) => {
                     const m = groups[k]?.[pid];
+                    const dotCls = !m
+                      ? 'bg-muted-foreground/45'
+                      : m.status === 'error' || (m.status === 'running' && m.reachable === false)
+                        ? 'bg-destructive'
+                        : m.status === 'provisioning'
+                          ? 'bg-warn'
+                          : m.status === 'running'
+                            ? 'bg-ok'
+                            : 'bg-muted-foreground/55';
                     return (
                       <div
                         key={pid}
                         className="flex h-6 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-2 text-[11.5px]"
                       >
-                        <span className="h-1.5 w-1.5 rounded-full bg-ok" />
+                        <span className={`h-1.5 w-1.5 rounded-full ${dotCls}`} />
                         <span className="min-w-0 flex-1 truncate font-mono">{pid}</span>
                         <span className="font-mono text-[11px] text-muted-foreground">
                           {m?.hostPort ? `:${m.hostPort}` : m?.id ?? '缺'}
@@ -2493,52 +2708,25 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
 
           <div
             className={`flex flex-col justify-between rounded-xl border border-dashed p-3 ${
-              previewIso ? 'border-warn/70 bg-warn-soft/30' : 'border-ok/55 bg-ok-soft/25'
+              previewIso || branchIso.state === 'cloning' || branchIso.state === 'switching' || branchIso.state === 'partial'
+                ? 'border-warn/70 bg-warn-soft/30'
+                : 'border-ok/55 bg-ok-soft/25'
             }`}
           >
             <div className="mb-2 text-xs font-bold text-foreground">统一战线隔离区</div>
-            {previewIso ? (
-              <div className="flex flex-col gap-2">
-                {topo.referencedInfra.slice(0, 2).map((inf) => (
-                  <InfraStoreCard
-                    key={`iso-${inf.id}`}
-                    item={inf}
-                    referenced
-                    isMainDb={inf.id === topo.mainDbId}
-                    draftMirror
-                    onRemoveDraft={removeIsoDrafts}
-                  />
-                ))}
-              </div>
-            ) : branchIso.state === 'idle' ? (
-              <button
-                type="button"
-                onClick={isolateAll}
-                className="flex min-h-[84px] w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-ok/55 bg-background/90 px-3 py-2 text-xs font-semibold text-[hsl(var(--ok-ink))] hover:border-ok hover:bg-ok-soft"
-              >
-                <span className="inline-flex items-center gap-1">
-                  <Copy className="h-4 w-4" />
-                  复制隔离到此
-                </span>
-                <span className="text-[11.5px] font-normal text-muted-foreground">
-                  覆盖 {isolateTargets.length} 个有状态服务
-                </span>
-              </button>
-            ) : (
-              <div className="rounded-xl border border-ok/50 bg-background p-2.5 text-xs">
-                <div className="font-bold text-foreground">专用隔离库已生效</div>
-                <div className="mt-2 flex gap-1.5">
-                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => onRunAudit()}>
-                    隔离审计
-                  </Button>
-                  {revertTargets.length > 0 ? (
-                    <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={revertAll}>
-                      回切主库
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            )}
+            <IsolationZoneContent
+              branchIso={branchIso}
+              previewIso={previewIso}
+              draftRevertCount={draftRevertCount}
+              isoMirrorList={topo.referencedInfra.slice(0, 2)}
+              mainDbId={topo.mainDbId}
+              isolateTargets={isolateTargets}
+              revertTargets={revertTargets}
+              isolateAll={isolateAll}
+              revertAll={revertAll}
+              removeIsoDrafts={removeIsoDrafts}
+              onRunAudit={() => onRunAudit()}
+            />
           </div>
         </div>
       </div>

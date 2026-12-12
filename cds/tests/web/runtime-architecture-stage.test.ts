@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { memberDirectUrl, type PanelInfraInfo, type ServiceGraphView } from '../../web/src/components/branch/ReplicaSetPanel';
-import { parseTopology } from '../../web/src/components/branch/RuntimeArchitectureStage';
+import {
+  memberDirectUrl,
+  type DraftAction,
+  type DraftStepEx,
+  type PanelInfraInfo,
+  type ServiceGraphView,
+} from '../../web/src/components/branch/ReplicaSetPanel';
+import {
+  isProjectGroupDraftAction,
+  parseTopology,
+  resolvePendingWeight,
+} from '../../web/src/components/branch/RuntimeArchitectureStage';
 
 describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', () => {
   const profileIds = ['admin', 'api', 'design-open', 'doc-worker', 'llmgw-serving', 'llmgw-web'];
@@ -70,6 +80,32 @@ describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', (
     expect(topo.mainDbId).toBe('mongodb');
   });
 
+  it('单站点分支下的独调内网服务保留在 internalServices 中，不被静默丢弃', () => {
+    const singleSiteProfiles = ['admin', 'api', 'sidecar'];
+    const singleSiteGraph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:admin', rawId: 'admin', name: 'admin', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:api', rawId: 'api', name: 'api', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:sidecar', rawId: 'sidecar', name: 'sidecar', kind: 'service', role: 'api', roleSource: 'declared' },
+      ],
+      edges: [{ from: 'service:api', to: 'service:sidecar', envKeys: ['SIDECAR_URL'], dependsOn: true }],
+      layers: [singleSiteProfiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'admin',
+          shellSource: 'declared',
+          members: [{ id: 'api', prefixes: ['/api/'] }],
+          conflicts: [],
+        },
+      ],
+    };
+    const topo = parseTopology(singleSiteProfiles, singleSiteGraph, infra);
+    expect(topo.internalServices).toEqual(['sidecar']);
+    expect(topo.svcEdges).toEqual([{ from: 'api', to: 'sidecar', envKeys: ['SIDECAR_URL'], dependsOn: true }]);
+  });
+
   it('点击任意节点时 neighborsOf 精确返回上下游关联集合（含入口、前缀、服务间调用与基础设施）', () => {
     const topo = parseTopology(profileIds, graph, infra, 'https://feat-branch.preview.example.test');
     const apiNeighbors = topo.neighborsOf('api');
@@ -79,6 +115,28 @@ describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', (
     expect(apiNeighbors.has('infra:mongodb')).toBe(true);
     expect(apiNeighbors.has('infra:redis')).toBe(true);
     expect(apiNeighbors.has('infra:redis-pr1716')).toBe(false);
+  });
+
+  it('resolvePendingWeight 叠加最新未保存权重草稿，isProjectGroupDraftAction 区分单容器与整组草稿', () => {
+    const draftSteps: DraftStepEx[] = [
+      { actionKey: 'a1', kind: 'set-weight', profileId: 'api', params: { memberId: 'res-1', weight: 30 } },
+      { actionKey: 'a2', kind: 'set-weight', profileId: 'api', params: { memberId: 'res-1', weight: 80 } },
+    ];
+    expect(resolvePendingWeight(draftSteps, 'api', 'res-1', 50)).toEqual({ weight: 80, pending: true });
+    expect(resolvePendingWeight(draftSteps, 'api', 'primary', 100)).toEqual({ weight: 100, pending: false });
+
+    const singleAdd: DraftAction = {
+      key: 'a3',
+      label: 'api 新增副本',
+      steps: [{ kind: 'add-replica', profileId: 'api' }],
+    };
+    const groupAdd: DraftAction = {
+      key: 'a4',
+      label: '整组副本',
+      steps: [{ kind: 'add-replica', profileId: 'api', params: { projectGroupId: 'grp-1' } }],
+    };
+    expect(isProjectGroupDraftAction(singleAdd)).toBe(false);
+    expect(isProjectGroupDraftAction(groupAdd)).toBe(true);
   });
 
   it('memberDirectUrl 支持常规子域拼接并在超 63 字节 DNS 标签上限时回落为 __rs 查询参数', () => {
