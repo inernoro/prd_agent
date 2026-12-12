@@ -1482,6 +1482,8 @@ export interface DeploymentRun {
   profileId?: string;
   environmentAuditIds?: string[];
   executorId?: string;
+  /** 挂接版本改变配置哈希时，保留受理身份供在途镜像保护核对。 */
+  admissionConfigHash?: string;
   configHash?: string;
   startedAt: string;
   updatedAt: string;
