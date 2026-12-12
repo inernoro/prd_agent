@@ -13293,7 +13293,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   async function prepareDeployRuntimeSource(entry: BranchEntry, effective: BuildProfile[], commitSha: string | undefined,
-    repoRoot: string, input: DeploymentInputSnapshot, assertCurrent: () => void) {
+    repoRoot: string, input: DeploymentInputSnapshot, assertCurrent: () => void, deploymentRunId?: string) {
     const recovery = deploymentSourceRecovery(entry, assertCurrent);
     if (deploymentNeedsSourceCheckout(effective)) {
       return worktreeService.prepareDeploymentSource(entry.branch, entry.worktreePath, commitSha, repoRoot, recovery);
@@ -13327,6 +13327,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
         if (originRepo?.replace(/\.git$/i, '').toLowerCase() !== repository.toLowerCase()) return false;
         const proven = await proveNoRepositoryInitialization({ repository, commitSha: target, workDirs,
+          audit: serverEventLogStore, projectId, branchId: entry.id, deploymentRunId,
+          instanceId: config.storageInstanceId, configUpdatedAt: project.updatedAt,
           authorization: async signal => `Bearer ${await githubApp.getInstallationToken(installationId, signal)}` });
         assertCurrent();
         const current = stateService.getProject(projectId);
@@ -14312,7 +14314,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         : isSyntheticCdsManagedRuntimeBranch(entry, deployProject)
         ? { head: entry.githubCommitSha || 'cds-managed-runtime', skipped: true, reason: 'synthetic-cds-managed-runtime' }
         : await prepareDeployRuntimeSource(entry, profiles.map(p => resolveEffectiveProfile(p, inputBranch())),
-          requestCommitSha, deploymentRepoRoot, deploymentInput, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery'));
+          requestCommitSha, deploymentRepoRoot, deploymentInput, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery'), deploymentRun?.id);
       const deploymentSourceEntry = hasDeploymentSource(pullResult)
         ? { ...inputBranch(), worktreePath: pullResult.sourcePath, githubCommitSha: pullResult.afterFull }
         : inputBranch();
@@ -15768,7 +15770,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const pullResult = isSyntheticCdsManagedRuntimeBranch(entry, deployProject)
         ? { head: entry.githubCommitSha || 'cds-managed-runtime', skipped: true, reason: 'synthetic-cds-managed-runtime' }
         : await prepareDeployRuntimeSource(entry, [resolveEffectiveProfile(profile, inputBranch())],
-          profileRequestCommitSha, deploymentRepoRoot, deploymentInput, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery'));
+          profileRequestCommitSha, deploymentRepoRoot, deploymentInput, () => assertBranchOperationCurrent(branchOperationLease, 'deployment source recovery'), deploymentRun?.id);
       const deploymentSourceEntry = hasDeploymentSource(pullResult)
         ? { ...inputBranch(), worktreePath: pullResult.sourcePath, githubCommitSha: pullResult.afterFull }
         : inputBranch();

@@ -32,7 +32,7 @@ import { componentInputComparator } from '../../src/services/prebuilt-reuse.js';
 import { DeploymentVersionService } from '../../src/services/deployment-version.js';
 import { ManagedProjectService } from '../../src/services/managed-project.js';
 import { acquireBuildSlot, buildGateStatus, setBuildGateHostLoadProvider } from '../../src/services/build-gate.js';
-import type { ServerEventLogSink } from '../../src/services/server-event-log-store.js';
+import type { ServerEventLogSink, ServerEventRecord } from '../../src/services/server-event-log-store.js';
 
 import { ShellExecutor, MockShellExecutor } from '../../src/services/shell-executor.js';
 import { IsolatedShellExecutor } from '../../src/services/isolated-shell-executor.js';
@@ -713,6 +713,11 @@ describe('Branch Routes', () => {
       };
       readyArtifactFixture();
       const getInstallationToken = vi.fn(async () => 'fixture');
+      const proofEvents: ServerEventRecord[] = [];
+      serverEventLogStore.recordImmediate = async event => {
+        proofEvents.push({ ...event, _id: String(proofEvents.length), ts: new Date() });
+      };
+      serverEventLogStore.findRecent = async filter => proofEvents.filter(event => event.requestId === filter?.requestId);
       const app = express();
       app.use(express.json());
       app.use('/api', createBranchRouter({ stateService, worktreeService: new WorktreeService(mock, config.repoRoot), containerService, shell: mock, config,
@@ -741,6 +746,11 @@ describe('Branch Routes', () => {
         if (wrongOrigin) expect(getInstallationToken).not.toHaveBeenCalled();
         else expect(getInstallationToken).toHaveBeenCalledWith(12345, expect.any(AbortSignal));
         expect(urls).toHaveLength(wrongOrigin ? 0 : 2);
+        const responses = proofEvents.filter(event => event.source === 'deployment-source-tree-proof');
+        expect(responses).toHaveLength(urls.length);
+        for (const event of responses) {
+          expect(event).toMatchObject({ operationId: run.id, projectId: 'default', branchId: f.entry.id, commitSha: target });
+        }
         expect(run.status).toBe(complete ? 'running' : 'failed');
         if (complete) {
           expect(fetchGit).toHaveBeenCalledTimes(1);

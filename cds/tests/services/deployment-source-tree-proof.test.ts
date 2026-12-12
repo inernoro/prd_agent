@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ServerEventLogSink, ServerEventRecord } from '../../src/services/server-event-log-store.js';
 import { proveNoRepositoryInitialization } from '../../src/services/deployment-source-tree-proof.js';
 
 const project = 'fixture/repository';
@@ -31,8 +32,20 @@ function capture(): Snapshot {
 function responses(snapshot: Snapshot): typeof fetch {
   return async url => Response.json(String(url).includes('/commits/') ? snapshot.commit : snapshot.tree);
 }
+// Use a new file read on each query so proof acceptance depends on persisted evidence.
+const auditPath = () => path.join(repo, '.git', 'proof-events.jsonl');
+const audit: ServerEventLogSink = {
+  record() { throw new Error('expected immediate audit'); },
+  async recordImmediate(row) { fs.appendFileSync(auditPath(), JSON.stringify(row) + '\n'); },
+  async findRecent(filter) {
+    const rows = fs.readFileSync(auditPath(), 'utf8').trim().split('\n').map(line => JSON.parse(line) as ServerEventRecord);
+    return rows.filter(row => row.projectId === filter?.projectId && (!filter?.requestId || row.requestId === filter.requestId)
+      && (!filter?.operationId || row.operationId === filter.operationId));
+  },
+};
+const scope = { audit, projectId: 'project-a', branchId: 'branch-a', deploymentRunId: 'test-run' };
 function check(snapshot: Snapshot, workDirs = ['apps/web'], fetchImpl = responses(snapshot)) {
-  return proveNoRepositoryInitialization({ repository: project, commitSha: snapshot.commit.sha, workDirs, fetchImpl });
+  return proveNoRepositoryInitialization({ ...scope, repository: project, commitSha: snapshot.commit.sha, workDirs, fetchImpl });
 }
 
 beforeAll(() => {
@@ -78,6 +91,13 @@ describe('exact GitHub tree proof for prebuilt deployments', () => {
       };
       expect(await check(clean, ['apps/web'], localTransport)).toBe(true);
       expect(seen).toEqual([api + 'commits/' + clean.commit.sha, api + 'trees/' + clean.tree.sha + '?recursive=1']);
+      const rows = await audit.findRecent!({ projectId: scope.projectId, operationId: scope.deploymentRunId });
+      expect(rows).toMatchObject([
+        { action: 'github.git.commit.response', details: { attempt: 1, localDecision: 'commit-bound', snapshot: { treeSha: { value: clean.tree.sha } } } },
+        { action: 'github.git.tree.response', details: { attempt: 2, localDecision: 'tree-proven', snapshot: { tree: { length: clean.tree.tree.length } } } },
+      ]);
+      expect(rows[0].details!.proofId).toBe(rows[1].details!.proofId);
+      expect(rows[0].requestId).not.toBe(rows[1].requestId);
     } finally {
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
@@ -114,16 +134,72 @@ describe('exact GitHub tree proof for prebuilt deployments', () => {
     expect(await check(clean, ['.'], huge)).toBe(false);
     const fetchImpl = vi.fn();
     for (const repository of ['../repository', 'fixture/..', 'fixture/repo?x', 'https://elsewhere/foreign']) {
-      expect(await proveNoRepositoryInitialization({ repository, workDirs: ['.'], commitSha: clean.commit.sha, fetchImpl })).toBe(false);
+      expect(await proveNoRepositoryInitialization({ ...scope, repository, workDirs: ['.'], commitSha: clean.commit.sha, fetchImpl })).toBe(false);
     }
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('persists an allowlisted GitHub rejection and its decision without credentials, private text or paths', async () => {
+    const secret = 'ghs_private_access_123';
+    const fail = { status: '403', message: 'Resource not accessible by integration: ' + secret,
+      code: 'forbidden', errors: [{ token: secret, author: 'private@example.org' }], value: 'x'.repeat(50000) };
+    const result = await proveNoRepositoryInitialization({ ...scope, repository: project, deploymentRunId: 'failure',
+      workDirs: ['.'], commitSha: clean.commit.sha, authorization: async () => 'Bearer ' + secret,
+      fetchImpl: async url => String(url).includes('/commits/') ? Response.json({ ...clean.commit, message: secret })
+        : Response.json(fail, { status: 403, headers: { 'x-github-request-id': 'ABC:55:DE', 'set-cookie': secret } }) });
+    expect(result).toBe(false);
+    const rows = await audit.findRecent!({ projectId: scope.projectId, operationId: 'failure' });
+    expect(rows).toHaveLength(2);
+    expect(rows[1].details).toMatchObject({ httpStatus: 403, responseReceived: true, localDecision: 'http-error',
+      upstreamRequestId: 'ABC:55:DE', parseState: 'json', recovery: 'git-checkout', originalBytes: Buffer.byteLength(JSON.stringify(fail)),
+      snapshot: { upstreamReason: 'Resource not accessible by integration', upstreamStatus: 403, upstreamCode: 'forbidden' } });
+    expect(JSON.stringify(rows)).not.toMatch(/ghs_private|private@example|Bearer|apps.web|x{100}/);
+    expect(JSON.stringify(rows[1].details).length).toBeLessThan(4096);
+  });
+
+  it.each([
+    ['network-error', async () => { throw new Error('secret'); }, 'no-response', false],
+    ['invalid-json', async () => new Response('{secret'), 'invalid-json', true],
+    ['oversize', async () => new Response('secret', { headers: { 'content-length': '400000' } }), 'body-read-failed', true],
+    ['body-read-failed', async () => new Response(new ReadableStream({ start(c) { c.error(new Error('secret')); } })), 'body-read-failed', true],
+    ['invalid-tree-sha', async () => Response.json({ sha: clean.commit.sha, tree: {} }), 'json', true],
+    ['upstream-rejected', async () => Response.json({ ...clean.commit, success: false, code: 'invalid' }), 'json', true],
+  ] as const)('records %s before falling back to Git', async (decision, fetchImpl, parseState, received) => {
+    expect(await proveNoRepositoryInitialization({ ...scope, repository: project, deploymentRunId: decision,
+      workDirs: ['.'], commitSha: clean.commit.sha, fetchImpl })).toBe(false);
+    const rows = await audit.findRecent!({ projectId: scope.projectId, operationId: decision });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].details).toMatchObject({ parseState, localDecision: decision, responseReceived: received });
+    expect(JSON.stringify(rows)).not.toContain('secret');
+    if (decision === 'invalid-tree-sha') expect(rows[0].details!.snapshot).toMatchObject({ treeSha: { state: 'missing' } });
+  });
+
+  it('records an unresponsive HTTP request once even when its transport ignores cancellation', async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = proveNoRepositoryInitialization({ ...scope, repository: project, deploymentRunId: 'stuck',
+        workDirs: ['.'], commitSha: clean.commit.sha, fetchImpl: () => new Promise(() => {}) });
+      await vi.advanceTimersByTimeAsync(5001);
+      expect(await pending).toBe(false);
+      const rows = await audit.findRecent!({ projectId: scope.projectId, operationId: 'stuck' });
+      expect(rows).toMatchObject([{ details: { localDecision: 'timeout', responseReceived: false, httpStatus: null } }]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('refuses to make unauditable calls or continue after a missing read-back', async () => {
+    const fetchImpl = vi.fn(responses(clean));
+    const options = { ...scope, repository: project, workDirs: ['.'], commitSha: clean.commit.sha, fetchImpl };
+    expect(await proveNoRepositoryInitialization({ ...options, audit: null })).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await proveNoRepositoryInitialization({ ...options, audit: { ...audit, recordImmediate: async () => {} } })).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('bounds even a credential lookup which does not settle', async () => {
     vi.useFakeTimers();
     try {
       const fetchImpl = vi.fn();
-      const pending = proveNoRepositoryInitialization({ repository: project, commitSha: clean.commit.sha,
+      const pending = proveNoRepositoryInitialization({ ...scope, repository: project, commitSha: clean.commit.sha,
         workDirs: ['.'], fetchImpl, authorization: () => new Promise(() => {}) });
       await vi.advanceTimersByTimeAsync(5001);
       expect(await pending).toBe(false);
