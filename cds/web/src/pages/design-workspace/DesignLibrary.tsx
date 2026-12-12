@@ -7,11 +7,13 @@ import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
 import { controlShort } from './DesignControl';
 import { adoptedFrameworkVersion } from '../../../../src/shared/design-workspace';
+import type { DesignScratchList } from '../../../../src/shared/design-scratch';
+import { DesignScratchCard, scratchInLibrary } from './DesignScratchCard';
 import { designArtifact, designDate, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames } from './design-ui';
 
 export const libraryStatuses = [
   ['all', '全部状态'], ['attention', '等你处理'], ['review', statusNames.review], ['failed', statusNames.failed],
-  ['draft', statusNames.draft], ['passed', statusNames.passed],
+  ['draft', statusNames.draft], ['passed', statusNames.passed], ['scratch', '临时稿'],
 ] as const;
 const legacyStatuses: Record<string, string> = { active: '原筛选 · 实现中', signed: '原筛选 · 已验收', frozen: '原筛选 · 已定稿' };
 export const libraryStatus = (value: string | null) =>
@@ -99,12 +101,14 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task }: Ca
   </article>;
 }
 
-export function DesignLibrary({ workspace, query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions }: {
+export function DesignLibrary({ workspace, query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, scratch }: {
   workspace: DesignWorkspace; query: LibraryQuery; onChange: (fields: Record<string, string>) => void;
   mode: 'cards' | 'list'; viewer: DesignViewerState; frameworkList: boolean;
   onFramework: (id: string) => void;
   onReview: (entry: DesignEntry, comment: DesignComment, version: DesignVersion) => void; onLarge: CardProps['onLarge'];
   headerActions?: ReactNode;
+  /** 临时稿：和正式稿件同一个稿件库，用「临时稿」状态区分；没有验收、记录和实施 */
+  scratch?: DesignScratchList;
 }) {
   const theme = usePageTheme();
   const { frameworks, permissions, projectId } = workspace;
@@ -163,7 +167,7 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
   const selected = scoped.filter(row => {
     const head = latestDesign(row);
     const state = designStatus(row);
-    const matchesStatus = query.status === 'attention' ? attention(row)
+    const matchesStatus = query.status === 'scratch' ? false : query.status === 'attention' ? attention(row)
       : query.status === 'active' ? Boolean(row.pullRequest && state !== 'review' && state !== 'passed')
       : query.status === 'frozen' ? row.frozen !== undefined
       : query.status === 'signed' ? state === 'passed'
@@ -173,6 +177,15 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
       && normalize([head.title, row.id, groupOf(row), folders.get(folderOf(row))?.name, ...head.tags,
         row.pullRequest ? 'PR #' + row.pullRequest : ''].join(' ')).includes(normalize(query.search.trim()));
   });
+  const scratchCards = frameworkList ? [] : scratchInLibrary(scratch?.items ?? [], query);
+  const scratchInFolder = (key: string) => (scratch?.items ?? []).filter(item => item.status === 'open' && item.scope && scopeKey(item.scope) === key).length;
+  const moduleName = (ref?: DesignModuleRef) => systems.find(row => row.id === ref?.systemId)?.modules.find(row => row.id === ref?.moduleId)?.name;
+  const scratchGrid = scratchCards.length > 0 && <section aria-label="临时稿">
+    <h2>临时稿 <small>{scratchCards.length}</small></h2>
+    <p className="dw-muted dw-scratch-note">看方向、收反馈用，不算交付：没有验收和记录，不能定稿或交接。选定后按正式流程发布。</p>
+    <div className={mode === 'cards' ? 'dw-card-grid' : 'dw-list'}>{scratchCards.map(item => <DesignScratchCard key={item.id} projectId={projectId}
+      item={item} theme={theme} systemName={query.module ? undefined : moduleName(item.scope)} />)}</div>
+  </section>;
   const pending = selected.filter(attention);
   const recent = selected.filter(row => !attention(row)).slice(0, 4);
   const awaitingDraft = (row: typeof requirements[number]) => !drafts.some(entry => entry.designKey === row.designKey);
@@ -197,7 +210,7 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
     system: scope?.systemId ?? query.system, module: scope?.moduleId ?? '', view: '' });
   const folderTitle = (key: string) => folders.get(key)?.name ?? key;
   const folderRequirements = (key: string) => requirements.filter(row => requirementFolder(row) === key);
-  const populatedFolders = [...folders].filter(([key, row]) => row.entries.length || folderRequirements(key).length);
+  const populatedFolders = [...folders].filter(([key, row]) => row.entries.length || folderRequirements(key).length || scratchInFolder(key));
   const layout = mode === 'cards' ? 'dw-card-grid' : 'dw-list';
   const renderCard = (entry: DesignEntry) => <DesignCard key={entry.id} entry={entry} workspace={workspace}
     theme={theme} viewer={viewer} href={draftHref(entry)} onLarge={onLarge} task={tasks.get(entry.id)} />;
@@ -308,12 +321,14 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
             </div> : <p className="dw-muted">没有等你处理的事项。</p>}
           </section>}
           {home && recent.length > 0 && <section aria-label="最近更新"><h2>最近更新</h2>{cardGrid(recent)}</section>}
+          {home && scratchGrid}
           {home && populatedFolders.length > 0 && <section aria-label="文件夹">
             <h2>文件夹 <small>{populatedFolders.length}</small></h2>
             <div className="dw-card-grid">{populatedFolders.map(([key, folder]) => {
               const waiting = folder.entries.filter(attention).length;
               const waitingDraft = folderRequirements(key).filter(awaitingDraft).length;
               const newVersions = folder.entries.filter(row => newDesignLabel(row, viewer)).length;
+              const informal = scratchInFolder(key);
               return <button className="dw-folder dw-surface" type="button" key={key} onClick={() => openFolder(key, folder.scope)}>
                 <span className="dw-folder-art" data-count={Math.min(4, folder.entries.length)}>
                   {folder.entries.slice(0, 4).map(row => <span key={row.id}><DesignCover projectId={projectId} version={latestDesign(row)}
@@ -324,6 +339,7 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
                 <span className="dw-folder-title"><Folder size={15} /><strong>{folder.name}</strong><small>{folder.entries.length} 份</small></span>
                 <span className="dw-folder-meta">{waiting > 0 && <small>{waiting} 件等你处理</small>}
                   {waitingDraft > 0 && <small>{waitingDraft} 份待出稿</small>}
+                  {informal > 0 && <small>{informal} 份临时稿</small>}
                   {folder.entries[0] && <small>{designDate(latestDesign(folder.entries[0]).createdAt)}更新</small>}</span>
               </button>;
             })}</div>
@@ -332,17 +348,19 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
             {module?.note && <p className="dw-muted">{module.note}</p>}
             {statusGroups && <DesignRequirementList workspace={workspace} viewer={viewer}
               requirements={folderRequirements(module && system ? scopeKey({ systemId: system.id, moduleId: module.id }) : query.group)} />}
-            {!selected.length && <p className="dw-placeholder">这个范围没有匹配的稿件。</p>}
+            {!selected.length && !scratchCards.length && <p className="dw-placeholder">{query.status === 'scratch'
+              ? '这个范围还没有临时稿。设计智能体用 release.mjs scratch 或 cdscli design scratch 发进来后会出现在这里。' : '这个范围没有匹配的稿件。'}</p>}
             {[...sections].map(([key, rows]) => <section key={key}>
               <h2>{statusGroups ? statusNames[key as keyof typeof statusNames] : <button type="button" className="ep-text-button"
                 onClick={() => openFolder(key, folders.get(key)?.scope)}>{folderTitle(key)}</button>} <small>{rows.length}</small></h2>
               {cardGrid(rows)}
             </section>)}
+            {scratchGrid}
           </>}
           {module && visibleFrameworks.length > 0 && <section className="dw-fw-strip" aria-label="适用框架">
             <h2>适用框架 <small>{visibleFrameworks.length}</small></h2><div>{frameworkTiles('tile')}</div>
           </section>}
-          {home && !populatedFolders.length && !selected.length && <p className="dw-placeholder">{system ? '此系统还没有稿件。' : '此项目还没有稿件。'}可以发布第一版设计。</p>}
+          {home && !populatedFolders.length && !selected.length && !scratchCards.length && <p className="dw-placeholder">{system ? '此系统还没有稿件。' : '此项目还没有稿件。'}可以发布第一版设计。</p>}
         </>}
     </div>
   </>;

@@ -5615,7 +5615,7 @@ def _register_design_parser(sub: Any) -> None:
     scratch.add_argument("--notes", help="想法正文；长文用 --notes-file")
     scratch.add_argument("--notes-file", help="从文件读想法正文（UTF-8）")
     scratch.add_argument("--design-key", help="create：关联的设计接入标识 模块/稿件")
-    scratch.add_argument("--module", help="create/edit：归到项目登记的 <系统编号>/<模块编号>，作品展示按它分组；edit 写 none 取消归属")
+    scratch.add_argument("--module", help="create/edit：归到项目登记的 <系统编号>/<模块编号>，稿件库按它归到模块；edit 写 none 取消归属")
     scratch.add_argument("--design", help="create：关联已有稿件；promote：已正式发布的稿件编号")
     scratch.add_argument("--version", type=int, help="promote：已正式发布的版本号")
     scratch.add_argument("--html", help="upload：单文件 HTML 原型，例如 dist/index.html")

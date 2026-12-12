@@ -23,8 +23,8 @@
 //     第一次登记（首发后，或给已有稿件补登记）要带 --design；给已有稿件补登记时再加 --version <已发布的最新版>。
 //
 //   node release.mjs scratch  [--workspace-credential] [--dir <稿件目录>] [--id <TMP-编号>] [--label A] [--note "<这一稿想试什么>"]
-//     发非正式版本（临时区）：给人看方向、收反馈，不算交付。不跑自检、不过门禁、不登记 versions.json，也不占正式版本号。
-//     把 design.json 指向的原型（默认 dist/index.html）作为新的一稿传进临时区；没带 --id 时先按 design.json 的标题新建一份。
+//     发非正式版本（临时稿）：给人看方向、收反馈，不算交付。不跑自检、不过门禁、不登记 versions.json，也不占正式版本号。
+//     把 design.json 指向的原型（默认 dist/index.html）作为新的一稿传进设计稿件库（状态标「临时稿」）；没带 --id 时先按 design.json 的标题新建一份。
 //     CDS 只拒绝凭据、真实邮箱和本部署站点（和 G-08 同一份判据）以及超过 3.8 MiB 的原型。
 //     要交付时照常走 check → publish → register；发布成功后用 cdscli design scratch promote 登记转正。
 //
@@ -108,10 +108,10 @@ if (command === 'sync') {
   if (!id) {
     const title = typeof manifest.title === 'string' && manifest.title.trim() ? manifest.title.trim().slice(0, 120) : path.basename(dir);
     id = cli(['create', '--title', title, '--notes', opt('note') ?? '', ...(registry.design ? ['--design', registry.design] : [])])?.result?.itemId;
-    if (!id) fail('临时区没有返回临时稿编号', 1);
+    if (!id) fail('CDS 没有返回临时稿编号', 1);
   }
   const uploaded = cli(['upload', id, '--html', prototype, ...(opt('label') ? ['--label', opt('label')] : []), ...(opt('note') ? ['--note', opt('note')] : [])]);
-  console.log(`已传入临时区 ${id} 第 ${uploaded?.result?.number ?? '?'} 稿（非正式，不算交付）。在 CDS 设计页点「临时区」查看和评论。`);
+  console.log(`已传入临时区 ${id} 第 ${uploaded?.result?.number ?? '?'} 稿（非正式，不算交付）。它在 CDS 设计稿件库里，状态标「临时稿」：/design?project=<项目>&scratch=${id}`);
   console.log(`再传一稿：node ${path.join(tools, 'release.mjs').split(path.sep).join('/')} scratch --dir ${path.relative(process.cwd(), dir).split(path.sep).join('/') || '.'} --id ${id} --label <B>`);
 } else if (command === 'register') {
   const commit = String(opt('commit') ?? '');
