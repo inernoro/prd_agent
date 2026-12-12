@@ -48,8 +48,8 @@ export const getSsoOptionsReal: GetSsoOptionsContract = async (): Promise<ApiRes
   });
 };
 
-export async function isCdsHostedLoginReady(configured: boolean, projectStatusUrl?: string | null): Promise<boolean> {
-  if (!configured) return false;
+export async function getCdsHostedLoginStatus(configured: boolean, projectStatusUrl?: string | null) {
+  if (!configured) return { enabled: false, panelBinding: false };
   try {
     const response = await fetch(projectStatusUrl || '/_cds/api/hosted-sso/panel/status', {
       headers: { Accept: 'application/json' },
@@ -58,12 +58,18 @@ export async function isCdsHostedLoginReady(configured: boolean, projectStatusUr
       cache: 'no-store',
       signal: AbortSignal.timeout(3000),
     });
-    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return false;
+    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+      return { enabled: false, panelBinding: false };
+    }
     const status = await response.json();
-    return status?.enabled === true;
+    return { enabled: status?.enabled === true, panelBinding: status?.panelBinding === true };
   } catch {
-    return false;
+    return { enabled: false, panelBinding: false };
   }
+}
+
+export async function isCdsHostedLoginReady(configured: boolean, projectStatusUrl?: string | null): Promise<boolean> {
+  return (await getCdsHostedLoginStatus(configured, projectStatusUrl)).enabled;
 }
 
 export const getCdsBinding = () =>
@@ -72,8 +78,23 @@ export const getCdsBinding = () =>
 export const startCdsBinding = (password: string) =>
   apiRequest<{ url: string }>(api.auth.cdsBindingStart(), { method: 'POST', body: { password } });
 
+export const getHostedAccountLink = () =>
+  apiRequest<{ eligible: boolean; linked: boolean; verification: 'recent' | 'reauth'; account?: string }>(
+    api.auth.cdsBinding() + '?panel=true', { method: 'GET' });
+
+export const startHostedAccountLink = (panelReturnUrl: string) =>
+  apiRequest<{ url: string }>(api.auth.cdsBindingStart(), { method: 'POST', body: { panelReturnUrl } });
+
 export const completeCdsBinding = () =>
   apiRequest<{ linked: boolean }>(api.auth.cdsBindingComplete(), { method: 'POST' });
+
+export type HostedProjectAccount = { id: string; username: string; displayName: string };
+
+export const getHostedProjectAccounts = () =>
+  apiRequest<{ accounts: HostedProjectAccount[] }>(api.auth.cdsProjectAccounts(), { method: 'GET', auth: false });
+
+export const selectHostedProjectAccount = (accountId: string) =>
+  apiRequest<{ selected: boolean }>(api.auth.cdsSelectProjectAccount(), { method: 'POST', auth: false, body: { accountId } });
 
 export const completeCdsLoginReal = (): Promise<ApiResponse<LoginResponse>> =>
   apiRequest<LoginResponse>(api.auth.cdsComplete(), { method: 'POST', auth: false });

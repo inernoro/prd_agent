@@ -170,7 +170,7 @@ export function createHostedSsoRouter(deps: {
 
   router.get('/hosted-sso/panel/status', (req, res) => {
     const site = panelSite(req);
-    res.json(site ? { enabled: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href } : { enabled: false });
+    res.json(site ? { enabled: true, panelBinding: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href } : { enabled: false });
   });
 
   router.get(PANEL_SESSION_PATH, (req, res, next) => { void (async () => {

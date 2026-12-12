@@ -105,7 +105,7 @@ describe('hosted SSO administration', () => {
       expect(sso.site('project:project-a')).toBeUndefined();
       target.isEnabled = true;
       expect(JSON.parse((await request(panel + '/status', '', undefined, projectProxy)).body)).toEqual({
-        enabled: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
+        enabled: true, panelBinding: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
       });
       expect(JSON.parse((await request(panel + '/status', '')).body)).toEqual({ enabled: false });
       const allowed = await request(session, ordinary.token, undefined, previewOrigin);

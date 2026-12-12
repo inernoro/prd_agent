@@ -21,7 +21,7 @@ const { chromium } = loadPlaywright();
 
 declare global {
   interface Window {
-    widgetFixture: { calls: string[]; unknown: string[]; status: string; copied?: string; runningSha: string; delivery: Record<string, unknown>; updateDelivery: (patch: Record<string, unknown>) => void; emit: (status: string) => void; showOwnedPanel?: (kind: 'handshake' | 'navigate') => void; detachedReads?: number };
+    widgetFixture: { calls: string[]; unknown: string[]; status: string; accountEnabled?: boolean; cdsSessionReady?: boolean; copied?: string; runningSha: string; delivery: Record<string, unknown>; updateDelivery: (patch: Record<string, unknown>) => void; emit: (status: string) => void; showOwnedPanel?: (kind: 'handshake' | 'navigate') => void; detachedReads?: number };
   }
 }
 
@@ -79,7 +79,10 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
         ] : [],
       }] };
       else if (url === '/_cds/api/build-profiles?project=fixture-project') body = { profiles: Array.from({ length: profileCount }, (_, index) => ({ id: `service-${index}`, name: `合成服务 ${index}`, projectId: 'fixture-project' })) };
-      else if (url === '/_cds/api/hosted-sso/panel/status') body = { enabled: false };
+      else if (url === '/_cds/api/hosted-sso/panel/status') body = {
+        enabled: Boolean(window.widgetFixture.accountEnabled), sessionCheckUrl: '/fixture/session',
+      };
+      else if (url === '/fixture/session') body = { ready: Boolean(window.widgetFixture.cdsSessionReady) };
       else if (url === '/_cds/api/branches/fixture-branch/container-logs') {
         const profileId = JSON.parse(typeof init?.body === 'string' ? init.body : '{}').profileId;
         body = { logs: profileId === 'service-1' ? '第二个容器的日志' : '服务 ready\n当前路由 <root>' };
@@ -194,6 +197,48 @@ try {
     await panel.getByRole('button', { name: '关闭 CDS 操纵面板' }).click();
     assert.equal((await page.locator('.cds-ring-button').boundingBox())!.height, badgeHeight);
   }, false, width, [], 4);
+  await check('v13-project-account-link-requires-project-and-cds-session', async page => {
+    await page.evaluate(() => {
+      const target = 'a'.repeat(40);
+      window.widgetFixture.updateDelivery({ githubCommitSha: target, targetCommitSha: target });
+      document.addEventListener('cds:account-link-start', () => {
+        document.body.dataset.bindingStarted = 'yes';
+        document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+          detail: { state: 'linked', account: 'local-editor', notice: 'CDS 账号已绑定' },
+        }));
+      });
+      document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+        detail: { state: 'ready', account: 'local-editor' },
+      }));
+    });
+    const widget = page.locator('#cds-v13-widget');
+    await widget.waitFor({ state: 'attached' });
+    const bind = widget.getByRole('button', { name: '绑定当前账号' });
+    assert.equal(await bind.isVisible(), false);
+    await page.evaluate(() => {
+      window.widgetFixture.accountEnabled = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await page.waitForFunction(() => window.widgetFixture.calls.includes('/fixture/session'));
+    assert.equal(await bind.isVisible(), false);
+    await page.evaluate(() => {
+      window.widgetFixture.cdsSessionReady = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await bind.waitFor({ state: 'visible' });
+    assert.equal(await bind.getAttribute('title'), 'local-editor');
+    await bind.click();
+    assert.equal(await page.locator('body').getAttribute('data-binding-started'), 'yes');
+    assert.equal(await bind.getAttribute('title'), 'CDS 账号已绑定');
+    await page.screenshot({ path: path.join(output, 'project-account-link.png') });
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+      detail: { state: 'hidden' },
+    })));
+    await bind.waitFor({ state: 'hidden' });
+    await page.evaluate(() => window.widgetFixture.updateDelivery({ githubCommitSha: null, targetCommitSha: null }));
+    await widget.waitFor({ state: 'detached' });
+  }, false, 660, [], 4);
+
   await check('v13-delivery-with-previous-running-version', async page => {
     const target = 'b'.repeat(40);
     const update = (patch: Record<string, unknown>) => page.evaluate(patch => window.widgetFixture.updateDelivery(patch), patch);

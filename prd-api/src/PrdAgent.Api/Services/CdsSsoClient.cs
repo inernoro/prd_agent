@@ -242,7 +242,7 @@ public sealed class CdsSsoClient
 }
 
 internal sealed record CdsSsoFlow(string State, string Nonce, string Verifier, string SessionProof, string ReturnUrl,
-    string? BindingUser = null, string? BindingSession = null);
+    string? BindingUser = null, string? BindingSession = null, bool PanelBinding = false, bool ChooseProjectAccount = false);
 internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, DateTime ExpiresAt);
 internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject);
 internal sealed record CdsSsoDelegation(string Subject, string LocalAccount, string AccessToken, DateTime ExpiresAt,
