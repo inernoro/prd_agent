@@ -112,7 +112,10 @@ describe('human project access UI wiring', () => {
     const effect = branches.slice(branches.lastIndexOf('useEffect(() => {', activity), branches.indexOf('const branches =', activity));
     expect(effect).toMatch(/if \(!canManageConsole\) return;\s*const diagnostics = observeExperienceStream/);
     expect(effect).toContain('const source = new EventSource(diagnostics.url);');
-    expect(effect).toContain('}, [canManageConsole]);');
+    expect(effect).toContain('}, [canManageConsole, combineActivity, separateActivity, acceptActivity]);');
+    expect(branches).toContain('const combineActivity = http1 && canManageConsole && Boolean(projectId)');
+    expect(branches).toContain("const query = combineActivity ? '&activity=1' : ''");
+    expect(branches).toContain('activityConfirmed = combineActivity && data.activity === true');
   });
   it('passes the owner capability through stable card handlers to the cooling editor entry and mount', () => {
     const branches = read('pages/BranchListPage.tsx');
