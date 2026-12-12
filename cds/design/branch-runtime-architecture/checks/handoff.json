@@ -1,0 +1,51 @@
+{
+ "policy": "local-prototype-v1",
+ "status": "passed",
+ "binding": "be6d95f28ab10e1abbf171031ba7a7a7f4a2d749912cecdc574283828dc86427",
+ "runAt": "2026-12-12T20:37:33.179Z",
+ "runner": "cds/src/services/design-handoff-browser.ts",
+ "cases": [
+  {
+   "caseId": "toggle-unreferenced-infra",
+   "status": "passed",
+   "ruleIds": [
+    "A-10"
+   ]
+  },
+  {
+   "caseId": "isolate-db-draft-and-cancel",
+   "status": "passed",
+   "ruleIds": [
+    "A-11"
+   ]
+  },
+  {
+   "caseId": "zoom-and-minimap-controls",
+   "status": "passed",
+   "ruleIds": [
+    "A-12"
+   ]
+  },
+  {
+   "caseId": "open-and-close-fullscreen",
+   "status": "passed",
+   "ruleIds": [
+    "A-13"
+   ]
+  },
+  {
+   "caseId": "add-replica-and-execute-plan",
+   "status": "passed",
+   "ruleIds": [
+    "A-14"
+   ]
+  },
+  {
+   "caseId": "switch-project-mode-and-add-group",
+   "status": "passed",
+   "ruleIds": [
+    "A-15"
+   ]
+  }
+ ]
+}

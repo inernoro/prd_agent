@@ -1554,7 +1554,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
      * .cds-workspace--fill 的 height:100% 现在解析到一个有确定高度的 main,只会更稳。
      *
      * 2026-07-05「顶部导航贯穿」：从单行双列(rail 通天)改为两行网格——
-     * 第一行 topbar 横贯全宽(grid-column: 1 / -1,品牌宝石入驻其左端),
+     * 第一行 topbar 横贯全宽(grid-column: 1 / -1,品牌标识入驻其左端),
      * 第二行 rail + main。rail 不再顶到窗口最上沿,从 header 之下开始,
      * 与业界(GEO/Linear 式)"品牌在顶栏、导航在其下"的心智一致。
      * DOM 不动:壳的直接内容包一层 .cds-shell-body(display: contents),
@@ -1595,7 +1595,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     @apply flex min-w-0 items-center justify-center gap-4 pb-5;
   }
 
-  /* 品牌磁贴:与下方导航 tile 同一表面语言(圆角瓷贴片),宝石居中 —— 治
+  /* 品牌磁贴:与下方导航 tile 同一表面语言(圆角瓷贴片),黑洞居中 —— 治
      2026-07-04 用户反馈"长方形 + logo 不自在":品牌区不再是悬浮的发光体,
      而是导航列里第一块磁贴。 */
   .cds-rail-avatar {
@@ -1604,12 +1604,12 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     background-color: hsl(var(--surface-raised));
     border: 1px solid hsl(var(--hairline));
     /* 品牌磁贴呼吸辉光:柔和的品牌色外发光每 4.2s 起落一次,让磁贴"活着"
-       (辉光在磁贴外圈,不碰宝石本体切面,不会把小尺寸宝石糊成一团)。 */
+       (辉光在磁贴外圈,保留小尺寸黑洞的轮廓)。 */
     animation: cds-rail-avatar-breath 4.2s ease-in-out infinite;
     color: hsl(var(--foreground));
   }
 
-  /* 辉光色跟随品牌宝石(iris 紫蓝),不再用 --primary 橙,避免撞色。 */
+  /* 导航磁贴保留原有呼吸动效。 */
   @keyframes cds-rail-avatar-breath {
     0%,
     100% {
@@ -1633,108 +1633,26 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     height: 2.25rem;
   }
 
-  /* ===== 宝石六芒(CdsGem)— 状态系统设定 v2 =====
-     一颗几何多种矿色各司一态;动效签名与状态紧急度成正比:
-     brand 闪辉 / build·deploy 流波 / live 呼吸 / pending 明暗 /
-     fail 抖动 / stop 静止半亮 / frozen 极缓微波 / loader 组装循环。 */
-
-  .cds-gem {
-    display: block;
+  .cds-black-hole {
+    flex: none;
     overflow: visible;
-    /* 不带默认辉光:drop-shadow 在 <=32px 会把切面糊成一团橙(2026-07-05 用户反馈)。
-       需要辉光的大尺寸场景自行加 cds-gem--glow。 */
+    filter: drop-shadow(0 0 1px hsl(var(--foreground) / 0.3));
   }
-
-  .cds-gem--glow {
-    filter: drop-shadow(0 0 0.625rem hsl(var(--primary) / 0.18));
+  .cds-black-hole[data-tone="amber"] {
+    filter: drop-shadow(0 0 3px hsl(var(--primary) / 0.55));
   }
-
-  /* 小尺寸清晰档:**非品牌** simple 切面永远满亮度(状态指示器不发虚)。
-     品牌切面从这条锁定里排除 —— 它要走下面的 facetGlow 待机动效
-     (透明度 0.72↔1 轮流起伏,用户指定的 cdsgemcolors 动态样式)。 */
-  .cds-gem--simple:not(.cds-gem--brand) .cds-gem-facet {
-    opacity: 1 !important;
+  .cds-black-hole[data-entrance] {
+    animation: cds-hole-appear 480ms ease-out both;
   }
-
-  .cds-gem-facet {
-    transform-origin: center;
-    transform-box: fill-box;
+  .cds-black-hole[data-mode="loader"] {
+    animation: cds-hole-load 1.8s ease-in-out infinite;
   }
-
-  /* 品牌 = 完全照抄用户参考 cdsgemcolors 的两段式:
-     ① play:每个切面 scale 0→1 逐面弹入(cds-gem-pop,back-out 回弹,按 --gi 错相位)
-        —— 这就是"慢慢出现"的组装入场,挂载即播一次。
-     ② settled:入场结束后切入 facetGlow(透明度 0.72↔1 错相位起伏),常驻不停。
-     两个动画同挂一个选择器,靠各自 delay 错开:pop 先跑,glow 延迟到入场后再接管。 */
-  .cds-gem--brand .cds-gem-facet {
-    animation:
-      cds-gem-pop 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) both,
-      cds-gem-facet-glow 3.4s ease-in-out infinite alternate;
-    animation-delay: calc(var(--gi, 0) * 0.07s), calc(var(--gi, 0) * 0.16s + 1.4s);
+  @keyframes cds-hole-appear {
+    from { transform: scale(.62); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
   }
-
-  /* hover:整颗宝石轻搏一下(pulseOnce),给一点即时反馈。 */
-  .cds-topbar-brand:hover .cds-gem--brand,
-  .cds-rail-avatar:hover .cds-gem--brand,
-  .cdsh-brand:hover .cds-gem--brand,
-  .cds-gem--brand:hover {
-    animation: cds-gem-hover-pulse 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
-  }
-
-  /* 一次性逐面组装入场(登录卡/冷启动) */
-  .cds-gem--entrance .cds-gem-facet {
-    animation:
-      cds-gem-pop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both,
-      cds-gem-ripple 5.2s ease-in-out 1.2s infinite;
-    animation-delay: var(--gd, 0s), calc(var(--gi, 0) * 0.12s + 1.2s);
-  }
-
-  /* 构建中:切面流波(光沿宝石跑圈);部署中:更急促的流波 */
-  .cds-gem--build .cds-gem-facet {
-    animation: cds-gem-wave 2s ease-in-out infinite;
-    animation-delay: calc(var(--gi, 0) * 0.155s);
-  }
-
-  .cds-gem--deploy .cds-gem-facet {
-    animation: cds-gem-wave 1.15s ease-in-out infinite;
-    animation-delay: calc(var(--gi, 0) * 0.09s);
-  }
-
-  /* 在线:平稳呼吸(心率最低) */
-  .cds-gem--live {
-    animation: cds-gem-breath 3.8s ease-in-out infinite alternate;
-  }
-
-  /* 排队:慢速明暗 */
-  .cds-gem--pending {
-    animation: cds-gem-pend 2.8s ease-in-out infinite alternate;
-  }
-
-  /* 失败:短促一抖后静止,每 5.5s 提醒一抖 */
-  .cds-gem--fail {
-    animation: cds-gem-shake 5.5s linear infinite;
-  }
-
-  /* 已停止:静止半亮,零动效 */
-  .cds-gem--stop {
-    opacity: 0.5;
-  }
-
-  /* 冻结:极缓微波,冰下有光 */
-  .cds-gem--frozen .cds-gem-facet {
-    animation: cds-gem-frost 5.2s ease-in-out infinite;
-    animation-delay: calc(var(--gi, 0) * 0.32s);
-  }
-
-  /* 加载器:组装-碎裂叙事(2026-07-22 用户定稿的核心签名)。
-     旧版是「逐面组装 → 完整静止保持约 1.5s → 整体 veil 淡出」——周期一半时间
-     是死相,重启浮层一等十几秒基本停在完整静止星上,被误认成另一个 logo。
-     新版:逐面弹入组装 → 驻留段轮流呼吸(永不静止)→ 逐面旋转碎裂 → 循环;
-     整体不再淡出,破碎叙事贯穿始终。周期可用 --cds-gem-dur 按场景覆盖。
-     与服务端等待页同签名:cds/src/loading-pages/gem.ts 的 GEM_STORY_CSS。 */
-  .cds-gem--loader .cds-gem-facet {
-    animation: cds-gem-story var(--cds-gem-dur, 2.9s) cubic-bezier(0.4, 0.1, 0.4, 0.9) infinite both;
-    animation-delay: calc(var(--gi, 0) * 0.07s);
+  @keyframes cds-hole-load {
+    50% { transform: scale(.88) rotate(-10deg); opacity: .65; }
   }
 
   .cds-logo-loader {
@@ -1772,153 +1690,6 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     animation: cds-brand-title-shine 7s ease-in-out infinite;
   }
 
-  @keyframes cds-gem-ripple {
-    0%,
-    16%,
-    100% {
-      opacity: 0.82;
-    }
-    6% {
-      opacity: 1;
-    }
-  }
-
-  /* 品牌待机:切面透明度起伏(cdsgemcolors facetGlow)。错相位 → 轮流点亮。 */
-  @keyframes cds-gem-facet-glow {
-    from {
-      opacity: 0.72;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-
-  /* 品牌 hover:整颗宝石轻搏一下(cdsgemcolors pulseOnce)。 */
-  @keyframes cds-gem-hover-pulse {
-    0% {
-      transform: scale(1);
-    }
-    45% {
-      transform: scale(1.08);
-    }
-    100% {
-      transform: scale(1);
-    }
-  }
-
-  @keyframes cds-gem-pop {
-    from {
-      transform: scale(0);
-      opacity: 0;
-    }
-    to {
-      transform: scale(1);
-      opacity: 1;
-    }
-  }
-
-  @keyframes cds-gem-wave {
-    0%,
-    100% {
-      opacity: 0.32;
-    }
-    13% {
-      opacity: 1;
-    }
-    30% {
-      opacity: 0.55;
-    }
-  }
-
-  @keyframes cds-gem-breath {
-    from {
-      transform: scale(1);
-      opacity: 0.92;
-    }
-    to {
-      transform: scale(1.03);
-      opacity: 1;
-    }
-  }
-
-  @keyframes cds-gem-pend {
-    from {
-      opacity: 0.42;
-    }
-    to {
-      opacity: 0.85;
-    }
-  }
-
-  @keyframes cds-gem-shake {
-    0%,
-    100% {
-      transform: translate(0, 0);
-    }
-    2% {
-      transform: translate(-2.4px, 0);
-    }
-    4% {
-      transform: translate(2px, 0);
-    }
-    6% {
-      transform: translate(-1.2px, 0);
-    }
-    8% {
-      transform: translate(0.6px, 0);
-    }
-    10% {
-      transform: translate(0, 0);
-    }
-  }
-
-  @keyframes cds-gem-frost {
-    0%,
-    100% {
-      opacity: 0.55;
-    }
-    14% {
-      opacity: 0.95;
-    }
-  }
-
-  /* 组装-碎裂叙事:弹入 → 呼吸驻留 → 旋转碎裂。与 loading-pages/gem.ts 同步。 */
-  @keyframes cds-gem-story {
-    0% {
-      transform: scale(0);
-      opacity: 0;
-    }
-    9% {
-      transform: scale(1.1);
-      opacity: 1;
-    }
-    13% {
-      transform: scale(1);
-      opacity: 1;
-    }
-    30% {
-      opacity: 1;
-    }
-    45% {
-      opacity: 0.68;
-    }
-    60% {
-      opacity: 1;
-    }
-    76% {
-      transform: scale(1);
-      opacity: 1;
-    }
-    88% {
-      transform: scale(0.5) rotate(-10deg);
-      opacity: 0;
-    }
-    100% {
-      transform: scale(0);
-      opacity: 0;
-    }
-  }
-
   @keyframes cds-brand-title-shine {
     0%,
     58% {
@@ -1932,8 +1703,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   @media (prefers-reduced-motion: reduce) {
     .cds-rail-avatar,
     .cds-rail-avatar-icon,
-    .cds-gem,
-    .cds-gem-facet,
+    .cds-black-hole,
     .cds-rail-brand-title {
       animation: none !important;
     }
@@ -6642,3 +6412,15 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 
 /* 关系画布保留可用空间；共享Dialog末尾关闭按钮在此工作区提供44px触区。 */
 .cds-relation-sheet > button:last-child { min-width: 3.25rem; min-height: 3.25rem; right: .5rem; top: .5rem; display: inline-flex; align-items: center; justify-content: center; }
+
+/* 抽屉与运行架构大屏焦点环内缩校准：避免滚动容器边缘切掉键盘焦点环，并确保未展开 details 子菜单不外溢 */
+details:not([open]) > :not(summary) { display: none; }
+.cds-branch-detail-drawer [aria-label='部署事实更新时间'],
+.cds-branch-detail-header .text-\[0\.625rem\] { font-size: max(9.5px, 0.625rem); }
+button[aria-label='关闭分支详情']:focus-visible,
+.cds-branch-detail-drawer :is(button, a, input, select, [tabindex]):focus-visible,
+[data-testid='fullscreen-stage-dialog'] :is(button, a, input, select, [tabindex]):focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+  box-shadow: none;
+}

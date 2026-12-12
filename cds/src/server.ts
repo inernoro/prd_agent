@@ -76,8 +76,6 @@ import { hasActiveGrant } from './services/identity.js';
 
 import { rejectPlanning } from './services/engineering-planning-input.js';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from './routes/design-workspace.js';
-import { createDesignScratchRouter } from './routes/design-scratch.js';
-import { DesignScratchService, type DesignScratchCommit } from './services/design-scratch.js';
 import { DesignWorkspaceService, type DesignWorkspaceCommit } from './services/design-workspace.js';
 import { createDesignFrameworkBrowser, createDesignReferenceBrowser } from './services/design-framework-browser.js';
 import { createDesignAcceptanceContainer, createDesignCoverContainer, createDesignHandoffContainer, createDesignReferenceContainer } from './services/design-cover-container.js';
@@ -131,6 +129,7 @@ import { isDrainBlockedPath, selfUpdateDrainBlockReason } from './services/deplo
 import { createCdsSystemConnectionsRouter } from './routes/cds-system-connections.js';
 import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } from './services/connection/pairing-service.js';
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
+import { ExperienceArchive } from './services/experience-archive.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
 import { createCdsSystemOffsiteBackupRouter } from './routes/cds-system-offsite-backup.js';
@@ -1351,6 +1350,7 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /host-stats': '获取主机状态',
     'GET /cds-system/perf-health': '运维健康观测',
     'GET /cds-system/diagnostics/main-thread': '主线程诊断',
+    'GET /cds-system/diagnostics/browser-evidence': '浏览器观测记录',
     'POST /client-performance': '页面性能观测',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
     'GET /state-stream': '订阅状态流',
@@ -1460,15 +1460,6 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/projects\/[^/]+\/design\/handoff\/check$/, '运行设计交接检查'],
     [/^POST \/projects\/[^/]+\/design\/frameworks\/publish$/, '发布设计框架'],
     [/^POST \/projects\/[^/]+\/design\/acceptance\/recheck$/, '独立复验设计'],
-    [/^GET \/projects\/[^/]+\/design\/scratch$/, '查看设计临时区'],
-    [/^POST \/projects\/[^/]+\/design\/scratch$/, '新建临时稿'],
-    [/^GET \/projects\/[^/]+\/design\/scratch\/[^/]+$/, '查看临时稿'],
-    [/^POST \/projects\/[^/]+\/design\/scratch\/[^/]+\/edit$/, '修改临时稿'],
-    [/^POST \/projects\/[^/]+\/design\/scratch\/[^/]+\/versions$/, '上传临时稿件'],
-    [/^GET \/projects\/[^/]+\/design\/scratch\/[^/]+\/versions\/[^/]+$/, '打开临时稿件'],
-    [/^POST \/projects\/[^/]+\/design\/scratch\/[^/]+\/comments$/, '评论临时稿'],
-    [/^POST \/projects\/[^/]+\/design\/scratch\/[^/]+\/status$/, '整理临时稿'],
-    [/^POST \/projects\/[^/]+\/design\/scratch\/[^/]+\/promote$/, '登记临时稿转正'],
     [/^POST \/projects\/[^/]+\/design\/feedback$/, '保存实施反馈'],
     [/^POST \/projects\/[^/]+\/design\/feedback\/attachments$/, '保存实施反馈对照图'],
     [/^POST \/projects\/[^/]+\/design\/shares\/[^/]+\/handoff$/, '交接稿件分享'],
@@ -1691,6 +1682,7 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
     [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
     [/^PUT \/hosted-sso\/sites\/[^/]+$/, '保存站点授权'],
+    [/^PUT \/hosted-sso\/projects\/[^/]+$/, '保存项目授权'],
     [/^(GET|POST) \/hosted-sso\/interaction\/[^/]+$/, '验证应用登录'],
     [/^GET \/infra\/(.+)\/lifecycle-events$/, '查基础设施生命周期'],
     [/^GET \/infra\/(.+)\/schema$/, '查看数据库结构'],
@@ -1861,6 +1853,13 @@ export function resolveApiLabel(method: string, path: string): string {
 }
 
 const activityClients = new Set<express.Response>();
+const branchActivityClients = new Set<express.Response>();
+function subscribeBranchActivity(res: express.Response) {
+  // Same replay and ordering as /api/activity-stream, with a distinct SSE event type.
+  for (const event of activityBuffer) res.write(`event: activity\ndata: ${JSON.stringify(event)}\n\n`);
+  branchActivityClients.add(res);
+  res.once('close', () => branchActivityClients.delete(res));
+}
 let activitySeq = 0;
 export function nextActivitySeq(): number { return ++activitySeq; }
 const activityBuffer: ActivityEvent[] = []; // ring buffer, keep last 200
@@ -1870,6 +1869,9 @@ export function broadcastActivity(event: ActivityEvent) {
   activityBuffer.push(event);
   if (activityBuffer.length > ACTIVITY_BUFFER_MAX) activityBuffer.shift();
   const data = JSON.stringify(event);
+  for (const client of branchActivityClients) {
+    try { client.write(`event: activity\ndata: ${data}\n\n`); } catch { branchActivityClients.delete(client); }
+  }
   for (const client of activityClients) {
     try { client.write(`data: ${data}\n\n`); } catch { activityClients.delete(client); }
   }
@@ -2059,11 +2061,7 @@ function projectKeyAllowsRequest(
         && (path === `${route}/feedback` || path === `${route}/feedback/attachments`))
       || (key.designAccess === 'publish' && method === 'POST'
         && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
-          || path === `${route}/acceptance/recheck`))
-      // 临时区：有设计权限就能读；反馈权限能评论；发布权限能写想法、传稿件、整理和登记转正
-      || Boolean(path?.startsWith(`${route}/scratch`) && (read
-        || method === 'POST' && (key.designAccess === 'publish'
-          || key.designAccess === 'feedback' && path === `${route}/scratch/:itemId/comments`)));
+          || path === `${route}/acceptance/recheck`));
   }
   if (/^\/planning(?:\/|$)/.test(suffix)) {
     const path = normalizedPlanningPath(url);
@@ -2344,7 +2342,7 @@ export function createServer(deps: ServerDeps): express.Express {
   const hostedSiteLogin = process.env.CDS_HOSTED_SSO_ENABLED === '1'
     && Boolean(deps.authStore?.oidcArtifacts) && Number(process.versions.node.split('.')[0]) >= 22;
   // Both features need host-only sessions. A preview origin must never provide an issuer session.
-  const hostSessionCookies = Boolean(passkeyOrigin && deps.authStore?.passkeys && (dashboardPasskeys || hostedSiteLogin));
+  const hostSessionCookies = Boolean(passkeyOrigin && (hostedSiteLogin || (dashboardPasskeys && deps.authStore?.passkeys)));
   const credentialRotationService = new InfraCredentialRotationService(
     new StateInfraCredentialRotationStore(deps.stateService),
     new ProjectSharedCredentialRotationBackend(
@@ -2545,7 +2543,9 @@ export function createServer(deps: ServerDeps): express.Express {
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
     if (/^\/(?:login|connect-device|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
-    if (req.method === 'POST' && req.path === '/api/client-performance') {
+    if (/^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
+      res.locals.cdsSuppressRequestBodyLog = true;
+      res.locals.cdsSuppressRequestDetails = true;
       res.locals.cdsSkipHttpLog = true;
       res.locals.cdsSuppressActivity = true;
     }
@@ -3274,7 +3274,8 @@ export function createServer(deps: ServerDeps): express.Express {
   });
   app.use((req, res, next) => { void clusterIdentity.middleware(req, res, next).catch(next); });
 
-  const acceptingPasskeys = () => hostSessionCookies && Boolean(authService) && clusterIdentity.getConfig()?.role !== 'member';
+  const acceptingHostSessions = () => hostSessionCookies && Boolean(authService) && clusterIdentity.getConfig()?.role !== 'member';
+  const acceptingPasskeys = () => Boolean(authStore?.passkeys) && acceptingHostSessions();
   const passkeysEnabled = (req: express.Request) => acceptingPasskeys() && req.get('host')?.toLowerCase() === passkeyOrigin?.host;
   if (hostSessionCookies && passkeyOrigin && authService && authStore?.passkeys) {
     app.use('/api', createPasskeyRouter({
@@ -3296,10 +3297,14 @@ export function createServer(deps: ServerDeps): express.Express {
 
   if (hostedSiteLogin && hostSessionCookies && passkeyOrigin && authService && authStore?.oidcArtifacts) {
     const sso = new HostedSso(passkeyOrigin, deps.stateService, authService,
-      () => deps.getPublishedRoutes?.() ?? [], authStore.oidcArtifacts);
-    resolvePanelSso = () => acceptingPasskeys() ? sso : undefined;
+      () => deps.getPublishedRoutes?.() ?? [], authStore.oidcArtifacts, deps.config.previewDomain || deps.config.rootDomains?.[0]);
+    resolvePanelSso = () => acceptingHostSessions() ? sso : undefined;
     app.use('/api', createHostedSsoRouter({
-      sso, auth: authService, state: deps.stateService, accepting: acceptingPasskeys, oidcStore: authStore.oidcArtifacts,
+      sso, auth: authService, state: deps.stateService, accepting: acceptingHostSessions, oidcStore: authStore.oidcArtifacts,
+      hasSystemSession: req => authEnabled && verifyHumanSessionToken(
+        readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),
+        cdsUser!, browserPassword(), sessionTtlMs,
+      ),
     }));
   } else {
     app.get('/api/hosted-sso/panel/status', (_req, res) => {
@@ -4681,7 +4686,10 @@ export function createServer(deps: ServerDeps): express.Express {
       postLogoutRedirect: ssoIdentity ? '/login' : null,
       ...(passkeysEnabled(req) && sessionUser?.id && !ssoIdentity && sessionUser.authProvider !== 'legacy'
         && (dashboardPasskeys || sessionUser.isSystemOwner)
-        ? { canUsePasskeys: true, ...(hostedSiteLogin && sessionUser.isSystemOwner ? { hostedSiteSso: true } : {}) } : {}),
+        ? { canUsePasskeys: true } : {}),
+      ...(hostedSiteLogin && acceptingHostSessions() && req.get('host')?.toLowerCase() === passkeyOrigin?.host
+        && sessionUser?.isSystemOwner && !ssoIdentity && sessionUser.authProvider !== 'legacy'
+        ? { hostedSiteSso: true } : {}),
       user,
     });
   });
@@ -5949,7 +5957,14 @@ export function createServer(deps: ServerDeps): express.Express {
     masterPort: deps.config.masterPort,
   });
   app.use('/api', createCdsSystemTopologyRouter({ aggregator: topologyAggregator }));
-  app.use('/api', createCdsSystemDiagnosticsRouter());
+  const archive = planningMongoUri && !isPreviewInstance() && process.env.CDS_BROWSER_EVIDENCE !== '0'
+    ? new ExperienceArchive(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db') : undefined;
+  app.locals.browserEvidence = Boolean(archive);
+  if (archive) deps.registerResourceShutdown?.(() => archive.close());
+  app.use('/api', createCdsSystemDiagnosticsRouter(archive && {
+    store: archive,
+    currentBuild: async () => (await fs.promises.readFile(path.join(installedWebDist, '.build-sha'), 'utf8')).trim(),
+  }));
   // 离机备份（R2）配置入口，系统级。先实测再落盘、落盘后热生效，见 routes/cds-system-offsite-backup.ts。
   app.use('/api', createCdsSystemOffsiteBackupRouter());
   app.use('/api', createCdsSystemSealedStorageRouter({
@@ -6290,39 +6305,22 @@ export function createServer(deps: ServerDeps): express.Express {
     },
   });
   const designShareHandoff = isPreviewInstance() ? undefined : designShareHandoffConfig(publicBaseUrl, process.env);
-  const resolveDesignAccess = (req: express.Request, projectId: string) => {
-    if ((req as express.Request & { _aiSession?: ApprovedAiSession })._aiSession?.id === 'static') {
-      return rejectPlanning(403, 'design_project_credential_required',
-        'CDS 收到的是实例凭据。请核对工作区自检回显的凭据类型，并检查网络代理是否替换了已获项目授权的凭据。');
-    }
-    const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
-    const user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
-    return actor ? { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
-      feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true } : null;
-  };
-  // 设计临时区：独立的修订序列，不读写正式稿件的状态
-  const designScratchStore: ProjectRevisionStore<DesignScratchCommit> = planningMongoUri
-    ? new MongoProjectRevisionStore<DesignScratchCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_scratch_commits')
-    : new FileProjectRevisionStore<DesignScratchCommit>(path.join(
-      path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-scratch'));
-  const designScratch = new DesignScratchService(designScratchStore, {
-    publicBaseUrl,
-    formalLatestVersion: async (projectId, actor, designId) =>
-      (await designWorkspace.intake(projectId, actor)).designs.find(row => row.designId === designId)?.latestVersion,
-    systems: async (projectId, actor) => (await designWorkspace.intake(projectId, actor)).systems ?? [],
-  });
-  app.use('/api', createDesignScratchRouter({
-    service: designScratch,
-    resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
-    resolveAccess: resolveDesignAccess,
-  }));
   app.use('/api', createDesignWorkspaceRouter({
     service: designWorkspace,
     resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
     mapShareHandoff: () => designShareHandoff,
     reviewCandidates: async projectId => (await projectMemberDirectory(projectId))
       .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin })),
-    resolveAccess: resolveDesignAccess,
+    resolveAccess: (req, projectId) => {
+      if ((req as express.Request & { _aiSession?: ApprovedAiSession })._aiSession?.id === 'static') {
+        return rejectPlanning(403, 'design_project_credential_required',
+          'CDS 收到的是实例凭据。请核对工作区自检回显的凭据类型，并检查网络代理是否替换了已获项目授权的凭据。');
+      }
+      const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
+      const user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
+      return actor ? { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
+        feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true } : null;
+    },
   }));
   app.get('/api/auth/design/notices', async (req, res) => {
     res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' });
@@ -6548,6 +6546,7 @@ export function createServer(deps: ServerDeps): express.Express {
 
   if (deps.branchLifecycleService) app.use('/api', createBranchLifecycleRouter(deps.stateService, deps.branchLifecycleService));
   app.use('/api', createBranchRouter({
+    subscribeBranchActivity,
     selfMaintenanceRuntime: selfMaintenance,
     revalidateSelfUpdate: async req => {
       if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) return true;
@@ -6982,17 +6981,17 @@ export function installSpaFallback(
     // 对任意 host 都把 /_cds 路由到 master）——子实例的 API 被整体绕过。服务端在
     // 自己是预览实例时往 index.html 注入 window.__CDS_PREVIEW_INSTANCE__=true，
     // web 端据此关闭 /_cds 直通（见 cds/web/src/lib/api.ts shouldPreferCdsPassthrough）。
-    // 生产实例走原 sendFile 路径，零改动。
+    // 有持久化能力时把实际产物的标记随 HTML 返回，旧标签重传时仍携带原版本。
     // A normal independent CDS hosted behind another CDS also owns its API.
     // Routing is explicit and separate from preview security/storage behavior.
     const dashboardSameOriginApi = process.env.CDS_DASHBOARD_API_MODE === 'same-origin';
-    let previewInstanceIndexCache: { filePath: string; mtimeMs: number; html: string } | null = null;
+    let indexCache: { filePath: string; inode: number; mtimeMs: number; build: string; html: string } | null = null;
     const resolveReactIndex = (): string | null => {
       if (fs.existsSync(reactIndex)) return reactIndex;
       if (fs.existsSync(previousReactIndex)) return previousReactIndex;
       return null;
     };
-    const sendReactIndex = (res: express.Response): void => {
+    const sendReactIndex = async (res: express.Response): Promise<void> => {
       // 管理操作不能被不可信预览页以透明 iframe 诱导点击；报告 raw 嵌入走独立 API。
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
       res.setHeader('X-Frame-Options', 'DENY');
@@ -7002,23 +7001,28 @@ export function installSpaFallback(
         res.status(503).type('text/plain').send('CDS web release is switching; retry shortly.');
         return;
       }
-      if (!isPreviewInstance() && !dashboardSameOriginApi) {
+      if (!isPreviewInstance() && !dashboardSameOriginApi && !app.locals.browserEvidence) {
         res.sendFile(selectedIndex);
         return;
       }
-      const mtimeMs = fs.statSync(selectedIndex).mtimeMs;
-      if (
-        previewInstanceIndexCache === null ||
-        previewInstanceIndexCache.filePath !== selectedIndex ||
-        previewInstanceIndexCache.mtimeMs !== mtimeMs
-      ) {
-        const raw = fs.readFileSync(selectedIndex, 'utf-8');
-        previewInstanceIndexCache = {
-          filePath: selectedIndex,
-          mtimeMs,
+      // Doc-only releases restamp the same HTML. Recheck the version if HTML was replaced during a swap.
+      const dir = path.dirname(selectedIndex);
+      const stamp = () => app.locals.browserEvidence
+        ? fs.promises.readFile(path.join(dir, '.build-sha'), 'utf8').then(value => value.trim(), () => '')
+        : Promise.resolve('');
+      const [stat, build] = await Promise.all([fs.promises.stat(selectedIndex), stamp()]);
+      const { mtimeMs, ino: inode } = stat;
+      if (!indexCache || indexCache.filePath !== selectedIndex || indexCache.inode !== inode ||
+          indexCache.mtimeMs !== mtimeMs || indexCache.build !== build) {
+        const raw = await fs.promises.readFile(selectedIndex, 'utf-8');
+        // Inconclusive during an atomic swap: serve the page without attribution.
+        const verified = build && build === await stamp() ? build : '';
+        indexCache = {
+          filePath: selectedIndex, inode, mtimeMs, build: verified,
           html: raw.replace(
             '<head>',
             '<head><script>' + [
+              /^[0-9a-f]{40}$/.test(verified) ? `window.__CDS_EVIDENCE_BUILD__="${verified}"` : '',
               isPreviewInstance() ? 'window.__CDS_PREVIEW_INSTANCE__=true' : '',
               dashboardSameOriginApi ? 'window.__CDS_SAME_ORIGIN_API__=true' : '',
             ].filter(Boolean).join(';') + '</script>',
@@ -7026,7 +7030,7 @@ export function installSpaFallback(
         };
       }
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(previewInstanceIndexCache.html);
+      res.send(indexCache.html);
     };
     app.get('*', (req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();
@@ -7044,7 +7048,7 @@ export function installSpaFallback(
           : res.redirect(302, '/project-list');
       }
       if (req.path === '/settings') return res.redirect(302, '/project-list');
-      sendReactIndex(res);
+      void sendReactIndex(res).catch(next);
     });
   } else {
     console.warn(

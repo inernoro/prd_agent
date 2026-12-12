@@ -1,4 +1,6 @@
-import { useExperienceReady, observeExperienceStream } from '@/lib/experience-diagnostics';
+import { watchStreamDeadline } from '@/lib/streamDeadline';
+import { reconnectDelayMs } from '@/lib/cdsReconnectPolicy';
+import { beginExperience, useExperienceReady, observeExperienceStream } from '@/lib/experience-diagnostics';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { BranchSearchDropdown } from '@/components/branch/BranchSearchDropdown';
 import { listRemoteBranches, type RemoteBranch } from '@/lib/remoteBranches';
@@ -1812,8 +1814,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const viewPreferencesKey = account ? branchViewsStorageKey(`${authStatus?.mode ?? 'local'}:${account}`, projectId) : null;
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const refreshVersion = useRef(0);
+  const startupRead = useRef<AbortController | null>(null);
   const pendingSnapshots = useRef(new Set<ReturnType<typeof trackBranchSnapshot>>());
-  useExperienceReady('branches', projectId, state.status === 'ok');
+  useExperienceReady('branches', projectId, state.status === 'ok' && state.project.id === projectId,
+    state.status === 'error' || state.status === 'unavailable');
   const canOpenPreview = canUseConsolePreview(state.status === 'ok' ? state.previewMode : undefined, canManageConsole);
   const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>(() => [...(restoredRelationTask?.selectedBranchIds || [])]);
   const [manualBranchName, setManualBranchName] = useState('');
@@ -2200,12 +2204,13 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     }
   }, [projectId]);
 
-  const refreshLiveBranches = useCallback(async () => {
+  const refreshLiveBranches = useCallback(async (signal?: AbortSignal, fresh = false) => {
     if (!projectId) return;
     const snapshot = trackBranchSnapshot(projectId);
     pendingSnapshots.current.add(snapshot);
     try {
-      const branchesRes = await apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&live=false`);
+      const branchesRes = await apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&live=false${fresh ? '&fresh=1' : ''}`, { signal });
+      if (signal?.aborted) return;
       let needsEmptyRecheck = false;
       pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
@@ -2223,7 +2228,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         };
       });
       if (needsEmptyRecheck) void confirmEmptyBranchList('后台刷新');
+      return true;
     } catch (err) {
+      if (signal?.aborted) return;
       // 2026-05-28:Cloudflare 边缘偶发 400 / 5xx 走 ApiError.transient,
       // 这种情况下不弹横幅(用户根本不需要看见),只在 console 留痕。
       // 真实持续失败才弹 toast。
@@ -2247,7 +2254,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const refresh = useCallback(async (showLoading = false, forceLive = false, fresh = false) => {
     if (!projectId) return;
     const version = ++refreshVersion.current;
-    if (showLoading) {
+    const initial = showLoading ? new AbortController() : null;
+    if (initial) {
+      startupRead.current = initial;
       setState((prev) => prev.status === 'ok' ? prev : { status: 'loading' });
     }
     const snapshot = trackBranchSnapshot(projectId);
@@ -2344,7 +2353,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         };
       });
       if (needsEmptyRecheck) void confirmEmptyBranchList('分支列表刷新');
-      if (showLoading) window.setTimeout(() => { void refreshLiveBranches(); }, 0);
+      if (initial) window.setTimeout(() => {
+        if (!initial.signal.aborted) void refreshLiveBranches(initial.signal);
+      }, 0);
       if (infraRequest) {
         const infra = await infraRequest;
         if (version !== refreshVersion.current) return;
@@ -2542,21 +2553,55 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   }, [projectId, state]);
 
   // SSE 连接状态只用于故障兜底。在线状态不再渲染绿点,避免无意义状态噪音。
-  const [sseConnected, setSseConnected] = useState(true);
+  const [streamState, setStreamState] = useState<'online' | 'offline' | 'recovering' | 'resuming'>('online');
+  const [streamGeneration, setStreamGeneration] = useState(0);
+  const streamFailures = useRef(0);
+  // HTTP/1.1 的两个分支页开六路 SSE 会耗尽同源连接，连详情 GET 都发不出去。
+  // 仅在此协议协商合流。老服务首帧未确认时恢复原有独立活动流。
+  const [http1] = useState(() => typeof performance !== 'undefined'
+    && (performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)
+      ?.nextHopProtocol?.startsWith('http/1.') === true);
+  const combineActivity = http1 && canManageConsole && Boolean(projectId);
+  const [separateActivity, setSeparateActivity] = useState(false);
+  // 三张 HTTP/1.1 分支页即使合流也能占满六个连接。后台只暂停分支与活动，
+  // 保留全局通知；重新可见后由服务端回放活动，分支终态必须另读权威列表。
+  const [hidden, setHidden] = useState(() => http1 && document.hidden);
+  const pauseStream = combineActivity && hidden;
   useEffect(() => {
-    if (sseConnected) return;
-    // 控制面重启后 SSE 会主动关闭；低频读取权威快照，避免卡片永远停在构建中。
-    // 保留既有的手动重连入口，不恢复浏览器每 3 秒重连造成的请求风暴。
-    let inFlight = false;
+    if (!http1) return;
+    const sync = () => setHidden(document.hidden);
+    document.addEventListener('visibilitychange', sync);
+    sync();
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, [http1]);
+  const acceptActivity = useCallback((event: ActivityEvent | null) => {
+    if (!event?.id || !event.path) return;
+    setActivityEvents(current => {
+      const previous = current.find(item => item.id === event.id);
+      if (previous?.ts === event.ts) return current;
+      return [event, ...current.filter(item => item.id !== event.id)].slice(0, 30);
+    });
+  }, []);
+  // 首屏未就绪时切回，提前到达的补读会被 loading 状态忽略。
+  const waitForInitial = combineActivity && streamState === 'recovering' && state.status === 'loading';
+  useEffect(() => {
+    if (pauseStream || waitForInitial || streamState === 'online' || streamState === 'resuming') return;
+    let controller: AbortController | undefined;
     const sync = async () => {
-      if (inFlight) return;
-      inFlight = true;
-      try { await refreshLiveBranches(); } finally { inFlight = false; }
+      // 上一轮仍未返回就取消，避免补读本身长挂，或旧响应盖掉重连后的权威列表。
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      // SSE 的 snapshot 仅是重连信号。重连后绕过短缓存，补全断线期间的终态。
+      const ok = await refreshLiveBranches(signal, streamState === 'recovering');
+      if (ok && !signal.aborted && streamState === 'recovering') {
+        setStreamState(current => current === 'recovering' ? 'online' : current);
+      }
     };
     void sync();
     const timer = window.setInterval(() => { void sync(); }, 15_000);
-    return () => window.clearInterval(timer);
-  }, [sseConnected, refreshLiveBranches]);
+    return () => { controller?.abort(); window.clearInterval(timer); };
+  }, [pauseStream, waitForInitial, streamState, refreshLiveBranches]);
   /*
    * 卡片生命周期动效(2026-06-23 用户反馈「webhook 回收分支没有动效」):
    *   - 新分支(branch.created)→ enteringIds → 卡片淡入长出来
@@ -2569,15 +2614,35 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const cardPhaseTimersRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     if (!projectId) return;
-    const diagnostics = observeExperienceStream(`/api/branches/stream?project=${encodeURIComponent(projectId)}`);
+    if (pauseStream) {
+      // 首屏补读可能尚未发出或仍在等待。旧结果不能覆盖回前台后的新快照。
+      startupRead.current?.abort();
+      setSeparateActivity(false);
+      setStreamState('resuming');
+      return;
+    }
+    const query = combineActivity ? '&activity=1' : '';
+    const diagnostics = observeExperienceStream(`/api/branches/stream?project=${encodeURIComponent(projectId)}${query}`);
     const source = new EventSource(diagnostics.url);
-    source.onopen = () => { diagnostics.open(); setSseConnected(true); };
-    source.onerror = () => {
+    let activityConfirmed = false;
+    if (combineActivity) source.addEventListener('activity', event => {
+      if (activityConfirmed) acceptActivity(parseSseJson<ActivityEvent>(event));
+    });
+    let retry: number | undefined;
+    const handleFailure = () => {
+      if (retry !== undefined) return;
+      deadline.stop();
       diagnostics.error();
-      setSseConnected(false);
-      // 2026-05-28 阻断浏览器原生 3s 重试。SSE 断开后由 manual refresh 按钮兜底重连
-      try { source.close(); } catch { /* tolerate */ }
+      setStreamState('offline');
+      setSeparateActivity(false);
+      // 阻断浏览器原生 3s 重试。失联期间保留权威快照补读，收到正常首帧后才结束补读。
+      source.close();
+      retry = window.setTimeout(() => setStreamGeneration(value => value + 1),
+        reconnectDelayMs(++streamFailures.current));
     };
+    const deadline = watchStreamDeadline(handleFailure);
+    source.onopen = diagnostics.open;
+    source.onerror = handleFailure;
     const applySseAction = (action: BranchListAction<BranchSummary>) => {
       for (const pending of pendingSnapshots.current) pending.accept(action);
       let needsEmptyRecheck = false;
@@ -2590,12 +2655,19 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (needsEmptyRecheck) void confirmEmptyBranchList(action.type === 'sseSnapshot' ? action.source : '实时事件');
     };
     source.addEventListener('snapshot', (ev) => {
-      const data = diagnostics.frame((ev as MessageEvent).data, () => parseSseJson<{ branches?: BranchSummary[]; projectId?: string }>(ev));
+      const data = diagnostics.frame((ev as MessageEvent).data, () => parseSseJson<{ branches?: BranchSummary[]; projectId?: string; activity?: boolean }>(ev));
       if (!data) {
         applySseAction({ type: 'sseMalformed', source: '实时快照' });
         return;
       }
       if (data.projectId && data.projectId !== projectId) return;
+      if (Array.isArray(data.branches)) {
+        deadline.stop();
+        streamFailures.current = 0;
+        activityConfirmed = combineActivity && data.activity === true;
+        setSeparateActivity(combineActivity && !activityConfirmed);
+        setStreamState(current => current === 'offline' || current === 'resuming' ? 'recovering' : current);
+      }
       applySseAction({ type: 'sseSnapshot', branches: data.branches, source: '实时快照' });
     });
     source.addEventListener('branch.created', (ev) => {
@@ -2702,6 +2774,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       }, 360));
     });
     return () => {
+      deadline.stop();
+      window.clearTimeout(retry);
       diagnostics.stop();
       source.close();
       // 切项目 / 卸载:清掉所有未触发的动效计时器,避免泄漏 + 对旧项目的延迟移除。
@@ -2722,7 +2796,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       setEnteringIds((prev) => (prev.size ? new Set() : prev));
       setLeavingIds((prev) => (prev.size ? new Set() : prev));
     };
-  }, [confirmEmptyBranchList, projectId]);
+  }, [confirmEmptyBranchList, projectId, streamGeneration, combineActivity, pauseStream, acceptActivity]);
 
   useEffect(() => {
     if (!toast) return;
@@ -2731,22 +2805,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   }, [toast]);
 
   useEffect(() => {
+    if (pauseStream || (combineActivity && !separateActivity)) return;
     if (!canManageConsole) return;
     const diagnostics = observeExperienceStream(apiUrl('/api/activity-stream'));
     const source = new EventSource(diagnostics.url);
     source.onopen = diagnostics.open;
-    source.onmessage = (event) => {
-      try {
-        const parsed = diagnostics.frame(event.data, () => JSON.parse(event.data) as ActivityEvent);
-        if (!parsed.id || !parsed.path) return;
-        setActivityEvents((current) => {
-          const next = current.some((item) => item.id === parsed.id) ? current : [parsed, ...current];
-          return next.slice(0, 30);
-        });
-      } catch {
-        // Keep the dashboard usable if a partial SSE chunk is malformed.
-      }
-    };
+    source.onmessage = event => acceptActivity(diagnostics.frame(event.data, () => parseSseJson<ActivityEvent>(event)));
     source.onerror = () => {
       diagnostics.error();
       // 2026-05-28 之前注释说 "let browser retry",但 Cloudflare 偶发 400 时
@@ -2755,7 +2819,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       try { source.close(); } catch { /* tolerate */ }
     };
     return () => { diagnostics.stop(); source.close(); };
-  }, [canManageConsole]);
+  }, [canManageConsole, combineActivity, separateActivity, pauseStream, acceptActivity]);
 
   const allBranches = state.status === 'ok' ? state.branches : [];
   const archivedCount = allBranches.filter(branch => branch.archive).length;
@@ -3125,6 +3189,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const drawerRequest = useRef(0);
   useEffect(() => () => { drawerRequest.current++; }, [location.key]);
   const showDrawer = useCallback(async (branchId: string, show: () => void) => {
+    beginExperience('branch-detail', branchId);
     const request = ++drawerRequest.current;
     const source = document.querySelector(`[data-branch-card-id="${CSS.escape(branchId)}"]`);
     // 加载失败则交给 lazy 的现有错误边界处理；慢网下不冻结整个视图。
@@ -4308,7 +4373,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 ) : null}
               </Button>
               </> : null}
-              {!sseConnected ? (
+              {streamState === 'offline' || streamState === 'recovering' ? (
                 <Button
                   variant="ghost"
                   size="icon"

@@ -2051,7 +2051,7 @@ describe('Server route ordering (regression)', () => {
     }
   });
 
-  it('keeps ordinary password login available when only hosted-site SSO is enabled', async () => {
+  it.each([true, false])('keeps password and hosted project login available (passkey store: %s)', async (withPasskeys) => {
     const authority = 'https://cds.example.org';
     const version = Object.getOwnPropertyDescriptor(process.versions, 'node')!;
     vi.stubEnv('CDS_AUTH_MODE', 'basic');
@@ -2062,12 +2062,12 @@ describe('Server route ordering (regression)', () => {
     Object.defineProperty(process.versions, 'node', { ...version, value: '22.0.0' });
     try {
       const store = Object.assign(new MemoryAuthStore(), {
-        passkeys: {
+        passkeys: withPasskeys ? {
           find: async () => null,
           list: async () => [],
           insert: async () => {},
           advanceCounter: async () => false,
-        },
+        } : undefined,
         oidcArtifacts: {},
       }) as unknown as MemoryAuthStore;
       const app = buildRealServerWithEvents([], undefined, store);
@@ -2081,7 +2081,7 @@ describe('Server route ordering (regression)', () => {
       const status = await request(listener, '/api/auth/public-status', browser);
       expect(JSON.parse(status.body).loginMethods).toMatchObject({ local: true });
       expect(JSON.parse(status.body).loginMethods.passkey).toBeUndefined();
-      expect((await requestJson(listener, 'POST', '/api/auth/passkeys/login/options', {}, browser)).status).toBe(404);
+      expect((await requestJson(listener, 'POST', '/api/auth/passkeys/login/options', {}, browser)).status).toBe(withPasskeys ? 404 : 401);
 
       for (const username of ['fixture-member', 'fixture-site-owner']) {
         const loggedIn = await requestJson(listener, 'POST', '/api/auth/login', { username, password }, browser);
@@ -2093,9 +2093,10 @@ describe('Server route ordering (regression)', () => {
         expect(who.user.username).toBe(username);
         if (username === 'fixture-member') {
           expect(who.canUsePasskeys).toBeUndefined();
-          expect((await requestJson(listener, 'POST', '/api/auth/passkeys/register/options', {}, signedIn)).status).toBe(401);
+          expect((await requestJson(listener, 'POST', '/api/auth/passkeys/register/options', {}, signedIn)).status).toBe(withPasskeys ? 401 : 403);
         } else {
-          expect(who).toMatchObject({ canUsePasskeys: true, hostedSiteSso: true });
+          expect(who.hostedSiteSso).toBe(true);
+          expect(who.canUsePasskeys).toBe(withPasskeys ? true : undefined);
           expect((await request(listener, '/api/hosted-sso/sites', signedIn)).status).toBe(200);
           const saved = await requestJson(listener, 'PUT', '/api/hosted-sso/sites/fixture', {}, signedIn);
           expect(JSON.parse(saved.body).code).toBe('passkey_verification_required');
@@ -2571,6 +2572,22 @@ describe('Server route ordering (regression)', () => {
     expect(hello.status).toBe(404);
     expect(hello.contentType).toContain('text/html');
     expect(hello.body).not.toContain('DASHBOARD');
+  });
+
+  it('uses the served stamp even after a doc-only release, never injects arbitrary stamp data', async () => {
+    const app = buildApp();
+    app.locals.browserEvidence = true;
+    const dist = path.join(tmpDir, 'stamped');
+    fs.mkdirSync(dist);
+    fs.writeFileSync(path.join(dist, 'index.html'), '<html><head></head><body>CDS</body></html>');
+    installSpaFallback(app, webDir, dist);
+    server = await startServer(app);
+    for (const stamp of ['a'.repeat(40), 'b'.repeat(40)]) {
+      fs.writeFileSync(path.join(dist, '.build-sha'), stamp);
+      expect((await request(server, '/project-list')).body).toContain(`__CDS_EVIDENCE_BUILD__="${stamp}"`);
+    }
+    fs.writeFileSync(path.join(dist, '.build-sha'), '</script><script>private');
+    expect((await request(server, '/project-list')).body).not.toMatch(/private|__CDS_EVIDENCE_BUILD__/);
   });
 
   it('react mount: serves all dashboard routes from React and leaves recovery API intact', async () => {

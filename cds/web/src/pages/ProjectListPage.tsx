@@ -1,4 +1,4 @@
-import { useExperienceReady } from '@/lib/experience-diagnostics';
+import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -686,7 +686,7 @@ export function ProjectListPage(): JSX.Element {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  useExperienceReady('projects', 'projects', state.status === 'ok');
+  useExperienceReady('projects', 'projects', state.status === 'ok', state.status === 'error');
   const projects = state.status === 'ok' ? state.projects : [];
   const canManageProjects = state.status === 'ok' && state.canManageProjects;
   const showProjectCreator = state.status === 'ok' ? state.canManageProjects : canShowProjectActions;
@@ -1987,6 +1987,10 @@ export function ProjectCard({
   return (
     <article className="cds-project-card cds-cv-auto" data-project-id={project.id} data-paused={paused || undefined} data-pinned={pinned || undefined}>
       <a data-surface-route href={projectHref(project)}
+        onClick={event => {
+          if (project.kind !== 'shared-service' && event.button === 0 && !event.metaKey && !event.ctrlKey
+              && !event.shiftKey && !event.altKey) beginExperience('branches', project.id, event.timeStamp);
+        }}
         aria-label={project.kind === 'shared-service' ? `管理 ${title} 共享服务` : `查看 ${title} 的分支`} className="cds-project-card-link">
         <header className="cds-project-card-heading">
           <span className="cds-project-monogram" aria-hidden>{monogram}</span>

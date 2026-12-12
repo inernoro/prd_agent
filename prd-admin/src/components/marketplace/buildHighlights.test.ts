@@ -15,11 +15,11 @@ describe('市场顶上的推荐和最近', () => {
     expect(buildHighlights(skills, []).popular.map((item) => item.id)).toEqual(['b', 'a']);
   });
 
-  it('最近只列同事的事，分清上架和更新，每人只留最新一件', () => {
+  it('最近按上架或更新时间排序，同一人上传的多个技能分别展示', () => {
     const { recent } = buildHighlights([
       skill('官方', { ownerUserId: 'official' }), skill('同一个人的旧作', { createdAt: '2026-06-01T00:00:00Z' }),
       skill('新'), skill('改', { ownerUserId: 'v', createdAt: '2026-06-01T00:00:00Z', contentUpdatedAt: '2026-12-03T00:00:00Z' }),
     ], []);
-    expect(recent.map((item) => `${item.skill.id}${item.kind}`)).toEqual(['改更新', '新上架']);
+    expect(recent.map((item) => `${item.skill.id}${item.kind}`)).toEqual(['改更新', '新上架', '同一个人的旧作上架']);
   });
 });
