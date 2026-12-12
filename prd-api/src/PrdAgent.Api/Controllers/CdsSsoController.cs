@@ -26,6 +26,7 @@ public sealed class CdsSsoController(
     private const string FlowCookie = "__Host-map-cds-flow";
     private const string ReadyCookie = "__Host-map-cds-ready";
     private const string BindingReadyCookie = "__Host-map-cds-binding";
+    private const string ProjectCheckCookie = "__Host-map-cds-project-check";
     private const string AccountSettings = "/settings?tab=account";
     private static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(5);
     private readonly ITimeLimitedDataProtector _flowProtector = protection.CreateProtector("MAP.CdsSso.Flow.v1", settings.Scope).ToTimeLimitedDataProtector();
@@ -52,6 +53,43 @@ public sealed class CdsSsoController(
         }
     }
 
+    [AllowAnonymous]
+    [HttpGet("status/start")]
+    public IActionResult StartProjectCheck(string? returnUrl)
+    {
+        if (!settings.IsProjectClient || !settings.IsForRequest(Request)) return NotFound();
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+        var check = new ProjectCheck(RandomProof(), SafeReturnUrl(returnUrl));
+        Response.Cookies.Append(ProjectCheckCookie, _flowProtector.Protect(JsonSerializer.Serialize(check), FlowLifetime), Cookie(FlowLifetime));
+        return Redirect(QueryHelpers.AddQueryString(settings.ProjectCheckUrl("session"), "state", check.State));
+    }
+
+    [AllowAnonymous]
+    [HttpGet("callback/status")]
+    public IActionResult CompleteProjectCheck(string? state, string? ready)
+    {
+        if (!settings.IsProjectClient || !settings.IsForRequest(Request)) return NotFound();
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+        ProjectCheck? check = null;
+        if (Request.Cookies.TryGetValue(ProjectCheckCookie, out var encrypted))
+        {
+            try { check = JsonSerializer.Deserialize<ProjectCheck>(_flowProtector.Unprotect(encrypted)); }
+            catch (CryptographicException) { }
+            catch (JsonException) { }
+        }
+        if (check is null || !string.Equals(check.State, state, StringComparison.Ordinal))
+            return LocalRedirect("/login?cdsChecked=1");
+        Response.Cookies.Delete(ProjectCheckCookie, Cookie());
+        if (ready == "1") Response.Cookies.Append(CdsSsoSettings.ReadyCookie, "1", Cookie(TimeSpan.FromSeconds(30)));
+        else Response.Cookies.Delete(CdsSsoSettings.ReadyCookie, Cookie());
+        return LocalRedirect(QueryHelpers.AddQueryString("/login",
+            new Dictionary<string, string?> { ["returnUrl"] = check.ReturnUrl, ["cdsChecked"] = "1" }));
+    }
+
+    private sealed record ProjectCheck(string State, string ReturnUrl);
+
     [Authorize]
     [HttpGet("binding")]
     public async Task<IActionResult> Binding(CancellationToken ct)
@@ -60,7 +98,8 @@ public sealed class CdsSsoController(
         var userId = this.GetRequiredUserId();
         var eligible = FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)
             && await sessions.FindLoginUserAsync(userId, ct) is not null;
-        return Ok(ApiResponse<object>.Ok(new { eligible, linked = eligible && await sessions.HasBindingAsync(userId, ct) }));
+        var verification = !settings.IsProjectClient ? "password" : HasEnterpriseProof(userId) ? "enterprise" : "enterprise_required";
+        return Ok(ApiResponse<object>.Ok(new { eligible, linked = eligible && await sessions.HasBindingAsync(userId, ct), verification }));
     }
 
     [Authorize]
@@ -71,18 +110,26 @@ public sealed class CdsSsoController(
         if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
         var local = await sessions.FindLoginUserAsync(this.GetRequiredUserId(), ct);
         if (local is null) return Forbid();
-        if (string.IsNullOrEmpty(request.Password) || request.Password.Length > 256)
-            return BadRequest(ApiResponse<object>.Fail("CDS_BINDING_PASSWORD", "请输入当前 MAP 密码。"));
-        if (await attempts.IsLockedAsync(local.Username))
-            return StatusCode(429, ApiResponse<object>.Fail("CDS_BINDING_LOCKED", "密码验证次数过多，请稍后重试。"));
-
-        var verified = await users.ValidateCredentialsAsync(local.Username, request.Password);
-        if (verified?.UserId != local.UserId)
+        if (settings.IsProjectClient)
         {
-            await attempts.RecordFailedAttemptAsync(local.Username);
-            return BadRequest(ApiResponse<object>.Fail("CDS_BINDING_PASSWORD", "MAP 密码不正确，请重试。"));
+            if (!HasEnterpriseProof(local.UserId))
+                return StatusCode(403, ApiResponse<object>.Fail("CDS_BINDING_REAUTH", "请重新使用 MAP 企业单点登录验证账号。"));
         }
-        await attempts.ResetAttemptsAsync(local.Username);
+        else
+        {
+            if (string.IsNullOrEmpty(request.Password) || request.Password.Length > 256)
+                return BadRequest(ApiResponse<object>.Fail("CDS_BINDING_PASSWORD", "请输入当前 MAP 密码。"));
+            if (await attempts.IsLockedAsync(local.Username))
+                return StatusCode(429, ApiResponse<object>.Fail("CDS_BINDING_LOCKED", "密码验证次数过多，请稍后重试。"));
+
+            var verified = await users.ValidateCredentialsAsync(local.Username, request.Password);
+            if (verified?.UserId != local.UserId)
+            {
+                await attempts.RecordFailedAttemptAsync(local.Username);
+                return BadRequest(ApiResponse<object>.Fail("CDS_BINDING_PASSWORD", "MAP 密码不正确，请重试。"));
+            }
+            await attempts.ResetAttemptsAsync(local.Username);
+        }
 
         var flow = new CdsSsoFlow(RandomProof(), RandomProof(), RandomProof(), RandomProof(), AccountSettings,
             local.UserId, User.FindFirst("sessionKey")!.Value);
@@ -239,6 +286,9 @@ public sealed class CdsSsoController(
     }
 
     public sealed record BindingRequest(string Password);
+
+    private bool HasEnterpriseProof(string userId) =>
+        CdsSsoBindingProof.Verify(Request, protection, settings, userId, User.FindFirst("sessionKey")?.Value);
 
     private bool IsSameOrigin() => Request.Headers.Origin.ToString() == settings.RedirectUri!.GetLeftPart(UriPartial.Authority);
 

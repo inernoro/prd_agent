@@ -15,6 +15,7 @@ export const api = {
     ssoOptions: () => '/api/v1/auth/miduo-planet/options',
     miduoPlanetLogin: () => '/api/v1/auth/miduo-planet/login',
     cdsStart: () => '/api/v1/auth/cds/start',
+    cdsStatusStart: () => '/api/v1/auth/cds/status/start',
     cdsComplete: () => '/api/v1/auth/cds/complete',
     cdsBinding: () => '/api/v1/auth/cds/binding',
     cdsBindingStart: () => '/api/v1/auth/cds/binding/start',
