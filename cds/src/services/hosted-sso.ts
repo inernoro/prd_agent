@@ -233,12 +233,13 @@ export class HostedSso {
   async updateProjectPolicy(projectId: string, policy: HostedSsoProjectPolicy): Promise<void> {
     const project = this.state.getProject(projectId);
     if (!project || this.updatingProjects.has(projectId)) throw new Error('site_update_in_progress');
+    const previous = project.hostedSso;
     this.updatingProjects.add(projectId);
     try {
       this.state.updateProject(projectId, { hostedSso: policy });
       await this.state.flush();
     } catch (error) {
-      this.state.updateProject(projectId, { hostedSso: project.hostedSso });
+      this.state.updateProject(projectId, { hostedSso: previous });
       await this.state.flush();
       throw error;
     } finally {

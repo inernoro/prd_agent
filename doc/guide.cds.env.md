@@ -82,6 +82,8 @@ CDS 登录页直接显示已配置的账号密码入口。`CDS_PASSKEYS_ENABLED=
 
 MAP 试点使用已发布的同域预览。设置 `CdsSso__Enabled=true`、`CdsSso__Issuer`、`CdsSso__ClientId` 和 `CdsSso__RedirectUri`。签发方和客户端标识来自 CDS 登记。回调使用 MAP 预览的 HTTPS 地址与 `/api/v1/auth/cds/callback`，项目登录入口登记 `/api/v1/auth/cds/start`。
 
+预览由项目管理员在 CDS「托管站点登录」中启用。用户分别登录 CDS 和 MAP 后，从预览页的 CDS 浮窗发起「绑定当前账号」，CDS 验证当前登录会话后回到原页面。浮窗同时显示项目账号和 CDS 账号，用户确认后才保存关联。最近登录可直接用作身份验证。验证过期时可在 MAP 登录页重新验证，也可取消并返回原页面继续使用当前会话。登录页的「切换项目账号」列出该 CDS 账号在当前预览中已经关联的可用项目账号，选择后成为下次一键登录的默认账号。不同部署入口的绑定随各自的账号库和 SSO 客户端隔离。
+
 如果 CDS 代理将 `Host` 改写为服务地址，在 MAP 用 `CdsSso__TrustedProxyIps__0`、`CdsSso__TrustedProxyIps__1` 等登记直连 API 的 CDS 代理 IP。限制 API 上游端口的访问范围，只登记由运维独占的代理地址。MAP 只从这些代理接收由 CDS 覆盖写入的 `X-CDS-Forwarded-Host`，并与配置的回调主机和端口逐一核对。
 
 正式 MAP 使用项目授权。个人系统所有者用账号密码重新登录 CDS 后，在托管站点登录中选择 MAP 正式项目，登记正式发布目标的 HTTPS 入口、登录路径和回调路径。正式 MAP 的发布配置读取 `MAP_CDS_SSO_ENABLED`、`MAP_CDS_SSO_ISSUER`、`MAP_CDS_SSO_CLIENT_ID` 和 `MAP_CDS_SSO_REDIRECT_URI`。签发方、客户端 ID 和正式回调地址取自这个项目登记。正式登记独立于预览，分支更换无需重新登记。

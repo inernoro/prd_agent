@@ -21,6 +21,7 @@ describe('hosted SSO administration', () => {
     const ordinary = await auth.createSessionForUser(owner.id, meta);
     const member = await auth.createLocalUser({ username: 'site-member', password: 'isolated-member-password' });
     const memberSession = await auth.createSessionForUser(member.id, meta);
+    const verified = await auth.createSessionForUser(owner.id, { ...meta, passkeyAuthenticated: true });
     const branch = { id: 'site-a', projectId: 'project-a', branch: 'feat/test', services: {} } as BranchEntry;
     const production = 'https://map.example.org';
     const project = { id: branch.projectId, kind: 'git', name: 'Example' } as Project;
@@ -115,7 +116,7 @@ describe('hosted SSO administration', () => {
       expect((await request(projects, ordinary.token, { ...policy, apiProfileId: 'another-project' })).status).toBe(400);
 
       expect(JSON.parse((await request(panel + '/status', '', undefined, projectProxy)).body)).toEqual({
-        enabled: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
+        enabled: true, panelBinding: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
       });
       expect(JSON.parse((await request(panel + '/status', '')).body)).toEqual({ enabled: false });
       const allowed = await request(session, ordinary.token, undefined, previewOrigin);
@@ -141,9 +142,16 @@ describe('hosted SSO administration', () => {
       expect((await request(session, ordinary.token, undefined, previewOrigin)).status).toBe(403);
       expect((await request(panel + '/start', '', undefined, projectProxy)).status).toBe(404);
       if (Number(process.versions.node.split('.')[0]) >= 22) {
-        const policy = { apiProfileId: 'api', deniedUserIds: [], application: { loginPath: '/auth/start', callbackPath: '/auth/callback' } };
-        expect((await request('/api/hosted-sso/projects/' + project.id, ordinary.token, policy)).status).toBe(200);
+        const path = '/api/hosted-sso/projects/' + project.id;
+        const policy = { apiProfileId: 'api', deniedUserIds: [], application: payload.application };
+        expect(project.hostedSso).toBeUndefined();
+        expect((await request(path, memberSession.token, policy)).status).toBe(403);
+        expect((await request(path, ordinary.token, { ...policy, apiProfileId: 'unrelated' })).status).toBe(400);
+        expect((await request(path, ordinary.token, policy, previewOrigin)).status).toBe(403);
+        expect((await request(path, ordinary.token, policy)).status).toBe(200);
         expect(project.hostedSso).toMatchObject(policy);
+        expect((await request(path, ordinary.token, { ...policy, suspended: true })).status).toBe(200);
+        expect(project.hostedSso?.suspended).toBe(true);
       }
     } finally {
       server.closeAllConnections();

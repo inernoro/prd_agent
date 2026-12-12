@@ -112,7 +112,7 @@ async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Coll
     },
     interactions: { policy, url: (_ctx, interaction) => `${INTERACTION_PATH}${interaction.uid}` },
     features: { devInteractions: { enabled: false }, userinfo: { enabled: true }, resourceIndicators: { enabled: false } },
-    responseTypes: ['code'], scopes: ['openid'], claims: { openid: ['sub'] },
+    responseTypes: ['code'], scopes: ['openid', 'profile'], claims: { openid: ['sub'], profile: ['preferred_username'] },
     pkce: { required: () => true },
     // The provider's browser session changes when another site selects a different account.
     // Site grants are checked against their own CDS session in findAccount.
@@ -120,6 +120,7 @@ async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Coll
     ttl: { AuthorizationCode: 60, IdToken: 120, AccessToken: OIDC_SESSION_MS / 1000, Grant: OIDC_SESSION_MS / 1000,
       Interaction: 300, Session: OIDC_SESSION_MS / 1000 },
     async findAccount(ctx, userId, token) {
+      let user: CdsUser | null | undefined;
       if (token) {
         const grant = token.grantId ? await store.findOne({ _id: `Binding:${token.grantId}`, expiresAt: { $gt: new Date() } }) : null;
         const binding = grant?.authorization;
@@ -127,11 +128,13 @@ async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Coll
         if (!binding || !site?.application || site.revision !== binding.revision || ctx.oidc.client?.clientId !== `${CLIENT_PREFIX}${site.id}`) return undefined;
         const verified = await sso.authorized(site, binding.cdsToken);
         if (verified?.user.id !== userId) return undefined;
+        user = verified.user;
       } else {
-        const user = await auth.findUserById(userId);
+        user = await auth.findUserById(userId);
         if (user?.status !== 'active') return undefined;
       }
-      return { accountId: userId, claims: () => ({ sub: userId }) };
+      const username = user.username || user.githubLogin;
+      return { accountId: userId, claims: () => ({ sub: userId, preferred_username: username }) };
     },
   });
   provider.proxy = true;
@@ -172,7 +175,7 @@ export function createHostedSsoRouter(deps: {
 
   router.get('/hosted-sso/panel/status', (req, res) => {
     const site = panelSite(req);
-    res.json(site ? { enabled: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href } : { enabled: false });
+    res.json(site ? { enabled: true, panelBinding: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href } : { enabled: false });
   });
 
   router.get(PANEL_SESSION_PATH, (req, res, next) => { void (async () => {
@@ -277,7 +280,8 @@ export function createHostedSsoRouter(deps: {
             return;
           }
           const grant = new instance.Grant({ accountId: selected, clientId: `${CLIENT_PREFIX}${site.id}` });
-          grant.addOIDCScope('openid');
+          const requested = typeof detail.params.scope === 'string' ? detail.params.scope.split(/\s+/) : [];
+          grant.addOIDCScope(requested.includes('profile') ? 'openid profile' : 'openid');
           const grantId = await grant.save();
           await store.insertOne({ _id: `Binding:${grantId}`, expiresAt: new Date(Date.now() + OIDC_SESSION_MS),
             authorization: { siteId: site.id, revision: site.revision, cdsToken } });
@@ -324,7 +328,13 @@ export function createHostedSsoRouter(deps: {
   router.put('/hosted-sso/projects/:projectId', (req, res, next) => { void (async () => {
     const verified = primaryHost(req) && req.get('origin') === sso.authority.origin ? await validate(req) : null;
     if (!verified?.user.isSystemOwner) {
-      res.status(403).json({ error: '请使用 CDS 系统所有者账号登录后审批项目接入。', code: 'hosted_sso_owner_required' });
+      res.status(403).json({ error: '请使用 CDS 系统所有者账号审批项目接入。', code: 'hosted_sso_owner_required' });
+      return;
+    }
+    const freshLocal = verified.user.authProvider === 'local' && !verified.user.temporaryPassword
+      && isRecentAuthentication(verified.session, false);
+    if (!freshLocal && !isRecentAuthentication(verified.session, true)) {
+      res.status(403).json({ error: '请重新登录系统所有者账号，再保存项目登录授权。', code: 'fresh_owner_login_required' });
       return;
     }
     const project = state.getProject(req.params.projectId);

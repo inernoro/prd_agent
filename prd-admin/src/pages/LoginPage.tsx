@@ -1,12 +1,12 @@
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, Circle, Eye, EyeOff, Lock } from 'lucide-react';
 import { MapBrandMark } from '@/components/ui/MapBrandMark';
 import { takeReturnFragment } from '@/app/returnFragment';
 import { useAuthStore } from '@/stores/authStore';
-import { isCdsHostedLoginReady } from '@/services/real/auth';
+import { getCdsHostedLoginStatus, getHostedProjectAccounts, selectHostedProjectAccount, type HostedProjectAccount } from '@/services/real/auth';
 import { completeCdsLogin, getAdminAuthzMe, getSsoOptions, login, loginWithMiduoPlanetToken, resetPassword } from '@/services';
 import { api } from '@/services/api';
 import type { SsoLoginOption } from '@/services/contracts/auth';
@@ -66,10 +66,16 @@ export default function LoginPage() {
   const setCdnBaseUrl = useAuthStore((s) => s.setCdnBaseUrl);
   const logout = useAuthStore((s) => s.logout);
   const isAuthed = useAuthStore((s) => s.isAuthenticated);
+  const currentUsername = useAuthStore((s) => s.user?.username);
+  const { state } = useLocation();
+  const verifyingBinding = isAuthed && state?.cdsBindingReauth === true;
   const [searchParams] = useSearchParams();
   const cdsSsoResult = searchParams.get('cdsSso');
   const cdsLoginRequest = useRef<ReturnType<typeof completeCdsLogin> | null>(null);
+  const selectingProjectAccount = useRef(false);
+  const [projectAccounts, setProjectAccounts] = useState<HostedProjectAccount[] | null>(null);
   const [cdsEnabled, setCdsEnabled] = useState(false);
+  const [cdsPanelBinding, setCdsPanelBinding] = useState(false);
   const hasEnterpriseCallback = ['ssoProvider', 'token', 'ssoToken', 'miduoToken'].some((key) => searchParams.has(key));
   const returnedFromLogin = useRef(Boolean(cdsSsoResult) || hasEnterpriseCallback);
   const cdsChecked = useRef(searchParams.has('cdsChecked') || returnedFromLogin.current);
@@ -124,6 +130,7 @@ export default function LoginPage() {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const [username, setUsername] = useState(() => {
+    if (verifyingBinding && currentUsername) return currentUsername;
     try {
       return sessionStorage.getItem('prd-login-remember-username') || 'admin';
     } catch {
@@ -159,9 +166,9 @@ export default function LoginPage() {
   const canResetSubmit = useMemo(() => Boolean(newPassword.trim() && confirmPassword.trim()), [newPassword, confirmPassword]);
 
   useEffect(() => {
-    if (isAuthed && !cdsSsoResult && !completingLogin.current) navigate(resolveReturnUrl(), { replace: true });
+    if (isAuthed && !verifyingBinding && !cdsSsoResult && !completingLogin.current) navigate(resolveReturnUrl(), { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthed, navigate]);
+  }, [isAuthed, navigate, verifyingBinding]);
 
   useEffect(() => {
     if (searchParams.has('cdsChecked')) {
@@ -179,8 +186,9 @@ export default function LoginPage() {
         setSsoOptions(res.success ? res.data.items : []);
         setPasswordLoginDisabled(res.success ? res.data.passwordLoginDisabled : false);
         const options = res.success ? res.data : null;
-        return isCdsHostedLoginReady(options?.cdsEnabled === true, options?.cdsProjectStatusUrl).then((ready) => {
+        return getCdsHostedLoginStatus(options?.cdsEnabled === true, options?.cdsProjectStatusUrl).then(({ enabled: ready, panelBinding }) => {
           if (!alive) return;
+          setCdsPanelBinding(panelBinding);
           setCanRecheckCds(Boolean(ready && options?.cdsProjectStatusUrl && returnedFromLogin.current));
           if (!ready || !options?.cdsProjectStatusUrl) {
             setCdsEnabled(ready);
@@ -203,6 +211,7 @@ export default function LoginPage() {
           setSsoOptions([]);
           setCanRecheckCds(false);
           setCdsEnabled(false);
+          setCdsPanelBinding(false);
           setPasswordLoginDisabled(false);
         }
       });
@@ -218,6 +227,24 @@ export default function LoginPage() {
       next.delete('cdsSso');
       navigate(`/login${next.size ? `?${next}` : ''}`, { replace: true });
     };
+
+    if (cdsSsoResult === 'choose') {
+      let alive = true;
+      void getHostedProjectAccounts().then((response) => {
+        if (!alive) return;
+        if (response.success && response.data.accounts.length) {
+          setProjectAccounts(response.data.accounts);
+        } else {
+          setError('账号选择已失效，请重新登录。');
+          stripCdsResult();
+        }
+      }).catch(() => {
+        if (!alive) return;
+        setError('暂时无法读取已绑定账号，请重新登录。');
+        stripCdsResult();
+      });
+      return () => { alive = false; };
+    }
 
     if (cdsSsoResult !== 'complete') {
       setError(CDS_SSO_ERRORS.get(cdsSsoResult) || 'CDS 登录失败，请重新登录。');
@@ -443,12 +470,56 @@ export default function LoginPage() {
     setResetError(null);
   };
 
+  async function chooseProjectAccount(accountId: string) {
+    if (selectingProjectAccount.current) return;
+    selectingProjectAccount.current = true;
+    setSsoLoading(true);
+    try {
+      const response = await selectHostedProjectAccount(accountId);
+      if (response.success) {
+        const next = new URLSearchParams(searchParams);
+        next.set('cdsSso', 'complete');
+        navigate('/login?' + next, { replace: true });
+        return;
+      }
+      setError('账号选择已失效，请重新登录。');
+    } catch {
+      setError('暂时无法验证此账号，请重新登录。');
+    } finally {
+      selectingProjectAccount.current = false;
+      setSsoLoading(false);
+    }
+    cancelProjectAccountChoice();
+  }
+
+  function cancelProjectAccountChoice() {
+    setProjectAccounts(null);
+    const next = new URLSearchParams(searchParams);
+    next.delete('cdsSso');
+    navigate('/login?' + next, { replace: true });
+  }
+
+  const choosingProjectAccount = cdsSsoResult === 'choose';
   const busy = loading || ssoLoading || resetLoading;
   return (
     <div className={`cinema-login ${cinematic ? 'is-companion' : 'is-standard'}`} data-busy={busy} data-phase={busy ? 'verifying' : 'idle'}>
       {cinematic && <ConsciousnessScene stillLogin />}
-      <main className="cinema-login-center" aria-label={showResetPassword ? '设置新密码' : '登录 MAP'}>
-        {!showResetPassword ? (
+      <main className="cinema-login-center" aria-label={choosingProjectAccount ? '选择项目账号' : showResetPassword ? '设置新密码' : '登录 MAP'}>
+        {choosingProjectAccount ? (
+          <LoginForm title="选择项目账号">
+            <div className="grid gap-2" aria-busy={projectAccounts === null || ssoLoading}>
+              {projectAccounts === null && <p role="status">正在读取已绑定账号…</p>}
+              {projectAccounts?.map((account) => (
+                <button key={account.id} type="button" className="login-sso" disabled={ssoLoading}
+                  onClick={() => void chooseProjectAccount(account.id)}>
+                  {account.displayName && account.displayName !== account.username
+                    ? account.displayName + ' · ' + account.username : account.username}
+                </button>
+              ))}
+              <button type="button" className="login-back" disabled={ssoLoading} onClick={cancelProjectAccountChoice}>取消</button>
+            </div>
+          </LoginForm>
+        ) : !showResetPassword ? (
           <LoginCard
             username={username}
             password={password}
@@ -457,8 +528,9 @@ export default function LoginPage() {
             canSubmit={canSubmit}
             rememberUsername={rememberUsername}
             ssoOptions={ssoOptions}
-            cdsEnabled={cdsEnabled}
-            canRecheckCds={canRecheckCds}
+            cdsEnabled={cdsEnabled && !verifyingBinding}
+            cdsPanelBinding={cdsPanelBinding}
+            canRecheckCds={canRecheckCds && !verifyingBinding}
             ssoLoading={ssoLoading}
             passwordLoginDisabled={passwordLoginDisabled}
             // 给 SSO 的必须是带 fragRef 的那份：它会被拼进外部地址。
@@ -467,6 +539,7 @@ export default function LoginPage() {
             onUsernameChange={setUsername}
             onPasswordChange={setPassword}
             onRememberChange={setRememberUsername}
+            onCancelVerification={verifyingBinding ? () => navigate(resolveReturnUrl(), { replace: true }) : undefined}
             onSubmit={onSubmit}
           />
         ) : (
@@ -583,6 +656,7 @@ interface LoginCardProps {
   rememberUsername: boolean;
   ssoOptions: SsoLoginOption[];
   cdsEnabled: boolean;
+  cdsPanelBinding: boolean;
   canRecheckCds: boolean;
   ssoLoading: boolean;
   passwordLoginDisabled: boolean;
@@ -591,6 +665,7 @@ interface LoginCardProps {
   onUsernameChange: (v: string) => void;
   onPasswordChange: (v: string) => void;
   onRememberChange: (v: boolean) => void;
+  onCancelVerification?: () => void;
   onSubmit: () => void;
 }
 
@@ -603,6 +678,7 @@ function LoginCard({
   rememberUsername,
   ssoOptions,
   cdsEnabled,
+  cdsPanelBinding,
   canRecheckCds,
   ssoLoading,
   passwordLoginDisabled,
@@ -611,11 +687,14 @@ function LoginCard({
   onUsernameChange,
   onPasswordChange,
   onRememberChange,
+  onCancelVerification,
   onSubmit,
 }: LoginCardProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
-  const hasSso = cdsEnabled || canRecheckCds || ssoOptions.length > 0;
+  const panelOwnsCdsLogin = cdsEnabled && cdsPanelBinding && !passwordLoginDisabled;
+  const showCdsLogin = cdsEnabled && !panelOwnsCdsLogin;
+  const hasSso = showCdsLogin || canRecheckCds || ssoOptions.length > 0;
   const cdsHref = `${api.auth.cdsStart()}?${new URLSearchParams({ returnUrl })}`;
   const buildSsoHref = (option: SsoLoginOption) => {
     if (!option.baseUrl || !option.appCode || !option.redirectUri) return '#';
@@ -646,8 +725,11 @@ function LoginCard({
     }
   };
   return (
-    <LoginForm title="登录 MAP">
+    <LoginForm title={onCancelVerification ? '验证当前 MAP 账号' : '登录 MAP'}>
       {passwordLoginDisabled && <p className="cinema-form-description">使用企业单点登录</p>}
+      {panelOwnsCdsLogin && !ssoLoading && (
+        <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector />
+      )}
 
       {/* Form */}
       <div className="mt-7 grid gap-4">
@@ -738,8 +820,8 @@ function LoginCard({
           <div>
             <div className="grid gap-2">
               {!passwordLoginDisabled && <p className="text-center text-[12px] text-token-muted">或</p>}
-              {cdsEnabled && (
-                <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry aria-disabled={ssoLoading} className="login-sso">
+              {showCdsLogin && (
+                <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry data-cds-project-account-selector aria-disabled={ssoLoading} className="login-sso">
                   <Lock className="h-4 w-4" /> 一键登录
                 </a>
               )}
@@ -764,7 +846,7 @@ function LoginCard({
                   </a>
                 );
               })}
-              {cdsEnabled && (
+              {showCdsLogin && (
                 <a href={ssoLoading ? undefined : `${cdsHref}&switchAccount=true`} aria-disabled={ssoLoading} className="login-back">
                   切换 CDS 账号
                 </a>
@@ -779,7 +861,12 @@ function LoginCard({
           </div>
         )}
 
-        {!passwordLoginDisabled && (
+        {onCancelVerification && (
+          <button type="button" className="login-back" disabled={loading || ssoLoading} onClick={onCancelVerification}>
+            返回原页面
+          </button>
+        )}
+        {!passwordLoginDisabled && !onCancelVerification && (
           <div>
             <details className="login-help">
               <summary className="cursor-pointer">首次管理员登录帮助</summary>

@@ -108,7 +108,7 @@ function ProjectPolicyForm({ project, issuer, onSaved }: { project: ProjectOptio
       await onSaved();
     } catch (error) {
       setMessage(error instanceof ApiError && (error.status === 401 || error.status === 403)
-        ? '请使用 CDS 系统所有者账号登录后再批准。'
+        ? '请重新登录 CDS 系统所有者账号后再批准。'
         : '无法保存。请核对登录服务和站内路径，然后重试。');
     } finally {
       setBusy(false);

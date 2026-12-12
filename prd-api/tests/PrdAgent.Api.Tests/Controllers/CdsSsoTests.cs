@@ -14,6 +14,7 @@ using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Controllers;
 using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Tests.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Security;
@@ -208,7 +209,7 @@ public sealed class CdsSsoTests
     public async Task ExchangeAuditPreservesProtocolFailureWithoutSensitiveValues()
     {
         const string sensitive = "fixture-sensitive-token";
-        const string json = "{\"error\":\"invalid_grant\",\"error_description\":\"fixture-sensitive-token\",\"sub\":null,\"access_token\":\"fixture-sensitive-token\"}";
+        const string json = "{\"error\":\"invalid_grant\",\"error_description\":\"fixture-sensitive-token\",\"sub\":null,\"preferred_username\":\"fixture-local-user\",\"access_token\":\"fixture-sensitive-token\"}";
         var config = Configuration(ReturnUri);
         var writer = new Mock<IMiduoPlanetSsoAuditWriter>();
         writer.Setup(w => w.BeginAsync(It.IsAny<ApiRequestLog>())).ReturnsAsync(true);
@@ -230,6 +231,8 @@ public sealed class CdsSsoTests
         Assert.DoesNotContain(sensitive, evidence.RequestBody!);
         using var audit = JsonDocument.Parse(evidence.ResponseBody!);
         var fields = audit.RootElement.GetProperty("upstreamResponse").GetProperty("fields");
+        Assert.Equal("present", fields.GetProperty("preferred_username").GetProperty("state").GetString());
+        Assert.DoesNotContain("fixture-local-user", evidence.ResponseBody!);
         Assert.Equal("null", fields.GetProperty("sub").GetProperty("state").GetString());
         Assert.Equal("missing", fields.GetProperty("id_token").GetProperty("state").GetString());
     }
@@ -291,6 +294,75 @@ public sealed class CdsSsoTests
         Assert.Equal(StatusCodes.Status403Forbidden, result.StatusCode);
         jwt.VerifyNoOtherCalls();
         sessions.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task CurrentCdsSubjectCanChooseMultipleAccountsOnlyWithinItsSite()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION")))
+            throw new InvalidOperationException("Specify the isolated MongoDB test instance.");
+
+        await using var mongo = await RunMongoFixture.CreateAsync("cds_account_link");
+        var settings = CdsSsoSettings.Read(Configuration(ReturnUri));
+        var protection = new EphemeralDataProtectionProvider();
+        var authorized = true;
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient(new FixtureHandler(request =>
+        {
+            var body = request.RequestUri!.AbsolutePath switch
+            {
+                "/api/oidc/.well-known/openid-configuration" => JsonSerializer.Serialize(new
+                {
+                    issuer = Issuer,
+                    authorization_endpoint = Issuer + "/auth",
+                    token_endpoint = Issuer + "/token",
+                    userinfo_endpoint = Issuer + "/userinfo",
+                    jwks_uri = Issuer + "/jwks"
+                }),
+                "/api/oidc/jwks" => "{\"keys\":[]}",
+                "/api/oidc/userinfo" when authorized => "{\"sub\":\"linked-cds-subject\"}",
+                _ => "{}"
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json")
+            };
+        })));
+        var client = new CdsSsoClient(settings, factory.Object);
+        var sessions = new CdsSsoSessions(settings, client, mongo.Db, protection);
+        var first = new CdsSsoDelegation("linked-cds-subject", "map-editor", "fixture", DateTime.UtcNow.AddMinutes(5));
+        var second = first with { LocalAccount = "map-reviewer" };
+        var ct = CancellationToken.None;
+
+        Assert.Equal(CdsSsoSessions.BindingResult.Linked, await sessions.BindAsync(first, ct));
+        Assert.Equal(CdsSsoSessions.BindingResult.Linked, await sessions.BindAsync(second, ct));
+        Assert.Equal(CdsSsoSessions.BindingResult.Linked, await sessions.BindAsync(second, ct));
+        Assert.Equal(new[] { "map-editor", "map-reviewer" }, await sessions.BoundAccountsAsync(first.Subject, ct));
+        Assert.True(await sessions.HasBindingAsync(second.LocalAccount, ct));
+        Assert.Equal(first.LocalAccount, await sessions.ResolveLocalAccountAsync(first.Subject, ct));
+
+        await sessions.RememberAccountAsync(second.Subject, second.LocalAccount, ct);
+        Assert.Equal(second.LocalAccount, await sessions.ResolveLocalAccountAsync(first.Subject, ct));
+        await sessions.RememberAccountAsync(second.Subject, "unbound-user", ct);
+        Assert.Equal(second.LocalAccount, await sessions.ResolveLocalAccountAsync(first.Subject, ct));
+        Assert.True(await sessions.IsAuthorizedAsync(first, ct));
+        Assert.False(await sessions.IsAuthorizedAsync(first with { LocalAccount = "unbound-user" }, ct));
+
+        var otherSite = new CdsSsoSessions(settings with { ClientId = "cds-site:another-preview" },
+            client, mongo.Db, protection);
+        Assert.Empty(await otherSite.BoundAccountsAsync(first.Subject, ct));
+        Assert.Empty(await sessions.BoundAccountsAsync("another-subject", ct));
+
+        var pendingKey = CdsSsoSessions.SessionKey("fixture-choice");
+        var choice = first with { LocalAccount = "" };
+        Assert.True(await sessions.AddAsync(pendingKey, choice, ct));
+        Assert.Equal(choice, await sessions.ReadPendingAsync(pendingKey, ct));
+        Assert.Equal(choice, await sessions.RedeemAsync(pendingKey, ct));
+        Assert.Null(await sessions.RedeemAsync(pendingKey, ct));
+
+        authorized = false;
+        Assert.False(await sessions.IsAuthorizedAsync(first, ct));
     }
 
     private static IConfiguration Configuration(string redirectUri) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

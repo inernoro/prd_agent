@@ -110,7 +110,7 @@ public sealed class CdsSsoClient
             ["client_id"] = _settings.ClientId,
             ["redirect_uri"] = _settings.RedirectUri!.AbsoluteUri,
             ["response_type"] = "code",
-            ["scope"] = "openid",
+            ["scope"] = flow.PanelBinding ? "openid profile" : "openid",
             ["state"] = flow.State,
             ["nonce"] = flow.Nonce,
             ["code_challenge"] = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(flow.Verifier))),
@@ -158,7 +158,7 @@ public sealed class CdsSsoClient
         if (identity?.Subject != subject) return null;
 
         return new(subject, tokens.AccessToken,
-            startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)));
+            startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)), identity.PreferredUsername);
     }
 
     internal async Task<CdsSsoIdentity?> GetIdentityAsync(string accessToken, CancellationToken ct)
@@ -242,11 +242,12 @@ public sealed class CdsSsoClient
 }
 
 internal sealed record CdsSsoFlow(string State, string Nonce, string Verifier, string SessionProof, string ReturnUrl,
-    string? BindingUser = null, string? BindingSession = null);
-internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, DateTime ExpiresAt);
-internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject);
+    string? BindingUser = null, string? BindingSession = null, bool PanelBinding = false, bool ChooseProjectAccount = false);
+internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, DateTime ExpiresAt, string? PreferredUsername = null);
+internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject,
+    [property: JsonPropertyName("preferred_username")] string? PreferredUsername = null);
 internal sealed record CdsSsoDelegation(string Subject, string LocalAccount, string AccessToken, DateTime ExpiresAt,
-    string? BindingSession = null);
+    string? BindingSession = null, string? CdsAccountName = null);
 
 
 internal sealed record CdsSsoBindingProof(string UserId, string SessionKey)

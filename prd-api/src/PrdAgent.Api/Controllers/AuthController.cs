@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using PrdAgent.Api.Extensions;
@@ -265,6 +267,17 @@ public class AuthController : ControllerBase
         var tokenVersion = await _authSessionService.GetTokenVersionAsync(user.UserId, ct);
         var (sessionKey, refreshToken) = await _authSessionService.CreateRefreshSessionAsync(user.UserId, ct);
         var accessToken = _jwtService.GenerateAccessToken(user, ct, sessionKey, tokenVersion);
+        if (ct == "admin" && user.UserType == UserType.Human && !user.MustResetPassword
+            && HttpContext?.RequestServices?.GetService<CdsSsoSettings>() is { IsProjectClient: false } cds
+            && cds.IsForRequest(Request) && Request.Headers.Origin.ToString() == cds.RedirectUri!.GetLeftPart(UriPartial.Authority)
+            && HttpContext.RequestServices.GetService<IDataProtectionProvider>() is { } bindingProtection)
+        {
+            try { CdsSsoBindingProof.Record(Response, bindingProtection, cds, user.UserId, sessionKey); }
+            catch (Exception ex) when (ex is CryptographicException or InvalidOperationException)
+            {
+                _logger.LogWarning("CDS account binding proof unavailable ({Reason})", ex.GetType().Name);
+            }
+        }
 
         var avatarUrl = AvatarUrlBuilder.Build(_cfg, user);
 
