@@ -5699,6 +5699,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
     markTiming(live ? 'liveDockerReconcile' : 'liveSkipped');
 
+    // 估时只依赖项目的两组样本。同一份列表每项目只计算一次，重算列表时读取新样本。
+    const estimatesByProject = new Map<string, ReturnType<typeof stateService.getBranchDeployEstimate>>();
+
     // Fetch latest commit subject + short SHA for each branch + 计算 v3 previewSlug
     // 让 dashboard 前端不再自己拼 URL（避免又出现"代码改了文档没跟上"），
     // 公式由 cds/src/services/preview-slug.ts 唯一控制。
@@ -5716,7 +5719,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
         );
         // 2026-06-20：随分支下发两种模式的历史中位预计耗时，分支卡片在
         // 构建中据此展示"预计 MM:SS（近 N 次中位值）"，无需额外请求。
-        const deployEstimate = stateService.getBranchDeployEstimate(b.projectId || 'default');
+        const projectId = b.projectId || 'default';
+        let deployEstimate = estimatesByProject.get(projectId);
+        if (!deployEstimate) {
+          deployEstimate = stateService.getBranchDeployEstimate(projectId);
+          estimatesByProject.set(projectId, deployEstimate);
+        }
         if (!live) {
           const derivedAi = aiActivityByBranch.get(b.id);
           return {

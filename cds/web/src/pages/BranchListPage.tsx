@@ -894,6 +894,38 @@ function branchHasDeployFailure(
   return branch.status === 'error' || failedLiveServices(branch, projectProfileIds).length > 0;
 }
 
+export function sortBranchList(
+  branches: readonly BranchSummary[],
+  activeTagFilter: string | null,
+  projectProfileIds: ReadonlySet<string> | null,
+): BranchSummary[] {
+  const filtered = activeTagFilter
+    ? branches.filter((b) => (b.tags || []).includes(activeTagFilter))
+    : branches;
+  if (filtered.length < 2) return filtered.slice();
+
+  // 和页头、卡片共用失败判据。先按标签筛选，每个可见分支只扫描一次服务，每个时间字段只解析一次。
+  const isErrored = (b: BranchSummary): boolean => branchHasDeployFailure(b, projectProfileIds);
+  const timestamp = (value?: string) => value ? Date.parse(value) || 0 : 0;
+  return filtered.map((branch) => ({
+    branch,
+    rank: branchSortRank(branch.branch),
+    failed: isErrored(branch) ? 1 : 0,
+    favorite: branch.isFavorite ? 1 : 0,
+    activity: Math.max(
+      timestamp(branch.lastPushAt),
+      timestamp(branch.lastAccessedAt),
+      timestamp(branch.lastDeployAt),
+      timestamp(branch.createdAt),
+    ),
+  })).sort((left, right) =>
+    left.rank - right.rank
+    || right.failed - left.failed
+    || right.favorite - left.favorite
+    || right.activity - left.activity,
+  ).map(({ branch }) => branch);
+}
+
 function deployFailureMessage(branch: BranchSummary | undefined, projectProfileIds: ReadonlySet<string> | null): string {
   if (!branch) return '';
   const failedServices = failedLiveServices(branch, projectProfileIds);
@@ -2667,30 +2699,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       && service.status !== 'restarting'
     )).length
   ), 0), [branches]);
-  const sortedBranches = useMemo(() => {
-    const score = (branch: BranchSummary) => Math.max(
-      Date.parse(branch.lastPushAt || '') || 0,
-      Date.parse(branch.lastAccessedAt || '') || 0,
-      Date.parse(branch.lastDeployAt || '') || 0,
-      Date.parse(branch.createdAt || '') || 0,
-    );
-    // 2026-05-04 排序优先级:失败/异常 > 收藏 > 最近活跃。失败分支必须置顶,
-    // 否则 14 个分支卡均权重渲染,异常分支淹没,接班场景要肉眼扫一遍。
-    // 与页头「出错需要处理」、卡片出错呈现同一判据：单服务失败（分支仍 running）也要置顶（Codex P2，PR #1646）。
-    const isErrored = (b: BranchSummary): boolean => branchHasDeployFailure(b, projectProfileIds);
-    // 标签过滤:activeTagFilter 不为空时,只保留 tags 包含该标签的分支
-    const filtered = activeTagFilter
-      ? branches.filter((b) => (b.tags || []).includes(activeTagFilter))
-      : branches;
-    return filtered.slice().sort((left, right) => {
-      const leftRank = branchSortRank(left.branch);
-      const rightRank = branchSortRank(right.branch);
-      if (leftRank !== rightRank) return leftRank - rightRank;
-      if (isErrored(left) !== isErrored(right)) return isErrored(left) ? -1 : 1;
-      if (!!left.isFavorite !== !!right.isFavorite) return left.isFavorite ? -1 : 1;
-      return score(right) - score(left);
-    });
-  }, [branches, activeTagFilter, projectProfileIds]);
+  const sortedBranches = useMemo(
+    () => sortBranchList(branches, activeTagFilter, projectProfileIds),
+    [branches, activeTagFilter, projectProfileIds],
+  );
   // 所有已存在的标签集合(去重 + 排序),用于过滤 chip 自动消失等逻辑
   const allTags = useMemo(() => {
     const set = new Set<string>();
