@@ -2900,6 +2900,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         | 'composeSource'
         | 'openDesignWorkspaceVersions'
         | 'hostedSso'
+        | 'productionHostedSso'
       >
     >,
     context: ProjectIdentityActor = { actor: 'unknown' },
