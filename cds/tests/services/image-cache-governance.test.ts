@@ -63,8 +63,10 @@ elif a[:2]==['image','ls']:
 elif a[:2]==['ps','-aq']:sys.stdout.write(chr(10).join(r['Id'] for r in v['containers']))
 elif a[:2]==['image','inspect']:
  if a[2:] == [v.get('slowImageIdentity')]:time.sleep(4)
+ if a[2:] == [v.get('rejectInspect')]:print('daemon unavailable',file=sys.stderr);sys.exit(1)
  if v.get('removed') and v.get('rejectPostRemovalInspect'):print('daemon unavailable',file=sys.stderr);sys.exit(1)
  rows=[r for r in v['images'] if any(q in [r['Id'],*r['RepoTags'],*r['RepoDigests']] for q in a[2:])]
+ if len(a)==3 and a[2] in v.get('inspectOverrides',{}):rows=[v['inspectOverrides'][a[2]]]
  if not rows and len(a)==3:print('Error response from daemon: No such image: '+a[2],file=sys.stderr);sys.exit(1)
  print(json.dumps(rows))
 elif a[0]=='inspect':print(json.dumps([r for r in v['containers'] if r['Id'] in a[1:]]))
@@ -86,6 +88,12 @@ else:sys.exit(2)
   const born = () => { request({ action: 'publish', references: [] });const pin = request({ action: 'prepare', image: 'registry.example/test:old', peakBytes: 1024 });values.images = [image()];save();request({ action: 'confirm', token: pin.token });request({ action: 'publish', references: [], nowMs: now + 600001 }); };
   const reconcile = () => request({ action: 'reconcile', targetIdentities: [id], registryProofs: { [digest]: { manifest: { config: { digest: id } }, verifiedAt: Date.now() } } });
   return { root, request, invocation, image, born, reconcile, save, values, calls };
+}
+function idleProof(engine: string | null) {
+  return IMAGE_CACHE_PROGRAM.replace('def settle_preboot_capacity(pull,boot):',
+    `def verified_docker_host_boot_ms():return 1000
+def verified_idle_pull_runtime():return ${engine === null ? 'None' : JSON.stringify(engine)}
+def settle_preboot_capacity(pull,boot):`);
 }
 describe('image ID governance native protocol with a simulated Docker CLI', () => {
   it('accepts a socket-activated daemon only when dockerd holds the exact kernel listener', () => {
@@ -132,6 +140,51 @@ def docker_summary(endpoint):`);
       { image, reservedBytesEstimate: 2048 },
       { image, reservedBytesEstimate: 4096 },
     ]);
+  });
+  it('reconciles overdue bytes only after two consistent host idle samples and preserves references', () => {
+    const f = fixture();
+    const catalog = path.join(f.root, 'catalog');
+    const timed = 'registry.example/test:timed', lost = 'registry.example/test:lost', legacy = 'registry.example/test:legacy';
+    const reserve = (image: string, extra = {}) => f.request({ action: 'prepare', image, nativePull: true, peakBytes: 1024, ...extra });
+    const timeout = reserve(timed);
+    f.values.pullDelay = 0.25;
+    f.save();
+    expect(f.request({ action: 'execute-pull', image: timed, token: timeout.token, pullTimeoutMs: 20 }).recorded).toBe(false);
+    const missing = reserve(lost);
+    f.values.pullDelay = 0;
+    f.values.pullImage = f.image([lost]);
+    f.save();
+    expect(f.request({ action: 'execute-pull', image: lost, token: missing.token, pullTimeoutMs: 2_000 }).recorded).toBe(true);
+    fs.unlinkSync(path.join(catalog, 'pull-receipt-' + missing.token));
+    reserve(legacy, { nativePull: false });
+    reserve('registry.example/test:foreign', { instanceId: 'master-b' });
+    reserve('registry.example/test:fresh', { nowMs: now + 690_000 });
+    const settle = (offset: number) => f.request({ action: 'settle-pulls', nowMs: now + offset }, undefined, idleProof('test-engine'));
+    expect(settle(700_000).settled).toEqual([]);
+    expect(settle(710_000).settled).toEqual([]);
+    expect(f.request({}).pullBudget.reservedBytes).toBe(5 * 1024);
+    const { settled } = settle(770_000);
+    expect(settled).toHaveLength(3);
+    expect(settled).toEqual(expect.arrayContaining([timed, lost, legacy].map(image => expect.objectContaining({
+      image, outcome: 'host-idle-ended-write', referenceRetained: true, reservedBytesEstimate: 1024,
+    }))));
+    expect(settle(840_000).settled).toEqual([]);
+    const state = JSON.parse(fs.readFileSync(path.join(catalog, 'images.json'), 'utf8'));
+    expect(state.images).toEqual({});
+    expect(f.request({}).pullBudget.reservedBytes).toBe(2 * 1024);
+    for (const image of [timed, lost, legacy]) {
+      expect(Object.values(state.pulls)).toContainEqual(expect.objectContaining({ image, reserveBytes: 0, capacitySettledAt: expect.any(Number) }));
+    }
+  }, 15_000);
+  it.each([null, 'different-engine'])('does not bridge interrupted or changed host idle evidence (%s)', engine => {
+    const f = fixture();
+    f.request({ action: 'prepare', image: 'registry.example/test:legacy', peakBytes: 1024 });
+    const settle = (offset: number, identity: string | null) =>
+      f.request({ action: 'settle-pulls', nowMs: now + offset }, undefined, idleProof(identity)).settled;
+    expect(settle(700_000, 'test-engine')).toEqual([]);
+    expect(settle(770_000, engine)).toEqual([]);
+    expect(settle(840_000, 'test-engine')).toEqual([]);
+    expect(f.request({}).pullBudget.reservedBytes).toBe(1024);
   });
   it('stops the verified expired Docker client after its native caller is killed, while preserving unknown bytes', async () => {
     const f = fixture();
@@ -481,6 +534,89 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     expect(f.request({ budgetBytes: 8192 }).pullBudget.reservedBytes).toBe(4096);
     expect(f.request({ ...request, image: 'registry.example/test:healthy' }).token).toBeTruthy();
   });
+  it('pins the verified digest of an explicitly allowed overdue fallback without ownership or new transfer', () => {
+    const f = fixture(), revision = 'e'.repeat(40), image = 'registry.example/test:branch-main';
+    const request = { action: 'prepare', image, nativePull: true, forceNew: true, peakBytes: 4096 };
+    const { token } = f.request(request);
+    f.values.pullDelay = 0.25;
+    f.save();
+    expect(f.request({ action: 'execute-pull', image, token, pullTimeoutMs: 20 }).recorded).toBe(false);
+    const ledger = () => JSON.parse(fs.readFileSync(path.join(f.root, 'catalog', 'images.json'), 'utf8'));
+    const historical = ledger().pulls[token];
+    const labels = { 'org.opencontainers.image.revision': revision };
+    f.values.images = [{ ...f.image([image]), RepoDigests: [digest, digest.replace('/test@', '/other@')],
+      Config: { Env: ['PRIVATE=value'], Labels: { ...labels, private: 'value' } } }];
+    f.save();
+    const later = { ...request, nowMs: now + 700_000 };
+    expect(f.request({ ...request, allowPendingFallback: true })).toEqual({ awaitingPullResult: true });
+    expect(f.request(later)).toEqual({ awaitingPullResult: true });
+    const offset = fs.readFileSync(f.calls, 'utf8').length;
+    expect(f.request({ ...later, allowPendingFallback: true })).toEqual({
+      confirmedImage: { Id: id, RepoDigests: [digest], Os: 'linux', Architecture: 'amd64', Config: { Labels: labels } },
+    });
+    const calls = fs.readFileSync(f.calls, 'utf8').slice(offset).trim().split('\n').map(line => JSON.parse(line));
+    expect(calls.filter(row => row[0] === 'image' || row[0] === 'pull')).toEqual([
+      ['image', 'inspect', image], ['image', 'inspect', digest],
+    ]);
+    expect(f.request({ ...later, allowPendingFallback: true })).toHaveProperty('confirmedImage.Id', id);
+    const after = ledger();
+    expect(after.pulls[token]).toEqual(historical);
+    expect(Object.keys(after.pulls)).toHaveLength(2);
+    expect(after.images).toEqual({});
+    expect(Object.values(after.pulls)).toContainEqual(expect.objectContaining({
+      image: digest, identity: id, confirmed: true, reserveBytes: 0,
+    }));
+    expect(f.request({}).pullBudget.reservedBytes).toBe(4096);
+  });
+  it('does not reuse an overdue tag with a concurrent reservation, or a pending immutable reference', () => {
+    const f = fixture(), image = 'registry.example/test:branch-main';
+    const request = { action: 'prepare', image, nativePull: true, forceNew: true, peakBytes: 4096 };
+    const { token } = f.request(request);
+    f.request({ ...request, image: digest });
+    const ledgerPath = path.join(f.root, 'catalog', 'images.json');
+    const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+    ledger.pulls['9'.repeat(32)] = { ...ledger.pulls[token], instanceId: 'other-master', createdAt: now + 650_000 };
+    fs.writeFileSync(ledgerPath, JSON.stringify(ledger));
+    f.values.images = [{ ...f.image([image]), Config: { Labels: { 'org.opencontainers.image.revision': 'e'.repeat(40) } } }];
+    f.save();
+    const retry = { ...request, allowPendingFallback: true, nowMs: now + 700_000 };
+    expect(f.request(retry)).toEqual({ awaitingPullResult: true });
+    expect(f.request({ ...retry, image: digest })).toEqual({ awaitingPullResult: true });
+    expect(JSON.parse(fs.readFileSync(ledgerPath, 'utf8')).pulls).toEqual(ledger.pulls);
+  });
+  it('holds an overdue fallback if the tag or unique repository digest cannot be verified', () => {
+    const f = fixture(), image = 'registry.example/test:branch-main';
+    const request = { action: 'prepare', image, nativePull: true, forceNew: true, peakBytes: 4096 };
+    f.request(request);
+    const retry = () => f.request({ ...request, allowPendingFallback: true, nowMs: now + 700_000 });
+    const pending = { awaitingPullResult: true };
+    const valid = { ...f.image([image]), Config: { Labels: { 'org.opencontainers.image.revision': 'e'.repeat(40) } } };
+    expect(retry()).toEqual(pending);
+    for (const change of [
+      { RepoDigests: [] }, { RepoDigests: [digest.replace('/test@', '/other@')] },
+      { RepoDigests: [digest, 'registry.example/test@' + id] }, { Config: { Labels: {} } },
+      { Architecture: 'arm64' }, { Os: 'windows' }, { Config: { Labels: 'invalid' } },
+    ]) {
+      f.values.images = [{ ...valid, ...change }];
+      f.save();
+      expect(retry()).toEqual(pending);
+    }
+    f.values.images = [valid];
+    f.values.rejectInspect = digest;
+    f.save();
+    expect(retry()).toEqual(pending);
+    delete f.values.rejectInspect;
+    for (const change of [
+      { Id: 'sha256:' + 'f'.repeat(64) }, { RepoDigests: [] }, { Architecture: 'arm64' }, { Os: 'windows' },
+      { Config: { Labels: { 'org.opencontainers.image.revision': 'f'.repeat(40) } } },
+    ]) {
+      f.values.inspectOverrides = { [digest]: { ...valid, ...change } };
+      f.save();
+      expect(retry()).toEqual(pending);
+    }
+    expect(f.request({}).pullBudget.reservedBytes).toBe(4096);
+    expect(fs.readFileSync(f.calls, 'utf8')).not.toContain('["pull"');
+  }, 15_000);
   it('replays a durable completion across a CDS interruption before the local image can be inspected', () => {
     const f = fixture(), image = 'registry.example/test:old';
     const pin = f.request({ action: 'prepare', image, nativePull: true, peakBytes: 4096 });
