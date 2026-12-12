@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { EXPERIENCE_TRACE_QUERY, experienceResource, experienceStream,
   type BrowserExperience, type ExperienceRoute } from '../../../src/shared/experience-diagnostics';
+import { enqueueExperience, resumeExperience } from './experience-outbox';
 import { apiUrl } from '@/lib/api';
 
 const STALL_MS = 5_000;
@@ -9,16 +10,28 @@ const tasks: PerformanceEntry[] = [];
 let observing = false;
 let measuredDocument = false;
 let view: string | undefined;
-let visibleRoute: { route: ExperienceRoute; mark: PageMark } | undefined;
+// An open drawer and its selected tab overlay the route, without another page navigation.
+const surfaces = new Map<PageMark, ExperienceRoute>();
 let lastTaskReport = -10_000;
 
-type PageMark = { start: number; from: 'navigation' | 'route'; done: boolean };
+type PageMark = { id: string; start: number; from: 'navigation' | 'route' | 'action'; done: boolean };
+type PagePhase = Extract<BrowserExperience, {kind: 'page'}>['phase'];
+
+function evidenceBuild(): string | undefined {
+  if (typeof window === 'undefined' || new URLSearchParams(location.search).get('cdsPerf') === '0') return;
+  const build = (window as { __CDS_EVIDENCE_BUILD__?: string }).__CDS_EVIDENCE_BUILD__;
+  if (!build || !/^[0-9a-f]{40}$/.test(build)) return;
+  try {
+    if (sessionStorage.getItem(TRACE_SETTING) === '0') return;
+  } catch { /* Storage restrictions do not affect page readiness. */ }
+  return build;
+}
 
 function tracingEnabled(): boolean {
   const optIn = new URLSearchParams(location.search).get('cdsPerf');
   try {
     if (optIn === '1') sessionStorage.setItem(TRACE_SETTING, '1');
-    if (optIn === '0') sessionStorage.removeItem(TRACE_SETTING);
+    if (optIn === '0') sessionStorage.setItem(TRACE_SETTING, '0');
     return sessionStorage.getItem(TRACE_SETTING) === '1';
   } catch { return optIn === '1'; }
 }
@@ -36,9 +49,10 @@ function observeTasks() {
       tasks.push(...entries);
       const longest = Math.max(0, ...entries.map(task => task.duration));
       const now = performance.now();
-      if (visibleRoute && longest >= 250 && now - lastTaskReport >= 10_000 && document.visibilityState === 'visible') {
+      const current = Array.from(surfaces.entries()).at(-1);
+      if (current && longest >= 250 && now - lastTaskReport >= 10_000 && document.visibilityState === 'visible') {
         lastTaskReport = now;
-        reportPage(visibleRoute.route, visibleRoute.mark, 'long-task', longest);
+        reportPage(current[1], current[0], 'long-task', longest);
       }
       if (tasks.length > 60) tasks.splice(0, tasks.length - 60);
     }).observe({ type: 'longtask', buffered: true });
@@ -46,6 +60,14 @@ function observeTasks() {
 }
 
 function report(sample: BrowserExperience): void {
+  const clientBuild = evidenceBuild();
+  const id = randomId();
+  if (clientBuild && id) {
+    const source = navigator.webdriver ? 'automation' : tracingEnabled() ? 'diagnostic' : 'browser';
+    enqueueExperience({ id, clientBuild, source, sample });
+    return;
+  }
+  if (!tracingEnabled()) return;
   const wire = JSON.stringify(sample);
   const endpoint = apiUrl('/api/client-performance');
   try {
@@ -58,7 +80,8 @@ function report(sample: BrowserExperience): void {
 function resourceTimings(start: number) {
   return (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).flatMap(entry => {
     if (entry.startTime < start || entry.responseEnd < entry.startTime) return [];
-    const url = new URL(entry.name);
+    let url: URL;
+    try { url = new URL(entry.name); } catch { return []; }
     const resource = url.origin === location.origin ? experienceResource(url.pathname) : null;
     return resource ? [{ resource, startMs: entry.startTime - start, endMs: entry.responseEnd - start,
       firstByteMs: entry.responseStart > 0 ? entry.responseStart - entry.startTime : null,
@@ -67,54 +90,103 @@ function resourceTimings(start: number) {
   }).sort((a, b) => b.endMs - a.endMs).slice(0, 8);
 }
 
-export function useExperienceReady(route: ExperienceRoute, visit: string, ready: boolean): void {
+// Two animation frames bracket a paint opportunity. This measures input feedback,
+// not completion of a network operation. Never inspect targets, key values or text.
+function observeInput(route: ExperienceRoute, mark: PageMark, event: Event) {
+  if (Array.from(surfaces.keys()).at(-1) !== mark || !event.isTrusted || document.visibilityState !== 'visible' || !view) return;
+  const documentId = view;
+  const start = event.timeStamp;
+  const action = event.type === 'click' ? 'click' : 'input';
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+    if (document.visibilityState === 'visible') report({
+      kind: 'interaction', view: documentId, visitId: mark.id, route, action,
+      elapsedMs: Math.max(0, performance.now() - start), browserAt: Date.now(),
+    });
+  }));
+}
+
+// Keep the click origin through lazy imports. Matching keys stay in memory only.
+let pendingAction: { route: ExperienceRoute; visit: string; start: number } | undefined;
+export function beginExperience(route: ExperienceRoute, visit: string, start = performance.now()) {
+  pendingAction = { route, visit, start };
+}
+
+export function useExperienceReady(route: ExperienceRoute, visit: string | null, ready: boolean, failed = false): void {
   const mark = useRef<PageMark>();
   useEffect(() => {
-    if (!tracingEnabled()) return;
+    if (visit === null || (!tracingEnabled() && !evidenceBuild())) return;
+    const id = randomId();
+    view ??= randomId();
+    if (!id || !view) return;
+    if (evidenceBuild()) resumeExperience();
     observeTasks();
     const nav = performance.getEntriesByType('navigation')[0];
     const isDocument = !measuredDocument && nav && new URL(nav.name).pathname === location.pathname;
     measuredDocument = true;
-    const info = { start: isDocument ? nav.startTime : performance.now(),
-      from: isDocument ? 'navigation' as const : 'route' as const, done: false };
+    const now = performance.now();
+    const action = pendingAction?.route === route && pendingAction.visit === visit ? pendingAction : undefined;
+    if (action) pendingAction = undefined;
+    const matched = action && action.start <= now && now - action.start <= 60_000 ? action : undefined;
+    const info: PageMark = { id, start: isDocument ? nav.startTime : matched?.start ?? now,
+      from: isDocument ? 'navigation' : matched ? 'action' : 'route', done: document.visibilityState !== 'visible' };
     mark.current = info;
-    visibleRoute = { route, mark: info };
+    surfaces.set(info, route);
+    if (!info.done) reportPage(route, info, 'start');
     const wait = window.setTimeout(() => {
       if (!info.done && document.visibilityState === 'visible') reportPage(route, info, 'waiting');
     }, Math.max(0, STALL_MS - (performance.now() - info.start)));
+    const input = (event: Event) => observeInput(route, info, event);
+    const end = () => {
+      if (info.done) return;
+      info.done = true;
+      reportPage(route, info, document.visibilityState === 'hidden' ? 'hidden' : 'abandoned');
+    };
+    const visibility = () => { if (document.hidden) end(); };
+    window.addEventListener('pagehide', end);
+    document.addEventListener('visibilitychange', visibility);
+    document.addEventListener('click', input, true);
+    document.addEventListener('input', input, true);
     return () => {
+      window.removeEventListener('pagehide', end);
+      document.removeEventListener('visibilitychange', visibility);
+      document.removeEventListener('click', input, true);
+      document.removeEventListener('input', input, true);
       window.clearTimeout(wait);
+      end();
       if (mark.current === info) mark.current = undefined;
-      if (visibleRoute?.mark === info) visibleRoute = undefined;
+      surfaces.delete(info);
     };
   }, [route, visit]);
 
   useEffect(() => {
     const info = mark.current;
-    if (!ready || !info || info.done) return;
-    const frame = window.requestAnimationFrame(() => {
-      info.done = true;
-      if (document.visibilityState === 'visible') reportPage(route, info, 'ready');
+    if ((!ready && !failed) || !info || info.done) return;
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => {
+        if (info.done) return;
+        info.done = true;
+        reportPage(route, info, document.hidden ? 'hidden' : failed ? 'error' : 'ready');
+      });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [route, visit, ready]);
+  }, [route, visit, ready, failed]);
 }
 
-function reportPage(route: ExperienceRoute, mark: PageMark, phase: 'ready' | 'waiting' | 'long-task', observedTask?: number) {
+function reportPage(route: ExperienceRoute, mark: PageMark, phase: PagePhase, observedTask?: number) {
   view ??= randomId();
   if (!view) return;
   const now = performance.now();
   const longTasks = tasks.filter(task => task.startTime + task.duration >= mark.start).map(task => task.duration);
-  report({ kind: 'page', route, phase, view, from: mark.from, browserAt: Date.now(),
+  report({ kind: 'page', route, phase, visitId: mark.id, view, from: mark.from, browserAt: Date.now(),
     longestTaskMs: observedTask ?? (longTasks.length ? Math.max(...longTasks) : null),
     elapsedMs: observedTask ?? now - mark.start,
-    resources: resourceTimings(observedTask === undefined ? mark.start : Math.max(mark.start, now - 10_000)) });
+    resources: phase === 'start' ? [] : resourceTimings(observedTask === undefined ? mark.start : Math.max(mark.start, now - 10_000)) });
 }
 
 export function observeExperienceStream(path: string) {
   const url = new URL(path, location.origin);
   const stream = url.origin === location.origin ? experienceStream(url.pathname) : null;
-  const enabled = stream !== null && tracingEnabled();
+  const enabled = stream !== null && (tracingEnabled() || Boolean(evidenceBuild()));
   if (enabled) view ??= randomId();
   const trace = enabled && view ? randomId() : undefined;
   if (trace) url.searchParams.set(EXPERIENCE_TRACE_QUERY, trace);
