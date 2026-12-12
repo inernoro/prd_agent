@@ -14,6 +14,7 @@ import { isEventStream, resolveFixture } from '../../scripts/fixtures/mobile-lay
 const dist = resolve(process.env.CDS_TEST_DIST || fileURLToPath(new URL('../../web/dist', import.meta.url)));
 const branch = '/api/branches';
 const merged = new Set(), globalEvents = new Set(), errors = [];
+let pendingStartup;
 let resuming = false, replayCount = 0, restored = 0, standalone = 0;
 function branches() {
   const result = structuredClone(resolveFixture(branch));
@@ -47,6 +48,12 @@ const server = createServer(async (req, res) => {
   }
   if (path.startsWith('/api/')) {
     const body = path === branch ? branches() : resolveFixture(path) || {};
+    // Never complete the first tab's startup revalidation. Without cancellation
+    // this can hold an identical GET in a second tab and overwrite resumed data.
+    if (!pendingStartup && path === branch && !searchParams.has('fresh')) {
+      pendingStartup = res;
+      return;
+    }
     if (resuming && path === branch && searchParams.get('fresh') === '1') {
       restored++;
       body.branches[0].branch = 'feature/recovered';
@@ -115,11 +122,16 @@ try {
     pages.push(peer);
     await peer.bringToFront();
     await card(peer).waitFor();
+    if (!i) {
+      for (let n = 0; !pendingStartup && n < 100; n++) await delay(20);
+      assert.ok(pendingStartup, 'expected startup revalidation before hiding first branch tab');
+    }
   }
   await source.bringToFront();
   await link.click();
   await card(source).waitFor();
   await assertActive(source);
+  assert.ok(pendingStartup.destroyed, 'a hidden tab must cancel its pending startup read');
   const start = performance.now();
   await card(source).press('Enter');
   const detail = source.getByRole('dialog', { name: '分支详情' });
