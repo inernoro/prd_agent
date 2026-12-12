@@ -28,7 +28,7 @@ print(json.dumps([idle_engine_profile(a),any(map(idle_engine_profile,invalid)),
 `)).toEqual([true, false, false]);
 });
 
-it('checks the local Docker namespace and requires empty content and lease inventories for snapshotters', () => {
+it('checks the local Docker namespace and rejects busy and incomplete inventories for unknown snapshotters', () => {
   expect(probe(String.raw`
 from types import SimpleNamespace as Row
 info={'Driver':'overlayfs','DriverStatus':[['driver-type','io.containerd.snapshotter.v1']]}
@@ -38,7 +38,7 @@ def check():pass
 with patch.object(os,'stat',return_value=Row(st_mode=stat.S_IFSOCK)),patch.object(subprocess,'run') as run:
  for active,leases,rc in [(b'REF SIZE AGE\n',b'',0),(b'REF SIZE AGE\nitem',b'',0),
                           (b'REF SIZE AGE\n',b'busy',0),(b'',b'',0),(b'REF SIZE AGE\n',b'',1)]:
-  run.side_effect=[Row(stdout=active,returncode=rc),Row(stdout=leases,returncode=0)]
+  run.side_effect=[Row(stdout=leases,returncode=0),Row(stdout=active,returncode=rc)]
   results.append(idle_containerd())
  assert all(c.args[0][1:5]==['--address','/run/example.sock','--namespace','moby'] for c in run.call_args_list)
 print(json.dumps(results))
@@ -53,4 +53,46 @@ client={'boot':pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip
 print(json.dumps([original_client_gone({'clientBirth':{**client,**extra}})
                   for extra in [{},{'scope':'other'},{'start':'23'}]]))
 `)).toEqual([false, false, true]);
+});
+
+it('checks Moby transfer leases separately from permanent container layers and fails closed on active ingestion', () => {
+  expect(probe(String.raw`
+from types import SimpleNamespace as Row
+info={'ServerVersion':'29.3.0','Driver':'overlayfs','DriverStatus':[['driver-type','io.containerd.snapshotter.v1']],
+      'Containerd':{'Address':'/run/example.sock','Namespaces':{'Containers':'moby'}}}
+def check():pass
+def containerd_ingest_closed(address):return closed
+def query(cmd,**kwargs):
+ args=cmd[5:]
+ if args==['leases','list','--quiet']:return Row(stdout=b'active-container',returncode=0)
+ if args==['leases','list','--quiet','labels."moby/prune.images"']:return Row(stdout=leases,returncode=rc)
+ assert args==['content','active']
+ return Row(stdout=active,returncode=0)
+results=[]
+clear=b'REF SIZE AGE\n'
+with patch.object(os,'stat',return_value=Row(st_mode=stat.S_IFSOCK)),patch.object(subprocess,'run',side_effect=query):
+ for leases,rc,active,closed in [(b'',0,clear,False),(b'pull-id',0,clear,True),(b'',1,clear,True),
+                                 (b'',0,clear+b'partial',False),(b'',0,clear+b'partial',True),(b'',0,b'bad',True)]:
+  results.append(idle_containerd())
+ info['ServerVersion']='27.1.0'
+ results.append(idle_containerd())
+print(json.dumps(results))
+`)).toEqual([true, false, false, false, true, false, false]);
+});
+
+it('requires the same local containerd process and no open content writer for interrupted data', () => {
+  expect(probe(String.raw`
+from unittest.mock import MagicMock
+def check():pass
+connection=MagicMock()
+connection.__enter__.return_value.getsockopt.return_value=struct.pack('3i',127,0,0)
+results=[]
+with patch.object(socket,'socket',return_value=connection),patch.object(pathlib.Path,'iterdir',return_value=['fd']):
+ for path,new in [('/run/socket',False),('/data/ingest/ref/data (deleted)',False),('/run/socket',True)]:
+  with patch.object(os,'readlink',side_effect=['/usr/bin/containerd',path]):
+   ids=iter([{'start':13},{'start':14 if new else 13}])
+   def pull_client_birth(pid):return next(ids)
+   results.append(containerd_ingest_closed('/run/example.sock'))
+print(json.dumps(results))
+`)).toEqual([true, false, false]);
 });
