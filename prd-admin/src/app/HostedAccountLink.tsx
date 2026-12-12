@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { completeCdsBinding, getHostedAccountLink, startHostedAccountLink } from '@/services/real/auth';
+import {
+  cancelHostedAccountLink, completeCdsBinding, getHostedAccountConfirmation, getHostedAccountLink, startHostedAccountLink,
+} from '@/services/real/auth';
 import { useAuthStore } from '@/stores/authStore';
 
-type LinkState = 'ready' | 'reauth' | 'linked' | 'busy' | 'hidden';
+type LinkState = 'ready' | 'reauth' | 'linked' | 'busy' | 'confirm' | 'hidden';
 
 const outcomes: Record<string, string> = {
   cancelled: '已取消账号绑定',
@@ -12,8 +14,8 @@ const outcomes: Record<string, string> = {
   unavailable: '暂时无法绑定，请稍后重试',
 };
 
-function publishLink(state: LinkState, account = '', notice = '') {
-  document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state, account, notice } }));
+function publishLink(state: LinkState, account = '', notice = '', cdsAccount = '') {
+  document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state, account, notice, cdsAccount } }));
 }
 
 /** The preview owns the controls. This adapter handles only the project's authenticated calls. */
@@ -22,7 +24,6 @@ export function HostedAccountLink() {
   const authenticated = useAuthStore((state) => state.isAuthenticated);
   const location = useLocation();
   const navigate = useNavigate();
-  const completion = useRef<{ key: string; task: ReturnType<typeof completeCdsBinding> } | null>(null);
   const notice = useRef('');
 
   useEffect(() => {
@@ -36,10 +37,10 @@ export function HostedAccountLink() {
     const result = query.get('cdsPanelBinding');
     let active = true;
     let busy = false;
-    let current: { state: LinkState; account: string } = { state: 'hidden', account: '' };
+    let current: { state: LinkState; account: string; cdsAccount?: string } = { state: 'hidden', account: '' };
     let probe: Promise<void> | undefined;
 
-    function show() { publishLink(current.state, current.account, notice.current); }
+    function show() { publishLink(current.state, current.account, notice.current, current.cdsAccount); }
 
     function refresh() {
       if (probe) return probe;
@@ -89,37 +90,60 @@ export function HostedAccountLink() {
       }
     }
 
-    function onProbe() {
-      if (!busy && !result) void refresh();
+    function finish(message: string) {
+      if (!active) return;
+      notice.current = message;
+      publishLink('hidden', '', message);
+      query.delete('cdsPanelBinding');
+      navigate({ pathname: location.pathname, search: query.toString(), hash: location.hash }, { replace: true });
     }
 
-    if (result) {
-      const key = location.key + ':' + result;
-      if (result === 'complete' && completion.current?.key !== key) {
-        completion.current = { key, task: completeCdsBinding() };
-      }
-      const completed = result === 'complete' ? completion.current?.task : undefined;
-      void Promise.resolve(completed).then((response) => {
+    async function decide(confirm: boolean) {
+      if (busy || result !== 'complete' || current.state !== 'confirm') return;
+      busy = true;
+      try {
+        if (confirm) {
+          const response = await completeCdsBinding();
+          finish(response.success ? 'CDS 账号已绑定' : outcomes.expired);
+        } else {
+          const response = await cancelHostedAccountLink();
+          finish(response.success ? outcomes.cancelled : outcomes.unavailable);
+        }
+      } catch { finish(outcomes.unavailable); }
+    }
+
+    function confirmLink() { void decide(true); }
+    function cancelLink() { void decide(false); }
+    function onProbe() {
+      if (!busy && !result) void refresh();
+      else if (current.state === 'confirm') show();
+    }
+
+    if (result === 'complete') {
+      void getHostedAccountConfirmation().then((response) => {
         if (!active) return;
-        notice.current = result === 'complete'
-          ? response?.success ? 'CDS 账号已绑定' : '绑定已失效，请重新开始'
-          : outcomes[result] ?? outcomes.denied;
-      }).catch(() => {
-        if (active) notice.current = outcomes.unavailable;
-      }).finally(() => {
-        if (!active) return;
-        query.delete('cdsPanelBinding');
-        navigate({ pathname: location.pathname, search: query.toString(), hash: location.hash }, { replace: true });
-      });
+        if (!response.success || !response.data.account || !response.data.cdsAccount) {
+          finish(outcomes.expired);
+          return;
+        }
+        current = { state: 'confirm', ...response.data };
+        show();
+      }).catch(() => finish(outcomes.unavailable));
+    } else if (result) {
+      finish(outcomes[result] ?? outcomes.denied);
     }
 
     document.addEventListener('cds:account-link-probe', onProbe);
     document.addEventListener('cds:account-link-start', start);
+    document.addEventListener('cds:account-link-confirm', confirmLink);
+    document.addEventListener('cds:account-link-cancel', cancelLink);
     document.dispatchEvent(new Event('cds:account-link-client-ready'));
     return () => {
       active = false;
       document.removeEventListener('cds:account-link-probe', onProbe);
       document.removeEventListener('cds:account-link-start', start);
+      document.removeEventListener('cds:account-link-confirm', confirmLink);
+      document.removeEventListener('cds:account-link-cancel', cancelLink);
     };
   }, [epoch, authenticated, location.key, location.pathname, location.search, location.hash, navigate]);
 

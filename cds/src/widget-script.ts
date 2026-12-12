@@ -287,7 +287,8 @@ ${v13PanelSource}
   var siteLoginEntry;
   var siteSignInEnabled=false;
   var siteSignInCheck=0;
-  var projectAccount={state:'hidden',account:'',notice:''};
+  var projectAccount={state:'hidden',account:'',notice:'',cdsAccount:''};
+  var accountConsent=null;
   // 手机上整条徽章压在业务内容上（2026-09-14 稳定冒烟：移动首页底部被分支状态条遮挡）。
   // 窄屏闲置后自动收起，桌面端由用户主动收起。
   var compact=false;
@@ -769,13 +770,50 @@ ${v13PanelSource}
     });
   }
   function probeProjectAccount(){document.dispatchEvent(new Event('cds:account-link-probe'));}
+  function closeAccountConsent(){
+    if(accountConsent){accountConsent.remove();accountConsent=null;}
+  }
+  function updateAccountConsent(){
+    closeAccountConsent();
+    if(projectAccount.state!=='confirm'||!projectAccount.account||!projectAccount.cdsAccount)return;
+    var dialog=document.createElement('dialog');
+    dialog.id='cds-account-confirmation';
+    dialog.setAttribute('aria-labelledby','cds-account-confirmation-title');
+    var style=document.createElement('style');
+    style.textContent='#cds-account-confirmation{position:fixed;inset:0;margin:auto;width:min(25rem,calc(100vw - 2rem));height:fit-content;max-height:calc(100dvh - 2rem);overflow:auto;color-scheme:light dark;color:CanvasText;background:Canvas;border:1px solid GrayText;border-radius:14px;max-width:min(26rem,calc(100vw - 2rem));padding:20px;font:16px system-ui,sans-serif}#cds-account-confirmation::backdrop{background:rgb(0 0 0 / .48)}#cds-account-confirmation h2{font-size:18px;margin:0 0 16px}#cds-account-confirmation p{margin:0 0 10px;overflow-wrap:anywhere}#cds-account-confirmation footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}#cds-account-confirmation button{min-height:44px;padding:0 14px;border:1px solid GrayText;border-radius:8px;background:ButtonFace;color:ButtonText;font:inherit;cursor:pointer}';
+    var title=document.createElement('h2');
+    title.id='cds-account-confirmation-title';
+    title.textContent='确认账号绑定';
+    var projectText=document.createElement('p');
+    projectText.textContent='项目账号 '+projectAccount.account;
+    var cdsText=document.createElement('p');
+    cdsText.textContent='CDS 账号 '+projectAccount.cdsAccount;
+    var actions=document.createElement('footer');
+    function decide(confirm){
+      actions.querySelectorAll('button').forEach(function(button){button.disabled=true;});
+      document.dispatchEvent(new Event(confirm?'cds:account-link-confirm':'cds:account-link-cancel'));
+    }
+    [['取消',false],['确认绑定',true]].forEach(function(action){
+      var button=document.createElement('button');
+      button.type='button';button.textContent=action[0];
+      button.addEventListener('click',function(){decide(action[1]);});
+      actions.append(button);
+    });
+    dialog.addEventListener('cancel',function(event){event.preventDefault();decide(false);});
+    dialog.append(style,title,projectText,cdsText,actions);
+    document.body.append(dialog);
+    accountConsent=dialog;
+    dialog.showModal();
+  }
   function projectAccountChanged(event){
     var next=event.detail;
-    if(!next||!['ready','reauth','linked','busy','hidden'].includes(next.state))return;
+    if(!next||!['ready','reauth','linked','busy','confirm','hidden'].includes(next.state))return;
     var account=typeof next.account==='string'?next.account.slice(0,120):'';
     var notice=typeof next.notice==='string'?next.notice.slice(0,160):'';
-    if(projectAccount.state===next.state&&projectAccount.account===account&&projectAccount.notice===notice)return;
-    projectAccount={state:next.state,account:account,notice:notice};
+    var cdsAccount=typeof next.cdsAccount==='string'?next.cdsAccount.slice(0,120):'';
+    if(projectAccount.state===next.state&&projectAccount.account===account&&projectAccount.notice===notice&&projectAccount.cdsAccount===cdsAccount)return;
+    projectAccount={state:next.state,account:account,notice:notice,cdsAccount:cdsAccount};
+    updateAccountConsent();
     checkSiteSignIn();
     render();
   }
@@ -1718,6 +1756,7 @@ ${v13PanelSource}
       if(deliveryNoticeTimer)clearTimeout(deliveryNoticeTimer);
       document.removeEventListener('cds:account-link-client-ready',probeProjectAccount);
       document.removeEventListener('cds:account-link-state',projectAccountChanged);
+      closeAccountConsent();
       window.removeEventListener('focus',recheckSiteSignIn);
       window.removeEventListener('pageshow',recheckSiteSignIn);
       if(avoidanceFrame)cancelAnimationFrame(avoidanceFrame);

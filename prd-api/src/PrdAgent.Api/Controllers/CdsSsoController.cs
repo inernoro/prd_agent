@@ -148,7 +148,7 @@ public sealed class CdsSsoController(
             local.UserId, User.FindFirst("sessionKey")!.Value, PanelBinding: panelBinding);
         try
         {
-            var url = await client.AuthorizationUrlAsync(flow, switchAccount: true, ct: ct);
+            var url = await client.AuthorizationUrlAsync(flow, switchAccount: !panelBinding, ct: ct, useCurrentAccount: panelBinding);
             Response.Cookies.Delete(BindingReadyCookie, Cookie());
             SaveFlow(flow);
             return Ok(ApiResponse<object>.Ok(new { url }));
@@ -181,6 +181,9 @@ public sealed class CdsSsoController(
         {
             var authorization = await client.RedeemAsync(code, flow, ct);
             if (authorization is null) return Result("denied");
+            if (flow.PanelBinding && (string.IsNullOrWhiteSpace(authorization.PreferredUsername)
+                || authorization.PreferredUsername.Length > 120 || authorization.PreferredUsername.Any(char.IsControl)))
+                return Result("unavailable");
             if (flow.BindingUser is null && flow.ChooseProjectAccount
                 && (await sessions.BoundAccountsAsync(authorization.Subject, ct)).Count > 1)
             {
@@ -194,7 +197,7 @@ public sealed class CdsSsoController(
             if (await sessions.FindLoginUserAsync(local, ct) is null) return Result("denied");
 
             var delegation = new CdsSsoDelegation(authorization.Subject, local, authorization.AccessToken,
-                authorization.ExpiresAt, flow.BindingSession);
+                authorization.ExpiresAt, flow.BindingSession, flow.PanelBinding ? authorization.PreferredUsername : null);
             if (!await sessions.AddAsync(CdsSsoSessions.SessionKey(flow.SessionProof), delegation, ct))
                 return Result("expired");
 
@@ -215,20 +218,61 @@ public sealed class CdsSsoController(
     }
 
     [Authorize]
+    [HttpGet("binding/confirmation")]
+    public async Task<IActionResult> BindingConfirmation(CancellationToken ct)
+    {
+        if (!settings.IsForRequest(Request)) return NotFound();
+        if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+        var key = ReadPendingBindingKey();
+        if (key is null) return InvalidBinding();
+        try
+        {
+            var binding = await sessions.ReadPendingAsync(key, ct);
+            if (binding is null || !BindingMatchesCurrentSession(binding) || string.IsNullOrEmpty(binding.CdsAccountName)
+                || await sessions.FindLoginUserAsync(binding.LocalAccount, ct) is not { } local)
+                return InvalidBinding();
+            return Ok(ApiResponse<object>.Ok(new { account = local.Username, cdsAccount = binding.CdsAccountName }));
+        }
+        catch (Exception ex) when (IsUpstreamFailure(ex, ct))
+        {
+            logger.LogWarning("CDS account binding confirmation unavailable ({Reason})", ex.GetBaseException().GetType().Name);
+            return BindingUnavailable();
+        }
+    }
+
+    [Authorize]
+    [HttpPost("binding/cancel")]
+    public async Task<IActionResult> CancelBinding(CancellationToken ct)
+    {
+        if (!settings.IsForRequest(Request)) return NotFound();
+        if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+        var key = ReadPendingBindingKey();
+        Response.Cookies.Delete(BindingReadyCookie, Cookie());
+        if (key is not null && await sessions.ReadPendingAsync(key, ct) is { } binding && BindingMatchesCurrentSession(binding))
+            await sessions.RedeemAsync(key, ct);
+        return Ok(ApiResponse<object>.Ok(new { cancelled = true }));
+    }
+
+    private string? ReadPendingBindingKey() =>
+        Request.Cookies.TryGetValue(BindingReadyCookie, out var proof) && proof.Length == 43 ? CdsSsoSessions.SessionKey(proof) : null;
+
+    private bool BindingMatchesCurrentSession(CdsSsoDelegation binding)
+        => binding.BindingSession == User.FindFirst("sessionKey")?.Value && binding.LocalAccount == this.GetRequiredUserId();
+
+    [Authorize]
     [HttpPost("binding/complete")]
     public async Task<IActionResult> CompleteBinding(CancellationToken ct)
     {
         if (!settings.IsForRequest(Request)) return NotFound();
         if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
-        if (!Request.Cookies.TryGetValue(BindingReadyCookie, out var proof) || proof.Length != 43)
-            return InvalidBinding();
+        var key = ReadPendingBindingKey();
+        if (key is null) return InvalidBinding();
 
         Response.Cookies.Delete(BindingReadyCookie, Cookie());
         try
         {
-            var delegation = await sessions.RedeemAsync(CdsSsoSessions.SessionKey(proof), ct);
-            if (delegation is null || delegation.BindingSession != User.FindFirst("sessionKey")?.Value
-                || delegation.LocalAccount != this.GetRequiredUserId()
+            var delegation = await sessions.RedeemAsync(key, ct);
+            if (delegation is null || !BindingMatchesCurrentSession(delegation)
                 || await sessions.FindLoginUserAsync(delegation.LocalAccount, ct) is null)
                 return InvalidBinding();
 

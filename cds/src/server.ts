@@ -1691,6 +1691,7 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
     [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
     [/^PUT \/hosted-sso\/sites\/[^/]+$/, '保存站点授权'],
+    [/^PUT \/hosted-sso\/projects\/[^/]+$/, '保存项目授权'],
     [/^(GET|POST) \/hosted-sso\/interaction\/[^/]+$/, '验证应用登录'],
     [/^GET \/infra\/(.+)\/lifecycle-events$/, '查基础设施生命周期'],
     [/^GET \/infra\/(.+)\/schema$/, '查看数据库结构'],
@@ -3296,7 +3297,7 @@ export function createServer(deps: ServerDeps): express.Express {
 
   if (hostedSiteLogin && hostSessionCookies && passkeyOrigin && authService && authStore?.oidcArtifacts) {
     const sso = new HostedSso(passkeyOrigin, deps.stateService, authService,
-      () => deps.getPublishedRoutes?.() ?? [], authStore.oidcArtifacts);
+      () => deps.getPublishedRoutes?.() ?? [], authStore.oidcArtifacts, deps.config.previewDomain || deps.config.rootDomains?.[0]);
     resolvePanelSso = () => acceptingPasskeys() ? sso : undefined;
     app.use('/api', createHostedSsoRouter({
       sso, auth: authService, state: deps.stateService, accepting: acceptingPasskeys, oidcStore: authStore.oidcArtifacts,

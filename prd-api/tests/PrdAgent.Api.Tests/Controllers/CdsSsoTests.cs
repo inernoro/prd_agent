@@ -209,7 +209,7 @@ public sealed class CdsSsoTests
     public async Task ExchangeAuditPreservesProtocolFailureWithoutSensitiveValues()
     {
         const string sensitive = "fixture-sensitive-token";
-        const string json = "{\"error\":\"invalid_grant\",\"error_description\":\"fixture-sensitive-token\",\"sub\":null,\"access_token\":\"fixture-sensitive-token\"}";
+        const string json = "{\"error\":\"invalid_grant\",\"error_description\":\"fixture-sensitive-token\",\"sub\":null,\"preferred_username\":\"fixture-local-user\",\"access_token\":\"fixture-sensitive-token\"}";
         var config = Configuration(ReturnUri);
         var writer = new Mock<IMiduoPlanetSsoAuditWriter>();
         writer.Setup(w => w.BeginAsync(It.IsAny<ApiRequestLog>())).ReturnsAsync(true);
@@ -231,6 +231,8 @@ public sealed class CdsSsoTests
         Assert.DoesNotContain(sensitive, evidence.RequestBody!);
         using var audit = JsonDocument.Parse(evidence.ResponseBody!);
         var fields = audit.RootElement.GetProperty("upstreamResponse").GetProperty("fields");
+        Assert.Equal("present", fields.GetProperty("preferred_username").GetProperty("state").GetString());
+        Assert.DoesNotContain("fixture-local-user", evidence.ResponseBody!);
         Assert.Equal("null", fields.GetProperty("sub").GetProperty("state").GetString());
         Assert.Equal("missing", fields.GetProperty("id_token").GetProperty("state").GetString());
     }

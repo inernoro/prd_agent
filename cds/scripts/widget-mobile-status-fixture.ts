@@ -204,6 +204,12 @@ try {
       document.addEventListener('cds:account-link-start', () => {
         document.body.dataset.bindingStarted = 'yes';
         document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+          detail: { state: 'confirm', account: 'local-editor', cdsAccount: 'cds-reviewer' },
+        }));
+      });
+      document.addEventListener('cds:account-link-confirm', () => {
+        document.body.dataset.bindingConfirmed = 'yes';
+        document.dispatchEvent(new CustomEvent('cds:account-link-state', {
           detail: { state: 'linked', account: 'local-editor', notice: 'CDS 账号已绑定' },
         }));
       });
@@ -229,6 +235,13 @@ try {
     assert.equal(await bind.getAttribute('title'), 'local-editor');
     await bind.click();
     assert.equal(await page.locator('body').getAttribute('data-binding-started'), 'yes');
+    assert.equal(await page.locator('body').getAttribute('data-binding-confirmed'), null);
+    const consent = page.getByRole('dialog', { name: '确认账号绑定' });
+    await consent.getByText('项目账号 local-editor', { exact: true }).waitFor();
+    await consent.getByText('CDS 账号 cds-reviewer', { exact: true }).waitFor();
+    await consent.getByRole('button', { name: '确认绑定' }).click();
+    await consent.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('body').getAttribute('data-binding-confirmed'), 'yes');
     assert.equal(await bind.getAttribute('title'), 'CDS 账号已绑定');
     await page.screenshot({ path: path.join(output, 'project-account-link.png') });
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {

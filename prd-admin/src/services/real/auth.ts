@@ -85,6 +85,12 @@ export const getHostedAccountLink = () =>
 export const startHostedAccountLink = (panelReturnUrl: string) =>
   apiRequest<{ url: string }>(api.auth.cdsBindingStart(), { method: 'POST', body: { panelReturnUrl } });
 
+export const getHostedAccountConfirmation = () =>
+  apiRequest<{ account: string; cdsAccount: string }>(api.auth.cdsBindingConfirmation(), { method: 'GET' });
+
+export const cancelHostedAccountLink = () =>
+  apiRequest<{ cancelled: boolean }>(api.auth.cdsBindingCancel(), { method: 'POST' });
+
 export const completeCdsBinding = () =>
   apiRequest<{ linked: boolean }>(api.auth.cdsBindingComplete(), { method: 'POST' });
 
