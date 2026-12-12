@@ -110,7 +110,7 @@ public sealed class CdsSsoClient
             ["client_id"] = _settings.ClientId,
             ["redirect_uri"] = _settings.RedirectUri!.AbsoluteUri,
             ["response_type"] = "code",
-            ["scope"] = "openid",
+            ["scope"] = flow.PanelBinding ? "openid profile" : "openid",
             ["state"] = flow.State,
             ["nonce"] = flow.Nonce,
             ["code_challenge"] = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(flow.Verifier))),
@@ -158,7 +158,7 @@ public sealed class CdsSsoClient
         if (identity?.Subject != subject) return null;
 
         return new(subject, tokens.AccessToken,
-            startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)));
+            startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)), identity.PreferredUsername);
     }
 
     internal async Task<CdsSsoIdentity?> GetIdentityAsync(string accessToken, CancellationToken ct)
@@ -242,11 +242,12 @@ public sealed class CdsSsoClient
 }
 
 internal sealed record CdsSsoFlow(string State, string Nonce, string Verifier, string SessionProof, string ReturnUrl,
-    string? BindingUser = null, string? BindingSession = null);
-internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, DateTime ExpiresAt);
-internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject);
+    string? BindingUser = null, string? BindingSession = null, bool PanelBinding = false, bool ChooseProjectAccount = false);
+internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, DateTime ExpiresAt, string? PreferredUsername = null);
+internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject,
+    [property: JsonPropertyName("preferred_username")] string? PreferredUsername = null);
 internal sealed record CdsSsoDelegation(string Subject, string LocalAccount, string AccessToken, DateTime ExpiresAt,
-    string? BindingSession = null);
+    string? BindingSession = null, string? CdsAccountName = null);
 
 
 internal sealed record CdsSsoBindingProof(string UserId, string SessionKey)
@@ -254,11 +255,14 @@ internal sealed record CdsSsoBindingProof(string UserId, string SessionKey)
     private const string Name = "__Host-map-cds-enterprise-binding";
     private static readonly TimeSpan Validity = TimeSpan.FromMinutes(5);
 
-    internal static void Record(HttpResponse response, IDataProtectionProvider protection, CdsSsoSettings settings,
+    internal static void RecordForRequest(HttpRequest request, IDataProtectionProvider protection, CdsSsoSettings settings,
         string userId, string sessionKey)
     {
+        if (!settings.IsForRequest(request) || request.Headers.Origin.ToString() != settings.RedirectUri!.GetLeftPart(UriPartial.Authority))
+            return;
+
         var payload = JsonSerializer.Serialize(new CdsSsoBindingProof(userId, sessionKey));
-        response.Cookies.Append(Name, Protector(protection, settings).Protect(payload, Validity), new CookieOptions
+        request.HttpContext.Response.Cookies.Append(Name, Protector(protection, settings).Protect(payload, Validity), new CookieOptions
         {
             Path = "/", HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, MaxAge = Validity
         });
