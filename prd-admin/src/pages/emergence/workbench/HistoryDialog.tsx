@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { MessageSquare, Trash2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { SearchField } from '@/components/design/ListPage';
 import { RelativeTime } from '@/components/ui/RelativeTime';
@@ -8,45 +8,49 @@ import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { listEmergenceTrees } from '@/services';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { Slide } from './Slide';
-import { HistoryCover } from './Stars';
+import { HistoryCover, Planet, Sun } from './Stars';
 import { WORK_LABEL } from './model';
 
 const PAGE = 24;
 /** 一屏看得完的时候不用找 */
 const FEW = 8;
 
-const PREVIEW_DIRECTIONS = 5;
+const PREVIEW_DIRECTIONS = 3;
 
 function RecentCover({ item }: { item: EmergenceTreeSummary }) {
   if (item.directions === 0) {
     const question = item.question?.trim() || item.quote.trim() || item.title;
     return <span className="emw-cover emw-recent-cover emw-recent-chat" data-testid="recent-question">
+      <span className="emw-recent-chat-icon"><MessageSquare size={18} aria-hidden="true" /></span>
       <span className="emw-recent-origin" title={question}>{question}</span>
-      <span>还在聊，点开接着聊</span>
     </span>;
   }
 
   const count = Math.min(item.directions, PREVIEW_DIRECTIONS);
   const shown = Array.from({ length: count }, (_, i) => ({
     x: (i + 0.5) * 240 / count,
-    color: `var(--emw-planet-${i})`,
     label: item.heads?.[i],
+    planet: i,
   }));
   const origin = item.origin?.trim() || item.title;
   const more = item.directions - count;
   return <span className="emw-cover emw-recent-cover" data-testid="recent-canvas">
-    <span className="emw-recent-sun" aria-hidden="true" />
-    <span className="emw-recent-origin" title={origin}>{origin}</span>
-    <svg viewBox="0 0 240 36" className="emw-recent-branches" aria-hidden="true">
-      {shown.map(({ x, color }) => <g key={x}>
-        <path d={`M120 1 C120 16 ${x} 8 ${x} 26`} stroke={color} />
-        <circle cx={x} cy="27" r="5.5" fill={color} />
-      </g>)}
+    <span className="emw-recent-hub">
+      <span className="emw-recent-core"><Sun /></span>
+      <span className="emw-recent-origin" title={origin}>{origin}</span>
+      {more > 0 && <span className="emw-recent-more" title={`还有 ${more} 个方向`}>
+        <span aria-hidden="true">+{more}</span><span className="sr-only">还有 {more} 个方向</span>
+      </span>}
+    </span>
+    <svg viewBox="0 0 240 24" preserveAspectRatio="none" className="emw-recent-branches" aria-hidden="true">
+      {shown.map(({ x, planet }) => <path key={planet} d={`M120 0 V5 C120 17 ${x} 8 ${x} 24`} stroke={`var(--emw-planet-${planet})`} />)}
     </svg>
-    {count <= 3 && shown.some(({ label }) => label) && <span className="emw-recent-heads">
-      {shown.map(({ x, label }) => <span key={x} title={label}>{label}</span>)}
-    </span>}
-    {more > 0 && <span className="emw-recent-more">还有 {more} 条</span>}
+    <span className="emw-recent-heads">
+      {shown.map(({ label, planet }) => <span className="emw-recent-direction" key={planet} data-planet={planet}>
+        <Planet index={planet} size={16} />
+        {label && <span title={label}>{label}</span>}
+      </span>)}
+    </span>
   </span>;
 }
 

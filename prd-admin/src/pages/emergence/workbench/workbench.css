@@ -74,41 +74,95 @@
 .emw-recent h2 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
 .emw-recent > p { color: var(--text-muted); font-size: 13px; }
 .emw .emw-recent .emw-recent-cover {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-height: 122px;
+  display: grid;
+  align-content: center;
+  min-height: 140px;
   aspect-ratio: 16 / 10;
-  padding: 8px min(12px, 5%);
-  background: radial-gradient(ellipse at 50% 0%, var(--bg-elevated), var(--bg-secondary));
+  padding: 12px min(12px, 5%);
+  background:
+    radial-gradient(circle, color-mix(in srgb, var(--text-muted) 13%, transparent) .55px, transparent 1px) 0 0 / 12px 12px,
+    radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--emw-core) 13%, var(--bg-secondary)), var(--bg-secondary) 72%);
   text-align: center;
 }
-.emw-recent-sun {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--emw-core) 22%, color-mix(in srgb, var(--emw-core) 60%, transparent) 45%, transparent 72%);
+.emw-recent-hub {
+  display: flex;
+  align-items: center;
+  justify-self: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 38px;
+  padding: 4px 9px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--emw-core) 13%, var(--bg-elevated));
+  text-align: left;
 }
+.emw-recent-core {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.emw-recent-cover .emw-recent-core .emw-star { inset: 0; z-index: auto; width: 100%; }
+.emw-recent-core .emw-star > img { width: 240%; }
 .emw-recent-origin {
-  display: block;
-  max-width: calc(100% - 28px);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
   overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--text-primary);
   font-size: 13px;
   font-weight: 600;
-  text-overflow: ellipsis;
+  line-height: 1.36;
+}
+.emw-recent-more {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
   white-space: nowrap;
 }
-.emw-recent-branches { display: block; width: 100%; max-width: 240px; flex: none; }
-.emw-recent-branches path { fill: none; stroke-width: 1.35; opacity: .7; }
-.emw-recent-heads { display: flex; width: 100%; max-width: 240px; }
-.emw-recent-heads > span { flex: 1; min-width: 0; overflow: hidden; padding-inline: 2px; text-overflow: ellipsis; white-space: nowrap; }
-.emw-recent-heads, .emw-recent-more, .emw-recent-chat > span:last-child { font-size: 11px; line-height: 1.4; color: var(--text-secondary); }
-.emw .emw-recent .emw-recent-chat { gap: 8px; }
-.emw-recent-chat .emw-recent-origin { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.emw-recent-branches { display: block; width: 100%; height: 23px; }
+.emw-recent-branches path { fill: none; stroke-width: 1.25; opacity: .75; vector-effect: non-scaling-stroke; }
+.emw-recent-heads { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.emw-recent-direction {
+  position: relative;
+  display: grid;
+  grid-template-rows: 16px auto;
+  justify-items: center;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  min-height: 56px;
+  margin: 0 2px;
+  padding: 5px 4px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--planet) 11%, var(--bg-elevated));
+}
+.emw-recent-cover .emw-recent-direction .emw-planet { position: static; z-index: auto; }
+.emw-recent-direction > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.emw .emw-recent .emw-recent-chat { justify-items: center; gap: 10px; padding-inline: 16px; }
+.emw-recent-chat-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-control);
+  color: var(--emw-core);
+  background: color-mix(in srgb, var(--emw-core) 14%, var(--bg-elevated));
+}
 .emw-history .emw-recent-works { color: var(--text-secondary); }
 .emw-history { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 22px 18px; }
 .emw-recent .emw-history { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -157,7 +211,7 @@
 .emw-cover .emw-planet + .emw-planet { right: 49%; bottom: 10%; width: 14%; }
 .emw-cover[data-turn='1'] .emw-planet:first-child { right: -14%; left: auto; bottom: -62%; width: 80%; }
 .emw-cover[data-turn='1'] .emw-planet + .emw-planet { right: 7%; bottom: 56%; width: 13%; }
-.emw-history > div > button:first-child:hover .emw-planet:first-child { transform: translateY(-7px) scale(1.03); }
+.emw-history > div > button:first-child:hover .emw-cover:not(.emw-recent-cover) .emw-planet:first-child { transform: translateY(-7px) scale(1.03); }
 /* 左下角留给作品标签，小行星让到右上 */
 .emw-cover[data-works] .emw-planet + .emw-planet { right: 5%; bottom: 66%; width: 12%; }
 .emw-cover[data-works] q { width: 70%; }
@@ -831,6 +885,8 @@ body[data-emw-motion=still] :is(.emw, .emw-picker, .emw-trial, .emw-past) * { an
 .emw-history > div > button:first-child { display: block; width: 100%; min-width: 0; border-radius: var(--radius-card); }
 .emw-history > div > .map-btn { position: absolute; right: 8px; top: 8px; opacity: 0; transition: opacity .15s; background: color-mix(in srgb, var(--bg-base) 78%, transparent); }
 .emw-history > div:is(:hover, :focus-within) > .map-btn { opacity: 1; }
+.emw-recent .emw-history > div > .map-btn { top: auto; right: 0; bottom: 0; }
+.emw-recent .emw-history > div:has(> .map-btn) > button:first-child > :is(strong, small) { padding-inline-end: 48px; }
 .emw-history > div > button:first-child:hover .emw-cover:not(.emw-recent-cover) { background: color-mix(in srgb, var(--planet) 32%, var(--bg-base)); }
 .emw-history > div > button:first-child:hover .emw-recent-cover { box-shadow: inset 0 0 0 1px var(--border-default); }
 .emw-lead { margin: 0; font-size: 14.5px; line-height: 1.7; color: var(--text-primary); }

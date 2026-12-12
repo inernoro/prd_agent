@@ -176,7 +176,7 @@ test.describe('画布', () => {
         const face = el.querySelector(':scope > .emw-planet')?.getBoundingClientRect(), a = { l: r.left - ring, r: r.right + ring, t: Math.min(r.top - ring, face?.top ?? Infinity), b: r.bottom + ring };
         const out = Object.entries({ 左: pane.left - a.l, 右: a.r - pane.right, 上: pane.top - a.t, 下: a.b - pane.bottom }).filter(([, v]) => v > 0.5).map(([side, v]) => `${n} 出${side}边 ${Math.round(v)}`);
         for (const [what, css] of [['操作条', '.emw-bar > div'], ['画布按钮', '.emw-mapbar > button'], ['小地图', '.emw-mini'], ['整理', '.emw-zoom']]) {
-          for (const el of document.querySelectorAll(css)) {
+          for (const el of Array.from(document.querySelectorAll(css))) {
             const q = el.getBoundingClientRect();
             if (q.width && Math.min(a.r, q.right) - Math.max(a.l, q.left) > 0.5 && Math.min(a.b, q.bottom) - Math.max(a.t, q.top) > 0.5) { out.push(`${n} 被${what}压住`); break; }
           }
@@ -431,8 +431,22 @@ for (const [name, viewport] of [
       await expect(chat.getByTestId('recent-question')).not.toContainText('你能再举个例子吗？');
       await expect(cover).toContainText('客户分不清两个套餐');
       await expect(cover).toContainText('先问几个人用');
-      await expect(cover.locator('svg circle')).toHaveCount(3);
-      await expect(cover.locator('img, iframe')).toHaveCount(0);
+      const miniDirections = cover.locator('.emw-recent-direction');
+      const branches = cover.locator('.emw-recent-branches path');
+      await expect(miniDirections).toHaveText(['先问几个人用', '把差别写成一句话', '给一个默认推荐']);
+      await expect(branches).toHaveCount(3);
+      await expect(cover.locator('.emw-recent-core img')).toHaveCount(1);
+      await expect(cover.locator('iframe')).toHaveCount(0);
+      const aligned = await cover.evaluate(el => {
+        const cards = Array.from(el.querySelectorAll('.emw-recent-direction'));
+        const links = Array.from(el.querySelectorAll<SVGPathElement>('.emw-recent-branches path'));
+        return links.every((link, i) => {
+          const end = link.getPointAtLength(link.getTotalLength()).matrixTransform(link.getScreenCTM()!);
+          const card = cards[i].getBoundingClientRect();
+          return Math.abs(end.x - card.x - card.width / 2) < 2 && Math.abs(end.y - card.top) < 2;
+        });
+      });
+      expect(aligned, '每条线连到对应小卡的中间').toBe(true);
       const works = session.locator('.emw-recent-works');
       await expect(works).toHaveText('网页、海报、方案、知识库条目');
       if (mobile) {
@@ -443,6 +457,9 @@ for (const [name, viewport] of [
       const coverBox = (await cover.boundingBox())!;
       const worksBox = (await works.boundingBox())!;
       expect(worksBox.y).toBeGreaterThan(coverBox.y + coverBox.height);
+      const remove = session.locator('xpath=..').getByRole('button', { name: /^删除/ });
+      const removeBox = (await remove.boundingBox())!;
+      expect(removeBox.y, '删除不压在缩略图上').toBeGreaterThanOrEqual(coverBox.y + coverBox.height);
       if (mobile) await session.tap();
       else await session.click();
       await expect(page.getByTestId('emergence-workbench')).toHaveAttribute('data-session-id', 't-map');

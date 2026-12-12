@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
-import { HistoryDialog } from '../HistoryDialog';
+import { HistoryDialog, HistoryGrid } from '../HistoryDialog';
 
 const list = vi.hoisted(() => vi.fn());
 vi.mock('@/services', async (load) => ({ ...await load<object>(), listEmergenceTrees: list }));
@@ -76,4 +76,18 @@ it('封面用做出来的作品，图坏了退回行星和原文', async () => {
   expect(made.querySelector('img')).toBeNull();
   expect(made.querySelector('q')).not.toBeNull();
   expect(made.textContent).toContain('海报');
+});
+
+it('首页按原顺序画前三个方向，其余数量和旧数据的缺省名称如实呈现', async () => {
+  const open = vi.fn();
+  const items = [tree('多', { directions: 7, heads: ['先做验证', '再看边界', '补齐材料'] }), tree('旧', { directions: 1 })];
+  await act(async () => root.render(<HistoryGrid row items={items} onOpen={open} />));
+  const [many, legacy] = document.querySelectorAll('[data-testid=recent-canvas]');
+  expect([...many.querySelectorAll('.emw-recent-direction')].map(x => x.textContent)).toEqual(['先做验证', '再看边界', '补齐材料']);
+  expect(many.querySelector('.emw-recent-more .sr-only')?.textContent).toBe('还有 4 个方向');
+  expect(legacy.querySelector('.emw-recent-origin')?.textContent).toBe('第 旧 次');
+  expect(legacy.querySelectorAll('.emw-recent-direction')).toHaveLength(1);
+  expect(legacy.querySelector('.emw-recent-direction')?.textContent).toBe('');
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-session=多]')!.click());
+  expect(open).toHaveBeenCalledWith('多');
 });
