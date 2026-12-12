@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -20,6 +21,11 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
     internal const string ForwardedHostHeader = "X-CDS-Forwarded-Host";
     public const string AuthPath = "/api/v1/auth/cds";
     public const string CallbackPath = AuthPath + "/callback";
+    public const string ReadyCookie = "__Host-map-cds-project-ready";
+    public bool IsProjectClient => ClientId.StartsWith("cds-site:project:", StringComparison.Ordinal);
+
+    public string ProjectCheckUrl(string action) => QueryHelpers.AddQueryString(
+        new Uri(Issuer!, $"/api/hosted-sso/project-{action}").AbsoluteUri, "client_id", ClientId);
 
     public bool IsForRequest(HttpRequest request)
     {
@@ -241,3 +247,35 @@ internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, D
 internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject);
 internal sealed record CdsSsoDelegation(string Subject, string LocalAccount, string AccessToken, DateTime ExpiresAt,
     string? BindingSession = null);
+
+
+internal sealed record CdsSsoBindingProof(string UserId, string SessionKey)
+{
+    private const string Name = "__Host-map-cds-enterprise-binding";
+    private static readonly TimeSpan Validity = TimeSpan.FromMinutes(5);
+
+    internal static void Record(HttpResponse response, IDataProtectionProvider protection, CdsSsoSettings settings,
+        string userId, string sessionKey)
+    {
+        var payload = JsonSerializer.Serialize(new CdsSsoBindingProof(userId, sessionKey));
+        response.Cookies.Append(Name, Protector(protection, settings).Protect(payload, Validity), new CookieOptions
+        {
+            Path = "/", HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, MaxAge = Validity
+        });
+    }
+
+    internal static bool Verify(HttpRequest request, IDataProtectionProvider protection, CdsSsoSettings settings,
+        string userId, string? sessionKey)
+    {
+        if (string.IsNullOrEmpty(sessionKey) || !request.Cookies.TryGetValue(Name, out var protectedValue)) return false;
+        try
+        {
+            var proof = JsonSerializer.Deserialize<CdsSsoBindingProof>(Protector(protection, settings).Unprotect(protectedValue));
+            return proof is not null && proof.UserId == userId && proof.SessionKey == sessionKey;
+        }
+        catch (Exception ex) when (ex is CryptographicException or JsonException) { return false; }
+    }
+
+    private static ITimeLimitedDataProtector Protector(IDataProtectionProvider protection, CdsSsoSettings settings)
+        => protection.CreateProtector("MAP.CdsSso.EnterpriseBinding.v1", settings.Scope).ToTimeLimitedDataProtector();
+}

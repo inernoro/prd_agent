@@ -745,12 +745,15 @@ describe('部署心跳过期后的精确租约回收', () => {
     let entries = [{ id: 'local', executorId: undefined }, { id: 'remote', executorId: 'node-2' }];
     const state = { getAllBranches: () => entries };
     vi.useFakeTimers();
-    let wiring: { timer: ReturnType<typeof setInterval>; stop: () => void } | undefined;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+    let wiring: { timer: ReturnType<typeof setInterval>; check: () => void; stop: () => void } | undefined;
     try {
       wiring = new Function('stateService', 'config', 'isRemoteExecutorOwned', 'containerService', 'shutdownInProgress',
-        source.slice(begin, end) + 'deploymentMemoryReconciler.unref?.(); return { timer: deploymentMemoryReconciler, stop: () => { shutdownInProgress = true; } };')(
+        source.slice(begin, end) + 'deploymentMemoryReconciler.unref?.(); return { timer: deploymentMemoryReconciler, check: reconcileRecoveredMemory, stop: () => { shutdownInProgress = true; } };')(
         state, { mode: 'master' }, (id: string | undefined) => Boolean(id),
         { reconcileDeploymentMemoryReservations: reconcile }, false);
+      wiring!.check(); wiring!.check();
+      expect(reconcile).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(reconcile).toHaveBeenCalledTimes(1);
       expect(reconcile.mock.calls[0][0]).toEqual([entries[0]]);
@@ -763,6 +766,8 @@ describe('部署心跳过期后的精确租约回收', () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(reconcile).toHaveBeenCalledTimes(2);
       expect(reconcile.mock.calls[1][0]).toEqual(entries);
+      wiring!.check();
+      expect(reconcile).toHaveBeenCalledTimes(2);
       const predicate = reconcile.mock.calls[1][1].creationSettled;
       expect(predicate({}, { containerId: 'a'.repeat(64) })).toBe(true);
       wiring!.stop();
@@ -770,7 +775,7 @@ describe('部署心跳过期后的精确租约回收', () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(reconcile).toHaveBeenCalledTimes(2);
       expect(source).toContain('clearInterval(deploymentMemoryReconciler)');
-    } finally { if (wiring) clearInterval(wiring.timer); vi.useRealTimers(); }
+    } finally { if (wiring) clearInterval(wiring.timer); clock.mockRestore(); vi.useRealTimers(); }
   });
 
   it('启动装配在受理请求前仅盘点本执行节点，不把远端缺席当作本机释放依据', () => {

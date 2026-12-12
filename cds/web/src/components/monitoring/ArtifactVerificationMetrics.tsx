@@ -13,7 +13,8 @@ const stepNames: Record<ArtifactVerificationStep, string> = {
 
 const signalNames: Record<ArtifactVerificationSignal, string> = {
   deadline: '本轮时间已用完', 'pull-slot-limit': '未结清拉取达到上限', 'image-budget': '镜像容量预算不足',
-  'pull-never-started': '拉取未启动，名额已归还', 'pull-result-unknown': '拉取结果待确认',
+  'pull-never-started': '拉取未启动，名额已归还', 'pull-reservation-pending': '同一镜像的旧预留尚未结清',
+  'pull-result-unknown': '本次拉取结果待确认',
   'receipt-unconfirmed': '拉取回执未确认',
 };
 

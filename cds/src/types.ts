@@ -1482,6 +1482,8 @@ export interface DeploymentRun {
   profileId?: string;
   environmentAuditIds?: string[];
   executorId?: string;
+  /** 挂接版本改变配置哈希时，保留受理身份供在途镜像保护核对。 */
+  admissionConfigHash?: string;
   configHash?: string;
   startedAt: string;
   updatedAt: string;
@@ -4104,6 +4106,8 @@ export interface OpenDesignWorkspaceVersionState {
 }
 
 export interface Project {
+  /** Owner-managed OIDC registration for the project's canonical production HTTPS origin. */
+  productionHostedSso?: import('./services/hosted-sso.js').HostedSsoConfig;
   /** Server-owned OpenDesign versions, keyed by the hash of the paired MAP origin. */
   openDesignWorkspaceVersions?: Record<string, OpenDesignWorkspaceVersionState>;
   /** 定期实测的执行方回填，不能冒充 CDS 主动探测或已验证的通知送达。 */

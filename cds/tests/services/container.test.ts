@@ -158,13 +158,35 @@ describe('ContainerService', () => {
         await ready?.catch(() => undefined); await next?.catch(() => undefined); secondAdmission?.dispose(); probe.mockRestore(); setBuildGateHostLoadProvider(null);
       }
     });
-    // waitForContainerAlive polls with real setTimeout delays (5×3s).
-    // Stub it out for tests that don't specifically test health-check behavior.
+    // Liveness uses real intervals; tests for the sequence run separately with a controlled clock.
     let aliveStub: ReturnType<typeof vi.spyOn>;
     beforeEach(() => {
       aliveStub = vi.spyOn(service as any, 'waitForContainerAlive').mockResolvedValue(undefined);
     });
     afterEach(() => { aliveStub?.mockRestore(); });
+
+    it.each([
+      { intervalSeconds: 1, http: true, follows: true, acknowledged: true, expectedMs: 1000 },
+      { intervalSeconds: undefined, http: true, follows: true, acknowledged: true, expectedMs: 2000 },
+      { intervalSeconds: 3, http: true, follows: true, acknowledged: true, expectedMs: 2000 },
+      { intervalSeconds: 1, http: false, follows: true, acknowledged: true, expectedMs: undefined },
+      { intervalSeconds: 1, http: true, follows: false, acknowledged: true, expectedMs: undefined },
+      { intervalSeconds: 1, http: true, follows: true, acknowledged: false, expectedMs: undefined },
+    ])('按实际 Docker 回执与就绪策略选择存活采样节奏：%o', async sample => {
+      const id = 'a'.repeat(64);
+      mock.addResponsePattern(/docker network inspect|docker rm -f/, () => ({ stdout: '', stderr: '', exitCode: 0 }));
+      mock.addResponsePattern(/docker run/, () => ({ stdout: sample.acknowledged ? id : 'unconfirmed', stderr: '', exitCode: 0 }));
+      const runtime = makeService();
+      try {
+        await service.runService(makeEntry(), makeProfile({ readinessProbe: { noHttp: !sample.http, intervalSeconds: sample.intervalSeconds } }),
+          runtime, undefined, undefined, { readinessFollows: sample.follows });
+        expect(aliveStub).toHaveBeenCalledWith(runtime.containerName, undefined, expect.objectContaining({
+          pinnedHttp: sample.expectedMs ? { id, intervalMs: sample.expectedMs } : undefined,
+        }));
+      } finally {
+        deploymentPhaseBudget.releaseMemory(runtime.containerName);
+      }
+    });
 
     it.each(['run', 'alive'] as const)('原无取消回调启动在%s失败后不再占CPU，未确认内存仍保留', async boundary => {
       mock.addResponsePattern(/docker network inspect|docker rm -f/, () => ({ stdout: '', stderr: '', exitCode: 0 }));
@@ -176,6 +198,7 @@ describe('ContainerService', () => {
       let next: Promise<void> | undefined;
       try {
         await expect(service.runService(makeEntry(), makeProfile(), runtime)).rejects.toThrow('原启动失败');
+        if (boundary === 'alive') expect(mock.commands).toContain(`docker logs --timestamps --tail 300 '${'a'.repeat(64)}'`);
         next = deploymentPhaseBudget.acquire('start', { projectId: 'next' }, { reservationKey: 'next-runtime', signal: abort.signal })
           .then(release => { grant = release; }, () => {});
         await Promise.resolve(); expect(grant).toBeTypeOf('function');
@@ -559,6 +582,7 @@ describe('ContainerService', () => {
         stdout: [
           'cds-feature-a-api',
           'cds-feature-a-api-old',
+          'cds-feature-a-api-serving',
           'cds-other-branch-api',
         ].join('\n'),
         stderr: '',
@@ -580,6 +604,7 @@ describe('ContainerService', () => {
       await service.runService({ ...makeEntry(), projectId: 'default' }, makeProfile(), makeService(), undefined, undefined, {
         requestId: 'req-stale',
         operationId: 'op-stale',
+        preserveContainerNames: ['cds-feature-a-api-serving'],
         actor: 'system:webhook',
         trigger: 'webhook',
       });
@@ -587,6 +612,7 @@ describe('ContainerService', () => {
       const staleListCommand = mock.commands.find(c => c.startsWith('docker ps -a --filter "label=cds.managed=true"'));
       expect(staleListCommand).toContain("--filter 'label=cds.branch.id=feature-a'");
       expect(staleListCommand).toContain("--filter 'label=cds.profile.id=api'");
+      expect(mock.commands.some(c => c.startsWith('docker inspect') && c.includes('cds-feature-a-api-serving'))).toBe(false);
       const rmCommands = mock.commands.filter(c => c.includes('docker rm -f'));
       expect(rmCommands.some(c => c.includes("'cds-feature-a-api-old'"))).toBe(true);
       expect(rmCommands.some(c => c.includes("'cds-other-branch-api'"))).toBe(false);
@@ -653,6 +679,7 @@ describe('ContainerService', () => {
 
       await service.runService(makeEntry(), makeProfile(), makeService());
 
+      expect(mock.commands).toContain("docker ps -aq --filter 'network=cds-network' --filter 'name=^/cds-feature-a-api-'");
       const rmCommands = mock.commands.filter(c => c.includes('docker rm -f'));
       expect(rmCommands.some(c => c.includes("'stale-id'"))).toBe(true);
       expect(rmCommands.some(c => c.includes("'other-branch-id'"))).toBe(false);

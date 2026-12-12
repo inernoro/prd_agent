@@ -1317,6 +1317,8 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /hosted-sso/panel/status': '查询项目 CDS 登录',
     'GET /hosted-sso/panel/session': '检查预览登录会话',
     'GET /hosted-sso/panel/start': '跳转项目登录入口',
+    'GET /hosted-sso/project-ready': '查询正式登录',
+    'GET /hosted-sso/project-session': '检查项目会话',
     'GET /hosted-sso/sites': '列出站点授权',
     'GET /instance-mode': '获取实例模式',
     'POST /auth/login': '本地账号登录',
@@ -6636,6 +6638,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // other endpoints return 503 — the frontend hides the integration UI.
   app.use('/api', createGithubWebhookRouter({
     stateService: deps.stateService,
+    branchOperationCoordinator: deps.branchOperationCoordinator,
     worktreeService: deps.worktreeService,
     shell: deps.shell,
     config: deps.config,

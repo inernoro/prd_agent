@@ -73,10 +73,13 @@ public class MiduoPlanetSsoController : ControllerBase
             }
             : new List<SsoLoginOption>();
 
+        var cdsEnabled = cds.IsForRequest(Request);
         return Ok(ApiResponse<SsoOptionsResponse>.Ok(new SsoOptionsResponse
         {
             Items = items,
-            CdsEnabled = cds.IsForRequest(Request),
+            CdsEnabled = cdsEnabled,
+            CdsProjectStatusUrl = cdsEnabled && cds.IsProjectClient ? cds.ProjectCheckUrl("ready") : null,
+            CdsProjectBrowserReady = cdsEnabled && cds.IsProjectClient && Request.Cookies[CdsSsoSettings.ReadyCookie] == "1",
             PasswordLoginDisabled = options.PasswordLoginDisabled
         }));
     }
@@ -186,6 +189,17 @@ public class MiduoPlanetSsoController : ControllerBase
         var tokenVersion = await _authSessionService.GetTokenVersionAsync(user.UserId, clientType);
         var (sessionKey, refreshToken) = await _authSessionService.CreateRefreshSessionAsync(user.UserId, clientType);
         var accessToken = _jwtService.GenerateAccessToken(user, clientType, sessionKey, tokenVersion);
+        if (clientType == "admin"
+            && HttpContext?.RequestServices?.GetService<CdsSsoSettings>() is { IsProjectClient: true } cds
+            && cds.IsForRequest(Request) && Request.Headers.Origin.ToString() == cds.RedirectUri!.GetLeftPart(UriPartial.Authority)
+            && HttpContext.RequestServices.GetService<IDataProtectionProvider>() is { } bindingProtection)
+        {
+            try { CdsSsoBindingProof.Record(Response, bindingProtection, cds, user.UserId, sessionKey); }
+            catch (Exception ex) when (ex is CryptographicException or InvalidOperationException)
+            {
+                _logger.LogWarning("CDS account binding proof unavailable ({Reason})", ex.GetType().Name);
+            }
+        }
         var avatarUrl = AvatarUrlBuilder.Build(_cfg, user);
 
         _logger.LogInformation("User logged in via Miduo Planet SSO: {Username}", user.Username);
@@ -621,6 +635,8 @@ public class SsoOptionsResponse
 {
     public List<SsoLoginOption> Items { get; set; } = new();
     public bool CdsEnabled { get; set; }
+    public string? CdsProjectStatusUrl { get; set; }
+    public bool CdsProjectBrowserReady { get; set; }
     public bool PasswordLoginDisabled { get; set; }
 }
 
