@@ -303,6 +303,7 @@ ${v13PanelSource}
   var siteLoginEntry;
   var siteSignInEnabled=false;
   var siteSignInCheck=0;
+  var siteSignInPending=false;
   var projectAccount={state:'hidden',account:'',notice:'',cdsAccount:''};
   var accountConsent=null;
   // 手机上整条徽章压在业务内容上（2026-09-14 稳定冒烟：移动首页底部被分支状态条遮挡）。
@@ -758,32 +759,47 @@ ${v13PanelSource}
     return loginEntry()||(window.top===window&&projectAccount.state!=='hidden'?'bind':'');
   }
 
-  function checkSiteSignIn(force){
+  async function readSiteSignInStatus(url,credentials,field,isCurrent){
+    var delays=[0,300,900];
+    for(var attempt=0;attempt<delays.length&&isCurrent();attempt++){
+      if(delays[attempt])await new Promise(function(resolve){setTimeout(resolve,delays[attempt]);});
+      if(!isCurrent())return null;
+      try{
+        var response=await fetch(url,{credentials:credentials,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
+        if(response.ok){
+          var data=await response.json();
+          if(data&&typeof data[field]==='boolean')return data;
+        }else if(response.status<500&&response.status!==408){
+          return null;
+        }
+      }catch(_error){}
+    }
+    return null;
+  }
+
+  async function checkSiteSignIn(force){
     if(!root.isConnected)return;
     var entry=authEntry();
-    if(entry===siteLoginEntry&&(!force||!entry))return;
-    if(entry!==siteLoginEntry&&siteSignInEnabled){
+    if(entry===siteLoginEntry&&(!force||!entry||siteSignInPending))return;
+    var changed=entry!==siteLoginEntry;
+    siteLoginEntry=entry;
+    var check=++siteSignInCheck;
+    siteSignInPending=Boolean(entry);
+    if(changed&&siteSignInEnabled){
       siteSignInEnabled=false;
       render();
     }
-    siteLoginEntry=entry;
-    var check=++siteSignInCheck;
     if(!entry)return;
-    var signal=AbortSignal.timeout(5000);
-    fetch(API+'/hosted-sso/panel/status',{credentials:'omit',cache:'no-store',signal:signal}).then(function(response){
-      return response.ok?response.json():null;
-    }).then(function(status){
-      if(!status||status.enabled!==true||typeof status.sessionCheckUrl!=='string')return null;
-      return fetch(status.sessionCheckUrl,{credentials:'include',cache:'no-store',redirect:'error',signal:signal});
-    }).then(function(response){
-      return response&&response.ok?response.json():null;
-    }).catch(function(){return null;}).then(function(status){
-      if(!root.isConnected||check!==siteSignInCheck||authEntry()!==entry)return;
-      var enabled=Boolean(status&&status.ready===true);
-      if(enabled===siteSignInEnabled)return;
-      siteSignInEnabled=enabled;
-      render();
-    });
+    function isCurrent(){return root.isConnected&&check===siteSignInCheck&&authEntry()===entry;}
+    var status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
+    var session=status&&status.enabled&&typeof status.sessionCheckUrl==='string'
+      ?await readSiteSignInStatus(status.sessionCheckUrl,'include','ready',isCurrent):null;
+    if(!isCurrent())return;
+    siteSignInPending=false;
+    var enabled=Boolean(session&&session.ready===true);
+    if(enabled===siteSignInEnabled)return;
+    siteSignInEnabled=enabled;
+    render();
   }
   function probeProjectAccount(){document.dispatchEvent(new Event('cds:account-link-probe'));}
   function closeAccountConsent(){

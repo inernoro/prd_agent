@@ -105,6 +105,29 @@ describe('登录表单与快速入场', () => {
     expect(host.textContent?.includes('切换 CDS 账号')).toBe(!hidden);
   });
 
+  it('初次打开登录页遇到网关错误后会自动交出浮窗登录入口', async () => {
+    vi.useFakeTimers();
+    try {
+      api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: false, cdsEnabled: true } });
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(new Response('', { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ enabled: true, panelBinding: true }));
+      vi.stubGlobal('fetch', fetch);
+
+      await mount('/login?returnUrl=%2Fsettings');
+      expect(host.querySelector('a[data-cds-login-entry]')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+
+      const entry = host.querySelector<HTMLAnchorElement>('a[data-cds-login-entry]');
+      expect(entry?.hidden).toBe(true);
+      expect(entry?.getAttribute('href')).toBe('/api/v1/auth/cds/start?returnUrl=%2Fsettings');
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(navigation.navigate).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('已登录的用户先完成企业 SSO 回跳，再返回业务页面', async () => {
     useAuthStore.setState({ isAuthenticated: true });
     sessionStorage.setItem('prd-miduo-sso-state', 'test-state');
