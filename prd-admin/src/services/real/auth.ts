@@ -43,7 +43,7 @@ export const loginReal: LoginContract = async (username, password): Promise<ApiR
 
 const loginDiscoveryRetryDelays = [300, 900];
 const transientLoginDiscoveryErrors = new Set([
-  'DISCONNECTED', 'NETWORK_ERROR', 'TIMEOUT', 'SERVER_UNAVAILABLE', 'SERVER_ERROR',
+  'DISCONNECTED', 'NETWORK_ERROR', 'TIMEOUT', 'SERVER_UNAVAILABLE', 'SERVER_ERROR', 'INVALID_FORMAT',
 ]);
 const waitForLoginDiscovery = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

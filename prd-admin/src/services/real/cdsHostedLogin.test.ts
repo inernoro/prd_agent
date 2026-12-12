@@ -22,9 +22,9 @@ describe('CDS hosted login availability', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('recovers login options after a transient gateway error on the first visit', async () => {
+  it.each(['SERVER_UNAVAILABLE', 'INVALID_FORMAT'])('recovers login options after %s on the first visit', async (code) => {
     const options = ok({ items: [], passwordLoginDisabled: false, cdsEnabled: true });
-    vi.mocked(apiRequest).mockResolvedValueOnce(fail('SERVER_UNAVAILABLE', '暂时不可用')).mockResolvedValueOnce(options);
+    vi.mocked(apiRequest).mockResolvedValueOnce(fail(code, '暂时不可用')).mockResolvedValueOnce(options);
 
     const result = getSsoOptionsReal();
     await vi.runAllTimersAsync();
