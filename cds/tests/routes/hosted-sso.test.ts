@@ -24,7 +24,7 @@ describe('hosted SSO administration', () => {
     const branch = { id: 'site-a', projectId: 'project-a', branch: 'feat/test', services: {} } as BranchEntry;
     const production = 'https://map.example.org';
     const project = { id: branch.projectId, kind: 'git', name: 'Example' } as Project;
-    const target = { projectId: project.id, isEnabled: true, isCanonical: true, environment: 'production',
+    const target = { projectId: project.id, isEnabled: true,
       ssh: { healthcheckUrl: production + '/api/version' } } as ReleaseTarget;
     const profiles = [{ id: 'api', name: 'API', projectId: project.id }];
     const state = {

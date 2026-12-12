@@ -161,9 +161,14 @@ function SitePolicyForm({ site, users, issuer, onSaved }: { site: SiteOption; us
       setMessage(suspended ? '站点 CDS 登录已暂停。' : '站点登录配置已保存。');
       await onSaved();
     } catch (error) {
-      setMessage(error instanceof ApiError && (error.status === 401 || error.status === 403)
-        ? '请在 CDS 控制台使用系统所有者账号登录，再批准站点接入。'
-        : '无法保存。请核对同域托管入口及项目实现的登录和回调路径。');
+      const forbidden = error instanceof ApiError && error.status === 403;
+      if (site.scope === 'project') {
+        setMessage(forbidden ? '请重新登录个人系统所有者账号，再保存项目登录授权。'
+          : '无法保存。请核对项目正式发布目标的 HTTPS 入口和登录回调路径。');
+      } else {
+        setMessage(forbidden ? '请使用 CDS 系统所有者账号登录后审批站点接入。'
+          : '无法保存。请核对同域托管入口及项目实现的登录和回调路径。');
+      }
     } finally {
       setBusy(false);
     }
@@ -173,7 +178,7 @@ function SitePolicyForm({ site, users, issuer, onSaved }: { site: SiteOption; us
     <label className="block text-sm">
       CDS 托管入口
       <select className="mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2" value={origin} onChange={event => setOrigin(event.target.value)}>
-        <option value="">选择已发布的同域 HTTPS 入口</option>
+        <option value="">{site.scope === 'project' ? '选择正式发布 HTTPS 入口' : '选择已发布的同域 HTTPS 入口'}</option>
         {origins.map(item => <option key={item} value={item}>{item}</option>)}
       </select>
     </label>

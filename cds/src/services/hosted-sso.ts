@@ -11,6 +11,7 @@ import type { AuthService } from './auth-service.js';
 import { ExpiringTokens } from './expiring-tokens.js';
 import { canHumanAccessProject, supportsHumanProjectGrant } from './human-project-access.js';
 import type { StateService } from './state.js';
+import { normalizeReleaseEnvironment } from './release-environment.js';
 import type { BranchEntry, Project } from '../types.js';
 import { branchEntrypointDepsFromState, resolveBranchEntrypointsEnv, resolveBranchPublishedEntrypoints } from './preview-entrypoints.js';
 
@@ -152,8 +153,8 @@ export class HostedSso {
   }
 
   productionOrigin(projectId: string): URL | undefined {
-    const targets = this.state.getReleaseTargets().filter(target => target.isEnabled && target.isCanonical
-      && target.environment === 'production' && target.lifecycle !== 'archived' && target.ssh?.healthcheckUrl);
+    const targets = this.state.getReleaseTargets().filter(target => target.isEnabled && target.isCanonical !== false
+      && normalizeReleaseEnvironment(target.environment) === 'production' && target.lifecycle !== 'archived' && target.ssh?.healthcheckUrl);
     const getOrigin = (address: string): URL | null => {
       try {
         const url = new URL(address);
