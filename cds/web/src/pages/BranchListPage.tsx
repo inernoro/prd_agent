@@ -1814,6 +1814,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const viewPreferencesKey = account ? branchViewsStorageKey(`${authStatus?.mode ?? 'local'}:${account}`, projectId) : null;
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const refreshVersion = useRef(0);
+  const startupRead = useRef<AbortController | null>(null);
   const pendingSnapshots = useRef(new Set<ReturnType<typeof trackBranchSnapshot>>());
   useExperienceReady('branches', projectId, state.status === 'ok' && state.project.id === projectId,
     state.status === 'error' || state.status === 'unavailable');
@@ -2253,7 +2254,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const refresh = useCallback(async (showLoading = false, forceLive = false, fresh = false) => {
     if (!projectId) return;
     const version = ++refreshVersion.current;
-    if (showLoading) {
+    const initial = showLoading ? new AbortController() : null;
+    if (initial) {
+      startupRead.current = initial;
       setState((prev) => prev.status === 'ok' ? prev : { status: 'loading' });
     }
     const snapshot = trackBranchSnapshot(projectId);
@@ -2350,7 +2353,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         };
       });
       if (needsEmptyRecheck) void confirmEmptyBranchList('分支列表刷新');
-      if (showLoading) window.setTimeout(() => { void refreshLiveBranches(); }, 0);
+      if (initial) window.setTimeout(() => {
+        if (!initial.signal.aborted) void refreshLiveBranches(initial.signal);
+      }, 0);
       if (infraRequest) {
         const infra = await infraRequest;
         if (version !== refreshVersion.current) return;
@@ -2577,8 +2582,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       return [event, ...current.filter(item => item.id !== event.id)].slice(0, 30);
     });
   }, []);
+  // 首屏未就绪时切回，提前到达的补读会被 loading 状态忽略。
+  const waitForInitial = combineActivity && streamState === 'recovering' && state.status === 'loading';
   useEffect(() => {
-    if (pauseStream || streamState === 'online' || streamState === 'resuming') return;
+    if (pauseStream || waitForInitial || streamState === 'online' || streamState === 'resuming') return;
     let controller: AbortController | undefined;
     const sync = async () => {
       // 上一轮仍未返回就取消，避免补读本身长挂，或旧响应盖掉重连后的权威列表。
@@ -2594,7 +2601,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     void sync();
     const timer = window.setInterval(() => { void sync(); }, 15_000);
     return () => { controller?.abort(); window.clearInterval(timer); };
-  }, [pauseStream, streamState, refreshLiveBranches]);
+  }, [pauseStream, waitForInitial, streamState, refreshLiveBranches]);
   /*
    * 卡片生命周期动效(2026-06-23 用户反馈「webhook 回收分支没有动效」):
    *   - 新分支(branch.created)→ enteringIds → 卡片淡入长出来
@@ -2608,6 +2615,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   useEffect(() => {
     if (!projectId) return;
     if (pauseStream) {
+      // 首屏补读可能尚未发出或仍在等待。旧结果不能覆盖回前台后的新快照。
+      startupRead.current?.abort();
       setSeparateActivity(false);
       setStreamState('resuming');
       return;
