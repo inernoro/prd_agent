@@ -207,7 +207,7 @@ export function RecordingResultShell({
                 {/* 点空白处收起：菜单自己不接管整屏，只借一层透明遮罩接这一下 */}
                 <div className="fixed inset-0 z-[60]" onClick={() => setMoreOpen(false)} />
                 <div
-                  className="absolute right-0 top-full z-[61] mt-1 flex min-w-[160px] flex-col gap-1 rounded-[12px] p-1.5"
+                  className="absolute right-0 top-full z-[61] mt-1 flex min-w-[160px] flex-col gap-1 rounded-lg p-1.5"
                   style={{
                     background: 'var(--bg-card)',
                     border: '1px solid var(--border-subtle)',
@@ -502,7 +502,7 @@ export function RecordingResultPage() {
     >
       <div className="flex items-center gap-2.5 px-1">
         <span
-          className="flex h-8 w-8 items-center justify-center rounded-[9px]"
+          className="flex h-8 w-8 items-center justify-center rounded-md"
           style={{ background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }}
           aria-hidden
         >
@@ -513,7 +513,7 @@ export function RecordingResultPage() {
       <button
         type="button"
         onClick={() => navigate(`/document-store?store=${activeStoreId}&record=1`)}
-        className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-[12px] text-[14px] font-semibold"
+        className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-[14px] font-semibold"
         style={{ background: 'var(--recording-cta-bg)', color: 'var(--recording-cta-fg)' }}
       >
         <Mic size={15} /> 新录音
@@ -528,7 +528,7 @@ export function RecordingResultPage() {
               type="button"
               onClick={() => openSibling(item)}
               aria-current={current ? 'page' : undefined}
-              className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-[10px] px-2 text-left text-[14px]"
+              className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-[14px]"
               style={{
                 background: current ? 'var(--bg-elevated)' : 'transparent',
                 color: current ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -589,7 +589,7 @@ export function RecordingResultPage() {
     <button
       type="button"
       onClick={exportNote}
-      className="flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[12px] px-3.5 text-[14px] font-semibold"
+      className="flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[14px] font-semibold"
       style={{ background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
     >
       <Download size={15} /> 导出
@@ -1275,7 +1275,7 @@ export function RecordingResultPage() {
   }, [onPickOrganizeStyle, state]);
 
   /*
-   * 「生成网页」：把这份转录交给网页设计 / HTML PPT 智能体。与「导出」不同，
+   * 「生成网页」：把这份转录交给网页设计或快速创作。与「导出」不同，
    * 原文还没出来时它**照样摆出来**但点不了，并写明原因——用户刚录完就在这一屏等，
    * 得让他知道这件事马上能做，而不是找不到入口。原因判定收在一个纯函数里。
    */
@@ -1301,9 +1301,9 @@ export function RecordingResultPage() {
       data-testid="recording-generate-web"
       disabled={generate.kind === 'blocked'}
       aria-disabled={generate.kind === 'blocked'}
-      title={generate.kind === 'blocked' ? generate.reason : '用这份转录生成网页或 HTML PPT'}
+      title={generate.kind === 'blocked' ? generate.reason : '用这份转录生成网页或视频'}
       onClick={() => { if (generate.kind === 'ready') setShowGenerate(true); }}
-      className="flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[12px] px-3.5 py-1.5 text-left text-[14px] font-semibold disabled:cursor-not-allowed"
+      className="flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-left text-[14px] font-semibold disabled:cursor-not-allowed"
       style={{
         background: 'var(--bg-card)',
         color: generate.kind === 'blocked' ? 'var(--text-muted)' : 'var(--text-primary)',
@@ -1338,7 +1338,7 @@ export function RecordingResultPage() {
           没排队时这一行不出现（no-rootless-tree：宁可少说一句，不编一个队列）。
         */
         <div
-          className="mx-auto w-full max-w-[760px] rounded-[14px] px-3.5 py-3"
+          className="mx-auto w-full max-w-[760px] rounded-xl px-3.5 py-3"
           style={{ background: 'var(--semantic-warning-soft)' }}
           role="status"
         >
@@ -1373,7 +1373,7 @@ export function RecordingResultPage() {
           停下来的理由有三种，措辞按理由走——「被改过」这句只有真比对到不一样才配说。
         */
         <div
-          className="mx-auto flex w-full max-w-[760px] flex-col gap-2 rounded-[14px] px-3.5 py-3"
+          className="mx-auto flex w-full max-w-[760px] flex-col gap-2 rounded-xl px-3.5 py-3"
           style={{ background: 'var(--semantic-warning-soft)' }}
           role="status"
         >
@@ -1389,7 +1389,7 @@ export function RecordingResultPage() {
             <button
               type="button"
               onClick={() => { void overwriteWithOfflineDraft(); }}
-              className="rounded-[10px] px-3 py-1.5 text-[12.5px] font-semibold"
+              className="rounded-lg px-3 py-1.5 text-[12.5px] font-semibold"
               style={{ background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }}
             >
               仍然用我的离线版本覆盖
@@ -1419,7 +1419,7 @@ export function RecordingResultPage() {
                   toast.success('已丢弃这份离线校对，正文已换回云端最新版本');
                 })();
               }}
-              className="rounded-[10px] px-3 py-1.5 text-[12.5px] font-semibold"
+              className="rounded-lg px-3 py-1.5 text-[12.5px] font-semibold"
               style={{ background: 'var(--bg-card)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}
             >
               丢弃离线草稿
@@ -1433,7 +1433,7 @@ export function RecordingResultPage() {
           所以这一档照实说三件事：欠了几处、为什么卡着、接下来会怎样，并给一颗立即重试。
         */
         <div
-          className="mx-auto flex w-full max-w-[760px] flex-wrap items-center gap-2 rounded-[14px] px-3.5 py-3"
+          className="mx-auto flex w-full max-w-[760px] flex-wrap items-center gap-2 rounded-xl px-3.5 py-3"
           style={{ background: 'var(--semantic-warning-soft)' }}
           role="status"
         >
@@ -1447,7 +1447,7 @@ export function RecordingResultPage() {
           <button
             type="button"
             onClick={() => { flushRetryRef.current = { savedAt: 0, attempts: 0 }; setFlushRetryTick(v => v + 1); }}
-            className="shrink-0 rounded-[10px] px-3 py-1.5 text-[12.5px] font-semibold"
+            className="shrink-0 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold"
             style={{ background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }}
           >
             立即重试
@@ -1461,8 +1461,8 @@ export function RecordingResultPage() {
       */}
       {state.kind === 'loading' && (
         <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-8 pt-3" data-testid="recording-result-skeleton" aria-busy="true">
-          <div className="flex items-center gap-3 rounded-[14px] px-4 py-3.5" style={{ background: 'var(--bg-card)' }}>
-            <span className="h-12 w-12 shrink-0 rounded-[14px]" style={{ background: 'var(--skeleton-fill)' }} />
+          <div className="flex items-center gap-3 rounded-xl px-4 py-3.5" style={{ background: 'var(--bg-card)' }}>
+            <span className="h-12 w-12 shrink-0 rounded-xl" style={{ background: 'var(--skeleton-fill)' }} />
             <span className="flex min-w-0 flex-1 flex-col gap-2">
               <span className="block h-3.5 w-3/4 rounded-full" style={{ background: 'var(--skeleton-fill)' }} />
               <span className="block h-3 w-1/2 rounded-full" style={{ background: 'var(--skeleton-fill)' }} />
@@ -1473,7 +1473,7 @@ export function RecordingResultPage() {
             白，读起来是渲染出洞了，不是「这里马上会有东西」（S1 判分记的正是这处）。
             照真实布局给它波形形状的占位：一排竖条 + 一行控件。
           */}
-          <div className="flex flex-col gap-3 rounded-[14px] px-4 py-3.5" style={{ background: 'var(--bg-card)' }}>
+          <div className="flex flex-col gap-3 rounded-xl px-4 py-3.5" style={{ background: 'var(--bg-card)' }}>
             <span className="flex h-10 w-full items-end gap-[3px]" aria-hidden>
               {Array.from({ length: 36 }, (_, index) => (
                 <span
@@ -1499,7 +1499,7 @@ export function RecordingResultPage() {
             只给固定几行的话，加载态下半屏是空的，而内容一到位就把页面往下顶——
             那正是这一屏自己写的「骨架保持与真实布局一致，避免跳动」要避免的事。
           */}
-          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden rounded-[14px] px-4 py-3.5" style={{ background: 'var(--bg-card)' }}>
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden rounded-xl px-4 py-3.5" style={{ background: 'var(--bg-card)' }}>
             {[92, 78, 86, 64, 90, 71, 83, 58, 88, 74, 95, 68, 81, 60, 89, 73].map((width, index) => (
               <span key={index} className="block h-3 rounded-full" style={{ width: `${width}%`, background: 'var(--skeleton-fill)' }} />
             ))}
@@ -1516,7 +1516,7 @@ export function RecordingResultPage() {
               <button
                 type="button"
                 onClick={() => setLoadTick(v => v + 1)}
-                className="min-h-11 rounded-[10px] px-4 text-[13px] font-semibold"
+                className="min-h-11 rounded-lg px-4 text-[13px] font-semibold"
                 style={{ background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }}>
                 重试
               </button>
@@ -1528,7 +1528,7 @@ export function RecordingResultPage() {
         </div>
       )}
       {state.kind === 'ready' && (
-        <div className="flex flex-col items-center gap-3 px-4 pb-8 pt-3 lg:h-full lg:min-h-0 lg:pb-0">
+        <div className="flex flex-col items-center gap-3 px-4 pb-8 pt-3 lg:h-full lg:min-h-0 lg:gap-0 lg:p-0">
           <TranscriptKaraoke
             /*
              * key 认这条录音：换一条就整块重挂，而不是复用同一个实例。

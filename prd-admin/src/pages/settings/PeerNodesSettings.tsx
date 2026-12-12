@@ -375,7 +375,7 @@ export function PeerNodesSettings() {
     >
       <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-4 px-3 sm:px-4">
       {/* ── 本节点身份卡（hero） ── */}
-      <section className="surface-raised relative overflow-hidden rounded-xl p-4">
+      <section className="pb-3">
         <div className="flex items-start gap-4 flex-wrap">
           <div className="surface-inset flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
             <Server size={20} style={{ color: 'var(--semantic-info-text)' }} />
@@ -402,7 +402,7 @@ export function PeerNodesSettings() {
       </section>
 
       {/* ── 添加对端 ── */}
-      <section className="surface rounded-xl p-4">
+      <section className="surface-inset rounded-xl p-4">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="flex items-start gap-3 min-w-0">
             <div className="surface-inset flex h-9 w-9 shrink-0 items-center justify-center rounded-lg">
@@ -424,7 +424,7 @@ export function PeerNodesSettings() {
       </section>
 
       {showAdd && (
-        <section className="surface-raised space-y-4 rounded-xl p-5">
+        <section className="space-y-4">
           <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
             添加对端
           </div>

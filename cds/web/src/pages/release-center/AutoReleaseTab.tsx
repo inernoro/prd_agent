@@ -197,9 +197,6 @@ export function AutoReleaseTab({ row, otherRows, branches, onToast, refreshVersi
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">定时发布规则</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            按时间触发，与上面的事件规则各走各的。需人工确认的规则永不自动发布，只会到点跑一次预检并通知你。
-          </p>
         </div>
         <Button
           size="sm"
@@ -232,12 +229,7 @@ export function AutoReleaseTab({ row, otherRows, branches, onToast, refreshVersi
           规则列表暂时读不到：{error}
         </div>
       ) : releaseJobs.length === 0 ? (
-        <div className="cds-surface-raised cds-hairline rounded-lg px-4 py-10 text-center">
-          <p className="text-sm font-medium">这个环境还没有定时发布规则</p>
-          <p className="mx-auto mt-1.5 max-w-lg text-xs text-muted-foreground">
-            典型用法：生产环境「每天固定时间把预发这一版发上来，但需要人点头」。分支一有提交就发那种，用上面的事件规则。
-          </p>
-        </div>
+        <p className="cds-surface-raised cds-hairline rounded-lg px-4 py-6 text-xs text-muted-foreground">没有定时发布规则</p>
       ) : (
         <section className="cds-surface-raised cds-hairline overflow-hidden rounded-lg">
           {releaseJobs.map((job) => (

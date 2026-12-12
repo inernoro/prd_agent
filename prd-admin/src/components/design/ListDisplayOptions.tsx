@@ -18,7 +18,7 @@ export function ListDisplayOptions<TSort extends string, TSize extends string>({
   children?: ReactNode;
 }) {
   return (
-    <div className="space-y-3" style={{ minWidth: 260 }} data-list-display-options>
+    <div className="space-y-3" style={{ width: 288, maxWidth: '100%' }} data-list-display-options>
       <div className="space-y-1">
         <div className="text-[11px] font-semibold text-token-muted">排序</div>
         <div data-tour-id={sortTourId}>

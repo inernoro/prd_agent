@@ -28,7 +28,7 @@ description: 手动触发创建一个视觉验收子 issue。输入"要测什么
 | 字段 | 说明 | 示例 |
 |---|---|---|
 | **测试标的** | PR 号 / commit hash / 页面路由 | `#512` / `a3f5b21` / `/admin/literary` |
-| **影响页面/组件** | 至少 1 个具体路由 + 组件名 | `/marketplace`, `MarketplaceCard.tsx` |
+| **影响页面/组件** | 至少 1 个具体路由 + 组件名 | `/marketplace`, `MarketplaceTile.tsx` |
 | **变更类型** | 新增 / 样式 / 布局 / 交互 / bug 修复 | `样式` |
 | **业务用例** | 至少 3 条"角色+任务+预期"路径 | 见模板 §5 |
 

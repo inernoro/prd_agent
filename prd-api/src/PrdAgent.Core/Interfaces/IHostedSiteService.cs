@@ -25,7 +25,6 @@ public interface IHostedSiteService
     /// 返回已通过演示稿浏览器质检的 OpenDesign 产物托管字节。
     /// 保留父窗口导航桥接，但不向已自带导航的演示稿叠加第二套视觉提示。
     /// </summary>
-    byte[] PrepareTrustedPresentationHtmlForHosting(byte[] htmlBytes, string entryFile = "index.html");
 
     /// <summary>
     /// 以稳定 sourceRef 创建 HTML 站点。站点 ID 和对象 key 均由 owner + sourceRef 确定，
@@ -141,6 +140,9 @@ public interface IHostedSiteService
         string? publishedRevisionId = null,
         CancellationToken ct = default);
 
+    /// <summary>在已授权的生成站隔离域名上准备独立批注阅读入口。</summary>
+    Task<string?> GetAnnotationReaderAsync(HostedSite site, CancellationToken ct = default);
+
     /// <summary>发布已验证的完整 OpenDesign 文件包，并以单次站点 CAS 切换全部文件。</summary>
     Task<HostedSite> ReplaceWithVerifiedFilesAsync(
         string siteId,
@@ -209,7 +211,7 @@ public interface IHostedSiteService
         string siteId, string userId,
         string? title, string? description,
         List<string>? tags, string? folder, string? coverImageUrl,
-        CancellationToken ct = default);
+        CancellationToken ct = default, bool? showVersionHistory = null);
 
     Task<bool> DeleteAsync(string siteId, string userId, CancellationToken ct = default);
 
@@ -544,6 +546,7 @@ public class SiteCommentsResult
 {
     public string SiteId { get; set; } = string.Empty;
     public bool CommentsEnabled { get; set; } = true;
+    public bool AiReplyEnabled { get; set; }
     /// <summary>当前 viewer 是否可发表（已登录 + 评论开启）</summary>
     public bool CanComment { get; set; }
     public List<HostedSiteCommentDto> Comments { get; set; } = new();
@@ -795,7 +798,9 @@ public class SharedSiteInfo
     public string EntryFile { get; set; } = string.Empty;
     /// <summary>与站内预览相同的文件结构判据；多文件网站需要真实文档 URL。</summary>
     public string ContentShape { get; set; } = string.Empty;
+    public bool PackageAnnotationCandidate { get; set; }
     public bool RequiresPreviewBridge { get; set; }
+    public bool ShowVersionHistory { get; set; }
     public string? ZipHomepageAssetPath { get; set; }
     public long TotalSize { get; set; }
 
@@ -846,4 +851,6 @@ public class SharedSiteInfo
 
     /// <summary>当前访问者是否为网页作者；与分享链接创建者无关，匿名访问恒为 false。</summary>
     public bool ViewerIsOwner { get; set; }
+
+    public bool IsCodeVideo { get; set; }
 }

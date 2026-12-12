@@ -736,6 +736,7 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
         targetId: source.targetId,
         previewUrl: source.artifact?.previewUrl || '',
         expectedCommitSha: source.commitSha,
+        retryHotfix: Boolean(source.productionHotfix || source.forceReason),
         authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : undefined,
         operator: resolveReleaseActorFromRequest(req),
       });
@@ -859,9 +860,13 @@ export function createReleasesRouter(deps: ReleasesRouterDeps): Router {
     // 流水轴是「一个项目一条主干」，没有项目语境就画不出来。系统级调用时若
     // 恰好所有目标同属一个项目，仍然可以画——否则如实给不可用原因，不硬凑。
     const railProjectId = projectId || singleProjectIdOf(targets);
+    const mainBranch = railProjectId ? deps.stateService.getProject(railProjectId)?.gitDefaultBranch : undefined;
     const rail = await commitRail.read({
       projectId: railProjectId || '',
-      branch: railProjectId ? deps.stateService.getProject(railProjectId)?.gitDefaultBranch : undefined,
+      branch: mainBranch,
+      headSha: railProjectId && mainBranch
+        ? deps.stateService.getBranchesForProject(railProjectId).find((branch) => branch.branch === mainBranch)?.githubCommitSha
+        : undefined,
       targets: targets
         .filter((target) => !railProjectId || target.projectId === railProjectId)
         .map((target) => ({ targetId: target.id, commitSha: currentCommitByTarget.get(target.id) || '' })),

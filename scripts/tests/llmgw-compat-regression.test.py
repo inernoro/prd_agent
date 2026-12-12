@@ -3,10 +3,12 @@ import copy
 import importlib.util
 import json
 import io
+import os
 from pathlib import Path
 import tempfile
 import re
 import subprocess
+import textwrap
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
@@ -147,17 +149,26 @@ class CompatibilityTests(unittest.TestCase):
 
  def test_ci_status_rejects_provider_failure_independently_of_simulation(self):
   workflow=(ROOT/'.github/workflows/ci.yml').read_text()
-  aggregate=workflow[workflow.index('  ci-status:'):]
-  self.assertIn('llmgw-provider',aggregate.split('if: always()')[0])
-  provider=workflow[workflow.index('  llmgw-provider:'):workflow.index('  server-required:')]
-  self.assertNotIn('continue-on-error',provider)
-  self.assertNotIn('needs:',provider)
-  gate=aggregate[aggregate.index('          if [['):aggregate.index('          # main push')]
-  for requested,result,expected in [('true','failure',1),('true','cancelled',1),('true','skipped',1),('true','success',0),('false','skipped',0)]:
-   script=re.sub(r"\$\{\{ github.event_name == 'workflow_dispatch' && inputs.llmgw_provider \}\}",requested,gate)
-   script=script.replace('${{ needs.llmgw-provider.result }}',result)+'\nexit 0\n'
+  jobs = dict(re.findall(r'(?ms)^  ([a-z][a-z0-9-]*):\n(.*?)(?=^  [a-z][a-z0-9-]*:|\Z)', workflow))
+  provider = jobs['llmgw-provider']
+  self.assertNotRegex(provider, r'(?m)^    (?:continue-on-error|needs):')
+  aggregate = jobs['ci-status']
+  needs = re.search(r'(?m)^    needs: \[([^\]]+)\]$', aggregate).group(1).split(', ')
+  self.assertIn('llmgw-provider', needs)
+  step = aggregate.split('      - name: Enforce the ten-minute CI budget')[0]
+  self.assertIn("PROVIDER_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.llmgw_provider }}", step)
+  gate = textwrap.dedent(step.split('        run: |\n', 1)[1])
+  for requested,result,expected in [('true','failure',1),('true','cancelled',1),('true','skipped',1),
+                                    ('true','success',0),('false','skipped',0),('false','failure',1)]:
+   results = {job: {'result': 'success'} for job in needs}
+   results['changes']['outputs'] = {}
+   results['llmgw-provider']['result'] = result
    with self.subTest(requested=requested,result=result):
-    self.assertEqual(expected,subprocess.run(['bash','-c',script],capture_output=True).returncode)
+    completed = subprocess.run(['bash', '-e'], input=gate, text=True, capture_output=True, timeout=10,
+                               env={**os.environ, 'PROVIDER_REQUESTED': requested, 'RESULTS': json.dumps(results)})
+    self.assertEqual(expected, completed.returncode, completed.stdout + completed.stderr)
+    if expected:
+     self.assertIn('llmgw-provider', completed.stderr)
 
  def test_provider_missing_config_is_failure_and_emits_separate_report(self):
   with tempfile.TemporaryDirectory() as d:

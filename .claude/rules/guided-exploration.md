@@ -1,7 +1,6 @@
 ---
 paths:
   - "prd-admin/src/**/*.tsx"
-  - "prd-desktop/src/**/*.tsx"
   - "llmgw/web/src/**/*.tsx"
   - "cds/web/src/**/*.tsx"
 ---

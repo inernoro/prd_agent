@@ -1,7 +1,7 @@
 .ask-thinking {
   margin-bottom: 8px;
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   color: var(--text-muted);
   font-size: 12px;
 }
@@ -36,7 +36,7 @@
   min-height: 32px;
   padding: 0 8px;
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   color: var(--text-secondary);
   cursor: pointer;
 }

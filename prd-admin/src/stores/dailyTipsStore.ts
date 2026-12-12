@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { toast } from '@/lib/toast';
 import type { DailyTip, TutorialProgress } from '@/services/real/dailyTips';
 import { listVisibleTips, markTipAsLearned, getTutorialProgress } from '@/services/real/dailyTips';
 import { registerLogoutReset } from '@/stores/authStore';
@@ -53,6 +54,8 @@ function applyLocalLearned(items: DailyTip[]): DailyTip[] {
 interface DailyTipsState {
   items: DailyTip[];
   loaded: boolean;
+  updatesMuted: boolean;
+  spotlightActive: boolean;
   loading: boolean;
   dismissed: Set<string>;
   /** 学习进度(头像进度环 + 学习中心页),null=未加载 */
@@ -63,7 +66,7 @@ interface DailyTipsState {
   loadProgress: (opts?: { force?: boolean }) => Promise<void>;
   dismiss: (id: string) => void;
   /** 标记某条 tip 为「已学会」:服务端写 (SourceId, Version) + 本地立即移除。 */
-  markLearned: (id: string) => Promise<void>;
+  markLearned: (id: string, muteUpdates?: boolean) => Promise<void>;
   /** 「text」类 tip(副标题轮播使用) */
   textTips: () => DailyTip[];
   /** 「card」/「spotlight」类 tip(右下抽屉使用),已自动过滤 session 关闭项 */
@@ -74,12 +77,15 @@ interface DailyTipsState {
 let progressInFlight: Promise<void> | null = null;
 /** 单调递增的请求序号:只有「最新发起」的请求才允许落库,防止更早发出、更晚返回的请求覆盖新数据。 */
 let progressReqSeq = 0;
+let visibleSession = 0;
 /** 当前 progressInFlight 的归属序号,用于在结束时只清理「确实是自己」占用的在途槽。 */
 let progressInFlightSeq = 0;
 
 export const useDailyTipsStore = create<DailyTipsState>((set, get) => ({
   items: [],
   loaded: false,
+  updatesMuted: false,
+  spotlightActive: false,
   loading: false,
   dismissed: readDismissed(),
   progress: null,
@@ -89,8 +95,10 @@ export const useDailyTipsStore = create<DailyTipsState>((set, get) => ({
     if (loading) return;
     if (loaded && !opts?.force) return;
     set({ loading: true });
+    const session = visibleSession;
     try {
       const res = await listVisibleTips();
+      if (session !== visibleSession) return;
       if (res.success && res.data) {
         // applyLocalLearned:叠加本会话乐观学会标记,避免陈旧刷新把 learned=true 冲掉(Bugbot)
         set({ items: applyLocalLearned(res.data.items ?? []), loaded: true });
@@ -98,9 +106,9 @@ export const useDailyTipsStore = create<DailyTipsState>((set, get) => ({
         set({ loaded: true });
       }
     } catch {
-      set({ loaded: true });
+      if (session === visibleSession) set({ loaded: true });
     } finally {
-      set({ loading: false });
+      if (session === visibleSession) set({ loading: false });
     }
   },
 
@@ -139,7 +147,9 @@ export const useDailyTipsStore = create<DailyTipsState>((set, get) => ({
     set({ dismissed: next });
   },
 
-  async markLearned(id: string) {
+  async markLearned(id: string, muteUpdates = false) {
+    if (muteUpdates) set({ updatesMuted: true });
+    const session = visibleSession;
     // *-page-guide:学会后仍保留(供用户重看),仅本地标 learned=true 停止自动开讲 / 入口脉冲。
     // 其余 tip:本地立即移除(避免视觉延迟)。调用失败不回滚 — 用户下次刷新最多再看一次。
     const tip = get().items.find((t) => t.id === id);
@@ -177,11 +187,16 @@ export const useDailyTipsStore = create<DailyTipsState>((set, get) => ({
       }
     }
     try {
-      await markTipAsLearned(id);
+      const result = await markTipAsLearned(id, muteUpdates);
+      if (session !== visibleSession) return;
+      if (!result.success && muteUpdates) {
+        toast.error('未能保存推送设置', '可以重新打开教程，再点「我已学会」');
+        return;
+      }
       // 服务端落库后用权威值校正(避免乐观计数与真实值漂移)
       void get().loadProgress({ force: true });
     } catch {
-      /* 失败静默,不阻塞 UI */
+      if (muteUpdates && session === visibleSession) toast.error('未能保存推送设置', '请稍后重试');
     }
   },
 
@@ -202,12 +217,13 @@ export const useDailyTipsStore = create<DailyTipsState>((set, get) => ({
 // 否则上个用户学会的共享 seed sourceId 会让下个用户的入口脉冲 / 自动开讲被错误压制(Bugbot High)。
 // 同时复位 items/loaded/dismissed,避免残留上个用户的 tip(sessionStorage 在 logout 时也会被 clear)。
 registerLogoutReset(() => {
+  visibleSession += 1;
   locallyLearnedVersions.clear();
   // 复位进度请求去重态:nulling 在途 + bump seq,让上个用户在途的 getTutorialProgress
   // 既不会被下个用户复用,返回后也因 seq 失配被丢弃(Bugbot High:跨账号串教程进度)。
   progressInFlight = null;
   progressReqSeq++;
-  useDailyTipsStore.setState({ items: [], loaded: false, loading: false, dismissed: new Set(), progress: null });
+  useDailyTipsStore.setState({ items: [], loaded: false, loading: false, updatesMuted: false, spotlightActive: false, dismissed: new Set(), progress: null });
 });
 
 // ── 自动轮询:60s 刷新一次;标签页从隐藏变可见时立即刷新 ──

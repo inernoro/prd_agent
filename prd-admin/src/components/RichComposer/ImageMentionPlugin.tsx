@@ -246,7 +246,7 @@ export function ImageMentionPlugin({
   return createPortal(
     <div
       ref={menuRef}
-      className="border border-token-subtle" style={{ position: 'fixed', left: menuPosition.x, top: menuPosition.y, zIndex: 9999, background: 'var(--bg-elevated, #1a1a2e)', borderRadius: 12, boxShadow: '0 12px 40px rgba(0,0,0,0.5)', padding: 4, minWidth: 200, maxHeight: 240, overflowY: 'auto' }}
+      className="border border-token-subtle" style={{ position: 'fixed', left: menuPosition.x, top: menuPosition.y, zIndex: 9999, background: 'var(--bg-elevated, #1a1a2e)', borderRadius: 'var(--radius-control)', boxShadow: '0 12px 40px rgba(0,0,0,0.5)', padding: 4, minWidth: 200, maxHeight: 240, overflowY: 'auto' }}
     >
       <div
         className="border-b border-b-token-subtle" style={{ padding: '4px 8px', fontSize: 10, color: 'var(--text-muted, var(--text-secondary))', marginBottom: 4 }}
@@ -266,7 +266,7 @@ export function ImageMentionPlugin({
             width: '100%',
             padding: '6px 8px',
             border: 'none',
-            borderRadius: 8,
+            borderRadius: 'var(--radius-item)',
             background: idx === selectedIndex ? 'rgba(99, 102, 241, 0.2)' : 'transparent',
             cursor: 'pointer',
             textAlign: 'left',
@@ -276,7 +276,7 @@ export function ImageMentionPlugin({
             style={{
               minWidth: 18,
               height: 18,
-              borderRadius: 4,
+              borderRadius: 'var(--radius-tag)',
               background: 'rgba(99, 102, 241, 0.25)',
               border: '1px solid rgba(99, 102, 241, 0.4)',
               display: 'inline-flex',
@@ -292,7 +292,7 @@ export function ImageMentionPlugin({
           <img
             src={opt.src}
             alt=""
-            className="border border-token-subtle" style={{ width: 24, height: 24, borderRadius: 4, objectFit: 'cover' }}
+            className="border border-token-subtle" style={{ width: 24, height: 24, borderRadius: 'var(--radius-tag)', objectFit: 'cover' }}
           />
           <span
             style={{

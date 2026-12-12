@@ -10,7 +10,7 @@ name: Branch Image
 # 决策）：只改了 prd-api/ 就只构建 api 镜像，只改了 prd-admin/ 就只构建 admin，仅改 cds/ 或
 # docs 则两者都不构建。某个 commit 缺某组件镜像时，CDS 侧 runService 会**逐组件回退到固定
 # 主分支镜像**（`:branch-main`，由 main 分支构建经 `type=ref,event=branch,prefix=branch-`
-# 维护），保证预览总能起来、不硬失败。tag push 不会命中（用 branches 过滤；tag 走 desktop-release.yml）。
+# 维护），保证预览总能起来、不硬失败。tag push 不会命中（用 branches 过滤）。
 #
 # 例外（2026-06-23 修复 main 部署 404）：**默认分支 main 无论改了什么都构建两镜像**，不走
 # path-filter 跳过。原因有二：① `:branch-main` 是所有 feature 分支缺组件时的**回退镜像源**，
@@ -20,8 +20,7 @@ name: Branch Image
 # 根治此问题，且不依赖 CDS 服务版本。feature 分支保留 path-filter 优化（缺组件回退 `:branch-main`）。
 #
 # 正式环境 exec_dep.sh --commit 会把 api/llmgw/llmgw-serve/llmgw-web 全部钉到同一 sha。
-# 因此只要 prd-api 改动触发 api/llmgw-serve 镜像，也必须补齐 llmgw/llmgw-web 同 sha tag；
-# workflow_dispatch 仍用于人工补齐不可变镜像组。
+# 因此 main、指定的热修分支及手动构建补齐镜像组；普通分支仍按组件实际输入构建。
 #
 # 设计执行服务 prdagent-design-opendesign（design-runtime/opendesign）也进正式发布：exec_dep.sh --commit
 # 把它与上面四个镜像钉到同一 sha。main 每个提交都会构建它（见 design-opendesign-image 的 if），
@@ -48,14 +47,16 @@ jobs:
   changes:
     name: Detect changed components
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     outputs:
-      api: ${{ steps.filter.outputs.api == 'true' || steps.main_drift.outputs.api == 'true' }}
-      admin: ${{ steps.filter.outputs.admin == 'true' || steps.main_drift.outputs.admin == 'true' }}
-      llmgw: ${{ steps.filter.outputs.llmgw == 'true' || steps.main_drift.outputs.llmgw == 'true' }}
-      llmgw_web: ${{ steps.filter.outputs.llmgw_web == 'true' || steps.main_drift.outputs.llmgw_web == 'true' }}
-      llmgw_serve: ${{ steps.filter.outputs.llmgw_serve == 'true' || steps.main_drift.outputs.llmgw_serve == 'true' }}
-      design_opendesign: ${{ steps.filter.outputs.design_opendesign == 'true' || steps.main_drift.outputs.design_opendesign == 'true' }}
+      api: ${{ steps.filter.outputs.api == 'true' || steps.main_drift.outputs.api == 'true' || steps.published_main.outputs.api != 'false' }}
+      admin: ${{ steps.filter.outputs.admin == 'true' || steps.main_drift.outputs.admin == 'true' || steps.published_main.outputs.admin != 'false' }}
+      llmgw: ${{ steps.filter.outputs.llmgw == 'true' || steps.main_drift.outputs.llmgw == 'true' || steps.published_main.outputs.llmgw != 'false' }}
+      llmgw_web: ${{ steps.filter.outputs.llmgw_web == 'true' || steps.main_drift.outputs.llmgw_web == 'true' || steps.published_main.outputs.llmgw_web != 'false' }}
+      llmgw_serve: ${{ steps.filter.outputs.llmgw_serve == 'true' || steps.main_drift.outputs.llmgw_serve == 'true' || steps.published_main.outputs.llmgw_serve != 'false' }}
+      design_opendesign: ${{ steps.filter.outputs.design_opendesign == 'true' || steps.main_drift.outputs.design_opendesign == 'true' || steps.published_main.outputs.design_opendesign != 'false' }}
       same_as_main: ${{ steps.main_equivalence.outputs.value }}
+      release_bundle: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/codex/hotfix-') || github.event_name == 'workflow_dispatch' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -109,7 +110,11 @@ jobs:
             echo "value=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git fetch --no-tags --depth=1 origin main
+          if ! timeout -k 2s 25s git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main; then
+            echo "value=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "main_sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
           if [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]]; then
             echo "value=true" >> "$GITHUB_OUTPUT"
           else
@@ -149,18 +154,83 @@ jobs:
             echo "${name}: 构建输入与 main 不一致=${value}（${scope[*]}）"
           done
 
+      # Git 主干可能领先于已经发布的 branch-main。仅为原本准备跳过的组件核对
+      # linux/amd64 的真实 OCI revision。无法证明时构建本提交，不移动已有标签。
+      - name: Verify published main images before skipping builds
+        id: published_main
+        if: >-
+          github.event_name == 'push' && github.ref != 'refs/heads/main' &&
+          !startsWith(github.ref, 'refs/heads/hotfix/') && !startsWith(github.ref, 'refs/heads/codex/hotfix-') &&
+          steps.main_equivalence.outputs.value != 'true'
+        shell: bash
+        env:
+          EXPECTED: ${{ steps.main_equivalence.outputs.main_sha }}
+          CHANGED: ${{ toJSON(steps.filter.outputs) }}
+          DRIFT: ${{ toJSON(steps.main_drift.outputs) }}
+        run: |
+          set -euo pipefail
+          probe() {
+            local name="$1" image="$REGISTRY/${2,,}:branch-main" started actual='' build=true reason
+            started=$(date +%s%3N)
+            # 只保留合法的完整 SHA。Docker 错误、配置和标签原文不得进入日志或步骤输出。
+            if [[ ! "$EXPECTED" =~ ^[a-f0-9]{40}$ ]]; then
+              EXPECTED=''
+              reason=main-unavailable
+            elif actual=$(timeout -k 1s 10s docker buildx imagetools inspect --format '{{json .Image}}' "$image" 2>/dev/null |
+              head -c 1048576 | jq -sr '
+                select(length == 1) | .[0] | (.["linux/amd64"] // .)
+                | select(.os == "linux" and .architecture == "amd64")
+                | .config.Labels["org.opencontainers.image.revision"] | strings
+                | select(length == 40 and test("^[a-f0-9]{40}$"))' 2>/dev/null); then
+              if [[ ! "$actual" =~ ^[a-f0-9]{40}$ ]]; then
+                actual=''
+                reason=revision-unavailable
+              elif [[ "$actual" != "$EXPECTED" ]]; then
+                reason=revision-mismatch
+              else
+                reason=verified
+                build=false
+              fi
+            else
+              case "$?" in
+                124|137) reason=timeout ;;
+                *) reason=inspect-failed ;;
+              esac
+              actual=''
+            fi
+            printf '%s=%s\n' "$name" "$build" >> "$GITHUB_OUTPUT"
+            jq -cn --arg image "$image" --arg expected "$EXPECTED" --arg actual "$actual" --arg reason "$reason" \
+              --argjson elapsedMs "$(($(date +%s%3N) - started))" --argjson build "$build" \
+              '{image:$image, expected:$expected, actual:$actual, reason:$reason, elapsedMs:$elapsedMs, build:$build}'
+          }
+          pids=()
+          for name in api admin llmgw llmgw_web llmgw_serve design_opendesign; do
+            # 只有两份判据都明确为 false 才能考虑复用。沿用各 job 的镜像名。
+            if jq -en --arg name "$name" '((env.CHANGED|fromjson)[$name] == "false") and
+               ((env.DRIFT|fromjson)[$name] == "false")' >/dev/null 2>&1; then
+              key="${name^^}_IMAGE"
+              probe "$name" "${!key}" &
+              pids+=("$!")
+            fi
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+
   api-image:
     name: Build prd-api image
     needs: changes
     # main 始终构建（回退镜像源 + 自身 sha 镜像必须存在，见文件头注释）；其它分支按 path-filter。
-    if: ${{ needs.changes.outputs.api == 'true' || needs.changes.outputs.same_as_main == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ needs.changes.outputs.api == 'true' || needs.changes.outputs.same_as_main == 'true' || needs.changes.outputs.release_bundle == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     permissions:
       contents: read
       packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /prd-api/
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -180,6 +250,7 @@ jobs:
           tags: |
             type=raw,value=sha-${{ github.sha }}
             type=ref,event=branch,prefix=branch-
+            type=raw,value=latest,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Build metadata
         id: build_meta
@@ -207,14 +278,18 @@ jobs:
     name: Build prd-admin image
     needs: changes
     # main 始终构建（回退镜像源 + 自身 sha 镜像必须存在，见文件头注释）；其它分支按 path-filter。
-    if: ${{ needs.changes.outputs.admin == 'true' || needs.changes.outputs.same_as_main == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ needs.changes.outputs.admin == 'true' || needs.changes.outputs.same_as_main == 'true' || needs.changes.outputs.release_bundle == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     permissions:
       contents: read
       packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /prd-admin/
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -256,14 +331,21 @@ jobs:
   llmgw-image:
     name: Build LLM Gateway console API image
     needs: changes
-    if: ${{ needs.changes.outputs.llmgw == 'true' || needs.changes.outputs.api == 'true' || needs.changes.outputs.same_as_main == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ needs.changes.outputs.llmgw == 'true' || needs.changes.outputs.same_as_main == 'true' || needs.changes.outputs.release_bundle == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     permissions:
       contents: read
       packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.dockerignore
+            /llmgw/console-api/
+            /prd-api/src/LlmGateway.Transport/
 
       - name: Validate console API project
         id: probe
@@ -322,14 +404,18 @@ jobs:
   llmgw-web-image:
     name: Build LLM Gateway web image
     needs: changes
-    if: ${{ needs.changes.outputs.llmgw_web == 'true' || needs.changes.outputs.api == 'true' || needs.changes.outputs.same_as_main == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ needs.changes.outputs.llmgw_web == 'true' || needs.changes.outputs.same_as_main == 'true' || needs.changes.outputs.release_bundle == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     permissions:
       contents: read
       packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /llmgw/web/
 
       - name: Validate web project
         id: probe
@@ -382,14 +468,25 @@ jobs:
   llmgw-serve-image:
     name: Build LLM Gateway serving image
     needs: changes
-    if: ${{ needs.changes.outputs.api == 'true' || needs.changes.outputs.llmgw_serve == 'true' || needs.changes.outputs.same_as_main == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+    # llmgw_serve 的 filter 已包含 prd-api/**。只有 API 的发布标签落后时，不重复构建 serving。
+    if: ${{ needs.changes.outputs.llmgw_serve == 'true' || needs.changes.outputs.same_as_main == 'true' || needs.changes.outputs.release_bundle == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     permissions:
       contents: read
       packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.dockerignore
+            /.editorconfig
+            /llmgw/serving/
+            /prd-api/src/LlmGateway.Transport/
+            /prd-api/src/PrdAgent.Core/
+            /prd-api/src/PrdAgent.Infrastructure/
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -437,16 +534,19 @@ jobs:
     name: Build design runtime (OpenDesign) image
     needs: changes
     # main 始终构建（回退镜像源 + 自身 sha 镜像必须存在，见文件头注释）；其它分支按 path-filter。
-    # api 有改动时也构建：正式 `exec_dep.sh --commit` 把它与 api 钉到同一 sha（与 llmgw 三个镜像同一口径），
-    # 否则只改 api 的热修分支提交会在整批拉取时找不到本镜像。
-    if: ${{ needs.changes.outputs.design_opendesign == 'true' || needs.changes.outputs.api == 'true' || needs.changes.outputs.same_as_main == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+    # release_bundle 为生产候选提供不可变镜像组。
+    if: ${{ needs.changes.outputs.design_opendesign == 'true' || needs.changes.outputs.same_as_main == 'true' || needs.changes.outputs.release_bundle == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     permissions:
       contents: read
       packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /design-runtime/opendesign/
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3

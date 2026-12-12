@@ -9,7 +9,7 @@ import type { ApiResponse } from '@/types/api';
 
 /**
  * 海鲜市场卡片通用基础字段（与 `marketplaceTypes.tsx` 的 `MarketplaceItemBase` 对齐）
- * 后端 `MarketplaceSkillsController.ToDto` 产出这些字段，供通用 `MarketplaceCard` 消费
+ * 后端 `MarketplaceSkillsController.ToDto` 产出这些字段，供市场列表的 `MarketplaceTile` 消费
  */
 export interface MarketplaceSkillDto {
   // === 通用海鲜市场字段 ===
@@ -57,10 +57,20 @@ export interface MarketplaceSkillDto {
   originalFileName: string;
   hasSkillMd: boolean;
   downloadCount: number;
+  projectCount?: number;
   /** 有效公开分享链接数量 */
   shareCount: number;
   favoriteCount: number;
   isFavoritedByCurrentUser: boolean;
+}
+
+/** 管理员的一条推荐，14 天后自动撤下 */
+export interface MarketplaceSkillPickDto {
+  skillId: string;
+  reason: string;
+  pickedByName: string;
+  pickedByAvatar?: string | null;
+  pickedAt: string;
 }
 
 export interface MarketplaceSkillTagCount {
@@ -87,6 +97,17 @@ export type ListMyFavoriteSkillsContract = () => Promise<
 export type GetMarketplaceSkillTagsContract = () => Promise<
   ApiResponse<{ tags: MarketplaceSkillTagCount[] }>
 >;
+
+export interface MarketplaceSkillProject {
+  projectName: string;
+  version?: string | null;
+  lastDownloadedAt: string;
+}
+
+export type ListMarketplaceSkillProjectsContract = (input: {
+  id: string;
+  offset?: number;
+}) => Promise<ApiResponse<{ items: MarketplaceSkillProject[]; hasMore: boolean }>>;
 
 export type UploadMarketplaceSkillContract = (input: {
   file: File;
@@ -123,6 +144,7 @@ export type ForkMarketplaceSkillContract = (input: {
   id: string;
   /** 与其他市场类型签名对齐（此处被忽略） */
   name?: string;
+  projectName?: string;
 }) => Promise<ApiResponse<{ downloadUrl: string; fileName: string; item: MarketplaceSkillDto }>>;
 
 export type FavoriteMarketplaceSkillContract = (input: {

@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+// 续版前先对齐：别人（另一个设计智能体，或实现智能体）在你之前发过版本时，把缺的版本从 CDS 取回、核对、登记，再和手上的稿子合并。
+//
+//   node release.mjs sync [--workspace-credential] --dir <稿件目录> [--design <稿件编号>] [--merge]
+//
+// 为什么需要：发 V10 时，CDS 要求附上从每个旧版本到 V10 的差异（G-07）。差异由本地 git 里的旧版本算出来，
+// 而别人发的 V9 只在他的电脑上，所以发不出去。整包其实存在 CDS 里，取回来就行，不用找对方要。
+//
+// 做什么（程序判定，不靠智能体记）：
+//   1. 读 CDS 的版本历史，和 versions.json 逐个比来源提交。本地登记的和 CDS 对不上就停下，不猜。
+//   2. 缺的版本逐个取回，每个文件核对 sha256，存成本地 git 快照并打 tag design/<稿件>/v<N>。
+//      versions.json 里 commit 仍写 CDS 记录的来源提交（G-07 核对它），snapshot 写本地快照（算差异用它）。
+//   3. 三方合并：共同起点 = 你手上这份稿子出发的那一版；对方 = 取回的最新版；你 = 工作区。
+//      只有对方改了 → 用对方的；只有你改了 → 用你的；都改了 → 按行合并，同一处都改了才算冲突，留给人定。
+//      生成的东西（dist、checks、screens、changes、交接清单、versions.json）不合并，合并后重新生成。
+//   不带 --merge 只报告，不改工作区（取回和登记照做）。带 --merge 时稿件目录必须已经提交，方便撤回。
+//
+// 退出码：0 已对齐，或合并完没有冲突；1 有冲突要人定，或历史对不上；2 参数错误。
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export const generated = name => /^(dist|checks|screens|changes)\//.test(name) || ['versions.json', '交接清单.md'].includes(name);
+const same = (a, b) => a === undefined ? b === undefined : b !== undefined && a.equals(b);
+const binary = buffer => buffer.includes(0);
+
+/* 纯函数：三份文件表（路径 → Buffer）→ 每个文件怎么处理。按行合并由 mergeText 做，返回 { text, conflicts } */
+export function planMerge({ base, theirs, ours, mergeText }) {
+  const plan = { take: [], keep: [], merged: [], conflicts: [], remove: [] };
+  for (const name of [...new Set([...base.keys(), ...theirs.keys(), ...ours.keys()])].sort()) {
+    if (generated(name)) continue;
+    const b = base.get(name), t = theirs.get(name), o = ours.get(name);
+    if (same(t, o) || same(t, b)) { if (!same(o, b)) plan.keep.push({ name }); continue; }
+    if (same(o, b)) { if (t) plan.take.push({ name, content: t }); else plan.remove.push({ name }); continue; }
+    if (!t || !o) { plan.conflicts.push({ name, why: t ? '你删了，对方改了' : '对方删了，你改了' }); continue; }
+    if (binary(t) || binary(o)) { plan.conflicts.push({ name, why: '两边都改了，不是文字，没法按行合并' }); continue; }
+    const result = mergeText(b ?? Buffer.alloc(0), t, o);
+    if (result.conflicts) plan.conflicts.push({ name, why: `同一处两边都改了（${result.conflicts} 处）`, content: result.text });
+    else plan.merged.push({ name, content: result.text });
+  }
+  return plan;
+}
+
+/* 本地登记和 CDS 历史比：返回缺的版本，或说明哪里对不上 */
+export function compareHistory(local, remote) {
+  for (const [index, row] of local.entries()) {
+    const other = remote[index];
+    if (!other) return { error: `本地登记了 V${row.version}，CDS 上没有` };
+    if (other.version !== row.version || other.sourceCommit !== row.commit) {
+      return { error: `V${row.version} 对不上：本地登记 ${String(row.commit).slice(0, 10)}，CDS 是 V${other.version} ${String(other.sourceCommit).slice(0, 10)}` };
+    }
+  }
+  return { missing: remote.slice(local.length) };
+}
+
+function main() {
+  const argv = process.argv.slice(2);
+  const opt = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
+  const tools = path.dirname(fileURLToPath(import.meta.url));
+  const dir = path.resolve(opt('dir') ?? '.');
+  const fail = (message, code = 1) => { console.error(message); process.exit(code); };
+  if (!existsSync(path.join(dir, 'design.json'))) fail(`${dir} 里没有 design.json`, 2);
+  const registryPath = path.join(dir, 'versions.json');
+  const registry = existsSync(registryPath) ? JSON.parse(readFileSync(registryPath, 'utf8')) : { versions: [] };
+  const design = registry.design ?? opt('design');
+  if (!design) fail('不知道是哪份稿件：versions.json 里没有编号，请带 --design <稿件编号>', 2);
+  const git = (args, options = {}) => execFileSync('git', args, { cwd: dir, maxBuffer: 1 << 28, ...options });
+  const root = git(['rev-parse', '--show-toplevel']).toString().trim();
+  const rel = registry.path ?? path.relative(root, dir).split(path.sep).join('/');
+  const merge = argv.includes('--merge');
+  if (merge && git(['status', '--porcelain', '--', '.']).toString().trim()) fail('稿件目录有没提交的改动。先提交，再合并，这样合并不满意可以撤回。');
+
+  const cli = process.env.CDS_DESIGN_CLI ?? path.join(tools, '..', '..', 'cli', 'cdscli.py');
+  const python = process.env.CDSCLI_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+  const cds = (...args) => {
+    const out = spawnSync(python, ['-I', '-X', 'utf8', cli, ...(argv.includes('--workspace-credential') ? ['--workspace-credential'] : []), 'design', ...args],
+      { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, CDSCLI_NO_DRIFT_CHECK: '1' } });
+    let body; try { body = JSON.parse(out.stdout); } catch { fail(`读取 CDS 失败：${(out.stderr || out.stdout || '').trim().slice(0, 300)}`); }
+    if (!body.ok) fail(`读取 CDS 失败：${body.error ?? '未知错误'}`);
+    return body.data ?? body;
+  };
+  const remote = (cds('intake').designs ?? []).find(row => row.designId === design)?.versionHistory;
+  if (!remote) fail(`当前项目里没有稿件 ${design}`);
+  const { error, missing } = compareHistory(registry.versions, remote);
+  if (error) fail(`${error}。不自动处理：先弄清哪边是对的，再改 versions.json。`);
+  const startedFrom = registry.versions.at(-1)?.version;
+  if (!missing.length) { console.log(JSON.stringify({ sync: 'current', latest: startedFrom })); return; }
+
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'cds-sync-'));
+  const readTree = (folder, sub = '') => new Map(readdirSync(path.join(folder, sub), { withFileTypes: true }).flatMap(entry => {
+    const name = sub ? `${sub}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) return ['node_modules', '.git'].includes(entry.name) ? [] : [...readTree(folder, name)];
+    return entry.isFile() ? [[name, readFileSync(path.join(folder, name))]] : [];
+  }));
+  const readCommit = (commit, at = rel) => {
+    const out = path.join(temp, 'base-' + commit.slice(0, 12)), index = out + '.index';
+    git(['read-tree', `${commit}:${at}`], { env: { ...process.env, GIT_INDEX_FILE: index } });
+    git(['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout-index', '-a', `--prefix=${out.split(path.sep).join('/')}/`], { cwd: root, env: { ...process.env, GIT_INDEX_FILE: index } });
+    return readTree(out);
+  };
+  try {
+    /* 先读共同起点，登记之后 versions.json 会变 */
+    const last = registry.versions.at(-1);
+    let base = new Map();
+    if (last) try { base = readCommit(last.snapshot ?? last.commit); } catch { fail(`本地 git 里找不到 V${last.version}（${String(last.commit).slice(0, 10)}），先取全历史再试`); }
+    const fetched = [];
+    for (const row of missing) {
+      const out = path.join(temp, 'v' + row.version);
+      const receipt = cds('delivery', design, '--version', String(row.version), '--out', out);
+      if (receipt.sourceCommit !== row.sourceCommit) fail(`V${row.version} 的来源提交和历史不符，没有登记`);
+      const files = readTree(out);
+      for (const file of receipt.files ?? []) {
+        const local = files.get(file.path);
+        if (!local || createHash('sha256').update(local).digest('hex') !== file.sha256) fail(`V${row.version} 的 ${file.path} 和 CDS 的校验值不符，没有登记`);
+      }
+      /* 存成快照：不碰工作区和真实索引。孤立提交，只给 tag 用 */
+      const identity = { GIT_AUTHOR_NAME: 'cds-design-sync', GIT_AUTHOR_EMAIL: 'noreply@cds.invalid', GIT_COMMITTER_NAME: 'cds-design-sync', GIT_COMMITTER_EMAIL: 'noreply@cds.invalid' };
+      const index = path.join(temp, `v${row.version}.index`), nested = index + '.root';
+      const plain = { ...process.env, GIT_INDEX_FILE: index };
+      git(['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', `--work-tree=${out}`, 'add', '-A', '-f', '--', '.'], { cwd: out, env: { ...plain, GIT_DIR: git(['rev-parse', '--absolute-git-dir']).toString().trim() } });
+      const tree = git(['write-tree'], { env: plain }).toString().trim();
+      git(['read-tree', `--prefix=${rel}/`, tree], { cwd: root, env: { ...process.env, GIT_INDEX_FILE: nested } });
+      const snapshot = git(['commit-tree', git(['write-tree'], { cwd: root, env: { ...process.env, GIT_INDEX_FILE: nested } }).toString().trim(), '-m', `从 CDS 取回 ${design} V${row.version}（来源提交 ${row.sourceCommit}）`],
+        { env: { ...process.env, ...identity } }).toString().trim();
+      const tag = `design/${design}/v${row.version}`;
+      git(['tag', '-f', tag, snapshot]);
+      registry.versions.push({ version: row.version, commit: row.sourceCommit, tag, snapshot, committedAt: receipt.createdAt ?? null, subject: `从 CDS 取回，${receipt.publisher?.label ?? '别人'}发布` });
+      fetched.push({ version: row.version, by: receipt.publisher?.label ?? null, role: receipt.publisher?.kind ?? null, files: files.size, note: String(receipt.note ?? '').split('\n')[0].slice(0, 120), tree: files });
+    }
+    registry.design ??= design; registry.path ??= rel;
+    const { design: id, path: repo, note, versions, ...more } = registry;
+    const theirs = fetched.at(-1).tree, ours = readTree(dir);
+    const plan = planMerge({ base, theirs, ours, mergeText: (b, t, o) => {
+      const files = [['o', o], ['b', b], ['t', t]].map(([key, value]) => { const file = path.join(temp, 'merge-' + key); writeFileSync(file, value); return file; });
+      const out = spawnSync('git', ['merge-file', '-p', '-L', '你的', '-L', `V${startedFrom ?? 0}`, '-L', `V${fetched.at(-1).version}`, ...files], { maxBuffer: 1 << 28 });
+      if (out.status === null || out.status < 0 || out.status > 127) return { text: o, conflicts: 1 };
+      return { text: out.stdout, conflicts: out.status };
+    } });
+    writeFileSync(registryPath, JSON.stringify({ design: id, path: repo, note, ...more, versions }, null, 1) + '\n');
+    if (merge) {
+      for (const { name, content } of [...plan.take, ...plan.merged, ...plan.conflicts.filter(row => row.content)]) { const file = path.join(dir, name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, content); }
+      for (const { name } of plan.remove) rmSync(path.join(dir, name), { force: true });
+    }
+    const names = rows => rows.map(row => row.name);
+    console.log(JSON.stringify({ sync: 'fetched', from: startedFrom ?? null, latest: fetched.at(-1).version, fetched: fetched.map(({ tree, ...row }) => row), merged: merge,
+      take: names(plan.take), remove: names(plan.remove), keep: names(plan.keep), combined: names(plan.merged), conflicts: plan.conflicts.map(({ name, why }) => ({ name, why })) }, null, 1));
+    for (const row of fetched) console.error(`V${row.version} 由 ${row.by ?? '别人'} 发布，已取回 ${row.files} 个文件并登记。${row.note}`);
+    console.error(merge
+      ? plan.conflicts.length ? `有 ${plan.conflicts.length} 个文件两边都改了同一处，已标出，改好后重新构建原型，再运行 release.mjs check。` : `合并好了，没有冲突。你的稿子现在以 V${fetched.at(-1).version} 为起点：重新构建原型，再运行 release.mjs check，发 V${fetched.at(-1).version + 1}。`
+      : `工作区没有改。确认后加 --merge 合并。${plan.conflicts.length ? `有 ${plan.conflicts.length} 个文件需要人定。` : '没有冲突。'}`);
+    if (plan.conflicts.length) process.exitCode = 1;
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+}
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

@@ -11,6 +11,8 @@ interface ConfirmActionProps {
   description?: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** 默认按不可挽回的操作显示红色；发布、同步这类可撤回的动作传 false。 */
+  destructive?: boolean;
   disabled?: boolean;
   pending?: boolean;
   /** 调用方对象身份变化时，不能沿用已打开的确认。 */
@@ -24,6 +26,7 @@ export function ConfirmAction({
   description,
   confirmLabel = '确定',
   cancelLabel = '取消',
+  destructive = true,
   disabled = false,
   pending = false,
   scopeKey,
@@ -114,7 +117,7 @@ export function ConfirmAction({
             <Button className="min-h-[3.25rem] text-base lg:min-h-0 lg:text-xs" data-confirm-cancel type="button" variant="ghost" size="sm" onClick={() => setOpen(false)} disabled={pending}>
               {cancelLabel}
             </Button>
-            <Button className="min-h-[3.25rem] text-base lg:min-h-0 lg:text-xs" type="button" variant="destructive" size="sm" onClick={() => void confirm()} disabled={disabled || pending || trigger.props.disabled}>
+            <Button className="min-h-[3.25rem] text-base lg:min-h-0 lg:text-xs" type="button" variant={destructive ? 'destructive' : 'default'} size="sm" onClick={() => void confirm()} disabled={disabled || pending || trigger.props.disabled}>
               {confirmLabel}
             </Button>
           </div>

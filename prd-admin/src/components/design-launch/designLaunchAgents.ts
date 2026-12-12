@@ -1,8 +1,4 @@
-import {
-  buildDesignArtifactLaunchPath,
-  DESIGN_ARTIFACT_TARGETS,
-  type DesignArtifactTarget,
-} from '@/lib/designArtifactLaunch';
+import { buildDesignArtifactLaunchPath } from '@/lib/designArtifactLaunch';
 
 /**
  * 「用这份内容生成」的来源：一条知识库条目。
@@ -17,29 +13,6 @@ export interface GenerateContentSource {
   title: string;
   storeName?: string;
 }
-
-export interface DesignLaunchAgent {
-  target: DesignArtifactTarget;
-  title: string;
-  description: string;
-}
-
-const AGENT_COPY: Record<DesignArtifactTarget, Omit<DesignLaunchAgent, 'target'>> = {
-  'web-page': {
-    title: '网页设计智能体',
-    description: '补充两句话，生成并保存为可继续微调的托管网页。',
-  },
-  'html-ppt': {
-    title: 'HTML PPT 智能体',
-    description: '进入大纲、主题、生成和发布工作台，输出可翻页网页。',
-  },
-};
-
-/** 弹窗里可选的智能体，顺序即展示顺序；从目标清单派生，新增目标忘了写文案会编译失败。 */
-export const DESIGN_LAUNCH_AGENTS: DesignLaunchAgent[] = DESIGN_ARTIFACT_TARGETS.map((target) => ({
-  target,
-  ...AGENT_COPY[target],
-}));
 
 /**
  * 条目的正文到底在哪一条上：音视频条目的正文是转录稿，`metadata.transcribe_entry_id`
@@ -58,9 +31,8 @@ export function contentSourceEntryId(entry: {
 }
 
 /** 入口唯一的跳转路径构造：所有「生成」入口都经这里，路由守卫只需核对这一处。 */
-export function buildGenerateLaunchPath(target: DesignArtifactTarget, source: GenerateContentSource): string {
+export function buildGenerateLaunchPath(source: GenerateContentSource): string {
   return buildDesignArtifactLaunchPath({
-    target,
     sourceStoreId: source.storeId,
     sourceEntryId: source.entryId,
     sourceTitle: source.title,

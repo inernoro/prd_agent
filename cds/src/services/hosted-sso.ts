@@ -3,6 +3,7 @@ import { getDomain } from 'tldts';
 import type { Collection } from 'mongodb';
 import type { CdsSession, CdsUser } from '../domain/auth.js';
 import type { RouteRecord } from '../forwarder/types.js';
+import { pathPrefixMatches } from '../forwarder/route-resolver.js';
 import type { OidcArtifact } from '../infra/auth-store/oidc-store.js';
 import { GH_SESSION_COOKIE, sessionCookieName } from '../routes/auth.js';
 import { authCookie, readAuthCookie, trustedAuthOrigin } from '../routes/passkeys.js';
@@ -10,9 +11,13 @@ import type { AuthService } from './auth-service.js';
 import { ExpiringTokens } from './expiring-tokens.js';
 import { canHumanAccessProject, supportsHumanProjectGrant } from './human-project-access.js';
 import type { StateService } from './state.js';
+import { normalizeReleaseEnvironment } from './release-environment.js';
+import type { BranchEntry, Project } from '../types.js';
+import { branchEntrypointDepsFromState, resolveBranchEntrypointsEnv, resolveBranchPublishedEntrypoints } from './preview-entrypoints.js';
 
 const BROWSER_COOKIE = '__Host-cds-sso-browser';
 const BROWSER_TTL = 30 * 24 * 3_600_000;
+export const PROJECT_SITE_PREFIX = 'project:';
 
 type Application = { callbackPath: string; loginPath: string };
 export interface HostedSsoConfig {
@@ -23,6 +28,50 @@ export interface HostedSsoConfig {
   application?: Application;
 }
 
+export interface HostedSsoProjectPolicy {
+  apiProfileId: string;
+  application: Application;
+  deniedUserIds: string[];
+  revision: string;
+  suspended?: true;
+}
+
+function hostedProjectSiteOrigin(state: StateService, branch: BranchEntry, previewHost: string | undefined, authority: URL): URL | null {
+  const entry = resolveBranchPublishedEntrypoints(branch, branchEntrypointDepsFromState(state, previewHost));
+  const origin = trustedAuthOrigin(entry.previewUrl);
+  return origin && isCommonSite(authority, origin) ? origin : null;
+}
+
+const hostedProjectEnvironmentKeys = [
+  'CdsSso__Enabled', 'CdsSso__Issuer', 'CdsSso__ClientId', 'CdsSso__RedirectUri', 'CDS_PREVIEW_SSO_TRUST_GATEWAY',
+];
+
+export function hostedProjectDeploymentEnv(state: StateService, branch: BranchEntry, profileId: string,
+  previewHost: string | undefined, authority: URL): Record<string, string> {
+  const project = state.getProject(branch.projectId);
+  const policy = project?.hostedSso;
+  if (project?.mirror || !policy || policy.suspended || policy.apiProfileId !== profileId || branch.deleting) return {};
+  const origin = hostedProjectSiteOrigin(state, branch, previewHost, authority);
+  if (!origin) return {};
+  return {
+    CdsSso__Enabled: 'true',
+    CdsSso__Issuer: new URL('/api/oidc', authority).href,
+    CdsSso__ClientId: `cds-site:${branch.id}`,
+    CdsSso__RedirectUri: new URL(policy.application.callbackPath, origin).href,
+    CDS_PREVIEW_SSO_TRUST_GATEWAY: '1',
+  };
+}
+
+export function hostedPreviewEntrypointsEnv(state: StateService, branch: BranchEntry, profileId: string,
+  previewHost?: string): ReturnType<typeof resolveBranchEntrypointsEnv> {
+  const entrypoints = resolveBranchEntrypointsEnv(branch, branchEntrypointDepsFromState(state, previewHost));
+  const authority = process.env.CDS_HOSTED_SSO_ENABLED === '1' && trustedAuthOrigin(process.env.CDS_PUBLIC_BASE_URL?.trim());
+  if (!authority) return entrypoints;
+  if (!state.getProject(branch.projectId)?.hostedSso) return entrypoints;
+  const hosted = hostedProjectDeploymentEnv(state, branch, profileId, previewHost, authority);
+  return { reservedKeys: [...entrypoints.reservedKeys, ...hostedProjectEnvironmentKeys], env: { ...entrypoints.env, ...hosted } };
+}
+
 export type Site = {
   id: string;
   projectId: string;
@@ -31,6 +80,7 @@ export type Site = {
   origin: URL;
   deniedUserIds: string[];
   application: Application;
+  scope?: 'project';
 };
 
 export type BrowserAccounts = { id?: string; sessions: Map<string, string>; preferences: Map<string, string> };
@@ -61,10 +111,12 @@ export function isApplicationPath(value: unknown): value is string {
 export class HostedSso {
   private readonly browsers = new ExpiringTokens<BrowserAccounts>(10_000);
   private readonly updatingSites = new Set<string>();
+  private readonly updatingProjects = new Set<string>();
   private nextBrowserCleanup = 0;
 
   constructor(readonly authority: URL, private readonly state: StateService, private readonly auth: AuthService,
-    private readonly routes: () => RouteRecord[], private readonly persistence?: Collection<OidcArtifact>) {}
+    private readonly routes: () => RouteRecord[], private readonly persistence?: Collection<OidcArtifact>,
+    private readonly previewHost?: string) {}
 
   private publishedBranch(host: string): string | undefined {
     const published = this.routes().filter(route => route.host.toLowerCase() === host && route.weight > 0);
@@ -100,16 +152,99 @@ export class HostedSso {
     return { origin: origin.origin, deniedUserIds, revision: randomUUID(), application, ...(suspended ? { suspended: true } : {}) };
   }
 
+  productionOrigin(projectId: string): URL | undefined {
+    const targets = this.state.getReleaseTargets().filter(target => target.isEnabled && target.isCanonical !== false
+      && normalizeReleaseEnvironment(target.environment) === 'production' && target.lifecycle !== 'archived' && target.ssh?.healthcheckUrl);
+    const getOrigin = (address: string): URL | null => {
+      try {
+        const url = new URL(address);
+        if (url.username || url.password) return null;
+        return trustedAuthOrigin(url.origin);
+      } catch {
+        return null;
+      }
+    };
+
+    const owned = targets.filter(target => target.projectId === projectId);
+    if (owned.length !== 1) return undefined;
+    const origin = getOrigin(owned[0].ssh!.healthcheckUrl);
+    if (!origin || origin.origin === this.authority.origin
+      || targets.some(target => target.projectId !== projectId && getOrigin(target.ssh!.healthcheckUrl)?.origin === origin.origin)) {
+      return undefined;
+    }
+    return origin;
+  }
+
+  configureProject(project: Project, origin: URL, deniedUserIds: string[], application?: Application, suspended = false): HostedSsoConfig {
+    if (!supportsHumanProjectGrant(project) || project.mirror) throw new Error('wrong_project');
+    if (this.productionOrigin(project.id)?.origin !== origin.origin && !(suspended && project.productionHostedSso?.origin === origin.origin)) {
+      throw new Error('unpublished_origin');
+    }
+    return { origin: origin.origin, deniedUserIds, revision: randomUUID(), application, ...(suspended ? { suspended: true } : {}) };
+  }
+
+  private projectSite(id: string): Site | undefined {
+    const project = this.state.getProject(id.slice(PROJECT_SITE_PREFIX.length));
+    const config = project?.productionHostedSso;
+    if (!project || project.mirror || PROJECT_SITE_PREFIX + project.id !== id || !supportsHumanProjectGrant(project)
+      || !config?.application || config.suspended || this.updatingSites.has(id)) return undefined;
+    const origin = this.productionOrigin(project.id);
+    const application = config.application;
+    if (!origin || config.origin !== origin.origin || !isApplicationPath(application.loginPath)
+      || !isApplicationPath(application.callbackPath) || application.loginPath === application.callbackPath) return undefined;
+    return { id, projectId: project.id, label: project.aliasName || project.name, revision: config.revision, origin,
+      deniedUserIds: config.deniedUserIds, application, scope: 'project' };
+  }
+
   site(branchId: string): Site | undefined {
+    if (branchId.startsWith(PROJECT_SITE_PREFIX)) return this.projectSite(branchId);
     const branch = this.state.getBranch(branchId);
-    const config = branch?.hostedSso;
-    if (!branch || !config?.application || branch.deleting || config.suspended || this.updatingSites.has(branchId)) return undefined;
+    if (!branch || branch.deleting || this.updatingSites.has(branchId) || this.updatingProjects.has(branch.projectId)) return undefined;
+    const project = this.state.getProject(branch.projectId);
+    if (!supportsHumanProjectGrant(project) || project.mirror) return undefined;
+    const policy = project.hostedSso;
+    if (policy) {
+      const origin = !policy.suspended && hostedProjectSiteOrigin(this.state, branch, this.previewHost, this.authority);
+      if (!origin || this.publishedBranch(origin.host) !== branchId) return undefined;
+      const paths = [policy.application.loginPath, policy.application.callbackPath];
+      if (!paths.every(path => this.servedBy(origin.host, path, policy.apiProfileId))) return undefined;
+      return { id: branch.id, projectId: branch.projectId, label: branch.branch, origin,
+        revision: policy.revision, deniedUserIds: [...new Set([...policy.deniedUserIds, ...(branch.hostedSso?.deniedUserIds ?? [])])],
+        application: policy.application };
+    }
+    const config = branch.hostedSso;
+    if (!config?.application || config.suspended) return undefined;
     const origin = trustedAuthOrigin(config.origin);
     const app = config.application;
     if (!origin || !isCommonSite(this.authority, origin) || this.publishedBranch(origin.host) !== branchId
       || !isApplicationPath(app.loginPath) || !isApplicationPath(app.callbackPath) || app.loginPath === app.callbackPath) return undefined;
     return { id: branch.id, projectId: branch.projectId, label: branch.branch, revision: config.revision, origin,
       deniedUserIds: config.deniedUserIds, application: app };
+  }
+
+  private servedBy(host: string, path: string, profileId: string): boolean {
+    const matches = this.routes().filter(route => route.host.toLowerCase() === host && route.weight > 0
+      && pathPrefixMatches(route.pathPrefix, path));
+    const specificity = Math.max(...matches.map(route => (route.pathPrefix ?? '').length));
+    const best = matches.filter(route => (route.pathPrefix ?? '').length === specificity);
+    return best.length > 0 && best.every(route => route.profileId === profileId);
+  }
+
+  async updateProjectPolicy(projectId: string, policy: HostedSsoProjectPolicy): Promise<void> {
+    const project = this.state.getProject(projectId);
+    if (!project || this.updatingProjects.has(projectId)) throw new Error('site_update_in_progress');
+    const previous = project.hostedSso;
+    this.updatingProjects.add(projectId);
+    try {
+      this.state.updateProject(projectId, { hostedSso: policy });
+      await this.state.flush();
+    } catch (error) {
+      this.state.updateProject(projectId, { hostedSso: previous });
+      await this.state.flush();
+      throw error;
+    } finally {
+      this.updatingProjects.delete(projectId);
+    }
   }
 
   async updateSite(branchId: string, config: HostedSsoConfig): Promise<void> {
@@ -128,6 +263,23 @@ export class HostedSso {
       throw error;
     } finally {
       this.updatingSites.delete(branchId);
+    }
+  }
+
+  async updateProjectSite(project: Project, config: HostedSsoConfig): Promise<void> {
+    const id = PROJECT_SITE_PREFIX + project.id;
+    if (this.updatingSites.has(id)) throw new Error('site_update_in_progress');
+    const previous = project.productionHostedSso;
+    this.updatingSites.add(id);
+    try {
+      this.state.updateProject(project.id, { productionHostedSso: config });
+      await this.state.flush();
+    } catch (error) {
+      this.state.updateProject(project.id, { productionHostedSso: previous || { ...config, suspended: true } });
+      await this.state.flush();
+      throw error;
+    } finally {
+      this.updatingSites.delete(id);
     }
   }
 

@@ -84,7 +84,7 @@ public sealed class BuiltInDesignArtifactProviderDefinitionSource : IDesignArtif
     private static readonly string[] WebPageSources =
         [DesignArtifactSourceSurfaces.WebHosting, DesignArtifactSourceSurfaces.KnowledgeBase];
     private static readonly string[] OpenDesignSources =
-        [DesignArtifactSourceSurfaces.WebHosting, DesignArtifactSourceSurfaces.KnowledgeBase, DesignArtifactSourceSurfaces.HtmlPpt, DesignArtifactSourceSurfaces.Workflow];
+        [DesignArtifactSourceSurfaces.WebHosting, DesignArtifactSourceSurfaces.KnowledgeBase, DesignArtifactSourceSurfaces.Workflow];
 
     public IEnumerable<DesignArtifactProviderDefinition> GetDefinitions()
     {
@@ -116,7 +116,7 @@ public sealed class BuiltInDesignArtifactProviderDefinitionSource : IDesignArtif
         DesignArtifactExecutionOwners.CdsRemoteAgent,
         DesignArtifactIsolationModes.SessionContainer,
         supportsPresentations
-            ? [DesignArtifactTypes.WebPage, DesignArtifactTypes.HtmlPpt]
+            ? [DesignArtifactTypes.WebPage]
             : [DesignArtifactTypes.WebPage],
         WebPageOperations,
         supportsPresentations ? OpenDesignSources : WebPageSources);

@@ -1,7 +1,8 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { Mic, Trash2, Download, AlertCircle, CheckCircle2, ArrowLeft, Copy, Save } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import ReactMarkdown from 'react-markdown';
+import { Markdown } from '@/components/markdown/Markdown';
 import { Button } from '@/components/design/Button';
 import { useTranscriptStore } from '@/stores/transcriptStore';
 import { TranscribeProgress } from './TranscribeProgress';
@@ -19,7 +20,7 @@ interface TranscriptEditorProps {
 }
 
 export function TranscriptEditor({ item, selectedRunId, onItemDeleted, onCloseRun }: TranscriptEditorProps) {
-  const { deleteItem, updateSegments, runs, refreshItems, renameItem, saveRunResult } = useTranscriptStore();
+  const { deleteItem, updateSegments, runs, refreshItems, renameItem, saveRunResult } = useTranscriptStore(useShallow((s) => ({ deleteItem: s.deleteItem, updateSegments: s.updateSegments, runs: s.runs, refreshItems: s.refreshItems, renameItem: s.renameItem, saveRunResult: s.saveRunResult })));
   const [exportFormats, setExportFormats] = useState<Set<string>>(new Set(['timestamped']));
   const [exporting, setExporting] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -257,7 +258,7 @@ export function TranscriptEditor({ item, selectedRunId, onItemDeleted, onCloseRu
         <div className="flex-1 overflow-y-auto px-6 py-4 min-h-0">
           {previewMode ? (
             <div className="prose prose-invert prose-sm max-w-none">
-              <ReactMarkdown>{selectedRun.result ?? ''}</ReactMarkdown>
+              <Markdown breaks={false}>{selectedRun.result ?? ''}</Markdown>
             </div>
           ) : (
             <textarea

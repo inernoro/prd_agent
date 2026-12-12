@@ -1,0 +1,95 @@
+import { useState } from 'react';
+import { Volume2 } from 'lucide-react';
+import { Button } from '@/components/design/Button';
+import { MapSpinner } from '@/components/ui/VideoLoader';
+import { sampleQuickCreationNarration } from '@/services/real/quickCreation';
+import type { QcNarrationChoice, QcNarrationOptions, QcNarrationProfile } from './types';
+
+export function defaultNarration(options: QcNarrationOptions): QcNarrationChoice {
+  const voiceId = options.voices.find(voice => voice.recommended)?.id ?? options.defaultVoiceId;
+  return { profileId: options.profileId, profileRevision: options.profileRevision, voiceId, speed: 1 };
+}
+
+export function refreshNarrationChoice(options: QcNarrationOptions, choice: QcNarrationChoice): QcNarrationChoice {
+  const profile = (options.profiles ?? [options]).find(item => item.profileId === choice.profileId);
+  if (!profile?.voices.some(voice => voice.id === choice.voiceId)) return choice;
+  return { ...choice, profileRevision: profile.profileRevision,
+    speed: Math.min(profile.maxSpeed, Math.max(profile.minSpeed, choice.speed)) };
+}
+
+export function NarrationSettings({ options, value, onChange, disabled }: {
+  options: QcNarrationOptions;
+  value: QcNarrationChoice;
+  onChange: (value: QcNarrationChoice) => void;
+  disabled?: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [sample, setSample] = useState<string>();
+  const [error, setError] = useState<string>();
+  const profiles = options.profiles ?? [options];
+  const voiceCount = profiles.reduce((count, profile) => count + profile.voices.length, 0);
+  const activeProfile = profiles.find(profile => profile.profileId === value.profileId);
+  const currentVoice = activeProfile?.voices.find(voice => voice.id === value.voiceId);
+  const voiceKey = (profileId: string, voiceId: string) => JSON.stringify([profileId, voiceId]);
+  const selectedKey = voiceKey(value.profileId, value.voiceId);
+  const selectVoice = (key: string) => {
+    const [profileId, voiceId] = JSON.parse(key) as [string, string];
+    const profile = profiles.find(item => item.profileId === profileId);
+    if (!profile) return;
+    change({
+      profileId, profileRevision: profile.profileRevision, voiceId,
+      speed: Math.min(profile.maxSpeed, Math.max(profile.minSpeed, value.speed)),
+    });
+  };
+  const voiceOptions = (profile: QcNarrationProfile) => profile.voices.map(voice => (
+    <option key={voice.id} value={voiceKey(profile.profileId, voice.id)}>
+      {voice.name}{voice.recommended ? ' · 推荐' : ''}
+    </option>
+  ));
+  const change = (next: QcNarrationChoice) => {
+    setSample(undefined);
+    setError(undefined);
+    onChange(next);
+  };
+  const preview = async () => {
+    setSample(undefined);
+    setError(undefined);
+    setBusy(true);
+    const result = await sampleQuickCreationNarration(refreshNarrationChoice(options, value)).finally(() => setBusy(false));
+    if (result.success && (result.data.mime === 'audio/wav' || result.data.mime === 'audio/mpeg')) {
+      setSample(`data:${result.data.mime};base64,${result.data.audio}`);
+    } else {
+      setError(result.success ? '试听音频暂时无法打开' : result.error?.message || '这次没有生成试听，请稍后重试');
+    }
+  };
+  return <fieldset className="min-w-0 space-y-2" disabled={disabled || busy} data-qc="narration-settings">
+    <legend className="mb-2 text-[12.5px] text-token-muted">配音</legend>
+    <div className="flex items-end gap-2">
+      <label className="min-w-0 flex-1 text-xs text-token-secondary">
+        音色 <span className="text-token-muted">· {voiceCount} 种可选</span>
+        <select className="mt-1 block h-9 w-full rounded-md border border-token-subtle bg-[var(--bg-input)] px-2 text-token-primary"
+          value={selectedKey} onChange={event => selectVoice(event.target.value)}>
+          {!currentVoice && <option value={selectedKey} disabled>原音色暂不可用，请选择一个音色</option>}
+          {profiles.length === 1 ? voiceOptions(profiles[0]) : profiles.map(profile => (
+            <optgroup key={profile.profileId} label={profile.profileName || '豆包配音'}>
+              {voiceOptions(profile)}
+            </optgroup>
+          ))}
+        </select>
+      </label>
+      <Button type="button" size="sm" variant="secondary" disabled={!currentVoice}
+        onClick={() => void preview()}>
+        {busy ? <MapSpinner size={14} /> : <Volume2 size={14} />}试听
+      </Button>
+    </div>
+    <label className="block text-xs text-token-secondary">
+      语速 <span className="tabular-nums">{value.speed.toFixed(2)} 倍</span>
+      {activeProfile && activeProfile.minSpeed < activeProfile.maxSpeed && <input type="range" className="mt-1 block w-full accent-[var(--accent-primary)]"
+        min={activeProfile.minSpeed} max={activeProfile.maxSpeed} step={0.01} value={value.speed}
+        onChange={event => change(refreshNarrationChoice(options, { ...value, speed: event.target.valueAsNumber }))} />}
+    </label>
+    {busy && <span role="status" className="text-xs text-token-muted">正在合成试听</span>}
+    {sample && <audio controls autoPlay src={sample} aria-label="配音试听" className="block h-10 w-full" />}
+    {error && <p role="alert" className="text-xs text-token-secondary">{error}</p>}
+  </fieldset>;
+}

@@ -212,6 +212,7 @@ public class SubmissionsController : ControllerBase
     public async Task<IActionResult> ListPublicSubmissions(
         [FromQuery] string? contentType = null,
         [FromQuery] string? ownerUserId = null,
+        [FromQuery] string? keyword = null,
         [FromQuery] int skip = 0,
         [FromQuery] int limit = 20)
     {
@@ -223,6 +224,13 @@ public class SubmissionsController : ControllerBase
             filter &= Builders<Submission>.Filter.Eq(x => x.ContentType, contentType);
         if (!string.IsNullOrWhiteSpace(ownerUserId))
             filter &= Builders<Submission>.Filter.Eq(x => x.OwnerUserId, ownerUserId);
+        if (!string.IsNullOrWhiteSpace(keyword))
+        {
+            var pattern = new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(keyword.Trim()), "i");
+            filter &= Builders<Submission>.Filter.Or(
+                Builders<Submission>.Filter.Regex(x => x.Title, pattern),
+                Builders<Submission>.Filter.Regex(x => x.OwnerUserName, pattern));
+        }
 
         var total = await _db.Submissions.CountDocumentsAsync(filter);
 

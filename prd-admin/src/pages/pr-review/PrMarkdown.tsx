@@ -1,6 +1,4 @@
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 
 /**
  * PR 审查面板专用的 markdown 渲染器，深色主题 + 紧凑间距。
@@ -29,8 +27,7 @@ export function PrMarkdown({ children, variant = 'block', className }: Props) {
         className ?? '',
       ].join(' ')}
     >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
+      <Markdown
         components={{
           // inline code：高亮的等宽字体，不换行
           code({ className: cls, children: c, ...props }) {
@@ -104,31 +101,13 @@ export function PrMarkdown({ children, variant = 'block', className }: Props) {
               </blockquote>
             );
           },
-          // 表格
-          table({ children: c }) {
-            return (
-              <div className="overflow-x-auto my-2">
-                <table className="w-full border-collapse text-[11px]">{c}</table>
-              </div>
-            );
-          },
-          th({ children: c }) {
-            return (
-              <th className="border border-token-subtle bg-token-nested px-2 py-1 text-left text-token-primary font-semibold">
-                {c}
-              </th>
-            );
-          },
-          td({ children: c }) {
-            return <td className="border border-token-subtle px-2 py-1 text-token-secondary">{c}</td>;
-          },
           hr() {
             return <hr className="my-3 border-token-subtle" />;
           },
         }}
       >
         {children}
-      </ReactMarkdown>
+      </Markdown>
     </div>
   );
 }

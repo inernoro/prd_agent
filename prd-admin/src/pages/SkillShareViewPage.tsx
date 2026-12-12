@@ -104,7 +104,7 @@ export default function SkillShareViewPage() {
         <a
           href={`/api/marketplace/skills/public/skill-share/${token}/zip-content`}
           download={data.skill.originalFileName || `${data.skill.title || 'skill'}.zip`}
-          className="shrink-0 inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold transition-colors"
+          className="shrink-0 inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[12px] font-semibold transition-colors"
           style={{
             background: 'var(--button-primary-bg)',
             border: '1px solid var(--button-primary-bg)',

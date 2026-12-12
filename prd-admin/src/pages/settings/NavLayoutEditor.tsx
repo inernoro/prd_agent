@@ -404,7 +404,7 @@ export function NavLayoutEditor({
         className="h-full min-h-0 flex flex-col gap-4 overflow-x-hidden overflow-y-auto"
         data-tour-id="nav-order-editor"
       >
-        <GlassCard animated glow accentHue={210} className="shrink-0 flex flex-col gap-2">
+        <GlassCard className="shrink-0 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 shrink-0">
               {titleNode ?? (
@@ -466,7 +466,7 @@ export function NavLayoutEditor({
           </div>
         </GlassCard>
 
-        <GlassCard animated glow accentHue={180} className="flex-1 min-h-0 flex flex-col gap-2">
+        <GlassCard className="flex-1 min-h-0 flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <div className="text-[12px] font-semibold text-token-primary">
               可添加
@@ -528,7 +528,7 @@ function StripDroppable({ children, active }: { children: ReactNode; active: boo
     <div
       ref={setNodeRef}
       data-nav-strip
-      className="surface-inset relative flex min-h-[74px] flex-wrap items-center gap-2 rounded-[12px] p-3 transition-colors"
+      className="surface-inset relative flex min-h-[74px] flex-wrap items-center gap-2 rounded-lg p-3 transition-colors"
       style={isOver || active ? { boxShadow: 'inset 0 0 0 1px hsl(var(--primary) / 0.45)' } : undefined}
     >
       {children}
@@ -543,10 +543,10 @@ function PoolDroppable({ children, acceptDrop }: { children: ReactNode; acceptDr
   return (
     <div
       ref={setNodeRef}
-      className="rounded-[12px] p-3 min-h-[90px] flex-1 overflow-y-auto"
+      className="rounded-lg p-3 min-h-[90px] flex-1 overflow-y-auto"
       style={{
         background: highlight ? 'hsl(var(--primary) / 0.08)' : 'var(--nested-block-bg)',
-        border: `1px ${highlight ? 'dashed hsl(var(--primary) / 0.5)' : 'solid var(--nested-block-border)'}`,
+        border: `1px ${highlight ? 'dashed hsl(var(--primary) / 0.5)' : 'solid transparent'}`,
       }}
     >
       {children}
@@ -617,7 +617,7 @@ function SortableNavEntry({
 function FixedHomeChip({ meta }: { meta: NavMetaItem }) {
   return (
     <div
-      className="surface-inset flex w-14 shrink-0 flex-col items-center justify-center gap-0 rounded-[10px] border-dashed pb-1 pt-1.5 text-token-secondary opacity-85"
+      className="surface-inset flex w-14 shrink-0 flex-col items-center justify-center gap-0 rounded-lg border-dashed pb-1 pt-1.5 text-token-secondary opacity-85"
       title={`${meta.label}（固定在侧栏顶部，不可移除）`}
     >
       <NavChipBody meta={meta} />

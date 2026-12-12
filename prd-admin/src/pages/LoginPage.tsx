@@ -1,10 +1,12 @@
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Terminal, Lock, User as UserIcon, Eye, EyeOff } from 'lucide-react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Check, Circle, Eye, EyeOff, Lock } from 'lucide-react';
+import { MapBrandMark } from '@/components/ui/MapBrandMark';
 import { takeReturnFragment } from '@/app/returnFragment';
 import { useAuthStore } from '@/stores/authStore';
+import { getCdsHostedLoginStatus, getHostedProjectAccounts, selectHostedProjectAccount, type HostedProjectAccount } from '@/services/real/auth';
 import { completeCdsLogin, getAdminAuthzMe, getSsoOptions, login, loginWithMiduoPlanetToken, resetPassword } from '@/services';
 import { api } from '@/services/api';
 import type { SsoLoginOption } from '@/services/contracts/auth';
@@ -22,6 +24,7 @@ const MIDUO_SSO_STATE_KEY = 'prd-miduo-sso-state';
 const CDS_SSO_ERRORS = new Map([
   ['cancelled', '已取消 CDS 登录，可以重新选择账号。'],
   ['denied', '当前 CDS 账号无法登录 MAP，请选择已绑定且有权访问的账号。'],
+  ['unbound', '此 CDS 账号尚未绑定。请先登录 MAP，在「设置 → 账户管理」中绑定。'],
   ['expired', 'CDS 登录链接已失效，请重新登录。'],
   ['unavailable', '暂时无法连接 CDS 登录服务，请稍后重试。'],
 ]);
@@ -63,10 +66,20 @@ export default function LoginPage() {
   const setCdnBaseUrl = useAuthStore((s) => s.setCdnBaseUrl);
   const logout = useAuthStore((s) => s.logout);
   const isAuthed = useAuthStore((s) => s.isAuthenticated);
+  const currentUsername = useAuthStore((s) => s.user?.username);
+  const { state } = useLocation();
   const [searchParams] = useSearchParams();
+  const verifyingBinding = isAuthed && (state?.cdsBindingReauth === true || searchParams.get('cdsBindingReauth') === '1');
   const cdsSsoResult = searchParams.get('cdsSso');
   const cdsLoginRequest = useRef<ReturnType<typeof completeCdsLogin> | null>(null);
+  const selectingProjectAccount = useRef(false);
+  const [projectAccounts, setProjectAccounts] = useState<HostedProjectAccount[] | null>(null);
   const [cdsEnabled, setCdsEnabled] = useState(false);
+  const [cdsPanelBinding, setCdsPanelBinding] = useState(false);
+  const hasEnterpriseCallback = ['ssoProvider', 'token', 'ssoToken', 'miduoToken'].some((key) => searchParams.has(key));
+  const returnedFromLogin = useRef(Boolean(cdsSsoResult) || hasEnterpriseCallback);
+  const cdsChecked = useRef(searchParams.has('cdsChecked') || returnedFromLogin.current);
+  const [canRecheckCds, setCanRecheckCds] = useState(false);
   /**
    * returnUrl 有两种形态，用错地方会把授权码泄出去：
    *
@@ -117,6 +130,7 @@ export default function LoginPage() {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const [username, setUsername] = useState(() => {
+    if (verifyingBinding && currentUsername) return currentUsername;
     try {
       return sessionStorage.getItem('prd-login-remember-username') || 'admin';
     } catch {
@@ -152,9 +166,17 @@ export default function LoginPage() {
   const canResetSubmit = useMemo(() => Boolean(newPassword.trim() && confirmPassword.trim()), [newPassword, confirmPassword]);
 
   useEffect(() => {
-    if (isAuthed && !cdsSsoResult && !completingLogin.current) navigate(resolveReturnUrl(), { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthed, navigate]);
+    if (isAuthed && !verifyingBinding && !hasEnterpriseCallback && !cdsSsoResult && !completingLogin.current)
+      navigate(resolveReturnUrl(), { replace: true });
+  }, [cdsSsoResult, hasEnterpriseCallback, isAuthed, navigate, resolveReturnUrl, verifyingBinding]);
+
+  useEffect(() => {
+    if (searchParams.has('cdsChecked')) {
+      const address = new URL(window.location.href);
+      address.searchParams.delete('cdsChecked');
+      window.history.replaceState(window.history.state, '', address);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     let alive = true;
@@ -162,20 +184,41 @@ export default function LoginPage() {
       .then((res) => {
         if (!alive) return;
         setSsoOptions(res.success ? res.data.items : []);
-        setCdsEnabled(res.success && res.data.cdsEnabled === true);
         setPasswordLoginDisabled(res.success ? res.data.passwordLoginDisabled : false);
+        const options = res.success ? res.data : null;
+        return getCdsHostedLoginStatus(options?.cdsEnabled === true, options?.cdsProjectStatusUrl).then(({ enabled: ready, panelBinding }) => {
+          if (!alive) return;
+          setCdsPanelBinding(panelBinding);
+          setCanRecheckCds(Boolean(ready && options?.cdsProjectStatusUrl && returnedFromLogin.current));
+          if (!ready || !options?.cdsProjectStatusUrl) {
+            setCdsEnabled(ready);
+            return;
+          }
+          if (options.cdsProjectBrowserReady) {
+            setCdsEnabled(true);
+            return;
+          }
+          setCdsEnabled(false);
+          if (!isAuthed && !cdsSsoResult && !cdsChecked.current && !hasEnterpriseCallback && !window.location.hash) {
+            cdsChecked.current = true;
+            const params = new URLSearchParams({ returnUrl: returnUrlWithRef });
+            window.location.replace(`${api.auth.cdsStatusStart()}?${params}`);
+          }
+        });
       })
       .catch(() => {
         if (alive) {
           setSsoOptions([]);
+          setCanRecheckCds(false);
           setCdsEnabled(false);
+          setCdsPanelBinding(false);
           setPasswordLoginDisabled(false);
         }
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [cdsSsoResult, hasEnterpriseCallback, isAuthed, returnUrlWithRef]);
 
   useEffect(() => {
     if (!cdsSsoResult) return;
@@ -184,6 +227,24 @@ export default function LoginPage() {
       next.delete('cdsSso');
       navigate(`/login${next.size ? `?${next}` : ''}`, { replace: true });
     };
+
+    if (cdsSsoResult === 'choose') {
+      let alive = true;
+      void getHostedProjectAccounts().then((response) => {
+        if (!alive) return;
+        if (response.success && response.data.accounts.length) {
+          setProjectAccounts(response.data.accounts);
+        } else {
+          setError('账号选择已失效，请重新登录。');
+          stripCdsResult();
+        }
+      }).catch(() => {
+        if (!alive) return;
+        setError('暂时无法读取已绑定账号，请重新登录。');
+        stripCdsResult();
+      });
+      return () => { alive = false; };
+    }
 
     if (cdsSsoResult !== 'complete') {
       setError(CDS_SSO_ERRORS.get(cdsSsoResult) || 'CDS 登录失败，请重新登录。');
@@ -409,12 +470,56 @@ export default function LoginPage() {
     setResetError(null);
   };
 
+  async function chooseProjectAccount(accountId: string) {
+    if (selectingProjectAccount.current) return;
+    selectingProjectAccount.current = true;
+    setSsoLoading(true);
+    try {
+      const response = await selectHostedProjectAccount(accountId);
+      if (response.success) {
+        const next = new URLSearchParams(searchParams);
+        next.set('cdsSso', 'complete');
+        navigate('/login?' + next, { replace: true });
+        return;
+      }
+      setError('账号选择已失效，请重新登录。');
+    } catch {
+      setError('暂时无法验证此账号，请重新登录。');
+    } finally {
+      selectingProjectAccount.current = false;
+      setSsoLoading(false);
+    }
+    cancelProjectAccountChoice();
+  }
+
+  function cancelProjectAccountChoice() {
+    setProjectAccounts(null);
+    const next = new URLSearchParams(searchParams);
+    next.delete('cdsSso');
+    navigate('/login?' + next, { replace: true });
+  }
+
+  const choosingProjectAccount = cdsSsoResult === 'choose';
   const busy = loading || ssoLoading || resetLoading;
   return (
     <div className={`cinema-login ${cinematic ? 'is-companion' : 'is-standard'}`} data-busy={busy} data-phase={busy ? 'verifying' : 'idle'}>
       {cinematic && <ConsciousnessScene stillLogin />}
-      <main className="cinema-login-center" aria-label={showResetPassword ? '设置新密码' : '登录 MAP'}>
-        {!showResetPassword ? (
+      <main className="cinema-login-center" aria-label={choosingProjectAccount ? '选择项目账号' : showResetPassword ? '设置新密码' : '登录 MAP'}>
+        {choosingProjectAccount ? (
+          <LoginForm title="选择项目账号">
+            <div className="grid gap-2" aria-busy={projectAccounts === null || ssoLoading}>
+              {projectAccounts === null && <p role="status">正在读取已绑定账号…</p>}
+              {projectAccounts?.map((account) => (
+                <button key={account.id} type="button" className="login-sso" disabled={ssoLoading}
+                  onClick={() => void chooseProjectAccount(account.id)}>
+                  {account.displayName && account.displayName !== account.username
+                    ? account.displayName + ' · ' + account.username : account.username}
+                </button>
+              ))}
+              <button type="button" className="login-back" disabled={ssoLoading} onClick={cancelProjectAccountChoice}>取消</button>
+            </div>
+          </LoginForm>
+        ) : !showResetPassword ? (
           <LoginCard
             username={username}
             password={password}
@@ -423,7 +528,9 @@ export default function LoginPage() {
             canSubmit={canSubmit}
             rememberUsername={rememberUsername}
             ssoOptions={ssoOptions}
-            cdsEnabled={cdsEnabled}
+            cdsEnabled={cdsEnabled && !verifyingBinding}
+            cdsPanelBinding={cdsPanelBinding}
+            canRecheckCds={canRecheckCds && !verifyingBinding}
             ssoLoading={ssoLoading}
             passwordLoginDisabled={passwordLoginDisabled}
             // 给 SSO 的必须是带 fragRef 的那份：它会被拼进外部地址。
@@ -432,6 +539,7 @@ export default function LoginPage() {
             onUsernameChange={setUsername}
             onPasswordChange={setPassword}
             onRememberChange={setRememberUsername}
+            onCancelVerification={verifyingBinding ? () => navigate(resolveReturnUrl(), { replace: true }) : undefined}
             onSubmit={onSubmit}
           />
         ) : (
@@ -453,34 +561,6 @@ export default function LoginPage() {
   );
 }
 
-function MapMark({ className = 'w-14 h-14' }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <linearGradient id="mapLoginGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" style={{ stopColor: 'var(--login-mark-start)', stopOpacity: 1 }} />
-          <stop offset="50%" style={{ stopColor: 'var(--login-mark-mid)', stopOpacity: 1 }} />
-          <stop offset="100%" style={{ stopColor: 'var(--login-mark-end)', stopOpacity: 1 }} />
-        </linearGradient>
-      </defs>
-      <rect x="0" y="0" width="512" height="512" rx="102" ry="102" fill="url(#mapLoginGradient)" />
-      <text
-        x="256"
-        y="268"
-        fontFamily="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
-        fontSize="190"
-        fontWeight="900"
-        textAnchor="middle"
-        dominantBaseline="middle"
-        fill="#ffffff"
-        letterSpacing="-6"
-      >
-        MAP
-      </text>
-    </svg>
-  );
-}
-
 interface FieldProps {
   label: string;
   value: string;
@@ -489,32 +569,13 @@ interface FieldProps {
   type?: string;
   placeholder?: string;
   autoComplete?: string;
-  Icon?: typeof UserIcon;
 }
 
-function Field({ label, value, onChange, onEnter, type = 'text', placeholder, autoComplete, Icon }: FieldProps) {
+function Field({ label, value, onChange, onEnter, type = 'text', placeholder, autoComplete }: FieldProps) {
   return (
     <label className="block">
-      <span
-        className="block mb-2 text-[11px] uppercase text-token-secondary"
-        style={{ fontFamily: 'var(--font-terminal)', letterSpacing: '0.2em' }}
-      >
-        {label}
-      </span>
-      <div
-        className="relative flex items-center rounded-xl transition-colors focus-within:border-token-subtle"
-        style={{
-          background: 'var(--login-field-bg)',
-          border: '1px solid var(--login-border)',
-          backdropFilter: 'blur(10px)',
-          WebkitBackdropFilter: 'blur(10px)',
-        }}
-      >
-        {Icon && (
-          <span className="pl-4 pr-1 text-token-secondary">
-            <Icon className="w-4 h-4" />
-          </span>
-        )}
+      <span className="login-label">{label}</span>
+      <div className="login-field">
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
@@ -524,8 +585,6 @@ function Field({ label, value, onChange, onEnter, type = 'text', placeholder, au
           type={type}
           placeholder={placeholder}
           autoComplete={autoComplete}
-          className="h-12 w-full bg-transparent px-4 text-[14.5px] text-token-primary placeholder:text-token-muted outline-none"
-          style={{ fontFamily: 'var(--font-body)' }}
         />
       </div>
     </label>
@@ -533,9 +592,9 @@ function Field({ label, value, onChange, onEnter, type = 'text', placeholder, au
 }
 
 /* ──────────────────────────────────────────────────────────────────────────
- *  主 CTA —— 登录页石墨银渐变 pill
+ *  主按钮
  * ────────────────────────────────────────────────────────────────────────── */
-function PrimaryPill({
+function SubmitButton({
   children,
   onClick,
   disabled,
@@ -551,26 +610,15 @@ function PrimaryPill({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="group relative inline-flex w-full items-center justify-center gap-2.5 h-12 px-8 rounded-full font-medium text-[14.5px] text-token-primary transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-      style={{
-        background: 'var(--login-cta-gradient)',
-        boxShadow: 'var(--login-cta-shadow)',
-        letterSpacing: '0.01em',
-        fontFamily: 'var(--font-display)',
-      }}
+      className="login-submit"
     >
       {loading ? (
         <span
-          className="inline-block h-3.5 w-3.5 rounded-full border-2 border-token-subtle border-t-token-subtle animate-spin"
+          className="login-submit-spin animate-spin"
           aria-hidden
         />
-      ) : (
-        <Lock className="w-4 h-4" />
-      )}
+      ) : null}
       <span>{children}</span>
-      {!loading && (
-        <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
-      )}
     </button>
   );
 }
@@ -582,24 +630,21 @@ function ErrorBar({ children }: { children: React.ReactNode }) {
   return (
     <div
       role="alert" className="rounded-xl px-4 py-3 text-[13px]"
-      style={{
-        background: 'rgba(244, 63, 94, 0.08)',
-        border: '1px solid rgba(244, 63, 94, 0.35)',
-        color: 'var(--accent-fg-danger)',
-        boxShadow: '0 0 24px rgba(244, 63, 94, 0.12)',
-        fontFamily: 'var(--font-body)',
-      }}
+      style={{ background: 'rgba(244, 63, 94, 0.08)', color: 'var(--accent-fg-danger)' }}
     >
       {children}
     </div>
   );
 }
 
-/* ──────────────────────────────────────────────────────────────────────────
- *  玻璃卡片外壳（遵循 R9）
- * ────────────────────────────────────────────────────────────────────────── */
-function GlassCard({ children }: { children: React.ReactNode }) {
-  return <div className="cinema-form-content">{children}</div>;
+function LoginForm({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="cinema-form-content">
+      <div className="login-brand"><MapBrandMark /></div>
+      <h1 className="cinema-form-heading">{title}</h1>
+      {children}
+    </div>
+  );
 }
 
 interface LoginCardProps {
@@ -611,6 +656,8 @@ interface LoginCardProps {
   rememberUsername: boolean;
   ssoOptions: SsoLoginOption[];
   cdsEnabled: boolean;
+  cdsPanelBinding: boolean;
+  canRecheckCds: boolean;
   ssoLoading: boolean;
   passwordLoginDisabled: boolean;
   returnUrl: string;
@@ -618,6 +665,7 @@ interface LoginCardProps {
   onUsernameChange: (v: string) => void;
   onPasswordChange: (v: string) => void;
   onRememberChange: (v: boolean) => void;
+  onCancelVerification?: () => void;
   onSubmit: () => void;
 }
 
@@ -630,6 +678,8 @@ function LoginCard({
   rememberUsername,
   ssoOptions,
   cdsEnabled,
+  cdsPanelBinding,
+  canRecheckCds,
   ssoLoading,
   passwordLoginDisabled,
   returnUrl,
@@ -637,11 +687,14 @@ function LoginCard({
   onUsernameChange,
   onPasswordChange,
   onRememberChange,
+  onCancelVerification,
   onSubmit,
 }: LoginCardProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
-  const hasSso = cdsEnabled || ssoOptions.length > 0;
+  const panelOwnsCdsLogin = cdsEnabled && cdsPanelBinding && !passwordLoginDisabled;
+  const showCdsLogin = cdsEnabled && !panelOwnsCdsLogin;
+  const hasSso = showCdsLogin || canRecheckCds || ssoOptions.length > 0;
   const cdsHref = `${api.auth.cdsStart()}?${new URLSearchParams({ returnUrl })}`;
   const buildSsoHref = (option: SsoLoginOption) => {
     if (!option.baseUrl || !option.appCode || !option.redirectUri) return '#';
@@ -652,6 +705,7 @@ function LoginCard({
     const callback = new URL(option.redirectUri, window.location.origin);
     callback.searchParams.set('returnUrl', returnUrl);
     callback.searchParams.set('ssoProvider', option.provider);
+    if (onCancelVerification) callback.searchParams.set('cdsBindingReauth', '1');
     const bridge = `/sso/bridge?appCode=${encodeURIComponent(option.appCode)}&redirect_uri=${encodeURIComponent(callback.toString())}&state=${encodeURIComponent(state)}`;
     const url = new URL('/login', baseUrl);
     url.searchParams.set('redirect', bridge);
@@ -672,9 +726,11 @@ function LoginCard({
     }
   };
   return (
-    <GlassCard>
-      <h1 className="cinema-form-heading">登录 MAP</h1>
+    <LoginForm title={onCancelVerification ? '验证当前 MAP 账号' : '登录 MAP'}>
       {passwordLoginDisabled && <p className="cinema-form-description">使用企业单点登录</p>}
+      {panelOwnsCdsLogin && !ssoLoading && (
+        <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector />
+      )}
 
       {/* Form */}
       <div className="mt-7 grid gap-4">
@@ -687,38 +743,18 @@ function LoginCard({
                 onChange={onUsernameChange}
                 placeholder="admin"
                 autoComplete="username"
-                Icon={UserIcon}
               />
             </div>
 
             <div>
               <label className="block">
-                <span
-                  className="mb-2 flex items-center justify-between text-[11px] uppercase text-token-secondary"
-                  style={{ fontFamily: 'var(--font-terminal)', letterSpacing: '0.2em' }}
-                >
+                <span className="login-label">
                   <span>密码</span>
                   {capsLockOn && (
-                    <span
-                      className="normal-case tracking-normal text-[11px] text-amber-300/90"
-                      style={{ letterSpacing: 0 }}
-                    >
-                      大写锁定已开启
-                    </span>
+                    <span className="text-[12px]" style={{ color: 'var(--accent-fg-amber)' }}>大写锁定已开启</span>
                   )}
                 </span>
-                <div
-                  className="relative flex items-center rounded-xl transition-colors focus-within:border-token-subtle"
-                  style={{
-                    background: 'var(--login-field-bg)',
-                    border: '1px solid var(--login-border)',
-                    backdropFilter: 'blur(10px)',
-                    WebkitBackdropFilter: 'blur(10px)',
-                  }}
-                >
-                  <span className="pl-4 pr-1 text-token-secondary">
-                    <Lock className="w-4 h-4" />
-                  </span>
+                <div className="login-field">
                   <input
                     value={password}
                     onChange={(e) => onPasswordChange(e.target.value)}
@@ -737,15 +773,13 @@ function LoginCard({
                     type={showPassword ? 'text' : 'password'}
                     placeholder="••••••••"
                     autoComplete="current-password"
-                    className="h-12 w-full bg-transparent px-4 text-[14.5px] text-token-primary placeholder:text-token-muted outline-none"
-                    style={{ fontFamily: 'var(--font-body)' }}
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? '隐藏密码' : '显示密码'}
                     title={showPassword ? '隐藏密码' : '显示密码'}
-                    className="mr-2 flex h-9 w-9 items-center justify-center rounded-lg text-token-secondary hover:text-token-secondary hover-bg-soft transition-colors"
+                    className="login-eye"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -759,7 +793,7 @@ function LoginCard({
                   type="checkbox"
                   checked={rememberUsername}
                   onChange={(e) => onRememberChange(e.target.checked)}
-                  className="h-3.5 w-3.5 cursor-pointer accent-current"
+                  className="h-4 w-4 cursor-pointer"
                 />
                 <span style={{ fontFamily: 'var(--font-body)' }}>记住用户名</span>
               </label>
@@ -776,9 +810,9 @@ function LoginCard({
         {!passwordLoginDisabled && (
           <div>
             <div className="mt-2">
-              <PrimaryPill onClick={onSubmit} disabled={!canSubmit || loading} loading={loading}>
+              <SubmitButton onClick={onSubmit} disabled={!canSubmit || loading} loading={loading}>
                 {loading ? '正在确认身份…' : '开始身份确认'}
-              </PrimaryPill>
+              </SubmitButton>
             </div>
           </div>
         )}
@@ -786,29 +820,16 @@ function LoginCard({
         {hasSso && (
           <div>
             <div className="grid gap-2">
-              <div
-                className="flex items-center gap-3 text-[11px] uppercase text-token-secondary"
-                style={{ fontFamily: 'var(--font-terminal)', letterSpacing: '0.16em' }}
-              >
-                <span className="h-px flex-1 bg-token-nested" />
-                <span>SSO</span>
-                <span className="h-px flex-1 bg-token-nested" />
-              </div>
-              {cdsEnabled && (
-                <>
-                  <a
-                    href={ssoLoading ? undefined : cdsHref}
-                    aria-disabled={ssoLoading}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-token-subtle bg-token-nested px-4 text-[13.5px] font-medium text-token-secondary transition-all hover-bg-soft/[0.07] aria-disabled:pointer-events-none aria-disabled:opacity-45"
-                    style={{ fontFamily: 'var(--font-display)' }}
-                  >
-                    <Lock className="h-4 w-4" /> 使用 CDS 登录
-                  </a>
-                  <a href={ssoLoading ? undefined : `${cdsHref}&switchAccount=true`} aria-disabled={ssoLoading}
-                    className="self-center text-xs text-token-secondary underline underline-offset-4 aria-disabled:pointer-events-none aria-disabled:opacity-45">
-                    切换 CDS 账号
-                  </a>
-                </>
+              {!passwordLoginDisabled && <p className="text-center text-[12px] text-token-muted">或</p>}
+              {showCdsLogin && (
+                <a href={ssoLoading ? undefined : cdsHref} data-cds-login-entry data-cds-project-account-selector aria-disabled={ssoLoading} className="login-sso">
+                  <Lock className="h-4 w-4" /> 一键登录
+                </a>
+              )}
+              {!cdsEnabled && canRecheckCds && !ssoLoading && (
+                <a href={`${api.auth.cdsStatusStart()}?${new URLSearchParams({ returnUrl })}`} className="login-sso">
+                  <Lock className="h-4 w-4" /> 重新检查 CDS 登录状态
+                </a>
               )}
               {ssoOptions.map((option) => {
                 const disabled = !option.baseUrl || !option.appCode || !option.redirectUri || !normalizeAbsoluteHttpUrl(option.baseUrl, true) || ssoLoading;
@@ -819,14 +840,18 @@ function LoginCard({
                     onClick={disabled ? undefined : (event) => handleSsoClick(event, option)}
                     aria-disabled={disabled}
                     title={disabled ? '未配置登录地址' : option.label}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-token-subtle bg-token-nested px-4 text-[13.5px] font-medium text-token-secondary transition-all hover:border-token-subtle hover-bg-soft/[0.07] aria-disabled:pointer-events-none aria-disabled:opacity-45"
-                    style={{ fontFamily: 'var(--font-display)' }}
+                    className="login-sso"
                   >
                     <Lock className="h-4 w-4" />
                     {ssoLoading ? '正在登录' : option.label}
                   </a>
                 );
               })}
+              {showCdsLogin && (
+                <a href={ssoLoading ? undefined : `${cdsHref}&switchAccount=true`} aria-disabled={ssoLoading} className="login-back">
+                  切换 CDS 账号
+                </a>
+              )}
             </div>
           </div>
         )}
@@ -837,23 +862,21 @@ function LoginCard({
           </div>
         )}
 
-        {!passwordLoginDisabled && (
+        {onCancelVerification && (
+          <button type="button" className="login-back" disabled={loading || ssoLoading} onClick={onCancelVerification}>
+            返回原页面
+          </button>
+        )}
+        {!passwordLoginDisabled && !onCancelVerification && (
           <div>
-            <div
-              className="mt-1 inline-flex items-center gap-2 text-[11.5px] text-token-secondary"
-              style={{ fontFamily: 'var(--font-terminal)', letterSpacing: '0.1em' }}
-            >
-              <Terminal className="w-3 h-3" />
-              <span>使用你的企业账号安全登录</span>
-            </div>
-            <details className="mt-3 text-xs text-token-secondary">
+            <details className="login-help">
               <summary className="cursor-pointer">首次管理员登录帮助</summary>
               <p className="mt-2 leading-relaxed">首位管理员密码由部署环境安全注入，请向部署负责人获取；首次登录后设置自己的密码。</p>
             </details>
           </div>
         )}
       </div>
-    </GlassCard>
+    </LoginForm>
   );
 }
 
@@ -884,90 +907,46 @@ function ResetCard({
   onBack,
 }: ResetCardProps) {
   return (
-    <GlassCard>
-      <div>
-        <div className="flex items-center gap-4 mb-6">
-          <MapMark className="w-14 h-14 rounded-[16px]" />
-          <div className="min-w-0">
-            <div
-              className="text-[20px] font-medium text-token-primary"
-              style={{ fontFamily: 'var(--font-display)', letterSpacing: '-0.01em' }}
-            >
-              设置新密码
-            </div>
-            <div
-              className="text-[12.5px] text-token-secondary"
-              style={{ fontFamily: 'var(--font-body)' }}
-            >
-              首次登录需要重置密码
-            </div>
-          </div>
-        </div>
-      </div>
+    <LoginForm title="设置新密码">
+      <p className="cinema-form-description">首次登录，先换成你自己的密码</p>
 
-      <div>
-        <div className="mb-5">
-          <div className="cinema-form-index">首次登录 / 设置密码</div>
-        </div>
-      </div>
-
-      <div className="mt-2 grid gap-4">
+      <div className="mt-7 grid gap-4">
         <div>
           <Field
-            label="NEW PASSWORD"
+            label="新密码"
             value={newPassword}
             onChange={onNewPasswordChange}
             type="password"
             placeholder="请输入新密码"
             autoComplete="new-password"
-            Icon={Lock}
           />
         </div>
 
         <div>
           <Field
-            label="CONFIRM PASSWORD"
+            label="再输一遍"
             value={confirmPassword}
             onChange={onConfirmPasswordChange}
             onEnter={onSubmit}
             type="password"
             placeholder="请再次输入新密码"
             autoComplete="new-password"
-            Icon={Lock}
           />
         </div>
 
         {/* 密码强度 checklist */}
         <div>
-          <div
-            className="rounded-xl px-4 py-3 grid gap-1.5"
-            style={{
-              background: 'var(--login-field-bg)',
-              border: '1px solid var(--login-border)',
-            }}
-          >
+          <ul className="login-rules">
             {passwordRules.map((rule) => {
-              const pass = newPassword ? rule.test(newPassword) : false;
+              const state = !newPassword ? 'idle' : rule.test(newPassword) ? 'pass' : 'fail';
               return (
-                <div
-                  key={rule.key}
-                  className="flex items-center gap-2 text-[12px]"
-                  style={{
-                    fontFamily: 'var(--font-terminal)',
-                    letterSpacing: '0.08em',
-                    color: pass
-                      ? 'rgba(52, 211, 153, 0.95)'
-                      : newPassword
-                        ? 'rgba(252, 165, 165, 0.85)'
-                        : 'rgba(255, 255, 255, 0.45)',
-                  }}
-                >
-                  <span className="inline-flex w-4 justify-center">{pass ? '✓' : '·'}</span>
-                  <span>{rule.label.toUpperCase()}</span>
-                </div>
+                <li key={rule.key} data-state={state}>
+                  {state === 'pass' ? <Check size={14} /> : <Circle size={14} />}
+                  {rule.label}
+                </li>
               );
             })}
-          </div>
+          </ul>
         </div>
 
         {error && (
@@ -978,9 +957,9 @@ function ResetCard({
 
         <div>
           <div className="mt-1">
-            <PrimaryPill onClick={onSubmit} disabled={!canSubmit || loading} loading={loading}>
+            <SubmitButton onClick={onSubmit} disabled={!canSubmit || loading} loading={loading}>
               {loading ? '设置中…' : '确认设置'}
-            </PrimaryPill>
+            </SubmitButton>
           </div>
         </div>
 
@@ -988,13 +967,12 @@ function ResetCard({
           <button
             type="button"
             onClick={onBack}
-            className="self-start text-[12px] text-token-secondary hover:text-token-primary transition-colors"
-            style={{ fontFamily: 'var(--font-terminal)', letterSpacing: '0.14em' }}
+            className="login-back"
           >
-            ← BACK TO LOGIN
+            返回登录
           </button>
         </div>
       </div>
-    </GlassCard>
+    </LoginForm>
   );
 }

@@ -25,10 +25,10 @@ interface WhitelistEditDialogProps {
 }
 
 const AVAILABLE_AGENTS = [
-  { key: 'visual-agent', name: '视觉创作', icon: '🎨' },
-  { key: 'prd-agent', name: 'PRD 助手', icon: '📋' },
-  { key: 'defect-agent', name: '缺陷管理', icon: '🐛' },
-  { key: 'literary-agent', name: '文学创作', icon: '✍️' },
+  { key: 'visual-agent', name: '视觉创作' },
+  { key: 'prd-agent', name: 'PRD 助手' },
+  { key: 'defect-agent', name: '缺陷管理' },
+  { key: 'literary-agent', name: '文学创作' },
 ];
 
 const channelIcons: Record<string, React.ReactNode> = {
@@ -270,7 +270,6 @@ export function WhitelistEditDialog({
                     color: allowedAgents.includes(agent.key) ? 'rgb(34,197,94)' : 'var(--text-secondary)',
                   }}
                 >
-                  <span>{agent.icon}</span>
                   {agent.name}
                 </button>
               ))}

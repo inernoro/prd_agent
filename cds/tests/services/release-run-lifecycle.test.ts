@@ -3,7 +3,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ReleaseService,
   RELEASE_HEARTBEAT_STALE_MS,
@@ -16,6 +16,8 @@ import {
   type ReleaseSshExecRequest,
   type ReleaseSshExecutor,
 } from '../../src/services/release-service.js';
+import { ReleaseGovernanceService } from '../../src/services/release-governance.js';
+import { ReleaseGovernanceGit } from '../../src/services/release-governance-git.js';
 import { StateService } from '../../src/services/state.js';
 import type { ReleaseRun, ReleaseRunStatus, ReleaseTarget } from '../../src/types.js';
 
@@ -201,16 +203,82 @@ describe('ReleaseService 阶段一止血', () => {
     expect(stateService.getReleaseRuns()).toHaveLength(0);
   });
 
-  it('通过授权检查后传递强制模式，失败仍记录完整回滚回执', async () => {
+  it.each(['hotfix/share', 'codex/hotfix-share-prod'])('审批服务不可用时在预检前拒绝热修 %s', async (branch) => {
+    stateService.addBranch({ ...stateService.getBranch('b1')!, id: 'hotfix-test', branch });
+    stateService.upsertReleaseTarget({ ...releaseTarget(healthUrl), environment: 'production' });
+    const { service, calls } = createService(async () => 'deployed');
+    await expect(service.startRelease({ branchId: 'hotfix-test', targetId: 'target-prod', expectedCommitSha: 'a'.repeat(40) }))
+      .rejects.toThrow('生产热修需要人工确认');
+    expect(calls).toHaveLength(0);
+    expect(stateService.getReleaseRuns()).toHaveLength(0);
+  });
+
+  it('普通热修入口再次读取同提交 CI，旧预检通过后 CI 转红也不允许部署', async () => {
+    const sha = 'a'.repeat(40);
+    const reviewer = 'user:reviewer:Reviewer';
+    const operator = 'ai:key:hotfix-test';
+    const branch = { ...stateService.getBranch('b1')!, id: 'hotfix-test', branch: 'hotfix/share' };
+    stateService.addBranch(branch);
+    stateService.upsertReleaseTarget({ ...releaseTarget(healthUrl), environment: 'production' });
+    const git = new ReleaseGovernanceGit(() => stateDir, () => 'main');
+    vi.spyOn(git, 'inspect').mockResolvedValue({ projectId: 'p1', candidateSha: sha, mainSha: sha,
+      checkedAt: new Date().toISOString(), status: 'clean', changedPaths: [], conflicts: [], includesBaseline: true });
+    const governance = new ReleaseGovernanceService(stateService, git);
+    const approval = await governance.request({ targetId: 'target-prod', branchId: branch.id, kind: 'single', actor: operator,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(), reason: '修复生产分享导航点击问题' });
+    await governance.decide(approval.id, 'approved', reviewer, '已核对版本与范围');
+    const verifyProjectCI = vi.fn().mockResolvedValueOnce({ ok: true, message: 'CI 通过' })
+      .mockResolvedValueOnce({ ok: false, message: '同提交最新 CI 失败' });
+    const { service, calls } = createService(async () => 'deployed', { governance, verifyProjectCI });
+    const input = { branchId: branch.id, targetId: 'target-prod', operator,
+      previewUrl: 'https://preview.example.test', expectedCommitSha: sha, authorizationId: approval.id };
+    const preflight = await service.preflight(input);
+    expect(preflight.ok).toBe(true);
+    await expect(service.startRelease({ ...input, preflightId: preflight.preflightId }))
+      .rejects.toThrow('同提交最新 CI 失败');
+    expect(verifyProjectCI).toHaveBeenCalledTimes(2);
+    expect(verifyProjectCI).toHaveBeenLastCalledWith(expect.objectContaining({ branch: branch.branch }), sha, { mode: 'project-script' });
+    expect(calls.some(call => isDeployCommand(call.command))).toBe(false);
+    expect(stateService.getReleaseRuns()).toHaveLength(0);
+    const normal = await service.startRelease({ ...input, branchId: 'b1', authorizationId: undefined });
+    await waitFor(() => isReleaseRunTerminal(stateService.getReleaseRun(normal.releaseId)!.status));
+    expect(normal.governance).toBeUndefined();
+    expect(calls.filter(call => isDeployCommand(call.command))).toHaveLength(1);
+  });
+
+  it.each([
+    { branchName: 'main', event: undefined, retryMessage: '等待该提交的 Branch Image 完成' },
+    { branchName: 'hotfix/recovery', event: undefined, retryMessage: '等待该提交的 Branch Image 完成' },
+    { branchName: 'codex/hotfix-recovery', event: undefined, retryMessage: '等待该提交的 Branch Image 完成' },
+    { branchName: 'feature/recovery', event: 'workflow_dispatch', retryMessage: '为同一提交构建完整镜像组' },
+  ])('强制热修从 $branchName 验证完整镜像并记录回滚回执', async ({ branchName, event, retryMessage }) => {
     stateService.updateProject('p1', { githubRepoFullName: 'owner/map' });
     const target = releaseTarget(healthUrl);
+    const reviewer = 'user:reviewer:Reviewer';
+    const operator = 'ai:key:hotfix-test';
+    const main = stateService.getBranch('b1')!;
+    const branch = branchName === 'main' ? main : { ...main, id: 'force-source', branch: branchName };
+    if (branch !== main) stateService.addBranch(branch);
     stateService.upsertReleaseTarget({ ...target, environment: 'production', ssh: {
       ...target.ssh!, deployCommand: './exec_dep.sh --commit "$CDS_COMMIT_SHA"',
     } });
+    const sha = 'a'.repeat(40);
+    const git = new ReleaseGovernanceGit(() => stateDir, () => 'main');
+    vi.spyOn(git, 'inspect').mockResolvedValue({ projectId: 'p1', candidateSha: sha, mainSha: sha,
+      checkedAt: new Date().toISOString(), status: 'clean', changedPaths: [], conflicts: [], includesBaseline: true });
+    const governance = new ReleaseGovernanceService(stateService, git);
+    const approval = await governance.request({ targetId: 'target-prod', branchId: branch.id, kind: 'single', actor: operator, productionHotfix: true,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(), reason: '恢复外部依赖中断后的业务' });
+    await governance.decide(approval.id, 'approved', reviewer, '已核对版本与范围');
     const dispatched: string[] = [];
     const readiness: string[] = [];
+    let completeBundle = false;
     const service = new ReleaseService(stateService, {
-      verifyProjectCI: async () => ({ ok: true, message: '同提交通过' }),
+      governance,
+      verifyProjectCI: async (_branch, _sha, strategy, actualEvent) => ({
+        ok: strategy.ciWorkflowFile !== 'branch-image.yml' || (actualEvent === event && completeBundle),
+        message: '构建状态已核对',
+      }),
       sshExecutor: async (req) => {
         if (req.command.includes('CDS_REPO_ORIGIN=')) return 'CDS_REPO_ORIGIN=https://github.com/owner/map.git\n';
         if (req.command.includes('label=com.docker.compose.service=llmgw-serve')) {
@@ -218,6 +286,8 @@ describe('ReleaseService 阶段一止血', () => {
           return '{"status":503,"components":["scenario-capability"]}';
         }
         if (!isDeployCommand(req.command)) return 'ok';
+        expect(req.beforeExec).toBeTypeOf('function');
+        req.beforeExec?.();
         dispatched.push(req.command);
         req.onOutput('warn', 'CDS_RELEASE_ROLL');
         req.onOutput('info', 'CDS_RELEASE_ROLLBACK=ver');
@@ -228,10 +298,15 @@ describe('ReleaseService 阶段一止血', () => {
       },
     });
     services.push(service);
-    const run = await service.startRelease({
-      branchId: 'b1', targetId: 'target-prod', previewUrl: 'https://preview.example.test',
-      expectedCommitSha: 'a'.repeat(40), forceReason: '恢复外部依赖中断后的业务',
-    });
+    const input = {
+      branchId: branch.id, targetId: 'target-prod', previewUrl: 'https://preview.example.test',
+      expectedCommitSha: sha, forceReason: '恢复外部依赖中断后的业务', operator, authorizationId: approval.id,
+    };
+    await expect(service.startRelease(input)).rejects.toThrow(retryMessage);
+    expect(dispatched).toHaveLength(0);
+    readiness.length = 0;
+    completeBundle = true;
+    const run = await service.startRelease(input);
     await waitFor(() => isReleaseRunTerminal(stateService.getReleaseRun(run.releaseId)!.status));
     expect(dispatched).toHaveLength(1);
     expect(readiness).toHaveLength(1);
@@ -242,6 +317,7 @@ describe('ReleaseService 阶段一止血', () => {
     }));
     expect(dispatched[0]).toContain("CDS_RELEASE_FORCE_EXTERNAL='1'");
     expect(stateService.getReleaseRun(run.releaseId)).toMatchObject({
+      productionHotfix: true, governance: { approvedBy: reviewer, authorizationId: approval.id },
       forceReason: '恢复外部依赖中断后的业务', status: 'failed',
       autoRestoreStartedAt: expect.any(String), autoRestoredAt: expect.any(String),
     });

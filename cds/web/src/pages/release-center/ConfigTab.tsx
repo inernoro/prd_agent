@@ -73,9 +73,8 @@ export function ConfigTab({ row, publicUrl, onConfigure, onArchive }: ConfigTabP
       <section className="cds-surface-raised cds-hairline rounded-lg p-4">
         <div className="flex items-center gap-2">
           <Terminal className="h-4 w-4 text-muted-foreground" />
-          <h3 className="text-sm font-semibold">发布脚本原文</h3>
+          <h3 className="text-sm font-semibold" title={strategyDescription(row)}>发布脚本原文</h3>
         </div>
-        <p className="mt-1.5 text-xs text-muted-foreground">{strategyDescription(row)}</p>
         <pre
           className="mt-3 max-h-[46vh] overflow-auto rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3 font-mono text-[0.7188rem] leading-6"
         >

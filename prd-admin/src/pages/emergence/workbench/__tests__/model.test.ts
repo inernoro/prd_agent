@@ -1,0 +1,248 @@
+import { describe, expect, it } from 'vitest';
+import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
+import { locateParagraph } from '@/components/emergence/paragraph';
+import { cracksOf, gathered, goalRefs, growingAt, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
+import { BODY, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, ROW_GAP, wholeView, type Box } from '../treeLayout';
+import { patternOf } from '../Stars';
+
+const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
+const node = (id: string, over: Partial<EmergenceNode> = {}): EmergenceNode => ({
+  id, treeId: 't', parentId: 'seed', parentIds: [], title: `方向${id}`, description: `说明${id}`, groundingContent: '', bridgeAssumptions: [], missingCapabilities: [],
+  nodeType: 'capability', valueScore: 3, difficultyScore: 2, status: 'idea', tags: [], createdAt: '', ...over,
+});
+const seed = node('seed', { parentId: undefined, nodeType: 'seed', title: '原点' });
+const material = (id: string): EmergenceMaterial => ({ id, kind: 'document', title: `材料${id}`, state: 'ok', paragraphs: 4, readTo: 4, used: [] });
+const detail = (nodes: EmergenceNode[], over: Partial<EmergenceDetail> = {}): EmergenceDetail => ({
+  tree: { id: 't', title: '一次涌现', isPublic: false, fedCount: 0, useSystem: false, legacy: false, createdAt: '', updatedAt: '' },
+  canEdit: true, materials: [material('a'), material('b')], nodes, messages: [], works: [], ...over,
+});
+const run = (over: Partial<EmergenceRun>): EmergenceRun => ({ id: 'r', treeId: 't', kind: 'explore', status: 'Running', phase: 'spread', picked: [], liveText: '', expected: 3, landed: 0, revision: 1, createdAt: '', ...over });
+
+describe('旧涌现树照样能打开', () => {
+  const old = toSession(detail([
+    seed,
+    node('1', { groundingContent: '种子里说过导出很慢', techPlan: '先做导出队列', missingCapabilities: ['排队'], bridgeAssumptions: ['有人在等'] }),
+    node('2'), node('11', { parentId: '1' }),
+    node('c', { parentId: '1', parentIds: ['1', '2'], nodeType: 'combination' }),
+    node('f', { parentId: 'c', parentIds: ['c'], nodeType: 'fantasy' }),
+    node('lost', { parentId: '已经删掉的' }),
+  ]));
+  const at = (id: string) => old.directions.find((d) => d.id === id)!;
+
+  it('一条都不丢，父节点没了的挂回原点', () => {
+    expect(old.directions.map((d) => d.id)).toEqual(['1', '2', '11', 'c', 'f', 'lost']);
+    expect(at('lost').parentId).toBe(ORIGIN);
+    expect(at('11').parentId).toBe('1');
+    expect(at('c')).toMatchObject({ kind: 'combo', parents: ['1', '2'] });
+    expect(at('f')).toMatchObject({ kind: 'dream', parents: ['c'] });
+  });
+  it('没有逐段依据的只给说明，不冒充原文', () => {
+    expect(at('1')).toMatchObject({ refs: [], grounding: '种子里说过导出很慢', task: '先做导出队列', unknown: '有人在等；排队' });
+  });
+  it('互相指着的坏数据不会转圈', () => {
+    const s = toSession(detail([seed, node('x', { parentId: 'y' }), node('y', { parentId: 'x' })]));
+    expect(s.directions.every((d) => d.parentId === ORIGIN)).toBe(true);
+  });
+  it('只有种子的旧树停在讨论，没有原点', () => {
+    expect(toSession(detail([seed])).origin).toBeUndefined();
+  });
+});
+
+describe('攒下的原文和占位', () => {
+  it('引用过的去重，没权限看的不算', () => {
+    const message = { id: 'm', role: 'assistant' as const, text: '', createdAt: '', refs: [ref('a', 1), ref('a', 1), ref('b', 2, '')] };
+    expect(gathered({ messages: [message, { ...message, role: 'user', refs: [ref('b', 3)] }] })).toEqual([ref('a', 1)]);
+  });
+  it('同一句话按指纹认：段号变过也是一条，段号撞上也不会并成一条', () => {
+    const old = { ...ref('a', 2, '131 次'), hash: 'x' }, now = { ...ref('a', 1, '131 次'), hash: 'x' }, other = { ...ref('a', 2, '58 人'), hash: 'y' };
+    const message = { id: 'm', role: 'assistant' as const, text: '', createdAt: '', refs: [old, now, other] };
+    expect(gathered({ messages: [message] }).map((r) => r.quote)).toEqual(['131 次', '58 人']);
+  });
+  it('正在写的那一条占在它要落的位置上', () => {
+    const nodes = [seed, node('1'), node('2'), node('3')];
+    expect(growingAt(toSession(detail(nodes, { run: run({ nodeId: '2', draftTitle: '先' }) })))).toMatchObject({ parentId: '2', title: '先' });
+    expect(growingAt(toSession(detail(nodes, { run: run({ kind: 'combine' }) })))).toMatchObject({ kind: 'combo', parents: ['1', '2'] });
+    expect(growingAt(toSession(detail(nodes, { run: run({ kind: 'root', expected: 1 }) })))).toMatchObject({ parentId: ORIGIN });
+    expect(growingAt(toSession(detail(nodes, { run: run({ nodeId: '2', landed: 3 }) })))).toBeUndefined();
+    expect(growingAt(toSession(detail(nodes, { run: run({ kind: 'discuss' }) })))).toBeUndefined();
+  });
+  it('接过的两条不再接一次', () => {
+    const s = toSession(detail([seed, node('1'), node('2'), node('3'), node('c', { parentIds: ['1', '2'], nodeType: 'combination' })]));
+    expect(openPairs(s).map((p) => p.map((d) => d.id))).toEqual([['2', '3']]);
+  });
+  it('原文前面插了一段，引用仍指到同一段；改掉了就说找不到', () => {
+    expect(locateParagraph({ paragraph: 2, hash: 'x' }, ['a', 'x'])).toBe(2);
+    expect(locateParagraph({ paragraph: 2, hash: 'x' }, ['新', 'a', 'x'])).toBe(3);
+    expect(locateParagraph({ paragraph: 2, hash: 'x' }, ['a', '改过'])).toBe(0);
+  });
+  it('导出写清依据来自哪一段，旧依据照实标明', () => {
+    const text = treeMarkdown(toSession(detail([seed, node('1', { refs: [ref('a', 2)] }), node('2', { groundingContent: '旧说明' })])));
+    expect(text).toContain('依据：《材料a》第 2 段');
+    expect(text).toContain('依据（来自方向说明）：旧说明');
+  });
+});
+
+describe('一直带着的话、升降、原文用量', () => {
+  it('自己的和继承来的分开，导出只写自己的', () => {
+    const s = toSession(detail([seed, node('1', { notes: [{ id: 'n', kind: 'limit', text: '不改现有页面' }] }), node('11', { parentId: '1', wish: '做成游戏', wishKind: 'idea' })],
+      { inherited: { 11: [{ id: 'n', kind: 'limit', text: '不改现有页面', fromId: '1', fromTitle: '方向1' }] } }));
+    expect(s.directions[1]).toMatchObject({ notes: [], wishKind: 'idea', inherited: [{ fromId: '1' }] });
+    expect(treeMarkdown(s).split('限制：不改现有页面')).toHaveLength(2);
+  });
+  it('没人用的只算读到的；原文挪了位置，用量跟着走', () => {
+    expect(unusedCount({ materials: [{ ...material('a'), paragraphs: 9, readTo: 5, used: [1, 2, 8] }] })).toBe(3);
+    const s = toSession(detail([seed, node('1', { refs: [ref('a', 2)] })]));
+    expect(usesAt(s, 'a', 3, ['x', 'y', 'a2']).map((d) => d.id)).toEqual(['1']);
+    expect(usesAt(s, 'a', 2, ['x', 'y', 'a2'])).toEqual([]);
+  });
+});
+
+describe('论点问出来的', () => {
+  const probe = (id: string, nodeId: string, state: EmergenceProbe['state'], over: Partial<EmergenceProbe['lens']> = {}): EmergenceProbe => ({
+    id, treeId: 't', nodeId, lens: { id, deck: '关键假设', code: 'A-08', title: '值守', ask: '我们默认有人在', ...over }, title: `问题${id}`, text: '周末来问的人没人接', see: '翻上个月周末的咨询', fix: '没人在时页面先给答案。', state, createdAt: '',
+  });
+  it('没处理的是黑缝，处理过的是金缝，没问出问题的没有缝', () => {
+    const s = toSession(detail([seed, node('1')], { probes: [probe('a', '1', 'open'), probe('b', '1', 'firm'), probe('c', '1', 'clear'), probe('d', 'seed', 'grown')] }));
+    expect(cracksOf(s, '1')).toEqual(['open', 'firm']);
+    expect(cracksOf(s, s.origin!.id)).toEqual(['grown']);
+  });
+  it('去掉加固留下的要求，缝和当时的办法都还在', () => {
+    const s = toSession(detail([seed, node('1', { notes: [] })], { probes: [probe('a', '1', 'firm')] }));
+    expect(cracksOf(s, '1')).toEqual(['firm']);
+    expect(s.probes[0].fix).toBe('没人在时页面先给答案。');
+  });
+  it('正在追问不算在长方向', () => {
+    expect(growingAt(toSession(detail([seed, node('1')], { run: run({ kind: 'probe', nodeId: '1' }) })))).toBeUndefined();
+  });
+  it('导出带上问过的和加固过的关键假设，没加固的、别的牌不算', () => {
+    const s = toSession(detail([{ ...seed, notes: [{ id: 'n', kind: 'must', text: '先问人数' }] }, node('1'), node('2')], {
+      probes: [probe('a', '1', 'firm'), probe('b', '2', 'firm'), probe('c', 'seed', 'open', { code: 'A-01' }), probe('d', '1', 'firm', { deck: '加固六问', code: undefined })],
+    }));
+    const text = treeMarkdown(s), json = text.match(/```json\n"assumptions": ([\s\S]+?)\n```/)![1];
+    expect(JSON.parse(json)).toEqual([{ id: 'A-08', if_broken: '没人在时页面先给答案；没人在时页面先给答案' }]);
+    expect(text).toContain('整棵树都带着：\n\n- 要求：先问人数');
+    expect(text).toContain('问「目标」：问题c。周末来问的人没人接。怎么加固：没人在时页面先给答案。（还没处理）');
+  });
+  it('没问过就不多写两节', () => {
+    expect(treeMarkdown(toSession(detail([seed, node('1')])))).not.toMatch(/追问|关键假设/);
+  });
+});
+
+describe('原文用量说成一句话', () => {
+  const m = (paragraphs: number, readTo: number, used: number[]) => ({ materials: [{ ...material('a'), paragraphs, readTo, used }] });
+  it.each([
+    [m(3, 3, [1, 2, 3]), '3 段都用上了。'],
+    [m(3, 3, [1]), '3 段。用上了 1 段，2 段还没人用。'],
+    [m(9, 5, [1, 2, 3, 4, 5]), '9 段。读到的 5 段都用上了，还有 4 段太长这次没读到。'],
+    [m(9, 5, [1]), '9 段。用上了 1 段，4 段还没人用，还有 4 段太长这次没读到。'],
+  ])('%#', (s, line) => { expect(usageLine(s)).toBe(line); });
+  it('目标用到的，是攒下的加上定目标的那一段，不重复算', () => {
+    expect(goalRefs(toSession(detail([{ ...seed, refs: [ref('a', 1)], goalRef: ref('a', 2) }, node('1')]))).map((r) => r.paragraph)).toEqual([1, 2]);
+    expect(goalRefs(toSession(detail([{ ...seed, refs: [ref('a', 1)], goalRef: ref('a', 1) }, node('1')])))).toHaveLength(1);
+  });
+});
+
+describe('树长大以后谁也不压谁', () => {
+  const tall = (id: string) => id === 'origin' ? 240 : id.startsWith('shelf') ? 150 : 180 + (id.length * 37) % 140;
+  const clash = (boxes: Map<string, Box>) => {
+    const list = [...boxes].filter(([id]) => id !== 'slot');
+    return list.flatMap(([a, p], i) => list.slice(i + 1).filter(([b, q]) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + tall(b) && q.y < p.y + tall(a)).map(([b]) => `${a} 压住 ${b}`));
+  };
+  const work = (nodeId: string) => ({ id: `w${nodeId}`, treeId: 't', nodeId, kind: 'web' as const, title: '', state: 'done' as const, stateLabel: '', createdAt: '' });
+  const s = toSession(detail([
+    seed, node('1'), node('22'), node('333'),
+    node('1a', { parentId: '1' }), node('1ab', { parentId: '1a' }), node('1abc', { parentId: '1ab' }), node('1abcd', { parentId: '1abc' }),
+    /* 升成主方向的也长在上一级下面 */
+    node('1up', { parentId: '1a', main: true }), node('1up2', { parentId: '1up' }),
+    node('c1', { parentIds: ['1', '22'], nodeType: 'combination' }), node('c22', { parentIds: ['22', '333'], nodeType: 'combination' }),
+    node('c22k', { parentId: 'c22' }), node('f', { parentIds: ['c1', 'c22'], nodeType: 'fantasy' }), node('ff2', { parentIds: ['c1'], nodeType: 'fantasy' }),
+  ], { works: [work('1'), work('1a'), work('c1'), work('f')] }));
+
+  it('展开任何一支都不压，第一排的每一张都在，那一支一路到底都在', () => {
+    for (const d of [undefined, ...s.directions]) {
+      const boxes = layoutTree(s, undefined, tall, d?.id);
+      for (const band of s.directions.filter(x => x.kind || x.parentId === ORIGIN)) expect(boxes.has(band.id), `${band.id} 没有位置`).toBe(true);
+      for (const id of pathTo(s, d?.id)) for (const kid of s.directions.filter(x => x.parentId === id)) expect(boxes.has(kid.id), `展开 ${d?.id} 时 ${kid.id} 没有位置`).toBe(true);
+      expect(clash(boxes), `展开 ${d?.id}`).toEqual([]);
+    }
+  });
+  it('每一条都有展开得到它的路', () => {
+    for (const d of s.directions) expect(layoutTree(s, undefined, tall, d.parentId).has(d.id) || layoutTree(s, undefined, tall, d.id).has(d.id), d.id).toBe(true);
+  });
+  it('正在长的那一条也有自己的位置', () => {
+    for (const r of [run({ kind: 'dream' }), run({ kind: 'explore', nodeId: '1ab' }), run({ kind: 'root' })]) {
+      const t = toSession(detail([seed, node('1'), node('22'), node('333'), node('1a', { parentId: '1' }), node('1ab', { parentId: '1a' })], { run: r }));
+      const ghost = growingAt(t)!, boxes = layoutTree(t, ghost, tall, r.nodeId);
+      expect(boxes.has(ghost.id), r.kind).toBe(true);
+      expect(clash(boxes)).toEqual([]);
+    }
+  });
+  it('旧树只有组合没有主方向，也排得开', () => {
+    const t = toSession(detail([seed, node('1'), node('11', { parentId: '1' }), node('12', { parentId: '1' }), node('c', { parentIds: ['11', '12'], nodeType: 'combination' })]));
+    expect(clash(layoutTree(t, undefined, tall, '11'))).toEqual([]);
+  });
+});
+
+describe('一直往下拆：每一层都是整卡，横着铺在上一级下面', () => {
+  const size = (id: string) => id === 'origin' ? 240 : id.startsWith('shelf') ? 150 : 330, card = { width: 190, height: 150 };
+  /* 1 往下拆三条，第二条再拆三条，一直到第六层；2 下面也拆了，但没展开 */
+  const nodes = [seed, node('1'), node('2'), node('3'), node('2a', { parentId: '2' }), node('2b', { parentId: '2' })];
+  let up = '1';
+  for (let level = 1; level <= 5; level++) {
+    const ids = ['a', 'b', 'c'].map(k => `${up}${k}`);
+    ids.forEach(id => nodes.push(node(id, { parentId: up })));
+    up = ids[1];
+  }
+  const deep = toSession(detail(nodes)), open = up;
+  const room = (width: number, height: number, dense = true) => ({ width, height, card, dense });
+  const boxes = layoutTree(deep, undefined, size, open);
+
+  it('每一张都和第一排一样宽，同一层排在同一高度，在上一级下面', () => {
+    for (const [id, b] of boxes) if (deep.directions.some(d => d.id === id)) expect(b.w, id).toBe(LANE);
+    for (const id of pathTo(deep, open)) {
+      const kids = deep.directions.filter(d => d.parentId === id).map(d => boxes.get(d.id)!), p = boxes.get(id)!;
+      if (!kids.length) continue;
+      expect(new Set(kids.map(k => k.y)).size, `${id} 的下一层在同一高度`).toBe(1);
+      expect(kids[0].y, `${id} 的下一层在它下面`).toBeGreaterThanOrEqual(p.y + size(id) + ROW_GAP);
+      const l = Math.min(...kids.map(k => k.x)), r = Math.max(...kids.map(k => k.x + k.w));
+      expect(p.x + p.w / 2, `${id} 对着它的下一层`).toBeGreaterThanOrEqual(l);
+      expect(p.x + p.w / 2).toBeLessThanOrEqual(r);
+    }
+  });
+  it('只展开正在看的那一支，别的支收着', () => {
+    expect(boxes.has('2a')).toBe(false);
+    expect(boxes.has('1a'), '同一层的兄弟还在').toBe(true);
+    expect(boxes.has('1aa'), '兄弟的下一层收着').toBe(false);
+    expect(layoutTree(deep, undefined, size, '2').has('2a'), '点到哪支展开哪支').toBe(true);
+  });
+  it('一直往下也不往右长：每层都收在第一排的宽度里', () => {
+    const right = Math.max(...['1', '2', '3'].map(id => boxes.get(id)!.x + LANE));
+    for (const [id, b] of boxes) if (deep.directions.some(d => d.id === id)) expect(b.x + b.w, id).toBeLessThanOrEqual(right);
+  });
+  it('进来时展开的是最近拆出来的那一层', () => {
+    expect(latestOpen(deep)).toBe(open.slice(0, -1));
+    expect(latestOpen(toSession(detail([seed, node('1'), node('2')])))).toBeUndefined();
+  });
+  it('一排卡的行星各不一样，也和上一级不一样', () => {
+    for (const id of pathTo(deep, open)) {
+      const kids = deep.directions.filter(d => d.parentId === id), up = deep.directions.find(d => d.id === id)!;
+      const marks = kids.map(k => patternOf(deep, k));
+      expect(new Set(marks).size, `${id} 下面那一排`).toBe(kids.length);
+      expect(marks, `${id} 的下一层不和它一样`).not.toContain(patternOf(deep, up));
+    }
+    expect(['1', '2', '3'].map(id => patternOf(deep, deep.directions.find(d => d.id === id)!)), '主方向还是原来那颗').toEqual([0, 1, 2]);
+  });
+  it('整棵放得下就看整棵；放不下按原大停在正看的那一条，不缩小', () => {
+    const few = toSession(detail([seed, node('1'), node('2'), node('3')]));
+    const whole = layoutTree(few, undefined, size), wide = room(1340, 800, false);
+    expect(openingView(whole, size, wide)).toEqual(wholeView(whole, size, wide));
+    for (const [w, h] of [[1340, 800], [990, 800], [800, 600]]) {
+      const at = boxes.get(open)!, view = openingView(boxes, size, room(w, h), open);
+      expect(view.zoom * BODY, `${w}x${h}`).toBeGreaterThanOrEqual(READABLE);
+      expect(view.zoom, '按原大').toBe(1);
+      expect(at.y * view.zoom + view.y, '正看的那一条在画面里').toBeGreaterThanOrEqual(0);
+      expect(at.y * view.zoom + view.y).toBeLessThan(h);
+      expect(wholeView(boxes, size, room(w, h)).zoom, '整理才看整棵').toBeLessThan(view.zoom);
+    }
+  });
+});

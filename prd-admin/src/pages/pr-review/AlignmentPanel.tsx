@@ -130,7 +130,7 @@ export function AlignmentPanel({ itemId, cached }: Props) {
   // ========== 空态：没缓存也没在跑 ==========
   if (!localResult && !isRunning && !finalError) {
     return (
-      <div className="rounded-lg border border-violet-500/20 bg-violet-500/[0.04] p-4">
+      <div className="rounded-lg bg-violet-500/[0.04] p-4">
         <div className="flex items-start gap-3">
           <div className="w-9 h-9 rounded-lg bg-violet-500/15 flex items-center justify-center shrink-0">
             <Sparkles size={18} className="text-violet-300" />
@@ -144,7 +144,7 @@ export function AlignmentPanel({ itemId, cached }: Props) {
             <button
               type="button"
               onClick={handleStart}
-              className="mt-3 flex items-center gap-2 px-3 py-2 rounded-lg bg-violet-500 text-white text-xs font-semibold hover:bg-violet-400 transition"
+              className="mt-3 flex items-center gap-2 px-3 py-2 rounded-lg button-primary text-xs font-semibold transition"
             >
               <Wand2 size={14} />
               开始分析
@@ -160,7 +160,7 @@ export function AlignmentPanel({ itemId, cached }: Props) {
     const phaseText = sse.phaseMessage || '正在准备...';
     const preview = sse.typing; // 全量累积
     return (
-      <div className="rounded-lg border border-violet-500/30 bg-violet-500/[0.06] p-4 space-y-3">
+      <div className="rounded-lg bg-violet-500/[0.06] p-4 space-y-3">
         {liveModel?.model && <ModelBadge model={liveModel} />}
         <div className="flex items-center gap-2 text-sm text-violet-200">
           <MapSpinner size={16} />
@@ -191,7 +191,7 @@ export function AlignmentPanel({ itemId, cached }: Props) {
   // ========== 错误：允许重试 ==========
   if (finalError && !localResult) {
     return (
-      <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 space-y-3">
+      <div className="rounded-lg bg-red-500/10 p-4 space-y-3">
         <div className="flex items-start gap-2 text-red-200 text-sm">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
           <div>
@@ -242,7 +242,7 @@ function AlignmentResult({ report, onRerun, error }: ResultProps) {
       : 'text-red-300 border-red-400/30 bg-red-400/10';
 
   return (
-    <div className="rounded-lg border border-violet-500/20 bg-violet-500/[0.04] p-4 space-y-4">
+    <div className="rounded-lg bg-violet-500/[0.04] p-4 space-y-4">
       {/* 模型信息横幅（rule.platform.ai-model-visibility）*/}
       {report.model && <ModelBadge model={{ model: report.model }} />}
 
@@ -281,7 +281,7 @@ function AlignmentResult({ report, onRerun, error }: ResultProps) {
       </div>
 
       {error && (
-        <div className="text-xs text-[color:var(--accent-fg-amber)] bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+        <div className="text-xs text-[color:var(--accent-fg-amber)] bg-amber-500/10 rounded-lg px-3 py-2">
           上次重跑出现问题：{error}。展示的是之前缓存的结果。
         </div>
       )}
@@ -397,7 +397,7 @@ function ThinkingBlock({ text, done }: ThinkingBlockProps) {
   }, [done]);
 
   return (
-    <div className="rounded-lg border border-amber-500/20 bg-amber-500/[0.04]">
+    <div className="rounded-lg bg-amber-500/[0.04]">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

@@ -1,46 +1,36 @@
-import { useEffect, useRef, useState } from 'react';
-import { Share2, ExternalLink, Copy, Check, Eye, AlertCircle, FilterX } from 'lucide-react';
-import { GlassCard } from '@/components/design/GlassCard';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Copy, ExternalLink, MoreHorizontal } from 'lucide-react';
 import { Button } from '@/components/design/Button';
-import { Badge } from '@/components/design/Badge';
+import { EmptyState, ListRow } from '@/components/design/ListPage';
 import { PageHeader } from '@/components/design/PageHeader';
+import { SegmentPills } from '@/components/design/SegmentPills';
+import ContextMenu, { type ContextMenuItem } from '@/components/ui/ContextMenu';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
-import { useIsMobile } from '@/hooks/useBreakpoint';
 import { listMyShares } from '@/services';
 import type { MyShareItem } from '@/services';
 import { toast } from '@/lib/toast';
 
-/**
- * 我的分享（个人总管理）
- *
- * 用户提的核心诉求：
- *   "我一共分享了什么，我得知道。分享的地方很多，方便进行分类。"
- *
- * 跨 4 类（网页托管 / 周报 / 知识库 / 工作流）聚合列出当前用户所有分享。
- * 每条提供主链接（带分类前缀）+ 超短链 + 字母统一长链 三种 URL 形态可复制。
- */
+/** 我的分享：网页、周报、知识库、工作流、技能里发出去的链接都在这一张表里。 */
 
-const TYPE_META: Record<string, { label: string; color: string; bg: string }> = {
-  web_page:       { label: '网页托管', color: '#60a5fa', bg: 'rgba(96, 165, 250, 0.12)' },
-  report:         { label: '周报',     color: '#a78bfa', bg: 'rgba(167, 139, 250, 0.12)' },
-  document_store: { label: '知识库',   color: '#34d399', bg: 'rgba(52, 211, 153, 0.12)' },
-  workflow:       { label: '工作流',   color: '#fbbf24', bg: 'rgba(251, 191, 36, 0.12)' },
-  marketplace_skill: { label: '技能',  color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.12)' },
+const TYPE_LABEL: Record<string, string> = {
+  web_page: '网页',
+  report: '周报',
+  document_store: '知识库',
+  workflow: '工作流',
+  marketplace_skill: '技能',
 };
+const typeLabel = (type: string) => TYPE_LABEL[type] ?? '其他';
 
-function getTypeMeta(t: string) {
-  return TYPE_META[t] ?? { label: t, color: 'var(--text-muted)', bg: 'rgba(255,255,255,0.04)' };
+function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
-function formatDate(iso?: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-function isExpired(iso?: string | null): boolean {
-  if (!iso) return false;
-  return new Date(iso).getTime() < Date.now();
+/** 现在还打得开吗；能打开就返回 null，不占地方 */
+function closedReason(share: MyShareItem): string | null {
+  if (share.isRevoked) return '已撤销';
+  if (share.expiresAt && new Date(share.expiresAt).getTime() < Date.now()) return '已过期';
+  if (!share.viewable) return '暂时打不开';
+  return null;
 }
 
 export default function MySharesPage() {
@@ -48,299 +38,115 @@ export default function MySharesPage() {
   const [byType, setByType] = useState<Array<{ targetType: string; count: number }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<string>('');
+  const [filter, setFilter] = useState('');
   const [showRevoked, setShowRevoked] = useState(true);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  // 防过期响应：filter / showRevoked 快速切换时，丢弃旧请求的回包（项目 learned rule）
+  // 快速切换分类时丢掉旧请求的回包
   const fetchIdRef = useRef(0);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     const fetchId = ++fetchIdRef.current;
     setLoading(true);
     setError(null);
-    try {
-      const res = await listMyShares({
-        targetType: filter || undefined,
-        includeRevoked: showRevoked,
-      });
-      // 已有更新的请求发出 → 丢弃本次过期回包（loading 由最新请求负责清理）
-      if (fetchId !== fetchIdRef.current) return;
-      if (!res.success || !res.data) {
-        setError(res.error?.message || '加载失败');
-        return;
-      }
+    const res = await listMyShares({ targetType: filter || undefined, includeRevoked: showRevoked });
+    if (fetchId !== fetchIdRef.current) return;
+    if (res.success && res.data) {
       setItems(res.data.items);
       setByType(res.data.byType);
-    } catch (e) {
-      if (fetchId !== fetchIdRef.current) return;
-      setError(e instanceof Error ? e.message : '网络异常');
-    } finally {
-      // 仅最新请求负责关 loading，避免过期请求提前关掉新请求的 spinner
-      if (fetchId === fetchIdRef.current) setLoading(false);
+    } else {
+      setError(res.error?.message || '网络不通，稍后再试');
     }
-  };
-
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setLoading(false);
   }, [filter, showRevoked]);
 
-  const handleCopy = (text: string, key: string) => {
-    navigator.clipboard.writeText(text).then(() => {
-      setCopiedKey(key);
-      toast.success('已复制', text);
-      setTimeout(() => setCopiedKey(null), 1500);
-    });
-  };
+  useEffect(() => { void load(); }, [load]);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const total = byType.reduce((sum, type) => sum + type.count, 0);
 
   return (
-    <div className="flex flex-col gap-4 sm:gap-5 h-full min-h-0 p-3 sm:p-6 overflow-y-auto">
+    <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
         title="我的分享"
-        description={
-          <span className="flex items-center gap-2">
-            <Share2 size={14} />
-            跨网页托管 / 周报 / 知识库 / 工作流的所有分享统一管理
-          </span>
-        }
+        actions={(
+          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-token-secondary">
+            <input type="checkbox" checked={showRevoked} onChange={event => setShowRevoked(event.target.checked)} />
+            包括已撤销的
+          </label>
+        )}
       />
-
-      {/* 分类概览 */}
-      {byType.length > 0 && (
-        <div className="flex gap-2 flex-nowrap overflow-x-auto sm:flex-wrap sm:overflow-x-visible">
-          <button
-            onClick={() => setFilter('')}
-            className="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-medium transition"
-            style={{
-              background: filter === '' ? 'var(--button-primary-bg)' : 'var(--bg-card)',
-              color: filter === '' ? 'var(--button-primary-fg)' : 'var(--text-primary)',
-              border: '1px solid var(--border-default)',
-            }}
-          >
-            全部（{byType.reduce((sum, t) => sum + t.count, 0)}）
-          </button>
-          {byType.map((t) => {
-            const meta = getTypeMeta(t.targetType);
-            const active = filter === t.targetType;
-            return (
-              <button
-                key={t.targetType}
-                onClick={() => setFilter(active ? '' : t.targetType)}
-                className="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5"
-                style={{
-                  background: active ? meta.color : meta.bg,
-                  color: active ? '#fff' : meta.color,
-                  border: `1px solid ${active ? meta.color : 'transparent'}`,
-                }}
-              >
-                {meta.label}（{t.count}）
-              </button>
-            );
-          })}
-          <button
-            onClick={() => setShowRevoked((v) => !v)}
-            className="ml-auto shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs flex items-center gap-1.5"
-            style={{
-              background: 'var(--bg-card)',
-              color: showRevoked ? 'var(--text-primary)' : 'var(--text-muted)',
-              border: '1px solid var(--border-default)',
-            }}
-          >
-            <FilterX size={12} />
-            {showRevoked ? '含已撤销' : '隐藏已撤销'}
-          </button>
-        </div>
+      {byType.length > 1 && (
+        <SegmentPills
+          ariaLabel="分享的来源"
+          className="self-start"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: '', label: '全部', badge: total },
+            ...byType.map(type => ({ value: type.targetType, label: typeLabel(type.targetType), badge: type.count })),
+          ]}
+        />
       )}
-
-      {/* 状态 */}
-      {loading && <MapSectionLoader text="正在拉取我的分享…" />}
-
-      {error && !loading && (
-        <GlassCard className="p-5" style={{ borderColor: 'rgba(239, 68, 68, 0.5)' }}>
-          <div className="flex items-center gap-2">
-            <AlertCircle size={18} style={{ color: '#ef4444' }} />
-            <span className="text-sm" style={{ color: '#ef4444' }}>{error}</span>
-          </div>
-        </GlassCard>
-      )}
-
-      {!loading && !error && items.length === 0 && (
-        <GlassCard className="p-12 text-center">
-          <Share2 size={48} className="mx-auto mb-3" style={{ color: 'var(--text-muted)' }} />
-          <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            还没有分享。去网页托管 / 周报 / 知识库 / 工作流任一处创建你的第一条分享。
-          </div>
-        </GlassCard>
-      )}
-
-      {/* 分享列表 */}
-      {!loading && !error && items.length > 0 && (
-        <div className="flex flex-col gap-3">
-          {items.map((s) => {
-            const meta = getTypeMeta(s.targetType);
-            const expired = isExpired(s.expiresAt);
-            const primaryUrl = origin + s.primaryPath;
-            // /s/{seq} 和 /s/{token} 都依赖同一条 ShortLink 记录（ResolveByTokenAsync 查
-            // short_links.TargetId）。shortSeq=0 表示未注册到 ShortLink，两种形态都会 resolve
-            // missing，因此都置 null 不展示，只保留有效的 primaryUrl（带前缀长链）。
-            const shortUrl = s.shortSeq > 0 ? `${origin}/s/${s.shortSeq}` : null;
-            const unifiedUrl = s.shortSeq > 0 ? `${origin}/s/${s.token}` : null;
-            const itemKey = `${s.targetType}-${s.token}`;
-
-            return (
-              <GlassCard
-                key={itemKey}
-                className="p-3 sm:p-4"
-                style={
-                  s.isRevoked
-                    ? { opacity: 0.55, borderColor: 'rgba(239, 68, 68, 0.3)' }
-                    : expired
-                    ? { opacity: 0.75, borderColor: 'rgba(245, 158, 11, 0.3)' }
-                    : undefined
-                }
-              >
-                {/* 标题行 */}
-                <div className="flex items-start justify-between gap-3 mb-3">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <span
-                        className="px-2 py-0.5 rounded text-xs font-medium"
-                        style={{ background: meta.bg, color: meta.color }}
-                      >
-                        {meta.label}
-                      </span>
-                      {s.isRevoked && <Badge variant="danger">已撤销</Badge>}
-                      {!s.isRevoked && expired && <Badge variant="warning">已过期</Badge>}
-                      {s.accessLevel === 'password' && <Badge variant="subtle">需密码</Badge>}
-                      {s.accessLevel === 'team-member' && <Badge variant="subtle">团队限定</Badge>}
-                    </div>
-                    <div
-                      className="font-medium text-sm truncate"
-                      style={{ color: 'var(--text-primary)' }}
-                      title={s.title}
-                    >
-                      {s.title}
-                    </div>
-                    {s.subtitle && (
-                      <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                        {s.subtitle}
-                      </div>
-                    )}
-                  </div>
-                  <div className="text-right text-xs whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
-                    <div className="flex items-center gap-1 justify-end">
-                      <Eye size={12} />
-                      {s.viewCount} 次访问
-                    </div>
-                    <div className="mt-0.5">创建 {formatDate(s.createdAt)}</div>
-                    {s.expiresAt && (
-                      <div className="mt-0.5">
-                        过期 {formatDate(s.expiresAt)}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* URL 形态：viewable=false 的类型展示功能未实现，不给死链，改提示 */}
-                {s.viewable ? (
-                  <div className="flex flex-col gap-2">
-                    <UrlRow
-                      label="主链接（带分类前缀）"
-                      url={primaryUrl}
-                      copyKey={`${itemKey}-primary`}
-                      activeCopy={copiedKey}
-                      onCopy={(t) => handleCopy(t, `${itemKey}-primary`)}
-                      recommended
-                    />
-                    {shortUrl && (
-                      <UrlRow
-                        label="超短链（数字，需配密码）"
-                        url={shortUrl}
-                        copyKey={`${itemKey}-short`}
-                        activeCopy={copiedKey}
-                        onCopy={(t) => handleCopy(t, `${itemKey}-short`)}
-                      />
-                    )}
-                    {unifiedUrl && (
-                      <UrlRow
-                        label="字母统一长链"
-                        url={unifiedUrl}
-                        copyKey={`${itemKey}-unified`}
-                        activeCopy={copiedKey}
-                        onCopy={(t) => handleCopy(t, `${itemKey}-unified`)}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <div
-                    className="flex items-center gap-2 px-3 py-2 rounded text-xs"
-                    style={{ background: 'rgba(245, 158, 11, 0.1)', color: 'var(--accent-fg-amber)' }}
-                  >
-                    <AlertCircle size={14} />
-                    该类型分享的对外展示页尚在开发中，链接暂时无法打开（不影响已记录的分享数据）。
-                  </div>
-                )}
-              </GlassCard>
-            );
-          })}
-        </div>
-      )}
+      <div className="min-h-0 flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
+        {loading ? <MapSectionLoader text="正在找你发出去的链接" />
+          : error ? <EmptyState title="没能读到你的分享" description={error} action={<Button size="sm" onClick={() => void load()}>再试一次</Button>} />
+            : items.length === 0 ? <EmptyState title="还没有分享" description="在网页、知识库、周报或工作流里点「分享」，链接就会出现在这里" />
+              : items.map(share => <ShareRow key={`${share.targetType}-${share.token}`} share={share} />)}
+      </div>
     </div>
   );
 }
 
-function UrlRow({
-  label,
-  url,
-  copyKey,
-  activeCopy,
-  onCopy,
-  recommended,
-}: {
-  label: string;
-  url: string;
-  copyKey: string;
-  activeCopy: string | null;
-  onCopy: (url: string) => void;
-  recommended?: boolean;
-}) {
-  // 手机端密度（.claude/rules/mobile-first-density.md）：去卡中卡边框、降 padding、
-  // label 与 URL 上下堆叠（label 不再占 180px 固定宽）。桌面维持原布局零回归。
-  const isMobile = useIsMobile();
+function ShareRow({ share }: { share: MyShareItem }) {
+  const [copied, setCopied] = useState(false);
+  const [menuAt, setMenuAt] = useState<DOMRect | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const origin = window.location.origin;
+  const url = origin + share.primaryPath;
+  const closed = closedReason(share);
+
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error('没能复制', `手动复制这个链接：${text}`);
+    }
+  };
+
+  // 数字短链和统一长链都靠同一条短链记录；没有登记（shortSeq 为 0）时两种都打不开，不给
+  const otherLinks: ContextMenuItem[] = share.shortSeq > 0
+    ? [
+        { key: 'short', label: '复制数字短链', hint: `/s/${share.shortSeq}`, icon: <Copy size={14} />, onClick: () => void copy(`${origin}/s/${share.shortSeq}`) },
+        { key: 'unified', label: '复制不带分类的长链', icon: <Copy size={14} />, onClick: () => void copy(`${origin}/s/${share.token}`) },
+      ]
+    : [];
+  const iconButton = 'inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-token-muted hover-bg-soft hover-text-primary';
+
   return (
-    <div
-      className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1 px-2 py-1.5 sm:px-3 sm:py-2 rounded text-xs"
-      style={{
-        background: 'var(--bg-sunken)',
-        border: isMobile
-          ? 'none'
-          : recommended
-          ? '1px solid rgba(34, 197, 94, 0.3)'
-          : '1px solid transparent',
-      }}
-    >
-      <span
-        className="w-full sm:w-auto"
-        style={{ color: 'var(--text-muted)', minWidth: isMobile ? undefined : 180 }}
-      >
-        {label}
-        {recommended && <Badge variant="success" className="ml-1.5">推荐</Badge>}
-      </span>
-      <code
-        className="flex-1 truncate font-mono"
-        style={{ color: 'var(--text-primary)' }}
-        title={url}
-      >
-        {url}
-      </code>
-      <Button size="sm" variant="ghost" onClick={() => onCopy(url)}>
-        {activeCopy === copyKey ? <Check size={12} /> : <Copy size={12} />}
-      </Button>
-      <Button size="sm" variant="ghost" onClick={() => window.open(url, '_blank', 'noopener')}>
-        <ExternalLink size={12} />
-      </Button>
-    </div>
+    <>
+      <ListRow
+        title={<span className={closed ? 'text-token-muted' : undefined} title={share.title}>{share.title || '未命名'}</span>}
+        meta={[
+          typeLabel(share.targetType),
+          closed,
+          share.accessLevel === 'password' && '要密码',
+          share.accessLevel === 'team-member' && '只限团队',
+          `${share.viewCount.toLocaleString()} 次访问`,
+          `${formatDate(share.createdAt)} 分享`,
+          !closed && share.expiresAt && `${formatDate(share.expiresAt)} 到期`,
+        ]}
+        trailing={closed ? undefined : (
+          <>
+            <Button size="sm" onClick={() => void copy(url)}>{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? '已复制' : '复制链接'}</Button>
+            <button type="button" className={iconButton} aria-label={`打开${share.title}`} title="打开" onClick={() => window.open(url, '_blank', 'noopener')}><ExternalLink size={15} /></button>
+            {otherLinks.length > 0 && (
+              <button ref={moreRef} type="button" className={iconButton} aria-label={`${share.title}的其他链接`} title="其他链接"
+                onClick={() => setMenuAt(menuAt ? null : moreRef.current!.getBoundingClientRect())}><MoreHorizontal size={15} /></button>
+            )}
+          </>
+        )}
+      />
+      {menuAt && <ContextMenu items={otherLinks} x={menuAt.left} y={menuAt.bottom + 6} anchorRef={moreRef} onClose={() => setMenuAt(null)} label="其他链接" minWidth={220} />}
+    </>
   );
 }

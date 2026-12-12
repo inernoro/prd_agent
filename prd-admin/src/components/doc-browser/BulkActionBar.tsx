@@ -15,7 +15,7 @@ export interface BulkActionBarProps {
 // 次级操作按钮的通用样式（打标签 / 移动到 / 分享 / 取消共用）
 const baseBtnStyle: React.CSSProperties = {
   fontSize: 10,
-  borderRadius: 7,
+  borderRadius: 'var(--radius-item)',
   padding: '4px 7px',
   background: 'var(--bg-card)',
   border: '1px solid var(--border-faint)',
@@ -32,7 +32,7 @@ export function BulkActionBar(props: BulkActionBarProps) {
       style={{
         background: 'var(--bg-elevated)',
         border: '1px solid var(--border-faint)',
-        borderRadius: 12,
+        borderRadius: 'var(--radius-control)',
         padding: '7px 10px',
         boxShadow: '0 8px 22px rgba(0,0,0,0.3)',
       }}

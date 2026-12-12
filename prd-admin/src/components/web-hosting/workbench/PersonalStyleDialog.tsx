@@ -182,7 +182,7 @@ export function PersonalStyleDialog({
           placeholder="按标题搜索我的网页"
           aria-label="按标题搜索我的网页"
           className="rounded-lg px-2.5 py-1.5 text-[12px] text-token-primary"
-          style={{ background: 'var(--bg-tertiary)', border: '1px solid var(--border-subtle)' }}
+          style={{ background: 'var(--bg-tertiary)', border: '1px solid transparent' }}
         />
         {sites.status === 'loading' && (
           <div className="flex items-center gap-2 text-[12px] text-token-muted"><MapSpinner size={12} />正在读取你的网页列表</div>
@@ -422,7 +422,7 @@ function Field({ label, filled, hint, htmlFor, children }: {
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={htmlFor} className="text-[12px] font-semibold text-token-primary">{label}</label>
         {filled && (
-          <span className="rounded px-1.5 py-0.5 text-[10px] text-token-secondary" style={{ background: 'var(--bg-tertiary)', border: '1px solid var(--border-subtle)' }}>
+          <span className="rounded px-1.5 py-0.5 text-[10px] text-token-secondary" style={{ background: 'var(--bg-tertiary)', border: '1px solid transparent' }}>
             系统填写，请核对
           </span>
         )}

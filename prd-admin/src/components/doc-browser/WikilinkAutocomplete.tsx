@@ -211,7 +211,7 @@ export function WikilinkAutocomplete({ textareaRef, value, storeId, onInsert }: 
         background: 'var(--overlay-panel-solid)',
         backdropFilter: 'blur(10px)',
         border: '1px solid rgba(124,156,255,0.35)',
-        borderRadius: 10,
+        borderRadius: 'var(--radius-control)',
         boxShadow: '0 10px 28px rgba(0,0,0,0.55)',
         zIndex: 9500,
         color: 'var(--text-primary)',

@@ -15,17 +15,27 @@ import { resumedReclaimExecution, recordReclaimExecution, type ReclaimExecutionJ
 
 export class ImageCacheBudgetError extends Error {}
 export class ImageCachePullSlotLimitError extends Error {}
+export const IMAGE_CACHE_DISK_RESERVE_BYTES = 50 * 1024 ** 3;
 const IMAGE_CACHE_REQUEST_TIMEOUT_MS = 30_000;
 const IMAGE_CACHE_LOCK_RETRY_MS = 150;
 const NATIVE_PULL_LIMIT_MS = 90_000;
 const NATIVE_PULL_STARTUP_WINDOW_MS = 9_000;
 
 type NativePullOutcome = 'success' | 'missing' | 'access-denied' | 'verification-unavailable';
+export interface ObservedImageMetadata {
+  Id: string;
+  RepoDigests: string[];
+  Os: string;
+  Architecture: string;
+  Config: { Labels: Record<string, string> };
+}
 interface PullSettlement {
   identity: string;
-  outcome: NativePullOutcome | 'never-started';
+  outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write' | 'host-idle-ended-write' | 'completed-without-artifact';
   source: 'caller' | 'scheduled';
   reservedBytesEstimate: number;
+  /** Only the caller settling its own successful pull may receive this current Docker observation. */
+  freshImage?: ObservedImageMetadata;
 }
 interface PullBudget {
   reservedBytes: number;
@@ -37,6 +47,8 @@ interface PullBudget {
   activeSlotCount?: number;
   slotLimit?: number;
   reconciliationCount?: number;
+  diskReserveBytes?: number;
+  filesystemAvailableBytes?: number;
 }
 
 export class ImageCacheGovernance {
@@ -44,7 +56,9 @@ export class ImageCacheGovernance {
   private overdue = false;
   private slotsFull = false;
   private headroom: 'normal' | 'low' | 'blocked' = 'normal';
-  constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
+  private localBootProof?: boolean;
+  private lastIdleEvidence?: string;
+  constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; diskReserveBytes?: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
   private persist() { recordReclaimExecution(this.options.journal, this.execution); }
   private async registryManifest(reference: string, audit: ReturnType<typeof createExternalResponseAudit>) {
     audit.assertAvailable();const started = Date.now();let result: Awaited<ReturnType<IShellExecutor['exec']>> | undefined;
@@ -95,7 +109,7 @@ export class ImageCacheGovernance {
       if (timeout <= 0) break;
       const payload = typeof input === 'function' ? input(timeout) : input;
       result = await this.options.shell.exec(command, {
-        stdin: JSON.stringify({ ...payload, action, catalog: this.options.catalog, instanceId: this.options.instanceId, budgetBytes: this.options.budgetBytes, peakBytes: this.options.peakBytes }),
+        stdin: JSON.stringify({ ...payload, action, catalog: this.options.catalog, instanceId: this.options.instanceId, budgetBytes: this.options.budgetBytes, diskReserveBytes: this.options.diskReserveBytes, peakBytes: this.options.peakBytes }),
         executionLane: action === 'preview' ? 'observation' : 'operation',
         timeout,
         beforeStart: assertCurrent,
@@ -116,9 +130,15 @@ export class ImageCacheGovernance {
     try { return JSON.parse(result.stdout); } catch { throw new Error('镜像盘点不完整，不能判断零占用。'); }
   }
   async publish(assertCurrent?: () => void) { return this.request('publish', () => ({ references: this.options.protectedReferences() }), assertCurrent); }
+  /** Host must recheck the current tag, daemon, settled receipt and pin under the same catalog lock. */
+  async reuseBatch(imageDigests: Record<string, string>, assertCurrent: () => void, remainingMs?: number): Promise<Record<string, ObservedImageMetadata>> {
+    const result = await this.request('reuse-batch', () => ({ imageDigests, references: this.options.protectedReferences() }),
+      assertCurrent, Math.min(remainingMs ?? Infinity, 8_000));
+    return result?.images ?? {};
+  }
   async prepare(image: string, assertCurrent: () => void, requirePresent = false, forceNew = false, nativePull = false,
-    reuseVerifiedRevision?: string) {
-    return this.request('prepare', () => ({ image, requirePresent, forceNew, nativePull, reuseVerifiedRevision,
+    reuseVerifiedRevision?: string, allowPendingFallback = false) {
+    return this.request('prepare', () => ({ image, requirePresent, forceNew, nativePull, reuseVerifiedRevision, allowPendingFallback,
       references: this.options.protectedReferences() }), assertCurrent);
   }
   confirm(token: string, assertCurrent: () => void) { return this.request('confirm', { token }, assertCurrent); }
@@ -131,12 +151,36 @@ export class ImageCacheGovernance {
     }), assertCurrent, limit);
   }
   async settlePulls(token?: string, releaseUnstarted = false): Promise<PullSettlement[]> {
-    const result: { settled: PullSettlement[] } = await this.request('settle-pulls',
+    const result: { settled: PullSettlement[]; clientStops?: string[]; localBootProof?: boolean | null; idleEvidence?: string | null } = await this.request('settle-pulls',
       token ? { token, releaseUnstarted } : {}, undefined, releaseUnstarted ? 3_000 : IMAGE_CACHE_REQUEST_TIMEOUT_MS);
     if (!token && result.settled.length) {
       this.options.audit?.record({
         category: 'system', severity: 'info', source: 'image-cache-retention', action: 'image.cache.pulls.settled',
         message: '宿主已自动结清有证据的拉取预留。', status: 'success', details: { settlements: result.settled },
+      });
+    }
+    if (!token && result.clientStops?.length) {
+      this.options.audit?.record({
+        category: 'system', severity: 'warn', source: 'image-cache-retention', action: 'image.cache.pulls.client-stopped',
+        message: '已终止身份匹配的超时拉取进程，等待 Docker 侧结果对账。', details: { reservations: result.clientStops },
+      });
+    }
+    if (!token && result.idleEvidence !== this.lastIdleEvidence) {
+      this.lastIdleEvidence = result.idleEvidence ?? undefined;
+      if (result.idleEvidence) this.options.audit?.record({
+        category: 'system', severity: 'info', source: 'image-cache-retention',
+        action: 'image.cache.pulls.host-observation',
+        message: result.idleEvidence === 'observed' ? '宿主未见拉取写入，按同一执行器的两次独立观察复核旧预留。'
+          : '宿主仍在拉取或停写证据不全，继续保留原额度。',
+        details: { stage: result.idleEvidence },
+      });
+    }
+    if (typeof result.localBootProof === 'boolean' && result.localBootProof !== this.localBootProof) {
+      this.localBootProof = result.localBootProof;
+      this.options.audit?.record({
+        category: 'system', severity: result.localBootProof ? 'info' : 'warn', source: 'image-cache-retention',
+        action: result.localBootProof ? 'image.cache.pulls.local-boot-confirmed' : 'image.cache.pulls.local-boot-unconfirmed',
+        message: result.localBootProof ? 'Docker 宿主启动证据已核对。' : 'Docker 宿主启动证据待确认，相关历史预留保留。',
       });
     }
     return result.settled;
@@ -177,7 +221,12 @@ export class ImageCacheGovernance {
     const run = async () => {
       if (dryRun) return this.request('preview', { references: this.options.protectedReferences() });
       await this.publish();
-      const preview = await this.request('preview', { references: this.options.protectedReferences() });
+      const references = this.options.protectedReferences();
+      let preview = await this.request('preview', { references });
+      if (preview.catalogError && this.options.diskReserveBytes) {
+        preview = await this.request('preview', { references, knownBatch: true });
+      }
+      if (preview.catalogError) return preview;
       const batch: any[] = preview.nextBatch || [];
       const audit = createExternalResponseAudit(this.options.audit, { projectId: '__system', remoteProjectId: 'registry', policy: 'host-image-cache', dryRun: false },
         { source: 'image-cache-registry-audit', action: 'image-cache.registry.response', message: '镜像回收 registry 清单一致性证据' });
@@ -188,6 +237,7 @@ export class ImageCacheGovernance {
         } catch { failed.push({ identity:item.identity, reason:'registry 清单或持久审计未确认，已保留' }); }
       }
       const report = await this.request('reconcile', () => ({ maxRemovals:2, targetIdentities:batch.filter(item=>!failed.some(f=>f.identity===item.identity)).map(item=>item.identity), attemptedIdentities:batch.map(item=>item.identity), registryProofs:proofs,
+        ...(preview.knownBatch ? { knownBatch: true, scanCursor: preview.scanCursor } : {}),
         registryAuditId:audit.operationId, references:this.options.protectedReferences(),...(executionId?{executionId}:{}) }));
       const retainedFailures=failed.filter(f=>!report.held.some((row:any)=>row.identity===f.identity));
       report.pending=report.pending.filter((id:string)=>!retainedFailures.some(f=>f.identity===id));report.counts.pending=report.pending.length;
@@ -217,33 +267,50 @@ export function collectImageCacheReferences(state: import('./state.js').StateSer
   const references: string[] = [];
   const groups = new Map<string, string[]>();
   const versions = [...state.getDeploymentVersions()].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  const versionById = new Map(versions.map(version => [version.id, version]));
   const batchVersions = new Set(state.getReleaseBatches().filter(releaseBatchProtectsInputs).map(batch => batch.versionId));
-  if ([...batchVersions].some(id => !versions.some(version => version.id === id))) throw new Error('固定批次的版本或镜像引用未确认，保持镜像保护。');
+  if ([...batchVersions].some(id => !versionById.has(id))) throw new Error('固定批次的版本或镜像引用未确认，保持镜像保护。');
   const byBranch = new Map<string, typeof versions>();
   for (const version of versions) { const entries = byBranch.get(version.branchId) || [];entries.push(version);byBranch.set(version.branchId, entries); }
-  const rollbacks = new Set<string>();
   for (const [branchId, entries] of byBranch) {
     const branch = state.getBranch(branchId);
     const rollback = branch && selectDefaultRollbackVersion(entries, branch.currentVersionId);
-    if (rollback) rollbacks.add(rollback.id);
-  }
-  for (const version of versions) {
-    const branch = state.getBranch(version.branchId);
     const last = branch?.lastAccessedAt ? Date.parse(branch.lastAccessedAt) : NaN;
-    const idle = branch && !resolveBranchProtection(branch, state, pinned).protected && ['idle','error'].includes(branch.status)
-      && Number.isFinite(last) && nowMs-last>idleDays*86_400_000;
-    for (const profile of Object.values(version.profiles || {})) {
-      if (!profile.artifactImage) continue;
-      if (branch?.currentVersionId === version.id || rollbacks.has(version.id) || batchVersions.has(version.id)) references.push(profile.artifactImage);
-      const key = JSON.stringify([version.projectId,version.branchId,profile.profileId]);
-      const kept=groups.get(key)||[];
-      if (!kept.includes(profile.artifactImage) && kept.length<(idle?Math.min(2,keepGenerations):keepGenerations)) { kept.push(profile.artifactImage);references.push(profile.artifactImage);groups.set(key,kept); }
+    const idle = branch && ['idle','error'].includes(branch.status) && Number.isFinite(last)
+      && nowMs-last>idleDays*86_400_000 && !resolveBranchProtection(branch, state, pinned).protected;
+    const limit = idle ? Math.min(2, keepGenerations) : keepGenerations;
+    for (const version of entries) {
+      for (const profile of Object.values(version.profiles || {})) {
+        if (!profile.artifactImage) continue;
+        if (branch?.currentVersionId === version.id || rollback?.id === version.id || batchVersions.has(version.id)) references.push(profile.artifactImage);
+        const key = JSON.stringify([version.projectId,version.branchId,profile.profileId]);
+        const kept = groups.get(key) || [];
+        if (kept.length < limit && !kept.includes(profile.artifactImage)) {
+          kept.push(profile.artifactImage);
+          references.push(profile.artifactImage);
+          groups.set(key, kept);
+        }
+      }
     }
   }
   for(const intent of state.getDeploymentIntents()) {
     const run=state.getDeploymentRun(intent.runId);
     if(!run)throw new Error('恢复记录的镜像引用未确认。');
-    const input=readDeploymentIntent(run,intent,'image-protection',intent.keyScope === 'node' ? state.getDeploymentIntentKeyDirectory() : undefined);
+    // 源码回退或单角色部署可能在执行时挂接不同配置的完整版本。
+    // 先核对版本，再用原受理身份验证封存输入。排队重放不使用此投影。
+    let admission = run;
+    if (run.admissionConfigHash !== undefined) {
+      const version = run.versionId && versionById.get(run.versionId);
+      if (!version || intent.request.versionId || !['preparing', 'building', 'starting', 'verifying'].includes(run.status)
+        || version.projectId !== run.projectId || version.branchId !== run.branchId
+        || !run.commitSha || version.commitSha.toLowerCase() !== run.commitSha.toLowerCase()
+        || !run.configHash || version.configHash !== run.configHash) {
+        throw new Error('在途部署版本归属或配置未确认，保持镜像保护。');
+      }
+      admission = { ...run, configHash: run.admissionConfigHash };
+      for (const profile of version.profiles) if (profile.artifactImage) references.push(profile.artifactImage);
+    }
+    const input=readDeploymentIntent(admission,intent,'image-protection',intent.keyScope === 'node' ? state.getDeploymentIntentKeyDirectory() : undefined);
     const branch=state.getBranch(intent.request.branchId);
     if(!branch)throw new Error('在途部署归属未确认。');
     const captured=deploymentInputBranch(input,branch);

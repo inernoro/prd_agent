@@ -195,7 +195,6 @@ export function AutoRulesSection({ projectId, rows, onToast, refreshVersion = 0 
       <section className="cds-surface-raised cds-hairline overflow-hidden rounded-[0.875rem] border">
         <div className="flex flex-wrap items-center gap-3 border-b border-[hsl(var(--hairline)/0.6)] px-[1.125rem] py-[0.9375rem]">
           <h2 className="text-sm font-bold">自动发布规则</h2>
-          <span className="text-[0.7188rem] text-muted-foreground">分支满足条件时自动发到目标环境</span>
           <span className="flex-1" />
           <Button variant="outline" size="sm" className="h-8" onClick={startNew}>
             <Plus />
@@ -275,9 +274,7 @@ export function AutoRulesSection({ projectId, rows, onToast, refreshVersion = 0 
         ) : null}
 
         {loading && loadedProject.current !== projectId ? <ContentLoading label="读取自动发布规则" variant="rows" /> : error && loadedProject.current !== projectId ? null : pushRules.length === 0 ? (
-          <p className="px-[1.125rem] py-6 text-xs text-muted-foreground">
-            还没有自动发布规则。建一条之后，命中的分支被推送时 CDS 会自己发到目标环境，不需要人在场。
-          </p>
+          <p className="px-[1.125rem] py-6 text-xs text-muted-foreground">没有自动发布规则</p>
         ) : (
           <div>
             {pushRules.map((job) => {

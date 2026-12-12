@@ -94,7 +94,7 @@ export function WeeklyLinkPicker({
       onClick={onClose}
     >
       <div
-        className="flex flex-col rounded-2xl"
+        className="flex flex-col rounded-3xl"
         style={{
           width: 'min(560px, 94vw)',
           height: 'min(640px, 86vh)',

@@ -85,6 +85,7 @@ public class DataSyncScopeCoverageTests
         string[] mustNeverExport =
         {
             "agent_api_keys", "console_sso_tickets", "external_authorizations", "workflow_secrets",
+            "cds_sso_account_bindings",
             "github_user_connections", "sessions", "openplatformapps", "invitecodes",
             "desktop_asset_keys", "peer_pairing_codes", "short_links",
             "product_permission_configurations", "product_scheduled_notifications",

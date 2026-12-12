@@ -71,7 +71,6 @@ describe('运行时域名配置', () => {
       path.resolve(process.cwd(), 'src'),
       path.resolve(process.cwd(), 'web/src'),
       path.resolve(process.cwd(), '../prd-admin/src'),
-      path.resolve(process.cwd(), '../prd-desktop/src'),
       path.resolve(process.cwd(), '../llmgw/web/src'),
     ];
     const hits: string[] = [];

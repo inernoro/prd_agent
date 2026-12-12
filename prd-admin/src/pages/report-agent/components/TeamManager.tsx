@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect } from 'react';
 import { Plus, Pencil, Trash2, Users, UserPlus } from 'lucide-react';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -24,7 +25,7 @@ const roleLabels: Record<string, string> = {
 };
 
 export function TeamManager() {
-  const { teams, users, currentTeam, currentTeamMembers, loadTeams, loadTeamDetail, loadUsers } = useReportAgentStore();
+  const { teams, users, currentTeam, currentTeamMembers, loadTeams, loadTeamDetail, loadUsers } = useReportAgentStore(useShallow((s) => ({ teams: s.teams, users: s.users, currentTeam: s.currentTeam, currentTeamMembers: s.currentTeamMembers, loadTeams: s.loadTeams, loadTeamDetail: s.loadTeamDetail, loadUsers: s.loadUsers })));
   const [showTeamDialog, setShowTeamDialog] = useState(false);
   const [showMemberDialog, setShowMemberDialog] = useState(false);
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
@@ -298,13 +299,13 @@ export function TeamManager() {
       {/* Team Dialog */}
       {showTeamDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'var(--modal-overlay)' }}>
-          <GlassCard className="p-0 w-[400px]">
+          <GlassCard floating className="p-0 w-[400px]">
             <div className="px-4 py-3 font-medium text-[14px]" style={{ color: 'var(--text-primary)', borderBottom: '1px solid var(--border-primary)' }}>
               {editingTeamId ? '编辑团队' : '新建团队'}
             </div>
             <div className="px-4 py-3 flex flex-col gap-3">
               <input
-                className="w-full px-3 py-2 rounded-lg text-[13px]"
+                className="w-full px-3 py-2 rounded-3xl text-[13px]"
                 style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
                 placeholder="团队名称"
                 value={teamName}
@@ -412,7 +413,7 @@ export function TeamManager() {
       {/* Member Dialog */}
       {showMemberDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'var(--modal-overlay)' }}>
-          <GlassCard className="p-0 w-[400px]">
+          <GlassCard floating className="p-0 w-[400px]">
             <div className="px-4 py-3 font-medium text-[14px]" style={{ color: 'var(--text-primary)', borderBottom: '1px solid var(--border-primary)' }}>
               添加成员
             </div>
@@ -424,7 +425,7 @@ export function TeamManager() {
                 placeholder="搜索并选择用户..."
               />
               <select
-                className="w-full px-3 py-2 rounded-lg text-[13px]"
+                className="w-full px-3 py-2 rounded-3xl text-[13px]"
                 style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
                 value={memberRole}
                 onChange={(e) => setMemberRole(e.target.value)}

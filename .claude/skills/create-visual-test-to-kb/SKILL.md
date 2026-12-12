@@ -49,7 +49,7 @@ python3 "$SKILLS_ROOT/create-visual-test-to-kb/scripts/archive_report.py" \
   --config "$SKILLS_ROOT/create-visual-test-to-kb/acceptance.config.json" \
   <其余报告与证据参数>
 ```
-`report.format=html` 是每日验收默认交付格式。报告正文仍用 Markdown 写作,归档脚本会转换成交互 HTML,提供证据导航、指标卡、证据缩略图、表格筛选、章节折叠和图号锚点跳转。HTML 与 Markdown 必须使用不同模板:Markdown 保持审计文本结构不变,HTML 才启用更强的视觉和交互阅读层。只有下游系统明确要求 Markdown 时才改 `format=md`。
+`report.format=html` 是每日验收默认交付格式。报告正文仍用 Markdown 写作,归档脚本会转换成交互 HTML,首屏是结论加一张大图，右侧切图，另有表格筛选、章节折叠和图号放大。HTML 与 Markdown 必须使用不同模板:Markdown 保持审计文本结构不变,HTML 才启用更强的视觉和交互阅读层。只有下游系统明确要求 Markdown 时才改 `format=md`。
 
 接入新仓库:见文末"跨仓库复用",改 `acceptance.config.json` 一处即可。
 
@@ -75,7 +75,7 @@ python3 "$SKILLS_ROOT/create-visual-test-to-kb/scripts/archive_report.py" \
 6. **比例原则**:严格不等于吹毛求疵。测试深度必须由风险、用户影响和证明力决定;低风险、非运行态、观察型问题不得被包装成 P0/P1。报告必须说明为什么当前深度足够,也必须说明继续加测不会改变 Verdict 的边界。
 7. **问题可定位**:凡报告写 P0/P1/P2 视觉问题,读者必须能从图里 3 秒定位。缺陷行要写清`位置 + 阻挡物/异常物 + 被影响对象 + 用户影响`,证据图必须有红/橙框或圈和短标签。只写"遮挡""异常""看这里"不合格。
 8. **移动端是独立硬门禁**:存在用户可见 Web 页面的 L1 至少 1 张、L2 至少 2 张真实触控移动端证据。必须使用独立 `isMobile:true,hasTouch:true` context，从登录或首页点击进入；桌面 context 仅缩窄视口不算。完整规则见 `doc/rule.acceptance.map-enterprise.md` §11.2、`reference/standard-v2.md` §5.0 和 `doc/rule.frontend.mobile-visual-check-matrix.md`。
-9. **第一屏先说人话**:每日/昨日验收正文的第一个 H2 固定为「给你的一页结论」,五行答完不看代码的决策读者真正会问的四件事(产品能不能用 / 验收测完了吗 / 昨天上了什么 / 需要你决定什么),答案用固定开头,禁止验收行话。**产品失败与验收失败必须分开**:测试脚本、环境或硬门禁自身的问题写「这次没测出来」,不得说成产品坏了;已有 P0/P1 或核心用例失败也不得粉饰成「可以正常使用」。判据与拒收条件见 `reference/standard-v2.md` §6.0 与 `doc/rule.acceptance.map-enterprise.md` §7.0；含本节的报告归档成 HTML 时默认渲染简版,一键切完整版。
+9. **第一屏先说人话**:每日/昨日验收正文的第一个 H2 固定为「给你的一页结论」,五行答完不看代码的决策读者真正会问的四件事(产品能不能用 / 验收测完了吗 / 昨天上了什么 / 需要你决定什么),答案用固定开头,禁止验收行话。**产品失败与验收失败必须分开**:测试脚本、环境或硬门禁自身的问题写「这次没测出来」,不得说成产品坏了;已有 P0/P1 或核心用例失败也不得粉饰成「可以正常使用」。判据与拒收条件见 `reference/standard-v2.md` §6.0 与 `doc/rule.acceptance.map-enterprise.md` §7.0；含本节的报告归档成 HTML 时默认停在「看结论」,一键切「完整记录」。
 10. **结论必须语义分层**:每日/昨日验收首屏必须分别写 `产品质量`、`验收完整性`、`综合结论`、`发布建议`、`判定性质`；`产品质量` 必须包含唯一结构化事实 `核心用例=通过/失败/未执行`，不得靠自然语言猜测核心用例状态。`核心用例=未执行` 或根因链存在 `覆盖缺口` 时不能同时声称验收完整。conditional/fail 还必须提供 `目标要求 -> 观察事实 -> 系统原因 -> 证据影响 -> 结论 -> 关闭动作` 根因链。根因链的 `结论` 只允许 `通过`、`覆盖缺口`、`非阻断风险`、`产品失败`、`核心用例失败`、`验收链路失败`、`硬门禁失败`；前四列是人类可读证据，不参与 Verdict 文本猜测。缺陷为 0 且唯一问题是覆盖不足、目标版本无法复现或非阻断风险时用 `conditional`，不得用笼统 `fail` 暗示产品失败。
 11. **未执行项必须可操作**:报告出现 `not-run`、未执行数量大于零或判定性质为覆盖不足时，首屏后必须有「执行覆盖账本」。先逐环境列计划/已执行/通过/失败/未执行，再逐项写阻塞类别、具体原因、代码或页面入口、补跑命令和关闭条件。只写“149 项未执行”但不给路径，视为报告不完整并拒绝归档。
 12. **验收报告必须在线**:验收的完成条件是 CDS 不可变报告已生成、直达深链可打开、正文/证据/内部链接全部通过 `verify-open`。`/tmp`、`file://`、本机 HTML 和 Markdown 只是生成过程的临时产物，不得称为验收报告。CDS 不可用时应判定验收链路失败并保持未完成，不得回退交付本地文件。
@@ -202,8 +202,8 @@ curl -sSLo /tmp/acceptance-scenario-orchestrator.zip "$PRD_AGENT_BASE/api/offici
 
 - 写作源仍是 Markdown 模板,继续使用 `{{IMG:name}}`、证据表、缺陷表和截图回读表。
 - `format=md` 输出写作源的原始审计结构,保持现有 Markdown 格式不变。
-- `format=html` 使用独立阅读模板,归档脚本负责生成顶部结论区、指标卡、证据缩略图、左侧证据导航、图号锚点、表格搜索、按未通过/有缺陷/未覆盖过滤、章节折叠。
-- 皮肤是「米多刊系」检验档案版(`.claude/rules/report-design-system.md`):刊头 masthead + 期号 dateline + 栏目眉 + 手写体验定印章 + 刊尾 colophon;验收报告身份色青碧,每日巡检特刊身份色钢蓝,由 `flavor` 自动判定。
+- `format=html` 使用独立阅读模板,归档脚本负责生成首屏的结论和大图、右侧的截图与目录、图号放大、表格搜索、按未通过/有缺陷/未覆盖过滤、章节折叠。
+- 版式是「看图优先」(`.claude/rules/report-design-system.md` 第四节):读者打开先看到结论和一张大图,有问题的图排第一;点右侧缩略图或按左右方向键换图,点正文里的图号就地放大。没有刊头、印章和指标大卡,完整记录里不属于结论的章节默认收成一行标题。
 - 正文每张证据是一块「档案图版」(`figure.shot`):图注在上(图号 + 说明 + 失败/风险标签 + 放大入口)、图版在下、底部返回证据列表;点正文图片开大图灯箱(左右方向键翻页,ESC 关闭),禁用 JS 时「放大查看」退化为直接打开原图链接,整页仍是可读静态页。
 - HTML 交互只用于阅读和定位证据,不得把验收结论只藏在 JS 状态里。核心结论、缺陷、未覆盖项仍必须以正文表格存在,保证 raw 内容和跨系统同步可读。
 - 不要手写复杂前端应用或远程依赖。报告 HTML 必须单文件可归档。截图先逐张上传到 CDS 内容寻址资产库,正文只引用不可变 URL;10MB 只约束文本/HTML 正文,不限制一份报告需要多少张合格证据图。
@@ -337,7 +337,7 @@ curl -sSLo /tmp/acceptance-scenario-orchestrator.zip "$PRD_AGENT_BASE/api/offici
    - **v1.0 双主题**:先 `detectThemeSupport(page,cfg)` 探测本页是否真支持 light(标准 §5.4);`supportsLight=true` 才双主题各一张,dark-only 页单图 + 注明不计 fail。别交两张一模一样的暗图。
    - **v1.0 机读产物**:`writeManifest` 同时写 `result.json`(verdict/autoFindings/themeSupport/timing),供下游 Agent 直接消费。
    - **v2.14 移动端元数据**:`shot()` 自动记录 `viewport`、`touchPoints`、`isMobile`;归档脚本只把宽度不大于 480、触控点不少于 1 且 `isMobile=true` 的截图计为真实移动端证据。报告必须有「移动端验收」章节，写清视口、路径、触控、滚动、溢出、遮挡/裁切和结果。
-   - **v1.0 过程视频(可选)**:`launch(cfg,{recordVideoDir:OUT})` + 收尾 `finalizeVideo(page,ctx,OUT)`,产 `walkthrough.webm` 作**本地证据,不进知识库正文**(沿用用户决定,见 [「Visual Agent 验收技能」历史记录](https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.visual-agent.md))。
+   - **过程录屏（可选）**：用 `launch(cfg, { recordVideoDir: OUT })` 和 `finalizeVideo(page, ctx, OUT)` 保存本地录屏。录制时用 `clickWithPointer(page, locator)` 或现有 `gotoByClick`、`stepClick` 展示桌面真实指针轨迹或手机触点。用户明确要求同报告回放时，使用 [video-check](../video-check/SKILL.md) 保留关键操作与结果。向 CDS HTML 报告传入 `--video`，归档后用 `verify-open.mjs --video` 实际验证播放。截图准入与证据要求照常执行。
    运行:`PWPATH=$(npm root -g)/playwright node <driver>.mjs`(无 playwright 先 `npm i -g playwright && npx playwright install chromium`)。
 3. **读图核对（全量,不许抽查)**:manifest 里**每一张**截图都用 Read 工具读回,肉眼级核对 caption 与图内容一致(这套抓到过"匿名未登录""按钮没渲染"等真 bug)。图文不符 → 修 driver 重拍,**禁止改 caption 迁就错图**。pass 用例必须连图、图必须独立可证 claim(反例:声称"下拉含 8 选项"但图里下拉收起——先 `select.size=N` 展开再截)、关键词断言不得同义反复(排除自己输入的消息,锚定产物区域)。详见 standard §3.6 证据链连线,准入第 8 项机检兜底。据此填**自动选定的模板**得出 Verdict。两套模板共享同一速览卡(H1 + Verdict + 一句话结论 + 元信息表) + 同一结尾(meta 注释);中间章节按所选风格走。
    - **每日验收报告结构(2026-06-18 固化,2026-06-20 修订)**:每日/昨日验收类报告必须先给类似周报的「昨日工作总结」,说明昨天做了什么、按模块覆盖了哪些内容、哪些没覆盖;紧接「PR/commit 到结果映射」「改动断言到证据表」「改动断言表」「影响面矩阵」「融合测试设计」「证明力矩阵」「覆盖缺口」和「覆盖矩阵」,再按大章节逐页验收。正文**不放目录**,避免目录占位替代证据链。页面章节顺序建议:总结 → PR/commit 到结果映射 → 改动断言到证据表 → 改动断言表 → 影响面矩阵 → 融合测试设计 → 证明力矩阵 → 覆盖缺口 → 覆盖矩阵 → 验收地址 → DoD/自测 → 需求一一对应 → 用例表 → 截图回读检查 → 页面验收章节 → 重试记录 → 缺陷清单 → 总结论。不得直接堆截图。
@@ -353,7 +353,7 @@ curl -sSLo /tmp/acceptance-scenario-orchestrator.zip "$PRD_AGENT_BASE/api/offici
    - **截图回读必须显式写进报告**:截图后不仅要自己看一眼,还要在报告里增加「截图回读检查」表,逐图记录是否截歪、是否加载完成、是否空白、问题是否入镜。发现缓慢加载/半截/空白但不是目标缺陷时,必须重拍;如果空白正是目标缺陷,要在图上框出空白区域并在回读表中说明。
 4. **归档(默认进 CDS 验收中心,职责分离)**:`python3 scripts/archive_report.py --config acceptance.config.json --target "<目标>" --report-kind "<验收前缀>" --title-focus "<重点对象>" --report-date "<YYYY-MM-DD>" --module "<模块>" --feature "<功能>" --type "<新增功能|优化|修复>" --verdict <pass|conditional|fail> --tier <L0|L1|L2> --report-md <正文.md> --manifest <outDir>/manifest.json [--branch --commit --pr]`。
    - **归属唯一:CDS**。验收能力归 CDS(平台自带、按项目分类、证据链内置);技能**不再分流到 MAP 知识库**——MAP 等系统通过知识库开放协议(peer-sync)从 CDS 拉取展示。`report.mode` 缺省=`cds`;`local` 仅为排障草稿模式，不产生可交付验收报告;`doc-store` 仅向后兼容(需 config 显式保留)。详见 `../cds/reference/acceptance-reports.md`。
-   - **交互 HTML 默认**:正文保留 `{{IMG:name}}`/`{{EVIDENCE}}` 结构作为 Markdown 写作源,归档脚本默认转成 `format=html` 交互报告（证据导航/表格筛选/章节折叠/图号跳转）。归档时先把每张截图上传到 CDS report assets,再把正文占位符替换为不可变 URL。10MB 仅是文本/HTML 正文的安全上限,不得通过删减必要截图来迁就该限制。CDS 鉴权走 env `CDS_HOST` + (`CDS_PROJECT_KEY` 或 `AI_ACCESS_KEY`)。仅在下游明确要求 Markdown 时把 config `report.format` 改为 `md`。
+   - **交互 HTML 默认**:正文保留 `{{IMG:name}}`/`{{EVIDENCE}}` 结构作为 Markdown 写作源,归档脚本默认转成 `format=html` 交互报告（首屏大图/表格筛选/章节折叠/图号放大）。归档时先把每张截图上传到 CDS report assets,再把正文占位符替换为不可变 URL。10MB 仅是文本/HTML 正文的安全上限,不得通过删减必要截图来迁就该限制。CDS 鉴权走 env `CDS_HOST` + (`CDS_PROJECT_KEY` 或 `AI_ACCESS_KEY`)。仅在下游明确要求 Markdown 时把 config `report.format` 改为 `md`。
    - **按项目 + 文件夹归类(文件夹归类是默认行为,不是可选项)**:报告永远带 projectId(config.report.cdsProjectId > env CDS_PROJECT_ID > config.project);文件夹三级解析 `--folder-path`('/'分隔可嵌套,如 `每日验收/2026-07`) > `config.report.cdsFolder` > `--module` 自动归类——三者都空才落项目根,所以只要按规范传了 `--module`,报告就不会散在根上(2026-07-10 用户反馈 54 份报告大半未归类,由此固化)。服务端在项目作用域内按名 find-or-create,不会跨项目串文件夹。`--verdict/--tier/--branch/--commit/--pr` 作为元数据 + E1 部署上下文 stamp 进报告(看板/跨系统/PR 回写都靠这些)。
    - **命名固定结构**(用户定 2026-07-23):标题 = `{验收前缀} · {重点对象} · {目标日期}`。前缀只允许 `功能验收`、`每日验收`、`PR验收`、`Commit验收`、`分支验收`、`缺陷复测`、`视觉回归`、`发布验收`、`规范演练`。复杂验收必须显式传 `--report-kind/--title-focus/--report-date`；每日验收的日期是被验收自然日。项目和状态等信息走 CDS 元数据，不靠标题表达。
    - **必给地址**:收尾必打印「验收归档完成 · CDS 验收中心」块 + `/reports?project=&folder=&report=` 直达深链——每次归档都有一个可达地址交付,绝不静默。

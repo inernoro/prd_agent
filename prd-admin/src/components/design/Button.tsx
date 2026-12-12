@@ -20,10 +20,10 @@ export const Button = React.forwardRef<
 
   const sizeCls =
     size === 'xs'
-      ? 'h-[28px] px-3 rounded-[9px] text-[12px]'
+      ? 'h-[28px] px-3 rounded-md text-[12px]'
       : size === 'sm'
-        ? 'h-[28px] px-3 rounded-[9px] text-[12px]'
-        : 'h-11 px-5 rounded-[14px] text-[14px]';
+        ? 'h-[28px] px-3 rounded-md text-[12px]'
+        : 'h-11 px-5 rounded-xl text-[14px]';
 
   return (
     <button

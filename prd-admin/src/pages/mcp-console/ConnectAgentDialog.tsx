@@ -8,7 +8,6 @@ import {
   RotateCcw,
   Settings2,
   ShieldAlert,
-  X,
 } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog';
 import { createAgentApiKey, getMcpVisibleTools } from '@/services';
@@ -54,7 +53,7 @@ function withTimeout<T>(task: Promise<T>, ms: number): Promise<T | null> {
  *   - 没动过高级设置 → 自动档，钥匙不存清单，平台以后新上一块能力它自动就有；
  *   - 动过 → 手动档，按当时那份清单钉死，平台新增的不会自动进来（面板会告诉用户「你还能给它什么」）。
  *
- * 站点删除仍不开放；可见性和分享操作走受控开放接口，遵循对象权限和资料确认。
+ * 网页托管权限包含站点的上传、更新、删除和分享。
  * 连接配置与技能包在同一屏交付，避免只接了工具却没有操作指引。
  */
 export function ConnectAgentDialog({
@@ -224,10 +223,10 @@ export function ConnectAgentDialog({
                 <input
                   value={clientName}
                   onChange={(e) => setClientName(e.target.value)}
-                  className="h-[38px] rounded-[10px] px-3 text-[13.5px]"
+                  className="h-[38px] rounded-lg px-3 text-[13.5px]"
                   style={{
-                    background: 'var(--bg-sunken)',
-                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--bg-secondary)',
+                    border: '1px solid transparent',
                     color: 'var(--text-primary)',
                   }}
                 />
@@ -254,7 +253,7 @@ export function ConnectAgentDialog({
           {step === 'connect' && (
             <div className="flex flex-col gap-3">
               <div
-                className="flex items-center gap-3 rounded-[12px] px-3.5 py-3"
+                className="flex items-center gap-3 rounded-lg px-3.5 py-3"
                 style={{
                   background: 'var(--semantic-orange-soft)',
                   border: '1px solid var(--semantic-orange-border)',
@@ -285,7 +284,7 @@ export function ConnectAgentDialog({
                   {CLIENT_REGISTRY[configTab].configLocation}
                 </span>
                 <pre
-                  className="overflow-x-auto rounded-[11px] px-3.5 py-3 text-[11.5px] leading-relaxed"
+                  className="overflow-x-auto rounded-lg px-3.5 py-3 text-[11.5px] leading-relaxed"
                   style={{
                     background: 'var(--tab-container-bg)',
                     border: '1px solid var(--border-subtle)',
@@ -306,7 +305,7 @@ export function ConnectAgentDialog({
 
               {checking && (
                 <div
-                  className="flex items-center gap-2 rounded-[12px] px-3.5 py-3"
+                  className="flex items-center gap-2 rounded-lg px-3.5 py-3"
                   style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-faint)' }}
                 >
                   <span
@@ -321,7 +320,7 @@ export function ConnectAgentDialog({
 
               {(checkTimedOut || checkError) && (
                 <div
-                  className="rounded-[12px] px-3.5 py-3 text-[12px] leading-relaxed"
+                  className="rounded-lg px-3.5 py-3 text-[12px] leading-relaxed"
                   style={{
                     background: 'var(--semantic-warning-soft)',
                     border: '1px solid var(--semantic-warning-border)',
@@ -338,7 +337,7 @@ export function ConnectAgentDialog({
                     <button
                       type="button"
                       onClick={() => void runSelfCheck(issuedKeyId)}
-                      className="mt-2 rounded-[7px] px-2.5 py-1 text-[12px] font-medium"
+                      className="mt-2 rounded-md px-2.5 py-1 text-[12px] font-medium"
                       style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}
                     >
                       重试自检
@@ -349,7 +348,7 @@ export function ConnectAgentDialog({
 
               {visible && (
                 <div
-                  className="flex flex-col gap-2 rounded-[12px] px-3.5 py-3"
+                  className="flex flex-col gap-2 rounded-lg px-3.5 py-3"
                   style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-faint)' }}
                 >
                   {/* 钥匙用不了的时候不能报「自检通过」：/api/mcp 那边会直接拒，
@@ -391,7 +390,7 @@ export function ConnectAgentDialog({
                 type="button"
                 disabled={creating}
                 onClick={() => void createKey()}
-                className="flex h-10 flex-1 items-center justify-center gap-2 rounded-[11px] text-[13.5px] font-semibold disabled:opacity-60"
+                className="flex h-10 flex-1 items-center justify-center gap-2 rounded-lg text-[13.5px] font-semibold disabled:opacity-60"
                 style={{ background: 'var(--accent-primary-solid)', color: 'var(--accent-on-primary)' }}
               >
                 {creating ? '正在生成…' : '生成接入配置'}
@@ -404,7 +403,7 @@ export function ConnectAgentDialog({
                 <button
                   type="button"
                   onClick={() => handleClose(false)}
-                  className="h-10 rounded-[11px] px-4 text-[13px] font-medium"
+                  className="h-10 rounded-lg px-4 text-[13px] font-medium"
                   style={{
                     background: 'var(--bg-card)',
                     border: '1px solid var(--border-subtle)',
@@ -430,14 +429,14 @@ export function ConnectAgentDialog({
 
 function ClientTabs({ value, onChange }: { value: ClientKind; onChange: (kind: ClientKind) => void }) {
   return (
-    <div className="flex flex-wrap gap-1 rounded-[11px] p-1" style={{ background: 'var(--tab-container-bg)' }} aria-label="接入客户端">
+    <div className="flex flex-wrap gap-1 rounded-lg p-1" style={{ background: 'var(--tab-container-bg)' }} aria-label="接入客户端">
       {CLIENT_KINDS.map((kind) => (
         <button
           key={kind}
           type="button"
           aria-pressed={value === kind}
           onClick={() => onChange(kind)}
-          className="flex-1 whitespace-nowrap rounded-[9px] px-1.5 py-1.5 text-[12px] font-medium"
+          className="flex-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-[12px] font-medium"
           style={value === kind
             ? { background: 'var(--bg-card)', color: 'var(--text-primary)' }
             : { background: 'transparent', color: 'var(--text-muted)' }}
@@ -475,21 +474,21 @@ function ScopeDisclosure({
 
   return (
     <div
-      className="flex flex-col gap-2.5 rounded-[12px] px-3.5 py-3"
-      style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-faint)' }}
+      className="flex flex-col gap-2.5 rounded-lg px-3.5 py-3"
+      style={{ background: 'var(--bg-nested)', border: '1px solid transparent' }}
     >
       <div className="flex items-center gap-2">
         <span className="flex-1 text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-          {scopeMode === 'auto' ? '默认把你有的能力都给它' : '按你选的这几块给它'}
+          {scopeMode === 'auto' ? '默认授权账号可用的全部操作' : '按你选的这几块给它'}
         </span>
         <button
           type="button"
           onClick={onToggleOpen}
           aria-expanded={open}
-          className="flex h-7 items-center gap-1.5 rounded-[8px] pl-2.5 pr-2 text-[12px] font-medium"
+          className="flex h-7 items-center gap-1.5 rounded-md pl-2.5 pr-2 text-[12px] font-medium"
           style={{
-            background: 'var(--bg-sunken)',
-            border: '1px solid var(--border-subtle)',
+            background: 'var(--bg-secondary)',
+            border: '1px solid transparent',
             color: 'var(--text-secondary)',
           }}
         >
@@ -499,7 +498,7 @@ function ScopeDisclosure({
         </button>
       </div>
 
-      {/* 折叠态：告知可用能力与站点删除边界 */}
+      {/* 折叠态：告知可用能力 */}
       {!open && (
         <div className="flex flex-wrap gap-1.5">
           {granted.map((cap) => {
@@ -518,17 +517,6 @@ function ScopeDisclosure({
               </span>
             );
           })}
-          <span
-            className="flex h-[23px] items-center gap-1.5 rounded-full px-2.5 text-[11px]"
-            style={{
-              background: 'var(--semantic-neutral-soft)',
-              border: '1px solid var(--semantic-neutral-border)',
-              color: 'var(--text-muted)',
-            }}
-          >
-            <X size={11} aria-hidden />
-            站点删除不开放
-          </span>
         </div>
       )}
 
@@ -547,7 +535,7 @@ function ScopeDisclosure({
             return (
               <div
                 key={cap.key}
-                className="flex flex-col gap-2 rounded-[11px] px-3 py-2.5"
+                className="flex flex-col gap-2 rounded-lg px-3 py-2.5"
                 style={{
                   background: 'var(--bg-sunken)',
                   border: on ? `1px solid ${v.border}` : '1px solid var(--border-faint)',
@@ -555,7 +543,7 @@ function ScopeDisclosure({
               >
                 <label className="flex cursor-pointer items-start gap-2.5">
                   <span
-                    className="mt-0.5 flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[8px]"
+                    className="mt-0.5 flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md"
                     style={{ background: v.soft, border: `1px solid ${v.border}`, color: v.text }}
                   >
                     <Icon size={13} aria-hidden />
@@ -584,7 +572,7 @@ function ScopeDisclosure({
                         [cap.key]: next
                           ? {
                               read: !!cap.readScope,
-                              write: !!cap.writeScope && cap.writeAvailableToMe && (writeOnly || pick.write),
+                              write: !!cap.writeScope && cap.writeAvailableToMe,
                             }
                           : { read: false, write: false },
                       });
@@ -596,14 +584,14 @@ function ScopeDisclosure({
                 {on && cap.readScope && cap.writeScope && (
                   <div className="flex gap-1.5 pl-[36px]">
                     <span
-                      className="flex h-[22px] items-center gap-1.5 rounded-[7px] px-2 text-[11px]"
+                      className="flex h-[22px] items-center gap-1.5 rounded-md px-2 text-[11px]"
                       style={{ background: v.soft, border: `1px solid ${v.border}`, color: v.text }}
                     >
                       <Check size={11} aria-hidden />
                       能看
                     </span>
                     <label
-                      className={`flex h-[22px] items-center gap-1.5 rounded-[7px] px-2 text-[11px] ${cap.writeAvailableToMe ? 'cursor-pointer' : 'cursor-not-allowed'}`}
+                      className={`flex h-[22px] items-center gap-1.5 rounded-md px-2 text-[11px] ${cap.writeAvailableToMe ? 'cursor-pointer' : 'cursor-not-allowed'}`}
                       style={
                         pick.write
                           ? { background: v.soft, border: `1px solid ${v.border}`, color: v.text }
@@ -634,7 +622,7 @@ function ScopeDisclosure({
           {blocked.map((cap) => (
             <div
               key={cap.key}
-              className="flex items-center gap-2.5 rounded-[11px] px-3 py-2.5"
+              className="flex items-center gap-2.5 rounded-lg px-3 py-2.5"
               style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-faint)', opacity: 0.6 }}
             >
               <ShieldAlert size={14} style={{ color: 'var(--semantic-warning-text)' }} aria-hidden />
@@ -659,7 +647,7 @@ function ScopeDisclosure({
               <button
                 type="button"
                 onClick={onRestoreDefaults}
-                className="flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 text-[11.5px] font-medium"
+                className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[11.5px] font-medium"
                 style={{
                   background: 'var(--bg-card)',
                   border: '1px solid var(--border-subtle)',
@@ -675,7 +663,7 @@ function ScopeDisclosure({
       )}
 
       <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-        站点删除不开放。对外发布需在客户端设置中单独开启，分享仍需权限和资料确认；生图每天有额度上限。
+        网页托管权限包含上传、更新、公开、分享和删除。生图每天有额度上限。
       </p>
     </div>
   );
@@ -697,7 +685,7 @@ function CopyPrimaryButton({ text }: { text: string }) {
           window.setTimeout(() => setFailed(false), 3200);
         }
       }}
-      className="flex h-10 min-w-[180px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-[11px] text-[13.5px] font-semibold"
+      className="flex h-10 min-w-[180px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-[13.5px] font-semibold"
       style={{ background: 'var(--accent-primary-solid)', color: 'var(--accent-on-primary)' }}
     >
       {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
@@ -725,7 +713,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
           window.setTimeout(() => setFailed(false), 3200);
         }
       }}
-      className="flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-2.5 text-[11.5px] font-medium"
+      className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[11.5px] font-medium"
       style={{
         background: 'var(--bg-card)',
         border: '1px solid var(--border-subtle)',

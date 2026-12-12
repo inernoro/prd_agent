@@ -2,7 +2,7 @@
 # ============================================================
 # PrdAgent - Dev Environment One-Click Setup
 # Auto-detects: Local CLI vs Claude Code Web sandbox
-# Installs: .NET 8 SDK, Node.js 22 + pnpm, Rust (stable), system libs
+# Installs: .NET 8 SDK, Node.js 22 + pnpm, system libs
 # Then: dotnet restore (with proxy relay for Web sandbox), pnpm install
 # ============================================================
 set -euo pipefail
@@ -142,29 +142,6 @@ install_nvm_and_node() {
 }
 
 # ============================================================
-# 4. Rust (stable, edition 2021)
-# ============================================================
-install_rust() {
-  if command -v rustc &>/dev/null; then
-    info "Rust already installed: $(rustc --version)"
-    rustup update stable 2>/dev/null || true
-  else
-    info "Installing Rust via rustup..."
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-    source "$HOME/.cargo/env"
-  fi
-
-  # Tauri CLI
-  if ! command -v cargo-tauri &>/dev/null && ! cargo install --list 2>/dev/null | grep -q "tauri-cli"; then
-    info "Installing Tauri CLI..."
-    cargo install tauri-cli 2>/dev/null || warn "tauri-cli install failed, install later if needed"
-  fi
-
-  info "Rust version: $(rustc --version)"
-  info "Cargo version: $(cargo --version)"
-}
-
-# ============================================================
 # 5. NuGet Proxy Relay (Web sandbox only)
 # ============================================================
 RELAY_PID=""
@@ -244,11 +221,6 @@ install_frontend_deps() {
     pnpm -C "$PROJECT_ROOT/prd-admin" install --frozen-lockfile --prefer-offline
   fi
 
-  if [ -d "$PROJECT_ROOT/prd-desktop" ] && [ -f "$PROJECT_ROOT/prd-desktop/package.json" ]; then
-    info "Installing prd-desktop dependencies..."
-    pnpm -C "$PROJECT_ROOT/prd-desktop" install --frozen-lockfile --prefer-offline
-  fi
-
   if [ -d "$PROJECT_ROOT/prd-video" ] && [ -f "$PROJECT_ROOT/prd-video/package.json" ]; then
     info "Installing prd-video dependencies..."
     pnpm -C "$PROJECT_ROOT/prd-video" install --frozen-lockfile --prefer-offline
@@ -291,8 +263,6 @@ print_summary() {
   command -v dotnet &>/dev/null && echo "    .NET SDK     : $(dotnet --version)"
   command -v node   &>/dev/null && echo "    Node.js      : $(node -v)"
   command -v pnpm   &>/dev/null && echo "    pnpm         : $(pnpm -v)"
-  command -v rustc  &>/dev/null && echo "    Rust         : $(rustc --version | awk '{print $2}')"
-  command -v cargo  &>/dev/null && echo "    Cargo        : $(cargo --version | awk '{print $2}')"
   echo ""
   echo "  Quick start commands:"
   echo "    # Backend API (hot reload)"
@@ -300,9 +270,6 @@ print_summary() {
   echo ""
   echo "    # Admin frontend"
   echo "    cd prd-admin && pnpm dev"
-  echo ""
-  echo "    # Desktop app"
-  echo "    cd prd-desktop && pnpm tauri:dev"
   echo ""
   echo "    # Video project"
   echo "    cd prd-video && npx remotion studio"
@@ -341,7 +308,6 @@ main() {
   install_system_deps
   install_dotnet
   install_node
-  install_rust
   start_nuget_relay
   restore_dotnet
   install_frontend_deps

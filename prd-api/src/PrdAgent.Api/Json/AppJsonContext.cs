@@ -62,14 +62,6 @@ namespace PrdAgent.Api.Json;
 [JsonSerializable(typeof(ApiResponse<HealthCheckResponse>))]
 [JsonSerializable(typeof(AssetStorageReadinessResponse))]
 [JsonSerializable(typeof(ApplicationReadinessResponse))]
-// Desktop Branding
-[JsonSerializable(typeof(ApiResponse<DesktopBrandingResponse>))]
-// Desktop Assets
-[JsonSerializable(typeof(ApiResponse<DesktopSkinsResponse>))]
-[JsonSerializable(typeof(ApiResponse<List<AdminDesktopAssetSkinDto>>))]
-[JsonSerializable(typeof(ApiResponse<AdminDesktopAssetSkinDto>))]
-[JsonSerializable(typeof(ApiResponse<List<AdminDesktopAssetKeyDto>>))]
-[JsonSerializable(typeof(ApiResponse<AdminDesktopAssetUploadResponse>))]
 // 群消息 SSE
 [JsonSerializable(typeof(GroupMessageStreamEventDto))]
 [JsonSerializable(typeof(GroupMessageStreamMessageDto))]
@@ -111,12 +103,6 @@ namespace PrdAgent.Api.Json;
 [JsonSerializable(typeof(AdminPushSubscriptionUpsertRequest))]
 [JsonSerializable(typeof(AdminNotificationEventRequest))]
 [JsonSerializable(typeof(AdminNotificationEventAttachmentRequest))]
-// Desktop Assets 请求
-[JsonSerializable(typeof(AdminCreateDesktopAssetSkinRequest))]
-[JsonSerializable(typeof(AdminUpdateDesktopAssetSkinRequest))]
-[JsonSerializable(typeof(AdminCreateDesktopAssetKeyRequest))]
-// Desktop Branding 请求
-[JsonSerializable(typeof(UpdateDesktopBrandingRequest))]
 // Admin Data 请求
 [JsonSerializable(typeof(DataConfigImportRequest))]
 [JsonSerializable(typeof(DataPurgeRequest))]

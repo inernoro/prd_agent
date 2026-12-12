@@ -931,7 +931,7 @@ public partial class ProductAgentController : ControllerBase
                     StartedAt = passedSource.SubmittedAt, CompletedAt = passedSource.CompletedAt,
                 },
             },
-            Status = passedSource == null ? "review_pending" : "decision_pending",
+            Status = "decision_pending",
             CreatedBy = userId,
         };
         if (passedSource != null && !await ProductVersionClaimGuard.TryReserveSourceAsync(_db,
@@ -1192,8 +1192,8 @@ public partial class ProductAgentController : ControllerBase
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "立项记录不存在或无权访问"));
         if (item.CreatedBy != GetUserId() && !await CanManageAsync(GetUserId()))
             return StatusCode(403, ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED, "仅申请人可提交该立项决策"));
-        if (item.ReviewPassed != true)
-            return BadRequest(ApiResponse<object>.Fail("INVALID_STATE", "Agent 评审通过后才能提交立项决策"));
+        if (item.Status is not ("draft" or "review_pending" or "review_failed" or "decision_pending"))
+            return BadRequest(ApiResponse<object>.Fail("INVALID_STATE", "当前立项已处理，请刷新查看现有记录"));
 
         var expectedMeetingAt = item.PlannedProjectAt ?? request.ExpectedMeetingAt;
         if (request.ReviewMeetingRequired && !expectedMeetingAt.HasValue)
@@ -1214,7 +1214,7 @@ public partial class ProductAgentController : ControllerBase
             : new List<InitiationMeetingDraftRound>();
 
         var notificationBlock = GetClaimNotificationDeploymentBlock();
-        var updated = await ProductInitiationIssuance.IssueAsync(_db, id, "decision_pending",
+        var updated = await ProductInitiationIssuance.IssueAsync(_db, id, item.Status,
             Builders<ProductInitiation>.Update
                 .Set(x => x.ReviewMeetingRequired, request.ReviewMeetingRequired)
                 .Set(x => x.ExpectedMeetingAt, request.ReviewMeetingRequired ? expectedMeetingAt : null)

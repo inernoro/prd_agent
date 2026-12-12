@@ -1,0 +1,42 @@
+/* 生成设置抽屉：一个面，分区靠标题和留白，不再给每块画框（.design/map-admin R-13 / R-14）。 */
+.gen-settings { display: flex; flex-direction: column; gap: 28px; }
+.gen-settings__section { display: flex; flex-direction: column; gap: 10px; }
+.gen-settings__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gen-settings__title { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.gen-settings__hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
+
+.gen-settings__styles { display: flex; flex-direction: column; }
+.gen-style-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px; border-radius: var(--radius-item); }
+.gen-style-row:hover { background: var(--bg-secondary); }
+.gen-style-row[data-disabled] .gen-style-row__swatch,
+.gen-style-row[data-disabled] .gen-style-row__text { opacity: 0.55; }
+.gen-style-row__swatch { display: flex; flex-shrink: 0; width: 36px; height: 36px; overflow: hidden; border-radius: var(--radius-item); }
+.gen-style-row__swatch > span { flex: 1; }
+.gen-style-row__text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.gen-style-row__name,
+.gen-style-row__desc { width: 100%; min-width: 0; padding: 1px 6px; margin-left: -6px; border: 1px solid transparent; border-radius: var(--radius-tag); background: transparent; color: var(--text-primary); font: inherit; outline: none; }
+.gen-style-row__name { font-size: 13px; font-weight: 600; }
+.gen-style-row__desc { font-size: 12px; color: var(--text-secondary); }
+.gen-style-row__desc::placeholder { color: var(--text-muted); }
+.gen-style-row__name:enabled:hover,
+.gen-style-row__desc:enabled:hover { background: var(--bg-tertiary); }
+.gen-style-row__name:focus-visible,
+.gen-style-row__desc:focus-visible { border-color: var(--border-focus); background: var(--panel-solid); }
+.gen-style-row__actions { display: flex; flex-shrink: 0; align-items: center; gap: 8px; }
+.gen-style-row__default { padding: 2px 8px; border-radius: var(--radius-tag); background: var(--selection-bg); color: var(--selection-text); font-size: 12px; font-weight: 600; }
+.gen-style-row__toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
+.gen-style-row__toggle input { accent-color: var(--accent-primary); }
+.gen-style-row__delete { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: var(--radius-item); color: var(--text-muted); cursor: pointer; }
+.gen-style-row__delete:hover { background: var(--bg-tertiary); color: var(--semantic-danger-text); }
+
+.gen-settings__advanced > summary { cursor: pointer; list-style: none; }
+.gen-settings__advanced > summary::-webkit-details-marker { display: none; }
+.gen-settings__chevron { color: var(--text-muted); transition: transform 160ms ease; }
+.gen-settings__advanced[open] .gen-settings__chevron { transform: rotate(90deg); }
+.gen-prompt { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.gen-prompt__head { display: flex; align-items: center; gap: 8px; }
+.gen-prompt__label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.gen-prompt__custom { font-size: 11px; color: var(--semantic-warning-text); }
+.gen-prompt__actions { display: flex; gap: 2px; margin-left: auto; }
+.gen-prompt__text { min-height: 140px; resize: vertical; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-control); background: var(--bg-secondary); color: var(--text-primary); font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; line-height: 1.6; outline: none; }
+.gen-prompt__text:focus-visible { border-color: var(--border-focus); background: var(--panel-solid); box-shadow: 0 0 0 2px var(--selection-bg); }

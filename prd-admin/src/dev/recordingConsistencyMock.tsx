@@ -263,7 +263,7 @@ function RecordingConsistencyMock() {
             {banner && (
               <div
                 role="status"
-                className="flex shrink-0 items-start gap-3 rounded-[14px] px-4 py-3"
+                className="flex shrink-0 items-start gap-3 rounded-xl px-4 py-3"
                 style={{ background: 'var(--semantic-info-bg)', border: '1px solid var(--semantic-info-border)' }}
               >
                 <div className="mt-0.5 shrink-0"><MapSpinner size={16} /></div>
@@ -497,7 +497,7 @@ function RecordingConsistencyMock() {
                 <h3 className="text-[19px] font-bold text-token-primary">问这场录音</h3>
                 {/* 稿面顶部那条琥珀提示：上一问没答上来，而且是如实说的 */}
                 <p
-                  className="rounded-[11px] px-3 py-2.5 text-[12px] leading-relaxed"
+                  className="rounded-lg px-3 py-2.5 text-[12px] leading-relaxed"
                   style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)' }}
                 >
                   上一问「价格」：原文无相关内容，已如实说明。

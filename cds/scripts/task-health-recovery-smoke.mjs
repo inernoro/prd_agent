@@ -71,12 +71,12 @@ try {
     try {
       await page.goto(`${base}/project-list`, { waitUntil: 'domcontentloaded' });
       if (width < 1024) await page.getByRole('button', { name: '打开导航菜单', exact: true }).click();
-      await page.getByRole('link', { name: '任务调度', exact: true }).click();
+      await page.getByRole('link', { name: '任务中心', exact: true }).click();
       await page.locator(`[data-job-row="${job.id}"]`).waitFor();
       const before = { catalogs, documentBoots, history: await page.evaluate(() => window.__taskHistoryWrites), loaders: await page.evaluate(() => window.__taskLoaderAppearances) };
       const actionStarted = performance.now();
-      await page.locator(`[data-job-row="${job.id}"]`).click();
-      await page.getByRole('button', { name: '返回值班概览', exact: true }).waitFor();
+      await page.locator(`[data-job-row="${job.id}"]`).getByText(job.name, { exact: true }).click();
+      await page.getByRole('main').getByRole('button', { name: '全部任务', exact: true }).filter({ visible: true }).waitFor();
       item.selectionFeedbackMs = Math.round(performance.now() - actionStarted);
       assert.ok(item.selectionFeedbackMs <= 2000, '选中任务的首反馈应在2秒内');
       await page.getByRole('button').filter({ hasText: 'exit 0' }).click();
@@ -92,7 +92,7 @@ try {
       assert.equal(await page.evaluate(() => window.__taskLoaderAppearances), before.loaders, '任务选择不能重复展示整页加载器');
       assert.equal(await page.evaluate(() => window.__taskHistoryWrites) - before.history, 1, '每次选择仅写一次history');
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: '返回值班概览', exact: true }).waitFor();
+      await page.getByRole('main').getByRole('button', { name: '全部任务', exact: true }).filter({ visible: true }).waitFor();
       assert.equal(new URL(page.url()).searchParams.get('job'), job.id);
       await page.getByRole('button').filter({ hasText: 'exit 0' }).click();
       await page.locator('[data-recovery-record]').waitFor();
@@ -100,7 +100,7 @@ try {
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '不能横向溢出');
       await page.screenshot({ path: path.join(evidence, `${width}-${theme}.png`), fullPage: true });
-      await page.getByRole('button', { name: '返回值班概览', exact: true }).click();
+      await page.getByRole('main').getByRole('button', { name: '全部任务', exact: true }).filter({ visible: true }).click();
       assert.equal(new URL(page.url()).searchParams.get('job'), null);
       assert.equal(writes, 0); assert.deepEqual(errors, []);
       item.outcome = 'passed'; item.writes = writes; item.explicitReloads = 1; item.identityPreserved = true;

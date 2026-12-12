@@ -2,7 +2,7 @@
  * Agent 全屏布局 — 左侧持久导航栏 + 右侧主内容区（跨智能体共享）。
  *
  * 由 product-agent 的 ProductAgentLayout 抽取而来，供产品管理 / 项目管理等
- * 全屏智能体复用。深色画布，强调色可按智能体定制（产品=青色，项目=蓝色）。
+ * 全屏智能体复用。导航行和其他页面的侧栏是同一套。
  */
 import { useState, type ReactNode } from 'react';
 import { formatListSectionTitle } from '@/lib/listSectionTitle';
@@ -27,7 +27,6 @@ export function AgentFullscreenLayout<K extends string>({
   items,
   active,
   onSelect,
-  accent = '#22D3EE',
   children,
 }: {
   title: string;
@@ -36,12 +35,14 @@ export function AgentFullscreenLayout<K extends string>({
   items: NavItem<K>[];
   active: K;
   onSelect: (key: K) => void;
-  /** 强调色（当前导航项高亮），默认青色 */
-  accent?: string;
   children: ReactNode;
 }) {
   // 左侧导航可收起（释放横向空间）；纯 UI 偏好，sessionStorage 持久化（遵守 no-localstorage）
-  const [collapsed, setCollapsed] = useState(() => sessionStorage.getItem('agent-nav-collapsed') === '1');
+  const [collapsed, setCollapsed] = useState(() => {
+    const saved = sessionStorage.getItem('agent-nav-collapsed');
+    // 手机上默认收成图标条，不然导航占掉半屏
+    return saved === null ? window.innerWidth < 768 : saved === '1';
+  });
   const toggleCollapsed = () => setCollapsed((v) => {
     const next = !v;
     sessionStorage.setItem('agent-nav-collapsed', next ? '1' : '0');
@@ -51,8 +52,8 @@ export function AgentFullscreenLayout<K extends string>({
   return (
     <div className="h-screen min-h-0 flex bg-[var(--bg-base)]">
       {/* 左侧导航（可收起为图标条） */}
-      <aside className={`${collapsed ? 'w-14' : 'w-52'} shrink-0 flex flex-col border-r border-token-subtle bg-[var(--bg-elevated)] transition-[width] duration-150`}>
-        <div className={`${collapsed ? 'px-2' : 'px-4'} py-4 border-b border-token-subtle shrink-0`}>
+      <aside className={`app-rail relative z-10 ${collapsed ? 'w-14' : 'w-52'} shrink-0 flex flex-col transition-[width] duration-150`}>
+        <div className={`${collapsed ? 'px-2' : 'px-4'} pb-2 pt-4 shrink-0`}>
           {!collapsed && topSlot}
           <div className={`flex items-center ${collapsed ? 'justify-center' : 'justify-between gap-2'}`}>
             {!collapsed && (
@@ -88,12 +89,11 @@ export function AgentFullscreenLayout<K extends string>({
                   <button
                     onClick={() => onSelect(it.key)}
                     title={collapsed ? it.label : undefined}
-                    className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-3'} py-2 rounded-lg text-sm transition-colors border-l-2 ${
-                      isActive ? 'text-token-primary' : 'text-token-secondary hover:text-token-primary hover-bg-soft border-transparent'
-                    }`}
-                    style={isActive ? { borderLeftColor: accent, background: `${accent}1A` } : undefined}
+                    aria-current={isActive ? 'page' : undefined}
+                    data-active={isActive || undefined}
+                    className={`side-nav-item w-full ${collapsed ? 'justify-center' : ''}`}
                   >
-                    <Icon size={16} className="shrink-0" style={isActive ? { color: accent } : undefined} />
+                    <Icon size={16} className="shrink-0" />
                     {!collapsed && <span className="truncate">{it.label}</span>}
                   </button>
                 </div>
@@ -129,7 +129,7 @@ export function SectionShell({
   const displayTitle = count == null ? title : formatListSectionTitle(title, count);
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="shrink-0 flex items-center justify-between gap-3 px-6 py-4 border-b border-token-subtle">
+      <div className="shrink-0 flex items-center justify-between gap-3 px-6 pb-1 pt-4">
         <div>
           <h2 className="text-base font-semibold text-token-primary">{displayTitle}</h2>
           {desc && <p className="text-xs text-token-muted mt-0.5">{desc}</p>}

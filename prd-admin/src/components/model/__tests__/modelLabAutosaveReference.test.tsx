@@ -11,7 +11,7 @@ vi.mock('@/components/ui/Dialog', () => ({ Dialog: ({ open, title, content, acti
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSectionLoader: () => <span>正在读取</span>, MapSpinner: () => <span>正在核对</span> }));
 vi.mock('@/components/ui/PrdLoader', () => ({ PrdLoader: () => <span>正在读取</span> }));
 vi.mock('@/components/design/GlassCard', () => ({ GlassCard: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock('@/components/design/GlassSwitch', () => ({ GlassSwitch: () => <div /> }));
+vi.mock('@/components/design/SegmentPills', () => ({ SegmentPills: () => <div /> }));
 vi.mock('@/components/ui/SuccessConfettiButton', () => ({ SuccessConfettiButton: () => <button type="button">开始实验</button> }));
 vi.mock('@/stores/authStore', () => { const state = { user: { userId: 'autosave-test' }, token: null }; return { useAuthStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state }) }; });
 

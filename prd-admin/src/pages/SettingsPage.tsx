@@ -1,13 +1,16 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { TabBar } from '@/components/design/TabBar';
 import type { TabBarItem } from '@/components/design/TabBar';
 import { Button } from '@/components/design/Button';
+import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import { ThemeSkinEditor } from '@/pages/settings/ThemeSkinEditor';
 import AssetsManagePage from '@/pages/AssetsManagePage';
 import AuthzPage from '@/pages/AuthzPage';
 import DataManagePage from '@/pages/DataManagePage';
-import { UpdateAccelerationSettings } from '@/pages/settings/UpdateAccelerationSettings';
 import { UserSpaceSettings } from '@/pages/settings/UserSpaceSettings';
 import { AccountSettings } from '@/pages/settings/AccountSettings';
 import { NavLayoutEditor } from '@/pages/settings/NavLayoutEditor';
@@ -31,7 +34,6 @@ import {
   UserCircle2,
   Database,
   ListOrdered,
-  Zap,
   Sparkles,
   Save,
   Users,
@@ -61,7 +63,7 @@ function NavOrderSettings() {
     setNavLayout,
     setDefaultNavLayoutLocal,
     restoreDefault,
-  } = useNavOrderStore();
+  } = useNavOrderStore(useShallow((s) => ({ navOrder: s.navOrder, navHidden: s.navHidden, defaultNavOrder: s.defaultNavOrder, defaultNavHidden: s.defaultNavHidden, loaded: s.loaded, saving: s.saving, loadFromServer: s.loadFromServer, setNavLayout: s.setNavLayout, setDefaultNavLayoutLocal: s.setDefaultNavLayoutLocal, restoreDefault: s.restoreDefault })));
   const perms = useAuthStore((s) => s.permissions);
   const isRoot = useAuthStore((s) => s.isRoot);
   const menuCatalog = useAuthStore((s) => s.menuCatalog);
@@ -86,9 +88,9 @@ function NavOrderSettings() {
       style={{
         gap: 2,
         padding: 2,
-        borderRadius: 8,
+        borderRadius: 'var(--radius-item)',
         background: 'var(--nested-block-bg)',
-        border: '1px solid var(--nested-block-border)',
+        border: '1px solid transparent',
       }}
     >
       {(['mine', 'all', 'users'] as const).map((key) => (
@@ -98,7 +100,7 @@ function NavOrderSettings() {
           onClick={() => setActiveScope(key)}
           style={{
             padding: '2px 10px',
-            borderRadius: 6,
+            borderRadius: 'var(--radius-tag)',
             fontSize: 11,
             fontWeight: 500,
             border: 'none',
@@ -310,7 +312,12 @@ function NavOrderSettings() {
  */
 const TAB_ALIASES: Record<string, string> = { 'landing-preview': 'system-imagery' };
 
+/** 跟着个人账号走的分区；其余是平台级的，按权限出现 */
+const PERSONAL_TABS = new Set(['user-space', 'account', 'skin', 'nav-order', 'web-pages']);
+
 export default function SettingsPage() {
+  const isMobile = useIsMobile();
+  useEdgeToEdgeMain();
   const [searchParams, setSearchParams] = useSearchParams();
   const perms = useAuthStore((s) => s.permissions);
   const isRoot = useAuthStore((s) => s.isRoot);
@@ -335,7 +342,6 @@ export default function SettingsPage() {
     if (hasPerm('authz.manage')) list.push({ key: 'authz', label: '权限管理', icon: <UserCog size={14} /> });
     if (hasPerm('data.read')) list.push({ key: 'data', label: '数据管理', icon: <Database size={14} /> });
     list.push({ key: 'infra-services', label: '基础设施服务', icon: <Server size={14} /> });
-    if (hasPerm('settings.write')) list.push({ key: 'update-accel', label: '更新加速', icon: <Zap size={14} /> });
     if (hasPerm('short-links.manage')) list.push({ key: 'short-links', label: '分享短链', icon: <Link2 size={14} /> });
     if (hasPerm('peer-sync.manage')) list.push({ key: 'peer-sync', label: '系统互联', icon: <Globe size={14} /> });
     return list;
@@ -373,10 +379,49 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-5">
-      <TabBar items={tabs} activeKey={visibleTab} onChange={handleTabChange} tabGroupLabel="设置分区" />
+    <div className={isMobile ? 'h-full min-h-0 flex flex-col gap-5' : 'flex h-full min-h-0'}>
+      {isMobile ? (
+        <TabBar items={tabs} activeKey={visibleTab} onChange={handleTabChange} tabGroupLabel="设置分区" />
+      ) : (
+        /*
+         * 桌面用左侧竖排：分区有十几个，横着排会把整条顶栏占满，每个只剩四五个字的宽度，
+         * 找一项要从左读到右；再加一个分区就折行。竖排按「个人 / 平台」分两段，一眼扫完。
+         */
+        <nav
+          className="flex w-[216px] shrink-0 flex-col overflow-y-auto pb-4 pl-4"
+          style={{ overscrollBehavior: 'contain' }}
+          aria-label="设置"
+        >
+          <div className="flex h-14 shrink-0 items-center justify-between px-2.5">
+            <h1 className="m-0 text-[14px] font-semibold text-token-primary">设置</h1>
+            <TipsEntryButton compact />
+          </div>
+          <div role="group" aria-label="设置分区" className="side-nav">
+            {tabs.map((tab, index) => {
+              const active = tab.key === visibleTab;
+              const platform = !PERSONAL_TABS.has(tab.key);
+              const firstPlatform = platform && index > 0 && PERSONAL_TABS.has(tabs[index - 1].key);
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleTabChange(tab.key)}
+                  className={`side-nav-item ${firstPlatform ? 'mt-4' : ''}`}
+                >
+                  <span className="flex shrink-0">{tab.icon}</span>
+                  <span className="truncate">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
-      <div className="flex-1 min-h-0">
+      <div
+        className={isMobile ? 'flex-1 min-h-0' : 'min-h-0 min-w-0 flex-1 overflow-y-auto p-4'}
+        style={isMobile ? undefined : { overscrollBehavior: 'contain' }}
+      >
         {visibleTab === 'user-space' && <UserSpaceSettings />}
         {visibleTab === 'account' && <AccountSettings />}
         {visibleTab === 'skin' && <SkinSettings />}
@@ -387,7 +432,6 @@ export default function SettingsPage() {
         {visibleTab === 'authz' && <AuthzPage />}
         {visibleTab === 'data' && <DataManagePage />}
         {visibleTab === 'infra-services' && <InfraServicesPage />}
-        {visibleTab === 'update-accel' && <UpdateAccelerationSettings />}
         {visibleTab === 'short-links' && <ShortLinksAdminSettings />}
         {visibleTab === 'peer-sync' && <PeerNodesSettings />}
       </div>

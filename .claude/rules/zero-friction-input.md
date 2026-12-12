@@ -1,7 +1,6 @@
 ---
 paths:
   - "prd-admin/src/**/*.tsx"
-  - "prd-desktop/src/**/*.tsx"
 ---
 
 # 输入零摩擦原则

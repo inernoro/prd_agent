@@ -143,6 +143,7 @@ function truncateLogTail(value: string | undefined, maxBytes: number): string | 
   const keep = buf.subarray(buf.length - maxBytes).toString('utf8');
   return marker + keep.slice(keep.indexOf('\n') + 1);
 }
+/** 软上限：只约束没人引用的历史版本。在用版本超过它时允许暂时超出，引用解除后的下一次写入再收回。 */
 const MAX_DEPLOYMENT_VERSIONS_PER_PROJECT = 100;
 /** 容器日志黑匣子 per-branch 上限：条数与字节双闸，防止 state 无界膨胀
  *（JSON 模式每次 save 全量 stringify、mongo-split 每 tick structuredClone 都要背这份数据）。 */
@@ -1332,24 +1333,28 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
 
 
-  /** 验收切片在 flush 成功前不对读取发布，失败不留下虚假领取状态。 */
+  /** 验收切片在 flush 成功前不对读取发布，失败不留下虚假领取状态。changed 声明这次改了哪几轮；不给就整体重写。 */
   async persistAcceptanceState(
     templates: import('../acceptance-types.js').AcceptanceTemplate[],
     tasks: import('../acceptance-types.js').StoredAcceptanceTask[],
+    changed?: { taskIds: string[]; templates: boolean },
   ): Promise<void> {
+    const hints: StateSaveHint[] = changed
+      ? [...changed.taskIds.map((id): StateSaveHint => ({ kind: 'acceptanceTasks', id })), ...(changed.templates ? [{ kind: 'global' } as const] : [])]
+      : [{ kind: 'acceptanceTasks' }, { kind: 'global' }];
     const previousTemplates = this.state.acceptanceTemplates;
     const previousTasks = this.state.acceptanceTasks;
     // backingStore.save 可以排队，故必须等待 flush；不能用 save 的返回值冒充落库。
     this.state.acceptanceTemplates = templates;
     this.state.acceptanceTasks = tasks;
     try {
-      this.save([{ kind: 'global' }]);
+      this.save(hints);
       await this.flush();
     } catch (error) {
       this.state.acceptanceTemplates = previousTemplates;
       this.state.acceptanceTasks = previousTasks;
       // 尝试撤回可能已入队的快照；失败仍向调用者报告，不返回租约票据。
-      try { this.save([{ kind: 'global' }]); await this.flush(); } catch { /* 原错误为权威结果 */ }
+      try { this.save(hints); await this.flush(); } catch { /* 原错误为权威结果 */ }
       throw error;
     }
   }
@@ -2179,7 +2184,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       throw new Error(`DeploymentVersion project mismatch: ${version.projectId} != ${branch.projectId}`);
     }
     this.state.deploymentVersions[version.id] = version;
-    this.pruneDeploymentVersions(version.projectId);
+    this.pruneDeploymentVersions(version.projectId, version.id);
     // prune 的删除靠 id 集检测，单实体 hint 足够覆盖。
     this.save([{ kind: 'deploymentVersions', id: version.id }]);
     return version;
@@ -2197,14 +2202,23 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  private pruneDeploymentVersions(projectId: string): void {
+  /**
+   * addedVersionId 必须显式保护：调用方拿到返回值之后才会把它写进分支和部署记录，
+   * 清理发生的这一刻它还没有任何引用。旧版本全部在用时，它就是唯一可删的那条，
+   * 分支随后会指向一条不存在的版本（2026-12-02，102 条分支里有 14 条如此）。
+   */
+  private pruneDeploymentVersions(projectId: string, addedVersionId: string): void {
     const versions = Object.values(this.state.deploymentVersions || {})
       .filter((version) => version.projectId === projectId)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     let overflow = versions.length - MAX_DEPLOYMENT_VERSIONS_PER_PROJECT;
     if (overflow <= 0) return;
     const protectedIds = new Set([
+      addedVersionId,
       ...Object.values(this.state.branches).map((branch) => branch.currentVersionId).filter(Boolean),
+      // 复制集成员可以长期运行历史版本；隔离数据库、提升为主版本时都要再读这条记录。
+      ...Object.values(this.state.branches).flatMap((branch) => Object.values(branch.replicaSets || {}))
+        .flatMap((set) => (set.members || []).map((member) => member.versionId)),
       ...Object.values(this.state.deploymentRuns || {}).map((run) => run.versionId).filter(Boolean),
       ...this.getReleaseBatches(projectId).map(batch => batch.versionId),
     ]);
@@ -2885,6 +2899,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         | 'composeVersion'
         | 'composeSource'
         | 'openDesignWorkspaceVersions'
+        | 'productionHostedSso'
+        | 'hostedSso'
       >
     >,
     context: ProjectIdentityActor = { actor: 'unknown' },
@@ -3048,6 +3064,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       ciWaitingSince?: string;
       ciImageError?: string;
       ciDiagnosis?: BranchEntry['ciDiagnosis'];
+      ciRunTiming?: BranchEntry['ciRunTiming'];
     },
   ): void {
     const branch = this.state.branches[id];
@@ -3068,7 +3085,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if ('ciImageStatus' in updates) branch.ciImageStatus = updates.ciImageStatus;
     if ('ciDiagnosis' in updates) branch.ciDiagnosis = updates.ciDiagnosis;
     else if ('ciImageStatus' in updates || 'ciTargetSha' in updates) branch.ciDiagnosis = null;
-    if ('ciTargetSha' in updates) branch.ciTargetSha = updates.ciTargetSha;
+    if ('ciTargetSha' in updates) {
+      if (branch.ciTargetSha !== updates.ciTargetSha) branch.ciRunTiming = undefined;
+      branch.ciTargetSha = updates.ciTargetSha;
+    }
+    if ('ciRunTiming' in updates) branch.ciRunTiming = updates.ciRunTiming;
     if ('ciWorkflowConclusion' in updates) branch.ciWorkflowConclusion = updates.ciWorkflowConclusion;
     if ('ciWorkflowRunUrl' in updates) branch.ciWorkflowRunUrl = updates.ciWorkflowRunUrl;
     if ('ciWaitingSince' in updates) branch.ciWaitingSince = updates.ciWaitingSince;
@@ -3275,7 +3296,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const kept = [observation, ...(monitor.observations || [])].slice(0, MAX_OBSERVATIONS);
     monitor.observations = kept;
     monitor.updatedAt = new Date().toISOString();
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getMonitorSubscriptions(): NonNullable<CdsState['monitorSubscriptions']> {
@@ -3307,6 +3328,29 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     this.state.mcpMonitorAudits = [evidence, ...(this.state.mcpMonitorAudits ?? [])].slice(0, 200);
     this.save(HINT_GLOBAL);
     await this.flush();
+  }
+
+  setIndexPlanSummary(summary: import('../types.js').IndexPlanSummary): void {
+    this.state.indexPlanSummaries = { ...(this.state.indexPlanSummaries ?? {}), [summary.branchId]: structuredClone(summary) };
+    this.save(HINT_GLOBAL);
+  }
+
+  listIndexPlanSummaries(projectId: string): import('../types.js').IndexPlanSummary[] {
+    return Object.values(this.state.indexPlanSummaries ?? {})
+      .filter((s) => s.projectId === projectId && !!this.getBranch(s.branchId))
+      .map((s) => structuredClone(s));
+  }
+
+  /** 按 id 覆盖写入（开始时写一次、结束时再写一次），新的在前，最多 200 条。 */
+  async recordIndexApplyAudit(job: import('./mongo-index-catalog.js').IndexApplyJob): Promise<void> {
+    const rest = (this.state.indexApplyAudits ?? []).filter((j) => j.id !== job.id);
+    this.state.indexApplyAudits = [structuredClone(job), ...rest].slice(0, 200);
+    this.save(HINT_GLOBAL);
+    await this.flush();
+  }
+
+  listIndexApplyAudits(branchId?: string): import('./mongo-index-catalog.js').IndexApplyJob[] {
+    return structuredClone((this.state.indexApplyAudits ?? []).filter((j) => !branchId || j.branchId === branchId));
   }
 
   listMcpMonitorAudits(): import('./mcp-monitor.js').McpCallEvidence[] {
@@ -3646,7 +3690,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
     const merged = { ...this.state.cdsConnections[id], ...fields, id };
     this.state.cdsConnections[id] = merged;
-    this.save();
+    this.save(HINT_GLOBAL);
     return merged;
   }
 
@@ -3935,6 +3979,51 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   }
 
   /**
+   * 项目级 Key 此刻能不能通过鉴权，以及不能的原因。
+   *
+   * 这是唯一判据：findAgentKeyForAuth 用它放行，Key 管理列表用它显示状态。
+   * 两处若各写一份，列表就会把鉴权早已拒绝的 Key 显示成「有效」——旧列表
+   * 只看 revokedAt，过期和随主体停用的 Key 一直被报成「未吊销」。
+   */
+  agentKeyUsability(
+    projectId: string,
+    entry: AgentKey,
+    now: number = Date.now(),
+  ): { usable: true } | { usable: false; reason: 'revoked' | 'expired' | 'principal-disabled' | 'principal-missing' | 'grant-revoked' | 'grant-pending' } {
+    if (entry.revokedAt) return { usable: false, reason: 'revoked' };
+    // 身份层（2026-09-01）：新签发的项目级凭证是短命的（用即续）。存量密钥
+    // 没有 expiresAt，这里恒为 false —— 与启用前逐字节一致，零回归。
+    if (entry.expiresAt && Date.parse(entry.expiresAt) <= now) return { usable: false, reason: 'expired' };
+    // 归属主体的凭据，撤销要**当场**生效：界面上写着「停用后它名下所有凭证
+    // 立刻不可用」，撤销授权同理。只按密钥自己的 revokedAt 判，等于让这两条
+    // 承诺落空最长 30 天。判据不在这里另写一份，直接借身份层那一份。
+    //
+    // 只对带 principalId 的密钥生效 —— 存量密钥没有主体、没有授权行，
+    // 这段整个跳过，与启用前逐字节一致。
+    if (entry.principalId) {
+      // 绑定同主体的项目凭据也不能使用尚未确认落盘的临时授权。
+      if (isHumanProjectGrantUpdatePending(this, entry.principalId)) return { usable: false, reason: 'grant-pending' };
+      const principal = (this.state.principals || []).find((p) => p.id === entry.principalId);
+      const principalCheck = credentialUsability(entry, principal, now, true);
+      if (!principalCheck.usable) {
+        return { usable: false, reason: principalCheck.reason === 'principal-missing' ? 'principal-missing' : principalCheck.reason === 'principal-disabled' ? 'principal-disabled' : principalCheck.reason === 'revoked' ? 'revoked' : 'expired' };
+      }
+      if (!hasProjectKeyGrant(this.state.projectGrants || [], entry, projectId)) return { usable: false, reason: 'grant-revoked' };
+    }
+    return { usable: true };
+  }
+
+  /** 全局 Key 此刻能不能通过鉴权；与 findGlobalAgentKeyForAuth 同一判据。 */
+  static globalAgentKeyUsability(
+    entry: Pick<GlobalAgentKey, 'revokedAt' | 'expiresAt'>,
+    now: number = Date.now(),
+  ): { usable: true } | { usable: false; reason: 'revoked' | 'expired' } {
+    if (entry.revokedAt) return { usable: false, reason: 'revoked' };
+    if (entry.expiresAt && Date.parse(entry.expiresAt) <= now) return { usable: false, reason: 'expired' };
+    return { usable: true };
+  }
+
+  /**
    * Parse an incoming plaintext key `cdsp_<slugHead12>_<suffix>` and find
    * the matching non-revoked AgentKey across all projects. Uses
    * timingSafeEqual for hash comparison so the endpoint doesn't leak
@@ -3943,7 +4032,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
    * Returns null on any failure (malformed prefix, no
    * matching hash, key revoked).
    */
-  findAgentKeyForAuth(plaintextKey: string): ({ projectId: string; keyId: string } & ProjectAgentKeyPermissions) | null {
+  findAgentKeyForAuth(plaintextKey: string): ({ projectId: string; keyId: string; memberPrincipalId?: string } & ProjectAgentKeyPermissions) | null {
     if (!plaintextKey || !plaintextKey.startsWith('cdsp_')) return null;
     // Strict shape: cdsp_<slugHead>_<suffix>
     const parts = plaintextKey.split('_');
@@ -3955,28 +4044,15 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     for (const project of this.state.projects || []) {
       // 哈希归属才是权限依据；slug 前缀只是签发时的可读提示，改名不会撤销凭据。
       for (const entry of project.agentKeys || []) {
-        if (entry.revokedAt) continue;
-        // 身份层（2026-09-01）：新签发的项目级凭证是短命的（用即续）。存量密钥
-        // 没有 expiresAt，这里恒为 false —— 与启用前逐字节一致，零回归。
-        if (entry.expiresAt && Date.parse(entry.expiresAt) <= Date.now()) continue;
-        // 归属主体的凭据，撤销要**当场**生效：界面上写着「停用后它名下所有凭证
-        // 立刻不可用」，撤销授权同理。只按密钥自己的 revokedAt 判，等于让这两条
-        // 承诺落空最长 30 天。判据不在这里另写一份，直接借身份层那一份。
-        //
-        // 只对带 principalId 的密钥生效 —— 存量密钥没有主体、没有授权行，
-        // 这段整个跳过，与启用前逐字节一致。
-        if (entry.principalId) {
-          // 绑定同主体的项目凭据也不能使用尚未确认落盘的临时授权。
-          if (isHumanProjectGrantUpdatePending(this, entry.principalId)) continue;
-          const principal = (this.state.principals || []).find((p) => p.id === entry.principalId);
-          if (!credentialUsability(entry, principal, Date.now(), true).usable) continue;
-          if (!hasProjectKeyGrant(this.state.projectGrants || [], entry, project.id)) continue;
-        }
+        if (!this.agentKeyUsability(project.id, entry).usable) continue;
         try {
           const entryBuf = Buffer.from(entry.hash, 'hex');
           if (entryBuf.length !== hashBuf.length) continue;
           if (crypto.timingSafeEqual(entryBuf, hashBuf)) {
+            const source = entry.issuedByCredentialId
+              && this.getUserCredentials().find(credential => credential.id === entry.issuedByCredentialId);
             return { projectId: project.id, keyId: entry.id,
+              ...(source && source.memberScoped ? { memberPrincipalId: source.principalId } : {}),
               ...(entry.projectAccess ? { projectAccess: entry.projectAccess } : {}),
               ...(entry.planningAccess ? { planningAccess: entry.planningAccess } : {}),
               ...(entry.designAccess ? { designAccess: entry.designAccess } : {}) };
@@ -3999,6 +4075,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     // Agent 也会在第 30 天被锁在门外，而文档与界面都写着用一次就续期。
     // 存量密钥没有 expiresAt —— 不给它凭空造一个，否则等于给永不过期的密钥
     // 强加一个到期日。slideExpiry 少于一天不返回新值，不会把 state 写爆。
+    // 用户签发时选定的固定到期日（expiryMode='fixed'）不续期：那是用户的明确
+    // 决定，续期等于让「7 天后失效」在每次使用后又推迟 30 天，永远不会失效。
     if (entry.expiresAt && entry.expiryMode !== 'fixed') {
       const next = slideExpiry(entry.expiresAt, PROJECT_CREDENTIAL_TTL_DAYS);
       if (next) entry.expiresAt = next;
@@ -4015,8 +4093,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   addIdentityConnection(item: IdentityConnection): void {
     const now = Date.now();
-    this.state.identityConnections = (this.state.identityConnections || []).filter(r => Date.parse(r.expiresAt) > now);
-    this.state.identityConnections.push(item);
+    const rows = this.state.identityConnections || [];
+    const current = rows.filter(r => Date.parse(r.expiresAt) > now);
+    const history = rows.filter(r => Date.parse(r.expiresAt) <= now).slice(-50).map(r => ({
+      ...r, envelope: undefined, confirmationCodeHash: undefined, loopback: undefined,
+      selfService: Boolean(r.selfService || r.loopback || r.expectedAccountId),
+    }));
+    this.state.identityConnections = [...history, ...current, item];
     this.save();
   }
 
@@ -4164,7 +4247,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const hash = crypto.createHash('sha256').update(plaintextKey).digest('hex');
     const hashBuf = Buffer.from(hash, 'hex');
     for (const entry of this.state.globalAgentKeys || []) {
-      if (entry.revokedAt || (entry.expiresAt && Date.parse(entry.expiresAt) <= Date.now())) continue;
+      if (!StateService.globalAgentKeyUsability(entry).usable) continue;
       try {
         const entryBuf = Buffer.from(entry.hash, 'hex');
         if (entryBuf.length !== hashBuf.length) continue;
@@ -5917,7 +6000,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (existing) existing.lastObservedAt = date;
       else this.state.legacyDataCases.push({ ...observation, id, firstObservedAt: date, lastObservedAt: date, status: 'needs-owner' });
     }
-    if (observations.length) this.save();
+    if (observations.length) this.save(HINT_GLOBAL);
   }
 
   confirmLegacyDataCase(id: string, disposition: 'business-data' | 'ephemeral-test' | 'unknown', confirmedBy: string, note: string) {

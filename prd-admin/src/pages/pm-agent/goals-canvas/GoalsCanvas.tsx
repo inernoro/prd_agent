@@ -149,7 +149,7 @@ function GoalsCanvasInner({ projectId, businessGoal, canManage, goals, onReload,
       >
         <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="rgba(128,128,128,0.18)" />
         <MiniMap
-          style={{ background: 'var(--bg-elevated)', borderRadius: 10, border: '1px solid var(--border-subtle)' }}
+          style={{ background: 'var(--bg-elevated)', borderRadius: 'var(--radius-control)', border: '1px solid var(--border-subtle)' }}
           maskColor="rgba(0,0,0,0.35)"
           nodeColor={(n) => {
             const d = n.data as GoalNodeData;

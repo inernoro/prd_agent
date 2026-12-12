@@ -13,7 +13,7 @@ const revision = process.argv[2] || 'HEAD';
 const sha = execFileSync('git', ['rev-parse', '--verify', `${revision}^{commit}`], { cwd: repo, encoding: 'utf8' }).trim();
 const output = path.resolve(process.argv[3] || `/workspace/scratch/deepaudit-baseline/${sha}`);
 const tree = execFileSync('git', ['ls-tree', '-rlz', sha], { cwd: repo, maxBuffer: 16 * 1024 * 1024 }).toString('utf8').split('\0').filter(Boolean);
-const roots = new Set(['prd-api', 'prd-admin', 'prd-desktop', 'llmgw', 'cds', 'scripts', 'deploy', 'e2e', '.github']);
+const roots = new Set(['prd-api', 'prd-admin', 'llmgw', 'cds', 'scripts', 'deploy', 'e2e', '.github']);
 const excluded = new Set(['node_modules', 'thirdparty', 'vendor', 'dist', 'build', 'bin', 'obj', 'target', '.git', '.cds', '__pycache__']);
 const extension = /\.(?:js|ts|tsx|jsx|py|java|go|rs|cpp|c|h|cc|hh|cs|php|rb|kt|swift|sql|sh|json|yml|yaml)$/i;
 let skipped = 0;
@@ -57,7 +57,7 @@ const report = ['# 当前项目代码审查报告（静态基线）', '',
   `固定规则共有 ${findings.length} 项命中，其中 ${fixtureHits} 项位于测试或回归工具；这些命中不直接等同于已确认的业务漏洞。`, '',
   `仓库：inernoro/prd_agent`, `固定提交：${sha}`, `源码快照 SHA-256：${sourceHash}`, '',
   '## 覆盖与限制', '', `读取 ${snapshot.totalFiles} 个合格自研源码/配置文件；排除 ${skipped + snapshot.skippedFiles} 个非目标、第三方、构建、过大或不支持文件。`,
-  '自研范围：prd-api、prd-admin、prd-desktop、llmgw、cds、scripts、deploy、e2e、.github。',
+  '自研范围：prd-api、prd-admin、llmgw、cds、scripts、deploy、e2e、.github。',
   ...result.notes.map((note) => `- ${clean(note)}`),
   '- 安全与 Bug：仅检查固定规则覆盖的模式。性能、风格、可维护性及其他语言的全面分析未执行。',
   '- 所有发现均待复核；没有命中不表示不存在缺陷。未执行动态 PoC 或目标项目脚本。', '',

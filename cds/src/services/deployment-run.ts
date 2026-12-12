@@ -11,10 +11,12 @@ import type {
 import type { StateService } from './state.js';
 import type { BranchOperationCoordinator, BranchOperationLease, PendingWebhookDeploy } from './branch-operation-coordinator.js';
 import { cancelsBranchDeployments } from './branch-operation-coordinator.js';
-import { captureDeploymentIntent, readDeploymentIntent, type DeploymentExecutionInput } from './deployment-intent.js';
+import { captureArtifactCheckpoint, captureDeploymentIntent, readDeploymentIntent, type DeploymentExecutionInput } from './deployment-intent.js';
 import { isLocallyOwned } from './executor-ownership.js';
 import { isSealedSecret } from '../infra/secret-seal.js';
 import { remoteIdentity, RemoteExecutionWaits, sameRemoteOwner, type RemoteDeploymentIdentity } from './remote-deployment-owner.js';
+import type { ArtifactAdmission } from './artifact-admission.js';
+import { branchEvents } from './branch-events.js';
 
 /**
  * 部署 run 的终态。导出是为了让「这条 run 还在跑吗」只有一个判据——
@@ -128,7 +130,17 @@ export class DeploymentRunService {
     const intent = input.executionInput ? captureDeploymentIntent(run, input.executionInput, this.intentKeyDirectory) : undefined;
     const persisted = this.stateService.addDeploymentRun(run, intent);
     await this.confirmAcceptance(persisted, intent);
+    this.emitBranchUpdate(persisted);
     return persisted;
+  }
+
+  private emitBranchUpdate(run: DeploymentRun): void {
+    const branch = this.stateService.getBranch(run.branchId);
+    if (!run.commitSha || branch?.lastDeploymentRunId !== run.id) return;
+    branchEvents.emitEvent({
+      type: 'branch.updated',
+      payload: { branchId: run.branchId, projectId: run.projectId, patch: {}, ts: run.updatedAt },
+    });
   }
 
   private async confirmAcceptance(run: DeploymentRun, intent?: PersistedDeploymentIntent): Promise<void> {
@@ -201,6 +213,22 @@ export class DeploymentRunService {
 
   async flush(): Promise<void> {
     await this.stateService.flush();
+  }
+
+  /** Persist only changed waiting progress. A restarted worker must still verify every pinned digest. */
+  async checkpointArtifactWait(run: DeploymentRun, admission: ArtifactAdmission): Promise<void> {
+    if (this.get(run.id) !== run || run.status !== 'queued' || admission.state !== 'waiting' || admission.executorId !== 'local'
+      || !this.hasLocalOwner(run) || run.commitSha?.toLowerCase() !== admission.targetCommitSha) return;
+    const intent = this.stateService.getDeploymentIntents().find(item => item.runId === run.id);
+    if (!intent) return;
+    const input = readDeploymentIntent(run, intent, 'image-protection', this.intentKeyDirectory);
+    const previous = input.artifactAdmission;
+    if (previous?.state !== 'waiting' || previous.targetCommitSha !== admission.targetCommitSha) return;
+    if (previous.executorId === admission.executorId && JSON.stringify(previous.artifacts) === JSON.stringify(admission.artifacts)) return;
+    if (!previous.artifacts.length && !admission.artifacts.length) return;
+    const next = captureArtifactCheckpoint(intent, admission, this.intentKeyDirectory);
+    this.stateService.replaceQueuedDeploymentIntent(intent, next);
+    await this.stateService.flushDeploymentRun(run.id);
   }
 
   /** 终止操作先确认覆盖范围内的取消记录，成功后才可停止或删除实际实例。 */
@@ -311,8 +339,8 @@ export class DeploymentRunService {
     } catch { return false; }
   }
 
-  private intentFingerprint(intent: object): string {
-    return crypto.createHash('sha256').update(JSON.stringify(intent)).digest('hex');
+  private intentFingerprint({ artifactCheckpoint, ...original }: PersistedDeploymentIntent): string {
+    return crypto.createHash('sha256').update(JSON.stringify(original)).digest('hex');
   }
 
   get(id: string): DeploymentRun | undefined {
@@ -376,6 +404,7 @@ export class DeploymentRunService {
       });
     });
     if (nextStatus === 'running') this.stateService.recordEnvironmentAuditEffect(updated);
+    this.emitBranchUpdate(updated);
     return updated;
   }
 
@@ -392,6 +421,7 @@ export class DeploymentRunService {
   attachVersion(id: string, versionId: string, configHash: string): DeploymentRun {
     return this.stateService.updateDeploymentRun(id, (run) => {
       this.assertActive(run);
+      if (run.configHash !== configHash) run.admissionConfigHash ??= run.configHash;
       run.versionId = versionId;
       run.configHash = configHash;
       run.updatedAt = this.nowIso();

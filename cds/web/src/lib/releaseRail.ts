@@ -23,6 +23,8 @@ export interface ReleaseCommitRail {
   ref: string;
   nodes: ReleaseCommitRailNode[];
   refsAsOf?: string;
+  /** 主干已推进到这个提交，但 CDS 本地还没有它，此时算不出落后多少。 */
+  pendingHeadSha?: string;
   unavailableReason?: string;
 }
 

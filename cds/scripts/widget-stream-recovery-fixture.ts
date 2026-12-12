@@ -14,13 +14,13 @@ if (process.argv[2] === '--upstream') {
   const server = http.createServer((req, res) => {
     if (req.headers['x-cds-source-branch-id'] !== 'fixture-owned') { res.writeHead(403); res.end(); return; }
     if (status === 'forbidden') { res.writeHead(403); res.end(); return; }
-    if (req.url === '/api/branches/stream') {
+    if (req.url?.split('?')[0] === '/api/branches/stream') {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write('event: snapshot\ndata: {"branches":[]}\n\n');
       return;
     }
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/api/branches') res.end(JSON.stringify({ tabTitleEnabled: false,
+    if (req.url?.split('?')[0] === '/api/branches') res.end(JSON.stringify({ tabTitleEnabled: false,
       branches: [{ id: 'fixture-owned', projectId: 'fixture-project', status, runningCommitSha: 'a'.repeat(40) }] }));
     else if (req.url?.startsWith('/api/build-profiles')) res.end('{"profiles":[]}');
     else { res.writeHead(404); res.end('{}'); }

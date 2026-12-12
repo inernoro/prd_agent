@@ -180,7 +180,7 @@ export type RetractDomain =
  * 将公开资源撤回为私有（仅资源所有者可操作）。
  * 不同领域走不同端点：
  *   - sites:      PATCH  /api/web-pages/{id}/visibility     { visibility: "private" }
- *   - skills:     POST   /api/skill-agent/skills/{skillKey}/unpublish
+ *   - skills:     POST   /api/prd-agent/skills/{skillKey}/unpublish
  *   - documents:  PUT    /api/document-store/stores/{id}    { isPublic: false }
  *   - prompts:    POST   /api/literary-agent/prompts/{id}/unpublish
  *   - workspaces: POST   /api/visual-agent/image-master/workspaces/{id}/unpublish
@@ -201,7 +201,7 @@ export async function retractPublicItem(
         body: { visibility: 'private' },
       });
     case 'skills':
-      return apiRequest(api.skillAgent.unpublish(key), { method: 'POST' });
+      return apiRequest(`/api/prd-agent/skills/${encodeURIComponent(key)}/unpublish`, { method: 'POST' });
     case 'documents':
       return apiRequest(api.documentStore.stores.detail(key), {
         method: 'PUT',

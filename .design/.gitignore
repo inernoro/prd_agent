@@ -2,3 +2,5 @@
 # 而且由同目录的 .dc.html + canvas.json 完整重新生成得出。源文件进，成品不进。
 *.html
 !*.dc.html
+# 框架骨架图是手写源文件，CDS 发布框架时从这里读
+!*/skeleton.html

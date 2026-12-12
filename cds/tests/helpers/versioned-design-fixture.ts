@@ -1,5 +1,6 @@
 import { buildZip, type ZipEntry } from '../../src/utils/zip.js';
 import { designAcceptancePolicy } from '../../src/shared/design-acceptance-standard.mjs';
+import { designContentDigest, designStates } from '../../src/shared/design-publication-rules.mjs';
 
 type PriorFixture = { commit: string; addedScreens?: string[]; removedScreens?: string[]; changedRules?: string[] };
 
@@ -14,7 +15,14 @@ export function withAcceptanceStandard<T extends Record<string, unknown>>(manife
     : { applicable: false, reason: 'The synthetic fixture exercises only its declared screen and rules.' }]));
   const risks = designAcceptancePolicy.dimensions.filter(({ id }) => !acceptance.some(rule => rule.dimension === id))
     .map(({ id, label }) => ({ dimension: id, risk: label, reason: 'This dimension is outside the synthetic fixture.' }));
-  return { acceptancePlan, risks, ...manifest, acceptance };
+  return { acceptancePlan, risks, modelOutputs: { none: 'The synthetic fixture has no generated text.' }, ...manifest, acceptance };
+}
+
+/** The receipt states.mjs writes after every screen passed in every state and on every machine. */
+export function passedStates(manifest: Record<string, unknown>, prototype: string | Buffer) {
+  const screens = (Array.isArray(manifest.screens) ? manifest.screens : []) as Array<{ id: string }>;
+  return { policy: designStates.policy, status: 'passed', prototype: designContentDigest(Buffer.from(prototype)), kinds: [], allow: [],
+    screens: Object.fromEntries(screens.map(({ id }) => [id, [...designStates.widths.map(String), ...designStates.machines]])) };
 }
 
 export function versionedDesignFixture(manifest: Record<string, unknown>, rationale: string, files: ZipEntry[], prior?: PriorFixture) {
@@ -41,6 +49,8 @@ export function versionedDesignFixture(manifest: Record<string, unknown>, ration
       source: { files: 0, bytes: 0 } }),
     { name: notes, data: '# Fixture revision\nSee the versioned screen list.' });
   }
+  const prototype = files.find(file => file.name === entry.prototype);
+  if (prototype && !files.some(file => file.name === designStates.file)) published.push(json(designStates.file, passedStates(entry, prototype.data)));
   published.push(json('changes/index.json', index), ...files);
   return buildZip(published.map(file => ({ ...file, name: `bundle/${file.name}` })));
 }

@@ -4,7 +4,6 @@
 
 <p align="center">
   <a href="https://map.ebcone.net/home"><strong>Explore MAP</strong></a> &nbsp; / &nbsp;
-  <a href="https://github.com/inernoro/prd_agent/releases/latest">Download desktop</a> &nbsp; / &nbsp;
   <a href="#product-tour">Product tour</a> &nbsp; / &nbsp;
   <a href="#project-status">Project status</a> &nbsp; / &nbsp;
   <a href="#get-started">Start here</a>
@@ -76,7 +75,7 @@ Work in **MAP**, route model calls through **LLMGW**, and review a working branc
 
 <p align="center">
 <a href="https://github.com/inernoro/prd_agent/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/inernoro/prd_agent/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=26322B" alt="CI — latest main-branch workflow result" /></a>
-  <a href="https://github.com/inernoro/prd_agent/actions/workflows/cds.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/inernoro/prd_agent/cds.yml?branch=main&amp;style=flat-square&amp;label=CDS+tests&amp;labelColor=26322B" alt="CDS tests — latest main-branch workflow result" /></a>
+  <a href="https://github.com/inernoro/prd_agent/actions/workflows/cds.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/inernoro/prd_agent/cds.yml?branch=main&amp;style=flat-square&amp;label=CDS+smoke&amp;labelColor=26322B" alt="CDS smoke — latest main-branch workflow result" /></a>
   <a href="https://github.com/inernoro/prd_agent/actions/workflows/server-deploy.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/inernoro/prd_agent/server-deploy.yml?branch=main&amp;style=flat-square&amp;label=server+image&amp;labelColor=26322B" alt="server image — latest main-branch workflow result" /></a>
   <a href="https://github.com/inernoro/prd_agent/actions/workflows/branch-image.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/inernoro/prd_agent/branch-image.yml?branch=main&amp;style=flat-square&amp;label=branch+image&amp;labelColor=26322B" alt="branch image — latest main-branch workflow result" /></a>
 </p>
@@ -91,8 +90,6 @@ Work in **MAP**, route model calls through **LLMGW**, and review a working branc
 ## Get started
 
 **Use the workspace** · [Open MAP](https://map.ebcone.net/home), sign in, choose an agent, and describe one task.
-
-**Take it to the desktop** · [Download the latest release](https://github.com/inernoro/prd_agent/releases/latest) for macOS, Windows, or Linux.
 
 **Develop or self-host** · Follow the [developer reference](#developer-reference) below for local setup, module checks, and deployment entrypoints.
 
@@ -128,7 +125,7 @@ Use the existing launchers when developing with the local toolchains and configu
 ```bash
 ./quick.sh          # API + local LLM gateway serving
 ./quick.sh admin    # web console
-./quick.sh all      # API + gateway + web console + desktop
+./quick.sh all      # API + gateway + web console
 ```
 
 Windows:
@@ -138,7 +135,7 @@ Windows:
 .\quick.ps1 all
 ```
 
-The full desktop workflow uses the .NET, Node/pnpm, Rust, and Tauri development toolchains. Frontend packages use **pnpm**.
+Development uses the .NET and Node/pnpm toolchains. Frontend packages use **pnpm**.
 
 ### Build and check individual modules
 
@@ -156,13 +153,6 @@ pnpm install
 pnpm dev
 pnpm tsc --noEmit
 pnpm lint
-```
-
-Desktop, from `prd-desktop/`:
-
-```bash
-pnpm install
-pnpm tauri:dev
 ```
 
 The test command above selects the non-integration, non-manual suite. See [AGENTS.md](AGENTS.md) for scope-specific checks, CI requirements, and integration test rules.
@@ -218,7 +208,6 @@ Search the Toolbox by the task you need to finish. The [tool registry](prd-admin
 | :--- | :--- | :--- |
 | MAP backend | .NET API, product operations, and background workers | [prd-api](prd-api/) |
 | Web console | React interface for the workspace and administration | [prd-admin](prd-admin/) |
-| Desktop client | Tauri desktop application | [prd-desktop](prd-desktop/) |
 | LLM gateway | Model execution and request governance | [llmgw](llmgw/) |
 | Cloud Dev Suite | Branch builds, previews, and delivery records | [cds](cds/) |
 | Agent SDK sidecar | Supporting Agent SDK service | [claude-sdk-sidecar](claude-sdk-sidecar/) |

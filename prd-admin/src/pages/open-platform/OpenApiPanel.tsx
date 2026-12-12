@@ -270,7 +270,7 @@ function KeyDetailDrawer({ row, chatOptions, imageOptions, onClose, onSaved }: {
 
   const drawer = (
     <div className="fixed inset-0 z-[100] flex justify-end"
-      style={{ background: shown ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0)', transition: 'background 200ms' }}
+      style={{ background: shown ? 'var(--modal-overlay)' : 'rgba(0,0,0,0)', transition: 'background 200ms' }}
       onClick={onClose}>
       <div
         className="surface-tone-dark h-full bg-[#161618] border-l border-token-subtle flex flex-col"

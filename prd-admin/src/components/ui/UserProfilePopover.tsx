@@ -287,7 +287,7 @@ export function UserProfilePopover({
           side="right"
           align="start"
           sideOffset={8}
-          className="surface-popover rounded-[12px] p-3 w-[260px] z-[100] outline-none"
+          className="surface-popover rounded-lg p-3 w-[260px] z-[100] outline-none"
           onMouseEnter={handleContentMouseEnter}
           onMouseLeave={handleContentMouseLeave}
         >
@@ -309,7 +309,7 @@ export function UserProfilePopover({
               <div className="flex items-center gap-2.5">
                 {/* 头像（点击可修改） */}
                 <div
-                  className="relative h-10 w-10 rounded-[10px] overflow-hidden shrink-0 ring-1 ring-white/10 cursor-pointer group"
+                  className="relative h-10 w-10 rounded-lg overflow-hidden shrink-0 ring-1 ring-white/10 cursor-pointer group"
                   onClick={(e) => {
                     e.stopPropagation();
                     setOpen(false);
@@ -342,7 +342,7 @@ export function UserProfilePopover({
                       {profile.displayName}
                     </span>
                     <span
-                      className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-[4px]"
+                      className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded"
                       style={{
                         background: currentRole === 'ADMIN' ? 'rgba(99,102,241,0.12)' : 'rgba(59,130,246,0.12)',
                         border: `1px solid ${currentRole === 'ADMIN' ? 'rgba(99,102,241,0.25)' : 'rgba(59,130,246,0.25)'}`,
@@ -368,7 +368,7 @@ export function UserProfilePopover({
 
               {/* 创作统计（近30天） */}
               {(profile.totalImageCount > 0 || profile.totalRunCount > 0) && (
-                <div className="surface-inset flex items-center gap-3 px-2 py-1.5 rounded-[8px]">
+                <div className="surface-inset flex items-center gap-3 px-2 py-1.5 rounded-md">
                   <div className="flex items-center gap-1.5">
                     <Image size={12} className="text-token-accent" />
                     <span className="text-[11px] text-token-primary">
@@ -399,7 +399,7 @@ export function UserProfilePopover({
                     {profile.groups.slice(0, 5).map((g) => (
                       <div
                         key={g.groupId}
-                        className="surface-inset flex items-center justify-between px-2 py-1 rounded-[6px]"
+                        className="surface-inset flex items-center justify-between px-2 py-1 rounded"
                       >
                         <span className="text-[11px] truncate text-token-primary">
                           {g.name}
@@ -432,7 +432,7 @@ export function UserProfilePopover({
                       <button
                         key={a.appKey}
                         type="button"
-                        className="surface-inset flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] transition-opacity hover:opacity-90 cursor-pointer"
+                        className="surface-inset flex items-center gap-1 px-1.5 py-0.5 rounded transition-opacity hover:opacity-90 cursor-pointer"
                         onClick={(e) => {
                           e.stopPropagation();
                           setOpen(false);
@@ -456,7 +456,7 @@ export function UserProfilePopover({
                     {profile.defectStats && (
                       <button
                         type="button"
-                        className="surface-inset flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] transition-opacity hover:opacity-90 cursor-pointer"
+                        className="surface-inset flex items-center gap-1 px-1.5 py-0.5 rounded transition-opacity hover:opacity-90 cursor-pointer"
                         onClick={(e) => {
                           e.stopPropagation();
                           setOpen(false);
@@ -499,7 +499,7 @@ export function UserProfilePopover({
                       return (
                         <div
                           key={item.configType}
-                          className="surface-inset flex items-center gap-1 px-1.5 py-0.5 rounded-[4px]"
+                          className="surface-inset flex items-center gap-1 px-1.5 py-0.5 rounded"
                           title={`${typeConfig.label}：发布量/下载量`}
                         >
                           <span className="text-token-muted">{typeConfig.icon}</span>
@@ -523,7 +523,7 @@ export function UserProfilePopover({
                 <div className="pt-2 border-t border-token-subtle">
                   <button
                     type="button"
-                    className="flex items-center justify-between w-full px-2 py-1.5 rounded-[6px] text-[11px] text-token-secondary transition-colors hover-bg-soft"
+                    className="flex items-center justify-between w-full px-2 py-1.5 rounded text-[11px] text-token-secondary transition-colors hover-bg-soft"
                     onClick={(e) => {
                       e.stopPropagation();
                       if (!authz && !authzLoading) {
@@ -551,7 +551,7 @@ export function UserProfilePopover({
                           <div className="flex items-center justify-between">
                             <span className="text-[10px] text-token-muted">系统角色：</span>
                             <span
-                              className="text-[10px] font-medium px-1.5 py-0.5 rounded-[4px]"
+                              className="text-[10px] font-medium px-1.5 py-0.5 rounded"
                               style={{
                                 background: authz.effectiveSystemRoleKey && authz.effectiveSystemRoleKey !== 'none'
                                   ? 'rgba(99,102,241,0.12)'
@@ -633,7 +633,7 @@ export function UserProfilePopover({
               <div className="pt-2 border-t border-token-subtle">
                 <button
                   type="button"
-                  className="flex items-center gap-1.5 w-full px-2 py-1.5 rounded-[6px] text-[11px] text-token-secondary transition-colors hover-bg-soft"
+                  className="flex items-center gap-1.5 w-full px-2 py-1.5 rounded text-[11px] text-token-secondary transition-colors hover-bg-soft"
                   onClick={(e) => {
                     e.stopPropagation();
                     setOpen(false);

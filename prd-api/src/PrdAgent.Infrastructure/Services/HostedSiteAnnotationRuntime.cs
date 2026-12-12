@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using PrdAgent.Core.Models;
 
 namespace PrdAgent.Infrastructure.Services;
 
@@ -20,6 +21,23 @@ public static class HostedSiteAnnotationRuntime
     public static string Script => Runtime.Value;
 
     public static string Strip(string html) => ExistingRuntime.Replace(html, string.Empty);
+
+    public static string? PrepareVerifiedPackageReader(string html, IReadOnlyList<string> paths)
+    {
+        if (HostedSiteService.HasDeclarativeOnlyPolicy(html)) return null;
+        var payload = HostedSiteRevisionRules.StripSingleTrustedSystemCspEnvelope(html);
+        if (ReferenceEquals(payload, html)) return null;
+        try
+        {
+            if (!string.Equals(HostedSiteRevisionRules.HardenVerifiedPackageHtml(payload, paths), html, StringComparison.Ordinal))
+                return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+        return Inject(html);
+    }
 
     public static string Inject(string html)
     {

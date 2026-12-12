@@ -240,7 +240,7 @@ export function SubscriptionDetailDrawer({ entryId, onClose, onChanged }: Subscr
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end"
-      style={{ background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(8px)' }}
+      style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(8px)' }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="w-[480px] max-w-[92vw] h-full flex flex-col border-l border-l-token-subtle"
         style={{ background: 'linear-gradient(180deg, var(--glass-bg-start) 0%, var(--glass-bg-end) 100%)', backdropFilter: 'blur(40px) saturate(180%)', boxShadow: '-24px 0 48px -12px rgba(0,0,0,0.5)' }}>
@@ -248,7 +248,7 @@ export function SubscriptionDetailDrawer({ entryId, onClose, onChanged }: Subscr
         {/* 头部 */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-b-token-subtle" >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-[10px] flex items-center justify-center flex-shrink-0"
+            <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
               style={{ background: `rgba(${accent},0.1)`, border: `1px solid rgba(${accent},0.18)` }}>
               <Icon size={15} style={{ color: `rgba(${accent},0.9)` }} />
             </div>
@@ -262,7 +262,7 @@ export function SubscriptionDetailDrawer({ entryId, onClose, onChanged }: Subscr
             </div>
           </div>
           <button onClick={onClose}
-            className="w-7 h-7 rounded-[8px] flex items-center justify-center cursor-pointer hover-bg-soft transition-colors duration-200 flex-shrink-0"
+            className="w-7 h-7 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft transition-colors duration-200 flex-shrink-0"
             style={{ color: 'var(--text-muted)' }}>
             <X size={15} />
           </button>
@@ -280,7 +280,7 @@ export function SubscriptionDetailDrawer({ entryId, onClose, onChanged }: Subscr
         ) : (
           <div className="flex-1 overflow-y-auto">
             {/* 状态卡 */}
-            <div className="mx-5 mt-4 p-4 rounded-[12px] bg-token-nested border border-token-subtle"
+            <div className="mx-5 mt-4 p-4 rounded-lg bg-token-nested border border-token-subtle"
               >
               <div className="flex items-center justify-between mb-3">
                 <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>当前状态</span>
@@ -330,7 +330,7 @@ export function SubscriptionDetailDrawer({ entryId, onClose, onChanged }: Subscr
 
               {/* 错误信息 */}
               {data.entry.syncStatus === 'error' && data.entry.syncError && (
-                <div className="mt-3 px-2.5 py-1.5 rounded-[8px] text-[11px] break-all"
+                <div className="mt-3 px-2.5 py-1.5 rounded-md text-[11px] break-all"
                   style={{
                     background: 'rgba(239,68,68,0.08)',
                     border: '1px solid rgba(239,68,68,0.2)',
@@ -365,7 +365,7 @@ export function SubscriptionDetailDrawer({ entryId, onClose, onChanged }: Subscr
                 {intervalOptions.length === 0 ? '同步频率' : '调整同步间隔'}
               </p>
               {intervalOptions.length === 0 ? (
-                <div className="px-3 py-2 rounded-[8px] text-[11px] leading-[1.7] bg-token-nested"
+                <div className="px-3 py-2 rounded-md text-[11px] leading-[1.7] bg-token-nested"
                   style={{ border: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}>
                   每天自动同步一次，不可调整——一个目录几十篇文档，更快的频率会把 GitHub 的调用限额打满。
                   想立刻拿到最新内容，用上面的「立即同步」。
@@ -377,7 +377,7 @@ export function SubscriptionDetailDrawer({ entryId, onClose, onChanged }: Subscr
                   return (
                     <button key={m} onClick={() => handleIntervalChange(m)}
                       disabled={acting}
-                      className="flex-1 py-1.5 rounded-[8px] text-[11px] font-semibold cursor-pointer transition-all duration-200 disabled:opacity-50"
+                      className="flex-1 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer transition-all duration-200 disabled:opacity-50"
                       style={{
                         background: active ? `rgba(${accent},0.1)` : 'var(--nested-block-bg)',
                         border: active ? `1px solid rgba(${accent},0.25)` : '1px solid var(--border-subtle)',
@@ -401,7 +401,7 @@ export function SubscriptionDetailDrawer({ entryId, onClose, onChanged }: Subscr
               </div>
               {data.logs.length === 0 ? (
                 <div className="text-center py-8 bg-token-nested"
-                  style={{ border: '1px dashed var(--border-subtle)', borderRadius: '10px' }}>
+                  style={{ border: '1px dashed var(--border-subtle)', borderRadius: 'var(--radius-control)' }}>
                   <Clock size={20} className="mx-auto mb-2" style={{ color: 'var(--text-muted)' }} />
                   <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     暂无变化记录

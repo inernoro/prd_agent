@@ -312,6 +312,22 @@ describe('顶部关联文档', () => {
       expect(parentEscape).toHaveBeenCalledTimes(1);
     } finally { document.removeEventListener('keydown', parentEscape, true); }
   });
+  it('关联里有视频时，标题旁固定「看视频」，点了直接打开那个视频；计数含所属合集', async () => {
+    vi.mocked(getRelatedDocuments).mockResolvedValue({ success: true, data: { ...data, items: [...data.items, { id: 'v', title: '讲解视频', isVideo: true, href: '/web-pages?openSite=v' }] }, error: null });
+    vi.mocked(getCollectionContexts).mockResolvedValue({ success: true, data: { items: [makeContext('q4', 0)], total: 1, totalContexts: 1, page: 1, pageSize: 1 }, error: null });
+    const navigate = vi.fn();
+    await act(async () => root.render(<RelatedDocumentsBar siteId="a" variant="toolbar" collectionNavigation onNavigate={navigate} />));
+    const pin = container.querySelector<HTMLElement>('.related-video-pin');
+    expect(pin?.textContent).toContain('看视频');
+    await act(async () => pin!.click());
+    expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ id: 'v' }));
+    // 两份关联文档 + 一个所属合集
+    expect(container.querySelector('.related-trigger .related-count')?.textContent).toBe('3');
+  });
+  it('没有关联视频时不出「看视频」', async () => {
+    await act(async () => root.render(<RelatedDocumentsBar siteId="a" variant="toolbar" onNavigate={vi.fn()} />));
+    expect(container.querySelector('.related-video-pin')).toBeNull();
+  });
   it('列表关联标记先展示摘要，点击才读取完整关联与预览', async () => {
     await act(async () => root.render(<RelatedDocumentsBar siteId="a" variant="badge" summary={{ count: 1, isMain: true, mainTitle: '总体方案', titles: ['技术设计'] }} />));
     expect(getRelatedDocuments).not.toHaveBeenCalled();

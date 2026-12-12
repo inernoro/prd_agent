@@ -6,6 +6,7 @@ const previewSource = readFileSync(path.resolve(__dirname, 'SitePreviewModal.tsx
 const reviewStyles = readFileSync(path.resolve(__dirname, '../../styles/hosted-review-workbench.css'), 'utf8');
 const editPanelSource = readFileSync(path.resolve(__dirname, 'SiteEditPanel.tsx'), 'utf8')
   + readFileSync(path.resolve(__dirname, 'workbench/useSiteEditSession.ts'), 'utf8');
+const uploadSource = readFileSync(new URL('./upload/UploadSiteDialog.tsx', import.meta.url), 'utf8');
 const pageSource = readFileSync(path.resolve(__dirname, '../../pages/WebPagesPage.tsx'), 'utf8');
 const cardSource = readFileSync(path.resolve(__dirname, 'SiteCard.tsx'), 'utf8');
 const cardActionsSource = readFileSync(path.resolve(__dirname, 'SiteCardActions.tsx'), 'utf8');
@@ -25,9 +26,9 @@ describe('mobile web hosting layout', () => {
     expect(previewSource).toContain('<ReviewToolbarControls');
     expect(reviewStyles).toMatch(/\.related-trigger\s*\{[^}]*min-width:\s*44px; min-height:\s*44px/);
     expect(reviewStyles).toMatch(/\.share-more-menu\[data-theme\] \.share-topbar-btn\s*\{ min-height:\s*44px/);
-    // 2026-09-24：「帮我修改」进生成工作台，版本记录作为那里的对话显示，预览顶栏只留一个入口。
-    expect(previewSource).toContain('帮我修改');
-    expect(previewSource).toContain('onClick={onEditInWorkbench}');
+    // 2026-12-07：不允许在网页详情里修改网页，「帮我修改」只留在列表的更多菜单
+    expect(previewSource).not.toContain('帮我修改');
+    expect(previewSource).toContain('<AskHeaderButton');
   });
 
   it('keeps the functional page controls at least 44px on mobile', () => {
@@ -36,7 +37,7 @@ describe('mobile web hosting layout', () => {
     expect(cardActionsSource).toContain('max-sm:w-11 max-sm:min-w-11');
     expect(editPanelSource).not.toContain('aria-label="页面修改执行器"');
     expect(pageSource).toContain('className="min-h-11 w-full pl-9');
-    expect(pageSource).toContain('className="h-11 px-3 rounded-[12px]');
+    expect(pageSource).toContain('className="h-11 px-3 rounded-lg');
     expect(appShellSource).toContain("gridTemplateColumns: '44px minmax(0, 1fr) 92px'");
     expect(appShellSource.match(/className="(?:relative )?h-11 w-11 shrink-0/g)?.length).toBeGreaterThanOrEqual(2);
     expect(changelogBellSource).toContain("compact ? 'h-11 w-11 shrink-0'");
@@ -76,14 +77,13 @@ describe('mobile web hosting layout', () => {
   });
 
   it('keeps generation directly discoverable on touch navigation without hiding upload', () => {
-    expect(pageSource).toContain('<MobileFab onClick={openGenerateDialog} icon={Sparkles} label="生成网页" />');
+    expect(pageSource).toContain('<MobileFab onClick={openQuickCreation} icon={Sparkles} label="生成" tourId="webpages-mobile-generate" />');
     expect(pageSource).toContain('data-tour-id="webpages-mobile-upload"');
     expect(pageSource).toContain('aria-label="上传网页"');
-    expect(pageSource).toContain('className="h-11 w-11 rounded-[12px] inline-flex items-center justify-center shrink-0"');
+    expect(pageSource).toContain('className="h-11 w-11 rounded-lg inline-flex items-center justify-center shrink-0"');
     expect(pageSource).not.toContain('aria-label="网页托管快捷操作"');
-    expect(pageSource).toContain('!isEdit && !file && !saving');
-    expect(pageSource).toContain('data-tour-id="webpages-knowledge-generate"');
-    expect(pageSource).toContain('onClick={onGenerate}');
+    expect(uploadSource).toContain('data-tour-id="webpages-knowledge-generate"');
+    expect(uploadSource).toContain('onClick={onGenerate}');
     expect(dialogSource).toContain('zIndex: zIndex ?? 100');
   });
 
@@ -93,5 +93,14 @@ describe('mobile web hosting layout', () => {
     expect(previewSource).toContain('aria-labelledby="site-preview-dialog-title"');
     expect(previewSource).toContain("e.key !== 'Tab'");
     expect(previewSource).toContain('previouslyFocused?.focus()');
+  });
+});
+
+describe('网页卡片菜单在浅色下不透底', () => {
+  it('浅色菜单底用实底，不用只有几个百分点不透明的输入框底色', () => {
+    const toolbar = readFileSync(path.resolve(__dirname, 'web-hosting-toolbar.css'), 'utf8');
+    const light = toolbar.match(/\[data-theme='light'\] \.surface-popover\.web-hosting-card-menu \{([^}]*)\}/)?.[1] ?? '';
+    expect(light).toContain('background: var(--panel-solid)');
+    expect(light).not.toContain('--bg-input');
   });
 });

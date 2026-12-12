@@ -1,3 +1,7 @@
+export function isHotfixBranch(branch: string): boolean {
+  return /(?:^|\/)hotfix(?:\/|-)/i.test(branch);
+}
+
 export interface ReleaseConflictCheck {
   projectId: string;
   mainSha: string;
@@ -18,6 +22,7 @@ export interface ReleaseAuthorization {
   branchName: string;
   kind: 'single' | 'debug';
   action: 'release' | 'rollback';
+  productionHotfix?: boolean;
   rollbackReleaseId?: string;
   deploymentVersionId?: string;
   candidateSha: string;
@@ -45,7 +50,7 @@ export interface ReleaseAuthorization {
 /** Read model for a single approval link; does not grant access by itself. */
 export interface ReleaseApprovalDetail {
   authorization: Pick<ReleaseAuthorization, 'id' | 'projectId' | 'targetId' | 'branchId' | 'branchName' | 'kind' | 'action'
-    | 'rollbackReleaseId' | 'deploymentVersionId' | 'candidateSha' | 'mainSha' | 'allowedPaths' | 'requestedBy' | 'scheduledJobId'
+    | 'rollbackReleaseId' | 'deploymentVersionId' | 'candidateSha' | 'mainSha' | 'allowedPaths' | 'requestedBy' | 'scheduledJobId' | 'productionHotfix'
     | 'reason' | 'expiresAt' | 'status' | 'decidedBy' | 'decidedAt' | 'decisionReason' | 'consumedBy' | 'decisions'>;
   target: { name: string; environment?: string };
   viewer: { applicant: boolean; mayReview: boolean; mayReapply: boolean };

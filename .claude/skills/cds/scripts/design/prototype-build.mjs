@@ -15,9 +15,12 @@
 //                                       （例如懒加载的其他页签）。占位不是设计改动，不进源码差异
 //     "shared": "cds/src/shared",       @shared 别名（可选）
 //     "skipPreloads": ["@/pages/X"],    原型用不到的正式预加载（可选）
+//     "lazyPlaceholders": ["src/app/navRegistry.tsx"],   这些正式文件里的动态导入换成空页面（可选）。路由登记表会引到全站页面，单文件原型装不下
+//     "omitAssets": ["src/assets/agent-card-art/"],      这些目录的素材换成透明图（可选），只用于和本次画面无关的大图
 //     "shellFile": "src/components/layout/AppShell.tsx",
 //     "title": "原型标题"
 //   }
+// 样式按正式前端的 Tailwind 版本处理：有 tailwind.config.js 用 v3（cds/web），依赖里有 @tailwindcss/vite 用 v4（prd-admin）。
 // 输出 <稿件目录>/dist/index.html，单文件内联。head 里写构建指纹 <meta name="cds-prototype-build" content='{...}'>，
 // 门禁 G-10 用它判定原型是不是由正式前端构建的。
 import { createHash } from 'node:crypto';
@@ -62,27 +65,71 @@ for (const [from, to] of Object.entries(config.stubs ?? {})) {
   overrides.set(real, file);
 }
 const draftRoot = posix(draft) + '/';
+const productOf = new Map([...overrides].map(([real, file]) => [posix(file), real]));
 const added = Object.entries(config.added ?? {}).map(([from, to]) => [posix(path.join(web, from)), path.join(draft, to)]);
 const shell = path.join(web, config.shellFile ?? 'src/components/layout/AppShell.tsx');
 
 const require = createRequire(path.join(web, 'package.json'));
 const { build } = await import(pathToFileURL(path.join(web, 'node_modules', 'vite', 'dist', 'node', 'index.js')));
-const tw = require('tailwindcss');
-const autoprefixer = require('autoprefixer');
 const reactPlugin = require('@vitejs/plugin-react');
 const react = reactPlugin.default ?? reactPlugin;
-const tailwindConfig = require('tailwindcss/loadConfig')(path.join(web, 'tailwind.config.js'));
+/* Tailwind v3 走 postcss 配置，v4 走正式前端同一个 vite 插件 */
+const tailwindV3 = existsSync(path.join(web, 'tailwind.config.js'));
+let tailwindV4 = [], postcss;
+if (tailwindV3) {
+  const tailwindConfig = require('tailwindcss/loadConfig')(path.join(web, 'tailwind.config.js'));
+  postcss = { plugins: [
+    require('tailwindcss')({ ...tailwindConfig, content: [path.join(web, 'src/**/*.{ts,tsx}'), path.join(draft, 'src/**/*.{ts,tsx}')].map(posix) }),
+    require('autoprefixer')(),
+  ] };
+} else {
+  const entry = path.join(web, 'node_modules', '@tailwindcss', 'vite', 'dist', 'index.mjs');
+  if (!existsSync(entry)) fail(`${web} 既没有 tailwind.config.js，也没有 @tailwindcss/vite，无法按正式前端处理样式`);
+  /* v4 只扫描正式前端目录，稿件在外面：稿件里新写的类要登记成来源，否则不报错也不生成，布局会静默塌掉 */
+  const sources = `
+@source ${JSON.stringify(posix(path.join(draft, 'src')) + '/**/*.{ts,tsx}')};
+`;
+  tailwindV4 = [{ name: 'cds-design-tailwind-source', enforce: 'pre',
+    transform: (code, id) => id.split('?')[0].endsWith('.css') && /@import\s+['"]tailwindcss['"]/.test(code) ? code + sources : undefined,
+  }, (await import(pathToFileURL(entry).href)).default()];
+}
+const lazyPlaceholders = new Set((config.lazyPlaceholders ?? []).map(file => posix(path.join(web, file))));
+const omitAssets = (config.omitAssets ?? []).map(dir => posix(path.join(web, dir)));
+for (const file of [...lazyPlaceholders, ...omitAssets]) if (!existsSync(file)) fail(`lazyPlaceholders / omitAssets 里的正式路径不存在：${file}`);
+const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const result = await build({
   configFile: false, root: web, publicDir: false,
-  plugins: [react(), {
+  plugins: [...tailwindV4, react(), {
+    name: 'cds-design-trim', enforce: 'pre',
+    load(id) {
+      const file = posix(id.split('?')[0]);
+      if (omitAssets.some(prefix => file.startsWith(prefix)) && /\.(png|jpe?g|webp|gif|svg|avif)$/i.test(file)) return `export default ${JSON.stringify(PIXEL)}`;
+    },
+    transform(code, id) {
+      /* 登记表可能同时是 overrides 里的改动副本：按它对应的正式文件判断 */
+      const file = posix(id.split('?')[0]);
+      /* 样式里的 url() 由 vite 直接内联，不经过 load：在这里换掉 */
+      if (omitAssets.length && file.endsWith('.css')) return code.replace(/url\((['"]?)(\.{1,2}\/[^'")]+)\1\)/g, (all, _quote, ref) =>
+        omitAssets.some(prefix => posix(path.resolve(path.dirname(file), ref)).startsWith(prefix)) ? `url(${PIXEL})` : all);
+      if (!lazyPlaceholders.has(productOf.get(file) ?? file)) return;
+      return code.replace(/\bimport\(\s*(['"])[^'"]+\1\s*\)/g, 'Promise.resolve(new Proxy({}, { get: (_, key) => key === "then" ? undefined : () => null }))');
+    },
+  }, {
     name: 'cds-design-overrides', enforce: 'pre',
     async resolveId(source, importer, options) {
       if (source.endsWith('?real')) return this.resolve(source.slice(0, -5), importer, { ...options, skipSelf: true });
-      /* 稿件新增的正式文件按正式路径引用（别名先于插件生效，这里可能已是绝对路径） */
-      const wanted = posix(source.startsWith('@/') ? path.join(web, 'src', source.slice(2)) : source);
+      /* 改动副本可以是正式文件的原样拷贝：它里面的相对导入（./design-ui、../../../../src/shared/…）按它在正式代码里的位置解析，
+       * 新增文件按 added 里登记的正式位置解析；这样副本和正式文件的差异就只有设计改动 */
+      const asProduct = importer && (productOf.get(posix(importer))
+        ?? added.map(([prefix, target]) => posix(importer) === posix(target) ? prefix
+          : posix(importer).startsWith(posix(target) + '/') ? prefix + posix(importer).slice(posix(target).length + 1) : undefined).find(Boolean));
+      /* 稿件新增的正式文件按正式路径引用：别名（别名先于插件生效，这里可能已是绝对路径）或相对路径（按导入方的正式位置算） */
+      const base = asProduct ?? importer;
+      const wanted = posix(source.startsWith('@/') ? path.join(web, 'src', source.slice(2))
+        : source.startsWith('.') && base ? path.resolve(path.dirname(base), source) : source);
       for (const [prefix, target] of added) {
-        /* 键是单个文件：整条引用（不带或带扩展名）对上就指到那个文件 */
-        if (/\.[cm]?[jt]sx?$/.test(prefix)) {
+        /* 键是单个文件（有扩展名）：整条引用（不带或带扩展名）对上就指到那个文件 */
+        if (/\.[A-Za-z0-9]+$/.test(path.posix.basename(prefix))) {
           if ([wanted, wanted + '.ts', wanted + '.tsx'].includes(prefix) && existsSync(target)) return target;
           continue;
         }
@@ -91,10 +138,10 @@ const result = await build({
         if (!name) continue;
         for (const ext of ['', '.tsx', '.ts']) { const file = path.join(target, name + ext); if (existsSync(file) && !existsSync(wanted + ext)) return file; }
       }
-      /* 改动副本放在稿件目录里，里面的裸包导入（react、devicon/... 等）按正式前端的依赖解析 */
-      if (importer && posix(importer).startsWith(draftRoot) && !/^[./\\]|^@\//.test(source) && !/^[A-Za-z]:/.test(source))
+      /* 稿件目录里的裸包导入（react、devicon/... 等）按正式前端的依赖解析 */
+      if (!asProduct && importer && posix(importer).startsWith(draftRoot) && !/^[./\\]|^@\//.test(source) && !/^[A-Za-z]:/.test(source))
         return this.resolve(source, path.join(web, 'src', '__draft_import__.ts'), { ...options, skipSelf: true });
-      const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+      const resolved = await this.resolve(source, asProduct ?? importer, { ...options, skipSelf: true });
       if (!resolved) return null;
       const target = overrides.get(posix(resolved.id.split('?')[0]));
       return target && posix(importer ?? '') !== posix(target) ? target : resolved;
@@ -110,12 +157,11 @@ const result = await build({
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   resolve: {
     alias: { ...(config.shared ? { '@shared': path.join(checkout, config.shared) } : {}), '@': path.join(web, 'src') },
-    dedupe: ['react', 'react-dom', 'react-router-dom', 'lucide-react', 'marked'],
+    /* 只合并正式前端直接装了的包：没装的（例如 prd-admin 的 marked 只是 mermaid 的依赖）从根目录解析不到 */
+    dedupe: ['react', 'react-dom', 'react-router-dom', 'lucide-react', 'marked'].filter(name => existsSync(path.join(web, 'node_modules', name))),
   },
-  css: { postcss: { plugins: [
-    tw({ ...tailwindConfig, content: [path.join(web, 'src/**/*.{ts,tsx}'), path.join(draft, 'src/**/*.{ts,tsx}')].map(posix) }),
-    autoprefixer(),
-  ] } },
+  /* v4 由 vite 插件处理；给空的 postcss 配置，免得 vite 去稿件目录上层找 */
+  css: { postcss: postcss ?? { plugins: [] } },
   build: {
     write: false,
     lib: { entry: path.join(draft, config.entry ?? 'src/main.tsx'), name: 'CdsDesignPrototype', formats: ['iife'], fileName: 'prototype' },

@@ -108,10 +108,10 @@ describe('audit workflow wires the exemption in', () => {
     expect(pushPaths).toContain('cds/scripts/resolve-audit-exemption.mjs');
   });
 
-  // 本文件自己也得跑得到。cds.yml 的 paths filter 只覆盖 cds/**，
+  // 本文件自己也得跑得到。全量用例由 ci.yml 的 cds-build 跑，它的 paths filter 默认只覆盖 cds/**，
   // 只改 cds-external-port-audit.yml（比如把四个豁免开关全删掉）的 PR 会整个跳过测试 job。
   it('is actually run by CI when only the audited workflow changes', () => {
-    const ci = readFileSync(new URL('../../../.github/workflows/cds.yml', import.meta.url), 'utf8');
+    const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     expect(ci, 'cds CI 的 paths filter 必须覆盖被守的巡检工作流，否则只改它的 PR 不跑这些守卫')
       .toContain('.github/workflows/cds-external-port-audit.yml');
   });

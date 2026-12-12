@@ -2,7 +2,7 @@ import { cn } from '@/lib/cn';
 import { glassPanel } from '@/lib/glassStyles';
 
 export function selectSizeClass(uiSize: 'sm' | 'md') {
-  return uiSize === 'sm' ? 'h-9 rounded-[12px] text-sm' : 'h-10 rounded-[14px] text-[13px]';
+  return uiSize === 'sm' ? 'h-9 rounded-lg text-sm' : 'h-10 rounded-xl text-[13px]';
 }
 
 export function selectPaddingLeft(hasLeftIcon: boolean) {
@@ -37,7 +37,7 @@ export const selectTriggerStyle: React.CSSProperties = {
   textOverflow: 'ellipsis',
 };
 
-export const selectContentClass = 'z-[120] rounded-[14px] overflow-hidden';
+export const selectContentClass = 'z-[120] rounded-xl overflow-hidden';
 
 export const selectContentStyle: React.CSSProperties = {
   ...glassPanel,
@@ -53,7 +53,7 @@ export const selectViewportStyle: React.CSSProperties = {
 };
 
 export const selectItemClass = cn(
-  'px-3 py-2 rounded-[8px] text-sm cursor-pointer outline-none whitespace-nowrap',
+  'px-3 py-2 rounded-md text-sm cursor-pointer outline-none whitespace-nowrap',
   'hover-bg-soft',
   'focus:bg-token-nested',
   'data-[highlighted]:bg-token-nested',

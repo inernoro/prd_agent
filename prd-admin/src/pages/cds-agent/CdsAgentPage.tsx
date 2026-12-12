@@ -1,3 +1,6 @@
+import { PageHeader } from '@/components/design/PageHeader';
+import { SegmentPills } from '@/components/design/SegmentPills';
+import { Button } from '@/components/design/Button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, CalendarClock, Copy, Cpu, Download, FileSearch, FileText, GitCompare, GitPullRequest, Globe2, KeyRound, ListChecks, MessageSquare, MousePointerClick, Network, PauseCircle, Play, Plus, RefreshCw, Route, Search, Send, Server, ShieldCheck, Square, Terminal, UserCheck } from 'lucide-react';
 
@@ -783,11 +786,11 @@ function EventBody({ event }: { event: InfraAgentEventView }) {
     return (
       <div className="mt-2 space-y-2">
         <div className="flex flex-wrap gap-2 text-xs">
-          <span className="rounded bg-token-nested px-2 py-1 text-white/70">{String(payload.toolName ?? 'tool')}</span>
-          <span className="rounded bg-token-nested px-2 py-1 text-white/55">{String(payload.risk ?? 'readonly')}</span>
-          <span className="rounded bg-token-nested px-2 py-1 text-white/55">{String(payload.status ?? 'pending')}</span>
+          <span className="rounded bg-token-nested px-2 py-1 text-token-secondary">{String(payload.toolName ?? 'tool')}</span>
+          <span className="rounded bg-token-nested px-2 py-1 text-token-muted">{String(payload.risk ?? 'readonly')}</span>
+          <span className="rounded bg-token-nested px-2 py-1 text-token-muted">{String(payload.status ?? 'pending')}</span>
         </div>
-        <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-white/62">{String(payload.argsSummary ?? '{}')}</pre>
+        <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-token-secondary">{String(payload.argsSummary ?? '{}')}</pre>
       </div>
     );
   }
@@ -798,10 +801,10 @@ function EventBody({ event }: { event: InfraAgentEventView }) {
       const files = detail.files.map((item) => String(item));
       return (
         <div className="mt-2 space-y-2 text-xs">
-          <div className="inline-flex rounded bg-token-nested px-2 py-1 text-white/70">
+          <div className="inline-flex rounded bg-token-nested px-2 py-1 text-token-secondary">
             文件树: {files.length} 个文件{detail.truncated ? '，已截断' : ''}
           </div>
-          <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words rounded bg-black/25 p-2 text-white/68">{files.join('\n')}</pre>
+          <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words rounded bg-token-nested p-2 text-token-secondary">{files.join('\n')}</pre>
         </div>
       );
     }
@@ -813,18 +816,18 @@ function EventBody({ event }: { event: InfraAgentEventView }) {
         <div className="mt-2 space-y-2 text-xs">
           {'branch' in detail && (
             <div className="flex flex-wrap gap-2">
-              <span className="rounded bg-token-nested px-2 py-1 text-white/70">branch: {String(detail.branch ?? 'unknown')}</span>
-              <span className="rounded bg-token-nested px-2 py-1 text-white/70">commit: {String(detail.commit ?? 'unknown')}</span>
+              <span className="rounded bg-token-nested px-2 py-1 text-token-secondary">branch: {String(detail.branch ?? 'unknown')}</span>
+              <span className="rounded bg-token-nested px-2 py-1 text-token-secondary">commit: {String(detail.commit ?? 'unknown')}</span>
             </div>
           )}
           {typeof detail.status === 'string' && detail.status && (
-            <pre className="max-h-[180px] overflow-auto whitespace-pre-wrap break-words rounded bg-black/25 p-2 text-white/68">{detail.status}</pre>
+            <pre className="max-h-[180px] overflow-auto whitespace-pre-wrap break-words rounded bg-token-nested p-2 text-token-secondary">{detail.status}</pre>
           )}
           {diffStatSummary && (
-            <pre className="max-h-[180px] overflow-auto whitespace-pre-wrap break-words rounded bg-black/25 p-2 text-white/68">{diffStatSummary}</pre>
+            <pre className="max-h-[180px] overflow-auto whitespace-pre-wrap break-words rounded bg-token-nested p-2 text-token-secondary">{diffStatSummary}</pre>
           )}
           {diffText && (
-            <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words rounded bg-black/25 p-2 text-white/68">{diffText}</pre>
+            <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words rounded bg-token-nested p-2 text-token-secondary">{diffText}</pre>
           )}
         </div>
       );
@@ -832,12 +835,12 @@ function EventBody({ event }: { event: InfraAgentEventView }) {
     if (detail && ('exitCode' in detail || 'stdout' in detail || 'stderr' in detail)) {
       return (
         <div className="mt-2 space-y-2 text-xs">
-          <div className="inline-flex rounded bg-token-nested px-2 py-1 text-white/70">exitCode: {String(detail.exitCode ?? 'unknown')}</div>
+          <div className="inline-flex rounded bg-token-nested px-2 py-1 text-token-secondary">exitCode: {String(detail.exitCode ?? 'unknown')}</div>
           {typeof detail.stdout === 'string' && detail.stdout && (
-            <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-words rounded bg-black/25 p-2 text-white/68">{detail.stdout}</pre>
+            <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-words rounded bg-token-nested p-2 text-token-secondary">{detail.stdout}</pre>
           )}
           {typeof detail.stderr === 'string' && detail.stderr && (
-            <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-words rounded bg-red-950/30 p-2 text-[color:var(--accent-fg-danger)]">{detail.stderr}</pre>
+            <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-words rounded bg-token-nested p-2 text-[color:var(--accent-fg-danger)]">{detail.stderr}</pre>
           )}
         </div>
       );
@@ -849,24 +852,24 @@ function EventBody({ event }: { event: InfraAgentEventView }) {
       return (
         <div className="mt-2 space-y-2 text-xs">
           <div className="flex flex-wrap gap-2">
-            {'title' in state && <span className="rounded bg-token-nested px-2 py-1 text-white/70">title: {String(state.title ?? 'unknown')}</span>}
-            {'url' in state && <span className="rounded bg-token-nested px-2 py-1 text-white/70 break-all">url: {String(state.url ?? '')}</span>}
+            {'title' in state && <span className="rounded bg-token-nested px-2 py-1 text-token-secondary">title: {String(state.title ?? 'unknown')}</span>}
+            {'url' in state && <span className="rounded bg-token-nested px-2 py-1 text-token-secondary break-all">url: {String(state.url ?? '')}</span>}
           </div>
           {typeof state.domTree === 'string' && state.domTree && (
-            <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words rounded bg-black/25 p-2 text-white/68">{state.domTree}</pre>
+            <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words rounded bg-token-nested p-2 text-token-secondary">{state.domTree}</pre>
           )}
           {Array.isArray(state.consoleErrors) && state.consoleErrors.length > 0 && (
-            <pre className="max-h-[180px] overflow-auto whitespace-pre-wrap break-words rounded bg-red-950/30 p-2 text-[color:var(--accent-fg-danger)]">{JSON.stringify(state.consoleErrors, null, 2)}</pre>
+            <pre className="max-h-[180px] overflow-auto whitespace-pre-wrap break-words rounded bg-token-nested p-2 text-[color:var(--accent-fg-danger)]">{JSON.stringify(state.consoleErrors, null, 2)}</pre>
           )}
           {Array.isArray(state.networkErrors) && state.networkErrors.length > 0 && (
-            <pre className="max-h-[180px] overflow-auto whitespace-pre-wrap break-words rounded bg-red-950/30 p-2 text-[color:var(--accent-fg-danger)]">{JSON.stringify(state.networkErrors, null, 2)}</pre>
+            <pre className="max-h-[180px] overflow-auto whitespace-pre-wrap break-words rounded bg-token-nested p-2 text-[color:var(--accent-fg-danger)]">{JSON.stringify(state.networkErrors, null, 2)}</pre>
           )}
         </div>
       );
     }
   }
 
-  return <pre className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-white/62">{renderPayload(event)}</pre>;
+  return <pre className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-token-secondary">{renderPayload(event)}</pre>;
 }
 
 function assistantTextFromEvents(items: InfraAgentEventView[]): string {
@@ -2114,31 +2117,31 @@ export default function CdsAgentPage() {
   ];
 
   const executionRunway = (
-    <section className="rounded-xl px-4 py-3" style={{ background: '#111827', border: '1px solid rgba(148,163,184,0.18)' }}>
+    <section className="rounded-xl px-4 py-3" style={{ background: '#111827', border: '1px solid transparent' }}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="inline-flex items-center gap-2 text-sm font-semibold text-white/78">
+          <div className="inline-flex items-center gap-2 text-sm font-semibold text-token-secondary">
             <Route size={15} />
             执行链路
           </div>
-          <div className="mt-1 text-xs leading-relaxed text-white/55">
+          <div className="mt-1 text-xs leading-relaxed text-token-muted">
             从任务、runtime、沙箱到 PR/证据包的完整状态，避免用户只看到一堆日志却不知道 Agent 现在卡在哪。
           </div>
         </div>
         <div className="flex flex-wrap gap-2 text-xs">
-          <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 text-white/58" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.07)' }}>
+          <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 text-token-muted" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
             <KeyRound size={12} /> {activeConnection?.status === 'active' ? '连接已授权' : '连接待确认'}
           </span>
-          <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 text-white/58" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.07)' }}>
+          <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 text-token-muted" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
             <Network size={12} /> {networkPolicyLabel(activeRuntimeProfile?.networkPolicy)}
           </span>
-          <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 text-white/58" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.07)' }}>
+          <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 text-token-muted" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
             <ShieldCheck size={12} /> {activeSession?.toolPolicy ?? draft.toolPolicy}
           </span>
         </div>
       </div>
       <div className="relative mt-3">
-        <div className="absolute left-8 right-8 top-[47px] hidden h-px bg-slate-700/80 xl:block" />
+        <div className="absolute left-8 right-8 top-[47px] hidden h-px bg-token-muted xl:block" />
         <div className="relative grid gap-2 md:grid-cols-2 xl:grid-cols-4">
           {runwaySteps.map((step, index) => {
             const Icon = step.icon;
@@ -2149,26 +2152,26 @@ export default function CdsAgentPage() {
                 key={step.label}
                 className="relative min-h-[100px] min-w-0 overflow-hidden rounded-lg p-3"
                 style={{
-                  background: isPass ? 'rgba(34,197,94,0.08)' : isWarn ? 'rgba(245,158,11,0.1)' : 'rgba(15,23,42,0.92)',
-                  border: isPass ? '1px solid rgba(34,197,94,0.28)' : isWarn ? '1px solid rgba(245,158,11,0.32)' : '1px solid rgba(148,163,184,0.14)',
+                  background: isPass ? 'rgba(34,197,94,0.08)' : isWarn ? 'rgba(245,158,11,0.1)' : 'var(--nested-block-bg)',
+                  border: isPass ? '1px solid transparent' : isWarn ? '1px solid transparent' : '1px solid transparent',
                 }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-white/55">{step.label}</span>
+                  <span className="text-xs font-semibold text-token-muted">{step.label}</span>
                   <span
                     className="inline-flex h-7 w-7 items-center justify-center rounded-md"
-                    style={{ background: isPass ? 'rgba(34,197,94,0.13)' : isWarn ? 'rgba(245,158,11,0.16)' : 'rgba(148,163,184,0.08)' }}
+                    style={{ background: isPass ? 'rgba(34,197,94,0.13)' : isWarn ? 'rgba(245,158,11,0.16)' : 'var(--nested-block-bg)' }}
                   >
-                    <Icon size={14} className={isPass ? 'text-emerald-300/85' : isWarn ? 'text-amber-200/85' : 'text-white/55'} />
+                    <Icon size={14} className={isPass ? 'text-[color:var(--accent-fg-success)]' : isWarn ? 'text-[color:var(--accent-fg-amber)]' : 'text-token-muted'} />
                   </span>
                 </div>
                 <div className="mt-2 flex items-center gap-2">
-                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold" style={{ background: isPass ? 'rgba(34,197,94,0.2)' : isWarn ? 'rgba(245,158,11,0.2)' : 'rgba(148,163,184,0.12)', color: isPass ? 'rgba(134,239,172,0.95)' : isWarn ? 'rgba(253,230,138,0.95)' : 'rgba(148,163,184,0.9)' }}>
+                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold" style={{ background: isPass ? 'rgba(34,197,94,0.2)' : isWarn ? 'rgba(245,158,11,0.2)' : 'var(--nested-block-bg)', color: isPass ? 'var(--accent-fg-success)' : isWarn ? 'var(--accent-fg-amber)' : 'var(--nested-block-bg)' }}>
                     {index + 1}
                   </span>
-                  <div className="min-w-0 truncate text-sm font-semibold text-white/82">{step.value}</div>
+                  <div className="min-w-0 truncate text-sm font-semibold text-token-primary">{step.value}</div>
                 </div>
-                <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-white/55">{step.detail}</div>
+                <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-token-muted">{step.detail}</div>
               </div>
             );
           })}
@@ -2181,37 +2184,37 @@ export default function CdsAgentPage() {
             ? 'rgba(20,83,45,0.18)'
             : 'rgba(113,63,18,0.18)',
           border: runtimeDiagnostics.commercialState === 'commercial-ready'
-            ? '1px solid rgba(34,197,94,0.24)'
-            : '1px solid rgba(245,158,11,0.22)',
+            ? '1px solid transparent'
+            : '1px solid transparent',
         }}
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-white/55">
+            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-token-muted">
               <ListChecks size={13} />
               当前执行面板
             </div>
-            <div className="mt-1 text-sm font-semibold text-white/84">
+            <div className="mt-1 text-sm font-semibold text-token-primary">
               {runtimeDiagnostics.commercialState === 'commercial-ready'
                 ? '商业级门禁已通过'
                 : `${runtimeDiagnostics.commercialBlockingCode || 'Gate'} 阻塞`}
             </div>
-            <div className="mt-1 max-w-5xl text-xs leading-relaxed text-white/58">
+            <div className="mt-1 max-w-5xl text-xs leading-relaxed text-token-muted">
               {runtimeDiagnostics.commercialNextAction}
             </div>
-            <div className="mt-2 max-w-5xl rounded-md px-2 py-1.5 text-xs leading-relaxed text-white/62" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.07)' }}>
+            <div className="mt-2 max-w-5xl rounded-md px-2 py-1.5 text-xs leading-relaxed text-token-secondary" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
               {runtimeDiagnostics.commercialDeploymentAdvice}
             </div>
             {(runtimeDiagnostics.executionNextStepEta || runtimeDiagnostics.executionTimeSinkAdvice) && (
               <div className="mt-2 grid gap-2 md:grid-cols-2">
                 {runtimeDiagnostics.executionNextStepEta && (
-                  <div className="rounded-md px-2 py-1.5 text-xs leading-relaxed text-white/62" style={{ background: 'rgba(14,165,233,0.08)', border: '1px solid rgba(56,189,248,0.16)' }}>
-                    <span className="font-semibold text-sky-100/72">下一步耗时：</span>{runtimeDiagnostics.executionNextStepEta}
+                  <div className="rounded-md px-2 py-1.5 text-xs leading-relaxed text-token-secondary" style={{ background: 'rgba(14,165,233,0.08)', border: '1px solid transparent' }}>
+                    <span className="font-semibold text-[color:var(--accent-fg-blue)]">下一步耗时：</span>{runtimeDiagnostics.executionNextStepEta}
                   </div>
                 )}
                 {runtimeDiagnostics.executionTimeSinkAdvice && (
-                  <div className="rounded-md px-2 py-1.5 text-xs leading-relaxed text-white/62" style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.16)' }}>
-                    <span className="font-semibold text-amber-100/72">耗时控制：</span>{runtimeDiagnostics.executionTimeSinkAdvice}
+                  <div className="rounded-md px-2 py-1.5 text-xs leading-relaxed text-token-secondary" style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid transparent' }}>
+                    <span className="font-semibold text-[color:var(--accent-fg-amber)]">耗时控制：</span>{runtimeDiagnostics.executionTimeSinkAdvice}
                   </div>
                 )}
               </div>
@@ -2219,13 +2222,13 @@ export default function CdsAgentPage() {
           </div>
           <div className="flex w-full min-w-0 flex-col items-stretch gap-2 sm:w-auto sm:min-w-[190px]">
             {runtimeDiagnostics.executionStepTotal > 0 && (
-              <div className="rounded-md px-2 py-1.5 text-right" style={{ background: 'rgba(15,23,42,0.5)', border: '1px solid rgba(148,163,184,0.14)' }}>
-                <div className="text-[11px] font-semibold text-white/55">执行进度</div>
-                <div className="mt-0.5 text-xs font-semibold text-white/78">
+              <div className="rounded-md px-2 py-1.5 text-right" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                <div className="text-[11px] font-semibold text-token-muted">执行进度</div>
+                <div className="mt-0.5 text-xs font-semibold text-token-secondary">
                   {runtimeDiagnostics.executionPassedSteps}/{runtimeDiagnostics.executionStepTotal} 已完成 · 当前 {runtimeDiagnostics.executionStepIndex}/{runtimeDiagnostics.executionStepTotal}
                 </div>
                 {runtimeDiagnostics.executionCurrentStep && (
-                  <div className="mt-0.5 truncate text-[11px] text-white/50">
+                  <div className="mt-0.5 truncate text-[11px] text-token-muted">
                     {runtimeDiagnostics.executionCurrentStep.code} · {runtimeDiagnostics.executionCurrentStep.title}
                   </div>
                 )}
@@ -2242,26 +2245,26 @@ export default function CdsAgentPage() {
                       ? 'rgba(239,68,68,0.16)'
                       : key === 'pending'
                         ? 'rgba(245,158,11,0.16)'
-                        : 'rgba(148,163,184,0.12)';
+                        : 'var(--nested-block-bg)';
                   const textTone = key === 'pass'
-                    ? 'rgba(134,239,172,0.92)'
+                    ? 'var(--accent-fg-success)'
                     : key === 'failed'
-                      ? 'rgba(254,202,202,0.92)'
+                      ? 'var(--accent-fg-danger)'
                       : key === 'pending'
-                        ? 'rgba(253,230,138,0.92)'
-                        : 'rgba(203,213,225,0.78)';
+                        ? 'var(--accent-fg-amber)'
+                        : 'var(--text-secondary)';
                   return (
                     <span
                       key={key}
                       className="inline-flex min-h-6 items-center rounded px-1.5 text-[11px] font-semibold"
-                      style={{ background: tone, color: textTone, border: '1px solid rgba(255,255,255,0.08)' }}
+                      style={{ background: tone, color: textTone, border: '1px solid transparent' }}
                     >
                       {key} {count}
                     </span>
                   );
                 })
                 : (
-                  <span className="inline-flex min-h-6 items-center rounded px-1.5 text-[11px] font-semibold text-white/60" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                  <span className="inline-flex min-h-6 items-center rounded px-1.5 text-[11px] font-semibold text-token-secondary" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                     {runtimeDiagnostics.commercialPassed}/{runtimeDiagnostics.commercialTotal} gates
                   </span>
                 )}
@@ -2273,7 +2276,7 @@ export default function CdsAgentPage() {
                 disabled={busy}
                 title="当前还没有配置可用的运行模型，所以无法创建会话。点此用系统默认主模型一键生成一个运行配置，之后即可正常使用。"
                 className="inline-flex min-h-8 items-center justify-center gap-2 rounded-md px-2 text-xs font-semibold disabled:opacity-45"
-                style={{ background: 'rgba(245,158,11,0.14)', border: '1px solid rgba(245,158,11,0.32)', color: 'rgba(253,230,138,0.95)' }}
+                style={{ background: 'rgba(245,158,11,0.14)', border: '1px solid transparent', color: 'var(--accent-fg-amber)' }}
               >
                 <KeyRound size={12} /> 一键启用默认模型
               </button>
@@ -2282,13 +2285,13 @@ export default function CdsAgentPage() {
         </div>
         {runtimeDiagnostics.commercialNextCommand && (
           <div className="mt-3 flex items-start gap-2">
-            <code className="min-w-0 flex-1 break-all rounded px-2 py-1.5 text-[11px] leading-relaxed text-amber-50/78" style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.07)' }}>
+            <code className="min-w-0 flex-1 break-all rounded px-2 py-1.5 text-[11px] leading-relaxed text-[color:var(--accent-fg-amber)]" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
               {runtimeDiagnostics.commercialNextCommand}
             </code>
             <button
               type="button"
               onClick={() => void copyText('当前下一步命令', runtimeDiagnostics.commercialNextCommand)}
-              className="shrink-0 rounded p-1.5 text-white/55 hover:text-white/86"
+              className="shrink-0 rounded p-1.5 text-token-muted hover-text-primary"
               aria-label="复制当前下一步命令"
             >
               <Copy size={12} />
@@ -3539,23 +3542,12 @@ export default function CdsAgentPage() {
   }
 
   const viewToggle = (
-    <div className="inline-flex rounded-lg p-0.5" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)' }}>
-      {(['simple', 'pro'] as const).map((mode) => (
-        <button
-          key={mode}
-          type="button"
-          onClick={() => setViewMode(mode)}
-          className="rounded-md px-3 py-1.5 text-sm transition-colors"
-          style={
-            viewMode === mode
-              ? { background: 'rgba(99,179,237,0.18)', border: '1px solid rgba(99,179,237,0.4)', color: 'var(--accent-fg-blue)' }
-              : { color: 'rgba(255,255,255,0.55)' }
-          }
-        >
-          {mode === 'simple' ? '简洁模式' : '专业模式'}
-        </button>
-      ))}
-    </div>
+    <SegmentPills
+      ariaLabel="界面模式"
+      options={[{ value: 'simple', label: '简洁' }, { value: 'pro', label: '专业' }]}
+      value={viewMode}
+      onChange={setViewMode}
+    />
   );
 
   if (viewMode === 'simple') {
@@ -3800,8 +3792,8 @@ export default function CdsAgentPage() {
 	            key={item}
 	            type="button"
 	            onClick={() => setPrompt(item)}
-	            className="rounded-lg px-2.5 py-1.5 text-xs text-white/55 hover:text-white/76"
-	            style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.07)' }}
+	            className="rounded-lg px-2.5 py-1.5 text-xs text-token-muted hover-text-primary"
+	            style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
 	          >
 	            {item}
 	          </button>
@@ -3811,9 +3803,9 @@ export default function CdsAgentPage() {
 	    const officialPoolReady = Boolean(runtimeStatus && runtimeStatus.instanceCount > 0 && runtimeStatus.healthyCount > 0);
 	    const liteModeActive = Boolean(runtimeStatus?.liteReviewAvailable && !officialPoolReady);
 	    const simpleComposer = (
-	      <div className="mx-auto w-full max-w-[820px] rounded-2xl p-3 transition focus-within:ring-2 focus-within:ring-sky-400/45" style={{ background: 'rgba(38,38,38,0.96)', border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 18px 60px rgba(0,0,0,0.34)' }}>
+	      <div className="mx-auto w-full max-w-[820px] rounded-2xl p-3 transition focus-within:ring-1 focus-within:ring-[color:var(--border-focus)]" style={{ background: 'var(--nested-block-bg)' }}>
 	        {liteModeActive && (
-	          <div className="mb-2 rounded-lg px-3 py-2 text-[11px] leading-relaxed text-blue-100/82" style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.22)' }}>
+	          <div className="mb-2 rounded-lg px-3 py-2 text-[11px] leading-relaxed text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid transparent' }}>
 	            当前为 <strong>Lite 预览模式</strong>：尚未配置 Claude/Anthropic provider，系统改用现有模型做<strong>只读</strong>代码审查（不修改文件、不执行命令、无需审批）。结果为预览级，配置官方 provider 后自动升级为商业级审查。
 	          </div>
 	        )}
@@ -3833,7 +3825,7 @@ export default function CdsAgentPage() {
 	          placeholder={simpleTaskMode === 'code'
 	            ? '在此输入：告诉 Agent 要巡检什么，例如「找出当前仓库最值得修复的一个小问题，并说明如何提交 PR」'
 	            : '在此输入你的问题，回车发送（无需先填仓库）'}
-	          className="no-focus-ring min-h-[60px] max-h-[200px] w-full resize-none bg-transparent px-1 pt-0.5 text-base leading-relaxed text-white outline-none placeholder:text-white/55"
+	          className="no-focus-ring min-h-[60px] max-h-[200px] w-full resize-none bg-transparent px-1 pt-0.5 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted"
 	        />
           {/* 只在失败时显示诊断卡(含 复制诊断/traceId)。正常发送/运行/完成阶段不再弹这张
               「正在发送任务…」开发者卡片——进度已由对话里的用户气泡(sending/sent)+「正在生成回复/思考」
@@ -3843,30 +3835,30 @@ export default function CdsAgentPage() {
               className="mt-2 rounded-xl px-3 py-2 text-xs"
               style={{
                 background: 'rgba(239,68,68,0.1)',
-                border: '1px solid rgba(239,68,68,0.28)',
+                border: '1px solid transparent',
               }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 text-white/72">
+                <div className="inline-flex items-center gap-2 text-token-secondary">
                   {simpleRunState.phase === 'failed'
-                    ? <Square size={13} className="text-red-300/80" />
+                    ? <Square size={13} className="text-[color:var(--accent-fg-danger)]" />
                     : simpleRunState.phase === 'completed'
-                      ? <ShieldCheck size={13} className="text-emerald-300/80" />
+                      ? <ShieldCheck size={13} className="text-[color:var(--accent-fg-success)]" />
                       : <MapSpinner size={13} />}
                   <span className="font-semibold">{simpleRunState.label}</span>
-                  <span className="text-white/55">· {formatHumanDuration(simpleRunElapsedSeconds)}</span>
+                  <span className="text-token-muted">· {formatHumanDuration(simpleRunElapsedSeconds)}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => void copyText('请求诊断', buildSimpleRunDiagnostic(simpleRunState))}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-white/55 hover:text-white/80"
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-token-muted hover-text-primary"
                 >
                   <Copy size={12} /> 复制诊断
                 </button>
               </div>
-              {simpleRunState.detail && <div className="mt-1 text-white/55">{simpleRunState.detail}</div>}
+              {simpleRunState.detail && <div className="mt-1 text-token-muted">{simpleRunState.detail}</div>}
               {simpleRunState.errorMessage && (
-                <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap rounded-lg p-2 text-[11px] leading-relaxed text-red-100/78" style={{ background: 'rgba(0,0,0,0.24)' }}>
+                <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap rounded-lg p-2 text-[11px] leading-relaxed text-[color:var(--accent-fg-danger)]" style={{ background: 'var(--nested-block-bg)' }}>
                   {[
                     simpleRunState.errorCode ? `code=${simpleRunState.errorCode}` : '',
                     simpleRunState.errorMessage,
@@ -3880,14 +3872,14 @@ export default function CdsAgentPage() {
           )}
 	        {/* Codex 风:控件融合一行(模式/工作区/模型/停止/发送),不臃肿。代码模式工作区以知识库/文件夹为主,GitHub 降为可选钩子。 */}
 	        <div className="mt-1.5 flex items-center gap-2">
-	          <div className="inline-flex shrink-0 rounded-lg p-0.5" style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.08)' }}>
+	          <div className="inline-flex shrink-0 rounded-lg p-0.5" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	            {([{ value: 'chat', label: '对话', icon: MessageSquare }, { value: 'code', label: '代码', icon: Terminal }] as const).map((mode) => {
 	              const Icon = mode.icon;
 	              const active = simpleTaskMode === mode.value;
 	              return (
 	                <button key={mode.value} type="button" onClick={() => setSimpleTaskMode(mode.value)}
 	                  className="inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold"
-	                  style={active ? { background: 'rgba(96,165,250,0.18)', color: 'var(--accent-fg-blue)' } : { color: 'rgba(255,255,255,0.46)' }}>
+	                  style={active ? { background: 'rgba(96,165,250,0.18)', color: 'var(--accent-fg-blue)' } : { color: 'var(--text-muted)' }}>
 	                  <Icon size={12} />{mode.label}
 	                </button>
 	              );
@@ -3899,33 +3891,33 @@ export default function CdsAgentPage() {
 	                  createInfraAgentSession 也没有这个字段。为避免"选了却不生效"误导用户,
 	                  暂时禁用并标注「开发中」。后端 KB 注入设计落地后再启用并接 workspaceKbId。 */}
 	              <select value="" disabled title="知识库注入开发中，暂不生效"
-	                className="h-7 min-w-[150px] flex-1 rounded-md px-2 text-xs text-white/55 outline-none cursor-not-allowed"
-	                style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.09)' }}>
+	                className="h-7 min-w-[150px] flex-1 rounded-md px-2 text-xs text-token-muted outline-none cursor-not-allowed"
+	                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	                <option value="">知识库注入（开发中）</option>
 	              </select>
 	              <input value={draft.gitRepository} onChange={(e) => setDraft((prev) => ({ ...prev, gitRepository: e.target.value }))}
 	                placeholder="可选：GitHub（钩子）"
-	                className="h-7 min-w-[110px] flex-1 rounded-md px-2.5 text-xs text-white outline-none placeholder:text-white/55"
-	                style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.07)' }} />
+	                className="h-7 min-w-[110px] flex-1 rounded-md px-2.5 text-xs text-token-primary outline-none placeholder:text-token-muted"
+	                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} />
 	            </>
 	          )}
 	          <div className="flex-1" />
 	          {activeSession && activeSessionRuntimeState.isLive ? (
-	            <span className="hidden sm:inline-flex h-7 max-w-[190px] items-center gap-1 truncate rounded-md px-2.5 text-[11px] text-white/55"
-	              style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.09)' }} title="本会话运行中，模型已固定；新建会话可改">
-	              <ShieldCheck size={11} className="shrink-0 text-emerald-300/70" />{activeSessionProfile?.model || activeSession.model || '默认'}
+	            <span className="hidden sm:inline-flex h-7 max-w-[190px] items-center gap-1 truncate rounded-md px-2.5 text-[11px] text-token-muted"
+	              style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} title="本会话运行中，模型已固定；新建会话可改">
+	              <ShieldCheck size={11} className="shrink-0 text-[color:var(--accent-fg-success)]" />{activeSessionProfile?.model || activeSession.model || '默认'}
 	            </span>
 	          ) : profiles.length > 0 ? (
 	            <select value={draft.runtimeProfileId} onChange={(e) => setDraft((prev) => ({ ...prev, runtimeProfileId: e.target.value }))}
-	              title="选择模型" className="h-7 max-w-[190px] rounded-md px-2 text-xs text-white outline-none"
-	              style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.09)' }}>
+	              title="选择模型" className="h-7 max-w-[190px] rounded-md px-2 text-xs text-token-primary outline-none"
+	              style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	              {profiles.map((pf) => (<option key={pf.id} value={pf.id}>{pf.model || pf.name}</option>))}
 	            </select>
 	          ) : null}
 	          {activeSessionRuntimeState.isLive && (
 	            <button type="button" onClick={() => void stopSession()} disabled={busy} title="停止"
 	              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg disabled:opacity-45"
-	              style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.34)', color: 'var(--accent-fg-danger)' }}>
+	              style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid transparent', color: 'var(--accent-fg-danger)' }}>
 	              <Square size={13} />
 	            </button>
 	          )}
@@ -3951,56 +3943,56 @@ export default function CdsAgentPage() {
       setAutoScrollPaused(false);
     };
 	    return (
-	      <div className="surface-tone-dark h-full min-h-0 overflow-hidden px-3 py-4 text-white sm:px-5" data-surface-tone="dark" style={{ background: '#0F0F10' }}>
-	        <div className={`mx-auto grid h-[calc(100vh-112px)] max-w-[1880px] gap-4 ${rightPanelCollapsed ? "xl:grid-cols-[292px_minmax(0,1fr)]" : "xl:grid-cols-[292px_minmax(0,1fr)_336px]"}`}>
-	          <aside className="min-h-0 overflow-hidden rounded-2xl" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}>
-	            <div className="flex items-center justify-between gap-2 border-b border-token-subtle px-4 py-3">
+	      <div className="h-full min-h-0 text-token-primary">
+	        <div className={`grid h-full min-h-0 auto-rows-max gap-8 overflow-y-auto xl:auto-rows-auto xl:overflow-hidden ${rightPanelCollapsed ? "xl:grid-cols-[248px_minmax(0,1fr)]" : "xl:grid-cols-[248px_minmax(0,1fr)_300px]"}`}>
+	          <aside className="min-h-0 overflow-hidden">
+	            <div className="flex items-center justify-between gap-2 pb-2">
 	              <div className="min-w-0">
-	                <div className="text-sm font-semibold text-white/82">任务</div>
-	                <div className="mt-0.5 truncate text-xs text-white/55">{sortedSessions.length} 个会话 · {activeSession ? statusLabel(activeSessionEffectiveStatus) : '待运行'}</div>
+	                <div className="text-[18px] font-semibold leading-7 text-token-primary">CDS Agent</div>
+	                <div className="mt-0.5 truncate text-xs text-token-muted">{sortedSessions.length} 个会话 · {activeSession ? statusLabel(activeSessionEffectiveStatus) : '待运行'}</div>
 	              </div>
 	              <button
 	                type="button"
 	                onClick={() => void createSession()}
 	                disabled={!canCreateSession || busy}
-	                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/70 disabled:opacity-45"
-	                style={{ background: 'rgba(255,255,255,0.055)', border: '1px solid rgba(255,255,255,0.1)' }}
+	                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-token-secondary disabled:opacity-45"
+	                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
 	                aria-label="新建任务"
 	              >
 	                <Plus size={15} />
 	              </button>
 	            </div>
 	            {!canCreateSession && (
-	              <div className="m-3 rounded-lg px-3 py-2 text-xs leading-relaxed text-amber-100/80" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.22)' }}>
+	              <div className="m-3 rounded-lg px-3 py-2 text-xs leading-relaxed text-[color:var(--accent-fg-amber)]" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid transparent' }}>
 	                {activeProfileBlockReason || activeRuntimePoolBlockReason || '请先在专业模式选择 CDS 连接和模型配置。'}
 	                {activeProfileBlockReason && (
 	                  <button
                     type="button"
 	                    onClick={() => void importDefaultProfile()}
 	                    className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-md px-2 py-1.5 text-xs font-semibold"
-	                    style={{ background: 'rgba(245,158,11,0.14)', border: '1px solid rgba(245,158,11,0.34)', color: 'rgba(253,230,138,0.95)' }}
+	                    style={{ background: 'rgba(245,158,11,0.14)', border: '1px solid transparent', color: 'var(--accent-fg-amber)' }}
 	                  >
 	                    <Server size={12} /> 同步系统主模型
 	                  </button>
 	                )}
 	              </div>
 	            )}
-	            <label className="mx-3 mt-3 flex items-center gap-2 rounded-lg px-3 py-2" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.07)' }}>
-	              <Search size={13} className="text-white/55" />
+	            <label className="mt-1 flex h-[34px] items-center gap-2 rounded-md px-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+	              <Search size={13} className="text-token-muted" />
 	              <input
 	                value={sessionQuery}
 	                onChange={(e) => setSessionQuery(e.target.value)}
-                className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/55"
+                className="min-w-0 flex-1 bg-transparent text-xs text-token-primary outline-none placeholder:text-token-muted"
 	                placeholder="搜索任务、模型、状态"
 	              />
 	            </label>
-	            <div className="h-[calc(100%-116px)] space-y-3 overflow-y-auto px-3 pb-3 pt-3" style={{ overscrollBehavior: 'contain' }}>
+	            <div className="space-y-3 overflow-y-auto pb-3 pt-3 xl:h-[calc(100%-116px)]" style={{ overscrollBehavior: 'contain' }}>
 	              {sortedSessions.length === 0 ? (
-	                <div className="flex h-full min-h-[180px] items-center justify-center rounded-xl text-center text-xs text-white/55" style={{ background: 'rgba(255,255,255,0.025)', border: '1px solid rgba(255,255,255,0.05)' }}>
+	                <div className="flex h-full min-h-[72px] items-center xl:min-h-[180px] justify-center text-center text-xs text-token-muted">
 	                  还没有任务
 	                </div>
 	              ) : visibleSessions.length === 0 ? (
-	                <div className="flex min-h-[180px] items-center justify-center rounded-xl text-center text-xs text-white/55" style={{ background: 'rgba(255,255,255,0.025)', border: '1px solid rgba(255,255,255,0.05)' }}>
+	                <div className="flex min-h-[180px] items-center justify-center text-center text-xs text-token-muted">
 	                  没有匹配的任务
 	                </div>
 	              ) : (
@@ -4009,7 +4001,7 @@ export default function CdsAgentPage() {
                   ['已完成', finishedSessions],
                 ] as const).filter(([, list]) => list.length > 0).map(([groupLabel, list]) => (
 	                  <div key={groupLabel} className="space-y-1.5">
-	                    <div className="px-1 text-[11px] font-semibold uppercase tracking-wide text-white/55">{groupLabel} · {list.length}</div>
+	                    <div className="px-1 text-[11px] font-semibold text-token-muted">{groupLabel} · {list.length}</div>
 	                    {list.map((session) => {
 	                      const selected = session.id === activeSession?.id;
 	                      const sessionState = resolveSessionRuntimeState(session, nowTick);
@@ -4021,15 +4013,15 @@ export default function CdsAgentPage() {
 	                          onClick={() => setActiveSessionId(session.id)}
 	                          className="block w-full rounded-xl px-3 py-2.5 text-left"
 	                          style={{
-	                            background: selected ? 'rgba(96,165,250,0.10)' : 'rgba(0,0,0,0.14)',
-	                            border: selected ? '1px solid rgba(96,165,250,0.28)' : '1px solid rgba(255,255,255,0.06)',
+	                            background: selected ? 'var(--bg-tertiary)' : 'transparent',
+	                            border: selected ? '1px solid transparent' : '1px solid transparent',
 	                          }}
 	                        >
 	                          <div className="flex items-center gap-2">
-	                            <span className={`h-2 w-2 shrink-0 rounded-full ${live ? 'animate-pulse bg-sky-400' : selected ? 'bg-sky-400/80' : 'bg-white/18'}`} />
-	                            <span className="truncate text-sm font-medium text-white/76">{session.title}</span>
+	                            <span className={`h-2 w-2 shrink-0 rounded-full ${live ? 'animate-pulse bg-sky-400' : selected ? 'bg-sky-400/80' : 'bg-token-muted'}`} />
+	                            <span className="truncate text-sm font-medium text-token-secondary">{session.title}</span>
 	                          </div>
-	                          <div className="mt-1 truncate pl-4 text-xs text-white/55">{statusLabel(sessionState.effectiveStatus)} · {formatRelativePast(session.updatedAt, nowTick)}</div>
+	                          <div className="mt-1 truncate pl-4 text-xs text-token-muted">{statusLabel(sessionState.effectiveStatus)} · {formatRelativePast(session.updatedAt, nowTick)}</div>
 	                        </button>
 	                      );
 	                    })}
@@ -4039,14 +4031,14 @@ export default function CdsAgentPage() {
 	            </div>
 	          </aside>
 
-	          <main className="relative flex min-h-0 flex-col overflow-hidden rounded-2xl" style={{ background: 'rgba(18,18,18,0.94)', border: '1px solid rgba(255,255,255,0.075)' }}>
-	            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-token-subtle px-5 py-3">
+	          <main className="relative flex h-[70vh] min-h-0 flex-col overflow-hidden xl:h-auto">
+	            <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
 	              <div className="min-w-0">
 	                <div className="flex items-center gap-2">
-	                  <span className={`h-2.5 w-2.5 rounded-full ${isLiveStatus ? 'animate-pulse bg-sky-400' : activeSession ? 'bg-white/28' : 'bg-amber-300/80'}`} />
-	                  <h1 className="truncate text-base font-semibold text-white/86">{activeSession ? activeSession.title : 'CDS Agent 只读巡检'}</h1>
+	                  <span className={`h-2.5 w-2.5 rounded-full ${isLiveStatus ? 'animate-pulse bg-sky-400' : activeSession ? 'bg-token-muted' : 'bg-amber-300/80'}`} />
+	                  <h1 className="truncate text-base font-semibold text-token-primary">{activeSession ? activeSession.title : 'CDS Agent 只读巡检'}</h1>
 	                </div>
-	                <div className="mt-1 truncate text-xs text-white/55">
+	                <div className="mt-1 truncate text-xs text-token-muted">
 	                  {activeSession ? `${statusLabel(activeSessionEffectiveStatus)} · ${activeTargetLabel}` : '填写目标和任务，点击运行后自动创建 CDS 会话'}
 	                </div>
 	              </div>
@@ -4055,8 +4047,8 @@ export default function CdsAgentPage() {
 	                <button
 	                  type="button"
 	                  onClick={() => void loadAll()}
-	                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/58 hover:text-white/82"
-	                  style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}
+	                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-token-muted hover-text-primary"
+	                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
 	                  aria-label="刷新"
 	                >
 	                  <RefreshCw size={14} />
@@ -4064,8 +4056,8 @@ export default function CdsAgentPage() {
 	                <button
 	                  type="button"
 	                  onClick={() => setRightPanelCollapsed((v) => !v)}
-	                  className="hidden xl:inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/58 hover:text-white/82"
-	                  style={{ background: rightPanelCollapsed ? 'rgba(96,165,250,0.16)' : 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}
+	                  className="hidden xl:inline-flex h-8 w-8 items-center justify-center rounded-lg text-token-muted hover-text-primary"
+	                  style={{ background: rightPanelCollapsed ? 'rgba(96,165,250,0.16)' : 'var(--nested-block-bg)', border: '1px solid transparent' }}
 	                  aria-label={rightPanelCollapsed ? '显示准备情况面板' : '隐藏右栏让聊天占满宽度'}
 	                  title={rightPanelCollapsed ? '显示「准备情况/运行进展」' : '隐藏右栏，聊天占满宽度'}
 	                >
@@ -4077,7 +4069,7 @@ export default function CdsAgentPage() {
 	                    onClick={() => void startSession()}
 	                    disabled={busy}
 	                    className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-45"
-	                    style={{ background: 'rgba(96,165,250,0.14)', border: '1px solid rgba(96,165,250,0.32)', color: 'var(--accent-fg-blue)' }}
+	                    style={{ background: 'rgba(96,165,250,0.14)', border: '1px solid transparent', color: 'var(--accent-fg-blue)' }}
 	                  >
 	                    <Play size={14} /> {primaryActionLabel(activeSessionEffectiveStatus)}
                   </button>
@@ -4088,7 +4080,7 @@ export default function CdsAgentPage() {
 	                    onClick={() => void stopSession()}
 	                    disabled={busy}
 	                    className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-45"
-	                    style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.28)', color: 'var(--accent-fg-danger)' }}
+	                    style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid transparent', color: 'var(--accent-fg-danger)' }}
 	                  >
 	                    <Square size={14} /> 停止
                   </button>
@@ -4104,8 +4096,8 @@ export default function CdsAgentPage() {
 	              ) : !hasConversation ? (
 	                <div className="flex h-full min-h-[360px] flex-col items-center justify-center gap-6 text-center">
 	                  <div>
-	                    <h2 className="text-2xl font-semibold text-white/88">{simpleTaskMode === 'code' ? '要在这个仓库里检查什么？' : '想让 Agent 做什么？'}</h2>
-	                    <div className="mt-2 text-sm text-white/55">
+	                    <h2 className="text-2xl font-semibold text-token-primary">{simpleTaskMode === 'code' ? '要在这个仓库里检查什么？' : '想让 Agent 做什么？'}</h2>
+	                    <div className="mt-2 text-sm text-token-muted">
                         {simpleTaskMode === 'code'
                           ? '输入代码巡检任务后，CDS 会创建只读 Agent 会话并沉淀过程、结果和产物。'
                           : '可以先直接对话；需要仓库、测试或 PR 建议时再切到「代码」模式。'}
@@ -4122,11 +4114,11 @@ export default function CdsAgentPage() {
 	                        <div
 	                          className="max-w-[86%] rounded-2xl px-3.5 py-2.5"
 	                          style={{
-	                            background: isUser ? 'rgba(96,165,250,0.12)' : 'rgba(255,255,255,0.045)',
-	                            border: isUser ? '1px solid rgba(96,165,250,0.28)' : '1px solid rgba(255,255,255,0.08)',
+	                            background: isUser ? 'rgba(96,165,250,0.12)' : 'var(--nested-block-bg)',
+	                            border: isUser ? '1px solid transparent' : '1px solid transparent',
 	                          }}
 	                        >
-	                          <div className="mb-1 text-[11px] text-white/55">{messageRoleLabel(block.msg.role)} · {new Date(block.msg.createdAt).toLocaleTimeString()}</div>
+	                          <div className="mb-1 text-[11px] text-token-muted">{messageRoleLabel(block.msg.role)} · {new Date(block.msg.createdAt).toLocaleTimeString()}</div>
                           {block.msg.role === 'assistant' ? (
                             block.msg.id === 'assistant-stream' ? (
                               // 同一个 StreamingText 贯穿「流式中→已完成」两阶段：流式时词级动画(纯文本,
@@ -4139,17 +4131,17 @@ export default function CdsAgentPage() {
                                 mode="blur"
                                 markdown
                                 renderMarkdown={(c) => (
-                                  <MarkdownContent content={c} className="text-sm leading-relaxed text-white/78" />
+                                  <MarkdownContent content={c} className="text-sm leading-relaxed text-token-secondary" />
                                 )}
                               />
                             ) : (
-                              <MarkdownContent content={displayMessageContent(block.msg)} className="text-sm leading-relaxed text-white/78" />
+                              <MarkdownContent content={displayMessageContent(block.msg)} className="text-sm leading-relaxed text-token-secondary" />
                             )
                           ) : (
-                            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-white/78">{displayMessageContent(block.msg)}</div>
+                            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-token-secondary">{displayMessageContent(block.msg)}</div>
                           )}
                           {(block.msg.status === 'sending' || block.msg.status === 'failed') && (
-                            <div className="mt-1 text-[11px] text-white/55">
+                            <div className="mt-1 text-[11px] text-token-muted">
                               {block.msg.status === 'failed' ? '发送失败，请检查上方错误后重试。' : simpleSubmitStatus || '正在提交…'}
                             </div>
                           )}
@@ -4194,10 +4186,10 @@ export default function CdsAgentPage() {
                     ? summary.toolNames.map((name) => toolActionLabel(name, {})).join(' / ')
                     : lastLabel;
                   const headerTone = hasError
-                    ? { background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.24)' }
+                    ? { background: 'rgba(239,68,68,0.1)', border: '1px solid transparent' }
                     : pendingApproval
-                      ? { background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.3)' }
-                      : { background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.09)' };
+                      ? { background: 'rgba(245,158,11,0.12)', border: '1px solid transparent' }
+                      : { background: 'var(--nested-block-bg)', border: '1px solid transparent' };
 	                  return (
 	                    <div key={block.key} className="flex justify-start">
 	                      <div className="w-full max-w-[92%] rounded-xl" style={headerTone}>
@@ -4209,15 +4201,15 @@ export default function CdsAgentPage() {
                             return next;
                           })}
                           disabled={forcedOpen}
-	                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-white/64 disabled:cursor-default"
+	                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-token-secondary disabled:cursor-default"
 	                        >
 	                          <Terminal size={12} className="shrink-0" />
 	                          <span className="shrink-0 font-semibold">
                             {processTitle}
                           </span>
-                          <span className="shrink-0 text-white/55">{processMeta || `${events.length} 条`} · 用时 {formatHumanDuration(durationSec)}</span>
-                          <span className="min-w-0 flex-1 truncate text-white/55">{open ? '' : processHint}</span>
-                          {!forcedOpen && <span className="shrink-0 text-white/55">{open ? '收起' : '展开'}</span>}
+                          <span className="shrink-0 text-token-muted">{processMeta || `${events.length} 条`} · 用时 {formatHumanDuration(durationSec)}</span>
+                          <span className="min-w-0 flex-1 truncate text-token-muted">{open ? '' : processHint}</span>
+                          {!forcedOpen && <span className="shrink-0 text-token-muted">{open ? '收起' : '展开'}</span>}
                         </button>
                         {open && (
                           <div className="space-y-1.5 border-t border-token-subtle px-3 py-2">
@@ -4237,28 +4229,28 @@ export default function CdsAgentPage() {
                                 return txt.length > 0 && txt !== '{}';
                               })();
                               return (
-                                <div key={event.id} className="rounded-md px-2 py-1.5 text-xs" style={{ background: 'rgba(0,0,0,0.2)' }}>
+                                <div key={event.id} className="rounded-md px-2 py-1.5 text-xs" style={{ background: 'var(--nested-block-bg)' }}>
                                   <button
                                     type="button"
                                     disabled={!canExpand}
                                     onClick={() => setSimpleExpandedEventId((prev) => (prev === event.id ? null : event.id))}
-                                    className="flex w-full items-center gap-2 text-left text-white/62 disabled:cursor-default"
+                                    className="flex w-full items-center gap-2 text-left text-token-secondary disabled:cursor-default"
                                   >
                                     {event.type === 'tool_result'
-                                      ? <ShieldCheck size={12} className="shrink-0 text-emerald-300/70" />
+                                      ? <ShieldCheck size={12} className="shrink-0 text-[color:var(--accent-fg-success)]" />
                                       : event.type === 'error'
-                                        ? <Square size={12} className="shrink-0 text-red-300/70" />
+                                        ? <Square size={12} className="shrink-0 text-[color:var(--accent-fg-danger)]" />
                                         : <Terminal size={12} className="shrink-0" />}
                                     <span className="min-w-0 flex-1 break-words">{label}</span>
-                                    {canExpand && <span className="shrink-0 text-white/55">{stepOpen ? '收起' : '详情'}</span>}
+                                    {canExpand && <span className="shrink-0 text-token-muted">{stepOpen ? '收起' : '详情'}</span>}
                                   </button>
                                   {stepOpen && canExpand && (
                                     <div className="mt-1 border-t border-token-subtle pt-1"><EventBody event={event} /></div>
                                   )}
                                   {waitingApproval && (
                                     <div className="mt-2 flex gap-2">
-                                      <button type="button" onClick={() => void approveTool(approvalId, 'allow')} className="rounded-md px-2 py-1 text-xs" style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.28)', color: 'var(--accent-fg-success)' }}>允许</button>
-                                      <button type="button" onClick={() => void approveTool(approvalId, 'deny')} className="rounded-md px-2 py-1 text-xs" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.28)', color: 'var(--accent-fg-danger)' }}>拒绝</button>
+                                      <button type="button" onClick={() => void approveTool(approvalId, 'allow')} className="rounded-md px-2 py-1 text-xs" style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid transparent', color: 'var(--accent-fg-success)' }}>允许</button>
+                                      <button type="button" onClick={() => void approveTool(approvalId, 'deny')} className="rounded-md px-2 py-1 text-xs" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid transparent', color: 'var(--accent-fg-danger)' }}>拒绝</button>
                                     </div>
                                   )}
                                 </div>
@@ -4273,7 +4265,7 @@ export default function CdsAgentPage() {
 	              )}
 	              {awaitingAgent && (
 	                <div className="flex justify-start">
-	                  <div className="max-w-[88%] rounded-xl px-3 py-2 text-xs text-white/55" style={{ background: 'rgba(96,165,250,0.08)', border: '1px solid rgba(96,165,250,0.2)' }}>
+	                  <div className="max-w-[88%] rounded-xl px-3 py-2 text-xs text-token-muted" style={{ background: 'rgba(96,165,250,0.08)', border: '1px solid transparent' }}>
 	                    <div className="inline-flex items-center gap-2">
 	                      <MapSpinner size={13} />
 	                      <span>
@@ -4284,7 +4276,7 @@ export default function CdsAgentPage() {
 		                      </span>
 	                    </div>
 	                    {thinkingText.trim() && (
-	                      <div className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-lg px-2 py-1.5 text-[11px] leading-relaxed text-white/50" style={{ background: 'rgba(0,0,0,0.22)', overscrollBehavior: 'contain' }}>
+	                      <div className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-lg px-2 py-1.5 text-[11px] leading-relaxed text-token-muted" style={{ background: 'var(--nested-block-bg)', overscrollBehavior: 'contain' }}>
 	                        {thinkingText}
 	                      </div>
 	                    )}
@@ -4296,8 +4288,8 @@ export default function CdsAgentPage() {
                 <button
                   type="button"
                   onClick={jumpToTimelineBottom}
-                  className="absolute bottom-[142px] left-1/2 z-10 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs font-semibold text-white/72 shadow-lg"
-                  style={{ background: 'rgba(39,39,42,0.94)', border: '1px solid rgba(255,255,255,0.14)' }}
+                  className="absolute bottom-[142px] left-1/2 z-10 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs font-semibold text-token-secondary shadow-lg"
+                  style={{ background: 'var(--bg-elevated)', border: '1px solid transparent' }}
                 >
                   有新内容，回到底部
                 </button>
@@ -4305,23 +4297,23 @@ export default function CdsAgentPage() {
 
 	            {/* 输入区永远停在底部：空状态也在底部，发送后不再从中间跳到底部（修复输入框位置跳变）。
 	                预设提示仅在已有对话时贴在输入框上方；空状态的预设由中间引导区承载，避免重复。 */}
-	            <div className="shrink-0 px-5 pb-5 pt-3" style={{ background: 'linear-gradient(180deg, rgba(18,18,18,0) 0%, rgba(18,18,18,0.96) 18%)' }}>
+	            <div className="shrink-0 pb-1 pt-3">
 	              {hasConversation && <div className="mb-3">{simplePromptPresetRow}</div>}
 	              {simpleComposer}
 	            </div>
 	          </main>
 
 	          {!rightPanelCollapsed && (
-	          <aside className="min-h-0 overflow-y-auto rounded-2xl" style={{ background: 'rgba(255,255,255,0.055)', border: '1px solid rgba(255,255,255,0.08)', overscrollBehavior: 'contain' }}>
+	          <aside className="min-h-0 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
 	            <div className="border-b border-token-subtle px-4 py-4">
 	              <div className="flex items-center justify-between gap-3">
 	                <div>
-	                  <div className="text-sm font-semibold text-white/82">{showRunProgress ? '运行进展' : '准备情况'}</div>
-	                  <div className="mt-1 text-xs text-white/55">
+	                  <div className="text-sm font-semibold text-token-primary">{showRunProgress ? '运行进展' : '准备情况'}</div>
+	                  <div className="mt-1 text-xs text-token-muted">
 	                    准备项 {readinessDone}/{readinessChecklist.length} 就绪{showRunProgress ? ` · 运行项 ${runProgressDone}/${runProgressChecklist.length}` : ''}
 	                  </div>
 	                </div>
-	                <span className="rounded-full px-2.5 py-1 text-xs font-semibold" style={{ background: isLiveStatus ? 'rgba(96,165,250,0.14)' : 'rgba(255,255,255,0.06)', color: isLiveStatus ? 'rgba(191,219,254,0.95)' : 'rgba(203,213,225,0.72)' }}>
+	                <span className="rounded-full px-2.5 py-1 text-xs font-semibold" style={{ background: isLiveStatus ? 'rgba(96,165,250,0.14)' : 'var(--nested-block-bg)', color: isLiveStatus ? 'var(--accent-fg-blue)' : 'var(--text-secondary)' }}>
 	                  {activeSession ? statusLabel(activeSessionEffectiveStatus) : '待运行'}
 	                </span>
 	              </div>
@@ -4331,31 +4323,31 @@ export default function CdsAgentPage() {
 	                  const warn = item.state === 'warn';
 	                  return (
 	                    <div key={item.label} className="flex gap-2.5">
-	                      <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full" style={{ background: done ? 'rgba(34,197,94,0.2)' : warn ? 'rgba(245,158,11,0.18)' : 'rgba(255,255,255,0.08)', color: done ? 'rgba(134,239,172,0.95)' : warn ? 'rgba(253,230,138,0.92)' : 'rgba(148,163,184,0.74)' }}>
+	                      <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full" style={{ background: done ? 'rgba(34,197,94,0.2)' : warn ? 'rgba(245,158,11,0.18)' : 'var(--nested-block-bg)', color: done ? 'var(--accent-fg-success)' : warn ? 'var(--accent-fg-amber)' : 'var(--nested-block-bg)' }}>
 	                        {done ? <ShieldCheck size={12} /> : warn ? <KeyRound size={11} /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}
 	                      </span>
 	                      <div className="min-w-0">
-	                        <div className="text-sm font-medium text-white/76">{item.label}</div>
-	                        <div className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/55">{item.detail}</div>
+	                        <div className="text-sm font-medium text-token-secondary">{item.label}</div>
+	                        <div className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-token-muted">{item.detail}</div>
 	                      </div>
 	                    </div>
 	                  );
 	                })}
                   {showRunProgress && (
                     <div className="border-t border-token-subtle pt-3">
-                      <div className="mb-2 text-[11px] font-semibold uppercase tracking-normal text-white/55">任务运行</div>
+                      <div className="mb-2 text-[11px] font-semibold uppercase tracking-normal text-token-muted">任务运行</div>
                       <div className="space-y-3">
                         {runProgressChecklist.map((item) => {
                           const done = item.state === 'pass';
                           const warn = item.state === 'warn';
                           return (
                             <div key={item.label} className="flex gap-2.5">
-                              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full" style={{ background: done ? 'rgba(34,197,94,0.18)' : warn ? 'rgba(245,158,11,0.18)' : 'rgba(255,255,255,0.08)', color: done ? 'rgba(134,239,172,0.95)' : warn ? 'rgba(253,230,138,0.92)' : 'rgba(148,163,184,0.74)' }}>
+                              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full" style={{ background: done ? 'rgba(34,197,94,0.18)' : warn ? 'rgba(245,158,11,0.18)' : 'var(--nested-block-bg)', color: done ? 'var(--accent-fg-success)' : warn ? 'var(--accent-fg-amber)' : 'var(--nested-block-bg)' }}>
                                 {done ? <ShieldCheck size={12} /> : warn ? <KeyRound size={11} /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}
                               </span>
                               <div className="min-w-0">
-                                <div className="text-sm font-medium text-white/76">{item.label}</div>
-                                <div className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/55">{item.detail}</div>
+                                <div className="text-sm font-medium text-token-secondary">{item.label}</div>
+                                <div className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-token-muted">{item.detail}</div>
                               </div>
                             </div>
                           );
@@ -4369,18 +4361,18 @@ export default function CdsAgentPage() {
 	            {showOpsPanels && (<>
 	            <div className="border-b border-token-subtle px-4 py-4">
 	              <div className="mb-3 flex items-center justify-between gap-2">
-	                <div className="inline-flex items-center gap-2 text-sm font-semibold text-white/76"><GitPullRequest size={14} /> Git</div>
-	                <span className="rounded-full px-2 py-0.5 text-[11px]" style={{ background: gitContext.prUrl ? 'rgba(34,197,94,0.13)' : 'rgba(148,163,184,0.1)', color: gitContext.prUrl ? 'rgba(134,239,172,0.95)' : 'rgba(148,163,184,0.86)' }}>
+	                <div className="inline-flex items-center gap-2 text-sm font-semibold text-token-secondary"><GitPullRequest size={14} /> Git</div>
+	                <span className="rounded-full px-2 py-0.5 text-[11px]" style={{ background: gitContext.prUrl ? 'rgba(34,197,94,0.13)' : 'var(--nested-block-bg)', color: gitContext.prUrl ? 'var(--accent-fg-success)' : 'var(--nested-block-bg)' }}>
 	                  {gitContext.prUrl ? 'Ready' : 'Pending'}
 	                </span>
 	              </div>
 	              <div className="space-y-2 text-xs">
-	                <div className="flex justify-between gap-3"><span className="text-white/55">目标</span><span className="min-w-0 truncate text-white/70" title={fullTargetLabel}>{activeTargetLabel}</span></div>
-	                <div className="flex justify-between gap-3"><span className="text-white/55">分支</span><span className="min-w-0 truncate text-white/70">{gitContext.branch || '等待 Agent 创建'}</span></div>
-	                <div className="flex justify-between gap-3"><span className="text-white/55">提交</span><span className="font-mono text-white/70">{gitContext.commit ? gitContext.commit.slice(0, 12) : 'n/a'}</span></div>
+	                <div className="flex justify-between gap-3"><span className="text-token-muted">目标</span><span className="min-w-0 truncate text-token-secondary" title={fullTargetLabel}>{activeTargetLabel}</span></div>
+	                <div className="flex justify-between gap-3"><span className="text-token-muted">分支</span><span className="min-w-0 truncate text-token-secondary">{gitContext.branch || '等待 Agent 创建'}</span></div>
+	                <div className="flex justify-between gap-3"><span className="text-token-muted">提交</span><span className="font-mono text-token-secondary">{gitContext.commit ? gitContext.commit.slice(0, 12) : 'n/a'}</span></div>
 	              </div>
 	              {gitContext.prUrl && (
-	                <a href={gitContext.prUrl} target="_blank" rel="noreferrer" className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold" style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.28)', color: 'var(--accent-fg-success)' }}>
+	                <a href={gitContext.prUrl} target="_blank" rel="noreferrer" className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold" style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid transparent', color: 'var(--accent-fg-success)' }}>
 	                  <Globe2 size={12} /> 打开 Pull Request
 	                </a>
 	              )}
@@ -4388,41 +4380,41 @@ export default function CdsAgentPage() {
 
 	            <div className="border-b border-token-subtle px-4 py-4">
 	              <div className="mb-3 flex items-center justify-between gap-2">
-	                <span className="inline-flex items-center gap-2 text-sm font-semibold text-white/76"><FileText size={14} /> 证据</span>
+	                <span className="inline-flex items-center gap-2 text-sm font-semibold text-token-secondary"><FileText size={14} /> 证据</span>
 	                <button
 	                  type="button"
 	                  onClick={() => void collectArtifacts()}
 	                  disabled={!activeSession || busy}
-	                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-white/55 hover:text-white/85 disabled:opacity-45"
-	                  style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}
+	                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-token-muted hover-text-primary disabled:opacity-45"
+	                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
 	                >
 	                  {busy ? <MapSpinner size={11} /> : <FileSearch size={11} />} 生成
 	                </button>
 	              </div>
 	              <div className="max-h-[260px] space-y-2 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
 	                {artifacts.length > 0 ? artifacts.map((artifact) => (
-	                  <div key={artifact.id} className="rounded-xl p-2.5" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.06)' }}>
+	                  <div key={artifact.id} className="rounded-xl p-2.5" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	                    <div className="flex items-center justify-between gap-2">
-	                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs font-semibold text-white/72">{artifactIcon(artifact.kind)} {artifact.title}</span>
-	                      <button type="button" onClick={() => void copyText(artifact.title, artifact.body)} className="shrink-0 rounded p-1 text-white/55 hover:text-white/80" aria-label={`复制${artifact.title}`}>
+	                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs font-semibold text-token-secondary">{artifactIcon(artifact.kind)} {artifact.title}</span>
+	                      <button type="button" onClick={() => void copyText(artifact.title, artifact.body)} className="shrink-0 rounded p-1 text-token-muted hover-text-primary" aria-label={`复制${artifact.title}`}>
 	                        <Copy size={12} />
 	                      </button>
 	                    </div>
-	                    <div className="mt-1 line-clamp-2 text-xs text-white/55">{artifact.summary}</div>
+	                    <div className="mt-1 line-clamp-2 text-xs text-token-muted">{artifact.summary}</div>
 	                  </div>
 	                )) : evidenceEvents.length > 0 ? evidenceEvents.map((event) => {
 	                  const payload = parsePayload(event);
 	                  return (
-	                    <div key={event.id} className="rounded-xl px-3 py-2 text-xs" style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.06)' }}>
+	                    <div key={event.id} className="rounded-xl px-3 py-2 text-xs" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	                      <div className="flex items-center justify-between gap-2">
-	                        <span className="font-semibold text-white/66">{event.type === 'error' ? '错误' : event.type === 'diff' ? 'Diff' : event.type === 'file' ? '文件' : '工具结果'}</span>
-	                        <span className="font-mono text-white/55">#{event.seq}</span>
+	                        <span className="font-semibold text-token-secondary">{event.type === 'error' ? '错误' : event.type === 'diff' ? 'Diff' : event.type === 'file' ? '文件' : '工具结果'}</span>
+	                        <span className="font-mono text-token-muted">#{event.seq}</span>
 	                      </div>
-	                      <div className="mt-1 line-clamp-2 text-white/55">{String(payload.message ?? payload.summary ?? payload.path ?? payload.toolName ?? '已记录')}</div>
+	                      <div className="mt-1 line-clamp-2 text-token-muted">{String(payload.message ?? payload.summary ?? payload.path ?? payload.toolName ?? '已记录')}</div>
 	                    </div>
 	                  );
 	                }) : (
-	                  <div className="rounded-xl px-3 py-4 text-xs leading-relaxed text-white/55" style={{ background: 'rgba(255,255,255,0.025)', border: '1px solid rgba(255,255,255,0.05)' }}>
+	                  <div className="rounded-xl px-3 py-4 text-xs leading-relaxed text-token-muted" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	                    等待文件、diff、命令输出或日志证据。
 	                  </div>
 	                )}
@@ -4430,31 +4422,31 @@ export default function CdsAgentPage() {
 	            </div>
 
 	            <div className="px-4 py-4">
-	              <div className="mb-3 text-sm font-semibold text-white/76">运行摘要</div>
+	              <div className="mb-3 text-sm font-semibold text-token-secondary">运行摘要</div>
 	              <div className="space-y-2">
 	                {simpleRunSummary.map((item) => (
-	                  <div key={item.label} className="rounded-xl px-3 py-2.5" style={{ background: 'rgba(0,0,0,0.14)', border: '1px solid rgba(255,255,255,0.055)' }}>
+	                  <div key={item.label} className="rounded-xl px-3 py-2.5" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	                    <div className="flex items-center justify-between gap-3">
-	                      <span className="text-xs text-white/55">{item.label}</span>
-	                      <span className="min-w-0 truncate text-xs font-semibold text-white/76">{item.value}</span>
+	                      <span className="text-xs text-token-muted">{item.label}</span>
+	                      <span className="min-w-0 truncate text-xs font-semibold text-token-secondary">{item.value}</span>
 	                    </div>
-	                    <div className="mt-1 line-clamp-2 text-[11px] leading-snug text-white/55">{item.detail}</div>
+	                    <div className="mt-1 line-clamp-2 text-[11px] leading-snug text-token-muted">{item.detail}</div>
 	                  </div>
 	                ))}
 	              </div>
-	              <details className="mt-3 rounded-xl px-3 py-2 text-xs text-white/55" style={{ background: 'rgba(255,255,255,0.025)', border: '1px solid rgba(255,255,255,0.055)' }}>
-	                <summary className="cursor-pointer select-none font-semibold text-white/58">调试信息</summary>
+	              <details className="mt-3 rounded-xl px-3 py-2 text-xs text-token-muted" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+	                <summary className="cursor-pointer select-none font-semibold text-token-muted">调试信息</summary>
 	                <div className="mt-2 space-y-1.5">
 	                  {simpleDebugTelemetry.map((item) => (
 	                    <div key={item.label} className="flex gap-2">
-	                      <span className="w-20 shrink-0 text-white/55">{item.label}</span>
-	                      <span className="min-w-0 break-all font-mono text-white/55">{item.value}</span>
+	                      <span className="w-20 shrink-0 text-token-muted">{item.label}</span>
+	                      <span className="min-w-0 break-all font-mono text-token-muted">{item.value}</span>
 	                    </div>
 	                  ))}
 	                </div>
 	                {runtimeDiagnostics.commercialNextAction && <div className="mt-2 leading-relaxed">{runtimeDiagnostics.commercialNextAction}</div>}
 	                {runtimeDiagnostics.commercialNextCommand && (
-	                  <code className="mt-2 block break-all rounded-lg px-2 py-1.5 text-[11px] text-white/55" style={{ background: 'rgba(0,0,0,0.22)' }}>
+	                  <code className="mt-2 block break-all rounded-lg px-2 py-1.5 text-[11px] text-token-muted" style={{ background: 'var(--nested-block-bg)' }}>
 	                    {runtimeDiagnostics.commercialNextCommand}
 	                  </code>
 	                )}
@@ -4469,27 +4461,21 @@ export default function CdsAgentPage() {
   }
 
   return (
-    <div className="surface-tone-dark h-full min-h-0 overflow-y-auto px-6 py-5 text-white" data-surface-tone="dark" style={{ background: 'linear-gradient(180deg, #101116 0%, #17181d 100%)' }}>
-      <div className="mx-auto flex max-w-[1500px] flex-col gap-5">
-        <header className="order-1 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-normal">CDS Agent</h1>
-            <p className="mt-1 text-sm text-white/55">在远程 CDS sandbox 中运行 Claude Code / Codex 类任务，过程、工具审批和日志都留在 MAP。</p>
-          </div>
-          <div className="flex items-center gap-2">
-            {viewToggle}
-            <button
-              type="button"
-              onClick={() => void loadAll()}
-              className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-white/70"
-              style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)' }}
-            >
-              <RefreshCw size={14} /> 刷新
-            </button>
-          </div>
-        </header>
-
-        <section className="order-2 rounded-xl px-4 py-3" style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.08)' }}>
+    <div className="h-full min-h-0 overflow-y-auto text-token-primary" style={{ overscrollBehavior: 'contain' }}>
+      <div className="flex flex-col gap-5">
+        <div className="order-1">
+          <PageHeader
+            title="CDS Agent"
+            description="在远程沙箱里运行 Claude Code、Codex 类任务，过程、审批和日志都留在这里"
+            actions={(
+              <>
+                {viewToggle}
+                <Button size="sm" onClick={() => void loadAll()}><RefreshCw size={14} />刷新</Button>
+              </>
+            )}
+          />
+        </div>
+        <section className="order-2">
           <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_auto]">
             <div className="grid gap-2 md:grid-cols-4">
               {[
@@ -4498,17 +4484,17 @@ export default function CdsAgentPage() {
                 { label: '运行中', value: metrics.running, hint: `${metrics.totalSessions} 个会话` },
                 { label: '产物', value: metrics.artifactCount, hint: `${metrics.eventCount} 事件` },
               ].map((item) => (
-                <div key={item.label} className="min-w-0 rounded-lg px-3 py-2" style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                  <div className="text-[11px] text-white/55">{item.label}</div>
-                  <div className="mt-1 truncate text-sm font-semibold text-white/82">{item.value}</div>
-                  <div className="mt-0.5 truncate text-xs text-white/55">{item.hint}</div>
+                <div key={item.label} className="min-w-0 rounded-lg px-3 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                  <div className="text-[11px] text-token-muted">{item.label}</div>
+                  <div className="mt-1 truncate text-sm font-semibold text-token-primary">{item.value}</div>
+                  <div className="mt-0.5 truncate text-xs text-token-muted">{item.hint}</div>
                 </div>
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-2 xl:justify-end">
-              <a href="#pro-workbench" className="inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold text-emerald-100/84" style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.24)' }}>工作区</a>
-              <a href="#pro-ops-panels" className="inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold text-white/62 hover:text-white/86" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}>指标</a>
-              <a href="#pro-runtime-diagnostics" className="inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold text-white/62 hover:text-white/86" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}>诊断</a>
+              <a href="#pro-workbench" className="inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold text-[color:var(--accent-fg-success)]" style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid transparent' }}>工作区</a>
+              <a href="#pro-ops-panels" className="inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold text-token-secondary hover-text-primary" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>指标</a>
+              <a href="#pro-runtime-diagnostics" className="inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold text-token-secondary hover-text-primary" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>诊断</a>
             </div>
           </div>
         </section>
@@ -4524,27 +4510,27 @@ export default function CdsAgentPage() {
             <div
               key={item.label}
               className="min-h-[76px] rounded-xl px-4 py-3"
-              style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.08)' }}
+              style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
             >
-              <div className="text-xs text-white/55">{item.label}</div>
-              <div className="mt-1 text-2xl font-semibold leading-none text-white/88">{item.value}</div>
-              <div className="mt-2 truncate text-xs text-white/55">{item.hint}</div>
+              <div className="text-xs text-token-muted">{item.label}</div>
+              <div className="mt-1 text-2xl font-semibold leading-none text-token-primary">{item.value}</div>
+              <div className="mt-2 truncate text-xs text-token-muted">{item.hint}</div>
             </div>
           ))}
         </section>
 
         <section
           className="order-7 rounded-xl px-4 py-3"
-          style={{ background: 'rgba(255,255,255,0.032)', border: '1px solid rgba(255,255,255,0.08)' }}
+          style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <div className="text-sm font-semibold text-white/78">SLA / 成本</div>
-              <div className="mt-1 text-xs text-white/55">
+              <div className="text-sm font-semibold text-token-secondary">SLA / 成本</div>
+              <div className="mt-1 text-xs text-token-muted">
                 {slaDashboard ? `${slaDashboard.windowDays} 天窗口 · ${formatTime(slaDashboard.generatedAt)}` : '等待后端 SLA 指标'}
               </div>
             </div>
-            <div className="text-xs text-white/55">
+            <div className="text-xs text-token-muted">
               {slaRuntimeFocus ? `${slaRuntimeFocus.runtime} · ${slaRuntimeFocus.runtimeAdapter}` : 'runtime 未聚合'}
             </div>
           </div>
@@ -4565,11 +4551,11 @@ export default function CdsAgentPage() {
               <div
                 key={item.label}
                 className="min-h-[72px] rounded-lg px-3 py-2"
-                style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.06)' }}
+                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
               >
-                <div className="text-xs text-white/55">{item.label}</div>
-                <div className="mt-1 truncate text-xl font-semibold leading-tight text-white/84">{item.value}</div>
-                <div className="mt-1 truncate text-xs text-white/55">{item.hint}</div>
+                <div className="text-xs text-token-muted">{item.label}</div>
+                <div className="mt-1 truncate text-xl font-semibold leading-tight text-token-primary">{item.value}</div>
+                <div className="mt-1 truncate text-xs text-token-muted">{item.hint}</div>
               </div>
             ))}
           </div>
@@ -4577,18 +4563,18 @@ export default function CdsAgentPage() {
 
         <section
           className="order-8 rounded-xl px-4 py-3"
-          style={{ background: 'rgba(255,255,255,0.032)', border: '1px solid rgba(255,255,255,0.08)' }}
+          style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <div className="flex items-center gap-2 text-sm font-semibold text-white/78">
+              <div className="flex items-center gap-2 text-sm font-semibold text-token-secondary">
                 <CalendarClock size={15} /> 定时巡检 / 知识治理
               </div>
-              <div className="mt-1 text-xs text-white/55">
+              <div className="mt-1 text-xs text-token-muted">
                 {scheduleDashboard ? `${scheduleDashboard.windowDays} 天窗口 · 只读调度视图` : '等待 workflow schedule 指标'}
               </div>
             </div>
-            <div className="text-xs text-white/55">
+            <div className="text-xs text-token-muted">
               {nextCdsAgentSchedule?.nextRunAt ? `next ${formatTime(nextCdsAgentSchedule.nextRunAt)}` : '暂无下一次 cron'}
             </div>
           </div>
@@ -4609,11 +4595,11 @@ export default function CdsAgentPage() {
               <div
                 key={item.label}
                 className="min-h-[72px] rounded-lg px-3 py-2"
-                style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.06)' }}
+                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
               >
-                <div className="text-xs text-white/55">{item.label}</div>
-                <div className="mt-1 truncate text-xl font-semibold leading-tight text-white/84">{item.value}</div>
-                <div className="mt-1 truncate text-xs text-white/55">{item.hint}</div>
+                <div className="text-xs text-token-muted">{item.label}</div>
+                <div className="mt-1 truncate text-xl font-semibold leading-tight text-token-primary">{item.value}</div>
+                <div className="mt-1 truncate text-xs text-token-muted">{item.hint}</div>
               </div>
             ))}
           </div>
@@ -4625,13 +4611,13 @@ export default function CdsAgentPage() {
                   target="_blank"
                   rel="noopener noreferrer"
                   className="min-w-0 rounded-lg px-3 py-2 transition-colors hover-bg-soft/[0.04]"
-                  style={{ background: 'rgba(15,23,42,0.36)', border: '1px solid rgba(148,163,184,0.12)' }}
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-white/70">{nextCdsAgentSchedule.name || nextCdsAgentSchedule.workflowName}</span>
-                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-cyan-100/70" style={{ background: 'rgba(56,189,248,0.1)' }}>{nextCdsAgentSchedule.state}</span>
+                    <span className="truncate text-xs font-semibold text-token-secondary">{nextCdsAgentSchedule.name || nextCdsAgentSchedule.workflowName}</span>
+                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(56,189,248,0.1)' }}>{nextCdsAgentSchedule.state}</span>
                   </div>
-                  <div className="mt-1 truncate text-xs text-white/55">{nextCdsAgentSchedule.cronExpression || nextCdsAgentSchedule.mode} · {nextCdsAgentSchedule.timezone}</div>
+                  <div className="mt-1 truncate text-xs text-token-muted">{nextCdsAgentSchedule.cronExpression || nextCdsAgentSchedule.mode} · {nextCdsAgentSchedule.timezone}</div>
                 </a>
               )}
               {latestScheduledExecution && (
@@ -4640,13 +4626,13 @@ export default function CdsAgentPage() {
                   target="_blank"
                   rel="noopener noreferrer"
                   className="min-w-0 rounded-lg px-3 py-2 transition-colors hover-bg-soft/[0.04]"
-                  style={{ background: 'rgba(15,23,42,0.36)', border: '1px solid rgba(148,163,184,0.12)' }}
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-white/70">{latestScheduledExecution.workflowName}</span>
-                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-emerald-100/70" style={{ background: 'rgba(34,197,94,0.1)' }}>{latestScheduledExecution.status}</span>
+                    <span className="truncate text-xs font-semibold text-token-secondary">{latestScheduledExecution.workflowName}</span>
+                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[color:var(--accent-fg-success)]" style={{ background: 'rgba(34,197,94,0.1)' }}>{latestScheduledExecution.status}</span>
                   </div>
-                  <div className="mt-1 truncate text-xs text-white/55">
+                  <div className="mt-1 truncate text-xs text-token-muted">
                     {latestScheduledExecution.cdsAgentSessionId ? `CDS session ${latestScheduledExecution.cdsAgentSessionId.slice(0, 10)}` : latestScheduledExecution.traceId}
                   </div>
                 </a>
@@ -4657,20 +4643,20 @@ export default function CdsAgentPage() {
 
         <section
           className="order-9 rounded-xl px-4 py-3"
-          style={{ background: 'rgba(255,255,255,0.032)', border: '1px solid rgba(255,255,255,0.08)' }}
+          style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <div className="flex items-center gap-2 text-sm font-semibold text-white/78">
+              <div className="flex items-center gap-2 text-sm font-semibold text-token-secondary">
                 <ShieldCheck size={15} /> 权限 / 组织治理
               </div>
-              <div className="mt-1 text-xs text-white/55">
+              <div className="mt-1 text-xs text-token-muted">
                 {governanceDashboard
                   ? `${governanceDashboard.subject.teamCount} 个团队上下文 · ${governanceSummary?.passedGateCount ?? 0}/${governanceSummary?.totalGateCount ?? 0} gates`
                   : '等待治理边界指标'}
               </div>
             </div>
-            <div className={`rounded px-2 py-1 text-xs ${governanceProfileGate?.status === 'warn' ? 'text-amber-100/80' : 'text-emerald-100/80'}`} style={{ background: governanceProfileGate?.status === 'warn' ? 'rgba(245,158,11,0.1)' : 'rgba(34,197,94,0.1)' }}>
+            <div className={`rounded px-2 py-1 text-xs ${governanceProfileGate?.status === 'warn' ? 'text-[color:var(--accent-fg-amber)]' : 'text-[color:var(--accent-fg-success)]'}`} style={{ background: governanceProfileGate?.status === 'warn' ? 'rgba(245,158,11,0.1)' : 'rgba(34,197,94,0.1)' }}>
               profile {governanceProfileGate?.status ?? 'unknown'}
             </div>
           </div>
@@ -4685,11 +4671,11 @@ export default function CdsAgentPage() {
               <div
                 key={item.label}
                 className="min-h-[72px] rounded-lg px-3 py-2"
-                style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.06)' }}
+                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
               >
-                <div className="text-xs text-white/55">{item.label}</div>
-                <div className="mt-1 truncate text-xl font-semibold leading-tight text-white/84">{item.value}</div>
-                <div className="mt-1 truncate text-xs text-white/55">{item.hint}</div>
+                <div className="text-xs text-token-muted">{item.label}</div>
+                <div className="mt-1 truncate text-xl font-semibold leading-tight text-token-primary">{item.value}</div>
+                <div className="mt-1 truncate text-xs text-token-muted">{item.hint}</div>
               </div>
             ))}
           </div>
@@ -4698,13 +4684,13 @@ export default function CdsAgentPage() {
               <div
                 key={scope.area}
                 className="min-w-0 rounded-lg px-3 py-2"
-                style={{ background: 'rgba(15,23,42,0.36)', border: '1px solid rgba(148,163,184,0.12)' }}
+                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-xs font-semibold text-white/70">{scope.area}</span>
-                  <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-cyan-100/70" style={{ background: 'rgba(56,189,248,0.1)' }}>{scope.state}</span>
+                  <span className="truncate text-xs font-semibold text-token-secondary">{scope.area}</span>
+                  <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(56,189,248,0.1)' }}>{scope.state}</span>
                 </div>
-                <div className="mt-1 truncate text-xs text-white/55">{scope.evidence}</div>
+                <div className="mt-1 truncate text-xs text-token-muted">{scope.evidence}</div>
               </div>
             ))}
           </div>
@@ -4716,30 +4702,30 @@ export default function CdsAgentPage() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="min-w-0 rounded-lg px-3 py-2 transition-colors hover-bg-soft/[0.04]"
-                style={{ background: 'rgba(2,6,23,0.28)', border: '1px solid rgba(148,163,184,0.12)' }}
+                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-xs font-semibold text-white/72">{policy.label}</span>
+                  <span className="truncate text-xs font-semibold text-token-secondary">{policy.label}</span>
                   <span
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-sky-100/72"
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[color:var(--accent-fg-blue)]"
                     style={{ background: 'rgba(56,189,248,0.1)' }}
                   >
                     {policy.state}
                   </span>
                 </div>
                 <div className="mt-2 grid grid-cols-[54px_1fr] gap-x-2 gap-y-1 text-xs">
-                  <span className="text-white/55">Owner</span>
-                  <span className="truncate text-white/64">{policy.owner}</span>
-                  <span className="text-white/55">Scope</span>
-                  <span className="truncate text-white/54">{policy.subject}</span>
+                  <span className="text-token-muted">Owner</span>
+                  <span className="truncate text-token-secondary">{policy.owner}</span>
+                  <span className="text-token-muted">Scope</span>
+                  <span className="truncate text-token-muted">{policy.subject}</span>
                 </div>
-                <div className="mt-2 line-clamp-2 text-xs leading-relaxed text-white/55">{policy.evidence}</div>
-                <div className="mt-2 truncate text-[11px] text-amber-100/60">{policy.nextAction}</div>
+                <div className="mt-2 line-clamp-2 text-xs leading-relaxed text-token-muted">{policy.evidence}</div>
+                <div className="mt-2 truncate text-[11px] text-[color:var(--accent-fg-amber)]">{policy.nextAction}</div>
               </a>
             ))}
           </div>
           {governanceDashboard?.nextActions?.[0] && (
-            <div className="mt-3 truncate rounded-lg px-3 py-2 text-xs text-amber-100/70" style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.14)' }}>
+            <div className="mt-3 truncate rounded-lg px-3 py-2 text-xs text-[color:var(--accent-fg-amber)]" style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid transparent' }}>
               {governanceDashboard.nextActions[0]}
             </div>
           )}
@@ -4752,38 +4738,38 @@ export default function CdsAgentPage() {
         {activeSession && (
           <section
             className="order-11 rounded-xl px-4 py-3"
-            style={{ background: 'rgba(255,255,255,0.032)', border: '1px solid rgba(255,255,255,0.08)' }}
+            style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-sm font-semibold text-white/78">审计摘要</div>
-                <div className="mt-1 text-xs text-white/55">trace {activeSession.traceId}</div>
+                <div className="text-sm font-semibold text-token-secondary">审计摘要</div>
+                <div className="mt-1 text-xs text-token-muted">trace {activeSession.traceId}</div>
               </div>
-              <div className="text-xs text-white/55">
+              <div className="text-xs text-token-muted">
                 创建 {formatTime(activeSession.createdAt)} · 更新 {formatTime(activeSession.updatedAt)}
               </div>
             </div>
             <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
               {auditRows.map(([label, value]) => (
-                <div key={label} className="min-w-0 rounded-lg px-3 py-2" style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                  <div className="text-xs text-white/55">{label}</div>
-                  <div className="mt-1 truncate text-xs text-white/68">{value}</div>
+                <div key={label} className="min-w-0 rounded-lg px-3 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                  <div className="text-xs text-token-muted">{label}</div>
+                  <div className="mt-1 truncate text-xs text-token-secondary">{value}</div>
                 </div>
               ))}
             </div>
           </section>
         )}
 
-        <section id="pro-workbench" className="order-3 grid gap-3 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <aside className="rounded-xl p-4" style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.09)' }}>
+        <section id="pro-workbench" className="order-3 grid gap-8 lg:grid-cols-[300px_minmax(0,1fr)]">
+          <aside>
             <div className="space-y-3">
               <label className="block space-y-1">
-                <span className="text-xs text-white/55">CDS 连接</span>
+                <span className="text-xs text-token-muted">CDS 连接</span>
                 <select
                   value={draft.connectionId}
                   onChange={(e) => setDraft((prev) => ({ ...prev, connectionId: e.target.value }))}
-                  className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                  style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                  className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   <option value="">未选择</option>
                   {connections.map((item) => (
@@ -4792,12 +4778,12 @@ export default function CdsAgentPage() {
                 </select>
               </label>
               <label className="block space-y-1">
-                <span className="text-xs text-white/55">模型配置</span>
+                <span className="text-xs text-token-muted">模型配置</span>
                 <select
                   value={draft.runtimeProfileId}
                   onChange={(e) => setDraft((prev) => ({ ...prev, runtimeProfileId: e.target.value }))}
-                  className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                  style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                  className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   <option value="">未选择</option>
                   {profiles.map((item) => (
@@ -4805,45 +4791,45 @@ export default function CdsAgentPage() {
                   ))}
                 </select>
               </label>
-              <div className="rounded-lg p-3" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                <div className="text-xs text-white/55">当前模型</div>
-                <div className="mt-1 break-words text-sm text-white/75">{profileSummary(activeProfile)}</div>
-                <div className="mt-1 break-words text-xs text-white/50">资源边界: {formatResourcePolicy(activeProfile)}</div>
-                <div className="mt-2 rounded-md px-2 py-1 text-xs leading-relaxed text-white/55" style={{ background: 'rgba(255,255,255,0.04)' }}>
+              <div className="rounded-lg p-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                <div className="text-xs text-token-muted">当前模型</div>
+                <div className="mt-1 break-words text-sm text-token-secondary">{profileSummary(activeProfile)}</div>
+                <div className="mt-1 break-words text-xs text-token-muted">资源边界: {formatResourcePolicy(activeProfile)}</div>
+                <div className="mt-2 rounded-md px-2 py-1 text-xs leading-relaxed text-token-muted" style={{ background: 'var(--nested-block-bg)' }}>
                   支持任意兼容服务：填入 baseUrl、model 和 provider secret 后保存为系统级配置，后续会话复用，不按 10 分钟过期。
                 </div>
                 {activeProfileBlockReason && (
-                  <div className="mt-2 rounded-md px-2 py-2 text-xs leading-relaxed text-amber-100/85" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.26)' }}>
+                  <div className="mt-2 rounded-md px-2 py-2 text-xs leading-relaxed text-[color:var(--accent-fg-amber)]" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid transparent' }}>
                     {activeProfileBlockReason}
                     <button
                       type="button"
                       onClick={() => void importDefaultProfile()}
                       disabled={busy}
                       className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-md px-2 py-1.5 text-xs"
-                      style={{ background: 'rgba(245,158,11,0.14)', border: '1px solid rgba(245,158,11,0.34)', color: 'rgba(253,230,138,0.95)' }}
+                      style={{ background: 'rgba(245,158,11,0.14)', border: '1px solid transparent', color: 'var(--accent-fg-amber)' }}
                     >
                       {busy ? <MapSpinner size={12} /> : <Server size={12} />} 同步系统主模型
                     </button>
                   </div>
                 )}
                 {r1RepairNeedsAttention && (
-                  <div className="mt-2 rounded-md px-2 py-2 text-xs leading-relaxed text-amber-100/82" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.22)' }}>
+                  <div className="mt-2 rounded-md px-2 py-2 text-xs leading-relaxed text-[color:var(--accent-fg-amber)]" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid transparent' }}>
                     <div className="flex items-center justify-between gap-2">
-                      <div className="inline-flex items-center gap-1.5 font-semibold text-amber-100/90">
+                      <div className="inline-flex items-center gap-1.5 font-semibold text-[color:var(--accent-fg-amber)]">
                         <KeyRound size={12} /> R1 默认 Claude profile
                       </div>
-                      <span className="rounded-full px-1.5 py-0.5 text-[10px] uppercase tracking-normal text-amber-100/70" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.18)' }}>
+                      <span className="rounded-full px-1.5 py-0.5 text-[10px] uppercase tracking-normal text-[color:var(--accent-fg-amber)]" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid transparent' }}>
                         {r1RepairPlan.source}
                       </span>
                     </div>
-                    <div className="mt-1 break-words text-amber-50/72">
+                    <div className="mt-1 break-words text-[color:var(--accent-fg-amber)]">
                       当前: {r1RepairCurrentLabel}
                     </div>
-                    <div className="mt-1 break-words text-amber-50/72">
+                    <div className="mt-1 break-words text-[color:var(--accent-fg-amber)]">
                       目标: {r1RepairTargetLabel}
                     </div>
                     {r1RepairPlan.nextActions.length > 0 && (
-                      <ul className="mt-2 space-y-1 text-amber-50/66">
+                      <ul className="mt-2 space-y-1 text-[color:var(--accent-fg-amber)]">
                         {r1RepairPlan.nextActions.slice(0, 3).map((item) => (
                           <li key={item} className="break-words">- {item}</li>
                         ))}
@@ -4854,7 +4840,7 @@ export default function CdsAgentPage() {
                       onClick={() => void importDefaultProfile()}
                       disabled={busy}
                       className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-md px-2 py-1.5 text-xs disabled:opacity-45"
-                      style={{ background: 'rgba(245,158,11,0.14)', border: '1px solid rgba(245,158,11,0.34)', color: 'rgba(253,230,138,0.95)' }}
+                      style={{ background: 'rgba(245,158,11,0.14)', border: '1px solid transparent', color: 'var(--accent-fg-amber)' }}
                     >
                       {busy ? <MapSpinner size={12} /> : <KeyRound size={12} />} 同步系统主模型
                     </button>
@@ -4865,7 +4851,7 @@ export default function CdsAgentPage() {
                   onClick={() => void testProfile()}
                   disabled={!activeProfile || testingProfile || !activeProfile.hasApiKey}
                   className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-md px-3 py-2 text-xs disabled:opacity-45"
-                  style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)' }}
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   {testingProfile ? <MapSpinner size={13} /> : <RefreshCw size={13} />} 测试模型
                 </button>
@@ -4874,83 +4860,83 @@ export default function CdsAgentPage() {
                   onClick={() => void importDefaultProfile()}
                   disabled={busy}
                   className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-md px-3 py-2 text-xs disabled:opacity-45"
-                  style={{ background: 'rgba(99,179,237,0.12)', border: '1px solid rgba(99,179,237,0.28)', color: 'var(--accent-fg-blue)' }}
+                  style={{ background: 'rgba(99,179,237,0.12)', border: '1px solid transparent', color: 'var(--accent-fg-blue)' }}
                 >
                   {busy ? <MapSpinner size={13} /> : <Download size={13} />} 从系统主模型同步
                 </button>
-                {profileTest && <div className="mt-2 break-words text-xs leading-relaxed text-white/55">{profileTest}</div>}
+                {profileTest && <div className="mt-2 break-words text-xs leading-relaxed text-token-muted">{profileTest}</div>}
               </div>
-              <div className="rounded-lg p-3" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                <div className="inline-flex items-center gap-2 text-xs font-semibold text-white/65">
+              <div className="rounded-lg p-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                <div className="inline-flex items-center gap-2 text-xs font-semibold text-token-secondary">
                   <GitCompare size={13} /> 目标代码仓库
                 </div>
                 <div className="mt-2 grid gap-2">
                   <input
                     value={draft.gitRepository}
                     onChange={(e) => setDraft((prev) => ({ ...prev, gitRepository: e.target.value }))}
-                    className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                    className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                     placeholder="GitHub 仓库，例如 inernoro/prd_agent"
                   />
                   <input
                     value={draft.gitRef}
                     onChange={(e) => setDraft((prev) => ({ ...prev, gitRef: e.target.value }))}
-                    className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                    className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                     placeholder="分支或 ref，例如 main"
                   />
                   <input
                     value={draft.workspaceRoot}
                     onChange={(e) => setDraft((prev) => ({ ...prev, workspaceRoot: e.target.value }))}
-                    className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                    className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                     placeholder="可选：sidecar 内 workspace 绝对路径"
                   />
                 </div>
-                <div className="mt-2 text-xs leading-relaxed text-white/55">
+                <div className="mt-2 text-xs leading-relaxed text-token-muted">
                   留空时沿用 CDS sidecar 默认工作区。填写 workspaceRoot 后会作为官方 SDK cwd 下发，并在 runtime_init 事件里回显，方便审计“到底审了哪个仓库”。
                 </div>
               </div>
-              <details className="rounded-lg p-3" style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                <summary className="cursor-pointer select-none text-xs font-semibold text-white/62">
+              <details className="rounded-lg p-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                <summary className="cursor-pointer select-none text-xs font-semibold text-token-secondary">
                   <ShieldCheck size={13} /> 远程页面安全边界
                 </summary>
-                <div className="mt-2 text-xs leading-relaxed text-white/55">
+                <div className="mt-2 text-xs leading-relaxed text-token-muted">
                   `cds_bridge_snapshot` 只读查看远程浏览器，`cds_bridge_action` 统一走危险工具审批；navigate / spa-navigate 默认拦截 localhost、内网、链路本地和 metadata 地址，命中时返回 `bridge_url_blocked`。
                 </div>
               </details>
-              <details className="rounded-lg p-3" style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                <summary className="cursor-pointer select-none text-xs font-semibold text-white/62">
+              <details className="rounded-lg p-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                <summary className="cursor-pointer select-none text-xs font-semibold text-token-secondary">
                   <GitCompare size={13} /> Git 产物与 PR
                 </summary>
-                <div className="mt-2 text-xs leading-relaxed text-white/55">
+                <div className="mt-2 text-xs leading-relaxed text-token-muted">
                   `repo_git_status`、`repo_git_diff` 和 `repo_create_pull_request` 会把分支、diff、测试输出和 PR 链接沉淀到事件与产物面板；`repo_create_pull_request` 属于危险工具，默认需要人工审批后才会提交分支并创建 PR。
                 </div>
               </details>
-              <details open={Boolean(activeProfileBlockReason || r1DefaultProfileBlocked)} className="rounded-lg p-3" style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                <summary className="cursor-pointer text-xs font-semibold text-white/60">保存新模型配置</summary>
+              <details open={Boolean(activeProfileBlockReason || r1DefaultProfileBlocked)} className="rounded-lg p-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                <summary className="cursor-pointer text-xs font-semibold text-token-secondary">保存新模型配置</summary>
                 <div className="mt-3 grid gap-2">
                   <button
                     type="button"
                     onClick={() => void importDefaultProfile()}
                     disabled={busy}
                     className="inline-flex w-full items-center justify-center gap-2 rounded-md px-3 py-2 text-xs"
-                    style={{ background: 'rgba(99,179,237,0.12)', border: '1px solid rgba(99,179,237,0.28)', color: 'var(--accent-fg-blue)' }}
+                    style={{ background: 'rgba(99,179,237,0.12)', border: '1px solid transparent', color: 'var(--accent-fg-blue)' }}
                   >
                     {busy ? <MapSpinner size={13} /> : <Server size={13} />} 同步系统主模型
                   </button>
                   <input
                     value={profileDraft.name}
                     onChange={(e) => setProfileDraft((prev) => ({ ...prev, name: e.target.value }))}
-                    className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                    className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                     placeholder="配置名称"
                   />
                   <select
                     value={profileDraft.runtime}
                     onChange={(e) => setProfileDraft((prev) => ({ ...prev, runtime: e.target.value }))}
-                    className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                    className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                   >
                     <option value="claude-sdk">claude-sdk</option>
                     <option value="openai-compatible">openai-compatible</option>
@@ -4964,8 +4950,8 @@ export default function CdsAgentPage() {
                       protocol: e.target.value,
                       baseUrl: e.target.value === 'openai-compatible' ? 'https://api.openai.com/v1' : 'https://api.anthropic.com',
                     }))}
-                    className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                    className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                   >
                     <option value="anthropic">Anthropic Messages</option>
                     <option value="openai-compatible">OpenAI-compatible Chat Completions</option>
@@ -4973,32 +4959,32 @@ export default function CdsAgentPage() {
                   <input
                     value={profileDraft.baseUrl}
                     onChange={(e) => setProfileDraft((prev) => ({ ...prev, baseUrl: e.target.value }))}
-                    className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                    className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                     placeholder="https://api.anthropic.com"
                   />
                   <input
                     value={profileDraft.model}
                     onChange={(e) => setProfileDraft((prev) => ({ ...prev, model: e.target.value }))}
-                    className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                    className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                     placeholder="model"
                   />
                   <input
                     value={profileDraft.apiKey}
                     onChange={(e) => setProfileDraft((prev) => ({ ...prev, apiKey: e.target.value }))}
-                    className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                    className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                     placeholder={profileDraft.protocol === 'anthropic' && profileDraft.baseUrl.includes('api.anthropic.com') ? 'Anthropic provider secret: sk-ant-...' : 'provider secret'}
                     type="password"
                   />
                   {canReuseActiveProfileSecret && (
-                    <div className="text-xs leading-relaxed text-emerald-200/65">
+                    <div className="text-xs leading-relaxed text-[color:var(--accent-fg-success)]">
                       留空会复用当前配置已加密保存的 provider secret；适合把 OpenRouter/DeepSeek profile 纠偏为 Claude Code provider-switch 形态。
                     </div>
                   )}
                   {matchingRuntimeProfileTemplate()?.id === ANTHROPIC_OFFICIAL_PROFILE_TEMPLATE_ID && (
-                    <div className="text-xs leading-relaxed text-white/55">
+                    <div className="text-xs leading-relaxed text-token-muted">
                       这是原生 Anthropic 官方模板，只接受 `sk-ant-` provider secret。cc-switch/DeepSeek 自定义 key 可以用 `claude-sdk + anthropic protocol + 兼容 baseUrl`，不要套用此模板。
                     </div>
                   )}
@@ -5006,8 +4992,8 @@ export default function CdsAgentPage() {
                     <input
                       value={profileDraft.resourceCpuCores}
                       onChange={(e) => setProfileDraft((prev) => ({ ...prev, resourceCpuCores: Number(e.target.value) }))}
-                      className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                      style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                      className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                      style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       placeholder="CPU cores"
                       type="number"
                       min={0.25}
@@ -5017,8 +5003,8 @@ export default function CdsAgentPage() {
                     <input
                       value={profileDraft.resourceMemoryMb}
                       onChange={(e) => setProfileDraft((prev) => ({ ...prev, resourceMemoryMb: Number(e.target.value) }))}
-                      className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                      style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                      className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                      style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       placeholder="Memory MB"
                       type="number"
                       min={512}
@@ -5028,8 +5014,8 @@ export default function CdsAgentPage() {
                     <input
                       value={profileDraft.timeoutSeconds}
                       onChange={(e) => setProfileDraft((prev) => ({ ...prev, timeoutSeconds: Number(e.target.value) }))}
-                      className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                      style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                      className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                      style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       placeholder="Timeout seconds"
                       type="number"
                       min={30}
@@ -5039,8 +5025,8 @@ export default function CdsAgentPage() {
                     <input
                       value={profileDraft.autoCleanupMinutes}
                       onChange={(e) => setProfileDraft((prev) => ({ ...prev, autoCleanupMinutes: Number(e.target.value) }))}
-                      className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                      style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                      className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                      style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       placeholder="Cleanup minutes"
                       type="number"
                       min={5}
@@ -5051,14 +5037,14 @@ export default function CdsAgentPage() {
                   <select
                     value={profileDraft.networkPolicy}
                     onChange={(e) => setProfileDraft((prev) => ({ ...prev, networkPolicy: e.target.value }))}
-                    className="w-full rounded-md px-3 py-2 text-sm text-white outline-none"
-                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                    className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none"
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                   >
                     <option value="restricted">受限网络</option>
                     <option value="egress-only">仅出站</option>
                     <option value="open">开放网络</option>
                   </select>
-                  <label className="inline-flex items-center gap-2 text-xs text-white/55">
+                  <label className="inline-flex items-center gap-2 text-xs text-token-muted">
                     <input
                       type="checkbox"
                       checked={profileDraft.isDefault}
@@ -5071,7 +5057,7 @@ export default function CdsAgentPage() {
                     onClick={() => void saveProfile()}
                     disabled={busy || !profileDraft.baseUrl.trim() || !profileDraft.model.trim() || !profileDraft.apiKey.trim()}
                     className="inline-flex w-full items-center justify-center gap-2 rounded-md px-3 py-2 text-xs disabled:opacity-45"
-                    style={{ background: 'rgba(99,179,237,0.15)', border: '1px solid rgba(99,179,237,0.32)', color: 'var(--accent-fg-blue)' }}
+                    style={{ background: 'rgba(99,179,237,0.15)', border: '1px solid transparent', color: 'var(--accent-fg-blue)' }}
                   >
                     {busy ? <MapSpinner size={13} /> : <Plus size={13} />} 保存配置
                   </button>
@@ -5080,11 +5066,11 @@ export default function CdsAgentPage() {
                     onClick={() => void updateProfile()}
                     disabled={busy || !canUpdateActiveProfile}
                     className="inline-flex w-full items-center justify-center gap-2 rounded-md px-3 py-2 text-xs disabled:opacity-45"
-                    style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)' }}
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                   >
                     {busy ? <MapSpinner size={13} /> : <RefreshCw size={13} />} 更新当前配置
                   </button>
-                  <div className="text-xs leading-relaxed text-white/55">
+                  <div className="text-xs leading-relaxed text-token-muted">
                     更新会覆盖当前选中的系统级配置。provider secret 只保存加密值，不会回显；留空更新会保留当前密文，重新输入则替换。
                   </div>
                 </div>
@@ -5093,40 +5079,40 @@ export default function CdsAgentPage() {
                 value={draft.title}
                 onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
                 placeholder="会话名称（留空自动从首条消息命名）"
-                className="w-full rounded-md px-3 py-2 text-sm text-white outline-none placeholder:text-white/55"
-                style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.12)' }}
+                className="w-full rounded-md px-3 py-2 text-sm text-token-primary outline-none placeholder:text-token-muted"
+                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
               />
               <button
                 type="button"
                 onClick={() => void createSession()}
                 disabled={busy || !canCreateSession}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-45"
-                style={{ background: 'rgba(99,179,237,0.17)', border: '1px solid rgba(99,179,237,0.4)', color: 'var(--accent-fg-blue)' }}
+                style={{ background: 'rgba(99,179,237,0.17)', border: '1px solid transparent', color: 'var(--accent-fg-blue)' }}
               >
                 {busy ? <MapSpinner size={14} /> : <Plus size={14} />} 新建远程会话
               </button>
             </div>
 
               <div className="mt-4 space-y-2">
-                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-white/55">
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-token-muted">
                   <span>会话</span>
                   <span>{resumableCount} 个可继续</span>
                 </div>
-                <label className="flex items-center gap-2 rounded-md px-2 py-1.5" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                  <Search size={13} className="text-white/55" />
+                <label className="flex items-center gap-2 rounded-md px-2 py-1.5" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                  <Search size={13} className="text-token-muted" />
                   <input
                     value={sessionQuery}
                     onChange={(e) => setSessionQuery(e.target.value)}
-                    className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/55"
+                    className="min-w-0 flex-1 bg-transparent text-xs text-token-primary outline-none placeholder:text-token-muted"
                     placeholder="搜索标题、模型、状态或错误"
                   />
                 </label>
               {sessions.length === 0 ? (
-                <div className="rounded-lg px-3 py-8 text-center text-sm text-white/55" style={{ background: 'rgba(0,0,0,0.16)' }}>
+                <div className="rounded-lg px-3 py-8 text-center text-sm text-token-muted" style={{ background: 'var(--nested-block-bg)' }}>
                   先保存并测试模型配置，再新建远程会话。
                 </div>
               ) : visibleSessions.length === 0 ? (
-                <div className="rounded-lg px-3 py-8 text-center text-sm text-white/55" style={{ background: 'rgba(0,0,0,0.16)' }}>
+                <div className="rounded-lg px-3 py-8 text-center text-sm text-token-muted" style={{ background: 'var(--nested-block-bg)' }}>
                   没有匹配的会话。
                 </div>
               ) : (
@@ -5137,47 +5123,47 @@ export default function CdsAgentPage() {
                     onClick={() => setActiveSessionId(session.id)}
                     className="block w-full rounded-lg px-3 py-2 text-left"
                     style={{
-                      background: activeSession?.id === session.id ? 'rgba(99,179,237,0.14)' : 'rgba(0,0,0,0.16)',
-                      border: activeSession?.id === session.id ? '1px solid rgba(99,179,237,0.35)' : '1px solid rgba(255,255,255,0.06)',
+                      background: activeSession?.id === session.id ? 'rgba(99,179,237,0.14)' : 'var(--nested-block-bg)',
+                      border: activeSession?.id === session.id ? '1px solid transparent' : '1px solid transparent',
                     }}
                   >
-                    <div className="truncate text-sm font-medium text-white/85">{session.title}</div>
-                    <div className="mt-1 text-xs text-white/55">{statusLabel(resolveSessionRuntimeState(session, nowTick).effectiveStatus)} · {session.model ?? '未配置模型'}</div>
+                    <div className="truncate text-sm font-medium text-token-primary">{session.title}</div>
+                    <div className="mt-1 text-xs text-token-muted">{statusLabel(resolveSessionRuntimeState(session, nowTick).effectiveStatus)} · {session.model ?? '未配置模型'}</div>
                     {(session.gitRepository || session.gitRef || session.workspaceRoot) && (
-                      <div className="mt-1 truncate text-[11px] text-white/55">
+                      <div className="mt-1 truncate text-[11px] text-token-muted">
                         {session.gitRepository || session.cdsProjectId} · {session.gitRef || 'ref 未指定'} · {session.workspaceRoot || '默认 workspace'}
                       </div>
                     )}
                     {(session.runtimeAdapter || session.currentRuntimeRunId) && (
-                      <div className="mt-1 truncate text-[11px] text-white/55">
+                      <div className="mt-1 truncate text-[11px] text-token-muted">
                         {session.runtimeAdapter ?? 'runtime adapter 未上报'} · {shortId(session.currentRuntimeRunId)}
                       </div>
                     )}
-                    {session.lastError && <div className="mt-1 line-clamp-2 text-xs text-red-200/65">{session.lastError}</div>}
+                    {session.lastError && <div className="mt-1 line-clamp-2 text-xs text-[color:var(--accent-fg-danger)]">{session.lastError}</div>}
                   </button>
                 ))
               )}
             </div>
           </aside>
 
-          <main className="flex min-h-[720px] flex-col rounded-xl" style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.09)' }}>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-token-subtle px-4 py-3">
+          <main className="flex min-h-[720px] flex-col">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
               <div>
-                <div className="text-sm font-semibold text-white/90">{activeSession?.title ?? '未选择会话'}</div>
-                <div className="mt-1 text-xs text-white/55">
+                <div className="text-sm font-semibold text-token-primary">{activeSession?.title ?? '未选择会话'}</div>
+                <div className="mt-1 text-xs text-token-muted">
                   {activeSession ? `${statusLabel(activeSessionEffectiveStatus)} · ${activeSession.runtime} · ${runtimeDiagnostics.adapter} · ${activeSession.modelBaseUrl ?? activeProfile?.baseUrl ?? '未配置 baseUrl'} · trace ${activeSession.traceId}` : '选择或新建一个远程会话'}
                 </div>
                 {activeSession && primaryActionHint(activeSessionEffectiveStatus) && (
-                  <div className="mt-1 text-xs text-white/55">{primaryActionHint(activeSessionEffectiveStatus)}</div>
+                  <div className="mt-1 text-xs text-token-muted">{primaryActionHint(activeSessionEffectiveStatus)}</div>
                 )}
                 {activeRuntimePoolBlockReason && (
-                  <div className="mt-1 max-w-[760px] text-xs leading-relaxed text-amber-100/75">
+                  <div className="mt-1 max-w-[760px] text-xs leading-relaxed text-[color:var(--accent-fg-amber)]">
                     {activeRuntimePoolBlockReason}
                   </div>
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <button type="button" onClick={() => void startSession()} disabled={!activeSession || busy || !canStartActiveSession} className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm disabled:opacity-45" style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.3)', color: 'var(--accent-fg-success)' }}>
+                <button type="button" onClick={() => void startSession()} disabled={!activeSession || busy || !canStartActiveSession} className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm disabled:opacity-45" style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid transparent', color: 'var(--accent-fg-success)' }}>
                   <Play size={13} /> {activeSession ? primaryActionLabel(activeSessionEffectiveStatus) : '启动'}
                 </button>
                 <button
@@ -5185,15 +5171,15 @@ export default function CdsAgentPage() {
                   onClick={() => void toggleManualTakeover(!activeSession?.manualTakeoverEnabled)}
                   disabled={!activeSession || busy}
                   className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm disabled:opacity-45"
-                  style={{ background: activeSession?.manualTakeoverEnabled ? 'rgba(99,179,237,0.14)' : 'rgba(255,255,255,0.05)', border: activeSession?.manualTakeoverEnabled ? '1px solid rgba(99,179,237,0.35)' : '1px solid rgba(255,255,255,0.1)', color: activeSession?.manualTakeoverEnabled ? 'rgba(186,230,253,0.96)' : 'rgba(255,255,255,0.68)' }}
+                  style={{ background: activeSession?.manualTakeoverEnabled ? 'rgba(99,179,237,0.14)' : 'var(--nested-block-bg)', border: activeSession?.manualTakeoverEnabled ? '1px solid transparent' : '1px solid transparent', color: activeSession?.manualTakeoverEnabled ? 'var(--accent-fg-blue)' : 'var(--text-secondary)' }}
                 >
                   {activeSession?.manualTakeoverEnabled ? <UserCheck size={13} /> : <PauseCircle size={13} />}
                   {activeSession?.manualTakeoverEnabled ? '恢复 Agent' : '人工接管'}
                 </button>
-                <button type="button" onClick={() => void stopSession()} disabled={!activeSession || busy} className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm disabled:opacity-45" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.28)', color: 'var(--accent-fg-danger)' }}>
+                <button type="button" onClick={() => void stopSession()} disabled={!activeSession || busy} className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm disabled:opacity-45" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid transparent', color: 'var(--accent-fg-danger)' }}>
                   <Square size={13} /> 停止
                 </button>
-                <button type="button" onClick={() => void archiveSession()} disabled={!activeSession || busy || activeSession.status === 'running' || activeSession.status === 'creating' || activeSession.status === 'stopping'} className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm disabled:opacity-45" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.68)' }}>
+                <button type="button" onClick={() => void archiveSession()} disabled={!activeSession || busy || activeSession.status === 'running' || activeSession.status === 'creating' || activeSession.status === 'stopping'} className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm disabled:opacity-45" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent', color: 'var(--text-secondary)' }}>
                   <Archive size={13} /> 归档
                 </button>
               </div>
@@ -5202,14 +5188,14 @@ export default function CdsAgentPage() {
             <div className="grid flex-1 gap-3 p-4 xl:grid-cols-[minmax(0,1fr)_420px]">
 	              <section className="flex min-h-0 flex-col gap-3">
 	                {activeSession && (
-	                  <div className="order-1 rounded-lg p-3" style={{ background: activeSession.manualTakeoverEnabled ? 'rgba(99,179,237,0.1)' : 'rgba(0,0,0,0.14)', border: activeSession.manualTakeoverEnabled ? '1px solid rgba(99,179,237,0.28)' : '1px solid rgba(255,255,255,0.06)' }}>
+	                  <div className="order-1 rounded-lg p-3" style={{ background: activeSession.manualTakeoverEnabled ? 'rgba(99,179,237,0.1)' : 'var(--nested-block-bg)', border: activeSession.manualTakeoverEnabled ? '1px solid transparent' : '1px solid transparent' }}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="inline-flex items-center gap-2 text-sm font-semibold text-white/76">
+                        <div className="inline-flex items-center gap-2 text-sm font-semibold text-token-secondary">
                           {activeSession.manualTakeoverEnabled ? <UserCheck size={14} /> : <PauseCircle size={14} />}
                           {activeSession.manualTakeoverEnabled ? '人工接管中' : 'Agent 自动执行中'}
                         </div>
-                        <div className="mt-1 text-xs leading-relaxed text-white/55">
+                        <div className="mt-1 text-xs leading-relaxed text-token-muted">
                           {activeSession.manualTakeoverEnabled
                             ? '发送框只记录人工输入，不会调用模型；工具审批、日志和事件仍可继续操作并持久化。'
                             : '需要检查远程页面或临时暂停自动发送时，可以开启人工接管。'}
@@ -5219,25 +5205,25 @@ export default function CdsAgentPage() {
                         value={manualReason}
                         onChange={(e) => setManualReason(e.target.value)}
                         disabled={activeSession.manualTakeoverEnabled}
-                        className="min-w-[220px] flex-1 rounded-md px-3 py-2 text-xs text-white outline-none disabled:opacity-60"
-                        style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.09)' }}
+                        className="min-w-[220px] flex-1 rounded-md px-3 py-2 text-xs text-token-primary outline-none disabled:opacity-60"
+                        style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                         placeholder="接管原因"
                       />
                     </div>
                   </div>
                 )}
-	                <details id="pro-runtime-diagnostics" className="order-5 rounded-lg p-3" style={{ background: 'rgba(15,23,42,0.82)', border: '1px solid rgba(148,163,184,0.16)' }}>
-                  <summary className="cursor-pointer select-none text-sm font-semibold text-white/70">
+	                <details id="pro-runtime-diagnostics" className="order-5 rounded-lg p-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                  <summary className="cursor-pointer select-none text-sm font-semibold text-token-secondary">
                     Runtime / 门禁 / 调试诊断
                   </summary>
                   <div className="mt-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="inline-flex items-center gap-2 text-sm font-semibold text-white/76">
+                        <div className="inline-flex items-center gap-2 text-sm font-semibold text-token-secondary">
                           <Server size={14} />
                           Runtime 调试
                         </div>
-                        <div className="mt-1 text-xs leading-relaxed text-white/55">
+                        <div className="mt-1 text-xs leading-relaxed text-token-muted">
                           {activeSession
                             ? '当前显示的是后端实际记录的 adapter、run id、实例和取消能力；`Legacy fallback` 表示还未切到官方 SDK adapter。'
                             : '选择或创建会话后，这里会显示真实 adapter、run id、实例和取消能力。'}
@@ -5247,16 +5233,16 @@ export default function CdsAgentPage() {
                         <button
                           type="button"
                           onClick={() => void copyText('Runtime 诊断包', JSON.stringify(runtimeDiagnosticBundle, null, 2))}
-                          className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-white/58 hover:text-white/86"
-                          style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)' }}
+                          className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-token-muted hover-text-primary"
+                          style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                         >
                           <Copy size={12} /> 复制诊断包
                         </button>
                         <button
                           type="button"
                           onClick={() => void downloadRunBundle()}
-                          className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-white/58 hover:text-white/86"
-                          style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)' }}
+                          className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-token-muted hover-text-primary"
+                          style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                         >
                           <Download size={12} /> 导出 run bundle
                         </button>
@@ -5264,8 +5250,8 @@ export default function CdsAgentPage() {
                           className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-medium"
                           style={{
                             background: runtimeDiagnostics.adapterMode === 'Official SDK adapter' ? 'rgba(34,197,94,0.12)' : 'rgba(245,158,11,0.12)',
-                            border: runtimeDiagnostics.adapterMode === 'Official SDK adapter' ? '1px solid rgba(34,197,94,0.26)' : '1px solid rgba(245,158,11,0.26)',
-                            color: runtimeDiagnostics.adapterMode === 'Official SDK adapter' ? 'rgba(134,239,172,0.92)' : 'rgba(253,230,138,0.92)',
+                            border: runtimeDiagnostics.adapterMode === 'Official SDK adapter' ? '1px solid transparent' : '1px solid transparent',
+                            color: runtimeDiagnostics.adapterMode === 'Official SDK adapter' ? 'var(--accent-fg-success)' : 'var(--accent-fg-amber)',
                           }}
                         >
                           {runtimeDiagnostics.adapterMode}
@@ -5277,10 +5263,10 @@ export default function CdsAgentPage() {
                         <div
                           key={label}
                           className="min-h-[58px] rounded-md px-3 py-2"
-                          style={{ background: 'rgba(0,0,0,0.2)', border: '1px solid rgba(255,255,255,0.07)' }}
+                          style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                         >
-                          <div className="text-[11px] font-semibold text-white/55">{label}</div>
-                          <div className="mt-1 break-all text-xs leading-relaxed text-white/72">{value}</div>
+                          <div className="text-[11px] font-semibold text-token-muted">{label}</div>
+                          <div className="mt-1 break-all text-xs leading-relaxed text-token-secondary">{value}</div>
                         </div>
                       ))}
                     </div>
@@ -5291,30 +5277,30 @@ export default function CdsAgentPage() {
                           ? 'rgba(20,83,45,0.22)'
                           : 'rgba(113,63,18,0.2)',
                         border: runtimeDiagnostics.commercialState === 'commercial-ready'
-                          ? '1px solid rgba(34,197,94,0.24)'
-                          : '1px solid rgba(245,158,11,0.22)',
+                          ? '1px solid transparent'
+                          : '1px solid transparent',
                       }}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-white/55">
+                          <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-token-muted">
                             <ListChecks size={13} />
                             当前执行结论
                           </div>
-                          <div className="mt-1 text-sm font-semibold text-white/82">
+                          <div className="mt-1 text-sm font-semibold text-token-primary">
                             {runtimeDiagnostics.commercialState === 'commercial-ready'
                               ? '商业级门禁已通过'
                               : `${runtimeDiagnostics.commercialBlockingCode || 'Gate'} 阻塞`}
                           </div>
-                          <div className="mt-1 max-w-4xl text-xs leading-relaxed text-white/58">
+                          <div className="mt-1 max-w-4xl text-xs leading-relaxed text-token-muted">
                             {runtimeDiagnostics.commercialNextAction}
                           </div>
-                          <div className="mt-2 inline-flex max-w-4xl items-start gap-2 rounded-md px-2 py-1.5 text-xs leading-relaxed text-white/64" style={{ background: 'rgba(15,23,42,0.54)', border: '1px solid rgba(148,163,184,0.14)' }}>
-                            <GitPullRequest size={13} className="mt-0.5 shrink-0 text-white/55" />
+                          <div className="mt-2 inline-flex max-w-4xl items-start gap-2 rounded-md px-2 py-1.5 text-xs leading-relaxed text-token-secondary" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                            <GitPullRequest size={13} className="mt-0.5 shrink-0 text-token-muted" />
                             <span>{runtimeDiagnostics.commercialDeploymentAdvice}</span>
                           </div>
                         </div>
-                        <div className="grid min-w-[220px] gap-1 text-right text-xs text-white/58">
+                        <div className="grid min-w-[220px] gap-1 text-right text-xs text-token-muted">
                           <div>{runtimeDiagnostics.commercialPassed}/{runtimeDiagnostics.commercialTotal} gates passed</div>
                           <div>{runtimeDiagnostics.commercialPending.length} pending gates</div>
                           <div>{runtimeDiagnostics.commercialState}</div>
@@ -5334,19 +5320,19 @@ export default function CdsAgentPage() {
                                     ? 'rgba(239,68,68,0.16)'
                                     : key === 'pending'
                                       ? 'rgba(245,158,11,0.16)'
-                                      : 'rgba(148,163,184,0.12)';
+                                      : 'var(--nested-block-bg)';
                                 const textTone = key === 'pass'
-                                  ? 'rgba(134,239,172,0.92)'
+                                  ? 'var(--accent-fg-success)'
                                   : key === 'failed'
-                                    ? 'rgba(254,202,202,0.92)'
+                                    ? 'var(--accent-fg-danger)'
                                     : key === 'pending'
-                                      ? 'rgba(253,230,138,0.92)'
-                                      : 'rgba(203,213,225,0.78)';
+                                      ? 'var(--accent-fg-amber)'
+                                      : 'var(--text-secondary)';
                                 return (
                                   <span
                                     key={key}
                                     className="inline-flex min-h-6 items-center rounded px-1.5 text-[11px] font-semibold"
-                                    style={{ background: tone, color: textTone, border: '1px solid rgba(255,255,255,0.08)' }}
+                                    style={{ background: tone, color: textTone, border: '1px solid transparent' }}
                                   >
                                     {key} {count}
                                   </span>
@@ -5393,23 +5379,23 @@ export default function CdsAgentPage() {
                           <div
                             key={item.label}
                             className="min-h-[74px] rounded-md px-3 py-2"
-                            style={{ background: 'rgba(15,23,42,0.48)', border: '1px solid rgba(148,163,184,0.14)' }}
+                            style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                           >
-                            <div className="text-[11px] font-semibold text-white/55">{item.label}</div>
-                            <div className="mt-1 text-xs font-semibold text-white/78">{item.value}</div>
-                            <div className="mt-1 text-xs leading-relaxed text-white/55">{item.detail}</div>
+                            <div className="text-[11px] font-semibold text-token-muted">{item.label}</div>
+                            <div className="mt-1 text-xs font-semibold text-token-secondary">{item.value}</div>
+                            <div className="mt-1 text-xs leading-relaxed text-token-muted">{item.detail}</div>
                           </div>
                         ))}
                       </div>
                       {runtimeDiagnostics.commercialNextCommand && (
                         <div className="mt-3 flex items-start gap-2">
-                          <code className="min-w-0 flex-1 break-all rounded px-2 py-1.5 text-[11px] leading-relaxed text-amber-50/78" style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.07)' }}>
+                          <code className="min-w-0 flex-1 break-all rounded px-2 py-1.5 text-[11px] leading-relaxed text-[color:var(--accent-fg-amber)]" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                             {runtimeDiagnostics.commercialNextCommand}
                           </code>
                           <button
                             type="button"
                             onClick={() => void copyText('当前下一步命令', runtimeDiagnostics.commercialNextCommand)}
-                            className="shrink-0 rounded p-1.5 text-white/55 hover:text-white/86"
+                            className="shrink-0 rounded p-1.5 text-token-muted hover-text-primary"
                             aria-label="复制当前下一步命令"
                           >
                             <Copy size={12} />
@@ -5418,18 +5404,18 @@ export default function CdsAgentPage() {
                       )}
                     </div>
                     {runtimeDiagnostics.executionTaskBoard.length > 0 && (
-                      <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'rgba(8,13,28,0.46)', border: '1px solid rgba(125,211,252,0.16)' }}>
+                      <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-sky-100/58">
+                            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-[color:var(--accent-fg-blue)]">
                               <ListChecks size={13} />
                               任务纵览与 ETA
                             </div>
-                            <div className="mt-1 text-xs leading-relaxed text-white/55">
+                            <div className="mt-1 text-xs leading-relaxed text-token-muted">
                               后端 runtime-status 汇总的当前周期看板；用于判断已完成、当前卡点和下一步耗时。
                             </div>
                           </div>
-                          <span className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-semibold text-sky-100/78" style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.2)' }}>
+                          <span className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-semibold text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid transparent' }}>
                             {runtimeDiagnostics.executionTaskBoard.filter((item) => item.status === 'done').length}/{runtimeDiagnostics.executionTaskBoard.length}
                           </span>
                         </div>
@@ -5439,40 +5425,40 @@ export default function CdsAgentPage() {
                             const isActive = item.status === 'active' || item.status === 'next';
                             const isBlocked = item.status === 'blocked';
                             const border = isDone
-                              ? '1px solid rgba(34,197,94,0.2)'
+                              ? '1px solid transparent'
                               : isActive
-                                ? '1px solid rgba(56,189,248,0.24)'
+                                ? '1px solid transparent'
                                 : isBlocked
-                                  ? '1px solid rgba(245,158,11,0.22)'
-                                  : '1px solid rgba(148,163,184,0.14)';
+                                  ? '1px solid transparent'
+                                  : '1px solid transparent';
                             const background = isDone
                               ? 'rgba(34,197,94,0.07)'
                               : isActive
                                 ? 'rgba(14,165,233,0.09)'
                                 : isBlocked
                                   ? 'rgba(245,158,11,0.08)'
-                                  : 'rgba(15,23,42,0.62)';
+                                  : 'var(--nested-block-bg)';
                             return (
                               <div key={item.code} className="min-h-[136px] rounded-md px-3 py-2" style={{ background, border }}>
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
-                                    <div className="text-[11px] font-semibold text-white/55">
+                                    <div className="text-[11px] font-semibold text-token-muted">
                                       {item.order}. {item.code}
                                     </div>
-                                    <div className="mt-0.5 text-xs font-semibold text-white/78">{item.title}</div>
+                                    <div className="mt-0.5 text-xs font-semibold text-token-secondary">{item.title}</div>
                                   </div>
                                   <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{
-                                    background: isDone ? 'rgba(34,197,94,0.14)' : isActive ? 'rgba(56,189,248,0.14)' : isBlocked ? 'rgba(245,158,11,0.14)' : 'rgba(148,163,184,0.1)',
-                                    color: isDone ? 'rgba(134,239,172,0.92)' : isActive ? 'rgba(186,230,253,0.9)' : isBlocked ? 'rgba(253,230,138,0.9)' : 'rgba(203,213,225,0.76)',
+                                    background: isDone ? 'rgba(34,197,94,0.14)' : isActive ? 'rgba(56,189,248,0.14)' : isBlocked ? 'rgba(245,158,11,0.14)' : 'var(--nested-block-bg)',
+                                    color: isDone ? 'var(--accent-fg-success)' : isActive ? 'var(--accent-fg-blue)' : isBlocked ? 'var(--accent-fg-amber)' : 'var(--text-secondary)',
                                   }}>
                                     {item.status.toUpperCase()}
                                   </span>
                                 </div>
-                                <div className="mt-2 rounded px-2 py-1 text-[11px] font-semibold text-sky-50/74" style={{ background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.12)' }}>
+                                <div className="mt-2 rounded px-2 py-1 text-[11px] font-semibold text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(56,189,248,0.08)', border: '1px solid transparent' }}>
                                   ETA · {item.estimatedDuration}
                                 </div>
-                                <div className="mt-2 line-clamp-2 text-xs leading-relaxed text-white/56">{item.nextAction}</div>
-                                <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-white/55">{item.evidence}</div>
+                                <div className="mt-2 line-clamp-2 text-xs leading-relaxed text-token-muted">{item.nextAction}</div>
+                                <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-token-muted">{item.evidence}</div>
                               </div>
                             );
                           })}
@@ -5480,18 +5466,18 @@ export default function CdsAgentPage() {
                       </div>
                     )}
                     {runtimeDiagnostics.executionRunbook.length > 0 && (
-                      <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'rgba(2,6,23,0.34)', border: '1px solid rgba(148,163,184,0.16)' }}>
+                      <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-white/55">
+                            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-token-muted">
                               <Route size={13} />
                               执行 runbook
                             </div>
-                            <div className="mt-1 text-xs leading-relaxed text-white/55">
+                            <div className="mt-1 text-xs leading-relaxed text-token-muted">
                               后端 runtime-status 生成的机器可读步骤；标明只读、删除、部署和 provider 调用边界。
                             </div>
                           </div>
-                          <span className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-semibold text-white/58" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                          <span className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-semibold text-token-muted" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                             {runtimeDiagnostics.executionRunbook.filter((item) => item.status === 'pass').length}/{runtimeDiagnostics.executionRunbook.length}
                           </span>
                         </div>
@@ -5503,19 +5489,19 @@ export default function CdsAgentPage() {
                             const isDestructive = item.safety.includes('destructive');
                             const isProvider = item.safety.includes('provider');
                             const border = isActive
-                              ? '1px solid rgba(56,189,248,0.28)'
+                              ? '1px solid transparent'
                               : isBlocked || isDestructive
-                                ? '1px solid rgba(245,158,11,0.22)'
+                                ? '1px solid transparent'
                                 : isPass
-                                  ? '1px solid rgba(34,197,94,0.2)'
-                                  : '1px solid rgba(148,163,184,0.14)';
+                                  ? '1px solid transparent'
+                                  : '1px solid transparent';
                             const background = isActive
                               ? 'rgba(14,165,233,0.1)'
                               : isBlocked || isDestructive
                                 ? 'rgba(245,158,11,0.08)'
                                 : isPass
                                   ? 'rgba(34,197,94,0.07)'
-                                  : 'rgba(15,23,42,0.62)';
+                                  : 'var(--nested-block-bg)';
                             return (
                               <div
                                 key={item.code}
@@ -5524,43 +5510,43 @@ export default function CdsAgentPage() {
                               >
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
-                                    <div className="text-[11px] font-semibold text-white/55">
+                                    <div className="text-[11px] font-semibold text-token-muted">
                                       {item.order}. {item.code}
                                     </div>
-                                    <div className="mt-0.5 text-xs font-semibold text-white/76">{item.title}</div>
+                                    <div className="mt-0.5 text-xs font-semibold text-token-secondary">{item.title}</div>
                                   </div>
                                   <span
                                     className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold"
                                     style={{
-                                      background: isActive ? 'rgba(56,189,248,0.14)' : isBlocked || isDestructive ? 'rgba(245,158,11,0.14)' : isPass ? 'rgba(34,197,94,0.12)' : 'rgba(148,163,184,0.1)',
-                                      color: isActive ? 'rgba(186,230,253,0.92)' : isBlocked || isDestructive ? 'rgba(253,230,138,0.9)' : isPass ? 'rgba(134,239,172,0.9)' : 'rgba(203,213,225,0.76)',
+                                      background: isActive ? 'rgba(56,189,248,0.14)' : isBlocked || isDestructive ? 'rgba(245,158,11,0.14)' : isPass ? 'rgba(34,197,94,0.12)' : 'var(--nested-block-bg)',
+                                      color: isActive ? 'var(--accent-fg-blue)' : isBlocked || isDestructive ? 'var(--accent-fg-amber)' : isPass ? 'var(--accent-fg-success)' : 'var(--text-secondary)',
                                     }}
                                   >
                                     {item.status.toUpperCase()}
                                   </span>
                                 </div>
                                 {item.blockedBy && (
-                                  <div className="mt-2 inline-flex max-w-full rounded px-1.5 py-0.5 text-[11px] font-semibold text-amber-50/82" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.18)' }}>
+                                  <div className="mt-2 inline-flex max-w-full rounded px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--accent-fg-amber)]" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid transparent' }}>
                                     <span className="truncate">blocked by {item.blockedBy}</span>
                                   </div>
                                 )}
                                 <div className="mt-2 flex flex-wrap gap-1.5">
-                                  <span className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-sky-50/70" style={{ background: 'rgba(56,189,248,0.09)', border: '1px solid rgba(56,189,248,0.16)' }}>
+                                  <span className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(56,189,248,0.09)', border: '1px solid transparent' }}>
                                     {item.commandCode}
                                   </span>
                                   {(isDestructive || isProvider) && (
-                                    <span className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-amber-50/78" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.18)' }}>
+                                    <span className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--accent-fg-amber)]" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid transparent' }}>
                                       {isDestructive ? 'requires approval' : 'provider opt-in'}
                                     </span>
                                   )}
                                 </div>
-                                <div className="mt-2 line-clamp-3 text-xs leading-relaxed text-white/55">{item.safety}</div>
+                                <div className="mt-2 line-clamp-3 text-xs leading-relaxed text-token-muted">{item.safety}</div>
                                 {item.applyManifest && (
-                                  <div className="mt-2 space-y-1 rounded px-2 py-1.5 text-[11px] leading-relaxed text-white/55" style={{ background: 'rgba(2,6,23,0.32)', border: '1px solid rgba(245,158,11,0.14)' }}>
-                                    <div className="font-semibold text-amber-50/72">
+                                  <div className="mt-2 space-y-1 rounded px-2 py-1.5 text-[11px] leading-relaxed text-token-muted" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                                    <div className="font-semibold text-[color:var(--accent-fg-amber)]">
                                       {item.applyManifest.method} · {item.applyManifest.safety}
                                     </div>
-                                    <div className="truncate text-white/55">{item.applyManifest.endpoint}</div>
+                                    <div className="truncate text-token-muted">{item.applyManifest.endpoint}</div>
                                     <div className="flex flex-wrap gap-1">
                                       {(item.applyManifest.preconditions ?? []).map((condition) => (
                                         <span
@@ -5568,7 +5554,7 @@ export default function CdsAgentPage() {
                                           className="rounded px-1.5 py-0.5 font-semibold"
                                           style={{
                                             background: condition.passed ? 'rgba(34,197,94,0.1)' : 'rgba(245,158,11,0.1)',
-                                            color: condition.passed ? 'rgba(134,239,172,0.85)' : 'rgba(253,230,138,0.85)',
+                                            color: condition.passed ? 'var(--accent-fg-success)' : 'var(--accent-fg-amber)',
                                           }}
                                         >
                                           {condition.code}:{condition.passed ? 'pass' : 'wait'}
@@ -5576,14 +5562,14 @@ export default function CdsAgentPage() {
                                       ))}
                                     </div>
                                     {item.applyManifest.localPreflightCommand && (
-                                      <div className="truncate text-white/55">
+                                      <div className="truncate text-token-muted">
                                         preflight: {item.applyManifest.localPreflightCommand}
                                       </div>
                                     )}
                                     {!!item.applyManifest.reportFields?.length && (
                                       <div className="flex flex-wrap gap-1">
                                         {item.applyManifest.reportFields.slice(0, 6).map((field) => (
-                                          <span key={field} className="rounded px-1.5 py-0.5 font-semibold text-sky-50/66" style={{ background: 'rgba(56,189,248,0.08)' }}>
+                                          <span key={field} className="rounded px-1.5 py-0.5 font-semibold text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(56,189,248,0.08)' }}>
                                             {field}
                                           </span>
                                         ))}
@@ -5597,14 +5583,14 @@ export default function CdsAgentPage() {
                         </div>
                       </div>
                     )}
-                    <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'rgba(2,6,23,0.34)', border: '1px solid rgba(148,163,184,0.16)' }}>
+                    <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-white/55">
+                          <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-token-muted">
                             <ShieldCheck size={13} />
                             商业级 readiness ledger
                           </div>
-                          <div className="mt-1 text-xs leading-relaxed text-white/55">
+                          <div className="mt-1 text-xs leading-relaxed text-token-muted">
                             与 smoke-cds-agent-commercial-readiness.sh 同口径；未全绿时不能宣称上手即用。
                           </div>
                         </div>
@@ -5613,13 +5599,13 @@ export default function CdsAgentPage() {
                             className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-semibold"
                             style={{
                               background: runtimeDiagnostics.commercialState === 'commercial-ready' ? 'rgba(34,197,94,0.12)' : 'rgba(245,158,11,0.12)',
-                              border: runtimeDiagnostics.commercialState === 'commercial-ready' ? '1px solid rgba(34,197,94,0.24)' : '1px solid rgba(245,158,11,0.22)',
-                              color: runtimeDiagnostics.commercialState === 'commercial-ready' ? 'rgba(134,239,172,0.92)' : 'rgba(253,230,138,0.92)',
+                              border: runtimeDiagnostics.commercialState === 'commercial-ready' ? '1px solid transparent' : '1px solid transparent',
+                              color: runtimeDiagnostics.commercialState === 'commercial-ready' ? 'var(--accent-fg-success)' : 'var(--accent-fg-amber)',
                             }}
                           >
                             {runtimeDiagnostics.commercialPassed}/{runtimeDiagnostics.commercialTotal} passed
                           </span>
-                          <span className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-medium text-white/54" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                          <span className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-medium text-token-muted" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                             {runtimeDiagnostics.commercialState === 'commercial-ready'
                               ? 'ready'
                               : runtimeDiagnostics.commercialState === 'provider-smokes-required'
@@ -5637,42 +5623,42 @@ export default function CdsAgentPage() {
                               key={gate.code}
                               className="min-h-[112px] rounded-md px-3 py-2"
                               style={{
-                                background: isPass ? 'rgba(34,197,94,0.08)' : isWarn ? 'rgba(245,158,11,0.09)' : 'rgba(15,23,42,0.72)',
-                                border: isPass ? '1px solid rgba(34,197,94,0.22)' : isWarn ? '1px solid rgba(245,158,11,0.22)' : '1px solid rgba(148,163,184,0.14)',
+                                background: isPass ? 'rgba(34,197,94,0.08)' : isWarn ? 'rgba(245,158,11,0.09)' : 'var(--nested-block-bg)',
+                                border: isPass ? '1px solid transparent' : isWarn ? '1px solid transparent' : '1px solid transparent',
                               }}
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
-                                  <div className="text-[11px] font-semibold text-white/55">{gate.code}</div>
-                                  <div className="mt-0.5 text-xs font-semibold text-white/74">{gate.label}</div>
+                                  <div className="text-[11px] font-semibold text-token-muted">{gate.code}</div>
+                                  <div className="mt-0.5 text-xs font-semibold text-token-secondary">{gate.label}</div>
                                 </div>
                                 <span
                                   className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold"
                                   style={{
-                                    background: isPass ? 'rgba(34,197,94,0.14)' : isWarn ? 'rgba(245,158,11,0.14)' : 'rgba(148,163,184,0.1)',
-                                    color: isPass ? 'rgba(134,239,172,0.92)' : isWarn ? 'rgba(253,230,138,0.92)' : 'rgba(203,213,225,0.76)',
+                                    background: isPass ? 'rgba(34,197,94,0.14)' : isWarn ? 'rgba(245,158,11,0.14)' : 'var(--nested-block-bg)',
+                                    color: isPass ? 'var(--accent-fg-success)' : isWarn ? 'var(--accent-fg-amber)' : 'var(--text-secondary)',
                                   }}
                                 >
                                   {isPass ? 'PASS' : isWarn ? 'ACTION' : 'WAIT'}
                                 </span>
                               </div>
-                              <div className="mt-2 break-words text-xs font-medium text-white/82">{gate.value}</div>
+                              <div className="mt-2 break-words text-xs font-medium text-token-primary">{gate.value}</div>
                               {gate.reasonCode && (
-                                <div className="mt-1 inline-flex max-w-full rounded px-1.5 py-0.5 text-[11px] font-semibold text-amber-50/82" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.18)' }}>
+                                <div className="mt-1 inline-flex max-w-full rounded px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--accent-fg-amber)]" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid transparent' }}>
                                   <span className="truncate">{gate.reasonCode}</span>
                                 </div>
                               )}
-                              <div className="mt-1 line-clamp-3 text-xs leading-relaxed text-white/55">{gate.detail}</div>
+                              <div className="mt-1 line-clamp-3 text-xs leading-relaxed text-token-muted">{gate.detail}</div>
                             </div>
                           );
                         })}
                       </div>
                       {runtimeDiagnostics.commercialPending.length > 0 && (
-                        <div className="mt-3 rounded-md px-3 py-2" style={{ background: 'rgba(245,158,11,0.09)', border: '1px solid rgba(245,158,11,0.2)' }}>
-                          <div className="text-[11px] font-semibold uppercase tracking-normal text-amber-100/60">未关闭门禁</div>
+                        <div className="mt-3 rounded-md px-3 py-2" style={{ background: 'rgba(245,158,11,0.09)', border: '1px solid transparent' }}>
+                          <div className="text-[11px] font-semibold uppercase tracking-normal text-[color:var(--accent-fg-amber)]">未关闭门禁</div>
                           <div className="mt-1 grid gap-1 md:grid-cols-2">
                             {runtimeDiagnostics.commercialPending.map((gate) => (
-                              <div key={gate.code} className="text-xs leading-relaxed text-amber-50/76">
+                              <div key={gate.code} className="text-xs leading-relaxed text-[color:var(--accent-fg-amber)]">
                                 {gate.code} · {gate.reasonCode ? `${gate.reasonCode} · ` : ''}{gate.detail}
                               </div>
                             ))}
@@ -5681,18 +5667,18 @@ export default function CdsAgentPage() {
                       )}
                     </div>
                     {runtimeDiagnostics.nextCyclePlan && (
-                      <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'rgba(8,13,28,0.5)', border: '1px solid rgba(125,211,252,0.16)' }}>
+                      <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-sky-100/58">
+                            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-[color:var(--accent-fg-blue)]">
                               <ListChecks size={13} />
                               下一周期最小闭环
                             </div>
-                            <div className="mt-1 break-words text-xs leading-relaxed text-white/55">
+                            <div className="mt-1 break-words text-xs leading-relaxed text-token-muted">
                               {runtimeDiagnostics.nextCyclePlan.cycle} · {runtimeDiagnostics.nextCyclePlan.state}
                             </div>
                           </div>
-                          <span className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-semibold text-sky-100/78" style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.2)' }}>
+                          <span className="inline-flex min-h-7 items-center rounded-md px-2 text-xs font-semibold text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid transparent' }}>
                             {runtimeDiagnostics.nextCyclePlan.items.filter((item) => item.status === 'pass').length}/{runtimeDiagnostics.nextCyclePlan.items.length}
                           </span>
                         </div>
@@ -5705,40 +5691,40 @@ export default function CdsAgentPage() {
                                 key={item.code}
                                 className="min-h-[126px] rounded-md px-3 py-2"
                                 style={{
-                                  background: isPass ? 'rgba(34,197,94,0.08)' : isBlocked ? 'rgba(245,158,11,0.09)' : 'rgba(15,23,42,0.72)',
-                                  border: isPass ? '1px solid rgba(34,197,94,0.22)' : isBlocked ? '1px solid rgba(245,158,11,0.22)' : '1px solid rgba(148,163,184,0.14)',
+                                  background: isPass ? 'rgba(34,197,94,0.08)' : isBlocked ? 'rgba(245,158,11,0.09)' : 'var(--nested-block-bg)',
+                                  border: isPass ? '1px solid transparent' : isBlocked ? '1px solid transparent' : '1px solid transparent',
                                 }}
                               >
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
-                                    <div className="text-[11px] font-semibold text-white/55">{item.code}</div>
-                                    <div className="mt-0.5 text-xs font-semibold text-white/76">{item.title}</div>
+                                    <div className="text-[11px] font-semibold text-token-muted">{item.code}</div>
+                                    <div className="mt-0.5 text-xs font-semibold text-token-secondary">{item.title}</div>
                                   </div>
                                   <span
                                     className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold"
                                     style={{
                                       background: isPass ? 'rgba(34,197,94,0.14)' : isBlocked ? 'rgba(245,158,11,0.14)' : 'rgba(56,189,248,0.1)',
-                                      color: isPass ? 'rgba(134,239,172,0.92)' : isBlocked ? 'rgba(253,230,138,0.92)' : 'rgba(186,230,253,0.86)',
+                                      color: isPass ? 'var(--accent-fg-success)' : isBlocked ? 'var(--accent-fg-amber)' : 'var(--accent-fg-blue)',
                                     }}
                                   >
                                     {isPass ? 'PASS' : isBlocked ? `BLOCK ${item.blockedBy || ''}`.trim() : 'NEXT'}
                                   </span>
                                 </div>
-                                <div className="mt-2 line-clamp-2 text-xs leading-relaxed text-white/56">{item.goal}</div>
-                                <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-white/55">{item.evidence}</div>
+                                <div className="mt-2 line-clamp-2 text-xs leading-relaxed text-token-muted">{item.goal}</div>
+                                <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-token-muted">{item.evidence}</div>
                                 {item.nextActions && item.nextActions.length > 0 && (
-                                  <div className="mt-2 text-xs leading-relaxed text-sky-50/68">{item.nextActions[0]}</div>
+                                  <div className="mt-2 text-xs leading-relaxed text-[color:var(--accent-fg-blue)]">{item.nextActions[0]}</div>
                                 )}
                               </div>
                             );
                           })}
                         </div>
                         {runtimeDiagnostics.nextCyclePlan.stopConditions.length > 0 && (
-                          <div className="mt-3 rounded-md px-3 py-2" style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                            <div className="text-[11px] font-semibold uppercase tracking-normal text-white/55">停止条件</div>
+                          <div className="mt-3 rounded-md px-3 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                            <div className="text-[11px] font-semibold uppercase tracking-normal text-token-muted">停止条件</div>
                             <div className="mt-1 grid gap-1 md:grid-cols-2">
                               {runtimeDiagnostics.nextCyclePlan.stopConditions.map((item) => (
-                                <div key={item} className="text-xs leading-relaxed text-white/55">{item}</div>
+                                <div key={item} className="text-xs leading-relaxed text-token-muted">{item}</div>
                               ))}
                             </div>
                           </div>
@@ -5746,22 +5732,22 @@ export default function CdsAgentPage() {
                       </div>
                     )}
                     {runtimeDiagnostics.debugCommands.length > 0 && (
-                      <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'rgba(2,6,23,0.32)', border: '1px solid rgba(148,163,184,0.14)' }}>
+                      <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-white/55">
+                            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-normal text-token-muted">
                               <Terminal size={13} />
                               调试命令
                             </div>
-                            <div className="mt-1 text-xs leading-relaxed text-white/55">
+                            <div className="mt-1 text-xs leading-relaxed text-token-muted">
                               由 runtime-status 后端生成，和当前 R1/provider gate 状态一致。
                             </div>
                           </div>
                           <button
                             type="button"
                             onClick={() => void copyText('调试命令', runtimeDiagnostics.debugCommands.map((item) => item.command).join('\n'))}
-                            className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs text-white/55 hover:text-white/85"
-                            style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)' }}
+                            className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs text-token-muted hover-text-primary"
+                            style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                           >
                             <Copy size={12} /> 复制全部
                           </button>
@@ -5775,33 +5761,33 @@ export default function CdsAgentPage() {
                                 key={item.code}
                                 className="min-h-[104px] rounded-md px-3 py-2"
                                 style={{
-                                  background: blocked ? 'rgba(245,158,11,0.08)' : pass ? 'rgba(34,197,94,0.07)' : 'rgba(15,23,42,0.68)',
-                                  border: blocked ? '1px solid rgba(245,158,11,0.2)' : pass ? '1px solid rgba(34,197,94,0.18)' : '1px solid rgba(148,163,184,0.14)',
+                                  background: blocked ? 'rgba(245,158,11,0.08)' : pass ? 'rgba(34,197,94,0.07)' : 'var(--nested-block-bg)',
+                                  border: blocked ? '1px solid transparent' : pass ? '1px solid transparent' : '1px solid transparent',
                                 }}
                               >
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
-                                    <div className="text-xs font-semibold text-white/74">{item.label}</div>
-                                    <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-white/55">{item.purpose}</div>
+                                    <div className="text-xs font-semibold text-token-secondary">{item.label}</div>
+                                    <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-token-muted">{item.purpose}</div>
                                   </div>
                                   <span
                                     className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold"
                                     style={{
                                       background: blocked ? 'rgba(245,158,11,0.14)' : pass ? 'rgba(34,197,94,0.12)' : 'rgba(56,189,248,0.1)',
-                                      color: blocked ? 'rgba(253,230,138,0.9)' : pass ? 'rgba(134,239,172,0.9)' : 'rgba(186,230,253,0.82)',
+                                      color: blocked ? 'var(--accent-fg-amber)' : pass ? 'var(--accent-fg-success)' : 'var(--accent-fg-blue)',
                                     }}
                                   >
                                     {blocked ? `BLOCK ${item.blockedBy || ''}`.trim() : item.status.toUpperCase()}
                                   </span>
                                 </div>
                                 <div className="mt-2 flex items-start gap-2">
-                                  <code className="min-w-0 flex-1 break-all rounded px-2 py-1.5 text-[11px] leading-relaxed text-sky-50/76" style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.06)' }}>
+                                  <code className="min-w-0 flex-1 break-all rounded px-2 py-1.5 text-[11px] leading-relaxed text-[color:var(--accent-fg-blue)]" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                                     {item.command}
                                   </code>
                                   <button
                                     type="button"
                                     onClick={() => void copyText(item.label, item.command)}
-                                    className="shrink-0 rounded p-1.5 text-white/55 hover:text-white/85"
+                                    className="shrink-0 rounded p-1.5 text-token-muted hover-text-primary"
                                     aria-label={`复制${item.label}`}
                                   >
                                     <Copy size={12} />
@@ -5813,10 +5799,10 @@ export default function CdsAgentPage() {
                         </div>
                       </div>
                     )}
-                    <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.07)' }}>
+                    <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-[11px] font-semibold uppercase tracking-normal text-white/55">技术诊断门禁</div>
-                        <div className="text-xs text-white/55">
+                        <div className="text-[11px] font-semibold uppercase tracking-normal text-token-muted">技术诊断门禁</div>
+                        <div className="text-xs text-token-muted">
                           {runtimeDiagnostics.readinessGates.filter((gate) => gate.state === 'pass').length}/{runtimeDiagnostics.readinessGates.length} passed
                         </div>
                       </div>
@@ -5829,76 +5815,76 @@ export default function CdsAgentPage() {
                               key={gate.label}
                               className="min-h-[82px] rounded-md px-3 py-2"
                               style={{
-                                background: isPass ? 'rgba(34,197,94,0.08)' : isWarn ? 'rgba(245,158,11,0.09)' : 'rgba(15,23,42,0.68)',
-                                border: isPass ? '1px solid rgba(34,197,94,0.22)' : isWarn ? '1px solid rgba(245,158,11,0.2)' : '1px solid rgba(148,163,184,0.14)',
+                                background: isPass ? 'rgba(34,197,94,0.08)' : isWarn ? 'rgba(245,158,11,0.09)' : 'var(--nested-block-bg)',
+                                border: isPass ? '1px solid transparent' : isWarn ? '1px solid transparent' : '1px solid transparent',
                               }}
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
-                                  <div className="text-xs font-semibold text-white/70">{gate.label}</div>
-                                  <div className="mt-1 break-all text-xs font-medium text-white/84">{gate.value}</div>
+                                  <div className="text-xs font-semibold text-token-secondary">{gate.label}</div>
+                                  <div className="mt-1 break-all text-xs font-medium text-token-primary">{gate.value}</div>
                                 </div>
                                 <span
                                   className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold"
                                   style={{
-                                    background: isPass ? 'rgba(34,197,94,0.14)' : isWarn ? 'rgba(245,158,11,0.14)' : 'rgba(148,163,184,0.1)',
-                                    color: isPass ? 'rgba(134,239,172,0.92)' : isWarn ? 'rgba(253,230,138,0.92)' : 'rgba(203,213,225,0.76)',
+                                    background: isPass ? 'rgba(34,197,94,0.14)' : isWarn ? 'rgba(245,158,11,0.14)' : 'var(--nested-block-bg)',
+                                    color: isPass ? 'var(--accent-fg-success)' : isWarn ? 'var(--accent-fg-amber)' : 'var(--text-secondary)',
                                   }}
                                 >
                                   {isPass ? 'PASS' : isWarn ? 'ACTION' : 'WAIT'}
                                 </span>
                               </div>
-                              <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-white/55">{gate.detail}</div>
+                              <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-token-muted">{gate.detail}</div>
                             </div>
                           );
                         })}
                       </div>
                     </div>
                     {activeAdapterCompatibility && (
-                      <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'rgba(0,0,0,0.16)', border: '1px solid rgba(255,255,255,0.07)' }}>
+                      <div className="mt-3 rounded-md px-3 py-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
-                            <div className="text-[11px] font-semibold uppercase tracking-normal text-white/55">Adapter 兼容性</div>
-                            <div className="mt-1 text-xs font-semibold text-white/72">{activeAdapterCompatibility.label}</div>
+                            <div className="text-[11px] font-semibold uppercase tracking-normal text-token-muted">Adapter 兼容性</div>
+                            <div className="mt-1 text-xs font-semibold text-token-secondary">{activeAdapterCompatibility.label}</div>
                           </div>
-                          <span className="rounded px-2 py-1 text-[11px] font-semibold text-sky-100/80" style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.2)' }}>
+                          <span className="rounded px-2 py-1 text-[11px] font-semibold text-[color:var(--accent-fg-blue)]" style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid transparent' }}>
                             {activeAdapterCompatibility.status}
                           </span>
                         </div>
                         <div className="mt-2 grid gap-2 md:grid-cols-2">
-                          <div className="rounded-md px-3 py-2" style={{ background: activeAdapterCompatibility.routableByDefault ? 'rgba(34,197,94,0.08)' : 'rgba(245,158,11,0.09)', border: activeAdapterCompatibility.routableByDefault ? '1px solid rgba(34,197,94,0.22)' : '1px solid rgba(245,158,11,0.22)' }}>
-                            <div className="text-[11px] font-semibold text-white/55">默认路由</div>
-                            <div className="mt-1 text-xs font-semibold text-white/74">
+                          <div className="rounded-md px-3 py-2" style={{ background: activeAdapterCompatibility.routableByDefault ? 'rgba(34,197,94,0.08)' : 'rgba(245,158,11,0.09)', border: activeAdapterCompatibility.routableByDefault ? '1px solid transparent' : '1px solid transparent' }}>
+                            <div className="text-[11px] font-semibold text-token-muted">默认路由</div>
+                            <div className="mt-1 text-xs font-semibold text-token-secondary">
                               {activeAdapterCompatibility.routableByDefault ? '允许默认进入代码审查' : '禁止默认路由'}
                             </div>
-                            <div className="mt-1 text-xs leading-relaxed text-white/55">
+                            <div className="mt-1 text-xs leading-relaxed text-token-muted">
                               {(activeAdapterCompatibility.supportedTaskKinds.length > 0 ? activeAdapterCompatibility.supportedTaskKinds : ['未声明任务类型']).join(' / ')}
                             </div>
                           </div>
-                          <div className="rounded-md px-3 py-2" style={{ background: 'rgba(15,23,42,0.68)', border: '1px solid rgba(148,163,184,0.14)' }}>
-                            <div className="text-[11px] font-semibold text-white/55">证据门禁</div>
-                            <div className="mt-1 text-xs leading-relaxed text-white/66">
+                          <div className="rounded-md px-3 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                            <div className="text-[11px] font-semibold text-token-muted">证据门禁</div>
+                            <div className="mt-1 text-xs leading-relaxed text-token-secondary">
                               {(activeAdapterCompatibility.requiredEvidenceGates.length > 0 ? activeAdapterCompatibility.requiredEvidenceGates : ['未声明']).join(' / ')}
                             </div>
                           </div>
-                          <div className="rounded-md px-3 py-2" style={{ background: 'rgba(15,23,42,0.68)', border: '1px solid rgba(148,163,184,0.14)' }}>
-                            <div className="text-[11px] font-semibold text-white/55">支持的 profile</div>
-                            <div className="mt-1 text-xs leading-relaxed text-white/66">
+                          <div className="rounded-md px-3 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                            <div className="text-[11px] font-semibold text-token-muted">支持的 profile</div>
+                            <div className="mt-1 text-xs leading-relaxed text-token-secondary">
                               {(activeAdapterCompatibility.supportedProfileProtocols.length > 0 ? activeAdapterCompatibility.supportedProfileProtocols : ['未声明']).join(' / ')}
                             </div>
-                            <div className="mt-1 text-xs leading-relaxed text-white/55">
+                            <div className="mt-1 text-xs leading-relaxed text-token-muted">
                               {activeAdapterCompatibility.modelHints.slice(0, 3).join(' · ') || '无模型提示'}
                             </div>
                           </div>
-                          <div className="rounded-md px-3 py-2" style={{ background: 'rgba(15,23,42,0.68)', border: '1px solid rgba(148,163,184,0.14)' }}>
-                            <div className="text-[11px] font-semibold text-white/55">不兼容形态</div>
-                            <div className="mt-1 text-xs leading-relaxed text-white/66">
+                          <div className="rounded-md px-3 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                            <div className="text-[11px] font-semibold text-token-muted">不兼容形态</div>
+                            <div className="mt-1 text-xs leading-relaxed text-token-secondary">
                               {activeAdapterCompatibility.knownIncompatibleProfilePatterns.slice(0, 2).join(' · ') || '未声明'}
                             </div>
                           </div>
-                          <div className="rounded-md px-3 py-2 md:col-span-2" style={{ background: activeAdapterCompatibility.missingAdapterContracts.length > 0 ? 'rgba(245,158,11,0.09)' : 'rgba(34,197,94,0.08)', border: activeAdapterCompatibility.missingAdapterContracts.length > 0 ? '1px solid rgba(245,158,11,0.2)' : '1px solid rgba(34,197,94,0.18)' }}>
-                            <div className="text-[11px] font-semibold text-white/55">缺失 adapter contract</div>
-                            <div className="mt-1 text-xs leading-relaxed text-white/66">
+                          <div className="rounded-md px-3 py-2 md:col-span-2" style={{ background: activeAdapterCompatibility.missingAdapterContracts.length > 0 ? 'rgba(245,158,11,0.09)' : 'rgba(34,197,94,0.08)', border: activeAdapterCompatibility.missingAdapterContracts.length > 0 ? '1px solid transparent' : '1px solid transparent' }}>
+                            <div className="text-[11px] font-semibold text-token-muted">缺失 adapter contract</div>
+                            <div className="mt-1 text-xs leading-relaxed text-token-secondary">
                               {activeAdapterCompatibility.missingAdapterContracts.length > 0
                                 ? activeAdapterCompatibility.missingAdapterContracts.join(' / ')
                                 : '无缺失 contract'}
@@ -5906,21 +5892,21 @@ export default function CdsAgentPage() {
                           </div>
                         </div>
                         {adapterCompatibility.length > 1 && (
-                          <div className="mt-2 rounded-md px-3 py-2" style={{ background: 'rgba(15,23,42,0.5)', border: '1px solid rgba(148,163,184,0.12)' }}>
-                            <div className="text-[11px] font-semibold text-white/55">候选 adapter 边界</div>
+                          <div className="mt-2 rounded-md px-3 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                            <div className="text-[11px] font-semibold text-token-muted">候选 adapter 边界</div>
                             <div className="mt-2 grid gap-2 lg:grid-cols-2">
                               {adapterCompatibility.map((item) => (
-                                <div key={item.id} className="rounded-md px-2.5 py-2" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.07)' }}>
+                                <div key={item.id} className="rounded-md px-2.5 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                                   <div className="flex items-start justify-between gap-2">
                                     <div className="min-w-0">
-                                      <div className="truncate text-xs font-semibold text-white/72">{item.label}</div>
-                                      <div className="mt-0.5 text-[11px] text-white/55">{item.id}</div>
+                                      <div className="truncate text-xs font-semibold text-token-secondary">{item.label}</div>
+                                      <div className="mt-0.5 text-[11px] text-token-muted">{item.id}</div>
                                     </div>
-                                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{ background: item.routableByDefault ? 'rgba(34,197,94,0.14)' : 'rgba(148,163,184,0.1)', color: item.routableByDefault ? 'rgba(134,239,172,0.92)' : 'rgba(203,213,225,0.76)' }}>
+                                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{ background: item.routableByDefault ? 'rgba(34,197,94,0.14)' : 'var(--nested-block-bg)', color: item.routableByDefault ? 'var(--accent-fg-success)' : 'var(--text-secondary)' }}>
                                       {item.routableByDefault ? 'ROUTABLE' : item.status}
                                     </span>
                                   </div>
-                                  <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-white/55">
+                                  <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-token-muted">
                                     {(item.missingAdapterContracts.length > 0 ? item.missingAdapterContracts : item.supportedTaskKinds).join(' / ') || '未声明 contract'}
                                   </div>
                                 </div>
@@ -5929,15 +5915,15 @@ export default function CdsAgentPage() {
                           </div>
                         )}
                         {adapterMatrix && (
-                          <div className="mt-2 rounded-md px-3 py-2" style={{ background: 'rgba(15,23,42,0.58)', border: '1px solid rgba(148,163,184,0.14)' }}>
+                          <div className="mt-2 rounded-md px-3 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <div>
-                                <div className="text-[11px] font-semibold text-white/55">Adapter matrix</div>
-                                <div className="mt-1 text-xs text-white/58">
+                                <div className="text-[11px] font-semibold text-token-muted">Adapter matrix</div>
+                                <div className="mt-1 text-xs text-token-muted">
                                   {adapterMatrix.summary.defaultRoutableAdapterCount} default / {adapterMatrix.summary.blockedAdapterCount} blocked · {adapterMatrix.summary.profileCount} profiles
                                 </div>
                               </div>
-                              <span className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-white/62" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                              <span className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-token-secondary" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                                 {adapterMatrix.desiredRuntimeAdapter}
                               </span>
                             </div>
@@ -5951,22 +5937,22 @@ export default function CdsAgentPage() {
                                     className="rounded-md px-2.5 py-2"
                                     style={{
                                       background: row.isDesired ? 'rgba(56,189,248,0.08)' : blocked ? 'rgba(245,158,11,0.06)' : 'rgba(34,197,94,0.06)',
-                                      border: row.isDesired ? '1px solid rgba(56,189,248,0.24)' : blocked ? '1px solid rgba(245,158,11,0.16)' : '1px solid rgba(34,197,94,0.16)',
+                                      border: row.isDesired ? '1px solid transparent' : blocked ? '1px solid transparent' : '1px solid transparent',
                                     }}
                                   >
                                     <div className="flex items-start justify-between gap-2">
                                       <div className="min-w-0">
-                                        <div className="truncate text-xs font-semibold text-white/72">{row.label}</div>
-                                        <div className="mt-0.5 text-[11px] text-white/55">{row.adapterId} · {row.routeState}</div>
+                                        <div className="truncate text-xs font-semibold text-token-secondary">{row.label}</div>
+                                        <div className="mt-0.5 text-[11px] text-token-muted">{row.adapterId} · {row.routeState}</div>
                                       </div>
-                                      <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{ background: blocked ? 'rgba(245,158,11,0.14)' : 'rgba(34,197,94,0.14)', color: blocked ? 'rgba(253,230,138,0.9)' : 'rgba(134,239,172,0.9)' }}>
+                                      <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{ background: blocked ? 'rgba(245,158,11,0.14)' : 'rgba(34,197,94,0.14)', color: blocked ? 'var(--accent-fg-amber)' : 'var(--accent-fg-success)' }}>
                                         {blocked ? 'BLOCKED' : 'ROUTABLE'}
                                       </span>
                                     </div>
-                                    <div className="mt-1 text-xs leading-relaxed text-white/50">
+                                    <div className="mt-1 text-xs leading-relaxed text-token-muted">
                                       profiles {compatibleProfiles}/{row.profileCandidates.length} · gates {row.gates.filter((gate) => gate.status === 'pass').length}/{row.gates.length}
                                     </div>
-                                    <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-white/55">
+                                    <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-token-muted">
                                       {row.missingAdapterContracts.length > 0
                                         ? `missing ${row.missingAdapterContracts.join(' / ')}`
                                         : row.profileCandidates.find((item) => item.compatible)?.reason || row.nextActions[0] || 'contract ready'}
@@ -5979,21 +5965,21 @@ export default function CdsAgentPage() {
                         )}
                         <div className="mt-2 grid gap-2 xl:grid-cols-2">
                           {activeAdapterCompatibility.notes.length > 0 && (
-                            <div className="rounded-md px-3 py-2" style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                              <div className="text-[11px] font-semibold text-white/55">边界说明</div>
+                            <div className="rounded-md px-3 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                              <div className="text-[11px] font-semibold text-token-muted">边界说明</div>
                               <div className="mt-1 space-y-1">
                                 {activeAdapterCompatibility.notes.slice(0, 3).map((item) => (
-                                  <div key={item} className="text-xs leading-relaxed text-white/58">{item}</div>
+                                  <div key={item} className="text-xs leading-relaxed text-token-muted">{item}</div>
                                 ))}
                               </div>
                             </div>
                           )}
                           {activeAdapterCompatibility.nextActions.length > 0 && (
-                            <div className="rounded-md px-3 py-2" style={{ background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.2)' }}>
-                              <div className="text-[11px] font-semibold text-sky-100/60">推荐动作</div>
+                            <div className="rounded-md px-3 py-2" style={{ background: 'rgba(56,189,248,0.08)', border: '1px solid transparent' }}>
+                              <div className="text-[11px] font-semibold text-[color:var(--accent-fg-blue)]">推荐动作</div>
                               <div className="mt-1 space-y-1">
                                 {activeAdapterCompatibility.nextActions.slice(0, 3).map((item) => (
-                                  <div key={item} className="text-xs leading-relaxed text-sky-50/74">{item}</div>
+                                  <div key={item} className="text-xs leading-relaxed text-[color:var(--accent-fg-blue)]">{item}</div>
                                 ))}
                               </div>
                             </div>
@@ -6004,21 +5990,21 @@ export default function CdsAgentPage() {
                     {(runtimeDiagnostics.blockers.length > 0 || runtimeDiagnostics.nextActions.length > 0) && (
                       <div className="mt-3 grid gap-2 xl:grid-cols-2">
                         {runtimeDiagnostics.blockers.length > 0 && (
-                          <div className="rounded-md px-3 py-2" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.22)' }}>
-                            <div className="text-[11px] font-semibold uppercase tracking-normal text-amber-100/60">阻塞项 · {runtimeDiagnostics.blockers.length}</div>
+                          <div className="rounded-md px-3 py-2" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid transparent' }}>
+                            <div className="text-[11px] font-semibold uppercase tracking-normal text-[color:var(--accent-fg-amber)]">阻塞项 · {runtimeDiagnostics.blockers.length}</div>
                             <div className="mt-1 max-h-40 space-y-1 overflow-auto pr-1">
                               {runtimeDiagnostics.blockers.map((item) => (
-                                <div key={item} className="text-xs leading-relaxed text-amber-50/78">{item}</div>
+                                <div key={item} className="text-xs leading-relaxed text-[color:var(--accent-fg-amber)]">{item}</div>
                               ))}
                             </div>
                           </div>
                         )}
                         {runtimeDiagnostics.nextActions.length > 0 && (
-                          <div className="rounded-md px-3 py-2" style={{ background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.2)' }}>
-                            <div className="text-[11px] font-semibold uppercase tracking-normal text-sky-100/60">下一步 · {runtimeDiagnostics.nextActions.length}</div>
+                          <div className="rounded-md px-3 py-2" style={{ background: 'rgba(56,189,248,0.08)', border: '1px solid transparent' }}>
+                            <div className="text-[11px] font-semibold uppercase tracking-normal text-[color:var(--accent-fg-blue)]">下一步 · {runtimeDiagnostics.nextActions.length}</div>
                             <div className="mt-1 max-h-40 space-y-1 overflow-auto pr-1">
                               {runtimeDiagnostics.nextActions.map((item) => (
-                                <div key={item} className="text-xs leading-relaxed text-sky-50/74">{item}</div>
+                                <div key={item} className="text-xs leading-relaxed text-[color:var(--accent-fg-blue)]">{item}</div>
                               ))}
                             </div>
                           </div>
@@ -6027,18 +6013,18 @@ export default function CdsAgentPage() {
                     )}
                   </div>
                 </details>
-	                <div className="order-2 min-h-[360px] space-y-3 overflow-auto rounded-lg p-3" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.06)' }}>
+	                <div className="order-2 min-h-[360px] space-y-3 overflow-auto rounded-lg p-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-white/60"><MessageSquare size={13} /> 对话</span>
-                    <span className="text-xs text-white/55">{messages.length} 条</span>
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-token-secondary"><MessageSquare size={13} /> 对话</span>
+                    <span className="text-xs text-token-muted">{messages.length} 条</span>
                   </div>
                   {activeSessionProfileBlockReason && (
-                    <div className="mb-3 rounded-lg px-3 py-2 text-sm leading-relaxed text-amber-100/85" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.26)' }}>
+                    <div className="mb-3 rounded-lg px-3 py-2 text-sm leading-relaxed text-[color:var(--accent-fg-amber)]" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid transparent' }}>
                       {activeSessionProfileBlockReason}
                     </div>
                   )}
                   {messages.length === 0 ? (
-                    <div className="flex min-h-[150px] items-center justify-center rounded-lg text-sm text-white/55" style={{ background: 'rgba(255,255,255,0.025)', border: '1px solid rgba(255,255,255,0.05)' }}>
+                    <div className="flex min-h-[150px] items-center justify-center rounded-lg text-sm text-token-muted" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                       发送任务后，这里会按 user / Agent 消息展示多轮对话。
                     </div>
                   ) : (
@@ -6052,18 +6038,18 @@ export default function CdsAgentPage() {
                           <div
                             className="max-w-[82%] rounded-lg px-3 py-2"
                             style={{
-                              background: isUser ? 'rgba(99,179,237,0.15)' : 'rgba(255,255,255,0.045)',
-                              border: isUser ? '1px solid rgba(99,179,237,0.32)' : '1px solid rgba(255,255,255,0.08)',
+                              background: isUser ? 'rgba(99,179,237,0.15)' : 'var(--nested-block-bg)',
+                              border: isUser ? '1px solid transparent' : '1px solid transparent',
                             }}
                           >
-                            <div className="mb-1 flex items-center justify-between gap-3 text-[11px] text-white/55">
+                            <div className="mb-1 flex items-center justify-between gap-3 text-[11px] text-token-muted">
                               <span>{messageRoleLabel(message.role)} · {message.status}</span>
                               <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
                             </div>
                             {message.role === 'assistant' ? (
-                              <MarkdownContent content={displayMessageContent(message)} className="text-sm leading-relaxed text-white/76" />
+                              <MarkdownContent content={displayMessageContent(message)} className="text-sm leading-relaxed text-token-secondary" />
                             ) : (
-                              <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-white/76">{displayMessageContent(message)}</div>
+                              <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-token-secondary">{displayMessageContent(message)}</div>
                             )}
                           </div>
                         </article>
@@ -6072,15 +6058,15 @@ export default function CdsAgentPage() {
                   )}
                 </div>
 
-	                <details className="order-6 rounded-lg p-3" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                  <summary className="cursor-pointer select-none text-xs font-semibold text-white/60">
+	                <details className="order-6 rounded-lg p-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                  <summary className="cursor-pointer select-none text-xs font-semibold text-token-secondary">
                     事件时间线 · {eventReplayMode ? `${displayedEvents.length} / ${events.length}` : `${events.length} 条`}
                   </summary>
                   <div className="mt-3 max-h-[420px] space-y-2 overflow-auto pr-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-2 text-xs font-semibold text-white/60"><Terminal size={13} /> 事件时间线</span>
-                        <span className="text-xs text-white/55">
+                        <span className="inline-flex items-center gap-2 text-xs font-semibold text-token-secondary"><Terminal size={13} /> 事件时间线</span>
+                        <span className="text-xs text-token-muted">
                           {eventReplayMode ? `${displayedEvents.length} / ${events.length}` : `${events.length} 条`}
                         </span>
                       </div>
@@ -6089,8 +6075,8 @@ export default function CdsAgentPage() {
                         type="button"
                         onClick={() => void createApprovalCard()}
                         disabled={!activeSession || busy}
-                        className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-white/55 hover:text-white/85 disabled:opacity-40"
-                        style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}
+                        className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-token-muted hover-text-primary disabled:opacity-40"
+                        style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       >
                         <ShieldCheck size={12} /> 生成审批卡
                       </button>
@@ -6101,7 +6087,7 @@ export default function CdsAgentPage() {
                             <button
                               type="button"
                               onClick={() => setEventReplayIndex((prev) => Math.max(1, prev - 1))}
-                              className="rounded px-2 py-1 text-xs text-white/55 hover:text-white/85 disabled:opacity-40"
+                              className="rounded px-2 py-1 text-xs text-token-muted hover-text-primary disabled:opacity-40"
                               disabled={eventReplayIndex <= 1}
                             >
                               上一步
@@ -6118,7 +6104,7 @@ export default function CdsAgentPage() {
                             <button
                               type="button"
                               onClick={() => setEventReplayIndex((prev) => Math.min(events.length, prev + 1))}
-                              className="rounded px-2 py-1 text-xs text-white/55 hover:text-white/85 disabled:opacity-40"
+                              className="rounded px-2 py-1 text-xs text-token-muted hover-text-primary disabled:opacity-40"
                               disabled={eventReplayIndex >= events.length}
                             >
                               下一步
@@ -6131,8 +6117,8 @@ export default function CdsAgentPage() {
                             setEventReplayMode((prev) => !prev);
                             setEventReplayIndex(1);
                           }}
-                          className="rounded px-2 py-1 text-xs text-white/55 hover:text-white/85"
-                          style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}
+                          className="rounded px-2 py-1 text-xs text-token-muted hover-text-primary"
+                          style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                         >
                           {eventReplayMode ? '退出回放' : '回放'}
                         </button>
@@ -6141,7 +6127,7 @@ export default function CdsAgentPage() {
                     </div>
                   </div>
                   {events.length === 0 ? (
-                    <div className="flex h-full min-h-[220px] items-center justify-center text-sm text-white/55">启动并发送任务后，这里会显示状态、流式输出、工具调用和审批结果。</div>
+                    <div className="flex h-full min-h-[220px] items-center justify-center text-sm text-token-muted">启动并发送任务后，这里会显示状态、流式输出、工具调用和审批结果。</div>
                   ) : (
                     displayedEvents.map((event) => {
                       const payload = parsePayload(event);
@@ -6150,21 +6136,21 @@ export default function CdsAgentPage() {
                       const runtimeBadge = readString(payload, 'runtimeAdapter') || readString(payload, 'source');
                       const runtimeInstance = readString(payload, 'runtimeInstance') || readString(payload, 'sidecar');
                       return (
-                        <article key={event.id} className="rounded-lg px-3 py-2" style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.07)' }}>
+                        <article key={event.id} className="rounded-lg px-3 py-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                           <div className="flex items-center justify-between gap-3">
-                            <span className="min-w-0 text-xs font-semibold text-white/65">
+                            <span className="min-w-0 text-xs font-semibold text-token-secondary">
                               {event.type} #{event.seq} · {event.traceId}
-                              {runtimeBadge && <span className="ml-2 text-white/55">{runtimeBadge}{runtimeInstance ? ` / ${runtimeInstance}` : ''}</span>}
+                              {runtimeBadge && <span className="ml-2 text-token-muted">{runtimeBadge}{runtimeInstance ? ` / ${runtimeInstance}` : ''}</span>}
                             </span>
-                            <button type="button" onClick={() => void copyText('事件', renderPayload(event))} className="rounded p-1 text-white/55 hover:text-white/80" aria-label="复制事件">
+                            <button type="button" onClick={() => void copyText('事件', renderPayload(event))} className="rounded p-1 text-token-muted hover-text-primary" aria-label="复制事件">
                               <Copy size={12} />
                             </button>
                           </div>
                           <EventBody event={event} />
                           {waitingApproval && (
                             <div className="mt-2 flex gap-2">
-                              <button type="button" onClick={() => void approveTool(approvalId, 'allow')} className="rounded-md px-2 py-1 text-xs" style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.28)', color: 'var(--accent-fg-success)' }}>允许</button>
-                              <button type="button" onClick={() => void approveTool(approvalId, 'deny')} className="rounded-md px-2 py-1 text-xs" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.28)', color: 'var(--accent-fg-danger)' }}>拒绝</button>
+                              <button type="button" onClick={() => void approveTool(approvalId, 'allow')} className="rounded-md px-2 py-1 text-xs" style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid transparent', color: 'var(--accent-fg-success)' }}>允许</button>
+                              <button type="button" onClick={() => void approveTool(approvalId, 'deny')} className="rounded-md px-2 py-1 text-xs" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid transparent', color: 'var(--accent-fg-danger)' }}>拒绝</button>
                             </div>
                           )}
                         </article>
@@ -6173,18 +6159,18 @@ export default function CdsAgentPage() {
                   )}
                   </div>
                 </details>
-	                <details className="order-4 rounded-lg p-3" style={{ background: 'rgba(0,0,0,0.14)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                  <summary className="cursor-pointer select-none text-xs font-semibold text-white/62">
+	                <details className="order-4 rounded-lg p-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                  <summary className="cursor-pointer select-none text-xs font-semibold text-token-secondary">
                     上下文
                   </summary>
                   <div className="mt-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
-                      <div className="text-xs text-white/55">文件、网页、项目说明按需补充</div>
+                      <div className="text-xs text-token-muted">文件、网页、项目说明按需补充</div>
                     {hasContextDraft && (
                       <button
                         type="button"
                         onClick={() => setContextDraft({ files: '', urls: '', notes: '' })}
-                        className="rounded px-2 py-1 text-xs text-white/55 hover:text-white/72"
+                        className="rounded px-2 py-1 text-xs text-token-muted hover-text-primary"
                       >
                         清空
                       </button>
@@ -6195,72 +6181,72 @@ export default function CdsAgentPage() {
                       value={contextDraft.files}
                       onChange={(e) => setContextDraft((prev) => ({ ...prev, files: e.target.value }))}
                       rows={2}
-                      className="min-h-[58px] resize-none rounded-md px-3 py-2 text-xs text-white outline-none"
-                      style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.09)' }}
+                      className="min-h-[58px] resize-none rounded-md px-3 py-2 text-xs text-token-primary outline-none"
+                      style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       placeholder="文件路径"
                     />
                     <textarea
                       value={contextDraft.urls}
                       onChange={(e) => setContextDraft((prev) => ({ ...prev, urls: e.target.value }))}
                       rows={2}
-                      className="min-h-[58px] resize-none rounded-md px-3 py-2 text-xs text-white outline-none"
-                      style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.09)' }}
+                      className="min-h-[58px] resize-none rounded-md px-3 py-2 text-xs text-token-primary outline-none"
+                      style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       placeholder="网页地址"
                     />
                     <textarea
                       value={contextDraft.notes}
                       onChange={(e) => setContextDraft((prev) => ({ ...prev, notes: e.target.value }))}
                       rows={2}
-                      className="min-h-[58px] resize-none rounded-md px-3 py-2 text-xs text-white outline-none"
-                      style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.09)' }}
+                      className="min-h-[58px] resize-none rounded-md px-3 py-2 text-xs text-token-primary outline-none"
+                      style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       placeholder="项目文档 / 知识库"
                     />
                     </div>
                   </div>
                 </details>
-	                <div className="order-3 flex gap-2 rounded-xl p-2" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}>
+	                <div className="order-3 flex gap-2 rounded-xl p-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	                  <textarea
 	                    value={prompt}
 	                    onChange={(e) => setPrompt(e.target.value)}
 	                    rows={3}
 	                    placeholder="继续要求 Agent，例如：只读巡检当前仓库，找一个最值得修复的小问题"
-	                    className="min-h-[76px] flex-1 resize-none rounded-lg px-3 py-2 text-sm text-white outline-none placeholder:text-white/55"
-	                    style={{ background: 'rgba(0,0,0,0.24)', border: '1px solid rgba(255,255,255,0.08)' }}
+	                    className="min-h-[76px] flex-1 resize-none rounded-lg px-3 py-2 text-sm text-token-primary outline-none placeholder:text-token-muted"
+	                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                   />
-                  <button type="button" onClick={() => void sendPrompt()} disabled={!activeSession || busy || !prompt.trim() || (!canSendActiveSession && !canRecordManualInput)} className="inline-flex w-[112px] items-center justify-center gap-2 rounded-lg text-sm font-medium disabled:opacity-45" style={{ background: 'rgba(99,179,237,0.17)', border: '1px solid rgba(99,179,237,0.4)', color: 'var(--accent-fg-blue)' }}>
+                  <button type="button" onClick={() => void sendPrompt()} disabled={!activeSession || busy || !prompt.trim() || (!canSendActiveSession && !canRecordManualInput)} className="inline-flex w-[112px] items-center justify-center gap-2 rounded-lg text-sm font-medium disabled:opacity-45" style={{ background: 'rgba(99,179,237,0.17)', border: '1px solid transparent', color: 'var(--accent-fg-blue)' }}>
                     {busy ? <MapSpinner size={14} /> : activeSession?.manualTakeoverEnabled ? <UserCheck size={14} /> : <Send size={14} />} {activeSession?.manualTakeoverEnabled ? '记录' : '发送'}
                   </button>
                 </div>
               </section>
 
-              <aside className="min-h-0 space-y-3 rounded-lg p-3" style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <aside className="min-h-0 space-y-3 pl-3">
                 <section>
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-white/60"><FileText size={13} /> 产物</span>
-                    <span className="text-xs text-white/55">{artifacts.length}</span>
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-token-secondary"><FileText size={13} /> 产物</span>
+                    <span className="text-xs text-token-muted">{artifacts.length}</span>
                   </div>
                   <div className="mb-2 grid grid-cols-1 gap-2 xl:grid-cols-3">
-                    <button type="button" onClick={() => void collectArtifacts()} disabled={!activeSession || busy} className="inline-flex min-h-8 items-center justify-center gap-1 rounded px-2 py-1 text-xs text-white/56 hover:text-white/86 disabled:opacity-45" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <button type="button" onClick={() => void collectArtifacts()} disabled={!activeSession || busy} className="inline-flex min-h-8 items-center justify-center gap-1 rounded px-2 py-1 text-xs text-token-muted hover-text-primary disabled:opacity-45" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                       {busy ? <MapSpinner size={12} /> : <FileSearch size={12} />} 生成只读产物
                     </button>
-                    <button type="button" onClick={() => void runReadonlyChecks()} disabled={!activeSession || busy} className="inline-flex min-h-8 items-center justify-center gap-1 rounded px-2 py-1 text-xs text-white/56 hover:text-white/86 disabled:opacity-45" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <button type="button" onClick={() => void runReadonlyChecks()} disabled={!activeSession || busy} className="inline-flex min-h-8 items-center justify-center gap-1 rounded px-2 py-1 text-xs text-token-muted hover-text-primary disabled:opacity-45" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                       {busy ? <MapSpinner size={12} /> : <Terminal size={12} />} 运行只读检查
                     </button>
-                    <button type="button" onClick={() => void captureBrowserSnapshot()} disabled={!activeSession || busy} className="inline-flex min-h-8 items-center justify-center gap-1 rounded px-2 py-1 text-xs text-white/56 hover:text-white/86 disabled:opacity-45" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <button type="button" onClick={() => void captureBrowserSnapshot()} disabled={!activeSession || busy} className="inline-flex min-h-8 items-center justify-center gap-1 rounded px-2 py-1 text-xs text-token-muted hover-text-primary disabled:opacity-45" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                       {busy ? <MapSpinner size={12} /> : <Globe2 size={12} />} 读取页面快照
                     </button>
                   </div>
-                  <label className="mb-2 flex items-center gap-2 rounded px-2 py-1.5" style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                    <Globe2 size={12} className="text-white/55" />
+                  <label className="mb-2 flex items-center gap-2 rounded px-2 py-1.5" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                    <Globe2 size={12} className="text-token-muted" />
                     <input
                       value={browserBranchId}
                       onChange={(e) => setBrowserBranchId(e.target.value)}
-                      className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/55"
+                      className="min-w-0 flex-1 bg-transparent text-xs text-token-primary outline-none placeholder:text-token-muted"
                       placeholder="CDS 分支 ID，例如 prd-agent-main"
                     />
                   </label>
-                  <div className="mb-2 rounded-lg p-2" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                    <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-white/55">
+                  <div className="mb-2 rounded-lg p-2" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+                    <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-token-muted">
                       <MousePointerClick size={12} />
                       远程页面动作
                     </div>
@@ -6268,8 +6254,8 @@ export default function CdsAgentPage() {
                       <select
                         value={browserAction}
                         onChange={(e) => setBrowserAction(e.target.value)}
-                        className="w-full rounded px-2 py-1.5 text-xs text-white outline-none"
-                        style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.08)' }}
+                        className="w-full rounded px-2 py-1.5 text-xs text-token-primary outline-none"
+                        style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       >
                         <option value="spa-navigate">SPA 跳转</option>
                         <option value="click">点击元素</option>
@@ -6282,8 +6268,8 @@ export default function CdsAgentPage() {
                         <input
                           value={browserTargetIndex}
                           onChange={(e) => setBrowserTargetIndex(e.target.value)}
-                          className="w-full rounded px-2 py-1.5 text-xs text-white outline-none"
-                          style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.08)' }}
+                          className="w-full rounded px-2 py-1.5 text-xs text-token-primary outline-none"
+                          style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                           placeholder="元素索引，例如 8"
                           type="number"
                           min={0}
@@ -6292,41 +6278,41 @@ export default function CdsAgentPage() {
                       <input
                         value={browserActionText}
                         onChange={(e) => setBrowserActionText(e.target.value)}
-                        className="w-full rounded px-2 py-1.5 text-xs text-white outline-none"
-                        style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.08)' }}
+                        className="w-full rounded px-2 py-1.5 text-xs text-token-primary outline-none"
+                        style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                         placeholder={browserAction === 'type' ? '输入内容' : browserAction === 'scroll' ? 'down 或 up' : browserAction === 'evaluate' ? 'JS 表达式' : 'URL 或路径'}
                       />
-                      <button type="button" onClick={() => void runBrowserAction()} disabled={!activeSession || busy} className="inline-flex min-h-8 items-center justify-center gap-1 rounded px-2 py-1 text-xs text-white/56 hover:text-white/86 disabled:opacity-45" style={{ background: 'rgba(99,179,237,0.1)', border: '1px solid rgba(99,179,237,0.22)' }}>
+                      <button type="button" onClick={() => void runBrowserAction()} disabled={!activeSession || busy} className="inline-flex min-h-8 items-center justify-center gap-1 rounded px-2 py-1 text-xs text-token-muted hover-text-primary disabled:opacity-45" style={{ background: 'rgba(99,179,237,0.1)', border: '1px solid transparent' }}>
                         {busy ? <MapSpinner size={12} /> : <MousePointerClick size={12} />} 执行动作
                       </button>
                     </div>
                   </div>
                   <div className="max-h-[360px] space-y-2 overflow-auto pr-1">
                     {artifacts.length === 0 ? (
-                      <div className="rounded-lg px-3 py-8 text-center text-sm text-white/55" style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.06)' }}>
+                      <div className="rounded-lg px-3 py-8 text-center text-sm text-token-muted" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                         文件树、diff、命令输出和远程页面快照会自动汇总在这里。
                       </div>
                     ) : (
                       artifacts.map((artifact) => (
-                        <article key={artifact.id} className="rounded-lg p-3" style={{ background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.07)' }}>
+                        <article key={artifact.id} className="rounded-lg p-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
-                              <div className="flex items-center gap-2 text-xs font-semibold text-white/70">
+                              <div className="flex items-center gap-2 text-xs font-semibold text-token-secondary">
                                 {artifactIcon(artifact.kind)}
                                 <span>{artifact.title}</span>
                               </div>
-                              <div className="mt-1 truncate text-xs text-white/55">{artifact.summary}</div>
+                              <div className="mt-1 truncate text-xs text-token-muted">{artifact.summary}</div>
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
-                              <button type="button" onClick={() => void copyText(artifact.title, artifact.body)} className="rounded p-1 text-white/55 hover:text-white/80" aria-label={`复制${artifact.title}`}>
+                              <button type="button" onClick={() => void copyText(artifact.title, artifact.body)} className="rounded p-1 text-token-muted hover-text-primary" aria-label={`复制${artifact.title}`}>
                                 <Copy size={12} />
                               </button>
-                              <button type="button" onClick={() => downloadText(`${artifact.title}-${activeSession?.id ?? 'session'}.txt`, artifact.body)} className="rounded p-1 text-white/55 hover:text-white/80" aria-label={`下载${artifact.title}`}>
+                              <button type="button" onClick={() => downloadText(`${artifact.title}-${activeSession?.id ?? 'session'}.txt`, artifact.body)} className="rounded p-1 text-token-muted hover-text-primary" aria-label={`下载${artifact.title}`}>
                                 <Download size={12} />
                               </button>
                             </div>
                           </div>
-                          <pre className="mt-2 max-h-[160px] overflow-auto whitespace-pre-wrap break-words rounded bg-black/25 p-2 text-xs leading-relaxed text-white/58">{artifact.body || '暂无内容'}</pre>
+                          <pre className="mt-2 max-h-[160px] overflow-auto whitespace-pre-wrap break-words rounded bg-token-nested p-2 text-xs leading-relaxed text-token-muted">{artifact.body || '暂无内容'}</pre>
                         </article>
                       ))
                     )}
@@ -6335,10 +6321,10 @@ export default function CdsAgentPage() {
 
                 <section>
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-white/60"><Terminal size={13} /> 运行日志</span>
-                    <button type="button" onClick={() => void copyText('日志', logs)} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-white/55 hover:text-white/80"><Copy size={12} /> 复制</button>
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-token-secondary"><Terminal size={13} /> 运行日志</span>
+                    <button type="button" onClick={() => void copyText('日志', logs)} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-token-muted hover-text-primary"><Copy size={12} /> 复制</button>
                   </div>
-                  <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-white/56">{logs || '暂无日志'}</pre>
+                  <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-token-muted">{logs || '暂无日志'}</pre>
                 </section>
               </aside>
             </div>

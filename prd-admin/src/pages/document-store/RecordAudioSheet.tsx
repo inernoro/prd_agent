@@ -1113,7 +1113,7 @@ export function RecordAudioSheet({
       // 读起来像页面只加载了一半（S8 判分记的这处）；而父级默认的 stretch 又会把卡面
       // 拉到上千像素高。auto 外边距两头都躲开——比容器矮就居中，比容器高就退回顶部对齐，
       // 不会把抬头顶出滚动区。
-      className="mx-auto my-auto flex w-full max-w-[360px] flex-col gap-4 rounded-[16px] px-5 py-6"
+      className="mx-auto my-auto flex w-full max-w-[360px] flex-col gap-4 rounded-xl px-5 py-6"
       style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}
     >
       <div className="flex items-center gap-2.5">
@@ -1132,7 +1132,7 @@ export function RecordAudioSheet({
           type="button"
           onClick={() => setPermissionHelpOpen(value => !value)}
           aria-expanded={permissionHelpOpen}
-          className="flex min-h-11 cursor-pointer items-center justify-center rounded-[12px] px-5 text-[14px] font-semibold"
+          className="flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-5 text-[14px] font-semibold"
           style={{ background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }}>
           前往系统设置
         </button>
@@ -1140,7 +1140,7 @@ export function RecordAudioSheet({
           type="button"
           onClick={() => { onClose(); onPickFile(targetStoreId || storeId); }}
           data-testid="recording-unavailable-upload"
-          className="flex min-h-11 cursor-pointer items-center justify-center rounded-[12px] px-5 text-[14px] font-semibold"
+          className="flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-5 text-[14px] font-semibold"
           style={{ background: 'var(--bg-card)', border: '1px solid var(--border-default)', color: 'var(--text-primary)' }}>
           上传文件
         </button>
@@ -1151,7 +1151,7 @@ export function RecordAudioSheet({
       */}
       {permissionHelpOpen && (
         <div
-          className="rounded-[12px] px-3.5 py-3 text-[12px] leading-relaxed"
+          className="rounded-lg px-3.5 py-3 text-[12px] leading-relaxed"
           style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)', color: 'var(--text-secondary)' }}>
           <p className="mb-1.5 font-semibold text-token-primary">网页无法替你打开系统设置，路径在这里：</p>
           <p>浏览器：地址栏左侧的锁形图标 → 网站设置 → 麦克风 → 允许，然后刷新本页。</p>
@@ -1166,7 +1166,7 @@ export function RecordAudioSheet({
       aria-live="polite"
       className="mx-auto flex min-h-full w-full max-w-[380px] flex-col items-center justify-center gap-5 py-8 text-center">
       <motion.div
-        className="flex h-20 w-20 items-center justify-center rounded-[24px]"
+        className="flex h-20 w-20 items-center justify-center rounded-3xl"
         style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-faint)' }}
         animate={{ borderColor: ['var(--border-faint)', 'rgba(74,222,128,0.58)', 'var(--border-faint)'] }}
         transition={{ duration: 2.2, repeat: Infinity }}>
@@ -1187,7 +1187,7 @@ export function RecordAudioSheet({
       </div>
 
       <div
-        className="w-full rounded-[16px] p-4"
+        className="w-full rounded-xl p-4"
         style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-faint)' }}
         aria-label="录音完成进度">
         <div className="grid grid-cols-3 gap-2">
@@ -1242,7 +1242,7 @@ export function RecordAudioSheet({
       */}
       {uploadDegraded && (
         <div
-          className="flex items-start gap-2.5 rounded-[14px] px-3.5 py-3 text-left"
+          className="flex items-start gap-2.5 rounded-xl px-3.5 py-3 text-left"
           style={{ background: 'var(--semantic-warning-soft)' }}>
           <WifiOff size={16} className="mt-0.5 shrink-0" style={{ color: 'var(--semantic-warning-text)' }} aria-hidden />
           <div className="min-w-0">
@@ -1270,7 +1270,7 @@ export function RecordAudioSheet({
             {formatElapsed(elapsed)}
           </span>
           <span
-            className="inline-flex items-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[12px] font-semibold"
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold"
             style={{ background: CAPTURE_CHIP_TONE.success.bg, color: CAPTURE_CHIP_TONE.success.fg }}>
             <ShieldCheck size={13} aria-hidden /> 已保护 · {formatCapturedSize(localBytes)}
           </span>
@@ -1285,7 +1285,7 @@ export function RecordAudioSheet({
         大计时器仍然保留——那是稿面 v2-R1/R2 这一屏的主角，两稿各要一样，都给。
       */}
       <div
-        className="mx-auto flex w-full max-w-[360px] flex-col items-center gap-1.5 rounded-[14px] px-4 py-3"
+        className="mx-auto flex w-full max-w-[360px] flex-col items-center gap-1.5 rounded-xl px-4 py-3"
         style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}
       >
       {/*
@@ -1354,7 +1354,7 @@ export function RecordAudioSheet({
                * 一旦贴近换行阈值，位数一变就整排换行、下面的内容跟着跳一格。
                * 等宽数字让宽度只在**位数**变化时才动，不会每秒微动。
                */
-              className="inline-flex items-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[12px] font-semibold tabular-nums"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold tabular-nums"
               style={{ background: tone.bg, color: tone.fg }}>
               <Icon size={13} aria-hidden /> {chip.label}
             </span>
@@ -1446,7 +1446,7 @@ export function RecordAudioSheet({
         再给一个上限：稿面这一档画的是一张矮卡、下面留白到操作条，不吃满整屏。
       */}
       <div
-        className={`flex w-full min-h-0 flex-col rounded-[16px] px-4 py-3.5 text-left ${
+        className={`flex w-full min-h-0 flex-col rounded-xl px-4 py-3.5 text-left ${
           liveView === 'degraded' && !liveTranscriptExpanded ? 'shrink-0' : 'flex-1'
         }`}
         data-testid="recording-live-card"
@@ -1483,7 +1483,7 @@ export function RecordAudioSheet({
             <button
               type="button"
               onClick={() => setLiveTranscriptExpanded(value => !value)}
-              className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-[8px] text-[13px] font-semibold"
+              className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md text-[13px] font-semibold"
               style={{ color: 'var(--accent-fg-info)' }}
               aria-expanded={liveTranscriptExpanded}
               aria-controls="recording-live-transcript">
@@ -1508,7 +1508,7 @@ export function RecordAudioSheet({
         */}
         {liveInterrupted && !uploadDegraded && (
           <div
-            className="mt-3 rounded-[12px] px-3 py-2.5 text-[12px] leading-relaxed"
+            className="mt-3 rounded-lg px-3 py-2.5 text-[12px] leading-relaxed"
             style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)' }}>
             网络波动导致实时字幕中断（{formatElapsed(degradedAtSec ?? 0)}）。
             <strong>录音与上传未受影响</strong>，结束后会自动补齐完整原文。
@@ -1650,7 +1650,7 @@ export function RecordAudioSheet({
       {/* 静音确认：整段峰值电平过低 → 上传前拦一道 */}
       {confirmSilent && (
         <div
-          className="w-full rounded-[12px] p-3 text-left text-[12px]"
+          className="w-full rounded-lg p-3 text-left text-[12px]"
           style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)' }}>
           <p className="mb-2">整段录音几乎没有检测到声音，转录很可能失败。请确认麦克风没有静音。</p>
           <div className="flex items-center gap-2">
@@ -1669,7 +1669,7 @@ export function RecordAudioSheet({
     <motion.div
       className={`surface-backdrop fixed inset-0 z-[100] flex ${isMobile ? 'items-end' : 'justify-end'}`}
       initial={{ backgroundColor: 'rgba(0,0,0,0)' }}
-      animate={{ backgroundColor: 'rgba(0,0,0,0.4)' }}
+      animate={{ backgroundColor: 'var(--modal-overlay)' }}
       exit={{ backgroundColor: 'rgba(0,0,0,0)' }}
       transition={{ duration: 0.2 }}
       onClick={(e) => { if (e.target === e.currentTarget) stopRecorder('discard'); }}>
@@ -1704,7 +1704,7 @@ export function RecordAudioSheet({
               aria-label="取消录音"
               // 稿面 R1/R2/R3 这两颗是**裸图标**直接压在背景上。加了白色方块底板之后，
               // 顶栏的视觉重量盖过标题区，主次关系反了（三张稿的判分都指到这一处）。
-              className="absolute left-2 top-2 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-[12px] text-token-primary hover-bg-soft disabled:cursor-not-allowed disabled:opacity-40">
+              className="absolute left-2 top-2 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-token-primary hover-bg-soft disabled:cursor-not-allowed disabled:opacity-40">
               <X size={18} strokeWidth={1.9} />
             </button>
             <div className="min-w-0 flex-1 px-12 pt-0.5 text-center">
@@ -1715,7 +1715,7 @@ export function RecordAudioSheet({
               onClick={() => setMenuOpen(value => !value)}
               aria-label="更多操作"
               aria-expanded={menuOpen}
-              className="absolute right-2 top-2 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-[12px] text-token-primary hover-bg-soft">
+              className="absolute right-2 top-2 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-token-primary hover-bg-soft">
               <MoreHorizontal size={18} />
             </button>
           </div>
@@ -1729,7 +1729,7 @@ export function RecordAudioSheet({
                 style={{ background: 'transparent' }}
               />
               <div
-                className="absolute right-4 top-[60px] z-10 w-[188px] overflow-hidden rounded-[12px] py-1"
+                className="absolute right-4 top-[60px] z-10 w-[188px] overflow-hidden rounded-lg py-1"
                 style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)', boxShadow: '0 12px 32px rgba(15,18,22,0.16)' }}>
                 <button
                   onClick={() => {
@@ -1782,7 +1782,7 @@ export function RecordAudioSheet({
                   onClick={requestComplete}
                   data-testid="recording-finish"
                   aria-label="结束录音并转成文字"
-                  className="flex h-14 w-14 shrink-0 cursor-pointer items-center justify-center rounded-[18px] transition-transform active:scale-95"
+                  className="flex h-14 w-14 shrink-0 cursor-pointer items-center justify-center rounded-2xl transition-transform active:scale-95"
                   style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}>
                   <Square size={18} fill="var(--semantic-danger)" stroke="none" />
                 </button>
@@ -1793,7 +1793,7 @@ export function RecordAudioSheet({
                   onClick={togglePause}
                   disabled={state === 'requesting'}
                   aria-label="暂停录音"
-                  className="flex h-14 w-14 shrink-0 cursor-pointer items-center justify-center rounded-[18px] transition-transform active:scale-95 disabled:opacity-40"
+                  className="flex h-14 w-14 shrink-0 cursor-pointer items-center justify-center rounded-2xl transition-transform active:scale-95 disabled:opacity-40"
                   style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)', color: 'var(--text-primary)' }}>
                   <Pause size={18} />
                 </button>
@@ -1804,7 +1804,7 @@ export function RecordAudioSheet({
                   aria-label="结束录音并转成文字"
                   className="flex h-14 flex-1 cursor-pointer items-center justify-center gap-2.5 rounded-full text-[16px] font-semibold transition-transform active:scale-[0.99] disabled:opacity-40"
                   style={{ background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }}>
-                  <span className="h-3.5 w-3.5 rounded-[4px]" style={{ background: 'var(--semantic-danger)' }} aria-hidden />
+                  <span className="h-3.5 w-3.5 rounded" style={{ background: 'var(--semantic-danger)' }} aria-hidden />
                   结束录音
                 </button>
               </div>
@@ -1817,7 +1817,7 @@ export function RecordAudioSheet({
               }}
               // 强调色在这套稿里只归主操作与波形；次要入口整条染蓝会把层级抹平，
               // 稿面画的是中性文字 + 蓝图标。
-              className="mt-3 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[10px] py-2 text-[13px] font-semibold"
+              className="mt-3 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-[13px] font-semibold"
               style={{ color: 'var(--text-secondary)' }}>
               <Upload size={14} style={{ color: 'var(--accent-fg-info)' }} /> 上传已有音频文件
             </button>

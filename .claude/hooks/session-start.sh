@@ -109,7 +109,7 @@ if ensure_pnpm; then
     pnpm -C "$PROJECT_DIR/prd-admin" install --frozen-lockfile --prefer-offline 2>&1 || log "WARNING: prd-admin install failed"
   fi
 
-  for subdir in prd-desktop prd-video; do
+  for subdir in prd-video; do
     if [ -f "$PROJECT_DIR/$subdir/package.json" ]; then
       log "Installing $subdir dependencies (pnpm)..."
       pnpm -C "$PROJECT_DIR/$subdir" install --frozen-lockfile --prefer-offline 2>&1 || log "WARNING: $subdir install failed"

@@ -193,6 +193,20 @@ public sealed class DesignUploadedSource
     public string Content { get; set; } = string.Empty;
 
     public string ContentHash { get; set; } = string.Empty;
+
+    /// <summary>预览最多给多少字，和附件预览一致</summary>
+    public const int PreviewCharacters = 8_000;
+
+    /// <summary>
+    /// 页面上点开这份材料看到的正文。生成时用的就是这段文字，直接给它：
+    /// 从涌现带入的原文不是上传的附件，按附件编号去取会取不到。
+    /// </summary>
+    public (string? Text, bool Truncated) Preview()
+    {
+        var text = Content?.Trim() ?? string.Empty;
+        if (text.Length == 0) return (null, false);
+        return text.Length > PreviewCharacters ? (text[..PreviewCharacters], true) : (text, false);
+    }
 }
 
 /// <summary>修改时附上的截图，原样放进工作区 reference/ 目录，只作视觉参考、不是事实来源。</summary>

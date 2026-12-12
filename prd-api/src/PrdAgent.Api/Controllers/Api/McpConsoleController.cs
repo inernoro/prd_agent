@@ -59,17 +59,12 @@ public class McpConsoleController : ControllerBase
         var ownedPermissions = await _permissions.GetEffectivePermissionsAsync(userId, isRoot, ct);
 
         var nowUtc = DateTime.UtcNow;
-        // 两份名单，用途不同，别合成一份：
-        //   allKeys —— 今日用量统计用。今天用掉额度、之后被撤销的钥匙也得算进去，
-        //              否则 today.calls 还算着它的调用、today.images/writes 却把它的量抹掉，
-        //              同一屏的两个数字自己跟自己对不上。
-        //   keys    —— 客户端列表与「已授权」用。撤销的不该再出现在「连着的客户端」里。
         var allKeys = await _keyService.ListByOwnerAsync(userId, ct);
-        var keys = allKeys.Where(k => k.RevokedAt == null).ToList();
+        var usedKeys = await KeysWithCallHistoryAsync(userId, allKeys, ct);
         // 「还能用吗」走鉴权那一处判据（AgentApiKey.IsUsableAt），不是光看 IsActive ——
         // 过了宽限期的钥匙 IsActive 仍是 true，照着它判会把一台每个请求都被拒的客户端
         // 显示成「已连接、能力已授权」。面板和智能体遇到的必须是同一件事。
-        var activeKeys = keys.Where(k => AgentApiKey.IsUsableAt(k, nowUtc, out _)).ToList();
+        var activeKeys = allKeys.Where(k => AgentApiKey.IsUsableAt(k, nowUtc, out _)).ToList();
         // 「已授权」要跟鉴权口径一致：受权限位把关的 scope，权限被回收后鉴权时就会被剥掉，
         // 面板不能还显示成已授权 —— 否则用户看到的和智能体实际能用的是两回事。
         var grantedScopes = activeKeys.SelectMany(k => EffectiveScopesOf(k, ownedPermissions))
@@ -88,24 +83,25 @@ public class McpConsoleController : ControllerBase
         {
             var tools = McpCapabilityCatalog.ToolsOf(cap);
             var scopes = cap.AllScopes().ToList();
+            var canWrite = ScopeAvailable(cap.WriteScope, ownedPermissions);
             return new
             {
                 key = cap.Key,
                 title = cap.Title,
                 summary = cap.Summary,
-                readScope = cap.ReadScope,
-                writeScope = cap.WriteScope,
+                readScope = cap.Key == "web" && canWrite ? null : cap.ReadScope,
+                writeScope = cap.Key == "web" && !canWrite ? null : cap.WriteScope,
                 writeNeedsApproval = cap.WriteNeedsApproval,
                 // 我自己有没有这块能力的权限位 —— 没有的话向导里勾了也签不出密钥，得先说清楚。
                 // 判据与签发校验同一个（IsIssuancePermissionChecked）：真正没有权限位的 scope
                 //（海鲜市场：闸门在接口自己身上）恒为可用，拿权限位去判会把「其实签得出来」的显示成灰的；
                 // 而 document-store 有真实权限位、且等价于文档空间的读写权限，签发要查，这里就得跟着灰。
                 //
-                // 读与写要分开报：只有 web-pages.read 的人，整张卡是可用的，但写入那一档签不出来。
+                // 分档模块需要独立返回写入可用状态。
                 // 合成一个 Any() 会让向导把写入勾选框也点亮，勾了之后在后端交集校验那里才失败 ——
                 // 用户在最后一步才知道自己不该勾，这是把系统本来就知道的事推给他去撞。
                 availableToMe = ScopeAvailable(cap.ReadScope ?? cap.WriteScope, ownedPermissions),
-                writeAvailableToMe = ScopeAvailable(cap.WriteScope, ownedPermissions),
+                writeAvailableToMe = canWrite,
                 granted = scopes.Any(s => McpCapabilityCatalog.ScopeSatisfies(grantedScopes, s)),
                 todayCalls = tally.ByCapability.TryGetValue(cap.Key, out var capCalls) ? capCalls : 0,
                 tools = tools.Select(t => new
@@ -128,53 +124,62 @@ public class McpConsoleController : ControllerBase
         foreach (var loggedKeyId in tally.ByKey.Keys) usageKeyIds.Add(loggedKeyId);
         var usageByKey = await _usage.GetTodayUsageAsync(usageKeyIds, ct);
 
-        var clients = keys.Select(k => new
+        var clientRows = allKeys.Select(k =>
         {
-            keyId = k.Id,
-            name = k.Name,
-            keyPrefix = k.KeyPrefix,
-            // 自动模式的清单是现算的，不是库里存的那份（存的是空）。面板必须显示「它此刻真拿得到什么」，
-            // 否则一把自动模式的钥匙在界面上会是「零个能力」，而它实际什么都调得动。
-            // 「已停用 / 过了宽限期」的那些要显示成零个 —— 这一行下面就写着 isActive=false，
-            // 旁边却列一串它根本调不动的能力，是同一行自己说两种话。
-            scopes = McpCapabilityCatalog.EffectiveScopesForKey(k, ownedPermissions, nowUtc),
-            scopeMode = k.ScopeMode == AgentApiKeyScopeMode.Auto ? "auto" : "manual",
-            webPublicExposureAllowed = k.WebPublicExposureAllowed,
-            mcpLiteraryImageModelMode = k.McpLiteraryImageModelMode == McpLiteraryImageModelMode.Fixed
-                ? "fixed"
-                : "follow-user-panel",
-            mcpLiteraryImageModelPublicId = k.McpLiteraryImageModelPublicId,
-            // 手动模式才有「你有、但没开给它」这件事 —— 自动模式按定义不会缺。
-            // 这正是「用户知道、钥匙没权限」：平台新上一块能力、或者他当初没勾，都落在这里。
-            // 用不了的钥匙也不谈「你还能再给它什么」—— 那句话的前提是它还能用。
-            missingCapabilities = k.ScopeMode == AgentApiKeyScopeMode.Auto
-                                  || !AgentApiKey.IsUsableAt(k, nowUtc, out _)
-                ? new List<object>()
-                : MissingCapabilitiesOf(k, ownedPermissions),
-            isActive = AgentApiKey.IsUsableAt(k, nowUtc, out _),
-            // 这份名单一开始就把 RevokedAt 非空的滤掉了（见上面的 allKeys.Where），
-            // 所以出现在这里而又不可用的，只可能是「停用」或「过了宽限期」——两种都还救得回来。
-            // 界面上原本一律写「已作废」，那是不可逆的意思，会让用户白白重接一台。
-            unusableReason = AgentApiKey.IsUsableAt(k, nowUtc, out _)
-                ? (string?)null
-                : !k.IsActive ? "disabled" : "expired",
-            expiresAt = k.ExpiresAt,
-            lastUsedAt = k.LastUsedAt,
-            todayCalls = tally.ByKey.TryGetValue(k.Id, out var keyCalls) ? keyCalls : 0,
-            dailyImageQuota = k.McpDailyImageQuota ?? McpUsageService.DefaultDailyImageQuota,
-            dailyWriteQuota = k.McpDailyWriteQuota ?? McpUsageService.DefaultDailyWriteQuota,
-            rateLimitPerMin = k.McpRateLimitPerMin ?? McpUsageService.DefaultRateLimitPerMin,
-            // 已用数读闸门那份计数器，不再由日志推算：两边口径必须是同一个，
-            // 否则面板显示还剩很多、智能体那边却已经被挡（或反过来）。
-            todayImages = usageByKey.TryGetValue(k.Id, out var u1) ? u1.Images : 0,
-            todayWrites = usageByKey.TryGetValue(k.Id, out var u2) ? u2.Writes : 0,
+            var usable = AgentApiKey.IsUsableAt(k, nowUtc, out _);
+            var expired = !usable && !k.RevokedAt.HasValue && k.HasExpiredAt(nowUtc);
+            var scopes = McpCapabilityCatalog.EffectiveScopesForKey(k, ownedPermissions, nowUtc);
+            return new
+            {
+                keyId = k.Id,
+                name = k.Name,
+                keyPrefix = k.KeyPrefix,
+                // 自动模式的清单是现算的，不是库里存的那份（存的是空）。面板必须显示「它此刻真拿得到什么」，
+                // 否则一把自动模式的钥匙在界面上会是「零个能力」，而它实际什么都调得动。
+                // 「已停用 / 过了宽限期」的那些要显示成零个 —— 这一行下面就写着 isActive=false，
+                // 旁边却列一串它根本调不动的能力，是同一行自己说两种话。
+                scopes,
+                scopeMode = k.ScopeMode == AgentApiKeyScopeMode.Auto ? "auto" : "manual",
+                webPublicExposureAllowed = scopes
+                    .Contains(McpCapabilityCatalog.ScopeWebPagesWrite, StringComparer.OrdinalIgnoreCase),
+                mcpLiteraryImageModelMode = k.McpLiteraryImageModelMode == McpLiteraryImageModelMode.Fixed
+                    ? "fixed"
+                    : "follow-user-panel",
+                mcpLiteraryImageModelPublicId = k.McpLiteraryImageModelPublicId,
+                // 手动模式才有「你有、但没开给它」这件事 —— 自动模式按定义不会缺。
+                // 这正是「用户知道、钥匙没权限」：平台新上一块能力、或者他当初没勾，都落在这里。
+                // 用不了的钥匙也不谈「你还能再给它什么」—— 那句话的前提是它还能用。
+                missingCapabilities = k.ScopeMode == AgentApiKeyScopeMode.Auto
+                                      || !usable
+                    ? new List<object>()
+                    : MissingCapabilitiesOf(k, ownedPermissions),
+                isActive = usable,
+                unusableReason = usable ? null : k.RevokedAt.HasValue ? "revoked"
+                    : expired ? "expired" : "disabled",
+                // 存量凭证没有停用时间，按最后一次使用或创建时间排序。
+                historyAt = usable ? (DateTime?)null : k.RevokedAt ?? (expired
+                    ? k.ExpiresAt!.Value.AddDays(Math.Max(0, k.GracePeriodDays))
+                    : k.LastUsedAt ?? k.CreatedAt),
+                cleanupReason = CleanupReason(k, nowUtc, usedKeys),
+                expiresAt = k.ExpiresAt,
+                lastUsedAt = k.LastUsedAt,
+                todayCalls = tally.ByKey.TryGetValue(k.Id, out var keyCalls) ? keyCalls : 0,
+                dailyImageQuota = k.McpDailyImageQuota ?? McpUsageService.DefaultDailyImageQuota,
+                dailyWriteQuota = k.McpDailyWriteQuota ?? McpUsageService.DefaultDailyWriteQuota,
+                rateLimitPerMin = k.McpRateLimitPerMin ?? McpUsageService.DefaultRateLimitPerMin,
+                // 已用数读闸门那份计数器，不再由日志推算：两边口径必须是同一个，
+                // 否则面板显示还剩很多、智能体那边却已经被挡（或反过来）。
+                todayImages = usageByKey.TryGetValue(k.Id, out var u1) ? u1.Images : 0,
+                todayWrites = usageByKey.TryGetValue(k.Id, out var u2) ? u2.Writes : 0,
+            };
         }).ToList();
 
         return Ok(ApiResponse<object>.Ok(new
         {
             endpointUrl = BuildEndpointUrl(),
             capabilities,
-            clients,
+            clients = clientRows.Where(client => client.unusableReason != "revoked"),
+            revokedClients = clientRows.Where(client => client.unusableReason == "revoked"),
             today = new
             {
                 // 「今天」按 UTC 自然日切，与额度口径一致；界面上要写明白，别让人以为是本地零点
@@ -189,6 +194,68 @@ public class McpConsoleController : ControllerBase
             callTrend,
             recentCalls = recentLogs.Select(ToLogDto),
         }));
+    }
+
+    public sealed record RevokeClientsRequest(Dictionary<string, string> Clients);
+
+    [HttpPost("clients/revoke")]
+    public async Task<IActionResult> RevokeClients([FromBody] RevokeClientsRequest request, CancellationToken ct)
+    {
+        var userId = this.GetRequiredUserId();
+        var ids = request.Clients.Keys.ToArray();
+        var keys = await _db.AgentApiKeys.Find(key => key.OwnerUserId == userId
+            && ids.Contains(key.Id)).ToListAsync(ct);
+        var usedKeys = await KeysWithCallHistoryAsync(userId, keys, ct);
+        var now = DateTime.UtcNow;
+        var filters = Builders<AgentApiKey>.Filter;
+        var updates = Builders<AgentApiKey>.Update.Set(key => key.IsActive, false).Set(key => key.RevokedAt, now);
+        var candidates = new List<FilterDefinition<AgentApiKey>>();
+        foreach (var key in keys)
+        {
+            var reason = CleanupReason(key, now, usedKeys);
+            if (reason == null || reason != request.Clients[key.Id]) continue;
+            // 以确认时的凭证为准，续期或使用记录在写入前变化时跳过该凭证。
+            var filter = filters.Where(item => item.Id == key.Id && item.OwnerUserId == userId
+                && item.RevokedAt == null && item.ExpiresAt == key.ExpiresAt);
+            if (reason == "expired")
+            {
+                filter &= SameGracePeriod(key);
+            }
+            else
+            {
+                filter &= filters.Eq(item => item.LastUsedAt, null)
+                    & filters.Or(filters.Eq(item => item.TotalRequests, 0), filters.Exists(item => item.TotalRequests, false));
+            }
+            candidates.Add(filter);
+        }
+        var revoked = candidates.Count == 0 ? 0 : (await _db.AgentApiKeys.UpdateManyAsync(
+            filters.Or(candidates), updates, cancellationToken: ct)).ModifiedCount;
+        return Ok(ApiResponse<object>.Ok(new { revoked, skipped = request.Clients.Count - revoked }));
+    }
+
+    private static FilterDefinition<AgentApiKey> SameGracePeriod(AgentApiKey key)
+    {
+        var filters = Builders<AgentApiKey>.Filter;
+        var same = filters.Eq(item => item.GracePeriodDays, key.GracePeriodDays);
+        return key.GracePeriodDays == 7 ? same | filters.Exists(item => item.GracePeriodDays, false) : same;
+    }
+
+    internal static string? CleanupReason(AgentApiKey key, DateTime now, IReadOnlySet<string> usedKeys)
+    {
+        if (key.RevokedAt.HasValue) return null;
+        if (key.HasExpiredAt(now)) return "expired";
+        return key.LastUsedAt == null && key.TotalRequests == 0 && !usedKeys.Contains(key.Id) ? "unused" : null;
+    }
+
+    private async Task<HashSet<string>> KeysWithCallHistoryAsync(string userId, IEnumerable<AgentApiKey> keys, CancellationToken ct)
+    {
+        var ids = keys.Where(key => key.RevokedAt == null && key.LastUsedAt == null && key.TotalRequests == 0)
+            .Select(key => key.Id).ToArray();
+        if (ids.Length == 0) return new HashSet<string>(StringComparer.Ordinal);
+        // 凭证可在多个环境间复用，任一环境有调用记录都不应归为从未使用。
+        var seen = await _db.McpCallLogs.DistinctAsync(log => log.KeyId,
+            log => log.OwnerUserId == userId && ids.Contains(log.KeyId), cancellationToken: ct);
+        return (await seen.ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>调用记录（分页，最新在前）。</summary>
@@ -259,17 +326,20 @@ public class McpConsoleController : ControllerBase
         var isRoot = string.Equals(User.FindFirst("isRoot")?.Value, "1", StringComparison.Ordinal);
         var permissions = await _permissions.GetEffectivePermissionsAsync(userId, isRoot, ct);
         var keys = (await _keyService.ListByOwnerAsync(userId, ct)).ToDictionary(key => key.Id);
+        var now = DateTime.UtcNow;
         return Ok(ApiResponse<object>.Ok(new
         {
             total,
             skip = resolvedSkip,
             limit = resolvedLimit,
-            items = items.Select(log => ToLogDto(log, McpCallAuthorization.RequiredScope(log, keys.GetValueOrDefault(log.KeyId), permissions, DateTime.UtcNow))),
+            items = items.Select(log => ToLogDto(log, McpCallAuthorization.RequiredScope(log, keys.GetValueOrDefault(log.KeyId), permissions, now))),
         }));
     }
 
+    public sealed record AuthorizeCallRequest(string Scope);
+
     [HttpPost("calls/{id}/authorize")]
-    public async Task<IActionResult> AuthorizeCall(string id, CancellationToken ct)
+    public async Task<IActionResult> AuthorizeCall(string id, [FromBody] AuthorizeCallRequest request, CancellationToken ct)
     {
         var userId = this.GetRequiredUserId();
         var log = await _db.McpCallLogs.Find(log => log.Id == id && log.OwnerUserId == userId
@@ -279,7 +349,7 @@ public class McpConsoleController : ControllerBase
         var isRoot = string.Equals(User.FindFirst("isRoot")?.Value, "1", StringComparison.Ordinal);
         var permissions = await _permissions.GetEffectivePermissionsAsync(userId, isRoot, ct);
         var scope = McpCallAuthorization.RequiredScope(log, key, permissions, DateTime.UtcNow);
-        if (scope == null || key == null)
+        if (scope == null || scope != request.Scope || key == null)
             return Conflict(ApiResponse<object>.Fail("AUTHORIZATION_UNAVAILABLE", "当前无法直接授权，请刷新后检查凭证状态及已有权限。"));
         // 原子追加单个 scope，保留其他授权，且不改变自动模式或恢复已撤销的凭证。
         var keyFilter = Builders<AgentApiKey>.Filter;
@@ -288,7 +358,7 @@ public class McpConsoleController : ControllerBase
             keyFilter.Exists(item => item.ScopeMode, false));
         var changed = await _db.AgentApiKeys.UpdateOneAsync(
             keyFilter.Where(item => item.Id == key.Id && item.OwnerUserId == userId && item.RevokedAt == null
-                && item.IsActive && item.ExpiresAt == key.ExpiresAt) & manual,
+                && item.IsActive && item.ExpiresAt == key.ExpiresAt) & manual & SameGracePeriod(key),
             Builders<AgentApiKey>.Update.AddToSet(item => item.Scopes, scope), cancellationToken: ct);
         if (changed.MatchedCount == 0)
             return Conflict(ApiResponse<object>.Fail("KEY_CHANGED", "凭证状态已改变，请刷新后重试。"));
@@ -408,7 +478,7 @@ public class McpConsoleController : ControllerBase
     private static List<object> MissingCapabilitiesOf(AgentApiKey key, IReadOnlyList<string> ownedPermissions)
     {
         // held 必须取**有效**清单，不能读库里存的那份原始 scope。
-        // 权限被回收之后两者会分叉：一把存着 web-pages:write 的手动钥匙，主人被降成只读时，
+        // 权限被回收之后两者会分叉：一把存着写入 scope 的手动钥匙，主人失去该模块权限时，
         // 有效清单里那条 write 已经被剥掉（鉴权也不会认），可原始清单里它还在 ——
         // 而 ScopeSatisfies 认 write 蕴含 read，于是这里会判「读档也满足了」，
         // 把 Web 整块从「还能给它什么」里漏掉：那一行同时显示「一块能力都没有」和「没有缺的」。
@@ -562,31 +632,38 @@ public class McpConsoleController : ControllerBase
 
     private static object ToLogDto(McpCallLog l) => ToLogDto(l, null);
 
-    private static object ToLogDto(McpCallLog l, string? authorizationScope) => new
+    private static object ToLogDto(McpCallLog l, string? authorizationScope)
     {
-        id = l.Id,
-        authorizationScope,
-        keyId = l.KeyId,
-        keyName = l.KeyName,
-        toolName = l.ToolName,
-        capability = l.Capability,
-        status = l.Status,
-        isWrite = l.IsWrite,
-        deduplicated = l.Deduplicated,
-        imageCount = l.ImageCount,
-        // 原始状态码不发给这个页面：它是普通用户（access 权限）的页面，不是管理员诊断面。
-        // 结果由 status 说，失败原因由 errorMessage 用人话说；状态码留在 mcp_call_logs 里备查。
-        durationMs = l.DurationMs,
-        argumentsPreview = l.ArgumentsPreview,
-        errorMessage = l.ErrorMessage,
-        artifact = l.ArtifactKind == null && l.ArtifactUrl == null ? null : new
+        var requestedScope = McpCallAuthorization.RequestedScope(l);
+        var permissionDenied = McpCallAuthorization.WasScopeDenied(l, requestedScope);
+        return new
         {
-            kind = l.ArtifactKind,
-            id = l.ArtifactId,
-            url = l.ArtifactUrl,
-            title = l.ArtifactTitle,
-            status = l.ArtifactStatus,
-        },
-        createdAt = l.CreatedAt,
-    };
+            id = l.Id,
+            authorizationScope,
+            requestedScope,
+            permissionDenied,
+            keyId = l.KeyId,
+            keyName = l.KeyName,
+            toolName = l.ToolName,
+            capability = l.Capability,
+            status = l.Status,
+            isWrite = l.IsWrite,
+            deduplicated = l.Deduplicated,
+            imageCount = l.ImageCount,
+            // 原始状态码不发给这个页面：它是普通用户（access 权限）的页面，不是管理员诊断面。
+            // 结果由 status 说，失败原因由 errorMessage 用人话说；状态码留在 mcp_call_logs 里备查。
+            durationMs = l.DurationMs,
+            argumentsPreview = l.ArgumentsPreview,
+            errorMessage = permissionDenied ? "调用时客户端缺少所需权限。" : l.ErrorMessage,
+            artifact = l.ArtifactKind == null && l.ArtifactUrl == null ? null : new
+            {
+                kind = l.ArtifactKind,
+                id = l.ArtifactId,
+                url = l.ArtifactUrl,
+                title = l.ArtifactTitle,
+                status = l.ArtifactStatus,
+            },
+            createdAt = l.CreatedAt,
+        };
+    }
 }

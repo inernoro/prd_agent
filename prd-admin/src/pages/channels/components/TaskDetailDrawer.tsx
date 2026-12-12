@@ -70,7 +70,7 @@ export function TaskDetailDrawer({
       onClick={onClose}
     >
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
+      <div className="absolute inset-0 bg-[var(--modal-overlay)] backdrop-blur-sm" />
 
       {/* Drawer */}
       <div
@@ -174,7 +174,7 @@ export function TaskDetailDrawer({
               className="p-3 rounded-lg text-sm whitespace-pre-wrap"
               style={{
                 background: 'var(--nested-block-bg)',
-                border: '1px solid var(--border-subtle)',
+                border: '1px solid transparent',
                 maxHeight: '200px',
                 overflow: 'auto',
               }}
@@ -192,7 +192,7 @@ export function TaskDetailDrawer({
                   className="p-3 rounded-lg text-xs font-mono"
                   style={{
                     background: 'var(--nested-block-bg)',
-                    border: '1px solid var(--border-subtle)',
+                    border: '1px solid transparent',
                   }}
                 >
                   <pre className="overflow-auto">{JSON.stringify(task.parsedParameters, null, 2)}</pre>
@@ -213,7 +213,7 @@ export function TaskDetailDrawer({
                       className="flex items-center justify-between p-3 rounded-lg"
                       style={{
                         background: 'var(--nested-block-bg)',
-                        border: '1px solid var(--border-subtle)',
+                        border: '1px solid transparent',
                       }}
                     >
                       <div>
@@ -342,7 +342,7 @@ export function TaskDetailDrawer({
                       className="p-3 rounded-lg"
                       style={{
                         background: 'var(--nested-block-bg)',
-                        border: '1px solid var(--border-subtle)',
+                        border: '1px solid transparent',
                       }}
                     >
                       <div className="flex items-center justify-between">
@@ -373,7 +373,7 @@ export function TaskDetailDrawer({
                   className="p-3 rounded-lg text-xs font-mono"
                   style={{
                     background: 'var(--nested-block-bg)',
-                    border: '1px solid var(--border-subtle)',
+                    border: '1px solid transparent',
                   }}
                 >
                   <pre className="overflow-auto">{JSON.stringify(task.metadata, null, 2)}</pre>

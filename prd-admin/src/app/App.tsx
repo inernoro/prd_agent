@@ -1,4 +1,5 @@
 import HostedCollectionPage from '@/pages/hosted-collections/HostedCollectionPage';
+import { MobileSafeBoundary } from '@/components/MobileSafeBoundary';
 import { lazy, Suspense, useCallback, useEffect, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
@@ -73,9 +74,6 @@ const SyntheticLoginPage = lazy(() => import('@/pages/SyntheticLoginPage'));
 const ConsoleSsoAuthorizePage = lazy(() => import('@/pages/ConsoleSsoAuthorizePage'));
 const DataSyncAuthorizePage = lazy(() => import('@/pages/data-sync/DataSyncAuthorizePage'));
 const DataSyncCallbackPage = lazy(() => import('@/pages/data-sync/DataSyncCallbackPage'));
-const InlineCommentBubbleMockupPage = lazy(() => import('@/pages/_mockup/InlineCommentBubbleMockupPage'));
-const InlineCommentOverlayProbe = lazy(() => import('@/pages/_mockup/InlineCommentOverlayProbe'));
-const SelectionDiffProbe = lazy(() => import('@/pages/_mockup/SelectionDiffProbe'));
 const JoinTeamPage = lazy(() => import('@/pages/JoinTeamPage'));
 const ShareViewPage = lazy(() => import('@/pages/ShareViewPage'));
 const ShortLinkRouter = lazy(() => import('@/pages/ShortLinkRouter'));
@@ -83,18 +81,14 @@ const PublicProfilePage = lazy(() => import('@/pages/PublicProfilePage'));
 const PublicActiveTaskBoardPage = lazy(() => import('@/pages/active-tasks').then(m => ({ default: m.PublicBoardPage })));
 const ReportTeamShareViewPage = lazy(() => import('@/pages/ReportTeamShareViewPage'));
 const ShareLinkTesterPage = lazy(() => import('@/pages/labs/ShareLinkTesterPage'));
-const LiquidGlassDemoPage = lazy(() => import('@/pages/labs/LiquidGlassDemoPage'));
 const MySharesPage = lazy(() => import('@/pages/labs/MySharesPage'));
 const SkillShareViewPage = lazy(() => import('@/pages/SkillShareViewPage'));
 const SharedConversation = lazy(() => import('@/pages/ai-toolbox/SharedConversation').then(m => ({ default: m.SharedConversation })));
 const ShortcutInstallPage = lazy(() => import('@/pages/shortcuts-agent').then(m => ({ default: m.ShortcutInstallPage })));
 const LandingPage = lazy(() => import('@/pages/home').then(m => ({ default: m.LandingPage })));
-const RichComposerLab = lazy(() => import('@/pages/_dev/RichComposerLab'));
 const WebHostingShareDemo = lazy(() => import('@/pages/_dev/WebHostingShareDemo'));
 const WebHostingCardsDemo = lazy(() => import('@/pages/_dev/WebHostingCardsDemo'));
-const StreamingTextLab = lazy(() => import('@/pages/_dev/StreamingTextLab'));
 const MobileAuditPage = lazy(() => import('@/pages/_dev/MobileAuditPage'));
-const PortfolioShowcasePage = lazy(() => import('@/pages/PortfolioShowcasePage'));
 const MarketplacePage = lazy(() => import('@/pages/marketplace').then(m => ({ default: m.MarketplacePage })));
 
 // 全屏路由的子路由组件（NAV_REGISTRY 已注册了主路由，这些是 sub-route 专用）
@@ -263,6 +257,8 @@ export default function App() {
       {!isLoginRoute && <BehaviorTrackerMount />}
       {/* 路由切换顶栏进度条：绕过 Suspense transition 语义，立刻给用户视觉反馈 */}
       <NavigationProgressBar />
+      {/* 外壳内的页面由 AppShell 自己兜；这一层兜住分享页、全屏编辑器这些不在外壳里的页面 */}
+      <MobileSafeBoundary resetKey={location.pathname}>
       <Suspense fallback={<SuspenseVideoLoader />}>
       <Routes location={location}>
         {/* Landing page - public · 用透明 fallback，避免 MAP 闪屏打断朦胧动效节奏 */}
@@ -301,13 +297,6 @@ export default function App() {
           }
         />
 
-        {/* 静态 mockup（无需登录），仅供评审样式 */}
-        <Route path="/_mockup/inline-comment-bubble" element={<InlineCommentBubbleMockupPage />} />
-        {/* 真实 InlineCommentOverlay 自测页（Playwright 取头像 img 尺寸断言） */}
-        <Route path="/_mockup/inline-comment-overlay-probe" element={<InlineCommentOverlayProbe />} />
-        {/* 真实就地 diff 渲染链自测页（Playwright 断言 ins/del 着色与结构，双主题） */}
-        <Route path="/_mockup/selection-diff-probe" element={<SelectionDiffProbe />} />
-
         {/* 公开分享页面 - 无需登录 */}
         <Route path="/s/collection/:token" element={<HostedCollectionPage />} />
         <Route path="/s/wp/:token" element={<ShareViewPage />} />
@@ -323,11 +312,9 @@ export default function App() {
         <Route path="/s/:slug" element={<ShortLinkRouter />} />
 
         {/* 开发试验场 - 无需权限 */}
-        <Route path="/_dev/rich-composer-lab" element={<RichComposerLab />} />
         <Route path="/_dev/mobile-audit" element={<MobileAuditPage />} />
         <Route path="/_dev/web-hosting-share" element={<WebHostingShareDemo />} />
         <Route path="/_dev/web-hosting-cards" element={<WebHostingCardsDemo />} />
-        <Route path="/_dev/streaming-text-lab" element={<StreamingTextLab />} />
         <Route path="/_dev/marketplace-card-demo" element={<MarketplacePage />} />
 
         {/* ── NAV_REGISTRY 中 placement='fullscreen' 的条目（独立全屏，不进 AppShell） */}
@@ -376,18 +363,6 @@ export default function App() {
             <RequireAuth>
               <RequirePermission perm="visual-agent.use">
                 <VisualAgentFullscreenPage />
-              </RequirePermission>
-            </RequireAuth>
-          }
-        />
-
-        {/* 作品广场 - 独立全屏页面 */}
-        <Route
-          path="/showcase"
-          element={
-            <RequireAuth>
-              <RequirePermission perm="access">
-                <PortfolioShowcasePage />
               </RequirePermission>
             </RequireAuth>
           }
@@ -448,7 +423,6 @@ export default function App() {
         {/* 后端 menuCatalog 注册的路由（admin / 特殊权限页，前端不进 launcher） */}
         <Route path="ai-toolbox" element={<RequirePermission perm="ai-toolbox.use"><AiToolboxPage /></RequirePermission>} />
         <Route path="labs/share-link-tester" element={<ShareLinkTesterPage />} />
-        <Route path="labs/liquid-glass" element={<LiquidGlassDemoPage />} />
         <Route path="my/shares" element={<MySharesPage />} />
         {/* open-platform 已移入 NAV_REGISTRY（SSOT），路由由其自动生成 */}
         <Route path="assets" element={<RequirePermission perm="assets.read"><AssetsManagePage /></RequirePermission>} />
@@ -469,6 +443,7 @@ export default function App() {
         <Route path="*" element={<Navigate to="/home" replace />} />
       </Routes>
       </Suspense>
+      </MobileSafeBoundary>
       {/* 教程入口 + 引导:挂在 App 根(Router 内、Routes 外),全局唯一实例。
           这样跨任意路由(含 shell→全屏编辑器)导航时都不卸载,本页教程能从列表「贯通」进编辑器;
           入口也始终在右上角常驻。

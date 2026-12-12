@@ -10,8 +10,8 @@ import { Network, AlertTriangle, Clock } from 'lucide-react';
 import { GlassCard } from '@/components/design';
 import type { ExperienceMapGroup, ExperienceMapLeaf, TeamActivityExperienceMapData } from '@/services/contracts/teamActivity';
 
-const ERR = '#f8717a';
-const SLOW = '#fbbf24';
+const ERR = 'var(--semantic-danger-text)';
+const SLOW = 'var(--semantic-warning-text)';
 
 type ModuleNode = {
   group: ExperienceMapGroup;
@@ -62,14 +62,13 @@ export function ExperienceSiteMap({
       <GlassCard className="overflow-hidden h-full flex flex-col" style={{ padding: 0, minHeight: 320 }}>
         <Header headerExtra={headerExtra} />
         <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-center">
-          <span className="w-3 h-3 rounded-full" style={{ background: '#34d399', boxShadow: '0 0 0 5px rgba(52,211,153,0.16)' }} />
           <span className="text-sm text-semantic-success">当前窗口没有可铺设的站点路径</span>
           <span className="text-[12px] text-token-muted">尚无足够请求构建路由树。可换时间范围，或</span>
           {onSwitchHeatmap ? (
             <button
               type="button"
               onClick={onSwitchHeatmap}
-              className="mt-1 inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-token-subtle bg-token-nested text-[11px] text-token-secondary hover-text-primary hover-border-token transition-colors cursor-pointer"
+              className="mt-1 inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-token-nested text-[11px] text-token-secondary hover-text-primary transition-colors cursor-pointer"
             >
               切回体验全景热力图
             </button>
@@ -79,22 +78,20 @@ export function ExperienceSiteMap({
     );
   }
 
-  let nodeIdx = 0;
   return (
     <GlassCard className="overflow-hidden h-full flex flex-col" style={{ padding: 0, minHeight: 320 }}>
       <Header headerExtra={headerExtra} />
       <div className="px-3 pb-3 flex-1 min-h-0" style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}>
         <div className="flex flex-col gap-3 pt-1">
           {tree.map((m) => {
-            const moduleDelay = nodeIdx++ * 50;
             return (
-              <div key={m.group.key} style={{ animation: 'voc-site-in .4s ease both', animationDelay: `${moduleDelay}ms` }}>
+              <div key={m.group.key}>
                 {/* 模块节点 */}
                 <div className="flex items-center gap-2 mb-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: m.painCount > 0 ? ERR : 'rgba(94,234,212,0.7)' }} />
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: m.painCount > 0 ? ERR : 'var(--text-muted)' }} />
                   <span className="text-[12.5px] font-semibold text-token-primary">{m.group.label}</span>
                   {m.painCount > 0 ? (
-                    <span className="text-[10.5px] px-1.5 py-px rounded-full" style={{ background: 'rgba(248,113,122,0.12)', color: ERR }}>
+                    <span className="text-[11px]" style={{ color: ERR }}>
                       {m.painCount} 处告警
                     </span>
                   ) : (
@@ -105,9 +102,8 @@ export function ExperienceSiteMap({
                 <div className="flex flex-col gap-1 pl-3 ml-[3px]" style={{ borderLeft: '1px solid var(--border-subtle)' }}>
                   {m.leaves.map((l) => {
                     const isPain = l.status === 'error' || l.status === 'slow';
-                    const color = l.status === 'error' ? ERR : l.status === 'slow' ? SLOW : 'rgba(94,234,212,0.55)';
+                    const color = l.status === 'error' ? ERR : l.status === 'slow' ? SLOW : 'var(--border-default)';
                     const clickable = isPain && !!onSelectTarget;
-                    const delay = nodeIdx++ * 28;
                     return (
                       <button
                         key={l.target}
@@ -115,14 +111,8 @@ export function ExperienceSiteMap({
                         disabled={!clickable}
                         onClick={clickable ? () => onSelectTarget!(l.target, { label: `${m.group.label} · ${l.label}`, metric: l.metric, kind: l.status === 'error' ? 'api-error' : l.status === 'slow' ? 'slow-endpoint' : undefined }) : undefined}
                         title={clickable ? `下钻 ${l.target}` : l.target}
-                        className="group/site flex items-center gap-2 px-2 py-1 rounded-md text-left transition-colors min-w-0"
-                        style={{
-                          animation: 'voc-site-in .35s ease both',
-                          animationDelay: `${delay}ms`,
-                          cursor: clickable ? 'pointer' : 'default',
-                          background: isPain ? `${color}14` : 'transparent',
-                          border: isPain ? `1px solid ${color}3a` : '1px solid transparent',
-                        }}
+                        className="group/site flex items-center gap-2 px-2 py-1 rounded-md text-left transition-colors min-w-0 hover-bg-soft"
+                        style={{ cursor: clickable ? 'pointer' : 'default' }}
                       >
                         {isPain ? (
                           l.status === 'error' ? (
@@ -156,7 +146,6 @@ export function ExperienceSiteMap({
           })}
         </div>
       </div>
-      <style>{`@keyframes voc-site-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: translateX(0); } }`}</style>
     </GlassCard>
   );
 }

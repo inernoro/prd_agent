@@ -50,6 +50,23 @@ describe('apiRequest 对非信封 2xx 的兜底', () => {
     expect(res.data).toEqual(raw);
     expect(res.error).toBeNull();
   });
+
+  it.each([
+    ['入口返回的 HTML', 'GET', '<!doctype html><html></html>', false],
+    ['被截断的 JSON', 'GET', '{"success":true,"data":{"items":[', false],
+    ['读取接口返回空内容', 'GET', '', false],
+    ['写入接口返回空内容', 'POST', '', true],
+    ['明确的 null', 'GET', 'null', true],
+  ] as const)('2xx 但%s时，success 如实反映有没有拿到数据', async (_name, method, text, success) => {
+    vi.stubGlobal('window', { location: { origin: 'https://admin.example.test', hash: '', pathname: '/', href: '/' } });
+    Object.assign(authState, { isAuthenticated: true, user: { userId: 'u-1' }, token: 'token', logout: vi.fn() });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(text, { status: 200 })));
+
+    const res = await apiRequest('/api/any', { method });
+
+    expect(res.success).toBe(success);
+    if (!success) expect(res.error?.code).toBe('INVALID_FORMAT');
+  });
 });
 
 

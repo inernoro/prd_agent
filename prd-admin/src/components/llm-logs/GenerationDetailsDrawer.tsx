@@ -20,7 +20,7 @@ function hasCosPlaceholder(...texts: (string | null | undefined)[]): boolean {
 function MetricCard({ title, value, note }: { title: string; value: string; note?: string }) {
   return (
     <div
-      className="shrink-0 rounded-[12px] px-3 py-2 min-w-[150px] bg-token-nested"
+      className="shrink-0 rounded-lg px-3 py-2 min-w-[150px] bg-token-nested"
       style={{ border: '1px solid var(--border-subtle)' }}
     >
       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{title}</div>
@@ -63,7 +63,7 @@ function Collapsible({ title, body, canRestore, restoring, restored, onRestore }
   const [open, setOpen] = useState(false);
   if (!body) return null;
   return (
-    <div className="rounded-[10px]" style={{ border: '1px solid var(--border-subtle)' }}>
+    <div className="rounded-lg" style={{ border: '1px solid var(--border-subtle)' }}>
       <button
         className="w-full flex items-center justify-between gap-2 px-3 py-2 text-[12px] font-semibold"
         style={{ color: 'var(--text-secondary)' }}
@@ -122,7 +122,7 @@ function ImageSection({ title, images, note }: { title: string; images: { url: s
             href={img.url}
             target="_blank"
             rel="noreferrer"
-            className="block rounded-[8px] overflow-hidden shrink-0"
+            className="block rounded-md overflow-hidden shrink-0"
             style={{ border: '1px solid var(--border-subtle)', width: 96, height: 96 }}
             title={img.label || '点击在新标签查看大图'}
           >
@@ -240,7 +240,7 @@ export function GenerationDetailsDrawer({ logId, onClose }: { logId: string; onC
   const streaming = detail?.isStreaming == null ? DASH : detail.isStreaming ? '是' : '否';
 
   const node = (
-    <div className="fixed inset-0 z-[100]" onClick={onClose} style={{ background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(2px)' }}>
+    <div className="fixed inset-0 z-[100]" onClick={onClose} style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(2px)' }}>
       <div
         className="absolute top-0 right-0 flex flex-col"
         onClick={(e) => e.stopPropagation()}
@@ -307,7 +307,7 @@ export function GenerationDetailsDrawer({ logId, onClose }: { logId: string; onC
               {/* Provider Responses（partial：仅最终一条 + 进度条） */}
               <div>
                 <div className="text-[12px] font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Provider Responses</div>
-                <div className="rounded-[10px] px-3 py-2" style={{ border: '1px solid var(--border-subtle)' }}>
+                <div className="rounded-lg px-3 py-2" style={{ border: '1px solid var(--border-subtle)' }}>
                   <div className="flex items-center justify-between text-[12px]">
                     <span style={{ color: 'var(--text-secondary)' }}>{detail.provider || DASH}</span>
                     <span style={{ color: 'var(--text-muted)' }}>{fmtMs(detail.durationMs)}</span>
@@ -321,7 +321,7 @@ export function GenerationDetailsDrawer({ logId, onClose }: { logId: string; onC
 
               {/* tool_calls */}
               {detail.responseToolCalls ? (
-                <div className="rounded-[10px] px-3 py-2" style={{ background: 'rgba(56,189,248,0.06)', border: '1px solid rgba(56,189,248,0.22)' }}>
+                <div className="rounded-lg px-3 py-2" style={{ background: 'rgba(56,189,248,0.06)', border: '1px solid rgba(56,189,248,0.22)' }}>
                   <div className="text-[12px] font-semibold mb-1" style={{ color: 'var(--accent-fg-blue)' }}>
                     函数调用 tool_calls{typeof detail.toolCallCount === 'number' ? ` ×${detail.toolCallCount}` : ''}
                   </div>
@@ -342,7 +342,7 @@ export function GenerationDetailsDrawer({ logId, onClose }: { logId: string; onC
               {/* Prompt / Completion / Thinking。含 COS 占位符时支持一键还原 */}
               <div className="space-y-2">
                 {restoreErr ? (
-                  <div className="rounded-[8px] px-3 py-2 text-[11px]" style={{ color: 'var(--accent-fg-amber)', background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.28)' }}>
+                  <div className="rounded-md px-3 py-2 text-[11px]" style={{ color: 'var(--accent-fg-amber)', background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.28)' }}>
                     部分内容还原失败：{restoreErr}
                   </div>
                 ) : null}

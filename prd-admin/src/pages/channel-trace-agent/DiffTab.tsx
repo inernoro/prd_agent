@@ -114,12 +114,12 @@ export function DiffTab() {
   const shownHits = codeHits;
 
   return (
-    <div className="h-full min-h-0 flex">
+    <div className="flex h-full min-h-0 flex-col gap-8 overflow-y-auto lg:flex-row lg:overflow-hidden">
       {/* 左：描述输入 + 结果 */}
-      <div className="flex-1 min-w-0 flex flex-col border-r border-token-subtle">
-        <div className="shrink-0 px-6 pt-5 pb-3 space-y-2.5">
+      <div className="flex min-h-[420px] min-w-0 flex-col lg:min-h-0 lg:flex-1">
+        <div className="shrink-0 pb-3 space-y-2.5">
           <div className="text-sm font-medium text-token-primary inline-flex items-center gap-1.5">
-            <GitCompare className="w-4 h-4 text-emerald-400" />
+            <GitCompare className="w-4 h-4 text-token-muted" />
             功能描述 vs 代码实现异同分析
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-token-muted">
@@ -136,7 +136,7 @@ export function DiffTab() {
             )}
           </div>
           {!tokenConfigured && (
-            <div className="flex items-start gap-1.5 text-[11px] text-[color:var(--accent-fg-amber)] bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+            <div className="flex items-start gap-1.5 text-[11px] text-[color:var(--accent-fg-amber)] bg-amber-500/10 rounded-lg px-2.5 py-1.5">
               <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
               <span>
                 未检测到服务级 GitHub PAT，私有仓库将无法克隆。请在部署环境注入密钥{' '}
@@ -167,7 +167,7 @@ export function DiffTab() {
             <button
               onClick={compare}
               disabled={isStreaming || !description.trim()}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] border border-emerald-500/30 text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               开始分析
@@ -203,7 +203,7 @@ export function DiffTab() {
                 <span
                   key={r.name}
                   className={`px-1.5 py-0.5 rounded ${
-                    r.ok ? 'bg-emerald-500/10 text-emerald-300' : 'bg-rose-500/10 text-rose-300'
+                    r.ok ? 'bg-emerald-500/10 text-[color:var(--accent-fg-success)]' : 'bg-rose-500/10 text-rose-300'
                   }`}
                   title={r.error ?? ''}
                 >
@@ -222,7 +222,7 @@ export function DiffTab() {
               <div className="space-y-1">
                 {shownHits.map((h, i) => (
                   <div key={`${h.repo}-${h.path}-${i}`} className="text-[11px] text-token-secondary font-mono truncate">
-                    <span className="text-emerald-300/80">[{h.repo}]</span> {h.path}
+                    <span className="text-[color:var(--accent-fg-success)]">[{h.repo}]</span> {h.path}
                   </div>
                 ))}
               </div>
@@ -254,8 +254,8 @@ export function DiffTab() {
       </div>
 
       {/* 右：历史记录 */}
-      <div className="w-[320px] shrink-0 flex flex-col">
-        <div className="shrink-0 px-4 pt-5 pb-3 text-sm font-medium text-token-primary inline-flex items-center gap-1.5">
+      <div className="flex w-full shrink-0 flex-col lg:w-[320px]">
+        <div className="shrink-0 pb-3 text-sm font-medium text-token-primary inline-flex items-center gap-1.5">
           <History className="w-4 h-4 text-token-secondary" />
           分析历史
         </div>

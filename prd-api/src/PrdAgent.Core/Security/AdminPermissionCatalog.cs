@@ -279,11 +279,6 @@ public static class AdminPermissionCatalog
     public const string EmergenceAgentUse = "emergence-agent.use";
 
     /// <summary>
-    /// 演讲智能体权限：把长文本转成思维导图演讲（创建/生成/编辑/发布）。
-    /// </summary>
-    public const string SpeechAgentUse = "speech-agent.use";
-
-    /// <summary>
     /// 个人任务树智能体权限：创建/编辑任务树、对话摘取任务、查看卡点上报（普通用户级 Agent 权限）
     /// </summary>
     public const string TaskTreeUse = "task-tree.use";
@@ -346,11 +341,6 @@ public static class AdminPermissionCatalog
     /// 工作空间权限（写）：创建/编辑/删除工作空间、发送指令
     /// </summary>
     public const string WorkspacesWrite = "workspaces.write";
-
-    /// <summary>
-    /// 技能引导 Agent 权限：AI 引导创建技能
-    /// </summary>
-    public const string SkillAgentUse = "skill-agent.use";
 
     /// <summary>
     /// 赋码采集关联系统综合智能体权限：PRD 文档生成 + 设备素材库 + 产线流程示意图绘制
@@ -499,7 +489,6 @@ public static class AdminPermissionCatalog
 
         new(EmergenceAgentUse, "涌现探索智能体", "可视化功能涌现与创意探索（创建/探索/涌现）"),
 
-        new(SpeechAgentUse, "演讲智能体", "把长文本/文档转成思维导图风格的可演讲 PPT（首期 mindmap 模式）"),
         new(McpSpeechRead, "基础语音-读", "查看可用音色、自己的声音预设和生成历史"),
         new(McpSpeechGenerate, "基础语音-生成", "生成语音并保存自己的声音预设"),
         new(McpSpeechManage, "基础语音-配置", "配置当前环境的语音模型、音色、参数与额度"),
@@ -521,7 +510,6 @@ public static class AdminPermissionCatalog
         new(WorkspacesRead, "工作空间-读", "查看工作空间列表与详情"),
         new(WorkspacesWrite, "工作空间-写", "创建/编辑/删除工作空间、发送指令"),
 
-        new(SkillAgentUse, "技能引导智能体", "AI 引导创建技能、导出技能包"),
 
         new(CcasAgentUse, "赋码采集关联系统智能体", "产线赋码业务的 PRD 生成 + 设备素材库 + 流程示意图绘制"),
         new(EmailAgentUse, "邮件模板智能体", "常用流程邮件模板库：内容/发送/抄送对象一键复制 + 变量快填 + AI 起草润色"),

@@ -17,7 +17,7 @@ describe('buildWidgetScript 托管态', () => {
     const script = buildWidgetScript('b', 'feature/x', 'abc123', '极速');
     expect(script).toContain('var HOSTED_CDS=false;');
   });
-  it('托管态：深绿变体、首段「CDS 托管 CDS」、末尾提示禁用，展开面板不给部署按钮', () => {
+  it('托管态：显示「CDS 托管 CDS」，布局可查询服务日志，面板不给部署按钮', () => {
     const script = buildWidgetScript('b', 'claude/x', 'abc123', '发布', true);
     expect(script).toContain('var HOSTED_CDS=true;');
     expect(script).toContain("if(HOSTED_CDS)badgeClass+=' is-hosted-cds';");
@@ -27,8 +27,7 @@ describe('buildWidgetScript 托管态', () => {
     expect(script).toContain('for(var mi=0;mi<profiles.length&&!HOSTED_CDS;mi++)');
     expect(script).toContain('for(var i=0;i<profiles.length&&!HOSTED_CDS;i++)');
     expect(script).toContain('if(profiles.length>1&&!HOSTED_CDS)');
-    // 托管态的 CSS 只有一处定义，且不是蓝色 sha 高亮
-    expect(script).toContain('#cds-widget .cds-badge.is-hosted-cds .cds-sha{');
+    expect(script).toContain('<summary>服务日志</summary>');
   });
 });
 
@@ -47,9 +46,9 @@ describe('profileHostsPreviewInstance', () => {
 });
 
 describe('接线守卫：父实例注入时真的判了，子实例真的让位了', () => {
-  it('proxy.ts 把 hostedCds 传进了 buildWidgetScript', () => {
+  it('proxy.ts 把 hostedCds 传进了预览角标', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../src/services/proxy.ts'), 'utf8');
-    expect(src).toMatch(/buildWidgetScript\([\s\S]*?hostedCds,\s*\)/);
+    expect(src).toMatch(/buildPreviewWidgetTag\([\s\S]*?hostedCds,\s*\)/);
     expect(src).toContain('profileHostsPreviewInstance(');
   });
   it('AppShell 只在没有父徽章（#cds-widget）时才画自己的 pill', () => {
@@ -74,7 +73,7 @@ describe('预览角标运行版本刷新', () => {
     const context: Record<string, unknown> = {
       API: '/api', BRANCH_ID: 'b', commitSha: 'a'.repeat(40), syncState: { visible: false }, branchInfoFetchSequence: 0,
       unwatchTitle: () => {},
-      fetch: async (url: string) => ({ ok: true, json: async () => url.endsWith('/branches')
+      fetch: async (url: string) => ({ ok: true, json: async () => url.split('?')[0].endsWith('/branches')
         ? { tabTitleEnabled: false, branches: [{ id: 'b', status: 'running', runningCommitSha: latest }] }
         : { profiles: [] } }),
     };

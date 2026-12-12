@@ -44,7 +44,7 @@ export function RecordingAnswer({
 
   return (
     <div
-      className={flat ? 'mt-1' : 'mt-3 rounded-[11px] p-3'}
+      className={flat ? 'mt-1' : 'mt-3 rounded-lg p-3'}
       // 稿面这张卡是「深底 + 1px 亮边」：描边把它和页面底色分开，纯填充块少一层层次。
       // 宽屏 D2 的右栏本身就是一列，再包一层就读成「一条聊天消息」，答案的分量掉一档。
       style={flat ? undefined : { background: 'var(--bg-nested)', border: '1px solid var(--border-faint)' }}
@@ -52,7 +52,7 @@ export function RecordingAnswer({
     >
       {question && (
         <p
-          className="mb-3 ml-auto w-fit max-w-[85%] rounded-[12px] px-3 py-2 text-[13px] leading-relaxed"
+          className="mb-3 ml-auto w-fit max-w-[85%] rounded-lg px-3 py-2 text-[13px] leading-relaxed"
           style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
         >
           {question}
@@ -75,7 +75,7 @@ export function RecordingAnswer({
                 key={citation.start}
                 type="button"
                 onClick={() => onSeek?.(citation.start)}
-                className="flex items-center gap-3 rounded-[11px] p-2.5 text-left"
+                className="flex items-center gap-3 rounded-lg p-2.5 text-left"
                 style={{ background: 'var(--bg-elevated)' }}
                 title="从引用位置播放"
               >

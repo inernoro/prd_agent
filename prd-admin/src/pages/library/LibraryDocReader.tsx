@@ -15,9 +15,7 @@ import { WritingPublicationActions } from '../document-store/writing/WritingPubl
  */
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
@@ -979,10 +977,15 @@ function ClayMarkdown({
   return (
     <div
       className="max-w-none text-[14px] leading-[1.8]"
-      style={{ color: '#1E1B4B', fontFamily: "'Nunito', system-ui, sans-serif" }}
+      style={{
+        color: '#1E1B4B',
+        fontFamily: "'Nunito', system-ui, sans-serif",
+        '--markdown-table-border': 'rgba(30, 27, 75, 0.18)',
+        '--markdown-table-header': '#FEF3C7',
+      } as React.CSSProperties}
     >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
+      <Markdown
+        remarkPlugins={[remarkMath]}
         rehypePlugins={[rehypeKatex]}
         components={{
           ...headingComponents,
@@ -1117,41 +1120,6 @@ function ClayMarkdown({
               {children}
             </blockquote>
           ),
-          table: ({ children }) => (
-            <div
-              className="my-5 overflow-x-auto rounded-2xl"
-              style={{
-                background: '#FFFFFF',
-                border: '3px solid #1E1B4B',
-                boxShadow: '4px 4px 0 #1E1B4B',
-              }}
-            >
-              <table className="w-full text-[13px]">{children}</table>
-            </div>
-          ),
-          th: ({ children }) => (
-            <th
-              className="px-4 py-3 text-left font-bold"
-              style={{
-                background: '#FEF3C7',
-                borderBottom: '2px solid #1E1B4B',
-                color: '#1E1B4B',
-              }}
-            >
-              {children}
-            </th>
-          ),
-          td: ({ children }) => (
-            <td
-              className="px-4 py-2.5"
-              style={{
-                borderBottom: '1px dashed #E5E7EB',
-                color: '#334155',
-              }}
-            >
-              {children}
-            </td>
-          ),
           code: ({ className, children, ...props }) => {
             const match = /language-(\w+)/.exec(className || '');
             const text = String(children ?? '').replace(/\n$/, '');
@@ -1249,7 +1217,7 @@ function ClayMarkdown({
         }}
       >
         {content}
-      </ReactMarkdown>
+      </Markdown>
     </div>
   );
 }

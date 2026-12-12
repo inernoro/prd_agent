@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -49,7 +50,7 @@ public class DoubaoTtsTransformerTests
         result["req_params"]!["text"]!.GetValue<string>().ShouldBe(request["input"]!.GetValue<string>());
         result["req_params"]!["speaker"]!.GetValue<string>().ShouldBe("configured-speaker");
         var audio = result["req_params"]!["audio_params"]!;
-        audio["speech_rate"]!.GetValue<double>().ShouldBe(25);
+        audio["speech_rate"]!.GetValue<int>().ShouldBe(25);
         audio["emotion"]!.GetValue<string>().ShouldBe("happy");
         audio["emotion_scale"]!.GetValue<double>().ShouldBe(3);
         audio["sample_rate"]!.GetValue<int>().ShouldBe(24000);
@@ -59,13 +60,16 @@ public class DoubaoTtsTransformerTests
 
     [Theory]
     [InlineData(0.5, -50)]
+    [InlineData(0.9, -10)]
     [InlineData(1, 0)]
+    [InlineData(1.1, 10)]
     [InlineData(2, 100)]
-    public void SpeedUsesDocumentedMultiplierConversion(double speed, double native)
+    public void SpeedIsSerializedAsTheProviderIntegerPercent(double speed, int native)
     {
         var request = Request;
         request["speed"] = speed;
-        _transformer.TransformRequest(request, Config)["req_params"]!["audio_params"]!["speech_rate"]!.GetValue<double>()
+        using var body = JsonDocument.Parse(_transformer.TransformRequest(request, Config).ToJsonString());
+        body.RootElement.GetProperty("req_params").GetProperty("audio_params").GetProperty("speech_rate").GetInt32()
             .ShouldBe(native);
     }
 

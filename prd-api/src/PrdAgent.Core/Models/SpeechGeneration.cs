@@ -166,4 +166,5 @@ public sealed class SpeechQuotaReservation
     public int Characters { get; set; }
     public bool Active { get; set; } = true;
     public bool Refunded { get; set; }
+    public DateTime? ExpiresAt { get; set; }
 }

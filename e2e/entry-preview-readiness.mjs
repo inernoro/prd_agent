@@ -17,7 +17,8 @@ export async function waitForEntryPreviews({ map, gateway, motion, expectedCommi
         const response = await get(origin);
         const html = await response.text();
         const source = html.match(/<script[^>]*type="module"[^>]*src="([^"]+)/)?.[1];
-        const branchId = html.match(/var BRANCH_ID=['"]([^'"]+)['"]/i)?.[1];
+        const branchId = html.match(/<script\b[^>]*\bdata-cds-widget\b[^>]*\bdata-branch-id="([^"]+)"/i)?.[1]
+          ?? html.match(/var BRANCH_ID=['"]([^'"]+)['"]/i)?.[1];
         if (!response.ok || !source || !branchId) return { ...result, reason: 'entry HTML unavailable' };
         const state = await get(new URL('/_cds/api/branches', origin));
         const branches = await state.json();

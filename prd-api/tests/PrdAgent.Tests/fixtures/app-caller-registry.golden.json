@@ -630,6 +630,12 @@
     ]
   },
   {
+    "code": "prd-agent-web.web-hosting.quick-creation-brief::chat",
+    "modelTypes": [
+      "chat"
+    ]
+  },
+  {
     "code": "prd-agent.arena.battle::chat",
     "modelTypes": [
       "chat"
@@ -775,42 +781,6 @@
   },
   {
     "code": "shitu-agent.qa::chat",
-    "modelTypes": [
-      "chat"
-    ]
-  },
-  {
-    "code": "skill-agent.export.readme::chat",
-    "modelTypes": [
-      "chat"
-    ]
-  },
-  {
-    "code": "skill-agent.guide::chat",
-    "modelTypes": [
-      "chat"
-    ]
-  },
-  {
-    "code": "speech-agent.mindmap.outline::chat",
-    "modelTypes": [
-      "chat"
-    ]
-  },
-  {
-    "code": "speech-agent.mindmap.speaker-notes::chat",
-    "modelTypes": [
-      "chat"
-    ]
-  },
-  {
-    "code": "speech-agent.node-image::generation",
-    "modelTypes": [
-      "generation"
-    ]
-  },
-  {
-    "code": "speech-agent.node-rewrite::chat",
     "modelTypes": [
       "chat"
     ]
@@ -1029,12 +999,6 @@
     "code": "visual-agent.scene.codegen::code",
     "modelTypes": [
       "code"
-    ]
-  },
-  {
-    "code": "visual-agent.storyboard.script::chat",
-    "modelTypes": [
-      "chat"
     ]
   },
   {

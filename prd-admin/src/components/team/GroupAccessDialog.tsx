@@ -97,11 +97,11 @@ export function GroupAccessDialog({
   const modal = (
     <div
       className="fixed inset-0 z-[10000] flex items-center justify-center p-4"
-      style={{ background: 'rgba(0,0,0,0.55)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={onClose}
     >
       <div
-        className="rounded-[14px] flex flex-col w-full border border-token-subtle"
+        className="rounded-3xl flex flex-col w-full border border-token-subtle"
         style={{ maxHeight: '76vh', maxWidth: '560px', background: 'var(--bg-elevated)', boxShadow: '0 24px 80px rgba(0,0,0,0.6)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -123,10 +123,10 @@ export function GroupAccessDialog({
           <div className="space-y-1.5">
             <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>谁能看到这个{group.kind === 'topic' ? '专题' : '分类'}</div>
             <div className="flex gap-1.5">
-              <button type="button" className="h-8 px-3 rounded-[8px] text-[12px]" style={segBtn(visibility === 'inherit')} onClick={() => setVisibility('inherit')}>
+              <button type="button" className="h-8 px-3 rounded-md text-[12px]" style={segBtn(visibility === 'inherit')} onClick={() => setVisibility('inherit')}>
                 跟随空间（全员按空间角色）
               </button>
-              <button type="button" className="h-8 px-3 rounded-[8px] text-[12px] flex items-center gap-1" style={segBtn(visibility === 'restricted')} onClick={() => setVisibility('restricted')}>
+              <button type="button" className="h-8 px-3 rounded-md text-[12px] flex items-center gap-1" style={segBtn(visibility === 'restricted')} onClick={() => setVisibility('restricted')}>
                 <Lock size={11} /> 受限（仅授权成员）
               </button>
             </div>
@@ -143,13 +143,13 @@ export function GroupAccessDialog({
               <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>授权规则（按成员或角色标签）</div>
 
               {rules.length === 0 ? (
-                <div className="text-[12px] py-3 text-center rounded-[8px]" style={{ background: 'var(--bg-input)', border: '1px dashed var(--border-subtle)', color: 'var(--text-muted)' }}>
+                <div className="text-[12px] py-3 text-center rounded-md" style={{ background: 'var(--bg-input)', border: '1px dashed var(--border-subtle)', color: 'var(--text-muted)' }}>
                   还没有授权规则，下方添加成员或标签
                 </div>
               ) : (
                 <div className="space-y-1">
                   {rules.map((r, i) => (
-                    <div key={`${r.subjectType}-${r.subjectId}`} className="flex items-center gap-2 h-9 px-2.5 rounded-[8px] border border-token-subtle" style={{ background: 'var(--bg-input)' }}>
+                    <div key={`${r.subjectType}-${r.subjectId}`} className="flex items-center gap-2 h-9 px-2.5 rounded-md border border-token-subtle" style={{ background: 'var(--bg-input)' }}>
                       {r.subjectType === 'user' ? (
                         <>
                           <UserAvatar
@@ -170,7 +170,7 @@ export function GroupAccessDialog({
                       <select
                         value={r.role}
                         onChange={(e) => setRules(rules.map((x, xi) => (xi === i ? { ...x, role: e.target.value as WebPageGroupRole } : x)))}
-                        className="h-6 px-1.5 rounded-[6px] text-[11px] outline-none border border-token-subtle"
+                        className="h-6 px-1.5 rounded text-[11px] outline-none border border-token-subtle"
                         style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
                       >
                         <option value="viewer">可看</option>
@@ -186,7 +186,7 @@ export function GroupAccessDialog({
 
               {/* 添加规则 */}
               <div className="flex items-center gap-1.5">
-                <div className="flex rounded-[8px] overflow-hidden shrink-0 border border-token-subtle" >
+                <div className="flex rounded-md overflow-hidden shrink-0 border border-token-subtle" >
                   <button type="button" title="按具体成员授权" className="h-8 px-2 text-[11px] flex items-center gap-1" style={subjectType === 'user' ? { background: 'rgba(212,175,55,0.18)', color: 'var(--accent-gold, #d4af37)' } : { background: 'var(--bg-input)', color: 'var(--text-muted)' }} onClick={() => { setSubjectType('user'); setSubjectId(''); }}>
                     <UserIcon size={11} /> 成员
                   </button>
@@ -197,7 +197,7 @@ export function GroupAccessDialog({
                 <select
                   value={subjectId}
                   onChange={(e) => setSubjectId(e.target.value)}
-                  className="flex-1 h-8 px-2 rounded-[8px] text-[12px] outline-none min-w-0 border border-token-subtle"
+                  className="flex-1 h-8 px-2 rounded-md text-[12px] outline-none min-w-0 border border-token-subtle"
                   style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                 >
                   <option value="">{subjectType === 'user' ? '选择成员…' : labelDict.length > 0 ? '选择标签…' : '暂无标签（先到成员管理给成员打标签）'}</option>
@@ -208,7 +208,7 @@ export function GroupAccessDialog({
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value as WebPageGroupRole)}
-                  className="h-8 px-2 rounded-[8px] text-[12px] outline-none shrink-0 border border-token-subtle"
+                  className="h-8 px-2 rounded-md text-[12px] outline-none shrink-0 border border-token-subtle"
                   style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                 >
                   <option value="viewer">可看</option>
@@ -217,7 +217,7 @@ export function GroupAccessDialog({
                 <button
                   type="button"
                   disabled={!subjectId}
-                  className="h-8 px-2.5 rounded-[8px] text-[12px] flex items-center gap-1 shrink-0"
+                  className="h-8 px-2.5 rounded-md text-[12px] flex items-center gap-1 shrink-0"
                   style={subjectId
                     ? { background: 'var(--accent-gold, #d4af37)', color: 'var(--accent-on-gold)' }
                     : { background: 'var(--nested-block-bg)', color: 'var(--text-muted)', cursor: 'not-allowed' }}
@@ -232,13 +232,13 @@ export function GroupAccessDialog({
 
         {/* Footer */}
         <div className="shrink-0 flex items-center justify-end gap-2 px-5 h-[56px] border-t border-t-token-subtle" >
-          <button type="button" className="h-8 px-3 rounded-[8px] text-[12px]" style={{ color: 'var(--text-muted)' }} onClick={onClose}>
+          <button type="button" className="h-8 px-3 rounded-md text-[12px]" style={{ color: 'var(--text-muted)' }} onClick={onClose}>
             取消
           </button>
           <button
             type="button"
             disabled={saving}
-            className="h-8 px-4 rounded-[8px] text-[12px]"
+            className="h-8 px-4 rounded-md text-[12px]"
             style={{ background: 'var(--accent-gold, #d4af37)', color: 'var(--accent-on-gold)' }}
             onClick={() => void save()}
           >

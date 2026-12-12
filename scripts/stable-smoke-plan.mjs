@@ -135,7 +135,7 @@ export function selectFeatureLines(catalog, changedFiles, activeRegressions, mod
     }
   }
 
-  const watched = /^(prd-api\/src\/|prd-admin\/src\/|prd-desktop\/|prd-video\/|llmgw\/|cds\/src\/|\.github\/workflows\/)/;
+  const watched = /^(prd-api\/src\/|prd-admin\/src\/|prd-video\/|llmgw\/|cds\/src\/|\.github\/workflows\/)/;
   const unmappedFiles = changedFiles.filter((file) => watched.test(file) && !mappedFiles.has(file));
   return { selected, unmappedFiles };
 }

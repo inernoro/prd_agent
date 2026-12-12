@@ -61,7 +61,6 @@ ALLOWED_ROOT_DIRECTORIES = {
     "llmgw",
     "prd-admin",
     "prd-api",
-    "prd-desktop",
     "scripts",
     "thirdparty",
 }

@@ -57,13 +57,16 @@ export function releaseCenterDeepLink(searchParams: URLSearchParams): {
   };
 }
 
-/** 发布中心的五个分区。顺序即导航顺序，设计稿 §0 点名的那五格。 */
-export const RELEASE_CENTER_SECTIONS = ['fleet', 'config', 'rules', 'health', 'evidence'] as const;
+/**
+ * 发布中心的分区，顺序即导航顺序：先看全部环境，再看历史和定时发布，配置与审批往后。
+ * id 不随显示名改，旧链接一直有效；`trace` 是从首屏拆出来的审批与主干追溯。
+ */
+export const RELEASE_CENTER_SECTIONS = ['fleet', 'evidence', 'rules', 'config', 'health', 'trace'] as const;
 
 export type ReleaseCenterSection = (typeof RELEASE_CENTER_SECTIONS)[number];
 
 /**
- * `?section=fleet|config|rules|health|evidence`——让「我看的是这一屏」可以直接发给别人。
+ * `?section=fleet|evidence|rules|config|health|trace`——让「我看的是这一屏」可以直接发给别人。
  *
  * 不认识的值一律退回 fleet：分区是有限枚举，URL 上多打一个字母不该让页面白屏，
  * 也不该把它当成一个真实分区去渲染空内容。

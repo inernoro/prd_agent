@@ -45,7 +45,6 @@
     "      const keepTheme = () => {",
     "        const root = document.documentElement;",
     "        if (root?.dataset.theme !== theme) root.dataset.theme = theme;",
-    "        if (root?.style.colorScheme !== theme) root.style.colorScheme = theme;",
     "      };",
     "      keepTheme();",
     "      addEventListener('DOMContentLoaded', keepTheme, { once: true });",

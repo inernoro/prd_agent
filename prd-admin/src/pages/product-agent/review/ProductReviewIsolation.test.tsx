@@ -57,10 +57,9 @@ describe('产品管理评审适配与独立智能体隔离', () => {
     expect(host.querySelector('output')?.textContent).toBe(destination);
   });
 
-  it('同一账号进入独立智能体时仍渲染原来的标题、窄版和独立导航', async () => {
+  it('同一账号进入独立智能体时渲染独立页面自己的标题和导航', async () => {
     await mount(<StandaloneReviewPage />, '/review-agent');
-    expect(host.querySelector('h1')?.textContent).toBe('产品评审智能体');
-    expect(host.querySelector('.max-w-3xl')).not.toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('产品评审');
     const submit = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === '提交方案');
     await act(async () => submit?.click());
     expect(host.querySelector('output')?.textContent).toBe('/review-agent/submit');

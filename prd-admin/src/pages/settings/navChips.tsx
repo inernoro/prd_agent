@@ -25,7 +25,7 @@ export function getNavIcon(name: string, size = 16): ReactNode {
 export const NAV_END_CAP_CLASS =
   'shrink-0 select-none rounded bg-token-nested px-2 py-1 font-mono text-[10px] text-token-muted';
 export const NAV_CHIP_BASE_CLASS =
-  'surface-inset group relative flex w-14 shrink-0 flex-col items-center justify-center gap-0 rounded-[10px] pb-1 pt-1.5 text-token-secondary';
+  'surface-inset group relative flex w-14 shrink-0 flex-col items-center justify-center gap-0 rounded-lg pb-1 pt-1.5 text-token-secondary';
 export const NAV_CHIP_LABEL_CLASS = 'mt-0.5 px-1 text-center text-[10px] leading-tight text-token-muted';
 export const NAV_CHIP_ACTION_CLASS =
   'absolute flex h-4 w-4 items-center justify-center rounded bg-black/25 transition-opacity';
@@ -51,7 +51,7 @@ export function NavChipBody({ meta, dimmed }: { meta: NavChipMeta; dimmed?: bool
 export function NavDividerBody({ active }: { active?: boolean }) {
   return (
     <div
-      className={`flex h-12 w-8 shrink-0 items-center justify-center rounded-[8px] transition-colors ${
+      className={`flex h-12 w-8 shrink-0 items-center justify-center rounded-md transition-colors ${
         active ? 'bg-[hsl(var(--primary)/0.18)]' : 'group-hover:bg-token-nested'
       }`}
     >

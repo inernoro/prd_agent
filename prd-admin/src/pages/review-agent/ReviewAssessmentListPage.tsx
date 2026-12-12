@@ -1,6 +1,9 @@
+import { PageHeader } from '@/components/design/PageHeader';
+import { EmptyState, ListRow, Pager } from '@/components/design/ListPage';
+import { Button } from '@/components/design/Button';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, ListOrdered, Upload, ChevronRight, ChevronLeft, CheckCircle, XCircle, Clock, FileSpreadsheet } from 'lucide-react';
+import { Upload, CheckCircle, XCircle, Clock, FileSpreadsheet } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { listAssessments, createAssessment } from '@/services';
 import type { RequirementAssessmentRun } from '@/services';
@@ -75,129 +78,52 @@ export function ReviewAssessmentListPage() {
   const totalPages = Math.ceil(total / PAGE_SIZE);
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-6">
-      {/* 页头 */}
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate('/review-agent')}
-            className="p-2 rounded-lg bg-token-nested border border-token-subtle hover-bg-soft transition-colors"
-            title="返回产品评审"
-          >
-            <ArrowLeft className="w-4 h-4 text-token-secondary" />
-          </button>
-          <div className="w-10 h-10 rounded-xl bg-indigo-500/10 flex items-center justify-center">
-            <ListOrdered className="w-5 h-5 text-[color:var(--accent-fg-blue)]" />
-          </div>
-          <div>
-            <h1 className="text-xl font-semibold text-token-primary">需求评估</h1>
-            <p className="text-sm text-token-muted mt-0.5">上传 Excel 需求表，AI 按八因子规则评估并给出优先级排序</p>
-          </div>
-        </div>
-        <button
-          onClick={() => fileInputRef.current?.click()}
-          disabled={uploading}
-          className="flex items-center gap-1.5 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 rounded-lg px-4 py-2 transition-colors"
-        >
-          {uploading ? <MapSpinner size={14} /> : <Upload className="w-4 h-4" />}
-          {uploading ? '正在解析...' : '上传需求表'}
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".xls,.xlsx"
-          className="hidden"
-          onChange={e => { handleFile(e.target.files?.[0]); e.target.value = ''; }}
-        />
+    <div
+      className="flex h-full min-h-0 flex-col gap-4"
+      onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={e => { e.preventDefault(); setDragOver(false); handleFile(e.dataTransfer.files?.[0]); }}
+    >
+      <PageHeader
+        title="需求评估"
+        onBack={() => navigate('/review-agent')}
+        backLabel="返回产品评审"
+        description="上传 Excel 需求表，AI 按八因子规则评估并给出优先级排序"
+        actions={(
+          <Button size="sm" variant="primary" disabled={uploading} onClick={() => fileInputRef.current?.click()}>
+            {uploading ? <MapSpinner size={14} /> : <Upload size={14} />}{uploading ? '正在解析...' : '上传需求表'}
+          </Button>
+        )}
+      />
+      <input ref={fileInputRef} type="file" accept=".xls,.xlsx" className="hidden" onChange={e => { handleFile(e.target.files?.[0]); e.target.value = ''; }} />
+      {uploadError && <p role="alert" className="shrink-0 text-[13px]" style={{ color: 'var(--semantic-danger-text)' }}>{uploadError}</p>}
+      <div className={`flex min-h-0 flex-1 flex-col overflow-y-auto rounded-xl transition-colors ${dragOver ? 'bg-token-nested' : ''}`} style={{ overscrollBehavior: 'contain' }}>
+        {loading ? <MapSectionLoader /> : items.length === 0 ? (
+          <EmptyState
+            icon={<FileSpreadsheet size={28} />}
+            title="把需求表拖到这里"
+            description="支持 .xls 和 .xlsx，上传后自动评估。表里有需求名称和详细描述就能用；反馈客户、次数、客户等级、期望时间越全，依据越充分。"
+            action={<Button size="sm" variant="primary" disabled={uploading} onClick={() => fileInputRef.current?.click()}><Upload size={14} />选择文件</Button>}
+          />
+        ) : items.map(run => {
+          const status = getStatusDisplay(run);
+          return (
+            <ListRow
+              key={run.id}
+              title={run.title}
+              meta={[run.fileName, run.itemCount > 0 ? `${run.itemCount} 条需求` : `${run.totalRowCount} 行数据`, new Date(run.createdAt).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })]}
+              trailing={(
+                <>
+                  {run.status === 'Running' && run.itemCount > 0 && <span className="tabular-nums text-token-muted">{run.scoredCount}/{run.itemCount}</span>}
+                  <span className={`flex items-center gap-1.5 ${status.color}`}>{status.icon}{status.label}</span>
+                </>
+              )}
+              onClick={() => navigate(`/review-agent/assessments/${run.id}`)}
+            />
+          );
+        })}
+        <Pager page={page} totalPages={totalPages} onChange={setPage} />
       </div>
-
-      {uploadError && (
-        <div className="mb-4 px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30 text-sm text-red-400">
-          {uploadError}
-        </div>
-      )}
-
-      {/* 拖拽上传区（空列表时作为主引导） */}
-      {!loading && items.length === 0 && (
-        <div
-          onDragOver={e => { e.preventDefault(); setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={e => { e.preventDefault(); setDragOver(false); handleFile(e.dataTransfer.files?.[0]); }}
-          onClick={() => fileInputRef.current?.click()}
-          className={`cursor-pointer text-center py-14 rounded-2xl border-2 border-dashed transition-colors ${
-            dragOver ? 'border-indigo-500/60 bg-indigo-500/5' : 'border-token-subtle bg-token-nested'
-          }`}
-        >
-          <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 flex items-center justify-center mx-auto mb-4">
-            <FileSpreadsheet className="w-7 h-7 text-[color:var(--accent-fg-blue)]" />
-          </div>
-          <p className="text-sm text-token-primary font-medium">点击或拖拽上传需求表（.xls / .xlsx）</p>
-          <p className="text-xs text-token-muted mt-2 max-w-md mx-auto">
-            上传即自动评估，无需任何配置。表格建议包含需求名称与详细描述，
-            反馈客户/次数、客户等级、是否签约、期望时间等信息越全，评估依据越充分
-          </p>
-        </div>
-      )}
-
-      {/* 任务列表 */}
-      {loading ? (
-        <MapSectionLoader />
-      ) : items.length > 0 && (
-        <div className="space-y-2">
-          {items.map(run => {
-            const statusInfo = getStatusDisplay(run);
-            return (
-              <button
-                key={run.id}
-                onClick={() => navigate(`/review-agent/assessments/${run.id}`)}
-                className="w-full flex items-center gap-4 bg-token-nested hover-bg-soft border border-token-subtle rounded-xl px-5 py-4 text-left transition-colors group"
-              >
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-token-primary truncate group-hover:text-[color:var(--accent-fg-blue)] transition-colors">
-                    {run.title}
-                  </p>
-                  <div className="flex items-center gap-3 text-xs text-token-muted mt-1">
-                    <span>{run.fileName}</span>
-                    <span>·</span>
-                    <span>{run.itemCount > 0 ? `${run.itemCount} 条需求` : `${run.totalRowCount} 行数据`}</span>
-                    <span>·</span>
-                    <span>{new Date(run.createdAt).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                  </div>
-                </div>
-                {run.status === 'Running' && run.itemCount > 0 && (
-                  <span className="text-xs text-token-muted flex-shrink-0">{run.scoredCount}/{run.itemCount}</span>
-                )}
-                <div className={`flex items-center gap-1.5 text-xs flex-shrink-0 ${statusInfo.color}`}>
-                  {statusInfo.icon}
-                  {statusInfo.label}
-                </div>
-                <ChevronRight className="w-4 h-4 text-token-muted group-hover:text-[var(--text-primary)] transition-colors flex-shrink-0" />
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* 分页 */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-3 mt-6">
-          <button
-            disabled={page <= 1}
-            onClick={() => setPage(p => p - 1)}
-            className="p-2 rounded-lg bg-token-nested border border-token-subtle disabled:opacity-30 hover-bg-soft transition-colors"
-          >
-            <ChevronLeft className="w-4 h-4 text-token-secondary" />
-          </button>
-          <span className="text-sm text-token-secondary">第 {page} / {totalPages} 页</span>
-          <button
-            disabled={page >= totalPages}
-            onClick={() => setPage(p => p + 1)}
-            className="p-2 rounded-lg bg-token-nested border border-token-subtle disabled:opacity-30 hover-bg-soft transition-colors"
-          >
-            <ChevronRight className="w-4 h-4 text-token-secondary" />
-          </button>
-        </div>
-      )}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
@@ -75,16 +76,19 @@ import { migrateLegacyNavId, getLauncherCatalog, resolveCatalogId } from '@/lib/
 import { navIdFromPath } from '@/app/navRegistry';
 import { useTrackedNavigate } from '@/lib/useTrackedNavigate';
 import { RelativeTime } from '@/components/ui/RelativeTime';
+import { ColleagueWorks } from '@/components/showcase/ColleagueWorks';
+import { useColleagueWorks } from '@/components/showcase/useColleagueWorks';
 import { ShowcaseGallery } from '@/components/showcase/ShowcaseGallery';
-import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
+import { SHOWCASE_TYPES } from '@/components/showcase/showcaseTypes';
 import { WeeklyPosterModal } from '@/components/weekly-poster/WeeklyPosterModal';
-import { getAccent, glassTileStyle } from '@/lib/tileAccent';
+import { SegmentPills } from '@/components/design/SegmentPills';
+import { getAccent } from '@/lib/tileAccent';
 import { withRecentWorkReactKeys } from '@/lib/homeRecentWorkKeys';
 import { isoWeekNumber } from '@/lib/isoWeek';
 import { useHomePulse, formatCompactNumber } from '@/lib/homePulse';
 import { TipsRotator } from '@/components/daily-tips/TipsRotator';
 import { ModelRankWidget } from '@/components/model-leaderboard/ModelRankWidget';
-import { AgentCardArtwork, AgentCardFrame, AgentCardTask, hasAgentCardArtwork } from '@/components/agent-shell/AgentCardArtwork';
+import { AgentCardArtwork, getAgentCardTask, hasAgentCardArtwork } from '@/components/agent-shell/AgentCardArtwork';
 
 /**
  * 登录后首页 = 工位（Desk）。
@@ -152,7 +156,7 @@ type HomeQuickLink = {
 const QUICK_LINKS_BASE: HomeQuickLink[] = [
   { id: 'marketplace', icon: Store, label: '海鲜市场', desc: '发现和 Fork 优质提示词与配置', path: '/marketplace' },
   { id: 'library', icon: Library, label: '智识殿堂', desc: '探索社区共享的知识库', path: '/library' },
-  { id: 'showcase', icon: Sparkles, label: '作品广场', desc: '探索 AI 驱动的创意作品与灵感', path: '/showcase' },
+  { id: 'showcase', icon: Sparkles, label: '作品广场', desc: '看看大家公开的图、文章和视频', path: '/showcase' },
   { id: 'updates', icon: Sparkles, label: '更新中心', desc: '代码级周报 · 本周仓库变更速览', path: '/changelog' },
 ];
 
@@ -214,7 +218,6 @@ interface CatalogGroupMeta {
   /** 分段筛选器上的短标签 */
   chip: string;
   title: string;
-  hint: string;
   layout: 'tile' | 'row';
 }
 
@@ -233,7 +236,7 @@ const FEATURED_AGENT_KEYS = [
   'literary-agent',
   'defect-agent',
   'report-agent',
-  'md-to-ppt-agent',
+  'quick-creation-agent',
   'pr-review',
 ];
 
@@ -242,103 +245,26 @@ const FREQUENT_MIN_USAGE = 2;
 const FREQUENT_MAX = 6;
 
 const CATALOG_GROUPS: CatalogGroupMeta[] = [
-  { key: 'agents', chip: '智能体', title: '智能体', hint: 'AI 参与、生命周期完整、产物可留存', layout: 'tile' },
-  { key: 'tools', chip: '工具', title: '实用工具', hint: '单点能力，打开即用', layout: 'row' },
-  { key: 'infra', chip: '底座', title: '基础设施', hint: '平台级能力，所有智能体共享', layout: 'row' },
+  { key: 'agents', chip: '智能体', title: '智能体', layout: 'tile' },
+  { key: 'tools', chip: '工具', title: '实用工具', layout: 'row' },
+  { key: 'infra', chip: '底座', title: '基础设施', layout: 'row' },
 ];
 
-// ── 智能体瓦片（有插画走大图卡，无插画走图标卡） ──
+// ── 智能体瓦片：和百宝箱同一种格子，插画就是卡片，名称和用途写在下面 ──
 
 function AgentTile({ item, onClick }: { item: ToolboxItem; onClick: () => void }) {
   const accent = getAccent(item.icon);
   const Icon = getIcon(item.icon);
-  const hasArtwork = hasAgentCardArtwork(item.agentKey);
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={item.description}
-      className={`home-desk-tile group relative w-full h-full overflow-hidden text-left rounded-[10px] flex flex-col ${hasArtwork ? 'is-art' : 'justify-between gap-2 p-3'}`}
-      style={{
-        ...glassTileStyle(accent),
-        minHeight: hasArtwork ? 158 : undefined,
-        background: hasArtwork ? 'var(--media-card-base)' : glassTileStyle(accent).background,
-        border: hasArtwork ? 'none' : glassTileStyle(accent).border,
-      }}
-    >
-      <AgentCardArtwork agentKey={item.agentKey} compact tint={accent.color} />
-      {hasArtwork ? (
-        <AgentCardFrame hoverBorder="var(--media-card-border-hover)" />
-      ) : (
-        <div
-          className="absolute inset-0 rounded-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"
-          style={{ boxShadow: `inset 0 0 0 1px ${accent.border}, 0 10px 26px -16px ${accent.glow}` }}
-        />
-      )}
-
-      {hasArtwork ? (
-        <>
-          <div className="relative z-10 flex items-start justify-between gap-2 px-2.5 pt-2.5">
-            <div
-              className="max-w-[60%] text-[15px] font-semibold leading-[1.22] tracking-[-0.01em]"
-              style={{ color: 'var(--text-on-media)' }}
-            >
-              {item.name}
-            </div>
-            <AgentCardTask agentKey={item.agentKey} dense />
-          </div>
-
-          <div
-            className="relative z-10 mt-auto px-2 pb-2 pt-2"
-            style={{
-              background: 'var(--media-card-panel-translucent)',
-              backdropFilter: 'blur(12px)',
-              WebkitBackdropFilter: 'blur(12px)',
-            }}
-          >
-            <div className="flex min-w-0 items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1 overflow-hidden">
-                {item.tags.slice(0, 2).map((tag) => (
-                  <span
-                    key={tag}
-                    className="shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-none"
-                    style={{
-                      color: 'var(--media-card-tag-text)',
-                      background: 'var(--media-card-tag-bg)',
-                      borderColor: 'var(--media-card-tag-border)',
-                    }}
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
-              <ArrowRight
-                size={14}
-                className="shrink-0 opacity-30 transition-[transform,opacity] duration-200 group-hover:translate-x-0.5 group-hover:opacity-[0.65]"
-                style={{ color: 'var(--media-card-tag-text)' }}
-              />
-            </div>
-          </div>
-        </>
-      ) : (
-        <>
-          <div
-            className="relative z-10 shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-transform duration-200 group-hover:scale-105"
-            style={{ background: accent.soft, border: `1px solid ${accent.border}` }}
-          >
-            <Icon size={16} style={{ color: accent.color }} />
-          </div>
-          <div className="relative z-10 min-w-0">
-            <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-              {item.name}
-            </div>
-            <p className="text-[12px] mt-0.5 leading-snug line-clamp-2" style={{ color: 'var(--text-muted)' }}>
-              {item.description}
-            </p>
-          </div>
-        </>
-      )}
+    <button type="button" onClick={onClick} title={item.description} className="home-desk-tile group">
+      <span className="home-desk-tile-art">
+        {hasAgentCardArtwork(item.agentKey)
+          ? <AgentCardArtwork agentKey={item.agentKey} tint={accent.color} />
+          : <Icon size={30} strokeWidth={1.6} style={{ color: accent.text }} />}
+      </span>
+      <span className="home-desk-tile-name">{item.name}</span>
+      <span className="home-desk-tile-task">{getAgentCardTask(item.agentKey) ?? item.description}</span>
     </button>
   );
 }
@@ -350,31 +276,12 @@ function ToolRow({ item, onClick }: { item: ToolboxItem; onClick: () => void }) 
   const Icon = getIcon(item.icon);
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={item.description}
-      className="home-desk-row group relative w-full cursor-pointer text-left rounded-[10px] overflow-hidden flex items-center gap-2.5 px-2.5 py-2"
-      style={glassTileStyle(accent)}
-    >
-      <div
-        className="absolute inset-0 rounded-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"
-        style={{ boxShadow: `inset 0 0 0 1px ${accent.border}` }}
-      />
-      <div
-        className="shrink-0 w-7 h-7 rounded-md flex items-center justify-center"
-        style={{ background: accent.soft, border: `1px solid ${accent.border}` }}
-      >
-        <Icon size={14} style={{ color: accent.color }} />
-      </div>
-      <div className="flex-1 min-w-0">
-        <div className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-          {item.name}
-        </div>
-        <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-          {item.description}
-        </div>
-      </div>
+    <button type="button" onClick={onClick} title={item.description} className="home-desk-row">
+      <span className="home-desk-row-icon" style={{ background: accent.soft, color: accent.text }}><Icon size={16} /></span>
+      <span className="min-w-0 flex-1">
+        <span className="home-desk-row-name">{item.name}</span>
+        <span className="home-desk-row-desc">{item.description}</span>
+      </span>
     </button>
   );
 }
@@ -462,6 +369,7 @@ function SectionHead({
 
 export default function AgentLauncherPage() {
   const [searchQuery, setSearchQuery] = useState('');
+  const [showcaseType, setShowcaseType] = useState('');
   const [deskOpen, setDeskOpen] = useState(false);
   const cinematic = useEntrySkinStore(s => s.skin === 'companion');
   const showingDesk = !cinematic || deskOpen;
@@ -469,10 +377,9 @@ export default function AgentLauncherPage() {
   // 收起时铺满左栏（两列六行），与右侧「近 7 日 + 我的动态」大致等高，
   // 不在工作带里留一块空白；有更多脚印时由「全部 N」展开。
   const [workExpanded, setWorkExpanded] = useState(false);
-  const [downloadDialogOpen, setDownloadDialogOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const { items, itemsLoading, loadItems } = useToolboxStore();
+  const { items, itemsLoading, loadItems } = useToolboxStore(useShallow((s) => ({ items: s.items, itemsLoading: s.itemsLoading, loadItems: s.loadItems })));
   const isMobile = useIsMobile();
   const user = useAuthStore((s) => s.user);
   const permissions = useAuthStore((s) => s.permissions ?? []);
@@ -496,6 +403,7 @@ export default function AgentLauncherPage() {
 
   // 近 7 日 + 我的动态：与移动首页同一份数据源
   const pulse = useHomePulse(8);
+  const colleagueWorks = useColleagueWorks(WORK_PREVIEW_COUNT);
 
   // 真实打开次数（agentSwitcherStore 已把 usageCounts / recentVisits 同步到服务端）
   const usageCounts = useAgentSwitcherStore((s) => s.usageCounts);
@@ -579,10 +487,6 @@ export default function AgentLauncherPage() {
   const openRoute = useTrackedNavigate();
 
   const handleClick = useCallback((item: ToolboxItem) => {
-    if (item.agentKey === 'prd-agent') {
-      setDownloadDialogOpen(true);
-      return;
-    }
     if (!item.routePath) {
       useToolboxStore.getState().selectItem(item);
     }
@@ -679,11 +583,17 @@ export default function AgentLauncherPage() {
     const rest = all.filter((item) => !shownIds.has(item.id));
 
     return [
-      { key: 'frequent', title: '你常用的', hint: '按你的真实打开次数排', items: frequent },
-      { key: 'featured', title: '官方精选', hint: '编辑部挑的旗舰位，不是算法排名', items: featured },
-      { key: 'rest', title: '更多智能体', hint: '其余全部，一个都不藏', items: rest },
+      { key: 'frequent', title: '你常用的', items: frequent },
+      { key: 'featured', title: '官方精选', items: featured },
+      { key: 'rest', title: '更多智能体', items: rest },
     ].filter((shelf) => shelf.items.length > 0);
   }, [groups.agents, recentVisits, usageCounts, launcherCatalog]);
+
+  const openAssets = (
+    <button type="button" className="home-desk-more" onClick={() => openRoute('/my-assets', { id: 'my-assets', name: '我的资源' })}>
+      我的资源<ArrowRight size={12} />
+    </button>
+  );
 
   const renderGroupBody = (meta: CatalogGroupMeta, list: ToolboxItem[]) =>
     meta.layout === 'tile' ? (
@@ -789,6 +699,7 @@ export default function AgentLauncherPage() {
                       : undefined
                 }
               >
+                <span className="home-desk-kpi-range">近 7 日</span>
                 {statCells.map((cell) => (
                   <div key={cell.label} className="home-desk-kpi">
                     <dt className="home-desk-kpi-label">{cell.label}</dt>
@@ -844,6 +755,7 @@ export default function AgentLauncherPage() {
                     title="手边的活儿"
                     count={workItems.length > 0 ? workItems.length : undefined}
                     headingId="home-continue-heading"
+                    action={openAssets}
                   />
                   {workItems.length === 0 && (workLoading || workFailed) ? (
                     // 加载中和取不到都不是"没活干"。空态那句引导只对真的空着的人说。
@@ -895,16 +807,23 @@ export default function AgentLauncherPage() {
                   )}
                 </section>
 
-                <section className="home-desk-col home-desk-col--feed" aria-labelledby="home-feed-heading">
-                  <SectionHead
-                    title="我的动态"
-                    headingId="home-feed-heading"
-                    action={
-                      <button type="button" className="home-desk-more" onClick={() => openRoute('/my-assets', { id: 'my-assets', name: '我的资源' })}>
-                        我的资源<ArrowRight size={12} />
-                      </button>
-                    }
-                  />
+                {/* 自己做过的事左边已经有了，右边留给同事；还没有人公开作品时才退回自己的动态。 */}
+                {colleagueWorks === null || colleagueWorks.length > 0 ? (
+                  <section className="home-desk-col" aria-labelledby="home-colleagues-heading">
+                    <SectionHead
+                      title="大家最近做的"
+                      headingId="home-colleagues-heading"
+                      action={
+                        <button type="button" className="home-desk-more" onClick={() => openRoute('/showcase', { id: 'showcase', name: '作品广场' })}>
+                          作品广场<ArrowRight size={12} />
+                        </button>
+                      }
+                    />
+                    {/* 和左边差不多高，不把台面撑出一块空白 */}
+                    {colleagueWorks ? <ColleagueWorks items={colleagueWorks.slice(0, Math.max(3, workItems.length))} /> : <p className="home-desk-empty">正在看看大家在做什么…</p>}
+                  </section>
+                ) : <section className="home-desk-col home-desk-col--feed" aria-labelledby="home-feed-heading">
+                  <SectionHead title="我的动态" headingId="home-feed-heading" />
                   {pulse.feed.length === 0 && !feedNotice ? (
                     <p className="home-desk-empty">
                       {pulse.loading ? '正在读取你的动态…' : '生成配图、创作文章或提交缺陷之后，动态会出现在这里。'}
@@ -939,7 +858,7 @@ export default function AgentLauncherPage() {
                       <button type="button" className="home-desk-retry" onClick={pulse.reload}>重试</button>
                     </p>
                   )}
-                </section>
+                </section>}
               </div>
             )}
           </div>
@@ -974,30 +893,17 @@ export default function AgentLauncherPage() {
                 <SectionHead
                   title="全部能力"
                   count={totalCount}
-                  hint="平台上所有能开工的入口"
                   headingId="home-catalog-heading"
                   action={
-                    <div className="home-desk-seg" role="group" aria-label="按类型筛选平台能力">
-                      <button
-                        type="button"
-                        className="home-desk-seg-btn"
-                        aria-pressed={catalogFilter === 'all'}
-                        onClick={() => setCatalogFilter('all')}
-                      >
-                        全部<span className="home-desk-seg-num">{totalCount}</span>
-                      </button>
-                      {CATALOG_GROUPS.map((g) => (
-                        <button
-                          key={g.key}
-                          type="button"
-                          className="home-desk-seg-btn"
-                          aria-pressed={catalogFilter === g.key}
-                          onClick={() => setCatalogFilter(g.key)}
-                        >
-                          {g.chip}<span className="home-desk-seg-num">{groups[g.key].length}</span>
-                        </button>
-                      ))}
-                    </div>
+                    <SegmentPills
+                      ariaLabel="按类型筛选平台能力"
+                      value={catalogFilter}
+                      onChange={setCatalogFilter}
+                      options={[
+                        { value: 'all', label: '全部', badge: totalCount },
+                        ...CATALOG_GROUPS.map((g) => ({ value: g.key, label: g.chip, badge: groups[g.key].length })),
+                      ]}
+                    />
                   }
                 />
 
@@ -1013,7 +919,6 @@ export default function AgentLauncherPage() {
                           <div className="home-desk-group-label">
                             <span className="home-desk-group-name">{shelf.title}</span>
                             <span className="home-desk-group-count">{shelf.items.length}</span>
-                            <span className="home-desk-group-hint">{shelf.hint}</span>
                           </div>
                           {renderGroupBody(meta, shelf.items)}
                         </div>
@@ -1023,7 +928,6 @@ export default function AgentLauncherPage() {
                         <div className="home-desk-group-label">
                           <span className="home-desk-group-name">{meta.title}</span>
                           <span className="home-desk-group-count">{groups[meta.key].length}</span>
-                          <span className="home-desk-group-hint">{meta.hint}</span>
                         </div>
                         {renderGroupBody(meta, groups[meta.key])}
                       </>
@@ -1033,15 +937,16 @@ export default function AgentLauncherPage() {
               </section>
 
               <section className="home-desk-section" aria-labelledby="home-showcase-heading">
-                <SectionHead title="作品广场" hint="社区 AI 创意作品流" headingId="home-showcase-heading" />
-                <ShowcaseGallery />
+                <SectionHead title="作品广场" headingId="home-showcase-heading" action={
+                  <SegmentPills ariaLabel="按类型看作品" value={showcaseType} onChange={setShowcaseType}
+                    options={SHOWCASE_TYPES.map(({ key, label }) => ({ value: key, label }))} />
+                } />
+                <ShowcaseGallery type={showcaseType} onShowAll={() => setShowcaseType('')} />
               </section>
             </>
           )}
         </div>
       </div>}
-
-      <DesktopDownloadDialog open={downloadDialogOpen} onOpenChange={setDownloadDialogOpen} />
 
       {/* 周报海报弹窗：登录后首屏挂载时自动拉取并展示（本会话已关闭则不再弹） */}
       {showingDesk && <WeeklyPosterModal />}

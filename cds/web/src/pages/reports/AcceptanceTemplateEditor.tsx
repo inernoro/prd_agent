@@ -52,9 +52,9 @@ export function AcceptanceTemplateEditor({ template, busy, onPublish, onCancel }
   };
 
   return (
-    <section className="flex min-h-0 flex-col gap-4" aria-label="结构化测试清单编辑器">
+    <section className="flex min-h-0 flex-col gap-4" aria-label="功能清单编辑器">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h2 className="text-lg font-semibold">{template ? `发布新版本（当前 v${template.version}）` : '新建测试清单'}</h2><p className="mt-1 text-sm text-muted-foreground">每项都是用户能完成的一件事。发布后历史任务保留原模板快照。</p></div>
+        <div><h2 className="text-lg font-semibold">{template ? `发布新版本（当前 v${template.version}）` : '新建功能清单'}</h2><p className="mt-1 text-sm text-muted-foreground">每项都是用户能完成的一件事。发布后历史任务保留原模板快照。</p></div>
         <div className="flex gap-2"><Button variant="outline" onClick={onCancel} disabled={busy}>取消</Button><Button onClick={() => void submit()} disabled={busy}>{busy ? '正在发布' : '发布清单版本'}</Button></div>
       </div>
       {validation ? <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{validation}</div> : null}

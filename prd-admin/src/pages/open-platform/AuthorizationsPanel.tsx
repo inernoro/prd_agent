@@ -349,7 +349,7 @@ function AddAuthorizationDialog({
                 </button>
               ))}
             </div>
-            <div className="p-3 rounded bg-blue-500/10 border border-blue-500/30 text-xs text-token-secondary">
+            <div className="p-3 rounded bg-blue-500/10 text-xs text-token-secondary">
               <ExternalLink size={12} className="inline mr-1" />
               GitHub 授权请前往「PR 审查」模块发起 OAuth Device Flow
             </div>
@@ -406,7 +406,7 @@ function AddAuthorizationDialog({
               </div>
             ))}
 
-            <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 text-xs text-token-secondary flex gap-2">
+            <div className="p-2 rounded bg-amber-500/10 text-xs text-token-secondary flex gap-2">
               <AlertTriangle size={14} className="flex-shrink-0 mt-0.5 text-amber-400" />
               <div>
                 保存时会自动调用第三方 API 验证凭证。验证通过状态为「有效」，否则记为「已过期」但仍保留数据。
@@ -483,7 +483,7 @@ function EditAuthorizationDialog({
           />
         </div>
 
-        <div className="p-3 rounded bg-blue-500/10 border border-blue-500/30 text-xs text-token-secondary">
+        <div className="p-3 rounded bg-blue-500/10 text-xs text-token-secondary">
           <Clock size={12} className="inline mr-1" />
           仅填写需要更新的字段。留空的字段保持原值。
         </div>

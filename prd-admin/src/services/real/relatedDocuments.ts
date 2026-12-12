@@ -10,6 +10,8 @@ export interface RelatedDocument {
   description?: string;
   updatedAt?: string;
   isMain?: boolean;
+  /** 代码视频或上传的视频；阅读页钉在标题旁 */
+  isVideo?: boolean;
   href?: string;
   isManual?: boolean;
   canEditTags?: boolean;
@@ -76,6 +78,8 @@ export interface RelatedSummary {
   mainTitle?: string | null;
   isMain: boolean;
   titles: string[];
+  /** 关联里的第一个视频（不含自己）；旧接口没有这个字段 */
+  video?: { id: string; title: string } | null;
 }
 export function getRelatedSummaries(siteIds: string[]) {
   return apiRequest<{ items: Record<string, RelatedSummary> }>(`/api/web-pages/related-documents/summaries?${new URLSearchParams({ siteIds: siteIds.join(',') })}`);

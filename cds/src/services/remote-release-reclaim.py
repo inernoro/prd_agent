@@ -1,5 +1,5 @@
 # Embedded by the existing release retention command; no credentials or app data are read into output.
-import base64,fcntl,json,os,pathlib,re,stat,subprocess,sys
+import base64,fcntl,json,os,pathlib,re,stat,subprocess,sys,time
 repo,wt,public,spec=sys.argv[1:]
 repo=pathlib.Path(repo);wt=pathlib.Path(wt);public=pathlib.Path(public) if public else None
 spec=json.loads(base64.b64decode(spec));names=spec['worktrees'];versions=spec['versions']
@@ -24,24 +24,75 @@ def anchors():
   if not value.is_dir():raise ValueError('reference-target-unconfirmed')
   result.append(value)
  return result
-def container_mounts():
+def bind_source(source):
+ if not source or not os.path.isabs(source):raise ValueError('mount-source-unconfirmed')
+ path=pathlib.Path(source)
+ # A container may outlive its bind source. The missing path still protects every
+ # existing ancestor/descendant, but must not block unrelated artifacts forever.
+ try:return path.resolve(strict=True)
+ except FileNotFoundError:return path.resolve()
+ except PermissionError:raise ValueError('mount-source-unconfirmed')
+def volume_sources(source,options):
+ # Docker owns the volume directory and an unprivileged release user cannot traverse it, so
+ # its reported location is final. A volume can still alias a host directory through "device".
+ try:paths=[bind_source(source)]
+ except ValueError:
+  if not source or not os.path.isabs(source):raise
+  paths=[pathlib.Path(os.path.normpath(source))]
+ device=(options or {}).get('device')
+ return paths+([bind_source(device)] if device and os.path.isabs(device) else [])
+def inspect_rows(command,template,names):
+ # Docker exits non-zero when any one object is gone, yet still prints the others.
+ # Only rows that name their own object count; the caller settles the missing ones.
+ result=subprocess.run(command+['--format',template]+sorted(names),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
+ output=result.stdout.decode()
+ if len(output)>16*1024*1024:raise ValueError('container-query-budget-exceeded')
+ rows={}
+ for line in output.splitlines():
+  if not line.strip():continue
+  row=json.loads(line)
+  if row.get('id') not in names:raise ValueError('mount-query-invalid')
+  rows[row['id']]=row['value']
+ return rows
+def inspect_mounts(ids):
+ containers=inspect_rows(['docker','inspect'],'{"id":{{json .Id}},"value":{{json .Mounts}}}',set(ids))
+ if any(not isinstance(v,list) for v in containers.values()):raise ValueError('mount-query-invalid')
+ names={m.get('Name') for mounts in containers.values() for m in mounts if m.get('Type')=='volume'}
+ if any(not isinstance(v,str) or not v for v in names):raise ValueError('mount-query-invalid')
+ options=inspect_rows(['docker','volume','inspect'],'{"id":{{json .Name}},"value":{{json .Options}}}',names) if names else {}
+ found={}
+ for id,mounts in containers.items():
+  # The volume left together with its container: stay unread and let the next listing decide.
+  if any(m.get('Type')=='volume' and m['Name'] not in options for m in mounts):continue
+  found[id]=[]
+  for m in mounts:
+   if m.get('Type')=='volume':found[id]+=volume_sources(m.get('Source'),options[m['Name']])
+   elif m.get('Type')!='tmpfs':found[id].append(bind_source(m.get('Source')))
+ return found
+def list_containers():
  ids=query(['docker','ps','-aq','--no-trunc']).splitlines()
  if len(ids)>5000 or any(not re.fullmatch('[a-f0-9]{64}',v) for v in ids):raise ValueError('container-query-unconfirmed')
- mounts=[]
- if ids:
-  output=query(['docker','inspect','--format','{{json .Mounts}}']+ids)
-  if len(output)>16*1024*1024:raise ValueError('container-query-budget-exceeded')
-  rows=output.splitlines()
-  if len(rows)!=len(ids):raise ValueError('container-query-incomplete')
-  for row in rows:
-   values=json.loads(row)
-   if not isinstance(values,list):raise ValueError('mount-query-invalid')
-   for m in values:
-    if m.get('Type')=='tmpfs':continue
-    source=m.get('Source')
-    if not source or not os.path.isabs(source):raise ValueError('mount-source-unconfirmed')
-    mounts.append(pathlib.Path(source).resolve(strict=True))
- return mounts
+ return set(ids)
+def confirmed_mounts():
+ # Containers come and go between the two Docker calls, so every container of the first listing
+ # and of the one taken after its inspection must be settled: mounts confirmed, or gone from a
+ # later listing. Later arrivals are not chased, otherwise a host that keeps starting short-lived
+ # containers would never finish. One that stays listed but unreadable is unknown.
+ deadline=time.monotonic()+15;required=list_containers();known={};failures={};arrivals=True
+ while True:
+  pending=required-set(known)
+  if pending:
+   known.update(inspect_mounts(sorted(pending)))
+   for v in pending-set(known):failures[v]=failures.get(v,0)+1
+  live=list_containers()
+  if arrivals:required|=live;arrivals=False
+  required&=live|set(known);pending=required-set(known)
+  if not pending:return [m for v in required for m in known[v]]
+  if any(failures.get(v,0)>=3 for v in pending) or time.monotonic()>=deadline:raise ValueError('container-query-incomplete')
+def container_mounts():
+ # Docker itself can stall under extreme load. That is an unfinished inventory, not a broken query.
+ try:return confirmed_mounts()
+ except subprocess.TimeoutExpired:raise ValueError('container-query-incomplete')
 before=None
 try:
  ordinary(wt);ordinary(wt.parent)

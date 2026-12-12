@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import yaml from 'js-yaml';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
 
@@ -16,7 +17,7 @@ describe('OpenDesign runtime supply chain', () => {
     );
   });
 
-  it('publishes only commit-addressed tags from branch workflows', () => {
+  it('publishes only commit-addressed tags from main and on-demand runs', () => {
     const workflow = fs.readFileSync(
       path.join(repoRoot, '.github/workflows/open-design-runtime.yml'),
       'utf8',
@@ -30,7 +31,7 @@ describe('OpenDesign runtime supply chain', () => {
     expect(workflow).toContain('branches: [main]');
     expect(workflow).toContain("if: github.ref == 'refs/heads/main'");
     expect(workflow).toContain("github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/')");
-    expect(workflow).toContain('Build runtime without publishing');
+    expect(workflow).not.toContain('pull_request:');
     expect(workflow).toContain('agent: Codex CLI 0.143.0');
     expect(workflow).not.toContain('agent: OpenCode');
   });
@@ -67,7 +68,7 @@ describe('OpenDesign runtime supply chain', () => {
     expect(probeVersion, '能力探针没有使用 OPEN_DESIGN_CODEX_VERSION 常量').toBe(true);
   });
 
-  it('actually runs the pinned-image probe in CI, for the files that can drift', () => {
+  it('probes the real image on affected main pushes and verifies pin wiring in branch CI', () => {
     // 事故形状：守卫写了、也接进 CI 了，但闸门的路径过滤不含被守文件，
     // 于是「只改销钉」的 PR 一路全绿。这里断言接线本身。
     const workflow = fs.readFileSync(
@@ -78,10 +79,12 @@ describe('OpenDesign runtime supply chain', () => {
 
     expect(fs.existsSync(verifier), '缺少钉住镜像的校验脚本').toBe(true);
     expect(workflow).toContain('bash cds/open-design-runtime/verify-pinned-runtime.sh');
-    // 销钉与探针都住在这个文件里；它必须被闸门的路径过滤覆盖，否则守卫对它要防的场景不设防。
-    const filterHits = workflow.split('cds/src/services/agent-workspace-session-runtime.ts').length - 1;
-    expect(filterHits, '运行时源码没有被 push 与 pull_request 两个路径过滤同时覆盖')
-      .toBeGreaterThanOrEqual(2);
+    const runtime = yaml.load(workflow) as { on: { push: { paths: string[] } } };
+    expect(runtime.on.push.paths).toContain('cds/src/services/agent-workspace-session-runtime.ts');
+    const ci = fs.readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
+    const branchChecks = ci.split('  cds-branch-checks:')[1]?.split('\n  cds-build:')[0];
+    expect(ci).toContain("'.github/workflows/open-design-runtime.yml'");
+    expect(branchChecks).toContain('tests/services/open-design-runtime-supply-chain.test.ts');
   });
 
   it('ships versioned third-party provenance and license responsibilities in the derived image', () => {

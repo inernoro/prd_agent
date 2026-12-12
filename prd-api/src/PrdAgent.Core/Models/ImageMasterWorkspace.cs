@@ -116,6 +116,10 @@ public class ImageMasterWorkspace
 
     /// <summary>首次公开时间</summary>
     public DateTime? PublishedAt { get; set; }
+
+    /// <summary>从涌现的一条方向带来的海报。复制出来的画布不带它</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? EmergenceWorkId { get; set; }
 }
 
 /// <summary>一篇文学文章记住的配图选择。值与生图接口的参数同形：风格 / 水印存配置 ID（或 none），尺寸存宽x高。</summary>

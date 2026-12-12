@@ -1,5 +1,6 @@
 """Exercise design acceptance through the standalone skill and loopback CDS."""
 
+import hashlib
 import io
 import json
 import os
@@ -146,6 +147,7 @@ def test_design_scaffold_marks_known_methods_and_leaves_open_decisions(tmp_path,
     assert {method: entry['applicable'] for method, entry in plan.items()} == expected
     assert all(not entry.get('reason') for entry in plan.values() if entry['applicable'] is None)
     assert manifest['acceptance'] and all(not rule.get('dimension') for rule in manifest['acceptance'])
+    assert manifest['modelOutputs'] is None
     assert not manifest.get('risks')
 
 
@@ -221,35 +223,69 @@ def test_release_check_blocks_missing_plan_and_passes_the_repaired_draft(tmp_pat
                            '<main class="cds-main">示例说明</main>',
         'checks/result.json': json.dumps({'total': 1, 'passed': 1, 'items': [{'name': 'R-01 主区域可见', 'pass': True}]}),
     }
+    # 画面检查要浏览器，本机没有时沿用已有回执；有浏览器时 release.mjs 会真的跑一遍再覆盖它
+    files['checks/states.json'] = json.dumps({
+        'policy': 'states-v1', 'status': 'passed', 'prototype': hashlib.sha256(files['dist/index.html'].encode()).hexdigest(), 'kinds': [], 'allow': [],
+        'screens': {'home': ['1920', '1440', '1000', '375', '减少动态', '慢机器', '手机打字']}})
     for relative, content in files.items():
         file = tmp_path / relative
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(content, encoding='utf-8')
+        file.write_text(content, encoding='utf-8', newline='\n')
 
     def check():
         manifest_name.write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
         return subprocess.run(['node', str(RELEASE), 'check', '--dir', str(tmp_path)], cwd=tmp_path,
-                              env=isolated_env(), capture_output=True, text=True, check=False, timeout=15)
+                              env=isolated_env(), capture_output=True, text=True, encoding='utf-8', check=False, timeout=180)
 
     rejected = check()
     assert rejected.returncode == 1, rejected.stdout + rejected.stderr
     assert 'G-11' in rejected.stderr and 'acceptancePlan' in rejected.stderr
+    assert 'G-14' in rejected.stderr and 'modelOutputs' in rejected.stderr
 
     manifest['acceptancePlan'] = completed_plan()
+    manifest['modelOutputs'] = {'none': '静态说明，没有模型写的内容。'}
     repaired = check()
     assert repaired.returncode == 0, repaired.stdout + repaired.stderr
     assert 'G-11' not in repaired.stderr
     assert (tmp_path / '交接清单.md').is_file()
     assert 'register --workspace-credential' in repaired.stdout
 
+    # 框架自己声明壳体标记时按它判，不再只认 CDS 的 cds-main
+    (tmp_path / 'spec/tokens.json').write_text(json.dumps({'build': {'shellMarker': 'data-map-shell'}}), encoding='utf-8')
+    wrong_shell = check()
+    assert wrong_shell.returncode == 1 and 'G-10' in wrong_shell.stderr and 'data-map-shell' in wrong_shell.stderr
 
-@pytest.mark.skipif(not shutil.which('node') or not shutil.which('git'), reason='registration uses Node.js and Git')
-@pytest.mark.parametrize('explicit, bound', [(True, True), (True, False), (False, True)])
-def test_release_register_targets_the_explicit_workspace_binding(tmp_path, explicit, bound):
-    env = {**isolated_env(), 'CDS_HOST': 'https://inherited.example', 'CDS_PROJECT_ID': 'unrelated-project'}
+
+STUB_CLI = r"""
+import hashlib, json, os, subprocess, sys
+args = sys.argv[1:]
+action = args[args.index('design') + 1]
+mode = os.environ.get('STUB_MODE', 'ok')
+commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+names = subprocess.check_output(['git', '-c', 'core.quotePath=false', 'ls-tree', '-r', '-z', '--name-only', commit, '--', 'draft'], text=True).split('\0')
+files = []
+for name in filter(None, names):
+    data = subprocess.check_output(['git', '-c', 'core.autocrlf=false', 'show', commit + ':' + name])
+    digest = hashlib.sha256(data).hexdigest()
+    if mode == 'mismatch' and name.endswith('design.json'):
+        digest = '0' * 64
+    files.append({'path': name[len('draft/'):], 'sha256': digest})
+if action == 'delivery':
+    print(json.dumps({'ok': True, 'data': {'sourceCommit': commit, 'delivery': {'files': files}}}))
+else:
+    print(json.dumps({'ok': True, 'data': {'handoff': {'status': 'failed' if mode == 'handoff-failed' else 'passed'}}}))
+"""
+
+
+def register_fixture(tmp_path, env, manifest=None):
     artifact = tmp_path / 'draft'
     artifact.mkdir()
-    (artifact / 'design.json').write_text(json.dumps({'project': PROJECT}), encoding='utf-8')
+    (artifact / 'design.json').write_text(json.dumps(manifest or {'project': PROJECT}), encoding='utf-8')
+    (artifact / '交付说明.md').write_text('# 中文文件名也要能回读\n', encoding='utf-8')
+    stub = tmp_path / 'stub_cdscli.py'
+    stub.write_text(STUB_CLI, encoding='utf-8')
+    env['CDS_DESIGN_CLI'] = str(stub)
+    env['CDSCLI_PYTHON'] = sys.executable
 
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=tmp_path, env=env, text=True).strip()
@@ -257,6 +293,14 @@ def test_release_register_targets_the_explicit_workspace_binding(tmp_path, expli
     git('init', '--quiet')
     git('add', 'draft')
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--quiet', '-m', 'fixture')
+    return artifact, git
+
+
+@pytest.mark.skipif(not shutil.which('node') or not shutil.which('git'), reason='registration uses Node.js and Git')
+@pytest.mark.parametrize('explicit, bound', [(True, True), (True, False), (False, True)])
+def test_release_register_targets_the_explicit_workspace_binding(tmp_path, explicit, bound):
+    env = {**isolated_env(), 'CDS_HOST': 'https://inherited.example', 'CDS_PROJECT_ID': 'unrelated-project'}
+    artifact, git = register_fixture(tmp_path, env)
     if bound:
         credentials = tmp_path / '.cds/credentials.json'
         credentials.parent.mkdir()
@@ -266,7 +310,7 @@ def test_release_register_targets_the_explicit_workspace_binding(tmp_path, expli
     options = ['--workspace-credential'] if explicit else []
     result = subprocess.run(['node', str(RELEASE), 'register', *options, '--dir', 'draft',
                              '--commit', git('rev-parse', 'HEAD'), '--design', 'DSN-0123ABCD'],
-                            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15)
+                            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
     assert 'synthetic-never-print' not in result.stdout + result.stderr
     if explicit and not bound:
         assert result.returncode != 0
@@ -275,6 +319,24 @@ def test_release_register_targets_the_explicit_workspace_binding(tmp_path, expli
         return
 
     assert result.returncode == 0, result.stdout + result.stderr
+    assert '"readback":"identical"' in result.stdout
     origin, project = ('https://bound.example', PROJECT) if explicit else (
         'https://inherited.example', 'unrelated-project')
     assert f'{origin}/design?project={project}&design=DSN-0123ABCD&version=1' in result.stdout
+
+
+@pytest.mark.skipif(not shutil.which('node') or not shutil.which('git'), reason='registration uses Node.js and Git')
+@pytest.mark.parametrize('mode, interaction, message', [
+    ('mismatch', False, '回读不一致'),
+    ('handoff-failed', True, '交接检查'),
+])
+def test_release_register_refuses_an_incomplete_version(tmp_path, mode, interaction, message):
+    """「完成」由程序判定：回读对不上，或有交互验收项而交接回执不是「通过」，都不登记。"""
+    env = {**isolated_env(), 'CDS_HOST': 'https://inherited.example', 'CDS_PROJECT_ID': PROJECT, 'STUB_MODE': mode}
+    manifest = {'project': PROJECT, 'acceptance': [{'id': 'A-01', 'interaction': True}] if interaction else []}
+    artifact, git = register_fixture(tmp_path, env, manifest)
+    result = subprocess.run(['node', str(RELEASE), 'register', '--dir', 'draft', '--commit', git('rev-parse', 'HEAD'), '--design', 'DSN-0123ABCD'],
+                            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert message in result.stderr
+    assert not (artifact / 'versions.json').exists()

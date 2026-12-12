@@ -3,6 +3,17 @@ import { cn } from '@/lib/utils';
 
 export type ContentLoadingVariant = 'rows' | 'table' | 'panel' | 'log' | 'inline';
 
+export function LoadingWaitHint({ label, inline = false }: { label: string; inline?: boolean }): JSX.Element | null {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    const timer = window.setTimeout(() => setSlow(true), 6_000);
+    return () => window.clearTimeout(timer);
+  }, [label]);
+  if (inline) return slow ? <span className="sr-only">仍在读取</span> : null;
+  return <p className="h-4 text-xs text-muted-foreground" aria-live="polite">{slow ? '仍在读取…' : null}</p>;
+}
+
 /** 数据区域的统一等待轮廓。只替换等待分支，不接管请求、错误或已有内容。 */
 export function ContentLoading({
   label,
@@ -13,17 +24,10 @@ export function ContentLoading({
   variant?: ContentLoadingVariant;
   className?: string;
 }): JSX.Element {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    setSlow(false);
-    const timer = window.setTimeout(() => setSlow(true), 6_000);
-    return () => window.clearTimeout(timer);
-  }, [label, variant]);
-
   if (variant === 'inline') {
     return <span role="status" aria-label={label} aria-busy="true" className={cn('inline-flex min-w-0 items-center', className)}>
       <span className="cds-loading-skeleton-line inline-block h-3 w-24 max-w-full" aria-hidden="true" />
-      {slow ? <span className="sr-only">仍在读取</span> : null}
+      <LoadingWaitHint label={label} inline />
     </span>;
   }
 
@@ -43,7 +47,7 @@ export function ContentLoading({
           </div>
         ))}
       </div>
-      <p className="h-4 text-xs text-muted-foreground" aria-live="polite">{slow ? '仍在读取…' : null}</p>
+      <LoadingWaitHint key={variant} label={label} />
     </div>
   );
 }

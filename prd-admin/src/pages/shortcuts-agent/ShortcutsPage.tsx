@@ -1,5 +1,8 @@
+import { PageHeader } from '@/components/design/PageHeader';
+import { EmptyState, ListRow } from '@/components/design/ListPage';
+import { Button } from '@/components/design/Button';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Plus,
   Trash2,
@@ -7,7 +10,6 @@ import {
   Bookmark,
   GitBranch,
   Bot,
-  Smartphone,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -15,13 +17,9 @@ import {
   Cloud,
   ExternalLink,
   Download,
-  RefreshCw,
-  Clock,
-  Inbox,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Dialog } from '@/components/ui/Dialog';
-import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import {
   listShortcuts,
   createShortcut,
@@ -79,64 +77,25 @@ export default function ShortcutsPage() {
   };
 
   return (
-    <div style={{ padding: 24, maxWidth: 960, margin: '0 auto' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
-        <div>
-          <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--text-primary)' }}>
-            快捷指令
-          </h1>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
-            创建快捷指令，自动收藏 + 绑定工作流/智能体，扫码安装到 iPhone
-          </p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <TipsEntryButton compact />
-          <button
-            onClick={() => setShowCreate(true)}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 6,
-              padding: '8px 16px', borderRadius: 10,
-              background: 'var(--accent-primary-solid)', color: '#fff',
-              border: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 600,
-            }}
-          >
-            <Plus size={16} /> 创建
-          </button>
-        </div>
-      </div>
-
-      {/* iCloud 模板配置 */}
-      <ICloudTemplatePanel />
-
-      <LiveCollectionsPanel />
-
-      {/* List */}
-      {loading ? (
-        <MapSectionLoader />
-      ) : shortcuts.length === 0 ? (
-        <div style={{
-          textAlign: 'center', padding: '60px 20px',
-          background: 'var(--surface-card)', borderRadius: 16,
-        }}>
-          <Zap size={48} style={{ color: 'var(--text-muted)', marginBottom: 16 }} />
-          <p style={{ color: 'var(--text-secondary)', fontSize: 15 }}>还没有快捷指令</p>
-          <p style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 4 }}>
-            点击「创建」生成你的第一个快捷指令
-          </p>
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {shortcuts.map((s) => (
-            <ShortcutCard
-              key={s.id}
-              item={s}
-              onExtend={() => handleExtend(s.id)}
-              onDelete={() => handleDelete(s.id, s.name)}
-            />
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageHeader
+        title="快捷指令"
+        description="生成后扫码装到 iPhone，分享内容就会进收藏，也可以交给工作流或智能体"
+        actions={<Button size="sm" variant="primary" onClick={() => setShowCreate(true)}><Plus size={14} />新建</Button>}
+      />
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-x-10 gap-y-6 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_380px]" style={{ overscrollBehavior: 'contain' }}>
+        <section className="flex min-w-0 flex-col">
+          {loading ? <MapSectionLoader /> : shortcuts.length === 0 ? (
+            <EmptyState icon={<Zap size={28} />} title="还没有快捷指令" description="新建一个，扫码装到手机上，就能把任意链接分享到这里。" action={<Button size="sm" variant="primary" onClick={() => setShowCreate(true)}><Plus size={14} />新建快捷指令</Button>} />
+          ) : shortcuts.map((s) => (
+            <ShortcutCard key={s.id} item={s} onExtend={() => handleExtend(s.id)} onDelete={() => handleDelete(s.id, s.name)} />
           ))}
-        </div>
-      )}
+        </section>
+        <aside className="flex min-w-0 flex-col gap-6">
+          <ICloudTemplatePanel />
+          <LiveCollectionsPanel />
+        </aside>
+      </div>
 
       {/* Create Dialog */}
       {showCreate && (
@@ -225,10 +184,7 @@ function ICloudTemplatePanel() {
   if (template) {
     return (
       <div style={{
-        display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
-        marginBottom: 16, borderRadius: 12,
-        background: 'rgba(52, 199, 89, 0.06)',
-        border: '1px solid rgba(52, 199, 89, 0.15)',
+        display: 'flex', alignItems: 'center', gap: 10, minHeight: 34,
       }}>
         <Cloud size={15} style={{ color: 'var(--accent-fg-success)', flexShrink: 0 }} />
         <span style={{ flex: 1, fontSize: 13, color: 'var(--text-secondary)' }}>
@@ -258,15 +214,14 @@ function ICloudTemplatePanel() {
   // 未配置 — 显示配置引导
   return (
     <div style={{
-      marginBottom: 16, borderRadius: 14, overflow: 'hidden',
-      background: 'var(--surface-card)',
-      border: '1px solid rgba(255, 149, 0, 0.2)',
+      borderRadius: 'var(--radius-control)', overflow: 'hidden',
+      background: 'var(--nested-block-bg)',
     }}>
       <button
         onClick={() => setExpanded(!expanded)}
         style={{
           display: 'flex', alignItems: 'center', gap: 10, width: '100%',
-          padding: '12px 16px', background: 'rgba(255, 149, 0, 0.06)',
+          padding: '12px 14px', background: 'transparent',
           border: 'none', cursor: 'pointer', textAlign: 'left',
         }}
       >
@@ -282,7 +237,7 @@ function ICloudTemplatePanel() {
           {/* 影响说明：先讲清「不配会怎样」，再讲怎么配，促使一次性配好 */}
           <div style={{
             fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 12,
-            padding: '10px 12px', borderRadius: 10,
+            padding: '10px 12px', borderRadius: 'var(--radius-control)',
             background: 'rgba(255,149,0,0.08)', border: '1px solid rgba(255,149,0,0.18)',
           }}>
             <strong style={{ color: 'var(--accent-fg-warning)' }}>配一次，全站受益。</strong>
@@ -333,7 +288,7 @@ function ICloudTemplatePanel() {
               onChange={(e) => setICloudUrl(e.target.value)}
               placeholder="https://www.icloud.com/shortcuts/..."
               style={{
-                flex: 1, padding: '8px 12px', borderRadius: 10, fontSize: 13,
+                flex: 1, padding: '8px 12px', borderRadius: 'var(--radius-control)', fontSize: 13,
                 border: '1px solid var(--border-subtle)',
                 background: 'var(--surface-card)', color: 'var(--text-primary)',
                 outline: 'none',
@@ -343,7 +298,7 @@ function ICloudTemplatePanel() {
               onClick={handleSave}
               disabled={saving || !iCloudUrl.trim()}
               style={{
-                padding: '8px 16px', borderRadius: 10, border: 'none',
+                padding: '8px 16px', borderRadius: 'var(--radius-control)', border: 'none',
                 background: 'var(--accent-primary-solid)', color: '#fff', fontSize: 13,
                 fontWeight: 600, cursor: 'pointer',
                 opacity: saving || !iCloudUrl.trim() ? 0.5 : 1,
@@ -362,202 +317,65 @@ function ICloudTemplatePanel() {
 function LiveCollectionsPanel() {
   const [items, setItems] = useState<ShortcutCollectionItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const signature = useRef('');
 
   const load = useCallback(async () => {
     const res = await listCollections({ page: 1, pageSize: 10 });
     if (res.success && res.data) {
-      setItems(res.data.items || []);
-      setUpdatedAt(new Date());
+      const next = res.data.items || [];
+      // 每 3 秒问一次，绝大多数时候没有新内容。没变就不动状态，整块不重渲染。
+      const key = next.map((item) => `${item.id}:${item.status}`).join('|');
+      if (key !== signature.current) { signature.current = key; setItems(next); }
     }
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    load();
-    const timer = window.setInterval(load, 3000);
+    void load();
+    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 3000);
     return () => window.clearInterval(timer);
   }, [load]);
 
   return (
-    <div style={{
-      marginBottom: 16,
-      padding: 16,
-      borderRadius: 14,
-      background: 'var(--surface-card)',
-      border: '1px solid var(--border-subtle)',
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-        <Inbox size={16} style={{ color: 'var(--accent-primary)' }} />
-        <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
-            实时收件箱
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-            当前登录用户的快捷指令收藏记录，每 3 秒刷新一次
-          </div>
-        </div>
-        <button
-          onClick={load}
-          style={{
-            display: 'inline-flex', alignItems: 'center', gap: 6,
-            padding: '7px 10px', borderRadius: 8,
-            border: '1px solid var(--border-subtle)',
-            background: 'transparent', color: 'var(--text-secondary)',
-            cursor: 'pointer', fontSize: 12,
-          }}
-        >
-          <RefreshCw size={13} /> 刷新
-        </button>
-      </div>
-
-      {loading ? (
-        <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>加载中...</div>
-      ) : items.length === 0 ? (
-        <div className="bg-token-nested" style={{ padding: '18px 12px', borderRadius: 10, color: 'var(--text-muted)', fontSize: 13, textAlign: 'center' }}>
-          暂无分享记录。添加快捷指令后，从手机分享任意链接即可在这里看到。
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {items.map((item) => (
-            <div
-              key={item.id}
-              className="bg-token-nested border border-token-subtle" style={{ padding: '10px 12px', borderRadius: 10 }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{
-                  fontSize: 11,
-                  padding: '2px 7px',
-                  borderRadius: 999,
-                  background: 'rgba(52,199,89,0.12)',
-                  color: 'var(--accent-fg-success)',
-                  flexShrink: 0,
-                }}>
-                  {item.status || 'saved'}
-                </span>
-                <span style={{
-                  minWidth: 0,
-                  flex: 1,
-                  color: 'var(--text-primary)',
-                  fontSize: 13,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}>
-                  {item.url || item.text || '(空内容)'}
-                </span>
-                <span style={{ color: 'var(--text-muted)', fontSize: 11, flexShrink: 0 }}>
-                  {new Date(item.createdAt).toLocaleTimeString()}
-                </span>
-              </div>
-              <div style={{ marginTop: 5, color: 'var(--text-muted)', fontSize: 11 }}>
-                {item.shortcutName ? `来源：${item.shortcutName}` : '来源：快捷指令'}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {updatedAt && (
-        <div style={{ marginTop: 10, color: 'var(--text-muted)', fontSize: 11 }}>
-          最近刷新：{updatedAt.toLocaleTimeString()}
-        </div>
-      )}
-    </div>
+    <section>
+      <h2 className="text-[14px] font-semibold text-token-primary">收件箱</h2>
+      <p className="mb-1 text-[12px] text-token-muted">从手机分享来的内容，收到后自动出现</p>
+      {loading ? <p className="py-3 text-[13px] text-token-muted">正在读取…</p> : items.length === 0 ? (
+        <p className="py-3 text-[13px] leading-6 text-token-muted">还没有内容。装好快捷指令后，从手机分享任意链接就会出现在这里。</p>
+      ) : items.map((item) => (
+        <ListRow
+          key={item.id}
+          title={item.url || item.text || '空内容'}
+          meta={[item.shortcutName || '快捷指令', new Date(item.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })]}
+        />
+      ))}
+    </section>
   );
 }
 
 // ─── Shortcut Card ───
 function ShortcutCard({ item, onExtend, onDelete }: { item: ShortcutItem; onExtend: () => void; onDelete: () => void }) {
   const binding = BINDING_LABELS[item.bindingType] || BINDING_LABELS.collect;
-  const BindingIcon = binding.icon;
   const expiresAt = item.expiresAt ? new Date(item.expiresAt) : null;
-  const expired = !!expiresAt && expiresAt.getTime() <= Date.now();
+  const problem = !item.isActive ? '已禁用' : expiresAt && expiresAt.getTime() <= Date.now() ? '已过期' : null;
 
   return (
-    <div style={{
-      display: 'flex', alignItems: 'center', gap: 16, padding: 16,
-      background: 'var(--surface-card)', borderRadius: 14,
-      border: '1px solid var(--border-subtle)',
-    }}>
-      {/* Icon */}
-      <div style={{
-        width: 48, height: 48, borderRadius: 12,
-        background: item.color || '#007aff', display: 'flex',
-        alignItems: 'center', justifyContent: 'center', fontSize: 24, flexShrink: 0,
-      }}>
-        {item.icon || '⚡'}
-      </div>
-
-      {/* Info */}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>
-            {item.name}
-          </span>
-          <span style={{
-            display: 'inline-flex', alignItems: 'center', gap: 3,
-            fontSize: 11, padding: '2px 8px', borderRadius: 6,
-            background: 'rgba(52, 199, 89, 0.12)', color: 'var(--accent-fg-success)',
-          }}>
-            <Bookmark size={10} /> 收藏
-          </span>
-          {item.bindingType !== 'collect' && (
-            <span style={{
-              display: 'inline-flex', alignItems: 'center', gap: 3,
-              fontSize: 11, padding: '2px 8px', borderRadius: 6,
-              background: `${binding.color}20`, color: binding.color,
-            }}>
-              <BindingIcon size={10} /> {binding.label}
-            </span>
-          )}
-          {!item.isActive && (
-            <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: '#ff3b3020', color: '#ff3b30' }}>
-              已禁用
-            </span>
-          )}
-          {expired && (
-            <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: '#ff3b3020', color: '#ff3b30' }}>
-              已过期
-            </span>
-          )}
-        </div>
-        {item.bindingTargetName && (
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-            绑定: {item.bindingTargetName}
-          </div>
-        )}
-        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, display: 'flex', gap: 12 }}>
-          <span><Smartphone size={11} /> {item.tokenPrefix}</span>
-          <span>使用 {item.collectCount} 次</span>
-          {item.lastUsedAt && <span>最近: {new Date(item.lastUsedAt).toLocaleDateString()}</span>}
-          {expiresAt && <span><Clock size={11} /> 到期: {expiresAt.toLocaleDateString()}</span>}
-        </div>
-      </div>
-
-      {/* Actions */}
-      <button
-        onClick={onExtend}
-        style={{
-          padding: '8px 10px', borderRadius: 8, background: 'transparent',
-          border: '1px solid var(--border-subtle)', cursor: 'pointer', color: 'var(--text-secondary)',
-          fontSize: 12,
-        }}
-        title="延长授权 3 年"
-      >
-        延长 3 年
-      </button>
-      <button
-        onClick={onDelete}
-        style={{
-          padding: 8, borderRadius: 8, background: 'transparent',
-          border: '1px solid var(--border-subtle)', cursor: 'pointer', color: 'var(--text-muted)',
-        }}
-        title="删除"
-      >
-        <Trash2 size={16} />
-      </button>
-    </div>
+    <ListRow
+      title={<>{item.name}{problem && <span className="ml-2 text-[12px] font-normal" style={{ color: 'var(--semantic-danger-text)' }}>{problem}</span>}</>}
+      meta={[
+        item.bindingType === 'collect' ? '收藏' : `收藏，并交给${binding.label}${item.bindingTargetName ? `「${item.bindingTargetName}」` : ''}`,
+        `用过 ${item.collectCount} 次`,
+        item.lastUsedAt && `最近 ${new Date(item.lastUsedAt).toLocaleDateString('zh-CN')}`,
+        expiresAt && `${expiresAt.toLocaleDateString('zh-CN')} 到期`,
+        item.tokenPrefix,
+      ]}
+      trailing={(
+        <>
+          <Button size="xs" variant="secondary" onClick={onExtend} title="延长授权 3 年">延长 3 年</Button>
+          <Button size="xs" variant="ghost" onClick={onDelete} aria-label={`删除 ${item.name}`} title="删除"><Trash2 size={14} /></Button>
+        </>
+      )}
+    />
   );
 }
 
@@ -646,7 +464,7 @@ function CreateShortcutDialog({
           {/* 收藏说明 — 收藏是必备功能 */}
           <div style={{
             display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px',
-            borderRadius: 10, background: 'rgba(52, 199, 89, 0.08)',
+            borderRadius: 'var(--radius-control)', background: 'rgba(52, 199, 89, 0.08)',
             border: '1px solid rgba(52, 199, 89, 0.2)',
           }}>
             <Bookmark size={14} style={{ color: 'var(--accent-fg-success)', flexShrink: 0 }} />
@@ -669,7 +487,7 @@ function CreateShortcutDialog({
                   onClick={() => { setBindingType(key); setBindingTargetId(''); }}
                   style={{
                     flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                    padding: '10px 0', borderRadius: 10, border: 'none', cursor: 'pointer', fontSize: 13,
+                    padding: '10px 0', borderRadius: 'var(--radius-control)', border: 'none', cursor: 'pointer', fontSize: 13,
                     fontWeight: bindingType === key ? 600 : 400,
                     background: bindingType === key ? (key === 'collect' ? 'var(--surface-card)' : `${c}20`) : 'var(--surface-card)',
                     color: bindingType === key ? (key === 'collect' ? 'var(--text-primary)' : c) : 'var(--text-secondary)',
@@ -737,7 +555,7 @@ function CreateShortcutDialog({
                       key={ic}
                       onClick={() => setIcon(ic)}
                       style={{
-                        width: 30, height: 30, borderRadius: 6, fontSize: 15,
+                        width: 30, height: 30, borderRadius: 'var(--radius-tag)', fontSize: 15,
                         border: 'none', cursor: 'pointer',
                         background: icon === ic ? 'var(--accent-muted)' : 'var(--surface-card)',
                         outline: icon === ic ? '2px solid var(--accent-primary)' : '1px solid var(--border-subtle)',
@@ -758,7 +576,7 @@ function CreateShortcutDialog({
                       key={c}
                       onClick={() => setColor(c)}
                       style={{
-                        width: 28, height: 28, borderRadius: 6, border: 'none', cursor: 'pointer',
+                        width: 28, height: 28, borderRadius: 'var(--radius-tag)', border: 'none', cursor: 'pointer',
                         background: c,
                         outline: color === c ? '2px solid var(--text-primary)' : 'none',
                         outlineOffset: 2,
@@ -775,7 +593,7 @@ function CreateShortcutDialog({
             onClick={handleSubmit}
             disabled={submitting || (bindingType !== 'collect' && !bindingTargetId)}
             style={{
-              padding: '12px 0', borderRadius: 10, border: 'none', cursor: 'pointer',
+              padding: '12px 0', borderRadius: 'var(--radius-control)', border: 'none', cursor: 'pointer',
               fontSize: 15, fontWeight: 600,
               background: 'var(--accent-primary-solid)', color: '#fff',
               opacity: submitting || (bindingType !== 'collect' && !bindingTargetId) ? 0.5 : 1,
@@ -830,7 +648,7 @@ function QRCodePanel({
 
       {/* QR Code */}
       <div style={{
-        padding: 16, borderRadius: 16, background: '#ffffff',
+        padding: 16, borderRadius: 'var(--radius-card)', background: '#ffffff',
       }}>
         <QRCodeSVG value={installPageUrl} size={220} level="H" />
       </div>
@@ -846,7 +664,7 @@ function QRCodePanel({
 
       {/* Token (one-time display) */}
       <div style={{
-        width: '100%', padding: 12, borderRadius: 10,
+        width: '100%', padding: 12, borderRadius: 'var(--radius-control)',
         background: 'var(--surface-card)', border: '1px solid var(--border-subtle)',
       }}>
         <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
@@ -862,7 +680,7 @@ function QRCodePanel({
           <button
             onClick={copyConfig}
             style={{
-              padding: 6, borderRadius: 6, background: 'none',
+              padding: 6, borderRadius: 'var(--radius-tag)', background: 'none',
               border: '1px solid var(--border-subtle)', cursor: 'pointer',
               color: configCopied ? 'var(--accent-fg-success)' : 'var(--text-muted)',
             }}
@@ -884,7 +702,7 @@ function QRCodePanel({
           <button
             onClick={copyToken}
             style={{
-              padding: 6, borderRadius: 6, background: 'none',
+              padding: 6, borderRadius: 'var(--radius-tag)', background: 'none',
               border: '1px solid var(--border-subtle)', cursor: 'pointer',
               color: copied ? 'var(--accent-fg-success)' : 'var(--text-muted)',
             }}
@@ -914,7 +732,7 @@ const labelStyle: React.CSSProperties = {
 const inputStyle: React.CSSProperties = {
   width: '100%',
   padding: '10px 12px',
-  borderRadius: 10,
+  borderRadius: 'var(--radius-control)',
   border: '1px solid var(--border-subtle)',
   background: 'var(--surface-card)',
   color: 'var(--text-primary)',

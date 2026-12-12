@@ -131,7 +131,7 @@ export function SearchableSelect({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="搜索..."
-                className="w-full pl-8 pr-7 h-8 rounded-[8px] text-sm outline-none border border-token-subtle"
+                className="w-full pl-8 pr-7 h-8 rounded-md text-sm outline-none border border-token-subtle"
                 style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {

@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react';
 
 /**
- * 投放面板（ShareDock）统一拖拽协议。
+ * 卡片拖进快捷面板、文件夹等投放位置的统一拖拽协议。
  *
  * 为什么不用 HTML5 DnD：
  * - HTML5 DnD 把拖拽图像渲染在 OS 合成器层，与鼠标解耦，视觉漂移且不跟手
@@ -92,27 +92,24 @@ export function useDockDrag(options: DockDragOptions) {
         // 关键：必须 pointer-events:none，否则 ghost 挡住 elementFromPoint
         'pointer-events: none',
         'z-index: 9999',
-        // 尺寸：小一点，避免挡住目标 slot 的视觉反馈
-        'padding: 5px 9px',
-        'border-radius: 8px',
-        'background: rgba(14, 15, 20, 0.78)',
-        'border: 1px solid rgba(255, 255, 255, 0.22)',
-        // 发光：跟手时能看到一抹冷光尾巴
-        'box-shadow: 0 8px 20px -6px rgba(0,0,0,0.5), 0 0 12px rgba(56,189,248,0.3)',
-        'color: rgba(255,255,255,0.95)',
-        'font-size: 11px',
+        // 跟主题走：和提示条一样用反色的小标签，深浅两种页面上都看得清
+        'padding: 6px 10px',
+        'border-radius: var(--radius-item)',
+        'background: var(--text-primary)',
+        'color: var(--bg-base)',
+        'box-shadow: var(--paper-lift-2)',
+        'font-size: 12px',
         'font-weight: 500',
-        'max-width: 180px',
+        'max-width: 200px',
         'white-space: nowrap',
         'overflow: hidden',
         'text-overflow: ellipsis',
         'transform: translate(-9999px, -9999px)',
         'will-change: transform',
         'user-select: none',
-        // 半透明让 slot 的 hover 发光可以透过来
-        'opacity: 0.88',
+        'opacity: 0.94',
       ].join(';');
-      el.textContent = `${icon ?? 'ITEM'}  ${label ?? id.slice(0, 8)}`;
+      el.textContent = `${icon ? `${icon}  ` : ''}${label ?? id.slice(0, 8)}`;
       return el;
     };
 

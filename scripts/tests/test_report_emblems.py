@@ -2,7 +2,7 @@
 """米多刊系刊徽守卫。
 
 背景：报告模板必须**自包含**（内联 CSS/SVG、无外部资源，见 daily-report-summary 的
-publish.py 发布闸），所以同一枚刊徽在日报模板、周报模板、验收生成器里各存了一份拷贝，
+publish.py 发布闸），所以同一枚刊徽在日报模板和周报模板里各存了一份拷贝，
 无法靠 import 共享。这正是 .claude/rules/predicate-and-wiring-discipline.md 形状 3
 （判据分裂成多份然后各自漂移）的典型土壤——改一处忘一处不会有任何报错，
 只会让某一刊悄悄戴上别人的徽。
@@ -20,7 +20,6 @@ CI 通过 .github/workflows/ci.yml 的 `for t in scripts/tests/test_*.py` 自动
 import pathlib
 import re
 import sys
-import types
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -118,12 +117,9 @@ def emblem_value(m):
 EXPECTED = [
     ("日报", ".claude/skills/daily-report-summary/reference/report-template-html.html", {"moon"}),
     ("周报", ".claude/skills/weekly-update-summary/reference/report-template-html.html", {"earth"}),
-    # 验收与每日巡检共用同一个生成器，按 flavor 分流，故该文件应同时含两枚
-    ("验收/巡检", ".claude/skills/create-visual-test-to-kb/scripts/archive_report.py",
-     {"polaris", "comet"}),
 ]
 
-ALL_KINDS = {"moon", "earth", "sun", "polaris", "comet"}
+ALL_KINDS = {"moon", "earth", "sun"}
 
 RULE_DOC = ".claude/rules/report-design-system.md"
 
@@ -134,7 +130,6 @@ RULE_DOC = ".claude/rules/report-design-system.md"
 PRODUCT_DIMENSION_KEY = {
     ".claude/skills/daily-report-summary/reference/report-template-html.html": "template",
     ".claude/skills/weekly-update-summary/reference/report-template-html.html": "template",
-    ".claude/skills/create-visual-test-to-kb/scripts/archive_report.py": "archive",
 }
 
 
@@ -271,10 +266,7 @@ def check_file(label, rel, expected_kinds):
     for kind in sorted(found):
         check_svg_integrity(label, rel, kind, text)
 
-    # 报头归属只能在**真正的标记文本**上判：模板文件本身就是标记，直接查；
-    # 验收生成器的 SVG 存在模块级常量里、靠 `{emblem_svg}` 注入报头，源码里那份常量
-    # 天然不在 masthead 内——对它做源码级判定必然误报（我的第一版就这么写，基线直接变红），
-    # 得查渲染产物（由 check_flavor_wiring 渲染两种 flavor 后各查一次）。
+    # 报头归属只能在**真正的标记文本**上判：模板文件本身就是标记，直接查。
     if rel.endswith(".html"):
         check_emblem_in_masthead(label, rel, text, expected_kinds)
         _MASTHEAD_CHECKED.add(rel)
@@ -298,7 +290,7 @@ def _close_at(text, m):
 def _masthead_block(text):
     """截出报头那一段（`<header class="masthead">` 或 `<div class="masthead">` 到其闭合标签）。
 
-    两种产物的标签名不同（模板用 header，验收生成器用 div），故走同名标签配对。
+    标签名可能是 header 或 div，故走同名标签配对。
     """
     found = find_elements(text, "header|div", "masthead")
     return text[found[0][2][0]:found[0][2][1]] if found else None
@@ -352,7 +344,7 @@ def check_emblem_in_masthead(label, rel, text, expected_kinds):
         if n_head != n_all:
             fail(f"{label}({rel}): 刊徽 {kind} 有 {n_all - n_head} 处不在 masthead 报头内——"
                  f"搬出报头后绝对定位会相对别的祖先解析（模板），"
-                 f"或 `.masthead .emblem` 选择器整条失效（验收生成器）")
+                 f"或 `.masthead .emblem` 选择器整条失效")
             continue
         n_wrap = sum(count_emblem(block[a:b], kind) for a, b in spans)
         if n_wrap != n_all:
@@ -558,7 +550,7 @@ def normalize_media_condition(cond):
 def _media_block_spans(text):
     """返回所有 @media 块的 [起, 止, 条件)，靠**花括号配对**判定，不靠行首前缀。
 
-    不能只看规则所在行有没有 @media：验收生成器里 `@media(max-width:640px){{` 和
+    不能只看规则所在行有没有 @media：压缩写法里 `@media(max-width:640px){{` 和
     `.masthead .emblem{{...}}` 分处两行，按行判会把响应式规则误认成基础规则，
     于是层叠顺序检查直接跳过——守卫对它声称要防的那个退化完全失明。
 
@@ -585,64 +577,6 @@ def _media_block_spans(text):
             j += 1
         spans.append((m.start(), j + 1, normalize_media_condition(m.group(1))))
     return spans
-
-
-def check_flavor_wiring():
-    """真的把两种 flavor 渲染出来，断言各自戴对刊徽。
-
-    为什么必须渲染而不能只扫源码：验收与巡检共用一个生成器文件，
-    「文件里同时出现 polaris 和 comet」只证明两个常量都在，不证明**映射对**——
-    把 _FLAVORS 里两者对调、或给两个 flavor 赋同一个常量（另一个声明变成死代码），
-    源码扫描全绿，而生成出来的报告戴错徽。这正是
-    predicate-and-wiring-discipline.md 形状 2：建到一半的接线，删掉不会红。
-    """
-    rel = ".claude/skills/create-visual-test-to-kb/scripts/archive_report.py"
-    path = ROOT / rel
-    if not path.is_file():
-        fail(f"验收生成器不存在：{rel}")
-        return
-    # **直接编译执行盘上的源码文本**，完全绕开字节码缓存。
-    #
-    # 为什么不能走 importlib 的 exec_module：.pyc 的有效性按 (源码 mtime 秒, 文件大小)
-    # 判定，而「把一处标记改成等长的另一种写法」恰好两项都不变，缓存被认定有效。
-    # 上一轮我以为置 sys.dont_write_bytecode 就够了——那只挡住**写**，挡不住**读**：
-    # 只要之前有进程留下过合法 .pyc，exec_module 照样会加载它，守卫验的就成了
-    # 上一次的旧代码而不是盘上这份。（我上一轮之所以以为修好了，是因为验证前先清了
-    # 缓存，根本没有旧 .pyc 可读——测试方向与缺陷方向重合，照不出洞。）
-    src = path.read_text(encoding="utf-8")
-    mod = types.ModuleType("archive_report_for_emblem_guard")
-    mod.__file__ = str(path)
-    saved_argv, sys.argv = sys.argv, ["archive_report"]
-    try:
-        exec(compile(src, str(path), "exec"), mod.__dict__)
-    except Exception as e:                      # 导入失败要显式红，不能静默跳过
-        fail(f"无法加载验收生成器做渲染验证：{type(e).__name__}: {e}")
-        return
-    finally:
-        sys.argv = saved_argv
-
-    label = "验收/巡检"
-    md = "# 刊徽接线自测\n\n## 目标\n验证 flavor 与刊徽的映射。\n\n## 结论\n通过。\n"
-    for flavor, want in (("acceptance", "polaris"), ("daily", "comet")):
-        try:
-            out = mod.build_interactive_html(
-                title="刊徽接线自测", verdict="pass",
-                markdown_content=md, manifest=[], flavor=flavor)
-        except Exception as e:
-            fail(f"flavor={flavor} 渲染失败：{type(e).__name__}: {e}")
-            continue
-        if count_emblem(out, want) != 1:
-            n = count_emblem(out, want)
-            fail(f"flavor={flavor} 渲染出的报告里 {want} 出现 {n} 次，应为 1 次"
-                 f"——_FLAVORS 的刊徽映射接错了")
-        for other in ALL_KINDS - {want}:
-            if count_emblem(out, other):
-                fail(f"flavor={flavor} 渲染出的报告戴了 {other}，应为 {want}"
-                     f"——_FLAVORS 里两个 flavor 的刊徽很可能对调了")
-        # 报头归属查渲染产物：源码里那份 SVG 常量本就不在 masthead 内，
-        # 只有注入之后的标记才能回答「它到底挂在哪」。
-        check_emblem_in_masthead(f"{label}(flavor={flavor})", rel, strip_comments(out), {want})
-        _MASTHEAD_CHECKED.add(rel)
 
 
 def cascade_value(bodies, prop):
@@ -1268,14 +1202,10 @@ for label, rel, kinds in EXPECTED:
     print(f"检查 {label}: {rel}")
     check_file(label, rel, kinds)
 
-print("渲染验证：两种 flavor 各自戴对刊徽")
-check_flavor_wiring()
-
-# 三处的水印都必须是「绝对定位 + 低透明度 + 不吃鼠标」，否则不是水印而是遮挡物
+# 两处的水印都必须是「绝对定位 + 低透明度 + 不吃鼠标」，否则不是水印而是遮挡物
 for label, rel in [
     ("日报", ".claude/skills/daily-report-summary/reference/report-template-html.html"),
     ("周报", ".claude/skills/weekly-update-summary/reference/report-template-html.html"),
-    ("验收/巡检", ".claude/skills/create-visual-test-to-kb/scripts/archive_report.py"),
 ]:
     check_css_wiring(label, rel)
 

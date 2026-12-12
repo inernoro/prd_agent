@@ -1,9 +1,10 @@
 import type { Page } from 'playwright';
 
-export async function measureDesignTextContrast(page: Page) {
-  return page.evaluate(() => {
+export async function measureDesignTextContrast(page: Page, includeLayout = false) {
+  return page.evaluate(includeLayout => {
     type Color = [number, number, number, number];
-    const result = { measured: 0, low: 0, unknown: 0, media: 0, lowest: null as number | null };
+    const layout = includeLayout ? { small: 0, smallest: null as number | null, obscured: 0 } : undefined;
+    const result = { measured: 0, low: 0, unknown: 0, media: 0, lowest: null as number | null, ...(layout ? { layout } : {}) };
     const pixel = document.createElement('canvas');
     pixel.width = pixel.height = 1;
     const drawing = pixel.getContext('2d', { willReadFrequently: true });
@@ -84,6 +85,26 @@ export async function measureDesignTextContrast(page: Page) {
         return rect.width > 1 && rect.height > 1
           && rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight;
       },
+      visibleTextRect(rect: DOMRect, host: Element) {
+        let left = Math.max(rect.left, 0), top = Math.max(rect.top, 0);
+        let right = Math.min(rect.right, innerWidth), bottom = Math.min(rect.bottom, innerHeight);
+        for (let node: Element | null = host; node; node = node.parentElement) {
+          const style = this.styleOf(node);
+          if (style.display === 'inline' || style.display === 'contents'
+            || style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+          const box = node.getBoundingClientRect();
+          if (style.overflowX !== 'visible' && node.clientWidth) {
+            left = Math.max(left, box.left + node.clientLeft);
+            right = Math.min(right, box.left + node.clientLeft + node.clientWidth);
+          }
+          if (style.overflowY !== 'visible' && node.clientHeight) {
+            top = Math.max(top, box.top + node.clientTop);
+            bottom = Math.min(bottom, box.top + node.clientTop + node.clientHeight);
+          }
+          if (right - left <= 1 || bottom - top <= 1) return undefined;
+        }
+        return { x: (left + right) / 2, y: (top + bottom) / 2 };
+      },
       visible(node: Element) {
         const style = this.styleOf(node);
         return style.visibility === 'visible' && !node.closest('.sr-only, [hidden]')
@@ -112,21 +133,33 @@ export async function measureDesignTextContrast(page: Page) {
       const host = node.parentElement;
       if (!node.textContent?.trim() || !host || host.closest('script, style, template, option, svg') || !scan.visible(host)) continue;
       range.selectNodeContents(node);
-      const rect = [...range.getClientRects()].find(box => scan.inViewport(box));
-      if (!rect) continue;
+      const position = [...range.getClientRects()].flatMap(box => {
+        if (!scan.inViewport(box)) return [];
+        const clipped = scan.visibleTextRect(box, host);
+        return clipped ? [clipped] : [];
+      })[0];
+      if (!position) continue;
       if (++examined > 1000) {
         result.unknown++;
         break;
       }
-      const x = (Math.max(rect.left, 0) + Math.min(rect.right, innerWidth)) / 2;
-      const y = (Math.max(rect.top, 0) + Math.min(rect.bottom, innerHeight)) / 2;
+      const { x, y } = position;
       const hits = document.elementsFromPoint(x, y);
       const hit = hits[0];
+      // A labelled floating dialog deliberately covers the surface behind it.
+      const dialog = layout && hit?.closest('[role="dialog"]:is([aria-label], [aria-labelledby])');
+      if (dialog && !dialog.contains(host)) continue;
       const overlapping = hits.some(other => scan.unrelated(host, other)
         && (scan.paintsSurface(scan.styleOf(other)) || scan.paintsPseudo(other) || other.matches(mediaSelector)))
         || transparentLayers.some(({ node: other, bounds }) => scan.unrelated(host, other)
           && x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom);
       const style = scan.styleOf(host);
+      if (layout) {
+        const size = parseFloat(style.fontSize);
+        if (size < 12) layout.small++;
+        layout.smallest = layout.smallest === null ? size : Math.min(layout.smallest, size);
+        if (hit && scan.unrelated(host, hit) && (scan.paintsSurface(scan.styleOf(hit)) || hit.matches(mediaSelector))) layout.obscured++;
+      }
       const background = hit && !scan.unrelated(host, hit) && !overlapping && scan.backdrop(host);
       const textColor = scan.color(style.getPropertyValue('-webkit-text-fill-color') || style.color);
       if (!background || !textColor || style.textShadow !== 'none' || parseFloat(style.getPropertyValue('-webkit-text-stroke-width')) > 0) {
@@ -142,5 +175,5 @@ export async function measureDesignTextContrast(page: Page) {
     result.media = [...scope.querySelectorAll(mediaSelector)]
       .filter(node => scan.visible(node) && scan.inViewport(node.getBoundingClientRect())).length;
     return result;
-  });
+  }, includeLayout);
 }

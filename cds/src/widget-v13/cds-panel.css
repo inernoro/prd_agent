@@ -1,0 +1,296 @@
+/* CDS 操纵面板 —— 无依赖。形态靠根节点的两个 class 切换：
+   （无）= 圆环；.x = 展开成「CDS + 分支名 + 状态」；.open = 面板弹出。
+   阶段写在 data-stage 上，进行中另有 data-live；进度写在 --f（0 到 1）上，圆环弧长和路线图都读它。 */
+.cds{
+  --ink:#f6f6f8; --dim:#b3b6c4; --bg:#17181d; --line:rgba(255,255,255,.16);
+  --tone:#9cc2ff; --f:0;
+  --emph:cubic-bezier(.3,0,0,1); --reel:cubic-bezier(.55,0,.1,1);
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  position:fixed; left:16px; bottom:16px; z-index:2147483000;
+  font:14px/1.5 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; color:var(--ink);
+}
+.cds[data-stage="build_failed"]{--tone:#ff8a80}
+.cds[data-stage="deployed"]{--tone:var(--ink)}
+.cds *{box-sizing:border-box}
+.cds [hidden]{display:none!important}
+.cds button{border:0; padding:0; background:none; color:inherit; font:inherit; cursor:pointer}
+.cds a{color:inherit; text-decoration:none}
+.cds code{font:600 1em var(--mono); color:var(--ink)}
+.cds :focus-visible{outline:2px solid var(--tone); outline-offset:2px}
+
+/* ---------- 入口：圆环 ⇄ 徽章 ---------- */
+.cds-bar{display:flex; align-items:center; gap:8px; font-size:16px}
+.cds-entry{
+  position:relative; isolation:isolate; display:inline-flex; height:2.2em;
+  border:1px solid rgba(255,255,255,.22); border-radius:1.1em; background:var(--bg); box-shadow:0 2px 10px rgba(0,0,0,.3);
+  transition:border-radius .42s var(--emph) .08s, border-color .3s linear, background-color .3s linear;
+}
+.cds.x .cds-entry{border-radius:.65em; transition-delay:0s}
+.cds[data-live] .cds-entry{border-color:color-mix(in srgb, var(--tone) 50%, transparent)}
+/* 失败有自己的样子：描红、底色带红，不会自己收起 */
+.cds[data-stage="build_failed"] .cds-entry{
+  border-color:color-mix(in srgb, var(--tone) 70%, transparent); background:color-mix(in srgb, var(--tone) 12%, var(--bg));
+  animation:cds-shake .45s;
+}
+.cds[data-stage="deployed"] .cds-entry{animation:cds-ripple 1s ease-out}
+/* 收起后是一枚有厚度的旋钮：没有描边，状态是它发出的光 */
+.cds-entry::before{
+  content:""; position:absolute; z-index:-1; inset:-1px; border-radius:inherit;
+  background:radial-gradient(120% 120% at 32% 22%, #363842, #131418 68%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22), inset 0 -1px 1px rgba(0,0,0,.6);
+  transition:opacity .3s linear .2s;
+}
+.cds.x .cds-entry::before{opacity:0; transition-delay:0s}
+.cds[data-live], .cds[data-stage="build_failed"]{--glow:48%}
+.cds:not(.x) .cds-entry{
+  border-color:transparent;
+  box-shadow:0 4px 14px rgba(0,0,0,.5), 0 0 18px color-mix(in srgb, var(--tone) var(--glow, 0%), transparent);
+}
+@keyframes cds-shake{25%{translate:-3px 0} 50%{translate:3px 0} 75%{translate:-2px 0}}
+@keyframes cds-ripple{from{box-shadow:0 0 0 0 rgba(255,255,255,.55)} to{box-shadow:0 0 0 14px rgba(255,255,255,0)}}
+
+/* CDS 本身是按钮：圆环时点它直接打开面板，展开后点它全部收起 */
+.cds-fold{
+  position:relative; flex:none; width:calc(2.2em - 2px); border-radius:inherit; touch-action:none;
+  transition:width .42s var(--emph) .08s, background-color .15s linear;
+}
+.cds.x .cds-fold{                                            /* 展开后 CDS 是一枚独立的键帽，和分支名一眼分得开 */
+  width:2.7em; margin:3px; border-radius:.42em; background:rgba(255,255,255,.11); box-shadow:inset 0 1px 0 rgba(255,255,255,.12), 0 1px 2px rgba(0,0,0,.35);
+  transition:width .42s var(--emph), margin .42s var(--emph), border-radius .42s var(--emph), background-color .15s linear;
+}
+.cds-fold{transition:width .42s var(--emph) .08s, margin .42s var(--emph) .08s, border-radius .42s var(--emph) .08s, background-color .15s linear}
+.cds-fold:hover, .cds.x .cds-fold:hover{background:rgba(255,255,255,.17)}
+.cds-fold:active .cds-ink{scale:.88}
+
+/* 分支名 + 状态：点它开合面板。grid 的 0fr → 1fr 负责把宽度收放，不用量宽度 */
+.cds-more{
+  display:grid; grid-template-columns:0fr; padding-right:0;
+  transition:grid-template-columns .4s var(--reel), padding .4s var(--reel);
+}
+.cds.x .cds-more{grid-template-columns:1fr; padding-right:.8em; transition:grid-template-columns .42s var(--emph) .1s, padding .42s var(--emph) .1s}
+.cds .cds-open{
+  min-width:0; overflow:hidden; display:flex; align-items:center; gap:.5em; white-space:nowrap; font-size:.84em;
+  opacity:0; transition:opacity .16s linear;
+}
+.cds.x .cds-open{opacity:1; transition:opacity .22s linear .24s}
+.cds-open > .cds-ico:first-child{margin-left:.6em; color:var(--dim)}
+.cds-branch{max-width:21em; overflow:hidden; text-overflow:ellipsis; font:500 1em var(--mono); color:#dcdee6}
+.cds-status{
+  display:flex; align-items:center; gap:.45em; max-width:10em; margin-left:.4em; font-weight:600; color:var(--tone);
+  transition:max-width .3s var(--emph), margin .3s var(--emph), opacity .2s linear;
+}
+.cds.open .cds-status{max-width:0; margin-left:-.5em; opacity:0}        /* 面板开着时大标题已经说了，这里让位 */
+.cds-status::before{content:""; flex:none; width:.55em; height:.55em; border-radius:50%; background:currentColor}
+.cds[data-live] .cds-status::before{animation:cds-ping 1.6s ease-out infinite}
+@keyframes cds-ping{from{box-shadow:0 0 0 0 color-mix(in srgb, var(--tone) 65%, transparent)} to{box-shadow:0 0 0 8px transparent}}
+.cds-ico{flex:none; width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round}
+.cds-open .cds-ico{width:1.15em; height:1.15em}
+.cds-chev{color:var(--dim); transition:rotate .25s var(--emph)}
+.cds-open .cds-chev{rotate:180deg}                            /* 面板朝上开，箭头朝上 */
+.cds.open .cds-open .cds-chev{rotate:0deg}
+
+/* 单线字 CDS：三根线，收起时各自卷到圆环上的一段弧（64×34 坐标，圆心 13,17，半径 11.9） */
+.cds-ink{
+  position:absolute; left:calc(.45em - 1px); top:50%; width:3.2em; height:1.7em; margin-top:-.85em; overflow:visible;
+  fill:none; stroke:var(--ink); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round;
+  transition:scale .12s linear, stroke-width .4s var(--emph), translate .42s var(--emph) .08s;
+}
+.cds.x .cds-ink{translate:-.69em 0; transition-delay:0s}       /* 展开后字母居中在键帽里 */
+.cds:not(.x) .cds-ink{stroke-width:3.1}
+.cds-t{
+  stroke-dasharray:25.96 999; stroke-dashoffset:0; stroke-opacity:.2;
+  transition:
+    stroke-dasharray .52s var(--reel) calc(.06s + var(--i)*.035s),
+    stroke-dashoffset .52s var(--reel) calc(.06s + var(--i)*.035s),
+    stroke-opacity .3s linear .8s, stroke .3s linear .8s;
+}
+.cds.x .cds-t{
+  stroke-dasharray:var(--l0) 999; stroke-dashoffset:var(--o0); stroke-opacity:1;
+  transition:
+    stroke-dasharray .52s var(--reel) calc(var(--i)*.035s),
+    stroke-dashoffset .52s var(--reel) calc(var(--i)*.035s),
+    stroke-opacity .1s linear, stroke .1s linear;
+}
+.cds[data-stage="build_failed"]:not(.x) .cds-t{stroke:var(--tone)}
+.cds-t:nth-of-type(1){--i:0; --o0:-95.64; --l0:23.49}
+.cds-t:nth-of-type(2){--i:1; --o0:-63.27; --l0:36.81}
+.cds-t:nth-of-type(3){--i:2; --o0:-55.44; --l0:29.6}
+
+/* 状态弧：入口圆环和面板里的大圆环共用。弧长 = 进度，进行中会转 */
+.cds-arc{
+  stroke:var(--tone); stroke-dasharray:var(--f) 1; transform-origin:13px 17px; transform:rotate(-90deg);
+  transition:opacity .2s linear .6s, stroke-dasharray .6s var(--emph), stroke .3s linear;
+}
+.cds.x .cds-ink .cds-arc{opacity:0; transition:opacity .1s linear}
+.cds:not(.x) .cds-ink .cds-arc{filter:drop-shadow(0 0 2.2px color-mix(in srgb, var(--tone) 80%, transparent))}
+
+/* 黑洞（data-look="hole"，需要 cds-hole.js）。收起的顺序：三根线绕成一圈亮环 → 亮环原地换成渲染出来的那圈光 → 盘向两侧长出来。
+   展开时反过来：盘收回成一圈光 → 换回线 → 线散开成 CDS。WebGL 不可用时根节点没有 .gl，自动退回光环。 */
+.cds-gl{
+  position:absolute; left:-1px; top:-1px; width:2.2em; height:2.2em; border-radius:50%; pointer-events:none;
+  color:var(--hole, var(--tone)); filter:drop-shadow(0 0 .07em color-mix(in srgb, currentColor 55%, transparent));
+  opacity:0; transition:opacity .15s linear .12s;
+}
+.cds[data-stage="deployed"]{--hole:#ffe3bd}                     /* 正常时盘是暖白色 */
+.cds[data-stage="build_failed"]{--hole:#ff4a38}                 /* 失败时用更浓的红，渲染提亮之后仍然是红的 */
+.cds.gl[data-look="hole"]{--glow:40%}
+.cds.gl[data-look="hole"]:not(.x) .cds-gl{opacity:1; transition:opacity .25s linear .5s}
+.cds.gl[data-look="hole"]:not(.x) .cds-ink{stroke-width:1.4; opacity:0; transition:opacity .25s linear .6s, stroke-width .4s var(--emph), translate .42s var(--emph) .08s}
+.cds.gl[data-look="hole"]:not(.x) .cds-t{stroke:color-mix(in srgb, var(--hole, var(--tone)) 60%, #fff); stroke-opacity:1; transition-delay:calc(.06s + var(--i)*.035s), calc(.06s + var(--i)*.035s), 0s, 0s}
+.cds.gl[data-look="hole"]:not(.x) .cds-ink .cds-arc{opacity:0; transition:none}
+.cds.gl[data-look="hole"].x .cds-ink{transition:opacity .12s linear .1s, scale .12s linear, stroke-width .4s var(--emph), translate .42s var(--emph)}
+.cds.gl[data-look="hole"].x .cds-t{transition-delay:calc(.2s + var(--i)*.035s), calc(.2s + var(--i)*.035s), 0s, 0s}
+.cds.gl[data-look="hole"]:not(.x) .cds-entry::before{background:#030305; box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+.cds.gl[data-look="hole"][data-stage="build_failed"]:not(.x) .cds-entry::before{     /* 失败：整枚底座泛红 */
+  background:radial-gradient(circle closest-side, #0a0202 40%, #3a0b08); box-shadow:inset 0 0 0 1px rgba(255,90,70,.35);
+}
+.cds.gl[data-look="hole"][data-stage="build_failed"]{--glow:80%}
+
+/* 失败时收起的入口右上角挂一个红色角标：不靠颜色深浅，一眼就知道出事了 */
+.cds-alert{
+  position:absolute; z-index:1; right:-.28em; top:-.28em; width:1em; height:1em; pointer-events:none;
+  fill:none; stroke:#fff; stroke-width:2.2; stroke-linecap:round; scale:0; transition:scale .15s linear;
+}
+.cds-alert circle{fill:#ff4a38; stroke:#17181d; stroke-width:2}
+.cds[data-stage="build_failed"]:not(.x) .cds-alert{scale:1; transition:scale .45s cubic-bezier(.3,1.6,.5,1) .7s}
+
+/* 另外三种质感，同样写在 data-look 上：不写 = 光环（中空），core = 带一颗内核，solid = 实心珠子。
+   选定一种之后，其余的规则可以删掉。 */
+.cds-core{transform-origin:13px 17px; scale:0; stroke:none; transition:scale .14s linear}
+.cds-core :first-child{fill:var(--tone); transition:fill .3s linear}
+.cds-core :last-child{fill:url(#cds-gloss)}
+.cds[data-look="core"]:not(.x) .cds-core{scale:.42; transition:scale .4s var(--emph) .5s}
+.cds[data-look="solid"]:not(.x) .cds-core{scale:1; transition:scale .45s var(--emph) .45s}
+.cds[data-look="solid"]:not(.x) .cds-ink .cds-arc{opacity:0}
+.cds[data-live]:is([data-look="core"],[data-look="solid"]):not(.x) .cds-core circle{transform-origin:13px 17px; animation:cds-beat 1.6s ease-in-out infinite}
+@keyframes cds-beat{50%{scale:.84}}
+.cds[data-live] .cds-arc{animation:cds-spin 2.2s linear infinite}
+@keyframes cds-spin{to{transform:rotate(270deg)}}
+
+/* 入口右边的主操作：一键登录、刷新 */
+.cds .cds-cta{
+  height:2.2em; padding:0 1em; border:1px solid rgba(0,0,0,.14); border-radius:.65em; background:var(--ink); color:#15161a;
+  font-weight:600; box-shadow:0 2px 10px rgba(0,0,0,.3); animation:cds-in .25s var(--emph);
+}
+.cds-cta:active, .cds-act:active{scale:.96}
+.cds-cta:disabled{opacity:.6; cursor:default}
+@keyframes cds-in{from{opacity:0; translate:-6px 0}}
+
+/* ---------- 面板 ---------- */
+.cds-panel{
+  --ink2:#b6bac8; --ink3:#7f8392; --hair:rgba(255,255,255,.08);
+  position:absolute; left:0; bottom:calc(100% + 10px); width:min(392px, calc(100vw - 32px)); overflow:hidden;
+  border-radius:16px; font-size:13.5px; line-height:1.5;
+  background:linear-gradient(180deg, rgba(36,37,45,.93), rgba(20,21,26,.95));
+  -webkit-backdrop-filter:blur(22px) saturate(1.5); backdrop-filter:blur(22px) saturate(1.5);
+  box-shadow:0 0 0 1px rgba(255,255,255,.1), inset 0 1px 0 rgba(255,255,255,.09), 0 28px 64px -14px rgba(0,0,0,.75), 0 8px 20px rgba(0,0,0,.35);
+  opacity:0; visibility:hidden; transform:translateY(8px) scale(.97); transform-origin:0 100%;
+  transition:opacity .16s linear, transform .24s var(--emph), visibility 0s .24s;
+}
+.cds.open .cds-panel{opacity:1; visibility:visible; transform:none; transition-delay:0s}
+.cds.open .cds-panel > *{animation:cds-rise .4s var(--emph) both}
+.cds.open .cds-panel > :nth-child(2){animation-delay:.05s}
+.cds.open .cds-panel > :nth-child(3){animation-delay:.1s}
+@keyframes cds-rise{from{opacity:0; translate:0 8px}}
+/* 入口可以拖到四个角：在上半边时面板朝下开，在右半边时面板靠右对齐 */
+.cds[data-v="top"] .cds-panel{top:calc(100% + 10px); bottom:auto; transform-origin:0 0}
+.cds[data-h="right"] .cds-panel{left:auto; right:0}
+.cds[data-v="top"] .cds-open .cds-chev{rotate:0deg}
+.cds[data-v="top"].open .cds-open .cds-chev{rotate:180deg}
+.cds-panel > *{padding:12px 18px}
+.cds-panel > * + *{border-top:1px solid var(--hair)}
+.cds-panel p{margin:0}
+.cds-panel code{padding:1.5px 6px; border-radius:5px; background:rgba(255,255,255,.1); font:600 12px/1.5 var(--mono); white-space:nowrap}
+
+/* 第一块：现在怎么样了。标记是和入口同一个黑洞，状态色从它身上漫出来 */
+.cds-now{position:relative; display:grid; gap:14px; padding-top:18px; padding-bottom:16px}
+.cds-now::before{
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(85% 130% at 10% 0, color-mix(in srgb, var(--tone) 17%, transparent), transparent 62%);
+}
+.cds-now > *{position:relative}
+.cds-hero{display:grid; grid-template-columns:52px 1fr auto; column-gap:14px; align-items:center}
+.cds-mark{
+  grid-row:1/4; align-self:start; position:relative; width:52px; height:52px; border-radius:50%; background:#040406;
+  color:var(--hole, var(--tone)); box-shadow:0 0 0 1px rgba(255,255,255,.1), 0 0 24px color-mix(in srgb, var(--tone) 32%, transparent);
+}
+.cds-mark canvas{display:block; width:100%; height:100%; border-radius:50%}
+.cds:not(.gl) .cds-mark{box-shadow:inset 0 0 0 3px var(--tone)}
+.cds-badge{position:absolute; right:-4px; bottom:-4px; width:21px; height:21px; fill:none; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round}
+.cds-badge circle{fill:var(--tone); stroke:#1d1e24; stroke-width:2; transition:fill .3s linear}
+.cds[data-stage="deployed"] .cds-badge circle{fill:#8fe0aa}
+.cds-badge path{stroke:#15161a; opacity:0; transform-origin:9px 9px}
+.cds[data-stage="deployed"] .cds-ok, .cds[data-stage="build_failed"] .cds-bad, .cds:is([data-live],[data-stage="pushed"]) .cds-spin{opacity:1}
+.cds[data-live] .cds-spin{animation:cds-turn .9s linear infinite}
+@keyframes cds-turn{to{rotate:360deg}}
+.cds-head{font-size:18px; font-weight:650; line-height:1.35; letter-spacing:.01em}
+.cds-time{padding:2px 8px; border-radius:99px; background:rgba(255,255,255,.08); font:500 12px/1.5 var(--mono); font-variant-numeric:tabular-nums; color:var(--ink2)}
+.cds-sub{grid-column:2/4; margin-top:3px; color:var(--ink2)}
+.cds-msg{grid-column:2/4; margin-top:5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; color:var(--ink3)}
+:is(.cds-time, .cds-msg):empty{display:none}
+
+/* 轨道：左边是正在运行的提交，右边是目标提交，中间三段是新提交要走的路 */
+.cds-rail{
+  display:grid; grid-template-columns:auto 1fr auto; column-gap:12px; padding:11px 13px 9px;
+  border-radius:12px; background:rgba(0,0,0,.24); box-shadow:inset 0 0 0 1px var(--hair), inset 0 1px 3px rgba(0,0,0,.3);
+}
+.cds-end{display:grid; grid-template-rows:16px 24px; row-gap:2px; align-items:center}
+.cds-end:last-child{justify-items:end}
+.cds-end small, .cds-segs{font-size:11.5px; line-height:16px; color:var(--ink3)}
+.cds-segs{display:flex; gap:5px; margin:18px 0 0; padding:0; list-style:none; text-align:center}
+.cds-segs li{flex:1; display:grid; grid-template-rows:24px 16px; align-items:center; transition:color .3s linear}
+.cds-segs li::before{content:""; height:5px; border-radius:3px; background:rgba(255,255,255,.13); transition:background-color .35s linear}
+.cds-segs .done{color:var(--ink2)}
+.cds-segs .done::before{background:var(--ink)}
+.cds-segs .now{color:var(--ink)}
+.cds-segs .now::before{background:var(--tone)}
+.cds[data-live] .cds-segs .now::before{                        /* 正在走的这一段有光流过去 */
+  background:linear-gradient(90deg, color-mix(in srgb, var(--tone) 32%, transparent) 30%, var(--tone) 50%, color-mix(in srgb, var(--tone) 32%, transparent) 70%) 50% 0/300% 100%;
+  animation:cds-flow 1.5s linear infinite;
+}
+@keyframes cds-flow{from{background-position:100% 0} to{background-position:0 0}}
+.cds[data-stage="build_failed"] .cds-segs .now{color:var(--tone); font-weight:600}
+.cds-rail.confirming .cds-end:last-child code{animation:cds-ping 1.6s ease-out infinite}
+
+.cds .cds-act{
+  justify-self:start; display:inline-flex; align-items:center; gap:8px; height:34px; padding:0 11px 0 13px; border-radius:9px;
+  background:color-mix(in srgb, var(--tone) 15%, transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--tone) 36%, transparent);
+  color:color-mix(in srgb, var(--tone) 72%, #fff); font-size:13px; font-weight:600; transition:background-color .15s linear;
+}
+.cds .cds-act:hover{background:color-mix(in srgb, var(--tone) 25%, transparent)}
+.cds .cds-fresh, .cds .cds-fresh:hover{padding:0 14px; background:var(--ink); box-shadow:0 1px 2px rgba(0,0,0,.4); color:#15161a}
+.cds-act .cds-ico{width:14px; height:14px; transition:translate .2s var(--emph)}
+.cds-act:hover .cds-ico{translate:2px -2px}
+
+/* 第二、三块：一行一件事，像菜单 */
+.cds-links, .cds-foot{display:grid; gap:2px; padding-top:9px; padding-bottom:9px}
+.cds-scope{display:flex; align-items:center; justify-content:space-between; min-height:30px; padding-bottom:5px}
+.cds-seg{display:inline-flex; padding:2px; border-radius:8px; background:rgba(0,0,0,.3); box-shadow:inset 0 0 0 1px var(--hair); font-size:12.5px}
+.cds .cds-seg button{padding:3px 10px; border-radius:6px; color:var(--ink2)}
+.cds .cds-seg [aria-pressed="true"]{background:rgba(255,255,255,.14); box-shadow:inset 0 1px 0 rgba(255,255,255,.1), 0 1px 2px rgba(0,0,0,.4); color:var(--ink)}
+.cds-row{
+  display:flex; align-items:center; gap:11px; height:36px; margin:0 -8px; padding:0 8px; border-radius:8px;
+  list-style:none; cursor:pointer; transition:background-color .12s linear;
+}
+.cds-row::-webkit-details-marker{display:none}
+.cds-row:hover{background:rgba(255,255,255,.07)}
+.cds-row > span{flex:1}
+.cds-row > .cds-ico:first-child{color:var(--ink2)}
+.cds-row > .cds-ico:last-child{width:14px; height:14px; color:var(--ink3); transition:translate .2s var(--emph), rotate .25s var(--emph), color .15s linear}
+.cds-row:hover > .cds-ico:last-child{color:var(--ink)}
+a.cds-row:hover > .cds-ico:last-child{translate:2px -2px}
+.cds-foot details[open] .cds-chev{rotate:180deg}
+.cds-log{
+  max-height:9.6em; margin:4px 0 6px; padding:10px 12px; overflow:auto; border-radius:9px;
+  background:rgba(0,0,0,.3); box-shadow:inset 0 0 0 1px var(--hair); font:12px/1.6 var(--mono); color:var(--ink2); white-space:pre-wrap;
+}
+.cds-acts{display:flex; gap:8px; margin:4px 0 6px}
+.cds .cds-acts button{height:32px; padding:0 12px; border-radius:8px; background:rgba(255,255,255,.08); box-shadow:inset 0 0 0 1px var(--hair); font-size:13px}
+.cds .cds-acts button:hover{background:rgba(255,255,255,.14)}
+.cds .cds-acts button:active{scale:.96}
+.cds .cds-acts [data-sure]{background:color-mix(in srgb, #ff8a80 20%, transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb, #ff8a80 45%, transparent); color:#ffb0a8}
+
+/* 系统开了"减少动态效果"时：只停掉循环和一次性动画，形态切换的过渡保留 */
+@media (prefers-reduced-motion:reduce){
+  .cds *, .cds *::before, .cds *::after{animation:none!important}
+}

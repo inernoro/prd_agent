@@ -11,7 +11,8 @@ import {
 import type { AcceptanceReportDraft, AcceptanceTask, AcceptanceTemplate } from '../../web/src/lib/acceptance-api';
 import { AcceptanceTemplateEditor, newAcceptanceCase } from '../../web/src/pages/reports/AcceptanceTemplateEditor';
 import { AcceptanceResultEditor, acceptanceSubmissionProblem, initialAcceptanceSubmission, preparedAcceptanceSubmission } from '../../web/src/pages/reports/AcceptanceResultEditor';
-import { AcceptanceNavigation, AcceptanceSummaryCard, acceptanceLeaseIsInvalid, mergeAcceptanceRenewal } from '../../web/src/pages/reports/AcceptanceWorkspace';
+import { AcceptanceSummaryCard, acceptanceLeaseIsInvalid, mergeAcceptanceRenewal } from '../../web/src/pages/reports/AcceptanceWorkspace';
+import { InspectionStart, InspectionTabs, inspectionStage } from '../../web/src/components/reports/InspectionHeader';
 import { ApiError } from '../../web/src/lib/api';
 
 const testCase = {
@@ -126,17 +127,37 @@ describe('验收中心接线和结论语义', () => {
       expect(acceptanceLeaseIsInvalid(new ApiError(status, { error: code }, ''))).toBe(true);
     }
   });
-  it('现有 reports shell 内导航四视图且 report 深链仍优先', () => {
-    const html = render(createElement(AcceptanceNavigation, { view: 'templates', onChange: () => {} }));
-    for (const label of ['测试清单', '执行任务', '历史矩阵', '验收报告']) expect(html).toContain(label);
-    expect(pageSource).toContain('<AcceptanceNavigation'); expect(pageSource).toContain('<AcceptanceWorkspace');
+  it('验收报告页不再挂四页签，巡检从工具栏一个入口进去，report 深链仍优先', () => {
+    expect(pageSource).not.toContain('验收中心导航');
+    expect(pageSource).toContain("onClick={() => changeCenterView('templates')}"); expect(pageSource).toContain('<AcceptanceWorkspace');
+    expect(pageSource).toContain("onBack={() => changeCenterView('reports')}");
     expect(pageSource).toContain('getReport(reportParam)');
     expect(pageSource).toContain("const selected = centerView === 'reports' && selectedReport");
-    expect(pageSource).toContain('{selected ? (');
+    expect(pageSource).toContain('{selected ? <ReportViewer');
     expect(pageSource).not.toContain("centerView === 'reports' && state.status === 'ok' && selected");
     expect(acceptanceView('tasks', 'report-1')).toBe('reports');
     expect(acceptanceView('tasks')).toBe('tasks');
     expect(acceptanceView('unknown')).toBe('reports');
+  });
+
+  it('没有数据时三个视图只落到同一张起步页；没跑过检查不给空的对比页', () => {
+    for (const view of ['templates', 'tasks', 'matrix'] as const) {
+      expect(inspectionStage(view, { templates: 0, tasks: 0 })).toBe('start');
+      expect(inspectionStage(view, { templates: 0, tasks: 0, editing: true })).toBe('templates');
+      expect(inspectionStage(view, { templates: 1, tasks: 2 })).toBe(view);
+    }
+    expect(inspectionStage('matrix', { templates: 1, tasks: 0 })).toBe('tasks');
+    expect(inspectionStage('tasks', { templates: 0, tasks: 0, taskId: 'deep-link' }), '任务深链不能被起步页盖住').toBe('tasks');
+    // 只有真读到结果才能说「没有」：读取中、读取失败都不得落到起步页。
+    expect(workspaceSource).toContain("{loaded && stage === 'start' ?");
+  });
+
+  it('起步页讲清用途、三步和与验收报告的区别；没有检查记录时步骤里不出现历次对比', () => {
+    const start = render(createElement(InspectionStart, null, createElement('button', null, '新建功能清单')));
+    for (const text of ['功能清单', '每轮检查', '历次对比', '这一次改动做好了没有', '老功能现在还能不能用', '新建功能清单']) expect(start).toContain(text);
+    const tabs = (tasks: number) => render(createElement(InspectionTabs, { view: 'templates', counts: { templates: 1, tasks }, onChange: () => {} }));
+    expect(tabs(0)).not.toContain('历次对比');
+    expect(tabs(3)).toContain('历次对比');
   });
 
   it('深链携带项目/任务/case，矩阵格子直达实际执行项', () => {

@@ -103,7 +103,7 @@ export function ReviewAgentSubmitPage() {
             value={title}
             onChange={e => setTitle(e.target.value)}
             placeholder="输入方案标题（如：用户反馈模块 v2.0）"
-            className="w-full bg-token-nested border border-token-subtle rounded-lg px-4 py-3 text-token-primary placeholder-white/30 focus:outline-none focus:border-indigo-500/50 focus:bg-token-nested transition-colors"
+            className="w-full bg-token-nested border border-token-subtle rounded-lg px-4 py-3 text-token-primary placeholder:text-token-muted focus:outline-none focus:border-[var(--border-default)] focus:bg-token-nested transition-colors"
             disabled={isLoading}
           />
         </div>

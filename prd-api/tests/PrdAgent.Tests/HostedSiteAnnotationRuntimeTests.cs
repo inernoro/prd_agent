@@ -1,4 +1,5 @@
 using System.Text;
+using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services;
 using Xunit;
 
@@ -17,6 +18,37 @@ public class HostedSiteAnnotationRuntimeTests
         Assert.True(second.IndexOf("data-map-annotations", StringComparison.Ordinal)
             < second.IndexOf("</body>", StringComparison.Ordinal));
         Assert.Equal(html, HostedSiteAnnotationRuntime.Strip(second));
+    }
+
+    [Fact]
+    public void VerifiedPackageReaderKeepsTheOriginalPolicyAndRelativeAssets()
+    {
+        var paths = new[] { "index.html", "assets/site.css", "assets/site.js" };
+        const string source = """
+            <!doctype html><html><head><link rel="stylesheet" href="assets/site.css"></head>
+            <body><main>原始正文</main><script src="assets/site.js"></script></body></html>
+            """;
+        var verified = HostedSiteRevisionRules.HardenVerifiedPackageHtml(source, paths);
+
+        var reader = HostedSiteAnnotationRuntime.PrepareVerifiedPackageReader(verified, paths);
+
+        Assert.NotNull(reader);
+        Assert.Contains("assets/site.css", reader, StringComparison.Ordinal);
+        Assert.Contains("assets/site.js", reader, StringComparison.Ordinal);
+        Assert.Contains("data-map-annotations", reader, StringComparison.Ordinal);
+        Assert.Equal(verified, HostedSiteAnnotationRuntime.Strip(reader));
+    }
+
+    [Fact]
+    public void ReaderDoesNotAlterDeclarativeOrCustomPolicies()
+    {
+        const string source = "<!doctype html><html><head></head><body><main>正文</main></body></html>";
+        var declarative = HostedSiteRevisionRules.HardenGeneratedHtml(source);
+        var interactive = HostedSiteRevisionRules.HardenVerifiedPackageHtml(source, ["index.html"]);
+        var custom = interactive.Replace("connect-src 'none'", "connect-src 'self'", StringComparison.Ordinal);
+
+        Assert.Null(HostedSiteAnnotationRuntime.PrepareVerifiedPackageReader(declarative, ["index.html"]));
+        Assert.Null(HostedSiteAnnotationRuntime.PrepareVerifiedPackageReader(custom, ["index.html"]));
     }
 
     [Fact]

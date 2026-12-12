@@ -1,7 +1,4 @@
-import { GROUP_MODE_LABELS, type GroupMode } from './siteGrouping';
-
 export interface HeadlineInput {
-  mode: GroupMode;
   /** 当前看的是哪一批：文件夹名 / 分组名 / 来源名；全部时传 null */
   scopeLabel?: string | null;
   /** 服务端口径的空间总数 */
@@ -18,32 +15,35 @@ export interface HeadlineInput {
 }
 
 export interface HeadlineView {
-  /** 第一行主句：现在按什么组织、看的是哪一批 */
+  /** 大标题：看的是哪一批。按什么组织已经写在旁边的分段控件上，不在标题里重复 */
   lead: string;
   /** 第二段统计：总数 + 新增 + 筛选后条数 */
   stats: string;
 }
 
 /**
- * 主控台列表上方的结论行（设计稿屏 1·A：「按时间 · 本周  184 个站点 · 最近 7 天 12 个新增」）。
+ * 主控台列表上方的结论行：大标题是看的哪一批，副标题是数字。
  *
  * 一条纪律：**分页没取完就不报「最近 N 天新增」**。
  * 列表一次只拉 200 条，若服务端总数更多，本地数出来的新增数只是这 200 条里的，
  * 说出来就是把局部当全局。宁可少说一句，也不给一个看着精确其实错的数
  * （`.claude/rules/no-rootless-tree.md`）。
+ * 同理，没取完时要说清列表只有前多少个，筛选也只在这些里面找。
  */
 export function buildLibraryHeadline(input: HeadlineInput): HeadlineView {
   const days = input.recentDays ?? 7;
-  const scope = input.scopeLabel?.trim() || '全部';
-  const lead = `${GROUP_MODE_LABELS[input.mode]} · ${scope}`;
+  const lead = input.scopeLabel?.trim() || '全部网页';
 
   const parts = [`${input.total.toLocaleString()} 个站点`];
   // loaded >= total 才代表「手里这批就是全部」，此时本地统计才等于全局统计
   if (input.loaded >= input.total && input.recentCount > 0) {
     parts.push(`最近 ${days} 天 ${input.recentCount.toLocaleString()} 个新增`);
   }
+  const partial = input.loaded < input.total;
   if (input.filtered) {
-    parts.push(`当前筛出 ${input.shown.toLocaleString()} 个`);
+    parts.push(`${partial ? `在前 ${input.loaded.toLocaleString()} 个里` : '当前'}筛出 ${input.shown.toLocaleString()} 个`);
+  } else if (partial) {
+    parts.push(`只显示前 ${input.loaded.toLocaleString()} 个，其余请搜索`);
   }
   return { lead, stats: parts.join(' · ') };
 }

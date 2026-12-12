@@ -1,0 +1,44 @@
+/* 工程规划首屏和等待骨架的共用布局。 */
+.cds-workspace.ep-workspace:not(:where(.dw-workspace)) {
+  --ep-workspace-gap: 16px;
+  padding: max(0px, calc(32px - var(--cds-main-pt, 0px))) max(0px, calc(32px - var(--cds-main-px, 0px)))
+    16px max(0px, calc(50px - var(--cds-main-px, 0px)));
+  gap: var(--ep-workspace-gap);
+}
+@media (max-width: 1060px) {
+  .cds-workspace.ep-workspace:not(:where(.dw-workspace)) { padding-inline: max(0px, calc(24px - var(--cds-main-px, 0px))); }
+}
+
+.ep-workspace .ep-workhead.ep-workhead--v1 {
+  display: grid; grid-template-columns: auto minmax(110px, 160px) auto minmax(0, 1fr);
+  align-items: center; column-gap: 10px; height: 42px; min-height: 42px; padding: 0; border-bottom: 0;
+}
+.ep-workhead--v1 > * { min-width: 0; }
+.ep-workspace .ep-workhead--v1 .ep-level-tabs {
+  align-self: center; display: flex; align-items: stretch; gap: 2px; padding: 2px;
+  border: 1px solid hsl(var(--hairline)); border-radius: 9px; background: hsl(var(--muted));
+}
+.ep-workspace .ep-workhead--v1 .ep-page-actions {
+  display: flex; align-items: center; justify-content: end; flex-wrap: nowrap; gap: 8px;
+  width: 100%; margin-left: 0;
+}
+.ep-workspace .ep-contextbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 42px; min-width: 0;
+  padding: 0; border-bottom: 1px solid hsl(var(--hairline)); }
+.ep-debt-scope { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.pt { display: grid; gap: 10px; min-width: 0; }
+.pt-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-height: 32px; }
+[data-planning-skeleton] { gap: var(--ep-workspace-gap); }
+
+@media (max-width: 680px) {
+  .cds-workspace.ep-workspace:not(:where(.dw-workspace)) {
+    --ep-workspace-gap: 12px;
+    padding: max(0px, calc(16px - var(--cds-main-pt, 0px))) max(0px, calc(16px - var(--cds-main-px, 0px))) 18px;
+  }
+  .ep-workspace .ep-workhead.ep-workhead--v1 { height: auto; display: flex; flex-wrap: wrap; gap: 8px 10px; }
+  .ep-workspace .ep-workhead--v1 .ep-project-picker { flex: 1 1 0; min-width: 0; max-width: none; }
+  .ep-workspace .ep-workhead--v1 .ep-level-tabs { flex: 1 1 100%; }
+  .ep-workspace .ep-workhead--v1 .ep-page-actions { flex: 1 1 100%; justify-content: start; }
+  .ep-workspace .ep-contextbar { height: auto; flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 0 8px; }
+  [data-planning-skeleton] :is(.ep-project-picker, .ep-page-actions) > .cds-loading-skeleton-panel { height: 2.25rem; }
+  [data-planning-skeleton] .ep-level-tabs > .cds-loading-skeleton-panel { flex: 1; }
+}

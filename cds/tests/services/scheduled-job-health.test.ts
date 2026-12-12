@@ -6,7 +6,7 @@ import http from 'node:http';
 import { StateService } from '../../src/services/state.js';
 import { ScheduledJobService, type ScheduledJobReleasePort } from '../../src/services/scheduled-job-service.js';
 import { observeScheduledJobs, validateJobReports } from '../../src/services/scheduled-job-health.js';
-import { buildOverview, groupKeyOf, taskHealthTone } from '../../web/src/lib/task-schedule-view.js';
+import { groupKeyOf, taskHealthTone } from '../../web/src/lib/task-schedule-view.js';
 import type { ScheduledJob, ScheduledJobRun, IShellExecutor } from '../../src/types.js';
 
 const release: ScheduledJobReleasePort = {
@@ -79,11 +79,11 @@ describe('自动化任务健康与安全恢复', () => {
     await service.tick(); expect(shell.exec).not.toHaveBeenCalled();
     expect(state.getScheduledJob(row.id)!.lastScheduledRun?.failureKind).toBe('missed');
     const manual = await service.runJob(row.id, 'manual'); expect(manual.status).toBe('success');
+    expect(Object.values(state.getScheduledJob(row.id)!.dailyStats!)).toEqual([{ success: 1, failed: 1, skipped: 0 }]);
     expect(service.health(state.getScheduledJob(row.id)!).state).toBe('missed');
     expect(events.some(e => e.type === 'scheduled-job.unhealthy')).toBe(true);
     const projected = { ...state.getScheduledJob(row.id)!, health: service.health(state.getScheduledJob(row.id)!) };
     expect(groupKeyOf(projected as any, Date.now())).toBe('attention');
-    expect(buildOverview([projected as any], [manual] as any, Date.now()).state).toBe('failing');
   });
   it('手动成功和普通编辑都不能替停摆任务重新安排时钟', async () => {
     const row = job({ nextRunAt: null });
@@ -110,7 +110,9 @@ describe('自动化任务健康与安全恢复', () => {
     for (let i = 0; i < 6; i++) job({ id: `simultaneous-${i}`, schedule: { type: 'interval', intervalMinutes: 60 }, timeoutSeconds: 600 });
     const pending = service.tick();
     try {
-      await vi.waitFor(() => expect(shell.exec).toHaveBeenCalledTimes(6), { timeout: 500, interval: 5 });
+      // Claims are persisted before execution. Their disk latency on a busy runner
+      // is independent of the simulated scheduling grace period.
+      await vi.waitFor(() => expect(shell.exec).toHaveBeenCalledTimes(6), { timeout: 3_000, interval: 10 });
       await service.tick(); expect(shell.exec).toHaveBeenCalledTimes(6);
       vi.setSystemTime(startedAt + 180_000); finish(); await pending;
       expect(state.listScheduledJobRuns()).toHaveLength(6);

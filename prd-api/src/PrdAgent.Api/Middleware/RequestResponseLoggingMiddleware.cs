@@ -103,6 +103,8 @@ public class RequestResponseLoggingMiddleware
         // （`cross-project-isolation.md` 通道 4），等于把一个用户的私人产物摊给了所有分支。
         // 诊断能力不受影响：这条链路自己有 design run 与 infra agent 事件两份记录。
         "/api/design-artifacts/runtime",
+        // 快速创作补充要求和稿件原话只保存在所属任务记录，不能进入跨预览共用的诊断日志。
+        "/api/quick-creation/runs",
     };
 
     /// <summary>
@@ -206,9 +208,6 @@ public class RequestResponseLoggingMiddleware
             // 日志预览接口自身不记录（避免自引用）
             else if (path.Contains("/logs/preview", StringComparison.OrdinalIgnoreCase))
                 shouldPersistApiLog = false;
-            // 桌面在线状态相关
-            else if (path.Contains("/desktop-presence", StringComparison.OrdinalIgnoreCase))
-                shouldPersistApiLog = false;
         }
 
         // 请求体也要一起挡。只挡响应是半个补丁：PKCE verifier、授权码这些都在**请求**里，
@@ -282,7 +281,6 @@ public class RequestResponseLoggingMiddleware
                             responseBodyText: null);
                     }
 
-                    await TryUpdateDesktopPresenceAsync(context, requestId, sw.ElapsedMilliseconds);
                     WriteSummaryLog(
                         context.Response.StatusCode,
                         sw.ElapsedMilliseconds,
@@ -352,8 +350,6 @@ public class RequestResponseLoggingMiddleware
                         ctx: finalCtx,
                         responseBodyText: carriesCredential ? null : responseBody);
                 }
-
-                await TryUpdateDesktopPresenceAsync(context, requestId, sw.ElapsedMilliseconds);
 
                 WriteSummaryLog(
                     statusCode,
@@ -1075,73 +1071,6 @@ public class RequestResponseLoggingMiddleware
     {
         // bash: close ', escape single quote, reopen
         return (s ?? string.Empty).Replace("'", "'\\''");
-    }
-
-    private static string PresenceKey(string userId, string clientId) => $"desktop:presence:{userId}:{clientId}";
-    private static readonly TimeSpan PresenceTtl = TimeSpan.FromSeconds(90);
-    private const int MaxRecentRequests = 50;
-
-    private async Task TryUpdateDesktopPresenceAsync(HttpContext context, string requestId, long durationMs)
-    {
-        try
-        {
-            var clientType = (context.Request.Headers["X-Client"].ToString() ?? "").Trim();
-            if (!clientType.Equals("desktop", StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            var userId = context.User?.FindFirst("sub")?.Value ?? "anonymous";
-            var clientId = (context.Request.Headers["X-Client-Id"].ToString() ?? "").Trim();
-            if (string.IsNullOrWhiteSpace(clientId)) clientId = "unknown";
-
-            var key = PresenceKey(userId, clientId);
-            var now = DateTime.UtcNow;
-
-            var entry = await _cache.GetAsync<DesktopPresenceEntry>(key)
-                        ?? new DesktopPresenceEntry
-                        {
-                            UserId = userId,
-                            ClientId = clientId,
-                            ClientType = "desktop",
-                            LastSeenAt = now
-                        };
-
-            entry.LastSeenAt = now;
-            entry.ClientType = "desktop";
-
-            var logTarget = ProjectLogTarget(context.Request);
-            var path = logTarget.Path;
-            // 心跳不计入最近请求（避免刷屏）
-            var isHeartbeat = path.StartsWith("/api/v1/desktop/presence/heartbeat", StringComparison.OrdinalIgnoreCase);
-
-            if (!isHeartbeat)
-            {
-                var record = new DesktopRequestRecord
-                {
-                    At = now,
-                    RequestId = requestId,
-                    Method = context.Request.Method,
-                    Path = path,
-                    Query = string.IsNullOrEmpty(logTarget.Query) ? null : logTarget.Query,
-                    StatusCode = context.Response.StatusCode,
-                    DurationMs = durationMs
-                };
-
-                entry.LastRequest = record;
-                entry.RecentRequests.Insert(0, record);
-                if (entry.RecentRequests.Count > MaxRecentRequests)
-                {
-                    entry.RecentRequests = entry.RecentRequests.Take(MaxRecentRequests).ToList();
-                }
-            }
-
-            await _cache.SetAsync(key, entry, PresenceTtl);
-        }
-        catch
-        {
-            // presence 更新失败不影响业务请求
-        }
     }
 }
 

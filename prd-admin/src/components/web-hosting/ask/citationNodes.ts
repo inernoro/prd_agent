@@ -10,13 +10,11 @@ export function excerptText(node: CitationNode): string {
   if (node.properties?.dataFootnoteBackref !== undefined) return '';
   if (node.type === 'text') return node.value ?? '';
   if (node.tagName === 'br') return '\n';
-  const text = node.children?.map(excerptText).join('') ?? '';
-  return text + (['p', 'li', 'blockquote'].includes(node.tagName ?? '') ? '\n' : '');
-}
-
-export function compactExcerpt(text: string): string {
-  const characters = Array.from(text.replace(/\s+/g, ' ').trim());
-  return characters.length > 160 ? `${characters.slice(0, 160).join('')}…` : characters.join('');
+  const text = node.children?.map((child, index, children) =>
+    // Markdown 的换行同时生成 br 和换行文本，拼回原文时只保留一个。
+    child.tagName === 'br' && children[index + 1]?.value?.startsWith('\n') ? '' : excerptText(child),
+  ).join('') ?? '';
+  return text + (['p', 'li', 'blockquote'].includes(node.tagName ?? '') ? '\n\n' : '');
 }
 
 export function backReferences(node: CitationNode): string[] {

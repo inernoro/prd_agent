@@ -1,3 +1,4 @@
+import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -56,7 +57,6 @@ import { ProjectListSkeleton } from '@/components/skeletons/PageSkeletons';
 import { ProjectInventorySections } from '@/components/project/ProjectInventorySections';
 import { INITIAL_PROJECT_SELECTION, ProjectInventoryHeader, projectEnvironmentNames, selectInventoryProjects, type ProjectEnvironmentStatus, type ProjectEnvironmentTarget, type ProjectInventorySelection } from '@/components/project/ProjectInventoryHeader';
 import { Button } from '@/components/ui/button';
-import { AgentKeyPanel } from '@/components/project/AgentKeyPanel';
 import { DropdownDivider, DropdownItem, DropdownMenu } from '@/components/ui/dropdown-menu';
 import {
   Dialog,
@@ -439,6 +439,7 @@ export function ProjectListPage(): JSX.Element {
   const events = useCdsEvents();
   const navigate = useNavigate();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const refreshVersion = useRef(0);
   const lastKnownGoodProjectsRef = useRef<ProjectSummary[]>([]);
   const [toast, setToast] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -455,8 +456,6 @@ export function ProjectListPage(): JSX.Element {
   const [cloneTarget, setCloneTarget] = useState<ProjectSummary | null>(null);
   // Phase 8 — clone 完成后的 env 配置弹窗:必填项强制让用户感知,配完跳分支页
   const [envSetupTarget, setEnvSetupTarget] = useState<ProjectSummary | null>(null);
-  const [agentKeyProject, setAgentKeyProject] = useState<ProjectSummary | null>(null);
-  const [globalAgentKeyOpen, setGlobalAgentKeyOpen] = useState(false);
   const [monitoringOpen, setMonitoringOpen] = useState(false);
   const [legacyDialogOpen, setLegacyDialogOpen] = useState(false);
   const [pendingImportOpen, setPendingImportOpen] = useState(false);
@@ -567,33 +566,38 @@ export function ProjectListPage(): JSX.Element {
   }, []);
 
   const refresh = useCallback(async (showLoading = false) => {
+    const version = ++refreshVersion.current;
     if (showLoading) setState((previous) => previous.status === 'ok' ? previous : { status: 'loading' });
     try {
       const projectsRes = await apiRequest<ProjectsResponse>('/api/projects');
+      if (version !== refreshVersion.current) return;
       const nextProjects = projectsRes.projects || [];
       const lastKnownGood = lastKnownGoodProjectsRef.current;
       const canManageProjects = projectsRes.canManageProjects !== false;
-      const legacyRes = canManageProjects
-        ? await apiRequest<LegacyCleanupStatus>('/api/legacy-cleanup/status').catch(() => null)
-        : null;
       if (nextProjects.length > 0 || !canManageProjects) {
         lastKnownGoodProjectsRef.current = nextProjects;
       }
       const suspiciousEmpty =
         canManageProjects && nextProjects.length === 0 &&
         ((projectsRes.total || 0) > 0 || lastKnownGood.length > 0);
-      setState({
+      setState(previous => ({
         status: 'ok',
         projects: suspiciousEmpty ? lastKnownGood : nextProjects,
-        legacy: legacyRes,
+        legacy: canManageProjects && previous.status === 'ok' ? previous.legacy : null,
         canManageProjects,
-      });
+      }));
       if (!suspiciousEmpty) setLastRefreshedAt(new Date().toISOString());
       if (suspiciousEmpty) {
         setToast('项目列表返回可疑空结果，已保留上一次有效列表');
       }
-      if (canManageProjects) void loadPendingImports();
+      if (!canManageProjects) return;
+      void loadPendingImports();
+      const legacy = await apiRequest<LegacyCleanupStatus>('/api/legacy-cleanup/status').catch(() => null);
+      if (version !== refreshVersion.current) return;
+      setState(previous => previous.status === 'ok' && previous.canManageProjects && previous.legacy !== legacy
+        ? { ...previous, legacy } : previous);
     } catch (err) {
+      if (version !== refreshVersion.current) return;
       const message = err instanceof ApiError ? err.message : String(err);
       setState({ status: 'error', message });
     }
@@ -620,6 +624,7 @@ export function ProjectListPage(): JSX.Element {
 
   useEffect(() => {
     void refresh(true);
+    return () => { refreshVersion.current++; };
   }, [refresh]);
 
   useEffect(() => {
@@ -681,6 +686,7 @@ export function ProjectListPage(): JSX.Element {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  useExperienceReady('projects', 'projects', state.status === 'ok', state.status === 'error');
   const projects = state.status === 'ok' ? state.projects : [];
   const canManageProjects = state.status === 'ok' && state.canManageProjects;
   const showProjectCreator = state.status === 'ok' ? state.canManageProjects : canShowProjectActions;
@@ -701,7 +707,7 @@ export function ProjectListPage(): JSX.Element {
         onCopyName={() => void copyProjectName(project)}
         environments={environmentStatus === 'ready' ? projectEnvironmentNames(project.id, environmentTargets) : undefined}
         onClone={() => setCloneTarget(project)}
-        onAgentKeys={() => setAgentKeyProject(project)}
+        onAgentKeys={() => navigate(`/cds-settings?project=${encodeURIComponent(project.id)}#access-keys`)}
         onAgentSessions={() => navigate(`/agent-requests/${encodeURIComponent(project.id)}`)}
         onDelete={() => setDeleteTarget(project)}
         onTogglePause={() => (project.paused ? void applyPause(project, false) : setPauseTarget(project))}
@@ -872,7 +878,7 @@ export function ProjectListPage(): JSX.Element {
           targets={environmentTargets} environmentStatus={environmentStatus} canManageProjects={canManageProjects}
           importOpen={repositoryImportOpen} onImport={() => setRepositoryImportOpen(open => !open)}
           onCreate={() => { setCreateAutoPickRepo(false); setCreateOpen(true); }}
-          onManageAgentKeys={() => setGlobalAgentKeyOpen(true)}
+          onManageAgentKeys={() => navigate('/cds-settings#access-keys')}
         /> : null}
         {canManageProjects && repositoryImportOpen ? (
             <form
@@ -1049,11 +1055,6 @@ export function ProjectListPage(): JSX.Element {
             navigate(`/branches/${encodeURIComponent(projectId)}`);
           }}
         />
-        {(agentKeyProject || globalAgentKeyOpen) && (
-          <AgentKeyPanel key={agentKeyProject?.id ?? 'global'} initialProjectId={agentKeyProject?.id}
-            projects={projects.map(project => ({ id: project.id, name: displayName(project) }))}
-            onClose={() => { setAgentKeyProject(null); setGlobalAgentKeyOpen(false); }} onToast={setToast} />
-        )}
         <MonitoringDialog
           open={monitoringOpen}
           onOpenChange={setMonitoringOpen}
@@ -1986,6 +1987,10 @@ export function ProjectCard({
   return (
     <article className="cds-project-card cds-cv-auto" data-project-id={project.id} data-paused={paused || undefined} data-pinned={pinned || undefined}>
       <a data-surface-route href={projectHref(project)}
+        onClick={event => {
+          if (project.kind !== 'shared-service' && event.button === 0 && !event.metaKey && !event.ctrlKey
+              && !event.shiftKey && !event.altKey) beginExperience('branches', project.id, event.timeStamp);
+        }}
         aria-label={project.kind === 'shared-service' ? `管理 ${title} 共享服务` : `查看 ${title} 的分支`} className="cds-project-card-link">
         <header className="cds-project-card-heading">
           <span className="cds-project-monogram" aria-hidden>{monogram}</span>

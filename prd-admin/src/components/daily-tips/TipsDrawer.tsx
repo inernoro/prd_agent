@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Sparkles, X, Pin, PinOff, MapPin, GraduationCap } from 'lucide-react';
 import { OPEN_TIPS_DRAWER_EVENT, START_TUTORIAL_EVENT } from './TipsEntryButton';
-import { matchPageGuide, isEditorPageGuide, filterPageTips, isUpdateTip, isUpdateReminderTip, pickAutoOpenUpdateTip, routePathOf } from './pageGuideMatch';
+import { handoffArrival, matchPageGuide, isEditorPageGuide, filterPageTips, isUpdateTip, isUpdateReminderTip, pickAutoOpenUpdateTip, routePathOf } from './pageGuideMatch';
 import { difficultyMeta } from './difficultyMeta';
+import { useAuthStore } from '@/stores/authStore';
 import { useDailyTipsStore } from '@/stores/dailyTipsStore';
 import { writeSpotlightPayload, SPOTLIGHT_PAYLOAD_UPDATED_EVENT } from './TipsRotator';
 import { trackTip, dismissTipForever } from '@/services/real/dailyTips';
@@ -26,7 +27,7 @@ import { trackTip, dismissTipForever } from '@/services/real/dailyTips';
  */
 
 const PIN_KEY = 'tipsBookPinned';
-const HIDDEN_KEY = 'tipsBookHidden';
+
 /** 已自动弹过的 tip id 集合(按 id 记忆,新推送的 tip 还能再弹)。
  *  2026-07-12 用户反馈「教程有点烦人,不要反复弹出」:从 sessionStorage 升级为 localStorage——
  *  每条更新教程每台设备只自动展开一次,跨 session 不再重弹。属 no-localstorage.md 例外清单
@@ -37,10 +38,6 @@ const AUTO_OPENED_IDS_KEY = 'tipsBookAutoOpenedIds';
  *  受 no-localStorage 规则约束走 sessionStorage,同 tab 内严格只弹一次;
  *  新 tab 同日仍会弹一次,这是 sessionStorage 的固有边界。 */
 const AUTO_OPEN_DATE_KEY = 'tipsBookAutoOpenedDate';
-/** 新手引导:本 session 已「自动开讲」过的本页教程(*-page-guide)sourceId 集合。
- *  仍保留 sessionStorage 一份——供下方「轻微提醒更新」effect 判断「本 session 刚开过整套教程,
- *  不紧跟着再弹气泡」(该判断只关心本 session,不能用跨 session 的持久层替代)。 */
-const AUTO_STARTED_GUIDES_KEY = 'tipsAutoStartedGuides';
 /** 新手引导的跨 session 记忆:每台设备每条 *-page-guide 一生只自动开讲一次。
  *  2026-07-12 用户反馈「教程有点烦人,以前的教程不要自动触发/不要反复弹出」:
  *  旧行为是「每个新 session 都自动开讲,直到走完最后一步」,用户没走完就会被反复打断。
@@ -49,10 +46,9 @@ const AUTO_STARTED_GUIDES_KEY = 'tipsAutoStartedGuides';
  *  走 localStorage 属 no-localstorage.md 例外清单(纯 UI 偏好+用户明确要求跨会话记住,
  *  发版后旧值无害:最坏只是不自动弹,不影响任何服务器权威数据)。 */
 const AUTO_STARTED_GUIDES_FOREVER_KEY = 'tipsAutoStartedGuidesForever';
-/** 轻微提醒更新:本 session 已自动「悬浮气泡」弹过的 *-update-reminder sourceId 集合。
- *  跨 session 的「只弹一次」由 markLearned(服务端)兜底——气泡弹出当下即标记学会,
- *  之后不管用户取消还是点「知道了」都不再显示。本 session set 仅防同 session 内切页重弹。 */
-const AUTO_STARTED_REMINDERS_KEY = 'tipsAutoStartedReminders';
+function automaticStorageKey(key: string): string {
+  return `${key}:${useAuthStore.getState().user?.userId ?? ''}`;
+}
 
 function todayStr(): string {
   const d = new Date();
@@ -61,7 +57,7 @@ function todayStr(): string {
 
 function hasAutoOpenedToday(): boolean {
   try {
-    return sessionStorage.getItem(AUTO_OPEN_DATE_KEY) === todayStr();
+    return sessionStorage.getItem(automaticStorageKey(AUTO_OPEN_DATE_KEY)) === todayStr();
   } catch {
     return false;
   }
@@ -69,18 +65,11 @@ function hasAutoOpenedToday(): boolean {
 
 function markAutoOpenedToday() {
   try {
-    sessionStorage.setItem(AUTO_OPEN_DATE_KEY, todayStr());
+    sessionStorage.setItem(automaticStorageKey(AUTO_OPEN_DATE_KEY), todayStr());
   } catch {
     /* noop */
   }
 }
-/** 悬浮组整体折叠(书 + AppShell toast 铃铛联动):由任一端写,另一端订阅事件。
- *  AppShell 通过 import 这个常量读同一 key,避免字符串字面量漂移。 */
-export const FLOATING_DOCK_COLLAPSED_KEY = 'floatingDockCollapsed';
-/** 折叠状态变更事件名(同 tab 内 storage 事件不触发,必须用 CustomEvent) */
-export const FLOATING_DOCK_EVENT = 'floating-dock-collapsed-changed';
-/** dock 总高度变更事件:TipsDrawer 在抽屉展开/收起时广播,AppShell 通知卡据此动态定位避免重叠 */
-export const FLOATING_DOCK_HEIGHT_EVENT = 'floating-dock-height-changed';
 const AUTO_COLLAPSE_MS = 5000;
 
 function isVisualAuditMode(search: string): boolean {
@@ -113,11 +102,11 @@ function writeIdSet(storage: 'local' | 'session', key: string, ids: Set<string>)
 
 // 更新教程抽屉的「已自动弹过」走 localStorage:每条每台设备只自动展开一次(见 key 注释)
 function readAutoOpenedIds(): Set<string> {
-  return readIdSet('local', AUTO_OPENED_IDS_KEY);
+  return readIdSet('local', automaticStorageKey(AUTO_OPENED_IDS_KEY));
 }
 
 function writeAutoOpenedIds(ids: Set<string>) {
-  writeIdSet('local', AUTO_OPENED_IDS_KEY, ids);
+  writeIdSet('local', automaticStorageKey(AUTO_OPENED_IDS_KEY), ids);
 }
 
 export function TipsDrawer() {
@@ -129,12 +118,15 @@ export function TipsDrawer() {
   const dismiss = useDailyTipsStore((s) => s.dismiss);
   const markLearned = useDailyTipsStore((s) => s.markLearned);
   const items = useDailyTipsStore((s) => s.items);
+  const updatesMuted = useDailyTipsStore((s) => s.updatesMuted);
   const dismissed = useDailyTipsStore((s) => s.dismissed);
   const visualAuditMode = isVisualAuditMode(location.search);
-  const webPagesEntry = (location.state as { webPagesEntry?: 'library' | 'delivery' } | null)?.webPagesEntry;
-  const deferAutomaticTips = visualAuditMode || (location.pathname === '/web-pages'
+  const webPagesEntry = (location.state as { webPagesEntry?: 'library' | 'delivery' | 'tutorial' } | null)?.webPagesEntry;
+  const handoffRef = useRef<string | null>(null);
+  handoffRef.current = handoffArrival(handoffRef.current, location.pathname, location.search);
+  const deferAutomaticTips = visualAuditMode || handoffRef.current !== null || (location.pathname === '/web-pages'
     && (new URLSearchParams(location.search).has('focusSite')
-      || webPagesEntry === 'delivery' || (!location.search && !webPagesEntry)));
+      || webPagesEntry === 'delivery' || webPagesEntry === 'tutorial' || (!location.search && !webPagesEntry)));
 
   useEffect(() => {
     if (!loaded) load();
@@ -176,14 +168,6 @@ export function TipsDrawer() {
       return false;
     }
   });
-  const [hiddenByUser, setHiddenByUser] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem(HIDDEN_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-
   useEffect(() => {
     try {
       if (pinned) sessionStorage.setItem(PIN_KEY, '1');
@@ -192,37 +176,6 @@ export function TipsDrawer() {
       /* noop */
     }
   }, [pinned]);
-
-  useEffect(() => {
-    try {
-      if (hiddenByUser) {
-        sessionStorage.setItem(HIDDEN_KEY, '1');
-        sessionStorage.setItem(FLOATING_DOCK_COLLAPSED_KEY, '1');
-      } else {
-        sessionStorage.removeItem(HIDDEN_KEY);
-        sessionStorage.removeItem(FLOATING_DOCK_COLLAPSED_KEY);
-      }
-      window.dispatchEvent(new CustomEvent(FLOATING_DOCK_EVENT, {
-        detail: { collapsed: hiddenByUser },
-      }));
-    } catch {
-      /* noop */
-    }
-  }, [hiddenByUser]);
-
-  // ── 订阅 dock 事件:AppShell 的铃铛召回时通知 TipsDrawer 同步 hidden state ──
-  // 避免只单向广播(书 → 铃铛)导致铃铛召回后书仍然贴边,两个元素失步
-  useEffect(() => {
-    const onDockChange = (e: Event) => {
-      const detail = (e as CustomEvent<{ collapsed: boolean }>).detail;
-      if (detail == null) return;
-      // 只处理外部发起的变更(值不同 = 别人广播的),避免自己 useEffect dispatch
-      // 触发自己的监听器形成循环
-      setHiddenByUser((prev) => (prev === detail.collapsed ? prev : detail.collapsed));
-    };
-    window.addEventListener(FLOATING_DOCK_EVENT, onDockChange);
-    return () => window.removeEventListener(FLOATING_DOCK_EVENT, onDockChange);
-  }, []);
 
   // ── expanded 临时状态 ────────────────────────
   const [expanded, setExpanded] = useState<boolean>(false);
@@ -233,29 +186,6 @@ export function TipsDrawer() {
 
   // 注:右下角「教程小书」入口已删除(改为各页头部内嵌 TipsEntryButton),
   // 本组件只剩「展开后的教程抽屉气泡」一种可见形态——展开 = 渲染抽屉,未展开 = 不渲染。
-  // 原先的 collapsed/hidden/edge-peek 状态机随小书一并移除;hiddenByUser 仅保留
-  // 用于与 AppShell 通知铃铛的「整组贴边」联动(铃铛自带 edge-peek + 召回,见 AppShell)。
-
-  // 当前页是否有「未走完的本页教程」(tips 已过滤掉已学会的)。渲染级单一真值:
-  // 既供「强制自动开讲」用,也供下面两个抽屉自动展开 effect 做抑制判断——
-  // 不依赖 effect 声明顺序(否则抽屉先展开、晚一步才标记节流,会和 Spotlight 叠加,Bugbot Medium)。
-  // 用 store 稳定引用 items + dismissed(而非 cardTips() 每次新建的 tips 数组),memo 才真正能缓存(Bugbot)。
-  // 与 TipsEntryButton 共用 matchPageGuide,避免两份 inline 拷贝随规则漂移。
-  const pageGuideHere = useMemo(
-    () => matchPageGuide(items, dismissed, location.pathname, location.search),
-    [items, dismissed, location.pathname, location.search],
-  );
-
-  // 本页教程是否「挡路」（Codex P2，2026-07-13）：自动开讲改为每设备一生一次后，
-  // 没走完的教程会让 pageGuideHere 恒为真；若更新提醒仍无条件给它让路，会被永久压制。
-  // 收窄为两种情况才让路：1) 教程尚未自动弹过（本次进页即将开讲）；2) 本 session 刚开讲过
-  // （Spotlight 可能还在跑，不叠加打断）。已弹过且非本 session → 不再挡更新教程/提醒。
-  const isPageGuideBlocking = useCallback(() => {
-    const sid = pageGuideHere?.sourceId;
-    if (!sid) return false;
-    if (!readIdSet('local', AUTO_STARTED_GUIDES_FOREVER_KEY).has(sid)) return true;
-    return readIdSet('session', AUTO_STARTED_GUIDES_KEY).has(sid);
-  }, [pageGuideHere]);
 
   // ── 本页相关教程子集 ──────────────────────────────────
   // 与 TipsEntryButton 共用 filterPageTips(SSOT):只展示属于本页的教程,
@@ -267,88 +197,29 @@ export function TipsDrawer() {
   // 抽屉实际展示的列表:默认「本页」,用户可切「全部」浏览所有页面的教程。
   const viewTips = showAllPages ? tips : pageTips;
 
-  // ── 本页更新教程自动展开:抽屉唯一的自动弹出路径 ──────────────
-  // 规则(用户 2026-06-11):推送只跟页面走 —— 没教程的页面绝不自动弹任何东西;
-  // 有教程的页面只在两种情况自动出现:
-  //   1) 新人没走完本页 *-page-guide → Spotlight 自动开讲(下面的 effect,优先级更高);
-  //   2) 本页功能有更新(*-update-* / feature-release)且未学会 → 自动展开抽屉提醒一次(本 effect)。
-  // 决策只看 pageTips(filterPageTips 按页过滤后的子集),且绝不自动切「全部教程」——
-  // 这是「不会在 A 页弹 B 页教程」的结构性保证。
-  //
-  // 旧版「管理员定向推送(isTargeted)自动弹 + 不属本页就切全部教程」已删除:推送后台已下线,
-  // 而 Track 统计埋点会给「看过一眼」的 tip 建 Delivery 记录,被 /visible 误判成 isTargeted,
-  // 导致在无教程页面弹出「全部教程」面板(用户 2026-06-11 反馈「莫名其妙弹出,像病毒一样」)。
+  // 服务端确定推荐对象，客户端再按本页路由及已展示记录节流。
   useEffect(() => {
-    if (deferAutomaticTips) return;
-    if (!loaded) return;
-    if (isPageGuideBlocking()) return; // 本页教程即将开讲/刚开讲 → 不抢着展开抽屉(避免叠加);已弹过的不再挡路
-    // 本页有未学会的「轻微提醒更新」且其精确目标页正是当前页 → 由下面的 Spotlight 气泡 effect 独占
-    // 自动弹,抽屉不抢(避免双弹)。必须带精确路由判断:filterPageTips 会把 reminder 前缀匹配到子路由
-    // (/visual-agent/:id),但 reminder 只在精确列表页弹;不判精确路由的话,子路由上的周更新教程抽屉会被
-    // 这条「其实不会弹」的 reminder 误抑制(Bugbot Medium)。
-    if (pageTips.some((t) => isUpdateReminderTip(t) && !t.learned && location.pathname === routePathOf(t.actionUrl))) return;
-    if (hasAutoOpenedToday()) return; // 每天只自动弹一次
-    const opened = readAutoOpenedIds();
-    const updateTip = pickAutoOpenUpdateTip(pageTips, opened);
-    if (!updateTip) return;
+    if (deferAutomaticTips || !loaded || updatesMuted || hasAutoOpenedToday()
+        || useDailyTipsStore.getState().spotlightActive) return;
 
-    opened.add(updateTip.id);
+    const opened = readAutoOpenedIds();
+    const reminder = pageTips.find(t => t.automatic === 'update' && isUpdateReminderTip(t)
+      && !t.learned && !opened.has(t.id) && location.pathname === routePathOf(t.actionUrl));
+    const tip = reminder ?? pickAutoOpenUpdateTip(pageTips, opened);
+    if (!tip) return;
+
+    opened.add(tip.id);
     writeAutoOpenedIds(opened);
     markAutoOpenedToday();
-
-    // hidden 状态时先把书拉回来
-    if (hiddenByUser) {
-      setHiddenByUser(false);
+    if (reminder) {
+      void trackTip(reminder.id, 'clicked');
+      writeSpotlightPayload(reminder);
+      void markLearned(reminder.id);
+    } else {
+      setShowAllPages(false);
+      setExpanded(true);
     }
-    setExpanded(true); // 保持「本页教程」语义(showAllPages 默认 false),绝不自动切「全部教程」
-    // isPageGuideBlocking 必须进 deps:否则首屏若落在「有教程页」early-return 后,
-    // 切到「有更新页」时本 effect 不再 fire,更新提醒整 session 失效(Bugbot)。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, pageTips, isPageGuideBlocking, location.pathname, deferAutomaticTips]);
-
-  // ── 轻微提醒更新:进入页面自动「悬浮气泡」弹一次,看过即不再显示 ──────────────
-  // 用户诉求(2026-06-11):刚上线的小功能(如视觉创作首页可粘贴图片),用一个轻量悬浮气泡
-  // 提醒「这里更新了」即可,不要做成要走流程的教程。进入对应页默认弹一次、只弹一次,
-  // 不管用户取消还是点「知道了」都不再显示。
-  //
-  // 机制:写 Spotlight payload 直接在功能位置弹单步气泡(writeSpotlightPayload),
-  // 同时立即 markLearned —— 非 page-guide 学会即从 items 移除 + 服务端持久化,跨 session 永不再弹。
-  // 与抽屉自动展开互斥(上面的 effect 已用 isUpdateReminderTip 抑制)。优先级低于本页 *-page-guide
-  // 强制开讲(新人先走完整套教程,reminder 等下次进页时再弹)。
-  useEffect(() => {
-    if (deferAutomaticTips) return;
-    if (!loaded) return;
-    if (isPageGuideBlocking()) return; // 本页教程即将开讲/刚开讲 → 先让 Spotlight,不抢;已弹过的不再挡路
-    const reminder = pageTips.find((t) => isUpdateReminderTip(t) && !t.learned);
-    if (!reminder || !reminder.sourceId) return;
-    // 只在「精确目标页」弹/标记学会(Codex P2):reminder 是非 page-guide,filterPageTips 会把它
-    // 前缀匹配到子路由(如 /visual-agent/:id 编辑器),但锚点(visual-image-btn)只在列表页存在。
-    // 精确路由(非子路由前缀)即可阻止「在编辑器子路由弹空目标 + markLearned 永久消费」。
-    // 不在此处再 document.querySelector(锚点):列表页走 Suspense 懒加载,本 effect 首次跑时锚点可能
-    // 还没挂上;若因找不到锚点就 return 且不再重试(deps 不含 DOM 就绪信号),reminder 可能永远不自动弹
-    // (Bugbot High)。锚点就绪交给 SpotlightOverlay 自身轮询(最多 10s + 「正在定位」提示)兜底:
-    // 写 payload 后它会等锚点出现再画气泡;精确路由已保证锚点终会出现,不会误消费。
-    if (location.pathname !== routePathOf(reminder.actionUrl)) return;
-    // 同 session 内本页 *-page-guide 刚自动开讲/走完(完成时 markLearned 让 pageGuideHere 同 session 变 null)
-    // → 不要紧接着再弹更新提醒:新人刚走完整套教程(里面已讲到该新功能),立刻又弹气泡是重复打断(Codex P2)。
-    // 留到「下次进页」(page-guide 非本 session 新开)再弹。filterPageTips 不按 learned 过滤,
-    // 已学会的 page-guide 仍在 pageTips 里,可据此拿到本页 page-guide 的 sourceId。
-    const startedGuides = readIdSet('session', AUTO_STARTED_GUIDES_KEY);
-    const pageGuide = pageTips.find((t) => typeof t.sourceId === 'string' && t.sourceId.endsWith('-page-guide'));
-    if (pageGuide?.sourceId && startedGuides.has(pageGuide.sourceId)) return;
-
-    const started = readIdSet('session', AUTO_STARTED_REMINDERS_KEY);
-    if (started.has(reminder.sourceId)) return;
-    started.add(reminder.sourceId);
-    writeIdSet('session', AUTO_STARTED_REMINDERS_KEY, started);
-    // 占用当天「自动弹一次」额度:reminder 弹出当下即 markLearned 会把它移出 pageTips,
-    // 上方抽屉自动展开 effect 的「有未学会 reminder 就跳过」守卫随之失效;若本页同时还有未学会的
-    // 周更新教程,抽屉会在 reminder 气泡上层再自动展开(Bugbot Medium)。这里占掉日额度,抽屉本 session 不再自动弹。
-    markAutoOpenedToday();
-    void trackTip(reminder.id, 'clicked');
-    writeSpotlightPayload(reminder); // 在 [data-tour-id=...] 位置弹单步气泡
-    void markLearned(reminder.id);   // 看过即标记学会 → 之后永不再弹(取消/知道了都一样)
-  }, [loaded, pageTips, isPageGuideBlocking, markLearned, location.pathname, deferAutomaticTips]);
+  }, [deferAutomaticTips, loaded, updatesMuted, pageTips, location.pathname, markLearned]);
 
   // ── 新用户兜底自动弹抽屉:已移除 ──────────────────────────
   // 历史上「本日第一次访问且本页有任意 tip 就自动展开抽屉」会在用户没点任何按钮时
@@ -362,13 +233,6 @@ export function TipsDrawer() {
   useEffect(() => {
     if (!expanded) setShowAllPages(false);
   }, [expanded]);
-
-  // ── dock 总高度广播:小书移除后底部不再有悬浮组,抽屉也改到右上角,dockBottom 恒为 20 ──
-  // 不再随 expanded 变化、也不需要 ResizeObserver(它过去测书的高度,现在恒定 20,纯属空转,Bugbot)。
-  // 只需在挂载时广播一次,把 AppShell 通知卡从书时代的默认底距(136)纠正到 20。
-  useEffect(() => {
-    window.dispatchEvent(new CustomEvent(FLOATING_DOCK_HEIGHT_EVENT, { detail: { dockBottom: 20 } }));
-  }, []);
 
   // ── 自动收起:expanded 5s 内无 hover / 点击就 collapsed ──────
   const drawerHoveredRef = useRef(false);
@@ -400,7 +264,7 @@ export function TipsDrawer() {
       // writeSpotlightPayload 会广播 SPOTLIGHT_PAYLOAD_UPDATED_EVENT,上面的 effect 据此收起抽屉,
       // 让 Spotlight 高亮的是页面真实元素而非被抽屉浮层挡住(用户:「教程被小技巧拦住了」)。
       writeSpotlightPayload(tip);
-      const url = tip.actionUrl || '/';
+      const url = tip.autoAction?.steps?.[0]?.navigateTo ?? (tip.actionUrl || '/');
       // 编辑器教程(*-editor-page-guide)的锚点在编辑器深层路由内 → 已经在该 url 或其子路由
       // (/{agent}/:id、旧版全屏 /{agent}-fullscreen/:id)时不 navigate,否则把用户从编辑器弹回列表页。
       // 普通(列表页)教程的锚点只在列表页存在 → 即便当前停在编辑器子路由(轮播可能先选中同
@@ -421,26 +285,17 @@ export function TipsDrawer() {
     [navigate, location.pathname],
   );
 
-  // ── 新手引导:进入任意页面,若该页有「未走完」的本页教程(*-page-guide),自动开讲一次 ──
-  // 2026-07-12 用户反馈「教程有点烦人,不要反复弹出」,规则从「每 session 重弹直到走完」改为:
-  //   每条教程每台设备**一生只自动开讲一次**(localStorage 永久记忆,弹过即记,走没走完都不再自动弹)。
-  //   没走完的教程入口 pill 仍保持强调态,学习中心也能随时重看——自动弹只是首次引导,不是强制关卡。
   useEffect(() => {
-    if (deferAutomaticTips) return;
-    if (!loaded) return;
-    const guide = pageGuideHere;
-    if (!guide || !guide.sourceId) return;
-    const startedEver = readIdSet('local', AUTO_STARTED_GUIDES_FOREVER_KEY);
-    if (startedEver.has(guide.sourceId)) return;
-    startedEver.add(guide.sourceId);
-    writeIdSet('local', AUTO_STARTED_GUIDES_FOREVER_KEY, startedEver);
-    // sessionStorage 同步记一份:供「轻微提醒更新」effect 判断「本 session 刚开过整套教程」
-    const startedSession = readIdSet('session', AUTO_STARTED_GUIDES_KEY);
-    startedSession.add(guide.sourceId);
-    writeIdSet('session', AUTO_STARTED_GUIDES_KEY, startedSession);
-    // 两个抽屉自动展开 effect 已用 pageGuideHere 抑制,这里直接用 CTA 同款机制开讲
+    if (deferAutomaticTips || !loaded || useDailyTipsStore.getState().spotlightActive) return;
+    const guide = matchPageGuide(items, dismissed, location.pathname, location.search);
+    if (!guide?.sourceId) return;
+    const key = automaticStorageKey(AUTO_STARTED_GUIDES_FOREVER_KEY);
+    const started = readIdSet('local', key);
+    if (started.has(guide.sourceId)) return;
+    started.add(guide.sourceId);
+    writeIdSet('local', key, started);
     handleOpenTip(guide);
-  }, [loaded, pageGuideHere, handleOpenTip, deferAutomaticTips]);
+  }, [loaded, items, dismissed, location.pathname, location.search, handleOpenTip, deferAutomaticTips]);
 
   // 单套教程直接开讲(TipsEntryButton 派发 START_TUTORIAL_EVENT):找到该 tip 直接走 handleOpenTip,不展开面板。
   useEffect(() => {
@@ -468,7 +323,7 @@ export function TipsDrawer() {
   // 「我已学会」:写 User.LearnedTips,本地立即移除;
   // 与 dismiss-forever 不同 — 管理员升级 tip.Version 后会重新出现。
   const handleMarkLearned = (tipId: string) => {
-    void markLearned(tipId);
+    void markLearned(tipId, true);
     // 点「我已学会」即视为确认 → 收起抽屉。page-guide 学会后仍保留在 items 里(可重看),
     // 但此刻关掉抽屉给用户「已确认」的反馈;入口按钮仍在,随时可再点开重看。
     setExpanded(false);
@@ -493,7 +348,7 @@ export function TipsDrawer() {
           right: 16,
           width: 360,
           maxHeight: 'min(360px, calc(100vh - 120px))',
-          borderRadius: 18,
+          borderRadius: 'var(--radius-panel)',
           background: 'var(--overlay-panel-bg)',
           border: '1px solid rgba(196,181,253,0.20)',
           backdropFilter: 'blur(22px) saturate(140%)',
@@ -581,7 +436,7 @@ export function TipsDrawer() {
                 cursor: 'pointer',
                 padding: 5,
                 display: 'inline-flex',
-                borderRadius: 6,
+                borderRadius: 'var(--radius-tag)',
               }}
             >
               {pinned ? <PinOff size={13} /> : <Pin size={13} />}
@@ -590,9 +445,8 @@ export function TipsDrawer() {
               type="button"
               onClick={() => {
                 setExpanded(false);
-                if (!pinned) setHiddenByUser(true); // 非锁定时收到边缘
               }}
-              title={pinned ? '关闭(锁定中,书继续显示)' : '关闭并收起到边缘'}
+              title={'关闭'}
               style={{
                 border: 'none',
                 background: 'transparent',
@@ -600,7 +454,7 @@ export function TipsDrawer() {
                 cursor: 'pointer',
                 padding: 5,
                 display: 'inline-flex',
-                borderRadius: 6,
+                borderRadius: 'var(--radius-tag)',
               }}
             >
               <X size={13} />
@@ -700,7 +554,7 @@ export function TipsDrawer() {
               return (
                 <div
                   key={t.id}
-                  className="border border-token-subtle bg-token-nested" style={{ position: 'relative', borderRadius: 12, borderLeft: `3px solid ${accentBorder}`, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}
+                  className="border border-token-subtle bg-token-nested" style={{ position: 'relative', borderRadius: 'var(--radius-control)', borderLeft: `3px solid ${accentBorder}`, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}
                 >
                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <span style={{ color: accentFg, marginTop: 1, flexShrink: 0, display: 'inline-flex' }}>
@@ -756,7 +610,7 @@ export function TipsDrawer() {
                         color: 'var(--accent-fg-violet)',
                         cursor: 'pointer',
                         padding: '6px 10px',
-                        borderRadius: 8,
+                        borderRadius: 'var(--radius-item)',
                         fontSize: 12,
                         fontWeight: 600,
                         display: 'inline-flex',
@@ -772,8 +626,8 @@ export function TipsDrawer() {
                       <button
                         type="button"
                         onClick={() => handleMarkLearned(t.id)}
-                        title="我已学会(升级后会再次提醒)"
-                        style={{ border: 'none', background: 'rgba(52,211,153,0.12)', color: 'var(--accent-fg-emerald)', cursor: 'pointer', padding: '6px 9px', borderRadius: 8, fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
+                        title="我已学会，停止自动推送新技巧"
+                        style={{ border: 'none', background: 'rgba(52,211,153,0.12)', color: 'var(--accent-fg-emerald)', cursor: 'pointer', padding: '6px 9px', borderRadius: 'var(--radius-item)', fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
                       >
                         <GraduationCap size={12} strokeWidth={2.4} />
                         已会
@@ -784,7 +638,7 @@ export function TipsDrawer() {
                         type="button"
                         onClick={() => handleDismissForever(t.id)}
                         title="不再提示这条"
-                        style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px 4px', borderRadius: 8, fontSize: 11, flexShrink: 0 }}
+                        style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px 4px', borderRadius: 'var(--radius-item)', fontSize: 11, flexShrink: 0 }}
                       >
                         不再提示
                       </button>

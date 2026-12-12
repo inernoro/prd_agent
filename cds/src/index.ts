@@ -6,6 +6,7 @@ import { inspectionHealthDocument } from './services/project-inspections.js';
 import { createProjectInspectionsRouter } from './routes/project-inspections.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import { requestArtifactWaitRefresh } from './services/artifact-admission-wait.js';
+import { createArtifactReceiptCheck } from './services/artifact-workflow-receipts.js';
 import { AlarmRelay, registerAlarmRelayRoutes } from './services/alarm-relay.js';
 import { identityForAlarm } from './services/alarm-identity.js';
 import { resumeMaintenanceDeploys, unresolvedWebhookDispatches } from './services/webhook-maintenance-retry.js';
@@ -42,7 +43,8 @@ import { runEntrypointSelfCheck, resolveSelfCheckBaseUrl } from './services/entr
 import { WorktreeService } from './services/worktree.js';
 import { ContainerService, resolveEffectiveProfile, computeProfileAliases } from './services/container.js';
 import { deploymentInputBranch } from './services/deployment-input.js';
-import { branchEntrypointDepsFromState, resolveBranchEntrypointsEnv, resolveBranchPublishedEntrypoints } from './services/preview-entrypoints.js';
+import { branchEntrypointDepsFromState, resolveBranchPublishedEntrypoints } from './services/preview-entrypoints.js';
+import { hostedPreviewEntrypointsEnv } from './services/hosted-sso.js';
 import { parseCdsRefs, resolveCdsRef, cdsRefResolverDepsFromState } from './services/cross-project-refs.js';
 import { describeListenDecision, resolveListenHost, type ListenHostDecision } from './services/listen-host.js';
 import {
@@ -73,9 +75,10 @@ import {
   shouldSkipOffsiteThisRound, INFRA_BACKUP_HEALTH_FILE, INFRA_BACKUP_INTERVAL_MS, backupFailureReason,
   type BackupOutcome,
 } from './services/infra-backup-schedule.js';
+import { platformTasks } from './services/platform-tasks.js';
 import { BackupRetentionService } from './services/backup-retention.js';
 import { OwnedResourceLifecycle } from './services/owned-resource-task.js';
-import { ImageCacheGovernance, collectImageCacheReferences, configureImageCacheGovernance } from './services/image-cache-governance.js';
+import { IMAGE_CACHE_DISK_RESERVE_BYTES, ImageCacheGovernance, collectImageCacheReferences, configureImageCacheGovernance } from './services/image-cache-governance.js';
 import { startReclaimSchedule } from './services/reclaim-lock.js';
 import { r2BackupConfigFromEnv, uploadAndVerifyR2Backup } from './services/infra-backup-r2.js';
 import { evaluateInfrastructureHealth, infrastructureContainerHealth } from './services/infrastructure-health.js';
@@ -147,6 +150,7 @@ import { stopServiceForCooling } from './services/scheduler-service-stop.js';
 import { deploymentPhaseBudget, deploymentPreviewMemoryCapacity, restoreDeploymentMemoryReservations } from './services/deployment-phase-budget.js';
 import { isRemoteExecutorOwned } from './services/executor-ownership.js';
 import { httpLogStoreFromEnv } from './services/http-log-store.js';
+import { agentActivityStoreFromEnv } from './services/agent-activity-store.js';
 import { serverEventLogStoreFromEnv } from './services/server-event-log-store.js';
 import { OffHostAuditLogSink, offHostAuditConfigFromEnv } from './services/offhost-audit-log.js';
 import { installProcessFuse } from './services/process-fuse.js';
@@ -203,6 +207,12 @@ import { selfCheckAuth, SELF_CHECK_HEADER } from './services/self-check-auth.js'
 const configPath = process.argv[2] || undefined;
 const config = loadConfig(configPath);
 
+function logStartupStage(stage: string, startedAt: number): void {
+  console.log(`[startup-timing] ${JSON.stringify({ stage, durationMs: Math.round(performance.now() - startedAt),
+    sinceProcessStartMs: Math.round(process.uptime() * 1000) })}`);
+}
+
+
 /**
  * 启动依赖起不来时的磁盘诊断：**仓库盘与 docker 数据根都量**（Codex 十轮 P2）。
  * mongo 的数据落在 docker 那侧，两者常不在同一个文件系统上；2026-07-27 撑爆的
@@ -225,7 +235,9 @@ function diagnoseBootDisks(): string | null {
 const operationShell = new IsolatedShellExecutor(new ShellExecutor(), {
   isolatedLane: 'operation', concurrency: 9, reservedCleanup: 1, maxQueued: 64, defaultTimeoutMs: 15 * 60_000,
 });
-const localShell = new IsolatedShellExecutor(operationShell);
+// 页面轮询、资源采样和回收盘点仍是原来的 2 个槽；另加 2 个只给部署核对用，
+// 免得部署查询在队列里等到期限用完、一次都没执行就超时（2026-12-04 复盘）。
+const localShell = new IsolatedShellExecutor(operationShell, { concurrency: 4, reservedDeploymentChecks: 2 });
 const startupStreams = new ObservationStreamExecutor();
 const eventStreams = new ObservationStreamExecutor(2);
 const userLogStreams = new ObservationStreamExecutor(2);
@@ -244,6 +256,7 @@ async function startExecutionPool(name: string, pool: IsolatedShellExecutor | Ob
     console.warn(`[execution-pool] ${JSON.stringify({ name, outcome: 'unavailable', ...pool.getLifecycle() })}`);
   }
 }
+const executionPoolStartedAt = performance.now();
 await startExecutionPool('operation', operationShell, '[execution] 操作执行器暂不可用；明确拒绝任务，不从Master启动命令。');
 if (!isPreviewInstance()) {
   await Promise.all([
@@ -254,6 +267,7 @@ if (!isPreviewInstance()) {
     startExecutionPool('container-event', eventStreams, '[observation] 容器事件执行器暂不可用；保留未知状态。'),
   ]);
 }
+logStartupStage('execution-pools', executionPoolStartedAt);
 if (isPreviewInstance()) {
   console.log('[preview-instance] CDS 预览实例模式已启用：宿主操作(docker/systemd/nginx)已禁用，');
   console.log('[preview-instance] 后台服务(janitor/auto-lifecycle/docker-events/self-update)将跳过启动。');
@@ -428,6 +442,7 @@ function startEntrypointReachabilityWatchdog(store: ServerEventLogSink | null): 
   const run = async () => {
     try {
       const report = await runEntrypointSelfCheck(baseUrl);
+      platformTasks.report('entrypoint-check', report.healthy ? 'success' : 'attention', report.summary);
       const signature = report.blocked.map((b) => `${b.path}:${b.status}`).join(',');
       if (signature === lastBlockedSignature) return;   // 状态没变化就不刷屏
       lastBlockedSignature = signature;
@@ -451,6 +466,7 @@ function startEntrypointReachabilityWatchdog(store: ServerEventLogSink | null): 
       });
     } catch (err) {
       console.warn(`[entrypoint-check] 自检失败: ${(err as Error).message}`);
+      platformTasks.report('entrypoint-check', 'failed', (err as Error).message);
       recordAuditFailure({
         store, liveness: entrypointLiveness, source: 'entrypoint-check',
         reason: (err as Error).message, what: '入口可达性自检',
@@ -458,8 +474,10 @@ function startEntrypointReachabilityWatchdog(store: ServerEventLogSink | null): 
     }
   };
 
-  setTimeout(() => { void run(); }, ENTRYPOINT_SELF_CHECK_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void run(); }, ENTRYPOINT_SELF_CHECK_INTERVAL_MS);
+  const tracked = platformTasks.track({ id: 'entrypoint-check', name: '公网入口可达性', group: '巡检',
+    intervalMs: ENTRYPOINT_SELF_CHECK_INTERVAL_MS, firstDelayMs: ENTRYPOINT_SELF_CHECK_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, ENTRYPOINT_SELF_CHECK_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, ENTRYPOINT_SELF_CHECK_INTERVAL_MS);
   timer.unref?.();
   return timer;
 }
@@ -482,6 +500,7 @@ function startInfraExposureAudit(store: ServerEventLogSink | null): NodeJS.Timeo
   // 面板上「没跑成」和「跑了没问题」长得一模一样（E36，2026-08-18）。
   const liveness = new AuditLiveness(INFRA_EXPOSURE_AUDIT_INTERVAL_MS);
   const fail = (reason: string): void => {
+    platformTasks.report('infra-exposure', 'failed', reason);
     recordAuditFailure({
       store, liveness, source: 'infra-exposure', reason,
       what: '基础设施暴露面自检',
@@ -616,6 +635,7 @@ function startInfraExposureAudit(store: ServerEventLogSink | null): NodeJS.Timeo
 
       const report = auditInfraExposure(inputs, { firewall });
       lastInfraExposureReport = report;
+      platformTasks.report('infra-exposure', report.criticalCount + report.warnCount > 0 ? 'attention' : 'success', report.summary);
       // 走到这里就是**真的跑完了一轮**。成功要打点，否则「多久没成功过」永远算不出来
       // ——去重的 early return 就在下一行，放在它之后会漏掉「状态没变」的那些轮次。
       liveness.markSuccess();
@@ -650,8 +670,10 @@ function startInfraExposureAudit(store: ServerEventLogSink | null): NodeJS.Timeo
     }
   };
 
-  setTimeout(() => { void run(); }, INFRA_EXPOSURE_AUDIT_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void run(); }, INFRA_EXPOSURE_AUDIT_INTERVAL_MS);
+  const tracked = platformTasks.track({ id: 'infra-exposure', name: '数据服务端口暴露检查', group: '安全',
+    intervalMs: INFRA_EXPOSURE_AUDIT_INTERVAL_MS, firstDelayMs: INFRA_EXPOSURE_AUDIT_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, INFRA_EXPOSURE_AUDIT_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, INFRA_EXPOSURE_AUDIT_INTERVAL_MS);
   timer.unref?.();
   return timer;
 }
@@ -733,6 +755,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       if (!dir) {
         const msg = `没有可写的备份目录，本轮跳过。试过：\n${dirErrors.join('\n')}\n`
           + '可用 CDS_BACKUP_DIR 显式指定一个可写目录。';
+        platformTasks.report('infra-backup', 'failed', '没有可写的备份目录');
         console.warn(`[infra-backup] ${msg}`);
         store?.record({
           category: 'system', severity: 'warn', source: 'infra-backup',
@@ -1082,6 +1105,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       const summary = summarizeBackupRound(outcomes, plan.skipped.length);
       const failed = outcomes.filter((o) => !o.ok);
       const coverageComplete = isBackupRoundHealthy(plan, outcomes);
+      platformTasks.report('infra-backup', coverageComplete ? 'success' : 'attention', summary);
       // 缺口有两种来源，落盘时必须合起来：计划阶段就知道备不了的（按服务类型判），
       // 和**跑完才知道只备到一部分**的（导出脚本自己报的范围限制，如 postgres 只导了
       // POSTGRES_DB 那一个库）。后者原来只挂在 outcome.note 上、没有任何判据读它，
@@ -1186,6 +1210,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       }
     } catch (err) {
       console.warn(`[infra-backup] 本轮失败: ${(err as Error).message}`);
+      platformTasks.report('infra-backup', 'failed', (err as Error).message);
       // 整轮炸掉必须留痕：只打 console 的话，「定时备份实际停摆」可以一直没人发现，
       // 而那正是备份这件事最糟的失败方式（E36 同族）。
       recordAuditFailure({
@@ -1199,8 +1224,10 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
     }
   };
 
-  setTimeout(() => { void run(); }, INFRA_BACKUP_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void run(); }, INFRA_BACKUP_INTERVAL_MS);
+  const tracked = platformTasks.track({ id: 'infra-backup', name: '基础设施备份', group: '备份',
+    intervalMs: INFRA_BACKUP_INTERVAL_MS, firstDelayMs: INFRA_BACKUP_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, INFRA_BACKUP_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, INFRA_BACKUP_INTERVAL_MS);
   timer.unref?.();
   return timer;
 }
@@ -1245,11 +1272,14 @@ function startExternalPortAuditWatchdog(store: ServerEventLogSink | null): NodeJ
   const run = async (): Promise<void> => {
     if (running) return;
     running = true;
+    const problems: string[] = [];
+    const failures: string[] = [];
     try {
       for (const family of ['ipv4', 'ipv6'] as const) {
         try {
           const result = await runExternalPortAudit({ config: auditConfig, family });
           lastExternalPortAudits.set(family, { ...result, checkedAt: new Date(result.checkedAt) });
+          if (!result.passed) problems.push(`${family.toUpperCase()} 端口不符合白名单`);
           store?.record({
             category: 'system', severity: result.passed ? 'info' : 'error', source: 'external-port-audit',
             action: result.passed ? 'external.port.audit.passed' : 'external.port.audit.failed',
@@ -1266,6 +1296,7 @@ function startExternalPortAuditWatchdog(store: ServerEventLogSink | null): NodeJ
           });
         } catch (err) {
           const message = (err as Error).message;
+          failures.push(`${family.toUpperCase()} ${message}`);
           lastExternalPortAudits.set(family, {
             family, checkedAt: new Date(), passed: false,
             unexpectedOpenPorts: [], missingRequiredPorts: [], error: message,
@@ -1278,12 +1309,16 @@ function startExternalPortAuditWatchdog(store: ServerEventLogSink | null): NodeJ
           });
         }
       }
+      platformTasks.report('external-port-audit', failures.length ? 'failed' : problems.length ? 'attention' : 'success',
+        [...failures, ...problems].join('；') || undefined);
     } finally {
       running = false;
     }
   };
-  setTimeout(() => { void run(); }, EXTERNAL_PORT_AUDIT_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void run(); }, auditConfig.intervalMs);
+  const tracked = platformTasks.track({ id: 'external-port-audit', name: '公网端口扫描', group: '安全',
+    intervalMs: auditConfig.intervalMs, firstDelayMs: EXTERNAL_PORT_AUDIT_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, EXTERNAL_PORT_AUDIT_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, auditConfig.intervalMs);
   timer.unref?.();
   return timer;
 }
@@ -1419,6 +1454,7 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
         // 首检还没跑完就不出结论：拿一份空事实去体检，会得出「一切正常」这种
         // 最糟糕的假绿灯。
         console.log('[daily-health] 暴露面自检还没跑过，本轮跳过（下一轮再来）');
+        platformTasks.report('daily-health', 'attention', '端口暴露检查还没跑完，本轮未出结论');
         return;
       }
       // 事实一 b：存量豁免台账。**从配置层取，不从运行态取**——豁免是「这台服务
@@ -1535,6 +1571,7 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
 
       const body = [verdict.headline, '', ...verdict.findings.map((f) => `- [${f.severity}] ${f.message}`)]
         .join('\n');
+      platformTasks.report('daily-health', verdict.severity === 'ok' ? 'success' : 'attention', verdict.headline);
       if (verdict.severity === 'ok') {
         console.log(`[daily-health] ${verdict.headline}`);
       } else {
@@ -1553,6 +1590,7 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
       // 体检自己挂了同样要出声：一个静默失败的体检和一个说「没问题」的体检，
       // 在日志里长得一模一样。
       console.warn(`[daily-health] 体检失败: ${(err as Error).message}`);
+      platformTasks.report('daily-health', 'failed', (err as Error).message);
       store?.record({
         category: 'system', severity: 'warn', source: 'daily-health',
         action: 'platform.daily-health.failed',
@@ -1562,8 +1600,10 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
     }
   };
 
-  setTimeout(run, PLATFORM_DAILY_HEALTH_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(run, PLATFORM_DAILY_HEALTH_INTERVAL_MS);
+  const tracked = platformTasks.track({ id: 'daily-health', name: '每日安全体检', group: '安全',
+    intervalMs: PLATFORM_DAILY_HEALTH_INTERVAL_MS, firstDelayMs: PLATFORM_DAILY_HEALTH_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, PLATFORM_DAILY_HEALTH_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, PLATFORM_DAILY_HEALTH_INTERVAL_MS);
   timer.unref?.();
   return timer;
 }
@@ -1589,6 +1629,7 @@ function startInfrastructureHealthWatchdog(store: ServerEventLogSink | null): No
       exposureWarnCount: lastInfraExposureReport?.warnCount ?? null,
       externalPortAudits: [...lastExternalPortAudits.values()],
     });
+    platformTasks.report('infra-health', report.level === 'critical' || report.level === 'warn' ? 'attention' : 'success', report.summary);
     if (report.signature === lastSignature) return;
     lastSignature = report.signature;
     store?.record({
@@ -1601,8 +1642,10 @@ function startInfrastructureHealthWatchdog(store: ServerEventLogSink | null): No
       details: { items: report.items },
     });
   };
-  setTimeout(() => { void run(); }, INFRA_HEALTH_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void run(); }, INFRA_HEALTH_INTERVAL_MS);
+  const tracked = platformTasks.track({ id: 'infra-health', name: '基础设施健康', group: '巡检',
+    intervalMs: INFRA_HEALTH_INTERVAL_MS, firstDelayMs: INFRA_HEALTH_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, INFRA_HEALTH_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, INFRA_HEALTH_INTERVAL_MS);
   timer.unref?.();
   return timer;
 }
@@ -2189,8 +2232,10 @@ async function initStateService(): Promise<void> {
   console.log(`  [storage] mongo backend active (uri=${uri.replace(/\/\/[^@]*@/, '//***:***@')}, db=${dbName})`);
 }
 
+const storageStartedAt = performance.now();
 await initStateService();
 config.storageInstanceId = await stateService.ensureStorageInstanceId(config.storageInstanceId);
+logStartupStage('state-restore', storageStartedAt);
 const acceptanceResourceRoot = path.resolve(process.env.CDS_RESOURCE_ROOT || '/var/lib/cds-resource-lifecycle');
 const ownedResourceLifecycle = new OwnedResourceLifecycle({ shell, instanceId: config.storageInstanceId,
   journal: stateService.resourceRetirementJournal(config.storageInstanceId, 'tasks'),
@@ -2244,6 +2289,7 @@ if (localServerEventLogStore) {
     console.warn(`  [server-event-log] init failed, persistent diagnostics disabled: ${(err as Error).message}`);
   }
 }
+const agentActivityStore = await agentActivityStoreFromEnv();
 const offHostAuditConfig = offHostAuditConfigFromEnv();
 const activeServerEventLogStore: ServerEventLogSink | null = offHostAuditConfig
   ? new OffHostAuditLogSink({ primary: localServerEventLogStore, ...offHostAuditConfig })
@@ -2261,6 +2307,7 @@ installProcessFuse({ store: activeServerEventLogStore, processName: 'cds-master'
 const branchOperationCoordinator = new BranchOperationCoordinator(activeServerEventLogStore);
 const masterMemoryMonitor = startMasterMemoryMonitor(activeServerEventLogStore);
 const buildGateWatchdog = startBuildGateWatchdog(activeServerEventLogStore, stateService);
+let artifactReceiptTimer: NodeJS.Timeout | undefined;
 const entrypointReachabilityWatchdog = startEntrypointReachabilityWatchdog(activeServerEventLogStore);
 // 存量暴露面看门狗：单测只管得住「新建时怎么拼参数」，管不了已经在跑的容器，
 // 也管不了不经 CDS 起的容器。这一层按运行态真值持续盯。
@@ -2718,10 +2765,8 @@ const containerService = new ContainerService(shell, config, {
   // 2026-07-29：把「本分支实际发布了哪几个公网入口」注入容器 env,取消应用侧
   // 自己按 hostname 拼兄弟服务域名的权力（根 CLAUDE.md 规则 #11）。previewDomain
   // 缺失时退到首个 rootDomain,与 /api/branches 下发 previewUrls 的口径一致。
-  getPublishedEntrypointsEnv: (entry) => resolveBranchEntrypointsEnv(
-    entry,
-    branchEntrypointDepsFromState(stateService, config.previewDomain || config.rootDomains?.[0]),
-  ),
+  getPublishedEntrypointsEnv: (entry, profileId) => hostedPreviewEntrypointsEnv(
+    stateService, entry, profileId, config.previewDomain || config.rootDomains?.[0]),
   // 跨项目引用（plan.cds.service-relations 第三批）：`${CDS_REF:项目/服务[@分支]}` → 目标公网入口
   resolveCdsRef: (_entry, raw) => {
     const [ref] = parseCdsRefs(raw);
@@ -2733,20 +2778,17 @@ const containerService = new ContainerService(shell, config, {
   getInfraPublishHosts: () => stateService.getInfraPublishHosts(),
 }, activeServerEventLogStore, startupStreams, userLogHub);
 
+const runtimeRestoreStartedAt = performance.now();
 await containerService.restoreStaticWebRuntimes(stateService.getAllBranches());
 // 对外受理部署前恢复并核对历史预约；只读 Docker 实况，未知结果保留，绝不停止或删除容器。
 const localMemoryBranches = stateService.getAllBranches().filter(branch =>
   config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
-await restoreDeploymentMemoryReservations(localMemoryBranches, branch => stateService.getEffectiveProfilesForBranch(branch));
-const memoryRecovery = await containerService.reconcileDeploymentMemoryReservations(localMemoryBranches, {
-  recoveredOnly: true,
-  // 旧CLI结束不等于daemon创建结束；无不可变CID时不能凭一次缺席释放未知创建责任。
-  creationSettled: (_owner, runtime) => Boolean(runtime.containerId && /^[a-f0-9]{64}$/.test(runtime.containerId)),
-});
-if (memoryRecovery.released.length || memoryRecovery.retained.length) console.log(
-  `  [deployment-memory] 已核实释放 ${memoryRecovery.released.length} 项历史预约，保留 ${memoryRecovery.retained.length} 项待确认预约`,
+const memoryRecovery = await restoreDeploymentMemoryReservations(localMemoryBranches,
+  branch => stateService.getEffectiveProfilesForBranch(branch), { shell });
+if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
+  `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,
 );
-
+logStartupStage('runtime-restore', runtimeRestoreStartedAt);
 
 // 2026-09-08 宿主过载复盘：托管容器挂低权重 slice。探测一次 docker cgroup driver，
 // 决定 docker run 要不要带 --cgroup-parent（systemd driver 才有权重效果）。
@@ -2993,8 +3035,10 @@ let workerHttpServer: http.Server | null = null;
 let shutdownInProgress = false;
 // 首轮盘点有读取上限。后台仅续扫原冷恢复预约，不把新操作的额度当历史尾项释放。
 let memoryReconciliationRunning = false;
-const deploymentMemoryReconciler = setInterval(() => {
-  if (shutdownInProgress || memoryReconciliationRunning) return;
+let lastMemoryReconciliation = -Infinity;
+function reconcileRecoveredMemory() {
+  if (shutdownInProgress || memoryReconciliationRunning || performance.now() - lastMemoryReconciliation < 15_000) return;
+  lastMemoryReconciliation = performance.now();
   memoryReconciliationRunning = true;
   const localBranches = stateService.getAllBranches().filter(branch =>
     config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
@@ -3005,8 +3049,10 @@ const deploymentMemoryReconciler = setInterval(() => {
     if (result.released.length) console.log(`[deployment-memory] 后台已核实释放 ${result.released.length} 项历史预约`);
   }).catch(() => console.warn('[deployment-memory] 后台盘点未确认，保留历史预约'))
     .finally(() => { memoryReconciliationRunning = false; });
-}, 60_000);
+}
+const deploymentMemoryReconciler = setInterval(reconcileRecoveredMemory, 60_000);
 deploymentMemoryReconciler.unref?.();
+deploymentPhaseBudget.setRecoveredMemoryPressureHandler(reconcileRecoveredMemory);
 
 
 
@@ -3692,16 +3738,28 @@ const imageCacheGovernance = new ImageCacheGovernance({ shell, catalog: path.joi
   audit: activeServerEventLogStore,
   journal: stateService.resourceRetirementJournal(config.storageInstanceId, 'images'),
   instanceId: computeCdsInstanceId(config.repoRoot), budgetBytes: configuredImageCacheBudgetGiB * 1024 ** 3,
+  diskReserveBytes: configuredImageCacheBudgetGiB > 0 ? IMAGE_CACHE_DISK_RESERVE_BYTES : undefined,
   protectedReferences: () => collectImageCacheReferences(stateService, config.scheduler?.pinnedBranches || [], 5,
     7, Date.now(), (profile, branch) => resolveEffectiveProfile(profile, branch).dockerImage) });
 if (configuredImageCacheBudgetGiB > 0) configureImageCacheGovernance(imageCacheGovernance);
+// Reconcile transfer receipts on every executor, independently of inventory.
+// Begin on boot so a control-plane restart does not delay capacity recovery.
+const stopImagePullRecovery = configuredImageCacheBudgetGiB > 0 && !isPreviewInstance()
+  ? startReclaimSchedule({
+    firstDelayMs: 0,
+    intervalMs: 60_000,
+    run: () => imageCacheGovernance.settlePulls(),
+    onError: () => {
+      activeServerEventLogStore?.record({ category: 'system', severity: 'warn', source: 'image-cache-retention',
+        action: 'image.cache.pulls.reconcile-failed', message: '镜像拉取回执暂未结清，下轮会继续对账。' });
+    },
+  }) : null;
 // The hourly general Janitor cannot drain a two-image batch at deployment speed.
 // Share its global reclaim lock and native cross-process catalog lock.
 const stopImageCacheRetention = configuredImageCacheBudgetGiB > 0 && scheduleHostRetention
   ? startReclaimSchedule({
     intervalMs: 60_000,
     run: async () => {
-      await imageCacheGovernance.settlePulls();
       const report = await imageCacheGovernance.inspect(false);
       imageCacheGovernance.observePullBudget(report.pullBudget);
       activeServerEventLogStore?.record({ category: 'system', severity: 'scanStatus' in report && report.scanStatus === 'complete' ? 'info' : 'warn', source: 'image-cache-retention', action: 'image.cache.reconciled', message: '宿主镜像总量与引用对账', details: { report } });
@@ -4191,6 +4249,7 @@ janitorService.setRemoveFn(async id => {
     return;
   }
   try {
+    const infraReconcileStartedAt = performance.now();
     const discovered = await containerService.discoverInfraContainers();
     const stateServices = stateService.getInfraServices();
 
@@ -4230,7 +4289,10 @@ janitorService.setRemoveFn(async id => {
       console.log(`  [infra] ${stateServices.length} service(s) configured, ${running} running`);
     }
 
+    logStartupStage('infra-reconcile', infraReconcileStartedAt);
+
     // ── Discover and reconcile app containers ──
+    const appReconcileStartedAt = performance.now();
     const appDiscovery = await containerService.discoverAppContainersWithStatus();
     const appContainers = appDiscovery.containers;
     const branches = stateService.getAllBranches();
@@ -4509,6 +4571,7 @@ janitorService.setRemoveFn(async id => {
       console.log(`  [boot] Recovered ${recoveredInFlight} stale in-flight branch(es) because services were already running.`);
       stateService.save();
     }
+    logStartupStage('app-reconcile', appReconcileStartedAt);
   } catch (err) {
     console.error('  [infra] Discovery failed:', (err as Error).message);
   }
@@ -4873,6 +4936,15 @@ janitorService.setRemoveFn(async id => {
     }
     if (config.mode !== 'executor') {
       janitorService.start();
+      platformTasks.observe({ id: 'janitor', name: '磁盘与镜像清理', group: '清理',
+        intervalMs: janitorService.getSweepIntervalMs(), firstDelayMs: 30_000 }, () => {
+        const last = janitorService.getLastSweep();
+        if (!last) return null;
+        const images = last.imageRetention;
+        return { at: last.at, status: last.errors > 0 || (images?.failed || 0) > 0 ? 'attention' : 'success',
+          message: [images ? `镜像回收 ${images.removed} 个，失败 ${images.failed} 个` : '',
+            last.removedBranches ? `清理过期分支 ${last.removedBranches} 个` : '', last.errors ? `${last.errors} 项出错` : ''].filter(Boolean).join('，') || undefined };
+      });
     } else {
       console.log('[janitor] skipped on executor node (cleanup decisions are coordinator-only)');
     }
@@ -4899,8 +4971,9 @@ janitorService.setRemoveFn(async id => {
     // 已删项目 infra 容器仍在跑。启动 2 分钟后首扫（让 startup reconcile 先
     // 收敛 state），此后每小时一轮。详见 services/orphan-container-reaper.ts。
     if (config.mode !== 'executor' && isOrphanReaperEnabled()) {
-      const runOrphanSweep = () => {
-        void sweepOrphanCdsContainers({
+      const runOrphanSweep = platformTasks.track({ id: 'orphan-reaper', name: '无主容器清理', group: '清理',
+        intervalMs: 60 * 60_000, firstDelayMs: 2 * 60_000 }, () => {
+        return sweepOrphanCdsContainers({
           shell,
           state: stateService,
           eventLog: activeServerEventLogStore,
@@ -4921,11 +4994,14 @@ janitorService.setRemoveFn(async id => {
         }).then((result) => {
           if (result.skippedReason) {
             console.log(`[orphan-reaper] 本轮跳过: ${result.skippedReason}`);
+            platformTasks.report('orphan-reaper', 'success', `本轮跳过：${result.skippedReason}`);
             return;
           }
           const stopped = result.actions.filter((a) => a.action === 'stopped');
           const retired = result.actions.filter((a) => a.action === 'retired');
           const failed = result.actions.filter((a) => a.action === 'stop-failed');
+          platformTasks.report('orphan-reaper', failed.length ? 'attention' : 'success',
+            result.actions.length ? `停止 ${stopped.length} 个，退役 ${retired.length} 个，失败 ${failed.length} 个` : '没有无主容器');
           if (stopped.length || retired.length || failed.length) {
             console.warn(
               `[orphan-reaper] 孤儿容器处置: 已停止 ${stopped.length} 个` +
@@ -4936,10 +5012,11 @@ janitorService.setRemoveFn(async id => {
           }
         }).catch((err) => {
           console.warn(`[orphan-reaper] sweep 异常: ${(err as Error).message}`);
+          platformTasks.report('orphan-reaper', 'failed', (err as Error).message);
         });
-      };
-      orphanReaperTimers.push(setTimeout(runOrphanSweep, 2 * 60_000));
-      const interval = setInterval(runOrphanSweep, 60 * 60_000);
+      });
+      orphanReaperTimers.push(setTimeout(() => { void runOrphanSweep(); }, 2 * 60_000));
+      const interval = setInterval(() => { void runOrphanSweep(); }, 60 * 60_000);
       interval.unref?.();
       orphanReaperTimers.push(interval);
     }
@@ -5002,13 +5079,16 @@ async function shutdown(signal: string): Promise<void> {
   const resourceShutdown = Promise.allSettled([...resourceShutdownTasks].map(close => close()));
   if (masterMemoryMonitor) clearInterval(masterMemoryMonitor);
   if (buildGateWatchdog) clearInterval(buildGateWatchdog);
+  if (artifactReceiptTimer) clearInterval(artifactReceiptTimer);
   if (staleDeployDispatchReconciler) clearInterval(staleDeployDispatchReconciler);
   if (infraExposureAudit) clearInterval(infraExposureAudit);
   if (infraAutoBackup) clearInterval(infraAutoBackup);
   stopBackupRetention?.();
   stopAcceptanceRetention?.();
   stopImageCacheRetention?.();
+  stopImagePullRecovery?.();
   clearInterval(deploymentMemoryReconciler);
+  deploymentPhaseBudget.setRecoveredMemoryPressureHandler(undefined);
   clearInterval(rotationRecoveryCleanup);
   if (externalPortAuditWatchdog) clearInterval(externalPortAuditWatchdog);
   if (infrastructureHealthWatchdog) clearInterval(infrastructureHealthWatchdog);
@@ -5084,6 +5164,7 @@ async function shutdown(signal: string): Promise<void> {
       console.warn(`[shutdown] mongo teardown failed: ${(err as Error).message}`);
     }
   }
+  await agentActivityStore.close().catch(err => console.warn(`[shutdown] agent activity teardown failed: ${(err as Error).message}`));
   if (activeHttpLogStore) {
     try {
       await activeHttpLogStore.close();
@@ -5652,7 +5733,7 @@ function startCiWaitWatchdog(): ReturnType<typeof setInterval> {
             if (patch.ciDiagnosis?.code === 'unknown' && previousStatus === 'failed' && fresh.ciDiagnosis?.code !== 'unknown'
               && fresh.ciWorkflowConclusion !== 'timed_out_no_run' && fresh.ciWorkflowConclusion !== 'status_unknown') continue;
             stateService.updateBranchGithubMeta(b.id, patch);
-            stateService.save();
+            stateService.save([{ kind: 'branches', id: b.id }]);
             branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: b.id, projectId: b.projectId, patch, ts: nowIso() } });
             if (previousStatus === 'waiting' && patch.ciImageStatus === 'failed') {
               void ciWaitCheckRunRunner?.concludeWithoutDeploy(fresh, { conclusion: 'failure',
@@ -5680,7 +5761,7 @@ function startCiWaitWatchdog(): ReturnType<typeof setInterval> {
           // 没有主动查询权限时，保留当前目标已有入口；新 push 已在 dispatcher 清理旧入口。
           ciWorkflowRunUrl: b.ciWorkflowRunUrl || '',
         });
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: b.id }]);
         activeServerEventLogStore?.record({
           category: 'container',
           severity: 'warn',
@@ -5731,6 +5812,18 @@ function startCiWaitWatchdog(): ReturnType<typeof setInterval> {
   return timer;
 }
 startCiWaitWatchdog();
+
+// 手工部署可在未设置 ciImageStatus 时等待精确 SHA 镜像。仅补读与现有等待项有关的成功回执。
+if (config.mode !== 'executor' && ciWaitGithubApp && activeServerEventLogStore) {
+  const check = createArtifactReceiptCheck({
+    coordinator: branchOperationCoordinator, state: stateService, audit: activeServerEventLogStore,
+    getInstallationToken: (id, signal) => ciWaitGithubApp.getInstallationToken(id, signal),
+  });
+  artifactReceiptTimer = setInterval(() => {
+    if (!shutdownInProgress && !isSelfUpdateDraining(Date.now())) void check().catch(() => {});
+  }, 15_000);
+  artifactReceiptTimer.unref();
+}
 
 // Current dispatcher strategy — mutable so the Dashboard's strategy radio
 // can change it at runtime. Read fresh on every deploy by both the branch
@@ -5791,6 +5884,7 @@ const serverDeps: ServerDeps = {
   gracefulShutdown: gracefulShutdownController,
   registerResourceShutdown: close => resourceShutdownTasks.add(close),
   httpLogStore: activeHttpLogStore,
+  agentActivityStore,
   serverEventLogStore: activeServerEventLogStore,
   branchOperationCoordinator,
   offhostAudit: activeServerEventLogStore instanceof OffHostAuditLogSink ? activeServerEventLogStore : null,
@@ -5917,6 +6011,7 @@ function listenWithRetry(
   // 监听地址（见 services/listen-host.ts）：单机部署只绑回环，对外走前置 nginx；
   // 集群角色（executor / 已注册远端成员）自动放开——那种部署里别的机器确实要连过来。
   // 不给 host 参数时 Node 绑全部网卡，等于把控制面裸端口挂公网、绕过 nginx。
+  const listenStartedAt = performance.now();
   const bind = currentListenDecision();
   const doListen = (attempt: number) => {
     if (listening) return; // retry scheduled before success became visible
@@ -5931,6 +6026,7 @@ function listenWithRetry(
       void reconcileSelfUpdateAfterRestart();
       // 监听地址永远不该靠猜：直连裸端口失败时，这一行就是答案。
       console.log(`  ${label}: ${describeListenDecision(bind)}`);
+      logStartupStage(`${label.toLowerCase()}-listening`, listenStartedAt);
       onSuccess();
     });
     // 2026-05-28: 给所有 listenWithRetry 的 server 统一应用 keepalive 超时,

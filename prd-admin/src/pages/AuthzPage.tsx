@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { Shield, Plus, RefreshCw, ChevronDown, User, X, UserCog, ShieldCheck } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { TabBar } from '@/components/design/TabBar';
-import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { systemDialog } from '@/lib/systemDialog';
@@ -311,7 +310,7 @@ export default function AuthzPage() {
       <TabBar title="权限管理" icon={<Shield size={16} />} actions={tabBarActions} />
 
       {/* 权限矩阵 - 占满剩余高度 */}
-      <GlassCard animated glow className="flex-1 min-h-0 overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-hidden">
         <PermissionMatrix
           roles={roles}
           highlightRoleKey={highlightRoleKey}
@@ -322,7 +321,7 @@ export default function AuthzPage() {
           saving={saving}
           readOnly={!!activeUser}
         />
-      </GlassCard>
+      </div>
 
       {/* 菜单权限预览弹窗 */}
       <MenuPermissionDialog
@@ -355,10 +354,10 @@ export default function AuthzPage() {
               <input
                 value={createKey}
                 onChange={(e) => setCreateKey(e.target.value)}
-                className="mt-2 h-10 w-full rounded-[14px] px-4 text-sm outline-none"
+                className="mt-2 h-10 w-full rounded-xl px-4 text-sm outline-none"
                 style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-default)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                 }}
                 placeholder="例如：ops 或 content_viewer"
@@ -371,10 +370,10 @@ export default function AuthzPage() {
               <input
                 value={createName}
                 onChange={(e) => setCreateName(e.target.value)}
-                className="mt-2 h-10 w-full rounded-[14px] px-4 text-sm outline-none"
+                className="mt-2 h-10 w-full rounded-xl px-4 text-sm outline-none"
                 style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-default)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                 }}
                 placeholder="例如：内容只读"
@@ -398,13 +397,13 @@ export default function AuthzPage() {
           {/* 遮罩层 */}
           <div
             className="fixed inset-0 z-40"
-            style={{ background: 'rgba(0, 0, 0, 0.4)' }}
+            style={{ background: 'var(--modal-overlay)' }}
             onClick={() => setUserDropdownOpen(false)}
           />
 
           {/* 弹窗内容 */}
           <div
-            className="surface-tone-dark fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[360px] max-h-[70vh] overflow-hidden rounded-2xl"
+            className="surface-tone-dark fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[360px] max-h-[70vh] overflow-hidden rounded-3xl"
             style={{
               ...glassPopoverCompact,
               background: 'rgba(24, 24, 28, 0.95)',
@@ -523,13 +522,13 @@ export default function AuthzPage() {
           {/* 遮罩层 */}
           <div
             className="fixed inset-0 z-40"
-            style={{ background: 'rgba(0, 0, 0, 0.4)' }}
+            style={{ background: 'var(--modal-overlay)' }}
             onClick={() => !assignRoleSubmitting && setAssignRoleOpen(false)}
           />
 
           {/* 弹窗内容 */}
           <div
-            className="surface-tone-dark fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[400px] max-h-[70vh] overflow-hidden rounded-2xl"
+            className="surface-tone-dark fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[400px] max-h-[70vh] overflow-hidden rounded-3xl"
             style={{
               ...glassPopoverCompact,
               background: 'rgba(24, 24, 28, 0.95)',
@@ -608,7 +607,7 @@ export default function AuthzPage() {
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-3">
                           <div
-                            className="w-9 h-9 rounded-[10px] flex items-center justify-center"
+                            className="w-9 h-9 rounded-lg flex items-center justify-center"
                             style={{
                               background: role.isBuiltIn ? 'rgba(99, 102, 241, 0.12)' : 'var(--bg-card-hover)',
                             }}

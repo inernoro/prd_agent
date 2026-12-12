@@ -122,10 +122,10 @@ export function VersionHistoryModal({ entryId, entryTitle, api, onRestored, onCl
   const modal = (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(2px)' }}
+      style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(2px)' }}
       onClick={onClose}>
       <div
-        className="rounded-xl flex flex-col border border-token-subtle"
+        className="rounded-3xl flex flex-col border border-token-subtle"
         style={{ width: 'min(960px, 92vw)', height: '80vh', maxHeight: '80vh', background: 'var(--bg-elevated, #1e1e24)', boxShadow: '0 24px 64px rgba(0,0,0,0.5)' }}
         onClick={(e) => e.stopPropagation()}>
         {/* 头部 */}

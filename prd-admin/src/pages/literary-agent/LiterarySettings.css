@@ -21,7 +21,7 @@
 .lit-settings-summary-icons { display: flex; align-items: center; gap: 4px; }
 .lit-settings-summary-icon {
   display: inline-grid; place-items: center;
-  width: 22px; height: 22px; border-radius: 6px;
+  width: 22px; height: 22px; border-radius: var(--radius-tag);
   background: var(--bg-input); color: var(--text-secondary);
 }
 .lit-settings-summary-icon img {
@@ -45,7 +45,7 @@
 }
 .lit-settings-manage {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; border-radius: 6px;
+  width: 28px; height: 28px; border-radius: var(--radius-tag);
   color: var(--text-muted); cursor: pointer;
 }
 .lit-settings-manage:hover { background: var(--bg-input-hover); color: var(--text-primary); }
@@ -56,7 +56,7 @@
   --lit-settings-row-height: 40px;
   display: grid; grid-template-columns: max-content minmax(0, 1fr) 15px;
   align-items: center; gap: 12px; width: 100%; min-height: var(--lit-settings-row-height); padding: 8px 6px;
-  border: 0; border-radius: 6px; background: transparent; cursor: pointer;
+  border: 0; border-radius: var(--radius-tag); background: transparent; cursor: pointer;
   color: var(--text-secondary); font-size: 14px; line-height: 1.5; text-align: left;
   transition: background .15s ease, color .15s ease;
 }
@@ -67,7 +67,7 @@
 .lit-settings-row-value > svg { flex: none; }
 .lit-settings-watermark-preview, .lit-settings-reference-preview { flex: none; display: block; object-fit: contain; }
 .lit-settings-watermark-preview { width: auto; height: 22px; max-width: 76px; }
-.lit-settings-reference-preview { width: 36px; height: 24px; border-radius: 4px; background: var(--bg-input); }
+.lit-settings-reference-preview { width: 36px; height: 24px; border-radius: var(--radius-tag); background: var(--bg-input); }
 .lit-settings-value--excerpt { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lit-settings-row:hover { background: var(--bg-input-hover); }
 .lit-settings-row[data-warning="true"] .lit-settings-value { color: var(--accent-fg-amber); }
@@ -76,7 +76,7 @@
 .lit-settings-row:focus-visible, .lit-model-trigger:focus-visible, .lit-settings-manage:focus-visible {
   outline: 2px solid var(--accent-primary); outline-offset: 2px;
 }
-.lit-inline-panel { min-width: 0; padding: 6px; margin-bottom: 6px; border-radius: 8px; background: color-mix(in srgb, var(--bg-input) 45%, transparent); }
+.lit-inline-panel { min-width: 0; padding: 6px; margin-bottom: 6px; border-radius: var(--radius-item); background: color-mix(in srgb, var(--bg-input) 45%, transparent); }
 .lit-inline-note { padding: 5px 8px 8px; font-size: 11px; line-height: 1.6; color: var(--text-muted); overflow-wrap: anywhere; }
 .lit-inline-options { scrollbar-width: thin; }
 .lit-inline-option {
@@ -104,7 +104,7 @@
 .lit-model-trigger {
   display: grid; grid-template-columns: 16px auto minmax(0, 1fr) 15px;
   align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 6px 10px;
-  border: 1px solid var(--border-default); border-radius: 9px;
+  border: 1px solid var(--border-default); border-radius: var(--radius-item);
   background: var(--bg-input); color: var(--text-primary); text-align: left; cursor: pointer;
   transition: background .15s ease, border-color .15s ease;
 }
@@ -120,7 +120,7 @@
 .lit-model-readonly:hover { background: var(--bg-input); }
 .lit-model-auto { font-size: 10px; white-space: nowrap; color: var(--text-muted); }
 .lit-model-section .lit-inline-panel { padding: 8px; margin: 4px 0 0; }
-.lit-model-search { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 9px; margin-bottom: 5px; border: 1px solid var(--border-default); border-radius: 7px; color: var(--text-muted); }
+.lit-model-search { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 9px; margin-bottom: 5px; border: 1px solid var(--border-default); border-radius: var(--radius-item); color: var(--text-muted); }
 .lit-model-search:focus-within { border-color: var(--accent-primary); }
 .lit-model-search input { min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: var(--text-primary); font-size: 12px; line-height: 1.5; }
 .lit-model-search input::placeholder { color: var(--text-muted); }

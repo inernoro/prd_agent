@@ -1,5 +1,3 @@
-import type { CSSProperties } from 'react';
-
 /**
  * 智能体/工具卡片的统一配色与表面材质（SSOT）。
  *
@@ -133,24 +131,4 @@ export function hueAccent(h: number): Accent {
 
 export function getAccent(icon: string): Accent {
   return hueAccent(ICON_HUE[icon] ?? INK_HUES.slate);
-}
-
-/**
- * 瓦片表面（现代扁平版）：单层微透白 + 发丝描边，别无其他。
- *
- * 演化记录（都是用户实拍反馈驱动）：
- * v1 近黑平涂（白 3%）→ "很黑、很沉重"；
- * v2 纵向渐变 + 顶部 inset 高光 + blur → "剥离感太假，像 2000 年代的
- *    水晶按钮"——纵向渐变和顶部高光正是 aqua 按钮的两个特征，全部去掉。
- * v3（现行）：对齐 Linear / Raycast 的扁平纪律——底色只有一层平涂
- *    （白 5%，比 v1 亮一档治沉重），描边发丝级，无渐变、无高光、无
- *    静息投影、无 blur；色彩只出现在图标芯片与 hover 描边上，
- *    左上角保留一缕品类色渗光（远看近乎不可见，给卡片一点生气）。
- */
-export function glassTileStyle(accent?: Accent): CSSProperties {
-  const tint = accent ? `radial-gradient(150px 100px at 12% 0%, ${accent.faint} 0%, transparent 100%), ` : '';
-  return {
-    background: `${tint}var(--launcher-tile-bg)`,
-    border: '1px solid var(--launcher-tile-border)',
-  };
 }

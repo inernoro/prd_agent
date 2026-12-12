@@ -21,6 +21,7 @@ import {
 } from '@/lib/releaseDiagnosis';
 import { resolveReleaseSteps } from '@/lib/releaseSteps';
 import { releaseActorLabel } from '@/lib/releaseProvenance';
+import { cleanReleaseLog } from '@/lib/releaseActivity';
 import { Chip, CodeText, formatClock, formatDateTime, formatDuration } from './shared';
 import type { CenterRow, ReleaseRun } from './types';
 
@@ -203,7 +204,7 @@ export function FailureDiagnosis({
               className="max-h-[40vh] overflow-auto border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3 font-mono text-[0.7188rem] leading-6"
             >
               {(run.logs || [])
-                .map((log) => `[${formatClock(log.at)}] ${log.level.toUpperCase()} ${log.phase ? `${log.phase}: ` : ''}${log.message}`)
+                .map((log) => `[${formatClock(log.at)}] ${log.level.toUpperCase()} ${log.phase ? `${log.phase}: ` : ''}${cleanReleaseLog(log.message)}`)
                 .join('\n') || '没有日志。'}
             </pre>
           </details>

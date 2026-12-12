@@ -84,13 +84,13 @@ export function PermissionPopover({
       {/* 遮罩层 */}
       <div
         className="fixed inset-0 z-40"
-        style={{ background: 'rgba(0, 0, 0, 0.3)' }}
+        style={{ background: 'var(--modal-overlay)' }}
         onClick={() => onOpenChange(false)}
       />
 
       {/* Popover 内容 */}
       <div
-        className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[360px] max-h-[80vh] overflow-hidden rounded-2xl"
+        className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[360px] max-h-[80vh] overflow-hidden rounded-3xl"
         style={{
           ...glassPanel,
           boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06) inset',

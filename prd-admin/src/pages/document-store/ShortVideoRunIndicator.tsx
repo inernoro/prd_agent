@@ -138,12 +138,12 @@ export function ShortVideoRunIndicator({
         return (
           <div
             key={r.runId}
-            className="surface-popover flex items-center gap-2.5 rounded-[12px] border border-token-subtle px-3 py-2.5 cursor-pointer"
+            className="surface-popover flex items-center gap-2.5 rounded-lg border border-token-subtle px-3 py-2.5 cursor-pointer"
             title="运行中的智能体 · 点击重新打开查看进度"
             onClick={() => onOpenRun(r)}
           >
             <div
-              className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-[8px] bg-token-nested"
+              className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-token-nested"
               style={{ color: presentation.color }}
             >
               <StatusIcon size={14} />
@@ -157,7 +157,7 @@ export function ShortVideoRunIndicator({
             </div>
             {r.status !== 'running' && (
               <button
-                className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-[6px] text-token-muted hover-bg-soft"
+                className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-token-muted hover-bg-soft"
                 title="移除"
                 onClick={(e) => { e.stopPropagation(); dismissRun(r.runId); }}
               >

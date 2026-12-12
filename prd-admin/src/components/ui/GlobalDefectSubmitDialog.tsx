@@ -3,6 +3,7 @@
  * 支持全局快捷键 Command+B (Mac) / Control+B (Windows)
  * 支持截图自动 VLM 分析（异步后台完成，不阻塞用户输入）
  */
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -94,7 +95,7 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 export function GlobalDefectSubmitDialog() {
-  const { showDialog, closeDialog, prefill, onCreated } = useGlobalDefectStore();
+  const { showDialog, closeDialog, prefill, onCreated } = useGlobalDefectStore(useShallow((s) => ({ showDialog: s.showDialog, closeDialog: s.closeDialog, prefill: s.prefill, onCreated: s.onCreated })));
   const isMobile = useIsMobile();
 
   // 数据状态
@@ -520,7 +521,7 @@ export function GlobalDefectSubmitDialog() {
       onClick={closeIfIdle}
     >
       <GlassCard
-        glow
+        floating
         variant="default"
         className="w-full max-w-[760px] flex flex-col"
         style={{ height: 'min(820px, calc(100dvh - 24px))', maxHeight: 'calc(100dvh - 24px)' }}
@@ -954,7 +955,7 @@ export function GlobalDefectSubmitDialog() {
                         key={opt.value}
                         type="button"
                         onClick={() => setSeverity(opt.value)}
-                        className={`px-2 py-1 rounded-[7px] text-[11px] font-medium transition-opacity hover:opacity-90 ${
+                        className={`px-2 py-1 rounded-md text-[11px] font-medium transition-opacity hover:opacity-90 ${
                           active ? 'surface-action-accent' : 'surface-action'
                         }`}
                       >
@@ -1015,25 +1016,4 @@ export function GlobalDefectSubmitDialog() {
     />
     </>
   ), document.body);
-}
-
-/**
- * DefectSubmitButton - 侧边栏提交缺陷按钮
- * 带呼吸动画效果
- */
-export function DefectSubmitButton({ collapsed }: { collapsed: boolean }) {
-  const openDialog = useGlobalDefectStore((s) => s.openDialog);
-
-  return (
-    <button
-      type="button"
-      onClick={() => openDialog()}
-      className="h-6 w-6 inline-flex items-center justify-center rounded-md transition-colors duration-200 hover-bg-soft shrink-0"
-      style={{ color: 'var(--text-muted)' }}
-      aria-label="提交缺陷"
-      title={collapsed ? '提交缺陷 (Cmd/Ctrl+B)' : '提交缺陷'}
-    >
-      <Bug size={14} className="defect-submit-breath" />
-    </button>
-  );
 }

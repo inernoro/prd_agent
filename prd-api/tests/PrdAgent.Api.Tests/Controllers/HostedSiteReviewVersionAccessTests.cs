@@ -371,9 +371,25 @@ public class HostedSiteReviewVersionAccessTests
             Assert.Equal(borrowed, objects.ContainsKey(prefix + "index.html"));
             Assert.Contains("sanitized V2", System.Text.Encoding.UTF8.GetString(objects[published.Files[0].CosKey]));
             var saved = await db.HostedSiteRevisions.Find(r => r.SiteId == "site" && r.PublishedContentVersion == site.ContentVersion).FirstAsync();
-            Assert.Contains("private V1", System.Text.Encoding.UTF8.GetString(objects[saved.PublishedEntryCosKey!]));
-            Assert.StartsWith(prefix + ".versions/", saved.PublishedEntryCosKey);
-            var oldDirectory = saved.PublishedEntryCosKey![..(saved.PublishedEntryCosKey.LastIndexOf('/') + 1)];
+            var savedEntryKey = saved.PublishedEntryCosKey!;
+            Assert.Contains("private V1", System.Text.Encoding.UTF8.GetString(objects[savedEntryKey]));
+            Assert.StartsWith(prefix + ".versions/", savedEntryKey);
+            if (mode == "reupload-no-snapshot")
+            {
+                Assert.False(published.ShowVersionHistory);
+                var enabled = await sites.UpdateAsync("site", "owner", null, null, null, null, null, CancellationToken.None, showVersionHistory: true);
+                Assert.NotNull(enabled);
+                Assert.True(enabled.ShowVersionHistory);
+                var disabled = await sites.UpdateAsync("site", "owner", null, null, null, null, null, CancellationToken.None, showVersionHistory: false);
+                Assert.NotNull(disabled);
+                Assert.False(disabled.ShowVersionHistory);
+                Assert.Equal(published.ContentVersion, disabled.ContentVersion);
+                Assert.Equal(published.SiteUrl, disabled.SiteUrl);
+                var preserved = await db.HostedSiteRevisions.Find(r => r.Id == saved.Id).SingleAsync();
+                Assert.Equal(savedEntryKey, preserved.PublishedEntryCosKey);
+                Assert.Contains("private V1", System.Text.Encoding.UTF8.GetString(objects[preserved.PublishedEntryCosKey!]));
+            }
+            var oldDirectory = savedEntryKey[..(savedEntryKey.LastIndexOf('/') + 1)];
             Assert.False(published.Files[0].CosKey.StartsWith(oldDirectory, StringComparison.Ordinal));
             if (mode == "entry")
             {

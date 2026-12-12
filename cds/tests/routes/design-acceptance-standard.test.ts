@@ -10,6 +10,7 @@ import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } 
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import { designCoverage, designMethodPlanEnabled, designMethodsState } from '../../src/shared/design-methods.js';
 import { buildZip } from '../../src/utils/zip.js';
+import { passedStates } from '../helpers/versioned-design-fixture.js';
 
 const projectId = 'design-standard-fixture';
 const firstCommit = 'a'.repeat(40);
@@ -44,7 +45,8 @@ function archiveFiles(overrides: Record<string, unknown>, version: number, extra
   return {
     'design.json': JSON.stringify({ project: projectId, title: '验收发布夹具', prototypeVersion: version, date,
       rationale: '思路.md', prototype: 'dist/index.html', checks: 'checks/result.json', docs: [], notes: '',
-      screens: [screen], acceptance: rules(), acceptancePlan: defaultPlan, ...overrides }),
+      screens: [screen], acceptance: rules(), acceptancePlan: defaultPlan, modelOutputs: { none: '离线原型里没有模型写的内容。' }, ...overrides }),
+    'checks/states.json': JSON.stringify(passedStates({ screens: [screen] }, prototype)),
     '思路.md': `# 示例思路（V${version}）\n展示虚构入口。`,
     '交付说明.md': `# 示例交付（V${version}）\n打开入口画面。`,
     'dist/index.html': prototype,

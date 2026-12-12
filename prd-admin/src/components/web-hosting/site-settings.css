@@ -2,7 +2,7 @@
 .site-settings-group {
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
 }
 .site-settings-row + .site-settings-row {
   border-top: 1px solid var(--border-subtle);
@@ -83,7 +83,7 @@
 .site-settings-footer button {
   min-height: 32px;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   font-size: 11.5px;
 }
 .site-settings-footer button:last-child {

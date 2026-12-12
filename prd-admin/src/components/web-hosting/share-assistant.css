@@ -18,7 +18,7 @@
 .share-assistant-menu {
   min-width: 160px;
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   box-shadow: 0 6px 24px rgba(0,0,0,.16);
@@ -32,7 +32,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   color: var(--text-primary);
   font-size: 12px;
   cursor: pointer;
@@ -48,7 +48,7 @@
   min-width: 16px;
   padding: 0 4px;
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: var(--bg-elevated);
   color: var(--text-secondary);
   font-size: 10px;

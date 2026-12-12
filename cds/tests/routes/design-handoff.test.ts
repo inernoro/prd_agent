@@ -7,10 +7,13 @@ import path from 'node:path';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
+import { createDesignHandoffContainer } from '../../src/services/design-cover-container.js';
 import type { DesignHandoffExecutor } from '../../src/services/design-handoff-browser.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { DesignHandoffCaseResult, DesignHandoffState } from '../../src/shared/design-handoff.js';
+import type { IShellExecutor } from '../../src/types.js';
+import { designContentDigest } from '../../src/shared/design-publication-rules.mjs';
 import { versionedDesignFixture } from '../helpers/versioned-design-fixture.js';
 
 const project = 'fixture-handoff';
@@ -39,10 +42,12 @@ describe('设计交接服务端门禁', () => {
   let directory: string;
   let servers: Server[];
   let checkHandoff: Mock<DesignHandoffExecutor>;
+  let retryDelays: number[] | undefined;
 
   beforeEach(async () => {
     directory = await mkdtemp(path.join(tmpdir(), 'cds-design-handoff-'));
     servers = [];
+    retryDelays = undefined;
     checkHandoff = vi.fn<DesignHandoffExecutor>().mockResolvedValue(undefined);
   });
 
@@ -53,7 +58,7 @@ describe('设计交接服务端门禁', () => {
 
   async function openApi(gate: 'enabled' | 'legacy' | 'unavailable' = 'enabled', executor: DesignHandoffExecutor = checkHandoff) {
     const dependencies = { now: () => new Date('2026-11-26T08:00:00Z'),
-      ...(gate === 'legacy' ? {} : { handoff: gate === 'enabled' ? { check: executor } : {} }),
+      ...(gate === 'legacy' ? {} : { handoff: gate === 'enabled' ? { check: executor, ...(retryDelays ? { retryDelays } : {}) } : {} }),
     };
     const service = new DesignWorkspaceService(new FileProjectRevisionStore<DesignWorkspaceCommit>(directory), dependencies);
     const app = express();
@@ -132,6 +137,37 @@ describe('设计交接服务端门禁', () => {
     expect(checkHandoff).not.toHaveBeenCalled();
   });
 
+  it('同一稿件接收 25 个交接场景，分批取证并且只重跑未通过的场景', async () => {
+    const cases = Array.from({ length: 25 }, (_, index) => ({ ...fixtureCase, id: `case-${index + 1}` }));
+    const batches: string[][] = [];
+    const exec: IShellExecutor['exec'] = async (command, options) => {
+      if (command.startsWith('docker create')) return { stdout: 'a'.repeat(64), stderr: '', exitCode: 0 };
+      if (!command.startsWith('docker start')) return { stdout: '', stderr: '', exitCode: 0 };
+      const { cases: batch } = JSON.parse(String(options?.stdin)) as { cases: Array<{ id: string }> };
+      batches.push(batch.map(row => row.id));
+      const results = batch.map(row => batches.length === 1
+        ? { caseId: row.id, status: 'unavailable', code: 'runtime' }
+        : { caseId: row.id, status: 'passed' });
+      return { stdout: JSON.stringify(results), stderr: '', exitCode: 0 };
+    };
+    const api = await openApi('enabled', createDesignHandoffContainer({ exec }, async () => 'fixture-design-browser'));
+    const intake = await (await api.get('/intake')).json();
+    expect(intake.handoffCaseLimit).toBeGreaterThanOrEqual(cases.length);
+    const designId = await api.publish(draft(1, { handoff: { cases } }));
+    const initial = await api.readHandoff(designId, 1, 'unavailable');
+    expect(batches.length).toBeGreaterThan(1);
+    expect(batches.flat()).toEqual(cases.map(row => row.id));
+    expect(initial.cases.filter((row: DesignHandoffCaseResult) => row.status === 'unavailable').map((row: DesignHandoffCaseResult) => row.caseId))
+      .toEqual(batches[0]);
+    const originalBatchCount = batches.length;
+    expect((await api.command('handoff.check', { designId, version: 1 })).status).toBe(201);
+    const completed = await api.readHandoff(designId, 1, 'passed');
+    expect(batches.slice(originalBatchCount)).toEqual([batches[0]]);
+    expect(completed.cases).toHaveLength(25);
+    expect(completed.cases.every((row: DesignHandoffCaseResult) => row.status === 'passed')).toBe(true);
+    expect((await api.command('implementation.start', { designId, version: 1, expectedBaseline: null })).status).toBe(201);
+  });
+
   it('交接检查严格按项目、稿件和版本定位，不借用其他范围的记录', async () => {
     const api = await openApi();
     const designId = await api.publish(draft(1, { handoff: handoffPlan }));
@@ -196,6 +232,42 @@ describe('设计交接服务端门禁', () => {
     expect((await api.command('implementation.cancel', { designId, upgradeId, reason: '验证撤回' }, project, 'collaborator')).status).toBe(201);
     expect((await command('design.unfreeze')).status).toBe(201);
     expect((await api.read(designId, 1)).frozen).toBeUndefined();
+  });
+
+  it('用一次操作切换实施版，交接未通过或轮次变化时保留原轮次', async () => {
+    checkHandoff.mockResolvedValueOnce([{ caseId: fixtureCase.id, status: 'passed' }]);
+    const api = await openApi();
+    const designId = await api.publish(draft(1, { handoff: handoffPlan }));
+    await api.readHandoff(designId, 1, 'passed');
+    expect((await api.command('implementation.start', { designId, version: 1, expectedBaseline: null })).status).toBe(201);
+    const before = await api.read(designId, 1);
+    await api.publish(draft(2, { handoff: handoffPlan }), designId);
+    await api.readHandoff(designId, 2, 'unavailable');
+    const change = { designId, version: 2, expectedUpgradeId: before.upgrade.id };
+    expect((await api.command('implementation.switch', change, project, 'designer')).status).toBe(403);
+    const blocked = await api.command('implementation.switch', change, project, 'collaborator');
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ error: 'design_handoff_required' });
+    expect(await api.read(designId, 2)).toMatchObject({ frozen: 1, upgrade: before.upgrade });
+
+    checkHandoff.mockResolvedValueOnce([{ caseId: fixtureCase.id, status: 'passed' }]);
+    expect((await api.command('handoff.check', { designId, version: 2 }, project, 'collaborator')).status).toBe(201);
+    await api.readHandoff(designId, 2, 'passed');
+    const requestId = 'switch-reviewed-version';
+    const response = await api.command('implementation.switch', change, project, 'collaborator', requestId);
+    expect(response.status).toBe(201);
+    const receipt = await response.json();
+    expect(receipt.result).toMatchObject({ type: 'implementation.switch', designId, version: 2, upgradeId: expect.any(String) });
+    expect(await api.read(designId, 2)).toMatchObject({
+      frozen: 2, upgrade: { id: receipt.result.upgradeId, status: 'active', targetVersion: 2,
+        replaces: { id: before.upgrade.id, targetVersion: 1 } },
+    });
+    const retry = await api.command('implementation.switch', change, project, 'collaborator', requestId);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ ...receipt, reused: true });
+    const stale = await api.command('implementation.switch', { ...change, version: 1 }, project, 'collaborator');
+    expect(stale.status).toBe(409);
+    expect(await api.read(designId, 2)).toMatchObject({ frozen: 2, upgrade: { id: receipt.result.upgradeId } });
   });
 
   it('拒绝提交者在稿件或执行请求里声明检查已通过', async () => {
@@ -312,33 +384,83 @@ describe('设计交接服务端门禁', () => {
     expect(checkHandoff).not.toHaveBeenCalled();
   });
 
-  it('环境队列满时沿用原请求编号，腾出空间后应重跑失败的交接场景', async () => {
+  it('排队满了自己等，腾出空间后自动检查，不用再点', async () => {
+    retryDelays = [40, 40];
     let release!: () => void;
     const blocked = new Promise<void>(resolve => { release = resolve; });
-    checkHandoff.mockResolvedValueOnce([{ caseId: 'open-entry', status: 'failed', code: 'expectation', step: 2 }])
-      .mockImplementation(async ({ cases }) => {
-        await blocked;
-        return cases.map(test => ({ caseId: test.id, status: 'passed' }));
-      });
+    checkHandoff.mockImplementation(async ({ cases }) => {
+      await blocked;
+      return cases.map(test => ({ caseId: test.id, status: 'passed' as const }));
+    });
     const api = await openApi();
     const bundle = draft(1, { handoff: handoffPlan });
-    const designId = await api.publish(bundle);
-    await api.readHandoff(designId, 1, 'failed');
-    const occupied = [];
-    const retry = () => api.command('handoff.check', { designId, version: 1 }, project, 'designer', 'capacity-retry');
+    const ids: string[] = [];
+    for (let index = 0; index < 9; index++) ids.push(await api.publish(bundle, undefined, `handoff-queue-${index}`));
     try {
-      for (let index = 0; index < 8; index++) occupied.push(await api.publish(bundle, undefined, `handoff-queue-${index}`));
-      await Promise.all(occupied.map(id => api.readHandoff(id, 1, 'running')));
-      const busy = await retry();
-      expect(busy.status).toBe(503);
-      expect(await busy.json()).toMatchObject({ error: 'design_handoff_busy' });
+      await Promise.all(ids.slice(0, 8).map(id => api.readHandoff(id, 1, 'running')));
+      expect(await api.readHandoff(ids[8], 1)).toMatchObject({ status: 'pending', retryAt: expect.any(String) });
+      expect((await api.command('handoff.check', { designId: ids[8], version: 1 }, project, 'designer')).status).toBe(201);
     } finally {
       release();
     }
-    await Promise.all(occupied.map(id => api.readHandoff(id, 1, 'passed')));
-    expect((await retry()).ok).toBe(true);
-    await api.readHandoff(designId, 1, 'passed');
-    expect(checkHandoff).toHaveBeenCalledTimes(10);
+    await Promise.all(ids.map(id => api.readHandoff(id, 1, 'passed')));
+    expect(checkHandoff).toHaveBeenCalledTimes(9);
+  });
+
+  it('机器忙没跑完不算稿件失败：写明什么时候再试，自动只补没跑完的场景；稿件真的错了不重试', async () => {
+    retryDelays = [60, 60];
+    const cases = [fixtureCase, { ...fixtureCase, id: 'follow-up', title: '检查后续入口' }];
+    checkHandoff.mockResolvedValueOnce([{ caseId: 'open-entry', status: 'passed' }, { caseId: 'follow-up', status: 'unavailable', code: 'runtime' }])
+      .mockResolvedValueOnce([{ caseId: 'follow-up', status: 'unavailable', code: 'runtime' }])
+      .mockResolvedValueOnce([{ caseId: 'follow-up', status: 'passed' }]);
+    const api = await openApi();
+    const designId = await api.publish(draft(1, { handoff: { cases } }));
+    const waiting = await api.readHandoff(designId, 1, 'unavailable');
+    expect(waiting).toMatchObject({ retryAt: expect.any(String), cases: [{ status: 'passed' }, { owner: 'cds', message: expect.stringContaining('不算稿件的问题') }] });
+    // Nobody opens the page while CDS retries.
+    await vi.waitFor(() => expect(checkHandoff).toHaveBeenCalledTimes(3), { timeout: 2000 });
+    expect(await api.readHandoff(designId, 1, 'passed')).toMatchObject({ attempt: 2 });
+    expect(checkHandoff.mock.calls.map(([input]) => input.cases.map(row => row.id))).toEqual([['open-entry', 'follow-up'], ['follow-up'], ['follow-up']]);
+
+    checkHandoff.mockReset().mockResolvedValue([{ caseId: 'open-entry', status: 'failed', step: 2, code: 'expectation' }]);
+    const broken = await api.publish(draft(1, { handoff: handoffPlan }), undefined, 'really-broken');
+    expect((await api.readHandoff(broken, 1, 'failed')).retryAt).toBeUndefined();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(checkHandoff).toHaveBeenCalledTimes(1);
+  });
+
+  it('场景失败要在单独的沙箱里同一步再失败一次才算；第二次过了或失败在别处，都不算稿件失败', async () => {
+    const cases = ['steady', 'flaky', 'drifting'].map(id => ({ ...fixtureCase, id }));
+    const runs: string[][] = [];
+    const exec: IShellExecutor['exec'] = async (command, options) => {
+      if (command.startsWith('docker create')) return { stdout: 'a'.repeat(64), stderr: '', exitCode: 0 };
+      if (!command.startsWith('docker start')) return { stdout: '', stderr: '', exitCode: 0 };
+      const ids = (JSON.parse(String(options?.stdin)) as { cases: Array<{ id: string }> }).cases.map(row => row.id);
+      const second = runs.length > 0;
+      runs.push(ids);
+      return { stderr: '', exitCode: 0, stdout: JSON.stringify(ids.map(caseId => second && caseId === 'flaky' ? { caseId, status: 'passed' }
+        : { caseId, status: 'failed', step: second && caseId === 'drifting' ? 2 : 1, code: 'control' })) };
+    };
+    const api = await openApi('enabled', createDesignHandoffContainer({ exec }, async () => 'fixture-design-browser'));
+    const designId = await api.publish(draft(1, { handoff: { cases } }));
+    const receipt = await api.readHandoff(designId, 1, 'failed');
+    expect(receipt.cases.map((row: DesignHandoffCaseResult) => [row.caseId, row.status])).toEqual([['steady', 'failed'], ['flaky', 'passed'], ['drifting', 'unavailable']]);
+    expect(runs).toEqual([['steady', 'flaky', 'drifting'], ['steady', 'flaky'], ['drifting']]);
+  });
+
+  it('模型写的内容没用真实模型跑过：可以发布来看，交接检查全过也不能开始实施', async () => {
+    checkHandoff.mockResolvedValue([{ caseId: 'open-entry', status: 'passed' }]);
+    const spec = JSON.stringify({ title: '方向' });
+    const api = await openApi();
+    const designId = await api.publish(versionedDesignFixture({ project, title: '模型稿', handoff: handoffPlan,
+      screens: [{ id: 'entry', name: '入口', route: '#/entry', viewport: 'desktop', themes: ['light'], entryReadySelector: 'main' }],
+      acceptance: [{ id: 'A-01', how: 'measure', screenId: 'entry', rule: '可以打开入口', expected: '打开后显示回执。检查：回执文字。' }],
+      modelOutputs: [{ id: 'directions', title: '三个方向' }] }, '验证缺项。', [{ name: 'dist/index.html', data: prototype }, { name: 'model/directions.json', data: spec },
+      { name: 'checks/model/directions.json', data: JSON.stringify({ policy: 'model-v1', status: 'missing', reason: '没有模型凭据', spec: designContentDigest(Buffer.from(spec)) }) }]));
+    expect(await api.readHandoff(designId, 1, 'missing-model')).toMatchObject({ gaps: ['三个方向'] });
+    const denied = await api.command('implementation.start', { designId, version: 1, expectedBaseline: null });
+    expect(denied.status).toBe(409);
+    expect(await denied.json()).toMatchObject({ error: 'design_model_unproven', message: expect.stringContaining('三个方向') });
   });
 
   it('同一版的迟到检查不能覆盖另一实例已保存的通过项和失败定位', async () => {

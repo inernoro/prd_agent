@@ -1,5 +1,5 @@
 # PRD Agent Development Script
-# 使用方法: .\scripts\dev.ps1 [-Component <all|server|desktop|admin>]
+# 使用方法: .\scripts\dev.ps1 [-Component <all|server|admin>]
 
 param(
     [string]$Component = "all"
@@ -13,11 +13,6 @@ $RootPath = "$PSScriptRoot\.."
 function Start-Server {
     Write-Host "`nStarting Backend Server..." -ForegroundColor Yellow
     Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$RootPath\prd-api\src\PrdAgent.Api'; dotnet watch run"
-}
-
-function Start-Desktop {
-    Write-Host "`nStarting Desktop Client..." -ForegroundColor Yellow
-    Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$RootPath\prd-desktop'; pnpm tauri dev"
 }
 
 function Start-Admin {
@@ -38,16 +33,12 @@ switch ($Component) {
     "server" {
         Start-Server
     }
-    "desktop" {
-        Start-Desktop
-    }
     "admin" {
         Start-Admin
     }
     "all" {
         Start-Server
         Start-Sleep -Seconds 5
-        Start-Desktop
         Start-Admin
     }
 }
@@ -57,7 +48,6 @@ Write-Host @"
 
 Services:
 - Backend API:    http://localhost:5000
-- Desktop Client: http://localhost:1420 (Tauri dev)
 - Admin Panel:    http://localhost:8000
 - MongoDB:        mongodb://localhost:27017
 - Redis:          localhost:6379

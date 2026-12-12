@@ -6,9 +6,12 @@ const publishTool = 'cds_design_publish';
 const frameworkPublishTool = 'cds_design_framework_publish';
 const feedbackTool = 'cds_design_feedback';
 const acceptanceTool = 'cds_design_acceptance';
-const implementationCommands = new Set(['design.freeze', 'design.unfreeze', 'implementation.start', 'implementation.cancel', 'implementation.bind']);
+const implementationCommands = new Set(['design.freeze', 'design.unfreeze', 'implementation.start', 'implementation.switch', 'implementation.cancel', 'implementation.bind']);
+const questionCommands = new Set(['acceptance.start', 'acceptance.answer', 'acceptance.judge', 'acceptance.return',
+  'acceptance.reask', 'acceptance.versus', 'acceptance.enable', 'acceptance.disable', 'acceptance.question']);
 const fileLimit = 4 * 1024 * 1024;
 const id = z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9_.@+-]+$/);
+const itemId = z.string().trim().min(1).max(300).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*(\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/);
 const positiveVersion = z.number().int().positive();
 const version = positiveVersion.optional();
 const diffRows = key => {
@@ -42,6 +45,14 @@ const intakeResult = z.object({
 });
 const feedbackBase = { requestId: id, designId: id };
 const feedbackBody = z.string().trim().min(1).max(4_000);
+const paragraph = z.string().trim().min(1).max(300);
+const lead = z.string().trim().min(1).max(80);
+const replyMessage = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('answer'), lead, items: z.array(id).min(1).max(60) }).strict(),
+  z.object({ kind: z.literal('propose'), lead, conclusion: paragraph, scope: paragraph }).strict(),
+  z.object({ kind: z.literal('evidence'), lead, runId: id, commit: z.string().regex(/^[a-f0-9]{7,40}$/i) }).strict(),
+  z.object({ kind: z.literal('confirm'), lead }).strict(),
+]);
 const workflowReason = z.string().trim().min(1).max(1_000);
 const slot = z.enum(['desktop-light', 'desktop-dark', 'phone-light', 'phone-dark']);
 const imagePath = z.string().trim().min(1).max(1200);
@@ -60,11 +71,14 @@ const schemas = {
     z.object({ view: z.literal('frameworks') }).strict(),
     z.object({ view: z.literal('design'), id, version }).strict(),
     z.object({ view: z.literal('diff'), id, fromVersion: positiveVersion, toVersion: positiveVersion }).strict(),
-    z.object({ view: z.literal('run'), id, runId: id.optional() }).strict(),
+    z.object({ view: z.literal('run'), id, runId: id.optional(), task: z.boolean().optional() }).strict(),
+    z.object({ view: z.literal('ways') }).strict(),
     z.object({ view: z.literal('framework'), id, version }).strict(),
     z.object({ view: z.literal('delivery'), id, version }).strict(),
     z.object({ view: z.literal('handoff'), id, version: positiveVersion }).strict(),
     z.object({ view: z.literal('feedback'), id, version }).strict(),
+    z.object({ view: z.literal('inbox') }).strict(),
+    z.object({ view: z.literal('assignees') }).strict(),
     z.object({ view: z.literal('file'), id, version: positiveVersion, path: z.string().min(1).max(400),
       offset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(16_000).optional() }).strict(),
   ]),
@@ -75,13 +89,22 @@ const schemas = {
     z.object({ ...feedbackBase, type: z.literal('feedback.create'), version: positiveVersion,
       category: z.enum(['reuse', 'implementation', 'gap', 'constraint', 'acceptance']),
       title: z.string().trim().min(1).max(180), body: feedbackBody, screenId: id.optional(), filePath: z.string().trim().min(1).max(400).optional(),
-      evidence: z.array(z.string().trim().min(1).max(1_000)).max(8).optional() }).strict(),
+      evidence: z.array(z.string().trim().min(1).max(1_000)).max(8).optional(), handlerId: id.optional(), confirmerId: id.optional() }).strict(),
     z.object({ ...feedbackBase, type: z.literal('feedback.reply'), feedbackId: id, body: feedbackBody,
-      revision: version, supplement: z.literal(true).optional() }).strict(),
+      revision: version, supplement: z.literal(true).optional(), message: replyMessage.optional() }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('feedback.stage'), feedbackId: id, body: feedbackBody,
+      action: z.enum(['take', 'deliver', 'confirm', 'return']), expectedStage: z.enum(['raised', 'working', 'review', 'returned', 'done']),
+      proof: z.object({ runId: id, screenId: id, slot }).strict().optional() }).strict(),
     z.object({ ...feedbackBase, type: z.literal('feedback.attach'), feedbackId: id, title: z.string().trim().min(1).max(180),
       imagePath, version, screenId: id.optional(), slot: slot.optional() }).strict(),
     z.object({ ...feedbackBase, type: z.literal('feedback.resolve'), feedbackId: id, body: feedbackBody,
       decision: z.enum(['close', 'reopen']) }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('turn.assign'), feedbackId: id, handlerId: id, body: workflowReason.optional() }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('turn.start'), feedbackId: id, turn: positiveVersion,
+      body: z.string().trim().min(1).max(80).optional() }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('turn.finish'), feedbackId: id, turn: positiveVersion,
+      body: z.string().trim().min(1).max(80), action: z.enum(['deliver', 'confirm', 'return', 'verify', 'reassign']),
+      handlerId: id.optional(), ruleId: id.optional(), proof: z.object({ runId: id, screenId: id, slot }).strict().optional() }).strict(),
   ]),
   [acceptanceTool]: z.discriminatedUnion('type', [
     z.object({ ...feedbackBase, type: z.literal('handoff.check'), version: positiveVersion }).strict(),
@@ -89,11 +112,31 @@ const schemas = {
       expectedBaseline: positiveVersion.nullable(), reason: workflowReason.optional() }).strict(),
     z.object({ ...feedbackBase, type: z.literal('design.unfreeze'), version: positiveVersion }).strict(),
     z.object({ ...feedbackBase, type: z.literal('implementation.start'), version, expectedBaseline: positiveVersion.nullable() }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('implementation.switch'), version: positiveVersion,
+      expectedUpgradeId: id, reason: workflowReason.optional() }).strict(),
     z.object({ ...feedbackBase, type: z.literal('implementation.cancel'), upgradeId: id, reason: workflowReason }).strict(),
     z.object({ ...feedbackBase, type: z.literal('implementation.bind'), version: positiveVersion,
       screens: z.array(z.object({ screenId: id, path: z.string().trim().min(1), readySelector: z.string().trim().min(1).max(300) }).strict()).min(1) }).strict(),
     z.object({ ...feedbackBase, type: z.literal('acceptance.capture'), runId: id, screenId: id, slot }).strict(),
     z.object({ ...feedbackBase, type: z.literal('acceptance.recheck'), runId: id, screenId: id, slot }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('acceptance.start'), version: positiveVersion, scope: z.enum(['all', 'changed']),
+      pullRequest: positiveVersion.optional(), target: z.literal('installed').optional(), commit: sourceCommit.optional() }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('acceptance.answer'), runId: id, items: z.array(itemId).min(1).max(5_000).optional() }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('acceptance.judge'), runId: id, itemId,
+      state: z.enum(['passed', 'failed']), actual: z.string().trim().min(1).max(2_000) }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('acceptance.return'), runId: id, itemId,
+      reason: z.string().trim().min(1).max(2_000) }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('acceptance.reask'), runId: id, itemId,
+      note: z.string().trim().min(1).max(2_000) }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('acceptance.versus'), runId: id, itemId,
+      versus: z.enum(['design', 'last', 'production']) }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('acceptance.enable'), version: positiveVersion, method: scopeId }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('acceptance.disable'), version: positiveVersion, method: scopeId,
+      reason: z.string().trim().min(1).max(1000) }).strict(),
+    z.object({ ...feedbackBase, type: z.literal('acceptance.question'), version: positiveVersion, method: z.enum(['smoke', 'flow', 'regress']),
+      title: z.string().trim().min(1).max(200), path: z.string().trim().min(1).max(1200),
+      action: z.string().trim().min(1).max(1000), expected: z.string().trim().min(1).max(1000),
+      scenarioId: id.optional(), screenId: id.optional(), ruleId: id.optional(), steps: z.array(z.record(z.string(), z.unknown())).min(1).max(24).optional() }).strict(),
     z.object({ ...acceptanceBase, type: z.literal('acceptance.visual'), screenId: id, slot,
       checks: z.record(checkId, z.object({ status: z.enum(['passed', 'failed', 'missing']), evidence: z.string().max(2000) }).strict()),
       imagePath: imagePath.optional(), referenceImagePath: imagePath.optional(),
@@ -150,7 +193,7 @@ const schemas = {
 const descriptions = {
   [readTool]: '用 intake 读取系统、模块、框架和已交给设计的原始需求、稿件标识、当前版本和权限。固定稿件或框架后，用 delivery 读交付资料、file 分段读原文、feedback 查处理记录。用 diff 固定两个版号查询 CDS 计算的画面、验收与文件净变化，调换顺序可查回退。稿件发布前可用 brief.reply 在当前需求下澄清。用 handoff 读取固定版本的交接检查。用 run 回读指定或最新验收运行。',
   [feedbackTool]: '稿件发布前用 brief.claim 认领需求，brief.reply 在原需求下澄清，brief.release 交回未出稿需求。在原稿登记实施反馈并回复，可以用 feedback.attach 提交当前工作区的私有 PNG。原反馈者或项目管理者核对处理结果。重试沿用 requestId。',
-  [acceptanceTool]: '用 handoff.check 检查固定版原型。接入清单允许 implementation 时，可用 design.freeze 或 design.unfreeze 管理实施基线，implementation.start 或 implementation.cancel 管理本轮目标，implementation.bind 登记该版实际页面。验收先回读运行和提交。程序证据稿件用 acceptance.capture 同条件取证，稿件作者用 acceptance.recheck 独立重跑。旧稿沿用 visual、flow、smoke 和 regress 回填。coverage 关联维度风险与验收项，known.create 登记历史易错。重试沿用 requestId。',
+  [acceptanceTool]: '用 handoff.check 检查固定版原型。接入清单允许 implementation 时，implementation.start 开始实施，明确改版用 implementation.switch 并传入当前轮次的 expectedUpgradeId，单独结束用 implementation.cancel。design.freeze 和 design.unfreeze 管理实施基线，implementation.bind 登记该版实际页面。验收先回读运行和提交。程序证据稿件用 acceptance.capture 同条件取证，稿件作者用 acceptance.recheck 独立重跑。旧稿沿用 visual、flow、smoke 和 regress 回填。coverage 关联维度风险与验收项，known.create 登记历史易错。重试沿用 requestId。',
   [publishTool]: '先查询 intake。新稿或新模块用 intent=create、独立的 module/draft 标识和 Git 目录。同稿用 intent=revise、原 designId 和读到的 expectedVersion。续版权限或基线不清楚时先澄清。本地稿件用 sourceMode=private 进入项目私有归档。已获授权且已同步的稿件可以核验项目 Git。重试沿用 requestId 和相同内容。',
   [frameworkPublishTool]: '用当前项目的设计发布授权提交框架材料。先读 intake。同一框架沿用 frameworkId，首发 expectedVersion 为 0，续版填写 latestVersion。回执可回读固定版。新版本可预览与试用，项目采用版本由成员在框架页切换。重试沿用 requestId。',
 };
@@ -202,6 +245,15 @@ export function createDesignBridge(credentials, options = {}) {
       const args = parsed.data;
       if (name === readTool) {
         if (args.view === 'intake') return intake();
+        if (args.view === 'ways') {
+          const data = await workspace(new URLSearchParams({ view: 'summary' }));
+          return { projectId, ways: data.ways ?? [], judgeTypes: data.judgeTypes ?? [] };
+        }
+        if (args.view === 'inbox' || args.view === 'assignees') {
+          const result = await client.request('GET', `${path}?view=${args.view}`);
+          if (result.projectId !== projectId || !Array.isArray(result.items)) throw new Error('CDS 返回的交接记录与当前项目不符');
+          return result;
+        }
         if (args.view === 'diff') {
           const query = new URLSearchParams({ designId: args.id, from: args.fromVersion, to: args.toVersion });
           const result = await client.request('GET', `${path}/diff?${query}`);
@@ -226,7 +278,12 @@ export function createDesignBridge(credentials, options = {}) {
         if (args.view === 'run') {
           const run = args.runId ? item?.runs?.find(row => row.id === args.runId) : item?.runs?.at(-1);
           if (!run) throw new Error('当前稿件没有对应验收运行；请核对稿件及运行编号');
-          return { projectId, id: item.id, run };
+          if (!args.task || !run.taskId) return { projectId, id: item.id, run };
+          const taskId = id.parse(run.taskId);
+          const { task } = await client.request('GET', '/api/acceptance/tasks/' + encodeURIComponent(taskId));
+          if (task?.id !== taskId || task.projectId !== projectId || task.designId !== item.id || task.commit !== run.commit
+            || task.version !== run.version || task.upgradeId !== run.upgradeId) throw new Error('CDS 返回的验收任务与当前运行不符');
+          return { projectId, id: item.id, run, task };
         }
         const selected = args.version === undefined ? item?.versions.at(-1) : item?.versions.find(row => row.version === args.version);
         if (!item || !selected) {
@@ -289,6 +346,7 @@ export function createDesignBridge(credentials, options = {}) {
         const targetMatches = args.type.startsWith('brief.') ? result?.designKey === args.designKey && result?.version === args.expectedVersion
           : result?.designId === args.designId;
         if (receipt.projectId !== projectId || !targetMatches || result?.type !== args.type
+          || (args.feedbackId && result?.id !== args.feedbackId)
           || (args.type === 'feedback.attach' && (result.id !== args.feedbackId || !id.safeParse(result.artifactId).success
             || (args.version !== undefined && result.version !== args.version)))
           || typeof receipt.reused !== 'boolean' || !id.safeParse(result?.id).success) {
@@ -297,13 +355,24 @@ export function createDesignBridge(credentials, options = {}) {
         return receipt;
       }
       if (name === acceptanceTool) {
+        if (questionCommands.has(args.type)) {
+          const receipt = await client.request('POST', path + '/commands', args);
+          const result = receipt.result;
+          if (receipt.projectId !== projectId || typeof receipt.reused !== 'boolean' || result?.type !== args.type
+            || result.designId !== args.designId || (args.runId && result.runId !== args.runId)
+            || (args.version && result.version !== args.version)
+            || (args.type === 'acceptance.start' && !id.safeParse(result.runId).success)) {
+            throw new Error('CDS 返回的验收题目回执与当前稿件、版本或运行不符');
+          }
+          return receipt;
+        }
         if (implementationCommands.has(args.type)) {
           const receipt = await client.request('POST', path + '/commands', args);
           const result = receipt.result;
           if (receipt.projectId !== projectId || typeof receipt.reused !== 'boolean' || result?.type !== args.type
             || result.designId !== args.designId || !positiveVersion.safeParse(result.version).success
             || (args.version !== undefined && result.version !== args.version)
-            || (args.type === 'implementation.start' && !id.safeParse(result.upgradeId).success)
+            || (['implementation.start', 'implementation.switch'].includes(args.type) && !id.safeParse(result.upgradeId).success)
             || (args.type === 'implementation.cancel' && result.upgradeId !== args.upgradeId)) {
             throw new Error('CDS 返回的实施回执与当前稿件或版本不符');
           }

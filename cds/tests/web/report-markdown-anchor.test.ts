@@ -75,6 +75,18 @@ describe('Markdown 报告同页锚点', () => {
     expect(buildMarkdownReportDocument('', 'dark')).toContain('#60a5fa');
   });
 
+  it('报告长文列可换行，短状态列和 GFM 对齐规则保留在滚动表格内', () => {
+    const document = buildMarkdownReportDocument([
+      '| 红线 | 判定 | 依据 |',
+      '| --- | :---: | --- |',
+      '| D1-1 | **未达标** | 截至本月底未发现必需的分支检查。详见 `required_status_checks`。 |',
+    ].join('\n'), 'dark');
+    expect(document).toContain('<div class="markdown-table-scroll" role="region" aria-label="表格" tabindex="0"><table>');
+    expect(document).toContain('<th scope="col" align="center" data-markdown-column="compact">判定</th>');
+    expect(document).toContain('<td align="center" data-markdown-column="compact"><strong>未达标</strong></td>');
+    expect(document).toContain('<td data-markdown-column="text">截至本月底');
+  });
+
   it('保留引号内的大于号与属性文本，章节身份不写入属性值', () => {
     const document = buildMarkdownReportDocument(
       '<h2 title="a > b">Hello</h2>\n\n<h2 title=\'a > b\' id="kept">Existing</h2>',
@@ -82,5 +94,12 @@ describe('Markdown 报告同页锚点', () => {
     );
     expect(document).toContain('<h2 title="a > b" id="hello">Hello</h2>');
     expect(document).toContain('<h2 title=\'a > b\' id="kept">Existing</h2>');
+  });
+
+  it('为 Markdown 中直接写入的 HTML 表格保留原来的边框与内边距', () => {
+    const table = '<table><tr><td colspan="2">合并列</td></tr></table>';
+    const document = buildMarkdownReportDocument(table, 'light');
+    expect(document).toContain(table);
+    expect(document).toContain('th, td { border: 1px solid rgba(127,127,127,0.3); padding: 0.375rem 0.625rem; }');
   });
 });

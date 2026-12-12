@@ -49,10 +49,11 @@ export function createReleaseGovernanceRouter(state: StateService, governance: R
       records: Object.values(state.getReleaseGovernance().authorizations)
         .filter(record => record.projectId === target.projectId && record.targetId === target.id)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .map(({ id, branchName, kind, action, candidateSha, requestedBy, createdAt, expiresAt, status, consumedBy, decidedBy, reason }) => {
+        .map(({ id, branchName, kind, action, productionHotfix, candidateSha, requestedBy, createdAt, expiresAt, status, consumedBy, decidedBy, reason }) => {
           const applicant = isReleaseApplicant(actor, requestedBy);
           return { id, branchName, kind, action, candidateSha, requestedBy, createdAt, expiresAt, status, consumedBy, decidedBy,
-            purpose: reason.replace(/\s+/g, ' ').trim().slice(0, 120), applicant, mayReview: !applicant && target.governance?.required === true && target.isEnabled };
+            purpose: reason.replace(/\s+/g, ' ').trim().slice(0, 120), applicant,
+            mayReview: !applicant && (target.governance?.required === true || productionHotfix === true) && target.isEnabled };
         }),
     };
     res.json(detail);
@@ -72,16 +73,16 @@ export function createReleaseGovernanceRouter(state: StateService, governance: R
       res.status(404).json({ error: '申请对应的环境已不存在' }); return;
     }
     const applicant = isReleaseApplicant(resolveReleaseActorFromRequest(req), record.requestedBy);
-    const { id, projectId, targetId, branchId, branchName, kind, action, rollbackReleaseId, deploymentVersionId,
+    const { id, projectId, targetId, branchId, branchName, kind, action, productionHotfix, rollbackReleaseId, deploymentVersionId,
       candidateSha, mainSha, allowedPaths, requestedBy, scheduledJobId, reason, expiresAt, status, decidedBy,
       decidedAt, decisionReason, consumedBy, decisions } = record;
     const detail: ReleaseApprovalDetail = {
-      authorization: { id, projectId, targetId, branchId, branchName, kind, action, rollbackReleaseId, deploymentVersionId,
+      authorization: { id, projectId, targetId, branchId, branchName, kind, action, productionHotfix, rollbackReleaseId, deploymentVersionId,
         candidateSha, mainSha, allowedPaths, requestedBy, scheduledJobId, reason, expiresAt, status, decidedBy,
         decidedAt, decisionReason, consumedBy, decisions },
       target: { name: target.name, environment: target.environment },
-      viewer: { applicant, mayReview: !applicant && target.governance?.required === true && target.isEnabled,
-        mayReapply: applicant && !isScopedHuman(req) && target.governance?.required === true && target.isEnabled },
+      viewer: { applicant, mayReview: !applicant && (target.governance?.required === true || productionHotfix === true) && target.isEnabled,
+        mayReapply: applicant && !isScopedHuman(req) && (target.governance?.required === true || productionHotfix === true) && target.isEnabled },
     };
     res.json(detail);
   });
@@ -103,7 +104,7 @@ export function createReleaseGovernanceRouter(state: StateService, governance: R
     }
     await execute(async request => ({ authorization: await governance.request({ targetId: request.params.id,
       branchId: body.branchId, kind: body.kind, action: body.action, rollbackReleaseId: body.rollbackReleaseId,deploymentVersionId:body.deploymentVersionId,
-      expiresAt: body.expiresAt, allowedPaths: body.allowedPaths, scheduledJobId: body.scheduledJobId,
+      expiresAt: body.expiresAt, allowedPaths: body.allowedPaths, scheduledJobId: body.scheduledJobId, productionHotfix: body.productionHotfix === true,
       reason: body.reason, actor: resolveReleaseActorFromRequest(request) }) }))(req, res);
   });
   for (const [action, decision] of [['approve','approved'],['reject','rejected'],['revoke','revoked']] as const) {

@@ -33,6 +33,15 @@ using Serilog;
 using Serilog.Events;
 using Microsoft.Extensions.Configuration;
 
+if (args is ["--verify-quick-creation-resources"])
+{
+    var templates = QuickCreationCatalog.Get().Items;
+    foreach (var template in templates)
+        QuickCreationCatalog.ReadGuide(template);
+    Console.WriteLine($"快捷创作风格说明校验通过：{templates.Count} 份");
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // MongoDB BSON 映射注册：
@@ -417,16 +426,6 @@ builder.Services.AddScoped<PrdAgent.Api.Services.IDesignArtifactCancellationCoor
     PrdAgent.Api.Services.DesignArtifactCancellationCoordinator>();
 builder.Services.AddScoped<PrdAgent.Api.Services.IWebPageDesignArtifactLifecycleAdapter,
     PrdAgent.Api.Services.WebPageDesignArtifactLifecycleAdapter>();
-builder.Services.AddScoped<PrdAgent.Api.Services.MdToPpt.IHtmlPptDesignArtifactAdapter,
-    PrdAgent.Api.Services.MdToPpt.HtmlPptDesignArtifactAdapter>();
-builder.Services.AddScoped<PrdAgent.Api.Services.MdToPpt.IHtmlPptContinuationService,
-    PrdAgent.Api.Services.MdToPpt.HtmlPptContinuationService>();
-builder.Services.AddScoped<PrdAgent.Api.Services.MdToPpt.IHtmlPptOpenDesignRunService,
-    PrdAgent.Api.Services.MdToPpt.HtmlPptOpenDesignRunService>();
-builder.Services.AddHostedService<PrdAgent.Api.Services.MdToPpt.HtmlPptDesignArtifactRecoveryWorker>();
-builder.Services.AddScoped<PrdAgent.Api.Services.MdToPpt.IHtmlPptPublishCoordinator,
-    PrdAgent.Api.Services.MdToPpt.HtmlPptPublishCoordinator>();
-builder.Services.AddHostedService<PrdAgent.Api.Services.MdToPpt.HtmlPptPublishRecoveryWorker>();
 builder.Services.AddHttpClient("DesignArtifactRuntimeProxy", client =>
 {
     client.Timeout = Timeout.InfiniteTimeSpan;
@@ -437,6 +436,11 @@ PrdAgent.Api.Services.OpenDesignTransportServiceCollectionExtensions.AddOpenDesi
 builder.Services.AddSingleton<PrdAgent.Api.Services.IDesignArtifactProviderDefinitionSource, PrdAgent.Api.Services.BuiltInDesignArtifactProviderDefinitionSource>();
 builder.Services.AddScoped<PrdAgent.Api.Services.IDesignArtifactProviderCatalog, PrdAgent.Api.Services.DesignArtifactProviderCatalog>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.HostedSiteEditRunWorker>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.QuickCreationExportWorker>();
+builder.Services.AddScoped<PrdAgent.Api.Services.QuickCreationNarrationService>();
+builder.Services.AddScoped<PrdAgent.Api.Services.QuickCreationFilmCheckpointStorage>();
+builder.Services.AddHostedService<PrdAgent.Api.Services.QuickCreationHostingWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PrdAgent.Api.Services.QuickCreationExportWorker>());
 builder.Services.AddHostedService<PrdAgent.Api.Services.HostedCommentReplyWorker>();
 
 // 工作流后台执行器（DAG 拓扑排序 → 逐节点推进）
@@ -464,17 +468,19 @@ builder.Services.AddHostedService<PrdAgent.Api.Services.MongoIndexAdvisoryStartu
 builder.Services.AddHostedService<PrdAgent.Api.Services.EscalationNotificationCleanupService>();
 
 // 涌现探索器
-builder.Services.AddSingleton<PrdAgent.Api.Services.SystemCapabilityScanner>();
-builder.Services.AddScoped<PrdAgent.Api.Services.EmergenceService>();
+builder.Services.AddScoped<PrdAgent.Api.Services.IKnowledgeEntryReader, PrdAgent.Api.Services.DesignKnowledgeSnapshotResolver>();
+builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceMaterialService>();
+builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceLensService>();
+builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceRunner>();
+builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceWorkService>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.Emergence.EmergenceRunSignal>();
+builder.Services.AddHostedService<PrdAgent.Api.Services.Emergence.EmergenceRunWorker>();
 builder.Services.AddScoped<PrdAgent.Api.Services.PmAgentService>();
 builder.Services.AddScoped<PrdAgent.Api.Services.MarketingConsultService>();
 
 // 演讲智能体（长文本 → 思维导图演讲）
-builder.Services.AddScoped<PrdAgent.Api.Services.SpeechAgentService>();
 
 // 技能引导 Agent
-builder.Services.AddScoped<PrdAgent.Infrastructure.Services.SkillAgentService>();
-builder.Services.AddSingleton<PrdAgent.Core.Interfaces.ISkillAgentSessionStore, PrdAgent.Infrastructure.Services.SkillAgentSessionStore>();
 
 // 文档订阅同步引擎。用户可控 URL 禁止自动重定向，避免首跳校验后跳入内网。
 builder.Services.AddHttpClient("DocumentSync")
@@ -1624,14 +1630,6 @@ builder.Services.AddScoped<IWebhookNotificationService>(sp =>
     var logger = sp.GetRequiredService<ILogger<PrdAgent.Infrastructure.Services.WebhookNotificationService>>();
     return new PrdAgent.Infrastructure.Services.WebhookNotificationService(db, openPlatformService, httpClientFactory, automationHub, logger);
 });
-
-// 桌面更新加速服务
-builder.Services.AddHttpClient("GitHubUpdate", client =>
-{
-    client.Timeout = TimeSpan.FromSeconds(120);
-    client.DefaultRequestHeaders.Add("User-Agent", "PrdAgent-UpdateAccelerator");
-});
-builder.Services.AddSingleton<PrdAgent.Api.Services.DesktopUpdateAccelerator>();
 
 // 注册缺口通知服务
 builder.Services.AddScoped<IGapNotificationService>(sp =>

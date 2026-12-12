@@ -33,6 +33,15 @@ describe('site form content shape', () => {
     expect(siteFormBadge(site)).toBeNull();
   });
 
+  it('labels code videos separately from uploaded videos and HTML sites', () => {
+    for (const wrappedAssetType of ['video', undefined]) {
+      const site = { isCodeVideo: true, wrappedAssetType, files: [file('index.html')] };
+      expect(resolveSiteForm(site)).toBe('code-video');
+      expect(SITE_FORM_REGISTRY[resolveSiteForm(site)].label).toBe('代码视频');
+    }
+    expect(resolveSiteForm({ wrappedAssetType: 'video', files: [file('index.html')] })).toBe('video');
+  });
+
   it('keeps an ordinary multi-file site classified as a ZIP site', () => {
     const site = {
       contentShape: 'multi-file' as const,

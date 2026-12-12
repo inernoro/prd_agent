@@ -59,7 +59,7 @@ export default function SiteEditComposer(props: Props) {
       {props.generating ? <button type="button" aria-label="停止生成" disabled={!props.activeRunId || props.stopRequested}
         onClick={() => void props.stopGeneration()} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-token-secondary disabled:opacity-40"><Square size={16} /></button>
         : <button type="button" aria-label="生成修改草稿" disabled={!props.instruction.trim() || attachmentsPending}
-          onClick={submit} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white disabled:opacity-40"><Send size={16} /></button>}
+          onClick={submit} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl button-primary disabled:opacity-40"><Send size={16} /></button>}
     </div>
     <p className="mt-1.5 text-center text-[10px] text-token-muted">生成草稿后可预览，确认发布才会更新网页。</p>
     <input ref={inputRef} type="file" multiple accept={DESIGN_ATTACHMENT_ACCEPT.image} className="hidden"

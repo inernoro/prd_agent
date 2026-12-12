@@ -3,7 +3,8 @@ import { resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * 系统弹窗「控制台形态」的守卫（2026-09-01 用户选定方向 A）。
+ * 系统弹窗的守卫。2026-12-05 用户定「纸张、圆润、简洁」：大圆角、软投影、按钮和页面里的同一套；
+ * 不模糊遮罩、按钮压到 32px 是 2026-09-01 控制台形态留下来的。
  *
  * 为什么需要它：这次改动的每一处，删掉之后全量测试都照样全绿——
  * 容器圆角改回 22、遮罩重新挂上 blur、Button 的尺寸钩子被顺手删掉，
@@ -27,12 +28,11 @@ const BUTTON = 'src/components/design/Button.tsx';
 const LEGACY = 'src/styles/legacy.css';
 const TOKENS = 'src/styles/tokens.css';
 
-describe('弹窗容器落在控制台那一档', () => {
+describe('弹窗容器是一张圆润的纸', () => {
   const dialog = stripTs(read(DIALOG));
 
-  it('容器 8px 圆角，不是圆润饱满的 22px', () => {
-    expect(dialog).toContain('rounded-[8px]');
-    expect(dialog).not.toContain('rounded-[22px]');
+  it('容器用弹窗这一档圆角', () => {
+    expect(dialog).toContain('rounded-3xl');
     // 剥完注释还剩真代码，否则上面两条是在对空字符串断言。
     expect(dialog).toContain('DialogPrimitive.Content');
   });
@@ -42,9 +42,9 @@ describe('弹窗容器落在控制台那一档', () => {
     expect(content).not.toMatch(/\bp-\d/);
   });
 
-  it('动作条是独立分区，带上分隔线的那一条', () => {
+  it('动作条和正文同一张纸，不画线', () => {
     expect(dialog).toContain('prd-dialog-actions');
-    expect(stripCss(read(LEGACY))).toMatch(/\.prd-dialog-actions\s*\{[^}]*border-top/);
+    expect(stripCss(read(LEGACY))).not.toMatch(/\.prd-dialog-actions\s*\{[^}]*border-top/);
   });
 });
 
@@ -53,19 +53,18 @@ describe('弹窗内的按钮压到控制台尺寸', () => {
     expect(stripTs(read(BUTTON))).toContain('map-btn-size-${size}');
   });
 
-  it('CSS 只压 md 这一档，且圆角跟着降到 6px', () => {
+  it('CSS 只压 md 这一档，圆角用小按钮那一档', () => {
     const css = stripCss(read(LEGACY));
     const rule = css.match(/\.prd-dialog-content \.map-btn-size-md\s*\{([^}]*)\}/);
     expect(rule).not.toBeNull();
     expect(rule![1]).toMatch(/height:\s*32px/);
-    expect(css).toMatch(/\.prd-dialog-content \.map-btn\s*\{[^}]*border-radius:\s*6px/);
+    expect(css).toMatch(/\.prd-dialog-content \.map-btn\s*\{[^}]*border-radius:\s*var\(--radius-item\)/);
   });
 
-  it('主操作与危险操作填色、次操作只描边——三个都填色就分不出主次', () => {
+  it('主次按钮不在弹窗里另立一套颜色，危险操作填色', () => {
     const css = stripCss(read(LEGACY));
-    expect(css).toMatch(/\.prd-dialog-content \.map-btn-primary\s*\{[^}]*background:\s*var\(--dialog-primary-bg\)/);
+    expect(css).not.toMatch(/\.prd-dialog-content \.map-btn-(primary|secondary)/);
     expect(css).toMatch(/\.prd-dialog-content \.map-btn-danger\s*\{[^}]*background:\s*var\(--dialog-danger-bg\)/);
-    expect(css).toMatch(/\.prd-dialog-content \.map-btn-secondary\s*\{[^}]*background:\s*transparent/);
   });
 });
 
@@ -101,7 +100,7 @@ describe('--dialog-* token 双写', () => {
 
   it('暗色块定义的每个 --dialog-* 都在浅色块有对应值', () => {
     const names = [...dark.matchAll(/(--dialog-[a-z-]+)\s*:/g)].map((m) => m[1]);
-    expect(names.length).toBeGreaterThan(8);
+    expect(names.length).toBeGreaterThan(4);
     const missing = names.filter((n) => !SHARED.has(n) && !light.includes(`${n}:`));
     expect(missing).toEqual([]);
   });

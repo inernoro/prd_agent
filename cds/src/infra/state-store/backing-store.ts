@@ -39,7 +39,7 @@ import type { CdsState } from '../../types.js';
  *     变更迟迟不落库（直到下一次无 hint 的全量 save）。拿不准就不要传。
  *   - 不带 hint 的 save() 永远安全 —— 后端退化为全量快照。
  *   - 'global' 表示 projects/branches/deploymentRuns/deploymentVersions/
- *     selfUpdateHistory/webhookDeliveries/activityLogs 之外的所有 root 字段
+ *     selfUpdateHistory/webhookDeliveries/activityLogs/acceptanceTasks 之外的所有 root 字段
  *     （即 mongo-split 的 global rest 单文档）。
  */
 export type StateDirtyKind =
@@ -50,11 +50,12 @@ export type StateDirtyKind =
   | 'selfUpdateHistory'
   | 'webhookDeliveries'
   | 'activityLogs'
+  | 'acceptanceTasks'
   | 'global';
 
 export interface StateSaveHint {
   kind: StateDirtyKind;
-  /** 实体级 kind（projects/branches/deploymentRuns/deploymentVersions）可选点名单个实体；缺省 = 整个 kind 脏。 */
+  /** 实体级 kind（projects/branches/deploymentRuns/deploymentVersions/acceptanceTasks）可选点名单个实体；缺省 = 整个 kind 脏。 */
   id?: string;
 }
 

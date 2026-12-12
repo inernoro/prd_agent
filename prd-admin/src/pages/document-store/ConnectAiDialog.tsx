@@ -288,7 +288,7 @@ export function ConnectAiDialog({ onClose }: Props) {
                       aria-checked={checked}
                       onClick={() => setPermission(opt.key)}
                       className={cn(
-                        'relative w-full rounded-[14px] p-3 pl-11 text-left transition-all',
+                        'relative w-full rounded-xl p-3 pl-11 text-left transition-all',
                         checked ? 'surface-action-accent' : 'surface-inset',
                       )}
                     >
@@ -562,7 +562,7 @@ export function ConnectAiDialog({ onClose }: Props) {
       onClick={onClose}
     >
       <div
-        className="surface-popover flex w-[min(760px,calc(100vw-32px))] flex-col overflow-hidden rounded-[20px] text-token-primary"
+        className="surface-popover flex w-[min(760px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl text-token-primary"
         style={{
           maxHeight: '88vh',
           backdropFilter: 'blur(40px) saturate(180%)',
@@ -572,7 +572,7 @@ export function ConnectAiDialog({ onClose }: Props) {
       >
         {/* ==== 头部 ==== */}
         <div className="surface-panel-header flex shrink-0 items-center gap-3 px-5 py-4">
-          <div className="surface-action-accent flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px]">
+          <div className="surface-action-accent flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg">
             <Bot size={17} />
           </div>
           <div className="min-w-0 flex-1">

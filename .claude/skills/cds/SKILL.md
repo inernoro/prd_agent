@@ -1,13 +1,13 @@
 ---
 name: cds
 metadata:
-  version: 0.26.32
+  version: 0.26.43
 description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
 
-> **版本**：v0.26.31 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.26.43 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -19,6 +19,7 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 用户只说 `/cds <一句话>`，按 CDS 左侧菜单找到对应的任务，照「先读」加载技能和文档再做。CDS 的每一环都从这里进：建项目、部署、发布、任务调度、监控、审查、规划和债务、设计、验收。
 
 - **`/cds` 是范围技能，精准技能各管一段**。出稿、修订或发布框架用 [cds-design](../cds-design/SKILL.md)。`/cds 帮我实现 DSN-xxx` 或按交接清单实现时，先读 [cds-build](../cds-build/SKILL.md)。
+- **设计验收**。查和复验走 [cds-build](../cds-build/SKILL.md)。用户要求「加验收方式、加一项检查、登记判法」时，先按 [验收检查项](reference/design-intake.md#验收检查项)读取当前稿件和项目方式，再登记到已有稿件或验收中心模板。
 - **开工前先确认技能是最新的**：`node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑：拉代码不会更新已经加载的技能（项目技能从主检出读，主检出可能落后）。返回过期（退出码 1）就按它给的路径改读最新的 SKILL.md 和 reference/，有归档地址时按接入说明下载、验包并更新当前工作区。已有授权可复用后再次自检。
 - 一句话能对上下表就直接做，**不要再问**；对不上时列出菜单名问一次。
 - 单独 `/cds` 或「帮我看看 cds」：先读当前仓库绑定的项目和页面，再按菜单问一句要做什么。
@@ -31,7 +32,7 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 | --- | --- |
 | 项目列表 | `/cds 建项目`、`/cds 接入一个仓库`、`/cds 有哪些项目`、`/cds 看项目状态` |
 | 发布中心 | `/cds 发布到 xx 环境`、`/cds 上线`、`/cds 回滚到上一个版本` |
-| 任务调度 | `/cds 添加一个任务调度`、`/cds 每天 9 点跑 xx` |
+| 任务中心 | `/cds 添加一个任务调度`、`/cds 每天 9 点跑 xx` |
 | 验收中心 | `/cds 跑 DSN-xxx 的验收`、`/cds 领一个验收任务` |
 | 监控中心 | `/cds 加一个 xx 的监控`、`/cds CDS 健康吗`、`/cds 看慢请求和错误` |
 | 代码审查报告 | `/cds 审查这次改动`、`/cds 上传审查报告` |
@@ -432,21 +433,9 @@ $CLI debt stats
 
 收到「请阅读 CDS 设计接入并按规范提交」或 `/cds 改 xx 模块的设计` 时，先读 [CDS 设计接入](reference/design-intake.md)。通过已绑定项目的 MCP 读取接入清单，确认同一稿件的最新版本、稳定标识和来源。首发、同稿续版和新模块按同一协议操作。能回读的先查，仍有歧义时在动笔前一次澄清。
 
-发布只走两条程序命令：先 `node scripts/design/release.mjs check --dir design/<目录>`，生成版本差异并运行 G-01 至 G-11，被驳回就按规则编号修改；发布成功后运行 `release.mjs register --commit <来源提交>` 登记版本。详见[程序做门禁](reference/design-intake.md#程序做门禁智能体只做输入)。
+出稿按 [设计闭环](reference/design-loop.md#三出稿)：先分大小，重大视觉给几套能玩的样张挑一次，先打通最短的真实路径。发布只走两条程序命令：`node scripts/design/release.mjs check --dir design/<目录>` 查完全部规则（G-01 至 G-14），被驳回就按编号修改；发布成功后 `release.mjs register --commit <来源提交>`。没过检查之前不请用户看。
 
-发布前必须按 [出稿与发布前自查](reference/design-intake.md#出稿与发布前自查) 执行，结果写进交付说明：
-- 逐画面和实施基线对比，每处差异写明有意改动还是回退；
-- 在 CDS 预览容器里自检，零报错（CSP 不允许嵌套 `data:` 页面，原型是不透明源，没有存储）；
-- 按角色和任务亲自走查。
-
-自检通过不代表稿件可用，问题要在用户发现之前由设计方找出。
-
-发布前必须按 [出稿与发布前自查](reference/design-intake.md#出稿与发布前自查) 执行，结果写进交付说明：
-- 逐画面对照实施基线，首稿或尚无基线时记录已确认需求、采用框架及对应正式页面；
-- 用 `cdscli design preview` 在 CDS 预览容器里自检，核对嵌套画面和全部控制台记录；
-- 按角色和任务亲自走查。
-
-自检通过不代表稿件可用，问题要在用户发现之前由设计方找出。
+只想给人看方向、收反馈时用**临时区**（非正式版本），不走上面的检查：`node scripts/design/release.mjs scratch --dir design/<目录> [--id <TMP-编号>] --label A` 把原型作为新的一稿传进 CDS「设计 → 临时区」。临时区可以写想法、改想法、传多稿、评论，每次写入都留在过程记录里；它不算交付，不进验收，不能定稿、签收或交接，也不占正式版本号。CDS 只拒绝凭据、真实邮箱和本部署站点（同 G-08）以及超过 3.8 MiB 的原型。临时稿用 `--module <系统>/<模块>` 归到项目模块后，「作品展示」会按系统和模块整理成只读展示页，把展示链接交给用户或老板，不要让人去对话记录里翻。详见 [临时区](reference/design-intake.md#临时区非正式版本)。
 
 从 CDS「设计」页的「接入 Agent」复制设计发布口令。用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish` 验证并复用当前工作区的设计发布授权。缺少权限时，由智能体用 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>` 发起申请。系统所有者在「项目」页右下角「授权申请」核对项目和智能体，点击「批准设计发布」。等待中断时，在同一工作区用原命令继续领取。保存后再次自检。已有普通项目绑定且需要设计授权时，在独立工作区接入。实施反馈和只读任务可分别申请 `feedback` 与 `read`。
 
@@ -454,7 +443,7 @@ $CLI debt stats
 
 脚手架把框架版本、规则类别和自检待办写进稿件。从本地提交的稿件子目录用 `design publish --private --dir <目录>` 或 MCP 的 `sourceMode: "private"` 私有归档。项目内已同步的授权材料可沿用 Git 核验。稿件可在 `screens/<画面编号>.<light|dark>.png` 附浏览器截图，桌面为 1280×800，手机为 375×812。
 
-开始升级时先回读接入清单。`permissions.implementation` 为真时，智能体可以沿用当前项目凭据锁定本轮目标和绑定画面。其他项目由有权成员确认目标。用 `design diff <稿件编号> --from <实现起点> --to <目标版>` 读取画面、验收项和文件净变化。回退时调换起点和终点。成员按目标版签收后，CDS 会写回已实现版本。版本锁定、历史定稿理由和角色权限见 [实施版本与升降级](reference/design-intake.md#实施版本与升降级)。同尺寸实拍可在设计「对比」查看像素差异。
+开始实施时先回读接入清单。`permissions.implementation` 为真时，智能体沿用项目凭据选择实施版本和绑定画面。用户明确要求改版时，用 `design switch-upgrade <稿件编号> --version <目标版>` 一次接续进行中的轮次。其他项目由有权成员确认目标。用 `design diff <稿件编号> --from <实现起点> --to <目标版>` 读取画面、验收项和文件净变化。回退时调换起点和终点。成员按目标版签收后，CDS 会写回已实现版本。交接门禁、历史版理由和权限见 [实施版本与升降级](reference/design-intake.md#实施版本与升降级)。同尺寸实拍可在设计「对比」查看像素差异。
 
 通过 CLI 修改评审人或验收证据时，每次主动更新使用新的请求编号。响应丢失时，从输出读取 `retry.requestId`，以 `--request-id` 和本次原参数重试。使用 `--human` 时，直接从错误提示读取编号。
 
@@ -468,6 +457,11 @@ $CLI design scaffold --framework <框架编号> --dir design/<目录> --title "�
 $CLI design reviewers
 $CLI design publish --private --intent create --design-key <模块>/<稿件> --dir design/<目录> --note "本版修改" --reviewer <成员ID>
 $CLI design request-review <稿件编号> --reviewer <成员ID>
+$CLI design scratch create --title "首页方向" --notes "A 走卡片，B 走列表" --module <系统编号>/<模块编号>
+$CLI design scratch upload <TMP-编号> --html design/<目录>/dist/index.html --label A
+$CLI design scratch edit <TMP-编号> --notes-file 想法.md
+$CLI design scratch comment <TMP-编号> --body "倾向 B" --on 2
+$CLI design scratch promote <TMP-编号> --design <稿件编号> --version <正式版本号>
 $CLI design publish <稿件编号> --private --intent revise --expected-version <最新版本> --dir design/<目录> --resolves "<评论编号>=如何处理"
 $CLI design list
 $CLI design comments <稿件编号> --open
@@ -754,9 +748,9 @@ prd-agent 的图片/验收报告走后端 `IAssetStorage`，由**项目环境变
 
 ## 首次账号与整份身份恢复
 
-普通账号沿现有用户管理开通，由管理员授予原项目。已有仓库首次接入且没有本地身份时，connect自动把设备申请放到用户管理；管理员核对原账号与原项目后批准，用户身份及项目凭据自动0600落地，新人不复制密钥。
+已有项目的成员在仓库中执行 `cdscli connect --host <CDS 地址> --recover`。CLI 从仓库 origin 定位项目并自动打开本机浏览器。登录本人的 CDS 账号后，核对账号和项目，点击一次「确认接入」。CLI 自动保存并验证凭据。提示词可追加 `--user-id <本人的 CDS 用户 ID>`，账号不同会停止。远程 CLI 与浏览器不在同一台设备时追加 `--device-code`，通过网页确认码接入。
 
-用户身份与整个.cds连接同时丢失时，Agent在原仓库执行 `connect --host <原CDS主机> --recover`，自动读取origin；不能改用new-project猜建副本。仍有有效用户身份则自动从其授权项目查找唯一仓库；停用或撤权等待原权限恢复，已知失效身份不降匿名。多个匹配项目由管理员明确选择。网络/保存中断保留私有恢复票据，原命令继续同一申请，不反复批准；全部文件保存后确认领取。
+同一设备后续执行原命令时先复用已验证的项目凭据。重新克隆或项目凭据丢失，可用有效的本机用户凭据补发同一项目凭据。只有已存在的项目授权才允许设备接入。若仓库对应多个项目，由成员指定已有权限的项目 ID，可用 `--project <项目 ID> --user-id <本人的 CDS 用户 ID>`。项目授权停用或撤回时，请恢复原权限。收到浏览器确认后，网络或保存中断可从同一工作区续接，全部文件保存后才确认领取。
 
 设备恢复签发的用户身份仅可发现和补回此次原项目，不能建项目、不能借原账号其他授权扩范围。管理员在用户管理核对历史匿名凭据的确切项目、凭据ID与原账号后确认归属；不按Agent名推断，不批量迁移。已撤销和已有归属不可认领，认领保留原范围并立即受账号/项目撤权约束。原授权对话框支持搜索和定位原项目，仅过滤展示，不自动恢复勾选。
 

@@ -1,7 +1,7 @@
 import type { BuildProfile, IShellExecutor } from '../types.js';
 import type { WorktreeService } from './worktree.js';
 import { shellQuoteArg } from './secure-database-cli.js';
-import { configuredImageCacheGovernance, ImageCacheBudgetError, ImageCachePullSlotLimitError } from './image-cache-governance.js';
+import { configuredImageCacheGovernance, ImageCacheBudgetError, ImageCachePullSlotLimitError, type ObservedImageMetadata } from './image-cache-governance.js';
 import type { ArtifactVerificationStep, ArtifactWaitReason } from '../shared/artifact-verification-metrics.js';
 import type { ArtifactVerificationAttempt } from './artifact-verification-probe.js';
 import {
@@ -24,6 +24,10 @@ export interface VerifiedDeploymentArtifact {
 export interface ArtifactInspectionOptions {
   inspectLocalArtifacts?: boolean;
   retry?: { profileId?: string };
+  /** Local-only hints from successful exact-tag pulls in this project and waiter snapshot. */
+  roundPulls?: Map<string, string>;
+  /** Private progress from the same queued target and executor. Digests are rechecked before admission. */
+  previousArtifacts?: readonly VerifiedDeploymentArtifact[];
   measurement?: ArtifactVerificationAttempt;
   /** Identity pinned by the runtime storage admission for this local profile. */
   localStorageImageId?: string;
@@ -45,9 +49,24 @@ export function artifactInspectionContext(shell: IShellExecutor, worktree: Pick<
     return remaining;
   };
   const compare = componentInputComparator(shell, repoRoot, () => { remainingMs(); }, remainingMs);
+  // Several service roles may use the same immutable build inputs. Keep
+  // successful proofs only for this repository, owner and verification round.
+  const availableCommits = new Set<string>();
+  const unchangedInputs = new Set<string>();
   return { remainingMs, measurement, isComponentUnchangedSince: async (from, to, scope) => {
-    if (worktree) for (const sha of [from, to]) await worktree.ensureCommitAvailable(repoRoot, sha, assertCurrent, remainingMs);
-    return compare(from, to, scope);
+    remainingMs();
+    const key = JSON.stringify([from, to, scope]);
+    if (unchangedInputs.has(key)) return true;
+    if (worktree) {
+      for (const sha of [from, to]) {
+        if (availableCommits.has(sha)) continue;
+        await worktree.ensureCommitAvailable(repoRoot, sha, assertCurrent, remainingMs);
+        availableCommits.add(sha);
+      }
+    }
+    const unchanged = await compare(from, to, scope);
+    if (unchanged) unchangedInputs.add(key);
+    return unchanged;
   } };
 }
 
@@ -95,10 +114,20 @@ export async function inspectDeploymentArtifacts(
   const time = <T>(step: ArtifactVerificationStep, work: () => Promise<T>) => measurement ? measurement.time(step, work) : work();
   const checkedAt = new Date().toISOString();
   const required = profiles.filter(profile => profile.prebuiltImage && !profile.managedBuild && (options.inspectLocalArtifacts || !profile.localArtifact));
-  const blocked = required.find(profile => profile.id === options.retry?.profileId);
-  const inspectionOrder = blocked ? [blocked, ...required.filter(profile => profile !== blocked)] : required;
+  const progress = new Map<string, VerifiedDeploymentArtifact>();
+  const group = (items: Iterable<VerifiedDeploymentArtifact>) => {
+    const grouped = new Map<string, VerifiedDeploymentArtifact>();
+    for (const { profileIds, ...evidence } of items) {
+      const key = JSON.stringify(evidence);
+      const existing = grouped.get(key);
+      if (existing) existing.profileIds.push(...profileIds);
+      else grouped.set(key, { ...evidence, profileIds: [...profileIds] });
+    }
+    return [...grouped.values()];
+  };
   const waiting = (reason: ArtifactWaitReason, profileIds?: string[]): ArtifactAdmission => ({
-    state: 'waiting', targetCommitSha: target, checkedAt, reason, profileIds, artifacts: [],
+    state: 'waiting', targetCommitSha: target, checkedAt, reason, profileIds,
+    artifacts: options.previousArtifacts ? group(progress.values()) : [],
   });
   if (!/^[0-9a-f]{40}$/.test(target)) return waiting('target-unresolved');
   for (const profile of required) {
@@ -106,6 +135,21 @@ export async function inspectDeploymentArtifacts(
     if (!image || image.includes('${')) return waiting('image-unresolved', [profile.id]);
   }
   if (!required.length) return { state: 'ready', targetCommitSha: target, checkedAt, artifacts: [] };
+  const candidatesFor = (profile: BuildProfile) => {
+    const primary = profile.dockerImage.trim();
+    return [primary, ...normalizeFallbackImages(profile.fallbackImage).filter(image => image !== primary
+      && !image.includes('${') && imageRepositoryOf(image) === imageRepositoryOf(primary))];
+  };
+  const primaryNeedsTarget = (profile: BuildProfile, primary: string) => !profile.localArtifact && !primary.includes('@sha256:');
+  const candidates = new Map(required.map(profile => [profile.id, candidatesFor(profile)]));
+  for (const profile of required) {
+    const [primary, ...fallbacks] = candidates.get(profile.id)!;
+    const prior = options.previousArtifacts?.find(item => item.profileIds.includes(profile.id) && item.requestedImage === primary
+      && /^.+@sha256:[0-9a-f]{64}$/.test(item.image) && imageRepositoryOf(item.image) === imageRepositoryOf(primary)
+      && (fallbacks.includes(item.selectedImage || '') || item.selectedImage === primary
+        && (!primaryNeedsTarget(profile, primary) || item.revision === target)));
+    if (prior) progress.set(profile.id, { ...prior, profileIds: [profile.id] });
+  }
   const checkInspection = () => { assertCurrent(); options.remainingMs?.(); };
   const startCommand = async (command: string, timeout: number, executionLane: 'observation' | 'operation') => {
     assertCurrent();
@@ -123,25 +167,57 @@ export async function inspectDeploymentArtifacts(
   const arch = platformArchitecture(info?.Architecture);
   const system = info?.OSType;
   if (!arch || typeof system !== 'string' || !system) return waiting('verification-unavailable');
-  const artifacts: VerifiedDeploymentArtifact[] = [];
-  type Inspection = { reason: ArtifactWaitReason } | { image: string; revision: string; platform: string };
+  const cache = configuredImageCacheGovernance();
+  const reused = new Map<string, ObservedImageMetadata>();
+  if (cache && options.roundPulls?.size) {
+    const hints = new Map<string, string>();
+    for (const profile of required) {
+      const image = profile.dockerImage.trim();
+      const digest = options.roundPulls.get(image);
+      if (!progress.has(profile.id) && primaryNeedsTarget(profile, image) && image.endsWith(`:sha-${target}`) && digest) {
+        hints.set(image, digest);
+        if (hints.size === 16) break;
+      }
+    }
+    if (hints.size) {
+      const checked = await time('reserve', () => cache.reuseBatch(Object.fromEntries(hints), checkInspection, options.remainingMs?.()))
+        .catch(() => undefined);
+      checkInspection();
+      for (const [image, digest] of hints) {
+        const row = checked?.[image];
+        if (row?.RepoDigests?.length === 1 && row.RepoDigests[0] === digest) reused.set(image, row);
+      }
+    }
+  }
+  type Inspection = { reason: ArtifactWaitReason; absent?: boolean } | { image: string; revision: string; platform: string };
   const inspections = new Map<string, Promise<Inspection>>();
-  const inspect = (image: string, needsPull: boolean, exactTarget = false): Promise<Inspection> => {
-    const key = JSON.stringify([image, needsPull, exactTarget]);
+  const inspect = (image: string, needsPull: boolean, exactTarget = false, allowPendingFallback = false): Promise<Inspection> => {
+    const key = JSON.stringify([image, needsPull, exactTarget, allowPendingFallback]);
     const cached = inspections.get(key); if (cached) return cached;
     const promise = (async (): Promise<Inspection> => {
-      const cache = configuredImageCacheGovernance();let pin: { token: string } | undefined;
-      let confirmedImage: { Id: string; RepoDigests: string[]; Os: string; Architecture: string; Config: { Labels: Record<string, string> } } | undefined;
+      let pin: { token: string } | undefined;
+      let confirmedImage = needsPull && exactTarget ? reused.get(image) : undefined;
+      if (confirmedImage) measurement?.reuseImage();
+      let pulled = false;
       const digestPinned = /^.+@sha256:[0-9a-f]{64}$/.test(image);
       const storagePinned = !needsPull && options.localStorageImageId &&
         (digestPinned || /^sha256:[0-9a-f]{64}$/.test(image));
       // This local image already belongs to the admitted deployment graph. Do
       // not issue another pull receipt in parallel startup; still verify Docker's
       // current identity, revision and platform against that graph.
-      if (cache && !storagePinned) {
+      if (cache && !storagePinned && !confirmedImage) {
         const reuseRevision = options.retry && exactTarget && image.endsWith(`:sha-${target}`) ? target : undefined;
         try {
-          const prepared = await time('reserve', () => cache.prepare(image, checkInspection, !needsPull, needsPull && !digestPinned, needsPull, reuseRevision));
+          // Only a configured same-repository fallback can use an independently
+          // pinned local digest during a pending pull. It still needs the proof below.
+          const args = [image, checkInspection, !needsPull, needsPull && !digestPinned, needsPull, reuseRevision] as const;
+          const prepared = await time('reserve', () => allowPendingFallback ? cache.prepare(...args, true) : cache.prepare(...args));
+          if (prepared.knownMissing) return { reason: 'missing' };
+          if (prepared.awaitingPullResult) {
+            measurement?.signal('pull-reservation-pending');
+            return { reason: 'verification-unavailable' };
+          }
+          if (prepared.absent) return { reason: 'verification-unavailable', absent: true };
           if (prepared.token) pin = { token: prepared.token };
           confirmedImage = prepared.confirmedImage;
           if (confirmedImage) measurement?.reuseImage();
@@ -158,23 +234,40 @@ export async function inspectDeploymentArtifacts(
         if (!pin) return { reason: 'verification-unavailable' };
         const token = pin.token;
         measurement?.requestPull();
-        const pull = await time('pull', () => cache.executePull(token, image, checkInspection, options.remainingMs)).catch(() => undefined);
+        let budgetChanged = false;
+        const pull = await time('pull', () => cache.executePull(token, image, checkInspection, options.remainingMs)).catch(error => {
+          budgetChanged = error instanceof ImageCacheBudgetError;
+          if (budgetChanged) measurement?.signal('image-budget');
+          return undefined;
+        });
         if (!pull?.recorded) {
-          // The host lock fences late launches. Started pulls with no proof remain reserved.
+          // A lost reply may follow a durable receipt. Only the host's single
+          // token-specific settlement can recover it. Still validate the image below.
           const settled = await time('receipt', () => cache.settlePulls(token, true)).catch(() => []);
-          measurement?.signal(settled.some(item => item.outcome === 'never-started') ? 'pull-never-started' : 'pull-result-unknown');
-          assertCurrent(); return { reason: 'verification-unavailable' };
-        }
-        // The native receipt is durable. Try the fast path before rechecking
-        // this caller's deadline. The scheduled pass can finish without it.
-        if (pull.outcome === 'success') measurement?.succeedPull();
-        const settlements = await time('receipt', () => cache.settlePulls(token)).catch(() => []);
-        if (pull.outcome !== 'success') failure = pull.outcome;
-        else if (!settlements.some(row => row.outcome === 'success')) {
-          measurement?.signal('receipt-unconfirmed');
-          assertCurrent();return { reason: 'verification-unavailable' };
+          const receipt = settled.length === 1 ? settled[0] : undefined;
+          if (receipt?.outcome === 'success') {
+            measurement?.succeedPull();
+            confirmedImage = receipt.freshImage;
+          } else if (receipt?.outcome === 'missing' || receipt?.outcome === 'access-denied') {
+            failure = receipt.outcome;
+          } else {
+            measurement?.signal(receipt?.outcome === 'never-started' ? 'pull-never-started' : 'pull-result-unknown');
+            assertCurrent(); return { reason: budgetChanged ? 'cache-budget' : 'verification-unavailable' };
+          }
+        } else {
+          // The native receipt is durable. Try the fast path before rechecking
+          // this caller's deadline. The scheduled pass can finish without it.
+          if (pull.outcome === 'success') measurement?.succeedPull();
+          const settlements = await time('receipt', () => cache.settlePulls(token)).catch(() => []);
+          const settled = settlements.find(row => row.outcome === 'success');
+          if (pull.outcome !== 'success') failure = pull.outcome;
+          else if (!settled) {
+            measurement?.signal('receipt-unconfirmed');
+            assertCurrent();return { reason: 'verification-unavailable' };
+          } else confirmedImage = settled.freshImage;
         }
         pin = undefined;
+        pulled = !failure;
       } else if (needsPull && !cache) {
         measurement?.requestPull();
         const pull = await time('pull', () => startCommand(`docker pull ${shellQuoteArg(image)}`, 90_000, 'operation')).catch(() => undefined);
@@ -188,7 +281,10 @@ export async function inspectDeploymentArtifacts(
       let metadata = confirmedImage;
       if (!metadata) {
         const inspection = await time('inspect', () => exec(`docker image inspect ${shellQuoteArg(image)}`)).catch(() => undefined);
-        if (!inspection || inspection.exitCode) { assertCurrent(); return { reason: 'verification-unavailable' }; }
+        if (!inspection || inspection.exitCode) {
+          assertCurrent();
+          return { reason: 'verification-unavailable', absent: inspection?.stderr.trim().endsWith(`No such image: ${image}`) };
+        }
         const parsed = readJson(inspection.stdout);
         metadata = Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : undefined;
       }
@@ -210,45 +306,56 @@ export async function inspectDeploymentArtifacts(
         ? metadata.RepoDigests.find((value: unknown) => typeof value === 'string' && /^.+@sha256:[0-9a-f]{64}$/.test(value)
           && imageRepositoryOf(value) === imageRepositoryOf(image)) : undefined;
       if (!digest) return { reason: 'verification-unavailable' };
+      if (pulled && exactTarget && image.endsWith(`:sha-${target}`)) options.roundPulls?.set(image, digest);
       return { image: digest, revision, platform: `${system}/${arch}` };
     })();
     inspections.set(key, promise); return promise;
   };
-  for (const profile of inspectionOrder) {
-    const primary = profile.dockerImage.trim(), scope = normalizeBuildScope(profile.buildScope);
-    const candidates = [primary, ...normalizeFallbackImages(profile.fallbackImage).filter(image => image !== primary
-      && !image.includes('${') && imageRepositoryOf(image) === imageRepositoryOf(primary))];
-    let allowFallback = false, lastReason: ArtifactWaitReason = 'missing';
-    let item: VerifiedDeploymentArtifact | undefined;
-    for (let index = 0; index < candidates.length; index++) {
-      if (index && !allowFallback) break;
-      const selectedImage = candidates[index];
-      const result = await inspect(selectedImage, index > 0 || !profile.localArtifact,
-        !index && !profile.localArtifact && !primary.includes('@sha256:')); assertCurrent();
-      if ('reason' in result) {
-        if (result.reason !== 'missing') return waiting(result.reason, [profile.id]);
-        if (!index) allowFallback = true;
-        continue;
-      }
-      // 错标的sha目标不是“缺产物”；已固定的历史内容才可再次证明等价。
-      if (!index && result.revision !== target && !profile.localArtifact && !primary.includes('@sha256:')) {
-        return waiting('revision-mismatch', [profile.id]);
-      }
+  const prioritize = (profile: BuildProfile) => progress.has(profile.id) ? 0 : profile.id === options.retry?.profileId ? 1 : 2;
+  for (const profile of [...required].sort((a, b) => prioritize(a) - prioritize(b))) {
+    const allowed = candidates.get(profile.id)!;
+    const primary = allowed[0], scope = normalizeBuildScope(profile.buildScope);
+    const prove = async (result: Exclude<Inspection, { reason: ArtifactWaitReason }>, selectedImage: string) => {
       const proof = await time('compare', () => proveFallbackImage({ revision: result.revision, targetSha: target,
         buildScope: scope, isComponentUnchangedSince: options.isComponentUnchangedSince }));
+      checkInspection();
+      if (proof.accepted) progress.set(profile.id, { profileIds: [profile.id], requestedImage: primary, selectedImage, ...result,
+        proof: proof.reason === 'exact-target' ? { kind: 'exact-target' } : { kind: 'component-unchanged', buildScope: scope! } });
+      return proof.accepted;
+    };
+    try {
+      const prior = progress.get(profile.id);
+      if (prior) {
+        const local = await inspect(prior.image, false);
+        checkInspection();
+        if ('reason' in local && local.reason === 'verification-unavailable' && !local.absent) return waiting(local.reason, [profile.id]);
+        if (!('reason' in local) && local.image === prior.image && local.revision === prior.revision && local.platform === prior.platform
+          && await prove(local, prior.selectedImage!)) continue;
+        progress.delete(profile.id);
+      }
+      let allowFallback = false, lastReason: ArtifactWaitReason = 'missing';
+      for (const [index, selectedImage] of allowed.entries()) {
+        if (index && !allowFallback) break;
+        const exactTarget = !index && primaryNeedsTarget(profile, primary);
+        const result = await inspect(selectedImage, index > 0 || !profile.localArtifact, exactTarget, index > 0);
+        assertCurrent();
+        if ('reason' in result) {
+          if (result.reason !== 'missing') return waiting(result.reason, [profile.id]);
+          if (!index) allowFallback = true;
+          continue;
+        }
+        if (exactTarget && result.revision !== target) return waiting('revision-mismatch', [profile.id]);
+        if (await prove(result, selectedImage)) break;
+        lastReason = 'revision-mismatch';
+      }
+      if (!progress.has(profile.id)) return waiting(lastReason, [profile.id]);
+    } catch {
       assertCurrent();
-      if (!proof.accepted) { lastReason = 'revision-mismatch'; continue; }
-      item = { profileIds: [profile.id], requestedImage: primary, selectedImage, image: result.image,
-        revision: result.revision, platform: result.platform,
-        proof: proof.reason === 'exact-target' ? { kind: 'exact-target' } : { kind: 'component-unchanged', buildScope: scope! } };
-      break;
+      return waiting('verification-unavailable', [profile.id]);
     }
-    if (!item) return waiting(lastReason, [profile.id]);
-    const existing = artifacts.find(artifact => JSON.stringify({ ...artifact, profileIds: [] }) === JSON.stringify({ ...item, profileIds: [] }));
-    if (existing) existing.profileIds.push(profile.id); else artifacts.push(item);
   }
   assertCurrent();
-  return { state: 'ready', targetCommitSha: target, checkedAt, artifacts };
+  return { state: 'ready', targetCommitSha: target, checkedAt, artifacts: group(progress.values()) };
 }
 
 /** Master独立证明远端回执的组件等价；布尔声明和远端传来的scope均不是信任根。 */

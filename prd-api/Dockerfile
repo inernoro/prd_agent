@@ -31,7 +31,8 @@ ARG GIT_COMMIT=""
 RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
     dotnet restore "PrdAgent.Api.csproj" && \
     dotnet publish "PrdAgent.Api.csproj" -c Release -o /app/publish /p:UseAppHost=false --no-restore \
-      ${GIT_COMMIT:+-p:SourceRevisionId=$GIT_COMMIT}
+      ${GIT_COMMIT:+-p:SourceRevisionId=$GIT_COMMIT} && \
+    dotnet /app/publish/PrdAgent.Api.dll --verify-quick-creation-resources
 
 FROM base AS final
 WORKDIR /app
@@ -43,4 +44,5 @@ ARG BUILD_TIME_UTC=""
 ENV GIT_COMMIT=$GIT_COMMIT
 ENV BUILD_TIME_UTC=$BUILD_TIME_UTC
 COPY --from=build /app/publish .
-ENTRYPOINT ["dotnet", "PrdAgent.Api.dll"]
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/map-api-entrypoint
+ENTRYPOINT ["/usr/local/bin/map-api-entrypoint"]

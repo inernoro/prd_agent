@@ -26,7 +26,8 @@ public partial class WebPagesController
             {
                 var records = await _db.HostedSites.Find(x => batch.Contains(x.Id))
                     .Project(x => new HostedSite { Id = x.Id, Title = x.Title, OwnerUserId = x.OwnerUserId,
-                        CommentsEnabled = x.CommentsEnabled, ContentVersion = x.ContentVersion, CreatedAt = x.CreatedAt }).ToListAsync();
+                        CommentsEnabled = x.CommentsEnabled, ContentVersion = x.ContentVersion, CreatedAt = x.CreatedAt,
+                        SourceRef = x.SourceRef, WrappedAssetType = x.WrappedAssetType }).ToListAsync();
                 foreach (var site in records)
                 {
                     // 作者路径批量判定；团队与受限分组继续走原单文件权限门。
@@ -97,8 +98,11 @@ public partial class WebPagesController
             related.Remove(id);
             var primary = group != null && family.Count > 1 && family.Contains(group.MainSiteId)
                 ? readable[group.MainSiteId] : null;
+            // 关联里有视频时单独给出，卡片和阅读页把它当「这篇有视频」显示，而不是混在文档名里。
+            var video = related.Select(x => readable[x]).FirstOrDefault(x => x.IsVideo);
             summaries[id] = new { count = related.Count, mainTitle = primary?.Title, isMain = primary?.Id == id,
-                titles = related.Select(x => readable[x].Title).Take(8).ToList() };
+                titles = related.Select(x => readable[x].Title).Take(8).ToList(),
+                video = video == null ? null : new { video.Id, video.Title } };
         }
         Response.Headers.CacheControl = "no-store";
         return Ok(ApiResponse<object>.Ok(new { items = summaries }));

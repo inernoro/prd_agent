@@ -10,6 +10,7 @@ import { PrdPetalBreathingLoader } from '@/components/ui/PrdPetalBreathingLoader
 import { GenDevelopLoader } from '@/components/ui/GenDevelopLoader'; // 生图等待动效=显影（进度画在画框上，替换旧流光进度条）
 import { anchorRectOf, FALLBACK_ITEM_SIZE, findAlignedFreeTopLeft, occupiedRects, type PlacementRect } from '@/lib/canvasPlacement';
 import { mergeSendCanvas } from '@/lib/sendCanvasMerge'; // 发送时把「刚加、还没刷」的元素并进画布 // 新图贴着锚点共边落位
+import { PosterHandoff, portraitSize } from '@/components/emergence/PosterHandoff';
 import { parseVisualAgentHandoff } from '@/lib/visualAgentHandoff';
 import { recordGenDurationMs } from '@/lib/genTiming';
 import { TwoPhaseRichComposer, type TwoPhaseRichComposerRef, type ImageOption } from '@/components/RichComposer';
@@ -1436,6 +1437,19 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     }
   }, [allSizeOptions, ratiosByResolution, composerSize, sizeToAspectMap]);
 
+  // 从涌现带来的海报要竖版：每次打开等当前模型的尺寸读到以后放一次，重试也按竖版；之后用户改的不覆盖
+  const [wantsPortrait, setWantsPortrait] = useState(false);
+  const fromEmergence = Boolean(workspace?.emergenceWorkId);
+  useEffect(() => { if (fromEmergence) setWantsPortrait(true); }, [fromEmergence]);
+  useEffect(() => {
+    if (!wantsPortrait || allSizeOptions.length === 0) return;
+    setWantsPortrait(false);
+    const portrait = portraitSize([...sizesByResolution['2k'], ...sizesByResolution['1k'], ...sizesByResolution['4k']]);
+    if (!portrait) return;
+    composerSizeAutoRef.current = false;
+    setComposerSize(portrait);
+  }, [wantsPortrait, allSizeOptions, sizesByResolution]);
+
   // 尺寸联动：当通过智能面板修改 composerSize 时，同步更新画布上选中的 Generator 的尺寸
   // 使用 ref 追踪上一次的 composerSize，避免在 canvas 变化时重复触发
   const prevComposerSizeRef = useRef<string | null>(null);
@@ -2630,7 +2644,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         && candidate.status === 'running'
         ? { ...candidate, status: 'error' as const, errorMessage: message }
         : candidate));
-      toast.error('AI 分层失败', message, 7000);
+      toast.error('AI 分层失败', message);
       return null;
     } finally {
       layeringRunningRef.current = false;
@@ -2704,7 +2718,6 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       toast.error(
         'PSD 导出失败',
         error instanceof Error ? error.message : '图片分层或 PSD 写入失败',
-        6000,
       );
     } finally {
       toast.dismiss(loadingId);
@@ -2820,7 +2833,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       downloadLayeredPsd(blob, label || 'frame');
       toast.success('PSD 已生成', `包含 ${members.length} 个可编辑图层，每层各自带包围盒。`, 6000);
     } catch (error) {
-      toast.error('PSD 导出失败', error instanceof Error ? error.message : 'PSD 写入失败', 6000);
+      toast.error('PSD 导出失败', error instanceof Error ? error.message : 'PSD 写入失败');
     } finally {
       toast.dismiss(loadingId);
     }
@@ -2845,7 +2858,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         'png',
       );
     } catch (error) {
-      toast.error('打包失败', error instanceof Error ? error.message : 'ZIP 打包失败', 6000);
+      toast.error('打包失败', error instanceof Error ? error.message : 'ZIP 打包失败');
     }
   }, []);
 
@@ -3083,7 +3096,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       const visible = layerSources.filter((layer) => !layer.hidden).length;
       toast.success('PSD 已生成', `${layerSources.length} 个图层（${visible} 个可见）+ 1 个隐藏原图参考层。`, 6000);
     } catch (error) {
-      toast.error('PSD 导出失败', error instanceof Error ? error.message : 'PSD 写入失败', 6000);
+      toast.error('PSD 导出失败', error instanceof Error ? error.message : 'PSD 写入失败');
     } finally {
       setLayerExportBusy(null);
     }
@@ -3097,7 +3110,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       downloadBlob(blob, `${exportName}-合成`, 'png');
       toast.success('合成 PNG 已生成', '与面板预览一致：只包含当前可见图层，并带上不透明度。', 5000);
     } catch (error) {
-      toast.error('合成图导出失败', error instanceof Error ? error.message : '合成失败', 6000);
+      toast.error('合成图导出失败', error instanceof Error ? error.message : '合成失败');
     } finally {
       setLayerExportBusy(null);
     }
@@ -3116,7 +3129,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       if (items.length === 0) throw new Error('还没有出图的图层可以打包');
       await exportAllAsZip(items, `${exportName}-图层`, 'png');
     } catch (error) {
-      toast.error('打包失败', error instanceof Error ? error.message : 'ZIP 打包失败', 6000);
+      toast.error('打包失败', error instanceof Error ? error.message : 'ZIP 打包失败');
     } finally {
       setLayerExportBusy(null);
     }
@@ -3135,10 +3148,9 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       toast.error(
         `自检未通过（${bad.length}/${rows.length} 项读不到）`,
         bad.map((row) => `${row.name}：${row.detail}`).join('；'),
-        9000,
       );
     } catch (error) {
-      toast.error('自检未通过', error instanceof Error ? error.message : '无法读取图层', 8000);
+      toast.error('自检未通过', error instanceof Error ? error.message : '无法读取图层');
     } finally {
       setLayerExportBusy(null);
     }
@@ -9298,6 +9310,15 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
               <div role="status" className={`mt-2 text-[10px] text-token-muted ${booting ? 'animate-pulse' : ''}`}>
                 {booting ? '画板正在恢复，完成后可编辑与提交；可先准备描述。' : '画板恢复未完成，请重新打开后再编辑；描述草稿仍可继续准备。'}
               </div>
+            ) : null}
+
+            {workspace?.emergenceWorkId ? (
+              <PosterHandoff key={`handoff-${workspace.emergenceWorkId}`} workId={workspace.emergenceWorkId} asked={messages.some((m) => m.role === 'User')} onDraft={(request) => {
+                // 用户已经写了东西就不放，免得把他的话和要求混在一起
+                if (richComposerRef.current?.getPlainText().trim()) return;
+                richComposerRef.current?.focus();
+                window.setTimeout(() => richComposerRef.current?.insertText(request), 80);
+              }} />
             ) : null}
 
             <div

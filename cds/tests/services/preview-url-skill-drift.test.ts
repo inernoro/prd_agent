@@ -16,7 +16,7 @@ import * as path from 'node:path';
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 // 守卫覆盖范围：全仓所有可能生成 / 描述 preview URL 的源
 // - 技能 / 规则 / CLAUDE.md 都是 AI 行为来源
-// - prd-api / prd-admin / prd-desktop / prd-video / scripts / cds-source 是实际代码
+// - prd-api / prd-admin / prd-video / scripts / cds-source 是实际代码
 // - cds/src 本身也扫（除了 SSOT 文件和已知白名单测试）
 const SCAN_TARGETS = [
   path.join(REPO_ROOT, '.claude', 'skills'),
@@ -25,9 +25,6 @@ const SCAN_TARGETS = [
   path.join(REPO_ROOT, 'cds', 'CLAUDE.md'),
   path.join(REPO_ROOT, 'prd-api', 'src'),
   path.join(REPO_ROOT, 'prd-admin', 'src'),
-  path.join(REPO_ROOT, 'prd-desktop', 'src'),
-  // Tauri Rust 源也要扫——`.rs` 已在 SCAN_EXTENSIONS，目录漏了等于无效
-  path.join(REPO_ROOT, 'prd-desktop', 'src-tauri'),
   path.join(REPO_ROOT, 'prd-video', 'src'),
   path.join(REPO_ROOT, 'cds', 'src'),
   path.join(REPO_ROOT, 'cds', 'web', 'src'),

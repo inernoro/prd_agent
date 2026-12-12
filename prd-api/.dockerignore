@@ -9,4 +9,6 @@
 **/Dockerfile*
 **/docker-compose*
 **/*.md
+!src/PrdAgent.Api/Content/QuickCreation/styles/*.md
+!src/PrdAgent.Api/Resources/emergence-sample.md
 **/tests

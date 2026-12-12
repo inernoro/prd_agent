@@ -109,9 +109,9 @@ export function EmailTemplateEditorModal({ open, onClose, categories, editing, o
   if (!open) return null;
 
   const modal = (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.6)' }} onClick={onClose}>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
       <div
-        className="w-full rounded-2xl border border-token-subtle bg-[#0f1014] shadow-2xl flex flex-col"
+        className="w-full rounded-3xl border border-token-subtle bg-[#0f1014] shadow-2xl flex flex-col"
         style={{ maxWidth: '760px', height: '88vh', maxHeight: '88vh' }}
         onClick={(e) => e.stopPropagation()}
       >

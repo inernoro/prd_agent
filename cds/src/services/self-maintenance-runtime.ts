@@ -7,7 +7,7 @@ import { OperationExecutionError } from './isolated-shell-executor.js';
 import { shellQuote } from './sidecar/sidecar-deployer.js';
 import { maintenanceDirectoryIdentity, verifyMaintenanceFilesInput,
   type MaintenanceFilesAction, type MaintenanceFilesInput, type MaintenanceFilesReceipt } from './self-maintenance-files-process.js';
-import { reserveRetention, completeRetention, sealRetention, retirementFor, recoverCompleteRetention, markRetentionDisposition, forgetRetention,
+import { reserveRetention, completeRetention, reopenRetention, sealRetention, retirementFor, recoverCompleteRetention, markRetentionDisposition, forgetRetention,
   type MaintenanceDirectoryIdentity, type MaintenanceRetirement } from './self-maintenance-retention.js';
 
 // 与index.ts既有operation默认预算一致，显式投影才能在清理未终态时观察到期。
@@ -72,6 +72,8 @@ interface Checkpoint {
   owner: SelfMaintenanceOwner;
   snapshotStarted: boolean;
   existed?: boolean[];
+  dependenciesSaved: boolean;
+  dependenciesStarted: boolean;
   artifactsRestored: boolean;
   restoreUnconfirmed: boolean;
   discarded: boolean;
@@ -299,21 +301,26 @@ export class SelfMaintenanceRuntime {
     catch (error) { fs.rmdirSync(backup.path); throw error; } // 只删本次仍为空的小入口，不做深删。
     const handle = Object.freeze({ backupPath: backup.path });
     this.checkpoints.set(handle, { owner: ticket, input: { action: 'snapshot', ownerId: ticket.id, root, backup },
-      snapshotStarted: false, artifactsRestored: false, restoreUnconfirmed: false, discarded: false, busy: false,
+      snapshotStarted: false, dependenciesSaved: false, dependenciesStarted: false,
+      artifactsRestored: false, restoreUnconfirmed: false, discarded: false, busy: false,
       retirementUnconfirmed: false });
     return handle;
   }
 
-  async files(ticket: SelfMaintenanceOwner, action: Exclude<MaintenanceFilesAction, 'retire'>, handle: SelfMaintenanceCheckpoint): Promise<MaintenanceFilesReceipt> {
+  /** withoutDependencies只对snapshot有意义：这次先不存依赖，需要时再用dependencies补存同一恢复点。 */
+  async files(ticket: SelfMaintenanceOwner, action: Exclude<MaintenanceFilesAction, 'retire'>, handle: SelfMaintenanceCheckpoint,
+    options: { withoutDependencies?: boolean } = {}): Promise<MaintenanceFilesReceipt> {
     const checkpoint = this.checkpoints.get(handle);
     if (!checkpoint || checkpoint.owner !== ticket || checkpoint.busy || checkpoint.discarded || checkpoint.restoreUnconfirmed
       || checkpoint.retirementUnconfirmed) {
       throw new Error('CDS 恢复点状态未确认，已停止维护文件操作。');
     }
-    const capture = action === 'snapshot' || action === 'program';
+    const capture = action === 'snapshot' || action === 'program' || action === 'dependencies';
     const recovery = !capture;
     const owner = this.qualify(ticket, recovery);
-    if (action === 'snapshot' && checkpoint.snapshotStarted || action === 'restore' && !checkpoint.existed
+    if (action === 'snapshot' && checkpoint.snapshotStarted
+      || action === 'dependencies' && (!checkpoint.existed || checkpoint.dependenciesStarted || checkpoint.artifactsRestored)
+      || action === 'restore' && !checkpoint.existed
       || action === 'program' && checkpoint.recoveryProgram) {
       throw new Error('CDS 恢复点尚未完整保存，已停止重复文件操作。');
     }
@@ -326,21 +333,25 @@ export class SelfMaintenanceRuntime {
       'cds', 'src', 'services', 'self-maintenance-files-process.ts');
     const input = { ...checkpoint.input, action, existed: checkpoint.existed ?? [false, false, false, false, false],
       ...(managedSource && action === 'snapshot' && !checkpoint.recoveryProgram ? { preserveSourceProgram: true as const } : {}),
+      ...(action === 'snapshot' && options.withoutDependencies || action === 'restore' && !checkpoint.dependenciesSaved
+        ? { withoutDependencies: true as const } : {}),
       ...(checkpoint.recoveryProgram && action === 'snapshot' ? { recoveryProgramReady: true as const } : {}) } satisfies MaintenanceFilesInput;
     verifyMaintenanceFilesInput(input);
     this.setPhase(ticket, capture ? 'checkpoint' : action === 'restore' ? 'rollback' : 'cleanup');
     checkpoint.busy = true;
     if (action === 'snapshot') checkpoint.snapshotStarted = true;
+    if (action === 'dependencies') checkpoint.dependenciesStarted = true;
     // native模块路径与本票已realpath的root固定匹配，不探测新live文件或选择新代代码。
     const managedNative = !source && path.resolve(originalWorker) === path.join(input.root.path,
       'cds', 'dist', 'services', 'self-maintenance-files-process.js');
     // snapshot已确认的旧dist含原worker及相邻atomic；恢复会将backup/0移回原位置。
     const recoveryProgram = checkpoint.recoveryProgram;
-    const worker = recoveryProgram?.path ?? (managedNative && (action === 'restore' || action === 'discard')
+    const worker = recoveryProgram?.path ?? (managedNative && (action === 'restore' || action === 'discard' || action === 'dependencies')
       && checkpoint.existed?.[0] === true && !checkpoint.artifactsRestored
       ? path.join(input.backup.path, '0', 'services', 'self-maintenance-files-process.js') : originalWorker);
     try {
       if (recovery) markRetentionDisposition(input.root, ticket.id, action === 'restore' ? 'restoring' : 'discarding', input.existed);
+      if (action === 'dependencies') reopenRetention(input.root, ticket.id);
       const timeout = capture && owner.filesDeadline !== undefined
         ? this.remainingFilesBudget(owner) : MAINTENANCE_FILES_TIMEOUT_MS;
       if (capture) owner.filesDeadline ??= performance.now() + timeout;
@@ -371,7 +382,8 @@ export class SelfMaintenanceRuntime {
       }
       if (action === 'snapshot') {
         checkpoint.existed = [...receipt.existed];
-        completeRetention(input.root, ticket.id, receipt.existed, assignment);
+        checkpoint.dependenciesSaved = checkpoint.dependenciesStarted = !options.withoutDependencies;
+        completeRetention(input.root, ticket.id, receipt.existed, assignment, options.withoutDependencies);
         checkpoint.retirementUnconfirmed = true;
         const retirement = retirementFor(input.root);
         if (retirement) {
@@ -379,6 +391,10 @@ export class SelfMaintenanceRuntime {
           await this.retireCheckpoint(ticket, input.root, retirement, checkpoint.recoveryProgram);
         }
         checkpoint.retirementUnconfirmed = false;
+      }
+      if (action === 'dependencies') {
+        completeRetention(input.root, ticket.id, receipt.existed, assignment);
+        checkpoint.dependenciesSaved = true;
       }
       if (action === 'restore') checkpoint.artifactsRestored = true;
       if (action === 'discard') {

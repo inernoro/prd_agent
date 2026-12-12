@@ -45,7 +45,7 @@ const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_COVER_BYTES = 2 * 1024 * 1024;
 const ALLOWED_COVER_MIME = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 const ALLOWED_SINGLE_EXT = ['md', 'markdown', 'txt'];
-const FIELD_CLASS = 'prd-field h-9 w-full rounded-[10px] px-3 text-[13px] focus:outline-none';
+const FIELD_CLASS = 'prd-field h-9 w-full rounded-lg px-3 text-[13px] focus:outline-none';
 const TAG_CLASS = 'surface-action-accent inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px]';
 
 function isSingleFile(f: File): boolean {
@@ -398,14 +398,14 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="surface-popover flex h-[88vh] max-h-[88vh] w-[min(640px,calc(100vw-32px))] flex-col rounded-[16px] text-token-primary"
+        className="surface-popover flex h-[88vh] max-h-[88vh] w-[min(640px,calc(100vw-32px))] flex-col rounded-xl text-token-primary"
       >
         {/* Header */}
         <div
           className="surface-panel-header flex shrink-0 items-center gap-3 px-5 pb-3 pt-4"
         >
           <div
-            className="surface-action-accent flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px]"
+            className="surface-action-accent flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg"
           >
             <UploadCloud size={15} />
           </div>
@@ -422,7 +422,7 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
           <button
             type="button"
             onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-[8px] text-token-muted transition-colors hover-bg-soft hover:text-token-primary"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-token-muted transition-colors hover-bg-soft hover:text-token-primary"
           >
             <X size={14} />
           </button>
@@ -449,7 +449,7 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
 
           {/* 1. zip 拖拽区 */}
           {isEditing ? (
-            <div className="surface-inset flex items-center gap-3 rounded-[12px] px-3 py-3">
+            <div className="surface-inset flex items-center gap-3 rounded-lg px-3 py-3">
               <FileArchive size={20} className="text-token-accent" />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[13px] font-medium text-token-primary">
@@ -473,7 +473,7 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
                 setDragOver(false);
                 handleFile(e.dataTransfer.files?.[0] ?? null);
               }}
-              className="flex flex-col items-center justify-center gap-2 rounded-[12px] cursor-pointer transition-all"
+              className="flex flex-col items-center justify-center gap-2 rounded-lg cursor-pointer transition-all"
               style={{
                 padding: file ? '16px' : '28px 16px',
                 background: dragOver ? 'rgba(56, 189, 248, 0.12)' : 'var(--nested-block-bg)',
@@ -554,7 +554,7 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
               placeholder="一句话说清这个技能做什么（不超过 200 字）"
               rows={3}
               maxLength={200}
-              className="prd-field w-full resize-none rounded-[10px] px-3 py-2 text-[13px] focus:outline-none"
+              className="prd-field w-full resize-none rounded-lg px-3 py-2 text-[13px] focus:outline-none"
             />
           </div>
 
@@ -573,7 +573,7 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
                 <div className="flex items-center gap-3">
                   <div
                     onClick={pickCover}
-                    className="flex items-center justify-center rounded-[12px] cursor-pointer overflow-hidden transition-colors"
+                    className="flex items-center justify-center rounded-lg cursor-pointer overflow-hidden transition-colors"
                     style={{
                       width: 88,
                       height: 88,
@@ -645,7 +645,7 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
                     value={iconEmoji}
                     onChange={(e) => setIconEmoji(e.target.value)}
                     maxLength={4}
-                    className="prd-field h-9 w-16 rounded-[10px] px-2 text-center text-[18px] focus:outline-none"
+                    className="prd-field h-9 w-16 rounded-lg px-2 text-center text-[18px] focus:outline-none"
                   />
                   <div className="flex items-center gap-1 flex-wrap">
                     {['🧩', '🤖', '✨', '⚡', '📚', '🎨', '🔧', '🚀', '📦', '🐟'].map((e) => (
@@ -653,7 +653,7 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
                         key={e}
                         type="button"
                         onClick={() => setIconEmoji(e)}
-                        className="w-7 h-7 flex items-center justify-center rounded-[8px] transition-colors hover-bg-soft"
+                        className="w-7 h-7 flex items-center justify-center rounded-md transition-colors hover-bg-soft"
                         style={{
                           background: iconEmoji === e ? 'rgba(56, 189, 248, 0.2)' : 'transparent',
                           border: `1px solid ${iconEmoji === e ? 'rgba(56, 189, 248, 0.5)' : 'var(--border-subtle)'}`,
@@ -697,7 +697,7 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
                         正在加载我的托管站点...
                       </div>
                     ) : sites.length === 0 ? (
-                      <div className="surface-inset rounded-[10px] px-3 py-2 text-[12px] text-token-muted">
+                      <div className="surface-inset rounded-lg px-3 py-2 text-[12px] text-token-muted">
                         你还没有托管站点。先去「网页托管」上传一份即可在这里选中。
                       </div>
                     ) : (
@@ -744,7 +744,7 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
               <div>
                 <LabelRow label="标签" hint="回车添加，最多 10 个" />
                 <div className="flex items-center gap-2">
-                  <div className="prd-field flex h-9 min-w-0 flex-1 items-center rounded-[10px] px-2">
+                  <div className="prd-field flex h-9 min-w-0 flex-1 items-center rounded-lg px-2">
                     <Hash size={12} className="text-token-muted" />
                     <input
                       type="text"
@@ -793,7 +793,7 @@ export function SkillUploadDialog({ onClose, onUploaded, editingSkill }: Props) 
 
           {error && (
             <div
-              className="surface-state-danger mt-3 rounded-[10px] px-3 py-2 text-[12px]"
+              className="surface-state-danger mt-3 rounded-lg px-3 py-2 text-[12px]"
             >
               {error}
             </div>
@@ -851,7 +851,7 @@ function PreviewTabBtn({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-1 text-[11px] transition-colors ${
+      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] transition-colors ${
         active ? 'surface-action-accent' : 'surface-action hover:text-token-primary'
       }`}
     >

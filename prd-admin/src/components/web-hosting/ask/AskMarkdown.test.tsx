@@ -49,12 +49,15 @@ describe('问答来源小标', () => {
     act(() => badge().click());
     expect(popup()?.textContent).toContain('扫码风控架构设计演示文稿');
     expect(citations.open).toBe(false);
-    expect(Array.from(popup().querySelector('p')!.textContent ?? '').length).toBeLessThanOrEqual(161);
-    expect(popup().textContent).not.toContain('仅适用于已审核订单。');
-    act(() => popup().querySelector<HTMLButtonElement>('.ask-citation-card > button')!.click());
+    const excerpt = popup().querySelector('.ask-citation-excerpt')!;
+    const toggle = popup().querySelector<HTMLButtonElement>('.ask-citation-card > button')!;
+    expect(excerpt.classList.contains('ask-citation-preview')).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    act(() => toggle.click());
     expect(popup().querySelector('p')!.textContent).toBe(quote);
-    act(() => popup().querySelector<HTMLButtonElement>('.ask-citation-card > button')!.click());
-    expect(popup().querySelector('p')!.textContent).toMatch(/…$/);
+    expect(excerpt.classList.contains('ask-citation-preview')).toBe(false);
+    act(() => toggle.click());
+    expect(excerpt.classList.contains('ask-citation-preview')).toBe(true);
     act(() => popup().querySelector<HTMLButtonElement>('[aria-label="关闭引用"]')!.click());
     expect(popup()).toBeNull(); expect(document.activeElement).toBe(badge());
     expect(window.location.hash).toBe(hash);
@@ -104,12 +107,52 @@ describe('问答来源小标', () => {
     act(() => root.render(<AskMarkdown content={`结论[^1]。\n\n[^1]: ${quote}`} />));
     const citations = container.querySelector<HTMLDetailsElement>('.ask-citations')!;
     expect(citations.querySelector('summary')?.textContent).toBe('引用 · 1');
-    const full = citations.querySelector<HTMLElement>('.ask-citation-full')!;
-    expect(full.hidden).toBe(true);
+    const full = citations.querySelector<HTMLElement>('.ask-citation-excerpt')!;
+    expect(full.classList.contains('ask-citation-preview')).toBe(true);
     act(() => citations.querySelector('summary')!.click());
     act(() => citations.querySelector('button')!.click());
-    expect(full.hidden).toBe(false);
+    expect(full.classList.contains('ask-citation-preview')).toBe(false);
     expect(full.textContent?.trim()).toBe(quote);
+  });
+
+  it('把服务端转义过的原文标题、加粗和表格在浮层及引用列表里渲染为 Markdown', () => {
+    const excerpt = [
+      '\\#\\# 结论',
+      '\\*\\*优先整改\\*\\*',
+      '',
+      '\\| 项目 \\| 标准 \\|',
+      '\\| \\-\\-\\- \\| \\-\\-\\- \\|',
+      '\\| MAP \\| 合并门禁 \\|',
+    ].join('\n    ');
+    act(() => root.render(<AskMarkdown content={`依据[^1]。\n\n[^1]: ${excerpt}`} />));
+    act(() => badge().click());
+    for (const source of [popup(), container.querySelector('.ask-citation-note')!]) {
+      expect(source.querySelector('.ask-citation-excerpt h2')?.textContent).toBe('结论');
+      expect(source.querySelector('.ask-citation-excerpt strong')?.textContent).toBe('优先整改');
+      expect(source.querySelector('.ask-citation-excerpt td')?.textContent).toBe('MAP');
+    }
+  });
+
+  it('原文二次渲染保留泛型和 HTML 示例的字面内容', () => {
+    const excerpt = String.raw`支持 List\<T\> 和 \<div\>容器\</div\>。`;
+    act(() => root.render(<AskMarkdown content={`依据[^1]。\n\n[^1]: ${excerpt}`} />));
+    act(() => badge().click());
+    for (const source of [popup(), container.querySelector('.ask-citation-note')!]) {
+      expect(source.querySelector('.ask-citation-excerpt p')?.textContent).toBe('支持 List<T> 和 <div>容器</div>。');
+      expect(source.querySelector('.ask-citation-excerpt p div, .ask-citation-excerpt t')).toBeNull();
+    }
+  });
+
+  it('引用中的原文脚注标记和定义完整可读，且不会生成新的跳转链接', () => {
+    const excerpt = '信息来自资料\\[^原注\\]。\n    \n    \\[^原注\\]: 记录了备案日期。';
+    act(() => root.render(<AskMarkdown content={`依据[^1]。\n\n[^1]: ${excerpt}`} />));
+    act(() => badge().click());
+    for (const source of [popup(), container.querySelector('.ask-citation-note')!]) {
+      const contentNode = source.querySelector('.ask-citation-excerpt')!;
+      expect(contentNode.textContent).toContain('信息来自资料[^原注]。');
+      expect(contentNode.textContent).toContain('[^原注]: 记录了备案日期。');
+      expect(contentNode.querySelector('a[href^="#"]')).toBeNull();
+    }
   });
 
   it('小标和浮层不执行原始HTML或危险链接，正常外链仍安全打开', () => {

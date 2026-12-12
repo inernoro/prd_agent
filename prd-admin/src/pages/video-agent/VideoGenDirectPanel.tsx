@@ -233,7 +233,7 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
       <div className="w-full max-w-[960px] flex flex-col gap-4">
         {/* ═══ 沉浸式画布 ═══ */}
         <div
-          className="relative w-full aspect-video rounded-[20px] overflow-hidden flex items-center justify-center"
+          className="relative w-full aspect-video rounded-2xl overflow-hidden flex items-center justify-center"
           style={{
             background: 'var(--bg-elevated)',
             minHeight: isRecoveryBlocked ? 280 : undefined,
@@ -298,7 +298,7 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
         {/* ═══ Prompt 输入（纯输出模式下整个隐藏） ═══ */}
         {!isOutputOnly && (
         <div
-          className="rounded-[16px] p-4 flex flex-col gap-3"
+          className="rounded-xl p-4 flex flex-col gap-3"
           style={{
             background: 'var(--panel)',
             border: '1px solid var(--border-default)',
@@ -514,7 +514,7 @@ export const VideoGenDirectPanel: React.FC<VideoGenDirectPanelProps> = ({ extern
         {/* 纯输出模式的紧凑信息栏（没有输入区时，把关键信息展示在画布下方） */}
         {isOutputOnly && (
           <div
-            className="rounded-[14px] p-3 flex items-center gap-3 flex-wrap text-xs"
+            className="rounded-xl p-3 flex items-center gap-3 flex-wrap text-xs"
             style={{ background: 'var(--panel)', border: '1px solid var(--border-default)' }}
           >
             <span style={{ color: 'var(--text-muted)' }}>{progressText || '—'}</span>

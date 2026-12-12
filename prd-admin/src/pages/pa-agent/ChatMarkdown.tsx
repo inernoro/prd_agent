@@ -15,8 +15,7 @@
  * 样式作用域：所有选择器走 `.pa-chat-markdown` 前缀，由 paAgent.css 落实
  */
 import { memo, type ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '@/components/markdown/Markdown';
 
 interface ChatMarkdownProps {
   /** Markdown 内容 */
@@ -28,8 +27,7 @@ interface ChatMarkdownProps {
 export const ChatMarkdown = memo(function ChatMarkdown({ content, className }: ChatMarkdownProps) {
   return (
     <div className={`pa-chat-markdown ${className ?? ''}`.trim()}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+      <Markdown breaks={false}
         components={{
           // 标题层级 — 三档字号 + 上下空间感
           h1: ({ children }) => <h1 className="pa-md-h1">{children}</h1>,
@@ -81,23 +79,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({ content, className }: C
           },
           pre: ({ children }) => <pre className="pa-md-pre">{children}</pre>,
 
-          // 表格 — 条带 + hairline 分隔
-          table: ({ children }) => (
-            <div className="pa-md-table-wrap">
-              <table className="pa-md-table">{children}</table>
-            </div>
-          ),
-          thead: ({ children }) => <thead className="pa-md-thead">{children}</thead>,
-          tr: ({ children }) => <tr className="pa-md-tr">{children}</tr>,
-          th: ({ children }) => <th className="pa-md-th">{children}</th>,
-          td: ({ children }) => <td className="pa-md-td">{children}</td>,
-
           // 分隔线 — 渐隐 hairline
           hr: () => <hr className="pa-md-hr" />,
         }}
       >
         {content}
-      </ReactMarkdown>
+      </Markdown>
     </div>
   );
 });

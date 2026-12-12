@@ -3,13 +3,12 @@
  *
  * 路由：/product-agent
  * 左侧持久导航：概览 / 产品 / … / 图谱 / 应用 / 设置（后两项限 admin）。
- * 概览仪表盘：KPI 卡片 + ECharts 图表 + 最近活动流。需求/功能/缺陷为跨产品数据表。
+ * 概览仪表盘：关键数字 + 三组占比 + 最近活动。需求/功能/缺陷为跨产品数据表。
  * 数据按可访问范围（admin 看全部），后端 /api/product/overview/*。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useProductListScope } from '@/lib/productListScope';
-import type { EChartsOption } from 'echarts';
 import {
   LayoutDashboard,
   Boxes,
@@ -28,7 +27,8 @@ import {
   ClipboardCheck,
   ListOrdered,
 } from 'lucide-react';
-import { EChart } from '@/components/charts/EChart';
+import { Breakdown, FigureRow } from '@/components/charts/Breakdown';
+import { ListRow } from '@/components/design/ListPage';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { ItemSearchSelect } from '@/components/ItemSearchSelect';
 import { toProductOptions } from './comboboxOptions';
@@ -76,7 +76,6 @@ function parseOverviewSection(value: string | null): Section {
   return 'dashboard';
 }
 
-const CHART_COLORS = ['#22D3EE', '#FBBF24', '#A78BFA', '#4ADE80', '#F87171', '#60A5FA'];
 
 export function OverviewShell({ sectionOverride, children }: { sectionOverride?: Section; children?: ReactNode }) {
   const navigate = useNavigate();
@@ -239,128 +238,46 @@ export function OverviewShell({ sectionOverride, children }: { sectionOverride?:
 
 function DashboardSection({ stats, loading, onGoto }: { stats: OverviewStats | null; loading: boolean; onGoto: (s: Section) => void }) {
   const navigate = useNavigate();
-  const gradePie = useMemo<EChartsOption | null>(() => {
-    if (!stats) return null;
-    const data = Object.entries(stats.requirementsByGrade)
-      .filter(([, v]) => v > 0)
-      .map(([k, v]) => ({ name: ITEM_GRADE_LABEL[k as keyof typeof ITEM_GRADE_LABEL] ?? k, value: v }));
-    return {
-      tooltip: { trigger: 'item' },
-      legend: { bottom: 0, textStyle: { color: 'var(--text-secondary)', fontSize: 11 } },
-      series: [{ type: 'pie', radius: ['40%', '68%'], center: ['50%', '44%'], data, label: { color: 'var(--text-secondary)', fontSize: 11 }, itemStyle: { borderColor: '#0f1014', borderWidth: 2 } }],
-      color: CHART_COLORS,
-    };
-  }, [stats]);
-
-  const defectBar = useMemo<EChartsOption | null>(() => {
-    if (!stats) return null;
-    const entries = Object.entries(stats.defectsByStatus);
-    return {
-      tooltip: { trigger: 'axis' },
-      grid: { left: 8, right: 16, top: 16, bottom: 8, containLabel: true },
-      xAxis: { type: 'category', data: entries.map(([k]) => k), axisLabel: { color: 'var(--text-secondary)', fontSize: 10 } },
-      yAxis: { type: 'value', axisLabel: { color: 'var(--text-muted)' }, splitLine: { lineStyle: { color: 'var(--text-muted)' } } },
-      series: [{ type: 'bar', data: entries.map(([, v]) => v), itemStyle: { color: '#F87171', borderRadius: [4, 4, 0, 0] }, barMaxWidth: 32 }],
-    };
-  }, [stats]);
-
-  const lifecycleFunnel = useMemo<EChartsOption | null>(() => {
-    if (!stats) return null;
-    const data = Object.entries(stats.versionsByLifecycle)
-      .filter(([, v]) => v > 0)
-      .map(([k, v]) => ({ name: VERSION_LIFECYCLE_LABEL[k as keyof typeof VERSION_LIFECYCLE_LABEL] ?? k, value: v }));
-    return {
-      tooltip: { trigger: 'item' },
-      legend: { bottom: 0, textStyle: { color: 'var(--text-secondary)', fontSize: 11 } },
-      series: [{ type: 'funnel', left: '10%', right: '10%', top: 10, bottom: 30, minSize: '14%', label: { color: 'var(--text-secondary)', fontSize: 11 }, data }],
-      color: CHART_COLORS,
-    };
-  }, [stats]);
-
   if (loading) return <MapSectionLoader text="正在加载仪表盘…" />;
   if (!stats) return <div className="text-token-muted text-sm text-center py-10">暂无数据</div>;
 
-  const kpis: { label: string; value: number; color: string; section: Section }[] = [
-    { label: '产品', value: stats.counts.products, color: '#22D3EE', section: 'products' },
-    { label: '需求', value: stats.counts.requirements, color: '#FBBF24', section: 'requirements' },
-    { label: '功能', value: stats.counts.features, color: '#A78BFA', section: 'features' },
-    { label: '缺陷', value: stats.counts.defects, color: '#F87171', section: 'defects' },
-            { label: '版本', value: stats.counts.versions, color: '#60A5FA', section: 'versions' },
-    { label: '客户', value: stats.counts.customers, color: '#4ADE80', section: 'customers' },
+  const figures: Array<[string, number, Section]> = [
+    ['产品', stats.counts.products, 'products'],
+    ['需求', stats.counts.requirements, 'requirements'],
+    ['功能', stats.counts.features, 'features'],
+    ['缺陷', stats.counts.defects, 'defects'],
+    ['版本', stats.counts.versions, 'versions'],
+    ['客户', stats.counts.customers, 'customers'],
   ];
+  const rows = (group: Record<string, number>, label: (key: string) => string) =>
+    Object.entries(group).filter(([, value]) => value > 0).map(([key, value]) => ({ label: label(key), value }));
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* KPI */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        {kpis.map((k, i) => (
-          <button
-            key={k.label}
-            onClick={() => onGoto(k.section)}
-            style={{ animationDelay: `${Math.min(i, 14) * 45}ms` }}
-            className="pa-card text-left rounded-xl border border-token-subtle bg-token-nested hover-bg-soft p-4"
-          >
-            <div className="text-2xl font-semibold" style={{ color: k.color }}>{k.value}</div>
-            <div className="text-xs text-token-secondary mt-1">{k.label}</div>
-          </button>
+    <div className="flex flex-col gap-8">
+      <FigureRow items={figures.map(([label, value, section]) => ({ label, value, onClick: () => onGoto(section) }))} />
+
+      <div className="grid grid-cols-1 gap-x-12 gap-y-8 lg:grid-cols-3">
+        <Breakdown title="需求分级" empty="还没有需求" rows={rows(stats.requirementsByGrade, key => ITEM_GRADE_LABEL[key as keyof typeof ITEM_GRADE_LABEL] ?? key)} />
+        <Breakdown title="缺陷状态" empty="还没有关联的缺陷" rows={rows(stats.defectsByStatus, defectStatusLabel)} />
+        <Breakdown title="版本阶段" empty="还没有版本" rows={rows(stats.versionsByLifecycle, key => VERSION_LIFECYCLE_LABEL[key as keyof typeof VERSION_LIFECYCLE_LABEL] ?? key)} />
+      </div>
+
+      <section>
+        <h3 className="mb-1 text-[13px] font-semibold text-token-primary">最近活动</h3>
+        {stats.recent.length === 0 ? <p className="py-3 text-[13px] text-token-muted">最近没有改动</p> : stats.recent.map((r) => (
+          <ListRow
+            key={`${r.type}:${r.id}`}
+            title={r.title}
+            meta={[typeLabel(r.type), r.productName]}
+            trailing={<span className="text-token-muted">{relTime(r.at)}</span>}
+            onClick={() => navigate(r.type === 'requirement' || r.type === 'feature'
+              ? `/product-agent/p/${r.productId}/${r.type}/${r.id}`
+              : `/product-agent/p/${r.productId}`)}
+          />
         ))}
-      </div>
-
-      {/* 图表 */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-        <ChartCard title="需求分级分布">{gradePie && <EChart option={gradePie} height={240} />}</ChartCard>
-        <ChartCard title="缺陷状态分布">
-          {Object.keys(stats.defectsByStatus).length > 0 && defectBar ? (
-            <EChart option={defectBar} height={240} />
-          ) : (
-            <EmptyChart text="暂无追溯缺陷" />
-          )}
-        </ChartCard>
-        <ChartCard title="版本生命周期">{lifecycleFunnel && <EChart option={lifecycleFunnel} height={240} />}</ChartCard>
-      </div>
-
-      {/* 最近活动 */}
-      <div className="pa-row rounded-xl border border-token-subtle bg-token-nested p-4">
-        <div className="text-sm font-medium text-token-secondary mb-3">最近活动</div>
-        {stats.recent.length === 0 ? (
-          <div className="text-xs text-token-muted py-4 text-center">暂无活动</div>
-        ) : (
-          <div className="flex flex-col gap-1">
-            {stats.recent.map((r) => (
-              <button
-                key={`${r.type}:${r.id}`}
-                onClick={() => {
-                  if (r.type === 'requirement') navigate(`/product-agent/p/${r.productId}/requirement/${r.id}`);
-                  else if (r.type === 'feature') navigate(`/product-agent/p/${r.productId}/feature/${r.id}`);
-                  else navigate(`/product-agent/p/${r.productId}`);
-                }}
-                className="text-left flex items-center gap-3 px-2 py-1.5 rounded-lg hover-bg-soft"
-              >
-                <span className="text-[10px] px-1.5 py-0.5 rounded shrink-0" style={{ background: 'var(--nested-block-bg)', color: typeColor(r.type) }}>
-                  {typeLabel(r.type)}
-                </span>
-                <span className="text-sm text-token-primary truncate flex-1">{r.title}</span>
-                <span className="text-[11px] text-token-muted shrink-0">{r.productName}</span>
-                <span className="text-[11px] text-token-muted shrink-0">{relTime(r.at)}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      </section>
     </div>
   );
-}
-
-function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="pa-card rounded-xl border border-token-subtle bg-token-nested p-4">
-      <div className="text-sm font-medium text-token-secondary mb-2">{title}</div>
-      {children}
-    </div>
-  );
-}
-function EmptyChart({ text }: { text: string }) {
-  return <div className="h-[240px] flex items-center justify-center text-xs text-token-muted">{text}</div>;
 }
 
 // ════════════════════════ 跨产品数据表 ════════════════════════
@@ -374,7 +291,7 @@ const SEVERITY_BADGE = (label: string) => (
 );
 function AdminImportButton({ onClick, label = '导入历史数据' }: { onClick: () => void; label?: string }) {
   return (
-    <button onClick={onClick} className="flex items-center gap-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs text-[color:var(--accent-fg-blue)] hover:bg-cyan-500/20">
+    <button onClick={onClick} className="toolbar-fill inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 text-[12px] text-token-secondary hover-text-primary">
       <Upload size={13} /> {label}
     </button>
   );
@@ -709,10 +626,7 @@ function KnowledgeSection() {
 
 // ── 工具 ──
 function typeLabel(t: string) {
-  return t === 'requirement' ? '需求' : t === 'feature' ? '功能' : t === 'version' ? '版本' : t;
-}
-function typeColor(t: string) {
-  return t === 'requirement' ? '#FBBF24' : t === 'feature' ? '#A78BFA' : t === 'version' ? '#60A5FA' : '#94A3B8';
+  return t === 'requirement' ? '需求' : t === 'feature' ? '功能' : t === 'version' ? '版本' : t === 'defect' ? '缺陷' : t;
 }
 function relTime(iso: string) {
   const d = new Date(iso).getTime();

@@ -33,7 +33,7 @@ async function run({ authorization, assistant = 'synthetic-marker：白桃，浅
   return { events, captures };
 }
 test('真实消费者选择问答入口、填问题、点发送，再核对助手DOM和SSE', async () => {
-  const r = await run(); assert.ok(r.events.includes('向我提问')); assert.ok(r.events.includes('发送')); assert.equal(r.captures, 1);
+  const r = await run(); assert.ok(r.events.includes('提问')); assert.ok(r.events.includes('发送')); assert.equal(r.captures, 1);
 });
 test('访客请求携带所有者身份时不得核销', async () => { await assert.rejects(run({ authorization: 'synthetic-owner-token' })); });
 test('只有SSE或页面正文标记、没有助手可见答案时不得核销', async () => { await assert.rejects(run({ assistant: '' })); });

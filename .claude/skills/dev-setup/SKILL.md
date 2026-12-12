@@ -1,6 +1,6 @@
 ---
 name: dev-setup
-description: 'Sets up the development environment and performs local debugging. Handles two phases - Phase A installs and verifies SDKs (.NET, Node.js, Rust, pnpm) with auto-detection of local CLI vs cloud sandbox mode, and Phase B runs automated API testing and iterative debugging with log analysis. Trigger words: "装环境", "环境搭建", "setup env", "dev env", "还原环境", "restore env", "本地验证", "local verify", "E2E 测试".'
+description: 'Sets up the development environment and performs local debugging. Handles two phases - Phase A installs and verifies SDKs (.NET, Node.js, pnpm) with auto-detection of local CLI vs cloud sandbox mode, and Phase B runs automated API testing and iterative debugging with log analysis. Trigger words: "装环境", "环境搭建", "setup env", "dev env", "还原环境", "restore env", "本地验证", "local verify", "E2E 测试".'
 ---
 
 # 开发环境搭建与本地调试
@@ -81,10 +81,8 @@ Web 沙箱的出口流量通过 **Envoy 代理** 转发：
 | SDK | 版本要求 | 用途 | 安装方式 |
 |-----|---------|------|---------|
 | .NET SDK | 8.0.x | 后端 `prd-api` (C# 12, ASP.NET Core 8) | `dotnet-install.sh` |
-| Node.js | 22.x | 前端 `prd-admin`, `prd-desktop`, `prd-video` | nvm |
+| Node.js | 22.x | 前端 `prd-admin`, `prd-video` | nvm |
 | pnpm | latest | 前端包管理器 | npm install -g |
-| Rust | stable (edition 2021) | Tauri 桌面端 `prd-desktop/src-tauri` | rustup |
-| tauri-cli | latest | Tauri 构建工具 | cargo install |
 | Python 3 | 3.10+ | `prd-video/scripts` + NuGet 代理中继 | 系统包管理器 |
 
 ### Linux 系统依赖 (Ubuntu/Debian, 仅本地模式需要)
@@ -132,14 +130,6 @@ source ~/.bashrc && nvm install 22 && nvm alias default 22
 npm install -g pnpm
 ```
 
-#### Rust + Tauri CLI（本地安装，Web 已预装）
-
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-source "$HOME/.cargo/env"
-cargo install tauri-cli
-```
-
 ---
 
 ## A.5 dotnet restore 在 Web 沙箱中的特殊处理
@@ -174,7 +164,6 @@ echo "=== SDK Versions ==="
 dotnet --version 2>/dev/null || echo "dotnet: MISSING"
 node -v 2>/dev/null || echo "node: MISSING"
 pnpm -v 2>/dev/null || echo "pnpm: MISSING"
-rustc --version 2>/dev/null || echo "rustc: MISSING"
 cargo --version 2>/dev/null || echo "cargo: MISSING"
 python3 --version 2>/dev/null || echo "python3: MISSING"
 ```
@@ -246,7 +235,6 @@ curl http://localhost:5000/swagger/index.html -o /dev/null -w "HTTP %{http_code}
 | MongoDB 连接超时 | Web | **沙箱限制，无解**，改用本地 CLI 模式 |
 | MongoDB 连接超时 | 本地 | 检查防火墙 27017、密码 URL 编码 |
 | Redis 连接失败 | Web | **沙箱限制，无解** |
-| Tauri 编译失败 | 本地 | 检查 webkit2gtk 等系统库 |
 | `dotnet build` warning CS | 两者 | 评估是否本次改动引入 |
 
 ---
@@ -308,7 +296,6 @@ curl -X POST "{ENDPOINT}" \
 # 2. 编译
 dotnet build {PROJECT}.csproj -v q      # .NET
 npm run build                            # Node.js
-cargo build                              # Rust
 
 # 3. 提示用户重启服务
 # 4. 重复步骤 3-5 直到成功

@@ -1,6 +1,9 @@
+import { Button } from '@/components/design/Button';
+import { PageHeader } from '@/components/design/PageHeader';
+import { EmptyState, SearchField } from '@/components/design/ListPage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, X, Users, Eye } from 'lucide-react';
+import { X, Users, Eye } from 'lucide-react';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { resolveAvatarUrl } from '@/lib/avatar';
@@ -80,103 +83,28 @@ export default function AdminWebPagesPage() {
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
-      {/* 顶部：标题 + 搜索 + 排序 */}
-      <div className="shrink-0 flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div>
-            <h1 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
-              全部网页（高级）
-            </h1>
-            <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-              跨用户查看所有托管站点的阅读量与访客记录（高级权限）。共 {total} 个站点。
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <div
-            className="flex items-center gap-2 rounded-md px-3 h-9 flex-1 min-w-[220px]"
-            style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
-          >
-            <Search size={15} style={{ color: 'var(--text-muted)' }} />
-            <input
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') submitSearch();
-              }}
-              placeholder="搜索站点标题 / 描述"
-              className="bg-transparent outline-none text-sm flex-1"
-              style={{ color: 'var(--text-primary)' }}
-            />
-            {keyword && (
-              <button
-                type="button"
-                onClick={() => {
-                  setKeyword('');
-                  setAppliedKeyword('');
-                }}
-                style={{ color: 'var(--text-muted)' }}
-                aria-label="清除搜索"
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={submitSearch}
-            className="h-9 px-4 rounded-md text-sm font-medium"
-            style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-          >
-            搜索
-          </button>
-
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value as SortKey)}
-            className="h-9 px-3 rounded-md text-sm outline-none"
-            style={{ background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-          >
-            <option value="newest">最新创建</option>
-            <option value="most-viewed">阅读量最高</option>
-          </select>
-        </div>
-      </div>
+      <PageHeader title="全部网页" description={`所有用户托管的网页，共 ${total} 个`} />
+      <form className="toolbar-actions flex shrink-0 flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); submitSearch(); }}>
+        <SearchField value={keyword} onChange={(value) => { setKeyword(value); if (!value) setAppliedKeyword(''); }} placeholder="搜索标题或描述，回车查找" />
+        <select aria-label="排序" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="toolbar-fill h-[34px] px-3 text-[13px] text-token-primary">
+          <option value="newest">最新创建</option>
+          <option value="most-viewed">阅读量最高</option>
+        </select>
+      </form>
 
       {/* 列表区 */}
       <div
-        className="flex-1 min-h-0 overflow-y-auto rounded-lg"
-        style={{ border: '1px solid var(--border-subtle)', overscrollBehavior: 'contain' }}
+        className="min-h-0 flex-1 overflow-y-auto"
+        style={{ overscrollBehavior: 'contain' }}
       >
         {loading ? (
           <div className="h-full flex items-center justify-center">
             <MapSectionLoader text="正在加载全部网页…" />
           </div>
         ) : error ? (
-          <div className="h-full flex flex-col items-center justify-center gap-3 p-8 text-center">
-            <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-              {error}
-            </p>
-            <button
-              type="button"
-              onClick={() => void loadSites()}
-              className="h-8 px-4 rounded-md text-sm"
-              style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-            >
-              重试
-            </button>
-          </div>
+          <EmptyState title="列表没有加载出来" description={error} action={<Button size="sm" onClick={() => void loadSites()}>重试</Button>} className="h-full" />
         ) : sites.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center gap-2 p-8 text-center">
-            <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-              没有匹配的托管站点
-            </p>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {appliedKeyword ? '换个关键词试试，或清除搜索查看全部。' : '当前系统内还没有任何用户上传托管网页。'}
-            </p>
-          </div>
+          <EmptyState className="h-full" title={appliedKeyword ? '没有匹配的网页' : '还没有人托管网页'} description={appliedKeyword ? '换个关键词试试，或清空搜索查看全部。' : undefined} />
         ) : (
           <table className="w-full text-sm border-collapse">
             <thead>
@@ -316,11 +244,11 @@ function ViewersModal({ site, onClose }: { site: AdminSite; onClose: () => void 
   const modal = (
     <div
       className="fixed inset-0 z-[10000] flex items-center justify-center p-4"
-      style={{ background: 'rgba(0,0,0,0.55)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl flex flex-col rounded-xl shadow-2xl"
+        className="w-full max-w-2xl flex flex-col rounded-3xl shadow-2xl"
         style={{
           maxHeight: '82vh',
           background: 'var(--bg-elevated)',
@@ -376,7 +304,7 @@ function ViewersModal({ site, onClose }: { site: AdminSite; onClose: () => void 
                 type="button"
                 onClick={() => void load(false)}
                 className="h-8 px-4 rounded-md text-sm"
-                style={{ background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
+                style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid transparent' }}
               >
                 重试
               </button>
@@ -432,7 +360,7 @@ function ViewersModal({ site, onClose }: { site: AdminSite; onClose: () => void 
                   onClick={() => void load(true)}
                   disabled={loadingMore}
                   className="mt-2 h-9 rounded-md text-sm inline-flex items-center justify-center gap-2"
-                  style={{ background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
+                  style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid transparent' }}
                 >
                   {loadingMore ? <MapSpinner size={14} /> : null}
                   加载更多（{viewers.length}/{total}）

@@ -64,16 +64,7 @@ export function buildStaticAgents(): ToolboxItem[] {
 
 /** 实用工具（权限门控） */
 export function buildStaticUtilities(p: LauncherPerms): ToolboxItem[] {
-  const items: ToolboxItem[] = [
-    {
-      id: '__skill-agent__',
-      name: '技能创建助手',
-      description: 'AI 引导你逐步创建可复用的技能模板',
-      icon: 'Wand2',
-      tags: ['技能', 'skill', 'AI', '创建', '模板'],
-      routePath: '/skill-agent',
-    } as ToolboxItem,
-  ];
+  const items: ToolboxItem[] = [];
 
   if (p.canReadPrompts) {
     items.push({
@@ -89,7 +80,7 @@ export function buildStaticUtilities(p: LauncherPerms): ToolboxItem[] {
     items.push({
       id: '__lab__',
       name: '实验室',
-      description: 'Model Lab / 桌面实验 / 工具箱',
+      description: '同一段提示词，同时看几个大模型的回答',
       icon: 'FlaskConical',
       tags: ['实验室', 'lab', 'beta'],
       routePath: '/lab',
@@ -157,6 +148,14 @@ export function buildStaticInfra(p: LauncherPerms): ToolboxItem[] {
       routePath: '/my-assets',
     } as ToolboxItem,
     {
+      id: '__showcase__',
+      name: '作品广场',
+      description: '看看大家公开的图、文章和视频',
+      icon: 'GalleryHorizontalEnd',
+      tags: ['作品', '广场', '图片', '文章', '视频'],
+      routePath: '/showcase',
+    } as ToolboxItem,
+    {
       id: '__marketplace__',
       name: '海鲜市场',
       description: '社区共享的提示词、水印、参考图、工具',
@@ -179,6 +178,14 @@ export function buildStaticInfra(p: LauncherPerms): ToolboxItem[] {
       icon: 'Globe',
       tags: ['托管', '网页', 'hosting'],
       routePath: '/web-pages',
+    } as ToolboxItem,
+    {
+      id: '__videos__',
+      name: '视频',
+      description: '查看我的成片，预览团队发布的视频',
+      icon: 'Clapperboard',
+      tags: ['视频', '资产', '成片'],
+      routePath: '/videos',
     } as ToolboxItem,
     {
       // 权限门交给路由（navRegistry 上是 access，后端再判管理员），这里不再加第二道

@@ -1,10 +1,12 @@
 import * as React from 'react';
 import { cn } from '@/lib/cn';
 
-type SurfaceVariant = 'default' | 'raised' | 'inset' | 'row' | 'interactive' | 'reading';
+/** plain：页面里的一段内容，直接写在纸面上，没有底色和边 */
+type SurfaceVariant = 'default' | 'plain' | 'raised' | 'inset' | 'row' | 'interactive' | 'reading';
 
 const variantClass: Record<SurfaceVariant, string> = {
   default: 'surface',
+  plain: '',
   raised: 'surface-raised',
   inset: 'surface-inset',
   row: 'surface-row',

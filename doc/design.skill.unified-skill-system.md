@@ -108,8 +108,6 @@
 | 账户导入导出 | `prd-api/src/PrdAgent.Api/Controllers/PrdAgentSkillsController.cs` |
 | SKILL.md 解析 | `prd-api/src/PrdAgent.Core/Helpers/SkillMdFormat.cs` |
 | 管理页面 | `prd-admin/src/pages/SkillsPage.tsx` |
-| 个人技能工作台 | `prd-admin/src/pages/SkillAgentPage.tsx` |
-| Desktop 技能 | `prd-desktop/src/stores/skillStore.ts` |
 | 海鲜市场 | `prd-api/src/PrdAgent.Api/Controllers/Api/MarketplaceSkillsController.cs` |
 
 ## 9. 验收标准

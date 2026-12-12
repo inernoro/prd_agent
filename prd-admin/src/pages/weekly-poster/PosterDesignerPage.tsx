@@ -1,15 +1,12 @@
+import { PageHeader } from '@/components/design/PageHeader';
+import { Button } from '@/components/design/Button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Check,
-  ChevronDown,
   Eye,
-  FileText,
-  FolderOpen,
-  History,
   ImagePlus,
-  Layers,
   Link as LinkIcon,
   Loader2,
   MessageSquare,
@@ -64,7 +61,6 @@ const DEFAULT_ACCENT = '#7c3aed';
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'failed';
 type PageProgress = 'pending' | 'generating-image' | 'done' | 'failed';
 type MediaSlot = 'primary' | 'secondary';
-type WorkspaceMenuKey = 'project' | 'template' | 'assets' | 'pages' | 'publish';
 type WorkspaceTab = 'content' | 'assets' | 'layout';
 type DevicePreview = 'desktop' | 'mobile';
 type CanvasOrientation = 'landscape' | 'portrait';
@@ -76,10 +72,6 @@ type PosterImageRunState = {
   done: number;
   failed: number;
 };
-
-interface PosterDesignerPageProps {
-  embedded?: boolean;
-}
 
 interface CreatePosterInitialConfig {
   templateKey?: WeeklyPosterTemplateKey;
@@ -100,21 +92,9 @@ interface BatchConfig {
   smartImage: boolean;
 }
 
-const WORKSPACE_MENU: Array<{ key: WorkspaceMenuKey; label: string; icon: React.ReactNode }> = [
-  { key: 'project', label: '项目', icon: <FolderOpen size={16} /> },
-  { key: 'template', label: '版式', icon: <Layers size={16} /> },
-  { key: 'assets', label: '素材库', icon: <ImagePlus size={16} /> },
-  { key: 'pages', label: '页面管理', icon: <FileText size={16} /> },
-  { key: 'publish', label: '发布记录', icon: <History size={16} /> },
-];
-
-const COMING_SOON_FEATURES = [
-  { label: '统一主题与配色', detail: '待接入整套风格约束' },
-  { label: '自动生成文案', detail: '待支持整套文案重写' },
-  { label: '智能配图', detail: '待支持批量补图' },
-] as const;
-export default function PosterDesignerPage({ embedded = false }: PosterDesignerPageProps) {
+export default function PosterDesignerPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const setFullBleedMain = useLayoutStore((s) => s.setFullBleedMain);
   const [posters, setPosters] = useState<WeeklyPosterListItem[]>([]);
   const [poster, setPoster] = useState<WeeklyPoster | null>(null);
@@ -131,7 +111,6 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [imageProgress, setImageProgress] = useState<Record<number, PageProgress>>({});
   const [imageRun, setImageRun] = useState<PosterImageRunState | null>(null);
-  const [activeMenu, setActiveMenu] = useState<WorkspaceMenuKey>('project');
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('content');
   const [devicePreview, setDevicePreview] = useState<DevicePreview>('desktop');
   const [previewScale, setPreviewScale] = useState(76);
@@ -208,9 +187,7 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
     if (!res.success || !res.data) {
       toast.error(res.error?.message || '加载海报失败');
       // 清理污染的 URL（如 ?id=undefined / ?id=已删除），避免下次刷新继续 404
-      if (!embedded && searchParams.get('id') === id) {
-        setSearchParams({}, { replace: true });
-      }
+      setSearchParams((current) => (current.get('id') === id ? {} : current), { replace: true });
       saveDraftId(null);
       return;
     }
@@ -221,8 +198,8 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
     setLastSavedAt(new Date());
     lastSavedSignatureRef.current = buildPosterSignature(res.data);
     saveDraftId(res.data.id);
-    if (!embedded && updateUrl) setSearchParams({ id: res.data.id }, { replace: true });
-  }, [embedded, setSearchParams]);
+    if (updateUrl) setSearchParams({ id: res.data.id }, { replace: true });
+  }, [setSearchParams]);
 
   useEffect(() => {
     void listWeeklyPosterTemplates().then((res) => {
@@ -232,10 +209,9 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
   }, [refreshList]);
 
   useEffect(() => {
-    if (embedded) return undefined;
     setFullBleedMain(false);
     return () => setFullBleedMain(false);
-  }, [embedded, setFullBleedMain]);
+  }, [setFullBleedMain]);
 
   useEffect(() => {
     if (pages.length === 0) return;
@@ -493,7 +469,7 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
   const handleCreated = async (created: WeeklyPoster) => {
     saveDraftId(created.id);
     await refreshList(created.id);
-    if (!embedded) setSearchParams({ id: created.id }, { replace: true });
+    setSearchParams({ id: created.id }, { replace: true });
   };
 
   const handleAddPage = useCallback(() => {
@@ -502,7 +478,6 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
     const nextPage = buildBlankPage(nextOrder, currentPage?.accentColor || selectedTemplate.accentPalette[0]);
     updateDraft((draft) => ({ ...draft, pages: [...(draft.pages ?? []), nextPage] }));
     setCurrentOrder(nextOrder);
-    setActiveMenu('pages');
     toast.success('已添加新页面');
   }, [currentPage?.accentColor, pages.length, poster, selectedTemplate.accentPalette, updateDraft]);
 
@@ -533,72 +508,48 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
     });
   }, [batchConfig.orientation, batchConfig.pageCount, batchConfig.templateKey, openCreateModal, poster?.ctaUrl]);
 
-  const scrollPanelIntoView = (target: React.RefObject<HTMLElement | null>) => {
-    window.requestAnimationFrame(() => {
-      target.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
-  };
-
-  const handleMenuSelect = (key: WorkspaceMenuKey) => {
-    setActiveMenu(key);
-    if (key === 'template') {
-      setWorkspaceTab('layout');
-      scrollPanelIntoView(editorPanelRef);
-      return;
-    }
-    if (key === 'assets') {
-      setWorkspaceTab('assets');
-      scrollPanelIntoView(editorPanelRef);
-      return;
-    }
-    if (key === 'publish') {
-      scrollPanelIntoView(publishPanelRef);
-      return;
-    }
-    if (key === 'pages') {
-      scrollPanelIntoView(pageListRef);
-      return;
-    }
-    setWorkspaceTab('content');
-    scrollPanelIntoView(editorPanelRef);
-  };
-
   const handleOpenBatchGenerator = () => {
     openGuidedCreator();
   };
 
-  const rootClass = embedded
-    ? 'min-h-[780px] h-[calc(100vh-220px)]'
-    : 'h-full min-h-0';
+  const bulkRunning = Boolean(imageRun && !['Completed', 'Failed', 'Cancelled'].includes(imageRun.status));
 
   return (
-    <div
-      className={`${rootClass} relative overflow-hidden text-token-primary ${embedded ? 'rounded-2xl' : ''}`}
-      style={{
-        // 非嵌入模式：透明，坐在外壳画布上（2026-07-08 用户反馈"背景有一些黑"——
-        // 这层不透明近黑底会盖住画布与 aurora，比周围画布更黑一截）。
-        // 嵌入模式（带圆角描边独立卡）保留自己的底色。
-        background: embedded ? 'var(--bg-page, #131319)' : 'transparent',
-        border: embedded ? '1px solid var(--border-subtle, rgba(255,255,255,0.08))' : undefined,
-      }}
-    >
+    <div className="flex h-full min-h-0 flex-col gap-4 text-token-primary">
       <style>{`
         @keyframes posterDesignerIn {
           from { opacity: 0; transform: translateY(10px); }
           to { opacity: 1; transform: translateY(0); }
         }
       `}</style>
-
-      <div className="pointer-events-none absolute inset-0">
-        <div
-          className="absolute inset-x-0 top-0 h-24"
-          style={{ background: 'linear-gradient(180deg, rgba(255,255,255,0.04), transparent)' }}
-        />
-        <div
-          className="absolute inset-y-0 left-0 w-px"
-          style={{ background: 'linear-gradient(180deg, transparent, var(--border-subtle, rgba(255,255,255,0.08)), transparent)' }}
-        />
-      </div>
+      <PageHeader
+        title="海报编辑"
+        onBack={() => navigate('/weekly-poster/wizard')}
+        backLabel="返回海报工坊"
+        meta={<SaveIndicator status={saveStatus} lastSavedAt={lastSavedAt} />}
+        actions={(
+          <>
+            <select
+              aria-label="选择海报项目"
+              value={poster?.id ?? ''}
+              onChange={(e) => { if (e.target.value) void selectPoster(e.target.value); }}
+              className="toolbar-fill h-[34px] max-w-[220px] px-3 text-[13px] text-token-primary"
+            >
+              {!poster && <option value="">选择海报项目</option>}
+              {posters.map((item) => <option key={item.id} value={item.id}>{item.title || '未命名海报'}</option>)}
+            </select>
+            <Button size="sm" onClick={() => void startBulkImageRun()} disabled={!poster || pages.length === 0 || bulkRunning} title="在后台生成所有缺的背景图，关掉浏览器也会继续">
+              {bulkRunning ? <MapSpinner size={14} /> : <ImagePlus size={14} />}
+              {bulkRunning && imageRun ? `正在生图 ${imageRun.done}/${imageRun.total}` : '补齐背景图'}
+            </Button>
+            <Button size="sm" onClick={() => setAutoPublishOpen(true)} title="选工作流和版式，立即、定时或循环发布到首页"><Zap size={14} />自动发布</Button>
+            <Button size="sm" onClick={() => setPreviewOpen(true)} disabled={!poster || pages.length === 0}><Eye size={14} />预览</Button>
+            <Button size="sm" variant="primary" onClick={handlePublish} disabled={!poster || publishing || pages.length === 0}>
+              {publishing ? <MapSpinner size={14} /> : <Send size={14} />}发布到主页
+            </Button>
+          </>
+        )}
+      />
 
       <input
         ref={fileInputRef}
@@ -612,38 +563,10 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
         }}
       />
 
-      <div className="relative flex h-full min-h-0 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <div className="flex-1 min-h-0">
-          <div className="grid h-full min-h-0 gap-3 xl:grid-cols-[280px_minmax(0,1fr)_360px]">
-            <aside
-              className="hidden"
-              style={glassCardStyle}
-            >
-              <div className="space-y-1">
-                {WORKSPACE_MENU.map((item) => {
-                  const active = item.key === activeMenu;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => handleMenuSelect(item.key)}
-                      className="w-full rounded-xl px-2 py-3 flex flex-col items-center gap-2 text-[11px] font-medium transition-all"
-                      style={{
-                        background: active ? 'rgba(120,84,255,0.2)' : 'transparent',
-                        border: active ? '1px solid rgba(138,118,255,0.34)' : '1px solid transparent',
-                        color: active ? '#fff' : 'rgba(255,255,255,0.65)',
-                        boxShadow: active ? 'inset 0 0 0 1px rgba(109,196,255,0.12)' : 'none',
-                      }}
-                    >
-                      <span>{item.icon}</span>
-                      <span className="leading-tight">{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </aside>
-
-            <section ref={pageListRef} className="min-h-0 rounded-2xl p-4 flex flex-col" style={glassCardStyle}>
+          <div className="grid h-full min-h-0 gap-8 xl:grid-cols-[260px_minmax(0,1fr)_340px]">
+            <section ref={pageListRef} className="min-h-0 flex flex-col">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="text-[12px] font-semibold text-token-secondary">页面列表</div>
@@ -667,8 +590,9 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
                   onClick={handleOpenBatchGenerator}
                   className="h-9 rounded-xl inline-flex items-center justify-center gap-1.5 text-[12px] font-medium text-white"
                   style={{
-                    background: 'linear-gradient(90deg, rgba(83,104,255,0.78), rgba(82,202,255,0.54))',
-                    border: '1px solid rgba(117,160,255,0.28)',
+                    background: 'var(--button-primary-bg)',
+          color: 'var(--button-primary-fg)',
+                    border: '1px solid transparent',
                   }}
                 >
                   <Sparkles size={14} />
@@ -729,96 +653,7 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
 
             <div className="contents">
               {poster && currentPage ? (
-                <section className="min-h-0 h-full rounded-2xl p-4 flex flex-col" style={{ ...glassCardStyle, animation: 'posterDesignerIn 180ms ease-out both' }}>
-                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex min-w-[320px] flex-1 items-center gap-3">
-                      <div
-                        className="relative flex min-w-[260px] flex-1 items-center gap-3 rounded-xl px-3 py-2"
-                        style={glassButtonStyle}
-                      >
-                        <div className="text-[11px] font-semibold tracking-[0.14em] uppercase text-token-muted">项目</div>
-                        <select
-                          value={poster?.id ?? ''}
-                          onChange={(e) => {
-                            if (e.target.value) void selectPoster(e.target.value);
-                          }}
-                          className="min-w-0 flex-1 bg-transparent pr-6 text-[13px] font-medium text-token-primary outline-none"
-                        >
-                          {!poster && <option value="" style={{ background: '#0b1120' }}>选择海报项目</option>}
-                          {posters.map((item) => (
-                            <option key={item.id} value={item.id} style={{ background: '#0b1120' }}>
-                              {item.title || '未命名海报'}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown size={14} className="pointer-events-none absolute right-3 text-token-muted" />
-                      </div>
-
-                      <SaveIndicator status={saveStatus} lastSavedAt={lastSavedAt} />
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void startBulkImageRun()}
-                        disabled={!poster || pages.length === 0 || Boolean(imageRun && !['Completed', 'Failed', 'Cancelled'].includes(imageRun.status))}
-                        title="服务端后台生成所有缺失的海报背景图，关闭浏览器后仍会继续回填"
-                        className="h-9 rounded-xl px-4 inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-                        style={{
-                          color: 'var(--accent-fg-blue)',
-                          background: 'rgba(56,189,248,0.12)',
-                          border: '1px solid rgba(125,211,252,0.28)',
-                        }}
-                      >
-                        {imageRun && !['Completed', 'Failed', 'Cancelled'].includes(imageRun.status)
-                          ? <Loader2 size={14} className="animate-spin" />
-                          : <ImagePlus size={14} />}
-                        {imageRun && !['Completed', 'Failed', 'Cancelled'].includes(imageRun.status)
-                          ? `后台生图 ${imageRun.done}/${imageRun.total}`
-                          : '一键生成背景图'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAutoPublishOpen(true)}
-                        title="选择工作流 + 填变量 + 选版式 → 立即/定时/循环 触发，发布到首页"
-                        className="h-9 rounded-xl px-4 inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors"
-                        style={{
-                          color: 'var(--accent-fg-danger)',
-                          background: 'rgba(255,0,80,0.12)',
-                          border: '1px solid rgba(255,77,140,0.32)',
-                        }}
-                      >
-                        <Zap size={14} /> 新建自动发布
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewOpen(true)}
-                        disabled={!poster || pages.length === 0}
-                        className="h-9 rounded-xl px-4 inline-flex items-center gap-1.5 text-[12px] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-                        style={{
-                          color: 'var(--text-secondary)',
-                          background: 'rgba(58,125,255,0.12)',
-                          border: '1px solid rgba(78,161,255,0.28)',
-                        }}
-                      >
-                        <Eye size={14} /> 预览
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handlePublish}
-                        disabled={!poster || publishing || pages.length === 0}
-                        className="h-9 rounded-xl px-4 inline-flex items-center gap-1.5 text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-                        style={{
-                          color: '#fff',
-                          background: 'linear-gradient(90deg, rgba(92,109,255,0.74), rgba(140,95,255,0.78))',
-                          border: '1px solid rgba(171,113,255,0.24)',
-                        }}
-                      >
-                        {publishing ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-                        发布官网
-                      </button>
-                    </div>
-                  </div>
+                <section className="min-h-0 h-full flex flex-col">
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -836,7 +671,7 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
                           onClick={() => setDevicePreview('desktop')}
                           className="w-9 h-8 rounded-lg inline-flex items-center justify-center"
                           style={{
-                            background: devicePreview === 'desktop' ? 'rgba(86,119,255,0.22)' : 'transparent',
+                            background: devicePreview === 'desktop' ? 'var(--bg-tertiary)' : 'transparent',
                             color: devicePreview === 'desktop' ? 'var(--text-primary)' : 'var(--text-muted)',
                           }}
                         >
@@ -847,7 +682,7 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
                           onClick={() => setDevicePreview('mobile')}
                           className="w-9 h-8 rounded-lg inline-flex items-center justify-center"
                           style={{
-                            background: devicePreview === 'mobile' ? 'rgba(86,119,255,0.22)' : 'transparent',
+                            background: devicePreview === 'mobile' ? 'var(--bg-tertiary)' : 'transparent',
                             color: devicePreview === 'mobile' ? 'var(--text-primary)' : 'var(--text-muted)',
                           }}
                         >
@@ -900,8 +735,8 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
                             className="shrink-0 rounded-xl p-2 text-left transition-all"
                             style={{
                               width: 132,
-                              background: page.order === currentOrder ? 'rgba(88,113,255,0.14)' : 'rgba(255,255,255,0.04)',
-                              border: page.order === currentOrder ? '1px solid rgba(117,153,255,0.28)' : '1px solid rgba(255,255,255,0.08)',
+                              background: page.order === currentOrder ? 'var(--bg-tertiary)' : 'var(--nested-block-bg)',
+                              border: page.order === currentOrder ? '1px solid var(--border-focus)' : '1px solid transparent',
                             }}
                           >
                             <div
@@ -1122,7 +957,7 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
                   </div>
                 </section>
               ) : (
-                <section className="min-h-0 flex-1 rounded-2xl p-4" style={glassCardStyle}>
+                <section className="min-h-0 flex-1">
                   <EmptyDesignerState
                     loading={loadingPoster}
                     onCreate={openGuidedCreator}
@@ -1379,7 +1214,7 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
             </div>
 
             <aside className="hidden">
-              <section className="rounded-2xl p-4" style={glassCardStyle}>
+              <section className="">
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="text-[13px] font-semibold text-token-primary">创建引导</div>
@@ -1420,8 +1255,8 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
                           onClick={() => setBatchConfig((prev) => ({ ...prev, templateKey: template.key }))}
                           className="rounded-xl p-2.5 text-left"
                           style={{
-                            background: active ? 'rgba(88,108,255,0.16)' : 'rgba(255,255,255,0.03)',
-                            border: active ? '1px solid rgba(116,149,255,0.28)' : '1px solid rgba(255,255,255,0.08)',
+                            background: active ? 'var(--bg-tertiary)' : 'var(--nested-block-bg)',
+                            border: active ? '1px solid var(--border-focus)' : '1px solid transparent',
                           }}
                         >
                           <div className="text-[12px] font-medium text-token-primary">{template.emoji} {template.label}</div>
@@ -1445,8 +1280,8 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
                         onClick={() => setBatchConfig((prev) => ({ ...prev, orientation: value }))}
                         className="h-9 rounded-xl text-[12px] font-medium"
                         style={{
-                          background: batchConfig.orientation === value ? 'rgba(88,108,255,0.16)' : 'rgba(255,255,255,0.03)',
-                          border: batchConfig.orientation === value ? '1px solid rgba(116,149,255,0.28)' : '1px solid rgba(255,255,255,0.08)',
+                          background: batchConfig.orientation === value ? 'var(--bg-tertiary)' : 'var(--nested-block-bg)',
+                          border: batchConfig.orientation === value ? '1px solid var(--border-focus)' : '1px solid transparent',
                           color: batchConfig.orientation === value ? 'var(--text-primary)' : 'var(--text-secondary)',
                         }}
                       >
@@ -1454,29 +1289,6 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
                       </button>
                     ))}
                   </div>
-                </div>
-
-                <div className="mt-4 rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                  <div className="text-[12px] font-medium text-token-primary">当前已支持</div>
-                  <div className="mt-2 space-y-1 text-[11px] text-token-secondary">
-                    <div>1. 导入文案生成分页草稿</div>
-                    <div>2. 横版 / 竖版画布切换</div>
-                    <div>3. 手动补图、补视频、粘贴截图</div>
-                    <div>4. 发布到官网</div>
-                  </div>
-                </div>
-
-                <div className="mt-4 space-y-2">
-                  {COMING_SOON_FEATURES.map((feature) => (
-                    <ToggleRow
-                      key={feature.label}
-                      label={feature.label}
-                      checked={false}
-                      disabled
-                      hint={feature.detail}
-                      onToggle={() => undefined}
-                    />
-                  ))}
                 </div>
 
                 <div className="mt-4 flex gap-2">
@@ -1493,8 +1305,9 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
                     onClick={openGuidedCreator}
                     className="flex-1 h-9 rounded-xl text-[12px] font-semibold text-white"
                     style={{
-                      background: 'linear-gradient(90deg, rgba(90,108,255,0.82), rgba(179,82,255,0.82))',
-                      border: '1px solid rgba(160,119,255,0.34)',
+                      background: 'var(--button-primary-bg)',
+          color: 'var(--button-primary-fg)',
+                      border: '1px solid transparent',
                     }}
                   >
                     开始引导
@@ -1502,7 +1315,7 @@ export default function PosterDesignerPage({ embedded = false }: PosterDesignerP
                 </div>
               </section>
 
-              <section className="min-h-0 flex-1 rounded-2xl p-4 flex flex-col" style={glassCardStyle}>
+              <section className="min-h-0 flex-1 flex flex-col">
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="text-[13px] font-semibold text-token-primary">编辑面板</div>
@@ -1822,9 +1635,9 @@ function PageListItem({
       onClick={onClick}
       className="w-full rounded-2xl p-3 text-left transition-all"
       style={{
-        background: active ? 'rgba(86,107,255,0.16)' : 'rgba(255,255,255,0.035)',
-        border: active ? '1px solid rgba(117,153,255,0.28)' : '1px solid rgba(255,255,255,0.08)',
-        boxShadow: active ? '0 0 28px rgba(89,109,255,0.12)' : 'none',
+        background: active ? 'var(--bg-tertiary)' : 'var(--nested-block-bg)',
+        border: active ? '1px solid var(--border-focus)' : '1px solid transparent',
+
       }}
     >
       <div className="flex gap-3">
@@ -2114,8 +1927,9 @@ function RightEditPanel({
             disabled={publishing}
             className="h-9 rounded-xl inline-flex items-center justify-center gap-1.5 text-[12px] font-semibold text-white disabled:opacity-40"
             style={{
-              background: 'linear-gradient(90deg, rgba(90,108,255,0.8), rgba(179,82,255,0.8))',
-              border: '1px solid rgba(160,119,255,0.34)',
+              background: 'var(--button-primary-bg)',
+          color: 'var(--button-primary-fg)',
+              border: '1px solid transparent',
             }}
           >
             {publishing ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
@@ -2124,44 +1938,6 @@ function RightEditPanel({
         </div>
       </div>
     </>
-  );
-}
-
-function ToggleRow({
-  label,
-  checked,
-  disabled = false,
-  hint,
-  onToggle,
-}: {
-  label: string;
-  checked: boolean;
-  disabled?: boolean;
-  hint?: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      disabled={disabled}
-      className="w-full rounded-xl px-3 py-2.5 flex items-center justify-between disabled:cursor-not-allowed disabled:opacity-60"
-      style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}
-    >
-      <span className="text-left">
-        <span className="block text-[12px] text-token-secondary">{label}</span>
-        {hint && <span className="mt-0.5 block text-[10px] text-token-muted">{hint}</span>}
-      </span>
-      <span
-        className="relative inline-flex h-6 w-11 rounded-full transition-all"
-        style={{ background: checked ? 'linear-gradient(90deg, rgba(88,109,255,0.95), rgba(118,209,255,0.85))' : 'rgba(255,255,255,0.12)' }}
-      >
-        <span
-          className="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all"
-          style={{ left: checked ? 22 : 2 }}
-        />
-      </span>
-    </button>
   );
 }
 
@@ -2555,8 +2331,8 @@ function CreatePosterModal({
                     disabled={busy}
                     className="h-10 rounded-xl text-[12px] font-medium disabled:opacity-50"
                     style={{
-                      background: mode === value ? 'rgba(88,108,255,0.16)' : 'rgba(255,255,255,0.035)',
-                      border: mode === value ? '1px solid rgba(116,149,255,0.28)' : '1px solid rgba(255,255,255,0.08)',
+                      background: mode === value ? 'var(--bg-tertiary)' : 'var(--nested-block-bg)',
+                      border: mode === value ? '1px solid var(--border-focus)' : '1px solid transparent',
                       color: mode === value ? '#fff' : 'rgba(255,255,255,0.72)',
                     }}
                   >
@@ -2600,8 +2376,8 @@ function CreatePosterModal({
                     disabled={busy}
                     className="h-10 rounded-xl text-[12px] font-medium disabled:opacity-50"
                     style={{
-                      background: orientation === value ? 'rgba(88,108,255,0.16)' : 'rgba(255,255,255,0.035)',
-                      border: orientation === value ? '1px solid rgba(116,149,255,0.28)' : '1px solid rgba(255,255,255,0.08)',
+                      background: orientation === value ? 'var(--bg-tertiary)' : 'var(--nested-block-bg)',
+                      border: orientation === value ? '1px solid var(--border-focus)' : '1px solid transparent',
                       color: orientation === value ? '#fff' : 'rgba(255,255,255,0.72)',
                     }}
                   >
@@ -2863,7 +2639,7 @@ function SaveIndicator({ status, lastSavedAt }: { status: SaveStatus; lastSavedA
   return (
     <div
       className="h-9 px-3 rounded-xl inline-flex items-center gap-1.5 text-[11px]"
-      style={{ color: content.color, background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+      style={{ color: content.color, background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
     >
       {content.icon}
       {content.text}
@@ -3073,20 +2849,14 @@ async function runWithConcurrency<T>(
 }
 
 const fieldStyle: React.CSSProperties = {
-  background: 'var(--bg-input, rgba(0,0,0,0.22))',
-  border: '1px solid var(--border-subtle, rgba(255,255,255,0.1))',
-  color: 'var(--text-primary, rgba(255,255,255,0.9))',
+  background: 'var(--bg-secondary)',
+  border: '1px solid transparent',
+  color: 'var(--text-primary)',
 };
 
-const glassCardStyle: React.CSSProperties = {
-  background: 'linear-gradient(180deg, var(--glass-bg-start, rgba(255,255,255,0.06)) 0%, var(--glass-bg-end, rgba(255,255,255,0.03)) 100%)',
-  border: '1px solid var(--glass-border, rgba(255,255,255,0.1))',
-  boxShadow: '0 12px 28px rgba(0,0,0,0.16), inset 0 1px 0 rgba(255,255,255,0.04)',
-  backdropFilter: 'blur(20px) saturate(160%)',
-  WebkitBackdropFilter: 'blur(20px) saturate(160%)',
-};
+const glassCardStyle: React.CSSProperties = {};
 
 const glassButtonStyle: React.CSSProperties = {
-  background: 'var(--nested-block-bg, rgba(255,255,255,0.04))',
-  border: '1px solid var(--border-subtle, rgba(255,255,255,0.1))',
+  background: 'var(--nested-block-bg)',
+  border: '1px solid transparent',
 };

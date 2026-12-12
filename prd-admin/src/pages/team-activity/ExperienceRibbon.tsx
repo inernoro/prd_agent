@@ -1,6 +1,6 @@
 /**
  * 体验洞察闭环 ribbon：把「监测 → 预警 → AI 根因 → 转缺陷 → 修复追踪 → 复测回落」六阶段
- * 铺成一条横向流水带，挂在体验全景热力图卡片之上。状态 done/cur 高亮，cur 阶段脉冲。
+ * 铺成一行数字，挂在体验全景热力图之上。有进展的阶段字重一点，没有进展的变浅。
  * 全部从已有 mapData(热力图) + insights items 现算，不额外请求后端，也不硬编码业务数字。
  */
 import { useMemo } from 'react';
@@ -90,39 +90,13 @@ export function ExperienceRibbon({
   const steps = useMemo(() => buildSteps(mapData, insights), [mapData, insights]);
 
   return (
-    <div
-      className="surface-inset flex items-center gap-0 rounded-2xl px-3.5 py-2.5 mb-3 overflow-x-auto sm:overflow-x-visible"
-      style={{ overscrollBehavior: 'contain' }}
-    >
-      {steps.map((s, i) => {
-        const dotStyle =
-          s.state === 'done'
-            ? { background: 'var(--semantic-success-soft)', color: 'var(--semantic-success-text)', border: '1px solid var(--semantic-success-border)' }
-            : s.state === 'cur'
-              ? { background: 'var(--semantic-purple-soft)', color: 'var(--semantic-purple-text)', border: '1px solid var(--semantic-purple-border)', animation: 'voc-ribbon-pulse 1.4s ease-in-out infinite' }
-              : { background: 'var(--nested-block-bg)', color: 'var(--text-muted)', border: '1px solid var(--border-subtle)' };
-        return (
-          // 窄屏：每阶段定宽 + 横向滚动（不挤压、文字不重叠）；sm 起 flex-1 等分恢复桌面布局
-          <div key={s.name} className="flex items-center gap-2.5 shrink-0 min-w-[150px] sm:flex-1 sm:min-w-0 sm:shrink">
-            <span
-              className="w-[25px] h-[25px] rounded-full flex items-center justify-center text-[11.5px] font-bold shrink-0"
-              style={dotStyle}
-            >
-              {i + 1}
-            </span>
-            <span className="flex flex-col leading-[1.25] min-w-0">
-              <b className="text-[12.5px] whitespace-nowrap font-semibold" style={{ color: s.state === 'cur' ? 'var(--semantic-purple-text)' : 'var(--text-primary)' }}>
-                {s.name}
-              </b>
-              <span className="text-[10px] text-token-muted whitespace-nowrap overflow-hidden text-ellipsis">{s.sub}</span>
-            </span>
-            {i < steps.length - 1 ? (
-              <span className="h-px mx-2 w-5 shrink-0 sm:flex-1 sm:w-auto sm:min-w-[14px]" style={{ background: 'linear-gradient(90deg,var(--border-default),transparent)' }} />
-            ) : null}
-          </div>
-        );
-      })}
-      <style>{`@keyframes voc-ribbon-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(167,139,250,0); } 50% { box-shadow: 0 0 0 6px rgba(167,139,250,0.18); } }`}</style>
-    </div>
+    <ol className="no-scrollbar m-0 mb-3 flex list-none gap-5 overflow-x-auto p-0 px-1">
+      {steps.map((s) => (
+        <li key={s.name} className="min-w-[110px] flex-1" title={s.sub}>
+          <span className={`block truncate text-[14px] ${s.state ? 'font-semibold text-token-primary' : 'text-token-muted'}`}>{s.sub}</span>
+          <span className="block text-[12px] text-token-muted">{s.name}</span>
+        </li>
+      ))}
+    </ol>
   );
 }

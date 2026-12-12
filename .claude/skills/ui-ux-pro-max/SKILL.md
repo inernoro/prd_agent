@@ -9,6 +9,8 @@ description: "UI/UX design intelligence. 67 styles, 96 palettes, 57 font pairing
 
 Comprehensive design guide for web and mobile applications. Contains 67 styles, 96 color palettes, 57 font pairings, 99 UX guidelines, and 25 chart types across 13 technology stacks. Searchable database with priority-based recommendations.
 
+> MAP 后台页面（prd-admin）只用 [`map-design`](../map-design/SKILL.md) 的标准，不从这里另选风格、配色或字体。
+
 ## 何时用
 
 Reference these guidelines when:

@@ -2,7 +2,6 @@
 paths:
   - "prd-admin/src/pages/**/*.tsx"
   - "prd-admin/src/layouts/**/*.tsx"
-  - "prd-desktop/src/components/**/*.tsx"
 ---
 
 # 页面必须撑开高度（Full-Height Layout）

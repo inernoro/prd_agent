@@ -324,7 +324,7 @@ export AI_ACCESS_KEY=your-key        # 推荐，零交互认证
 | `/doc-sync` | `"同步文档索引"` | 文档目录变化后同步 index.yml（/weekly 自动触发） |
 | `/create-skill` | `"创建技能"` | 开发新的 AI 技能时套用标准模板 |
 | `/theme-transition` | `"主题过渡"` | 添加主题切换动效（View Transition API） |
-| `/fix-surface` | `"修复样式"` | CSS 样式偏差批量修复 |
+| `/map-design` | `"统一样式"` | 按 MAP 设计标准设计、改版和检查页面 |
 
 ---
 

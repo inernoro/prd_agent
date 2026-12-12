@@ -281,7 +281,7 @@ export function AutoPublishDialog({ open, onClose, onPublished }: AutoPublishDia
                 className="w-full h-9 px-3 rounded-lg text-[13px] outline-none"
                 style={{
                   background: 'var(--nested-block-bg)',
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                   colorScheme: 'dark',
                 }}
@@ -298,7 +298,7 @@ export function AutoPublishDialog({ open, onClose, onPublished }: AutoPublishDia
                 className="w-full h-9 px-3 rounded-lg text-[13px] outline-none font-mono"
                 style={{
                   background: 'var(--nested-block-bg)',
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                 }}
               />
@@ -317,7 +317,7 @@ export function AutoPublishDialog({ open, onClose, onPublished }: AutoPublishDia
                 className="w-full h-9 px-3 rounded-lg text-[13px] outline-none"
                 style={{
                   background: 'var(--nested-block-bg)',
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                 }}
               />
@@ -342,7 +342,7 @@ export function AutoPublishDialog({ open, onClose, onPublished }: AutoPublishDia
                     className="w-full h-9 px-3 rounded-lg text-[13px] outline-none"
                     style={{
                       background: 'var(--nested-block-bg)',
-                      border: '1px solid var(--border-subtle)',
+                      border: '1px solid transparent',
                       color: 'var(--text-primary)',
                     }}
                   />
@@ -392,7 +392,7 @@ export function AutoPublishDialog({ open, onClose, onPublished }: AutoPublishDia
                   className="w-32 h-9 px-3 rounded-lg text-[13px] outline-none font-mono"
                   style={{
                     background: 'var(--nested-block-bg)',
-                    border: '1px solid var(--border-subtle)',
+                    border: '1px solid transparent',
                     color: 'var(--text-primary)',
                   }}
                 />
@@ -426,7 +426,7 @@ export function AutoPublishDialog({ open, onClose, onPublished }: AutoPublishDia
               style={{
                 background: 'var(--nested-block-bg)',
                 color: 'var(--text-secondary)',
-                border: '1px solid var(--border-subtle)',
+                border: '1px solid transparent',
               }}
             >
               取消
@@ -493,7 +493,7 @@ function SelectInput({ value, onChange, options }: { value: string; onChange: (v
         className="w-full h-9 px-3 pr-8 rounded-lg text-[13px] outline-none appearance-none"
         style={{
           background: 'var(--nested-block-bg)',
-          border: '1px solid var(--border-subtle)',
+          border: '1px solid transparent',
           color: 'var(--text-primary)',
           colorScheme: 'dark',
         }}

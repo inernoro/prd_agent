@@ -229,7 +229,7 @@ export function MilestoneDetailDrawer({ projectId, milestone, allMilestones, goa
 
   const drawer = (
     <div className="fixed inset-0 z-[100] flex justify-end" onClick={onClose}>
-      <div className="absolute inset-0" style={{ background: 'rgba(0,0,0,0.4)' }} />
+      <div className="absolute inset-0" style={{ background: 'var(--modal-overlay)' }} />
       <div className="relative h-full flex flex-col border-l" style={{ width: 440, maxWidth: '94vw', background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-5 py-4 shrink-0 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
           <MilestoneIcon size={16} style={{ color: '#A855F7' }} />

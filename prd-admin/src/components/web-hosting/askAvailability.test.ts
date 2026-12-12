@@ -24,12 +24,6 @@ describe('提问支持形态', () => {
     }
   });
 
-  it('上传完成提示必须说明系统默认关闭与个人设置入口', () => {
-    const page = readFileSync(resolve(__dirname, '../../pages/WebPagesPage.tsx'), 'utf-8');
-    expect(page).toContain('默认关闭');
-    expect(page).toContain('设置 → 网页托管');
-  });
-
   it('前端这份清单必须与后端 UnsupportedReason 一字不差', () => {
     // 前端本地判一次是为了上传完成那段提示不必等后端往返；代价就是这条守卫。
     // 后端哪天多加一种不支持形态（纯音频之类），这里不跟着改就红——

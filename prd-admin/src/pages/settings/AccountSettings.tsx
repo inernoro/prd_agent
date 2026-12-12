@@ -14,6 +14,7 @@ import { resolveAvatarUrl } from '@/lib/avatar';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import { useAuthStore } from '@/stores/authStore';
 import { changePassword, uploadMyAvatar } from '@/services';
+import { CdsBindingCard } from './CdsBindingCard';
 
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp';
 
@@ -65,10 +66,10 @@ export function AccountSettings() {
 
   return (
     <div className="h-full min-h-0 overflow-y-auto pr-1">
-      <GlassCard animated glow accentHue={210} className="mb-5">
+      <GlassCard className="mb-5">
         <div className="flex items-center gap-3 mb-4">
           <div
-            className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]"
+            className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg"
           >
             <UserCircle2 size={16} />
           </div>
@@ -86,7 +87,7 @@ export function AccountSettings() {
           {/* 头像预览 + 上传 */}
           <div className="flex flex-col items-center gap-3 shrink-0">
             <div
-              className="surface-inset flex h-28 w-28 items-center justify-center overflow-hidden rounded-[18px]"
+              className="surface-inset flex h-28 w-28 items-center justify-center overflow-hidden rounded-2xl"
               title={previewUrl || ''}
             >
               <UserAvatar src={previewUrl} alt="avatar" className="h-full w-full object-cover" />
@@ -129,13 +130,14 @@ export function AccountSettings() {
 
         {error && (
           <div
-            className="surface-state-danger mt-4 rounded-[10px] px-3 py-2 text-[12px]"
+            className="surface-state-danger mt-4 rounded-lg px-3 py-2 text-[12px]"
           >
             {error}
           </div>
         )}
       </GlassCard>
 
+      <CdsBindingCard />
       <PasswordCard />
     </div>
   );
@@ -186,9 +188,9 @@ function PasswordCard() {
   };
 
   return (
-    <GlassCard animated glow accentHue={150} className="mb-5">
+    <GlassCard className="mb-5">
       <div className="flex items-center gap-3 mb-4">
-        <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+        <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
           <KeyRound size={16} />
         </div>
         <div>
@@ -200,7 +202,7 @@ function PasswordCard() {
       </div>
 
       {isRoot ? (
-        <div className="surface-inset rounded-[10px] px-3 py-2 text-[12px] text-token-secondary">
+        <div className="surface-inset rounded-lg px-3 py-2 text-[12px] text-token-secondary">
           你现在用的是 ROOT 应急账户，它的口令在部署配置里，不落库、也就改不了。
           请用正式管理员账号登录后再改密。
         </div>
@@ -220,7 +222,7 @@ function PasswordCard() {
       )}
 
       {error && (
-        <div className="surface-state-danger mt-4 rounded-[10px] px-3 py-2 text-[12px]">
+        <div className="surface-state-danger mt-4 rounded-lg px-3 py-2 text-[12px]">
           {error}
         </div>
       )}
@@ -240,7 +242,7 @@ function PasswordField({
   autoComplete: string;
 }) {
   return (
-    <label className="surface-inset flex items-center gap-3 rounded-[10px] px-3 py-2">
+    <label className="surface-inset flex items-center gap-3 rounded-lg px-3 py-2">
       <span className="w-[72px] shrink-0 text-[11px] text-token-muted">{label}</span>
       <input
         type="password"
@@ -256,7 +258,7 @@ function PasswordField({
 function InfoRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div
-      className="surface-inset flex items-center justify-between gap-3 rounded-[10px] px-3 py-2"
+      className="surface-inset flex items-center justify-between gap-3 rounded-lg px-3 py-2"
     >
       <span className="text-[11px] text-token-muted">
         {label}

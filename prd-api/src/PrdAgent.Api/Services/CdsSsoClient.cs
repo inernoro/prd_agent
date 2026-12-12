@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -20,6 +21,11 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
     internal const string ForwardedHostHeader = "X-CDS-Forwarded-Host";
     public const string AuthPath = "/api/v1/auth/cds";
     public const string CallbackPath = AuthPath + "/callback";
+    public const string ReadyCookie = "__Host-map-cds-project-ready";
+    public bool IsProjectClient => ClientId.StartsWith("cds-site:project:", StringComparison.Ordinal);
+
+    public string ProjectCheckUrl(string action) => QueryHelpers.AddQueryString(
+        new Uri(Issuer!, $"/api/hosted-sso/project-{action}").AbsoluteUri, "client_id", ClientId);
 
     public bool IsForRequest(HttpRequest request)
     {
@@ -37,6 +43,7 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
 
     public string Scope => $"{Issuer}|{ClientId}|{RedirectUri}";
     internal string? LocalAccount(string subject) => _accounts.GetValueOrDefault(subject);
+    internal bool HasLocalAccount(string userId) => _accounts.ContainsValue(userId);
 
     public static CdsSsoSettings Read(IConfiguration config)
     {
@@ -95,7 +102,7 @@ public sealed class CdsSsoClient
         }
     }
 
-    internal async Task<string> AuthorizationUrlAsync(CdsSsoFlow flow, bool switchAccount, CancellationToken ct)
+    internal async Task<string> AuthorizationUrlAsync(CdsSsoFlow flow, bool switchAccount, CancellationToken ct, bool useCurrentAccount = false)
     {
         var config = await _metadata!.GetConfigurationAsync(ct);
         var query = new Dictionary<string, string?>
@@ -103,17 +110,18 @@ public sealed class CdsSsoClient
             ["client_id"] = _settings.ClientId,
             ["redirect_uri"] = _settings.RedirectUri!.AbsoluteUri,
             ["response_type"] = "code",
-            ["scope"] = "openid",
+            ["scope"] = flow.PanelBinding ? "openid profile" : "openid",
             ["state"] = flow.State,
             ["nonce"] = flow.Nonce,
             ["code_challenge"] = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(flow.Verifier))),
             ["code_challenge_method"] = "S256"
         };
         if (switchAccount) query["prompt"] = "select_account";
+        else if (useCurrentAccount) query["login_hint"] = "cds-current-account";
         return QueryHelpers.AddQueryString(config.AuthorizationEndpoint, query);
     }
 
-    internal async Task<CdsSsoDelegation?> RedeemAsync(string code, CdsSsoFlow flow, CancellationToken ct)
+    internal async Task<CdsSsoAuthorization?> RedeemAsync(string code, CdsSsoFlow flow, CancellationToken ct)
     {
         var config = await _metadata!.GetConfigurationAsync(ct);
         using var client = _clients.CreateClient(nameof(CdsSsoClient));
@@ -147,11 +155,10 @@ public sealed class CdsSsoClient
 
         if (subject is null) return null;
         var identity = await GetIdentityAsync(tokens.AccessToken, ct);
-        var localAccount = _settings.LocalAccount(subject);
-        if (identity?.Subject != subject || localAccount is null) return null;
+        if (identity?.Subject != subject) return null;
 
-        return new(subject, localAccount, tokens.AccessToken,
-            startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)));
+        return new(subject, tokens.AccessToken,
+            startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)), identity.PreferredUsername);
     }
 
     internal async Task<CdsSsoIdentity?> GetIdentityAsync(string accessToken, CancellationToken ct)
@@ -234,6 +241,45 @@ public sealed class CdsSsoClient
         [property: JsonPropertyName("token_type")] string? TokenType);
 }
 
-internal sealed record CdsSsoFlow(string State, string Nonce, string Verifier, string SessionProof, string ReturnUrl);
-internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject);
-internal sealed record CdsSsoDelegation(string Subject, string LocalAccount, string AccessToken, DateTime ExpiresAt);
+internal sealed record CdsSsoFlow(string State, string Nonce, string Verifier, string SessionProof, string ReturnUrl,
+    string? BindingUser = null, string? BindingSession = null, bool PanelBinding = false, bool ChooseProjectAccount = false);
+internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, DateTime ExpiresAt, string? PreferredUsername = null);
+internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject,
+    [property: JsonPropertyName("preferred_username")] string? PreferredUsername = null);
+internal sealed record CdsSsoDelegation(string Subject, string LocalAccount, string AccessToken, DateTime ExpiresAt,
+    string? BindingSession = null, string? CdsAccountName = null);
+
+
+internal sealed record CdsSsoBindingProof(string UserId, string SessionKey)
+{
+    private const string Name = "__Host-map-cds-enterprise-binding";
+    private static readonly TimeSpan Validity = TimeSpan.FromMinutes(5);
+
+    internal static void RecordForRequest(HttpRequest request, IDataProtectionProvider protection, CdsSsoSettings settings,
+        string userId, string sessionKey)
+    {
+        if (!settings.IsForRequest(request) || request.Headers.Origin.ToString() != settings.RedirectUri!.GetLeftPart(UriPartial.Authority))
+            return;
+
+        var payload = JsonSerializer.Serialize(new CdsSsoBindingProof(userId, sessionKey));
+        request.HttpContext.Response.Cookies.Append(Name, Protector(protection, settings).Protect(payload, Validity), new CookieOptions
+        {
+            Path = "/", HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, MaxAge = Validity
+        });
+    }
+
+    internal static bool Verify(HttpRequest request, IDataProtectionProvider protection, CdsSsoSettings settings,
+        string userId, string? sessionKey)
+    {
+        if (string.IsNullOrEmpty(sessionKey) || !request.Cookies.TryGetValue(Name, out var protectedValue)) return false;
+        try
+        {
+            var proof = JsonSerializer.Deserialize<CdsSsoBindingProof>(Protector(protection, settings).Unprotect(protectedValue));
+            return proof is not null && proof.UserId == userId && proof.SessionKey == sessionKey;
+        }
+        catch (Exception ex) when (ex is CryptographicException or JsonException) { return false; }
+    }
+
+    private static ITimeLimitedDataProtector Protector(IDataProtectionProvider protection, CdsSsoSettings settings)
+        => protection.CreateProtector("MAP.CdsSso.EnterpriseBinding.v1", settings.Scope).ToTimeLimitedDataProtector();
+}

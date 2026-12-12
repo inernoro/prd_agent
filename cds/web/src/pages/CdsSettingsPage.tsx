@@ -109,7 +109,7 @@ const tabGroups: TabGroup[] = [
       // 2026-05-28 删:运维控制台 Tab 与弹窗审批流(OperatorApprovalModal)100%
       // 功能重叠,且暴露面更大。AI 发起请求 → 右下角弹窗 → 一键允许的流程
       // 已覆盖所有 op,Tab 上点击执行的入口反而有误操作风险。后端注册表保留。
-      { value: 'access-keys', label: 'AI Access Key', icon: KeyRound },
+      { value: 'access-keys', label: 'Agent Key', icon: KeyRound },
       { value: 'identity', label: '权限总览', icon: Users },
       { value: 'github', label: 'GitHub 集成', icon: Github },
       { value: 'github-whitelist', label: 'GitHub 白名单', icon: ShieldCheck },
@@ -279,8 +279,8 @@ function getInitialTab(): TabValue {
   return 'maintenance';
 }
 
-function SettingsTabFallback({ tab = 'auth' }: { tab?: TabValue }): JSX.Element {
-  return <SystemSettingsContentSkeleton tab={tab} />;
+function SettingsTabFallback({ tab = 'auth', accountView }: { tab?: TabValue; accountView?: AccountView }): JSX.Element {
+  return <SystemSettingsContentSkeleton tab={tab} accountView={accountView} />;
 }
 
 export function settingsTitleForViewer(status: ShellAuthStatus | null): string {
@@ -409,7 +409,7 @@ export function CdsSettingsPage(): JSX.Element {
             <p>登录状态暂时无法确认，请重试。</p>
             <button type="button" className="text-primary underline" onClick={retryViewer}>重新检查登录状态</button>
           </section>
-        ) : viewerPending || !viewerStatus || !authCapabilities ? <SettingsPageSkeleton personal={!!viewerStatus && !canManageSettings} systemTab={activeTab} /> : (
+        ) : viewerPending || !viewerStatus || !authCapabilities ? <SettingsPageSkeleton personal={!!viewerStatus && !canManageSettings} systemTab={activeTab} accountView={accountView} /> : (
         <Tabs
           value={activeTab}
           onValueChange={(value) => setActiveTab(value as TabValue)}
@@ -448,7 +448,7 @@ export function CdsSettingsPage(): JSX.Element {
               <ButtonSizeProvider value="sm">
               <div className="cds-settings-section-body">
               <SettingsLoadingContext.Provider value={true}>
-              <Suspense fallback={<SettingsTabFallback tab={activeTab} />}>
+              <Suspense fallback={<SettingsTabFallback tab={activeTab} accountView={accountView} />}>
                 <TabsContent value="overview">
                   {activeTab === 'overview' ? <OverviewTab /> : null}
                 </TabsContent>

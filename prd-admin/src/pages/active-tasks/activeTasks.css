@@ -53,7 +53,7 @@
 .atb-source {
   text-align: left;
   padding: 7px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   border: none;
   background: none;
   font-family: inherit;
@@ -121,7 +121,7 @@
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   background: var(--bg-input);
 }
 
@@ -129,7 +129,7 @@
   flex: 1;
   height: 30px;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   background: none;
   font-family: inherit;
   font-size: 0.875rem;
@@ -146,7 +146,7 @@
 /* 分组列表：一张圆角卡，内部靠发丝线分隔 */
 .atb-list {
   background: var(--bg-elevated);
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   overflow: hidden;
 }
 
@@ -365,7 +365,7 @@
 .atb-pill {
   height: 32px;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: rgba(var(--accent-primary-rgb), 0.16);
   color: var(--accent-gold-2);
   font-size: 0.9375rem;
@@ -391,7 +391,7 @@
   align-items: center;
   gap: 14px;
   padding: 12px 16px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-glass-panel);
 }
@@ -430,7 +430,7 @@
   /* 460 而不是 420：候选任务标题动辄二十几个字，420 下大半要换行或被裁 */
   width: min(460px, 100%);
   background: var(--bg-elevated);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   box-shadow: var(--shadow-glass-panel);
   padding: 22px;
   display: flex;
@@ -441,7 +441,7 @@
 
 .atb-sheet--bottom {
   width: 100%;
-  border-radius: 20px 20px 0 0;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
   padding: 8px 18px calc(18px + env(safe-area-inset-bottom, 0px));
   gap: 12px;
 }
@@ -506,7 +506,7 @@
 .atb-input {
   background: var(--bg-input);
   border: none;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   padding: 13px 14px;
   font-size: 1rem;
   line-height: 1.5;
@@ -526,7 +526,7 @@ select.atb-input { cursor: pointer; }
 .atb-btn {
   height: 38px;
   padding: 0 18px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   background: var(--accent-primary-solid);
   color: var(--accent-on-solid);
   font-size: 0.9375rem;
@@ -565,7 +565,7 @@ select.atb-input { cursor: pointer; }
 .atb-chip {
   height: 34px;
   padding: 0 14px;
-  border-radius: 17px;
+  border-radius: var(--radius-panel);
   background: var(--bg-input);
   color: var(--text-secondary);
   font-size: 0.9375rem;
@@ -579,7 +579,7 @@ select.atb-input { cursor: pointer; }
 
 /* 自绘月历：看得见「周五是几号」「本周还剩几天」 */
 .atb-cal {
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--bg-input);
   padding: 10px;
   display: flex;
@@ -595,7 +595,7 @@ select.atb-input { cursor: pointer; }
   width: 28px;
   height: 28px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: none;
   color: var(--text-secondary);
   cursor: pointer;
@@ -617,7 +617,7 @@ select.atb-input { cursor: pointer; }
   aspect-ratio: 1;
   min-height: 30px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: none;
   font-family: inherit;
   font-size: 0.875rem;
@@ -661,7 +661,7 @@ select.atb-input { cursor: pointer; }
 
 .atb-token {
   padding: 3px 9px;
-  border-radius: 11px;
+  border-radius: var(--radius-control);
   background: rgba(var(--accent-primary-rgb), 0.18);
   color: var(--accent-gold-2);
   font-size: 0.8125rem;
@@ -686,7 +686,7 @@ select.atb-input { cursor: pointer; }
   z-index: 2;
   background: var(--bg-card);
   box-shadow: var(--shadow-glass-panel);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   cursor: grabbing;
 }
 
@@ -696,7 +696,7 @@ select.atb-input { cursor: pointer; }
   align-items: center;
   gap: 12px;
   padding: 13px 16px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   border: none;
   width: 100%;
   box-sizing: border-box;
@@ -715,7 +715,7 @@ select.atb-input { cursor: pointer; }
   width: 22px;
   height: 22px;
   flex-shrink: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   border: 2px solid var(--border-default);
   background: transparent;
   color: var(--accent-on-solid);
@@ -728,7 +728,7 @@ select.atb-input { cursor: pointer; }
   transition: background 140ms ease, border-color 140ms ease;
 }
 
-.atb-check-circle::before { content: ''; position: absolute; inset: -11px; border-radius: 10px; }
+.atb-check-circle::before { content: ''; position: absolute; inset: -11px; border-radius: var(--radius-control); }
 
 .atb-check-circle--on {
   border-color: var(--accent-primary-solid);
@@ -751,7 +751,7 @@ select.atb-input { cursor: pointer; }
 .atb-inline-input--wrap {
   background: var(--bg-input);
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   padding: 3px 6px;
   box-sizing: border-box;
   resize: none;
@@ -769,7 +769,7 @@ select.atb-input { cursor: pointer; }
   display: block;
   height: 1rem;
   width: 60%;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   background: var(--bg-input);
   animation: atb-pulse 1.2s ease-in-out infinite;
 }
@@ -914,7 +914,7 @@ select.atb-input { cursor: pointer; }
 .atb-debts__count {
   font-size: 0.75rem;
   padding: 0 6px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: var(--bg-elevated);
   color: var(--text-muted);
 }

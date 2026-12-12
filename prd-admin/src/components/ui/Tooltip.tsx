@@ -51,7 +51,7 @@ export function Tooltip({
             sideOffset={8}
             alignOffset={-6}
             collisionPadding={12}
-            className="rounded-[12px] px-3 py-2 text-xs"
+            className="rounded-lg px-3 py-2 text-xs"
             style={{
               ...glassTooltip,
               color: 'var(--text-primary)',

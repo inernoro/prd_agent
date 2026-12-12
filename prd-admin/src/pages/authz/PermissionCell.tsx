@@ -105,7 +105,7 @@ export function PermissionCell({
       disabled={disabled}
       title={`${label}${isBuiltIn ? ' (内置角色不可编辑)' : ''}`}
       className={`
-        w-[34px] h-[34px] rounded-[10px] flex items-center justify-center mx-auto
+        w-[34px] h-[34px] rounded-lg flex items-center justify-center mx-auto
         transition-all duration-250 ease-out
         ${canInteract ? 'hover:!scale-[1.45] hover:!bg-[rgba(99,102,241,0.28)] hover:!border-[rgba(99,102,241,0.55)] hover:!shadow-[0_6px_24px_rgba(99,102,241,0.4)] active:!scale-[1.25]' : ''}
       `}

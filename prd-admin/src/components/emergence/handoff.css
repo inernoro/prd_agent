@@ -1,0 +1,57 @@
+/* 从涌现交出来的内容在各个页面上的样子：交代、依据、原文、出处。颜色只取语义变量和 tokens.css 里的 --emw-* */
+:is(.emw-handoff, .emw-handoff-bar, .emw-trace, .emw-evidence, .emw-reader-body), :is(.emw-handoff, .emw-trace, .emw-evidence, .emw-reader-body) * { box-sizing: border-box; }
+:is(.emw-handoff, .emw-handoff-bar, .emw-trace, .emw-evidence) button:where(:not(.map-btn)) { font: inherit; cursor: pointer; color: inherit; background: transparent; border: 0; padding: 0; text-align: left; }
+:is(.emw-handoff, .emw-handoff-bar, .emw-trace, .emw-evidence) :is(button, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: 2px; }
+:is(.emw-handoff, .emw-handoff-bar, .emw-trace, .emw-evidence) button:disabled { cursor: default; }
+.emw-reader-body p { position: relative; margin: 0 0 8px; padding: 10px 12px 10px 38px; border-radius: var(--radius-item); font-size: 14px; line-height: 1.8; color: var(--text-secondary); }
+.emw-reader-body p > span { position: absolute; left: 12px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.emw-reader-body p[data-hit] { color: var(--text-primary); background: color-mix(in srgb, var(--tone) 15%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
+.emw-evidence { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.emw-evidence li > button { display: block; width: 100%; padding: 2px 0 2px 12px; border-left: 3px solid var(--tone); }
+.emw-evidence q { display: block; font-size: 13px; line-height: 1.7; color: var(--text-primary); quotes: none; }
+.emw-evidence small { font-size: 12px; color: var(--text-muted); }
+.emw-evidence button:hover small { color: var(--text-primary); }
+.emw-handoff { border-radius: var(--radius-control); border: 1px solid color-mix(in srgb, var(--emw-core) 40%, transparent); background: color-mix(in srgb, var(--emw-core) 7%, transparent); padding: 12px 14px 14px; }
+.emw-handoff > header { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-secondary); }
+.emw-handoff > header svg { color: var(--emw-core); flex: none; }
+.emw-handoff > header span { flex: none; }
+.emw-handoff > header button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--border-default); text-underline-offset: 4px; }
+.emw-handoff dl { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px 10px; margin: 12px 0 0; font-size: 13px; line-height: 1.7; }
+.emw-handoff h3 { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 0; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.emw-handoff h3 + dl { margin-top: 6px; }
+.emw-handoff h3 small { font-size: 12px; font-weight: 400; color: var(--text-muted); }
+.emw-handoff dt { color: var(--text-muted); }
+.emw-handoff dd { margin: 0; min-width: 0; }
+.emw-trace { list-style: none; margin: 0; padding: 4px 0; }
+.emw-trace > li { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; padding-bottom: 20px; }
+.emw-trace > li:not(:last-child)::before { content: ''; position: absolute; left: 16.5px; top: 34px; bottom: 0; width: 1px; background: var(--border-default); }
+.emw-trace-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--radius-item); border: 1px solid var(--border-default); background: var(--bg-card); color: var(--emw-core); }
+.emw-trace > li > div > small { display: block; font-size: 12px; color: var(--text-muted); }
+.emw-trace > li > div > strong, .emw-trace > li > div > button { display: block; font-size: 15px; font-weight: 600; color: var(--text-primary); }
+.emw-trace > li > div > button { text-decoration: underline; text-decoration-color: var(--border-default); text-underline-offset: 4px; }
+.emw-trace p { margin: 2px 0 0; font-size: 13px; line-height: 1.6; color: var(--text-secondary); }
+.emw-trace .emw-evidence { margin-top: 8px; }
+.emw-handoff > header button + button { flex: none; margin-left: auto; font-weight: 400; color: var(--text-secondary); }
+.emw-handoff .emw-evidence { margin-top: 8px; }
+.emw-legacy { margin: 6px 0 0; font-size: 13px; line-height: 1.7; color: var(--text-primary); } .emw-legacy small { display: block; font-size: 12px; color: var(--text-muted); }
+.emw-store { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: 13px; color: var(--text-muted); }
+.emw-store select { min-width: 0; max-width: 260px; min-height: 34px; padding: 0 10px; border: 0; border-radius: var(--radius-item); background: var(--bg-secondary); color: var(--text-primary); font: inherit; }
+.emw-store option { background: var(--bg-elevated); }
+.emw-handoff-bar { flex: none; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 16px; font-size: 13px; color: var(--text-secondary); background: color-mix(in srgb, var(--emw-core) 8%, transparent); }
+.emw-handoff-bar svg { flex: none; color: var(--emw-core); } .emw-handoff-bar > span { flex: none; }
+.emw-handoff-bar button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--border-default); text-underline-offset: 4px; }
+.emw-handoff-bar > .emw-handoff-acts { flex: none; display: flex; align-items: center; gap: 14px; margin-left: auto; } .emw-handoff-acts button { display: inline-flex; align-items: center; gap: 5px; }
+.emw-upstream { text-decoration: underline; text-decoration-color: var(--border-default); text-underline-offset: 4px; }
+.emw-reader-dialog { max-height: 66vh; overflow-y: auto; overscroll-behavior: contain; }
+.emw-reader-note { margin: 12px; padding: 12px 14px; border-radius: var(--radius-item); font-size: 13.5px; line-height: 1.7; color: var(--text-primary); background: color-mix(in srgb, var(--emw-core) 12%, transparent); }
+.emw-reader-note b { display: block; }
+.emw-again { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0; font-size: 13.5px; line-height: 1.6; color: var(--text-secondary); } .emw-again > span { min-width: 0; } .emw-again > button { flex: none; }
+.emw-reader-body h4 { margin: 18px 0 2px; padding: 4px 12px 4px 38px; border-radius: var(--radius-item); font-size: 15px; line-height: 1.6; font-weight: 650; color: var(--text-primary); } .emw-reader-body h4[data-hit] { background: color-mix(in srgb, var(--tone, var(--emw-core)) 16%, transparent); }
+.emw-poster-handoff { margin: 8px 0; border-radius: var(--radius-control); background: var(--bg-elevated); color: var(--text-primary); }
+.emw-poster-handoff > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 12px; border: 0; background: transparent; color: inherit; font: inherit; font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer; }
+.emw-poster-handoff > button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .emw-poster-handoff > button svg { transition: rotate .15s; } .emw-poster-handoff[data-open] > button svg { rotate: 180deg; }
+.emw-poster-handoff > div { max-height: min(38vh, 340px); overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 8px; scroll-padding: 8px; scrollbar-width: thin; }
+@media (max-width: 767px) {
+  .emw-again > button { min-height: 44px; } .emw-poster-handoff > button { min-height: 44px; } .emw-poster-handoff > div { max-height: none; }
+  .emw-handoff button, .emw-handoff-bar button, .emw-trace button, .emw-store select { min-height: 44px; } .emw-handoff > header button + button, .emw-handoff-bar .emw-handoff-acts button { min-width: 44px; justify-content: flex-end; text-align: right; } .emw-handoff .emw-upstream { min-height: 0; margin-block: -11px; padding-block: 11px; }
+}

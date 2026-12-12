@@ -169,7 +169,7 @@ export function VisualModelSettings() {
               <section className="vms-detail-section"><label className="vms-field-label" htmlFor="visual-model-name">显示名称</label>
                 <input id="visual-model-name" aria-label={`${selected.id} 显示名称`} placeholder="给模型起个好记的名字" maxLength={80}
                   value={selectedModel?.displayName ?? ''} disabled={saving || !selectedModel}
-                  className="w-full mt-1 rounded-md px-3 py-2 text-sm" style={{ background: 'var(--bg-input)', border: '1px solid var(--border-default)', color: 'var(--text-primary)' }}
+                  className="w-full mt-1 rounded-md px-3 py-2 text-sm" style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-primary)' }}
                   onChange={e => setPolicy({ ...policy, models: policy.models.map(model => model.modelId === selected.id ? { ...model, displayName: e.target.value } : model) })} />
               </section>
               <section className="vms-detail-section"><label className="vms-field-label" htmlFor="visual-model-description">业务说明</label>

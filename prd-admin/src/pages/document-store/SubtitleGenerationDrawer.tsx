@@ -172,7 +172,7 @@ export function SubtitleGenerationDrawer({
     <motion.div
       className="surface-backdrop fixed inset-0 z-50 flex justify-end"
       initial={{ backgroundColor: 'rgba(0,0,0,0)' }}
-      animate={{ backgroundColor: 'rgba(0,0,0,0.4)' }}
+      animate={{ backgroundColor: 'var(--modal-overlay)' }}
       exit={{ backgroundColor: 'rgba(0,0,0,0)' }}
       transition={{ duration: 0.2 }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -186,7 +186,7 @@ export function SubtitleGenerationDrawer({
         {/* Header */}
         <div className="surface-panel-header flex items-center justify-between px-5 py-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="surface-action-accent flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg">
               <Sparkles size={15} />
             </div>
             <div className="min-w-0">
@@ -199,7 +199,7 @@ export function SubtitleGenerationDrawer({
             </div>
           </div>
           <button onClick={onClose}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted hover-bg-soft">
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted hover-bg-soft">
             <X size={15} />
           </button>
         </div>
@@ -207,7 +207,7 @@ export function SubtitleGenerationDrawer({
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
           {/* 状态卡 */}
-          <div className="surface-inset rounded-[12px] p-4">
+          <div className="surface-inset rounded-lg p-4">
             <div className="flex items-center justify-between mb-3">
               <span className="text-[11px] font-semibold text-token-muted">当前状态</span>
               <AnimatePresence mode="wait">
@@ -294,7 +294,7 @@ export function SubtitleGenerationDrawer({
 
           {/* 失败时显示错误 + 诊断信息 */}
           {status === 'failed' && errorMessage && (
-            <div className="p-3 rounded-[10px] text-[11px] space-y-2"
+            <div className="p-3 rounded-lg text-[11px] space-y-2"
               style={{
                 background: 'rgba(239,68,68,0.08)',
                 border: '1px solid rgba(239,68,68,0.2)',
@@ -309,7 +309,7 @@ export function SubtitleGenerationDrawer({
 
           {/* 完成后的操作 */}
           {status === 'done' && run?.outputEntryId && (
-            <div className="p-3 rounded-[10px]"
+            <div className="p-3 rounded-lg"
               style={{
                 background: 'rgba(34,197,94,0.06)',
                 border: '1px solid rgba(34,197,94,0.15)',
@@ -433,7 +433,7 @@ function DiagnosticBlock({
   const fullJson = useMemo(() => JSON.stringify(diagnostic, null, 2), [diagnostic]);
 
   return (
-    <div className="mt-2 rounded-[8px] border border-token-subtle"
+    <div className="mt-2 rounded-md border border-token-subtle"
       style={{ background: 'var(--nested-block-bg)' }}>
       <button
         type="button"

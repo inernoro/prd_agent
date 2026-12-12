@@ -9,7 +9,9 @@ import { HostedCollectionDocument } from '../HostedCollectionDocument';
 const calls = vi.hoisted(() => ({ review: vi.fn(), comments: vi.fn(), clearDraft: vi.fn(), setEnabled: vi.fn(), setDisplayMode: vi.fn(), previewHtml: '<h1>真实文档</h1>' }));
 vi.mock('../../document-store/writing/WritingThreads', () => ({ WritingThreads: () => null }));
 vi.mock('@/components/web-hosting/useHostedReview', () => ({ useHostedReview: (...args: unknown[]) => {
-  calls.review(...args); return { annotations: { setDisplayMode: calls.setDisplayMode, clearDraft: calls.clearDraft, setEnabled: calls.setEnabled, notifyFrame: vi.fn(), select: vi.fn() } };
+  calls.review(...args);
+  return { showVersionHistory: (args[1] as { showVersionHistory?: boolean } | null)?.showVersionHistory === true,
+    annotations: { setDisplayMode: calls.setDisplayMode, clearDraft: calls.clearDraft, setEnabled: calls.setEnabled, notifyFrame: vi.fn(), select: vi.fn() } };
 } }));
 vi.mock('@/components/web-hosting/useSitePreviewHtml', () => ({ useSitePreviewHtml: () => ({ srcDoc: calls.previewHtml }) }));
 vi.mock('@/components/web-hosting/useHostedAnnotations', () => ({ withAnnotationRuntime: (html: string) => html }));
@@ -55,7 +57,7 @@ describe('手机合集控件必须通向可用内容', () => {
   });
   it('手机阅读提供当前文档返回头与真实位置版本，不依赖h2摘要猜测正文标题', async () => {
     const back = vi.fn();
-    await mount(<HostedCollectionDocument item={{ ...items[0], author: '作者甲', versionNumber: 7, annotationCount: 3, discussionCount: 2, headings: ['正文小节'] }} items={items} collection={collection} onBack={back} onNavigate={vi.fn()} />);
+    await mount(<HostedCollectionDocument item={{ ...items[0], author: '作者甲', showVersionHistory: true, versionNumber: 7, annotationCount: 3, discussionCount: 2, headings: ['正文小节'] }} items={items} collection={collection} onBack={back} onNavigate={vi.fn()} />);
     expect(container.querySelector('.hc-mobile-doc-header')?.textContent).toContain('返回目录 · 主');
     expect(container.querySelector('.hc-doc-position')?.textContent).toContain('第 1 / 2 篇 · v7');
     expect(container.querySelector('.hc-doc-position')?.textContent).toContain('主文档');

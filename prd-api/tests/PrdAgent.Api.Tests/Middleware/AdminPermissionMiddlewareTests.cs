@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Authorization;
@@ -9,7 +10,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Middleware;
+using PrdAgent.Api.Mcp;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Security;
@@ -21,6 +24,41 @@ namespace PrdAgent.Api.Tests.Middleware;
 
 public class AdminPermissionMiddlewareTests
 {
+    [Theory]
+    [InlineData("POST", "/api/web-pages/batch-delete", false, true, true)]
+    [InlineData("DELETE", "/api/web-pages/s", false, true, true)]
+    [InlineData("DELETE", "/api/web-pages/s", false, false, false)]
+    [InlineData("PUT", "/api/design-artifacts/generation-settings", false, true, false)]
+    [InlineData("PUT", "/api/design-artifacts/generation-settings", true, true, true)]
+    [InlineData("PATCH", "/api/web-pages/shares/s", true, true, false)]
+    [InlineData("POST", "/api/web-pages/shares/s/renew/", true, true, false)]
+    [InlineData("POST", "/api/web-pages/shares/s/short-link", true, true, true)]
+    public async Task AgentWebHostingPermissionGrantsSiteManagementWithinItsModule(
+        string method, string path, bool hasDesignGrant, bool hasWebScope, bool allowed)
+    {
+        var scanner = new Mock<IAdminControllerScanner>();
+        scanner.Setup(x => x.GetRequiredPermission(path, method)).Returns(AdminPermissionCatalog.WebPagesWrite);
+        var permissionService = new Mock<IAdminPermissionService>(MockBehavior.Strict);
+        var claims = new List<Claim> { new("authType", "agent-apikey"), new("boundUserId", "owner") };
+        if (hasWebScope) claims.Add(new("scope", McpCapabilityCatalog.ScopeWebPagesWrite));
+        if (hasDesignGrant) claims.Add(new(ApiKeyAuthenticationHandler.DesignWriteClaim, "1"));
+        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey")) };
+        context.Request.Method = method;
+        context.Request.Path = path;
+        var forwarded = false;
+        var middleware = new AdminPermissionMiddleware(ctx =>
+        {
+            forwarded = true;
+            Assert.Equal("owner", ctx.User.FindFirst("sub")?.Value);
+            return Task.CompletedTask;
+        }, NullLogger<AdminPermissionMiddleware>.Instance, scanner.Object);
+
+        await middleware.Invoke(context, permissionService.Object);
+
+        Assert.Equal(allowed, forwarded);
+        Assert.Equal(allowed ? 200 : 403, context.Response.StatusCode);
+    }
+
     /// <summary>
     /// 放行清单与控制器路由是两份判据，漏一条不会红、只会让那条路在 run 票据校验前先 401
     /// （判据与接线纪律 形状 3）。这里反射控制器的真实路由逐条比对，让「新增端点忘了登记」当场判红。
@@ -59,6 +97,8 @@ public class AdminPermissionMiddlewareTests
     [InlineData("GET", "/api/design-artifacts/runtime/run-1/workspace/input")]
     [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/result")]
     [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/preview")]
+    [InlineData("GET", "/api/design-artifacts/runtime/run-1/workspace/film-notes")]
+    [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/film-notes")]
     [InlineData("GET", "/api/design-artifacts/runtime/run-1/llm/v1/models")]
     [InlineData("POST", "/api/design-artifacts/runtime/run-1/llm/v1/chat/completions")]
     // OpenDesign 的 Codex 运行时是 wire_api = "responses"，漏掉这条等于每次真实模型调用先吃 401。
@@ -159,14 +199,22 @@ public class AdminPermissionMiddlewareTests
             };
             controller.Request.Headers.Authorization = "Bearer invalid-transfer-ticket";
 
-            var result = await controller.GetWorkspaceInput("run-1", CancellationToken.None);
+            IActionResult[] results =
+            [
+                await controller.GetWorkspaceInput("run-1", CancellationToken.None),
+                await controller.ReadFilmNotes("run-1", CancellationToken.None),
+                await controller.ConfirmFilmNotes("run-1", new(["note-1"], [1]), CancellationToken.None),
+            ];
 
-            var rejected = Assert.IsType<ObjectResult>(result);
-            Assert.Equal(StatusCodes.Status401Unauthorized, rejected.StatusCode);
-            var body = JsonSerializer.SerializeToElement(rejected.Value);
-            Assert.Equal(
-                "DESIGN_RUNTIME_TICKET_INVALID",
-                body.GetProperty("error").GetProperty("code").GetString());
+            foreach (var result in results)
+            {
+                var rejected = Assert.IsType<ObjectResult>(result);
+                Assert.Equal(StatusCodes.Status401Unauthorized, rejected.StatusCode);
+                var body = JsonSerializer.SerializeToElement(rejected.Value);
+                Assert.Equal(
+                    "DESIGN_RUNTIME_TICKET_INVALID",
+                    body.GetProperty("error").GetProperty("code").GetString());
+            }
         }
         finally
         {

@@ -85,13 +85,13 @@ export function DocApplyDiffModal({
     <motion.div
       className="surface-backdrop fixed inset-0 z-[1220] flex items-center justify-center px-4"
       initial={{ backgroundColor: 'rgba(0,0,0,0)' }}
-      animate={{ backgroundColor: 'rgba(0,0,0,0.55)' }}
+      animate={{ backgroundColor: 'var(--modal-overlay)' }}
       exit={{ backgroundColor: 'rgba(0,0,0,0)' }}
       transition={{ duration: 0.16 }}
       onClick={(e) => { if (e.target === e.currentTarget && !applying) onCancel(); }}
     >
       <motion.div
-        className="surface-popover flex flex-col rounded-[14px] border border-token-subtle"
+        className="surface-popover flex flex-col rounded-3xl border border-token-subtle"
         style={{ width: 'min(720px, 96vw)', height: '82vh', maxHeight: '82vh', minHeight: 0 }}
         initial={{ scale: 0.96, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
@@ -101,7 +101,7 @@ export function DocApplyDiffModal({
         <div className="flex items-center justify-between px-5 py-4 border-b border-token-subtle shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
               style={{
                 background: meta.danger ? 'rgba(248,113,113,0.16)' : 'rgba(96,165,250,0.16)',
                 color: meta.danger ? 'rgba(252,165,165,0.95)' : 'rgba(147,197,253,0.95)',
@@ -128,7 +128,7 @@ export function DocApplyDiffModal({
           </div>
           <button
             onClick={() => { if (!applying) onCancel(); }}
-            className="flex h-7 w-7 items-center justify-center rounded-[8px] text-token-muted hover-bg-soft transition-colors disabled:opacity-40"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-token-muted hover-bg-soft transition-colors disabled:opacity-40"
             disabled={applying}
           >
             <X size={16} />
@@ -139,7 +139,7 @@ export function DocApplyDiffModal({
         {meta.danger && !noChange && (
           <div className="px-5 pt-3 shrink-0">
             <div
-              className="flex items-start gap-1.5 rounded-[8px] px-2.5 py-1.5 text-[10.5px]"
+              className="flex items-start gap-1.5 rounded-md px-2.5 py-1.5 text-[10.5px]"
               style={{
                 background: 'rgba(248,113,113,0.10)',
                 border: '1px solid rgba(248,113,113,0.22)',
@@ -163,7 +163,7 @@ export function DocApplyDiffModal({
                 maxLength={120}
                 placeholder={preview.defaultTitle}
                 disabled={applying}
-                className="prd-field w-full rounded-[8px] px-3 py-2 text-[12px] outline-none disabled:opacity-60"
+                className="prd-field w-full rounded-md px-3 py-2 text-[12px] outline-none disabled:opacity-60"
               />
             </div>
             {folderOptions.length > 0 && (
@@ -173,7 +173,7 @@ export function DocApplyDiffModal({
                   value={parentId}
                   onChange={(e) => setParentId(e.target.value)}
                   disabled={applying}
-                  className="prd-field w-full rounded-[8px] px-3 py-2 text-[12px] outline-none disabled:opacity-60"
+                  className="prd-field w-full rounded-md px-3 py-2 text-[12px] outline-none disabled:opacity-60"
                 >
                   <option value="">（与原文同目录）</option>
                   {folderOptions.map((f) => (
@@ -200,7 +200,7 @@ export function DocApplyDiffModal({
           {noChange ? (
             <div className="flex flex-col items-center justify-center h-full text-center gap-2 py-12">
               <div
-                className="flex h-11 w-11 items-center justify-center rounded-[12px]"
+                className="flex h-11 w-11 items-center justify-center rounded-lg"
                 style={{ background: 'rgba(148,163,184,0.14)', color: 'rgba(203,213,225,0.9)' }}
               >
                 <Check size={20} />
@@ -253,7 +253,7 @@ function DiffView({ lines, docTruncated }: { lines: { type: 'eq' | 'add' | 'del'
         </p>
       )}
       <pre
-        className="text-[11.5px] leading-relaxed font-mono whitespace-pre-wrap break-words rounded-[10px] p-3 border border-token-subtle"
+        className="text-[11.5px] leading-relaxed font-mono whitespace-pre-wrap break-words rounded-lg p-3 border border-token-subtle"
         style={{ background: 'var(--nested-block-bg)' }}
       >
         {shown.map((l, i) => {
@@ -291,7 +291,7 @@ function BodyView({ body, kind }: { body: string; kind: 'append' | 'new' }) {
         {kind === 'append' ? '将把以下内容追加到原文末尾：' : '新文档正文预览：'}
       </p>
       <pre
-        className="text-[11.5px] leading-relaxed font-mono whitespace-pre-wrap break-words rounded-[10px] p-3"
+        className="text-[11.5px] leading-relaxed font-mono whitespace-pre-wrap break-words rounded-lg p-3"
         style={{
           background: kind === 'append' ? 'rgba(34,197,94,0.08)' : 'rgba(0,0,0,0.22)',
           border: kind === 'append'

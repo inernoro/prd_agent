@@ -10,8 +10,9 @@ import { readDesignPackage } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import { designProgramEvidenceRequired, type DesignVersion } from '../../src/shared/design-workspace.js';
+import { designContentDigest, designModel, designStates } from '../../src/shared/design-publication-rules.mjs';
 import { buildZip } from '../../src/utils/zip.js';
-import { withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
+import { passedStates, withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
 
 const projectId = 'design-gate-fixture';
 const firstCommit = 'a'.repeat(40);
@@ -50,6 +51,7 @@ function fixture(version = 1, sourceCommit = firstCommit) {
     ...[...files].map(([name, data]) => ({ name, data })),
     ...[...json].map(([name, body]) => ({ name, data: JSON.stringify(name === 'design.json' && format === 'publication'
       ? withAcceptanceStandard(body as Record<string, unknown>) : body) })),
+    ...(json.has(designStates.file) || files.has(designStates.file) ? [] : [{ name: designStates.file, data: JSON.stringify(passedStates(manifest, files.get('dist/index.html') ?? '')) }]),
   ]);
   return { zip, files, json, manifest, screen, rule, checks, check, registry, index, row, summary };
 }
@@ -105,6 +107,50 @@ describe('设计发布门禁', () => {
     await expect(service.publish(projectId, designer, first, invalid.zip())).rejects.toMatchObject({ status: 400, code });
     expect((await service.workspace(projectId, designer)).designs).toHaveLength(0);
     await expect(service.publish(projectId, designer, first, fixture().zip())).resolves.toMatchObject({ result: { version: 1 } });
+  });
+
+  it('画面检查：没做、做的不是这份原型、还有问题、漏了画面或机器、整页放过，都退回', async () => {
+    const good = () => passedStates(fixture().manifest, String(fixture().files.get('dist/index.html')));
+    const bad: Array<[string, (receipt: ReturnType<typeof good>) => unknown]> = [
+      ['没有回执', () => undefined],
+      ['不是对这份原型', receipt => ({ ...receipt, prototype: 'f'.repeat(64) })],
+      ['种问题没改', receipt => ({ ...receipt, status: 'failed', kinds: [{ rule: '外圈被切', what: 'button' }] })],
+      ['没有走完', receipt => ({ ...receipt, screens: { entry: receipt.screens.entry.filter(run => run !== '慢机器') } })],
+      ['没有走完', receipt => ({ ...receipt, screens: { entry: ['同 V1'] } })],
+      ['不能整页放过', receipt => ({ ...receipt, allow: [{ what: 'body', why: '都放过' }] })],
+    ];
+    for (const [, change] of bad) {
+      const source = fixture();
+      const receipt = change(good());
+      source.files.set(designStates.file, receipt === undefined ? 'null' : JSON.stringify(receipt));
+      await expect(service.publish(projectId, designer, first, source.zip())).rejects.toMatchObject({ status: 400, code: 'G-13' });
+    }
+    const created = await service.publish(projectId, designer, first, fixture().zip());
+    const revise = { ...first, requestId: 'kept', intent: 'revise', sourceCommit: secondCommit, designId: created.result.designId, expectedVersion: '1' };
+    const kept = fixture(2);
+    kept.json.set(designStates.file, { ...good(), screens: { entry: ['同 V1'] } });
+    await expect(service.publish(projectId, designer, revise, kept.zip())).resolves.toMatchObject({ result: { version: 2 } });
+  });
+
+  it('真实模型：没声明、没跑、提示词改过、没通过、样例不全都退回；没有凭据如实记缺可以发布', async () => {
+    const spec = JSON.stringify({ title: '三个方向' });
+    const outputs = designModel.kinds.flatMap(kind => Array.from({ length: designModel.runs }, () => ({ kind, text: '样例' })));
+    const proof = { policy: designModel.policy, status: 'passed', spec: designContentDigest(Buffer.from(spec)), model: 'fixture-model', outputs };
+    const draft = (modelOutputs: unknown, receipt?: unknown) => {
+      const source = fixture();
+      source.json.set('design.json', { ...source.manifest, modelOutputs });
+      if (receipt) { source.files.set('model/directions.json', spec); source.json.set('checks/model/directions.json', receipt); }
+      return source.zip();
+    };
+    const rows = [{ id: 'directions', title: '三个方向' }];
+    for (const zip of [draft(null), draft([]), draft({ none: ' ' }), draft(rows), draft(rows, { ...proof, spec: 'e'.repeat(64) }),
+      draft(rows, { ...proof, status: 'failed', failed: [{ case: '很短的材料', check: '给谁看不写做的人' }] }), draft(rows, { ...proof, outputs: outputs.slice(1) }),
+      draft(rows, { ...proof, status: 'missing' })]) {
+      await expect(service.publish(projectId, designer, first, zip)).rejects.toMatchObject({ status: 400, code: 'G-14' });
+    }
+    await service.publish(projectId, designer, first, draft(rows, { ...proof, status: 'missing', reason: '没有模型凭据', outputs: [] }));
+    await service.publish(projectId, designer, { ...first, requestId: 'proved', designKey: 'fixture/proved', sourcePath: 'design/proved' }, draft(rows, proof));
+    expect((await service.workspace(projectId, designer)).designs.flatMap(entry => entry.versions[0].modelGaps ?? [])).toEqual(['三个方向']);
   });
 
   it('以 CDS 发布记录为准校验历史和净变化，拒绝漏报、伪造提交及计数', async () => {

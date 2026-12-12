@@ -131,7 +131,15 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     if (!proof) {
       res.status(401).json({ error: 'recovery_credential_required', message: '无法核对原访问凭据，未改变任何授权。' }); return;
     }
-    res.json({ projectId: project!.id, state: proof.state, message: recoveryMessage(proof.state) });
+    const includeProjectPrincipal = req.query.include === 'project-principal';
+    if (includeProjectPrincipal) res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      projectId: project!.id,
+      state: proof.state,
+      message: recoveryMessage(proof.state),
+      ...(includeProjectPrincipal && proof.kind === 'project' && proof.principalId
+        ? { principalId: proof.principalId } : {}),
+    });
   });
 
   // ───────────────────────────────────────────────────────────────────────
@@ -470,6 +478,9 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
         scope: 'rw',
         access: { canCreateProjects: true, projects: [] },
         oneTime: true,
+        issuedVia: 'access-request',
+        accessRequestId: item.id,
+        requesterAgentName: item.agentName,
         creationTarget: target,
         expiresAt: new Date(now.getTime() + 300_000).toISOString(),
         createdAt: now.toISOString(),
@@ -538,6 +549,9 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
     const keyEntry: AgentKey = {
       id: keyId,
       label: `授权密钥 (申请 ${item.id} · ${item.agentName})`,
+      issuedVia: 'access-request',
+      accessRequestId: item.id,
+      requesterAgentName: item.agentName,
       hash: sha256(plaintext),
       scope: 'rw',
       ...(item.designAccess ? {

@@ -1,10 +1,10 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { StateService } from '../services/state.js';
 import { ACCOUNT_NOTIFICATION_SCOPE } from '../services/key-notification-routing.js';
-import { canHumanAccessProject, isScopedHuman, humanPrincipalId, isHumanProjectGrantUpdatePending, logPayloadForHumanView } from '../services/human-project-access.js';
+import { canHumanAccessProject, isScopedHuman, humanPrincipalId, isHumanProjectGrantUpdatePending, logPayloadForHumanView, memberDeviceScope } from '../services/human-project-access.js';
 
 /** Members enter only project-scoped product routes. Unknown/system routes fail closed. */
-export function createHumanProjectAccessMiddleware(state: StateService) {
+export function createHumanProjectAccessMiddleware(state: StateService, designTaskProject?: (id: string) => string | undefined) {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!isScopedHuman(req) || !/^\/api\//i.test(req.path)) { next(); return; }
     // Every admitted member path can fail before its success projection runs.
@@ -17,6 +17,8 @@ export function createHumanProjectAccessMiddleware(state: StateService) {
     res.locals.cdsHumanRequest = req;
     const path = req.path.replace(/\/+$/, '').toLowerCase();
     const method = req.method.toUpperCase();
+    const device = memberDeviceScope(req);
+    if (device && method === 'GET' && path === '/api/credentials/self-check') { next(); return; }
     const deny = () => res.status(403).json({
       error: 'human_project_forbidden',
       message: '你没有此项目或系统操作的权限，请联系系统所有者分配项目授权。',
@@ -24,6 +26,7 @@ export function createHumanProjectAccessMiddleware(state: StateService) {
     if ((method === 'GET' && ['/api/me', '/api/auth/status', '/api/auth/activity', '/api/auth/design/notices'].includes(path))
       || (method === 'GET' && path === '/api/access-requests' && req.query.queue === 'mine')
       || (method === 'GET' && path === '/api/cds-events' && req.query.scope === ACCOUNT_NOTIFICATION_SCOPE)
+      || (method === 'POST' && path === '/api/client-performance')
       || (method === 'POST' && ['/api/auth/logout', '/api/logout', '/api/auth/change-password', '/api/auth/sso/logout'].includes(path))) {
       next(); return;
     }
@@ -36,6 +39,10 @@ export function createHumanProjectAccessMiddleware(state: StateService) {
     try { segments = req.path.replace(/\/+$/, '').split('/').slice(2).map(decodeURIComponent); }
     catch { res.status(400).json({ error: '项目地址无效，请重新从项目列表进入。' }); return; }
     const [kind, id, action] = segments;
+    // The device route resolves the repository and the member's existing grant from its one-time request.
+    if (method === 'POST' && /^\/api\/identity\/connections\/ic_[a-f0-9]{24}\/self-confirm$/.test(path)) {
+      next(); return;
+    }
     if (path === '/api/auth/preview/access' && (method === 'GET' || method === 'POST')) { next(); return; }
     // Review handlers resolve task/report ownership after their bounded upload parser.
     // They apply canHumanAccessProject to every read, mutation and report body.
@@ -68,6 +75,11 @@ export function createHumanProjectAccessMiddleware(state: StateService) {
       if (value === undefined) continue;
       const source = typeof value === 'string' ? state.getBranch(value) : undefined;
       if (!source || !checkProject(source.projectId || 'default')) { deny(); return; }
+    }
+    if (method === 'GET' && kind === 'acceptance' && id === 'tasks' && segments.length === 3 && action) {
+      if (checkProject(designTaskProject?.(action))) next();
+      else deny();
+      return;
     }
     if (method === 'GET' && /^\/api\/dts\/(?:capabilities|connections|policies|runs(?:\/[^/]+)?)$/.test(path)) {
       if (!checkProject(req.query.projectId)) { deny(); return; }
@@ -112,7 +124,7 @@ export function createHumanProjectAccessMiddleware(state: StateService) {
       if (action?.toLowerCase() === 'design') {
         const tail = segments.slice(3);
         const read = (method === 'GET' || method === 'HEAD') && (tail.length === 0
-          || (tail.length === 1 && /^(reviewers|intake)$/i.test(tail[0]))
+          || (tail.length === 1 && /^(reviewers|intake|installed)$/i.test(tail[0]))
           || (tail.length === 2 && /^artifacts$/i.test(tail[0])));
         const write = method === 'POST' && ((tail.length === 1 && /^(commands|packages|feedback|viewed)$/i.test(tail[0]))
           || (tail.length === 2 && /^(feedback\/attachments|handoff\/check)$/i.test(tail.join('/')))
@@ -127,7 +139,9 @@ export function createHumanProjectAccessMiddleware(state: StateService) {
       if (method !== 'GET') { deny(); return; }
       // Raw compose, storage, status-page tokens and Agent/system read routes
       // can contain credentials even for an otherwise authorized project.
-      if (action && !/^(preview-mode|branch-groups)$/i.test(action)) { deny(); return; }
+      if (action && !/^(preview-mode|branch-groups)$/i.test(action) && !(device && action === 'access-status')) {
+        deny(); return;
+      }
       next(); return;
     }
     if (kind?.toLowerCase() === 'branches') {

@@ -488,8 +488,8 @@ function SourceEditorDialog({
               placeholder="例如 MAP 周报 / 运营周报"
               className="w-full h-10 px-3 rounded-lg outline-none text-[13px]"
               style={{
-                background: 'var(--bg-input)',
-                border: '1px solid var(--border-default)',
+                background: 'var(--bg-secondary)',
+                border: '1px solid transparent',
                 color: 'var(--text-primary)',
               }}
             />
@@ -501,8 +501,8 @@ function SourceEditorDialog({
               disabled={storesLoading}
               className="w-full h-10 px-3 rounded-lg outline-none text-[13px]"
               style={{
-                background: 'var(--bg-input)',
-                border: '1px solid var(--border-default)',
+                background: 'var(--bg-secondary)',
+                border: '1px solid transparent',
                 color: 'var(--text-primary)',
               }}
             >
@@ -520,8 +520,8 @@ function SourceEditorDialog({
               placeholder='例如 week / 周报 / report.2026-W'
               className="w-full h-10 px-3 rounded-lg outline-none text-[13px] font-mono"
               style={{
-                background: 'var(--bg-input)',
-                border: '1px solid var(--border-default)',
+                background: 'var(--bg-secondary)',
+                border: '1px solid transparent',
                 color: 'var(--text-primary)',
               }}
             />
@@ -538,8 +538,8 @@ function SourceEditorDialog({
               placeholder="一句话介绍这个周报来源的用途"
               className="w-full px-3 py-2 rounded-lg outline-none text-[13px] resize-none"
               style={{
-                background: 'var(--bg-input)',
-                border: '1px solid var(--border-default)',
+                background: 'var(--bg-secondary)',
+                border: '1px solid transparent',
                 color: 'var(--text-primary)',
               }}
             />

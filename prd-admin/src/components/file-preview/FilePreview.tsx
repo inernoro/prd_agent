@@ -5,6 +5,7 @@ import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import type { FilePreviewKind } from '@/lib/fileTypeRegistry';
 import { AudioWavePlayer } from '@/components/doc-browser/AudioWavePlayer';
 import { TranscriptKaraoke } from '@/components/doc-browser/TranscriptKaraoke';
+import '@/styles/recording-design-palette.css';
 import type { DocBrowserEntry, EntryPreview } from '@/components/doc-browser/DocBrowser';
 import { extractTranscriptSummary } from '@/components/doc-browser/transcriptSegments';
 import { MarkdownViewer } from './MarkdownViewer';
@@ -108,7 +109,7 @@ function RecordingArchiveProgress({
     <section
       data-testid="recording-background-progress"
       aria-live="polite"
-      className="w-full max-w-[760px] rounded-[14px] p-4"
+      className="w-full max-w-[760px] rounded-xl p-4"
       style={{
         background: 'var(--semantic-info-soft)',
         border: '1px solid var(--semantic-info-border)',
@@ -116,7 +117,7 @@ function RecordingArchiveProgress({
       }}>
       <div className="flex items-start gap-3">
         <span
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px]"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
           style={{ background: 'rgba(59,130,246,0.12)', color: 'var(--accent-fg-blue)' }}>
           <CloudUpload size={18} />
         </span>
@@ -199,7 +200,7 @@ function RecordingArchiveProgress({
               })
               .finally(() => setRetrying(false));
           }}
-          className="mx-auto mt-3 flex min-h-11 items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-semibold disabled:opacity-50"
+          className="mx-auto mt-3 flex min-h-11 items-center gap-1.5 rounded-md px-3 text-[12px] font-semibold disabled:opacity-50"
           style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-faint)', color: 'var(--text-primary)' }}>
           <RefreshCw size={13} className={retrying ? 'animate-spin motion-reduce:animate-none' : ''} />
           {retrying ? '正在唤醒后台任务' : '立即重试'}
@@ -252,7 +253,7 @@ function ensureResponsiveHtml(html: string): string {
   return `<!DOCTYPE html><html><head>${inject}</head><body>${html}</body></html>`;
 }
 
-export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscriptNote, onAskRecording, onRestyleTranscript, htmlBleedX, htmlZoom }: {
+export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscriptNote, onAskRecording, onRestyleTranscript, htmlBleedX, htmlZoom, fillHeight = false, transcriptFooter }: {
   entry?: DocBrowserEntry;
   preview: EntryPreview | null;
   /** 音频条目：已生成的转录笔记 markdown（有则渲染歌词滚轮跟读播放器） */
@@ -263,6 +264,13 @@ export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscript
   onAskRecording?: () => void;
   /** 重新生成整理结果；设计稿把它放在结果页「会议纪要」标题右侧 */
   onRestyleTranscript?: () => void;
+  /**
+   * 录音工作台：父级给了确定高度、自己不滚动。此时原文与右栏各自滚、播放条停靠在底部。
+   * 只有宽屏阅读器会传；不传就随内容流展开。
+   */
+  fillHeight?: boolean;
+  /** 跟在录音原文后面一起滚的底部插槽（反向链接等）。仅 fillHeight 时使用。 */
+  transcriptFooter?: React.ReactNode;
   /** 移动端 HTML 预览左右出血像素：抵消调用方内容区的水平 padding，让报告纸面满铺卡片宽度。 */
   htmlBleedX?: number;
   /** HTML 报告字号档位（受控，由调用方工具栏持有；缺省 1 = 100%）。 */
@@ -349,15 +357,19 @@ export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscript
         全部出在这里（内容区没被填满，主产物也不在它该在的位置）。
         播放器就该紧跟状态卡，那才是「这段音频还在，现在就能听」的落点。
       */
-      <div className={`flex min-h-full w-full flex-col items-center gap-5 justify-start ${effectiveTranscript ? 'py-2' : 'py-4'}`}>
+      <div className={fillHeight
+        ? 'flex min-h-0 w-full flex-1 flex-col'
+        : `flex min-h-full w-full flex-col items-center gap-5 justify-start ${effectiveTranscript ? 'py-2' : 'py-4'}`}>
         {archivePending && (
-          <RecordingArchiveProgress
-            hasPlayback
-            hasTranscript={Boolean(effectiveTranscript)}
-            startedAt={entry.createdAt}
-            waitingForRetry={archiveWaitingForRetry}
-            entryId={entry.id}
-          />
+          <div className={fillHeight ? 'shrink-0 px-5 pt-3' : 'contents'}>
+            <RecordingArchiveProgress
+              hasPlayback
+              hasTranscript={Boolean(effectiveTranscript)}
+              startedAt={entry.createdAt}
+              waitingForRetry={archiveWaitingForRetry}
+              entryId={entry.id}
+            />
+          </div>
         )}
         {/* 已有转录笔记 → 歌词滚轮跟读播放器（当前句居中高亮、点句跳播）；否则纯播放器 */}
         {effectiveTranscript ? (
@@ -376,6 +388,8 @@ export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscript
             onSaveNote={onSaveTranscriptNote}
             onAskRecording={onAskRecording}
             onRestyleTranscript={onRestyleTranscript}
+            fillHeight={fillHeight}
+            footer={transcriptFooter}
           />
         ) : <AudioWavePlayer src={fileUrl} />}
       </div>
@@ -397,8 +411,8 @@ export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscript
         />
         {liveTranscript ? (
           <section
-            className="rounded-[14px] p-4"
-            style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-faint)' }}>
+            className="rounded-xl p-4"
+            style={{ background: 'var(--bg-nested)', border: '1px solid transparent' }}>
             <p className="mb-3 text-[12px] font-semibold text-token-secondary">实时原文</p>
             <MarkdownViewer content={liveTranscript} />
           </section>
@@ -621,7 +635,7 @@ export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscript
             href={referenceUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11px] transition-colors hover-bg-soft"
+            className="inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] transition-colors hover-bg-soft"
             style={{ color: 'var(--accent-primary)' }}
           >
             新窗口打开
@@ -649,7 +663,7 @@ export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscript
           target="_blank"
           rel="noopener noreferrer"
           download={entry.title}
-          className="h-8 px-4 rounded-[8px] text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+          className="h-8 px-4 rounded-md text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
           style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.2)', color: 'var(--accent-fg-blue)' }}
         >
           下载文件
@@ -682,7 +696,7 @@ export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscript
           这是一个 GitHub 目录订阅。它本身不含正文——同步下来的文件已作为独立文档收录在本知识库中，可在左侧目录里查看。
         </p>
         {(owner && repo) && (
-          <div className="text-[11px] font-mono px-3 py-2 rounded-[8px] bg-token-nested"
+          <div className="text-[11px] font-mono px-3 py-2 rounded-md bg-token-nested"
             style={{ color: 'var(--text-secondary)', border: '1px solid var(--border-faint)' }}>
             {owner}/{repo} · {path || '/'} · {branch}
           </div>
@@ -690,7 +704,7 @@ export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscript
         <GithubDirectorySyncStatus entry={entry} />
         {ghUrl && (
           <a href={ghUrl} target="_blank" rel="noopener noreferrer"
-            className="h-8 px-4 rounded-[8px] text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+            className="h-8 px-4 rounded-md text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
             style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.2)', color: 'var(--accent-fg-blue)' }}>
             在 GitHub 打开
           </a>
@@ -737,7 +751,7 @@ function GithubDirectorySyncStatus({ entry }: { entry: DocBrowserEntry }) {
 
   if (failed) {
     return (
-      <div className="max-w-[460px] w-full flex flex-col gap-2 px-3.5 py-3 rounded-[10px] text-left"
+      <div className="max-w-[460px] w-full flex flex-col gap-2 px-3.5 py-3 rounded-lg text-left"
         style={{ background: 'rgba(239,68,68,0.07)', border: '1px solid rgba(239,68,68,0.18)' }}>
         <div className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: 'var(--accent-fg-error)' }}>
           <AlertTriangle size={13} /> 上次同步失败
@@ -747,8 +761,8 @@ function GithubDirectorySyncStatus({ entry }: { entry: DocBrowserEntry }) {
         </div>
         <div>
           <button onClick={() => void retry()} disabled={busy || syncing}
-            className="h-7 px-3 rounded-[8px] text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
-            style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}>
+            className="h-7 px-3 rounded-md text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+            style={{ background: 'var(--bg-nested)', border: '1px solid transparent', color: 'var(--text-primary)' }}>
             {busy ? <MapSpinner size={11} /> : <RefreshCw size={11} />}
             {syncing ? '同步中…' : '重试同步'}
           </button>
@@ -772,13 +786,15 @@ function GithubDirectorySyncStatus({ entry }: { entry: DocBrowserEntry }) {
   );
 }
 
-function AudioDocumentPreview({ src, noteMd, styleKey, onSaveNote, onAskRecording, onRestyleTranscript }: {
+function AudioDocumentPreview({ src, noteMd, styleKey, onSaveNote, onAskRecording, onRestyleTranscript, fillHeight, footer }: {
   src: string;
   noteMd: string;
   styleKey?: string;
   onSaveNote?: (nextNoteMd: string) => Promise<boolean | void>;
   onAskRecording?: () => void;
   onRestyleTranscript?: () => void;
+  fillHeight?: boolean;
+  footer?: React.ReactNode;
 }) {
   const summary = extractTranscriptSummary(noteMd);
   const [tab, setTab] = useState<'raw' | 'organized'>('raw');
@@ -792,30 +808,39 @@ function AudioDocumentPreview({ src, noteMd, styleKey, onSaveNote, onAskRecordin
     });
   }, [styleKey]);
 
+  /*
+   * 作用域皮肤必须挂在这里：录音这套组件的配色是按「卡面是实色」成对配的（反白词条是
+   * 正文色做底、卡面色做字）。平台深色主题的卡面 token 是 8% 的白，拿它当字色就是
+   * 白底白字——词云头两枚整颗变成空白药丸。独立结果页一直挂着这层皮肤，只有嵌在
+   * 阅读器里的这一份漏了（删掉不会红，只会静默变丑）。
+   *
+   * 工作台形态不出「原文 / 整理」页签：右栏的「纪要」「待办」就是同一份整理结果，
+   * 再摆一排页签等于同一件事两个入口，还要多占一行高度。
+   */
   return (
-    <div className="flex w-full flex-col items-center gap-4">
-      {summary && (
-      <div className="flex min-h-11 w-full max-w-[760px] items-center gap-1 rounded-[11px] p-1" style={{ background: 'var(--bg-nested)' }}>
+    <div className={`recording-design-palette flex w-full flex-col ${fillHeight ? 'min-h-0 flex-1' : 'items-center gap-4'}`}>
+      {summary && !fillHeight && (
+      <div className="flex min-h-11 w-full max-w-[760px] items-center gap-1 rounded-lg p-1" style={{ background: 'var(--bg-nested)' }}>
         <button
           type="button"
           onClick={() => setTab('raw')}
-          className="min-h-11 flex-1 rounded-[8px] px-3 text-[12px] font-semibold"
+          className="min-h-11 flex-1 rounded-md px-3 text-[12px] font-semibold"
           style={tab === 'raw' ? { background: 'var(--bg-elevated)', color: 'var(--text-primary)' } : { color: 'var(--text-muted)' }}>
           原文
         </button>
         <button
           type="button"
           onClick={() => setTab('organized')}
-          className="min-h-11 flex-1 rounded-[8px] px-3 text-[12px] font-semibold"
+          className="min-h-11 flex-1 rounded-md px-3 text-[12px] font-semibold"
           style={tab === 'organized' ? { background: 'var(--bg-elevated)', color: 'var(--text-primary)' } : { color: 'var(--text-muted)' }}>
           {styleLabel}
         </button>
       </div>
       )}
-      {tab === 'organized' && summary ? (
+      {tab === 'organized' && summary && !fillHeight ? (
         <>
           <AudioWavePlayer src={src} />
-          <section className="w-full max-w-[760px] rounded-[14px] p-4" style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-faint)' }}>
+          <section className="w-full max-w-[760px] rounded-xl p-4" style={{ background: 'var(--bg-nested)', border: '1px solid transparent' }}>
             <MarkdownViewer content={summary} />
           </section>
         </>
@@ -827,6 +852,7 @@ function AudioDocumentPreview({ src, noteMd, styleKey, onSaveNote, onAskRecordin
           onSaveNote={onSaveNote}
           onAskRecording={onAskRecording}
           onRestyle={onRestyleTranscript}
+          footer={footer}
         />
       )}
     </div>

@@ -719,26 +719,25 @@ async function checkCreateMenu(ctx) {
       await page.waitForTimeout(900);
       const hasText = (t) => page.evaluate((x) => document.body.innerText.includes(x), t);
       seen.rec = await hasText('录音转笔记');
-      // 「上传与导入」是分组，子项要再点开一层
-      const group = await page.getByText('上传与导入', { exact: true }).first().boundingBox().catch(() => null);
-      if (group) {
-        await page.mouse.move(group.x + group.width / 2, group.y + group.height / 2);
+      seen.upload = await hasText('上传文件');
+      // 少用的入口收在菜单的「更多」后面；只有一项时菜单不折叠，直接就看得到
+      const more = await page.locator('[role="menu"] [aria-expanded="false"]').first().boundingBox({ timeout: 800 }).catch(() => null);
+      if (more) {
+        await page.mouse.move(more.x + more.width / 2, more.y + more.height / 2);
         await page.mouse.down();
         await page.waitForTimeout(60);
         await page.mouse.up();
         await page.waitForTimeout(600);
       }
-      seen.upload = await hasText('上传文件');
       seen.video = await hasText('解析短视频');
-      if (!seen.rec && !group) reason = '点完「+」菜单没有展开';
-      else if (!group) reason = '菜单里没有「上传与导入」分组';
+      if (!seen.rec && !seen.upload) reason = '点完「+」菜单没有展开';
     }
     shot = await thumb(page);
   } finally {
     await page.close().catch(() => {});
   }
   const common = {
-    method: '在知识库首页用真实鼠标单击右下角「+」，菜单里必须出现这个入口（「上传与导入」分组要再点开一层）',
+    method: '在知识库首页用真实鼠标单击右下角「+」，菜单里必须出现这个入口（少用的可能要再点一次「更多」）',
     link: link('/document-store'),
     shot,
     tech: `rec=${seen.rec} upload=${seen.upload} video=${seen.video}${bad.length ? ` errors=${bad.join(' / ')}` : ''}`,

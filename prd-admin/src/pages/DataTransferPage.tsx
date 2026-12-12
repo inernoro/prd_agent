@@ -1,12 +1,10 @@
 import { Button } from '@/components/design/Button';
-import { GlassCard } from '@/components/design/GlassCard';
 import { Badge } from '@/components/design/Badge';
-import { TabBar } from '@/components/design/TabBar';
+import { PageHeader } from '@/components/design/PageHeader';
+import { EmptyState, ListRow } from '@/components/design/ListPage';
 import { Dialog } from '@/components/ui/Dialog';
 import { UserSearchSelect } from '@/components/UserSearchSelect';
 import { getRoleMeta } from '@/lib/roleConfig';
-import { BlackHoleVortex } from '@/components/effects/BlackHoleVortex';
-import { BlurText, DecryptedText, ShinyText, SplitText } from '@/components/reactbits';
 import {
   listTransfers,
   createTransfer,
@@ -31,34 +29,24 @@ import {
   Check,
   X,
   Package,
-  FileText,
   Image,
   RefreshCw,
   Inbox,
   ArrowUpRight,
   Clock,
-  ArrowRight,
   Layers,
-  Palette,
   PenLine,
   ImagePlus,
-  MessageSquare,
   CheckCircle2,
   XCircle,
   AlertCircle,
   Timer,
-  Sparkles,
   Search,
-  Copy,
-  Bell,
-  Shield,
-  ChevronRight,
   ExternalLink,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { MapSpinner } from '@/components/ui/VideoLoader';
-import { motion } from 'motion/react';
+import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 
 // --- Utility ---
 
@@ -94,470 +82,132 @@ const STATUS_MAP: Record<string, { label: string; variant: 'subtle' | 'success' 
   failed:     { label: '失败', variant: 'danger', icon: XCircle },
 };
 
-const SOURCE_ICON: Record<string, { icon: typeof Package; color: string }> = {
-  workspace:          { icon: Layers, color: 'rgba(99, 102, 241, 0.9)' },
-  'literary-prompt':  { icon: PenLine, color: 'rgba(245, 158, 11, 0.9)' },
-  'ref-image-config': { icon: ImagePlus, color: 'rgba(34, 197, 94, 0.9)' },
+const SOURCE_ICON: Record<string, typeof Package> = {
+  workspace: Layers,
+  'literary-prompt': PenLine,
+  'ref-image-config': ImagePlus,
 };
 
 // =================== Main Page ===================
+
+type Direction = 'received' | 'sent';
 
 export default function DataTransferPage() {
   const [searchParams] = useSearchParams();
   const highlightId = searchParams.get('id');
 
+  const [direction, setDirection] = useState<Direction>('received');
+  const [transfers, setTransfers] = useState<AccountDataTransfer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState<string | null>(highlightId);
   const [showCreate, setShowCreate] = useState(false);
-  const [showList, setShowList] = useState<'received' | 'sent' | null>(null);
 
-  // If URL has ?id=xxx, auto-open received list
+  const load = useCallback(async (dir: Direction) => {
+    setLoading(true);
+    const res = await listTransfers(dir);
+    setTransfers(res.success ? res.data.items : []);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => { void load(direction); }, [direction, load]);
+
+  // 从站内通知带 ?id= 进来：直接停在收到的那一条
   useEffect(() => {
-    if (highlightId) setShowList('received');
+    if (!highlightId) return;
+    setDirection('received');
+    setSelectedId(highlightId);
   }, [highlightId]);
+
+  const changeDirection = (next: Direction) => {
+    if (next === direction) return;
+    setTransfers([]);
+    setSelectedId(null);
+    setDirection(next);
+  };
 
   const handleCreated = useCallback(() => {
     setShowCreate(false);
-    setShowList('sent');
-  }, []);
+    setSelectedId(null);
+    if (direction === 'sent') void load('sent');
+    else setDirection('sent');
+  }, [direction, load]);
+
+  const selected = transfers.find((t) => t.id === selectedId) ?? null;
 
   return (
-    <motion.div
-      className="h-full min-h-0 flex flex-col gap-4 p-5 relative overflow-hidden"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.6 }}
-    >
-      {/* Background: scales from center like a portal opening */}
-      <motion.div
-        className="absolute inset-0 z-0 overflow-hidden rounded-[inherit]"
-        initial={{ scale: 0.6, opacity: 0 }}
-        animate={{ scale: 1, opacity: 0.15 }}
-        transition={{ duration: 1.2, ease: [0.16, 1, 0.3, 1] }}
-      >
-        <BlackHoleVortex className="w-full h-full" />
-      </motion.div>
-      {/* Radial vignette overlay for depth */}
-      <div
-        className="absolute inset-0 z-[1] pointer-events-none"
-        style={{ background: 'radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.6) 100%)' }}
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageHeader
+        title="数据分享"
+        tabs={[
+          { key: 'received', label: '收到的', icon: <Inbox size={14} /> },
+          { key: 'sent', label: '发出的', icon: <ArrowUpRight size={14} /> },
+        ]}
+        activeTab={direction}
+        onTabChange={(key) => changeDirection(key as Direction)}
+        actions={(
+          <Button size="sm" variant="primary" onClick={() => setShowCreate(true)}>
+            <Send size={14} />
+            发起分享
+          </Button>
+        )}
       />
-      <motion.div
-        className="relative z-10 flex flex-col gap-4 h-full min-h-0"
-        initial={{ opacity: 0, y: 30 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.7, delay: 0.4, ease: 'easeOut' }}
-      >
-        <TabBar
-          title={
-            <BlurText
-              text="数据分享"
-              className="text-[15px] font-semibold tracking-tight"
-              delay={80}
-              animateBy="letters"
-            />
-          }
-          icon={<Sparkles size={16} className="text-token-accent" />}
+
+      {loading && transfers.length === 0 ? (
+        <MapSectionLoader text="正在读取分享记录…" />
+      ) : transfers.length === 0 ? (
+        <EmptyState
+          icon={direction === 'received' ? <Inbox size={28} /> : <Send size={28} />}
+          title={direction === 'received' ? '还没有人分享数据给你' : '你还没有分享过数据'}
+          description="工作区、提示词和参考图配置都可以分享给同事。对方收到通知并接受后，系统会复制一份到对方账户，7 天内有效。"
+          action={direction === 'sent' && (
+            <Button size="sm" variant="secondary" onClick={() => setShowCreate(true)}>发起分享</Button>
+          )}
         />
-        <div className="flex-1 min-h-0 overflow-y-auto">
-          <OnboardingView
-            onStartShare={() => setShowCreate(true)}
-            onViewReceived={() => setShowList('received')}
-            onViewSent={() => setShowList('sent')}
-          />
-        </div>
-      </motion.div>
-
-      {/* Dialogs */}
-      <CreateTransferDialog open={showCreate} onOpenChange={setShowCreate} onCreated={handleCreated} />
-      <TransferListDialog
-        open={showList !== null}
-        onOpenChange={(open) => { if (!open) setShowList(null); }}
-        initialDirection={showList ?? 'received'}
-        highlightId={highlightId}
-        onStartShare={() => { setShowList(null); setShowCreate(true); }}
-      />
-    </motion.div>
-  );
-}
-
-// =================== Skeleton ===================
-
-function SkeletonCard() {
-  return (
-    <div className="rounded-[12px] p-3.5 animate-pulse bg-token-input border border-token-nested">
-      <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-full bg-token-card-hover" />
-        <div className="flex-1 space-y-2">
-          <div className="h-3.5 rounded w-32 bg-token-card-hover" />
-          <div className="h-2.5 rounded w-20 bg-token-card-hover" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// =================== Onboarding View (First Visit) ===================
-
-const FLOW_STEPS = [
-  { icon: Layers, label: '选择数据', desc: '工作区、提示词、参考图' },
-  { icon: Send, label: '发送分享', desc: '选择接收人，一键发送' },
-  { icon: Bell, label: '通知接收', desc: '对方收到系统通知' },
-  { icon: Copy, label: '深度复制', desc: '接受后自动深拷贝到账户' },
-] as const;
-
-const FEATURES = [
-  { icon: Copy, title: '完整深拷贝', desc: '工作区的所有图片、对话记录一并复制，不是链接引用' },
-  { icon: Shield, title: '安全可控', desc: '接收方需主动确认接受，7 天内有效，过期自动作废' },
-  { icon: Bell, title: '通知闭环', desc: '发送、接受、拒绝都会收到系统通知，状态清晰' },
-] as const;
-
-const DATA_TYPES = [
-  { icon: Layers, label: '工作区', color: 'rgba(99, 102, 241, 0.9)', desc: '含全部图片和对话' },
-  { icon: PenLine, label: '提示词', color: 'rgba(245, 158, 11, 0.9)', desc: '文学创作提示词模板' },
-  { icon: ImagePlus, label: '参考图配置', color: 'rgba(34, 197, 94, 0.9)', desc: '图片风格参考配置' },
-] as const;
-
-function OnboardingView({ onStartShare, onViewReceived, onViewSent }: {
-  onStartShare: () => void;
-  onViewReceived: () => void;
-  onViewSent: () => void;
-}) {
-  const [receivedCount, setReceivedCount] = useState<number | null>(null);
-  const [sentCount, setSentCount] = useState<number | null>(null);
-  const [pendingCount, setPendingCount] = useState(0);
-
-  // Load counts on mount
-  useEffect(() => {
-    (async () => {
-      const [recvRes, sentRes] = await Promise.all([
-        listTransfers('received'),
-        listTransfers('sent'),
-      ]);
-      if (recvRes.success) {
-        setReceivedCount(recvRes.data.items.length);
-        setPendingCount(recvRes.data.items.filter(t => t.status === 'pending' && new Date(t.expiresAt) > new Date()).length);
-      }
-      if (sentRes.success) setSentCount(sentRes.data.items.length);
-    })();
-  }, []);
-
-  return (
-    <div className="max-w-[760px] mx-auto space-y-6">
-      {/* Hero */}
-      <motion.div
-        initial={{ opacity: 0, y: 30, scale: 0.97 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.6, ease: 'easeOut' }}
-      >
-        <GlassCard accentHue={234} padding="none">
-          <div className="px-8 py-10 text-center">
-            <motion.div
-              className="w-16 h-16 rounded-[16px] mx-auto mb-5 flex items-center justify-center"
-              style={{ background: 'rgba(99, 102, 241, 0.1)', border: '1px solid rgba(99, 102, 241, 0.2)' }}
-              initial={{ scale: 0, rotate: -180 }}
-              animate={{ scale: 1, rotate: 0 }}
-              transition={{ duration: 0.6, delay: 0.2, type: 'spring', stiffness: 200 }}
-            >
-              <Send size={28} className="text-token-accent" />
-            </motion.div>
-            <h2 className="text-xl font-bold mb-2 text-token-primary">
-              <SplitText
-                text="跨账户数据分享"
-                delay={60}
-                duration={0.5}
-                splitBy="chars"
-                from={{ opacity: 0, y: 20 }}
-                to={{ opacity: 1, y: 0 }}
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 lg:grid-cols-[minmax(300px,400px)_minmax(0,1fr)]">
+          <div className={`min-h-0 overflow-y-auto ${selected ? 'hidden lg:block' : ''}`} style={{ overscrollBehavior: 'contain' }}>
+            {transfers.map((t) => (
+              <TransferRow key={t.id} transfer={t} direction={direction} selected={t.id === selectedId} onClick={() => setSelectedId(t.id)} />
+            ))}
+          </div>
+          <div className={`min-h-0 overflow-y-auto ${selected ? '' : 'hidden lg:flex'}`} style={{ overscrollBehavior: 'contain' }}>
+            {selected ? (
+              <TransferDetail
+                transfer={selected}
+                direction={direction}
+                onBack={() => setSelectedId(null)}
+                onAction={() => { setSelectedId(null); void load(direction); }}
               />
-            </h2>
-            <motion.p
-              className="text-[14px] leading-relaxed max-w-[480px] mx-auto text-token-secondary"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.6, delay: 0.5 }}
-            >
-              将你的工作区、提示词、参考图等数据安全地分享给其他用户。
-              <br />
-              <ShinyText
-                text="接收方确认后，系统自动完成深度复制。"
-                color="var(--text-secondary)"
-                shineColor="rgba(99, 102, 241, 0.8)"
-                speed={3}
-                className="text-[14px]"
-              />
-            </motion.p>
-
-            {/* Action buttons row */}
-            <motion.div
-              className="mt-6 flex items-center justify-center gap-3 flex-wrap"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, delay: 0.7 }}
-            >
-              <Button onClick={onStartShare}>
-                <Send className="w-4 h-4" />
-                发起分享
-              </Button>
-              <Button variant="secondary" onClick={onViewReceived}>
-                <Inbox className="w-4 h-4" />
-                收到的分享
-                {pendingCount > 0 && (
-                  <Badge variant="warning" size="sm" className="ml-1">{pendingCount}</Badge>
-                )}
-                {receivedCount !== null && pendingCount === 0 && (
-                  <span className="text-[11px] opacity-50 ml-0.5">({receivedCount})</span>
-                )}
-              </Button>
-              <Button variant="secondary" onClick={onViewSent}>
-                <ArrowUpRight className="w-4 h-4" />
-                发出的分享
-                {sentCount !== null && (
-                  <span className="text-[11px] opacity-50 ml-0.5">({sentCount})</span>
-                )}
-              </Button>
-            </motion.div>
+            ) : (
+              <EmptyState title="选择一条分享记录" description="这里会显示分享的内容、留言和处理结果。" />
+            )}
           </div>
-        </GlassCard>
-      </motion.div>
-
-      {/* Flow Steps */}
-      <div>
-        <motion.div
-          className="text-[11px] font-semibold uppercase tracking-wider mb-3 px-1 text-token-muted"
-          initial={{ opacity: 0, x: -10 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.4, delay: 0.5 }}
-        >
-          <DecryptedText
-            text="分享流程"
-            speed={50}
-            maxIterations={8}
-            sequential
-            animateOn="view"
-            className="text-[11px]"
-          />
-        </motion.div>
-        <div className="grid grid-cols-4 gap-3">
-          {FLOW_STEPS.map((step, i) => {
-            const Icon = step.icon;
-            return (
-              <motion.div
-                key={i}
-                className="relative"
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.4, delay: 0.6 + i * 0.1 }}
-              >
-                <div
-                  className="rounded-[12px] p-4 text-center h-full backdrop-blur-xl bg-token-nested border border-token-subtle"
-                >
-                  <div className="flex items-center justify-center gap-2 mb-2">
-                    <span
-                      className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold"
-                      style={{ background: 'rgba(99, 102, 241, 0.15)', color: 'var(--accent-fg-violet)' }}
-                    >
-                      {i + 1}
-                    </span>
-                    <Icon size={15} className="text-token-accent" />
-                  </div>
-                  <div className="text-[13px] font-medium mb-0.5 text-token-primary">{step.label}</div>
-                  <div className="text-[11px] text-token-muted">{step.desc}</div>
-                </div>
-                {i < FLOW_STEPS.length - 1 && (
-                  <ChevronRight
-                    size={14}
-                    className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 z-10 text-token-muted opacity-40"
-                  />
-                )}
-              </motion.div>
-            );
-          })}
         </div>
-      </div>
-
-      {/* Features + Data Types (two-column) */}
-      <div className="grid grid-cols-2 gap-4">
-        {/* Features */}
-        <motion.div
-          initial={{ opacity: 0, x: -20 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.5, delay: 1.0 }}
-        >
-          <div className="text-[11px] font-semibold uppercase tracking-wider mb-3 px-1 text-token-muted">
-            <DecryptedText text="特性" speed={50} maxIterations={8} sequential animateOn="view" className="text-[11px]" />
-          </div>
-          <div className="space-y-2">
-            {FEATURES.map((f, i) => {
-              const Icon = f.icon;
-              return (
-                <motion.div
-                  key={i}
-                  className="rounded-[10px] px-3.5 py-3 flex items-start gap-3 backdrop-blur-xl bg-token-nested border border-token-subtle"
-                  initial={{ opacity: 0, x: -15 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.35, delay: 1.1 + i * 0.1 }}
-                >
-                  <div
-                    className="shrink-0 w-7 h-7 rounded-[7px] flex items-center justify-center mt-0.5"
-                    style={{ background: 'rgba(99, 102, 241, 0.08)', border: '1px solid rgba(99, 102, 241, 0.15)' }}
-                  >
-                    <Icon size={13} style={{ color: 'var(--accent-fg-violet)' }} />
-                  </div>
-                  <div>
-                    <div className="text-[13px] font-medium text-token-primary">{f.title}</div>
-                    <div className="text-[11px] mt-0.5 text-token-muted">{f.desc}</div>
-                  </div>
-                </motion.div>
-              );
-            })}
-          </div>
-        </motion.div>
-
-        {/* Supported data types */}
-        <motion.div
-          initial={{ opacity: 0, x: 20 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.5, delay: 1.0 }}
-        >
-          <div className="text-[11px] font-semibold uppercase tracking-wider mb-3 px-1 text-token-muted">
-            <DecryptedText text="支持的数据类型" speed={50} maxIterations={8} sequential animateOn="view" className="text-[11px]" />
-          </div>
-          <div className="space-y-2">
-            {DATA_TYPES.map((dt, i) => {
-              const Icon = dt.icon;
-              return (
-                <motion.div
-                  key={i}
-                  className="rounded-[10px] px-3.5 py-3 flex items-start gap-3 backdrop-blur-xl bg-token-nested border border-token-subtle"
-                  initial={{ opacity: 0, x: 15 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.35, delay: 1.1 + i * 0.1 }}
-                >
-                  <div
-                    className="shrink-0 w-7 h-7 rounded-[7px] flex items-center justify-center mt-0.5"
-                    style={{ background: `${dt.color}12`, border: `1px solid ${dt.color}25` }}
-                  >
-                    <Icon size={13} style={{ color: dt.color }} />
-                  </div>
-                  <div>
-                    <div className="text-[13px] font-medium text-token-primary">{dt.label}</div>
-                    <div className="text-[11px] mt-0.5 text-token-muted">{dt.desc}</div>
-                  </div>
-                </motion.div>
-              );
-            })}
-          </div>
-        </motion.div>
-      </div>
-    </div>
-  );
-}
-
-// =================== Empty States ===================
-
-function EmptyState({ direction, onStartShare }: { direction: 'sent' | 'received'; onStartShare: () => void }) {
-  return (
-    <div className="flex flex-col items-center justify-center py-16 gap-3">
-      <div
-        className="w-12 h-12 rounded-full flex items-center justify-center"
-        style={{ background: 'rgba(99, 102, 241, 0.08)', border: '1px solid rgba(99, 102, 241, 0.15)' }}
-      >
-        {direction === 'received'
-          ? <Inbox size={20} className="text-token-accent" />
-          : <Send size={20} className="text-token-accent" />}
-      </div>
-      <div className="text-[13px] text-token-muted">
-        {direction === 'received' ? '暂无收到的分享' : '暂无发出的分享'}
-      </div>
-      {direction === 'sent' && (
-        <Button variant="secondary" size="xs" onClick={onStartShare} className="mt-1">
-          <Send className="w-3 h-3" />
-          发起分享
-        </Button>
       )}
+
+      <CreateTransferDialog open={showCreate} onOpenChange={setShowCreate} onCreated={handleCreated} />
     </div>
   );
 }
 
-function EmptyDetail() {
-  return (
-    <motion.div
-      className="h-full flex flex-col items-center justify-center gap-3"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.5, delay: 0.4 }}
-    >
-      <motion.div
-        className="w-14 h-14 rounded-[14px] flex items-center justify-center"
-        style={{ background: 'rgba(99, 102, 241, 0.06)', border: '1px solid rgba(99, 102, 241, 0.12)' }}
-        animate={{ y: [0, -6, 0] }}
-        transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-      >
-        <Package size={24} style={{ color: 'rgba(99, 102, 241, 0.4)' }} />
-      </motion.div>
-      <div className="text-[13px] text-token-muted">
-        <DecryptedText text="选择一条分享记录查看详情" speed={40} maxIterations={10} sequential animateOn="view" />
-      </div>
-    </motion.div>
-  );
-}
+// =================== Transfer Row ===================
 
-// =================== Transfer Card ===================
-
-function TransferCard({
-  transfer: t,
-  direction,
-  isActive,
-  onClick,
-}: {
+function TransferRow({ transfer: t, direction, selected, onClick }: {
   transfer: AccountDataTransfer;
-  direction: 'sent' | 'received';
-  isActive: boolean;
+  direction: Direction;
+  selected: boolean;
   onClick: () => void;
 }) {
   const status = STATUS_MAP[t.status] ?? { label: t.status, variant: 'subtle' as const, icon: Clock };
   const isExpired = new Date(t.expiresAt) < new Date() && t.status === 'pending';
-  const StatusIcon = isExpired ? Clock : status.icon;
-
   return (
-    <div
-      className="group rounded-[12px] p-3.5 cursor-pointer transition-all duration-200"
-      style={{
-        background: isActive ? 'rgba(99, 102, 241, 0.08)' : 'var(--bg-input)',
-        border: `1px solid ${isActive ? 'rgba(99, 102, 241, 0.25)' : 'var(--nested-block-border)'}`,
-      }}
+    <ListRow
+      title={direction === 'received' ? t.senderUserName : (t.receiverUserName ?? t.receiverUserId)}
+      meta={[`${t.items.length} 项`, relativeTime(t.createdAt)]}
+      trailing={<Badge variant={isExpired ? 'subtle' : status.variant} size="sm">{isExpired ? '已过期' : status.label}</Badge>}
+      selected={selected}
       onClick={onClick}
-    >
-      <div className="flex items-start gap-3">
-        <div
-          className="shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-semibold"
-          style={{ background: 'rgba(99, 102, 241, 0.12)', color: 'var(--accent-gold)' }}
-        >
-          {direction === 'received'
-            ? (t.senderUserName?.[0] ?? 'U')
-            : (t.receiverUserName?.[0] ?? 'U')}
-        </div>
-
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[13px] font-medium truncate text-token-primary">
-              {direction === 'received' ? t.senderUserName : (t.receiverUserName ?? t.receiverUserId)}
-            </span>
-            <ArrowRight size={12} className="shrink-0 text-token-muted" />
-            <span className="text-[11px] truncate text-token-muted">
-              {direction === 'received' ? '分享给你' : '收到你的分享'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 mt-1.5">
-            <Badge variant={isExpired ? 'subtle' : status.variant} size="sm" icon={<StatusIcon size={10} />}>
-              {isExpired ? '已过期' : status.label}
-            </Badge>
-            <span className="text-[10px] text-token-muted">{t.items.length} 项</span>
-            <span className="text-[10px] ml-auto text-token-muted">{relativeTime(t.createdAt)}</span>
-          </div>
-        </div>
-      </div>
-    </div>
+    />
   );
 }
 
@@ -566,10 +216,12 @@ function TransferCard({
 function TransferDetail({
   transfer: t,
   direction,
+  onBack,
   onAction,
 }: {
   transfer: AccountDataTransfer;
-  direction: 'sent' | 'received';
+  direction: Direction;
+  onBack: () => void;
   onAction: () => void;
 }) {
   const [actionLoading, setActionLoading] = useState(false);
@@ -599,70 +251,40 @@ function TransferDetail({
   };
 
   return (
-    <GlassCard accentHue={234} padding="none" className="h-full flex flex-col">
-      {/* Header */}
-      <div className="px-5 pt-5 pb-4 border-b border-token-nested">
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-11 h-11 rounded-full flex items-center justify-center text-[15px] font-bold"
-              style={{ background: 'rgba(99, 102, 241, 0.12)', color: 'var(--accent-gold)' }}
-            >
-              {direction === 'received'
-                ? (t.senderUserName?.[0] ?? 'U')
-                : (t.receiverUserName?.[0] ?? 'U')}
-            </div>
-            <div>
-              <div className="text-[15px] font-semibold text-token-primary">
-                {direction === 'received' ? t.senderUserName : (t.receiverUserName ?? t.receiverUserId)}
-              </div>
-              <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-[11px] text-token-muted">
-                  {direction === 'received' ? '发送给你' : '接收你的分享'}
-                </span>
-                <span className="text-[10px] text-token-muted">·</span>
-                <span className="text-[11px] text-token-muted">{fmtDate(t.createdAt)}</span>
-              </div>
-            </div>
+    <div className="flex w-full flex-col gap-6">
+      <div>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <button type="button" onClick={onBack} className="mb-2 cursor-pointer text-[13px] text-token-secondary lg:hidden">返回列表</button>
+            <h2 className="truncate text-[20px] font-semibold text-token-primary">
+              {direction === 'received' ? t.senderUserName : (t.receiverUserName ?? t.receiverUserId)}
+            </h2>
+            <p className="mt-1 text-[13px] text-token-muted">
+              {direction === 'received' ? '分享给你' : '接收你的分享'}，{fmtDate(t.createdAt)}，
+              {isExpired ? `已于 ${fmtDate(t.expiresAt)} 过期` : `有效期至 ${fmtDate(t.expiresAt)}`}
+            </p>
           </div>
           <Badge variant={isExpired ? 'subtle' : status.variant} icon={<StatusIcon size={11} />}>
             {isExpired ? '已过期' : status.label}
           </Badge>
         </div>
-
-        {t.message && (
-          <div
-            className="mt-3 rounded-[10px] px-3.5 py-2.5 flex items-start gap-2"
-            style={{ background: 'rgba(99, 102, 241, 0.05)', border: '1px solid rgba(99, 102, 241, 0.1)' }}
-          >
-            <MessageSquare size={14} className="shrink-0 mt-0.5 text-token-accent" />
-            <span className="text-[13px] leading-relaxed text-token-secondary">{t.message}</span>
-          </div>
-        )}
+        {t.message && <p className="mt-3 text-[14px] leading-relaxed text-token-secondary">{t.message}</p>}
       </div>
 
       {/* Items */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
-        <div className="text-[11px] font-semibold uppercase tracking-wider mb-3 text-token-muted">
-          分享内容 ({t.items.length})
-        </div>
+      <div>
+        <h3 className="mb-1 text-[13px] font-semibold text-token-secondary">分享内容 {t.items.length} 项</h3>
 
-        <div className="space-y-2">
+        <div>
           {t.items.map((item, i) => {
-            const si = SOURCE_ICON[item.sourceType] ?? { icon: Package, color: 'var(--text-muted)' };
-            const Icon = si.icon;
+            const Icon = SOURCE_ICON[item.sourceType] ?? Package;
 
             return (
               <div
                 key={i}
-                className="rounded-[10px] px-3.5 py-2.5 flex items-center gap-3 transition-all duration-150 bg-token-input border border-token-nested"
+                className="flex items-center gap-3 border-b border-token-subtle py-3 last:border-b-0"
               >
-                <div
-                  className="shrink-0 w-8 h-8 rounded-[8px] flex items-center justify-center"
-                  style={{ background: `${si.color}15`, border: `1px solid ${si.color}25` }}
-                >
-                  <Icon size={15} style={{ color: si.color }} />
-                </div>
+                <Icon size={16} className="shrink-0 text-token-muted" />
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] font-medium truncate text-token-primary">
                     {item.displayName}
@@ -694,34 +316,21 @@ function TransferDetail({
         </div>
 
         {t.result && (
-          <div
-            className="mt-4 rounded-[10px] px-3.5 py-3 flex items-center gap-4"
-            style={{ background: 'rgba(34, 197, 94, 0.04)', border: '1px solid rgba(34, 197, 94, 0.12)' }}
-          >
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-token-muted">执行结果</div>
-            <div className="flex items-center gap-3">
-              <span className="text-[12px] font-medium" style={{ color: 'var(--accent-fg-success)' }}>成功 {t.result.successCount}</span>
-              {t.result.failedCount > 0 && <span className="text-[12px] font-medium" style={{ color: 'rgba(239, 68, 68, 0.9)' }}>失败 {t.result.failedCount}</span>}
-              {t.result.skippedCount > 0 && <span className="text-[12px] font-medium" style={{ color: 'rgba(245, 158, 11, 0.9)' }}>跳过 {t.result.skippedCount}</span>}
-              {t.result.totalAssetsCopied > 0 && <span className="text-[12px] text-token-muted">图片 {t.result.totalAssetsCopied}</span>}
-            </div>
-          </div>
+          <p className="mt-4 flex flex-wrap items-center gap-x-4 text-[13px] text-token-muted">
+            <span style={{ color: 'var(--accent-fg-success)' }}>成功 {t.result.successCount}</span>
+            {t.result.failedCount > 0 && <span style={{ color: 'var(--accent-fg-danger)' }}>失败 {t.result.failedCount}</span>}
+            {t.result.skippedCount > 0 && <span>跳过 {t.result.skippedCount}</span>}
+            {t.result.totalAssetsCopied > 0 && <span>复制图片 {t.result.totalAssetsCopied} 张</span>}
+          </p>
         )}
-
-        <div className="mt-4 flex items-center gap-1.5">
-          <Clock size={12} className="text-token-muted" />
-          <span className="text-[11px] text-token-muted">
-            {isExpired ? '已于 ' + fmtDate(t.expiresAt) + ' 过期' : '有效期至 ' + fmtDate(t.expiresAt)}
-          </span>
-        </div>
       </div>
 
       {/* Actions */}
       {t.status === 'pending' && !isExpired && (
-        <div className="px-5 py-4 flex gap-2 border-t border-token-nested">
+        <div className="flex gap-2">
           {direction === 'received' && (
             <>
-              <Button onClick={handleAccept} disabled={actionLoading} size="sm">
+              <Button variant="primary" onClick={handleAccept} disabled={actionLoading} size="sm">
                 <Check className="w-3.5 h-3.5" />
                 {actionLoading ? '处理中...' : '接受并复制'}
               </Button>
@@ -738,7 +347,7 @@ function TransferDetail({
           )}
         </div>
       )}
-    </GlassCard>
+    </div>
   );
 }
 
@@ -857,7 +466,7 @@ function CreateTransferDialog({
           {/* Recipient + Message */}
           <div className="space-y-4 pb-4 border-b border-token-nested">
             <section className="space-y-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-token-muted">
+              <div className="text-[13px] font-semibold text-token-secondary">
                 接收人
               </div>
               <UserSearchSelect
@@ -868,7 +477,7 @@ function CreateTransferDialog({
               />
               {selectedReceiver && (
                 <div
-                  className="flex items-center gap-2.5 px-3 py-2 rounded-[8px]"
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-md"
                   style={{ background: 'rgba(34,197,94,0.06)', border: '1px solid rgba(34,197,94,0.15)' }}
                 >
                   <img
@@ -907,12 +516,12 @@ function CreateTransferDialog({
             </section>
 
             <section className="space-y-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-token-muted">
+              <div className="text-[13px] font-semibold text-token-secondary">
                 附言 <span className="normal-case font-normal">(可选)</span>
               </div>
               <input
                 type="text"
-                className="w-full rounded-[10px] px-3.5 py-2.5 text-[13px] outline-none transition-all duration-200 focus:ring-1 bg-token-input border border-token-nested text-token-primary"
+                className="w-full rounded-lg px-3.5 py-2.5 text-[13px] outline-none transition-all duration-200 focus:ring-1 bg-token-input border border-token-nested text-token-primary"
                 placeholder="例如：我要换账号了，数据给你"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
@@ -928,7 +537,7 @@ function CreateTransferDialog({
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
                 <input
                   type="text"
-                  className="w-full rounded-[10px] pl-9 pr-3.5 py-2 text-[13px] outline-none transition-all duration-200 focus:ring-1 bg-token-input border border-token-nested text-token-primary"
+                  className="w-full rounded-lg pl-9 pr-3.5 py-2 text-[13px] outline-none transition-all duration-200 focus:ring-1 bg-token-input border border-token-nested text-token-primary"
                   placeholder="搜索工作区、提示词、参考图..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -940,8 +549,6 @@ function CreateTransferDialog({
             {filteredLiteraryWs.length > 0 && (
               <DataSection
                 title="文学创作"
-                icon={<PenLine size={15} />}
-                iconColor="rgba(245, 158, 11, 0.9)"
                 count={filteredLiteraryWs.length}
                 selectedCount={filteredLiteraryWs.filter(w => selectedIds.has(`workspace:${w.id}`)).length}
                 onToggleAll={() => toggleAll(filteredLiteraryWs.map(w => `workspace:${w.id}`))}
@@ -961,8 +568,6 @@ function CreateTransferDialog({
             {filteredVisualWs.length > 0 && (
               <DataSection
                 title="视觉创作"
-                icon={<Palette size={15} />}
-                iconColor="rgba(99, 102, 241, 0.9)"
                 count={filteredVisualWs.length}
                 selectedCount={filteredVisualWs.filter(w => selectedIds.has(`workspace:${w.id}`)).length}
                 onToggleAll={() => toggleAll(filteredVisualWs.map(w => `workspace:${w.id}`))}
@@ -983,8 +588,6 @@ function CreateTransferDialog({
             {(filteredPrompts.length > 0 || filteredRefImages.length > 0) && (
               <DataSection
                 title="配置资源"
-                icon={<FileText size={15} />}
-                iconColor="rgba(34, 197, 94, 0.9)"
                 count={filteredPrompts.length + filteredRefImages.length}
                 selectedCount={
                   filteredPrompts.filter(p => selectedIds.has(`literary-prompt:${p.id}`)).length +
@@ -1052,156 +655,9 @@ function CreateTransferDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={
-        <div className="flex items-center gap-2">
-          <div
-            className="w-7 h-7 rounded-[7px] flex items-center justify-center"
-            style={{ background: 'rgba(99, 102, 241, 0.1)', border: '1px solid rgba(99, 102, 241, 0.2)' }}
-          >
-            <Send size={13} className="text-token-accent" />
-          </div>
-          <span>发起数据分享</span>
-        </div>
-      }
+      title="发起数据分享"
       content={content}
       maxWidth={640}
-    />
-  );
-}
-
-// =================== Transfer List Dialog ===================
-
-function TransferListDialog({
-  open,
-  onOpenChange,
-  initialDirection,
-  highlightId,
-  onStartShare,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  initialDirection: 'received' | 'sent';
-  highlightId: string | null;
-  onStartShare: () => void;
-}) {
-  const [tab, setTab] = useState<'received' | 'sent'>(initialDirection);
-  const [transfers, setTransfers] = useState<AccountDataTransfer[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(highlightId);
-
-  // Sync tab when dialog opens with a different direction
-  useEffect(() => {
-    if (open) setTab(initialDirection);
-  }, [open, initialDirection]);
-
-  // Auto-select highlight
-  useEffect(() => {
-    if (open && highlightId) setSelectedId(highlightId);
-  }, [open, highlightId]);
-
-  const fetchData = useCallback(async (dir: 'received' | 'sent') => {
-    setLoading(true);
-    const res = await listTransfers(dir);
-    if (res.success) setTransfers(res.data.items);
-    else setTransfers([]);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    fetchData(tab);
-  }, [open, tab, fetchData]);
-
-  const handleTabChange = (dir: 'received' | 'sent') => {
-    setTab(dir);
-    setSelectedId(null);
-  };
-
-  const handleAction = () => {
-    fetchData(tab);
-    setSelectedId(null);
-  };
-
-  const selected = transfers.find((t) => t.id === selectedId) ?? null;
-
-  const tabButton = (dir: 'received' | 'sent', icon: React.ReactNode, label: string) => (
-    <button
-      type="button"
-      className="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-[12px] font-medium transition-all duration-150"
-      style={{
-        background: tab === dir ? 'rgba(99, 102, 241, 0.12)' : 'transparent',
-        color: tab === dir ? 'var(--accent-gold)' : 'var(--text-muted)',
-        border: tab === dir ? '1px solid rgba(99, 102, 241, 0.2)' : '1px solid transparent',
-      }}
-      onClick={() => handleTabChange(dir)}
-    >
-      {icon}
-      {label}
-    </button>
-  );
-
-  const content = (
-    <div className="flex gap-4" style={{ height: '60vh' }}>
-      {/* Left: list */}
-      <div className="w-[280px] shrink-0 flex flex-col min-h-0">
-        <div className="flex items-center gap-1.5 mb-3">
-          {tabButton('received', <Inbox size={13} />, '收到的')}
-          {tabButton('sent', <ArrowUpRight size={13} />, '发出的')}
-        </div>
-        <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
-          {loading ? (
-            <>
-              <SkeletonCard />
-              <SkeletonCard />
-              <SkeletonCard />
-            </>
-          ) : transfers.length === 0 ? (
-            <EmptyState direction={tab} onStartShare={onStartShare} />
-          ) : (
-            transfers.map((t) => (
-              <TransferCard
-                key={t.id}
-                transfer={t}
-                direction={tab}
-                isActive={selectedId === t.id}
-                onClick={() => setSelectedId(t.id)}
-              />
-            ))
-          )}
-        </div>
-      </div>
-      {/* Right: detail */}
-      <div className="flex-1 min-h-0 min-w-0">
-        {selected ? (
-          <TransferDetail
-            transfer={selected}
-            direction={tab}
-            onAction={handleAction}
-          />
-        ) : (
-          <EmptyDetail />
-        )}
-      </div>
-    </div>
-  );
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={
-        <div className="flex items-center gap-2">
-          <div
-            className="w-7 h-7 rounded-[7px] flex items-center justify-center"
-            style={{ background: 'rgba(99, 102, 241, 0.1)', border: '1px solid rgba(99, 102, 241, 0.2)' }}
-          >
-            <Package size={13} className="text-token-accent" />
-          </div>
-          <span>分享记录</span>
-        </div>
-      }
-      content={content}
-      maxWidth={880}
     />
   );
 }
@@ -1210,8 +666,6 @@ function TransferListDialog({
 
 function DataSection({
   title,
-  icon,
-  iconColor,
   count,
   selectedCount,
   onToggleAll,
@@ -1219,8 +673,6 @@ function DataSection({
   grid,
 }: {
   title: string;
-  icon: React.ReactNode;
-  iconColor: string;
   count: number;
   selectedCount: number;
   onToggleAll: () => void;
@@ -1232,12 +684,6 @@ function DataSection({
     <section>
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-3">
-          <div
-            className="w-7 h-7 rounded-[7px] flex items-center justify-center"
-            style={{ background: `${iconColor}15`, border: `1px solid ${iconColor}25` }}
-          >
-            <span style={{ color: iconColor }}>{icon}</span>
-          </div>
           <span className="text-[13px] font-semibold text-token-primary">{title}</span>
           <span className="text-[11px] text-token-muted">
             {selectedCount > 0 ? `${selectedCount}/${count}` : count}
@@ -1245,7 +691,7 @@ function DataSection({
         </div>
         <button
           type="button"
-          className="text-[11px] px-2 py-0.5 rounded-[6px] transition-colors hover-bg-soft text-token-accent"
+          className="text-[11px] px-2 py-0.5 rounded transition-colors hover-bg-soft text-token-accent"
           onClick={onToggleAll}
         >
           {selectedCount === count ? '取消全选' : '全选'}
@@ -1304,11 +750,11 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
   if (isLiterary) {
     return (
       <label
-        className="group cursor-pointer block rounded-[12px] overflow-hidden transition-all duration-200"
+        className="group cursor-pointer block rounded-lg overflow-hidden transition-all duration-200"
         style={{
           background: 'var(--nested-block-bg)',
-          border: `1px solid ${checked ? 'rgba(99,102,241,0.5)' : 'var(--border-subtle)'}`,
-          boxShadow: checked ? '0 0 0 1px rgba(99,102,241,0.3), 0 2px 8px rgba(99,102,241,0.1)' : 'none',
+          border: `1px solid ${checked ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
+
         }}
       >
         <input type="checkbox" checked={checked} onChange={onChange} className="sr-only" />
@@ -1316,13 +762,13 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
           {/* Checkbox + Icon area */}
           <div className="shrink-0 w-10 flex flex-col items-center gap-1.5 py-3 pl-2.5">
             <div
-              className="w-[18px] h-[18px] rounded-[5px] flex items-center justify-center transition-all duration-150"
+              className="w-[18px] h-[18px] rounded flex items-center justify-center transition-all duration-150"
               style={{
-                background: checked ? 'rgba(99,102,241,0.9)' : 'transparent',
-                border: `1.5px solid ${checked ? 'rgba(99,102,241,0.9)' : 'var(--border-subtle)'}`,
+                background: checked ? 'var(--accent-primary-solid)' : 'transparent',
+                border: `1.5px solid ${checked ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
               }}
             >
-              {checked && <Check size={11} className="text-token-primary" />}
+              {checked && <Check size={11} style={{ color: '#fff' }} />}
             </div>
           </div>
 
@@ -1342,11 +788,11 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
             {/* Content preview */}
             {hasContentPreview && (
               <div
-                className="text-[11px] leading-[1.6] rounded-[8px] px-2.5 py-2"
+                className="text-[11px] leading-[1.6] rounded-md px-2.5 py-2"
                 style={{
                   color: 'var(--text-secondary)',
                   background: 'var(--nested-block-bg)',
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                   display: '-webkit-box',
                   WebkitLineClamp: 3,
                   WebkitBoxOrient: 'vertical',
@@ -1370,7 +816,7 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
             href={wsRoute}
             target="_blank"
             rel="noopener noreferrer"
-            className="shrink-0 w-7 h-7 mt-2.5 mr-2 rounded-[6px] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150"
+            className="shrink-0 w-7 h-7 mt-2.5 mr-2 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150"
             style={{ background: 'var(--nested-block-bg)', color: 'var(--text-secondary)' }}
             onClick={(e) => e.stopPropagation()}
             title="在新标签页打开"
@@ -1389,11 +835,11 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
 
       {/* Cover area */}
       <div
-        className="aspect-[4/3] w-full relative overflow-hidden rounded-[10px] transition-all duration-200"
+        className="aspect-[4/3] w-full relative overflow-hidden rounded-lg transition-all duration-200"
         style={{
           background: 'var(--nested-block-bg)',
-          border: `1px solid ${checked ? 'rgba(99,102,241,0.5)' : 'var(--border-subtle)'}`,
-          boxShadow: checked ? '0 0 0 1px rgba(99,102,241,0.3), 0 2px 8px rgba(99,102,241,0.1)' : 'none',
+          border: `1px solid ${checked ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
+
         }}
       >
         {hasCover && renderMosaic()}
@@ -1401,15 +847,15 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
         {/* Checkbox overlay - top left */}
         <div className="absolute top-2 left-2 z-10">
           <div
-            className="w-5 h-5 rounded-[5px] flex items-center justify-center transition-all duration-150"
+            className="w-5 h-5 rounded flex items-center justify-center transition-all duration-150"
             style={{
-              background: checked ? 'rgba(99,102,241,0.9)' : 'rgba(0,0,0,0.5)',
-              border: `1.5px solid ${checked ? 'rgba(99,102,241,0.9)' : 'var(--border-subtle)'}`,
+              background: checked ? 'var(--accent-primary-solid)' : 'rgba(0,0,0,0.5)',
+              border: `1.5px solid ${checked ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
               backdropFilter: 'blur(4px)',
               WebkitBackdropFilter: 'blur(4px)',
             }}
           >
-            {checked && <Check size={12} className="text-token-primary" />}
+            {checked && <Check size={12} style={{ color: '#fff' }} />}
           </div>
         </div>
 
@@ -1418,7 +864,7 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
           href={wsRoute}
           target="_blank"
           rel="noopener noreferrer"
-          className="absolute top-2 right-2 z-10 w-6 h-6 rounded-[6px] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150"
+          className="absolute top-2 right-2 z-10 w-6 h-6 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150"
           style={{ background: 'rgba(0,0,0,0.5)', color: 'rgba(255,255,255,0.8)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}
           onClick={(e) => e.stopPropagation()}
           title="在新标签页打开"
@@ -1429,7 +875,7 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
         {/* No-cover placeholder */}
         {!hasCover && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5">
-            <Layers size={22} style={{ color: 'rgba(99,102,241,0.25)' }} />
+            <Layers size={22} className="text-token-muted" />
             <span className="text-[10px] text-token-muted opacity-50">暂无图片</span>
           </div>
         )}
@@ -1472,21 +918,21 @@ function ConfigCheckItem({
 }) {
   return (
     <label
-      className="flex items-center gap-3 rounded-[10px] px-3 py-2.5 cursor-pointer transition-all duration-150"
+      className="flex items-center gap-3 rounded-lg px-3 py-2.5 cursor-pointer transition-all duration-150"
       style={{
-        background: checked ? 'rgba(99, 102, 241, 0.06)' : 'var(--bg-input)',
-        border: `1px solid ${checked ? 'rgba(99, 102, 241, 0.2)' : 'var(--nested-block-border)'}`,
+        background: checked ? 'var(--bg-card-hover)' : 'var(--bg-input)',
+        border: `1px solid ${checked ? 'var(--border-strong, var(--border-default))' : 'var(--nested-block-border)'}`,
       }}
     >
       <input type="checkbox" checked={checked} onChange={onChange} className="sr-only" />
       <div
-        className="shrink-0 w-5 h-5 rounded-[5px] flex items-center justify-center transition-all duration-150"
+        className="shrink-0 w-5 h-5 rounded flex items-center justify-center transition-all duration-150"
         style={{
-          background: checked ? 'rgba(99, 102, 241, 0.9)' : 'transparent',
-          border: `1.5px solid ${checked ? 'rgba(99, 102, 241, 0.9)' : 'var(--border-subtle)'}`,
+          background: checked ? 'var(--accent-primary-solid)' : 'transparent',
+          border: `1.5px solid ${checked ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
         }}
       >
-        {checked && <Check size={12} className="text-token-primary" />}
+        {checked && <Check size={12} style={{ color: '#fff' }} />}
       </div>
       {icon}
       <span className="flex-1 text-[13px] truncate text-token-primary">{label}</span>

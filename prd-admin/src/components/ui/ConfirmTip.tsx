@@ -48,7 +48,7 @@ export function ConfirmTip({
           side={side}
           align={align}
           sideOffset={10}
-          className="surface-popover z-50 min-w-[240px] rounded-[14px] p-3"
+          className="surface-popover z-50 min-w-[240px] rounded-xl p-3"
         >
           <div className="grid gap-2">
             <div className="text-sm font-semibold text-token-primary">

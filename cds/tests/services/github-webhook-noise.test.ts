@@ -25,10 +25,13 @@ describe('classifyWebhookNoise', () => {
     expect(classifyWebhookNoise('check_run', { action: 'rerequested' })).toEqual({ noise: false, reason: null });
   });
 
-  it('workflow_run 只有 completed 不是噪声', () => {
+  it('workflow_run 允许预构建进度回执，其它无关进度仍廉价确认', () => {
     expect(classifyWebhookNoise('workflow_run', { action: 'requested' }).noise).toBe(true);
     expect(classifyWebhookNoise('workflow_run', { action: 'in_progress' }).noise).toBe(true);
     expect(classifyWebhookNoise('workflow_run', { action: 'completed' }).noise).toBe(false);
+    const run = { status: 'in_progress', head_branch: 'feature', head_sha: 'a'.repeat(40) };
+    expect(classifyWebhookNoise('workflow_run', { action: 'in_progress', workflow_run: { ...run, path: '.github/workflows/branch-image.yml' } }).noise).toBe(false);
+    expect(classifyWebhookNoise('workflow_run', { action: 'in_progress', workflow_run: { ...run, path: '.github/workflows/ci.yml' } }).noise).toBe(true);
   });
 
   it('会触发动作的事件永远不是噪声', () => {

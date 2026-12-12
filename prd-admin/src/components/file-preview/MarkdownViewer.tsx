@@ -1,7 +1,5 @@
 import { useCallback, useMemo, useRef, useState, memo, type ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
@@ -108,9 +106,9 @@ const docSanitizeSchema = {
 // 正文渲染的插件链是 SSOT：任何「正文里的某种写法能不能活到渲染」的断言都必须走这两个常量，
 // 测试里另抄一条链就会与真实渲染漂移（predicate-and-wiring-discipline.md 形状 3）。
 // 划词就地 diff 的 <ins>/<del> 标记正是靠 rehypeRaw + 这份 sanitize 白名单活下来的。
-export const DOC_REMARK_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] =
-  [remarkGfm, remarkBreaks, remarkMath];
-export const DOC_REHYPE_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['rehypePlugins'] =
+export const DOC_REMARK_PLUGINS: React.ComponentProps<typeof Markdown>['remarkPlugins'] =
+  [remarkMath];
+export const DOC_REHYPE_PLUGINS: React.ComponentProps<typeof Markdown>['rehypePlugins'] =
   [rehypeRaw, [rehypeSanitize, docSanitizeSchema], rehypeKatex];
 
 /**
@@ -203,7 +201,7 @@ function MarkdownViewerBase({ content, compact = false }: {
   ctx.current.imageIndexBySrc = imageIndexBySrc;
   ctx.current.theme = theme;
 
-  const components = useMemo<React.ComponentProps<typeof ReactMarkdown>['components']>(() => {
+  const components = useMemo<React.ComponentProps<typeof Markdown>['components']>(() => {
       const mkHeading =
       (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') => ({ children }: { children?: React.ReactNode }) => {
         // childrenToText 拿到的是渲染后纯文本（HTML 标签已成元素、实体已解码），
@@ -236,7 +234,11 @@ function MarkdownViewerBase({ content, compact = false }: {
             h5: mkHeading('h5'),
             h6: mkHeading('h6'),
             p: ({ children }) => <p className="my-3.5 whitespace-pre-wrap break-words" style={{ color: 'var(--text-secondary, var(--text-secondary))' }}>{children}</p>,
-            a: ({ href, children }) => {
+            a: ({ href, id, node, children }) => {
+              const name = node?.properties.name;
+              const anchor = { id, name: typeof name === 'string' ? name : undefined };
+              // 保留净化器处理过的文档锚点，例如 <a id="case-001"></a>。
+              if (!href && (id || anchor.name)) return <a {...anchor}>{children}</a>;
               // 双链 [[xxx]] → #wikilink/ hash 锚（preprocessWikilinks 转出）。
               // 必须放在通用 # 锚点分支之前，否则会被当成 in-page anchor 处理。
               if (href && href.startsWith('#wikilink/')) {
@@ -246,7 +248,7 @@ function MarkdownViewerBase({ content, compact = false }: {
                 const exists = cached !== null;
                 return (
                   <a
-                    href={href}
+                    {...anchor} href={href}
                     className={exists ? 'wikilink-anchor' : 'wikilink-anchor wikilink-broken'}
                     data-wikilink={title}
                     style={{
@@ -282,7 +284,7 @@ function MarkdownViewerBase({ content, compact = false }: {
               // 锚点 → SPA 内 scroll，不新开标签页
               if (href && href.startsWith('#')) {
                 return (
-                  <a href={href} className="underline underline-offset-2" style={{ color: 'rgba(96,165,250,0.9)' }}
+                  <a {...anchor} href={href} className="underline underline-offset-2" style={{ color: 'var(--accent-fg-blue)' }}
                     onClick={(e) => {
                       e.preventDefault();
                       const id = decodeURIComponent(href.slice(1));
@@ -293,7 +295,7 @@ function MarkdownViewerBase({ content, compact = false }: {
                   </a>
                 );
               }
-              return <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2" style={{ color: 'rgba(96,165,250,0.9)' }}>{children}</a>;
+              return <a {...anchor} href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2" style={{ color: 'var(--accent-fg-blue)' }}>{children}</a>;
             },
             ul: ({ children, className }) => {
               const isTaskList = className?.includes('contains-task-list');
@@ -310,7 +312,7 @@ function MarkdownViewerBase({ content, compact = false }: {
             },
             blockquote: ({ children }) => (
               <blockquote
-                className="my-4 pl-4 pr-3 py-2 rounded-r-[6px]"
+                className="my-4 pl-4 pr-3 py-2 rounded-r"
                 style={{
                   borderLeft: '3px solid var(--accent-primary, var(--accent-gold))',
                   background: 'var(--bg-input-hover)',
@@ -321,13 +323,6 @@ function MarkdownViewerBase({ content, compact = false }: {
                 {children}
               </blockquote>
             ),
-            table: ({ children }) => (
-              <div className="my-4 overflow-x-auto rounded-lg" style={{ border: '1px solid var(--border-subtle)' }}>
-                <table className="w-full text-[12px]">{children}</table>
-              </div>
-            ),
-            th: ({ children }) => <th className="px-3 py-2 text-left font-semibold bg-token-nested border-b border-b-token-subtle" style={{ color: 'var(--text-primary)' }}>{children}</th>,
-            td: ({ children }) => <td className="px-3 py-1.5 border-b border-b-token-subtle" style={{ color: 'var(--text-secondary)' }}>{children}</td>,
             code: ({ className, children, ...props }) => {
               const match = /language-(\w+)/.exec(className || '');
               const text = String(children ?? '').replace(/\n$/, '');
@@ -352,7 +347,7 @@ function MarkdownViewerBase({ content, compact = false }: {
                       language={match[1]}
                       PreTag="div"
                       customStyle={{
-                        margin: 0, borderRadius: '10px', fontSize: '12px',
+                        margin: 0, borderRadius: 'var(--radius-control)', fontSize: '12px',
                         background: 'var(--code-block-bg)', border: '1px solid var(--code-block-border)',
                       }}
                     >
@@ -365,7 +360,7 @@ function MarkdownViewerBase({ content, compact = false }: {
               return (
                 <CodeBlockShell text={text}>
                 <pre
-                  style={{ margin: 0, padding: '14px 16px', borderRadius: '10px', fontSize: '12px', lineHeight: 1.6, background: 'var(--code-block-bg)', border: '1px solid var(--code-block-border)', color: 'var(--code-block-text)', fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace", whiteSpace: 'pre', overflowX: 'auto' }}
+                  style={{ margin: 0, padding: '14px 16px', borderRadius: 'var(--radius-control)', fontSize: '12px', lineHeight: 1.6, background: 'var(--code-block-bg)', border: '1px solid var(--code-block-border)', color: 'var(--code-block-text)', fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace", whiteSpace: 'pre', overflowX: 'auto' }}
                 >
                   {text}
                 </pre>
@@ -414,13 +409,13 @@ function MarkdownViewerBase({ content, compact = false }: {
         WebkitUserSelect: 'text',
       }}
     >
-      <ReactMarkdown
+      <Markdown
         remarkPlugins={DOC_REMARK_PLUGINS}
         rehypePlugins={DOC_REHYPE_PLUGINS}
         components={components}
       >
         {body}
-      </ReactMarkdown>
+      </Markdown>
       {lightboxIdx !== null && imageList.length > 0 && (
         <ImageLightbox
           images={imageList.map((i) => i.src)}

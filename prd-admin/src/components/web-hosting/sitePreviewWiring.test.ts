@@ -102,12 +102,13 @@ describe('网页微调与版本入口接线', () => {
     expect(card).toContain("label: '帮我修改'");
     expect(card).toContain('onClick: args.onAiEdit');
     expect(card).not.toContain('data-site-version-actions');
-    expect(source).toContain('onEditInWorkbench={() => openSiteEditor(commentSite)}');
+    expect(source).not.toContain('onEditInWorkbench');
   });
 
-  it('预览页的「帮我修改」打开生成工作台，修改不再挤进预览侧栏', () => {
+  it('网页详情里不能修改网页：没有「帮我修改」，也没有修改侧栏', () => {
     const source = read('components/web-hosting/SitePreviewModal.tsx');
-    expect(source).toContain('onClick={onEditInWorkbench}');
+    expect(source).not.toContain('帮我修改');
+    expect(source).not.toContain('onEditInWorkbench');
     expect(source).not.toContain('SiteEditPanel');
     expect(source).not.toContain("setRightPanel('edit')");
   });

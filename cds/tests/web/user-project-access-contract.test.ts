@@ -3,8 +3,9 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, it, expect } from 'vitest';
-import { AppRail, canManageSystemSettings, canShowProjectActions, canUseConsolePreview, ConsoleAuthContext, OwnerConsoleRoute, PaletteHint } from '../../web/src/components/layout/AppShell';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { AppRail, canManageSystemSettings, canShowProjectActions, canUseConsolePreview, ConsoleAuthContext, OwnerConsoleRoute, PaletteHint, useCanManageConsole, useCanShowProjectActions } from '../../web/src/components/layout/AppShell';
+import { readProjectActionsContour, rememberProjectActionsContour } from '../../web/src/lib/projectActionsContour';
 import { settingsTabForViewer } from '../../web/src/pages/CdsSettingsPage';
 import { ExtraServicesPanel } from '../../web/src/components/branch/ExtraServicesPanel';
 import { VariablesPanel, SettingsPanel, availableDrawerLogModes } from '../../web/src/components/BranchDetailDrawer';
@@ -41,8 +42,12 @@ describe('human project access UI wiring', () => {
   it('loads project capability before polling owner-only maintenance and import APIs', () => {
     const refresh = list.slice(list.indexOf('const refresh = useCallback'), list.indexOf('// 暂停 / 恢复一个项目。'));
     expect(refresh).toContain('const projectsRes = await apiRequest<ProjectsResponse>');
-    expect(refresh).toMatch(/const legacyRes = canManageProjects\s*\?/);
-    expect(refresh).toMatch(/if \(canManageProjects\) void loadPendingImports\(\);/);
+    const ready = refresh.indexOf("status: 'ok'");
+    const ownerGuard = refresh.indexOf('if (!canManageProjects) return;');
+    expect(ready).toBeGreaterThan(-1);
+    expect(ownerGuard).toBeGreaterThan(ready);
+    expect(refresh.indexOf("await apiRequest<LegacyCleanupStatus>('/api/legacy-cleanup/status')")).toBeGreaterThan(ownerGuard);
+    expect(refresh.indexOf('void loadPendingImports();')).toBeGreaterThan(ownerGuard);
     expect(list).toContain('open={canManageProjects && pendingImportOpen}');
     expect(list).toContain('{canManageProjects ? <CreateProjectDialog');
   });
@@ -102,9 +107,15 @@ describe('human project access UI wiring', () => {
   });
   it('opens the global activity stream only after the owner capability is confirmed', () => {
     const branches = read('pages/BranchListPage.tsx');
-    const effect = branches.slice(branches.lastIndexOf('useEffect(() => {', branches.indexOf("new EventSource(apiUrl('/api/activity-stream'))")));
-    expect(effect).toMatch(/if \(!canManageConsole\) return;\s*const source = new EventSource/);
-    expect(effect.slice(0, effect.indexOf('const branches ='))).toContain('}, [canManageConsole]);');
+    const activity = branches.indexOf("observeExperienceStream(apiUrl('/api/activity-stream'))");
+    expect(activity).toBeGreaterThan(-1);
+    const effect = branches.slice(branches.lastIndexOf('useEffect(() => {', activity), branches.indexOf('const branches =', activity));
+    expect(effect).toMatch(/if \(!canManageConsole\) return;\s*const diagnostics = observeExperienceStream/);
+    expect(effect).toContain('const source = new EventSource(diagnostics.url);');
+    expect(effect).toContain('}, [canManageConsole, combineActivity, separateActivity, pauseStream, acceptActivity]);');
+    expect(branches).toContain('const combineActivity = http1 && canManageConsole && Boolean(projectId)');
+    expect(branches).toContain("const query = combineActivity ? '&activity=1' : ''");
+    expect(branches).toContain('activityConfirmed = combineActivity && data.activity === true');
   });
   it('passes the owner capability through stable card handlers to the cooling editor entry and mount', () => {
     const branches = read('pages/BranchListPage.tsx');
@@ -292,5 +303,33 @@ describe('项目管理等待轮廓不等同于系统所有者', () => {
     const sso = { enabled: true, mode: 'sso', user: { isSystemOwner: false } };
     expect(canShowProjectActions(sso)).toBe(true);
     expect(canManageSystemSettings(sso)).toBe(false);
+  });
+
+  describe('身份返回前沿用本浏览器上次确认的轮廓', () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const stubStorage = () => {
+      const store = new Map<string, string>();
+      vi.stubGlobal('window', { localStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value); } } });
+    };
+    const Probe = () => createElement('i', null, `${useCanShowProjectActions()}/${useCanManageConsole()}`);
+    const render = (status: Parameters<typeof canManageSystemSettings>[0], pending: boolean) => renderToStaticMarkup(
+      createElement(ConsoleAuthContext.Provider, { value: { status, pending, retry() {} } }, createElement(Probe)));
+
+    it('只影响等待中的占位，不授予管理能力，身份到达或失败后立即以结果为准', () => {
+      stubStorage();
+      expect(render(null, true)).toBe('<i>false/false</i>');
+      rememberProjectActionsContour(true);
+      expect(render(null, true)).toBe('<i>true/false</i>');
+      expect(render(null, false)).toBe('<i>false/false</i>');
+      expect(render({ enabled: true, user: { isSystemOwner: false } }, false)).toBe('<i>false/false</i>');
+      rememberProjectActionsContour(false);
+      expect(render(null, true)).toBe('<i>false/false</i>');
+    });
+
+    it('浏览器禁用存储时按未知身份处理', () => {
+      vi.stubGlobal('window', { get localStorage() { throw new Error('denied'); } });
+      expect(() => rememberProjectActionsContour(true)).not.toThrow();
+      expect(readProjectActionsContour()).toBe(false);
+    });
   });
 });

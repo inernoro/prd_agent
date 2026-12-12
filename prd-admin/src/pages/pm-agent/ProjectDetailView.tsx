@@ -32,7 +32,7 @@ import { ClosureReportPanel } from './ClosureReportPanel';
 import { HealthDiagnosisPanel } from './HealthDiagnosisPanel';
 import { EvaluatePanel } from './EvaluatePanel';
 import { TaskDetailDrawer } from './TaskDetailDrawer';
-import { PROJECT_TYPE_REGISTRY, LIFECYCLE_REGISTRY, TASK_STATUS_REGISTRY, PRIORITY_REGISTRY, GRADE_REGISTRY, progressColor, PM_ACCENT } from './pmConstants';
+import { PROJECT_TYPE_REGISTRY, LIFECYCLE_REGISTRY, TASK_STATUS_REGISTRY, PRIORITY_REGISTRY, GRADE_REGISTRY, progressColor } from './pmConstants';
 
 type ViewTab = 'goals' | 'milestones' | 'tasks' | 'decisions' | 'risks' | 'report' | 'library' | 'members' | 'stakeholders';
 type LibraryTab = 'weekly' | 'meetings' | 'knowledge' | 'briefings';
@@ -298,9 +298,8 @@ export function ProjectDetailPage() {
       items={TABS}
       active={tab}
       onSelect={setTab}
-      accent={PM_ACCENT}
     >
-    <div className="flex-1 flex flex-col gap-3 min-h-0 p-5 pa-accent-blue">
+    <div className="flex-1 flex flex-col gap-3 min-h-0 p-5">
       {/* 项目头部（精简：标题 + 徽章 + 关键信息，低频操作收进「更多操作」） */}
       <div className="shrink-0">
         <div className="flex items-start gap-3 flex-wrap">

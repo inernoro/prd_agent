@@ -1,20 +1,14 @@
 /* 工程规划 V1：页头两行 + 时间线。只用 planning.css 的 --ep-* 主题变量，浅色和深色自动跟随。 */
 
 /* ── 页头第一行：标题、项目、层级、动作。沿用正式页的网格（.ep-workspace .ep-workhead），多一列放层级；两层高度一样 ── */
-.ep-workspace .ep-workhead--v1 { grid-template-columns: auto minmax(110px, 160px) auto minmax(0, 1fr); height: 42px; min-height: 42px; }
-.ep-workhead--v1 > * { min-width: 0; }
-.ep-workhead--v1 .ep-level-tabs { align-self: center; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--ep-line); border-radius: 9px; background: var(--ep-soft); }
 .ep-workhead--v1 .ep-level-tabs button { display: inline-flex; align-items: center; gap: 6px; min-height: 0; height: 28px; padding: 0 11px; border: 0; border-radius: 7px; color: var(--ep-muted); font-size: 13px; white-space: nowrap; }
 .ep-workhead--v1 .ep-level-tabs button[aria-current="true"] { background: var(--ep-panel); color: var(--ep-fg); font-weight: 650; box-shadow: 0 0 0 1px var(--ep-line); }
 .ep-workhead--v1 .ep-level-tabs small { font-size: 11.5px; color: var(--ep-muted); font-weight: 500; }
-.ep-workhead--v1 .ep-page-actions { flex-wrap: nowrap; width: 100%; margin-left: 0; }
 .ep-workhead--v1 .ep-page-actions > :not(.ep-query-trigger), .ep-workhead--v1 .ep-new > summary { flex: none; white-space: nowrap; }
 .ep-workhead--v1 .ep-page-actions .ep-query-trigger { flex: 0 1 200px; min-width: 34px; overflow: hidden; }
 @media (max-width: 1100px) { .ep-workhead--v1 .ep-level-tabs small { display: none; } }
 
 /* ── 页头第二行：一句因果 + 视图标签。沿用正式工具行的样式（底线、无底色），两层一样高 ── */
-.ep-workspace .ep-contextbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 42px; min-width: 0;
-  padding: 0; border-bottom: 1px solid var(--ep-line); }
 .ep-cause { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; margin: 0; font-size: 13px; color: var(--ep-fg); }
 .ep-cause > svg { width: 15px; height: 15px; flex: none; }
 .ep-cause[data-tone="bad"] > svg { color: var(--ep-danger); }
@@ -38,13 +32,10 @@
 .ep-cause-more li[data-tone="warn"] button::before { background: var(--ep-warn); }
 .ep-cause-more li button:hover { background: var(--ep-soft); }
 .ep-contextbar .ep-tabs { flex: none; }
-.ep-debt-scope { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .ep-debt-scope .ep-branch-picker { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ep-muted); white-space: nowrap; }
 .ep-debt-scope .ep-branch-picker select { height: 31px; min-height: 31px; max-width: 360px; padding: 3px 25px 3px 9px; color: var(--ep-fg); }
 
 /* ── 时间线 ── */
-.pt { display: grid; gap: 10px; min-width: 0; }
-.pt-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-height: 32px; }
 .pt-segment { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--ep-line); border-radius: 8px; background: var(--ep-soft); }
 .pt-segment button { height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12.5px; color: var(--ep-muted); }
 .pt-segment button[aria-pressed="true"] { background: var(--ep-panel); color: var(--ep-fg); font-weight: 650; box-shadow: 0 0 0 1px var(--ep-line); }
@@ -167,14 +158,9 @@
 }
 /* 手机：沿用正式页的两列网格——第一行标题和项目，第二行层级（占满），第三行动作；第二行先因果后视图 */
 @media (max-width: 680px) {
-  .ep-workspace .ep-workhead--v1 { height: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-  .ep-workhead--v1 .ep-project-picker { flex: 1 1 0; min-width: 0; max-width: none; }
-  .ep-workhead--v1 .ep-level-tabs { flex: 1 1 100%; }
   .ep-workhead--v1 .ep-level-tabs button { flex: 1; justify-content: center; }
   .ep-workhead--v1 .ep-level-tabs small { display: inline; }
-  .ep-workspace .ep-workhead--v1 .ep-page-actions { flex: 1 1 100%; justify-content: start; }
   .ep-workspace .ep-workhead--v1 .ep-page-actions .ep-query-trigger { flex: 1 1 0; min-width: 0; }
-  .ep-workspace .ep-contextbar { height: auto; flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 0 8px; }
   .ep-cause { align-items: flex-start; flex-wrap: wrap; }
   .ep-cause > svg { margin-top: 2px; }
   .ep-cause-main { white-space: normal; flex: 1 1 0; }

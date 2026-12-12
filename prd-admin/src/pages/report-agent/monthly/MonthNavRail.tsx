@@ -119,7 +119,7 @@ export function MonthNavRail({
 
   return (
     <aside
-      className="flex-none flex flex-col min-h-0 surface rounded-2xl overflow-hidden w-full lg:w-[280px]"
+      className="flex-none flex flex-col min-h-0 overflow-hidden w-full lg:w-[280px]"
       style={{ border: '1px solid var(--border-primary)' }}
       data-testid="month-nav-rail"
     >

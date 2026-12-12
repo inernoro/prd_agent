@@ -1,3 +1,4 @@
+import { Button } from '@/components/design/Button';
 import { useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MapPin, GraduationCap, BookOpen, Sparkles, Bell } from 'lucide-react';
@@ -7,6 +8,7 @@ import { useDailyTipsStore } from '@/stores/dailyTipsStore';
 import { writeSpotlightPayload } from '@/components/daily-tips/TipsRotator';
 import type { DailyTip, TutorialProgressItem, TutorialCategory } from '@/services/real/dailyTips';
 import { trackTip } from '@/services/real/dailyTips';
+import { isEditorPageGuide } from '@/components/daily-tips/pageGuideMatch';
 import { difficultyMeta } from '@/components/daily-tips/difficultyMeta';
 
 /**
@@ -60,6 +62,10 @@ export default function LearningCenterPage() {
   const levelPct = maxed ? 100 : Math.round(((xp - levelFloorXp) / (nextLevelXp - levelFloorXp)) * 100);
 
   function start(item: TutorialProgressItem) {
+    if (isEditorPageGuide(item.sourceId)) {
+      navigate(item.actionUrl);
+      return;
+    }
     void trackTip(item.tipId, 'clicked');
     const tipLike: DailyTip = {
       id: item.tipId,
@@ -74,7 +80,9 @@ export default function LearningCenterPage() {
       version: item.version,
     };
     writeSpotlightPayload(tipLike);
-    navigate(item.actionUrl);
+    // 从学习中心主动开讲时，直接进入资产库，避免最近交付或自动教程抢占当前引导。
+    const url = item.autoAction?.steps?.[0]?.navigateTo ?? item.actionUrl;
+    navigate(url, item.actionUrl === '/web-pages' ? { state: { webPagesEntry: 'tutorial' } } : undefined);
   }
 
   return (
@@ -88,8 +96,7 @@ export default function LearningCenterPage() {
           <div className="flex flex-col gap-5 pb-6">
             {/* 掌握度 + 等级总览 */}
             <div
-              className="rounded-2xl p-5 flex items-center gap-5 flex-wrap border border-token-subtle"
-              style={{ background: 'var(--bg-card, #1E1F20)' }}
+              className="flex flex-wrap items-center gap-5 px-1 py-2"
             >
               <MasteryRing pct={pct} complete={complete} />
               <div className="min-w-0 flex-1" style={{ minWidth: 220 }}>
@@ -106,16 +113,15 @@ export default function LearningCenterPage() {
 
               {/* 等级 / 经验:完成越多经验越多 */}
               <div
-                className="flex flex-col gap-2 border-l border-l-token-subtle"
+                className="flex flex-col gap-2"
                 style={{ minWidth: 200, paddingLeft: 16 }}
               >
                 <div className="flex items-baseline gap-2">
                   <span
                     className="inline-flex items-center justify-center font-bold"
                     style={{
-                      minWidth: 30, height: 30, padding: '0 8px', borderRadius: 8, fontSize: 13,
-                      background: 'linear-gradient(135deg, rgba(168,85,247,0.28), rgba(99,102,241,0.20))',
-                      border: '1px solid rgba(196,181,253,0.4)', color: 'var(--accent-fg-violet)',
+                      minWidth: 30, height: 30, padding: '0 8px', borderRadius: 'var(--radius-item)', fontSize: 13,
+                      background: 'var(--nested-block-bg)', color: 'var(--text-primary)',
                     }}
                   >
                     Lv.{level}
@@ -127,7 +133,7 @@ export default function LearningCenterPage() {
                   <div
                     style={{
                       width: `${levelPct}%`, height: '100%', borderRadius: 999,
-                      background: maxed ? '#34d399' : 'linear-gradient(90deg, #a78bfa, #818cf8)',
+                      background: maxed ? 'var(--accent-fg-success)' : 'var(--accent-primary)',
                       transition: 'width 600ms cubic-bezier(.4,0,.2,1)',
                     }}
                   />
@@ -147,7 +153,7 @@ export default function LearningCenterPage() {
               return (
                 <section key={cat} className="flex flex-col gap-3">
                   <div className="flex items-center gap-2">
-                    <Icon size={15} className="text-[color:var(--accent-fg-blue)]" />
+                    <Icon size={15} className="text-token-muted" />
                     <span className="text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                       {meta.label}
                     </span>
@@ -186,19 +192,13 @@ function MasteryRing({ pct, complete }: { pct: number; complete: boolean }) {
   return (
     <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
       <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
-        <defs>
-          <linearGradient id="masteryRingGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#a78bfa" />
-            <stop offset="100%" stopColor="#818cf8" />
-          </linearGradient>
-        </defs>
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--nested-block-bg)" strokeWidth={stroke} />
         <circle
           cx={size / 2}
           cy={size / 2}
           r={r}
           fill="none"
-          stroke={complete ? '#34d399' : 'url(#masteryRingGrad)'}
+          stroke={complete ? 'var(--accent-fg-success)' : 'var(--accent-primary)'}
           strokeWidth={stroke}
           strokeLinecap="round"
           strokeDasharray={circ}
@@ -216,12 +216,12 @@ function MasteryRing({ pct, complete }: { pct: number; complete: boolean }) {
 }
 
 function TutorialCard({ item, onStart }: { item: TutorialProgressItem; onStart: () => void }) {
+  const editorGuide = isEditorPageGuide(item.sourceId);
   const mins = estMinutes(item.steps);
   const diff = difficultyMeta(item.difficulty);
   return (
     <div
-      className="rounded-xl p-4 flex flex-col gap-2.5 border border-token-subtle"
-      style={{ background: 'var(--bg-card, #1E1F20)', borderLeft: `3px solid ${item.learned ? 'rgba(52,211,153,0.85)' : 'rgba(167,139,250,0.95)'}` }}
+      className="flex flex-col gap-2.5 rounded-xl bg-token-nested p-4"
     >
       <div className="flex items-start gap-2">
         <span className="text-[13.5px] font-semibold flex-1 min-w-0" style={{ color: 'var(--text-primary)', lineHeight: 1.4 }}>
@@ -245,26 +245,16 @@ function TutorialCard({ item, onStart }: { item: TutorialProgressItem; onStart: 
       </div>
       {item.body && (
         <p className="text-[11.5px] leading-relaxed line-clamp-2" style={{ color: 'var(--text-muted)' }}>
-          {item.body}
+          {editorGuide ? '打开一个作品，在编辑器里点「本页教程」。' : item.body}
         </p>
       )}
       <div className="flex items-center justify-between gap-2 mt-1">
         <span className="text-[10.5px] font-mono" style={{ color: 'var(--text-muted)' }}>
           {item.steps} 步 · 约 {mins} 分钟 · {item.learned ? `已得 +${item.xpReward}` : `+${item.xpReward}`} 经验
         </span>
-        <button
-          type="button"
-          onClick={onStart}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer"
-          style={{
-            border: '1px solid rgba(167,139,250,0.4)',
-            background: 'linear-gradient(135deg, rgba(168,85,247,0.22), rgba(99,102,241,0.16))',
-            color: 'var(--accent-fg-violet)',
-          }}
-        >
-          <MapPin size={12} />
-          {item.learned ? '重看一遍' : '跟我做'}
-        </button>
+        <Button size="sm" variant={item.learned ? 'ghost' : 'secondary'} onClick={onStart}>
+          {editorGuide ? '去作品列表' : item.learned ? '重看一遍' : '跟我做'}
+        </Button>
       </div>
     </div>
   );

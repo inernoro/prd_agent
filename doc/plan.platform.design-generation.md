@@ -6,6 +6,8 @@
 **谁该读**：产品负责人、网页托管与知识库负责人、HTML PPT 负责人、CDS 与 Agent 运行时负责人。
 **读完能做什么**：判断四个 MVP 是否真正共用同一条数据链、哪些执行器已可用，以及离可发布还差什么。
 
+> 2026-12-04 起，网页 PPT 的入口与后台已删除。下文与 PPT 有关的行只作历史记录，不再推进。
+
 ---
 
 ## 实时状态板
@@ -208,5 +210,4 @@
 
 - [知识驱动设计生成体系](./design.platform.design-generation.md)
 - [网页托管与分享](./design.web-hosting.md)
-- [MD 转 PPT 对话工作台收尾](./plan.md-to-ppt.chat-redesign.md)
 - [知识库技术债务台账](https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.knowledge-base.md)

@@ -1,5 +1,6 @@
 import type { Theme } from '@/lib/theme';
-import { marked } from 'marked';
+import { renderMarkdownDocument } from './markdown';
+import markdownTableStyles from './markdown-table.css?inline';
 
 const decodeCodePoint = (entity: string, value: string, radix: number) => {
   const codePoint = Number.parseInt(value, radix);
@@ -82,7 +83,7 @@ document.addEventListener('click', function (event) {
  * iframe；外部链接和找不到目标的链接继续保留浏览器默认行为。
  */
 export function buildMarkdownReportDocument(markdown: string, theme: Theme): string {
-  const parsed = addHeadingIdsToReportHtml(marked.parse(markdown, { async: false }) as string);
+  const parsed = addHeadingIdsToReportHtml(renderMarkdownDocument(markdown));
   const linkColor = theme === 'dark' ? '#60a5fa' : '#2563eb';
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>
     :root { color-scheme: ${theme}; }
@@ -93,5 +94,6 @@ export function buildMarkdownReportDocument(markdown: string, theme: Theme): str
     table { border-collapse: collapse; } th, td { border: 1px solid rgba(127,127,127,0.3); padding: 0.375rem 0.625rem; }
     img { max-width: 100%; height: auto; }
     a { color: ${linkColor}; }
+    ${markdownTableStyles}
   </style>${INTERNAL_ANCHOR_SCRIPT}</head><body>${parsed}</body></html>`;
 }

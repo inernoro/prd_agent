@@ -263,7 +263,7 @@ export function getUnifiedNavCatalog(opts: {
 export const DEFAULT_NAV_ORDER: readonly string[] = [
   'ai-toolbox', 'executive',
   NAV_DIVIDER_KEY,
-  'marketplace', 'my-assets', 'web-pages', 'document-store', 'emergence',
+  'marketplace', 'my-assets', 'web-pages', 'videos', 'document-store', 'emergence',
   NAV_DIVIDER_KEY,
   'users', 'settings',
 ];

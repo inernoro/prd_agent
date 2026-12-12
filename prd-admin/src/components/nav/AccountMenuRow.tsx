@@ -14,7 +14,7 @@ import type { ReactNode } from 'react';
 
 /** 桌面菜单行（Radix DropdownMenu.Item 的 className）：高亮态随键盘导航，不只靠鼠标悬停 */
 export const ACCOUNT_MENU_ROW_CLASS =
-  'flex h-8 items-center gap-2.5 rounded-[8px] px-2.5 cursor-pointer outline-none transition-colors hover-bg-soft data-[highlighted]:bg-[var(--bg-input-hover)] data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50';
+  'flex h-8 items-center gap-2.5 rounded-md px-2.5 cursor-pointer outline-none transition-colors hover-bg-soft data-[highlighted]:bg-[var(--bg-input-hover)] data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50';
 
 /** 手机抽屉行：同一外观，保留 44px 触控高度 */
 export const ACCOUNT_MENU_ROW_TOUCH_CLASS =

@@ -145,7 +145,6 @@ public sealed class TaskAdmissionIntegrationTests : IAsyncLifetime
     [DesignScopeMongoTheory]
     [InlineData("PrdAgent.Api.Controllers.Api.ImageMasterController", "GenerateArticleMarkers", AppCallerRegistry.LiteraryAgent.Content.Chat)]
     [InlineData("PrdAgent.Api.Controllers.Api.ImageMasterController", "DrawingBoardChat", AppCallerRegistry.VisualAgent.DrawingBoard.Chat)]
-    [InlineData("PrdAgent.Api.Controllers.Api.MdToPptController", "CreateTemplate", AppCallerRegistry.MdToPptAgent.Template.Extract)]
     [InlineData("PrdAgent.Api.Controllers.IntentController", "SuggestGroupName", AppCallerRegistry.Desktop.GroupName.SuggestIntent)]
     [InlineData("PrdAgent.Api.Controllers.Api.PrReviewController", "StreamSummary", AppCallerRegistry.PrReview.Summary.Chat)]
     [InlineData("PrdAgent.Api.Controllers.Api.PrReviewController", "StreamAlignment", AppCallerRegistry.PrReview.Alignment.Chat)]

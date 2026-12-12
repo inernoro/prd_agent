@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowUpRight, Check, CornerDownLeft, Eye, EyeOff, RotateCcw,
 import type { HostedAnnotations, AnnotationRect } from './useHostedAnnotations';
 import type { HostedSiteCommentDto } from '@/services/real/webPages';
 import { ReviewCommentAvatar } from './ReviewReaderChrome';
-import { annotationPreviewText } from './annotationPreviewText';
+import { HostedCommentMarkdown } from './HostedCommentMarkdown';
 import { placeAnnotationBubble, placeAnnotationRail } from './annotationBubblePlacement';
 import { clamp as clampRail, connectCard, layoutCards, railMotion, routeWheel } from './annotationRailLayout';
 import '@/styles/hosted-review-margin.css';
@@ -81,7 +81,7 @@ export function AnnotationBubble({ annotations, hidden = false }: { annotations:
     const format = annotations.dualColumn ? marginDateFormat : dateFormat;
     return new Map(annotations.threads.filter(thread => thread.anchor && !thread.parentId).map(thread => {
       const time = Date.parse(thread.createdAt);
-      return [thread.id, { thread, number: ++number, excerpt: annotationPreviewText(thread.content), time: Number.isFinite(time) ? format.format(time) : '' }];
+      return [thread.id, { thread, number: ++number, time: Number.isFinite(time) ? format.format(time) : '' }];
     }));
   }, [annotations.threads, annotations.dualColumn]);
   const visible = !hidden && !annotations.enabled && !annotations.draftAnchor && annotations.displayMode === 'bubble' && indexed.size > 0;
@@ -277,7 +277,7 @@ export function AnnotationBubble({ annotations, hidden = false }: { annotations:
     {selectionAction}
     {docked && <section ref={dock} className="annotation-mobile-dock" aria-label="页边批注">
       <div className="annotation-dock-list" hidden={activeInDock}>
-        {entries.map(({ item, thread, number, excerpt }) => <button type="button" key={item.id} data-annotation-number={number}
+        {entries.map(({ item, thread, number }) => <button type="button" key={item.id} data-annotation-number={number}
           data-pen={annotations.penHues?.[item.id]} style={{ '--annotation-pen': annotations.penHues?.[item.id] } as CSSProperties}
           className="annotation-dock-preview" aria-label={`展开批注气泡 ${number}`} aria-describedby={`${summaryId}-${number}`}
           onClick={event => {
@@ -285,7 +285,7 @@ export function AnnotationBubble({ annotations, hidden = false }: { annotations:
             if (!event.detail) requestAnimationFrame(() => canvas.current?.querySelector<HTMLButtonElement>('[data-annotation-dock-back]')?.focus({ preventScroll: true }));
           }}>
           <span className="annotation-dock-author"><span className="annotation-chat-number">{number}</span><strong>{thread.authorName}</strong></span>
-          <span id={`${summaryId}-${number}`} className="annotation-dock-excerpt">{excerpt}</span>
+          <span id={`${summaryId}-${number}`} className="annotation-dock-excerpt"><HostedCommentMarkdown content={thread.content} previewLength={280} inline /></span>
         </button>)}
         {!entries.length && <span className="annotation-dock-empty">滚动正文查看对应批注</span>}
       </div>
@@ -339,8 +339,8 @@ export function AnnotationBubble({ annotations, hidden = false }: { annotations:
                 </g>;
               })}
             </svg>}
-            {placed.map(({ item, thread, excerpt, number, time, placement, size }) => <BubbleCard key={item.id}
-              thread={thread} excerpt={excerpt} number={number} time={time} annotations={annotations}
+            {placed.map(({ item, thread, number, time, placement, size }) => <BubbleCard key={item.id}
+              thread={thread} number={number} time={time} annotations={annotations}
               placement={placement} mobileDock={docked} dualColumn={dualColumn} replyDrafts={replies.current} refreshReplies={refreshReplies}
               onBack={activeInDock ? returnToDock : undefined}
               onMove={point => setPositions(previous => {
@@ -359,8 +359,8 @@ export function AnnotationBubble({ annotations, hidden = false }: { annotations:
   </>;
 }
 
-function BubbleCard({ thread, excerpt, number, time, annotations, placement, mobileDock, dualColumn, replyDrafts, refreshReplies, onBack, onMove }: {
-  thread: HostedSiteCommentDto; excerpt: string; number: number; time: string; annotations: HostedAnnotations;
+function BubbleCard({ thread, number, time, annotations, placement, mobileDock, dualColumn, replyDrafts, refreshReplies, onBack, onMove }: {
+  thread: HostedSiteCommentDto; number: number; time: string; annotations: HostedAnnotations;
   placement?: Placement; mobileDock: boolean; dualColumn: boolean; replyDrafts: Map<string, MarginReply>;
   refreshReplies: () => void; onBack?: () => void; onMove: (point: Point | null) => void;
 }) {
@@ -370,6 +370,8 @@ function BubbleCard({ thread, excerpt, number, time, annotations, placement, mob
   const canResolve = permissions?.canResolve(thread.id);
   const [showOlder, setShowOlder] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const fullComment = dualColumn && active && expanded;
+  const canExpand = dualColumn && (thread.content.length > 110 || thread.content.includes('\n'));
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
   const reply = replyDrafts.get(thread.id) ?? emptyReply;
@@ -414,7 +416,7 @@ function BubbleCard({ thread, excerpt, number, time, annotations, placement, mob
   const resetTouch = useRef<{ id: number; x: number; y: number } | null>(null);
   const start = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target as Element;
-    if (!placement || event.button !== 0 || target.closest('button:not(.annotation-chat-grip)')) return;
+    if (!placement || event.button !== 0 || target.closest('a, button:not(.annotation-chat-grip)')) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const edge = event.clientX - rect.left < 9 || rect.right - event.clientX < 9 || event.clientY - rect.top < 9 || rect.bottom - event.clientY < 9;
     if (!edge && !target.closest('.annotation-chat-grip')) return;
@@ -467,17 +469,20 @@ function BubbleCard({ thread, excerpt, number, time, annotations, placement, mob
       {time && <time dateTime={thread.createdAt}>{time}</time>}
       {thread.isResolved && <span className="annotation-chat-status">已解决</span>}
     </div>
-    <p className={active && expanded ? 'annotation-chat-full' : undefined}>{dualColumn && active && expanded ? thread.content : excerpt || (thread.attachments?.length ? `附件 ${thread.attachments.length} 个` : '')}</p>
+    <HostedCommentMarkdown className={fullComment ? 'annotation-chat-body annotation-chat-full' : 'annotation-chat-body'}
+      content={thread.content || (thread.attachments?.length ? `附件 ${thread.attachments.length} 个` : '')}
+      previewLength={fullComment ? undefined : 280} inline={!active} />
     {active
       ? <>
-        {dualColumn && thread.content.length > 110 && <button type="button" className="annotation-chat-more" onClick={() => setExpanded(value => !value)}>
+        {canExpand && <button type="button" className="annotation-chat-more" aria-expanded={fullComment} onClick={() => setExpanded(value => !value)}>
           {expanded ? '收起全文' : `展开全文 · ${thread.content.length} 字`}
         </button>}
         {dualColumn && visibleReplies.length > 0 && <div className="annotation-chat-replies">
           {!showOlder && visibleReplies.length > 2 && <button type="button" onClick={() => setShowOlder(true)}>还有 {visibleReplies.length - 2} 条更早的回复</button>}
           {(showOlder ? visibleReplies : visibleReplies.slice(-2)).map(child => <div className="annotation-chat-reply" key={child.id}>
             <span className="annotation-chat-reply-author"><ReviewCommentAvatar author={child} className="annotation-chat-avatar" />{child.authorName}</span>
-            <p>{annotationPreviewText(child.content) || (child.attachments?.length ? `附件 ${child.attachments.length} 个` : '')}</p>
+            <HostedCommentMarkdown content={child.content || (child.attachments?.length ? `附件 ${child.attachments.length} 个` : '')}
+              previewLength={280} />
           </div>)}
         </div>}
         <div className="annotation-chat-actions">

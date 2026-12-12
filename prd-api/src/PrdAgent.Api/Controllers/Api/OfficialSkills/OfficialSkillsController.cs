@@ -1,8 +1,10 @@
 using System.IO.Compression;
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
+using PrdAgent.Api.Controllers.Api.MarketplaceSkills;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.Database;
 
 namespace PrdAgent.Api.Controllers.Api.OfficialSkills;
 
@@ -35,6 +37,25 @@ public partial class OfficialSkillsController : ControllerBase
     /// GET /api/official-skills/{skillKey}/download
     /// </summary>
     [HttpGet("{skillKey}/download")]
+    public async Task<IActionResult> DownloadArchive(string skillKey, [FromQuery] string? client, [FromServices] MongoDbContext db)
+    {
+        if (!SkillProjectUsage.TryReadProjectName(Request, out var projectName))
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, SkillProjectUsage.InvalidProjectMessage));
+
+        var result = Download(skillKey, client);
+        if (projectName.Length == 0 || result is not FileResult) return result;
+
+        var bundle = OfficialSkillCatalog.FindBundle(skillKey);
+        var entry = OfficialSkillCatalog.Find(skillKey);
+        var key = bundle?.Key ?? entry?.Key ?? skillKey;
+        var version = key == OfficialSkillTemplates.AiDefectResolveKey
+            ? OfficialSkillTemplates.AiDefectResolveVersion
+            : bundle?.Version ?? entry?.Version;
+        await SkillProjectUsage.RecordAsync(db, OfficialMarketplaceSkillInjector.OfficialIdPrefix + key, projectName, version);
+        return result;
+    }
+
+    [NonAction]
     public IActionResult Download(string skillKey, [FromQuery] string? client = null)
     {
         var baseUrl = ResolveBaseUrl();

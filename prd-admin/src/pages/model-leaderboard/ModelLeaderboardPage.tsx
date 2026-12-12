@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowDown, ChevronDown, ChevronUp, CloudDownload, ExternalLink, Minus, RefreshCw } from 'lucide-react';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
-import { glassBar } from '@/lib/glassStyles';
+import { Button } from '@/components/design/Button';
+import { PageHeader } from '@/components/design/PageHeader';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { toast } from '@/lib/toast';
 import { useAuthStore } from '@/stores/authStore';
-import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
-import { useIsMobile } from '@/hooks/useBreakpoint';
 import {
   getLeaderboardBoards,
   getModelLeaderboard,
@@ -88,7 +88,6 @@ const ROWS_STEP = 40;
 type RangeKey = 'all' | 'open';
 
 export default function ModelLeaderboardPage() {
-  const isMobile = useIsMobile();
   const [boards, setBoards] = useState<LeaderboardBoardInfo[]>([]);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
@@ -385,104 +384,43 @@ export default function ModelLeaderboardPage() {
 
   return (
     <div className="h-full min-h-0 flex flex-col">
-      {/* ── 页头：沿用 PageHeader 的玻璃横条，但这页要把标题与副标题排成两行，故自绘 ── */}
-      {/*
-        手机宽度（375px）上原来是一条不换行的定宽行：标题 + 范围切换 + 刷新 + 同步 + 教程，
-        gap-4 加左右各 24px 内边距，几个定宽控件就吃掉大半屏，标题被挤没
-        （Codex 在 PR #1538 指出）。改成允许换行 + 窄屏收内边距与间距：
-        窄屏时控件整体掉到第二行，标题占满第一行。
-      */}
-      <div
-        className="flex flex-wrap items-center gap-x-2.5 gap-y-2 px-3 py-3 sm:gap-x-4 sm:px-6 sm:py-3.5 shrink-0"
-        style={{ ...glassBar, borderRadius: 0, borderLeft: 0, borderRight: 0, borderTop: 0 }}
-      >
-        <div className="flex flex-col gap-[3px] min-w-0">
-          <div className="flex items-baseline gap-2.5">
-            <span
-              data-tour-id="model-leaderboard-page-title"
-              className="text-[19px] font-semibold tracking-[-0.02em]"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              模型排行榜
-            </span>
-            <span
-              className="font-mono text-[10px] uppercase"
-              style={{ letterSpacing: '0.1em', color: 'var(--text-muted)' }}
-            >
-              {board} Arena
-            </span>
-          </div>
-          <span className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-            {currentBoard?.hint ?? '人类盲测对战榜，数据来自 arena.ai'}
-          </span>
-        </div>
-
-        {/* 宽屏把控件推到右边；窄屏 flex-wrap 生效后它自己占一行，控件整体落到第二行 */}
-        <div className="flex-1 min-w-[12px]" />
-
-        <div
-          data-tour-id="model-leaderboard-range"
-          className="flex items-center gap-0.5 p-0.5 rounded-[10px]"
-          style={{ background: 'var(--nested-block-bg)' }}
-          role="group"
-          aria-label="模型范围"
-        >
-          {([{ key: 'all', label: '全部' }, { key: 'open', label: '仅开源' }] as Array<{ key: RangeKey; label: string }>).map((r) => (
-            <button
-              key={r.key}
-              type="button"
-              onClick={() => setRange(r.key)}
-              aria-pressed={range === r.key}
-              className="h-[26px] px-[11px] rounded-[8px] text-[12px] font-medium transition-colors"
-              style={{
-                background: range === r.key ? 'var(--accent-gold)' : 'transparent',
-                color: range === r.key ? 'var(--accent-on-gold)' : 'var(--text-secondary)',
-              }}
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            cacheRef.current.delete(board);
-            void load(true);
-            // 目录也一并重试：它挂了的话十一个维度只剩当前这一个，而刷新是用户唯一的自救手段
-            if (catalogError || boards.length === 0) void loadCatalog();
-          }}
-          data-tour-id="model-leaderboard-refresh"
-          title="绕过缓存，重新读一次这个榜"
-          aria-label="重新读取榜单"
-          className="h-[28px] w-[28px] inline-flex items-center justify-center rounded-[8px] transition-colors"
-          style={{ background: 'var(--nested-block-bg)', color: 'var(--text-muted)' }}
-        >
-          {loading ? <MapSpinner size={13} /> : <RefreshCw size={13} />}
-        </button>
-
-        {canSync && (
-          <button
-            type="button"
-            onClick={() => void runSync()}
-            disabled={syncing}
-            title="从 arena.ai 重新抓一次当前这个榜"
-            className="h-[28px] px-2.5 inline-flex items-center gap-1.5 rounded-[8px] text-[12px] font-medium transition-colors disabled:opacity-60"
-            style={{ background: 'var(--nested-block-bg)', color: 'var(--text-secondary)' }}
-          >
-            {syncing ? <MapSpinner size={13} /> : <CloudDownload size={13} />}
-            {syncing ? '抓取中' : '立即同步'}
-          </button>
-        )}
-
-        {/*
-          手机宽度不显示教程 pill：onboarding-tips 规则规定手机端把顶部空间让给页面操作，
-          教程入口改由「我的 → 学习中心」承载，没走完的本页教程仍由 SpotlightOverlay
-          自动开讲、不依赖这个按钮（Codex 在 PR #1538 指出）。
-          这页的页头是自绘的（要把标题与副标题排两行），所以拿不到 PageHeader / TabBar
-          那边的处理，得自己判——写法照 TabBar 的 `!isMobile &&`。
-        */}
-        {!isMobile && <TipsEntryButton className="shrink-0" />}
+      <div data-tour-id="model-leaderboard-page-title" className="shrink-0 pb-2">
+        <PageHeader
+          title="模型排行榜"
+          description={currentBoard?.hint ?? '人类盲测对战榜，数据来自 arena.ai'}
+          actions={(
+            <>
+              <span data-tour-id="model-leaderboard-range">
+                <SegmentPills
+                  ariaLabel="模型范围"
+                  options={[{ value: 'all', label: '全部' }, { value: 'open', label: '仅开源' }]}
+                  value={range}
+                  onChange={(value) => setRange(value as RangeKey)}
+                />
+              </span>
+              <Button
+                size="sm"
+                data-tour-id="model-leaderboard-refresh"
+                title="绕过缓存，重新读一次这个榜"
+                aria-label="重新读取榜单"
+                onClick={() => {
+                  cacheRef.current.delete(board);
+                  void load(true);
+                  // 目录也一并重试：它挂了的话十一个维度只剩当前这一个，而刷新是用户唯一的自救手段
+                  if (catalogError || boards.length === 0) void loadCatalog();
+                }}
+              >
+                {loading ? <MapSpinner size={14} /> : <RefreshCw size={14} />}
+              </Button>
+              {canSync && (
+                <Button size="sm" onClick={() => void runSync()} disabled={syncing} title="从 arena.ai 重新抓一次当前这个榜">
+                  {syncing ? <MapSpinner size={14} /> : <CloudDownload size={14} />}
+                  {syncing ? '抓取中' : '立即同步'}
+                </Button>
+              )}
+            </>
+          )}
+        />
       </div>
 
       {/*
@@ -494,7 +432,7 @@ export default function ModelLeaderboardPage() {
       <div data-tour-id="model-leaderboard-boards" className="shrink-0">
         {catalogError && boards.length === 0 ? (
           <div
-            className="flex items-center gap-2 px-3 py-2 text-[12px] sm:px-6"
+            className="flex items-center gap-2 py-2 text-[12px]"
             style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}
             role="status"
           >
@@ -525,7 +463,7 @@ export default function ModelLeaderboardPage() {
                   type="button"
                   onClick={() => void runSync()}
                   disabled={syncing}
-                  className="mt-1 self-start h-[32px] px-3.5 inline-flex items-center gap-2 rounded-[9px] text-[13px] font-medium transition-colors disabled:opacity-60"
+                  className="mt-1 self-start h-[32px] px-3.5 inline-flex items-center gap-2 rounded-md text-[13px] font-medium transition-colors disabled:opacity-60"
                   style={{ background: 'var(--accent-gold)', color: 'var(--accent-on-gold)' }}
                 >
                   {syncing ? <MapSpinner size={14} /> : <CloudDownload size={14} />}
@@ -548,7 +486,7 @@ export default function ModelLeaderboardPage() {
                 {/* 表头 */}
                 <div
                   data-tour-id="model-leaderboard-columns"
-                  className="grid items-end px-6 pt-2.5 pb-2 font-mono text-[9.5px] uppercase shrink-0"
+                  className="grid items-end px-2 pt-2.5 pb-2 font-mono text-[9.5px] uppercase shrink-0"
                   style={{
                     gridTemplateColumns: kind === 'score' ? GRID_SCORE : GRID,
                     letterSpacing: '0.09em',
@@ -598,7 +536,7 @@ export default function ModelLeaderboardPage() {
                 {shownEntries.length < entries.length && (
                   <div
                     ref={sentinelRef}
-                    className="px-6 py-3 text-[11.5px] font-mono"
+                    className="px-2 py-3 text-[11.5px] font-mono"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     正在展开第 {shownEntries.length + 1}–
@@ -651,7 +589,7 @@ function MetaStrip({
   return (
     <div
       data-tour-id="model-leaderboard-meta"
-      className="flex flex-wrap items-center gap-y-1 px-3 py-2 text-[12px] sm:px-6 sm:py-[11px] shrink-0"
+      className="flex flex-wrap items-center gap-y-1 py-2 text-[12px] shrink-0"
       style={{ color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-subtle)' }}
     >
       <span className="inline-flex items-center gap-[7px]">
@@ -729,7 +667,7 @@ function Row({
 
   return (
     <div
-      className="grid items-center px-6 transition-colors hover-bg-soft"
+      className="grid items-center px-2 transition-colors hover-bg-soft"
       style={{
         gridTemplateColumns: GRID,
         padding: lead ? '13px 24px' : '11px 24px',
@@ -821,7 +759,7 @@ function RankDelta({ delta }: { delta: number | null }) {
 function Legend({ kind }: { kind: 'agent' | 'score' }) {
   return (
     <div
-      className="flex items-center gap-5 flex-wrap px-6 py-3.5 text-[11.5px]"
+      className="flex items-center gap-5 flex-wrap px-2 py-3.5 text-[11.5px]"
       style={{ color: 'var(--text-muted)', borderTop: '1px solid var(--border-subtle)' }}
     >
       <span className="inline-flex items-center gap-2">
@@ -858,7 +796,7 @@ function trimZero(v: number): string {
 function EmptyNote({ title, body, action }: { title: string; body: string; action?: React.ReactNode }) {
   return (
     <div
-      className="mt-6 mx-6 rounded-[12px] px-5 py-6 flex flex-col gap-2"
+      className="mt-6 mx-6 rounded-lg px-5 py-6 flex flex-col gap-2"
       style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}
     >
       <span className="text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>{title}</span>
@@ -904,7 +842,7 @@ function ModelCell({ entry, lead }: { entry: ModelLeaderboardEntry; lead: boolea
           width: lead ? 26 : 24,
           height: lead ? 26 : 24,
           fontSize: lead ? 9 : 8.5,
-          borderRadius: 7,
+          borderRadius: 'var(--radius-item)',
           background: lead ? 'color-mix(in srgb, var(--accent-gold) 16%, transparent)' : 'var(--nested-block-bg)',
           border: `1px solid ${lead ? 'color-mix(in srgb, var(--accent-gold) 40%, transparent)' : 'var(--border-subtle)'}`,
           color: lead ? 'var(--accent-gold)' : 'var(--text-muted)',
@@ -927,7 +865,7 @@ function ModelCell({ entry, lead }: { entry: ModelLeaderboardEntry; lead: boolea
           </span>
           {open && (
             <span
-              className="font-mono text-[8.5px] rounded-[4px] px-[5px] py-px shrink-0"
+              className="font-mono text-[8.5px] rounded px-[5px] py-px shrink-0"
               style={{
                 letterSpacing: '0.08em',
                 color: 'var(--semantic-success-text)',
@@ -968,7 +906,7 @@ function ScoreRow({
 
   return (
     <div
-      className="grid items-center px-6 transition-colors hover-bg-soft"
+      className="grid items-center px-2 transition-colors hover-bg-soft"
       style={{
         gridTemplateColumns: GRID_SCORE,
         padding: lead ? '13px 24px' : '11px 24px',
@@ -1006,7 +944,7 @@ function ScoreRow({
                 </span>
                 {entry.preliminary && (
                   <span
-                    className="font-mono text-[8.5px] rounded-[4px] px-[5px] py-px shrink-0"
+                    className="font-mono text-[8.5px] rounded px-[5px] py-px shrink-0"
                     style={{
                       letterSpacing: '0.06em',
                       color: 'var(--accent-gold)',
@@ -1083,51 +1021,21 @@ function BoardSwitcher({
   if (boards.length < 2) return null;
 
   return (
-    <div
-      className="flex items-center gap-4 px-6 py-2 overflow-x-auto shrink-0"
-      style={{ borderBottom: '1px solid var(--border-subtle)' }}
-      role="group"
-      aria-label="榜单维度"
-    >
-      {groups.map((g, gi) => (
-        <div key={g.name} className="flex items-center gap-2.5 shrink-0">
-          {gi > 0 && <span className="w-px h-3.5 mr-1.5" style={{ background: 'var(--border-subtle)' }} aria-hidden="true" />}
-          <span
-            className="font-mono text-[9.5px] uppercase shrink-0 whitespace-nowrap"
-            style={{ letterSpacing: '0.09em', color: 'var(--text-muted)' }}
-          >
-            {g.name}
-          </span>
-          <div className="flex items-center gap-1 shrink-0">
-            {g.items.map((b) => {
-              const active = b.key === current;
-              return (
-                <button
-                  key={b.key}
-                  type="button"
-                  onClick={() => onPick(b.key)}
-                  aria-pressed={active}
-                  // 没数据的榜照样可以点：点进去会看到「这个环境还没有榜单数据」和同步按钮，
-                  // 比一个禁用到点不动、也不说为什么的按钮有用
-                  title={b.ready ? `${b.hint}（${b.total} 个模型）` : `${b.hint}（这个环境还没同步过）`}
-                  className="h-[26px] px-[11px] rounded-[8px] text-[12px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1.5"
-                  style={{
-                    background: active ? 'var(--accent-gold)' : 'var(--nested-block-bg)',
-                    color: active ? 'var(--accent-on-gold)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {b.label}
-                  {!b.ready && (
-                    <span
-                      className="w-[5px] h-[5px] rounded-full shrink-0"
-                      style={{ background: 'var(--text-muted)' }}
-                      aria-label="暂无数据"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+    <div className="flex shrink-0 items-center gap-x-5 gap-y-2 overflow-x-auto pb-2" role="group" aria-label="榜单维度">
+      {groups.map((g) => (
+        <div key={g.name} className="flex shrink-0 items-center gap-2">
+          <span className="shrink-0 whitespace-nowrap text-[12px] text-token-muted">{g.name}</span>
+          <SegmentPills
+            ariaLabel={`${g.name}榜单`}
+            // 没数据的榜也能点：点进去会说明这个环境还没有数据，并给出同步按钮
+            options={g.items.map((b) => ({
+              value: b.key,
+              label: b.label,
+              title: b.ready ? `${b.hint}（${b.total} 个模型）` : `${b.hint}（这个环境还没同步过）`,
+            }))}
+            value={g.items.some((b) => b.key === current) ? current : null}
+            onChange={onPick}
+          />
         </div>
       ))}
     </div>

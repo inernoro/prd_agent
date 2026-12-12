@@ -17,14 +17,14 @@ const newSiteStage = readFileSync(
  *     服务端照样把站点生成完、留在个人空间。
  */
 describe('只有服务端知道的结论由服务端给', () => {
-  it('分享页的编辑坞走后端结论，不再拿 createdBy 推', () => {
-    const dockAt = sharePage.indexOf('<ShareSiteEditDock');
-    expect(dockAt, '编辑坞不见了').toBeGreaterThan(-1);
-    const gate = sharePage.slice(Math.max(0, dockAt - 700), dockAt);
+  it('分享页上谁能一键开启提问走后端结论，不再拿 createdBy 推', () => {
+    // 编辑坞已撤（2026-12-07），同一个判据现在把守「作者一键开启提问」
+    const buttonAt = sharePage.indexOf('<AskHeaderButton');
+    expect(buttonAt, '提问按钮不见了').toBeGreaterThan(-1);
+    const gate = sharePage.slice(buttonAt, sharePage.indexOf('onOpen=', buttonAt));
 
-    expect(gate, '编辑坞的门没有走后端给的 viewerCanEdit').toContain('site.viewerCanEdit');
-    expect(gate, '编辑坞又被 isOwner 把住了：那是「谁建了这条分享链接」')
-      .not.toMatch(/\{isOwner &&/);
+    expect(gate, '开启提问的门没有走后端给的 viewerCanEdit').toContain('site.viewerCanEdit === true');
+    expect(gate, '开启提问又被 isOwner 把住了：那是「谁建了这条分享链接」').not.toContain('isOwner');
   });
 
   it('「存一份副本」那类提示仍然用 isOwner——两个判据服务的是两个问题', () => {

@@ -46,9 +46,6 @@ Thumbs.db
 Cargo.lock
 *.rs.bk
 
-# Track Tauri app lockfile for reproducible CI/builds
-!prd-desktop/src-tauri/Cargo.lock
-
 # .NET
 *.dll
 *.exe
@@ -65,12 +62,6 @@ coverage/
 *.swp
 *.swo
 *~
-
-# Tauri icons (generated from prd-desktop/icon.png)
-prd-desktop/src-tauri/icons/
-
-# Tauri updater signing key (private key - never commit)
-prd-desktop/src-tauri/tauri-updater.key
 
 # Local Development / Setup
 mongodb/
@@ -130,6 +121,7 @@ cds/branch-claim-entry-output/
 !.agents/skills/create-debt
 !.agents/skills/first-principles
 !.agents/skills/cds-skeleton-review
+!.agents/skills/video-check
 # 项目级原型导出技能由仓库维护，统一源头剪枝与上传前预检
 !.agents/skills/prototype-export/
 !.agents/skills/prototype-export/**

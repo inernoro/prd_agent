@@ -804,7 +804,7 @@ export const WatermarkSettingsPanel = forwardRef(function WatermarkSettingsPanel
                         />
                         {/* 右侧：预览图（水印是透明PNG，使用象棋格背景） */}
                         <div
-                          className="flex items-center justify-center overflow-hidden rounded-[6px]"
+                          className="flex items-center justify-center overflow-hidden rounded"
                           style={{
                             background: previewUrl && !previewError
                               ? 'repeating-conic-gradient(#3a3a3a 0% 25%, #2a2a2a 0% 50%) 50% / 12px 12px'
@@ -941,7 +941,7 @@ export const WatermarkSettingsPanel = forwardRef(function WatermarkSettingsPanel
                   if (nextName) setDraftConfig((prev) => (prev ? { ...prev, name: nextName } : prev));
                   setTitleEditing(false);
                 }}
-                className="h-8 w-48 rounded-[8px] px-3 text-sm outline-none prd-field"
+                className="h-8 w-48 rounded-md px-3 text-sm outline-none prd-field"
                 placeholder="请输入配置名称"
                 autoFocus
               />
@@ -950,7 +950,7 @@ export const WatermarkSettingsPanel = forwardRef(function WatermarkSettingsPanel
                 <span>{draftConfig?.name?.trim() || '水印配置'}</span>
                 <button
                   type="button"
-                  className="hover-bg-soft inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-token-secondary"
+                  className="hover-bg-soft inline-flex h-7 w-7 items-center justify-center rounded-md text-token-secondary"
                   onClick={() => setTitleEditing(true)}
                   title="编辑名称"
                 >
@@ -1125,12 +1125,12 @@ function WatermarkEditor(props: {
           className="relative flex items-center justify-center overflow-visible self-center"
         >
           <div
-            className="surface-action absolute -top-7 left-0 rounded-[6px] px-2 py-0.5 text-[11px] font-semibold"
+            className="surface-action absolute -top-7 left-0 rounded px-2 py-0.5 text-[11px] font-semibold"
           >
             {anchorLabelMap[config.anchor]} · {modeLabelMap[config.positionMode]}
           </div>
           <div
-            className="surface-inset flex h-fit w-fit items-center justify-center overflow-visible rounded-[8px] p-3"
+            className="surface-inset flex h-fit w-fit items-center justify-center overflow-visible rounded-md p-3"
           >
             <WatermarkPreview
               spec={config}
@@ -1149,7 +1149,7 @@ function WatermarkEditor(props: {
 
         {/* 右侧: 配置表单 */}
         <div
-          className="surface-inset flex h-full flex-col gap-2 overflow-hidden rounded-[10px] p-2"
+          className="surface-inset flex h-full flex-col gap-2 overflow-hidden rounded-lg p-2"
         >
           <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 pt-2">
             <div className="grid gap-4" style={{ gridTemplateColumns: '48px minmax(0, 1fr)' }}>
@@ -1157,7 +1157,7 @@ function WatermarkEditor(props: {
               <input
                 value={config.text}
                 onChange={(e) => updateConfig({ text: e.target.value })}
-                className="w-full h-8 rounded-[8px] px-3 text-sm outline-none prd-field"
+                className="w-full h-8 rounded-md px-3 text-sm outline-none prd-field"
                 placeholder="请输入水印文案"
               />
 
@@ -1327,7 +1327,7 @@ function WatermarkEditor(props: {
                       type="number"
                       min={0}
                       step={1}
-                      className="w-14 h-8 rounded-[8px] px-2 text-sm outline-none prd-field"
+                      className="w-14 h-8 rounded-md px-2 text-sm outline-none prd-field"
                       value={iconGapValue}
                       onChange={(e) => updateConfig({ iconGapPx: Number(e.target.value) })}
                     />
@@ -1337,7 +1337,7 @@ function WatermarkEditor(props: {
                       min={0.2}
                       max={3}
                       step={0.1}
-                      className="w-14 h-8 rounded-[8px] px-2 text-sm outline-none prd-field"
+                      className="w-14 h-8 rounded-md px-2 text-sm outline-none prd-field"
                       value={iconScaleValue}
                       onChange={(e) => updateConfig({ iconScale: Number(e.target.value) })}
                     />
@@ -1486,7 +1486,7 @@ function WatermarkEditor(props: {
                           <button
                             key={option.value}
                             type="button"
-                            className={`h-7 rounded-[7px] text-[11px] font-semibold transition-all ${
+                            className={`h-7 rounded-md text-[11px] font-semibold transition-all ${
                               active ? 'surface-action-accent' : 'surface-action hover:text-token-secondary'
                             }`}
                             onClick={() => updateConfig({ adaptiveScaleMode: option.value })}
@@ -1504,7 +1504,7 @@ function WatermarkEditor(props: {
 
           <div className="flex items-center gap-1.5 border-t border-token-subtle pt-1">
             <label
-              className="surface-action hover-bg-soft inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] text-[11px] text-token-primary"
+              className="surface-action hover-bg-soft inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md text-[11px] text-token-primary"
             >
               <ImageIcon size={12} />
               上传底图
@@ -1551,11 +1551,11 @@ function PositionModeSwitch(props: {
 
   return (
     <div
-      className="surface-inset relative inline-flex h-9 items-center gap-1 rounded-[10px] p-1"
+      className="surface-inset relative inline-flex h-9 items-center gap-1 rounded-lg p-1"
     >
       {/* 滑动指示器 */}
       <div
-        className="surface-action absolute h-7 rounded-[7px] pointer-events-none"
+        className="surface-action absolute h-7 rounded-md pointer-events-none"
         style={{
           left: indicatorStyle.left,
           width: indicatorStyle.width,
@@ -1615,10 +1615,10 @@ function ScaleModeSwitch(props: { enabled: boolean; onToggle: (next: boolean) =>
 
   return (
     <div
-      className="surface-inset relative inline-flex h-9 items-center gap-1 rounded-[10px] p-1"
+      className="surface-inset relative inline-flex h-9 items-center gap-1 rounded-lg p-1"
     >
       <div
-        className="surface-action absolute h-7 rounded-[7px] pointer-events-none"
+        className="surface-action absolute h-7 rounded-md pointer-events-none"
         style={{
           left: indicatorStyle.left,
           width: indicatorStyle.width,
@@ -1674,7 +1674,7 @@ function FontSelect(props: {
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          className="relative flex-1 h-8 rounded-[12px] px-3 text-sm outline-none prd-field text-left"
+          className="relative flex-1 h-8 rounded-lg px-3 text-sm outline-none prd-field text-left"
         >
           <span
             className="block max-w-[9ch] truncate text-token-primary"
@@ -1695,7 +1695,7 @@ function FontSelect(props: {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="surface-popover z-120 overflow-hidden rounded-[14px]"
+          className="surface-popover z-120 overflow-hidden rounded-xl"
           style={{
             minWidth: 240,
           }}
@@ -1713,7 +1713,7 @@ function FontSelect(props: {
                 return (
                   <div
                     key={font.fontKey}
-                    className="hover-bg-soft flex items-center gap-2 rounded-[8px] px-3 py-2"
+                    className="hover-bg-soft flex items-center gap-2 rounded-md px-3 py-2"
                   >
                     <button
                       type="button"
@@ -1728,7 +1728,7 @@ function FontSelect(props: {
                     {canDelete ? (
                       <button
                         type="button"
-                        className="surface-state-danger inline-flex h-7 w-7 items-center justify-center rounded-[8px]"
+                        className="surface-state-danger inline-flex h-7 w-7 items-center justify-center rounded-md"
                         onClick={(event) => {
                           event.preventDefault();
                           event.stopPropagation();
@@ -2214,7 +2214,7 @@ function WatermarkPreview(props: {
     commitRect({ x: nextX, y: nextY, width: effectiveWidth, height: effectiveHeight });
   };
 
-  const edgeInputClassName = 'w-[64px] h-7 px-2 text-[11px] rounded-[7px] text-center outline-none';
+  const edgeInputClassName = 'w-[64px] h-7 px-2 text-[11px] rounded-md text-center outline-none';
   const edgeInputStyle = {
     background: 'var(--nested-block-bg)',
     border: '1px solid var(--border-subtle)',

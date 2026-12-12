@@ -75,7 +75,7 @@ export default function ShareAssistantLauncher({ children, hidden = false, isMob
         aria-expanded={entries.length > 1 ? expanded : undefined} aria-haspopup={entries.length > 1 ? 'menu' : undefined}
         disabled={entries.length === 1 && entries[0].action.disabled}
         onClick={() => entries.length === 1 ? activate(entries[0].action) : setExpanded((value) => !value)}>
-        {expanded ? <X size={18} /> : actions.ask?.busy ? <MapSpinner size={19} /> : <MapMarkGlyph size={20} tone="var(--text-primary)" nodes={false} />}
+        {expanded ? <X size={18} /> : actions.ask?.busy ? <MapSpinner size={19} /> : <MapMarkGlyph size={20} tone="var(--text-primary)" />}
         {!expanded && rounds > 0 && <span className="share-assistant-badge" aria-label={`${rounds} 轮对话`}>{rounds > 99 ? '99+' : rounds}</span>}
       </button>
     </div>, document.body)}

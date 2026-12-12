@@ -22,13 +22,15 @@ describe('生成任务恢复不到时，不许承诺表单里还留着东西', (
   it('打开工作台确实会清空要求，没有带来源时连资料也清空', () => {
     // companion：这两条是整条判断的前提，它们变了这段文案就得重写。
     expect(workbench, '每次打开没有重新挂载新建阶段，上一轮的输入会漏进来').toContain('key={session}');
-    expect(stage).toContain("const [instruction, setInstruction] = useState('');");
+    // 从涌现的方向带来时要求是写好的，其余打开都是空的
+    expect(stage).toContain("const [instruction, setInstruction] = useState(emergence?.request ?? '');");
     expect(stage).toMatch(/useState<KnowledgeEntrySelection\[\]>\(\(\) => \(source \?/);
   });
 
   it('生成按钮确实卡着「有资料」', () => {
     // 资料 = 知识引用或已上传完的文件（含粘贴的纪要），任一即可；要求可以不写，有默认说法。
-    expect(stage).toContain('const hasSources = selectedKnowledge.length > 0 || uploads.readyIds.length > 0;');
+    // 从涌现的方向带来时，资料就是方向引用的原文，由服务端按方向取。
+    expect(stage).toContain('const hasSources = Boolean(emergence) || selectedKnowledge.length > 0 || uploads.readyIds.length > 0;');
     expect(stage).toMatch(/!hasSources\s*\n?\s*\?/);
     expect(stage).toContain('sendDisabled={run.generating || Boolean(sendBlocker)}');
   });

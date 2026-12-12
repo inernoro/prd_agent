@@ -48,7 +48,7 @@ function stringLiterals(source: string): string[] {
 describe('release site publishing UI contract', () => {
   it('keeps the release center in site publishing language', () => {
     expect(releaseCenterSource).toContain('站点发布');
-    expect(releaseCenterSource).toContain('还没有站点发布目标');
+    expect(releaseCenterSource).toContain('没有发布环境');
     // v2 起「添加站点发布」改叫「添加环境」：左栏是环境列表，不是目标列表。
     expect(releaseCenterSource).toContain('添加环境');
     expect(releaseCenterSource).toContain('选择服务器');

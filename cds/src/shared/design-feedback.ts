@@ -1,4 +1,104 @@
-import type { DesignFeedback } from './design-workspace.js';
+import type { DesignEntry, DesignFeedback, DesignFeedbackAction, DesignFeedbackMessage, DesignFeedbackProof, DesignFeedbackSeat, DesignRun, DesignSlot } from './design-workspace.js';
+
+export const feedbackActionLabels = {
+  take: '接手', deliver: '交付，请确认', confirm: '完结', return: '退回',
+  verify: '独立复验', reassign: '改交', timeout: '超时转交', assign: '登记交接方',
+} as const satisfies Record<DesignFeedbackAction, string>;
+export const feedbackSeatNames: Record<DesignFeedbackSeat, string> = { raiser: '提出人', handler: '处理人', confirmer: '确认人' };
+
+export function feedbackDuration(duration: number) {
+  const minutes = Number.isFinite(duration) ? Math.max(0, Math.floor(duration / 60_000)) : 0;
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return [`${Math.floor(hours / 24)} 天`, hours % 24 ? `${hours % 24} 小时` : ''].filter(Boolean).join(' ');
+  return [hours ? `${hours} 小时` : '', minutes % 60 || !hours ? `${minutes % 60} 分钟` : ''].filter(Boolean).join(' ');
+}
+
+export function feedbackTurnRoles(row: DesignFeedback) {
+  return { raiser: row.author, handler: row.handler, confirmer: row.confirmer ?? (row.author.kind === 'person' ? row.author : undefined) };
+}
+
+export function feedbackTurnClock(row: DesignFeedback, now = Date.now()) {
+  const turn = row.turn;
+  if (!turn) return;
+  const roles = feedbackTurnRoles(row);
+  const holder = row.stage === 'done' ? undefined : roles[turn.seat];
+  const limit = holder?.kind === 'person' ? 48 * 60 * 60_000 : 4 * 60 * 60_000;
+  const dueAt = Date.parse(turn.at) + limit;
+  const remaining = holder ? dueAt - now : 0;
+  return { turn, roles, holder, limit, dueAt, remaining, overdue: Boolean(holder && remaining <= 0) };
+}
+
+export function feedbackClockStatus(clock: NonNullable<ReturnType<typeof feedbackTurnClock>>) {
+  return clock.overdue ? `超时 ${feedbackDuration(-clock.remaining)}，限 ${feedbackDuration(clock.limit)}`
+    : `已用 ${feedbackDuration(clock.limit - clock.remaining)}，限 ${feedbackDuration(clock.limit)}`;
+}
+
+export function feedbackTurnActions(row: DesignFeedback): DesignFeedbackAction[] {
+  if (!row.turn || row.stage === 'done') return [];
+  if (row.turn.seat === 'handler') return ['deliver'];
+  if (row.turn.seat === 'raiser') return ['verify', 'return'];
+  return ['confirm', row.turn.round >= 3 || row.transitions?.at(-1)?.action === 'timeout' ? 'reassign' : 'return'];
+}
+export const feedbackMessageLabels: Record<DesignFeedbackMessage['kind'], string> = {
+  answer: '答复', propose: '提议约定', evidence: '证据', confirm: '确认约定',
+};
+
+export function feedbackMessageText(body: string, message?: DesignFeedbackMessage): string {
+  if (!message) return body;
+  const detail = message.kind === 'answer' ? '涉及验收项：' + message.items.join('、')
+    : message.kind === 'propose' ? '结论：' + message.conclusion + '\n范围：' + message.scope
+    : message.kind === 'evidence' ? '运行：' + message.runId + '\n提交：' + message.commit : '';
+  return [message.lead, detail, body === message.lead ? '' : body].filter(Boolean).join('\n\n');
+}
+
+export function feedbackProgramProof(entry: DesignEntry, thread: DesignFeedback, run: DesignRun, screenId: string, slot: DesignSlot): DesignFeedbackProof | undefined {
+  if (run.version < thread.version || thread.screenId && thread.screenId !== screenId) return undefined;
+  const key = `${screenId}/${slot}` as const;
+  const observed = run.programEvidence?.[key];
+  const image = run.visual?.[key];
+  const version = entry.versions.find(row => row.version === run.version);
+  const dataset = version?.demoData?.sha256 ?? observed?.fixtureDigest;
+  if (!version || !image?.imageId || !dataset || !observed || observed.review?.matched === false
+    || [observed, image].some(row => row.capturedBy !== 'cds' || row.commit !== run.commit || row.dataset !== dataset)) return undefined;
+  return { runId: run.id, screenId, slot, imageId: image.imageId, commit: run.commit };
+}
+
+const technicalText = /`[^`]+`|https?:\/\/\S+|\b[\da-f]{7,40}\b|(?:[\w.-]+\/)+[\w.-]+|\b[A-Za-z]+(?:[A-Z][a-z]+)+\b|\b[a-z]+_[a-z_]+\b|\b[a-z]+(?:\.[a-z]+){2,}\b/g;
+
+export function checkFeedbackLanguage(lead: string, body: string, checkLead = true) {
+  const text = [lead.trim(), body.trim()].filter(Boolean).join('\n');
+  const hits = text.match(technicalText)?.length ?? 0;
+  const problems: string[] = [];
+  if (checkLead && (!lead.trim() || Array.from(lead.trim()).length > 40 || lead.match(technicalText))) {
+    problems.push('先写一句 40 字以内的话，说明结论或下一步，代码和链接放在正文。');
+  }
+  if (hits > 4 || hits * 100 > Array.from(text).length) {
+    problems.push(`全文有 ${hits} 处代码、路径、哈希或链接，超过 4 处或每百字 1 处；细节放进依据附件或稿件文件`);
+  }
+  if (checkLead && Array.from(body.trim()).length > 1500) problems.push('正文最多 1500 字。');
+  return { hits, problems };
+}
+
+export function feedbackHandover(row: DesignFeedback, now = Date.now()) {
+  const messages = [{ author: row.author, at: row.createdAt, needsReply: true },
+    ...row.replies.map(reply => ({ ...reply, needsReply: !reply.supplement })),
+    ...[...row.decisions, ...(row.transitions ?? [])].map(event => ({ ...event, needsReply: false }))]
+    .sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''));
+  const stage = row.stage ?? (row.status === 'closed' ? 'done' : row.status === 'responded' ? 'review'
+    : row.replies.length ? 'working' : 'raised');
+  const handler = row.handler ?? row.replies.find(item => item.author.id !== row.author.id)?.author;
+  const clock = feedbackTurnClock(row, now);
+  const holder = clock ? clock.holder : stage === 'done' ? undefined : stage === 'review' ? row.confirmer ?? row.author : handler;
+  const since = clock?.turn.at ?? row.stageAt ?? messages.at(-1)!.at;
+  const lastByHolder = holder && messages.reduce((last, item, index) => item.author.id === holder.id ? index : last, -1);
+  const delegatedReview = stage === 'review' && row.confirmer !== undefined;
+  const owed = lastByHolder === undefined ? 0 : messages.slice(lastByHolder + 1)
+    .filter(message => message.needsReply && (!delegatedReview || message.at > since)).length;
+  const days = Math.floor((now - Date.parse(since)) / 86_400_000);
+  const stalledDays = stage === 'done' || !Number.isFinite(days) ? 0 : Math.max(0, days);
+  const stall = clock?.overdue || stalledDays >= 7 ? 'bad' as const : stalledDays >= 3 ? 'warn' as const : undefined;
+  return { raiser: row.author, handler, confirmer: clock?.roles.confirmer ?? row.confirmer, stage, holder, since, owed, stalledDays, stall, clock, evidence: (row.attachments?.length ?? 0) };
+}
 
 type FeedbackParts = { ask: string; done: string; problem: string; basis: string };
 const headings: [keyof FeedbackParts, RegExp][] = [

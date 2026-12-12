@@ -85,7 +85,7 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
 
   return (
     <div className="h-full overflow-auto p-1">
-      <GlassCard animated glow className="min-h-full">
+      <GlassCard className="min-h-full">
         {/* 顶部提示栏 */}
         <div className="p-4 border-b border-token-subtle bg-token-nested" >
           <div className="flex items-center justify-between">
@@ -111,7 +111,7 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
                     type="text"
                     placeholder="搜索..."
                     className="h-8 pl-8 pr-3 text-sm rounded-lg outline-none"
-                    style={{ background: 'var(--bg-card-hover)', border: '1px solid var(--border-default)', width: '140px' }}
+                    style={{ background: 'var(--bg-card-hover)', border: '1px solid transparent', width: '140px' }}
                     disabled
                   />
                 </div>
@@ -315,14 +315,14 @@ export default function LogsPanel({ onActionsReady }: LogsPanelProps) {
                 <div className="grid grid-cols-2 gap-4">
                   <div
                     className="p-3 rounded-lg"
-                    style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                   >
                     <div className="text-xs text-muted-foreground mb-1">开始时间</div>
                     <div className="text-sm font-medium">{fmtDate(selectedLog.startedAt)}</div>
                   </div>
                   <div
                     className="p-3 rounded-lg"
-                    style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+                    style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                   >
                     <div className="text-xs text-muted-foreground mb-1">结束时间</div>
                     <div className="text-sm font-medium">{fmtDate(selectedLog.endedAt)}</div>

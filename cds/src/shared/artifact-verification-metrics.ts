@@ -4,7 +4,7 @@ export const ARTIFACT_VERIFICATION_STEPS = ['daemon', 'reserve', 'pull', 'receip
 export type ArtifactVerificationStep = (typeof ARTIFACT_VERIFICATION_STEPS)[number];
 
 export const ARTIFACT_VERIFICATION_SIGNALS = [
-  'deadline', 'pull-slot-limit', 'image-budget', 'pull-never-started', 'pull-result-unknown', 'receipt-unconfirmed',
+  'deadline', 'pull-slot-limit', 'image-budget', 'pull-never-started', 'pull-reservation-pending', 'pull-result-unknown', 'receipt-unconfirmed',
 ] as const;
 export type ArtifactVerificationSignal = (typeof ARTIFACT_VERIFICATION_SIGNALS)[number];
 
@@ -28,6 +28,7 @@ export interface ArtifactVerificationEventDetails extends Partial<ArtifactVerifi
   executorId: string;
   retry: boolean;
   requiredProfiles: number;
+  checkpointedProfiles?: number;
   executionMs: number;
   elapsedSinceAcceptedMs: number;
   outcome: 'ready' | 'waiting' | 'interrupted';

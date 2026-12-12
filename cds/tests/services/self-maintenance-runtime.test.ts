@@ -297,8 +297,18 @@ describe('四来源维护runtime与真实owned文件组件', () => {
     const instance = runtime(shell), ticket = instance.acquire({ source: 'self-update', actor: 'fixture' })!;
     const checkpoint = instance.prepareCheckpoint(ticket);
     copiedPath = path.join(checkpoint.backupPath, '0/late-writer');
-    // 先完成真正fs.cp，再让同一真实worker保留写者；不是Mock锁，也不声称模拟不可中断内核I/O。
-    fs.writeFileSync(preload, `const fs=require('node:fs');const cp=fs.promises.cp.bind(fs.promises);fs.promises.cp=async(source,target,options)=>{await cp(source,target,options);if(target!==${JSON.stringify(path.join(checkpoint.backupPath, '0'))})return;fs.appendFileSync(${JSON.stringify(copiedPath)},'x');process.stderr.write('fixture-copy-held');await new Promise(()=>setInterval(()=>fs.appendFileSync(${JSON.stringify(copiedPath)},'x'),10));};`);
+    // 先完成真正fs.cpSync，再让同一真实worker保留写者；不是Mock锁，也不声称模拟不可中断内核I/O。
+    fs.writeFileSync(preload, `
+      const fs = require('node:fs'), cp = fs.cpSync;
+      fs.cpSync = (source, target, options) => {
+        cp(source, target, options);
+        if (target !== ${JSON.stringify(path.join(checkpoint.backupPath, '0'))}) return;
+        const sleep = new Int32Array(new SharedArrayBuffer(4));
+        const write = () => fs.appendFileSync(${JSON.stringify(copiedPath)}, 'x');
+        write(); fs.writeSync(2, 'fixture-copy-held');
+        for (;;) { Atomics.wait(sleep, 0, 0, 10); write(); }
+      };
+    `);
     const snapshot = instance.files(ticket, 'snapshot', checkpoint);
     const rejected = expect(snapshot).rejects.toMatchObject({ code: 'cancelled' });
     await ready.promise;

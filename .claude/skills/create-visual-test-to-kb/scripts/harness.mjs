@@ -9,6 +9,8 @@
 
 import { createRequire } from 'module';
 import { loadPlaywright } from './playwright-runtime.mjs';
+import { clickWithPointer, installRecordingPointer } from './recording-pointer.mjs';
+export { clickWithPointer };
 const require = createRequire(import.meta.url);
 let playwrightRuntime;
 function getPlaywrightRuntime() {
@@ -52,6 +54,7 @@ export async function launch(cfg, opts = {}) {
     viewport: vp,
     deviceScaleFactor: sc.deviceScaleFactor || 2,
     ignoreHTTPSErrors: true, // 出口代理证书
+    ...(opts.storageState ? { storageState: opts.storageState } : {}),
     ...(opts.isMobile ? { isMobile: true, hasTouch: true } : {}),
   };
   // v1.0（issue #605 二.1）：可选过程视频。比 N 张静态图更能让人 3 秒看懂"它怎么走的"。
@@ -64,6 +67,7 @@ export async function launch(cfg, opts = {}) {
     ctxOpts.recordVideo = { dir: videoDir, size: { width: vp.width, height: vp.height } };
   }
   const ctx = await browser.newContext(ctxOpts);
+  if (videoDir) await installRecordingPointer(ctx, { touch: Boolean(opts.isMobile) });
   const page = await ctx.newPage();
   pageEnvironments.set(page, {
     configuredMobile: Boolean(opts.isMobile),
@@ -93,6 +97,7 @@ export async function createMobileContext(browser, cfg, opts = {}) {
     isMobile: true,
     hasTouch: true,
     ignoreHTTPSErrors: true,
+    ...(opts.storageState ? { storageState: opts.storageState } : {}),
   };
   const videoDir = opts.recordVideoDir;
   if (videoDir) {
@@ -100,6 +105,7 @@ export async function createMobileContext(browser, cfg, opts = {}) {
     ctxOpts.recordVideo = { dir: videoDir, size: { width: viewport.width, height: viewport.height } };
   }
   const ctx = await browser.newContext(ctxOpts);
+  if (videoDir) await installRecordingPointer(ctx, { touch: true });
   const page = await ctx.newPage();
   pageEnvironments.set(page, {
     configuredMobile: true,
@@ -138,7 +144,7 @@ export async function gotoByClick(page, navText, { timeout = 8000 } = {}) {
   const loc = page.locator(sel).first();
   try {
     await loc.waitFor({ state: 'visible', timeout });
-    await loc.click({ timeout });
+    await clickWithPointer(page, loc, { timeout });
     await page.waitForTimeout(2000);
     return { found: true, navText };
   } catch {
@@ -149,7 +155,7 @@ export async function gotoByClick(page, navText, { timeout = 8000 } = {}) {
       try {
         const byText = page.getByText(navText, opt).first();
         await byText.waitFor({ state: 'visible', timeout: Math.min(timeout, 4000) });
-        await byText.click({ timeout });
+        await clickWithPointer(page, byText, { timeout });
         await page.waitForTimeout(2000);
         return { found: true, navText, via: `getByText(${opt.exact ? 'exact' : 'loose'})` };
       } catch { /* 试下一种匹配 */ }
@@ -162,7 +168,7 @@ export async function click(page, text, { timeout = 8000 } = {}) {
   const loc = page.locator(`button:has-text("${text}"), a:has-text("${text}"), [role=button]:has-text("${text}"), [role=tab]:has-text("${text}")`).first();
   try {
     await loc.waitFor({ state: 'visible', timeout });
-    await loc.click({ timeout });
+    await clickWithPointer(page, loc, { timeout });
     await page.waitForTimeout(1500);
     return { ok: true, text };
   } catch (e) {
@@ -545,8 +551,9 @@ async function validateShot(page, path, expectText, allowBlockingOverlay = false
  *   - environment: cds 或 production；不传时继承 launch/createMobileContext 的同名选项
  *   - runId: 本轮稳定冒烟运行标识；不传时读取 STABLE_SMOKE_RUN_ID
  *   - commit: 本轮待验收提交；不传时读取 STABLE_SMOKE_COMMIT
- *   - failureEvidence: 当前图是否专门证明一个真实失败；只能用于 conditional/fail 报告
+ *   - failureEvidence: 当前图是否专门证明一个意外失败。按预期拒绝的负向用例用通过证据
  *   - failureReason: failureEvidence=true 时必须说明失败事实，归档门禁会核对
+ *   - failureSeverity: 失败分级。只有明确为 P2/P3 的非核心风险可用 conditional
  *   - allowBlockingOverlay: 当前截图本来就在验收全屏弹窗或教程遮罩；默认 false
  */
 export async function shot(page, outDir, name, caption, opts = {}) {
@@ -575,17 +582,19 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     commit,
     failureEvidence = false,
     failureReason,
+    failureSeverity,
     allowBlockingOverlay = false,
   } = opts;
   assertOutsideRepo(outDir, '截图输出目录');
   require('fs').mkdirSync(outDir, { recursive: true });
   const path = `${outDir}/${name}.png`;
+  const screenshotOpts = { path, fullPage, style: 'canvas[data-recording-pointer]{visibility:hidden!important}' };
 
   // 1) 等就绪
   if (!skipReady) await waitForReady(page, { customLoaderSelectors });
 
   // 2) 第一次截图
-  await page.screenshot({ path, fullPage });
+  await page.screenshot(screenshotOpts);
 
   // 3) 校验
   let warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
@@ -595,7 +604,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     console.log(`  ! ${name} 首次截图有问题：${warnings.join(' | ')} —— 等 2.5s 后重试`);
     await page.waitForTimeout(2500);
     if (!skipReady) await waitForReady(page, { timeout: 8000, customLoaderSelectors });
-    await page.screenshot({ path, fullPage });
+    await page.screenshot(screenshotOpts);
     warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
   }
 
@@ -706,6 +715,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     environment: targetEnvironment || pageEnvironment.targetEnvironment || undefined,
     failureEvidence: Boolean(failureEvidence),
     failureReason: failureReason || null,
+    failureSeverity: failureSeverity || undefined,
     allowBlockingOverlay: Boolean(allowBlockingOverlay),
     warnings: warnings.length ? warnings : undefined,
   };
@@ -832,7 +842,7 @@ export async function stepClick(page, outDir, stepNo, locator, name, caption, { 
   await box(page, locator, stepNo, { shape, color });
   await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, { expectText });
   await clearBoxes(page);
-  await locator.first().click({ timeout }).catch((e) => console.log('  stepClick 点击失败', name, e.message));
+  await clickWithPointer(page, locator.first(), { timeout }).catch((e) => console.log('  stepClick 点击失败', name, e.message));
   await page.waitForTimeout(1800);
 }
 

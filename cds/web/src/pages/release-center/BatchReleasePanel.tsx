@@ -305,7 +305,7 @@ export function BatchReleasePanel({ projectId, targets, currentRows = [], onOpen
 
   const nextStep = creating ? loading ? '正在读取已验收版本与目标。' : !versions.length
       ? '先完成分支验收并归档通过报告，再来选择发布版本。'
-      : eligibleTargets.length < 2 ? '当前不足两个可用目标。请到环境管理补齐，或改用逐目标发布。'
+      : eligibleTargets.length < 2 ? '当前不足两个可用目标。请到发布中心补齐，或改用逐目标发布。'
       : !selectedRelease ? '先选择一个已验收版本。' : targetIds.length < 2 ? '再选择至少两个发布目标。' : '版本与目标已选定，可以开始预检。'
     : selected?.status === 'blocked' ? '查看未通过的目标，处理后重新检查。'
       : selected?.status === 'ready' ? '所有目标已通过预检，核对顺序后确认发布。'
@@ -361,7 +361,7 @@ export function BatchReleasePanel({ projectId, targets, currentRows = [], onOpen
               <input className="mt-1 size-4 shrink-0 accent-primary" type="checkbox" disabled={isTargetUnconfirmed(target.id)} checked={targetIds.includes(target.id)} onChange={(event) => { if (isTargetUnconfirmed(target.id)) return; setTargetIds((current) => event.target.checked ? [...current, target.id] : current.filter((id) => id !== target.id)); }} />
               <span className="min-w-0"><span className="block break-words font-medium">{target.name}</span>{isTargetUnconfirmed(target.id) ? <span className="mt-2 block text-warn">此目标有发布请求待核对</span> : null}<span className="mt-2 block break-all text-xs text-muted-foreground">已记录版本 {currentRows.find((row) => row.target.id === target.id)?.currentCommit?.slice(0, 12) || '未知，预检时核对'}</span></span>
             </label>)}</div>
-            {eligibleTargets.length < 2 ? <p className="text-sm text-muted-foreground">需要至少两个已启用的发布目标，可先通过「环境管理」补齐。</p> : null}
+            {eligibleTargets.length < 2 ? <p className="text-sm text-muted-foreground">需要至少两个已启用的发布目标，可先到「发布中心」补齐。</p> : null}
           </fieldset>
           {targetIds.length ? <div><h2 className="mb-3 text-base font-semibold">发布顺序</h2><ol aria-label="发布顺序" className="space-y-3">{targetIds.map((id, index) => <li key={id} className="flex min-w-0 items-center gap-3 rounded-lg border border-[hsl(var(--hairline))] px-4 py-3 text-sm"><span className="text-muted-foreground">{index + 1}.</span><span className="min-w-0 flex-1 break-words">{eligibleTargets.find((target) => target.id === id)?.name || id}</span><Button size="sm" variant="ghost" aria-label={`上移目标 ${index + 1}`} disabled={index === 0 || Boolean(pending)} onClick={() => moveTarget(index, -1)}><ArrowUp /></Button><Button size="sm" variant="ghost" aria-label={`下移目标 ${index + 1}`} disabled={index === targetIds.length - 1 || Boolean(pending)} onClick={() => moveTarget(index, 1)}><ArrowDown /></Button></li>)}</ol></div> : null}
           <p className="text-sm text-muted-foreground">下一步会固定版本并统一检查所有目标，通过后仍需你确认才开始发布。</p>

@@ -3,6 +3,8 @@
 
 GitHub Releases own retention; Pages is only a replaceable presentation layer.
 Downloads are public and never carry the workflow token across redirects.
+Only the publishing workflow may opt in to an authenticated read, and only of
+api.github.com itself; release hosts never set that variable.
 """
 import argparse
 import datetime
@@ -161,6 +163,40 @@ def _header(headers, name):
     return value if isinstance(value, str) else None
 
 
+# Anonymous GitHub API reads share 60 requests/hour with every other user of the
+# runner's address, so the workflow opts in to its own quota. GH_TOKEN alone must
+# never enable this: it is present in steps that only read public bytes.
+_API_TOKEN_VARIABLE = 'PRD_AGENT_RELEASE_API_TOKEN'
+_RATE_LIMIT_WAIT_LIMIT = 120
+
+
+def _api_token(url):
+    token = os.environ.get(_API_TOKEN_VARIABLE, '')
+    if not token:
+        return None
+    if not re.fullmatch(r'[A-Za-z0-9._-]+', token):
+        raise ArtifactError(f'{_API_TOKEN_VARIABLE} is malformed; request not sent')
+    return token if urllib.parse.urlsplit(url).netloc == 'api.github.com' else None
+
+
+def _rate_limit(headers):
+    result = {}
+    for key, name in [('limit', 'X-RateLimit-Limit'), ('remaining', 'X-RateLimit-Remaining'),
+                      ('resetEpoch', 'X-RateLimit-Reset'), ('retryAfterSeconds', 'Retry-After')]:
+        value = _header(headers, name)
+        result[key] = int(value) if value is not None and re.fullmatch(r'[0-9]{1,12}', value) else None
+    return result
+
+
+def _rate_limit_delay(status, rate):
+    """Seconds GitHub asked us to wait, or None when this is not a rate limit."""
+    if status not in {403, 429}: return None
+    if rate['retryAfterSeconds'] is not None: return float(max(1, rate['retryAfterSeconds']))
+    if rate['remaining'] == 0 and rate['resetEpoch'] is not None:
+        return float(max(1, rate['resetEpoch'] - int(time.time()) + 1))
+    return None
+
+
 def _response_audit(received, status, headers, body, complete=False, no_headers_reason=None):
     raw_ctype = _header(headers, 'Content-Type')
     ctype = raw_ctype
@@ -189,6 +225,9 @@ def _response_audit(received, status, headers, body, complete=False, no_headers_
                 message = error_json.get('message')
                 if isinstance(message, str) and message in {'Bad credentials', 'Not Found', 'Validation Failed', 'Resource not accessible by integration', 'Requires authentication'}:
                     provider_reason = message
+                # The full text names the caller's IP address, so keep only the fixed part.
+                for known in ('API rate limit exceeded', 'You have exceeded a secondary rate limit'):
+                    if isinstance(message, str) and message.startswith(known): provider_reason = known
                 value = error_json.get('status')
                 if type(value) is int and 100 <= value <= 599: provider_code = value
                 elif isinstance(value, str) and re.fullmatch(r'[1-5][0-9]{2}', value): provider_code = value
@@ -198,7 +237,7 @@ def _response_audit(received, status, headers, body, complete=False, no_headers_
     content_state = ('missing' if raw_ctype is None else 'empty' if raw_ctype == '' else 'whitespace' if not raw_ctype.strip() else 'valid' if ctype else 'format_error')
     return {'received': received, 'httpStatus': status if type(status) is int else None,
             'contentType': ctype, 'contentTypeState': content_state, 'upstreamBusinessCode': provider_code, 'upstreamReason': provider_reason, 'upstreamReasonOmissionReason': None if provider_reason else 'unreviewed_or_absent_provider_body_not_persisted', 'responseState': 'received' if received is True else 'not_received' if received is False else 'not_exposed_by_cli', 'headerOmissionReason': no_headers_reason if not headers else None,
-            'upstreamRequestId': ids, 'declaredBodyBytes': declared, 'bodyObservedBytes': size,
+            'upstreamRequestId': ids, 'rateLimit': _rate_limit(headers), 'declaredBodyBytes': declared, 'bodyObservedBytes': size,
             'digestInputBytes': min(size, _AUDIT_SNAPSHOT_LIMIT),
             'prefixSha256': hashlib.sha256(body[:_AUDIT_SNAPSHOT_LIMIT]).hexdigest() if body is not None else None,
             'fullBodySha256': hashlib.sha256(body).hexdigest() if body is not None and complete else None,
@@ -228,7 +267,12 @@ def read_url(url, limit=100 * 1024 * 1024, accept='application/octet-stream'):
     if not url.startswith('https://'):
         raise ArtifactError('Artifact sources must use HTTPS')
     request = urllib.request.Request(url, headers={'User-Agent': 'MAP-Release-Artifact/1.0', 'Cache-Control': 'no-cache', 'Accept': accept})
-    safe_request = {'method': 'GET', 'endpoint': _safe_endpoint(url), 'accept': accept}
+    token = _api_token(url)
+    if token:
+        # Unredirected: asset reads redirect to signed storage URLs on another host.
+        request.add_unredirected_header('Authorization', 'Bearer ' + token)
+    safe_request = {'method': 'GET', 'endpoint': _safe_endpoint(url), 'accept': accept,
+                    'authentication': 'workflow_token' if token else 'anonymous'}
     call_id = uuid.uuid4().hex
     for attempt in range(1, 4):
         started_at = datetime.datetime.now(datetime.timezone.utc).isoformat(); started_clock = time.monotonic()
@@ -263,6 +307,9 @@ def read_url(url, limit=100 * 1024 * 1024, accept='application/octet-stream'):
                     if not 0 <= requested <= 10: retry = False
                     else: delay = max(delay, requested)
                 except ValueError: retry = False
+            rate_delay = _rate_limit_delay(status, _rate_limit(headers))
+            if token and rate_delay is not None:
+                retry = rate_delay <= _RATE_LIMIT_WAIT_LIMIT and attempt < 3; delay = rate_delay
             body = None
             if isinstance(error, urllib.error.HTTPError):
                 try: body = error.read(_AUDIT_SNAPSHOT_LIMIT)
@@ -277,7 +324,8 @@ def read_url(url, limit=100 * 1024 * 1024, accept='application/octet-stream'):
                             _response_audit(bool(status is not None or response is not None), status, headers, body), decision, limit)
             if retry:
                 time.sleep(delay); continue
-            raise ArtifactError(f'Artifact source unavailable ({status}); reasonType={decision["reasonType"]}; no Pages fallback; audit={_audit_path()}') from None
+            limited = f'; GitHub rate limit, available again in {rate_delay:.0f}s' if rate_delay is not None else ''
+            raise ArtifactError(f'Artifact source unavailable ({status}){limited}; reasonType={decision["reasonType"]}; no Pages fallback; audit={_audit_path()}') from None
 
 
 def validate(directory, ref, commit=None):
@@ -432,7 +480,8 @@ def _split_gh_response(raw):
         lines = block.splitlines(); status = int(lines[0].split()[1]); headers = {}
         for line in lines[1:]:
             key, sep, value = line.partition(b':')
-            if sep and key.decode('ascii', errors='ignore').lower() in {'content-type', 'content-length', 'x-github-request-id', 'x-request-id', 'x-ms-request-id', 'traceparent'}:
+            if sep and key.decode('ascii', errors='ignore').lower() in {'content-type', 'content-length', 'x-github-request-id', 'x-request-id', 'x-ms-request-id', 'traceparent',
+                                                                              'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'retry-after'}:
                 headers[key.decode('ascii').lower()] = value.strip().decode('utf-8', errors='replace')
     return status, headers, body
 

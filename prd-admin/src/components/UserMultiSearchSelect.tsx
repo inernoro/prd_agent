@@ -195,7 +195,7 @@ export function UserMultiSearchSelect({
     createPortal(
       <div
         ref={panelRef}
-        className="rounded-[12px] flex flex-col overflow-hidden"
+        className="rounded-lg flex flex-col overflow-hidden"
         style={{
           position: 'fixed',
           top: pos.top,
@@ -293,7 +293,7 @@ export function UserMultiSearchSelect({
     <div className={`relative ${className ?? ''}`}>
       <div
         ref={triggerRef}
-        className={`flex items-center gap-2 w-full ${triggerMinHeight} ${isCompact ? 'rounded-[12px]' : 'rounded-[10px]'} px-2.5 py-1.5 text-[13px] flex-wrap`}
+        className={`flex items-center gap-2 w-full ${triggerMinHeight} ${isCompact ? 'rounded-lg' : 'rounded-lg'} px-2.5 py-1.5 text-[13px] flex-wrap`}
         style={{
           background: 'var(--bg-input)',
           border: open ? '1px solid var(--accent-gold)' : '1px solid var(--border-subtle)',

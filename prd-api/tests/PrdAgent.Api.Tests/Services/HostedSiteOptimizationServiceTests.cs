@@ -742,15 +742,43 @@ public class HostedSiteOptimizationServiceTests
     }
 
     [Fact]
-    public void Analyze_MissingRuntimeAsset_BlocksInsteadOfGuessing()
+    public void Analyze_MissingRuntimeAsset_PublishesAsIsAndNamesTheFile()
     {
         var result = CreateService().Analyze(CreateZip(new Dictionary<string, string>
         {
             ["index.html"] = "<html><link rel=\"stylesheet\" href=\"./missing.css\"></html>",
         }));
 
-        result.Blocked.ShouldBeTrue();
-        (result.Error ?? string.Empty).ShouldContain("资源缺失");
+        result.Blocked.ShouldBeFalse();
+        result.Recommended.ShouldBeFalse();
+        result.Warnings.ShouldContain(x => x.Contains("missing.css"));
+    }
+
+    // 2026-12-04 用户上传 hero-fx.zip 被拒：脚本里的模板字符串被当成了缺失的文件。
+    [Theory]
+    [InlineData("<script>const t=`<img src=${GA(A,t)}>`;</script>")]
+    [InlineData("<script type=\"module\">el.innerHTML='<img src=\"'+url+'.png\"><link href=\"theme.css\">'</script>")]
+    [InlineData("<script>const css=`<div style=\"background:url(${bg})\">`;</script>")]
+    public void Analyze_MarkupInsideScriptStrings_IsNotAMissingFile(string script)
+    {
+        var result = CreateService().Analyze(CreateZip(new Dictionary<string, string>
+        {
+            ["hero-fx.html"] = $"<html><body>{script}</body></html>",
+        }));
+
+        result.Blocked.ShouldBeFalse();
+        result.Warnings.ShouldNotContain(x => x.Contains("包里没有的文件"));
+    }
+
+    [Fact]
+    public void Analyze_MissingExternalScriptFile_IsStillReported()
+    {
+        var result = CreateService().Analyze(CreateZip(new Dictionary<string, string>
+        {
+            ["index.html"] = "<html><script src=\"./app.js\"></script></html>",
+        }));
+
+        result.Warnings.ShouldContain(x => x.Contains("app.js"));
     }
 
     [Theory]

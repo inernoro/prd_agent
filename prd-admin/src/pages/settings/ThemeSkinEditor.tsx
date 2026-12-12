@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { ENTRY_SKINS, useEntrySkinStore } from '@/stores/entrySkinStore';
 /**
  * 皮肤/主题编辑器（2026-07-17 极简重做，用户定）：
@@ -6,7 +7,6 @@ import { ENTRY_SKINS, useEntrySkinStore } from '@/stores/entrySkinStore';
  * （themeApplier.normalizeThemeConfig 归一化为设计预设），不再转嫁给用户。
  */
 
-import { GlassCard } from '@/components/design/GlassCard';
 import { useThemeStore } from '@/stores/themeStore';
 import { useMobileThemeStore } from '@/stores/mobileThemeStore';
 import { transitionThemeMode } from '@/lib/themeTransition';
@@ -18,7 +18,7 @@ import { Sun, Square, Save } from 'lucide-react';
 const APPEARANCE_OPTIONS = THEME_MODE_OPTIONS;
 
 export function ThemeSkinEditor() {
-  const { config, setConfig, saving } = useThemeStore();
+  const { config, setConfig, saving } = useThemeStore(useShallow((s) => ({ config: s.config, setConfig: s.setConfig, saving: s.saving })));
   const skin = useEntrySkinStore(s => s.skin);
   const setSkin = useEntrySkinStore(s => s.setSkin);
   const appearance = useMobileThemeStore((s) => s.mode);
@@ -26,7 +26,7 @@ export function ThemeSkinEditor() {
   const material = config.material ?? DEFAULT_THEME_CONFIG.material;
 
   return (
-    <GlassCard glow animated accentHue={234} className="h-full flex flex-col">
+    <div className="flex h-full flex-col">
       {/* 标题栏 */}
       <div className="flex items-center justify-between gap-3 mb-6">
         <div>
@@ -137,7 +137,7 @@ export function ThemeSkinEditor() {
           </div>
         </SettingSection>
       </div>
-    </GlassCard>
+    </div>
   );
 }
 

@@ -1,5 +1,6 @@
 import type { ExecResult, IShellExecutor } from '../types.js';
 import { combinedOutput } from '../types.js';
+import { execDeploymentCheck } from './observation-recheck.js';
 
 export interface DockerNetworkReclaimResult {
   inspected: number;
@@ -14,11 +15,18 @@ export function isDockerNetworkAddressPoolExhausted(result: ExecResult): boolean
 export async function ensureDockerNetworkWithReclaim(
   shell: IShellExecutor,
   network: string,
-  opts: { inspectTimeoutMs?: number; createTimeoutMs?: number } = {},
+  opts: { inspectTimeoutMs?: number; createTimeoutMs?: number; deploymentCheck?: boolean } = {},
 ): Promise<void> {
   validateDockerNetworkName(network);
-  const inspect = await shell.exec(`docker network inspect ${network}`, timeoutOpt(opts.inspectTimeoutMs));
+  const inspectCommand = `docker network inspect ${network}`;
+  const inspectOptions = timeoutOpt(opts.inspectTimeoutMs);
+  const inspect = opts.deploymentCheck
+    ? await execDeploymentCheck(shell, inspectCommand, inspectOptions ?? {})
+    : await shell.exec(inspectCommand, inspectOptions);
   if (inspect.exitCode === 0) return;
+  if (opts.deploymentCheck && !/no such network|network [^\r\n]+ not found/i.test(combinedOutput(inspect))) {
+    throw new Error('部署所需的网络状态暂未确认，请稍后重新部署。');
+  }
 
   const create = await shell.exec(`docker network create ${network}`, timeoutOpt(opts.createTimeoutMs));
   if (create.exitCode === 0 || isDockerAlreadyExists(create)) return;

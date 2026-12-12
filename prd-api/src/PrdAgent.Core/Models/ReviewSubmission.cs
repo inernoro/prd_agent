@@ -53,6 +53,22 @@ public class ReviewSubmission
     /// </summary>
     public int ErrorRetryCount { get; set; } = 0;
 
+    /// <summary>从涌现的一条方向写成的方案。方向下面显示的评审状态就是按它找到这里读出来的</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? EmergenceWorkId { get; set; }
+
+    /// <summary>从涌现送来时用户勾的全局规则，重送时先放回去</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public Dictionary<string, string>? EmergenceChecks { get; set; }
+
+    /// <summary>从涌现送来时，系统不知道、由用户填的文档头，重送时先放回去</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public ReviewPlanHead? EmergenceHead { get; set; }
+
+    /// <summary>从涌现送来的第几版。空是加上版本以前送的第一版</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public int? EmergenceVersion { get; set; }
+
     /// <summary>申诉状态：null（未申诉）/ Pending / Approved / Rejected</summary>
     public string? AppealStatus { get; set; }
 
@@ -61,6 +77,19 @@ public class ReviewSubmission
 
     /// <summary>最新申诉被受理的时间（通过 或 驳回）</summary>
     public DateTime? AppealResolvedAt { get; set; }
+}
+
+/// <summary>方案文档头里系统不知道的几项。都可以空着，空着在正文里写「待定」</summary>
+public class ReviewPlanHead
+{
+    /// <summary>产品线 / 模块</summary>
+    public string? Product { get; set; }
+    /// <summary>迭代类型</summary>
+    public string? Iteration { get; set; }
+    /// <summary>审批人</summary>
+    public string? Approver { get; set; }
+    /// <summary>功能归属</summary>
+    public string? Place { get; set; }
 }
 
 public static class ReviewStatuses

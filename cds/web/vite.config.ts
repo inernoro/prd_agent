@@ -14,6 +14,50 @@ import { parseInstanceCatalog } from '../src/shared/instance-catalog';
 export default defineConfig({
   base: '/',
   plugins: [react(), {
+    name: 'cds-route-preload',
+    apply: 'build',
+    transformIndexHtml(_html, { bundle }) {
+      if (!bundle) return;
+      // 只提示当前路由的静态依赖，不递归加载弹窗、3D 叙事等动态分块。
+      const routes: Record<string, string[]> = {};
+      for (const entry of Object.values(bundle)) {
+        if (entry.type !== 'chunk' || entry.isEntry) continue;
+        // 与详情抽屉共享导出时，Rollup 可以让页面的 facadeModuleId 为空。
+        const page = ['ProjectListPage', 'BranchListPage', 'BranchDetailPage', 'LoginPage']
+          .find(name => entry.moduleIds.some(id => id.endsWith('/pages/' + name + '.tsx')));
+        if (!page) continue;
+        const modules = new Set<string>();
+        function collect(file: string) {
+          const chunk = bundle?.[file];
+          if (!chunk || chunk.type !== 'chunk' || chunk.isEntry || modules.has(file)) return;
+          modules.add(file);
+          chunk.imports.forEach(collect);
+        }
+        collect(entry.fileName);
+        routes[page] = [...modules].map(file => '/' + file);
+      }
+      return [{
+        tag: 'script',
+        attrs: { id: 'cds-route-preload' },
+        injectTo: 'head',
+        children: `(function(routes) {
+          var path = location.pathname.split('/')[1];
+          var page = path === 'project-list' ? 'ProjectListPage'
+            : path === 'branch-list' || path === 'branches' ? 'BranchListPage'
+            : path === 'branch-panel' ? 'BranchDetailPage'
+            : path === 'login' ? 'LoginPage' : '';
+          (routes[page] || []).forEach(function (href) {
+            if (document.querySelector('link[rel="modulepreload"][href="' + href + '"]')) return;
+            var hint = document.createElement('link');
+            hint.rel = 'modulepreload';
+            hint.crossOrigin = '';
+            hint.href = href;
+            document.head.appendChild(hint);
+          });
+        })(${JSON.stringify(routes).replace(/</g, '\\u003c')});`,
+      }];
+    },
+  }, {
     name: 'cds-instance-catalog',
     generateBundle() {
       // Keep the public catalog in the same prebuilt artifact as the control panel.
@@ -36,6 +80,10 @@ export default defineConfig({
         // executable banner is retained in every emitted module, forcing new
         // fingerprints so browsers cannot reuse a previously failed chunk.
         banner: 'globalThis.__CDS_ATOMIC_WEB_DIST_GENERATION__ = "v1";',
+        // 多个页面共用的图标原先按单个文件请求；只合并这一组，保留其余路由的懒加载。
+        manualChunks(id) {
+          if (id.includes('/node_modules/lucide-react/dist/esm/icons/')) return 'icons';
+        },
       },
     },
     // 2026-05-04 fix:关 sourcemap + 用 esbuild minify 降内存。
@@ -46,8 +94,6 @@ export default defineConfig({
     sourcemap: false,
     minify: 'esbuild',
     target: 'es2022',
-    // 提高 chunk size warning,manualChunks 关掉 — 让 rollup 用默认策略
-    // (按 import graph 自动切),减少 cross-chunk reference 表的内存峰值。
     chunkSizeWarningLimit: 1000,
   },
   server: {

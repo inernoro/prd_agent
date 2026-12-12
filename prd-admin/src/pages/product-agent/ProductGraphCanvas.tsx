@@ -783,7 +783,7 @@ function ProductGraphInner({ productId, overview, focusNodeId }: { productId?: s
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--product-graph-dot, rgba(255,255,255,0.04))" />
           <MiniMap
-            style={{ background: 'var(--product-graph-minimap, rgba(0,0,0,0.4))', borderRadius: 12, border: '1px solid var(--product-graph-dot, rgba(255,255,255,0.08))' }}
+            style={{ background: 'var(--product-graph-minimap, rgba(0,0,0,0.4))', borderRadius: 'var(--radius-control)', border: '1px solid var(--product-graph-dot, rgba(255,255,255,0.08))' }}
             maskColor="var(--product-graph-mask, rgba(0,0,0,0.6))"
             nodeColor={(n) => TYPE_META[idType(n.id)]?.color ?? '#888'}
             pannable
@@ -1112,7 +1112,7 @@ function baseStyle(color: string): CSSProperties {
     background: 'var(--product-graph-node-bg, rgba(255,255,255,0.03))',
     border: `1px solid ${color}`,
     borderLeft: `4px solid ${color}`,
-    borderRadius: 10,
+    borderRadius: 'var(--radius-control)',
     color: 'var(--product-graph-node-fg, #e8e8ec)',
     fontSize: 11,
     width: 196,

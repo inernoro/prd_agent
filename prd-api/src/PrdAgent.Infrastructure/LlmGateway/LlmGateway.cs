@@ -830,6 +830,14 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         CancellationToken ct = default)
         => StreamCoreAsync(request, null, ct);
 
+    internal static int StreamFirstOutputTimeoutSeconds(GatewayRequest request, int defaultSeconds)
+    {
+        // 快速创作在等待模型初稿时会立即向用户返回进度。本调用方允许长分镜多等一段，仍受整轮预算约束。
+        var firstOutputSeconds = request.AppCallerCode == AppCallerRegistry.Admin.WebHosting.QuickCreationBrief
+            ? 60 : defaultSeconds;
+        return Math.Min(firstOutputSeconds, request.TimeoutSeconds > 0 ? request.TimeoutSeconds : 120);
+    }
+
     private static int ReadPhysicalOutputCap(JsonObject body)
         => new[] { "max_tokens", "max_completion_tokens", "max_output_tokens" }
             .Select(name => body[name] is { } node && TryReadInt(node, out var value) && value > 0 ? value : int.MaxValue)
@@ -858,8 +866,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         var callerCancellation = ct;
         using var deadline = CreateRequestDeadline(ct, request.TimeoutSeconds);
         ct = deadline.Token;
-        using var firstByteDeadline = CreateRequestDeadline(ct, Math.Min(_firstByteTimeoutSeconds,
-            request.TimeoutSeconds > 0 ? request.TimeoutSeconds : 120));
+        using var firstByteDeadline = CreateRequestDeadline(ct, StreamFirstOutputTimeoutSeconds(request, _firstByteTimeoutSeconds));
         var startedAt = DateTime.UtcNow;
         string? logId = null;
         DateTime? firstByteAt = null;
@@ -4401,13 +4408,13 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             foreach (var field in UnsupportedOSeriesParameters(resolution.ActualModel))
                 requestBody.Remove(field);
 
-        // GPT-6.1 Sol 不支持 none，不能沿用 GPT-5.6 的默认推理设置。
+        // 已确认的 GPT-6.1/6.2 Sol 线路不接受默认采样字段；strict-require 仍由能力闸报告。
         // https://developers.openai.com/api/docs/guides/latest-model
-        if (IsGpt61SolModel(resolution.ActualModel) && !IsStrictParameterPolicy(context))
-            foreach (var field in Gpt61SolUnsupportedSamplingParameters)
+        if (IsSolWithResponsesOnlyTools(resolution.ActualModel) && !IsStrictParameterPolicy(context))
+            foreach (var field in SolUnsupportedChatSamplingParameters)
                 requestBody.Remove(field);
 
-        // GPT-5、已确认的 GPT-6.1 Sol 与 o 系列使用 max_completion_tokens。
+        // GPT-5、这些 Sol 型号与已确认的 o 系列使用 max_completion_tokens。
         // 走共用的那一份，别在这里再写一遍（两份必然漂移，而漂移的表现是上游 400）。
         NormalizeOpenAiChatTokenField(requestBody, resolution);
     }
@@ -4439,14 +4446,19 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
            && (normalized == "gpt-5" || normalized.StartsWith("gpt-5-", StringComparison.Ordinal)
                || normalized.StartsWith("gpt-5.", StringComparison.Ordinal));
 
-    private static bool IsGpt61SolModel(string? model)
-        => NormalizeModelLeaf(model) == "gpt-6.1-sol";
+    private static bool IsSolWithResponsesOnlyTools(string? model)
+        => NormalizeModelLeaf(model) is "gpt-6.1-sol" or "gpt-6.2-sol";
 
-    private static readonly string[] Gpt61SolUnsupportedSamplingParameters =
+    private static string SolChatToolErrorCode(string? model)
+        => NormalizeModelLeaf(model) == "gpt-6.2-sol"
+            ? "GPT62_TOOLS_REQUIRE_RESPONSES"
+            : "GPT61_TOOLS_REQUIRE_RESPONSES";
+
+    private static readonly string[] SolUnsupportedChatSamplingParameters =
         ["temperature", "top_p", "logprobs", "top_logprobs"];
 
     private static bool UsesCompletionTokenBudget(string? model)
-        => IsGpt5FamilyModel(model) || IsKnownOSeriesModel(model) || IsGpt61SolModel(model);
+        => IsGpt5FamilyModel(model) || IsKnownOSeriesModel(model) || IsSolWithResponsesOnlyTools(model);
 
     // 仅描述已确认型号的预算与采样规则，不承诺旧型号的 role/stream 等完整协议兼容。
     // 仅接受原名与合法日期快照，不能凭 o 前缀猜未来协议。
@@ -4528,9 +4540,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             return true;
         }
 
-        if (UsesOpenAiProtocol(resolution) && IsGpt61SolModel(resolution.ActualModel) && RequestHasTools(requestBody))
+        if (UsesOpenAiProtocol(resolution) && IsSolWithResponsesOnlyTools(resolution.ActualModel) && RequestHasTools(requestBody))
         {
-            error = GatewayResponse.Fail("GPT61_TOOLS_REQUIRE_RESPONSES",
+            error = GatewayResponse.Fail(SolChatToolErrorCode(resolution.ActualModel),
                 "所选模型需要通过 Responses API 使用工具，请切换已配置的 Responses 线路。", 400);
             return true;
         }
@@ -4641,9 +4653,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         }
 
         if (IsChatCompletionsEndpoint(request.EndpointPath) && requestBody is not null
-            && UsesOpenAiProtocol(resolution) && IsGpt61SolModel(resolution.ActualModel) && RequestHasTools(requestBody))
+            && UsesOpenAiProtocol(resolution) && IsSolWithResponsesOnlyTools(resolution.ActualModel) && RequestHasTools(requestBody))
         {
-            error = GatewayRawResponse.Fail("GPT61_TOOLS_REQUIRE_RESPONSES",
+            error = GatewayRawResponse.Fail(SolChatToolErrorCode(resolution.ActualModel),
                 "所选模型需要通过 Responses API 使用工具，请切换已配置的 Responses 线路。", 400);
             return true;
         }
@@ -4822,9 +4834,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             return false;
 
         var strict = IsStrictParameterPolicy(context);
-        if (UsesOpenAiProtocol(resolution) && requestBody["messages"] is JsonArray && IsGpt61SolModel(resolution.ActualModel))
+        if (UsesOpenAiProtocol(resolution) && requestBody["messages"] is JsonArray && IsSolWithResponsesOnlyTools(resolution.ActualModel))
         {
-            var rejected = strict ? Gpt61SolUnsupportedSamplingParameters.FirstOrDefault(key => IsRequestedJsonParameter(requestBody, key)) : null;
+            var rejected = strict ? SolUnsupportedChatSamplingParameters.FirstOrDefault(key => IsRequestedJsonParameter(requestBody, key)) : null;
             if (rejected is not null || requestBody["reasoning_effort"] is JsonValue effort
                 && effort.TryGetValue<string>(out var effortText) && string.Equals(effortText, "none", StringComparison.OrdinalIgnoreCase))
             {

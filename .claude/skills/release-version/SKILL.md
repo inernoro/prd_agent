@@ -21,7 +21,7 @@ description: 一键发版本。用户说"发布版本：X.Y.Z"或"发版"时触�
 | 命令 | 作用 |
 |---|---|
 | `./quick.sh release-prepare X.Y.Z --notes-stdin` | **唯一允许的**备料入口：合并 `changelogs/` 碎片 + 包裹 CHANGELOG `[未发布]` → `[X.Y.Z] - 日期` + 插入"用户更新项" bullet + commit |
-| `./quick.sh release X.Y.Z` | **唯一允许的**发布入口：同步 `prd-desktop/` 三个版本文件 + commit + tag + push |
+| `./quick.sh release X.Y.Z` | **唯一允许的**发布入口：推送备料 commit + tag + push tag |
 | `bash scripts/assemble-changelog.sh` | 仅供 release-prepare 内部调用，技能流程禁止单独使用 |
 
 > **警告**：禁止用 `Edit` / `sed` 直接改 `CHANGELOG.md` 的版本头或 `[未发布]` 标记。所有结构化变更必须走 `release-prepare.sh`，否则会破坏脚本依赖的锚点格式。
@@ -50,7 +50,6 @@ description: 一键发版本。用户说"发布版本：X.Y.Z"或"发版"时触�
 
 ```bash
 git tag --sort=-v:refname | head -3                          # 最近 tag
-cat prd-desktop/package.json | grep '"version"'              # 当前版本
 git log $(git describe --tags --abbrev=0 2>/dev/null || git rev-list --max-parents=0 HEAD)..HEAD --oneline | wc -l   # 提交数
 git log $(git describe --tags --abbrev=0 2>/dev/null || git rev-list --max-parents=0 HEAD)..HEAD --oneline | head -30
 ls changelogs/*.md 2>/dev/null | wc -l                       # 待合并碎片数
@@ -89,10 +88,10 @@ git log $(git describe --tags --abbrev=0)..HEAD --oneline           # 提交摘�
 
 挑选规则：
 
-- **优先**：`feat | prd-desktop`、`feat | prd-admin`、`feat | prd-api`（用户能感知）
+- **优先**：`feat | prd-admin`、`feat | prd-api`（用户能感知）
 - **优先**：`perf` / `fix` 中影响主流程的（性能改善、用户报障的 bug 修复）
 - **不要进 bullet**：`chore | *` / `docs | *` / `refactor | *`（除非是大重构且用户感知）
-- **不要进 bullet**：纯基础设施（CDS / scripts / rules）—— 桌面用户感知不到
+- **不要进 bullet**：纯基础设施（CDS / scripts / rules）—— 用户感知不到
 - 5-7 条上限。多余的让脚本自动产出的明细表格承载
 
 写法约束：
@@ -108,7 +107,7 @@ git log $(git describe --tags --abbrev=0)..HEAD --oneline           # 提交摘�
 ```
 以下是我起草的 5 条用户更新项，请 review：
 
-1. 桌面登录页人性化：新增"记住用户名"勾选、密码显隐切换、大写锁定提示
+1. 登录页人性化：新增"记住用户名"勾选、密码显隐切换、大写锁定提示
 2. 知识库文档支持重命名 + 文档右键菜单扩展
 3. 更新通知弹窗新增"最近更新"列表
 4. PRD 预览中 Word 转换 base64 图片现在可正常渲染
@@ -134,7 +133,7 @@ git log $(git describe --tags --abbrev=0)..HEAD --oneline           # 提交摘�
 
 ```bash
 cat <<'EOF' | ./quick.sh release-prepare X.Y.Z --notes-stdin
-桌面登录页人性化：新增"记住用户名"勾选、密码显隐切换、大写锁定提示
+登录页人性化：新增"记住用户名"勾选、密码显隐切换、大写锁定提示
 知识库文档支持重命名 + 文档右键菜单扩展
 更新通知弹窗新增"最近更新"列表
 PRD 预览中 Word 转换 base64 图片现在可正常渲染
@@ -178,10 +177,8 @@ CHANGELOG.md 已就位。Review 一下：
 会自动：
 1. 校验 working tree 干净（备料 commit 后应该干净）
 2. 校验 tag 不存在
-3. 同步 `prd-desktop/package.json` + `tauri.conf.json` + `Cargo.toml`
-4. `git commit -m "chore(release): bump version to X.Y.Z"`
-5. `git tag vX.Y.Z`
-6. `git push` + `git push origin vX.Y.Z`
+3. `git push`
+4. `git tag vX.Y.Z` + `git push origin vX.Y.Z`
 
 跑完汇报：
 
@@ -189,11 +186,7 @@ CHANGELOG.md 已就位。Review 一下：
 v X.Y.Z 已发布：
 - CHANGELOG.md：## [X.Y.Z] - YYYY-MM-DD（已包裹）
 - changelogs/：碎片已清空
-- 三个版本源文件已同步至 X.Y.Z
 - git tag vX.Y.Z 已推送
-- GitHub Actions 正在构建桌面产物：https://github.com/inernoro/agent/actions
-
-桌面用户下次打开应用时 auto-updater 会拉到 vX.Y.Z 的更新弹窗，body 取自"用户更新项"段。
 ```
 
 ## 边界情况
@@ -244,7 +237,7 @@ CHANGELOG.md 已存在 ## [X.Y.Z]，要不要换 X.Y.Z+1？
 不允许。必须有用户更新项 bullet 才能进 Phase 5。可让用户用 `--no-notes` 强制跳过：
 
 ```
-你确定不写用户更新项吗？桌面 auto-updater 弹窗会显示空内容。
+你确定不写用户更新项吗？更新中心会没有这一版的说明。
 要继续无 notes 发版回"强制发"。
 ```
 
@@ -253,7 +246,7 @@ CHANGELOG.md 已存在 ## [X.Y.Z]，要不要换 X.Y.Z+1？
 ## 反面案例（不要做）
 
 - 用 `Edit` / `Write` / `sed` 直接改 `CHANGELOG.md` 的 `[未发布]` 标记
-- 用 `Bash` 手敲 `git add prd-desktop/src-tauri/tauri.conf.json + git tag` 绕过 `quick.sh release`
+- 用 `Bash` 手敲 `git tag` 绕过 `quick.sh release`
 - 在用户更新项里写技术 jargon（"flushSync 重构"、"compute-then-send" 之类）
 - 在用户更新项里写 emoji
 - 用户没确认 bullets 就 commit
@@ -280,7 +273,6 @@ git log $(git describe --tags --abbrev=0)..HEAD --oneline    # 上次 tag 之后
 |---|---|
 | `scripts/release-prepare.sh` | 备料：合并碎片 + 包 CHANGELOG + commit |
 | `scripts/assemble-changelog.sh` | release-prepare 内部用，技能流程不直接调 |
-| `scripts/sync-desktop-version.sh` | quick.sh release 内部用，同步三个版本文件 |
 | `quick.sh release-prepare` | release-prepare.sh 的入口 |
-| `quick.sh release` | 完整发版（同步版本 + commit + tag + push） |
-| `quick.sh version` | 仅同步版本号 + tag（调试用，技能流程不用） |
+| `quick.sh release` | 完整发版（推送备料 commit + tag） |
+| `quick.sh version` | 仅打 tag（调试用，技能流程不用） |

@@ -4,14 +4,17 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.Services;
 
 namespace PrdAgent.Api.Controllers.Api;
 
@@ -20,9 +23,10 @@ namespace PrdAgent.Api.Controllers.Api;
 [Route("api/design-artifacts")]
 [Authorize]
 [AdminController("web-pages", AdminPermissionCatalog.WebPagesRead, WritePermission = AdminPermissionCatalog.WebPagesWrite)]
-public sealed class DesignArtifactsController : ControllerBase
+public sealed partial class DesignArtifactsController : ControllerBase
 {
     private static readonly TimeSpan RunTtl = TimeSpan.FromHours(24);
+    private const int MaxInlineInstructionChars = 4000;
     private static readonly HashSet<string> ExportableRuntimeFailureCodes = new(StringComparer.Ordinal)
     {
         "design_output_invalid",
@@ -75,6 +79,7 @@ public sealed class DesignArtifactsController : ControllerBase
     private readonly IDesignGenerationSettingsService? _generationSettings;
     private readonly IPersonalStyleDerivationService? _styleDerivation;
     private readonly IModelResolver? _modelResolver;
+    private readonly EmergenceWorkService? _emergenceWorks;
 
     public DesignArtifactsController(
         MongoDbContext db,
@@ -89,7 +94,8 @@ public sealed class DesignArtifactsController : ControllerBase
         ILogger<DesignArtifactsController>? logger = null,
         IDesignGenerationSettingsService? generationSettings = null,
         IPersonalStyleDerivationService? styleDerivation = null,
-        IModelResolver? modelResolver = null)
+        IModelResolver? modelResolver = null,
+        EmergenceWorkService? emergenceWorks = null)
     {
         _db = db;
         _events = events;
@@ -104,6 +110,7 @@ public sealed class DesignArtifactsController : ControllerBase
         _generationSettings = generationSettings;
         _styleDerivation = styleDerivation;
         _modelResolver = modelResolver;
+        _emergenceWorks = emergenceWorks;
     }
 
     [HttpGet("model-options")]
@@ -126,6 +133,7 @@ public sealed class DesignArtifactsController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new
         {
             defaultRuntime = WebPageDesignRuntimePolicy.RequiredRuntime,
+            codeFilmEnabled = CodeFilmEnabled(),
             runtimes = runtimes.Select(ToPublicCapability).ToList(),
         }));
     }
@@ -184,9 +192,20 @@ public sealed class DesignArtifactsController : ControllerBase
     }
 
     [HttpPost("runs")]
-    public async Task<IActionResult> CreateRun([FromBody] CreateDesignArtifactRunRequest request)
+    public Task<IActionResult> CreateRun([FromBody] CreateDesignArtifactRunRequest request) =>
+        CreateRunCoreAsync(request);
+
+    private async Task<IActionResult> CreateRunCoreAsync(
+        CreateDesignArtifactRunRequest request, QuickCreationInput? quickCreation = null,
+        List<DesignReferenceImage>? quickImages = null, DesignArtifactDesignDirection? quickDirection = null,
+        string? retryOfRunId = null, DesignArtifactRun? resumeFilm = null, int? retryFilmScene = null,
+        List<QuickCreationRunNote>? quickCreationNotes = null, string? emergenceWorkId = null)
     {
         var userId = this.GetRequiredUserId();
+        var taskPermitId = TaskExecutionContext.Current?.PermitId;
+        if (quickCreation != null && string.IsNullOrWhiteSpace(taskPermitId))
+            throw new TaskExecutionAdmissionException("TASK_EXECUTION_NOT_ADMITTED",
+                "任务未能取得执行许可，稿件仍保留，请重新提交。");
         var protectedOverrides = DesignArtifactRequestAuthorityGuard.FindProtectedOverrides(
             request.AdditionalProperties?.Keys);
         if (protectedOverrides.Count > 0)
@@ -199,12 +218,22 @@ public sealed class DesignArtifactsController : ControllerBase
                 DesignArtifactRequestAuthorityGuard.ErrorCode,
                 "运行时模型、网关地址和审计归属由 MAP 统一配置，请移除覆盖字段后重试"));
         }
-        var instruction = (request.Instruction ?? string.Empty).Trim();
-        if (instruction.Length == 0)
+        var isCodeFilm = request.ArtifactType == DesignArtifactTypes.CodeFilm;
+        var instruction = request.Instruction ?? string.Empty;
+        if (!isCodeFilm) instruction = instruction.Trim();
+        if (string.IsNullOrWhiteSpace(instruction))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请用两句话说明网页用途和期望效果"));
-        if (instruction.Length > 4000)
+        if (instruction.Length > MaxInlineInstructionChars)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "设计要求不能超过 4000 个字符"));
-        if (!string.Equals(request.ArtifactType, DesignArtifactTypes.WebPage, StringComparison.OrdinalIgnoreCase))
+        if (isCodeFilm && quickCreation == null && (!LegacyCodeFilmEnabled() || request.AttachmentIds?.Count != 1
+                || !string.IsNullOrWhiteSpace(request.DestinationTeamId)
+                || !string.IsNullOrWhiteSpace(request.ReferenceSiteId)
+                || !string.IsNullOrWhiteSpace(request.StyleId)
+                || !string.IsNullOrWhiteSpace(request.DesignSystemId)
+                || request.KnowledgeReferences is { Count: > 0 }))
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
+                "请在 CDS 影片隔离分支提交一份 Markdown 原文"));
+        if (!isCodeFilm && !string.Equals(request.ArtifactType, DesignArtifactTypes.WebPage, StringComparison.OrdinalIgnoreCase))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "当前统一入口只支持生成网页，HTML PPT 请从对应工作台生成"));
 
         // 目标空间在这一刻就定下来：用户还在场，权限不通过可以当场告诉他。等到建站时才校验，
@@ -215,6 +244,25 @@ public sealed class DesignArtifactsController : ControllerBase
         {
             return StatusCode(403, ApiResponse<object>.Fail(
                 ErrorCodes.PERMISSION_DENIED, "你在该团队是只读或非成员角色，无法把生成的网页放进这个空间"));
+        }
+
+        EmergenceWork? emergenceWork = null;
+        DesignUploadedSource? emergenceSource = null;
+        if (!isCodeFilm && quickCreation == null && TrimOptional(request.EmergenceWorkId, 64) is { } webWorkId)
+        {
+            if (_emergenceWorks == null) return Conflict(ApiResponse<object>.Fail("EMERGENCE_UNAVAILABLE", "暂时接不住从涌现带来的内容，请稍后再试"));
+            try { (emergenceWork, emergenceSource) = await _emergenceWorks.PrepareAsync(webWorkId, userId, EmergenceWorkKind.Web); }
+            catch (EmergenceWorkException ex) { return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, ex.Message)); }
+            // 同一条方向的网页只有一张：已经在做或做好了，就回到那一次
+            if (await _emergenceWorks.CurrentRunAsync(emergenceWork.Id) is { } current
+                && await _db.DesignArtifactRuns.Find(x => x.Id == current.Id && x.UserId == userId).FirstOrDefaultAsync(CancellationToken.None) is { } existing)
+            {
+                var siteId = existing.ArtifactSiteId ?? existing.ProducedArtifactSiteId;
+                if (existing.Status != RunStatuses.Done || siteId != null
+                    && await _db.HostedSites.CountDocumentsAsync(x => x.Id == siteId, cancellationToken: CancellationToken.None) > 0)
+                    return Accepted(ApiResponse<object>.Ok(ToDto(existing)));
+            }
+            instruction = EmergenceHandoff.Instruction(emergenceWork, instruction);
         }
 
         var runtimeDecision = WebPageDesignRuntimePolicy.ResolveForNewRun(request.Runtime);
@@ -239,12 +287,18 @@ public sealed class DesignArtifactsController : ControllerBase
 
         var references = request.KnowledgeReferences ?? new List<DesignKnowledgeReferenceRequest>();
         List<DesignUploadedSource> uploadedSources;
-        DesignArtifactDesignDirection? designDirection = null;
+        DesignArtifactDesignDirection? designDirection = quickDirection;
         try
         {
             uploadedSources = await DesignRunInputAttachments.ResolveSourcesAsync(
-                _db, userId, request.AttachmentIds, CancellationToken.None);
-            if (!string.IsNullOrWhiteSpace(request.ReferenceSiteId))
+                _db, userId, request.AttachmentIds, CancellationToken.None, quickCreation: quickCreation != null);
+            if (isCodeFilm && quickCreation == null)
+            {
+                if (uploadedSources.Count != 1
+                    || !Path.GetExtension(uploadedSources[0].FileName).Equals(".md", StringComparison.OrdinalIgnoreCase))
+                    return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请上传一份 Markdown 原文"));
+            }
+            else if (!string.IsNullOrWhiteSpace(request.ReferenceSiteId))
             {
                 if (!string.IsNullOrWhiteSpace(request.StyleId) || !string.IsNullOrWhiteSpace(request.DesignSystemId))
                     return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "参考网页和其他风格只能选一种"));
@@ -257,7 +311,7 @@ public sealed class DesignArtifactsController : ControllerBase
             }
             else if (!string.IsNullOrWhiteSpace(request.StyleId) && !string.IsNullOrWhiteSpace(request.DesignSystemId))
                 return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "风格只能选一种，请重新选择"));
-            else if (_generationSettings != null)
+            else if (_generationSettings != null && quickCreation == null)
                 designDirection = await _generationSettings.FreezeForRunAsync(
                     userId, request.StyleId, request.DesignSystemId, CancellationToken.None);
         }
@@ -275,6 +329,7 @@ public sealed class DesignArtifactsController : ControllerBase
             _logger?.LogInformation("Reference style could not be derived: {Code}", ex.Code);
             return BadRequest(ApiResponse<object>.Fail("REFERENCE_SITE_STYLE_UNAVAILABLE", "无法提取这张网页的样式，请选择另一张你创建的 HTML 网页"));
         }
+        if (emergenceSource != null) uploadedSources.Insert(0, emergenceSource);
         if (references.Count == 0 && uploadedSources.Count == 0)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请至少选择一篇知识或上传一个文件作为网页内容来源"));
         if (references.Count > 3)
@@ -300,16 +355,42 @@ public sealed class DesignArtifactsController : ControllerBase
             return KnowledgeReferenceFailure(ex);
         }
 
-        var sourceSurface = string.Equals(request.SourceSurface, DesignArtifactSourceSurfaces.KnowledgeBase, StringComparison.OrdinalIgnoreCase)
+        var sourceSurface = quickCreation != null ? DesignArtifactSourceSurfaces.QuickCreation
+            : string.Equals(request.SourceSurface, DesignArtifactSourceSurfaces.KnowledgeBase, StringComparison.OrdinalIgnoreCase)
             ? DesignArtifactSourceSurfaces.KnowledgeBase
             : DesignArtifactSourceSurfaces.WebHosting;
-        var runId = Guid.NewGuid().ToString("N");
+        // 从方向来的：编号由「第几次做」算出来，两个页面同时点开始也只会建一次
+        var runId = emergenceWork == null ? Guid.NewGuid().ToString("N")
+            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"emergence-web:{emergenceWork.Id}:"
+                + await _db.DesignArtifactRuns.CountDocumentsAsync(x => x.EmergenceWorkId == emergenceWork.Id, cancellationToken: CancellationToken.None))))
+                .ToLowerInvariant()[..32];
         var createdAt = DateTime.UtcNow;
         DesignArtifactLlmRequestPolicy requestPolicy;
         try
         {
-            requestPolicy = await DesignArtifactModelSelection.CaptureForWebPageAsync(_configuration,
-                _modelResolver, request.ModelOptionId, DesignArtifactOperations.Generate, CancellationToken.None);
+            var filmComparison = quickCreation?.FilmComparison;
+            var configuredModel = filmComparison switch
+            {
+                "legacy-high" => "gpt-5.6-sol",
+                not null => "gpt-6.2-sol",
+                _ => quickCreation == null ? null : QuickCreationModel(),
+            };
+            requestPolicy = resumeFilm?.LlmRequestPolicy ?? await DesignArtifactModelSelection.CaptureForWebPageAsync(_configuration,
+                _modelResolver, request.ModelOptionId, DesignArtifactOperations.Generate, CancellationToken.None,
+                configuredDefault: configuredModel);
+            var filmReasoningEffort = filmComparison switch
+            {
+                "native-high" or "legacy-high" => "high",
+                not null => null,
+                _ => _configuration["DesignRuntime:OpenDesign:CodeFilmReasoningEffort"],
+            };
+            if (isCodeFilm && resumeFilm?.LlmRequestPolicy == null && filmReasoningEffort is { Length: > 0 } effort)
+            {
+                if (effort is not ("low" or "medium" or "high"))
+                    throw new InvalidOperationException("代码视频推理档位须为 low、medium 或 high");
+                requestPolicy.ReasoningMode = "effort";
+                requestPolicy.ReasoningEffort = effort;
+            }
         }
         catch (DesignArtifactModelUnavailableException ex)
         {
@@ -321,12 +402,12 @@ public sealed class DesignArtifactsController : ControllerBase
         }
         var run = new DesignArtifactRun
         {
-            TaskPermitId = TaskExecutionContext.Current?.PermitId,
+            TaskPermitId = taskPermitId,
             Id = runId,
             DeploymentSlug = DeploymentScope.Current,
             UserId = userId,
             Status = RunStatuses.Queued,
-            ArtifactType = DesignArtifactTypes.WebPage,
+            ArtifactType = isCodeFilm ? DesignArtifactTypes.CodeFilm : DesignArtifactTypes.WebPage,
             Operation = DesignArtifactOperations.Generate,
             SourceSurface = sourceSurface,
             DestinationTeamId = destinationTeamId,
@@ -334,11 +415,19 @@ public sealed class DesignArtifactsController : ControllerBase
             LlmRequestPolicy = requestPolicy,
             RuntimeConnectionId = capability.ConnectionId,
             Instruction = instruction,
-            Title = TrimOptional(request.Title, 200)
+            EmergenceWorkId = emergenceWork?.Id ?? emergenceWorkId,
+            Title = TrimOptional(emergenceWork?.Title ?? request.Title, 200)
                     ?? (snapshots.Count > 0 ? snapshots[0].Title : Path.GetFileNameWithoutExtension(uploadedSources[0].FileName)),
             KnowledgeReferences = snapshots.ToList(),
             KnowledgeOriginals = originals,
             UploadedSources = uploadedSources.Count > 0 ? uploadedSources : null,
+            ReferenceImages = quickImages,
+            QuickCreation = quickCreation,
+            QuickCreationNotes = quickCreationNotes ?? [],
+            RetryOfRunId = retryOfRunId,
+            ResumeFilmFromRunId = resumeFilm?.Id,
+            RetryFilmSceneIndex = retryFilmScene,
+            CodeFilmRuntimeSlot = resumeFilm?.CodeFilmRuntimeSlot,
             DesignDirection = designDirection,
             InputAuthority = snapshots.Count > 0 || uploadedSources.Count > 0
                 ? DesignArtifactInputAuthorities.MixedUserAndServerKnowledge
@@ -347,15 +436,26 @@ public sealed class DesignArtifactsController : ControllerBase
                 SHA256.HashData(Encoding.UTF8.GetBytes(instruction))).ToLowerInvariant(),
             Progress = 2,
             PhaseCode = DesignArtifactPhaseCodes.Queued,
-            Phase = "网页生成任务已进入队列",
+            Phase = isCodeFilm ? "影片生成任务已进入队列" : "网页生成任务已进入队列",
             FirstVisibleFeedbackAt = createdAt,
             LastProgressAt = createdAt,
             CreatedAt = createdAt,
             UpdatedAt = createdAt,
         };
-        DesignArtifactBriefFactory.Freeze(run, currentHtml: null);
-        WebPageDesignArtifactLifecycleAdapter.InitializeNewRun(run, capability, currentHtml: null);
-        await _db.DesignArtifactRuns.InsertOneAsync(run, cancellationToken: CancellationToken.None);
+        if (!isCodeFilm)
+        {
+            DesignArtifactBriefFactory.Freeze(run, currentHtml: null);
+            WebPageDesignArtifactLifecycleAdapter.InitializeNewRun(run, capability, currentHtml: null);
+        }
+        // MongoDB 的 16 MiB 上限也适用于后续写入。按实际序列化体积检查，
+        // 预留后续写入的预览、阶段状态和结果元数据，避免生成成功却无法保存。
+        const long maxInitialRunBytes = 14L * 1024 * 1024;
+        if (quickCreation != null && run.ToBson().LongLength > maxInitialRunBytes)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
+                "这次稿件打包后超出任务存储容量，请减少文件体积后再提交"));
+        try { await _db.DesignArtifactRuns.InsertOneAsync(run, cancellationToken: CancellationToken.None); }
+        catch (MongoWriteException ex) when (emergenceWork != null && ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        { return Accepted(ApiResponse<object>.Ok(ToDto(await _db.DesignArtifactRuns.Find(x => x.Id == runId).SingleAsync(CancellationToken.None)))); }
 
         var meta = new RunMeta
         {
@@ -384,14 +484,14 @@ public sealed class DesignArtifactsController : ControllerBase
         }
         try
         {
-            await _queue.EnqueueAsync(RunKinds.DesignArtifact, runId, CancellationToken.None);
+            await _queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(run, OpenDesignTransportResolver.CodeFilmSlots(_configuration)), runId, CancellationToken.None);
         }
         catch (Exception ex)
         {
             // Mongo queued 记录是权威入队意图，恢复器会重试；客户端仍拿到唯一 runId，避免未知副作用后重建任务。
             _logger?.LogWarning(ex, "设计任务即时入队失败，等待 Mongo 恢复器重试 runId={RunId}", runId);
         }
-        return Accepted(ApiResponse<object>.Ok(ToDto(run)));
+        return Accepted(ApiResponse<object>.Ok(quickCreation == null ? ToDto(run) : await ToQuickRunAsync(run, CancellationToken.None)));
     }
 
     /// <summary>
@@ -477,9 +577,7 @@ public sealed class DesignArtifactsController : ControllerBase
             && source.Operation == DesignArtifactOperations.Generate;
         var isInterruptedRestart = IsRestartableInterrupted(source)
             && (!isWebGeneration || IsWebGenerationRetryScope(source.DeploymentSlug, DeploymentScope.Current, DeploymentScope.CurrentDurable));
-        var isPresentationQualityRepair = IsRestartablePresentationQualityFailure(source);
         var canRestart = isInterruptedRestart
-            || isPresentationQualityRepair
             || IsRestartableWebGenerationFailure(source);
         if (!canRestart)
             return Conflict(ApiResponse<object>.Fail(
@@ -529,133 +627,35 @@ public sealed class DesignArtifactsController : ControllerBase
             }
         }
 
-        MdToPptRun? sourceCompatibility = null;
-        if (source.ArtifactType == DesignArtifactTypes.HtmlPpt)
-        {
-            sourceCompatibility = await _db.MdToPptRuns.Find(item => item.Id == source.Id
-                    && item.UserId == userId)
-                .FirstOrDefaultAsync(CancellationToken.None);
-            var parentOutline = string.IsNullOrWhiteSpace(sourceCompatibility?.ParentOutlineRunId)
-                ? null
-                : await _db.MdToPptRuns.Find(item => item.Id == sourceCompatibility.ParentOutlineRunId
-                        && item.UserId == userId
-                        && item.Op == "outline"
-                        && item.Status == "done")
-                    .FirstOrDefaultAsync(CancellationToken.None);
-            if (sourceCompatibility == null
-                || string.IsNullOrWhiteSpace(sourceCompatibility.ParentOutlineRunId)
-                || string.IsNullOrWhiteSpace(sourceCompatibility.ParentPlanContentHash)
-                || parentOutline == null
-                || !string.Equals(
-                    sourceCompatibility.ParentPlanContentHash,
-                    parentOutline.OutlineHash,
-                    StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(
-                    sourceCompatibility.SourcePlanHash,
-                    source.PresentationInput?.SourcePlanHash,
-                    StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(
-                    sourceCompatibility.SourcePlanJson,
-                    source.PresentationInput?.SourcePlanJson,
-                    StringComparison.Ordinal))
-                return Conflict(ApiResponse<object>.Fail(
-                    "DESIGN_ARTIFACT_RESTART_INPUT_CHANGED",
-                    "原演示稿任务的大纲或来源边界缺失或发生变化，无法按冻结输入继续打磨"));
-        }
-
         string? currentHtml = null;
         if (source.Operation == DesignArtifactOperations.Edit)
         {
-            if (source.ArtifactType == DesignArtifactTypes.HtmlPpt)
+            if (string.IsNullOrWhiteSpace(source.TargetSiteId))
+                return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_INPUT_MISSING", "原修改任务缺少目标站点，无法重开"));
+            try
             {
-                var parentRunId = source.PresentationInput?.ParentRunId;
-                var parent = string.IsNullOrWhiteSpace(parentRunId)
-                    ? null
-                    : await _db.MdToPptRuns.Find(item => item.Id == parentRunId
-                            && item.UserId == userId
-                            && item.Status == "done")
-                        .FirstOrDefaultAsync(CancellationToken.None);
-                var parentArtifact = string.IsNullOrWhiteSpace(parentRunId)
-                    ? null
-                    : await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current
-                            && item.Id == parentRunId
-                            && item.UserId == userId
-                            && item.ArtifactType == DesignArtifactTypes.HtmlPpt
-                            && item.Status == RunStatuses.Done)
-                        .FirstOrDefaultAsync(CancellationToken.None);
-                if (parent == null || parentArtifact == null
-                    || string.IsNullOrWhiteSpace(source.PresentationInput?.ParentPackageHash)
-                    || !string.Equals(
-                        parentArtifact.WorkspaceResultSha256,
-                        source.PresentationInput.ParentPackageHash,
-                        StringComparison.OrdinalIgnoreCase))
-                    return Conflict(ApiResponse<object>.Fail(
-                        "DESIGN_ARTIFACT_RESTART_INPUT_CHANGED",
-                        "原演示稿已不可用或发生变化，不能冒充上次冻结输入重开"));
-                currentHtml = parent.Html;
+                currentHtml = (await _sites.GetEditableEntryHtmlAsync(
+                    source.TargetSiteId,
+                    userId,
+                    CancellationToken.None)).Html;
             }
-            else
+            catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException)
             {
-                if (string.IsNullOrWhiteSpace(source.TargetSiteId))
-                    return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_INPUT_MISSING", "原修改任务缺少目标站点，无法重开"));
-                try
-                {
-                    currentHtml = (await _sites.GetEditableEntryHtmlAsync(
-                        source.TargetSiteId,
-                        userId,
-                        CancellationToken.None)).Html;
-                }
-                catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException)
-                {
-                    return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_INPUT_MISSING", "原页面已不可用，无法按冻结要求重开"));
-                }
-                var currentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                        DesignArtifactWorkspaceContract.NormalizeCurrentHtmlForRemoteEditing(currentHtml))))
-                    .ToLowerInvariant();
-                if (string.IsNullOrWhiteSpace(source.VersionBoundary?.BaseContentHash)
-                    || !string.Equals(source.VersionBoundary.BaseContentHash, currentHash, StringComparison.Ordinal))
-                    return Conflict(ApiResponse<object>.Fail(
-                        "DESIGN_ARTIFACT_RESTART_INPUT_CHANGED",
-                        "原页面已发生变化，不能冒充上次冻结输入重开；请从当前页面重新发起修改"));
+                return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_INPUT_MISSING", "原页面已不可用，无法按冻结要求重开"));
             }
+            var currentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    DesignArtifactWorkspaceContract.NormalizeCurrentHtmlForRemoteEditing(currentHtml))))
+                .ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(source.VersionBoundary?.BaseContentHash)
+                || !string.Equals(source.VersionBoundary.BaseContentHash, currentHash, StringComparison.Ordinal))
+                return Conflict(ApiResponse<object>.Fail(
+                    "DESIGN_ARTIFACT_RESTART_INPUT_CHANGED",
+                    "原页面已发生变化，不能冒充上次冻结输入重开；请从当前页面重新发起修改"));
         }
 
         var now = DateTime.UtcNow;
         var restarted = CloneForRestart(source, capability, deterministicId, keyHash, now);
-        if (isPresentationQualityRepair)
-        {
-            var candidate = source.LatestPreviewHtml!.Trim();
-            restarted.PresentationInput!.RepairCandidateHtml = candidate;
-            restarted.PresentationInput.RepairCandidateHtmlHash = Convert.ToHexString(
-                    SHA256.HashData(Encoding.UTF8.GetBytes(candidate)))
-                .ToLowerInvariant();
-        }
         WebPageDesignArtifactLifecycleAdapter.InitializeNewRun(restarted, capability, currentHtml);
-        if (source.ArtifactType == DesignArtifactTypes.HtmlPpt)
-        {
-            var restartedCompatibility = BuildRestartedPresentationCompatibilityRun(
-                source,
-                restarted,
-                sourceCompatibility!,
-                now);
-            try
-            {
-                await _db.MdToPptRuns.InsertOneAsync(
-                    restartedCompatibility,
-                    cancellationToken: CancellationToken.None);
-            }
-            catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
-            {
-                var existingCompatibility = await _db.MdToPptRuns
-                    .Find(item => item.Id == deterministicId)
-                    .FirstOrDefaultAsync(CancellationToken.None);
-                if (existingCompatibility == null
-                    || !IsEquivalentRestartCompatibility(existingCompatibility, restartedCompatibility))
-                    return Conflict(ApiResponse<object>.Fail(
-                        "DESIGN_ARTIFACT_RESTART_CONFLICT",
-                        "重开请求冲突，请刷新后重试"));
-            }
-        }
         try
         {
             await _db.DesignArtifactRuns.InsertOneAsync(restarted, cancellationToken: CancellationToken.None);
@@ -696,7 +696,7 @@ public sealed class DesignArtifactsController : ControllerBase
         }
         try
         {
-            await _queue.EnqueueAsync(RunKinds.DesignArtifact, restarted.Id, CancellationToken.None);
+            await _queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(restarted, OpenDesignTransportResolver.CodeFilmSlots(_configuration)), restarted.Id, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -715,6 +715,123 @@ public sealed class DesignArtifactsController : ControllerBase
             : Ok(ApiResponse<object>.Ok(ToDto(run)));
     }
 
+    private static bool LegacyCodeFilmEnabled() =>
+        DeploymentScope.Current != null
+        && Environment.GetEnvironmentVariable("VITE_GIT_BRANCH") == "codex/opendesign-sketchnote-film";
+
+    private bool CodeFilmEnabled() => LegacyCodeFilmEnabled() || QuickCreationEnabled();
+
+    [HttpGet("code-films")]
+    public async Task<IActionResult> ListCodeFilms(CancellationToken ct)
+    {
+        if (!CodeFilmEnabled() || DeploymentScope.CurrentDurable is not { } branchScope) return NotFound();
+        var runs = await _db.DesignArtifactRuns.Find(CodeFilmOwnerFilter(this.GetRequiredUserId(), branchScope))
+            .SortByDescending(run => run.CreatedAt)
+            .Limit(20)
+            .ToListAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new { items = runs.Select(ToDto).ToList() }));
+    }
+
+    private static FilterDefinition<DesignArtifactRun> CodeFilmOwnerFilter(string userId, string? branchScope)
+    {
+        if (branchScope == null)
+            return Builders<DesignArtifactRun>.Filter.Where(run => run.UserId == userId
+                && run.ArtifactType == DesignArtifactTypes.CodeFilm && run.DeploymentSlug == null);
+        var revisionPrefix = branchScope + "::revision::";
+        return Builders<DesignArtifactRun>.Filter.Where(run => run.UserId == userId
+            && run.ArtifactType == DesignArtifactTypes.CodeFilm
+            && (run.DeploymentSlug == branchScope
+                || (run.DeploymentSlug != null && run.DeploymentSlug.StartsWith(revisionPrefix))));
+    }
+
+    [HttpGet("runs/{runId}/film.mp4")]
+    public async Task<IActionResult> GetCodeFilm(
+        string runId,
+        [FromServices] IDesignArtifactWorkspaceBroker workspace,
+        [FromServices] OpenDesignServiceArtifactExecutor recovery,
+        CancellationToken ct, [FromQuery] bool preview = false)
+    {
+        if (!CodeFilmEnabled()) return NotFound();
+        var branchScope = DeploymentScope.CurrentDurable;
+        var run = await _db.DesignArtifactRuns.Find(CodeFilmOwnerFilter(this.GetRequiredUserId(), branchScope)
+                & Builders<DesignArtifactRun>.Filter.Eq(item => item.Id, runId))
+            .FirstOrDefaultAsync(ct);
+        if (run == null && QuickCreationEnabled()) run = await FindSharedQuickRunAsync(runId, ct);
+        if (run?.ArtifactType != DesignArtifactTypes.CodeFilm || run.Status == RunStatuses.Cancelled) return NotFound();
+        if (preview && run.QuickCreationMedia?.HasSubtitleFreePreview != true) return NotFound();
+        try
+        {
+            var bytes = await ReadCodeFilmAsync(run, workspace, recovery, ct, preview);
+            if (bytes == null) return NotFound();
+            Response.Headers.CacheControl = "private, no-store";
+            return File(bytes, "video/mp4", enableRangeProcessing: true);
+        }
+        catch (Exception error) when (IsCodeFilmReadFailure(error, ct))
+        {
+            _logger?.LogWarning(error, "影片取回失败 runId={RunId}", runId);
+            return StatusCode(503, ApiResponse<object>.Fail(ErrorCodes.INTERNAL_ERROR, "影片暂时无法取回，请稍后再次打开这条任务"));
+        }
+    }
+
+    [HttpPost("runs/{runId}/save-film")]
+    public async Task<IActionResult> SaveCodeFilm(
+        string runId,
+        [FromServices] IDesignArtifactWorkspaceBroker workspace,
+        [FromServices] OpenDesignServiceArtifactExecutor recovery,
+        CancellationToken ct)
+    {
+        if (!CodeFilmEnabled()) return NotFound();
+        var branchScope = DeploymentScope.CurrentDurable;
+        var userId = this.GetRequiredUserId();
+        var run = await _db.DesignArtifactRuns.Find(CodeFilmOwnerFilter(userId, branchScope)
+                & Builders<DesignArtifactRun>.Filter.Eq(item => item.Id, runId))
+            .FirstOrDefaultAsync(ct);
+        if (run == null || run.Status == RunStatuses.Cancelled) return NotFound();
+
+        var sourceRef = $"code-film:{run.Id}";
+        try
+        {
+            await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, sourceRef, ct);
+            var existing = await _db.HostedSites.Find(site => site.OwnerUserId == userId && site.SourceRef == sourceRef)
+                .FirstOrDefaultAsync(ct);
+            if (existing != null) return Ok(ApiResponse<object>.Ok(new { siteId = existing.Id }));
+
+            var bytes = await ReadCodeFilmAsync(run, workspace, recovery, ct);
+            if (bytes == null)
+                return Conflict(ApiResponse<object>.Fail("FILM_NOT_AVAILABLE", "这条任务还没有可保存的成片，请查看任务状态"));
+
+            var title = string.IsNullOrWhiteSpace(run.Title) ? "视觉笔记" : run.Title;
+            var zip = WebPagesController.BuildWrapperZip("film.mp4", bytes, ".mp4", title);
+            // 客户端断线时允许这次保存收尾，重试会返回同一个站点。
+            var site = await _sites.CreateFromZipAsync(userId, zip, title, null, null, [QuickCreationHostingWorker.VideoTag], "video",
+                CancellationToken.None, sourceRef: sourceRef);
+            return Ok(ApiResponse<object>.Ok(new { siteId = site.Id }));
+        }
+        catch (Exception error) when (IsCodeFilmReadFailure(error, ct) || error is TimeoutException or InvalidOperationException)
+        {
+            _logger?.LogWarning(error, "影片保存失败 runId={RunId}", runId);
+            return StatusCode(503, ApiResponse<object>.Fail(ErrorCodes.INTERNAL_ERROR, "暂时无法保存影片，请稍后在同一任务重试"));
+        }
+    }
+
+    private static bool IsCodeFilmReadFailure(Exception error, CancellationToken ct) =>
+        error is HttpRequestException or InvalidDataException
+        || (error is OperationCanceledException && !ct.IsCancellationRequested);
+
+    private static async Task<byte[]?> ReadCodeFilmAsync(DesignArtifactRun run, IDesignArtifactWorkspaceBroker workspace,
+        OpenDesignServiceArtifactExecutor recovery, CancellationToken ct, bool preview = false)
+    {
+        if (string.IsNullOrWhiteSpace(run.WorkspaceResultAssetKey))
+            return preview ? null : await recovery.ReadRetainedFilmAsync(run.Id, ct, run.CodeFilmRuntimeSlot);
+        var package = await workspace.ReadCommittedCodeFilmAsync(run, ct);
+        var master = package.Files.SingleOrDefault(file => file.Path == "film.mp4");
+        if (master == null) return null;
+        if (!preview) return Convert.FromBase64String(master.ContentBase64);
+        var alternate = package.Files.SingleOrDefault(file => file.Path == "film-preview.mp4");
+        return alternate == null || string.Equals(alternate.Sha256, master.Sha256, StringComparison.OrdinalIgnoreCase)
+            ? null : Convert.FromBase64String(alternate.ContentBase64);
+    }
+
     [HttpPost("runs/{runId}/cancel")]
     public async Task<IActionResult> CancelRun(string runId)
     {
@@ -725,7 +842,7 @@ public sealed class DesignArtifactsController : ControllerBase
             .Find(run => run.Id == runId
                          && run.UserId == userId
                          && (run.ArtifactType == DesignArtifactTypes.WebPage
-                             || run.ArtifactType == DesignArtifactTypes.HtmlPpt)
+                             || run.ArtifactType == DesignArtifactTypes.CodeFilm)
                          && (run.Operation == DesignArtifactOperations.Generate
                              || run.Operation == DesignArtifactOperations.Edit))
             .FirstOrDefaultAsync(CancellationToken.None);
@@ -1221,7 +1338,7 @@ public sealed class DesignArtifactsController : ControllerBase
         run.Operation,
         run.SourceSurface,
         run.Runtime,
-        run.Instruction,
+        instruction = EmergenceHandoff.Visible(run.Instruction),
         // 实际执行的模型与平台：刷新或恢复未完成任务时，面板靠它显示「{模型} · {平台}」，
         // 而不是只显示运行时名字（ai-model-visibility §4）。
         run.ResolvedModel,
@@ -1262,7 +1379,7 @@ public sealed class DesignArtifactsController : ControllerBase
             run.DesignContextProvenance.ParentDesignBriefFingerprint,
             run.DesignContextProvenance.ParentBrandPackageFingerprint,
         },
-        uploadedSources = run.UploadedSources?.Select(x => new { x.AttachmentId, x.FileName, x.ContentHash }),
+        uploadedSources = run.UploadedSources?.Select(x => { var (text, cut) = x.Preview(); return new { x.AttachmentId, x.FileName, x.ContentHash, textPreview = text, previewTruncated = cut }; }),
         run.Title,
         run.Progress,
         run.PhaseCode,
@@ -1289,7 +1406,8 @@ public sealed class DesignArtifactsController : ControllerBase
         run.RestartedFromRunId,
         run.Error,
         failureCode = run.LifecycleFailureCode,
-        retryInstruction = IsRestartableWebGenerationFailure(run) ? run.Instruction : null,
+        retryInstruction = IsRestartableWebGenerationFailure(run) ? EmergenceHandoff.Visible(run.Instruction) : null,
+        run.EmergenceWorkId,
         runtimeFailure = ToRuntimeFailureDto(run.RuntimeFailure),
         cancelRequested = run.CancelRequestedAt.HasValue,
         run.CancelRequestedAt,
@@ -1338,28 +1456,6 @@ public sealed class DesignArtifactsController : ControllerBase
         && string.IsNullOrWhiteSpace(run.ArtifactSiteId)
         && string.IsNullOrWhiteSpace(run.ArtifactRevisionId);
 
-    private static bool IsRestartablePresentationQualityFailure(DesignArtifactRun run) =>
-        run.Runtime == DesignArtifactRuntimes.OpenDesign
-        && run.ArtifactType == DesignArtifactTypes.HtmlPpt
-        && run.Operation == DesignArtifactOperations.Generate
-        && run.Status == RunStatuses.Error
-        && run.RuntimeFailure?.Code is "design_output_quality_rejected" or "design_browser_quality_rejected"
-        && !string.IsNullOrWhiteSpace(run.LatestPreviewHtml)
-        && run.LatestPreviewRevision.HasValue
-        && run.PresentationInput is
-        {
-            SourceContent.Length: > 0,
-            SourceContentHash.Length: > 0,
-            OutlineJson.Length: > 0,
-            OutlineHash.Length: > 0,
-            SourcePlanJson.Length: > 0,
-            SourcePlanHash.Length: > 0,
-        }
-        && string.IsNullOrWhiteSpace(run.ProducedArtifactSiteId)
-        && string.IsNullOrWhiteSpace(run.ProducedArtifactRevisionId)
-        && string.IsNullOrWhiteSpace(run.ArtifactSiteId)
-        && string.IsNullOrWhiteSpace(run.ArtifactRevisionId);
-
     private static DesignArtifactRun CloneForRestart(
         DesignArtifactRun source,
         DesignArtifactProviderCapability capability,
@@ -1384,6 +1480,7 @@ public sealed class DesignArtifactsController : ControllerBase
         Title = source.Title,
         TargetSiteId = source.TargetSiteId,
         LinkedRunId = source.Id,
+        EmergenceWorkId = source.EmergenceWorkId,
         RestartedFromRunId = source.Id,
         RestartIdempotencyKeyHash = keyHash,
         LlmRequestPolicy = source.LlmRequestPolicy,
@@ -1393,7 +1490,6 @@ public sealed class DesignArtifactsController : ControllerBase
         DesignBrief = source.DesignBrief,
         BrandPackage = source.BrandPackage,
         DesignContextProvenance = source.DesignContextProvenance,
-        PresentationInput = ClonePresentationInput(source.PresentationInput),
         UploadedSources = source.UploadedSources,
         ReferenceImages = source.ReferenceImages,
         Progress = 2,
@@ -1406,94 +1502,6 @@ public sealed class DesignArtifactsController : ControllerBase
         CreatedAt = now,
         UpdatedAt = now,
     };
-
-    private static MdToPptRun BuildRestartedPresentationCompatibilityRun(
-        DesignArtifactRun source,
-        DesignArtifactRun restarted,
-        MdToPptRun sourceCompatibility,
-        DateTime now)
-    {
-        var presentation = source.PresentationInput
-                           ?? throw new InvalidOperationException("原演示稿任务缺少冻结输入，无法重开");
-        var preview = presentation.SourceContent.Trim();
-        return new MdToPptRun
-        {
-            Id = restarted.Id,
-            UserId = restarted.UserId,
-            Status = "running",
-            Engine = "agent",
-            Runtime = DesignArtifactRuntimes.OpenDesign,
-            Provider = DesignArtifactRuntimes.OpenDesign,
-            ArtifactContractVersion = DesignArtifactContractVersions.Current,
-            Theme = presentation.Theme,
-            Op = restarted.Operation == DesignArtifactOperations.Edit ? "patch" : "convert",
-            ParentOutlineRunId = sourceCompatibility.ParentOutlineRunId,
-            ParentPlanContentHash = sourceCompatibility.ParentPlanContentHash,
-            ParentRunId = presentation.ParentRunId,
-            ParentHtmlHash = presentation.ParentPackageHash,
-            InputAuthority = restarted.InputAuthority,
-            UserSuppliedContentHash = restarted.UserSuppliedContentHash,
-            Title = restarted.Title ?? string.Empty,
-            ContentPreview = preview.Length > 200 ? preview[..200] : preview,
-            SourcePlanVersion = 1,
-            SourcePlanPageCount = presentation.TargetPages,
-            SourcePlanJson = presentation.SourcePlanJson ?? presentation.OutlineJson ?? string.Empty,
-            SourcePlanHash = presentation.SourcePlanHash ?? presentation.OutlineHash,
-            Total = presentation.TargetPages,
-            SourceSurface = restarted.SourceSurface,
-            KnowledgeReferences = restarted.KnowledgeReferences.ToList(),
-            CreatedAt = now,
-            UpdatedAt = now,
-        };
-    }
-
-    private static bool IsEquivalentRestartCompatibility(MdToPptRun existing, MdToPptRun expected) =>
-        existing.Id == expected.Id
-        && existing.UserId == expected.UserId
-        && existing.Status == expected.Status
-        && existing.Engine == expected.Engine
-        && existing.Runtime == expected.Runtime
-        && existing.Provider == expected.Provider
-        && existing.ArtifactContractVersion == expected.ArtifactContractVersion
-        && existing.Theme == expected.Theme
-        && existing.Op == expected.Op
-        && existing.ParentOutlineRunId == expected.ParentOutlineRunId
-        && existing.ParentPlanContentHash == expected.ParentPlanContentHash
-        && existing.ParentRunId == expected.ParentRunId
-        && existing.ParentHtmlHash == expected.ParentHtmlHash
-        && existing.InputAuthority == expected.InputAuthority
-        && existing.UserSuppliedContentHash == expected.UserSuppliedContentHash
-        && existing.Title == expected.Title
-        && existing.ContentPreview == expected.ContentPreview
-        && existing.SourcePlanVersion == expected.SourcePlanVersion
-        && existing.SourcePlanPageCount == expected.SourcePlanPageCount
-        && existing.SourcePlanJson == expected.SourcePlanJson
-        && existing.SourcePlanHash == expected.SourcePlanHash
-        && existing.Total == expected.Total
-        && existing.SourceSurface == expected.SourceSurface
-        && JsonSerializer.Serialize(existing.KnowledgeReferences) == JsonSerializer.Serialize(expected.KnowledgeReferences);
-
-    private static DesignArtifactPresentationInput? ClonePresentationInput(DesignArtifactPresentationInput? source) =>
-        source == null
-            ? null
-            : new DesignArtifactPresentationInput
-            {
-                Version = source.Version,
-                TargetPages = source.TargetPages,
-                SourceContent = source.SourceContent,
-                SourceContentHash = source.SourceContentHash,
-                OutlineJson = source.OutlineJson,
-                OutlineHash = source.OutlineHash,
-                SourcePlanJson = source.SourcePlanJson,
-                SourcePlanHash = source.SourcePlanHash,
-                Theme = source.Theme,
-                ParentRunId = source.ParentRunId,
-                ParentPackageHash = source.ParentPackageHash,
-                ManualEditHtml = source.ManualEditHtml,
-                ManualEditHtmlHash = source.ManualEditHtmlHash,
-                RepairCandidateHtml = source.RepairCandidateHtml,
-                RepairCandidateHtmlHash = source.RepairCandidateHtmlHash,
-            };
 
     private async Task ProjectCancellationBestEffortAsync(DesignArtifactRun run)
     {
@@ -1642,6 +1650,9 @@ public sealed class CreateDesignArtifactRunRequest
     public string? DesignSystemId { get; set; }
 
     public string? ReferenceSiteId { get; set; }
+
+    /// <summary>从涌现的一条方向带来的内容。有它就不用再选资料：材料和交代都由服务端按它取</summary>
+    public string? EmergenceWorkId { get; set; }
 
     /// <summary>直接上传的文件（附件编号，最多 5 个）；与知识库引用至少有一种。</summary>
     public List<string>? AttachmentIds { get; set; }

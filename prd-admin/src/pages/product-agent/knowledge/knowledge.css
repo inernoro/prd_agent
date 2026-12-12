@@ -53,14 +53,14 @@
   padding: 0.4em 1em;
   border-left: 3px solid rgba(168, 85, 247, 0.55);
   background: rgba(168, 85, 247, 0.06);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 var(--radius-item) var(--radius-item) 0;
   color: var(--text-secondary, rgba(255, 255, 255, 0.7));
 }
 
 .knowledge-rich pre {
   margin: 0.7em 0;
   padding: 0.8em 1em;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: rgba(0, 0, 0, 0.35);
   border: 1px solid rgba(255, 255, 255, 0.08);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -106,7 +106,7 @@
 
 .knowledge-rich img {
   max-width: 100%;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   margin: 8px 0;
 }
 

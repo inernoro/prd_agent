@@ -134,7 +134,7 @@ function ClaimNode({ data }: NodeProps) {
   return (
     <div
       style={{
-        width: CLAIM_W, background: 'var(--bg-card, #1E1F20)', borderRadius: 12,
+        width: CLAIM_W, background: 'var(--bg-card, #1E1F20)', borderRadius: 'var(--radius-control)',
         border: d.sel ? `2px solid ${s.color}` : `1px solid var(--border-subtle)`,
         borderLeft: `4px solid ${s.border}`,
         boxShadow: d.sel ? `0 0 0 3px ${s.color}44, 0 8px 26px rgba(0,0,0,0.45)` : '0 6px 22px rgba(0,0,0,0.35)',
@@ -143,7 +143,7 @@ function ClaimNode({ data }: NodeProps) {
     >
       <Handle type="source" position={Position.Right} style={{ opacity: 0 }} isConnectable={false} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}>
-        <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 6, background: 'rgba(99,102,241,0.18)', color: 'var(--accent-fg-blue)' }}>
+        <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 'var(--radius-tag)', background: 'rgba(99,102,241,0.18)', color: 'var(--accent-fg-blue)' }}>
           {d.kind} {d.idx}
         </span>
         <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: s.bg, color: s.color, border: `1px solid ${s.border}` }}>
@@ -164,13 +164,13 @@ function EvidenceNode({ data }: NodeProps) {
     <div style={{
       width: EV_W, background: 'var(--bg-card, #1E1F20)',
       border: d.sel ? '2px solid rgba(129,140,248,0.95)' : '1px solid var(--border-subtle)',
-      borderRadius: 12, overflow: 'hidden',
+      borderRadius: 'var(--radius-control)', overflow: 'hidden',
       boxShadow: d.sel ? '0 0 0 3px rgba(129,140,248,0.4), 0 8px 28px rgba(0,0,0,0.5)' : '0 8px 28px rgba(0,0,0,0.4)',
       opacity: d.dim ? 0.22 : 1, transition: 'opacity .18s, box-shadow .18s', cursor: 'pointer',
     }}>
       <Handle type="target" position={Position.Left} style={{ opacity: 0 }} isConnectable={false} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 11px' }}>
-        <span style={{ flexShrink: 0, width: 22, height: 22, borderRadius: 7, fontSize: 12, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(99,102,241,0.22)', color: 'var(--accent-fg-blue)' }}>
+        <span style={{ flexShrink: 0, width: 22, height: 22, borderRadius: 'var(--radius-item)', fontSize: 12, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(99,102,241,0.22)', color: 'var(--accent-fg-blue)' }}>
           {d.step}
         </span>
         <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.3 }}>{d.title}</span>
@@ -181,7 +181,7 @@ function EvidenceNode({ data }: NodeProps) {
           <img src={d.thumb} alt={label} style={{ width: '100%', height: 170, objectFit: 'cover', display: 'block' }} />
           <span
             onClick={(e) => { e.stopPropagation(); d.onEnlarge?.(d.thumb!, label); }}
-            style={{ position: 'absolute', right: 8, bottom: 8, cursor: 'zoom-in', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 7px', borderRadius: 7, fontSize: 11, fontWeight: 600, background: 'rgba(0,0,0,0.62)', color: '#fff' }}
+            style={{ position: 'absolute', right: 8, bottom: 8, cursor: 'zoom-in', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 7px', borderRadius: 'var(--radius-item)', fontSize: 11, fontWeight: 600, background: 'rgba(0,0,0,0.62)', color: '#fff' }}
           >
             <ZoomIn size={12} /> 看大图
           </span>
@@ -284,7 +284,7 @@ function GraphInner({ claims, evidence, onEnlarge, onlyUnfinished }: { claims: C
         <Controls position="top-left" showInteractive={false} />
       </ReactFlow>
       {info ? (
-        <div className="border border-token-subtle" style={{ position: 'absolute', left: 12, right: 12, bottom: 12, maxWidth: 600, background: 'var(--bg-elevated, #282A2C)', borderRadius: 12, padding: '11px 13px', boxShadow: '0 12px 32px rgba(0,0,0,0.55)', zIndex: 5 }}>
+        <div className="border border-token-subtle" style={{ position: 'absolute', left: 12, right: 12, bottom: 12, maxWidth: 600, background: 'var(--bg-elevated, #282A2C)', borderRadius: 'var(--radius-control)', padding: '11px 13px', boxShadow: '0 12px 32px rgba(0,0,0,0.55)', zIndex: 5 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>{info.head}</span>
             <button onClick={() => setSelId(null)} style={{ fontSize: 11, color: 'var(--text-muted)', background: 'transparent', border: 'none', cursor: 'pointer', flexShrink: 0 }}>取消选中</button>
@@ -340,8 +340,8 @@ export function AcceptanceEvidenceGraph({ content, title, onClose }: { content: 
   const handleBackdrop = useCallback((e: React.MouseEvent) => { if (e.target === e.currentTarget) onClose(); }, [onClose]);
 
   const modal = (
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)' }} onClick={handleBackdrop} onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}>
-      <div className="flex flex-col rounded-xl border border-token-subtle" style={{ width: '95vw', maxWidth: 1320, height: '90vh', maxHeight: '90vh', background: 'var(--bg-primary, #131314)' }} onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center" style={{ background: 'var(--modal-overlay)' }} onClick={handleBackdrop} onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}>
+      <div className="flex flex-col rounded-3xl border border-token-subtle" style={{ width: '95vw', maxWidth: 1320, height: '90vh', maxHeight: '90vh', background: 'var(--bg-primary, #131314)' }} onClick={(e) => e.stopPropagation()}>
         <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-b" style={{ borderColor: 'var(--border-faint)' }}>
           <div className="flex items-center gap-2 min-w-0">
             <Workflow size={16} style={{ color: 'rgba(129,140,248,0.95)' }} />
@@ -357,7 +357,7 @@ export function AcceptanceEvidenceGraph({ content, title, onClose }: { content: 
           {hasBoard && unfinished > 0 && (
             <button
               onClick={() => setOnlyUnfinished((v) => !v)}
-              className="shrink-0 text-[11px] font-semibold px-2.5 rounded-[8px] cursor-pointer transition-colors"
+              className="shrink-0 text-[11px] font-semibold px-2.5 rounded-md cursor-pointer transition-colors"
               style={onlyUnfinished
                 ? { height: 28, background: 'rgba(248,113,113,0.16)', color: '#fca5a5', border: '1px solid rgba(248,113,113,0.5)' }
                 : { height: 28, background: 'var(--bg-input)', color: 'var(--text-secondary)', border: '1px solid var(--border-faint)' }}
@@ -366,7 +366,7 @@ export function AcceptanceEvidenceGraph({ content, title, onClose }: { content: 
               {onlyUnfinished ? '显示全部' : `只看未完成 (${unfinished})`}
             </button>
           )}
-          <button onClick={onClose} className="h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer shrink-0" style={{ color: 'var(--text-muted)' }} title="关闭（Esc）">
+          <button onClick={onClose} className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer shrink-0" style={{ color: 'var(--text-muted)' }} title="关闭（Esc）">
             <X size={15} />
           </button>
         </div>
@@ -393,7 +393,7 @@ export function AcceptanceEvidenceGraph({ content, title, onClose }: { content: 
       {enlarged && (
         <div className="fixed inset-0 z-[10010] flex flex-col items-center justify-center" style={{ background: 'rgba(0,0,0,0.88)' }} onClick={(e) => { e.stopPropagation(); setEnlarged(null); }}>
           <div className="text-[12px] mb-3 px-3 py-1 rounded-full bg-token-nested" style={{ color: '#fff' }}>{enlarged.caption} · 点击任意处关闭</div>
-          <img src={enlarged.src} alt={enlarged.caption} style={{ maxWidth: '94vw', maxHeight: '84vh', objectFit: 'contain', borderRadius: 10, boxShadow: '0 12px 48px rgba(0,0,0,0.6)' }} />
+          <img src={enlarged.src} alt={enlarged.caption} style={{ maxWidth: '94vw', maxHeight: '84vh', objectFit: 'contain', borderRadius: 'var(--radius-control)', boxShadow: '0 12px 48px var(--modal-overlay)' }} />
         </div>
       )}
     </div>

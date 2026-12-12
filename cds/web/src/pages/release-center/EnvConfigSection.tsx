@@ -233,7 +233,7 @@ export function EnvConfigSection({ row, onSaved, onReload, onConfigure }: EnvCon
           <textarea
             value={scriptDriven ? '重新执行历史成功记录中的发布脚本' : draft.rollbackCommand}
             readOnly={scriptDriven}
-            placeholder="该环境不支持回滚"
+            placeholder="留空则重新发布历史成功版本"
             spellCheck={false}
             rows={draft.rollbackCommand.includes('\n') ? 8 : 2}
             onChange={(event) => setDraft((current) => ({ ...current, rollbackCommand: event.target.value }))}

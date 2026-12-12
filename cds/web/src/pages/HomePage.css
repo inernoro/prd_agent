@@ -65,7 +65,7 @@
 .cdsh-wrap { position: relative; z-index: 1; max-width: 77.5rem; margin: 0 auto; padding: 0 1.75rem; }
 
 /* entrance helper */
-.cdsh-rise { opacity: 0; animation: cdsh-riseup .8s cubic-bezier(.2,.75,.2,1) forwards; }
+.cdsh-rise { opacity: 0; animation: cdsh-riseup .22s cubic-bezier(.2,.75,.2,1) forwards; }
 @keyframes cdsh-riseup { from { opacity: 0; transform: translateY(1rem); } to { opacity: 1; transform: none; } }
 
 /* ---------- nav ---------- */
@@ -111,12 +111,15 @@
 .cdsh-navlinks button:hover { color: var(--cdsh-text); background: var(--cdsh-panel-2); }
 .cdsh-navcta { display: flex; align-items: center; gap: 0.625rem; }
 
-.cdsh-btn { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-family: inherit; font-size: 0.875rem; font-weight: 600; text-decoration: none; border-radius: 0.625rem; padding: 0.625rem 1.125rem; border: 1px solid transparent; transition: transform .18s, background .18s, border-color .18s, box-shadow .18s; white-space: nowrap; }
+.cdsh-btn { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-family: inherit; font-size: 0.875rem; font-weight: 600; text-decoration: none; border-radius: 0.625rem; padding: 0.625rem 1.125rem; border: 1px solid transparent; transition: background .18s, border-color .18s, box-shadow .18s; white-space: nowrap; }
+/* 键盘或浏览器定位时为 4.5rem 吸顶导航留出空间。 */
+.cdsh-wrap .cdsh-btn { scroll-margin-block-start: 5.25rem; }
 .cdsh-btn svg { width: 1rem; height: 1rem; }
 .cdsh-btn-ghost { color: var(--cdsh-text); border-color: var(--cdsh-line); background: var(--cdsh-panel); }
 .cdsh-btn-ghost:hover { background: var(--cdsh-panel-2); border-color: rgba(255,255,255,0.18); }
 .cdsh-btn-primary { color: #111; font-weight: 700; background: #fff; box-shadow: 0 0.5rem 1.875rem rgba(255,255,255,0.1); }
-.cdsh-btn-primary:hover { transform: translateY(-1px); box-shadow: 0 0.75rem 2.5rem rgba(255,255,255,0.18); }
+/* 悬停只移动箭头，保留按钮本身的稳定点击区域。 */
+.cdsh-btn-primary:hover { box-shadow: 0 0.75rem 2.5rem rgba(255,255,255,0.18); }
 .cdsh-btn-primary svg { transition: transform .2s; }
 .cdsh-btn-primary:hover svg { transform: translateX(3px); }
 
@@ -132,11 +135,9 @@
 /* 英文副标:同一次幕布里第二句台词,尺寸退一档,流光保留。 */
 .cdsh-h1-sub { margin-top: 0.875rem; font-weight: 700; letter-spacing: -0.01em; font-size: clamp(1.1875rem, 2vw, 1.625rem); }
 .cdsh-line { display: block; overflow: hidden; }
-.cdsh-line > span { display: block; transform: translateY(105%); animation: cdsh-lineup .9s cubic-bezier(.2,.8,.2,1) forwards; }
+.cdsh-line > span { display: block; transform: translateY(105%); animation: cdsh-lineup .24s cubic-bezier(.2,.8,.2,1) forwards; }
 .cdsh-line:nth-child(2) > span { animation-delay: .12s; }
-/* hero 台词在开机帷幕(约 0.5s)裂开后进场。 */
-.cdsh-hero .cdsh-h1 .cdsh-line > span { animation-delay: .55s; }
-.cdsh-hero .cdsh-h1-sub > span { animation-delay: .72s; }
+.cdsh-hero .cdsh-h1-sub > span { animation-delay: 40ms; }
 @keyframes cdsh-lineup { to { transform: none; } }
 .cdsh-sheen { background: linear-gradient(100deg, #9a9aa4 0%, #9a9aa4 32%, #fff7ee 50%, #9a9aa4 68%, #9a9aa4 100%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: cdsh-sheen 8s ease-in-out infinite; }
 @keyframes cdsh-sheen { 0% { background-position: 120% 0; } 42% { background-position: -120% 0; } 100% { background-position: -120% 0; } }
@@ -191,9 +192,9 @@
 .cdsh-wires { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* Orthogonal schematic wires. non-scaling-stroke keeps the line weight uniform
    on every segment regardless of the canvas's non-uniform x/y scale. */
-.cdsh-wire { fill: none; stroke: var(--cdsh-wire); stroke-width: 1.5; vector-effect: non-scaling-stroke; opacity: 0; animation: cdsh-wirein .6s ease forwards; }
+.cdsh-wire { fill: none; stroke: var(--cdsh-wire); stroke-width: 1.5; vector-effect: non-scaling-stroke; opacity: 0; animation: cdsh-wirein .16s ease forwards; }
 @keyframes cdsh-wirein { to { opacity: 1; } }
-.cdsh-wire-dash { fill: none; stroke: rgba(255,255,255,0.42); stroke-width: 1.4; stroke-dasharray: 3 8; vector-effect: non-scaling-stroke; opacity: 0; animation: cdsh-wirein .6s ease forwards, cdsh-dash 1.1s linear infinite; }
+.cdsh-wire-dash { fill: none; stroke: rgba(255,255,255,0.42); stroke-width: 1.4; stroke-dasharray: 3 8; vector-effect: non-scaling-stroke; opacity: 0; animation: cdsh-wirein .16s ease forwards, cdsh-dash 1.1s linear infinite; }
 @keyframes cdsh-dash { to { stroke-dashoffset: -28; } }
 .cdsh-packet { fill: var(--cdsh-accent); filter: drop-shadow(0 0 0.3125rem hsl(24 100% 60% / 0.9)); }
 
@@ -201,7 +202,7 @@
   position: absolute; border: 1px solid var(--cdsh-line); border-radius: 0.75rem;
   background: linear-gradient(180deg, rgba(24,24,29,0.97), rgba(15,15,19,0.97));
   box-shadow: 0 0.875rem 2.125rem rgba(0,0,0,0.55); padding: 0.6875rem 0.8125rem;
-  transition: transform .2s, border-color .2s; opacity: 0; animation: cdsh-pop .6s cubic-bezier(.2,.8,.2,1) forwards;
+  transition: transform .2s, border-color .2s; opacity: 0; animation: cdsh-pop .18s cubic-bezier(.2,.8,.2,1) forwards;
 }
 @keyframes cdsh-pop { from { opacity: 0; transform: translateY(0.625rem) scale(.96); } to { opacity: 1; transform: none; } }
 .cdsh-node:hover {
@@ -226,7 +227,7 @@
   border: 1px solid rgba(255,255,255,0.22); border-radius: 0.75rem;
   background: linear-gradient(180deg, rgba(30,30,36,0.97), rgba(18,18,22,0.97));
   padding: 0.75rem 0.875rem; display: flex; align-items: center; gap: 0.6875rem;
-  box-shadow: 0 1rem 2.75rem rgba(0,0,0,0.55); opacity: 0; animation: cdsh-pop .6s cubic-bezier(.2,.8,.2,1) forwards;
+  box-shadow: 0 1rem 2.75rem rgba(0,0,0,0.55); opacity: 0; animation: cdsh-pop .18s cubic-bezier(.2,.8,.2,1) forwards;
 }
 .cdsh-pv-ico { width: 1.875rem; height: 1.875rem; border-radius: 0.5rem; display: grid; place-items: center; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.06); }
 .cdsh-pv-ico svg { width: 1rem; height: 1rem; color: var(--cdsh-text); animation: cdsh-logospin 12s linear infinite; }
@@ -1329,15 +1330,12 @@
   .cdsh-brand b { display: none; }
   .cdsh-btn-primary { padding: 0.5625rem 0.875rem; }
 }
-/* ==================================================================
-   开机帷幕(boot veil):进场即「通电」。中线一束橙光 0.08s 划出,
-   0.5s 时画布从中线向上下裂开(CRT 开机的倒放),1.2s 内彻底让位。
-   ================================================================== */
-.cdsh-boot { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+/* 帷幕限于背景图层，控制台入口不等待动画。 */
+.cdsh-boot { position: absolute; inset: 0; pointer-events: none; }
 .cdsh-boot-top,
 .cdsh-boot-bottom { position: absolute; left: 0; right: 0; height: 50.5%; background: #0c0a11; }
-.cdsh-boot-top { top: 0; animation: cdsh-boot-up .62s cubic-bezier(.72,0,.22,1) .5s forwards; }
-.cdsh-boot-bottom { bottom: 0; animation: cdsh-boot-down .62s cubic-bezier(.72,0,.22,1) .5s forwards; }
+.cdsh-boot-top { top: 0; animation: cdsh-boot-up .22s cubic-bezier(.72,0,.22,1) forwards; }
+.cdsh-boot-bottom { bottom: 0; animation: cdsh-boot-down .22s cubic-bezier(.72,0,.22,1) forwards; }
 @keyframes cdsh-boot-up { to { transform: translateY(-101%); } }
 @keyframes cdsh-boot-down { to { transform: translateY(101%); } }
 .cdsh-boot-beam {
@@ -1346,8 +1344,8 @@
   background: linear-gradient(90deg, transparent, hsl(24 100% 62% / 0.95), transparent);
   box-shadow: 0 0 1.625rem 3px hsl(24 100% 60% / 0.5);
   animation:
-    cdsh-boot-beam-in .42s cubic-bezier(.2,.8,.2,1) .08s forwards,
-    cdsh-boot-beam-out .5s ease .66s forwards;
+    cdsh-boot-beam-in .1s cubic-bezier(.2,.8,.2,1) forwards,
+    cdsh-boot-beam-out .14s ease .08s forwards;
 }
 @keyframes cdsh-boot-beam-in { to { transform: scaleX(1); } }
 @keyframes cdsh-boot-beam-out { to { opacity: 0; } }
@@ -1355,7 +1353,7 @@
 /* ==================================================================
    BranchGenesis:hero 右侧的「分支诞生」git 图。
    main 主干拉出 → 三个 commit 落点 → 橙色分支 fork → 电流沿分支
-   注入下方环境板(cdsh-board 在 1.9s 接棒 rise)。
+   注入下方环境板(cdsh-board 在 300ms 接棒 rise)。
    ================================================================== */
 .cdsh-stage { position: relative; }
 .cdsh-genesis { position: relative; height: 6rem; margin: 0 0.375rem -0.375rem; }
@@ -1363,44 +1361,44 @@
 .cdsh-gen-main {
   fill: none; stroke: var(--cdsh-wire); stroke-width: 1.5;
   stroke-dasharray: 560; stroke-dashoffset: 560;
-  animation: cdsh-gen-draw .8s cubic-bezier(.3,0,.35,1) .7s forwards;
+  animation: cdsh-gen-draw .2s cubic-bezier(.3,0,.35,1) 40ms forwards;
 }
 .cdsh-gen-fork {
   fill: none; stroke: var(--cdsh-accent); stroke-opacity: .8; stroke-width: 1.5;
   stroke-dasharray: 480; stroke-dashoffset: 480;
-  animation: cdsh-gen-draw .7s cubic-bezier(.3,0,.35,1) 1.55s forwards;
+  animation: cdsh-gen-draw .14s cubic-bezier(.3,0,.35,1) .25s forwards;
   filter: drop-shadow(0 0 0.375rem hsl(24 100% 60% / 0.35));
 }
 @keyframes cdsh-gen-draw { to { stroke-dashoffset: 0; } }
 .cdsh-gen-commit {
   fill: var(--cdsh-bg); stroke: rgba(255, 255, 255, 0.55); stroke-width: 1.2;
   opacity: 0; transform-box: fill-box; transform-origin: center;
-  animation: cdsh-gen-pop .4s cubic-bezier(.2,.9,.3,1.35) forwards;
+  animation: cdsh-gen-pop .14s cubic-bezier(.2,.9,.3,1.35) forwards;
 }
 @keyframes cdsh-gen-pop { from { opacity: 0; transform: scale(.2); } to { opacity: 1; transform: none; } }
 .cdsh-gen-dock {
   fill: var(--cdsh-accent); opacity: 0;
-  animation: cdsh-gen-dock-in .5s ease 2.15s forwards;
+  animation: cdsh-gen-dock-in .12s ease .35s forwards;
   filter: drop-shadow(0 0 0.4375rem hsl(24 100% 60% / 0.8));
 }
 @keyframes cdsh-gen-dock-in { to { opacity: 1; } }
 .cdsh-gen-beam {
   fill: #ffd9b0; opacity: 0;
-  animation: cdsh-gen-beam-fade 3.2s linear 2.3s infinite;
+  animation: cdsh-gen-beam-fade 3.2s linear .37s infinite;
   filter: drop-shadow(0 0 0.5rem hsl(24 100% 60% / 0.9));
 }
 @keyframes cdsh-gen-beam-fade { 0% { opacity: 0; } 6% { opacity: 1; } 86% { opacity: 1; } 94% { opacity: 0; } 100% { opacity: 0; } }
 .cdsh-gen-main-label {
   position: absolute; left: 0.5rem; top: 0;
   font-size: 0.6562rem; color: var(--cdsh-faint);
-  opacity: 0; animation: cdsh-riseup .5s ease 1.05s forwards;
+  opacity: 0; animation: cdsh-riseup .16s ease .17s forwards;
 }
 .cdsh-gen-label {
   position: absolute; left: 46%; top: 58%;
   font-size: 0.6875rem; color: var(--cdsh-muted);
   border: 1px solid var(--cdsh-line); border-radius: 0.375rem; padding: 2px 0.5rem;
   background: var(--cdsh-panel);
-  opacity: 0; animation: cdsh-riseup .5s cubic-bezier(.2,.75,.2,1) 1.9s forwards;
+  opacity: 0; animation: cdsh-riseup .16s cubic-bezier(.2,.75,.2,1) .3s forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1418,7 +1416,7 @@
   .cdsh-gen-dock,
   .cdsh-gen-main-label,
   .cdsh-gen-label,
-  .cdsh-access-sculpture .cdsh-access-node { animation-duration: .001ms !important; animation-iteration-count: 1 !important; }
+  .cdsh-access-sculpture .cdsh-access-node { animation-duration: .001ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
 
   /* 开机帷幕与流动电流:reduced-motion 直接不演。 */
   .cdsh-boot { display: none; }

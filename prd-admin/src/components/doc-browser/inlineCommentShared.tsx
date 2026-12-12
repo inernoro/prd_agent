@@ -139,13 +139,13 @@ export function ReplyBox({
           }
         }}
         placeholder={placeholder}
-        className="flex-1 h-7 rounded-[8px] px-2.5 text-[11.5px] outline-none bg-token-nested border border-token-subtle"
+        className="flex-1 h-7 rounded-md px-2.5 text-[11.5px] outline-none bg-token-nested border border-token-subtle"
         style={{ color: 'var(--text-primary)' }}
       />
       <button
         onClick={submit}
         disabled={sending || !text.trim()}
-        className="h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex-none"
+        className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex-none"
         style={{ background: 'rgba(168,85,247,0.18)', border: '1px solid rgba(168,85,247,0.32)', color: 'var(--accent-fg-violet)' }}
         title="发送回复"
       >

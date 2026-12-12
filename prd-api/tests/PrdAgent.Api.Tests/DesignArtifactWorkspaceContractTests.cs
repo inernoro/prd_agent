@@ -25,6 +25,24 @@ namespace PrdAgent.Api.Tests;
 
 public sealed class DesignArtifactWorkspaceContractTests
 {
+    [Fact]
+    public void CodeFilmResult_AcceptsMasterAboveWebPackageLimitAndKeepsOriginalBytes()
+    {
+        var video = new byte[16 * 1024 * 1024];
+        "ftyp"u8.CopyTo(video.AsSpan(4));
+        var film = DesignArtifactWorkspaceContract.ToFile("film.mp4", "video/mp4", video);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(
+            new DesignWorkspacePackage(DesignArtifactWorkspaceBroker.SchemaVersion, "film-run", "film-base", [film]),
+            DesignArtifactWorkspaceContract.JsonOptions);
+
+        Assert.Throws<InvalidOperationException>(() => DesignArtifactWorkspaceContract.ParseAndValidateResult(
+            bytes, "film-run", "film-base", DesignArtifactWorkspaceBroker.MaxOutputBytes));
+        var accepted = DesignArtifactWorkspaceContract.ParseAndValidateResult(
+            bytes, "film-run", "film-base", DesignArtifactWorkspaceBroker.MaxCodeFilmOutputBytes, isCodeFilm: true);
+        Assert.Equal(film, Assert.Single(accepted.Files));
+        Assert.Empty(accepted.IndexHtml);
+    }
+
     [Theory]
     [InlineData(DesignArtifactOperations.Generate)]
     [InlineData(DesignArtifactOperations.Edit)]
@@ -1272,6 +1290,26 @@ public sealed class DesignArtifactWorkspaceContractTests
     }
 
     [Fact]
+    public void QuickCreationInputRetainsLongManuscriptAndMoreThanThreeImages()
+    {
+        var run = BuildRun();
+        run.QuickCreation = new QuickCreationInput { TemplateId = "sketchnote" };
+        var imageBytes = new byte[DesignRunInputAttachments.MaxReferenceImageBytes];
+        new Random(2).NextBytes(imageBytes);
+        var references = Enumerable.Range(1, 4).Select(index => DesignArtifactWorkspaceContract.ToFile(
+            $"reference/screenshot-{index:D2}.png", "image/png", imageBytes)).ToList();
+        var source = DesignArtifactWorkspaceContract.ToFile("source-1.md", "text/markdown", Encoding.UTF8.GetBytes(new string('稿', 21_000) + "完整结尾"));
+        var package = new DesignWorkspacePackage(DesignArtifactWorkspaceBroker.SchemaVersion, run.Id, "revision", [source, .. references]);
+        var bytes = DesignArtifactWorkspaceContract.ValidateInputPackageSize(package, DesignArtifactWorkspaceBroker.InputLimit(run));
+
+        Assert.True(bytes.LongLength > DesignArtifactWorkspaceBroker.MaxInputBytes);
+        var roundTrip = JsonSerializer.Deserialize<DesignWorkspacePackage>(bytes, DesignArtifactWorkspaceContract.JsonOptions)!;
+        Assert.Equal(package.Files.Select(file => file.Sha256), roundTrip.Files.Select(file => file.Sha256));
+        Assert.Equal(Convert.FromBase64String(source.ContentBase64), Convert.FromBase64String(roundTrip.Files[0].ContentBase64));
+        Assert.All(roundTrip.Files.Skip(1), reference => Assert.Equal(imageBytes, Convert.FromBase64String(reference.ContentBase64)));
+    }
+
+    [Fact]
     public void ResultPackageRejectsBytesBeyondConfiguredLimitBeforeParsing()
     {
         var error = Assert.Throws<InvalidOperationException>(() =>
@@ -1353,39 +1391,6 @@ public sealed class DesignArtifactWorkspaceContractTests
             .Cast<System.Text.RegularExpressions.Match>());
         Assert.Contains("name=\"viewport\"", hardenedAgain, StringComparison.Ordinal);
         Assert.Contains("CDS result", hardenedAgain, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void CurrentPresentationFilesUseNormalizedTrustedIndexAndPreserveOrdinaryAssets()
-    {
-        var hardenedHtml = $"<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"{HostedSiteRevisionRules.GeneratedArtifactCsp}\"></head><body>父稿</body></html>";
-        var normalizedHtml = HostedSiteRevisionRules.StripSingleTrustedSystemCspEnvelope(hardenedHtml);
-        var hardenedIndex = BuildFile("index.html", hardenedHtml, "text/html; charset=utf-8");
-        var asset = BuildFile("assets/deck.css", "body{color:#123}", "text/css; charset=utf-8");
-        var evidence = BuildFile("assets/provenance.json", "{}", "application/json; charset=utf-8");
-
-        var current = DesignArtifactWorkspaceBroker.MaterializeCurrentPresentationFiles(
-            new ParsedDesignWorkspaceResult(normalizedHtml, [hardenedIndex, asset, evidence]));
-
-        var currentIndex = Assert.Single(current, file => file.Path == "current/index.html");
-        Assert.Equal(normalizedHtml, Encoding.UTF8.GetString(Convert.FromBase64String(currentIndex.ContentBase64)));
-        Assert.Equal(Hash(Encoding.UTF8.GetBytes(normalizedHtml)), currentIndex.Sha256);
-        Assert.Equal(Encoding.UTF8.GetByteCount(normalizedHtml), currentIndex.Size);
-        var currentAsset = Assert.Single(current, file => file.Path == "current/assets/deck.css");
-        Assert.Equal(asset.ContentBase64, currentAsset.ContentBase64);
-        Assert.Equal(asset.Sha256, currentAsset.Sha256);
-        Assert.Equal(asset.Size, currentAsset.Size);
-        Assert.Equal(asset.MediaType, currentAsset.MediaType);
-        Assert.DoesNotContain(current, file => file.Path.EndsWith("provenance.json", StringComparison.Ordinal));
-
-        const string unsafeHtml = "<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'\"></head><body><iframe></iframe><object></object></body></html>";
-        var unsafeIndex = BuildFile("index.html", unsafeHtml, "text/html; charset=utf-8");
-        var unsafeCurrent = Assert.Single(DesignArtifactWorkspaceBroker.MaterializeCurrentPresentationFiles(
-            new ParsedDesignWorkspaceResult(
-                HostedSiteRevisionRules.StripSingleTrustedSystemCspEnvelope(unsafeHtml),
-                [unsafeIndex])));
-        Assert.Equal(unsafeHtml, Encoding.UTF8.GetString(Convert.FromBase64String(unsafeCurrent.ContentBase64)));
-        Assert.Throws<InvalidOperationException>(() => HostedSiteRevisionRules.HardenGeneratedHtml(unsafeHtml));
     }
 
     [Theory]
@@ -1613,33 +1618,6 @@ public sealed class DesignArtifactWorkspaceContractTests
                 DesignArtifactWorkspaceBroker.MaxOutputBytes));
 
         Assert.Contains("不允许", error.Message);
-    }
-
-    [Fact]
-    public void TrustedPptBridgeMustKeepThePublicManifestConsistentWithTheDeliveredPackage()
-    {
-        var html = HostedSiteRevisionRules.HardenVerifiedPackageHtml(
-            "<!doctype html><html><head></head><body><h1>现有演示稿</h1></body></html>", ["index.html", "assets/style.css"]);
-        var index = BuildFile("index.html", html, "text/html; charset=utf-8");
-        var asset = BuildFile("assets/style.css", "body{color:#111}", "text/css; charset=utf-8");
-        DesignWorkspaceFile[] original = [index, asset, BuildManifest(index, asset)];
-        var before = JsonSerializer.Serialize(original);
-        var sites = new Mock<IHostedSiteService>();
-        sites.Setup(x => x.PrepareTrustedPresentationHtmlForHosting(It.IsAny<byte[]>(), "index.html"))
-            .Returns<byte[], string>((bytes, entry) => HostedSiteService.RewritePublishedEntryHtml(bytes, entry, true));
-        var delivered = HostedSiteEditRunWorker.PrepareWorkspaceFilesForHosting(sites.Object, original, html,
-            trustedPresentation: true);
-        Assert.NotEqual(index.Sha256, delivered.Single(x => x.Path == "index.html").Sha256);
-        var package = new DesignWorkspacePackage(DesignArtifactWorkspaceBroker.SchemaVersion, "ppt", "base", delivered);
-        var parsed = DesignArtifactWorkspaceContract.ParseAndValidateResult(
-            JsonSerializer.SerializeToUtf8Bytes(package, DesignArtifactWorkspaceContract.JsonOptions), "ppt", "base",
-            DesignArtifactWorkspaceBroker.MaxOutputBytes);
-        Assert.Contains("map-slide-nav-bridge-only", parsed.IndexHtml);
-        Assert.Equal(asset, parsed.Files.Single(x => x.Path == asset.Path));
-        Assert.Equal(before, JsonSerializer.Serialize(original));
-        var web = HostedSiteEditRunWorker.PrepareWorkspaceFilesForHosting(sites.Object, original, html,
-            preserveVerifiedWebPackage: true);
-        Assert.Equal(original, web);
     }
 
     private static DesignArtifactRun BuildRun() => new()

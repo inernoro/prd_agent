@@ -53,7 +53,7 @@ export function PrivateSourceConfirmHost() {
         !current ? null : (
           <div className="grid gap-3 min-w-0" data-private-source-confirm="open">
             <div
-              className="rounded-[6px] px-3 py-2 text-[13px] leading-[1.7]"
+              className="rounded px-3 py-2 text-[13px] leading-[1.7]"
               style={{
                 background: 'var(--semantic-warning-soft)',
                 border: '1px solid var(--semantic-warning-border)',
@@ -70,8 +70,8 @@ export function PrivateSourceConfirmHost() {
               {items.map((item) => (
                 <li
                   key={item.entryId}
-                  className="flex items-start gap-2 rounded-[6px] px-3 py-2 min-w-0"
-                  style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)' }}
+                  className="flex items-start gap-2 rounded px-3 py-2 min-w-0"
+                  style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                 >
                   <FileLock2 size={14} className="mt-[3px] shrink-0" style={{ color: 'var(--semantic-warning-text)' }} />
                   <div className="min-w-0">

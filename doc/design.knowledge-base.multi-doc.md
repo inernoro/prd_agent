@@ -158,8 +158,6 @@ RAG、Embedding、语义检索及技能级文档类型过滤仍属于知识库�
 | `prd-api/src/PrdAgent.Api/Controllers/SessionsController.cs` | 文本追加、文件上传、格式检测和角色 API |
 | `prd-api/src/PrdAgent.Core/Services/ChatService.cs` | 文档与历史预算分配 |
 | `prd-api/src/PrdAgent.Infrastructure/Prompts/PromptManager.cs` | 多文档排序、全文与摘要组装 |
-| `prd-desktop/src/components/KnowledgeBase/KnowledgeBasePage.tsx` | 多文档管理界面 |
-| `prd-desktop/src/types/index.ts` | 文档角色前端契约 |
 
 ## 验证重点
 

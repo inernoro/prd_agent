@@ -1,1 +1,1 @@
-export { EmergenceExplorerPage } from './EmergenceCanvas';
+export { EmergenceWorkbench as EmergenceExplorerPage } from './workbench/EmergenceWorkbench';

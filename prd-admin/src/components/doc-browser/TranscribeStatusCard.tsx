@@ -269,6 +269,7 @@ export function TranscribeStatusCard({
   onRestyle,
   onEnterResult,
   onPlayRequest,
+  hideWhenSettled = false,
 }: {
   currentEntryId: string;
   noteEntryId?: string;
@@ -331,6 +332,11 @@ export function TranscribeStatusCard({
    * 写「进入结果页」却只是就地播放，是最典型的意外。
    */
   onPlayRequest?: () => void;
+  /**
+   * 没有在途处理、也没有失败时整张卡收起。给录音工作台用：原文、纪要、待办就在它下面，
+   * 再用 180px 高的一张绿卡说「全部完成」，说的是同一件事，挤掉的是正文。
+   */
+  hideWhenSettled?: boolean;
 }) {
   const inPlace = !!noteEntryId && noteEntryId === currentEntryId;
   // 时长只有播放器知道（条目元数据没这个字段），订阅它广播的那一个数
@@ -554,6 +560,9 @@ export function TranscribeStatusCard({
   const chips = (noteEntryId && !inPlace) || subtitleEntryId || (noteEntryId && onRestyle)
     || (onEnterResult && !inPlace && !processing);
 
+  // 只是不渲染、不卸载：「完成后通知我」要靠这个组件亲眼看到 run 翻到终态的那一下
+  if (hideWhenSettled && !processing && !lastFailure) return null;
+
   return (
     /*
      * 作用域皮肤：这张卡属于录音这条链路，稿面给它的强调色是蓝、主按钮是黑，
@@ -569,7 +578,7 @@ export function TranscribeStatusCard({
         寄生在阅读器里时仍然要这层卡——那时它是页面内容中的一块，需要自己的边界。
       */
       className={`recording-design-palette mb-4 flex flex-col gap-3 ${
-        suppressPrimaryAction ? 'min-h-0 flex-1 px-0 py-0' : 'surface-inset rounded-[14px] px-4 py-3.5'
+        suppressPrimaryAction ? 'min-h-0 flex-1 px-0 py-0' : 'surface-inset rounded-xl px-4 py-3.5'
       }`}
       data-tour-id="doc-transcribe-hero"
       // 失败态整张卡跟着色调走：四种处境此前共用同一套中性壳，
@@ -585,7 +594,7 @@ export function TranscribeStatusCard({
       */}
       {aiDown && (
         <div
-          className="rounded-[12px] px-3.5 py-3"
+          className="rounded-lg px-3.5 py-3"
           /*
             稿面 cap-S9 这块是**中性面板**，只有标题是琥珀色。整块染成琥珀之后，
             强调色从一个点扩散成一整片背景，「AI 那一层没了、其余照常」这句话
@@ -613,7 +622,7 @@ export function TranscribeStatusCard({
               <button
                 type="button"
                 onClick={onOpenServiceStatus}
-                className="flex min-h-10 w-full cursor-pointer items-center justify-center rounded-[10px] px-3 text-[13px] font-semibold"
+                className="flex min-h-10 w-full cursor-pointer items-center justify-center rounded-lg px-3 text-[13px] font-semibold"
                 style={{ background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }}
               >
                 查看服务状态
@@ -624,7 +633,7 @@ export function TranscribeStatusCard({
                 type="button"
                 // 与失败卡底部那颗同一个判据：有原文就重跑整理，不重跑 ASR
                 onClick={() => rerunAction()}
-                className="flex min-h-10 w-full cursor-pointer items-center justify-center rounded-[10px] px-4 text-[13px] font-semibold"
+                className="flex min-h-10 w-full cursor-pointer items-center justify-center rounded-lg px-4 text-[13px] font-semibold"
                 style={{ border: '1px solid var(--border-default)', color: 'var(--text-primary)' }}
               >
                 重试
@@ -637,7 +646,7 @@ export function TranscribeStatusCard({
       {/* 转录跑完那条绿卡（稿面 v2-S3 / cap-S5）：一句话交代产出了多少东西 */}
       {completionCopy && (
         <div
-          className="flex items-center gap-3 rounded-[12px] px-3.5 py-3"
+          className="flex items-center gap-3 rounded-lg px-3.5 py-3"
           style={{ background: 'var(--semantic-success-soft)' }}
         >
           <span
@@ -660,7 +669,7 @@ export function TranscribeStatusCard({
 
       {/* 后台整理进行中（稿面 cap-S6）：点名到具体那一种产物，并给「不用在这等」的出口 */}
       {organizeCopy && (
-        <div className="flex items-center gap-3 rounded-[12px] px-3.5 py-3" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}>
+        <div className="flex items-center gap-3 rounded-lg px-3.5 py-3" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}>
           <span
             aria-hidden
             style={{
@@ -803,7 +812,7 @@ export function TranscribeStatusCard({
             「这两块说的是同一条录音」这层从属关系就断了（判分记的正是这处）。
           */}
           <div
-            className={`flex flex-col rounded-[12px] ${suppressPrimaryAction ? 'min-h-0 flex-1' : ''}`}
+            className={`flex flex-col rounded-lg ${suppressPrimaryAction ? 'min-h-0 flex-1' : ''}`}
             style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}
           >
           <div className="flex items-center gap-3 px-3 py-3">
@@ -944,7 +953,7 @@ export function TranscribeStatusCard({
             没有它，用户会以为必须守着这一页等整理跑完。
           */}
           <p
-            className="rounded-[12px] px-4 py-3.5 text-[13px] leading-relaxed"
+            className="rounded-lg px-4 py-3.5 text-[13px] leading-relaxed"
             style={{ background: 'var(--selection-bg)', color: 'var(--selection-text)' }}
           >
             {/*
@@ -983,7 +992,7 @@ export function TranscribeStatusCard({
         <>
           <div className="flex items-start gap-3">
             <div
-              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[10px]"
+              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg"
               style={{ background: FAILURE_TONE[failureCopy!.tone].iconBg, color: FAILURE_TONE[failureCopy!.tone].iconFg }}
             >
               <FailureIcon kind={failureCopy!.icon} />
@@ -1063,7 +1072,7 @@ export function TranscribeStatusCard({
                   type="button"
                   onClick={action.run}
                   disabled={action.disabled}
-                  className="flex min-h-10 cursor-pointer items-center gap-1.5 rounded-[10px] px-3.5 text-[12.5px] font-semibold disabled:cursor-default disabled:opacity-60"
+                  className="flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[12.5px] font-semibold disabled:cursor-default disabled:opacity-60"
                   /*
                     次操作跟着卡面的色调走：琥珀卡上摆一颗中性白底描边钮，
                     它与主操作的层级对比被拉平，看起来像两颗并列的同级按钮
@@ -1098,7 +1107,7 @@ export function TranscribeStatusCard({
           */}
           {(failureCopy!.tone === 'queued' || failureCopy!.tone === 'retrying')
             && (lastFailure!.partialTranscript?.length ?? 0) > 0 && (
-            <div className="rounded-[11px] px-3 py-2.5" style={{ background: 'var(--bg-card)' }}>
+            <div className="rounded-lg px-3 py-2.5" style={{ background: 'var(--bg-card)' }}>
               <p className="mb-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>已生成的部分原文</p>
               {lastFailure!.partialTranscript.map((line, i) => (
                 <p key={i} className="text-[12px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{line}</p>
@@ -1109,7 +1118,7 @@ export function TranscribeStatusCard({
       ) : (
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="surface-action-accent flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg">
               <AudioLines size={16} />
             </div>
             <div className="min-w-0">
@@ -1126,7 +1135,7 @@ export function TranscribeStatusCard({
           {!noteEntryId && onStart && (
             <button
               onClick={() => onStart()}
-              className="flex flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-[12px] font-semibold transition-colors"
+              className="flex flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[12px] font-semibold transition-colors"
               style={{ background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)', boxShadow: 'var(--button-primary-shadow)' }}>
               转成文字
             </button>

@@ -1,7 +1,5 @@
 import { useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import { ImagePreviewDialog } from '@/components/ui/ImagePreviewDialog';
 import { useDataTheme } from '../hooks/useDataTheme';
 
@@ -42,8 +40,8 @@ export function RichTextMarkdownContent({
   const images = useMemo(() => extractMarkdownImages(content), [content]);
   const dataTheme = useDataTheme();
   const isLight = dataTheme === 'light';
-  const serifStyle: React.CSSProperties = isLight
-    ? { fontFamily: 'var(--font-serif)', letterSpacing: '-0.005em', color: 'var(--text-primary)' }
+  const headingStyle: React.CSSProperties = isLight
+    ? { color: 'var(--text-primary)' }
     : {};
   const quoteStyle: React.CSSProperties = isLight
     ? {
@@ -76,20 +74,19 @@ export function RichTextMarkdownContent({
           </div>
         )}
         <div className="text-[12px] leading-relaxed text-left">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkBreaks]}
+          <Markdown
             components={{
               p: ({ children }) => (
                 <p className="my-1 whitespace-pre-wrap break-words">{children}</p>
               ),
               h1: ({ children }) => (
-                <h1 className="text-[17px] font-semibold mt-3 mb-1.5" style={serifStyle}>{children}</h1>
+                <h1 className="text-[17px] font-semibold mt-3 mb-1.5" style={headingStyle}>{children}</h1>
               ),
               h2: ({ children }) => (
-                <h2 className="text-[15px] font-semibold mt-2.5 mb-1" style={serifStyle}>{children}</h2>
+                <h2 className="text-[15px] font-semibold mt-2.5 mb-1" style={headingStyle}>{children}</h2>
               ),
               h3: ({ children }) => (
-                <h3 className="text-[13.5px] font-semibold mt-2 mb-1" style={serifStyle}>{children}</h3>
+                <h3 className="text-[13.5px] font-semibold mt-2 mb-1" style={headingStyle}>{children}</h3>
               ),
               blockquote: ({ children }) => (
                 <blockquote style={quoteStyle}>{children}</blockquote>
@@ -144,7 +141,7 @@ export function RichTextMarkdownContent({
             }}
           >
             {content?.trim() ? content : '（空）'}
-          </ReactMarkdown>
+          </Markdown>
         </div>
       </div>
       <ImagePreviewDialog

@@ -190,7 +190,7 @@ export function UserSearchSelect({
 
   const isCompact = uiSize === 'sm';
   const triggerHeight = isCompact ? 'h-8' : 'h-9';
-  const triggerRadius = isCompact ? 'rounded-[8px]' : 'rounded-[8px]';
+  const triggerRadius = isCompact ? 'rounded-md' : 'rounded-md';
   const triggerFontSize = 'text-[13px]';
   const closedLabel = value && selected ? selected.displayName : '';
   const inputDisplayValue = open ? filter : closedLabel;
@@ -206,7 +206,7 @@ export function UserSearchSelect({
   const dropdownPanel = open && pos && (
     <AnchoredMenu
       open onClose={closePanel} anchorRef={triggerRef} align="left" gap={4} minWidth={pos.width}
-      className="rounded-[12px] flex flex-col overflow-hidden"
+      className="rounded-lg flex flex-col overflow-hidden"
       style={{
         padding: 0,
         width: pos.width,

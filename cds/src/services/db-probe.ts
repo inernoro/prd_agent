@@ -164,7 +164,7 @@ function parseEnvList(lines: string[]): Record<string, string> {
 }
 
 /** docker inspect 一次拿状态 + 真实 env（少一次往返；容器不存在时 code≠0） */
-async function inspectContainer(
+export async function inspectContainer(
   exec: DbProbeExec, containerName: string,
 ): Promise<{ status: string; running: boolean; env: Record<string, string> | null; error?: string }> {
   const r = await exec(['inspect', '-f', '{{.State.Status}}\t{{json .Config.Env}}', containerName], '', 20_000, 64 * 1024);
@@ -234,7 +234,7 @@ export function resolveCredential(engine: ReplicaDbEngine, appEnv: Record<string
   return { user, pw: infraEnv.MONGO_INITDB_ROOT_PASSWORD || '', source: user ? 'infra-root' : 'none' };
 }
 
-function enginePort(engine: ReplicaDbEngine, infra: InfraService): number {
+export function enginePort(engine: ReplicaDbEngine, infra: InfraService): number {
   return infra.containerPort || (engine === 'mysql' ? 3306 : engine === 'postgres' ? 5432 : 27017);
 }
 
@@ -356,4 +356,53 @@ export async function probeBranchDb(
       probeFailed: count('probe-failed'), noDb: count('no-db'), notApplicable: count('not-applicable'),
     },
   };
+}
+
+/** 分支上第一个连 Mongo 且容器在跑的服务：索引比对 / 执行用它的库名与凭据（与库探测同一口径）。 */
+export interface BranchMongoConnection {
+  profileId: string;
+  infraContainer: string;
+  port: number;
+  dbName: string;
+  user: string;
+  password: string;
+  authSource: string;
+  credentialSource: DbProbeCredentialSource;
+}
+
+export async function resolveBranchMongoConnection(
+  state: StateService,
+  branchId: string,
+  exec: DbProbeExec = runDockerExec,
+): Promise<{ connection: BranchMongoConnection | null; reason?: string }> {
+  const branch = state.getBranch(branchId);
+  if (!branch) throw new Error(`分支不存在: ${branchId}`);
+  const reasons: string[] = [];
+  const profiles = state.getEffectiveProfilesForBranch(branch)
+    .sort((a, b) => (a.id === 'api' ? -1 : b.id === 'api' ? 1 : 0));
+  for (const baseline of profiles) {
+    const effective = resolveEffectiveProfile(baseline, branch);
+    const { target } = resolveReplicaDbTarget(state, branch, effective, { infraStatus: 'any' });
+    if (!target || target.engine !== 'mongo') continue;
+    const containerName = branch.services?.[baseline.id]?.containerName;
+    if (!containerName) { reasons.push(`${baseline.id} 还没有容器`); continue; }
+    const ins = await inspectContainer(exec, containerName);
+    if (!ins.running || !ins.env) { reasons.push(`${baseline.id} 容器未运行`); continue; }
+    const dbName = target.envKeys.map((k) => ins.env?.[k]).find((v) => typeof v === 'string' && v !== '');
+    if (!dbName || !DB_NAME_SAFE.test(dbName)) { reasons.push(`${baseline.id} 容器里读不到可用的库名`); continue; }
+    const cred = resolveCredential('mongo', ins.env, target);
+    return {
+      connection: {
+        profileId: baseline.id,
+        infraContainer: target.infra.containerName,
+        port: enginePort('mongo', target.infra),
+        dbName,
+        user: cred.user,
+        password: cred.pw,
+        authSource: cred.authSource || 'admin',
+        credentialSource: cred.source,
+      },
+    };
+  }
+  return { connection: null, reason: reasons.length ? reasons.join('；') : '这条分支没有连 MongoDB 的服务' };
 }

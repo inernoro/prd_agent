@@ -36,29 +36,29 @@ export function ShareLinkPanel({
   return (
     <>
       {/* 主链高亮：对外发的就是这条不可枚举的长链 */}
-      <div className="rounded-[12px] p-3"
+      <div className="rounded-lg p-3"
         style={{ background: 'var(--selection-bg)', border: '1px solid var(--selection-border)' }}>
         <div className="flex items-center gap-2">
           <input value={mainUrl} readOnly onFocus={(e) => e.currentTarget.select()}
-            className="prd-field h-9 min-w-0 flex-1 rounded-[9px] px-3 font-mono text-[12px] outline-none" />
+            className="prd-field h-9 min-w-0 flex-1 rounded-md px-3 font-mono text-[12px] outline-none" />
           <button onClick={() => onCopy(mainUrl)}
-            className="surface-action-accent flex h-9 flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-[9px] px-3.5 text-[12px] font-semibold">
+            className="surface-action-accent flex h-9 flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-[12px] font-semibold">
             <Copy size={12} /> 复制链接
           </button>
           <button onClick={() => setShowQr(v => !v)} title="二维码 — 手机扫一扫直接打开"
-            className={`flex h-9 w-9 flex-shrink-0 cursor-pointer items-center justify-center rounded-[9px] ${showQr ? 'surface-action-accent' : 'surface-action'}`}>
+            className={`flex h-9 w-9 flex-shrink-0 cursor-pointer items-center justify-center rounded-md ${showQr ? 'surface-action-accent' : 'surface-action'}`}>
             <QrCode size={14} />
           </button>
         </div>
         {showQr && (
-          <div className="mt-3 flex justify-center rounded-[10px] bg-white p-3">
+          <div className="mt-3 flex justify-center rounded-lg bg-white p-3">
             <QRCodeSVG value={mainUrl} size={148} level="M" />
           </div>
         )}
       </div>
 
       {/* 设置行：平时只显示当前值，点开才展开选项 */}
-      <div className="mt-3 overflow-hidden rounded-[12px]" style={{ border: '1px solid var(--border-subtle)' }}>
+      <div className="mt-3 overflow-hidden rounded-lg" style={{ border: '1px solid var(--border-subtle)' }}>
         <button type="button" onClick={() => setScopeOpen(v => !v)}
           className="hover-bg-soft flex h-11 w-full cursor-pointer items-center gap-2 px-3.5 text-left transition-colors">
           {activeScope === 'entry' ? <FileText size={13} className="text-token-muted" /> : <Library size={13} className="text-token-muted" />}
@@ -73,13 +73,13 @@ export function ShareLinkPanel({
             <button type="button" disabled={!canPickEntry}
               onClick={() => { onSelectScope('entry'); setScopeOpen(false); }}
               title={canPickEntry ? `只分享《${entryTitle ?? ''}》` : '先打开一篇文档，才能单独分享它'}
-              className={`flex h-9 w-full items-center gap-2 rounded-[9px] px-2.5 text-[12px] ${!canPickEntry ? 'cursor-not-allowed opacity-45 text-token-muted' : 'hover-bg-soft cursor-pointer text-token-primary'}`}>
+              className={`flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-[12px] ${!canPickEntry ? 'cursor-not-allowed opacity-45 text-token-muted' : 'hover-bg-soft cursor-pointer text-token-primary'}`}>
               <FileText size={12} />
               <span className="truncate">{canPickEntry ? `只分享当前这篇 · ${entryTitle}` : '只分享一篇（当前没打开文档）'}</span>
               {activeScope === 'entry' && <Check size={12} className="ml-auto text-token-accent" />}
             </button>
             <button type="button" onClick={() => { onSelectScope('store'); setScopeOpen(false); }}
-              className="hover-bg-soft flex h-9 w-full cursor-pointer items-center gap-2 rounded-[9px] px-2.5 text-[12px] text-token-primary">
+              className="hover-bg-soft flex h-9 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 text-[12px] text-token-primary">
               <Library size={12} />
               <span className="truncate">整个知识库 · {storeName}</span>
               {activeScope === 'store' && <Check size={12} className="ml-auto text-token-accent" />}

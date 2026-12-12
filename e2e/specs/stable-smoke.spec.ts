@@ -191,7 +191,7 @@ async function expectAnonymousShareAnswer(
   storagePath: 'current' | 'legacy',
   testInfo: TestInfo,
 ) {
-  await page.getByRole('button', { name: '向我提问', exact: true }).first().click();
+  await page.getByRole('button', { name: '提问', exact: true }).first().click();
   await page.getByRole('textbox', { name: '就这一页提个问题', exact: true })
     .fill('页面中的正文标记是什么？介绍的水果和颜色是什么？');
   const response = page.waitForResponse(item => item.request().method() === 'POST'

@@ -2,7 +2,7 @@
 
 > **版本**：v1.0 | **日期**：2024-12-10 | **状态**：已落地
 
-**一句话**：三端（.NET 后端、Tauri 桌面端、React 管理后台）的架构、环境搭建、目录结构与编码规范总说明书。
+**一句话**：两端（.NET 后端、React 管理后台）的架构、环境搭建、目录结构与编码规范总说明书。
 **谁该读**：第一次接手这个项目的开发工程师；想了解整体技术架构的人。
 **读完能做什么**：搭好本地开发环境，并知道自己要改的代码在哪一层、按什么规范写。
 
@@ -18,12 +18,11 @@
 3. [开发环境搭建](#3-开发环境搭建)
 4. [项目结构](#4-项目结构)
 5. [后端服务开发指南](#5-后端服务开发指南)
-6. [桌面客户端开发指南](#6-桌面客户端开发指南)
-7. [Web管理后台开发指南](#7-web管理后台开发指南)
-8. [开发规范](#8-开发规范)
-9. [测试指南](#9-测试指南)
-10. [构建与部署](#10-构建与部署)
-11. [附录](#11-附录)
+6. [Web管理后台开发指南](#6-web管理后台开发指南)
+7. [开发规范](#7-开发规范)
+8. [测试指南](#8-测试指南)
+9. [构建与部署](#9-构建与部署)
+10. [附录](#10-附录)
 
 ---
 
@@ -54,7 +53,6 @@
 
 | 端 | 技术栈 |
 |----|--------|
-| **桌面客户端** | Tauri 2.0 + Rust 1.70+ + React 18 + TypeScript 5 + Zustand + Tailwind CSS + Radix UI |
 | **后端服务** | .NET 8 + ASP.NET Core + C# 12 + MongoDB 8.0+ + Redis + Serilog |
 | **Web管理后台** | React 18 + TypeScript 5 + Vite + Radix UI + Tailwind CSS + Zustand |
 | **外部服务** | Claude API / OpenAI API + 腾讯云COS/阿里云OSS |
@@ -67,12 +65,6 @@
 
 ```mermaid
 flowchart TB
-    subgraph client [桌面客户端 Tauri]
-        RustCore[Rust Core]
-        ReactUI[React Frontend]
-        RustCore <--> ReactUI
-    end
-
     subgraph admin [Web管理后台]
         AdminUI[React + Radix UI]
     end
@@ -91,7 +83,6 @@ flowchart TB
         OSS[对象存储]
     end
 
-    client <-->|HTTPS/SSE| server
     admin <-->|HTTPS| server
     server <--> external
 ```
@@ -102,7 +93,6 @@ flowchart TB
 |----------|------|------|
 | 客户端  服务端 | HTTPS + SSE | REST API（前台路径 `/{module}`）+ 流式响应 |
 | 管理后台  服务端 | HTTPS | REST API（后台路径 `/api/{module}`） |
-| Rust Core  React | Tauri IPC | invoke 命令 / emit 事件 |
 | 服务端  LLM | HTTPS | 流式调用，超时60s，重试≤3次 |
 
 > **路由规范说明**：禁止使用 `/v1/`、`/v2/` 等版本号路径。前台客户端使用 `/{module}` 格式，后台管理使用 `/api/{module}` 格式。
@@ -160,32 +150,7 @@ sequenceDiagram
 6. **启动服务** → `dotnet run --project src/PrdAgent.Api`
 7. 服务地址：`http://localhost:5000`
 
-### 3.2 桌面客户端环境
-
-#### 必需软件
-
-| 软件 | 版本要求 | 用途 |
-|------|----------|------|
-| Rust | 1.70+ | Tauri后端 |
-| Node.js | 18+ | 前端构建 |
-| Tauri CLI | 2.0+ | 桌面应用框架 |
-| pnpm | 8+ | 包管理 |
-
-#### 平台特定依赖
-
-- **Windows**：WebView2 Runtime（Win10 1803+已内置）
-- **macOS**：`xcode-select --install`
-- **Linux**：`apt install libwebkit2gtk-4.1-dev build-essential libssl-dev libgtk-3-dev`
-
-#### 环境配置步骤
-
-1. **安装 Rust** → `rustup`
-2. **安装 Tauri CLI** → `cargo install tauri-cli`
-3. **安装依赖** → `cd prd-desktop && pnpm install`
-4. **配置后端地址** → 环境变量 `VITE_API_BASE_URL`
-5. **启动开发** → `pnpm tauri dev`
-
-### 3.3 Web管理后台环境
+### 3.2 Web管理后台环境
 
 1. **安装依赖** → `cd prd-admin && pnpm install`
 2. **配置环境（可选）** → 新建 `.env.local`，设置 `VITE_API_BASE_URL=http://localhost:5000`
@@ -231,36 +196,7 @@ prd-api/
 └── Dockerfile
 ```
 
-### 4.2 桌面客户端结构
-
-```
-prd-desktop/
-├── src-tauri/                     # Rust后端
-│   ├── src/
-│   │   ├── main.rs                # 应用入口
-│   │   ├── commands/              # Tauri命令（IPC）
-│   │   ├── services/              # API客户端、SSE客户端
-│   │   └── models/                # 数据模型
-│   └── tauri.conf.json            # Tauri配置
-│
-├── src/                           # React前端
-│   ├── components/                # UI组件
-│   │   ├── Chat/                  # 对话组件
-│   │   ├── Document/              # 文档上传
-│   │   ├── Role/                  # 角色选择
-│   │   ├── Group/                 # 群组协作
-│   │   ├── Settings/              # 设置面板
-│   │   └── Attachment/            # 附件上传
-│   ├── hooks/                     # 自定义Hooks
-│   ├── stores/                    # Zustand状态管理
-│   ├── services/                  # Tauri命令封装
-│   └── types/                     # TypeScript类型
-│
-├── package.json
-└── tailwind.config.js
-```
-
-### 4.3 Web管理后台结构
+### 4.2 Web管理后台结构
 
 ```
 prd-admin/
@@ -391,67 +327,9 @@ prd-admin/
 
 ---
 
-## 6. 桌面客户端开发指南
+## 6. Web管理后台开发指南
 
-### 6.1 Tauri架构
-
-**进程模型**：
-- **Rust进程**：文件I/O、HTTP请求、SSE连接、本地缓存
-- **WebView进程**：React UI渲染、用户交互
-
-**通信机制**：
-- **invoke**：React调用Rust命令，同步返回结果
-- **emit/listen**：Rust向React推送事件（用于流式响应）
-
-### 6.2 IPC命令清单
-
-| 命令 | 参数 | 返回值 | 说明 |
-|------|------|--------|------|
-| `upload_document` | `file_path?`, `content?` | `UploadResult` | 上传PRD文档 |
-| `send_message` | `session_id`, `content`, `role` | void | 发送消息（通过事件推送响应） |
-| `switch_role` | `session_id`, `role` | `{ currentRole }` | 切换角色 |
-| `create_group` | `prd_document_id`, `group_name?` | `Group` | 创建群组 |
-| `join_group` | `invite_code`, `user_role` | `GroupInfo` | 加入群组 |
-| `get_config` | - | `Config` | 获取本地配置 |
-| `save_config` | `config` | void | 保存本地配置 |
-
-**命令存放位置**：`src-tauri/src/commands/`
-
-### 6.3 事件清单
-
-| 事件名 | 数据 | 说明 |
-|--------|------|------|
-| `message-chunk` | `{ type, content?, messageId? }` | 流式消息响应 |
-| `run-event` | `{ runId, seq, event }` | Run/Worker 事件（支持 afterSeq 续传） |
-| `group-message` | `{ message, sender }` | 群组新消息 |
-| `error` | `{ code, message }` | 错误事件 |
-
-### 6.4 React前端开发要点
-
-**状态管理（Zustand）**：
-- `sessionStore`：会话状态（sessionId、当前角色、模式）
-- `messageStore`：消息列表、流式内容
-- `groupStore`：群组列表、成员信息
-
-**组件结构**：
-- 使用 Radix UI 无障碍组件
-- Tailwind CSS 样式
-- 支持暗/亮主题切换
-
-**SSE事件处理**：
-- 通过 `listen` API 监听 Rust 推送的事件
-- 实时更新消息内容（打字机效果）
-
-**附件上传**：
-- 支持 Ctrl+V 粘贴剪贴板截图
-- 支持拖拽文件
-- 图片限制 5MB，文档限制 10MB
-
----
-
-## 7. Web管理后台开发指南
-
-### 7.1 页面结构
+### 6.1 页面结构
 
 | 页面 | 路由 | 功能 |
 |------|------|------|
@@ -462,7 +340,7 @@ prd-admin/
 | Token统计 | `/stats` | 按日/周/月、按用户/群组统计、成本估算 |
 | 系统设置 | `/settings` | 系统参数、告警阈值配置 |
 
-### 7.2 API对接要点
+### 6.2 API对接要点
 
 **认证**：
 - 登录后获取 JWT Token
@@ -483,7 +361,7 @@ prd-admin/
 - `GET /api/authz/permissions` - 权限列表
 - `GET /api/system-roles` - 角色列表
 
-### 7.3 数据可视化
+### 6.3 数据可视化
 
 - 使用 ECharts 或 Recharts
 - 仪表盘核心指标卡片
@@ -492,9 +370,9 @@ prd-admin/
 
 ---
 
-## 8. 开发规范
+## 7. 开发规范
 
-### 8.1 命名约定
+### 7.1 命名约定
 
 | 位置 | 规则 | 示例 |
 |------|------|------|
@@ -506,7 +384,7 @@ prd-admin/
 | MongoDB集合 | 全小写 | `users`, `groups`, `messages` |
 | MongoDB字段 | camelCase | `userId`, `createdAt` |
 
-### 8.2 Git工作流
+### 7.2 Git工作流
 
 **分支策略**：
 - `main` - 生产分支
@@ -528,7 +406,7 @@ prd-admin/
 
 示例：`feat(chat): 添加流式消息输出`
 
-### 8.3 Code Review检查点
+### 7.3 Code Review检查点
 
 - [ ] 代码符合命名规范
 - [ ] 无硬编码敏感信息
@@ -539,9 +417,9 @@ prd-admin/
 
 ---
 
-## 9. 测试指南
+## 8. 测试指南
 
-### 9.1 后端测试
+### 8.1 后端测试
 
 | 测试类型 | 框架 | 覆盖范围 |
 |----------|------|----------|
@@ -553,7 +431,7 @@ prd-admin/
 - 全部测试：`dotnet test`
 - 覆盖率：`dotnet test --collect:"XPlat Code Coverage"`
 
-### 9.2 前端测试
+### 8.2 前端测试
 
 | 测试类型 | 框架 | 覆盖范围 |
 |----------|------|----------|
@@ -564,7 +442,7 @@ prd-admin/
 - 运行测试：`pnpm test`
 - 覆盖率：`pnpm test --coverage`
 
-### 9.3 测试重点
+### 8.3 测试重点
 
 - 文档上传与解析
 - 流式消息收发
@@ -575,9 +453,9 @@ prd-admin/
 
 ---
 
-## 10. 构建与部署
+## 9. 构建与部署
 
-### 10.1 后端部署
+### 9.1 后端部署
 
 **Docker构建**：
 - 基础镜像：`mcr.microsoft.com/dotnet/aspnet:8.0`
@@ -591,18 +469,7 @@ prd-admin/
 
 **健康检查端点**：`GET /health`
 
-### 10.2 客户端打包
-
-| 平台 | 格式 | 命令 |
-|------|------|------|
-| Windows | MSI | `pnpm tauri build --target x86_64-pc-windows-msvc` |
-| macOS Intel | DMG | `pnpm tauri build --target x86_64-apple-darwin` |
-| macOS Apple Silicon | DMG | `pnpm tauri build --target aarch64-apple-darwin` |
-| Linux | DEB/AppImage | `pnpm tauri build --target x86_64-unknown-linux-gnu` |
-
-**产物位置**：`src-tauri/target/release/bundle/`
-
-### 10.3 管理后台部署
+### 9.2 管理后台部署
 
 **构建**：`pnpm build` → 产物在 `dist/`
 
@@ -613,9 +480,9 @@ prd-admin/
 
 ---
 
-## 11. 附录
+## 10. 附录
 
-### 11.1 环境变量清单
+### 10.1 环境变量清单
 
 | 变量名 | 必需 | 说明 |
 |--------|:----:|------|
@@ -632,7 +499,7 @@ prd-admin/
 
 > **注**：LLM相关配置（服务商、API Key、模型版本、参数等）通过Web管理后台配置，加密存储于数据库`llmconfigs`集合，无需环境变量。
 
-### 11.2 错误码速查表
+### 10.2 错误码速查表
 
 | 错误码 | HTTP | 说明 | 处理建议 |
 |--------|------|------|----------|
@@ -647,7 +514,7 @@ prd-admin/
 | RATE_LIMITED | 429 | 限流 | 稍后重试 |
 | LLM_ERROR | 502 | LLM调用失败 | 检查API Key，稍后重试 |
 
-### 11.3 角色权限矩阵
+### 10.3 角色权限矩阵
 
 | 功能 | PM | DEV | QA | ADMIN |
 |------|:--:|:---:|:--:|:-----:|
@@ -659,7 +526,7 @@ prd-admin/
 | 管理群组成员 | 是(群主) | | | 是 |
 | Web管理后台 | | | | 是 |
 
-### 11.4 性能指标
+### 10.4 性能指标
 
 | 指标 | 要求 |
 |------|------|
@@ -670,7 +537,7 @@ prd-admin/
 | LLM调用超时 | 60秒 |
 | LLM重试次数 | ≤ 3次（指数退避） |
 
-### 11.5 常见问题排查
+### 10.5 常见问题排查
 
 | 问题 | 排查步骤 |
 |------|----------|
@@ -679,11 +546,10 @@ prd-admin/
 | 会话频繁过期 | 1. 检查Redis连接<br>2. 调整超时配置<br>3. 多实例需共享Redis |
 | 流式响应卡顿 | 1. 检查网络质量<br>2. 实现断线重连<br>3. 优化长列表渲染 |
 
-### 11.6 开发资源
+### 10.6 开发资源
 
 | 资源 | 链接 |
 |------|------|
-| Tauri文档 | https://tauri.app/docs |
 | ASP.NET Core | https://docs.microsoft.com/aspnet/core |
 | MongoDB.Driver | https://mongodb.github.io/mongo-csharp-driver |
 | Claude API | https://docs.anthropic.com |

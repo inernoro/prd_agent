@@ -217,7 +217,7 @@ export function GoalDetailDrawer({ projectId, goal, allGoals, businessGoal, crea
 
   const drawer = (
     <div className="fixed inset-0 z-[100] flex justify-end" onClick={onClose}>
-      <div className="absolute inset-0" style={{ background: 'rgba(0,0,0,0.4)' }} />
+      <div className="absolute inset-0" style={{ background: 'var(--modal-overlay)' }} />
       <div
         className="relative h-full flex flex-col border-l"
         style={{ width: 420, maxWidth: '92vw', background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}

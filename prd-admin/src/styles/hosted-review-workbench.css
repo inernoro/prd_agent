@@ -32,6 +32,19 @@
   }
 }
 .review-workbench .review-reader-toolbar > .review-version-control { justify-self: center; }
+/* 没开版本切换时中间那栏是空的：不再把左边压成一半，让标题拿到整段空间 */
+.review-workbench .review-reader-toolbar:not(:has(> .review-version-control:not([data-idle]))) {
+  grid-template-columns: minmax(0, 1fr) 0 auto;
+}
+/* 页头只留一个实心主色按钮（提问）；看视频改成浅色底，和关联排在一起 */
+.review-workbench .review-reader-toolbar .related-video-pin {
+  height: 30px; font-weight: 600;
+  color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 13%, transparent);
+}
+.review-workbench .review-reader-toolbar .related-video-pin:hover {
+  background: color-mix(in srgb, var(--accent-primary) 20%, transparent);
+}
 .review-workbench .review-reader-title { min-width: 0; gap: 12px; }
 .review-workbench .review-reader-identity { min-width: 0; }
 .review-reader-identity-line {
@@ -39,7 +52,6 @@
   color: var(--review-b-ink); font-size: 14px; font-weight: 600; line-height: 1.3;
 }
 .review-reader-identity-line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-reader-identity-line > button { min-height: 24px; padding: 3px 5px; }
 .review-reader-source {
   display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--review-b-muted); font-size: 12px; line-height: 1.3;
@@ -55,13 +67,33 @@
 .review-workbench .review-reader-toolbar .share-topbar-btn {
   min-height: 34px; color: var(--review-b-ink); font-size: 12.5px;
 }
+.review-workbench .review-reader-toolbar .review-reader-identity-line > .share-topbar-btn {
+  flex: none; justify-content: center; width: 24px; min-height: 24px; padding: 0;
+}
 .review-workbench .review-reader-toolbar .review-version-trigger { min-width: 306px; min-height: 34px; justify-content: center; }
 .review-workbench .review-reader-toolbar .review-annotate-trigger.is-selected {
   color: var(--accent-fg-info);
   background: color-mix(in srgb, var(--accent-fg-info) 12%, var(--review-b-paper));
 }
+/* 页头右上角的「提问」：开启时用主色，一眼能找到；未开启时灰掉（作者点一下即开启） */
+.review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger {
+  gap: 6px; padding: 0 12px; font-weight: 600;
+  color: white; background: var(--accent-primary); border: 1px solid transparent;
+}
+/* 通用 .share-topbar-btn:hover 会把底色换成浅灰，这里把两种状态的底色钉住，鼠标停在上面也不变色 */
+.review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger:hover:not(:disabled) { background: var(--accent-primary); filter: brightness(1.06); }
+.review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger[data-off]:hover:not(:disabled) { background: var(--bg-tertiary); color: var(--text-secondary); filter: none; }
+.review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 35%, transparent);
+}
+.review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger[data-off] {
+  color: var(--text-muted); background: var(--bg-tertiary); border-color: transparent; font-weight: 500;
+}
+.review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger:disabled { cursor: not-allowed; opacity: .7; }
+.review-ask-wrap { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.review-ask-error { max-width: 180px; color: var(--accent-fg-error); font-size: 12px; line-height: 1.3; }
 .review-workbench .review-count, .review-workbench .related-count {
-  min-width: 20px; min-height: 18px; border-radius: 9px;
+  min-width: 20px; min-height: 18px; border-radius: var(--radius-item);
   background: var(--review-b-line); color: var(--review-b-ink);
 }
 .review-workbench .review-sidebar {
@@ -78,17 +110,6 @@
   border: 2px solid var(--review-b-paper); border-radius: 50%; box-shadow: 0 0 0 1px var(--review-b-line);
   background: var(--review-b-panel);
 }
-.review-annotation-unavailable {
-  display: flex; align-items: center; gap: 8px; padding: 8px 16px;
-  color: var(--review-b-muted); background: var(--review-b-panel); border-bottom: 1px solid var(--review-b-line);
-  font-size: 12px; line-height: 1.55;
-}
-.review-annotation-unavailable svg { flex: none; }
-.review-annotation-unavailable strong { color: var(--review-b-ink); }
-.review-workbench .review-document-stage:has(> .review-annotation-unavailable) {
-  display: flex; flex-direction: column;
-}
-.review-workbench .review-document-stage:has(> .review-annotation-unavailable) > iframe { flex: 1; min-height: 0; }
 .review-discussion-icon { position: relative; display: inline-flex; flex: none; }
 .review-discussion-icon:has(.review-discussion-badge) { margin-inline-end: 14px; }
 .review-discussion-badge {
@@ -99,11 +120,11 @@
 .review-reader-mobile-nav {
   display: flex; grid-column: 2 / -1; grid-row: 2; gap: 8px; min-width: 0; align-items: center;
 }
-.review-reader-toolbar:not(:has(> .review-version-control)) > .review-reader-mobile-nav { grid-column: 1 / -1; }
+.review-reader-toolbar:not(:has(> .review-version-control:not([data-idle]))) > .review-reader-mobile-nav { grid-column: 1 / -1; }
 .review-reader-tabs { display: flex; flex: 1; min-width: 0; gap: 8px; }
 .review-reader-tabs > button {
   display: inline-flex; flex: 1; min-width: 0; align-items: center; justify-content: center; gap: 5px;
-  min-height: 44px; border-radius: 8px; color: var(--review-b-muted); white-space: nowrap; font-size: 13px;
+  min-height: 44px; border-radius: var(--radius-item); color: var(--review-b-muted); white-space: nowrap; font-size: 13px;
 }
 .review-reader-tabs > button[aria-selected="true"] {
   color: var(--review-b-ink); background: var(--review-b-line); font-weight: 600;
@@ -122,7 +143,7 @@
   grid-column: 1; grid-row: 2; justify-self: start;
 }
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .review-version-trigger {
-  min-width: 56px; min-height: 44px; padding: 0 9px; border-radius: 8px;
+  min-width: 56px; min-height: 44px; padding: 0 9px; border-radius: var(--radius-item);
 }
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .review-version-trigger > svg:first-child,
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .review-version-reading,

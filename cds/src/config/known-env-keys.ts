@@ -36,6 +36,8 @@ export const KNOWN_CDS_ENV_KEYS: CdsEnvKeyDef[] = [
   { key: 'CDS_USERNAME', description: 'Dashboard 登录用户名', isSecret: false, group: 'auth' },
   { key: 'CDS_PASSWORD', description: 'Dashboard 登录密码', isSecret: true, group: 'auth' },
   { key: 'CDS_AUTH_MODE', description: '认证模式（disabled / basic / github）', isSecret: false, group: 'auth' },
+  { key: 'CDS_PASSKEYS_ENABLED', description: '开放 CDS 控制台通行密钥登录与敏感操作验证', isSecret: false, group: 'auth' },
+  { key: 'CDS_HOSTED_SSO_ENABLED', description: '开放已登记托管站点的 CDS 登录', isSecret: false, group: 'auth' },
   { key: 'CDS_SSO_ENABLED', description: '允许通用票据 SSO 登录', isSecret: false, group: 'auth' },
   { key: 'CDS_SSO_PROVIDER_ID', description: 'SSO 提供方稳定标识', isSecret: false, group: 'auth' },
   { key: 'CDS_SSO_LABEL', description: 'SSO 登录按钮名称', isSecret: false, group: 'auth' },

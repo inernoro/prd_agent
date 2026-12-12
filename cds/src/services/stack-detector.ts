@@ -230,11 +230,25 @@ const DATABASE_INIT_SOURCE_FILES = {
 };
 
 /** Same signal list as the filesystem detector, checked against an exact Git tree. */
-export function hasDatabaseInitializationSource(paths: readonly string[], workDirs: readonly string[]): boolean {
+export function hasDatabaseInitializationSource(paths: readonly string[], workDirs: readonly string[], opaquePaths: readonly string[] = []): boolean {
   const files = new Set(Object.values(DATABASE_INIT_SOURCE_FILES).flat());
   const roots = new Set(['.', ...workDirs].map(dir =>
     path.normalize(dir).split(path.sep).join('/').replace(/\/+$/, '') || '/'));
   if ([...roots].some(dir => path.posix.isAbsolute(dir) || dir === '..' || dir.startsWith('../'))) return true;
+  // A Git tree cannot show files reached through a symlink or a submodule.
+  // An opaque ancestor of a work directory or migration signal requires the checkout.
+  const opaque = new Set(opaquePaths);
+  if (opaque.size) {
+    for (const root of roots) {
+      for (const signal of [...files, 'db/migrate']) {
+        let candidate = path.posix.join(root, signal);
+        while (candidate !== '.') {
+          if (opaque.has(candidate)) return true;
+          candidate = path.posix.dirname(candidate);
+        }
+      }
+    }
+  }
   return [...roots].some(root => paths.some(file => {
     const relative = root === '.' ? file : file.startsWith(root + '/') ? file.slice(root.length + 1) : '';
     return files.has(relative) || relative === 'db/migrate' || relative.startsWith('db/migrate/')

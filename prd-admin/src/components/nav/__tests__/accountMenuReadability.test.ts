@@ -17,7 +17,7 @@ const rowSource = readFileSync(resolve(root, 'components/nav/AccountMenuRow.tsx'
 const shellSource = readFileSync(resolve(root, 'layouts/AppShell.tsx'), 'utf8');
 
 const START = '{/* 用户信息区';
-const END = '{/* 提交缺陷按钮（仅展开时显示';
+const END = '</DropdownMenu.Root>';
 
 function menuRegion(): string {
   const start = shellSource.indexOf(START);

@@ -37,6 +37,13 @@ public class HostedSite
     /// <summary>来源引用（如 workflowExecutionId）</summary>
     public string? SourceRef { get; set; }
 
+    [BsonIgnore]
+    public bool IsCodeVideo => SourceRef?.StartsWith("code-film:", StringComparison.Ordinal) == true;
+
+    /// <summary>代码视频或上传的视频包装站；关联里用它把「视频」和普通文档分开显示。</summary>
+    [BsonIgnore]
+    public bool IsVideo => IsCodeVideo || string.Equals(WrappedAssetType, "video", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>最近一次内容重传的幂等引用；普通重传会清空。</summary>
     [JsonIgnore]
     public string? LastReuploadRef { get; set; }
@@ -84,6 +91,9 @@ public class HostedSite
     public List<string> PendingAssetCleanupKeys { get; set; } = new();
 
     [JsonIgnore]
+    public string? AnnotationReaderKey { get; set; }
+
+    [JsonIgnore]
     public DateTime? AssetCleanupNextAttemptAt { get; set; }
     [JsonIgnore]
     public int AssetCleanupAttemptCount { get; set; }
@@ -118,6 +128,9 @@ public class HostedSite
 
     /// <summary>封面图 URL</summary>
     public string? CoverImageUrl { get; set; }
+
+    /// <summary>是否在阅读页展示历史版本入口。旧站点默认关闭，版本仍正常归档。</summary>
+    public bool ShowVersionHistory { get; set; }
 
     /// <summary>
     /// PDF 包装站的原始 PDF 直链。不入库（由 CosKey + ContentVersion 算出），只在返回给前端前挂上。

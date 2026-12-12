@@ -379,7 +379,7 @@ export function RecordingProcessingPage() {
             */}
             {watchError && (
               <div
-                className="mb-3 flex flex-wrap items-center gap-2 rounded-[14px] px-3.5 py-3"
+                className="mb-3 flex flex-wrap items-center gap-2 rounded-xl px-3.5 py-3"
                 style={{ background: 'var(--semantic-warning-soft)' }}
                 role="status"
               >
@@ -389,7 +389,7 @@ export function RecordingProcessingPage() {
                 <button
                   type="button"
                   onClick={() => { setWatchError(null); setWatchEpoch(v => v + 1); }}
-                  className="shrink-0 rounded-[10px] px-3 py-1.5 text-[12.5px] font-semibold"
+                  className="shrink-0 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold"
                   style={{ background: 'var(--bg-card)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}
                 >
                   重新查询

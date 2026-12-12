@@ -83,7 +83,7 @@ AppShell
 │     └── <TipCard />           每条 tip 统一卡片(共享 Article Illustration 教程)
 ├── <SpotlightOverlay />        单例!读 sessionStorage 执行引导
 │                               (禁用 key={pathname},否则 Play bug)
-└── <AppShell toast bell />     铃铛跟随 floatingDockCollapsed 联动贴边
+└── <AppShell rail-bell />      左侧导航底部的铃铛，和教程入口互不影响
 ```
 
 ### 4.3 引导动作流水线(SpotlightOverlay)

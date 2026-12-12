@@ -548,18 +548,18 @@ export function ExperienceDrill({
         <button
           type="button"
           onClick={onRequestDefectModal}
-          className="inline-flex items-center gap-1 px-2.5 h-[26px] rounded text-[11px] border bg-amber-500/15 text-semantic-warning border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1 px-2.5 h-[26px] rounded text-[11px] bg-amber-500/15 text-semantic-warning hover:bg-amber-500/25 transition-colors cursor-pointer"
         >
           <Bug size={12} />
           转为缺陷
         </button>
         {requirementNo ? (
-          <span className="inline-flex items-center gap-1 px-2.5 h-[26px] rounded text-[11px] bg-cyan-500/10 text-semantic-cyan border border-cyan-500/25">
+          <span className="inline-flex items-center gap-1 px-2.5 h-[26px] rounded text-[11px] bg-cyan-500/10 text-semantic-cyan">
             <ClipboardList size={12} />
             已转需求 #{requirementNo}
           </span>
         ) : convertingRequirement ? (
-          <span className="inline-flex items-center gap-1 px-2.5 h-[26px] rounded text-[11px] bg-cyan-500/10 text-semantic-cyan border border-cyan-500/25">
+          <span className="inline-flex items-center gap-1 px-2.5 h-[26px] rounded text-[11px] bg-cyan-500/10 text-semantic-cyan">
             <MapSpinner size={11} />
             流转中…
           </span>
@@ -567,7 +567,7 @@ export function ExperienceDrill({
           <button
             type="button"
             onClick={onRequestRequirementModal}
-            className="inline-flex items-center gap-1 px-2.5 h-[26px] rounded text-[11px] border bg-cyan-500/10 text-semantic-cyan border-cyan-500/25 hover:bg-cyan-500/20 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 h-[26px] rounded text-[11px] bg-cyan-500/10 text-semantic-cyan hover:bg-cyan-500/20 transition-colors cursor-pointer"
           >
             <ClipboardList size={12} />
             转需求

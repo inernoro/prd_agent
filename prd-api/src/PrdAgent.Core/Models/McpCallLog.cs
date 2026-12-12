@@ -31,6 +31,12 @@ public class McpCallLog
     /// <summary>归属的能力卡 key（visual / literary / knowledge / web / market），无法归类时为空</summary>
     public string? Capability { get; set; }
 
+    /// <summary>内置工具调用时实际检查的权限。</summary>
+    public string? RequestedScope { get; set; }
+
+    /// <summary>这次调用因网关发现缺少工具权限而被拦截。</summary>
+    public bool ScopeDenied { get; set; }
+
     /// <summary>success | error | denied（scope 不足、配额触顶、白名单拦截都算 denied）</summary>
     public string Status { get; set; } = "success";
 

@@ -18,7 +18,7 @@ async function mount() {
   const selectVersion = vi.fn(), setDisplayMode = vi.fn(), onOpen = vi.fn();
   function Harness() {
     const [versionPreview, setVersionPreview] = useState<{ id: string } | null>(null);
-    const review = { versions, selected: versions[0], selectVersion, versionPreview, setVersionPreview, source: { mode: 'site', siteId: 'site' }, liveSite: { id: 'site' }, annotations: { displayMode: 'bubble', setDisplayMode } } as unknown as HostedReview;
+    const review = { showVersionHistory: true, versions, selected: versions[0], selectVersion, versionPreview, setVersionPreview, source: { mode: 'site', siteId: 'site' }, liveSite: { id: 'site' }, annotations: { displayMode: 'bubble', setDisplayMode } } as unknown as HostedReview;
     return <ReviewToolbarControls review={review} canUpload={true} onOpen={onOpen} expanded={false} count={3} />;
   }
   await act(async () => root.render(<Harness />));

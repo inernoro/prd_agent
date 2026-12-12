@@ -29,6 +29,7 @@ jobs:
   tutorial-drift:
     name: Check tutorial drift
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout full history
         uses: actions/checkout@v4

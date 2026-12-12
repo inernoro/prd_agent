@@ -62,7 +62,7 @@ export function CustomerSearchSelect({
       aria-label="快速新建客户"
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => { setQuickOpen(true); setQuickName(''); setQuickError(''); }}
-      className="shrink-0 flex items-center justify-center w-7 h-7 rounded-[6px] border border-token-subtle bg-token-nested text-token-secondary hover:text-[color:var(--accent-fg-blue)] hover:border-cyan-500/35 hover:bg-cyan-500/10 transition-colors"
+      className="shrink-0 flex items-center justify-center w-7 h-7 rounded border border-token-subtle bg-token-nested text-token-secondary hover:text-[color:var(--accent-fg-blue)] hover:border-cyan-500/35 hover:bg-cyan-500/10 transition-colors"
     >
       <Plus size={14} />
     </button>
@@ -83,9 +83,9 @@ export function CustomerSearchSelect({
       />
 
       {quickOpen && createPortal(
-        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/45" onClick={() => setQuickOpen(false)}>
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[var(--modal-overlay)]" onClick={() => setQuickOpen(false)}>
           <div
-            className="surface-tone-dark rounded-xl border border-token-subtle bg-[#16181d] w-[min(400px,92vw)] shadow-2xl"
+            className="surface-tone-dark rounded-3xl border border-token-subtle bg-[#16181d] w-[min(400px,92vw)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-4 py-3 border-b border-token-subtle">

@@ -6,7 +6,7 @@
  * 或一张不认识来源的空工作台（predicate-and-wiring-discipline 形状 2）。
  *
  * 所以这里锁三件事：
- *   1. 每个生成目标的落点路由都在 NAV_REGISTRY 里真实注册；
+ *   1. 落点路由在 NAV_REGISTRY 里真实注册；
  *   2. 落点页真的解析深链（parseDesignArtifactLaunch）；
  *   3. 深链只由一处构造——任何页面都不许手拼 `designTarget=` 或绕过共享入口直接调构造函数，
  *      否则 1、2 核对的那一处就不再是全部入口。
@@ -16,27 +16,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { NAV_REGISTRY } from '@/app/navRegistry';
-import {
-  DESIGN_ARTIFACT_TARGETS,
-  designArtifactLaunchPathname,
-  type DesignArtifactTarget,
-} from '@/lib/designArtifactLaunch';
+import { DESIGN_ARTIFACT_LAUNCH_PATH } from '@/lib/designArtifactLaunch';
 import { buildGenerateLaunchPath } from '@/components/design-launch/designLaunchAgents';
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-/** 每个目标由哪个文件消费深链。Record 保证新增目标时必须在这里登记消费方。 */
-const LAUNCH_CONSUMERS: Record<DesignArtifactTarget, string> = {
-  'web-page': 'pages/WebPagesPage.tsx',
-  'html-ppt': 'pages/md-to-ppt-agent/sessionContext.ts',
-};
+/** 深链由这个页面接住 */
+const LAUNCH_CONSUMER = 'pages/WebPagesPage.tsx';
 
 /** 允许直接调用深链构造函数的文件：定义处 + 共享入口。 */
 const BUILDER_ALLOWLIST = new Set([
   'lib/designArtifactLaunch.ts',
   'components/design-launch/designLaunchAgents.ts',
-  // 网页工作台选「网页 PPT」时的交接：带要求草稿编号与团队落点，出发时才构造（#1626）
-  'components/web-hosting/workbench/outputForm.ts',
 ]);
 
 /** 必须挂着共享入口的页面：删掉任何一处接线，这里会红。 */
@@ -65,19 +56,11 @@ const sources = listSourceFiles(SRC).map((file) => ({
 }));
 
 describe('生成入口不指向幻影路由', () => {
-  it.each([...DESIGN_ARTIFACT_TARGETS])('%s 的落点路由已在 NAV_REGISTRY 注册', (target) => {
-    const pathname = designArtifactLaunchPathname(target);
-    const built = buildGenerateLaunchPath(target, { storeId: 's', entryId: 'e', title: 't' });
-    expect(built.slice(0, built.indexOf('?'))).toBe(pathname);
-    const entry = NAV_REGISTRY.find((item) => item.path === pathname);
-    expect(entry, `${target} 指向 ${pathname}，但它没有在 NAV_REGISTRY 注册`).toBeDefined();
-    expect(entry?.element).toBeTruthy();
-  });
-
-  it.each([...DESIGN_ARTIFACT_TARGETS])('%s 的落点页真的解析深链', (target) => {
-    const consumer = sources.find((file) => file.rel === LAUNCH_CONSUMERS[target]);
-    expect(consumer, `找不到 ${target} 的深链消费方 ${LAUNCH_CONSUMERS[target]}`).toBeDefined();
-    expect(consumer?.text).toContain('parseDesignArtifactLaunch(');
+  it('落点路由已注册，落点页真的解析深链', () => {
+    const built = buildGenerateLaunchPath({ storeId: 's', entryId: 'e', title: 't' });
+    expect(built.slice(0, built.indexOf('?'))).toBe(DESIGN_ARTIFACT_LAUNCH_PATH);
+    expect(NAV_REGISTRY.find((item) => item.path === DESIGN_ARTIFACT_LAUNCH_PATH)?.element).toBeTruthy();
+    expect(sources.find((file) => file.rel === LAUNCH_CONSUMER)?.text).toContain('parseDesignArtifactLaunch(');
   });
 });
 

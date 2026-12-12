@@ -33,7 +33,7 @@ function codeBoxStyle(): React.CSSProperties {
   return {
     background: 'var(--nested-block-bg)',
     border: '1px solid var(--border-subtle)',
-    borderRadius: 14,
+    borderRadius: 'var(--radius-card)',
     padding: 12,
     overflow: 'auto',
     maxHeight: '30vh',  // 限制最大高度，超出滚动
@@ -335,8 +335,8 @@ export default function SystemLogsTab() {
   }, [loadRunning]);
 
   const inputStyle: React.CSSProperties = {
-    background: 'var(--bg-input)',
-    border: '1px solid var(--border-default)',
+    background: 'var(--bg-secondary)',
+    border: '1px solid transparent',
     color: 'var(--text-primary)',
   };
 
@@ -344,7 +344,7 @@ export default function SystemLogsTab() {
     <div className="h-full min-h-0 flex flex-col gap-4">
       <LogArchivePanel />
       {queryError && <p role="status" className="text-sm text-token-muted">{queryError}</p>}
-      <GlassCard glow animated className="p-4">
+      <GlassCard className="p-4">
         <div className="grid gap-3 grid-cols-2 sm:grid-cols-4 md:grid-cols-8">
           <UserSearchSelect
             value={qUserId}
@@ -422,7 +422,7 @@ export default function SystemLogsTab() {
             <input
               value={qPath}
               onChange={(e) => setQPath(e.target.value)}
-              className="h-9 w-full rounded-[12px] pl-9 pr-3 text-sm outline-none"
+              className="h-9 w-full rounded-lg pl-9 pr-3 text-sm outline-none"
               style={inputStyle}
               placeholder="path"
             />
@@ -432,7 +432,7 @@ export default function SystemLogsTab() {
             <input
               value={qRequestId}
               onChange={(e) => setQRequestId(e.target.value)}
-              className="h-9 w-full rounded-[12px] pl-9 pr-3 text-sm outline-none"
+              className="h-9 w-full rounded-lg pl-9 pr-3 text-sm outline-none"
               style={inputStyle}
               placeholder="requestId"
             />
@@ -440,7 +440,7 @@ export default function SystemLogsTab() {
           <button
             type="button"
             onClick={() => setShowMore((v) => !v)}
-            className="h-9 flex items-center justify-center gap-1 rounded-[12px] text-sm cursor-pointer transition-colors hover:brightness-110"
+            className="h-9 flex items-center justify-center gap-1 rounded-lg text-sm cursor-pointer transition-colors hover:brightness-110"
             style={{ ...inputStyle, color: 'var(--text-secondary)' }}
           >
             更多
@@ -481,7 +481,7 @@ export default function SystemLogsTab() {
                 type="datetime-local"
                 value={qFrom}
                 onChange={(e) => setQFrom(e.target.value)}
-                className="h-9 w-full rounded-[12px] px-3 text-sm outline-none"
+                className="h-9 w-full rounded-lg px-3 text-sm outline-none"
                 style={inputStyle}
                 placeholder="开始时间"
               />
@@ -489,7 +489,7 @@ export default function SystemLogsTab() {
                 type="datetime-local"
                 value={qTo}
                 onChange={(e) => setQTo(e.target.value)}
-                className="h-9 w-full rounded-[12px] px-3 text-sm outline-none"
+                className="h-9 w-full rounded-lg px-3 text-sm outline-none"
                 style={inputStyle}
                 placeholder="结束时间"
               />
@@ -547,11 +547,11 @@ export default function SystemLogsTab() {
         </div>
       </GlassCard>
 
-      <GlassCard glow animated className="p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
+      <GlassCard className="p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* 进行中任务区域（上栏） */}
         {(runningItems.length > 0 || fadingOutIds.size > 0) && qStatus !== 'completed' && qStatus !== 'failed' && qStatus !== 'timeout' && (
           <div
-            className="mb-3 rounded-[14px] p-3"
+            className="mb-3 rounded-xl p-3"
             style={{
               background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.1) 0%, rgba(147, 51, 234, 0.08) 100%)',
               border: '1px solid rgba(59, 130, 246, 0.3)',
@@ -572,7 +572,7 @@ export default function SystemLogsTab() {
                   key={it.id}
                   type="button"
                   onClick={() => void loadDetail(it.id)}
-                  className={`text-left rounded-[12px] px-3 py-2 transition-all hover-bg-soft ${
+                  className={`text-left rounded-lg px-3 py-2 transition-all hover-bg-soft ${
                     fadingOutIds.has(it.id) ? 'animate-fade-out' : ''
                   }`}
                   style={{
@@ -622,7 +622,7 @@ export default function SystemLogsTab() {
                 key={it.id}
                 type="button"
                 onClick={() => void loadDetail(it.id)}
-                className="text-left rounded-[14px] px-3 py-2 transition-colors hover-bg-soft"
+                className="text-left rounded-xl px-3 py-2 transition-colors hover-bg-soft"
                 style={{ border: '1px solid var(--border-subtle)' }}
               >
                 <div className="flex items-center justify-between gap-3">
@@ -783,8 +783,8 @@ export default function SystemLogsTab() {
                   <div
                     style={{
                       background: 'var(--nested-block-bg)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 12,
+                      border: '1px solid transparent',
+                      borderRadius: 'var(--radius-control)',
                       padding: 12,
                       maxHeight: '20vh',
                       overflow: 'auto',

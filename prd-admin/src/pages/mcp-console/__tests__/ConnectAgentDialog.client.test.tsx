@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ConnectAgentDialog } from '../ConnectAgentDialog';
 import { createAgentApiKey } from '@/services';
 import { copyToClipboard } from '../clipboard';
+import type { McpCapabilityDto } from '@/services/contracts/mcpConsole';
 import type { MapAgentSkillState } from '../MapAgentSkillPanel';
 
 vi.mock('@/components/ui/Dialog', () => ({ Dialog: ({ content }: { content: ReactNode }) => <div>{content}</div> }));
@@ -74,4 +75,31 @@ it('用户自定义名称后切换客户端不会覆盖名称', async () => {
   });
   await act(async () => button('WorkBuddy').click());
   expect(input.value).toBe('产品团队的助手');
+});
+
+it('勾选一个菜单时默认授权账号可用的读取和写入操作', async () => {
+  const knowledge: McpCapabilityDto = {
+    key: 'knowledge', title: '知识库', summary: '读写知识',
+    readScope: 'document-store:read', writeScope: 'document-store:write',
+    availableToMe: true, writeAvailableToMe: true, writeNeedsApproval: false,
+    granted: false, todayCalls: 0, tools: [],
+  };
+  const marketplace: McpCapabilityDto = {
+    ...knowledge, key: 'marketplace', title: '技能市场', readScope: 'marketplace.skills:read', writeScope: null,
+  };
+  await act(async () => root.render(<ConnectAgentDialog
+    open onOpenChange={() => {}} onCreated={() => {}}
+    endpointUrl="https://map.example.test/api/mcp" capabilities={[knowledge, marketplace]} skillState={skillState}
+  />));
+  await act(async () => button('高级设置').click());
+  const toggles = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  const menu = (title: string) => toggles.find(input => input.closest('label')?.textContent?.includes(title))!;
+  await act(async () => menu('知识库').click());
+  await act(async () => menu('技能市场').click());
+  await act(async () => menu('知识库').click());
+  await act(async () => button('生成接入配置').click());
+  expect(createAgentApiKey).toHaveBeenCalledWith(expect.objectContaining({
+    scopeMode: 'manual',
+    scopes: ['document-store:read', 'document-store:write'],
+  }));
 });

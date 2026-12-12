@@ -45,6 +45,8 @@ export interface OutputPreflightInput {
   outputDir: string;
   allowedOutputPaths: readonly string[];
   inputFiles: ReadonlyArray<{ path: string; sha256: string; size: number }>;
+  /** Runtime-created, mutable input used only during generation. Never part of the public package. */
+  privateNotesPath?: string;
   maxOutputBytes: number;
   /** 原始公开文件总量上限；旧调用方省略时沿用历史 maxOutputBytes。 */
   maxPublicOutputBytes?: number;
@@ -98,7 +100,8 @@ function runPreflight(input: OutputPreflightInput): void {
       if (stat.isDirectory()) { walk(absolute); continue; }
       workspaceFileCount += 1;
       if (workspaceFileCount > MAX_WORKSPACE_FILE_COUNT) throw new PreflightFailure('workspace_file_count');
-      if (isWorkspaceOnlyAuxiliaryOutputPath(relative) && !inputFiles.has(relative)) continue;
+      if (!inputFiles.has(relative)
+        && (relative === input.privateNotesPath || isWorkspaceOnlyAuxiliaryOutputPath(relative))) continue;
       if (allowed(relative)) {
         fileCount += 1;
         totalBytes += stat.size;

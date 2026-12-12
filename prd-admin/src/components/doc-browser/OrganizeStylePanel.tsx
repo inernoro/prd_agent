@@ -44,7 +44,7 @@ function StyleCard({ card, onPick }: { card: OrganizeCard; onPick: (key: string)
       title={card.description}
       aria-busy={running || undefined}
       // 稿面：已生成那张是黑底反白（当前生效的那一种，视觉最重），其余是白卡描边
-      className="flex min-h-[72px] flex-col justify-center rounded-[14px] px-4 py-3 text-left"
+      className="flex min-h-[72px] flex-col justify-center rounded-xl px-4 py-3 text-left"
       style={{
         background: done ? 'var(--button-primary-bg)' : 'var(--bg-card)',
         color: done ? 'var(--button-primary-fg)' : 'var(--text-primary)',
@@ -156,7 +156,7 @@ export function OrganizeStylePanel({
           aria-busy={state.launchingStyleKey === CUSTOM_STYLE_KEY || undefined}
           onClick={() => setCustomOpen(true)}
           // 稿面这条是虚线框：它和上面四张不是同一类——上面是选一种现成的，这条是自己描述
-          className="mt-2.5 flex min-h-12 w-full cursor-pointer items-center justify-center gap-1.5 rounded-[14px] text-[13px]"
+          className="mt-2.5 flex min-h-12 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl text-[13px]"
           style={{ border: '1px dashed var(--border-default)', color: 'var(--text-secondary)' }}
         >
           {state.launchingStyleKey === CUSTOM_STYLE_KEY
@@ -167,7 +167,7 @@ export function OrganizeStylePanel({
 
       {allowCustom && customOpen && (
         <div
-          className="mt-2.5 rounded-[14px] p-3"
+          className="mt-2.5 rounded-xl p-3"
           style={{ border: '1px dashed var(--border-default)', background: 'var(--bg-card)' }}
         >
           <textarea
@@ -190,7 +190,7 @@ export function OrganizeStylePanel({
                 setCustomOpen(false);
                 onPick('custom', prompt);
               }}
-              className="flex min-h-9 min-w-[64px] cursor-pointer items-center justify-center rounded-[8px] px-4 text-[12px] font-semibold disabled:opacity-50"
+              className="flex min-h-9 min-w-[64px] cursor-pointer items-center justify-center rounded-md px-4 text-[12px] font-semibold disabled:opacity-50"
               style={{ background: 'var(--accent-fg-info)', color: 'var(--bg-card)' }}
             >
               开始整理
@@ -198,7 +198,7 @@ export function OrganizeStylePanel({
             <button
               type="button"
               onClick={() => setCustomOpen(false)}
-              className="flex min-h-9 min-w-[64px] cursor-pointer items-center justify-center rounded-[8px] px-4 text-[12px] font-semibold"
+              className="flex min-h-9 min-w-[64px] cursor-pointer items-center justify-center rounded-md px-4 text-[12px] font-semibold"
               style={{ border: '1px solid var(--border-default)', color: 'var(--text-secondary)' }}
             >
               取消
@@ -209,7 +209,7 @@ export function OrganizeStylePanel({
 
       {resultText && (
         <article
-          className="mt-3 rounded-[14px] p-4"
+          className="mt-3 rounded-xl p-4"
           style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}
         >
           {doneCard && <p className="mb-1.5 text-[11px] text-token-muted">{doneCard.label}</p>}

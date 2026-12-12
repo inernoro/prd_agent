@@ -35,6 +35,7 @@ export interface HostedSiteFile {
 }
 
 export interface HostedSite {
+  isCodeVideo?: boolean;
   id: string;
   title: string;
   description?: string;
@@ -82,6 +83,8 @@ export interface HostedSite {
   publishedAt?: string | null;
   /** 是否允许被评论（默认 true，owner 可关闭） */
   commentsEnabled?: boolean;
+  /** 阅读页的版本入口。缺字段时默认关闭。 */
+  showVersionHistory?: boolean;
   /**
    * 是否开放「向我提问」。**三态**，别当 boolean 用：
    * null / 缺字段 = 站点没单独表过态（含全部存量站点与新上传）→ 读取 owner 个人默认；
@@ -110,7 +113,7 @@ export interface HostedSiteRevision {
   knowledgeEntryIds: string[];
   sourceInputs?: {
     instruction: string;
-    attachments: Array<{ attachmentId: string; fileName: string; size?: number | null }>;
+    attachments: Array<{ attachmentId: string; fileName: string; size?: number | null; textPreview?: string | null; previewTruncated?: boolean }>;
     chips: string[];
     referenceStyleCheck?: 'matched' | 'mismatch' | 'unavailable' | null;
   } | null;
@@ -121,6 +124,8 @@ export interface HostedSiteRevision {
   rejectedAt?: string | null;
   rejectedByUserId?: string | null;
   rejectionReason?: string | null;
+  /** 作者给这一轮修改打的分，1 到 5；没评过为空 */
+  rating?: number | null;
   isCurrent: boolean;
 }
 
@@ -197,6 +202,8 @@ export interface DesignArtifactRuntimeFailure {
 
 export interface DesignArtifactRunSummary {
   runId: string;
+  /** 从涌现的一条方向带来的；资料由服务端取，不能当成上传的附件回填 */
+  emergenceWorkId?: string | null;
   status: string;
   artifactType: 'web-page' | 'html-ppt';
   operation: 'generate' | 'edit';
@@ -258,7 +265,7 @@ export interface DesignArtifactRunSummary {
   failureCode?: string | null;
   /** Present only when the server can retry this failed generation with its original inputs. */
   retryInstruction?: string | null;
-  uploadedSources?: Array<{ attachmentId: string; fileName: string; contentHash: string }> | null;
+  uploadedSources?: Array<{ attachmentId: string; fileName: string; contentHash: string; /** 生成时用的正文开头，点开直接看，不再按附件编号去取 */ textPreview?: string | null; previewTruncated?: boolean }> | null;
   runtimeFailure?: DesignArtifactRuntimeFailure | null;
   cancelRequested?: boolean;
   cancelRequestedAt?: string | null;
@@ -1029,6 +1036,7 @@ export async function updateSite(id: string, data: {
   tags?: string[];
   folder?: string;
   coverImageUrl?: string;
+  showVersionHistory?: boolean;
 }): Promise<ApiResponse<HostedSite>> {
   return apiRequest(api.webPages.byId(encodeURIComponent(id)), { method: 'PUT', body: data });
 }
@@ -1340,7 +1348,10 @@ export interface SharedSiteInfo {
   entryFile: string;
   /** 与站内预览共用服务端文件结构分类；旧服务端缺字段时沿用原策略。 */
   contentShape?: HostedSite['contentShape'];
+  packageAnnotationCandidate?: boolean;
   requiresPreviewBridge?: boolean;
+  isCodeVideo?: boolean;
+  showVersionHistory?: boolean;
   totalSize: number;
   /** 入口文件自己的字节数（不是 totalSize 那个所有文件之和）。后端取不到时为 0 */
   entrySize: number;
@@ -1584,6 +1595,7 @@ export interface HostedSiteCommentDto {
 export interface SiteCommentsResult {
   siteId: string;
   commentsEnabled: boolean;
+  aiReplyEnabled?: boolean;
   canComment: boolean;
   comments: HostedSiteCommentDto[];
   /** 429 限流时后端返回的重试秒数（正常读取为 undefined） */
@@ -1636,6 +1648,7 @@ export async function getShareSiteContent(
   token: string,
   siteId?: string,
   password?: string,
+  signal?: AbortSignal,
 ): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>> {
   const params = new URLSearchParams();
   if (siteId) params.set('siteId', siteId);
@@ -1646,7 +1659,7 @@ export async function getShareSiteContent(
   const authToken = useAuthStore.getState().token;
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   try {
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, signal });
     return (await res.json()) as ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>;
   } catch {
     return { success: false, data: null as never, error: { code: 'NETWORK_ERROR', message: '网络请求失败' } };
@@ -1980,6 +1993,8 @@ export async function createDesignArtifactRun(input: {
   referenceSiteId?: string | null;
   /** 直接上传的文件（POST /api/v1/attachments 返回的 id），最多 5 个。 */
   attachmentIds?: string[];
+  /** 从涌现的一条方向带来的内容；有它就不用再给资料 */
+  emergenceWorkId?: string;
 }): Promise<ApiResponse<DesignArtifactRunSummary>> {
   const resolved = await resolveDesignKnowledgeReferences(input.knowledgeReferences);
   if (!resolved.success) return resolved;
@@ -2055,6 +2070,7 @@ export async function streamDesignArtifactRun(input: {
 }
 
 export interface HostedSiteEditRunExtras {
+  requestId?: string;
   modelOptionId?: string;
   /** 「附上截图」：用户圈出问题的图片附件，最多 3 张。 */
   screenshotAttachmentIds?: string[];
@@ -2075,6 +2091,7 @@ export async function createHostedSiteEditRun(
   const attachments = extras.attachmentIds?.filter(Boolean) ?? [];
   return apiRequest(api.webPages.editRuns(siteId), {
     method: 'POST',
+    headers: extras.requestId ? { 'Idempotency-Key': extras.requestId } : undefined,
     body: {
       instruction,
       ...(extras.modelOptionId ? { modelOptionId: extras.modelOptionId } : {}),
@@ -2174,6 +2191,11 @@ export async function rollbackHostedSiteRevision(
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
   });
+}
+
+/** 给这一轮修改打分（1 到 5），只记分，不改版本状态 */
+export async function rateHostedSiteRevision(siteId: string, revisionId: string, rating: number): Promise<ApiResponse<{ rating: number }>> {
+  return apiRequest(api.webPages.rateRevision(siteId, revisionId), { method: 'PUT', body: { rating } });
 }
 
 export async function rejectHostedSiteRevision(

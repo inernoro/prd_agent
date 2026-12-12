@@ -192,6 +192,7 @@ public sealed class VersionRegistrationMessageParseResult
     public bool? IsAiPoc { get; set; }
     public bool? IsGlobalOpen { get; set; }
     public string? DemandSource { get; set; }
+    public string? RequirementDescription { get; set; }
     public string? PlanName { get; set; }
     public string? PlanUrl { get; set; }
     public List<string> ProjectMemberNames { get; set; } = new();

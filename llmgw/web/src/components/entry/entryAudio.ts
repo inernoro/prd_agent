@@ -31,7 +31,8 @@ export class EntryAudio {
     } catch { /* Sound cannot interrupt authentication. */ }
   }
   get running() { return !this.disposed && this.context?.state === 'running'; }
-  async play(cue: Cue): Promise<boolean> {
+  /** `onEnded` fires when the started source finishes; a closed context never reports it. */
+  async play(cue: Cue, onEnded?: () => void): Promise<boolean> {
     if (!this.enabled || this.disposed) return false;
     const epoch = this.epoch;
     try {
@@ -45,7 +46,7 @@ export class EntryAudio {
       if (!this.enabled || !buffer || !this.context || !this.running || this.disposed || epoch !== this.epoch || document.visibilityState !== 'visible') return false;
       const source = this.context.createBufferSource();
       source.buffer = buffer; source.connect(this.context.destination); this.sources.add(source);
-      source.onended = () => { this.sources.delete(source); source.disconnect(); };
+      source.onended = () => { this.sources.delete(source); source.disconnect(); onEnded?.(); };
       source.start();
       return true;
     } catch { return false; }

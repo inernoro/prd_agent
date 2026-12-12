@@ -465,7 +465,7 @@ public class PmAgentController : ControllerBase
     }
 
     /// <summary>聚合项目相关人员（创建人 + 负责人 + 成员 + 观察者）名下的托管站点（公开 + 私有均可见可访问，
-    /// 站点文件按 URL 直达，Visibility 仅控制公开页是否列出），供项目空间内免门禁查看成员作品。</summary>
+    /// 历史网页沿用项目权限；自动托管的私有代码视频仍按站点授权判定。</summary>
     [HttpGet("projects/{projectId}/member-sites")]
     public async Task<IActionResult> GetMemberSites(string projectId)
     {
@@ -488,6 +488,10 @@ public class PmAgentController : ControllerBase
             var hosted = await _hostedSites.ListAllByUserIdAsync(ownerId, 60, CancellationToken.None);
             foreach (var s in hosted)
             {
+                if (s.IsCodeVideo && s.Visibility != "public" && ownerId != userId
+                    && await _hostedSites.GetByIdAsync(s.Id, userId, HttpContext.RequestAborted) == null)
+                    continue;
+
                 sites.Add(new
                 {
                     userId = ownerId,

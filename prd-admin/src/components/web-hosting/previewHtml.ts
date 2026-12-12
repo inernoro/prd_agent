@@ -329,19 +329,22 @@ function scanHtmlStartTags(html: string, acceptedNames?: ReadonlySet<string>): H
   return scanHtmlTags(html, acceptedNames).filter((tag) => !tag.closing);
 }
 
+function scanActiveHtmlTags(html: string, acceptedNames: ReadonlySet<string>): HtmlTag[] {
+  let templateDepth = 0;
+  return scanHtmlTags(html, new Set([...acceptedNames, 'template'])).filter((tag) => {
+    if (tag.name !== 'template') return templateDepth === 0;
+    templateDepth = Math.max(0, templateDepth + (tag.closing ? -1 : 1));
+    return false;
+  });
+}
+
 /** 只认真实 head 上下文里的首个 base；模板、RCDATA 与 raw-text 中的字样均为惰性文本。 */
 function findActiveHeadBase(html: string): HtmlStartTag | undefined {
-  const tags = scanHtmlTags(html, new Set(['base', 'body', 'head', 'template']));
+  const tags = scanActiveHtmlTags(html, new Set(['base', 'body', 'head']));
   const hasExplicitHead = tags.some((tag) => tag.name === 'head' && !tag.closing);
   let inHead = !hasExplicitHead;
-  let templateDepth = 0;
 
   for (const tag of tags) {
-    if (tag.name === 'template') {
-      templateDepth = Math.max(0, templateDepth + (tag.closing ? -1 : 1));
-      continue;
-    }
-    if (templateDepth > 0) continue;
     if (tag.name === 'head') {
       inHead = !tag.closing;
       continue;
@@ -467,6 +470,39 @@ export function withPreviewBase(html: string, siteUrl: string, parentOrigin = ty
     return `${html.slice(0, headTag.end)}${baseTag}${html.slice(headTag.end)}`;
   }
   return `${baseTag}${html}`;
+}
+
+/** 把分享预览脚本写入的纯片段地址指回当前文档，沿用浏览器原生历史记录和安全校验。 */
+export function withSrcDocFragmentHistory(html: string): string {
+  if (/data-map-artifact-mode\s*=\s*["']declarative-only["']/i.test(html)) return html;
+  const tags = scanActiveHtmlTags(html, new Set(['html', 'head', 'meta', 'script'])).filter(tag => !tag.closing);
+  const firstScript = tags.find(tag => tag.name === 'script');
+  if (!firstScript) return html;
+  const hasContentSecurityPolicy = tags.some(tag => {
+    if (tag.name !== 'meta') return false;
+    const value = findHtmlAttribute(tag.text, 'http-equiv')?.value ?? '';
+    return decodeHtmlCharacterReferences(value).trim().toLowerCase() === 'content-security-policy';
+  });
+  if (hasContentSecurityPolicy) return html;
+
+  const script = `<script data-map-fragment-history>
+(() => {
+  if (location.protocol !== 'about:' || location.pathname !== 'srcdoc') return;
+  for (const method of ['pushState', 'replaceState']) {
+    const original = history[method];
+    history[method] = function (...args) {
+      const url = args[2];
+      // 资源仍沿用托管目录的 <base>，纯片段历史则由当前 iframe 自己持有。
+      if (typeof url === 'string' && url.startsWith('#')) args[2] = 'about:srcdoc' + url;
+      return Reflect.apply(original, this, args);
+    };
+  }
+})();
+</script>`;
+  const head = tags.find(tag => tag.name === 'head' && tag.end <= firstScript.start);
+  const root = tags.find(tag => tag.name === 'html' && tag.end <= firstScript.start);
+  const insertion = head?.end ?? root?.end ?? firstScript.start;
+  return `${html.slice(0, insertion)}${script}${html.slice(insertion)}`;
 }
 
 /**

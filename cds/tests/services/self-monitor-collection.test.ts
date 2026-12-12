@@ -59,6 +59,28 @@ describe('自检采集故障合并', () => {
     expect(service.getRecord('monitor@m2')?.incidents[0].endedAt).toBeNull();
     expect(service.getRecord('monitor@m0')?.lastSample?.noData).toBe(true);
   });
+  it('持续五分钟没有部署进展的内置监控在首次判定失败时立即告警', async () => {
+    const id = 'deploy.artifact-verification-stalled';
+    const stall = { ...monitors[0], origin: 'discovered' as const, healthComponentId: id, publicName: '镜像核验进度' };
+    let now = 1_000_000;
+    let stalled = 0;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+      checks: { [id]: [{ componentId: id, observedValue: stalled }] },
+    }))));
+    const alerts = vi.fn();
+    const service = new UptimeMonitorService({
+      state: { getAllBranches: () => [], getUptimeMonitors: () => [stall] },
+      config: { ...uptimeConfigFromEnv('/tmp'), storePath: '', failureThreshold: 3 }, now: () => now, onAlert: alerts,
+    });
+    await service.runCycle();
+    expect(alerts).not.toHaveBeenCalled();
+    stalled = 1; now += 60_000;
+    await service.runCycle();
+    expect(alerts).toHaveBeenCalledTimes(1);
+    expect(alerts).toHaveBeenCalledWith('uptime.target.down', expect.objectContaining({
+      targetName: '镜像核验进度', urgency: 'urgent', consecutiveFailures: 1,
+    }));
+  });
   it('各项目通知均保留独立入口、具体目标与发现时间', () => {
     const c = { incidentPageUrl: 'https://status.example/index.html' } as AlarmChannelConfig;
     const event = { projectId: 'cds-self-monitor', targetId: 'monitor@test', targetName: '示例检查', kind: 'business-down', detectedAt: '2026-09-30T10:00:00Z' } as AlarmEvent;

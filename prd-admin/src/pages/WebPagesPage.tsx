@@ -1,28 +1,24 @@
+import { useShallow } from 'zustand/react/shallow';
 import '@/components/workspace/workspace.css';
 import '@/components/web-hosting/web-hosting-toolbar.css';
-import { HostedCollectionEditor, HostedCollectionLibrary } from '@/components/web-hosting/HostedCollectionManager';
-import { getWebHostingUploadError, WEB_HOSTING_UPLOAD_ACCEPT, WEB_HOSTING_UPLOAD_EXTENSIONS } from '@/lib/webHostingUploadLimits';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CompositionEvent } from 'react';
+import { HostedCollectionEditor, HostedCollectionLibrary, HostedCollectionPanel } from '@/components/web-hosting/HostedCollectionManager';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CompositionEvent, type CSSProperties } from 'react';
 import { useHostedSiteSelection } from '@/components/web-hosting/useHostedSiteSelection';
-import { CheckSquare2 } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import RelatedDocumentsBar from '@/components/web-hosting/RelatedDocumentsBar';
-import { getZipEntrySelection, ZipEntrySelector, type ZipEntryChoice } from '@/components/web-hosting/ZipEntrySelector';
+import { UploadSiteDialog } from '@/components/web-hosting/upload/UploadSiteDialog';
 import { useRelatedSiteOpener } from '@/components/web-hosting/useRelatedSiteOpener';
 import { useRelatedSummaries } from '@/components/web-hosting/useRelatedSummaries';
-import { HOSTED_SITE_PERMISSIONS_CHANGED, type RelatedSummary } from '@/services/real/relatedDocuments';
+import { HOSTED_SITE_PERMISSIONS_CHANGED, getRelatedDocuments, saveRelatedDocuments, type RelatedSummary } from '@/services/real/relatedDocuments';
 import { Badge } from '@/components/design/Badge';
 import { toast } from '@/lib/toast';
 import { SitePreview } from '@/components/SitePreview';
 import { PdfThumbnail, isPdfSite } from '@/components/PdfThumbnail';
 import { Dialog } from '@/components/ui/Dialog';
+import { WEB_HOSTING_UPLOAD_EXTENSIONS } from '@/lib/webHostingUploadLimits';
 import {
   uploadSite,
-  reviewSiteZip,
-  resumePendingSiteOptimization,
-  prepareSiteOptimizationPreview,
-  confirmSiteOptimization,
-  cancelSiteOptimization,
   reuploadSite,
   listSites,
   updateSite,
@@ -49,8 +45,9 @@ import {
   copySiteToTeam,
   listRecentWork,
 } from '@/services';
-import type { HostedSite, HostedSiteActivity, HostedSiteTraffic, HostedSiteOptimizationReviewResult, HostedSiteOptimizationPreviewResult, ShareLinkItem, TagCount, ShareViewLogItem, SiteOwnerCard, WebPageGroup } from '@/services/real/webPages';
+import type { HostedSite, HostedSiteActivity, HostedSiteTraffic, ShareLinkItem, TagCount, ShareViewLogItem, SiteOwnerCard, WebPageGroup } from '@/services/real/webPages';
 import { getSite, getSiteAskConfig } from '@/services/real/webPages';
+import { ActiveHostingWebRuns, useActiveHostingWebRuns } from '@/components/web-hosting/ActiveHostingWebRuns';
 import { runWithPrivateSourceGate } from '@/components/web-hosting/privateSourceConfirm';
 import { resolveShareAskSelection, addAskPick, toggleAskPick, ASK_MAX_DISPLAY } from '@/components/web-hosting/ask/askTypes';
 import type { WebHostingRole, TeamListItem } from '@/services/real/teams';
@@ -65,9 +62,9 @@ import { useTeamStore } from '@/stores/teamStore';
 import { recordSiteView } from '@/services/real/webAnalytics';
 import { SiteViewersDrawer } from '@/components/web-hosting/SiteViewersDrawer';
 import { ShareAnalyticsDrawer } from '@/components/web-hosting/ShareAnalyticsDrawer';
-import { isAskSupported } from '@/components/web-hosting/askAvailability';
 import SitePreviewModal from '@/components/web-hosting/SitePreviewModal';
-import { toOpenableUrl } from '@/components/web-hosting/siteFormat';
+import { QuickVideoJobLink, QuickVideoLauncher, quickVideoJobLabel, useQuickVideoSourceJobs } from '@/pages/quick-creation-agent/QuickVideoLauncher';
+import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
 import { ToolbarPopover } from '@/components/design/ToolbarPopover';
 import { ListDisplayOptions } from '@/components/design/ListDisplayOptions';
 import { SegmentPills } from '@/components/design/SegmentPills';
@@ -75,29 +72,27 @@ import { useListDisplayPreferences } from '@/hooks/useListDisplayPreferences';
 import { readUiPreference, writeUiPreference } from '@/lib/uiPreferences';
 import { SiteContextPanel, SiteSelectionPanel, SiteBatchPanel } from '@/components/web-hosting/SiteContextPanel';
 import { SharePreviewPane, VISIBILITY_LABEL as SHARE_VISIBILITY_LABEL } from '@/components/web-hosting/SharePreviewPane';
-import { buildUploadProgress, fmtDuration, showsUploadProgress, type UnpackFrame } from '@/components/web-hosting/uploadProgress';
-import { DIRECT_PREVIEW_SANDBOX } from '@/components/web-hosting/previewHtml';
-import { resolveSiteForm, siteSourceLabel, SITE_FORM_REGISTRY } from '@/components/web-hosting/siteFormRegistry';
-import { getUploadProgress } from '@/services/real/webPages';
+import { resolveSiteForm, siteSourceLabel } from '@/components/web-hosting/siteFormRegistry';
 import { SharesWorkspace } from '@/components/web-hosting/SharesWorkspace';
 import { QuickSharePopover } from '@/components/web-hosting/QuickSharePopover';
 import { buildShareLedger } from '@/components/web-hosting/shareLedger';
 import { isLinkActive } from '@/components/web-hosting/shareStatus';
-import { buildWeeklyPulse } from '@/components/web-hosting/weeklyPulse';
 import { SITE_SOURCE_LABELS } from '@/components/web-hosting/siteFormRegistry';
 import {
   buildSiteGroups,
-  ALL_GROUP_MODES,
-  groupModeAvailability,
+  availableGroupModes,
   normalizeGroupMode,
   GROUP_MODE_LABELS,
   type GroupMode,
+  orderByVisits,
 } from '@/components/web-hosting/siteGrouping';
 import { buildLibraryHeadline, countRecent } from '@/components/web-hosting/libraryHeadline';
 import { LibraryRail } from '@/components/web-hosting/LibraryRail';
+import { SiteListGroup, SiteListView, formatListDate } from '@/components/web-hosting/SiteListView';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import {
   SiteCard,
+  buildCardActionLayers,
   canDragSiteCard,
   SITE_CARD_SIZES,
   WEB_PAGE_MIME,
@@ -106,19 +101,25 @@ import {
 } from '@/components/web-hosting/SiteCard';
 import AskConfigDrawer from '@/components/web-hosting/ask/AskConfigDrawer';
 import { createPortal } from 'react-dom';
-import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
+import { CardMoreButton, type CardMoreAction } from '@/components/web-hosting/SiteCardActions';
 import type { DocumentStore } from '@/services/contracts/documentStore';
-import { ShareDock, useDockDrag, DOCK_EVENTS, type DockDropDetail, type ShareDockUploadOutcome } from '@/components/share-dock';
+import { useDockDrag, DOCK_EVENTS, type DockDropDetail } from '@/components/share-dock';
+import { QuickRail, QUICK_RAIL_SLOT, useQuickRailState, type QuickUploadOutcome } from '@/components/web-hosting/QuickRail';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { MobileFab } from '@/components/mobile/MobileFab';
 import SiteWorkbench, { type WorkbenchTarget } from '@/components/web-hosting/workbench/SiteWorkbench';
-import GenerateSiteMenu from '@/components/web-hosting/GenerateSiteMenu';
+import { getEmergenceHandoff } from '@/services';
+import { clearEmergenceReturn, emergenceReturn } from '@/components/emergence/returnTo';
+import NewSiteMenu from '@/components/web-hosting/NewSiteMenu';
 import GenerationSettingsDrawer from '@/components/web-hosting/GenerationSettingsDrawer';
 import { parseDesignArtifactLaunch } from '@/lib/designArtifactLaunch';
+import { listQuickCreationTemplates } from '@/services/real/quickCreation';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useOneShotParam } from '@/hooks/useOneShotParam';
 import { listMyTeams } from '@/services/real/teams';
-import { SiteEditCount, SiteNewBadge } from '@/components/web-hosting/SiteActivityMeta';
+import { SiteNewBadge } from '@/components/web-hosting/SiteActivityMeta';
 import { returnedSiteSpace, highlightReturnedSite, retainReturnTarget } from '@/components/web-hosting/returnToHostedSite';
+import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import { createWebFolder, listWebFolders, type WebFolder } from '@/services/real/webFolders';
 import {
   buildWebPageGroupSlot,
@@ -130,7 +131,7 @@ import {
   parseWebPageDropSlot,
 } from '@/components/web-hosting/folderDrop';
 
-/** ShareDock MIME 由 SiteCard 组件统一定义（卡片与投放槽必须同一个常量） */
+/** 卡片拖拽的 MIME 由 SiteCard 组件统一定义（卡片与投放槽必须同一个常量） */
 
 // 树导航「未分组」虚拟节点 ID（仅前端过滤用，发往后端前必须还原成 null）
 const UNGROUPED_ID = '__ungrouped__';
@@ -155,7 +156,6 @@ import {
   Sparkles,
   RefreshCw,
   Link2,
-  Link2Off,
   FileCode2,
   UploadCloud,
   QrCode,
@@ -171,11 +171,10 @@ import {
   MessageSquare,
   Plus,
   Settings2,
-  MoreHorizontal,
   MessageCircleQuestion,
   EyeOff,
-  FileArchive,
   WandSparkles,
+  Video,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { UserAvatar } from '@/components/ui/UserAvatar';
@@ -290,6 +289,11 @@ const PREF_KEYS = {
 /** 来源筛选项由形态注册表的来源标签派生，避免两处各写一份中文名 */
 const SOURCE_FILTER_OPTIONS = Object.entries(SITE_SOURCE_LABELS).map(([value, label]) => ({ value, label }));
 
+const VISIBILITY_FILTER_OPTIONS = [
+  { value: 'public', label: '已公开' },
+  { value: 'restricted', label: '未公开' },
+] as const;
+
 const SORT_OPTIONS: { value: string; label: string }[] = [
   { value: 'newest', label: '最新' },
   { value: 'oldest', label: '最早' },
@@ -309,12 +313,15 @@ export { SiteCard };
 export type { SiteCaps };
 
 export default function WebPagesPage() {
+  useEdgeToEdgeMain();
   const location = useLocation();
   const navigate = useNavigate();
   const routeParams = new URLSearchParams(location.search);
   const focusSiteId = routeParams.get('focusSite');
+  const openShareOnFocus = routeParams.get('share') === '1';
+  const quickCreationEditSite = (location.state as { quickCreationEditSite?: string } | null)?.quickCreationEditSite;
   const deliveryVersion = Number(routeParams.get('mcpDelivery'));
-  const checkedRecentDelivery = useRef(Boolean(location.search));
+  const checkedRecentDelivery = useRef(Boolean(location.search || location.state?.webPagesEntry === 'tutorial'));
   const [returnTargetId, setReturnTargetId] = useState<string | null>(null);
   const [ownerReturnSite, setOwnerReturnSite] = useState<HostedSite | null>(null);
   const pendingReturnId = useRef<string | null>(null);
@@ -323,6 +330,11 @@ export default function WebPagesPage() {
   const currentUserId = useAuthStore(s => s.user?.userId);
   const seenDeliveryKey = currentUserId ? `web-hosting:mcp-delivery:${currentUserId}` : null;
   const [sites, setSites] = useState<HostedSite[]>([]);
+  const [videoSource, setVideoSource] = useState<string>();
+  const sourceVideoIds = sites.filter(site => site.ownerUserId === currentUserId
+    && ['html', 'zip', 'markdown'].includes(resolveSiteForm(site))).map(site => site.id).sort();
+  const { jobs: sourceVideos, refresh: refreshSourceVideos } = useQuickVideoSourceJobs('site', sourceVideoIds);
+  const videoAction = (siteId: string) => sourceVideoIds.includes(siteId) ? () => setVideoSource(siteId) : undefined;
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'public' | 'restricted'>('all');
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -335,7 +347,7 @@ export default function WebPagesPage() {
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   // 「从个人空间添加」复制选择器
   const [showCopyFromPersonal, setShowCopyFromPersonal] = useState(false);
-  const { teams, loadTeams, loaded: teamsLoaded } = useTeamStore();
+  const { teams, loadTeams, loaded: teamsLoaded } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams, loaded: s.loaded })));
   const [movingSite, setMovingSite] = useState<HostedSite | null>(null);
   const [siteTraffic, setSiteTraffic] = useState<Record<string, HostedSiteTraffic>>({});
   const [siteActivity, setSiteActivity] = useState<Record<string, HostedSiteActivity>>({});
@@ -397,14 +409,8 @@ export default function WebPagesPage() {
   useEffect(() => { writeUiPreference(PREF_KEYS.groupMode, groupMode); }, [groupMode]);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [selectionMode, setSelectionMode] = useState(false);
+  // 2026-12-07 去掉顶栏「多选」开关：卡片勾选框（悬停出现、触屏常显）、空白处拖框、按住勾选框滑选都不需要先进模式
   const selectionContainer = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!selectionMode) return;
-    const exit = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) setSelectionMode(false); };
-    window.addEventListener('keydown', exit);
-    return () => window.removeEventListener('keydown', exit);
-  }, [selectionMode]);
   // 分享链接原始列表：这一份是唯一事实源，「已分享」标记从它算出来。
   const [shareLinks, setShareLinks] = useState<ShareLinkItem[]>([]);
   // 已分享站点集合（单站点分享）：驱动卡片「已分享」标记 + 分享按钮转「取消分享」 + 投放槽读心。
@@ -426,6 +432,9 @@ export default function WebPagesPage() {
   const consumedLaunchRef = useRef('');
   const [editItem, setEditItem] = useState<HostedSite | null>(null);
   const [pendingExternalFile, setPendingExternalFile] = useState<File | null>(null);
+  const [fileDragOver, setFileDragOver] = useState(false);
+  // 右侧快捷面板开没开：收起时多选的批量操作改到内容区上方，不能跟着面板一起看不见
+  const quickRail = useQuickRailState();
   // 快照「打开新建上传弹窗时」的空间：弹窗内上传期间用户若切换空间，onSaved 仍按打开时的目标归属
   const uploadDialogSpaceRef = useRef<Space>({ kind: 'personal' });
   const openCreateUploadDialog = () => {
@@ -433,10 +442,23 @@ export default function WebPagesPage() {
     setEditItem(null);
     setShowUploadDialog(true);
   };
-  // 顶部「生成网页」主入口：与上传弹窗同一个空间快照口径（分组归属用它判定）。
-  const openGenerateDialog = () => {
-    uploadDialogSpaceRef.current = currentSpace;
-    setWorkbenchTarget({ kind: 'new' });
+  const closeUploadDialog = () => { setShowUploadDialog(false); setEditItem(null); setPendingExternalFile(null); };
+  useOneShotParam('new', openCreateUploadDialog);
+  const openQuickCreation = async () => {
+    // The recent-delivery lookup may finish while the user is starting a new creation.
+    checkedRecentDelivery.current = true;
+    const startedFrom = window.location.pathname;
+    const space = currentSpace;
+    const result = await listQuickCreationTemplates();
+    if (window.location.pathname !== startedFrom) return;
+    if (!result.success) {
+      uploadDialogSpaceRef.current = space;
+      setWorkbenchTarget({ kind: 'new' });
+      return;
+    }
+    const query = new URLSearchParams({ from: 'web-pages' });
+    if (space.kind === 'team') query.set('destTeam', space.teamId);
+    navigate(`/quick-creation-agent?${query}`);
   };
 
   /**
@@ -469,10 +491,44 @@ export default function WebPagesPage() {
     }
   };
 
+  /** 从涌现出来做的网页：关掉工作台回到那条方向，不停在列表上 */
+  const emergenceWorkRef = useRef<string | null>(null);
+  const backToEmergence = () => {
+    const back = emergenceReturn(emergenceWorkRef.current);
+    emergenceWorkRef.current = null;
+    if (!back) return false;
+    clearEmergenceReturn();
+    navigate(back);
+    return true;
+  };
+
+  /** 从涌现的一条方向来：做好过就打开那一张，没做过就带着要求和原文打开工作台 */
+  const openFromEmergence = async (workId: string) => {
+    emergenceWorkRef.current = workId;
+    const handoff = await getEmergenceHandoff(workId);
+    if (!handoff.success) { toast.error('从涌现带来的内容打不开', handoff.error?.message); return; }
+    const { siteId } = handoff.data.work;
+    const made = siteId ? await getSite(siteId) : null;
+    setWorkbenchTarget(made?.success ? { kind: 'site', site: made.data } : { kind: 'new', emergence: handoff.data });
+  };
+
   useEffect(() => {
     if (!location.search || consumedLaunchRef.current === location.search) return;
+    if (new URLSearchParams(location.search).get('legacyCreate') === '1') {
+      consumedLaunchRef.current = location.search;
+      uploadDialogSpaceRef.current = currentSpace;
+      setWorkbenchTarget({ kind: 'new' });
+      return;
+    }
+    const emergenceWork = new URLSearchParams(location.search).get('emergenceWork');
+    if (emergenceWork) {
+      consumedLaunchRef.current = location.search;
+      uploadDialogSpaceRef.current = currentSpace;
+      void openFromEmergence(emergenceWork);
+      return;
+    }
     const launch = parseDesignArtifactLaunch(location.search);
-    if (!launch || launch.target !== 'web-page') return;
+    if (!launch) return;
     consumedLaunchRef.current = location.search;
     // 深链直接开生成工作台时也要快照空间：这条路径以前从不设 ref，
     // 归属会用到上一次打开上传弹窗时的旧值（或默认的个人空间）。
@@ -542,7 +598,8 @@ export default function WebPagesPage() {
    * 访客阅读页**不是**第三档 —— 它在独立域名 /s/wp/{token} 上，访客根本不进后台；
    * 后台只保留一个「以访客身份预览」的动作。
    */
-  const [workspaceTab, setWorkspaceTab] = useState<'library' | 'shares'>('library');
+  // 资产库（含「分享中」筛选）与合集都在左栏切换；shares 是资产库下的一个筛选，右侧换成分享链接列表
+  const [workspaceTab, setWorkspaceTab] = useState<'library' | 'shares' | 'collections'>('library');
   useLayoutEffect(() => {
     // 响应式切换可能直接卸载搜索框，浏览器这时不会派发 blur。
     if (!searchFocused || (workspaceTab === 'library' && searchInputRef.current === document.activeElement)) return;
@@ -555,12 +612,12 @@ export default function WebPagesPage() {
     if (checkedRecentDelivery.current || location.search || !seenDeliveryKey) return;
     let active = true;
     const enterLibrary = () => {
-      if (!active) return;
+      if (!active || checkedRecentDelivery.current || window.location.pathname !== location.pathname) return;
       checkedRecentDelivery.current = true;
       navigate({ pathname: location.pathname }, { replace: true, state: { webPagesEntry: 'library' } });
     };
     void listRecentWork({ webDeliveriesOnly: true, limit: 1 }).then((response) => {
-      if (!active) return;
+      if (!active || checkedRecentDelivery.current || window.location.pathname !== location.pathname) return;
       const item = response.success ? response.data.items[0] : undefined;
       const deliveredAt = item ? Date.parse(item.lastActiveAt) : 0;
       const seenAt = Number(readUiPreference(seenDeliveryKey, '0')) || 0;
@@ -592,11 +649,17 @@ export default function WebPagesPage() {
       setCurrentSpace(space); rememberSpace(space);
       setSites(previous => [target, ...previous.filter(site => site.id !== target.id)]);
       setReturnTargetId(target.id);
+      if (quickCreationEditSite === target.id && target.ownerUserId === currentUserId) {
+        setWorkbenchTarget({ kind: 'site', site: target });
+      } else if (openShareOnFocus && target.ownerUserId === currentUserId) {
+        setShareTargetId(target.id);
+        setShowShareDialog(true);
+      }
     }).catch((error: unknown) => {
       if (active) toast.error('无法定位网页', error instanceof Error ? error.message : '请稍后重试');
     });
     return () => { active = false; };
-  }, [focusSiteId, currentUserId]);
+  }, [focusSiteId, currentUserId, openShareOnFocus, quickCreationEditSite]);
 
   // ─── Load ───
 
@@ -616,7 +679,10 @@ export default function WebPagesPage() {
     const res = await requestSites();
     if (generation !== loadGeneration.current) return;
     if (res.success) {
-      setSites(previous => retainReturnTarget(res.data.items, previous, keyword || activeTag || activeSource ? null : pendingReturnId.current, currentSpace));
+      // 服务端按旧的累计浏览数排，界面显示的是去重后的访问次数，所以按显示的数字重排。
+      // 只在载入时排一次：切回标签页会刷新统计，那时重排会让正在看的预览重新加载。
+      const items = sort === 'most-viewed' ? orderByVisits(res.data.items, res.data.traffic ?? {}) : res.data.items;
+      setSites(previous => retainReturnTarget(items, previous, keyword || activeTag || activeSource ? null : pendingReturnId.current, currentSpace));
       setTotal(res.data.total);
       setOwnerCards(res.data.owners ?? {});
       setSiteVisitors(res.data.visitors ?? {});
@@ -625,7 +691,7 @@ export default function WebPagesPage() {
       setMyWebHostingRole(res.data.myWebHostingRole ?? null);
     }
     setLoading(false);
-  }, [requestSites, currentSpace, keyword, activeTag, activeSource]);
+  }, [requestSites, currentSpace, keyword, activeTag, activeSource, sort]);
 
   useEffect(() => {
     let active = true;
@@ -968,8 +1034,10 @@ export default function WebPagesPage() {
     }
     const timer = window.setTimeout(() => {
       cleanup();
+      if (window.location.pathname !== location.pathname || window.location.search !== location.search) return;
       const query = new URLSearchParams(location.search);
       query.delete('focusSite');
+      query.delete('share');
       query.delete('mcpDelivery');
       navigate({ pathname: location.pathname, search: query.toString() },
         { replace: true, state: { webPagesEntry: 'delivery' } });
@@ -1012,28 +1080,31 @@ export default function WebPagesPage() {
     return m;
   }, [spaceSites, personalFolderCanonicalNames, personalFolderOptions]);
   const relatedSummaries = useRelatedSummaries(displaySites.map(site => site.id));
+
+  // 多选后「关联」：把选中的网页并进同一组关联文档。已有关联组的那一张做基准，其余并进去；
+  // 选中的分属两个不同关联组时，后端会拒绝并说明原因，不在这里替用户决定合并哪组。
+  const handleBatchRelate = async () => {
+    const ids = [...selectedIds];
+    if (ids.length < 2) return;
+    if (ids.length > 90) { toast.error('选得太多了', '一组关联最多 90 个网页'); return; }
+    const base = ids.find(id => (relatedSummaries[id]?.count ?? 0) > 0) ?? ids[0];
+    const current = await getRelatedDocuments(base);
+    if (!current.success || !current.data) { toast.error('关联失败', current.error?.message || '请稍后重试'); return; }
+    if (!current.data.canManage) { toast.error('没法关联', '只能关联你自己上传的网页'); return; }
+    // 只沿用已有的手动成员：评论引用（isManual === false）是自动发现的，用户没选过，不能借批量关联写成成员
+    const merged = [...new Set([...current.data.items.filter(item => item.isManual !== false).map(item => item.id), ...ids])];
+    const saved = await saveRelatedDocuments(base, { siteIds: merged, mainSiteId: current.data.mainSiteId || base, version: current.data.version });
+    if (!saved.success) { toast.error('关联失败', saved.error?.message || '请稍后重试'); return; }
+    window.dispatchEvent(new Event('hosted-relations-changed'));
+    toast.success('已关联', `这 ${ids.length} 个网页互相关联了，卡片左上角会显示「关联」`);
+  };
   const selection = useHostedSiteSelection({ container: selectionContainer, enabled: !isMobile && workspaceTab === 'library',
-    mode: selectionMode, selected: selectedIds, onChange: setSelectedIds, visibleIds: displaySites.map(site => site.id) });
+    mode: false, selected: selectedIds, onChange: setSelectedIds, visibleIds: displaySites.map(site => site.id) });
 
   const cardWidth = CARD_SIZE_OPTIONS.find(o => o.value === cardSize)?.width ?? 264;
   const siteShareStats = useMemo(() => buildSiteShareStats(shareLinks), [shareLinks]);
   // 顶栏「分享 N」与分享档结论句同一个口径：未过期且未撤销
   const activeShareCount = useMemo(() => buildShareLedger(shareLinks).active.length, [shareLinks]);
-  /**
-   * 右栏讲哪个站点：选中恰好一个就讲它；否则讲列表里排在最前的那个（当前排序下最该被看见的）。
-   * 不选中就空着会让右栏大部分时间是一块废地。
-   */
-  const contextSite = useMemo(() => {
-    if (displaySites.length === 0) return null;
-    // 取真正「最近动过」的那个，而不是当前排序下排第一的那个 —— 眉标写的就是这个口径，
-    // 用户换个排序方式它不该跟着跳到别的站点上去。
-    return displaySites.reduce((best, s) => {
-      const t = new Date(s.updatedAt || s.createdAt).getTime();
-      const bt = new Date(best.updatedAt || best.createdAt).getTime();
-      return Number.isFinite(t) && t > bt ? s : best;
-    });
-  }, [displaySites]);
-
   /** 恰好选中一个站点时的那个站点（右栏切到「选中的站点」态） */
   const selectedSite = useMemo(() => {
     if (selectedIds.size !== 1) return null;
@@ -1041,8 +1112,6 @@ export default function WebPagesPage() {
     return displaySites.find(s => s.id === id) ?? null;
   }, [selectedIds, displaySites]);
 
-  /** 右栏底部的「本周分享动态」：只由当前列表数据算得出来的三件事组成，口径见 weeklyPulse.ts */
-  const weeklyPulse = useMemo(() => buildWeeklyPulse(sites, shareLinks), [sites, shareLinks]);
 
   /**
    * 批量「移入分组」选择器。团队空间才有分组这回事，个人空间那边还没有批量移动文件夹的接口，
@@ -1051,7 +1120,7 @@ export default function WebPagesPage() {
    */
   const batchGroupPicker = (teamScope.scope === 'team' && canEditInWebHosting(myWebHostingRole) && teamGroups.length > 0) ? (
     <select
-      className="h-8 px-2 rounded-[9px] text-[12px] outline-none bg-token-input border border-token-default text-token-primary"
+      className="h-8 px-2 rounded-md text-[12px] outline-none bg-token-input border border-token-default text-token-primary"
       value=""
       onChange={async (e) => {
         const v = e.target.value;
@@ -1074,6 +1143,25 @@ export default function WebPagesPage() {
       ))}
     </select>
   ) : null;
+
+  const showBatchBar = selectedIds.size > 0 && (isMobile || quickRail.collapsed);
+  const batchBarActions = (
+    <>
+      <span className="text-sm text-token-muted">已选 {selectedIds.size} 项</span>
+      {/* 团队作用域按角色门控批量操作；个人作用域全开（站点都是自己的）。后端是最终权威。 */}
+      {(teamScope.scope !== 'team' || canShareInWebHosting(myWebHostingRole)) && (
+        <Button size="xs" variant="secondary" onClick={handleBatchShare}><Share2 size={12} className="mr-1" /> 创建合集</Button>
+      )}
+      {selectedIds.size > 1 && (
+        <Button size="xs" variant="secondary" onClick={() => void handleBatchRelate()}><Link2 size={12} className="mr-1" /> 关联</Button>
+      )}
+      {batchGroupPicker}
+      {(teamScope.scope !== 'team' || myWebHostingRole === 'owner') && (
+        <Button size="xs" variant="danger" onClick={handleBatchDelete}><Trash2 size={12} className="mr-1" /> 批量删除</Button>
+      )}
+      <Button size="xs" variant="ghost" onClick={() => setSelectedIds(new Set())}>取消选择</Button>
+    </>
+  );
 
   /** 卡片和列表共用访问路径，开窗成功后再记录本人访问。 */
   const handleVisitSite = useCallback((site: HostedSite) => {
@@ -1102,25 +1190,29 @@ export default function WebPagesPage() {
     : (activeFolder ?? '全部文件夹');
   // 列表上方的结论行：现在按什么组织、看的哪一批、共多少、最近 7 天新增多少
   const headline = useMemo(() => buildLibraryHeadline({
-    mode: groupMode,
-    scopeLabel: currentSpace.kind === 'team'
-      ? (activeGroupId ? activeFolderLabel : null)
-      : (activeFolder ?? null),
+    // 标题跟着左栏最后一次缩小范围的那一项走
+    scopeLabel: (currentSpace.kind === 'team' ? (activeGroupId ? activeFolderLabel : null) : activeFolder)
+      ?? (activeTag ? `#${activeTag}` : null)
+      ?? (visibilityFilter === 'public' ? '已公开' : visibilityFilter === 'restricted' ? '未公开' : null),
     total,
     loaded: sites.length,
     recentCount: countRecent(spaceSites),
     shown: displaySites.length,
     filtered: !!(activeFolder || activeGroupId || activeTag || activeSource || keyword.trim() || visibilityFilter !== 'all'),
-  }), [groupMode, currentSpace.kind, activeGroupId, activeFolderLabel, activeFolder, activeTag, activeSource, keyword, total, sites.length, spaceSites, displaySites.length, visibilityFilter]);
+  }), [currentSpace.kind, activeGroupId, activeFolderLabel, activeFolder, activeTag, activeSource, keyword, total, sites.length, spaceSites, displaySites.length, visibilityFilter]);
 
+  const activeHostingWebRuns = useActiveHostingWebRuns(
+    workspaceTab === 'library' && currentSpace.kind === 'personal' && !activeFolder && !activeTag
+      && !activeSource && !keyword.trim() && visibilityFilter === 'all' ? currentUserId : undefined,
+    load,
+  );
+
+  // 只数点了「清空」就能清掉的条件；排序、分组、视图是显示偏好，算进来会出现清不掉的「筛选 2」
   const filterCount = [
     activeFolder != null,
     activeGroupId != null,
     activeTag != null,
     activeSource != null,
-    sort !== 'newest',
-    groupMode !== 'time',
-    viewMode !== 'grid',
     visibilityFilter !== 'all',
   ].filter(Boolean).length;
 
@@ -1280,13 +1372,38 @@ export default function WebPagesPage() {
     const onFolderDrop = (event: Event) => {
       const detail = (event as CustomEvent<DockDropDetail>).detail;
       if (!detail || detail.mime !== WEB_PAGE_MIME) return;
+      if (detail.slotKey === QUICK_RAIL_SLOT.share || detail.slotKey === QUICK_RAIL_SLOT.trash) {
+        const site = sites.find(s => s.id === detail.id);
+        if (!site) return;
+        if (detail.slotKey === QUICK_RAIL_SLOT.trash) void handleDropDelete(site);
+        else if (sharedSiteIds.has(site.id)) void cancelShareForSite(site.id);
+        else handleDropShare(site);
+        return;
+      }
       const target = parseWebPageDropSlot(detail.slotKey);
       if (target?.kind === 'folder') void moveSiteIntoPersonalFolder(detail.id, target.value);
       if (target?.kind === 'group') void moveSiteIntoTeamGroup(detail.id, target.value);
     };
     window.addEventListener(DOCK_EVENTS.DROP, onFolderDrop);
     return () => window.removeEventListener(DOCK_EVENTS.DROP, onFolderDrop);
-  }, [moveSiteIntoPersonalFolder, moveSiteIntoTeamGroup]);
+  }, [moveSiteIntoPersonalFolder, moveSiteIntoTeamGroup, sites, sharedSiteIds, cancelShareForSite, handleDropShare, handleDropDelete]);
+
+  /** 卡片「更多」和右栏「⋯」用同一份操作 */
+  const siteActionHandlers = (site: HostedSite) => ({
+    onTogglePublic: () => handleMakePublic(site),
+    onEdit: () => { setEditItem(site); setShowUploadDialog(true); },
+    onDelete: () => handleDelete(site.id),
+    onShare: (anchor: HTMLElement) => handleShare(site.id, anchor),
+    onQrCode: () => setQrSite(site),
+    onTransferToLibrary: () => setLibraryTargetSite(site),
+    onViewers: () => setViewersTarget({ siteId: site.id, siteTitle: site.title }),
+    onMove: () => setMovingSite(site),
+    onComments: () => openSiteComments(site),
+    onAskConfig: siteCaps(site).canEdit ? () => setAskConfigSite(site) : undefined,
+    onAiEdit: () => openSiteEditor(site),
+    onGenerateVideo: videoAction(site.id),
+    videoJob: sourceVideos[site.id],
+  });
 
   // 单组内的卡片/列表渲染，按 viewMode 复用
   const renderGroupItems = (items: HostedSite[]) =>
@@ -1294,13 +1411,11 @@ export default function WebPagesPage() {
       <div
         className="grid"
         style={{
-          // 已确认的 Demo：桌面三档使用注册表中的实际宽度，并与内容左缘对齐。
-          // 手机沿用两列自适应；窄容器限制为可用宽度，不额外拉伸卡片。
-          gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : `repeat(auto-fill, minmax(0, min(100%, ${cardWidth}px)))`,
-          justifyContent: isMobile ? 'stretch' : 'start',
+          // 桌面按所选尺寸决定一行放几张，富余的宽度平分给每一列，右侧不留空条；手机固定两列。
+          gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : `repeat(auto-fill, minmax(min(100%, ${cardWidth}px), 1fr))`,
           alignContent: 'start',
           alignItems: 'start',
-          gap: isMobile ? 12 : 14,
+          gap: isMobile ? 12 : '20px 14px',
         }}
       >
         {items.map(site => (
@@ -1310,7 +1425,6 @@ export default function WebPagesPage() {
               pauseLivePreview={searchFocused}
               size={cardSize}
               selected={selectedIds.has(site.id)}
-              selectionMode={selectionMode}
               fresh={freshIds.has(site.id)}
               shared={sharedSiteIds.has(site.id)}
               shareStats={siteShareStats.get(site.id)}
@@ -1322,26 +1436,17 @@ export default function WebPagesPage() {
               onNavigateRelated={openRelatedSite}
               onVisit={() => handleVisitSite(site)}
               onSelect={() => toggleSelect(site.id)}
-              onTogglePublic={() => handleMakePublic(site)}
-              onEdit={() => { setEditItem(site); setShowUploadDialog(true); }}
-              onDelete={() => handleDelete(site.id)}
-              onShare={(anchor) => handleShare(site.id, anchor)}
-              onQrCode={() => setQrSite(site)}
-              onTransferToLibrary={() => setLibraryTargetSite(site)}
+              {...siteActionHandlers(site)}
               onReplaceFile={(file) => setReplaceTarget({ site, file })}
-              onViewers={() => setViewersTarget({ siteId: site.id, siteTitle: site.title })}
-              onMove={() => setMovingSite(site)}
-              onComments={() => openSiteComments(site)}
-              onAskConfig={siteCaps(site).canEdit ? () => setAskConfigSite(site) : undefined}
-              onAiEdit={() => openSiteEditor(site)}
             />
           </div>
         ))}
       </div>
     ) : (
-      <div className="flex flex-col">
+      <>
         {items.map(site => (
           <SiteListItem
+            showFolder={groupMode !== 'folder' && currentSpace.kind !== 'team'}
             pauseLivePreview={searchFocused}
             traffic={siteTraffic[site.id]}
             activity={siteActivity[site.id]}
@@ -1351,7 +1456,6 @@ export default function WebPagesPage() {
             key={site.id}
             site={site}
             selected={selectedIds.has(site.id)}
-            selectionMode={selectionMode}
             shared={sharedSiteIds.has(site.id)}
             caps={siteCaps(site)}
             onSelect={() => toggleSelect(site.id)}
@@ -1363,122 +1467,56 @@ export default function WebPagesPage() {
             onComments={() => openSiteComments(site)}
             onAskConfig={siteCaps(site).canEdit ? () => setAskConfigSite(site) : undefined}
             onAiEdit={() => openSiteEditor(site)}
+            onGenerateVideo={videoAction(site.id)} videoJob={sourceVideos[site.id]}
           />
         ))}
-      </div>
+      </>
     );
+  const groupIcon = groupMode === 'time'
+    ? <Clock size={12} className="text-token-accent" />
+    : groupMode === 'source'
+      ? <Sparkles size={12} className="text-token-accent" />
+      : <Folder size={12} className="text-token-accent" />;
 
-  // 桌面工具条（设计稿屏 1·A）：它属于中列，挂在左栏右侧、内容区上方，不是通栏
-  // 顶栏（设计稿屏 1·A）：52px 通栏贴边条，左端品牌，中段语境两档 + 访客预览 + 团队切换器。
-  // 主题切换与头像留在全局左侧栏（那是应用外壳的，不是本模块的），这一处与设计稿不同，已记进偏差台账。
-  const desktopTopBar = (
-    <div
-      data-tour-id="webpages-header-actions"
-      className="flex shrink-0 items-center gap-3.5"
-      style={{ height: 52, padding: '0 18px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border-subtle)' }}
-    >
-      <div className="flex items-center gap-2">
-        <Globe size={15} style={{ color: 'var(--accent-primary)' }} />
-        <span style={{ fontFamily: 'var(--font-display)', fontSize: 14, fontWeight: 600, letterSpacing: 'var(--tracking-display)', color: 'var(--text-primary)' }}>
-          网页托管
-        </span>
-      </div>
-      <Button size="sm" variant="ghost" onClick={() => setShowCollectionLibrary(true)}><FolderOpen size={14} />我的合集</Button>
-                {/* 语境两档：资产库 / 分享。分享档按钮上的数字与分享档结论句同口径（未过期且未撤销） */}
-                <div className="surface-choice-group" role="group" aria-label="工作区">
-                  <button
-                    type="button"
-                    data-tour-id="webpages-tab-library"
-                    onClick={() => setWorkspaceTab('library')}
-                    aria-pressed={workspaceTab === 'library'}
-                    className="surface-choice inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[12px]"
-                  >
-                    <FolderOpen size={13} /> 资产库
-                  </button>
-                  <button
-                    type="button"
-                    data-tour-id="webpages-tab-shares"
-                    onClick={() => setWorkspaceTab('shares')}
-                    aria-pressed={workspaceTab === 'shares'}
-                    className="surface-choice inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[12px]"
-                  >
-                    <Link2 size={13} /> 分享
-                    {/* 设计稿写的是「分享 有效 7」：数字要说清是哪一档，否则用户不知道过期的算不算 */}
-                    <span className="text-[10px] opacity-70">有效</span>
-                    <span className="tabular-nums opacity-90">{activeShareCount}</span>
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  data-tour-id="webpages-guest-preview"
-                  onClick={() => { if (contextSite) handleVisitSite(contextSite); }}
-                  disabled={!contextSite}
-                  title={contextSite ? `以访客身份打开「${contextSite.title}」` : '先选一个站点'}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors disabled:opacity-40"
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
-                >
-                  <Eye size={13} /> 以访客身份预览
-                </button>
-      <span className="h-[22px] w-px" style={{ background: 'var(--border-subtle)' }} />
-      <TeamSwitcher
-        current={currentSpace}
-        onChange={enterSpace}
-        roleLabel={currentSpace.kind === 'team' ? myWebHostingRole : null}
+  // 桌面页头只有一行：分区、查找、动作。「我在看哪一批」在左栏，「怎么看」跟着内容标题走。
+  const desktopToolbar = (
+    <div className="web-hosting-toolbar-search" data-tour-id="webpages-toolbar">
+      <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
+      <input
+        type="text"
+        placeholder="搜索标题、描述、标签"
+        {...searchInput}
+        className="web-hosting-toolbar-input"
       />
-      <div className="ml-auto flex items-center gap-2">
-        <TipsEntryButton compact />
-      </div>
+      <span className="web-hosting-toolbar-shortcut pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2">/</span>
     </div>
   );
 
-  const desktopToolbar = (
-            <>
-              {/*
-                桌面工具条（设计稿屏 1·A）：搜索 → 组织方式四档 → 显示 → 视图 → 上传。
-                「我在看哪一批」（空间 / 分组 / 标签）搬去常驻左栏 LibraryRail：
-                那是定位信息，用户全程都得看得见，收进气泡等于每次都要点开才知道自己在哪。
-                留在这一行的是「怎么看」与「加东西」。
-              */}
-              <div className="surface-nav-bar web-hosting-toolbar" data-variant="plain">
-                <div className="web-hosting-toolbar-search">
-                  <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
-                  <input
-                    type="text"
-                    placeholder="搜索标题、描述、标签"
-                    {...searchInput}
-                    className="web-hosting-toolbar-input"
-                  />
-                  {/* 设计稿右端的 `/` 快捷键提示片 */}
-                  <span
-                    className="web-hosting-toolbar-shortcut pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-                  >
-                    /
-                  </span>
-                </div>
-
+  // 内容标题行：左边说看的是哪一批、有多少，右边决定怎么看
+  const desktopBrowse = (
+    <div className="flex shrink-0 flex-wrap items-end justify-between gap-x-4 gap-y-2 px-5 pb-3 pt-1">
+      <div className="min-w-0">
+        <h1 className="truncate text-[22px] font-semibold leading-7 text-token-primary">{headline.lead}</h1>
+        <p className="text-[12px] tabular-nums text-token-muted">{headline.stats}</p>
+      </div>
                 <div className="web-hosting-toolbar-browse">
-                  <div data-tour-id="webpages-group-pills" className="surface-choice-group" role="group" aria-label="组织方式">
-                    {ALL_GROUP_MODES.map((m) => {
-                      const avail = groupModeAvailability(m, currentSpace.kind);
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          disabled={!avail.ok}
-                          title={avail.reason}
-                          aria-pressed={groupMode === m}
-                          onClick={() => setGroupMode(m)}
-                          className="surface-choice web-hosting-toolbar-group-choice"
-                        >
-                          {GROUP_MODE_LABELS[m]}
-                        </button>
-                      );
-                    })}
+                  <div data-tour-id="webpages-group-pills">
+                    <SegmentPills
+                      ariaLabel="组织方式"
+                      options={availableGroupModes(currentSpace.kind).map((mode) => ({ value: mode, label: GROUP_MODE_LABELS[mode] }))}
+                      value={groupMode}
+                      onChange={setGroupMode}
+                    />
                   </div>
 
                   <ToolbarPopover
                     label="显示"
-                    summary={`${activeSortLabel} · ${CARD_SIZE_OPTIONS.find((o) => o.value === cardSize)?.label ?? '中'}`}
+                    summary={[
+                      activeSortLabel,
+                      // 卡片尺寸只对网格有意义；列表下不报一个不起作用的值
+                      viewMode === 'grid' ? CARD_SIZE_OPTIONS.find((o) => o.value === cardSize)?.label ?? '中' : null,
+                      activeSource ? siteSourceLabel(activeSource) : null,
+                    ].filter(Boolean).join(' · ')}
                     tourId="webpages-display-popover"
                     open={openToolbarPanel === 'display'}
                     onOpenChange={(v) => setOpenToolbarPanel(v ? 'display' : null)}
@@ -1494,12 +1532,8 @@ export default function WebPagesPage() {
                               key={opt.value}
                               type="button"
                               onClick={() => setActiveSource(activeSource === opt.value ? null : opt.value)}
-                              className="h-7 rounded-full px-2.5 text-[12px] transition-colors"
-                              style={
-                                activeSource === opt.value
-                                  ? { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }
-                                  : { background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }
-                              }
+                              aria-pressed={activeSource === opt.value}
+                              className="filter-chip"
                             >
                               {opt.label}
                             </button>
@@ -1509,58 +1543,60 @@ export default function WebPagesPage() {
                     </ListDisplayOptions>
                   </ToolbarPopover>
 
-                  <div data-tour-id="webpages-view-toggle" className="surface-choice-group" role="group" aria-label="视图">
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('grid')}
-                      title="网格视图"
-                      aria-label="网格视图"
-                      aria-pressed={viewMode === 'grid'}
-                      className="surface-choice web-hosting-toolbar-view-choice"
-                    >
-                      <Grid3X3 size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('list')}
-                      title="列表视图"
-                      aria-label="列表视图"
-                      aria-pressed={viewMode === 'list'}
-                      className="surface-choice web-hosting-toolbar-view-choice"
-                    >
-                      <List size={14} />
-                    </button>
-                  </div>
-                </div>
-
-                {/* 上传按设计稿落在工具条右端：它是「往这批里加东西」，
-                    跟顶栏的语境切换（资产库 / 分享）不是一类动作。
-                    「从个人空间添加」只留左栏底部那一处，不在两个地方各摆一遍。 */}
-                {(currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
-                  <div className="web-hosting-toolbar-actions">
-                    {/* 设计稿 Main：「生成网页」是主操作，下拉选素材来源，旁边齿轮进设置；「上传网页」退为次操作。 */}
-                    <Button size="sm" variant="ghost" onClick={() => navigate("/web-pages/new-document")}>按模版新建文档</Button>
-                    <Button size="sm" variant="ghost" onClick={() => navigate("/web-pages/collections")}>合集</Button>
-                    <GenerateSiteMenu
-                      onGenerate={openGenerateDialog}
-                      onOpenSettings={() => setShowGenerationSettings(true)}
+                  <div data-tour-id="webpages-view-toggle">
+                    <SegmentPills
+                      ariaLabel="视图"
+                      options={[
+                        { value: 'grid', label: '网格视图', icon: <Grid3X3 size={14} />, iconOnly: true },
+                        { value: 'list', label: '列表视图', icon: <List size={14} />, iconOnly: true },
+                      ]}
+                      value={viewMode}
+                      onChange={setViewMode}
                     />
-                    <Button data-tour-id="webpages-upload-primary" size="sm" variant="secondary" onClick={openCreateUploadDialog}>
-                      <Upload size={14} className="mr-1" /> 上传网页
-                    </Button>
                   </div>
-                )}
-              </div>
-
-              {currentSpace.kind === 'team' && (
-                <div className="surface-nav-bar" data-tour-id="webpages-team-space-header">
-                  <TeamSpaceHeader teamId={currentSpace.teamId} myWebHostingRole={myWebHostingRole} />
+                  {selectedIds.size > 0 && viewMode === 'grid' && (
+                    <button type="button" className="toolbar-fill h-[34px] px-3 text-[13px] text-token-secondary" onClick={() => setSelectedIds(new Set(displaySites.map(site => site.id)))}>全选当前列表</button>
+                  )}
                 </div>
-              )}
-            </>
+    </div>
   );
 
-  const handleQuickUpload = async (file: File): Promise<ShareDockUploadOutcome | void> => {
+  // 「往这批里加东西」落在顶栏右端（2026-12-03）：它们挤在中列工具条里时，1440 的屏会把工具条折成两行，
+  // 而顶栏右半条一直空着。只在资产库档出现，分享档没有「加网页」这回事。
+  // 「从个人空间添加」只留左栏底部那一处，不在两个地方各摆一遍。
+  const desktopActions = workspaceTab === 'library' && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
+    <div className="web-hosting-toolbar-actions toolbar-actions">
+      <NewSiteMenu
+        onGenerate={openQuickCreation}
+        onUpload={openCreateUploadDialog}
+        onNewDocument={() => navigate('/web-pages/new-document')}
+        onOpenSettings={() => setShowGenerationSettings(true)}
+      />
+    </div>
+  );
+
+  // 左侧全局导航已经写着「网页托管」，这里不再放图标和页名；空间切换、合集都收进左栏。
+  const desktopTopBar = (
+    <div
+      data-tour-id="webpages-header-actions"
+      className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 whitespace-nowrap px-4 py-3"
+      // 看分享链接或合集时这一行只剩教程入口；保住高度，切换时左栏不跳
+      style={{ minHeight: 58 }}
+    >
+      {workspaceTab === 'library' && desktopToolbar}
+      <div className="ml-auto flex items-center gap-2">
+        <TipsEntryButton compact />
+        {desktopActions}
+      </div>
+    </div>
+  );
+
+  const visibilityOptions = [
+    { key: 'all', label: '全部网页', count: scopedSites.length },
+    { key: 'public', label: '已公开', count: scopedSites.filter(site => site.visibility === 'public').length },
+    { key: 'restricted', label: '未公开', count: scopedSites.filter(site => site.visibility !== 'public').length },
+  ] as const;
+  const handleQuickUpload = async (file: File): Promise<QuickUploadOutcome | void> => {
     // 在 await 之前快照「发起上传时」的空间：上传期间用户若切换个人/其它团队空间，
     // 仍按发起时的目标投送，避免归属到错误团队（异步竞态防护）
     const targetSpace = currentSpace;
@@ -1630,9 +1666,37 @@ export default function WebPagesPage() {
     };
   };
 
+  // 把文件拖到页面任意处：打开上传窗口并带上这个文件。落在右侧快捷面板上的由面板自己处理（上传后就地分享）；
+  // 落在网页卡片上的由卡片处理成「替换内容」并 preventDefault，这里看到 defaultPrevented 就不再新建上传。
+  const canUploadHere = workspaceTab === 'library' && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole));
+  const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
+  const inQuickUpload = (e: React.DragEvent) => e.target instanceof Element && e.target.closest('[data-quick-upload]') !== null;
+  const pageFileDrop = !isMobile && canUploadHere && !showUploadDialog ? {
+    onDragEnter: (e: React.DragEvent) => { if (hasFiles(e) && !inQuickUpload(e)) { e.preventDefault(); setFileDragOver(true); } },
+    onDragOver: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      if (inQuickUpload(e) || e.defaultPrevented) { setFileDragOver(false); return; }
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      setFileDragOver(true);
+    },
+    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFileDragOver(false); },
+    onDrop: (e: React.DragEvent) => {
+      setFileDragOver(false);
+      if (!hasFiles(e) || inQuickUpload(e) || e.defaultPrevented) return;
+      e.preventDefault();
+      const file = e.dataTransfer.files[0];
+      if (!file) return;
+      setPendingExternalFile(file);
+      openCreateUploadDialog();
+    },
+  } : {};
+
   return (
     <div
       data-tour-id="webpages-root"
+      data-workspace-tab={workspaceTab}
+      {...pageFileDrop}
       className={isMobile ? 'h-full flex flex-col gap-3 overflow-auto' : 'h-full flex flex-col gap-4 overflow-auto'}
       style={{
         // 不再自刷整幅不透明深色底（会盖住应用背景、与外壳 16px 内边距形成
@@ -1643,58 +1707,15 @@ export default function WebPagesPage() {
         width: '100%',
       }}
     >
-      {/* 右侧投放面板：桌面保留拖拽工作流；手机端用主按钮与分享入口，避免浮层遮挡首屏。 */}
-      {!isMobile && (
-        <ShareDock
-          mime={WEB_PAGE_MIME}
-          // 右栏「站点上下文」常驻在右侧，投放面板默认展开会正好盖住它；
-          // 折叠态仍在屏幕右缘留一条把手，拖卡片时高亮，用户展开过就记住展开
-          defaultCollapsed
-          title="投放面板"
-          badgeCount={sites.filter(s => s.visibility === 'public').length}
-          footerHref={username ? `/u/${encodeURIComponent(username)}` : undefined}
-          footerText={
-            sites.filter(s => s.visibility === 'public').length > 0 && username
-              ? `已公开 ${sites.filter(s => s.visibility === 'public').length} 个 · 查看公开页`
-              : '拖卡片到上方槽位'
-          }
-          persistKey="web-pages"
-          compactSlots
-          dropzone={{
-          hint: '拖文件到此上传',
-          accept: [...WEB_HOSTING_UPLOAD_EXTENSIONS],
-          onFiles: ([file]) => { if (file) return handleQuickUpload(file); },
-        }}
-          slots={[
-          {
-            key: 'share',
-            icon: <Share2 size={18} />,
-            label: '分享',
-            hint: '生成点对点链接',
-            tone: 'violet',
-            onDrop: (id) => {
-              const site = sites.find(s => s.id === id);
-              if (site) handleDropShare(site);
-            },
-            // 读心：拖已分享的站点过来 → 槽位变「取消分享」，落点撤销该站点的单站点分享
-            resolve: (id) => sharedSiteIds.has(id)
-              ? { label: '取消分享', icon: <Link2Off size={18} />, hint: '撤销该站点的分享链接', tone: 'amber', onDrop: (sid) => cancelShareForSite(sid) }
-              : null,
-          },
-          {
-            key: 'delete',
-            icon: <Trash2 size={18} />,
-            label: '回收站',
-            hint: '永久删除',
-            tone: 'rose',
-            onDrop: (id) => {
-              const site = sites.find(s => s.id === id);
-              if (site) handleDropDelete(site);
-            },
-          },
-          ]}
-        />
+      {fileDragOver && (
+        <div className="web-pages-file-drop" aria-hidden>
+          <UploadCloud size={28} />
+          <b>松开上传网页</b>
+          <span>HTML、ZIP、Markdown、PDF、图片、视频</span>
+        </div>
       )}
+      {videoSource && <QuickVideoLauncher key={videoSource} source={{ kind: 'site', id: videoSource }}
+        onClose={() => setVideoSource(undefined)} onStarted={() => { setVideoSource(undefined); refreshSourceVideos(); }} onEmergence={navigate} />}
 
       {/* Toolbar（只属于资产库档；分享档有自己的三层切换与搜索）。
           里面每一项都只在手机端渲染，桌面端这层是空的——而空的 flex item 仍然算一个
@@ -1705,7 +1726,7 @@ export default function WebPagesPage() {
       <div className="flex flex-col gap-3" style={{ display: workspaceTab === 'library' ? undefined : 'none' }}>
         {/* 搜索 / 筛选：移动端从搜索开始；桌面端默认只保留一条工作台工具区。 */}
         {isMobile ? (
-          <div className="px-2 pt-1 flex flex-col gap-2">
+          <div className="px-2 pt-1 flex flex-col gap-2" data-tour-id="webpages-mobile-toolbar">
             <div className="flex items-center gap-2">
               <div className="relative min-w-0 flex-1">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
@@ -1715,9 +1736,9 @@ export default function WebPagesPage() {
                   {...searchInput}
                   className="min-h-11 w-full pl-9 pr-3 py-2 rounded-lg text-sm outline-none"
                   style={{
-                    background: 'var(--bg-sunken)',
+                    background: 'var(--bg-secondary)',
                     color: 'var(--text-primary)',
-                    border: '1px solid var(--border-default)',
+                    border: '1px solid transparent',
                   }}
                 />
               </div>
@@ -1725,7 +1746,7 @@ export default function WebPagesPage() {
                 type="button"
                 onClick={() => setShowMobileFilters(true)}
                 data-tour-id="webpages-mobile-filter"
-                className="h-11 px-3 rounded-[12px] inline-flex items-center gap-1.5 shrink-0"
+                className="h-11 px-3 rounded-lg inline-flex items-center gap-1.5 shrink-0"
                 style={{
                   background: filterCount > 0 ? 'var(--selection-bg)' : 'var(--bg-card)',
                   border: `1px solid ${filterCount > 0 ? 'var(--selection-border)' : 'var(--border-subtle)'}`,
@@ -1742,7 +1763,7 @@ export default function WebPagesPage() {
                 aria-label="上传网页"
                 title="上传网页"
                 data-tour-id="webpages-mobile-upload"
-                className="h-11 w-11 rounded-[12px] inline-flex items-center justify-center shrink-0"
+                className="h-11 w-11 rounded-lg inline-flex items-center justify-center shrink-0"
                 style={{
                   background: 'var(--bg-card)',
                   border: '1px solid var(--border-subtle)',
@@ -1771,7 +1792,7 @@ export default function WebPagesPage() {
         ) : null}
 
         {isMobile && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
-          <MobileFab onClick={openGenerateDialog} icon={Sparkles} label="生成网页" />
+          <MobileFab onClick={openQuickCreation} icon={Sparkles} label="生成" tourId="webpages-mobile-generate" />
         )}
 
         {/* Batch actions */}
@@ -1785,14 +1806,14 @@ export default function WebPagesPage() {
               <div className="px-5 pb-4 space-y-5">
                 <section className="space-y-2">
                   <div className="text-[12px] font-semibold text-token-muted">空间</div>
-                  <div className="rounded-[14px] p-2 bg-token-nested border border-token-subtle">
+                  <div className="rounded-xl p-2 bg-token-nested border border-token-subtle">
                     <SpaceBar current={currentSpace} onChange={enterSpace} />
                   </div>
                 </section>
 
                 {currentSpace.kind === 'team' && (
                   <section className="space-y-2">
-                    <div className="rounded-[14px] p-2 bg-token-nested border border-token-subtle">
+                    <div className="rounded-xl p-2 bg-token-nested border border-token-subtle">
                       <TeamSpaceHeader teamId={currentSpace.teamId} myWebHostingRole={myWebHostingRole} />
                     </div>
                   </section>
@@ -1810,7 +1831,7 @@ export default function WebPagesPage() {
                           setShowMobileFolderCreate((value) => !value);
                           setMobileFolderName('');
                         }}
-                        className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
                         data-tour-id="webpages-mobile-create-folder"
                         aria-label="创建文件夹"
                       >
@@ -1853,13 +1874,13 @@ export default function WebPagesPage() {
                             }}
                             placeholder="文件夹名称"
                             aria-label="文件夹名称"
-                            className="h-9 min-w-0 flex-1 rounded-[10px] px-3 text-[13px] outline-none bg-token-nested text-token-primary border border-token-default"
+                            className="h-9 min-w-0 flex-1 rounded-lg px-3 text-[13px] outline-none bg-token-nested text-token-primary border border-token-default"
                           />
                           <button
                             type="button"
                             disabled={!mobileFolderName.trim() || mobileFolderPending}
                             onClick={() => void submitMobileFolder()}
-                            className="h-9 shrink-0 rounded-[10px] px-3 text-[12px] font-semibold disabled:opacity-40"
+                            className="h-9 shrink-0 rounded-lg px-3 text-[12px] font-semibold disabled:opacity-40"
                             style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }}
                           >
                             {mobileFolderPending ? <MapSpinner size={12} /> : '创建'}
@@ -1927,6 +1948,15 @@ export default function WebPagesPage() {
                 )}
 
                 <section className="space-y-2">
+                  <div className="text-[12px] font-semibold text-token-muted">公开状态</div>
+                  <SegmentPills
+                    options={[{ value: 'all', label: '全部' }, ...VISIBILITY_FILTER_OPTIONS]}
+                    value={visibilityFilter}
+                    onChange={setVisibilityFilter}
+                  />
+                </section>
+
+                <section className="space-y-2">
                   <div className="text-[12px] font-semibold text-token-muted">排序</div>
                   <SegmentPills options={SORT_OPTIONS} value={sort} onChange={setSort} />
                 </section>
@@ -1974,7 +2004,7 @@ export default function WebPagesPage() {
                         setShowMobileFilters(false);
                         setShowAnalytics(true);
                       }}
-                      className="h-11 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
+                      className="h-11 rounded-lg inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
                     >
                       <BarChart3 size={15} /> 分享统计
                     </button>
@@ -1985,11 +2015,11 @@ export default function WebPagesPage() {
                         setShareTargetId(null);
                         setShowSharesPanel(true);
                       }}
-                      className="h-11 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
+                      className="h-11 rounded-lg inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
                     >
                       <Link2 size={15} /> 分享管理
                     </button>
-                    <button type="button" onClick={() => { setShowMobileFilters(false); setShowCollectionLibrary(true); }} className="h-11 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"><FolderOpen size={15} />我的合集</button>
+                    <button type="button" onClick={() => { setShowMobileFilters(false); setShowCollectionLibrary(true); }} className="h-11 rounded-lg inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"><FolderOpen size={15} />我的合集</button>
                     {currentSpace.kind === 'team' && canEditInWebHosting(myWebHostingRole) && (
                       <button
                         type="button"
@@ -1997,7 +2027,7 @@ export default function WebPagesPage() {
                           setShowMobileFilters(false);
                           setShowCopyFromPersonal(true);
                         }}
-                        className="h-11 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold col-span-2 bg-token-nested text-token-primary border border-token-subtle"
+                        className="h-11 rounded-lg inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold col-span-2 bg-token-nested text-token-primary border border-token-subtle"
                       >
                         <FolderInput size={15} /> 从个人空间添加
                       </button>
@@ -2008,20 +2038,10 @@ export default function WebPagesPage() {
           </MobileBottomSheet>
         )}
 
-        {/* 窄屏（右栏在 xl 以下不渲染）保留这条横条兜底；xl 起批量操作在右栏里，
-            两处同时出现就是同一件事摆两遍。 */}
-        {selectedIds.size > 0 && (
-          <div className="surface-nav-bar flex items-center gap-2 xl:hidden" style={{ overflow: 'visible' }}>
-            <span className="text-sm text-token-muted">已选 {selectedIds.size} 项</span>
-            {/* 团队作用域按角色门控批量操作；个人作用域全开（站点都是自己的）。后端是最终权威。 */}
-            {(teamScope.scope !== 'team' || canShareInWebHosting(myWebHostingRole)) && (
-              <Button size="xs" variant="secondary" onClick={handleBatchShare}><Share2 size={12} className="mr-1" /> 创建合集</Button>
-            )}
-            {batchGroupPicker}
-            {(teamScope.scope !== 'team' || myWebHostingRole === 'owner') && (
-              <Button size="xs" variant="danger" onClick={handleBatchDelete}><Trash2 size={12} className="mr-1" /> 批量删除</Button>
-            )}
-            <Button size="xs" variant="ghost" onClick={() => setSelectedIds(new Set())}>取消选择</Button>
+        {/* 快捷面板收起（或手机）时批量操作放这条横条；面板展开时批量操作在面板里，两处同时出现就是同一件事摆两遍。 */}
+        {isMobile && showBatchBar && (
+          <div className="surface-nav-bar flex items-center gap-2" style={{ overflow: 'visible' }}>
+            {batchBarActions}
           </div>
         )}
       </div>
@@ -2035,24 +2055,28 @@ export default function WebPagesPage() {
            在整个 body 上数字数或找锚点，路由渲不渲染都能通过。 */
         data-acceptance-scope="web-pages"
         className={!isMobile ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'contents'}
-        style={!isMobile ? { border: '1px solid var(--border-default)', borderRadius: 'var(--radius-xl)', background: 'var(--bg-base)' } : undefined}
       >
       {!isMobile && desktopTopBar}
-      {workspaceTab === 'library' && <nav className="workspace-facets px-3 pt-2" aria-label="网页可见范围筛选">
-        <span>当前范围</span>{([{key:'all',label:'全部网页',count:scopedSites.length},{key:'public',label:'已公开',count:scopedSites.filter(site=>site.visibility==='public').length},{key:'restricted',label:'未公开',count:scopedSites.filter(site=>site.visibility!=='public').length}] as const).map(filter=><button type="button" key={filter.key} aria-pressed={visibilityFilter===filter.key} onClick={()=>setVisibilityFilter(filter.key)}>{filter.label} {loading ? '—' : filter.count}</button>)}<span>已载入范围 · 保留原分享权限</span>
-      </nav>}
 
-      <div
-        className={!isMobile ? 'flex items-stretch flex-1 min-h-0' : 'flex flex-col flex-1 min-h-0'}
-        style={{ display: workspaceTab === 'library' ? undefined : 'none' }}
-      >
+      <div className={!isMobile ? 'flex items-stretch flex-1 min-h-0' : 'flex flex-col flex-1 min-h-0'}>
         {!isMobile && (
           <LibraryRail
-            space={currentSpace}
-            onChangeSpace={enterSpace}
-            personalCount={currentSpace.kind === 'personal' ? total : null}
-            teamCount={currentSpace.kind === 'team' ? total : null}
-            spaceHint={`默认沿用上次停留的空间。当前显示：${activeSpaceLabel}。`}
+            spaceSwitcher={(
+              <TeamSwitcher
+                current={currentSpace}
+                onChange={enterSpace}
+                roleLabel={currentSpace.kind === 'team' ? myWebHostingRole : null}
+              />
+            )}
+            visibility={visibilityFilter}
+            visibilityOptions={visibilityOptions}
+            countsReady={!loading}
+            onVisibility={value => { setVisibilityFilter(value); setWorkspaceTab('library'); }}
+            section={workspaceTab === 'collections' ? 'collections' : 'library'}
+            onSection={value => setWorkspaceTab(value)}
+            sharesActive={workspaceTab === 'shares'}
+            shareCount={activeShareCount}
+            onShares={() => setWorkspaceTab('shares')}
             folders={currentSpace.kind === 'team' ? undefined : personalFolderOptions}
             activeFolder={activeFolder}
             onFolder={setActiveFolder}
@@ -2079,25 +2103,46 @@ export default function WebPagesPage() {
             activeTag={activeTag}
             onTag={setActiveTag}
             filterCount={filterCount}
-            onClearFilters={() => { setActiveFolder(null); setActiveGroupId(null); setActiveTag(null); setActiveSource(null); }}
+            onClearFilters={() => { setActiveFolder(null); setActiveGroupId(null); setActiveTag(null); setActiveSource(null); setVisibilityFilter('all'); }}
             footer={currentSpace.kind === 'team' && canEditInWebHosting(myWebHostingRole) ? (
               <button
                 type="button"
                 onClick={() => setShowCopyFromPersonal(true)}
-                className="flex w-full items-center justify-center gap-1.5 rounded-[10px] h-9 text-[12px]"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
+                className="side-nav-item"
               >
-                <FolderInput size={13} /> 从个人空间添加
+                <FolderInput size={14} /> 从个人空间添加
               </button>
             ) : undefined}
           />
         )}
-        <div className="flex-1 min-w-0 flex flex-col min-h-0">
-        {!isMobile && (
-          <div
-            className="web-hosting-toolbar-strip shrink-0 flex flex-wrap items-center gap-2.5"
-          >
-            {desktopToolbar}
+        {/* 分享链接列表与合集清单：和资产库共用左栏，只换右侧内容 */}
+        {!isMobile && workspaceTab === 'shares' && (
+          <div className="flex-1 min-w-0 min-h-0 px-5 pb-4 pt-1">
+            <SharesWorkspace
+              sites={sites}
+              links={shareLinks}
+              onLinksChange={setShareLinks}
+              onOpenAnalytics={() => setShowAnalytics(true)}
+              onCreateShare={() => setWorkspaceTab('library')}
+            />
+          </div>
+        )}
+        {!isMobile && workspaceTab === 'collections' && (
+          <div className="flex-1 min-w-0 min-h-0 overflow-y-auto px-5 pb-6 pt-1" style={{ overscrollBehavior: 'contain' }}>
+            <HostedCollectionPanel onChanged={() => void loadShares()} />
+          </div>
+        )}
+        <div className="relative flex-1 min-w-0 flex flex-col min-h-0" style={{ display: workspaceTab === 'library' ? undefined : 'none' }}>
+        {!isMobile && desktopBrowse}
+        {/* 电脑上快捷面板收起时，批量操作浮在卡片区底部；展开时它们在面板里 */}
+        {!isMobile && showBatchBar && (
+          <div data-web-pages-batch-bar className="web-pages-batch-bar">
+            {batchBarActions}
+          </div>
+        )}
+        {!isMobile && currentSpace.kind === 'team' && (
+          <div className="shrink-0 px-5 pb-3" data-tour-id="webpages-team-space-header">
+            <TeamSpaceHeader teamId={currentSpace.teamId} myWebHostingRole={myWebHostingRole} />
           </div>
         )}
         <div
@@ -2105,20 +2150,21 @@ export default function WebPagesPage() {
           data-site-selection-surface
           onPointerDownCapture={selection.onPointerDownCapture}
           className={!isMobile ? 'flex-1 min-h-0 overflow-y-auto flex flex-col' : 'flex-1 min-h-0 flex flex-col'}
-          style={!isMobile ? { padding: '14px 18px', overscrollBehavior: 'contain' } : undefined}
+          style={!isMobile ? { padding: '2px 20px 24px', overscrollBehavior: 'contain', '--site-list-top': '-2px' } as CSSProperties : undefined}
         >
       {selection.rectangle && createPortal(<div aria-hidden data-site-selection-rectangle className="pointer-events-none fixed z-[10000] rounded-sm"
         style={{ left: selection.rectangle.left, top: selection.rectangle.top, width: Math.max(0, selection.rectangle.right - selection.rectangle.left),
           height: Math.max(0, selection.rectangle.bottom - selection.rectangle.top), background: 'var(--selection-bg)', border: '1px solid var(--selection-border)' }} />, document.body)}
+      <ActiveHostingWebRuns runs={activeHostingWebRuns} />
       {loading && sites.length === 0 ? (
         <div className="flex-1 flex items-center justify-center text-token-muted">
           加载中...
         </div>
-      ) : displaySites.length === 0 ? (
+      ) : displaySites.length === 0 ? (activeHostingWebRuns.length > 0 ? null : (
         <div className="flex-1 flex flex-col items-center justify-center gap-3 text-token-muted">
           <UploadCloud size={48} strokeWidth={1} />
-          <p>{visibilityFilter !== 'all' ? '当前可见范围没有匹配的网页' : currentSpace.kind === 'team' ? (activeGroupId ? '这个分组还没有网页' : '这个团队空间还没有网页') : activeFolder ? '这个文件夹还没有网页' : '还没有托管的网页'}</p>
-          {visibilityFilter !== 'all' && <Button size="sm" variant="secondary" onClick={()=>setVisibilityFilter('all')}>清除可见范围筛选</Button>}
+          <p>{visibilityFilter !== 'all' ? `${sites.length < total ? `前 ${sites.length} 个里` : '这里'}没有${visibilityFilter === 'public' ? '已公开' : '未公开'}的网页` : currentSpace.kind === 'team' ? (activeGroupId ? '这个分组还没有网页' : '这个团队空间还没有网页') : activeFolder ? '这个文件夹还没有网页' : '还没有托管的网页'}</p>
+          {visibilityFilter !== 'all' && <Button size="sm" variant="secondary" onClick={()=>setVisibilityFilter('all')}>查看全部网页</Button>}
           {/* 与顶部上传按钮同款权限闸门：团队空间只读 viewer 不展示上传入口，
               避免点开弹窗 uploadSite 后被 setTeams 403、徒留站点在个人空间 */}
           {(currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
@@ -2126,49 +2172,48 @@ export default function WebPagesPage() {
               <Upload size={14} className="mr-1" /> 上传第一个站点
             </Button>
           )}
-          {/* 教程引导锚点占位：空态下也让「网页托管 3 步」教程能找到 webpages-card / webpages-viewcount 目标，
-              避免「没找到目标元素」报错。占位卡是一张轻量预览卡，告诉新用户站点卡长什么样。 */}
+          {/* 空态使用示例卡片作为教程目标，有内容时教程高亮实际网页。 */}
           <div
             data-tour-id="webpages-card"
             className="mt-2 inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[11px]"
             style={{ background: 'var(--bg-input)', border: '1px dashed var(--border-subtle)', color: 'var(--text-muted)' }}
           >
             示例卡片预览：标题 · 描述
-            <span data-tour-id="webpages-viewcount" className="inline-flex items-center gap-0.5">
+            <span className="inline-flex items-center gap-0.5">
               <Eye size={11} /> 0
             </span>
           </div>
         </div>
-      ) : (
-        <div className="flex flex-col gap-4">
-          {/* 结论行（设计稿屏 1·A）：先说「现在按什么组织、看的哪一批」，再给数字 */}
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>{headline.lead}</span>
-            <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>{headline.stats}</span>
-            {!isMobile && <div className="ml-auto flex items-center gap-2">
-              {selectionMode && <button type="button" className="text-[11px] text-token-secondary" onClick={() => setSelectedIds(new Set(displaySites.map(site => site.id)))}>全选当前列表</button>}
-              <button type="button" aria-label="批量选择" aria-pressed={selectionMode}
-                title="从空白处拖框；按住勾选框滑选。多选模式下可直接滑过卡片；Esc 退出"
-                onClick={() => setSelectionMode(value => !value)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px]"
-                style={{ color: selectionMode ? 'var(--accent-primary)' : 'var(--text-secondary)', background: selectionMode ? 'var(--bg-hover)' : undefined }}>
-                <CheckSquare2 size={13} />{selectionMode ? '结束多选' : '多选'}
-              </button>
-            </div>}
-          </div>
-          {siteGroups.map(group => (
+      )) : (
+        <div className={isMobile ? 'flex flex-col gap-4' : 'flex flex-col gap-7'}>
+          {/* 桌面的标题行固定在滚动区上方；手机没有那一行，跟着内容一起滚 */}
+          {isMobile && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="text-[15px] font-semibold text-token-primary">{headline.lead}</span>
+              <span className="text-[12px] text-token-muted">{headline.stats}</span>
+            </div>
+          )}
+          {viewMode === 'list' ? (
+            <SiteListView
+              sort={sort}
+              onSort={setSort}
+              total={displaySites.length}
+              selectedCount={selectedIds.size}
+              selecting={false}
+              onToggleAll={() => setSelectedIds(selectedIds.size === displaySites.length ? new Set() : new Set(displaySites.map(site => site.id)))}
+            >
+              {siteGroups.map(group => (
+                <SiteListGroup key={group.key} icon={groupIcon} label={group.label} count={group.items.length}>
+                  {renderGroupItems(group.items)}
+                </SiteListGroup>
+              ))}
+            </SiteListView>
+          ) : siteGroups.map(group => (
             <div key={group.key} className="flex flex-col gap-2">
-              {/* 分节标题：时间桶（今天/昨天/M月D日）或文件夹名 */}
-              <div className="flex items-center gap-2 text-xs font-medium text-token-muted">
-                {groupMode === 'time' ? (
-                  <Clock size={12} className="text-token-accent" />
-                ) : groupMode === 'source' ? (
-                  <Sparkles size={12} className="text-token-accent" />
-                ) : (
-                  <Folder size={12} className="text-token-accent" />
-                )}
-                <span>{group.label}</span>
-                <span style={{ color: 'var(--text-faint, var(--text-muted))' }}>· {group.items.length}</span>
-              </div>
+              <h2 className="flex items-baseline gap-2 text-[14px] font-semibold text-token-primary">
+                {group.label}
+                <span className="text-[12px] font-normal tabular-nums text-token-muted">{group.items.length}</span>
+              </h2>
               {renderGroupItems(group.items)}
             </div>
           ))}
@@ -2176,90 +2221,99 @@ export default function WebPagesPage() {
       )}
         </div>
         </div>
-        {/* 右栏三态（设计稿屏 1）：没选中 = 讲「最近动过」的那个站点；选中 1 个 = 对它做什么；
-            选中多个 = 批量操作。选中**不是**换上下文的手段，它换的是整块面板的用途。 */}
-        {!isMobile && (
-          selectedSite ? (
-            <SiteSelectionPanel
-              site={selectedSite}
-              links={shareLinks}
-              visitorCount={siteVisitors[selectedSite.id]}
-              onGuestPreview={(site) => handleVisitSite(site)}
-              onManageShares={(site) => { setShareTargetId(site.id); setShowSharesPanel(true); }}
-              onCreateShare={(site, anchor) => handleShare(site.id, anchor)}
-              onClearSelection={() => setSelectedIds(new Set())}
-            />
-          ) : selectedIds.size > 1 ? (
-            <SiteBatchPanel
-              count={selectedIds.size}
-              canShare={teamScope.scope !== 'team' || canShareInWebHosting(myWebHostingRole)}
-              canDelete={teamScope.scope !== 'team' || myWebHostingRole === 'owner'}
-              groupPicker={batchGroupPicker}
-              onBatchShare={handleBatchShare}
-              onBatchDelete={handleBatchDelete}
-              onClearSelection={() => setSelectedIds(new Set())}
-            />
-          ) : (
-            <SiteContextPanel
-              site={contextSite}
-              pauseLivePreview={searchFocused}
-              links={shareLinks}
-              visitorCount={contextSite ? siteVisitors[contextSite.id] : undefined}
-              pulse={weeklyPulse}
-              onCreateShare={(site, anchor) => handleShare(site.id, anchor)}
-              onManageShares={(site) => { setShareTargetId(site.id); setShowSharesPanel(true); }}
-              onAnalytics={() => setShowAnalytics(true)}
-              onRenew={(link) => { setShareTargetId(link.siteId ?? null); setShowSharesPanel(true); }}
-            />
-          )
+        {/* 右侧快捷面板：上面是上传并分享、「分享」「删除」两个落点，下面按选中状态换内容；收起时只剩展开按钮。只属于资产库。 */}
+        {!isMobile && workspaceTab === 'library' && (
+          <QuickRail
+            mime={WEB_PAGE_MIME}
+            accept={WEB_HOSTING_UPLOAD_EXTENSIONS}
+            onFiles={([file]) => handleQuickUpload(file)}
+            isShared={(id) => sharedSiteIds.has(id)}
+            shareLabel={selectedIds.size > 1 ? '分享合集' : '分享'}
+            state={quickRail}
+            onShareClick={(anchor) => {
+              if (selectedSite) handleShare(selectedSite.id, anchor);
+              else if (selectedIds.size > 1) handleBatchShare();
+              else toast.info('先选中网页', '或把网页卡片拖到「分享」上');
+            }}
+            onTrashClick={() => {
+              if (selectedSite) void handleDropDelete(selectedSite);
+              else if (selectedIds.size > 1) void handleBatchDelete();
+              else toast.info('先选中网页', '或把网页卡片拖到「删除」上');
+            }}
+          >
+            {selectedSite ? (
+              <SiteSelectionPanel
+                site={selectedSite}
+                links={shareLinks}
+                visitorCount={siteVisitors[selectedSite.id]}
+                pauseLivePreview={searchFocused}
+                menuActions={buildCardActionLayers({
+                  site: selectedSite,
+                  caps: siteCaps(selectedSite),
+                  omitShare: true,
+                  ...siteActionHandlers(selectedSite),
+                }).menu}
+                onGuestPreview={(site) => handleVisitSite(site)}
+                onManageShares={(site) => { setShareTargetId(site.id); setShowSharesPanel(true); }}
+                onCreateShare={(site, anchor) => handleShare(site.id, anchor)}
+                onRenew={(link) => { setShareTargetId(link.siteId ?? null); setShowSharesPanel(true); }}
+                onAnalytics={() => setShowAnalytics(true)}
+                onClearSelection={() => setSelectedIds(new Set())}
+              />
+            ) : selectedIds.size > 1 ? (
+              <SiteBatchPanel
+                count={selectedIds.size}
+                canShare={teamScope.scope !== 'team' || canShareInWebHosting(myWebHostingRole)}
+                canDelete={teamScope.scope !== 'team' || myWebHostingRole === 'owner'}
+                groupPicker={batchGroupPicker}
+                onBatchShare={handleBatchShare}
+                onBatchRelate={() => void handleBatchRelate()}
+                onBatchDelete={handleBatchDelete}
+                onClearSelection={() => setSelectedIds(new Set())}
+              />
+            ) : (
+              <SiteContextPanel
+                sites={displaySites}
+                links={shareLinks}
+                onPick={(site) => setSelectedIds(new Set([site.id]))}
+                onRenew={(link) => { setShareTargetId(link.siteId ?? null); setShowSharesPanel(true); }}
+              />
+            )}
+          </QuickRail>
         )}
       </div>
 
-      {/* 分享档：与资产库同处屏框之内，共用上面那条顶栏。
-          它原先渲染在屏框**外面**（顶栏之前），于是切到分享档时，列表出现在顶栏上方、
-          顶栏下方剩一大块空框——两块内容各自成立，摞在一起却是错的。 */}
-      {workspaceTab === 'shares' && (
-        <div className={!isMobile ? 'flex-1 min-h-0 px-4 pb-4 pt-3' : 'flex-1 min-h-0'}>
-          <SharesWorkspace
-            sites={sites}
-            links={shareLinks}
-            onLinksChange={setShareLinks}
-            onOpenAnalytics={() => setShowAnalytics(true)}
-            onCreateShare={() => setWorkspaceTab('library')}
-          />
-        </div>
-      )}
       </div>
 
       {/* Upload / Edit Dialog */}
       {showUploadDialog && (
-        <UploadEditDialog
+        <UploadSiteDialog
           item={editItem}
           folders={uploadFolderOptions}
+          inTeam={uploadDialogSpaceRef.current.kind === 'team'}
+          shareLinks={shareLinks}
           initialFile={pendingExternalFile}
           onGenerate={() => {
-            setShowUploadDialog(false);
-            setPendingExternalFile(null);
+            closeUploadDialog();
             uploadDialogSpaceRef.current = currentSpace;
             setWorkbenchTarget({ kind: 'new' });
           }}
-          onClose={() => { setShowUploadDialog(false); setEditItem(null); setPendingExternalFile(null); }}
-          onShareSite={(id) => { setShowUploadDialog(false); setEditItem(null); setPendingExternalFile(null); setShareTargetId(id); setShowShareDialog(true); }}
-          onSaved={async (saved, isCreate, keepOpen) => {
-            // keepOpen：新建上传成功后弹窗要停在「完成态」展示地址与后续动作，
-            // 副作用（归属团队 / 刷新列表 / 新卡光环）照旧跑，只是不关窗。
-            if (!keepOpen) {
-              setShowUploadDialog(false);
-              setEditItem(null);
-              setPendingExternalFile(null);
+          onAiEdit={(site) => { closeUploadDialog(); openSiteEditor(site); }}
+          onClose={closeUploadDialog}
+          onNeedsDecision={(site) => { setEditItem(site); setShowUploadDialog(true); }}
+          onSharesChanged={() => { void loadShares(); }}
+          onOpenShareSettings={(id) => { closeUploadDialog(); setShareTargetId(id); setShowShareDialog(true); }}
+          onSaved={async (saved, change) => {
+            if (change === 'settings') {
+              setSites((prev) => prev.map((site) => (site.id === saved.id ? { ...site, ...saved } : site)));
+              void loadMeta();
+              return;
             }
-            // 串数据修复：在团队空间内新建的站点必须归属该团队空间，否则会落到个人空间。
-            // 用打开弹窗时快照的空间（uploadDialogSpaceRef），避免上传期间切换空间归错团队。
-            if (saved && isCreate) await assignNewSiteToDialogSpace(saved.id, '上传');
+            // 在团队空间里新建的站点必须归属打开窗口时的那个团队，否则会落到个人空间、从列表里消失。
+            if (change === 'created') await assignNewSiteToDialogSpace(saved.id, '上传');
             load();
             loadMeta();
-            // 仅"新建上传"触发滑入 + 光环动效；编辑/重传现有站点不动
-            if (saved && isCreate) markSiteAsFresh(saved.id);
+            if (change === 'created') markSiteAsFresh(saved.id);
           }}
         />
       )}
@@ -2270,9 +2324,10 @@ export default function WebPagesPage() {
         // 团队归属随请求冻结到服务端，由它建站时应用——用户中途离开时这条回调不会执行。
         // 传实时值即可：工作台在打开那一刻自己冻结一次，与上传弹窗快照空间的口径一致。
         destinationTeamId={currentSpace.kind === 'team' ? currentSpace.teamId : null}
-        onClose={() => { setWorkbenchTarget(null); void load(); }}
+        onClose={() => { setWorkbenchTarget(null); if (!backToEmergence()) void load(); }}
         onLocateSaved={(siteId) => {
           setWorkbenchTarget(null);
+          if (backToEmergence()) return;
           const query = new URLSearchParams({ focusSite: siteId });
           navigate({ pathname: location.pathname, search: query.toString() }, { state: { webPagesEntry: 'library' } });
         }}
@@ -2316,13 +2371,13 @@ export default function WebPagesPage() {
               >
                 <AlertTriangle size={16} className="mt-0.5 shrink-0" style={{ color: '#fb923c' }} />
                 <span>
-                  即将用新文件覆盖「<span className="text-token-primary">{replaceTarget.site.title}</span>」的全部网页内容，
-                  原有文件将被清理且<span className="text-token-primary">无法恢复</span>。访问链接保持不变。
+                  新文件会更新「<span className="text-token-primary">{replaceTarget.site.title}</span>」的当前发布内容。
+                  上一版会保留在历史记录中，原分享链接仍然有效。
                 </span>
               </div>
               <div
                 className="flex items-center gap-2.5 rounded-xl p-3"
-                style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-default)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
               >
                 <Replace size={18} className="text-token-accent" />
                 <div className="min-w-0 flex-1">
@@ -2426,7 +2481,6 @@ export default function WebPagesPage() {
             setSitePreview(prev => prev?.site.id === updated.id ? { ...prev, site: updated } : prev);
             setSites(current => current.map(item => item.id === updated.id ? updated : item));
           }}
-          onEditInWorkbench={() => openSiteEditor(commentSite)}
           onClose={() => { cancelRelatedSite(); setSitePreview(null); }}
           canToggleComments={siteCaps(commentSite).canEdit}
           onCommentsEnabledChange={(sid, enabled) => {
@@ -2544,10 +2598,6 @@ function TeamGroupsTree({
     setCreating(null);
   };
 
-  const itemStyle = (on: boolean): React.CSSProperties => (on
-    ? { background: 'rgba(212,175,55,0.18)', color: 'var(--accent-gold, #d4af37)' }
-    : { color: 'var(--text-muted)' });
-
   const row = (g: WebPageGroup) => {
     const on = activeGroupId === g.id;
     const acceptsDrop = canReceiveSiteDrop(g);
@@ -2563,7 +2613,7 @@ function TeamGroupsTree({
             if (e.key === 'Enter') void commitRename();
             if (e.key === 'Escape') setEditing(null);
           }}
-          className="w-full h-7 px-2 rounded-[6px] text-[12px] outline-none"
+          className="w-full h-7 px-2 rounded text-[12px] outline-none"
           style={{ background: 'var(--bg-input)', border: '1px solid rgba(212,175,55,0.5)', color: 'var(--text-primary)' }}
         />
       );
@@ -2577,14 +2627,14 @@ function TeamGroupsTree({
         onDoubleClick={() => { if (canEdit) setEditing({ id: g.id, value: g.name }); }}
         onKeyDown={(e) => { if (e.key === 'Enter') onSelect(on ? null : g.id); }}
         title={acceptsDrop ? (canEdit ? '双击重命名' : undefined) : '你在该受限分组是只读角色'}
-        className="web-folder-drop-target group/tree-item w-full h-7 px-2 rounded-[6px] text-[12px] flex items-center gap-1.5 cursor-pointer transition-colors hover-bg-soft"
+        className="web-folder-drop-target group/tree-item side-nav-item"
         data-dock-slot={acceptsDrop ? buildWebPageGroupSlot(g.id) : undefined}
         data-dock-mime={acceptsDrop ? WEB_PAGE_MIME : undefined}
         data-tour-id="webpages-group-drop-target"
-        style={itemStyle(on)}
+        data-active={on}
       >
-        <Folder size={11} className="shrink-0" />
-        <span className="flex-1 truncate" style={on ? undefined : { color: 'var(--text-primary)' }}>{g.name}</span>
+        <Folder size={14} aria-hidden />
+        <span className="flex-1 truncate">{g.name}</span>
         {g.visibility === 'restricted' && (
           <Lock size={9} className="shrink-0 opacity-70" aria-label="受限分组" />
         )}
@@ -2610,7 +2660,7 @@ function TeamGroupsTree({
             <X size={11} />
           </button>
         )}
-        <span className="web-folder-drop-target__count shrink-0 text-[10px] opacity-60">{counts.get(g.id) ?? 0}</span>
+        <span className="web-folder-drop-target__count side-nav-count">{counts.get(g.id) ?? 0}</span>
         <span className="web-folder-drop-target__hint">松开移入</span>
       </div>
     );
@@ -2618,8 +2668,8 @@ function TeamGroupsTree({
 
   const section = (kind: 'topic' | 'daily', label: string, items: WebPageGroup[]) => (
     <div className="space-y-0.5">
-      <div className="flex items-center justify-between h-6 px-2">
-        <span className="text-[11px] font-medium text-token-muted">{label}</span>
+      <div className="side-nav-heading">
+        <span>{label}</span>
         {canEdit && (
           <button
             type="button"
@@ -2643,7 +2693,7 @@ function TeamGroupsTree({
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder={kind === 'topic' ? '新专题名称，回车创建' : '新分类名称，回车创建'}
-          className="w-full h-7 px-2 rounded-[6px] text-[12px] outline-none"
+          className="w-full h-7 px-2 rounded text-[12px] outline-none"
           style={{ background: 'var(--bg-input)', border: '1px solid rgba(212,175,55,0.5)', color: 'var(--text-primary)' }}
           onBlur={() => { if (!name.trim()) setCreating(null); else void submitCreate(); }}
           onKeyDown={(e) => { if (e.key === 'Enter') void submitCreate(); if (e.key === 'Escape') setCreating(null); }}
@@ -2672,12 +2722,12 @@ function TeamGroupsTree({
         tabIndex={0}
         onClick={() => onSelect(null)}
         onKeyDown={(e) => { if (e.key === 'Enter') onSelect(null); }}
-        className="w-full h-7 px-2 rounded-[6px] text-[12px] flex items-center gap-1.5 cursor-pointer transition-colors hover-bg-soft"
-        style={itemStyle(activeGroupId === null)}
+        className="side-nav-item"
+        data-active={activeGroupId === null}
       >
-        <Grid3X3 size={11} className="shrink-0" />
-        <span className="flex-1" style={activeGroupId === null ? undefined : { color: 'var(--text-primary)' }}>全部</span>
-        <span className="shrink-0 text-[10px] opacity-60">{totalCount}</span>
+        <Grid3X3 size={14} aria-hidden />
+        <span className="flex-1">全部</span>
+        <span className="side-nav-count">{totalCount}</span>
       </div>
       {ungroupedCount > 0 && (
         <div
@@ -2685,15 +2735,14 @@ function TeamGroupsTree({
           tabIndex={0}
           onClick={() => onSelect(activeGroupId === UNGROUPED_ID ? null : UNGROUPED_ID)}
           onKeyDown={(e) => { if (e.key === 'Enter') onSelect(activeGroupId === UNGROUPED_ID ? null : UNGROUPED_ID); }}
-          className="w-full h-7 px-2 rounded-[6px] text-[12px] flex items-center gap-1.5 cursor-pointer transition-colors hover-bg-soft"
-          style={itemStyle(activeGroupId === UNGROUPED_ID)}
+          className="side-nav-item"
+          data-active={activeGroupId === UNGROUPED_ID}
         >
-          <FolderInput size={11} className="shrink-0" />
-          <span className="flex-1" style={activeGroupId === UNGROUPED_ID ? undefined : { color: 'var(--text-primary)' }}>未分组</span>
-          <span className="shrink-0 text-[10px] opacity-60">{ungroupedCount}</span>
+          <FolderInput size={14} aria-hidden />
+          <span className="flex-1">未分组</span>
+          <span className="side-nav-count">{ungroupedCount}</span>
         </div>
       )}
-      <div className="h-px" style={{ background: 'var(--border-default)' }} />
       {section('topic', '专题', groups.filter((g) => g.kind === 'topic'))}
       {section('daily', '分类', groups.filter((g) => g.kind === 'daily'))}
     </aside>
@@ -2757,8 +2806,8 @@ function CopyFromPersonalDialog({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.55)' }} onClick={onClose}>
-      <div className="rounded-[14px] w-full flex flex-col" style={{ maxWidth: 560, height: '70vh', maxHeight: '70vh', background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
+      <div className="rounded-3xl w-full flex flex-col" style={{ maxWidth: 560, height: '70vh', maxHeight: '70vh', background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
         <div className="shrink-0 px-5 h-[52px] flex items-center justify-between border-b border-token-subtle">
           <span className="text-[15px] font-semibold text-token-primary">从个人空间添加网页</span>
           <button type="button" onClick={onClose} className="text-token-muted"><X size={18} /></button>
@@ -2770,7 +2819,7 @@ function CopyFromPersonalDialog({
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               placeholder="搜索个人空间的网页…"
-              className="w-full h-8 pl-8 pr-2 rounded-[8px] text-[13px] outline-none bg-token-input border border-token-subtle text-token-primary"
+              className="w-full h-8 pl-8 pr-2 rounded-md text-[13px] outline-none bg-token-input border border-token-subtle text-token-primary"
             />
           </div>
           {groups.length > 0 && (
@@ -2778,7 +2827,7 @@ function CopyFromPersonalDialog({
               value={targetGroupId}
               onChange={(e) => setTargetGroupId(e.target.value)}
               title="副本归入的专题/分类（可选）"
-              className="h-8 px-2 rounded-[8px] text-[12px] outline-none bg-token-input border border-token-subtle text-token-primary"
+              className="h-8 px-2 rounded-md text-[12px] outline-none bg-token-input border border-token-subtle text-token-primary"
             >
               <option value="">不归入分组</option>
               {groups.map((g) => (
@@ -2802,7 +2851,7 @@ function CopyFromPersonalDialog({
             filtered.map((site) => {
               const copied = copiedIds.has(site.id);
               return (
-                <div key={site.id} className="flex items-center gap-3 px-3 py-2 rounded-[10px] bg-token-input border border-token-subtle">
+                <div key={site.id} className="flex items-center gap-3 px-3 py-2 rounded-lg bg-token-input border border-token-subtle">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-medium text-token-primary">{site.title}</p>
                     <p className="truncate text-[11px] text-token-muted">
@@ -2848,7 +2897,7 @@ function MoveSiteDialog({
       key={key}
       type="button"
       onClick={onClick}
-      className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[13px] text-left"
+      className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-[13px] text-left"
       style={on
         ? { background: 'rgba(212,175,55,0.16)', color: 'var(--text-primary)', border: '1px solid var(--accent-gold, #d4af37)' }
         : { background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
@@ -2858,8 +2907,8 @@ function MoveSiteDialog({
   );
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.55)' }} onClick={onClose}>
-      <div className="rounded-[14px] w-full flex flex-col" style={{ maxWidth: 420, maxHeight: '80vh', background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
+      <div className="rounded-3xl w-full flex flex-col" style={{ maxWidth: 420, maxHeight: '80vh', background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
         <div className="shrink-0 px-5 h-[52px] flex items-center justify-between border-b border-token-subtle">
           <span className="text-[15px] font-semibold truncate text-token-primary">移动「{site.title}」</span>
           <button type="button" onClick={onClose} className="text-token-muted"><X size={18} /></button>
@@ -2882,7 +2931,7 @@ function MoveSiteDialog({
             value={folder}
             onChange={(e) => setFolder(e.target.value)}
             placeholder="文件夹名（留空 = 不归档）"
-            className="w-full h-9 px-3 rounded-[8px] text-[13px] outline-none bg-token-input border border-token-subtle text-token-primary"
+            className="w-full h-9 px-3 rounded-md text-[13px] outline-none bg-token-input border border-token-subtle text-token-primary"
           />
         </div>
         <div className="shrink-0 flex justify-end gap-2 px-4 py-3 border-t border-token-subtle">
@@ -3023,8 +3072,8 @@ function TransferToLibraryDialog({ site, onClose }: { site: HostedSite; onClose:
               placeholder="输入条目标题（默认 = 站点标题）"
               className="h-9 w-full rounded-lg px-3 text-[13px] outline-none"
               style={{
-                background: 'var(--bg-sunken)',
-                border: '1px solid var(--border-default)',
+                background: 'var(--bg-secondary)',
+                border: '1px solid transparent',
                 color: 'var(--text-primary)',
               }}
             />
@@ -3055,8 +3104,8 @@ function TransferToLibraryDialog({ site, onClose }: { site: HostedSite; onClose:
                       onClick={() => handleTransfer(store)}
                       className="group/store flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors disabled:opacity-60"
                       style={{
-                        background: 'var(--bg-sunken)',
-                        border: '1px solid var(--border-default)',
+                        background: 'var(--bg-secondary)',
+                        border: '1px solid transparent',
                       }}
                     >
                       <Library size={18} className="text-token-accent" />
@@ -3093,71 +3142,12 @@ function TransferToLibraryDialog({ site, onClose }: { site: HostedSite; onClose:
 }
 
 
-type MoreAction = {
-  label: string;
-  icon: React.ReactNode;
-  onClick: (anchor: HTMLElement) => void;
-  danger?: boolean;
-  color?: string;
-} | null;
-
-function MoreActionsButton({ actions }: { actions: MoreAction[] }) {
-  const availableActions = actions.filter((action): action is NonNullable<MoreAction> => Boolean(action));
-  const anchorRef = useRef<HTMLButtonElement | null>(null);
-  const [open, setOpen] = useState(false);
-
-  if (availableActions.length === 0) return null;
-
-  return (
-    <>
-      <button
-        ref={anchorRef}
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen((v) => !v);
-        }}
-        className="inline-flex h-7 min-h-7 w-7 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-black/38 text-token-primary shadow-md backdrop-blur-md transition-colors hover:bg-black/58 max-sm:h-11 max-sm:min-h-11 max-sm:w-11 max-sm:min-w-11"
-        title="更多设置"
-        aria-label="更多设置"
-        data-no-drag
-      >
-        <MoreHorizontal size={13} />
-      </button>
-      {open && (
-        <AnchoredMenu
-          open={open}
-          onClose={() => setOpen(false)}
-          anchorRef={anchorRef}
-          minWidth={184}
-          align="left"
-          style={{ padding: 6 }}
-        >
-          {availableActions.map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              className="flex h-8 min-h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-xs font-medium transition-colors hover-bg-soft max-sm:h-11 max-sm:min-h-11"
-              style={{ color: action.color ?? (action.danger ? '#fecaca' : 'var(--text-secondary)') }}
-              onClick={() => {
-                setOpen(false);
-                if (anchorRef.current) action.onClick(anchorRef.current);
-              }}
-            >
-              <span className="inline-flex w-4 shrink-0 items-center justify-center">{action.icon}</span>
-              <span className="truncate">{action.label}</span>
-            </button>
-          ))}
-        </AnchoredMenu>
-      )}
-    </>
-  );
-}
-
 // ─── List View ───
 
-export function SiteListItem({ site, pauseLivePreview, selected, selectionMode = false, shared, caps, activity, traffic, relatedSummary, onNavigateRelated, onVisit, onSelect, onEdit, onDelete, onShare, onQrCode, onTogglePublic, onComments, onAskConfig, onAiEdit }: {
+export function SiteListItem({ site, showFolder = false, pauseLivePreview, selected, selectionMode = false, shared, caps, activity, traffic, relatedSummary, onNavigateRelated, onVisit, onSelect, onEdit, onDelete, onShare, onQrCode, onTogglePublic, onComments, onAskConfig, onAiEdit, onGenerateVideo, videoJob }: {
   site: HostedSite;
+  /** 没有按文件夹分组时，第二行补上文件夹；已经按它分组就不重复 */
+  showFolder?: boolean;
   pauseLivePreview?: boolean;
   selected: boolean;
   selectionMode?: boolean;
@@ -3179,17 +3169,26 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
   /** 提问设置抽屉；仅 canEdit 时传入 */
   onAskConfig?: () => void;
   onAiEdit?: () => void;
+  onGenerateVideo?: () => void;
+  videoJob?: QcSourceVideoJob;
 }) {
   const c = caps ?? { canEdit: true, canDelete: true, canShare: true, canSetVisibility: true };
   const [relatedMenuAnchor, setRelatedMenuAnchor] = useState<HTMLElement | null>(null);
   const closeRelatedMenu = useCallback(() => setRelatedMenuAnchor(null), []);
-  const canDrag = canDragSiteCard(c);
+  // 手机没有投放面板，行也不该截走触摸：否则按住一行就滑不动列表
+  const phone = useIsMobile();
+  const canDrag = !phone && canDragSiteCard(c);
   const isPublic = site.visibility === 'public';
+  const shareState = isPublic ? 'public' : shared ? 'shared' : 'none';
+  const shareLabel = isPublic ? '已公开' : shared ? '已分享' : '未分享';
+  const shareTitle = isPublic && shared ? '已发布到公开页，另有有效的分享链接' : isPublic ? '已发布到公开页' : shared ? '有有效的分享链接' : '还没有分享';
+  const editCount = activity?.editCount ?? 0;
+  const video = site.isCodeVideo === true || site.wrappedAssetType === 'video';
+  const videoBusy = Boolean(videoJob && ['queued', 'running', 'trial-ready'].includes(videoJob.status));
   const { onPointerDown } = useDockDrag({
     mime: WEB_PAGE_MIME,
     id: site.id,
     label: site.title,
-    icon: 'WEB',
   });
   // 访问地址与 SiteCard 网格视图一致：统一走 /s/wp/{token}，避免列表/网格切换得到不同 URL
   const handleVisit = () => {
@@ -3204,993 +3203,107 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
   };
   return (
     <div
-      className={`group @container flex items-center gap-3 px-3 py-2 rounded-md touch-none transition-colors hover:bg-[var(--bg-hover,rgba(255,255,255,0.04))] ${selectionMode ? 'cursor-crosshair' : canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'}`}
+      className={`site-list__row ${phone ? '' : 'touch-none'} ${selectionMode ? 'cursor-crosshair' : canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'}`}
       data-hosted-site-id={site.id}
       data-selected={selected}
       data-dock-draggable={!selectionMode && canDrag ? 'true' : 'false'}
-      style={{
-        background: selected ? 'rgba(99,102,241,0.10)' : 'transparent',
-      }}
       onPointerDown={!selectionMode && canDrag ? onPointerDown : undefined}
     >
-      <input
-        type="checkbox"
-        data-site-select
-        aria-label={selected ? '取消选择' : '选择'}
-        checked={selected}
-        onChange={onSelect}
-        className="shrink-0"
-        style={{ accentColor: 'var(--accent-primary)' }}
-      />
+      <label className="site-list__pick" data-no-drag>
+        <input
+          type="checkbox"
+          data-site-select
+          aria-label={selected ? '取消选择' : '选择'}
+          checked={selected}
+          onChange={onSelect}
+          className="site-list__check"
+        />
+      </label>
 
-      {site.coverImageUrl ? (
-        <img src={site.coverImageUrl} alt="" className="shrink-0 w-8 h-8 rounded object-cover" />
-      ) : isPdfSite(site) ? (
-        <PdfThumbnail className="shrink-0 w-8 h-8 rounded overflow-hidden" compact />
-      ) : (
-        <div className="shrink-0 w-8 h-8 rounded overflow-hidden" style={{ background: 'var(--bg-sunken)' }}>
-          <SitePreview site={site} url={site.siteUrl} className="w-full h-full" paused={pauseLivePreview} />
-        </div>
-      )}
+      <div className="site-list__thumb" data-video={video ? '' : undefined} aria-hidden>
+        {site.coverImageUrl ? (
+          <img src={site.coverImageUrl} alt="" />
+        ) : isPdfSite(site) ? (
+          <PdfThumbnail compact />
+        ) : (
+          <SitePreview site={site} url={site.siteUrl} paused={pauseLivePreview} decorative />
+        )}
+      </div>
 
-      {/* 徽标与文件字段分档展开，避免在临界宽度同时抢占标题空间。 */}
-      <div className="flex flex-1 min-w-0 items-center gap-3">
-        <div className="flex flex-1 min-w-0 items-center gap-2">
-          {shared && (
-            <span
-              className="hidden shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium @[900px]:inline-flex"
-              style={{ color: 'var(--semantic-success-text)', background: 'var(--semantic-success-soft)' }}
-              title="已分享"
-            >
-              <Link2 size={10} /> 已分享
-            </span>
-          )}
-          <span
-            className="text-sm font-medium truncate cursor-pointer hover:underline"
-            title={site.title}
-            style={{ color: 'var(--text-primary)' }}
-            onClick={handleVisit}
-          >
-            {site.title}
-          </span>
+      <div className="site-list__name">
+        <div className="site-list__name-line">
+          {/* 不用 button：拖拽把手会跳过按钮，按住标题就拖不动整行了 */}
+          <span role="link" tabIndex={0} className="site-list__title cursor-pointer" title={site.title} onClick={handleVisit}
+            onKeyDown={event => { if (event.key === 'Enter') handleVisit(); }}>{site.title}</span>
           <SiteNewBadge activity={activity} />
           <RelatedDocumentsBar siteId={site.id} siteTitle={site.title} collectionNavigation variant="badge" summary={relatedSummary}
             menuAnchor={relatedMenuAnchor} onMenuClose={closeRelatedMenu}
             onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
-          {site.sourceType !== 'upload' && (
-            <Badge className="hidden shrink-0 whitespace-nowrap @[768px]:inline-flex" variant={site.sourceType === 'workflow' ? 'subtle' : site.sourceType === 'api' ? 'warning' : 'subtle'}>
-              {siteSourceLabel(site.sourceType)}
-            </Badge>
-          )}
-          {isPublic && (
-            <span
-              className="hidden shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium @[1100px]:inline-flex"
-              style={{ background: 'var(--semantic-success-soft)', color: 'var(--semantic-success-text)', border: '1px solid var(--semantic-success-border)' }}
-              title="已公开"
-            >
-              <Globe size={10} /> 公开
-            </span>
+          {/* 和卡片上一样：关联里有视频就单独给一个「视频」标 */}
+          {relatedSummary?.video && !site.isCodeVideo && site.wrappedAssetType !== 'video' && onNavigateRelated && (
+            <button type="button" className="site-list__video-pin" data-site-card-video
+              title={`看视频：${relatedSummary.video.title}`} aria-label={`看视频：${relatedSummary.video.title}`}
+              onClick={() => onNavigateRelated(relatedSummary.video!.id)}><Play size={10} fill="currentColor" />视频</button>
           )}
         </div>
-        <div className="hidden shrink-0 items-center gap-3 whitespace-nowrap text-xs text-token-muted @[640px]:flex">
-          <span className="hidden @[900px]:inline">{site.files.length} 个文件</span>
-          <SiteEditCount activity={activity} />
-          <span className="w-16 text-right">{fmtSize(site.totalSize)}</span>
-          <span className="hidden w-28 truncate @[1280px]:inline" title={site.entryFile}>{site.entryFile}</span>
+        <div className="site-list__meta">
+          {videoJob && <span><QuickVideoJobLink job={videoJob} from="web-pages" className="site-list__video" /></span>}
+          <span className="site-list__meta-phone">{formatListDate(site.createdAt)}</span>
+          {shareState !== 'none' && <span className="site-list__meta-narrow" data-state={shareState}>{shareLabel}</span>}
+          <span>{siteSourceLabel(site.sourceType)}</span>
+          {showFolder && site.folder && <span>{site.folder}</span>}
+          {site.files.length > 1 && <span>{site.files.length} 个文件</span>}
+          {editCount > 0 && <span title="成功发布的内容修改次数，含版本回退">改过 {editCount} 次</span>}
         </div>
       </div>
 
-      <div className="hidden items-center gap-3 whitespace-nowrap text-xs shrink-0 text-token-muted @[480px]:flex">
-        {site.folder && <span className="hidden w-28 items-center gap-1 @[1100px]:flex" title={site.folder}><FolderOpen size={12} className="shrink-0" /> <span className="truncate">{site.folder}</span></span>}
-        <span className="hidden w-12 items-center justify-end gap-1 @[640px]:flex" title="全部访问，含作者；每30分钟时段去重"><Eye size={12} /> {traffic?.all.visits ?? '—'}</span>
-        <span className="w-20 text-right">{relativeTime(site.createdAt)}</span>
-      </div>
+      <span className="site-list__share site-list__col-share" data-state={shareState} title={shareTitle}>
+        {shareState === 'none' ? <span aria-label="未分享">—</span> : <>{isPublic ? <Globe size={12} /> : <Link2 size={12} />}{shareLabel}</>}
+      </span>
+      <span className="site-list__num site-list__col-visits" title="全部访问，含作者；每 30 分钟时段去重">{traffic?.all.visits ?? '—'}</span>
+      <span className="site-list__num site-list__col-size">{fmtSize(site.totalSize)}</span>
+      <time className="site-list__num site-list__col-time" dateTime={site.createdAt} title={`创建于 ${fmtDate(site.createdAt)}`}>{formatListDate(site.createdAt)}</time>
 
-      <div className="flex items-center gap-1 shrink-0">
-        <button onClick={handleVisit} className="p-1 rounded hover:bg-[var(--bg-hover)]" title="打开" aria-label="打开">
-          <ExternalLink size={14} className="text-token-muted" />
-        </button>
-        {c.canShare && (
-          <button
-            onClick={(e) => onShare(e.currentTarget)}
-            className="p-1 rounded hover:bg-[var(--bg-hover)]"
-            title={shared ? '已分享' : '分享'}
-            aria-label={shared ? '已分享' : '分享'}
-          >
-            {shared
-              ? <Link2 size={14} style={{ color: 'var(--semantic-success-text)' }} />
-              : <Share2 size={14} className="text-token-muted" />}
+      <div className="site-list__actions">
+        <div className="site-list__quick">
+          <button type="button" onClick={handleVisit} className="site-list__action" title="打开" aria-label="打开">
+            <ExternalLink size={14} />
           </button>
-        )}
-        {c.canEdit && (
-          <button onClick={onEdit} className="p-1 rounded hover:bg-[var(--bg-hover)]" title="编辑" aria-label="编辑">
-            <Edit3 size={14} className="text-token-muted" />
-          </button>
-        )}
-        <MoreActionsButton
-          actions={[
-            !relatedSummary?.count ? { label: '关联与合集', icon: <FolderOpen size={13} />, onClick: setRelatedMenuAnchor } : null,
-            c.canEdit && onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: onAiEdit } : null,
+          {c.canShare && (
+            <button type="button" onClick={(e) => onShare(e.currentTarget)} className="site-list__action"
+              title={shared ? '管理分享' : '分享'} aria-label={shared ? '管理分享' : '分享'}>
+              <Share2 size={14} />
+            </button>
+          )}
+          {c.canEdit && (
+            <button type="button" onClick={onEdit} className="site-list__action" title="编辑信息" aria-label="编辑信息">
+              <Edit3 size={14} />
+            </button>
+          )}
+        </div>
+        <CardMoreButton
+          triggerClassName="site-list__action"
+          actions={([] as (CardMoreAction | null)[]).concat([
+            // 手机和窄屏行里只留「更多」，所以分享和编辑在菜单里也有一份；打开点标题。分组与卡片菜单一致
+            c.canShare ? { label: shared ? '管理分享' : '分享', icon: <Share2 size={13} />, onClick: onShare } : null,
+            c.canEdit ? { label: '编辑信息', icon: <Edit3 size={13} />, onClick: onEdit } : null,
             { label: '二维码', icon: <QrCode size={13} />, onClick: onQrCode },
+            c.canEdit && onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: onAiEdit, group: 'ai' } : null,
+            onGenerateVideo ? { label: videoBusy ? quickVideoJobLabel(videoJob!) : '生成视频', icon: <Video size={13} />,
+              disabled: videoBusy, onClick: onGenerateVideo, group: 'ai' } : null,
             c.canSetVisibility
               ? isPublic
-                ? { label: '取消公开', icon: <Lock size={13} />, onClick: onTogglePublic, color: '#fca5a5' }
-                : { label: '发布到公开页', icon: <Globe size={13} />, onClick: onTogglePublic, color: 'var(--semantic-success-text)' }
+                ? { label: '取消公开', icon: <Lock size={13} />, onClick: onTogglePublic, group: 'share' }
+                : { label: '发布到公开页', icon: <Globe size={13} />, onClick: onTogglePublic, group: 'share' }
               : null,
-            onComments
-              ? { label: '评论管理', icon: <MessageSquare size={13} />, onClick: onComments }
-              : null,
-            onAskConfig
-              ? { label: '提问设置', icon: <MessageCircleQuestion size={13} />, onClick: onAskConfig }
-              : null,
-            c.canDelete
-              ? { label: '删除', icon: <Trash2 size={13} />, onClick: onDelete, danger: true }
-              : null,
-          ]}
+            onComments ? { label: '评论管理', icon: <MessageSquare size={13} />, onClick: onComments, group: 'share' } : null,
+            onAskConfig ? { label: '提问设置', icon: <MessageCircleQuestion size={13} />, onClick: onAskConfig, group: 'share' } : null,
+            !relatedSummary?.count ? { label: '关联与合集', icon: <FolderOpen size={13} />, onClick: setRelatedMenuAnchor, group: 'organize' } : null,
+            c.canDelete ? { label: '删除', icon: <Trash2 size={13} />, onClick: onDelete, danger: true } : null,
+          ]).filter((action): action is CardMoreAction => Boolean(action))}
         />
       </div>
     </div>
-  );
-}
-
-// ─── Upload / Edit Dialog ───
-
-function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initialFile, onGenerate }: {
-  item: HostedSite | null;
-  folders: string[];
-  onClose: () => void;
-  /** keepOpen=true 时页面只跑副作用、不关窗（新建成功后停在完成态） */
-  onSaved: (saved?: HostedSite, isCreate?: boolean, keepOpen?: boolean) => void;
-  /** 完成态「立即分享」：关掉本窗，直接拉起分享弹窗 */
-  onShareSite: (siteId: string) => void;
-  initialFile?: File | null;
-  onGenerate: () => void;
-}) {
-  const isEdit = !!item;
-  const [title, setTitle] = useState(item?.title ?? '');
-  const [description, setDescription] = useState(item?.description ?? '');
-  /** 已确认的标签（chips）；tagInput 只是还没回车的那一个 */
-  const [tags, setTags] = useState<string[]>(item?.tags ?? []);
-  const [tagInput, setTagInput] = useState('');
-  const [folder, setFolder] = useState(item?.folder ?? '');
-  const [file, setFile] = useState<File | null>(initialFile ?? null);
-  const [saving, setSaving] = useState(false);
-  const zipFile = file?.name.toLowerCase().endsWith('.zip') ? file : null;
-  const [zipEntryChoice, setZipEntryChoice] = useState<ZipEntryChoice>({ mode: 'auto' });
-  const missingManualEntry = !!zipFile && zipEntryChoice.mode === 'manual' && zipEntryChoice.entryIndex === null;
-  const chooseFile = (next: File) => {
-    if (saving) return;
-    setZipEntryChoice({ mode: 'auto' });
-    setFile(next);
-  };
-  // 用户是否亲自编辑过标题；编辑过则不再自动同步文件名
-  const titleEditedRef = useRef(false);
-  // 新增上传场景下，文件类型为 .md/.markdown 时把"文件名（去扩展名）"作为默认标题
-  useEffect(() => {
-    if (isEdit) return;
-    if (titleEditedRef.current) return;
-    if (!file) return;
-    const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-    if (ext !== '.md' && ext !== '.markdown') return;
-    const stem = file.name.slice(0, file.name.lastIndexOf('.')) || file.name;
-    setTitle(stem);
-  }, [file, isEdit]);
-  const [dragOver, setDragOver] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // ── 上传中 / 完成态（设计稿屏 3 的另外两态）──
-  // 上传是这个弹窗里唯一会让用户干等的动作，500MB 的包能等好几分钟；
-  // 之前只有一个「处理中...」的按钮文字，屏幕上没有任何东西在动。
-  const [sent, setSent] = useState<{ loaded: number; total: number }>({ loaded: 0, total: 0 });
-  const [elapsed, setElapsed] = useState(0);
-  /** 服务端解包进度（旁路轮询回来的真实帧）；拿不到就保持 null，前端据此退回诚实说法 */
-  const [unpack, setUnpack] = useState<UnpackFrame | null>(null);
-  const startedAtRef = useRef(0);
-  /** 本次上传的标识；随表单发给后端，后端据它记进度 */
-  const uploadIdRef = useRef<string>('');
-  /** 在飞的 XHR，用户点「中止」时 abort 它 */
-  const xhrRef = useRef<XMLHttpRequest | null>(null);
-  // 重传走 fetch（FormData 不能过 apiRequest），拿不到 XHR，中止只能靠这个
-  const abortRef = useRef<AbortController | null>(null);
-  // 用户点了「转到后台」→ 本窗关掉但 XHR 不中断，完成后由页面 toast + 刷新兜底
-  const backgroundedRef = useRef(false);
-  const [created, setCreated] = useState<HostedSite | null>(null);
-  const [createdAskState, setCreatedAskState] = useState<'loading' | 'enabled' | 'disabled' | 'unknown'>('loading');
-  const [optimization, setOptimization] = useState<HostedSiteOptimizationReviewResult | null>(null);
-  const [optimizationPreview, setOptimizationPreview] = useState<HostedSiteOptimizationPreviewResult | null>(null);
-  const [optimizationBusy, setOptimizationBusy] = useState<'preview' | 'original' | 'optimized' | null>(null);
-  const [optimizationStage, setOptimizationStage] = useState('');
-  const resumeCheckedRef = useRef(false);
-
-  useEffect(() => {
-    if (!saving) return;
-    const t = setInterval(() => setElapsed(Date.now() - startedAtRef.current), 400);
-    return () => clearInterval(t);
-  }, [saving]);
-
-  // 解包进度旁路轮询。1s 一次：解包是秒级过程，再密就是白打请求。
-  // 拿不到（Redis 不可用 / 还没开始 / 单文件站没有解包这一步）就一直是 null，
-  // buildUploadProgress 会退回「这一步没有进度可报」，不会编一个数出来。
-  useEffect(() => {
-    if (!saving || !uploadIdRef.current) return;
-    let alive = true;
-    const tick = async () => {
-      const res = await getUploadProgress(uploadIdRef.current);
-      if (!alive) return;
-      if (res.success && !res.data.pending) setUnpack(res.data);
-    };
-    void tick();
-    const t = setInterval(() => { void tick(); }, 1000);
-    return () => { alive = false; clearInterval(t); };
-  }, [saving]);
-
-  const progress = buildUploadProgress(sent.loaded, sent.total, elapsed, unpack);
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDragOver(false);
-    const f = e.dataTransfer.files[0];
-    if (f) chooseFile(f);
-  };
-
-  const finishSavedSite = useCallback((saved: HostedSite) => {
-    if (backgroundedRef.current) {
-      toast.success('后台上传完成', `「${saved.title || file?.name || saved.entryFile}」已进入网页库`);
-      onSaved(saved, !isEdit);
-      return;
-    }
-    if (isEdit) {
-      onSaved(saved, false);
-      return;
-    }
-    setCreatedAskState('loading');
-    setCreated(saved);
-    void getSiteAskConfig(saved.id).then((res) => {
-      if (!res.success || !res.data) {
-        setCreatedAskState('unknown');
-        return;
-      }
-      setCreatedAskState(res.data.enabled ? 'enabled' : 'disabled');
-    }).catch(() => setCreatedAskState('unknown'));
-    onSaved(saved, true, true);
-  }, [file?.name, isEdit, onSaved]);
-
-  const finishRestoredSite = useRef(finishSavedSite);
-  useLayoutEffect(() => { finishRestoredSite.current = finishSavedSite; }, [finishSavedSite]);
-
-  useEffect(() => {
-    if (resumeCheckedRef.current || initialFile) return;
-    const controller = new AbortController();
-    let active = true;
-    const resume = async () => {
-      const pending = await resumePendingSiteOptimization({
-        signal: controller.signal,
-        targetSiteId: item?.id,
-        onStage: stage => { if (active) setOptimizationStage(stage); },
-      });
-      if (!active || !pending) return;
-      if (!pending.success) {
-        if (pending.error?.code !== 'ABORTED')
-          toast.error('恢复上传任务失败', pending.error?.message || '可以重新选择文件上传');
-        return;
-      }
-      if (pending.data.outcome === 'optimization-recommended') {
-        setOptimization(pending.data);
-      } else if (pending.data.site) {
-        finishRestoredSite.current(pending.data.site);
-      }
-    };
-    setSaving(true);
-    setOptimizationStage('正在恢复上次文件检查');
-    startedAtRef.current = Date.now();
-    void resume().finally(() => {
-      if (!active) return;
-      resumeCheckedRef.current = true;
-      setSaving(false);
-    });
-    return () => { active = false; controller.abort(); };
-  }, [initialFile, item?.id]);
-
-  const discardOptimization = async () => {
-    const sessionId = optimization?.sessionId;
-    setOptimization(null);
-    setOptimizationPreview(null);
-    setOptimizationBusy(null);
-    if (sessionId) await cancelSiteOptimization(sessionId);
-  };
-
-  const closeDialog = () => {
-    if (saving && file?.name.toLowerCase().endsWith('.zip')) {
-      toast.info('正在检查 ZIP', '请先等待检查完成，或点击“中止”后再关闭。');
-      return;
-    }
-    if (optimization?.sessionId) void cancelSiteOptimization(optimization.sessionId);
-    onClose();
-  };
-
-  const prepareOptimization = async () => {
-    if (!optimization?.sessionId) return;
-    setOptimizationBusy('preview');
-    try {
-      const res = await prepareSiteOptimizationPreview(optimization.sessionId);
-      if (!res.success) {
-        toast.error('生成优化预览失败', res.error?.message || '原文件仍未保存，请稍后重试');
-        return;
-      }
-      setOptimizationPreview(res.data);
-    } catch (error) {
-      toast.error('生成优化预览失败', error instanceof Error ? error.message : '原文件仍未保存，请稍后重试');
-    } finally {
-      setOptimizationBusy(null);
-    }
-  };
-
-  const confirmOptimization = async (variant: 'original' | 'optimized') => {
-    if (!optimization?.sessionId) return;
-    setOptimizationBusy(variant);
-    try {
-      const res = await confirmSiteOptimization(optimization.sessionId, variant);
-      if (!res.success) {
-        toast.error('保存失败', res.error?.message || '临时版本仍保留，可以重新尝试');
-        return;
-      }
-      setOptimization(null);
-      setOptimizationPreview(null);
-      finishSavedSite(res.data);
-    } catch (error) {
-      toast.error('保存失败', error instanceof Error ? error.message : '临时版本仍保留，可以重新尝试');
-    } finally {
-      setOptimizationBusy(null);
-    }
-  };
-
-  const handleSave = async () => {
-    if (!isEdit && !file) return;
-    const sizeError = file ? getWebHostingUploadError(file) : null;
-    if (sizeError) {
-      toast.error('文件过大或为空', sizeError);
-      return;
-    }
-    if (missingManualEntry) return;
-    // 打完字直接点「开始上传」是常态，没回车的那一个也算数，别静默丢掉
-    const pendingTag = tagInput.trim();
-    const effectiveTags = pendingTag && !tags.includes(pendingTag) ? [...tags, pendingTag] : tags;
-
-    startedAtRef.current = Date.now();
-    setElapsed(0);
-    setSent({ loaded: 0, total: file?.size ?? 0 });
-    setUnpack(null);
-    setOptimizationStage('');
-    uploadIdRef.current = crypto.randomUUID();
-    abortRef.current = new AbortController();
-    setSaving(true);
-
-    try {
-      const isZip = file?.name.toLowerCase().endsWith('.zip') ?? false;
-      if (file && isZip) {
-        const reviewed = await reviewSiteZip({
-          file,
-          ...getZipEntrySelection(zipEntryChoice),
-          title: title.trim() || undefined,
-          description: description.trim() || undefined,
-          folder: folder.trim() || undefined,
-          tags: effectiveTags.length > 0 ? effectiveTags.join(',') : undefined,
-          targetSiteId: isEdit ? item.id : undefined,
-          uploadId: uploadIdRef.current,
-          onProgress: (loaded, total) => setSent({ loaded, total }),
-          onStart: (xhr) => { xhrRef.current = xhr; },
-          onStage: setOptimizationStage,
-          signal: abortRef.current.signal,
-        });
-        if (!reviewed.success) {
-          if (reviewed.error?.code !== 'ABORTED') {
-            toast.error('上传检查失败', reviewed.error?.message || '请稍后重试');
-          } else {
-            toast.info('已停止等待', '如果文件已经全部送达，干净的 ZIP 仍可能完成保存；稍后刷新列表确认即可。');
-          }
-          return;
-        }
-        if (reviewed.data.outcome === 'optimization-recommended') {
-          setOptimization(reviewed.data);
-          return;
-        }
-        if (!reviewed.data.site) {
-          toast.error('保存失败', '服务端没有返回已保存的站点，请重新上传');
-          return;
-        }
-        finishSavedSite(reviewed.data.site);
-        return;
-      }
-
-      if (isEdit) {
-        if (file) {
-          // Reupload
-          const res = await reuploadSite(
-            item.id, file, uploadIdRef.current, abortRef.current.signal);
-          if (!res.success) {
-            // 用户自己按的中止不是故障，不弹红字；也不能继续往下走去改元信息，
-            // 否则「已中止」之后站点还是被换掉了。
-            //
-            // 但也不能让他以为「点了中止 = 这次替换没发生」。中止掐断的是浏览器这一端的
-            // 传输：字节还没传完时它确实会让这次替换落空；可要是整个包已经送达、服务端
-            // 正在解包，那边会照常做完——本仓库的 server-authority 规则明令写库不许跟着
-            // 客户端断开走。所以这里如实说清「停的是这一端」，让他自己去核站点内容，
-            // 而不是拿一声不响的关闭暗示它没发生。
-            if (res.error?.code !== 'ABORTED') {
-              toast.error('重新上传失败', res.error?.message || '请稍后重试');
-            } else {
-              toast.info('已停止上传',
-                '如果文件已经全部送达，服务端可能仍会把这次替换做完。稍后刷新看一眼站点内容再决定要不要重传。');
-            }
-            return;
-          }
-        }
-        // Update metadata
-        const res = await updateSite(item.id, {
-          title: title.trim() || undefined,
-          description: description.trim() || undefined,
-          tags: effectiveTags,
-          folder: folder.trim() || undefined,
-        });
-        if (!res.success) {
-          toast.error('保存失败', res.error?.message || '请稍后重试');
-          return;
-        }
-        onSaved(res.data, /*isCreate*/ false);
-      } else {
-        const res = await uploadSite({
-          file: file!,
-          title: title.trim() || undefined,
-          description: description.trim() || undefined,
-          folder: folder.trim() || undefined,
-          tags: effectiveTags.length > 0 ? effectiveTags.join(',') : undefined,
-          onProgress: (loaded, total) => setSent({ loaded, total }),
-          uploadId: uploadIdRef.current,
-          onStart: (xhr) => { xhrRef.current = xhr; },
-        });
-        if (!res.success) {
-          // 用户自己点的中止不是错误，不弹红条
-          if (res.error?.code !== 'ABORTED') toast.error('上传失败', res.error?.message || '请稍后重试');
-          return;
-        }
-        finishSavedSite(res.data);
-      }
-    } catch (error) {
-      toast.error(isEdit ? '保存失败' : '上传失败', error instanceof Error ? error.message : '网络异常，请稍后重试');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const inputStyle = {
-    background: 'var(--bg-sunken)',
-    color: 'var(--text-primary)',
-    border: '1px solid var(--border-default)',
-  };
-
-  return (
-    <Dialog
-      open={true}
-      onOpenChange={v => { if (!v) closeDialog(); }}
-      title={created ? '上传完成' : optimizationPreview ? '查看优化效果' : optimization ? '发现可安全精简的内容' : isEdit ? '编辑站点' : '上传站点'}
-      content={
-        created ? (
-          /* ── 完成态：给可打开的地址 + 三个下一步，而不是关窗让用户自己去列表里找 ── */
-          <div className="flex flex-col gap-4">
-            <div
-              className="flex items-start gap-2.5 rounded-xl p-3"
-              style={{ background: 'rgba(34,197,94,0.10)', border: '1px solid rgba(34,197,94,0.28)' }}
-            >
-              <Check size={16} className="mt-0.5 shrink-0" style={{ color: 'var(--accent-fg-emerald)' }} />
-              <div className="min-w-0">
-                <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-emerald)' }}>
-                  「{created.title || created.entryFile}」已经可以打开了
-                </div>
-                <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  入口 {created.entryFile}{' · '}用时 {fmtDuration(elapsed)}
-                </div>
-              </div>
-            </div>
-
-            {/* 产物预览：让用户当场确认「传上去的确实是这一份」，
-                而不是只看到一个地址就要相信它 */}
-            <div className="overflow-hidden rounded-xl" style={{ border: '1px solid var(--border-subtle)' }}>
-              <div className="px-3 py-1.5 text-[11px]" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }}>
-                构建产物预览
-              </div>
-              <div style={{ height: 132, background: 'var(--bg-card)' }}>
-                <SitePreview site={created} url={created.siteUrl} className="h-full w-full" />
-              </div>
-              <div className="px-3 py-2" style={{ background: 'var(--bg-card)', borderTop: '1px solid var(--border-faint)' }}>
-                <div className="truncate text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                  {created.title || created.entryFile}
-                </div>
-                <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  {SITE_FORM_REGISTRY[resolveSiteForm(created)].label} · {created.files.length.toLocaleString()} 文件 · {fmtSize(created.totalSize)}
-                </div>
-              </div>
-            </div>
-
-            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>可打开的地址</div>
-            <div className="-mt-2 flex items-center gap-2">
-              <input
-                type="text"
-                value={toOpenableUrl(created.siteUrl, window.location.origin)}
-                readOnly
-                className="flex-1 px-3 py-2 rounded-lg text-sm outline-none font-mono"
-                style={inputStyle}
-              />
-              <Button size="sm" variant="secondary" onClick={() => {
-                navigator.clipboard.writeText(toOpenableUrl(created.siteUrl, window.location.origin));
-                toast.success('地址已复制');
-              }}>
-                <Copy size={14} />
-              </Button>
-            </div>
-
-            {/* 提问的默认态要在这里说清楚：系统临时默认关闭；用户可以在全局设置里改
-                自己的默认，也可以在站点的提问设置里单独覆盖。 */}
-            <div
-              className="flex items-start gap-2.5 rounded-xl p-3 text-xs leading-relaxed"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
-            >
-              <MessageCircleQuestion size={14} className="mt-0.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
-              {isAskSupported(created) ? (
-                <span>
-                  {createdAskState === 'loading' && <><MapSpinner size={12} className="mr-1" />正在确认这个站点的提问设置。</>}
-                  {createdAskState === 'enabled' && <>按照你的设置，这个站点的「向我提问」<span style={{ color: 'var(--text-primary)' }}>当前已打开</span>。</>}
-                  {createdAskState === 'disabled' && <>按照你的设置，这个站点的「向我提问」<span style={{ color: 'var(--text-primary)' }}>当前已关闭</span>。</>}
-                  {createdAskState === 'unknown' && <>暂时无法确认这个站点当前是否开放提问。</>}
-                  {' '}你可以在<span style={{ color: 'var(--text-primary)' }}>设置 → 网页托管</span>里修改个人全局默认，
-                  或在卡片菜单的<span style={{ color: 'var(--text-primary)' }}>「提问设置」</span>里单独覆盖这个站点。
-                </span>
-              ) : (
-                <span>
-                  这个站点是{SITE_FORM_REGISTRY[resolveSiteForm(created)].label}，当前没有可供提问的正文，
-                  <span style={{ color: 'var(--text-primary)' }}>不支持提问</span>
-                  ，访客不会看到提问入口，也不会产生模型消耗。
-                </span>
-              )}
-            </div>
-
-            {/* 主次分明：立即分享是满宽主按钮，另两个是次操作。
-                三个平级按钮等于没有推荐动作，用户还得自己想先点哪个 */}
-            <Button
-              onClick={() => onShareSite(created.id)}
-              style={{ width: '100%', justifyContent: 'center' }}
-            >
-              <Share2 size={14} className="mr-1" />立即分享
-            </Button>
-            <div className="grid grid-cols-2 gap-2">
-              <Button variant="secondary" style={{ justifyContent: 'center' }} onClick={() => window.open(created.siteUrl, '_blank', 'noopener')}>
-                <ExternalLink size={14} className="mr-1" />打开站点
-              </Button>
-              <Button variant="secondary" style={{ justifyContent: 'center' }} onClick={() => {
-                // 再传一个：清空表单回到待选态，省掉「关窗 → 再点上传」两步
-                setCreated(null);
-                setCreatedAskState('loading');
-                setFile(null);
-                setTitle('');
-                setDescription('');
-                setTags([]);
-                setTagInput('');
-                setUnpack(null);
-                titleEditedRef.current = false;
-                setSent({ loaded: 0, total: 0 });
-                setElapsed(0);
-              }}>
-                <Upload size={14} className="mr-1" />再传一个
-              </Button>
-            </div>
-          </div>
-        ) : optimizationPreview ? (
-          <div className="flex min-h-0 flex-col gap-4" style={{ maxHeight: '72vh' }}>
-            <div
-              className="flex items-start gap-2.5 rounded-xl p-3 text-xs leading-relaxed"
-              style={{ background: 'var(--semantic-success-soft)', border: '1px solid var(--semantic-success-border)', color: 'var(--text-secondary)' }}
-            >
-              <Check size={15} className="mt-0.5 shrink-0" style={{ color: 'var(--accent-fg-emerald)' }} />
-              <div>
-                <div className="font-medium" style={{ color: 'var(--text-primary)' }}>优化版本已经生成，但还没有保存</div>
-                <div className="mt-0.5">请在下面检查页面、交互和关键数据；确认无误后再保存。</div>
-              </div>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-hidden rounded-xl" style={{ minHeight: 300, border: '1px solid var(--border-default)', background: 'var(--bg-card)' }}>
-              <iframe
-                title="优化版本预览"
-                src={optimizationPreview.previewUrl}
-                sandbox={DIRECT_PREVIEW_SANDBOX}
-                className="h-full w-full border-0"
-              />
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-lg px-2 py-2" style={{ background: 'var(--bg-input)' }}>
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>原文件</div>
-                <div className="mt-0.5 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                  {optimizationPreview.analysis.originalFiles.toLocaleString()} 个
-                </div>
-              </div>
-              <div className="rounded-lg px-2 py-2" style={{ background: 'var(--bg-input)' }}>
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>优化后</div>
-                <div className="mt-0.5 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                  {optimizationPreview.fileCount.toLocaleString()} 个
-                </div>
-              </div>
-              <div className="rounded-lg px-2 py-2" style={{ background: 'var(--bg-input)' }}>
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>减少体积</div>
-                <div className="mt-0.5 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                  {fmtSize(optimizationPreview.analysis.savedUncompressedBytes)}
-                </div>
-              </div>
-            </div>
-
-            {optimizationPreview.analysis.warnings.length > 0 && (
-              <div className="rounded-lg px-3 py-2 text-[11.5px] leading-relaxed" style={{ background: 'var(--semantic-warning-soft)', border: '1px solid var(--semantic-warning-border)', color: 'var(--text-secondary)' }}>
-                {optimizationPreview.analysis.warnings.join('；')}
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <Button variant="secondary" style={{ justifyContent: 'center' }} disabled={optimizationBusy !== null} onClick={() => setOptimizationPreview(null)}>
-                返回建议
-              </Button>
-              <Button style={{ justifyContent: 'center' }} disabled={optimizationBusy !== null} onClick={() => void confirmOptimization('optimized')}>
-                {optimizationBusy === 'optimized' && <MapSpinner size={14} className="mr-1.5" />}
-                保存优化版本
-              </Button>
-            </div>
-          </div>
-        ) : optimization ? (
-          <div className="flex min-h-0 flex-col gap-4" style={{ maxHeight: '72vh' }}>
-            <div
-              className="flex items-start gap-2.5 rounded-xl p-3 text-xs leading-relaxed"
-              style={{ background: 'var(--semantic-warning-soft)', border: '1px solid var(--semantic-warning-border)', color: 'var(--text-secondary)' }}
-            >
-              <Sparkles size={15} className="mt-0.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-              <div>
-                <div className="font-medium" style={{ color: 'var(--text-primary)' }}>建议先优化再发布</div>
-                <div className="mt-0.5">系统只会处理可确定删除的开发依赖和冗余文件。当前站点尚未创建或覆盖。</div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-lg px-2 py-2" style={{ background: 'var(--bg-input)' }}>
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>原文件</div>
-                <div className="mt-0.5 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                  {(optimization.analysis?.originalFiles ?? 0).toLocaleString()} 个
-                </div>
-              </div>
-              <div className="rounded-lg px-2 py-2" style={{ background: 'var(--bg-input)' }}>
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>预计优化后</div>
-                <div className="mt-0.5 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                  {(optimization.analysis?.optimizedFiles ?? 0).toLocaleString()} 个
-                </div>
-              </div>
-              <div className="rounded-lg px-2 py-2" style={{ background: 'var(--bg-input)' }}>
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>预计减少</div>
-                <div className="mt-0.5 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                  {fmtSize(optimization.analysis?.savedUncompressedBytes ?? 0)}
-                </div>
-              </div>
-            </div>
-
-            <div className="min-h-0 overflow-y-auto rounded-lg px-3 py-2" style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-subtle)' }}>
-              {(optimization.analysis?.reasons ?? []).map((reason) => (
-                <div key={reason} className="flex items-start gap-2 py-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-                  <span className="mt-1.5 block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: 'var(--accent-primary)' }} />
-                  <span>{reason}</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              你也可以直接保存原文件。选择优化时会先生成临时预览，不满意可以返回，不会损失原始上传内容。
-            </div>
-
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button variant="ghost" disabled={optimizationBusy !== null} onClick={() => void discardOptimization()}>取消</Button>
-              <Button variant="secondary" disabled={optimizationBusy !== null} onClick={() => void confirmOptimization('original')}>
-                {optimizationBusy === 'original' && <MapSpinner size={14} className="mr-1.5" />}
-                保存原文件
-              </Button>
-              <Button disabled={optimizationBusy !== null} onClick={() => void prepareOptimization()}>
-                {optimizationBusy === 'preview' && <MapSpinner size={14} className="mr-1.5" />}
-                优化并查看效果
-              </Button>
-            </div>
-          </div>
-        ) : showsUploadProgress({ saving, isEdit, hasFile: file !== null }) ? (
-          /* ── 上传中：屏幕上必须有真实在动的东西，且说得出「还要多久」 ──
-             重传（isEdit 且选了文件）走的是同一条解包通道、同一份进度帧，只是拿不到
-             XHR 的 progress 事件。之前这里写 `!isEdit`，等于把它挡在门外：轮询照跑、
-             帧照收、屏幕上却只有一个不动的「处理中...」——正是本仓库禁止的静止等待。
-             纯改元信息（isEdit 且没选文件）没有文件要传，仍旧不走这一屏。 */
-          <div className="flex flex-col gap-4 py-1">
-            {/* 文件行 */}
-            <div className="flex items-center gap-2">
-              <FileArchive size={15} style={{ color: 'var(--text-muted)' }} />
-              <span className="flex-1 truncate text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>{file?.name}</span>
-              <span className="font-mono text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                {fmtSize(sent.total || (file?.size ?? 0))}
-              </span>
-            </div>
-
-            {/* 大数字进度：这一屏用户只关心一件事——还要多久 */}
-            <div className="flex items-end justify-between gap-3">
-              <div className="flex items-baseline gap-0.5">
-                <span className="text-[34px] font-semibold leading-none tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                  {Math.round(progress.ratio * 100)}
-                </span>
-                <span className="text-[15px]" style={{ color: 'var(--text-muted)' }}>%</span>
-              </div>
-              <span className="pb-1 text-[12px]" style={{ color: 'var(--text-muted)' }}>{progress.detail}</span>
-            </div>
-
-            <div className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-              {optimizationStage || progress.title}
-            </div>
-
-            <div className="h-1.5 w-full overflow-hidden rounded-full" style={{ background: 'var(--bg-tertiary)' }}>
-              {/* 服务端报不出解包进度时进度条会停在满格，用呼吸动画表示「还在动」，
-                  而不是让满条静止装完成 */}
-              <div
-                className={progress.phase === 'processing' && progress.steps.length === 0 ? 'h-full rounded-full animate-pulse' : 'h-full rounded-full'}
-                style={{
-                  width: `${Math.round(progress.ratio * 100)}%`,
-                  background: 'var(--accent-primary)',
-                  transition: 'width 300ms ease-out',
-                }}
-              />
-            </div>
-
-            {/* 解包分步清单：全部来自服务端真实计数，拿不到就整块不出现 */}
-            {progress.steps.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                {progress.steps.map((st, i) => (
-                  <div key={i} className="flex items-start gap-2 text-[12px]">
-                    {st.state === 'done'
-                      ? <Check size={13} className="mt-0.5 shrink-0" style={{ color: 'var(--accent-fg-emerald)' }} />
-                      : <span className="mt-1.5 block shrink-0 rounded-full" style={{ width: 6, height: 6, background: 'var(--accent-primary)' }} />}
-                    <div className="min-w-0">
-                      <div style={{ color: st.state === 'done' ? 'var(--text-secondary)' : 'var(--text-primary)' }}>{st.text}</div>
-                      {st.sub && (
-                        <div className="truncate font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>{st.sub}</div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div
-              className="rounded-lg px-3 py-2 text-[11.5px] leading-relaxed"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}
-            >
-              {file?.name.toLowerCase().endsWith('.zip')
-                ? '上传后会自动检查文件结构。只有确实能安全精简时才会显示建议，检查期间不会创建或覆盖站点。'
-                : '可以关掉这个弹窗，上传在后台继续；完成后卡片会带滑入 + 光环出现在列表最前面，你能立刻认出刚传的是哪张。'}
-            </div>
-
-            {/* 等宽两列（设计稿如此）：两者都是「离开这个等待」的出口，分量相当；
-                右对齐的小按钮会让它们看起来像次要动作，而中止是有后果的 */}
-            <div className={`grid gap-2 ${file?.name.toLowerCase().endsWith('.zip') ? 'grid-cols-1' : 'grid-cols-2'}`}>
-              {/* 转后台：XHR 不随弹窗卸载而中断，完成时由页面 toast + 刷新兜底 */}
-              {!file?.name.toLowerCase().endsWith('.zip') && (
-                <button
-                  type="button"
-                  onClick={() => { backgroundedRef.current = true; onClose(); }}
-                  className="rounded-lg py-2 text-[13px]"
-                  style={{ border: '1px solid var(--border-default)', background: 'var(--bg-card)', color: 'var(--text-secondary)' }}
-                >
-                  转到后台
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  // 两条路径各有各的中止手柄：新建走 XHR、重传走 fetch + AbortController。
-                  // 只调其中一个的话，另一条路径上这颗按钮就只是把进度屏藏起来——
-                  // 请求照跑、站点照换，而用户被告知「已中止」。
-                  xhrRef.current?.abort();
-                  abortRef.current?.abort();
-                  setSaving(false);
-                }}
-                className="rounded-lg py-2 text-[13px]"
-                style={{
-                  border: '1px solid var(--semantic-danger-border)',
-                  background: 'var(--semantic-danger-soft)',
-                  color: 'var(--accent-fg-danger)',
-                }}
-              >
-                中止
-              </button>
-            </div>
-          </div>
-        ) : (
-        <>
-          <div className="flex flex-col gap-3 max-h-[65vh] overflow-y-auto pr-1">
-            {!isEdit && !file && !saving && (
-              <Button data-tour-id="webpages-knowledge-generate" size="sm" variant="secondary" onClick={onGenerate}>
-                <WandSparkles size={14} className="mr-1" /> 引用知识生成网页
-              </Button>
-            )}
-
-            {/* File drop zone */}
-            {(!isEdit || file !== null) ? (
-              <div
-                className="flex flex-col items-center justify-center gap-2 p-6 rounded-lg cursor-pointer transition-colors"
-                style={{
-                  background: dragOver ? 'rgba(var(--accent-primary-rgb), 0.10)' : 'var(--bg-sunken)',
-                  // 虚线走 accent：设计稿这一框是橙虚线，灰虚线读起来像「禁用」
-                  border: `1.5px dashed ${dragOver ? 'var(--accent-primary)' : 'rgba(var(--accent-primary-rgb), 0.45)'}`,
-                }}
-                onClick={() => { if (!saving) fileInputRef.current?.click(); }}
-                onDragOver={e => { e.preventDefault(); if (!saving) setDragOver(true); }}
-                onDragLeave={() => setDragOver(false)}
-                onDrop={handleDrop}
-              >
-                <UploadCloud size={32} className="text-token-muted" />
-                {file ? (
-                  <div className="text-center">
-                    <p className="text-sm font-medium text-token-primary">{file.name}</p>
-                    <p className="text-xs text-token-muted">{fmtSize(file.size)}</p>
-                  </div>
-                ) : (
-                  <div className="text-center leading-relaxed">
-                    <p className="text-sm text-token-secondary">把文件拖到这里，或点击选择</p>
-                    <p className="mt-1 text-xs text-token-muted">.html / .htm · .zip（≤20000 个文件，可选首页）</p>
-                    <p className="text-xs text-token-muted">.md · .pdf · .mp4 / .webm / .mov</p>
-                    <p className="text-xs text-token-muted">图片：.png / .jpg / .jpeg / .gif / .webp / .svg / .avif / .ico / .bmp</p>
-                    <p className="text-xs text-token-muted">ZIP 包与解压总量上限 5000 MB；单个文件上限 500 MB</p>
-                  </div>
-                )}
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={WEB_HOSTING_UPLOAD_ACCEPT}
-                  disabled={saving}
-                  className="hidden"
-                  onChange={e => { const f = e.target.files?.[0]; if (f) chooseFile(f); }}
-                />
-              </div>
-            ) : (
-              <div className="flex items-center gap-3 p-3 rounded-lg" style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-default)' }}>
-                <FileCode2 size={20} className="text-token-accent" />
-                <div className="flex-1">
-                  <p className="text-sm text-token-primary">{item.entryFile}</p>
-                  <p className="text-xs text-token-muted">{item.files.length} 个文件, {fmtSize(item.totalSize)}</p>
-                </div>
-                <Button size="xs" variant="secondary" disabled={saving} onClick={() => fileInputRef.current?.click()}>
-                  <Upload size={12} className="mr-1" /> 重新上传
-                </Button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={WEB_HOSTING_UPLOAD_ACCEPT}
-                  disabled={saving}
-                  className="hidden"
-                  onChange={e => { const f = e.target.files?.[0]; if (f) chooseFile(f); }}
-                />
-              </div>
-            )}
-
-            {zipFile && !getWebHostingUploadError(zipFile) && (
-              <ZipEntrySelector file={zipFile} choice={zipEntryChoice} onChange={setZipEntryChoice} />
-            )}
-
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-token-secondary">
-                标题<span className="ml-1.5 font-normal text-token-muted">留空取文件名</span>
-              </span>
-              <input
-                type="text"
-                value={title}
-                onChange={e => { titleEditedRef.current = true; setTitle(e.target.value); }}
-                placeholder="2026 W34 视觉验收报告"
-                className="px-3 py-2 rounded-lg text-sm outline-none"
-                style={inputStyle}
-              />
-            </label>
-
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-token-secondary">描述</span>
-              <textarea
-                value={description}
-                onChange={e => setDescription(e.target.value)}
-                placeholder="一句话说明这个站点是给谁看的…"
-                rows={2}
-                className="px-3 py-2 rounded-lg text-sm outline-none resize-none"
-                style={inputStyle}
-              />
-            </label>
-
-            {/* 标签与分组并排：两者都是「这个站点归到哪儿」，各占半行刚好，
-                竖排会把「开始上传」挤到折叠线以下 */}
-            <div className="grid gap-3" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,200px)' }}>
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-token-secondary">
-                  标签<span className="ml-1.5 font-normal text-token-muted">逗号分隔</span>
-                </span>
-                {/* chips + 回车：逗号分隔的一长串输入框看不出「已经加了几个」，
-                    也没法单独删掉其中一个 */}
-                <div
-                  className="flex flex-wrap items-center gap-1.5 rounded-lg px-2 py-1.5"
-                  style={inputStyle}
-                >
-                  {tags.map((t) => (
-                    <span
-                      key={t}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px]"
-                      style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}
-                    >
-                      {t}
-                      <button type="button" onClick={() => setTags(tags.filter((x) => x !== t))} aria-label={`移除标签 ${t}`}>
-                        <X size={10} />
-                      </button>
-                    </span>
-                  ))}
-                  <input
-                    type="text"
-                    value={tagInput}
-                    onChange={e => setTagInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      // 逗号也当确认：用户从别处粘一串「a, b, c」进来时不用再逐个敲回车
-                      if (e.key !== 'Enter' && e.key !== ',' && e.key !== '，') return;
-                      e.preventDefault();
-                      const t = tagInput.trim().replace(/[,，]$/, '');
-                      if (t && !tags.includes(t)) setTags([...tags, t]);
-                      setTagInput('');
-                    }}
-                    placeholder={tags.length ? '' : '输入后回车…'}
-                    className="min-w-[80px] flex-1 bg-transparent text-sm outline-none"
-                    style={{ color: 'var(--text-primary)' }}
-                  />
-                </div>
-              </div>
-
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-token-secondary">
-                  分组<span className="ml-1.5 font-normal text-token-muted">留空=未分组</span>
-                </span>
-                {/* 下拉而不是自由文本：文件夹是有限集合，让用户手敲等于把「和别人拼错一个字
-                    就分到两个组」的风险交给他。仍保留「新建」入口，不减能力。 */}
-                <select
-                  value={folders.includes(folder) ? folder : (folder ? '__custom__' : '')}
-                  onChange={(e) => {
-                    if (e.target.value === '__custom__') {
-                      const v = prompt('新分组名称', folder);
-                      if (v !== null) setFolder(v.trim());
-                      return;
-                    }
-                    setFolder(e.target.value);
-                  }}
-                  className="rounded-lg px-3 py-2 text-sm outline-none"
-                  style={inputStyle}
-                >
-                  <option value="">未分组</option>
-                  {folders.map(f => <option key={f} value={f}>{f}</option>)}
-                  {folder && !folders.includes(folder) && <option value="__custom__">{folder}</option>}
-                  <option value="__custom__">＋ 新建分组…</option>
-                </select>
-              </label>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-3 mt-4 pt-3" style={{ borderTop: '1px solid var(--border-default)' }}>
-            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>封面：默认取站点首屏渲染</span>
-            <div className="flex gap-2">
-              <Button variant="ghost" onClick={onClose}>取消</Button>
-              <Button onClick={handleSave} disabled={saving || (!isEdit && !file) || missingManualEntry}>
-                {saving ? '处理中...' : isEdit ? '保存' : '开始上传'}
-              </Button>
-            </div>
-          </div>
-        </>
-        )
-      }
-    />
   );
 }
 
@@ -4417,9 +3530,9 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
   };
 
   const inputStyle = {
-    background: 'var(--bg-sunken)',
+    background: 'var(--bg-secondary)',
     color: 'var(--text-primary)',
-    border: '1px solid var(--border-default)',
+    border: '1px solid transparent',
   };
 
   // 「仅我自己」卡片放当前用户头像，其余可见性放语义图标
@@ -4442,7 +3555,7 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
     alignItems: 'center',
     gap: 6,
     padding: '10px 6px',
-    borderRadius: 10,
+    borderRadius: 'var(--radius-control)',
     cursor: 'pointer',
     textAlign: 'center',
     transition: 'border-color 120ms, background 120ms',
@@ -4561,7 +3674,7 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
             {shareSite && (
               <div
                 className="flex items-center gap-2 rounded-lg px-3 py-2"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
               >
                 <FileCode2 size={14} className="shrink-0" style={{ color: 'var(--text-muted)' }} />
                 <span className="truncate text-[13px]" style={{ color: 'var(--text-primary)' }}>{shareSite.title}</span>
@@ -4623,7 +3736,7 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
               <div className="grid gap-3" style={{ gridTemplateColumns: narrowDialog ? 'minmax(0,1fr)' : 'minmax(0,1fr) minmax(0,200px)' }}>
               <div
                 className="flex flex-col gap-1.5 rounded-xl p-2.5"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
               >
                 {/* 开关而不是复选框：设计稿这里是 toggle。复选框读作「勾一个选项」，
                     开关读作「这道门开着还是关着」——后者才是这个控件真正的语义 */}
@@ -4708,7 +3821,7 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
               {/* 有效期 — 胶囊代替下拉 */}
               <div
                 className="flex flex-col gap-1.5 rounded-xl p-2.5"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
               >
                 <span className="flex items-center gap-1.5 text-xs text-token-muted">
                   <Clock size={12} />有效期
@@ -4821,8 +3934,8 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
                       className="px-3 py-1.5 rounded-lg text-xs"
                       style={{
                         cursor: askCustom.trim() ? 'pointer' : 'default',
-                        border: '1px solid var(--border-default)',
-                        background: 'var(--bg-sunken)',
+                        border: '1px solid transparent',
+                        background: 'var(--bg-secondary)',
                         color: 'var(--text-secondary)',
                       }}
                     >
@@ -4919,7 +4032,7 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
                   style={{
                     background: 'var(--bg-elevated)',
                     border: '2px solid #ef4444',
-                    borderRadius: 12,
+                    borderRadius: 'var(--radius-control)',
                     boxShadow: '0 0 0 1px rgba(239, 68, 68, 0.35), 0 24px 70px rgba(0, 0, 0, 0.55)',
                     maxWidth: 480,
                     width: '100%',

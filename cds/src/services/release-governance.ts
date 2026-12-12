@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { StateService } from './state.js';
 import type { ReleaseRun, ReleaseTarget, Project } from '../types.js';
 import type { ReleaseAuthorization, ReleaseConflictCheck, ReleaseGovernanceReceipt, ReleaseMergeBack } from '../domain/release-governance.js';
+import { isHotfixBranch } from '../domain/release-governance.js';
 import { releaseTargetConfigFingerprint, recordReleaseTargetUpsert, ReleaseTargetHistoryStore } from './release-target-history.js';
 import { releaseProjectIdentity, normalizeRepositoryIdentity } from './release-strategy.js';
 import { FULL_SHA, type ReleaseGovernanceGit } from './release-governance-git.js';
@@ -13,7 +14,8 @@ export class ReleaseGovernanceError extends Error {}
 export type MergeBackReader = (projectId: string, number: number) => Promise<Omit<ReleaseMergeBack,
   'id' | 'projectId' | 'targetId' | 'sourceSha' | 'owner' | 'linkedBy'>>;
 export interface GovernanceAdmission { runId: string; projectId: string; targetId: string; branchId: string;
-  commitSha: string; operator: string; action: 'release' | 'rollback'; rollbackReleaseId?: string; authorizationId?: string }
+  commitSha: string; operator: string; action: 'release' | 'rollback'; rollbackReleaseId?: string; authorizationId?: string;
+  requireSingleApproval?: boolean }
 const human = (actor: string) => /^user:[^:]+:[^:]+$/.test(actor);
 const actorId = (actor: string) => human(actor) ? actor.split(':').slice(0, 2).join(':') : actor;
 const known = (actor: string) => human(actor) || /^ai:key:[A-Za-z0-9_-]+$/.test(actor);
@@ -151,10 +153,10 @@ export class ReleaseGovernanceService {
     await this.persist(data);
   }
   async request(input: { targetId: string; branchId: string; kind: 'single' | 'debug'; action?: 'release' | 'rollback';
-    rollbackReleaseId?: string; deploymentVersionId?: string; scheduledJobId?: string; expiresAt: string; allowedPaths?: unknown; reason: string; actor: string }): Promise<ReleaseAuthorization> {
+    rollbackReleaseId?: string; deploymentVersionId?: string; scheduledJobId?: string; productionHotfix?: boolean;
+    expiresAt: string; allowedPaths?: unknown; reason: string; actor: string }): Promise<ReleaseAuthorization> {
     if (!known(input.actor)) throw new ReleaseGovernanceError('请使用真实登录账号或项目执行凭据发起申请');
     const target = this.target(input.targetId);
-    if (!target.governance?.required) throw new ReleaseGovernanceError('请先由项目成员启用本环境审批，再申请发布批准');
     this.assertRequestQuota(target.projectId, input.actor);
     if (input.scheduledJobId !== undefined && (typeof input.scheduledJobId !== 'string' || !input.scheduledJobId.trim())) throw new ReleaseGovernanceError('请选择有效的定时发布任务');
     const scheduledJobFingerprint = input.scheduledJobId ? this.scheduledJobFingerprint(input.scheduledJobId, target.projectId, target.id) : undefined;
@@ -172,6 +174,13 @@ export class ReleaseGovernanceService {
         pinnedCommit: previous.commitSha, githubCommitSha: previous.commitSha }
       : this.state.getBranch(input.branchId);
     if (!branch || branch.projectId !== target.projectId) throw new ReleaseGovernanceError('分支与发布环境不属于同一项目');
+    const productionHotfix = target.environment === 'production' && action === 'release'
+      && (input.productionHotfix === true || isHotfixBranch(branch.branch));
+    if (input.productionHotfix && !productionHotfix) throw new ReleaseGovernanceError('热修审批仅用于正式环境的发布');
+    if (productionHotfix && (input.kind !== 'single' || input.scheduledJobId)) {
+      throw new ReleaseGovernanceError('生产热修须申请人工确认的单次发布批准');
+    }
+    if (!target.governance?.required && !productionHotfix) throw new ReleaseGovernanceError('本环境仅接受生产热修申请');
     const candidate = previous?.commitSha || version?.commitSha || await this.branchCommit(branch.id);
     if (!FULL_SHA.test(candidate)) throw new ReleaseGovernanceError('申请必须绑定完整提交');
     const expires = Date.parse(input.expiresAt), now = this.now();
@@ -189,6 +198,7 @@ export class ReleaseGovernanceService {
     if (input.scheduledJobId && this.scheduledJobFingerprint(input.scheduledJobId, target.projectId, target.id) !== scheduledJobFingerprint) throw new ReleaseGovernanceError('定时发布任务配置已变化，请重新申请');
     const record: ReleaseAuthorization = { id: id('ra_'), projectId: target.projectId, targetId: target.id,
       branchId: branch.id, branchName: branch.branch, kind: input.kind, action, rollbackReleaseId: previous?.releaseId, deploymentVersionId:version?.id,candidateSha: candidate,
+      ...(productionHotfix ? { productionHotfix: true } : {}),
       basisSha: baseline?.commitSha || check.mainSha, baselineReleaseId: baseline?.releaseId || null, mainSha: check.mainSha,
       targetFingerprint: releaseTargetConfigFingerprint(target,true), projectFingerprint: approvalProjectFingerprint(this.state.getProject(target.projectId)),
       allowedPaths, requestedBy: input.actor, scheduledJobId: input.scheduledJobId, scheduledJobFingerprint,
@@ -228,6 +238,9 @@ export class ReleaseGovernanceService {
   }
   private validate(record: ReleaseAuthorization, input: GovernanceAdmission, approved = true): void {
     if (!record) throw new ReleaseGovernanceError('批准记录不存在或已被撤销');
+    if (input.requireSingleApproval && (record.kind !== 'single' || record.scheduledJobId)) {
+      throw new ReleaseGovernanceError('生产热修需要人工确认的单次发布批准');
+    }
     if (this.writeUnconfirmed) throw new ReleaseGovernanceError('治理存储状态未确认，请恢复后再发布');
     if (approved && record.status !== 'approved') throw new ReleaseGovernanceError('申请尚未批准或已撤销');
     if (!Number.isFinite(Date.parse(record.expiresAt)) || Date.parse(record.expiresAt) <= this.now().getTime()) throw new ReleaseGovernanceError('批准已过期，请重新申请');
@@ -247,6 +260,9 @@ export class ReleaseGovernanceService {
     }
     if (record.kind === 'single' && (record.candidateSha !== input.commitSha || record.consumedBy && record.consumedBy !== input.runId)) throw new ReleaseGovernanceError('单次批准已使用或版本已变化');
     const target = this.target(input.targetId), branch = this.state.getBranch(input.branchId);
+    if (input.requireSingleApproval && !record.productionHotfix && !target.governance?.required) {
+      throw new ReleaseGovernanceError('请选择本次生产热修的单次批准');
+    }
     if ((!branch && record.action !== 'rollback') || branch && (branch.branch !== record.branchName || branch.projectId !== record.projectId)) throw new ReleaseGovernanceError('批准的分支身份已变化');
     if (releaseTargetConfigFingerprint(target,true) !== record.targetFingerprint
       || approvalProjectFingerprint(this.state.getProject(record.projectId)) !== record.projectFingerprint) throw new ReleaseGovernanceError('环境配置或项目身份已变化，请重新申请');
@@ -279,7 +295,7 @@ export class ReleaseGovernanceService {
     } catch (error) { return { ok: false, message: error instanceof ReleaseGovernanceError ? error.message : '审批状态未确认，请刷新后重试' }; }
   }
   async authorize(input: GovernanceAdmission): Promise<ReleaseGovernanceReceipt | undefined> {
-    if (!this.target(input.targetId).governance?.required) return undefined;
+    if (!this.target(input.targetId).governance?.required && !input.requireSingleApproval) return undefined;
     let authorizationId = input.authorizationId;
     try {
       const record = this.findAuthorization(input);
@@ -313,7 +329,7 @@ export class ReleaseGovernanceService {
     const data = this.state.getReleaseGovernance(), record = data.authorizations[run.governance.authorizationId];
     const input: GovernanceAdmission = { runId: current.releaseId, projectId: current.projectId, targetId: current.targetId,
       branchId: current.branchId, commitSha: current.commitSha, operator: current.operator || 'unknown', action: current.governance!.action,
-      rollbackReleaseId: current.rollbackTargetReleaseId };
+      rollbackReleaseId: current.rollbackTargetReleaseId, requireSingleApproval: current.productionHotfix };
     this.validate(record, input);
     if (record.kind === 'single') record.consumedBy = current.releaseId;
     data.attempts.push({ id: id('gat_'), projectId: input.projectId, targetId: input.targetId, branchId: input.branchId,
@@ -323,14 +339,14 @@ export class ReleaseGovernanceService {
     await this.persist(data);
   }
   assertExecution(run: ReleaseRun): void {
-    if (!this.target(run.targetId).governance?.required) return;
+    if (!this.target(run.targetId).governance?.required && !run.productionHotfix) return;
     if (!run.governance) throw new ReleaseGovernanceError('本次运行没有批准凭据，已停止执行');
     const record = this.state.getReleaseGovernance().authorizations[run.governance.authorizationId];
     if (!record) throw new ReleaseGovernanceError('本次批准记录不可用，已停止执行');
     if (record.kind === 'single' && record.consumedBy !== run.releaseId) throw new ReleaseGovernanceError('本次批准尚未确认受理到该运行，已停止执行');
     this.validate(record, { runId: run.releaseId, projectId: run.projectId, targetId: run.targetId,
       branchId: run.branchId, commitSha: run.commitSha, operator: run.operator || 'unknown', action: run.governance.action,
-      rollbackReleaseId: run.rollbackTargetReleaseId });
+      rollbackReleaseId: run.rollbackTargetReleaseId, requireSingleApproval: run.productionHotfix });
   }
   async attempt(input: GovernanceAdmission, result: 'accepted' | 'denied', reason: string, authorizationId?: string): Promise<void> {
     const data = this.state.getReleaseGovernance();

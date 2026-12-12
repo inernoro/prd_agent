@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { SiteCard, SiteListItem } from './WebPagesPage';
 import type { HostedSite } from '@/services/real/webPages';
 import { buildCardActionLayers, canDragSiteCard } from '@/components/web-hosting/SiteCard';
@@ -96,6 +97,19 @@ describe('WebPagesPage SiteCard', () => {
     }
   });
 
+  it('列表行的视频进度在第二行，不和标题抢位置；视频封面不裁切', () => {
+    const row = renderToStaticMarkup(<MemoryRouter><SiteListItem
+      site={{ ...baseSite, isCodeVideo: true, coverImageUrl: '/cover.webp' }} selected={false} shared={false} caps={ownerCaps}
+      onSelect={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onShare={vi.fn()}
+      onQrCode={vi.fn()} onTogglePublic={vi.fn()}
+      videoJob={{ runId: 'run-1', status: 'trial-ready', linked: false }}
+    /></MemoryRouter>);
+    const [titleLine, metaLine] = row.split('class="site-list__meta"');
+    expect(titleLine).not.toContain('试看待确认');
+    expect(metaLine).toContain('试看待确认');
+    expect(titleLine).toContain('site-list__thumb" data-video=""');
+  });
+
   it('把高频操作放在常驻层，低频操作留在更多菜单', () => {
     const html = renderSiteCard();
 
@@ -108,14 +122,14 @@ describe('WebPagesPage SiteCard', () => {
     expect(html).not.toContain('aria-label="转存到知识库"');
   });
 
-  it('卡片恢复原信息层高度，不追加微调与版本常驻按钮', () => {
+  it('卡片不追加微调与版本常驻按钮，信息层直接坐在页面上不套框', () => {
     const html = renderSiteCard();
 
     expect(html).not.toContain('data-site-version-actions');
     expect(html).not.toContain('帮我修改');
     expect(html).not.toContain('版本记录');
-    expect(html).toContain('height:140px');
-    expect(html).toContain('padding:10px 11px 11px');
+    expect(html).not.toContain('bg-site-card');
+    expect(html).not.toMatch(/border:\s*1px solid var\(--border-subtle\)[^"]*"[^>]*data-site-card/);
   });
 
   it('修改只出现在原更多菜单，点击调用原面板回调且遵守编辑权限', () => {
@@ -128,6 +142,18 @@ describe('WebPagesPage SiteCard', () => {
     expect(onAiEdit).toHaveBeenCalledTimes(1);
     expect(actions.menu.map((action) => action.label)).not.toContain('版本记录');
     expect(buildCardActionLayers({ ...args, caps: { ...ownerCaps, canEdit: false } }).menu.map((action) => action.label)).not.toContain('帮我修改');
+  });
+
+  it('更多菜单按用途分组：AI 操作连在一起，其余各归一组，删除垫底', () => {
+    const { menu } = buildCardActionLayers({
+      site: { ...baseSite, visibility: 'public' }, caps: ownerCaps, onShare: vi.fn(), onEdit: vi.fn(), onQrCode: vi.fn(),
+      onTogglePublic: vi.fn(), onTransferToLibrary: vi.fn(), onDelete: vi.fn(), onAiEdit: vi.fn(), onGenerateVideo: vi.fn(),
+      onComments: vi.fn(), onAskConfig: vi.fn(), onViewers: vi.fn(), onMove: vi.fn(),
+    });
+    const groups = menu.map(action => action.group ?? (action.danger ? 'danger' : 'top'));
+    // 每个分组只出现一段（同组连续），顺序固定
+    expect(groups.filter((group, index) => group !== groups[index - 1])).toEqual(['top', 'ai', 'share', 'organize', 'danger']);
+    expect(menu.filter(action => action.group === 'ai').map(action => action.label)).toEqual(['帮我修改', '生成视频']);
   });
 
   it('hover 层不显形时不可点', () => {
@@ -218,12 +244,12 @@ describe('WebPagesPage SiteCard', () => {
     expect(html).not.toContain('aria-label="分享"');
   });
 
-  it('缩略图显示状态图标，HTML 与来源不占卡片空间', () => {
+  it('缩略图显示状态图标，单网页不挂类型图标，来源不占卡片空间', () => {
     const html = renderSiteCard({ ...baseSite, visibility: 'public', sharedTeamIds: ['team-1'] }, ownerCaps, true, 'medium', {
       activeLinks: 3,
     });
 
-    // 形态与来源（缩略图层两角）
+    // 普通单网页不挂类型图标
     expect(html).not.toContain('data-site-card-type');
     expect(html).not.toContain('手动上传');
     // 状态（信息层一行，四种同时成立也不挤进缩略图角落）
@@ -253,6 +279,24 @@ describe('WebPagesPage SiteCard', () => {
     expect(zip).toContain('2 文件');
   });
 
+  it('非单网页的类型只在左下角放图标，右上角不再有文字类型标', () => {
+    const forms: Array<[Partial<HostedSite>, string, string]> = [
+      [{ wrappedAssetType: 'video' }, 'video', '视频'],
+      [{ isCodeVideo: true }, 'code-video', '代码视频'],
+      [{ wrappedAssetType: 'markdown' }, 'markdown', 'MD'],
+      [{ wrappedAssetType: 'pdf' }, 'pdf', 'PDF'],
+      [{ contentShape: 'multi-file' }, 'zip', 'ZIP 站'],
+    ];
+    for (const [patch, key, label] of forms) {
+      const html = renderSiteCard({ ...baseSite, coverImageUrl: undefined, ...patch });
+      expect(html).toContain(`data-site-card-type="${key}"`);
+      expect(html).toContain(`aria-label="类型：${label}"`);
+      expect(html).toContain('absolute bottom-2 left-2');
+      // 文字只在悬停说明和读屏标签里，不在卡片上写出来
+      expect(html).not.toMatch(new RegExp(`>${label}</span>`));
+    }
+  });
+
   it('小卡保留分享状态与操作入口', () => {
     const html = renderSiteCard(baseSite, ownerCaps, true, 'small', { activeLinks: 1 });
 
@@ -263,8 +307,6 @@ describe('WebPagesPage SiteCard', () => {
     expect(html).toContain('查看状态：已分享');
     expect(html).not.toContain('帮我修改');
     expect(html).not.toContain('版本记录');
-    expect(html).toContain('height:92px');
-    expect(html).toContain('padding:8px 9px 9px');
   });
 
   it('中卡和大卡在触屏上提供常驻更多设置入口', () => {
@@ -303,9 +345,12 @@ describe('WebPagesPage SiteCard', () => {
 
     // 半径必须处处一致：`.site-card-fresh::before` 的光环走 border-radius:inherit，
     // 根节点与内框不同半径时，那圈光环也会错开。
-    const radii = [...html.split('data-site-card-thumbnail')[0].matchAll(/border-radius:\s*([0-9]+)px/g)].map((m) => m[1]);
-    expect(radii.length).toBeGreaterThanOrEqual(2);
-    expect(new Set(radii).size).toBe(1);
+    const radii = [...html.split('</div>')[0].matchAll(/border-radius:\s*([0-9]+)px/g)].map((m) => m[1]);
+    const thumb = /<div data-site-card-thumbnail[^>]*>/.exec(html)?.[0] ?? '';
+    expect(thumb).toContain(`border-radius:${radii[0]}px`);
+    // 选中只由缩略图自己的那一圈表达
+    expect(thumb).toContain('data-active="true"');
+    expect(html.match(/data-active="true"/g)).toHaveLength(1);
   });
 
   it('大卡的成果数据不把体积当 KPI', () => {

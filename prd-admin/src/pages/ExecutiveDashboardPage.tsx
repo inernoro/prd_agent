@@ -7,9 +7,9 @@ import {
   DollarSign,
   Link2,
   TrendingUp,
-  BarChart3,
   RefreshCw,
 } from 'lucide-react';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import {
@@ -163,23 +163,15 @@ export default function ExecutiveDashboardPage() {
   return (
     <div className="executive-dashboard h-full min-h-0 flex flex-col">
       <header className="exec-page-header">
-        <div className="exec-page-title">
-          <BarChart3 size={16} />
-          <span>统计中心</span>
-        </div>
-        <nav className="exec-page-tabs" aria-label="统计分类">
-          {TABS.map((tab) => (
-            <button
-              key={tab.key}
-              className={activeTab === tab.key ? 'active' : ''}
-              aria-current={activeTab === tab.key ? 'page' : undefined}
-              onClick={() => setActiveTab(tab.key)}
-            >
-              {tab.icon}
-              {isMobile ? tab.mobileLabel : tab.label}
-            </button>
-          ))}
-        </nav>
+        {/* 左侧导航已经写着「统计」，页签本身也说明了这是哪一屏；标题留给读屏 */}
+        <h1 className="sr-only">统计中心</h1>
+        <SegmentPills
+          className="exec-page-tabs"
+          ariaLabel="统计分类"
+          options={TABS.map((tab) => ({ value: tab.key, label: isMobile ? tab.mobileLabel : tab.label, icon: tab.icon }))}
+          value={activeTab}
+          onChange={setActiveTab}
+        />
         <div className="exec-page-actions">
           {activeTab !== 'integrations' && (
             <label className="exec-range-control">
@@ -198,7 +190,7 @@ export default function ExecutiveDashboardPage() {
             </label>
           )}
           <button
-            className="exec-refresh"
+            className="toolbar-fill inline-flex h-[34px] items-center gap-1.5 px-3 text-[13px] text-token-secondary"
             onClick={() => setRevision((value) => value + 1)}
             disabled={loading}
             title="刷新数据"

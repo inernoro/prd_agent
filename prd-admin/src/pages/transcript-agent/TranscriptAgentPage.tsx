@@ -1,14 +1,14 @@
+import { PageHeader } from '@/components/design/PageHeader';
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranscriptStore } from '@/stores/transcriptStore';
 import { TranscriptSidebar } from '@/components/transcript/TranscriptSidebar';
 import { TranscriptEditor } from '@/components/transcript/TranscriptEditor';
 import { GenerateDialog } from '@/components/transcript/GenerateDialog';
-import { GlassCard } from '@/components/design/GlassCard';
-import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import type { TranscriptItem } from '@/services/contracts/transcriptAgent';
 
 export default function TranscriptAgentPage() {
-  const { items, templates, refreshItems, fetchTemplates } = useTranscriptStore();
+  const { items, templates, refreshItems, fetchTemplates } = useTranscriptStore(useShallow((s) => ({ items: s.items, templates: s.templates, refreshItems: s.refreshItems, fetchTemplates: s.fetchTemplates })));
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [generateItem, setGenerateItem] = useState<TranscriptItem | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
@@ -36,14 +36,10 @@ export default function TranscriptAgentPage() {
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-4">
-      <div className="shrink-0 flex items-center">
-        <div className="ml-auto">
-          <TipsEntryButton compact />
-        </div>
-      </div>
-      <div className="grid gap-4 flex-1 min-h-0 lg:grid-cols-[280px_1fr]">
+      <PageHeader title="录音转写" />
+      <div className="grid min-h-0 flex-1 gap-8 lg:grid-cols-[260px_minmax(0,1fr)]">
         {/* 左侧：工作区+素材列表 */}
-        <GlassCard animated glow className="flex flex-col min-h-0 p-0 overflow-hidden">
+        <section className="flex min-h-0 flex-col overflow-hidden">
           <TranscriptSidebar
             selectedItemId={selectedItemId}
             selectedRunId={selectedRunId}
@@ -51,17 +47,17 @@ export default function TranscriptAgentPage() {
             onGenerate={setGenerateItem}
             onSelectRun={(runId) => setSelectedRunId(runId)}
           />
-        </GlassCard>
+        </section>
 
         {/* 右侧：编辑区 */}
-        <GlassCard animated glow className="flex flex-col min-h-0 p-0 overflow-hidden">
+        <section className="flex min-h-0 flex-col overflow-hidden">
           <TranscriptEditor
             item={selectedItem}
             selectedRunId={selectedRunId}
             onItemDeleted={() => { setSelectedItemId(null); setSelectedRunId(null); }}
             onCloseRun={() => setSelectedRunId(null)}
           />
-        </GlassCard>
+        </section>
       </div>
 
       {/* Generate dialog */}

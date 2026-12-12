@@ -174,7 +174,6 @@ CUMULATIVE_CEILINGS = {
     "llmgw": 217,
     "prd-admin": 223,
     "prd-api": 222,
-    "prd-desktop": 219,
 }
 
 

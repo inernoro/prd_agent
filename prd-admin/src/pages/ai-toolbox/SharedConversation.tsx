@@ -1,7 +1,7 @@
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import ReactMarkdown from 'react-markdown';
+import { Markdown } from '@/components/markdown/Markdown';
 import { getToolboxSharedConversation } from '@/services/real/aiToolbox';
 import { Bot, User, AlertCircle } from 'lucide-react';
 
@@ -134,7 +134,7 @@ export function SharedConversation() {
                   msg.content
                 ) : (
                   <div className="prose prose-invert prose-sm max-w-none [&_p]:my-1 [&_pre]:my-2 [&_ul]:my-1 [&_ol]:my-1">
-                    <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    <Markdown breaks={false}>{msg.content}</Markdown>
                   </div>
                 )}
                 <div className="mt-1 text-[10px]" style={{ color: 'var(--text-muted, #888)' }}>

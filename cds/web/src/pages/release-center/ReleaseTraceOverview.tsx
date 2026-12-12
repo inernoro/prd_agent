@@ -49,7 +49,6 @@ export function ReleaseTraceOverview({ rows, rail, commitMeta, selectedTargetId,
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold">线上与主干</h2>
-          <p className="mt-1 text-xs text-muted-foreground">追溯最近成功发布的版本、操作人和主干差异。</p>
         </div>
         <label className="flex min-w-0 items-center gap-2 text-sm">
           环境
@@ -78,7 +77,7 @@ export function ReleaseTraceOverview({ rows, rail, commitMeta, selectedTargetId,
             <h3 className="text-sm font-semibold">受影响文件</h3>
             <span className="text-xs text-muted-foreground">{comparison ? formatDateTime(comparison.comparedAt) : '尚无比较快照'}</span>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">{conflict ? conflict.status === 'clean' ? `隔离合并未发现冲突，核验于 ${formatDateTime(conflict.checkedAt)}。` : `隔离合并发现 ${conflict.conflicts.length} 个冲突文件，请先解决。` : '文件重叠需重点检查，文本冲突尚未经过预合并核验。'}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{conflict ? conflict.status === 'clean' ? `隔离合并未发现冲突，核验于 ${formatDateTime(conflict.checkedAt)}。` : `隔离合并发现 ${conflict.conflicts.length} 个冲突文件，请先解决。` : '合并冲突未核验'}</p>
           {comparison?.reason ? (
             <p role="status" className="py-5 text-sm text-muted-foreground">{comparison.reason}</p>
           ) : comparison?.baseSha ? (
@@ -105,7 +104,7 @@ export function ReleaseTraceOverview({ rows, rail, commitMeta, selectedTargetId,
               {comparison.truncated ? <p className="mt-2 text-xs text-muted-foreground">列表取前 200 个文件，筛选在此范围内进行；统计包含完整比较结果。</p> : null}
             </>
           ) : <p className="py-5 text-sm text-muted-foreground">缺少版本或比较快照，暂时无法确认差异。</p>}
-          <p className="mt-3 text-xs text-muted-foreground">主干引用截至 {formatDateTime(rail?.refsAsOf)}。发布台账不代表外部操作后的实际运行版本。</p>
+          <p className="mt-3 text-xs text-muted-foreground">主干引用截至 {formatDateTime(rail?.refsAsOf)}</p>
         </div>
 
         <aside className="min-w-0 border-t border-[hsl(var(--hairline))] pt-5 xl:border-l xl:border-t-0 xl:pl-6 xl:pt-0">
@@ -131,7 +130,7 @@ export function ReleaseTraceOverview({ rows, rail, commitMeta, selectedTargetId,
           <div className="py-5">
             <h4 className="flex items-center gap-2 font-medium"><GitBranch className="h-4 w-4" />回并状态</h4>
             <p className={`mt-2 text-sm ${hasExtra ? 'text-warn' : 'text-muted-foreground'}`}>{releaseMergeState(row.commitPosition)}</p>
-            {row.mergeBack ? <div className="mt-2 text-xs"><a href={row.mergeBack.url} target="_blank" rel="noreferrer" className="text-primary underline">PR #{row.mergeBack.number}</a> · {row.mergeBack.state === 'merged' ? '已合并' : row.mergeBack.state === 'open' ? '待合并' : row.mergeBack.state === 'closed' ? '已关闭未合并' : '尚未核实'}<p className="mt-1 text-muted-foreground">负责人 {row.mergeBack.owner} · {formatDateTime(row.mergeBack.checkedAt)}；PR 状态与 Git 历史分别核验。</p></div> : <p className="mt-2 text-xs text-muted-foreground">按 Git 历史判断，尚未关联回并 PR 与负责人。</p>}
+            {row.mergeBack ? <div className="mt-2 text-xs"><a href={row.mergeBack.url} target="_blank" rel="noreferrer" className="text-primary underline">PR #{row.mergeBack.number}</a> · {row.mergeBack.state === 'merged' ? '已合并' : row.mergeBack.state === 'open' ? '待合并' : row.mergeBack.state === 'closed' ? '已关闭未合并' : '尚未核实'}<p className="mt-1 text-muted-foreground">负责人 {row.mergeBack.owner} · {formatDateTime(row.mergeBack.checkedAt)}；PR 状态与 Git 历史分别核验。</p></div> : <p className="mt-2 text-xs text-muted-foreground">未关联回并 PR</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" disabled={!current} onClick={() => current && onOpenLogs(current)}>查看发布证据</Button>

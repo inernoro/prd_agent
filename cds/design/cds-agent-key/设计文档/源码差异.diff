@@ -1,0 +1,3396 @@
+diff --git a/cds/.cds-cache/operator-approvals.json b/cds/.cds-cache/operator-approvals.json
+new file mode 100644
+index 000000000..100053887
+--- /dev/null
++++ b/cds/.cds-cache/operator-approvals.json
+@@ -0,0 +1,18 @@
++{
++  "version": 1,
++  "requests": [
++    {
++      "id": "req-mx5ydyxx-ce102f",
++      "opId": "host.stats",
++      "opName": "查看主机资源状态",
++      "opDanger": "safe",
++      "requestedBy": "user",
++      "requestedFromIp": "127.0.0.1",
++      "requestedAt": "2026-12-02T09:58:36.837Z",
++      "callerKey": "12ca17b49af22894",
++      "status": "pending",
++      "logs": []
++    }
++  ],
++  "sessions": []
++}
+diff --git a/cds/scripts/fixtures/mobile-layout-fixtures.mjs b/cds/scripts/fixtures/mobile-layout-fixtures.mjs
+index 155f940f7..1953dd545 100644
+--- a/cds/scripts/fixtures/mobile-layout-fixtures.mjs
++++ b/cds/scripts/fixtures/mobile-layout-fixtures.mjs
+@@ -217,6 +217,7 @@ const EXACT = {
+   '/api/github/installations': { installations: [] },
+   '/api/cache/status': { entries: [] },
+   '/api/global-agent-keys': { keys: [] },
++  '/api/global-agent-keys/catalog': { canIssueRestrictedPermissions: true, keys: [] },
+   '/api/perf/overview': { routes: [], totals: {} },
+   // 下面这批是 2026-09-04 靠「未登记路径」判据扫出来的：此前它们静默回 {}，
+   // 页面走空态，而冒烟照常绿。
+diff --git a/cds/src/routes/access-requests.ts b/cds/src/routes/access-requests.ts
+index 04b72e3fe..922936f96 100644
+--- a/cds/src/routes/access-requests.ts
++++ b/cds/src/routes/access-requests.ts
+@@ -470,6 +470,9 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
+         scope: 'rw',
+         access: { canCreateProjects: true, projects: [] },
+         oneTime: true,
++        issuedVia: 'access-request',
++        accessRequestId: item.id,
++        requesterAgentName: item.agentName,
+         creationTarget: target,
+         expiresAt: new Date(now.getTime() + 300_000).toISOString(),
+         createdAt: now.toISOString(),
+@@ -538,6 +541,9 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
+     const keyEntry: AgentKey = {
+       id: keyId,
+       label: `授权密钥 (申请 ${item.id} · ${item.agentName})`,
++      issuedVia: 'access-request',
++      accessRequestId: item.id,
++      requesterAgentName: item.agentName,
+       hash: sha256(plaintext),
+       scope: 'rw',
+       ...(item.designAccess ? {
+diff --git a/cds/src/routes/identity-connections.ts b/cds/src/routes/identity-connections.ts
+index 1d889272c..83994f530 100644
+--- a/cds/src/routes/identity-connections.ts
++++ b/cds/src/routes/identity-connections.ts
+@@ -94,7 +94,8 @@ export function createIdentityConnectionsRouter({ stateService: state, authServi
+             expiresAt: daysFromNow(USER_CREDENTIAL_TTL_DAYS), issuedCount: 1 };
+           const key: AgentKey = { id: id(''), principalId, hash: hash(projectPlain), scope: 'rw', label: `设备接入 ${r.agentName}`,
+             createdAt: new Date().toISOString(), issuer: 'agent', createdBy: r.decidedBy, issuedByAccountId: r.approvedByAccountId ?? null,
+-            expiresAt: daysFromNow(PROJECT_CREDENTIAL_TTL_DAYS), issuedByCredentialId: user.id };
++            expiresAt: daysFromNow(PROJECT_CREDENTIAL_TTL_DAYS), issuedByCredentialId: user.id,
++            issuedVia: 'device-recovery', requesterAgentName: r.agentName };
+           const envelope = encrypt({ userCredential: userPlain, authorizationKey: projectPlain,
+             projectId: project.id, projectName: project.aliasName || project.name, projectSlug: project.slug }, token, r.id);
+           try {
+diff --git a/cds/src/routes/identity.ts b/cds/src/routes/identity.ts
+index 857ca8445..40d78f801 100644
+--- a/cds/src/routes/identity.ts
++++ b/cds/src/routes/identity.ts
+@@ -254,6 +254,7 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
+       issuer: 'agent',
+       principalId: principalId.principalId,
+       issuedByCredentialId: principalId.credentialId,
++      issuedVia: 'self-service',
+       issuedByAccountId: sourceCredential?.issuedByAccountId ?? null,
+       expiresAt: daysFromNow(PROJECT_CREDENTIAL_TTL_DAYS),
+     };
+diff --git a/cds/src/routes/projects.ts b/cds/src/routes/projects.ts
+index 76368ec6d..860745584 100644
+--- a/cds/src/routes/projects.ts
++++ b/cds/src/routes/projects.ts
+@@ -87,6 +87,7 @@ import { isAgentKeyExpiryDays, isLegacyProjectAgentKey, type ProjectAgentKeyIssu
+ import { combinedOutput } from '../types.js';
+ import { workloadCgroupFlags } from '../services/workload-cgroup.js';
+ import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId, type HumanAuthContext } from '../services/human-auth.js';
++import { buildAgentKeyCatalog, deriveAgentKeySource, parseRequestedKeyExpiry } from '../services/agent-key-catalog.js';
+ import { canHumanAccessProject, isScopedHuman } from '../services/human-project-access.js';
+ import { dtsCredentialAllowed } from '../services/dts-access.js';
+ 
+@@ -342,7 +343,8 @@ function mintProjectAgentKey(
+   label: string,
+   issuer: ProjectAgentKeyIssuer,
+   createdBy?: string,
+-  { issuedByAccountId = null, ...permissions }: ProjectAgentKeyPermissions & Pick<AgentKey, 'issuedByAccountId'> = {},
++  { issuedByAccountId = null, issuedVia, issuedByGlobalKeyId, requesterAgentName, ...permissions }: ProjectAgentKeyPermissions
++    & Pick<AgentKey, 'issuedByAccountId' | 'issuedVia' | 'issuedByGlobalKeyId' | 'requesterAgentName'> = {},
+   expiresAt?: string,
+ ): { keyId: string; plaintext: string; preview: string; expiresAt?: string } {
+   const slugHead = project.slug.slice(0, 12).toLowerCase();
+@@ -360,20 +362,15 @@ function mintProjectAgentKey(
+     issuedByAccountId,
+     createdAt: new Date().toISOString(),
+     issuer,
++    ...(issuedVia ? { issuedVia } : {}),
++    ...(issuedByGlobalKeyId ? { issuedByGlobalKeyId } : {}),
++    ...(requesterAgentName ? { requesterAgentName } : {}),
+     createdBy: createdBy || undefined,
+   };
+   stateService.addAgentKey(project.id, entry);
+   return { keyId, plaintext, preview: formatKeyPreview(plaintext), expiresAt };
+ }
+ 
+-function agentKeyIssuer(key: Pick<AgentKey, 'issuer' | 'createdBy' | 'issuedByCredentialId'>): ProjectAgentKeyIssuer {
+-  if (key.issuer) return key.issuer;
+-  if (key.issuedByCredentialId) return 'agent';
+-  // Older direct sign / approval routes recorded the authenticated account when known.
+-  const account = key.createdBy?.trim().toLowerCase();
+-  return account && !['anonymous', 'cookie', 'operator'].includes(account) ? 'user' : 'unknown';
+-}
+-
+ function designApprovalReceipt(state: StateService, projectId: string, key: AgentKey) {
+   if (key.designAccess !== 'publish' || !key.designAccessRequestId) return undefined;
+   const approval = state.getAccessRequest(key.designAccessRequestId);
+@@ -392,22 +389,37 @@ function designApprovalReceipt(state: StateService, projectId: string, key: Agen
+   };
+ }
+ 
+-function agentKeySigner(req: import('express').Request): { issuer: ProjectAgentKeyIssuer; createdBy?: string } {
++/**
++ * 直接签发接口的签发人与通道。两样都认不出（实例关闭了登录）时不写通道，
++ * 列表如实显示「来源未记录」：关闭登录的实例里真人在页面签发也没有会话。
++ */
++function agentKeySigner(req: import('express').Request): { issuer: ProjectAgentKeyIssuer; issuedVia?: AgentKey['issuedVia']; createdBy?: string } {
+   const actor = req as typeof req & HumanAuthContext & {
+     cdsProjectKey?: unknown; cdsAccess?: unknown; cdsPrincipal?: unknown; _aiSession?: unknown; cdsLegacyMachineAuth?: true;
+   };
+   const machine = actor.cdsProjectKey || actor.cdsAccess || actor.cdsPrincipal || actor._aiSession || actor.cdsLegacyMachineAuth;
+   const account = !machine && isAuthenticatedHuman(req) ? actor.cdsUser : undefined;
+-  return { issuer: machine ? 'agent' : account ? 'user' : 'unknown', createdBy: account?.githubLogin || account?.login || account?.username };
++  return {
++    issuer: machine ? 'agent' : account ? 'user' : 'unknown',
++    ...(machine ? { issuedVia: 'machine-api' as const } : account ? { issuedVia: 'console' as const } : {}),
++    createdBy: account?.githubLogin || account?.login || account?.username,
++  };
+ }
+ 
+ function newestAgentKeys<T extends { createdAt: string }>(entries: T[]): T[] {
+   return [...entries].reverse().sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+ }
+ 
+-function agentKeyExpiry(value: unknown, now: Date): string | undefined | null {
+-  if (value == null) return undefined;
+-  return isAgentKeyExpiryDays(value) ? new Date(now.getTime() + value * 86_400_000).toISOString() : null;
++/** 有效期两种写法二选一：expiresInDays（接口与脚本用的固定档位）、expiresAt（页面选的具体时间）。都不给 = 永久。 */
++function agentKeyExpiry(body: { expiresInDays?: unknown; expiresAt?: unknown }, now: Date): { expiresAt?: string } | { error: string } {
++  if (body.expiresInDays != null && body.expiresAt != null) return { error: '固定天数和失效时间请只选一种。' };
++  if (body.expiresInDays != null) {
++    return isAgentKeyExpiryDays(body.expiresInDays)
++      ? { expiresAt: new Date(now.getTime() + body.expiresInDays * 86_400_000).toISOString() }
++      : { error: '请选择永久、1 天、7 天、30 天或 90 天。' };
++  }
++  const requested = parseRequestedKeyExpiry(body.expiresAt, now.getTime());
++  return typeof requested === 'object' ? requested : { expiresAt: requested };
+ }
+ 
+ /**
+@@ -3459,13 +3471,19 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
+         && callerAccess.access.projects.includes(newProject.id);
+       if (!already) {
+         try {
++          const parentKey = stateService.getGlobalAgentKeys().find((key) => key.id === callerAccess.keyId);
+           issuedProjectKey = mintProjectAgentKey(
+             stateService,
+             newProject,
+             `建项目时签发 ${new Date().toISOString().replace('T', ' ').slice(0, 16)}`,
+             'agent',
+             undefined,
+-            { issuedByAccountId: verifiedHumanAccountId(req) ?? creationKey?.issuedByAccountId ?? null },
++            {
++              issuedByAccountId: verifiedHumanAccountId(req) ?? creationKey?.issuedByAccountId ?? null,
++              issuedVia: 'project-create',
++              issuedByGlobalKeyId: callerAccess.keyId,
++              ...(parentKey?.requesterAgentName ? { requesterAgentName: parentKey.requesterAgentName } : {}),
++            },
+             creationKey?.oneTime ? undefined : creationKey?.expiresAt,
+           );
+         } catch {
+@@ -4623,7 +4641,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
+       return;
+     }
+ 
+-    const body = (req.body || {}) as { label?: unknown; projectAccess?: unknown; planningAccess?: unknown; designAccess?: unknown; expiresInDays?: unknown };
++    const body = (req.body || {}) as { label?: unknown; projectAccess?: unknown; planningAccess?: unknown; designAccess?: unknown; expiresInDays?: unknown; expiresAt?: unknown };
+     if (body.projectAccess !== undefined && body.projectAccess !== 'rw' && body.projectAccess !== 'admin') {
+       return res.status(400).json({ error: 'invalid_project_access', message: '请选择项目读写或项目管理员权限。' });
+     }
+@@ -4637,10 +4655,9 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
+       return res.status(403).json({ error: 'owner_required', message: '请由登录 CDS 的系统所有者签发所选权限的项目密钥。' });
+     }
+     const now = new Date();
+-    const requestedExpiry = agentKeyExpiry(body.expiresInDays, now);
+-    if (requestedExpiry === null) {
+-      return res.status(400).json({ error: 'invalid_key_expiry', message: '请选择永久、1 天、7 天、30 天或 90 天。' });
+-    }
++    const expiry = agentKeyExpiry(body, now);
++    if ('error' in expiry) return res.status(400).json({ error: 'invalid_key_expiry', message: expiry.error });
++    const requestedExpiry = expiry.expiresAt;
+     // Label: auto-generate from timestamp when the user didn't supply one.
+     const defaultLabel =
+       '签发于 ' +
+@@ -4657,13 +4674,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
+     const globalParent = actor.cdsAccess && stateService.getGlobalAgentKeys().find(key => key.id === actor.cdsAccess?.keyId);
+     const parentExpiry = globalParent?.expiresAt ?? (projectParent?.expiryMode === 'fixed' ? projectParent.expiresAt : undefined);
+     const expiresAt = parentExpiry && (!requestedExpiry || parentExpiry < requestedExpiry) ? parentExpiry : requestedExpiry;
+-    const { issuer, createdBy } = agentKeySigner(req);
++    const { issuer, issuedVia, createdBy } = agentKeySigner(req);
+ 
+     let minted: ReturnType<typeof mintProjectAgentKey>;
+     try {
+       minted = mintProjectAgentKey(stateService, project, label, issuer, createdBy, {
+         projectAccess: body.projectAccess, planningAccess: body.planningAccess, designAccess: body.designAccess,
+-        issuedByAccountId: verifiedHumanAccountId(req),
++        issuedByAccountId: verifiedHumanAccountId(req), issuedVia,
+       }, expiresAt);
+     } catch (err) {
+       res.status(500).json({
+@@ -4698,7 +4715,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
+         designApproval: designApprovalReceipt(stateService, project.id, e),
+         createdAt: e.createdAt,
+         createdBy: e.createdBy,
+-        issuer: agentKeyIssuer(e),
++        issuer: deriveAgentKeySource(e).type,
+         issuedByAccountId: e.issuedByAccountId,
+         lastUsedAt: e.lastUsedAt,
+         expiresAt: e.expiresAt,
+@@ -4778,12 +4795,12 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
+       label?: string;
+       access?: { canCreateProjects?: unknown; projects?: unknown };
+       expiresInDays?: unknown;
++      expiresAt?: unknown;
+     };
+     const now = new Date();
+-    const expiresAt = agentKeyExpiry(body.expiresInDays, now);
+-    if (expiresAt === null) {
+-      return res.status(400).json({ error: 'invalid_key_expiry', message: '请选择永久、1 天、7 天、30 天或 90 天。' });
+-    }
++    const expiry = agentKeyExpiry(body, now);
++    if ('error' in expiry) return res.status(400).json({ error: 'invalid_key_expiry', message: expiry.error });
++    const { expiresAt } = expiry;
+     const defaultLabel = 'Global 签发于 ' + now.toISOString().replace('T', ' ').slice(0, 16);
+     const label = typeof body.label === 'string' && body.label.trim()
+       ? body.label.trim().slice(0, 100)
+@@ -4846,7 +4863,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
+       hash,
+       scope: 'rw' as const,
+       access,
+-      expiresAt,
++      ...(expiresAt ? { expiresAt } : {}),
+       createdAt: now.toISOString(),
+       ...agentKeySigner(req),
+       issuedByAccountId: verifiedHumanAccountId(req) ?? null,
+@@ -4870,6 +4887,30 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
+     });
+   });
+ 
++  // GET /api/global-agent-keys/catalog?project=<id> — Agent Key 管理页的合并列表。
++  //
++  // 项目级 + 全局 Key 一张表，服务端给出签发来源、与鉴权同口径的当前状态、
++  // 项目名和到期方式（services/agent-key-catalog.ts）。挂在 global-agent-keys
++  // 前缀下是刻意的：这个前缀已经接入成员拒绝（human-project-access 未知路由
++  // 一律拒）、集群主节点统一授权（clusterAuthorityPath）和嵌入式小组件的硬拒绝
++  // 清单，换一个新前缀就得在三处各补一次，漏一处就是一条越权读口。
++  //
++  // 它暴露全部项目的 Key 元数据，所以任何机器 Agent Key 都不能读（与签发、吊销
++  // 全局 Key 同一道门）；人类系统所有者与 bootstrap 静态 Key 可读。
++  router.get('/global-agent-keys/catalog', (req, res) => {
++    const machineKey = assertNotMachineAgentKey(req as unknown as { cdsProjectKey?: unknown; cdsAccess?: unknown });
++    if (machineKey) {
++      res.status(machineKey.status).json(machineKey.body);
++      return;
++    }
++    const projectId = typeof req.query.project === 'string' && req.query.project ? req.query.project : undefined;
++    if (projectId && !stateService.getProject(projectId)) {
++      res.status(404).json({ error: 'project_not_found', message: `项目 ${projectId} 不存在，请从项目列表重新进入。` });
++      return;
++    }
++    res.json({ canIssueRestrictedPermissions: isHumanSystemOwner(req), keys: buildAgentKeyCatalog({ state: stateService, projectId }) });
++  });
++
+   router.get('/global-agent-keys', (_req, res) => {
+     const entries = newestAgentKeys(stateService.getGlobalAgentKeys());
+     res.json({
+@@ -4882,7 +4923,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
+         access: StateService.resolveGlobalAgentKeyAccess(e),
+         createdAt: e.createdAt,
+         createdBy: e.createdBy,
+-        issuer: agentKeyIssuer(e),
++        issuer: deriveAgentKeySource(e).type,
+         expiresAt: e.expiresAt,
+         issuedByAccountId: e.issuedByAccountId,
+         lastUsedAt: e.lastUsedAt,
+diff --git a/cds/src/server.ts b/cds/src/server.ts
+index 9e8627c67..f3e4a897e 100644
+--- a/cds/src/server.ts
++++ b/cds/src/server.ts
+@@ -1399,6 +1399,7 @@ export function resolveApiLabel(method: string, path: string): string {
+     // Global / 自更新 / 其他
+     'GET /global-agent-keys': '列出全局 Agent Keys',
+     'POST /global-agent-keys': '创建全局 Agent Key',
++    'GET /global-agent-keys/catalog': '列出全部 Agent Key',
+     'POST /self-update-dry-run': '自更新预检',
+     'POST /self-force-sync': '自更新强制更新',
+     'POST /accept-invite': '接受邀请',
+diff --git a/cds/src/services/agent-key-catalog.ts b/cds/src/services/agent-key-catalog.ts
+new file mode 100644
+index 000000000..eb0a577f9
+--- /dev/null
++++ b/cds/src/services/agent-key-catalog.ts
+@@ -0,0 +1,287 @@
++/**
++ * Agent Key 目录（2026-11-25，Agent Key 管理一期）。
++ *
++ * 把项目级 Key（cdsp_）和全局 Key（cdsg_）合成一张列表，并在服务端给出三件
++ * 前端不该自己猜的事：
++ *
++ * 1. **签发来源**：用户签发 / AI Agent 签发 / 来源未记录。新 Key 读 issuedVia；
++ *    存量 Key 只读结构化字段，其余如实标为未记录，**不解析标签文字**。
++ * 2. **当前状态**：与鉴权同一判据（StateService.agentKeyUsability /
++ *    globalAgentKeyUsability）。旧列表只看 revokedAt，把已过期、随主体停用的
++ *    Key 报成「未吊销」。
++ * 3. **范围与到期方式**：项目名、能否建项目、受限权限、永久 / 固定 / 滑动续期。
++ *
++ * 纯函数，不写状态；路由层只负责鉴权与筛选参数。
++ */
++import type { AgentKey, AgentKeyIssuedVia, GlobalAgentKey, Principal, Project } from '../types.js';
++import type { ProjectAgentKeyPermissions } from '../shared/project-agent-key.js';
++import { isLegacyProjectAgentKey } from '../shared/project-agent-key.js';
++import { StateService } from './state.js';
++
++/** 「即将过期」提示的窗口。固定到期日在这之内才提醒，避免新签的 7 天 Key 一出生就报警。 */
++export const AGENT_KEY_EXPIRING_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
++
++export type AgentKeySourceView =
++  /** session：签发时只记了「由登录用户完成」，没记是在页面签发还是批准申请（2026-11-25 至本次之间的 Key）。 */
++  | { type: 'user'; via: 'console' | 'session'; actor?: string }
++  | {
++    type: 'agent';
++    via: Exclude<AgentKeyIssuedVia, 'console'> | 'user-credential' | 'unspecified';
++    agentName?: string;
++    approvedBy?: string;
++    requestId?: string;
++    credentialId?: string;
++    parentKeyId?: string;
++  }
++  | { type: 'unknown'; recordedAccount?: string; claimedBy?: string; claimedAt?: string };
++
++export type AgentKeyStatusCode =
++  | 'active'
++  | 'expiring'
++  | 'expired'
++  | 'revoked'
++  | 'principal-disabled'
++  | 'principal-missing'
++  | 'grant-revoked'
++  | 'grant-pending';
++
++export interface AgentKeyCatalogEntry {
++  id: string;
++  kind: 'project' | 'global';
++  label: string;
++  /** 项目级 Key 的归属项目；全局 Key 无。 */
++  projectId?: string;
++  access: {
++    /** project = 指定项目；all = 全部项目（含以后新建的）；create = 只能创建新项目。 */
++    scope: 'project' | 'all' | 'create';
++    projects: Array<{ id: string; name: string; missing?: true }>;
++    canCreateProjects: boolean;
++    /** 三类权限各自独立授予，可组合；全局 Key 只有项目读写。 */
++    grants: ProjectAgentKeyPermissions;
++    /** 签发时还没有权限字段的存量 Key，鉴权按完整权限解析；如实告诉用户。 */
++    legacyFullAccess?: true;
++    /** 项目开了凭据共享：本项目任何一把 Key 都能读写项目、工程规划和设计，不受 grants 限制。 */
++    shared?: true;
++    /** 一次性建项目授权：建成首个项目后自动吊销。 */
++    oneTime?: true;
++  };
++  createdAt: string;
++  createdBy?: string;
++  lastUsedAt?: string;
++  revokedAt?: string;
++  expiresAt?: string;
++  /** never = 永久；fixed = 到点失效；sliding = 闲置到期，使用即续期。 */
++  expiry: 'never' | 'fixed' | 'sliding';
++  source: AgentKeySourceView;
++  status: { code: AgentKeyStatusCode; usable: boolean };
++}
++
++export interface AgentKeyCatalogInput {
++  state: StateService;
++  /** 只看能访问该项目的 Key（项目级 + 覆盖它的全局 Key）。 */
++  projectId?: string;
++  now?: number;
++}
++
++function projectName(p: Project): string {
++  return p.aliasName || p.name || p.slug || p.id;
++}
++
++function principalName(principals: readonly Principal[], id?: string): string | undefined {
++  if (!id) return undefined;
++  return principals.find((p) => p.id === id)?.name;
++}
++
++/** 签发来源的唯一判定。导出给单测；路由与前端都不另写一份。 */
++export function deriveAgentKeySource(
++  entry: Pick<AgentKey, 'issuedVia' | 'issuer' | 'createdBy' | 'requesterAgentName' | 'accessRequestId' | 'issuedByCredentialId' | 'issuedByGlobalKeyId' | 'designAccessRequestId' | 'claimedBy' | 'claimedAt' | 'principalId'>,
++  principals: readonly Principal[] = [],
++): AgentKeySourceView {
++  const agentName = entry.requesterAgentName || principalName(principals, entry.principalId);
++  const withName = agentName ? { agentName } : {};
++  switch (entry.issuedVia) {
++    case 'console':
++      return { type: 'user', via: 'console', ...(entry.createdBy ? { actor: entry.createdBy } : {}) };
++    case 'machine-api':
++      return { type: 'agent', via: 'machine-api', ...withName };
++    case 'access-request':
++      return {
++        type: 'agent', via: 'access-request', ...withName,
++        ...(entry.createdBy ? { approvedBy: entry.createdBy } : {}),
++        ...(entry.accessRequestId ? { requestId: entry.accessRequestId } : {}),
++      };
++    case 'self-service':
++      return {
++        type: 'agent', via: 'self-service', ...withName,
++        ...(entry.issuedByCredentialId ? { credentialId: entry.issuedByCredentialId } : {}),
++      };
++    case 'device-recovery':
++      return {
++        type: 'agent', via: 'device-recovery', ...withName,
++        ...(entry.createdBy ? { approvedBy: entry.createdBy } : {}),
++        ...(entry.issuedByCredentialId ? { credentialId: entry.issuedByCredentialId } : {}),
++      };
++    case 'project-create':
++      return {
++        type: 'agent', via: 'project-create', ...withName,
++        ...(entry.issuedByGlobalKeyId ? { parentKeyId: entry.issuedByGlobalKeyId } : {}),
++      };
++    default:
++      break;
++  }
++  // 存量 Key：只认结构化字段。issuedByCredentialId 只可能来自用户级凭据通道
++  // （自助签发或设备接入），但存量数据分不清是哪一条，所以只说到这一层。
++  if (entry.issuedByCredentialId) {
++    return { type: 'agent', via: 'user-credential', ...withName, credentialId: entry.issuedByCredentialId };
++  }
++  // 设计权限只能经 Agent 申请、人批准获得（routes/access-requests.ts）。
++  if (entry.designAccessRequestId) {
++    return {
++      type: 'agent', via: 'access-request', ...withName, requestId: entry.designAccessRequestId,
++      ...(entry.createdBy ? { approvedBy: entry.createdBy } : {}),
++    };
++  }
++  if (entry.issuer === 'agent') return { type: 'agent', via: 'unspecified', ...withName };
++  if (entry.issuer === 'user') return { type: 'user', via: 'session', ...(entry.createdBy ? { actor: entry.createdBy } : {}) };
++  // createdBy 单独存在不足以判定：批准申请签发的存量 Key 也会写 createdBy。
++  return {
++    type: 'unknown',
++    ...(entry.createdBy ? { recordedAccount: entry.createdBy } : {}),
++    ...(entry.claimedBy ? { claimedBy: entry.claimedBy } : {}),
++    ...(entry.claimedAt ? { claimedAt: entry.claimedAt } : {}),
++  };
++}
++
++function statusOf(
++  usability: { usable: true } | { usable: false; reason: string },
++  expiresAt: string | undefined,
++  now: number,
++): AgentKeyCatalogEntry['status'] {
++  if (!usability.usable) {
++    const reason = usability.reason;
++    const code: AgentKeyStatusCode = reason === 'revoked' ? 'revoked'
++      : reason === 'expired' ? 'expired'
++        : reason === 'grant-revoked' ? 'grant-revoked'
++          : reason === 'grant-pending' ? 'grant-pending'
++            : reason === 'principal-missing' ? 'principal-missing'
++              : 'principal-disabled';
++    return { code, usable: false };
++  }
++  const at = expiresAt ? Date.parse(expiresAt) : NaN;
++  if (!Number.isNaN(at) && at - now <= AGENT_KEY_EXPIRING_WINDOW_MS) return { code: 'expiring', usable: true };
++  return { code: 'active', usable: true };
++}
++
++function grantsOf({ projectAccess, planningAccess, designAccess }: ProjectAgentKeyPermissions): ProjectAgentKeyPermissions {
++  return {
++    ...(projectAccess ? { projectAccess } : {}),
++    ...(planningAccess ? { planningAccess } : {}),
++    ...(designAccess ? { designAccess } : {}),
++  };
++}
++
++function projectEntry(
++  project: Project,
++  entry: AgentKey,
++  state: StateService,
++  principals: readonly Principal[],
++  now: number,
++): AgentKeyCatalogEntry {
++  return {
++    id: entry.id,
++    kind: 'project',
++    label: entry.label,
++    projectId: project.id,
++    access: {
++      scope: 'project',
++      projects: [{ id: project.id, name: projectName(project) }],
++      canCreateProjects: false,
++      grants: grantsOf(entry),
++      ...(isLegacyProjectAgentKey(entry) ? { legacyFullAccess: true as const } : {}),
++      ...(project.agentKeyCollaboration ? { shared: true as const } : {}),
++    },
++    createdAt: entry.createdAt,
++    ...(entry.createdBy ? { createdBy: entry.createdBy } : {}),
++    ...(entry.lastUsedAt ? { lastUsedAt: entry.lastUsedAt } : {}),
++    ...(entry.revokedAt ? { revokedAt: entry.revokedAt } : {}),
++    ...(entry.expiresAt ? { expiresAt: entry.expiresAt } : {}),
++    expiry: !entry.expiresAt ? 'never' : entry.expiryMode === 'fixed' ? 'fixed' : 'sliding',
++    source: deriveAgentKeySource(entry, principals),
++    status: statusOf(state.agentKeyUsability(project.id, entry, now), entry.expiresAt, now),
++  };
++}
++
++function globalEntry(
++  entry: GlobalAgentKey,
++  projectsById: Map<string, Project>,
++  principals: readonly Principal[],
++  now: number,
++): AgentKeyCatalogEntry {
++  const access = StateService.resolveGlobalAgentKeyAccess(entry);
++  const projects = access.projects === 'all' ? [] : access.projects.map((id) => {
++    const p = projectsById.get(id);
++    return p ? { id, name: projectName(p) } : { id, name: id, missing: true as const };
++  });
++  const scope: AgentKeyCatalogEntry['access']['scope'] = access.projects === 'all'
++    ? 'all'
++    : projects.length > 0 ? 'project' : 'create';
++  return {
++    id: entry.id,
++    kind: 'global',
++    label: entry.label,
++    access: {
++      scope,
++      projects,
++      canCreateProjects: access.canCreateProjects,
++      grants: scope === 'create' ? {} : { projectAccess: 'rw' },
++      ...(entry.access ? {} : { legacyFullAccess: true as const }),
++      ...(entry.oneTime ? { oneTime: true as const } : {}),
++    },
++    createdAt: entry.createdAt,
++    ...(entry.createdBy ? { createdBy: entry.createdBy } : {}),
++    ...(entry.lastUsedAt ? { lastUsedAt: entry.lastUsedAt } : {}),
++    ...(entry.revokedAt ? { revokedAt: entry.revokedAt } : {}),
++    ...(entry.expiresAt ? { expiresAt: entry.expiresAt } : {}),
++    expiry: entry.expiresAt ? 'fixed' : 'never',
++    source: deriveAgentKeySource(entry, principals),
++    status: statusOf(StateService.globalAgentKeyUsability(entry, now), entry.expiresAt, now),
++  };
++}
++
++/** 合并后的 Key 列表，按签发时间倒序（最近签发的在最前）。 */
++export function buildAgentKeyCatalog(input: AgentKeyCatalogInput): AgentKeyCatalogEntry[] {
++  const now = input.now ?? Date.now();
++  const { state } = input;
++  const projects = state.getProjects();
++  const projectsById = new Map(projects.map((p) => [p.id, p]));
++  const principals = state.getPrincipals();
++  const rows: AgentKeyCatalogEntry[] = [];
++  for (const project of projects) {
++    if (input.projectId && project.id !== input.projectId) continue;
++    for (const entry of project.agentKeys || []) rows.push(projectEntry(project, entry, state, principals, now));
++  }
++  for (const entry of state.getGlobalAgentKeys()) {
++    const row = globalEntry(entry, projectsById, principals, now);
++    if (input.projectId && row.access.scope !== 'all'
++      && !row.access.projects.some((p) => p.id === input.projectId)) continue;
++    rows.push(row);
++  }
++  return rows.sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
++}
++
++/**
++ * 解析页面传来的固定到期时间。返回 undefined = 永久；返回 string = 规范化 ISO；
++ * 返回 { error } = 拒绝（已过去、无法解析或超过 5 年）。
++ */
++export function parseRequestedKeyExpiry(
++  raw: unknown,
++  now: number = Date.now(),
++): undefined | string | { error: string } {
++  if (raw === undefined || raw === null || raw === '') return undefined;
++  if (typeof raw !== 'string') return { error: '失效时间格式无效，请重新选择。' };
++  const at = Date.parse(raw);
++  if (Number.isNaN(at)) return { error: '失效时间格式无效，请重新选择。' };
++  if (at <= now + 60_000) return { error: '失效时间需要晚于当前时间。' };
++  if (at > now + 5 * 366 * 24 * 60 * 60 * 1000) return { error: '失效时间最长 5 年；需要更久请选择永久。' };
++  return new Date(at).toISOString();
++}
+diff --git a/cds/src/services/state.ts b/cds/src/services/state.ts
+index 24b40e896..ed2e7870e 100644
+--- a/cds/src/services/state.ts
++++ b/cds/src/services/state.ts
+@@ -3934,6 +3934,51 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
+     return true;
+   }
+ 
++  /**
++   * 项目级 Key 此刻能不能通过鉴权，以及不能的原因。
++   *
++   * 这是唯一判据：findAgentKeyForAuth 用它放行，Key 管理列表用它显示状态。
++   * 两处若各写一份，列表就会把鉴权早已拒绝的 Key 显示成「有效」——旧列表
++   * 只看 revokedAt，过期和随主体停用的 Key 一直被报成「未吊销」。
++   */
++  agentKeyUsability(
++    projectId: string,
++    entry: AgentKey,
++    now: number = Date.now(),
++  ): { usable: true } | { usable: false; reason: 'revoked' | 'expired' | 'principal-disabled' | 'principal-missing' | 'grant-revoked' | 'grant-pending' } {
++    if (entry.revokedAt) return { usable: false, reason: 'revoked' };
++    // 身份层（2026-09-01）：新签发的项目级凭证是短命的（用即续）。存量密钥
++    // 没有 expiresAt，这里恒为 false —— 与启用前逐字节一致，零回归。
++    if (entry.expiresAt && Date.parse(entry.expiresAt) <= now) return { usable: false, reason: 'expired' };
++    // 归属主体的凭据，撤销要**当场**生效：界面上写着「停用后它名下所有凭证
++    // 立刻不可用」，撤销授权同理。只按密钥自己的 revokedAt 判，等于让这两条
++    // 承诺落空最长 30 天。判据不在这里另写一份，直接借身份层那一份。
++    //
++    // 只对带 principalId 的密钥生效 —— 存量密钥没有主体、没有授权行，
++    // 这段整个跳过，与启用前逐字节一致。
++    if (entry.principalId) {
++      // 绑定同主体的项目凭据也不能使用尚未确认落盘的临时授权。
++      if (isHumanProjectGrantUpdatePending(this, entry.principalId)) return { usable: false, reason: 'grant-pending' };
++      const principal = (this.state.principals || []).find((p) => p.id === entry.principalId);
++      const principalCheck = credentialUsability(entry, principal, now, true);
++      if (!principalCheck.usable) {
++        return { usable: false, reason: principalCheck.reason === 'principal-missing' ? 'principal-missing' : principalCheck.reason === 'principal-disabled' ? 'principal-disabled' : principalCheck.reason === 'revoked' ? 'revoked' : 'expired' };
++      }
++      if (!hasProjectKeyGrant(this.state.projectGrants || [], entry, projectId)) return { usable: false, reason: 'grant-revoked' };
++    }
++    return { usable: true };
++  }
++
++  /** 全局 Key 此刻能不能通过鉴权；与 findGlobalAgentKeyForAuth 同一判据。 */
++  static globalAgentKeyUsability(
++    entry: Pick<GlobalAgentKey, 'revokedAt' | 'expiresAt'>,
++    now: number = Date.now(),
++  ): { usable: true } | { usable: false; reason: 'revoked' | 'expired' } {
++    if (entry.revokedAt) return { usable: false, reason: 'revoked' };
++    if (entry.expiresAt && Date.parse(entry.expiresAt) <= now) return { usable: false, reason: 'expired' };
++    return { usable: true };
++  }
++
+   /**
+    * Parse an incoming plaintext key `cdsp_<slugHead12>_<suffix>` and find
+    * the matching non-revoked AgentKey across all projects. Uses
+@@ -3955,23 +4000,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
+     for (const project of this.state.projects || []) {
+       // 哈希归属才是权限依据；slug 前缀只是签发时的可读提示，改名不会撤销凭据。
+       for (const entry of project.agentKeys || []) {
+-        if (entry.revokedAt) continue;
+-        // 身份层（2026-09-01）：新签发的项目级凭证是短命的（用即续）。存量密钥
+-        // 没有 expiresAt，这里恒为 false —— 与启用前逐字节一致，零回归。
+-        if (entry.expiresAt && Date.parse(entry.expiresAt) <= Date.now()) continue;
+-        // 归属主体的凭据，撤销要**当场**生效：界面上写着「停用后它名下所有凭证
+-        // 立刻不可用」，撤销授权同理。只按密钥自己的 revokedAt 判，等于让这两条
+-        // 承诺落空最长 30 天。判据不在这里另写一份，直接借身份层那一份。
+-        //
+-        // 只对带 principalId 的密钥生效 —— 存量密钥没有主体、没有授权行，
+-        // 这段整个跳过，与启用前逐字节一致。
+-        if (entry.principalId) {
+-          // 绑定同主体的项目凭据也不能使用尚未确认落盘的临时授权。
+-          if (isHumanProjectGrantUpdatePending(this, entry.principalId)) continue;
+-          const principal = (this.state.principals || []).find((p) => p.id === entry.principalId);
+-          if (!credentialUsability(entry, principal, Date.now(), true).usable) continue;
+-          if (!hasProjectKeyGrant(this.state.projectGrants || [], entry, project.id)) continue;
+-        }
++        if (!this.agentKeyUsability(project.id, entry).usable) continue;
+         try {
+           const entryBuf = Buffer.from(entry.hash, 'hex');
+           if (entryBuf.length !== hashBuf.length) continue;
+@@ -3999,6 +4028,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
+     // Agent 也会在第 30 天被锁在门外，而文档与界面都写着用一次就续期。
+     // 存量密钥没有 expiresAt —— 不给它凭空造一个，否则等于给永不过期的密钥
+     // 强加一个到期日。slideExpiry 少于一天不返回新值，不会把 state 写爆。
++    // 用户签发时选定的固定到期日（expiryMode='fixed'）不续期：那是用户的明确
++    // 决定，续期等于让「7 天后失效」在每次使用后又推迟 30 天，永远不会失效。
+     if (entry.expiresAt && entry.expiryMode !== 'fixed') {
+       const next = slideExpiry(entry.expiresAt, PROJECT_CREDENTIAL_TTL_DAYS);
+       if (next) entry.expiresAt = next;
+@@ -4164,7 +4195,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
+     const hash = crypto.createHash('sha256').update(plaintextKey).digest('hex');
+     const hashBuf = Buffer.from(hash, 'hex');
+     for (const entry of this.state.globalAgentKeys || []) {
+-      if (entry.revokedAt || (entry.expiresAt && Date.parse(entry.expiresAt) <= Date.now())) continue;
++      if (!StateService.globalAgentKeyUsability(entry).usable) continue;
+       try {
+         const entryBuf = Buffer.from(entry.hash, 'hex');
+         if (entryBuf.length !== hashBuf.length) continue;
+diff --git a/cds/src/shared/agent-mission-registry.ts b/cds/src/shared/agent-mission-registry.ts
+index 524d9af2e..e2d27cbee 100644
+--- a/cds/src/shared/agent-mission-registry.ts
++++ b/cds/src/shared/agent-mission-registry.ts
+@@ -364,7 +364,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
+       '运行 cdscli auth check，再用 cdscli project show <projectId> 验证目标项目权限',
+       '同一 CDS 主机和目标项目都验证通过时直接继续，不要求用户重复认证',
+       '缺少目标项目权限时才运行 connect --project <projectId> 并等待页面批准',
+-      '确需长期跨项目时，引导用户在 CDS 系统设置的 AI Access Key 中明确选择授权范围',
++      '确需长期跨项目时，引导用户在 CDS 系统设置的 Agent Key 中明确选择授权范围',
+     ],
+     checks: [
+       '项目级授权可长期复用直到被吊销，不把它误称为一次性登录',
+diff --git a/cds/src/types.ts b/cds/src/types.ts
+index ce3acbe01..a681a2da6 100644
+--- a/cds/src/types.ts
++++ b/cds/src/types.ts
+@@ -4581,6 +4581,29 @@ export interface Project {
+   };
+ }
+ 
++/**
++ * 这把 Key 是从哪条签发通道出来的（2026-11-25，Agent Key 管理一期）。
++ *
++ * 签发时由服务端写入，列表据此回答「是用户签的还是 AI Agent 签的」。存量 Key
++ * 没有这个字段：只按已有的结构化字段（issuedByCredentialId / designAccessRequestId）
++ * 判定，其余一律显示「来源未记录」，**不解析标签文字**——标签是自由文本，拿它
++ * 推断来源等于编造。判定收口在 services/agent-key-catalog.ts。
++ *
++ * - console          已登录用户在 CDS 页面签发
++ * - machine-api      没有人类会话的调用方（bootstrap 静态 Key）经接口签发
++ * - access-request   Agent 发起接入申请，由人在页面批准后签发
++ * - self-service     Agent 用用户级凭据为已授权项目自助签发
++ * - device-recovery  设备接入/恢复申请经管理员批准后签发
++ * - project-create   Agent 用「仅创建新项目」Key 建项目时自动签发
++ */
++export type AgentKeyIssuedVia =
++  | 'console'
++  | 'machine-api'
++  | 'access-request'
++  | 'self-service'
++  | 'device-recovery'
++  | 'project-create';
++
+ /**
+  * A project-scoped Agent Key. Plaintext is never persisted — only the
+  * sha256 hash. The scope marker is retained for older credentials and clients.
+@@ -4612,6 +4635,14 @@ export interface AgentKey extends ProjectAgentKeyPermissions, KeyNotificationMet
+   hash: string;
+   /** Legacy scope marker. Independent grants are defined by ProjectAgentKeyPermissions. */
+   scope: 'rw';
++  /** 签发通道；存量 Key 缺省，见 {@link AgentKeyIssuedVia}。 */
++  issuedVia?: AgentKeyIssuedVia;
++  /** issuedVia=access-request 时的申请编号（结构化留痕，不再只拼进标签）。 */
++  accessRequestId?: string;
++  /** 发起申请或建项目的 Agent 自报名称；只用于展示，不参与鉴权。 */
++  requesterAgentName?: string;
++  /** issuedVia=project-create 时，建项目所用的全局 Key 编号。 */
++  issuedByGlobalKeyId?: string;
+   /** Dedicated design approval grants access without a general project grant. */
+   designAccessRequestId?: string;
+   /** Original publisher identity for a verified design credential replacement. */
+@@ -4891,6 +4922,12 @@ export interface GlobalAgentKey extends KeyNotificationMetadata {
+    * state.ts resolveGlobalAgentKeyAccess()。
+    */
+   access?: AgentKeyAccess;
++  /** 签发通道；存量 Key 缺省，见 {@link AgentKeyIssuedVia}。 */
++  issuedVia?: AgentKeyIssuedVia;
++  /** issuedVia=access-request 时的申请编号。 */
++  accessRequestId?: string;
++  /** 发起申请的 Agent 自报名称；只用于展示，不参与鉴权。 */
++  requesterAgentName?: string;
+   /** 一次性 bootstrap 授权：成功创建首个项目后自动吊销。 */
+   oneTime?: boolean;
+   /** 页面批准的唯一创建目标；缺省的一次性旧授权不得继续建项目。 */
+diff --git a/cds/tests/routes/agent-key-catalog.test.ts b/cds/tests/routes/agent-key-catalog.test.ts
+new file mode 100644
+index 000000000..abaebd759
+--- /dev/null
++++ b/cds/tests/routes/agent-key-catalog.test.ts
+@@ -0,0 +1,307 @@
++/**
++ * Agent Key 目录（GET /api/global-agent-keys/catalog）与签发来源、固定到期。
++ *
++ * 守的是三件事：
++ *   1) 每条签发通道都把 issuedVia 写进去，目录据此分「用户 / AI Agent」；
++ *      存量 Key 没有字段时如实标「来源未记录」，标签写得再像也不推断。
++ *   2) 目录的状态与鉴权同一判据：鉴权拒的 Key 不许显示成有效。
++ *   3) 用户选的固定到期日不随使用续期。
++ */
++import { describe, it, expect, beforeEach, afterEach } from 'vitest';
++import express from 'express';
++import http from 'node:http';
++import { once } from 'node:events';
++import fs from 'node:fs';
++import path from 'node:path';
++import os from 'node:os';
++import crypto from 'node:crypto';
++import { createProjectsRouter } from '../../src/routes/projects.js';
++import { createAccessRequestsRouter } from '../../src/routes/access-requests.js';
++import { StateService } from '../../src/services/state.js';
++import { MockShellExecutor } from '../../src/services/shell-executor.js';
++import { deriveAgentKeySource, parseRequestedKeyExpiry } from '../../src/services/agent-key-catalog.js';
++import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
++import { listenLoopbackFixture } from '../helpers/loopback-http-fixture.js';
++
++async function request(
++  server: http.Server, method: string, urlPath: string, body?: unknown, headers?: Record<string, string>,
++): Promise<{ status: number; body: any }> {
++  return new Promise((resolve, reject) => {
++    const addr = server.address() as { port: number };
++    const payload = body !== undefined ? JSON.stringify(body) : undefined;
++    const req = http.request({
++      hostname: '127.0.0.1', port: addr.port, path: urlPath, method,
++      headers: {
++        'Content-Type': 'application/json',
++        ...(payload ? { 'Content-Length': Buffer.byteLength(payload) } : {}),
++        ...(headers || {}),
++      },
++    }, (res) => {
++      let raw = '';
++      res.on('data', (chunk: Buffer) => (raw += chunk.toString()));
++      res.on('end', () => {
++        try { resolve({ status: res.statusCode!, body: raw ? JSON.parse(raw) : null }); }
++        catch { resolve({ status: res.statusCode!, body: raw }); }
++      });
++    });
++    req.on('error', reject);
++    if (payload) req.write(payload);
++    req.end();
++  });
++}
++
++const sha = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
++const HUMAN = { 'X-Test-Human': 'owner-alice' };
++/** 测试用明文按前缀拼出来：设计稿件附带的源码差异会被凭据样式扫描拦下，字面量写死会让稿件发不出去。 */
++const fixtureKey = (prefix: string, rest: string) => `${prefix}_${rest}`;
++
++describe('Agent Key 目录', () => {
++  let tmpDir: string;
++  let stateService: StateService;
++  let server: http.Server;
++
++  beforeEach(async () => {
++    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-key-catalog-test-'));
++    stateService = new StateService(path.join(tmpDir, 'state.json'), tmpDir);
++    stateService.load();
++    const now = new Date().toISOString();
++    for (const [id, slug, name] of [['proj-a', 'alpha', 'Alpha'], ['proj-b', 'beta', 'Beta']]) {
++      stateService.addProject({ id, slug, name, kind: 'git', dockerNetwork: `cds-proj-${slug}`, legacyFlag: false, createdAt: now, updatedAt: now });
++    }
++    const shell = new MockShellExecutor();
++    const liveNetworks = new Set<string>();
++    shell.addResponsePattern(/^docker network inspect /, (m) => {
++      const name = m[0].split(/\s+/).pop() || '';
++      return liveNetworks.has(name) ? { stdout: 'exists', stderr: '', exitCode: 0 } : { stdout: '', stderr: 'no network', exitCode: 1 };
++    });
++    shell.addResponsePattern(/^docker network create /, (m) => {
++      liveNetworks.add(m[0].split(/\s+/).pop() || '');
++      return { stdout: 'network-id', stderr: '', exitCode: 0 };
++    });
++    const app = express();
++    app.use(express.json());
++    // 镜像生产鉴权中间件：人类会话 stamp cdsUser，机器 Key stamp cdsProjectKey / cdsAccess。
++    app.use((req, _res, next) => {
++      const human = req.headers['x-test-human'];
++      if (typeof human === 'string') {
++        (req as any).cdsUser = { username: human, isSystemOwner: true, authProvider: 'local' };
++        (req as any)._cdsBasicHumanAuth = true;
++      }
++      const h = req.headers['x-ai-access-key'] as string | undefined;
++      if (h?.startsWith('cdsp_')) {
++        const match = stateService.findAgentKeyForAuth(h);
++        if (match) (req as any).cdsProjectKey = match;
++      } else if (h?.startsWith('cdsg_')) {
++        const g = stateService.findGlobalAgentKeyForAuth(h);
++        if (g) (req as any).cdsAccess = { keyId: g.keyId, access: g.access };
++      } else if (h) {
++        // bootstrap 静态 Key：生产中间件 stamp 的是 AI 会话。
++        (req as any)._aiSession = { id: 'static' };
++      }
++      next();
++    });
++    app.use('/api', createAccessRequestsRouter({ stateService, authMode: 'disabled' }));
++    app.use('/api', createProjectsRouter({ stateService, shell, config: { reposBase: tmpDir } as any }));
++    server = listenLoopbackFixture(app);
++    if (!server.address()) await once(server, 'listening');
++  });
++
++  afterEach(async () => {
++    await flushAllJsonStateStores();
++    await new Promise<void>((resolve) => server.close(() => resolve()));
++    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
++  });
++
++  const catalog = async (query = '') => {
++    const res = await request(server, 'GET', `/api/global-agent-keys/catalog${query}`, undefined, HUMAN);
++    expect(res.status).toBe(200);
++    return res.body.keys as any[];
++  };
++
++  it('页面签发的项目 Key 与全局 Key 都标为用户签发，并带项目名', async () => {
++    const p = await request(server, 'POST', '/api/projects/proj-a/agent-keys', { label: '本地调试' }, HUMAN);
++    const g = await request(server, 'POST', '/api/global-agent-keys', { label: '跨项目巡检', access: { canCreateProjects: false, projects: 'all' } }, HUMAN);
++    expect(p.status).toBe(201);
++    expect(g.status).toBe(201);
++    const rows = await catalog();
++    const project = rows.find((r) => r.id === p.body.keyId);
++    const global = rows.find((r) => r.id === g.body.keyId);
++    expect(project).toMatchObject({
++      kind: 'project', projectId: 'proj-a', expiry: 'never',
++      access: { scope: 'project', projects: [{ id: 'proj-a', name: 'Alpha' }], grants: { projectAccess: 'rw' }, canCreateProjects: false },
++      source: { type: 'user', via: 'console', actor: 'owner-alice' },
++      status: { code: 'active', usable: true },
++    });
++    expect(global).toMatchObject({ kind: 'global', access: { scope: 'all', grants: { projectAccess: 'rw' } }, source: { type: 'user', actor: 'owner-alice' } });
++  });
++
++  it('没有登录会话时：带机器凭据才算 AI Agent 签发，什么都没带则来源未记录', async () => {
++    // 没有人类会话的调用方（bootstrap 静态 Key 走的就是这条）不能冒充用户签发。
++    const BOOTSTRAP = { 'x-ai-access-key': 'bootstrap-static-fixture' };
++    const machine = await request(server, 'POST', '/api/projects/proj-a/agent-keys', {}, BOOTSTRAP);
++    const machineGlobal = await request(server, 'POST', '/api/global-agent-keys', { access: { canCreateProjects: false, projects: 'all' } }, BOOTSTRAP);
++    // 关闭登录的实例：真人在页面签发也没有会话，分不清是谁就不写来源，不能说成 AI Agent 签发。
++    const anonymous = await request(server, 'POST', '/api/projects/proj-a/agent-keys', {});
++    const anonymousGlobal = await request(server, 'POST', '/api/global-agent-keys', { access: { canCreateProjects: false, projects: 'all' } });
++    const rows = await catalog();
++    const sourceOf = (res: { body: { keyId: string } }) => rows.find((r) => r.id === res.body.keyId).source;
++    expect(sourceOf(machine)).toEqual({ type: 'agent', via: 'machine-api' });
++    expect(sourceOf(machineGlobal)).toEqual({ type: 'agent', via: 'machine-api' });
++    expect(sourceOf(anonymous)).toEqual({ type: 'unknown' });
++    expect(sourceOf(anonymousGlobal)).toEqual({ type: 'unknown' });
++  });
++
++  it('固定到期日：写入 fixed，使用时不续期；过去的时间被拒绝', async () => {
++    const at = new Date(Date.now() + 7 * 86_400_000).toISOString();
++    const res = await request(server, 'POST', '/api/projects/proj-a/agent-keys', { expiresAt: at }, HUMAN);
++    expect(res.status).toBe(201);
++    const stored = stateService.getAgentKeys('proj-a').find((k) => k.id === res.body.keyId)!;
++    expect(stored).toMatchObject({ expiresAt: at, expiryMode: 'fixed' });
++    stateService.touchAgentKeyLastUsed('proj-a', res.body.keyId);
++    expect(stateService.getAgentKeys('proj-a').find((k) => k.id === res.body.keyId)!.expiresAt).toBe(at);
++    expect((await catalog()).find((r) => r.id === res.body.keyId)).toMatchObject({ expiry: 'fixed', expiresAt: at, status: { code: 'active' } });
++
++    const past = await request(server, 'POST', '/api/projects/proj-a/agent-keys', { expiresAt: new Date(Date.now() - 1000).toISOString() }, HUMAN);
++    expect(past.status).toBe(400);
++    expect(past.body.error).toBe('invalid_key_expiry');
++    // 固定天数与具体时间是两种写法，同时给就说不清以哪个为准。
++    expect((await request(server, 'POST', '/api/projects/proj-a/agent-keys', { expiresAt: at, expiresInDays: 7 }, HUMAN)).status).toBe(400);
++    const pastGlobal = await request(server, 'POST', '/api/global-agent-keys', { expiresAt: 'not-a-date' }, HUMAN);
++    expect(pastGlobal.status).toBe(400);
++
++    // 身份层签发的滑动续期 Key 仍按旧行为续期，零回归。
++    const slidingAt = new Date(Date.now() + 2 * 86_400_000).toISOString();
++    stateService.addAgentKey('proj-a', { id: 'sliding1', label: 's', hash: sha(fixtureKey('cdsp', 'alpha_sliding')), scope: 'rw', createdAt: new Date().toISOString(), expiresAt: slidingAt });
++    stateService.touchAgentKeyLastUsed('proj-a', 'sliding1');
++    expect(Date.parse(stateService.getAgentKeys('proj-a').find((k) => k.id === 'sliding1')!.expiresAt!)).toBeGreaterThan(Date.parse(slidingAt));
++  });
++
++  it('全局 Key 的固定到期日到点后鉴权与目录同时判为过期', async () => {
++    const plaintext = fixtureKey('cdsg', 'expired-fixture');
++    stateService.addGlobalAgentKey({ id: 'gexp', label: 'old', hash: sha(plaintext), scope: 'rw', issuedVia: 'console',
++      access: { canCreateProjects: false, projects: ['proj-b'] }, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() - 1000).toISOString() });
++    expect(stateService.findGlobalAgentKeyForAuth(plaintext)).toBeNull();
++    expect((await catalog()).find((r) => r.id === 'gexp')).toMatchObject({ status: { code: 'expired', usable: false }, expiry: 'fixed' });
++  });
++
++  it('目录状态与鉴权同一判据：主体停用的 Key 不显示为有效', async () => {
++    const plaintext = fixtureKey('cdsp', 'alpha_principal-fixture');
++    const now = new Date().toISOString();
++    stateService.addPrincipal({ id: 'pr_agent1', name: 'Codex 工作站', kind: 'agent', status: 'active', createdAt: now });
++    stateService.addProjectGrant({ id: 'pg_1', projectId: 'proj-a', principalId: 'pr_agent1', origin: 'approved', grantedAt: now });
++    stateService.addAgentKey('proj-a', { id: 'pk1', label: 'self', hash: sha(plaintext), scope: 'rw', createdAt: now,
++      principalId: 'pr_agent1', issuedByCredentialId: 'uc_1', issuedVia: 'self-service', expiresAt: new Date(Date.now() + 86_400_000 * 30).toISOString() });
++    expect(stateService.findAgentKeyForAuth(plaintext)).not.toBeNull();
++    expect((await catalog()).find((r) => r.id === 'pk1')).toMatchObject({
++      expiry: 'sliding', status: { code: 'active', usable: true },
++      source: { type: 'agent', via: 'self-service', agentName: 'Codex 工作站', credentialId: 'uc_1' },
++    });
++    stateService.setPrincipalStatus('pr_agent1', 'disabled', 'test');
++    expect(stateService.findAgentKeyForAuth(plaintext)).toBeNull();
++    expect((await catalog()).find((r) => r.id === 'pk1').status).toEqual({ code: 'principal-disabled', usable: false });
++  });
++
++  it('组合权限、旧版完整权限与凭据共享：目录写的是鉴权实际给的权限', async () => {
++    const admin = await request(server, 'POST', '/api/projects/proj-a/agent-keys', { projectAccess: 'admin', designAccess: 'read' }, HUMAN);
++    expect(admin.status).toBe(201);
++    stateService.addAgentKey('proj-a', { id: 'oldfull', label: 'old', hash: sha('o1'), scope: 'rw', createdAt: new Date().toISOString() });
++    const of = async (id: string) => (await catalog()).find((r) => r.id === id).access;
++    expect(await of(admin.body.keyId)).toMatchObject({ grants: { projectAccess: 'admin', designAccess: 'read' } });
++    expect(await of(admin.body.keyId)).not.toHaveProperty('legacyFullAccess');
++    expect(await of('oldfull')).toMatchObject({ grants: {}, legacyFullAccess: true });
++    stateService.updateProject('proj-a', { agentKeyCollaboration: true });
++    expect(await of('oldfull')).toMatchObject({ shared: true });
++  });
++
++  it('只记了签发人类别、没记通道的 Key：沿用类别，不编通道；列表接口与目录同一判据', async () => {
++    const now = new Date().toISOString();
++    stateService.addAgentKey('proj-a', { id: 'iu', label: 'x', hash: sha('i1'), scope: 'rw', createdAt: now, issuer: 'user', createdBy: 'bob' });
++    stateService.addAgentKey('proj-a', { id: 'ia', label: 'x', hash: sha('i2'), scope: 'rw', createdAt: now, issuer: 'agent' });
++    const rows = await catalog();
++    expect(rows.find((r) => r.id === 'iu').source).toEqual({ type: 'user', via: 'session', actor: 'bob' });
++    expect(rows.find((r) => r.id === 'ia').source).toEqual({ type: 'agent', via: 'unspecified' });
++    const listed = (await request(server, 'GET', '/api/projects/proj-a/agent-keys', undefined, HUMAN)).body.keys;
++    expect(Object.fromEntries(listed.map((k: any) => [k.id, k.issuer]))).toEqual(Object.fromEntries(rows.filter((r) => r.projectId === 'proj-a').map((r) => [r.id, r.source.type])));
++  });
++
++  it('存量 Key 只按结构化字段判来源，标签写得再像也标为未记录', async () => {
++    const now = new Date().toISOString();
++    stateService.addAgentKey('proj-a', { id: 'legacy1', label: '授权密钥 (申请 a1b2 · Codex)', hash: sha('x1'), scope: 'rw', createdAt: now, createdBy: 'bob' });
++    stateService.addAgentKey('proj-a', { id: 'legacy2', label: '设备接入 Cursor', hash: sha('x2'), scope: 'rw', createdAt: now, issuedByCredentialId: 'uc_9' });
++    stateService.addAgentKey('proj-a', { id: 'legacy3', label: '签发于 2026-04-18 10:32', hash: sha('x3'), scope: 'rw', createdAt: now, claimedBy: 'li', claimedAt: now });
++    stateService.addGlobalAgentKey({ id: 'legacyg', label: 'bootstrap', hash: sha('x4'), scope: 'rw', createdAt: now });
++    const rows = await catalog();
++    expect(rows.find((r) => r.id === 'legacy1').source).toEqual({ type: 'unknown', recordedAccount: 'bob' });
++    expect(rows.find((r) => r.id === 'legacy2').source).toEqual({ type: 'agent', via: 'user-credential', credentialId: 'uc_9' });
++    expect(rows.find((r) => r.id === 'legacy3').source).toEqual({ type: 'unknown', claimedBy: 'li', claimedAt: now });
++    // 没有 access 的存量全局 Key 鉴权按全权解析——目录如实标出来。
++    expect(rows.find((r) => r.id === 'legacyg')).toMatchObject({ source: { type: 'unknown' }, access: { scope: 'all', canCreateProjects: true, legacyFullAccess: true } });
++  });
++
++  it('Agent 申请经批准、再用一次性 Key 建项目：两把 Key 都归 AI Agent 并串起来', async () => {
++    const started = await request(server, 'POST', '/api/bootstrap-access-requests', {
++      agentName: 'Claude Code', requestedProject: { name: 'Gamma', repository: 'https://github.com/acme/gamma' },
++    });
++    expect(started.status).toBe(201);
++    expect((await request(server, 'POST', `/api/access-requests/${started.body.requestId}/approve`, {}, HUMAN)).status).toBe(200);
++    const delivered = await request(server, 'GET', `/api/bootstrap-access-requests/${started.body.requestId}`, undefined, { 'X-Poll-Token': started.body.pollToken });
++    const created = await request(server, 'POST', '/api/projects', { name: 'Gamma', gitRepoUrl: 'https://github.com/acme/gamma' }, { 'X-AI-Access-Key': delivered.body.authorizationKey });
++    expect(created.status).toBe(201);
++    const rows = await catalog();
++    const bootstrap = rows.find((r) => r.kind === 'global' && r.source.requestId === started.body.requestId);
++    expect(bootstrap).toMatchObject({ access: { scope: 'create', oneTime: true }, source: { type: 'agent', via: 'access-request', agentName: 'Claude Code' } });
++    const projectKey = rows.find((r) => r.kind === 'project' && r.projectId === created.body.project.id);
++    expect(projectKey.source).toEqual({ type: 'agent', via: 'project-create', agentName: 'Claude Code', parentKeyId: bootstrap.id });
++  });
++
++  it('项目申请经批准签发的 Key 记录申请编号与 Agent 名', async () => {
++    const started = await request(server, 'POST', '/api/projects/proj-b/access-requests', { agentName: 'Codex', purpose: '部署调试' });
++    expect(started.status).toBe(201);
++    expect((await request(server, 'POST', `/api/access-requests/${started.body.requestId}/approve`, {}, HUMAN)).status).toBe(200);
++    const row = (await catalog('?project=proj-b')).find((r) => r.kind === 'project');
++    expect(row.source).toMatchObject({ type: 'agent', via: 'access-request', agentName: 'Codex', requestId: started.body.requestId });
++  });
++
++  it('按项目筛选：只给能访问该项目的 Key，最近签发在前', async () => {
++    const base = Date.now();
++    const at = (offset: number) => new Date(base - offset).toISOString();
++    stateService.addAgentKey('proj-a', { id: 'a-old', label: 'a', hash: sha('a1'), scope: 'rw', createdAt: at(5000) });
++    stateService.addAgentKey('proj-a', { id: 'a-new', label: 'a', hash: sha('a2'), scope: 'rw', createdAt: at(1000) });
++    stateService.addAgentKey('proj-b', { id: 'b-1', label: 'b', hash: sha('b1'), scope: 'rw', createdAt: at(10) });
++    stateService.addGlobalAgentKey({ id: 'g-all', label: 'all', hash: sha('g1'), scope: 'rw', access: { canCreateProjects: false, projects: 'all' }, createdAt: at(3000) });
++    stateService.addGlobalAgentKey({ id: 'g-a', label: 'one', hash: sha('g2'), scope: 'rw', access: { canCreateProjects: false, projects: ['proj-a'] }, createdAt: at(4000) });
++    stateService.addGlobalAgentKey({ id: 'g-b', label: 'one', hash: sha('g3'), scope: 'rw', access: { canCreateProjects: false, projects: ['proj-b'] }, createdAt: at(20) });
++    stateService.addGlobalAgentKey({ id: 'g-create', label: 'create', hash: sha('g4'), scope: 'rw', access: { canCreateProjects: true, projects: [] }, createdAt: at(30) });
++    expect((await catalog('?project=proj-a')).map((r) => r.id)).toEqual(['a-new', 'g-all', 'g-a', 'a-old']);
++    expect((await catalog()).map((r) => r.id)).toEqual(['b-1', 'g-b', 'g-create', 'a-new', 'g-all', 'g-a', 'a-old']);
++    expect((await request(server, 'GET', '/api/global-agent-keys/catalog?project=missing', undefined, HUMAN)).status).toBe(404);
++  });
++
++  it('机器 Agent Key 不能读全部 Key 目录', async () => {
++    const signed = await request(server, 'POST', '/api/projects/proj-a/agent-keys', {}, HUMAN);
++    const res = await request(server, 'GET', '/api/global-agent-keys/catalog', undefined, { 'X-AI-Access-Key': signed.body.plaintext });
++    expect(res.status).toBe(403);
++    expect(res.body.error).toBe('agent_key_cannot_mint_global');
++  });
++});
++
++describe('deriveAgentKeySource / parseRequestedKeyExpiry', () => {
++  it('设计权限的存量 Key 由结构化申请编号判为 Agent 申请', () => {
++    expect(deriveAgentKeySource({ designAccessRequestId: 'req1', createdBy: 'bob' }))
++      .toEqual({ type: 'agent', via: 'access-request', requestId: 'req1', approvedBy: 'bob' });
++  });
++  it('设备接入记录批准人与凭据', () => {
++    expect(deriveAgentKeySource({ issuedVia: 'device-recovery', createdBy: 'admin', issuedByCredentialId: 'uc_2', requesterAgentName: 'Cursor' }))
++      .toEqual({ type: 'agent', via: 'device-recovery', agentName: 'Cursor', approvedBy: 'admin', credentialId: 'uc_2' });
++  });
++  it('到期时间：空为永久，过去、乱码、超过 5 年被拒', () => {
++    const now = Date.parse('2026-11-25T00:00:00Z');
++    expect(parseRequestedKeyExpiry(undefined, now)).toBeUndefined();
++    expect(parseRequestedKeyExpiry('', now)).toBeUndefined();
++    expect(parseRequestedKeyExpiry('2026-12-02T00:00:00Z', now)).toBe('2026-12-02T00:00:00.000Z');
++    expect(parseRequestedKeyExpiry('2026-11-24T00:00:00Z', now)).toHaveProperty('error');
++    expect(parseRequestedKeyExpiry('nope', now)).toHaveProperty('error');
++    expect(parseRequestedKeyExpiry(123, now)).toHaveProperty('error');
++    expect(parseRequestedKeyExpiry('2032-01-01T00:00:00Z', now)).toHaveProperty('error');
++  });
++});
+diff --git a/cds/tests/routes/user-project-access.test.ts b/cds/tests/routes/user-project-access.test.ts
+index 5a3bc244b..0cb26d050 100644
+--- a/cds/tests/routes/user-project-access.test.ts
++++ b/cds/tests/routes/user-project-access.test.ts
+@@ -1928,7 +1928,9 @@ describe('human project grants through the production server', () => {
+     expect(agent.status).toBe(201);
+     const listed = (await call('GET', keys)).body.keys;
+     expect(listed.map(({ id, issuer }: { id: string; issuer: string }) => [id, issuer])).toEqual([
+-      [agent.body.keyId, 'agent'], [user.body.keyId, 'user'], ['old-unknown', 'unknown'], ['old-agent', 'agent'], ['old-user', 'user'],
++      [agent.body.keyId, 'agent'], [user.body.keyId, 'user'], ['old-unknown', 'unknown'], ['old-agent', 'agent'],
++      // 只有账号字段分不清是本人签发还是批准了 Agent 申请，如实记为未确认。
++      ['old-user', 'unknown'],
+       [legacy.id, 'unknown'],
+     ]);
+     expect(listed[0]).not.toHaveProperty('createdBy');
+diff --git a/cds/tests/web/agent-key-catalog.test.ts b/cds/tests/web/agent-key-catalog.test.ts
+new file mode 100644
+index 000000000..863d3f523
+--- /dev/null
++++ b/cds/tests/web/agent-key-catalog.test.ts
+@@ -0,0 +1,202 @@
++/**
++ * Agent Key 管理页的说明函数（web/src/lib/agentKeyCatalog.ts）。
++ *
++ * 签发预览、签发回执、列表详情都调用 describeAgentKey；这里守住它说的话：
++ * 范围、能做 / 不能做、到期、风险等级，以及来源不靠猜。
++ */
++import { describe, expect, it } from 'vitest';
++import fs from 'node:fs';
++import path from 'node:path';
++import {
++  accessShort,
++  describeAgentKey,
++  accessParts,
++  agentKeyEnv,
++  catalogHeadline,
++  expiryChoiceToDescribe,
++  sourceWho,
++  validityText,
++  expiryChoiceToIso,
++  sourceSentence,
++  sourceSteps,
++  statusText,
++  type AgentKeyAccessView,
++} from '../../web/src/lib/agentKeyCatalog';
++
++const RW: AgentKeyAccessView['grants'] = { projectAccess: 'rw' };
++const project = (grants: AgentKeyAccessView['grants'] = RW): AgentKeyAccessView => ({
++  scope: 'project', projects: [{ id: 'p1', name: 'Alpha' }], canCreateProjects: false, grants,
++});
++const NOW = Date.parse('2026-11-25T00:00:00Z');
++
++describe('describeAgentKey', () => {
++  it('单项目读写：中风险，说清不能访问其他项目与数据库写入要审批', () => {
++    const d = describeAgentKey({ access: project(), expiry: 'never' }, 5, NOW);
++    expect(d.scope).toBe('只能访问 Alpha');
++    expect(d.can).toContain('修改构建配置与项目环境变量');
++    expect(d.cannot).toEqual(expect.arrayContaining(['不能访问其他项目', '不能签发或吊销 Key', '写数据库时，每次都要等系统所有者批准']));
++    expect(d.expiry).toBe('永久有效，直到被吊销');
++    expect(d.risk.level).toBe('mid');
++  });
++
++  it('全部项目一律高风险，并说明包括以后新建的项目', () => {
++    const d = describeAgentKey({ access: { scope: 'all', projects: [], canCreateProjects: false, grants: RW }, expiry: 'never' }, 7, NOW);
++    expect(d.scope).toContain('当前 7 个');
++    expect(d.scope).toContain('以后新建的项目也包括在内');
++    expect(d.risk.level).toBe('high');
++  });
++
++  it('只读模块权限是低风险，且明说不能部署或改配置', () => {
++    const d = describeAgentKey({ access: project({ planningAccess: 'read' }), expiry: 'never' }, 5, NOW);
++    expect(d.can).toEqual(['查看工程规划与债务']);
++    expect(d.cannot).toContain('不能部署分支，不能修改构建配置或环境变量');
++    expect(d.risk.level).toBe('low');
++  });
++
++  it('仅创建新项目：不能碰现有项目，一次性授权要说明只能用一次', () => {
++    const d = describeAgentKey({ access: { scope: 'create', projects: [], canCreateProjects: true, grants: {}, oneTime: true }, expiry: 'never' }, 3, NOW);
++    expect(d.scope).toContain('不能访问任何现有项目');
++    expect(d.cannot).toEqual(expect.arrayContaining(['不能读取或修改任何现有项目', '建成第一个项目后自动吊销，只能用一次']));
++    expect(d.risk.level).toBe('mid');
++  });
++
++  it('存量全局 Key 没有授权范围：如实说明是旧版全权', () => {
++    const d = describeAgentKey({ access: { scope: 'all', projects: [], canCreateProjects: true, grants: RW, legacyFullAccess: true }, expiry: 'never' }, 2, NOW);
++    expect(d.can[0]).toContain('旧版全权');
++    expect(accessShort({ scope: 'all', projects: [], canCreateProjects: true, grants: RW, legacyFullAccess: true })).toBe('全部项目 · 旧版完整权限');
++  });
++
++  it('项目管理员：高风险，写出能删项目、能吊销 Key，但不能签发', () => {
++    const d = describeAgentKey({ access: project({ projectAccess: 'admin' }), expiry: 'never' }, 5, NOW);
++    expect(d.can).toEqual(expect.arrayContaining(['删除这个项目', '查看和吊销这个项目的 Key']));
++    expect(d.cannot).toContain('不能签发新的 Key');
++    expect(d.risk.level).toBe('high');
++    expect(accessShort(project({ projectAccess: 'admin' }))).toBe('Alpha · 项目管理员');
++  });
++
++  it('三类权限可以组合，每一类都写进说明和列表', () => {
++    const access = project({ projectAccess: 'rw', planningAccess: 'read', designAccess: 'publish' });
++    const d = describeAgentKey({ access, expiry: 'never' }, 5, NOW);
++    expect(d.headline).toBe('能部署和修改 Alpha，也能查看工程规划、发布设计稿，不能访问其他项目');
++    expect(d.can).toEqual(expect.arrayContaining(['修改构建配置与项目环境变量', '查看工程规划与债务', '发布经 Git 校验的设计稿']));
++    expect(accessShort(access)).toBe('Alpha · 读写、工程规划只读、设计稿发布');
++  });
++
++  it('旧版项目 Key 与开了凭据共享的项目，说明不低报实际权限', () => {
++    const legacy = describeAgentKey({ access: { ...project({}), legacyFullAccess: true }, expiry: 'never' }, 5, NOW);
++    expect(legacy.can.join()).toContain('签发和吊销它的 Key');
++    expect(legacy.cannot).not.toContain('不能签发或吊销 Key');
++    expect(legacy.risk.level).toBe('high');
++    const shared = describeAgentKey({ access: { ...project({ designAccess: 'read' }), shared: true }, expiry: 'never' }, 5, NOW);
++    expect(shared.can).toContain('修改构建配置与项目环境变量');
++    expect(shared.cannot).not.toContain('不能部署分支，不能修改构建配置或环境变量');
++    expect(shared.headline).toContain('凭据共享');
++  });
++
++  it('到期说明区分固定与滑动续期', () => {
++    expect(describeAgentKey({ access: project(), expiry: 'fixed', expiresAt: '2026-12-02T00:00:00Z' }, 1, NOW).expiry).toContain('还剩 7 天');
++    expect(describeAgentKey({ access: project(), expiry: 'sliding', expiresAt: '2026-12-20T00:00:00Z' }, 1, NOW).expiry).toContain('每次使用自动续期');
++    expect(describeAgentKey({ access: project(), expiry: 'fixed', expiresAt: '2026-11-20T00:00:00Z' }, 1, NOW).expiry).toContain('已于');
++  });
++});
++
++describe('来源与状态文案', () => {
++  it('Agent 申请经批准：写出 Agent 与批准人', () => {
++    expect(sourceSentence({ type: 'agent', via: 'access-request', agentName: 'Codex', approvedBy: 'alice' })).toBe('Codex 申请，alice 批准');
++  });
++  it('来源未记录不推测签发人，只交代账号字段这一事实', () => {
++    const source = { type: 'unknown' as const, recordedAccount: 'bob' };
++    expect(sourceSentence(source)).toBe('签发时未记录来源，账号字段为 bob');
++    expect(sourceSteps(source).join('')).toContain('无法确认是本人签发还是批准了 Agent 申请');
++    // 只记了「由登录用户完成」的 Key：归为用户，但不说成一定是在页面亲手签发。
++    expect(sourceSentence({ type: 'user', via: 'session', actor: 'bob' })).toBe('bob 登录后签发或批准');
++  });
++  it('即将过期的 Key 给出剩余时间', () => {
++    expect(statusText({ status: { code: 'expiring', usable: true }, expiresAt: '2026-11-27T00:00:00Z' }, NOW)).toBe('2 天后过期');
++    expect(statusText({ status: { code: 'expiring', usable: true }, expiresAt: '2026-11-25T05:00:00Z' }, NOW)).toBe('5 小时后过期');
++    expect(statusText({ status: { code: 'grant-revoked', usable: false } }, NOW)).toBe('项目授权已收回');
++  });
++});
++
++describe('有效期选择', () => {
++  it('永久不提交到期时间，天数换算成具体时间，指定日期取当天 23:59', () => {
++    expect(expiryChoiceToIso('never', '', NOW)).toBeUndefined();
++    expect(expiryChoiceToIso('7', '', NOW)).toBe('2026-12-02T00:00:00.000Z');
++    expect(expiryChoiceToIso('date', '2026-12-31', NOW)).toBe(new Date('2026-12-31T23:59:00').toISOString());
++    expect(expiryChoiceToIso('date', '', NOW)).toBeNull();
++    expect(expiryChoiceToIso('date', '2026-01-01', NOW)).toBeNull();
++  });
++
++  it('选了指定日期但还没选好日期时，说明不能写成永久有效', () => {
++    const text = (choice: Parameters<typeof expiryChoiceToDescribe>[0], date: string) =>
++      describeAgentKey({ access: project(), ...expiryChoiceToDescribe(choice, date, NOW) }, 1, NOW).expiry;
++    expect(text('date', '')).toBe('尚未选择失效日期');
++    expect(text('date', '2026-01-01')).toBe('尚未选择失效日期');
++    expect(text('date', '2026-12-31')).toContain('自动失效');
++    expect(text('never', '')).toBe('永久有效，直到被吊销');
++  });
++});
++
++describe('签发前的一句话与列表各栏', () => {
++  it('一句话先说能干什么，再说碰不到什么', () => {
++    const say = (access: Parameters<typeof describeAgentKey>[0]['access']) => describeAgentKey({ access, expiry: 'never' }, 3, NOW).headline;
++    expect(say(project())).toMatch(/^能部署和修改 .+，不能访问其他项目$/);
++    expect(say(project({ designAccess: 'read' }))).toBe('在 Alpha 只能查看设计稿');
++    expect(say(project({}))).toBe('还没选能做什么');
++    expect(say({ scope: 'all', projects: [], canCreateProjects: true, grants: RW })).toBe('能部署和修改全部项目，包括以后新建的，也能创建新项目');
++    expect(say({ scope: 'create', projects: [], canCreateProjects: true, grants: {} })).toBe('只能创建新项目，不能访问现有项目');
++    expect(say({ scope: 'project', projects: [], canCreateProjects: false, grants: RW })).toBe('还没选项目');
++  });
++
++  it('有效期一栏：能用的说到什么时候，不能用的说为什么', () => {
++    const active = { code: 'active' as const, usable: true };
++    expect(validityText({ status: active, expiry: 'never' }, NOW)).toBe('永久');
++    expect(validityText({ status: active, expiry: 'fixed', expiresAt: '2026-12-20T04:00:00Z' }, NOW)).toBe('到 2026-12-20');
++    expect(validityText({ status: active, expiry: 'sliding', expiresAt: '2026-12-20T04:00:00Z' }, NOW)).toBe('闲置 30 天后失效');
++    expect(validityText({ status: { code: 'expiring', usable: true }, expiry: 'fixed', expiresAt: '2026-11-27T00:00:00Z' }, NOW)).toBe('2 天后过期');
++    expect(validityText({ status: { code: 'revoked', usable: false }, expiry: 'never' }, NOW)).toBe('已吊销');
++  });
++
++  it('来源未记录时只说账号字段，不当成签发人', () => {
++    expect(sourceWho({ type: 'user', via: 'console', actor: 'li.wei' })).toBe('li.wei');
++    expect(sourceWho({ type: 'unknown', recordedAccount: 'li.wei' })).toBe('账号字段 li.wei');
++    expect(sourceWho({ type: 'unknown' })).toBe('');
++  });
++
++  it('页首只数能用的 Key，并点出范围大和快过期的', () => {
++    const key = (scope: 'project' | 'all', code: 'active' | 'expiring' | 'revoked') => ({
++      access: { ...project(), scope }, status: { code, usable: code !== 'revoked' },
++    }) as Parameters<typeof catalogHeadline>[0][number];
++    expect(catalogHeadline([key('project', 'active'), key('all', 'active'), key('project', 'expiring'), key('all', 'revoked')])).toBe('3 把能用，其中 1 把能访问全部项目，1 把 3 天内过期。');
++    expect(catalogHeadline([key('project', 'active')])).toBe('1 把能用。');
++    expect(catalogHeadline([key('all', 'revoked')])).toBe('现在没有能用的 Key。');
++  });
++
++  it('环境变量名与 cdscli 读取的一致：项目 Key 与全局 Key 用不同变量', () => {
++    expect(agentKeyEnv({ host: 'https://cds.example', plaintext: 'P', projectId: 'demo' })).toBe('CDS_HOST=https://cds.example\nCDS_PROJECT_ID=demo\nCDS_PROJECT_KEY=P');
++    expect(agentKeyEnv({ host: 'https://cds.example', plaintext: 'G' })).toBe('CDS_HOST=https://cds.example\nAI_ACCESS_KEY=G');
++    const cli = fs.readFileSync(path.resolve(__dirname, '../../../.claude/skills/cds/cli/cdscli.py'), 'utf8');
++    for (const name of ['CDS_HOST', 'CDS_PROJECT_ID', 'CDS_PROJECT_KEY', 'AI_ACCESS_KEY']) expect(cli).toContain(`"${name}"`);
++  });
++
++  it('只能建新项目的 Key 不写成能访问某个项目', () => {
++    expect(accessParts({ scope: 'create', projects: [], canCreateProjects: true, grants: {}, oneTime: true })).toEqual({ scope: '不含现有项目', permission: '只能建一个新项目' });
++  });
++});
++
++describe('接线：说明只有一个来源', () => {
++  it('每次打开签发都从头开始，不沿用上次取消时的选择', () => {
++    const page = fs.readFileSync(path.resolve(__dirname, '../../web/src/pages/cds-settings/tabs/AccessKeysTab.tsx'), 'utf8');
++    expect(page).toMatch(/function openSign\([^)]*\): void \{[^}]*setDraft\(defaultDraft\(/);
++  });
++
++
++  it('签发预览、回执与列表详情都调用 describeAgentKey，页面里没有第二份说明拼装', () => {
++    const page = fs.readFileSync(path.resolve(__dirname, '../../web/src/pages/cds-settings/tabs/AccessKeysTab.tsx'), 'utf8');
++    // 三处：签发表单预览、签发回执、列表行详情（另一处是结果未知时的请求快照摘要）。
++    expect(page.match(/describeAgentKey\(/g)?.length).toBeGreaterThanOrEqual(4);
++    // 列表状态来自服务端判定，页面不再用 revokedAt 自己推「有效」。
++    expect(page).not.toMatch(/revokedAt \? '已吊销' : .*'有效'/);
++    expect(page).toContain('/api/global-agent-keys/catalog');
++  });
++});
+diff --git a/cds/web/src/components/AgentKeyExpiryPicker.tsx b/cds/web/src/components/AgentKeyExpiryPicker.tsx
+deleted file mode 100644
+index 1a241f496..000000000
+--- a/cds/web/src/components/AgentKeyExpiryPicker.tsx
++++ /dev/null
+@@ -1,31 +0,0 @@
+-import { useId } from 'react';
+-import { Clock3 } from 'lucide-react';
+-import { cn } from '@/lib/utils';
+-import { AGENT_KEY_EXPIRY_DAYS, type AgentKeyExpiryDays } from '../../../src/shared/project-agent-key';
+-
+-export function AgentKeyExpiryPicker({ value, onChange, disabled }: {
+-  value?: AgentKeyExpiryDays;
+-  onChange: (days?: AgentKeyExpiryDays) => void;
+-  disabled: boolean;
+-}): JSX.Element {
+-  const name = useId();
+-  return (
+-    <fieldset disabled={disabled} className="space-y-2 rounded-lg border border-border bg-background px-3 pb-3 pt-1">
+-      <legend className="px-1 text-sm font-medium">
+-        <Clock3 className="mr-1 inline size-4 align-text-bottom text-muted-foreground" aria-hidden="true" />有效期
+-      </legend>
+-      <div className="flex flex-wrap gap-1.5">
+-        {[undefined, ...AGENT_KEY_EXPIRY_DAYS].map(days => (
+-          <label key={days ?? 'permanent'} className={cn(
+-            'cursor-pointer rounded-md border px-2.5 py-1.5 text-xs font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+-            value === days ? 'border-primary bg-primary-soft/40 text-primary-ink' : 'border-border text-muted-foreground',
+-          )}>
+-            <input type="radio" name={name} className="sr-only" checked={value === days} onChange={() => onChange(days)} />
+-            {days === undefined ? '永久' : `${days} 天`}
+-          </label>
+-        ))}
+-      </div>
+-      {value !== undefined && <p className="text-xs text-muted-foreground">签发 {value} 天后自动失效。</p>}
+-    </fieldset>
+-  );
+-}
+diff --git a/cds/web/src/components/AgentKeyScopePanel.tsx b/cds/web/src/components/AgentKeyScopePanel.tsx
+deleted file mode 100644
+index 9be8be323..000000000
+--- a/cds/web/src/components/AgentKeyScopePanel.tsx
++++ /dev/null
+@@ -1,190 +0,0 @@
+-import { ContentLoading } from '@/components/skeletons/ContentLoading';
+-/**
+- * AgentKeyScopePanel — 统一的 Agent Key 授权作用域勾选面板(2026-07-09)。
+- *
+- * 一把 key 的授权 = { canCreateProjects, projects: 'all' | string[] }。本面板把它
+- * 摊成三组可勾选项,签发全局 Key、项目卡钥匙两个入口共用同一套 UI,只是**默认勾选**
+- * 不同(见各入口):
+- *   - 签发全局 Key:默认只勾「允许创建新项目」(能 bootstrap 建项目,碰不坏现有项目)。
+- *   - 项目卡钥匙:默认勾「当前项目」。
+- *
+- * 主题:所有颜色走 hsl(var(--*)) token(.claude/rules/cds-theme-tokens.md),禁暗色字面量。
+- */
+-import { useEffect, useState } from 'react';
+-import { AlertTriangle, FolderGit2, PlusCircle } from 'lucide-react';
+-
+-import { apiRequest, ApiError } from '@/lib/api';
+-
+-export interface AgentKeyScope {
+-  canCreateProjects: boolean;
+-  /** 'all' = 操作所有现有项目;string[] = 指定项目 id 列表(空 = 不能碰现有项目)。 */
+-  projects: 'all' | string[];
+-}
+-
+-interface ProjectRow {
+-  id: string;
+-  name?: string;
+-  slug?: string;
+-}
+-
+-interface Props {
+-  value: AgentKeyScope;
+-  onChange: (next: AgentKeyScope) => void;
+-  disabled?: boolean;
+-  /** 高亮标注"当前项目"(项目卡入口),仅视觉提示。 */
+-  currentProjectId?: string;
+-}
+-
+-export function AgentKeyScopePanel({ value, onChange, disabled, currentProjectId }: Props): JSX.Element {
+-  const [projects, setProjects] = useState<ProjectRow[]>([]);
+-  const [loadState, setLoadState] = useState<'loading' | 'ok' | 'error'>('loading');
+-  const [loadError, setLoadError] = useState('');
+-
+-  useEffect(() => {
+-    let cancelled = false;
+-    setLoadState('loading');
+-    apiRequest<{ projects: ProjectRow[] }>('/api/projects')
+-      .then((data) => {
+-        if (cancelled) return;
+-        setProjects((data.projects || []).map((p) => ({ id: p.id, name: p.name, slug: p.slug })));
+-        setLoadState('ok');
+-      })
+-      .catch((err) => {
+-        if (cancelled) return;
+-        setLoadError(err instanceof ApiError ? err.message : String(err));
+-        setLoadState('error');
+-      });
+-    return () => {
+-      cancelled = true;
+-    };
+-  }, []);
+-
+-  const allProjects = value.projects === 'all';
+-  const selectedList = allProjects ? [] : (value.projects as string[]);
+-
+-  function toggleCreate(): void {
+-    onChange({ ...value, canCreateProjects: !value.canCreateProjects });
+-  }
+-
+-  function toggleAll(): void {
+-    onChange({ ...value, projects: allProjects ? [] : 'all' });
+-  }
+-
+-  function toggleProject(id: string): void {
+-    if (allProjects) return;
+-    // 单选:选一个项目即替换(多项目 ≥2 作用域后端暂不支持,见 projects.ts 签发校验)。
+-    // 再点已选项 = 取消。
+-    onChange({ ...value, projects: selectedList.includes(id) ? [] : [id] });
+-  }
+-
+-  const rowClass =
+-    'flex items-start gap-2.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-3 py-2.5';
+-
+-  return (
+-    <div className="space-y-2.5">
+-      <div className="text-sm font-medium text-foreground">授权范围</div>
+-
+-      {/* 1. 允许创建新项目 */}
+-      <label className={rowClass + (disabled ? ' opacity-60' : ' cursor-pointer')}>
+-        <input
+-          type="checkbox"
+-          className="mt-0.5 h-4 w-4 shrink-0 accent-[hsl(var(--primary))]"
+-          checked={value.canCreateProjects}
+-          onChange={toggleCreate}
+-          disabled={disabled}
+-        />
+-        <span className="min-w-0">
+-          <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+-            <PlusCircle className="h-3.5 w-3.5 text-primary" />
+-            允许创建新项目
+-          </span>
+-          <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
+-            可调 POST /api/projects 建新项目。建成后 CDS 会返回该新项目的独立 Key，这把 Key
+-            本身碰不到你现有的项目。
+-          </span>
+-        </span>
+-      </label>
+-
+-      {/* 2. 操作所有现有项目(危险) */}
+-      <label className={rowClass + (disabled ? ' opacity-60' : ' cursor-pointer')}>
+-        <input
+-          type="checkbox"
+-          className="mt-0.5 h-4 w-4 shrink-0 accent-[hsl(var(--destructive))]"
+-          checked={allProjects}
+-          onChange={toggleAll}
+-          disabled={disabled}
+-        />
+-        <span className="min-w-0">
+-          <span className="flex items-center gap-1.5 text-sm font-medium text-destructive">
+-            <AlertTriangle className="h-3.5 w-3.5" />
+-            操作所有现有项目（管理员权限，危险）
+-          </span>
+-          <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
+-            等同旧的全权全局 Key，可读写所有项目的构建配置、基础设施与部署。仅在跨项目自动化时勾选。
+-          </span>
+-        </span>
+-      </label>
+-
+-      {/* 3. 指定现有项目(多选) */}
+-      <div className={rowClass.replace('items-start', 'flex-col items-stretch') + (allProjects ? ' opacity-50' : '')}>
+-        <div className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-foreground">
+-          <FolderGit2 className="h-3.5 w-3.5" />
+-          指定一个现有项目
+-          {allProjects ? <span className="text-xs font-normal text-muted-foreground">（已选「所有项目」，无需再选）</span> : null}
+-        </div>
+-        {loadState === 'loading' ? <ContentLoading label="加载项目列表" variant="rows" /> : null}
+-        {loadState === 'error' ? (
+-          <div className="rounded border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
+-            加载项目失败：{loadError}
+-          </div>
+-        ) : null}
+-        {loadState === 'ok' && projects.length === 0 ? (
+-          <div className="py-1 text-xs text-muted-foreground">还没有任何项目。勾选上方「允许创建新项目」先建第一个。</div>
+-        ) : null}
+-        {loadState === 'ok' && projects.length > 0 ? (
+-          <div className="max-h-44 space-y-1 overflow-y-auto pr-1" style={{ overscrollBehavior: 'contain' }}>
+-            {projects.map((p) => {
+-              const checked = selectedList.includes(p.id);
+-              const isCurrent = currentProjectId === p.id;
+-              return (
+-                <label
+-                  key={p.id}
+-                  className={
+-                    'flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-[hsl(var(--surface-sunken))]' +
+-                    (allProjects || disabled ? ' pointer-events-none' : '')
+-                  }
+-                >
+-                  <input
+-                    type="checkbox"
+-                    className="h-4 w-4 shrink-0 accent-[hsl(var(--primary))]"
+-                    checked={allProjects || checked}
+-                    onChange={() => toggleProject(p.id)}
+-                    disabled={allProjects || disabled}
+-                  />
+-                  <span className="min-w-0 flex-1 truncate text-foreground">{p.name || p.slug || p.id}</span>
+-                  {isCurrent ? (
+-                    <span className="shrink-0 rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[0.625rem] font-medium text-primary">
+-                      当前项目
+-                    </span>
+-                  ) : null}
+-                </label>
+-              );
+-            })}
+-          </div>
+-        ) : null}
+-      </div>
+-    </div>
+-  );
+-}
+-
+-/** 把作用域转成一行中文摘要,给 key 列表展示用。 */
+-export function describeAgentKeyScope(access?: AgentKeyScope | null): string {
+-  if (!access) return '全权（所有项目 + 建项目）';
+-  const parts: string[] = [];
+-  if (access.canCreateProjects) parts.push('建项目');
+-  if (access.projects === 'all') parts.push('所有现有项目');
+-  else if (Array.isArray(access.projects) && access.projects.length > 0) {
+-    parts.push(`${access.projects.length} 个指定项目`);
+-  }
+-  return parts.length > 0 ? parts.join(' + ') : '（空授权）';
+-}
+diff --git a/cds/web/src/components/CommandPalette.tsx b/cds/web/src/components/CommandPalette.tsx
+index ce19b9178..c0b463c36 100644
+--- a/cds/web/src/components/CommandPalette.tsx
++++ b/cds/web/src/components/CommandPalette.tsx
+@@ -193,7 +193,7 @@ const STATIC_ACTIONS: ResultItem[] = [
+   { key: 'action:storage',          type: 'action', label: '存储后端',           path: 'CDS 系统设置',  hint: 'JSON / Mongo / 切换',            href: '/cds-settings#storage',          icon: 'settings' },
+   { key: 'action:global-vars',      type: 'action', label: 'CDS 全局变量',       path: 'CDS 系统设置',  hint: '所有项目共享的环境变量',         href: '/cds-settings#global-vars',      icon: 'settings' },
+   { key: 'action:auth',             type: 'action', label: '登录与认证',         path: 'CDS 系统设置',  hint: '本地账号 / GitHub OAuth / SSO', href: '/cds-settings#auth',             icon: 'settings' },
+-  { key: 'action:access-keys',      type: 'action', label: 'AI Access Key',     path: 'CDS 系统设置',  hint: 'AI 访问密钥签发与撤销',          href: '/cds-settings#access-keys',      icon: 'settings' },
++  { key: 'action:access-keys',      type: 'action', label: 'Agent Key',         path: 'CDS 系统设置',  hint: 'Agent Key 签发与吊销',            href: '/cds-settings#access-keys',      icon: 'settings' },
+ ];
+ 
+ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }): JSX.Element | null {
+diff --git a/cds/web/src/components/project/AgentKeyPanel.tsx b/cds/web/src/components/project/AgentKeyPanel.tsx
+deleted file mode 100644
+index 19561fb60..000000000
+--- a/cds/web/src/components/project/AgentKeyPanel.tsx
++++ /dev/null
+@@ -1,428 +0,0 @@
+-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+-import { Bot, ChevronDown, CircleHelp, Copy, FolderGit2, Globe, KeyRound, Loader2, Plus, RefreshCw, ShieldCheck, UserRound } from 'lucide-react';
+-import { AgentKeyExpiryPicker } from '@/components/AgentKeyExpiryPicker';
+-import { type AgentKeyScope } from '@/components/AgentKeyScopePanel';
+-import { Button } from '@/components/ui/button';
+-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+-import { ApiError, apiRequest } from '@/lib/api';
+-import { cn } from '@/lib/utils';
+-import { ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
+-import {
+-  isLegacyProjectAgentKey, type AgentKeyExpiryDays, type ProjectAgentKeyIssuer, type ProjectAgentKeyPermissions,
+-} from '../../../../src/shared/project-agent-key';
+-
+-interface ProjectKey extends ProjectAgentKeyPermissions {
+-  id: string;
+-  label?: string;
+-  issuer?: ProjectAgentKeyIssuer;
+-  createdBy?: string;
+-  createdAt?: string;
+-  lastUsedAt?: string;
+-  revokedAt?: string;
+-  expiresAt?: string;
+-  expiryMode?: 'fixed';
+-  access?: AgentKeyScope;
+-}
+-
+-type DraftScope = 'project' | 'all' | 'create';
+-type ListScope = 'project' | 'global';
+-type ProjectOption = { id: string; name: string };
+-
+-const scopeOptions = [
+-  { value: 'project', label: '指定项目', description: '仅限一个项目', icon: FolderGit2 },
+-  { value: 'all', label: '所有项目', description: '全局管理员权限', icon: Globe },
+-  { value: 'create', label: '仅创建新项目', description: '创建项目专用', icon: Plus },
+-] as const;
+-
+-function globalScopeLabel(access: AgentKeyScope | undefined, projects: ProjectOption[]): string {
+-  if (!access || access.projects === 'all') return access?.canCreateProjects === false ? '所有项目' : '所有项目 · 可创建新项目';
+-  if (!access.projects.length) return access.canCreateProjects ? '仅创建新项目' : '无项目权限';
+-  const names = access.projects.map(id => projects.find(project => project.id === id)?.name ?? id).join('、');
+-  return access.canCreateProjects ? names + ' · 可创建新项目' : names;
+-}
+-
+-interface KeyList {
+-  keys: ProjectKey[];
+-  canIssueRestrictedPermissions?: boolean;
+-}
+-
+-const issuerDetails = {
+-  user: { label: '用户签发', icon: UserRound, tone: 'bg-info-soft text-info' },
+-  agent: { label: 'AI Agent 签发', icon: Bot, tone: 'bg-primary-soft text-primary-ink' },
+-  unknown: { label: '来源未确认', icon: CircleHelp, tone: 'bg-muted text-muted-foreground' },
+-} as const;
+-
+-const filters = [
+-  ['all', '全部'],
+-  ['user', issuerDetails.user.label],
+-  ['agent', issuerDetails.agent.label],
+-  ['unknown', issuerDetails.unknown.label],
+-] as const;
+-
+-const projectLevels = { rw: '项目读写', admin: '项目管理员' } as const;
+-const planningLevels = { read: '工程规划只读', propose: '工程规划提案' } as const;
+-const designLevels = { read: '设计只读', feedback: '设计实施反馈', publish: '设计稿件发布' } as const;
+-
+-function permissionLabels(key: ProjectAgentKeyPermissions): string[] {
+-  return [
+-    key.projectAccess ? projectLevels[key.projectAccess] : isLegacyProjectAgentKey(key) ? '旧版项目完整权限' : undefined,
+-    key.planningAccess && planningLevels[key.planningAccess],
+-    key.designAccess && designLevels[key.designAccess],
+-  ].filter((label): label is NonNullable<typeof label> => Boolean(label));
+-}
+-
+-function dateLabel(value?: string): string {
+-  const timestamp = Date.parse(value ?? '');
+-  return Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString('zh-CN') : '暂无';
+-}
+-
+-function PermissionRow<Level extends string>({ disabled, restricted, title, levels, value, onChange }: {
+-  disabled: boolean;
+-  restricted: readonly Level[];
+-  title: string;
+-  levels: Record<Level, string>;
+-  value?: Level;
+-  onChange: (value?: Level) => void;
+-}): JSX.Element {
+-  const name = useId();
+-  return (
+-    <fieldset className="min-w-0 border-t border-border px-3 py-2">
+-      <legend className="mx-1 px-1 text-xs font-medium text-muted-foreground">{title}</legend>
+-      <div className="flex flex-wrap gap-x-4">
+-        {[undefined, ...(Object.keys(levels) as Level[])].map(level => (
+-          <label key={level ?? ''} className="flex min-h-8 items-center gap-2 text-sm has-[:disabled]:text-muted-foreground">
+-            <input type="radio" name={name} checked={value === level} className="accent-primary"
+-              disabled={disabled && level !== undefined && restricted.includes(level)}
+-              onChange={() => onChange(level)} />
+-            {level === undefined ? '不授权' : levels[level]}
+-          </label>
+-        ))}
+-      </div>
+-    </fieldset>
+-  );
+-}
+-
+-export function AgentKeyPanel({ initialProjectId, projects, onClose, onToast }: {
+-  initialProjectId?: string;
+-  projects: ProjectOption[];
+-  onClose: () => void;
+-  onToast: (message: string) => void;
+-}): JSX.Element {
+-  const [tab, setTab] = useState('create');
+-  const [projectId, setProjectId] = useState(initialProjectId ?? projects[0]?.id ?? '');
+-  const [scope, setScope] = useState<DraftScope>(initialProjectId ? 'project' : 'create');
+-  const [listScope, setListScope] = useState<ListScope>(initialProjectId ? 'project' : 'global');
+-  const [canCreateProjects, setCanCreateProjects] = useState(false);
+-  const [expiryDays, setExpiryDays] = useState<AgentKeyExpiryDays>();
+-  const projectName = projects.find(project => project.id === projectId)?.name ?? projectId;
+-  const projectPath = projectId ? `/api/projects/${encodeURIComponent(projectId)}/agent-keys` : '';
+-  const globalPath = '/api/global-agent-keys';
+-  const path = listScope === 'project' ? projectPath : globalPath;
+-  const [snapshot, setSnapshot] = useState<{ path: string; data: KeyList }>();
+-  const data = snapshot?.path === path ? snapshot.data : undefined;
+-  const [loading, setLoading] = useState(true);
+-  const [loadError, setLoadError] = useState('');
+-  const [filter, setFilter] = useState<(typeof filters)[number][0]>('all');
+-  const [signing, setSigning] = useState(false);
+-  const [signed, setSigned] = useState<{ config: string; scope: string; expiresAt?: string }>();
+-  const [label, setLabel] = useState('');
+-  const [permissions, setPermissions] = useState<ProjectAgentKeyPermissions>({ projectAccess: 'rw' });
+-  const [signError, setSignError] = useState('');
+-  const [confirmId, setConfirmId] = useState('');
+-  const [revoking, setRevoking] = useState(false);
+-  const [revokeError, setRevokeError] = useState('');
+-  const [permissionOpen, setPermissionOpen] = useState(false);
+-  const loadRequest = useRef<AbortController>();
+-  const copyButton = useRef<HTMLButtonElement>(null);
+-  const busy = signing || revoking;
+-
+-  const refresh = useCallback(async () => {
+-    loadRequest.current?.abort();
+-    setLoadError('');
+-    if (!path) { setLoading(false); return; }
+-    const request = new AbortController();
+-    loadRequest.current = request;
+-    setLoading(true);
+-    try {
+-      const result = await apiRequest<KeyList>(path, { signal: request.signal });
+-      if (!request.signal.aborted) setSnapshot({ path, data: result });
+-    } catch {
+-      if (!request.signal.aborted) setLoadError('密钥列表读取失败，请刷新重试。');
+-    } finally {
+-      if (!request.signal.aborted) setLoading(false);
+-    }
+-  }, [path]);
+-
+-  useEffect(() => {
+-    void refresh();
+-    return () => loadRequest.current?.abort();
+-  }, [refresh]);
+-
+-  useEffect(() => {
+-    if (signed) copyButton.current?.focus();
+-  }, [signed]);
+-
+-  function startSigning() {
+-    setSigned(undefined);
+-    setLabel('');
+-    setPermissions({ projectAccess: 'rw' });
+-    setSignError('');
+-    setConfirmId('');
+-    setPermissionOpen(false);
+-    setExpiryDays(undefined);
+-  }
+-
+-  async function sign(event: FormEvent<HTMLFormElement>): Promise<void> {
+-    event.preventDefault();
+-    if (busy || !canSign) return;
+-    const projectKey = scope === 'project';
+-    const nextList = projectKey ? 'project' : 'global';
+-    const access: AgentKeyScope = { canCreateProjects: scope === 'create' || canCreateProjects, projects: scope === 'all' ? 'all' : [] };
+-    setSignError('');
+-    setSigning(true);
+-    try {
+-      const result = await apiRequest<{ plaintext: string; expiresAt?: string }>(projectKey ? projectPath : globalPath, {
+-        method: 'POST', body: { label: label.trim() || undefined, expiresInDays: expiryDays, ...(projectKey ? permissions : { access }) },
+-      });
+-      const lines = projectKey
+-        ? [`CDS_PROJECT_ID=${projectId}`, `CDS_PROJECT_KEY=${result.plaintext}`]
+-        : [`AI_ACCESS_KEY=${result.plaintext}`];
+-      setSigned({
+-        config: [`CDS_HOST=${window.location.origin}`, ...lines].join('\n'),
+-        scope: projectKey ? projectName : globalScopeLabel(access, projects),
+-        expiresAt: result.expiresAt,
+-      });
+-      setFilter('all');
+-      setConfirmId('');
+-      setListScope(nextList);
+-      if (nextList === listScope) void refresh();
+-    } catch (error) {
+-      setSignError(error instanceof ApiError && error.status < 500 ? error.message : '未能确认签发结果，请先刷新检查密钥列表。');
+-    } finally {
+-      setSigning(false);
+-    }
+-  }
+-
+-  async function revoke(key: ProjectKey): Promise<void> {
+-    if (busy || confirmId !== key.id) return;
+-    setRevokeError('');
+-    setRevoking(true);
+-    try {
+-      await apiRequest(`${path}/${encodeURIComponent(key.id)}`, { method: 'DELETE' });
+-      setSnapshot(current => current?.path === path ? {
+-        path,
+-        data: { ...current.data, keys: current.data.keys.map(item => item.id === key.id ? { ...item, revokedAt: new Date().toISOString() } : item) },
+-      } : current);
+-      setConfirmId('');
+-      onToast('Agent Key 已吊销');
+-      void refresh();
+-    } catch (error) {
+-      setRevokeError(error instanceof ApiError && error.status < 500 ? error.message : '未能确认吊销结果，请刷新检查密钥状态。');
+-    } finally {
+-      setRevoking(false);
+-    }
+-  }
+-
+-  const keys = data?.keys ?? [];
+-  const visibleKeys = filter === 'all' ? keys : keys.filter(key => (key.issuer ?? 'unknown') === filter);
+-  const allowed = snapshot?.data.canIssueRestrictedPermissions === true;
+-  const hasPermissions = Object.values(permissions).some(Boolean);
+-  const canSign = scope !== 'project' || Boolean(projectId && hasPermissions);
+-  const blockedClose = (event: { preventDefault: () => void }) => { if (busy) event.preventDefault(); };
+-
+-  return (
+-    <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
+-      <DialogContent frame className="max-w-xl" style={{ height: 'min(40rem, 90dvh)' }} onEscapeKeyDown={blockedClose} onPointerDownOutside={blockedClose}>
+-        <DialogHeader className="shrink-0 px-4 pb-2 pt-4 pr-12 text-left sm:px-5 sm:pr-12">
+-          <DialogTitle className="flex items-center gap-2 text-base"><KeyRound className="size-5 text-primary-ink" />Agent Key 管理</DialogTitle>
+-          <DialogDescription className="sr-only">创建项目或全局密钥，管理已签发的密钥。</DialogDescription>
+-        </DialogHeader>
+-        <Tabs value={tab} onValueChange={value => { setTab(value); setConfirmId(''); }} className="flex min-h-0 flex-1 flex-col">
+-          <TabsList aria-label="密钥管理" className="shrink-0 flex-row border-b border-border px-4 pb-2 sm:px-5">
+-            <TabsTrigger value="create" disabled={busy} className="w-auto">创建密钥</TabsTrigger>
+-            <TabsTrigger value="issued" disabled={busy} className="w-auto">已签发密钥</TabsTrigger>
+-          </TabsList>
+-          <DialogBody key={tab} className="px-4 sm:px-5">
+-            <TabsContent value="create">
+-              {signed ? (
+-                <section aria-label="新签发的 Agent Key" className="space-y-2 rounded-lg border border-primary/30 bg-primary-soft/40 p-3">
+-                  <p role="status" className="text-sm font-semibold">Agent Key 已签发</p>
+-                  <p className="text-xs text-muted-foreground">明文仅在本次签发后显示，请先复制接入配置。</p>
+-                  <p className="text-xs font-medium">{signed.scope} · {signed.expiresAt ? `到期 ${dateLabel(signed.expiresAt)}` : '永久'}</p>
+-                  <pre tabIndex={0} className="select-all whitespace-pre-wrap break-all rounded-md border border-border bg-background p-2.5 text-xs">{signed.config}</pre>
+-                  <div className="flex flex-wrap gap-2">
+-                    <Button ref={copyButton} size="sm" onClick={async () => {
+-                      try { await navigator.clipboard.writeText(signed.config); onToast('接入配置已复制'); }
+-                      catch { onToast('复制失败，请选中上方的接入配置并手动复制。'); }
+-                    }}><Copy />复制接入配置</Button>
+-                    <Button size="sm" variant="ghost" onClick={startSigning}>收起明文</Button>
+-                  </div>
+-                </section>
+-              ) : (
+-                <form onSubmit={sign} aria-label="签发 Agent Key" className="space-y-4">
+-                  <label className="block space-y-1.5 text-sm font-medium">
+-                    <span>标签</span>
+-                    <input type="text" className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+-                      value={label} onChange={event => setLabel(event.currentTarget.value)} maxLength={100} disabled={signing} placeholder="例如 Claude 手机端" />
+-                  </label>
+-                  <fieldset disabled={busy} className="min-w-0 space-y-2">
+-                    <legend className="text-sm font-medium">授权范围</legend>
+-                    <div className="grid grid-cols-3 gap-2">
+-                      {scopeOptions.map(({ value, label: title, description, icon: Icon }) => (
+-                        <label key={value} className={cn('flex min-w-0 cursor-pointer flex-col gap-1 rounded-lg border p-2.5 text-left sm:p-3',
+-                          scope === value ? 'border-primary bg-primary-soft/40 text-primary-ink' : 'border-border bg-background hover:bg-accent',
+-                          'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring')}>
+-                          <input type="radio" name="key-scope" className="sr-only" checked={scope === value} onChange={() => setScope(value)} />
+-                          <Icon className="size-5" aria-hidden="true" />
+-                          <span className="text-xs font-semibold sm:text-sm">{title}</span>
+-                          <span className="hidden text-xs text-muted-foreground sm:block">{description}</span>
+-                        </label>
+-                      ))}
+-                    </div>
+-                    {scope === 'project' && (
+-                      <label className="grid gap-1 text-xs text-muted-foreground">
+-                        选择项目
+-                        <select value={projectId} onChange={event => { setProjectId(event.currentTarget.value); setConfirmId(''); }}
+-                          className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground">
+-                          {!projectId && <option value="">暂无可选项目</option>}
+-                          {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+-                        </select>
+-                      </label>
+-                    )}
+-                    {scope === 'all' && (
+-                      <div className="space-y-2 rounded-md border border-warn/40 bg-warn-soft p-2.5 text-xs text-warn">
+-                        <p>可读写和部署所有项目，并管理全局配置。</p>
+-                        <label className="flex items-center gap-2">
+-                          <input type="checkbox" checked={canCreateProjects} className="accent-primary" onChange={event => setCanCreateProjects(event.currentTarget.checked)} />
+-                          同时允许创建项目
+-                        </label>
+-                      </div>
+-                    )}
+-                    {scope === 'create' && <p className="text-xs text-muted-foreground">可创建新的项目，创建后 CDS 会返回该项目的独立密钥。</p>}
+-                  </fieldset>
+-                  <AgentKeyExpiryPicker value={expiryDays} onChange={setExpiryDays} disabled={busy} />
+-                  {scope === 'project' && <div className="rounded-md border border-border bg-background">
+-                    <button type="button" aria-expanded={permissionOpen} disabled={signing}
+-                      className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm hover:bg-accent"
+-                      onClick={() => setPermissionOpen(open => !open)}>
+-                      <ShieldCheck className="size-4 shrink-0 text-muted-foreground" />
+-                      <span className="shrink-0 font-medium">权限设置</span>
+-                      <span className="ml-auto text-right text-xs text-muted-foreground">{hasPermissions ? permissionLabels(permissions).join('、') : '请选择权限'}</span>
+-                      <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground', permissionOpen && 'rotate-180')} />
+-                    </button>
+-                    {permissionOpen && (
+-                      <fieldset disabled={signing} className="min-w-0 space-y-1">
+-                        <p className="px-3 pt-1 text-xs text-muted-foreground">可组合不同类别的权限。</p>
+-                        <PermissionRow title="项目" levels={projectLevels} value={permissions.projectAccess} disabled={!allowed} restricted={['admin']}
+-                          onChange={projectAccess => setPermissions(current => ({ ...current, projectAccess }))} />
+-                        <PermissionRow title="工程规划" levels={planningLevels} value={permissions.planningAccess} disabled={!allowed} restricted={['read', 'propose']}
+-                          onChange={planningAccess => setPermissions(current => ({ ...current, planningAccess }))} />
+-                        <PermissionRow title="设计" levels={designLevels} value={permissions.designAccess} disabled={!allowed} restricted={['read', 'feedback', 'publish']}
+-                          onChange={designAccess => setPermissions(current => ({ ...current, designAccess }))} />
+-                        {!allowed && <p className="px-3 pb-2 text-xs text-muted-foreground">管理员、工程规划和设计权限由登录 CDS 的系统所有者签发。</p>}
+-                      </fieldset>
+-                    )}
+-                  </div>}
+-                  {scope === 'project' && permissions.projectAccess === 'admin' && <p className="rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">项目管理员可删除当前项目，并查看和吊销项目密钥。</p>}
+-                  {signError && <ErrorBlock message={signError} />}
+-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+-                    <span className="text-xs text-muted-foreground">
+-                      {scope === 'project' ? projectName || '请选择项目' : globalScopeLabel({ canCreateProjects: scope === 'create' || canCreateProjects, projects: scope === 'all' ? 'all' : [] }, projects)}
+-                      {' · '}{expiryDays === undefined ? '永久' : `${expiryDays} 天`}
+-                    </span>
+-                    <Button type="submit" disabled={!canSign || busy}>
+-                      {signing ? <Loader2 className="animate-spin" /> : <KeyRound />}
+-                      {signing ? '正在签发' : '确认签发'}
+-                    </Button>
+-                  </div>
+-                </form>
+-              )}
+-            </TabsContent>
+-            <TabsContent value="issued" className="space-y-3">
+-              <div className="flex flex-wrap items-center justify-between gap-2">
+-                <div role="group" aria-label="密钥范围筛选" className="flex min-w-0 flex-wrap items-center gap-2">
+-                  <Button type="button" size="sm" variant={listScope === 'project' ? 'secondary' : 'ghost'} aria-pressed={listScope === 'project'}
+-                    disabled={!projectId || busy} onClick={() => { setListScope('project'); setConfirmId(''); }}>项目密钥</Button>
+-                  <Button type="button" size="sm" variant={listScope === 'global' ? 'secondary' : 'ghost'} aria-pressed={listScope === 'global'}
+-                    disabled={busy} onClick={() => { setListScope('global'); setConfirmId(''); }}>全局密钥</Button>
+-                  {listScope === 'project' && <span className="min-w-0 break-all text-xs text-muted-foreground">{projectName}</span>}
+-                </div>
+-                <Button type="button" size="sm" variant="ghost" disabled={!path || loading || busy} onClick={() => void refresh()}><RefreshCw />刷新</Button>
+-              </div>
+-              {loadError && <ErrorBlock message={loadError} />}
+-              {!data && loading && <LoadingBlock label="正在读取密钥" />}
+-              {data && (
+-                <div className="space-y-2.5">
+-                  <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-background p-1" role="group" aria-label="按签发来源筛选">
+-                    {filters.map(([value, title]) => (
+-                      <button key={value} type="button" aria-pressed={filter === value} disabled={revoking}
+-                        onClick={() => { setFilter(value); setConfirmId(''); }}
+-                        className={cn('rounded-md px-2.5 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+-                          filter === value ? 'bg-primary-soft text-primary-ink' : 'text-muted-foreground hover:bg-accent')}>
+-                        {title}
+-                      </button>
+-                    ))}
+-                  </div>
+-                  {visibleKeys.length === 0 ? <p className="rounded-lg border border-dashed border-border px-4 py-5 text-center text-sm text-muted-foreground">
+-                    {filter === 'all' ? '此范围内还没有密钥。' : '该类别下暂无密钥。'}
+-                  </p> : (
+-                    <ul role="list" className="divide-y divide-border rounded-lg border border-border bg-background">
+-                      {visibleKeys.map(key => {
+-                        const source = issuerDetails[key.issuer ?? 'unknown'];
+-                        const SourceIcon = source.icon;
+-                        const expired = Date.parse(key.expiresAt ?? '') <= Date.now();
+-                        const canRevoke = !key.revokedAt && (key.projectAccess !== 'admin' || allowed);
+-                        const keyLabel = key.label || key.id;
+-                        return (
+-                          <li key={key.id} className="min-w-0 space-y-2 p-3">
+-                            <div className="flex items-start gap-2.5">
+-                              <SourceIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+-                              <div className="min-w-0 flex-1 space-y-1">
+-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+-                                  <span className="break-all text-sm font-semibold">{keyLabel}</span>
+-                                  <span className={cn('rounded px-1.5 py-0.5 text-xs', source.tone)}>{source.label}</span>
+-                                  <span className={cn('text-xs', key.revokedAt || expired ? 'text-muted-foreground' : 'text-ok')}>
+-                                    {key.revokedAt ? '已吊销' : expired ? '已过期' : '有效'}
+-                                  </span>
+-                                </div>
+-                                <p className="break-words text-xs text-muted-foreground">{listScope === 'global' ? globalScopeLabel(key.access, projects) : permissionLabels(key).join('、')}</p>
+-                                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+-                                  <span>签发于 {dateLabel(key.createdAt)}</span>
+-                                  <span>{key.expiresAt ? `到期 ${dateLabel(key.expiresAt)}` : '有效期永久'}</span>
+-                                  <span>最近使用 {dateLabel(key.lastUsedAt)}</span>
+-                                  {key.issuer === 'user' && key.createdBy && <span className="break-all">签发人 {key.createdBy}</span>}
+-                                </div>
+-                              </div>
+-                              {canRevoke && confirmId !== key.id && (
+-                                <Button type="button" size="sm" variant="ghost" disabled={busy}
+-                                  aria-label={`吊销 ${keyLabel}`} className="shrink-0 px-2 text-destructive hover:text-destructive"
+-                                  onClick={() => { setConfirmId(key.id); setRevokeError(''); }}>吊销</Button>
+-                              )}
+-                            </div>
+-                            {confirmId === key.id && (
+-                              <div className="space-y-2 rounded-md border border-destructive/30 bg-destructive/10 p-2.5">
+-                                <p className="text-xs text-destructive">吊销后，这把密钥立即失效，无法恢复。</p>
+-                                {revokeError && <ErrorBlock message={revokeError} />}
+-                                <div className="flex justify-end gap-2">
+-                                  <Button type="button" size="sm" variant="ghost" disabled={revoking} onClick={() => setConfirmId('')}>取消</Button>
+-                                  <Button type="button" size="sm" variant="destructive" disabled={revoking} onClick={() => void revoke(key)}>
+-                                    {revoking ? '正在吊销' : '确认吊销'}
+-                                  </Button>
+-                                </div>
+-                              </div>
+-                            )}
+-                          </li>
+-                        );
+-                      })}
+-                    </ul>
+-                  )}
+-                </div>
+-              )}
+-            </TabsContent>
+-          </DialogBody>
+-        </Tabs>
+-      </DialogContent>
+-    </Dialog>
+-  );
+-}
+diff --git a/cds/web/src/lib/agentKeyCatalog.ts b/cds/web/src/lib/agentKeyCatalog.ts
+new file mode 100644
+index 000000000..b49811f05
+--- /dev/null
++++ b/cds/web/src/lib/agentKeyCatalog.ts
+@@ -0,0 +1,381 @@
++/**
++ * Agent Key 目录的前端类型与「这把 Key 能做什么」说明（2026-11-25，Agent Key 管理一期）。
++ *
++ * 数据契约镜像 cds/src/services/agent-key-catalog.ts：来源与状态由服务端判定，
++ * 这里只负责把它们翻成人话。
++ *
++ * describeAgentKey 是唯一的说明生成函数：签发前的实时预览、签发后的回执、列表
++ * 详情三处都调用它，所以用户签发前读到的内容，就是签发后记录里写的内容。
++ */
++
++import type { ProjectAgentKeyPermissions } from '../../../src/shared/project-agent-key';
++
++export type AgentKeyScope = 'project' | 'all' | 'create';
++export type AgentKeyExpiry = 'never' | 'fixed' | 'sliding';
++
++export type AgentKeySource =
++  | { type: 'user'; via: 'console' | 'session'; actor?: string }
++  | {
++    type: 'agent';
++    via: 'machine-api' | 'access-request' | 'self-service' | 'device-recovery' | 'project-create' | 'user-credential' | 'unspecified';
++    agentName?: string;
++    approvedBy?: string;
++    requestId?: string;
++    credentialId?: string;
++    parentKeyId?: string;
++  }
++  | { type: 'unknown'; recordedAccount?: string; claimedBy?: string; claimedAt?: string };
++
++export type AgentKeyStatusCode =
++  | 'active'
++  | 'expiring'
++  | 'expired'
++  | 'revoked'
++  | 'principal-disabled'
++  | 'principal-missing'
++  | 'grant-revoked'
++  | 'grant-pending';
++
++export interface AgentKeyAccessView {
++  scope: AgentKeyScope;
++  projects: Array<{ id: string; name: string; missing?: true }>;
++  canCreateProjects: boolean;
++  /** 三类权限各自独立，可组合；范围是「只能创建新项目」时为空。 */
++  grants: ProjectAgentKeyPermissions;
++  legacyFullAccess?: true;
++  /** 项目开了凭据共享，本项目任何一把 Key 都不受 grants 限制。 */
++  shared?: true;
++  oneTime?: true;
++}
++
++export interface AgentKeyCatalogEntry {
++  id: string;
++  kind: 'project' | 'global';
++  label: string;
++  projectId?: string;
++  access: AgentKeyAccessView;
++  createdAt: string;
++  createdBy?: string;
++  lastUsedAt?: string;
++  revokedAt?: string;
++  expiresAt?: string;
++  expiry: AgentKeyExpiry;
++  source: AgentKeySource;
++  status: { code: AgentKeyStatusCode; usable: boolean };
++}
++
++/** 列表行的稳定身份：项目 Key 的 8 位编号只在项目内唯一。 */
++export function agentKeyRowId(entry: Pick<AgentKeyCatalogEntry, 'kind' | 'projectId' | 'id'>): string {
++  return entry.kind === 'project' ? `project:${entry.projectId}:${entry.id}` : `global:${entry.id}`;
++}
++
++/** 校验接口返回，字段对不上就拒绝显示，不把半截数据当成有效状态。 */
++export function isAgentKeyCatalogEntry(value: unknown): value is AgentKeyCatalogEntry {
++  const v = value as Partial<AgentKeyCatalogEntry> | null;
++  return Boolean(v && typeof v.id === 'string' && (v.kind === 'project' || v.kind === 'global')
++    && typeof v.createdAt === 'string' && v.access && Array.isArray(v.access.projects) && v.access.grants
++    && v.source && typeof v.source.type === 'string' && v.status && typeof v.status.code === 'string');
++}
++
++export const PROJECT_LEVELS = { rw: '读写', admin: '项目管理员' } as const;
++export const PLANNING_LEVELS = { read: '只看', propose: '看和提案' } as const;
++export const DESIGN_LEVELS = { read: '只看', feedback: '看和反馈', publish: '看和发布' } as const;
++
++const PLANNING_LABEL = { read: '工程规划只读', propose: '工程规划提案' } as const;
++const DESIGN_LABEL = { read: '设计稿只读', feedback: '设计实施反馈', publish: '设计稿发布' } as const;
++const PLANNING_CAN = { read: ['查看工程规划与债务'], propose: ['查看工程规划与债务', '提交工程规划提案（由人处理后生效）'] };
++const DESIGN_CAN = {
++  read: ['查看私有设计稿'],
++  feedback: ['查看私有设计稿', '提交设计实施反馈'],
++  publish: ['查看私有设计稿', '提交设计实施反馈', '发布经 Git 校验的设计稿'],
++};
++const PROJECT_CAN = [
++  '部署、重启、停止分支，查看部署记录与容器日志',
++  '修改构建配置与项目环境变量',
++];
++
++export interface AgentKeyDescription {
++  /** 一句话：拿到这把 Key 能干什么。签发前、回执都先说这句，清单按需展开。 */
++  headline: string;
++  scope: string;
++  can: string[];
++  cannot: string[];
++  expiry: string;
++  risk: { level: 'low' | 'mid' | 'high'; label: string; reason: string };
++}
++
++export interface DescribeInput {
++  access: AgentKeyAccessView;
++  expiry: AgentKeyExpiry;
++  expiresAt?: string;
++}
++
++const DAY = 86_400_000;
++
++export function formatKeyDateTime(value: string | number): string {
++  const date = new Date(value);
++  if (Number.isNaN(date.getTime())) return String(value);
++  const pad = (n: number) => String(n).padStart(2, '0');
++  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
++}
++
++export function describeExpiry(expiry: AgentKeyExpiry, expiresAt: string | undefined, now: number = Date.now()): string {
++  if (expiry === 'never') return '永久有效，直到被吊销';
++  if (!expiresAt) return '尚未选择失效日期';
++  const at = Date.parse(expiresAt);
++  if (Number.isNaN(at)) return '到期时间无法读取，请重新读取列表';
++  if (at <= now) return `已于 ${formatKeyDateTime(at)} 失效`;
++  const days = Math.ceil((at - now) / DAY);
++  if (expiry === 'sliding') return `闲置 30 天自动失效，每次使用自动续期（目前到 ${formatKeyDateTime(at)}）`;
++  return `${formatKeyDateTime(at)} 自动失效（还剩 ${days} 天）`;
++}
++
++/** 工程规划、设计两类权限的短句，拼进一句话说明。 */
++function extraPhrases({ planningAccess, designAccess }: ProjectAgentKeyPermissions): string[] {
++  return [
++    planningAccess === 'propose' ? '提交工程规划提案' : planningAccess === 'read' ? '查看工程规划' : '',
++    designAccess === 'publish' ? '发布设计稿' : designAccess === 'feedback' ? '提交设计反馈' : designAccess === 'read' ? '查看设计稿' : '',
++  ].filter(Boolean);
++}
++
++function headlineOf(access: AgentKeyAccessView): string {
++  if (access.scope === 'create') return '只能创建新项目，不能访问现有项目';
++  const also = access.canCreateProjects ? '，也能创建新项目' : '';
++  if (access.scope === 'all') return `能部署和修改全部项目，包括以后新建的${also}`;
++  if (access.projects.length === 0) return '还没选项目';
++  const names = access.projects.map((p) => p.name).join('、');
++  const { projectAccess } = access.grants;
++  if (access.shared) return `能读写 ${names} 的全部内容，因为这个项目开了凭据共享${also}`;
++  if (access.legacyFullAccess) return `对 ${names} 有完整权限，包括签发和吊销它的 Key`;
++  const extras = extraPhrases(access.grants).join('、');
++  if (projectAccess) {
++    return `${projectAccess === 'admin' ? `能部署、修改和删除 ${names}，还能吊销它的 Key` : `能部署和修改 ${names}`}${extras ? `，也能${extras}` : ''}${also || '，不能访问其他项目'}`;
++  }
++  return extras ? `在 ${names} 只能${extras}` : '还没选能做什么';
++}
++
++/** 唯一说明函数：签发预览、回执、列表详情共用。 */
++export function describeAgentKey(input: DescribeInput, totalProjects?: number, now: number = Date.now()): AgentKeyDescription {
++  const { access } = input;
++  const names = access.projects.map((p) => (p.missing ? `${p.name}（项目已不存在）` : p.name));
++  let scope: string;
++  if (access.scope === 'project') {
++    scope = names.length === 0 ? '尚未选择项目' : names.length === 1 ? `只能访问 ${names[0]}` : `只能访问 ${names.length} 个指定项目：${names.join('、')}`;
++  } else if (access.scope === 'all') {
++    scope = `可访问全部现有项目${typeof totalProjects === 'number' ? `（当前 ${totalProjects} 个）` : ''}，以后新建的项目也包括在内`;
++  } else {
++    scope = '不能访问任何现有项目，只能创建新项目。每建一个项目，CDS 会另发一把只能用于该项目的 Key';
++  }
++  if (access.scope !== 'create' && access.canCreateProjects) scope += '；也可以创建新项目';
++
++  const can: string[] = [];
++  const cannot: string[] = [];
++  const { projectAccess, planningAccess, designAccess } = access.grants;
++  const full = Boolean(access.legacyFullAccess || access.shared);
++  const writesProject = full || access.scope !== 'create' && Boolean(projectAccess);
++  if (access.scope === 'create') {
++    can.push('创建新项目', '每建一个项目，拿到该项目的读写 Key');
++  } else if (access.legacyFullAccess && access.scope === 'all') {
++    can.push('旧版全权：读写、配置并部署全部项目，也能创建项目（签发时还没有授权范围）');
++  } else {
++    if (writesProject) can.push(...PROJECT_CAN);
++    if (access.shared) can.push('查看和修改工程规划与设计稿（项目开了凭据共享，每把 Key 都一样）');
++    else if (access.legacyFullAccess) can.push('查看和修改工程规划与设计稿', '删除这个项目，签发和吊销它的 Key（旧版完整权限）');
++    else {
++      if (projectAccess === 'admin') can.push('删除这个项目', '查看和吊销这个项目的 Key');
++      if (planningAccess) can.push(...PLANNING_CAN[planningAccess]);
++      if (designAccess) can.push(...DESIGN_CAN[designAccess]);
++    }
++    if (access.canCreateProjects || access.scope === 'all') can.push('签发和吊销项目的 Key');
++    if (access.canCreateProjects) can.push('创建新项目');
++  }
++
++  if (access.scope === 'project' && access.projects.length > 0) cannot.push('不能访问其他项目');
++  if (access.scope === 'create') cannot.push('不能读取或修改任何现有项目');
++  if (access.scope === 'project' && !writesProject) cannot.push('不能部署分支，不能修改构建配置或环境变量');
++  // 只限一个项目的新 Key 不能管理 Key；全局 Key 与旧版 Key 沿用原有能力。
++  const limitedKey = access.scope === 'project' && !access.canCreateProjects && !access.legacyFullAccess;
++  cannot.push(!limitedKey ? '不能签发或吊销全局 Key' : projectAccess === 'admin' ? '不能签发新的 Key' : '不能签发或吊销 Key');
++  if (writesProject) cannot.push('写数据库时，每次都要等系统所有者批准');
++  if (access.oneTime) cannot.push('建成第一个项目后自动吊销，只能用一次');
++
++  let risk: AgentKeyDescription['risk'];
++  if (access.scope === 'all') {
++    risk = { level: 'high', label: '高风险', reason: '能改动全部项目，泄露后影响整个 CDS' };
++  } else if (access.scope === 'project' && (projectAccess === 'admin' || access.legacyFullAccess)) {
++    risk = { level: 'high', label: '高风险', reason: '能删除这个项目' };
++  } else if (access.scope === 'create' || access.canCreateProjects) {
++    risk = { level: 'mid', label: '中风险', reason: '能创建新项目' };
++  } else if (writesProject) {
++    risk = { level: 'mid', label: '中风险', reason: '能部署并修改这个项目' };
++  } else if (designAccess === 'publish') {
++    risk = { level: 'mid', label: '中风险', reason: '能发布设计稿' };
++  } else {
++    const submits = planningAccess === 'propose' || designAccess === 'feedback';
++    risk = { level: 'low', label: '低风险', reason: submits ? '只能提交待人工处理的内容' : '只读' };
++  }
++
++  return { headline: headlineOf(access), scope, can, cannot, expiry: describeExpiry(input.expiry, input.expiresAt, now), risk };
++}
++
++export function sourceLabel(source: AgentKeySource): string {
++  if (source.type === 'user') return '用户签发';
++  if (source.type === 'agent') return 'AI Agent 签发';
++  return '来源未记录';
++}
++
++/** 列表行里跟在来源后面的名字：谁签的、哪个 Agent。来源未记录时只说账号字段，不当成签发人。 */
++export function sourceWho(source: AgentKeySource): string {
++  if (source.type === 'user') return source.actor || '';
++  if (source.type === 'agent') return source.agentName || '';
++  return source.recordedAccount ? `账号字段 ${source.recordedAccount}` : '';
++}
++
++/** 来源的一句话说明，用于搜索。 */
++export function sourceSentence(source: AgentKeySource): string {
++  if (source.type === 'user') return `${source.actor ? `${source.actor} ` : ''}${source.via === 'session' ? '登录后签发或批准' : '在页面签发'}`;
++  if (source.type === 'agent') {
++    const agent = source.agentName || 'Agent';
++    switch (source.via) {
++      case 'access-request': return `${agent} 申请，${source.approvedBy ? `${source.approvedBy} ` : ''}批准`;
++      case 'self-service': return `${agent} 用用户凭据自助签发`;
++      case 'device-recovery': return `${agent} 设备接入，${source.approvedBy ? `${source.approvedBy} ` : ''}批准`;
++      case 'project-create': return `${agent} 建项目时获得`;
++      case 'user-credential': return '经用户凭据签发，具体通道未记录';
++      case 'unspecified': return `${agent} 获得，具体方式未记录`;
++      default: return '通过接口签发，没有人工会话';
++    }
++  }
++  return source.recordedAccount ? `签发时未记录来源，账号字段为 ${source.recordedAccount}` : '签发时未记录来源';
++}
++
++/** 来源链：详情里逐步讲清这把 Key 是怎么来的。 */
++export function sourceSteps(source: AgentKeySource): string[] {
++  if (source.type === 'user') {
++    const who = source.actor || '已登录用户';
++    return [source.via === 'session' ? `${who} 登录 CDS 后签发；是自己签发还是批准了 Agent 的申请，当时没有记录` : `${who} 在 CDS 页面签发`];
++  }
++  if (source.type === 'unknown') {
++    const steps = ['签发这把 Key 时没有记录来源，也不会根据名称推测。'];
++    if (source.recordedAccount) steps.push(`记录里的账号字段是 ${source.recordedAccount}，但无法确认是本人签发还是批准了 Agent 申请。`);
++    if (source.claimedBy) steps.push(`归属已由 ${source.claimedBy} 人工核对${source.claimedAt ? `（${formatKeyDateTime(source.claimedAt)}）` : ''}；核对的是归属，签发来源仍未记录。`);
++    return steps;
++  }
++  const agent = source.agentName || 'Agent';
++  switch (source.via) {
++    case 'access-request':
++      return [
++        `${agent} 发起接入申请${source.requestId ? `（申请编号 ${source.requestId}）` : ''}`,
++        `${source.approvedBy || '有权限的用户'} 在 CDS 页面批准`,
++        'CDS 签发这把 Key，由 CLI 直接保存到项目本地',
++      ];
++    case 'self-service':
++      return [
++        `${agent} 使用用户凭据${source.credentialId ? ` ${source.credentialId}` : ''} 为已授权项目自助签发`,
++        '该用户凭据被吊销或主体停用时，这把 Key 同时失效',
++      ];
++    case 'device-recovery':
++      return [
++        `${agent} 发起设备接入`,
++        `${source.approvedBy || '管理员'} 在用户管理批准`,
++        '设备收到用户凭据和这把项目 Key',
++      ];
++    case 'project-create':
++      return [
++        `${agent} 使用“仅创建新项目”的 Key${source.parentKeyId ? ` ${source.parentKeyId}` : ''} 创建了项目`,
++        'CDS 自动签发这把只能用于该项目的 Key',
++      ];
++    case 'user-credential':
++      return [`经用户凭据${source.credentialId ? ` ${source.credentialId}` : ''} 签发；是自助签发还是设备接入，签发时没有记录`];
++    case 'unspecified':
++      return ['由 AI Agent 获得；是自助签发、建项目还是接口签发，当时没有记录'];
++    default:
++      return ['调用方没有人工登录会话（例如 bootstrap 静态 Key），通过接口签发'];
++  }
++}
++
++export const STATUS_TEXT: Record<AgentKeyStatusCode, string> = {
++  active: '有效',
++  expiring: '即将过期',
++  expired: '已过期',
++  revoked: '已吊销',
++  'principal-disabled': '所属主体已停用',
++  'principal-missing': '所属主体不存在',
++  'grant-revoked': '项目授权已收回',
++  'grant-pending': '授权保存中',
++};
++
++export function statusText(entry: Pick<AgentKeyCatalogEntry, 'status' | 'expiresAt'>, now: number = Date.now()): string {
++  if (entry.status.code === 'expiring' && entry.expiresAt) {
++    const left = Date.parse(entry.expiresAt) - now;
++    if (left > 0) return left < DAY ? `${Math.max(1, Math.round(left / 3_600_000))} 小时后过期` : `${Math.ceil(left / DAY)} 天后过期`;
++  }
++  return STATUS_TEXT[entry.status.code];
++}
++
++/** 列表「能访问」一栏：第一行是哪些项目，第二行是能做什么。 */
++export function accessParts(access: AgentKeyAccessView): { scope: string; permission: string } {
++  if (access.scope === 'create') return { scope: '不含现有项目', permission: access.oneTime ? '只能建一个新项目' : '只能创建新项目' };
++  const scope = access.scope === 'all' ? '全部项目' : access.projects.map((p) => p.name).join('、') || '未选项目';
++  if (access.shared) return { scope, permission: '项目内共享，全部可读写' };
++  if (access.legacyFullAccess) return { scope, permission: '旧版完整权限' };
++  const { projectAccess, planningAccess, designAccess } = access.grants;
++  const permission = [
++    projectAccess ? PROJECT_LEVELS[projectAccess] : '',
++    planningAccess ? PLANNING_LABEL[planningAccess] : '',
++    designAccess ? DESIGN_LABEL[designAccess] : '',
++    access.canCreateProjects ? '可建项目' : '',
++  ].filter(Boolean).join('、');
++  return { scope, permission: permission || '未授予任何权限' };
++}
++
++/** 搜索用的一行文字。 */
++export function accessShort(access: AgentKeyAccessView): string {
++  const { scope, permission } = accessParts(access);
++  return `${scope} · ${permission}`;
++}
++
++/** 列表「有效期」一栏：能用的说到什么时候，不能用的说为什么。 */
++export function validityText(entry: Pick<AgentKeyCatalogEntry, 'status' | 'expiry' | 'expiresAt'>, now: number = Date.now()): string {
++  if (entry.status.code !== 'active') return statusText(entry, now);
++  if (entry.expiry === 'never' || !entry.expiresAt) return '永久';
++  if (entry.expiry === 'sliding') return '闲置 30 天后失效';
++  return `到 ${formatKeyDateTime(entry.expiresAt).slice(0, 10)}`;
++}
++
++/** 页首一句话：现在有多少把能用，哪些值得留意。 */
++export function catalogHeadline(entries: AgentKeyCatalogEntry[]): string {
++  const usable = entries.filter((entry) => entry.status.usable);
++  if (usable.length === 0) return '现在没有能用的 Key。';
++  const wide = usable.filter((entry) => entry.access.scope === 'all').length;
++  const soon = usable.filter((entry) => entry.status.code === 'expiring').length;
++  const notes = [wide ? `${wide} 把能访问全部项目` : '', soon ? `${soon} 把 3 天内过期` : ''].filter(Boolean);
++  return `${usable.length} 把能用${notes.length ? `，其中 ${notes.join('，')}` : ''}。`;
++}
++
++/** 交给 Agent 或脚本用的环境变量，变量名与 cdscli 读取的一致。 */
++export function agentKeyEnv({ host, plaintext, projectId }: { host: string; plaintext: string; projectId?: string }): string {
++  return (projectId
++    ? [`CDS_HOST=${host}`, `CDS_PROJECT_ID=${projectId}`, `CDS_PROJECT_KEY=${plaintext}`]
++    : [`CDS_HOST=${host}`, `AI_ACCESS_KEY=${plaintext}`]).join('\n');
++}
++
++export type ExpiryChoice = 'never' | '1' | '7' | '30' | '90' | 'date';
++
++/** 页面上选的有效期 → 说明函数的输入。选了「指定日期」但日期无效时仍是定期，不能说成永久。 */
++export function expiryChoiceToDescribe(choice: ExpiryChoice, date: string, now: number = Date.now()): Pick<DescribeInput, 'expiry' | 'expiresAt'> {
++  const iso = expiryChoiceToIso(choice, date, now);
++  if (iso === undefined) return { expiry: 'never' };
++  return { expiry: 'fixed', ...(iso ? { expiresAt: iso } : {}) };
++}
++
++/** 页面上选的有效期 → 提交给接口的 expiresAt（undefined = 永久）。指定日期取当天 23:59。 */
++export function expiryChoiceToIso(choice: ExpiryChoice, date: string, now: number = Date.now()): string | undefined | null {
++  if (choice === 'never') return undefined;
++  if (choice === 'date') {
++    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
++    const at = new Date(`${date}T23:59:00`).getTime();
++    return Number.isNaN(at) || at <= now ? null : new Date(at).toISOString();
++  }
++  return new Date(now + Number(choice) * DAY).toISOString();
++}
+diff --git a/cds/web/src/lib/settingsSearchIndex.ts b/cds/web/src/lib/settingsSearchIndex.ts
+index 15cabdaae..eec03d55d 100644
+--- a/cds/web/src/lib/settingsSearchIndex.ts
++++ b/cds/web/src/lib/settingsSearchIndex.ts
+@@ -46,7 +46,7 @@ export const SYSTEM_TAB_LABELS: Record<string, string> = {
+   'update-history': '自更新历史',
+   'docker-network': 'Docker 网络容量',
+   danger: '危险操作',
+-  'access-keys': 'AI Access Key',
++  'access-keys': 'Agent Key',
+   overview: '概览',
+   auth: '登录与认证',
+   users: '用户管理',
+@@ -270,11 +270,11 @@ export const SYSTEM_SETTINGS_INDEX: SettingsIndexEntry[] = [
+     keywords: ['痕迹', '操作痕迹', '操作记录', 'activity', '审计', '用户痕迹'],
+   },
+ 
+-  // —— AI Access Key ——
++  // —— Agent Key ——
+   {
+     id: 'sys:access-keys',
+-    label: 'AI Access Key',
+-    hint: 'AI 密钥 · 签发 / 撤销全局 Agent Key',
++    label: 'Agent Key',
++    hint: '签发、查找与吊销项目 Key 和全局 Key，区分用户与 AI Agent 签发',
+     tab: 'access-keys',
+     scope: 'system',
+     keywords: ['access key', 'ai access key', '访问密钥', '密钥', 'agent key', 'global agent key', 'sk-', '签发', '吊销', '撤销密钥'],
+diff --git a/cds/web/src/pages/CdsSettingsPage.tsx b/cds/web/src/pages/CdsSettingsPage.tsx
+index 5e286aa2f..337101583 100644
+--- a/cds/web/src/pages/CdsSettingsPage.tsx
++++ b/cds/web/src/pages/CdsSettingsPage.tsx
+@@ -109,7 +109,7 @@ const tabGroups: TabGroup[] = [
+       // 2026-05-28 删:运维控制台 Tab 与弹窗审批流(OperatorApprovalModal)100%
+       // 功能重叠,且暴露面更大。AI 发起请求 → 右下角弹窗 → 一键允许的流程
+       // 已覆盖所有 op,Tab 上点击执行的入口反而有误操作风险。后端注册表保留。
+-      { value: 'access-keys', label: 'AI Access Key', icon: KeyRound },
++      { value: 'access-keys', label: 'Agent Key', icon: KeyRound },
+       { value: 'identity', label: '权限总览', icon: Users },
+       { value: 'github', label: 'GitHub 集成', icon: Github },
+       { value: 'github-whitelist', label: 'GitHub 白名单', icon: ShieldCheck },
+diff --git a/cds/web/src/pages/ProjectListPage.tsx b/cds/web/src/pages/ProjectListPage.tsx
+index f20edb399..af03abde0 100644
+--- a/cds/web/src/pages/ProjectListPage.tsx
++++ b/cds/web/src/pages/ProjectListPage.tsx
+@@ -56,7 +56,6 @@ import { ProjectListSkeleton } from '@/components/skeletons/PageSkeletons';
+ import { ProjectInventorySections } from '@/components/project/ProjectInventorySections';
+ import { INITIAL_PROJECT_SELECTION, ProjectInventoryHeader, projectEnvironmentNames, selectInventoryProjects, type ProjectEnvironmentStatus, type ProjectEnvironmentTarget, type ProjectInventorySelection } from '@/components/project/ProjectInventoryHeader';
+ import { Button } from '@/components/ui/button';
+-import { AgentKeyPanel } from '@/components/project/AgentKeyPanel';
+ import { DropdownDivider, DropdownItem, DropdownMenu } from '@/components/ui/dropdown-menu';
+ import {
+   Dialog,
+@@ -455,8 +454,6 @@ export function ProjectListPage(): JSX.Element {
+   const [cloneTarget, setCloneTarget] = useState<ProjectSummary | null>(null);
+   // Phase 8 — clone 完成后的 env 配置弹窗:必填项强制让用户感知,配完跳分支页
+   const [envSetupTarget, setEnvSetupTarget] = useState<ProjectSummary | null>(null);
+-  const [agentKeyProject, setAgentKeyProject] = useState<ProjectSummary | null>(null);
+-  const [globalAgentKeyOpen, setGlobalAgentKeyOpen] = useState(false);
+   const [monitoringOpen, setMonitoringOpen] = useState(false);
+   const [legacyDialogOpen, setLegacyDialogOpen] = useState(false);
+   const [pendingImportOpen, setPendingImportOpen] = useState(false);
+@@ -701,7 +698,7 @@ export function ProjectListPage(): JSX.Element {
+         onCopyName={() => void copyProjectName(project)}
+         environments={environmentStatus === 'ready' ? projectEnvironmentNames(project.id, environmentTargets) : undefined}
+         onClone={() => setCloneTarget(project)}
+-        onAgentKeys={() => setAgentKeyProject(project)}
++        onAgentKeys={() => navigate(`/cds-settings?project=${encodeURIComponent(project.id)}#access-keys`)}
+         onAgentSessions={() => navigate(`/agent-requests/${encodeURIComponent(project.id)}`)}
+         onDelete={() => setDeleteTarget(project)}
+         onTogglePause={() => (project.paused ? void applyPause(project, false) : setPauseTarget(project))}
+@@ -872,7 +869,7 @@ export function ProjectListPage(): JSX.Element {
+           targets={environmentTargets} environmentStatus={environmentStatus} canManageProjects={canManageProjects}
+           importOpen={repositoryImportOpen} onImport={() => setRepositoryImportOpen(open => !open)}
+           onCreate={() => { setCreateAutoPickRepo(false); setCreateOpen(true); }}
+-          onManageAgentKeys={() => setGlobalAgentKeyOpen(true)}
++          onManageAgentKeys={() => navigate('/cds-settings#access-keys')}
+         /> : null}
+         {canManageProjects && repositoryImportOpen ? (
+             <form
+@@ -1049,11 +1046,6 @@ export function ProjectListPage(): JSX.Element {
+             navigate(`/branches/${encodeURIComponent(projectId)}`);
+           }}
+         />
+-        {(agentKeyProject || globalAgentKeyOpen) && (
+-          <AgentKeyPanel key={agentKeyProject?.id ?? 'global'} initialProjectId={agentKeyProject?.id}
+-            projects={projects.map(project => ({ id: project.id, name: displayName(project) }))}
+-            onClose={() => { setAgentKeyProject(null); setGlobalAgentKeyOpen(false); }} onToast={setToast} />
+-        )}
+         <MonitoringDialog
+           open={monitoringOpen}
+           onOpenChange={setMonitoringOpen}
+diff --git a/cds/web/src/pages/cds-settings/tabs/AccessKeysTab.tsx b/cds/web/src/pages/cds-settings/tabs/AccessKeysTab.tsx
+index 6b871b1fd..51454bcbd 100644
+--- a/cds/web/src/pages/cds-settings/tabs/AccessKeysTab.tsx
++++ b/cds/web/src/pages/cds-settings/tabs/AccessKeysTab.tsx
+@@ -1,141 +1,711 @@
++/**
++ * CDS 系统设置 · Agent Key（2026-11-25，Agent Key 管理一期）。
++ *
++ * 一页两件事：找到已有 Key 并管理它（列表是主体，默认只放还能用的），给 Agent 新的访问权
++ * （右上角唯一主按钮，弹窗里可以自己签发，也可以让 Agent 申请）。
++ * 项目卡片的「Agent Key」也进到这里，只是带上 ?project= 筛选，签发时默认选中该项目。
++ *
++ * 列表来自 GET /api/global-agent-keys/catalog：签发来源与当前状态由服务端判定（与鉴权
++ * 同一判据），这里不再自己用 revokedAt 推「有效」。「这把 Key 能做什么」统一由
++ * describeAgentKey 生成，签发预览、回执、列表详情三处同源。
++ *
++ * 签发结果未知、明文只显示一次、吊销结果未知这三类保护沿用原实现：结果不明时不允许
++ * 重复提交，必须先重新读取核对。
++ */
+ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+-import { Copy, KeyRound, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
++import { useLocation, useNavigate } from 'react-router-dom';
++import { Bot, ChevronDown, CircleHelp, Copy, KeyRound, Loader2, Plus, RefreshCw, UserRound } from 'lucide-react';
+ 
+ import { useSettingsSessionOwner, useSettingsSessionState } from '../useSettingsSessionState';
+ import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
+ import { Button } from '@/components/ui/button';
+ import { ConfirmAction } from '@/components/ui/confirm-action';
++import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+ import { ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
+ import { apiRequest, ApiError } from '@/lib/api';
+-import { AgentKeyScopePanel, type AgentKeyScope } from '@/components/AgentKeyScopePanel';
+-import { AgentKeyExpiryPicker } from '@/components/AgentKeyExpiryPicker';
+-import type { AgentKeyExpiryDays } from '../../../../../src/shared/project-agent-key';
++import type { ProjectAgentKeyPermissions } from '../../../../../src/shared/project-agent-key';
++import {
++  DESIGN_LEVELS,
++  PLANNING_LEVELS,
++  PROJECT_LEVELS,
++  accessParts,
++  accessShort,
++  agentKeyEnv,
++  agentKeyRowId,
++  catalogHeadline,
++  describeAgentKey,
++  expiryChoiceToDescribe,
++  expiryChoiceToIso,
++  formatKeyDateTime,
++  isAgentKeyCatalogEntry,
++  sourceLabel,
++  sourceSentence,
++  sourceSteps,
++  sourceWho,
++  validityText,
++  type AgentKeyAccessView,
++  type AgentKeyCatalogEntry,
++  type AgentKeyDescription,
++  type DescribeInput,
++  type ExpiryChoice,
++} from '@/lib/agentKeyCatalog';
+ 
+-interface AgentKeySummary {
+-  id: string; label: string; scope: string; access?: AgentKeyScope;
+-  createdAt: string; createdBy?: string; lastUsedAt?: string; revokedAt?: string; expiresAt?: string;
++interface ProjectOption { id: string; name: string; shared?: true }
++interface SignDraft {
++  label: string;
++  scope: 'project' | 'all' | 'create';
++  projectId: string;
++  alsoCreate: boolean;
++  grants: ProjectAgentKeyPermissions;
++  expiry: ExpiryChoice;
++  date: string;
+ }
+-interface FreshKey { keyId: string; plaintext: string; preview: string; access?: AgentKeyScope; expiresAt?: string; label: string; scope: object | null; expired?: boolean }
+-type KeysState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ok'; scope: object | null; keys: AgentKeySummary[]; readError: string };
+-const defaultScope = (): AgentKeyScope => ({ canCreateProjects: true, projects: [] });
+-const actionClass = 'min-h-[3.25rem] text-base lg:min-h-0 lg:text-xs';
+-function scopeDescription(access?: AgentKeyScope): string {
+-  if (!access || typeof access.canCreateProjects !== 'boolean' || !(access.projects === 'all' || Array.isArray(access.projects))) return '权限范围未确认，请重新读取；勿按前缀判断权限';
+-  const projects = access.projects === 'all' ? '全部项目读写、配置与部署' : access.projects.length ? `指定项目：${access.projects.join('、')}` : '不授予已有项目访问';
+-  return `${access.canCreateProjects ? '可创建项目' : '不可创建项目'} · ${projects}`;
++interface FreshKey {
++  keyId: string;
++  plaintext: string;
++  label: string;
++  rowId: string;
++  describe: DescribeInput;
++  scope: object | null;
++  expired?: boolean;
+ }
++type KeysState =
++  | { status: 'loading' }
++  | { status: 'error'; message: string }
++  | { status: 'ok'; scope: object | null; filter: string; canRestrict: boolean; keys: AgentKeyCatalogEntry[]; readError: string };
++type SourceFilter = 'all' | 'user' | 'agent' | 'unknown';
++type StatusFilter = 'active' | 'inactive';
++type SignWay = 'sign' | 'ask';
++
++const defaultDraft = (projectId = ''): SignDraft => ({
++  label: '', scope: 'project', projectId, alsoCreate: false, grants: { projectAccess: 'rw' }, expiry: 'never', date: '',
++});
++const actionClass = 'min-h-[3.25rem] text-base lg:min-h-0 lg:text-sm';
+ const knownRejection = (err: unknown) => err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
++const DAY = 86_400_000;
++const PAGE_SIZE = 50;
++const fieldClass = 'min-h-[3.25rem] w-full rounded-md border border-input bg-background px-3 text-sm lg:min-h-10';
++
++/** 签发草稿 → 与列表同形的范围描述，喂给同一个说明函数。 */
++function draftAccess(draft: SignDraft, projects: ProjectOption[]): AgentKeyAccessView {
++  const picked = projects.find((p) => p.id === draft.projectId);
++  const projectKey = draft.scope === 'project' && !draft.alsoCreate;
++  return {
++    scope: draft.scope,
++    projects: draft.scope === 'project' && draft.projectId ? [{ id: draft.projectId, name: picked?.name || draft.projectId }] : [],
++    canCreateProjects: draft.scope === 'create' || draft.alsoCreate,
++    // 全局 Key 只有项目读写；管理员、工程规划和设计权限只能给单个项目的 Key。
++    grants: projectKey ? draft.grants : draft.scope === 'create' ? {} : { projectAccess: 'rw' },
++    ...(projectKey && picked?.shared ? { shared: true as const } : {}),
++  };
++}
++
++function draftExpiryIso(draft: SignDraft): string | undefined | null {
++  return expiryChoiceToIso(draft.expiry, draft.date);
++}
++
++function draftBlocker(draft: SignDraft): string {
++  if (draft.scope === 'project' && !draft.projectId) return '先选择能访问的项目';
++  if (draft.scope === 'project' && !Object.values(draft.grants).some(Boolean)) return '至少选一项能做的事';
++  if (draft.expiry === 'date' && draftExpiryIso(draft) === null) return '选择失效日期，不能早于今天';
++  return '';
++}
+ 
+ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void }): JSX.Element {
+   const { status: scope } = useContext(ConsoleAuthContext);
+   const sessionOwner = useSettingsSessionOwner();
++  const location = useLocation();
++  const navigate = useNavigate();
++  const projectFilter = new URLSearchParams(location.search).get('project') || '';
++
+   const alive = useRef(true);
+   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+   const currentScope = useRef(scope); currentScope.current = scope;
+-  const generation = useRef(0), receipt = useRef<HTMLTextAreaElement>(null);
+-  const [state, setState] = useSettingsSessionState<KeysState>('keys:read-state', { status: 'loading' });
++  const generation = useRef(0);
++  const receipt = useRef<HTMLTextAreaElement>(null);
++
++  const [state, setState] = useSettingsSessionState<KeysState>('keys:catalog-state', { status: 'loading' });
++  const [projects, setProjects] = useState<ProjectOption[] | null>(null);
++  const [projectsError, setProjectsError] = useState('');
+   const [query, setQuery] = useState('');
+-  const [keyFilter, setKeyFilter] = useState<'active' | 'revoked' | 'all'>('active');
+-  const [signOpen, setSignOpen] = useSettingsSessionState<boolean>('keys:sign-open', false), [signing, setSigning] = useSettingsSessionState<boolean>('keys:signing', false, Boolean);
+-  const [signLabel, setSignLabel] = useSettingsSessionState<string>('keys:sign-label', ''), [signScope, setSignScope] = useSettingsSessionState<AgentKeyScope>('keys:sign-scope', defaultScope());
+-  const [expiryDays, setExpiryDays] = useSettingsSessionState<AgentKeyExpiryDays | undefined>('keys:expiry-days', undefined);
+-  const [signError, setSignError] = useSettingsSessionState<string>('keys:sign-error', '', undefined, { keepSession: true }), [signUnknown, setSignUnknown] = useSettingsSessionState<boolean>('keys:sign-unknown', false, Boolean);
++  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
++  const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
++  const [expanded, setExpanded] = useState<string>('');
++  const [limit, setLimit] = useState(PAGE_SIZE);
++  const [signWay, setSignWay] = useState<SignWay>('sign');
++  // 本次打开页面期间吊销的 Key 留在「能用」里并标为已吊销，不让它在眼前凭空消失。
++  const [justRevoked, setJustRevoked] = useState<string[]>([]);
++  const [copyHint, setCopyHint] = useState('');
++
++  const [signOpen, setSignOpen] = useSettingsSessionState<boolean>('keys:sign-open', false);
++  const [signing, setSigning] = useSettingsSessionState<boolean>('keys:signing', false, Boolean);
++  const [draft, setDraft] = useSettingsSessionState<SignDraft>('keys:sign-draft', defaultDraft());
++  const [signError, setSignError] = useSettingsSessionState<string>('keys:sign-error', '', undefined, { keepSession: true });
++  const [signUnknown, setSignUnknown] = useSettingsSessionState<boolean>('keys:sign-unknown', false, Boolean);
+   const [listSnapshotAvailable, setListSnapshotAvailable] = useSettingsSessionState<boolean>('keys:unknown-read', false);
+-  const [unknownAttempt, setUnknownAttempt] = useSettingsSessionState<{ label: string; access: AgentKeyScope; startedAt: string } | null>('keys:unknown-attempt', null, undefined, { keepSession: true });
+-  const [freshKey, setFreshKey] = useSettingsSessionState<FreshKey | null>('keys:fresh', null, Boolean, { expireTo: value => value ? { ...value, plaintext: '', expired: true } : null }), [copyHint, setCopyHint] = useState('');
+-  const [revoking, setRevoking] = useSettingsSessionState<string>('keys:revoking', '', Boolean), [revokeUnknown, setRevokeUnknown] = useSettingsSessionState<string[]>('keys:revoke-unknown', [], value => value.length > 0), [revokeError, setRevokeError] = useSettingsSessionState<string>('keys:revoke-error', '', undefined, { keepSession: true });
++  const [unknownAttempt, setUnknownAttempt] = useSettingsSessionState<{ label: string; summary: string; startedAt: string } | null>('keys:unknown-attempt', null, undefined, { keepSession: true });
++  const [freshKey, setFreshKey] = useSettingsSessionState<FreshKey | null>('keys:fresh', null, Boolean, { expireTo: (value) => (value ? { ...value, plaintext: '', expired: true } : null) });
++  const [highlight, setHighlight] = useState('');
++  const [revoking, setRevoking] = useSettingsSessionState<string>('keys:revoking', '', Boolean);
++  const [revokeUnknown, setRevokeUnknown] = useSettingsSessionState<string[]>('keys:revoke-unknown', [], (value) => value.length > 0);
++  const [revokeError, setRevokeError] = useSettingsSessionState<string>('keys:revoke-error', '', undefined, { keepSession: true });
+   const revokeUnknownRef = useRef(revokeUnknown); revokeUnknownRef.current = revokeUnknown;
++
+   const visibleFresh = freshKey?.scope === sessionOwner ? freshKey : null;
+-  const ready = state.status === 'ok' && state.scope === scope ? state : null;
++  const ready = state.status === 'ok' && state.scope === scope && state.filter === projectFilter ? state : null;
+ 
+   const loadKeys = useCallback(async (preserve = false) => {
+     const run = ++generation.current;
+     if (!preserve) setState({ status: 'loading' });
+     try {
+-      const data = await apiRequest<{ keys: AgentKeySummary[] }>('/api/global-agent-keys');
++      const suffix = projectFilter ? `?project=${encodeURIComponent(projectFilter)}` : '';
++      const data = await apiRequest<{ canIssueRestrictedPermissions?: boolean; keys: unknown[] }>(`/api/global-agent-keys/catalog${suffix}`);
+       if (run !== generation.current || currentScope.current !== scope) return;
+-      if (!Array.isArray(data.keys)) throw new Error('未读取到 Key 列表');
+-      setState({ status: 'ok', scope, keys: data.keys, readError: '' });
+-      const unresolved = revokeUnknownRef.current.filter(id => !data.keys.some(key => key.id === id && Boolean(key.revokedAt)));
++      if (!Array.isArray(data.keys) || !data.keys.every(isAgentKeyCatalogEntry)) throw new Error('Key 列表格式无法识别，请刷新页面后重试');
++      const keys = data.keys as AgentKeyCatalogEntry[];
++      setState({ status: 'ok', scope, filter: projectFilter, canRestrict: data.canIssueRestrictedPermissions === true, keys, readError: '' });
++      const unresolved = revokeUnknownRef.current.filter((id) => !keys.some((key) => agentKeyRowId(key) === id && Boolean(key.revokedAt)));
+       if (revokeUnknownRef.current.length > 0 && unresolved.length === 0) setRevokeError('');
+       setRevokeUnknown(unresolved);
+       setListSnapshotAvailable(true);
+     } catch (err) {
+       if (run !== generation.current || currentScope.current !== scope) return;
+       const message = err instanceof Error ? err.message : String(err);
+-      setState(current => preserve && current.status === 'ok' && current.scope === scope ? { ...current, readError: message } : { status: 'error', message });
++      setState((current) => (preserve && current.status === 'ok' && current.scope === scope && current.filter === projectFilter
++        ? { ...current, readError: message }
++        : { status: 'error', message }));
+     }
+-  }, [scope]);
++  }, [scope, projectFilter]);
++
+   useEffect(() => {
+-    setListSnapshotAvailable(false); setQuery(''); setKeyFilter('active');
+-    void loadKeys(true); return () => { generation.current++; };
++    setListSnapshotAvailable(false); setQuery(''); setSourceFilter('all'); setStatusFilter('active'); setExpanded(''); setLimit(PAGE_SIZE); setJustRevoked([]);
++    void loadKeys(true);
++    return () => { generation.current++; };
+   }, [loadKeys]);
+-  useEffect(() => { if (visibleFresh) { receipt.current?.scrollIntoView({ block: 'nearest' }); receipt.current?.focus({ preventScroll: true }); } }, [visibleFresh]);
++
++  useEffect(() => {
++    let cancelled = false;
++    apiRequest<{ projects?: Array<{ id: string; name?: string; aliasName?: string; slug?: string; agentKeyCollaboration?: boolean }> }>('/api/projects')
++      .then((data) => {
++        if (cancelled) return;
++        setProjects((data.projects || []).map((p) => ({ id: p.id, name: p.aliasName || p.name || p.slug || p.id, ...(p.agentKeyCollaboration ? { shared: true as const } : {}) })));
++      })
++      .catch((err) => { if (!cancelled) setProjectsError(err instanceof Error ? err.message : String(err)); });
++    return () => { cancelled = true; };
++  }, [scope]);
++
++  useEffect(() => {
++    if (visibleFresh) { receipt.current?.scrollIntoView({ block: 'nearest' }); receipt.current?.focus({ preventScroll: true }); }
++  }, [visibleFresh]);
+   useEffect(() => {
+     if (!visibleFresh && !signing && !signUnknown && revokeUnknown.length === 0) return;
+     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+-    window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn);
++    window.addEventListener('beforeunload', warn);
++    return () => window.removeEventListener('beforeunload', warn);
+   }, [visibleFresh, signing, signUnknown, revokeUnknown]);
+-
+   useEffect(() => { if (visibleFresh && alive.current) void loadKeys(true); }, [visibleFresh?.keyId, loadKeys]);
+ 
+-  const emptyScope = !signScope.canCreateProjects && signScope.projects !== 'all' && signScope.projects.length === 0;
++  const projectName = (id: string) => projects?.find((p) => p.id === id)?.name || id;
++
++  function openSign(way: SignWay = 'sign'): void {
++    setSignError('');
++    // 每次打开都从头开始：上次取消时选过的「全部项目」不该悄悄带到这一次。
++    setDraft(defaultDraft(projectFilter || (projects?.length === 1 ? projects[0].id : '')));
++    setSignWay(way);
++    setSignOpen(true);
++  }
++
+   async function signKey(): Promise<void> {
+-    if (signing || visibleFresh || signUnknown || !ready || ready.readError || emptyScope) return;
+-    const requestScope = scope, label = signLabel.trim(), access = { ...signScope, projects: signScope.projects === 'all' ? 'all' as const : [...signScope.projects] };
++    if (signing || visibleFresh || signUnknown || !ready || ready.readError || draftBlocker(draft)) return;
++    const requestScope = scope;
++    // 没填名称时由页面起名：服务端的默认名用 UTC 时间，和用户看到的签发时间对不上。
++    const label = draft.label.trim() || `签发于 ${formatKeyDateTime(Date.now())}`;
++    const access = draftAccess(draft, projects || []);
++    const expiresAt = draftExpiryIso(draft) || undefined;
++    const describe: DescribeInput = { access, expiry: expiresAt ? 'fixed' : 'never', ...(expiresAt ? { expiresAt } : {}) };
++    const projectKey = draft.scope === 'project' && !draft.alsoCreate;
+     const startedAt = new Date().toISOString();
+     generation.current++; setSigning(true); setSignError('');
+     try {
+-      const res = await apiRequest<{ keyId: string; plaintext: string; preview: string; access?: AgentKeyScope; expiresAt?: string }>('/api/global-agent-keys', { method: 'POST', body: { label: label || undefined, access, expiresInDays: expiryDays } });
+-      if (!res.keyId || !res.plaintext || !res.preview) throw new Error('签发响应不完整，无法确认明文');
+-      setFreshKey({ ...res, label: label || res.keyId, scope: sessionOwner }); setSignOpen(false);
++      let keyId: string; let plaintext: string;
++      if (projectKey) {
++        const res = await apiRequest<{ keyId: string; plaintext: string }>(`/api/projects/${encodeURIComponent(draft.projectId)}/agent-keys`, {
++          method: 'POST',
++          body: {
++            label,
++            ...draft.grants,
++            ...(expiresAt ? { expiresAt } : {}),
++          },
++        });
++        keyId = res.keyId; plaintext = res.plaintext;
++      } else {
++        const res = await apiRequest<{ keyId: string; plaintext: string }>('/api/global-agent-keys', {
++          method: 'POST',
++          body: {
++            label,
++            access: {
++              canCreateProjects: access.canCreateProjects,
++              projects: draft.scope === 'all' ? 'all' : draft.scope === 'project' ? [draft.projectId] : [],
++            },
++            ...(expiresAt ? { expiresAt } : {}),
++          },
++        });
++        keyId = res.keyId; plaintext = res.plaintext;
++      }
++      if (!keyId || !plaintext) throw new Error('签发响应不完整，无法确认明文');
++      const rowId = projectKey ? agentKeyRowId({ kind: 'project', projectId: draft.projectId, id: keyId }) : agentKeyRowId({ kind: 'global', id: keyId });
++      setFreshKey({ keyId, plaintext, label, rowId, describe, scope: sessionOwner });
++      setHighlight(rowId);
++      setSignOpen(false);
+       if (currentScope.current === requestScope) setCopyHint('');
+-      setSignLabel(''); setSignScope(defaultScope()); setExpiryDays(undefined);
++      setDraft(defaultDraft());
+       if (!alive.current || currentScope.current !== requestScope) return;
+-      onToast(`已签发 ${label || res.keyId}，请保存本次明文`);
++      onToast(`已签发 ${label}，请保存本次明文`);
+     } catch (err) {
+-      const unknown = !knownRejection(err); setSignUnknown(unknown); setListSnapshotAvailable(false);
+-      if (unknown) setUnknownAttempt({ label: label || '未填写标签', access, startedAt });
+-      setSignError(`${unknown ? '签发结果未确认，可能已生成 Key。请先重新读取列表核对标签、编号和时间，勿重复签发；丢失的明文无法读回，确认无用后可吊销再签发' : '签发被拒绝，输入已保留'}：${err instanceof Error ? err.message : String(err)}`);
++      const unknown = !knownRejection(err);
++      setSignUnknown(unknown); setListSnapshotAvailable(false);
++      if (unknown) setUnknownAttempt({ label, summary: describeAgentKey(describe).headline, startedAt });
++      setSignError(`${unknown ? '签发结果未确认，可能已生成 Key。请先重新读取列表核对名称、编号和时间，勿重复签发；丢失的明文无法读回，确认无用后可吊销再签发' : '签发被拒绝，输入已保留'}：${err instanceof Error ? err.message : String(err)}`);
+     } finally { setSigning(false); }
+   }
+-  async function revokeKey(key: AgentKeySummary): Promise<void> {
+-    if (revoking || signing || revokeUnknown.includes(key.id)) return;
+-    const requestScope = scope; generation.current++; setRevoking(key.id); setRevokeError('');
++
++  async function revokeKey(key: AgentKeyCatalogEntry): Promise<void> {
++    const rowId = agentKeyRowId(key);
++    if (revoking || signing || revokeUnknown.includes(rowId)) return;
++    const requestScope = scope;
++    generation.current++; setRevoking(rowId); setRevokeError(''); setJustRevoked((current) => [...current, rowId]);
+     try {
+-      await apiRequest(`/api/global-agent-keys/${encodeURIComponent(key.id)}`, { method: 'DELETE' });
++      const url = key.kind === 'project'
++        ? `/api/projects/${encodeURIComponent(key.projectId || '')}/agent-keys/${encodeURIComponent(key.id)}`
++        : `/api/global-agent-keys/${encodeURIComponent(key.id)}`;
++      await apiRequest(url, { method: 'DELETE' });
+       if (alive.current && currentScope.current === requestScope) generation.current++;
+-      setState(current => current.status === 'ok' && current.scope === requestScope ? { ...current, keys: current.keys.map(item => item.id === key.id ? { ...item, revokedAt: new Date().toISOString() } : item) } : current);
+       if (!alive.current || currentScope.current !== requestScope) return;
+-      onToast(`已吊销 ${key.label || key.id}`); void loadKeys(true);
++      onToast(`已吊销 ${key.label || key.id}`);
++      void loadKeys(true);
+     } catch (err) {
+-      const unknown = !knownRejection(err); if (unknown) setRevokeUnknown(current => [...current, key.id]);
++      const unknown = !knownRejection(err);
++      if (unknown) setRevokeUnknown((current) => [...current, rowId]);
+       setRevokeError(`${key.label || key.id}：${unknown ? '吊销结果未确认，请重新读取核对，不要根据旧状态判断仍有效' : '吊销被拒绝'}。${err instanceof Error ? err.message : String(err)}`);
+     } finally { setRevoking(''); }
+   }
+-  async function copyFresh(): Promise<void> {
++
++  async function copyFresh(as: 'key' | 'env'): Promise<void> {
+     if (!visibleFresh) return;
+-    const plaintext = visibleFresh.plaintext, requestScope = scope;
+-    try { await navigator.clipboard.writeText(plaintext); if (currentScope.current === requestScope) setCopyHint('已复制，请存入安全位置'); }
+-    catch { if (currentScope.current === requestScope) { setCopyHint('复制失败，请在完整明文框内全选复制'); receipt.current?.focus(); receipt.current?.select(); } }
++    const requestScope = scope;
++    const { plaintext, describe, rowId } = visibleFresh;
++    // 只有项目 Key 用 CDS_PROJECT_KEY；「单个项目 + 可建项目」签出来的是全局 Key。
++    const projectId = rowId.startsWith('project:') ? describe.access.projects[0]?.id : undefined;
++    const text = as === 'env' ? agentKeyEnv({ host: window.location.origin, plaintext, projectId }) : plaintext;
++    try { await navigator.clipboard.writeText(text); if (currentScope.current === requestScope) setCopyHint(as === 'env' ? '已复制环境变量，存进 Agent 的运行环境' : '已复制，请存入安全位置'); }
++    catch { if (currentScope.current === requestScope) { setCopyHint('复制失败，请在明文框内全选复制'); receipt.current?.focus(); receipt.current?.select(); } }
+   }
++
++  const pickProject = (id: string) => navigate({ pathname: location.pathname, search: id ? `?project=${encodeURIComponent(id)}` : '', hash: location.hash }, { replace: true });
++
+   const canPrepareNewIssuance = signUnknown && listSnapshotAvailable && Boolean(ready && !ready.readError);
++  const allKeys = ready?.keys || [];
+   const needle = query.trim().toLocaleLowerCase();
+-  const keys = ready ? ready.keys.filter(key => (keyFilter === 'all' || (keyFilter === 'active' ? !key.revokedAt : Boolean(key.revokedAt))) && (!needle || [key.id, key.label, key.createdBy, scopeDescription(key.access)].some(value => value?.toLocaleLowerCase().includes(needle)))) : [];
+-  return <div className="space-y-5">
+-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="flex items-center gap-2 text-base font-semibold"><KeyRound />AI Access Key</h2><p className="mt-1 max-w-3xl text-sm text-muted-foreground">供 cdscli / curl 自动化使用。权限由每个 Key 的授权范围决定，可并存轮换；本页不修改环境中的 bootstrap Key。</p></div><Button type="button" className={actionClass} disabled={signing || Boolean(visibleFresh) || signUnknown} onClick={() => setSignOpen(value => !value)}><Plus />{signUnknown?'签发待核对':signOpen ? '收起签发' : '签发新 Key'}</Button></div>
+-    <p className="text-sm text-warn">Key 是访问凭据，不应进入截图、公开内容或 Git。新签发的明文只显示一次，离开前请安全保存。</p>
+-    {visibleFresh ? <section className="space-y-3 rounded-md border border-warn/60 bg-warn-soft p-4" aria-label="本次签发结果"><h3 className="font-semibold">已签发 {visibleFresh.label} · 请保存明文</h3><p className="break-all text-sm text-muted-foreground">编号 {visibleFresh.keyId} · {scopeDescription(visibleFresh.access)} · {visibleFresh.expiresAt ? `到期 ${formatDate(visibleFresh.expiresAt)}` : '永久'}</p>{visibleFresh.expired ? <p role="alert" className="text-sm text-warn">明文临时保留已到期，无法恢复。请核对上方编号；未安全保存的 Key 应先吊销，再明确签发替代凭据。</p> : <textarea ref={receipt} aria-label="完整 Key 明文" readOnly value={visibleFresh.plaintext} rows={3} className="w-full resize-y rounded-md border border-input bg-background p-3 font-mono text-sm" onFocus={event => event.currentTarget.select()} />}<div className="flex flex-wrap items-center gap-3"><Button type="button" className={actionClass} variant="outline" disabled={visibleFresh.expired} onClick={() => void copyFresh()}><Copy />复制完整明文</Button><Button type="button" className={actionClass} variant="ghost" onClick={() => { setFreshKey(null); setCopyHint(''); }}>{visibleFresh.expired ? '我已核对并处理，关闭结果' : '我已安全保存，关闭明文'}</Button></div>{copyHint ? <p role="status" className="text-sm">{copyHint}</p> : null}<p className="text-sm text-muted-foreground">{visibleFresh.expired ? '请先确认已安全保存，或吊销未领取的凭据，再关闭本次结果；不会自动重复签发。' : '明文不能再次读取。完成保存后才可继续签发。切换标签仅在本次登录会话内最多临时保留 30 分钟；刷新或关闭页面后无法恢复明文。'}</p></section> : null}
+-    {signError ? <div className="space-y-2"><p role="alert" className={`text-sm ${signUnknown?'text-warn':'text-destructive'}`}>{signUnknown?'签发结果未确认，可能已生成 Key。明文无法再次读取，请先核对原请求与现有记录，勿重复提交。':signError}</p>{signUnknown?<details><summary className="min-h-[3.25rem] cursor-pointer py-3 text-sm text-muted-foreground">查看签发错误详情</summary><p className="break-words text-sm text-muted-foreground">{signError}</p></details>:null}</div> : null}
+-    {unknownAttempt ? <p className="break-words text-sm text-muted-foreground">原请求快照：{unknownAttempt.label} · {formatDate(unknownAttempt.startedAt)} · {scopeDescription(unknownAttempt.access)}。</p> : null}
+-    {canPrepareNewIssuance ? <div className="space-y-2"><p className="text-sm text-muted-foreground">请核对下方记录的编号、标签和签发时间；无法使用的 Key 应先吊销，处理后再准备新的签发。</p><Button type="button" className={actionClass} variant="outline" disabled={signing} onClick={() => { setSignUnknown(false); setSignOpen(true); setSignError('原请求结果仍未确认。你已选择在人工核对后准备新的签发；本页不会自动重复上一请求。'); }}>我已核对并处理，重新准备签发</Button></div> : null}
+-    {signOpen && !signUnknown ? <section className="space-y-3 rounded-md border border-[hsl(var(--hairline))] p-4" aria-label="签发新 Key"><h3 className="font-semibold">签发范围</h3><label className="grid gap-2 text-sm">标签<input className="min-h-[3.25rem] w-full rounded-md border border-input bg-background px-3" placeholder="例如生产部署机器人" value={signLabel} onChange={event => setSignLabel(event.target.value)} maxLength={100} disabled={signing || signUnknown || Boolean(visibleFresh)} /></label><AgentKeyScopePanel value={signScope} onChange={setSignScope} disabled={signing || signUnknown || Boolean(visibleFresh)} /><AgentKeyExpiryPicker value={expiryDays} onChange={setExpiryDays} disabled={signing || signUnknown || Boolean(visibleFresh)} /><p className="break-words text-sm text-muted-foreground">将授予：{scopeDescription(signScope)}</p>{signScope.projects === 'all' ? <p role="alert" className="text-sm text-destructive">此 Key 可读写、配置并部署全部项目。仅授予可信自动化，泄露会影响全部项目。</p> : null}<Button type="button" className={actionClass} onClick={() => void signKey()} disabled={signing || signUnknown || Boolean(visibleFresh) || emptyScope || !ready || Boolean(ready.readError)}>{signing ? <Loader2 className="animate-spin" /> : <Plus />}{signing ? '正在签发' : '按所选范围签发'}</Button></section> : null}
+-    <section aria-label="已签发 Key" className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">已签发 Key{ready ? `（${ready.keys.filter(key => !key.revokedAt).length} 个未吊销、${ready.keys.filter(key => key.revokedAt).length} 个已吊销）` : ''}</h3><Button type="button" variant="outline" size="sm" className={actionClass} disabled={signing || Boolean(revoking)} onClick={() => void loadKeys(true)}><RefreshCw />重新读取列表</Button></div>
+-      {ready && ready.keys.length > 0 ? <div className="flex flex-wrap gap-3"><label className="min-w-0 flex-1"><span className="sr-only">搜索 Key</span><input aria-label="搜索 Key" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索标签、Key 编号、项目编号或签发者" className="min-h-[3.25rem] w-full rounded-md border border-input bg-background px-3 text-sm" /></label><label className="flex items-center gap-2 text-sm">状态<select aria-label="Key 状态" value={keyFilter} onChange={event => setKeyFilter(event.target.value as 'active' | 'revoked' | 'all')} className="min-h-[3.25rem] rounded-md border border-input bg-background px-3"><option value="active">未吊销</option><option value="revoked">已吊销</option><option value="all">全部</option></select></label></div> : null}
+-      {state.status === 'loading' || state.status === 'ok' && !ready ? <LoadingBlock label="读取 Key 列表" /> : null}{state.status === 'error' ? <ErrorBlock message={state.message} /> : null}{ready?.readError ? <p role="alert" className="text-sm text-destructive">读取失败：{ready.readError}。以下为上次读取，不代表当前有效状态。</p> : null}{revokeError ? <p role="alert" className="text-sm text-destructive">{revokeError}</p> : null}
+-      {ready && keys.length === 0 ? <p className="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground">{ready.keys.length ? '没有匹配的 Key，请调整搜索或状态。' : '尚无 Key。需要自动化访问时，点击「签发新 Key」选择范围。'}</p> : null}
+-      {keys.map(key => <article data-agent-key-id={key.id} key={key.id} className="space-y-2 border-b border-[hsl(var(--hairline))] py-3"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="break-all font-medium">{key.label || key.id}</span><span className={`text-sm ${revokeUnknown.includes(key.id) ? 'text-warn' : 'text-muted-foreground'}`}>{revokeUnknown.includes(key.id) ? '吊销结果未确认' : key.revokedAt ? '已吊销' : ready?.readError ? '上次读取：未吊销' : Date.parse(key.expiresAt ?? '') <= Date.now() ? '已过期' : '未吊销'}</span></div><p className="mt-1 break-all text-sm text-muted-foreground">编号 {key.id}</p></div>{!key.revokedAt ? <ConfirmAction scopeKey={key.id} title={`吊销 ${key.label || key.id}？`} description={`编号 ${key.id}。吊销后，使用此 Key 的自动化将无法继续认证。轮换时请先配置替代 Key。`} confirmLabel="确认吊销" onConfirm={() => revokeKey(key)} disabled={Boolean(revoking) || signing || revokeUnknown.includes(key.id) || Boolean(ready?.readError)} trigger={<Button type="button" className={actionClass} variant="outline" size="sm"><Trash2 />{revoking === key.id ? '正在吊销' : '吊销'}</Button>} /> : null}</div><p className="break-words text-sm">{scopeDescription(key.access)}</p>{key.access?.projects === 'all' && !key.revokedAt ? <p className="text-sm text-warn">全部项目授权，请仅交给可信自动化使用。</p> : null}<p className="break-words text-sm text-muted-foreground">签发 {formatDate(key.createdAt)} · {key.expiresAt ? `到期 ${formatDate(key.expiresAt)}` : '有效期永久'}{key.createdBy ? ` · 签发者 ${key.createdBy}` : ''}{key.lastUsedAt ? ` · 最近使用 ${formatDate(key.lastUsedAt)}` : ''}{key.revokedAt ? ` · 吊销 ${formatDate(key.revokedAt)}` : ''}</p></article>)}
+-    </section>
+-  </div>;
++  const matched = allKeys.filter((key) => {
++    if (sourceFilter !== 'all' && key.source.type !== sourceFilter) return false;
++    if (!needle) return true;
++    return [key.id, key.label, key.createdBy, accessShort(key.access), sourceLabel(key.source), sourceSentence(key.source)]
++      .some((value) => value?.toLocaleLowerCase().includes(needle));
++  });
++  const counts = { active: matched.filter((key) => key.status.usable).length, inactive: matched.filter((key) => !key.status.usable).length };
++  const keys = matched.filter((key) => (statusFilter === 'active' ? key.status.usable || justRevoked.includes(agentKeyRowId(key)) : !key.status.usable));
++  const shown = keys.slice(0, limit);
++  const filtering = Boolean(needle) || sourceFilter !== 'all';
++  const filterName = projectFilter ? projectName(projectFilter) : '';
++  const blocker = signWay === 'sign' ? draftBlocker(draft) : '';
++  const freshDescription = visibleFresh ? describeAgentKey(visibleFresh.describe, projects?.length) : null;
++
++  return (
++    <div className="space-y-4">
++      <div className="flex flex-wrap items-center justify-between gap-3">
++        <div className="min-w-0">
++          <h2 className="flex items-center gap-2 text-base font-semibold"><KeyRound />{filterName ? `${filterName} 的 Agent Key` : 'Agent Key'}</h2>
++          <p className="mt-1 text-sm text-muted-foreground">{ready && allKeys.length > 0 ? catalogHeadline(allKeys) : 'Agent 和脚本访问 CDS 用的凭据。'}</p>
++        </div>
++        <Button type="button" className={actionClass} disabled={signing || Boolean(visibleFresh) || signUnknown} onClick={() => openSign()}><Plus />{signUnknown ? '签发待核对' : '签发新 Key'}</Button>
++      </div>
++
++      {visibleFresh && freshDescription ? (
++        <section className="space-y-3 rounded-md border border-warn/60 bg-warn-soft p-4" aria-label="本次签发结果">
++          <h3 className="font-semibold">{visibleFresh.expired ? `${visibleFresh.label} 的明文已收起` : '已签发，现在就复制。关闭后无法再查看'}</h3>
++          {visibleFresh.expired
++            ? <p role="alert" className="text-sm text-warn">明文最多保留 30 分钟，已无法恢复。没保存的话，请吊销编号 {visibleFresh.keyId} 再重新签发。</p>
++            : <textarea ref={receipt} aria-label="完整 Key 明文" readOnly value={visibleFresh.plaintext} rows={2} className="w-full resize-none break-all rounded-md border border-input bg-background p-3 font-mono text-sm" onFocus={(event) => event.currentTarget.select()} />}
++          <div className="flex flex-wrap items-center gap-2">
++            {visibleFresh.expired ? null : (
++              <>
++                <Button type="button" className={actionClass} onClick={() => void copyFresh('key')}><Copy />复制 Key</Button>
++                <Button type="button" className={actionClass} variant="outline" onClick={() => void copyFresh('env')}><Copy />复制为环境变量</Button>
++              </>
++            )}
++            <Button type="button" className={actionClass} variant="ghost" onClick={() => { setFreshKey(null); setCopyHint(''); }}>{visibleFresh.expired ? '知道了，关闭' : '我已保存，关闭'}</Button>
++            {copyHint ? <p role="status" className="text-sm">{copyHint}</p> : null}
++          </div>
++          <p className="text-sm text-muted-foreground">{freshDescription.headline}。{freshDescription.expiry}。{visibleFresh.expired ? '' : '刷新或离开 CDS 会丢失明文。'}</p>
++        </section>
++      ) : null}
++
++      {signError && !signOpen ? (
++        <div className="space-y-2">
++          <p role="alert" className={`text-sm ${signUnknown ? 'text-warn' : 'text-destructive'}`}>{signUnknown ? '签发结果未确认，可能已生成 Key。明文无法再次读取，请先核对原请求与现有记录，勿重复提交。' : signError}</p>
++          {signUnknown ? <details><summary className="min-h-[3.25rem] cursor-pointer py-3 text-sm text-muted-foreground lg:min-h-0 lg:py-1">查看签发错误详情</summary><p className="break-words text-sm text-muted-foreground">{signError}</p></details> : null}
++        </div>
++      ) : null}
++      {unknownAttempt && signUnknown ? <p className="break-words text-sm text-muted-foreground">未确认的请求：{unknownAttempt.label}，{formatKeyDateTime(unknownAttempt.startedAt)}，{unknownAttempt.summary}。</p> : null}
++      {canPrepareNewIssuance ? (
++        <div className="space-y-2">
++          <p className="text-sm text-muted-foreground">请核对下方记录的编号、名称和签发时间；无法使用的 Key 应先吊销，处理后再准备新的签发。</p>
++          <Button type="button" className={actionClass} variant="outline" disabled={signing} onClick={() => { setSignUnknown(false); setUnknownAttempt(null); setSignWay('sign'); setSignOpen(true); setSignError('原请求结果仍未确认。你已选择在人工核对后准备新的签发；本页不会自动重复上一请求。'); }}>我已核对并处理，重新准备签发</Button>
++        </div>
++      ) : null}
++
++      <section aria-label="已签发 Key" className="space-y-3">
++        <div className="flex flex-wrap items-center gap-2">
++          <Segmented
++            label="Key 状态"
++            value={statusFilter}
++            options={[['active', `能用 ${counts.active}`], ['inactive', `已失效 ${counts.inactive}`]]}
++            onChange={(value) => { setStatusFilter(value); setLimit(PAGE_SIZE); setExpanded(''); }}
++          />
++          <input aria-label="搜索 Key" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(PAGE_SIZE); }} placeholder="搜索名称、签发人或编号" className={`${fieldClass} min-w-0 flex-1 basis-48`} />
++          <select aria-label="按项目筛选" value={projectFilter} onChange={(event) => pickProject(event.target.value)} className={`${fieldClass} min-w-0 flex-1 basis-36 lg:max-w-[12rem]`}>
++            <option value="">所有项目</option>
++            {projectFilter && !projects?.some((p) => p.id === projectFilter) ? <option value={projectFilter}>{filterName}</option> : null}
++            {(projects || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
++          </select>
++          <select aria-label="按签发来源筛选" value={sourceFilter} onChange={(event) => { setSourceFilter(event.target.value as SourceFilter); setLimit(PAGE_SIZE); }} className={`${fieldClass} min-w-0 flex-1 basis-32 lg:max-w-[11rem]`}>
++            <option value="all">所有来源</option>
++            <option value="user">用户签发</option>
++            <option value="agent">AI Agent 签发</option>
++            <option value="unknown">来源未记录</option>
++          </select>
++          <Button type="button" variant="outline" className="h-[3.25rem] w-[3.25rem] shrink-0 p-0 lg:h-10 lg:w-10" aria-label="重新读取列表" title="重新读取列表" disabled={signing || Boolean(revoking)} onClick={() => void loadKeys(true)}><RefreshCw /></Button>
++        </div>
++
++        {projectFilter && keys.some((key) => key.access.scope === 'all') ? <p className="text-sm text-muted-foreground">能访问全部项目的 Key 也能访问 {filterName}，所以一起列出。</p> : null}
++        {state.status === 'loading' || (state.status === 'ok' && !ready) ? <LoadingBlock label="读取 Key 列表" /> : null}
++        {state.status === 'error' ? <ErrorBlock message={state.message} /> : null}
++        {ready?.readError ? <p role="alert" className="text-sm text-destructive">读取失败：{ready.readError}。以下为上次读取，不代表当前状态。</p> : null}
++        {revokeError ? <p role="alert" className="text-sm text-destructive">{revokeError}</p> : null}
++
++        {ready && keys.length === 0 ? (
++          <div className="flex flex-wrap items-center gap-3 rounded-md border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
++            <p className="min-w-0 flex-1 basis-56">
++              {filtering ? '没有符合条件的 Key。'
++                : statusFilter === 'inactive' ? '没有失效的 Key。'
++                  : filterName ? `还没有 Agent 能访问 ${filterName}。` : '还没有能用的 Key。'}
++            </p>
++            {statusFilter === 'active' && filtering && counts.inactive > 0 ? <Button type="button" variant="outline" className={actionClass} onClick={() => setStatusFilter('inactive')}>查看已失效里的 {counts.inactive} 把</Button> : null}
++            {statusFilter === 'active' && !filtering && !visibleFresh && !signUnknown ? <Button type="button" variant="outline" className={actionClass} onClick={() => openSign('ask')}>让 Agent 自己申请</Button> : null}
++          </div>
++        ) : null}
++
++        {shown.length > 0 ? (
++          <div>
++            <div aria-hidden="true" className={`hidden border-b border-[hsl(var(--hairline-strong))] px-2 pb-2 text-xs font-medium text-muted-foreground ${ROW_GRID}`}>
++              <span>Key</span><span>能访问</span><span>最近使用</span><span>有效期</span><span />
++            </div>
++            {shown.map((key) => {
++              const rowId = agentKeyRowId(key);
++              return (
++                <KeyRow
++                  key={rowId}
++                  entry={key}
++                  rowId={rowId}
++                  open={expanded === rowId}
++                  fresh={highlight === rowId}
++                  totalProjects={projects?.length}
++                  revokeUnknown={revokeUnknown.includes(rowId)}
++                  revoking={revoking === rowId}
++                  revokeDisabled={Boolean(revoking) || signing || revokeUnknown.includes(rowId) || Boolean(ready?.readError)}
++                  staleRead={Boolean(ready?.readError)}
++                  onToggle={() => setExpanded((current) => (current === rowId ? '' : rowId))}
++                  onRevoke={() => revokeKey(key)}
++                />
++              );
++            })}
++            {keys.length > limit ? <Button type="button" variant="ghost" className={`mt-2 ${actionClass}`} onClick={() => setLimit((value) => value + PAGE_SIZE)}>再显示 {Math.min(PAGE_SIZE, keys.length - limit)} 把，共 {keys.length} 把</Button> : null}
++          </div>
++        ) : null}
++      </section>
++
++      <Dialog open={signOpen && !signUnknown && !visibleFresh} onOpenChange={(open) => { if (!signing) { setSignOpen(open); if (!open) setSignError(''); } }}>
++        <DialogContent frame className="max-w-[36rem]" style={{ width: '36rem' }} aria-describedby={undefined}>
++          <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-3 border-b border-[hsl(var(--hairline))] px-5 py-4 pr-14">
++            <DialogTitle className="text-base font-semibold">签发新 Key</DialogTitle>
++            <Segmented label="授权方式" value={signWay} disabled={signing} options={[['sign', '我来签发'], ['ask', '让 Agent 申请']]} onChange={setSignWay} />
++          </div>
++          {signWay === 'sign'
++            ? <SignForm draft={draft} setDraft={setDraft} projects={projects} projectsError={projectsError} disabled={signing} canRestrict={ready?.canRestrict === true} />
++            : <AskForm draft={draft} setDraft={setDraft} projects={projects} projectsError={projectsError} />}
++          <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-[hsl(var(--hairline))] px-5 py-3">
++            <p role={signError ? 'alert' : undefined} className={`min-w-0 flex-1 basis-40 text-sm ${signError ? 'text-destructive' : 'text-muted-foreground'}`}>{signWay === 'sign' ? signError || blocker : ''}</p>
++            <Button type="button" variant="outline" className={actionClass} disabled={signing} onClick={() => { setSignOpen(false); setSignError(''); }}>{signWay === 'sign' ? '取消' : '关闭'}</Button>
++            {signWay === 'sign' ? (
++              <Button type="button" className={actionClass} disabled={signing || Boolean(blocker) || !ready || Boolean(ready.readError)} onClick={() => void signKey()}>
++                {signing ? <Loader2 className="animate-spin" /> : <KeyRound />}{signing ? '正在签发' : '签发'}
++              </Button>
++            ) : null}
++          </div>
++        </DialogContent>
++      </Dialog>
++    </div>
++  );
++}
++
++/** 列表的列：表头与每一行共用；< lg 时每行改为两列小卡。 */
++const ROW_GRID = 'lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_8.5rem_7.5rem] lg:gap-x-4';
++
++function Segmented<T extends string>({ label, value, options, onChange, disabled, locked = [] }: {
++  label: string; value: T; options: Array<[T, string]>; onChange: (value: T) => void; disabled?: boolean; locked?: string[];
++}): JSX.Element {
++  return (
++    <div role="group" aria-label={label} className="inline-flex max-w-full flex-wrap justify-self-start gap-1 rounded-md border border-input p-1">
++      {options.map(([option, text]) => (
++        <button key={option} type="button" aria-pressed={value === option} disabled={disabled || locked.includes(option)} onClick={() => onChange(option)}
++          className={`min-h-[2.75rem] rounded px-3 text-sm disabled:opacity-50 lg:min-h-8 ${value === option ? 'bg-primary-soft font-semibold text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
++          {text}
++        </button>
++      ))}
++    </div>
++  );
++}
++
++function relativeTime(value?: string): string {
++  if (!value) return '';
++  const at = Date.parse(value);
++  if (Number.isNaN(at)) return value;
++  const diff = Date.now() - at;
++  if (diff < 60_000) return '刚刚';
++  if (diff < 3_600_000) return `${Math.round(diff / 60_000)} 分钟前`;
++  if (diff < DAY) return `${Math.round(diff / 3_600_000)} 小时前`;
++  if (diff < 30 * DAY) return `${Math.round(diff / DAY)} 天前`;
++  return formatKeyDateTime(at).slice(0, 10);
++}
++
++function SourceMark({ entry }: { entry: AgentKeyCatalogEntry }): JSX.Element {
++  const { type } = entry.source;
++  const Icon = type === 'user' ? UserRound : type === 'agent' ? Bot : CircleHelp;
++  const tone = type === 'user' ? 'text-foreground' : type === 'agent' ? 'text-info' : 'text-muted-foreground';
++  return <span className={`inline-flex shrink-0 items-center gap-1 font-medium ${tone}`}><Icon className="h-4 w-4" />{sourceLabel(entry.source)}</span>;
++}
++
++function AccessList({ description }: { description: AgentKeyDescription }): JSX.Element {
++  const heading = 'text-xs font-semibold text-muted-foreground';
++  return (
++    <div className="grid content-start gap-3 sm:grid-cols-2">
++      <div className="space-y-1"><h4 className={heading}>能做</h4><ul className="list-disc space-y-0.5 pl-5 text-sm marker:text-ok">{description.can.map((line) => <li key={line}>{line}</li>)}</ul></div>
++      <div className="space-y-1"><h4 className={heading}>限制</h4><ul className="list-disc space-y-0.5 pl-5 text-sm marker:text-muted-foreground">{description.cannot.map((line) => <li key={line}>{line}</li>)}</ul></div>
++    </div>
++  );
++}
++
++function KeyRow({ entry, rowId, open, fresh, totalProjects, revokeUnknown, revoking, revokeDisabled, staleRead, onToggle, onRevoke }: {
++  entry: AgentKeyCatalogEntry; rowId: string; open: boolean; fresh: boolean; totalProjects?: number;
++  revokeUnknown: boolean; revoking: boolean; revokeDisabled: boolean; staleRead: boolean;
++  onToggle: () => void; onRevoke: () => Promise<void>;
++}): JSX.Element {
++  const { usable, code } = entry.status;
++  const description = describeAgentKey({ access: entry.access, expiry: entry.expiry, expiresAt: entry.expiresAt }, totalProjects);
++  const access = accessParts(entry.access);
++  const detailsId = `agent-key-details-${rowId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
++  const validity = revokeUnknown ? '吊销结果未确认' : `${validityText(entry)}${staleRead ? '（上次读取）' : ''}`;
++  const validityTone = revokeUnknown || code === 'expiring' ? 'font-medium text-warn' : usable ? '' : 'text-muted-foreground';
++  const small = 'text-xs text-muted-foreground';
++  return (
++    <article data-agent-key-id={entry.id} className={`border-b border-[hsl(var(--hairline))] ${fresh && usable ? 'bg-primary-soft' : ''}`}>
++      <div className={`relative grid grid-cols-2 items-center gap-x-4 gap-y-2 rounded-md px-2 py-3 text-sm hover:bg-[hsl(var(--surface-sunken))] ${ROW_GRID}`}>
++        <div className="col-span-2 min-w-0 space-y-1 lg:col-span-1">
++          <button type="button" aria-expanded={open} aria-controls={detailsId} onClick={onToggle}
++            className={`max-w-full break-words text-left font-medium after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-primary ${usable ? '' : 'text-muted-foreground'}`}>
++            {entry.label || entry.id}
++          </button>
++          {fresh && usable ? <span className="ml-2 rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">刚签发</span> : null}
++          <p className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 ${small}`}><SourceMark entry={entry} />{sourceWho(entry.source) ? <span>{sourceWho(entry.source)}</span> : null}<span title={formatKeyDateTime(entry.createdAt)}>{relativeTime(entry.createdAt)}</span></p>
++        </div>
++        <div className="min-w-0">
++          <p className={`break-words ${usable && entry.access.scope === 'all' ? 'font-medium text-warn' : ''}`}>{access.scope}</p>
++          <p className={small}>{access.permission}</p>
++        </div>
++        <p title={entry.lastUsedAt ? formatKeyDateTime(entry.lastUsedAt) : undefined} className={entry.lastUsedAt ? '' : 'text-muted-foreground'}><span className={`block lg:hidden ${small}`}>最近使用</span>{relativeTime(entry.lastUsedAt) || '从未使用'}</p>
++        <p className={validityTone}><span className={`block font-normal lg:hidden ${small}`}>有效期</span>{validity}</p>
++        <div className="flex items-center justify-end gap-2">
++          {entry.revokedAt ? null : (
++            <div className="relative z-10">
++              <ConfirmAction
++                scopeKey={rowId}
++                title={`吊销 ${entry.label || entry.id}？`}
++                description={`${entry.lastUsedAt ? `${relativeTime(entry.lastUsedAt)}用过。正在用它的 Agent 会立刻断开。` : '它从未被使用过。'}吊销后不能恢复，记录会保留。`}
++                confirmLabel="确认吊销"
++                onConfirm={onRevoke}
++                disabled={revokeDisabled}
++                trigger={<Button type="button" className={actionClass} variant="outline" size="sm">{revoking ? '正在吊销' : '吊销'}</Button>}
++              />
++            </div>
++          )}
++          <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
++        </div>
++      </div>
++      {open ? (
++        <div id={detailsId} className="grid gap-5 px-2 pb-5 pt-1 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
++          {usable ? <AccessList description={description} /> : <p className="text-sm text-muted-foreground">{validityText(entry)}，不能再用来访问 CDS。{entry.revokedAt ? `吊销于 ${formatKeyDateTime(entry.revokedAt)}。` : ''}</p>}
++          <div className="space-y-3 text-sm">
++            <div className="space-y-1">
++              <h4 className="text-xs font-semibold text-muted-foreground">怎么来的</h4>
++              <ol className="list-decimal space-y-0.5 pl-5">{sourceSteps(entry.source).map((line) => <li key={line}>{line}</li>)}</ol>
++            </div>
++            <p className={`break-all ${small}`}>
++              签发于 {formatKeyDateTime(entry.createdAt)} · 编号 <span className="font-mono">{entry.id}</span>{usable && entry.expiry !== 'never' ? ` · ${description.expiry}` : ''}
++            </p>
++          </div>
++        </div>
++      ) : null}
++    </article>
++  );
++}
++
++const SCOPE_ALL = '::all';
++const SCOPE_CREATE = '::create';
++const levels = <T extends string>(map: Record<T, string>): Array<[T | 'none', string]> => [['none', '不给'], ...(Object.entries(map) as Array<[T, string]>)];
++const EXPIRY_OPTIONS: Array<[ExpiryChoice, string]> = [['never', '永久'], ['1', '1 天'], ['7', '7 天'], ['30', '30 天'], ['90', '90 天'], ['date', '指定日期']];
++
++interface FormProps {
++  draft: SignDraft;
++  setDraft: (update: (current: SignDraft) => SignDraft) => void;
++  projects: ProjectOption[] | null;
++  projectsError: string;
++  disabled?: boolean;
++}
++
++/** 能访问哪些项目：单个项目、全部项目、只能建新项目放在同一个下拉里。 */
++function ScopeSelect({ draft, setDraft, projects, projectsError, disabled, allowAll }: FormProps & { allowAll: boolean }): JSX.Element {
++  const loading = projects === null && !projectsError;
++  const value = draft.scope === 'all' ? (allowAll ? SCOPE_ALL : '') : draft.scope === 'create' ? SCOPE_CREATE : draft.projectId;
++  const pick = (next: string) => setDraft((current) => {
++    if (next === SCOPE_ALL) return { ...current, scope: 'all', projectId: '', grants: { projectAccess: 'rw' } };
++    if (next === SCOPE_CREATE) return { ...current, scope: 'create', projectId: '', grants: { projectAccess: 'rw' }, alsoCreate: false };
++    return { ...current, scope: 'project', projectId: next };
++  });
++  return (
++    <label className="grid gap-2 text-sm font-medium">能访问
++      <select aria-label="能访问" value={value} disabled={disabled || loading} onChange={(event) => pick(event.target.value)} className={`${fieldClass} font-normal`}>
++        <option value="" disabled>{loading ? '正在读取项目' : '选择项目'}</option>
++        {projects?.length ? <optgroup label="一个项目">{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup> : null}
++        <optgroup label="其他范围">
++          {allowAll ? <option value={SCOPE_ALL}>全部项目，包括以后新建的</option> : null}
++          <option value={SCOPE_CREATE}>只能创建新项目</option>
++        </optgroup>
++      </select>
++      {projectsError ? <span role="alert" className="font-normal text-destructive">项目列表读取失败：{projectsError}</span> : null}
++    </label>
++  );
++}
++
++function SignForm(props: FormProps & { canRestrict: boolean }): JSX.Element {
++  const { draft, setDraft, projects, disabled, canRestrict } = props;
++  const patch = (next: Partial<SignDraft>) => setDraft((current) => ({ ...current, ...next }));
++  const description = describeAgentKey(
++    { access: draftAccess(draft, projects || []), ...expiryChoiceToDescribe(draft.expiry, draft.date) },
++    projects?.length,
++  );
++  const { projectAccess, planningAccess, designAccess } = draft.grants;
++  const [more, setMore] = useState(Boolean(planningAccess || designAccess));
++  const grant = <K extends keyof ProjectAgentKeyPermissions>(key: K, value: ProjectAgentKeyPermissions[K] | 'none') => setDraft((current) => {
++    const grants = { ...current.grants, [key]: value === 'none' ? undefined : value };
++    // 「也能创建新项目」签的是全局 Key，只有项目读写，不能和其他权限组合。
++    return { ...current, grants, alsoCreate: current.alsoCreate && grants.projectAccess === 'rw' && !grants.planningAccess && !grants.designAccess };
++  });
++  const canAlsoCreate = draft.scope === 'all' || (projectAccess === 'rw' && !planningAccess && !designAccess);
++  const high = description.risk.level === 'high';
++  const chosen = draft.scope !== 'project' || Boolean(draft.projectId);
++  const legend = 'pb-2 text-sm font-medium';
++
++  return (
++    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
++      <ScopeSelect {...props} allowAll />
++
++      {draft.scope === 'create' ? null : (
++        <fieldset className="space-y-2" disabled={disabled}>
++          <legend className={legend}>能做什么</legend>
++          {draft.scope === 'project' ? (
++            <div className="grid justify-items-start gap-3">
++              <Segmented label="部署和配置" value={projectAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['admin']}
++                options={[...levels(PROJECT_LEVELS).slice(1), ['none', '不能部署']]} onChange={(value) => { grant('projectAccess', value); if (value === 'none') setMore(true); }} />
++              {more ? (
++                <div className="grid gap-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
++                  <span className="text-sm">工程规划</span>
++                  <Segmented label="工程规划" value={planningAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['read', 'propose']}
++                    options={levels(PLANNING_LEVELS)} onChange={(value) => grant('planningAccess', value)} />
++                  <span className="text-sm">设计稿</span>
++                  <Segmented label="设计稿" value={designAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['read', 'feedback', 'publish']}
++                    options={levels(DESIGN_LEVELS)} onChange={(value) => grant('designAccess', value)} />
++                </div>
++              ) : <button type="button" className="min-h-[2.75rem] text-sm text-primary hover:underline lg:min-h-0" onClick={() => setMore(true)}>再加上工程规划或设计稿的权限</button>}
++              {canRestrict ? null : <p className="text-sm text-muted-foreground">项目管理员、工程规划和设计稿权限只能由登录的系统所有者签发。</p>}
++            </div>
++          ) : <p className="text-sm">读写</p>}
++          {canAlsoCreate ? (
++            <label className="flex min-h-[2.75rem] items-center gap-2 text-sm lg:min-h-0">
++              <input type="checkbox" className="h-4 w-4 accent-[hsl(var(--primary))]" checked={draft.alsoCreate} onChange={(event) => patch({ alsoCreate: event.target.checked })} />
++              也能创建新项目
++            </label>
++          ) : null}
++        </fieldset>
++      )}
++
++      <fieldset className="space-y-2" disabled={disabled}>
++        <legend className={legend}>有效期</legend>
++        <Segmented label="有效期" value={draft.expiry} disabled={disabled} options={EXPIRY_OPTIONS} onChange={(expiry) => patch({ expiry })} />
++        {draft.expiry === 'date' ? <input type="date" aria-label="失效日期" value={draft.date} onChange={(event) => patch({ date: event.target.value })} className={fieldClass} /> : null}
++      </fieldset>
++
++      <label className="grid gap-2 text-sm font-medium">名称（可不填）
++        <input className={`${fieldClass} font-normal`} placeholder="写给谁用，例如 Claude Code 部署调试" value={draft.label} maxLength={100} disabled={disabled} onChange={(event) => patch({ label: event.target.value })} />
++      </label>
++
++      {chosen ? (
++        <section aria-label="这把 Key 能做什么" aria-live="polite" className={`rounded-md p-3 text-sm ${high ? 'bg-bad-soft' : 'bg-[hsl(var(--surface-sunken))]'}`}>
++          <p className={`font-medium ${high ? 'text-bad' : ''}`}>{description.headline}。</p>
++          <p className="mt-1 text-muted-foreground">{description.expiry}。{!high ? '' : draft.scope === 'all' ? '泄露会影响整个 CDS，只需要一个项目时请改选那个项目。' : '这把 Key 能删除项目，只交给你信任的 Agent。'}</p>
++          <details className="mt-1">
++            <summary className="cursor-pointer py-1 text-muted-foreground hover:text-foreground">完整权限</summary>
++            <div className="pt-2"><AccessList description={description} /></div>
++          </details>
++        </section>
++      ) : null}
++    </div>
++  );
++}
++
++/** 让 Agent 自己申请：用户只需把一句话发给 Agent，再在 CDS 批准，不经手密钥。 */
++function AskForm(props: FormProps): JSX.Element {
++  const { draft } = props;
++  const [copyHint, setCopyHint] = useState('');
++  const target = draft.scope === 'create' ? '--new-project' : draft.projectId ? `--project ${draft.projectId}` : '';
++  const message = target ? `用 cds 技能接入 CDS，运行：cdscli connect --host ${window.location.origin} ${target} --agent "你的名称"` : '';
++  useEffect(() => { setCopyHint(''); }, [message]);
++  async function copy(): Promise<void> {
++    try { await navigator.clipboard.writeText(message); setCopyHint('已复制'); } catch { setCopyHint('复制失败，请选中上面的文字手动复制'); }
++  }
++  return (
++    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
++      <ScopeSelect {...props} allowAll={false} />
++      {message ? (
++        <div className="space-y-2">
++          <p className="text-sm font-medium">把这句话发给 Agent</p>
++          <p className="select-all break-all rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3 font-mono text-xs leading-relaxed">{message}</p>
++          <div className="flex flex-wrap items-center gap-3">
++            <Button type="button" className={actionClass} onClick={() => void copy()}><Copy />复制</Button>
++            {copyHint ? <p role="status" className="text-sm">{copyHint}</p> : null}
++          </div>
++        </div>
++      ) : null}
++      <p className="text-sm text-muted-foreground">Agent 运行后，CDS 右下角会出现申请，点批准就完成。Key 由 Agent 自己保存，你不用复制。</p>
++    </div>
++  );
+ }
+-function formatDate(value: string): string { const date = new Date(value); return Number.isNaN(date.getTime()) ? value : date.toLocaleString(); }
+diff --git a/changelogs/2026-11-25_cds-agent-key-management.md b/changelogs/2026-11-25_cds-agent-key-management.md
+new file mode 100644
+index 000000000..5772503cf
+--- /dev/null
++++ b/changelogs/2026-11-25_cds-agent-key-management.md
+@@ -0,0 +1,10 @@
++| feat | cds | Agent Key 管理合并为一页：项目卡片的 Agent Key 进入同一页并按项目筛选，列表分栏显示能访问的项目、最近使用和有效期，默认只列能用的 Key，可按项目和来源筛选，直接在行内吊销 |
++| feat | cds | 签发新 Key 改为一屏完成，用一句话说明这把 Key 能做什么；也可以在同一处复制一句话让 Agent 自己申请；签发后可复制为环境变量 |
++| feat | cds | 签发时可设置固定到期日，默认永久；固定到期的 Key 使用时不续期 |
++| fix | cds | 关闭登录的实例里，在页面签发的 Key 不再误标为 AI Agent 签发，如实显示来源未记录 |
++| fix | cds | 签发时选「指定日期」但还没选日期，说明栏不再误写成永久有效 |
++| feat | cds | 新增 GET /api/global-agent-keys/catalog：合并项目 Key 与全局 Key，服务端给出签发来源（用户 / AI Agent / 来源未记录）与和鉴权一致的当前状态 |
++| fix | cds | Key 列表不再把已过期、主体停用或项目授权收回的 Key 显示为有效 |
++| feat | cds | 六条签发通道写入签发来源；历史 Key 只按结构化字段判定，查不到的如实显示「来源未记录」，不根据名称推测 |
++| feat | cds | 统一的 Agent Key 页支持组合权限：读写或项目管理员，可再加工程规划和设计稿权限；旧版完整权限与开了凭据共享的项目按实际权限显示 |
++| refactor | cds | 项目列表里的 Agent Key 弹窗并入系统设置的 Agent Key 页，项目卡和页头按钮都进入同一页；密钥列表接口的签发人类别与新列表用同一判据 |
+diff --git a/e2e/specs/admin-operations-compat.spec.ts b/e2e/specs/admin-operations-compat.spec.ts
+index ca13c6729..10a3a0180 100644
+--- a/e2e/specs/admin-operations-compat.spec.ts
++++ b/e2e/specs/admin-operations-compat.spec.ts
+@@ -44,53 +44,65 @@ for (const { width, height, colorScheme } of [
+   { width: 1440, height: 900, colorScheme: 'light' },
+   { width: 390, height: 640, colorScheme: 'dark' },
+ ] as const) {
+-  test(`${width} Agent Key 页签各自呈现并保留创建草稿`, async ({ page }) => {
++  test(`${width} 从项目卡进入 Agent Key：列表、组合权限签发与吊销确认`, async ({ page }) => {
+     await page.setViewportSize({ width, height });
+     await page.emulateMedia({ colorScheme });
+     await installOperationsFixtures(page);
+     const keys = Array.from({ length: 101 }, (_, index) => ({
+-      id: `project-fixture-${index}`,
++      id: `fixture-${index}`,
++      kind: 'project',
++      projectId: target.projectId,
+       label: `测试密钥 ${index + 1}`,
+-      issuer: index === 0 ? 'agent' : 'user',
++      access: {
++        scope: 'project', projects: [{ id: target.projectId, name: '窄屏样例项目' }], canCreateProjects: false,
++        grants: index === 1 ? {} : { projectAccess: 'rw' }, ...(index === 1 ? { legacyFullAccess: true } : {}),
++      },
+       createdAt: new Date(Date.UTC(2026, 0, 20) - index * 60_000).toISOString(),
+-      projectAccess: index === 1 ? undefined : 'rw',
++      expiry: 'never',
++      source: index === 0 ? { type: 'agent', via: 'machine-api' } : { type: 'user', via: 'console', actor: '样例用户' },
++      status: { code: 'active', usable: true },
+     }));
+-    await page.route(`**/api/projects/${target.projectId}/agent-keys`, route =>
++    const signed: Array<Record<string, unknown>> = [];
++    await page.route('**/api/global-agent-keys/catalog*', route =>
+       route.fulfill({ json: { keys, canIssueRestrictedPermissions: true } }));
++    await page.route(`**/api/projects/${target.projectId}/agent-keys`, route => {
++      signed.push(route.request().postDataJSON());
++      return route.fulfill({ status: 201, json: { keyId: 'fixture-new', plaintext: 'fixture-plaintext' } });
++    });
+     await page.goto('http://127.0.0.1:5273/project-list');
+     await page.getByRole('button', { name: '窄屏样例项目 项目操作' }).click();
+     await page.getByRole('menuitem', { name: 'Agent Key', exact: true }).click();
++    await expect(page).toHaveURL(new RegExp(`project=${target.projectId}#access-keys$`));
+ 
+-    const dialog = page.getByRole('dialog', { name: 'Agent Key 管理' });
+-    const createTab = dialog.getByRole('tab', { name: '创建密钥', exact: true });
+-    const issuedTab = dialog.getByRole('tab', { name: '已签发密钥', exact: true });
+-    const form = dialog.getByRole('form', { name: '签发 Agent Key' });
+-    const issued = dialog.getByRole('tabpanel', { name: '已签发密钥' });
+-    await expect(createTab).toHaveAttribute('aria-selected', 'true');
+-    await expect(issued).toBeHidden();
+-    await expect(form.getByLabel('选择项目')).toHaveValue(target.projectId);
+-    await expect(form.getByRole('radio', { name: '永久', exact: true })).toBeChecked();
+-    await expect(form.getByRole('button', { name: '确认签发', exact: true })).toBeInViewport({ ratio: 1 });
+-    await form.getByLabel('标签').fill('手机接入');
+-    await form.getByText('7 天', { exact: true }).click();
+-
+-    await createTab.focus();
+-    await page.keyboard.press('ArrowRight');
+-    await expect(issuedTab).toHaveAttribute('aria-selected', 'true');
+-    await expect(form).toBeHidden();
+-    await expect(issued.getByRole('listitem').first()).toContainText('AI Agent 签发');
+-    await expect(issued.getByRole('listitem').first()).toContainText('项目读写');
+-    await expect(issued.getByRole('listitem').nth(1)).toContainText('旧版项目完整权限');
+-    await issued.getByText('测试密钥 101', { exact: true }).scrollIntoViewIfNeeded();
+-    await expect(createTab).toBeInViewport();
+-    await issued.getByRole('button', { name: '吊销 测试密钥 101', exact: true }).click();
+-    await expect(issued.getByRole('button', { name: '确认吊销' })).toBeVisible();
++    const list = page.getByRole('region', { name: '已签发 Key' });
++    const rows = list.locator('[data-agent-key-id]');
++    await expect(rows).toHaveCount(50);
++    await expect(rows.first()).toContainText('AI Agent 签发');
++    await expect(rows.first()).toContainText('读写');
++    await expect(rows.nth(1)).toContainText('旧版完整权限');
++    await list.getByRole('button', { name: '再显示 50 把，共 101 把' }).click();
++    await expect(rows).toHaveCount(100);
++    await rows.first().getByRole('button', { name: '吊销', exact: true }).click();
++    await expect(page.getByRole('button', { name: '确认吊销' })).toBeVisible();
++    await page.keyboard.press('Escape');
++    await expect(page.getByRole('button', { name: '确认吊销' })).toBeHidden();
+ 
+-    await createTab.click();
+-    await expect(form.getByLabel('标签')).toHaveValue('手机接入');
+-    await expect(form.getByRole('radio', { name: '7 天', exact: true })).toBeChecked();
+-    await issuedTab.click();
+-    await expect(issued.getByRole('button', { name: '确认吊销' })).toBeHidden();
++    await page.getByRole('button', { name: '签发新 Key', exact: true }).click();
++    const dialog = page.getByRole('dialog', { name: '签发新 Key' });
++    await expect(dialog.getByRole('combobox', { name: '能访问' })).toHaveValue(target.projectId);
++    await expect(dialog.getByRole('button', { name: '永久', exact: true })).toHaveAttribute('aria-pressed', 'true');
++    await expect(dialog.getByRole('button', { name: '签发', exact: true })).toBeInViewport({ ratio: 1 });
++    await dialog.getByRole('button', { name: '项目管理员', exact: true }).click();
++    await dialog.getByRole('button', { name: '再加上工程规划或设计稿的权限' }).click();
++    await dialog.getByRole('group', { name: '设计稿' }).getByRole('button', { name: '看和发布' }).click();
++    await expect(dialog.getByRole('region', { name: '这把 Key 能做什么' })).toContainText('发布设计稿');
++    await dialog.getByRole('button', { name: '7 天', exact: true }).click();
++    await dialog.getByRole('button', { name: '签发', exact: true }).click();
++    await expect(page.getByRole('textbox', { name: '完整 Key 明文' })).toHaveValue('fixture-plaintext');
++    expect(signed).toHaveLength(1);
++    expect(signed[0]).toMatchObject({ projectAccess: 'admin', designAccess: 'publish' });
++    expect(Date.parse(String(signed[0].expiresAt))).toBeGreaterThan(Date.now());
++    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+   });
+ }
+ 

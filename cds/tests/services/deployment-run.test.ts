@@ -2,8 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BuildProfile, ExecOptions } from '../../src/types.js';
+import { withoutSourceFallback } from '../../src/services/agent-prebuilt-gate.js';
 import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
+import { branchEvents } from '../../src/services/branch-events.js';
+import { resolveEffectiveProfile } from '../../src/services/container.js';
+import { readDeploymentIntent } from '../../src/services/deployment-intent.js';
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
+import { DeploymentVersionService } from '../../src/services/deployment-version.js';
+import { collectImageCacheReferences, ImageCacheGovernance } from '../../src/services/image-cache-governance.js';
 import { StateService } from '../../src/services/state.js';
 
 describe('DeploymentRunService', () => {
@@ -84,7 +91,8 @@ describe('DeploymentRunService', () => {
 
   it('缺产物等待可靠保存并恢复原run、配置和代次，领取后不再次恢复', async () => {
     const target = 'b'.repeat(40); const coordinator = new BranchOperationCoordinator();
-    const runs = new DeploymentRunService(stateService); runs.bindOperationCoordinator(coordinator);
+    const intentKeyDirectory = path.dirname(stateFile);
+    const runs = new DeploymentRunService(stateService, { intentKeyDirectory }); runs.bindOperationCoordinator(coordinator);
     const request = { projectId: 'p1', branchId: 'b1', profileId: 'api', kind: 'deploy-profile' as const,
       trigger: 'manual' as const, actor: 'original', source: 'api.deploy-profile', commitSha: target, commitPinned: true, configHash: 'cfg' };
     const decision = coordinator.begin(request, { waitForArtifacts: true });
@@ -96,12 +104,26 @@ describe('DeploymentRunService', () => {
     const run = await runs.begin({ projectId: 'p1', branchId: 'b1', profileId: 'api', trigger: 'manual', initialStatus: 'queued',
       operationId: decision.operationId, operationGeneration: decision.generation, commitSha: target, configHash: 'cfg', phase: 'artifact-wait',
       executionInput: { request, input } });
+    const progress = { ...input.artifactAdmission, executorId: 'local', checkedAt: clock.toISOString(), artifacts: [{
+      profileIds: ['api'], image: `ghcr.io/owned/api@sha256:${'a'.repeat(64)}`, revision: target, platform: 'linux/amd64',
+      selectedImage: input.profiles[0].dockerImage, requestedImage: input.profiles[0].dockerImage,
+    }] };
+    await runs.checkpointArtifactWait(run, { ...progress, executorId: 'different-executor' });
+    await runs.checkpointArtifactWait(run, { ...progress, targetCommitSha: 'c'.repeat(40) });
+    await runs.checkpointArtifactWait(run, { ...progress, state: 'ready' });
+    const unchanged = new StateService(stateFile); unchanged.load();
+    const unchangedCoordinator = new BranchOperationCoordinator();
+    expect(new DeploymentRunService(unchanged, { intentKeyDirectory }).restoreQueued(unchangedCoordinator).map(item => item.id)).toEqual([run.id]);
+    expect(unchangedCoordinator.getArtifactWaiters()[0].input.artifactAdmission).toEqual(input.artifactAdmission);
+    await runs.checkpointArtifactWait(run, progress);
+    expect(runs.canPreserveQueuedRun(run.id, coordinator)).toBe(true);
     const cold = new StateService(stateFile); cold.load();
-    const recovered = new DeploymentRunService(cold); const nextCoordinator = new BranchOperationCoordinator();
+    const recovered = new DeploymentRunService(cold, { intentKeyDirectory }); const nextCoordinator = new BranchOperationCoordinator();
     expect(recovered.restoreQueued(nextCoordinator).map(item => item.id)).toEqual([run.id]);
     const [{ pending, input: restored }] = nextCoordinator.getArtifactWaiters();
     expect(pending).toMatchObject({ operationId: decision.operationId, generation: decision.generation, request: { source: 'api.deploy-profile', actor: 'original', profileId: 'api' } });
     expect(restored.configuredEnv).toEqual(input.configuredEnv); expect(nextCoordinator.drainReady()).toEqual([]);
+    expect(restored.artifactAdmission).toEqual(progress);
     nextCoordinator.updateArtifactWaiter(pending, { ...restored.artifactAdmission!, state: 'ready' });
     const [claim] = nextCoordinator.drainReady();
     const replay = nextCoordinator.begin({ ...claim.request, pendingReplay: { operationId: claim.operationId, generation: claim.generation } });
@@ -111,6 +133,110 @@ describe('DeploymentRunService', () => {
     expect(new DeploymentRunService(afterClaim).restoreQueued(new BranchOperationCoordinator())).toEqual([]);
     expect(afterClaim.getDeploymentRun(run.id)?.status).toBe('preparing');
     await recovered.flush();
+  });
+
+  async function prepareConcurrentReuse() {
+    const intentKeyDirectory = path.dirname(stateFile);
+    const runs = new DeploymentRunService(stateService, { intentKeyDirectory });
+    const versions = new DeploymentVersionService(stateService, () => clock);
+    const branch = stateService.getBranch('b1')!;
+    stateService.addBranch({ ...branch, id: 'b2', branch: 'feat/second', worktreePath: '/tmp/b2', services: {} });
+    const commitSha = 'a'.repeat(40);
+    const profile: BuildProfile = {
+      projectId: 'p1', id: 'api', name: 'API', dockerImage: 'node:22', workDir: '.', command: 'npm start',
+      containerPort: 3000, activeDeployMode: 'express', deployModes: {
+        source: { label: '源码', prebuilt: false },
+        express: { label: '预构建', prebuilt: true, dockerImage: `ghcr.io/owned/api:sha-${commitSha}` },
+      },
+    };
+    const effective = resolveEffectiveProfile(profile, branch);
+    expect(effective.sourceFallbackProfile).toBeDefined();
+    const admissionHash = versions.computeConfigHash([withoutSourceFallback(effective)], {});
+    const versionHash = versions.computeConfigHash([effective], {});
+    expect(versionHash).not.toBe(admissionHash);
+    const scope = { projectId: 'p1', branchId: branch.id, commitSha };
+    const digest = `ghcr.io/owned/api@sha256:${'c'.repeat(64)}`;
+    versions.create({ ...scope, branch, createdByRunId: 'dr_old', configHash: versionHash,
+      profiles: [{ ...effective, dockerImage: digest }] });
+    // 让旧版本落在保留代数和默认回滚范围之外，只有在途部署能保护它。
+    clock = new Date(clock.getTime() + 1000);
+    const latest = `ghcr.io/owned/api@sha256:${'d'.repeat(64)}`;
+    versions.create({ ...scope, branch, createdByRunId: 'dr_new', commitSha: 'b'.repeat(40), configHash: versionHash,
+      profiles: [{ ...effective, dockerImage: latest }] });
+    expect(versions.findReusable({ ...scope, configHash: admissionHash })).toBeUndefined();
+    const reused = versions.findReusable({ ...scope, configHash: versionHash })!;
+    const queue = (branchId: string) => {
+      const request = { projectId: 'p1', branchId, kind: 'deploy' as const, trigger: 'manual' as const,
+        commitSha, commitPinned: true, configHash: admissionHash };
+      const input = { profiles: [profile], configuredEnv: {}, targetCommitSha: commitSha,
+        ciTargetSha: commitSha, profileOverrides: undefined, configHash: admissionHash };
+      return runs.begin({ ...request, initialStatus: 'queued', operationId: 'op_' + branchId,
+        operationGeneration: 1, executionInput: { request, input } });
+    };
+    const first = await queue('b1');
+    const second = await queue('b2');
+    await runs.claimQueued(first.id);
+    runs.transition(first.id, 'building', { phase: 'build', message: '准备版本' });
+    const exec = vi.fn(async (_command: string, _options?: ExecOptions) => ({ stdout: '{}', stderr: '', exitCode: 0 }));
+    const cache = new ImageCacheGovernance({ shell: { exec }, catalog: path.join(intentKeyDirectory, 'catalog'),
+      instanceId: 'test', budgetBytes: 1024 ** 3, protectedReferences: () => collectImageCacheReferences(
+        stateService, [], 1, 7, clock.getTime(), (item, captured) => resolveEffectiveProfile(item, captured).dockerImage) });
+    const reserveSecond = () => cache.prepare(effective.dockerImage, () => {}, true);
+    const references = () => JSON.parse(exec.mock.calls.at(-1)![1]!.stdin!).references;
+    const attach = () => runs.attachVersion(first.id, reused.id, versionHash);
+    return { runs, first, second, attach, reused, reserveSecond, references, exec, admissionHash, versionHash, digest, latest };
+  }
+
+  it('旧版本复用期间仍能为另一分支预留镜像，且仅在执行期间额外保护旧版本', async () => {
+    const { runs, first, second, attach, reserveSecond, references, exec, admissionHash, versionHash, digest, latest } =
+      await prepareConcurrentReuse();
+    await reserveSecond();
+    expect(references()).not.toContain(digest);
+    attach();
+    await reserveSecond();
+    expect(references()).toEqual(expect.arrayContaining([digest, latest]));
+    // 路由在复用时和完成时都会挂接同一个版本，不能把受理哈希覆盖为执行哈希。
+    expect(attach()).toMatchObject({ admissionConfigHash: admissionHash, configHash: versionHash });
+    await runs.flush();
+    const restored = new StateService(stateFile);
+    restored.load();
+    await restored.flush();
+    expect(restored.getDeploymentRun(first.id)).toMatchObject({ admissionConfigHash: admissionHash, configHash: versionHash });
+    expect(collectImageCacheReferences(restored, [], 1)).toContain(digest);
+    expect(second.status).toBe('queued');
+    for (const stage of ['starting', 'verifying', 'running'] as const) {
+      runs.transition(first.id, stage, { phase: stage, message: stage });
+    }
+    await reserveSecond();
+    expect(exec).toHaveBeenCalledTimes(3);
+    expect(references()).not.toContain(digest);
+    expect(references()).toContain(latest);
+  });
+
+  it('只读镜像保护不能授权重放，也不能放过被篡改的受理配置、版本配置或归属', async () => {
+    const { first, attach, reused, reserveSecond, exec, admissionHash } = await prepareConcurrentReuse();
+    const intent = stateService.getDeploymentIntents().find(item => item.runId === first.id)!;
+    const run = attach();
+    expect(() => readDeploymentIntent(run, intent, 'replay', path.dirname(stateFile))).toThrow();
+    run.admissionConfigHash = '0'.repeat(64);
+    await expect(reserveSecond()).rejects.toThrow();
+    run.admissionConfigHash = admissionHash;
+    run.versionId = 'dv_missing';
+    await expect(reserveSecond()).rejects.toThrow();
+    run.versionId = reused.id;
+    run.status = 'queued';
+    await expect(reserveSecond()).rejects.toThrow();
+    run.status = 'building';
+    for (const patch of [{ configHash: '0'.repeat(64) }, { branchId: 'b2' }, { projectId: 'another' },
+      { commitSha: 'f'.repeat(40) }]) {
+      const original = { ...reused };
+      Object.assign(reused, patch);
+      await expect(reserveSecond()).rejects.toThrow();
+      Object.assign(reused, original);
+    }
+    expect(exec).not.toHaveBeenCalled();
+    await reserveSecond();
+    expect(exec).toHaveBeenCalledOnce();
   });
 
   it('persists the run before execution and links it from the branch', async () => {
@@ -131,6 +257,26 @@ describe('DeploymentRunService', () => {
     reloadedState.load();
     expect(reloadedState.getDeploymentRun('dr_test')?.commitSha).toBe('abc123');
     expect(reloadedState.getBranch('b1')?.lastDeploymentRunId).toBe('dr_test');
+  });
+
+  it('发布当前部署的排队、执行和终态变更，旧任务收尾时不刷新分支', async () => {
+    const runs = new DeploymentRunService(stateService);
+    const stages: string[] = [];
+    const readCurrent = () => {
+      const id = stateService.getBranch('b1')?.lastDeploymentRunId;
+      if (id) stages.push(runs.get(id)!.status);
+    };
+    branchEvents.on('branch.updated', readCurrent);
+    try {
+      const first = await runs.begin({ projectId: 'p1', branchId: 'b1', trigger: 'webhook', initialStatus: 'queued', commitSha: 'a'.repeat(40) });
+      runs.transition(first.id, 'preparing', { phase: 'prepare', message: '准备部署' });
+      const next = await runs.begin({ projectId: 'p1', branchId: 'b1', trigger: 'webhook', initialStatus: 'queued', commitSha: 'b'.repeat(40) });
+      runs.cancel(first.id, '被新提交替代');
+      runs.cancel(next.id, '已取消');
+      expect(stages).toEqual(['queued', 'preparing', 'queued', 'cancelled']);
+    } finally {
+      branchEvents.off('branch.updated', readCurrent);
+    }
   });
 
   it('enforces legal transitions and keeps terminal runs immutable', async () => {

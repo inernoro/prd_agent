@@ -1,10 +1,9 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useMemo, useState, useEffect, useCallback, useRef, type DragEvent, type ClipboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import ReactMarkdown from 'react-markdown';
+import { Markdown } from '@/components/markdown/Markdown';
 import type { Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
 import { Button } from '@/components/design/Button';
 import { useDefectStore } from '@/stores/defectStore';
 import { useAuthStore } from '@/stores/authStore';
@@ -139,7 +138,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
     removeDefectFromList,
     loadDefects,
     loadStats,
-  } = useDefectStore();
+  } = useDefectStore(useShallow((s) => ({ defects: s.defects, selectedDefectId: s.selectedDefectId, setSelectedDefectId: s.setSelectedDefectId, updateDefectInList: s.updateDefectInList, removeDefectFromList: s.removeDefectFromList, loadDefects: s.loadDefects, loadStats: s.loadStats })));
   const userId = useAuthStore((s) => s.user?.userId);
   const { isMobile } = useBreakpoint();
 
@@ -633,9 +632,9 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                   contentSegments.map((seg, idx) =>
                     seg.type === 'text' ? (
                       <div key={idx} className="defect-md">
-                        <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={DEFECT_MD_COMPONENTS}>
+                        <Markdown components={DEFECT_MD_COMPONENTS}>
                           {seg.content}
-                        </ReactMarkdown>
+                        </Markdown>
                       </div>
                     ) : (
                       <button
@@ -1027,15 +1026,15 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                       {/* 消息气泡 */}
                       {msgSegments.length > 0 && (
                         <div
-                          className={`surface-inset text-token-primary group relative max-w-[90%] rounded-[10px] px-3 py-2 text-[12px] leading-relaxed ${isUser ? 'bg-token-nested' : ''}`}
+                          className={`surface-inset text-token-primary group relative max-w-[90%] rounded-lg px-3 py-2 text-[12px] leading-relaxed ${isUser ? 'bg-token-nested' : ''}`}
                         >
                           {/* 渲染内容，支持 [IMG] */}
                           {msgSegments.map((seg, idx) =>
                             seg.type === 'text' ? (
                               <div key={idx} className="defect-md text-[12px]">
-                                <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={DEFECT_MD_COMPONENTS}>
+                                <Markdown components={DEFECT_MD_COMPONENTS}>
                                   {seg.content}
-                                </ReactMarkdown>
+                                </Markdown>
                               </div>
                             ) : (
                               <button

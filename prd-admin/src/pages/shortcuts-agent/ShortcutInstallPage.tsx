@@ -224,7 +224,7 @@ export default function ShortcutInstallPage() {
         {!canDownloadSigned && !hasICloud && (
           <div style={{
             display: 'flex', alignItems: 'flex-start', gap: 8, textAlign: 'left',
-            padding: '12px 14px', marginBottom: 16, borderRadius: 12,
+            padding: '12px 14px', marginBottom: 16, borderRadius: 'var(--radius-control)',
             background: 'rgba(255,149,0,0.1)', border: '1px solid rgba(255,149,0,0.22)',
           }}>
             <Info size={16} style={{ color: '#ff9500', flexShrink: 0, marginTop: 1 }} />
@@ -445,7 +445,7 @@ function InfoRow({ label, value, mono }: {
     }
   };
   return (
-    <div className="bg-token-nested" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', marginBottom: 6, borderRadius: 10 }}>
+    <div className="bg-token-nested" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', marginBottom: 6, borderRadius: 'var(--radius-control)' }}>
       <span style={{ fontSize: 11, color: 'var(--text-muted)', width: 50, flexShrink: 0 }}>
         {label}
       </span>
@@ -459,7 +459,7 @@ function InfoRow({ label, value, mono }: {
       <button
         onClick={handleCopy}
         style={{
-          padding: '4px 10px', borderRadius: 6, fontSize: 11, border: 'none',
+          padding: '4px 10px', borderRadius: 'var(--radius-tag)', fontSize: 11, border: 'none',
           cursor: 'pointer', flexShrink: 0,
           background: copied ? 'rgba(52,199,89,0.2)' : 'var(--nested-block-bg)',
           color: copied ? '#34c759' : 'var(--text-secondary)',
@@ -528,7 +528,7 @@ function VerifyConnection({ token, shortcutName }: { token: string; shortcutName
 
   return (
     <div style={{
-      marginTop: 16, padding: '14px 14px 16px', borderRadius: 12,
+      marginTop: 16, padding: '14px 14px 16px', borderRadius: 'var(--radius-control)',
       background: 'rgba(0,122,255,0.08)', border: '1px solid rgba(0,122,255,0.18)',
       textAlign: 'left',
     }}>
@@ -546,7 +546,7 @@ function VerifyConnection({ token, shortcutName }: { token: string; shortcutName
         onClick={check}
         disabled={state.kind === 'checking'}
         style={{
-          width: '100%', padding: '11px 0', borderRadius: 10, border: 'none',
+          width: '100%', padding: '11px 0', borderRadius: 'var(--radius-control)', border: 'none',
           fontSize: 14, fontWeight: 600, cursor: state.kind === 'checking' ? 'default' : 'pointer',
           background: 'rgba(0,122,255,0.85)', color: '#fff',
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
@@ -665,7 +665,7 @@ const cardStyle: React.CSSProperties = {
   background: 'var(--nested-block-bg)',
   backdropFilter: 'blur(20px)',
   WebkitBackdropFilter: 'blur(20px)',
-  borderRadius: 24,
+  borderRadius: 'var(--radius-dialog)',
   padding: '36px 24px',
   maxWidth: 400,
   width: '100%',
@@ -678,7 +678,7 @@ const btnStyle: React.CSSProperties = {
   display: 'block',
   width: '100%',
   padding: '14px 20px',
-  borderRadius: 14,
+  borderRadius: 'var(--radius-card)',
   fontSize: 16,
   fontWeight: 600,
   border: 'none',

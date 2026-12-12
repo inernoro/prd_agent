@@ -71,6 +71,7 @@ const INCLUDE = new Set([
   'acceptance-scenario-orchestrator', // 通用验收场景编排
   'acceptance-checklist',    // 通用 UAT 清单
   'create-visual-test-to-kb',// 通用视觉验收取证 + 报告归档
+  'video-check',             // 可选的验收录屏与回放
   'task-handoff-checklist',  // 通用交接清单
   'game-over',               // 通用 PR 评审、修复、验证与交付闭环
   'work-budget',             // 通用开工估算与预算跟踪
@@ -95,6 +96,7 @@ const DISPLAY_NAME = {
   'conflict-resolution': 'conflict-resolution · Git 冲突解决',
   'create-skill-file': 'create-skill-file · 技能文件生成',
   'create-visual-test-to-kb': 'create-visual-test-to-kb · 视觉验收归档',
+  'video-check': 'video-check · 视频验收',
   'doc-writer': 'doc-writer · 仓库自适应文档',
   'find-skills': 'find-skills · 技能发现',
   'flow-trace': 'flow-trace · 端到端链路追踪',
@@ -122,7 +124,7 @@ const DISPLAY_NAME = {
 // **不动 frontmatter**（那是 harness 的触发依据，改了会影响技能识别准确度）。
 const DISPLAY_SUMMARY = {
   'map-agent': '连接 MAP、安装更新技能、原样托管网站并管理公开永久分享',
-  'game-over': '按本次授权跟进 PR 评论、修复和验证，通过门禁后完成交付',
+  'game-over': '提交当前任务，持续跟踪 PR 的 CI 和评审，修复后复检并合并',
   'work-budget': '开工前估算成果与投入，执行中跟踪预算，估时失准后校准方法',
   'kill-debt': '先核实债务是否仍成立，再生成目标任务并按交付证据收账',
   'create-debt': '去重记录重要但暂不紧急的问题，明确证据、影响与关闭条件',
@@ -134,6 +136,7 @@ const DISPLAY_SUMMARY = {
   'conflict-resolution': '动态识别默认分支，分级解决冲突并保留可恢复锚点',
   'create-skill-file': '按规范生成 SKILL.md 并打分，头部格式、渐进披露、触发词一并校验',
   'create-visual-test-to-kb': '工业级视觉验收全流水线：模拟真人浏览器取证、双主题截图、报告归档出深链',
+  'video-check': '录下关键操作与结果，裁去等待，随视觉验收报告归档并验证播放',
   'doc-writer': '先识别目标仓库的文档约定，再生成适合业务和工程协作的清晰文档',
   'find-skills': '按你的能力需求搜索并推荐可安装的第三方技能',
   'flow-trace': '从前端一路追到数据库的端到端链路图，含大白话版和技术版',
@@ -187,6 +190,7 @@ const TAG_OVERRIDE = {
   'risk-matrix': ['分析'],
   'acceptance-checklist': ['分析'],
   'create-visual-test-to-kb': ['分析'],
+  'video-check': ['分析'],
   'skill-validation': ['需求'],
   'sdd-init': ['需求', '精英'],
   'phase0-guard': ['需求', '精英'],

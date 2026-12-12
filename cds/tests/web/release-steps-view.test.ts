@@ -93,6 +93,12 @@ describe('存量 run 优雅退化', () => {
     expect(view.currentLabel).toBe('执行发布命令');
   });
 
+  it('已完成或已走到后面的发布，前面的步骤不显示为待执行', () => {
+    const states = (over: Partial<ReleaseRunLike>) => resolveReleaseSteps(run(over)).steps.map((step) => step.state);
+    expect(states({ status: 'success', logs: [{ phase: 'deploy' }] })).toEqual(['done', 'done', 'done', 'done', 'done']);
+    expect(states({ status: 'running', logs: [{ phase: 'deploy' }] })).toEqual(['done', 'done', 'running', 'pending', 'pending']);
+  });
+
   it('退化骨架里不出现任何仓库脚本名（硬编码不许借兜底路径复活）', () => {
     const view = resolveReleaseSteps(run({
       status: 'failed',

@@ -193,9 +193,8 @@ describe('米多墨系色带（首页三端不许发紫）', () => {
     // 仍然全绿——扫不到的那条声明恰恰是首页最大的一块颜色（氛围光渐变）。
     const ambient = declarations.filter((d) => d.name === 'home-ambient-background');
     expect(ambient.length, '--home-ambient-background 没被解析到：多行声明又被跳过了').toBeGreaterThan(0);
-    for (const decl of ambient) {
-      expect(decl.value, `--home-ambient-background 只取到首行，多行值没拼全（第 ${decl.line} 行）`).toContain('radial-gradient');
-    }
+    // 浅色档没有氛围光（none），深色档必须是完整的多行渐变
+    expect(ambient.some((d) => d.value.includes('radial-gradient')), '--home-ambient-background 只取到首行，多行值没拼全').toBe(true);
 
     for (const { name, value, line } of declarations) {
       if (!GUARDED_TOKEN_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;

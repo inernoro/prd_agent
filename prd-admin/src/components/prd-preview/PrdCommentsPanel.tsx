@@ -1,6 +1,6 @@
 /**
  * PRD 评论面板（Web 版）
- * 从 prd-desktop 移植，invoke() 替换为 apiRequest()。
+ * PRD 评论面板。
  */
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -222,8 +222,8 @@ export default function PrdCommentsPanel({ documentId, groupId, headingId, headi
           disabled={!headingId || !documentId || !groupId}
           className="w-full min-h-[64px] px-3 py-2 rounded-lg resize-none text-sm outline-none"
           style={{
-            background: 'var(--bg-input)',
-            border: '1px solid var(--border-default)',
+            background: 'var(--bg-secondary)',
+            border: '1px solid transparent',
             color: 'var(--text-primary)',
           }}
         />

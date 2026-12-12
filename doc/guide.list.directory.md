@@ -27,6 +27,8 @@
 
 - [MAP 与 CDS 磁盘容量治理 · 指南](./guide.platform.capacity.md) `guide.platform.capacity`
 
+- [涌现工作台 · 计划](./plan.emergence.workbench.md) `plan.emergence.workbench`
+
 - [知识库信息高效传递与复刻验收计划](./plan.knowledge-base.information-delivery.md) `plan.knowledge-base.information-delivery`
 
 - [CDS 自动化任务健康与安全恢复 · 指南](./guide.cds.automation-health.md) `guide.cds.automation-health`
@@ -64,7 +66,6 @@
 - [周报 Agent Phase 5 — 用户故事 · 规格](./spec.report-agent.phase5.md) `spec.report-agent.phase5`
 - [周报 Agent v2.0 产品需求 · 规格](./spec.report-agent.v2.md) `spec.report-agent.v2`
 - [周报 Agent (Report Agent) — 产品需求文档 · 规格](./spec.report-agent.md) `spec.report-agent`
-- [演讲智能体 (Speech Agent) · 产品规格 · 规格](./spec.speech-agent.md) `spec.speech-agent`
 - [PRD Agent 系统需求规格 · 规格](./spec.srs.md) `spec.srs`
 - [作品投稿与画廊展示 · 规格](./spec.submission-gallery.md) `spec.submission-gallery`
 
@@ -73,6 +74,7 @@
 - [稳定模型标识与模型生命周期 · 设计](./design.llmgw.model-lifecycle.md) `design.llmgw.model-lifecycle`
 - [模型工作台与上游绑定 · 设计](./design.llmgw.model-workbench.md) `design.llmgw.model-workbench`
 
+- [《设计》闭环：每类问题在哪一步拦住 · 设计](./design.cds.design-loop.md) `design.cds.design-loop`
 - [CDS 项目检查与通知总览 · 设计](./design.cds.project-status.md) `design.cds.project-status`
 
 - [验收报告知识库 · 设计](./design.acceptance.kb.md) `design.acceptance.kb`
@@ -164,9 +166,8 @@
 - [模型路由能力契约与故障域隔离 · 设计](./design.platform.llm-routing.capability-contract.md) `design.platform.llm-routing.capability-contract`
 - [MAP MCP 连接器 · 设计](./design.platform.map-mcp-connector.md) `design.platform.map-mcp-connector`
 - [AppCaller 模型池选择与池内调度 · 设计](./design.platform.model-pool.md) `design.platform.model-pool`
-- [网络诊断功能 · 设计](./design.platform.network-diagnostics.md) `design.platform.network-diagnostics`
 - [通知分类与短讯报告 · 设计](./design.platform.notification.templates.md) `design.platform.notification.templates`
-- [桌面端更新与分布式登录/会话审计说明 · 设计](./design.platform.ops-auth.md) `design.platform.ops-auth`
+- [分布式登录与会话审计说明 · 设计](./design.platform.ops-auth.md) `design.platform.ops-auth`
 - [系统级跨节点互传（Peer Sync） · 设计](./design.platform.peer-sync.md) `design.platform.peer-sync`
 - [RBAC 权限系统 · 设计](./design.platform.rbac-permission.md) `design.platform.rbac-permission`
 - [服务器权威性 · 设计](./design.platform.server-authority.md) `design.platform.server-authority`
@@ -186,7 +187,6 @@
 - [海鲜市场技能开放接口设计 (Skill Marketplace Open API) · 设计](./design.skill.marketplace-open-api.md) `design.skill.marketplace-open-api`
 - [角色技能套装 · 设计](./design.skill.role-bundle.md) `design.skill.role-bundle`
 - [技能系统统一设计 · 设计](./design.skill.unified-skill-system.md) `design.skill.unified-skill-system`
-- [演讲智能体 · 设计](./design.speech-agent.md) `design.speech-agent`
 - [团队动态与用户体验之声（VOC） · 设计](./design.team-activity.voc.md) `design.team-activity.voc`
 - [团队动态（工作日志时间线）设计 · 设计](./design.team-activity.md) `design.team-activity`
 - [Remotion 视频质量差距分析 · 设计](./design.video-agent.remotion-gap.md) `design.video-agent.remotion-gap`
@@ -363,11 +363,9 @@
 - [CDS Legacy 前端退场 · 计划](./plan.cds.web-migration.md) `plan.cds.web-migration`
 - [网页托管 · 预览修复与向我提问 · 三 PR 拆分看板](./plan.web-hosting.preview-and-ask.md) `plan.web-hosting.preview-and-ask`
 - [每日小贴士场景统一与过时检测 · 计划](./plan.daily-tips.scenarios-and-staleness.md) `plan.daily-tips.scenarios-and-staleness`
-- [Desktop 资产中心 · 计划](./plan.desktop.asset-features.md) `plan.desktop.asset-features`
 - [抖音与 TikTok 真订阅闭环 · 计划](./plan.emergence.tiktok-douyin-poster.md) `plan.emergence.tiktok-douyin-poster`
 - [前端 Apple 设计系统迁移 · 计划](./plan.frontend.apple-design-migration.md) `plan.frontend.apple-design-migration`
 - [前端移动端适配 · 计划](./plan.frontend.mobile-adaptation.md) `plan.frontend.mobile-adaptation`
-- [MD 转 PPT 对话工作台收尾 · 计划](./plan.md-to-ppt.chat-redesign.md) `plan.md-to-ppt.chat-redesign`
 - [知识驱动设计生成体系 · 计划](./plan.platform.design-generation.md) `plan.platform.design-generation`
 - [OpenDesign 六步实施计划](./plan.platform.open-design.md) `plan.platform.open-design`
 - [OpenDesign 内核与能力边界](./design.platform.open-design.kernel.md) `design.platform.open-design.kernel`

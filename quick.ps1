@@ -2,17 +2,15 @@
 # Usage:
 #   .\quick.ps1          - Start backend server
 #   .\quick.ps1 admin    - Start admin panel
-#   .\quick.ps1 desktop  - Start desktop client
 #   .\quick.ps1 bt       - Start CDS
 #   .\quick.ps1 all      - Start all services together
-#   .\quick.ps1 check    - Run desktop CI checks
 #   .\quick.ps1 ci       - Run full CI checks
 #   .\quick.ps1 version  - Show recent 10 versions
 #   .\quick.ps1 version v1.2.3 - Sync version + git tag + git push origin tag
 
 param(
     [Parameter(Position=0)]
-    [ValidateSet("", "admin", "desktop", "bt", "all", "check", "ci", "version", "help")]
+    [ValidateSet("", "admin", "bt", "all", "ci", "version", "help")]
     [string]$Command = "",
     [Parameter(Position=1)]
     [string]$Version = ""
@@ -67,57 +65,6 @@ function Get-NormalizedVersion {
     }
 
     return $v
-}
-
-function Sync-DesktopVersion {
-    param([Parameter(Mandatory=$true)][string]$Version)
-
-    $tauriConf = Join-Path $ScriptDir "prd-desktop\src-tauri\tauri.conf.json"
-    $cargoToml = Join-Path $ScriptDir "prd-desktop\src-tauri\Cargo.toml"
-    $pkgJson = Join-Path $ScriptDir "prd-desktop\package.json"
-
-    foreach ($p in @($tauriConf, $cargoToml, $pkgJson)) {
-        if (-not (Test-Path $p)) {
-            throw "Missing file: $p"
-        }
-    }
-
-    Write-Info "Syncing desktop version to $Version..."
-
-    $tauriData = Get-Content -Path $tauriConf -Raw | ConvertFrom-Json
-    $tauriData.version = $Version
-    $tauriData | ConvertTo-Json -Depth 100 | Set-Content -Path $tauriConf -Encoding utf8
-
-    $pkgData = Get-Content -Path $pkgJson -Raw | ConvertFrom-Json
-    $pkgData.version = $Version
-    $pkgData | ConvertTo-Json -Depth 100 | Set-Content -Path $pkgJson -Encoding utf8
-
-    $lines = Get-Content -Path $cargoToml
-    $inPackage = $false
-    $done = $false
-    $out = New-Object System.Collections.Generic.List[string]
-
-    foreach ($line in $lines) {
-        $trim = $line.Trim()
-        if ($trim.StartsWith("[") -and $trim.EndsWith("]")) {
-            $inPackage = ($trim -eq "[package]")
-        }
-
-        if ($inPackage -and -not $done -and $line -match '^\s*version\s*=\s*".*"\s*$') {
-            $out.Add("version = `"$Version`"")
-            $done = $true
-            continue
-        }
-
-        $out.Add($line)
-    }
-
-    if (-not $done) {
-        throw "Failed to update Cargo.toml: could not find [package].version"
-    }
-
-    Set-Content -Path $cargoToml -Value $out -Encoding utf8
-    Write-Success "Desktop version synced!"
 }
 
 function Show-RecentVersions {
@@ -178,8 +125,6 @@ function Publish-VersionTag {
             Write-Info "To delete it: git tag -d $tagName && git push origin :refs/tags/$tagName"
             exit 1
         }
-
-        Sync-DesktopVersion -Version $version
 
         & git diff --quiet *> $null
         if ($LASTEXITCODE -ne 0) {
@@ -352,52 +297,9 @@ function Start-Admin {
     pnpm -C "$ScriptDir\prd-admin" dev
 }
 
-# Start desktop client
-function Start-Desktop {
-    Write-Info "Starting desktop client..."
-    Ensure-PnpmInstalled -Dir "$ScriptDir\prd-desktop" -Label "desktop" -MustExistRelativePaths @(
-        "node_modules",
-        "node_modules\@tauri-apps\plugin-shell\package.json"
-    )
-    pnpm -C "$ScriptDir\prd-desktop" tauri:dev
-}
-
-# Desktop CI-equivalent checks
-function Check-Desktop {
-    Write-Info "Running desktop check (CI-equivalent)..."
-    $desktopDir = "$ScriptDir\prd-desktop"
-    $tauriDir = "$ScriptDir\prd-desktop\src-tauri"
-    $tauriManifest = "$tauriDir\Cargo.toml"
-
-    if (-not (Test-Path "$desktopDir\node_modules")) {
-        Write-Warn "node_modules not found, running pnpm install..."
-        pnpm -C "$desktopDir" install
-    }
-
-    Write-Info "Type check frontend (tsc --noEmit)..."
-    pnpm -C "$desktopDir" exec tsc --noEmit
-
-    Write-Info "Build frontend..."
-    pnpm -C "$desktopDir" run build
-
-    Write-Info "Generate Tauri icons..."
-    pnpm -C "$desktopDir" run tauri:icons
-
-    Write-Info "Cargo check..."
-    cargo check --manifest-path "$tauriManifest"
-
-    Write-Info "Rust format check (cargo fmt --check)..."
-    cargo fmt --manifest-path "$tauriManifest" --check
-
-    Write-Info "Clippy (deny warnings)..."
-    cargo clippy --manifest-path "$tauriManifest" -- -D warnings
-
-    Write-Success "Desktop check passed!"
-}
-
-# Local CI checks (server + admin + desktop)
+# Local CI checks (server + admin)
 function Check-CI {
-    Write-Info "Running local CI checks (server + admin + desktop)..."
+    Write-Info "Running local CI checks (server + admin)..."
 
     # server checks
     Write-Info "Server: dotnet restore/build/test..."
@@ -415,9 +317,6 @@ function Check-CI {
     }
     pnpm -C "$adminDir" exec tsc --noEmit
     pnpm -C "$adminDir" run build
-
-    # desktop checks
-    Check-Desktop
 
     Write-Success "Local CI checks passed!"
 }
@@ -461,33 +360,9 @@ function Start-All {
         pnpm -C $dir dev 2>&1 | ForEach-Object { "[admin] $_" }
     } -ArgumentList "$ScriptDir\prd-admin"
 
-    # Start desktop in background
-    Write-Info "Starting desktop client in background..."
-    $desktopJob = Start-Job -ScriptBlock {
-        param($dir)
-        try {
-            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-            [Console]::InputEncoding = $utf8NoBom
-            [Console]::OutputEncoding = $utf8NoBom
-            $OutputEncoding = $utf8NoBom
-        } catch {}
-
-        $must = @(
-            (Join-Path $dir "node_modules"),
-            (Join-Path $dir "node_modules\@tauri-apps\plugin-shell\package.json")
-        )
-        $needInstall = $false
-        foreach ($p in $must) {
-            if (-not (Test-Path $p)) { $needInstall = $true; break }
-        }
-        if ($needInstall) {
-            pnpm -C $dir install --frozen-lockfile 2>&1 | ForEach-Object { "[desktop][install] $_" }
-        }
-        pnpm -C $dir tauri:dev 2>&1 | ForEach-Object { "[desktop] $_" }
-    } -ArgumentList "$ScriptDir\prd-desktop"
     
     if (-not (Wait-LlmgwReady -Job $llmgwJob)) {
-        foreach ($job in @($backendJob, $llmgwJob, $adminJob, $desktopJob)) {
+        foreach ($job in @($backendJob, $llmgwJob, $adminJob)) {
             Stop-Job -Job $job -ErrorAction SilentlyContinue
             Remove-Job -Job $job -ErrorAction SilentlyContinue
         }
@@ -502,8 +377,7 @@ function Start-All {
     Write-Info "Backend Job ID: $($backendJob.Id)"
     Write-Info "LLM Gateway Serving Job ID: $($llmgwJob.Id)"
     Write-Info "Admin Panel Job ID: $($adminJob.Id)"
-    Write-Info "Desktop Job ID: $($desktopJob.Id)"
-    Write-Info "Press Ctrl+C to stop all services, or run: Stop-Job $($backendJob.Id),$($llmgwJob.Id),$($adminJob.Id),$($desktopJob.Id)"
+    Write-Info "Press Ctrl+C to stop all services, or run: Stop-Job $($backendJob.Id),$($llmgwJob.Id),$($adminJob.Id)"
     
     try {
         # Output job results continuously
@@ -511,10 +385,9 @@ function Start-All {
             Receive-Job -Job $backendJob -ErrorAction SilentlyContinue
             Receive-Job -Job $llmgwJob -ErrorAction SilentlyContinue
             Receive-Job -Job $adminJob -ErrorAction SilentlyContinue
-            Receive-Job -Job $desktopJob -ErrorAction SilentlyContinue
             
             # Check if jobs are still running
-            if ($backendJob.State -ne "Running" -and $llmgwJob.State -ne "Running" -and $adminJob.State -ne "Running" -and $desktopJob.State -ne "Running") {
+            if ($backendJob.State -ne "Running" -and $llmgwJob.State -ne "Running" -and $adminJob.State -ne "Running") {
                 break
             }
             
@@ -527,11 +400,9 @@ function Start-All {
         Stop-Job -Job $backendJob -ErrorAction SilentlyContinue
         Stop-Job -Job $llmgwJob -ErrorAction SilentlyContinue
         Stop-Job -Job $adminJob -ErrorAction SilentlyContinue
-        Stop-Job -Job $desktopJob -ErrorAction SilentlyContinue
         Remove-Job -Job $backendJob -ErrorAction SilentlyContinue
         Remove-Job -Job $llmgwJob -ErrorAction SilentlyContinue
         Remove-Job -Job $adminJob -ErrorAction SilentlyContinue
-        Remove-Job -Job $desktopJob -ErrorAction SilentlyContinue
     }
 }
 
@@ -544,12 +415,10 @@ function Show-Help {
     Write-Host "Commands:"
     Write-Host "  (default)  Start backend server"
     Write-Host "  admin      Start admin panel (prd-admin)"
-    Write-Host "  desktop    Start desktop client (prd-desktop)"
     Write-Host "  bt         Start CDS (cds)"
-    Write-Host "  all        Start backend (API + LLM gateway serving) + admin + desktop together (single console output)"
-    Write-Host "  check      Run desktop CI-equivalent checks"
-    Write-Host "  ci         Run local CI checks (server + admin + desktop)"
-    Write-Host "  version    Show recent 10 versions; pass a version to sync+tag+push"
+    Write-Host "  all        Start backend (API + LLM gateway serving) + admin together (single console output)"
+    Write-Host "  ci         Run local CI checks (server + admin)"
+    Write-Host "  version    Show recent 10 versions; pass a version to tag+push"
     Write-Host "  help       Show this help message"
     Write-Host ""
 }
@@ -558,10 +427,8 @@ function Show-Help {
 switch ($Command) {
     "" { Start-Backend }
     "admin" { Start-Admin }
-    "desktop" { Start-Desktop }
     "bt" { Start-BranchTester }
     "all" { Start-All }
-    "check" { Check-Desktop }
     "ci" { Check-CI }
     "version" {
         if ([string]::IsNullOrWhiteSpace($Version)) {

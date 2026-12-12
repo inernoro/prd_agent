@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { Button } from '@/components/design/Button';
 import { Surface } from '@/components/design/Surface';
@@ -592,7 +593,7 @@ function TestChatPanel({
 // ============ 快速创建向导组件 ============
 
 export function QuickCreateWizard() {
-  const { saveItem, backToGrid, setView, setEditingItem } = useToolboxStore();
+  const { saveItem, backToGrid, setView, setEditingItem } = useToolboxStore(useShallow((s) => ({ saveItem: s.saveItem, backToGrid: s.backToGrid, setView: s.setView, setEditingItem: s.setEditingItem })));
 
   const [step, setStep] = useState(0);
   const [selectedTemplate, setSelectedTemplate] = useState<AgentTemplate | null>(null);

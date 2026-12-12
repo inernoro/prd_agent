@@ -176,6 +176,17 @@ export class EngineeringPlanningService {
     return row ? this.github.previewFor(projectId, row, this.now()) : undefined;
   }
 
+  /** 已合并的 PR 及其合并提交；没收到过合并事件的不返回。 */
+  async mergedPullRequests(projectId: string, numbers: readonly number[]) {
+    const repository = this.github?.repositoryFor(projectId);
+    if (!repository || !numbers.length) return [];
+    const { pullRequests } = await this.load(projectId);
+    return numbers.flatMap(number => {
+      const row = pullRequests.get(planningPullRequestKey(repository, number));
+      return row?.state === 'merged' && row.mergedAt ? [{ number, mergedAt: row.mergedAt, ...(row.mergeCommitSha ? { commit: row.mergeCommitSha } : {}) }] : [];
+    });
+  }
+
   async designAcceptanceDebt(projectId: string, id: string, sourceRef: string) {
     const state = await this.load(projectId);
     const proposal = state.proposals.get(id);

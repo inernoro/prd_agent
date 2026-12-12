@@ -459,7 +459,7 @@ apiShape = 'legacy';
   try {
     await page.waitForSelector('h1:has-text("算你有福了")', { timeout: 20000 });
   } catch { survived = false; }
-  const crashed = await page.locator('text=页面渲染出错').first().isVisible().catch(() => false);
+  const crashed = await page.locator('[data-page-error]').first().isVisible().catch(() => false);
   const shelfOk = await page.locator('text=《你的灯亮着吗？》').first().isVisible().catch(() => false);
   const pass = survived && !crashed && shelfOk;
   if (!pass) allOk = false;

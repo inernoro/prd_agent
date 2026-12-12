@@ -160,6 +160,14 @@ describe('code review task reading', () => {
     }
     expect(buildCodeReviewDocument('# 质量审查', 'md', 'dark')).toContain('<h1>质量审查</h1>');
   });
+
+  it('keeps styles for embedded HTML tables without overriding GFM alignment', () => {
+    const table = '<table><tr><td colspan="2">合并列</td></tr></table>';
+    const document = buildCodeReviewDocument(table + '\n\n| 状态 |\n| :---: |\n| 完成 |', 'md', 'light');
+    expect(document).toContain(table);
+    expect(document).toContain('table:not(.markdown-table-scroll > table) :is(td,th){padding:');
+    expect(document).toContain('<td align="center" data-markdown-column="short">完成</td>');
+  });
 });
 
 

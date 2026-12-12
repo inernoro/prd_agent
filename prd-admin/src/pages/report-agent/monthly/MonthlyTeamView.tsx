@@ -129,7 +129,7 @@ export function MonthlyTeamView({ managedTeams }: { managedTeams: ReportTeam[] }
               </div>
             </GlassCard>
 
-            <GlassCard variant="subtle" className="surface-raised p-0 overflow-hidden flex-1 min-h-0 flex flex-col">
+            <GlassCard variant="subtle" className="p-0 overflow-hidden flex-1 min-h-0 flex flex-col">
               <div className="px-5 py-4" style={{ borderBottom: '1px solid var(--border-primary)' }}>
                 <div className="flex items-center gap-2.5">
                   <FileText size={16} />
@@ -225,7 +225,7 @@ export function MonthlyTeamView({ managedTeams }: { managedTeams: ReportTeam[] }
 
       {pendingPos && pendingMembers.length > 0 && createPortal(
         <div
-          className="surface rounded-xl"
+          className="surface-popover rounded-xl"
           style={{
             position: 'fixed',
             left: pendingPos.left,

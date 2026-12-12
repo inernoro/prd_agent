@@ -39,15 +39,12 @@ export function ToolbarPopover({
         data-tour-id={tourId}
         onClick={() => onOpenChange(!open)}
         aria-expanded={open}
-        className="inline-flex shrink-0 items-center gap-1.5 transition-colors"
+        className={`inline-flex h-[34px] shrink-0 cursor-pointer items-center gap-1.5 px-3 transition-colors ${active ? '' : 'toolbar-fill'}`}
         style={{
-          height: 34,
-          padding: '0 12px',
           borderRadius: 'var(--radius-control)',
           fontSize: 12.5,
           fontWeight: 600,
-          background: active ? 'var(--selection-bg)' : 'var(--bg-input)',
-          border: `1px solid ${active ? 'var(--selection-border)' : 'var(--border-default)'}`,
+          background: active ? 'var(--selection-bg)' : undefined,
           color: active ? 'var(--selection-text)' : 'var(--text-primary)',
         }}
       >

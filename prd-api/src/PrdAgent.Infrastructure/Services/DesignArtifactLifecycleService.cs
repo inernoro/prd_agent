@@ -286,7 +286,6 @@ public sealed class DesignArtifactLifecycleService : IDesignArtifactLifecycleSer
         if (isPlanning)
         {
             planReceipt = NormalizePlanReceipt(request.PlanReceipt);
-            await ValidateTrustedPlanReceiptAsync(current, planReceipt);
         }
         else if (request.PlanReceipt != null || current.Manifest == null || current.ManifestValidation == null)
             throw Conflict();
@@ -733,42 +732,7 @@ public sealed class DesignArtifactLifecycleService : IDesignArtifactLifecycleSer
             return;
         }
 
-        if (run.ArtifactType == DesignArtifactTypes.HtmlPpt
-            && run.WorkspaceRef?.Kind == DesignArtifactWorkspaceKinds.AdapterOwned)
-        {
-            var source = await _db.MdToPptRuns.Find(item => item.Id == run.Id
-                                                            && item.UserId == run.UserId
-                                                            && item.Status == "done"
-                                                            && item.ArtifactContractVersion == DesignArtifactContractVersions.Current)
-                .FirstOrDefaultAsync(CancellationToken.None);
-            var bytes = Encoding.UTF8.GetBytes(source?.Html ?? string.Empty);
-            if (source == null
-                || bytes.LongLength != hashes.TotalBytes
-                || !FixedHashEquals(source.HtmlHash, hashes.EntryContentHash)
-                || !FixedHashEquals(Sha256Hex(bytes), hashes.EntryContentHash))
-                throw Invalid("HTML PPT manifest 与权威完成态字节不一致");
-            return;
-        }
         throw Invalid("当前工作区类型没有受信 manifest 校验来源");
-    }
-
-    private async Task ValidateTrustedPlanReceiptAsync(
-        DesignArtifactRun run,
-        DesignArtifactPlanReceipt receipt)
-    {
-        if (run.ArtifactType != DesignArtifactTypes.HtmlPpt
-            || run.WorkspaceRef?.Kind != DesignArtifactWorkspaceKinds.AdapterOwned)
-            return;
-        var source = await _db.MdToPptRuns.Find(item => item.Id == run.Id
-                                                        && item.UserId == run.UserId
-                                                        && item.Status == "done"
-                                                        && item.Op == "outline"
-                                                        && item.ArtifactContractVersion == DesignArtifactContractVersions.Current)
-            .FirstOrDefaultAsync(CancellationToken.None);
-        if (source == null
-            || !FixedHashEquals(source.OutlineHash, receipt.ContentHash)
-            || !FixedHashEquals(source.UserSuppliedContentHash, receipt.InputHash))
-            throw Invalid("规划回执与权威 HTML PPT 大纲不一致");
     }
 
     private async Task ValidatePublishedReceiptAsync(
@@ -781,10 +745,7 @@ public sealed class DesignArtifactLifecycleService : IDesignArtifactLifecycleSer
             .FirstOrDefaultAsync(CancellationToken.None);
         if (site == null) throw Invalid("发布站点不存在或不属于当前用户");
 
-        var remotePresentation = run.ArtifactType == DesignArtifactTypes.HtmlPpt
-                                 && run.Runtime == DesignArtifactRuntimes.OpenDesign
-                                 && run.WorkspaceRef?.Kind == DesignArtifactWorkspaceKinds.RemotePackage;
-        if (run.ArtifactType == DesignArtifactTypes.WebPage || remotePresentation)
+        if (run.ArtifactType == DesignArtifactTypes.WebPage)
         {
             var hasMatchingProducedIdentity = string.Equals(
                                                   run.ProducedArtifactSiteId,
@@ -848,34 +809,7 @@ public sealed class DesignArtifactLifecycleService : IDesignArtifactLifecycleSer
             return;
         }
 
-        var source = await _db.MdToPptRuns.Find(item => item.Id == run.Id
-                                                        && item.UserId == run.UserId
-                                                        && item.PublishedSiteId == siteId
-                                                        && item.PublishedVersionId == versionId
-                                                        && item.Status == "done")
-            .FirstOrDefaultAsync(CancellationToken.None);
-        var htmlPptRevision = await _db.HostedSiteRevisions.Find(item => item.Id == versionId
-                                                                  && item.SiteId == siteId
-                                                                  && item.CreatedByUserId == run.UserId
-                                                                  && item.SourceRunId == run.Id
-                                                                  && item.Runtime == DesignArtifactRuntimes.HtmlPptPipeline
-                                                                  && item.Status == HostedSiteRevisionStatuses.Published)
-            .FirstOrDefaultAsync(CancellationToken.None);
-        var revisionHash = htmlPptRevision == null
-            ? null
-            : Sha256Hex(Encoding.UTF8.GetBytes(htmlPptRevision.Html ?? string.Empty));
-        if (source == null
-            || htmlPptRevision == null
-            || !string.Equals(site.PublishedRevisionId, versionId, StringComparison.Ordinal)
-            || htmlPptRevision.PublishedContentVersion != site.ContentVersion
-            || !FixedHashEquals(source.PublishedHtmlHash, artifactHash)
-            || !FixedHashEquals(source.HtmlHash, artifactHash)
-            || !FixedHashEquals(run.VersionBoundary?.EntryContentHash, artifactHash)
-            || !FixedHashEquals(
-                run.Manifest?.Files.SingleOrDefault(file => file.Path == run.Manifest.EntryFile)?.Sha256,
-                artifactHash)
-            || !FixedHashEquals(revisionHash, artifactHash))
-            throw Invalid("HTML PPT 发布回执与设计产物不一致");
+        throw Invalid("这类设计产物不支持发布");
     }
 
     private async Task<DesignArtifactRun> GetOwnedV2Async(string runId, string userId)

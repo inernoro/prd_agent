@@ -17,7 +17,7 @@ paths:
 | 文件 | 用途 |
 |------|------|
 | `prd-admin/src/lib/marketplaceTypes.tsx` | 前端类型注册表 + 预览渲染器 |
-| `prd-admin/src/components/marketplace/MarketplaceCard.tsx` | 通用卡片组件 |
+| `prd-admin/src/components/marketplace/MarketplaceTile.tsx` | 市场列表里的一格，所有类型共用 |
 | `prd-api/src/PrdAgent.Core/Interfaces/IMarketplaceItem.cs` | `IMarketplaceItem` + `IForkable` 接口 |
 | `prd-api/src/PrdAgent.Infrastructure/Services/ForkService.cs` | 通用 Fork 服务 |
 

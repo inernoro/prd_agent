@@ -1,3 +1,4 @@
+import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
 import { partialRead } from '@/lib/partialRead';
 import { MotionLink } from '@/components/layout/RouteMotion';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
@@ -42,6 +43,7 @@ import { createPortal } from 'react-dom';
 import { EffectiveConfigPanel } from '@/components/branch/EffectiveConfigPanel';
 import { BranchDbKeepList, type BranchDbChoice } from '@/components/branch/BranchDbKeepList';
 import { DbProbePanel } from '@/components/branch/DbProbePanel';
+import { IndexCatalogPanel } from '@/components/branch/IndexCatalogPanel';
 import { ReferencesPanel } from '@/components/branch/ReferencesPanel';
 import { RelationCard } from '@/components/branch/RelationCard';
 import { findCurrentDeploymentRunId } from '@/lib/deploymentMeta';
@@ -1092,6 +1094,10 @@ export function BranchDetailDrawer({
   const currentActionBusy = actionBusy?.branchId === branchId ? actionBusy.action : null;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [logsMode, setLogsMode] = useState<LogsMode>('system');
+  useExperienceReady('branch-detail', open && branchId ? branchId : null,
+    !loading && branch?.id === branchId && Boolean(branch), Boolean(error));
+  useExperienceReady('system-logs', open && branchId && activeTab === 'logs' && logsMode === 'system' ? branchId : null,
+    systemLogsState.status === 'ok', systemLogsState.status === 'error');
   const [selectedBuildLog, setSelectedBuildLog] = useState<BuildLogSelection | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null);
@@ -2538,7 +2544,12 @@ export function BranchDetailDrawer({
 
               <nav className={DRAWER_TAB_NAV_CLASS}>
                 {drawerTabs.map((tab) => (
-                  <DrawerTabButton key={tab.key} tab={tab} active={activeTab === tab.key} onClick={() => setActiveTab(tab.key)} />
+                  <DrawerTabButton key={tab.key} tab={tab} active={activeTab === tab.key} onClick={() => {
+                    if (tab.key === 'logs' && activeTab !== 'logs' && logsMode === 'system' && branchId) {
+                      beginExperience('system-logs', branchId);
+                    }
+                    setActiveTab(tab.key);
+                  }} />
                 ))}
               </nav>
 
@@ -7439,7 +7450,10 @@ export function SettingsPanel({
             ) : null}
             {profileState.profiles.length > 0 ? (
               /* 收敛 0：档位是「配置说的」，紧挨着给「容器持有 / 连上的库」实测值，切完档位重新部署后在这里核对 */
-              <DbProbePanel branchId={branch.id} onToast={onToast} />
+              <>
+                <DbProbePanel branchId={branch.id} onToast={onToast} />
+                <IndexCatalogPanel branchId={branch.id} onToast={onToast} />
+              </>
             ) : null}
           </div>
         ) : null}

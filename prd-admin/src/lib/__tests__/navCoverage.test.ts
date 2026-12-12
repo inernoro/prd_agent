@@ -40,7 +40,6 @@ const ALLOW_LIST: Record<string, string> = {
 
   // ── 全屏非 nav ──
   '/visual-agent-fullscreen': '视觉创作旧路径兼容',
-  '/showcase': '作品广场（演示用）',
 
   // ── 移动端专用 ──
   '/profile': '移动端个人资料',

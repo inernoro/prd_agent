@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useState } from 'react';
 import { GlassCard } from '@/components/design/GlassCard';
 import { useDefectStore } from '@/stores/defectStore';
@@ -56,7 +57,7 @@ const severityColors: Record<string, string> = {
 };
 
 export function StatsPanel() {
-  const { projectFilter, teamFilter } = useDefectStore();
+  const { projectFilter, teamFilter } = useDefectStore(useShallow((s) => ({ projectFilter: s.projectFilter, teamFilter: s.teamFilter })));
   const [overview, setOverview] = useState<DefectStatsOverview | null>(null);
   const [trend, setTrend] = useState<{ created: Record<string, number>; closed: Record<string, number> } | null>(null);
   const [byUser, setByUser] = useState<{ byAssignee: UserStatItem[]; byReporter: UserStatItem[] } | null>(null);
@@ -122,7 +123,7 @@ export function StatsPanel() {
       {/* Status + Severity Distribution */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {/* Status Distribution */}
-        <GlassCard animated variant="subtle">
+        <GlassCard variant="subtle">
           <div className="text-token-primary text-[12px] font-medium mb-3 flex items-center gap-2">
             <BarChart3 size={14} />
             状态分布
@@ -155,7 +156,7 @@ export function StatsPanel() {
         </GlassCard>
 
         {/* Severity Distribution */}
-        <GlassCard animated variant="subtle">
+        <GlassCard variant="subtle">
           <div className="text-token-primary text-[12px] font-medium mb-3 flex items-center gap-2">
             <AlertTriangle size={14} />
             严重程度
@@ -190,7 +191,7 @@ export function StatsPanel() {
 
       {/* Trend Chart */}
       {trendEntries.length > 0 && (
-        <GlassCard animated variant="subtle">
+        <GlassCard variant="subtle">
           <div className="text-token-primary text-[12px] font-medium mb-3 flex items-center gap-2">
             <TrendingUp size={14} />
             近两周趋势（新增）
@@ -228,7 +229,7 @@ export function StatsPanel() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {/* Assignee Leaderboard */}
           {byUser.byAssignee.length > 0 && (
-            <GlassCard animated variant="subtle">
+            <GlassCard variant="subtle">
               <div className="text-token-primary text-[12px] font-medium mb-3 flex items-center gap-2">
                 <Users size={14} />
                 处理排行
@@ -265,7 +266,7 @@ export function StatsPanel() {
 
           {/* Reporter Leaderboard */}
           {byUser.byReporter.length > 0 && (
-            <GlassCard animated variant="subtle">
+            <GlassCard variant="subtle">
               <div className="text-token-primary text-[12px] font-medium mb-3 flex items-center gap-2">
                 <CheckCircle size={14} />
                 提交排行
@@ -311,7 +312,7 @@ function StatCard({
   color: string;
 }) {
   return (
-    <GlassCard animated variant="subtle" className="flex items-center gap-3">
+    <GlassCard variant="subtle" className="flex items-center gap-3">
       <div
         className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
         style={{ background: `${color}20` }}

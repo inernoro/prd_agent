@@ -4,7 +4,6 @@ import { Button } from '@/components/design/Button';
 import { Check, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { listDefectFixReports, acceptDefectFixItem, rejectDefectFixItem } from '@/services';
 import { toast } from '@/lib/toast';
-import { glassPanel } from '@/lib/glassStyles';
 import type { DefectFixReport, DefectFixReportItem } from '@/services/contracts/defectAgent';
 
 interface DefectFixReportPanelProps {
@@ -61,7 +60,7 @@ function ReportCard({ report, onUpdate }: { report: DefectFixReport; onUpdate: (
       : 'var(--text-muted)';
 
   return (
-    <div className="rounded-xl p-4 space-y-3" style={glassPanel}>
+    <div className="surface-inset space-y-3 rounded-xl p-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>

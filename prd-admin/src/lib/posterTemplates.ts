@@ -46,12 +46,6 @@ export function findTemplate(
   return list.find((t) => t.key === key) ?? list[0];
 }
 
-export const PRESENTATION_MODES = [
-  { key: 'static' as const, label: '静态轮播', description: '主页弹窗 4-5 页左右翻页', enabled: true },
-  { key: 'fullscreen' as const, label: '全屏影片', description: 'Remotion 渲染 MP4 · 敬请期待', enabled: false },
-  { key: 'interactive' as const, label: '交互网页', description: '发到网页托管 · 敬请期待', enabled: false },
-];
-
 export const SOURCE_TYPES = [
   {
     key: 'changelog-current-week' as const,

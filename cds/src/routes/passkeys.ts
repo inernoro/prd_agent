@@ -49,13 +49,17 @@ type PasskeyRouterOptions = {
   auth: AuthService;
   store: CdsPasskeyStore;
   enabled: () => boolean;
+  ownerVerificationOnly?: boolean;
 };
 
-export function createPasskeyRouter({ origin, auth, store, enabled }: PasskeyRouterOptions): Router {
+export function createPasskeyRouter({ origin, auth, store, enabled, ownerVerificationOnly = false }: PasskeyRouterOptions): Router {
   const router = Router();
   const challenges = new ExpiringTokens<Challenge>(4096);
   const scope = (req: Request): boolean => enabled() && req.get('host')?.toLowerCase() === origin.host;
-  const currentSession = (req: Request) => auth.validateSession(readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true)), { renew: false });
+  const currentSession = async (req: Request) => {
+    const session = await auth.validateSession(readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true)), { renew: false });
+    return ownerVerificationOnly && !session?.user.isSystemOwner ? null : session;
+  };
   const action = (handler: (req: Request, res: Response) => Promise<unknown>): RequestHandler => (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     res.locals.cdsSuppressRequestBodyLog = true;
@@ -152,6 +156,7 @@ export function createPasskeyRouter({ origin, auth, store, enabled }: PasskeyRou
   }));
 
   router.post('/auth/passkeys/login/options', action(async (req, res) => {
+    if (ownerVerificationOnly && req.body?.verifyCurrent !== true) { res.sendStatus(404); return; }
     const verified = req.body?.verifyCurrent === true ? await currentSession(req) : null;
     if (req.body?.verifyCurrent === true && !verified) {
       res.status(401).json({ error: '登录状态已失效，请重新登录。' });

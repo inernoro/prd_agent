@@ -39,6 +39,15 @@ public class EmergenceTree
     /// </summary>
     public bool InjectSystemCapabilities { get; set; }
 
+    /// <summary>用户说的目标。空着就由材料里看出来</summary>
+    public string? Focus { get; set; }
+
+    /// <summary>汇成原点用了几段引用过的原文，和选择台上勾的一致。直接涌现为 0</summary>
+    public int FedCount { get; set; }
+
+    /// <summary>正在跑的那次生成。一棵树同时只跑一次</summary>
+    public string? ActiveRunId { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
@@ -50,4 +59,6 @@ public static class EmergenceSeedSourceType
     public const string Document = "document";
     public const string Conversation = "conversation";
     public const string Url = "url";
+    /// <summary>涌现工作台：材料另存，可以有很多份，SeedContent 为空</summary>
+    public const string Workbench = "workbench";
 }

@@ -1,8 +1,6 @@
 import { apiDownload } from '@/services/real/apiClient';
 import { useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import { X, Download, Copy, Check, FileText, Code, Eye, Table2, ChevronDown, Maximize2, Minimize2, Bot } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -209,7 +207,7 @@ export function ArtifactPreviewModal({ artifact, onClose }: ArtifactPreviewModal
       onClick={onClose}
     >
       <div
-        className="surface-raised relative w-[90vw] max-w-5xl max-h-[85vh] rounded-2xl flex flex-col overflow-hidden"
+        className="surface-popover relative w-[90vw] max-w-5xl max-h-[85vh] rounded-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -369,12 +367,11 @@ export function ArtifactPreviewModal({ artifact, onClose }: ArtifactPreviewModal
               {/* Markdown → 渲染 */}
               {isMarkdown && (
                 <div className="text-token-secondary prose-sm text-[13px] leading-relaxed">
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm, remarkBreaks]}
+                  <Markdown
                     rehypePlugins={[rehypeSanitize]}
                   >
                     {content}
-                  </ReactMarkdown>
+                  </Markdown>
                 </div>
               )}
 

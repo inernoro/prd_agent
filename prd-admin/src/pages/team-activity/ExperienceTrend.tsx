@@ -5,15 +5,14 @@
  * 入场：曲线从左到右画出（stroke-dashoffset），爆点标记依次 pop。冷色海主题，禁止 emoji。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { TrendingUp } from 'lucide-react';
 // 趋势曲线：报错/慢请求随时间的波动。数据不足（桶 < 2 或全 0）时无法成线 → 上报父级以便在四图仪表盘里隐藏本格。
 import { GlassCard } from '@/components/design';
 import { ActivitySectionState } from './ActivitySectionState';
 import type { ActivityResource } from './useActivityResource';
 import type { ExperienceTrendBucket, TeamActivityExperienceTrendData } from '@/services/contracts/teamActivity';
 
-const ERR = '#f8717a';
-const SLOW = '#fbbf24';
+const ERR = 'var(--semantic-danger-text)';
+const SLOW = 'var(--semantic-warning-text)';
 const VW = 1000;
 // 默认视图高度（aspect-aware：实际按容器真实宽高比算，让曲线撑满格子高度，消除底部空白）。
 const VH_FALLBACK = 360;
@@ -169,7 +168,6 @@ export function ExperienceTrend({
         <span className="text-[13px] font-semibold text-token-primary inline-flex items-center gap-2.5 min-w-0 flex-wrap">
           <span className="whitespace-nowrap">趋势爆点曲线</span>
           <span className="hidden sm:inline-flex text-[11px] text-token-muted font-normal items-center gap-1.5 whitespace-nowrap">
-            <TrendingUp size={12} className="text-semantic-cyan" />
             报错/慢请求随时间的波动 · 标出爆发点
           </span>
         </span>
@@ -181,7 +179,7 @@ export function ExperienceTrend({
             <i className="w-2.5 h-2.5 rounded-sm" style={{ background: SLOW }} />慢请求
           </span>
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-            <span className="w-2 h-2 rounded-full" style={{ background: 'var(--text-primary)', boxShadow: `0 0 5px ${ERR}` }} />爆点
+            <span className="w-2 h-2 rounded-full" style={{ background: 'var(--text-primary)', boxShadow: 'none' }} />爆点
           </span>
         </div>
       </div>
@@ -213,7 +211,6 @@ export function ExperienceTrend({
       <div ref={svgBoxRef} className="px-2 pb-2 flex-1 min-h-0 flex flex-col voc-trend-body">
         {!hasData || !series ? (
           <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-center">
-            <span className="w-3 h-3 rounded-full" style={{ background: '#34d399', boxShadow: '0 0 0 5px rgba(52,211,153,0.16)' }} />
             <span className="text-sm text-semantic-success">当前窗口没有可绘制的趋势数据</span>
             <span className="text-[12px] text-token-muted">报错与慢请求都很少——这是好消息。可换更长时间范围，或</span>
             {onSwitchHeatmap ? (
@@ -230,11 +227,11 @@ export function ExperienceTrend({
           <svg viewBox={`0 0 ${VW} ${VH}`} preserveAspectRatio="xMidYMid meet" style={{ width: '100%', flex: 1, minHeight: 0, height: '100%', display: 'block' }}>
             <defs>
               <linearGradient id="voc-trend-err" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor={ERR} stopOpacity="0.32" />
+                <stop offset="0" stopColor={ERR} stopOpacity="0.14" />
                 <stop offset="1" stopColor={ERR} stopOpacity="0" />
               </linearGradient>
               <linearGradient id="voc-trend-slow" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor={SLOW} stopOpacity="0.24" />
+                <stop offset="0" stopColor={SLOW} stopOpacity="0.1" />
                 <stop offset="1" stopColor={SLOW} stopOpacity="0" />
               </linearGradient>
             </defs>
@@ -253,8 +250,7 @@ export function ExperienceTrend({
             {/* 爆点标记：报错线上的突增桶，依次 pop（小圆点 + +N%） */}
             {burstPts.map((p, i) => (
               <g key={`burst-${p.bucketStart}`} style={{ animation: 'voc-trend-pop .5s cubic-bezier(.34,1.56,.64,1) both', animationDelay: `${1.3 + i * 0.12}s`, transformBox: 'fill-box', transformOrigin: 'center' }}>
-                <circle cx={p.x} cy={p.y} r={5.5} fill="none" stroke={p.color} strokeWidth={1.4} style={{ animation: 'voc-trend-ping 1.8s ease-out infinite', animationDelay: `${1.6 + i * 0.12}s`, transformBox: 'fill-box', transformOrigin: 'center' }} />
-                <circle cx={p.x} cy={p.y} r={3} fill="var(--text-primary)" style={{ filter: `drop-shadow(0 0 5px ${p.color})` }} />
+                <circle cx={p.x} cy={p.y} r={3} fill="var(--text-primary)" />
                 <text
                   x={p.x}
                   y={p.y - 11}
@@ -290,7 +286,6 @@ export function ExperienceTrend({
         @keyframes voc-trend-draw { from { stroke-dashoffset: var(--len); } to { stroke-dashoffset: 0; } }
         @keyframes voc-trend-fade { from { opacity: 0; } to { opacity: 1; } }
         @keyframes voc-trend-pop { from { opacity: 0; transform: scale(.2); } to { opacity: 1; transform: scale(1); } }
-        @keyframes voc-trend-ping { 0% { opacity: .8; transform: scale(1); } 100% { opacity: 0; transform: scale(2.3); } }
       `}</style>
     </GlassCard>
   );

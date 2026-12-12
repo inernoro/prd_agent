@@ -52,7 +52,7 @@ export function RecentEntriesList({
             </span>
           </div>
           <div
-            className="overflow-hidden rounded-[12px]"
+            className="overflow-hidden rounded-lg"
             style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}
           >
             {group.items.map((entry, idx) => {

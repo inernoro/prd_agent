@@ -1206,6 +1206,8 @@ export interface BranchEntry {
   ciImageStatus?: 'waiting' | 'ready' | 'failed';
   /** 对账原因绑定到目标 SHA；新 push/完成回执时清空，避免旧原因覆盖新状态。 */
   ciDiagnosis?: CiImageDiagnosis | null;
+  /** 同提交、同次 GitHub 工作流的回执时间。receivedAt 是 CDS 收到终态的时间。 */
+  ciRunTiming?: { targetSha: string; runId: number; attempt: number; queuedAt?: string; startedAt?: string; receivedAt?: string };
   /** 极速版正在等待 CI 构建的目标 commit SHA（用于 workflow_run 的 head_sha 匹配）。 */
   ciTargetSha?: string;
   /** 最近一次匹配到的 CI workflow_run 结论（success / failure / cancelled / timed_out …）。 */
@@ -1458,6 +1460,8 @@ export interface PersistedDeploymentIntent {
   request: BranchOperationRequest;
   inputPayload: string | SealedSecret;
   keyScope?: 'node';
+  /** Supplementary waiting progress, bound to inputDigest and revalidated before execution. */
+  artifactCheckpoint?: string | SealedSecret;
 }
 
 export interface DeploymentRun {
@@ -1478,6 +1482,8 @@ export interface DeploymentRun {
   profileId?: string;
   environmentAuditIds?: string[];
   executorId?: string;
+  /** 挂接版本改变配置哈希时，保留受理身份供在途镜像保护核对。 */
+  admissionConfigHash?: string;
   configHash?: string;
   startedAt: string;
   updatedAt: string;
@@ -2077,6 +2083,7 @@ export type ReleaseRunStatus =
 
 export interface ReleaseRun {
   forceReason?: string;
+  productionHotfix?: boolean;
   governance?: import('./domain/release-governance.js').ReleaseGovernanceReceipt;
   batchId?: string;
   batchAttemptId?: string;
@@ -2314,6 +2321,10 @@ export interface CdsState {
   monitorSubscriptions?: Record<string, { subscribed: boolean; updatedAt: string; updatedBy: string }>;
   monitorNotifications?: import('./services/alarm-route.js').MonitorNotificationSettings;
   mcpMonitorAudits?: import('./services/mcp-monitor.js').McpCallEvidence[];
+  /** 待建索引：每条分支最近一次比对的摘要（发布页提醒用），key 为 branchId。旧状态可缺省。 */
+  indexPlanSummaries?: Record<string, IndexPlanSummary>;
+  /** 待建索引执行审计（谁确认、建了哪些、结果），新的在前，最多 200 条。旧状态可缺省。 */
+  indexApplyAudits?: import('./services/mongo-index-catalog.js').IndexApplyJob[];
   /**
    * 落库的发布前检查结论，key 为 ReleasePreflightRecord.id。
    * 存量 state.json / mongo global 文档里**没有这个键**，所有读处必须 `?.` 兜底，
@@ -2889,11 +2900,15 @@ export interface ScheduledJob {
    * 给 http/command 任务加自动停用会改变存量行为，本轮不动它们。
    */
   consecutiveFailureCount?: number;
+  /** 近 30 天每天的结果数，按任务时区的日期。运行记录会裁剪，长期走势看这里。 */
+  dailyStats?: Record<string, ScheduledJobDayStats>;
   /** 因连续失败被系统自动停用的时刻。人工重新启用时应清空。 */
   autoDisabledAt?: string;
   /** 自动停用的原因，供列表页直接展示，不必让用户翻运行记录。 */
   autoDisabledReason?: string;
 }
+
+export interface ScheduledJobDayStats { success: number; failed: number; skipped: number }
 
 export type ScheduledJobRunStatus = 'queued' | 'running' | 'success' | 'failed' | 'skipped';
 
@@ -3446,6 +3461,10 @@ export interface SelfUpdateTimingBreakdown {
   fetchMs?: number;
   checkoutMs?: number;
   pullMs?: number;
+  /** 更新前保存当前版本(失败时恢复用)的耗时，含在 pullMs 里。 */
+  backupMs?: number;
+  /** 依赖没变时先不备份；后来走本机编译才补存的耗时。 */
+  dependencyBackupMs?: number;
   resetMs?: number;
   nginxRenderMs?: number;
   analyzeMs?: number;
@@ -4087,6 +4106,9 @@ export interface OpenDesignWorkspaceVersionState {
 }
 
 export interface Project {
+  hostedSso?: import('./services/hosted-sso.js').HostedSsoProjectPolicy;
+  /** Owner-managed OIDC registration for the project's canonical production HTTPS origin. */
+  productionHostedSso?: import('./services/hosted-sso.js').HostedSsoConfig;
   /** Server-owned OpenDesign versions, keyed by the hash of the paired MAP origin. */
   openDesignWorkspaceVersions?: Record<string, OpenDesignWorkspaceVersionState>;
   /** 定期实测的执行方回填，不能冒充 CDS 主动探测或已验证的通知送达。 */
@@ -4580,6 +4602,29 @@ export interface Project {
 }
 
 /**
+ * 这把 Key 是从哪条签发通道出来的（2026-11-25，Agent Key 管理一期）。
+ *
+ * 签发时由服务端写入，列表据此回答「是用户签的还是 AI Agent 签的」。存量 Key
+ * 没有这个字段：只按已有的结构化字段（issuedByCredentialId / designAccessRequestId）
+ * 判定，其余一律显示「来源未记录」，**不解析标签文字**——标签是自由文本，拿它
+ * 推断来源等于编造。判定收口在 services/agent-key-catalog.ts。
+ *
+ * - console          已登录用户在 CDS 页面签发
+ * - machine-api      没有人类会话的调用方（bootstrap 静态 Key）经接口签发
+ * - access-request   Agent 发起接入申请，由人在页面批准后签发
+ * - self-service     Agent 用用户级凭据为已授权项目自助签发
+ * - device-recovery  设备接入/恢复申请经管理员批准后签发
+ * - project-create   Agent 用「仅创建新项目」Key 建项目时自动签发
+ */
+export type AgentKeyIssuedVia =
+  | 'console'
+  | 'machine-api'
+  | 'access-request'
+  | 'self-service'
+  | 'device-recovery'
+  | 'project-create';
+
+/**
  * A project-scoped Agent Key. Plaintext is never persisted — only the
  * sha256 hash. The scope marker is retained for older credentials and clients.
  */
@@ -4610,6 +4655,14 @@ export interface AgentKey extends ProjectAgentKeyPermissions, KeyNotificationMet
   hash: string;
   /** Legacy scope marker. Independent grants are defined by ProjectAgentKeyPermissions. */
   scope: 'rw';
+  /** 签发通道；存量 Key 缺省，见 {@link AgentKeyIssuedVia}。 */
+  issuedVia?: AgentKeyIssuedVia;
+  /** issuedVia=access-request 时的申请编号（结构化留痕，不再只拼进标签）。 */
+  accessRequestId?: string;
+  /** 发起申请或建项目的 Agent 自报名称；只用于展示，不参与鉴权。 */
+  requesterAgentName?: string;
+  /** issuedVia=project-create 时，建项目所用的全局 Key 编号。 */
+  issuedByGlobalKeyId?: string;
   /** Dedicated design approval grants access without a general project grant. */
   designAccessRequestId?: string;
   /** Original publisher identity for a verified design credential replacement. */
@@ -4666,7 +4719,12 @@ export interface IdentityConnection {
   projectHint?: string;
   agentName: string;
   pollTokenHash: string;
-  status: 'pending' | 'approved' | 'delivered' | 'rejected';
+  confirmationCodeHash?: string;
+  expectedAccountId?: string;
+  selfService?: boolean;
+  memberScoped?: true;
+  loopback?: { port: number; state: string; challenge: string; codeHash?: string };
+  status: 'pending' | 'approved' | 'delivered' | 'rejected' | 'cancelled';
   createdAt: string;
   expiresAt: string;
   projectId?: string;
@@ -4808,6 +4866,8 @@ export interface UserCredential extends KeyNotificationMetadata {
   principalId: string;
   /** 设备交接只恢复当前项目；缺省保留旧用户凭据行为。 */
   projectIds?: string[];
+  /** 本人确认的设备凭据及其补发项目凭据限于成员权限。 */
+  memberScoped?: true;
   /** sha256(明文 `cdsu_<suffix>`) */
   hash: string;
   label?: string;
@@ -4889,6 +4949,12 @@ export interface GlobalAgentKey extends KeyNotificationMetadata {
    * state.ts resolveGlobalAgentKeyAccess()。
    */
   access?: AgentKeyAccess;
+  /** 签发通道；存量 Key 缺省，见 {@link AgentKeyIssuedVia}。 */
+  issuedVia?: AgentKeyIssuedVia;
+  /** issuedVia=access-request 时的申请编号。 */
+  accessRequestId?: string;
+  /** 发起申请的 Agent 自报名称；只用于展示，不参与鉴权。 */
+  requesterAgentName?: string;
   /** 一次性 bootstrap 授权：成功创建首个项目后自动吊销。 */
   oneTime?: boolean;
   /** 页面批准的唯一创建目标；缺省的一次性旧授权不得继续建项目。 */
@@ -5462,8 +5528,11 @@ export interface ExecOptions {
   beforeStart?: () => void;
   /** Qualified private executor assignment; callback remains in the control process. Unknown identities stay null. */
   onAssigned?: (assignment: ExecAssignment) => void;
-  /** 仅用于已确认创建且按本次调用独立命名的临时容器回收，占用保留清理槽。 */
-  executionPurpose?: 'temporary-cleanup';
+  /**
+   * temporary-cleanup：仅用于已确认创建且按本次调用独立命名的临时容器回收，占用保留清理槽。
+   * deployment-check：部署、换版与回收过程中的只读核对，查不到会影响结论，优先出队并可用保留槽。
+   */
+  executionPurpose?: 'temporary-cleanup' | 'deployment-check';
   cwd?: string;
   /** timeout=0仅用于关闭全文捕获且提供AbortSignal和消费回调的持续流；其他调用使用有限预算。 */
   timeout?: number;
@@ -5492,4 +5561,16 @@ export interface IShellExecutor {
   exec(command: string, options?: ExecOptions): Promise<ExecResult>;
   /** 非紧急纯读取：已有隔离操作池承接，不占健康池或保留清理槽；缺能力时调用方保持未知。 */
   execBackgroundObservation?(command: string, options?: ExecOptions): Promise<ExecResult>;
+}
+
+export interface IndexPlanSummary {
+  branchId: string;
+  projectId: string;
+  branch: string;
+  dbName: string;
+  checkedAt: string;
+  missing: number;
+  ready: number;
+  blocked: number;
+  catalogSha: string;
 }

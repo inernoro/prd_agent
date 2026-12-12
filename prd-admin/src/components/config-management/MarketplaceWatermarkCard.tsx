@@ -74,7 +74,7 @@ export function MarketplaceWatermarkCard({ config, ctx, onFork }: MarketplaceWat
               }}
             />
             <div
-              className="flex items-center justify-center overflow-hidden rounded-[6px]"
+              className="flex items-center justify-center overflow-hidden rounded"
               style={{
                 background: config.previewUrl
                   ? 'repeating-conic-gradient(#3a3a3a 0% 25%, #2a2a2a 0% 50%) 50% / 12px 12px'

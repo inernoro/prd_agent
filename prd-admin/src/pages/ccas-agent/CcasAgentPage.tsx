@@ -1,9 +1,10 @@
+import { Button } from '@/components/design/Button';
+import { PageHeader } from '@/components/design/PageHeader';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Factory, FileText, Image as ImageIcon, GitBranch, AlertCircle, MessageSquare, HelpCircle, X, Database, User } from 'lucide-react';
+import { FileText, Image as ImageIcon, GitBranch, AlertCircle, MessageSquare, HelpCircle, X, Database, } from 'lucide-react';
 import { getCcasMeta } from '@/services';
 import type { CcasMeta } from '@/services';
-import { TabBar } from '@/components/design/TabBar';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { CcasPrdTab } from './CcasPrdTab';
 import { CcasEquipmentTab } from './CcasEquipmentTab';
@@ -47,46 +48,15 @@ export function CcasAgentPage() {
     };
   }, []);
 
-  const activeTabDef = TABS.find((t) => t.key === tab) ?? TABS[0];
-
   return (
-    <div className="h-full min-h-0 flex flex-col gap-4 px-6 py-5 overflow-hidden">
-      {/* Header */}
-      <header className="shrink-0 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-lg bg-amber-500/10 border border-amber-400/20 flex items-center justify-center">
-          <Factory className="w-5 h-5 text-amber-300" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-semibold text-token-primary truncate">赋码采集关联系统智能体</h1>
-          </div>
-          <p className="text-xs text-token-secondary truncate">{activeTabDef.desc}</p>
-          {meta?.authorName && (
-            <p className="text-[11px] text-token-muted mt-0.5 inline-flex items-center gap-1">
-              <User className="w-3 h-3" />
-              作者：{meta.authorName}
-            </p>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={() => setHelpOpen(true)}
-          className="shrink-0 h-8 px-3 rounded-lg border border-token-subtle bg-token-nested hover-bg-soft text-xs text-token-secondary inline-flex items-center gap-1.5 transition"
-          title="查看使用说明和教程"
-        >
-          <HelpCircle className="w-3.5 h-3.5 text-amber-300/85" />
-          使用帮助
-        </button>
-      </header>
-
-      {/* Tabs */}
-      <div className="shrink-0">
-        <TabBar
-          items={TABS.map((t) => ({ key: t.key, label: t.label, icon: t.icon }))}
-          activeKey={tab}
-          onChange={(k) => setTab(k as Tab)}
-        />
-      </div>
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
+      <PageHeader
+        title="赋码采集"
+        tabs={TABS.map((t) => ({ key: t.key, label: t.label, icon: t.icon }))}
+        activeTab={tab}
+        onTabChange={(k) => setTab(k as Tab)}
+        actions={<Button size="sm" onClick={() => setHelpOpen(true)}><HelpCircle size={14} />使用帮助</Button>}
+      />
 
       {/* Body */}
       <div className="flex-1 min-h-0 flex flex-col">
@@ -96,7 +66,7 @@ export function CcasAgentPage() {
           </div>
         ) : metaError ? (
           <div className="flex-1 flex items-center justify-center">
-            <div className="text-center text-sm text-red-300/80 flex items-center gap-2">
+            <div className="text-center text-sm text-[color:var(--accent-fg-danger)] flex items-center gap-2">
               <AlertCircle className="w-4 h-4" />
               元数据加载失败：{metaError}
             </div>
@@ -132,15 +102,15 @@ function CcasHelpDrawer({ open, onClose }: { open: boolean; onClose: () => void 
   const drawer = (
     <div
       className="fixed inset-0 z-[100] flex justify-end"
-      style={{ background: 'rgba(0,0,0,0.55)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={onClose}
     >
       <aside
-        className="h-full border-l border-token-subtle bg-[#0f1014] shadow-2xl flex flex-col"
+        className="h-full bg-[var(--panel-solid)] shadow-2xl flex flex-col"
         style={{ width: 'min(92vw, 520px)', maxHeight: '100vh' }}
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="shrink-0 px-5 py-4 border-b border-token-subtle flex items-center justify-between gap-3">
+        <header className="shrink-0 py-4 flex items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-token-primary">赋码采集关联智能体使用帮助</h2>
             <p className="mt-1 text-xs text-token-muted">从业务描述、知识库到 PRD、素材和流程图的一站式辅助。</p>
@@ -154,7 +124,7 @@ function CcasHelpDrawer({ open, onClose }: { open: boolean; onClose: () => void 
           className="flex-1 px-5 py-4 space-y-4 text-sm text-token-secondary"
           style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
         >
-          <section className="rounded-xl border border-token-subtle bg-token-nested p-4">
+          <section className="rounded-xl bg-token-nested p-4">
             <h3 className="text-sm font-medium text-token-primary mb-2">推荐使用路径</h3>
             <ol className="list-decimal list-inside space-y-1.5 text-token-secondary">
               <li>先在「知识库」上传项目背景、设备清单、接口规范、历史 PRD。</li>
@@ -164,14 +134,14 @@ function CcasHelpDrawer({ open, onClose }: { open: boolean; onClose: () => void 
             </ol>
           </section>
 
-          <section className="rounded-xl border border-token-subtle bg-token-nested p-4">
+          <section className="rounded-xl bg-token-nested p-4">
             <h3 className="text-sm font-medium text-token-primary mb-2">五个功能区怎么用</h3>
             <div className="space-y-2 text-token-secondary">
-              <p><span className="text-amber-200/90">PRD 文档生成：</span>把产品背景、产线设备、关联模式写清楚，AI 会按工程版或敏捷版模板输出；初稿生成后可用底部「改稿助手」多轮追问微调。</p>
-              <p><span className="text-amber-200/90">设备素材库：</span>生成裹包机、工业相机、龙门架等设备图，后续可复用到流程图节点。</p>
-              <p><span className="text-amber-200/90">流程示意图：</span>输入流程描述后解析为 ReactFlow 节点和边，可拖动调整并保存。</p>
-              <p><span className="text-amber-200/90">智能客服：</span>默认严格基于知识库回答，知识库没有就说明没有；打开联网后允许补充模型公开知识。</p>
-              <p><span className="text-amber-200/90">SQL 助手：</span>处理 CCAS 业务里反复出现的 SQL 片段——IN 子句拼接、列表去重，后续会继续加常用工具，全程纯前端不会回传数据。</p>
+              <p><span className="text-token-primary">PRD 文档生成：</span>把产品背景、产线设备、关联模式写清楚，AI 会按工程版或敏捷版模板输出；初稿生成后可用底部「改稿助手」多轮追问微调。</p>
+              <p><span className="text-token-primary">设备素材库：</span>生成裹包机、工业相机、龙门架等设备图，后续可复用到流程图节点。</p>
+              <p><span className="text-token-primary">流程示意图：</span>输入流程描述后解析为 ReactFlow 节点和边，可拖动调整并保存。</p>
+              <p><span className="text-token-primary">智能客服：</span>默认严格基于知识库回答，知识库没有就说明没有；打开联网后允许补充模型公开知识。</p>
+              <p><span className="text-token-primary">SQL 助手：</span>处理 CCAS 业务里反复出现的 SQL 片段——IN 子句拼接、列表去重，后续会继续加常用工具，全程纯前端不会回传数据。</p>
             </div>
           </section>
 

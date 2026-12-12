@@ -42,6 +42,8 @@ public class UserPreferences
     /// </summary>
     public bool? WebPageAskEnabled { get; set; }
 
+    public string? QuickCreationVideoAspect { get; set; }
+
     /// <summary>
     /// 转录词云的个人词典。默认继承系统级（AppSettings.TranscriptLexicon），
     /// 这里只放自己额外要保住的词。

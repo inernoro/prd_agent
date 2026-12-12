@@ -729,6 +729,12 @@ async function apiRequestInner<T>(
     return fail(classified.code, classified.message) as unknown as ApiResponse<T>;
   }
 
+  // 状态码 200 但内容不是 JSON：发布或服务唤醒时，入口会用一页 HTML 顶替接口响应；也可能是响应被截断。
+  // 以前按成功返回 data=null，页面直接读字段就整页崩掉，刷新又好了（2026-12-04 反馈「随机出现」）。
+  if (json === null && text.trim() !== 'null' && (text.trim() || method === 'GET')) {
+    return fail('INVALID_FORMAT', '服务正在更新或暂时没有响应，请稍后重试。') as unknown as ApiResponse<T>;
+  }
+
   // 兼容非 ApiResponse 结构（如直接返回 data）
   return ok(json as T);
 }

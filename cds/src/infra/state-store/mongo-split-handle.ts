@@ -5,7 +5,7 @@
  *
  * Database 与 RealMongoHandle 共享（默认 'cds_state_db'），独立 collection:
  * cds_global_state / cds_projects / cds_branches / cds_self_update_history /
- * cds_webhook_deliveries / cds_activity_logs。
+ * cds_webhook_deliveries / cds_activity_logs / cds_acceptance_tasks。
  */
 
 import { MongoClient, type Db, type Collection } from 'mongodb';
@@ -19,6 +19,7 @@ import type {
   ProjectActivityLog,
   SelfUpdateRecord,
 } from '../../types.js';
+import type { StoredAcceptanceTask } from '../../acceptance-types.js';
 import type {
   GlobalRest,
   ISplitMongoCollection,
@@ -36,6 +37,7 @@ export interface MongoSplitHandleOptions {
   deploymentVersionsCollectionName?: string;
   webhookDeliveriesCollectionName?: string;
   activityLogsCollectionName?: string;
+  acceptanceTasksCollectionName?: string;
   connectTimeoutMs?: number;
 }
 
@@ -96,6 +98,13 @@ interface ActivityLogDoc {
   updatedAt: string;
 }
 
+interface AcceptanceTaskDoc {
+  _id: string;
+  projectId: string;
+  doc: StoredAcceptanceTask;
+  updatedAt: string;
+}
+
 export class RealMongoSplitHandle implements ISplitMongoHandle {
   private client: MongoClient | null = null;
   private db: Db | null = null;
@@ -107,6 +116,7 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
   private deploymentVersionsCol: Collection<DeploymentVersionDoc> | null = null;
   private webhookDeliveriesCol: Collection<WebhookDeliveryDoc> | null = null;
   private activityLogsCol: Collection<ActivityLogDoc> | null = null;
+  private acceptanceTasksCol: Collection<AcceptanceTaskDoc> | null = null;
 
   private readonly uri: string;
   private readonly databaseName: string;
@@ -118,6 +128,7 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
   private readonly deploymentVersionsName: string;
   private readonly webhookDeliveriesName: string;
   private readonly activityLogsName: string;
+  private readonly acceptanceTasksName: string;
   private readonly connectTimeoutMs: number;
 
   constructor(opts: MongoSplitHandleOptions) {
@@ -131,6 +142,7 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
     this.deploymentVersionsName = opts.deploymentVersionsCollectionName || 'cds_deployment_versions';
     this.webhookDeliveriesName = opts.webhookDeliveriesCollectionName || 'cds_webhook_deliveries';
     this.activityLogsName = opts.activityLogsCollectionName || 'cds_activity_logs';
+    this.acceptanceTasksName = opts.acceptanceTasksCollectionName || 'cds_acceptance_tasks';
     this.connectTimeoutMs = opts.connectTimeoutMs ?? 5000;
   }
 
@@ -164,6 +176,7 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
     this.deploymentVersionsCol = this.db.collection<DeploymentVersionDoc>(this.deploymentVersionsName);
     this.webhookDeliveriesCol = this.db.collection<WebhookDeliveryDoc>(this.webhookDeliveriesName);
     this.activityLogsCol = this.db.collection<ActivityLogDoc>(this.activityLogsName);
+    this.acceptanceTasksCol = this.db.collection<AcceptanceTaskDoc>(this.acceptanceTasksName);
   }
 
   globalCollection(): ISplitMongoCollection<GlobalDoc> {
@@ -204,6 +217,11 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
   activityLogsCollection(): ISplitMongoCollection<ActivityLogDoc> {
     if (!this.activityLogsCol) throw new Error('MongoSplitHandle not connected');
     return this.adaptCollection(this.activityLogsCol);
+  }
+
+  acceptanceTasksCollection(): ISplitMongoCollection<AcceptanceTaskDoc> {
+    if (!this.acceptanceTasksCol) throw new Error('MongoSplitHandle not connected');
+    return this.adaptCollection(this.acceptanceTasksCol);
   }
 
   /** 把 mongo Collection 适配到我们的最小接口。 */
@@ -254,6 +272,7 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
       this.deploymentVersionsCol = null;
       this.webhookDeliveriesCol = null;
       this.activityLogsCol = null;
+      this.acceptanceTasksCol = null;
     }
   }
 

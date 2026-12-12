@@ -8,7 +8,7 @@
  *   - 提供明确的状态机:idle / connecting / connected / degraded /
  *     refreshing / updating / disconnected / error
  *   - 单次 SSE 断开不显示 "CDS 不可达",连续断开(>= 3 次)才进 disconnected
- *   - 5xx / 网络错误指数退避,最多 3 次后停;4xx 不重试
+ *   - 无有效首帧、心跳中断或网络错误后按退避策略恢复
  *   - degraded 显示黄警告,不清空 lastKnownGood,继续展示
  *
  * 不做的事:
@@ -19,6 +19,8 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 import { apiUrl } from '@/lib/api';
+import { observeExperienceStream } from '@/lib/experience-diagnostics';
+import { watchStreamDeadline } from '@/lib/streamDeadline';
 import { reconnectDelayMs } from '@/lib/cdsReconnectPolicy';
 
 // 与后端 cds-events-bus.ts 的 CdsEventType 对应
@@ -187,6 +189,7 @@ const INITIAL_STATE: StoreState = {
 let state: StoreState = INITIAL_STATE;
 const listeners = new Set<() => void>();
 let eventSource: EventSource | null = null;
+let stopStreamExperience: (() => void) | null = null;
 let reconnectTimer: number | null = null;
 let connectAttempt = 0;
 let stopped = false; // 用户调用 stop() 后置 true,不再自动重连
@@ -222,17 +225,30 @@ function openConnection(): void {
 
   setState({ connection: 'connecting', lastError: null });
 
-  const url = apiUrl('/api/cds-events');
+  const diagnostics = observeExperienceStream(apiUrl('/api/cds-events'));
+  const url = diagnostics.url;
   let es: EventSource;
   try {
     es = new EventSource(url, { withCredentials: true });
   } catch (err) {
+    diagnostics.error();
     handleFatalError(err as Error);
     return;
   }
   eventSource = es;
+  const fail = () => {
+    if (eventSource !== es) return;
+    diagnostics.error();
+    onError();
+  };
+  const deadline = watchStreamDeadline(fail);
+  stopStreamExperience = () => { deadline.stop(); diagnostics.stop(); };
 
-  const onOpen = (): void => {
+  let confirmed = false;
+  const confirmConnection = (): void => {
+    deadline.statusFrame();
+    if (confirmed) return;
+    confirmed = true;
     connectAttempt = 0;
     setState({
       connection: 'connected',
@@ -244,17 +260,20 @@ function openConnection(): void {
   };
 
   const handleEvent = (type: CdsEventType, raw: MessageEvent): void => {
+    if (eventSource !== es) return;
     let envelope: CdsEventEnvelope;
     try {
-      envelope = JSON.parse(raw.data) as CdsEventEnvelope;
+      envelope = diagnostics.frame(raw.data, () => JSON.parse(raw.data) as CdsEventEnvelope);
     } catch {
       return;
     }
+    if (!envelope || typeof envelope.ts !== 'string') return;
+    confirmConnection();
     routeEvent(type, envelope);
   };
 
-  es.onopen = onOpen;
-  es.onerror = onError;
+  es.onopen = diagnostics.open;
+  es.onerror = fail;
 
   // 注册所有事件类型
   const types: CdsEventType[] = [
@@ -472,6 +491,8 @@ function handleFatalError(err: Error): void {
 }
 
 function closeConnection(): void {
+  stopStreamExperience?.();
+  stopStreamExperience = null;
   if (eventSource) {
     try { eventSource.close(); } catch { /* tolerate */ }
     eventSource = null;

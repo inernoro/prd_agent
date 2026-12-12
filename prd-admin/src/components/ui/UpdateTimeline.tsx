@@ -299,7 +299,7 @@ export function UpdateTimeline({ code }: { code: string }) {
   return (
     <div
       className="my-3 rounded-xl overflow-hidden"
-      style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
+      style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
     >
       <div
         className="flex items-center justify-between px-3 py-1.5 text-[10px] tracking-wider"

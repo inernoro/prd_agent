@@ -46,7 +46,7 @@ export function PmQuickActionsCard({ ctx }: { ctx: PmQuickActionContext }) {
     // 与「我的待办」按 3:7 分高（flexGrow），网格内部滚动
     <div className="min-h-0 flex flex-col rounded-xl border border-token-subtle bg-token-nested p-4" style={{ flexGrow: 3, flexBasis: 0 }}>
       <div className="shrink-0 flex items-center gap-2 mb-3">
-        <Zap size={15} className="text-amber-300" />
+        <Zap size={15} className="text-token-secondary" />
         <span className="text-sm font-semibold text-token-primary">便捷操作</span>
         <button
           onClick={() => setConfigOpen(true)}
@@ -70,7 +70,7 @@ export function PmQuickActionsCard({ ctx }: { ctx: PmQuickActionContext }) {
                 onClick={() => a.run(ctx)}
                 className="pa-row flex items-center gap-2 px-2.5 py-2 rounded-lg border border-token-subtle bg-token-nested hover:bg-blue-500/10 hover:border-blue-500/30 text-left"
               >
-                <Icon size={14} className={a.group === 'create' ? 'text-blue-300 shrink-0' : 'text-token-secondary shrink-0'} />
+                <Icon size={14} className="shrink-0 text-token-secondary" />
                 <span className="text-[12px] text-token-primary truncate">{a.label}</span>
               </button>
             );
@@ -132,9 +132,9 @@ function PmQuickActionsConfigDialog({
   const groups: PmQuickActionDef['group'][] = ['create', 'goto'];
 
   const dialog = (
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50" onClick={onClose}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[var(--modal-overlay)]" onClick={onClose}>
       <div
-        className="surface-tone-dark rounded-xl border border-token-subtle bg-[#16181d] flex flex-col"
+        className="surface-tone-dark rounded-3xl border border-token-subtle bg-[#16181d] flex flex-col"
         style={{ width: 480, maxWidth: '92vw', maxHeight: '82vh' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -203,7 +203,7 @@ function PmQuickActionsConfigDialog({
           <button
             onClick={save}
             disabled={saving}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-500/20 text-[color:var(--accent-fg-blue)] border border-blue-500/40 text-sm hover:bg-blue-500/30 disabled:opacity-40"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-500/20 text-[color:var(--accent-fg-blue)] text-sm hover:bg-blue-500/30 disabled:opacity-40"
           >
             {saving ? <MapSpinner size={14} /> : null} 保存
           </button>

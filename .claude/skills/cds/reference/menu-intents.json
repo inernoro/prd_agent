@@ -19,7 +19,7 @@
    { "say": ["发布到 xx 环境", "上线"], "mission": "release" },
    { "say": ["回滚到上一个版本"], "mission": "rollback" }
   ] },
-  { "menu": "任务调度", "say": "任务", "intents": [
+  { "menu": "任务中心", "say": "任务", "intents": [
    { "say": ["添加一个任务调度", "每天 9 点跑 xx"], "mission": "tasks" }
   ] },
   { "menu": "验收中心", "say": "测试", "intents": [

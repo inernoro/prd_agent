@@ -27,9 +27,9 @@
   display: flex;
   gap: 7px;
   align-items: center;
-  background: var(--bg-sunken);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   padding: 0 10px;
   min-height: 35px;
   min-width: 140px;
@@ -56,7 +56,7 @@
 .ws-metric {
   padding: 12px 14px;
   background: var(--panel-solid);
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   min-width: 0;
 }
 .ws-metric > span,
@@ -99,7 +99,7 @@
 }
 .ws-panel {
   background: var(--panel-solid);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   min-width: 0;
   overflow: hidden;
 }
@@ -204,7 +204,7 @@
   align-items: center;
   gap: 5px;
   padding: 3px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   font-size: 10px;
   background: var(--bg-sunken);
   color: var(--text-secondary);
@@ -298,7 +298,7 @@
 .ws-tabs button {
   font-size: 11px;
   padding: 6px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   color: var(--text-muted);
   background: var(--bg-sunken);
 }
@@ -323,7 +323,7 @@
   justify-content: flex-end;
   align-items: center;
   gap: 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-tag);
   padding: 0 3px 4px;
 }
 .ws-trend button[aria-pressed='true'],
@@ -371,7 +371,7 @@
 }
 .ws-alert {
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   font-size: 11px;
   color: var(--semantic-warning-text);
   background: var(--semantic-warning-soft);
@@ -381,7 +381,7 @@
   align-items: center;
   gap: 6px;
   padding: 7px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   background: var(--bg-sunken);
   color: var(--text-primary);
   font-size: 11px;
@@ -523,6 +523,15 @@
   margin-bottom: 12px;
   border-bottom: 1px solid var(--border-subtle);
 }
+.task-discovery.recent-only {
+  padding: 0;
+  margin-bottom: 10px;
+  border-bottom: 0;
+}
+.task-discovery.recent-only .task-discovery-recent {
+  margin-top: 0;
+  font-size: 12px;
+}
 .task-discovery-tags {
   display: flex;
   align-items: center;
@@ -554,7 +563,7 @@
   color: var(--text-secondary);
   padding: 4px 8px;
   background: var(--bg-sunken);
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
 }
 .workspace-context {
   display: flex;
@@ -565,7 +574,7 @@
   color: var(--text-muted);
   background: var(--panel-solid);
   border: 1px solid var(--border-subtle);
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   font-size: 11px;
   flex: none;
 }
@@ -594,7 +603,7 @@
   white-space: nowrap;
   padding: 6px 10px;
   font-size: 11px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   background: var(--bg-sunken);
   color: var(--text-muted);
 }
@@ -671,7 +680,7 @@
   gap: 6px;
   white-space: nowrap;
   padding: 5px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: var(--panel-solid);
   font-size: 11px;
   color: var(--text-secondary);
@@ -705,10 +714,10 @@
   font-size: 11px;
   min-height: 36px;
   max-width: 150px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   padding: 6px 9px;
-  background: var(--bg-sunken);
+  background: var(--bg-secondary);
   color: var(--text-secondary);
 }
 .workspace-select option {

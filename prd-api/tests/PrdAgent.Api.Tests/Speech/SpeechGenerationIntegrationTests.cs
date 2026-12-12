@@ -365,6 +365,45 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task QuickCreationNarrationExceedsDailyCharacterCapWithoutTakingExtraConcurrentSlots()
+    {
+        const string owner = "narration-owner";
+        const string selectedVoice = "male-custom";
+        var profile = SpeechCapabilityPolicyTests.Profile("doubao-tts");
+        profile.Voices.Add(new() { Id = selectedVoice, Name = "渊博小叔" });
+        profile.DailyCharacterQuota = 200;
+        profile.MaxTextChars = 100;
+        profile.MaxConcurrentRuns = 1;
+        resolution = Resolution("doubao-tts");
+        profile = (await service.SaveSettingsAsync(0, [profile])).Profiles.Single();
+        var quota = new SpeechQuotaService(db);
+        var ordinarySpeech = new SpeechRun
+        {
+            OwnerUserId = owner, Environment = service.EnvironmentId, ProfileId = profile.Id,
+            ProfileSnapshot = profile, CharacterCount = profile.DailyCharacterQuota,
+        };
+        var choice = new QuickCreationNarrationChoice(profile.Id, profile.Revision, selectedVoice, "渊博小叔", 1);
+        var captions = new[] { new string('甲', 252), "第二条字幕" };
+
+        Assert.True(await quota.ReserveAsync(ordinarySpeech));
+        var busy = await Assert.ThrowsAsync<SpeechException>(() =>
+            service.SynthesizeNarrationAsync(owner, "test-film", choice, captions, CancellationToken.None));
+        Assert.Equal("NARRATION_CONCURRENCY_LIMIT", busy.Code);
+        Assert.Empty(sent);
+        await quota.ReleaseAsync(ordinarySpeech, refund: false);
+
+        var mix = await service.SynthesizeNarrationAsync(owner, "test-film", choice, captions, CancellationToken.None);
+        Assert.Equal(new[] { 3, 1 }, mix.Clips.Select(clips => clips.Count));
+        Assert.Equal(new[] { 100, 100, 52, 5 },
+            sent.Select(request => SpeechCapabilityPolicy.CountCharacters(request.RequestBody!["input"]!.GetValue<string>())));
+        Assert.All(sent, request => Assert.Equal(selectedVoice, request.RequestBody!["voice"]!.GetValue<string>()));
+        var ledger = await db.SpeechQuotaLedgers.Find(x => x.Id == ordinarySpeech.QuotaLedgerId).SingleAsync();
+        Assert.Equal(200, ledger.Characters);
+        Assert.Equal(0, ledger.ActiveRuns);
+        Assert.Empty(ledger.Reservations);
+    }
+
+    [Fact]
     public async Task MidnightResetPreservesConcurrencyAndDoesNotRefundYesterdayIntoToday()
     {
         var quota = new SpeechQuotaService(db);

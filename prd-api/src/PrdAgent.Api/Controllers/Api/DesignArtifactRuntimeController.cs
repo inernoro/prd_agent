@@ -76,18 +76,73 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
         }
     }
 
+    [HttpGet("workspace/film-notes")]
+    public async Task<IActionResult> ReadFilmNotes(string runId, CancellationToken ct)
+    {
+        try
+        {
+            await _broker.ValidatePreviewAsync(runId, ReadBearerToken(), ct);
+            if (_db == null) return StatusCode(503);
+            var run = await _db.DesignArtifactRuns.Find(row => row.Id == runId && row.Status == RunStatuses.Running
+                && row.QuickCreation != null && (row.QuickCreation.BrowserFilm || row.ArtifactType == DesignArtifactTypes.WebPage)).FirstOrDefaultAsync(ct);
+            Response.Headers.CacheControl = "no-store";
+            return run == null ? NotFound() : Ok(run.QuickCreationNotes.Select(note => new { note.Id, note.Text }));
+        }
+        catch (Exception ex)
+        {
+            return MapRuntimeError(ex, runId);
+        }
+    }
+
+    [HttpPost("workspace/film-notes")]
+    public async Task<IActionResult> ConfirmFilmNotes(string runId, [FromBody] FilmNoteDelivery delivery, CancellationToken ct)
+    {
+        try
+        {
+            await _broker.ValidatePreviewAsync(runId, ReadBearerToken(), ct);
+            if (_db == null) return StatusCode(503);
+            if (delivery.Ids == null || delivery.Scenes == null || delivery.Scenes.Any(index => index < 1))
+                return BadRequest();
+            var filter = Builders<DesignArtifactRun>.Filter;
+            var run = await _db.DesignArtifactRuns.Find(row => row.Id == runId && row.Status == RunStatuses.Running
+                && row.QuickCreation != null && (row.QuickCreation.BrowserFilm || row.ArtifactType == DesignArtifactTypes.WebPage)).FirstOrDefaultAsync(ct);
+            if (run?.QuickCreation is not { } quick) return NotFound();
+            if (quick.BrowserFilm)
+            {
+                var last = quick.Revision?.SceneCount ?? (quick.Trial ? 2 : quick.PlannedScenes ?? 0);
+                if (delivery.Scenes.Length == 0 || delivery.Scenes.Any(index => index > last)) return BadRequest();
+            }
+            else if (delivery.Scenes.Length != 0) return BadRequest();
+            var notes = run.QuickCreationNotes.Where(note => note.DeliveredAt == null && delivery.Ids.Contains(note.Id));
+            foreach (var note in notes)
+            {
+                var match = filter.Eq(row => row.Id, runId) & filter.Eq(row => row.Status, RunStatuses.Running)
+                    & filter.ElemMatch(row => row.QuickCreationNotes, item => item.Id == note.Id && item.DeliveredAt == null);
+                await _db.DesignArtifactRuns.UpdateOneAsync(match, Builders<DesignArtifactRun>.Update
+                    .Set("QuickCreationNotes.$.DeliveredAt", DateTime.UtcNow)
+                    .Set("QuickCreationNotes.$.Scenes", delivery.Scenes), cancellationToken: ct);
+            }
+            return NoContent();
+        }
+        catch (Exception ex)
+        {
+            return MapRuntimeError(ex, runId);
+        }
+    }
+
+    public sealed record FilmNoteDelivery(string[] Ids, int[] Scenes);
+
     [HttpPost("workspace/result")]
-    [RequestSizeLimit(DesignArtifactWorkspaceBroker.MaxOutputBytes)]
+    [RequestSizeLimit(DesignArtifactWorkspaceBroker.MaxCodeFilmOutputBytes)]
     public async Task<IActionResult> CommitWorkspaceResult(string runId, CancellationToken ct)
     {
         try
         {
             // 本控制器是匿名入口：先验工作区票据（与实时预览同一张票、同一个运行窗口），
-            // 再读请求体。反过来的话，没有票据的请求也能把最多 20 MiB 序列化结果包读进内存（Codex P2，PR #1533）。
-            // CommitResultAsync 里仍会再验一次，这里只负责把未授权请求挡在读体之前。
+            // 按任务类型绑定读体上限。未授权请求在接触请求体之前即被拒绝。
             var token = ReadBearerToken();
-            await _broker.ValidatePreviewAsync(runId, token, ct);
-            var bytes = await ReadBoundedBodyAsync(Request, DesignArtifactWorkspaceBroker.MaxOutputBytes, ct);
+            var limit = await _broker.ValidatePreviewAsync(runId, token, ct);
+            var bytes = await ReadBoundedBodyAsync(Request, limit, ct);
             var result = await _broker.CommitResultAsync(runId, token, bytes, ct);
             return Ok(new
             {

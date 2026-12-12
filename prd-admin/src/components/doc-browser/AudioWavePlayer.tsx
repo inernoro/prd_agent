@@ -35,20 +35,20 @@ interface AudioWavePlayerProps {
   /** 传输行里跟在时间后面的一小段信息（稿面是「第 N / M 句」）。 */
   transportMeta?: React.ReactNode;
   /**
-   * 上一句 / 下一句（设计稿 D1/D2 里播放键两侧那对 « »）。
+   * 上一句 / 下一句，只在停靠条（dock）里出现。
    * 不传就不渲染——没有逐句时间轴的调用方给一对点了没反应的按钮更糟。
    */
   onSkipPrev?: () => void;
   onSkipNext?: () => void;
-  /**
-   * 播放行右侧的插槽（设计稿 D1/D2 把「当前念到哪一句」压在播放键同一行）。
-   * 不传就不占位；窄屏调用方仍可把同样的内容摆在播放器下方。
-   */
-  transportAside?: React.ReactNode;
   /** 传输行下方的一行说明（稿面是「精准时间轴 · 逐句对齐」）。 */
   caption?: string;
   /** 通铺：不套外层卡片，波形与控件直接落在分区底上（稿面 B1 的播放区）。 */
   flush?: boolean;
+  /**
+   * 停靠条：单行横排「上一句 播放 下一句 | 时间 | 波形 | 倍速」，波形本身就是进度轨道。
+   * 给宽屏录音工作台用——播放器是工具，不该占着正文最好的那块位置。
+   */
+  dock?: boolean;
 }
 
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
@@ -92,6 +92,8 @@ function seededBars(src: string, n: number): number[] {
 
 // 稿面波形是一排细密竖条（约 50-60 根铺满整宽），条要细、间距要匀
 const BAR_COUNT = 72;
+/** 停靠条里一根条 + 一道缝的宽度 */
+const DOCK_BAR_PITCH = 6;
 
 export function AudioWavePlayer({
   src,
@@ -104,11 +106,17 @@ export function AudioWavePlayer({
   transportMeta,
   onSkipPrev,
   onSkipNext,
-  transportAside,
   caption,
   flush = false,
+  dock = false,
 }: AudioWavePlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  /*
+   * 停靠条的波形铺满整宽，条数按实际宽度算、条宽恒定 3px。
+   * 固定 72 根去铺 1000px，每根会胖成一颗 12px 的药丸，读起来不是波形。
+   */
+  const dockTrackRef = useRef<HTMLDivElement | null>(null);
+  const [dockBars, setDockBars] = useState(0);
   // ref 隔离 onTimeUpdate：父组件重渲染传新函数引用不应触发 ws 重建
   const onTimeUpdateRef = useRef(onTimeUpdate);
   useEffect(() => { onTimeUpdateRef.current = onTimeUpdate; }, [onTimeUpdate]);
@@ -269,20 +277,138 @@ export function AudioWavePlayer({
     startPlaybackRef.current?.(audio, false);
   }), []);
 
+  // dockTrackRef 在出错那一屏不挂载，恢复（换 src）后要重新观察，所以依赖 error
+  useEffect(() => {
+    const track = dockTrackRef.current;
+    if (!dock || !track || typeof ResizeObserver === 'undefined') return;
+    const measure = () => setDockBars(Math.max(24, Math.floor(track.clientWidth / DOCK_BAR_PITCH)));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(track);
+    return () => observer.disconnect();
+  }, [dock, error]);
+
   // 加载失败时给出明确说明与可恢复的下载路径，避免一个无反应的播放按钮。
   if (error) {
     return (
       <div
-        className={`flex w-[480px] max-w-[92%] flex-col items-center gap-3 rounded-[14px] p-4 ${className}`}
-        style={{ background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.18)' }}>
+        className={dock
+          ? `flex w-full items-center gap-4 ${className}`
+          : `flex w-[480px] max-w-[92%] flex-col items-center gap-3 rounded-xl p-4 ${className}`}
+        style={dock ? undefined : { background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.18)' }}>
         <p className="text-[12px] text-token-secondary">{error}</p>
         <a
           href={src}
           download
-          className="flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[12px] font-semibold"
+          className="flex items-center gap-1.5 rounded-md px-3 py-2 text-[12px] font-semibold"
           style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
           <Download size={13} /> 下载原录音
         </a>
+      </div>
+    );
+  }
+
+  const seekable = ready && duration > 0;
+  /** 进度轨道的交互，两种形态共用一份：指针拖动 + 左右方向键 5 秒 */
+  const sliderProps = {
+    role: 'slider' as const,
+    'aria-label': '播放进度',
+    'aria-valuemin': 0,
+    'aria-valuemax': Math.round(duration) || 0,
+    'aria-valuenow': Math.round(currentTime) || 0,
+    'aria-valuetext': `${formatTime(currentTime)} / ${ready ? formatTime(duration) : '--:--'}`,
+    tabIndex: ready ? 0 : -1,
+    onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!seekable || !audioRef.current) return;
+      if (e.key === 'ArrowRight') audioRef.current.currentTime = Math.min(duration, currentTime + 5);
+      else if (e.key === 'ArrowLeft') audioRef.current.currentTime = Math.max(0, currentTime - 5);
+      else return;
+      e.preventDefault();
+    },
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!seekable) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      seekFromPointer(e.currentTarget, e.clientX);
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!seekable || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+      seekFromPointer(e.currentTarget, e.clientX);
+    },
+  };
+
+  if (dock) {
+    const skipButton = (label: string, onClick: () => void, icon: React.ReactNode) => (
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={!ready}
+        aria-label={label}
+        title={label}
+        className="hover-bg-soft flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+        style={{ color: 'var(--text-secondary)' }}
+      >
+        {icon}
+      </button>
+    );
+    return (
+      <div className={`flex w-full min-w-0 items-center gap-4 ${className}`}>
+        <div className="flex shrink-0 items-center gap-1">
+          {onSkipPrev && skipButton('上一句', onSkipPrev, <ChevronsLeft size={18} />)}
+          <button
+            type="button"
+            onClick={togglePlay}
+            data-testid="audio-play-toggle"
+            disabled={!ready}
+            aria-label={playing ? '暂停' : '播放'}
+            title={playing ? '暂停' : '播放'}
+            className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-full disabled:cursor-not-allowed"
+            style={{
+              background: ready ? 'var(--button-primary-bg)' : 'var(--bg-elevated)',
+              color: ready ? 'var(--button-primary-fg)' : 'var(--text-muted)',
+            }}
+          >
+            {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />}
+          </button>
+          {onSkipNext && skipButton('下一句', onSkipNext, <ChevronsRight size={18} />)}
+        </div>
+        <div className="shrink-0 whitespace-nowrap">
+          <p className="m-0 font-mono text-[15px] font-semibold leading-tight tabular-nums text-token-primary">
+            {formatTime(currentTime)}
+            <span className="ml-1.5 text-[12px] font-normal text-token-muted">/ {ready ? formatTime(duration) : '--:--'}</span>
+          </p>
+          <p className="m-0 mt-1 text-[12px] leading-tight tabular-nums text-token-muted">
+            {autoplayBlocked ? '点播放键继续' : transportMeta}
+          </p>
+        </div>
+        <div
+          {...sliderProps}
+          ref={dockTrackRef}
+          className="flex h-11 min-w-0 flex-1 touch-none items-center gap-[3px] overflow-hidden rounded"
+          style={{ cursor: seekable ? 'pointer' : 'default' }}
+          title={seekable ? '点击或拖动跳到对应位置' : undefined}
+        >
+          {seededBars(src, dockBars).map((h, i) => (
+            <span
+              key={i}
+              className="w-[3px] shrink-0 rounded-full"
+              style={{
+                height: `${Math.round(h * 100)}%`,
+                background: seekable && (i + 0.5) / dockBars <= currentTime / duration ? 'var(--accent-fg-info)' : 'var(--border-default)',
+              }}
+            />
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => setRateIdx((i) => (i + 1) % PLAYBACK_RATES.length)}
+          disabled={!ready}
+          title="点击切换倍速"
+          aria-label={`播放倍速 ${PLAYBACK_RATES[rateIdx].toFixed(2)}`}
+          className="hover-bg-soft h-9 min-w-14 shrink-0 cursor-pointer rounded-lg px-2 font-mono text-[13px] tabular-nums"
+          style={{ color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}
+        >
+          {PLAYBACK_RATES[rateIdx]}×
+        </button>
       </div>
     );
   }
@@ -292,7 +418,7 @@ export function AudioWavePlayer({
       // flush：稿面 B1 的播放区是**通铺**的，波形与控件直接落在分区底上，
       // 不套卡。包一层白卡会把「播放区通铺白 / 原文区灰底」这层分区关系抹掉，
       // 两位判官都指到了这处。非 flush 时维持原样，其余调用方不受影响。
-      className={flush ? `w-full ${className}` : `w-[480px] max-w-[92%] rounded-[14px] p-4 ${className}`}
+      className={flush ? `w-full ${className}` : `w-[480px] max-w-[92%] rounded-xl p-4 ${className}`}
       style={flush ? undefined : {
         // 设计稿 `MAP 录音转录交付页 v2` 硬约束：全稿无紫色，强调色只用于
         // 播放进度 / 可点击文本 / 当前句底色。这里走 --accent-fg-info（双主题蓝），
@@ -324,7 +450,7 @@ export function AudioWavePlayer({
           title={ready && duration > 0 ? '点击跳到对应位置' : undefined}
         >
           {seededBars(src, BAR_COUNT).map((h, i) => {
-            const played = ready && duration > 0 && i / BAR_COUNT <= currentTime / duration;
+            const played = ready && duration > 0 && (i + 0.5) / BAR_COUNT <= currentTime / duration;
             return (
               <span
                 key={i}
@@ -347,18 +473,6 @@ export function AudioWavePlayer({
         我先前把说明行摊成整行贴到最左，它就和时间脱了组——两位判官都指到这处。
       */}
       <div className="flex items-center gap-3">
-        {onSkipPrev && (
-          <button
-            onClick={onSkipPrev}
-            disabled={!ready}
-            aria-label="上一句"
-            title="上一句"
-            className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-[14px] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-            style={{ background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-          >
-            <ChevronsLeft size={18} />
-          </button>
-        )}
         <button
           onClick={togglePlay}
           data-testid="audio-play-toggle"
@@ -376,24 +490,7 @@ export function AudioWavePlayer({
         >
           {playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />}
         </button>
-        {onSkipNext && (
-          <button
-            onClick={onSkipNext}
-            disabled={!ready}
-            aria-label="下一句"
-            title="下一句"
-            className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-[14px] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-            style={{ background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-          >
-            <ChevronsRight size={18} />
-          </button>
-        )}
-
-        {/*
-          有右侧插槽时，时间列退成自然宽度：两边都抢 flex-1 的话，插槽会被压到
-          放不下一行字，内容竖着排（D1 第一版就是这样把当前句挤成了一列单字）。
-        */}
-        <div className={transportAside ? 'flex shrink-0 flex-col' : 'flex min-w-0 flex-1 flex-col'}>
+        <div className="flex min-w-0 flex-1 flex-col">
           {/*
             不再对整行写 whitespace-nowrap：那一笔让这一行**没法收缩**，
             390px 屏上「24:18」被裁成「24:1」、句序整段掉出视口（P1/P2 判分记的正是这处）。
@@ -430,30 +527,7 @@ export function AudioWavePlayer({
             没有它，用户在这一屏唯一能定位的手段是去点波形，而波形上一根条就是十几秒。
           */}
           <div
-            role="slider"
-            aria-label="播放进度"
-            aria-valuemin={0}
-            aria-valuemax={Math.round(duration) || 0}
-            aria-valuenow={Math.round(currentTime) || 0}
-            tabIndex={ready ? 0 : -1}
-            onKeyDown={(e) => {
-              if (!ready || duration <= 0 || !audioRef.current) return;
-              if (e.key === 'ArrowRight') audioRef.current.currentTime = Math.min(duration, currentTime + 5);
-              else if (e.key === 'ArrowLeft') audioRef.current.currentTime = Math.max(0, currentTime - 5);
-              else return;
-              e.preventDefault();
-            }}
-            onPointerDown={(e) => {
-              if (!ready || duration <= 0) return;
-              const track = e.currentTarget;
-              track.setPointerCapture(e.pointerId);
-              seekFromPointer(track, e.clientX);
-            }}
-            onPointerMove={(e) => {
-              if (!ready || duration <= 0) return;
-              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-              seekFromPointer(e.currentTarget, e.clientX);
-            }}
+            {...sliderProps}
             className="mt-1 w-full touch-none py-2"
             style={{ cursor: ready && duration > 0 ? 'pointer' : 'default' }}
           >
@@ -479,8 +553,6 @@ export function AudioWavePlayer({
             <p className="mt-0.5 truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>{caption}</p>
           )}
         </div>
-
-        {transportAside}
 
         {/* 倍速切换 */}
         <button

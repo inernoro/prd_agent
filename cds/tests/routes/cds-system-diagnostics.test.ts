@@ -5,18 +5,20 @@ import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createCdsSystemDiagnosticsRouter } from '../../src/routes/cds-system-diagnostics.js';
+import { recordFullSnapshot, snapshotCallers } from '../../src/services/experience-diagnostics.js';
+import { sseConnectionTrackerMiddleware } from '../../src/services/main-thread-diagnostics.js';
 import { ReleaseCommitRailReader } from '../../src/services/release-commit-rail.js';
 
-async function call(server: http.Server, method: string, urlPath: string, headers: Record<string, string> = {}) {
+async function call(server: http.Server, method: string, urlPath: string, headers: Record<string, string> = {}, body?: unknown) {
   const port = (server.address() as { port: number }).port;
   return new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path: urlPath, method, headers }, (res) => {
       let raw = '';
       res.on('data', (c: Buffer) => { raw += c.toString('utf8'); });
-      res.on('end', () => resolve({ status: res.statusCode || 0, body: raw ? JSON.parse(raw) : {} }));
+      res.on('end', () => resolve({ status: res.statusCode || 0, body: raw && !String(res.headers['content-type']).includes('event-stream') ? JSON.parse(raw) : {} }));
     });
     req.on('error', reject);
-    req.end();
+    req.end(body === undefined ? undefined : JSON.stringify(body));
   });
 }
 
@@ -25,6 +27,15 @@ describe('主线程诊断路由', () => {
 
   beforeAll(async () => {
     const app = express();
+    app.use(express.json());
+    app.use(sseConnectionTrackerMiddleware);
+    app.get('/api/cds-events', (_req, res) => {
+      res.setHeader('content-type', 'text/event-stream');
+      res.flushHeaders();
+      res.write(': open\n\n');
+      res.write('event: snapshot\ndata: {"value":"你好"}\n\n');
+      res.end();
+    });
     // 测试用身份戳：模拟全局 auth 之后挂在 req 上的字段
     app.use((req, _res, next) => {
       if (req.headers['x-test-project-key']) {
@@ -54,6 +65,36 @@ describe('主线程诊断路由', () => {
     expect(res.body).toHaveProperty('process.rssMB');
     expect(res.body).toHaveProperty('host.cores');
     expect(res.body.cpuProfileInFlight).toBe(false);
+  });
+
+  it('把浏览器样本和首个实际事件按随机 ID 对齐，只保留性能字段', async () => {
+    const trace = '1234'.repeat(8);
+    const view = 'abcd'.repeat(8);
+    const sample = { kind: 'stream', stream: 'cds-events', phase: 'frame', trace, view,
+      browserAt: Date.now(), openedMs: 250, firstFrameMs: 6010, parseMs: 18, chars: 13,
+      path: '/private/should-not-appear', payload: 'private-contents' };
+    expect((await call(server, 'GET', `/api/cds-events?_cdsTrace=${trace}`)).status).toBe(200);
+    expect((await call(server, 'POST', '/api/client-performance', { 'content-type': 'application/json' }, sample)).status).toBe(403);
+    expect((await call(server, 'POST', '/api/client-performance',
+      { 'content-type': 'application/json', 'x-test-member': '1' }, sample)).status).toBe(204);
+    const res = await call(server, 'GET', '/api/cds-system/diagnostics/main-thread');
+    const found = res.body.experience as Record<string, unknown>[];
+    expect(found.filter(item => item.trace === trace)).toEqual([
+      expect.objectContaining({ kind: 'stream-server', status: 200, bytes: Buffer.byteLength('event: snapshot\ndata: {"value":"你好"}\n\n') }),
+      expect.objectContaining({ kind: 'stream', view, firstFrameMs: 6010, parseMs: 18 }),
+    ]);
+    expect(JSON.stringify(found)).not.toMatch(/private-contents|should-not-appear|你好/);
+  });
+
+  it('关联全量复制原因与调用位置，移除绝对路径', async () => {
+    const caller = snapshotCallers('Error\n    at MongoSplitStore.save (/secret/server/store.ts:23:1)\n    at StateService.save (file:///home/owner/state.ts:10:2)\n    at trigger (/home/owner/server.js:12:7)');
+    recordFullSnapshot('unscoped-save', 1122.3, caller);
+    const res = await call(server, 'GET', '/api/cds-system/diagnostics/main-thread');
+    expect(res.body.experience).toEqual(expect.arrayContaining([expect.objectContaining({
+      kind: 'state-snapshot', reason: 'unscoped-save', cloneMs: 1122,
+      caller: ['StateService.save state.ts:10:2', 'trigger server.js:12:7'],
+    })]));
+    expect(JSON.stringify(res.body.experience)).not.toContain('/home/');
   });
 
   it('项目级 Key 不能读也不能采样', async () => {
@@ -118,7 +159,8 @@ describe('主线程诊断接线', () => {
     ['server.ts', [
       "'sse.state.broadcast'",
       'app.use(sseConnectionTrackerMiddleware);',
-      "app.use('/api', createCdsSystemDiagnosticsRouter());",
+      "app.use('/api', createCdsSystemDiagnosticsRouter(archive && {",
+      "'GET /cds-system/diagnostics/browser-evidence'",
       "'GET /cds-system/diagnostics/main-thread'",
       "'POST /cds-system/diagnostics/cpu-profile'",
     ]],
@@ -135,5 +177,69 @@ describe('主线程诊断接线', () => {
     const labelled = (text.match(/await this\.syncCollection\(\{\n\s+label: '/g) || []).length;
     expect(calls).toBeGreaterThan(0);
     expect(labelled).toBe(calls);
+  });
+});
+
+describe('正式浏览器样本收据', () => {
+  const path = '/api/cds-system/diagnostics/browser-evidence';
+  const old = 'a'.repeat(40), current = 'b'.repeat(40);
+  const id = 'c'.repeat(32);
+  const event = { id, clientBuild: old, source: 'automation', secret: 'unwanted', sample: {
+    kind: 'page', phase: 'ready', route: 'branches', visitId: 'd'.repeat(32), view: 'e'.repeat(32),
+    elapsedMs: 314, browserAt: Date.now(), from: 'route', path: '/private', resources: [
+      { resource: 'branches', startMs: 12, endMs: 200, bytes: 500, query: 'private' },
+    ],
+  } };
+  let server: http.Server;
+  const stored: Awaited<ReturnType<import('../../src/services/experience-archive.js').ExperienceArchive['read']>>['rows'] = [];
+  const post = (events: unknown[], role = 'member') => call(server, 'POST', '/api/client-performance',
+    { 'content-type': 'application/json', role }, { events });
+
+  beforeAll(async () => {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _, next) => {
+      const role = req.headers.role;
+      if (role === 'project') Object.assign(req, { cdsProjectKey: { projectId: 'p' } });
+      if (role === 'member' || role === 'owner') Object.assign(req, {
+        cdsUser: { id: 'user', isSystemOwner: role === 'owner' }, cdsSession: { id: 'session' },
+      });
+      next();
+    });
+    app.use('/api', createCdsSystemDiagnosticsRouter({
+      currentBuild: async () => current,
+      store: {
+        append: async (events, receivedBuild) => {
+          if (events.some(e => e.id === '0'.repeat(32))) throw new Error('private storage error');
+          stored.push(...events.map(e => ({ ...e, receivedBuild, receivedAt: Date.now() })));
+          return events.map(e => e.id);
+        },
+        read: async () => ({ rows: stored }),
+      },
+    }));
+    server = app.listen(0, '127.0.0.1');
+    await new Promise<void>(resolve => server.once('listening', resolve));
+  });
+  afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
+
+  it('仅系统所有者可回读，旧标签和接收版本分列，拒绝项不阻塞其他样本', async () => {
+    const rejected = 'f'.repeat(32);
+    expect((await post([event, { ...event, id: rejected, sample: { ...event.sample, route: 'unwanted' } }])).body)
+      .toEqual({ acknowledged: [id], rejected: [rejected] });
+    for (const role of ['project', 'member', 'unknown']) {
+      expect((await call(server, 'GET', path, { role })).status).toBe(403);
+    }
+    const response = await call(server, 'GET', path, { role: 'owner' });
+    expect(response.body.rows).toEqual([expect.objectContaining({ id, clientBuild: old, receivedBuild: current })]);
+    expect(JSON.stringify(response.body.rows)).not.toMatch(/private|unwanted|secret|session|user/);
+  });
+
+  it('拒绝未授权、超长批次和重复编号，存储不可用绝不回执', async () => {
+    expect((await post([event], 'project')).status).toBe(403);
+    expect((await post([event, event])).status).toBe(400);
+    expect((await post(Array(13).fill(event))).status).toBe(400);
+    expect(await post([{ ...event, id: '0'.repeat(32) }])).toEqual({
+      status: 503, body: { error: 'archive_unavailable' },
+    });
   });
 });

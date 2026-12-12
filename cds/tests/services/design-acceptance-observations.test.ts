@@ -4,11 +4,10 @@ import { designVisualBreakdown } from '../../src/shared/design-methods.js';
 import { designVisualRowForSlot } from '../../src/shared/design-visual.js';
 import type { DesignRule, DesignRun, DesignScreen, DesignVersion } from '../../src/shared/design-workspace.js';
 
-const phoneLayout: Parameters<typeof observeDesignRules>[1] = {
+const phoneLayout: Parameters<typeof compareDesignObservations>[1] = {
   layers: [], tabControls: [], headerAlignment: null, width: 375, content: 375, vertical: 1, clippedControls: 0, textControls: 5,
   height: 812, scrollHeight: 812, raw: { markdown: 0, html: 0, json: 0, credential: 0 },
-  frame: null, title: null, currentStep: false, stepNumber: 0,
-  causes: [], hero: false, methods: 0, overviewIssues: [], compare: [], feedback: [], columns: 1, frameworkColumns: 1, clippedCards: 0,
+
 };
 const library: DesignRule = {
   id: 'A-46', rule: '手机设计库使用两列稿件', expected: '框架单列，稿件两列。检查：docOverflow ≤ 0、overflowCount = 0',
@@ -17,15 +16,19 @@ const library: DesignRule = {
 };
 
 describe('program verification of declared layout rules', () => {
-  it('detects a one-column library even when the document fits', () => {
-    expect(observeDesignRules([library], phoneLayout)['A-46'].status).toBe('failed');
-    expect(observeDesignRules([library], { ...phoneLayout, columns: 2 })['A-46'].status).toBe('unverified');
+  it.each([
+    ['A-03', 'dsn-preview'], ['A-26', 'dsn-long'], ['A-34', 'dsn-diff-base'],
+    ['A-39', 'dsn-delivery-thread'], ['A-46', 'design-m'], ['A-64', 'dsn-accept'], ['A-72', 'dsn-open-m'],
+  ])('does not score %s on %s without an explicit probe', (id, screenId) => {
+    const result = observeDesignRules([{ ...library, id, screenId, probe: undefined }], phoneLayout);
+    expect(result[id].status).toBe('unverified');
   });
 
   it('does not pass a compound rule based on document width alone', () => {
-    const rule = { ...library, id: 'A-13', screenId: 'dsn-delivery-m' };
-    expect(observeDesignRules([rule], phoneLayout)['A-13'].status).toBe('unverified');
-    expect(observeDesignRules([rule], { ...phoneLayout, content: 385 })['A-13'].status).toBe('failed');
+    for (const rule of [library, { ...library, id: 'A-13', screenId: 'dsn-delivery-m' }]) {
+      expect(observeDesignRules([rule], phoneLayout)[rule.id].status).toBe('unverified');
+      expect(observeDesignRules([rule], { ...phoneLayout, content: 385 })[rule.id].status).toBe('failed');
+    }
   });
 
   it('passes a rule that declares document width as its whole check', () => {

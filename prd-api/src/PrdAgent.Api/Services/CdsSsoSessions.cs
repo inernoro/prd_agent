@@ -11,9 +11,17 @@ namespace PrdAgent.Api.Services;
 
 public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client, MongoDbContext db, IDataProtectionProvider protection)
 {
+    internal enum BindingResult
+    {
+        Linked,
+        AuthorizationExpired,
+        AccountConflict
+    }
+
     private const string SessionPrefix = "cds-";
     internal static readonly TimeSpan RedeemLifetime = TimeSpan.FromMinutes(1);
     private readonly IMongoCollection<CdsSsoSession> _sessions = db.CdsSsoSessions;
+    private readonly IMongoCollection<CdsSsoAccountBinding> _bindings = db.CdsSsoAccountBindings;
     private readonly IDataProtector _protector = protection.CreateProtector("MAP.CdsSso.Session.v1", settings.Scope);
 
     internal static bool IsDelegated(string? sessionKey) => sessionKey?.StartsWith(SessionPrefix, StringComparison.Ordinal) == true;
@@ -38,6 +46,14 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
         }
     }
 
+    internal async Task<CdsSsoDelegation?> ReadPendingAsync(string sessionKey, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var id = SessionId(sessionKey);
+        return Read(await _sessions.Find(x => x.Id == id && !x.Redeemed && x.RedeemBy > now && x.ExpiresAt > now)
+            .FirstOrDefaultAsync(ct));
+    }
+
     internal async Task<CdsSsoDelegation?> RedeemAsync(string sessionKey, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
@@ -53,7 +69,7 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
         var now = DateTime.UtcNow;
         var id = SessionId(sessionKey);
         var delegation = Read(await _sessions.Find(x => x.Id == id && x.Redeemed && x.ExpiresAt > now).FirstOrDefaultAsync(ct));
-        if (delegation is null || delegation.LocalAccount != userId) return false;
+        if (delegation is null || delegation.BindingSession is not null || delegation.LocalAccount != userId) return false;
 
         var user = await FindLoginUserAsync(userId, ct);
         if (user is not null && user.Role.ToString() == role && await IsAuthorizedAsync(delegation, ct)) return true;
@@ -64,10 +80,102 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
 
     internal async Task<bool> IsAuthorizedAsync(CdsSsoDelegation delegation, CancellationToken ct)
     {
-        if (delegation.ExpiresAt <= DateTime.UtcNow || settings.LocalAccount(delegation.Subject) != delegation.LocalAccount) return false;
+        if (delegation.ExpiresAt <= DateTime.UtcNow
+            || !await IsAccountBoundAsync(delegation.Subject, delegation.LocalAccount, ct)) return false;
+        return await HasValidAuthorizationAsync(delegation, ct);
+    }
+
+    internal async Task<string?> ResolveLocalAccountAsync(string subject, CancellationToken ct)
+    {
+        var configured = settings.LocalAccount(subject);
+        if (configured is not null) return configured;
+        var binding = await FindBindingAsync(subject, ct);
+        return binding is null ? null : binding.PreferredAccount ?? binding.LocalAccount;
+    }
+
+    private Task<CdsSsoAccountBinding> FindBindingAsync(string subject, CancellationToken ct)
+    {
+        var id = BindingId(subject);
+        return _bindings.Find(x => x.Id == id).FirstOrDefaultAsync(ct);
+    }
+
+    internal async Task<IReadOnlyList<string>> BoundAccountsAsync(string subject, CancellationToken ct)
+    {
+        var configured = settings.LocalAccount(subject);
+        if (configured is not null) return [configured];
+        var binding = await FindBindingAsync(subject, ct);
+        return binding is null ? [] : [binding.LocalAccount, .. binding.AdditionalAccounts];
+    }
+
+    internal async Task<IReadOnlyList<User>> BoundLoginUsersAsync(string subject, CancellationToken ct)
+    {
+        var users = new List<User>();
+        foreach (var account in await BoundAccountsAsync(subject, ct))
+        {
+            if (await FindLoginUserAsync(account, ct) is { } user) users.Add(user);
+        }
+        return users;
+    }
+
+    private async Task<bool> IsAccountBoundAsync(string subject, string localAccount, CancellationToken ct)
+        => (await BoundAccountsAsync(subject, ct)).Contains(localAccount, StringComparer.Ordinal);
+
+    internal async Task RememberAccountAsync(string subject, string localAccount, CancellationToken ct)
+    {
+        if (settings.LocalAccount(subject) is not null) return;
+        var id = BindingId(subject);
+        var filter = Builders<CdsSsoAccountBinding>.Filter.Eq(x => x.Id, id)
+            & (Builders<CdsSsoAccountBinding>.Filter.Eq(x => x.LocalAccount, localAccount)
+                | Builders<CdsSsoAccountBinding>.Filter.AnyEq(x => x.AdditionalAccounts, localAccount));
+        await _bindings.UpdateOneAsync(filter, Builders<CdsSsoAccountBinding>.Update.Set(x => x.PreferredAccount, localAccount),
+            cancellationToken: ct);
+    }
+
+    internal async Task<BindingResult> BindAsync(CdsSsoDelegation delegation, CancellationToken ct)
+    {
+        if (delegation.ExpiresAt <= DateTime.UtcNow || !await HasValidAuthorizationAsync(delegation, ct))
+            return BindingResult.AuthorizationExpired;
+        var configured = settings.LocalAccount(delegation.Subject);
+        if (configured is not null)
+            return configured == delegation.LocalAccount ? BindingResult.Linked : BindingResult.AccountConflict;
+
+        var id = BindingId(delegation.Subject);
+        try
+        {
+            await _bindings.InsertOneAsync(new CdsSsoAccountBinding
+            {
+                Id = id, Scope = ScopeId(settings.Scope), LocalAccount = delegation.LocalAccount
+            }, cancellationToken: ct);
+            return BindingResult.Linked;
+        }
+        catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
+        {
+            var updated = await _bindings.UpdateOneAsync(x => x.Id == id && x.LocalAccount != delegation.LocalAccount,
+                Builders<CdsSsoAccountBinding>.Update.AddToSet(x => x.AdditionalAccounts, delegation.LocalAccount), cancellationToken: ct);
+            if (updated.MatchedCount > 0 || await IsAccountBoundAsync(delegation.Subject, delegation.LocalAccount, ct))
+                return BindingResult.Linked;
+            return BindingResult.AccountConflict;
+        }
+    }
+
+    internal async Task<bool> HasBindingAsync(string userId, CancellationToken ct)
+    {
+        if (settings.HasLocalAccount(userId)) return true;
+        var scope = ScopeId(settings.Scope);
+        var filter = Builders<CdsSsoAccountBinding>.Filter.Eq(x => x.Scope, scope)
+            & (Builders<CdsSsoAccountBinding>.Filter.Eq(x => x.LocalAccount, userId)
+                | Builders<CdsSsoAccountBinding>.Filter.AnyEq(x => x.AdditionalAccounts, userId));
+        return await _bindings.Find(filter).AnyAsync(ct);
+    }
+
+    internal async Task<bool> HasValidAuthorizationAsync(CdsSsoDelegation delegation, CancellationToken ct)
+    {
         var identity = await client.GetIdentityAsync(delegation.AccessToken, ct);
         return identity?.Subject == delegation.Subject;
     }
+
+    private string BindingId(string subject) => ScopeId($"{settings.Scope}|{subject}");
+    private static string ScopeId(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     internal async Task<User?> FindLoginUserAsync(string localAccount, CancellationToken ct)
     {

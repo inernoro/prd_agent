@@ -1,8 +1,11 @@
 import type { designAcceptancePolicy } from './design-acceptance-standard.mjs';
+import type { DesignActivityRow, DesignControlView, DesignShipping } from './design-control.js';
 import type { designHandoffPolicy, DesignHandoffPlan, DesignHandoffState } from './design-handoff.js';
 import type { DesignAcceptancePlan, DesignCoverageRecord, DesignDimension, DesignFlow, DesignKnownIssue, DesignMethodId, DesignMethodSettings, DesignRegression, DesignSmoke } from './design-methods.js';
 import type { DesignVisualRow } from './design-visual.js';
 import type { DesignVerdict, DesignCellStatus } from '../services/design-acceptance.js';
+import type { DesignQuestion, DesignQuestionWay } from './design-questions.js';
+import type { AcceptanceJudgeType } from '../acceptance-types.js';
 
 export const designSlots = ['desktop-light', 'desktop-dark', 'phone-light', 'phone-dark'] as const;
 export type DesignSlot = typeof designSlots[number];
@@ -96,9 +99,22 @@ export type DesignVideoChapter = { method: DesignMethodId; title: string; start:
 export type DesignVideo = { page: 'accept'; file: string; artifactId: string; title: string; chapters: DesignVideoChapter[] };
 export const designFeedbackCategories = ['reuse', 'implementation', 'gap', 'constraint', 'acceptance'] as const;
 export type DesignFeedbackCategory = typeof designFeedbackCategories[number];
-type DesignFeedbackAuthor = { id: string; label: string };
+export type DesignAuthor = { id: string; label: string; kind?: 'person' | 'design-agent' | 'impl-agent' | 'agent' };
+export type DesignFeedbackStage = 'raised' | 'working' | 'review' | 'returned' | 'done';
+export type DesignFeedbackAction = 'take' | 'deliver' | 'confirm' | 'return' | 'verify' | 'reassign' | 'timeout' | 'assign';
+export type DesignFeedbackSeat = 'raiser' | 'handler' | 'confirmer';
+export type DesignFeedbackTurn = { no: number; round: number; seat: DesignFeedbackSeat; at: string; start?: { by: DesignAuthor; at: string } };
+export type DesignFeedbackProof = { runId: string; screenId: string; slot: DesignSlot; imageId: string; commit: string };
+export type DesignFeedbackMessage = { kind: 'answer'; lead: string; items: string[] }
+  | { kind: 'propose'; lead: string; conclusion: string; scope: string }
+  | { kind: 'evidence'; lead: string; runId: string; commit: string }
+  | { kind: 'confirm'; lead: string };
+export type DesignFeedbackTransition = { action: DesignFeedbackAction; body: string; author: DesignAuthor; at: string; proof?: DesignFeedbackProof;
+  turn?: number; round?: number; seat?: DesignFeedbackSeat; next?: DesignFeedbackSeat; since?: string };
+export type DesignInboxItem = { designId: string; feedbackId: string; version: number; title: string;
+  stage: DesignFeedbackStage; stageAt: string; owed: number; stalledDays: number; turn?: number; overdue?: boolean; dueAt?: string };
 export type DesignFeedbackAttachment = {
-  id: string; title: string; size: number; sha256: string; author: DesignFeedbackAuthor; at: string;
+  id: string; title: string; size: number; sha256: string; author: DesignAuthor; at: string;
   version?: number; screenId?: string; slot?: DesignSlot;
 };
 export type DesignFeedback = {
@@ -109,13 +125,19 @@ export type DesignFeedback = {
   title: string;
   body: string;
   evidence: string[];
-  author: DesignFeedbackAuthor;
+  author: DesignAuthor;
   createdAt: string;
   status: 'open' | 'responded' | 'closed';
+  handler?: DesignAuthor;
+  confirmer?: DesignAuthor;
+  stage?: DesignFeedbackStage;
+  stageAt?: string;
+  transitions?: DesignFeedbackTransition[];
+  turn?: DesignFeedbackTurn;
   filePath?: string;
   attachments?: DesignFeedbackAttachment[];
-  replies: Array<{ body: string; revision?: number; author: DesignFeedbackAuthor; at: string; supplement?: true }>;
-  decisions: Array<{ decision: 'close' | 'reopen'; body: string; author: DesignFeedbackAuthor; at: string }>;
+  replies: Array<{ body: string; revision?: number; author: DesignAuthor; at: string; supplement?: true; message?: DesignFeedbackMessage }>;
+  decisions: Array<{ decision: 'close' | 'reopen'; body: string; author: DesignAuthor; at: string }>;
 };
 
 export type DesignModuleRef = { systemId: string; moduleId: string };
@@ -126,6 +148,15 @@ export type DesignSystem = {
 };
 
 export type DesignCover = { id: string; sha256: string; screenId: string; theme: DesignTheme };
+export type DesignHighlightSource = { kind: 'feedback' | 'comment'; id: string }
+  | { kind: 'said'; at: string; by: string; quote: string; excerpt?: boolean };
+export type DesignHighlights = {
+  why: string;
+  changes: Array<{ kind: 'add' | 'improve' | 'remove'; text: string; screens: string[] }>;
+  newScreens: string[];
+  sources: DesignHighlightSource[];
+  late?: boolean;
+};
 
 export type DesignVersion = {
   version: number; title: string; sourceCommit: string; sha256: string; prototypeId: string; createdAt: string;
@@ -137,8 +168,12 @@ export type DesignVersion = {
   group?: string; scope?: DesignScope; tags: string[]; decisionIds: string[]; resolves: Record<string, string>;
   renders?: Record<string, Partial<Record<DesignTheme, { id: string; sha256: string }>>>;
   cover?: DesignCover;
+  /** 同一屏的深色封面；只有这一屏声明了深浅两套时才有。 */
+  coverDark?: DesignCover;
   handoffPlan?: DesignHandoffPlan;
   handoff?: DesignHandoffState;
+  /** 由模型写、但出稿时没有凭据、还没用真实模型跑过的内容。补齐前不能开始实施。 */
+  modelGaps?: string[];
   demo?: DesignDemoStep[];
   goals?: DesignGoal[];
   demoData?: DesignDemoData;
@@ -148,6 +183,12 @@ export type DesignVersion = {
   evidenceProtocol?: 'program-v1';
   risks?: DesignCoverageRecord[];
   delivery?: DesignDelivery;
+  highlights?: DesignHighlights;
+  highlightsHistory?: Record<number, DesignHighlights>;
+  highlightScreenNames?: Record<string, string>;
+  ways?: Array<{ id: string; version: number }>;
+  waysOff?: Array<{ id: string; reason: string }>;
+  roundPreview?: { total: number; fromVersion: number; proposedReuse: number; byWay: Record<string, number>; changedScreens?: string[] };
 };
 
 export function designAcceptanceTarget(version: DesignVersion, rule: DesignRule, slot: DesignSlot): DesignScreen | undefined {
@@ -159,13 +200,22 @@ export function designAcceptanceTarget(version: DesignVersion, rule: DesignRule,
 }
 export type DesignComment = {
   id: string; version: number; screenId: string; body: string; x: number; y: number; createdAt: string;
-  author: { id: string; label: string }; closed: boolean;
-  replies: Array<{ body: string; createdAt: string; author: { id: string; label: string } }>;
-  reviews: Array<{ version: number; decision: 'resolved' | 'rejected'; body: string; by: string; at: string }>;
+  author: DesignAuthor; closed: boolean;
+  replies: Array<{ body: string; createdAt: string; author: DesignAuthor; message?: DesignFeedbackMessage }>;
+  reviews: Array<{ version: number; decision: 'resolved' | 'rejected'; body: string; by: string; at: string; author?: DesignAuthor }>;
 };
+export const designSmokeLimits = { browser: 3000, isolated: 6000 } as const;
+export type DesignSmokeEnvironment = keyof typeof designSmokeLimits;
+export const designSmokeFailures = {
+  script: '实现页面加载时发生脚本错误',
+  content: '实现页面未在进入时限内显示主要内容',
+} as const;
+export type DesignSmokeFailure = keyof typeof designSmokeFailures;
+
 export type DesignCell = DesignCaptureProvenance & {
   itemId: string; slot: DesignSlot; status: DesignCellStatus; actual: string; imageId?: string; recordedBy?: string;
-  debtId?: string; measured?: { width: number; height: number; theme: DesignTheme; path: string };
+  debtId?: string; programProbe?: NonNullable<DesignRule['probe']>['type'];
+  measured?: { width: number; height: number; theme: DesignTheme; path: string };
 };
 export type DesignProgramEvidence = DesignCaptureProvenance & {
   commit: string;
@@ -173,6 +223,7 @@ export type DesignProgramEvidence = DesignCaptureProvenance & {
   digest: string;
   by: string;
   at: string;
+  ruleObservations?: 'declared';
   review?: { by: string; at: string; matched: boolean; digest: string; fixtureDigest: string };
 };
 
@@ -190,16 +241,25 @@ export function designDemoImplementationPath(screen: DesignScreen): string | und
   return screen.route.startsWith('#/design?') ? screen.route.slice(1) : undefined;
 }
 
+export function isDesignRecordDelivery(params: URLSearchParams, hash = ''): boolean {
+  const tab = params.get('tab');
+  if (tab === 'log') return params.get('log') === 'delivery';
+  return tab === 'delivery' && params.get('part') !== 'checks'
+    && (params.get('full') === 'delivery' || params.has('part') || params.has('fb') || params.has('file') || hash.startsWith('#dw-'));
+}
+
 export type DesignRun = {
+  taskId?: string;
   id: string; version: number; pullRequest?: number; target?: 'installed'; commit: string; createdAt: string;
   cells: DesignCell[]; verdict: DesignVerdict; previewUrl: string;
   visual?: Record<`${string}/${DesignSlot}`, DesignVisualRow>;
   programEvidence?: Partial<Record<`${string}/${DesignSlot}`, DesignProgramEvidence>>;
+  programCases?: Record<string, { actual: string; passed: boolean; artifactId: string; source: string; fixtureDigest: string }>;
   flows?: DesignFlow[];
   smoke?: DesignSmoke[];
   coverage?: Partial<Record<DesignDimension, DesignCoverageRecord>>;
   regress?: Record<string, DesignRegression>;
-  enabledMethods?: DesignMethodId[];
+  enabledMethods?: string[];
   methodSettings?: DesignMethodSettings;
   upgradeId?: string;
   signed?: { by: string; at: string; verdict: 'passed' | 'conditional' };
@@ -222,6 +282,7 @@ export type DesignReviewNotice = {
 export type DesignUpgrade = {
   id: string; fromVersion?: number; targetVersion: number; startedAt: string; startedBy: string;
   status: 'active' | 'completed' | 'cancelled'; completedAt?: string; signoffRunId?: string; reason?: string;
+  replaces?: { id: string; targetVersion: number };
 };
 export type DesignVersionGap = { direction: 'behind' | 'ahead' | 'aligned'; count: number };
 
@@ -244,8 +305,15 @@ export type DesignEntry = {
   generatedRenders?: Record<number, NonNullable<DesignVersion['renders']>>;
   implementedVersion?: number;
   versionGap?: DesignVersionGap;
+  control?: DesignControlView;
+  /** 内容投影用独立的控制视图读取上线状态和活动记录。 */
+  controlDetailsDeferred?: true;
+  /** 只在读单份稿件时给出。 */
+  shipping?: DesignShipping;
+  activity?: DesignActivityRow[];
   upgrade?: DesignUpgrade;
-  enabledMethods?: Record<number, DesignMethodId[]>;
+  enabledMethods?: Record<number, string[]>;
+  versionQuestions?: Record<number, DesignQuestion[]>;
   methodSettings?: Record<number, DesignMethodSettings>;
   knownIssues?: DesignKnownIssue[];
   librarySummary?: {
@@ -296,11 +364,12 @@ export type DesignRequirement = {
   designKey: string; planId: string; planVersion: number; proposalId: string;
   title: string; requirements: string; sharedAt: string;
   scope?: DesignScope; owner?: DesignReviewer; assignee?: DesignReviewer;
-  replies?: Array<{ id: string; author: DesignFeedbackAuthor; body: string; at: string; planVersion: number }>;
+  replies?: Array<{ id: string; author: DesignAuthor; body: string; at: string; planVersion: number }>;
 };
 export type DesignIntake = {
   acceptancePolicy?: typeof designAcceptancePolicy;
   handoffPolicy?: typeof designHandoffPolicy;
+  handoffCaseLimit?: number;
   protocolVersion: 1;
   projectId: string;
   permissions: { write: boolean; feedback?: boolean; frameworkPublish?: boolean; implementation?: boolean };
@@ -317,7 +386,7 @@ export type DesignIntake = {
   }>;
   frameworks: Array<{ id: string; title: string; latestVersion: number; adoptedVersion?: number }>;
 };
-export type DesignReadMark = { version: number; feedbackAt?: string };
+export type DesignReadMark = { version: number; feedbackAt?: string; recordAt?: string };
 export type DesignViewerState = {
   firstVisitAt?: string; lastVisitAt?: string;
   designs: Record<string, DesignReadMark>;
@@ -327,10 +396,21 @@ export type DesignViewerState = {
 export function latestDesignFeedbackAt(entry: DesignEntry): string {
   let latest = '';
   for (const item of entry.feedback ?? []) {
-    for (const at of [item.createdAt, item.replies.at(-1)?.at, item.decisions.at(-1)?.at, item.attachments?.at(-1)?.at]) {
+    for (const at of [item.createdAt, item.replies.at(-1)?.at, item.decisions.at(-1)?.at, item.attachments?.at(-1)?.at, item.stageAt]) {
       if (at && at > latest) latest = at;
     }
   }
+  return latest;
+}
+
+export function latestDesignRecordAt(entry: DesignEntry): string {
+  let latest = latestDesignFeedbackAt(entry);
+  for (const item of entry.comments) {
+    for (const at of [item.createdAt, item.replies.at(-1)?.createdAt, item.reviews.at(-1)?.at]) {
+      if (at && at > latest) latest = at;
+    }
+  }
+  for (const version of entry.versions) if (version.createdAt > latest && Object.keys(version.resolves).length) latest = version.createdAt;
   return latest;
 }
 
@@ -342,11 +422,13 @@ export type DesignThumbnailStatus = {
 };
 
 export type DesignWorkspace = {
+  ways?: DesignQuestionWay[];
+  judgeTypes?: AcceptanceJudgeType[];
   projectId: string; designs: DesignEntry[]; frameworks: DesignFramework[];
   coverPending?: boolean;
   requirements?: DesignRequirement[];
   systems?: DesignSystem[];
   viewer?: DesignViewerState;
-  permissions: { write: boolean; feedback?: boolean; feedbackSupplement?: boolean; frameworkPublish?: boolean; handoffCheck?: boolean; visual?: boolean; review: boolean; sign?: boolean;
+  permissions: { write: boolean; feedback?: boolean; feedbackSupplement?: boolean; frameworkPublish?: boolean; handoffCheck?: boolean; visual?: boolean; review: boolean; sign?: boolean; human?: boolean;
     installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string };
 };

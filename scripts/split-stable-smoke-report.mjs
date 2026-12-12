@@ -72,7 +72,7 @@ export function supervisorReportErrors(markdown) {
   const forbidden = [
     /```/,
     /(?:^|[\s`])(?:node|python3|curl|pnpm|dotnet|git)\s+/im,
-    /(?:prd-api|prd-admin|prd-desktop|e2e|scripts)\//,
+    /(?:prd-api|prd-admin|e2e|scripts)\//,
   ];
   if (!markdown.includes('## 主管验收总览')) errors.push('缺少主管验收总览');
   if (!markdown.includes('## 业务功能线与面包屑')) errors.push('缺少业务功能线与面包屑');

@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
-  buildOverview, buildTimeline, computeHealth, countdownTo, formatClock, formatDuration,
-  groupJobs, groupKeyOf, taskHealthTone, msUntil, startOfNextDay, startOfToday,
+  buildTimeline, computeHealth, countdownTo, formatClock, formatDuration,
+  groupJobs, groupKeyOf, intervalLabel, markUnrecovered, scheduleLabel, taskHealthTone, msUntil, startOfNextDay, startOfToday,
 } from '../../web/src/lib/task-schedule-view.js';
 import type { ScheduledJob, ScheduledJobRun } from '../../web/src/types/task-schedule.js';
 
 /*
- * 任务调度页第一屏的结论句、24 小时轴的位置换算、健康度的成功率与 P50，
+ * 任务中心的分组、24 小时轴的位置换算、健康度的成功率与 P50，
  * 全是算术：写错了页面照样渲染、类型照样过，只有断言能抓住。
  */
 
@@ -34,7 +34,7 @@ const run = (over: Partial<ScheduledJobRun> & { id: string; jobId: string }): Sc
 describe('倒计时与耗时格式', () => {
   it('倒计时按秒走，超过一天换量纲而不是给 743:12:05', () => {
     expect(countdownTo('2026-08-31T14:30:10.000Z', NOW)).toBe('00:00:10');
-    expect(countdownTo('2026-08-31T15:31:05.000Z', NOW)).toBe('01:01:05');
+    expect(countdownTo('2026-08-31T15:31:05.000Z', NOW)).toBe('1 小时 1 分');
     // 已经过去的时刻不给负数
     expect(countdownTo('2026-08-31T14:00:00.000Z', NOW)).toBe('00:00:00');
     expect(countdownTo('2026-09-03T14:30:00.000Z', NOW)).toBe('3 天后');
@@ -120,69 +120,33 @@ describe('健康度', () => {
   });
 });
 
-describe('结论条', () => {
-  it('有任务自动停用时给出停用数，并把统计分成功 / 失败 / 跳过三档', () => {
-    const jobs = [
-      job({ id: 'a', consecutiveFailureCount: 3, autoDisabledReason: '连续 3 次失败', enabled: false }),
-      job({ id: 'b', consecutiveFailureCount: 2 }),
-      job({ id: 'c', nextRunAt: '2026-08-31T14:35:00.000Z' }),
-    ];
-    const runs = [
-      run({ id: 'r1', jobId: 'c', status: 'success', queuedAt: '2026-08-31T09:00:00.000Z' }),
-      run({ id: 'r2', jobId: 'a', status: 'failed', queuedAt: '2026-08-31T09:10:00.000Z' }),
-      run({ id: 'r3', jobId: 'b', status: 'skipped', queuedAt: '2026-08-31T09:20:00.000Z' }),
-    ];
-    const overview = buildOverview(jobs, runs, NOW);
-    expect(overview.tone).toBe('bad');
-    expect(overview.headline).toContain('2 个任务连续失败');
-    expect(overview.headline).toContain('1 个已被自动停用');
-    const byLabel = Object.fromEntries(overview.stats.map((s) => [s.label, s.value]));
-    expect(byLabel['成功']).toBe('1');
-    expect(byLabel['失败']).toBe('1');
-    expect(byLabel['跳过']).toBe('1');
-    // 停用的任务不该被当成「下一次触发」
-    expect(overview.nextName).toBe('c');
+describe('没恢复的失败', () => {
+  const failed = run({ id: 'r1', jobId: 'a', status: 'failed', queuedAt: '2026-08-31T09:00:00.000Z' });
+  const skipped = run({ id: 'r2', jobId: 'a', status: 'skipped', queuedAt: '2026-08-31T10:00:00.000Z' });
+  const success = run({ id: 'r3', jobId: 'a', status: 'success', queuedAt: '2026-08-31T11:00:00.000Z' });
+  const group = (runs: ScheduledJobRun[], over: Partial<ScheduledJob> = {}) => groupKeyOf(markUnrecovered([job({ id: 'a', ...over })], runs, NOW)[0], NOW);
+
+  // 后端对「跳过」也清零连续失败计数，只看那个计数会把没修好的任务当成恢复。
+  it('失败之后只有跳过，仍要处理；成功跑过一次才算恢复', () => {
+    expect(group([failed, skipped])).toBe('attention');
+    expect(group([failed, skipped, success])).toBe('normal');
+    expect(group([{ ...success, queuedAt: '2026-08-31T08:00:00.000Z' }, failed])).toBe('attention');
   });
 
-  it('一个任务都没有时不硬凑判断句', () => {
-    const overview = buildOverview([], [], NOW);
-    expect(overview.tone).toBe('ok');
-    expect(overview.headline).toContain('还没有定时任务');
-    expect(overview.nextCountdown).toBe('—');
+  it('定时失败不能靠手动补跑抹掉；人停用的任务不再提醒；别的任务不受影响', () => {
+    expect(group([failed, { ...success, trigger: 'manual' }])).toBe('attention');
+    expect(group([failed], { enabled: false })).toBe('paused');
+    expect(group([{ ...failed, jobId: 'deleted' }])).toBe('normal');
+  });
+});
+
+describe('触发条件', () => {
+  it('推送触发写明分支，不当成每天定时', () => {
+    expect(scheduleLabel(job({ id: 'p', schedule: { type: 'push', event: 'push', branchPattern: 'main' } }))).toContain('推送 main');
   });
 
-  it('全绿时报「接下来 6 小时触发几次」，且只数 6 小时窗口内的', () => {
-    const jobs = [job({
-      id: 'ok',
-      nextRunAt: '2026-08-31T15:00:00.000Z',
-      nextRuns: [
-        '2026-08-31T15:00:00.000Z', // 窗口内
-        '2026-08-31T19:00:00.000Z', // 窗口内（4.5h）
-        '2026-08-31T23:00:00.000Z', // 窗口外（8.5h）
-        '2026-08-31T13:00:00.000Z', // 已过去
-      ],
-    })];
-    const overview = buildOverview(jobs, [], NOW);
-    expect(overview.tone).toBe('ok');
-    const byLabel = Object.fromEntries(overview.stats.map((s) => [s.label, s.value]));
-    expect(byLabel['接下来 6H']).toBe('2');
-  });
-
-  /*
-   * Codex #1471 P2（第二十一轮）。跳过的成因不止一种：上一轮未结束、发布目标忙、
-   * 版本没变、等审批、任务已停用。结论条此前一律写成「因上一轮未结束」——给的是
-   * 一个错的诊断和错的下一步。在跳过原因结构化落地之前只报事实、不报成因。
-   * 红绿闭环：把成因写回句子里，本用例红。
-   */
-  it('结论条不给跳过编一个成因', () => {
-    const jobs = [job({ id: 'a' })];
-    const runs = [
-      run({ id: 'r1', jobId: 'a', status: 'success', queuedAt: '2026-08-31T09:00:00.000Z' }),
-      run({ id: 'r2', jobId: 'a', status: 'skipped', queuedAt: '2026-08-31T10:00:00.000Z', durationMs: 0 }),
-    ];
-    const overview = buildOverview(jobs, runs, NOW);
-    expect(overview.detail, '还在给跳过编成因').not.toContain('上一轮未结束');
-    expect(overview.detail).toContain('1 次跳过');
+  it('整小时和整天用大单位', () => {
+    expect([10, 60, 360, 1440, 2880, 90].map(intervalLabel)).toEqual(['每 10 分钟', '每 1 小时', '每 6 小时', '每天', '每 2 天', '每 90 分钟']);
   });
 });
 
@@ -406,7 +370,7 @@ describe('任务分组', () => {
    * 红绿闭环：去掉 `delta < 0 → attention` 那一支，本用例报
    * `expected 'soon' to be 'attention'`。
    */
-  it('已过点还没跑的任务归「需要注意」，不是「即将触发」', () => {
+  it('已过点还没跑的任务归「需处理」，不是「即将触发」', () => {
     const jobs = [
       j('overdue', { nextRunAt: '2026-08-31T14:00:00.000Z' }),  // NOW 是 14:30，已过点 30 分钟
       j('soon', { nextRunAt: '2026-08-31T15:00:00.000Z' }),     // 30 分钟后
@@ -416,182 +380,13 @@ describe('任务分组', () => {
     expect(g.attention.map((x) => x.id)).toEqual(['overdue']);
     expect(g.soon.map((x) => x.id)).toEqual(['soon']);
     expect(g.normal.map((x) => x.id)).toEqual(['later']);
-    // 停用 / 连续失败仍然优先落「需要注意」，不被时间判据抢走
-    expect(groupKeyOf(job({ id: 'off', enabled: false, nextRunAt: '2026-08-31T15:00:00.000Z' }), NOW)).toBe('attention');
-    // 没有 nextRunAt（仅手动）落「其他已启用」，不许被当成过期
+    // 人停用的单独一组，不算故障；系统因连续失败停用的仍要处理
+    expect(groupKeyOf(job({ id: 'off', enabled: false, nextRunAt: '2026-08-31T15:00:00.000Z' }), NOW)).toBe('paused');
+    expect(groupKeyOf(job({ id: 'auto', enabled: false, autoDisabledReason: '连续 3 次失败' }), NOW)).toBe('attention');
+    // 没有 nextRunAt（仅手动）落「已启用」，不许被当成过期
     expect(groupKeyOf(job({ id: 'manual', nextRunAt: undefined }), NOW)).toBe('normal');
   });
 });
-
-describe('结论条的状态是有限枚举，不是越叠越长的条件链', () => {
-  /*
-   * Codex #1471 连着两轮往这句话里加条件（今日挂过又恢复 / 被跳过清零算恢复 /
-   * 停用的任务算在跑）。第三次再叠 else if 就是 CLAUDE.md §5.5 说的
-   * 「同一个产出口反复被加分支」，所以改成显式枚举，每档一个判据。
-   * 红绿闭环见各条注释。
-   */
-  const j = (id: string, over: Partial<ScheduledJob> = {}) => job({ id, name: id, nextRunAt: '2026-08-31T23:00:00.000Z', ...over });
-  const r = (id: string, jobId: string, status: 'success' | 'failed' | 'skipped', at: string) =>
-    run({ id, jobId, status, queuedAt: at });
-
-  it('一个任务都没有 → no-jobs', () => {
-    expect(buildOverview([], [], NOW).state).toBe('no-jobs');
-  });
-
-  /*
-   * 2026-09-02 预览域验收时一眼看到的：结论条 detail 断成
-   * 「证书到期检查；其余 8 个任务今日。」——原写法是 `今日${failedLive ? '' : '零失败'}`，
-   * 有失败时三元返回空串，句子就没了下半截。类型和渲染都不会报。
-   * 红绿闭环：把 othersTail 换回那个三元，本用例报断言失败（detail 以「今日。」收尾）。
-   */
-  it('failing 档的 detail 是完整句子，不会断在「今日。」', () => {
-    const o = buildOverview(
-      [j('a', { consecutiveFailureCount: 2 }), j('b'), j('c')],
-      [
-        r('r1', 'a', 'failed', '2026-08-31T09:00:00.000Z'),
-        r('r2', 'b', 'failed', '2026-08-31T09:30:00.000Z'),
-      ],
-      NOW,
-    );
-    expect(o.state).toBe('failing');
-    expect(o.detail).not.toContain('今日。');
-    expect(o.detail).toContain('其余 2 个任务今日另有 1 次失败');
-  });
-
-  it('连续失败的任务之外没人挂 → 说「零失败」', () => {
-    const o = buildOverview(
-      [j('a', { consecutiveFailureCount: 2 }), j('b')],
-      [r('r1', 'a', 'failed', '2026-08-31T09:00:00.000Z')],
-      NOW,
-    );
-    expect(o.detail).toContain('其余 1 个任务今日零失败');
-  });
-
-  it('有任务在连续失败 → failing，优先于其它档', () => {
-    const o = buildOverview([j('a', { consecutiveFailureCount: 2 })], [r('r1', 'a', 'failed', '2026-08-31T10:00:00.000Z')], NOW);
-    expect(o.state).toBe('failing');
-    expect(o.tone).toBe('warn');
-  });
-
-  it('任务全被停用 → all-disabled，不许说「N 个任务在跑」', () => {
-    // 手动停用（没有 autoDisabledReason）此前不在 failing 里，于是走到 clean 分支，
-    // 五个全停的项目会显示「5 个任务在跑，今日无失败」。
-    // 红绿闭环：把 enabled 换回 jobs.length，本条与下一条同时红。
-    const jobs = [j('a', { enabled: false }), j('b', { enabled: false })];
-    const o = buildOverview(jobs, [], NOW);
-    expect(o.state).toBe('all-disabled');
-    expect(o.headline).toBe('2 个任务全部已停用');
-    expect(o.headline).not.toContain('在跑');
-    expect(o.tone).toBe('warn');
-  });
-
-  it('部分停用时，摘要只数已启用任务', () => {
-    const jobs = [j('a'), j('b', { enabled: false })];
-    const o = buildOverview(jobs, [], NOW);
-    expect(o.state).toBe('clean');
-    expect(o.headline).toBe('1 个任务已启用，今日无失败');
-    expect(o.detail).toContain('另有 1 个任务已停用');
-  });
-
-  it('挂过之后确有成功的重跑 → recovered', () => {
-    const o = buildOverview([j('a')], [
-      r('r1', 'a', 'failed', '2026-08-31T09:00:00.000Z'),
-      r('r2', 'a', 'success', '2026-08-31T10:00:00.000Z'),
-    ], NOW);
-    expect(o.state).toBe('recovered');
-    expect(o.headline).toContain('1 次失败均已恢复');
-    expect(o.tone).toBe('ok');
-  });
-
-  it('挂过之后只是被跳过、没有成功重跑 → unresolved，不许说「已恢复」', () => {
-    // patchJobAfterRun 对「跳过」也清零 consecutiveFailureCount，
-    // 于是 failing 为空而任务其实一次都没跑成功过。
-    // 红绿闭环：把判据换回「只看 consecutiveFailureCount」，本条立刻红。
-    const o = buildOverview([j('a')], [
-      r('r1', 'a', 'failed', '2026-08-31T09:00:00.000Z'),
-      r('r2', 'a', 'skipped', '2026-08-31T10:00:00.000Z'),
-    ], NOW);
-    expect(o.state).toBe('unresolved');
-    expect(o.headline).toContain('尚未复跑成功');
-    expect(o.headline).not.toContain('已恢复');
-    expect(o.tone).toBe('warn');
-  });
-
-  it('成功的重跑必须发生在最后一次失败之后，不是当天随便一次成功', () => {
-    const o = buildOverview([j('a')], [
-      r('r1', 'a', 'success', '2026-08-31T08:00:00.000Z'),
-      r('r2', 'a', 'failed', '2026-08-31T09:00:00.000Z'),
-    ], NOW);
-    expect(o.state).toBe('unresolved');
-  });
-
-  it('今天一次都没挂 → clean', () => {
-    const o = buildOverview([j('a')], [r('r1', 'a', 'success', '2026-08-31T10:00:00.000Z')], NOW);
-    expect(o.state).toBe('clean');
-    expect(o.headline).toContain('今日无失败');
-  });
-
-  it('结论与统计段永远指同一件事：说了 N 次失败，统计段就是 N', () => {
-    const o = buildOverview([j('a')], [
-      r('r1', 'a', 'failed', '2026-08-31T09:00:00.000Z'),
-      r('r2', 'a', 'success', '2026-08-31T10:00:00.000Z'),
-    ], NOW);
-    expect(o.headline).toContain('1 次失败');
-    expect(o.stats.find((x) => x.label === '失败')?.value).toBe('1');
-  });
-
-  /*
-   * Codex #1471 第三轮 P2。deleteScheduledJob 只删任务、留下运行史，
-   * 而一个已经不存在的任务永远不可能再跑成功一次——拿它判「有没有复跑成功」，
-   * 结论条会一直停在 unresolved 直到跨零点。
-   * 红绿闭环：把 failedJobIds 的来源换回 today 全部失败记录，本条报
-   * `expected 'unresolved' to be 'clean'`。
-   */
-  it('已删除任务的失败不参与「复跑成功」判定，但仍计入今日统计', () => {
-    const o = buildOverview([j('a')], [
-      r('gone', 'deleted-job', 'failed', '2026-08-31T09:00:00.000Z'),
-      r('r1', 'a', 'success', '2026-08-31T10:00:00.000Z'),
-    ], NOW);
-    expect(o.state).toBe('clean');
-    // 统计段说的是「今天系统干了什么」，任务后来被删不改变它今天真的挂过。
-    expect(o.stats.find((x) => x.label === '失败')?.value).toBe('1');
-    // 两个数字不一致时必须当场说明差在哪，否则又是结论与支撑数据打架。
-    expect(o.detail).toContain('另有 1 次失败来自已删除的任务');
-    // 统计段「失败」非零时不许说「今日无失败」。
-    expect(o.headline).toBe('1 个任务已启用，现有任务今日无失败');
-  });
-
-  /*
-   * 上一条只证明了 failedLive 那道闸，证不了 failedJobIds 的过滤——它在
-   * failedLive === 0 时根本走不到。这一条才是判据本身：现存任务挂过又恢复了，
-   * 同一天还有一个已删除任务的失败悬着。
-   * 红绿闭环：failedJobIds 换回 todayFailures，本条报
-   * `expected 'unresolved' to be 'recovered'`。
-   */
-  it('现存任务已恢复时，已删除任务的旧失败不许把结论压在 unresolved', () => {
-    const o = buildOverview([j('a')], [
-      r('gone', 'deleted-job', 'failed', '2026-08-31T08:00:00.000Z'),
-      r('r1', 'a', 'failed', '2026-08-31T09:00:00.000Z'),
-      r('r2', 'a', 'success', '2026-08-31T10:00:00.000Z'),
-    ], NOW);
-    expect(o.state).toBe('recovered');
-    expect(o.headline).toContain('今日 1 次失败均已恢复');
-    expect(o.detail).toContain('另有 1 次失败来自已删除的任务');
-  });
-
-  it('删掉挂掉的那个任务之后，剩下任务自己的未复跑仍要报出来', () => {
-    const o = buildOverview([j('a')], [
-      r('gone', 'deleted-job', 'failed', '2026-08-31T08:00:00.000Z'),
-      r('r1', 'a', 'failed', '2026-08-31T09:00:00.000Z'),
-    ], NOW);
-    expect(o.state).toBe('unresolved');
-    // 结论条的数字只数现存任务的失败，孤儿那次由 detail 单列。
-    expect(o.headline).toContain('今日 1 次失败尚未复跑成功');
-    expect(o.detail).toContain('另有 1 次失败来自已删除的任务');
-    expect(o.stats.find((x) => x.label === '失败')?.value).toBe('2');
-  });
-});
-
 
 it('健康指示色使用定时健康，手动成功不会把漏跑标绿', () => {
   expect(taskHealthTone(job({ id: 'missed', lastRunStatus: 'success', health: { state: 'missed', message: '漏跑', recoveryRequired: false } }))).toBe('bg-bad');

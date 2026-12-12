@@ -168,7 +168,7 @@ export function SelectionAiPopover({
         </span>
         <button
           onClick={onClose}
-          className="w-5 h-5 rounded-[6px] flex items-center justify-center cursor-pointer hover-bg-soft transition-colors"
+          className="w-5 h-5 rounded flex items-center justify-center cursor-pointer hover-bg-soft transition-colors"
           style={{ color: 'var(--text-muted)' }}
           title="关闭"
         >
@@ -182,7 +182,7 @@ export function SelectionAiPopover({
         <span className="text-[10px] font-semibold" style={{ color: SELECTION_OVERLAY_LABEL }}>你选中的内容</span>
       </div>
       <div
-        className="px-2.5 py-1.5 rounded-[8px] text-[12px] mb-2 overflow-y-auto shrink-0"
+        className="px-2.5 py-1.5 rounded-md text-[12px] mb-2 overflow-y-auto shrink-0"
         style={{
           maxHeight: 72,
           ...SELECTION_OVERLAY_CHIP,
@@ -234,13 +234,13 @@ export function SelectionAiPopover({
           }}
           disabled={busy}
           placeholder="或输入自定义指令，如：改成表格 / 翻译成英文…"
-          className="flex-1 h-7 px-2.5 rounded-[8px] text-[12px] outline-none"
+          className="flex-1 h-7 px-2.5 rounded-md text-[12px] outline-none"
           style={SELECTION_OVERLAY_FIELD}
         />
         <button
           onClick={() => customInstruction.trim() && run('custom', customInstruction.trim())}
           disabled={busy || !customInstruction.trim()}
-          className="h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           style={SELECTION_OVERLAY_PRIMARY}
           title="执行自定义指令"
         >
@@ -252,7 +252,7 @@ export function SelectionAiPopover({
       {(phase !== 'pick') && (
         <div
           ref={outputBoxRef}
-          className="rounded-[8px] px-2.5 py-2 text-[12px] mb-2 overflow-y-auto bg-token-nested border border-token-subtle"
+          className="rounded-md px-2.5 py-2 text-[12px] mb-2 overflow-y-auto bg-token-nested border border-token-subtle"
           style={{ flex: 1, minHeight: 60, maxHeight: 200, color: 'var(--text-primary)', lineHeight: 1.6, overscrollBehavior: 'contain' }}
         >
           {phase === 'error' ? (
@@ -299,7 +299,7 @@ export function SelectionAiPopover({
             title={canReplace
               ? '用 AI 结果替换选中片段'
               : '这段选区在原文里指认不到唯一位置，或者它卡在链接 / 加粗 / 行内代码的标记中间；直接替换会写错地方或破坏格式，所以禁用。可改用「插到原文后」或复制'}
-            className="h-7 px-3 rounded-[8px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="h-7 px-3 rounded-md text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             style={SELECTION_OVERLAY_PRIMARY}
           >
             {applying === 'replace' ? <MapSpinner size={11} /> : <Replace size={11} />}
@@ -309,7 +309,7 @@ export function SelectionAiPopover({
             onClick={() => handleApply('insert-after')}
             disabled={!!applying}
             title="保留原文，把 AI 结果插到选中段落之后"
-            className="h-7 px-2.5 rounded-[8px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed bg-token-nested border border-token-subtle"
+            className="h-7 px-2.5 rounded-md text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed bg-token-nested border border-token-subtle"
             style={{ color: 'var(--text-secondary)' }}
           >
             {applying === 'insert-after' ? <MapSpinner size={11} /> : <ListPlus size={11} />}
@@ -317,7 +317,7 @@ export function SelectionAiPopover({
           </button>
           <button
             onClick={() => setShowDiff((v) => !v)}
-            className="h-7 px-2.5 rounded-[8px] text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+            className="h-7 px-2.5 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
             style={{
               background: showDiff ? 'var(--selection-bg)' : 'var(--bg-nested)',
               border: `1px solid ${showDiff ? 'var(--selection-border)' : 'var(--border-faint)'}`,
@@ -336,7 +336,7 @@ export function SelectionAiPopover({
                 toast.error('复制失败');
               }
             }}
-            className="h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer bg-token-nested border border-token-subtle"
+            className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer bg-token-nested border border-token-subtle"
             style={{ color: 'var(--text-secondary)' }}
             title="复制结果"
           >
@@ -344,7 +344,7 @@ export function SelectionAiPopover({
           </button>
           <button
             onClick={() => activeAction && run(activeAction, activeAction === 'custom' ? customInstruction.trim() : undefined)}
-            className="h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer bg-token-nested border border-token-subtle"
+            className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer bg-token-nested border border-token-subtle"
             style={{ color: 'var(--text-secondary)' }}
             title="重新生成"
           >
@@ -356,7 +356,7 @@ export function SelectionAiPopover({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={() => activeAction && run(activeAction, activeAction === 'custom' ? customInstruction.trim() : undefined)}
-            className="h-7 px-2.5 rounded-[8px] text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+            className="h-7 px-2.5 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
             style={SELECTION_OVERLAY_CHIP}
           >
             <RotateCcw size={11} /> 重试

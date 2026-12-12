@@ -35,8 +35,6 @@ public sealed class HostedSitePreviewLoggingTests
         context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(requestJson));
         context.Request.ContentLength = context.Request.Body.Length;
         context.Request.QueryString = new QueryString("?ticket=" + Secret);
-        context.Request.Headers["X-Client"] = "desktop";
-        context.Request.Headers["X-Client-Id"] = "synthetic-client";
         if (stream) context.Request.Headers.Accept = "text/event-stream";
         var output = (MemoryStream)context.Response.Body;
         var responseJson = JsonSerializer.Serialize(new { success = false, error = new { code = Secret } });
@@ -61,8 +59,6 @@ public sealed class HostedSitePreviewLoggingTests
         Assert.Null(persisted.ResponseBody);
         Assert.Contains("[redacted]", persisted.AbsoluteUrl);
         Assert.DoesNotContain(Secret, string.Join('\n', logger.Messages));
-        var presence = Assert.Single(fixture.Presence);
-        Assert.DoesNotContain(Secret, JsonSerializer.Serialize(presence));
     }
 
     [Fact]
@@ -128,7 +124,6 @@ public sealed class HostedSitePreviewLoggingTests
         public MongoDbContext Db { get; }
         public Mock<ICacheManager> Cache { get; } = new(MockBehavior.Strict);
         public List<ApiRequestLog> Logs { get; } = [];
-        public List<DesktopPresenceEntry> Presence { get; } = [];
         public TaskCompletionSource<ApiRequestLog> RunningLog { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public LogFixture()
@@ -149,10 +144,6 @@ public sealed class HostedSitePreviewLoggingTests
             Db = (MongoDbContext)RuntimeHelpers.GetUninitializedObject(typeof(MongoDbContext));
             typeof(MongoDbContext).GetField("_database", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(Db, database.Object);
-            Cache.Setup(x => x.GetAsync<DesktopPresenceEntry>(It.IsAny<string>())).ReturnsAsync((DesktopPresenceEntry?)null);
-            Cache.Setup(x => x.SetAsync(It.IsAny<string>(), It.IsAny<DesktopPresenceEntry>(), It.IsAny<TimeSpan?>()))
-                .Callback<string, DesktopPresenceEntry, TimeSpan?>((_, entry, _) => Presence.Add(entry))
-                .Returns(Task.CompletedTask);
         }
     }
 

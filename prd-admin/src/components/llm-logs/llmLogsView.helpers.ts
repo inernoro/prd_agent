@@ -71,30 +71,29 @@ export function rangeFromPreset(days: number): { from: string; to: string } {
 // ── 状态徽章配色 ──
 export function statusBadgeStyle(status?: string | null, statusCode?: number | null): { label: string; color: string; bg: string } {
   const code = statusCode ?? 0;
-  if (status === 'succeeded' || (code >= 200 && code < 300)) return { label: code ? String(code) : '成功', color: '#34d399', bg: 'rgba(52,211,153,0.15)' };
-  if (status === 'failed' || code >= 400) return { label: code ? String(code) : '失败', color: '#f87171', bg: 'rgba(248,113,113,0.15)' };
-  if (status === 'running') return { label: '进行中', color: '#60a5fa', bg: 'rgba(96,165,250,0.15)' };
-  if (status === 'cancelled') return { label: '已取消', color: '#94a3b8', bg: 'rgba(148,163,184,0.15)' };
-  return { label: status || DASH, color: '#94a3b8', bg: 'rgba(148,163,184,0.15)' };
+  if (status === 'succeeded' || (code >= 200 && code < 300)) return { label: code ? String(code) : '成功', color: 'var(--semantic-success-text)', bg: 'var(--semantic-success-soft)' };
+  if (status === 'failed' || code >= 400) return { label: code ? String(code) : '失败', color: 'var(--semantic-danger-text)', bg: 'var(--semantic-danger-soft)' };
+  if (status === 'running') return { label: '进行中', color: 'var(--semantic-info-text)', bg: 'var(--semantic-info-soft)' };
+  if (status === 'cancelled') return { label: '已取消', color: 'var(--text-muted)', bg: 'var(--nested-block-bg)' };
+  return { label: status || DASH, color: 'var(--text-muted)', bg: 'var(--nested-block-bg)' };
 }
 
 // ── 子 tab ──
-export type LogsSubTab = 'generations' | 'upstream' | 'sessions' | 'apps' | 'jobs';
+export type LogsSubTab = 'generations' | 'upstream' | 'sessions' | 'apps';
 export const LOGS_SUBTABS: { key: LogsSubTab; label: string }[] = [
-  { key: 'generations', label: 'Generations' },
-  { key: 'upstream', label: 'Upstream Requests' },
-  { key: 'sessions', label: 'Sessions' },
-  { key: 'apps', label: '应用' },
-  { key: 'jobs', label: 'Jobs' },
+  { key: 'generations', label: '每次调用' },
+  { key: 'upstream', label: '上游请求' },
+  { key: 'sessions', label: '会话' },
+  { key: 'apps', label: '按应用' },
 ];
 
 // ── 成功率配色（注册表：低于 80% 橙、低于 50% 红，否则绿）──
 // frontend-architecture.md 注册表模式：着色逻辑集中一处，禁组件内散落阈值判断。
 export interface SuccessRateStyle { color: string; bg: string }
 const SUCCESS_RATE_THRESHOLDS: { max: number; color: string; bg: string }[] = [
-  { max: 0.5, color: '#f87171', bg: 'rgba(248,113,113,0.15)' },
-  { max: 0.8, color: '#fbbf24', bg: 'rgba(251,191,36,0.16)' },
-  { max: Infinity, color: '#34d399', bg: 'rgba(52,211,153,0.15)' },
+  { max: 0.5, color: 'var(--semantic-danger-text)', bg: 'var(--semantic-danger-soft)' },
+  { max: 0.8, color: 'var(--semantic-warning-text)', bg: 'var(--semantic-warning-soft)' },
+  { max: Infinity, color: 'var(--semantic-success-text)', bg: 'var(--semantic-success-soft)' },
 ];
 
 export function successRateStyle(rate?: number | null): SuccessRateStyle {
@@ -120,43 +119,41 @@ export interface ColumnDef {
   tip?: string;
 }
 
-// Generations 列（对标 OpenRouter）。Cost/APIKey 我们无字段 → 显示 — 并注明。
+// 每次调用
 export const GENERATIONS_COLUMNS: ColumnDef[] = [
-  { key: 'date', label: 'Date', width: '1.4fr' },
-  { key: 'model', label: 'Model', width: '1.6fr' },
-  { key: 'provider', label: 'Provider', width: '1.2fr' },
-  { key: 'app', label: 'App', width: '1.8fr' },
-  { key: 'input', label: 'Input', width: '0.7fr', align: 'right' },
-  { key: 'output', label: 'Output', width: '0.7fr', align: 'right' },
-  { key: 'cost', label: 'Cost', width: '0.7fr', align: 'right', tip: '成本计算需后端聚合模型价格，暂未提供（统一显示 —）' },
-  { key: 'usage', label: 'Usage Type', width: '0.9fr', tip: '请求业务类型（chat/vision/generation 等）' },
-  { key: 'speed', label: 'Speed', width: '0.8fr', align: 'right', tip: '吞吐 = outputTokens / durationMs（tok/s）' },
-  { key: 'finish', label: 'Finish', width: '0.8fr', tip: '完成原因 finish_reason（旧日志未记录显示 —）' },
-  { key: 'user', label: 'User', width: '1.1fr' },
-  { key: 'stream', label: 'Stream', width: '0.6fr', align: 'center', tip: '是否流式（旧日志未记录显示 —）' },
+  { key: 'date', label: '时间', width: '1.4fr' },
+  { key: 'model', label: '模型', width: '1.6fr' },
+  { key: 'provider', label: '平台', width: '1.2fr' },
+  { key: 'app', label: '应用', width: '1.8fr' },
+  { key: 'input', label: '输入', width: '0.7fr', align: 'right' },
+  { key: 'output', label: '输出', width: '0.7fr', align: 'right' },
+  { key: 'usage', label: '类型', width: '0.9fr', tip: '对话、识图、生图等' },
+  { key: 'speed', label: '速度', width: '0.8fr', align: 'right', tip: '每秒输出多少 token' },
+  { key: 'finish', label: '结束原因', width: '0.8fr', tip: '旧日志没有记录时显示 —' },
+  { key: 'user', label: '谁用的', width: '1.1fr' },
+  { key: 'stream', label: '流式', width: '0.6fr', align: 'center', tip: '旧日志没有记录时显示 —' },
 ];
 
-// Upstream Requests 列。Attempts/Key 无 per-attempt 历史 → —。
+// 上游请求
 export const UPSTREAM_COLUMNS: ColumnDef[] = [
-  { key: 'date', label: 'Date', width: '1.4fr' },
-  { key: 'model', label: 'Model', width: '1.6fr' },
-  { key: 'provider', label: 'Final Provider', width: '1.3fr' },
-  { key: 'genId', label: 'Generation ID', width: '1.8fr' },
-  { key: 'status', label: 'Status', width: '0.8fr', align: 'center' },
-  { key: 'attempts', label: 'Attempts', width: '0.8fr', align: 'center', tip: '未记录每次重试历史，仅有最终回退标记（isFallback）' },
-  { key: 'fallback', label: 'Fallback', width: '0.9fr' },
-  { key: 'latency', label: 'Latency', width: '0.9fr', align: 'right' },
+  { key: 'date', label: '时间', width: '1.4fr' },
+  { key: 'model', label: '模型', width: '1.6fr' },
+  { key: 'provider', label: '最终平台', width: '1.3fr' },
+  { key: 'genId', label: '请求编号', width: '1.8fr' },
+  { key: 'status', label: '状态', width: '0.8fr', align: 'center' },
+  { key: 'fallback', label: '是否降级', width: '0.9fr' },
+  { key: 'latency', label: '耗时', width: '0.9fr', align: 'right' },
 ];
 
-// Sessions 列。Cost 无价格 → —。
+// 会话
 export const SESSIONS_COLUMNS: ColumnDef[] = [
-  { key: 'date', label: 'Date', width: '1.6fr' },
-  { key: 'sessionId', label: 'Session ID', width: '1.8fr' },
-  { key: 'app', label: 'App', width: '1.4fr' },
-  { key: 'primaryModel', label: 'Primary Model', width: '1.5fr' },
-  { key: 'primaryProvider', label: 'Primary Provider', width: '1.3fr' },
-  { key: 'supporting', label: 'Supporting Models', width: '1.6fr' },
-  { key: 'requests', label: 'Requests', width: '0.8fr', align: 'right' },
+  { key: 'date', label: '时间', width: '1.6fr' },
+  { key: 'sessionId', label: '会话编号', width: '1.8fr' },
+  { key: 'app', label: '应用', width: '1.4fr' },
+  { key: 'primaryModel', label: '主要模型', width: '1.5fr' },
+  { key: 'primaryProvider', label: '主要平台', width: '1.3fr' },
+  { key: 'supporting', label: '其他模型', width: '1.6fr' },
+  { key: 'requests', label: '次数', width: '0.8fr', align: 'right' },
 ];
 
 export function userLabel(it: LlmRequestLogListItem): string {
@@ -174,41 +171,41 @@ const SENT_NO_FIRSTBYTE_SECONDS = 20;
 
 export function deriveLifecycle(it: { status?: string | null; startedAt?: string | null; firstByteAt?: string | null; endedAt?: string | null }): LifecycleInfo {
   const status = it.status || '';
-  if (status === 'succeeded') return { key: 'completed', label: '已完成', color: '#34d399', bg: 'rgba(52,211,153,0.15)' };
-  if (status === 'failed') return { key: 'failed', label: '失败', color: '#f87171', bg: 'rgba(248,113,113,0.15)' };
-  if (status === 'cancelled') return { key: 'cancelled', label: '已取消', color: '#94a3b8', bg: 'rgba(148,163,184,0.15)' };
+  if (status === 'succeeded') return { key: 'completed', label: '已完成', color: 'var(--semantic-success-text)', bg: 'var(--semantic-success-soft)' };
+  if (status === 'failed') return { key: 'failed', label: '失败', color: 'var(--semantic-danger-text)', bg: 'var(--semantic-danger-soft)' };
+  if (status === 'cancelled') return { key: 'cancelled', label: '已取消', color: 'var(--text-muted)', bg: 'var(--nested-block-bg)' };
   // blackhole = 日志写入失败：请求仍照常发起，但完整结果未被可靠记录。
   // 注意标签不能写"未发出"——该调用很可能成功了，只是这条日志没落库；标"记录降级"才如实。
-  if (status === 'blackhole') return { key: 'blackhole', label: '记录降级', color: '#fb7185', bg: 'rgba(251,113,133,0.18)' };
+  if (status === 'blackhole') return { key: 'blackhole', label: '记录降级', color: 'var(--semantic-danger-text)', bg: 'var(--semantic-danger-soft)' };
   // running 态：靠 firstByteAt 区分"已收首字 / 已发未收"
   if (status === 'running') {
-    if (it.firstByteAt) return { key: 'receiving', label: '接收中', color: '#60a5fa', bg: 'rgba(96,165,250,0.16)', pulse: true };
+    if (it.firstByteAt) return { key: 'receiving', label: '接收中', color: 'var(--semantic-info-text)', bg: 'var(--semantic-info-soft)', pulse: true };
     const startedMs = it.startedAt ? Date.parse(it.startedAt) : NaN;
     const elapsedSec = isNaN(startedMs) ? 0 : (Date.now() - startedMs) / 1000;
-    if (elapsedSec >= SENT_NO_FIRSTBYTE_SECONDS) return { key: 'sent-no-response', label: '已发·等响应', color: '#fbbf24', bg: 'rgba(251,191,36,0.16)', pulse: true };
-    return { key: 'sending', label: '发送中', color: '#a5b4fc', bg: 'rgba(165,180,252,0.16)', pulse: true };
+    if (elapsedSec >= SENT_NO_FIRSTBYTE_SECONDS) return { key: 'sent-no-response', label: '已发·等响应', color: 'var(--semantic-warning-text)', bg: 'var(--semantic-warning-soft)', pulse: true };
+    return { key: 'sending', label: '发送中', color: 'var(--semantic-info-text)', bg: 'var(--semantic-info-soft)', pulse: true };
   }
-  return { key: status || 'unknown', label: status || DASH, color: '#94a3b8', bg: 'rgba(148,163,184,0.14)' };
+  return { key: status || 'unknown', label: status || DASH, color: 'var(--text-muted)', bg: 'var(--nested-block-bg)' };
 }
 
 // ── 手机端核心列（mobile-first-density.md：只留核心信息，列用 fr 撑满视口、不横滚）──
 // 手机寸土寸金：每个表只保留「这一行是什么 + 一个关键指标」。
 export const GENERATIONS_COLUMNS_MOBILE: ColumnDef[] = [
-  { key: 'model', label: 'Model', width: '2fr' },
-  { key: 'output', label: 'Out', width: '0.7fr', align: 'right' },
-  { key: 'speed', label: 'tok/s', width: '0.8fr', align: 'right' },
+  { key: 'model', label: '模型', width: '2fr' },
+  { key: 'output', label: '输出', width: '0.7fr', align: 'right' },
+  { key: 'speed', label: '速度', width: '0.8fr', align: 'right' },
 ];
 
 export const UPSTREAM_COLUMNS_MOBILE: ColumnDef[] = [
-  { key: 'model', label: 'Model', width: '2fr' },
-  { key: 'status', label: 'Status', width: '0.9fr', align: 'center' },
-  { key: 'latency', label: 'Latency', width: '1fr', align: 'right' },
+  { key: 'model', label: '模型', width: '2fr' },
+  { key: 'status', label: '状态', width: '0.9fr', align: 'center' },
+  { key: 'latency', label: '耗时', width: '1fr', align: 'right' },
 ];
 
 export const SESSIONS_COLUMNS_MOBILE: ColumnDef[] = [
-  { key: 'primaryModel', label: 'Model', width: '2fr' },
-  { key: 'app', label: 'App', width: '1.4fr' },
-  { key: 'requests', label: 'Req', width: '0.7fr', align: 'right' },
+  { key: 'primaryModel', label: '模型', width: '2fr' },
+  { key: 'app', label: '应用', width: '1.4fr' },
+  { key: 'requests', label: '次数', width: '0.7fr', align: 'right' },
 ];
 
 // 应用聚合矩阵列：每行 = 一个应用前缀 + 类型。直接回应「按应用看混在一张表的日志」。

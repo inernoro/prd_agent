@@ -1,15 +1,25 @@
 name: CDS Prebuilt (self-update express)
 
 # CDS 自更新「极速版」—— push 修改 CDS 或镜像内技能时，在 GitHub Actions 上把 CDS 编译好
+# 需要验证分支镜像时显式手动触发；日常分支只走相关检查。
 # （esbuild 后端 + vite 前端 + tsc 类型门），打成 ghcr OCI 产物镜像 cds-dist:sha-<40hex>，
 # 供 CDS 自更新直接 docker pull + 解出，跳过本机编译（tsc 52s + vite 1.6min 卸到 CI）。
 # 自更新逻辑找不到对应 SHA 的预构建产物时，回退到现有「本机现编」路径——故本 workflow
 # 纯增量、不影响存量自更新。SSOT 约定：tag = sha-${github.sha}（完整 40 hex，不可变，
 # 与项目极速版 branch-image.yml 同公式）。
+#
+# 四步：prepare 算「打进镜像的内容」的指纹 → 测试与打包同时跑 → 全部通过才由 publish 打上 sha 标签。
+# 打包先推到 candidate-<sha>，没有任何部署会拉这个标签；publish 之后才有 sha-<sha>，
+# 并额外留一个 verified-<指纹>。以后任何提交的指纹相同（合并 PR 后的 main 几乎总是如此），
+# 就直接拿那份已验证的镜像改写提交号发布，不重测、不重编。要强制重来，手动触发时勾 full_rebuild。
+#
+# cds-design-cover 里安装浏览器和字体的那层有 345 MB。镜像内嵌缓存信息，publish 在全部通过后把
+# layers-<Dockerfile 指纹> 指过来，下次打包从它取回没变的层，摘要不变，主站更新后就不用重新下载。
+# 基础镜像 node:20-slim 更新时这些层仍会重建，浏览器和系统补丁不会一直停在旧版。
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     paths:
       - "cds/**"
       - "cds-instances.json"
@@ -28,25 +38,97 @@ on:
         required: false
         type: boolean
         default: false
+      full_rebuild:
+        description: "不沿用相同内容的已验证产物，重新测试并打包"
+        required: false
+        type: boolean
+        default: false
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-dist
+  IMAGES: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}
 
 jobs:
-  build-and-push:
-    name: Build & Push CDS Prebuilt
-    # 浏览器验收与管理端使用同一受支持LTS，避免新runner字体依赖安装超时。
+  prepare:
+    name: Find verified build
     runs-on: ubuntu-24.04
+    timeout-minutes: 2
     permissions:
       contents: read
-      packages: write
+      packages: read
+    outputs:
+      inputs: ${{ steps.find.outputs.inputs }}
+      reuse: ${{ steps.find.outputs.reuse }}
+      layers: ${{ steps.find.outputs.layers }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: .github
 
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 列表与上面 on.push.paths 一一对应，守卫见 tests/services/preview-skill-build-inputs.test.ts。
+      - name: Find verified build with the same inputs
+        id: find
+        env:
+          FULL: ${{ github.event_name == 'workflow_dispatch' && (inputs.full_rebuild || inputs.capacity_standard_runtime) }}
+        run: |
+          inputs="$(git ls-tree HEAD -- \
+            cds \
+            cds-instances.json \
+            .github/workflows/cds-prebuilt.yml \
+            .claude/skills/cds \
+            .claude/skills/cds-design \
+            .claude/skills/cds-build \
+            .claude/skills/cds-project-scan \
+            .claude/skills/cds-deploy-pipeline \
+            .claude/skills/cds-release \
+            .claude/skills/preview-url | sha256sum | cut -c1-40)"
+          reuse=false
+          if [ "$FULL" != true ]; then
+            reuse=true
+            for image in cds-design-cover cds-preview cds-dist; do
+              if ! docker manifest inspect "$IMAGES/$image:verified-$inputs" > /dev/null 2>&1; then
+                reuse=false
+                break
+              fi
+            done
+          fi
+          echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
+          echo "layers=layers-$(git rev-parse HEAD:cds/Dockerfile.design-cover)" >> "$GITHUB_OUTPUT"
+          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
+          if [ "$reuse" = true ]; then
+            echo "这份内容已经测过并打过包，直接改写提交号发布。" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "没有相同内容的已验证产物，测试和打包同时开始。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # 验证与打包并行，任何一个失败 publish 都不会运行，也就不会有可部署的 sha 镜像。
+  tests:
+    name: Test CDS (${{ matrix.shard }}/5)
+    needs: prepare
+    if: needs.prepare.outputs.reuse != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          # 审计和停止演练会读取其它提交。保留完整历史，按需读取历史文件内容。
           fetch-depth: 0
+          filter: blob:none
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -57,16 +139,75 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: pnpm
+          cache-dependency-path: |
+            cds/pnpm-lock.yaml
+            cds/web/pnpm-lock.yaml
+            design-runtime/opendesign/pnpm-lock.yaml
 
       - name: Install CDS deps
         timeout-minutes: 10
         run: |
           pnpm -C cds install --frozen-lockfile
           pnpm -C cds/web install --frozen-lockfile
-          pnpm -C cds exec playwright install --with-deps chromium
+
+      # Ubuntu 24.04 already includes Chrome system libraries. Keep Chromium pinned
+      # by Playwright without re-running APT on each worker.
+      - name: Install pinned Chromium
+        timeout-minutes: 2
+        run: pnpm -C cds exec playwright install chromium
 
       - name: Install design runtime test dependencies
         run: pnpm -C design-runtime/opendesign install --frozen-lockfile
+
+      # 新机器上系统 Chrome 的第一次启动要从冷盘读几百兆，实测超过用例准备钩子的 10 秒。
+      # 分片后先碰到浏览器的可能是一条小用例，所以在这里先启动一次，不占用例自己的时间。
+      - name: Start system Chrome once before the suite
+        run: |
+          time google-chrome --version
+          time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
+          time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
+
+      - name: Test CDS before publishing executable artifacts
+        run: pnpm -C cds exec vitest run --shard=${{ matrix.shard }}/5
+
+  web-verification:
+    name: Type-check CDS and web
+    needs: prepare
+    if: needs.prepare.outputs.reuse != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          # SkillGuide 在类型检查时直接导入技能目录的 menu-intents.json。
+          sparse-checkout: |
+            cds
+            .claude/skills
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "9"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+          cache-dependency-path: |
+            cds/pnpm-lock.yaml
+            cds/web/pnpm-lock.yaml
+
+      - name: Install CDS deps
+        timeout-minutes: 10
+        run: |
+          pnpm -C cds install --frozen-lockfile
+          pnpm -C cds/web install --frozen-lockfile
 
       # 类型门：把 self-update 现有的 tsc --noEmit 校验挪到 CI。两端都过才出产物，
       # 等于「预构建产物天生已通过类型检查」，本机自更新不必再花 52s 跑 tsc。
@@ -75,43 +216,66 @@ jobs:
           pnpm -C cds exec tsc --noEmit
           pnpm -C cds/web exec tsc --noEmit
 
-      - name: Test CDS before publishing executable artifacts
-        run: pnpm -C cds test
+  build-and-push:
+    name: Build CDS Prebuilt candidate
+    needs: prepare
+    if: needs.prepare.outputs.reuse != 'true'
+    # 浏览器验收与管理端使用同一受支持LTS，避免新runner字体依赖安装超时。
+    runs-on: ubuntu-24.04
+    # 自动路径为准备 2 分钟、并行验证与打包 6 分钟、发布 2 分钟。冷缓存长验证仅限手动触发。
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 20 || 6 }}
+    env:
+      CDS_WEB_SMOKE_CONTAINER: cds-web-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+    permissions:
+      contents: read
+      packages: write
 
-      - name: Build backend (esbuild → cds/dist)
-        run: |
-          cd cds
-          OUT_DIR=dist node scripts/build-dist-esbuild.mjs
-
-      - name: Verify backend imports without source checkout
-        run: pnpm -C cds exec vitest run tests/services/prebuilt-source-free-import.test.ts
-
-      - name: Build web (vite → cds/web/dist)
-        run: pnpm -C cds/web build
-
-      - name: Verify loading continuity in a real browser
-        timeout-minutes: 10
-        run: |
-          pnpm -C cds/web exec vite preview --host 127.0.0.1 --port 8870 --strictPort > "$RUNNER_TEMP/cds-loading-preview.log" 2>&1 &
-          CDS_LOADING_PREVIEW_PID=$!
-          trap 'kill "$CDS_LOADING_PREVIEW_PID" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8870/ > /dev/null; then break; fi
-            sleep 1
-          done
-          pnpm -C cds exec node scripts/notification-classification-smoke.mjs http://127.0.0.1:8870
-          pnpm -C cds smoke:branch-picker-motion http://127.0.0.1:8870
-          pnpm -C cds smoke:loading http://127.0.0.1:8870 --out "$RUNNER_TEMP/cds-loading-continuity"
-          CDS_LOADING_EVIDENCE="$RUNNER_TEMP/cds-loading-neighbors" node cds/scripts/loading-coverage-smoke.mjs http://127.0.0.1:8870
-          CDS_SKELETON_EVIDENCE="$RUNNER_TEMP/cds-loading-lists" node cds/scripts/list-loading-smoke.mjs http://127.0.0.1:8870
-
-      - name: Archive loading acceptance failure
-        if: failure()
-        uses: actions/upload-artifact@v4
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          name: cds-loading-failure-${{ github.sha }}
-          path: ${{ runner.temp }}/cds-loading-*
-          retention-days: 7
+          fetch-depth: 1
+          # Cone 模式保留根目录的 cds-instances.json，Vite 会将其写入产物。
+          sparse-checkout: |
+            cds
+            .claude/skills
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "9"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+          cache-dependency-path: |
+            cds/pnpm-lock.yaml
+            cds/web/pnpm-lock.yaml
+
+      # 两条路径在同一个 shell 收尾。只提前拉取，浏览器仍验证写入提交号后的同一份 dist。
+      - name: Build CDS and prefetch the pinned acceptance browser
+        timeout-minutes: 14
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull --quiet mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a &
+          pull_pid=$!
+          (
+            pnpm -C cds install --frozen-lockfile
+            pnpm -C cds/web install --frozen-lockfile
+            timeout 2m pnpm -C cds exec playwright install chromium
+            (cd cds && OUT_DIR=dist node scripts/build-dist-esbuild.mjs)
+            pnpm -C cds exec vitest run tests/services/prebuilt-source-free-import.test.ts
+            pnpm -C cds/web build
+          ) &
+          build_pid=$!
+          pull=0 build=0
+          wait "$pull_pid" || pull=$?
+          wait "$build_pid" || build=$?
+          echo "Browser pull exit=$pull, CDS build exit=$build"
+          (( pull == 0 && build == 0 ))
 
       - name: Write prebuilt manifest
         run: |
@@ -124,6 +288,19 @@ jobs:
             "schema": 1
           }
           JSON
+          printf '%s\n' "$GITHUB_SHA" > cds/web/dist/.build-sha
+
+      - name: Start pinned browser acceptance for the stamped web build
+        timeout-minutes: 10
+        run: |
+          mkdir -p "$RUNNER_TEMP/cds-web-evidence"
+          docker run --detach --name "$CDS_WEB_SMOKE_CONTAINER" --init --shm-size=1g \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA -e RUNNER_TEMP=/evidence \
+            -v "$GITHUB_WORKSPACE/cds:/checkout/cds" -w /checkout \
+            -v "$GITHUB_WORKSPACE/cds/web/dist:/checkout/cds/web/dist:ro" \
+            -v "$RUNNER_TEMP/cds-web-evidence:/evidence" \
+            mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a \
+            timeout -k 5s 10m bash cds/scripts/verify-prebuilt-web.sh
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -137,10 +314,8 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          # 不可变全 SHA tag（自更新按它精确认领），外加每分支移动 tag 便于排查。
-          tags: |
-            type=raw,value=sha-${{ github.sha }}
-            type=ref,event=branch,prefix=branch-
+          # 候选标签没有部署会拉；可部署的 sha 标签只由 publish 打。
+          tags: type=raw,value=candidate-${{ github.sha }}
 
       - name: Build isolated design cover renderer
         uses: docker/build-push-action@v5
@@ -149,19 +324,44 @@ jobs:
           file: ./cds/Dockerfile.design-cover
           load: true
           push: false
-          tags: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:sha-${{ github.sha }}
+          tags: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:candidate-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
+          # 标签还不存在时只是没有缓存可用，照常从头打包。
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:${{ needs.prepare.outputs.layers }}
+          cache-to: type=inline
 
-      - name: Verify isolated design cover capture
-        run: node cds/scripts/verify-design-cover-container.mjs ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:sha-${{ github.sha }}
+      - name: Verify isolated design cover and Chromium handoff
+        shell: bash
+        run: |
+          node cds/scripts/verify-design-cover-container.mjs "$IMAGES/cds-design-cover:candidate-$GITHUB_SHA" &
+          cover_pid=$!
+          node cds/scripts/verify-design-handoff-browser.mjs &
+          handoff_pid=$!
+          cover=0 handoff=0
+          wait "$cover_pid" || cover=$?
+          wait "$handoff_pid" || handoff=$?
+          echo "Design cover exit=$cover, Chromium handoff exit=$handoff"
+          (( cover == 0 && handoff == 0 ))
 
-      - name: Verify design handoff counterexamples in Chromium
-        run: node cds/scripts/verify-design-handoff-browser.mjs
+      - name: Push design cover candidate
+        shell: bash
+        run: |
+          image="$IMAGES/cds-design-cover:candidate-$GITHUB_SHA"
+          log=$(mktemp "$RUNNER_TEMP/cds-design-cover-push.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          if docker push "$image" 2>&1 | tee "$log"; then
+            exit 0
+          else
+            status=("${PIPESTATUS[@]}")
+          fi
+          if (( status[1] != 0 )); then exit "${status[1]}"; fi
+          if [[ $(tail -n 1 "$log") != 'unknown blob' ]]; then exit "${status[0]}"; fi
+          # GHCR can acknowledge all layers and then reject the manifest with this error.
+          echo 'GHCR reported unknown blob. Retrying the same design cover candidate in 2 seconds.'
+          sleep 2
+          docker push "$image"
 
-      - name: Publish verified design cover renderer
-        run: docker push ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:sha-${{ github.sha }}
-
-      - name: Build & push CDS prebuilt image
+      - name: Build & push CDS prebuilt candidate
         uses: docker/build-push-action@v5
         with:
           context: ./cds
@@ -177,7 +377,7 @@ jobs:
             cp -R ".claude/skills/$skill" "cds/agent-skills/$skill"
           done
 
-      # 验收前只加载到 runner，部署端不能拉到未通过冒烟的 SHA 产物。
+      # 验收前只加载到 runner，通过冒烟才推候选标签。
       - name: Build & load CDS preview runtime
         uses: docker/build-push-action@v5
         with:
@@ -185,13 +385,15 @@ jobs:
           file: ./cds/Dockerfile.preview
           push: false
           load: true
-          tags: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:sha-${{ github.sha }}
+          tags: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:verified-layers
+          cache-to: type=inline
 
       - name: Smoke CDS preview runtime
         run: |
           docker run --pull=never --rm -i --entrypoint sh \
-            ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:sha-${{ github.sha }} -e <<'OPENSSL_SMOKE'
+            ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }} -e <<'OPENSSL_SMOKE'
           set -eu
           git --version
           openssl_smoke_dir="$(mktemp -d)"
@@ -203,20 +405,54 @@ jobs:
           OPENSSL_SMOKE
           docker run --pull=never -d --name cds-preview-smoke --memory 768m --cpus 1 \
             -p 127.0.0.1:19900:9900 \
-            ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:sha-${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}
           python3 cds/scripts/smoke-preview-runtime.py http://127.0.0.1:19900
+          node cds/scripts/smoke-preview-workspaces.mjs http://127.0.0.1:19900
 
-      - name: Publish verified CDS preview runtime
+      - name: Require successful browser acceptance before promotion
+        run: |
+          # docker wait prints the container exit code. Its own exit code only covers the daemon request.
+          status=$(docker wait "$CDS_WEB_SMOKE_CONTAINER")
+          if [[ "$status" != 0 ]]; then
+            echo "CDS web acceptance exited with status $status" >&2
+            exit 1
+          fi
+
+      - name: Push CDS preview candidate
         if: success()
-        run: docker push ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:sha-${{ github.sha }}
+        run: docker push ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}
+
+      - name: Collect pinned browser logs
+        if: always()
+        run: |
+          if docker container inspect "$CDS_WEB_SMOKE_CONTAINER" >/dev/null 2>&1; then
+            # On an earlier packaging failure, finish writing evidence before archiving it.
+            docker stop --time 2 "$CDS_WEB_SMOKE_CONTAINER" >/dev/null
+            docker inspect --format 'Browser acceptance {{.State.StartedAt}} to {{.State.FinishedAt}} (exit {{.State.ExitCode}})' "$CDS_WEB_SMOKE_CONTAINER"
+            docker logs --timestamps "$CDS_WEB_SMOKE_CONTAINER" > "$RUNNER_TEMP/cds-web-smoke.log" 2>&1
+          fi
 
       - name: Preview smoke logs
         if: failure()
-        run: docker logs cds-preview-smoke 2>&1 || true
+        run: |
+          docker logs cds-preview-smoke 2>&1 || true
+          if [[ -f "$RUNNER_TEMP/cds-web-smoke.log" ]]; then cat "$RUNNER_TEMP/cds-web-smoke.log"; fi
 
-      - name: Remove preview smoke container
+      - name: Archive loading acceptance failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cds-loading-failure-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/cds-web-evidence/
+            ${{ runner.temp }}/cds-web-smoke.log
+          retention-days: 7
+
+      - name: Remove smoke containers
         if: always()
-        run: docker rm -f cds-preview-smoke 2>/dev/null || true
+        run: |
+          docker rm -f "$CDS_WEB_SMOKE_CONTAINER" 2>/dev/null || true
+          docker rm -f cds-preview-smoke 2>/dev/null || true
 
       # 标准运行镜像保留仓库既有用户与工作目录；仅显式验收时发布。
       # 不改变预览实例的环境隔离，也不在部署端绕过提交一致性门禁。
@@ -228,13 +464,13 @@ jobs:
           file: ./cds/Dockerfile
           push: false
           load: true
-          tags: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-runtime:sha-${{ github.sha }}
+          tags: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-runtime:candidate-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
 
       - name: Verify standard runtime assets and persistent volume across recreation
         if: github.event_name == 'workflow_dispatch' && inputs.capacity_standard_runtime
         env:
-          CDS_ACCEPTANCE_IMAGE: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-runtime:sha-${{ github.sha }}
+          CDS_ACCEPTANCE_IMAGE: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-runtime:candidate-${{ github.sha }}
           CDS_ACCEPTANCE_SHA: ${{ github.sha }}
         run: |
           set -eu
@@ -257,6 +493,108 @@ jobs:
             '
           docker run --pull=never --rm --entrypoint python3 "$CDS_ACCEPTANCE_IMAGE" dist/services/host-capacity-probe.py --help > /dev/null
 
-      - name: Publish verified opt-in standard CDS runtime
+      - name: Push opt-in standard CDS runtime candidate
         if: success() && github.event_name == 'workflow_dispatch' && inputs.capacity_standard_runtime
-        run: docker push ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-runtime:sha-${{ github.sha }}
+        run: docker push ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-runtime:candidate-${{ github.sha }}
+
+  # 唯一会打出 sha 标签的地方：要么四个作业全部通过，要么沿用相同内容的已验证产物。
+  publish:
+    name: Build & Push CDS Prebuilt
+    needs: [prepare, tests, web-verification, build-and-push]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.reuse == 'true' ||
+      (needs.tests.result == 'success' && needs.web-verification.result == 'success' && needs.build-and-push.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      packages: write
+    env:
+      INPUTS: ${{ needs.prepare.outputs.inputs }}
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 只有提交号不同：清单和前端的 .build-sha。其余字节与已验证的那份完全一样。
+      - name: Restamp the verified build for this commit
+        if: needs.prepare.outputs.reuse == 'true'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir stamp && cd stamp
+          jq -n --arg sha "$GITHUB_SHA" --arg ref "$REF_NAME" --arg runId "$GITHUB_RUN_ID" --arg inputs "$INPUTS" \
+            --arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{sha:$sha,ref:$ref,builtAt:$builtAt,runId:$runId,schema:1,verifiedInputs:$inputs}' > manifest.json
+          printf '%s\n' "$GITHUB_SHA" > build-sha
+          chmod 644 manifest.json build-sha
+
+          stamp() {
+            local image="$IMAGES/$1" ; shift
+            { echo "FROM $image:verified-$INPUTS"; printf '%s\n' "$@"; } > Dockerfile
+            docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image:sha-$GITHUB_SHA" .
+          }
+          stamp cds-dist 'COPY manifest.json /manifest.json' 'COPY build-sha /web-dist/.build-sha'
+          stamp cds-design-cover 'COPY build-sha /app/web/dist/.build-sha'
+          stamp cds-preview 'COPY --chown=node:node manifest.json /app/cds/cds-prebuilt-manifest.json' \
+            'COPY --chown=node:node build-sha /app/cds/web/dist/.build-sha'
+
+          # 推之前按各自的真实读法核对，三份都认得这个提交才发布。
+          id="$(docker create "$IMAGES/cds-dist:sha-$GITHUB_SHA" /manifest.json)"
+          docker cp "$id:/manifest.json" dist-manifest.json
+          docker cp "$id:/web-dist/.build-sha" dist-build-sha
+          docker cp "$id:/dist/index.js" dist-index.js
+          docker rm "$id" > /dev/null
+          test "$(jq -r .sha dist-manifest.json)" = "$GITHUB_SHA"
+          test "$(cat dist-build-sha)" = "$GITHUB_SHA"
+          test -s dist-index.js
+          test "$(docker run --rm --entrypoint cat "$IMAGES/cds-design-cover:sha-$GITHUB_SHA" /app/web/dist/.build-sha)" = "$GITHUB_SHA"
+          test "$(docker run --rm --entrypoint cat "$IMAGES/cds-preview:sha-$GITHUB_SHA" /app/cds/web/dist/.build-sha)" = "$GITHUB_SHA"
+          test "$(docker run --rm --entrypoint cat "$IMAGES/cds-preview:sha-$GITHUB_SHA" /app/cds/cds-prebuilt-manifest.json | jq -r .sha)" = "$GITHUB_SHA"
+
+          # 自更新只认 cds-dist，最后推，保证它出现时另外两份已经在了。
+          for image in cds-design-cover cds-preview cds-dist; do docker push "$IMAGES/$image:sha-$GITHUB_SHA"; done
+
+      - name: Publish the candidate that passed every check
+        if: needs.prepare.outputs.reuse != 'true'
+        env:
+          RUNTIME: ${{ github.event_name == 'workflow_dispatch' && inputs.capacity_standard_runtime }}
+          LAYERS: ${{ needs.prepare.outputs.layers }}
+        run: |
+          set -euo pipefail
+          wait_all() {
+            local pid status=0
+            for pid in "$@"; do wait "$pid" || status=$?; done
+            return "$status"
+          }
+          # 先发布各独立运行镜像，全部就绪才允许主控看到 cds-dist。
+          images="cds-design-cover cds-preview"
+          if [ "$RUNTIME" = true ]; then images="cds-runtime $images"; fi
+          pids=()
+          for image in $images; do
+            docker buildx imagetools create --prefer-index=false -t "$IMAGES/$image:sha-$GITHUB_SHA" "$IMAGES/$image:candidate-$GITHUB_SHA" &
+            pids+=("$!")
+          done
+          wait_all "${pids[@]}"
+          docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-dist:sha-$GITHUB_SHA" "$IMAGES/cds-dist:candidate-$GITHUB_SHA"
+
+          pids=()
+          for image in cds-design-cover cds-preview cds-dist; do
+            docker buildx imagetools create --prefer-index=false -t "$IMAGES/$image:verified-$INPUTS" "$IMAGES/$image:candidate-$GITHUB_SHA" &
+            pids+=("$!")
+          done
+          wait_all "${pids[@]}"
+          docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-design-cover:$LAYERS" "$IMAGES/cds-design-cover:candidate-$GITHUB_SHA"
+          docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-preview:verified-layers" "$IMAGES/cds-preview:candidate-$GITHUB_SHA" \
+            || echo "::warning::Could not update the preview build cache"
+
+      - name: Move the branch tag for troubleshooting
+        if: github.ref_type == 'branch'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          branch="$(printf '%s' "$REF_NAME" | sed 's/[^A-Za-z0-9._-]/-/g' | cut -c1-120)"
+          docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-dist:branch-$branch" "$IMAGES/cds-dist:sha-$GITHUB_SHA"

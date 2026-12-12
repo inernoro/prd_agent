@@ -692,45 +692,6 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         return session == null ? null : ToView(session);
     }
 
-    public async Task<InfraAgentSessionView?> ClaimPrewarmedAsync(
-        string userId,
-        string id,
-        string expectedProfileId,
-        string rootRunId,
-        CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(expectedProfileId) || string.IsNullOrWhiteSpace(rootRunId))
-            return null;
-
-        var now = DateTime.UtcNow;
-        var claimed = await _db.InfraAgentSessions.FindOneAndUpdateAsync(
-            Builders<InfraAgentSession>.Filter.And(
-                Builders<InfraAgentSession>.Filter.Eq(x => x.Id, id),
-                Builders<InfraAgentSession>.Filter.Eq(x => x.UserId, userId),
-                Builders<InfraAgentSession>.Filter.Eq(x => x.ClientApp, MdToPptPrewarmClientApp),
-                Builders<InfraAgentSession>.Filter.Eq(x => x.RuntimeProfileId, expectedProfileId),
-                Builders<InfraAgentSession>.Filter.Ne(x => x.PrewarmKey, null),
-                Builders<InfraAgentSession>.Filter.Gt(x => x.PrewarmExpiresAt, now),
-                Builders<InfraAgentSession>.Filter.Eq(x => x.PrewarmClaimedRunId, null),
-                Builders<InfraAgentSession>.Filter.Eq(x => x.ActiveMessageId, null),
-                Builders<InfraAgentSession>.Filter.Eq(x => x.LastCompletedMessageId, null),
-                Builders<InfraAgentSession>.Filter.Eq(x => x.CurrentRuntimeRunId, null),
-                Builders<InfraAgentSession>.Filter.Eq(x => x.Status, InfraAgentSessionStatuses.Running)),
-            Builders<InfraAgentSession>.Update
-                .Set(x => x.PrewarmClaimedRunId, rootRunId.Trim())
-                .Set(x => x.TraceId, rootRunId.Trim())
-                .Set(x => x.PrewarmKey, null)
-                .Set(x => x.PrewarmExpiresAt, null)
-                .Set(x => x.ClientApp, "md-to-ppt")
-                .Set(x => x.UpdatedAt, now),
-            new FindOneAndUpdateOptions<InfraAgentSession>
-            {
-                ReturnDocument = ReturnDocument.After,
-            },
-            ct);
-        return claimed == null ? null : ToView(claimed);
-    }
-
     public async Task<int> RecoverExpiredPrewarmsAsync(CancellationToken ct)
     {
         var now = DateTime.UtcNow;

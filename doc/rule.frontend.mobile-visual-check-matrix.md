@@ -90,7 +90,6 @@
 | 42 | P1 | 文学创作列表 | `/literary-agent` | 项目卡、创建 | 图片卡不撑破，标题可读 | overview |
 | 43 | P1 | 文学创作编辑 | `/literary-agent/:workspaceId` | 编辑器、配图、AI 输出 | 输入和结果分层，移动端不做多列硬塞 | 框选编辑区 |
 | 44 | P1 | 视频创作 | `/video-agent` | 分镜、预览、生成 | 预览区和步骤区上下分层 | overview |
-| 45 | P1 | 视觉分镜台 | `/visual-storyboard` | 分镜列表、关键帧 | 横向分镜条只在局部滚动 | 框选分镜条 |
 | 46 | P1 | AI 竞技场 | `/arena` | 对战、投票、结果 | 两列对比在手机改为上下对比 | overview |
 | 47 | P1 | 产品评审列表 | `/review-agent` | 上传、历史、评分 | 上传区不要占满首屏 | overview |
 | 48 | P1 | 产品评审提交 | `/review-agent/submit` | 文件选择、提交、进度 | 上传和进度反馈必须持续可见 | 框选上传区 |
@@ -104,10 +103,8 @@
 | 56 | P1 | 项目路由 | `/project-route-agent` | 项目、章节、路线 | 多级树改为折叠列表 | overview |
 | 57 | P1 | 渠道追踪 | `/channel-trace-agent` | 渠道、链路、结果 | 数据表移动端卡片化 | overview |
 | 58 | P1 | 转录智能体 | `/transcript-agent` | 上传、转录、导出 | 长任务进度不能静止超过 2 秒 | 框选进度 |
-| 59 | P1 | MD 转 PPT | `/md-to-ppt-agent` | 输入、生成、预览 | Artifact 预览高度可控，输入不被遮挡 | overview |
 | 60 | P1 | 技术文档格式化 | `/tech-doc-format-agent` | 输入、格式化、导出 | 输入输出分段，避免双栏挤压 | overview |
 | 61 | P1 | 快捷指令 | `/shortcuts-agent` | 指令列表、安装 | 安装按钮可触达，说明不占主面积 | overview |
-| 62 | P1 | 技能创建助手 | `/skill-agent` | 引导、表单、生成 | 步骤进度和输入同屏可读 | overview |
 | 63 | P1 | 学习中心 | `/learning-center` | 教程、进度、跟我做 | 教程入口固定但不遮挡主内容 | overview |
 | 64 | P1 | 智识殿堂列表 | `/library` | 公开知识库、搜索 | 卡片主内容优先，标签不挤压 | overview |
 | 65 | P1 | 智识殿堂详情 | `/library/:storeId` | 文档、目录、分享 | 目录折叠，正文阅读面积最大 | overview |
@@ -115,10 +112,6 @@
 | 67 | P1 | 我的资源 | `/my-assets` | 个人素材、筛选、预览 | 与资产管理复用同一移动网格策略 | overview |
 | 68 | P2 | 基础设施服务 | `/infra-services` | 服务列表、状态、操作 | 表格卡片化，危险操作二次确认 | overview |
 | 69 | P2 | CDS Agent | `/cds-agent` | 简洁模式、输入、运行结果 | 对话主路径优先，内部日志默认折叠 | 框选输入和结果 |
-| 70 | P2 | 演讲列表 | `/speech-agent` | Deck 列表、创建 | 卡片不横向撑破 | overview |
-| 71 | P2 | 演讲创建 | `/speech-agent/new` | 文档输入、模式选择 | 长文本输入保留足够高度 | overview |
-| 72 | P2 | 演讲编辑 | `/speech-agent/:deckId` | 导图、章节、编辑 | 导图局部画布可平移，工具栏轻量 | overview |
-| 73 | P2 | 演讲播放 | `/speech-agent/:deckId/play` | 播放、计时、翻页 | 全屏优先，控制条可隐藏 | overview |
 | 74 | P2 | 产品管理总览 | `/product-agent` | 产品、版本、需求 | 多列结构改为分段列表 | overview |
 | 75 | P2 | 产品详情 | `/product-agent/p/:productId` | 产品概览、关联项 | 顶部压缩，关系链不换行 | overview |
 | 76 | P2 | 产品对象详情 | `/product-agent/p/:productId/:kind/:id` | 需求、功能、缺陷对象 | 属性表卡片化，操作折叠 | overview |

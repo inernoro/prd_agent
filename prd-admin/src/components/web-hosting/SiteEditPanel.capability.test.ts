@@ -6,7 +6,6 @@ const source = readFileSync(new URL('./SiteEditPanel.tsx', import.meta.url), 'ut
   + readFileSync(new URL('./workbench/useSiteEditSession.ts', import.meta.url), 'utf8');
 const knowledgePickerSource = readFileSync(new URL('../knowledge/KnowledgeEntryPicker.tsx', import.meta.url), 'utf8');
 const webPagesServiceSource = readFileSync(new URL('../../services/real/webPages.ts', import.meta.url), 'utf8');
-const htmlPptServiceSource = readFileSync(new URL('../../services/real/mdToPptService.ts', import.meta.url), 'utf8');
 
 describe('网页微调执行器事实接线', () => {
   it('展示实际执行归属和隔离边界，并保留未就绪原因', () => {
@@ -31,14 +30,10 @@ describe('网页微调执行器事实接线', () => {
     expect(source).toContain('<KnowledgeEntryPicker');
   });
 
-  it('网页生成、网页修改和 HTML PPT 都先预检并携带服务端内容哈希', () => {
+  it('网页生成和网页修改都先预检并携带服务端内容哈希', () => {
     expect(webPagesServiceSource).toContain('resolveDesignKnowledgeReferences(input.knowledgeReferences)');
     expect(webPagesServiceSource).toContain('resolveDesignKnowledgeReferences(knowledgeReferences)');
     expect(webPagesServiceSource.match(/entryId, storeId, contentHash/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(htmlPptServiceSource.match(/resolveMdToPptKnowledgeReferences/g)?.length).toBeGreaterThanOrEqual(4);
-    expect(htmlPptServiceSource).toContain("'/api/md-to-ppt/knowledge-references/resolve'");
-    expect(htmlPptServiceSource.match(/entryId, storeId, contentHash/g)?.length).toBeGreaterThanOrEqual(3);
-    expect(htmlPptServiceSource).not.toContain('content: item.content');
   });
 
   it('在开始前明示受信工作区资源边界', () => {
@@ -189,16 +184,6 @@ describe('网页微调执行器事实接线', () => {
     expect(source).toContain('rejectReturnFocusRef.current,');
     expect(source.match(/historyRef\.current,/g)?.length).toBeGreaterThanOrEqual(2);
     expect(source).toContain('tabIndex={-1}');
-  });
-
-  it('HTML PPT 在 convert 前持久确认正文和大纲绑定', () => {
-    expect(htmlPptServiceSource).toContain('/confirm`');
-    expect(htmlPptServiceSource).toContain('content: options.content');
-    expect(htmlPptServiceSource).toContain('outlinePages: options.outlinePages');
-    const confirmation = htmlPptServiceSource.indexOf('const confirmation = await fetch');
-    const convert = htmlPptServiceSource.indexOf("fetch(resolveApiUrl('/api/md-to-ppt/convert')");
-    expect(confirmation).toBeGreaterThanOrEqual(0);
-    expect(convert).toBeGreaterThan(confirmation);
   });
 
   it('修改要求有真实标签，知识选择向辅助技术暴露选中状态', () => {

@@ -19,6 +19,7 @@ import { useEffect, useState, useCallback, useMemo, type MouseEventHandler, type
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, ShieldCheck, BookOpen, AlertCircle, Eye, FileText, Orbit, Network } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { DocBrowser } from '@/components/doc-browser/DocBrowser';
 import type { DocBrowserEntry, EntryPreview } from '@/components/doc-browser/DocBrowser';
 import type { DocBrowserSortMode } from '@/components/doc-browser/docBrowserSort';
@@ -459,32 +460,10 @@ export function LibraryShareViewPage() {
 }
 
 function ReaderSortControl({ value, onChange }: { value: DocBrowserSortMode; onChange: (mode: DocBrowserSortMode) => void }) {
-  const options: Array<{ mode: DocBrowserSortMode; label: string }> = [
-    { mode: 'default', label: '书籍顺序' },
-    { mode: 'created-desc', label: '最新创建' },
-    { mode: 'updated-desc', label: '最近更新' },
-  ];
-  // 标签由筛选面板分组标题承担；段控尺寸与知识库详情的排序段控保持一致
   return (
-    <div className="flex items-center" aria-label="文章排序">
-      <div role="group" aria-label="排序方式" className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] p-0.5" style={{ background: 'rgba(148,163,184,0.10)' }}>
-        {options.map((option) => {
-          const active = option.mode === value;
-          return (
-            <button
-              key={option.mode}
-              type="button"
-              onClick={() => onChange(option.mode)}
-              aria-pressed={active}
-              className={`shrink-0 whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 ${active ? '' : 'text-token-muted hover-bg-soft'}`}
-              style={active ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', fontWeight: 600 } : undefined}
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </div>
-    </div>
+    <SegmentPills dense ariaLabel="排序方式"
+      options={[{ value: 'default', label: '书籍顺序' }, { value: 'created-desc', label: '最新创建' }, { value: 'updated-desc', label: '最近更新' }]}
+      value={value} onChange={onChange} />
   );
 }
 

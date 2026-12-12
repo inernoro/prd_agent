@@ -15,6 +15,7 @@ export interface ProjectRevisionStore<T extends ProjectRevision> {
 
 const directoryKey = (projectId: string) => createHash('sha256').update(projectId).digest('hex');
 const revisionName = (revision: number) => String(revision).padStart(16, '0') + '.json';
+const PROJECT_REVISION_BATCH_SIZE = 32;
 
 export class FileProjectRevisionStore<T extends ProjectRevision> implements ProjectRevisionStore<T> {
   constructor(private readonly directory: string) {}
@@ -28,8 +29,8 @@ export class FileProjectRevisionStore<T extends ProjectRevision> implements Proj
     }
     const files = names.filter(name => /^\d{16}\.json$/.test(name) && name > revisionName(after)).sort();
     const commits: T[] = [];
-    for (let offset = 0; offset < files.length; offset += 32) {
-      const batch = await Promise.all(files.slice(offset, offset + 32).map(async name => {
+    for (let offset = 0; offset < files.length; offset += PROJECT_REVISION_BATCH_SIZE) {
+      const batch = await Promise.all(files.slice(offset, offset + PROJECT_REVISION_BATCH_SIZE).map(async name => {
         const commit = JSON.parse(await readFile(path.join(directory, name), 'utf8')) as T;
         if (commit.assets) commit.assets = commit.assets.map(({ id, mime }) => ({ id, mime }));
         return commit;
@@ -97,8 +98,12 @@ export class MongoProjectRevisionStore<T extends ProjectRevision> implements Pro
 
   async read(projectId: string, after: number) {
     const collection = await this.collection();
+    // BSON decoding is synchronous within a MongoDB batch, including on a cold history read.
     const records = await collection.find({ projectId, revision: { $gt: after } },
-      { projection: { 'assets.base64': 0 } }).sort({ revision: 1 }).toArray();
+      { projection: { 'assets.base64': 0 } })
+      .sort({ revision: 1 })
+      .batchSize(PROJECT_REVISION_BATCH_SIZE)
+      .toArray();
     return records as unknown as T[];
   }
 

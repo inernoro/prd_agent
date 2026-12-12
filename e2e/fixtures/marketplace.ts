@@ -17,6 +17,8 @@ export async function installMarketplaceFixture(page: Page) {
     zipUrl: '', zipSizeBytes: 0, originalFileName: 'fixture.zip',
     createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-11-03T00:00:00Z', contentUpdatedAt: '2026-11-03T00:00:00Z' as string | null,
   }));
+  const projectNames = new Map<string, Set<string>>();
+  const emptyZip = Buffer.from([0x50, 0x4b, 0x05, 0x06, ...Array(18).fill(0)]);
   await page.addInitScript(() => localStorage.setItem('prd-admin-auth', JSON.stringify({
     state: { isAuthenticated: true, user: { userId: 'fixture-viewer', username: 'fixture-viewer', role: 'ADMIN' },
       token: 'fixture-not-a-real-token', isRoot: true, permissions: ['access'], permissionsLoaded: true,
@@ -32,7 +34,29 @@ export async function installMarketplaceFixture(page: Page) {
     else if (url.pathname === '/api/marketplace/skills') {
       const scope = url.searchParams.get('scope');
       const visible = items.filter(item => scope === 'mine' ? item.ownerUserId === 'fixture-viewer' : scope === 'favorites' ? item.isFavoritedByCurrentUser : true);
-      data = { items: visible, total: visible.length };
+      data = { items: visible, total: visible.length, projectCounts: Object.fromEntries([...projectNames].map(([id, names]) => [id, names.size])) };
+    }
+    else if (url.pathname.endsWith('/fork') && url.pathname.startsWith('/api/marketplace/skills/')) {
+      const item = items.find(item => url.pathname.includes(`/${item.id}/`))!;
+      data = { item, downloadUrl: `data:application/zip;base64,${emptyZip.toString('base64')}`,
+        projectDownloadUrl: `/api/open/marketplace/skills/${item.id}/download`, fileName: item.originalFileName };
+    }
+    else if (url.pathname.startsWith('/api/open/marketplace/skills/') && url.pathname.endsWith('/download')) {
+      const item = items.find(item => url.pathname.includes(`/${item.id}/`))!;
+      const project = route.request().headers()['x-marketplace-project'];
+      if (project) {
+        const names = projectNames.get(item.id) ?? new Set<string>();
+        names.add(decodeURIComponent(project));
+        projectNames.set(item.id, names);
+      }
+      await route.fulfill({ status: 200, contentType: 'application/zip', body: emptyZip });
+      return;
+    }
+    else if (url.pathname.endsWith('/projects')) {
+      const item = items.find(item => url.pathname.includes(`/${item.id}/`))!;
+      data = { items: Array.from(projectNames.get(item.id) ?? [], projectName => ({
+        projectName, version: item.version, lastDownloadedAt: item.contentUpdatedAt,
+      })), hasMore: false };
     }
     else if (url.pathname === '/api/agent-api-keys') data = route.request().method() === 'POST'
       ? { apiKey: 'fixture-only-non-secret-key', item: {} }

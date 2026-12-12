@@ -199,7 +199,7 @@ export function SuggestionsSheet({ onClose, onCreated }: SuggestionsSheetProps) 
         return;
       }
       onClose();
-      nav(`/emergence/${res.data.tree.id}`);
+      nav(`/emergence?tree=${res.data.tree.id}`);
     } else {
       toast.error(res.error?.message ?? '建不出涌现树');
     }

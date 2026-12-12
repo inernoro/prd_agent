@@ -113,10 +113,30 @@ it('连续几何更新保持同一气泡节点，自动位置和拖动偏移都�
 it('气泡提供全显全隐图标，超长内容只渲染短摘要', async () => {
   const { container, annotations, render } = await setup();
   annotations.threads = annotations.threads.map(thread => ({ ...thread, content: '长内容'.repeat(100000) })); await render();
-  expect(container.querySelector('[data-bubble-id="one"] p')!.textContent!.length).toBeLessThanOrEqual(281);
+  expect(container.querySelector('[data-bubble-id="one"] .annotation-chat-body')!.textContent!.length).toBeLessThanOrEqual(281);
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="隐藏全部气泡"]')!.click()); expect(annotations.hideAllPreviews).toHaveBeenCalledOnce();
   annotations.allPreviewsHidden = true; await render();
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="显示全部气泡"]')!.click()); expect(annotations.showAllPreviews).toHaveBeenCalledOnce();
+});
+
+it('折叠气泡分隔各行并显示图片说明，展开后显示图片', async () => {
+  const { container, annotations, render } = await setup();
+  annotations.threads[0].content = '**段首**\n第二行含`代码`片段\n\n- 列表一\n- [列表二](https://example.com)';
+  annotations.threads[1].content = '![上传截图](https://example.com/image.png)\n\n![](https://example.com/another.png)';
+  const first = () => container.querySelector('[data-bubble-id="one"] .annotation-chat-body')!;
+  const second = () => container.querySelector('[data-bubble-id="two"] .annotation-chat-body')!;
+
+  await render();
+  expect(first().textContent).toBe('段首 第二行含代码片段 列表一 列表二');
+  expect(first().querySelector('strong')?.textContent).toBe('段首');
+  expect(first().querySelector('code')?.textContent).toBe('代码');
+  expect(first().querySelector('a')).toBeNull();
+  expect(second().querySelectorAll('img')).toHaveLength(2);
+
+  annotations.activeId = 'one';
+  await render();
+  expect(second().textContent).toBe('上传截图 图片');
+  expect(second().querySelector('img')).toBeNull();
 });
 
 it('窄屏展开或收起一条时，保留其他气泡的位置', async () => {

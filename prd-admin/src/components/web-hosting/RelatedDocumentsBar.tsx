@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, FileText, FolderPlus, Grid2X2, Link2, Plus, Search, ShieldAlert, ShieldCheck, Star, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, FileText, FolderPlus, Grid2X2, Link2, Play, Plus, Search, ShieldAlert, ShieldCheck, Star, X } from 'lucide-react';
 import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/design/Button';
@@ -10,7 +10,7 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { HOSTED_SITE_PERMISSIONS_CHANGED, getRelatedCandidates, getRelatedDocuments, previewRelatedPermissions, saveRelatedDocuments, syncRelatedPermissions,
   type RelatedSummary, type RelatedDocument, type RelatedDocuments, type RelatedDocumentSource, type RelatedPermissionPreview, type RelatedSyncResult } from '@/services/real/relatedDocuments';
 import { updateSite } from '@/services/real/webPages';
-import { previewCollectionPermissions, syncCollectionPermissions } from '@/services/real/hostedCollections';
+import { getCollectionContexts, previewCollectionPermissions, syncCollectionPermissions } from '@/services/real/hostedCollections';
 import { RelatedDocumentContent, RelatedReaderList } from './RelatedDocumentContent';
 import { CollectionContextPanel } from './CollectionContextPanel';
 import './RelatedDocumentsBar.css';
@@ -43,7 +43,16 @@ export default function RelatedDocumentsBar({ siteId, source, onNavigate, varian
   const collectionsEnabled = collectionNavigation && !token;
   const open = badgeOpen || !!menuAnchor;
   const hasBadge = !!summary?.count;
-  const active = !collectionsEnabled && (variant !== 'badge' || open);
+  // 阅读页顶栏要知道有没有视频、有几处关联，所以始终读；列表角标等展开再读。
+  const active = variant === 'toolbar' || (!collectionsEnabled && (variant !== 'badge' || open));
+  const [collectionCount, setCollectionCount] = useState(0);
+  useEffect(() => {
+    setCollectionCount(0);
+    if (variant !== 'toolbar' || !collectionsEnabled) return;
+    let alive = true;
+    void getCollectionContexts(siteId, 1, '').then(result => { if (alive && result.success) setCollectionCount(result.data.totalContexts); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [variant, collectionsEnabled, siteId, authToken]);
   const close = useCallback(() => { setOpen(false); setPinned(false); onMenuClose?.(); }, [onMenuClose]);
   const measureAvailableHeight = useCallback(() => {
     const bounds = (menuAnchor ?? anchor.current)?.getBoundingClientRect();
@@ -100,12 +109,20 @@ export default function RelatedDocumentsBar({ siteId, source, onNavigate, varian
   const compact = variant !== 'bar';
   const relatedItems = data?.items.filter(item => item.id !== siteId) ?? [];
   const relatedCount = relatedItems.length;
-  if (variant === 'toolbar' && !collectionsEnabled && (loading || relatedCount === 0)) return null;
+  const video = relatedItems.find(item => item.isVideo);
+  const toolbarCount = relatedCount + collectionCount;
+  if (variant === 'toolbar' && (loading || toolbarCount === 0)) return null;
   const main = data?.items.find(item => item.isMain);
   const warn = variant === 'toolbar' && data?.canManage && data.hasPermissionDifferences;
-  const badgeTitle = collectionsEnabled ? `查看${siteTitle ? '「' + siteTitle + '」的' : ''}关联文档与所属合集`
+  const badgeTitle = collectionsEnabled ? `查看${siteTitle ? '「' + siteTitle + '」的' : ''}关联：文档、视频与所属合集`
     : summary ? `${summary.isMain ? '主文档 · ' : ''}关联 ${summary.count} 份文档：${summary.titles.join('、')}` : undefined;
+  const VideoPin = video?.href?.startsWith('/s/') ? 'a' : 'button';
   return <div className={`related-documents-bar related-variant-${variant}`} aria-label="关联文档导航" data-no-drag>
+    {/* 这篇有视频：钉在关联前面，点了直接看 */}
+    {variant === 'toolbar' && video && <VideoPin className="related-video-pin" title={`看视频：${video.title}`}
+      href={VideoPin === 'a' ? video.href : undefined} type={VideoPin === 'button' ? 'button' : undefined}
+      onClick={(event: React.MouseEvent) => { if (onNavigate && !(event.metaKey || event.ctrlKey)) { event.preventDefault(); onNavigate(video); } else if (VideoPin === 'button') window.open(video.href ?? `/web-pages?openSite=${encodeURIComponent(video.id)}`, '_blank'); }}>
+      <Play size={12} fill="currentColor" /><span>看视频</span></VideoPin>}
     {(variant !== 'badge' || hasBadge) && <button ref={anchor} type="button" className="related-trigger" title={warn ? '关联文档权限不一致，展开查看' : badgeTitle}
       aria-description={warn ? '关联文档权限不一致，展开可查看差异' : undefined} style={warn ? { color: 'var(--accent-fg-warning)' } : undefined}
       aria-label={variant === 'badge' ? badgeTitle : '关联文档'} aria-expanded={open} aria-controls={menuId} aria-haspopup="dialog"
@@ -114,9 +131,9 @@ export default function RelatedDocumentsBar({ siteId, source, onNavigate, varian
         event.preventDefault(); keepOpen(); setMaxHeight(measureAvailableHeight()); setOpen(true); setPinned(true);
         requestAnimationFrame(() => (panel.current?.querySelector<HTMLElement>('input,a,button') ?? panel.current)?.focus({ preventScroll: true }));
       } }}>
-      {variant === 'badge' || reviewReader ? <Link2 size={reviewReader ? 15 : 12} /> : <Grid2X2 size={14} />}{variant !== 'badge' && <span>关联文档</span>}
-      {variant === 'badge' ? <>{!!summary?.count && <span className="related-count">{summary.count}</span>}<span className="related-badge-name">{summary?.isMain ? '主文档' : summary?.mainTitle || summary?.titles[0] || '关联'}</span></>
-        : loading ? <MapSpinner size={12} /> : <span className="related-count">{data ? relatedCount : '—'}</span>}
+      {variant === 'badge' || reviewReader ? <Link2 size={reviewReader ? 15 : 12} /> : <Grid2X2 size={14} />}{variant === 'toolbar' ? <span>关联</span> : variant !== 'badge' && <span>关联文档</span>}
+      {variant === 'badge' ? <><span className="related-badge-name">关联</span>{!!summary?.count && <span className="related-count">{summary.count}</span>}</>
+        : loading ? <MapSpinner size={12} /> : <span className="related-count">{data ? (variant === 'toolbar' ? toolbarCount : relatedCount) : '—'}</span>}
       {warn && <ShieldAlert size={12} data-permission-warning aria-hidden />}<ChevronDown size={13} className={open ? 'related-chevron-open' : ''} />
     </button>}
     {!compact && main && <span className="related-main-label"><Star size={12} />主文档<span title={main.title}>{main.title}</span></span>}
@@ -124,10 +141,10 @@ export default function RelatedDocumentsBar({ siteId, source, onNavigate, varian
       {data.hasPermissionDifferences ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />}<span>{data.hasPermissionDifferences ? '权限不一致' : '权限与分享'}</span>
     </button>}
     <AnchoredMenu open={open} onClose={close} anchorRef={anchor} anchorEl={menuAnchor}
-      align={reviewReader && mobile ? 'viewport-right' : compact ? 'right' : 'left'}
-      offsetX={reviewReader && !mobile ? -28 : 0} gap={reviewReader && mobile ? 0 : 6} minWidth={280}
+      align={reviewReader && mobile ? 'viewport-right' : variant === 'toolbar' ? 'left' : compact ? 'right' : 'left'}
+      offsetX={0} gap={reviewReader && mobile ? 0 : 6} minWidth={280}
       className={`related-popover ${reviewReader ? 'related-reader-popover' : token ? 'surface-tone-dark' : ''}`} theme={reviewReader ? theme : undefined}
-      style={{ width: reviewReader ? 'min(302px, calc(100vw - 24px))' : collectionsEnabled && split ? 'min(680px, calc(100vw - 24px))' : 'min(464px, calc(100vw - 24px))', maxHeight, padding: 0,
+      style={{ width: reviewReader && !collectionsEnabled ? 'min(302px, calc(100vw - 24px))' : collectionsEnabled && split ? 'min(680px, calc(100vw - 24px))' : 'min(464px, calc(100vw - 24px))', maxHeight, padding: 0,
         ...(reviewReader ? { background: 'var(--review-b-popover)', boxShadow: '0 12px 24px #0003, 0 2px 5px #0002' } : {}) }}>
       <div id={menuId} ref={panel} tabIndex={-1} role="dialog" aria-label="关联文档" onPointerDown={event => { event.stopPropagation(); setPinned(true); }} onPointerEnter={keepOpen} onPointerLeave={leave}
         onFocusCapture={keepOpen} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) leave(); }}>

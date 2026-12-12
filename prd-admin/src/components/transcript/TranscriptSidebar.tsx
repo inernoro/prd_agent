@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { FileAudio, FileText, Plus, Trash2, CheckCircle2, AlertCircle, ChevronDown, ChevronRight, X, Sparkles, Eye } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -19,7 +20,7 @@ export function TranscriptSidebar({ selectedItemId, selectedRunId, onSelectItem,
     workspaces, currentWorkspace, items, runs, uploading,
     fetchWorkspaces, selectWorkspace, createWorkspace, deleteWorkspace,
     uploadFile, deleteItem, renameItem, deleteRun,
-  } = useTranscriptStore();
+  } = useTranscriptStore(useShallow((s) => ({ workspaces: s.workspaces, currentWorkspace: s.currentWorkspace, items: s.items, runs: s.runs, uploading: s.uploading, fetchWorkspaces: s.fetchWorkspaces, selectWorkspace: s.selectWorkspace, createWorkspace: s.createWorkspace, deleteWorkspace: s.deleteWorkspace, uploadFile: s.uploadFile, deleteItem: s.deleteItem, renameItem: s.renameItem, deleteRun: s.deleteRun })));
 
   const [showCreate, setShowCreate] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -116,7 +117,7 @@ export function TranscriptSidebar({ selectedItemId, selectedRunId, onSelectItem,
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
+      <div className="flex items-center justify-between px-1 pb-2">
         <h1 className="text-sm font-semibold flex items-center gap-1.5">
           <FileAudio className="w-4 h-4" />
           转录工作台
@@ -132,7 +133,7 @@ export function TranscriptSidebar({ selectedItemId, selectedRunId, onSelectItem,
 
       {/* Create workspace inline */}
       {showCreate && (
-        <div className="px-3 py-2 border-b border-border/50 bg-muted/30">
+        <div className="px-1 pb-2">
           <div className="flex items-center gap-1.5">
             <input
               className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-md bg-muted/40 border border-border outline-none focus:border-border transition-colors"
@@ -349,7 +350,7 @@ export function TranscriptSidebar({ selectedItemId, selectedRunId, onSelectItem,
 
       {/* Bottom upload area */}
       {currentWorkspace && (
-        <div className="px-3 py-3 border-t border-border/50">
+        <div className="px-1 pt-3">
           <UploadDropzone onUpload={handleUpload} uploading={uploading} />
         </div>
       )}

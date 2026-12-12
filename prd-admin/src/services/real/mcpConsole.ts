@@ -5,6 +5,7 @@ import type {
   GetMcpVisibleToolsContract,
   ListMcpCallsContract,
   GetMapAgentSkillManifestContract,
+  McpClientDto,
 } from '@/services/contracts/mcpConsole';
 
 export const getMcpConsoleOverviewReal: GetMcpConsoleOverviewContract = async () => {
@@ -31,4 +32,9 @@ export const getMapAgentSkillManifestReal: GetMapAgentSkillManifestContract = as
   return await apiRequest('/api/official-skills/map-agent/manifest', { method: 'GET', auth: false });
 };
 
-export const authorizeMcpCall = (id: string) => apiRequest<{ keyId: string; grantedScope: string }>(`/api/mcp-console/calls/${encodeURIComponent(id)}/authorize`, { method: 'POST' });
+export const authorizeMcpCall = (id: string, scope: string) =>
+  apiRequest<{ keyId: string; grantedScope: string }>(`${api.mcpConsole.callDetail(encodeURIComponent(id))}/authorize`, { method: 'POST', body: { scope } });
+
+
+export const revokeMcpClients = (clients: Record<string, NonNullable<McpClientDto['cleanupReason']>>) =>
+  apiRequest<{ revoked: number; skipped: number }>(api.mcpConsole.revokeClients(), { method: 'POST', body: { clients } });

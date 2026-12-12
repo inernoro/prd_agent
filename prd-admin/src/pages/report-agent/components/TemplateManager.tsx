@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, Pencil, Trash2, ChevronUp, ChevronDown, FileBarChart, CheckSquare, ListChecks, Star, Users as UsersIcon, Shield, X } from 'lucide-react';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -231,7 +232,7 @@ function getTemplateTeamIds(tpl: ReportTemplate): string[] {
 
 export function TemplateManager() {
   const isLight = useDataTheme() === 'light';
-  const { templates, teams, users, loadTemplates, loadUsers } = useReportAgentStore();
+  const { templates, teams, users, loadTemplates, loadUsers } = useReportAgentStore(useShallow((s) => ({ templates: s.templates, teams: s.teams, users: s.users, loadTemplates: s.loadTemplates, loadUsers: s.loadUsers })));
   const currentUserId = useAuthStore((s) => s.user?.userId);
 
   // 当前用户可管的团队（Leader / Deputy）
@@ -587,8 +588,6 @@ export function TemplateManager() {
                           className="text-[15px] font-semibold truncate"
                           style={{
                             color: 'var(--text-primary)',
-                            fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                            letterSpacing: isLight ? '-0.01em' : undefined,
                           }}
                         >
                           {tpl.name}
@@ -710,21 +709,19 @@ export function TemplateManager() {
       {/* Dialog */}
       {showDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'var(--modal-overlay)' }}>
-          <GlassCard className="p-0 w-[600px] max-h-[80vh] flex flex-col">
+          <GlassCard floating className="p-0 w-[600px] max-h-[80vh] flex flex-col">
             <div
               className="px-5 py-4 font-semibold text-[15px]"
               style={{
                 color: 'var(--text-primary)',
                 borderBottom: '1px solid var(--border-primary)',
-                fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                letterSpacing: isLight ? '-0.01em' : undefined,
               }}
             >
               {editingId ? '编辑模板' : '新建模板'}
             </div>
             <div className="flex-1 min-h-0 overflow-auto px-5 py-4 flex flex-col gap-4">
               <input
-                className="w-full px-3 py-2.5 rounded-xl text-[13px]"
+                className="w-full px-3 py-2.5 rounded-3xl text-[13px]"
                 style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
                 placeholder="模板名称"
                 value={name}
@@ -799,7 +796,7 @@ export function TemplateManager() {
                 {teamPickerOpen && (
                   <div
                     className="flex flex-wrap gap-1.5 p-2 rounded-xl"
-                    style={{ background: 'var(--bg-tertiary)', border: '1px solid var(--border-secondary)' }}
+                    style={{ background: 'var(--bg-tertiary)', border: '1px solid transparent' }}
                   >
                     {manageableTeams.length === 0 ? (
                       <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>无可选团队</span>
@@ -841,7 +838,7 @@ export function TemplateManager() {
                   className="p-3 rounded-xl flex flex-col gap-2.5"
                   style={{
                     background: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-secondary)',
+                    border: '1px solid transparent',
                   }}
                 >
                   <div className="flex items-center gap-2">

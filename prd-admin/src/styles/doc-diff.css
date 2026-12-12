@@ -40,7 +40,7 @@
   /* 不加下划线（2026-08-25 用户）：暖色字 + 极淡暖底已经足够说明「这段是新写的」，
      再压一条线只是给每一段新内容都描个边，读起来更吵。 */
   text-decoration: none;
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   padding: 0 3px;
 }
 

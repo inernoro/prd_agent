@@ -212,7 +212,7 @@ export function ReviewAssessmentDetailPage() {
 
       {/* 错误提示 */}
       {isError && (
-        <div className="mb-5 flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30">
+        <div className="mb-5 flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-red-500/10">
           <div className="flex items-center gap-2 text-sm text-red-400 min-w-0">
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
             <span className="truncate">{streamError ?? run.errorMessage ?? '评估失败'}</span>
@@ -269,18 +269,18 @@ export function ReviewAssessmentDetailPage() {
               </div>
             ))}
             {orderedItems.some(x => x.isContractualOverride) && (
-              <div className="px-3 py-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-sm text-[color:var(--accent-fg-blue)]">
+              <div className="px-3 py-2 rounded-lg bg-indigo-500/10 text-sm text-[color:var(--accent-fg-blue)]">
                 签约置顶 <span className="font-semibold">{orderedItems.filter(x => x.isContractualOverride).length}</span> 条
               </div>
             )}
             {orderedItems.some(x => x.reasonablenessVerdict === '不合理') && (
-              <div className="px-3 py-2 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-[color:var(--accent-fg-danger)]">
+              <div className="px-3 py-2 rounded-lg bg-red-500/10 text-sm text-[color:var(--accent-fg-danger)]">
                 评论判定不合理 <span className="font-semibold">{orderedItems.filter(x => x.reasonablenessVerdict === '不合理').length}</span> 条
               </div>
             )}
           </div>
           {run.globalMissingHints.length > 0 && (
-            <div className="px-4 py-3 rounded-lg bg-amber-500/10 border border-amber-500/25 text-xs text-[color:var(--accent-fg-amber)] space-y-1">
+            <div className="px-4 py-3 rounded-lg bg-amber-500/10 text-xs text-[color:var(--accent-fg-amber)] space-y-1">
               {run.globalMissingHints.map((hint, i) => (
                 <p key={i}>{hint}</p>
               ))}
@@ -356,7 +356,7 @@ function ItemRow({
             <span className="inline-flex items-center gap-1.5">
               {item.priority}
               {item.isContractualOverride && (
-                <span className="text-[10px] text-[color:var(--accent-fg-blue)] border border-indigo-500/30 bg-indigo-500/10 rounded px-1">置顶</span>
+                <span className="text-[10px] text-[color:var(--accent-fg-blue)] bg-indigo-500/10 rounded px-1">置顶</span>
               )}
             </span>
           ) : (
@@ -366,7 +366,7 @@ function ItemRow({
         <td className="px-4 py-3">
           <p className="text-token-primary truncate max-w-[320px]">
             {isUnreasonable && (
-              <span className="text-[10px] text-[color:var(--accent-fg-danger)] border border-red-500/30 bg-red-500/10 rounded px-1 mr-1.5 align-middle">不合理</span>
+              <span className="text-[10px] text-[color:var(--accent-fg-danger)] bg-red-500/10 rounded px-1 mr-1.5 align-middle">不合理</span>
             )}
             {item.name}
           </p>

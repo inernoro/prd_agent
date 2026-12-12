@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import MobileVisualAgentEditor from './MobileVisualAgentEditor';
 import { cancelImageGenRun, createWorkspaceImageGenRun, getImageGenRun } from '@/services';
@@ -27,7 +28,9 @@ it('手机重新打开后台任务可取消，服务端终态到达前保留进�
   }, items: [] }, error: null }));
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
   try {
-    await act(async () => root.render(<MobileVisualAgentEditor workspaceId="workspace" onOpenCanvas={() => {}} />));
+    await act(async () => root.render(
+      <MemoryRouter><MobileVisualAgentEditor workspaceId="workspace" onOpenCanvas={() => {}} /></MemoryRouter>,
+    ));
     const cancel = () => host.querySelector<HTMLButtonElement>('button[aria-label="取消生成 1"]');
     expect(cancel()).not.toBeNull(); expect(host.textContent).toContain('正在生成');
     await act(async () => cancel()!.click());

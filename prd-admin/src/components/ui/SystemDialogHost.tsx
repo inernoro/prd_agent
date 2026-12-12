@@ -94,7 +94,7 @@ export function SystemDialogHost() {
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
                 placeholder={current.placeholder}
-                className="w-full h-[34px] rounded-[6px] px-[10px] text-[13px] outline-none"
+                className="w-full h-[34px] rounded px-[10px] text-[13px] outline-none"
                 style={{
                   background: 'var(--dialog-input-bg)',
                   // 聚焦描边走 inset box-shadow 而不是 border：换 border 颜色会让

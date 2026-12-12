@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  hasQuickRecordRequest,
   parseDocumentStoreDeepLink,
+  quickCaptureAction,
   withDocumentStoreEntry,
   withoutDocumentStoreTabRequest,
   withoutOrphanedDocumentStoreEntry,
-  withoutQuickRecordRequest,
+  withoutQuickCaptureRequest,
 } from './documentStoreDeepLink';
 
 describe('documentStoreDeepLink', () => {
@@ -34,9 +34,11 @@ describe('documentStoreDeepLink', () => {
   });
 
   it('consumes the quick recording intent without dropping unrelated deep-link state', () => {
-    expect(hasQuickRecordRequest('?quickRecord=1')).toBe(true);
-    expect(hasQuickRecordRequest('?quickRecord=0')).toBe(false);
-    expect(withoutQuickRecordRequest('?quickRecord=1&tab=mine')).toBe('?tab=mine');
+    expect(quickCaptureAction('?quickRecord=1')).toBe('record');
+    expect(quickCaptureAction('?quickDoc=1')).toBe('doc');
+    expect(quickCaptureAction('?quickRecord=0')).toBeNull();
+    expect(withoutQuickCaptureRequest('?quickRecord=1&tab=mine')).toBe('?tab=mine');
+    expect(withoutQuickCaptureRequest('?quickDoc=1')).toBe('');
   });
 
   it('consumes a list tab request without dropping the open store and entry', () => {

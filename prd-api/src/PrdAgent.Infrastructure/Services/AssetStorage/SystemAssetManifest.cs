@@ -55,13 +55,6 @@ public static class SystemAssetManifest
         "icon/title/home.png",
     };
 
-    /// <summary>桌面端启动动画</summary>
-    public static readonly string[] DesktopLoading =
-    {
-        "icon/desktop/load.gif",
-        "icon/desktop/start_load.gif",
-    };
-
     /// <summary>获取所有系统资产路径（完整清单）</summary>
     public static IEnumerable<string> All()
     {
@@ -69,9 +62,8 @@ public static class SystemAssetManifest
         foreach (var p in AgentCovers) yield return p;
         foreach (var p in AgentVideos) yield return p;
         foreach (var p in GlobalUI) yield return p;
-        foreach (var p in DesktopLoading) yield return p;
     }
 
     /// <summary>总数</summary>
-    public static int Count => Avatars.Length + AgentCovers.Length + AgentVideos.Length + GlobalUI.Length + DesktopLoading.Length;
+    public static int Count => Avatars.Length + AgentCovers.Length + AgentVideos.Length + GlobalUI.Length;
 }

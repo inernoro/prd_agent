@@ -104,6 +104,8 @@ export interface GenerationRequest {
   /** 风格画廊「更多风格」里直接选的设计系统；有值时服务端不看 styleId。 */
   designSystemId?: string | null;
   attachmentIds: string[];
+  /** 从涌现的一条方向带来的：材料和交代由服务端按它取，不用再选资料 */
+  emergenceWorkId?: string;
 }
 
 export interface CompletedGeneration {
@@ -119,10 +121,13 @@ interface Options {
   /** 恢复不到任务时说话要看表单里还剩什么：带着一篇知识打开的，知识还选着。 */
   hasInitialSource: boolean;
   initialEntryId?: string;
+  /** 从方向来的这一张：只接它自己那次任务，不去找别的没跑完的 */
+  emergence?: { workId: string; runId?: string };
   onCreated: (siteId: string) => void;
 }
 
-export function useSiteGenerationRun({ destinationTeamId, hasInitialSource, initialEntryId, onCreated }: Options) {
+export function useSiteGenerationRun({ destinationTeamId, hasInitialSource, initialEntryId, emergence, onCreated }: Options) {
+  const emergenceWorkId = emergence?.workId, emergenceRunId = emergence?.runId;
   const [notice, setNotice] = useState<GenerationNotice | null>(null);
   const [phase, setPhase] = useState('');
   const [progress, setProgress] = useState(0);
@@ -227,7 +232,9 @@ export function useSiteGenerationRun({ destinationTeamId, hasInitialSource, init
           // 不许承诺「直接重新生成」：打开工作台那一步已经把要求清空了，没有
           // initialSource 时连资料也清空了，发送按钮此刻是禁用的。说了能直接重来，
           // 用户点下去却点不动，就是又制造一次「白做一场」。
-          const message = hasInitialSourceRef.current
+          const message = emergenceWorkId
+            ? '上次的网页生成任务已经不在了。方向带来的要求和原文都还在，可以重新生成'
+            : hasInitialSourceRef.current
             ? '上次的网页生成任务已经不在了。这一篇知识仍放着，再写一次要求就能重新生成'
             : '上次的网页生成任务已经不在了。重新放入资料、写明要求，就能再生成一次';
           setGenerating(false);
@@ -288,7 +295,7 @@ export function useSiteGenerationRun({ destinationTeamId, hasInitialSource, init
       }
       await new Promise<void>((resolve) => window.setTimeout(resolve, 1500));
     }
-  }, [applyPreviewHtml, failGeneration, finishGeneration]);
+  }, [emergenceWorkId, applyPreviewHtml, failGeneration, finishGeneration]);
 
   const resumeRun = useCallback((runId: string) => {
     abortRef.current?.abort();
@@ -334,6 +341,10 @@ export function useSiteGenerationRun({ destinationTeamId, hasInitialSource, init
     busyRef.current = false;
 
     const discovery = ++discoveryRef.current;
+    if (emergenceWorkId) {
+      if (emergenceRunId) resumeRun(emergenceRunId);
+      return;
+    }
     const runId = readActiveRun();
     if (runId) {
       resumeRun(runId);
@@ -349,7 +360,7 @@ export function useSiteGenerationRun({ destinationTeamId, hasInitialSource, init
       rememberActiveRun(found.runId);
       resumeRun(found.runId);
     });
-  }, [initialEntryId, resumeRun]);
+  }, [emergenceRunId, emergenceWorkId, initialEntryId, resumeRun]);
 
   // 别的实例交出来的任务：自己空着就接过来，忙着就只留在存储里，下次打开再接。
   useEffect(() => subscribeOrphanedGenerationRun((runId) => {
@@ -437,6 +448,7 @@ export function useSiteGenerationRun({ destinationTeamId, hasInitialSource, init
       referenceSiteId: request.referenceSiteId,
       designSystemId: request.designSystemId ?? null,
       attachmentIds: request.attachmentIds,
+      ...(request.emergenceWorkId ? { emergenceWorkId: request.emergenceWorkId } : {}),
     });
     // 创建期间工作台被关掉或重开：这个实例已经不是用户眼前那一个，交出去，别再往下走。
     if (abort.signal.aborted) {
@@ -445,7 +457,8 @@ export function useSiteGenerationRun({ destinationTeamId, hasInitialSource, init
     }
     if (!created.success) {
       setActiveRunRuntime(null);
-      failGeneration(generationFailureMessage(created.error?.code));
+      // 从方向带来的内容读不到时，服务端说得清是哪一种，照实显示
+      failGeneration((request.emergenceWorkId && created.error?.code === 'INVALID_FORMAT' && created.error.message) || generationFailureMessage(created.error?.code));
       return;
     }
     setActiveRunRuntime(created.data.runtime);

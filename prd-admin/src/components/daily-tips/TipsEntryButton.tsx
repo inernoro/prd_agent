@@ -65,9 +65,9 @@ export function TipsEntryButton({ className, compact = false }: { className?: st
         window.dispatchEvent(new CustomEvent(OPEN_TIPS_DRAWER_EVENT));
       }}
       style={{
-        height: 28,
-        padding: compact ? '0 8px' : '0 10px',
-        borderRadius: 8,
+        height: compact ? 34 : 28,
+        padding: compact ? '0 12px' : '0 10px',
+        borderRadius: compact ? 'var(--radius-control)' : 8,
         display: 'inline-flex',
         alignItems: 'center',
         gap: 5,
@@ -77,10 +77,10 @@ export function TipsEntryButton({ className, compact = false }: { className?: st
         whiteSpace: 'nowrap',
         background: newbie
           ? 'linear-gradient(135deg, rgba(168,85,247,0.20), rgba(99,102,241,0.14))'
-          : 'transparent',
+          : compact ? 'var(--bg-secondary)' : 'transparent',
         border: newbie
           ? '1px solid rgba(196,181,253,0.45)'
-          : '1px solid var(--border-subtle, rgba(127,127,127,0.18))',
+          : compact ? '1px solid transparent' : '1px solid var(--border-subtle, rgba(127,127,127,0.18))',
         color: newbie ? 'var(--accent-primary, #a78bfa)' : 'var(--text-muted)',
         opacity: newbie ? 1 : 0.8,
         transition: 'background 160ms ease-out, border-color 160ms ease-out, opacity 160ms ease-out',

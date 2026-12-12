@@ -68,7 +68,7 @@ export function RecordingAskComposer({
            */
           placeholder="例如：客户怎么看报价？"
           aria-label="问这场录音"
-          className="min-h-[52px] max-h-[132px] flex-1 resize-none overflow-y-auto rounded-[16px] px-4 py-3.5 text-[15px] leading-relaxed text-token-primary outline-none"
+          className="min-h-[52px] max-h-[132px] flex-1 resize-none overflow-y-auto rounded-xl px-4 py-3.5 text-[15px] leading-relaxed text-token-primary outline-none"
           // 有草稿 = 用户正在这里打字，边框跟着亮一档。稿面这一屏画的就是「正在输入」那一刻，
           // 给它和空框一样的弱边框，读者看不出焦点落在哪（B4 判分记的这处）
           style={{
@@ -95,7 +95,7 @@ export function RecordingAskComposer({
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <p className="text-[10px] text-token-muted">答案会引用时间段；点击时间可从对应录音片段播放</p>
         {onOpenMultiTurn && (
-          <button type="button" onClick={onOpenMultiTurn} className="min-h-9 rounded-[8px] px-2 text-[11px] text-token-muted">
+          <button type="button" onClick={onOpenMultiTurn} className="min-h-9 rounded-md px-2 text-[11px] text-token-muted">
             打开多轮问答
           </button>
         )}

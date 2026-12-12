@@ -250,7 +250,7 @@ export function WebhookConfigDialog({ open, onClose, app }: WebhookConfigDialogP
             {/* 请求结构说明 */}
             <div
               className="p-3 rounded-lg text-xs space-y-2"
-              style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--nested-block-border)' }}
+              style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
             >
               <p className="font-medium text-muted-foreground">Webhook请求结构</p>
               <pre className="text-[11px] text-muted-foreground whitespace-pre-wrap font-mono leading-relaxed">

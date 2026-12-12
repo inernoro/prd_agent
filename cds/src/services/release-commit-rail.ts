@@ -11,8 +11,9 @@
  *
  * - **只读本地 ref，绝不 fetch。** 打开发布中心是纯读动作，不该按目标数放大成
  *   一串网络往返（同 release-health-snapshot.ts 顶部「打开发布中心不打生产」的取舍）。
- *   本地 `origin/main` 可能比真实远端旧，落后数会偏小——这个事实由 `refsAsOf`
- *   如实标注，而不是偷偷 fetch 一下把数字「修准」。
+ *   部署按固定提交取代码，不会推进本地 `origin/main`，所以它会越来越旧。推送通知
+ *   记下的主干最新提交通常已经随部署取到本地，直接拿来比较；还没取到时落后数给
+ *   null 并说明原因，绝不拿旧引用算出一个「已是最新」。
  *
  * - **落后 / 领先各自直算，禁止相减。** 跨环境「新了几个提交」若拿两个 behindCount
  *   相减，只在严格线性历史下成立；一旦分叉就给出一个无声的错数。所以两个方向都
@@ -62,6 +63,8 @@ export interface ReleaseCommitRail {
   nodes: ReleaseCommitRailNode[];
   /** ref 顶端提交的时刻——如实暴露「本地 ref 有多旧」，不掩盖不 fetch 的代价。 */
   refsAsOf?: string;
+  /** 主干已推进到这个提交，但本地还没有它。此时落后数一律是 null。 */
+  pendingHeadSha?: string;
   /** 人话原因。非空即代表整条流水轴不可用，前端隐藏它。 */
   unavailableReason?: string;
 }
@@ -89,6 +92,8 @@ export interface ReleaseCommitRailInput {
   projectId: string;
   /** Project.gitDefaultBranch。缺省即「项目没记过远端默认分支」。 */
   branch?: string | null;
+  /** 推送通知记下的主干最新提交。缺省时只看本地引用。 */
+  headSha?: string | null;
   targets: ReadonlyArray<{ targetId: string; commitSha: string }>;
 }
 
@@ -205,6 +210,7 @@ export class ReleaseCommitRailReader {
     input = { ...input, targets: input.targets.map(target => ({ ...target })) };
     const signature = [
       input.branch || '',
+      input.headSha || '',
       ...[...input.targets]
         .map((t) => `${t.targetId}:${t.commitSha}`)
         .sort(),
@@ -250,7 +256,7 @@ export class ReleaseCommitRailReader {
 
     const resolved = await this.resolveRef(root, branch);
     if (!resolved) return unavailable(`本地仓库没有 ${branch} 的引用，可能尚未拉取过该分支`);
-    const { ref, sha } = resolved;
+    const { ref, sha, pendingHeadSha } = await this.advanceToKnownHead(root, resolved, input.headSha);
 
     const logOut = await this.run([
       '-C', root, 'log',
@@ -267,11 +273,16 @@ export class ReleaseCommitRailReader {
       ref,
       nodes,
       refsAsOf: nodes[0].committedAt,
+      ...(pendingHeadSha ? { pendingHeadSha } : {}),
     };
 
     const positions: Record<string, ReleaseTargetCommitPosition> = {};
     for (const target of input.targets) {
-      positions[target.targetId] = await this.positionOf(root, sha, nodes, target.commitSha);
+      const position = await this.positionOf(root, sha, nodes, target.commitSha);
+      positions[target.targetId] = pendingHeadSha && position.behindCount !== null && !sameCommit(pendingHeadSha, target.commitSha)
+        ? { ...position, behindCount: null, oldestUnreleasedAt: undefined,
+          reason: `${branch} 已更新到 ${pendingHeadSha.slice(0, 7)}，本地还没有这个提交，暂时算不出落后多少` }
+        : position;
     }
     return { rail, positions };
   }
@@ -283,6 +294,17 @@ export class ReleaseCommitRailReader {
       if (out && isCommitShaLike(out.trim())) return { ref: candidate, sha: out.trim() };
     }
     return undefined;
+  }
+
+  /** 本地引用落后于推送通知时，改用通知里的提交；反过来（通知更旧）仍用本地引用。 */
+  private async advanceToKnownHead(
+    root: string, resolved: { ref: string; sha: string }, headSha?: string | null,
+  ): Promise<{ ref: string; sha: string; pendingHeadSha?: string }> {
+    if (!headSha || !/^[0-9a-f]{40}$/i.test(headSha) || sameCommit(headSha, resolved.sha)) return resolved;
+    const known = await this.run(['-C', root, 'rev-parse', '--verify', '--quiet', `${headSha}^{commit}`]);
+    if (known === undefined) return { ...resolved, pendingHeadSha: headSha };
+    const ahead = await this.run(['-C', root, 'merge-base', '--is-ancestor', resolved.sha, headSha]);
+    return ahead === undefined ? resolved : { ref: resolved.ref, sha: headSha };
   }
 
   private async positionOf(

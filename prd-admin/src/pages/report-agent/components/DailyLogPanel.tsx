@@ -27,6 +27,7 @@ import type { DailyLog, DailyLogItem, ReportCommit, PersonalSource } from '@/ser
 import { compressImageToLimit, hasMarkdownImage, MAX_RICH_TEXT_IMAGE_BYTES } from '@/lib/imageCompress';
 import { RichTextMarkdownContent } from './RichTextMarkdownContent';
 import { DailyLogPolishPopover } from './DailyLogPolishPopover';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 
 // ── Helpers ────────────────────────────────────────────
 
@@ -210,6 +211,7 @@ export function DailyLogPanel() {
   const dataTheme = useDataTheme();
   const isLight = dataTheme === 'light';
   const CATEGORY_CONFIG = useMemo(() => buildCategoryConfig(isLight), [isLight]);
+  const isMobile = useIsMobile();
   const [selectedDate, setSelectedDate] = useState(formatDate(new Date()));
   const [items, setItems] = useState<LogItemInput[]>([]);
   const [saving, setSaving] = useState(false);
@@ -1283,9 +1285,10 @@ export function DailyLogPanel() {
       </GlassCard>
 
       {/* ── Main two-column layout ── */}
-      <div className="flex gap-4" style={{ minHeight: 'calc(100vh - 240px)' }}>
+      {/* 手机上先是输入和记录，热力图与待办排在后面 */}
+      <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
         {/* ── Left: Main Content ── */}
-        <div className="flex-1 flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4 md:flex-1">
           {/* Quick input area */}
           <GlassCard variant="subtle" className="px-4 py-3">
             <div className="flex flex-col gap-2.5">
@@ -1303,7 +1306,7 @@ export function DailyLogPanel() {
                       maxHeight: 320,
                       overflow: 'auto',
                     }}
-                    placeholder={pastingTarget === 'quick' ? '图片上传中…' : `${quickInputPlaceholder}（支持粘贴图片 · Shift+回车换行）`}
+                    placeholder={pastingTarget === 'quick' ? '图片上传中…' : isMobile ? quickInputPlaceholder : `${quickInputPlaceholder}（支持粘贴图片 · Shift+回车换行）`}
                     value={quickInput}
                     onChange={(e) => { setQuickInput(e.target.value); autoResize(e.currentTarget); }}
                     onKeyDown={handleQuickKeyDown}
@@ -1324,7 +1327,7 @@ export function DailyLogPanel() {
                     size="sm"
                     onClick={handleQuickAdd}
                     disabled={!quickInput.trim() || saving || totalSelectedTagCount === 0}
-                    style={{ borderRadius: 12 }}
+                    style={{ borderRadius: 'var(--radius-control)' }}
                   >
                     <Send size={13} />
                   </Button>
@@ -1334,7 +1337,7 @@ export function DailyLogPanel() {
                     title="AI 润色当前输入"
                     onClick={() => setPolishTarget({ scope: 'quick', text: quickInput.trim() })}
                     disabled={!quickInput.trim() || saving}
-                    style={{ borderRadius: 12 }}
+                    style={{ borderRadius: 'var(--radius-control)' }}
                   >
                     <Sparkles size={13} style={{ color: 'rgba(168, 85, 247, 0.9)' }} />
                   </Button>
@@ -1741,7 +1744,7 @@ export function DailyLogPanel() {
                                   }
                                 }}
                                 onPaste={(e) => { void handlePasteImage(e, 'edit', setEditContent); }}
-                                placeholder={pastingTarget === 'edit' ? '图片上传中…' : '编辑内容（支持粘贴图片 · Enter 保存 · Shift+回车换行）'}
+                                placeholder={pastingTarget === 'edit' ? '图片上传中…' : isMobile ? '编辑内容' : '编辑内容（支持粘贴图片 · Enter 保存 · Shift+回车换行）'}
                                 autoFocus
                               />
                               {hasMarkdownImage(editContent) && (
@@ -2084,7 +2087,7 @@ export function DailyLogPanel() {
         </div>
 
         {/* ── Right: Sidebar ── */}
-        <div className="w-56 flex-shrink-0 flex flex-col gap-4">
+        <div className="flex flex-col gap-4 md:w-56 md:flex-shrink-0">
           {/* Heatmap - Weekly Activity */}
           <GlassCard variant="subtle" className="px-3 py-3">
             <div className="text-[12px] font-medium mb-3" style={{ color: 'var(--text-secondary)' }}>

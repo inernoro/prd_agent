@@ -137,7 +137,7 @@ Controller 方法用 User.FindFirst("boundUserId").Value 当 userId 执行业务
 }
 ```
 
-`Fork` 端点特判 `id = "official-findmapskills"`，返回官方下载 URL（不+1 count、不落库）。前端 `MarketplaceCard` 识别 `ownerUserId === "official"` 显示  官方 徽章。
+`Fork` 端点特判 `id = "official-findmapskills"`，返回官方下载 URL（不+1 count、不落库）。前端 `MarketplaceTile` 识别 `ownerUserId === "official"` 显示  官方 徽章。
 
 ---
 
@@ -154,7 +154,7 @@ Controller 方法用 User.FindFirst("boundUserId").Value 当 userId 执行业务
 ### 5.2 MarketplaceSkill.ReferenceType 语义
 
 - `zip`（默认）：用户上传的 zip 包，`ZipUrl/ZipKey` 必填；`Fork` 返回 zip 下载 URL
-- `open-api-reference`（P3 预留）：由 `AgentOpenEndpoint` 自动桥接出的引用条目，`Fork` 返回 Agent 接口调用示例而非 zip；需前端 `MarketplaceCard` 新增分支处理（本轮未做）
+- `open-api-reference`（P3 预留）：由 `AgentOpenEndpoint` 自动桥接出的引用条目，`Fork` 返回 Agent 接口调用示例而非 zip；需前端 `MarketplaceTile` 新增分支处理（本轮未做）
 
 ---
 
@@ -255,7 +255,7 @@ GET /api/official-skills/findmapskills/download
 
 前端处理：
 - `MarketplaceSkillsController.Fork` 检测 `ReferenceType=='open-api-reference'`，返回调用示例 JSON（含 method/path/scope/headers/body 样本）而非 zip URL
-- `MarketplaceCard` 新增引用类型分支渲染（"HTTP 接口" 标签 + "复制调用示例" 按钮）
+- `MarketplaceTile` 新增引用类型分支渲染（"HTTP 接口" 标签 + "复制调用示例" 按钮）
 
 ### 9.2 Admin UI
 

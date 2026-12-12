@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/design/Button';
@@ -17,7 +18,7 @@ interface ShareDefectDialogProps {
 }
 
 export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareDefectDialogProps) {
-  const { projects } = useDefectStore();
+  const { projects } = useDefectStore(useShallow((s) => ({ projects: s.projects })));
 
   const [scope, setScope] = useState<'single' | 'project' | 'selected'>(
     defectId ? 'single' : defectIds?.length ? 'selected' : 'project'

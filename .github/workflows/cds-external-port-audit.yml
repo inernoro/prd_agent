@@ -2,6 +2,7 @@ name: CDS External Port Audit
 
 on:
   push:
+    branches: [main]
     paths:
       - '.github/workflows/cds-external-port-audit.yml'
       - 'cds/scripts/validate-external-port-report.mjs'

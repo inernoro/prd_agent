@@ -224,18 +224,18 @@ export function CcasKnowledgePickerDrawer({
   const drawer = (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.55)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={onClose}
     >
       <div
-        className="surface-tone-dark rounded-xl border border-token-subtle bg-[#0f1014] flex flex-col shadow-2xl"
+        className="surface-tone-dark rounded-3xl border border-token-subtle bg-[var(--panel-solid)] flex flex-col shadow-2xl"
         style={{ width: '90vw', maxWidth: 980, height: '85vh', maxHeight: '85vh' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <header className="shrink-0 px-5 py-3 border-b border-token-subtle flex items-center justify-between gap-3">
+        <header className="shrink-0 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-amber-300" />
+            <BookOpen className="w-4 h-4 text-token-muted" />
             <h2 className="text-sm font-semibold text-token-primary">引用知识库</h2>
             <span className="text-[11px] text-token-muted">
               已选 {pendingSelected.size} 个来源
@@ -247,7 +247,7 @@ export function CcasKnowledgePickerDrawer({
         </header>
 
         {/* 搜索 + 提示 */}
-        <div className="shrink-0 px-5 py-2 border-b border-token-subtle flex items-center gap-2">
+        <div className="shrink-0 py-2 flex items-center gap-2">
           <div className="relative flex-1">
             <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-token-muted" />
             <input
@@ -264,7 +264,7 @@ export function CcasKnowledgePickerDrawer({
             href="/document-store"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[11px] text-amber-300/80 hover:text-amber-300"
+            className="inline-flex items-center gap-1 text-[11px] text-[color:var(--accent-fg-amber)] hover:text-amber-300"
             title="到知识库页面新建空间或上传文档"
           >
             <ExternalLink className="w-3 h-3" /> 管理知识库
@@ -273,7 +273,7 @@ export function CcasKnowledgePickerDrawer({
 
         {/* 提示 */}
         {associationModeLabel && (
-          <div className="shrink-0 px-5 py-1.5 text-[11px] text-[color:var(--accent-fg-amber)] bg-amber-500/5 border-b border-token-subtle">
+          <div className="shrink-0 py-1.5 text-[11px] text-[color:var(--accent-fg-amber)] bg-amber-500/5">
             提示：在知识库的空间或条目上加 <code className="px-1 rounded bg-token-nested">ccas-agent</code> 或
             <code className="px-1 rounded bg-token-nested ml-1">{associationModeLabel}</code> tag，会优先排在前面。
           </div>
@@ -287,7 +287,7 @@ export function CcasKnowledgePickerDrawer({
           {storesLoading && stores.length === 0 ? (
             <div className="text-center text-sm text-token-muted py-12">加载中…</div>
           ) : storesError ? (
-            <div className="text-center text-sm text-red-300/80 py-12 flex items-center justify-center gap-1.5">
+            <div className="text-center text-sm text-[color:var(--accent-fg-danger)] py-12 flex items-center justify-center gap-1.5">
               <AlertCircle className="w-4 h-4" /> {storesError}
             </div>
           ) : stores.length === 0 ? (
@@ -305,7 +305,7 @@ export function CcasKnowledgePickerDrawer({
                 return (
                   <section
                     key={store.id}
-                    className="rounded-lg border border-token-subtle bg-token-nested overflow-hidden"
+                    className="rounded-xl bg-token-nested overflow-hidden"
                   >
                     <header
                       className="px-3 py-2 flex items-center gap-2 cursor-pointer hover-bg-soft select-none"
@@ -316,7 +316,7 @@ export function CcasKnowledgePickerDrawer({
                       ) : (
                         <ChevronRight className="w-3.5 h-3.5 text-token-secondary" />
                       )}
-                      <Folder className="w-3.5 h-3.5 text-amber-300/70 shrink-0" />
+                      <Folder className="w-3.5 h-3.5 text-[color:var(--accent-fg-amber)] shrink-0" />
                       <div className="flex-1 min-w-0">
                         <div className="text-sm text-token-primary truncate">{store.name}</div>
                         {store.description && (
@@ -332,7 +332,7 @@ export function CcasKnowledgePickerDrawer({
                           }}
                           className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border transition ${
                             pendingSelected.has(storeSelectionKey(store.id))
-                              ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                              ? 'bg-amber-500/15 border-amber-400/40 text-[color:var(--accent-fg-amber)]'
                               : 'bg-token-nested border-token-subtle text-token-secondary hover-text-primary'
                           }`}
                           title="选择整个知识库，后端会展开该空间内所有可读文档并按上下文预算注入"
@@ -359,7 +359,7 @@ export function CcasKnowledgePickerDrawer({
                         {entriesState?.loading ? (
                           <div className="px-3 py-3 text-center text-xs text-token-muted">加载条目中…</div>
                         ) : entriesState?.error ? (
-                          <div className="px-3 py-3 text-center text-xs text-red-300/70">
+                          <div className="px-3 py-3 text-center text-xs text-[color:var(--accent-fg-danger)]">
                             {entriesState.error}
                           </div>
                         ) : !entriesState?.items.length ? (
@@ -378,7 +378,7 @@ export function CcasKnowledgePickerDrawer({
                                 >
                                   <div className="pt-0.5">
                                     {checked ? (
-                                      <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-token-muted" />
                                     ) : (
                                       <Square className="w-3.5 h-3.5 text-token-muted" />
                                     )}
@@ -422,7 +422,7 @@ export function CcasKnowledgePickerDrawer({
         </div>
 
         {/* 预算条 + 操作 */}
-        <footer className="shrink-0 px-5 py-3 border-t border-token-subtle flex flex-col gap-2">
+        <footer className="shrink-0 py-3 flex flex-col gap-2">
           <div className="flex items-center justify-between text-[11px] text-token-secondary">
             <span>
               已选 <span className="text-token-primary">{pendingSelected.size}</span> 个来源 · 约{' '}

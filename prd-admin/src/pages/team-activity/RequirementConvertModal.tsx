@@ -161,7 +161,7 @@ export function RequirementConvertModal({
                   <MapSpinner size={16} />
                 </div>
               ) : noProduct ? (
-                <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-3 text-[12px] text-semantic-warning leading-relaxed">
+                <div className="rounded-lg bg-amber-500/[0.06] px-3.5 py-3 text-[12px] text-semantic-warning leading-relaxed">
                   还没有任何产品。请先在产品管理智能体创建产品，再回来流转需求。
                 </div>
               ) : (
@@ -241,7 +241,7 @@ export function RequirementConvertModal({
                   <span className="text-token-primary break-words">{title.trim() || '—'}</span>
                 </div>
               </div>
-              <div className="rounded-lg border border-cyan-500/20 bg-cyan-500/[0.05] px-3.5 py-2.5 text-[12px] text-semantic-cyan leading-relaxed">
+              <div className="rounded-lg bg-cyan-500/[0.05] px-3.5 py-2.5 text-[12px] text-semantic-cyan leading-relaxed">
                 确认后将创建到「{selectedProduct?.name ?? '所选产品'}」的需求池，进入需求池待评审。
               </div>
             </div>
@@ -264,7 +264,7 @@ export function RequirementConvertModal({
               disabled={step === 0 ? !canNextFromStep0 : !canNextFromStep1}
               onClick={goNext}
               style={(step === 0 ? !canNextFromStep0 : !canNextFromStep1) ? { opacity: 0.5, pointerEvents: 'none' } : undefined}
-              className="inline-flex items-center gap-1 px-3.5 h-9 rounded-lg text-[12px] border bg-cyan-500/18 text-semantic-cyan border-cyan-500/35 hover:bg-cyan-500/28 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-3.5 h-9 rounded-lg text-[12px] bg-cyan-500/18 text-semantic-cyan hover:bg-cyan-500/28 transition-colors cursor-pointer"
             >
               下一步
               <ChevronRight size={13} />
@@ -275,7 +275,7 @@ export function RequirementConvertModal({
               disabled={!canConfirm}
               onClick={() => canConfirm && selectedProductId && onConfirm(selectedProductId, { title: title.trim(), description: description.trim() })}
               style={!canConfirm ? { opacity: 0.5, pointerEvents: 'none' } : undefined}
-              className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg text-[12px] border bg-cyan-500/20 text-semantic-cyan border-cyan-500/40 hover:bg-cyan-500/30 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg text-[12px] bg-cyan-500/20 text-semantic-cyan hover:bg-cyan-500/30 transition-colors cursor-pointer"
             >
               {submitting ? <MapSpinner size={13} /> : <ClipboardList size={13} />}
               {submitting ? '流转中…' : '确认流转'}

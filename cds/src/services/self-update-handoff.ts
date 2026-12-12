@@ -2,13 +2,19 @@ import type { spawn } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import type { SelfMaintenanceRuntime, SelfMaintenanceOwner, SelfMaintenanceCheckpoint } from './self-maintenance-runtime.js';
 
+/** 仅已获许可的自更新向直属新版 supervisor 回传 85，其余启动方式保持原来的正常退出码。 */
+export function plannedMasterExitCode(source: string): 0 | 85 {
+  const parent = process.ppid;
+  return source === 'api.self-update' && parent > 1 && process.env.CDS_MASTER_HANDOFF_PARENT_PID === String(parent) ? 85 : 0;
+}
+
 export const CDS_RESTART_PERMIT_COMMAND = 'IFS= read -r permit <&3 && [ "$permit" = restart ] && exec bash ./exec_cds.sh daemon';
 
 /** 子脚本只等待本次pipe许可；关闭pipe即撤销，尚未调用任何daemon/supervisor。 */
 export function prepareDetachedCdsRestart(spawnProcess: typeof spawn, cwd: string, env: NodeJS.ProcessEnv,
   stdio: ['ignore', number | 'ignore', number | 'ignore']) {
   const child = spawnProcess('bash', ['-p', '-c', CDS_RESTART_PERMIT_COMMAND], {
-    cwd, env, detached: true, stdio: [...stdio, 'pipe'],
+    cwd, env: { ...env, CDS_RESTART_FROM_MASTER_PID: String(process.pid) }, detached: true, stdio: [...stdio, 'pipe'],
   });
   const pipe = child.stdio[3] as Writable | null;
   let failure: Error | undefined;
@@ -29,6 +35,10 @@ export function prepareDetachedCdsRestart(spawnProcess: typeof spawn, cwd: strin
   };
 }
 
+/** 这些文件在两个提交间一字未改，说明两边要装的依赖相同，更新期间不写node_modules就不必再拷一份。 */
+export const CDS_DEPENDENCY_INPUTS = ['cds', 'cds/web'].flatMap(dir =>
+  ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.pnpmfile.cjs'].map(file => `${dir}/${file}`));
+
 /** 独立副本包含产物及依赖；产物去引用，pnpm符号链保留原链接，不使用硬链接或重签SHA。 */
 export async function createSelfUpdateCheckpoint(runtime: SelfMaintenanceRuntime, owner: SelfMaintenanceOwner,
   repoRoot: string, captureOptions: { deferArtifacts?: boolean } = {}) {
@@ -39,7 +49,7 @@ export async function createSelfUpdateCheckpoint(runtime: SelfMaintenanceRuntime
   const branch = branchResult.exitCode === 0 ? branchResult.stdout.trim() : '';
   const sourceRecovery = runtime.prepareSourceRecovery(owner, { sha, branch });
   let checkpoint: SelfMaintenanceCheckpoint | undefined;
-  let finished = false, artifactsSaved = false, artifactsRestored = false, discarded = false, programPrimed = false;
+  let finished = false, artifactsSaved = false, dependenciesSaved = false, artifactsRestored = false, discarded = false, programPrimed = false;
   const discard = async () => {
     if (!checkpoint || discarded) return;
     try { await runtime.files(owner, 'discard', checkpoint); discarded = true; }
@@ -53,22 +63,36 @@ export async function createSelfUpdateCheckpoint(runtime: SelfMaintenanceRuntime
     await discard(); finished = true;
   };
   // Git身份必须在checkout/reset前取得；五目录只在实际改产物/依赖前保存。
-  const captureArtifacts = async () => {
+  // 给出targetSha且依赖清单未变时只存三份产物；核对不了就照旧全存。
+  const captureArtifacts = async (targetSha?: string) => {
     if (finished) throw new Error('CDS 版本恢复保护已经结束，已停止保存产物。');
-    if (artifactsSaved) return;
+    if (artifactsSaved) return { dependenciesSaved };
     if (checkpoint && !programPrimed) throw new Error('CDS 产物恢复点未完整保存，已停止重复保存。');
+    const withoutDependencies = targetSha !== undefined && /^[0-9a-f]{40}$/i.test(targetSha)
+      && (await runtime.exec(owner, `git diff --quiet ${sha} ${targetSha} -- ${CDS_DEPENDENCY_INPUTS.join(' ')}`, options)).exitCode === 0;
     if (!checkpoint) {
       await runtime.recoverCheckpointRetention(owner);
       checkpoint = runtime.prepareCheckpoint(owner, { sha, branch });
     }
     programPrimed = false;
     try {
-      await runtime.files(owner, 'snapshot', checkpoint); artifactsSaved = true;
+      await runtime.files(owner, 'snapshot', checkpoint, { withoutDependencies });
+      artifactsSaved = true; dependenciesSaved = !withoutDependencies;
     } catch (error) {
       runtime.requestStop(owner);
       // discard只处置未完成副本，不结束Git保护；晚期失败仍须恢复早期源码身份。
       await discard(); throw error;
     }
+    return { dependenciesSaved };
+  };
+  let dependencyCapture: Promise<void> | undefined;
+  // 第一次写依赖之前必须先等它完成；已存过就立即返回。失败时产物副本留给rollback，不能丢。
+  const captureDependencies = async () => {
+    if (finished || !artifactsSaved || !checkpoint) throw new Error('CDS 产物恢复点尚未保存，已停止改动依赖。');
+    if (dependenciesSaved) return;
+    dependencyCapture ??= runtime.files(owner, 'dependencies', checkpoint).then(() => { dependenciesSaved = true; });
+    try { await dependencyCapture; }
+    catch (error) { runtime.requestStop(owner); throw error; }
   };
   // 源码入口的首次checkout也会移走worker；延迟保存五目录时先保护同一恢复点内的程序。
   if (runtime.requiresSourceRecoveryProgram()) {
@@ -79,7 +103,7 @@ export async function createSelfUpdateCheckpoint(runtime: SelfMaintenanceRuntime
   }
   if (!captureOptions.deferArtifacts) await captureArtifacts();
   return {
-    commit, captureArtifacts,
+    commit, captureArtifacts, captureDependencies,
     retainForRestart() {
       if (!owner.restartScheduled || !artifactsSaved || !checkpoint) {
         throw new Error('CDS 重启许可或产物恢复点尚未确认，不能结束版本恢复保护。');

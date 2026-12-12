@@ -1,15 +1,17 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState } from 'react';
 import { Button } from '@/components/design/Button';
 import { useDefectStore } from '@/stores/defectStore';
 import { useAuthStore } from '@/stores/authStore';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { deleteDefect, closeDefect } from '@/services';
 import { toast } from '@/lib/toast';
 import type { DefectReport } from '@/services/contracts/defectAgent';
 import { DefectStatus, DefectSeverity } from '@/services/contracts/defectAgent';
 import {
-  ArrowRight, Clock, Trash2, Check, Bug,
+  Trash2, Check,
   AlertTriangle, AlertCircle, Info, MinusCircle,
-  MessageCircle, CheckCircle, Paperclip, Image,
+  Paperclip, Image,
 } from 'lucide-react';
 import { ImagePreviewDialog } from '@/components/ui/ImagePreviewDialog';
 import { resolveAvatarUrl } from '@/lib/avatar';
@@ -21,11 +23,11 @@ interface DefectListRowProps {
   isRead: boolean;
 }
 
-const severityConfig: Record<string, { label: string; color: string; bgColor: string; icon: typeof AlertTriangle }> = {
-  [DefectSeverity.Critical]: { label: '致命', color: '#ef4444', bgColor: 'rgba(239,68,68,0.15)', icon: AlertTriangle },
-  [DefectSeverity.Major]: { label: '严重', color: '#f97316', bgColor: 'rgba(249,115,22,0.15)', icon: AlertCircle },
-  [DefectSeverity.Minor]: { label: '一般', color: '#eab308', bgColor: 'rgba(234,179,8,0.15)', icon: Info },
-  [DefectSeverity.Trivial]: { label: '轻微', color: '#22c55e', bgColor: 'rgba(34,197,94,0.15)', icon: MinusCircle },
+const severityConfig: Record<string, { label: string; color: string; icon: typeof AlertTriangle }> = {
+  [DefectSeverity.Critical]: { label: '致命', color: 'var(--semantic-danger-text)', icon: AlertTriangle },
+  [DefectSeverity.Major]: { label: '严重', color: 'var(--semantic-orange-text)', icon: AlertCircle },
+  [DefectSeverity.Minor]: { label: '一般', color: 'var(--text-muted)', icon: Info },
+  [DefectSeverity.Trivial]: { label: '轻微', color: 'var(--border-default)', icon: MinusCircle },
 };
 
 function formatDate(iso: string | null | undefined) {
@@ -46,8 +48,9 @@ function formatDate(iso: string | null | undefined) {
 }
 
 export function DefectListRow({ defect, isRead }: DefectListRowProps) {
-  const { selectedDefectId, setSelectedDefectId, removeDefectFromList, updateDefectInList, loadStats } = useDefectStore();
+  const { selectedDefectId, setSelectedDefectId, removeDefectFromList, updateDefectInList, loadStats } = useDefectStore(useShallow((s) => ({ selectedDefectId: s.selectedDefectId, setSelectedDefectId: s.setSelectedDefectId, removeDefectFromList: s.removeDefectFromList, updateDefectInList: s.updateDefectInList, loadStats: s.loadStats })));
   const userId = useAuthStore((s) => s.user?.userId);
+  const isMobile = useIsMobile();
   const [deleting, setDeleting] = useState(false);
   const [completing, setCompleting] = useState(false);
 
@@ -56,11 +59,8 @@ export function DefectListRow({ defect, isRead }: DefectListRowProps) {
   const severity = severityConfig[defect.severity] || severityConfig[DefectSeverity.Minor];
   const SeverityIcon = severity.icon;
   const reporterDisplayName = defect.reporterName || '未知';
-  const reporterAvatarUrl = resolveAvatarUrl({ avatarFileName: defect.reporterAvatarFileName ?? undefined });
   const assigneeDisplayName = defect.assigneeName || '未指派';
   const assigneeAvatarUrl = resolveAvatarUrl({ avatarFileName: defect.assigneeAvatarFileName ?? undefined });
-  const isReporterMe = Boolean(userId && defect.reporterId === userId);
-  const isAssigneeMe = Boolean(userId && defect.assigneeId === userId);
 
   const isArchived = defect.status === DefectStatus.Closed || defect.status === DefectStatus.Rejected;
   const attachmentCount = (defect.attachments || []).length;
@@ -134,121 +134,35 @@ export function DefectListRow({ defect, isRead }: DefectListRowProps) {
     finally { setCompleting(false); }
   };
 
-  // 状态标签的简化版本（适配行内布局）
-  const renderStatusBadge = () => {
-    if (isArchived) {
-      if (defect.status === DefectStatus.Resolved || defect.status === DefectStatus.Closed) {
-        return (
-          <span
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium flex-shrink-0"
-            style={{ background: 'rgba(120,220,180,0.15)', color: 'var(--accent-fg-success)' }}
-          >
-            <Check size={10} />
-            已完成
-          </span>
-        );
-      }
-      return (
-        <span
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium flex-shrink-0"
-          style={{ background: 'rgba(255,120,120,0.15)', color: 'var(--accent-fg-danger)' }}
-        >
-          驳回
-        </span>
-      );
-    }
+  // 只有轮到我做的事才带颜色，其余是旁注
+  const status = ((): { label: string; color?: string } => {
+    if (defect.status === DefectStatus.Resolved || defect.status === DefectStatus.Closed) return { label: '已完成' };
+    if (isArchived) return { label: '已驳回' };
+    if (defect.status === DefectStatus.Verifying) return { label: '待验收', color: currentRole === 'reporter' ? 'var(--semantic-info-text)' : undefined };
+    if (showMyUnread) return currentRole === 'assignee' ? { label: '新缺陷', color: 'var(--semantic-danger-text)' } : { label: '新回复', color: 'var(--semantic-info-text)' };
+    const who = lastActor === 'peer' ? '对方' : '';
+    if (lastAction === 'comment') return { label: `${who}已回复` };
+    if (lastAction === 'read') return { label: `${who}已读` };
+    return { label: `${who}已提交` };
+  })();
 
-    if (defect.status === DefectStatus.Verifying) {
-      return (
-        <span
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium flex-shrink-0"
-          style={{ background: 'rgba(180,140,255,0.15)', color: 'var(--accent-fg-violet)' }}
-        >
-          待验收
+  // 手机上一行放不下这些列，标题会被挤没：标题独占一行，级别、状态、时间放下面
+  if (isMobile) {
+    return (
+      <button type="button" className="flex w-full flex-col gap-1.5 px-2 py-3 text-left active:bg-token-nested" style={{ borderBottom: '1px solid var(--border-subtle)' }}
+        aria-pressed={isSelected} onClick={() => setSelectedDefectId(isSelected ? null : defect.id)}>
+        <span className="line-clamp-2 text-[15px] font-medium leading-[21px]" style={{ color: isRead ? 'var(--text-secondary)' : 'var(--text-primary)' }}>
+          {!isRead && !isArchived && <span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: 'var(--accent-fg-blue)' }} aria-label="未查看" />}
+          {title}
         </span>
-      );
-    }
-
-    if (showMyUnread && currentRole === 'assignee') {
-      return (
-        <span
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium flex-shrink-0"
-          style={{
-            background: 'rgba(255, 100, 100, 0.25)', color: 'var(--accent-fg-danger)',
-            border: '1px solid rgba(255, 100, 100, 0.6)',
-          }}
-        >
-          <Bug size={10} />
-          新缺陷
+        <span className="flex w-full items-center gap-2 text-[12px] text-token-muted">
+          <span className="inline-flex shrink-0 items-center gap-1"><SeverityIcon size={14} style={{ color: severity.color }} />{severity.label}</span>
+          <span className="shrink-0" style={{ color: status.color }}>{status.label}</span>
+          <span className="ml-auto shrink-0">{assigneeDisplayName} · {formatDate(defect.createdAt)}</span>
         </span>
-      );
-    }
-    if (showMyUnread && currentRole === 'reporter') {
-      return (
-        <span
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium flex-shrink-0"
-          style={{
-            background: 'rgba(120, 220, 180, 0.25)', color: 'var(--accent-fg-success)',
-            border: '1px solid rgba(120, 220, 180, 0.6)',
-          }}
-        >
-          <MessageCircle size={10} />
-          新回复
-        </span>
-      );
-    }
-
-    if (lastActor === 'me' && lastAction === 'comment') {
-      return (
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] flex-shrink-0"
-          style={{ background: 'rgba(120,220,180,0.14)', color: 'var(--accent-fg-success)', border: '1px solid rgba(120,220,180,0.4)' }}>
-          <MessageCircle size={10} />已评
-        </span>
-      );
-    }
-    if (lastActor === 'me' && lastAction === 'read') {
-      return (
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] flex-shrink-0"
-          style={{ background: 'rgba(140,190,255,0.12)', color: 'var(--accent-fg-blue)', border: '1px solid rgba(140,190,255,0.45)' }}>
-          <CheckCircle size={10} />已读
-        </span>
-      );
-    }
-    if (lastActor === 'peer' && lastAction === 'comment') {
-      return (
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] flex-shrink-0"
-          style={{ background: 'rgba(120,220,180,0.14)', color: 'var(--accent-fg-success)', border: '1px solid rgba(120,220,180,0.4)' }}>
-          <MessageCircle size={10} />对方已评
-        </span>
-      );
-    }
-    if (lastActor === 'peer' && lastAction === 'read') {
-      return (
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] flex-shrink-0"
-          style={{ background: 'rgba(140,190,255,0.12)', color: 'var(--accent-fg-blue)', border: '1px solid rgba(140,190,255,0.45)' }}>
-          <CheckCircle size={10} />对方已读
-        </span>
-      );
-    }
-    if (lastActor === 'me' && lastAction === 'create') {
-      return (
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] flex-shrink-0"
-          style={{ background: 'rgba(255,200,80,0.18)', color: 'var(--accent-fg-amber)', border: '1px solid rgba(255,200,80,0.4)' }}>
-          已提交
-        </span>
-      );
-    }
-    if (lastActor === 'peer' && lastAction === 'create') {
-      return (
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] flex-shrink-0"
-          style={{ background: 'rgba(255,200,80,0.18)', color: 'var(--accent-fg-amber)', border: '1px solid rgba(255,200,80,0.4)' }}>
-          对方已提交
-        </span>
-      );
-    }
-
-    return null;
-  };
+      </button>
+    );
+  }
 
   return (
     <>
@@ -257,11 +171,11 @@ export function DefectListRow({ defect, isRead }: DefectListRowProps) {
       tabIndex={0}
       className={[
         'group flex items-center gap-3 px-3 py-2.5 cursor-pointer select-none transition-colors',
-        'hover-bg-soft/[0.04]',
+        'hover-bg-soft',
         isSelected ? 'bg-token-nested' : '',
       ].join(' ')}
       style={{
-        borderBottom: '1px solid var(--border-subtle)',
+        borderBottom: '1px solid var(--border-faint)',
       }}
       onClick={() => setSelectedDefectId(isSelected ? null : defect.id)}
       onKeyDown={(e) => {
@@ -271,46 +185,14 @@ export function DefectListRow({ defect, isRead }: DefectListRowProps) {
         }
       }}
     >
-      {/* 严重性色条 */}
-      <div
-        className="w-1 h-6 rounded-full flex-shrink-0"
-        style={{ background: severity.color }}
-      />
-
-      {/* 未读指示点 */}
-      {!isRead && !isArchived && (
-        <div
-          className="w-2 h-2 rounded-full flex-shrink-0"
-          style={{ background: 'rgba(100, 160, 255, 0.9)', boxShadow: '0 0 6px rgba(100, 160, 255, 0.5)' }}
-          title="未查看"
-        />
-      )}
-      {(isRead || isArchived) && <div className="w-2 flex-shrink-0" />}
-
-      {/* 严重性 */}
-      <div
-        className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium flex-shrink-0"
-        style={{ background: severity.bgColor, color: severity.color }}
-      >
-        <SeverityIcon size={10} />
+      <span className="inline-flex w-12 shrink-0 items-center gap-1.5 text-[12px] text-token-muted">
+        <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: severity.color }} />
         {severity.label}
-      </div>
-
-      {/* 编号 + 标题 */}
-      <span
-        className="text-[10px] font-mono flex-shrink-0"
-        style={{ color: 'var(--text-muted)', opacity: isRead ? 0.6 : 0.8 }}
-        title={defect.defectNo}
-      >
-        {defect.defectNo}
       </span>
+
       <span
-        className="text-[13px] font-medium truncate flex-1 min-w-0 transition-colors"
-        style={{
-          color: isRead ? 'var(--text-muted)' : 'var(--text-primary)',
-          opacity: isRead ? 0.7 : 1,
-        }}
-        title={title}
+        className={`min-w-0 flex-1 truncate text-[14px] ${isRead || isArchived ? 'text-token-secondary' : 'font-medium text-token-primary'}`}
+        title={[defect.defectNo, title, isRead || isArchived ? '' : '未查看'].filter(Boolean).join(' · ')}
       >
         {title}
       </span>
@@ -347,51 +229,15 @@ export function DefectListRow({ defect, isRead }: DefectListRowProps) {
         </div>
       )}
 
-      {/* 状态标签 */}
-      {renderStatusBadge()}
-
-      {/* 附件数量 */}
-      {attachmentCount > 0 && (
-        <span
-          className="inline-flex items-center gap-1 text-[10px] flex-shrink-0"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          <Paperclip size={10} />
-          {attachmentCount}
-        </span>
+      {attachmentCount > imageAttachments.length && (
+        <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-token-muted" title={`${attachmentCount} 个附件`}><Paperclip size={12} />{attachmentCount}</span>
       )}
-
-      {/* 提交者 → 处理者 */}
-      <div className="flex items-center gap-1 flex-shrink-0">
-        <UserAvatar
-          src={reporterAvatarUrl}
-          alt={reporterDisplayName}
-          className="h-4 w-4 rounded-full object-cover"
-          style={{
-            border: isReporterMe ? '1px solid var(--border-subtle)' : '1px solid var(--border-subtle)',
-          }}
-          title={reporterDisplayName}
-        />
-        <ArrowRight size={10} className="opacity-40 flex-shrink-0" />
-        <UserAvatar
-          src={assigneeAvatarUrl}
-          alt={assigneeDisplayName}
-          className="h-4 w-4 rounded-full object-cover"
-          style={{
-            border: isAssigneeMe ? '1px solid var(--border-subtle)' : '1px solid var(--border-subtle)',
-          }}
-          title={assigneeDisplayName}
-        />
-      </div>
-
-      {/* 时间 */}
-      <span
-        className="text-[10px] flex items-center gap-1 flex-shrink-0 w-[64px] justify-end"
-        style={{ color: 'var(--text-muted)' }}
-      >
-        <Clock size={10} />
-        {formatDate(defect.createdAt)}
+      <span className="w-[76px] shrink-0 text-right text-[12px] text-token-muted" style={{ color: status.color }}>{status.label}</span>
+      <span className="flex w-[92px] shrink-0 items-center gap-1.5 text-[12px] text-token-secondary" title={`${reporterDisplayName} 提交，${assigneeDisplayName} 处理`}>
+        <UserAvatar src={assigneeAvatarUrl} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover" />
+        <span className="truncate">{assigneeDisplayName}</span>
       </span>
+      <span className="w-[72px] shrink-0 text-right text-[12px] tabular-nums text-token-muted">{formatDate(defect.createdAt)}</span>
 
       {/* 操作按钮 */}
       <div

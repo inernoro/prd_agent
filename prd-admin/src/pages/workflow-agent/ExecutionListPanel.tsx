@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Play, RefreshCw, XCircle, Eye } from 'lucide-react';
@@ -21,7 +22,7 @@ export function ExecutionListPanel() {
     selectedWorkflow, executions, executionsTotal, loading,
     setViewMode, setSelectedExecution, addExecution,
     loadExecutions,
-  } = useWorkflowStore();
+  } = useWorkflowStore(useShallow((s) => ({ selectedWorkflow: s.selectedWorkflow, executions: s.executions, executionsTotal: s.executionsTotal, loading: s.loading, setViewMode: s.setViewMode, setSelectedExecution: s.setSelectedExecution, addExecution: s.addExecution, loadExecutions: s.loadExecutions })));
 
   const [statusFilter, setStatusFilter] = useState('');
   const [executing, setExecuting] = useState(false);

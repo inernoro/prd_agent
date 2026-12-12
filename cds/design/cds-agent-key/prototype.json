@@ -1,0 +1,30 @@
+{
+ "web": "cds/web",
+ "baseline": "8b70ddf3c822744921b97242fd289cfc4cd026cc",
+ "entry": "src/main.tsx",
+ "shared": "cds/src/shared",
+ "overrides": {
+  "src/pages/cds-settings/tabs/AccessKeysTab.tsx": "src/overrides/tabs/AccessKeysTab.tsx",
+  "src/pages/CdsSettingsPage.tsx": "src/overrides/CdsSettingsPage.tsx",
+  "src/pages/ProjectListPage.tsx": "src/overrides/ProjectListPage.tsx",
+  "src/lib/settingsSearchIndex.ts": "src/overrides/settingsSearchIndex.ts",
+  "src/components/CommandPalette.tsx": "src/overrides/CommandPalette.tsx"
+ },
+ "added": {
+  "src/lib/": "src/overrides/lib/"
+ },
+ "stubs": {
+  "src/pages/cds-settings/AlarmChannelsPanel.tsx": "src/stubs/AlarmChannelsPanel.tsx",
+  "src/pages/cds-settings/tabs/AlarmNotifyTab.tsx": "src/stubs/AlarmNotifyTab.tsx",
+  "src/pages/cds-settings/tabs/RemoteHostsTab.tsx": "src/stubs/RemoteHostsTab.tsx",
+  "src/pages/release-center/InlineHostCreator.tsx": "src/stubs/InlineHostCreator.tsx"
+ },
+ "skipPreloads": [
+  "@/pages/ReleaseCenterPage",
+  "@/pages/ReportsPage",
+  "@/pages/CodeReviewsPage",
+  "@/pages/TaskSchedulePage",
+  "@/pages/StatusPage"
+ ],
+ "title": "Agent Key 管理 · CDS 原型"
+}

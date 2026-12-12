@@ -316,7 +316,7 @@ export function InlineCommentOverlay({
                 style={{
                   position: 'absolute', top: m.card.top, left: m.card.left, width: 338, maxHeight: 360,
                   overflowY: 'auto', overscrollBehavior: 'contain', pointerEvents: 'auto', zIndex: 8,
-                  borderRadius: 12, padding: '12px 13px',
+                  borderRadius: 'var(--radius-control)', padding: '12px 13px',
                   background: 'var(--overlay-panel-bg)',
                   border: `1px solid ${withAlpha(col, 0.45)}`, boxShadow: '0 18px 44px -10px rgba(0,0,0,0.6)', backdropFilter: 'blur(40px)',
                 }}

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useRef, useEffect, useCallback, memo } from 'react';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Surface } from '@/components/design/Surface';
@@ -35,9 +36,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { PaSecretary } from '@/lib/paSecretaryIconRegistry';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import remarkMath from 'remark-math';
 import rehypeRaw from 'rehype-raw';
@@ -126,7 +125,7 @@ function validateFile(file: File): string | null {
 }
 
 export function ToolDetail() {
-  const { selectedItem, backToGrid, startEdit, deleteItem, togglePublish, forkItem, setCategory } = useToolboxStore();
+  const { selectedItem, backToGrid, startEdit, deleteItem, togglePublish, forkItem, setCategory } = useToolboxStore(useShallow((s) => ({ selectedItem: s.selectedItem, backToGrid: s.backToGrid, startEdit: s.startEdit, deleteItem: s.deleteItem, togglePublish: s.togglePublish, forkItem: s.forkItem, setCategory: s.setCategory })));
   const currentUser = useAuthStore((s) => s.user);
   const [input, setInput] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
@@ -851,7 +850,7 @@ export function ToolDetail() {
       <div className="flex-1 min-h-0 flex gap-4">
         {/* Left: Info + Sessions Panel */}
         <div className="w-72 flex-shrink-0 flex flex-col gap-3 overflow-y-auto">
-          <GlassCard animated className="p-4" variant="subtle">
+          <GlassCard className="p-4" variant="subtle">
             <div className="flex items-center gap-3 mb-3">
               <div
                 className="w-12 h-12 rounded-xl flex items-center justify-center"
@@ -946,7 +945,7 @@ export function ToolDetail() {
           </GlassCard>
 
           {/* Sessions List */}
-          <GlassCard animated className="flex-1 min-h-0 flex flex-col" padding="none" overflow="hidden" variant="subtle">
+          <GlassCard className="flex-1 min-h-0 flex flex-col" padding="none" overflow="hidden" variant="subtle">
             {/* Session header with sort & new */}
             <div className="border-token-subtle p-2 border-b">
               <div className="flex items-center justify-between mb-1.5 px-1">
@@ -1089,7 +1088,7 @@ export function ToolDetail() {
         </div>
 
         {/* Right: Chat Interface */}
-        <GlassCard animated className="flex-1 min-w-0 flex flex-col" padding="none" overflow="hidden">
+        <GlassCard className="flex-1 min-w-0 flex flex-col" padding="none" overflow="hidden">
           {/* Chat toolbar */}
           {messages.length > 0 && (
             <div className="flex items-center justify-end gap-1 px-4 pt-2">
@@ -1267,8 +1266,8 @@ const sanitizeSchema = {
 
 const AssistantMarkdown = memo(function AssistantMarkdown({ content }: { content: string }) {
   return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
+    <Markdown
+      remarkPlugins={[remarkMath]}
       rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema], rehypeKatex]}
       components={{
         code({ className, children, ...props }) {
@@ -1335,15 +1334,10 @@ const AssistantMarkdown = memo(function AssistantMarkdown({ content }: { content
         blockquote({ children }) {
           return <blockquote className="border-l-2 pl-3 my-2 border-token-subtle" style={{ color: 'var(--text-secondary)' }}>{children}</blockquote>;
         },
-        table({ children }) {
-          return <div className="overflow-x-auto my-2"><table className="text-xs border-collapse w-full border-token-subtle" >{children}</table></div>;
-        },
-        th({ children }) { return <th className="border px-2 py-1 text-left font-semibold border-token-subtle" style={{ background: 'var(--nested-block-bg)' }}>{children}</th>; },
-        td({ children }) { return <td className="border px-2 py-1 border-token-subtle" >{children}</td>; },
       }}
     >
       {content}
-    </ReactMarkdown>
+    </Markdown>
   );
 });
 

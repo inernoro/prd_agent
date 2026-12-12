@@ -141,15 +141,15 @@ export function CcasEquipmentTab({ meta }: Props) {
   }, []);
 
   return (
-    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-4 overflow-hidden">
+    <div className="grid min-h-0 flex-1 grid-cols-1 auto-rows-max content-start gap-8 overflow-y-auto lg:grid-cols-[360px_1fr] lg:auto-rows-auto lg:content-stretch lg:overflow-hidden">
       {/* 左：生成表单 */}
-      <div className="flex flex-col gap-3 min-h-0 overflow-y-auto pr-1" style={{ overscrollBehavior: 'contain' }}>
-        <section className="rounded-lg border border-token-subtle bg-token-nested p-4">
+      <div className="flex flex-col gap-3 pr-1 lg:min-h-0 lg:overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
+        <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3 flex items-center gap-1.5">
             <Plus className="w-4 h-4" /> 生成新素材
           </h2>
 
-          <label className="block text-xs text-token-secondary mb-1">设备类型 <span className="text-red-400/80">*</span></label>
+          <label className="block text-xs text-token-secondary mb-1">设备类型 <span className="text-[color:var(--accent-fg-danger)]">*</span></label>
           <input
             list="ccas-eq-suggest"
             value={equipmentType}
@@ -200,7 +200,7 @@ export function CcasEquipmentTab({ meta }: Props) {
           </Button>
 
           {error && (
-            <div className="mt-2 text-xs text-red-300/90 flex items-center gap-1.5">
+            <div className="mt-2 text-xs text-[color:var(--accent-fg-danger)] flex items-center gap-1.5">
               <AlertCircle className="w-3.5 h-3.5" /> {error}
             </div>
           )}
@@ -210,7 +210,7 @@ export function CcasEquipmentTab({ meta }: Props) {
           </div>
         </section>
 
-        <section className="rounded-lg border border-token-subtle bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3 flex items-center gap-1.5">
             <Upload className="w-4 h-4" /> 上传本地图片
           </h2>
@@ -301,7 +301,7 @@ export function CcasEquipmentTab({ meta }: Props) {
             items.map((it) => (
               <div
                 key={it.id}
-                className="rounded-lg border border-token-subtle bg-token-nested overflow-hidden flex flex-col"
+                className="rounded-xl bg-token-nested overflow-hidden flex flex-col"
               >
                 <div className="aspect-square bg-token-nested relative">
                   <img src={it.url} alt={it.equipmentType} className="w-full h-full object-contain" loading="lazy" />
@@ -312,7 +312,7 @@ export function CcasEquipmentTab({ meta }: Props) {
                       className="p-1 rounded bg-token-nested hover-bg-soft"
                       title={it.isFavorite ? '取消收藏' : '收藏'}
                     >
-                      <Star className={`w-3.5 h-3.5 ${it.isFavorite ? 'fill-amber-400 text-amber-400' : 'text-token-secondary'}`} />
+                      <Star className={`w-3.5 h-3.5 ${it.isFavorite ? 'fill-amber-400 text-[color:var(--accent-fg-amber)]' : 'text-token-secondary'}`} />
                     </button>
                     <button
                       type="button"

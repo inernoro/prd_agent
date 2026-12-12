@@ -241,7 +241,7 @@ export function NavigationProgressBar() {
       aria-hidden
       className="fixed top-0 inset-x-0 pointer-events-none"
       style={{
-        height: 3,
+        height: 2,
         zIndex: 9999,
         opacity: visible && !entryActive ? 1 : 0,
         // 永远只动 opacity，不动 width（width 由 animating 控制）
@@ -252,9 +252,8 @@ export function NavigationProgressBar() {
         style={{
           height: '100%',
           width: `${progress}%`,
-          background: 'linear-gradient(90deg, #00f0ff 0%, #7c3aed 50%, #f43f5e 100%)',
-          boxShadow:
-            '0 0 12px rgba(124, 58, 237, 0.7), 0 0 6px rgba(0, 240, 255, 0.5), 0 1px 4px rgba(244, 63, 94, 0.4)',
+          background: 'var(--accent-primary)',
+          borderRadius: '0 2px 2px 0',
           // 核心：animating=false 时完全禁用 width transition（用于瞬时 snap 到 0%）
           transition: animating
             ? progress === 100
