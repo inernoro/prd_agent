@@ -39,7 +39,8 @@ export function refreshArtifactWaiters(options: {
   coordinator: BranchOperationCoordinator;
   containerService: Pick<ContainerService, 'inspectDeploymentArtifacts'>;
   getBranch: (id: string) => BranchEntry | undefined;
-  inspect?: (pending: PendingWebhookDeploy, input: DeploymentInputSnapshot, branch: BranchEntry, assertCurrent: () => void, fresh: boolean) => Promise<ArtifactAdmission>;
+  inspect?: (pending: PendingWebhookDeploy, input: DeploymentInputSnapshot, branch: BranchEntry, assertCurrent: () => void,
+    fresh: boolean, roundPulls: Map<string, string>) => Promise<ArtifactAdmission>;
   onChecked?: (pending: PendingWebhookDeploy, previous: ArtifactAdmission, result: ArtifactAdmission) => void;
   now?: () => number;
   targetKeys?: ReadonlySet<string>;
@@ -63,6 +64,9 @@ export function refreshArtifactWaiters(options: {
     const start = !targetKeys && keys.length ? round.cursor % keys.length : 0;
     const waiters = coordinator.getArtifactWaiters(limit, start, { keys: targetKeys });
     if (!targetKeys) round.cursor = start + waiters.length;
+    // One snapshot, same project only. Do not carry successful pulls into a
+    // later refresh (including a new producer notification for the same SHA).
+    const byProject = new Map<string, Map<string, string>>();
     let verified = false;
     for (let offset = 0; offset < waiters.length; offset++) {
       const item = waiters[offset];
@@ -85,10 +89,13 @@ export function refreshArtifactWaiters(options: {
         const profiles = item.input.profiles.filter(profile => !item.pending.request.profileId || profile.id === item.pending.request.profileId)
           .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(item.input, branch)));
         const previous = item.input.artifactAdmission!;
+        const project = branch.projectId || 'default';
+        const roundPulls = byProject.get(project) ?? new Map<string, string>();
+        byProject.set(project, roundPulls);
         const result = options.inspect
-          ? await options.inspect(item.pending, item.input, branch, assertCurrent, fresh)
+          ? await options.inspect(item.pending, item.input, branch, assertCurrent, fresh, roundPulls)
           : await options.containerService.inspectDeploymentArtifacts(profiles, previous.targetCommitSha, assertCurrent,
-            { retry: !fresh && previous.checkedAt ? { profileId: previous.profileIds?.[0] } : undefined,
+            { roundPulls, retry: !fresh && previous.checkedAt ? { profileId: previous.profileIds?.[0] } : undefined,
               previousArtifacts: previous.executorId === 'local' ? previous.artifacts : undefined });
         assertCurrent();
         if (isSelfUpdateDraining(Date.now())) return [];

@@ -15,7 +15,10 @@
  * filter 并求并集。正式候选通过 release_bundle 构建同提交镜像，与实际输入范围独立。
  */
 import { describe, it, expect } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import vm from 'node:vm';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
@@ -211,5 +214,93 @@ describe('cds-compose 的 buildScope 与 branch-image.yml 的构建触发条件�
     const ids = (jobs.changes.steps || []).map((s) => s.id);
     expect(ids.indexOf('main_equivalence')).toBeGreaterThanOrEqual(0);
     expect(ids.indexOf('main_equivalence')).toBeLessThan(ids.indexOf('main_drift'));
+  });
+});
+
+// 2026-12-12 的主控部署 7c9800c72 与 53c502871 六组输入相同。GHCR 的 API 回退标签
+// 却先后指向 0d7aa1ea (c4510f444) 和 b8cfde40 (53c502871)，两者的 CI 构建文件有差异。
+describe('跳过分支构建前核实 branch-main 实际发布版本', () => {
+  const main = '53c5028716e979e1e58de8dc07f433b07a9bc437';
+  const previous = 'c4510f444c305382911da9ac724214643458357e';
+  const image = (revision: string, architecture = 'amd64') => ({
+    os: 'linux', architecture, config: { Labels: { 'org.opencontainers.image.revision': revision } },
+  });
+  const step = jobs.changes.steps!.find(s => s.id === 'published_main')!;
+  const names = Object.keys(filters);
+  const env = Object.fromEntries(Object.entries(wf.env as Record<string, string>).map(([k, v]) =>
+    [k, v.replace('${{ github.repository }}', 'inernoro/prd_agent')]));
+  const ref = (name: string) => env.REGISTRY + '/' + env[name.toUpperCase() + '_IMAGE'] + ':branch-main';
+
+  // 执行工作流原文，只用本地固定元数据替换外部读取。无 Docker daemon、网络或凭据依赖。
+  function inspect(responses: Record<string, unknown>, changed: string[] = [], drift: string[] = [], expected = main) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-published-main-'));
+    const flags = (list: string[]) => JSON.stringify(Object.fromEntries(names.map(k => [k, String(list.includes(k))])));
+    const fixtures = Object.fromEntries(names.map(k => [ref(k), responses[k] ?? image(main)]));
+    const output = path.join(dir, 'output');
+    try {
+      const stdout = execFileSync('bash', ['-c', `
+        timeout() {
+          [[ "$*" == "-k 1s 10s docker buildx imagetools inspect --format {{json .Image}} "* ]] || return 99
+          shift 9
+          printf '%s\\n' "$1" >> "$PROBES"
+          data=$(jq -cr --arg ref "$1" '.[$ref]' <<< "$FIXTURES")
+          case "$data" in
+            timeout) return 124 ;;
+            denied) echo "sensitive diagnostic" >&2; return 1 ;;
+            *) echo "$data" ;;
+          esac
+        }
+      ` + step.run], {
+        encoding: 'utf8', timeout: 10_000,
+        env: { PATH: process.env.PATH, ...env, CHANGED: flags(changed), DRIFT: flags(drift), EXPECTED: expected,
+          GITHUB_OUTPUT: output, PROBES: path.join(dir, 'probes'), FIXTURES: JSON.stringify(fixtures) },
+      });
+      const lines = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n') : [];
+      const probes = lines(path.join(dir, 'probes')).sort();
+      const decisions = Object.fromEntries(lines(output).map(line => line.split('=')));
+      const evidence = stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+      return { probes, decisions, evidence };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('主线、手动、热修和同提交继续构建完整镜像组且不查询标签', () => {
+    for (const [branch, event_name, same, expected] of [
+      ['main', 'push', 'false', false], ['topic', 'workflow_dispatch', 'false', false],
+      ['hotfix/fix', 'push', 'false', false], ['codex/hotfix-fix', 'push', 'false', false],
+      ['topic', 'push', 'true', false], ['topic', 'push', 'false', true],
+    ]) {
+      const result = vm.runInNewContext(String(step.if), {
+        github: { ref: 'refs/heads/' + branch, event_name }, steps: { main_equivalence: { outputs: { value: same } } },
+        startsWith: (value: string, prefix: string) => value.startsWith(prefix),
+      }, { timeout: 100 });
+      expect(result).toBe(expected);
+    }
+    const outputs = (jobs.changes as unknown as { outputs: Record<string, string> }).outputs;
+    for (const name of names) expect(outputs[name]).toContain("steps.published_main.outputs." + name + " != 'false'");
+  });
+
+  it('旧标签只补建 API，新标签可跳过。已由路径或主线差异触发的组件不再查询', () => {
+    const old = inspect({ api: image(previous) }, ['admin'], ['llmgw']);
+    expect(old.probes).toEqual(['api', 'llmgw_serve', 'llmgw_web', 'design_opendesign'].map(ref).sort());
+    expect(old.decisions).toEqual({ api: 'true', llmgw_serve: 'false', llmgw_web: 'false', design_opendesign: 'false' });
+    expect(old.evidence).toContainEqual({ image: ref('api'), reason: 'revision-mismatch', build: true,
+      expected: main, actual: previous, elapsedMs: expect.any(Number) });
+    expect(referencedFilters(jobs['llmgw-serve-image'].if!)).toEqual(['llmgw_serve']);
+    const current = inspect({ api: { 'linux/arm64': image(previous, 'arm64'), 'linux/amd64': image(main) } });
+    expect(current.decisions).toEqual(Object.fromEntries(names.map(name => [name, 'false'])));
+  });
+
+  it('超时、错误平台、缺标签、拒绝、恶意标签和无效 JSON 均只补建且不输出原文', () => {
+    const result = inspect({ api: 'timeout', admin: 'denied', llmgw: 'sensitive bad json', llmgw_serve: {},
+      llmgw_web: image(main, 'arm64'), design_opendesign: image(main + '\nsensitive') });
+    expect(result.decisions).toEqual(Object.fromEntries(names.map(name => [name, 'true'])));
+    expect(result.evidence).toHaveLength(names.length);
+    expect(result.evidence).toContainEqual(expect.objectContaining({ image: ref('api'), reason: 'timeout' }));
+    expect(JSON.stringify(result.evidence)).not.toContain('sensitive');
+    const unknown = inspect({}, [], [], '');
+    expect(unknown.probes).toEqual([]);
+    expect(unknown.decisions).toEqual(result.decisions);
   });
 });

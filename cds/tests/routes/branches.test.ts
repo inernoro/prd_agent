@@ -3155,6 +3155,41 @@ describe('Branch Routes', () => {
       expect((res.body as any).branches[0].id).toBe('main');
     });
 
+    it('computes deploy estimates once per project and reads new samples on the next fresh list', async () => {
+      const now = new Date().toISOString();
+      stateService.addProject({ id: 'alt', slug: 'alt', name: 'Alt', kind: 'git', createdAt: now, updatedAt: now });
+      for (let i = 0; i < 20; i++) {
+        const id = 'branch-' + i;
+        stateService.addBranch({
+          id, projectId: i % 2 ? 'default' : 'alt', branch: id, worktreePath: path.join(tmpDir, id),
+          status: 'idle', services: {}, createdAt: now,
+        });
+      }
+      stateService.recordDeployDuration('default', 'release', 1000);
+      stateService.recordDeployDuration('alt', 'source', 3000);
+      const estimate = vi.spyOn(stateService, 'getBranchDeployEstimate');
+      const checkList = async (releaseMedianMs: number, releaseSamples: number) => {
+        estimate.mockClear();
+        const response = await request(server, 'GET', '/api/branches?fresh=1');
+        expect(response.status).toBe(200);
+        const { branches } = response.body as { branches: { projectId: string; deployEstimate: unknown }[] };
+        expect(branches).toHaveLength(20);
+        expect(estimate.mock.calls.map(([id]) => id).sort()).toEqual(['alt', 'default']);
+        for (const b of branches) {
+          expect(b.deployEstimate).toEqual(b.projectId === 'default'
+            ? { releaseMedianMs, releaseSamples, sourceMedianMs: null, sourceSamples: 0 }
+            : { releaseMedianMs: null, releaseSamples: 0, sourceMedianMs: 3000, sourceSamples: 1 });
+        }
+      };
+      try {
+        await checkList(1000, 1);
+        stateService.recordDeployDuration('default', 'release', 5000);
+        await checkList(3000, 2);
+      } finally {
+        estimate.mockRestore();
+      }
+    });
+
     it('limits the preview widget to its branch without changing cached project lists', async () => {
       for (const branch of ['main', 'other']) await request(server, 'POST', '/api/branches', { branch });
       const list = async (query: string) => {
