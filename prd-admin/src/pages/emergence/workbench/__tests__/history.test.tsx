@@ -78,16 +78,23 @@ it('封面用做出来的作品，图坏了退回行星和原文', async () => {
   expect(made.textContent).toContain('海报');
 });
 
-it('首页按原顺序画前三个方向，其余数量和旧数据的缺省名称如实呈现', async () => {
+it('首页展示画布截图和有顺序的替代文字，旧画布可以照常打开', async () => {
   const open = vi.fn();
-  const items = [tree('多', { directions: 7, heads: ['先做验证', '再看边界', '补齐材料'] }), tree('旧', { directions: 1 })];
-  await act(async () => root.render(<HistoryGrid row items={items} onOpen={open} />));
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:canvas-preview';
+    static revokeObjectURL = revokeObjectURL;
+  });
+  const items = [tree('多', { directions: 4 }), tree('旧', { directions: 1 })];
+  const names = '先做验证、再看边界、补齐材料、对齐验收';
+  const previews = new Map([['多', { image: new Blob([], { type: 'image/webp' }), description: names }]]);
+  await act(async () => root.render(<HistoryGrid row items={items} previews={previews} onOpen={open} />));
   const [many, legacy] = document.querySelectorAll('[data-testid=recent-canvas]');
-  expect([...many.querySelectorAll('.emw-recent-direction')].map(x => x.textContent)).toEqual(['先做验证', '再看边界', '补齐材料']);
-  expect(many.querySelector('.emw-recent-more .sr-only')?.textContent).toBe('还有 4 个方向');
-  expect(legacy.querySelector('.emw-recent-origin')?.textContent).toBe('第 旧 次');
-  expect(legacy.querySelectorAll('.emw-recent-direction')).toHaveLength(1);
-  expect(legacy.querySelector('.emw-recent-direction')?.textContent).toBe('');
+  expect(many.querySelector('img')?.getAttribute('src')).toBe('blob:canvas-preview');
+  expect(many.querySelector('img')?.alt).toBe(`画布方向依次为 ${names}`);
+  expect(legacy.querySelector('img')).toBeNull();
   await act(async () => document.querySelector<HTMLButtonElement>('[data-session=多]')!.click());
   expect(open).toHaveBeenCalledWith('多');
+  await act(async () => root.render(null));
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:canvas-preview');
 });

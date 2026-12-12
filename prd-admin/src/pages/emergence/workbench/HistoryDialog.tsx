@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MessageSquare, Trash2 } from 'lucide-react';
+import { MessageSquare, Orbit, Trash2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { SearchField } from '@/components/design/ListPage';
 import { RelativeTime } from '@/components/ui/RelativeTime';
@@ -8,16 +8,24 @@ import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { listEmergenceTrees } from '@/services';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { Slide } from './Slide';
-import { HistoryCover, Planet, Sun } from './Stars';
+import { HistoryCover } from './Stars';
 import { WORK_LABEL } from './model';
 
 const PAGE = 24;
 /** 一屏看得完的时候不用找 */
 const FEW = 8;
 
-const PREVIEW_DIRECTIONS = 3;
+export type CanvasPreview = { image: Blob; description: string };
 
-function RecentCover({ item }: { item: EmergenceTreeSummary }) {
+function RecentCover({ item, preview }: { item: EmergenceTreeSummary; preview?: CanvasPreview }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!preview) { setUrl(undefined); return; }
+    const source = URL.createObjectURL(preview.image);
+    setUrl(source);
+    return () => URL.revokeObjectURL(source);
+  }, [preview]);
+
   if (item.directions === 0) {
     const question = item.question?.trim() || item.quote.trim() || item.title;
     return <span className="emw-cover emw-recent-cover emw-recent-chat" data-testid="recent-question">
@@ -26,43 +34,20 @@ function RecentCover({ item }: { item: EmergenceTreeSummary }) {
     </span>;
   }
 
-  const count = Math.min(item.directions, PREVIEW_DIRECTIONS);
-  const shown = Array.from({ length: count }, (_, i) => ({
-    x: (i + 0.5) * 240 / count,
-    label: item.heads?.[i],
-    planet: i,
-  }));
-  const origin = item.origin?.trim() || item.title;
-  const more = item.directions - count;
-  return <span className="emw-cover emw-recent-cover" data-testid="recent-canvas">
-    <span className="emw-recent-hub">
-      <span className="emw-recent-core"><Sun /></span>
-      <span className="emw-recent-origin" title={origin}>{origin}</span>
-      {more > 0 && <span className="emw-recent-more" title={`还有 ${more} 个方向`}>
-        <span aria-hidden="true">+{more}</span><span className="sr-only">还有 {more} 个方向</span>
-      </span>}
-    </span>
-    <svg viewBox="0 0 240 24" preserveAspectRatio="none" className="emw-recent-branches" aria-hidden="true">
-      {shown.map(({ x, planet }) => <path key={planet} d={`M120 0 V5 C120 17 ${x} 8 ${x} 24`} stroke={`var(--emw-planet-${planet})`} />)}
-    </svg>
-    <span className="emw-recent-heads">
-      {shown.map(({ label, planet }) => <span className="emw-recent-direction" key={planet} data-planet={planet}>
-        <Planet index={planet} size={16} />
-        {label && <span title={label}>{label}</span>}
-      </span>)}
-    </span>
+  return <span className="emw-cover emw-recent-cover emw-recent-canvas" data-testid="recent-canvas">
+    {url && preview ? <img src={url} alt={`画布方向依次为 ${preview.description}`} onError={() => setUrl(undefined)} /> : <Orbit size={24} aria-hidden="true" />}
   </span>;
 }
 
-export function HistoryGrid({ items, onOpen, onRemove, row }: { items: EmergenceTreeSummary[]; /** 首页那一排，手机上横着滑 */ row?: boolean; onOpen: (id: string) => void; onRemove?: (item: EmergenceTreeSummary) => void }) {
+export function HistoryGrid({ items, onOpen, onRemove, row, previews }: { previews?: ReadonlyMap<string, CanvasPreview | undefined>; items: EmergenceTreeSummary[]; /** 首页那一排，手机上横着滑 */ row?: boolean; onOpen: (id: string) => void; onRemove?: (item: EmergenceTreeSummary) => void }) {
   const Box = row ? Slide : 'div';
   return <Box className="emw-history">{items.map((s) => <div key={s.id}><button type="button" data-testid="history-item" data-session={s.id} onClick={() => onOpen(s.id)}>
-    {row ? <RecentCover item={s} /> : <HistoryCover item={s} />}
+    {row ? <RecentCover item={s} preview={previews?.get(s.id)} /> : <HistoryCover item={s} />}
     <strong title={s.title}>{s.title}</strong>
     {!row && (s.origin || (s.heads?.length ?? 0) > 0) && <span className="emw-history-inside" data-testid="history-inside">
       {s.origin && <b>{s.origin}</b>}{s.heads?.map((head, i) => <i key={i}>{head}</i>)}
     </span>}
-    <small><RelativeTime value={s.updatedAt} refreshIntervalMs={0} />{s.directions > 0 ? ` · ${s.directions} 个方向` : ' · 还在聊'}</small>
+    <small><RelativeTime value={s.updatedAt} refreshIntervalMs={0} />{s.directions > 0 ? ` · ${s.directions} 个${row ? '主' : ''}方向` : ' · 还在聊'}</small>
     {row && s.works.length > 0 && <small className="emw-recent-works">{s.works.map(kind => WORK_LABEL[kind]).join('、')}</small>}
     </button>
     {onRemove && <Button variant="ghost" size="sm" aria-label={`删除 ${s.title}`} title="删除" onClick={() => onRemove(s)}><Trash2 size={14} /></Button>}</div>)}</Box>;

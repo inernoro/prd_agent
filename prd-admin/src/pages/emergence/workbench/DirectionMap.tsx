@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent } from 'react';
-import { getBezierPath, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps, type Viewport } from '@xyflow/react';
+import { getBezierPath, getViewportForBounds, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps, type Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Check, ChevronsDownUp, ChevronsUpDown, Compass, CornerDownRight, FileText, Maximize, MessagesSquare, Minus, PencilLine, Plus, ShieldCheck, ShoppingBag, Shuffle, Sparkles, Sprout, TriangleAlert, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
@@ -349,7 +349,29 @@ function useGlide(target: Map<string, Box>) {
   return shown;
 }
 
-function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
+type CanvasCapture = { nodes: ReadonlySet<string>; branch?: string; onFramed: () => void };
+type MapProps = { session: Session; narrow?: boolean; capture?: CanvasCapture };
+
+function CaptureFrame({ ready }: { ready: () => void }) {
+  const flow = useReactFlow();
+  const measured = useNodesInitialized();
+  const width = useStore(state => state.width), height = useStore(state => state.height);
+  useEffect(() => {
+    if (!measured || !width || !height) return;
+    let cancelled = false, frame = 0;
+    frame = requestAnimationFrame(() => {
+      const bounds = flow.getNodesBounds(flow.getNodes().map(node => node.id));
+      const view = getViewportForBounds(bounds, width, height, .01, 1.1, { top: '28px', bottom: '22px', left: '18px', right: '18px' });
+      void flow.setViewport(view).then(() => {
+        if (!cancelled) frame = requestAnimationFrame(ready);
+      });
+    });
+    return () => { cancelled = true; cancelAnimationFrame(frame); };
+  }, [flow, height, measured, ready, width]);
+  return null;
+}
+
+function MapInner({ session, narrow = false, capture }: MapProps) {
   const lit = useWorkbench(s => s.lit), selected = useWorkbench(s => s.selected), patch = useWorkbench(s => s.patch);
   const armed = useWorkbench(s => s.armed), probe = useWorkbench(s => s.probe);
   const expandAll = useWorkbench(s => s.expandAll), bagOpen = useWorkbench(s => s.bagOpen);
@@ -374,12 +396,12 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
   const exploring = growing?.kind === 'explore' ? growing.nodeId : undefined;
   useEffect(() => { if (selected && session.directions.some(d => d.id === selected)) setChosen(selected); }, [selected, session.directions]);
   useEffect(() => { if (exploring) setChosen(exploring); }, [exploring]);
-  const open = exploring ?? chosen;
+  const open = capture ? capture.branch : exploring ?? chosen;
   /* 每一层都是完整的卡，放不下就按原大看一部分，往下拖 */
   const target = useMemo(() => layoutTree({ directions, works }, ghost, id => sizes.get(id)?.height, open, expandAll), [directions, works, ghost, sizes, open, expandAll]);
   const glide = useGlide(target);
   const { nodes, edges } = useMemo(() => {
-    const boxes = new Map([...target].map(([id, b]) => [id, glide.get(id) ?? b]));
+    const boxes = capture ? target : new Map([...target].map(([id, b]) => [id, glide.get(id) ?? b]));
     /* 正在看某一段原文：没用到它的暗下去，通向它们的线也暗 */
     const dark = new Set(lit ? session.directions.filter(x => !lit.includes(x.id)).flatMap(x => [x.id, shelfOf(x.id)]) : []);
     const base = (id: string) => {
@@ -418,8 +440,12 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
       link(ghost);
     }
     if (growing?.kind !== 'root' && session.canEdit) nodes.push({ ...base('slot'), type: 'slot', draggable: false, selectable: false, data: {} });
+    if (capture) return {
+      nodes: nodes.filter(n => capture.nodes.has(n.id)),
+      edges: edges.filter(e => capture.nodes.has(e.source) && capture.nodes.has(e.target)),
+    };
     return { nodes, edges: edges.map(e => dark.has(e.target) ? { ...e, className: 'emw-dim' } : e) };
-  }, [lit, session, selected, ghost, draft, growing, sizes, moved, target, glide, open]);
+  }, [lit, session, selected, ghost, draft, growing, sizes, moved, target, glide, open, capture]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const measured = changes.filter(c => c.type === 'dimensions' && c.dimensions), dragged = changes.filter(c => c.type === 'position' && c.position);
@@ -475,9 +501,10 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
     void flow.setViewport(all ? wholeView(now.target, size, room) : shown(openingView(now.target, size, room, now.focus), now.picked), { duration: isStill() ? 0 : 420 });
   }, [flow, store, shown]);
   useEffect(() => {
+    if (capture) return;
     const timer = window.setTimeout(() => frame(), 120);
     return () => window.clearTimeout(timer);
-  }, [scene, frame]);
+  }, [scene, frame, capture]);
   /* 手上拿着论点就追问它，没拿就打开它。点和键盘一样 */
   const take = (id: string, type?: string) => {
     if (type !== 'emergence' && type !== 'origin') return;
@@ -506,13 +533,14 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
         onNodeClick={(_, node) => take(node.id, node.type)} onFocus={seek} autoPanOnNodeFocus={false}
         onKeyDown={event => { const el = event.target as HTMLElement; if (event.key !== 'Enter' || !el.classList.contains('react-flow__node') || !el.dataset.id) return; const node = nodes.find(n => n.id === el.dataset.id); if (node?.type === 'origin' && !armed) patch({ selected: ORIGIN }); else take(el.dataset.id, node?.type); }}
         onPaneClick={() => patch({ selected: undefined })}
-        minZoom={0.15} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false}
+        minZoom={capture ? .01 : .15} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false}
         panOnScroll panOnScrollSpeed={0.8} panOnDrag zoomOnScroll={false} zoomOnPinch zoomOnDoubleClick={false}
         zoomActivationKeyCode={['Meta', 'Control']} panActivationKeyCode="Space" selectionOnDrag={false}>
-        <MiniMap position="top-right" pannable zoomable={false} ariaLabel="小地图" className="emw-mini" nodeBorderRadius={30} maskColor="var(--emw-mini-mask)"
-          nodeColor={n => n.type === 'emergence' ? planetVar(session, (n.data as DirectionData).direction) : n.type === 'origin' ? 'var(--emw-core)' : 'var(--text-muted)'} />
+        {capture ? <CaptureFrame ready={capture.onFramed} />
+          : <MiniMap position="top-right" pannable zoomable={false} ariaLabel="小地图" className="emw-mini" nodeBorderRadius={30} maskColor="var(--emw-mini-mask)"
+            nodeColor={n => n.type === 'emergence' ? planetVar(session, (n.data as DirectionData).direction) : n.type === 'origin' ? 'var(--emw-core)' : 'var(--text-muted)'} />}
       </ReactFlow>
-      <MapBar expandAll={expandAll} onJump={jump} />
+      {!capture && <><MapBar expandAll={expandAll} onJump={jump} />
       {bagOpen && <Bag onJump={jump} />}
       {picked && session.canEdit && !armed && !probingRun(session) && <NodeBar direction={picked} />}
       <ArmedHint />
@@ -521,9 +549,10 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
         <button type="button" aria-label="放大" onClick={() => void flow.zoomIn({ duration: isStill() ? 0 : 200 })}><Plus size={15} /></button>
         <button type="button" data-testid="tidy" onClick={tidy}><Maximize size={14} aria-hidden />整理</button>
       </div>
+      </>}
     </>
   );
 }
-export function DirectionMap(props: { session: Session; narrow: boolean }) {
-  return <ReactFlowProvider><div className="emw-map" data-testid="direction-map"><MapInner key={props.session.id} {...props} /></div></ReactFlowProvider>;
+export function DirectionMap(props: MapProps) {
+  return <ReactFlowProvider><div className="emw-map" data-testid={props.capture ? undefined : 'direction-map'}><MapInner key={props.session.id} {...props} /></div></ReactFlowProvider>;
 }

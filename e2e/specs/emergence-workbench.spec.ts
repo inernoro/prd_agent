@@ -429,24 +429,17 @@ for (const [name, viewport] of [
       const cover = session.getByTestId('recent-canvas');
       await expect(chat.getByTestId('recent-question')).toContainText('两篇文章哪里矛盾？');
       await expect(chat.getByTestId('recent-question')).not.toContainText('你能再举个例子吗？');
-      await expect(cover).toContainText('客户分不清两个套餐');
-      await expect(cover).toContainText('先问几个人用');
-      const miniDirections = cover.locator('.emw-recent-direction');
-      const branches = cover.locator('.emw-recent-branches path');
-      await expect(miniDirections).toHaveText(['先问几个人用', '把差别写成一句话', '给一个默认推荐']);
-      await expect(branches).toHaveCount(3);
-      await expect(cover.locator('.emw-recent-core img')).toHaveCount(1);
-      await expect(cover.locator('iframe')).toHaveCount(0);
-      const aligned = await cover.evaluate(el => {
-        const cards = Array.from(el.querySelectorAll('.emw-recent-direction'));
-        const links = Array.from(el.querySelectorAll<SVGPathElement>('.emw-recent-branches path'));
-        return links.every((link, i) => {
-          const end = link.getPointAtLength(link.getTotalLength()).matrixTransform(link.getScreenCTM()!);
-          const card = cards[i].getBoundingClientRect();
-          return Math.abs(end.x - card.x - card.width / 2) < 2 && Math.abs(end.y - card.top) < 2;
-        });
+      const screenshot = cover.locator('img');
+      await expect(screenshot).toHaveAttribute('alt', '画布方向依次为 问人数的选择器、选完直接给客服看、把差别写成一句话、客服用的两问一答、不用选的套餐', { timeout: 15000 });
+      const image = await screenshot.evaluate(async (img: HTMLImageElement) => {
+        await img.decode();
+        const response = await fetch(img.src);
+        const blob = await response.blob();
+        return { w: img.naturalWidth, h: img.naturalHeight, type: blob.type, bytes: blob.size };
       });
-      expect(aligned, '每条线连到对应小卡的中间').toBe(true);
+      expect(image).toMatchObject({ w: 1280, h: 800, type: 'image/webp' });
+      expect(image.bytes).toBeGreaterThan(5000);
+      await expect(cover.locator('iframe')).toHaveCount(0);
       const works = session.locator('.emw-recent-works');
       await expect(works).toHaveText('网页、海报、方案、知识库条目');
       if (mobile) {

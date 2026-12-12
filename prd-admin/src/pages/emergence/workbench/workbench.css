@@ -84,27 +84,6 @@
     radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--emw-core) 13%, var(--bg-secondary)), var(--bg-secondary) 72%);
   text-align: center;
 }
-.emw-recent-hub {
-  display: flex;
-  align-items: center;
-  justify-self: center;
-  gap: 7px;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 38px;
-  padding: 4px 9px;
-  border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--emw-core) 13%, var(--bg-elevated));
-  text-align: left;
-}
-.emw-recent-core {
-  position: relative;
-  flex: none;
-  width: 24px;
-  height: 24px;
-}
-.emw-recent-cover .emw-recent-core .emw-star { inset: 0; z-index: auto; width: 100%; }
-.emw-recent-core .emw-star > img { width: 240%; }
 .emw-recent-origin {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -117,42 +96,13 @@
   font-weight: 600;
   line-height: 1.36;
 }
-.emw-recent-more {
-  flex: none;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-.emw-recent-branches { display: block; width: 100%; height: 23px; }
-.emw-recent-branches path { fill: none; stroke-width: 1.25; opacity: .75; vector-effect: non-scaling-stroke; }
-.emw-recent-heads { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.emw-recent-direction {
-  position: relative;
-  display: grid;
-  grid-template-rows: 16px auto;
-  justify-items: center;
-  align-content: start;
-  gap: 5px;
-  min-width: 0;
-  min-height: 56px;
-  margin: 0 2px;
-  padding: 5px 4px;
-  border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--planet) 11%, var(--bg-elevated));
-}
-.emw-recent-cover .emw-recent-direction .emw-planet { position: static; z-index: auto; }
-.emw-recent-direction > span {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-  color: var(--text-primary);
-  font-size: 11px;
-  line-height: 1.35;
-}
+.emw .emw-recent .emw-recent-canvas { place-items: center; color: var(--text-muted); background: var(--bg-secondary); }
+.emw-recent-canvas > img { object-fit: contain; }
+.emw-history > div > button:first-child:hover .emw-recent-canvas > img { scale: none; }
+.emw-capture-dock { position: fixed; inset: 0 auto auto -10000px; pointer-events: none; }
+.emw .emw-capture { width: 640px; height: 400px; border-radius: 0; box-shadow: none; }
+.emw-capture *, .emw-capture *::before, .emw-capture *::after { animation: none !important; transition: none !important; }
+.emw-capture .emw-strand:not(.emw-dashed) { stroke-dasharray: none; }
 .emw .emw-recent .emw-recent-chat { justify-items: center; gap: 10px; padding-inline: 16px; }
 .emw-recent-chat-icon {
   display: grid;
@@ -165,8 +115,7 @@
 }
 .emw-history .emw-recent-works { color: var(--text-secondary); }
 .emw-history { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 22px 18px; }
-.emw-recent .emw-history { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.emw[data-size=narrow] .emw-recent .emw-history { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; } .emw[data-size=narrow] .emw-recent .emw-history > :nth-child(4) { display: none; }
+.emw-recent .emw-history { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .emw-history strong { display: block; margin-top: 11px; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
 /* 卡片上看得见里面是什么：原点一行，方向各一行，都不换行 */
 .emw-history-inside { display: grid; gap: 2px; margin-top: 6px; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
@@ -902,7 +851,7 @@ body[data-emw-motion=still] :is(.emw, .emw-picker, .emw-trial, .emw-past) * { an
 @media (max-width: 767px) {
   .emw-top-run { display: none; }
   .emw-history > div > .map-btn { opacity: 1; min-width: 44px; min-height: 44px; } .emw-past input, .emw-past-more { min-height: 44px; font-size: 16px; }
-  .emw-recent .emw-history > div { flex: 0 0 232px; }
+  .emw-recent .emw-history > div { flex: 0 0 min(320px, 87vw); }
   .emw-progress { bottom: 8px; } .emw-progress > .emw-progress-run { min-height: 44px; flex-wrap: nowrap; max-width: 100%; white-space: nowrap; } .emw-progress-run .emw-clock { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .emw .emw-chip { min-height: 44px; }
 }
