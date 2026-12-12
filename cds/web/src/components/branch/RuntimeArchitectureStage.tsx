@@ -131,10 +131,37 @@ export function isProjectGroupDraftAction(action: DraftAction): boolean {
 }
 
 export function computeNextWheelScale(currentScale: number, fitScale: number, deltaY: number): number {
-  const factor = deltaY < 0 ? 1.08 : 0.92;
+  const safeCurrent = Number.isFinite(currentScale) && currentScale > 0 ? currentScale : 1;
   const safeFit = Number.isFinite(fitScale) && fitScale > 0 ? fitScale : 0.75;
-  const minScale = Math.min(0.75, Math.max(0.08, Math.floor(safeFit * 85) / 100));
-  return Math.min(1.5, Math.max(minScale, Math.round(currentScale * factor * 100) / 100));
+  if (deltaY < 0) {
+    const next = Math.round(safeCurrent * 1.08 * 100) / 100;
+    return Math.min(Math.max(1.5, safeCurrent), Math.max(safeCurrent, next));
+  }
+  const fitFloor = Math.max(0.02, Math.floor(safeFit * 85) / 100);
+  const minScale = Math.min(0.75, safeCurrent, fitFloor);
+  const next = Math.round(safeCurrent * 0.92 * 100) / 100;
+  return Math.min(safeCurrent, Math.max(minScale, next));
+}
+
+export function mapMinimapClickToCanvas(
+  clientX: number,
+  clientY: number,
+  rect: { left: number; top: number; width: number; height: number },
+  naturalW: number,
+  naturalH: number,
+): { x: number; y: number } {
+  if (rect.width <= 0 || rect.height <= 0 || naturalW <= 0 || naturalH <= 0) {
+    return { x: naturalW / 2, y: naturalH / 2 };
+  }
+  const fit = Math.min(rect.width / naturalW, rect.height / naturalH);
+  const padX = (rect.width - naturalW * fit) / 2;
+  const padY = (rect.height - naturalH * fit) / 2;
+  const rawX = (clientX - rect.left - padX) / fit;
+  const rawY = (clientY - rect.top - padY) / fit;
+  return {
+    x: Math.max(0, Math.min(naturalW, rawX)),
+    y: Math.max(0, Math.min(naturalH, rawY)),
+  };
 }
 
 /* ── 拓扑语义解析 ── */
@@ -2277,11 +2304,15 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
             data-canvas-interactive
             data-testid="arch-minimap"
             onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const rx = (e.clientX - rect.left) / rect.width;
-              const ry = (e.clientY - rect.top) / rect.height;
-              const targetCanvasX = rx * layout.naturalW;
-              const targetCanvasY = ry * layout.naturalH;
+              const svgEl = e.currentTarget.querySelector('svg');
+              const rect = (svgEl ?? e.currentTarget).getBoundingClientRect();
+              const { x: targetCanvasX, y: targetCanvasY } = mapMinimapClickToCanvas(
+                e.clientX,
+                e.clientY,
+                rect,
+                layout.naturalW,
+                layout.naturalH,
+              );
               const desiredTx = hostSize.w / 2 - targetCanvasX * scale;
               const desiredTy = viewportH / 2 - targetCanvasY * scale;
               setPan({ x: desiredTx - centeredOffset.x, y: desiredTy - centeredOffset.y });

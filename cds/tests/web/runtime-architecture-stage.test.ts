@@ -9,6 +9,7 @@ import {
 import {
   computeNextWheelScale,
   isProjectGroupDraftAction,
+  mapMinimapClickToCanvas,
   parseTopology,
   resolvePendingWeight,
 } from '../../web/src/components/branch/RuntimeArchitectureStage';
@@ -189,9 +190,21 @@ describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', (
     );
   });
 
-  it('computeNextWheelScale 在 fitScale 低于 75% 时允许继续向下缩小与恢复适应比例，不会反向跳大', () => {
+  it('computeNextWheelScale 在 fitScale 低于 75% 或后续上升时保持严格单调，缩小手势绝不反向跳大', () => {
     expect(computeNextWheelScale(0.5, 0.5, 100)).toBe(0.46);
     expect(computeNextWheelScale(0.46, 0.5, -100)).toBe(0.5);
     expect(computeNextWheelScale(0.8, 1.0, 100)).toBe(0.75);
+    // fitScale 后续升高到 1.0 时，若当前自定义比例仍为 0.46，缩小手势保持 <= 0.46，不跳回 0.75
+    expect(computeNextWheelScale(0.46, 1.0, 100)).toBe(0.46);
+    // 极端超大拓扑 fitScale < 0.08 时缩小手势同样单调不反向
+    expect(computeNextWheelScale(0.05, 0.05, 100)).toBeLessThanOrEqual(0.05);
+  });
+
+  it('mapMinimapClickToCanvas 扣除 SVG xMidYMid meet 留白偏移，纵向高拓扑点击精确映射至真实画布坐标', () => {
+    const rect = { left: 100, top: 200, width: 122, height: 70 };
+    // naturalW=610, naturalH=700 -> fit=0.1, 渲染宽 61, 左右各留白 30.5px
+    expect(mapMinimapClickToCanvas(100 + 30.5, 200, rect, 610, 700)).toEqual({ x: 0, y: 0 });
+    expect(mapMinimapClickToCanvas(100 + 61, 200 + 35, rect, 610, 700)).toEqual({ x: 305, y: 350 });
+    expect(mapMinimapClickToCanvas(100 + 91.5, 200 + 70, rect, 610, 700)).toEqual({ x: 610, y: 700 });
   });
 });
