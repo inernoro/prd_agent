@@ -814,7 +814,7 @@ function applyMaterialOverlays(
       : undefined;
 
   const mergedBoards = extraBoards ?? base.customBoards;
-  const mergedDisabled = extraDisabled ? { ...(base.disabledSections ?? {}), ...extraDisabled } : base.disabledSections;
+  const mergedDisabled = extraDisabled ?? base.disabledSections;
   const scopeText = charter
     ? [charter.scope.system, charter.scope.modules.join('、')].filter(Boolean).join(' · ')
     : base.charterSummary.scopeText;
@@ -839,8 +839,8 @@ function applyMaterialOverlays(
           nonGoals: charter.nonGoals.length ? charter.nonGoals : base.charterSummary.nonGoals,
         }
       : base.charterSummary,
-    ...(mergedBoards?.length ? { customBoards: mergedBoards } : {}),
-    ...(mergedDisabled && Object.keys(mergedDisabled).length ? { disabledSections: mergedDisabled } : {}),
+    customBoards: mergedBoards?.length ? mergedBoards : undefined,
+    disabledSections: mergedDisabled && Object.keys(mergedDisabled).length ? mergedDisabled : undefined,
   };
 }
 

@@ -18,7 +18,12 @@ import {
 } from '../../src/shared/builtin-framework-profiles.js';
 import { resolveFrameworkProfile } from '../../src/shared/design-framework-profile.js';
 import type { DesignWorkspace } from '../../src/shared/design-workspace.js';
-import { DesignFrameworkHub, DesignFrameworkView, FrameworkFullscreenCanvas } from '../../web/src/pages/design-workspace/DesignFramework.js';
+import {
+  DesignFrameworkHub,
+  DesignFrameworkView,
+  FrameworkFullscreenCanvas,
+  runGuardedFrameworkCommand,
+} from '../../web/src/pages/design-workspace/DesignFramework.js';
 
 const fromWeb = createRequire(path.resolve('web/package.json'));
 const { MemoryRouter } = fromWeb('react-router-dom');
@@ -475,5 +480,106 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     const adoptionHtml = renderTab('adoption');
     expect(adoptionHtml).not.toContain('DSN-MAP04');
     expect(adoptionHtml).not.toContain('DSN-AC303');
+  });
+
+  it('clears top-level token overlays when removing customBoards/disabledSections and rejects optimistic state on failed command persistence', async () => {
+    const sampleBoard05 = {
+      no: '05',
+      shortTitle: '初始顶层扩展板',
+      headline: '05 · 初始顶层扩展板',
+      lead: '发布在顶层 tokens.customBoards 的初始画板。',
+      brief: {
+        definition: '验证顶层覆盖清理。',
+        howTo: '删除后不得从顶层复活。',
+        costOfViolation: '旧画板残留。',
+      },
+      sections: [
+        {
+          id: 'top-sec',
+          kind: 'kv',
+          title: '顶层键值',
+          items: [{ label: '状态', value: '初始存在' }],
+        },
+      ],
+    };
+
+    // 1a. Embedded profile + top-level customBoards & disabledSections -> removing board 05 and clearing exemptions stays removed
+    const pubRes = await publishFramework('FW-OVERLAY-CLEAN', 0, '顶层覆盖清理验证框架', {
+      profile: structuredClone(BUILTIN_FRAMEWORK_PROFILES['FW-CDS-UI']),
+      customBoards: [sampleBoard05],
+      disabledSections: { '01.workbench': '初始顶层豁免原因' },
+    });
+    expect(pubRes.status).toBe(201);
+
+    const wsV1 = await getWorkspace();
+    const fwV1 = wsV1.frameworks.find(f => f.id === 'FW-OVERLAY-CLEAN')!;
+    const resolvedV1 = resolveFrameworkProfile(fwV1, fwV1.versions[0]);
+    expect(resolvedV1.customBoards).toHaveLength(1);
+    expect(resolvedV1.disabledSections?.['01.workbench']).toBe('初始顶层豁免原因');
+
+    const clearRes = await postCommand('framework.custom.board', {
+      frameworkId: 'FW-OVERLAY-CLEAN',
+      removeNo: '05',
+      disabledSections: {},
+    });
+    expect(clearRes.status).toBe(201);
+
+    const wsV2 = await getWorkspace();
+    const fwV2 = wsV2.frameworks.find(f => f.id === 'FW-OVERLAY-CLEAN')!;
+    expect(fwV2.versions).toHaveLength(2);
+    const resolvedV2 = resolveFrameworkProfile(fwV2, fwV2.versions[1]);
+    expect(resolvedV2.customBoards).toBeUndefined();
+    expect(resolvedV2.disabledSections).toBeUndefined();
+
+    // 1b. Raw material framework (without tokens.profile) with top-level customBoards/disabledSections also cleans up without injecting synthetic profile
+    const rawPubRes = await publishFramework('FW-RAW-OVERLAY', 0, '原始材料顶层清理框架', {
+      colors: [{ name: 'RawBlue', value: '#2255dd' }],
+      customBoards: [sampleBoard05],
+      disabledSections: { '01.workbench': '原始材料顶层豁免' },
+    });
+    expect(rawPubRes.status).toBe(201);
+    expect(
+      (
+        await postCommand('framework.custom.board', {
+          frameworkId: 'FW-RAW-OVERLAY',
+          removeNo: '05',
+          disabledSections: {},
+        })
+      ).status,
+    ).toBe(201);
+    const wsRawV2 = await getWorkspace();
+    const rawFwV2 = wsRawV2.frameworks.find(f => f.id === 'FW-RAW-OVERLAY')!;
+    expect(rawFwV2.versions[1].material.tokens?.profile).toBeUndefined();
+    const resolvedRawV2 = resolveFrameworkProfile(rawFwV2, rawFwV2.versions[1]);
+    expect(resolvedRawV2.customBoards).toBeUndefined();
+    expect(resolvedRawV2.disabledSections).toBeUndefined();
+
+    // 2. Guarded frontend command gate rejects failed / busy / read-only persistence before committing UI state
+    const writableWs = wsV2;
+    const readOnlyWs: DesignWorkspace = {
+      ...wsV2,
+      permissions: { ...wsV2.permissions, write: false },
+    };
+
+    expect(
+      await runGuardedFrameworkCommand(async () => false, writableWs, 'framework.governance.bind', { id: 'b1' }),
+    ).toBe(false);
+    let invokedOnReadOnly = false;
+    expect(
+      await runGuardedFrameworkCommand(
+        async () => {
+          invokedOnReadOnly = true;
+          return true;
+        },
+        readOnlyWs,
+        'framework.governance.bind',
+        { id: 'b1' },
+      ),
+    ).toBe(false);
+    expect(invokedOnReadOnly).toBe(false);
+    expect(
+      await runGuardedFrameworkCommand(async () => true, writableWs, 'framework.governance.bind', { id: 'b1' }),
+    ).toBe(true);
+    expect(await runGuardedFrameworkCommand(undefined, undefined, 'framework.governance.bind', { id: 'b1' })).toBe(true);
   });
 });

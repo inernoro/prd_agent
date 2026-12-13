@@ -3612,14 +3612,32 @@ export class DesignWorkspaceService {
       else nextBoards[idx] = board;
       nextBoards.sort((a, b) => a.no.localeCompare(b.no));
     }
-    resolved.customBoards = nextBoards;
-    if (disabledSections !== undefined) resolved.disabledSections = disabledSections;
+    const nextDisabled = disabledSections !== undefined ? disabledSections : resolved.disabledSections;
+    resolved.customBoards = nextBoards.length ? nextBoards : undefined;
+    resolved.disabledSections = nextDisabled && Object.keys(nextDisabled).length ? nextDisabled : undefined;
     resolved.customPermission = resolved.customPermission ?? {
       allowCustomBoards: true,
       allowSectionExemption: true,
       customScopeNote: '已启用特殊框架自定义扩展权限（05+ 专属画板与标准小节显式豁免）。',
     };
-    const nextTokens = { ...(latest?.material.tokens ?? {}), profile: resolved };
+    const {
+      customBoards: _staleBoards,
+      disabledSections: _staleDisabled,
+      ...restTokens
+    } = latest?.material.tokens ?? {};
+    const hasProfileInLatest = Boolean(
+      latest?.material.tokens?.profile &&
+        typeof latest.material.tokens.profile === 'object' &&
+        !Array.isArray(latest.material.tokens.profile),
+    );
+    const nextTokens =
+      !existing || hasProfileInLatest
+        ? { ...restTokens, profile: resolved }
+        : {
+            ...restTokens,
+            ...(nextBoards.length ? { customBoards: nextBoards } : {}),
+            ...(nextDisabled && Object.keys(nextDisabled).length ? { disabledSections: nextDisabled } : {}),
+          };
     if (JSON.stringify(nextTokens).length > 600_000) invalidDesign('设计令牌超过字数限制');
     const note = board
       ? `更新自定义扩展画板 ${board.no} · ${board.shortTitle}`

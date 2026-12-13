@@ -363,6 +363,17 @@ function deriveLiveProjectBindings(
   return [...byId.values()];
 }
 
+export async function runGuardedFrameworkCommand(
+  command: DesignCommand | undefined,
+  workspace: DesignWorkspace | undefined,
+  type: string,
+  fields: Record<string, unknown>,
+): Promise<boolean> {
+  if (!command) return true;
+  if (workspace && !workspace.permissions.write) return false;
+  return Boolean(await command(type, fields));
+}
+
 function useGovernanceState(
   workspace?: DesignWorkspace,
   command?: DesignCommand,
@@ -383,7 +394,12 @@ function useGovernanceState(
     });
   }, [remote]);
 
-  const setActiveTier = (tier: GovernanceTierId) => {
+  const setActiveTier = async (tier: GovernanceTierId): Promise<boolean> => {
+    const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.governance.tier', {
+      tier,
+      bindingId: 'bind-framework-studio',
+    });
+    if (!ok) return false;
     const tierMeta = GOVERNANCE_TIERS.find(item => item.id === tier) ?? GOVERNANCE_TIERS[2];
     setLocalGov(prev => ({
       ...prev,
@@ -400,39 +416,37 @@ function useGovernanceState(
           : b,
       ),
     }));
-    if (command && workspace?.permissions.write) {
-      void command('framework.governance.tier', { tier, bindingId: 'bind-framework-studio' });
-    }
+    return true;
   };
 
-  const saveBinding = (updated: ModuleGovernanceBinding) => {
+  const saveBinding = async (updated: ModuleGovernanceBinding): Promise<boolean> => {
+    const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.governance.bind', {
+      id: updated.id,
+      targetType: updated.targetType,
+      systemLabel: updated.systemLabel,
+      moduleName: updated.moduleName,
+      title: updated.title,
+      ...(updated.designId ? { designId: updated.designId } : {}),
+      versionLabel: updated.versionLabel,
+      tier: updated.tier,
+      primaryFramework: updated.primaryFramework,
+      primaryVersion: updated.primaryVersion,
+      parallelFrameworks: updated.parallelFrameworks,
+      supplements: updated.supplements,
+      ...(updated.refactorScope ? { refactorScope: updated.refactorScope } : {}),
+      gateSummary: updated.gateSummary,
+    });
+    if (!ok) return false;
     setLocalGov(prev => ({
       ...prev,
       bindings: prev.bindings.some(b => b.id === updated.id)
         ? prev.bindings.map(b => (b.id === updated.id ? updated : b))
         : [updated, ...prev.bindings],
     }));
-    if (command && workspace?.permissions.write) {
-      void command('framework.governance.bind', {
-        id: updated.id,
-        targetType: updated.targetType,
-        systemLabel: updated.systemLabel,
-        moduleName: updated.moduleName,
-        title: updated.title,
-        ...(updated.designId ? { designId: updated.designId } : {}),
-        versionLabel: updated.versionLabel,
-        tier: updated.tier,
-        primaryFramework: updated.primaryFramework,
-        primaryVersion: updated.primaryVersion,
-        parallelFrameworks: updated.parallelFrameworks,
-        supplements: updated.supplements,
-        ...(updated.refactorScope ? { refactorScope: updated.refactorScope } : {}),
-        gateSummary: updated.gateSummary,
-      });
-    }
+    return true;
   };
 
-  const createProposal = (input: {
+  const createProposal = async (input: {
     frameworkId: string;
     pillar: string;
     title: string;
@@ -440,7 +454,18 @@ function useGovernanceState(
     targetVersion: string;
     summary: string;
     customBoard?: CustomFrameworkBoard;
-  }) => {
+  }): Promise<boolean> => {
+    const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.proposal.create', {
+      frameworkId: input.frameworkId,
+      pillar: input.pillar,
+      title: input.title,
+      fromDesign: input.fromDesign,
+      fromTier: 'strict',
+      targetVersion: input.targetVersion,
+      summary: input.summary,
+      ...(input.customBoard ? { customBoard: input.customBoard } : {}),
+    });
+    if (!ok) return false;
     const created: FrameworkProposalItem = {
       id: `FWP-${101 + localGov.proposals.length}`,
       frameworkId: input.frameworkId,
@@ -459,28 +484,20 @@ function useGovernanceState(
       ...prev,
       proposals: [created, ...prev.proposals],
     }));
-    if (command && workspace?.permissions.write) {
-      void command('framework.proposal.create', {
-        frameworkId: input.frameworkId,
-        pillar: input.pillar,
-        title: input.title,
-        fromDesign: input.fromDesign,
-        fromTier: 'strict',
-        targetVersion: input.targetVersion,
-        summary: input.summary,
-        ...(input.customBoard ? { customBoard: input.customBoard } : {}),
-      });
-    }
+    return true;
   };
 
-  const acceptProposal = (proposalId: string) => {
+  const acceptProposal = async (proposalId: string): Promise<boolean> => {
+    const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.proposal.status', {
+      proposalId,
+      status: 'accepted',
+    });
+    if (!ok) return false;
     setLocalGov(prev => ({
       ...prev,
       proposals: prev.proposals.map(p => (p.id === proposalId ? { ...p, status: 'accepted' } : p)),
     }));
-    if (command && workspace?.permissions.write) {
-      void command('framework.proposal.status', { proposalId, status: 'accepted' });
-    }
+    return true;
   };
 
   const effectiveBindings = useMemo(
@@ -722,7 +739,7 @@ function CustomBoardEditorDialog({
   frameworkId: string;
   existingBoards: CustomFrameworkBoard[];
   disabledSections?: Record<string, string>;
-  onSave: (payload: { board?: CustomFrameworkBoard; disabledSections?: Record<string, string> }) => void;
+  onSave: (payload: { board?: CustomFrameworkBoard; disabledSections?: Record<string, string> }) => Promise<boolean> | boolean;
   onClose: () => void;
 }) {
   const nextNo = String(5 + existingBoards.length).padStart(2, '0');
@@ -750,7 +767,7 @@ function CustomBoardEditorDialog({
 
   if (!open) return null;
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!shortTitle.trim()) return;
     const section: CustomFrameworkSection =
       sectionKind === 'code'
@@ -815,7 +832,8 @@ function CustomBoardEditorDialog({
       delete nextDisabled['01.workbench'];
     }
 
-    onSave({ board, disabledSections: nextDisabled });
+    const ok = await onSave({ board, disabledSections: nextDisabled });
+    if (ok === false) return;
     onClose();
   };
 
@@ -2849,13 +2867,19 @@ export function FrameworkFullscreenCanvas({
     navigate(`/design?project=${encodeURIComponent(projectId)}&framework=${encodeURIComponent(profile.id)}&tab=overview`);
   };
 
-  const handleSaveCustomBoard = ({
+  const handleSaveCustomBoard = async ({
     board,
     disabledSections,
   }: {
     board?: CustomFrameworkBoard;
     disabledSections?: Record<string, string>;
-  }) => {
+  }): Promise<boolean> => {
+    const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.custom.board', {
+      frameworkId: profile.id,
+      ...(board ? { board } : {}),
+      ...(disabledSections !== undefined ? { disabledSections } : {}),
+    });
+    if (!ok) return false;
     const nextBoards = [...customBoards];
     if (board) {
       const idx = nextBoards.findIndex(b => b.no === board.no);
@@ -2870,16 +2894,15 @@ export function FrameworkFullscreenCanvas({
         disabledSections: disabledSections ?? profile.disabledSections,
       },
     }));
-    if (command && workspace?.permissions.write) {
-      void command('framework.custom.board', {
-        frameworkId: profile.id,
-        ...(board ? { board } : {}),
-        ...(disabledSections !== undefined ? { disabledSections } : {}),
-      });
-    }
+    return true;
   };
 
-  const handleRemoveCustomBoard = (removeNo: string) => {
+  const handleRemoveCustomBoard = async (removeNo: string): Promise<boolean> => {
+    const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.custom.board', {
+      frameworkId: profile.id,
+      removeNo,
+    });
+    if (!ok) return false;
     const nextBoards = customBoards.filter(b => b.no !== removeNo);
     setLocalOverrides(prev => ({
       ...prev,
@@ -2889,12 +2912,7 @@ export function FrameworkFullscreenCanvas({
       },
     }));
     if (focusedBoard === removeNo) setFocusedBoard('00');
-    if (command && workspace?.permissions.write) {
-      void command('framework.custom.board', {
-        frameworkId: profile.id,
-        removeNo,
-      });
-    }
+    return true;
   };
 
   const boards: Array<{
@@ -3440,7 +3458,7 @@ function GovernanceAndAdoptionView({
   allFrameworks: Framework[];
   bindings: ModuleGovernanceBinding[];
   activeTier: GovernanceTierId;
-  onSaveBinding: (updated: ModuleGovernanceBinding) => void;
+  onSaveBinding: (updated: ModuleGovernanceBinding) => Promise<boolean> | boolean;
   onOpenProposalModal: (fromDesign?: string) => void;
   onOpenMetaGov: () => void;
 }) {
@@ -3472,7 +3490,7 @@ function GovernanceAndAdoptionView({
     setDraftParallel(prev => (prev.includes(fwId) ? prev.filter(x => x !== fwId) : [...prev, fwId]));
   };
 
-  const commitEdit = () => {
+  const commitEdit = async () => {
     if (!editing) return;
     const nextSupplements =
       draftTier === 'strict'
@@ -3498,7 +3516,8 @@ function GovernanceAndAdoptionView({
       gateSummary,
       updatedAt: '刚刚',
     };
-    onSaveBinding(next);
+    const ok = await onSaveBinding(next);
+    if (ok === false) return;
     setEditing(null);
     setSavedNotice(`已将「${next.moduleName}」更新为「${GOVERNANCE_TIERS.find(t => t.id === next.tier)?.name}」约束类别`);
   };
@@ -4143,9 +4162,9 @@ export function DesignFrameworkView({
     setProposalModalOpen(true);
   };
 
-  const submitProposal = () => {
+  const submitProposal = async () => {
     if (!propTitle.trim()) return;
-    createProposal({
+    const ok = await createProposal({
       frameworkId: framework.id,
       pillar: propPillar,
       title: propTitle.trim(),
@@ -4153,6 +4172,7 @@ export function DesignFrameworkView({
       targetVersion: `v${current.version + 1} 候选`,
       summary: propSummary.trim() || '严格模式下发现框架尚未覆盖的通用场景，提议纳入公共框架统一维护。',
     });
+    if (!ok) return;
     setPropTitle('');
     setPropSummary('');
     setProposalModalOpen(false);
@@ -4160,13 +4180,19 @@ export function DesignFrameworkView({
     onTab('history');
   };
 
-  const handleSaveCustomBoard = ({
+  const handleSaveCustomBoard = async ({
     board,
     disabledSections,
   }: {
     board?: CustomFrameworkBoard;
     disabledSections?: Record<string, string>;
-  }) => {
+  }): Promise<boolean> => {
+    const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.custom.board', {
+      frameworkId: framework.id,
+      ...(board ? { board } : {}),
+      ...(disabledSections !== undefined ? { disabledSections } : {}),
+    });
+    if (!ok) return false;
     const nextBoards = [...customBoards];
     if (board) {
       const idx = nextBoards.findIndex(b => b.no === board.no);
@@ -4179,28 +4205,22 @@ export function DesignFrameworkView({
       customBoards: nextBoards,
       disabledSections: disabledSections ?? profile.disabledSections,
     });
-    if (command && (workspace?.permissions.write ?? true)) {
-      void command('framework.custom.board', {
-        frameworkId: framework.id,
-        ...(board ? { board } : {}),
-        ...(disabledSections !== undefined ? { disabledSections } : {}),
-      });
-    }
+    return true;
   };
 
-  const handleRemoveCustomBoard = (removeNo: string) => {
+  const handleRemoveCustomBoard = async (removeNo: string): Promise<boolean> => {
+    const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.custom.board', {
+      frameworkId: framework.id,
+      removeNo,
+    });
+    if (!ok) return false;
     const nextBoards = customBoards.filter(b => b.no !== removeNo);
     setLocalCustom({
       customBoards: nextBoards,
       disabledSections: profile.disabledSections,
     });
     if (selectedCustomNo === removeNo) setSelectedCustomNo(null);
-    if (command && (workspace?.permissions.write ?? true)) {
-      void command('framework.custom.board', {
-        frameworkId: framework.id,
-        removeNo,
-      });
-    }
+    return true;
   };
 
   return (
