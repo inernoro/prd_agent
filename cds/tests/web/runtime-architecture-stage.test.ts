@@ -7,6 +7,7 @@ import {
   type ServiceGraphView,
 } from '../../web/src/components/branch/ReplicaSetPanel';
 import {
+  computeFocusRelation,
   isProjectGroupDraftAction,
   parseTopology,
   resolvePendingWeight,
@@ -237,7 +238,7 @@ describe('分支运行分流与隔离操作台拓扑解析（树状主站 + 分�
     expect(topo.isoMirrorInfra).toEqual([]);
   });
 
-  it('点击任意节点时 neighborsOf 精确返回上下游关联集合（含入口、前缀、服务间调用与基础设施）', () => {
+  it('点击任意节点时 neighborsOf 与 computeFocusRelation 精确区分入口网关下游、服务上下游及存储调用方', () => {
     const topo = parseTopology(profileIds, graph, infra, 'https://feat-branch.preview.example.test');
     const apiNeighbors = topo.neighborsOf('api');
     expect(apiNeighbors.has('entry')).toBe(true);
@@ -246,6 +247,27 @@ describe('分支运行分流与隔离操作台拓扑解析（树状主站 + 分�
     expect(apiNeighbors.has('infra:mongodb')).toBe(true);
     expect(apiNeighbors.has('infra:redis')).toBe(true);
     expect(apiNeighbors.has('infra:redis-pr1716')).toBe(false);
+
+    // 聚焦入口网关时，所有挂载站点壳与前缀成员均为下游，内网服务与存储置暗
+    expect(computeFocusRelation(topo, 'entry', 'entry')).toBe('self');
+    expect(computeFocusRelation(topo, 'entry', 'admin')).toBe('downstream');
+    expect(computeFocusRelation(topo, 'entry', 'api')).toBe('downstream');
+    expect(computeFocusRelation(topo, 'entry', 'llmgw-web')).toBe('downstream');
+    expect(computeFocusRelation(topo, 'entry', 'design-open')).toBe('downstream');
+    expect(computeFocusRelation(topo, 'entry', 'llmgw-serving')).toBe('dim');
+    expect(computeFocusRelation(topo, 'entry', 'infra:mongodb')).toBe('dim');
+
+    // 聚焦 api 时，入口与壳为上游，内部服务与引用存储为下游
+    expect(computeFocusRelation(topo, 'api', 'api')).toBe('self');
+    expect(computeFocusRelation(topo, 'api', 'entry')).toBe('upstream');
+    expect(computeFocusRelation(topo, 'api', 'admin')).toBe('upstream');
+    expect(computeFocusRelation(topo, 'api', 'llmgw-serving')).toBe('downstream');
+    expect(computeFocusRelation(topo, 'api', 'infra:mongodb')).toBe('downstream');
+
+    // 聚焦存储时，引用该存储的服务为上游调用方
+    expect(computeFocusRelation(topo, 'infra:mongodb', 'infra:mongodb')).toBe('self');
+    expect(computeFocusRelation(topo, 'infra:mongodb', 'api')).toBe('upstream');
+    expect(computeFocusRelation(topo, 'infra:mongodb', 'admin')).toBe('dim');
   });
 
   it('resolvePendingWeight 叠加最新未保存权重草稿，isProjectGroupDraftAction 区分单容器与整组草稿', () => {

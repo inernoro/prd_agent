@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ConfirmAction } from '@/components/ui/confirm-action';
 import { buildProjectGroups, newProjectGroupId, replicaSharePct } from '@/lib/replicaGroups';
 import type {
   BranchIso,
@@ -405,6 +406,8 @@ function WeightInput({
       min={0}
       max={100}
       value={value}
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
       onChange={(e) => onChange(e.target.value)}
       onBlur={onCommit}
       onKeyDown={(e) => {
@@ -467,7 +470,10 @@ function ReplicaRow({
         <button
           type="button"
           disabled={!onWeightClick}
-          onClick={onWeightClick}
+          onClick={(e) => {
+            e.stopPropagation();
+            onWeightClick?.();
+          }}
           title={
             weightPending
               ? '待保存分流权重预览（点击继续调整）'
@@ -489,7 +495,39 @@ function ReplicaRow({
   );
 }
 
-type FocusRelation = 'none' | 'self' | 'upstream' | 'downstream' | 'dim';
+export type FocusRelation = 'none' | 'self' | 'upstream' | 'downstream' | 'dim';
+
+export function computeFocusRelation(
+  topo: ParsedTopology,
+  selected: string | null,
+  key: string,
+): FocusRelation {
+  if (!selected) return 'none';
+  if (key === selected) return 'self';
+  const related = topo.neighborsOf(selected);
+  if (selected === 'entry') {
+    return related.has(key) ? 'downstream' : 'dim';
+  }
+  if (!selected.startsWith('infra:')) {
+    if (
+      topo.prefixEdges.some((e) => e.from === selected && e.to === key) ||
+      topo.svcEdges.some((e) => e.from === selected && e.to === key) ||
+      topo.infraEdges.some((e) => e.from === selected && `infra:${e.to}` === key)
+    ) {
+      return 'downstream';
+    }
+    if (
+      topo.prefixEdges.some((e) => e.to === selected && e.from === key) ||
+      topo.svcEdges.some((e) => e.to === selected && e.from === key) ||
+      (key === 'entry' && related.has('entry'))
+    ) {
+      return 'upstream';
+    }
+    return 'dim';
+  }
+  if (related.has(key)) return 'upstream';
+  return 'dim';
+}
 
 function ServiceRuntimeCard({
   pid,
@@ -1244,17 +1282,40 @@ function StageChrome({
         ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {onOpenRelations ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-testid="open-relations-btn"
-              onClick={onOpenRelations}
-              title="跳转到完整服务调用关系图与配置体检"
-            >
-              <GitFork />
-              调用关系图
-            </Button>
+            draftActions.length > 0 ? (
+              <ConfirmAction
+                title="放弃未保存变更并前往关系图"
+                description={`当前有 ${draftActions.length} 项待执行变更尚未保存，离开运行操作台将清空这些草稿。确认继续？`}
+                confirmLabel="放弃并前往"
+                destructive
+                scopeKey={`${props.branchId}:open-relations:${draftActions.length}`}
+                trigger={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="open-relations-btn"
+                    title="跳转到完整服务调用关系图与配置体检"
+                  >
+                    <GitFork />
+                    调用关系图
+                  </Button>
+                }
+                onConfirm={onOpenRelations}
+              />
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="open-relations-btn"
+                onClick={onOpenRelations}
+                title="跳转到完整服务调用关系图与配置体检"
+              >
+                <GitFork />
+                调用关系图
+              </Button>
+            )
           ) : null}
           {headerRight}
         </div>
@@ -1467,31 +1528,10 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
   const toggleSelect = (id: string) => setSelected((cur) => (cur === id ? null : id));
   const previewIso = branchIso.state === 'idle' && draftIsoCount > 0;
 
-  const relationOf = useMemo(() => {
-    if (!selected) return (_key: string): FocusRelation => 'none';
-    const related = topo.neighborsOf(selected);
-    return (key: string): FocusRelation => {
-      if (key === selected) return 'self';
-      if (!selected.startsWith('infra:')) {
-        if (
-          topo.prefixEdges.some((e) => e.from === selected && e.to === key) ||
-          topo.svcEdges.some((e) => e.from === selected && e.to === key) ||
-          topo.infraEdges.some((e) => e.from === selected && `infra:${e.to}` === key)
-        ) {
-          return 'downstream';
-        }
-        if (
-          topo.prefixEdges.some((e) => e.to === selected && e.from === key) ||
-          topo.svcEdges.some((e) => e.to === selected && e.from === key) ||
-          (key === 'entry' && related.has('entry'))
-        ) {
-          return 'upstream';
-        }
-      }
-      if (related.has(key)) return 'upstream';
-      return 'dim';
-    };
-  }, [selected, topo]);
+  const relationOf = useMemo(
+    () => (key: string): FocusRelation => computeFocusRelation(topo, selected, key),
+    [selected, topo],
+  );
 
   const renderCard = (pid: string, routeTag?: string, routeInferred?: boolean) => (
     <ServiceRuntimeCard
