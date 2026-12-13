@@ -739,8 +739,8 @@ export const INITIAL_FRAMEWORK_PROPOSALS: FrameworkProposalItem[] = [
 export function defaultFrameworkGovernance(): DesignFrameworkGovernance {
   return {
     activeTier: DEFAULT_ACTIVE_GOVERNANCE_TIER,
-    bindings: structuredClone(INITIAL_GOVERNANCE_BINDINGS),
-    proposals: structuredClone(INITIAL_FRAMEWORK_PROPOSALS),
+    bindings: [],
+    proposals: [],
   };
 }
 
@@ -899,25 +899,47 @@ function synthesizeCustomFrameworkProfile(framework: DesignFramework, revision?:
 
   const extractedColors = extractColorsFromMaterial(material);
   const extractedTypes = extractTypeFromMaterial(material);
-  const ruleLines = (material.rules ?? '')
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(line => /^#{2,4}\s+/.test(line))
-    .map((line, idx) => ({
-      no: String(idx + 1),
-      title: line.replace(/^#{2,4}\s+/, ''),
-      body: '遵循该框架登记的正式规则条目与自动化门禁检查。',
-      ref: `${framework.id} v${version}`,
-    }));
+  const ruleSections: Array<{ title: string; lines: string[] }> = [];
+  for (const rawLine of (material.rules ?? '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (/^#{1,4}\s+/.test(line)) {
+      ruleSections.push({ title: line.replace(/^#{1,4}\s+/, ''), lines: [] });
+    } else if (line && ruleSections.length) {
+      ruleSections[ruleSections.length - 1].lines.push(line);
+    }
+  }
+  const ruleLines = ruleSections.map((sec, idx) => ({
+    no: String(idx + 1),
+    title: sec.title,
+    body: sec.lines.join(' ') || '遵循该框架登记的正式规则条目。',
+    ref: `${framework.id} v${version}`,
+  }));
 
   const scopeText = charter
     ? [charter.scope.system, charter.scope.modules.join('、')].filter(Boolean).join(' · ')
     : `${title} 适用模块`;
 
-  const primaryColors = extractedColors.length ? extractedColors.slice(0, 4) : template.primaryColors;
-  const neutralColors = extractedColors.length > 4 ? extractedColors.slice(4, 12) : template.neutralColors;
-  const semanticColors = extractedColors.length > 12 ? extractedColors.slice(12, 16) : template.semanticColors;
-  const specialColors = extractedColors.length > 16 ? extractedColors.slice(16, 20) : template.specialColors;
+  const rawMaterialPresent = hasRegisteredRawMaterial(material);
+  const primaryColors = extractedColors.length
+    ? extractedColors.slice(0, 4)
+    : rawMaterialPresent
+      ? []
+      : template.primaryColors;
+  const neutralColors = extractedColors.length
+    ? extractedColors.slice(4, 12)
+    : rawMaterialPresent
+      ? []
+      : template.neutralColors;
+  const semanticColors = extractedColors.length
+    ? extractedColors.slice(12, 16)
+    : rawMaterialPresent
+      ? []
+      : template.semanticColors;
+  const specialColors = extractedColors.length
+    ? extractedColors.slice(16, 20)
+    : rawMaterialPresent
+      ? []
+      : template.specialColors;
 
   const synthesized: DesignFrameworkProfile = {
     ...template,
@@ -979,7 +1001,7 @@ function synthesizeCustomFrameworkProfile(framework: DesignFramework, revision?:
       problems: charter?.problems.length ? charter.problems : ['统一跨模块组件、令牌与状态反馈一致性'],
       nonGoals: charter?.nonGoals.length ? charter.nonGoals : ['具体业务领域逻辑由各子模块独立维护'],
     },
-    principles: ruleLines.length >= 3 ? ruleLines : template.principles,
+    principles: ruleLines.length > 0 ? ruleLines : template.principles,
     primaryColors,
     neutralColors,
     semanticColors,
@@ -990,7 +1012,7 @@ function synthesizeCustomFrameworkProfile(framework: DesignFramework, revision?:
       semantic: semanticColors,
       dedicated: specialColors,
     },
-    typeScale: extractedTypes.length ? extractedTypes : template.typeScale,
+    typeScale: extractedTypes.length ? extractedTypes : rawMaterialPresent ? [] : template.typeScale,
     customPermission: {
       allowCustomBoards: true,
       allowSectionExemption: true,
@@ -999,6 +1021,15 @@ function synthesizeCustomFrameworkProfile(framework: DesignFramework, revision?:
   };
 
   return applyMaterialOverlays(synthesized, framework.id, current);
+}
+
+function hasRegisteredRawMaterial(material?: DesignMaterial): boolean {
+  if (!material) return false;
+  if (typeof material.rules === 'string' && material.rules.trim()) return true;
+  if (typeof material.components === 'string' && material.components.trim()) return true;
+  if (typeof material.skeleton === 'string' && material.skeleton.trim()) return true;
+  if (material.tokens && Object.keys(material.tokens).some(k => k !== 'profile')) return true;
+  return false;
 }
 
 export function resolveFrameworkProfile(framework: DesignFramework, revision?: FrameworkRevision): DesignFrameworkProfile {
@@ -1010,6 +1041,10 @@ export function resolveFrameworkProfile(framework: DesignFramework, revision?: F
     const base = builtin ?? synthesizeCustomFrameworkProfile(framework, current);
     const normalized = normalizeStoredProfile(storedRaw as Record<string, unknown>, base);
     return applyMaterialOverlays(normalized, framework.id, current);
+  }
+
+  if (hasRegisteredRawMaterial(current?.material)) {
+    return synthesizeCustomFrameworkProfile(framework, current);
   }
 
   if (builtin) {

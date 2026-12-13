@@ -65,8 +65,6 @@ import {
   DEFAULT_ACTIVE_GOVERNANCE_TIER,
   ECOSYSTEM_SYNERGY_ROWS,
   GOVERNANCE_TIERS,
-  INITIAL_FRAMEWORK_PROPOSALS,
-  INITIAL_GOVERNANCE_BINDINGS,
   PRIMARY_SYSTEM_FRAMEWORK_IDS,
   resolveFrameworkProfile,
   resolveFrameworkProfileById,
@@ -283,6 +281,88 @@ export function frameworkUses(id: string, designs: DesignEntry[]) {
   });
 }
 
+function hasEmbeddedProfile(revision?: FrameworkRevision): boolean {
+  const raw = revision?.material?.tokens?.profile;
+  return Boolean(raw && typeof raw === 'object' && !Array.isArray(raw));
+}
+
+function hasRawMaterialWithoutProfile(revision?: FrameworkRevision): boolean {
+  if (!revision || hasEmbeddedProfile(revision)) return false;
+  const m = revision.material;
+  if (!m) return false;
+  return Boolean(
+    (typeof m.rules === 'string' && m.rules.trim()) ||
+      (typeof m.components === 'string' && m.components.trim()) ||
+      (typeof m.skeleton === 'string' && m.skeleton.trim()) ||
+      (m.tokens && Object.keys(m.tokens).length > 0),
+  );
+}
+
+function deriveLiveProjectBindings(
+  workspace: DesignWorkspace | undefined,
+  savedBindings: readonly ModuleGovernanceBinding[],
+  activeTier: GovernanceTierId,
+): ModuleGovernanceBinding[] {
+  const byId = new Map<string, ModuleGovernanceBinding>();
+  for (const row of savedBindings) byId.set(row.id, row);
+  if (!workspace) return [...byId.values()];
+
+  const tierMeta = GOVERNANCE_TIERS.find(item => item.id === activeTier) ?? GOVERNANCE_TIERS[2];
+  for (const sys of workspace.systems ?? []) {
+    for (const mod of sys.modules ?? []) {
+      const fwId = mod.framework ?? sys.framework;
+      if (!fwId) continue;
+      const id = `bind-mod-${sys.id}-${mod.id}`;
+      if (byId.has(id)) continue;
+      const fw = workspace.frameworks.find(f => f.id === fwId);
+      const fwVer = adoptedFrameworkVersion(fw) ?? fw?.versions.at(-1)?.version ?? 1;
+      byId.set(id, {
+        id,
+        targetType: '模块',
+        systemLabel: sys.name,
+        moduleName: `${sys.name} / ${mod.name}`,
+        title: mod.note ?? `${mod.name} 模块默认框架绑定`,
+        versionLabel: `默认 v${fwVer}`,
+        tier: activeTier,
+        primaryFramework: fwId,
+        primaryVersion: fwVer,
+        parallelFrameworks: [],
+        supplements: [],
+        gateSummary: `跟随工作区默认【${tierMeta.name}】约束`,
+        updatedAt: '项目配置',
+        owner: sys.name,
+      });
+    }
+  }
+
+  for (const entry of workspace.designs ?? []) {
+    const ver = latestDesign(entry);
+    if (!ver.framework) continue;
+    const id = `bind-dsn-${entry.id}`;
+    if (byId.has(id) || [...byId.values()].some(b => b.designId === entry.id)) continue;
+    const fwVer = ver.frameworkVersion ?? 1;
+    byId.set(id, {
+      id,
+      targetType: '稿件',
+      systemLabel: entry.scope?.systemId ?? workspace.projectId,
+      moduleName: entry.scope ? `${entry.scope.systemId} / ${entry.scope.moduleId}` : ver.group ?? ver.title,
+      title: ver.title,
+      designId: entry.id,
+      versionLabel: entry.frozen === ver.version ? `V${ver.version} · 实施基线` : `V${ver.version}`,
+      tier: activeTier,
+      primaryFramework: ver.framework,
+      primaryVersion: fwVer,
+      parallelFrameworks: [],
+      supplements: [],
+      gateSummary: `绑定 ${ver.framework} v${fwVer}`,
+      updatedAt: designDate(ver.createdAt),
+      owner: ver.publisher.label,
+    });
+  }
+
+  return [...byId.values()];
+}
+
 function useGovernanceState(
   workspace?: DesignWorkspace,
   command?: DesignCommand,
@@ -290,8 +370,8 @@ function useGovernanceState(
   const remote = workspace?.frameworkGovernance;
   const [localGov, setLocalGov] = useState<DesignFrameworkGovernance>(() => ({
     activeTier: remote?.activeTier ?? DEFAULT_ACTIVE_GOVERNANCE_TIER,
-    bindings: remote?.bindings ?? INITIAL_GOVERNANCE_BINDINGS,
-    proposals: remote?.proposals ?? INITIAL_FRAMEWORK_PROPOSALS,
+    bindings: remote?.bindings ?? [],
+    proposals: remote?.proposals ?? [],
   }));
 
   useEffect(() => {
@@ -403,9 +483,14 @@ function useGovernanceState(
     }
   };
 
+  const effectiveBindings = useMemo(
+    () => deriveLiveProjectBindings(workspace, localGov.bindings, localGov.activeTier),
+    [workspace, localGov.bindings, localGov.activeTier],
+  );
+
   return {
     activeTier: localGov.activeTier,
-    bindings: localGov.bindings,
+    bindings: effectiveBindings,
     proposals: localGov.proposals,
     setActiveTier,
     saveBinding,
@@ -1241,6 +1326,23 @@ function Artboard00Home({
         )}
       </section>
 
+      {typeof revision?.material?.skeleton === 'string' && revision.material.skeleton.trim() && (
+        <section className="fw2-sec" aria-label="已登记页面骨架">
+          <h3 className="fw2-sec-title">已登记页面骨架（spec/skeleton.html）</h3>
+          <iframe
+            className="dw-skeleton-preview"
+            sandbox=""
+            referrerPolicy="no-referrer"
+            title="页面骨架"
+            srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">${revision.material.skeleton}`}
+          />
+          <details>
+            <summary>查看骨架源码</summary>
+            <pre>{revision.material.skeleton}</pre>
+          </details>
+        </section>
+      )}
+
       {!showAgentFirst && agentCard}
     </div>
   );
@@ -1251,11 +1353,16 @@ function Artboard00Home({
  * ============================================================================ */
 function Artboard01Principles({
   profile,
+  revision,
   standalone,
 }: {
   profile: DesignFrameworkProfile;
+  revision?: FrameworkRevision;
   standalone?: boolean;
 }) {
+  const rawOnly = hasRawMaterialWithoutProfile(revision);
+  const rawRules = typeof revision?.material?.rules === 'string' ? revision.material.rules.trim() : '';
+
   return (
     <div className="fw2-paper" data-fw-screen={standalone ? 'principles' : undefined}>
       <header className="fw2-sheet-hero">
@@ -1267,6 +1374,20 @@ function Artboard01Principles({
         <p className="fw2-sheet-lead">{profile.summary00}</p>
       </header>
 
+      {rawOnly && (
+        <section className="fw2-sec" aria-label="已登记框架规则全文">
+          <h3 className="fw2-sec-title">已登记框架规则全文</h3>
+          {rawRules ? (
+            <div className="dw-markdown dw-surface">
+              <ReadableNotes source={rawRules} />
+            </div>
+          ) : (
+            <p className="dw-placeholder">当前框架版本尚未附加规则原文。</p>
+          )}
+        </section>
+      )}
+
+      {(!rawOnly || rawRules.length > 0) && (
       <section className="fw2-sec" aria-label="核心交互原则">
         <div className="fw2-principles-grid">
           {profile.principles.map(item => (
@@ -1281,7 +1402,10 @@ function Artboard01Principles({
           ))}
         </div>
       </section>
+      )}
 
+      {!rawOnly && (
+      <>
       <section className="fw2-sec" aria-label="核心主流程">
         <h3 className="fw2-sec-title">{profile.flowTitle}</h3>
         <div className="fw2-flow-chain">
@@ -1490,6 +1614,17 @@ function Artboard01Principles({
           </div>
         )}
       </section>
+      </>
+      )}
+
+      {!rawOnly && rawRules && (
+        <details className="dw-surface">
+          <summary>查看已登记规则原文（spec/rules.md）</summary>
+          <div className="dw-markdown">
+            <ReadableNotes source={rawRules} />
+          </div>
+        </details>
+      )}
     </div>
   );
 }
@@ -1543,6 +1678,7 @@ function SwatchGroup({
   mode: 'dual' | 'light' | 'dark';
   onCopy: (cssVar: string) => void;
 }) {
+  if (!items.length) return null;
   return (
     <div className="fw2-palette-group">
       <h4 className="fw2-palette-label">{title}</h4>
@@ -1587,13 +1723,23 @@ function SwatchGroup({
 
 function Artboard02DesignSpec({
   profile,
+  revision,
   standalone,
 }: {
   profile: DesignFrameworkProfile;
+  revision?: FrameworkRevision;
   standalone?: boolean;
 }) {
   const [swatchMode, setSwatchMode] = useState<'dual' | 'light' | 'dark'>('light');
   const [copiedToken, setCopiedToken] = useState('');
+  const rawOnly = hasRawMaterialWithoutProfile(revision);
+  const hasPalettes =
+    profile.palettes.primary.length +
+      profile.palettes.neutral.length +
+      profile.palettes.semantic.length +
+      profile.palettes.dedicated.length >
+    0;
+  const hasTypeScale = profile.typeScale.length > 0;
 
   const handleCopy = (cssVar: string) => {
     setCopiedToken(cssVar);
@@ -1642,8 +1788,10 @@ function Artboard02DesignSpec({
         <p className="fw2-sheet-lead">{profile.summary01}</p>
       </header>
 
+      {(hasPalettes || hasTypeScale || !rawOnly) && (
       <div className="fw2-spec-columns">
         <div className="fw2-spec-col">
+          {hasPalettes && (
           <section className="fw2-sec" aria-label="颜色体系">
             <div className="fw2-sec-head">
               <h3 className="fw2-sec-title">颜色</h3>
@@ -1654,7 +1802,10 @@ function Artboard02DesignSpec({
             <SwatchGroup title="语义色（实色 / 浅底）" items={profile.palettes.semantic} mode={swatchMode} onCopy={handleCopy} />
             <SwatchGroup title="专用色" items={profile.palettes.dedicated} mode={swatchMode} onCopy={handleCopy} />
           </section>
+          )}
 
+          {!rawOnly && (
+          <>
           <section className="fw2-sec" aria-label="业务状态色对照总表">
             <h3 className="fw2-sec-title">{profile.statusTableTitle}</h3>
             <div className="fw2-clean-table-wrap">
@@ -1703,9 +1854,12 @@ function Artboard02DesignSpec({
             </div>
             <p className="fw2-sec-sub">{profile.brandNote}</p>
           </section>
+          </>
+          )}
         </div>
 
         <div className="fw2-spec-col">
+          {hasTypeScale && (
           <section className="fw2-sec" aria-label="字号与排版层级">
             <h3 className="fw2-sec-title">字号层级</h3>
             <div className="fw2-clean-table-wrap">
@@ -1742,9 +1896,12 @@ function Artboard02DesignSpec({
                 </tbody>
               </table>
             </div>
-            <p className="fw2-footnote">{profile.typeFootnote}</p>
+            {!rawOnly && <p className="fw2-footnote">{profile.typeFootnote}</p>}
           </section>
+          )}
 
+          {!rawOnly && (
+          <>
           <section className="fw2-sec" aria-label="间距阶梯">
             <h3 className="fw2-sec-title">间距</h3>
             <div className="fw2-space-row">
@@ -1828,8 +1985,22 @@ function Artboard02DesignSpec({
               </table>
             </div>
           </section>
+          </>
+          )}
         </div>
       </div>
+      )}
+
+      {rawOnly && (
+        <section className="fw2-sec" aria-label="已登记原始设计令牌">
+          <h3 className="fw2-sec-title">已登记原始设计令牌（spec/tokens.json）</h3>
+          {revision?.material?.tokens ? (
+            <div className="dw-surface">{describeDesignValue(revision.material.tokens)}</div>
+          ) : (
+            <p className="dw-placeholder">当前框架版本尚未附加设计令牌（spec/tokens.json）。</p>
+          )}
+        </section>
+      )}
     </div>
   );
 }
@@ -2294,12 +2465,16 @@ function ComponentSpecimenCard({
 
 function Artboard03Components({
   profile,
+  revision,
   standalone,
 }: {
   profile: DesignFrameworkProfile;
+  revision?: FrameworkRevision;
   standalone?: boolean;
 }) {
   const [cat, setCat] = useState<CompCategoryFilter>('all');
+  const rawOnly = hasRawMaterialWithoutProfile(revision);
+  const rawComponents = typeof revision?.material?.components === 'string' ? revision.material.components.trim() : '';
   const specimens = profile.componentSpecimens;
   const visible = cat === 'all' ? specimens : specimens.filter(item => item.category === cat);
 
@@ -2308,6 +2483,7 @@ function Artboard03Components({
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow03 || profile.eyebrow02}</span>
+          {!rawOnly && (
           <div className="fw2-seg" role="group" aria-label="组件分类筛选">
             <button type="button" aria-pressed={cat === 'all'} onClick={() => setCat('all')}>
               全部 ({specimens.length})
@@ -2325,12 +2501,24 @@ function Artboard03Components({
               状态弹窗
             </button>
           </div>
+          )}
         </div>
         <h2 className="fw2-sheet-title">{profile.displayTitle} · 组件规范</h2>
         <p className="fw2-sheet-lead">{profile.summary03}</p>
       </header>
 
-      {profile.disabledSections?.['03.components'] ? (
+      {rawOnly ? (
+        <section className="fw2-sec" aria-label="已登记组件规范全文">
+          <h3 className="fw2-sec-title">已登记组件规范全文</h3>
+          {rawComponents ? (
+            <div className="dw-markdown dw-surface">
+              <ReadableNotes source={rawComponents} />
+            </div>
+          ) : (
+            <p className="dw-placeholder">当前框架版本尚未附加组件规范文档。</p>
+          )}
+        </section>
+      ) : profile.disabledSections?.['03.components'] ? (
         <SectionExemptionBanner sectionKey="03.components" label="标准业务组件集" disabledSections={profile.disabledSections} />
       ) : (
         <div className="fw2-comp-grid">
@@ -2338,6 +2526,15 @@ function Artboard03Components({
             <ComponentSpecimenCard key={`${profile.id}-${spec.id}`} spec={spec} profileId={profile.id} />
           ))}
         </div>
+      )}
+
+      {!rawOnly && rawComponents && (
+        <details className="dw-surface">
+          <summary>查看已登记组件规范原文（spec/components.md）</summary>
+          <div className="dw-markdown">
+            <ReadableNotes source={rawComponents} />
+          </div>
+        </details>
       )}
     </div>
   );
@@ -2502,25 +2699,36 @@ function StateSpecimenViewport({ state }: { state: StateSpecimenSpec }) {
 
 function Artboard04UniversalStates({
   profile,
+  revision,
   standalone,
 }: {
   profile: DesignFrameworkProfile;
+  revision?: FrameworkRevision;
   standalone?: boolean;
 }) {
+  const rawOnly = hasRawMaterialWithoutProfile(revision);
   return (
     <div className="fw2-paper" data-fw-screen={standalone ? 'states' : undefined}>
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow04}</span>
+          {!rawOnly && (
           <span className="fw2-chip" data-ok="true">
             {profile.stateSpecimens.length} 态全覆盖 · 零错误码裸露
           </span>
+          )}
         </div>
         <h2 className="fw2-sheet-title">{profile.displayTitle} · 通用状态</h2>
         <p className="fw2-sheet-lead">{profile.summary04}</p>
       </header>
 
-      {profile.disabledSections?.['04.states'] ? (
+      {rawOnly ? (
+        <section className="fw2-sec" aria-label="通用状态原始材料说明">
+          <p className="dw-placeholder">
+            当前框架版本采用传统原始材料登记（未附带结构化 stateSpecimens 标本），状态与异常处理规则请查阅「01 原则与规则」中的已登记规则原文。
+          </p>
+        </section>
+      ) : profile.disabledSections?.['04.states'] ? (
         <SectionExemptionBanner sectionKey="04.states" label="标准十态异常恢复" disabledSections={profile.disabledSections} />
       ) : (
         <div className="fw2-states-grid">
@@ -2706,10 +2914,26 @@ export function FrameworkFullscreenCanvas({
         />
       ),
     },
-    { no: '01', brief: profile.artboardBriefs['01'], render: () => <Artboard01Principles profile={profile} /> },
-    { no: '02', brief: profile.artboardBriefs['02'], render: () => <Artboard02DesignSpec profile={profile} /> },
-    { no: '03', brief: profile.artboardBriefs['03'], render: () => <Artboard03Components profile={profile} /> },
-    { no: '04', brief: profile.artboardBriefs['04'], render: () => <Artboard04UniversalStates profile={profile} /> },
+    {
+      no: '01',
+      brief: profile.artboardBriefs['01'],
+      render: () => <Artboard01Principles profile={profile} revision={currentFw?.versions.at(-1)} />,
+    },
+    {
+      no: '02',
+      brief: profile.artboardBriefs['02'],
+      render: () => <Artboard02DesignSpec profile={profile} revision={currentFw?.versions.at(-1)} />,
+    },
+    {
+      no: '03',
+      brief: profile.artboardBriefs['03'],
+      render: () => <Artboard03Components profile={profile} revision={currentFw?.versions.at(-1)} />,
+    },
+    {
+      no: '04',
+      brief: profile.artboardBriefs['04'],
+      render: () => <Artboard04UniversalStates profile={profile} revision={currentFw?.versions.at(-1)} />,
+    },
     ...customBoards.map(cb => ({
       no: cb.no,
       brief: { shortTitle: cb.shortTitle, ...cb.brief },
@@ -3847,7 +4071,7 @@ export function DesignFrameworkView({
 
   const [proposalModalOpen, setProposalModalOpen] = useState(false);
   const [propPillar, setPropPillar] = useState('00 外壳与截图');
-  const [propFrom, setPropFrom] = useState('DSN-AC303（严格模式）');
+  const [propFrom, setPropFrom] = useState(() => (designs[0]?.id ? `${designs[0].id}` : `${framework.id} 关联模块`));
   const [propTitle, setPropTitle] = useState('');
   const [propSummary, setPropSummary] = useState('');
 
@@ -4117,10 +4341,10 @@ export function DesignFrameworkView({
             {normalizedTab === 'overview' && (
               <Artboard00Home profile={profile} framework={framework} revision={current} standalone />
             )}
-            {normalizedTab === 'principles' && <Artboard01Principles profile={profile} standalone />}
-            {normalizedTab === 'tokens' && <Artboard02DesignSpec profile={profile} standalone />}
-            {normalizedTab === 'components' && <Artboard03Components profile={profile} standalone />}
-            {normalizedTab === 'states' && <Artboard04UniversalStates profile={profile} standalone />}
+            {normalizedTab === 'principles' && <Artboard01Principles profile={profile} revision={current} standalone />}
+            {normalizedTab === 'tokens' && <Artboard02DesignSpec profile={profile} revision={current} standalone />}
+            {normalizedTab === 'components' && <Artboard03Components profile={profile} revision={current} standalone />}
+            {normalizedTab === 'states' && <Artboard04UniversalStates profile={profile} revision={current} standalone />}
             {normalizedTab === 'adoption' && (
               <GovernanceAndAdoptionView
                 framework={framework}

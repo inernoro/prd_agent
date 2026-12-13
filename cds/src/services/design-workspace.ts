@@ -41,8 +41,6 @@ import {
   BUILTIN_FRAMEWORK_PROFILES,
   DEFAULT_ACTIVE_GOVERNANCE_TIER,
   GOVERNANCE_TIERS,
-  INITIAL_FRAMEWORK_PROPOSALS,
-  INITIAL_GOVERNANCE_BINDINGS,
   resolveFrameworkProfile,
   type CustomFrameworkBoard,
   type CustomFrameworkSection,
@@ -643,8 +641,8 @@ function parseCustomFrameworkBoard(value: unknown): CustomFrameworkBoard {
 function currentGovernance(state: WorkspaceState): DesignFrameworkGovernance {
   return structuredClone(state.frameworkGovernance ?? {
     activeTier: DEFAULT_ACTIVE_GOVERNANCE_TIER,
-    bindings: INITIAL_GOVERNANCE_BINDINGS,
-    proposals: INITIAL_FRAMEWORK_PROPOSALS,
+    bindings: [],
+    proposals: [],
   });
 }
 
@@ -3600,22 +3598,12 @@ export class DesignWorkspaceService {
     const existing = state.frameworks.get(frameworkId);
     const builtin = BUILTIN_FRAMEWORK_PROFILES[frameworkId];
     if (!existing && !builtin) missing('当前项目没有该框架');
-    const baseFramework: DesignFramework = existing ?? {
-      id: frameworkId,
-      projectId,
-      versions: [{
-        version: 1,
-        title: builtin!.displayTitle,
-        sourceCommit: '0000000000000000000000000000000000000000',
-        sourceVerification: 'declared',
-        at: now,
-        by: actor.id,
-        material: { tokens: { profile: structuredClone(builtin) } },
-        adoption: { at: now, by: actor.id },
-      }],
-    };
-    const latest = baseFramework.versions.at(-1)!;
-    const resolved = structuredClone(resolveFrameworkProfile(baseFramework, latest));
+    const latest = existing?.versions.at(-1);
+    const resolved = structuredClone(
+      existing && latest
+        ? resolveFrameworkProfile(existing, latest)
+        : builtin!,
+    );
     let nextBoards = [...(resolved.customBoards ?? [])];
     if (removeNo) nextBoards = nextBoards.filter(item => item.no !== removeNo);
     if (board) {
@@ -3631,18 +3619,48 @@ export class DesignWorkspaceService {
       allowSectionExemption: true,
       customScopeNote: '已启用特殊框架自定义扩展权限（05+ 专属画板与标准小节显式豁免）。',
     };
-    const nextTokens = { ...(latest.material.tokens ?? {}), profile: resolved };
+    const nextTokens = { ...(latest?.material.tokens ?? {}), profile: resolved };
     if (JSON.stringify(nextTokens).length > 600_000) invalidDesign('设计令牌超过字数限制');
-    const updatedRevision = {
-      ...latest,
-      material: { ...latest.material, tokens: nextTokens },
+    const note = board
+      ? `更新自定义扩展画板 ${board.no} · ${board.shortTitle}`
+      : removeNo
+        ? `移除自定义扩展画板 ${removeNo}`
+        : '更新特殊框架小节豁免清单';
+    const nextVersion = (latest?.version ?? 0) + 1;
+    const nextCharter: DesignFrameworkCharter | undefined = latest?.charter
+      ? { ...latest.charter, status: 'draft' }
+      : builtin
+        ? {
+            status: 'draft',
+            intent: builtin.charterSummary.intent,
+            problems: [...builtin.charterSummary.problems],
+            nonGoals: [...builtin.charterSummary.nonGoals],
+            scope: {
+              system: builtin.systemName,
+              modules: [builtin.charterSummary.scopeText],
+            },
+            owner: builtin.charterSummary.owner,
+          }
+        : undefined;
+    const appendedRevision = {
+      version: nextVersion,
+      title: latest?.title ?? builtin!.displayTitle,
+      sourceCommit: latest?.sourceCommit ?? '0000000000000000000000000000000000000000',
+      sourceVerification: 'declared' as const,
+      at: now,
+      by: actor.id,
+      note,
+      material: { ...(latest?.material ?? {}), tokens: nextTokens },
+      ...(nextCharter ? { charter: nextCharter } : {}),
+      adoption: null,
     };
     const updatedFramework: DesignFramework = {
-      ...baseFramework,
-      versions: [...baseFramework.versions.slice(0, -1), updatedRevision],
+      id: frameworkId,
+      projectId,
+      versions: [...(existing?.versions ?? []), appendedRevision],
     };
     return {
-      result: { type, frameworkId, version: updatedRevision.version, id: board?.no ?? removeNo ?? frameworkId },
+      result: { type, frameworkId, version: appendedRevision.version, id: board?.no ?? removeNo ?? frameworkId },
       changes: { framework: updatedFramework },
     };
   }

@@ -230,6 +230,8 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
       },
     });
     expect(customBoardRes.status).toBe(201);
+    const customBoardBody = await customBoardRes.json();
+    expect(customBoardBody.result.version).toBe(2);
 
     // 2. Outer governance tier switching, parallel multi-framework binding (loose), strict guard, and FWP proposal
     expect((await postCommand('framework.governance.tier', { tier: 'strict' })).status).toBe(201);
@@ -286,6 +288,12 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(ws.frameworkGovernance?.proposals.find(p => p.id === proposalId)?.status).toBe('accepted');
 
     const specialFw = ws.frameworks.find(f => f.id === 'FW-SPECIAL-VIDEO')!;
+    expect(specialFw.versions).toHaveLength(2);
+    expect(specialFw.versions[0].version).toBe(1);
+    expect(specialFw.versions[0].adoption).toBeNull();
+    expect(resolveFrameworkProfile(specialFw, specialFw.versions[0]).customBoards ?? []).toHaveLength(0);
+    expect(specialFw.versions[1].version).toBe(2);
+    expect(specialFw.versions[1].adoption).toBeNull();
     const resolved = resolveFrameworkProfile(specialFw, specialFw.versions.at(-1));
     expect(resolved.customBoards).toHaveLength(1);
     expect(resolved.customBoards?.[0].no).toBe('05');
@@ -334,5 +342,138 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     );
     expect(hubHtml).toContain('dw-framework-card');
     expect(hubHtml).toContain('6 张规范画板');
+  });
+
+  it('enforces pending adoption & revision immutability on framework.custom.board, zero prototype fixtures in empty projects, and faithful raw material rendering', async () => {
+    // 1. Empty project governance state has zero prototype fixtures (DSN-MAP04 / DSN-AC303)
+    expect((await postCommand('framework.governance.tier', { tier: 'standard' })).status).toBe(201);
+    const emptyWs = await getWorkspace();
+    expect(emptyWs.frameworkGovernance?.activeTier).toBe('standard');
+    expect(emptyWs.frameworkGovernance?.bindings).toEqual([]);
+    expect(emptyWs.frameworkGovernance?.proposals).toEqual([]);
+
+    const emptyHubHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&view=frameworks`] },
+        createElement(DesignFrameworkHub, {
+          workspace: emptyWs,
+          frameworks: emptyWs.frameworks,
+          designs: [],
+          onSelectFramework: () => {},
+        }),
+      ),
+    );
+    expect(emptyHubHtml).not.toContain('DSN-MAP04');
+    expect(emptyHubHtml).not.toContain('DSN-AC303');
+    expect(emptyHubHtml).not.toContain('FWP-14');
+
+    // 2. framework.custom.board on unregistered built-in creates pending v1 (adoption: null, charter.status: draft)
+    const unregCustomRes = await postCommand('framework.custom.board', {
+      frameworkId: 'FW-MAP-ADMIN',
+      disabledSections: { '01.specialMode': '该模块无需特殊户外模式表。' },
+    });
+    expect(unregCustomRes.status).toBe(201);
+    let wsAfterUnreg = await getWorkspace();
+    let mapFw = wsAfterUnreg.frameworks.find(f => f.id === 'FW-MAP-ADMIN')!;
+    expect(mapFw.versions).toHaveLength(1);
+    expect(mapFw.versions[0].version).toBe(1);
+    expect(mapFw.versions[0].adoption).toBeNull();
+    expect(mapFw.versions[0].charter?.status).toBe('draft');
+
+    // Human steward adopts v1, then calls framework.custom.board again -> v1 remains adopted & unchanged, v2 appended pending
+    expect((await postCommand('framework.adopt', { frameworkId: 'FW-MAP-ADMIN', version: 1 })).status).toBe(201);
+    const adoptedSnapshot = (await getWorkspace()).frameworks.find(f => f.id === 'FW-MAP-ADMIN')!.versions[0];
+    expect(adoptedSnapshot.adoption).not.toBeNull();
+
+    const secondCustomRes = await postCommand('framework.custom.board', {
+      frameworkId: 'FW-MAP-ADMIN',
+      board: {
+        no: '05',
+        shortTitle: '工作流编排画布',
+        headline: '05 · 节点连线与调试轨约定',
+        lead: '针对可视化工作流追加的画板规范。',
+        brief: {
+          definition: '规定节点最小间距与端口配色。',
+          howTo: '吸附 8px 网格并保持端口语义色一致。',
+          costOfViolation: '连线交叉无法追踪异常节点。',
+        },
+        sections: [
+          {
+            id: 'node-grid',
+            kind: 'kv',
+            title: '节点网格吸附',
+            items: [{ label: '网格步进', value: '统一按 8px 步进吸附。' }],
+          },
+        ],
+      },
+    });
+    expect(secondCustomRes.status).toBe(201);
+    wsAfterUnreg = await getWorkspace();
+    mapFw = wsAfterUnreg.frameworks.find(f => f.id === 'FW-MAP-ADMIN')!;
+    expect(mapFw.versions).toHaveLength(2);
+    expect(mapFw.versions[0]).toEqual(adoptedSnapshot);
+    expect(mapFw.versions[1].version).toBe(2);
+    expect(mapFw.versions[1].adoption).toBeNull();
+    expect(mapFw.versions[1].charter?.status).toBe('draft');
+
+    // 3. Legacy/raw framework revision (even on built-in ID FW-CDS-UI without tokens.profile) renders actual registered material without template leakage
+    const legacyPub = await fetch(`${api}/frameworks/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'framework.publish',
+        requestId: randomUUID(),
+        frameworkId: 'FW-CDS-UI',
+        expectedVersion: 0,
+        title: '历史原始材料框架 v1',
+        sourceCommit: '2a5abd00c5f371eed56dbd1fc3a0e9c17b581f8d',
+        material: {
+          tokens: { colors: [{ name: 'LegacyBrand', value: '#1f5eff', usage: '历史主品牌色' }] },
+          rules: '### R-LEGACY-01 历史专属规则标题\n必须完整保留并展示历史段落正文，不得被内置模板覆盖。',
+          components: '## LegacyDataGrid\n历史表格组件原始 Markdown 契约说明全文。',
+          skeleton: '<main class="legacy-shell-root">Legacy Shell Skeleton</main>',
+        },
+      }),
+    });
+    expect(legacyPub.status).toBe(201);
+    const wsLegacy = await getWorkspace();
+    const legacyFw = wsLegacy.frameworks.find(f => f.id === 'FW-CDS-UI')!;
+
+    const renderTab = (tab: 'overview' | 'principles' | 'tokens' | 'components' | 'adoption') =>
+      renderToStaticMarkup(
+        createElement(
+          MemoryRouter,
+          { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=${tab}`] },
+          createElement(DesignFrameworkView, {
+            framework: legacyFw,
+            tab,
+            onTab: () => {},
+            workspace: wsLegacy,
+          }),
+        ),
+      );
+
+    const overviewHtml = renderTab('overview');
+    expect(overviewHtml).toContain('legacy-shell-root');
+    expect(overviewHtml).toContain('历史原始材料框架 v1');
+
+    const principlesHtml = renderTab('principles');
+    expect(principlesHtml).toContain('R-LEGACY-01 历史专属规则标题');
+    expect(principlesHtml).toContain('必须完整保留并展示历史段落正文，不得被内置模板覆盖。');
+    expect(principlesHtml).not.toContain('提醒规则：同一件事只提醒一次');
+
+    const tokensHtml = renderTab('tokens');
+    expect(tokensHtml).toContain('LegacyBrand');
+    expect(tokensHtml).toContain('已登记原始设计令牌（spec/tokens.json）');
+    expect(tokensHtml).not.toContain('图标（32 枚标准语义集）');
+
+    const componentsHtml = renderTab('components');
+    expect(componentsHtml).toContain('LegacyDataGrid');
+    expect(componentsHtml).toContain('历史表格组件原始 Markdown 契约说明全文。');
+
+    const adoptionHtml = renderTab('adoption');
+    expect(adoptionHtml).not.toContain('DSN-MAP04');
+    expect(adoptionHtml).not.toContain('DSN-AC303');
   });
 });
