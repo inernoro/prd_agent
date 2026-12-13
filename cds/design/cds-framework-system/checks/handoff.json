@@ -1,0 +1,58 @@
+{
+ "policy": "local-prototype-v1",
+ "status": "passed",
+ "binding": "78751bc059df6f1f2ba094c012b63dbb9267874532b551d3b1d261e94cb95276",
+ "runAt": "2026-12-12T19:18:22.986Z",
+ "runner": "cds/src/services/design-handoff-browser.ts",
+ "cases": [
+  {
+   "caseId": "canvas-three-systems-and-active-constraint",
+   "status": "passed",
+   "ruleIds": [
+    "A-13"
+   ]
+  },
+  {
+   "caseId": "home-live-screenshots-and-agent-manifest",
+   "status": "passed",
+   "ruleIds": [
+    "A-14"
+   ]
+  },
+  {
+   "caseId": "hub-explicit-constraint-and-filter",
+   "status": "passed",
+   "ruleIds": [
+    "A-07"
+   ]
+  },
+  {
+   "caseId": "tokens-swatch-copy",
+   "status": "passed",
+   "ruleIds": [
+    "A-08"
+   ]
+  },
+  {
+   "caseId": "components-live-specimen",
+   "status": "passed",
+   "ruleIds": [
+    "A-09"
+   ]
+  },
+  {
+   "caseId": "governance-tier-loose-parallel",
+   "status": "passed",
+   "ruleIds": [
+    "A-11"
+   ]
+  },
+  {
+   "caseId": "strict-proposal-submit",
+   "status": "passed",
+   "ruleIds": [
+    "A-12"
+   ]
+  }
+ ]
+}
