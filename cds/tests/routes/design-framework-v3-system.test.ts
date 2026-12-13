@@ -633,5 +633,58 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
       createElement(DesignMaterialView, { material: draftMaterial, tab: 'skeleton' }),
     );
     expect(emptySkeletonHtml).toContain('没有附加页面骨架');
+
+    // 6. Fullscreen canvas renders command error feedback alert, and DesignFrameworkView filters proposals strictly by framework.id
+    const canvasAlertHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-OVERLAY-CLEAN&mode=canvas`] },
+        createElement(FrameworkFullscreenCanvas, {
+          workspace: wsRawV2,
+          feedback: createElement('div', { role: 'alert', className: 'dw-message ep-error' }, '会话已过期，请重新登录后保存'),
+        }),
+      ),
+    );
+    expect(canvasAlertHtml).toContain('会话已过期，请重新登录后保存');
+
+    expect(
+      (
+        await postCommand('framework.proposal.create', {
+          frameworkId: 'FW-OVERLAY-CLEAN',
+          pillar: '02 设计规范',
+          title: 'FW-OVERLAY-CLEAN 专属色板扩充提议',
+          fromDesign: 'DSN-OV-01',
+          summary: '仅归属 FW-OVERLAY-CLEAN。',
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await postCommand('framework.proposal.create', {
+          frameworkId: 'FW-RAW-OVERLAY',
+          pillar: '03 组件规范',
+          title: 'FW-RAW-OVERLAY 异构框架组件提议',
+          fromDesign: 'DSN-RAW-02',
+          summary: '仅归属 FW-RAW-OVERLAY，不得串入其他框架。',
+        })
+      ).status,
+    ).toBe(201);
+
+    const wsWithTwoProposals = await getWorkspace();
+    const overlayHistoryHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-OVERLAY-CLEAN&tab=history`] },
+        createElement(DesignFrameworkView, {
+          framework: wsWithTwoProposals.frameworks.find(f => f.id === 'FW-OVERLAY-CLEAN')!,
+          tab: 'history',
+          onTab: () => {},
+          workspace: wsWithTwoProposals,
+        }),
+      ),
+    );
+    expect(overlayHistoryHtml).toContain('FW-OVERLAY-CLEAN 专属色板扩充提议');
+    expect(overlayHistoryHtml).toContain('补充框架提议队列 (1)');
+    expect(overlayHistoryHtml).not.toContain('FW-RAW-OVERLAY 异构框架组件提议');
   });
 });

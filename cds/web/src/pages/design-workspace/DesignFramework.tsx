@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -648,11 +648,13 @@ function MetaGovernanceDialog({
   activeTier,
   onChangeActiveTier,
   onClose,
+  feedback,
 }: {
   open: boolean;
   activeTier: GovernanceTierId;
   onChangeActiveTier: (next: GovernanceTierId) => void;
   onClose: () => void;
+  feedback?: ReactNode;
 }) {
   if (!open) return null;
   const currentSpec = GOVERNANCE_TIERS.find(t => t.id === activeTier) ?? GOVERNANCE_TIERS[2];
@@ -668,6 +670,7 @@ function MetaGovernanceDialog({
         <DialogDescription>
           设计框架本身纯粹定义该系统的外壳、原则、令牌、组件与通用状态；模块或稿件在引用框架时，由系统外层按以下三个等级执行约束管理。
         </DialogDescription>
+        {feedback}
 
         <div className="fw2-current-tier-banner" data-testid="current-constraint-banner">
           <div style={{ display: 'grid', gap: '3px' }}>
@@ -758,6 +761,7 @@ function CustomBoardEditorDialog({
   disabledSections,
   onSave,
   onClose,
+  feedback,
 }: {
   open: boolean;
   frameworkId: string;
@@ -765,6 +769,7 @@ function CustomBoardEditorDialog({
   disabledSections?: Record<string, string>;
   onSave: (payload: { board?: CustomFrameworkBoard; disabledSections?: Record<string, string> }) => Promise<boolean> | boolean;
   onClose: () => void;
+  feedback?: ReactNode;
 }) {
   const nextNo = nextUnusedCustomBoardNo(existingBoards);
   const [boardNo, setBoardNo] = useState(nextNo);
@@ -874,6 +879,7 @@ function CustomBoardEditorDialog({
         <DialogDescription>
           除标准 00-04 五画板外，特殊领域框架（如自由画布、视频分镜、工业硬件终端、CLI 交互）可追加 05+ 专属画板，并显式豁免不适用的标准小节。
         </DialogDescription>
+        {feedback}
 
         <div style={{ display: 'grid', gridTemplateColumns: '6.5rem minmax(0, 1fr)', gap: '0.625rem' }}>
           <label>
@@ -2805,9 +2811,11 @@ function Artboard04UniversalStates({
 export function FrameworkFullscreenCanvas({
   workspace,
   command,
+  feedback,
 }: {
   workspace?: DesignWorkspace;
   command?: DesignCommand;
+  feedback?: ReactNode;
 }) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -3137,6 +3145,7 @@ export function FrameworkFullscreenCanvas({
           setGrabbing(false);
         }}
       >
+        {!metaGovOpen && !customModalOpen && feedback}
         <section className="fw2-canvas-thesis" aria-label="当前系统设计框架总览宣言">
           <div className="fw2-canvas-thesis-top">
             <span className="fw2-canvas-index-box">{profile.id}</span>
@@ -3187,6 +3196,7 @@ export function FrameworkFullscreenCanvas({
         activeTier={activeTier}
         onChangeActiveTier={setActiveTier}
         onClose={() => setMetaGovOpen(false)}
+        feedback={feedback}
       />
 
       <CustomBoardEditorDialog
@@ -3196,6 +3206,7 @@ export function FrameworkFullscreenCanvas({
         disabledSections={profile.disabledSections}
         onSave={handleSaveCustomBoard}
         onClose={() => setCustomModalOpen(false)}
+        feedback={feedback}
       />
     </main>
   );
@@ -4262,7 +4273,8 @@ export function DesignFrameworkView({
   useEffect(() => {
     setSelectedCustomNo(null);
     setLocalCustom({});
-  }, [framework.id, revision?.version]);
+    setPropFrom(designs[0]?.id ? `${designs[0].id}` : `${framework.id} 关联模块`);
+  }, [framework.id, revision?.version, designs]);
 
   const allFrameworks = useMemo<Framework[]>(() => {
     const map = new Map<string, Framework>();
@@ -4310,7 +4322,11 @@ export function DesignFrameworkView({
   const activeCustomBoard = selectedCustomNo ? customBoards.find(b => b.no === selectedCustomNo) : undefined;
 
   const used = frameworkUses(framework.id, designs);
-  const pendingProposals = proposals.filter(p => p.status === 'pending').length;
+  const frameworkProposals = useMemo(
+    () => proposals.filter(p => p.frameworkId === framework.id),
+    [proposals, framework.id],
+  );
+  const pendingProposals = frameworkProposals.filter(p => p.status === 'pending').length;
   const cli = `cdscli design scaffold --framework ${framework.id} --framework-version ${current.version} --dir design/new-draft --title "新稿件"`;
 
   const switchFramework = (nextId: string) => {
@@ -4551,7 +4567,7 @@ export function DesignFrameworkView({
             {normalizedTab === 'history' && (
               <ProposalsAndHistoryView
                 framework={framework}
-                proposals={proposals}
+                proposals={frameworkProposals}
                 onAcceptProposal={acceptProposal}
                 onOpenProposalModal={() => openProposalModal()}
               />

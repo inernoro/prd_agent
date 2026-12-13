@@ -599,7 +599,21 @@ export function DesignWorkspacePage() {
   </>;
   const fullscreenFrameworkCanvas = params.get('mode') === 'canvas' && !draftId;
   if (fullscreenFrameworkCanvas) {
-    return <FrameworkFullscreenCanvas workspace={workspace} command={command} />;
+    const loadIssue = !workspace ? (projects.error || (authorized && source.error)) : undefined;
+    const canvasFeedback = (
+      <>
+        {messages}
+        {loadIssue && (
+          <p role="alert" className="dw-message ep-error">
+            {loadIssue}{' '}
+            <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>
+              重试
+            </button>
+          </p>
+        )}
+      </>
+    );
+    return <FrameworkFullscreenCanvas workspace={workspace} command={command} feedback={canvasFeedback} />;
   }
   return <AppShell active="design" topbar={breadcrumbs} wide>
     <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
