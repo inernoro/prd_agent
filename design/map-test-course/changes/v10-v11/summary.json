@@ -1,0 +1,194 @@
+{
+ "from": {
+  "label": "V10",
+  "version": 10,
+  "commit": "1a321f15c21145f94563b9aa96f5a5b9b3f74219",
+  "title": "MAP 教程智能体 · 交付说明（V10）"
+ },
+ "to": {
+  "label": "V11",
+  "version": 11,
+  "commit": null,
+  "title": "MAP 教程智能体 · 交付说明（V11）"
+ },
+ "direction": "upgrade",
+ "acceptance": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "screens": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "docs": {
+  "added": [],
+  "removed": []
+ },
+ "meta": {
+  "prototypeVersion": {
+   "from": 10,
+   "to": 11
+  }
+ },
+ "files": {
+  "added": [
+   {
+    "path": "checks/handoff.json",
+    "area": "自检"
+   },
+   {
+    "path": "checks/model/lesson.json",
+    "area": "自检"
+   },
+   {
+    "path": "checks/model/outline.json",
+    "area": "自检"
+   },
+   {
+    "path": "checks/model/step-check.json",
+    "area": "自检"
+   },
+   {
+    "path": "checks/states.json",
+    "area": "自检"
+   },
+   {
+    "path": "model/lesson.json",
+    "area": "其他"
+   },
+   {
+    "path": "model/outline.json",
+    "area": "其他"
+   },
+   {
+    "path": "model/step-check.json",
+    "area": "其他"
+   },
+   {
+    "path": "src/added/assets/agent-card-art/tutorial-agent-light.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/assets/agent-card-art/tutorial-agent.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/components/agent-shell/AgentCardArtwork.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/styles/tokens.css",
+    "area": "源码"
+   },
+   {
+    "path": "tools/states-allow.json",
+    "area": "工具"
+   }
+  ],
+  "removed": [],
+  "changed": [
+   {
+    "path": "checks/result.json",
+    "area": "自检"
+   },
+   {
+    "path": "design.json",
+    "area": "其他"
+   },
+   {
+    "path": "dist/index.html",
+    "area": "原型"
+   },
+   {
+    "path": "prototype.json",
+    "area": "其他"
+   },
+   {
+    "path": "src/added/pages/learning-course/LearningCoursePage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialCreatePage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialDraftPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/learningCourse.css",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/primitives.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/main.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/app/navRegistry.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/pages/learning-center/LearningCenterPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/stores/toolboxStore.ts",
+    "area": "源码"
+   },
+   {
+    "path": "tools/source-diff.mjs",
+    "area": "工具"
+   },
+   {
+    "path": "versions.json",
+    "area": "其他"
+   },
+   {
+    "path": "交付说明.md",
+    "area": "文档"
+   },
+   {
+    "path": "交接清单.md",
+    "area": "文档"
+   },
+   {
+    "path": "思路.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/源码差异.diff",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/目标与验收.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/验收计划.md",
+    "area": "文档"
+   }
+  ]
+ },
+ "checks": {
+  "from": {
+   "passed": 43,
+   "total": 43,
+   "failed": []
+  },
+  "to": {
+   "passed": 43,
+   "total": 43,
+   "failed": []
+  }
+ },
+ "source": {
+  "files": 13,
+  "bytes": 171217
+ }
+}

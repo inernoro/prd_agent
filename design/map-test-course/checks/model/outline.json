@@ -1,0 +1,8 @@
+{
+ "policy": "model-v1",
+ "id": "outline",
+ "spec": "bb4ca6b688c5a7a6682f4a21a55d14ecb2074af4607fe7339b190acde24b881d",
+ "status": "missing",
+ "checkedAt": "2026-12-12T23:55:56.860Z",
+ "reason": "出稿时没有模型凭据（DESIGN_MODEL_URL、DESIGN_MODEL_KEY、DESIGN_MODEL）"
+}

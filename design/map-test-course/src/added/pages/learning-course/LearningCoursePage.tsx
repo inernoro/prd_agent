@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, ChevronLeft, List, RefreshCw } from 'lucide-react';
 import { getCourse, saveLessonProgress } from '@/services/real/learningCourses';
@@ -51,14 +51,17 @@ export default function LearningCoursePage() {
     if (next.media) p.set('media', next.media);
     setParams(p);
     setOutlineOpen(false);
-    if (next.lesson) document.querySelector('[data-lc-ready=course]')?.scrollTo({ top: 0, behavior: 'smooth' });
+    if (next.lesson) document.querySelector('[data-lc-ready=course] .lc-body')?.scrollTo({ top: 0, behavior: 'smooth' });
   };
   /* ?focus=follow 直达「跟着做」；地址里点名了材料（?media=）就直达「完整讲解」 */
+  /* 每一课只定位一次：做完一步会更新课程数据，不能因此把页面又拉回「完整讲解」 */
+  const placed = useRef<string | null>(null);
   useEffect(() => {
-    if (!course) return;
+    if (!course || !lesson || placed.current === lesson.id) return;
+    placed.current = lesson.id;
     const target = params.get('focus') === 'follow' ? '[data-lc=follow]' : params.get('media') ? '[data-lc=materials]' : null;
     if (target) requestAnimationFrame(() => document.querySelector(target)?.scrollIntoView({ block: 'start' }));
-  }, [course, lesson?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [course, lesson]); // eslint-disable-line react-hooks/exhaustive-deps
   const report = useCallback(async (body: { media: LessonMediaKind; positionSec?: number; page?: number; completed?: boolean }) => {
     if (!course || !lesson) return;
     const res = await saveLessonProgress(course.id, lesson.id, body);
@@ -90,7 +93,8 @@ export default function LearningCoursePage() {
   const next = course.lessons[idx + 1];
 
   return (
-    <div className="lc-root lc-scroll h-full" data-lc-ready="course">
+    <div className="lc-root lc-shell h-full" data-lc-ready="course">
+      <div className="lc-scroll lc-body">
       {preview && (
         <div className="lc-preview-bar" data-lc="preview-bar">
           <span>预览：这是发布到学习中心后学员看到的样子</span>
@@ -165,6 +169,7 @@ export default function LearningCoursePage() {
         </section>
       </div>
 
+      </div>
       <div className="lc-dockbar" role="navigation" aria-label="课程进度">
         <button type="button" className="lc-tool" aria-label="打开课程目录" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(o => !o)} data-lc="open-outline"><List size={18} /></button>
         <span className="lc-sep" aria-hidden />
@@ -188,7 +193,6 @@ export default function LearningCoursePage() {
           </div>
         )}
       </div>
-      <div style={{ height: 24 }} />
     </div>
   );
 }

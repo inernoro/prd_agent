@@ -1,0 +1,7 @@
+[
+  {
+    "what": ".lc-cover-art i",
+    "by": ".lc-cover",
+    "why": "封面右上角的结构图形是有意出血到封面外的装饰（aria-hidden），裁切即设计；文字区不受影响"
+  }
+]

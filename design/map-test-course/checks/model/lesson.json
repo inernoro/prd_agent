@@ -1,0 +1,8 @@
+{
+ "policy": "model-v1",
+ "id": "lesson",
+ "spec": "ad4b0a6b1988beeb320b224bd4c4ee2d625eaad585dd395ad8e8f23cb301f527",
+ "status": "missing",
+ "checkedAt": "2026-12-12T23:55:56.861Z",
+ "reason": "出稿时没有模型凭据（DESIGN_MODEL_URL、DESIGN_MODEL_KEY、DESIGN_MODEL）"
+}

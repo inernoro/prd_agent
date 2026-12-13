@@ -1,24 +1,28 @@
 {
- "web": "prd-admin",
- "baseline": "2c230222d37d1ea7e56dd7c6a0f8173a9b3f7dc3",
- "entry": "src/main.tsx",
- "shellFile": "src/layouts/AppShell.tsx",
- "overrides": {
-  "src/app/navRegistry.tsx": "src/overrides/app/navRegistry.tsx",
-  "src/pages/learning-center/LearningCenterPage.tsx": "src/overrides/pages/learning-center/LearningCenterPage.tsx",
-  "src/stores/toolboxStore.ts": "src/overrides/stores/toolboxStore.ts"
- },
- "added": {
-  "src/pages/learning-course/": "src/added/pages/learning-course/",
-  "src/services/real/learningCourses.ts": "src/added/services/real/learningCourses.ts",
-  "src/services/real/tutorialAgent.ts": "src/added/services/real/tutorialAgent.ts"
- },
- "lazyPlaceholders": [
-  "src/app/navRegistry.tsx"
- ],
- "omitAssets": [
-  "src/assets/agent-card-art/"
- ],
- "skipPreloads": [],
- "title": "MAP 教程智能体 · 原型"
+  "web": "prd-admin",
+  "baseline": "8c185e5dab23d2cc4432fe80eec0cfa768ed86f2",
+  "entry": "src/main.tsx",
+  "shellFile": "src/layouts/AppShell.tsx",
+  "overrides": {
+    "src/app/navRegistry.tsx": "src/overrides/app/navRegistry.tsx",
+    "src/pages/learning-center/LearningCenterPage.tsx": "src/overrides/pages/learning-center/LearningCenterPage.tsx",
+    "src/stores/toolboxStore.ts": "src/overrides/stores/toolboxStore.ts",
+    "src/components/agent-shell/AgentCardArtwork.tsx": "src/overrides/components/agent-shell/AgentCardArtwork.tsx",
+    "src/styles/tokens.css": "src/overrides/styles/tokens.css"
+  },
+  "added": {
+    "src/pages/learning-course/": "src/added/pages/learning-course/",
+    "src/services/real/learningCourses.ts": "src/added/services/real/learningCourses.ts",
+    "src/services/real/tutorialAgent.ts": "src/added/services/real/tutorialAgent.ts",
+    "src/assets/agent-card-art/tutorial-agent.webp": "src/added/assets/agent-card-art/tutorial-agent.webp",
+    "src/assets/agent-card-art/tutorial-agent-light.webp": "src/added/assets/agent-card-art/tutorial-agent-light.webp"
+  },
+  "lazyPlaceholders": [
+    "src/app/navRegistry.tsx"
+  ],
+  "omitAssets": [
+    "src/assets/agent-card-art/"
+  ],
+  "skipPreloads": [],
+  "title": "MAP 教程智能体 · 原型"
 }

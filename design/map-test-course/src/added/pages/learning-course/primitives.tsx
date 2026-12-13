@@ -15,7 +15,7 @@ export function SheetSkeleton({ label }: { label: string }) {
   return (
     <div className="lc-root h-full min-h-0" aria-busy="true" aria-label={label}>
       <div className="lc-col flex flex-col gap-6 pt-12">
-        <div className="flex items-center gap-6"><div className="lc-skel" style={{ width: 72, height: 72, borderRadius: 99 }} /><div className="lc-skel" style={{ width: 360, height: 48 }} /></div>
+        <div className="flex items-center gap-6"><div className="lc-skel" style={{ width: 72, height: 72, borderRadius: 999 }} /><div className="lc-skel" style={{ width: 360, height: 48 }} /></div>
         <div className="lc-skel" style={{ height: 22, width: '70%' }} />
         <div className="lc-skel" style={{ aspectRatio: '16 / 9' }} />
         <div className="t-xs t-mute">{label}</div>

@@ -5,6 +5,7 @@ import { useDailyTipsStore } from '@/stores/dailyTipsStore';
 import { writeSpotlightPayload } from '@/components/daily-tips/TipsRotator';
 import type { DailyTip, TutorialProgressItem, TutorialCategory } from '@/services/real/dailyTips';
 import { trackTip } from '@/services/real/dailyTips';
+import { isEditorPageGuide } from '@/components/daily-tips/pageGuideMatch';
 import { difficultyMeta } from '@/components/daily-tips/difficultyMeta';
 import { CourseShelf } from '@/pages/learning-course/CourseShelf';
 import { Act } from '@/pages/learning-course/primitives';
@@ -44,13 +45,19 @@ export default function LearningCenterPage() {
   const maxed = xpToNext <= 0 || (progress?.nextLevelXp ?? 0) <= (progress?.levelFloorXp ?? 0);
 
   function start(item: TutorialProgressItem) {
+    if (isEditorPageGuide(item.sourceId)) {
+      navigate(item.actionUrl);
+      return;
+    }
     void trackTip(item.tipId, 'clicked');
     const tipLike: DailyTip = {
       id: item.tipId, kind: 'card', title: item.title, body: item.body ?? null, actionUrl: item.actionUrl, ctaText: item.ctaText ?? null,
       targetSelector: item.targetSelector ?? null, autoAction: item.autoAction ?? null, sourceId: item.sourceId, version: item.version,
     };
     writeSpotlightPayload(tipLike);
-    navigate(item.actionUrl);
+    // 从学习中心主动开讲时，直接进入资产库，避免最近交付或自动教程抢占当前引导。
+    const url = item.autoAction?.steps?.[0]?.navigateTo ?? item.actionUrl;
+    navigate(url, item.actionUrl === '/web-pages' ? { state: { webPagesEntry: 'tutorial' } } : undefined);
   }
 
   return (
@@ -97,10 +104,10 @@ export default function LearningCenterPage() {
                       <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
                       <span className="min-w-0">
                         <span className="block truncate">{it.title}</span>
-                        <span className="block t-s t-mute truncate">{it.body}</span>
+                        <span className="block t-s t-mute truncate">{isEditorPageGuide(it.sourceId) ? '打开一个作品，在编辑器里点「本页教程」。' : it.body}</span>
                       </span>
                       <span className="t-s t-mute lc-num whitespace-nowrap">{difficultyMeta(it.difficulty).label} · {it.steps} 步 · 约 {estMinutes(it.steps)} 分钟 · {it.learned ? '已学会' : `+${it.xpReward} 经验`}</span>
-                      <Act tone={it.learned ? 'ghost' : 'secondary'} onClick={() => start(it)}>{it.learned ? <><RotateCcw size={16} />重看</> : <>跟我做<ArrowRight size={16} /></>}</Act>
+                      <Act tone={it.learned ? 'ghost' : 'secondary'} onClick={() => start(it)}>{isEditorPageGuide(it.sourceId) ? <>去作品列表<ArrowRight size={16} /></> : it.learned ? <><RotateCcw size={16} />重看</> : <>跟我做<ArrowRight size={16} /></>}</Act>
                     </div>
                   </li>
                 ))}

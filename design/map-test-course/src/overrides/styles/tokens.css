@@ -1,0 +1,1755 @@
+:root {
+  /* 网页托管 Ledger：已确认目录设计的独立双主题色板。 */
+  --hosting-bg: #0C0E12;
+  --hosting-surface: #14171D;
+  --hosting-inset: #1A1E25;
+  --hosting-border: #262B34;
+  --hosting-border-strong: #353B46;
+  --hosting-text: #E9ECF1;
+  --hosting-secondary: #B3BAC6;
+  --hosting-muted: #8A93A1;
+  --hosting-accent: #8EA0FF;
+  --hosting-accent-soft: #1E2550;
+  --hosting-on-accent: #0C0E12;
+  --hosting-warning: #E5A84B;
+  --hosting-warning-soft: #2E2414;
+  --hosting-danger: #F97066;
+  --hosting-danger-soft: #3A1A17;
+  --hosting-scrim: rgba(0, 0, 0, 0.55);
+  --hosting-ghost-border: rgba(0, 0, 0, 0);
+  --hosting-highlight: #4A3D12;
+  --hosting-font-serif: 'Noto Serif SC', 'Noto Serif CJK SC', 'Songti SC', STSong, serif;
+
+  /* 让浏览器原生表单控件（select/option 等）按暗色方案渲染，避免出现“白底下拉 + 白字看不清” */
+  color-scheme: dark;
+
+  --bg-base: #141418;
+  --bg-elevated: #1e1e24;
+  --bg-card: rgba(255, 255, 255, 0.08);
+  --bg-card-hover: rgba(255, 255, 255, 0.11);
+  --bg-input: rgba(255, 255, 255, 0.07);
+  --bg-input-hover: rgba(255, 255, 255, 0.10);
+  /* 凹陷井：输入框、胶囊未选中态等「比卡片更低一层」的表面。
+     全仓 40+ 处早就在写 var(--bg-sunken)，但两个主题档都没定义过它 ——
+     未定义的 var 在 background 上会解析成 transparent，于是那些控件一直是"没有底"的。
+     它与 --bg-input 同语义，这里对齐取值，两档一起补齐。 */
+  --bg-sunken: rgba(255, 255, 255, 0.07);
+
+  /* 面板层：用于页面分区容器（比 bg-card 更”实”，避免在动效背景上文字不清） */
+  --panel: linear-gradient(180deg, rgba(30, 30, 36, 0.92) 0%, rgba(30, 30, 36, 0.78) 100%);
+  /* sticky/表头等需要更稳定的底色 */
+  --panel-solid: rgba(30, 30, 36, 0.92);
+
+  /* 高密度阅读面：周报、知识库、编辑器共用。组件不得再写死暗色渐变。 */
+  --reading-bg: linear-gradient(180deg, rgba(24, 24, 30, 0.96) 0%, rgba(18, 18, 24, 0.98) 100%);
+  --reading-header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0%, rgba(255, 255, 255, 0.015) 100%);
+  --reading-border: rgba(255, 255, 255, 0.10);
+  --reading-header-border: rgba(255, 255, 255, 0.06);
+  --reading-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 12px 28px rgba(0, 0, 0, 0.18);
+  --shadow-surface: var(--paper-lift-1);
+  --shadow-raised: var(--paper-lift-2);
+  --shadow-nav: var(--paper-lift-1);
+  --shadow-glass-panel: var(--paper-lift-3);
+  --shadow-glass-bar: var(--paper-lift-2);
+  --shadow-glass-bar-gold: var(--paper-lift-2);
+  --shadow-glass-tooltip: var(--paper-lift-2);
+  --shadow-glass-toolbar: var(--paper-lift-2);
+  --shadow-glass-tab: var(--paper-lift-1);
+  --shadow-glass-toast: var(--paper-lift-2);
+  --shadow-glass-floating: var(--paper-lift-2);
+  --shadow-glass-drawer: var(--paper-lift-3);
+  --shadow-glass-dropdown: var(--paper-lift-2);
+  --shadow-glass-bottom-sheet: 0 -12px 48px rgba(0, 0, 0, 0.50), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --nav-surface-bg: linear-gradient(180deg, rgba(48, 48, 56, 0.94) 0%, rgba(36, 36, 44, 0.90) 100%);
+
+  --border-faint: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --border-default: rgba(255, 255, 255, 0.18);
+  --border-hover: rgba(255, 255, 255, 0.24);
+  /* 焦点色由主题覆盖；暗色沿用靛蓝，浅色使用暖赤陶。 */
+  --border-focus: rgba(217, 119, 87, 0.55);
+
+  /* 历史命名兼容:周报 Agent 等组件大量使用 var(--bg-primary/secondary/tertiary)
+     和 var(--border-primary/secondary),原本未定义时 fallback 到 unset/transparent
+     导致面板"无背景色"。在此一次性补齐,避免逐文件改 122 处。
+     语义对应:bg-primary=最实底(卡片)、bg-secondary=次级(输入框/hover 区)、
+     bg-tertiary=点缀(chip/标签),并在浅色 scope 中同步覆盖。 */
+  --bg-primary:       #1E1F20;
+  --bg-secondary:     rgba(255, 255, 255, 0.06);
+  --bg-tertiary:      rgba(255, 255, 255, 0.10);
+
+  /* 三级背景:卡片内嵌套块底色,避免"白上加白" / "卡片上加卡片"看不出层级 */
+  --bg-nested:        rgba(255, 255, 255, 0.025);
+  --border-primary:   rgba(255, 255, 255, 0.12);
+  --border-secondary: rgba(255, 255, 255, 0.06);
+
+  /* 玻璃效果变量（默认值，可被主题系统覆盖）
+     B 方案（2026-06-16）：底色提一档 + 边框提亮，配合低模糊保证正文在花哨背景上仍耐读、玻璃边缘更清晰。 */
+  /*
+   * 兜底定义：此前 --nested-block-bg 只在 [data-material="solid"] 与浅色档里有值，
+   * 「暗色 + 玻璃材质」这一档它是**未定义**的 —— 消费方拿到 invalid 值，
+   * 比如 SVG 的 stroke="var(--nested-block-bg)" 会直接变成无描边，
+   * 学习中心的掌握度进度环底槽就这么整条消失（Codex 在 PR #1374 第十轮抓到）。
+   * 放进 :root 当基线值，下面两个作用域的覆盖照旧生效。
+   */
+  --nested-block-bg: rgba(255, 255, 255, 0.05);
+  --glass-bg-start: rgba(255, 255, 255, 0.07);
+  --glass-bg-end: rgba(255, 255, 255, 0.03);
+  --glass-border: rgba(255, 255, 255, 0.18);
+  /* Toast 底层：浮层飘在任意内容之上，必须自带不透明底，不能靠页面背景兜底。
+     它与 --glass-bg-* 语义不同（那是叠在页面底色上的一层薄玻璃），故单独成 token 双写。 */
+  --toast-bg-base: rgba(8, 10, 16, 0.94);
+  /* Toast 语义前景（图标 + 动作按钮文字）。暗色下用 500 档；浅色下必须压到 700 档，
+     否则 500 档饱和色落在暖纸底上只有 1.9:1，非文本元素连 3:1 都不到。 */
+  --accent-fg-success: #22c55e;
+  --accent-fg-error: #ef4444;
+  --accent-fg-info: #3b82f6;
+  --accent-fg-warning: #fb923c;
+  /* 浮层里成片的浅紫/浅蓝/浅红强调字原本是为深底调的，底一翻就消失。
+     统一到这一族：暗色沿用原来的 pastel 档，浅色压到 700/800 档。 */
+  --accent-fg-violet: #c4b5fd;
+  --accent-fg-violet-strong: #e9d5ff;
+  --accent-fg-blue: #93c5fd;
+  --accent-fg-amber: #fbbf24;
+  --accent-fg-danger: #f87171;
+  --accent-fg-emerald: #34d399;
+  /* AI 资讯分类色（更新中心「AI 大事」、首页挂件）。暗色沿用原 400 档亮色；
+     浅色压到 700/800 档，否则亮琥珀/亮青落在暖纸底上只有 1.5~2:1。 */
+  --news-label-indigo-soft: #a5b4fc;
+  --news-label-green: #4ade80;
+  --news-label-rose: #fb7185;
+  --news-label-cyan: #22d3ee;
+  --news-label-amber: #fbbf24;
+  --news-label-indigo: #818cf8;
+  --news-label-gold: #f59e0b;
+  --news-label-emerald: #34d399;
+  --news-label-sky: #38bdf8;
+  --news-label-purple: #c084fc;
+  --news-label-pink: #f472b6;
+  --news-label-orange: #fb923c;
+  --news-label-slate: #94a3b8;
+
+  /* ── 公共藏书阁（/bookshelf）：粗野骨架 + 五色分卷 ──────────────────
+     七卷身份色直接复用上面的 --accent-fg-* 与 --accent-gold，这里只补三样
+     它们没有的：卡片墨边、纯偏移硬投影的颜色、图标盒底。
+     暗色档的坑：网格线必须翻成浅色——暗底上画墨线是看不见的（浅档 4%
+     墨线 / 暗档 4.5% 浅线），别照搬同一个值。 */
+  --shelf-edge: rgba(247, 247, 251, 0.42);
+  --shelf-edge-soft: rgba(247, 247, 251, 0.20);
+  --shelf-grid-line: rgba(247, 247, 251, 0.045);
+  /* 藏书阁的「面」与「嵌块」——比全局 --bg-card 实一档。
+     全局 --bg-card 是 8% 白叠在 #141418 上，合成出来相对底色只有 +18.9 亮度，
+     大面积铺开读着发虚（2026-09-14 用户：「太透明了」）。
+     全局那档不能动——全站 420 处在用，改它等于全站改版。
+
+     #303038 相对底色 +28.5，与 iOS 暗档分组卡对纯黑底的台阶同量级。
+     （中途试过 #2A2A30，只有 +22.2，肉眼几乎看不出差别——调这类值必须量，
+       不能凭「我改大了一点」的手感。）
+
+     嵌块**比面更亮**，不是笔误：暗色下没法再往更暗走，iOS 的惯例就是
+     嵌入层更亮（#1C1C1E 卡片 / #2C2C2E 嵌块）。设计稿算出来正是 39 → 54，
+     这里照同样的 +15 台阶给。浅档反过来——那边纸面是最亮的一层。
+
+     用实色而不是 rgba：半透明白叠半透明白的合成值要靠脑补，
+     实色才能被守卫按亮度直接量。 */
+  --shelf-surface: #303038;
+  --shelf-inset: #3F3F49;
+
+  --shelf-box-emerald: #1B3A2C;
+  --shelf-box-gold: #3B2620;
+  --shelf-box-blue: #1C2A44;
+  --shelf-box-violet: #2A2440;
+  --shelf-box-amber: #3A2F1B;
+
+
+  /* 浮层面板底（Popover / Drawer / HoverCard / 划词浮层 / 兜底卡）。
+     与 --panel 的区别：--panel 底部只有 0.78 alpha，飘在正文上会透字；
+     浮层必须近实心。所有「浮在内容之上的面板」统一消费这两个，不要各写各的深色。 */
+  --overlay-panel-bg: linear-gradient(180deg, rgba(30, 28, 46, 0.97), rgba(20, 19, 28, 0.98));
+  --overlay-panel-solid: rgba(24, 24, 30, 0.96);
+  /* PageHeader 内嵌 tab 组的凹槽底 */
+  --tab-container-bg: rgba(0, 0, 0, 0.32);
+  /* Tooltip 气泡与箭头同源。不能复用 --glass-bg-end：那个值在暗色是 3% 白、
+     靠 backdrop blur 才成形，而箭头是 SVG fill 吃不到 blur，会直接消失。 */
+  --tooltip-bg: rgba(20, 20, 24, 0.95);
+  --tooltip-border: rgba(255, 255, 255, 0.12);
+  --glass-noise: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.5'/%3E%3C/svg%3E");
+
+  /* 视觉创作画布的生图等待态（GenDevelopLoader）。
+     这一族**故意不双写**：画布舞台在 AdvancedVisualAgentTab 里被钉死成 #1e1e1e，
+     两个主题下都是暗的（见 stageRef 的 backgroundColor）。跟着主题翻会得到
+     「暗底 + 浅色主题的深色字」，正好是双皮肤规则要防的那种不可读。
+     哪天舞台自己跟着主题翻了，这一族要一起改，别只改一半。
+     放这里而不是写在组件里，是为了让它仍然是可查、可一处改的 SSOT。
+     取值恒为**暗色档**的字面色，不引用 --accent-primary / --accent-fg-amber：
+     那两个在浅色档会翻到 #A64B35 / #92400e，落在恒暗的画布上只剩 4.4:1 和更差，
+     等于「跟着主题翻了一半」。 */
+  --gen-wait-veil: rgba(0, 0, 0, 0.16);
+  --gen-wait-progress: #D97757;
+  --gen-wait-progress-halo: rgba(217, 119, 87, 0.22);
+  /* 超时用琥珀，不是更亮一档的赤陶：同色系只差一点亮度，用户根本看不出状态变了。 */
+  --gen-wait-progress-over: #fbbf24;
+  /* 进度描边最前端那一小段亮弧：#D97757 提亮后的同色，不是奶白。
+     画框上只许有赤陶一种颜色——奶白的头会被读成「另一个东西」，而它只是这条线的头。 */
+  --gen-wait-head: #F0A98C;
+
+  /*
+   * ===== 视觉创作首页背景 =====
+   *
+   * 只剩两件东西：一张真背景图 + 一层压暗罩，外加一圈极淡的渐晕。
+   *
+   * 这里曾经先后住过两套程序生成的纹理——「潜像场」（织纹 + 核辉光 + 斜掠光）和
+   * 「印相台」（墨块 + 灰阶梯尺 + 色标条 + 网点 + 套准十字）。两套都删了，
+   * 原因是同一个，量出来的：
+   *
+   *   把印相台每一层单独关掉再量像素差（1440x940，纯 --bg-base 底），
+   *   五件器物里只有墨块读得出来（最大差 49/255），梯尺 13、网点 5、纸颗粒 4，
+   *   色标条与套准十字虽然峰值有 38-40，但一个在 y=902、一个在四角，
+   *   实际都被项目卡和顶栏压住，永远露不出来。
+   *
+   *   唯一还能被看见的是纸颗粒——4/255，却覆盖 81% 像素且是 16px 规则重复，
+   *   在缩放显示下摩尔纹，读出来就是一块斜条纹布。也就是说：**有意画的全看不见，
+   *   看得见的全是无意的**。
+   *
+   * 结论不是「再调一次 alpha」。一个背景不可能既不抢内容又看得清细节——
+   * 器物级的细节在背景这个位置上没有生存空间。氛围交给真图，深度交给渐晕，
+   * 不再画程序纹理。
+   */
+
+  /* 背景照片上的压暗罩。它是前景 9-13px 小字可读性的唯一保障，不许为了「图好看」调低。 */
+  --backdrop-scrim: 10, 10, 12;
+  /* 渐晕：整页唯一的程序背景元素。单向、单层、不重复、不动。
+     浅色档不是取反——奶白纸面上压黑边会显脏，改成中心提亮。 */
+  --vignette-edge: rgba(0, 0, 0, 0.34);
+  --vignette-core: rgba(217, 119, 87, 0.055);
+  /* 唤醒光带。core 是带心那一线，soft 是它两侧的散射。
+     暖白而不是纯白：纯白扫过近黑页面会读成一道生硬的电光。 */
+  --wake-beam-core: rgba(255, 236, 222, 0.16);
+  --wake-beam-soft: rgba(255, 236, 222, 0.06);
+
+  /* ===== 磨砂玻璃 =====
+     光把「半透明 + 模糊」写完就以为是玻璃了，取证下来不是：那样只是一块半透明的板。
+     玻璃之所以是玻璃，靠的是**边**——顶边一道极细的高光（光打在玻璃厚度上的那条边）
+     和底下的投影（它浮在东西之上）。这两条缺了，透明度调到哪个值都只是块板。 */
+  --glass-edge: rgba(255, 236, 222, 0.13);
+  --glass-shadow: 0 10px 34px rgba(0, 0, 0, 0.30);
+
+  /* 骨架：底色要比卡面稍亮一点点（看得出「这里将来有东西」），扫光更亮一档。 */
+  --skeleton-base: rgba(255, 255, 255, 0.055);
+  --skeleton-sheen: rgba(255, 236, 222, 0.085);
+
+  /* 0.618 是用户点名的黄金比。取证下来这个值和 0.382 视觉上几乎分不出
+     （卡面色和底色本来就接近），所以取更保命的一档：背景是可换的，
+     用户自己生成一张亮底图之后，薄的那一档会让正文掉对比度。
+     色值 = --bg-elevated #1e1e24 / --bg-secondary #26262e 带 alpha，改底色时要一起改。 */
+  --glass-surface: rgba(30, 30, 36, 0.618);
+  --glass-surface-sub: rgba(38, 38, 46, 0.618);
+  /* 卡面织纹：条纹周期按屏幕像素恒定。写死 14 世界像素时，20% 缩放下只剩 2.5 屏幕像素、
+     配 1.4% 的 alpha 完全看不见——卡片于是变成一块纯平的深色方块（用户原话：很单调哦）。 */
+  --gen-wait-surface: repeating-linear-gradient(45deg,
+    rgba(255, 255, 255, 0.038) 0 calc(6px * var(--invZoom, 1)),
+    transparent calc(6px * var(--invZoom, 1)) calc(13px * var(--invZoom, 1)));
+  /* 中心辉光：缓慢呼吸，给这张空卡一个重心——「有东西正在这里聚起来」。 */
+  --gen-wait-core: radial-gradient(58% 44% at 50% 52%, rgba(255, 236, 222, 0.09) 0%, rgba(217, 119, 87, 0.05) 45%, transparent 72%);
+  /* 斜向柔光。上一版 92% 宽 + 0.10 峰值铺满整张卡，看着是均匀的一层雾而不是「一道光掠过」；
+     收窄到 58%、峰值提到 0.17，才读得出是有东西在走。 */
+  --gen-wait-develop: linear-gradient(108deg, transparent 0%, rgba(255, 236, 222, 0.02) 18%, rgba(255, 236, 222, 0.17) 50%, rgba(255, 236, 222, 0.02) 82%, transparent 100%);
+  --gen-wait-scrim: linear-gradient(to top, rgba(10, 10, 12, 0.74) 0%, rgba(10, 10, 12, 0.34) 55%, transparent 100%);
+  --gen-wait-text: rgba(247, 247, 251, 0.92);
+  --gen-wait-text-dim: rgba(247, 247, 251, 0.74);
+  --gen-wait-dot: rgba(247, 247, 251, 0.34);
+
+  /* 「向我提问」浮层坞的玻璃。与 --overlay-panel-solid 的区别：那一族是近实心的浮层面板，
+     而起手长条是**浮在托管正文之上**的一件东西——正文要透着看得见，所以 alpha 停在 0.78。
+     形变途中 blur 要关掉（跨帧合成会掉帧），那一档单独给一个不透明些的底顶上。 */
+  --ask-dock-glass-bg: rgba(24, 24, 30, 0.78);
+  --ask-dock-glass-border: rgba(255, 255, 255, 0.16);
+  --ask-dock-moving-bg: rgba(26, 26, 32, 0.92);
+  --ask-dock-hint-bg: rgba(24, 24, 30, 0.76);
+  --ask-dock-hint-bg-hover: rgba(38, 38, 46, 0.90);
+  --ask-dock-meta-bg: rgba(24, 24, 30, 0.62);
+  --ask-dock-shadow: 0 20px 48px -14px rgba(10, 10, 14, 0.60), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  --ask-dock-hint-shadow: 0 8px 24px -8px rgba(10, 10, 14, 0.50);
+
+  /* Glass 组件变量 */
+  --glass-bg: rgba(15, 23, 42, 0.55);
+  --glass-bg-strong: rgba(15, 23, 42, 0.72);
+  --glass-ring: rgba(255, 255, 255, 0.10);
+  --glass-shadow: 0 18px 54px rgba(0, 0, 0, 0.55);
+
+
+  --text-primary: #f7f7fb;
+  --text-secondary: rgba(247, 247, 251, 0.88);
+  --text-muted: rgba(247, 247, 251, 0.76);
+
+  /* Markdown 代码块 / 行内代码：正文阅读区唯一的等宽块，必须跟着主题翻面。
+     浅色纸面上摆黑底白字的代码框曾是「文档样式混乱」的头号来源（2026-07-31）。 */
+  --code-block-bg: rgba(0, 0, 0, 0.30);
+  --code-block-border: rgba(255, 255, 255, 0.12);
+  --code-block-text: rgba(255, 255, 255, 0.85);
+  --code-inline-bg: rgba(255, 255, 255, 0.05);
+  --code-inline-text: rgba(248, 113, 113, 0.90);
+
+  /* 跨主题状态文字：组件只表达语义，不再各自维护明暗两套前景色。 */
+  --semantic-success-text: #86efac;
+  --semantic-warning-text: #fcd34d;
+  --semantic-danger-text: #fca5a5;
+  --semantic-info-text: #93c5fd;
+  --semantic-neutral-text: #cbd5e1;
+  --semantic-purple-text: #d8b4fe;
+  --semantic-pink-text: #f9a8d4;
+  --semantic-orange-text: #fdba74;
+  --semantic-cyan-text: #67e8f9;
+  --semantic-indigo-text: #a5b4fc;
+  --semantic-success-soft: rgba(34, 197, 94, 0.12);
+  --semantic-success-border: rgba(34, 197, 94, 0.24);
+  --semantic-warning-soft: rgba(245, 158, 11, 0.12);
+  --semantic-warning-border: rgba(245, 158, 11, 0.24);
+  /* 搜索命中的记号笔高亮：要像荧光笔一样一眼看得见，所以两档都用高明度黄 + 深色字，
+     不能走 --semantic-warning-soft（12% 透明度，深色底上几乎与正文同色） */
+  --highlight-mark-bg: #fde047;
+  --highlight-mark-fg: #1c1917;
+  --semantic-danger-soft: rgba(239, 68, 68, 0.12);
+  --semantic-danger-border: rgba(239, 68, 68, 0.24);
+  --semantic-info-soft: rgba(59, 130, 246, 0.12);
+  --semantic-info-border: rgba(59, 130, 246, 0.24);
+  --semantic-neutral-soft: rgba(148, 163, 184, 0.10);
+  --semantic-neutral-border: rgba(148, 163, 184, 0.20);
+  --semantic-purple-soft: rgba(168, 85, 247, 0.12);
+  --semantic-purple-border: rgba(168, 85, 247, 0.24);
+  --semantic-pink-soft: rgba(236, 72, 153, 0.12);
+  --semantic-pink-border: rgba(236, 72, 153, 0.24);
+  --semantic-orange-soft: rgba(249, 115, 22, 0.12);
+  --semantic-orange-border: rgba(249, 115, 22, 0.24);
+  --semantic-cyan-soft: rgba(34, 211, 238, 0.12);
+  --semantic-cyan-border: rgba(34, 211, 238, 0.24);
+  --semantic-indigo-soft: rgba(129, 140, 248, 0.12);
+  --semantic-indigo-border: rgba(129, 140, 248, 0.24);
+  --workflow-accent-text-lightness: 65%;
+
+  /* 周报品牌层：明暗状态由全局主题持有，周报仅声明编辑风格点缀。
+     暗色沿用平台靛蓝；浅色块覆盖为暖陶橙。历史变量保留为迁移别名。 */
+  --report-accent: var(--accent-primary);
+  --report-accent-text: var(--semantic-indigo-text);
+  --report-accent-hover: var(--accent-gold-2);
+  --report-accent-soft: rgba(var(--accent-primary-rgb), 0.14);
+  --report-accent-border: rgba(var(--accent-primary-rgb), 0.32);
+  --report-status-done: var(--semantic-success-text);
+  --report-status-done-soft: var(--semantic-success-soft);
+  --report-status-done-border: var(--semantic-success-border);
+  --report-status-going: var(--semantic-warning-text);
+  --report-status-going-soft: var(--semantic-warning-soft);
+  --report-status-going-border: var(--semantic-warning-border);
+  --report-status-idle: var(--semantic-neutral-text);
+  --report-status-idle-soft: var(--semantic-neutral-soft);
+  --report-status-idle-border: var(--semantic-neutral-border);
+  --accent-claude: var(--report-accent);
+  --accent-claude-hover: var(--report-accent-hover);
+  --accent-claude-soft: var(--report-accent-soft);
+  --accent-claude-border: var(--report-accent-border);
+  --status-done: var(--report-status-done);
+  --status-done-soft: var(--report-status-done-soft);
+  --status-done-border: var(--report-status-done-border);
+  --status-going: var(--report-status-going);
+  --status-going-soft: var(--report-status-going-soft);
+  --status-going-border: var(--report-status-going-border);
+  --status-idle: var(--report-status-idle);
+  --status-idle-soft: var(--report-status-idle-soft);
+  --status-idle-border: var(--report-status-idle-border);
+
+  /* 移动端导航/快捷抽屉：组件只消费这一组契约，禁止在 JSX 里复制两套明暗色。 */
+  --mobile-tab-bg: linear-gradient(0deg, rgba(10, 10, 14, 0.97) 0%, rgba(16, 16, 22, 0.92) 100%);
+  --mobile-tab-border: 1px solid rgba(255, 255, 255, 0.08);
+  --mobile-tab-highlight: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.10) 30%, rgba(255,255,255,0.15) 50%, rgba(255,255,255,0.10) 70%, transparent 100%);
+  --mobile-tab-active: var(--selection-text);
+  --mobile-tab-idle: var(--text-muted);
+  --mobile-tab-center-bg: var(--bg-card);
+  --mobile-tab-center-bg-open: var(--bg-card-hover);
+  --mobile-tab-center-border: 1px solid var(--border-subtle);
+  --mobile-tab-center-shadow: 0 0 12px 1px rgba(255, 255, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  --mobile-tab-center-icon: var(--text-primary);
+  /* 手机应用图标：底和图形明度各一档，所有图标共用 */
+  --app-icon-bg: #2B2B31;
+  --app-icon-ink: 68%;
+  --mobile-fab-from: #C8623A;
+  --mobile-fab-to: #E8A87C;
+  --mobile-fab-text: #241915;
+  --mobile-fab-shadow: rgba(200, 98, 58, 0.42);
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.14);
+
+  /* 首页启动器：普通瓦片与全局外观开关。色彩由类别 accent 动态注入，
+     这些 token 只负责跨主题可读的中性承载面。 */
+  --launcher-tile-bg: rgba(255, 255, 255, 0.055);
+  --launcher-tile-border: rgba(255, 255, 255, 0.10);
+  /* 首页工作带的实体面板：靠面分区，替代过去满屏的贯通发丝线 */
+  --home-panel-bg: rgba(255, 255, 255, 0.075);
+  --launcher-control-bg: rgba(255, 255, 255, 0.045);
+  --launcher-control-border: rgba(255, 255, 255, 0.09);
+  --launcher-theme-icon: #E8A87C;
+  --launcher-theme-icon-bg: rgba(217, 119, 87, 0.16);
+  --home-ambient-background:
+    radial-gradient(52% 86% at 8% 0%, rgba(200, 98, 58, 0.26) 0%, transparent 68%),
+    radial-gradient(44% 72% at 88% 4%, rgba(176, 124, 62, 0.18) 0%, transparent 70%),
+    radial-gradient(32% 58% at 58% 18%, rgba(93, 122, 116, 0.12) 0%, transparent 72%);
+  --home-ambient-opacity: 0.9;
+  --home-eyebrow-bg: rgba(247, 247, 251, 0.045);
+  --home-eyebrow-border: rgba(247, 247, 251, 0.13);
+  --home-eyebrow-text: rgba(214, 216, 212, 0.78);
+  --home-title-shadow: none;
+  --home-subtitle-text: rgba(247, 247, 251, 0.72);
+  --home-subtitle-shadow: none;
+  --home-name-background: linear-gradient(100deg, #f7f7fb 0%, #c8c5be 100%);
+  --home-name-fill: transparent;
+
+  /* 智能体图片卡契约：组件只消费这些 token，不直接判断 light / dark。 */
+  --agent-card-artwork-ccas-agent: url('../assets/agent-card-art/ccas-agent.webp');
+  --agent-card-artwork-cds-agent: url('../assets/agent-card-art/cds-agent.webp');
+  --agent-card-artwork-defect-agent: url('../assets/agent-card-art/defect-agent.webp');
+  --agent-card-artwork-email-agent: url('../assets/agent-card-art/email-agent.webp');
+  --agent-card-artwork-emergence-agent: url('../assets/agent-card-art/emergence-agent.webp');
+  --agent-card-artwork-chat-agent: url('../assets/agent-card-art/chat-agent.webp');
+  --agent-card-artwork-literary-agent: url('../assets/agent-card-art/literary-agent.webp');
+  --agent-card-artwork-mcp-console: url('../assets/agent-card-art/mcp-console.webp');
+  --agent-card-artwork-quick-creation-agent: url('../assets/agent-card-art/quick-creation-agent.webp');
+  --agent-card-artwork-pm-agent: url('../assets/agent-card-art/pm-agent.webp');
+  --agent-card-artwork-pr-review: url('../assets/agent-card-art/pr-review.webp');
+  --agent-card-artwork-product-agent: url('../assets/agent-card-art/product-agent.webp');
+  --agent-card-artwork-report-agent: url('../assets/agent-card-art/report-agent.webp');
+  --agent-card-artwork-review-agent: url('../assets/agent-card-art/review-agent.webp');
+  --agent-card-artwork-shitu-agent: url('../assets/agent-card-art/shitu-agent.webp');
+  --agent-card-artwork-task-tree-agent: url('../assets/agent-card-art/task-tree-agent.webp');
+  --agent-card-artwork-tech-doc-format-agent: url('../assets/agent-card-art/tech-doc-format-agent.webp');
+  --agent-card-artwork-video-agent: url('../assets/agent-card-art/video-agent.webp');
+  --agent-card-artwork-visual-agent: url('../assets/agent-card-art/visual-agent.webp');
+  --agent-card-artwork-tapd-bug-agent: url('../assets/agent-card-art/tapd-bug-agent.webp');
+  --agent-card-artwork-marketplace-openapi: url('../assets/agent-card-art/marketplace-openapi.webp');
+  --agent-card-artwork-shortcuts-agent: url('../assets/agent-card-art/shortcuts-agent.webp');
+  --agent-card-artwork-web-pages: url('../assets/agent-card-art/web-pages.webp');
+  --agent-card-artwork-my-shares: url('../assets/agent-card-art/my-shares.webp');
+  --agent-card-artwork-learning-center: url('../assets/agent-card-art/learning-center.webp');
+  --agent-card-artwork-tutorial-agent: url('../assets/agent-card-art/tutorial-agent.webp');
+  --agent-card-artwork-share-link-tester: url('../assets/agent-card-art/share-link-tester.webp');
+  --agent-card-artwork-transcript-agent: url('../assets/agent-card-art/transcript-agent.webp');
+  --agent-card-artwork-short-video-parser: url('../assets/agent-card-art/short-video-parser.webp');
+  --agent-card-artwork-code-reviewer: url('../assets/agent-card-art/code-reviewer.webp');
+  --agent-card-artwork-translator: url('../assets/agent-card-art/translator.webp');
+  --agent-card-artwork-summarizer: url('../assets/agent-card-art/summarizer.webp');
+  --agent-card-artwork-data-analyst: url('../assets/agent-card-art/data-analyst.webp');
+  --media-card-base: #141418;
+  --media-card-panel: rgba(20, 20, 24, 0.92);
+  --media-card-panel-strong: rgba(20, 20, 24, 0.97);
+  --media-card-panel-translucent: linear-gradient(180deg, rgba(20, 20, 24, 0.18) 0%, rgba(20, 20, 24, 0.52) 100%);
+  --media-card-glass: rgba(20, 20, 24, 0.76);
+  --media-card-tag-bg: rgba(247, 247, 251, 0.06);
+  --media-card-tag-border: rgba(247, 247, 251, 0.10);
+  --media-card-tag-text: rgba(247, 247, 251, 0.68);
+  --media-card-border: rgba(247, 247, 251, 0.13);
+  --media-card-border-hover: rgba(247, 247, 251, 0.24);
+  --media-card-edge: rgba(247, 247, 251, 0.08);
+  --media-card-overlay: linear-gradient(90deg, rgba(20, 20, 24, 0.76) 0%, rgba(20, 20, 24, 0.10) 42%, rgba(20, 20, 24, 0.08) 100%), linear-gradient(180deg, rgba(20, 20, 24, 0.08) 0%, rgba(20, 20, 24, 0.12) 52%, rgba(20, 20, 24, 0.58) 78%, rgba(20, 20, 24, 0.78) 100%);
+  --media-card-overlay-compact: linear-gradient(90deg, rgba(20, 20, 24, 0.72) 0%, rgba(20, 20, 24, 0.08) 48%, rgba(20, 20, 24, 0.12) 100%), linear-gradient(180deg, rgba(20, 20, 24, 0.06) 0%, rgba(20, 20, 24, 0.18) 48%, rgba(20, 20, 24, 0.64) 78%, rgba(20, 20, 24, 0.82) 100%);
+  --media-card-inset: inset 0 0 0 1px var(--media-card-edge), inset 0 -48px 72px rgba(20, 20, 24, 0.32);
+  --media-card-task: #7cfc00;
+  --media-card-task-muted: rgba(214, 216, 212, 0.62);
+  --text-on-media: #f7f7fb;
+  --text-on-media-muted: rgba(247, 247, 251, 0.66);
+  --media-card-shadow: 0 8px 22px -10px rgba(0, 0, 0, 0.60);
+  --media-art-filter: saturate(0.96) contrast(1.06) brightness(1.18);
+  --media-art-opacity: 0.96;
+  --media-art-opacity-hover: 1;
+  --media-art-tint-opacity: 0.68;
+  --media-art-tint-opacity-hover: 0.82;
+  --media-art-tint-blend: color;
+  --media-art-wash: linear-gradient(135deg, transparent, transparent);
+  --media-art-wash-blend: normal;
+
+  --accent-green: #7cfc00;
+  --skill-glyph-ink: #F0B79E;
+  --skill-glyph-tile: #3A2A23;
+  --skill-glyph-tile-border: #5A4034;
+  --accent-primary: #D97757;
+  --accent-primary-rgb: 217, 119, 87;
+  /*
+   * 白字实心按钮专用的品牌色。--accent-primary 本身是「品牌强调色」，
+   * 暗色档 #D97757 配白字只有 3.12:1（全站审计在 /chat 的新建会话按钮上抓到），
+   * 够不上 4.5。凡是「实心填充 + 白字」一律走这一档，不要直接铺 --accent-primary。
+   */
+  --accent-primary-solid: #B0523A;
+  --accent-primary-solid-hover: #99442F;
+  /*
+   * 与 --accent-primary-solid 成对：铺了那个底就用这个字，两者必须一起改。
+   * 故意只在 :root 定义、浅色块不双写 —— 两个主题下 solid 档都是深赤陶，
+   * 字恒为白；而浅色块里出现 #fff 会被 themeSystem 的「浅色档禁止纯白」守卫拦下。
+   */
+  --accent-on-solid: #ffffff;
+  --accent-gold: #D97757;
+  --accent-gold-2: #E8A87C;
+  /*
+   * 压在 --accent-gold 实心底上的字色。两个主题的正确答案是**相反**的：
+   * 暗色档 gold 是亮橙 #D97757，要深字（深 5.57 / 白 3.12）；
+   * 浅色档 gold 是深赭 #A64B35，要白字（白 5.71 / 深 3.05）。
+   * 所以不能两边都写死同一个 #1a1a1a —— 通知未读徽章与「标记已处理」按钮
+   * 就是这么糊在浅色档的（实测 3.05:1，全部 36 条路由都有）。
+   */
+  --accent-on-gold: #1a1a1a;
+  /*
+   * 压在「两个主题都亮」的实心底上的字色 —— 与 --accent-on-gold 相反，
+   * 这一个**故意两档同值**，因为底色本身不随主题变。
+   *
+   * 典型是批注线程的调色板（#f5b301 #22d3ee #34d399 #a3e635 …）：那 8 个色
+   * 在暗/浅两档都是同一个亮色，只有 5% 的底噪不同。给它配 --text-primary
+   * 就等于「暗色档白字压亮底」——实测白字只有 1.55~3.98:1。
+   *
+   * 取值按**最差那一个色**定，不是按平均：8 色 × 双主题里最难的是 #a855f7
+   * 压暗底，#1a1a1f 在那一档只有 4.07:1（我第一版就栽在这里 —— 注释里写着
+   * 4.07 却当它达标，而这里是 9px 的 +N 计数，要的是 4.5 不是 3）。
+   * #0f0f12 恰好 4.5 属于擦线，故取 #0a0a0c，最差档 4.65:1 留出余量。
+   */
+  --fg-on-bright-fill: #0a0a0c;
+  --gold-gradient: linear-gradient(135deg, #F0C9A8 0%, #C8623A 45%, #E8A87C 100%);
+
+  /* 选择/键盘游标是共享交互语义，不由页面各写一套蓝色。 */
+  --selection-bg: rgba(217, 119, 87, 0.16);
+  --selection-icon-bg: rgba(217, 119, 87, 0.22);
+  --selection-border: rgba(217, 119, 87, 0.38);
+  --selection-text: #F0C9A8;
+  /*
+   * 划词浮层（知识库逐句修改的输入条 / 采纳条 / 配图面板）专用面。
+   * 与 --overlay-panel-bg 的区别只有两点，但都是有意的：
+   *  1. 底色降到 88%，blur 才真的看得出来 —— 97~98% 不透明时 backdrop-filter
+   *     等于白交性能（2026-08-21 诊断）；
+   *  2. 描边走品牌暖赤陶而不是冷紫，且**只有一层极淡的边** ——
+   *     颜色的重量交给顶部那条 2px 渐变，不靠整框实描边把浮层「贴」在页面上。
+   * 顶边渐变单独成 token，是因为它要作为 background 的第一层参与合成
+   * （见 doc-browser/selectionOverlayStyle.ts），不能写成 border-top。
+   */
+  --selection-overlay-bg: rgba(30, 26, 26, 0.93);
+  --selection-overlay-border: rgba(217, 119, 87, 0.20);
+  /* 划词当下压在正文上的那层高亮（浮层拿走 focus 后由它兜底），与浮层同色系。 */
+  --selection-highlight-bg: rgba(217, 119, 87, 0.24);
+  --selection-highlight-underline: rgba(217, 119, 87, 0.85);
+  /* 复选框底色：过去是「盖住文件图标」的近黑遮罩，暗色下看着像一块黑疙瘩（2026-07-31 用户反馈）。
+     现在复选框与图标互斥同槽显示，不需要遮罩，改为比行底稍亮一档的常规表面。 */
+  --selection-checkbox-bg: rgba(255, 255, 255, 0.10);
+
+  /* Finder 风格标签。solid 保证白字小字号也达到可读对比度。 */
+  --tag-red-solid: #b91c1c;
+  --tag-orange-solid: #c2410c;
+  --tag-yellow-solid: #a16207;
+  --tag-green-solid: #15803d;
+  --tag-teal-solid: #0f766e;
+  --tag-blue-solid: #1d4ed8;
+  --tag-purple-solid: #7e22ce;
+  --tag-gray-solid: #475569;
+
+  /* 共享按钮只消费语义 token，不在 React 中维护 LIGHT/DARK 两套样式。 */
+  /* 赭红上放白字只有 3.74:1（不达 4.5）。改走与浅色主题同一套解法：
+     亮一档的陶土底 + 深墨字，暗色下 5.5:1，hover 更亮 6.6:1。 */
+  --button-primary-bg: #D97757;
+  --button-primary-bg-hover: #E08A6B;
+  --button-primary-fg: #241915;
+  --button-primary-shadow: 0 4px 16px -4px rgba(217, 119, 87, 0.42);
+  /* 首页 HERO 渐变（亮陶土三档）上的文字色：两个主题都是深墨，不跟主按钮走 */
+  --hero-gradient-fg: #241915;
+  --button-secondary-bg: rgba(255, 255, 255, 0.05);
+  --button-secondary-bg-hover: rgba(255, 255, 255, 0.10);
+  --button-secondary-border: rgba(255, 255, 255, 0.10);
+  --button-danger-bg: rgba(239, 68, 68, 0.10);
+  --button-danger-bg-hover: rgba(239, 68, 68, 0.15);
+  --button-danger-border: rgba(239, 68, 68, 0.25);
+  --button-danger-fg: #fca5a5;
+  --button-ghost-bg-hover: rgba(255, 255, 255, 0.06);
+  --section-label-text: #D9906E;
+
+  /* ── 弹窗 ── 一张实底的纸：大圆角、软投影，遮罩只压暗不模糊，按钮和页面里的同一套。 */
+  --dialog-surface: #1E1E24;
+  --dialog-border: rgba(255, 255, 255, 0.12);
+  --dialog-shadow: var(--paper-lift-3);
+  --dialog-divider: rgba(255, 255, 255, 0.08);
+  --dialog-overlay: var(--modal-overlay);
+  --dialog-danger-bg: #B91C1C;
+  --dialog-danger-bg-hover: #C62828;
+  /* 填色红上的白字两个主题都成立（admin-dual-theme 的合法例外），
+     所以只在这里定义一次，浅色块不重写、直接继承。 */
+  --dialog-danger-fg: #FFFFFF;
+  --dialog-input-bg: rgba(0, 0, 0, 0.28);
+
+  /* 数据可视化只保留“数据色”例外；画布中性层与文字仍跟随主题。 */
+  --viz-grid: rgba(247, 247, 251, 0.10);
+  --viz-label: rgba(247, 247, 251, 0.82);
+  --viz-label-muted: rgba(247, 247, 251, 0.60);
+  --viz-label-halo: rgba(0, 0, 0, 0.62);
+
+  /* ──────────────────────────────────────────────────────────────
+     设计稿规格 token（网页托管信息架构改版，2026-08）
+     值全部取自设计稿源码字面量，不是估的。深浅两档同批双写。
+     没有这一层，组件里会出现 300+ 处硬编码 px / hex，直接撞主题棘轮。
+     ────────────────────────────────────────────────────────────── */
+
+  /* 文字：设计稿用得最多的一档是 .55（元信息、mono 眉标、计数），token 体系原来断在 .68 */
+  --text-tertiary: rgba(247, 247, 251, 0.66);
+  --text-disabled: rgba(247, 247, 251, 0.45);
+
+  /* 底色第三、四层：侧栏比内容区更暗一档，缩略图井比侧栏更暗 */
+  --bg-rail: #17171c;
+  --bg-well: #0f0f13;
+  --bg-toolbar: #141418;
+  --bg-row: rgba(255, 255, 255, 0.04);
+  --bg-site-card: rgba(255, 255, 255, 0.075);
+  /* 分段控件选中的那一段：比底槽明显亮一档 */
+  --segment-selected-bg: rgba(255, 255, 255, 0.18);
+
+  /* 描边：控件档（比 subtle 重、比 default 轻），以及一直被消费却从未定义的 border-strong */
+  --border-control: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
+
+  /* 实心强调底上的字与描边。设计稿深色是 #D97757 底 + 纯白字 + #B0523A 描边；
+     浅色改为无描边 + 纸面阴影（见 --button-primary-shadow） */
+  --accent-on-primary: #ffffff;
+  --accent-primary-edge: #B0523A;
+
+  /* 浮在缩略图上的角标与按钮：深色是暗色蒙版，浅色是浅底深字（设计稿 1·B 明确标注） */
+  --scrim-badge-bg: rgba(11, 11, 14, 0.78);
+  --scrim-badge-border: rgba(255, 255, 255, 0.18);
+  --scrim-badge-shadow: none;
+  --scrim-button-bg: rgba(20, 20, 24, 0.8);
+  --scrim-fade: linear-gradient(0deg, rgba(11, 11, 14, 0.92), rgba(11, 11, 14, 0));
+
+  /* 头像底三色（中性 / 暖 / 冷），堆叠时的分隔环恒等于所在容器底色 */
+  --avatar-bg-neutral: #3f3f4a;
+  --avatar-bg-warm: #4a3a34;
+  --avatar-bg-cool: #33404a;
+
+  /* 站点缩略图的假页面渐变 */
+  --thumb-gradient: linear-gradient(160deg, #20222b, #141620);
+
+  /* 焦点/选中环与输入内凹（浅色档才有纸面内凹） */
+  --ring-focus: 0 0 0 3px rgba(217, 119, 87, 0.16);
+  --shadow-input-inset: none;
+  --shadow-site-card: var(--paper-lift-1);
+
+  /* 圆角只有六档，按元素的大小选，不按页面选（R-29）：
+     标签和勾选框 / 菜单行和小按钮 / 输入框、按钮和导航项 / 卡片 / 大块面板 / 弹窗。
+     里面一层总比外面一层小一档，内外才是同心的。 */
+  --radius-tag: 6px;
+  --radius-item: 9px;
+  --radius-control: 12px;
+  --radius-card: 16px;
+  --radius-panel: 20px;
+  --radius-dialog: 24px;
+
+  /* mono 字族：设计稿所有眉标 / 尺寸 / 时间 / ID 走 JetBrains Mono。
+     不能叫 --font-mono（会被 Tailwind v4 的 font-mono 工具类劫持，见上文 --font-terminal 的注释）。 */
+  --font-code: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  /* 字距阶梯（量自设计稿：mono 一律正字距、Inter/Space Grotesk 一律负字距）。
+     写成 em 而不是 px：同一档在不同字号上等比缩放，px 值会在 9.5px 与 13px 上表现成两档。
+       眉标 mono 10px = 0.12em · 徽标 mono 9~9.5px = 0.04em · meta mono 10px = 0.02em
+       卡片标题 Inter 13px = -0.005em · 分组标题 Space Grotesk 15px = -0.01em
+       结论数字 Space Grotesk 16px = -0.02em
+     两个主题同值——字距是排印规格，不随明暗变。 */
+  --tracking-eyebrow: 0.12em;
+  --tracking-badge: 0.04em;
+  --tracking-meta: 0.02em;
+  --tracking-title: -0.005em;
+  --tracking-display: -0.01em;
+  --tracking-number: -0.02em;
+
+  /* 结论块（站点上下文里那条蓝色 callout）。与 --semantic-info-soft/-border 不是同一档：
+     设计稿用的是更亮一档的 info 蓝（#60a5fa = --accent-fg-info）且透明度更低，
+     直接套 semantic-info 会比稿子重一档。 */
+  --info-callout-bg: rgba(96, 165, 250, 0.08);
+  --info-callout-border: rgba(96, 165, 250, 0.22);
+  /* 同族但更重一档：info 语义的**实心动作按钮**（如「以访客身份预览这条链接」），
+     比 callout 的底更实、描边更亮，才压得住主按钮的分量 */
+  --info-action-bg: rgba(96, 165, 250, 0.16);
+  --info-action-border: rgba(147, 197, 253, 0.5);
+
+  /* 这几个原来只在 [data-material="solid"] 与浅色档定义，默认「暗色 + 玻璃」下解析为无效值。
+     补进基线，避免又一次「消费方拿到 transparent」的事故（同 --nested-block-bg 那次）。 */
+  --nested-block-border: rgba(255, 255, 255, 0.09);
+  --list-item-bg: rgba(255, 255, 255, 0.045);
+  --list-item-border: rgba(255, 255, 255, 0.08);
+  --list-item-hover-bg: rgba(255, 255, 255, 0.08);
+  --table-header-bg: rgba(255, 255, 255, 0.045);
+  --table-row-border: rgba(255, 255, 255, 0.08);
+  --table-row-hover-bg: rgba(255, 255, 255, 0.05);
+
+
+  /* 纸离开桌面的三档高度：散得开、压得低。卡片悬停 / 菜单和提示 / 弹窗。 */
+  --paper-lift-1: 0 1px 2px rgba(0, 0, 0, 0.20), 0 2px 8px -2px rgba(0, 0, 0, 0.22);
+  --paper-lift-2: 0 2px 6px -2px rgba(0, 0, 0, 0.26), 0 14px 32px -12px rgba(0, 0, 0, 0.46);
+  --paper-lift-3: 0 4px 12px -6px rgba(0, 0, 0, 0.28), 0 30px 64px -24px rgba(0, 0, 0, 0.62);
+
+  /* 左侧导航比页面退后一层，正文像一张纸压在上面（R-30） */
+  --rail-shade: rgba(0, 0, 0, 0.42);
+
+  /* 更"薄"的层级：以描边为主，阴影更克制 */
+  --shadow-card: var(--paper-lift-1);
+  --shadow-card-hover: var(--paper-lift-2);
+  --shadow-card-sm: var(--paper-lift-1);
+  --shadow-card-active: var(--paper-lift-1);
+
+  /* 模态弹窗蒙层:暗色 / 浅色统一变量,modal portal 直接消费即可主题感知 */
+  --modal-overlay: rgba(0, 0, 0, 0.58);
+  --shadow-gold: 0 10px 22px rgba(200, 98, 58, 0.20);
+
+  /* ── 首页品牌字体（与 index.html Google Fonts 对应） ── */
+  --font-display: 'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  /* 衬线标题字体（周报 Agent 浅色模式 Anthropic 风编辑气质）。暗色下 fallback 到 display。 */
+  --font-serif: 'Source Serif 4', 'Lora', 'Noto Serif SC', ui-serif, Georgia, serif;
+  /* 终端 / HUD mono，仅用于 retro-futurism 标签与小文本（landing / hero / arena）。
+     注意：不要命名为 --font-mono，否则会被 Tailwind v4 的 `font-mono` 工具类通过 CSS 变量级联劫持，
+     让全局所有 .font-mono 元素都渲染成 VT323 像素字体，小字号尤其会显得字距异常、字形拉伸。 */
+  --font-terminal: 'VT323', 'Share Tech Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  /* ── 移动端适配 Token ──
+     mobile-padding 是全局内容左右外边距(AppShell 主区)。手机寸土寸金，收紧到 10px 提升利用率；
+     见 .claude/rules/mobile-first-density.md。 */
+  --mobile-padding: 10px;
+  --mobile-padding-sm: 8px;
+  --mobile-radius: 12px;
+  --mobile-header-height: 48px;
+  --mobile-tab-height: 56px;
+  --mobile-min-touch: 44px;
+
+  /* ── Canvas / ReactFlow 共享 Token ──
+     三个画布（工作流、VisualAgent、CDS 拓扑）统一使用以下变量，
+     禁止在各 canvas CSS 里硬编码这些颜色值。               */
+
+  /* 节点状态：base 色（不透明，用于图标/标签/徽章）*/
+  --canvas-state-running:   #3b82f6;   /* blue-500  */
+  --canvas-state-completed: #22c55e;   /* green-500 */
+  --canvas-state-failed:    #ef4444;   /* red-500   */
+  --canvas-state-paused:    #eab308;   /* yellow-500 */
+  --canvas-state-idle:      rgba(255, 255, 255, 0.35);
+
+  /* 节点边框：带透明度的状态色（border-color / box-shadow 用） */
+  --canvas-border-running-lo:   rgba(59, 130, 246, 0.35);
+  --canvas-border-running-hi:   rgba(59, 130, 246, 0.70);
+  --canvas-border-completed:    rgba(34, 197, 94,  0.45);
+  --canvas-border-failed:       rgba(239, 68,  68,  0.45);
+  --canvas-border-paused:       rgba(234, 179, 8,   0.45);
+
+  /* 连线 / Handle / 边中点按钮 */
+  --canvas-edge-color:          rgba(59, 130, 246, 0.40);
+  --canvas-edge-color-hi:       rgba(59, 130, 246, 0.60);
+  --canvas-edge-btn-bg:         rgba(59, 130, 246, 0.15);
+  --canvas-edge-btn-bg-hover:   rgba(59, 130, 246, 0.25);
+
+  /* 画布背景 & 节点面板 */
+  --canvas-bg:                  #0d0d14;
+  --canvas-node-bg:             rgba(255, 255, 255, 0.05);
+  --canvas-node-bg-hover:       rgba(255, 255, 255, 0.07);
+
+  /* 动画时长（控制全局一致的节奏感） */
+  --canvas-anim-breath:         4s;    /* 节点呼吸光晕 */
+  --canvas-anim-pulse:          2s;    /* running 脉冲 */
+  --canvas-anim-wave:           2s;    /* 进度条水波    */
+  --canvas-anim-enter:          0.2s;  /* 面板滑入      */
+}
+
+@media (max-width: 479px) {
+  :root {
+    --mobile-padding: 8px;
+  }
+}
+
+/* 材质只在 token 层切换。页面和组件不再维护 solid / glass 分支。 */
+[data-material="solid"] {
+  --glass-bg-start: rgb(36, 36, 42);
+  --glass-bg-end: rgb(36, 36, 42);
+  --toast-bg-base: rgb(28, 28, 34);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.10);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-hover: rgba(255, 255, 255, 0.20);
+  --border-faint: rgba(255, 255, 255, 0.06);
+  --nested-block-bg: rgba(255, 255, 255, 0.05);
+  --nested-block-border: rgba(255, 255, 255, 0.09);
+  --list-item-bg: rgba(255, 255, 255, 0.045);
+  --list-item-border: rgba(255, 255, 255, 0.08);
+  --list-item-hover-bg: rgba(255, 255, 255, 0.08);
+  --table-header-bg: rgba(255, 255, 255, 0.045);
+  --table-row-border: rgba(255, 255, 255, 0.08);
+  --table-row-hover-bg: rgba(255, 255, 255, 0.05);
+  /*
+   * 素色材质下 legacy.css 会 `backdrop-filter: none !important` 清掉全站模糊，
+   * 半透明的划词浮层就变成「透而不糊」——正文的大标题直接从面板里穿出来
+   * （2026-08-21 设计稿并排比对时抓到：面板声明了 blur(32px)，
+   * 运行时 computed 是 none，我却按「blur 会生效」把底色降到了 93%）。
+   * 与 .prd-dialog-content 同一套处置：清了模糊就把底提到近实心。
+   * 默认材质就是 solid，所以这条才是大多数用户实际看到的那一档。
+   */
+  --selection-overlay-bg: rgba(28, 24, 24, 0.985);
+}
+/* 浅色模式是全站 token 的唯一覆盖层。运行时只设置 data-theme，不写颜色。 */
+[data-theme="light"] {
+  /* 网页托管 Ledger：已确认目录设计的独立双主题色板。 */
+  --hosting-bg: #EEF0F3;
+  --hosting-surface: #FFFFFF;
+  --hosting-inset: #F7F8FA;
+  --hosting-border: #E2E5EA;
+  --hosting-border-strong: #CDD2DA;
+  --hosting-text: #14171C;
+  --hosting-secondary: #4A5260;
+  --hosting-muted: #646E7E;
+  --hosting-accent: #3046C5;
+  --hosting-accent-soft: #E8EBFA;
+  --hosting-on-accent: #FFFFFF;
+  --hosting-warning: #8A5200;
+  --hosting-warning-soft: #FCF9F5;
+  --hosting-danger: #B42318;
+  --hosting-danger-soft: #FDECEA;
+  --hosting-scrim: rgba(20, 23, 28, 0.32);
+  --hosting-ghost-border: rgba(0, 0, 0, 0);
+  --hosting-highlight: #FFF1B8;
+  --hosting-font-serif: 'Noto Serif SC', 'Noto Serif CJK SC', 'Songti SC', STSong, serif;
+
+
+  /* ── 设计稿规格 token · 浅色档（暖纸）。与深色档同批双写，见 :root 同名注释 ── */
+  --text-tertiary: rgba(15, 23, 42, 0.70);
+  --text-disabled: rgba(15, 23, 42, 0.45);
+  --bg-rail: #EFEEEC;
+  --bg-well: #ECEBE9;
+  --bg-toolbar: #F9F8F7;
+  --bg-row: #FDFCFB;
+  --bg-site-card: #FEFEFD;
+  --segment-selected-bg: #FFFFFE;
+  --border-control: rgba(26, 26, 31, 0.14);
+  --border-strong: rgba(26, 26, 31, 0.28);
+  /* 浅色实心底上的字是暖白，不是纯白 */
+  --accent-on-primary: #FEFDFC;
+  --accent-primary-edge: transparent;
+  --scrim-badge-bg: #FEFDFC;
+  --scrim-badge-border: rgba(26, 26, 31, 0.16);
+  --scrim-badge-shadow: 0 1px 3px rgba(26, 26, 31, 0.12);
+  --scrim-button-bg: #FEFDFC;
+  --scrim-fade: linear-gradient(0deg, rgba(26, 26, 31, 0.28), rgba(26, 26, 31, 0));
+  --avatar-bg-neutral: #E8E7E5;
+  --avatar-bg-warm: #ECE9E7;
+  --avatar-bg-cool: #DCE2EA;
+  --thumb-gradient: linear-gradient(160deg, #FFFFFF, #F8F7F5);
+  --ring-focus: 0 0 0 3px rgba(63, 93, 69, 0.12);
+  --shadow-input-inset: inset 0 1px 2px rgba(26, 26, 31, 0.05);
+
+  --paper-lift-1: 0 1px 2px rgba(28, 28, 30, 0.05), 0 2px 8px -2px rgba(28, 28, 30, 0.06);
+  --paper-lift-2: 0 2px 6px -2px rgba(28, 28, 30, 0.07), 0 14px 32px -12px rgba(28, 28, 30, 0.18);
+  --paper-lift-3: 0 4px 12px -6px rgba(28, 28, 30, 0.08), 0 30px 64px -24px rgba(28, 28, 30, 0.28);
+  --rail-shade: rgba(28, 28, 30, 0.08);
+  /* 结论块在浅色档换成同族的深蓝（浅色的品牌交互是暖赤陶，蓝只留给 semantic-info）；
+     字距不在这里重定义——它是排印规格，两个主题同值。 */
+  --info-callout-bg: rgba(29, 78, 216, 0.06);
+  --info-callout-border: rgba(29, 78, 216, 0.22);
+  --info-action-bg: rgba(29, 78, 216, 0.07);
+  --info-action-border: rgba(29, 78, 216, 0.45);
+  color-scheme: light;
+
+  --bg-base: #ECEBE9;
+  --bg-elevated: #E8E7E5;
+  /* 浅色是近白的中性纸：页面浅灰白、卡片更白、文字石墨，靠明度拉开层级，不靠米黄。 */
+  --bg-card: #FDFCFB;
+  --bg-card-hover: rgba(26, 26, 31, 0.04);
+  --bg-input: rgba(26, 26, 31, 0.045);
+  --bg-input-hover: rgba(26, 26, 31, 0.07);
+  --bg-sunken: #FEFDFC;
+
+  --panel: linear-gradient(180deg, #FDFCFB 0%, #F7F6F4 100%);
+  --panel-solid: #FDFCFB;
+  --reading-bg: linear-gradient(180deg, #FEFDFD 0%, #FDFCFB 100%);
+  --reading-header-bg: linear-gradient(180deg, rgba(254, 253, 253, 0.88) 0%, rgba(253, 252, 251, 0.82) 100%);
+  --reading-border: rgba(28, 28, 30, 0.13);
+  --reading-header-border: rgba(28, 28, 30, 0.10);
+  --reading-shadow: inset 0 1px 0 rgba(254, 253, 253, 0.92), 0 8px 22px -14px rgba(28, 28, 30, 0.24);
+  --shadow-glass-bottom-sheet: 0 -10px 28px -18px rgba(28, 28, 30, 0.22), inset 0 0 0 1px rgba(28, 28, 30, 0.06);
+  /* 「向我提问」浮层坞（浅色档）。托管正文本身多半就是白纸，深色玻璃会显得像个补丁，
+     所以浅色下换成暖纸玻璃 + 棕调描边，仍靠 blur 让正文透出来。 */
+  --ask-dock-glass-bg: rgba(254, 253, 253, 0.86);
+  --ask-dock-glass-border: rgba(28, 28, 30, 0.16);
+  --ask-dock-moving-bg: rgba(254, 253, 253, 0.96);
+  --ask-dock-hint-bg: rgba(254, 253, 253, 0.88);
+  --ask-dock-hint-bg-hover: rgba(255, 254, 253, 0.97);
+  --ask-dock-meta-bg: rgba(254, 253, 253, 0.78);
+  --ask-dock-shadow: 0 16px 36px -18px rgba(28, 28, 30, 0.34), inset 0 1px 0 rgba(255, 254, 253, 0.80);
+  --ask-dock-hint-shadow: 0 8px 20px -10px rgba(28, 28, 30, 0.26);
+  --nav-surface-bg: linear-gradient(180deg, rgba(254, 253, 253,0.98) 0%, rgba(253, 252, 251,0.96) 100%);
+
+  --border-faint: rgba(26, 26, 31, 0.08);
+  --border-subtle: rgba(26, 26, 31, 0.12);
+  --border-default: rgba(26, 26, 31, 0.18);
+  --border-hover: rgba(26, 26, 31, 0.28);
+  --border-focus: rgba(63, 93, 69, 0.48);
+
+  /* 卡片是更白的一张纸：靠明度和很轻的落影从页面里分出来，边只留一丝。 */
+  --glass-bg-start: var(--bg-card);
+  --glass-bg-end: var(--bg-card);
+  --glass-border: rgba(26, 26, 31, 0.06);
+  /* 浅色下 Toast 底层必须也是暖纸色，否则语义色叠在深底上 + 深色正文 = 不可读。 */
+  --toast-bg-base: rgba(254, 253, 253, 0.97);
+  /* 浅色档一律压到 700/800：700 档的绿与琥珀落在暖纸底上只有 4.1~4.2:1，
+     刚好卡在 4.5 线下，所以这两色再降一级到 800。 */
+  --accent-fg-success: #166534;
+  --accent-fg-error: #b91c1c;
+  --accent-fg-info: #1d4ed8;
+  --accent-fg-warning: #9a3412;
+  --accent-fg-violet: #6d28d9;
+  --accent-fg-violet-strong: #5b21b6;
+  --accent-fg-blue: #1d4ed8;
+  --accent-fg-amber: #92400e;
+  --accent-fg-danger: #b91c1c;
+  --accent-fg-emerald: #166534;
+  /* AI 资讯分类色浅色档（700/800），与暗色档逐项对应 */
+  --news-label-indigo-soft: #4338ca;
+  --news-label-green: #166534;
+  --news-label-rose: #be123c;
+  --news-label-cyan: #155e75;
+  --news-label-amber: #92400e;
+  --news-label-indigo: #4f46e5;
+  --news-label-gold: #854d0e;
+  --news-label-emerald: #065f46;
+  --news-label-sky: #075985;
+  --news-label-purple: #7e22ce;
+  --news-label-pink: #9d174d;
+  --news-label-orange: #c2410c;
+  --news-label-slate: #475569;
+
+  /* ── 公共藏书阁（/bookshelf）浅色档，逐项对应 :root 的同名 token ── */
+  --shelf-edge: #1C1C1E;
+  --shelf-edge-soft: rgba(28, 28, 30, 0.28);
+  --shelf-grid-line: rgba(15, 23, 42, 0.040);
+  /* 浅档走 iOS grouped list 的老规矩：纸面底 + 更亮的卡，卡片自己是最亮的一层，
+     嵌块往回压一档（与暗档方向相反，那边是嵌块更亮）。
+     刻意不用纯白：一来 themeSystem 的契约守卫禁止浅档出现近白值（防「浅字压浅底」），
+     而这个面是**承载文字**的，不属于它豁免的纸面介质；二来纯白会跳出米多的暖纸色系。
+     #FEFEFD 相对底色 #F5F4F3 抬了 15 阶（原来的 #FDFCFB 只抬 10），够看又不刺眼。 */
+  --shelf-surface: #FEFEFD;
+  --shelf-inset: #F3F2F0;
+
+  --shelf-box-emerald: #D8E8DC;
+  --shelf-box-gold: #E9E5E3;
+  --shelf-box-blue: #D6DEF3;
+  --shelf-box-violet: #E2DAF3;
+  --shelf-box-amber: #EEEBE7;
+
+
+  /* 浮层在浅色下走暖纸色，且保持近实心 —— 半透明深色叠在纸面上就是「白底浮暗卡」。 */
+  --overlay-panel-bg: linear-gradient(180deg, #FEFDFD 0%, #FAF9F7 100%);
+  --overlay-panel-solid: #FDFCFB;
+  --tab-container-bg: rgba(26, 26, 31, 0.06);
+  --tooltip-bg: rgba(253, 252, 251, 0.98);
+  --tooltip-border: rgba(26, 26, 31, 0.14);
+
+  --glass-bg: rgba(253, 252, 251, 0.94);
+  --glass-bg-strong: #FDFCFB;
+  --glass-ring: rgba(26, 26, 31, 0.10);
+  --glass-shadow: 0 4px 16px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.04);
+
+  /* 同 themeApplier 管理：嵌套块/列表/表格 —— 浅色下也需覆盖避免白底白字 */
+  --nested-block-bg: rgba(26, 26, 31, 0.04);
+  --nested-block-border: rgba(26, 26, 31, 0.08);
+  --list-item-bg: rgba(253, 252, 251, 0.88);
+  --list-item-border: rgba(26, 26, 31, 0.08);
+  --list-item-hover-bg: rgba(254, 253, 252, 0.96);
+  --table-header-bg: rgba(26, 26, 31, 0.04);
+  --table-row-border: rgba(26, 26, 31, 0.06);
+  --table-row-hover-bg: rgba(26, 26, 31, 0.03);
+
+  /* 文字色加深到 slate-900 色阶,确保米底上达到 WCAG AAA 7:1 对比度 */
+  --text-primary: #0F172A;
+  --text-secondary: rgba(15, 23, 42, 0.90);
+  --text-muted: rgba(15, 23, 42, 0.78);
+
+  /* 浅色下代码块走「比纸面深一档的暖灰 + 石墨字」，与正文同源，不再是纸上的黑洞。 */
+  --code-block-bg: #F7F6F4;
+  --code-block-border: rgba(28, 28, 30, 0.18);
+  --code-block-text: #23303F;
+  --code-inline-bg: rgba(26, 26, 31, 0.06);
+  --code-inline-text: #B3261E;
+
+  --semantic-success-text: #166534;
+  --semantic-warning-text: #854d0e;
+  --semantic-danger-text: #b91c1c;
+  --semantic-info-text: #1e40af;
+  --semantic-neutral-text: #475569;
+  --semantic-purple-text: #6b21a8;
+  --semantic-pink-text: #9d174d;
+  --semantic-orange-text: #9a3412;
+  --semantic-cyan-text: #155e75;
+  --semantic-indigo-text: #4338ca;
+  --semantic-success-soft: rgba(22, 101, 52, 0.12);
+  --semantic-success-border: rgba(22, 101, 52, 0.24);
+  --semantic-warning-soft: rgba(133, 77, 14, 0.12);
+  --semantic-warning-border: rgba(133, 77, 14, 0.24);
+  /* 搜索命中的记号笔高亮：要像荧光笔一样一眼看得见，所以两档都用高明度黄 + 深色字，
+     不能走 --semantic-warning-soft（12% 透明度，深色底上几乎与正文同色） */
+  --highlight-mark-bg: #fef08a;
+  --highlight-mark-fg: #1c1917;
+  --semantic-danger-soft: rgba(185, 28, 28, 0.12);
+  --semantic-danger-border: rgba(185, 28, 28, 0.24);
+  --semantic-info-soft: rgba(29, 78, 216, 0.12);
+  --semantic-info-border: rgba(29, 78, 216, 0.24);
+  --semantic-neutral-soft: rgba(71, 85, 105, 0.10);
+  --semantic-neutral-border: rgba(71, 85, 105, 0.20);
+  --semantic-purple-soft: rgba(107, 33, 168, 0.12);
+  --semantic-purple-border: rgba(107, 33, 168, 0.24);
+  --semantic-pink-soft: rgba(157, 23, 77, 0.12);
+  --semantic-pink-border: rgba(157, 23, 77, 0.24);
+  --semantic-orange-soft: rgba(154, 52, 18, 0.12);
+  --semantic-orange-border: rgba(154, 52, 18, 0.24);
+  --semantic-cyan-soft: rgba(21, 94, 117, 0.12);
+  --semantic-cyan-border: rgba(21, 94, 117, 0.24);
+  --semantic-indigo-soft: rgba(67, 56, 202, 0.12);
+  --semantic-indigo-border: rgba(67, 56, 202, 0.24);
+  /* 类别色文字在浅纸上的明度。36% 时橄榄 3.58 / 黛青 3.60 / 松绿 3.72 —— 
+     「手边的活儿」那枚 10px 状态标就吃这个色，正文级要 4.5:1，全线不达标。
+     压到 30% 后八色最低 4.83（判据见 themeSystem「类别色文字」用例，
+     它按真实叠底逐色算，不是记死一个数）。 */
+  --workflow-accent-text-lightness: 30%;
+
+  /* 浅色品牌交互统一为暖赤陶；蓝色只保留给 semantic-info。 */
+  --skill-glyph-ink: #9A4527;
+  --skill-glyph-tile: #F7F4F1;
+  --skill-glyph-tile-border: #EBCFBD;
+  --accent-primary: #3F5D45;
+  --accent-primary-rgb: 63, 93, 69;
+  --accent-primary-solid-hover: #33503A;
+  --accent-primary-solid: #3F5D45;   /* 浅色档本身已够深，白字 7.33:1 */
+  --accent-gold: #3F5D45;
+  --accent-on-gold: #FEFDFC;   /* 浅色档按暖纸美学不用纯白（themeSystem 契约会拦纯白字面量）：暖白压深赭 gold 仍有 5.38:1 */
+  --fg-on-bright-fill: #0a0a0c;   /* 底两档同色，故前景也两档同值（见 :root 处注释） */
+  --accent-gold-2: #6A8A6E;
+
+  /* 首页背景浅色档（暗色档与说明见 :root 同名处）。
+     渐晕在浅色下反过来做：边缘压黑会把奶白纸面弄脏，改成中心一圈更亮的暖白，
+     边缘用极淡的墨收口。 */
+  --backdrop-scrim: 252, 252, 251;
+  --vignette-edge: rgba(28, 28, 30, 0.10);
+  --vignette-core: rgba(255, 254, 253, 0.55);
+  /* 浅色档的光带：纸面上加白等于什么都没有，改成极淡的暖影扫过——
+     亮底上「被点亮」的可感信号是短暂变暗再回来，不是更亮。 */
+  --wake-beam-core: rgba(28, 28, 30, 0.07);
+  --wake-beam-soft: rgba(28, 28, 30, 0.025);
+
+  /* 磨砂玻璃浅色档：浅底上的玻璃高光要更亮更实（白纸上一道 13% 的暖白看不出来），
+     投影则要更浅——浅色界面里重投影会显脏。 */
+  --glass-edge: rgba(255, 255, 255, 0.72);
+  --glass-shadow: 0 10px 30px rgba(28, 28, 30, 0.10);
+  /* 骨架浅色档：纸上要用**深**的低透明度打底，扫光反过来用近白。 */
+  --skeleton-base: rgba(28, 28, 30, 0.075);
+  --skeleton-sheen: rgba(255, 255, 255, 0.55);
+  /* 浅色档的玻璃底色 = --bg-elevated #E8E7E5 / --bg-card #FDFCFB 带同一个 0.618。 */
+  --glass-surface: rgba(232, 231, 229, 0.618);
+  --glass-surface-sub: rgba(253, 252, 251, 0.618);
+  --gold-gradient: linear-gradient(135deg, #B7C9B0 0%, #3F5D45 52%, #6E8C6F 100%);
+  --selection-bg: rgba(63, 93, 69, 0.10);
+  --selection-icon-bg: rgba(63, 93, 69, 0.14);
+  --selection-border: rgba(63, 93, 69, 0.34);
+  --selection-text: #2F4834;
+  /* 划词浮层浅色档：暖纸面 + 深赭描边。半透明深底叠在纸面上就是「白底浮暗卡」。 */
+  --selection-overlay-bg: rgba(254, 253, 253, 0.95);
+  --selection-overlay-border: rgba(63, 93, 69, 0.22);
+  --selection-highlight-bg: rgba(63, 93, 69, 0.18);
+  --selection-highlight-underline: rgba(63, 93, 69, 0.72);
+  --selection-checkbox-bg: var(--bg-card);
+
+  /* 白天的主按钮是「深色实底 + 白字」（2026-09-24 用户：原来的「亮陶土底 + 深墨字」
+     在纸面上像刚从夜间模式穿越过来——亮彩底配黑字是暗色界面的写法）。
+     同日用户选定浅色档品牌色改为暖调苔绿 #3F5D45（色相 132°、低饱和，贴合暖纸底），
+     与 --accent-primary 同值，白字 7.33:1；hover 往暗走（白字对比只升不降）。
+     深色档仍是陶土色，未动。
+     首页渐变 CTA 另走 --hero-gradient-fg（那条渐变偏亮，白字只有 2.2~3.6:1）。 */
+  --button-primary-bg: #3F5D45;
+  --button-primary-bg-hover: #33503A;
+  --button-primary-fg: #FFFFFF;
+  --hero-gradient-fg: #241915;
+  --button-primary-shadow: 0 1px 2px rgba(34, 48, 38, 0.18), 0 2px 8px rgba(63, 93, 69, 0.16);
+  --button-secondary-bg: var(--bg-card);
+  --button-secondary-bg-hover: var(--bg-card-hover);
+  --button-secondary-border: var(--hairline);
+  --button-danger-bg: rgba(220, 38, 38, 0.06);
+  --button-danger-bg-hover: rgba(220, 38, 38, 0.10);
+  --button-danger-border: rgba(220, 38, 38, 0.30);
+  --button-danger-fg: #b91c1c;
+  --button-ghost-bg-hover: rgba(15, 23, 42, 0.05);
+  --section-label-text: #2F4834;
+
+  /* 弹窗浅色档。--dialog-danger-fg 不在这里重写：填色红上的白字两个主题共用。 */
+  --dialog-surface: var(--bg-card);
+  --dialog-border: transparent;
+  --dialog-divider: rgba(26, 26, 31, 0.08);
+  --dialog-shadow: var(--paper-lift-3);
+  --dialog-overlay: var(--modal-overlay);
+  --dialog-danger-bg: #B91C1C;
+  --dialog-danger-bg-hover: #A11616;
+  --dialog-input-bg: var(--bg-input);
+
+  --viz-grid: rgba(15, 23, 42, 0.12);
+  --viz-label: rgba(15, 23, 42, 0.82);
+  --viz-label-muted: rgba(15, 23, 42, 0.68);
+  --viz-label-halo: rgba(253, 252, 251, 0.88);
+
+  /* 浅色图片卡消费独立浅色插画，不再把暗图用滤镜与白色蒙层洗亮。 */
+  --agent-card-artwork-ccas-agent: url('../assets/agent-card-art/ccas-agent-light.webp');
+  --agent-card-artwork-cds-agent: url('../assets/agent-card-art/cds-agent-light.webp');
+  --agent-card-artwork-defect-agent: url('../assets/agent-card-art/defect-agent-light.webp');
+  --agent-card-artwork-email-agent: url('../assets/agent-card-art/email-agent-light.webp');
+  --agent-card-artwork-emergence-agent: url('../assets/agent-card-art/emergence-agent-light.webp');
+  --agent-card-artwork-chat-agent: url('../assets/agent-card-art/chat-agent-light.webp');
+  --agent-card-artwork-literary-agent: url('../assets/agent-card-art/literary-agent-light.webp');
+  --agent-card-artwork-mcp-console: url('../assets/agent-card-art/mcp-console-light.webp');
+  --agent-card-artwork-quick-creation-agent: url('../assets/agent-card-art/quick-creation-agent-light.webp');
+  --agent-card-artwork-pm-agent: url('../assets/agent-card-art/pm-agent-light.webp');
+  --agent-card-artwork-pr-review: url('../assets/agent-card-art/pr-review-light.webp');
+  --agent-card-artwork-product-agent: url('../assets/agent-card-art/product-agent-light.webp');
+  --agent-card-artwork-report-agent: url('../assets/agent-card-art/report-agent-light.webp');
+  --agent-card-artwork-review-agent: url('../assets/agent-card-art/review-agent-light.webp');
+  --agent-card-artwork-shitu-agent: url('../assets/agent-card-art/shitu-agent-light.webp');
+  --agent-card-artwork-task-tree-agent: url('../assets/agent-card-art/task-tree-agent-light.webp');
+  --agent-card-artwork-tech-doc-format-agent: url('../assets/agent-card-art/tech-doc-format-agent-light.webp');
+  --agent-card-artwork-video-agent: url('../assets/agent-card-art/video-agent-light.webp');
+  --agent-card-artwork-visual-agent: url('../assets/agent-card-art/visual-agent-light.webp');
+  --agent-card-artwork-tapd-bug-agent: url('../assets/agent-card-art/tapd-bug-agent-light.webp');
+  --agent-card-artwork-marketplace-openapi: url('../assets/agent-card-art/marketplace-openapi-light.webp');
+  --agent-card-artwork-shortcuts-agent: url('../assets/agent-card-art/shortcuts-agent-light.webp');
+  --agent-card-artwork-web-pages: url('../assets/agent-card-art/web-pages-light.webp');
+  --agent-card-artwork-my-shares: url('../assets/agent-card-art/my-shares-light.webp');
+  --agent-card-artwork-learning-center: url('../assets/agent-card-art/learning-center-light.webp');
+  --agent-card-artwork-tutorial-agent: url('../assets/agent-card-art/tutorial-agent-light.webp');
+  --agent-card-artwork-share-link-tester: url('../assets/agent-card-art/share-link-tester-light.webp');
+  --agent-card-artwork-transcript-agent: url('../assets/agent-card-art/transcript-agent-light.webp');
+  --agent-card-artwork-short-video-parser: url('../assets/agent-card-art/short-video-parser-light.webp');
+  --agent-card-artwork-code-reviewer: url('../assets/agent-card-art/code-reviewer-light.webp');
+  --agent-card-artwork-translator: url('../assets/agent-card-art/translator-light.webp');
+  --agent-card-artwork-summarizer: url('../assets/agent-card-art/summarizer-light.webp');
+  --agent-card-artwork-data-analyst: url('../assets/agent-card-art/data-analyst-light.webp');
+  --media-card-base: #EBE9E7;
+  --media-card-panel: rgba(247, 246, 244, 0.94);
+  --media-card-panel-strong: rgba(250, 250, 248, 0.98);
+  --media-card-panel-translucent: linear-gradient(180deg, rgba(240, 239, 237, 0.80) 0%, rgba(250, 250, 248, 0.96) 100%);
+  --media-card-glass: rgba(244, 243, 241, 0.88);
+  --media-card-tag-bg: rgba(15, 23, 42, 0.055);
+  --media-card-tag-border: rgba(15, 23, 42, 0.11);
+  --media-card-tag-text: rgba(15, 23, 42, 0.76);
+  --media-card-border: rgba(15, 23, 42, 0.13);
+  --media-card-border-hover: rgba(63, 93, 69, 0.46);
+  --media-card-edge: rgba(15, 23, 42, 0.10);
+  --media-card-overlay: linear-gradient(90deg, rgba(227, 225, 223, 0.34) 0%, rgba(227, 225, 223, 0.06) 38%, transparent 74%), linear-gradient(180deg, transparent 0%, transparent 64%, rgba(221, 219, 216, 0.20) 82%, rgba(235, 233, 231, 0.38) 100%);
+  --media-card-overlay-compact: linear-gradient(90deg, rgba(227, 225, 223, 0.38) 0%, rgba(227, 225, 223, 0.05) 40%, transparent 76%), linear-gradient(180deg, transparent 0%, transparent 60%, rgba(221, 219, 216, 0.22) 80%, rgba(235, 233, 231, 0.42) 100%);
+  --media-card-inset: inset 0 0 0 1px var(--media-card-edge), inset 0 -36px 58px rgba(90, 90, 94, 0.12);
+  --media-card-task: #2F4834;
+  --media-card-task-muted: rgba(15, 23, 42, 0.58);
+  --text-on-media: #172033;
+  --text-on-media-muted: rgba(15, 23, 42, 0.68);
+
+  --launcher-tile-bg: rgba(253, 252, 251, 0.94);
+  --launcher-tile-border: rgba(15, 23, 42, 0.11);
+  --home-panel-bg: #FEFEFD;
+  --launcher-control-bg: rgba(247, 246, 244, 0.86);
+  --launcher-control-border: rgba(15, 23, 42, 0.12);
+  --launcher-theme-icon: #3F5D45;
+  --launcher-theme-icon-bg: rgba(63, 93, 69, 0.12);
+  --home-ambient-background: none;
+  --home-ambient-opacity: 1;
+  --home-eyebrow-bg: var(--nested-block-bg);
+  --home-eyebrow-border: var(--nested-block-border);
+  --home-eyebrow-text: var(--text-muted);
+  --home-title-shadow: none;
+  --home-subtitle-text: var(--text-secondary);
+  --home-subtitle-shadow: none;
+  --home-name-background: none;
+  --home-name-fill: var(--text-primary);
+
+  /* 浅色原图保持自然材质，只做轻微色彩校正与类别提示。 */
+  --media-card-shadow: 0 8px 22px -12px rgba(28, 28, 30, 0.28);
+  --media-art-filter: saturate(0.6) contrast(1.24) brightness(0.91);
+  --media-art-opacity: 1;
+  --media-art-opacity-hover: 1;
+  --media-art-tint-opacity: 0.06;
+  --media-art-tint-opacity-hover: 0.10;
+  --media-art-tint-blend: soft-light;
+  --media-art-wash: linear-gradient(135deg, transparent, transparent);
+  --media-art-wash-blend: normal;
+
+
+  /* 第三波新增:统一 modal overlay,8 处弹窗一改全改 */
+  --modal-overlay: rgba(24, 24, 27, 0.36);
+
+  --report-accent-text: var(--selection-text);
+  --report-status-done: #5A8F5E;
+  --report-status-done-soft: rgba(90, 143, 94, 0.12);
+  --report-status-done-border: rgba(90, 143, 94, 0.32);
+  --report-status-going: #B8784C;
+  --report-status-going-soft: rgba(184, 120, 76, 0.10);
+  --report-status-going-border: rgba(184, 120, 76, 0.28);
+  --report-status-idle: rgba(71, 85, 105, 0.75);
+  --report-status-idle-soft: rgba(71, 85, 105, 0.06);
+  --report-status-idle-border: rgba(71, 85, 105, 0.18);
+
+  --mobile-tab-bg: linear-gradient(0deg, rgba(254, 253, 253,0.98) 0%, rgba(253, 252, 251,0.96) 100%);
+  --mobile-tab-border: 1px solid var(--border-subtle);
+  --mobile-tab-highlight: linear-gradient(90deg, transparent 0%, rgba(28, 28, 30,0.07) 50%, transparent 100%);
+  --mobile-tab-active: var(--selection-text);
+  --mobile-tab-idle: var(--text-muted);
+  --mobile-tab-center-bg: var(--bg-card-hover);
+  --mobile-tab-center-bg-open: var(--selection-bg);
+  --mobile-tab-center-border: 1px solid var(--border-subtle);
+  --mobile-tab-center-shadow: var(--shadow-card-sm);
+  --mobile-tab-center-icon: var(--text-primary);
+  --app-icon-bg: #FFFFFE;
+  --app-icon-ink: 40%;
+  --mobile-fab-from: #587A5E;
+  --mobile-fab-to: #3F5D45;
+  --mobile-fab-text: #FEFDFD;
+  --mobile-fab-shadow: rgba(63, 93, 69, 0.30);
+
+  /* Hairline — 真正看得见的细线,用于卡片边框替代 --border-faint 4% 透明线。 */
+  --hairline:             rgba(15, 23, 42, 0.08);
+  --hairline-strong:      rgba(15, 23, 42, 0.14);
+
+  /* 历史命名兼容(配合 :root 中的同名 token):
+     周报 Agent / SkillAgentDialog / TemplateManager 等 122 处使用,
+     若浅色不覆盖会落到暗色值导致深底浅字。
+     设计原则同 --bg-card / --bg-input,不再单独造一套色阶。 */
+  --bg-primary:       #FDFCFB;
+  --bg-secondary:     rgba(15, 23, 42, 0.05);
+  --bg-tertiary:      rgba(15, 23, 42, 0.08);
+  --border-primary:   rgba(15, 23, 42, 0.14);
+  --border-secondary: rgba(15, 23, 42, 0.08);
+
+  /* 三级背景:浅色下卡片内嵌套块用极浅灰底,与外层暖纸色卡片形成层级差,
+     既保持纸感又制造层级。配合 var(--hairline) 实描边强化分层。 */
+  --bg-nested:        rgba(15, 23, 42, 0.025);
+}
+
+/*
+ * 浅色 + 素色材质：同上一条（清了模糊就把浮层底提到近实心），只是换成暖纸色。
+ * 位置必须留在浅色块**之后**——多条守卫用 `indexOf('[data-theme="light"]')`
+ * 切「暗色区 / 浅色区」，任何带 data-theme="light" 的复合选择器排到主块前面，
+ * 都会让它们从这一小段开始切，浅色区里剩下的 token 全部判成缺失
+ * （2026-08-21 实际撞红过三条用例）。
+ */
+[data-theme="light"][data-material="solid"] {
+  --selection-overlay-bg: rgba(254, 253, 253, 0.99);
+}
+
+/* 固定暗色可视化表面：容器声明一次，嵌套卡片沿上下文继承。
+   仅用于热力图、趋势图等需要稳定暗色画布的创作型区域。
+   涌现页固定深色：页面根节点带这个类；它的弹窗挂在 body 下拿不到类，按 data-emw-night 一并算进暗岛。 */
+:where(html:not([data-product-agent-appearance][data-theme="light"])) body[data-emw-night] [role='dialog'],
+:where(html:not([data-product-agent-appearance][data-theme="light"])) .surface-tone-dark {
+  /* 涌现的弹窗算进暗岛时，弹窗的底和边也要是深色档 */
+  --dialog-surface: #1E1E24;
+  --dialog-border: rgba(255, 255, 255, 0.12);
+  --shadow-card-active: 0 1px 2px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --segment-selected-bg: rgba(255, 255, 255, 0.18);
+  /* 与 :root 同批新增：岛内也要有值，否则浅色页里的暗岛会退回浅色档的描边 */
+  --border-strong: rgba(255, 255, 255, 0.24);
+  /* 下面这一组是「经由 CSS 类被消费」的那种漏网之鱼（Codex PR #1476 P1）。
+     岛内文件里搜不到 var(--glass-surface)——真正读它的是 globals.css 的
+     .glass-pane / .glass-sub，页面只写了 className。守卫原来只数直接的 var()，
+     于是浅色档下暗岛拿到的是浅色玻璃底，配上岛内翻回的近白字，几乎读不出来。
+     守卫已连同这批一起收紧（themeSystem.test.ts：类名 → token 的消费关系）。 */
+  --glass-surface: rgba(30, 30, 36, 0.618);
+  --glass-surface-sub: rgba(38, 38, 46, 0.618);
+  --button-primary-bg-hover: #E08A6B;
+  --modal-overlay: rgba(0, 0, 0, 0.5);
+  --selection-icon-bg: rgba(217, 119, 87, 0.22);
+  --semantic-info-text: #93c5fd;
+  --shadow-card-hover: 0 6px 20px rgba(0, 0, 0, 0.45);
+  /* 骨架与唤醒幕同理：读它们的是 globals.css 的 .wake-veil / 骨架类，页面只写 className。
+     浅色档的取值是为纸面调的（幕是「变暗一下再回来」、骨架是深色打底），
+     照搬到暗岛上方向正好相反。 */
+  --skeleton-base: rgba(255, 255, 255, 0.055);
+  --skeleton-sheen: rgba(252, 248, 245, 0.085);
+  --wake-beam-core: rgba(252, 248, 245, 0.16);
+  --wake-beam-soft: rgba(252, 248, 245, 0.06);
+  /* 背景照片在暗岛里是可见的（globals.css 把浅色主题那条 display:none 在暗岛里放回来了），
+     那么压在它上面的罩与渐晕也必须是深色档的值——否则浅色主题下，
+     一张近黑的照片上盖着为纸面调的浅罩，两边都不成立。
+     这三个是上面那条守卫在放回背景之后立刻抓出来的，属于同一次修复的连带项。 */
+  --backdrop-scrim: 10, 10, 12;
+  --vignette-core: rgba(217, 119, 87, 0.055);
+  --vignette-edge: rgba(0, 0, 0, 0.34);
+  --nested-block-border: rgba(255, 255, 255, 0.09);
+  color-scheme: dark;
+  --bg-card: rgba(255, 255, 255, 0.08);
+  --bg-card-hover: rgba(255, 255, 255, 0.11);
+  --bg-input: rgba(255, 255, 255, 0.07);
+  --bg-input-hover: rgba(255, 255, 255, 0.10);
+  --bg-sunken: rgba(255, 255, 255, 0.07);
+  --bg-nested: rgba(255, 255, 255, 0.025);
+  --glass-bg-start: rgb(30, 30, 36);
+  --glass-bg-end: rgb(25, 25, 30);
+  --paper-lift-1: 0 1px 2px rgba(0, 0, 0, 0.20), 0 2px 8px -2px rgba(0, 0, 0, 0.22);
+  --paper-lift-2: 0 2px 6px -2px rgba(0, 0, 0, 0.26), 0 14px 32px -12px rgba(0, 0, 0, 0.46);
+  --paper-lift-3: 0 4px 12px -6px rgba(0, 0, 0, 0.28), 0 30px 64px -24px rgba(0, 0, 0, 0.62);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --border-faint: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --border-default: rgba(255, 255, 255, 0.18);
+  --border-hover: rgba(255, 255, 255, 0.24);
+  --text-primary: #f7f7fb;
+  --text-secondary: rgba(247, 247, 251, 0.88);
+  --text-muted: rgba(247, 247, 251, 0.76);
+  --text-disabled: rgba(247, 247, 251, 0.45);
+  --text-on-media: #f7f7fb;
+  --text-on-media-muted: rgba(247, 247, 251, 0.72);
+  --workflow-accent-text-lightness: 65%;
+  /*
+   * 语义前景也必须跟着翻回暗色档，否则「把写死的浅色前景改走 --accent-fg-*」
+   * 这条修法在钉死暗画布的页面上会反向翻车：浅色主题下 --accent-fg-success
+   * 是 #166534（深绿），压在这里的深底上又变成深字压深底。
+   * 缺了这一组，token 化只对普通页面成立、对 surface-tone-dark 页面是陷阱。
+   */
+  --accent-fg-success: #22c55e;
+  --accent-fg-error: #f87171;
+  --accent-fg-info: #60a5fa;
+  --accent-fg-warning: #fb923c;
+  --accent-fg-violet: #c4b5fd;
+  --accent-fg-violet-strong: #e9d5ff;
+  --accent-fg-blue: #93c5fd;
+  --accent-fg-amber: #fbbf24;
+  --accent-fg-danger: #f87171;
+  --accent-fg-emerald: #34d399;
+  /* 暗岛内 AI 资讯分类色翻回亮档（同上面 --accent-fg-* 的理由） */
+  --news-label-indigo-soft: #a5b4fc;
+  --news-label-green: #4ade80;
+  --news-label-rose: #fb7185;
+  --news-label-cyan: #22d3ee;
+  --news-label-amber: #fbbf24;
+  --news-label-indigo: #818cf8;
+  --news-label-gold: #f59e0b;
+  --news-label-emerald: #34d399;
+  --news-label-sky: #38bdf8;
+  --news-label-purple: #c084fc;
+  --news-label-pink: #f472b6;
+  --news-label-orange: #fb923c;
+  --news-label-slate: #94a3b8;
+  /*
+   * 表面族必须**整族**覆盖，缺一个就翻车。
+   * Codex 在 PR #1374 抓到：arena 的两个下拉用 var(--bg-elevated)，
+   * 而这块暗岛只把 --text-* 翻回近白、没翻 --bg-elevated ——
+   * 浅色档下就是近白字压 #E8E7E5 浅暖底，核心控件几乎不可读。
+   * 全仓有 6 个文件的暗岛内用到这一族，属同一个缺口。
+   * 判据：浅色档定义了的表面/文字类 token，这里必须都有对应项（见同文件末尾的守卫说明）。
+   */
+  --bg-base: #141418;
+  --bg-elevated: #1e1e24;
+  --bg-primary: #1E1F20;
+  --bg-secondary: rgba(255, 255, 255, 0.06);
+  --bg-tertiary: rgba(255, 255, 255, 0.10);
+  --border-focus: rgba(217, 119, 87, 0.55);
+  --border-primary: rgba(255, 255, 255, 0.12);
+  --border-secondary: rgba(255, 255, 255, 0.06);
+  --glass-bg: rgba(15, 23, 42, 0.55);
+  --glass-bg-strong: rgba(15, 23, 42, 0.72);
+  --glass-ring: rgba(255, 255, 255, 0.10);
+  --glass-shadow: 0 18px 54px rgba(0, 0, 0, 0.55);
+  --panel: linear-gradient(180deg, rgba(30, 30, 36, 0.92) 0%, rgba(30, 30, 36, 0.78) 100%);
+  --panel-solid: rgba(30, 30, 36, 0.92);
+  --accent-on-gold: #1a1a1a;
+  --fg-on-bright-fill: #0a0a0c;
+  /*
+   * 下面这批不是「表面族」，是**按真实消费**补的：凡两个主题取值不同、且被任何带
+   * surface-tone-dark 的文件消费的 token，暗岛都必须覆盖。
+   * 上一轮我按族名清单补（bg/panel/text/border/glass…），结果 --overlay-panel-solid
+   * 以 overlay 开头、不在清单里，UniverseGraphPage 的提示面板照样近白压近白
+   * （Codex 在 PR #1374 第二轮抓到）。族名清单是猜的，消费关系是真的。
+   */
+  --accent-gold: #D97757;
+  --accent-gold-2: #E8A87C;
+  --accent-primary: #D97757;
+  --accent-primary-rgb: 217, 119, 87;
+  --button-primary-bg: #D97757;
+  /* 岛内是亮陶土底，文字必须钉回深墨：否则浅色页里会继承页面的白字（3.1:1） */
+  --button-primary-fg: #241915;
+  --button-primary-shadow: 0 4px 16px -4px rgba(217, 119, 87, 0.42);
+  /*
+   * 次要 / 危险 / ghost 按钮的底色边框。漏了它们的后果在真机上是「模型设置」
+   * 变成一枚近白药丸、白字压白底，整颗按钮读不出来（2026-09-03 真视觉验收拍到）。
+   *
+   * 为什么单独说一句：浅色档里 --button-secondary-bg 写的是 var(--bg-card)，
+   * 而 --bg-card 暗岛**已经覆盖过**了——看着像会跟着变深。并不会：带 var() 的
+   * 自定义属性在**声明它的那个元素上**就完成替换，所以它拿的是 html 上那份浅色
+   * --bg-card，之后只是把结果继承下来。叶子 token 必须自己在岛里再写一遍。
+   *
+   * danger / ghost 是判据放宽之后一起点出来的兄弟，一次补齐——
+   * 不然又是「修了撞见的那一个，剩下的下次再撞」。
+   */
+  --button-secondary-bg: rgba(255, 255, 255, 0.05);
+  --button-secondary-bg-hover: rgba(255, 255, 255, 0.10);
+  --button-secondary-border: rgba(255, 255, 255, 0.10);
+  --button-danger-bg: rgba(239, 68, 68, 0.10);
+  --button-danger-bg-hover: rgba(239, 68, 68, 0.15);
+  --button-danger-border: rgba(239, 68, 68, 0.25);
+  --button-danger-fg: #fca5a5;
+  --button-ghost-bg-hover: rgba(255, 255, 255, 0.06);
+  --gold-gradient: linear-gradient(135deg, #F0C9A8 0%, #C8623A 45%, #E8A87C 100%);
+  --glass-edge: rgba(252, 248, 245, 0.13);
+  --hairline: rgba(255, 255, 255, 0.08);
+  --media-card-edge: rgba(247, 247, 251, 0.08);
+  --nested-block-bg: rgba(255, 255, 255, 0.05);
+  --overlay-panel-solid: rgba(24, 24, 30, 0.96);
+  --report-accent: var(--accent-primary);
+  --report-accent-border: rgba(var(--accent-primary-rgb), 0.32);
+  --report-accent-hover: var(--accent-gold-2);
+  --report-accent-soft: rgba(var(--accent-primary-rgb), 0.14);
+  --report-status-done: var(--semantic-success-text);
+  --report-status-done-border: var(--semantic-success-border);
+  --report-status-done-soft: var(--semantic-success-soft);
+  --report-status-going: var(--semantic-warning-text);
+  --report-status-going-border: var(--semantic-warning-border);
+  --report-status-going-soft: var(--semantic-warning-soft);
+  --report-status-idle: var(--semantic-neutral-text);
+  --report-status-idle-border: var(--semantic-neutral-border);
+  --report-status-idle-soft: var(--semantic-neutral-soft);
+  --selection-bg: rgba(217, 119, 87, 0.16);
+  --selection-border: rgba(217, 119, 87, 0.38);
+  --selection-checkbox-bg: rgba(255, 255, 255, 0.10);
+  --selection-text: #F0C9A8;
+  --semantic-danger-text: #fca5a5;
+  --semantic-indigo-text: #a5b4fc;
+  --semantic-neutral-border: rgba(148, 163, 184, 0.20);
+  --semantic-neutral-soft: rgba(148, 163, 184, 0.10);
+  --semantic-neutral-text: #cbd5e1;
+  --semantic-purple-border: rgba(168, 85, 247, 0.24);
+  --semantic-purple-text: #d8b4fe;
+  --semantic-success-border: rgba(34, 197, 94, 0.24);
+  --semantic-success-soft: rgba(34, 197, 94, 0.12);
+  --semantic-success-text: #86efac;
+  --semantic-warning-border: rgba(245, 158, 11, 0.24);
+  --semantic-warning-soft: rgba(245, 158, 11, 0.12);
+  --semantic-warning-text: #fcd34d;
+  /* 搜索命中的记号笔高亮：要像荧光笔一样一眼看得见，所以两档都用高明度黄 + 深色字，
+     不能走 --semantic-warning-soft（12% 透明度，深色底上几乎与正文同色） */
+  --highlight-mark-bg: #fde047;
+  --highlight-mark-fg: #1c1917;
+  --shadow-card: 0 2px 14px rgba(0, 0, 0, 0.35);
+  --shadow-card-sm: 0 2px 6px rgba(0, 0, 0, 0.20);
+  --shadow-glass-toast: 0 8px 32px rgba(0, 0, 0, 0.28);
+
+}
+
+html, body {
+  height: 100%;
+  width: 100%;
+  background: var(--bg-base);
+  color: var(--text-primary);
+}
+
+#root {
+  height: 100%;
+  width: 100%;
+}
+
+/*
+ * App 背景深度（2026-06-16）：在 AppShell 根容器铺一层流动柔光背景。
+ * 此前全站背景是接近纯黑的平底，液态玻璃背后没东西可折射 = 玻璃看着像没做。
+ * 这层中性白光在留白区与半透明面板/玻璃卡背后显现，让玻璃能"映照"出层次、产生深度；
+ * 内容卡片是实色表面，正文压在卡片上，对比度不受影响。缓慢漂移让它有生命感（尊重 reduce-motion）。
+ * 因为 AppShell <main> 是 transparent，这层背景能穿透到页面内容与玻璃卡背后。
+ */
+.app-aurora {
+  --app-paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='grain' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100' height='100' filter='url(%23grain)' opacity='.09'/%3E%3C/svg%3E");
+  background:
+    radial-gradient(62% 56% at 14% 12%, rgba(255, 255, 255, 0.18) 0%, transparent 60%),
+    radial-gradient(58% 52% at 86% 16%, rgba(248, 250, 252, 0.12) 0%, transparent 60%),
+    radial-gradient(64% 58% at 82% 88%, rgba(226, 232, 240, 0.10) 0%, transparent 62%),
+    radial-gradient(54% 50% at 18% 86%, rgba(203, 213, 225, 0.08) 0%, transparent 60%),
+    radial-gradient(85% 74% at 50% 50%, rgba(255, 255, 255, 0.08) 0%, transparent 74%),
+    var(--bg-base);
+  background-size: 180% 180%;
+  background-position: 0% 0%;
+  animation: app-aurora-drift 34s ease-in-out infinite alternate;
+}
+/* 暗色环境光和纸纹独立绘制，漂移时底纹固定，素色与玻璃材质共用。 */
+html:not([data-theme="light"]):not([data-entry-arriving]) .app-aurora::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--app-paper-grain) 0 0 / 100px 100px repeat;
+  opacity: 0.6;
+}
+[data-theme="light"] .app-aurora {
+  /* 纸纹只铺在工作区底层。噪点会把底色整体压暗，所以浅色档只留三分之一，页面才是白纸而不是旧纸。 */
+  --app-paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='grain' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100' height='100' filter='url(%23grain)' opacity='.014'/%3E%3C/svg%3E");
+  background-color: var(--bg-base);
+  background-image: var(--app-paper-grain);
+  background-size: 100px 100px;
+  background-repeat: repeat;
+  animation: none;
+}
+@keyframes app-aurora-drift {
+  0%   { background-position: 0% 0%; }
+  100% { background-position: 100% 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-aurora { animation: none; }
+}
+/* 性能模式:只停 aurora 漂移动画(重绘大头),不再抹掉渐变底色——
+   2026-07-17 起材质与性能解耦,玻璃材质+性能模式仍需可折射的静态底色,
+   素色材质的底色由 legacy.css 的 data-material 规则接管(Codex P2)。 */
+html[data-perf-mode="performance"] .app-aurora {
+  animation: none !important;
+}
+
+/* B 双栏审阅 · 正文之外的工具栏、讨论、页边、历史和悬浮菜单共用色板。 */
+:root,
+[data-theme="dark"] {
+  --review-b-paper: #17181b;
+  --review-b-panel: #1c1d21;
+  --review-b-field: #222429;
+  --review-b-ink: #ecedef;
+  --review-b-muted: #9296a0;
+  --review-b-line: rgb(255 255 255 / 8%);
+  --review-b-glass: rgb(23 24 27 / 72%);
+  --review-b-ui: Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --review-b-popover: #212327;
+  --review-b-popover-line: #48484f;
+  --review-b-popover-ink: #f4f4f5;
+  --review-b-popover-muted: #a6a6ad;
+  --review-b-popover-hover: #37373d;
+  --review-b-avatar-ink: #fff;
+  --review-b-history-hint: #f0a421;
+  --review-b-secondary: #bec1c7;
+  --review-b-line-strong: rgb(255 255 255 / .16);
+  --review-b-action: #86a8ff;
+  --review-b-on-action: #0b1430;
+  --review-b-ring: #f4c35c;
+  --review-b-selected: #2a261b;
+  --review-b-pin: #4b3a16;
+  --review-b-on-pin: #fbde9e;
+  --review-b-note: rgb(245 185 66 / .15);
+  --review-b-success: #5cc48d;
+  --review-b-error: #ff8a7a;
+  --review-b-error-bg: rgb(255 138 122 / .10);
+  --review-b-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 4px 14px rgb(0 0 0 / .32);
+  --review-b-history-line: rgb(255 255 255 / 8%);
+  --review-b-strong-line: rgb(255 255 255 / 15%);
+  --review-b-action-ink: #12182d;
+  --review-b-action-soft: rgb(134 168 255 / 14%);
+  --review-b-current-soft: rgb(92 196 141 / 14%);
+  --review-b-error-soft: rgb(255 138 122 / 12%);
+  --review-b-card: #212327;
+  --review-b-grip: rgb(255 255 255 / 16%);
+  --review-b-margin-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 14px rgb(0 0 0 / 32%);
+  --review-b-raised: 0 2px 8px rgb(0 0 0 / 45%), 0 16px 40px rgb(0 0 0 / 50%);
+}
+
+[data-theme="light"] {
+  --review-b-paper: #fff;
+  --review-b-panel: #FDFDFC;
+  --review-b-field: #fff;
+  --review-b-ink: #1b1c1f;
+  --review-b-muted: #676b73;
+  --review-b-line: rgb(24 26 31 / 9%);
+  --review-b-glass: rgb(255 255 255 / 74%);
+  --review-b-ui: Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --review-b-popover: #fff;
+  --review-b-popover-line: #d9dadc;
+  --review-b-popover-ink: #18191c;
+  --review-b-popover-muted: #626871;
+  --review-b-popover-hover: #f2f2f3;
+  --review-b-avatar-ink: #fff;
+  --review-b-history-hint: #f0a421;
+  --review-b-secondary: #45484e;
+  --review-b-line-strong: rgb(24 26 31 / .17);
+  --review-b-action: #2a5bd7;
+  --review-b-on-action: #fff;
+  --review-b-ring: #a06400;
+  --review-b-selected: #FEFEFB;
+  --review-b-pin: #fbe1a6;
+  --review-b-on-pin: #5a3a00;
+  --review-b-note: rgb(240 170 40 / .20);
+  --review-b-success: #1d7448;
+  --review-b-error: #b8321f;
+  --review-b-error-bg: rgb(184 50 31 / .08);
+  --review-b-shadow: 0 1px 2px rgb(20 22 26 / .06), 0 3px 12px rgb(20 22 26 / .07);
+  --review-b-history-line: rgb(0 0 0 / 8%);
+  --review-b-strong-line: rgb(0 0 0 / 15%);
+  --review-b-action-ink: #fff;
+  --review-b-action-soft: rgb(42 91 215 / 8%);
+  --review-b-current-soft: rgb(29 116 72 / 14%);
+  --review-b-error-soft: rgb(184 50 31 / 9%);
+  --review-b-card: #fff;
+  --review-b-grip: rgb(24 26 31 / 17%);
+  --review-b-margin-shadow: 0 1px 2px rgb(20 22 26 / 6%), 0 3px 12px rgb(20 22 26 / 7%);
+  --review-b-raised: 0 2px 6px rgb(20 22 26 / 8%), 0 14px 36px rgb(20 22 26 / 16%);
+}
+
+/* 生图等待态（GenDevelopLoader）的「跟随主题」档。
+   上面 --gen-wait-* 一族故意恒为暗色，因为视觉创作画布舞台被钉死成暗色。
+   但同一个组件也用在会翻浅色的普通页面上（文学创作的配图卡片与正文占位，
+   调用方传 tone="adaptive"），那里若沿用暗色档就是「纸面上浮一块黑砖」。
+   所以只在带 .gen-dev--adaptive 的实例上、浅色主题下覆盖这一族；画布上的实例不受影响。 */
+[data-theme="light"] .gen-dev--adaptive {
+  --gen-wait-veil: rgba(26, 26, 31, 0.03);
+  --gen-wait-surface: repeating-linear-gradient(45deg,
+    rgba(26, 26, 31, 0.035) 0 6px,
+    transparent 6px 13px);
+  --gen-wait-core: radial-gradient(58% 44% at 50% 52%, rgba(166, 75, 53, 0.08) 0%, rgba(217, 119, 87, 0.04) 45%, transparent 72%);
+  --gen-wait-develop: linear-gradient(108deg, transparent 0%, rgba(254, 254, 253, 0.05) 18%, rgba(254, 254, 253, 0.7) 50%, rgba(254, 254, 253, 0.05) 82%, transparent 100%);
+  --gen-wait-scrim: linear-gradient(to top, rgba(253, 252, 251, 0.94) 0%, rgba(253, 252, 251, 0.5) 55%, transparent 100%);
+  --gen-wait-text: var(--text-primary);
+  --gen-wait-text-dim: var(--text-secondary);
+  --gen-wait-dot: rgba(26, 26, 31, 0.28);
+  --gen-wait-progress: #A64B35;
+  --gen-wait-progress-halo: rgba(166, 75, 53, 0.16);
+  --gen-wait-progress-over: #b45309;
+  --gen-wait-head: #D97757;
+}
+
+/* 语音创作台：Figma 2:184 / 2:417 的双主题表面，限定于 speech-* 消费方。 */
+:root {
+  --speech-track: #454550;
+  --speech-header: #1e1e24;
+  --speech-panel: #19191f;
+  --speech-card: #202027;
+  --speech-input: #1e1e24;
+  --speech-border: #303039;
+  --speech-control-border: #393943;
+  --speech-text: #f7f7fb;
+  --speech-secondary: #c2c2cd;
+  --speech-muted: #a1a1af;
+  --speech-warm: #3d2b28;
+  --speech-warm-text: #edb29e;
+  --speech-accent: #d97757;
+  --speech-primary: #b0523a;
+  --speech-on-primary: #ffffff;
+  --speech-success: #9ed1b0;
+  --speech-success-bg: #294136;
+}
+:root[data-theme="light"] {
+  --speech-track: #D3D1CF;
+  --speech-header: #EFEEEC;
+  --speech-panel: #F9F8F7;
+  --speech-card: #FDFCFB;
+  --speech-input: #FEFDFC;
+  --speech-border: #D7D6D3;
+  --speech-control-border: #D3D1CF;
+  --speech-text: #0f172a;
+  --speech-secondary: #424a57;
+  --speech-muted: #65707c;
+  --speech-warm: #ECE9E7;
+  --speech-warm-text: #8e4630;
+  --speech-accent: #b0523a;
+  --speech-primary: #b0523a;
+  --speech-on-primary: #ffffff;
+  --speech-success: #365c43;
+  --speech-success-bg: #dbe6d7;
+}
+
+/* MAP writing design v14 · source SHA-256 recorded in writing-design-spec.json. */
+:root {
+  --writing-bg: #0C0E12;
+  --writing-sf: #14171D;
+  --writing-sf2: #1A1E25;
+  --writing-ln: #262B34;
+  --writing-ln2: #353B46;
+  --writing-ink: #E9ECF1;
+  --writing-ink2: #B3BAC6;
+  --writing-ink3: #8A93A1;
+  --writing-ac: #8EA0FF;
+  --writing-acs: #1E2550;
+  --writing-am: #E5A84B;
+  --writing-ams: #2E2414;
+  --writing-dg: #F97066;
+  --writing-dgs: #3A1A17;
+  --writing-ok: #5BBF8A;
+  --writing-oks: #14281E;
+}
+[data-theme="light"] {
+  --writing-bg: #EEF0F3;
+  --writing-sf: #FFFFFF;
+  --writing-sf2: #F7F8FA;
+  --writing-ln: #E2E5EA;
+  --writing-ln2: #CDD2DA;
+  --writing-ink: #14171C;
+  --writing-ink2: #4A5260;
+  --writing-ink3: #667080;
+  --writing-ac: #3046C5;
+  --writing-acs: #E8EBFA;
+  --writing-am: #8A5200;
+  --writing-ams: #FCF9F5;
+  --writing-dg: #B42318;
+  --writing-dgs: #FDECEA;
+  --writing-ok: #1E7046;
+  --writing-oks: #E4F3EA;
+}
+
+/* Media remains a dark viewing surface in both design themes. */
+:root {
+  --writing-on-accent: #0C0E12;
+  --writing-player-bg: #0F1218;
+  --writing-media-ink: #14171C;
+  --writing-media-accent: #3046C5;
+  --writing-media-muted: #667080;
+  --writing-media-border: #CDD2DA;
+  --writing-media-line: #E2E5EA;
+  --writing-media-focus: #E5A84B;
+  --writing-player-text: #E9ECF1;
+  --writing-media-paper: #F7F8FA;
+  --writing-caption-bg: rgba(0,0,0,.78);
+  --writing-player-overlay: rgba(15,18,24,.82);
+}
+[data-theme="light"] {
+  --writing-on-accent: #fff;
+  --writing-player-bg: #0F1218;
+  --writing-media-ink: #14171C;
+  --writing-media-accent: #3046C5;
+  --writing-media-muted: #667080;
+  --writing-media-border: #CDD2DA;
+  --writing-media-line: #E2E5EA;
+  --writing-media-focus: #E5A84B;
+  --writing-player-text: #E9ECF1;
+  --writing-media-paper: #F7F8FA;
+  --writing-caption-bg: rgba(0,0,0,.78);
+  --writing-player-overlay: rgba(15,18,24,.82);
+}
+
+/* Original Threads v14 stroke channels. */
+:root{--writing-thread-rgb:142,160,255}
+[data-theme="light"]{--writing-thread-rgb:48,70,197}
+/* Measured collection v14 fields not present in the writing artboards. */
+:root{--writing-hl:#4A3D12;--writing-scrim:rgba(0,0,0,.55);--writing-link-static:#3046C5;--writing-link-hover:#1F2F8F;--writing-collection-ok:#5FD39A;--writing-collection-oks:#12291D}
+[data-theme="light"]{--writing-hl:#FFF1B8;--writing-scrim:rgba(20,23,28,.32);--writing-link-static:#3046C5;--writing-link-hover:#1F2F8F;--writing-collection-ok:#1F7A4D;--writing-collection-oks:#E3F4EA}
+
+:root{--writing-caption-ink:#fff}
+
+:root{--writing-author-scrim:rgba(12,14,18,.45);--writing-sheet-shadow:0 -8px 30px rgba(0,0,0,.18)}
+
+/* Cinematic entry media palette. These are invariant scene colors, like an
+   artwork cover: fog-white authentication reveals the same night-blue scene
+   in both app skins. The expanded workbench follows the normal theme tokens. */
+:root {
+  --cinema-paper: #eff0f1;
+  --cinema-ink: #15171b;
+  --cinema-night: #02050a;
+  --cinema-light: #f0f5ff;
+  --cinema-accent: #71dce7;
+  --cinema-amber: #ff9b3d;
+  --cinema-glass: rgba(23, 37, 54, 0.60);
+  --cinema-border: rgba(185, 218, 250, 0.26);
+}
+
+/* 涌现。--emw-m0 到 m4 是材料的颜色，接手的页面也用，所以深浅各一组。
+   涌现页两种主题下都是深色，用的是系统的深色岛（.surface-tone-dark），底、字、边和按钮都跟系统深色一致；
+   这里只留涌现自己的颜色：材料色、行星和画面用的几样。 */
+:root, .surface-tone-dark { --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62; --emw-core: #ffc467; --emw-sky: #141418; }
+[data-theme='light'] { --emw-m0: #b02548; --emw-m1: #8a5600; --emw-m2: #0b6a5b; --emw-m3: #6a3cc0; --emw-m4: #a4450d; --emw-core: #8a5600; }
+
+:is(.emw, body[data-emw-night] [role='dialog']) {
+  --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62;
+  --emw-core: var(--accent-primary); --emw-sky: var(--bg-base); --emw-mini-mask: #141418a6; --emw-paper: #f7f7fb; --emw-ink: #000;
+}
+/* 推演五类各自的颜色：崩、推、攻、守、算。问题那一行和卡上的动效都用它 */
+:is(.emw, body[data-emw-night] [role='dialog']) { --emw-kind-break: #ff8a5c; --emw-kind-push: #74b8ff; --emw-kind-attack: #ff6474; --emw-kind-guard: #ebc56b; --emw-kind-weigh: #bc9dff; --emw-blast-core: #ffd778; --emw-blast: #ff8a3d; }
+[data-kind-tone='break'] { --kind: var(--emw-kind-break); } [data-kind-tone='push'] { --kind: var(--emw-kind-push); } [data-kind-tone='attack'] { --kind: var(--emw-kind-attack); }
+[data-kind-tone='guard'] { --kind: var(--emw-kind-guard); } [data-kind-tone='weigh'] { --kind: var(--emw-kind-weigh); }
+/* 五颗行星各自的光，和 FlatArt 里的画面对应 */
+[data-planet='0'] { --planet: #ff7c8c; } [data-planet='1'] { --planet: #ffbd57; } [data-planet='2'] { --planet: #4fd8b9; } [data-planet='3'] { --planet: #bb95ff; } [data-planet='4'] { --planet: #ff8b4a; }
+[data-planet='5'] { --planet: #c3d24e; } [data-planet='6'] { --planet: #ffab92; } [data-planet='7'] { --planet: #dc9a68; }
+.emw { --emw-planet-0: #ff7c8c; --emw-planet-1: #ffbd57; --emw-planet-2: #4fd8b9; --emw-planet-3: #bb95ff; --emw-planet-4: #ff8b4a; --emw-planet-5: #c3d24e; --emw-planet-6: #ffab92; --emw-planet-7: #dc9a68; }

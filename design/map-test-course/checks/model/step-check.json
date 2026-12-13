@@ -1,0 +1,8 @@
+{
+ "policy": "model-v1",
+ "id": "step-check",
+ "spec": "9bbc9cec3e81e43675dbac87111013f4428f70355f10e00a9673059de4a944a3",
+ "status": "missing",
+ "checkedAt": "2026-12-12T23:55:56.862Z",
+ "reason": "出稿时没有模型凭据（DESIGN_MODEL_URL、DESIGN_MODEL_KEY、DESIGN_MODEL）"
+}

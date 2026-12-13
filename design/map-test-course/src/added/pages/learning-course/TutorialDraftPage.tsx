@@ -58,7 +58,8 @@ export default function TutorialDraftPage() {
   const failedParts = (draft.lessons ?? []).flatMap(l => l.parts.filter(p => p.status === 'failed').map(p => ({ lesson: l, part: p })));
 
   return (
-    <div className="lc-root lc-scroll h-full" data-lc-ready={`draft-${draft.status}`}>
+    <div className="lc-root lc-shell h-full" data-lc-ready={`draft-${draft.status}`}>
+      <div className="lc-scroll lc-body">
       <div className="lc-stage">
         <div className="lc-col lc-hero" style={{ alignItems: 'center' }}>
           <div className="lc-hero-object" style={{ width: 240 }}>
@@ -187,6 +188,7 @@ export default function TutorialDraftPage() {
         )}
       </div>
 
+      </div>
       {draft.status === 'outline' && (
         <div className="lc-actionbar">
           <span className="t-s t-mute min-w-0 flex-1">{dirty ? '改动会先保存再生成' : `预计约 ${draft.formats.video ? '1–2 小时（视频耗时最长）' : '5 分钟'}，可以离开，回来接着看`}</span>
@@ -209,7 +211,6 @@ export default function TutorialDraftPage() {
           <Act tone="primary" onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(draft.courseId!)}`)} data-lc="open-published"><Check size={16} />在学习中心打开</Act>
         </div>
       )}
-      <div style={{ height: 24 }} />
     </div>
   );
 }

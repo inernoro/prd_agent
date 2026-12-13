@@ -26,11 +26,18 @@ for (const [rel, file] of pairs.sort((a, b) => a[0].localeCompare(b[0]))) {
   const tmp = path.join(dir, '.diff-base');
   writeFileSync(tmp, original ?? '');
   let d = '';
-  try { execFileSync('git', ['diff', '--no-index', '--no-color', original == null ? '/dev/null' : tmp, file], { encoding: 'utf8' }); }
+  const binary = /\.(webp|png|jpe?g|gif|pdf|webm)$/i.test(rel);
+  try { execFileSync('git', ['diff', '--no-index', '--no-color', ...(binary ? ['--binary'] : []), original == null ? '/dev/null' : tmp, file], { encoding: 'utf8', maxBuffer: 1 << 26 }); }
   catch (e) { d = e.stdout; }
   execFileSync('rm', ['-f', tmp]);
   if (!d) continue;
   const lines = d.split('\n');
+  /* 二进制（新增插画等）：保留 index 行与 GIT binary patch 原样，只改路径 */
+  if (binary) {
+    const at = lines.findIndex(l => l.startsWith('index '));
+    out += [`diff --git a/${rel} b/${rel}`, ...(original == null ? ['new file mode 100644'] : []), ...lines.slice(at)].join('\n').replace(/\n*$/, '\n\n');
+    continue;
+  }
   const body = lines.slice(lines.findIndex(l => l.startsWith('@@')));
   const header = original == null
     ? [`diff --git a/${rel} b/${rel}`, 'new file mode 100644', '--- /dev/null', `+++ b/${rel}`]

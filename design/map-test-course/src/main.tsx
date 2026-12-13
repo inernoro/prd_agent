@@ -9,12 +9,18 @@ import '@/styles/tailwind.css';
 import '@/styles/tokens.css';
 import '@/styles/globals.css';
 import AppShell from '@/layouts/AppShell';
+import { applyThemeToDOM } from '@/lib/themeApplier';
+import { DEFAULT_THEME_CONFIG } from '@/types/theme';
 import { useAuthStore } from '@/stores/authStore';
 import LearningCenterPage from '@/pages/learning-center/LearningCenterPage';
 import LearningCoursePage from '@/pages/learning-course/LearningCoursePage';
 import TutorialAgentPage from '@/pages/learning-course/TutorialAgentPage';
 import TutorialCreatePage from '@/pages/learning-course/TutorialCreatePage';
 import TutorialDraftPage from '@/pages/learning-course/TutorialDraftPage';
+
+/* 与正式入口一样先把默认主题挂到根元素：默认素色材质（data-material=solid）会停掉外壳背景的漂移动画，
+ * 不挂的话原型停在「玻璃」档，没有显卡的机器上停着不动也一直重绘。明暗仍由预览容器的 theme 参数决定。 */
+applyThemeToDOM(DEFAULT_THEME_CONFIG);
 
 /* 菜单目录与服务端 AdminMenuCatalog 的侧栏分组一致（prd-api/src/PrdAgent.Core/Security/AdminMenuCatalog.cs） */
 const menu = [

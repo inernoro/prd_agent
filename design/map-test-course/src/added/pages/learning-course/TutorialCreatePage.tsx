@@ -56,7 +56,8 @@ export default function TutorialCreatePage() {
   ];
 
   return (
-    <div className="lc-root lc-scroll h-full" style={{ ['--col' as string]: '1120px' }} data-lc-ready="agent-new">
+    <div className="lc-root lc-shell h-full" style={{ ['--col' as string]: '1120px' }} data-lc-ready="agent-new">
+      <div className="lc-scroll lc-body">
       <div className="lc-stage">
         <div className="lc-col lc-hero">
           <div className="min-w-0 flex-1">
@@ -156,11 +157,11 @@ export default function TutorialCreatePage() {
         </aside>
       </div>
 
+      </div>
       <div className="lc-actionbar">
         <span className="t-s min-w-0 flex-1" data-lc="create-hint">{error ? <span style={{ color: 'var(--fail)' }}>{error}。填好的内容都还在，可以再点一次。</span> : blocker ? <span className="t-mute">还差一步：{blocker}</span> : <span className="t-mute">大纲约 1 分钟拟好，你确认后才开始生成教材</span>}</span>
         <Act tone="primary" disabled={!!blocker || !!busy} onClick={() => void submit()} data-lc="start-outline">{busy === 'submit' ? <Busy /> : null}让智能体拟大纲<ArrowRight size={16} /></Act>
       </div>
-      <div style={{ height: 24 }} />
     </div>
   );
 }

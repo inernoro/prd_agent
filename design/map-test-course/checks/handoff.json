@@ -1,0 +1,101 @@
+{
+ "policy": "local-prototype-v1",
+ "status": "passed",
+ "binding": "75cfde190d1bd185325e7eb96fc32e4877427e0d11e305eec34fab83e358d4de",
+ "runAt": "2026-12-12T23:55:56.818Z",
+ "runner": "cds/src/services/design-handoff-browser.ts",
+ "cases": [
+  {
+   "caseId": "create-from-sample",
+   "status": "passed",
+   "ruleIds": [
+    "A-13",
+    "A-14"
+   ]
+  },
+  {
+   "caseId": "edit-outline-generate",
+   "status": "passed",
+   "ruleIds": [
+    "A-15"
+   ]
+  },
+  {
+   "caseId": "retry-failed-part",
+   "status": "passed",
+   "ruleIds": [
+    "A-17"
+   ]
+  },
+  {
+   "caseId": "preview-then-publish",
+   "status": "passed",
+   "ruleIds": [
+    "A-18"
+   ]
+  },
+  {
+   "caseId": "publish",
+   "status": "passed",
+   "ruleIds": [
+    "A-18"
+   ]
+  },
+  {
+   "caseId": "copy-to-agent",
+   "status": "passed",
+   "ruleIds": [
+    "A-26"
+   ]
+  },
+  {
+   "caseId": "mark-step-done",
+   "status": "passed",
+   "ruleIds": [
+    "A-27"
+   ]
+  },
+  {
+   "caseId": "paste-back-check",
+   "status": "passed",
+   "ruleIds": [
+    "A-28"
+   ]
+  },
+  {
+   "caseId": "watch-and-seek",
+   "status": "passed",
+   "ruleIds": [
+    "A-22"
+   ]
+  },
+  {
+   "caseId": "pdf-page-nav",
+   "status": "passed",
+   "ruleIds": [
+    "A-23"
+   ]
+  },
+  {
+   "caseId": "fill-once-carry",
+   "status": "passed",
+   "ruleIds": [
+    "A-39"
+   ]
+  },
+  {
+   "caseId": "explain-clip",
+   "status": "passed",
+   "ruleIds": [
+    "A-38"
+   ]
+  },
+  {
+   "caseId": "finish-lesson-next",
+   "status": "passed",
+   "ruleIds": [
+    "A-40"
+   ]
+  }
+ ]
+}
