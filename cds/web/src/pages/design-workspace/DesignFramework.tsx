@@ -199,6 +199,13 @@ function typeOf(material: DesignMaterial) {
     : [];
 }
 
+function tokenEntries(value: unknown): Array<[string, string | number]> {
+  return Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {}).filter(
+    (entry): entry is [string, string | number] =>
+      typeof entry[1] === 'string' || (typeof entry[1] === 'number' && Number.isFinite(entry[1])),
+  );
+}
+
 export function FrameworkPreview({ material }: { material: DesignMaterial }) {
   const colors = colorsOf(material);
   const sizes = typeOf(material);
@@ -4006,25 +4013,138 @@ function ProposalsAndHistoryView({
   );
 }
 
-/* 保留导出供稿件规范面板调用：优先从 material.tokens.profile 解析真实档案 */
+/* 保留导出供稿件规范面板（DesignRationale）调用：完整保留稿件自身令牌与原始材料，不混入无关默认框架模板 */
 export function DesignMaterialView({ material, tab }: { material: DesignMaterial; tab: DesignMaterialKey }) {
   const embedded = material.tokens?.profile as DesignFrameworkProfile | undefined;
-  const profile =
+  const validEmbedded =
     embedded && typeof embedded.id === 'string' && Array.isArray(embedded.componentSpecimens)
       ? embedded
-      : BUILTIN_FRAMEWORK_PROFILES['FW-CDS-UI'];
+      : undefined;
 
   if (tab === 'tokens') {
-    if (embedded) return <Artboard02DesignSpec profile={profile} />;
+    if (!material.tokens) return <p className="dw-placeholder">没有附加令牌。</p>;
+    const nonProfileEntries = Object.entries(material.tokens).filter(([key]) => key !== 'profile');
+    if (validEmbedded && nonProfileEntries.length === 0) {
+      return <Artboard02DesignSpec profile={validEmbedded} />;
+    }
     const colors = colorsOf(material);
     const typography = typeOf(material);
-    if (!colors.length && !typography.length && !material.tokens) {
-      return <p className="dw-placeholder">没有附加令牌。</p>;
-    }
-    return <Artboard02DesignSpec profile={profile} />;
+    const spacing = material.tokens.space ?? material.tokens.spacing;
+    const gaps: number[] = Array.isArray(spacing)
+      ? spacing.filter(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)
+      : [];
+    const radii = tokenEntries(material.tokens.radius ?? material.tokens.radii);
+    const fonts = tokenEntries(material.tokens.font);
+    const layout = tokenEntries(material.tokens.skeleton);
+    const hasStructuredDraftTokens = Boolean(
+      colors.length || typography.length || fonts.length || gaps.length || radii.length || layout.length,
+    );
+    return (
+      <div className="dw-material">
+        {!!colors.length && (
+          <section>
+            <h3>颜色</h3>
+            <div className="dw-token-grid">
+              {colors.map(color => (
+                <article className="dw-surface dw-token" key={color.name}>
+                  <div>
+                    <i style={{ backgroundColor: color.light }} />
+                    <i style={{ backgroundColor: color.dark }} />
+                  </div>
+                  <strong>{color.name}</strong>
+                  <small>{color.use}</small>
+                  <code>
+                    {color.light} / {color.dark}
+                  </code>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+        <div className="dw-token-properties">
+          {(!!typography.length || !!fonts.length) && (
+            <section>
+              <h3>字阶</h3>
+              <div className="dw-surface dw-token-list">
+                {typography.map(row => (
+                  <div key={row.use}>
+                    <small>{row.use}</small>
+                    <span style={{ fontSize: `${Number((Math.min(42, Math.max(12, row.size)) / 16).toFixed(4))}rem`, fontWeight: row.weight }}>
+                      成员与权限
+                    </span>
+                    <code>
+                      {row.size} / {row.weight}
+                    </code>
+                  </div>
+                ))}
+                {fonts.map(([name, value]) => (
+                  <div key={name}>
+                    <small>{name === 'sans' ? '正文' : name === 'mono' ? '等宽' : name}</small>
+                    <code>{value}</code>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+          {(!!gaps.length || !!radii.length) && (
+            <section>
+              <h3>间距与圆角</h3>
+              <div className="dw-surface dw-token-list">
+                {gaps.map((gap, index) => (
+                  <div className="dw-token-gap" key={`${gap}-${index}`}>
+                    <i style={{ width: `${Number((Math.min(120, gap * 2) / 16).toFixed(4))}rem` }} />
+                    <code>{gap}</code>
+                  </div>
+                ))}
+                {!!radii.length && (
+                  <div className="dw-token-radii">
+                    {radii.map(([name, value]) => (
+                      <span key={name}>
+                        <i
+                          style={{
+                            borderRadius:
+                              typeof value === 'number' ? `${Number((Math.max(0, value) / 16).toFixed(4))}rem` : value,
+                          }}
+                        />
+                        <small>
+                          {({ control: '控件', card: '卡片', gallery: '稿件' } as Record<string, string>)[name] ?? name} {value}
+                        </small>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+        {!!layout.length && (
+          <section>
+            <h3>页面骨架</h3>
+            <dl className="dw-surface dw-token-list">
+              {layout.map(([name, value]) => (
+                <div key={name}>
+                  <dt>{name === 'pageHeader' ? '页头' : name === 'scrollbarGutter' ? '滚动条留白' : name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        {!hasStructuredDraftTokens && nonProfileEntries.length > 0 && (
+          <dl className="dw-surface dw-token-list">
+            {nonProfileEntries.map(([name, value]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{describeDesignValue(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {validEmbedded && <Artboard02DesignSpec profile={validEmbedded} />}
+      </div>
+    );
   }
   if (tab === 'components') {
-    if (embedded) return <Artboard03Components profile={profile} />;
     const detail = material.components;
     if (typeof detail === 'string' && detail.trim()) {
       return (
@@ -4033,7 +4153,8 @@ export function DesignMaterialView({ material, tab }: { material: DesignMaterial
         </div>
       );
     }
-    return <Artboard03Components profile={profile} />;
+    if (validEmbedded) return <Artboard03Components profile={validEmbedded} />;
+    return <p className="dw-placeholder">没有附加{materialNames[tab]}。</p>;
   }
   if (tab === 'skeleton') {
     const detail = material.skeleton;
@@ -4055,7 +4176,24 @@ export function DesignMaterialView({ material, tab }: { material: DesignMaterial
         </section>
       );
     }
-    return <Artboard00Home profile={profile} />;
+    const layout = tokenEntries(material.tokens?.skeleton);
+    if (layout.length) {
+      return (
+        <section className="dw-surface dw-markdown">
+          <h3>页面骨架</h3>
+          <dl className="dw-token-list">
+            {layout.map(([name, value]) => (
+              <div key={name}>
+                <dt>{name === 'pageHeader' ? '页头' : name === 'scrollbarGutter' ? '滚动条留白' : name}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      );
+    }
+    if (validEmbedded) return <Artboard00Home profile={validEmbedded} />;
+    return <p className="dw-placeholder">没有附加{materialNames[tab]}。</p>;
   }
   const detail = material[tab];
   if (!detail) return <p className="dw-placeholder">没有附加{materialNames[tab]}。</p>;

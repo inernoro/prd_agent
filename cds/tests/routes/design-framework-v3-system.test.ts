@@ -21,6 +21,7 @@ import type { DesignWorkspace } from '../../src/shared/design-workspace.js';
 import {
   DesignFrameworkHub,
   DesignFrameworkView,
+  DesignMaterialView,
   FrameworkFullscreenCanvas,
   nextUnusedCustomBoardNo,
   runGuardedFrameworkCommand,
@@ -604,5 +605,33 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(detailSelectorHtml).toContain('FW-OVERLAY-CLEAN');
     expect(detailSelectorHtml).toContain('FW-RAW-OVERLAY');
     expect(detailSelectorHtml).not.toContain('<option value="FW-LLMGW">');
+
+    // 5. Shared DesignMaterialView (used by DesignRationale for drafts) preserves draft-specific tokens/materials without leaking CDS template
+    const draftMaterial = {
+      tokens: {
+        colors: [{ name: 'MapDraftAccent', light: '#0f766e', dark: '#2dd4bf', use: '稿件专属强调色' }],
+        typography: [{ use: '稿件主标题', size: 22, weight: 700 }],
+        spacing: [4, 8, 16, 24],
+        radii: { card: 14 },
+      },
+      components: '## DraftTimelineCard\n稿件专属时间轴卡片说明。',
+      rules: '### D-01 稿件局部约束\n保留稿件自身规则条目。',
+    };
+    const draftTokensHtml = renderToStaticMarkup(createElement(DesignMaterialView, { material: draftMaterial, tab: 'tokens' }));
+    expect(draftTokensHtml).toContain('MapDraftAccent');
+    expect(draftTokensHtml).toContain('稿件主标题');
+    expect(draftTokensHtml).toContain('间距与圆角');
+    expect(draftTokensHtml).not.toContain('CDS 公共界面框架');
+
+    const draftComponentsHtml = renderToStaticMarkup(
+      createElement(DesignMaterialView, { material: draftMaterial, tab: 'components' }),
+    );
+    expect(draftComponentsHtml).toContain('DraftTimelineCard');
+    expect(draftComponentsHtml).not.toContain('CDS 公共界面框架');
+
+    const emptySkeletonHtml = renderToStaticMarkup(
+      createElement(DesignMaterialView, { material: draftMaterial, tab: 'skeleton' }),
+    );
+    expect(emptySkeletonHtml).toContain('没有附加页面骨架');
   });
 });
