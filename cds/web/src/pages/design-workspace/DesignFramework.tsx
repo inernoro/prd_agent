@@ -4026,10 +4026,14 @@ function ProposalsAndHistoryView({
 
 /* 保留导出供稿件规范面板（DesignRationale）调用：完整保留稿件自身令牌与原始材料，不混入无关默认框架模板 */
 export function DesignMaterialView({ material, tab }: { material: DesignMaterial; tab: DesignMaterialKey }) {
-  const embedded = material.tokens?.profile as DesignFrameworkProfile | undefined;
+  const rawEmbedded = material.tokens?.profile;
   const validEmbedded =
-    embedded && typeof embedded.id === 'string' && Array.isArray(embedded.componentSpecimens)
-      ? embedded
+    rawEmbedded && typeof rawEmbedded === 'object' && !Array.isArray(rawEmbedded)
+      ? resolveFrameworkProfile({
+          id: typeof (rawEmbedded as Record<string, unknown>).id === 'string' ? ((rawEmbedded as Record<string, unknown>).id as string) : 'FW-CUSTOM',
+          projectId: 'draft',
+          versions: [{ version: 1, title: '规范档案', sourceCommit: '0'.repeat(40), at: '', by: '', material }],
+        })
       : undefined;
 
   if (tab === 'tokens') {

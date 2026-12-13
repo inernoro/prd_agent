@@ -686,5 +686,37 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(overlayHistoryHtml).toContain('FW-OVERLAY-CLEAN 专属色板扩充提议');
     expect(overlayHistoryHtml).toContain('补充框架提议队列 (1)');
     expect(overlayHistoryHtml).not.toContain('FW-RAW-OVERLAY 异构框架组件提议');
+
+    // 7. Partial nested profile objects (e.g. livePreview missing railItems, partial agentManifest/artboardBriefs) merge defaults safely without crashing SSR
+    const partialPub = await publishFramework('FW-PARTIAL-NESTED', 0, '局部嵌套档案合并框架', {
+      profile: {
+        id: 'FW-PARTIAL-NESTED',
+        displayTitle: '局部嵌套档案框架',
+        livePreview: { workspaceHeadline: '局部自定义预览主标题' },
+        agentManifest: { shellMarker: 'partial-custom-shell' },
+        charterSummary: { intent: '验证局部嵌套对象安全回退默认数组' },
+        artboardBriefs: { '00': { shortTitle: '局部首页简报' } },
+      },
+    });
+    expect(partialPub.status).toBe(201);
+    const wsPartial = await getWorkspace();
+    const partialFw = wsPartial.frameworks.find(f => f.id === 'FW-PARTIAL-NESTED')!;
+    const resolvedPartial = resolveFrameworkProfile(partialFw, partialFw.versions[0]);
+    expect(resolvedPartial.livePreview.workspaceHeadline).toBe('局部自定义预览主标题');
+    expect(resolvedPartial.livePreview.railItems.length).toBeGreaterThan(0);
+    expect(resolvedPartial.agentManifest.hardGates.length).toBeGreaterThan(0);
+    expect(resolvedPartial.charterSummary.problems.length).toBeGreaterThan(0);
+    expect(resolvedPartial.artboardBriefs['00'].shortTitle).toBe('局部首页简报');
+    expect(resolvedPartial.artboardBriefs['01'].definition.length).toBeGreaterThan(0);
+
+    const partialCanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-PARTIAL-NESTED&mode=canvas`] },
+        createElement(FrameworkFullscreenCanvas, { workspace: wsPartial }),
+      ),
+    );
+    expect(partialCanvasHtml).toContain('局部自定义预览主标题');
+    expect(partialCanvasHtml).toContain('局部首页简报');
   });
 });

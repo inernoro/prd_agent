@@ -844,31 +844,205 @@ function applyMaterialOverlays(
   };
 }
 
+function asObj(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+}
+
+function asArr<T>(value: unknown, fallback: T[]): T[] {
+  return Array.isArray(value) ? (value as T[]) : fallback;
+}
+
+function asNonEmptyArr<T>(value: unknown, fallback: T[]): T[] {
+  return Array.isArray(value) && value.length > 0 ? (value as T[]) : fallback;
+}
+
+function asStr(value: unknown, fallback: string): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
 function normalizeStoredProfile(raw: Record<string, unknown>, fallback: DesignFrameworkProfile): DesignFrameworkProfile {
+  const rawPalettes = asObj(raw.palettes);
   const primaryColors = Array.isArray(raw.primaryColors)
     ? (raw.primaryColors as ColorSwatchSpec[])
-    : Array.isArray((raw.palettes as Record<string, unknown> | undefined)?.primary)
-      ? ((raw.palettes as Record<string, ColorSwatchSpec[]>).primary)
+    : Array.isArray(rawPalettes?.primary)
+      ? (rawPalettes.primary as ColorSwatchSpec[])
       : fallback.primaryColors;
   const neutralColors = Array.isArray(raw.neutralColors)
     ? (raw.neutralColors as ColorSwatchSpec[])
-    : Array.isArray((raw.palettes as Record<string, unknown> | undefined)?.neutral)
-      ? ((raw.palettes as Record<string, ColorSwatchSpec[]>).neutral)
+    : Array.isArray(rawPalettes?.neutral)
+      ? (rawPalettes.neutral as ColorSwatchSpec[])
       : fallback.neutralColors;
   const semanticColors = Array.isArray(raw.semanticColors)
     ? (raw.semanticColors as ColorSwatchSpec[])
-    : Array.isArray((raw.palettes as Record<string, unknown> | undefined)?.semantic)
-      ? ((raw.palettes as Record<string, ColorSwatchSpec[]>).semantic)
+    : Array.isArray(rawPalettes?.semantic)
+      ? (rawPalettes.semantic as ColorSwatchSpec[])
       : fallback.semanticColors;
   const specialColors = Array.isArray(raw.specialColors)
     ? (raw.specialColors as ColorSwatchSpec[])
-    : Array.isArray((raw.palettes as Record<string, unknown> | undefined)?.dedicated)
-      ? ((raw.palettes as Record<string, ColorSwatchSpec[]>).dedicated)
+    : Array.isArray(rawPalettes?.dedicated)
+      ? (rawPalettes.dedicated as ColorSwatchSpec[])
       : fallback.specialColors;
+
+  const rawLive = asObj(raw.livePreview);
+  const livePreview: SimulatedLivePreviewSpec = {
+    ...fallback.livePreview,
+    ...(rawLive as Partial<SimulatedLivePreviewSpec>),
+    railItems: asArr(rawLive?.railItems, fallback.livePreview.railItems),
+    topBarPills: asArr(rawLive?.topBarPills, fallback.livePreview.topBarPills),
+    workspaceRows: asArr(rawLive?.workspaceRows, fallback.livePreview.workspaceRows),
+    screenshots:
+      rawLive && 'screenshots' in rawLive
+        ? Array.isArray(rawLive.screenshots)
+          ? (rawLive.screenshots as LiveSystemShot[])
+          : undefined
+        : fallback.livePreview.screenshots,
+  };
+
+  const rawManifest = asObj(raw.agentManifest);
+  const agentManifest: AgentFrameworkManifest = {
+    ...fallback.agentManifest,
+    ...(rawManifest as Partial<AgentFrameworkManifest>),
+    hardGates: asArr(rawManifest?.hardGates, fallback.agentManifest.hardGates),
+    ...(Array.isArray(rawManifest?.customRules)
+      ? { customRules: rawManifest.customRules as string[] }
+      : fallback.agentManifest.customRules
+        ? { customRules: fallback.agentManifest.customRules }
+        : {}),
+  };
+
+  const rawCharter = asObj(raw.charterSummary);
+  const charterSummary = {
+    ...fallback.charterSummary,
+    ...(rawCharter as Partial<DesignFrameworkProfile['charterSummary']>),
+    intent: asStr(rawCharter?.intent, fallback.charterSummary.intent),
+    owner: asStr(rawCharter?.owner, fallback.charterSummary.owner),
+    scopeText: asStr(rawCharter?.scopeText, fallback.charterSummary.scopeText),
+    problems: asArr(rawCharter?.problems, fallback.charterSummary.problems),
+    nonGoals: asArr(rawCharter?.nonGoals, fallback.charterSummary.nonGoals),
+  };
+
+  const rawBriefs = asObj(raw.artboardBriefs);
+  const mergeBrief = (no: '00' | '01' | '02' | '03' | '04'): ArtboardStickyBrief => {
+    const item = asObj(rawBriefs?.[no]);
+    const baseBrief = fallback.artboardBriefs[no];
+    return {
+      no,
+      shortTitle: asStr(item?.shortTitle, baseBrief.shortTitle),
+      definition: asStr(item?.definition, baseBrief.definition),
+      howTo: asStr(item?.howTo, baseBrief.howTo),
+      costOfViolation: asStr(item?.costOfViolation, baseBrief.costOfViolation),
+    };
+  };
+  const artboardBriefs: DesignFrameworkProfile['artboardBriefs'] = {
+    '00': mergeBrief('00'),
+    '01': mergeBrief('01'),
+    '02': mergeBrief('02'),
+    '03': mergeBrief('03'),
+    '04': mergeBrief('04'),
+  };
+
+  const rawCustomPerm = asObj(raw.customPermission);
+  const customPermission: CustomPermissionSpec | undefined = rawCustomPerm
+    ? {
+        allowCustomBoards:
+          typeof rawCustomPerm.allowCustomBoards === 'boolean'
+            ? rawCustomPerm.allowCustomBoards
+            : (fallback.customPermission?.allowCustomBoards ?? true),
+        allowSectionExemption:
+          typeof rawCustomPerm.allowSectionExemption === 'boolean'
+            ? rawCustomPerm.allowSectionExemption
+            : (fallback.customPermission?.allowSectionExemption ?? true),
+        ...(typeof rawCustomPerm.customScopeNote === 'string'
+          ? { customScopeNote: rawCustomPerm.customScopeNote }
+          : fallback.customPermission?.customScopeNote
+            ? { customScopeNote: fallback.customPermission.customScopeNote }
+            : {}),
+      }
+    : fallback.customPermission;
+
+  const rawArchZones = asArr<ArchColumnItem>(raw.archZones, fallback.archZones).map(zone => ({
+    ...zone,
+    items: Array.isArray(zone?.items) ? zone.items : [],
+  }));
+
+  const rawCustomBoards = Array.isArray(raw.customBoards)
+    ? (raw.customBoards as CustomFrameworkBoard[])
+        .filter(board => Boolean(board && typeof board === 'object'))
+        .map(board => {
+          const brief = asObj(board.brief);
+          return {
+            ...board,
+            no: asStr(board.no, '05'),
+            shortTitle: asStr(board.shortTitle, '扩展画板'),
+            brief: {
+              definition: asStr(brief?.definition, ''),
+              howTo: asStr(brief?.howTo, ''),
+              costOfViolation: asStr(brief?.costOfViolation, ''),
+            },
+            sections: Array.isArray(board.sections) ? board.sections : [],
+          };
+        })
+    : fallback.customBoards;
+
+  const rawDisabled = asObj(raw.disabledSections);
+  const disabledSections =
+    raw.disabledSections !== undefined
+      ? rawDisabled
+        ? Object.fromEntries(
+            Object.entries(rawDisabled).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+          )
+        : undefined
+      : fallback.disabledSections;
 
   return {
     ...fallback,
     ...(raw as Partial<DesignFrameworkProfile>),
+    id: asStr(raw.id, fallback.id),
+    systemName: asStr(raw.systemName, fallback.systemName),
+    displayTitle: asStr(raw.displayTitle, fallback.displayTitle),
+    canvasHeroTitle: asStr(raw.canvasHeroTitle, fallback.canvasHeroTitle),
+    canvasHeroThesis: asStr(raw.canvasHeroThesis, fallback.canvasHeroThesis),
+    humanRecognitionOneLiner: asStr(raw.humanRecognitionOneLiner, fallback.humanRecognitionOneLiner),
+    aestheticKeywords: asArr(raw.aestheticKeywords, fallback.aestheticKeywords),
+    eyebrow00: asStr(raw.eyebrow00, fallback.eyebrow00),
+    eyebrow01: asStr(raw.eyebrow01, fallback.eyebrow01),
+    eyebrow02: asStr(raw.eyebrow02, fallback.eyebrow02),
+    eyebrow03: asStr(raw.eyebrow03, fallback.eyebrow03),
+    eyebrow04: asStr(raw.eyebrow04, fallback.eyebrow04),
+    subtitle: asStr(raw.subtitle, fallback.subtitle),
+    targetEnv: asStr(raw.targetEnv, fallback.targetEnv),
+    summary00: asStr(raw.summary00, fallback.summary00),
+    summary01: asStr(raw.summary01, fallback.summary01),
+    summary03: asStr(raw.summary03, fallback.summary03),
+    summary04: asStr(raw.summary04, fallback.summary04),
+    pillarsReady:
+      Array.isArray(raw.pillarsReady) && raw.pillarsReady.length === 5
+        ? (raw.pillarsReady as [boolean, boolean, boolean, boolean, boolean])
+        : fallback.pillarsReady,
+    livePreview,
+    shellConventions: asArr(raw.shellConventions, fallback.shellConventions),
+    agentManifest,
+    charterSummary,
+    artboardBriefs,
+    principles: asArr(raw.principles, fallback.principles),
+    flowTitle: asStr(raw.flowTitle, fallback.flowTitle),
+    flowSteps: asArr(raw.flowSteps, fallback.flowSteps),
+    archZones: rawArchZones,
+    archFootnote: asStr(raw.archFootnote, fallback.archFootnote),
+    adjustmentsTitle: asStr(raw.adjustmentsTitle, fallback.adjustmentsTitle),
+    adjustments: asArr(raw.adjustments, fallback.adjustments),
+    adjustmentsFootnote: asStr(raw.adjustmentsFootnote, fallback.adjustmentsFootnote),
+    terms: asArr(raw.terms, fallback.terms),
+    readability: asArr(raw.readability, fallback.readability),
+    workbenchTitle: asStr(raw.workbenchTitle, fallback.workbenchTitle),
+    workbenchSubtitle: asStr(raw.workbenchSubtitle, fallback.workbenchSubtitle),
+    workbenchEntries: asArr(raw.workbenchEntries, fallback.workbenchEntries),
+    reminders: asArr(raw.reminders, fallback.reminders),
+    conventionsTitle: asStr(raw.conventionsTitle, fallback.conventionsTitle),
+    conventions: asArr(raw.conventions, fallback.conventions),
+    specialModeTitle: asStr(raw.specialModeTitle, fallback.specialModeTitle),
+    specialModeSubtitle: asStr(raw.specialModeSubtitle, fallback.specialModeSubtitle),
+    specialModeRows: asArr(raw.specialModeRows, fallback.specialModeRows),
     primaryColors,
     neutralColors,
     semanticColors,
@@ -879,13 +1053,24 @@ function normalizeStoredProfile(raw: Record<string, unknown>, fallback: DesignFr
       semantic: semanticColors,
       dedicated: specialColors,
     },
-    componentSpecimens: Array.isArray(raw.componentSpecimens) && raw.componentSpecimens.length
-      ? (raw.componentSpecimens as ComponentSpecimenSpec[])
-      : fallback.componentSpecimens,
-    stateSpecimens: Array.isArray(raw.stateSpecimens) && raw.stateSpecimens.length
-      ? (raw.stateSpecimens as StateSpecimenSpec[])
-      : fallback.stateSpecimens,
-    iconSetNote: typeof raw.iconSetNote === 'string' ? raw.iconSetNote : fallback.iconSetNote,
+    statusTableTitle: asStr(raw.statusTableTitle, fallback.statusTableTitle),
+    statusMappings: asArr(raw.statusMappings, fallback.statusMappings),
+    statusNote: asStr(raw.statusNote, fallback.statusNote),
+    brandNote: asStr(raw.brandNote, fallback.brandNote),
+    typeScale: asArr(raw.typeScale, fallback.typeScale),
+    typeFootnote: asStr(raw.typeFootnote, fallback.typeFootnote),
+    spacingScale: asArr(raw.spacingScale, fallback.spacingScale),
+    spacingRule: asStr(raw.spacingRule, fallback.spacingRule),
+    radii: asArr(raw.radii, fallback.radii),
+    elevations: asArr(raw.elevations, fallback.elevations),
+    iconSetNote: asStr(raw.iconSetNote, fallback.iconSetNote),
+    codeMapTitle: asStr(raw.codeMapTitle, fallback.codeMapTitle),
+    codeMappings: asArr(raw.codeMappings, fallback.codeMappings),
+    componentSpecimens: asNonEmptyArr(raw.componentSpecimens, fallback.componentSpecimens),
+    stateSpecimens: asNonEmptyArr(raw.stateSpecimens, fallback.stateSpecimens),
+    customPermission,
+    disabledSections,
+    customBoards: rawCustomBoards,
   };
 }
 
