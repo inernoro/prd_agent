@@ -2623,14 +2623,14 @@ function StateSpecimenViewport({ state }: { state: StateSpecimenSpec }) {
   if (state.kind === 'loading') {
     return (
       <div className="fw2-phone-viewport" style={{ padding: '0.75rem', gap: '0.5625rem' }}>
-        <div className="fw2-skel-card">
-          <span className="fw2-skel-line" style={{ width: '62%' }} />
-          <span className="fw2-skel-line" style={{ width: '40%' }} />
-          <span className="fw2-skel-line" style={{ width: '82%' }} />
+        <div className="fw2-skel-card" aria-busy="true">
+          <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '62%' }} />
+          <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '40%' }} />
+          <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '82%' }} />
         </div>
-        <div className="fw2-skel-card">
-          <span className="fw2-skel-line" style={{ width: '54%' }} />
-          <span className="fw2-skel-line" style={{ width: '75%' }} />
+        <div className="fw2-skel-card" aria-busy="true">
+          <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '54%' }} />
+          <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '75%' }} />
         </div>
         <div className="dw-muted" style={{ textAlign: 'center', fontSize: '0.75rem', marginTop: 'auto' }}>
           {state.headline}
