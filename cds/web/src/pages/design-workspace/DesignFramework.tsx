@@ -727,6 +727,23 @@ function MetaGovernanceDialog({
 /* ============================================================================
  * 特殊框架自定义权限弹窗：在线追加/编辑 05+ 专属扩展画板 & 豁免不适用的标准小节
  * ============================================================================ */
+const DEFAULT_WORKBENCH_EXEMPT_REASON =
+  '本特殊框架采用自由画布/单列终端承载，豁免常规桌面多区块工作台入口表。';
+
+export function nextUnusedCustomBoardNo(existingBoards: readonly Pick<CustomFrameworkBoard, 'no'>[]): string {
+  const used = new Set(
+    existingBoards
+      .map(item => Number.parseInt(item.no, 10))
+      .filter(num => Number.isFinite(num) && num >= 5),
+  );
+  let candidate = used.size ? Math.max(...used) + 1 : 5;
+  if (candidate > 99) {
+    candidate = 5;
+    while (used.has(candidate) && candidate < 99) candidate += 1;
+  }
+  return String(candidate).padStart(2, '0');
+}
+
 function CustomBoardEditorDialog({
   open,
   frameworkId,
@@ -742,7 +759,7 @@ function CustomBoardEditorDialog({
   onSave: (payload: { board?: CustomFrameworkBoard; disabledSections?: Record<string, string> }) => Promise<boolean> | boolean;
   onClose: () => void;
 }) {
-  const nextNo = String(5 + existingBoards.length).padStart(2, '0');
+  const nextNo = nextUnusedCustomBoardNo(existingBoards);
   const [boardNo, setBoardNo] = useState(nextNo);
   const [shortTitle, setShortTitle] = useState('专属领域协议');
   const [definition, setDefinition] = useState('承载常规五画板未涵盖的特殊硬件交互、自由画布手势或专有业务协议。');
@@ -756,28 +773,34 @@ function CustomBoardEditorDialog({
   const card2Body = '即使豁免常规表格布局，文字对比度与双主题令牌仍须 100% 遵循系统底线。';
   const [exemptDesktopTable, setExemptDesktopTable] = useState(Boolean(disabledSections?.['01.workbench']));
   const [exemptReason, setExemptReason] = useState(
-    disabledSections?.['01.workbench'] ?? '本特殊框架采用自由画布/单列终端承载，豁免常规桌面多区块工作台入口表。',
+    disabledSections?.['01.workbench'] ?? DEFAULT_WORKBENCH_EXEMPT_REASON,
   );
 
   useEffect(() => {
-    if (open) {
-      setBoardNo(String(5 + existingBoards.length).padStart(2, '0'));
-    }
-  }, [open, existingBoards.length]);
+    if (!open) return;
+    setBoardNo(nextUnusedCustomBoardNo(existingBoards));
+    setExemptDesktopTable(Boolean(disabledSections?.['01.workbench']));
+    setExemptReason(disabledSections?.['01.workbench'] ?? DEFAULT_WORKBENCH_EXEMPT_REASON);
+  }, [open, frameworkId, existingBoards, disabledSections]);
 
   if (!open) return null;
 
   const handleSubmit = async () => {
     if (!shortTitle.trim()) return;
+    const trimmedNo = boardNo.trim();
+    const resolvedNo =
+      /^\d+$/.test(trimmedNo) && Number(trimmedNo) >= 5 && Number(trimmedNo) <= 99
+        ? trimmedNo.padStart(2, '0')
+        : nextNo;
     const section: CustomFrameworkSection =
       sectionKind === 'code'
         ? {
-            id: `sec-${boardNo}-code`,
+            id: `sec-${resolvedNo}-code`,
             kind: 'code',
             title: sectionTitle.trim() || shortTitle.trim(),
             codeLanguage: 'json',
             codeSample: JSON.stringify(
-              { frameworkId, customBoard: boardNo, mode: 'special-extension', themeTokenDriven: true },
+              { frameworkId, customBoard: resolvedNo, mode: 'special-extension', themeTokenDriven: true },
               null,
               2,
             ),
@@ -785,7 +808,7 @@ function CustomBoardEditorDialog({
           }
         : sectionKind === 'kv'
           ? {
-              id: `sec-${boardNo}-kv`,
+              id: `sec-${resolvedNo}-kv`,
               kind: 'kv',
               title: sectionTitle.trim() || shortTitle.trim(),
               items: [
@@ -795,27 +818,27 @@ function CustomBoardEditorDialog({
             }
           : sectionKind === 'sandbox'
             ? {
-                id: `sec-${boardNo}-sandbox`,
+                id: `sec-${resolvedNo}-sandbox`,
                 kind: 'sandbox',
                 title: sectionTitle.trim() || shortTitle.trim(),
                 sandboxPrompt: card1Body.trim(),
                 ruleNote: card2Body.trim(),
               }
             : {
-                id: `sec-${boardNo}-cards`,
+                id: `sec-${resolvedNo}-cards`,
                 kind: 'cards',
                 title: sectionTitle.trim() || shortTitle.trim(),
                 cards: [
-                  { badge: `${boardNo}.1`, title: card1Title.trim(), body: card1Body.trim(), rule: '特殊框架硬约束' },
-                  { badge: `${boardNo}.2`, title: card2Title.trim(), body: card2Body.trim(), rule: '双主题根令牌对齐' },
+                  { badge: `${resolvedNo}.1`, title: card1Title.trim(), body: card1Body.trim(), rule: '特殊框架硬约束' },
+                  { badge: `${resolvedNo}.2`, title: card2Title.trim(), body: card2Body.trim(), rule: '双主题根令牌对齐' },
                 ],
               };
 
     const board: CustomFrameworkBoard = {
-      no: /^\d+$/.test(boardNo.trim()) && Number(boardNo.trim()) >= 5 ? boardNo.trim().padStart(2, '0') : nextNo,
+      no: resolvedNo,
       shortTitle: shortTitle.trim(),
       eyebrow: `${frameworkId} · 特殊框架自定义权限扩展画板`,
-      headline: `${boardNo.trim().padStart(2, '0')} · ${shortTitle.trim()}`,
+      headline: `${resolvedNo} · ${shortTitle.trim()}`,
       lead: definition.trim(),
       brief: {
         definition: definition.trim(),
@@ -2864,6 +2887,10 @@ export function FrameworkFullscreenCanvas({
   };
 
   const exitCanvas = () => {
+    if (workspace && !currentFw) {
+      navigate(`/design?project=${encodeURIComponent(projectId)}&view=frameworks`);
+      return;
+    }
     navigate(`/design?project=${encodeURIComponent(projectId)}&framework=${encodeURIComponent(profile.id)}&tab=overview`);
   };
 
@@ -4103,27 +4130,29 @@ export function DesignFrameworkView({
     const map = new Map<string, Framework>();
     for (const fw of workspace?.frameworks ?? []) map.set(fw.id, fw);
     map.set(framework.id, framework);
-    for (const [id, builtin] of Object.entries(BUILTIN_FRAMEWORK_PROFILES)) {
-      if (!map.has(id)) {
-        map.set(id, {
-          id,
-          projectId: framework.projectId,
-          versions: [
-            {
-              version: builtin.agentManifest.version,
-              title: builtin.displayTitle,
-              sourceCommit: '1f5abd00c5f371eed56dbd1fc3a0e9c17b581f8d',
-              at: '2026-12-13T02:00:00.000Z',
-              by: 'CDS 平台',
-              material: {},
-              adoption: { at: '2026-12-13T02:05:00.000Z', by: 'CDS 平台' },
-            },
-          ],
-        });
+    if (!workspace) {
+      for (const [id, builtin] of Object.entries(BUILTIN_FRAMEWORK_PROFILES)) {
+        if (!map.has(id)) {
+          map.set(id, {
+            id,
+            projectId: framework.projectId,
+            versions: [
+              {
+                version: builtin.agentManifest.version,
+                title: builtin.displayTitle,
+                sourceCommit: '1f5abd00c5f371eed56dbd1fc3a0e9c17b581f8d',
+                at: '2026-12-13T02:00:00.000Z',
+                by: 'CDS 平台',
+                material: {},
+                adoption: null,
+              },
+            ],
+          });
+        }
       }
     }
     return [...map.values()];
-  }, [workspace?.frameworks, framework]);
+  }, [workspace, framework]);
 
   const latest = framework.versions.at(-1)!;
   const current = revision ?? latest;

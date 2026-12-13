@@ -22,6 +22,7 @@ import {
   DesignFrameworkHub,
   DesignFrameworkView,
   FrameworkFullscreenCanvas,
+  nextUnusedCustomBoardNo,
   runGuardedFrameworkCommand,
 } from '../../web/src/pages/design-workspace/DesignFramework.js';
 
@@ -581,5 +582,27 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
       await runGuardedFrameworkCommand(async () => true, writableWs, 'framework.governance.bind', { id: 'b1' }),
     ).toBe(true);
     expect(await runGuardedFrameworkCommand(undefined, undefined, 'framework.governance.bind', { id: 'b1' })).toBe(true);
+
+    // 3. Unused custom board number allocation after gaps (e.g., 05 deleted while 06 survives -> allocates 07, never 06)
+    expect(nextUnusedCustomBoardNo([])).toBe('05');
+    expect(nextUnusedCustomBoardNo([{ no: '06' }])).toBe('07');
+    expect(nextUnusedCustomBoardNo([{ no: '05' }, { no: '08' }])).toBe('09');
+
+    // 4. Detail page selector only offers registered frameworks in workspace.frameworks (no broken unregistered built-in options)
+    const detailSelectorHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-OVERLAY-CLEAN&tab=overview`] },
+        createElement(DesignFrameworkView, {
+          framework: fwV2,
+          tab: 'overview',
+          onTab: () => {},
+          workspace: wsRawV2,
+        }),
+      ),
+    );
+    expect(detailSelectorHtml).toContain('FW-OVERLAY-CLEAN');
+    expect(detailSelectorHtml).toContain('FW-RAW-OVERLAY');
+    expect(detailSelectorHtml).not.toContain('<option value="FW-LLMGW">');
   });
 });
