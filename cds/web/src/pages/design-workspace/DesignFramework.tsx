@@ -305,69 +305,91 @@ function hasRawMaterialWithoutProfile(revision?: FrameworkRevision): boolean {
   );
 }
 
-function deriveLiveProjectBindings(
+export function deriveLiveProjectBindings(
   workspace: DesignWorkspace | undefined,
   savedBindings: readonly ModuleGovernanceBinding[],
   activeTier: GovernanceTierId,
 ): ModuleGovernanceBinding[] {
-  const byId = new Map<string, ModuleGovernanceBinding>();
-  for (const row of savedBindings) byId.set(row.id, row);
-  if (!workspace) return [...byId.values()];
+  if (!workspace) return [...savedBindings];
+
+  const savedById = new Map<string, ModuleGovernanceBinding>();
+  const savedByDesignId = new Map<string, ModuleGovernanceBinding>();
+  for (const row of savedBindings) {
+    savedById.set(row.id, row);
+    if (row.designId) savedByDesignId.set(row.designId, row);
+  }
+  const consumedIds = new Set<string>();
+  const result: ModuleGovernanceBinding[] = [];
 
   const tierMeta = GOVERNANCE_TIERS.find(item => item.id === activeTier) ?? GOVERNANCE_TIERS[2];
   for (const sys of workspace.systems ?? []) {
     for (const mod of sys.modules ?? []) {
       const fwId = mod.framework ?? sys.framework;
-      if (!fwId) continue;
       const id = `bind-mod-${sys.id}-${mod.id}`;
-      if (byId.has(id)) continue;
+      const saved = savedById.get(id);
+      if (saved) consumedIds.add(saved.id);
+      if (!fwId) continue;
       const fw = workspace.frameworks.find(f => f.id === fwId);
       const fwVer = adoptedFrameworkVersion(fw) ?? fw?.versions.at(-1)?.version ?? 1;
-      byId.set(id, {
+      const tier = saved?.tier ?? activeTier;
+      result.push({
         id,
         targetType: '模块',
         systemLabel: sys.name,
         moduleName: `${sys.name} / ${mod.name}`,
         title: mod.note ?? `${mod.name} 模块默认框架绑定`,
         versionLabel: `默认 v${fwVer}`,
-        tier: activeTier,
+        tier,
         primaryFramework: fwId,
         primaryVersion: fwVer,
-        parallelFrameworks: [],
-        supplements: [],
-        gateSummary: `跟随工作区默认【${tierMeta.name}】约束`,
-        updatedAt: '项目配置',
-        owner: sys.name,
+        parallelFrameworks: tier === 'loose' ? (saved?.parallelFrameworks ?? []).filter(pf => pf !== fwId) : [],
+        supplements: tier === 'strict' ? [] : (saved?.supplements ?? []),
+        ...(tier === 'loose' && saved?.refactorScope ? { refactorScope: saved.refactorScope } : {}),
+        gateSummary: saved?.gateSummary ?? `跟随工作区默认【${tierMeta.name}】约束`,
+        updatedAt: saved?.updatedAt ?? '项目配置',
+        owner: saved?.owner ?? sys.name,
       });
     }
   }
 
   for (const entry of workspace.designs ?? []) {
-    const ver = latestDesign(entry);
-    if (!ver.framework) continue;
     const id = `bind-dsn-${entry.id}`;
-    if (byId.has(id) || [...byId.values()].some(b => b.designId === entry.id)) continue;
+    const saved = savedById.get(id) ?? savedByDesignId.get(entry.id);
+    if (saved) consumedIds.add(saved.id);
+    const latest = latestDesign(entry);
+    const frozenVer = entry.versions.find(row => row.version === entry.frozen);
+    const ver = latest.framework ? latest : frozenVer?.framework ? frozenVer : undefined;
+    if (!ver?.framework) continue;
+    const fwId = ver.framework;
     const fwVer = ver.frameworkVersion ?? 1;
-    byId.set(id, {
-      id,
+    const tier = saved?.tier ?? activeTier;
+    result.push({
+      id: saved?.id ?? id,
       targetType: '稿件',
       systemLabel: entry.scope?.systemId ?? workspace.projectId,
       moduleName: entry.scope ? `${entry.scope.systemId} / ${entry.scope.moduleId}` : ver.group ?? ver.title,
       title: ver.title,
       designId: entry.id,
       versionLabel: entry.frozen === ver.version ? `V${ver.version} · 实施基线` : `V${ver.version}`,
-      tier: activeTier,
-      primaryFramework: ver.framework,
+      tier,
+      primaryFramework: fwId,
       primaryVersion: fwVer,
-      parallelFrameworks: [],
-      supplements: [],
-      gateSummary: `绑定 ${ver.framework} v${fwVer}`,
-      updatedAt: designDate(ver.createdAt),
-      owner: ver.publisher.label,
+      parallelFrameworks: tier === 'loose' ? (saved?.parallelFrameworks ?? []).filter(pf => pf !== fwId) : [],
+      supplements: tier === 'strict' ? [] : (saved?.supplements ?? []),
+      ...(tier === 'loose' && saved?.refactorScope ? { refactorScope: saved.refactorScope } : {}),
+      gateSummary: saved?.gateSummary ?? `绑定 ${fwId} v${fwVer}`,
+      updatedAt: saved?.updatedAt ?? designDate(ver.createdAt),
+      owner: saved?.owner ?? ver.publisher.label,
     });
   }
 
-  return [...byId.values()];
+  for (const row of savedBindings) {
+    if (consumedIds.has(row.id)) continue;
+    if (row.id.startsWith('bind-mod-') || row.id.startsWith('bind-dsn-') || row.designId) continue;
+    result.push(row);
+  }
+
+  return result;
 }
 
 export async function runGuardedFrameworkCommand(
@@ -2845,16 +2867,32 @@ export function FrameworkFullscreenCanvas({
   }, [workspace?.frameworks]);
 
   const currentFw = workspace?.frameworks.find(f => f.id === fwId);
+  const versionParamRaw = params.get('version');
+  const requestedVersion =
+    versionParamRaw !== null && /^\d+$/.test(versionParamRaw) ? Number(versionParamRaw) : undefined;
+  const currentRev = useMemo(
+    () =>
+      currentFw
+        ? (requestedVersion !== undefined ? currentFw.versions.find(v => v.version === requestedVersion) : undefined) ??
+          currentFw.versions.at(-1)
+        : undefined,
+    [currentFw, requestedVersion],
+  );
   const baseProfile = useMemo(
-    () => (currentFw ? resolveFrameworkProfile(currentFw, currentFw.versions.at(-1)) : resolveFrameworkProfileById(fwId)),
-    [currentFw, fwId],
+    () => (currentFw ? resolveFrameworkProfile(currentFw, currentRev) : resolveFrameworkProfileById(fwId)),
+    [currentFw, currentRev, fwId],
   );
 
   const [localOverrides, setLocalOverrides] = useState<
     Record<string, { customBoards?: CustomFrameworkBoard[]; disabledSections?: Record<string, string> }>
   >({});
 
-  const override = localOverrides[baseProfile.id];
+  useEffect(() => {
+    setLocalOverrides({});
+  }, [workspace?.frameworks]);
+
+  const overrideKey = `${baseProfile.id}@${currentRev?.version ?? 'latest'}`;
+  const override = localOverrides[overrideKey];
   const profile: DesignFrameworkProfile = useMemo(
     () => ({
       ...baseProfile,
@@ -2891,6 +2929,7 @@ export function FrameworkFullscreenCanvas({
   const changeFramework = (nextFw: string) => {
     const next = new URLSearchParams(params);
     next.set('framework', nextFw);
+    next.delete('version');
     setParams(next);
     setFocusedBoard('00');
   };
@@ -2906,7 +2945,11 @@ export function FrameworkFullscreenCanvas({
       navigate(`/design?project=${encodeURIComponent(projectId)}&view=frameworks`);
       return;
     }
-    navigate(`/design?project=${encodeURIComponent(projectId)}&framework=${encodeURIComponent(profile.id)}&tab=overview`);
+    const verSuffix =
+      requestedVersion !== undefined && currentRev?.version === requestedVersion
+        ? `&version=${encodeURIComponent(String(requestedVersion))}`
+        : '';
+    navigate(`/design?project=${encodeURIComponent(projectId)}&framework=${encodeURIComponent(profile.id)}${verSuffix}&tab=overview`);
   };
 
   const handleSaveCustomBoard = async ({
@@ -2922,6 +2965,11 @@ export function FrameworkFullscreenCanvas({
       ...(disabledSections !== undefined ? { disabledSections } : {}),
     });
     if (!ok) return false;
+    if (params.has('version')) {
+      const next = new URLSearchParams(params);
+      next.delete('version');
+      setParams(next);
+    }
     const nextBoards = [...customBoards];
     if (board) {
       const idx = nextBoards.findIndex(b => b.no === board.no);
@@ -2929,9 +2977,14 @@ export function FrameworkFullscreenCanvas({
       else nextBoards[idx] = board;
       nextBoards.sort((a, b) => a.no.localeCompare(b.no));
     }
+    const nextKey = `${profile.id}@latest`;
     setLocalOverrides(prev => ({
       ...prev,
-      [profile.id]: {
+      [overrideKey]: {
+        customBoards: nextBoards,
+        disabledSections: disabledSections ?? profile.disabledSections,
+      },
+      [nextKey]: {
         customBoards: nextBoards,
         disabledSections: disabledSections ?? profile.disabledSections,
       },
@@ -2945,10 +2998,20 @@ export function FrameworkFullscreenCanvas({
       removeNo,
     });
     if (!ok) return false;
+    if (params.has('version')) {
+      const next = new URLSearchParams(params);
+      next.delete('version');
+      setParams(next);
+    }
     const nextBoards = customBoards.filter(b => b.no !== removeNo);
+    const nextKey = `${profile.id}@latest`;
     setLocalOverrides(prev => ({
       ...prev,
-      [profile.id]: {
+      [overrideKey]: {
+        customBoards: nextBoards,
+        disabledSections: profile.disabledSections,
+      },
+      [nextKey]: {
         customBoards: nextBoards,
         disabledSections: profile.disabledSections,
       },
@@ -2969,7 +3032,7 @@ export function FrameworkFullscreenCanvas({
         <Artboard00Home
           profile={profile}
           framework={currentFw}
-          revision={currentFw?.versions.at(-1)}
+          revision={currentRev}
           showAgentFirst={agentFirst}
         />
       ),
@@ -2977,22 +3040,22 @@ export function FrameworkFullscreenCanvas({
     {
       no: '01',
       brief: profile.artboardBriefs['01'],
-      render: () => <Artboard01Principles profile={profile} revision={currentFw?.versions.at(-1)} />,
+      render: () => <Artboard01Principles profile={profile} revision={currentRev} />,
     },
     {
       no: '02',
       brief: profile.artboardBriefs['02'],
-      render: () => <Artboard02DesignSpec profile={profile} revision={currentFw?.versions.at(-1)} />,
+      render: () => <Artboard02DesignSpec profile={profile} revision={currentRev} />,
     },
     {
       no: '03',
       brief: profile.artboardBriefs['03'],
-      render: () => <Artboard03Components profile={profile} revision={currentFw?.versions.at(-1)} />,
+      render: () => <Artboard03Components profile={profile} revision={currentRev} />,
     },
     {
       no: '04',
       brief: profile.artboardBriefs['04'],
-      render: () => <Artboard04UniversalStates profile={profile} revision={currentFw?.versions.at(-1)} />,
+      render: () => <Artboard04UniversalStates profile={profile} revision={currentRev} />,
     },
     ...customBoards.map(cb => ({
       no: cb.no,
@@ -4341,7 +4404,9 @@ export function DesignFrameworkView({
   };
 
   const openCanvas = () => {
-    navigate(`/design?project=${encodeURIComponent(framework.projectId)}&framework=${encodeURIComponent(framework.id)}&mode=canvas`);
+    const pinnedVersion = params.get('version') ? current.version : revision?.version;
+    const verSuffix = pinnedVersion !== undefined ? `&version=${encodeURIComponent(String(pinnedVersion))}` : '';
+    navigate(`/design?project=${encodeURIComponent(framework.projectId)}&framework=${encodeURIComponent(framework.id)}${verSuffix}&mode=canvas`);
   };
 
   const openProposalModal = (fromDesign?: string) => {
@@ -4380,6 +4445,11 @@ export function DesignFrameworkView({
       ...(disabledSections !== undefined ? { disabledSections } : {}),
     });
     if (!ok) return false;
+    if (params.has('version')) {
+      const next = new URLSearchParams(params);
+      next.delete('version');
+      setParams(next);
+    }
     const nextBoards = [...customBoards];
     if (board) {
       const idx = nextBoards.findIndex(b => b.no === board.no);
@@ -4401,6 +4471,11 @@ export function DesignFrameworkView({
       removeNo,
     });
     if (!ok) return false;
+    if (params.has('version')) {
+      const next = new URLSearchParams(params);
+      next.delete('version');
+      setParams(next);
+    }
     const nextBoards = customBoards.filter(b => b.no !== removeNo);
     setLocalCustom({
       customBoards: nextBoards,

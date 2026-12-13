@@ -23,6 +23,7 @@ import {
   DesignFrameworkView,
   DesignMaterialView,
   FrameworkFullscreenCanvas,
+  deriveLiveProjectBindings,
   nextUnusedCustomBoardNo,
   runGuardedFrameworkCommand,
 } from '../../web/src/pages/design-workspace/DesignFramework.js';
@@ -718,5 +719,89 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     );
     expect(partialCanvasHtml).toContain('局部自定义预览主标题');
     expect(partialCanvasHtml).toContain('局部首页简报');
+
+    // 8. deriveLiveProjectBindings refreshes live draft/module framework & version metadata while keeping saved governance tier
+    const evolvedWs: DesignWorkspace = {
+      ...wsPartial,
+      designs: [
+        {
+          id: 'DSN-EVOLVE-01',
+          projectId,
+          frozen: 2,
+          comments: [],
+          runs: [],
+          versions: [
+            {
+              version: 2,
+              title: '升级后 V2 新标题',
+              sourceCommit: '3a5abd00c5f371eed56dbd1fc3a0e9c17b581f8d',
+              sha256: '1'.repeat(64),
+              prototypeId: 'proto-v2',
+              createdAt: '2026-12-13T05:00:00.000Z',
+              publisher: { id: 'u1', label: '林岚' },
+              rationale: '',
+              screens: [],
+              acceptance: [],
+              spec: {},
+              tags: [],
+              decisionIds: [],
+              resolves: {},
+              framework: 'FW-RAW-OVERLAY',
+              frameworkVersion: 2,
+            },
+          ],
+        },
+      ],
+    };
+    const mergedBindings = deriveLiveProjectBindings(
+      evolvedWs,
+      [
+        {
+          id: 'bind-dsn-DSN-EVOLVE-01',
+          targetType: '稿件',
+          systemLabel: projectId,
+          moduleName: '旧分组',
+          title: '旧版 V1 标题',
+          designId: 'DSN-EVOLVE-01',
+          versionLabel: 'V1',
+          tier: 'strict',
+          primaryFramework: 'FW-OVERLAY-CLEAN',
+          primaryVersion: 1,
+          parallelFrameworks: [],
+          supplements: [],
+          gateSummary: '严格门禁已启用',
+          updatedAt: '12-13 04:00',
+          owner: '林岚',
+        },
+      ],
+      'loose',
+    );
+    const evolvedRow = mergedBindings.find(b => b.designId === 'DSN-EVOLVE-01')!;
+    expect(evolvedRow.tier).toBe('strict');
+    expect(evolvedRow.primaryFramework).toBe('FW-RAW-OVERLAY');
+    expect(evolvedRow.primaryVersion).toBe(2);
+    expect(evolvedRow.title).toBe('升级后 V2 新标题');
+    expect(evolvedRow.versionLabel).toBe('V2 · 实施基线');
+
+    // 9. FrameworkFullscreenCanvas honors pinned ?version=1 even when v2 removed board 05
+    const pinnedV1CanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-OVERLAY-CLEAN&version=1&mode=canvas`] },
+        createElement(FrameworkFullscreenCanvas, { workspace: wsPartial }),
+      ),
+    );
+    expect(pinnedV1CanvasHtml).toContain('全部 6 板');
+    expect(pinnedV1CanvasHtml).toContain('初始顶层扩展板');
+
+    const latestV2CanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-OVERLAY-CLEAN&mode=canvas`] },
+        createElement(FrameworkFullscreenCanvas, { workspace: wsPartial }),
+      ),
+    );
+    expect(latestV2CanvasHtml).toContain('全部 5 板');
+    expect(latestV2CanvasHtml).not.toContain('初始顶层扩展板');
   });
 });
