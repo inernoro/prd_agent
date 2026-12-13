@@ -793,6 +793,23 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     );
     expect(pinnedV1CanvasHtml).toContain('全部 6 板');
     expect(pinnedV1CanvasHtml).toContain('初始顶层扩展板');
+    expect(pinnedV1CanvasHtml).toContain('切换到最新 v2 后编辑扩展板');
+    expect(pinnedV1CanvasHtml).not.toContain('data-testid="open-custom-board-modal"');
+
+    // 10. Outdated baseVersion on framework.custom.board is rejected with 409 Conflict without overwriting newer revision
+    const staleBaseRes = await postCommand('framework.custom.board', {
+      frameworkId: 'FW-OVERLAY-CLEAN',
+      baseVersion: 1,
+      disabledSections: { '01.specialMode': '基于过期版本 v1 的误提交' },
+    });
+    expect(staleBaseRes.status).toBe(409);
+
+    const validBaseRes = await postCommand('framework.custom.board', {
+      frameworkId: 'FW-OVERLAY-CLEAN',
+      baseVersion: 2,
+      disabledSections: { '01.specialMode': '基于最新版本 v2 的合法追加' },
+    });
+    expect(validBaseRes.status).toBe(201);
 
     const latestV2CanvasHtml = renderToStaticMarkup(
       createElement(

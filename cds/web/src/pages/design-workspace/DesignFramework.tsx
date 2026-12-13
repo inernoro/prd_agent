@@ -2878,6 +2878,19 @@ export function FrameworkFullscreenCanvas({
         : undefined,
     [currentFw, requestedVersion],
   );
+  const latestRev = currentFw?.versions.at(-1);
+  const isLatestRevision = !currentFw || !currentRev || currentRev.version === latestRev?.version;
+
+  useEffect(() => {
+    if (!isLatestRevision) setCustomModalOpen(false);
+  }, [isLatestRevision]);
+
+  const switchToLatestRevision = () => {
+    const next = new URLSearchParams(params);
+    next.delete('version');
+    setParams(next);
+  };
+
   const baseProfile = useMemo(
     () => (currentFw ? resolveFrameworkProfile(currentFw, currentRev) : resolveFrameworkProfileById(fwId)),
     [currentFw, currentRev, fwId],
@@ -2959,8 +2972,10 @@ export function FrameworkFullscreenCanvas({
     board?: CustomFrameworkBoard;
     disabledSections?: Record<string, string>;
   }): Promise<boolean> => {
+    if (!isLatestRevision) return false;
     const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.custom.board', {
       frameworkId: profile.id,
+      baseVersion: currentFw ? (currentRev?.version ?? 0) : 0,
       ...(board ? { board } : {}),
       ...(disabledSections !== undefined ? { disabledSections } : {}),
     });
@@ -2993,8 +3008,10 @@ export function FrameworkFullscreenCanvas({
   };
 
   const handleRemoveCustomBoard = async (removeNo: string): Promise<boolean> => {
+    if (!isLatestRevision) return false;
     const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.custom.board', {
       frameworkId: profile.id,
+      baseVersion: currentFw ? (currentRev?.version ?? 0) : 0,
       removeNo,
     });
     if (!ok) return false;
@@ -3060,7 +3077,13 @@ export function FrameworkFullscreenCanvas({
     ...customBoards.map(cb => ({
       no: cb.no,
       brief: { shortTitle: cb.shortTitle, ...cb.brief },
-      render: () => <ArtboardCustomBoard board={cb} profile={profile} onRemove={handleRemoveCustomBoard} />,
+      render: () => (
+        <ArtboardCustomBoard
+          board={cb}
+          profile={profile}
+          onRemove={isLatestRevision ? handleRemoveCustomBoard : undefined}
+        />
+      ),
     })),
   ];
 
@@ -3152,15 +3175,26 @@ export function FrameworkFullscreenCanvas({
             </div>
           )}
 
-          <button
-            type="button"
-            className="ep-button"
-            data-testid="open-custom-board-modal"
-            onClick={() => setCustomModalOpen(true)}
-          >
-            <Plus size={14} />
-            自定义扩展画板
-          </button>
+          {isLatestRevision ? (
+            <button
+              type="button"
+              className="ep-button"
+              data-testid="open-custom-board-modal"
+              onClick={() => setCustomModalOpen(true)}
+            >
+              <Plus size={14} />
+              自定义扩展画板
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="ep-button"
+              data-testid="switch-latest-for-custom-board"
+              onClick={switchToLatestRevision}
+            >
+              切换到最新 v{latestRev?.version} 后编辑扩展板
+            </button>
+          )}
 
           <button
             type="button"
@@ -4373,6 +4407,18 @@ export function DesignFrameworkView({
 
   const latest = framework.versions.at(-1)!;
   const current = revision ?? latest;
+  const isLatestRevision = current.version === latest.version;
+
+  useEffect(() => {
+    if (!isLatestRevision) setCustomModalOpen(false);
+  }, [isLatestRevision]);
+
+  const switchToLatestRevision = () => {
+    const next = new URLSearchParams(params);
+    next.delete('version');
+    setParams(next);
+  };
+
   const baseProfile = useMemo(() => resolveFrameworkProfile(framework, current), [framework, current]);
   const profile: DesignFrameworkProfile = useMemo(
     () => ({
@@ -4439,8 +4485,10 @@ export function DesignFrameworkView({
     board?: CustomFrameworkBoard;
     disabledSections?: Record<string, string>;
   }): Promise<boolean> => {
+    if (!isLatestRevision) return false;
     const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.custom.board', {
       frameworkId: framework.id,
+      baseVersion: current.version,
       ...(board ? { board } : {}),
       ...(disabledSections !== undefined ? { disabledSections } : {}),
     });
@@ -4466,8 +4514,10 @@ export function DesignFrameworkView({
   };
 
   const handleRemoveCustomBoard = async (removeNo: string): Promise<boolean> => {
+    if (!isLatestRevision) return false;
     const ok = await runGuardedFrameworkCommand(command, workspace, 'framework.custom.board', {
       frameworkId: framework.id,
+      baseVersion: current.version,
       removeNo,
     });
     if (!ok) return false;
@@ -4518,15 +4568,30 @@ export function DesignFrameworkView({
 
           <ConstraintTriggerButton activeTier={activeTier} testId="detail-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
 
-          <button
-            type="button"
-            className="ep-button"
-            data-testid="detail-open-custom-board"
-            onClick={() => setCustomModalOpen(true)}
-          >
-            <Plus size={14} />
-            自定义扩展板
-          </button>
+          {isLatestRevision ? (
+            <button
+              type="button"
+              className="ep-button"
+              data-testid="detail-open-custom-board"
+              onClick={() => setCustomModalOpen(true)}
+            >
+              <Plus size={14} />
+              自定义扩展板
+            </button>
+          ) : params.has('version') ? (
+            <button
+              type="button"
+              className="ep-button"
+              data-testid="detail-switch-latest-custom-board"
+              onClick={switchToLatestRevision}
+            >
+              切换到最新 v{latest.version} 后编辑扩展板
+            </button>
+          ) : (
+            <button type="button" className="ep-button" disabled title="当前查看历史快照，请切换到最新版本后编辑扩展板">
+              历史版本只读（最新 v{latest.version}）
+            </button>
+          )}
 
           <button type="button" className="ep-button" aria-expanded={showCli} onClick={() => setShowCli(v => !v)}>
             <Terminal size={14} />
@@ -4617,7 +4682,12 @@ export function DesignFrameworkView({
 
       <div style={{ marginTop: '0.875rem' }}>
         {activeCustomBoard ? (
-          <ArtboardCustomBoard board={activeCustomBoard} profile={profile} standalone onRemove={handleRemoveCustomBoard} />
+          <ArtboardCustomBoard
+            board={activeCustomBoard}
+            profile={profile}
+            standalone
+            onRemove={isLatestRevision ? handleRemoveCustomBoard : undefined}
+          />
         ) : (
           <>
             {normalizedTab === 'overview' && (

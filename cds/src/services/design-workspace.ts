@@ -3579,8 +3579,9 @@ export class DesignWorkspaceService {
       return { result: { type, id: proposalId, frameworkId: found.frameworkId }, changes: { frameworkGovernance: governance } };
     }
     // framework.custom.board：在线为特殊框架追加/更新/移除 05+ 自定义扩展画板或豁免不适用的标准小节
-    designRecord(input, '更新特殊框架自定义画板', ['type', 'requestId', 'frameworkId', 'board', 'removeNo', 'disabledSections']);
+    designRecord(input, '更新特殊框架自定义画板', ['type', 'requestId', 'frameworkId', 'baseVersion', 'board', 'removeNo', 'disabledSections']);
     const frameworkId = designId(input.frameworkId, '框架编号');
+    const baseVersion = input.baseVersion === undefined ? undefined : number(input.baseVersion, '基准框架版本', 999);
     const board = input.board === undefined ? undefined : parseCustomFrameworkBoard(input.board);
     const removeNo = input.removeNo === undefined ? undefined : planningText(input.removeNo, '移除画板编号', 8);
     const disabledSections = input.disabledSections === undefined ? undefined : (() => {
@@ -3599,6 +3600,9 @@ export class DesignWorkspaceService {
     const builtin = BUILTIN_FRAMEWORK_PROFILES[frameworkId];
     if (!existing && !builtin) missing('当前项目没有该框架');
     const latest = existing?.versions.at(-1);
+    if (baseVersion !== undefined && (latest?.version ?? 0) !== baseVersion) {
+      conflict('当前查看的是历史框架版本，请切换到最新版本后再编辑扩展画板');
+    }
     const resolved = structuredClone(
       existing && latest
         ? resolveFrameworkProfile(existing, latest)
