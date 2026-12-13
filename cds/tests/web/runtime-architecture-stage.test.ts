@@ -7,14 +7,12 @@ import {
   type ServiceGraphView,
 } from '../../web/src/components/branch/ReplicaSetPanel';
 import {
-  computeNextWheelScale,
   isProjectGroupDraftAction,
-  mapMinimapClickToCanvas,
   parseTopology,
   resolvePendingWeight,
 } from '../../web/src/components/branch/RuntimeArchitectureStage';
 
-describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', () => {
+describe('分支运行分流与隔离操作台拓扑解析（树状主站 + 分组网格版）', () => {
   const profileIds = ['admin', 'api', 'design-open', 'doc-worker', 'llmgw-serving', 'llmgw-web'];
 
   const graph: ServiceGraphView = {
@@ -72,16 +70,108 @@ describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', (
     { id: 'redis-accept-iso', name: '页面验收临时缓存', dockerImage: 'redis:7.2-alpine', status: 'running' },
   ];
 
-  it('将本分支有连线引用的存储与未引用的项目共享临时实例精确分离', () => {
+  it('将主域名树、单服务独立子域网格、内网服务与已引用存储精确分离并记录使用方', () => {
     const topo = parseTopology(profileIds, graph, infra, 'https://feat-branch.preview.example.test');
     expect(topo.entryHost).toBe('feat-branch.preview.example.test');
-    expect(topo.siteGroups.map((g) => g.id)).toEqual(['main', 'sub:llmgw', 'sub:design-open']);
+    expect(topo.stackedSites.map((g) => g.id)).toEqual(['main']);
+    expect(topo.subsiteServices.map((s) => s.id)).toEqual(['llmgw-web', 'design-open']);
+    expect(topo.workerServices).toEqual([]);
     expect(topo.internalServices).toEqual(['doc-worker', 'llmgw-serving']);
+    expect(topo.internalServiceItems.map((s) => s.id)).toEqual(['doc-worker', 'llmgw-serving']);
     expect(topo.referencedInfra.map((i) => i.id)).toEqual(['mongodb', 'redis']);
     expect(topo.unreferencedInfra.map((i) => i.id)).toEqual(['redis-pr1716', 'redis-notify-tmp', 'redis-accept-iso']);
+    expect(topo.infraUsedBy.get('mongodb')).toEqual(['api']);
+    expect(topo.infraUsedBy.get('redis')).toEqual(['api', 'doc-worker']);
     expect(topo.mainDbId).toBe('mongodb');
     expect(Array.from(topo.isolatableDbIds)).toEqual(['mongodb']);
     expect(topo.isoMirrorInfra.map((i) => i.id)).toEqual(['mongodb']);
+  });
+
+  it('13 容器多子域与多 Worker 大项目（IMP 形态）：单卡子域合框且 JOB 角色自动聚拢、全量服务唯一落位', () => {
+    const impProfiles = [
+      'imp-admin',
+      'imp-api',
+      'imp-open-platform-api',
+      'imp-vendor-api',
+      'imp-vendor',
+      'imp-open-platform',
+      'cloudbridge-web',
+      'imp-scan-runtime',
+      'imp-worker-generation',
+      'imp-worker-code-return',
+      'imp-worker-product-batch',
+      'imp-worker-common',
+      'cloudbridge-api',
+    ];
+    const impGraph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:imp-admin', rawId: 'imp-admin', name: 'imp-admin', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:imp-api', rawId: 'imp-api', name: 'imp-api', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:imp-open-platform-api', rawId: 'imp-open-platform-api', name: 'imp-open-platform-api', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:imp-vendor-api', rawId: 'imp-vendor-api', name: 'imp-vendor-api', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:imp-vendor', rawId: 'imp-vendor', name: 'imp-vendor', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:imp-open-platform', rawId: 'imp-open-platform', name: 'imp-open-platform', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:cloudbridge-web', rawId: 'cloudbridge-web', name: 'cloudbridge-web', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:imp-scan-runtime', rawId: 'imp-scan-runtime', name: 'imp-scan-runtime', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:imp-worker-generation', rawId: 'imp-worker-generation', name: 'imp-worker-generation', kind: 'service', role: 'worker', roleSource: 'name' },
+        { id: 'service:imp-worker-code-return', rawId: 'imp-worker-code-return', name: 'imp-worker-code-return', kind: 'service', role: 'worker', roleSource: 'name' },
+        { id: 'service:imp-worker-product-batch', rawId: 'imp-worker-product-batch', name: 'imp-worker-product-batch', kind: 'service', role: 'worker', roleSource: 'name' },
+        { id: 'service:imp-worker-common', rawId: 'imp-worker-common', name: 'imp-worker-common', kind: 'service', role: 'worker', roleSource: 'name' },
+        { id: 'service:cloudbridge-api', rawId: 'cloudbridge-api', name: 'cloudbridge-api', kind: 'service', role: 'api', roleSource: 'declared' },
+      ],
+      edges: [],
+      layers: [impProfiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'imp-admin',
+          shellSource: 'declared',
+          members: [
+            { id: 'imp-api', prefixes: ['/api/'] },
+            { id: 'imp-open-platform-api', prefixes: ['/api/open/'] },
+            { id: 'imp-vendor-api', prefixes: ['/api/portal/'] },
+            { id: 'imp-vendor', prefixes: ['/vendor/'] },
+          ],
+          conflicts: [],
+        },
+        ...['open-platform', 'cloudbridge', 'scan-runtime', 'worker-generation', 'worker-code-return', 'worker-product-batch', 'worker-common'].map((sub) => {
+          const shellId = sub === 'cloudbridge' ? 'cloudbridge-web' : `imp-${sub}`;
+          return {
+            id: `sub:${sub}`,
+            kind: 'subdomain' as const,
+            subdomain: sub,
+            shellId,
+            shellSource: 'declared' as const,
+            members: [],
+            conflicts: [],
+          };
+        }),
+      ],
+    };
+
+    const topo = parseTopology(impProfiles, impGraph, infra, 'https://main-mdimp.miduo.org');
+    expect(topo.stackedSites).toHaveLength(1);
+    expect(topo.stackedSites[0].shell).toBe('imp-admin');
+    expect(topo.stackedSites[0].members).toHaveLength(4);
+    expect(topo.subsiteServices.map((s) => s.id)).toEqual(['imp-open-platform', 'cloudbridge-web', 'imp-scan-runtime']);
+    expect(topo.workerServices.map((s) => s.id)).toEqual([
+      'imp-worker-generation',
+      'imp-worker-code-return',
+      'imp-worker-product-batch',
+      'imp-worker-common',
+    ]);
+    expect(topo.workerServices[0].routeLabel).toBe('子域 worker-generation');
+    expect(topo.internalServiceItems.map((s) => s.id)).toEqual(['cloudbridge-api']);
+
+    const placedAll = [
+      ...topo.stackedSites.flatMap((g) => [...(g.shell ? [g.shell] : []), ...g.members.map((m) => m.id)]),
+      ...topo.subsiteServices.map((s) => s.id),
+      ...topo.workerServices.map((s) => s.id),
+      ...topo.internalServiceItems.map((s) => s.id),
+    ];
+    expect(placedAll).toHaveLength(impProfiles.length);
+    expect(new Set(placedAll).size).toBe(impProfiles.length);
   });
 
   it('未引用的前置数据库与多组前置缓存不会抢占主库定位，隔离草稿镜像精确锁定真实引用的数据库', () => {
@@ -118,7 +208,7 @@ describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', (
     expect(topo.unreferencedInfra.some((i) => i.id === 'mongodb')).toBe(true);
   });
 
-  it('单站点分支下的独调内网服务保留在 internalServices 中，不被静默丢弃', () => {
+  it('无显式 infraEdges 的分支不虚构已引用主库，保留在 unreferencedInfra 供项目共享兜底如实展示', () => {
     const singleSiteProfiles = ['admin', 'api', 'sidecar'];
     const singleSiteGraph: ServiceGraphView = {
       nodes: [
@@ -188,23 +278,5 @@ describe('分支运行架构拓扑解析与引用聚焦（DSN-40C9BC57 V1）', (
     expect(memberDirectUrl(veryLongUrl, 'llmgw-serving', 'res-1')).toBe(
       `https://${'a'.repeat(56)}.preview.example.test/?__rs=llmgw-serving%3Ares-1`,
     );
-  });
-
-  it('computeNextWheelScale 在 fitScale 低于 75% 或后续上升时保持严格单调，缩小手势绝不反向跳大', () => {
-    expect(computeNextWheelScale(0.5, 0.5, 100)).toBe(0.46);
-    expect(computeNextWheelScale(0.46, 0.5, -100)).toBe(0.5);
-    expect(computeNextWheelScale(0.8, 1.0, 100)).toBe(0.75);
-    // fitScale 后续升高到 1.0 时，若当前自定义比例仍为 0.46，缩小手势保持 <= 0.46，不跳回 0.75
-    expect(computeNextWheelScale(0.46, 1.0, 100)).toBe(0.46);
-    // 极端超大拓扑 fitScale < 0.08 时缩小手势同样单调不反向
-    expect(computeNextWheelScale(0.05, 0.05, 100)).toBeLessThanOrEqual(0.05);
-  });
-
-  it('mapMinimapClickToCanvas 扣除 SVG xMidYMid meet 留白偏移，纵向高拓扑点击精确映射至真实画布坐标', () => {
-    const rect = { left: 100, top: 200, width: 122, height: 70 };
-    // naturalW=610, naturalH=700 -> fit=0.1, 渲染宽 61, 左右各留白 30.5px
-    expect(mapMinimapClickToCanvas(100 + 30.5, 200, rect, 610, 700)).toEqual({ x: 0, y: 0 });
-    expect(mapMinimapClickToCanvas(100 + 61, 200 + 35, rect, 610, 700)).toEqual({ x: 305, y: 350 });
-    expect(mapMinimapClickToCanvas(100 + 91.5, 200 + 70, rect, 610, 700)).toEqual({ x: 610, y: 700 });
   });
 });
