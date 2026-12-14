@@ -1,10 +1,25 @@
-/* CDS 设计 · 自由画板 2D 多 HTML 画布、画板内 Present 逐帧演示与国际开放标准导出工作台 */
-import { Download, Hand, Info, Link2, MousePointer, Play, Plus, Share2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+/* CDS 设计 · 自由画板 2D 多 HTML 沙箱画布、悬浮毛玻璃胶囊坞、全窗口 Present 演示舞台与国际开放标准导出工作台 */
+import {
+  Download,
+  Grid2X2,
+  Hand,
+  Info,
+  LayoutGrid,
+  Link2,
+  Minus,
+  MousePointer,
+  Play,
+  Plus,
+  Rows3,
+  Share2,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import type { DesignModuleRef, DesignSystem } from '../../../../src/shared/design-workspace';
 import {
   arrangeBoardFrames,
+  resolveBoardFrameSrcDoc,
   toJsonCanvasDocument,
   toPortableDcHtml,
   type DesignBoardEntry,
@@ -14,377 +29,12 @@ import {
 
 export type BoardPanelKind = '' | 'export' | 'share' | 'spec';
 
-function LiveHtmlFrameSpecimen({
-  frame,
-  onStatus,
-}: {
-  frame: DesignBoardFrame;
-  onStatus: (message: string) => void;
-}) {
-  const [queueAdvanced, setQueueAdvanced] = useState(false);
-  const [activeAgent, setActiveAgent] = useState('视觉设计师');
-  const [warmPaperMode, setWarmPaperMode] = useState(true);
-  const [promptValue, setPromptValue] = useState('把本周已修复的 14 个缺陷整理成客户可读的周报摘要');
-  const [selectedTrace, setSelectedTrace] = useState(0);
-
-  const kind = frame.template ?? 'cds-tree';
-
-  if (kind === 'mob-1a') {
-    const tiles = ['知识库', '周报', '生图', '缺陷', '市场', '早报', '更新', '评审'];
-    return (
-      <div className="db-specimen" data-testid="specimen-mob-1a">
-        <div className="space-y-3">
-          <div className="dw-row justify-between">
-            <code className="text-xs">09:41 · MAP 移动首页</code>
-            <span className="db-kind-pill db-kind-pill--design">现状 1:1 基准</span>
-          </div>
-          <div className="db-spec-box space-y-2">
-            <div className="dw-row justify-between">
-              <strong>支付回调重试机制 PRD</strong>
-              <button
-                type="button"
-                className="db-action-pill"
-                onClick={() => onStatus('1a 画面交互：继续上次未完成需求')}
-              >
-                继续
-              </button>
-            </div>
-            <small className="block">缺陷智能体 · 3/5 条已确认 · 2 小时前</small>
-          </div>
-          <div>
-            <div className="dw-row justify-between mb-2">
-              <strong>常用应用</strong>
-              <small>全部 8 项</small>
-            </div>
-            <div className="db-spec-grid-4">
-              {tiles.map(name => (
-                <button
-                  key={name}
-                  type="button"
-                  className="db-tile-btn"
-                  onClick={() => onStatus(`1a 宫格点击：打开应用「${name}」`)}
-                >
-                  <strong>{name.slice(0, 1)}</strong>
-                  <span>{name}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        <div className="db-spec-box dw-row justify-between">
-          <span>本周团队调用 1,420 次</span>
-          <strong>+18.4%</strong>
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === 'mob-1b') {
-    return (
-      <div className="db-specimen" data-testid="specimen-mob-1b">
-        <div className="space-y-3">
-          <div className="dw-row justify-between">
-            <small>星期二 · 工作队列优先</small>
-            <code className="text-xs">1b 主推方案</code>
-          </div>
-          <h3 className="text-base font-bold">今天有 3 件事在等你</h3>
-          <div className="db-spec-box db-spec-box--hero space-y-2">
-            <div className="dw-row justify-between">
-              <strong>正在进行 · 支付回调重试机制 PRD</strong>
-              <code className="text-xs">{queueAdvanced ? '84%' : '68%'}</code>
-            </div>
-            <small className="block">缺陷智能体 · 5 条待确认中已处理 {queueAdvanced ? '4' : '3'} 条</small>
-            <button
-              type="button"
-              data-testid="frame-1b-advance-btn"
-              className="db-action-pill db-action-pill--warm w-full"
-              onClick={() => {
-                setQueueAdvanced(v => !v);
-                onStatus('1b 画面交互：已推进第 4 条确认项');
-              }}
-            >
-              {queueAdvanced ? '已推进至 84% · 点击回退预览' : '继续处理第 4 条确认项'}
-            </button>
-          </div>
-          <div className="space-y-2">
-            <div className="db-spec-box dw-row justify-between">
-              <span>V2.4 缺陷收效核对（3 条待拍板）</span>
-              <small>1 小时前</small>
-            </div>
-            <div className="db-spec-box dw-row justify-between">
-              <span>第 35 周周报草稿已生成</span>
-              <small>昨天 18:40</small>
-            </div>
-          </div>
-        </div>
-        <div className="db-spec-grid-4">
-          {['知识库', '周报', '生图', '缺陷'].map(label => (
-            <button
-              key={label}
-              type="button"
-              className="db-action-pill"
-              onClick={() => onStatus(`1b 底部快捷条：启动「${label}」`)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === 'mob-1c') {
-    const roster = [
-      ['质检员', '3 待确认'],
-      ['周报秘书', '草稿就绪'],
-      ['知识馆长', '在岗'],
-      ['架构侦探', '在岗'],
-    ] as const;
-    return (
-      <div className="db-specimen" data-testid="specimen-mob-1c">
-        <div className="space-y-3">
-          <div className="dw-row justify-between">
-            <strong>你的 AI 团队</strong>
-            <code className="text-xs">8 位在岗</code>
-          </div>
-          <div className="db-spec-box space-y-1">
-            <div className="dw-row justify-between">
-              <strong data-testid="frame-1c-active-role">{activeAgent}</strong>
-              <small>正在值守出稿</small>
-            </div>
-            <small className="block">当前任务：百宝箱深浅双主题卡片核验 3/4</small>
-          </div>
-          <div className="db-spec-grid-2">
-            {roster.map(([role, stateText]) => (
-              <button
-                key={role}
-                type="button"
-                className="db-spec-box text-left space-y-1"
-                onClick={() => {
-                  setActiveAgent(role);
-                  onStatus(`1c 画面交互：切换主值守工位为「${role}」`);
-                }}
-              >
-                <div className="dw-row justify-between">
-                  <strong>{role}</strong>
-                  <small>{stateText}</small>
-                </div>
-                <small className="block">点选工位切换主舞台预览</small>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="db-spec-box dw-row justify-between">
-          <small>每个成员都有一支 AI 团队</small>
-          <code className="text-xs">在岗 8/8</code>
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === 'mob-1d') {
-    const prompts: Array<[string, string]> = [
-      ['周报整理', '把本周已修复的 14 个缺陷整理成客户可读的周报摘要'],
-      ['缺陷排查', '读取分享链接里的阻塞缺陷并按模块排定修复次序'],
-      ['主题生图', '扫描百宝箱缺少浅色配图的卡片并补齐双主题素材'],
-    ];
-    return (
-      <div
-        className={`db-specimen${warmPaperMode ? ' db-specimen--warm' : ''}`}
-        data-testid="specimen-mob-1d"
-      >
-        <div className="space-y-3">
-          <div className="dw-row justify-between">
-            <code className="text-xs">MAP · 一句话派活</code>
-            <button
-              type="button"
-              data-testid="frame-1d-paper-toggle"
-              className="db-action-pill"
-              onClick={() => {
-                setWarmPaperMode(v => !v);
-                onStatus('1d 画面交互：已切换画框内纸感外观');
-              }}
-            >
-              {warmPaperMode ? '暖纸态 · 切标准底' : '标准底 · 切暖纸态'}
-            </button>
-          </div>
-          <h3 className="text-base font-bold">今天要做什么？</h3>
-          <div className="db-spec-box space-y-2">
-            <p className="m-0 text-xs leading-relaxed" data-testid="frame-1d-prompt-text">
-              {promptValue}
-            </p>
-            <div className="dw-row justify-between pt-2">
-              <small>自动路由对应智能体</small>
-              <button
-                type="button"
-                className="db-action-pill db-action-pill--warm"
-                onClick={() => onStatus('1d 画面交互：已向团队派发指令')}
-              >
-                立即派活
-              </button>
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <small className="block">点击快捷胶囊一键填入指令：</small>
-            <div className="dw-row flex-wrap gap-1.5">
-              {prompts.map(([label, text]) => (
-                <button
-                  key={label}
-                  type="button"
-                  data-testid={`frame-1d-chip-${label}`}
-                  className="db-action-pill"
-                  onClick={() => {
-                    setPromptValue(text);
-                    onStatus(`1d 画面交互：已填入「${label}」指令`);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        <div className="dw-row justify-between">
-          <small>最近派活：V2.3 缺陷收效</small>
-          <code className="text-xs">12 分钟前</code>
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === 'mob-1e') {
-    return (
-      <div className="db-specimen" data-testid="specimen-mob-1e">
-        <div className="space-y-3">
-          <div className="dw-row justify-between">
-            <code className="text-xs">导入自 .dc.html · 1e</code>
-            <span className="db-kind-pill db-kind-pill--board">七日产能读数</span>
-          </div>
-          <div>
-            <small className="block">近 7 日 AI 团队交付闭环</small>
-            <strong className="text-lg">148 件已完成 (+24%)</strong>
-          </div>
-          <div className="db-spec-box space-y-2">
-            <div className="dw-row justify-between">
-              <span>缺陷闭环率</span>
-              <strong>94.2%</strong>
-            </div>
-            <div className="dw-row justify-between">
-              <span>设计稿一次交接通过率</span>
-              <strong>88.5%</strong>
-            </div>
-          </div>
-        </div>
-        <small>由外部便携 .dc.html 画框无损导入并沙箱隔离渲染。</small>
-      </div>
-    );
-  }
-
-  if (kind === 'gw-split') {
-    const traces = [
-      ['req_98f2a1', 'claude-opus-4-6', '200 OK', '1.42s · 3,840 tok'],
-      ['req_98f29c', 'gemini-2.5-pro', '200 OK', '0.89s · 1,920 tok'],
-      ['req_98f290', 'deepseek-r1', '重试后通过', '2.31s · 4,110 tok'],
-    ] as const;
-    const current = traces[selectedTrace] ?? traces[0];
-    return (
-      <div className="db-specimen" data-testid="specimen-gw-split">
-        <div className="dw-row justify-between">
-          <strong>方案 A · 双栏流式调用链与上游脱敏回执审计台</strong>
-          <code className="text-xs">RPM 412 · P95 1.38s</code>
-        </div>
-        <div className="db-spec-grid-2 flex-1">
-          <div className="space-y-2">
-            {traces.map((row, idx) => (
-              <button
-                key={row[0]}
-                type="button"
-                data-testid={`gw-trace-row-${idx}`}
-                className="db-spec-box w-full text-left space-y-1"
-                onClick={() => {
-                  setSelectedTrace(idx);
-                  onStatus(`方案 A 交互：查看请求 ${row[0]} 上游回执`);
-                }}
-              >
-                <div className="dw-row justify-between">
-                  <code>{row[0]}</code>
-                  <strong>{row[2]}</strong>
-                </div>
-                <div className="dw-row justify-between">
-                  <small>{row[1]}</small>
-                  <small>{row[3]}</small>
-                </div>
-              </button>
-            ))}
-          </div>
-          <div className="db-spec-box space-y-2">
-            <strong>上游脱敏响应审计证据</strong>
-            <code className="block text-xs" data-testid="gw-audit-trace-id">
-              traceId: {current[0]}
-            </code>
-            <code className="block text-xs">upstreamModel: {current[1]}</code>
-            <code className="block text-xs">auditPersisted: true</code>
-            <small className="block">点击左侧任意请求行实时切换审计回执证据。</small>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === 'gw-matrix') {
-    const channels = [
-      ['Anthropic 主通道', '99.94%', '310ms 首字 · 权重 60%'],
-      ['Vertex Gemini 通道', '99.88%', '205ms 首字 · 权重 30%'],
-      ['热备故障转移池', '待命接管', '429 自动降级 · 权重 10%'],
-    ] as const;
-    return (
-      <div className="db-specimen" data-testid="specimen-gw-matrix">
-        <div className="dw-row justify-between">
-          <strong>方案 B · 供应商拓扑路由矩阵与自动降级热力台</strong>
-          <code className="text-xs">3 通道健康运行</code>
-        </div>
-        <div className="db-spec-grid-3">
-          {channels.map(([name, sla, detail]) => (
-            <div key={name} className="db-spec-box space-y-1.5">
-              <div className="dw-row justify-between">
-                <strong>{name}</strong>
-                <code className="text-xs">{sla}</code>
-              </div>
-              <small className="block">{detail}</small>
-            </div>
-          ))}
-        </div>
-        <div className="db-spec-box dw-row justify-between">
-          <span>对比结论：方案 A 强于单次流式排障，方案 B 强于全局熔断态势</span>
-          <code className="text-xs">宽屏等比画框</code>
-        </div>
-      </div>
-    );
-  }
-
+function isOfflineSandboxHost(): boolean {
   return (
-    <div className="db-specimen" data-testid={`specimen-${frame.id}`}>
-      <div className="dw-row justify-between">
-        <strong>
-          {frame.code} · {frame.title}
-        </strong>
-        <code className="text-xs">{frame.file}</code>
-      </div>
-      <div className="space-y-2">
-        <div className="db-spec-box dw-row justify-between">
-          <strong>main（基线稳定运行）</strong>
-          <code className="text-xs">绿灯 · 3 服务就绪</code>
-        </div>
-        <div className="db-spec-box dw-row justify-between">
-          <span>feat/board-canvas（分支预览）</span>
-          <code className="text-xs">2 容器运行中</code>
-        </div>
-      </div>
-      <div className="dw-row justify-between">
-        <small>早期探索草图永久独立留存在本画板</small>
-        <code className="text-xs">轻引用免改写</code>
-      </div>
-    </div>
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('.invalid') ||
+      window.location.protocol === 'about:' ||
+      window.location.origin === 'null')
   );
 }
 
@@ -414,25 +64,34 @@ export function DesignBoardCanvas({
   onUpdateBoard: (updated: DesignBoardEntry) => void;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
-  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 768,
+  );
   useEffect(() => {
     const syncMobile = () => setIsMobile(window.innerWidth < 768);
     syncMobile();
     window.addEventListener('resize', syncMobile);
     return () => window.removeEventListener('resize', syncMobile);
   }, []);
+
   const [layoutMode, setLayoutMode] = useState<DesignBoardLayoutMode>(activeBoard.defaultLayout);
   const [toolMode, setToolMode] = useState<'select' | 'hand'>('select');
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [zoom, setZoom] = useState(0.86);
-  const [pan, setPan] = useState({ x: 36, y: 24 });
+  const [pan, setPan] = useState({ x: 48, y: 78 });
   const [snapY, setSnapY] = useState<number | null>(null);
   const [panning, setPanning] = useState(false);
+  const [draggingFrame, setDraggingFrame] = useState(false);
   const [exportScope, setExportScope] = useState<'all' | 'frame'>('all');
   const [pngMode, setPngMode] = useState('2x-dots');
   const [statusMessage, setStatusMessage] = useState(
-    `${activeBoard.frames.length} 张可交互 HTML · 兼容 JSON Canvas 1.0`,
+    `可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 画板`,
   );
+
+  const announce = useCallback((msg: string) => {
+    setStatusMessage(msg);
+  }, []);
 
   const initialSelected = useMemo(() => {
     if (initialFrameCode) {
@@ -448,8 +107,7 @@ export function DesignBoardCanvas({
   useEffect(() => {
     setSelectedFrameId(initialSelected);
     setLayoutMode(activeBoard.defaultLayout);
-    setStatusMessage(`${activeBoard.frames.length} 张可交互 HTML · 兼容 JSON Canvas 1.0`);
-  }, [activeBoard.id, activeBoard.defaultLayout, activeBoard.frames.length, initialSelected]);
+  }, [activeBoard.id, activeBoard.defaultLayout, initialSelected]);
 
   const selectedFrame = useMemo(
     () => activeBoard.frames.find(f => f.id === selectedFrameId) ?? activeBoard.frames[0],
@@ -471,17 +129,20 @@ export function DesignBoardCanvas({
         minX = Math.min(minX, f.x);
         minY = Math.min(minY, f.y);
         maxX = Math.max(maxX, f.x + f.width);
-        maxY = Math.max(maxY, f.y + f.height + 42);
+        maxY = Math.max(maxY, f.y + f.height + 54);
       }
       const contentW = Math.max(240, maxX - minX);
       const contentH = Math.max(240, maxY - minY);
-      const pad = 28;
-      const fitW = (rect.width - pad * 2) / contentW;
-      const fitH = (rect.height - pad * 2) / contentH;
-      /* Clamp initial/fit zoom >= 0.74 so post-scale 13.5px typography always stays >= 10px (> 8.9px G-13 threshold) */
-      const nextZoom = Number(Math.min(1, Math.max(0.74, Math.min(fitW, fitH))).toFixed(3));
+      const padX = 48;
+      const padTop = 74;
+      const padBottom = 84;
+      const availW = Math.max(200, rect.width - padX * 2);
+      const availH = Math.max(200, rect.height - padTop - padBottom);
+      const nextZoom = Number(
+        Math.min(1.04, Math.max(0.38, Math.min(availW / contentW, availH / contentH))).toFixed(3),
+      );
       const centeredX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
-      const centeredY = Math.round((rect.height - contentH * nextZoom) / 2 - minY * nextZoom);
+      const centeredY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
       setZoom(nextZoom);
       setPan({ x: centeredX, y: centeredY });
     },
@@ -496,31 +157,46 @@ export function DesignBoardCanvas({
       setSelectedFrameId(frameId);
       if (!el || window.innerWidth < 768) return;
       const rect = el.getBoundingClientRect();
+      const padTop = 72;
+      const padBottom = 82;
+      const availH = Math.max(200, rect.height - padTop - padBottom);
       const nextZoom = Number(
-        Math.min(1.04, Math.max(0.8, (rect.height - 72) / (target.height + 42))).toFixed(3),
+        Math.min(1.04, Math.max(0.68, availH / (target.height + 52))).toFixed(3),
       );
       setZoom(nextZoom);
       setPan({
         x: Math.round(rect.width / 2 - (target.x + target.width / 2) * nextZoom),
-        y: Math.round(rect.height / 2 - (target.y + (target.height + 42) / 2) * nextZoom),
+        y: Math.round(padTop + availH / 2 - (target.y + (target.height + 52) / 2) * nextZoom),
       });
-      setStatusMessage(`已居中聚焦画框 ${target.code} · ${target.title}`);
+      announce(`已居中聚焦画框 ${target.code} · ${target.title}`);
     },
-    [activeBoard.frames],
+    [activeBoard.frames, announce],
   );
 
   useEffect(() => {
-    if (presentMode) return;
+    if (presentMode) return undefined;
     if (initialFrameCode) {
       const hit = activeBoard.frames.find(
         f => f.code.toLowerCase() === initialFrameCode.toLowerCase() || f.id === initialFrameCode,
       );
       if (hit) {
         focusSingleFrame(hit.id);
-        return;
+        return undefined;
       }
     }
     fitAllFrames(activeBoard.frames);
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    let lastW = Math.round(el.getBoundingClientRect().width);
+    const ro = new ResizeObserver(entries => {
+      const w = Math.round(entries[0]?.contentRect.width ?? 0);
+      if (w >= 720 && Math.abs(w - lastW) > 16) {
+        lastW = w;
+        fitAllFrames(activeBoard.frames);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [activeBoard.id, presentMode, initialFrameCode, fitAllFrames, focusSingleFrame]);
 
   // Mouse drag pan & individual frame repositioning
@@ -544,7 +220,7 @@ export function DesignBoardCanvas({
     const onDown = (event: MouseEvent) => {
       if (window.innerWidth < 768) return;
       const target = event.target as HTMLElement | null;
-      if (!target) return;
+      if (!target || target.closest('.db-float-bar')) return;
       const handActive = toolMode === 'hand' || spaceHeld || event.button === 1;
       const handle = target.closest<HTMLElement>('[data-frame-drag]');
 
@@ -554,6 +230,7 @@ export function DesignBoardCanvas({
         const frame = activeBoard.frames.find(f => f.id === frameId);
         if (!frame) return;
         setSelectedFrameId(frameId);
+        setDraggingFrame(true);
         dragState = {
           kind: 'frame',
           frameId,
@@ -586,13 +263,14 @@ export function DesignBoardCanvas({
           y: Math.round(dragState.origY + (event.clientY - dragState.startY)),
         });
       } else {
+        const movingId = dragState.frameId;
         const dx = (event.clientX - dragState.startX) / zoom;
         const dy = (event.clientY - dragState.startY) / zoom;
         let nextX = Math.round(dragState.origX + dx);
         let nextY = Math.round(dragState.origY + dy);
         let aligned: number | null = null;
         for (const sibling of activeBoard.frames) {
-          if (sibling.id !== dragState.frameId && Math.abs(sibling.y - nextY) < 10) {
+          if (sibling.id !== movingId && Math.abs(sibling.y - nextY) < 10) {
             nextY = sibling.y;
             aligned = sibling.y;
             break;
@@ -602,7 +280,7 @@ export function DesignBoardCanvas({
         onUpdateBoard({
           ...activeBoard,
           frames: activeBoard.frames.map(f =>
-            f.id === dragState.frameId ? { ...f, x: nextX, y: nextY } : f,
+            f.id === movingId ? { ...f, x: nextX, y: nextY } : f,
           ),
         });
       }
@@ -612,6 +290,7 @@ export function DesignBoardCanvas({
       if (!dragState) return;
       dragState = null;
       setPanning(false);
+      setDraggingFrame(false);
       setSnapY(null);
     };
 
@@ -622,7 +301,7 @@ export function DesignBoardCanvas({
       const sx = event.clientX - rect.left;
       const sy = event.clientY - rect.top;
       const factor = event.deltaY < 0 ? 1.08 : 0.92;
-      const nextZoom = Number(Math.min(1.5, Math.max(0.45, zoom * factor)).toFixed(3));
+      const nextZoom = Number(Math.min(1.5, Math.max(0.38, zoom * factor)).toFixed(3));
       const wx = (sx - pan.x) / zoom;
       const wy = (sy - pan.y) / zoom;
       setZoom(nextZoom);
@@ -679,7 +358,7 @@ export function DesignBoardCanvas({
         onOpenPanel('export');
       } else if ((event.ctrlKey || event.metaKey) && event.code === 'KeyL' && selectedFrame) {
         event.preventDefault();
-        setStatusMessage(
+        announce(
           `已复制画框直达深链：/design?project=${projectId}&board=${activeBoard.id}&frame=${selectedFrame.code}`,
         );
       } else if (event.altKey && event.code === 'KeyP') {
@@ -708,19 +387,20 @@ export function DesignBoardCanvas({
     focusSingleFrame,
     onOpenPanel,
     onTogglePresent,
+    announce,
   ]);
 
   const applyPresetLayout = (mode: DesignBoardLayoutMode) => {
     setLayoutMode(mode);
     const arranged = arrangeBoardFrames(activeBoard.frames, mode);
     onUpdateBoard({ ...activeBoard, defaultLayout: mode, frames: arranged });
-    setStatusMessage(
+    announce(
       `已按「${mode === 'row' ? '一行并排' : mode === 'grid' ? '双排矩阵' : '自由错落'}」重排全部 HTML 画面`,
     );
     window.requestAnimationFrame(() => fitAllFrames(arranged));
   };
 
-  const handleImportDcHtmlFrame = () => {
+  const appendSample1eFrame = () => {
     const existing = activeBoard.frames.find(f => f.code === '1e');
     if (existing) {
       focusSingleFrame(existing.id);
@@ -733,10 +413,10 @@ export function DesignBoardCanvas({
       code: '1e',
       title: '方向四：七日产能读数',
       file: '1e-weekly-metrics.html',
-      x: maxX + 18,
-      y: sampleRef?.y ?? 24,
-      width: sampleRef && sampleRef.width > 420 ? 500 : 248,
-      height: sampleRef?.height ?? 488,
+      x: maxX + 28,
+      y: sampleRef?.y ?? 28,
+      width: sampleRef?.width ?? 375,
+      height: sampleRef?.height ?? 660,
       template: 'mob-1e',
     };
     const nextFrames = [...activeBoard.frames, added];
@@ -746,18 +426,75 @@ export function DesignBoardCanvas({
       frames: nextFrames,
     });
     setSelectedFrameId(added.id);
-    setStatusMessage('已导入外部 1e-weekly-metrics.dc.html 画框并完成沙箱挂载');
+    announce('已导入外部 1e-weekly-metrics.dc.html 画框并挂载至独立沙箱');
+    window.requestAnimationFrame(() => fitAllFrames(nextFrames));
+  };
+
+  const handleImportClick = () => {
+    if (isOfflineSandboxHost()) {
+      appendSample1eFrame();
+      return;
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    } else {
+      appendSample1eFrame();
+    }
+  };
+
+  const handleUploadLocalFiles = async (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? []);
+    if (!picked.length) return;
+    let maxX = Math.max(...activeBoard.frames.map(f => f.x + f.width), 40);
+    const refFrame = activeBoard.frames[0];
+    const appended: DesignBoardFrame[] = [];
+    for (const file of picked) {
+      const content = await file.text();
+      const idx = activeBoard.frames.length + appended.length + 1;
+      const code = `F${idx}`;
+      const cleanTitle = file.name.replace(/\.(?:dc\.)?html?$/i, '') || `导入画面 ${idx}`;
+      const width = refFrame?.width ?? 375;
+      const height = refFrame?.height ?? 660;
+      appended.push({
+        id: `imp-${Date.now().toString(36)}-${idx}`,
+        code,
+        title: cleanTitle.slice(0, 60),
+        file: file.name,
+        x: maxX + 28,
+        y: refFrame?.y ?? 28,
+        width,
+        height,
+        html: content,
+      });
+      maxX += width + 28;
+    }
+    const nextFrames = [...activeBoard.frames, ...appended];
+    onUpdateBoard({
+      ...activeBoard,
+      updatedAt: new Date().toISOString(),
+      frames: nextFrames,
+    });
+    if (appended[0]) setSelectedFrameId(appended[0].id);
+    announce(`已从本地导入 ${appended.length} 张 HTML 画框并沙箱挂载`);
     window.requestAnimationFrame(() => fitAllFrames(nextFrames));
   };
 
   const cycleViewportWidth = (frame: DesignBoardFrame) => {
-    const presets = frame.height >= 440 ? [248, 375, 430] : [340, 500, 640];
+    const presets = frame.height >= 600 ? [375, 430] : [560, 760, 920];
     const nextWidth = presets[(presets.indexOf(frame.width) + 1) % presets.length] ?? presets[0];
     const nextFrames = activeBoard.frames.map(f =>
       f.id === frame.id ? { ...f, width: nextWidth } : f,
     );
     onUpdateBoard({ ...activeBoard, frames: nextFrames });
-    setStatusMessage(`已将画框 ${frame.code} 切换至标准响应式视口宽度 ${nextWidth}px`);
+    announce(`已将画框 ${frame.code} 切换至标准响应式视口宽度 ${nextWidth}px`);
+  };
+
+  const copyFrameDeepLink = (frame: DesignBoardFrame) => {
+    setSelectedFrameId(frame.id);
+    announce(
+      `已复制画框直达深链：/design?project=${projectId}&board=${activeBoard.id}&frame=${frame.code}`,
+    );
   };
 
   const triggerDownload = (filename: string, body: string, mime: string) => {
@@ -772,7 +509,7 @@ export function DesignBoardCanvas({
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 800);
     } catch {
-      /* sandboxed preview environment records receipt in status bar */
+      /* sandboxed preview records receipt in status bar */
     }
   };
 
@@ -782,45 +519,46 @@ export function DesignBoardCanvas({
   );
 
   // =========================================================================
-  // PRESENT FULL-STAGE MODE (CLAUDE DESIGN / FIGMA PRESENT STANDARD)
+  // FULL-VIEWPORT IMMERSIVE THEATER PRESENT MODE (CLAUDE DESIGN / FIGMA PRESENT)
   // =========================================================================
   if (presentMode && selectedFrame) {
     const currentIndex = Math.max(
       0,
       activeBoard.frames.findIndex(f => f.id === selectedFrame.id),
     );
-    return (
-      <section
-        className="db-present-stage"
+    const theaterNode = (
+      <main
+        className="cds-main db-present-theater"
         data-board-screen="present"
         aria-label="画板逐帧演示舞台"
       >
-        <header className="db-toolbar">
-          <div className="db-toolbar-group">
+        <header className="db-present-header">
+          <div className="db-present-group">
             <span className="db-kind-pill db-kind-pill--board">Present 演示模式</span>
             <strong data-testid="present-board-heading">
               {activeBoard.id} · {activeBoard.title}
             </strong>
           </div>
 
-          <div className="dw-segments db-present-tabs" role="tablist" aria-label="演示画框切换">
+          <div className="db-present-tabs" role="tablist" aria-label="演示画框切换">
             {activeBoard.frames.map(frame => (
               <button
                 key={frame.id}
                 type="button"
+                className="db-dock-btn"
                 data-testid={`present-tab-${frame.code}`}
                 aria-pressed={frame.id === selectedFrame.id}
                 onClick={() => setSelectedFrameId(frame.id)}
               >
-                {frame.code} · {frame.title.slice(0, 6)}
+                {frame.code} · {frame.title.slice(0, 7)}
               </button>
             ))}
           </div>
 
-          <div className="db-toolbar-group">
+          <div className="db-present-group">
             <button
               type="button"
-              className="ep-button"
+              className="db-dock-btn db-dock-btn--outline"
               data-testid="present-prev-btn"
               onClick={() => {
                 const prev =
@@ -832,12 +570,12 @@ export function DesignBoardCanvas({
             >
               上一帧
             </button>
-            <code className="text-xs" data-testid="present-frame-counter">
+            <code className="db-zoom-readout" data-testid="present-frame-counter">
               {currentIndex + 1} / {activeBoard.frames.length}
             </code>
             <button
               type="button"
-              className="ep-button"
+              className="db-dock-btn db-dock-btn--outline"
               data-testid="present-next-btn"
               onClick={() => {
                 const next = activeBoard.frames[(currentIndex + 1) % activeBoard.frames.length];
@@ -848,53 +586,84 @@ export function DesignBoardCanvas({
             </button>
             <button
               type="button"
-              className="ep-button ep-button--primary"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="present-copy-link-btn"
+              onClick={() =>
+                announce(
+                  `已复制演示链接：/design?project=${projectId}&board=${activeBoard.id}&mode=present&frame=${selectedFrame.code}`,
+                )
+              }
+            >
+              复制演示链接
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--violet"
               data-testid="present-exit-btn"
               onClick={() => onTogglePresent(false)}
             >
-              退出演示
+              退出演示 (Esc)
             </button>
           </div>
         </header>
 
-        <div className="db-present-body">
+        <div className="db-present-spotlight">
           <div className="dw-row gap-2">
             <span className="db-frame-code">{selectedFrame.code}</span>
             <strong data-testid="present-active-title">{selectedFrame.title}</strong>
-            <code className="text-xs">
-              {selectedFrame.file} · {selectedFrame.width}×{selectedFrame.height}
+            <code>
+              {selectedFrame.file} ({selectedFrame.width}×{selectedFrame.height})
             </code>
           </div>
           <div
             className="db-frame-viewport"
+            data-selected="true"
             style={{
-              width: `min(${selectedFrame.width}px, 100%)`,
-              minHeight: `${Math.min(selectedFrame.height, 580)}px`,
+              width: `min(${selectedFrame.width}px, calc(100vw - 44px))`,
+              height: `min(${selectedFrame.height}px, calc(100dvh - 154px))`,
             }}
           >
-            <LiveHtmlFrameSpecimen frame={selectedFrame} onStatus={setStatusMessage} />
+            <iframe
+              className="db-frame-iframe"
+              title={`${selectedFrame.code} ${selectedFrame.title}`}
+              sandbox="allow-scripts"
+              referrerPolicy="no-referrer"
+              srcDoc={resolveBoardFrameSrcDoc(selectedFrame)}
+            />
           </div>
           <small data-testid="present-status-tip">{statusMessage}</small>
         </div>
-      </section>
+      </main>
     );
+    return typeof document !== 'undefined' ? createPortal(theaterNode, document.body) : theaterNode;
   }
 
-  const gridStep = Math.max(12, Math.round(24 * zoom));
+  const gridStep = Math.max(11, Math.round(24 * zoom));
+  /* Figma / FigJam inverse-zoom clamped title font so 1000px narrow desktop keeps post-scale handle text >= 9.8px */
+  const handleFontPx = !isMobile && zoom < 0.76 ? Math.min(20, Math.ceil(9.8 / zoom)) : 13;
+  const iframeInteractive =
+    isMobile || (toolMode === 'select' && !spaceHeld && !panning && !draggingFrame);
 
   return (
     <section
-      className="dw-board-workspace flex-1"
+      className="db-board-root flex-1"
       data-board-screen={`canvas-${activeBoard.id}`}
       aria-label={`自由画板 ${activeBoard.title}`}
     >
-      {/* Row 1: Non-overlapping Board Action Bar */}
-      <header className="db-toolbar">
-        <div className="db-toolbar-group">
-          <span className="db-kind-pill db-kind-pill--board">
-            <span className="db-kind-dot db-kind-dot--board" aria-hidden="true" />
-            自由画板
-          </span>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".html,.htm"
+        multiple
+        className="sr-only"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={event => void handleUploadLocalFiles(event)}
+      />
+
+      {/* Mobile-only compact header (< 768px) */}
+      {isMobile && (
+        <header className="db-mobile-flow-bar">
           <select
             aria-label="切换画板"
             data-testid="board-switcher"
@@ -904,38 +673,10 @@ export function DesignBoardCanvas({
           >
             {boards.map(item => (
               <option key={item.id} value={item.id}>
-                {item.id} · {item.title} ({item.frames.length} 张 HTML)
+                {item.id} · {item.title}
               </option>
             ))}
           </select>
-
-          <div className="dw-segments" aria-label="画面排布">
-            <button
-              type="button"
-              data-testid="layout-preset-row"
-              aria-pressed={layoutMode === 'row'}
-              onClick={() => applyPresetLayout('row')}
-            >
-              一行并排
-            </button>
-            <button
-              type="button"
-              data-testid="layout-preset-grid"
-              aria-pressed={layoutMode === 'grid'}
-              onClick={() => applyPresetLayout('grid')}
-            >
-              双排矩阵
-            </button>
-            <button
-              type="button"
-              data-testid="layout-preset-freeform"
-              aria-pressed={layoutMode === 'freeform'}
-              onClick={() => applyPresetLayout('freeform')}
-            >
-              自由错落
-            </button>
-          </div>
-
           {activeBoard.referencedByDesignId && (
             <button
               type="button"
@@ -943,62 +684,41 @@ export function DesignBoardCanvas({
               className="db-ref-link"
               onClick={() => onOpenDesign(activeBoard.referencedByDesignId!)}
             >
-              <Link2 size={13} />
+              <Link2 size={12} />
               已被设计稿 {activeBoard.referencedByDesignId} 引用
             </button>
           )}
-        </div>
-
-        <div className="db-toolbar-group">
           <button
             type="button"
-            className="ep-button"
+            className="db-dock-btn db-dock-btn--outline"
             data-testid="board-import-html-btn"
-            onClick={handleImportDcHtmlFrame}
+            onClick={handleImportClick}
           >
-            <Plus />
-            导入 HTML / .dc.html
+            <Plus size={13} />
+            导入 HTML
           </button>
           <button
             type="button"
-            className="ep-button"
+            className="db-dock-btn db-dock-btn--outline"
             data-testid="board-open-present-btn"
             onClick={() => onTogglePresent(true, selectedFrame?.code)}
           >
-            <Play />
-            演示 (Present)
+            <Play size={13} />
+            演示
           </button>
           <button
             type="button"
-            className="ep-button"
-            data-testid="board-open-share-btn"
-            onClick={() => onOpenPanel('share')}
-          >
-            <Share2 />
-            深链与嵌入
-          </button>
-          <button
-            type="button"
-            className="ep-button"
-            data-testid="board-open-spec-btn"
-            onClick={() => onOpenPanel('spec')}
-          >
-            <Info />
-            规范
-          </button>
-          <button
-            type="button"
-            className="ep-button ep-button--primary"
+            className="db-dock-btn db-dock-btn--violet"
             data-testid="board-open-export-btn"
             onClick={() => onOpenPanel('export')}
           >
-            <Download />
+            <Download size={13} />
             导出 / Handoff
           </button>
-        </div>
-      </header>
+        </header>
+      )}
 
-      {/* Row 2: Unobstructed 2D Pannable Dot-Grid Canvas */}
+      {/* Borderless 2D Pannable Dot-Grid Canvas + 3 Floating Glass Capsules */}
       <div
         ref={stageRef}
         className="db-canvas-stage"
@@ -1010,6 +730,95 @@ export function DesignBoardCanvas({
           backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}
       >
+        {!isMobile && (
+          <div className="db-float-top-row">
+            {/* Top-Left Floating Capsule: Layout Presets */}
+            <div className="db-float-bar db-float-bar--tl" role="toolbar" aria-label="画面排布预设">
+              <span className="db-float-label">画面排布</span>
+              <button
+                type="button"
+                className="db-dock-btn"
+                data-testid="layout-preset-row"
+                aria-pressed={layoutMode === 'row'}
+                onClick={() => applyPresetLayout('row')}
+              >
+                <Rows3 size={13} />
+                一行并排
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn"
+                data-testid="layout-preset-grid"
+                aria-pressed={layoutMode === 'grid'}
+                onClick={() => applyPresetLayout('grid')}
+              >
+                <Grid2X2 size={13} />
+                双排矩阵
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn"
+                data-testid="layout-preset-freeform"
+                aria-pressed={layoutMode === 'freeform'}
+                onClick={() => applyPresetLayout('freeform')}
+              >
+                <LayoutGrid size={13} />
+                自由错落
+              </button>
+            </div>
+
+            {/* Top-Right Floating Capsule: Import / Present / Share / Export / Spec */}
+            <div className="db-float-bar db-float-bar--tr" role="toolbar" aria-label="画板标准动作">
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-import-html-btn"
+                onClick={handleImportClick}
+              >
+                <Plus size={13} />
+                导入 HTML / .dc.html
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-open-present-btn"
+                onClick={() => onTogglePresent(true, selectedFrame?.code)}
+              >
+                <Play size={13} />
+                演示 (Present)
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-open-share-btn"
+                onClick={() => onOpenPanel('share')}
+              >
+                <Share2 size={13} />
+                深链与嵌入
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--violet"
+                data-testid="board-open-export-btn"
+                onClick={() => onOpenPanel('export')}
+              >
+                <Download size={13} />
+                导出 / Handoff
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-open-spec-btn"
+                onClick={() => onOpenPanel('spec')}
+              >
+                <Info size={13} />
+                规范
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 2D Transformed World */}
         <div
           className="db-canvas-world"
           style={{
@@ -1022,7 +831,7 @@ export function DesignBoardCanvas({
               key={frame.id}
               className="db-frame-node"
               data-testid={`board-frame-${frame.code}`}
-              data-selected={frame.id === selectedFrame?.id || undefined}
+              data-selected={frame.id === selectedFrame?.id ? 'true' : undefined}
               style={{
                 left: `${frame.x}px`,
                 top: `${frame.y}px`,
@@ -1033,6 +842,7 @@ export function DesignBoardCanvas({
               <header
                 className="db-frame-handle"
                 data-frame-drag={frame.id}
+                style={{ fontSize: `${handleFontPx}px` }}
                 title="按住顶栏可在 2D 画布上自由拖拽摆位"
               >
                 <div className="dw-row min-w-0 gap-1.5">
@@ -1047,15 +857,25 @@ export function DesignBoardCanvas({
                     data-testid={`frame-viewport-btn-${frame.code}`}
                     className="db-frame-mini-btn"
                     onClick={() => cycleViewportWidth(frame)}
-                    title="切换标准响应式视口断点"
+                    title="切换标准响应式视口断点宽度"
                   >
                     {frame.width}×{frame.height}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`frame-link-btn-${frame.code}`}
+                    className="db-frame-mini-btn"
+                    onClick={() => copyFrameDeepLink(frame)}
+                    title="复制该画框直达深链 (Ctrl+L)"
+                  >
+                    深链
                   </button>
                   <button
                     type="button"
                     data-testid={`frame-focus-btn-${frame.code}`}
                     className="db-frame-mini-btn"
                     onClick={() => focusSingleFrame(frame.id)}
+                    title="居中聚焦该画框 (Shift+2)"
                   >
                     聚焦
                   </button>
@@ -1066,19 +886,29 @@ export function DesignBoardCanvas({
                 className="db-frame-viewport"
                 style={{ width: `${frame.width}px`, height: `${frame.height}px` }}
               >
-                <LiveHtmlFrameSpecimen frame={frame} onStatus={setStatusMessage} />
+                <iframe
+                  className="db-frame-iframe"
+                  title={`${frame.code} ${frame.title}`}
+                  sandbox="allow-scripts"
+                  referrerPolicy="no-referrer"
+                  srcDoc={resolveBoardFrameSrcDoc(frame)}
+                  style={{ pointerEvents: iframeInteractive ? 'auto' : 'none' }}
+                />
               </div>
             </article>
           ))}
         </div>
-      </div>
 
-      {/* Row 3: Non-overlapping FigJam Tool & Zoom Bar */}
-      <footer className="db-dock" aria-label="画布工具与缩放">
-        <div className="db-dock-group">
-          <div className="dw-segments" aria-label="指针与平移模式">
+        <span className="sr-only" data-testid="board-status-readout" role="status">
+          {statusMessage}
+        </span>
+
+        {!isMobile && (
+          /* Bottom-Center Floating FigJam Tool & Zoom Capsule Dock */
+          <footer className="db-float-bar db-float-bar--bc" aria-label="画布工具与缩放">
             <button
               type="button"
+              className="db-dock-btn"
               aria-pressed={toolMode === 'select'}
               onClick={() => setToolMode('select')}
             >
@@ -1087,40 +917,54 @@ export function DesignBoardCanvas({
             </button>
             <button
               type="button"
+              className="db-dock-btn"
               aria-pressed={toolMode === 'hand'}
               onClick={() => setToolMode('hand')}
             >
               <Hand size={13} />
               抓手 (Space)
             </button>
-          </div>
 
-          <div className="dw-segments" aria-label="缩放比例">
+            <span className="db-float-divider" aria-hidden="true" />
+
             <button
               type="button"
-              onClick={() => setZoom(z => Number(Math.max(0.45, z - 0.1).toFixed(2)))}
+              className="db-dock-btn"
+              aria-label="缩小"
+              onClick={() => setZoom(z => Number(Math.max(0.38, z - 0.1).toFixed(2)))}
             >
-              缩小
+              <Minus size={13} />
             </button>
-            <button type="button" aria-pressed={zoom === 1} onClick={() => setZoom(1)}>
-              {Math.round(zoom * 100)}%
-            </button>
+            <span className="db-zoom-readout">{Math.round(zoom * 100)}%</span>
             <button
               type="button"
+              className="db-dock-btn"
+              aria-label="放大"
               onClick={() => setZoom(z => Number(Math.min(1.4, z + 0.1).toFixed(2)))}
             >
-              放大
+              <Plus size={13} />
             </button>
-            <button type="button" onClick={() => fitAllFrames()}>
+
+            <button type="button" className="db-dock-btn" onClick={() => fitAllFrames()}>
               适应全部
             </button>
-          </div>
-        </div>
+            <button
+              type="button"
+              className="db-dock-btn"
+              aria-pressed={Math.round(zoom * 100) === 100}
+              onClick={() => setZoom(1)}
+            >
+              100%
+            </button>
 
-        <span data-testid="board-status-readout" role="status">
-          {statusMessage}
-        </span>
-      </footer>
+            <span className="db-float-divider" aria-hidden="true" />
+
+            <span className="db-frame-count" data-testid="board-frame-count">
+              {activeBoard.frames.length} 张 HTML
+            </span>
+          </footer>
+        )}
+      </div>
 
       {/* Dialog 1: 4-Tier International Export & AI Agent Handoff */}
       {panel === 'export' && (
@@ -1153,7 +997,7 @@ export function DesignBoardCanvas({
                   当前选中画框 ({selectedFrame?.code ?? '1a'})
                 </button>
               </div>
-              <code className="text-xs">快捷键 Ctrl+Shift+E</code>
+              <code>快捷键 Ctrl+Shift+E</code>
             </div>
 
             <div className="db-export-grid">
@@ -1164,11 +1008,11 @@ export function DesignBoardCanvas({
                     <span className="db-kind-pill db-kind-pill--board">对标 Claude Design</span>
                   </div>
                   <small className="block">
-                    封装全部 HTML 画框与 JSON Canvas 空间坐标，浏览器离线直开，亦可拖回 CDS 无损还原。
+                    封装全部 HTML 画框源码与 JSON Canvas 空间坐标，浏览器离线直开，亦可拖回 CDS 无损还原。
                   </small>
                 </div>
                 <div className="dw-row justify-between">
-                  <code className="text-xs" data-testid="export-dc-filename">
+                  <code data-testid="export-dc-filename">
                     {exportScope === 'all'
                       ? `${activeBoard.id}.dc.html`
                       : `${activeBoard.id}-${selectedFrame?.code ?? '1a'}.html`}
@@ -1202,7 +1046,7 @@ export function DesignBoardCanvas({
                   </small>
                 </div>
                 <div className="dw-row justify-between">
-                  <code className="text-xs">{activeBoard.id}.canvas</code>
+                  <code>{activeBoard.id}.canvas</code>
                   <button
                     type="button"
                     data-testid="download-json-canvas-btn"
@@ -1262,7 +1106,7 @@ export function DesignBoardCanvas({
                   </small>
                 </div>
                 <div className="dw-row justify-between gap-2">
-                  <code className="text-xs truncate" data-testid="export-cli-cmd">
+                  <code className="truncate" data-testid="export-cli-cmd">
                     cdscli design board pull {activeBoard.id} --frame {selectedFrame?.code ?? '1b'}
                   </code>
                   <button
@@ -1282,9 +1126,7 @@ export function DesignBoardCanvas({
             </div>
 
             <footer className="dw-row justify-between pt-2">
-              <span className="text-xs" data-testid="export-modal-receipt">
-                {statusMessage}
-              </span>
+              <span data-testid="export-modal-receipt">{statusMessage}</span>
               <button type="button" className="ep-button" onClick={() => onOpenPanel('')}>
                 完成
               </button>
@@ -1300,15 +1142,13 @@ export function DesignBoardCanvas({
             className="ep-dialog dw-board-dialog"
             data-testid="board-share-dialog"
           >
-            <DialogTitle>帧级直达深链与标准只读嵌入（对标 FigJam Deep-Link & Embed）</DialogTitle>
+            <DialogTitle>帧级直达深链与标准只读嵌入（对标 FigJam Deep-Link &amp; Embed）</DialogTitle>
             <DialogDescription>
-              支持直接定位到具体 HTML 画框坐标，或通过标准 iframe 嵌入产品知识库、周报与文档。
+              支持直接定位到具体 HTML 画框坐标，或通过标准只读嵌入将画板放入知识库与周报文档。
             </DialogDescription>
             <div className="space-y-3 py-2">
               <label className="block space-y-1">
-                <span className="text-xs font-semibold">
-                  当前选中画框直达深链（快捷键 Ctrl+L）：
-                </span>
+                <span className="font-semibold">当前选中画框直达深链（快捷键 Ctrl+L）：</span>
                 <input
                   type="text"
                   readOnly
@@ -1317,7 +1157,7 @@ export function DesignBoardCanvas({
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-xs font-semibold">标准只读 iframe 嵌入代码：</span>
+                <span className="font-semibold">标准只读 iframe 嵌入代码：</span>
                 <input
                   type="text"
                   readOnly
@@ -1331,7 +1171,7 @@ export function DesignBoardCanvas({
                 type="button"
                 className="ep-button ep-button--primary"
                 onClick={() => {
-                  setStatusMessage(`已复制画框 ${selectedFrame?.code ?? '1a'} 直达深链`);
+                  announce(`已复制画框 ${selectedFrame?.code ?? '1a'} 直达深链`);
                   onOpenPanel('');
                 }}
               >
@@ -1355,15 +1195,15 @@ export function DesignBoardCanvas({
             </DialogDescription>
             <div className="db-export-grid py-2">
               <div className="space-y-1.5">
-                <strong className="text-xs">实时 board.canvas (JSON Canvas Spec 1.0)</strong>
+                <strong>实时 board.canvas (JSON Canvas Spec 1.0)</strong>
                 <pre className="db-code-pre" data-testid="live-json-canvas-manifest">
                   {jsonCanvasString}
                 </pre>
               </div>
               <div className="space-y-2.5">
                 <div className="db-export-card">
-                  <strong className="text-xs">对齐 Figma / FigJam 通用画布快捷键</strong>
-                  <div className="space-y-1 text-xs">
+                  <strong>对齐 Figma / FigJam 通用画布快捷键</strong>
+                  <div className="space-y-1">
                     <div className="dw-row justify-between">
                       <span>临时抓手平移画布</span>
                       <code>Space + 拖拽</code>
@@ -1395,9 +1235,9 @@ export function DesignBoardCanvas({
                   </div>
                 </div>
                 <div className="db-export-card">
-                  <strong className="text-xs">运行时样式与脚本硬隔离规范</strong>
+                  <strong>运行时样式与脚本硬隔离规范 (R-12)</strong>
                   <small>
-                    正式环境每张 HTML 画框运行于独立 sandbox=&quot;allow-scripts&quot; 隔离沙箱，各画框自定义根令牌与样式互不污染。
+                    每张 HTML 画框运行于独立 <code>sandbox=&quot;allow-scripts&quot;</code> 沙箱内，保留被测业务界面真实深浅外观且与宿主根令牌互不污染。
                   </small>
                 </div>
               </div>
@@ -1453,17 +1293,17 @@ export function DesignBoardCreateDialog({
       updatedAt: '2026-12-14T09:30:00.000Z',
       author: { id: 'u-lin', label: '林岚' },
       defaultLayout: 'row',
-      deviceHint: '2 张桌面 HTML',
+      deviceHint: '2 张桌面草图 HTML · 560×430',
       frames: [
         {
           id: 'nb-a',
           code: '方案 A',
           title: '沉浸单栏阅读方案',
           file: 'kb-clean-reader.html',
-          x: 32,
-          y: 24,
-          width: 480,
-          height: 400,
+          x: 40,
+          y: 28,
+          width: 560,
+          height: 430,
           template: 'cds-tree',
         },
         {
@@ -1471,10 +1311,10 @@ export function DesignBoardCreateDialog({
           code: '方案 B',
           title: '双侧目录与锚点批注方案',
           file: 'kb-toc-notes.html',
-          x: 540,
-          y: 24,
-          width: 480,
-          height: 400,
+          x: 628,
+          y: 28,
+          width: 560,
+          height: 430,
           template: 'cds-lanes',
         },
       ],
@@ -1487,11 +1327,11 @@ export function DesignBoardCreateDialog({
       <DialogContent className="ep-dialog dw-board-dialog" data-testid="new-board-dialog">
         <DialogTitle>新建 / 导入自由画板（零门禁 · 多 HTML 同屏比对）</DialogTitle>
         <DialogDescription>
-          支持新建空白多框画板，或直接导入多份独立 .html、Claude Design .dc.html 与 JSON Canvas 1.0 压缩包。
+          支持新建多框探索画板，或在进入画板后导入本地独立 .html 与 Claude Design .dc.html 画框。
         </DialogDescription>
         <div className="space-y-3 py-2">
           <label className="block space-y-1">
-            <span className="text-xs font-semibold">画板标题</span>
+            <span className="font-semibold">画板标题</span>
             <input
               type="text"
               data-testid="new-board-title-input"
@@ -1502,7 +1342,7 @@ export function DesignBoardCreateDialog({
           </label>
           {systems.length > 0 && (
             <label className="block space-y-1">
-              <span className="text-xs font-semibold">归属模块文件夹（与设计稿同库共享）</span>
+              <span className="font-semibold">归属模块文件夹（与设计稿同库共享）</span>
               <select
                 className="w-full"
                 value={scopePair}

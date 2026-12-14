@@ -1,50 +1,59 @@
-/* CDS 设计 · 自由画板与设计稿同库混排双主题样式（严格遵循 cds/CLAUDE.md 白天零暗块与令牌双写规范） */
-:is(.dw-workspace, .dw-surface, .dw-board-dialog) {
-  --db-canvas-bg: #f3f4f8;
-  --db-canvas-dot: rgba(100, 116, 139, 0.24);
+/* CDS 设计 · 自由画板与设计稿同库混排双主题样式（严格遵循 FW-CDS-UI V5 R-02 & R-12 白天宿主零暗块与沙箱隔离规范） */
+:is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .cds-topbar) {
+  --db-canvas-bg: #eeeff3;
+  --db-canvas-dot: rgba(15, 23, 42, 0.16);
+  --db-glass-float: rgba(255, 255, 255, 0.92);
   --db-card-bg: #ffffff;
-  --db-card-alt: #f7f8fb;
+  --db-card-alt: #f5f6fa;
   --db-paper-warm: #faf7f0;
   --db-ink: #0f172a;
   --db-sub: #475569;
+  --db-muted: #64748b;
   --db-line: rgba(15, 23, 42, 0.11);
   --db-line-strong: rgba(15, 23, 42, 0.2);
 
+  --db-dsn-accent: #2563eb;
   --db-dsn-bg: rgba(37, 99, 235, 0.1);
-  --db-dsn-line: rgba(37, 99, 235, 0.28);
+  --db-dsn-line: rgba(37, 99, 235, 0.3);
   --db-dsn-ink: #1d4ed8;
 
-  --db-brd-bg: rgba(124, 58, 237, 0.1);
-  --db-brd-line: rgba(124, 58, 237, 0.3);
+  --db-brd-accent: #7c3aed;
+  --db-brd-bg: rgba(124, 58, 237, 0.11);
+  --db-brd-line: rgba(124, 58, 237, 0.32);
   --db-brd-ink: #6d28d9;
 
   --db-ok-bg: rgba(5, 150, 105, 0.11);
   --db-ok-ink: #065f46;
-  --db-warn-bg: rgba(217, 119, 6, 0.12);
+  --db-warn-bg: rgba(217, 119, 6, 0.14);
   --db-warn-ink: #92400e;
   --db-accent-warm: #c2410c;
   --db-accent-warm-bg: rgba(194, 65, 12, 0.1);
 
-  --db-frame-shadow: 0 12px 30px rgba(15, 23, 42, 0.09);
+  --db-float-shadow: 0 4px 14px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(15, 23, 42, 0.1);
+  --db-frame-shadow: 0 12px 26px rgba(15, 23, 42, 0.13);
 }
 
-[data-theme='dark'] :is(.dw-workspace, .dw-surface, .dw-board-dialog) {
-  --db-canvas-bg: #0d1017;
-  --db-canvas-dot: rgba(148, 163, 184, 0.18);
+[data-theme='dark'] :is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .cds-topbar) {
+  --db-canvas-bg: #101218;
+  --db-canvas-dot: rgba(255, 255, 255, 0.12);
+  --db-glass-float: rgba(22, 26, 36, 0.9);
   --db-card-bg: #151923;
-  --db-card-alt: #1a202e;
+  --db-card-alt: #1b202e;
   --db-paper-warm: #1c1a17;
   --db-ink: #f1f5f9;
   --db-sub: #94a3b8;
+  --db-muted: #64748b;
   --db-line: rgba(255, 255, 255, 0.1);
   --db-line-strong: rgba(255, 255, 255, 0.2);
 
+  --db-dsn-accent: #3b82f6;
   --db-dsn-bg: rgba(59, 130, 246, 0.16);
-  --db-dsn-line: rgba(96, 165, 250, 0.36);
+  --db-dsn-line: rgba(96, 165, 250, 0.38);
   --db-dsn-ink: #93c5fd;
 
+  --db-brd-accent: #8b5cf6;
   --db-brd-bg: rgba(139, 92, 246, 0.18);
-  --db-brd-line: rgba(167, 139, 250, 0.4);
+  --db-brd-line: rgba(167, 139, 250, 0.42);
   --db-brd-ink: #ddd6fe;
 
   --db-ok-bg: rgba(16, 185, 129, 0.16);
@@ -54,30 +63,34 @@
   --db-accent-warm: #fb923c;
   --db-accent-warm-bg: rgba(251, 146, 60, 0.16);
 
-  --db-frame-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
+  --db-float-shadow: 0 6px 16px rgba(0, 0, 0, 0.46), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  --db-frame-shadow: 0 14px 30px rgba(0, 0, 0, 0.5);
 }
 
-/* Home Library Type Badges & Board Mini Thumbnails */
+/* =========================================================================
+   HOME LIBRARY DUAL-ENTITY CARDS & MICRO-UI THUMBNAILS
+   ========================================================================= */
 .db-kind-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 24px;
+  min-height: 23px;
   padding: 2px 8px;
   border-radius: 6px;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.2;
+  backdrop-filter: blur(8px);
 }
 
 .db-kind-pill--design {
-  background: var(--db-card-bg);
+  background: var(--db-glass-float);
   border: 1px solid var(--db-dsn-line);
   color: var(--db-dsn-ink);
 }
 
 .db-kind-pill--board {
-  background: var(--db-card-bg);
+  background: var(--db-glass-float);
   border: 1px solid var(--db-brd-line);
   color: var(--db-brd-ink);
 }
@@ -90,20 +103,68 @@
 
 .db-kind-dot--design {
   border-radius: 999px;
-  background: var(--db-dsn-ink);
+  background: var(--db-dsn-accent);
 }
 
 .db-kind-dot--board {
   border-radius: 2px;
-  background: var(--db-brd-ink);
+  background: var(--db-brd-accent);
 }
 
 .db-card-badge-pos {
   position: absolute;
-  top: 8px;
-  left: 8px;
+  top: 9px;
+  left: 9px;
   z-index: 2;
   pointer-events: none;
+}
+
+.db-card-task-pos {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  z-index: 2;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #f59e0b;
+  color: #111827;
+}
+
+.dw-gallery[data-mixed-library='true'] .dw-thumb {
+  padding: 0;
+}
+
+.dw-gallery[data-mixed-library='true'] .dw-card-grid .dw-card-provenance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px solid var(--dw-line);
+}
+
+.dw-gallery[data-mixed-library='true'] .dw-card-provenance .dw-card-framework {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dw-gallery[data-mixed-library='true'] .dw-design-card[data-kind='board']:hover {
+  border-color: var(--db-brd-line);
+}
+
+.dw-gallery[data-mixed-library='true'] .dw-design-card[data-kind='design']:hover {
+  border-color: var(--db-dsn-line);
 }
 
 .db-board-svg-thumb {
@@ -117,6 +178,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--db-brd-ink);
+  font-weight: 500;
 }
 
 .db-board-meta-time {
@@ -136,10 +199,11 @@ main.cds-main {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 24px;
-  padding: 1px 8px;
+  min-height: 23px;
+  padding: 1px 7px;
   border-radius: 6px;
   font-size: 12px;
+  font-weight: 500;
   background: var(--db-brd-bg);
   border: 1px solid var(--db-brd-line);
   color: var(--db-brd-ink);
@@ -147,18 +211,53 @@ main.cds-main {
 }
 
 .db-ref-link:hover {
-  border-color: var(--db-brd-ink);
+  border-color: var(--db-brd-accent);
 }
 
 .db-new-board-btn {
   border-color: var(--db-brd-line) !important;
+  background: var(--db-brd-bg) !important;
   color: var(--db-brd-ink) !important;
 }
 
+/* TopBar inline board controls */
+.db-topbar-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--db-line-strong);
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.db-topbar-back:hover {
+  border-color: var(--db-brd-line);
+}
+
+.db-board-select {
+  min-height: 27px;
+  max-width: min(300px, 42vw) !important;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--db-line-strong);
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
 /* =========================================================================
-   2D FREEFORM MULTI-HTML BOARD WORKSPACE (NON-OVERLAPPING 3-ROW FLEX)
+   2D FREEFORM MULTI-HTML CANVAS + FLOATING GLASS CAPSULES (FIGJAM 1:1)
    ========================================================================= */
-.dw-board-workspace {
+.dw-board-workspace,
+.db-board-root {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -166,39 +265,21 @@ main.cds-main {
   gap: 0;
 }
 
-.db-toolbar {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  padding: 8px 14px;
-  background: var(--dw-pane);
-  border-bottom: 1px solid var(--dw-line);
-}
-
-.db-toolbar-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.db-board-select {
-  min-height: 32px;
-  max-width: min(380px, 78vw) !important;
-  font-weight: 600;
+.db-board-root :is(button, a, select, input):is(:focus, :focus-visible),
+.dw-board-dialog :is(button, a, select, input):is(:focus, :focus-visible),
+.db-present-theater :is(button, a, select, input):is(:focus, :focus-visible) {
+  outline: none !important;
+  box-shadow: inset 0 0 0 2px var(--db-brd-accent) !important;
+  scroll-margin: 14px;
 }
 
 .db-canvas-stage {
   flex: 1;
-  min-height: 460px;
+  min-height: 540px;
   position: relative;
   overflow: hidden;
   background-color: var(--db-canvas-bg);
-  background-image: radial-gradient(var(--db-canvas-dot) 1.3px, transparent 1.3px);
+  background-image: radial-gradient(var(--db-canvas-dot) 1.35px, transparent 1.35px);
   background-size: 24px 24px;
   user-select: none;
 }
@@ -211,6 +292,149 @@ main.cds-main {
   cursor: grabbing;
 }
 
+/* Floating Glass Capsule Bars */
+.db-float-top-row {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  right: 16px;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.db-float-bar {
+  position: absolute;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 12px;
+  background: var(--db-glass-float);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--db-float-shadow);
+  pointer-events: auto;
+}
+
+.db-float-top-row > .db-float-bar {
+  position: static;
+}
+
+.db-float-bar--bc {
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.db-float-label {
+  padding: 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--db-sub);
+  white-space: nowrap;
+}
+
+.db-float-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--db-line-strong);
+  flex: none;
+}
+
+.db-dock-btn {
+  min-height: 30px;
+  padding: 0 8.5px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--db-sub);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.db-dock-btn:hover {
+  background: var(--db-card-alt);
+  color: var(--db-ink);
+}
+
+.db-dock-btn[aria-pressed='true'] {
+  background: var(--db-brd-bg);
+  border-color: var(--db-brd-line);
+  color: var(--db-brd-ink);
+  font-weight: 600;
+}
+
+.db-dock-btn--outline {
+  background: var(--db-card-bg);
+  border-color: var(--db-line-strong);
+  color: var(--db-ink);
+}
+
+.db-dock-btn--outline:hover {
+  border-color: var(--db-brd-line);
+}
+
+.db-dock-btn--violet {
+  background: #6d28d9;
+  border-color: rgba(167, 139, 250, 0.45);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.db-dock-btn--violet:hover {
+  background: #5b21b6;
+  color: #ffffff;
+}
+
+.db-zoom-readout {
+  min-width: 46px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--db-ink);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.db-frame-count {
+  padding: 0 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--db-sub);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  white-space: nowrap;
+}
+
+.db-canvas-toast {
+  position: absolute;
+  bottom: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--db-glass-float);
+  border: 1px solid var(--db-brd-line);
+  color: var(--db-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* 2D Transformed World & Sandboxed HTML Artboard Nodes */
 .db-canvas-world {
   position: absolute;
   top: 0;
@@ -220,26 +444,28 @@ main.cds-main {
 
 .db-snap-line {
   position: absolute;
-  left: -1200px;
-  width: 5600px;
+  left: -1600px;
+  width: 6400px;
   height: 1px;
-  background: var(--db-brd-ink);
+  background: var(--db-brd-accent);
   pointer-events: none;
+  z-index: 35;
 }
 
 .db-frame-node {
   position: absolute;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 
 .db-frame-handle {
-  min-height: 34px;
+  min-height: 36px;
   padding: 4px 10px;
-  border-radius: 8px;
-  background: var(--db-card-bg);
+  border-radius: 9px;
+  background: var(--db-glass-float);
   border: 1px solid var(--db-line-strong);
+  backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -249,7 +475,7 @@ main.cds-main {
 }
 
 .db-frame-node[data-selected='true'] .db-frame-handle {
-  border-color: var(--db-brd-ink);
+  border-color: var(--db-brd-accent);
 }
 
 .db-frame-code {
@@ -257,15 +483,16 @@ main.cds-main {
   align-items: center;
   padding: 1px 6px;
   border-radius: 5px;
-  font-size: 12px;
+  font-size: 1em;
   font-weight: 700;
   background: var(--db-brd-bg);
   color: var(--db-brd-ink);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
   flex: none;
 }
 
 .db-frame-title {
-  font-size: 13px;
+  font-size: 1em;
   font-weight: 600;
   color: var(--db-ink);
   overflow: hidden;
@@ -276,11 +503,12 @@ main.cds-main {
 .db-frame-mini-btn {
   min-height: 24px;
   padding: 1px 7px;
-  border-radius: 5px;
+  border-radius: 6px;
   border: 1px solid var(--db-line);
   background: var(--db-card-alt);
   color: var(--db-sub);
-  font-size: 12px;
+  font-size: 0.94em;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -290,167 +518,115 @@ main.cds-main {
 }
 
 .db-frame-viewport {
-  border-radius: 14px;
+  border-radius: 16px;
   overflow: hidden;
-  background: var(--db-card-bg);
-  border: 1.5px solid var(--db-line-strong);
-  box-shadow: none;
-  color: var(--db-ink);
-  display: flex;
-  flex-direction: column;
+  background: #111319;
+  border: 2px solid var(--db-line-strong);
+  box-shadow: var(--db-frame-shadow);
+  position: relative;
 }
 
 .db-frame-node[data-selected='true'] .db-frame-viewport {
-  border-color: var(--db-brd-ink);
+  border-color: var(--db-brd-accent);
 }
 
-/* Bottom Dock */
-.db-dock {
+.db-frame-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+}
+
+/* =========================================================================
+   FULL-VIEWPORT IMMERSIVE PRESENT THEATER (CLAUDE DESIGN / FIGMA PRESENT)
+   ========================================================================= */
+.db-present-theater {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  width: 100%;
+  height: 100dvh;
+  margin: 0 !important;
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, #ffffff 0%, #e6eaf3 80%);
+  color: var(--db-ink);
+}
+
+[data-theme='dark'] .db-present-theater {
+  background: radial-gradient(circle at 50% 35%, #171c2b 0%, #080a0f 76%);
+}
+
+.db-present-header {
   flex: none;
+  min-height: 54px;
+  padding: 8px 20px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
-  padding: 7px 14px;
-  background: var(--dw-pane);
-  border-top: 1px solid var(--dw-line);
-  font-size: 12px;
+  gap: 10px 14px;
+  background: var(--db-glass-float);
+  border-bottom: 1px solid var(--db-line-strong);
+  backdrop-filter: blur(14px);
 }
 
-.db-dock-group {
+.db-present-group {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-/* Inside Live HTML Specimens (Dual-Theme Safe, >= 12px) */
-.db-frame-handle :is(span, button, code) {
-  font-size: 13px;
-}
-
-.db-specimen {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 11px;
   gap: 8px;
-  background: var(--db-card-bg);
-  color: var(--db-ink);
-  font-size: 13.5px;
-  overflow: hidden;
-}
-
-.db-specimen :is(code, small, p, span, strong, button) {
-  font-size: 13.5px;
-  line-height: 1.35;
-}
-
-.db-specimen--warm {
-  background: var(--db-paper-warm);
-}
-
-.db-spec-box {
-  border-radius: 10px;
-  padding: 11px;
-  background: var(--db-card-alt);
-  border: 1px solid var(--db-line);
-  overflow: hidden;
-}
-
-.db-spec-box--hero {
-  background: var(--db-accent-warm-bg);
-  border-color: color-mix(in srgb, var(--db-accent-warm) 36%, var(--db-line));
-}
-
-.db-spec-grid-4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.db-spec-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.db-spec-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.db-tile-btn {
-  border-radius: 9px;
-  padding: 7px 4px;
-  background: var(--db-card-alt);
-  border: 1px solid var(--db-line);
-  color: var(--db-ink);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  overflow: hidden;
-}
-
-.db-tile-btn:hover {
-  border-color: var(--db-brd-line);
-}
-
-.db-action-pill {
-  min-height: 30px;
-  padding: 4px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--db-line-strong);
-  background: var(--db-card-bg);
-  color: var(--db-ink);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.db-action-pill--warm {
-  background: var(--db-accent-warm);
-  border-color: var(--db-accent-warm);
-  color: #ffffff;
-}
-
-/* Present Stage (Inside AppShell, Dual-Theme Safe) */
-.db-present-stage {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--db-canvas-bg);
+  min-width: 0;
 }
 
 .db-present-tabs {
+  display: inline-flex;
+  align-items: center;
   flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--db-card-alt);
+  border: 1px solid var(--db-line);
 }
 
-.db-present-body {
+.db-present-spotlight {
   flex: 1;
+  min-height: 0;
   overflow: auto;
-  padding: 18px 20px 28px;
+  padding: 14px 20px 18px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
-  gap: 12px;
+  justify-content: center;
+  gap: 10px;
 }
 
-/* Dialogs (Export / Share / Spec / Create) */
+.db-present-theater :is(p, strong, small, code, span, div, button) {
+  font-size: 13px;
+}
+
+/* =========================================================================
+   DIALOGS (EXPORT / SHARE / SPEC / CREATE — >= 13px READABILITY GUARD)
+   ========================================================================= */
 .dw-board-dialog {
-  width: min(760px, calc(100vw - 24px)) !important;
-  max-width: 760px !important;
-  max-height: min(86vh, 760px);
+  width: min(780px, calc(100vw - 24px)) !important;
+  max-width: 780px !important;
+  max-height: min(88vh, 780px);
   overflow-y: auto;
+  scroll-padding-block: 18px;
+  padding-bottom: 22px !important;
   background: var(--db-card-bg) !important;
   color: var(--db-ink) !important;
   border: 1px solid var(--db-line-strong) !important;
+}
+
+.dw-board-dialog :is(p, strong, small, code, span, div, label, button, select, input, pre) {
+  font-size: 13px;
 }
 
 .db-export-grid {
@@ -460,42 +636,59 @@ main.cds-main {
 }
 
 .db-export-card {
-  border-radius: 10px;
-  padding: 12px;
+  border-radius: 12px;
+  padding: 14px;
   background: var(--db-card-alt);
   border: 1px solid var(--db-line);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   overflow: hidden;
 }
 
 .db-code-pre {
   margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
   background: var(--db-card-alt);
   border: 1px solid var(--db-line);
   color: var(--db-ink);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
   max-height: 230px;
   overflow: auto;
 }
 
 /* Mobile Natural-Flow Fallback (< 768px / 375px R-07) */
+.db-mobile-flow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--db-card-bg);
+  border-bottom: 1px solid var(--db-line);
+}
+
 @media (max-width: 767px) {
   .dw-board-workspace {
-    overflow-y: auto;
-    overflow-x: hidden;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  .db-board-root {
+    flex: none !important;
+    height: auto !important;
+    overflow: visible !important;
   }
 
   .db-canvas-stage {
     flex: none;
     min-height: 0;
     overflow: visible;
-    padding: 14px 16px 28px;
+    padding: 14px 14px 32px;
   }
 
   .db-canvas-world {
@@ -503,7 +696,7 @@ main.cds-main {
     transform: none !important;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 18px;
     width: 100%;
   }
 
@@ -514,12 +707,10 @@ main.cds-main {
 
   .db-frame-viewport {
     width: 100% !important;
-    height: auto !important;
-    min-height: 320px;
+    height: 540px !important;
   }
 
-  .db-export-grid,
-  .db-spec-grid-3 {
+  .db-export-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -12,7 +12,7 @@
     {
       "id": "A-02",
       "ruleId": "R-02",
-      "name": "A-02 R-02 双主题表面层级与白天主题零暗色背景块",
+      "name": "A-02 R-02 双主题表面层级与白天宿主零暗色背景块",
       "status": "passed",
       "pass": true
     },
@@ -40,7 +40,7 @@
     {
       "id": "A-06",
       "ruleId": "R-11",
-      "name": "A-06 R-11 框架绑定与设计稿/画板各自独立双向轻引用关联",
+      "name": "A-06 R-11 框架版本绑定与设计稿/画板各自独立双向轻引用关联",
       "status": "passed",
       "pass": true
     },
@@ -52,13 +52,15 @@
     },
     {
       "id": "A-08",
-      "name": "A-08 移动端四方向画板内真实交互、视口断点切换与导入 .dc.html 画框",
+      "ruleId": "R-12",
+      "name": "A-08 R-12 自由画板悬浮胶囊排布、独立 HTML 沙箱画框视口切换与导入 .dc.html 画框",
       "status": "passed",
       "pass": true
     },
     {
       "id": "A-09",
-      "name": "A-09 桌面宽屏双方案画板同屏对照与上游回执实时交互",
+      "ruleId": "R-12",
+      "name": "A-09 R-12 桌面宽屏双方案沙箱画框同屏对照、视口断点切换与单帧聚焦",
       "status": "passed",
       "pass": true
     },
@@ -70,7 +72,8 @@
     },
     {
       "id": "A-11",
-      "name": "A-11 对标 Claude Design 的画板内 Present 全屏逐帧交互演示",
+      "ruleId": "R-12",
+      "name": "A-11 R-12 对标 Claude Design 的全窗口沉浸 Present 逐帧交互演示舞台",
       "status": "passed",
       "pass": true
     },

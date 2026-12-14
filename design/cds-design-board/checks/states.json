@@ -1,9 +1,9 @@
 {
  "policy": "states-v1",
  "status": "passed",
- "prototype": "b40d30b8fc5e34fb18e97dca4b75b8667ef34ddb87b0b1bda362fa4e9f10e114",
- "checkedAt": "2026-12-14T09:58:50.123Z",
- "seconds": 43,
+ "prototype": "8f400d5fdddbcaafae246d88e670fae31f3582af1299a55bf6184a0a72df1fc3",
+ "checkedAt": "2026-12-14T13:41:58.874Z",
+ "seconds": 46,
  "screens": {
   "board-library": [
    "1000",
@@ -69,7 +69,7 @@
    "手机打字"
   ]
  },
- "tried": 509,
+ "tried": 417,
  "kinds": [],
  "excused": {},
  "allow": []

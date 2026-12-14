@@ -1,7 +1,7 @@
 import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { ChevronLeft, Layers, Maximize, MoreHorizontal, PanelRightOpen, Plus, Upload, X } from 'lucide-react';
+import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Plus, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
 import { MotionLink, rememberRouteFocus } from '@/components/layout/RouteMotion';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -447,8 +447,16 @@ export function DesignWorkspacePage() {
   });
 
   const libraryPath = scopePath(project);
+  const [isMobileViewport, setIsMobileViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
+  useEffect(() => {
+    const sync = () => setIsMobileViewport(window.innerWidth < 768);
+    sync();
+    window.addEventListener('resize', sync);
+    return () => window.removeEventListener('resize', sync);
+  }, []);
   const folder = version?.group ?? activeBoard?.group ?? (requirement && workspace ? legacyRequirementGroup(requirement, workspace.designs) : undefined);
-  const parent = framework ? { name: '框架', href: libraryPath + '&view=frameworks' }
+  const parent = activeBoard ? undefined
+    : framework ? { name: '框架', href: libraryPath + '&view=frameworks' }
     : objectModule && objectScope ? { name: objectModule.name, href: scopePath(project, objectScope) }
     : folder && folder !== '未分组' ? { name: folder, href: scopePath(project, undefined, folder) }
     : undefined;
@@ -468,9 +476,40 @@ export function DesignWorkspacePage() {
       {projectSwitcher}
       {parent && <><span aria-hidden="true">/</span><MotionLink className="dw-crumb-parent" to={parent.href}>{parent.name}</MotionLink></>}
       {waysLibrary && <><span aria-hidden="true">/</span><span aria-current="page">验收方式</span></>}
-      {activeBoard && <><span aria-hidden="true">/</span><span className="dw-crumb-draft" aria-current="page">
-        <strong title={activeBoard.title}>{activeBoard.title}</strong>
-      </span></>}
+      {activeBoard && <>
+        <span aria-hidden="true">/</span>
+        <MotionLink className="db-topbar-back" to={libraryPath}><ChevronLeft size={14} />返回主页</MotionLink>
+        <span className="db-kind-pill db-kind-pill--board">
+          <span className="db-kind-dot db-kind-dot--board" aria-hidden="true" />
+          画板
+        </span>
+        {!isMobileViewport && (
+          <select
+            aria-label="切换画板"
+            data-testid="board-switcher"
+            className="db-board-select"
+            value={activeBoard.id}
+            onChange={event => onChange({ board: event.target.value, frame: '', mode: '', panel: '' })}
+          >
+            {boards.map(item => (
+              <option key={item.id} value={item.id}>
+                {item.id} · {item.title}
+              </option>
+            ))}
+          </select>
+        )}
+        {!isMobileViewport && activeBoard.referencedByDesignId && (
+          <button
+            type="button"
+            data-testid="board-referenced-by-chip"
+            className="db-ref-link"
+            onClick={() => selectEntry(activeBoard.referencedByDesignId!)}
+          >
+            <Link2 size={12} />
+            已被设计稿 {activeBoard.referencedByDesignId} 引用
+          </button>
+        )}
+      </>}
       {draftVisible && entry && version && <><span aria-hidden="true">/</span><span className="dw-crumb-draft" aria-current="page">
         <strong title={version.title}>{version.title}</strong><span className="dw-status" data-state={draftState}>{statusText}</span>
       </span></>}
@@ -640,6 +679,33 @@ export function DesignWorkspacePage() {
     );
     return <FrameworkFullscreenCanvas workspace={workspace} command={command} feedback={canvasFeedback} />;
   }
+  if (activeBoard && boardPresent) {
+    return (
+      <DesignBoardCanvas
+        projectId={workspace?.projectId ?? project}
+        boards={boards}
+        activeBoard={activeBoard}
+        initialFrameCode={params.get('frame') ?? undefined}
+        presentMode
+        panel={boardPanel}
+        onSelectBoard={nextId => onChange({ board: nextId, frame: '', mode: '', panel: '' })}
+        onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
+        onTogglePresent={(nextPresent, frameCode) =>
+          onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
+        }
+        onOpenDesign={designId => selectEntry(designId)}
+        onUpdateBoard={updated => {
+          setBoardEdits(prev => ({ ...prev, [updated.id]: updated }));
+          if (typeof window === 'undefined' || !window.location.hostname.endsWith('.invalid')) {
+            void apiRequest(`${designPath(project)}/boards/${encodeURIComponent(updated.id)}`, {
+              method: 'PUT',
+              body: updated,
+            }).catch(() => {});
+          }
+        }}
+      />
+    );
+  }
   return <AppShell active="design" topbar={breadcrumbs} wide>
     <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${activeBoard ? ' cds-workspace--fill dw-board-workspace' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
       {!draftVisible && messages}
@@ -800,10 +866,12 @@ export function DesignWorkspacePage() {
         onOpenDesign={designId => selectEntry(designId)}
         onUpdateBoard={updated => {
           setBoardEdits(prev => ({ ...prev, [updated.id]: updated }));
-          void apiRequest(`${designPath(project)}/boards/${encodeURIComponent(updated.id)}`, {
-            method: 'PUT',
-            body: updated,
-          }).catch(() => {});
+          if (typeof window === 'undefined' || !window.location.hostname.endsWith('.invalid')) {
+            void apiRequest(`${designPath(project)}/boards/${encodeURIComponent(updated.id)}`, {
+              method: 'PUT',
+              body: updated,
+            }).catch(() => {});
+          }
         }}
       /> : waysLibrary ? <DesignWays workspace={workspace} way={params.get('way') ?? undefined}
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
@@ -824,7 +892,9 @@ export function DesignWorkspacePage() {
         onClose={() => dismissPanel('new-board')}
         onCreated={created => {
           setCreatedBoards(prev => [created, ...prev.filter(item => item.id !== created.id)]);
-          void apiRequest(`${designPath(project)}/boards`, { method: 'POST', body: created }).catch(() => {});
+          if (typeof window === 'undefined' || !window.location.hostname.endsWith('.invalid')) {
+            void apiRequest(`${designPath(project)}/boards`, { method: 'POST', body: created }).catch(() => {});
+          }
           onChange({ board: created.id, panel: '', kind: '' });
         }}
       />

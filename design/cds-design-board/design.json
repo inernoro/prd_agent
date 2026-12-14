@@ -6,9 +6,9 @@
     "moduleId": "design"
   },
   "framework": "FW-CDS-UI",
-  "frameworkVersion": 3,
+  "frameworkVersion": 5,
   "acceptanceMode": "objective",
-  "prototypeVersion": 1,
+  "prototypeVersion": 2,
   "date": "2026-12-14",
   "prototype": "dist/index.html",
   "rationale": "思路.md",
@@ -16,14 +16,14 @@
   "docs": [
     "交付说明.md"
   ],
-  "notes": "V1 首稿：在零重构《设计》现有结构化交付/验收/记录体系的前提下，引入对标 Figma + FigJam 的同库混排模式与 2D 自由多 HTML 画板，并全面对齐 Claude Design (.dc.html)、FigJam (Present / 帧深链 / iframe 嵌入 / 通用快捷键)、JSON Canvas 1.0 (board.canvas) 与 W3C DTCG 开放规范。",
+  "notes": "V2 视觉 1:1 升级版：升级绑定 FW-CDS-UI V5（新增 R-12 自由画板与独立 HTML 沙箱画框契约），1:1 还原获准 Demo 视觉：每张画面采用独立 <iframe sandbox=allow-scripts> 渲染 375×660 / 760×520 / 560×430 高保真多方案 HTML，桌面端采用无边框点阵画布配顶部左右悬浮毛玻璃胶囊与底部居中 FigJam 缩放坞，主页补齐高辨识度微缩封面与来源底栏，Present 升级为全窗口沉浸聚光灯舞台。",
   "source": "src",
   "demoData": {
     "files": [
       "src/fixtures.ts",
       "src/data-design.ts"
     ],
-    "sha256": "fe1df0de6d11a1a3fe2470ce5cf169ea734efa9e6918edc13d87c319ceb6f893",
+    "sha256": "e1489287d4067b442558c2b4bc9273b143d54e972220bdd521077f3e80d4d730",
     "note": "包含三大系统（CDS / MAP / LLMGW）同库混排的 5 份结构化设计稿与 3 张多 HTML 自由画板（移动端 4 方向画板、网关宽屏双方案画板、分支拓扑早期三草图画板）及 JSON Canvas 1.0 / .dc.html 便携转换数据"
   },
   "modelOutputs": {
@@ -245,7 +245,7 @@
     },
     {
       "id": "A-06",
-      "rule": "遵循 FW-CDS-UI v3 框架约定，结构化设计稿与自由画板保持各自独立生命周期，通过「引自画板 BRD-*」与「被 DSN-* 引用」实现双向轻引用关联，不把画板原地改写为验收稿。",
+      "rule": "遵循 FW-CDS-UI v5 框架约定，结构化设计稿与自由画板保持各自独立生命周期，通过「引自画板 BRD-*」与「被 DSN-* 引用」实现双向轻引用关联，不把画板原地改写为验收稿。",
       "how": "measure",
       "dimension": "correctness",
       "ruleId": "R-11",
@@ -271,7 +271,7 @@
     },
     {
       "id": "A-08",
-      "rule": "2D 自由画板支持「一行并排 / 双排矩阵 / 自由错落」排布切换、标准响应式断点宽度切换、画框内部真实交互以及动态导入外部 .html / .dc.html 画框。",
+      "rule": "2D 自由画板采用无边框点阵画布配顶部左右悬浮毛玻璃胶囊与底部居中 FigJam 缩放坞，支持「一行并排 / 双排矩阵 / 自由错落」排布切换、独立沙箱画框标准视口断点切换以及动态导入外部 .html / .dc.html 画框。",
       "how": "measure",
       "dimension": "experience",
       "interaction": true,
@@ -280,11 +280,12 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "检查：在 BRD-9F2A 内点击 1d 快捷胶囊更新派活文案、点击 1b 视口断点切换至 375×488、点击「导入 HTML / .dc.html」后新增 1e 七日产能读数画框。"
+      "expected": "检查：在 BRD-9F2A 内切换至「双排矩阵」排布、点击 1b 视口断点切换至 430×660、点击「导入 HTML / .dc.html」后新增 1e 七日产能读数画框且底部计数更新为 5 张 HTML。",
+      "ruleId": "R-12"
     },
     {
       "id": "A-09",
-      "rule": "自由画板同样支持桌面宽屏 HTML 多方案并排比对，可在画板切换器中切换至宽屏遥测控制台画板并在画框内实时交互切换审计回执。",
+      "rule": "自由画板同样支持桌面宽屏 760×520 高保真多方案沙箱画框并排比对，支持宽屏视口断点切换与单画框一键居中聚焦。",
       "how": "measure",
       "dimension": "experience",
       "interaction": true,
@@ -293,7 +294,8 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "检查：BRD-4C18 并排展示方案 A 与方案 B 两张 500×420 宽屏画框；点击方案 A 第二条请求行后右侧审计证据即时刷新为 req_98f29c。"
+      "expected": "检查：BRD-4C18 并排展示方案 A 与方案 B 两张 760×520 宽屏沙箱画框；点击方案 A 视口断点切换至 920×520，点击方案 B「聚焦」将方案 B 置为当前聚焦画框。",
+      "ruleId": "R-12"
     },
     {
       "id": "A-10",
@@ -310,7 +312,7 @@
     },
     {
       "id": "A-11",
-      "rule": "对标 Claude Design Present 标准，在画板右上角内置全屏逐帧交互演示舞台（?mode=present），支持顶栏帧页签、上一帧/下一帧翻页与退出演示回到 2D 画布。",
+      "rule": "对标 Claude Design Present 标准，激活 ?mode=present 时隐藏左侧全局导航轨进入全窗口沉浸逐帧交互演示舞台，支持顶栏帧页签、上一帧/下一帧翻页与退出演示回到 2D 画布。",
       "how": "measure",
       "dimension": "experience",
       "interaction": true,
@@ -319,7 +321,8 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "检查：进入 Present 舞台默认展示第 2/4 帧（1b），点击「下一帧」切换至第 3/4 帧（1c 方向二：AI 团队工位表），点击「退出演示」回到 2D 画布。"
+      "expected": "检查：进入 Present 舞台默认展示第 2/4 帧（1b），点击「下一帧」切换至第 3/4 帧（1c 方向二：AI 团队工位表），点击「退出演示」回到 2D 画布。",
+      "ruleId": "R-12"
     },
     {
       "id": "A-12",
@@ -408,7 +411,7 @@
       },
       {
         "id": "mobile-board-interact-viewport-and-import",
-        "title": "移动端四方向画板内交互填词、切换标准视口断点并导入第 5 张 .dc.html 画框",
+        "title": "移动端四方向画板切换双排矩阵排布、切换标准视口断点并导入第 5 张 .dc.html 画框",
         "screenId": "board-canvas-mobile",
         "theme": "light",
         "ruleIds": [
@@ -417,13 +420,14 @@
         "steps": [
           {
             "action": "click",
-            "selector": "[data-testid='frame-1d-chip-缺陷排查']"
+            "selector": "[data-testid='layout-preset-grid']"
           },
           {
             "action": "expect",
-            "selector": "[data-testid='frame-1d-prompt-text']",
-            "check": "text",
-            "equals": "读取分享链接里的阻塞缺陷并按模块排定修复次序"
+            "selector": "[data-testid='layout-preset-grid']",
+            "check": "attribute",
+            "attribute": "aria-pressed",
+            "equals": "true"
           },
           {
             "action": "click",
@@ -433,7 +437,7 @@
             "action": "expect",
             "selector": "[data-testid='frame-viewport-btn-1b']",
             "check": "text",
-            "equals": "375×488"
+            "equals": "430×660"
           },
           {
             "action": "click",
@@ -444,12 +448,18 @@
             "selector": "[data-testid='board-frame-1e']",
             "check": "visible",
             "equals": true
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid='board-frame-count']",
+            "check": "text",
+            "equals": "5 张 HTML"
           }
         ]
       },
       {
         "id": "desktop-board-llmgw-trace-switch",
-        "title": "LLMGW 桌面宽屏双方案画板内点击调用链行实时切换上游脱敏回执证据",
+        "title": "LLMGW 桌面宽屏双方案沙箱画板切换宽屏视口断点并居中聚焦方案 B",
         "screenId": "board-canvas-desktop",
         "theme": "dark",
         "ruleIds": [
@@ -458,19 +468,30 @@
         "steps": [
           {
             "action": "expect",
-            "selector": "[data-testid='gw-audit-trace-id']",
+            "selector": "[data-testid='frame-viewport-btn-A']",
             "check": "text",
-            "equals": "traceId: req_98f2a1"
+            "equals": "760×520"
           },
           {
             "action": "click",
-            "selector": "[data-testid='gw-trace-row-1']"
+            "selector": "[data-testid='frame-viewport-btn-A']"
           },
           {
             "action": "expect",
-            "selector": "[data-testid='gw-audit-trace-id']",
+            "selector": "[data-testid='frame-viewport-btn-A']",
             "check": "text",
-            "equals": "traceId: req_98f29c"
+            "equals": "920×520"
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid='frame-focus-btn-B']"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid='board-frame-B']",
+            "check": "attribute",
+            "attribute": "data-selected",
+            "equals": "true"
           }
         ]
       },
