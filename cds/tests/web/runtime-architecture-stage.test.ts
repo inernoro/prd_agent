@@ -1214,6 +1214,44 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     const entryBuses = workerOnlyLayout.buses.filter((b) => b.kind === 'entry');
     expect(entryBuses.length).toBeGreaterThanOrEqual(2);
     expect(entryBuses.every((b) => b.dashed)).toBe(true);
+    // 纯后台分支选中网关时，兜底连接的后台服务同步高亮为 downstream，反向选中服务时网关高亮为 upstream
+    expect(computeFocusRelation(workerOnlyTopo, 'entry', 'job-sync')).toBe('downstream');
+    expect(computeFocusRelation(workerOnlyTopo, 'entry', 'internal-rpc')).toBe('downstream');
+    expect(computeFocusRelation(workerOnlyTopo, 'job-sync', 'entry')).toBe('upstream');
     assertNoCardOverlapsAndNoBusCrossings(workerOnlyLayout);
+
+    // 3) 超长复合子站标题 + 入口按钮在列宽上限下自动折行增高 headerRect（不截断、不遮挡下方卡片）
+    const longSubName = 'enterprise-global-cross-border-supply-chain-settlement-portal';
+    const longSubProfiles = ['sub-web', 'sub-api'];
+    const longSubGraph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:sub-web', rawId: 'sub-web', name: 'sub-web', kind: 'service', role: 'web', roleSource: 'declared', subdomain: longSubName },
+        { id: 'service:sub-api', rawId: 'sub-api', name: 'sub-api', kind: 'service', role: 'api', roleSource: 'declared' },
+      ],
+      edges: [{ from: 'service:sub-web', to: 'service:sub-api', envKeys: ['API'], dependsOn: true }],
+      layers: [longSubProfiles],
+      sites: [
+        {
+          id: `sub:${longSubName}`,
+          kind: 'subdomain',
+          subdomain: longSubName,
+          shellId: 'sub-web',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+      ],
+    };
+    const longSubTopo = parseTopology(longSubProfiles, longSubGraph, infra, 'https://main-demo.example.com');
+    const longSubLayout = layoutDirectedArchitecture(longSubTopo, {
+      availWidthUnits: 1020,
+      previewUrl: 'https://main-demo.example.com',
+      entries: [{ name: '跨境结算门户预览', url: `https://${longSubName}.main-demo.example.com` }],
+    });
+    const longSubEntryFrame = longSubLayout.clusterFrames.find((f) => f.id === `site:sub:${longSubName}`)!;
+    const longSubCard = longSubLayout.serviceCards.get('sub-web')!;
+    expect(longSubEntryFrame.headerRect.h).toBeGreaterThan(24);
+    expect(longSubCard.rect.y).toBeGreaterThanOrEqual(longSubEntryFrame.headerRect.bottom + 8);
+    assertNoCardOverlapsAndNoBusCrossings(longSubLayout);
   });
 });

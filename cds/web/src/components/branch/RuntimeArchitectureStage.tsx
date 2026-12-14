@@ -555,17 +555,29 @@ export function parseTopology(
   const conflictsOf = (pid: string): string[] =>
     orderedSites.flatMap((site) => site.conflicts.filter((c) => c.ids.includes(pid)).map((c) => c.prefix));
 
+  const hasPublicSite = siteGroups.some((g) => Boolean(g.shell) || g.members.length > 0);
+
   const neighborsOf = (target: string): Set<string> => {
     const related = new Set<string>([target]);
     if (target === 'entry') {
-      for (const g of siteGroups) {
-        if (g.shell) related.add(g.shell);
-        for (const m of g.members) related.add(m.id);
+      if (hasPublicSite) {
+        for (const g of siteGroups) {
+          if (g.shell) related.add(g.shell);
+          for (const m of g.members) related.add(m.id);
+        }
+      } else {
+        for (const c of clusters) {
+          for (const sid of c.allServiceIds) related.add(sid);
+        }
       }
       return related;
     }
-    for (const g of siteGroups) {
-      if (g.shell === target || g.members.some((m) => m.id === target)) related.add('entry');
+    if (hasPublicSite) {
+      for (const g of siteGroups) {
+        if (g.shell === target || g.members.some((m) => m.id === target)) related.add('entry');
+      }
+    } else if (clusters.some((c) => c.allServiceIds.includes(target))) {
+      related.add('entry');
     }
     for (const pe of prefixEdges) {
       if (pe.from === target) related.add(pe.to);
@@ -1429,9 +1441,9 @@ export function layoutDirectedArchitecture(
   // 宽屏与抽屉全景模式（availUnits >= 820）：采用借鉴 Kiali / Datadog 的均衡宽列从左到右四泳道有向图（网关 -> 站点入口 -> 业务 API / Worker -> 数据底座），消除纵向 5 层高塔裁切与瘦长空柱
   if (availUnits >= 820) {
     const LANE_PAD_X = 12;
-    const LANE_GAP_12 = 30;
-    const LANE_GAP_23 = 32;
-    const LANE_GAP_DATA = 42;
+    const LANE_GAP_12 = 28;
+    const LANE_GAP_23 = 30;
+    const LANE_GAP_DATA = 40;
     const FRAME_STACK_GAP_Y = 12;
     const LANE_CARD_GAP_Y = 10;
     const LANE_CONNECTED_CARD_GAP_Y = 19;
@@ -1665,7 +1677,7 @@ export function layoutDirectedArchitecture(
             )
           : MIN_BALANCED_CARD_W;
       return {
-        frameW: Math.min(340, Math.max(maxCardW + LANE_FRAME_PAD_L + padR, Math.min(340, minHdrW))),
+        frameW: Math.min(336, Math.max(maxCardW + LANE_FRAME_PAD_L + padR, Math.min(336, minHdrW))),
         fullHdrW,
       };
     };
@@ -1708,16 +1720,16 @@ export function layoutDirectedArchitecture(
       ? G.entryH + entryTextWrapH + gwPillsTotalH + 14
       : G.entryH + entryTextWrapH;
 
-    // 2) 第 2 泳道（站点与子域入口）与第 3 泳道（业务 API / 公共内网 / Worker）：统一宽实饱满列宽（284..340），消除前两列偏瘦与孤字折行，并控制总画布宽 <= 1358 保障缩放后字号 >= 9.15px
+    // 2) 第 2 泳道（站点与子域入口）与第 3 泳道（业务 API / 公共内网 / Worker）：列宽上限与 measureSpecMinW 一致对齐（284..336），超长标题自动多行增高绝不截断
     const lane2Measured = lane2Specs.map((sp) => measureSpecMinW(sp, lane2PadR));
     const lane3Measured = lane3Specs.map((sp) => measureSpecMinW(sp, lane3PadR));
     const lane2W =
       lane2Specs.length > 0
-        ? Math.min(318, Math.max(284, ...lane2Measured.map((m) => m.frameW)))
+        ? Math.min(336, Math.max(284, ...lane2Measured.map((m) => m.frameW)))
         : 0;
     const lane3W =
       lane3Specs.length > 0
-        ? Math.min(340, Math.max(292, ...lane3Measured.map((m) => m.frameW)))
+        ? Math.min(336, Math.max(292, ...lane3Measured.map((m) => m.frameW)))
         : 0;
 
     // 3) 第 4 泳道（共享数据底座 + 统一战线数据库隔离）：饱满单列卡片盒，贴合内容高度垂直居中
@@ -1734,6 +1746,13 @@ export function layoutDirectedArchitecture(
     const minDataHdrW =
       estimateTextUnits(leftTitle, 14.2) + (hiddenUnrefCount > 0 ? 96 : 0) + 28;
     const lane4W = Math.min(324, Math.max(284, G.isoZoneMinW + 22, minDataHdrW));
+    const dataBtnW = hiddenUnrefCount > 0 ? 96 : 0;
+    const dataTitleAvailW = Math.max(84, lane4W - 24 - (dataBtnW > 0 ? dataBtnW + 8 : 0));
+    const dataHdrExtraLines = Math.max(
+      0,
+      Math.ceil((estimateTextUnits(leftTitle, 14.2) * 1.05) / dataTitleAvailW) - 1,
+    );
+    const dataHdrExtraH = dataHdrExtraLines * 18;
     const effectiveStoreW = lane4W - 24;
 
     const storeUsedTextOf = (inf: PanelInfraInfo): string => {
@@ -1771,7 +1790,7 @@ export function layoutDirectedArchitecture(
           }, 0) + 8
         : 0;
     const minIsoH = Math.max(98, 90 + (options.isoExtraHeight ?? 0), computedIsoPreviewH);
-    const lane4DataFrameH = 42 + storesTotalH + 58 + minIsoH + 16;
+    const lane4DataFrameH = 42 + dataHdrExtraH + storesTotalH + 58 + minIsoH + 16;
 
     // 计算四条泳道的 X 坐标
     let curLaneX = LANE_PAD_X;
@@ -1812,12 +1831,27 @@ export function layoutDirectedArchitecture(
     ) => {
       const colW = laneWidth - LANE_FRAME_PAD_L - padR;
       const items = specs.map((sp, idx) => {
+        const rightControlsW =
+          (sp.entryLink ? estimateTextUnits(sp.entryLink.name, 13.8) + 34 : 0) +
+          (sp.collapsible ? 72 : 0);
+        const titleAvailW = Math.max(
+          72,
+          laneWidth - 24 - (rightControlsW > 0 ? rightControlsW + 8 : 0),
+        );
+        const hdrExtraLines = Math.max(
+          0,
+          Math.ceil((estimateTextUnits(sp.title, 14.2) * 1.05) / titleAvailW) - 1,
+        );
+        const hdrH = 24 + hdrExtraLines * 18;
+        const headerOffset = LANE_HEADER_H + hdrExtraLines * 18;
         if (sp.collapsed) {
           return {
             sp,
             colW,
-            showSubtitle: laneWidth >= measured[idx].fullHdrW,
-            h: LANE_HEADER_H + 50 + LANE_FRAME_PAD_B,
+            hdrH,
+            headerOffset,
+            showSubtitle: hdrExtraLines === 0 && laneWidth >= measured[idx].fullHdrW,
+            h: headerOffset + 50 + LANE_FRAME_PAD_B,
             cardHeights: [] as number[],
           };
         }
@@ -1827,8 +1861,10 @@ export function layoutDirectedArchitecture(
         return {
           sp,
           colW,
-          showSubtitle: laneWidth >= measured[idx].fullHdrW,
-          h: LANE_HEADER_H + bodyH + LANE_FRAME_PAD_B,
+          hdrH,
+          headerOffset,
+          showSubtitle: hdrExtraLines === 0 && laneWidth >= measured[idx].fullHdrW,
+          h: headerOffset + bodyH + LANE_FRAME_PAD_B,
           cardHeights,
         };
       });
@@ -1859,11 +1895,11 @@ export function layoutDirectedArchitecture(
     ) => {
       let fy = centerYOffset(stack.totalH);
       for (const it of stack.items) {
-        const { sp, colW, showSubtitle, h, cardHeights } = it;
+        const { sp, colW, hdrH, headerOffset, showSubtitle, h, cardHeights } = it;
         const rect = makeRect(lx, fy, lw, h);
-        const headerRect = makeRect(lx + 12, fy + 6, lw - 24, 24);
+        const headerRect = makeRect(lx + 12, fy + 6, lw - 24, hdrH);
         const collapsedRect = sp.collapsed
-          ? makeRect(lx + LANE_FRAME_PAD_L, fy + LANE_HEADER_H, colW, 50)
+          ? makeRect(lx + LANE_FRAME_PAD_L, fy + headerOffset, colW, 50)
           : undefined;
         const frame: ClusterFrameLayout = {
           id: sp.id,
@@ -1886,7 +1922,7 @@ export function layoutDirectedArchitecture(
         laneOfCluster.set(sp.id, sp.lane);
         specById.set(sp.id, sp);
 
-        let cy = fy + LANE_HEADER_H;
+        let cy = fy + headerOffset;
         sp.cards.forEach((c0, rIdx) => {
           const ch = cardHeights[rIdx];
           const crect = makeRect(lx + LANE_FRAME_PAD_L, cy, colW, ch);
@@ -1917,7 +1953,7 @@ export function layoutDirectedArchitecture(
     const dataFrameTop = centerYOffset(lane4DataFrameH);
     const dataFrameRect = makeRect(lane4X, dataFrameTop, lane4W, lane4DataFrameH);
     const storeCards: StoreCardLayout[] = [];
-    let storeCurY = dataFrameTop + 42;
+    let storeCurY = dataFrameTop + 42 + dataHdrExtraH;
     shownInfra.forEach((inf, idx) => {
       const sh = storeRowHeights[idx];
       const srect = makeRect(lane4X + 12, storeCurY, effectiveStoreW, sh);
@@ -1930,10 +1966,10 @@ export function layoutDirectedArchitecture(
       storeCurY += sh + 12;
     });
     const storesBottomY =
-      shownInfra.length === 0 ? dataFrameTop + 42 + 64 : storeCurY - 12;
+      shownInfra.length === 0 ? dataFrameTop + 42 + dataHdrExtraH + 64 : storeCurY - 12;
     const isoZoneY = storesBottomY + 58;
     const isoZoneRect = makeRect(lane4X + 12, isoZoneY, isoW, minIsoH);
-    const leftHeaderRect = makeRect(lane4X + 12, dataFrameTop + 8, lane4W - 24, 24);
+    const leftHeaderRect = makeRect(lane4X + 12, dataFrameTop + 8, lane4W - 24, 24 + dataHdrExtraH);
     const isoHeaderRect = makeRect(isoZoneRect.x, isoZoneRect.y - 28, isoZoneRect.w, 24);
     const leftHdrNeedWithNote =
       estimateTextUnits(leftTitle, 14.2) +
@@ -1978,12 +2014,14 @@ export function layoutDirectedArchitecture(
       entryTargetFrames.forEach((f, idx) => {
         const sp = specById.get(f.id)!;
         const shellCard = sp.shellPid ? serviceCards.get(sp.shellPid) : undefined;
+        const firstCard =
+          shellCard ?? (f.allServiceIds.length > 0 ? serviceCards.get(f.allServiceIds[0]) : undefined);
         const targetY =
           f.collapsed && f.collapsedRect
             ? f.collapsedRect.cy
-            : shellCard
-              ? shellCard.rect.cy
-              : f.rect.y + LANE_HEADER_H + 24;
+            : firstCard
+              ? firstCard.rect.cy
+              : f.headerRect.bottom + 36;
         const sy = calcPortY(entryBox, idx, entryTargetFrames.length, 7);
         const touch =
           sp.shellPid && !f.collapsed
@@ -5666,16 +5704,16 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                       left: toRem(cf.headerRect.x),
                       top: toRem(cf.headerRect.y),
                       width: toRem(cf.headerRect.w),
-                      height: toRem(cf.headerRect.h),
+                      minHeight: toRem(cf.headerRect.h),
                     }}
-                    className="flex items-center justify-between gap-1.5 text-xs"
+                    className="flex items-start justify-between gap-1.5 text-xs"
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                      <span className="min-w-0 truncate text-xs font-bold text-foreground" title={`${cf.title} · ${cf.subtitle}`}>
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="min-w-0 break-words text-xs font-bold leading-snug text-foreground" title={`${cf.title} · ${cf.subtitle}`}>
                         {cf.title}
                       </span>
                       {cf.showSubtitle ? (
-                        <span className="min-w-0 truncate text-xs text-muted-foreground">· {cf.subtitle}</span>
+                        <span className="whitespace-nowrap text-xs leading-snug text-muted-foreground">· {cf.subtitle}</span>
                       ) : null}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -5785,16 +5823,16 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                 left: toRem(layout.dataFrame.leftHeaderRect.x),
                 top: toRem(layout.dataFrame.leftHeaderRect.y),
                 width: toRem(layout.dataFrame.leftHeaderRect.w),
-                height: toRem(layout.dataFrame.leftHeaderRect.h),
+                minHeight: toRem(layout.dataFrame.leftHeaderRect.h),
               }}
-              className="flex items-center justify-between gap-2 text-xs"
+              className="flex items-start justify-between gap-2 text-xs"
             >
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                <span className="min-w-0 truncate font-bold text-foreground" title={layout.dataFrame.leftTitle}>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <span className="min-w-0 break-words font-bold leading-snug text-foreground" title={layout.dataFrame.leftTitle}>
                   {layout.dataFrame.leftTitle}
                 </span>
                 {layout.dataFrame.leftNote ? (
-                  <span className="hidden min-w-0 truncate text-xs text-muted-foreground sm:inline">
+                  <span className="hidden whitespace-nowrap text-xs leading-snug text-muted-foreground sm:inline">
                     · {layout.dataFrame.leftNote}
                   </span>
                 ) : null}
