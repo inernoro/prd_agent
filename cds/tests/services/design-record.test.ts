@@ -1,3 +1,4 @@
+import type { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { once } from 'node:events';
 import express from 'express';
 import { createPreviewWorkspaceDemoRouter } from '../../src/routes/preview-workspace-demo.js';
@@ -20,7 +21,7 @@ const version: DesignVersion = {
   screens: (['desktop', 'phone'] as const).map(viewport => ({ id: viewport, viewport, name: viewport, themes: ['light'], route: '/', impl: '/' })),
 };
 const milestone = milestones(version)[0].milestone;
-function setup(initial = version) {
+function setup(initial = version, acceptanceTasks?: AcceptanceTaskService) {
   const commits: DesignWorkspaceCommit[] = [];
   const store = {
     async read(projectId: string, after: number) { return structuredClone(commits.filter(c => c.projectId === projectId && c.revision > after)); },
@@ -45,7 +46,7 @@ function setup(initial = version) {
   };
   save({ version: initial, run, frozen: 1, upgrade: { id: 'upgrade', targetVersion: 1, status: 'active', startedBy: impl.id, startedAt: at } });
   let deployed = run.commit;
-  const service = new DesignWorkspaceService(store, { resolveInstalled: async () => ({ commit: deployed, url: run.previewUrl }) });
+  const service = new DesignWorkspaceService(store, { acceptanceTasks, resolveInstalled: async () => ({ commit: deployed, url: run.previewUrl }) });
   const read = async (topic?: string) => (await service.records(project, impl, id, topic)).topics;
   const post = (actor: DesignActor, kind: string, request: string, patch: Record<string, unknown> = {}) =>
     service.feedback(project, actor, { type: 'record.append', requestId: request, designId: id, fact: {
@@ -157,6 +158,24 @@ describe('设计记录的身份、因果与验收', () => {
       x: 0, y: 0, author: design, closed: true, replies: [],
       reviews: [{ by: reader.id, at, body: '已解决', decision: 'resolved', version: 1 }] } });
     await expect(post(reader, '初读', 'legacy', { path: '原话' })).rejects.toThrow(/换一位/);
+  });
+  it('拒绝验收任务的判定人和历史判定人作为独立读者', async () => {
+    const tasks = { getTask: (taskId: string) => {
+      expect(taskId).toBe('task-1');
+      return { results: { item: { judgedBy: reader.id, events: [{ type: 'judge', by: 'previous' }],
+        attempts: [{ submittedBy: 'contributor' }] } } };
+    } } as unknown as AcceptanceTaskService;
+    const { post, review, save, run } = setup(version, tasks);
+    run.taskId = 'task-1';
+    save({ run });
+    await post(design, '提议', 'plan');
+    await post(impl, '举证', 'proof');
+    review();
+    await post(design, '复验', 'joint');
+    for (const id of [reader.id, 'previous', 'contributor']) {
+      await expect(post({ ...reader, id }, '初读', 'visit', { path: '原话' })).rejects.toMatchObject({ status: 403 });
+    }
+    await post({ ...reader, id: 'independent' }, '初读', 'visit', { path: '原话' });
   });
   it('一次未评判的独立访问可以分目标描述，审查后不能再次作为新读者', async () => {
     const full = { ...version, goals: ['G', 'G2', 'G3'].map(id => ({ ...version.goals![0], id })) };

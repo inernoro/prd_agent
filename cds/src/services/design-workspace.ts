@@ -1792,6 +1792,18 @@ export class DesignWorkspaceService {
         const version = versionOf(entry, body.version);
         const fact = prepareRecord(entry, version, state.records.get(id) ?? new Map(), actor, authorIdentity(actor), now, body);
         if (fact.commit && fact.kind !== '回复') await this.requireCurrentPreview(projectId, entry, runOf(entry, fact.round));
+        if (fact.kind === '初读') {
+          // 检查项的判定与退回保存在验收任务中，未必出现在稿件的图证或讨论里。
+          for (const run of entry.runs) {
+            if (!run.taskId) continue;
+            const task = this.deps.acceptanceTasks?.getTask(run.taskId);
+            if (!task) return conflict('无法核对原验收任务，请恢复任务后再提交初读');
+            const participated = Object.values(task.results).some(result =>
+              result.events?.some(event => event.by === actor.id) || [result, ...(result.attempts ?? [])].some(attempt =>
+                attempt.judgedBy === actor.id || attempt.submittedBy === actor.id || attempt.comparisonReview?.capturedBy === actor.id));
+            if (participated) forbidden('请换一位未参与该稿件验收的读者');
+          }
+        }
         return { result: { type, designId: id, id: fact.id, version: fact.version }, changes: { design: { id, record: fact } } };
       }, writeFeedback);
     }
