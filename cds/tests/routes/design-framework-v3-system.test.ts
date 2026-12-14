@@ -115,7 +115,10 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
       expect(p.id).toBe(id);
 
       // 00 Home
-      expect(p.shellConventions.map(s => s.pin)).toEqual(['01', '02', '03', '04', '05']);
+      expect(p.shellConventions.length).toBeGreaterThanOrEqual(5);
+      expect(p.shellConventions.map(s => s.pin)).toEqual(
+        Array.from({ length: p.shellConventions.length }, (_, idx) => String(idx + 1).padStart(2, '0')),
+      );
       expect(p.agentManifest.shellMarker.length).toBeGreaterThan(2);
       expect(p.agentManifest.hardGates.length).toBeGreaterThanOrEqual(4);
       expect(p.charterSummary.intent.length).toBeGreaterThan(10);

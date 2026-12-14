@@ -533,7 +533,10 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       ),
     );
     expect(canvasHtml).toContain('sandbox="allow-scripts"');
-    expect(canvasHtml).toContain('已被设计稿 DSN-88B310 引用');
+    expect(canvasHtml).toContain('画面排布');
+    expect(canvasHtml).toContain('导入 HTML / .dc.html');
+    expect(canvasHtml).toContain('交互与摆位');
+    expect(canvasHtml).toContain('2 张 HTML');
 
     // 4. Board-internal Present mode renders frame counter & step controls
     const presentHtml = renderToStaticMarkup(
