@@ -2,12 +2,12 @@ import { Folder, Grid2X2, Layers, List, Maximize, MessageSquare, Search, X } fro
 import { Link } from 'react-router-dom';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
-import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkUses } from './DesignFramework';
+import { charterOf, DesignFrameworkHub, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFramework';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
 import { controlShort } from './DesignControl';
 import { adoptedFrameworkVersion } from '../../../../src/shared/design-workspace';
-import { designArtifact, designDate, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames } from './design-ui';
+import { designArtifact, designDate, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames, type DesignCommand } from './design-ui';
 
 export const libraryStatuses = [
   ['all', '全部状态'], ['attention', '等你处理'], ['review', statusNames.review], ['failed', statusNames.failed],
@@ -99,12 +99,13 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task }: Ca
   </article>;
 }
 
-export function DesignLibrary({ workspace, query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions }: {
+export function DesignLibrary({ workspace, query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command }: {
   workspace: DesignWorkspace; query: LibraryQuery; onChange: (fields: Record<string, string>) => void;
   mode: 'cards' | 'list'; viewer: DesignViewerState; frameworkList: boolean;
-  onFramework: (id: string) => void;
+  onFramework: (id: string, tab?: (typeof frameworkTabs)[number]) => void;
   onReview: (entry: DesignEntry, comment: DesignComment, version: DesignVersion) => void; onLarge: CardProps['onLarge'];
   headerActions?: ReactNode;
+  command?: DesignCommand;
 }) {
   const theme = usePageTheme();
   const { frameworks, permissions, projectId } = workspace;
@@ -284,7 +285,7 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
       </aside>
     </>}
     <div className="dw-gallery dw-library">
-      {frameworkList ? (visibleFrameworks.length ? <div className="dw-card-grid">{frameworkTiles('page')}</div>
+      {frameworkList ? (visibleFrameworks.length ? <DesignFrameworkHub workspace={workspace} frameworks={visibleFrameworks} designs={drafts} command={command} onSelectFramework={onFramework} />
         : <p className="dw-placeholder">此范围还没有已登记的设计框架。</p>)
         : <>
           {(home && (scoped.length > 0 || pendingTotal > 0)

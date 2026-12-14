@@ -2574,6 +2574,10 @@ export function BranchDetailDrawer({
                         .map((entry) => ({ name: entry.name, url: entry.url })),
                     ]}
                     onToast={onToast}
+                    onOpenRelations={() => {
+                      if (onOpenRelations) onOpenRelations(branch.id, false);
+                      else setActiveTab('overview');
+                    }}
                   /> : <section className="cds-surface-raised cds-hairline px-5 py-8 text-sm text-muted-foreground">
                     副本管理仅系统所有者可用，请联系所有者配置副本、分流实测或数据库保护。已授权分支的部署、启停和资源只读查看仍可使用。
                   </section>

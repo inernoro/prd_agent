@@ -573,8 +573,8 @@ export async function readDesignPackage(bytes: Buffer, options?: { publication?:
     if (value.length > max) return invalidDesign('稿件文本超过单文件体积限制');
     try { return decoder.decode(value); } catch { return invalidDesign('稿件文本须为有效 UTF-8'); }
   };
-  const json = (name: unknown) => {
-    const value = utf8(name, 128 * 1024);
+  const json = (name: unknown, max = 128 * 1024) => {
+    const value = utf8(name, max);
     if (value === undefined) return undefined;
     try { return designRecord(JSON.parse(value), '稿件 JSON'); } catch { return invalidDesign('稿件包含无效的 JSON 对象'); }
   };
@@ -635,7 +635,7 @@ export async function readDesignPackage(bytes: Buffer, options?: { publication?:
     return { id: designScopeId(data.id, '方式编号'), reason: planningText(data.reason, '停用理由', 1000) };
   }), row => row.id, '停用方式');
   if (ways?.some(way => waysOff?.some(row => row.id === way.id))) invalidDesign('同一验收方式只能加入或停用一次');
-  const spec: DesignMaterial = { tokens: json('spec/tokens.json'), rules: utf8('spec/rules.md', 64 * 1024),
+  const spec: DesignMaterial = { tokens: json('spec/tokens.json', 600 * 1024), rules: utf8('spec/rules.md', 64 * 1024),
     components: utf8('spec/components.md', 64 * 1024), skeleton: utf8('spec/skeleton.html', 64 * 1024) };
   const charter = json('spec/charter.json') ?? json('charter.json');
   const framework = input.framework == null ? undefined : designId(input.framework, '框架编号');
