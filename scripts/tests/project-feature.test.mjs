@@ -19,7 +19,10 @@ function project(t) {
   git('init', '-q');
   mkdirSync(join(cwd, 'prd-admin/src'), { recursive: true });
   writeFileSync(join(cwd, page), 'export const n = 1;\n');
-  git('add', page);
+  writeFileSync(join(cwd, 'prd-admin/tsconfig.json'), '{}');
+  writeFileSync(join(cwd, 'prd-admin/package.json'), '{}');
+  writeFileSync(join(cwd, 'prd-admin/vite.config.ts'), 'export default {};');
+  git('add', 'prd-admin');
   const commit = () => git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
     '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', '基线');
   commit();
@@ -28,7 +31,7 @@ function project(t) {
   const edit = path => join(dir, 'edit', path);
   writeFileSync(edit(page), 'export const n = 2;\n');
   writeFileSync(edit(spec), 'export const ok = true;\n');
-  return { cwd, dir, edit, cli, commit, review: () => cli('review', dir, receipt),
+  return { cwd, dir, edit, cli, commit, review: () => cli('review', dir, receipt), verify: () => cli('verify', dir, receipt),
     apply: (patch, ...args) => run('git', ['apply', ...args], patch) };
 }
 
@@ -68,4 +71,26 @@ test('保护工作区和基线', t => {
   assert.throws(review, /已有改动/);
   commit();
   assert.throws(review, /版本已变化/);
+});
+
+test('在基线快照内校验新增和修改的文件，通过才输出相同补丁，失败不污染工作区', t => {
+  const { cwd, edit, verify, review } = project(t);
+  assert.throws(verify, /安装锁定的依赖/);
+  const bin = join(cwd, 'prd-admin/node_modules/typescript/bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(cwd, 'prd-admin/tsconfig.json'), 'local');
+  writeFileSync(join(bin, 'tsc'), `
+    const fs = require('node:fs');
+    const assert = require('node:assert/strict');
+    assert(process.argv.includes('--noEmit'));
+    assert.equal(fs.readFileSync('tsconfig.json', 'utf8'), '{}');
+    assert(fs.readFileSync('src/Feature.test.tsx', 'utf8').includes('true'));
+    assert(fs.readFileSync('src/Feature.tsx', 'utf8').includes('2;'));
+  `);
+  assert.equal(verify(), review());
+  writeFileSync(edit(page), 'invalid');
+  assert.throws(verify, error => error.stdout === '' && /未通过类型检查/.test(error.stderr));
+  assert.equal(readFileSync(join(cwd, page), 'utf8'), 'export const n = 1;\n');
+  assert.equal(readFileSync(join(cwd, 'prd-admin/tsconfig.json'), 'utf8'), 'local');
+  assert.throws(() => readFileSync(join(cwd, spec)), { code: 'ENOENT' });
 });

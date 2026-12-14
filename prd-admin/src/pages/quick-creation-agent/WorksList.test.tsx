@@ -70,3 +70,36 @@ it('仅筛选最近记录时说明范围，刷新时保留条件，空结果可�
   click('清除筛选');
   expect(ids()).toEqual(['a', 'b', 'c', 'd', 'e']);
 });
+
+function search(text: string) {
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="搜索作品标题"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return input;
+}
+
+it('按标题搜索并同步状态数，清空搜索保留类型和状态，清除筛选重置全部', () => {
+  const items = works.map((work, i) => ({ ...work, title: ['MAP 试片', 'MAP 网页', 'Map 预告', '指南', '月报'][i] }));
+  render(items);
+  search('  mAp  ');
+  expect(ids()).toEqual(['a', 'b', 'c']);
+  click('进行中2');
+  click('视频');
+  expect(ids()).toEqual(['c']);
+  const input = search('试片');
+  expect(ids()).toEqual([]);
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="清空搜索"]')!.click());
+  expect(ids()).toEqual(['c']);
+  search('试片');
+  click('清除筛选');
+  expect(input.value).toBe('');
+  expect(ids()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  search('指南');
+  expect(ids()).toEqual(['d']);
+  render([...items, { ...items[3], runId: 'f' }]);
+  expect(ids()).toEqual(['d', 'f']);
+  search('  ');
+  expect(ids()).toHaveLength(6);
+});

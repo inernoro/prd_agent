@@ -1,10 +1,11 @@
 // 本地单项目试点。只在已信任的 Git 仓库根目录运行，不执行候选代码。
 // prepare <需求> <允许修改的文件...> → 保留回执，仅向编辑者提供 edit 目录。
 // review <目录> <原回执摘要> > feature.patch → 人工审阅后在原分支 git apply。
+// verify <目录> <原回执摘要> > feature.patch → 在基线快照中通过 tsc 后才输出同一份补丁。
 // 这是限定输入输出的本地工具，进程与网络隔离仍由调用方负责。
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -65,7 +66,32 @@ function collect(dir, dest, paths, prefix = '') {
     }
   }
 }
-function review(dir, receipt) {
+// 仅使用已安装的项目编译器。基线、补丁和临时文件均与开发目录分开，不运行候选脚本。
+function verifyTypes(temp, base, patch) {
+  const admin = resolve('prd-admin');
+  const compiler = join(admin, 'node_modules/typescript/bin/tsc');
+  check(existsSync(compiler), '请先在 prd-admin 安装锁定的依赖');
+  const snapshot = join(temp, 'snapshot');
+  mkdirSync(snapshot);
+  const files = ['prd-admin/package.json', 'prd-admin/tsconfig.json', 'prd-admin/vite.config.ts', 'prd-admin/src'];
+  const archive = git(['archive', '--format=tar', base, '--', ...files], { maxBuffer: 128 * 1024 * 1024 });
+  const unpack = spawnSync('tar', ['-xf', '-'], { cwd: snapshot, input: archive });
+  check(unpack.status === 0, unpack.error?.message || unpack.stderr?.toString().trim() || '基线解包失败');
+  // 即使 TMPDIR 位于仓库内，也不能沿父目录找到开发者的 Git 索引。
+  const env = { ...process.env, GIT_CEILING_DIRECTORIES: temp };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  git(['apply', '--whitespace=error', '-'], { cwd: snapshot, input: patch, env });
+  const cwd = join(snapshot, 'prd-admin');
+  symlinkSync(join(admin, 'node_modules'), join(cwd, 'node_modules'), 'junction');
+  const result = spawnSync(process.execPath, [compiler, '--noEmit', '--pretty', 'false'], {
+    cwd, env, stdio: ['ignore', 2, 2], timeout: 180_000,
+  });
+  check(result.status === 0, result.error?.message || '候选代码未通过类型检查，未修改项目文件');
+}
+
+function review(dir, receipt, verify) {
   const raw = readFileSync(join(dir, 'request.json'));
   check(digest(raw) === receipt, '需求或修改范围已变化，请重新准备');
   const { base, paths } = JSON.parse(raw);
@@ -80,6 +106,12 @@ function review(dir, receipt) {
     const patch = git(['diff', '--no-index', '--no-prefix', '--no-ext-diff', '--no-textconv', '--no-color', '--', 'a', 'b'], { cwd: temp });
     check(patch.length, '没有代码变化');
     git(['apply', '--check', '--whitespace=error', '-'], { input: patch });
+    if (verify) {
+      verifyTypes(temp, base, patch);
+      check(head() === base, '校验期间项目版本已变化，请重新准备');
+      validate(paths);
+      console.error('类型检查通过，补丁 SHA-256 ' + digest(patch));
+    }
     process.stdout.write(patch);
   } finally {
     rmSync(temp, { recursive: true, force: true });
@@ -102,9 +134,9 @@ try {
       rmSync(dir, { recursive: true, force: true });
       throw error;
     }
-  } else if (command === 'review' && arg && paths.length === 1) {
-    review(resolve(arg), paths[0]);
-  } else throw new Error('用法见脚本顶部的 prepare 和 review 说明');
+  } else if ((command === 'review' || command === 'verify') && arg && paths.length === 1) {
+    review(resolve(arg), paths[0], command === 'verify');
+  } else throw new Error('用法见脚本顶部的 prepare、review 和 verify 说明');
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

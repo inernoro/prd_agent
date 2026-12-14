@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronRight, Globe, PlayCircle, Plus } from 'lucide-react';
 import { Badge } from '@/components/design/Badge';
 import { Button } from '@/components/design/Button';
+import { SearchField } from '@/components/design/ListPage';
 import { Select } from '@/components/design/Select';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { RelativeTime } from '@/components/ui/RelativeTime';
@@ -29,13 +30,17 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
 }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [kind, setKind] = useState<OutputKind | 'all'>('all');
+  const [query, setQuery] = useState('');
+  const keyword = query.trim().toLowerCase();
   const recentOnly = total != null && total > works.length;
-  const byKind = kind === 'all' ? works : works.filter(w => w.kind === kind);
+  const matched = works.filter(w =>
+    (kind === 'all' || w.kind === kind) && (!keyword || w.title.toLowerCase().includes(keyword)),
+  );
   const groups = {
-    all: byKind,
-    active: byKind.filter(w => w.status === 'queued' || w.status === 'running'),
-    attention: byKind.filter(w => w.status === 'failed' || w.status === 'trial-ready' || w.publishStatus === 'failed'),
-    published: byKind.filter(w => w.publishStatus === 'done'),
+    all: matched,
+    active: matched.filter(w => w.status === 'queued' || w.status === 'running'),
+    attention: matched.filter(w => w.status === 'failed' || w.status === 'trial-ready' || w.publishStatus === 'failed'),
+    published: matched.filter(w => w.publishStatus === 'done'),
   };
   const statuses = [
     { value: 'all', label: '全部状态' },
@@ -48,13 +53,16 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
 
   return (
     <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-4 px-4 py-5 md:px-8 md:py-7" data-qc="works">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="text-[12px] text-token-muted">快速创作 · 我的作品</div>
-          <h1 className="m-0 mt-1 text-[20px] font-semibold text-token-primary">创作任务{total != null ? ` · ${total}` : ''}</h1>
-          <p className="mb-0 mt-1 text-xs text-token-secondary">{recentOnly ? `仅显示和筛选最近 ${works.length} 个任务` : '可按作品类型和任务状态筛选'}</p>
-        </div>
-        <Button variant="primary" className="max-md:min-h-11" onClick={onCreate}><Plus size={15} />新建</Button>
+      <div className="flex items-center gap-3">
+        <h1 className="sr-only">创作任务</h1>
+        <SearchField
+          ariaLabel="搜索作品标题"
+          placeholder={recentOnly ? `搜索最近 ${works.length} 个作品的标题` : '搜索作品标题'}
+          value={query}
+          onChange={setQuery}
+          className="min-w-0 flex-1 sm:max-w-[320px] max-md:[&>input]:min-h-11 max-md:[&>button]:size-11 max-md:[&>button]:right-0 max-md:[&>input]:pr-11"
+        />
+        <Button variant="primary" className="ml-auto max-md:min-h-11" onClick={onCreate}><Plus size={15} />新建</Button>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentPills<OutputKind | 'all'>
@@ -76,14 +84,18 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
           />
         </div>
         <div className="w-32 md:hidden">
-          <Select aria-label="按状态筛选" value={filter} uiSize="sm" onValueChange={value => setFilter(value as Filter)}>
+          <Select aria-label="按状态筛选" className="min-h-11" value={filter} uiSize="sm" onValueChange={value => setFilter(value as Filter)}>
             {statuses.map(({ value, label }) => (
               <option key={value} value={value}>{`${label} · ${groups[value].length}`}</option>
             ))}
           </Select>
         </div>
       </div>
-      <ul className="m-0 list-none divide-y divide-[var(--border-faint)] overflow-hidden rounded-[var(--radius-card)] border border-token-subtle bg-[var(--bg-card)] p-0">
+      <p className={recentOnly ? 'm-0 text-xs text-token-muted' : 'sr-only'} role="status">
+        {recentOnly && `共 ${total} 个任务，仅显示和筛选最近 ${works.length} 个任务。 `}
+        {keyword ? `找到 ${shown.length} 个作品` : `显示 ${shown.length} 个作品`}
+      </p>
+      <ul className="m-0 list-none divide-y divide-[var(--border-faint)] p-0">
         {shown.map(w => {
           const t = tpl(w.templateId);
           const st = workStatus(w);
@@ -120,7 +132,7 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
             {works.length ? (
               <>
                 <p className="mb-2 mt-0">{recentOnly ? '最近的任务中没有符合条件的作品' : '没有符合条件的作品'}</p>
-                <Button variant="secondary" onClick={() => { setKind('all'); setFilter('all'); }}>清除筛选</Button>
+                <Button variant="secondary" onClick={() => { setQuery(''); setKind('all'); setFilter('all'); }}>清除筛选</Button>
               </>
             ) : '暂时没有作品'}
           </li>
