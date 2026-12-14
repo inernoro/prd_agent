@@ -1,0 +1,269 @@
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, Clock3, Code2, CornerUpLeft, Diamond,
+  GitFork, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
+import type { DesignEntry, DesignRequirement, DesignRun, DesignVersion } from '../../../../src/shared/design-workspace';
+import { designArtifact } from './design-ui';
+import { nextStep, recordGroups, roundFacts, type Group, type Line } from './record-model';
+import './record-timeline.css';
+
+const stamp = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+const date = (at: string) => Number.isFinite(Date.parse(at)) ? stamp.format(new Date(at)) : '';
+const brief = (text: string) => text.trim().replace(/^#+\s*/, '').split('\n')[0].slice(0, 100);
+function Role({ who }: { who: string }) {
+  const Icon = who === '设计' ? PenTool : who === '实现' ? Code2 : who === '审查' ? ScanEye : User;
+  return <span className="rt-role" data-role={who}><Icon />{who}</span>;
+}
+function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const el = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = el.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog role="dialog" aria-modal="true" ref={el} aria-label={title} onCancel={close} onClick={event => { if (event.target === event.currentTarget) close(); }}>
+    <section><header><b>{title}</b><button aria-label="关闭" data-close onClick={close}><X /></button></header>
+      <div className="rt-body">{children}</div></section>
+  </dialog>;
+}
+
+type Props = {
+  entry: DesignEntry; version: DesignVersion; requirement?: DesignRequirement;
+  onView: (view: string) => void; onAccept: () => void; onOriginal: (key: string, version: number) => void;
+};
+
+export function RecordTimeline({ entry, version, requirement, onView, onAccept, onOriginal }: Props) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(-1);
+  const [expanded, setExpanded] = useState(false);
+  const [opened, setOpen] = useState<string[]>([]);
+  const [panel, setPanel] = useState('');
+  const [back, setBack] = useState('');
+  const [msg, setMsg] = useState<Line>();
+  const [term, setTerm] = useState('');
+  const [branch, setBranch] = useState('');
+  const [chosen, setChosen] = useState<string>();
+  const [proofKey, setProofKey] = useState('');
+  const [unavailable, setUnavailable] = useState<string[]>([]);
+  const [pic, setPic] = useState(0);
+  const { rows, all } = useMemo(() => recordGroups(entry), [entry]);
+  const visible = (row: Group) => expanded || row.event || row.decision || opened.includes(row.key);
+  const graph = (key = '') => { setBranch(key); setPanel('事件关系'); };
+  const runs = entry.runs.filter(r => r.version === version.version).reverse();
+  const recent = runs[0];
+  const run = runs.find(r => r.id === chosen) ?? recent;
+  const plan = nextStep(entry, version, recent);
+  const counts = roundFacts(version, recent);
+  const basis = roundFacts(version, run);
+  const shots = Object.entries(run?.visual ?? {}).filter(([, row]) => row?.imageId || row?.referenceImageId);
+  const pair = shots.find(([key]) => key === proofKey) ?? shots.find(([key]) =>
+    run?.programEvidence?.[key as keyof NonNullable<DesignRun['programEvidence']>]?.review?.matched === false) ?? shots[0];
+  const sources = [pair?.[1]?.referenceImageId, pair?.[1]?.imageId].map(id => id && designArtifact(entry.projectId, id));
+  const latest = all.find(line => line.fact && line.version === version.version && line.action !== '回复');
+  const summary = version.highlights?.why || version.note;
+  const decision = rows.find(row => row.event?.start.version === version.version && row.event.start.change)?.event?.start.change;
+  const selectedReview = pair && run?.programEvidence?.[pair[0] as keyof NonNullable<DesignRun['programEvidence']>]?.review;
+  const proposals = all.filter(line => line.action === '提议').length;
+  const original = (line: Line) => {
+    const ref = line.fact?.source;
+    return ref && all.find(item => item.original?.slice(2) === ref.thread && item.at === ref.at);
+  };
+  const results = all.filter(line => [line.text, line.author, line.who, 'V' + line.version, line.title, line.action, line.topic]
+    .join(' ').toLowerCase().includes(term.trim().toLowerCase()));
+  const node = (n: number) => scroll.current?.querySelector<HTMLElement>('[data-node="' + n + '"]');
+  function go(n: number, instant = false) {
+    const box = scroll.current, target = node(n);
+    if (!box || !target) return;
+    setPanel('');
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced';
+    box.scrollTo({ top: box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top - (n === -1 ? 42 : 4),
+      behavior: instant || reduce ? 'instant' : 'smooth' });
+    setActive(n);
+  }
+  useLayoutEffect(() => { go(-1, true); }, []);
+  function locate() {
+    const box = scroll.current!;
+    let current = -2;
+    const top = box.getBoundingClientRect().top;
+    for (const item of box.querySelectorAll<HTMLElement>('[data-node]')) {
+      if (item.getBoundingClientRect().top > top + 100) break;
+      current = Number(item.dataset.node);
+    }
+    setActive(current);
+  }
+  function change(index?: number) {
+    const anchor = node(index ?? active);
+    const before = anchor?.getBoundingClientRect().top;
+    const ids = expanded ? rows.map(row => row.key) : opened;
+    flushSync(() => {
+      if (index === undefined) { setOpen([]); setExpanded(!expanded); }
+      else {
+        const key = rows[index].key;
+        setExpanded(false);
+        setOpen(ids.includes(key) ? ids.filter(id => id !== key) : [...ids, key]);
+      }
+    });
+    if (anchor && before !== undefined && scroll.current) {
+      scroll.current.scrollTop += anchor.getBoundingClientRect().top - before;
+      if (index === undefined && before < scroll.current.getBoundingClientRect().top - 100) go(active, true);
+    }
+  }
+  function show(line: Line) { if (panel !== '记录原文') setBack(panel); setMsg(line); setPanel('记录原文'); }
+  function openRun(row: DesignRun | undefined, name: string) { setUnavailable([]); setChosen(row?.id); setProofKey(''); setPanel(name); }
+  const lineButton = (line: Line) => <button className="rt-row" key={line.id} data-row={line.at} data-index={line.index} onClick={() => show(line)}>
+    <Role who={line.who} /><span>{line.fact?.change && <b>{line.fact.change.type ?? '调整'}原计划 · </b>}{brief(line.text)}</span><small>V{line.version} · {date(line.at)}</small><ChevronRight /></button>;
+  const map = <><h3><MapIcon />时间导航</h3>{['后续计划', '现在', ...rows.map(row => row.title)].map((name, j) =>
+    (j < 2 || visible(rows[j - 2])) && <button key={j} onClick={() => go(j - 2)} aria-current={active === j - 2} data-jump={j - 2}><i />{name.slice(0, 18)}
+      {j > 1 && <small>{date(rows[j - 2].lines[0].at).slice(0, 5)}</small>}</button>)}
+    <button className="rt-net" onClick={() => graph()}><Network />查看事件关系<ChevronRight /></button></>;
+  const source = (row: Group) => row.lines.at(-1)!;
+  const relation = (id: string) => {
+    const row = rows.find(group => group.key === id);
+    return row ? lineButton(source(row)) : <span key={id}>原事件不可用</span>;
+  };
+  const links = rows.filter(row => row.event?.start.parents.length || row.event?.next.length)
+    .sort((a, b) => Number(b.key === branch) - Number(a.key === branch) || b.event!.next.length - a.event!.next.length);
+  const fork = links.find(row => row.event!.next.length > 1);
+  const planTitle = requirement ? requirement.title : '目标与计划';
+  const showChange = (row: Group) => { setMsg(source(row)); setPanel('计划变更'); };
+  const label = (key: string) => {
+    const [id, slot] = key.split('/');
+    return (version.screens.find(screen => screen.id === id)?.name ?? id) + ' · ' +
+      (slot?.startsWith('phone') ? '手机' : '桌面') + (slot?.endsWith('dark') ? '深色' : '浅色');
+  };
+  return <div className="rt">
+    <header className="rt-top"><strong>记录</strong><small>V{version.version}</small>
+      <button data-search aria-label="搜索原话" onClick={() => setPanel('搜索原话')}><Search /></button>
+      <button data-log="versions" onClick={() => onView('versions')}>按版本</button>
+      <button data-log="delivery" onClick={() => onView('delivery')}>反馈和资料</button>
+      <div className="rt-switch">
+        <button data-key aria-pressed={!expanded} onClick={() => expanded ? change() : setOpen([])}><Diamond />关键决策</button>
+        <button data-all aria-pressed={expanded} onClick={() => !expanded && change()}><List />全部记录 <small>{all.length}</small></button>
+      </div>
+      <button className="rt-mobile" aria-label="时间导航" onClick={() => setPanel('时间导航')}><MapIcon /></button>
+      <button data-home aria-label="回到现在" onClick={() => go(-1)}><Target />回到现在</button>
+    </header>
+    <div className="rt-scroll" ref={scroll} onScroll={locate} data-view={expanded ? 'all' : 'key'}>
+      <div className="rt-future"><div className="rt-wrap"><article data-node="-2"><i><Clock3 /></i><small>后续计划</small>
+        <h2>{plan.action}</h2>
+        <p><Role who={plan.first} /> {plan.action}。{recent?.scope === 'changed' && '本轮机器只查有变化的检查项。'}</p>
+        {recent && counts.invalid && <p>重新开轮时可选只查变化项。机器检查范围不影响独立复验范围。</p>}
+        <p><Role who={plan.next} /> {plan.after}。</p>
+        <div className="rt-links"><button data-plan onClick={() => setPanel('目标与计划')}><BookOpen />{planTitle}<ChevronRight /></button>
+          <button onClick={onAccept}>前往验收<ChevronRight /></button></div>
+      </article><button className="rt-line" data-future onClick={() => go(active === -2 ? -1 : -2)}>
+        {active === -2 ? <><ChevronDown />回到现在</> : <><ArrowUp />向上看计划</>}</button></div></div>
+      <div className="rt-wrap"><article data-node="-1"><i className="rt-now" /><time>现在</time>
+        <div className="rt-links"><strong><Target />V{version.version} · {recent ? '逐屏验收' : '实施进度'}</strong>
+          <button data-basis onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />CDS 判定依据<ChevronRight /></button></div>
+        <h1>{plan.headline}</h1><p>{plan.reason}</p>
+        {recent && counts.failed > 0 && decision && <p>计划调整原因　{decision.reason}</p>}
+        {summary && !latest && <p><b>本版改动　</b>{summary}</p>}
+        {recent && <div className="rt-counts">独立复验<span>{counts.reviewed} 组一致</span><strong>{counts.failed} 组不符</strong>
+          <span>{counts.missing} 组无结论</span></div>}
+        {proposals > 0 && <small>{all.length - proposals} 条发言 · {proposals} 条提议</small>}
+        {latest && <button className="rt-report" onClick={() => show(latest)}><Role who={latest.who} />{brief(latest.text)}<small>{date(latest.at)}</small><ChevronRight /></button>}
+        <button className="rt-next" data-next onClick={() => go(-2)}><b>查看<span>下一步</span></b>
+          <span><Role who={plan.first} /><small>{plan.action}</small></span><ArrowRight />
+          <span><Role who={plan.next} /><small>{plan.after}</small></span><ChevronRight /></button>
+        <div className="rt-links">
+          <button data-proof onClick={() => openRun(recent, '同轮图证')}><Images />设计图与实拍</button>
+          <button onClick={() => setPanel('验收历程')}><Layers />{runs.length} 轮验收</button>
+          <button data-graph onClick={() => graph()}><Network />事件关系</button>
+          <button data-proposal onClick={() => setPanel('目标与计划')}><BookOpen />{requirement ? '工程提案' : '目标与计划'}</button>
+        </div>
+      </article>
+      {rows.map((row, i) => {
+        if (!visible(row)) return null;
+        const open = expanded || opened.includes(row.key), event = row.event;
+        const line = !open && row.decision ? row.decision : row.lines[0];
+        return <article key={row.key} data-node={i}><i>{event ? <GitFork /> : <MessagesSquare />}</i>
+          <time>{date(line.at).slice(0, 5)}<br />{date(line.at).slice(-5)}</time>
+          <small>V{line.version} · {event ? '提议 · ' + event.start.goal : '原始讨论'}　<span className="rt-mobile">{date(line.at)}</span></small>
+          <h2><button aria-expanded={open} onClick={() => change(i)}>{row.title}</button></h2>
+          {line.text !== row.title && <button className="rt-report" onClick={() => show(line)}>{brief(line.text)}<ChevronRight /></button>}
+          {event?.start.change && <button data-diff className="rt-diff" onClick={() => showChange(row)}>
+            <span>原来　{brief(event.start.change.before)}</span><ArrowRight /><b>现在　{brief(event.start.lead)}</b><ChevronRight /></button>}
+          {!!event?.next.length && <button data-fork className="rt-fork" onClick={() => graph(row.key)}><GitFork />{event.next.length} 条后续</button>}
+          <div className="rt-links">{[...new Set(row.lines.map(item => item.who))].map(who => <Role key={who} who={who} />)}
+            <button data-expand={i} aria-expanded={open} onClick={() => change(i)}>{open ? '收起 ' : ''}{row.lines.length} 条记录<ChevronDown /></button>
+            <button onClick={() => show(source(row))}>查看原话<ChevronRight /></button></div>
+          {open && <div className="rt-reveal">{row.lines.map(lineButton)}</div>}</article>;
+      })}
+      {!expanded && rows.some(row => !visible(row)) && <button className="rt-report" onClick={() => change()}>查看全部讨论和回复<ChevronRight /></button>}
+      <footer>{all.length ? '共 ' + all.length + ' 条记录，历史验收结果按原轮次保留。' : '还没有讨论，可在反馈和资料中提出问题。'}</footer>
+      </div>
+    </div>
+    <aside>{map}</aside>
+    {panel && <Modal key={panel} title={panel} close={() => setPanel('')}>
+      {panel === '时间导航' && <nav>{map}</nav>}
+      {panel === '搜索原话' && <><input autoFocus type="search" aria-label="关键词" placeholder="搜索各版本的原话或角色" value={term}
+        onChange={e => setTerm(e.currentTarget.value)} />{results.map(lineButton)}{!results.length && <p>没有找到匹配的记录。请换一个词。</p>}</>}
+      {panel === '记录原文' && msg && <>
+        <div className="rt-links"><Role who={msg.who} />{msg.author} · V{msg.version} · {date(msg.at)} · {msg.action}</div>
+        <h3>{msg.title}</h3><div className="rt-text">{msg.text}</div>
+        {msg.raisedIn && msg.raisedIn !== msg.version && <p>原讨论始于 V{msg.raisedIn}，这条发言在 V{msg.version}。</p>}
+        {original(msg) && <><h3>所引原话</h3>{lineButton(original(msg)!)}</>}
+        {msg.fact && <><p>{msg.fact.goal} · {msg.fact.milestone} · {msg.fact.round}</p>
+          {msg.fact.path && <p>查找路径　{msg.fact.path}</p>}
+          {msg.fact.misses && <p>{msg.fact.misses.length ? '未说明　' + msg.fact.misses.join('、') : '五项接手要求均已核对'}</p>}
+          {msg.fact.refs.length > 0 && <p>引用　{msg.fact.refs.join('、')}</p>}</>}
+        <div className="rt-links">{back && <button onClick={() => setPanel(back)}><CornerUpLeft />返回{back}</button>}
+          {msg.original && <button onClick={() => onOriginal(msg.original!, msg.raisedIn ?? msg.version)}>打开原讨论<ChevronRight /></button>}
+          {msg.fact && <button onClick={() => {
+            const i = rows.findIndex(row => row.key === msg.topic);
+            flushSync(() => { setPanel(''); setOpen(ids => [...ids, msg.topic]); });
+            go(i);
+          }}>定位到该事件<ChevronRight /></button>}
+          {msg.fact && runs.some(r => r.id === msg.fact?.round) &&
+            <button onClick={() => openRun(runs.find(r => r.id === msg.fact?.round), '同轮图证')}>查看同轮图证</button>}</div></>}
+      {panel === 'CDS 判定依据' && <><h2>{basis.result} · {run?.signed ? '已签收' : '未签收'}</h2>
+        <p>{version.framework} {version.frameworkVersion && '第 ' + version.frameworkVersion + ' 版'}</p>
+        {run && <><p>{run.id} · 构建 {run.commit}</p><h3>逐项判定与独立复验</h3>
+          <p>本轮 {run.cells.length} 项中 {basis.passed} 项通过。独立复验 {basis.reviewed} 组一致，{basis.failed} 组不符，{basis.missing} 组无结论。</p>
+          <p>图证复验只核对同条件的截图。首次接手与签收分别记录。</p>
+          {entry.recordTopics?.filter(row => row.proof?.round === run.id).map(row => <p key={row.start.id}>{row.start.milestone} ·
+            {row.assessment ? row.assessment.misses?.length ? '接手未达标' : '接手达标' : '待核对初读'}</p>)}
+          <div className="rt-links"><button onClick={() => setPanel('同轮图证')}>对照图证</button>
+            <button onClick={() => setPanel('验收历程')}>查原轮次</button></div></>}
+        <div className="rt-links"><button onClick={onAccept}>前往验收<ChevronRight /></button></div></>}
+      {panel === '验收历程' && <>{!runs.length && <p>本版还没有验收记录。</p>}{runs.map(row =>
+        <button className="rt-run" key={row.id} onClick={() => openRun(row, 'CDS 判定依据')}>{date(row.createdAt)}
+          <small>{row.id} · {row.commit.slice(0, 10)}</small><b>{roundFacts(version, row).result} · {row.signed ? '已签收' : '未签收'}</b></button>)}</>}
+      {panel === '同轮图证' && <><p>{run ? run.id + ' · 构建 ' + run.commit : '本版还没有验收运行。'}</p>
+        {pair ? <><select aria-label="画面和主题" value={pair[0]} onChange={e => setProofKey(e.target.value)}>
+          {shots.map(([key]) => <option key={key} value={key}>{label(key)}</option>)}</select>
+          <h3>{selectedReview ? selectedReview.matched ? '这组图证复验一致' : '这组图证复验不符' : '这组图证还没有复验结论'}</h3>
+          {selectedReview?.matched === false && <div className="rt-warning">下方是同一轮的参考图和页面实拍，缺少独立复验时的重拍图。仅凭这两张图无法判断重拍时哪一处发生了变化。</div>}
+          <p>{pair[1].dataset && '数据集 ' + pair[1].dataset}</p>
+          {sources.some(src => src && unavailable.includes(src)) && <div className="rt-warning">这组图片未能加载。请切换画面，或稍后重新打开图证。</div>}
+          <div className="rt-pair">{sources.map((src, i) => src && !unavailable.includes(src) ?
+            <button key={i} className="rt-photo" data-image={i} onClick={() => { setPic(i); setPanel('查看大图'); }}>
+              <img src={src} onError={() => setUnavailable(old => [...old, src])} alt={i ? '实拍' : '设计图'} />{i ? '同轮实拍' : '同轮设计图'}</button> :
+            <p key={i}>缺少{i ? '实拍' : '设计图'}</p>)}</div>
+          <p>这里对照设计图与真实页面实拍。独立重拍的结果请查判定依据。</p></> : <p>本轮还没有可打开的图证。</p>}
+        <div className="rt-links"><button onClick={() => setPanel('CDS 判定依据')}>判定依据</button>
+          <button onClick={() => setPanel('验收历程')}>查看其他轮次</button></div></>}
+      {panel === '查看大图' && <><img src={sources[pic]} alt={pic ? '同轮实拍' : '同轮设计图'} />
+        <div className="rt-links">{sources[1 - pic] && <button onClick={() => setPic(1 - pic)}>{pic ? '切到设计图' : '切到实拍'}</button>}
+          <button onClick={() => setPanel('同轮图证')}>返回并排对照</button></div></>}
+      {panel === '事件关系' && <>{!links.length && <p>还没有登记直接起因。可从原讨论查看问题和后续回复。</p>}
+        {links.map(row => <section key={row.key}><h3>{row.title}</h3>{lineButton(source(row))}
+          {row.event!.start.change && <button className="rt-diff" onClick={() => showChange(row)}>
+            <b>{row.event!.start.change.type ?? '调整'}原计划</b> {brief(row.event!.start.change.before)}<ChevronRight /></button>}
+          <div className="rt-lanes" data-causal-branch={row === fork || undefined}><div><b>直接起因</b>{row.event!.start.parents.length ? row.event!.start.parents.map(relation) : <p>没有登记起因</p>}</div>
+            <div><b>后续事件</b>{row.event!.next.length ? row.event!.next.map(relation) : <p>还没有后续</p>}</div></div></section>)}
+        {rows.filter(row => row.lines.length > 1).map(row => <section key={row.key}><h3>{row.title}</h3>
+          <div className="rt-lanes"><div>原话{lineButton(source(row))}</div><div>最新回复{lineButton(row.lines[0])}</div></div></section>)}</>}
+      {panel === '计划变更' && msg?.fact?.change && <><h3>原计划</h3><p>{msg.fact.change.before}</p>{relation(msg.fact.change.from)}
+        <h3>{msg.fact.change.type ?? '调整'}后</h3>{lineButton(msg)}<p>{msg.fact.change.reason}</p><p>以前的验收结果仍按原轮次保留。</p></>}
+      {panel === '目标与计划' && <>{requirement && <><h2>{requirement.title}</h2><small>工程提案 {requirement.proposalId} · 计划第 {requirement.planVersion} 版</small>
+        <div className="rt-text">{requirement.requirements}</div></>}
+        <h3>V{version.version} 的目标</h3>
+        {version.goals?.map(goal => <section key={goal.id}><b>{goal.goal}</b><p>{goal.doneWhen}</p></section>)}
+        {!version.goals?.length && <p>此版没有单列目标。可查看交付资料中的原始说明。</p>}
+        {rows.filter(row => row.event?.start.version === version.version).map(row => lineButton(source(row)))}
+        <p>计划调整不改变历史轮次的验收结论。</p></>}
+    </Modal>}
+  </div>;
+}

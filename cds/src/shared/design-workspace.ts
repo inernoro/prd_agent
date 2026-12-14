@@ -250,6 +250,7 @@ export function isDesignRecordDelivery(params: URLSearchParams, hash = ''): bool
 }
 
 export type DesignRun = {
+  openedBy?: string; scope?: 'all' | 'changed';
   taskId?: string;
   id: string; version: number; pullRequest?: number; target?: 'installed'; commit: string; createdAt: string;
   cells: DesignCell[]; verdict: DesignVerdict; previewUrl: string;
@@ -294,6 +295,8 @@ export function designVersionGap(baseline?: number, implemented?: number): Desig
 }
 
 export type DesignEntry = {
+  recordTopics?: import('./design-record.js').RecordTopic[];
+  recordAt?: string;
   id: string; projectId: string; designKey?: string; versions: DesignVersion[]; frozen?: number; pullRequest?: number;
   scope?: DesignScope;
   comments: DesignComment[]; runs: DesignRun[]; feedback?: DesignFeedback[]; reviewRequested?: boolean;
@@ -406,6 +409,7 @@ export function latestDesignFeedbackAt(entry: DesignEntry): string {
 
 export function latestDesignRecordAt(entry: DesignEntry): string {
   let latest = latestDesignFeedbackAt(entry);
+  if (entry.recordAt && entry.recordAt > latest) latest = entry.recordAt;
   for (const item of entry.comments) {
     for (const at of [item.createdAt, item.replies.at(-1)?.createdAt, item.reviews.at(-1)?.at]) {
       if (at && at > latest) latest = at;

@@ -1,3 +1,5 @@
+import { appendRecord, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
+import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
 import { randomUUID } from 'node:crypto';
@@ -66,7 +68,7 @@ type Receipt = {
 type RequestReceipt = { key: string; fingerprint: string; result: Receipt['result'] };
 export type DesignWorkspaceCommit = {
   projectId: string; revision: number; request: RequestReceipt; assets?: ProjectRevisionAsset[];
-  design?: { id: string; designKey?: string; scope?: DesignScope; version?: DesignVersion; comment?: DesignComment; run?: DesignRun; feedback?: DesignFeedback;
+  design?: { id: string; record?: RecordFact; designKey?: string; scope?: DesignScope; version?: DesignVersion; comment?: DesignComment; run?: DesignRun; feedback?: DesignFeedback;
     control?: DesignControlHistory;
     frozen?: number; freeze?: NonNullable<DesignEntry['freezes']>[number]; unfreeze?: NonNullable<DesignEntry['unfreezes']>[number];
     pullRequest?: number; reviewRequested?: boolean;
@@ -87,6 +89,7 @@ export type DesignWorkspaceCommit = {
 type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkGovernance' | 'system' | 'brief' | 'viewing'>;
 type Preview = { commit: string; url: string };
 type WorkspaceState = {
+  records: Map<string, RecordIndex>;
   revision: number; designs: Map<string, DesignEntry>; frameworks: Map<string, DesignFramework>;
   frameworkGovernance?: DesignFrameworkGovernance;
   requests: Map<string, RequestReceipt>; assets: Map<string, number>;
@@ -247,6 +250,10 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     const design: DesignEntry = previous ? { ...previous, versions: [...previous.versions], comments: [...previous.comments], runs: [...previous.runs] }
       : { id: update.id, projectId: commit.projectId, versions: [], comments: [], runs: [] };
     state.designs.set(update.id, design);
+    if (update.record) {
+      design.recordAt = update.record.at;
+      state.records.set(update.id, appendRecord(state.records.get(update.id), update.record));
+    }
     if (update.designKey !== undefined) design.designKey = update.designKey;
     if (update.scope) design.scope = update.scope;
     if (update.version) {
@@ -850,7 +857,7 @@ export class DesignWorkspaceService {
     const commits = await this.store.read(projectId, base?.revision ?? 0);
     if (base && !commits.length) return base;
     const state: WorkspaceState = { revision: base?.revision ?? 0, requests: new Map(base?.requests),
-      designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
+      records: new Map(base?.records), designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
       requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) };
@@ -952,7 +959,9 @@ export class DesignWorkspaceService {
     }
     const designs = structuredClone(visible.map(entry => {
       const run = signoffs.get(entry.id);
-      return { ...entry, ...extras, control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
+      return { ...entry, ...extras,
+        ...(detail && state.records.has(entry.id) ? { recordTopics: readTopics(state.records.get(entry.id)) } : {}),
+        control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
         ...(run === undefined ? {} : { currentSignoffRunId: run?.id ?? null }) };
     }));
     const templates = this.deps.acceptanceTasks?.listTemplates(projectId) ?? [];
@@ -1754,9 +1763,38 @@ export class DesignWorkspaceService {
         at: now, author: who, turn: turn.no, round: turn.round, seat: turn.seat, next, since: turn.at, ...(proof ? { proof } : {}) }] };
   }
 
+  async records(projectId: string, actor: DesignActor, id: string, topic?: string) {
+    requireProjectRead(actor);
+    const state = await this.load(projectId);
+    const entry = state.designs.get(id) ?? missing('该稿件不存在');
+    const run = currentDesignRun(entry);
+    const target = designImplementationTargetVersion(entry);
+    const version = target && versionOf(entry, target);
+    const index = state.records.get(id);
+    const rows = readTopics(index, topic, !topic);
+    return structuredClone({ projectId, designId: id, target, upgrade: entry.upgrade,
+      goals: version ? milestones(version) : [], run: run && version ? { id: run.id, commit: run.commit, dataset: version.demoData?.sha256,
+        images: proofRows(version, run).map(({ key, shot, proof }) => ({ key, imageId: shot?.imageId, matched: proof?.review?.matched })) } : undefined,
+      topics: rows.map(row => ({ ...row, stage: recordStage(row, run) })) });
+  }
+
   async feedback(projectId: string, actor: DesignActor, value: unknown): Promise<Receipt> {
     const input = designRecord(value, '设计反馈');
     const type = input.type;
+    if (type === 'record.append') {
+      designRecord(input, '提交记录', ['type', 'designId', 'requestId', 'fact']);
+      const id = designId(input.designId, '稿件编号');
+      const requestId = designId(input.requestId, '请求编号');
+      const body = designRecord(input.fact, '记录');
+      if (requestId !== body.request) invalidDesign('请沿用记录中的请求编号');
+      return this.mutate(projectId, actor, requestId, input, async ({ state, now }) => {
+        const entry = state.designs.get(id) ?? missing('该稿件不存在');
+        const version = versionOf(entry, body.version);
+        const fact = prepareRecord(entry, version, state.records.get(id) ?? new Map(), actor, authorIdentity(actor), now, body);
+        if (fact.commit && fact.kind !== '回复') await this.requireCurrentPreview(projectId, entry, runOf(entry, fact.round));
+        return { result: { type, designId: id, id: fact.id, version: fact.version }, changes: { design: { id, record: fact } } };
+      }, writeFeedback);
+    }
     if (type === 'brief.claim' || type === 'brief.release') {
       designRecord(input, '设计需求认领', ['type', 'requestId', 'designKey', 'expectedVersion']);
       const requestId = designId(input.requestId, '请求编号');
@@ -2518,7 +2556,7 @@ export class DesignWorkspaceService {
         const rowKey = designVisualKey(screenId, slot);
         const previous = run.programEvidence?.[rowKey];
         if (recheck && !previous) conflict('实现方需先生成此画面的程序证据');
-        if (recheck && previous?.by === actor.id) forbidden('请由不同身份独立复验');
+        if (recheck && (previous?.by === actor.id || run.openedBy === actor.id)) forbidden('请由不同身份独立复验');
         if (recheck && previous?.ruleObservations !== 'declared') {
           conflict('此图证使用历史判定规则。原有取证和判定已保留，请在新一轮复验。');
         }
@@ -3227,6 +3265,7 @@ export class DesignWorkspaceService {
       if (requestedScope && entry.upgrade?.status !== 'active') upgrade.id = 'UPG-' + roundKey.slice(0, 32);
       if (requestedScope && upgrade.targetVersion !== version.version) conflict('先切换到要验收的实施版本');
       const taskId = requestedScope ? 'atask_' + roundKey.slice(0, 40) : undefined;
+      let effectiveScope: DesignRun['scope'] = requestedScope === 'all' || requestedScope === 'changed' ? requestedScope : undefined;
       if (requestedScope && taskId) {
         const tasks = this.deps.acceptanceTasks;
         if (!tasks) return rejectPlanning(503, 'acceptance_task_unavailable', '验收中心暂不可用');
@@ -3241,13 +3280,14 @@ export class DesignWorkspaceService {
           const candidates = new Set(carryFrom.items);
           cases = cases.map(item => item.wayId === 'compare' && candidates.has(item.caseId) ? { ...item, versus: 'last' } : item);
         }
+        effectiveScope = carryFrom ? 'changed' : 'all';
         await tasks.ensureDesignTask({ id: taskId, projectId, designId: id, version: version.version,
           upgradeId: upgrade.id, commit: preview.commit, scope: carryFrom ? 'changed' : 'all', cases, ways, carryFrom,
           title: version.title + ' V' + version.version, actorId: actor.id, actorLabel: actor.label });
       }
       run = { id: taskId ? 'RUN-' + roundKey.slice(0, 32) : `RUN-${randomUUID()}`, ...(taskId ? { taskId } : {}),
         version: version.version, ...(installed ? { target: 'installed' as const } : { pullRequest }), commit: preview.commit,
-        previewUrl: preview.url, createdAt: now, cells, verdict: 'needs_evidence', issues: {}, upgradeId: upgrade.id };
+        previewUrl: preview.url, createdAt: now, openedBy: actor.id, scope: effectiveScope, cells, verdict: 'needs_evidence', issues: {}, upgradeId: upgrade.id };
     } else {
       run = structuredClone(runOf(entry, input.runId));
       const version = await this.programVersion(projectId, context.state, implementationVersion(entry, versionOf(entry, run.version)));
@@ -3376,6 +3416,10 @@ export class DesignWorkspaceService {
         if (actor.kind !== 'human') forbidden('此操作需要有写权限的项目成员签收');
         await this.requireCurrentRun(context, entry, run, run.commit);
         if (designDatasetRequired(version) && !version.demoData) conflict('稿件演示数据摘要尚未校验，请设计方核对本版私有归档');
+        const topics = context.state.records.get(id);
+        if (topics && pendingMilestone([...topics.values()], run)) {
+          conflict('本轮还有里程碑缺少交图、独立复验或接手结论，请核对记录');
+        }
         const task = run.taskId && this.deps.acceptanceTasks ? this.deps.acceptanceTasks.getTask(run.taskId) : undefined;
         if (run.taskId && (!task || task.commit !== run.commit || task.version !== run.version
           || task.upgradeId !== run.upgradeId || task.summary.gate !== 'pass')) {

@@ -1,0 +1,85 @@
+import { currentDesignRun, designImplementationTargetVersion, type DesignEntry, type DesignRun, type DesignVersion } from '../../../../src/shared/design-workspace';
+import { designProgramStatus } from '../../../../src/shared/design-visual';
+import { pendingMilestone, recordStage, type RecordFact, type RecordTopic } from '../../../../src/shared/design-record';
+import { collect } from './DesignRecord';
+
+export type Line = {
+  id: string; topic: string; title: string; who: string; author: string; version: number; at: string;
+  action: string; text: string; fact?: RecordFact; original?: string; raisedIn?: number; index?: number;
+};
+export type Group = { key: string; title: string; lines: Line[]; decision?: Line; event?: RecordTopic };
+const roles: Record<string, string> = { 'impl-agent': '实现', 'design-agent': '设计', person: '成员', agent: '智能体' };
+const actorRole = (kind?: string) => kind && roles[kind] || '未标注';
+const title = (body: string) => body.trim().split('\n')[0].replace(/^#+\s*/, '').slice(0, 110);
+
+export function recordGroups(entry: DesignEntry) {
+  const groups = new Map<string, Group>();
+  const { said } = collect(entry);
+  for (const [index, row] of said.entries()) {
+    const { key, title, raisedIn } = row.topic;
+    const group: Group = groups.get(key) ?? { key, title, lines: [] };
+    group.lines.push({ id: key + '/' + index, topic: key, title, at: row.at, action: row.act, text: row.body, author: row.who,
+      who: actorRole(row.author.kind), version: row.v, raisedIn, original: key, index: group.lines.length - 1 });
+    if (row.extra || ['完结', '重开', '声明处理', '退回'].includes(row.act)) group.decision = group.lines.at(-1);
+    groups.set(key, group);
+  }
+  for (const event of entry.recordTopics ?? []) {
+    const key = event.start.topic;
+    const lines = (event.facts ?? [event.start]).map((fact): Line => ({
+      id: fact.id, topic: key, title: title(event.start.lead), at: fact.at, action: fact.kind, text: fact.lead,
+      author: fact.author.label, version: fact.version, fact,
+      who: fact.kind === '提议' ? '设计' : fact.kind === '举证' ? '实现' : fact.kind === '初读' ? '读者'
+        : fact.kind === '复验' || fact.kind === '盲读' ? '审查' : actorRole(fact.author.kind),
+    }));
+    groups.set(key, { key, title: title(event.start.lead), lines, event });
+  }
+  const rows = [...groups.values()].filter(group => group.lines.length);
+  rows.forEach(group => group.lines.reverse());
+  rows.sort((a, b) => Number(!!b.event) - Number(!!a.event) || b.lines[0].at.localeCompare(a.lines[0].at));
+  return { rows, all: rows.flatMap(row => row.lines).sort((a, b) => b.at.localeCompare(a.at)) };
+}
+
+export function roundFacts(version: DesignVersion, run?: DesignRun) {
+  const proof = designProgramStatus(version, run);
+  const failed = Object.values(run?.programEvidence ?? {}).filter(item => item?.review?.matched === false).length;
+  const missing = Math.max(0, proof.total - proof.reviewed - failed);
+  const passed = run?.cells.filter(row => row.status === 'passed').length ?? 0;
+  const result = !run ? '尚未开始验收' : proof.invalid ? '本轮图证无效' :
+    ({ passed: '逐项通过', failed: '本轮未通过', conditional: '有条件通过', needs_evidence: '待补证据' })[run.verdict];
+  return { ...proof, failed, missing, passed, result };
+}
+
+export function nextStep(entry: DesignEntry, version: DesignVersion, run?: DesignRun) {
+  const active = currentDesignRun(entry);
+  const { failed, invalid, captured, total, reviewed } = roundFacts(version, run);
+  const target = designImplementationTargetVersion(entry);
+  const pending = run && pendingMilestone(entry.recordTopics ?? [], run);
+  const role = '实现或负责人';
+  const start = '开始新一轮，运行机器检查';
+  const review = '逐项判定，独立复验全部 ' + total + ' 组画面';
+  const plan = (headline: string, reason: string, first: string, action: string, next: string, after: string) =>
+    ({ headline, reason, first, action, next, after });
+  if (target !== version.version) return plan('正在查看 V' + version.version, target ? '当前实施目标为 V' + target : '还未锁定实施目标。',
+    '负责人', '核对实施版本', '实现', '按锁定的目标交付');
+  if (run?.signed && entry.currentSignoffRunId !== null && (!active || active.id === run.id)) {
+    return plan('本轮已签收', '签收只对应当时的构建。', '负责人', '查看签收记录', '设计', '后续调整另开版本');
+  }
+  if (!run || active?.id !== run.id) return plan(entry.upgrade?.status === 'active' ? '实施已开始，待验收' : '待开始验收',
+    run ? '之前的结果保留在原轮次。' : '还没有验收运行。反馈中的待接手只表示该条讨论未被认领。',
+    role, '核对部署并开始验收', '设计', '待取证后逐项核对');
+  if (invalid || run.verdict === 'failed') return plan('上轮未通过，待重新验收',
+    failed ? '同条件重拍与原图证不一致，无法据此判定实现有偏差。请核对设计图重拍和真实页面实拍各自的结果。' : invalid ? '图证来源、构建或数据集不一致。' : '本轮存在未通过的验收项。',
+    role, start, '设计', review);
+  if (pending && pending.proof?.round !== run.id) return plan('待实现交图', pending.start.lead, '实现', '核对本轮全部图证，提交截图编号', '设计', review);
+  if (pending) {
+    const misses = pending.assessment?.misses;
+    return plan(recordStage(pending, run), misses?.length ? '首次读者未能说明' + misses.join('、') : pending.start.lead,
+      !pending.review || misses?.length ? '设计' : pending.reading ? '审查' : '首次读者',
+      !pending.review ? review : misses?.length ? '修订后另开一轮' : pending.reading ? '核对原话和路径' : '复述进度并找回依据',
+      misses?.length ? '新读者' : '负责人', misses?.length ? '重新验证接手' : '核对各项结论后签收');
+  }
+  if (run.signed) return plan('原轮已签收，部署已变化', '原签收只代表当时的构建。', role, start, '设计', review);
+  if (captured < total && run.verdict === 'needs_evidence') return plan('正在取证', '已有 ' + captured + ' 组程序图证，共 ' + total + ' 组。', '实现', '交齐本轮图证', '设计', review);
+  if (reviewed < captured || run.verdict === 'needs_evidence') return plan('待核对本轮证据', '逐项判定和独立复验分开记录。', '设计', review, '审查', '核对接手情况');
+  return plan('待成员签收', '已有验收结论，仍需成员确认。', '负责人', '核对判定和独立复验', '有权成员', '确认后签收');
+}

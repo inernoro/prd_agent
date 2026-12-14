@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest';
+import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
+import { appendRecord, milestones, readTopics, type RecordIndex } from '../../src/services/design-record.js';
+import { readingChecks, type RecordFact } from '../../src/shared/design-record.js';
+import type { DesignRun, DesignVersion } from '../../src/shared/design-workspace.js';
+
+const project = 'project', id = 'DSN-test', at = '2026-12-01T01:02:03.000Z';
+const design: DesignActor = { id: 'designer', label: '设计', kind: 'agent', designRole: 'design-agent', permissions: ['read', 'write'] };
+const impl: DesignActor = { id: 'builder', label: '实现', kind: 'agent', designRole: 'impl-agent', permissions: ['read'], feedback: true };
+const reader: DesignActor = { id: 'reader', label: '读者', kind: 'human', permissions: ['read', 'write'] };
+const version: DesignVersion = {
+  title: '接手', publisher: design, version: 1, sourceCommit: 'c'.repeat(40), sha256: 'e'.repeat(64), createdAt: at,
+  prototypeId: 'mock', rationale: '', spec: {}, tags: [], decisionIds: [], resolves: {},
+  demoData: { files: [], sha256: 'a'.repeat(64) },
+  goals: [{ id: 'G', goal: '独立接手', doneWhen: '能找到原话和原证据', items: ['A', 'B'] }],
+  acceptance: ['A', 'B'].map(rule => ({ id: rule, rule, how: 'human', priority: 'high', slots: ['desktop-light', 'phone-light'] })),
+  screens: (['desktop', 'phone'] as const).map(viewport => ({ id: viewport, viewport, name: viewport, themes: ['light'], route: '/', impl: '/' })),
+};
+const milestone = milestones(version)[0].milestone;
+function setup(initial = version) {
+  const commits: DesignWorkspaceCommit[] = [];
+  const store = {
+    async read(projectId: string, after: number) { return structuredClone(commits.filter(c => c.projectId === projectId && c.revision > after)); },
+    async append(c: DesignWorkspaceCommit) {
+      if (c.revision !== commits.length + 1) return false;
+      commits.push(structuredClone(c));
+      return true;
+    },
+  };
+  const run: DesignRun = { id: 'run', openedBy: 'opener', target: 'installed', version: 1, upgradeId: 'upgrade', commit: 'd'.repeat(40),
+    createdAt: at, cells: [], visual: {}, programEvidence: {}, previewUrl: 'https://test.invalid', verdict: 'needs_evidence', issues: {} };
+  for (const screen of version.screens) {
+    const key = screen.id + '/' + screen.viewport + '-light' as keyof NonNullable<DesignRun['visual']>;
+    const shared = { capturedBy: 'cds' as const, commit: run.commit, dataset: version.demoData!.sha256, by: impl.id, at };
+    run.visual![key] = { ...shared, imageId: screen.id, referenceImageId: 'ref-' + screen.id, checks: {} };
+    run.programEvidence![key] = { ...shared, digest: screen.id, fixtureDigest: 'data' };
+  }
+  const save = (update: Omit<NonNullable<DesignWorkspaceCommit['design']>, 'id'>) => {
+    const revision = commits.length + 1;
+    commits.push(structuredClone({ projectId: project, revision, request: { key: String(revision), fingerprint: '', result: { type: 'seed' } },
+      design: { id, ...update } }));
+  };
+  save({ version: initial, run, frozen: 1, upgrade: { id: 'upgrade', targetVersion: 1, status: 'active', startedBy: impl.id, startedAt: at } });
+  let deployed = run.commit;
+  const service = new DesignWorkspaceService(store, { resolveInstalled: async () => ({ commit: deployed, url: run.previewUrl }) });
+  const read = async (topic?: string) => (await service.records(project, impl, id, topic)).topics;
+  const post = (actor: DesignActor, kind: string, request: string, patch: Record<string, unknown> = {}) =>
+    service.feedback(project, actor, { type: 'record.append', requestId: request, designId: id, fact: {
+      kind, request, goal: 'G', milestone, version: 1, round: kind === '提议' ? 'upgrade' : 'run', topic: 'first', lead: '核对原因',
+      parents: [], refs: kind === '举证' ? ['desktop', 'phone'] : kind === '复验' ? ['run'] : [], ...patch,
+    } });
+  const review = (matched = true, limit = 2, by = design.id) => {
+    for (const row of Object.values(run.programEvidence!).slice(0, limit)) {
+      row!.review = { at, matched, by, digest: row!.digest, fixtureDigest: row!.fixtureDigest };
+    }
+    save({ run });
+  };
+  return { read, post, review, save, service, run, store, changeDeployment: () => { deployed = 'new'; } };
+}
+
+describe('设计记录的身份、因果与验收', () => {
+  it.each([{ role: '设计' }, { status: '通过' }, { signed: true }, { kind: '签收' }, { version: 2 }, { goal: 'X' },
+    { milestone: 'A' }, { round: 'old' }, { parents: ['missing'] }, { parents: ['first'] }, { lead: '' },
+    { source: { thread: 'missing', at } }, { change: { from: 'missing', reason: '改动' } }])('拒绝无效提议 %j', async patch => {
+    const { post, read } = setup();
+    await expect(post(design, '提议', 'bad', patch)).rejects.toThrow();
+    expect(await read()).toEqual([]);
+  });
+  it('绑定完整目标，重试、迟到反馈与跨版变更保留原计划', async () => {
+    const { post, read, save, store } = setup();
+    expect(milestones({ ...version, goals: [{ ...version.goals![0], items: ['A'] }] })[0].milestone).not.toBe(milestone);
+    await expect(post(impl, '提议', 'bad')).rejects.toMatchObject({ status: 403 });
+    await expect(post({ ...impl, feedback: false }, '回复', 'denied')).rejects.toMatchObject({ status: 403 });
+    const [a, b] = await Promise.all([post(design, '提议', 'one'), post(design, '提议', 'one')]);
+    expect(a.result.id).toBe(b.result.id);
+    expect(a.reused).not.toBe(b.reused);
+    await expect(post(design, '提议', 'one', { lead: '改写' })).rejects.toThrow();
+    for (const topic of ['left', 'right']) await post(design, '提议', topic, { topic, parents: ['first'] });
+    await post(design, '提议', 'merge', { topic: 'join', parents: ['left', 'right'] });
+    const next = { ...version, version: 2 };
+    save({ version: next, frozen: 2, upgrade: { id: 'new', targetVersion: 2, status: 'active', startedBy: 'builder', startedAt: at } });
+    await post(design, '提议', 'change', { version: 2, milestone: milestones(next)[0].milestone, round: 'new',
+      topic: 'later', parents: ['join'], lead: '按新规则', change: { from: 'join', type: '作废', reason: '保留失败' } });
+    await post(impl, '回复', 'late', { lead: '补充原话' });
+    await expect(post(impl, '回复', 'edit', { parents: ['join'] })).rejects.toThrow();
+    const [first] = await read('first');
+    expect(first).toMatchObject({ next: ['left', 'right'], count: 2, start: { lead: '核对原因' }, latest: { version: 1, lead: '补充原话' } });
+    expect((await read('join'))[0].start.parents).toEqual(['left', 'right']);
+    expect((await read('later'))[0].start.change).toMatchObject({ type: '作废', before: '核对原因' });
+    expect((await new DesignWorkspaceService(store).records(project, impl, id, 'first')).topics[0]).toEqual(first);
+    await expect(new DesignWorkspaceService(store).records('other', impl, id)).rejects.toMatchObject({ status: 404 });
+  });
+  it.each([['desktop'], ['desktop', 'desktop'], ['desktop', 'upload'], []])('拒绝不完整或伪造的截图 %s', async (...refs) => {
+    const { post } = setup();
+    await post(design, '提议', 'one');
+    await expect(post(impl, '举证', 'bad', { refs })).rejects.toThrow();
+  });
+  it.each(['commit', 'dataset', 'capturedBy', 'deployed'] as const)('拒绝图证来源不一致 %s', async field => {
+    const { post, save, run, changeDeployment } = setup();
+    await post(design, '提议', 'one');
+    if (field === 'deployed') changeDeployment();
+    else Object.assign(run.visual!['desktop/desktop-light']!, { [field]: 'invalid' });
+    save({ run });
+    await expect(post(impl, '举证', 'bad')).rejects.toThrow();
+  });
+  it('复验不齐不能通过，失败原证不能重交', async () => {
+    const { post, read, review } = setup();
+    await post(design, '提议', 'one');
+    await expect(post(design, '复验', 'early')).rejects.toThrow();
+    await expect(post(design, '举证', 'wrong')).rejects.toThrow();
+    await post(impl, '回复', 'talk', { lead: '全部通过' });
+    expect((await read())[0].stage).toBe('待实现交图');
+    await post(impl, '举证', 'proof');
+    review(true, 1);
+    await expect(post(design, '复验', 'partial')).rejects.toThrow();
+    review(false);
+    await post(design, '复验', 'review');
+    await expect(post(impl, '举证', 'again')).rejects.toThrow();
+    await expect(post(reader, '初读', 'early', { path: '原话' })).rejects.toThrow();
+    expect((await read())[0]).toMatchObject({ stage: '需重新取证', proof: { refs: ['desktop', 'phone'] } });
+  });
+  it.each([false, true])('独立读者和审查分开，接手达标为 %s 时保留真实结果', async pass => {
+    const { post, read, review, service } = setup();
+    await post(design, '提议', 'one');
+    await post(impl, '举证', 'proof');
+    review();
+    await expect(post({ ...design, id: 'opener', projectCollaborator: true }, '复验', 'self')).rejects.toThrow();
+    await expect(post(impl, '复验', 'self2')).rejects.toThrow();
+    await post(design, '复验', 'review');
+    expect((await read())[0].stage).toContain('待盲读');
+    await expect(post(design, '初读', 'same', { path: '原话' })).rejects.toThrow();
+    const first = await post(reader, '初读', 'first', { path: '搜索原话，再看图证' });
+    const assessment = { refs: [first.result.id], checks: Object.fromEntries(readingChecks.map(k => [k, pass || k !== '原因'])) };
+    await expect(post(reader, '盲读', 'self3', assessment)).rejects.toThrow();
+    await expect(post(design, '盲读', 'incomplete', { ...assessment, checks: {} })).rejects.toThrow();
+    await post(design, '盲读', 'check', assessment);
+    await expect(post(design, '盲读', 'overwrite', assessment)).rejects.toThrow();
+    expect((await read())[0].stage).toBe(pass ? '接手达标，未签收' : '接手未达标，待修订');
+    await expect(service.command(project, design, { type: 'acceptance.sign', designId: id, requestId: 'sign', runId: 'run' })).rejects.toThrow();
+  });
+  it('一次未评判的独立访问可以分目标描述，审查后不能再次作为新读者', async () => {
+    const full = { ...version, goals: ['G', 'G2', 'G3'].map(id => ({ ...version.goals![0], id })) };
+    const { post, review } = setup(full);
+    const fields = milestones(full).map(({ id, milestone }) => ({ goal: id, topic: id, milestone, path: '原话' }));
+    for (const { path, ...goal } of fields) {
+      await post(design, '提议', 'start-' + goal.topic, goal);
+      await post(impl, '举证', 'proof-' + goal.topic, goal);
+    }
+    review();
+    for (const { path, ...goal } of fields) await post(design, '复验', 'review-' + goal.topic, goal);
+    const first = await post(reader, '初读', 'visit', fields[0]);
+    await post(reader, '初读', 'visit2', fields[1]);
+    await expect(post(reader, '初读', 'duplicate', fields[0])).rejects.toThrow();
+    await post(design, '盲读', 'judge', { topic: 'G', refs: [first.result.id],
+      checks: Object.fromEntries(readingChecks.map(k => [k, true])) });
+    await expect(post(reader, '初读', 'again', fields[2])).rejects.toThrow(/换一位/);
+  });
+  it('锁定里程碑后跳过举证、换轮和同目标另起话题均不能绕过签收', async () => {
+    const { post, service, save, run } = setup();
+    await post(design, '提议', 'one');
+    const sign = (runId: string) => service.command(project, reader, { type: 'acceptance.sign', requestId: 'sign-' + runId, designId: id, runId });
+    await expect(sign('run')).rejects.toThrow(/里程碑/);
+    await post(impl, '举证', 'proof');
+    await post(design, '提议', 'alt', { topic: 'other' });
+    await expect(post(impl, '举证', 'again', { topic: 'other' })).rejects.toThrow();
+    save({ run: { ...run, id: 'new' } });
+    await expect(sign('new')).rejects.toThrow(/里程碑/);
+  });
+  it('一万条历史后只重建回复事件及其直接关联', () => {
+    const start: RecordFact = { id: 'start', topic: 'one', parents: [], author: design, lead: '原话', refs: [], goal: 'G', milestone,
+      round: 'run', kind: '提议', at, version: 1 };
+    let index: RecordIndex = appendRecord(undefined, start);
+    index = appendRecord(index, { ...start, id: 'next', topic: 'two', parents: ['one'] });
+    const first = index.get('one');
+    for (let n = 0; n < 10000; n++) index = appendRecord(index, { ...start, id: String(n), topic: 'two', parents: [], kind: '回复' });
+    expect(index.get('one')).toBe(first);
+    expect(readTopics(index, 'two')[0].facts).toHaveLength(10001);
+    expect(readTopics(index, undefined, true)[0].facts).toBeUndefined();
+  });
+});

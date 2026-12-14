@@ -19,6 +19,7 @@ import { arrangeScreens, DesignDeliverySide, readScreenOrder, saveScreenOrder, t
 import { DesignLegacyDeliverySide } from './design-workspace/DesignLegacyDeliverySide';
 import { DesignRationale } from './design-workspace/DesignRationale';
 import { DesignNeed, needTrace } from './design-workspace/DesignNeed';
+import { RecordTimeline } from './design-workspace/RecordTimeline';
 import { DesignRecord } from './design-workspace/DesignRecord';
 import { DesignRequirementView } from './design-workspace/DesignRequirements';
 import { DesignWays } from './design-workspace/DesignWays';
@@ -178,7 +179,8 @@ export function DesignWorkspacePage() {
   const visibleSwitch = currentSwitch ?? (roundSwitch && entry && activeUpgrade ? {
     designId: entry.id, from: roundSwitch.targetVersion, to: activeUpgrade.targetVersion, upgradeId: activeUpgrade.id, undoing: false,
   } : undefined);
-  const logView = recordDelivery ? 'delivery' : 'versions';
+  const logView = recordDelivery ? 'delivery' : params.get('log') === 'versions' || params.get('thread') ? 'versions' : 'timeline';
+  const recordTabs = (view: string) => onChange({ tab: 'log', log: view, part: '', fb: '', file: '', about: '', thread: '' }, true);
   const comparing = tab === 'delivery' && (requestedTab === 'diff' || params.get('compare') === '1');
   const requestedFull = params.get('full');
   const fullView: DesignFullView | undefined = tab !== 'delivery' ? undefined
@@ -439,7 +441,8 @@ export function DesignWorkspacePage() {
   const failingVersion = entry && failedBaseline(entry);
   const draftState = entry && designStatus(entry);
   const statusText = draftState === 'failed' && failingVersion
-    ? `V${failingVersion} ${statusNames.failed}` : draftState && statusNames[draftState];
+    ? `V${failingVersion} ${statusNames.failed}` : draftState === 'draft' && entry?.upgrade?.status === 'active'
+      ? 'V' + entry.upgrade.targetVersion + ' 实施中' : draftState && statusNames[draftState];
   const breadcrumbs = <TopBar left={<nav className="dw-crumb" aria-label="位置" data-detail={inDetail || undefined}>
     <span className="dw-crumb-desktop"><MotionLink to="/project-list">CDS</MotionLink><span aria-hidden="true">/</span>
       {inDetail ? <MotionLink to={libraryPath}>设计</MotionLink> : <span>设计</span>}<span aria-hidden="true">/</span>
@@ -722,9 +725,15 @@ export function DesignWorkspacePage() {
             }} onOpenPrototype={() => setOpenGallery(undefined)}
             onSetBaseline={canFreeze && !handoffBlocks && !activeUpgrade ? () => setFreezeTarget({ id: entry.id, version: version.version }) : undefined}
             command={command} onPreviewStale={refreshWorkspace} />}
+          {tab === 'log' && logView === 'timeline' && <RecordTimeline key={entry.id + '/' + version.version}
+            entry={entry} version={version} requirement={draftRequirement} onView={recordTabs}
+            onAccept={() => onChange({ ...deliveryQuery, tab: 'accept', log: '', thread: '' })}
+            onOriginal={(key, number) => onChange({ ...deliveryQuery, version: String(number), tab: 'log',
+              ...(key.startsWith('f:') ? { log: 'delivery', part: 'feedback', fb: key.slice(2) } : { log: 'versions', thread: key }) })} />}
           {tab === 'log' && logView === 'delivery' && <nav className="dr-views" role="tablist" aria-label="记录">
+            <button type="button" role="tab" aria-selected={false} onClick={() => recordTabs('')}>关键决策</button>
             <button type="button" role="tab" aria-selected={logView !== 'delivery'} data-log="versions"
-              onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: '', part: '', fb: '', file: '', about: '' }, true)}>按版本</button>
+              onClick={() => recordTabs('versions')}>按版本</button>
             <button type="button" role="tab" aria-label="反馈和资料" aria-selected={logView === 'delivery'} data-log="delivery"
               onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', thread: '' }, true)}>反馈和资料
               {openFeedbackCount > 0 && <small>{openFeedbackCount} 条反馈进行中</small>}</button>
@@ -744,11 +753,11 @@ export function DesignWorkspacePage() {
                 }}
                 openVersion={selected => onChange({ version: String(selected), tab: 'log', log: 'delivery', screen: '',
                   part: 'files', fb: '', file: '', about: '' })} /></div>}
-          {/* V26：记录页从零重新设计（三栏对稿 + 监控中心调性），替换原来的「按版本因果 / 时间线」 */}
           {tab === 'log' && logView === 'versions' && <DesignRecord key={`${readKey}/${entry.id}`} entry={entry} version={version}
             readAt={viewer.designs?.[entry.id]?.recordAt} lead={<nav className="dr-views" role="tablist" aria-label="记录">
+            <button type="button" role="tab" aria-selected={false} onClick={() => recordTabs('')}>关键决策</button>
             <button type="button" role="tab" aria-selected={logView === 'versions'} data-log="versions"
-              onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: '', part: '', fb: '', file: '', about: '' }, true)}>按版本</button>
+              onClick={() => recordTabs('versions')}>按版本</button>
             <button type="button" role="tab" aria-label="反馈和资料" aria-selected={logView !== 'versions'} data-log="delivery"
               onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', thread: '' }, true)}>反馈和资料
               {openFeedbackCount > 0 && <small>{openFeedbackCount} 条反馈进行中</small>}</button>

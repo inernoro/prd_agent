@@ -731,7 +731,7 @@ describe('V17 交付工作区', () => {
     expect(design(query + '&tab=delivery&side=off', historyWorkspace)).toContain('data-action="side-open"');
   });
 
-  it('给定实际签收版本时显示与实施基线的差值，记录默认展示版本因果', () => {
+  it('给定实际签收版本时显示与实施基线的差值，记录默认展示关键决策并可切换版本视图', () => {
     const draft = { ...historyDraft, frozen: 2, implementedVersion: 1, versionGap: { direction: 'behind' as const, count: 1 } };
     const input = { ...historyWorkspace, designs: [draft] };
     const html = design(`&design=${draft.id}&tab=log`, input);
@@ -740,9 +740,11 @@ describe('V17 交付工作区', () => {
     expect(html).toContain('按版本');
     expect(html).toContain(previousFeedback.title);
     expect(html).toContain('反馈');
-    expect(html).toContain('class="dr-top"');
+    expect(html).toContain('关键决策');
+    expect(html).toContain('data-view="key"');
     const timeline = design(`&design=${draft.id}&tab=log&log=timeline`, input);
-    expect(timeline).toContain('class="dr-top"');
+    expect(timeline).toContain('data-next');
+    expect(design(`&design=${draft.id}&tab=log&log=versions`, input)).toContain('class="dr-top"');
     expect(timeline).toContain('反馈和资料');
     expect(design(`&design=${draft.id}&tab=diff`, input))
       .toMatch(/<select[^>]*aria-label="稿件版本"[^>]*disabled/);
@@ -1274,7 +1276,7 @@ describe('已发布的演示、评论和交付布局', () => {
   });
 
   it('A-51 只有上次访问时间的旧稿仍可打开按版本记录', () => {
-    const html = design(`&design=${guidedDraft.id}&version=18&tab=log`, {
+    const html = design(`&design=${guidedDraft.id}&version=18&tab=log&log=versions`, {
       ...guidedWorkspace, viewer: { lastVisitAt: '2026-11-18T00:00:00.000Z' } as DesignViewerState,
     });
     expect(html).toContain('data-log="versions"');
@@ -1325,8 +1327,49 @@ describe('已发布的演示、评论和交付布局', () => {
     }, { viewport: { width: 375, height: 812 }, hasTouch: true, reducedMotion: 'reduce' });
   }, 20_000);
 
+  it.each([375, 1280])('记录页 %i 宽可定位现在、展开、搜索并区分同一原话的两条后续', async width => {
+    const records = ['原提议', '第一项调整', '第二项调整'].map((lead, i) => {
+      const start = { id: 'rec-' + i, topic: 'event-' + i, parents: i ? ['event-0'] : [], version: 2,
+        goal: 'g', milestone: 'm', round: 'run', kind: '提议' as const, at, lead, refs: [], author,
+        source: { thread: currentFeedback.id, at } };
+      return { start, latest: start, facts: [start], count: 1, next: i ? [] : ['event-1', 'event-2'] };
+    });
+    const draft = { ...historyDraft, recordTopics: records };
+    const input = { ...historyWorkspace, designs: [draft] };
+    const css = await layoutStyles(design(`&design=${draft.id}&version=2&tab=log`, input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
+      await applyFixtureStyles(page, css);
+      const scroll = page.locator('.rt-scroll');
+      await scroll.waitFor();
+      await page.locator('[data-home]').click();
+      await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(50);
+      expect(await scroll.evaluate(el => el.clientWidth >= el.scrollWidth)).toBe(true);
+      expect(await scroll.innerText()).not.toContain(currentComment.body);
+      await page.locator('[data-next]').click();
+      await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeLessThan(50);
+      await page.locator('[data-home]').click();
+      await page.locator('[data-graph]').click();
+      const branches = page.locator('.rt-lanes[data-causal-branch] button');
+      expect(await branches.count()).toBe(2);
+      expect(await branches.first().innerText()).toContain('第一项调整');
+      await branches.last().click();
+      expect(await page.locator('dialog h3').first().innerText()).toBe('第二项调整');
+      expect(await page.locator('dialog').innerText()).toContain(currentFeedback.body);
+      await page.getByText('定位到该事件').click();
+      expect(await scroll.locator('.rt-reveal').innerText()).toContain('第二项调整');
+      await page.locator('[data-all]').click();
+      expect(await scroll.innerText()).toContain(currentComment.body);
+      await page.locator('[data-key]').click();
+      await page.locator('[data-search]').click();
+      await page.getByRole('searchbox').fill(currentComment.body);
+      expect(await page.locator('dialog .rt-row').count()).toBe(1);
+    }, { viewport: { width, height: 800 }, reducedMotion: 'reduce' });
+  }, 20_000);
+
   it('A-10/A-51/A-63 从旧地址进入记录、查看实际反馈，并保留交付的三个入口', async () => {
-    const css = await layoutStyles(design(`&design=${guidedDraft.id}&version=18&tab=log`, guidedWorkspace), draftHeaderStyles);
+    const css = await layoutStyles(design(`&design=${guidedDraft.id}&version=18&tab=log&log=versions`, guidedWorkspace), draftHeaderStyles);
     await withDesignBrowser(() => guidedWorkspace, async page => {
       const document = { design: guidedDraft.id, version: '18' };
       await page.goto(browserDesignUrl({ ...document, tab: 'delivery', full: 'delivery', part: 'feedback' }));
@@ -2128,7 +2171,7 @@ describe('工程规划与设计 V2 前端回归', () => {
     const draft = { ...historyDraft, comments: [], feedback: states.map(stage => ({
       ...currentFeedback, stage, id: 'FDB-fixture-record-' + stage,
     })) };
-    const address = `&design=${draft.id}&version=2&tab=log`;
+    const address = `&design=${draft.id}&version=2&tab=log&log=versions`;
     await withLayout(design(address, { ...historyWorkspace, designs: [draft] }), draftHeaderStyles, async page => {
       const toolbar = page.locator('.dr-top .dr-tools');
       const tokens = toolbar.getByRole('group', { name: '按话题现在的状态筛' });
@@ -3335,7 +3378,7 @@ const v37ActorWorkspace: DesignWorkspace = {
   ...workspace, designs: [v37ActorDraft], permissions: { ...workspace.permissions, actorId: v37ActorHuman.id },
   viewer: { designs: { [v37ActorDraft.id]: { version: 37, recordAt: '2026-11-25T00:00:00.000Z' } }, briefs: {} },
 };
-const v37ActorAddress = { design: v37ActorDraft.id, version: '37', tab: 'log' };
+const v37ActorAddress = { design: v37ActorDraft.id, version: '37', tab: 'log', log: 'versions' };
 const v37ActorRecord = { ...v37ActorAddress, log: 'delivery', part: 'feedback' };
 const v37ActorStyles = [...draftHeaderStyles, 'web/src/pages/design-workspace/design-feedback-turn.css'];
 const implementationAdmin = /admin\s*(?:·\s*)?实现智能体/u;

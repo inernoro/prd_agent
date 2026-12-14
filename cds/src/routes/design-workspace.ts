@@ -59,6 +59,10 @@ export function createDesignWorkspaceRouter(deps: {
 
   router.get(route, authorized, handle(async (req, res, projectId, actor) => {
     const { view, designId: id, version, fromVersion } = req.query;
+    if (view === 'records' && version === undefined && fromVersion === undefined) {
+      return res.json(await deps.service.records(projectId, actor, designId(id, '稿件编号'),
+        req.query.topic === undefined ? undefined : designId(req.query.topic, '事件')));
+    }
     if (view === 'control' && version === undefined && fromVersion === undefined) {
       return res.json(await deps.service.controls(projectId, actor, id === undefined ? undefined : designId(id, '稿件编号')));
     }

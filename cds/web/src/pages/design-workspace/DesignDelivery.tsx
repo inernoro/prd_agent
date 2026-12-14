@@ -280,8 +280,8 @@ function FeedbackDetail({ row, entry, version, permissions, busy, command, openS
     <button type="button" className="ep-link dw-dl-back" onClick={onBack}><ArrowLeft />全部反馈</button>
     <header className="dw-dl-detail-head">
       <h3 id={`fb-title-${row.id}`} tabIndex={-1}>{row.title}</h3>
-      <p><span className="dw-fl-stage" data-stage={hand.stage}>{stageNames[hand.stage]}</span>
-        <span>{feedbackNames[row.category]}</span><span className="dw-fl-by"><ActorTag author={row.author} /> · {designDate(row.createdAt)} 提出</span>
+      <p><span className="dw-fl-stage" data-stage={hand.stage}>本条反馈 · {stageNames[hand.stage]}</span>
+        <span>{feedbackNames[row.category]}</span><span className="dw-fl-by"><ActorTag author={row.author} /><time dateTime={row.createdAt}>{designDate(row.createdAt)} 提出</time></span>
         <span>{history.length} 条往来 · {people.length} 方参与{figures.length ? ` · ${figures.length} 张图` : ''}</span>
         <button className="ep-link" type="button" onClick={() => openVersion(row.version)}>V{row.version} 资料</button>
         {row.screenId && <button id={`delivery-feedback-${row.id}`} className="ep-link" type="button"

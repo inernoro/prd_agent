@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.46"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.47"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -4917,6 +4917,27 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             die("CDS 返回的交接记录无效")
         ok(result)
 
+    if action == "records":
+        query = {"view": "records", "designId": args.id}
+        if args.topic:
+            query["topic"] = args.topic
+        result = request("GET", "?" + urllib.parse.urlencode(query))
+        if result.get("designId") != args.id or not isinstance(result.get("topics"), list):
+            die("请核对稿件编号与 CDS 记录接口版本")
+        ok(result)
+
+    if action == "record-append":
+        fact = read_input(args.file)
+        if not isinstance(fact, dict) or not isinstance(fact.get("request"), str) or not fact["request"].strip():
+            die("请在记录文件中填写固定的请求编号 request")
+        command = {"type": "record.append", "designId": args.id, "requestId": fact["request"], "fact": fact}
+        receipt = request("POST", "/feedback", command, retry_id=fact["request"])
+        result = receipt.get("result") or {}
+        if (result.get("type") != "record.append" or result.get("designId") != args.id
+                or result.get("version") != fact.get("version") or not result.get("id")):
+            die("CDS 返回的记录回执与稿件或版本不符")
+        ok(receipt)
+
     if action in ("feedback-create", "feedback-reply", "feedback-resolve", "feedback-stage"):
         action_type = action.replace("-", ".", 1)
         command = {"type": action_type, "designId": args.id, "body": args.body}
@@ -5517,7 +5538,7 @@ def _register_design_parser(sub: Any) -> None:
     preview.add_argument("--theme", choices=("light", "dark"), default="light")
     preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
+    for routes, actions in ((design, ("records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -5543,6 +5564,10 @@ def _register_design_parser(sub: Any) -> None:
                     parser.add_argument("--note", required=action != "control-finish", help="要对方做什么、做完了什么，或收回原因")
             if action in ("publish", "request-review", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "extract", "import"):
                 parser.add_argument("--request-id")
+            if action == "records":
+                parser.add_argument("--topic", help="只读指定事件及其直接关联")
+            if action == "record-append":
+                parser.add_argument("--file", required=True, help="本次事实与直接引用的 JSON 文件")
             if action in ("handoff", "delivery"):
                 parser.add_argument("--version", required=True, type=int, help="已发布的稿件版本")
             if action == "delivery":
