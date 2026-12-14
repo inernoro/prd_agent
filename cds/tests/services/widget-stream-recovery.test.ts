@@ -24,6 +24,7 @@ function client(bootFromActualEntry = false) {
     branchStreamRetryTimer: null, branchInfoFetchTimer: null, syncClearTimer: null,
     syncState: { visible: true, phase: 'syncing', progress: 34, stepsSeen: {} },
     profiles: [], commitSha: '', commitMsg: '', branchInfoFetchSequence: 0,
+    initialBranchPending: bootFromActualEntry, getPreviewDelivery: () => null, AbortSignal,
     EventSource: Source, setTimeout, clearTimeout,
     render: () => { terminal.push(state.syncState.phase); },
     unwatchTitle: () => {},
@@ -50,7 +51,8 @@ it.each(['connecting', 'connected', 'reconnecting'])('实际角标首次渲染%s
   const end = script.indexOf('    if(compactNow){', start);
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   const state = { compact: false, expanded: false, siteSignInEnabled: false, siteAccountAction: '', syncState: { visible: false },
-    branchConnectionState: connection, root: { setAttribute: vi.fn() }, deliveryFacts: {}, liveDeliverySnapshot: null, commitSha: '', branchStatus: '',
+    initialBranchPending: false, branchConnectionState: connection, root: { setAttribute: vi.fn() },
+    deliveryFacts: {}, liveDeliverySnapshot: null, commitSha: '', branchStatus: '',
     getPreviewDelivery: () => null, noteDeliveryCompletion: () => {}, v13Panel: null, result: '' };
   vm.runInNewContext(script.slice(start, end) + 'return h;} result=render();', state);
   expect(state.root.setAttribute).toHaveBeenCalledWith('data-cds-connection', connection);

@@ -136,6 +136,17 @@ export class HostedSso {
     return origins;
   }
 
+  previewAccessTarget(host: string) {
+    const site = this.siteForHost(host);
+    if (!site || site.scope === 'project') return undefined;
+    const branch = this.state.getBranch(site.id);
+    const project = this.state.getProject(site.projectId);
+    if (!branch || branch.archive || branch.mirror || !project || project.mirror) return undefined;
+    return { id: 'hosted:' + host, projectId: site.projectId, projectName: project.aliasName || project.name,
+      branchId: site.id, branchName: branch.branch, pullRequest: branch.githubPrNumber ?? 0,
+      origin: site.origin.origin, path: '/', deniedUserIds: site.deniedUserIds };
+  }
+
   siteForHost(host: string): Site | undefined {
     const branch = this.publishedBranch(host);
     const site = branch ? this.site(branch) : undefined;

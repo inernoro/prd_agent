@@ -115,7 +115,10 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
   const close = content.lastIndexOf('\n})();'); assert.ok(close > 0);
   // 仅暴露实际渲染闭包与固定合成请求；不启用Bridge、不点击授权或发送请求。
   const hooks = '\nwindow.widgetFixture.showOwnedPanel=function(kind){if(kind==="handshake"){bridgeHandshakeRequest={id:"synthetic-handshake",agentName:"fixture"};renderHandshakeRequest();}else{bridgeNavRequest={id:"synthetic-navigate",url:"about:blank"};renderNavRequest();}};';
-  await page.addScriptTag({ content: content.slice(0, close) + hooks + content.slice(close) });
+  // Before the first fetch can settle, even a focus/SSE render must leave the legacy root empty.
+  const bootCheck = 'render();document.body.dataset.legacyFlash=String(!!document.querySelector("#cds-widget .cds-badge"));';
+  await page.addScriptTag({ content: content.slice(0, close) + hooks + bootCheck + content.slice(close) });
+  assert.equal(await page.locator('body').getAttribute('data-legacy-flash'), 'false');
   await page.locator('#cds-widget[data-cds-connection="connected"] .cds-badge').waitFor({ timeout: 3000 });
   return page;
 }
@@ -316,9 +319,6 @@ try {
       });
       document.addEventListener('cds:account-link-confirm', () => {
         document.body.dataset.bindingConfirmed = 'yes';
-        document.dispatchEvent(new CustomEvent('cds:account-link-state', {
-          detail: { state: 'linked', account: 'local-editor', notice: 'CDS 账号已绑定' },
-        }));
       });
       document.dispatchEvent(new CustomEvent('cds:account-link-state', {
         detail: { state: 'ready', account: 'local-editor' },
@@ -354,6 +354,7 @@ try {
       window.dispatchEvent(new Event('focus'));
     });
     await widget.getByRole('button', { name: '切换个人账号绑定' }).waitFor();
+    await widget.getByRole('button', { name: '申请项目访问' }).waitFor();
     assert.equal(await bind.isVisible(), false);
     await page.evaluate(() => {
       window.widgetFixture.switchAccount = false;
@@ -406,7 +407,22 @@ try {
     await consent.getByText('项目账号 local-editor', { exact: true }).waitFor();
     await consent.getByText('CDS 账号 cds-reviewer', { exact: true }).waitFor();
     await consent.getByRole('button', { name: '确认绑定' }).click();
+    await consent.getByRole('button', { name: '正在保存…', disabled: true }).waitFor();
+    const feedback = widget.locator('.cds-feedback');
+    assert.equal(await feedback.isVisible(), false);
+    await page.keyboard.press('Escape');
+    assert.equal(await consent.isVisible(), true);
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+      detail: { state: 'hidden', notice: 'CDS 账号已绑定' },
+    })));
     await consent.waitFor({ state: 'hidden' });
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+      detail: { state: 'linked', account: 'local-editor', notice: 'CDS 账号已绑定' },
+    })));
+    await feedback.getByText('已保存，下次可一键登录').waitFor({ timeout: 2000 });
+    await page.waitForTimeout(3000);
+    assert.equal(await feedback.isVisible(), true);
+    await feedback.waitFor({ state: 'hidden', timeout: 2000 });
     assert.equal(await page.locator('body').getAttribute('data-binding-confirmed'), 'yes');
     await quiet();
     await openAccount();
@@ -417,6 +433,14 @@ try {
     await account.getByRole('button', { name: '重新绑定', exact: true }).waitFor();
     assert.equal(await consent.isVisible(), false);
     await page.screenshot({ path: path.join(output, 'project-account-link.png'), animations: 'disabled' });
+    await widget.getByRole('button', { name: '重新绑定', exact: true }).click();
+    await consent.getByRole('button', { name: '确认绑定' }).click();
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+      detail: { state: 'linked', linked: true, account: 'local-editor', notice: '暂时无法绑定，请稍后重试' },
+    })));
+    await widget.locator('.cds-feedback[data-result="failed"]').waitFor({ timeout: 2000 });
+    assert.doesNotMatch(await feedback.innerText(), /已保存/);
+    await openAccount();
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
       detail: { state: 'ineligible' },
     })));
