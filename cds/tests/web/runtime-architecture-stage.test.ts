@@ -834,7 +834,9 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     const peerCall = wideLayout.buses.find((b) => b.key === `cross-call-${longId}->sub-peer`)!;
     expect(peerCall).toBeDefined();
     expect(peerCall.dashed).toBe(false);
-    expect(peerCall.segments[0].y1).toBe(wideLayout.serviceCards.get(longId)!.rect.bottom);
+    const longCardRect = wideLayout.serviceCards.get(longId)!.rect;
+    expect(peerCall.segments[0].x1).toBe(longCardRect.right);
+    expect(peerCall.segments[0].y1).toBe(longCardRect.cy);
     const peerLastSeg = peerCall.segments[peerCall.segments.length - 1];
     const subPeerFrame = wideLayout.clusterFrames.find((f) => f.allServiceIds.includes('sub-peer'))!;
     expect(peerLastSeg.y1).toBe(peerLastSeg.y2);
@@ -909,5 +911,62 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(memberDirectUrl('https://feat.preview.example.test', 'api', 'res-1')).toBe(
       'https://feat-api-res-1.preview.example.test/',
     );
+  });
+
+  it('消除绕远路连线：同框同排卡片水平一步直连、上层阻塞卡走并排集群中轴巷道、单底层重叠数据入口垂直一直线落入', () => {
+    const liveMapGraph: ServiceGraphView = {
+      ...mapGraph,
+      edges: [
+        { from: 'service:admin', to: 'service:llmgw-serve', envKeys: ['LLMGW_SERVE_URL'], dependsOn: false },
+        { from: 'service:api', to: 'service:llmgw-serve', envKeys: ['LLMGW_SERVE_URL'], dependsOn: false },
+        { from: 'service:llmgw-web', to: 'service:llmgw', envKeys: [], dependsOn: true },
+        { from: 'service:llmgw-web', to: 'service:llmgw-serve', envKeys: ['LLMGW_SERVE_URL'], dependsOn: false },
+        { from: 'service:llmgw', to: 'service:llmgw-serve', envKeys: ['LLMGW_SERVE_URL'], dependsOn: false },
+        { from: 'service:design-opendesign', to: 'service:llmgw-serve', envKeys: ['LLMGW_SERVE_URL'], dependsOn: false },
+        { from: 'service:api', to: 'infra:mongodb', envKeys: ['MONGODB_URI'], dependsOn: true },
+        { from: 'service:llmgw', to: 'infra:mongodb', envKeys: ['MONGODB_URI'], dependsOn: true },
+        { from: 'service:llmgw-serve', to: 'infra:mongodb', envKeys: ['MONGODB_URI'], dependsOn: true },
+        { from: 'service:api', to: 'infra:redis', envKeys: ['REDIS_URL'], dependsOn: true },
+      ],
+    };
+    const liveTopo = parseTopology(mapProfiles, liveMapGraph, infra, 'https://main-demo.example.com');
+    const liveLayout = layoutDirectedArchitecture(liveTopo, {
+      availWidthUnits: 1020,
+      previewUrl: 'https://main-demo.example.com',
+      entries: [
+        { name: 'PRD Agent', url: 'https://main-demo.example.com' },
+        { name: 'LLM Gateway', url: 'https://llmgw-demo.example.com' },
+      ],
+    });
+
+    // 1) 公共内网服务框内同排相邻卡片（design-opendesign -> llmgw-serve）：单段水平直连，不再下潜绕右墙回顶
+    const intraPeer = liveLayout.buses.find((b) => b.key === 'same-cluster-call-design-opendesign->llmgw-serve')!;
+    expect(intraPeer).toBeDefined();
+    expect(intraPeer.segments).toHaveLength(1);
+    expect(intraPeer.segments[0].y1).toBe(intraPeer.segments[0].y2);
+    expect(intraPeer.segments[0].x1).toBe(liveLayout.serviceCards.get('design-opendesign')!.rect.right);
+    expect(intraPeer.segments[0].x2).toBe(liveLayout.serviceCards.get('llmgw-serve')!.rect.x - 2);
+
+    // 2) 上排被自身下方卡片阻挡的 admin 与 llmgw-web：双双直接侧出汇聚至主站与子站之间的中央净空巷道，绝不向右外墙反方向绕行折返
+    const mainFrame = liveLayout.clusterFrames.find((f) => f.id === 'site:main')!;
+    const subFrame = liveLayout.clusterFrames.find((f) => f.id === 'site:sub:llmgw')!;
+    const adminCall = liveLayout.buses.find((b) => b.key === 'cross-call-admin->llmgw-serve')!;
+    const gwWebCall = liveLayout.buses.find((b) => b.key === 'cross-call-llmgw-web->llmgw-serve')!;
+    expect(adminCall.segments[0].x2).toBeGreaterThan(mainFrame.rect.right);
+    expect(adminCall.segments[0].x2).toBeLessThan(subFrame.rect.x);
+    expect(gwWebCall.segments[0].x2).toBe(adminCall.segments[0].x2);
+    expect(Math.max(...gwWebCall.segments.map((s) => Math.max(s.x1, s.x2)))).toBeLessThan(subFrame.rect.right);
+
+    // 3) 底部数据汇聚：上排绕外墙馈线默认全景隐藏（hiddenAtRest=true），底层公共内网服务对齐共享基础设施入口垂直一直线落下（零横梁折弯）
+    const mainDbFeeder = liveLayout.buses.find((b) => b.key === 'data-feeder-site:main')!;
+    const subDbFeeder = liveLayout.buses.find((b) => b.key === 'data-feeder-site:sub:llmgw')!;
+    expect(mainDbFeeder.hiddenAtRest).toBe(true);
+    expect(subDbFeeder.hiddenAtRest).toBe(true);
+    expect(liveLayout.buses.some((b) => b.key === 'data-main-rail')).toBe(false);
+    const internalFeeder = liveLayout.buses.find((b) => b.key === 'data-feeder-cluster:internal')!;
+    const sharedInlet = liveLayout.buses.find((b) => b.key === 'data-inlet-shared')!;
+    expect(internalFeeder.segments[0].x1).toBe(sharedInlet.segments[0].x1);
+
+    assertNoCardOverlapsAndNoBusCrossings(liveLayout);
   });
 });
