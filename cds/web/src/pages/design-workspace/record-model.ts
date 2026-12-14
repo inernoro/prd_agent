@@ -61,7 +61,7 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
     ({ headline, reason, first, action, next, after });
   if (target !== version.version) return plan('正在查看 V' + version.version, target ? '当前实施目标为 V' + target : '还未锁定实施目标。',
     '负责人', '核对实施版本', '实现', '按锁定的目标交付');
-  if (run?.signed && entry.currentSignoffRunId !== null && (!active || active.id === run.id)) {
+  if (run?.signed && active?.id === run.id && (entry.currentSignoffRunId === undefined || entry.currentSignoffRunId === run.id)) {
     return plan('本轮已签收', '签收只对应当时的构建。', '负责人', '查看签收记录', '设计', '后续调整另开版本');
   }
   if (!run || active?.id !== run.id) return plan(entry.upgrade?.status === 'active' ? '实施已开始，待验收' : '待开始验收',

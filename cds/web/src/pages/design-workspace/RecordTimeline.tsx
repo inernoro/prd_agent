@@ -29,8 +29,8 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
 
 type Props = {
   entry: DesignEntry; version: DesignVersion; requirement?: DesignRequirement;
-  initialProof?: string; onProofVersion: (run: DesignRun) => void;
-  onView: (view: string) => void; onAccept: () => void; onOriginal: (key: string, version: number) => void;
+  initialProof?: string; onProofVersion?: (run: DesignRun) => void;
+  onView?: (view: string) => void; onAccept?: () => void; onOriginal?: (key: string, version: number) => void;
 };
 
 export function RecordTimeline({ entry, version, requirement, onView, onAccept, onOriginal, initialProof, onProofVersion }: Props) {
@@ -63,7 +63,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const sources = [pair?.[1]?.referenceImageId, pair?.[1]?.imageId].map(id => id && designArtifact(entry.projectId, id));
   const latest = all.find(line => line.fact && line.version === version.version && line.action !== '回复');
   const summary = version.highlights?.why || version.note;
-  const decision = rows.find(row => row.event?.start.version === version.version && row.event.start.change)?.event?.start.change;
+  const decision = all.find(line => line.version === version.version && line.fact?.kind === '提议' && line.fact.change)?.fact?.change;
   const selectedReview = pair && run?.programEvidence?.[pair[0] as keyof NonNullable<DesignRun['programEvidence']>]?.review;
   const proposals = all.filter(line => line.action === '提议').length;
   const original = (line: Line) => {
@@ -112,9 +112,27 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   }
   function show(line: Line) { if (panel !== '记录原文') setBack(panel); setMsg(line); setPanel('记录原文'); }
   function openRun(row: DesignRun | undefined, name: string) { setUnavailable([]); setChosen(row?.id); setProofKey(''); setPanel(name); }
+  // 回复会改变列表顺序，但不会改变原计划被修订的时间。
+  const revisions = new Map<string, Group>();
+  for (const row of rows) {
+    const start = row.event?.start;
+    if (!start?.change) continue;
+    const previous = revisions.get(start.change.from)?.event?.start;
+    if (!previous || Date.parse(previous.at) < Date.parse(start.at)) revisions.set(start.change.from, row);
+  }
+  const heading = (key: string, title: string) => {
+    const change = revisions.get(key)?.event?.start.change;
+    return change ? '已被' + (change.type ?? '调整') + ' · ' + title : title;
+  };
+  const lateNote = (line: Line) => {
+    const revision = revisions.get(line.topic)?.event?.start;
+    if (line.fact?.kind !== '回复' || !revision || Date.parse(line.at) <= Date.parse(revision.at)) return '';
+    const start = rows.find(row => row.key === line.topic)?.event?.start;
+    return start ? '补充旧计划 · 原提议 ' + date(start.at).slice(0, 5) : '';
+  };
   const lineButton = (line: Line) => <button className="rt-row" key={line.id} data-row={line.at} data-index={line.index} onClick={() => show(line)}>
-    <Role who={line.who} /><span>{line.fact?.change && <b>{line.fact.change.type ?? '调整'}原计划 · </b>}{brief(line.text)}</span><small>V{line.version} · {date(line.at)}</small><ChevronRight /></button>;
-  const map = <><h3><MapIcon />时间导航</h3>{['后续计划', '现在', ...rows.map(row => row.title)].map((name, j) =>
+    <Role who={line.who} /><span>{line.fact?.change && <b>{line.fact.change.type ?? '调整'}原计划 · </b>}{line.fact?.kind === '提议' ? heading(line.topic, brief(line.text)) : brief(line.text)}</span><small>{lateNote(line) && <>{lateNote(line)} · </>}V{line.version} · {date(line.at)}</small><ChevronRight /></button>;
+  const map = <><h3><MapIcon />时间导航</h3>{['后续计划', '现在', ...rows.map(row => heading(row.key, row.title))].map((name, j) =>
     (j < 2 || visible(rows[j - 2])) && <button key={j} onClick={() => go(j - 2)} aria-current={active === j - 2} data-jump={j - 2}><i />{name.slice(0, 18)}
       {j > 1 && <small>{date(rows[j - 2].lines[0].at).slice(0, 5)}</small>}</button>)}
     <button className="rt-net" onClick={() => graph()}><Network />查看事件关系<ChevronRight /></button></>;
@@ -126,7 +144,6 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const links = rows.filter(row => row.event?.start.parents.length || row.event?.next.length)
     .sort((a, b) => Number(b.key === branch) - Number(a.key === branch) || b.event!.next.length - a.event!.next.length);
   const fork = links.find(row => row.event!.next.length > 1);
-  const revisions = new Map(rows.flatMap(row => row.event?.start.change ? [[row.event.start.change.from, row] as const] : []).reverse());
   const planTitle = requirement ? requirement.title : '目标与计划';
   const showChange = (row: Group) => { setMsg(source(row)); setPanel('计划变更'); };
   const label = (key: string) => {
@@ -137,8 +154,8 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   return <div className="rt">
     <header className="rt-top"><strong>记录</strong><small>V{version.version}</small>
       <button data-search aria-label="搜索原话" onClick={() => setPanel('搜索原话')}><Search /></button>
-      <button data-log="versions" onClick={() => onView('versions')}>按版本</button>
-      <button data-log="delivery" onClick={() => onView('delivery')}>反馈和资料</button>
+      {onView && <><button data-log="versions" onClick={() => onView('versions')}>按版本</button>
+      <button data-log="delivery" onClick={() => onView('delivery')}>反馈和资料</button></>}
       <div className="rt-switch">
         <button data-key aria-pressed={!expanded} onClick={() => expanded ? change() : setOpen([])}><Diamond />关键决策</button>
         <button data-all aria-pressed={expanded} onClick={() => !expanded && change()}><List />全部记录 <small>{all.length}</small></button>
@@ -153,12 +170,12 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
         {recent && counts.invalid && <p>重新开轮时可选只查变化项。机器检查范围不影响独立复验范围。</p>}
         <p><Role who={plan.next} /> {plan.after}。</p>
         <div className="rt-links"><button data-plan onClick={() => setPanel('目标与计划')}><BookOpen />{planTitle}<ChevronRight /></button>
-          <button onClick={onAccept}>前往验收<ChevronRight /></button></div>
+          {onAccept && <button onClick={onAccept}>前往验收<ChevronRight /></button>}</div>
       </article><button className="rt-line" data-future onClick={() => go(active === -2 ? -1 : -2)}>
         {active === -2 ? <><ChevronDown />回到现在</> : <><ArrowUp />向上看计划</>}</button></div></div>
       <div className="rt-wrap"><article data-node="-1"><i className="rt-now" /><time>现在</time>
         <div className="rt-links"><strong><Target />V{version.version} · {recent ? '逐屏验收' : '实施进度'}</strong>
-          <button data-basis onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />CDS 判定依据<ChevronRight /></button></div>
+          {(recent || onAccept) && <button data-basis onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />CDS 判定依据<ChevronRight /></button>}</div>
         <h1>{plan.headline}</h1><p>{plan.reason}</p>
         {decision && (!recent || counts.failed > 0) && <p>计划调整原因　{decision.reason}</p>}
         {summary && !latest && <p><b>本版改动　</b>{summary}</p>}
@@ -170,8 +187,8 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           <span><Role who={plan.first} /><small>{plan.action}</small></span><ArrowRight />
           <span><Role who={plan.next} /><small>{plan.after}</small></span><ChevronRight /></button>
         <div className="rt-links">
-          <button data-proof onClick={() => openRun(recent, '同轮图证')}><Images />设计图与实拍</button>
-          <button onClick={() => setPanel('验收历程')}><Layers />{runs.length} 轮验收</button>
+          {(recent || onAccept) && <><button data-proof onClick={() => openRun(recent, '同轮图证')}><Images />设计图与实拍</button>
+          <button onClick={() => setPanel('验收历程')}><Layers />{runs.length} 轮验收</button></>}
           <button data-graph onClick={() => graph()}><Network />事件关系</button>
           <button data-proposal onClick={() => setPanel('目标与计划')}><BookOpen />{requirement ? '工程提案' : '目标与计划'}</button>
         </div>
@@ -183,8 +200,8 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
         const line = !open && row.decision ? row.decision : row.lines[0];
         return <article key={row.key} data-node={i}><i>{event ? <GitFork /> : <MessagesSquare />}</i>
           <time>{date(line.at).slice(0, 5)}<br />{date(line.at).slice(-5)}</time>
-          <small>V{line.version} · {event ? '提议 · ' + event.start.goal : '原始讨论'}　<span className="rt-mobile">{date(line.at)}</span></small>
-          <h2><button aria-expanded={open} onClick={() => change(i)}>{row.title}</button></h2>
+          <small>V{line.version} · {lateNote(line) || (event ? '提议 · ' + event.start.goal : '原始讨论')}　<span className="rt-mobile">{date(line.at)}</span></small>
+          <h2><button aria-expanded={open} onClick={() => change(i)}>{heading(row.key, row.title)}</button></h2>
           {revision && <button className="rt-diff" onClick={() => showChange(revision)}>
             <b>后续{revision.event!.start.change!.type ?? '调整'}</b> {revision.title}<ChevronRight /></button>}
           {line.text !== row.title && <button className="rt-report" onClick={() => show(line)}>{brief(line.text)}<ChevronRight /></button>}
@@ -207,7 +224,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
         onChange={e => setTerm(e.currentTarget.value)} />{results.map(lineButton)}{!results.length && <p>没有找到匹配的记录。请换一个词。</p>}</>}
       {panel === '记录原文' && msg && <>
         <div className="rt-links"><Role who={msg.who} />{msg.author} · V{msg.version} · {date(msg.at)} · {msg.action}</div>
-        <h3>{msg.title}</h3><div className="rt-text">{msg.text}</div>
+        <h3>{heading(msg.topic, msg.title)}</h3>{lateNote(msg) && <small>{lateNote(msg)}</small>}<div className="rt-text">{msg.text}</div>
         {msg.raisedIn && msg.raisedIn !== msg.version && <p>原讨论始于 V{msg.raisedIn}，这条发言在 V{msg.version}。</p>}
         {original(msg) && <><h3>所引原话</h3>{lineButton(original(msg)!)}</>}
         {msg.fact && <><p>{msg.fact.goal} · {msg.fact.milestone} · {msg.fact.round}</p>
@@ -215,13 +232,13 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           {msg.fact.misses && <p>{msg.fact.misses.length ? '未说明　' + msg.fact.misses.join('、') : '五项接手要求均已核对'}</p>}
           {msg.fact.refs.length > 0 && <p>引用　{msg.fact.refs.join('、')}</p>}</>}
         <div className="rt-links">{back && <button onClick={() => setPanel(back)}><CornerUpLeft />返回{back}</button>}
-          {msg.original && <button onClick={() => onOriginal(msg.original!, msg.raisedIn ?? msg.version)}>打开原讨论<ChevronRight /></button>}
+          {msg.original && onOriginal && <button onClick={() => onOriginal(msg.original!, msg.raisedIn ?? msg.version)}>打开原讨论<ChevronRight /></button>}
           {msg.fact && <button onClick={() => {
             const i = rows.findIndex(row => row.key === msg.topic);
             flushSync(() => { setPanel(''); setOpen(ids => [...ids, msg.topic]); });
             go(i);
           }}>定位到该事件<ChevronRight /></button>}
-          {factRun && <button onClick={() => factRun.version === version.version
+          {factRun && onProofVersion && <button onClick={() => factRun.version === version.version
             ? openRun(factRun, '同轮图证') : onProofVersion(factRun)}>查看同轮图证</button>}</div></>}
       {panel === 'CDS 判定依据' && <><h2>{basis.result} · {run?.signed ? '已签收' : '未签收'}</h2>
         <p>{version.framework} {version.frameworkVersion && '第 ' + version.frameworkVersion + ' 版'}</p>
@@ -232,7 +249,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
             {row.assessment ? row.assessment.misses?.length ? '接手未达标' : '接手达标' : '待核对初读'}</p>)}
           <div className="rt-links"><button onClick={() => setPanel('同轮图证')}>对照图证</button>
             <button onClick={() => setPanel('验收历程')}>查原轮次</button></div></>}
-        <div className="rt-links"><button onClick={onAccept}>前往验收<ChevronRight /></button></div></>}
+        <div className="rt-links">{onAccept && <button onClick={onAccept}>前往验收<ChevronRight /></button>}</div></>}
       {panel === '验收历程' && <>{!runs.length && <p>本版还没有验收记录。</p>}{runs.map(row =>
         <button className="rt-run" key={row.id} onClick={() => openRun(row, 'CDS 判定依据')}>{date(row.createdAt)}
           <small>{row.id} · {row.commit.slice(0, 10)}</small><b>{roundFacts(version, row).result} · {row.signed ? '已签收' : '未签收'}</b></button>)}</>}
@@ -254,12 +271,12 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
         <div className="rt-links">{sources[1 - pic] && <button onClick={() => setPic(1 - pic)}>{pic ? '切到设计图' : '切到实拍'}</button>}
           <button onClick={() => setPanel('同轮图证')}>返回并排对照</button></div></>}
       {panel === '事件关系' && <>{!links.length && <p>还没有登记直接起因。可从原讨论查看问题和后续回复。</p>}
-        {links.map(row => <section key={row.key}><h3>{row.title}</h3>{lineButton(source(row))}
+        {links.map(row => <section key={row.key}><h3>{heading(row.key, row.title)}</h3>{lineButton(source(row))}
           {row.event!.start.change && <button className="rt-diff" onClick={() => showChange(row)}>
             <b>{row.event!.start.change.type ?? '调整'}原计划</b> {brief(row.event!.start.change.before)}<ChevronRight /></button>}
           <div className="rt-lanes" data-causal-branch={row === fork || undefined}><div><b>直接起因</b>{row.event!.start.parents.length ? row.event!.start.parents.map(relation) : <p>没有登记起因</p>}</div>
             <div><b>后续事件</b>{row.event!.next.length ? row.event!.next.map(relation) : <p>还没有后续</p>}</div></div></section>)}
-        {rows.filter(row => row.lines.length > 1).map(row => <section key={row.key}><h3>{row.title}</h3>
+        {rows.filter(row => row.lines.length > 1).map(row => <section key={row.key}><h3>{heading(row.key, row.title)}</h3>
           <div className="rt-lanes"><div>原话{lineButton(source(row))}</div><div>最新回复{lineButton(row.lines[0])}</div></div></section>)}</>}
       {panel === '计划变更' && msg?.fact?.change && <><h3>原计划</h3><p>{msg.fact.change.before}</p>{relation(msg.fact.change.from)}
         <h3>{msg.fact.change.type ?? '调整'}后</h3>{lineButton(msg)}<p>{msg.fact.change.reason}</p><p>以前的验收结果仍按原轮次保留。</p></>}

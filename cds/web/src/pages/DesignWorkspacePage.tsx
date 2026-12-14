@@ -620,13 +620,21 @@ export function DesignWorkspacePage() {
     return <FrameworkFullscreenCanvas workspace={workspace} command={command} feedback={canvasFeedback} />;
   }
   return <AppShell active="design" topbar={breadcrumbs} wide>
-    <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
+    <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
       {!draftVisible && messages}
       {!workspace ? (projects.error || (authorized && source.error))
         ? <p role="alert" className="dw-placeholder">{projects.error ?? source.error} <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>重试</button></p>
         : projects.loading || alias.loading || source.loading ? <DesignWorkspaceSkeleton search={params} />
         : <p className="dw-placeholder">{demo ? '请在页头选择只读演示项目。' : options.length ? '请先在页头选择设计项目，再打开「用技能」接入实施智能体。'
           : '当前没有可查看的设计项目。请项目负责人授予访问权限后，再接入实施智能体。'}</p>
+      : demo && entry && version && tab === 'log' ? <>
+        <nav className="flex flex-wrap items-center gap-2" aria-label="只读演示">
+          <MotionLink className="ep-button" to={libraryPath}>返回稿件库</MotionLink>
+          <button className="ep-button" type="button" onClick={() => onChange({ tab: '', log: '' })}>设计说明</button>
+          <span className="ep-caption">{version.title} · 只读演示</span>
+        </nav>
+        <RecordTimeline key={entry.id} entry={entry} version={version} />
+      </>
       : demo && entry && version ? <article className="dw-surface p-4 space-y-3">
         <MotionLink className="ep-button" to={`/design?project=${encodeURIComponent(project)}`}>返回稿件库</MotionLink>
         <header>
@@ -634,6 +642,7 @@ export function DesignWorkspacePage() {
           <p className="ep-caption">只读演示 · V{version.version}</p>
         </header>
         <p>{version.note}</p>
+        <button className="ep-button" type="button" onClick={() => onChange({ tab: 'log', version: String(version.version) })}>查看记录</button>
         <section aria-label="设计说明">
           <h2>设计说明</h2>
           <p>{version.rationale}</p>

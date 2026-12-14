@@ -731,6 +731,20 @@ describe('V17 交付工作区', () => {
     expect(design(query + '&tab=delivery&side=off', historyWorkspace)).toContain('data-action="side-open"');
   });
 
+  it('同版重新实施时，原实施轮次的签收不能代替本轮验收', () => {
+    const run: DesignRun = { id: 'run-old', version: 2, target: 'installed', createdAt: at, upgradeId: 'upgrade-one',
+      commit: first.sourceCommit, previewUrl: 'https://example.invalid', cells: [], verdict: 'passed', issues: {},
+      signed: { by: author.id, at, verdict: 'passed' } };
+    const log = (id: string) => design(`&design=${historyDraft.id}&version=2&tab=log`, {
+      ...historyWorkspace, designs: [{ ...historyDraft, frozen: 2, runs: [run],
+        upgrade: { id, targetVersion: 2, startedAt: at, startedBy: author.id, status: 'active' } }],
+    });
+    expect(log('upgrade-one')).toContain('本轮已签收');
+    const restarted = log('upgrade-two');
+    expect(restarted).not.toContain('本轮已签收');
+    expect(restarted).toContain('实施已开始，待验收');
+  });
+
   it('给定实际签收版本时显示与实施基线的差值，记录默认展示关键决策并可切换版本视图', () => {
     const draft = { ...historyDraft, frozen: 2, implementedVersion: 1, versionGap: { direction: 'behind' as const, count: 1 } };
     const input = { ...historyWorkspace, designs: [draft] };
@@ -1325,6 +1339,43 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(desktop.overflow).toBe(0);
       expect(desktop.height).toBe(desktop.actions + 1);
     }, { viewport: { width: 375, height: 812 }, hasTouch: true, reducedMotion: 'reduce' });
+  }, 20_000);
+
+  it('公开预览项目从设计说明进入只读记录，刷新深链不显示不可用的验收及反馈入口', async () => {
+    const start = { id: 'initial', topic: 'first', kind: '提议' as const, version: 2, round: 'demo', author,
+      goal: 'g', milestone: 'm', parents: [], refs: [], lead: '放在二级菜单', at: '2026-03-15T17:00:00.000Z' };
+    const revision = { ...start, id: 'revised', topic: 'second', parents: [start.topic], lead: '改用直达入口',
+      change: { from: start.topic, type: '替换' as const, before: start.lead, reason: '容易发现' }, at: '2026-03-17T01:00:00.000Z' };
+    const earlier = { ...revision, id: 'earlier', topic: 'other', lead: '调换菜单顺序',
+      change: { ...revision.change, type: '调整' as const, reason: '菜单太长' }, at: '2026-03-16T02:00:00.000Z' };
+    const extra = { ...start, topic: earlier.topic, kind: '回复' as const, id: 'extra', lead: '补充说明', at: '2026-03-19T00:00:00.000Z' };
+    const reply = { ...start, id: 'later', kind: '回复' as const, lead: '这里还有一条反馈', at: '2026-03-18T01:00:00.000Z' };
+    const input = { ...historyWorkspace, designs: [{ ...historyDraft, recordTopics: [
+      { start, latest: reply, facts: [start, reply], count: 2, next: [earlier.topic, revision.topic] },
+      { start: earlier, latest: extra, facts: [earlier, extra], count: 2, next: [] },
+      { start: revision, latest: revision, facts: [revision], count: 1, next: [] },
+    ] }] };
+    await withDesignBrowser(() => input, async page => {
+      await page.route('**/api/projects?view=workspace-picker', route => route.fulfill({ json: {
+        workspaceDemoProjectId: projectId, projects: [{ id: projectId, name: '只读导航' }],
+      } }));
+      await page.goto(browserDesignUrl({ design: historyDraft.id, version: '2' }));
+      await page.getByRole('heading', { name: '设计说明' }).waitFor();
+      await page.getByRole('button', { name: '查看记录' }).click();
+      await page.locator('.rt').waitFor();
+      expect(new URL(page.url()).searchParams.get('tab')).toBe('log');
+      await page.reload();
+      await page.locator('.rt').waitFor();
+      const oldPlan = page.locator('.rt article').filter({ hasText: '已被替换 · 放在二级菜单' });
+      expect(await oldPlan.innerText()).toContain('补充旧计划 · 原提议 03/16');
+      expect(await oldPlan.locator('.rt-diff').innerText()).toContain(revision.lead);
+      expect(await page.locator('.rt [data-node="-1"]').innerText()).toContain(revision.change.reason);
+      expect(await page.locator('.rt [data-node="-1"]').innerText()).toContain(revision.lead);
+      expect(await page.locator('[data-proof], [data-basis], [data-log]').count()).toBe(0);
+      expect(await page.getByText('前往验收').count()).toBe(0);
+      await page.getByRole('button', { name: '设计说明' }).click();
+      await page.getByRole('heading', { name: '设计说明' }).waitFor();
+    });
   }, 20_000);
 
   it('从新版记录查旧版的举证时，加载原版并按原运行打开图证', async () => {
