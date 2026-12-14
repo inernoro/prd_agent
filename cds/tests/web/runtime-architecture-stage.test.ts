@@ -681,6 +681,56 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     });
     expect(fallbackLayout.clusterFrames.find((f) => f.id === 'site:sub:sub')?.entryLink).toBeUndefined();
     expect(fallbackLayout.gwEntries.map((e) => e.name)).toEqual(['长子域 1']);
+
+    // 5. 当主域名为 main-demo.miduo.org、短子站 sub 拥有精确入口 sub-main-demo.miduo.org，即使存在名为 sub-main 的折叠长子域走前缀回退，也绝不抢走短子站的精确入口
+    const exactVsPrefixProfiles = [...prefixFallbackProfiles, 'sub-main'];
+    const exactVsPrefixGraph: ServiceGraphView = {
+      ...prefixFallbackGraph,
+      nodes: [
+        ...prefixFallbackGraph.nodes,
+        {
+          id: 'service:sub-main',
+          rawId: 'sub-main',
+          name: 'sub-main',
+          kind: 'service',
+          role: 'web',
+          roleSource: 'declared',
+          subdomain: 'sub-main',
+        },
+      ],
+      layers: [exactVsPrefixProfiles],
+      sites: [
+        ...prefixFallbackGraph.sites!,
+        {
+          id: 'sub:sub-main',
+          kind: 'subdomain',
+          subdomain: 'sub-main',
+          shellId: 'sub-main',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+      ],
+    };
+    const exactVsPrefixTopo = parseTopology(
+      exactVsPrefixProfiles,
+      exactVsPrefixGraph,
+      [],
+      'https://main-demo.miduo.org',
+    );
+    const exactVsPrefixLayout = layoutDirectedArchitecture(exactVsPrefixTopo, {
+      collapsedClusters: new Set(['cluster:subsites']),
+      entries: [
+        { name: '主站', url: 'https://main-demo.miduo.org' },
+        { name: '短子站精确入口', url: 'https://sub-main-demo.miduo.org' },
+        { name: '折叠长子域别名', url: 'https://sub-main-alias.custom.org' },
+      ],
+      previewUrl: 'https://main-demo.miduo.org',
+    });
+    expect(exactVsPrefixLayout.clusterFrames.find((f) => f.id === 'site:sub:sub')?.entryLink?.name).toBe(
+      '短子站精确入口',
+    );
+    expect(exactVsPrefixLayout.gwEntries.map((e) => e.name)).toEqual(['折叠长子域别名']);
   });
 
   it('resolvePendingWeight、isProjectGroupDraftAction 与 memberDirectUrl 保持行为契约', () => {

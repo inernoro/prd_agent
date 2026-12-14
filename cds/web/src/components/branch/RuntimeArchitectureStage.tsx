@@ -922,38 +922,50 @@ function allocateEntryLinks(
   }
   subTargets.sort((a, b) => b.subdomain.length - a.subdomain.length);
 
+  const assignMatchedEntry = (
+    t: (typeof subTargets)[number],
+    hit: { name: string; url: string },
+  ): void => {
+    matchedUrls.add(hit.url);
+    if (!t.collapsedFallback) {
+      assignedNonGwUrls.add(hit.url);
+      if (t.kind === 'cluster') clusterEntryLink.set(t.targetId, hit);
+      else serviceEntryLink.set(t.targetId, hit);
+    }
+  };
+
+  // 第一遍：全部子域先执行 baseHost 精确后缀匹配，确保任何前缀回退绝不抢占其他子站的精确域名（例如 sub-feat 前缀不得抢 sub 的 sub-feat.miduo.org）
+  const pendingTargets: typeof subTargets = [];
   for (const t of subTargets) {
     const needle = t.subdomain.toLowerCase();
-    const hit =
-      (baseHost
-        ? entries.find((e) => {
-            if (matchedUrls.has(e.url)) return false;
-            try {
-              const h = new URL(e.url).hostname.toLowerCase();
-              return h === `${needle}.${baseHost}` || h === `${needle}-${baseHost}`;
-            } catch {
-              return false;
-            }
-          })
-        : undefined) ??
-      entries.find((e) => {
-        if (matchedUrls.has(e.url)) return false;
-        try {
-          const h = new URL(e.url).hostname.toLowerCase();
-          return h.startsWith(`${needle}.`) || h.startsWith(`${needle}-`);
-        } catch {
-          return false;
-        }
-      });
+    const exactHit = baseHost
+      ? entries.find((e) => {
+          if (matchedUrls.has(e.url)) return false;
+          try {
+            const h = new URL(e.url).hostname.toLowerCase();
+            return h === `${needle}.${baseHost}` || h === `${needle}-${baseHost}`;
+          } catch {
+            return false;
+          }
+        })
+      : undefined;
+    if (exactHit) assignMatchedEntry(t, exactHit);
+    else pendingTargets.push(t);
+  }
 
-    if (hit) {
-      matchedUrls.add(hit.url);
-      if (!t.collapsedFallback) {
-        assignedNonGwUrls.add(hit.url);
-        if (t.kind === 'cluster') clusterEntryLink.set(t.targetId, hit);
-        else serviceEntryLink.set(t.targetId, hit);
+  // 第二遍：仅对未命中精确后缀的子域按长度降序执行前缀回退匹配
+  for (const t of pendingTargets) {
+    const needle = t.subdomain.toLowerCase();
+    const fallbackHit = entries.find((e) => {
+      if (matchedUrls.has(e.url)) return false;
+      try {
+        const h = new URL(e.url).hostname.toLowerCase();
+        return h.startsWith(`${needle}.`) || h.startsWith(`${needle}-`);
+      } catch {
+        return false;
       }
-    }
+    });
+    if (fallbackHit) assignMatchedEntry(t, fallbackHit);
   }
 
   const unclaimedGwEntries = entries.filter((e) => !assignedNonGwUrls.has(e.url));
