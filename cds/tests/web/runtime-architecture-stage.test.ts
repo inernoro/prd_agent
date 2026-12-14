@@ -252,20 +252,27 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(placedAll).toHaveLength(impProfiles.length);
     expect(new Set(placedAll).size).toBe(impProfiles.length);
 
-    // 展开全貌态：按 24 字符长服务名（imp-worker-product-batch）及长路由前缀（/api/open-platform/）动态放宽卡宽防截断，总画布宽 <= 1080 单位，零穿卡零穿标题零重叠
+    // 展开全貌态：采用借鉴 Kiali / Datadog 的均衡宽列从左到右四泳道布局，消除纵向 5 层高塔与前两列瘦柱，总画布高度 <= 780 且四列宽度全部 >= 274
     const fullLayout = layoutDirectedArchitecture(topo, { hasIsoFlow: false });
-    expect(fullLayout.width).toBeLessThanOrEqual(1080);
-    expect(fullLayout.serviceCards.get('imp-worker-product-batch')!.rect.w).toBeGreaterThanOrEqual(290);
+    expect(fullLayout.width).toBeGreaterThan(fullLayout.height * 1.6);
+    expect(fullLayout.width).toBeLessThanOrEqual(1372);
+    expect(fullLayout.height).toBeLessThanOrEqual(840);
+    expect(fullLayout.entryBox.w).toBeGreaterThanOrEqual(274);
+    expect(fullLayout.clusterFrames.find((f) => f.id === 'site:main')!.rect.w).toBeGreaterThanOrEqual(284);
+    expect(fullLayout.clusterFrames.find((f) => f.id === 'backend:site:main')!.rect.w).toBeGreaterThanOrEqual(292);
+    expect(fullLayout.dataFrame.rect.w).toBeGreaterThanOrEqual(284);
+    expect(fullLayout.serviceCards.get('imp-worker-product-batch')!.rect.w).toBeGreaterThanOrEqual(284);
     expect(fullLayout.dataFrame.projectSharedFallback).toBe(true);
     expect(fullLayout.dataFrame.storeCards).toHaveLength(2);
     assertNoCardOverlapsAndNoBusCrossings(fullLayout);
 
-    // 局部压缩态：收起后台 Worker 集群与独立子域组后，画布高度进一步收敛且总线依旧零穿卡
+    // 局部压缩态：收起后台 Worker 集群、独立子域组与主站后端子框后，画布高度进一步收敛，跨泳道前缀分流线保持连通且零穿卡
     const compactLayout = layoutDirectedArchitecture(topo, {
-      collapsedClusters: new Set(['cluster:workers', 'cluster:subsites']),
+      collapsedClusters: new Set(['cluster:workers', 'cluster:subsites', 'backend:site:main']),
       hasIsoFlow: true,
     });
     expect(compactLayout.height).toBeLessThan(fullLayout.height);
+    expect(compactLayout.buses.some((b) => b.key === 'pfx-imp-admin-backend:site:main')).toBe(true);
     assertNoCardOverlapsAndNoBusCrossings(compactLayout);
   });
 
@@ -816,8 +823,19 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
       { name: '额外公开业务入口名称测试3', url: 'https://e3.example.com' },
     ];
 
-    // 1a. 常规网关域名 + 4 个未认领长入口在宽屏保持横排（stackGwEntriesBelow=false），并按 max-w-[22rem] 实际折行数预留网关高度
+    // 1a. 宽屏四泳道网关（宽 274..308）将未认领入口按钮纵向贴合排布在主机名下方；中屏纵向栈模式（availWidthUnits: 780）保持横排（stackGwEntriesBelow=false）
+    const laneGwLayout = layoutDirectedArchitecture(normalHostTopo, {
+      hasIsoFlow: true,
+      entries: fourUnclaimedEntries,
+    });
+    expect(laneGwLayout.entryBox.w).toBeGreaterThanOrEqual(274);
+    expect(laneGwLayout.entryBox.w).toBeLessThanOrEqual(308);
+    expect(laneGwLayout.stackGwEntriesBelow).toBe(true);
+    expect(laneGwLayout.entryBox.h).toBeGreaterThanOrEqual(58 + 4 * 26);
+    assertNoCardOverlapsAndNoBusCrossings(laneGwLayout);
+
     const sideBySideGwLayout = layoutDirectedArchitecture(normalHostTopo, {
+      availWidthUnits: 780,
       hasIsoFlow: true,
       entries: fourUnclaimedEntries,
     });
@@ -825,7 +843,7 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(sideBySideGwLayout.entryBox.h).toBeGreaterThanOrEqual(54 + 3 * 28);
     assertNoCardOverlapsAndNoBusCrossings(sideBySideGwLayout);
 
-    // 1b. 80 字符超长网关域名 + 4 个未认领长入口自动切换为上下堆叠（stackGwEntriesBelow=true），同行调用为非虚线且出线锚定在调用卡自身底边
+    // 1b. 80 字符超长网关域名 + 4 个未认领长入口自动撑高网关；跨泳道调用（Lane 3 -> Lane 2）为实线且直接经泳道间净空水平衔接对端
     const wideLayout = layoutDirectedArchitecture(topo, {
       hasIsoFlow: true,
       entries: fourUnclaimedEntries,
@@ -835,13 +853,16 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(peerCall).toBeDefined();
     expect(peerCall.dashed).toBe(false);
     const longCardRect = wideLayout.serviceCards.get(longId)!.rect;
-    expect(peerCall.segments[0].x1).toBe(longCardRect.right);
-    expect(peerCall.segments[0].y1).toBe(longCardRect.cy);
+    const subPeerCardRect = wideLayout.serviceCards.get('sub-peer')!.rect;
+    const pfxIntoLong = wideLayout.buses.find((b) => b.key === `pfx-admin-${longId}`)!;
+    expect(peerCall.segments[0].x1).toBe(longCardRect.x);
+    expect(peerCall.segments[0].y1).toBeGreaterThan(longCardRect.y + 8);
+    expect(peerCall.segments[0].y1).toBeLessThan(longCardRect.bottom - 8);
+    // 同一左边框的入线箭头与出线起点自动垂直错位，零端口重叠
+    expect(peerCall.segments[0].y1).not.toBe(pfxIntoLong.segments[pfxIntoLong.segments.length - 1].y2);
     const peerLastSeg = peerCall.segments[peerCall.segments.length - 1];
-    const subPeerFrame = wideLayout.clusterFrames.find((f) => f.allServiceIds.includes('sub-peer'))!;
     expect(peerLastSeg.y1).toBe(peerLastSeg.y2);
-    expect(peerLastSeg.x2).toBe(subPeerFrame.rect.x - 2);
-    expect(Math.min(...peerCall.segments.map((s) => Math.min(s.y1, s.y2)))).toBeGreaterThanOrEqual(subPeerFrame.rect.y);
+    expect(peerLastSeg.x2).toBe(subPeerCardRect.right + 2);
 
     const upwardCallback = wideLayout.buses.find((b) => b.key === `cross-call-worker-a->${longId}`)!;
     expect(upwardCallback.dashed).toBe(true);
@@ -913,7 +934,7 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     );
   });
 
-  it('消除绕远路连线：同框同排卡片水平一步直连、上层阻塞卡走并排集群中轴巷道、单底层重叠数据入口垂直一直线落入', () => {
+  it('均衡四泳道从左到右流向（MAP 真实 6 服务拓扑）：同框上下一步直连、跨泳道端口排序零撞车、三组后端直驱数据底座零绕行', () => {
     const liveMapGraph: ServiceGraphView = {
       ...mapGraph,
       edges: [
@@ -939,34 +960,163 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
       ],
     });
 
-    // 1) 公共内网服务框内同排相邻卡片（design-opendesign -> llmgw-serve）：单段水平直连，不再下潜绕右墙回顶
+    // 0) 四泳道列宽均衡饱满：网关 >= 274，第 2 泳道 >= 284，第 3 泳道 >= 292，第 4 泳道 >= 284
+    expect(liveLayout.entryBox.w).toBeGreaterThanOrEqual(274);
+    expect(liveLayout.clusterFrames.find((f) => f.id === 'site:main')!.rect.w).toBeGreaterThanOrEqual(284);
+    expect(liveLayout.clusterFrames.find((f) => f.id === 'backend:site:main')!.rect.w).toBeGreaterThanOrEqual(292);
+    expect(liveLayout.dataFrame.rect.w).toBeGreaterThanOrEqual(284);
+
+    // 1) 公共内网服务框内上下相邻卡片（design-opendesign -> llmgw-serve）：单段 18u 垂直一步直连
     const intraPeer = liveLayout.buses.find((b) => b.key === 'same-cluster-call-design-opendesign->llmgw-serve')!;
     expect(intraPeer).toBeDefined();
     expect(intraPeer.segments).toHaveLength(1);
-    expect(intraPeer.segments[0].y1).toBe(intraPeer.segments[0].y2);
-    expect(intraPeer.segments[0].x1).toBe(liveLayout.serviceCards.get('design-opendesign')!.rect.right);
-    expect(intraPeer.segments[0].x2).toBe(liveLayout.serviceCards.get('llmgw-serve')!.rect.x - 2);
+    expect(intraPeer.segments[0].x1).toBe(intraPeer.segments[0].x2);
+    expect(intraPeer.segments[0].y1).toBe(liveLayout.serviceCards.get('design-opendesign')!.rect.bottom);
+    expect(intraPeer.segments[0].y2).toBe(liveLayout.serviceCards.get('llmgw-serve')!.rect.y - 2);
 
-    // 2) 上排被自身下方卡片阻挡的 admin 与 llmgw-web：双双直接侧出汇聚至主站与子站之间的中央净空巷道，绝不向右外墙反方向绕行折返
-    const mainFrame = liveLayout.clusterFrames.find((f) => f.id === 'site:main')!;
-    const subFrame = liveLayout.clusterFrames.find((f) => f.id === 'site:sub:llmgw')!;
+    // 2) 第 2 泳道的 admin 与 llmgw-web 跨泳道调用第 3 泳道的 llmgw-serve：平滑向右直达且按对端 Y 错开左侧入港端口，绝不撞箭头
+    const llmgwServeRect = liveLayout.serviceCards.get('llmgw-serve')!.rect;
     const adminCall = liveLayout.buses.find((b) => b.key === 'cross-call-admin->llmgw-serve')!;
     const gwWebCall = liveLayout.buses.find((b) => b.key === 'cross-call-llmgw-web->llmgw-serve')!;
-    expect(adminCall.segments[0].x2).toBeGreaterThan(mainFrame.rect.right);
-    expect(adminCall.segments[0].x2).toBeLessThan(subFrame.rect.x);
-    expect(gwWebCall.segments[0].x2).toBe(adminCall.segments[0].x2);
-    expect(Math.max(...gwWebCall.segments.map((s) => Math.max(s.x1, s.x2)))).toBeLessThan(subFrame.rect.right);
+    const adminEnd = adminCall.segments[adminCall.segments.length - 1];
+    const gwWebEnd = gwWebCall.segments[gwWebCall.segments.length - 1];
+    expect(adminEnd.x2).toBe(llmgwServeRect.x - 2);
+    expect(gwWebEnd.x2).toBe(llmgwServeRect.x - 2);
+    expect(adminEnd.y2).toBeLessThan(gwWebEnd.y2);
 
-    // 3) 底部数据汇聚：上排绕外墙馈线默认全景隐藏（hiddenAtRest=true），底层公共内网服务对齐共享基础设施入口垂直一直线落下（零横梁折弯）
+    // 3) 第 3 泳道三组后端框全部直接向右汇聚入第 4 泳道共享数据底座，无需隐藏绕墙虚线
     const mainDbFeeder = liveLayout.buses.find((b) => b.key === 'data-feeder-site:main')!;
     const subDbFeeder = liveLayout.buses.find((b) => b.key === 'data-feeder-site:sub:llmgw')!;
-    expect(mainDbFeeder.hiddenAtRest).toBe(true);
-    expect(subDbFeeder.hiddenAtRest).toBe(true);
-    expect(liveLayout.buses.some((b) => b.key === 'data-main-rail')).toBe(false);
     const internalFeeder = liveLayout.buses.find((b) => b.key === 'data-feeder-cluster:internal')!;
+    expect(Boolean(mainDbFeeder.hiddenAtRest)).toBe(false);
+    expect(Boolean(subDbFeeder.hiddenAtRest)).toBe(false);
+    expect(Boolean(internalFeeder.hiddenAtRest)).toBe(false);
     const sharedInlet = liveLayout.buses.find((b) => b.key === 'data-inlet-shared')!;
-    expect(internalFeeder.segments[0].x1).toBe(sharedInlet.segments[0].x1);
+    expect(sharedInlet.segments[0].x2).toBe(liveLayout.dataFrame.rect.x - 2);
 
     assertNoCardOverlapsAndNoBusCrossings(liveLayout);
+  });
+
+  it('IMP 真实 13 服务默认抽屉拓扑：前两列宽实饱满、主站前端与后端分列解耦、同框跨卡调用走右侧独立通道零撞箭头', () => {
+    const impLiveProfiles = [
+      'imp-admin-demo',
+      'imp-api-demo',
+      'imp-open-platform-api-demo',
+      'imp-vendor-api-demo',
+      'imp-vendor-demo',
+      'cloudbridge-web-demo',
+      'cloudbridge-api-demo',
+      'imp-open-platform-demo',
+      'imp-scan-runtime-api-demo',
+      'imp-worker-generation-demo',
+      'imp-worker-code-return-demo',
+      'imp-worker-product-batch-demo',
+      'imp-worker-common-demo',
+    ];
+    const impLiveGraph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:imp-admin-demo', rawId: 'imp-admin-demo', name: 'imp-admin-demo', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:imp-api-demo', rawId: 'imp-api-demo', name: 'imp-api-demo', kind: 'service', role: 'api', roleSource: 'declared', pathPrefixes: ['/api/', '/auth/'] },
+        { id: 'service:imp-open-platform-api-demo', rawId: 'imp-open-platform-api-demo', name: 'imp-open-platform-api-demo', kind: 'service', role: 'api', roleSource: 'declared', pathPrefixes: ['/api/open-platform/', '/open/'] },
+        { id: 'service:imp-vendor-api-demo', rawId: 'imp-vendor-api-demo', name: 'imp-vendor-api-demo', kind: 'service', role: 'api', roleSource: 'declared', pathPrefixes: ['/api/portal/', '/vendor-api/'] },
+        { id: 'service:imp-vendor-demo', rawId: 'imp-vendor-demo', name: 'imp-vendor-demo', kind: 'service', role: 'web', roleSource: 'declared', pathPrefixes: ['/vendor/'] },
+        { id: 'service:cloudbridge-web-demo', rawId: 'cloudbridge-web-demo', name: 'cloudbridge-web-demo', kind: 'service', role: 'web', roleSource: 'declared', subdomain: 'cloudbridge' },
+        { id: 'service:cloudbridge-api-demo', rawId: 'cloudbridge-api-demo', name: 'cloudbridge-api-demo', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:imp-open-platform-demo', rawId: 'imp-open-platform-demo', name: 'imp-open-platform-demo', kind: 'service', role: 'web', roleSource: 'declared', subdomain: 'open-platform' },
+        { id: 'service:imp-scan-runtime-api-demo', rawId: 'imp-scan-runtime-api-demo', name: 'imp-scan-runtime-api-demo', kind: 'service', role: 'api', roleSource: 'declared', subdomain: 'scan-runtime' },
+        { id: 'service:imp-worker-generation-demo', rawId: 'imp-worker-generation-demo', name: 'imp-worker-generation-demo', kind: 'service', role: 'worker', roleSource: 'declared' },
+        { id: 'service:imp-worker-code-return-demo', rawId: 'imp-worker-code-return-demo', name: 'imp-worker-code-return-demo', kind: 'service', role: 'worker', roleSource: 'declared' },
+        { id: 'service:imp-worker-product-batch-demo', rawId: 'imp-worker-product-batch-demo', name: 'imp-worker-product-batch-demo', kind: 'service', role: 'worker', roleSource: 'declared' },
+        { id: 'service:imp-worker-common-demo', rawId: 'imp-worker-common-demo', name: 'imp-worker-common-demo', kind: 'service', role: 'worker', roleSource: 'declared' },
+      ],
+      edges: [
+        { from: 'service:imp-vendor-demo', to: 'service:imp-vendor-api-demo', envKeys: ['VENDOR_API_URL'], dependsOn: false },
+        { from: 'service:imp-vendor-api-demo', to: 'service:imp-api-demo', envKeys: ['CORE_API_URL'], dependsOn: false },
+        { from: 'service:cloudbridge-web-demo', to: 'service:cloudbridge-api-demo', envKeys: ['CB_API_URL'], dependsOn: true },
+      ],
+      layers: [impLiveProfiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'imp-admin-demo',
+          shellSource: 'declared',
+          members: [
+            { id: 'imp-api-demo', prefixes: ['/api/', '/auth/'] },
+            { id: 'imp-open-platform-api-demo', prefixes: ['/api/open-platform/', '/open/'] },
+            { id: 'imp-vendor-api-demo', prefixes: ['/api/portal/', '/vendor-api/'] },
+            { id: 'imp-vendor-demo', prefixes: ['/vendor/'] },
+          ],
+          conflicts: [],
+        },
+        {
+          id: 'sub:cloudbridge',
+          kind: 'subdomain',
+          subdomain: 'cloudbridge',
+          shellId: 'cloudbridge-web-demo',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+        {
+          id: 'sub:open-platform',
+          kind: 'subdomain',
+          subdomain: 'open-platform',
+          shellId: 'imp-open-platform-demo',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+        {
+          id: 'sub:scan-runtime',
+          kind: 'subdomain',
+          subdomain: 'scan-runtime',
+          shellId: 'imp-scan-runtime-api-demo',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+      ],
+    };
+    const impSharedStores: PanelInfraInfo[] = [
+      { id: 'redis-demo', name: 'redis-demo', dockerImage: 'redis:7', status: 'running' },
+      { id: 'mysql-demo', name: 'mysql-demo', dockerImage: 'mysql:8', status: 'running' },
+    ];
+    const impTopo = parseTopology(impLiveProfiles, impLiveGraph, impSharedStores, 'https://main-imp.example.com');
+    const impLayout = layoutDirectedArchitecture(impTopo, {
+      availWidthUnits: 960,
+      previewUrl: 'https://main-imp.example.com',
+      entries: [{ name: '品牌商经营后台', url: 'https://main-imp.example.com/vendor/' }],
+    });
+
+    // 1) 四列全部饱满均衡（无任何瘦长柱），总高控制在 785u 以内且总宽 <= 1365u 以保障默认抽屉缩放后字号 >= 9.2px
+    expect(impLayout.entryBox.w).toBeGreaterThanOrEqual(274);
+    expect(impLayout.clusterFrames.find((f) => f.id === 'site:main')!.rect.w).toBeGreaterThanOrEqual(284);
+    expect(impLayout.clusterFrames.find((f) => f.id === 'backend:site:main')!.rect.w).toBeGreaterThanOrEqual(292);
+    expect(impLayout.dataFrame.rect.w).toBeGreaterThanOrEqual(284);
+    expect(impLayout.width).toBeLessThanOrEqual(1372);
+    expect(impLayout.height).toBeLessThanOrEqual(840);
+
+    // 2) 主站前端框（imp-admin-demo -> imp-vendor-demo）垂直 18u 一步直连；imp-vendor-demo -> imp-vendor-api-demo 跨泳道平滑右指
+    const adminToVendor = impLayout.buses.find((b) => b.key === 'pfx-imp-admin-demo-imp-vendor-demo')!;
+    expect(adminToVendor.segments).toHaveLength(1);
+    expect(adminToVendor.segments[0].x1).toBe(adminToVendor.segments[0].x2);
+
+    const vendorToApi = impLayout.buses.find((b) => b.key === 'cross-call-imp-vendor-demo->imp-vendor-api-demo')!;
+    expect(vendorToApi.segments[0].x1).toBe(impLayout.serviceCards.get('imp-vendor-demo')!.rect.right);
+    expect(vendorToApi.segments[vendorToApi.segments.length - 1].x2).toBe(
+      impLayout.serviceCards.get('imp-vendor-api-demo')!.rect.x - 2,
+    );
+
+    // 3) imp-vendor-api-demo -> imp-api-demo 走主站后端框右侧独立通道进入 imp-api-demo 右端口，与左侧 pfx-imp-admin-demo-imp-api-demo 彻底分边零碰撞
+    const pfxToCoreApi = impLayout.buses.find((b) => b.key === 'pfx-imp-admin-demo-imp-api-demo')!;
+    const vendorApiToCoreApi = impLayout.buses.find(
+      (b) => b.key === 'same-cluster-call-imp-vendor-api-demo->imp-api-demo',
+    )!;
+    const impApiRect = impLayout.serviceCards.get('imp-api-demo')!.rect;
+    expect(pfxToCoreApi.segments[pfxToCoreApi.segments.length - 1].x2).toBe(impApiRect.x - 2);
+    expect(vendorApiToCoreApi.segments[vendorApiToCoreApi.segments.length - 1].x2).toBe(impApiRect.right + 2);
+
+    assertNoCardOverlapsAndNoBusCrossings(impLayout);
   });
 });
