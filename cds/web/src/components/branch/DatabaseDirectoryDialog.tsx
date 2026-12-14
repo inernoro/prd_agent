@@ -3,9 +3,9 @@ import { useState } from 'react';
 import { Database, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { ResourceIcon, type BranchResource } from '@/lib/resources';
+import { ResourceIcon, type BranchResourceCard } from '@/lib/resources';
 
-export type DatabaseDirectoryEntry = { branchId: string; branchName: string; resource: BranchResource };
+export type DatabaseDirectoryEntry = { branchId: string; branchName: string; resource: BranchResourceCard };
 
 export function DatabaseDirectoryDialog({ open, onOpenChange, entries, loading, onOpen }: {
   open: boolean;

@@ -1742,6 +1742,39 @@ describe('Branch Routes', () => {
       return ((res.body as any).webEntries as Array<{ name: string }>).map((e) => e.name);
     }
 
+    it('卡片和完整分支并发读取时共用计算，详情仍有原始资源，项目密钥仍受限', async () => {
+      seedProject('proj-a', 'a');
+      seedProfiles('proj-a');
+      seedRunningBranch('branch-a', 'proj-a', 'main', ['web', 'gateway']);
+      seedRunningBranch('branch-b', 'proj-a', 'feature', ['web']);
+      const list = '/api/branches?project=proj-a&live=false';
+      const read = async (query: string, key?: string) => {
+        const response = await request(server, 'GET', list + query, undefined, key ? { 'X-Test-Key': key } : {});
+        expect(response.status).toBe(200);
+        return response.body as any;
+      };
+      const [cards, full] = await Promise.all([read('&view=cards'), read('')]);
+      expect(cards.branches).toHaveLength(2);
+      expect(cards.capacity).toEqual(full.capacity);
+      const raw = full.branches.find((b: BranchEntry) => b.id === 'branch-a').resources;
+      const brief = cards.branches.find((b: BranchEntry) => b.id === 'branch-a').resources;
+      expect(brief).toHaveLength(2);
+      for (const [i, resource] of brief.entries()) {
+        expect(raw[i]).toHaveProperty('raw');
+        expect(raw[i]).toMatchObject(resource);
+        expect(resource).toEqual(expect.objectContaining({ id: raw[i].id, kind: 'app', status: raw[i].status }));
+        expect(resource).not.toHaveProperty('raw');
+        expect(resource).not.toHaveProperty('connectionString');
+      }
+      expect((await read('&view=cards', 'A')).capacity).toBeUndefined();
+      expect((await read('')).branches[0].resources[0]).toHaveProperty('raw');
+      expect((await read('&view=cards')).branches[0].resources[0]).not.toHaveProperty('raw');
+      const detail = await read('&branch=branch-a');
+      expect(detail.branches.map((b: BranchEntry) => b.id)).toEqual(['branch-a']);
+      expect(detail.branches[0].resources).toEqual(raw);
+      expect((await read('&branch=removed')).branches).toEqual([]);
+    });
+
     it('临时预览端口在访问容器前拒绝文档和协议升级', async () => {
       seedProject('proj-a', 'a');
       seedProfiles('proj-a');
@@ -7620,6 +7653,44 @@ describe('Branch Routes', () => {
     });
 
     it.each(['/deploy', '/deploy/api'].flatMap(endpoint =>
+      [true, false].map(ready => ({ endpoint, ready }))))
+    ('部署按变更范围保存启动和探测结果，保留日志归档与端口进度 ($endpoint, ready=$ready)', async ({ endpoint, ready }) => {
+      const id = 'deployment-save-scope';
+      stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'API', dockerImage: 'node',
+        workDir: '.', command: 'node server.js', containerPort: 3000 });
+      stateService.addBranch({ id, projectId: 'default', branch: 'feature/deployment-save-scope',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'idle', createdAt: new Date().toISOString(), services: {} });
+
+      // 收尾的完整保存会掩盖中间漏写。在首次进入各状态时记录范围，在探测返回前独立读回启动现场。
+      const firstSave = new Map<string, Parameters<StateService['save']>[0]>();
+      const save = stateService.save.bind(stateService);
+      vi.spyOn(stateService, 'save').mockImplementation(hints => {
+        const status = stateService.getBranch(id)?.services.api?.status;
+        if (status && !firstSave.has(status) && (!hints?.length || hints.some(h => h.kind === 'branches'))) {
+          firstSave.set(status, hints);
+        }
+        save(hints);
+      });
+      vi.spyOn(containerService, 'getLogs').mockResolvedValue('previous service output');
+      let atProbe: StateService | undefined;
+      (containerService as any).waitForReadinessUnbudgeted = async () => {
+        await stateService.flush();
+        atProbe = new StateService(path.join(tmpDir, 'state.json'));
+        atProbe.load();
+        return ready;
+      };
+      const response = await request(server, 'POST', `/api/branches/${id}${endpoint}`, { commitSha: 'a'.repeat(40) });
+      expect(response.status).toBe(200);
+      expect(firstSave.get('starting')).toEqual([{ kind: 'branches', id }, { kind: 'global' }]);
+      expect(atProbe?.getBranch(id)?.services.api.status).toBe('starting');
+      expect(atProbe?.getState().nextPortIndex).toBeGreaterThan(0);
+      expect(atProbe?.getContainerLogArchives(id)).toContainEqual(expect.objectContaining({
+        profileId: 'api', source: 'pre-deploy-recreate', logs: 'previous service output',
+      }));
+      expect(firstSave.get(ready ? 'running' : 'error')).toEqual([{ kind: 'branches', id }]);
+    });
+
+    it.each(['/deploy', '/deploy/api'].flatMap(endpoint =>
       ['ready', 'probe-error', 'diagnostic', 'port-error', 'port-inspection'].map(stage => [endpoint, stage])))
     ('心跳收割后%s的%s迟到结果不能覆盖后继服务状态', async (endpoint, stage) => {
       await request(server, 'POST', '/api/build-profiles', {
@@ -8586,6 +8657,21 @@ describe('Branch Routes', () => {
   // ── Config ──
 
   describe('GET /api/config', () => {
+    it('预览地址不解析 Git 仓库、不携带实例配置，兼容根域名回退', async () => {
+      const exec = vi.spyOn(mock, 'exec');
+      const original = config.previewDomain;
+      try {
+        config.previewDomain = undefined;
+        const res = await request(server, 'GET', '/api/config?view=preview-address');
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ workerPort: 5500, previewDomain: 'example.test' });
+        expect(exec).not.toHaveBeenCalled();
+      } finally {
+        config.previewDomain = original;
+        exec.mockRestore();
+      }
+    });
+
     it('should return masked config', async () => {
       const res = await request(server, 'GET', '/api/config');
       expect(res.status).toBe(200);

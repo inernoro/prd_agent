@@ -528,11 +528,13 @@ async function checkProjectInventory(page, label) {
   console.log(`PASS ${label}: 项目页头、筛选搜索、视图切换与导入入口`);
 }
 
+const projectCardsRequest = /\/api\/projects(?:\?view=cards)?$/;
+
 async function checkProjectSkeletonAlignment(page, label, projectResult = resolveFixture('/api/projects')) {
   let release, releaseChunk;
   const gate = new Promise(resolve => { release = resolve; });
   const chunkGate = new Promise(resolve => { releaseChunk = resolve; });
-  const pattern = '**/api/projects';
+  const pattern = projectCardsRequest;
   // Offline probes use the real Vite lazy module, so both code and data waiting states are measured.
   const chunkPattern = '**/src/pages/ProjectListPage.tsx*';
   const holdChunk = async route => { await chunkGate; await route.continue(); };
@@ -627,7 +629,7 @@ async function checkNonOwnerProjectSkeleton(browser, ticketSso = false) {
     const label = ticketSso ? 'ticket-sso' : 'member';
     await context.route('**/api/auth/status', route => route.fulfill({ status: 200, contentType: 'application/json',
       body: JSON.stringify({ ...auth, mode: ticketSso ? 'sso' : auth.mode, user: { ...auth.user, isSystemOwner: false } }) }));
-    await context.route('**/api/projects', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(projectResult) }));
+    await context.route(projectCardsRequest, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(projectResult) }));
     const page = await context.newPage(); await page.goto(`${baseUrl}/project-list`);
     await page.locator('.cds-project-card[data-project-id]').first().waitFor();
     assertOk(await page.locator('.cds-project-inventory-actions').count() === (ticketSso ? 1 : 0), `${label}: 项目管理操作必须匹配既有权限`);
@@ -645,7 +647,7 @@ async function checkProjectListContinuity(browser) {
     await installFixtures(context);
     const seed = resolveFixture('/api/projects');
     const projects = Array.from({ length: 80 }, (_, i) => ({ ...seed.projects[0], id: `fixture-list-${i}`, slug: `fixture-list-${i}`, aliasName: undefined, name: `列表样例项目 ${i}`, paused: false }));
-    await context.route('**/api/projects', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...seed, projects, canManageProjects: true }) }));
+    await context.route(projectCardsRequest, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...seed, projects, canManageProjects: true }) }));
     const page = await context.newPage(); await page.goto(`${baseUrl}/project-list`);
     await page.locator('.cds-project-card[data-project-id]').first().waitFor();
     await page.getByRole('button', { name: '列表视图', exact: true }).click();
@@ -670,7 +672,7 @@ async function checkEmptyProjectEntry(browser) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     await installFixtures(context);
-    await context.route('**/api/projects', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ projects: [], total: 0, canManageProjects: true }) }));
+    await context.route(projectCardsRequest, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ projects: [], total: 0, canManageProjects: true }) }));
     const page = await context.newPage(); await page.goto(`${baseUrl}/project-list`);
     await page.getByText('还没有项目', { exact: true }).waitFor();
     await page.getByText(/点击页头“导入仓库”/).waitFor();
