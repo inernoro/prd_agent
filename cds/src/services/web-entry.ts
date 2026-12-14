@@ -1,3 +1,4 @@
+import { isPrivateApiDocPath } from '../forwarder/private-api-docs.js';
 import type { BuildProfile, WebEntryConfig } from '../types.js';
 
 const OPERATIONAL_PROBE_SEGMENT_RE = /(?:^|\/)(?:health|healthz|health-check|ready|readyz|readiness|live|livez|liveness)(?:\/|$)/i;
@@ -16,7 +17,7 @@ export function normalizeWebEntryPath(raw: string | undefined): string | null {
   } catch {
     return null;
   }
-  if (OPERATIONAL_PROBE_SEGMENT_RE.test(pathname)) return null;
+  if (OPERATIONAL_PROBE_SEGMENT_RE.test(pathname) || isPrivateApiDocPath(pathname) || isPrivateApiDocPath(value)) return null;
   return value;
 }
 
