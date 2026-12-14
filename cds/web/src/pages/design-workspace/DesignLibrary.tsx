@@ -24,6 +24,8 @@ type LibraryQuery = {
   search: string; group: string; status: string; tag: string; framework: string; system: string; module: string;
 };
 const normalize = (value: string) => value.normalize('NFKC').toLowerCase();
+const isPrototypeBuild = () =>
+  Boolean(typeof document !== 'undefined' && document?.querySelector?.('meta[name="cds-prototype-build"]'));
 
 const pageTheme = (): DesignTheme =>
   typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark' ? 'dark' : 'light';
@@ -261,7 +263,7 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, show
   const refBoardId = sourceBoardIdOfVersion(version.note, version.tags);
   return <article className="dw-design-card" data-state={status} data-testid={`design-card-${entry.id}`}>
     <div className="dw-thumb">
-      <DesignCover projectId={workspace.projectId} entry={entry} version={version} theme={theme} pending={workspace.coverPending} richFallback={showKindBadge} />
+      <DesignCover projectId={workspace.projectId} entry={entry} version={version} theme={theme} pending={workspace.coverPending} richFallback={showKindBadge || isPrototypeBuild()} />
       {action && 'open' in action
         ? <button className="dw-card-cover" type="button" aria-label={'打开稿件 ' + version.title} aria-description={action.label} onClick={action.open} />
         : <Link className="dw-card-cover" to={target}
@@ -622,7 +624,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               return <button className="dw-folder dw-surface" type="button" key={key} onClick={() => openFolder(key, folder.scope)}>
                 <span className="dw-folder-art" data-count={Math.min(4, Math.max(1, totalCount))}>
                   {folder.entries.slice(0, 2).map(row => <span key={row.id}><DesignCover projectId={projectId} entry={row} version={latestDesign(row)}
-                    theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards} /></span>)}
+                    theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
                   {folder.boards.slice(0, 2).map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
                   {!totalCount && <span className="dw-mini-empty"><Folder size={20} /></span>}
                   {newVersions > 0 && <small className="dw-card-new">{newVersions} 份新</small>}

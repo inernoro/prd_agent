@@ -124,7 +124,12 @@ export function DesignWorkspacePage() {
   const authorized = Boolean(project);
   const workspace = source.data?.projectId === project ? source.data : undefined;
   const isIsolatedOfflineCapture = () =>
-    typeof window !== 'undefined' && window.location.hostname.endsWith('.invalid');
+    typeof window !== 'undefined' && (
+      Boolean(window.location?.hostname?.endsWith('.invalid')) ||
+      window.location?.protocol === 'about:' ||
+      window.location?.origin === 'null' ||
+      Boolean(typeof document !== 'undefined' && document?.querySelector?.('meta[name="cds-prototype-build"]'))
+    );
   const boardId = params.get('board') ?? '';
   const boardsFallback = usePlanningRead<DesignBoardListResponse>(
     authorized && !demo && !draftId && !frameworkId && !params.has('brief') && workspace && workspace.boards === undefined
