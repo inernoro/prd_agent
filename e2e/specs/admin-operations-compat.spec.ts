@@ -108,7 +108,9 @@ for (const { width, height, colorScheme } of [
   });
 }
 
-for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+// 两种视口的 CDS 发布、批准用例各自持有独立的页面和路由夹具，允许空闲 worker 逐项领取。
+// 同文件的短片和声音验收仍按原顺序执行，避免并行媒体播放互相影响。
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test.describe.parallel(() => {
   test(`${viewport.width} 单次批准选择已有固定版本且保留分支最新版本`,async({page})=>{
     await page.setViewportSize(viewport);await installOperationsFixtures(page);
     const stamp=new Date().toISOString(),a='a'.repeat(40),b='b'.repeat(40);let records:any[]=[];const writes:any[]=[];
@@ -354,7 +356,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(rows.first()).toContainText('本批次部署 1 次');
     expect(mutations).toEqual([`/api/releases/batches/${batch.id}/targets/compat-target/retry`]);
   });
-}
+});
+
 test.afterEach(async ({}, testInfo) => {
   expect(testInfo.annotations.filter((a) => a.type === "pageerror")).toEqual(
     [],
