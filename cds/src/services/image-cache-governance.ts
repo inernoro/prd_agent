@@ -11,6 +11,7 @@ import { selectDefaultRollbackVersion } from './deployment-version-selection.js'
 import { releaseBatchProtectsInputs } from '../domain/release-batch.js';
 import { createExternalResponseAudit } from './standby-response-audit.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
+import type { RegistryAuth } from './registry-credentials.js';
 import { resumedReclaimExecution, recordReclaimExecution, type ReclaimExecutionJournal } from './reclaim-execution-journal.js';
 
 export class ImageCacheBudgetError extends Error {}
@@ -144,12 +145,31 @@ export class ImageCacheGovernance {
   }
   confirm(token: string, assertCurrent: () => void) { return this.request('confirm', { token }, assertCurrent); }
   abort(token: string, assertCurrent: () => void, completedNativeOperation = false) { return this.request('abort', { token, completedNativeOperation }, assertCurrent); }
-  async executePull(token: string, image: string, assertCurrent: () => void, remainingMs?: () => number): Promise<{ outcome: NativePullOutcome; recorded: boolean; signal?: 'registry-no-credentials' }> {
+  /** Explicit null requests isolated anonymous CNB access. Omission keeps the established Docker context. */
+  async executePull(token: string, image: string, assertCurrent: () => void, remainingMs?: () => number,
+    auth?: RegistryAuth | null): Promise<{ outcome: NativePullOutcome; recorded: boolean; signal?: 'registry-no-credentials' }> {
     const limit = Math.min(remainingMs?.() ?? Infinity, NATIVE_PULL_LIMIT_MS + NATIVE_PULL_STARTUP_WINDOW_MS + IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS);
-    return this.request('execute-pull', remaining => ({
+    const input = (remaining: number) => ({
       token, image, pullTimeoutMs: NATIVE_PULL_LIMIT_MS,
       pullDeadlineMs: Date.now() + remaining,
-    }), assertCurrent, limit);
+      registryAuth: auth,
+    });
+    if (auth === undefined) return this.request('execute-pull', input, assertCurrent, limit);
+    // An executor exception can contain its stdin. Preserve the caller's lease
+    // errors and budget gates, but expose only the native worker's fixed fields.
+    let leaseError: unknown;
+    try {
+      const result = await this.request('execute-pull', input, () => {
+        try { assertCurrent(); } catch (error) { leaseError = error; throw error; }
+      }, limit);
+      if (typeof result?.recorded === 'boolean' && ['success', 'missing', 'access-denied', 'verification-unavailable'].includes(result.outcome)) {
+        return { outcome: result.outcome, recorded: result.recorded,
+          ...(result.signal === 'registry-no-credentials' ? { signal: 'registry-no-credentials' as const } : {}) };
+      }
+    } catch (error) {
+      if (error === leaseError || error instanceof ImageCacheBudgetError || error instanceof ImageCachePullSlotLimitError) throw error;
+    }
+    throw new Error('镜像拉取结果未确认，请稍后重试。');
   }
   async settlePulls(token?: string, releaseUnstarted = false): Promise<PullSettlement[]> {
     const result: { settled: PullSettlement[]; clientStops?: string[]; localBootProof?: boolean | null; idleEvidence?: string | null } = await this.request('settle-pulls',

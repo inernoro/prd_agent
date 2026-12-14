@@ -1,3 +1,4 @@
+import { authorizeRegistryImage, pullRegistryImage, registryStore } from './registry-access.js';
 import {withWritableSourceLayer, sourceWorkspaceCommand} from './source-workspace.js';
 import { nativeBindMountInspector, guardBindMountShell, type BindMountInspector } from './deployment-bind-mount-proof.js';
 import { acquireBuildSlot } from './build-gate.js';
@@ -739,7 +740,7 @@ export class ContainerService {
         // No source, data or anonymous image volume may be attached to this stopped exporter.
         const plan = profileStoragePlan({ id: identity.branchId, projectId: identity.projectId, worktreePath: this.config.repoRoot },
           { id: name, name, projectId: identity.projectId, dockerImage: image, workDir: '.', containerPort: 80, prebuiltImage: true, cacheMounts: [] }, this.config);
-        const fixed = await resolveStorageImage(shell, image, plan, true);
+        const fixed = await resolveStorageImage(shell, image, plan, true, this.registryCredentials);
         let id: string | undefined;
         try {
           check();
@@ -1049,9 +1050,14 @@ export class ContainerService {
     private readonly bindMountInspector: BindMountInspector = nativeBindMountInspector,
   ) {}
 
+  private get registryCredentials() {
+    return this.config.repoRoot ? registryStore(this.config.repoRoot) : undefined;
+  }
+
   inspectDeploymentArtifacts(profiles: readonly BuildProfile[], targetCommitSha: string, assertCurrent: () => void, options: ArtifactInspectionOptions = {}) {
     // 等待产物的核验自带总预算和周期重试，超时按「继续等」处理；启动阶段的核验没有，才在这里重查。
-    return inspectDeploymentArtifacts(this.qualifiedShell(assertCurrent, !options.remainingMs), profiles, targetCommitSha, assertCurrent, options);
+    return inspectDeploymentArtifacts(this.qualifiedShell(assertCurrent, !options.remainingMs), profiles, targetCommitSha, assertCurrent,
+      { ...options, registryStore: this.registryCredentials });
   }
 
   /**
@@ -1170,7 +1176,7 @@ export class ContainerService {
     const verifyArtifact = async (image: string): Promise<BuildProfile | undefined> => {
       const candidate = artifactProfile(image);
       const admitted = await this.inspectDeploymentArtifacts([candidate], sourceCommitSha,
-        () => assertCurrent?.(`managed artifact identity ${profile.id}`), { inspectLocalArtifacts: true });
+        () => assertCurrent?.(`managed artifact identity ${profile.id}`), { projectId: entry.projectId, inspectLocalArtifacts: true });
       if (admitted.state !== 'ready') {
         if (admitted.reason === 'revision-mismatch' || admitted.reason === 'platform-mismatch') return undefined;
         throw new Error('本地产物的实际身份或平台无法确认，请检查执行器后重试');
@@ -1202,7 +1208,7 @@ export class ContainerService {
     // The temporary writable layer is a different resource from the eventual
     // app: it must never borrow its retained volumes or shrink its denominator.
     const builderPlan = profileStoragePlan(entry, {...profile, id:builderName, prebuiltImage:true, managedBuild:undefined, cacheMounts:[]}, this.config);
-    const builderImage = await resolveStorageImage(shell, profile.dockerImage, builderPlan, true);
+    const builderImage = await resolveStorageImage(shell, profile.dockerImage, builderPlan, true, this.registryCredentials);
     const envFilePath = this.writeEnvFile(resolvedEnv);
     const buildCommand = [contract.installCommand, contract.buildCommand].filter(Boolean).join(' && ') || 'true';
     onOutput?.(`── managed 构建: ${contract.stack}，产物 ${artifactImage} ──\n`);
@@ -1678,7 +1684,7 @@ export class ContainerService {
     const checkBindMounts = this.bindMountInspector(plan);
     await this.inspectAcceptedStorage(shell, plan);
     if (prior && (prior.planDigest !== plan.digest || prior.imageReference !== profile.dockerImage)) throw new UnsafeDeploymentStorageError(profile.id, 'storage-admission-changed');
-    const imageId = await resolveStorageImage(shell, prior?.imageId || profile.dockerImage, plan, !prior && !profile.prebuiltImage);
+    const imageId = await resolveStorageImage(shell, prior?.imageId || profile.dockerImage, plan, !prior && !profile.prebuiltImage, this.registryCredentials);
     await this.inspectAcceptedStorage(shell, plan);
     checkBindMounts();
     this.admittedProfileStorage.set(profile, {planDigest:plan.digest, imageId, imageReference:profile.dockerImage, checkBindMounts});
@@ -1706,7 +1712,7 @@ export class ContainerService {
     assertInfraStorageBoundary(service, this.config);
     const plan = infraStoragePlan(service, this.config);
     await this.inspectAcceptedStorage(shell, plan);
-    const imageId = await resolveStorageImage(shell, service.dockerImage, plan, true);
+    const imageId = await resolveStorageImage(shell, service.dockerImage, plan, true, this.registryCredentials);
     await this.inspectAcceptedStorage(shell, plan);
     this.admittedInfraStorage.set(service, {planDigest:plan.digest, imageId, imageReference:service.dockerImage});
     return service;
@@ -1774,7 +1780,7 @@ export class ContainerService {
       const check = () => context.assertCurrent?.(`static web deployment ${profile.id}`);
       onOutput?.('── 核验静态前端产物，不启动前端应用容器 ──\n');
       const admitted = await this.inspectDeploymentArtifacts([profile], target, check,
-        { inspectLocalArtifacts: profile.localArtifact, isComponentUnchangedSince: context.isComponentUnchangedSince });
+        { projectId: entry.projectId, inspectLocalArtifacts: profile.localArtifact, isComponentUnchangedSince: context.isComponentUnchangedSince });
       if (admitted.state !== 'ready' || admitted.artifacts.length !== 1) throw new Error('静态前端 CI 产物尚未核验就绪');
       const artifact = admitted.artifacts[0];
       check();
@@ -1869,7 +1875,7 @@ export class ContainerService {
       const target = context.artifactCommitSha || sourceCheckout?.commitSha || entry.pinnedCommit || entry.ciTargetSha || entry.githubCommitSha;
       if (!target || !/^[0-9a-f]{40}$/i.test(target)) throw new Error('本地产物目标尚未确认，请选择完整部署版本后重试');
       const admitted = await this.inspectDeploymentArtifacts([profile], target,
-        () => context.assertCurrent?.(`local artifact identity ${profile.id}`), { inspectLocalArtifacts: true,
+        () => context.assertCurrent?.(`local artifact identity ${profile.id}`), { projectId: entry.projectId, inspectLocalArtifacts: true,
           localStorageImageId: storageAdmission?.imageId,
           isComponentUnchangedSince: context.isComponentUnchangedSince });
       if (admitted.state !== 'ready') throw new Error('本地产物的实际提交、平台或访问无法确认，请检查执行器或重新生成该版本');
@@ -1984,7 +1990,8 @@ export class ContainerService {
           // 绕过 extra-services 的严格镜像校验;裸拼进宿主机 `docker pull` 时 `alpine; touch /tmp/pwn` 这类值
           // 会在 CDS 宿主机执行。这里单引号兜底关掉注入面(入口另有镜像引用白名单作边界防御)。
           const pull = await deploymentPhaseBudget.run('pull', phaseOwner,
-            () => shell.exec(`docker pull ${this.shellQuote(cand.image)}`), { check: phaseCheck });
+            async () => pullRegistryImage(shell, cand.image,
+              await authorizeRegistryImage(shell, this.registryCredentials, entry.projectId, cand.image)), { check: phaseCheck });
           if (pull.stdout) onOutput?.(pull.stdout + '\n');
           if (pull.exitCode === 0 && cand.kind === 'latest') {
             pulledImage = cand.image;
@@ -2136,11 +2143,12 @@ export class ContainerService {
         if (picked) {
           // 在跑的那一版镜像本机一定有；台账里的历史版本可能已被镜像回收清掉，
           // 故仍要确认本地存在或能拉到，拉不到就继续往下走源码编译。
+          const auth = await authorizeRegistryImage(shell, this.registryCredentials, entry.projectId, picked.image);
           const localHit = await shell.exec(`docker image inspect ${this.shellQuote(picked.image)}`);
           let usable = localHit.exitCode === 0;
           if (!usable) {
             const rePull = await deploymentPhaseBudget.run('pull', phaseOwner,
-              () => shell.exec(`docker pull ${this.shellQuote(picked.image)}`), { check: phaseCheck });
+              () => pullRegistryImage(shell, picked.image, auth), { check: phaseCheck });
             usable = rePull.exitCode === 0;
           }
           if (usable) {
@@ -2188,7 +2196,7 @@ export class ContainerService {
 
     // Pin the selected actual image and inspect all VOLUME declarations before any old runtime action.
     const runImageReference = storageAdmission?.imageReference || profile.dockerImage;
-    profile.dockerImage = await resolveStorageImage(shell, storageAdmission?.imageId || profile.dockerImage, acceptedStoragePlan, !storageAdmission);
+    profile.dockerImage = await resolveStorageImage(shell, storageAdmission?.imageId || profile.dockerImage, acceptedStoragePlan, !storageAdmission, this.registryCredentials);
     await this.inspectAcceptedStorage(shell, acceptedStoragePlan);
     const compatibilityAssets = await preparePreviewCompatibilityAssets({
       repo: this.config.repoRoot, entry, profile, shell, projectEnv: customEnv, scope: process.env.CDS_PREVIEW_COMPAT_SCOPE,
@@ -2585,7 +2593,7 @@ export class ContainerService {
     context = {...context, assertCurrent: step => { originalAssertCurrent?.(step); checkBindMounts(); }};
     shell = guardBindMountShell(shell, checkBindMounts);
     await this.inspectAcceptedStorage(shell, acceptedStoragePlan);
-    profile.dockerImage = await resolveStorageImage(shell, profile.dockerImage, acceptedStoragePlan, true);
+    profile.dockerImage = await resolveStorageImage(shell, profile.dockerImage, acceptedStoragePlan, true, this.registryCredentials);
     await this.inspectAcceptedStorage(shell, acceptedStoragePlan);
     const network = this.getNetworkForProject(entry.projectId);
     await this.ensureNetwork(network);
@@ -3906,7 +3914,7 @@ export class ContainerService {
       // A prior failed create is not evidence of admission. Recheck the entire
       // exact runtime on every typed-storage reuse, including after a restart.
       if (acceptedStoragePlan?.mounts.some(m=>m.kind==='volume')) {
-        const imageId=await resolveStorageImage(this.shell,storageAdmission?.imageId || service.dockerImage,acceptedStoragePlan,!storageAdmission);
+        const imageId=await resolveStorageImage(this.shell,storageAdmission?.imageId || service.dockerImage,acceptedStoragePlan,!storageAdmission, this.registryCredentials);
         await this.inspectCreatedStorageContainer(this.shell,storageReuseId!,service.containerName,imageId,acceptedStoragePlan,dockerStatus);
       } else if (!acceptedStoragePlan && dockerStatus==='created') {
         throw new UnsafeDeploymentStorageError(service.id,'storage-original-created-unadmitted');
@@ -3960,7 +3968,7 @@ export class ContainerService {
       }
       if (storageRecreationError) throw storageRecreationError;
       if (!acceptedStoragePlan) throw new UnsafeDeploymentStorageError(service.id, 'storage-contract-required');
-      const fixed = await resolveStorageImage(this.shell, storageAdmission?.imageId || service.dockerImage, acceptedStoragePlan, !storageAdmission);
+      const fixed = await resolveStorageImage(this.shell, storageAdmission?.imageId || service.dockerImage, acceptedStoragePlan, !storageAdmission, this.registryCredentials);
       await this.inspectAcceptedStorage(this.shell, acceptedStoragePlan);
       service.dockerImage = fixed;
       // 唤醒失败（image 升级 / 命令行变了）—— fallback：删了重建
@@ -3992,7 +4000,7 @@ export class ContainerService {
     }
 
     if (!acceptedStoragePlan) throw storageRecreationError || new UnsafeDeploymentStorageError(service.id, 'storage-contract-required');
-    service.dockerImage = await resolveStorageImage(this.shell, storageAdmission?.imageId || service.dockerImage, acceptedStoragePlan, !storageAdmission);
+    service.dockerImage = await resolveStorageImage(this.shell, storageAdmission?.imageId || service.dockerImage, acceptedStoragePlan, !storageAdmission, this.registryCredentials);
     await this.inspectAcceptedStorage(this.shell, acceptedStoragePlan);
     const volumeFlags = renderStoragePlan(acceptedStoragePlan);
 

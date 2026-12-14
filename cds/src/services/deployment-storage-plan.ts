@@ -1,3 +1,5 @@
+import { authorizeRegistryImage, pullRegistryImage } from './registry-access.js';
+import type { RegistryCredentialStore } from './registry-credentials.js';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { BranchEntry, BuildProfile, CdsConfig, InfraService, IShellExecutor, StorageBinding } from '../types.js';
@@ -183,14 +185,15 @@ export async function materializeStoragePlan(shell: IShellExecutor, plan: Deploy
 }
 
 /** Freeze the actual image and reject Dockerfile VOLUME declarations absent from this plan. */
-export async function resolveStorageImage(shell: IShellExecutor, image: string, plan: DeploymentStoragePlan, pullMissing = false): Promise<string> {
+export async function resolveStorageImage(shell: IShellExecutor, image: string, plan: DeploymentStoragePlan, pullMissing = false, registry?: RegistryCredentialStore): Promise<string> {
   renderStoragePlan(plan);
   if (!image || image.includes('${')) fail('storage-image-unresolved');
+  const auth = await authorizeRegistryImage(shell, registry, plan.owner?.projectId, image);
   // Docker 29 omits absent optional keys; direct .Config.Volumes raises instead of returning null.
   const query = `docker image inspect ${quote(image)} --format '[{{json .Id}},{{json (index .Config "Volumes")}}]'`;
   let result = await shell.exec(query, {executionLane: 'observation'});
   if (result.exitCode !== 0 && pullMissing && /no such (object|image)/i.test(result.stderr)) {
-    const pull = await shell.exec(`docker pull ${quote(image)}`);
+    const pull = await pullRegistryImage(shell, image, auth);
     if (pull.exitCode !== 0) fail('storage-image-unavailable');
     result = await shell.exec(query, {executionLane: 'observation'});
   }

@@ -1,3 +1,5 @@
+import { authorizeRegistryImage, pullRegistryImage, RegistryReadError } from './registry-access.js';
+import { RegistryPolicyError, type RegistryCredentialStore } from './registry-credentials.js';
 import type { BuildProfile, IShellExecutor } from '../types.js';
 import { DOCKER_NO_BASIC_AUTH_CREDENTIALS, DOCKER_REGISTRY_DENIED } from './image-cache-program.js';
 import type { WorktreeService } from './worktree.js';
@@ -23,6 +25,9 @@ export interface VerifiedDeploymentArtifact {
 }
 
 export interface ArtifactInspectionOptions {
+  /** Supplied by the executor, never serialized in deployment intents. */
+  registryStore?: RegistryCredentialStore;
+  projectId?: string;
   inspectLocalArtifacts?: boolean;
   retry?: { profileId?: string };
   /** Local-only hints from successful exact-tag pulls in this project and waiter snapshot. */
@@ -174,6 +179,18 @@ export async function inspectDeploymentArtifacts(
   const system = info?.OSType;
   if (!arch || typeof system !== 'string' || !system) return waiting('verification-unavailable');
   const cache = configuredImageCacheGovernance();
+  // Authorization precedes both the warm cache and any reservation. Reuse only
+  // within this operation, including when several profiles name the same image.
+  const grants = new Map<string, ReturnType<typeof authorizeRegistryImage>>();
+  function grant(image: string) {
+    let active = grants.get(image);
+    if (!active) {
+      active = authorizeRegistryImage(shell, options.registryStore, options.projectId, image,
+        { beforeStart: checkInspection, timeout: options.remainingMs?.() });
+      grants.set(image, active);
+    }
+    return active;
+  }
   const reused = new Map<string, ObservedImageMetadata>();
   if (cache && options.roundPulls?.size) {
     const hints = new Map<string, string>();
@@ -181,6 +198,8 @@ export async function inspectDeploymentArtifacts(
       const image = profile.dockerImage.trim();
       const digest = options.roundPulls.get(image);
       if (!progress.has(profile.id) && primaryNeedsTarget(profile, image) && image.endsWith(`:sha-${target}`) && digest) {
+        // Batch reuse has no access hook. Managed images go through inspect below.
+        if (options.registryStore && /^docker\.cnb\.cool\//i.test(image)) continue;
         hints.set(image, digest);
         if (hints.size === 16) break;
       }
@@ -201,6 +220,16 @@ export async function inspectDeploymentArtifacts(
     const key = JSON.stringify([image, needsPull, exactTarget, allowPendingFallback]);
     const cached = inspections.get(key); if (cached) return cached;
     const promise = (async (): Promise<Inspection> => {
+      let auth: Awaited<ReturnType<typeof grant>>;
+      try { auth = await grant(image); }
+      catch (error) {
+        assertCurrent();
+        if (error instanceof RegistryReadError && error.code === 'registry_missing') return { reason: 'missing' };
+        if (error instanceof RegistryPolicyError && error.code === 'registry_scope_denied'
+          || error instanceof RegistryReadError && error.code === 'registry_denied') return { reason: 'access-denied' };
+        return { reason: 'verification-unavailable' };
+      }
+      checkInspection();
       let pin: { token: string } | undefined;
       let confirmedImage = needsPull && exactTarget ? reused.get(image) : undefined;
       if (confirmedImage) measurement?.reuseImage();
@@ -241,7 +270,7 @@ export async function inspectDeploymentArtifacts(
         const token = pin.token;
         measurement?.requestPull();
         let budgetChanged = false;
-        const pull = await time('pull', () => cache.executePull(token, image, checkInspection, options.remainingMs)).catch(error => {
+        const pull = await time('pull', () => cache.executePull(token, image, checkInspection, options.remainingMs, auth)).catch(error => {
           budgetChanged = error instanceof ImageCacheBudgetError;
           if (budgetChanged) measurement?.signal('image-budget');
           return undefined;
@@ -282,7 +311,8 @@ export async function inspectDeploymentArtifacts(
         pulled = !failure;
       } else if (needsPull && !cache) {
         measurement?.requestPull();
-        const pull = await time('pull', () => startCommand(`docker pull ${shellQuoteArg(image)}`, 90_000, 'operation')).catch(() => undefined);
+        const pull = await time('pull', () => pullRegistryImage(shell, image, auth,
+          { timeout: Math.min(90_000, options.remainingMs?.() ?? 90_000), beforeStart: checkInspection, executionLane: 'operation' })).catch(() => undefined);
         if (!pull) { assertCurrent();return { reason: 'verification-unavailable' }; }
         if (pull.exitCode) failure = classifyPullFailure(pull.stdout, pull.stderr, image);
         else measurement?.succeedPull();

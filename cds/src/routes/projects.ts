@@ -117,6 +117,7 @@ function requestUserId(req: unknown): string | undefined {
 }
 
 export interface ProjectsRouterDeps {
+  registryCredentials?: { clear(projectId: string): boolean };
   workspaceDemoProject?: () => string | undefined;
   stateService: StateService;
   /** Shell for docker network create/inspect/rm. Injectable for tests. */
@@ -4564,6 +4565,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       return;
     }
 
+    // Only discard the vault after durable deletion. A failed delete keeps its credentials.
+    let credentialCleanupFailed = false;
+    try { if (!project.mirror) deps.registryCredentials?.clear(project.id); }
+    catch {
+      credentialCleanupFailed = true;
+      console.warn(`[projects] 项目 ${project.id} 已删除，镜像凭据清理失败，请检查凭据存储。`);
+    }
     cdsEventsBus.publish('access-request.progress', { projectId: project.id, stage: 'project-deleted' });
 
     // 容器 + 网络的物理清理放后台异步跑（不拖慢 DELETE 响应到多秒级）。
@@ -4628,6 +4636,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       ok: true,
       projectId: project.id,
       cascade: summary,
+      ...(credentialCleanupFailed ? { warning: '项目已删除，镜像凭据尚未清理，请联系系统所有者检查凭据存储。' } : {}),
       // 容器/网络物理清理在后台进行；这里如实告知调度了哪些（expectation-management）。
       containerTeardown: {
         scheduled: teardownContainers,

@@ -4,6 +4,13 @@ const ACCESS = '/api/hosted-site-preview-access';
 const SHARES = '/api/web-pages/shares';
 const SHARE_CREATE = '/api/web-pages/share';
 
+// The forwarder, fallback proxy and dashboard must all omit credential bodies,
+// including malformed requests and requests rejected before authentication.
+export function registryCredentialLogPath(value: string): string | undefined {
+  const match = /\/api\/projects\/[^/]+\/registry-credentials(\/check)?(?:\/|$)/i.exec(value.split(/[?#]/, 1)[0]);
+  if (match) return '/api/projects/:projectId/registry-credentials' + (match[1] ? '/check' : '');
+}
+
 function previewLogPath(value: string): string | null {
   const absolute = /^((?:https?:)?\/\/[^/?#]+)(.*)$/i.exec(value);
   const rawPath = (absolute ? absolute[2] : value).split(/[?#]/, 1)[0];
@@ -12,6 +19,8 @@ function previewLogPath(value: string): string | null {
   const decoded = rawPath.replace(/%([a-f0-9]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
   const routePath = decoded.replace(/^\/_cds(?=\/api\/)/i, '');
   const normalized = routePath.toLowerCase();
+  const registry = registryCredentialLogPath(rawPath) ?? registryCredentialLogPath(normalized);
+  if (registry) return registry;
   // 受保护的那一段可以排在任意外部前缀之后：API 支持子路径部署（挂在 /platform 之类
   // 前缀下），到代理这里就是 /platform/api/hosted-site-preview-files/bootstrap/<票据>。
   // 只认「从头开始」的话这条路径判不出来，票据会原样留在记录下来的 URL 里——

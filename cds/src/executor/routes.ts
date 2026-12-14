@@ -123,7 +123,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       const retryContext = owner && retry && typeof retry === 'object' && !Array.isArray(retry)
         ? { profileId: typeof retry.profileId === 'string' && retry.profileId.length <= 256 ? retry.profileId : undefined } : undefined;
       const result = await containerService.inspectDeploymentArtifacts(profiles as BuildProfile[], commitSha, assertCurrent,
-        { ...context, retry: retryContext });
+        { ...context, projectId: owner?.projectId, retry: retryContext });
       context.remainingMs();
       res.json({ ...result, registryDenialConfirmed: confirmedRegistryDenial(result, commitSha), probe: measurement?.snapshot() });
     } catch {
@@ -266,7 +266,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
         sendEvent('step', { step: 'artifact-preflight', status: 'running', title: '正在核验全部必需镜像及本地产物' });
         try {
           const context = artifactInspectionContext(shell, artifactWorktree, config.repoRoot, assertArtifactOwner);
-          admission = await containerService.inspectDeploymentArtifacts(profilesData as BuildProfile[], target!, assertArtifactOwner, { ...context, inspectLocalArtifacts: true });
+          admission = await containerService.inspectDeploymentArtifacts(profilesData as BuildProfile[], target!, assertArtifactOwner, { ...context, projectId: actualProjectId, inspectLocalArtifacts: true });
         } catch (error) {
           assertCurrent();
           if (error instanceof BranchOperationSupersededError) throw error;

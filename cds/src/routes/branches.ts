@@ -3256,7 +3256,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const executor = profileId ? null : resolveDeployTarget(entry, explicitTarget);
     measurement?.onExecutor(executor?.id || 'local', profiles.filter(profile => profile.prebuiltImage && !profile.managedBuild && !profile.localArtifact).length);
     if (!executor) return { ...await containerService.inspectDeploymentArtifacts(profiles, target, assertOwner,
-      { ...context, retry, roundPulls, previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
+      { ...context, projectId, retry, roundPulls, previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
     assertCurrent();
     const response = await fetch(`http://${executor.host}:${executor.port}/exec/artifact-preflight`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': config.executorToken || '' },
@@ -23653,7 +23653,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       const importStorageEntry = importSource ? {...entry,worktreePath:importSource.sourcePath,githubCommitSha:importSource.afterFull} : entry;
       const measurement = artifactVerificationMonitorEnabled() ? new ArtifactVerificationAttempt() : undefined;
       const importAdmission = await containerService.inspectDeploymentArtifacts(importEffective,
-        importTarget.afterFull, () => {}, { measurement });
+        importTarget.afterFull, () => {}, { projectId: entry.projectId, measurement });
       if (importAdmission.state === 'waiting' && importAdmission.reason === 'access-denied') {
         const failure = registryAccessFailure(measurement);
         const message = `${failure.summary}。${failure.suggestedAction}`;

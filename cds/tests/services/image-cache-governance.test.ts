@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IMAGE_CACHE_PROGRAM } from '../../src/services/image-cache-program.js';
@@ -89,6 +90,155 @@ else:sys.exit(2)
   const reconcile = () => request({ action: 'reconcile', targetIdentities: [id], registryProofs: { [digest]: { manifest: { config: { digest: id } }, verifiedAt: Date.now() } } });
   return { root, request, invocation, image, born, reconcile, save, values, calls };
 }
+
+const cnbAuth = { repository: 'docker.cnb.cool/team/project/runtime', username: 'fake-cnb-user', token: 'fake-secret:$t\"est', version: '9'.repeat(32) };
+
+function registryFixture() {
+  const f = fixture(), catalog = path.join(f.root, 'catalog'), shared = path.join(f.root, 'shared');
+  const image = cnbAuth.repository + ':latest';
+  fs.mkdirSync(shared);
+  fs.writeFileSync(path.join(shared, 'config.json'), '{"auths":{}}');
+  // The fake CLI observes the real inherited file, including after the worker's gated execvp.
+  fs.renameSync(path.join(f.root, 'docker'), path.join(f.root, 'original'));
+  fs.writeFileSync(path.join(f.root, 'docker'), `#!/usr/bin/env python3
+import base64,hashlib,json,os,pathlib,signal,stat,sys
+root=pathlib.Path(__file__).parent
+args=sys.argv[1:];folder=pathlib.Path(os.environ['DOCKER_CONFIG']);config=folder/'config.json'
+obs={'action':args[0],'folder':str(folder),'host':os.environ.get('DOCKER_HOST'),'config':config.exists()}
+if folder!=root/'shared' and args[0]=='pull':
+ data=json.loads(config.read_text())
+ obs.update(directoryMode=stat.S_IMODE(folder.stat().st_mode),fileMode=stat.S_IMODE(config.stat().st_mode),
+  unlinked=config.stat().st_nlink==0,publicOnly=data=={'auths':{'docker.cnb.cool':{}}})
+ if not obs['publicOnly']:
+  encoded=data['auths']['docker.cnb.cool']['auth'];basic=base64.b64decode(encoded)
+  user,token=basic.decode().split(':',1)
+  obs.update(exact=data=={'auths':{'docker.cnb.cool':{'auth':encoded}}},credential=hashlib.sha256(basic).hexdigest(),
+   exposed=any(secret in s for secret in (user,token,encoded) for s in [*sys.argv,*os.environ.values()]))
+with open(root/'config-observations','a') as log:log.write(json.dumps(obs)+chr(10))
+mode=json.loads((root/'docker.json').read_text()).get('registryMode')
+if folder!=root/'shared':
+ if mode=='drift' and args[0]=='info':print(json.dumps({'ID':'other-daemon','DockerRootDir':str(root)}));sys.exit(0)
+ if mode=='denied' and args[0]=='pull':
+  print('Digest: sha256:'+token)
+  print(encoded);print('Error response from daemon: unauthorized: '+user+' '+token,file=sys.stderr);sys.exit(1)
+ if mode=='interrupted' and args[0]=='pull':os.kill(os.getpid(),signal.SIGTERM)
+os.execv(sys.executable,[sys.executable,str(root/'original'),*args])
+`, { mode: 0o700 });
+  f.values.pullImage = { ...f.image([image]), RepoDigests: [cnbAuth.repository + '@' + id] };
+  f.save();
+  const host = 'unix://' + path.join(f.root, 'fake.sock');
+  const outputs: string[] = [], managedActions: string[] = [];
+  const shell: IShellExecutor = {
+    async exec(command, options) {
+      const { stdin, ...other } = options!;
+      const input = JSON.parse(stdin!);
+      if ('registryAuth' in input) managedActions.push(input.action);
+      else outputs.push(stdin!);
+      const { stdout, stderr, status } = spawnSync('/bin/sh', ['-c', command], {
+        input: stdin, encoding: 'utf8', env: { ...f.invocation({}, host).env, DOCKER_CONFIG: shared }, timeout: options?.timeout,
+      });
+      outputs.push(command, JSON.stringify(other), stdout, stderr);
+      return { exitCode: status ?? 1, stdout, stderr };
+    },
+  };
+  const record = vi.fn();
+  const cache = new ImageCacheGovernance({ shell, catalog, instanceId: 'master-a', budgetBytes: 1024 ** 3,
+    peakBytes: 4096, protectedReferences: () => [], audit: { record } });
+  const observations = () => fs.readFileSync(path.join(f.root, 'config-observations'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  function verifyIsolation(auth = cnbAuth) {
+    expect(managedActions).toEqual(['execute-pull']);
+    expect(fs.readFileSync(path.join(shared, 'config.json'), 'utf8')).toBe('{"auths":{}}');
+    for (const obs of observations()) {
+      expect(obs.host).toBe(host);
+      if (obs.folder === shared) continue;
+      expect(fs.existsSync(obs.folder)).toBe(false);
+      expect(obs.config).toBe(obs.action === 'pull');
+    }
+    const evidence = [...outputs, JSON.stringify(record.mock.calls), ...fs.readdirSync(catalog).map(name =>
+      fs.readFileSync(path.join(catalog, name), 'utf8'))].join('\n');
+    for (const secret of [auth.username, auth.token, auth.version, Buffer.from(auth.username + ':' + auth.token).toString('base64')]) {
+      expect(evidence).not.toContain(secret);
+    }
+  }
+  return { ...f, cache, image, observations, shared, record, verifyIsolation };
+}
+
+describe('CNB credentials in the governed pull worker', () => {
+  const current = () => {};
+  it.each(['success', 'denied', 'interrupted'])('isolates credentials and preserves safe receipts on pull result %s', async mode => {
+    const f = registryFixture();
+    const auth = mode === 'denied' ? { ...cnbAuth, token: 'e'.repeat(64) } : cnbAuth;
+    f.values.registryMode = mode;f.save();
+    const { token } = await f.cache.prepare(f.image, current, false, true, true);
+    const outcome = mode === 'success' ? 'success' : mode === 'denied' ? 'access-denied' : 'verification-unavailable';
+    expect(await f.cache.executePull(token, f.image, current, undefined, auth)).toEqual({ outcome, recorded: mode !== 'interrupted' });
+    const pulls = f.observations().filter(row => row.action === 'pull');
+    expect(pulls).toMatchObject([{ exact: true, directoryMode: 0o700, fileMode: 0o600, unlinked: true, exposed: false,
+      credential: createHash('sha256').update(auth.username + ':' + auth.token).digest('hex') }]);
+    const receipt = JSON.parse(fs.readFileSync(path.join(f.root, 'catalog', 'pull-receipt-' + token), 'utf8'));
+    expect(receipt).toMatchObject({ image: f.image, daemonId: 'owned-daemon', outcome, executionState: mode === 'interrupted' ? 'interrupted' : 'exited' });
+    if (mode === 'interrupted') {
+      expect(await f.cache.settlePulls()).toEqual([]);
+      expect((await f.cache.inspect()).pullBudget.reservedBytes).toBe(4096);
+    } else {
+      expect(await f.cache.settlePulls()).toMatchObject([{ outcome, source: 'scheduled' }]);
+      expect(f.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'image.cache.pulls.settled' }));
+    }
+    f.verifyIsolation(auth);
+  }, 10_000);
+
+  it.each([
+    ['other repository', cnbAuth.repository + '-other:tag', cnbAuth],
+    ['other registry', 'docker.cnb.cool.example/team/runtime:tag', { ...cnbAuth, repository: 'docker.cnb.cool.example/team/runtime' }],
+    ['anonymous outside CNB', 'registry.example/test:old', null],
+    ['malformed digest', cnbAuth.repository + ':tag@bad', cnbAuth],
+    ['invalid username', cnbAuth.repository + ':tag', { ...cnbAuth, username: 'user:bad' }],
+    ['invalid token', cnbAuth.repository + ':tag', { ...cnbAuth, token: 'bad\nvalue' }],
+    ['drift', cnbAuth.repository + ':tag', cnbAuth],
+  ] as const)('keeps the reservation unstarted for %s', async (mode, image, auth) => {
+    const f = registryFixture();
+    f.values.registryMode = mode;f.save();
+    const { token } = await f.cache.prepare(image, current, false, true, true);
+    await expect(f.cache.executePull(token, image, current, undefined, auth)).rejects.toThrow();
+    expect(await f.cache.settlePulls(token, true)).toMatchObject([{ outcome: 'never-started' }]);
+    expect(f.observations().some(row => row.action === 'pull')).toBe(false);
+    f.verifyIsolation();
+  });
+
+  it('uses an empty CNB auth entry for managed anonymous pulls without consulting shared credentials', async () => {
+    const f = registryFixture();
+    const { token } = await f.cache.prepare(f.image, current, false, true, true);
+    expect(await f.cache.executePull(token, f.image, current, undefined, null)).toEqual({ outcome: 'success', recorded: true });
+    expect(f.observations().filter(row => row.action === 'pull')).toMatchObject([{ publicOnly: true, unlinked: true }]);
+    expect(await f.cache.settlePulls(token)).toMatchObject([{ outcome: 'success', observedId: id }]);
+    f.verifyIsolation();
+  });
+
+  it('hides executor input and unexpected output fields while preserving lease errors', async () => {
+    const f = registryFixture();
+    const execute = (check = current) => f.cache.executePull('stub', f.image, check, undefined, cnbAuth);
+    f.cache.options.shell.exec = async (_, options) => { throw new Error(options?.stdin); };
+    await expect(execute()).rejects.toThrow(/^镜像拉取结果未确认，请稍后重试。$/);
+    const stale = new Error('stale');
+    await expect(execute(() => { throw stale; })).rejects.toBe(stale);
+    f.cache.options.shell.exec = async (_, options) => ({ exitCode: 0, stderr: '', stdout: JSON.stringify({
+      outcome: 'access-denied', recorded: true, signal: cnbAuth.token, details: options?.stdin,
+    }) });
+    expect(await execute()).toEqual({ outcome: 'access-denied', recorded: true });
+  });
+
+  it('keeps the existing Docker configuration and CLI behavior for pulls without scoped credentials', async () => {
+    const f = registryFixture(), image = 'registry.example/test:old';
+    f.values.pullImage = { ...f.values.pullImage, RepoTags: [image], RepoDigests: [digest] };
+    f.save();
+    const { token } = await f.cache.prepare(image, current, false, true, true);
+    expect(await f.cache.executePull(token, image, current)).toEqual({ outcome: 'success', recorded: true });
+    expect(await f.cache.settlePulls(token)).toMatchObject([{ outcome: 'success', observedId: id }]);
+    expect(f.observations().every(row => row.folder === f.shared)).toBe(true);
+    expect(f.observations().filter(row => row.action === 'pull')).toHaveLength(1);
+  });
+});
+
 async function batchFixture() {
   const f = fixture();
   const socket = path.join(f.root, 'batch.sock');
