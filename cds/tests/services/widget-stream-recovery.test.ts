@@ -171,6 +171,30 @@ it('先发后到的旧权威读取不能覆盖已恢复的失败终态', async (
   expect(state.branchStatus).toBe('error');
 });
 
+it.each(['failed', 'timeout', 'malformed'])('首次分支读取成功后配置请求%s不应误报分支失联', async reason => {
+  const { state } = client();
+  const sha = 'f'.repeat(40);
+  state.initialBranchPending = true;
+  state.getPreviewDelivery = () => ({ target: sha });
+  state.profiles = [{ id: 'previous' }];
+  let shownBeforeProfiles = false;
+  state.syncState.visible = false;
+  state.fetch = async (url: string) => {
+    if (url.includes('/branches?')) return { ok: true, json: async () => ({ tabTitleEnabled: false,
+      branches: [{ id: 'owned', projectId: 'project-owned', status: 'running', runningCommitSha: sha }] }) };
+    shownBeforeProfiles = !state.initialBranchPending && state.commitSha === sha;
+    if (reason === 'timeout') throw new Error('timeout');
+    return { ok: reason !== 'failed', json: async () => ({ profiles: {} }) };
+  };
+  state.fetchBranchInfo();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).toBe('connected');
+  expect(state.branchStatus).toBe('running');
+  expect(shownBeforeProfiles).toBe(true);
+  expect(state.commitSha).toBe(sha);
+  expect(state.profiles).toEqual([]);
+});
+
 it('传输恢复不是分支健康，必须等权威补读；读取失败明确不可用且不伪造注销', async () => {
   const { state } = client();
   const source = Source.instances[0];

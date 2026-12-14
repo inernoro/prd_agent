@@ -2200,9 +2200,13 @@ ${v13PanelSource}
       }
       var profileUrl=API+'/build-profiles';
       if(found&&found.projectId)profileUrl+='?project='+encodeURIComponent(found.projectId);
-      return fetch(profileUrl,{signal:AbortSignal.timeout(15000)}).then(function(r){if(!r.ok)throw new Error('profile read unavailable');return r.json();}).then(function(profileRes){
-        return {branchRes:branchRes,profileRes:profileRes,found:found};
-      });
+      return fetch(profileUrl,{signal:AbortSignal.timeout(15000)})
+        .then(function(r){return r.ok?r.json():null;})
+        .catch(function(){return null;})
+        .then(function(profileRes){
+          // Profile actions can disappear without changing the authoritative branch connection.
+          return {branchRes:branchRes,profileRes:profileRes,found:found};
+        });
     }).then(function(res){
       if(refreshSequence!==branchInfoFetchSequence)return;
       initialBranchPending=false;
@@ -2222,7 +2226,7 @@ ${v13PanelSource}
       commitSha=(found&&found.runningCommitSha)||'';
       commitMsg=found&&found.githubCommitSha===commitSha&&found.subject?found.subject:'';
       branchTags=(found&&found.tags)||[];
-      var sourceProfiles=(profileRes&&profileRes.profiles)||[];
+      var sourceProfiles=Array.isArray(profileRes.profiles)?profileRes.profiles.filter(Boolean):[];
       profiles=found&&found.projectId
         ? sourceProfiles.filter(function(p){return (p.projectId||'default')===found.projectId;})
         : sourceProfiles;
