@@ -111,17 +111,11 @@ cds/nginx/www/
 cds/default-regression-output/
 cds/branch-claim-entry-output/
 
-# Local Codex/agent skill mirrors (machine-specific, generated locally)
+# 默认忽略机器私有技能，项目技能的相对链接由 Git 跟踪。新增时执行
+# node scripts/migrate-claude-skills.mjs --link --skill <目录名>
+# 确认指向仓库内同名源目录后，git add -f -- .agents/skills/<目录名>
+# python3 scripts/tests/test_cloud_skills.py
 .agents/skills/*
-# 项目级交付技能入口使用仓库内相对链接，云端克隆后可直接发现
-!.agents/skills/cds-plan
-!.agents/skills/cds-build
-!.agents/skills/work-budget
-!.agents/skills/kill-debt
-!.agents/skills/create-debt
-!.agents/skills/first-principles
-!.agents/skills/cds-skeleton-review
-!.agents/skills/video-check
 # 项目级原型导出技能由仓库维护，统一源头剪枝与上传前预检
 !.agents/skills/prototype-export/
 !.agents/skills/prototype-export/**

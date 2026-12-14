@@ -432,6 +432,12 @@ jobs:
         # 的那类接线，所以必须有守卫。同样挂在 docs 这道闸（filter 含 '**'）。
         run: python3 scripts/tests/test_skills_audit_contract.py
 
+      - name: Cloud skill discovery and safe checkout refresh
+        run: |
+          python3 scripts/tests/test_cloud_skills.py
+          python3 scripts/doc-readability-check.py --skills-audit
+          python3 scripts/tests/test_cloud_start.py
+
   release-script-test:
     name: Production Release Script Test
     needs: changes

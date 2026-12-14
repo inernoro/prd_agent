@@ -5,8 +5,8 @@ PRD Agent / MAP 的仓库共用规则。根 `CLAUDE.md` 导入本文件，不另
 ## 开始工作
 
 - 先运行 `git rev-parse --show-toplevel`、`git branch --show-current`、`git status --short`；保留已有改动，不混入他人的文件。
-- 本文件中的路径均相对 Git 仓库根目录，命令默认从根目录执行；模块命令先进入对应目录，worktree 使用各自的根目录。不要求固定的用户名、磁盘位置或克隆目录名。
-- 根据当前操作系统、shell 和任务检查依赖；工具安装位置、个人技能目录与插件缓存从当前环境发现，不沿用其他设备的路径。
+- Codex 云开发每次开工或恢复任务，在仓库根目录先运行 `python3 scripts/cloud-start.py`，再选技能、读代码。仅干净且可快进的 main / work 自动更新。用户指定版本、分支、审查或只读任务加 `--fetch-only`，禁止联网时跳过。核对输出的 HEAD 和主干版本，更新后重读适用规则。获取失败或保留旧工作区时不得声称已同步，不用 reset、stash 或强推替代。
+- 相对路径与命令以各自 Git 工作区根目录为准，模块命令先进入对应目录。按当前操作系统、shell 和任务检查依赖，工具、个人技能和插件缓存位置从当前环境发现，不依赖固定用户名或克隆路径。
 - 按本次任务的最新明确指令执行；主动完成已授权工作。一次性发布、合并、停服务或付费授权不成为永久权限。
 - 修改模块前读取其 `AGENTS.md`；尚只有 `CLAUDE.md` 的模块，手动读取其中的模块约定。专项规则按末尾入口查找，不全量通读。
 
@@ -185,7 +185,7 @@ python3 .claude/skills/cds/cli/cdscli.py --human preview-url
 - Codex 连调、视觉修复、接口排查先读 [.Codex/rules/local-debugging.md](.Codex/rules/local-debugging.md)。只读或脏工作区不机械执行其中的 pull 示例；先遵守任务范围与保留改动约定。
 - 修改用户可见错误时，读 [.Codex/rules/user-readable-errors.md](.Codex/rules/user-readable-errors.md)：说明结果与恢复动作，原始诊断仅留在脱敏日志或管理员详情中。
 - 改发布脚本、nginx、compose 或发布 workflow 前，必读 [.Codex/rules/production-release-safety.md](.Codex/rules/production-release-safety.md)，再读其指向的生产安全合同。公网 HTML 与入口资源可用才算发布完成。
-- 仓库技能位于 `.claude/skills/` 和 `.agents/skills/`；宿主可能额外生成链接，缺链接时直接读取仓库内实际的 `SKILL.md`，不依赖另一台设备的安装状态。按 `name/description` 选择，不按固定数量或旧清单判断；个人技能由当前宿主发现，不复制个人路径与无关偏好。发现技能目录缺少 SKILL.md 时按缺陷报告，不把它当作不存在。
+- 项目技能在 `.agents/skills/` 和 `.claude/skills/`，按 `name/description` 选择。宿主清单遗漏时直接读对应目录的 `SKILL.md`。当前检出缺失时先核对这两个目录在最新主干中的版本（旧检出缺启动脚本时先 `git fetch --no-tags origin main:refs/remotes/origin/main`），按需从同一提交用 `git archive` 取出技能及其依赖到临时目录。报告缺失或获取失败，不静默改用别的流程。个人技能由宿主提供，不复制个人配置。
 - CDS 接入 / 鉴权 / CLI 用 [cds](.claude/skills/cds/SKILL.md)；项目扫描用 [cds-project-scan](.claude/skills/cds-project-scan/SKILL.md)；部署与日志排障用 [cds-deploy-pipeline](.claude/skills/cds-deploy-pipeline/SKILL.md)；正式发布用 [cds-release](.claude/skills/cds-release/SKILL.md)。收到「骨架扫描」或「骨架更新」直接执行 [cds-skeleton-review](.claude/skills/cds-skeleton-review/SKILL.md) 的对应模式。技能可读不等于远端权限或依赖已可用。
 - API 排查用 [api-debug](.claude/skills/api-debug/SKILL.md)，核心旅程回归用 [stable-smoke](.claude/skills/stable-smoke/SKILL.md)，真实页面取证归档用 [create-visual-test-to-kb](.claude/skills/create-visual-test-to-kb/SKILL.md)，写文档用 [doc-writer](.claude/skills/doc-writer/SKILL.md)。
 - 需求、方案、风险、追踪、审查按任务选 `skill-validation/cds-plan/risk-matrix/flow-trace/human-verify/scope-check`；无需为每个小改串行执行整套技能。新增规则优先补在适用目录或现有专项文件，根文件只保留必要约束与入口。
