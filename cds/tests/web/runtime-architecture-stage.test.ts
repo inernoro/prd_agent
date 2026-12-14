@@ -741,6 +741,116 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(exactVsPrefixLayout.gwEntries.map((e) => e.name)).toEqual(['折叠长子域别名']);
   });
 
+  it('覆盖多行超长服务名/存储名/网关域名折行高度预留、同行跨框调用实线、仅上排访问存储馈线及窄屏纵向隔离落点', () => {
+    const longId = 'ultra-long-enterprise-microservice-orchestrator-gateway-engine-v2';
+    const profiles = ['admin', longId, 'att-only', 'sub-peer', 'worker-a', 'worker-b'];
+    const graph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:admin', rawId: 'admin', name: 'admin', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: `service:${longId}`, rawId: longId, name: longId, kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:att-only', rawId: 'att-only', name: 'att-only', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:sub-peer', rawId: 'sub-peer', name: 'sub-peer', kind: 'service', role: 'web', roleSource: 'declared', subdomain: 'peer' },
+        { id: 'service:worker-a', rawId: 'worker-a', name: 'worker-a', kind: 'service', role: 'worker', roleSource: 'declared' },
+        { id: 'service:worker-b', rawId: 'worker-b', name: 'worker-b', kind: 'service', role: 'worker', roleSource: 'declared' },
+      ],
+      edges: [
+        // longId 下方有独占挂载服务 att-only，且同时发起跨框同行调用（-> sub-peer）并单独访问数据库（底层 worker 不访问数据库）
+        { from: `service:${longId}`, to: 'service:att-only', envKeys: ['ATT'], dependsOn: false },
+        { from: `service:${longId}`, to: 'service:sub-peer', envKeys: ['PEER_URL'], dependsOn: false },
+        { from: 'service:worker-a', to: `service:${longId}`, envKeys: ['CB_URL'], dependsOn: false },
+        { from: `service:${longId}`, to: 'infra:long-db', envKeys: ['MONGODB_URI'], dependsOn: true },
+      ],
+      layers: [profiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'admin',
+          shellSource: 'declared',
+          members: [{ id: longId, prefixes: ['/api/v2/enterprise/orchestrator/'] }],
+          conflicts: [],
+        },
+        {
+          id: 'sub:peer',
+          kind: 'subdomain',
+          subdomain: 'peer',
+          shellId: 'sub-peer',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+      ],
+    };
+    const longStores: PanelInfraInfo[] = [
+      {
+        id: 'long-db',
+        name: '超大企业级多租户核心交易文档数据库主实例集群 MongoDB 8.0 Enterprise',
+        dockerImage: 'mongo:8.0',
+        status: 'running',
+      },
+    ];
+
+    const normalHostTopo = parseTopology(
+      profiles,
+      graph,
+      longStores,
+      'https://main-enterprise.preview.example.com',
+    );
+    const topo = parseTopology(
+      profiles,
+      graph,
+      longStores,
+      'https://very-long-feature-branch-enterprise-preview-gateway-20261214.preview.example.com',
+    );
+    const fourUnclaimedEntries = [
+      { name: '额外公开业务入口名称测试0', url: 'https://e0.example.com' },
+      { name: '额外公开业务入口名称测试1', url: 'https://e1.example.com' },
+      { name: '额外公开业务入口名称测试2', url: 'https://e2.example.com' },
+      { name: '额外公开业务入口名称测试3', url: 'https://e3.example.com' },
+    ];
+
+    // 1a. 常规网关域名 + 4 个未认领长入口在宽屏保持横排（stackGwEntriesBelow=false），并按 max-w-[22rem] 实际折行数预留网关高度
+    const sideBySideGwLayout = layoutDirectedArchitecture(normalHostTopo, {
+      hasIsoFlow: true,
+      entries: fourUnclaimedEntries,
+    });
+    expect(sideBySideGwLayout.stackGwEntriesBelow).toBe(false);
+    expect(sideBySideGwLayout.entryBox.h).toBeGreaterThanOrEqual(54 + 3 * 28);
+    assertNoCardOverlapsAndNoBusCrossings(sideBySideGwLayout);
+
+    // 1b. 80 字符超长网关域名 + 4 个未认领长入口自动切换为上下堆叠（stackGwEntriesBelow=true），同行调用为非虚线且出线锚定在调用卡自身底边
+    const wideLayout = layoutDirectedArchitecture(topo, {
+      hasIsoFlow: true,
+      entries: fourUnclaimedEntries,
+    });
+    expect(wideLayout.stackGwEntriesBelow).toBe(true);
+    const peerCall = wideLayout.buses.find((b) => b.key === `cross-call-${longId}->sub-peer`)!;
+    expect(peerCall).toBeDefined();
+    expect(peerCall.dashed).toBe(false);
+    expect(peerCall.segments[0].y1).toBe(wideLayout.serviceCards.get(longId)!.rect.bottom);
+
+    const upwardCallback = wideLayout.buses.find((b) => b.key === `cross-call-worker-a->${longId}`)!;
+    expect(upwardCallback.dashed).toBe(true);
+
+    // 仅上排主站访问数据库（底层 Worker 集群未访问数据库）：主站依然拥有完整的 data-feeder-site:main 馈线
+    expect(wideLayout.buses.some((b) => b.key === 'data-feeder-site:main')).toBe(true);
+    assertNoCardOverlapsAndNoBusCrossings(wideLayout);
+
+    // 2. 窄分屏（availWidthUnits: 580）：长服务名折 3+ 行、长存储名折行、长网关域名折行均按完整折行数预留高度，且纵向隔离总线准确落向隔离区标题正上方
+    const narrowLayout = layoutDirectedArchitecture(topo, {
+      availWidthUnits: 580,
+      hasIsoFlow: true,
+    });
+    expect(narrowLayout.serviceCards.get(longId)!.rect.h).toBeGreaterThanOrEqual(54 + 32);
+    expect(narrowLayout.dataFrame.storeCards[0].rect.h).toBeGreaterThan(78);
+    expect(narrowLayout.entryBox.h).toBeGreaterThan(54);
+    const isoBus = narrowLayout.buses.find((b) => b.key === 'iso-split-trunk')!;
+    const lastIsoSeg = isoBus.segments[isoBus.segments.length - 1];
+    expect(lastIsoSeg.x2).toBe(narrowLayout.dataFrame.isoZoneRect.cx);
+    expect(lastIsoSeg.y2).toBe(narrowLayout.dataFrame.isoHeaderRect.y - 2);
+    assertNoCardOverlapsAndNoBusCrossings(narrowLayout);
+  });
+
   it('resolvePendingWeight、isProjectGroupDraftAction 与 memberDirectUrl 保持行为契约', () => {
     const draftSteps: DraftStepEx[] = [
       { actionKey: 'a1', kind: 'set-weight', profileId: 'api', params: { memberId: 'res-1', weight: 25 } },
