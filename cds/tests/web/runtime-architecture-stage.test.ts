@@ -255,7 +255,7 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     // 展开全貌态：采用借鉴 Kiali / Datadog 的均衡宽列从左到右四泳道布局，消除纵向 5 层高塔与前两列瘦柱，总画布高度 <= 780 且四列宽度全部 >= 274
     const fullLayout = layoutDirectedArchitecture(topo, { hasIsoFlow: false });
     expect(fullLayout.width).toBeGreaterThan(fullLayout.height * 1.6);
-    expect(fullLayout.width).toBeLessThanOrEqual(1372);
+    expect(fullLayout.width).toBeLessThanOrEqual(1384);
     expect(fullLayout.height).toBeLessThanOrEqual(840);
     expect(fullLayout.entryBox.w).toBeGreaterThanOrEqual(274);
     expect(fullLayout.clusterFrames.find((f) => f.id === 'site:main')!.rect.w).toBeGreaterThanOrEqual(284);
@@ -1109,7 +1109,7 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(impLayout.clusterFrames.find((f) => f.id === 'site:main')!.rect.w).toBeGreaterThanOrEqual(284);
     expect(impLayout.clusterFrames.find((f) => f.id === 'backend:site:main')!.rect.w).toBeGreaterThanOrEqual(292);
     expect(impLayout.dataFrame.rect.w).toBeGreaterThanOrEqual(284);
-    expect(impLayout.width).toBeLessThanOrEqual(1372);
+    expect(impLayout.width).toBeLessThanOrEqual(1384);
     expect(impLayout.height).toBeLessThanOrEqual(840);
 
     // 2) 主站前端框（imp-admin-demo -> imp-vendor-demo）垂直 18u 一步直连；imp-vendor-demo -> imp-vendor-api-demo 跨泳道平滑右指
@@ -1253,5 +1253,77 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(longSubEntryFrame.headerRect.h).toBeGreaterThan(24);
     expect(longSubCard.rect.y).toBeGreaterThanOrEqual(longSubEntryFrame.headerRect.bottom + 8);
     assertNoCardOverlapsAndNoBusCrossings(longSubLayout);
+
+    // 4) 仅含 Worker 子域壳 + 内网服务（无第 2 泳道公网框）：Worker 子域被归入第 3 泳道后，网关兜底焦点仍准确覆盖全部后台服务
+    const subWorkerProfiles = ['worker-sub', 'internal-svc'];
+    const subWorkerGraph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:worker-sub', rawId: 'worker-sub', name: 'worker-sub', kind: 'service', role: 'worker', roleSource: 'declared', subdomain: 'wsub' },
+        { id: 'service:internal-svc', rawId: 'internal-svc', name: 'internal-svc', kind: 'service', role: 'api', roleSource: 'declared' },
+      ],
+      edges: [],
+      layers: [subWorkerProfiles],
+      sites: [
+        { id: 'sub:wsub', kind: 'subdomain', subdomain: 'wsub', shellId: 'worker-sub', shellSource: 'declared', members: [], conflicts: [] },
+      ],
+    };
+    const subWorkerTopo = parseTopology(subWorkerProfiles, subWorkerGraph, infra, 'https://w.example.com');
+    expect(computeFocusRelation(subWorkerTopo, 'entry', 'worker-sub')).toBe('downstream');
+    expect(computeFocusRelation(subWorkerTopo, 'entry', 'internal-svc')).toBe('downstream');
+    expect(computeFocusRelation(subWorkerTopo, 'internal-svc', 'entry')).toBe('upstream');
+
+    // 5) 第 3 泳道同时存在 4 条跨框右侧通道调用与数据主干时：第 4 条跨框竖槽与数据主干 X 严格分离不共线
+    const fourCallProfiles = ['web-a', 'api-1', 'api-2', 'api-3', 'api-4', 'job-target'];
+    const fourCallGraph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:web-a', rawId: 'web-a', name: 'web-a', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:api-1', rawId: 'api-1', name: 'api-1', kind: 'service', role: 'api', roleSource: 'declared', pathPrefixes: ['/a1/'] },
+        { id: 'service:api-2', rawId: 'api-2', name: 'api-2', kind: 'service', role: 'api', roleSource: 'declared', pathPrefixes: ['/a2/'] },
+        { id: 'service:api-3', rawId: 'api-3', name: 'api-3', kind: 'service', role: 'api', roleSource: 'declared', pathPrefixes: ['/a3/'] },
+        { id: 'service:api-4', rawId: 'api-4', name: 'api-4', kind: 'service', role: 'api', roleSource: 'declared', pathPrefixes: ['/a4/'] },
+        { id: 'service:job-target', rawId: 'job-target', name: 'job-target', kind: 'service', role: 'worker', roleSource: 'declared' },
+        { id: 'infra:mongodb', rawId: 'mongodb', name: 'MongoDB 8', kind: 'infra', dockerImage: 'mongo:8.0' },
+      ],
+      edges: [
+        { from: 'service:api-1', to: 'service:job-target', envKeys: ['J'], dependsOn: false },
+        { from: 'service:api-2', to: 'service:job-target', envKeys: ['J'], dependsOn: false },
+        { from: 'service:api-3', to: 'service:job-target', envKeys: ['J'], dependsOn: false },
+        { from: 'service:api-4', to: 'service:job-target', envKeys: ['J'], dependsOn: false },
+        { from: 'service:api-1', to: 'infra:mongodb', envKeys: ['DB'], dependsOn: true },
+      ],
+      layers: [fourCallProfiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'web-a',
+          shellSource: 'declared',
+          members: [
+            { id: 'api-1', prefixes: ['/a1/'] },
+            { id: 'api-2', prefixes: ['/a2/'] },
+            { id: 'api-3', prefixes: ['/a3/'] },
+            { id: 'api-4', prefixes: ['/a4/'] },
+          ],
+          conflicts: [],
+        },
+      ],
+    };
+    const fourCallTopo = parseTopology(fourCallProfiles, fourCallGraph, infra, 'https://fc.example.com');
+    const fourCallLayout = layoutDirectedArchitecture(fourCallTopo, {
+      availWidthUnits: 1020,
+      collapsedClusters: new Set(['backend:site:main']),
+    });
+    // 同时检验折叠态「展开 (4)」按钮宽度纳入标题折行预算后零遮挡
+    const collapsedBackendFrame = fourCallLayout.clusterFrames.find((f) => f.id === 'backend:site:main')!;
+    expect(collapsedBackendFrame.collapsedRect!.y).toBeGreaterThanOrEqual(
+      collapsedBackendFrame.headerRect.bottom + 8,
+    );
+    const expandedFourCall = layoutDirectedArchitecture(fourCallTopo, { availWidthUnits: 1020 });
+    const fourthInterCall = expandedFourCall.buses.find((b) => b.key === 'cross-call-api-4->job-target')!;
+    const dataFeeder = expandedFourCall.buses.find((b) => b.key === 'data-feeder-site:main')!;
+    const fourthVerticalX = fourthInterCall.segments.find((s) => s.x1 === s.x2)!.x1;
+    const dataRailVerticalX = dataFeeder.segments[dataFeeder.segments.length - 1].x2;
+    expect(fourthVerticalX).toBeLessThan(dataRailVerticalX - 6);
+    assertNoCardOverlapsAndNoBusCrossings(expandedFourCall);
   });
 });

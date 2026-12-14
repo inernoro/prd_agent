@@ -555,16 +555,18 @@ export function parseTopology(
   const conflictsOf = (pid: string): string[] =>
     orderedSites.flatMap((site) => site.conflicts.filter((c) => c.ids.includes(pid)).map((c) => c.prefix));
 
-  const hasPublicSite = siteGroups.some((g) => Boolean(g.shell) || g.members.length > 0);
+  const publicEntryServiceIds = new Set<string>();
+  for (const s of stackedSites) {
+    if (s.shell) publicEntryServiceIds.add(s.shell);
+    for (const m of s.members) publicEntryServiceIds.add(m.id);
+  }
+  for (const it of subsiteServices) publicEntryServiceIds.add(it.id);
 
   const neighborsOf = (target: string): Set<string> => {
     const related = new Set<string>([target]);
     if (target === 'entry') {
-      if (hasPublicSite) {
-        for (const g of siteGroups) {
-          if (g.shell) related.add(g.shell);
-          for (const m of g.members) related.add(m.id);
-        }
+      if (publicEntryServiceIds.size > 0) {
+        for (const sid of publicEntryServiceIds) related.add(sid);
       } else {
         for (const c of clusters) {
           for (const sid of c.allServiceIds) related.add(sid);
@@ -572,10 +574,8 @@ export function parseTopology(
       }
       return related;
     }
-    if (hasPublicSite) {
-      for (const g of siteGroups) {
-        if (g.shell === target || g.members.some((m) => m.id === target)) related.add('entry');
-      }
+    if (publicEntryServiceIds.size > 0) {
+      if (publicEntryServiceIds.has(target)) related.add('entry');
     } else if (clusters.some((c) => c.allServiceIds.includes(target))) {
       related.add('entry');
     }
@@ -1443,7 +1443,7 @@ export function layoutDirectedArchitecture(
     const LANE_PAD_X = 12;
     const LANE_GAP_12 = 28;
     const LANE_GAP_23 = 30;
-    const LANE_GAP_DATA = 40;
+    const LANE_GAP_DATA = 46;
     const FRAME_STACK_GAP_Y = 12;
     const LANE_CARD_GAP_Y = 10;
     const LANE_CONNECTED_CARD_GAP_Y = 19;
@@ -1746,7 +1746,13 @@ export function layoutDirectedArchitecture(
     const minDataHdrW =
       estimateTextUnits(leftTitle, 14.2) + (hiddenUnrefCount > 0 ? 96 : 0) + 28;
     const lane4W = Math.min(324, Math.max(284, G.isoZoneMinW + 22, minDataHdrW));
-    const dataBtnW = hiddenUnrefCount > 0 ? 96 : 0;
+    const dataBtnLabel =
+      hiddenUnrefCount > 0
+        ? expandUnref
+          ? `收起 (${hiddenUnrefCount})`
+          : `+${hiddenUnrefCount} 未引用`
+        : '';
+    const dataBtnW = dataBtnLabel ? estimateTextUnits(dataBtnLabel, 13.8) + 28 : 0;
     const dataTitleAvailW = Math.max(84, lane4W - 24 - (dataBtnW > 0 ? dataBtnW + 8 : 0));
     const dataHdrExtraLines = Math.max(
       0,
@@ -1831,9 +1837,17 @@ export function layoutDirectedArchitecture(
     ) => {
       const colW = laneWidth - LANE_FRAME_PAD_L - padR;
       const items = specs.map((sp, idx) => {
+        const collapseBtnText = sp.collapsible
+          ? sp.collapsed
+            ? `展开 (${sp.totalCount})`
+            : '压缩'
+          : '';
+        const collapseBtnW = collapseBtnText
+          ? estimateTextUnits(collapseBtnText, 13.8) + 30
+          : 0;
         const rightControlsW =
           (sp.entryLink ? estimateTextUnits(sp.entryLink.name, 13.8) + 34 : 0) +
-          (sp.collapsible ? 72 : 0);
+          collapseBtnW;
         const titleAvailW = Math.max(
           72,
           laneWidth - 24 - (rightControlsW > 0 ? rightControlsW + 8 : 0),
@@ -2468,7 +2482,7 @@ export function layoutDirectedArchitecture(
         } else {
           const laneRight = t.lane === 3 ? lane3X + lane3W : lane2X + lane2W;
           const slot = t.lane === 3 ? interLane3Slot++ : interLane2Slot++;
-          const gx = laneRight + 9 + (slot % 4) * 5;
+          const gx = laneRight + 8 + (slot % 4) * 4;
           const sy = resolveRightPortY(t.fromKey, `same-out:${t.key}`, t.fromRect, 7);
           const ty = resolveRightPortY(t.toKey, `same-in:${t.key}`, t.toRect, 7);
           pts = [
