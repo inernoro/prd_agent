@@ -1,3 +1,14 @@
 {
-  "versions": []
+ "design": "DSN-245322C6",
+ "path": "design/cds-design-board",
+ "note": "版本登记由程序写入（version-diff.mjs --register）。commit 是发布时的来源提交；tag 只在本地，供 git 计算差异。",
+ "versions": [
+  {
+   "version": 1,
+   "commit": "17efa01343a269f0b94448eeb9909b4810d628a9",
+   "tag": "design/DSN-245322C6/v1",
+   "committedAt": "2026-12-14T18:01:18+08:00",
+   "subject": "docs(cds): 发布设计稿 V1 自由画板与设计稿同库混排及国际开放标准导出"
+  }
+ ]
 }
