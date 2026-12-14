@@ -1,10 +1,10 @@
-/* CDS 设计自由画板（类 FigJam 多 HTML 2D 画布）数据结构、高保真独立沙箱 HTML 模板与国际开放标准转换器
- * 对齐标准：
+/* CDS 设计自由画板（类 FigJam 多 HTML 2D 画布）共享契约、高保真沙箱画面模板与国际开放标准转换器
+ * 对齐开放标准：
  * 1. JSON Canvas Spec 1.0 (https://jsoncanvas.org) — 空间节点 (x, y, width, height) 与 file 引用
- * 2. Claude Design Portable .dc.html — 单文件自包含多画框离线可交互 HTML 包
+ * 2. Claude Design Portable .dc.html — 单文件自包含多画框离线可交互 HTML 包（双向无损导入导出）
  * 3. W3C Design Tokens Community Group (DTCG 2025.10) — $type / $value 标准设计令牌导出
  */
-import type { DesignModuleRef } from '../../../../src/shared/design-workspace';
+import type { DesignEntry, DesignModuleRef as DesignScope } from '../../../../src/shared/design-workspace';
 
 export type DesignBoardTemplateKind =
   | 'mob-1a'
@@ -18,6 +18,20 @@ export type DesignBoardTemplateKind =
   | 'cds-table'
   | 'cds-lanes';
 
+export interface DesignBoardFrameVote {
+  actorId: string;
+  label: string;
+  votedAt: string;
+}
+
+export interface DesignBoardFrameComment {
+  id: string;
+  actorId: string;
+  label: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface DesignBoardFrame {
   id: string;
   code: string;
@@ -28,8 +42,53 @@ export interface DesignBoardFrame {
   width: number;
   height: number;
   template?: DesignBoardTemplateKind;
+  /** 独立 HTML 源码（在 <iframe sandbox="allow-scripts"> 中硬隔离渲染） */
   html?: string;
+  /** 列表摘要投影省去大体积 HTML 时的字节数与省略标记 */
+  htmlBytes?: number;
   htmlOmitted?: boolean;
+  /** 画框级赞同投票（轻量选型拍板） */
+  votes?: DesignBoardFrameVote[];
+  /** 画框级一句话评审简评 */
+  comments?: DesignBoardFrameComment[];
+}
+
+export type DesignBoardNoteColor = 'neutral' | 'violet' | 'amber' | 'emerald';
+
+export interface DesignBoardNote {
+  id: string;
+  title: string;
+  /** Claude Design 风格结构化三段：定义 / 做法 / 代价 */
+  definition?: string;
+  approach?: string;
+  tradeoff?: string;
+  /** 自由补充文本 */
+  text?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color?: DesignBoardNoteColor;
+  /** 可选绑定画框 ID，自动排布时跟随在画框正上方 */
+  linkedFrameId?: string;
+}
+
+export interface DesignBoardEdge {
+  id: string;
+  fromNode: string;
+  toNode: string;
+  label?: string;
+}
+
+export interface DesignBoardShareRecord {
+  id: string;
+  tokenHash: string;
+  tokenPrefix: string;
+  label?: string;
+  createdAt: string;
+  expiresAt: string;
+  createdBy: { id: string; label: string };
+  revokedAt?: string;
 }
 
 export type DesignBoardLayoutMode = 'row' | 'grid' | 'freeform';
@@ -38,7 +97,7 @@ export interface DesignBoardEntry {
   id: string;
   projectId: string;
   title: string;
-  scope?: DesignModuleRef;
+  scope?: DesignScope;
   group?: string;
   createdAt: string;
   updatedAt: string;
@@ -47,6 +106,16 @@ export interface DesignBoardEntry {
   deviceHint: string;
   referencedByDesignId?: string;
   referencedByDesignIds?: string[];
+  /** 拍板选定的胜出画框 ID */
+  winnerFrameId?: string;
+  /** 已一键转入正式待出稿需求的 designKey */
+  promotedDesignKey?: string;
+  /** JSON Canvas 1.0 text 方案说明便签节点 */
+  notes?: DesignBoardNote[];
+  /** JSON Canvas 1.0 edges 流程箭头连线 */
+  edges?: DesignBoardEdge[];
+  /** 免登录只读签名分享令牌记录（已脱敏） */
+  shares?: DesignBoardShareRecord[];
   frames: DesignBoardFrame[];
 }
 
@@ -68,32 +137,282 @@ export interface JsonCanvasFileNode {
     boardId: string;
     code: string;
     sandbox: string;
+    winner?: boolean;
+    voteCount?: number;
   };
 }
 
-export interface JsonCanvasDocument {
-  nodes: JsonCanvasFileNode[];
-  edges: Array<{ id: string; fromNode: string; toNode: string; label?: string }>;
+export interface JsonCanvasTextNode {
+  id: string;
+  type: 'text';
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color?: string;
+  x_cds?: {
+    boardId: string;
+    noteColor?: DesignBoardNoteColor;
+    linkedFrameId?: string;
+    title?: string;
+    definition?: string;
+    approach?: string;
+    tradeoff?: string;
+  };
 }
 
-export function toJsonCanvasDocument(board: DesignBoardEntry): JsonCanvasDocument {
+export type JsonCanvasNode = JsonCanvasFileNode | JsonCanvasTextNode;
+
+export interface JsonCanvasEdge {
+  id: string;
+  fromNode: string;
+  toNode: string;
+  fromSide?: 'top' | 'right' | 'bottom' | 'left';
+  toSide?: 'top' | 'right' | 'bottom' | 'left';
+  label?: string;
+}
+
+export interface JsonCanvasDocument {
+  nodes: JsonCanvasNode[];
+  edges: JsonCanvasEdge[];
+}
+
+export function formatBoardNoteMarkdown(note: DesignBoardNote): string {
+  const lines: string[] = [];
+  if (note.title.trim()) lines.push(`### ${note.title.trim()}`);
+  if (note.definition?.trim()) lines.push(`- 定义：${note.definition.trim()}`);
+  if (note.approach?.trim()) lines.push(`- 做法：${note.approach.trim()}`);
+  if (note.tradeoff?.trim()) lines.push(`- 代价：${note.tradeoff.trim()}`);
+  if (note.text?.trim()) lines.push(note.text.trim());
+  return lines.join('\n');
+}
+
+export function parseBoardNoteMarkdown(
+  rawText: string,
+  fallbackTitle = '方案说明便签',
+): Pick<DesignBoardNote, 'title' | 'definition' | 'approach' | 'tradeoff' | 'text'> {
+  const lines = String(rawText ?? '')
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+  let title = fallbackTitle;
+  let definition: string | undefined;
+  let approach: string | undefined;
+  let tradeoff: string | undefined;
+  const freeLines: string[] = [];
+
+  for (const line of lines) {
+    const heading = /^#{1,4}\s+(.+)$/.exec(line);
+    if (heading) {
+      title = heading[1].trim();
+      continue;
+    }
+    const defMatch = /^[-*]\s*定义[:：]\s*(.+)$/.exec(line);
+    if (defMatch) {
+      definition = defMatch[1].trim();
+      continue;
+    }
+    const appMatch = /^[-*]\s*(?:做法|怎么做的)[:：]\s*(.+)$/.exec(line);
+    if (appMatch) {
+      approach = appMatch[1].trim();
+      continue;
+    }
+    const trdMatch = /^[-*]\s*(?:代价|它的代价是什么)[:：]\s*(.+)$/.exec(line);
+    if (trdMatch) {
+      tradeoff = trdMatch[1].trim();
+      continue;
+    }
+    freeLines.push(line);
+  }
+
   return {
-    nodes: board.frames.map(frame => ({
-      id: frame.id,
-      type: 'file',
-      file: `frames/${frame.file}`,
-      label: `${frame.code} · ${frame.title}`,
-      x: Math.round(frame.x),
-      y: Math.round(frame.y),
-      width: Math.round(frame.width),
-      height: Math.round(frame.height),
-      x_cds: {
-        boardId: board.id,
-        code: frame.code,
-        sandbox: 'allow-scripts',
-      },
-    })),
-    edges: [],
+    title,
+    ...(definition ? { definition } : {}),
+    ...(approach ? { approach } : {}),
+    ...(tradeoff ? { tradeoff } : {}),
+    ...(freeLines.length ? { text: freeLines.join('\n') } : {}),
+  };
+}
+
+const NOTE_COLOR_TO_CANVAS: Record<DesignBoardNoteColor, string> = {
+  neutral: '1',
+  amber: '3',
+  emerald: '4',
+  violet: '6',
+};
+
+export function toJsonCanvasDocument(board: DesignBoardEntry): JsonCanvasDocument {
+  const fileNodes: JsonCanvasFileNode[] = board.frames.map(frame => ({
+    id: frame.id,
+    type: 'file',
+    file: `frames/${frame.file}`,
+    label: `${frame.code} · ${frame.title}`,
+    x: Math.round(frame.x),
+    y: Math.round(frame.y),
+    width: Math.round(frame.width),
+    height: Math.round(frame.height),
+    x_cds: {
+      boardId: board.id,
+      code: frame.code,
+      sandbox: 'allow-scripts',
+      ...(board.winnerFrameId === frame.id ? { winner: true } : {}),
+      ...(frame.votes?.length ? { voteCount: frame.votes.length } : {}),
+    },
+  }));
+
+  const textNodes: JsonCanvasTextNode[] = (board.notes ?? []).map(note => ({
+    id: note.id,
+    type: 'text',
+    text: formatBoardNoteMarkdown(note),
+    x: Math.round(note.x),
+    y: Math.round(note.y),
+    width: Math.round(note.width),
+    height: Math.round(note.height),
+    ...(note.color ? { color: NOTE_COLOR_TO_CANVAS[note.color] } : {}),
+    x_cds: {
+      boardId: board.id,
+      ...(note.color ? { noteColor: note.color } : {}),
+      ...(note.linkedFrameId ? { linkedFrameId: note.linkedFrameId } : {}),
+      title: note.title,
+      ...(note.definition ? { definition: note.definition } : {}),
+      ...(note.approach ? { approach: note.approach } : {}),
+      ...(note.tradeoff ? { tradeoff: note.tradeoff } : {}),
+    },
+  }));
+
+  const edges: JsonCanvasEdge[] = (board.edges ?? []).map(edge => ({
+    id: edge.id,
+    fromNode: edge.fromNode,
+    toNode: edge.toNode,
+    fromSide: 'right',
+    toSide: 'left',
+    ...(edge.label ? { label: edge.label } : {}),
+  }));
+
+  return {
+    nodes: [...fileNodes, ...textNodes],
+    edges,
+  };
+}
+
+export function applyJsonCanvasDocument(
+  board: DesignBoardEntry,
+  canvas: Partial<JsonCanvasDocument>,
+): DesignBoardEntry {
+  const nodes = Array.isArray(canvas.nodes) ? canvas.nodes : [];
+  const rawEdges = Array.isArray(canvas.edges) ? canvas.edges : undefined;
+  if (!nodes.length && !rawEdges) return board;
+
+  const byId = new Map(board.frames.map(frame => [frame.id, frame]));
+  const byFile = new Map(board.frames.map(frame => [`frames/${frame.file}`, frame]));
+  const notesById = new Map((board.notes ?? []).map(note => [note.id, note]));
+
+  const nextFrames: DesignBoardFrame[] = [];
+  const nextNotes: DesignBoardNote[] = [];
+  const usedFrameIds = new Set<string>();
+  let detectedWinnerId = board.winnerFrameId;
+  let hasTextNodes = false;
+
+  nodes.forEach((rawNode, idx) => {
+    if (!rawNode || typeof rawNode !== 'object') return;
+    if ((rawNode as JsonCanvasTextNode).type === 'text') {
+      hasTextNodes = true;
+      const tNode = rawNode as JsonCanvasTextNode;
+      const noteId =
+        typeof tNode.id === 'string' && tNode.id.trim() ? tNode.id.trim() : `note-${idx + 1}`;
+      const existingNote = notesById.get(noteId);
+      const parsedMd = parseBoardNoteMarkdown(
+        typeof tNode.text === 'string' ? tNode.text : '',
+        tNode.x_cds?.title || existingNote?.title || `说明便签 ${nextNotes.length + 1}`,
+      );
+      const rawColor = tNode.x_cds?.noteColor;
+      const color: DesignBoardNoteColor =
+        rawColor === 'violet' || rawColor === 'amber' || rawColor === 'emerald' || rawColor === 'neutral'
+          ? rawColor
+          : existingNote?.color ?? 'neutral';
+      nextNotes.push({
+        id: noteId,
+        title: tNode.x_cds?.title || parsedMd.title,
+        definition: tNode.x_cds?.definition ?? parsedMd.definition ?? existingNote?.definition,
+        approach: tNode.x_cds?.approach ?? parsedMd.approach ?? existingNote?.approach,
+        tradeoff: tNode.x_cds?.tradeoff ?? parsedMd.tradeoff ?? existingNote?.tradeoff,
+        text: parsedMd.text ?? existingNote?.text,
+        x: Number.isFinite(tNode.x) ? Math.round(tNode.x) : existingNote?.x ?? 40,
+        y: Number.isFinite(tNode.y) ? Math.round(tNode.y) : existingNote?.y ?? -160,
+        width: Number.isFinite(tNode.width)
+          ? Math.min(1200, Math.max(180, Math.round(tNode.width)))
+          : existingNote?.width ?? 375,
+        height: Number.isFinite(tNode.height)
+          ? Math.min(900, Math.max(96, Math.round(tNode.height)))
+          : existingNote?.height ?? 148,
+        color,
+        ...(tNode.x_cds?.linkedFrameId || existingNote?.linkedFrameId
+          ? { linkedFrameId: tNode.x_cds?.linkedFrameId ?? existingNote?.linkedFrameId }
+          : {}),
+      });
+      return;
+    }
+
+    const node = rawNode as JsonCanvasFileNode;
+    const rawId = typeof node.id === 'string' && node.id.trim() ? node.id.trim() : `frame-${idx + 1}`;
+    const rawFile = typeof node.file === 'string' ? node.file.trim() : '';
+    const existing = byId.get(rawId) ?? (rawFile ? byFile.get(rawFile) : undefined);
+    const code =
+      (typeof node.x_cds?.code === 'string' && node.x_cds.code.trim()) ||
+      existing?.code ||
+      `1${String.fromCharCode(97 + (nextFrames.length % 26))}`;
+    const labelText = typeof node.label === 'string' ? node.label.trim() : '';
+    const cleanedTitle = labelText.includes('·')
+      ? labelText.split('·').slice(1).join('·').trim()
+      : labelText || existing?.title || `画面 ${nextFrames.length + 1}`;
+    const fileBase = rawFile ? rawFile.replace(/^frames\//, '') : existing?.file || `${code}.html`;
+    const x = Number.isFinite(node.x) ? Math.round(node.x) : existing?.x ?? 40 + nextFrames.length * 420;
+    const y = Number.isFinite(node.y) ? Math.round(node.y) : existing?.y ?? 28;
+    const width = Number.isFinite(node.width)
+      ? Math.min(2560, Math.max(220, Math.round(node.width)))
+      : existing?.width ?? 375;
+    const height = Number.isFinite(node.height)
+      ? Math.min(2400, Math.max(220, Math.round(node.height)))
+      : existing?.height ?? 660;
+
+    const frameId = existing?.id ?? rawId;
+    if (node.x_cds?.winner === true) detectedWinnerId = frameId;
+    usedFrameIds.add(frameId);
+    nextFrames.push({
+      ...existing,
+      id: frameId,
+      code,
+      title: cleanedTitle,
+      file: fileBase,
+      x,
+      y,
+      width,
+      height,
+    });
+  });
+
+  for (const leftover of board.frames) {
+    if (!usedFrameIds.has(leftover.id)) nextFrames.push(leftover);
+  }
+
+  const nextEdges: DesignBoardEdge[] | undefined = rawEdges
+    ? rawEdges
+        .filter(e => e && typeof e.fromNode === 'string' && typeof e.toNode === 'string')
+        .map((e, index) => ({
+          id: typeof e.id === 'string' && e.id.trim() ? e.id.trim() : `edge-${index + 1}`,
+          fromNode: e.fromNode.trim(),
+          toNode: e.toNode.trim(),
+          ...(typeof e.label === 'string' && e.label.trim() ? { label: e.label.trim() } : {}),
+        }))
+    : board.edges;
+
+  return {
+    ...board,
+    frames: nodes.length ? nextFrames : board.frames,
+    ...(hasTextNodes ? { notes: nextNotes } : {}),
+    ...(nextEdges !== undefined ? { edges: nextEdges } : {}),
+    ...(detectedWinnerId ? { winnerFrameId: detectedWinnerId } : {}),
   };
 }
 
@@ -120,12 +439,61 @@ export function buildW3cDesignTokensJson(board: DesignBoardEntry): Record<string
   };
 }
 
-function escapeHtml(raw: string): string {
+function escapeHtmlAttr(raw: string): string {
   return raw
     .replace(/&/g, '&amp;')
     .replace(/"/g, '&quot;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+function unescapeHtmlAttr(raw: string): string {
+  return raw
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function encodeBase64Utf8(text: string): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(text, 'utf8').toString('base64');
+  }
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function decodeBase64Utf8(b64: string): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(b64, 'base64').toString('utf8');
+  }
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder('utf8').decode(bytes);
+}
+
+export function buildDefaultFrameHtml(frame: Pick<DesignBoardFrame, 'code' | 'title' | 'file' | 'width' | 'height'>): string {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)}</title>
+</head>
+<body style="margin:0;padding:18px;background:#ffffff;color:#0f172a;font:14px/1.5 Inter,system-ui,sans-serif;">
+  <header style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+    <strong>${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)}</strong>
+    <code style="font-size:12px;color:#6d28d9;">${Math.round(frame.width)}x${Math.round(frame.height)}</code>
+  </header>
+  <div style="padding:14px;border-radius:10px;background:#f7f8fb;border:1px solid rgba(15,23,42,0.12);">
+    <p style="margin:0;color:#334155;">便携画框文件：${escapeHtmlAttr(frame.file)}</p>
+  </div>
+</body>
+</html>`;
 }
 
 const FRAME_BASE_CSS = `
@@ -152,13 +520,9 @@ function ping(msg){
 `;
 
 function wrapStandaloneDoc(title: string, extraCss: string, bodyHtml: string, extraJs = ''): string {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${escapeHtml(title)}</title><style>${FRAME_BASE_CSS}${extraCss}</style></head><body>${bodyHtml}<div id="toast" class="toast" role="status"></div><script>${FRAME_TOAST_JS}${extraJs}</script></body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${escapeHtmlAttr(title)}</title><style>${FRAME_BASE_CSS}${extraCss}</style></head><body>${bodyHtml}<div id="toast" class="toast" role="status"></div><script>${FRAME_TOAST_JS}${extraJs}</script></body></html>`;
 }
 
-/**
- * 为画框返回完整可独立运行于 <iframe sandbox="allow-scripts" srcdoc="..."> 的 HTML 文档。
- * 若用户导入了真实完整 HTML 文档则原样返回；否则按模板生成 1:1 高保真可交互应用界面。
- */
 export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
   const custom = frame.html?.trim();
   if (custom) {
@@ -172,7 +536,11 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
     );
   }
 
-  const kind = frame.template ?? 'cds-tree';
+  if (!frame.template) {
+    return buildDefaultFrameHtml(frame);
+  }
+
+  const kind = frame.template;
 
   if (kind === 'mob-1a') {
     const apps: Array<[string, string, string]> = [
@@ -609,8 +977,8 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
       `body{background:#111622;color:#f1f5f9}table{width:100%;border-collapse:collapse;font-size:12px}th,td{padding:10px 8px;text-align:left;border-bottom:1px solid rgba(255,255,255,0.08)}th{color:#94a3b8;font-weight:600}`,
       `<div class="shell">
         <div class="row" style="padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.1)">
-          <span style="font-size:13px;font-weight:700">${escapeHtml(frame.code)} · ${escapeHtml(frame.title)}</span>
-          <span class="mono" style="font-size:12px;color:#c4b5fd">${escapeHtml(frame.file)}</span>
+          <span style="font-size:13px;font-weight:700">${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)}</span>
+          <span class="mono" style="font-size:12px;color:#c4b5fd">${escapeHtmlAttr(frame.file)}</span>
         </div>
         <table>
           <thead><tr><th>分支</th><th>运行 SHA</th><th>容器</th><th>状态</th></tr></thead>
@@ -634,8 +1002,8 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
       `body{background:#111622;color:#f1f5f9}.lane{border-radius:11px;padding:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);display:flex;flex-direction:column;gap:8px}`,
       `<div class="shell">
         <div class="row" style="padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.1)">
-          <span style="font-size:13px;font-weight:700">${escapeHtml(frame.code)} · ${escapeHtml(frame.title)}</span>
-          <span class="mono" style="font-size:12px;color:#c4b5fd">${escapeHtml(frame.file)}</span>
+          <span style="font-size:13px;font-weight:700">${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)}</span>
+          <span class="mono" style="font-size:12px;color:#c4b5fd">${escapeHtmlAttr(frame.file)}</span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;flex:1;align-items:stretch;padding:4px 0">
           <div class="lane"><div style="font-size:11.5px;color:#fcd34d;font-weight:700">构建部署中 · 1</div><div style="border-radius:8px;padding:9px;background:#1a2030;font-size:11.5px">chore/token-sync<div class="mono" style="color:#94a3b8;margin-top:4px">镜像打包 42s</div></div></div>
@@ -655,8 +1023,8 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
     `body{background:#111622;color:#f1f5f9}`,
     `<div class="shell">
       <div class="row" style="padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.1)">
-        <span style="font-size:13px;font-weight:700">${escapeHtml(frame.code)} · ${escapeHtml(frame.title)}</span>
-        <span class="mono" style="font-size:12px;color:#c4b5fd">${escapeHtml(frame.file)}</span>
+        <span style="font-size:13px;font-weight:700">${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)}</span>
+        <span class="mono" style="font-size:12px;color:#c4b5fd">${escapeHtmlAttr(frame.file)}</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px;margin:auto 0;padding:8px 0">
         <div class="row" style="border-radius:12px;padding:13px;background:rgba(16,185,129,0.12);border:1px solid rgba(52,211,153,0.32);font-size:12.5px">
@@ -680,17 +1048,67 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
   );
 }
 
-export function toPortableDcHtml(board: DesignBoardEntry): string {
-  const manifestJson = JSON.stringify(toJsonCanvasDocument(board), null, 2).replace(/<\//g, '<\\/');
-  const framesHtml = board.frames
+export function toPortableDcHtml(
+  board: DesignBoardEntry,
+  options?: { singleFrameSelector?: string; readOnlyShare?: boolean; expiresAt?: string },
+): string {
+  const selector = options?.singleFrameSelector?.trim().toLowerCase();
+  const targetFrames = selector
+    ? board.frames.filter(
+        f => f.id.toLowerCase() === selector || f.code.toLowerCase() === selector || f.file.toLowerCase() === selector,
+      )
+    : board.frames;
+  const effectiveFrames = targetFrames.length ? targetFrames : board.frames;
+
+  if (selector && effectiveFrames.length === 1 && !options?.readOnlyShare) {
+    return effectiveFrames[0].html?.trim()
+      ? effectiveFrames[0].html
+      : resolveBoardFrameSrcDoc(effectiveFrames[0]);
+  }
+
+  const scopedBoard: DesignBoardEntry = { ...board, frames: effectiveFrames };
+  const manifestJson = JSON.stringify(toJsonCanvasDocument(scopedBoard), null, 2).replace(/<\//g, '<\\/');
+  const notesHtml = (board.notes ?? [])
+    .map(note => {
+      const rows = [
+        note.definition ? `<div><strong style="color:#6d28d9">定义：</strong>${escapeHtmlAttr(note.definition)}</div>` : '',
+        note.approach ? `<div><strong style="color:#0f766e">做法：</strong>${escapeHtmlAttr(note.approach)}</div>` : '',
+        note.tradeoff ? `<div><strong style="color:#b45309">代价：</strong>${escapeHtmlAttr(note.tradeoff)}</div>` : '',
+        note.text ? `<div>${escapeHtmlAttr(note.text)}</div>` : '',
+      ]
+        .filter(Boolean)
+        .join('');
+      return `    <aside data-note-id="${escapeHtmlAttr(note.id)}" style="position:absolute;left:${Math.round(note.x)}px;top:${Math.round(note.y)}px;width:${Math.round(note.width)}px;padding:12px 14px;border-radius:14px;background:#ffffff;border:1px solid rgba(109,40,217,0.22);box-shadow:0 8px 22px rgba(15,23,42,0.06);font-size:12px;line-height:1.5;color:#1e293b;">
+      <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:#0f172a;">${escapeHtmlAttr(note.title)}</div>
+      <div style="display:flex;flex-direction:column;gap:4px;">${rows}</div>
+    </aside>`;
+    })
+    .join('\n');
+
+  const framesHtml = effectiveFrames
     .map(frame => {
-      const srcDoc = escapeHtml(resolveBoardFrameSrcDoc(frame));
-      return `    <section data-artboard-id="${escapeHtml(frame.code)}" data-frame-id="${escapeHtml(frame.id)}" data-file="${escapeHtml(frame.file)}" data-title="${escapeHtml(frame.title)}" data-x="${Math.round(frame.x)}" data-y="${Math.round(frame.y)}" data-width="${Math.round(frame.width)}" data-height="${Math.round(frame.height)}" style="width:${Math.round(frame.width)}px;flex:none;">
-      <header style="font:600 13px/1.4 Inter,system-ui,sans-serif;margin-bottom:8px;color:#5b21b6;">${escapeHtml(frame.code)} · ${escapeHtml(frame.title)} (${Math.round(frame.width)}x${Math.round(frame.height)})</header>
-      <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="${escapeHtml(frame.title)}" srcdoc="${srcDoc}" style="display:block;width:${Math.round(frame.width)}px;height:${Math.round(frame.height)}px;border-radius:16px;border:1px solid rgba(15,23,42,0.16);background:#111319;"></iframe>
+      const htmlBody = resolveBoardFrameSrcDoc(frame);
+      const encodedPayload = encodeBase64Utf8(htmlBody);
+      const srcDocAttr = escapeHtmlAttr(htmlBody);
+      const isWinner = board.winnerFrameId === frame.id;
+      const voteBadge = frame.votes?.length ? ` · 赞同 ${frame.votes.length}` : '';
+      const winnerBadge = isWinner
+        ? `<span style="margin-left:6px;padding:1px 7px;border-radius:99px;background:#059669;color:#fff;font-size:11px;">已拍板方案</span>`
+        : '';
+      return `    <section data-artboard-id="${escapeHtmlAttr(frame.code)}" data-frame-id="${escapeHtmlAttr(frame.id)}" data-file="${escapeHtmlAttr(frame.file)}" data-title="${escapeHtmlAttr(frame.title)}" data-x="${Math.round(frame.x)}" data-y="${Math.round(frame.y)}" data-width="${Math.round(frame.width)}" data-height="${Math.round(frame.height)}"${frame.template ? ` data-template="${escapeHtmlAttr(frame.template)}"` : ''} style="position:absolute;left:${Math.round(frame.x)}px;top:${Math.round(frame.y)}px;width:${Math.round(frame.width)}px;">
+      <header style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;margin-bottom:8px;border-radius:10px;background:rgba(255,255,255,0.92);border:1px solid ${isWinner ? '#059669' : 'rgba(15,23,42,0.12)'};font:600 12.5px/1.4 Inter,system-ui,sans-serif;color:#1e293b;">
+        <span><strong style="color:#6d28d9">${escapeHtmlAttr(frame.code)}</strong> · ${escapeHtmlAttr(frame.title)}${winnerBadge}</span>
+        <span style="font-size:11.5px;color:#475569;">${Math.round(frame.width)}x${Math.round(frame.height)}${escapeHtmlAttr(voteBadge)}</span>
+      </header>
+      <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="${escapeHtmlAttr(frame.title)}" srcdoc="${srcDocAttr}" style="width:${Math.round(frame.width)}px;height:${Math.round(frame.height)}px;border-radius:16px;border:${isWinner ? '2px solid #059669' : '1px solid rgba(15,23,42,0.16)'};background:#111319;display:block;box-shadow:0 16px 36px rgba(15,23,42,0.14);"></iframe>
+      <script type="text/plain" data-cds-frame-b64="${escapeHtmlAttr(frame.id)}">${encodedPayload}</script>
     </section>`;
     })
     .join('\n');
+
+  const shareBanner = options?.readOnlyShare
+    ? `<span style="padding:3px 9px;border-radius:99px;background:rgba(109,40,217,0.12);color:#5b21b6;font-size:12px;font-weight:600;">免登录只读分享视图${options.expiresAt ? ` · 有效期至 ${escapeHtmlAttr(options.expiresAt.slice(0, 16).replace('T', ' '))}` : ''}</span>`
+    : `<span style="padding:3px 9px;border-radius:99px;background:rgba(109,40,217,0.12);color:#5b21b6;font-size:12px;font-weight:600;">便携离线画板 (.dc.html)</span>`;
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -698,28 +1116,263 @@ export function toPortableDcHtml(board: DesignBoardEntry): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="cds-board-format" content="dc-html-1.0" />
-  <title>${escapeHtml(board.id)} · ${escapeHtml(board.title)}</title>
+  <meta name="cds-board-id" content="${escapeHtmlAttr(board.id)}" />
+  <meta name="cds-board-title" content="${escapeHtmlAttr(board.title)}" />
+  <title>${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</title>
+  <style>
+    *{box-sizing:border-box}
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#eeeff3;color:#0f172a;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
+    #stage{position:relative;width:100%;height:100%;background-image:radial-gradient(rgba(15,23,42,0.16) 1.15px,transparent 1.15px);background-size:24px 24px;cursor:grab;overflow:hidden}
+    #stage.panning{cursor:grabbing}
+    #world{position:absolute;left:0;top:0;transform-origin:0 0}
+    .topbar{position:fixed;top:14px;left:16px;right:16px;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:none}
+    .capsule{pointer-events:auto;display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:rgba(255,255,255,0.92);border:1px solid rgba(15,23,42,0.12);box-shadow:0 8px 24px rgba(15,23,42,0.08);backdrop-filter:blur(12px)}
+    .btn{border:1px solid rgba(15,23,42,0.14);background:#fff;color:#0f172a;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer}
+    .btn:hover{background:#f1f5f9}
+  </style>
 </head>
-<body style="margin:0;padding:28px;background:#eeeff3;color:#0f172a;font-family:Inter,system-ui,sans-serif;">
-  <h1 style="font-size:16px;margin:0 0 20px;">${escapeHtml(board.id)} · ${escapeHtml(board.title)}</h1>
-  <div style="display:flex;gap:28px;align-items:flex-start;overflow-x:auto;padding-bottom:16px;">
+<body>
+  <div class="topbar">
+    <div class="capsule">
+      <strong style="font-size:13.5px;">${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</strong>
+      ${shareBanner}
+    </div>
+    <div class="capsule">
+      <button type="button" class="btn" onclick="fitAll()">适应全部</button>
+      <button type="button" class="btn" onclick="setZoom(1)">100%</button>
+      <span id="zoom-lbl" style="font-size:12px;font-weight:700;min-width:42px;text-align:center;">85%</span>
+    </div>
+  </div>
+  <div id="stage">
+    <div id="world">
+${notesHtml}
 ${framesHtml}
+    </div>
   </div>
   <script type="application/json" id="json-canvas-manifest">${manifestJson}</script>
+  <script>
+    (function(){
+      var stage=document.getElementById('stage'),world=document.getElementById('world'),lbl=document.getElementById('zoom-lbl');
+      var panX=48,panY=76,zoom=0.82,drag=null;
+      function apply(){world.style.transform='translate3d('+panX+'px,'+panY+'px,0) scale('+zoom+')';if(lbl)lbl.textContent=Math.round(zoom*100)+'%';}
+      window.setZoom=function(z){zoom=Math.max(0.3,Math.min(1.6,z));apply();};
+      window.fitAll=function(){
+        var nodes=world.querySelectorAll('section[data-artboard-id],aside[data-note-id]');
+        if(!nodes.length){apply();return;}
+        var minX=1e9,minY=1e9,maxX=-1e9,maxY=-1e9;
+        nodes.forEach(function(n){
+          var x=parseFloat(n.style.left)||0,y=parseFloat(n.style.top)||0,w=n.offsetWidth||375,h=n.offsetHeight||660;
+          if(x<minX)minX=x;if(y<minY)minY=y;if(x+w>maxX)maxX=x+w;if(y+h>maxY)maxY=y+h;
+        });
+        var cw=Math.max(320,maxX-minX),ch=Math.max(320,maxY-minY);
+        var aw=Math.max(240,window.innerWidth-96),ah=Math.max(240,window.innerHeight-130);
+        zoom=Math.max(0.32,Math.min(1.05,Math.min(aw/cw,ah/ch)));
+        panX=Math.round((window.innerWidth-cw*zoom)/2-minX*zoom);
+        panY=Math.round(68+(ah-ch*zoom)/2-minY*zoom);
+        apply();
+      };
+      stage.addEventListener('mousedown',function(e){
+        if(e.target.closest('iframe,.capsule'))return;
+        stage.classList.add('panning');
+        drag={sx:e.clientX,sy:e.clientY,ox:panX,oy:panY};
+      });
+      window.addEventListener('mousemove',function(e){
+        if(!drag)return;
+        panX=Math.round(drag.ox+(e.clientX-drag.sx));
+        panY=Math.round(drag.oy+(e.clientY-drag.sy));
+        apply();
+      });
+      window.addEventListener('mouseup',function(){drag=null;stage.classList.remove('panning');});
+      stage.addEventListener('wheel',function(e){
+        e.preventDefault();
+        if(e.ctrlKey||e.metaKey||(Math.abs(e.deltaX)===0&&Math.abs(e.deltaY)>=80)){
+          var f=e.deltaY<0?1.08:0.92,nz=Math.max(0.32,Math.min(1.6,zoom*f));
+          var wx=(e.clientX-panX)/zoom,wy=(e.clientY-panY)/zoom;
+          zoom=nz;panX=Math.round(e.clientX-wx*nz);panY=Math.round(e.clientY-wy*nz);
+        }else{
+          panX-=Math.round(e.deltaX);panY-=Math.round(e.deltaY);
+        }
+        apply();
+      },{passive:false});
+      window.addEventListener('load',window.fitAll);
+      setTimeout(window.fitAll,60);
+    })();
+  </script>
 </body>
 </html>`;
+}
+
+export interface ParsedPortableBoard {
+  title?: string;
+  isDcHtml: boolean;
+  frames: DesignBoardFrame[];
+  notes?: DesignBoardNote[];
+  edges?: DesignBoardEdge[];
+  winnerFrameId?: string;
+}
+
+function readAttr(attrs: string, name: string): string | undefined {
+  const regex = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, 'i');
+  const match = regex.exec(attrs);
+  return match ? unescapeHtmlAttr(match[1]) : undefined;
+}
+
+export function parsePortableDcHtml(
+  rawHtml: string,
+  fallbackFileName = 'frame.html',
+  startIndex = 0,
+): ParsedPortableBoard {
+  const html = String(rawHtml ?? '').trim();
+  if (!html) return { isDcHtml: false, frames: [] };
+
+  const boardTitleMeta = /<meta\s+name="cds-board-title"\s+content="([^"]*)"/i.exec(html);
+  const docTitleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const docTitle = boardTitleMeta
+    ? unescapeHtmlAttr(boardTitleMeta[1]).trim()
+    : docTitleMatch
+      ? unescapeHtmlAttr(docTitleMatch[1].replace(/\s+/g, ' ').trim())
+      : undefined;
+
+  const sectionRegex = /<section\b([^>]*\bdata-artboard-id\s*=\s*"[^"]*"[^>]*)>([\s\S]*?)<\/section>/gi;
+  const b64Map = new Map<string, string>();
+  const b64Regex = /<script\s+type="text\/plain"\s+data-cds-frame-b64="([^"]+)"[^>]*>([\s\S]*?)<\/script>/gi;
+  let b64Match: RegExpExecArray | null;
+  while ((b64Match = b64Regex.exec(html)) !== null) {
+    try {
+      b64Map.set(unescapeHtmlAttr(b64Match[1]), decodeBase64Utf8(b64Match[2].trim()));
+    } catch {
+      /* ignore malformed b64 block */
+    }
+  }
+
+  const parsedFrames: DesignBoardFrame[] = [];
+  let secMatch: RegExpExecArray | null;
+  while ((secMatch = sectionRegex.exec(html)) !== null) {
+    const attrs = secMatch[1];
+    const inner = secMatch[2];
+    const idx = startIndex + parsedFrames.length;
+    const code = readAttr(attrs, 'data-artboard-id') || `1${String.fromCharCode(97 + (idx % 26))}`;
+    const id = readAttr(attrs, 'data-frame-id') || `frame-${idx + 1}-${code.replace(/[^a-z0-9_-]/gi, '') || idx}`;
+    const file = readAttr(attrs, 'data-file') || `${code}.html`;
+    const title = readAttr(attrs, 'data-title') || `${code} 画面`;
+    const x = Number(readAttr(attrs, 'data-x'));
+    const y = Number(readAttr(attrs, 'data-y'));
+    const width = Number(readAttr(attrs, 'data-width'));
+    const height = Number(readAttr(attrs, 'data-height'));
+    const template = readAttr(attrs, 'data-template') as DesignBoardTemplateKind | undefined;
+
+    let frameHtml = b64Map.get(id);
+    if (!frameHtml) {
+      const iframeSrcDoc = /<iframe\b[^>]*\bsrcdoc="([^"]*)"/i.exec(inner);
+      if (iframeSrcDoc) {
+        frameHtml = unescapeHtmlAttr(iframeSrcDoc[1]);
+      } else {
+        const cleanedInner = inner
+          .replace(/^\s*<header[\s\S]*?<\/header>\s*/i, '')
+          .replace(/<script\s+type="text\/plain"\s+data-cds-frame-b64="[^"]*"[\s\S]*?<\/script>/gi, '')
+          .trim();
+        frameHtml = cleanedInner.startsWith('<!doctype') || cleanedInner.startsWith('<html')
+          ? cleanedInner
+          : `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><title>${escapeHtmlAttr(title)}</title></head><body style="margin:0;background:#ffffff;color:#0f172a;font-family:Inter,system-ui,sans-serif;">${cleanedInner}</body></html>`;
+      }
+    }
+
+    parsedFrames.push({
+      id,
+      code,
+      title,
+      file,
+      x: Number.isFinite(x) ? Math.round(x) : 40 + idx * 410,
+      y: Number.isFinite(y) ? Math.round(y) : 28,
+      width: Number.isFinite(width) && width >= 200 ? Math.round(width) : 375,
+      height: Number.isFinite(height) && height >= 200 ? Math.round(height) : 660,
+      ...(template ? { template } : {}),
+      html: frameHtml,
+    });
+  }
+
+  if (parsedFrames.length > 0) {
+    let notes: DesignBoardNote[] | undefined;
+    let edges: DesignBoardEdge[] | undefined;
+    let winnerFrameId: string | undefined;
+    const manifestMatch =
+      /<script\s+type="application\/json"\s+id="json-canvas-manifest"[^>]*>([\s\S]*?)<\/script>/i.exec(html);
+    if (manifestMatch) {
+      try {
+        const parsedCanvas = JSON.parse(manifestMatch[1]) as Partial<JsonCanvasDocument>;
+        const temp = applyJsonCanvasDocument(
+          {
+            id: 'BRD-IMPORT',
+            projectId: 'import',
+            title: docTitle || '导入画板',
+            createdAt: '',
+            updatedAt: '',
+            author: { id: 'import', label: '导入' },
+            defaultLayout: 'row',
+            deviceHint: '',
+            frames: parsedFrames,
+          },
+          parsedCanvas,
+        );
+        notes = temp.notes;
+        edges = temp.edges;
+        winnerFrameId = temp.winnerFrameId;
+      } catch {
+        /* ignore invalid embedded canvas manifest */
+      }
+    }
+    return {
+      title: docTitle,
+      isDcHtml: true,
+      frames: parsedFrames,
+      ...(notes?.length ? { notes } : {}),
+      ...(edges?.length ? { edges } : {}),
+      ...(winnerFrameId ? { winnerFrameId } : {}),
+    };
+  }
+
+  const cleanFile = fallbackFileName.replace(/^.*[/\\]/, '').trim() || 'imported-frame.html';
+  const baseStem = cleanFile.replace(/\.(?:dc\.)?html?$/i, '');
+  const code = `1${String.fromCharCode(97 + (startIndex % 26))}`;
+  const isMobileHint = /width\s*=\s*375|max-width\s*:\s*(?:375|390|414|430)px|mobile|phone|移动端/i.test(html);
+  const width = isMobileHint ? 375 : 560;
+  const height = isMobileHint ? 660 : 430;
+  const wrappedHtml = /<html[\s>]/i.test(html)
+    ? html
+    : `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${escapeHtmlAttr(docTitle || baseStem)}</title></head><body style="margin:0;padding:16px;background:#ffffff;color:#0f172a;font-family:Inter,system-ui,sans-serif;">${html}</body></html>`;
+
+  return {
+    title: docTitle || baseStem,
+    isDcHtml: false,
+    frames: [
+      {
+        id: `frame-${startIndex + 1}-${baseStem.replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || startIndex + 1}`,
+        code,
+        title: docTitle || baseStem || '导入 HTML 画面',
+        file: cleanFile.endsWith('.html') || cleanFile.endsWith('.htm') ? cleanFile : `${cleanFile}.html`,
+        x: 40 + startIndex * (width + 28),
+        y: 28,
+        width,
+        height,
+        html: wrappedHtml,
+      },
+    ],
+  };
 }
 
 export function arrangeBoardFrames(
   frames: DesignBoardFrame[],
   mode: DesignBoardLayoutMode,
+  hasLinkedNotes = false,
 ): DesignBoardFrame[] {
   const gapX = 28;
-  const gapY = 42;
+  const topY = hasLinkedNotes ? 216 : 28;
+  const rowNotePad = hasLinkedNotes ? 212 : 0;
+  const gapY = 56 + rowNotePad;
   if (mode === 'row') {
     let cursorX = 40;
     return frames.map(frame => {
-      const next = { ...frame, x: cursorX, y: 28 };
+      const next = { ...frame, x: cursorX, y: topY };
       cursorX += frame.width + gapX;
       return next;
     });
@@ -732,7 +1385,7 @@ export function arrangeBoardFrames(
       return {
         ...frame,
         x: 40 + col * (frame.width + gapX),
-        y: 28 + row * (frame.height + 44 + gapY),
+        y: topY + row * (frame.height + 84 + gapY),
       };
     });
   }
@@ -742,11 +1395,538 @@ export function arrangeBoardFrames(
     const next = {
       ...frame,
       x: cursorX,
-      y: 36 + offsets[index % offsets.length],
+      y: topY + 8 + offsets[index % offsets.length],
     };
     cursorX += frame.width + 34;
     return next;
   });
+}
+
+export function alignNotesToFrames(
+  frames: readonly DesignBoardFrame[],
+  notes: readonly DesignBoardNote[] | undefined,
+): DesignBoardNote[] | undefined {
+  if (!notes?.length) return notes ? [...notes] : undefined;
+  const frameById = new Map(frames.map(f => [f.id, f]));
+  return notes.map(note => {
+    const target = note.linkedFrameId ? frameById.get(note.linkedFrameId) : undefined;
+    if (!target) return { ...note };
+    return {
+      ...note,
+      x: target.x,
+      y: target.y - note.height - 20,
+      width: target.width,
+    };
+  });
+}
+
+export function buildBoardReadmeMarkdown(board: DesignBoardEntry): string {
+  const winner = board.frames.find(f => f.id === board.winnerFrameId);
+  const lines = [
+    `# ${board.id} · ${board.title}`,
+    '',
+    `- 项目：\`${board.projectId}\``,
+    `- 更新时间：\`${board.updatedAt}\``,
+    `- 画面数量：${board.frames.length} 张独立 HTML`,
+    ...(winner ? [`- 已拍板胜出方案：**${winner.code} · ${winner.title}** (\`frames/${winner.file}\`)`] : []),
+    ...(board.promotedDesignKey ? [`- 关联正式待出稿需求：\`${board.promotedDesignKey}\``] : []),
+    '',
+    '## 目录清单',
+    '',
+    '- `board.canvas` — 符合 JSON Canvas 1.0 国际标准的二维空间坐标、方案说明便签与流程箭头连线',
+    '- `tokens.json` — 符合 W3C DTCG 2025.10 规范的设计令牌文件',
+    '- `frames/*.html` — 每张画框独立自包含的标准 HTML5 源码',
+    '',
+    '## 画框与评审摘要',
+    '',
+  ];
+  for (const frame of board.frames) {
+    const tag = board.winnerFrameId === frame.id ? ' [已拍板]' : '';
+    const votes = frame.votes?.length ? ` · 赞同 ${frame.votes.length}` : '';
+    lines.push(`- **${frame.code} · ${frame.title}**${tag} (\`frames/${frame.file}\`, ${frame.width}×${frame.height}${votes})`);
+    for (const c of frame.comments ?? []) {
+      lines.push(`  - 评 (${c.label})：${c.body}`);
+    }
+  }
+  if (board.notes?.length) {
+    lines.push('', '## 方案说明便签', '');
+    for (const note of board.notes) {
+      lines.push(formatBoardNoteMarkdown(note), '');
+    }
+  }
+  lines.push(
+    '',
+    '## 智能体拉取指令',
+    '',
+    '```bash',
+    `cdscli design board pull ${board.id}${winner ? ` --frame ${winner.code}` : ''}`,
+    '```',
+    '',
+  );
+  return lines.join('\n');
+}
+
+const SHARED_CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function computeCrc32Bytes(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = SHARED_CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function writeU16LE(buf: Uint8Array, offset: number, val: number) {
+  buf[offset] = val & 0xff;
+  buf[offset + 1] = (val >>> 8) & 0xff;
+}
+
+function writeU32LE(buf: Uint8Array, offset: number, val: number) {
+  buf[offset] = val & 0xff;
+  buf[offset + 1] = (val >>> 8) & 0xff;
+  buf[offset + 2] = (val >>> 16) & 0xff;
+  buf[offset + 3] = (val >>> 24) & 0xff;
+}
+
+function readU16LE(buf: Uint8Array, offset: number): number {
+  return buf[offset] | (buf[offset + 1] << 8);
+}
+
+function readU32LE(buf: Uint8Array, offset: number): number {
+  return (
+    (buf[offset] |
+      (buf[offset + 1] << 8) |
+      (buf[offset + 2] << 16) |
+      (buf[offset + 3] << 24)) >>>
+    0
+  );
+}
+
+/**
+ * 构建跨端（浏览器 + Node 均零外部依赖）的标准 PKZIP 源码包：
+ * 包含 board.canvas、tokens.json、README.md 以及 frames/<file>.html
+ */
+export function buildBoardZipBytes(board: DesignBoardEntry): Uint8Array {
+  const enc = new TextEncoder();
+  const usedFiles = new Set<string>();
+  const files: Array<{ name: string; bytes: Uint8Array }> = [
+    {
+      name: 'board.canvas',
+      bytes: enc.encode(JSON.stringify(toJsonCanvasDocument(board), null, 2) + '\n'),
+    },
+    {
+      name: 'tokens.json',
+      bytes: enc.encode(JSON.stringify(buildW3cDesignTokensJson(board), null, 2) + '\n'),
+    },
+    {
+      name: 'README.md',
+      bytes: enc.encode(buildBoardReadmeMarkdown(board)),
+    },
+  ];
+
+  board.frames.forEach((frame, idx) => {
+    const clean = frame.file.replace(/^.*[/\\]/, '').replace(/[^a-zA-Z0-9._-]/g, '-') || `frame-${idx + 1}.html`;
+    let rel = `frames/${clean}`;
+    if (usedFiles.has(rel)) {
+      rel = `frames/${idx + 1}-${clean}`;
+    }
+    usedFiles.add(rel);
+    files.push({
+      name: rel,
+      bytes: enc.encode(resolveBoardFrameSrcDoc(frame)),
+    });
+  });
+
+  const localChunks: Uint8Array[] = [];
+  const centralChunks: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of files) {
+    const nameBytes = enc.encode(entry.name);
+    const data = entry.bytes;
+    const crc = computeCrc32Bytes(data);
+
+    const local = new Uint8Array(30 + nameBytes.length + data.length);
+    writeU32LE(local, 0, 0x04034b50);
+    writeU16LE(local, 4, 20);
+    writeU16LE(local, 6, 0x0800);
+    writeU16LE(local, 8, 0); // Store (method 0)
+    writeU16LE(local, 10, 0);
+    writeU16LE(local, 12, (46 << 9) | (12 << 5) | 15);
+    writeU32LE(local, 14, crc);
+    writeU32LE(local, 18, data.length);
+    writeU32LE(local, 22, data.length);
+    writeU16LE(local, 26, nameBytes.length);
+    writeU16LE(local, 28, 0);
+    local.set(nameBytes, 30);
+    local.set(data, 30 + nameBytes.length);
+    localChunks.push(local);
+
+    const central = new Uint8Array(46 + nameBytes.length);
+    writeU32LE(central, 0, 0x02014b50);
+    writeU16LE(central, 4, 20);
+    writeU16LE(central, 6, 20);
+    writeU16LE(central, 8, 0x0800);
+    writeU16LE(central, 10, 0);
+    writeU16LE(central, 12, 0);
+    writeU16LE(central, 14, (46 << 9) | (12 << 5) | 15);
+    writeU32LE(central, 16, crc);
+    writeU32LE(central, 20, data.length);
+    writeU32LE(central, 24, data.length);
+    writeU16LE(central, 28, nameBytes.length);
+    writeU16LE(central, 30, 0);
+    writeU16LE(central, 32, 0);
+    writeU16LE(central, 34, 0);
+    writeU16LE(central, 36, 0);
+    writeU32LE(central, 38, 0);
+    writeU32LE(central, 42, offset);
+    central.set(nameBytes, 46);
+    centralChunks.push(central);
+
+    offset += local.length;
+  }
+
+  const centralSize = centralChunks.reduce((acc, c) => acc + c.length, 0);
+  const end = new Uint8Array(22);
+  writeU32LE(end, 0, 0x06054b50);
+  writeU16LE(end, 4, 0);
+  writeU16LE(end, 6, 0);
+  writeU16LE(end, 8, files.length);
+  writeU16LE(end, 10, files.length);
+  writeU32LE(end, 12, centralSize);
+  writeU32LE(end, 16, offset);
+  writeU16LE(end, 20, 0);
+
+  const out = new Uint8Array(offset + centralSize + end.length);
+  let pos = 0;
+  for (const c of localChunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  for (const c of centralChunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  out.set(end, pos);
+  return out;
+}
+
+async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream !== 'undefined') {
+    const ds = new DecompressionStream('deflate-raw');
+    const writer = ds.writable.getWriter();
+    await writer.write(compressed as unknown as BufferSource);
+    await writer.close();
+    const res = new Response(ds.readable);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+  throw new Error('当前运行环境不支持 deflate-raw 解压');
+}
+
+/**
+ * 解析拖入或上传的标准画板 .zip 包（支持 Store 与 Deflate 压缩条目），还原 board.canvas 与 frames/*.html
+ */
+export async function parseBoardZipBytes(
+  zipBytes: Uint8Array,
+  fallbackTitle = '导入 ZIP 画板',
+  startIndex = 0,
+): Promise<ParsedPortableBoard> {
+  const dec = new TextDecoder('utf-8');
+  let eocdOffset = -1;
+  const minScan = Math.max(0, zipBytes.length - 65558);
+  for (let i = zipBytes.length - 22; i >= minScan; i--) {
+    if (readU32LE(zipBytes, i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) throw new Error('无效的 ZIP 归档文件');
+
+  const entryCount = readU16LE(zipBytes, eocdOffset + 10);
+  let cdPos = readU32LE(zipBytes, eocdOffset + 16);
+  const textEntries = new Map<string, string>();
+
+  for (let idx = 0; idx < entryCount && cdPos + 46 <= zipBytes.length; idx++) {
+    if (readU32LE(zipBytes, cdPos) !== 0x02014b50) break;
+    const method = readU16LE(zipBytes, cdPos + 10);
+    const compSize = readU32LE(zipBytes, cdPos + 20);
+    const nameLen = readU16LE(zipBytes, cdPos + 28);
+    const extraLen = readU16LE(zipBytes, cdPos + 30);
+    const commentLen = readU16LE(zipBytes, cdPos + 32);
+    const localOffset = readU32LE(zipBytes, cdPos + 42);
+    const rawName = dec
+      .decode(zipBytes.subarray(cdPos + 46, cdPos + 46 + nameLen))
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '');
+    cdPos += 46 + nameLen + extraLen + commentLen;
+
+    if (!rawName || rawName.endsWith('/') || rawName.includes('..')) continue;
+    if (!/\.(?:html?|canvas|json|md)$/i.test(rawName)) continue;
+    if (localOffset + 30 > zipBytes.length) continue;
+    if (readU32LE(zipBytes, localOffset) !== 0x04034b50) continue;
+
+    const lNameLen = readU16LE(zipBytes, localOffset + 26);
+    const lExtraLen = readU16LE(zipBytes, localOffset + 28);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > zipBytes.length) continue;
+
+    const rawSlice = zipBytes.subarray(dataStart, dataEnd);
+    let plain: Uint8Array;
+    if (method === 0) {
+      plain = rawSlice;
+    } else if (method === 8) {
+      plain = await inflateRawBytes(rawSlice);
+    } else {
+      continue;
+    }
+    textEntries.set(rawName, dec.decode(plain));
+  }
+
+  let canvasDoc: Partial<JsonCanvasDocument> | undefined;
+  for (const [name, body] of textEntries) {
+    if (name.endsWith('.canvas') || /(?:^|\/)board\.canvas$/i.test(name)) {
+      try {
+        canvasDoc = JSON.parse(body) as Partial<JsonCanvasDocument>;
+        break;
+      } catch {
+        /* ignore malformed canvas */
+      }
+    }
+  }
+
+  let readmeTitle: string | undefined;
+  for (const [name, body] of textEntries) {
+    if (/(?:^|\/)readme\.md$/i.test(name)) {
+      const h1 = /^#\s+(?:BRD-[A-Z0-9-]+\s*·\s*)?(.+)$/m.exec(body);
+      if (h1) readmeTitle = h1[1].trim();
+      break;
+    }
+  }
+
+  const htmlByPath = new Map<string, string>();
+  for (const [name, body] of textEntries) {
+    if (/\.html?$/i.test(name)) {
+      htmlByPath.set(name, body);
+      const base = name.replace(/^.*frames\//i, 'frames/');
+      htmlByPath.set(base, body);
+      htmlByPath.set(name.replace(/^.*\//, ''), body);
+    }
+  }
+
+  if (canvasDoc && Array.isArray(canvasDoc.nodes)) {
+    const fileNodes = canvasDoc.nodes.filter((n): n is JsonCanvasFileNode => n?.type === 'file');
+    const seedFrames: DesignBoardFrame[] = fileNodes.map((n, i) => {
+      const cleanBase = (n.file || `frame-${i + 1}.html`).replace(/^frames\//, '');
+      const matchedHtml =
+        htmlByPath.get(n.file) ?? htmlByPath.get(`frames/${cleanBase}`) ?? htmlByPath.get(cleanBase);
+      const code = n.x_cds?.code || `1${String.fromCharCode(97 + ((startIndex + i) % 26))}`;
+      const label = typeof n.label === 'string' ? n.label : code;
+      const title = label.includes('·') ? label.split('·').slice(1).join('·').trim() : label;
+      return {
+        id: n.id || `frame-${startIndex + i + 1}`,
+        code,
+        title,
+        file: cleanBase,
+        x: Number.isFinite(n.x) ? Math.round(n.x) : 40 + i * 410,
+        y: Number.isFinite(n.y) ? Math.round(n.y) : 204,
+        width: Number.isFinite(n.width) ? Math.round(n.width) : 375,
+        height: Number.isFinite(n.height) ? Math.round(n.height) : 660,
+        ...(matchedHtml ? { html: matchedHtml } : {}),
+      };
+    });
+    const applied = applyJsonCanvasDocument(
+      {
+        id: 'BRD-ZIP',
+        projectId: 'import',
+        title: readmeTitle || fallbackTitle,
+        createdAt: '',
+        updatedAt: '',
+        author: { id: 'import', label: '导入' },
+        defaultLayout: 'row',
+        deviceHint: '',
+        frames: seedFrames,
+      },
+      canvasDoc,
+    );
+    return {
+      title: readmeTitle || fallbackTitle,
+      isDcHtml: true,
+      frames: applied.frames,
+      ...(applied.notes?.length ? { notes: applied.notes } : {}),
+      ...(applied.edges?.length ? { edges: applied.edges } : {}),
+      ...(applied.winnerFrameId ? { winnerFrameId: applied.winnerFrameId } : {}),
+    };
+  }
+
+  const standaloneFrames: DesignBoardFrame[] = [];
+  for (const [name, body] of textEntries) {
+    if (!/\.html?$/i.test(name)) continue;
+    const parsed = parsePortableDcHtml(body, name, startIndex + standaloneFrames.length);
+    standaloneFrames.push(...parsed.frames);
+  }
+  return {
+    title: readmeTitle || fallbackTitle,
+    isDcHtml: standaloneFrames.length > 1,
+    frames: standaloneFrames,
+  };
+}
+
+/**
+ * 构建用于服务端 Playwright 2x PNG 光栅化或多页 PDF 评审讲义导出的自包含 HTML 文档
+ */
+export function renderBoardReviewDocumentHtml(
+  board: DesignBoardEntry,
+  options: { format: 'png' | 'pdf'; background?: 'dots' | 'solid'; frameSelector?: string },
+): { html: string; width: number; height: number } {
+  const selector = options.frameSelector?.trim().toLowerCase();
+  const targetFrames = selector
+    ? board.frames.filter(
+        f => f.id.toLowerCase() === selector || f.code.toLowerCase() === selector || f.file.toLowerCase() === selector,
+      )
+    : board.frames;
+  const frames = targetFrames.length ? targetFrames : board.frames;
+  const notes = selector
+    ? (board.notes ?? []).filter(n => n.linkedFrameId && frames.some(f => f.id === n.linkedFrameId))
+    : board.notes ?? [];
+
+  if (options.format === 'pdf') {
+    const pages = frames
+      .map((frame, index) => {
+        const linked = notes.find(n => n.linkedFrameId === frame.id);
+        const isWinner = board.winnerFrameId === frame.id;
+        const srcDocAttr = escapeHtmlAttr(resolveBoardFrameSrcDoc(frame));
+        return `<section class="pdf-page">
+          <header class="pdf-head">
+            <div>
+              <div class="eyebrow">${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)} · 第 ${index + 1}/${frames.length} 页</div>
+              <h1>${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)} ${isWinner ? '<span class="win">已拍板胜出方案</span>' : ''}</h1>
+            </div>
+            <div class="meta">${Math.round(frame.width)}×${Math.round(frame.height)} · ${escapeHtmlAttr(frame.file)}${frame.votes?.length ? ` · 赞同 ${frame.votes.length}` : ''}</div>
+          </header>
+          ${
+            linked
+              ? `<div class="note-box">
+                  <strong>${escapeHtmlAttr(linked.title)}</strong>
+                  ${linked.definition ? `<div><b>定义：</b>${escapeHtmlAttr(linked.definition)}</div>` : ''}
+                  ${linked.approach ? `<div><b>做法：</b>${escapeHtmlAttr(linked.approach)}</div>` : ''}
+                  ${linked.tradeoff ? `<div><b>代价：</b>${escapeHtmlAttr(linked.tradeoff)}</div>` : ''}
+                </div>`
+              : ''
+          }
+          <div class="frame-stage">
+            <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${srcDocAttr}" style="width:${Math.round(frame.width)}px;height:${Math.round(frame.height)}px;border-radius:16px;border:1px solid rgba(15,23,42,0.18);background:#111319;"></iframe>
+          </div>
+        </section>`;
+      })
+      .join('\n');
+
+    return {
+      width: 1200,
+      height: 900,
+      html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><title>${escapeHtmlAttr(board.id)} PDF 评审讲义</title>
+      <style>
+        @page{size:A4 landscape;margin:12mm}
+        *{box-sizing:border-box}
+        body{margin:0;background:#ffffff;color:#0f172a;font-family:Inter,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif}
+        .pdf-page{page-break-after:always;padding:16px 20px;display:flex;flex-direction:column;gap:12px;min-height:94vh}
+        .pdf-page:last-child{page-break-after:auto}
+        .pdf-head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1px solid #e2e8f0;padding-bottom:10px}
+        .eyebrow{font-size:11.5px;color:#6d28d9;font-weight:700}
+        h1{margin:4px 0 0;font-size:18px;display:flex;align-items:center;gap:8px}
+        .win{padding:2px 8px;border-radius:99px;background:#059669;color:#fff;font-size:11px}
+        .meta{font-size:12px;color:#475569;font-family:monospace}
+        .note-box{padding:10px 14px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1;font-size:12px;line-height:1.5;display:grid;gap:3px}
+        .frame-stage{flex:1;display:flex;align-items:center;justify-content:center;background:#f1f5f9;border-radius:16px;padding:16px}
+      </style></head><body>${pages}</body></html>`,
+    };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const f of frames) {
+    minX = Math.min(minX, f.x);
+    minY = Math.min(minY, f.y);
+    maxX = Math.max(maxX, f.x + f.width);
+    maxY = Math.max(maxY, f.y + f.height + 50);
+  }
+  for (const n of notes) {
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x + n.width);
+    maxY = Math.max(maxY, n.y + n.height);
+  }
+  if (!Number.isFinite(minX)) {
+    minX = 0;
+    minY = 0;
+    maxX = 800;
+    maxY = 600;
+  }
+  const pad = 44;
+  const headerH = 56;
+  const width = Math.min(3600, Math.max(520, Math.round(maxX - minX + pad * 2)));
+  const height = Math.min(2600, Math.max(480, Math.round(maxY - minY + pad * 2 + headerH)));
+  const offsetX = pad - minX;
+  const offsetY = pad + headerH - minY;
+  const bgCss =
+    options.background === 'solid'
+      ? 'background:#f4f5f8;'
+      : 'background-color:#eeeff3;background-image:radial-gradient(rgba(15,23,42,0.16) 1.2px,transparent 1.2px);background-size:24px 24px;';
+
+  const notesDom = notes
+    .map(
+      n => `<div style="position:absolute;left:${Math.round(n.x + offsetX)}px;top:${Math.round(n.y + offsetY)}px;width:${Math.round(n.width)}px;padding:11px 13px;border-radius:13px;background:#fff;border:1px solid rgba(109,40,217,0.24);box-shadow:0 6px 18px rgba(15,23,42,0.06);font-size:11.5px;line-height:1.45;color:#1e293b;">
+      <div style="font-weight:700;margin-bottom:4px;color:#0f172a;">${escapeHtmlAttr(n.title)}</div>
+      ${n.definition ? `<div><b style="color:#6d28d9">定义：</b>${escapeHtmlAttr(n.definition)}</div>` : ''}
+      ${n.approach ? `<div><b style="color:#0f766e">做法：</b>${escapeHtmlAttr(n.approach)}</div>` : ''}
+      ${n.tradeoff ? `<div><b style="color:#b45309">代价：</b>${escapeHtmlAttr(n.tradeoff)}</div>` : ''}
+    </div>`,
+    )
+    .join('\n');
+
+  const framesDom = frames
+    .map(f => {
+      const isWinner = board.winnerFrameId === f.id;
+      return `<div style="position:absolute;left:${Math.round(f.x + offsetX)}px;top:${Math.round(f.y + offsetY)}px;width:${Math.round(f.width)}px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 10px;margin-bottom:8px;border-radius:9px;background:rgba(255,255,255,0.95);border:1px solid ${isWinner ? '#059669' : 'rgba(15,23,42,0.14)'};font-size:12px;font-weight:600;">
+          <span><b style="color:#6d28d9">${escapeHtmlAttr(f.code)}</b> · ${escapeHtmlAttr(f.title)}${isWinner ? ' [已拍板]' : ''}</span>
+          <span style="color:#64748b;font-size:11px;">${Math.round(f.width)}×${Math.round(f.height)}</span>
+        </div>
+        <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtmlAttr(resolveBoardFrameSrcDoc(f))}" style="width:${Math.round(f.width)}px;height:${Math.round(f.height)}px;border-radius:16px;border:${isWinner ? '2px solid #059669' : '1px solid rgba(15,23,42,0.16)'};background:#111319;display:block;"></iframe>
+      </div>`;
+    })
+    .join('\n');
+
+  return {
+    width,
+    height,
+    html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><style>*{box-sizing:border-box}html,body{margin:0;width:${width}px;height:${height}px;overflow:hidden;${bgCss}font-family:Inter,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#0f172a}</style></head><body>
+      <div style="position:absolute;top:16px;left:24px;padding:6px 14px;border-radius:99px;background:rgba(255,255,255,0.94);border:1px solid rgba(15,23,42,0.12);font-size:13px;font-weight:700;">${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</div>
+      ${notesDom}
+      ${framesDom}
+    </body></html>`,
+  };
+}
+
+export function summarizeBoardDeviceHint(frames: readonly Pick<DesignBoardFrame, 'width' | 'height'>[]): string {
+  if (!frames.length) return '空白画板';
+  const mobileCount = frames.filter(f => f.width <= 440).length;
+  const wideCount = frames.length - mobileCount;
+  const first = frames[0];
+  const dim = first && 'height' in first && first.height ? ` · ${first.width}×${first.height}` : '';
+  if (mobileCount > 0 && wideCount === 0) return `${frames.length} 张移动端 HTML${dim}`;
+  if (wideCount > 0 && mobileCount === 0) return `${frames.length} 张桌面宽屏 HTML${dim}`;
+  return `${frames.length} 张跨端 HTML`;
 }
 
 export function sourceBoardIdOfVersion(note?: string, tags?: string[]): string | undefined {
@@ -754,6 +1934,38 @@ export function sourceBoardIdOfVersion(note?: string, tags?: string[]): string |
     const match = /^board:(BRD-[A-Z0-9-]+)$/i.exec(tag.trim());
     if (match) return match[1].toUpperCase();
   }
-  const inNote = /关联画板[:：\s]*(BRD-[A-Z0-9-]+)/i.exec(note ?? '');
+  const inNote = /(?:关联画板|引自画板)[:：\s]*(BRD-[A-Z0-9-]+)/i.exec(note ?? '');
   return inNote ? inNote[1].toUpperCase() : undefined;
+}
+
+export function attachBoardDesignReferences(
+  boards: readonly DesignBoardEntry[],
+  designs: readonly DesignEntry[],
+): DesignBoardEntry[] {
+  if (!boards.length) return [];
+  const refsByBoard = new Map<string, string[]>();
+  for (const entry of designs) {
+    const seenForEntry = new Set<string>();
+    for (const ver of entry.versions) {
+      const boardId = sourceBoardIdOfVersion(ver.note, ver.tags);
+      if (boardId) seenForEntry.add(boardId);
+    }
+    for (const boardId of seenForEntry) {
+      const list = refsByBoard.get(boardId) ?? [];
+      list.push(entry.id);
+      refsByBoard.set(boardId, list);
+    }
+  }
+  return boards.map(board => {
+    const dynamicRefs = refsByBoard.get(board.id.toUpperCase()) ?? [];
+    const merged = [
+      ...(board.referencedByDesignId ? [board.referencedByDesignId] : []),
+      ...(board.referencedByDesignIds ?? []),
+      ...dynamicRefs,
+    ].filter((value, index, arr) => Boolean(value) && arr.indexOf(value) === index);
+    return {
+      ...board,
+      ...(merged[0] ? { referencedByDesignId: merged[0], referencedByDesignIds: merged } : {}),
+    };
+  });
 }

@@ -1,9 +1,9 @@
 {
  "policy": "states-v1",
  "status": "passed",
- "prototype": "8f400d5fdddbcaafae246d88e670fae31f3582af1299a55bf6184a0a72df1fc3",
- "checkedAt": "2026-12-14T13:41:58.874Z",
- "seconds": 46,
+ "prototype": "723250167f35150f1e4ae317157b5d789edba3fdada4b7f20d1c2227e349fc1c",
+ "checkedAt": "2026-12-14T17:14:39.100Z",
+ "seconds": 52,
  "screens": {
   "board-library": [
    "1000",
@@ -50,6 +50,15 @@
    "慢机器",
    "手机打字"
   ],
+  "board-share-embed": [
+   "1000",
+   "1440",
+   "1920",
+   "375",
+   "减少动态",
+   "慢机器",
+   "手机打字"
+  ],
   "board-present": [
    "1000",
    "1440",
@@ -69,7 +78,7 @@
    "手机打字"
   ]
  },
- "tried": 417,
+ "tried": 624,
  "kinds": [],
  "excused": {},
  "allow": []

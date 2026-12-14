@@ -564,11 +564,11 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       {frameworkList ? (visibleFrameworks.length ? <DesignFrameworkHub workspace={workspace} frameworks={visibleFrameworks} designs={drafts} command={command} onSelectFramework={onFramework} />
         : <p className="dw-placeholder">此范围还没有已登记的设计框架。</p>)
         : <>
-          {showDesigns && ((home && pendingTotal > 0)
+          {showDesigns && ((home && (scoped.length > 0 || pendingTotal > 0))
             || (query.status === 'attention' && !query.tag && !query.framework && !query.group && !query.module && pendingTotal > 0))
             && <section aria-label="等你处理" data-testid="section-attention">
             <h2>等你处理 <small>{pendingTotal}</small></h2>
-            <div className={layout}>
+            {pendingTotal ? <div className={layout}>
               {pending.map(renderCard)}
               {pendingBriefs.map(brief => <Link className="dw-design-card dw-brief-card" key={brief.designKey}
                 to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}>
@@ -582,7 +582,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   <div className="dw-card-provenance"><small>{brief.assignee?.label ?? '等设计方认领'}</small></div>
                 </footer>
               </Link>)}
-            </div>
+            </div> : <p className="dw-muted">没有等你处理的事项。</p>}
           </section>}
           {home && mixedRecent.length > 0 && <section aria-label="最近更新" data-testid="section-recent">
             <h2>最近更新</h2>
