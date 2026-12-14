@@ -16,6 +16,10 @@ const shortEntryAssets = JSON.parse(
   readFileSync(new URL('../fixtures/media/entry-short-motion.json', import.meta.url), 'utf8'),
 ) as typeof import('../fixtures/media/entry-short-motion.json');
 
+// 各用例有独立的页面、路由夹具和证据目录。让空闲 worker 领取下一例，
+// 避免其他文件完成后仍由一个 worker 串行跑完整个管理端。并发上限沿用运行配置。
+test.describe.configure({ mode: 'parallel' });
+
 test.beforeEach(async ({ browser, page }, testInfo) => {
   page.on("pageerror", (error) =>
     testInfo.annotations.push({
