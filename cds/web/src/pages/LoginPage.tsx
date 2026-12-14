@@ -79,6 +79,7 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
     label: '使用 SSO 登录',
   });
   const [bootstrapName, setBootstrapName] = useState('');
+  const [showAccountHelp, setShowAccountHelp] = useState(false);
   const target = useMemo(() => redirectTarget(), []);
   const githubLoginHref = apiUrl(accountGithubLogin
     ? `/api/auth/external/github/start?purpose=login&redirect=${encodeURIComponent(target)}`
@@ -379,7 +380,17 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
         </div>
       )}
 
-      <p className="cds-auth-hint"><a className="font-medium text-primary underline" href="/login?recovery=1">申请身份恢复</a></p>
+      <div className="cds-auth-hint">
+        <div className="flex flex-wrap items-center justify-center gap-x-4">
+          <button type="button" className="font-medium hover:underline" aria-expanded={showAccountHelp}
+            aria-controls="cds-account-help" onClick={() => setShowAccountHelp(open => !open)}>没有个人账号？</button>
+          <a className="font-medium text-primary underline" href="/login?recovery=1">申请身份恢复</a>
+        </div>
+        <div id="cds-account-help" hidden={!showAccountHelp} className="mt-3 space-y-2 text-left">
+          <p>请联系 CDS 管理员邀请你加入并授予项目访问权限。已有个人账号但缺少权限，可在项目预览的 CDS 浮窗中打开「快捷登录」申请访问。</p>
+          <p>项目账号由项目管理员开通。你仍可使用项目原有的登录方式。</p>
+        </div>
+      </div>
     </form>
   );
 }

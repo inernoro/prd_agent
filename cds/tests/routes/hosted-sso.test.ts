@@ -113,6 +113,11 @@ describe('hosted SSO administration', () => {
         enabled: true, panelBinding: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
       });
       expect(JSON.parse((await request(panel + '/status', '')).body)).toEqual({ enabled: false });
+      expect(sso.previewAccessTarget('preview.example.net')).toMatchObject({
+        projectId: project.id, branchId: branch.id, origin: siteAddress,
+      });
+      expect(sso.previewAccessTarget('map.example.org')).toBeUndefined();
+      expect(sso.previewAccessTarget('unpublished.example.net')).toBeUndefined();
       const allowed = await request(session, ordinary.token, undefined, previewOrigin);
       expect(allowed.status).toBe(200);
       expect(JSON.parse(allowed.body)).toEqual({ ready: true });

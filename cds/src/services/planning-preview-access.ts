@@ -7,6 +7,9 @@ export type PreviewAccessClient = {
   id: string; secret: string; callback: string; commit: string; projectId: string; branchId: string;
   projectName: string; branchName: string; pullRequest: number; origin: string; path: string;
 };
+// An access request is not a ticket client. Hosted previews never get ticket credentials.
+export type PreviewAccessTarget = Omit<PreviewAccessClient, 'secret' | 'callback' | 'commit'>;
+export type HostedAccessTarget = PreviewAccessTarget & { deniedUserIds: string[] };
 export type PreviewAccessRequest = {
   id: string; projectId: string; branchId: string; clientId: string; subject: string; name: string;
   createdAt: string; note: string; returnPath?: string;
@@ -47,6 +50,7 @@ export class PlanningPreviewAccess {
   private readonly tickets = new Map<string, Ticket>();
   constructor(private readonly deps: {
     resolve: (clientId: string) => Promise<PreviewAccessClient | undefined>;
+    hosted?: (host: string) => HostedAccessTarget | undefined;
     allowed: (person: PreviewAccessPerson, projectId: string) => Promise<boolean>;
     approver?: (projectId: string, userId: string) => Promise<PreviewAccessPerson | undefined>;
     store: ProjectRevisionStore<PreviewAccessCommit>;
@@ -57,6 +61,14 @@ export class PlanningPreviewAccess {
     return typeof value === 'string' && clientIdPattern.test(value)
       ? this.deps.resolve(value) : Promise.resolve(undefined);
   }
+  async accessTarget(value: unknown): Promise<PreviewAccessClient | HostedAccessTarget | undefined> {
+    if (typeof value !== 'string' || !value.startsWith('hosted:')) return this.client(value);
+    const host = value.slice(7);
+    if (!/^[a-z0-9.-]{1,253}$/.test(host)) return undefined;
+    const target = this.deps.hosted?.(host);
+    return target?.id === value ? target : undefined;
+  }
+
   allowed(person: PreviewAccessPerson, projectId: string) {
     return this.deps.allowed(person, projectId);
   }
@@ -115,10 +127,11 @@ export class PlanningPreviewAccess {
     throw new Error('preview access approver contention');
   }
 
-  private async currentClient(row: PreviewAccessRequest, cache?: Map<string, Promise<PreviewAccessClient | undefined>>) {
-    const pending = cache?.get(row.clientId) ?? this.client(row.clientId);
-    cache?.set(row.clientId, pending);
+  private async currentClient(row: PreviewAccessRequest, cache: Map<string, ReturnType<PlanningPreviewAccess['accessTarget']>> = new Map()) {
+    const pending = cache.get(row.clientId) ?? this.accessTarget(row.clientId);
+    cache.set(row.clientId, pending);
     const client = await pending;
+    if (client && 'deniedUserIds' in client && client.deniedUserIds.includes(row.subject)) return undefined;
     return client && client.projectId === row.projectId && client.branchId === row.branchId ? client : undefined;
   }
 
@@ -129,7 +142,7 @@ export class PlanningPreviewAccess {
         ? rows.flatMap(row => row.request ? [row.request] : []) : undefined;
     }));
     if (!projects.some(rows => rows !== undefined) && !person.owner) return undefined;
-    const clients = new Map<string, Promise<PreviewAccessClient | undefined>>();
+    const clients = new Map<string, ReturnType<PlanningPreviewAccess['accessTarget']>>();
     return (await Promise.all(projects.flatMap(rows => rows ?? []).map(async row => await this.currentClient(row, clients) ? [row] : []))).flat();
   }
 
@@ -153,7 +166,7 @@ export class PlanningPreviewAccess {
       const approver = person.owner || (await this.currentApprover(projectId, rows))?.id === person.id;
       return rows.flatMap(({ request }) => request && (approver || request.subject === person.id) ? [{ request, approver }] : []);
     }));
-    const clients = new Map<string, Promise<PreviewAccessClient | undefined>>();
+    const clients = new Map<string, ReturnType<PlanningPreviewAccess['accessTarget']>>();
     const statuses = await Promise.all(projects.flat().map(async ({ request: row, approver }) => {
       const applicant = { id: row.subject, username: row.name, name: row.name, owner: false };
       const allowed = await this.allowed(applicant, row.projectId);
@@ -169,11 +182,11 @@ export class PlanningPreviewAccess {
         .map(({ id, project }) => ({ id, project })) };
   }
 
-  async request(client: PreviewAccessClient, person: PreviewAccessPerson, note: string, path = client.path) {
+  async request(client: PreviewAccessTarget, person: PreviewAccessPerson, note: string, path = client.path) {
     if (await this.deps.allowed(person, client.projectId)) return undefined;
     for (let attempt = 0; attempt < 8; attempt++) {
       const rows = await this.deps.store.read(client.projectId, 0);
-      const prior = rows.find(row => row.request?.clientId === client.id && row.request?.subject === person.id)?.request;
+      const prior = rows.find(row => row.request?.clientId === client.id && row.request.branchId === client.branchId && row.request.subject === person.id)?.request;
       if (prior) return prior;
       const request: PreviewAccessRequest = { id: randomBytes(18).toString('base64url'), projectId: client.projectId, branchId: client.branchId,
         clientId: client.id, subject: person.id, name: person.name, createdAt: new Date(this.now()).toISOString(), note,
