@@ -103,6 +103,10 @@ export interface BranchResource {
   raw: BranchResourceServiceInput | BranchResourceInfraInput;
 }
 
+export type BranchResourceCard = Pick<BranchResource,
+  'id' | 'source' | 'kind' | 'runtime' | 'displayName' | 'serviceName' | 'port' | 'status' |
+  'access' | 'containerName' | 'isolation' | 'errorMessage'>;
+
 export interface BranchResourceCloneTask {
   id: string;
   projectId: string;

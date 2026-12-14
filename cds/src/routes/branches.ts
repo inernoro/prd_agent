@@ -5660,10 +5660,31 @@ export function createBranchRouter(deps: RouterDeps): Router {
   //   1) 短 TTL（默认 1s）payload 缓存：窗口内重复请求直接复用，不再重算/重序列化
   //   2) in-flight 去重：同 key 并发未命中只算一次，其余 await 同一个 Promise（10 并发→1 次计算）
   // live=true（显式 docker 对账 + 写状态）永远绕过，保持权威性。
-  // 缓存的是 payload 对象（非序列化串），每个请求仍各自 res.json → server.ts 的
-  // widget 跨项目过滤 wrapper 照常逐请求生效（它 {...body} 不改原对象，并发安全）。
+  // 共享计算结果。只有完整权限的控制台可复用分视图的序列化串，成员和 widget 仍逐请求裁剪。
   const BRANCHES_CACHE_TTL_MS = Math.max(0, Number(process.env.CDS_BRANCHES_CACHE_TTL_MS ?? 1000));
-  interface BranchesListResult { payload: unknown; serialized: string; timings: Record<string, number>; }
+  interface BranchesListPayload {
+    branches: Array<BranchEntry & { resources?: UnifiedBranchResource[] }>;
+    defaultBranch?: string | null;
+    capacity?: unknown;
+  }
+  interface BranchesListResult {
+    payload: BranchesListPayload;
+    serialized?: string;
+    cardsSerialized?: string;
+    timings: Record<string, number>;
+  }
+  function branchCards(payload: BranchesListPayload) {
+    return {
+      ...payload,
+      branches: payload.branches.map(branch => ({
+        ...branch,
+        // 连接参数、变量、克隆任务及原始资源只在详情读取，列表和数据库目录只需摘要。
+        resources: branch.resources?.map(({
+          id, source, kind, runtime, displayName, serviceName, port, status, access, containerName, isolation, errorMessage,
+        }) => ({ id, source, kind, runtime, displayName, serviceName, port, status, access, containerName, isolation, errorMessage })),
+      })),
+    };
+  }
   const branchesListCache = new Map<string, { at: number; result: BranchesListResult }>();
   const branchesListInflight = new Map<string, Promise<BranchesListResult>>();
 
@@ -5966,13 +5987,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       capacity: { maxContainers, runningContainers, totalMemGB },
       tabTitleEnabled: stateService.isTabTitleEnabled(),
     };
-    // 预序列化一次：缓存命中的并发请求直接复用这串，免去每请求 res.json 再全量序列化
-    // （48 分支 + 资源，单次约 30-50ms，是 10 并发下单线程串行的主要成本）。
     // 非 live 路径整段同步（无真实 I/O），总耗时就是它占主线程的时间；live 路径含
     // docker/git 等待，不能算进主线程分段，否则卡顿归因会把等待误当成阻塞。
     if (!live) recordMainThreadSection('api.branches.compute', timings.total);
-    const serialized = timeMainThreadSection('api.branches.serialize', () => JSON.stringify(payload), (out) => out.length);
-    return { payload, serialized, timings };
+    return { payload, timings };
   }
 
   router.get('/branches', async (req, res) => {
@@ -6005,16 +6023,18 @@ export function createBranchRouter(deps: RouterDeps): Router {
     res.setHeader('Server-Timing', Object.entries(result.timings)
       .map(([name, duration]) => `${name};dur=${duration}`)
       .join(', '));
+    const cards = req.query.view === 'cards';
+    const forView = (page: BranchesListPayload) => cards ? branchCards(page) : page;
+    const { payload } = result;
     if (isScopedHuman(req) || projectKey) {
-      const payload = result.payload as { branches: BranchEntry[]; defaultBranch?: string; capacity?: unknown };
-      res.json({
+      res.json(forView({
         ...payload,
         branches: payload.branches.filter(b => canHumanAccessProject(req, stateService, b.projectId || 'default')).map(b => branchForHumanView(req, b)),
         // Global capacity/default branch describe projects this user may not see.
         capacity: undefined,
         defaultBranch: projectKey ? stateService.getProject(projectKey.projectId)?.defaultBranch ?? null
           : projectFilter ? stateService.getDefaultBranchFor(projectFilter) : undefined,
-      });
+      }));
       return;
     }
     // widget(预览页)请求带 x-cds-source-* 头，必须走 res.json 让 server.ts 的跨项目
@@ -6026,9 +6046,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       || req.headers['x-cds-source-branch-id']
     );
     if (isWidgetRequest) {
-      timeMainThreadSection('api.branches.widget-serialize', () => res.json(result.payload));
+      timeMainThreadSection('api.branches.widget-serialize', () => res.json(forView(payload)));
     } else {
-      res.type('application/json').send(result.serialized);
+      const key = cards ? 'cardsSerialized' : 'serialized';
+      const encoded = result[key] ??= timeMainThreadSection('api.branches.serialize',
+        () => JSON.stringify(forView(payload)), out => out.length);
+      res.type('application/json').send(encoded);
     }
   });
 
@@ -15075,7 +15098,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
             // as Cloudflare 502 while the container was alive but the app
             // wasn't yet listening. See .claude/rules/cds-auto-deploy.md.
             svc.status = 'starting';
-            stateService.save();
+            // 旧容器日志归档和候选端口游标也在启动前更新，随分支一起保存。
+            stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]);
             // Broadcast service-level transition so Dashboard + preview
             // waiting page update without waiting for the next deploy SSE
             // event.
@@ -15174,7 +15198,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
                 timestamp: new Date().toISOString(),
               });
             }
-            stateService.save();
+            stateService.save([{ kind: 'branches', id: entry.id }]);
           } catch (err) {
             if (err instanceof BranchOperationSupersededError) throw err;
             assertBranchOperationCurrent(branchOperationLease, `before-service-error-${profile.id}`);
@@ -16154,7 +16178,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
         // and the app binding its port. See .claude/rules/cds-auto-deploy.md.
         svc.status = 'starting';
         if (entry.status === 'building') entry.status = 'starting';
-        stateService.save();
+        // 与整分支部署一致，启动时连同旧容器日志归档和候选端口游标一起保存。
+        stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]);
         emitServiceTransition();
         advanceDeploymentRun(deploymentRun?.id, 'starting', {
           phase: 'start',
@@ -16224,7 +16249,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           svc.errorMessage = errorMessage;
           logDeploy(id, `${profile.name} 就绪探测超时`);
         }
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: entry.id }]);
       } catch (err) {
         if (err instanceof BranchOperationSupersededError) throw err;
         assertBranchOperationCurrent(branchOperationLease, `before-service-error-${profile.id}`);
@@ -21140,7 +21165,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   router.get('/config', async (req, res) => {
     const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
-    if (isScopedHuman(req) || projectKey && stateService.getProject(projectKey.projectId)?.agentKeyCollaboration) {
+    if (req.query.view === 'preview-address' || isScopedHuman(req) || (projectKey && stateService.getProject(projectKey.projectId)?.agentKeyCollaboration)) {
       res.json({ workerPort: config.workerPort, mainDomain: config.mainDomain,
         previewDomain: config.previewDomain || config.rootDomains?.[0] });
       return;
