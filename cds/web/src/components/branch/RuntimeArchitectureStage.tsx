@@ -2085,7 +2085,6 @@ export function layoutDirectedArchitecture(
         key: `same-cluster-call-${directKey}`,
         kind: 'call',
         d: sp.d,
-        dashed: toCard.rowIdx < fromCard.rowIdx,
         markerEnd: 'arrow-call',
         touchNodes: [se.from, se.to],
         tooltip: `${se.from} → ${se.to}${se.envKeys.length ? `（${se.envKeys.join('、')}）` : ''}`,
