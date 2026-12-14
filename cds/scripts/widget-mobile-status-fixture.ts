@@ -354,16 +354,19 @@ try {
       window.dispatchEvent(new Event('focus'));
     });
     await widget.getByRole('button', { name: '切换个人账号绑定' }).waitFor();
-    await fold.click();
     assert.equal(await bind.isVisible(), false);
     await page.evaluate(() => {
       window.widgetFixture.switchAccount = false;
       window.widgetFixture.cdsSessionReady = true;
       window.dispatchEvent(new Event('focus'));
     });
+    // The session can become ready while the panel is already open.
+    await bind.waitFor();
+    await quiet();
+    await fold.click();
     assert.equal(await bind.isVisible(), false);
     const offer = widget.getByRole('button', { name: '暂不绑定' });
-    await offer.waitFor();
+    await offer.waitFor({ timeout: 3000 });
     assert.equal(await page.locator('body').getAttribute('data-binding-started'), null);
     await offer.click();
     await page.evaluate(() => {

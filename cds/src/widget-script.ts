@@ -1446,8 +1446,15 @@ ${v13PanelSource}
       panel.style.maxHeight=Math.max(0,Math.floor(space-18))+'px';
     }
     var resize=new ResizeObserver(fit);
+    var wasOpen=root.classList.contains('open');
     var move=new MutationObserver(function(){
-      if(!root.classList.contains('open'))root.querySelector('.cds-account').open=false;
+      var open=root.classList.contains('open');
+      if(wasOpen&&!open){
+        root.querySelector('.cds-account').open=false;
+        // The session may have become ready while the open panel suppressed the first invitation.
+        syncAccountPanel();
+      }
+      wasOpen=open;
       fit();
     });
     var cleanup=new AbortController();
