@@ -223,6 +223,33 @@ class PreviewApolloTests(unittest.TestCase):
         self.assertFalse(self.cli.writes)
         self.assertEqual(sum('/health?' in path for _, path in self.cli.calls), 2)
 
+    def test_restart_null_placeholders_are_unset_and_repeat_does_not_write(self):
+        original = self.apply()
+        self.cli.calls.clear()
+        self.cli.read_only = True
+        placeholders = dict.fromkeys(("dockerImage", "command", "containerWorkDir", "containerPort",
+                                      "pathPrefixes", "resources", "activeDeployMode", "startupSignal",
+                                      "readinessProbe", "dbScope", "dbInit", "notes"))
+        self.cli.override.update(placeholders)
+        self.assertEqual(json.loads(self.invoke())["existing"], sorted(original["infraIds"]))
+        self.assertFalse(self.apply()["changed"])
+        self.assertFalse(self.cli.writes)
+        self.assertEqual(sum('/health?' in path for _, path in self.cli.calls), 2)
+        for key, value in [("command", ""), ("resources", {}), ("containerPort", 0),
+                           ("readinessProbe", False), ("unrecognized", None)]:
+            self.cli.override.update(placeholders)
+            self.cli.override[key] = value
+            with self.subTest(key=key), self.assertRaises(preview.Refused):
+                self.apply()
+        self.assertFalse(self.cli.writes)
+
+    def test_null_columns_are_not_sent_to_the_full_replacement_route(self):
+        self.cli.override.update(resources=None, command=None, env=None, dependsOn=None)
+        self.assertTrue(self.apply()["changed"])
+        self.assertNotIn("resources", self.cli.override)
+        self.assertNotIn("command", self.cli.override)
+        self.assertEqual(self.cli.override["notes"], "keep this")
+
     def test_unhealthy_then_resume_reuses_the_original_cache(self):
         before = deepcopy(self.cli.override)
         self.cli.health = ['unhealthy']

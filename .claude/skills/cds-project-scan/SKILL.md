@@ -41,7 +41,7 @@ description: Scans local project structure and generates or uploads CDS compose 
 
 ## 快速开始
 
-按 `cds` 接入说明完成自检，复用工作区技能包中的 `cds/cli/cdscli.py`。本流程需要 CLI 0.26.45 或更新版本，缺命令时更新整个技能包。
+按 `cds` 接入说明完成自检，复用工作区技能包中的 `cds/cli/cdscli.py`。本流程需要 CLI 0.26.46 或更新版本，缺命令时更新整个技能包。
 
 ```bash
 # 在待接入仓库根目录运行，CDS_CLI 指向实际安装的 cds/cli 目录

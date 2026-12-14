@@ -39,7 +39,7 @@ export function getAgentSetupDesignAccess(selection: AgentSetupSelection): 'publ
 export function getAgentSetupMinCliVersion(selection: AgentSetupSelection): string {
   // Only onboarding workflows require the local, redacted startup scan.
   if (selection.skills.includes('cds-project-scan') && (!selection.mission ||
-      ['projects', 'project-onboarding', 'service-integration'].includes(selection.mission))) return '0.26.45';
+      ['projects', 'project-onboarding', 'service-integration'].includes(selection.mission))) return '0.26.46';
   if (getAgentSetupDesignAccess(selection) === 'read') return '0.26.30';
   if (selection.skills.includes('cds-build')) return '0.26.28';
   // Publishing checks the receipts of the state and model runs. Older bundles have no tool that writes them.

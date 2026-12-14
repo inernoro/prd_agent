@@ -15,6 +15,13 @@ from urllib.parse import urlsplit
 import cdscli
 
 META = ("apollo:MetaServer", "apollo__MetaServer")
+# CDS persistence can round-trip unset profile fields as explicit JSON null.
+# Keep unknown fields and non-null overrides visible to the full-replacement guard.
+NULLABLE_PROFILE_FIELDS = {
+    "dockerImage", "command", "containerWorkDir", "containerPort", "env", "pathPrefixes",
+    "dependsOn", "resources", "activeDeployMode", "startupSignal", "readinessProbe",
+    "dbScope", "dbInit", "notes",
+}
 FIELDS = {"project", "branchId", "profile", "commit", "appId", "cacheNamespace", "cacheKey", "logNamespace", "logKey"}
 SERVER = Path(__file__).with_suffix(".cjs").read_text(encoding="utf-8")
 REDIS_CMD = ['sh', '-c', 'exec docker-entrypoint.sh redis-server --requirepass "$REDIS_PASSWORD" --maxmemory 96mb --maxmemory-policy noeviction']
@@ -92,10 +99,11 @@ def inspect_target(get, spec):
     require(data.get("branchId") == branch and len(rows) == 1 and
             rows[0]["baseline"].get("projectId") == project, "应用归属不匹配")
     row = rows[0]
-    old = row.get("override") or {}
+    old = {k: v for k, v in (row.get("override") or {}).items()
+           if v is not None or k not in NULLABLE_PROFILE_FIELDS}
     require(not set(old) - {"env", "dependsOn", "updatedAt", "notes"}, "已有复杂分支覆盖，请先核对")
     require(not any("***" in v for v in (old.get("env") or {}).values()), "覆盖包含脱敏值，不能整体写回")
-    return row
+    return {**row, "override": old}
 
 
 def matches_service(current, expected):
