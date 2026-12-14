@@ -1,0 +1,591 @@
+/* CDS 设计 · 自由画板与设计稿同库混排双主题样式（严格遵循 cds/CLAUDE.md 白天零暗块与令牌双写规范） */
+:is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-embed-shell) {
+  --db-canvas-bg: #f3f4f8;
+  --db-canvas-dot: rgba(100, 116, 139, 0.24);
+  --db-card-bg: #ffffff;
+  --db-card-alt: #f7f8fb;
+  --db-paper-warm: #faf7f0;
+  --db-ink: #0f172a;
+  --db-sub: #475569;
+  --db-line: rgba(15, 23, 42, 0.11);
+  --db-line-strong: rgba(15, 23, 42, 0.2);
+
+  --db-dsn-bg: rgba(37, 99, 235, 0.1);
+  --db-dsn-line: rgba(37, 99, 235, 0.28);
+  --db-dsn-ink: #1d4ed8;
+
+  --db-brd-bg: rgba(124, 58, 237, 0.1);
+  --db-brd-line: rgba(124, 58, 237, 0.3);
+  --db-brd-ink: #6d28d9;
+
+  --db-ok-bg: rgba(5, 150, 105, 0.11);
+  --db-ok-ink: #065f46;
+  --db-warn-bg: rgba(217, 119, 6, 0.12);
+  --db-warn-ink: #92400e;
+  --db-accent-warm: #c2410c;
+  --db-accent-warm-bg: rgba(194, 65, 12, 0.1);
+
+  --db-frame-shadow: 0 12px 30px rgba(15, 23, 42, 0.09);
+}
+
+[data-theme='dark'] :is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-embed-shell) {
+  --db-canvas-bg: #0d1017;
+  --db-canvas-dot: rgba(148, 163, 184, 0.18);
+  --db-card-bg: #151923;
+  --db-card-alt: #1a202e;
+  --db-paper-warm: #1c1a17;
+  --db-ink: #f1f5f9;
+  --db-sub: #94a3b8;
+  --db-line: rgba(255, 255, 255, 0.1);
+  --db-line-strong: rgba(255, 255, 255, 0.2);
+
+  --db-dsn-bg: rgba(59, 130, 246, 0.16);
+  --db-dsn-line: rgba(96, 165, 250, 0.36);
+  --db-dsn-ink: #93c5fd;
+
+  --db-brd-bg: rgba(139, 92, 246, 0.18);
+  --db-brd-line: rgba(167, 139, 250, 0.4);
+  --db-brd-ink: #ddd6fe;
+
+  --db-ok-bg: rgba(16, 185, 129, 0.16);
+  --db-ok-ink: #6ee7b7;
+  --db-warn-bg: rgba(245, 158, 11, 0.16);
+  --db-warn-ink: #fcd34d;
+  --db-accent-warm: #fb923c;
+  --db-accent-warm-bg: rgba(251, 146, 60, 0.16);
+
+  --db-frame-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
+}
+
+/* Home Library Type Badges & Board Mini Thumbnails */
+.db-kind-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.db-kind-pill--design {
+  background: var(--db-card-bg);
+  border: 1px solid var(--db-dsn-line);
+  color: var(--db-dsn-ink);
+}
+
+.db-kind-pill--board {
+  background: var(--db-card-bg);
+  border: 1px solid var(--db-brd-line);
+  color: var(--db-brd-ink);
+}
+
+.db-kind-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+}
+
+.db-kind-dot--design {
+  border-radius: 999px;
+  background: var(--db-dsn-ink);
+}
+
+.db-kind-dot--board {
+  border-radius: 2px;
+  background: var(--db-brd-ink);
+}
+
+.db-card-badge-pos {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.db-board-svg-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.db-board-meta-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-board-meta-time {
+  flex: none;
+  white-space: nowrap;
+}
+
+main.cds-main {
+  scroll-padding-block: 18px;
+}
+
+.dw-gallery.dw-library {
+  padding-bottom: 28px;
+}
+
+.db-ref-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: var(--db-brd-bg);
+  border: 1px solid var(--db-brd-line);
+  color: var(--db-brd-ink);
+  white-space: nowrap;
+}
+
+.db-ref-link:hover {
+  border-color: var(--db-brd-ink);
+}
+
+.db-new-board-btn {
+  border-color: var(--db-brd-line) !important;
+  color: var(--db-brd-ink) !important;
+}
+
+/* =========================================================================
+   2D FREEFORM MULTI-HTML BOARD WORKSPACE (NON-OVERLAPPING 3-ROW FLEX)
+   ========================================================================= */
+.db-embed-shell {
+  min-height: 100vh;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--db-canvas-bg);
+  color: var(--db-ink);
+}
+
+.dw-board-workspace {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 !important;
+  gap: 0;
+}
+
+.db-toolbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  background: var(--dw-pane, var(--db-card-bg));
+  border-bottom: 1px solid var(--dw-line, var(--db-line));
+}
+
+.db-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.db-board-select {
+  min-height: 32px;
+  max-width: min(380px, 78vw) !important;
+  font-weight: 600;
+}
+
+.db-canvas-stage {
+  flex: 1;
+  min-height: 460px;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--db-canvas-bg);
+  background-image: radial-gradient(var(--db-canvas-dot) 1.3px, transparent 1.3px);
+  background-size: 24px 24px;
+  user-select: none;
+}
+
+.db-canvas-stage[data-drop-active='true'] {
+  outline: 2px dashed var(--db-brd-ink);
+  outline-offset: -8px;
+}
+
+.db-canvas-stage[data-hand='true'] {
+  cursor: grab;
+}
+
+.db-canvas-stage[data-panning='true'] {
+  cursor: grabbing;
+}
+
+.db-canvas-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.db-snap-line {
+  position: absolute;
+  left: -1200px;
+  width: 5600px;
+  height: 1px;
+  background: var(--db-brd-ink);
+  pointer-events: none;
+}
+
+.db-frame-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.db-frame-handle {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--db-card-bg);
+  border: 1px solid var(--db-line-strong);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: grab;
+  overflow: hidden;
+}
+
+.db-frame-node[data-selected='true'] .db-frame-handle {
+  border-color: var(--db-brd-ink);
+}
+
+.db-frame-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--db-brd-bg);
+  color: var(--db-brd-ink);
+  flex: none;
+}
+
+.db-frame-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--db-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-frame-mini-btn {
+  min-height: 24px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--db-line);
+  background: var(--db-card-alt);
+  color: var(--db-sub);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.db-frame-mini-btn:hover {
+  color: var(--db-ink);
+  border-color: var(--db-brd-line);
+}
+
+.db-frame-viewport {
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--db-card-bg);
+  border: 1.5px solid var(--db-line-strong);
+  box-shadow: none;
+  color: var(--db-ink);
+  display: flex;
+  flex-direction: column;
+}
+
+.db-frame-iframe {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  border: 0;
+  display: block;
+  background: var(--db-card-bg);
+}
+
+.db-canvas-stage[data-dragging='true'] .db-frame-iframe,
+.db-canvas-stage[data-hand='true'] .db-frame-iframe,
+.db-canvas-stage[data-panning='true'] .db-frame-iframe {
+  pointer-events: none;
+}
+
+.db-frame-node[data-selected='true'] .db-frame-viewport {
+  border-color: var(--db-brd-ink);
+}
+
+/* Bottom Dock */
+.db-dock {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 7px 14px;
+  background: var(--dw-pane, var(--db-card-bg));
+  border-top: 1px solid var(--dw-line, var(--db-line));
+  font-size: 12px;
+}
+
+.db-dock-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Inside Live HTML Specimens (Dual-Theme Safe, >= 13px) */
+.db-frame-handle :is(span, button, code) {
+  font-size: 13px;
+}
+
+.db-specimen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 11px;
+  gap: 8px;
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  font-size: 13.5px;
+  overflow: hidden;
+}
+
+.db-specimen :is(code, small, p, span, strong, button) {
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+
+.db-specimen--warm {
+  background: var(--db-paper-warm);
+}
+
+.db-spec-box {
+  border-radius: 10px;
+  padding: 11px;
+  background: var(--db-card-alt);
+  border: 1px solid var(--db-line);
+  overflow: hidden;
+}
+
+.db-spec-box--hero {
+  background: var(--db-accent-warm-bg);
+  border-color: color-mix(in srgb, var(--db-accent-warm) 36%, var(--db-line));
+}
+
+.db-spec-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.db-spec-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.db-spec-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.db-tile-btn {
+  border-radius: 9px;
+  padding: 7px 4px;
+  background: var(--db-card-alt);
+  border: 1px solid var(--db-line);
+  color: var(--db-ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.db-tile-btn:hover {
+  border-color: var(--db-brd-line);
+}
+
+.db-action-pill {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--db-line-strong);
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.db-action-pill--warm {
+  background: #c2410c;
+  border-color: #c2410c;
+  color: #ffffff;
+}
+
+[data-theme='dark'] .db-action-pill--warm {
+  background: #c2410c;
+  border-color: #ea580c;
+  color: #ffffff;
+}
+
+.dw-board-dialog,
+.db-present-stage {
+  font-size: 13px;
+}
+
+.dw-board-dialog :is(p, strong, small, code, span, div, label, button, select, input, pre),
+.db-present-stage :is(p, strong, small, code, span, button),
+.dw-board-workspace :is(.db-toolbar, .db-dock) :is(strong, small, code, span, button, select) {
+  font-size: 13px;
+}
+
+.dw-board-dialog [data-radix-dialog-title],
+.dw-board-dialog h2 {
+  font-size: 15px;
+}
+
+/* Present Stage (Inside AppShell, Dual-Theme Safe) */
+.db-present-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--db-canvas-bg);
+}
+
+.db-present-tabs {
+  flex-wrap: wrap;
+}
+
+.db-present-body {
+  flex: 1;
+  overflow: auto;
+  padding: 18px 20px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+/* Dialogs (Export / Share / Spec / Create) */
+.dw-board-dialog {
+  width: min(760px, calc(100vw - 24px)) !important;
+  max-width: 760px !important;
+  max-height: min(86vh, 760px);
+  overflow-y: auto;
+  background: var(--db-card-bg) !important;
+  color: var(--db-ink) !important;
+  border: 1px solid var(--db-line-strong) !important;
+}
+
+.db-export-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.db-export-card {
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--db-card-alt);
+  border: 1px solid var(--db-line);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.db-code-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--db-card-alt);
+  border: 1px solid var(--db-line);
+  color: var(--db-ink);
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 230px;
+  overflow: auto;
+}
+
+.db-dropzone {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--db-brd-line);
+  background: var(--db-card-alt);
+  cursor: pointer;
+}
+
+.db-dropzone:hover {
+  border-color: var(--db-brd-ink);
+}
+
+/* Mobile Natural-Flow Fallback (< 768px / 375px R-07) */
+@media (max-width: 767px) {
+  .dw-board-workspace {
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .db-canvas-stage {
+    flex: none;
+    min-height: 0;
+    overflow: visible;
+    padding: 14px 16px 28px;
+  }
+
+  .db-canvas-world {
+    position: static !important;
+    transform: none !important;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    width: 100%;
+  }
+
+  .db-frame-node {
+    position: static !important;
+    width: 100% !important;
+  }
+
+  .db-frame-viewport {
+    width: 100% !important;
+    height: auto !important;
+    min-height: 320px;
+  }
+
+  .db-export-grid,
+  .db-spec-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

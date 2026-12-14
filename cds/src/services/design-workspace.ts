@@ -37,6 +37,7 @@ import {
 } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import type { ProjectRevisionAsset, ProjectRevisionStore } from './project-revision-store.js';
+import type { DesignBoardService } from './design-board.js';
 import {
   BUILTIN_FRAMEWORK_PROFILES,
   DEFAULT_ACTIVE_GOVERNANCE_TIER,
@@ -697,6 +698,7 @@ export class DesignWorkspaceService {
     activity?: Pick<AgentActivityStore, 'latest' | 'forDesign'>;
     /** 这些 PR 合并了没有、主站部署的提交包含它们没有。没返回的 PR、为空的 included 都表示查不到。 */
     shipping?: (projectId: string, pullRequests: number[], installed?: Preview) => Promise<DesignShippingFacts>;
+    boards?: DesignBoardService;
     now?: () => Date;
   } = {}) {}
 
@@ -959,7 +961,14 @@ export class DesignWorkspaceService {
     const judgeTypes = [...new Map(templates.flatMap(template => template.judgeTypes ?? []).map(type => [type.id, type])).values()];
     const ways = [...designQuestionWays, ...templates.flatMap(template => template.designWay
       ? [{ ...template.designWay, questionCount: template.cases.filter(item => item.environments.includes('cds')).length }] : [])];
+    const boards = !detail && this.deps.boards
+      ? await this.deps.boards.list(projectId, actor, {
+          summary: Boolean(projection && 'summary' in projection),
+          designs: [...state.designs.values()],
+        })
+      : undefined;
     return { projectId, designs, frameworks: structuredClone([...state.frameworks.values()]),
+      ...(boards?.length ? { boards } : {}),
       ...(ways.length ? { ways } : {}), ...(judgeTypes.length ? { judgeTypes } : {}),
       ...(coverPending ? { coverPending: true } : {}),
       requirements: visibleRequirements(state),
@@ -1082,7 +1091,30 @@ export class DesignWorkspaceService {
         return { id: frame.id, title: latest.title, latestVersion: latest.version,
           ...(adoptedVersion ? { adoptedVersion } : {}) };
       }),
+      ...(this.deps.boards
+        ? await this.deps.boards
+            .list(projectId, actor, { summary: true, designs: [...state.designs.values()] })
+            .then(rows =>
+              rows.length
+                ? {
+                    boards: rows.map(b => ({
+                      id: b.id,
+                      title: b.title,
+                      frameCount: b.frames.length,
+                      updatedAt: b.updatedAt,
+                      ...(b.scope ? { scope: structuredClone(b.scope) } : {}),
+                    })),
+                  }
+                : {},
+            )
+        : {}),
     };
+  }
+
+  async designEntries(projectId: string, actor: DesignActor): Promise<DesignEntry[]> {
+    requireProjectRead(actor);
+    const state = await this.load(projectId);
+    return [...state.designs.values()];
   }
 
   async viewed(projectId: string, actor: DesignActor, value: unknown) {

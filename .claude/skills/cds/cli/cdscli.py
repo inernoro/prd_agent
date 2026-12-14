@@ -5498,6 +5498,153 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
     ok(send(command))
 
 
+def cmd_design_board(args: argparse.Namespace) -> None:
+    bound = os.environ.get("CDS_PROJECT_ID", "").strip()
+    project = (getattr(args, "project", None) or bound).strip()
+    if not project or (not getattr(args, "as_user", None) and os.environ.get("CDS_PROJECT_KEY", "").strip() and bound and project != bound):
+        die("请使用当前绑定的 CDS 项目或有权限的成员账号")
+    base = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design/boards"
+    identity_headers = _human_session_headers(args.as_user) if getattr(args, "as_user", None) else {}
+
+    def board_request(method: str, suffix: str = "", body: Any = None) -> dict:
+        status, result, _ = _request(
+            method,
+            base + suffix,
+            body,
+            timeout=60,
+            extra_headers=identity_headers,
+            follow_redirects=False,
+            fatal_network_errors=False,
+        )
+        if not 200 <= status < 300:
+            message = result.get("message") if isinstance(result, dict) else None
+            die(message or "CDS 暂未确认本次自由画板操作，请检查连接与权限", code=2 if 400 <= status < 500 else 3)
+        if not isinstance(result, dict) or result.get("projectId") != project:
+            die("CDS 返回的自由画板记录不属于当前项目")
+        return result
+
+    def read_text_file(path_str: str, limit: int = 2 * 1024 * 1024) -> tuple[str, str]:
+        target = Path(path_str)
+        try:
+            raw = target.read_bytes()
+        except OSError:
+            die(f"无法读取文件 {path_str}")
+        if len(raw) > limit:
+            die(f"文件 {target.name} 超过 2 MiB 限制")
+        try:
+            return target.name, raw.decode("utf-8")
+        except UnicodeDecodeError:
+            die(f"文件 {target.name} 须为 UTF-8 编码 HTML")
+
+    sub_action = args.board_action
+    if sub_action == "list":
+        res = board_request("GET", "?view=summary" if getattr(args, "summary", False) else "")
+        if _HUMAN:
+            rows = res.get("boards") or []
+            if not rows:
+                print(f"项目 {project} 当前没有自由画板。")
+            for item in rows:
+                print(f"{item.get('id')}\t{len(item.get('frames') or [])} 张画面\t{item.get('updatedAt', '')[:19]}\t{item.get('title')}")
+            return
+        ok(res)
+
+    if sub_action == "show":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        res = board_request("GET", f"/{board_id}")
+        ok(res)
+
+    if sub_action == "create":
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload: dict[str, Any] = {
+            "requestId": req_id,
+            "title": args.title,
+            "defaultLayout": args.layout,
+        }
+        if args.id:
+            payload["id"] = args.id.strip().upper()
+        if args.system or args.module:
+            if not (args.system and args.module):
+                die("指定归属范围时须同时提供 --system 与 --module")
+            payload["scope"] = {"systemId": args.system.strip(), "moduleId": args.module.strip()}
+        if args.group:
+            payload["group"] = args.group.strip()
+        if args.dc_html:
+            fname, content = read_text_file(args.dc_html)
+            payload["dcHtml"] = content
+            payload["fileName"] = fname
+        elif args.html:
+            frames = []
+            for idx, item_path in enumerate(args.html):
+                fname, content = read_text_file(item_path)
+                code = f"1{chr(97 + (idx % 26))}"
+                stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I) or code
+                frames.append({
+                    "code": code,
+                    "title": stem,
+                    "file": fname,
+                    "width": args.width or 480,
+                    "height": args.height or 520,
+                    "html": content,
+                })
+            payload["frames"] = frames
+            payload["arrangeLayout"] = True
+        ok(board_request("POST", "", payload))
+
+    if sub_action == "put-frame":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        fname, content = read_text_file(args.file)
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        is_dc = fname.lower().endswith(".dc.html") or 'data-artboard-id="' in content
+        if is_dc and not args.code:
+            payload = {"requestId": req_id, "dcHtml": content, "file": fname}
+        else:
+            stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
+            payload = {
+                "requestId": req_id,
+                "file": fname,
+                "html": content,
+                **({"code": args.code.strip()} if args.code else {}),
+                **({"title": args.title.strip()} if args.title else {"title": stem}),
+                **({"width": args.width} if args.width else {}),
+                **({"height": args.height} if args.height else {}),
+                **({"x": args.x} if args.x is not None else {}),
+                **({"y": args.y} if args.y is not None else {}),
+            }
+        ok(board_request("POST", f"/{board_id}/frames", payload))
+
+    if sub_action in ("pull", "export"):
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        fmt = getattr(args, "format", "dc-html") if sub_action == "export" else "dc-html"
+        query = {"format": fmt}
+        if getattr(args, "frame", None):
+            query["frame"] = args.frame.strip()
+        res = board_request("GET", f"/{board_id}/export?" + urllib.parse.urlencode(query))
+        out_path = getattr(args, "out", None)
+        if out_path:
+            dest = Path(out_path)
+            if dest.exists() and dest.is_dir():
+                dest = dest / str(res.get("filename") or f"{args.id}.dc.html")
+            else:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(str(res.get("content") or ""), encoding="utf-8")
+            ok({
+                "projectId": project,
+                "boardId": res.get("boardId"),
+                "format": res.get("format"),
+                "filename": res.get("filename"),
+                "savedTo": str(dest),
+                "bytes": len(str(res.get("content") or "").encode("utf-8")),
+            })
+        ok(res)
+
+    if sub_action == "delete":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        ok(board_request("DELETE", f"/{board_id}?requestId=" + urllib.parse.quote(req_id, safe="")))
+
+    die("不支持的自由画板操作")
+
+
 def cmd_design_preview(args: argparse.Namespace) -> None:
     from design_preview import serve
     if not 0 <= args.port <= 65535:
@@ -5516,6 +5663,46 @@ def _register_design_parser(sub: Any) -> None:
     preview.add_argument("--screen", help="画面编号，默认第一张")
     preview.add_argument("--theme", choices=("light", "dark"), default="light")
     preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
+
+    board = design.add_parser("board", help="自由画板（多 HTML 2D 画布、.dc.html 与 JSON Canvas 1.0 导入导出）")
+    board_sub = board.add_subparsers(dest="board_action", required=True)
+    for b_action in ("list", "show", "create", "put-frame", "pull", "export", "delete"):
+        b_parser = board_sub.add_parser(b_action)
+        b_parser.set_defaults(func=cmd_design_board)
+        b_parser.add_argument("--project", help="默认使用当前仓库绑定的项目")
+        b_parser.add_argument("--host", help="使用 --workspace-credential 时核对已绑定的 CDS 主机")
+        b_parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
+        if b_action != "list" and b_action != "create":
+            b_parser.add_argument("id", help="画板编号（如 BRD-9F2A）")
+        if b_action == "list":
+            b_parser.add_argument("--summary", action="store_true", help="仅读取摘要元数据，省去画框内联 HTML")
+        if b_action in ("create", "put-frame", "delete"):
+            b_parser.add_argument("--request-id")
+        if b_action == "create":
+            b_parser.add_argument("--id", help="可选指定画板编号（如 BRD-9F2A）")
+            b_parser.add_argument("--title", required=True, help="自由画板标题")
+            b_parser.add_argument("--system", help="归属系统编号")
+            b_parser.add_argument("--module", help="归属模块编号")
+            b_parser.add_argument("--group", help="归属文件夹名")
+            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), default="row")
+            b_parser.add_argument("--dc-html", help="从便携多画框 .dc.html 创建整张画板")
+            b_parser.add_argument("--html", action="append", help="挂载一个或多个独立 .html 文件（可重复指定）")
+            b_parser.add_argument("--width", type=int, help="初始画框宽度")
+            b_parser.add_argument("--height", type=int, help="初始画框高度")
+        if b_action == "put-frame":
+            b_parser.add_argument("--file", required=True, help="要推入画板的 .html 或 .dc.html 文件路径")
+            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A；同名则更新，否则新增）")
+            b_parser.add_argument("--title", help="画框标题")
+            b_parser.add_argument("--width", type=int)
+            b_parser.add_argument("--height", type=int)
+            b_parser.add_argument("--x", type=int)
+            b_parser.add_argument("--y", type=int)
+        if b_action in ("pull", "export"):
+            b_parser.add_argument("--frame", help="可选指定拉取单张画框的代号或 ID（如 1b）")
+            b_parser.add_argument("--out", help="输出文件路径或目录")
+        if b_action == "export":
+            b_parser.add_argument("--format", choices=("dc-html", "canvas", "tokens"), default="dc-html")
+
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
     for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):

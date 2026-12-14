@@ -4,30 +4,38 @@ import { designId, designPackageLimit, invalidDesign } from '../services/design-
 import { DesignAcceptanceGateError } from '../services/design-publication-gate.js';
 import { decorateDesignPrototype, designPrototypeCsp } from '../services/design-prototype.js';
 import type { DesignShareHandoffConfig } from '../services/design-share-handoff.js';
+import { DesignBoardService } from '../services/design-board.js';
 import type { DesignActor, DesignWorkspaceRead, DesignWorkspaceService } from '../services/design-workspace.js';
 import { PlanningError, planningId, rejectPlanning } from '../services/engineering-planning-input.js';
 import type { DesignReviewer } from '../shared/design-workspace.js';
 
 const route = '/projects/:projectId/design';
 const readVersion = (value: unknown) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
-const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff))?\/?$/i;
+const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|boards(?:\/[^/]+(?:\/(?:frames|export))?)?))?\/?$/i;
 export function normalizedDesignPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0];
   if (/^(?:\/_cds)?\/api\/auth\/design\/notices\/?$/i.test(path)) return '/api/auth/design/notices';
   const match = path.match(normalize);
   if (!match) return undefined;
   return '/api/projects/:projectId/design' + (match[1] ? '/' + match[1].toLowerCase().replace(/^artifacts\/.+$/, 'artifacts/:artifactId')
-    .replace(/^shares\/[^/]+\/handoff$/, 'shares/:preparationId/handoff') : '');
+    .replace(/^shares\/[^/]+\/handoff$/, 'shares/:preparationId/handoff')
+    .replace(/^boards\/[^/]+\/frames$/, 'boards/:boardId/frames')
+    .replace(/^boards\/[^/]+\/export$/, 'boards/:boardId/export')
+    .replace(/^boards\/[^/]+$/, 'boards/:boardId') : '');
 }
 
 export function createDesignWorkspaceRouter(deps: {
   service: DesignWorkspaceService;
+  boards?: DesignBoardService;
   resolveProjectId?: (selector: string) => string | undefined;
   resolveAccess: (req: Request, projectId: string) => DesignActor | null | Promise<DesignActor | null>;
   reviewCandidates?: (projectId: string) => Promise<DesignReviewer[]>;
   mapShareHandoff?: () => DesignShareHandoffConfig | undefined;
 }): Router {
   const router = express.Router();
+  const boardService = deps.boards ?? new DesignBoardService(undefined, {
+    readDesigns: (projectId, actor) => deps.service.designEntries(projectId, actor),
+  });
   function failure(error: unknown, res: Response) {
     if (error instanceof PlanningError || error instanceof AcceptanceError) {
       res.status(error.status).json({ error: error.code, message: error.message,
@@ -134,6 +142,48 @@ export function createDesignWorkspaceRouter(deps: {
       res.json(await deps.service.shareHandoff(projectId, actor, designId(req.params.preparationId, '分享准备编号'), req.body,
         deps.mapShareHandoff?.()));
     }));
+  router.get(`${route}/boards`, authorized, handle(async (req, res, projectId, actor) => {
+    const summary = req.query.view === 'summary';
+    const boards = await boardService.list(projectId, actor, { summary });
+    res.json({ projectId, boards });
+  }));
+  router.post(`${route}/boards`, authorized, express.json({ limit: '4mb' }),
+    handle(async (req, res, projectId, actor) => {
+      const info = await boardService.create(projectId, actor, req.body);
+      res.status(info.reused ? 200 : 201).json(info);
+    }));
+  router.get(`${route}/boards/:boardId`, authorized, handle(async (req, res, projectId, actor) => {
+    const board = await boardService.get(projectId, actor, req.params.boardId);
+    res.json({ projectId, board });
+  }));
+  router.put(`${route}/boards/:boardId`, authorized, express.json({ limit: '4mb' }),
+    handle(async (req, res, projectId, actor) => {
+      res.json(await boardService.update(projectId, actor, req.params.boardId, req.body));
+    }));
+  router.delete(`${route}/boards/:boardId`, authorized, express.json({ limit: '4kb' }),
+    handle(async (req, res, projectId, actor) => {
+      res.json(await boardService.remove(projectId, actor, req.params.boardId, req.body?.requestId ?? req.query.requestId));
+    }));
+  router.post(`${route}/boards/:boardId/frames`, authorized, express.json({ limit: '2mb' }),
+    handle(async (req, res, projectId, actor) => {
+      const info = await boardService.upsertFrame(projectId, actor, req.params.boardId, req.body);
+      res.status(info.reused ? 200 : 201).json(info);
+    }));
+  router.get(`${route}/boards/:boardId/export`, authorized, handle(async (req, res, projectId, actor) => {
+    const rawFmt = typeof req.query.format === 'string' ? req.query.format.trim().toLowerCase() : 'dc-html';
+    const format = rawFmt === 'canvas' || rawFmt === 'tokens' || rawFmt === 'dc-html' ? rawFmt : undefined;
+    if (!format) return invalidDesign('画板导出格式仅支持 dc-html、canvas 或 tokens');
+    const frameSelector = typeof req.query.frame === 'string' ? req.query.frame : undefined;
+    const exported = await boardService.exportBoard(projectId, actor, req.params.boardId, format, frameSelector);
+    if (req.query.download === 'true') {
+      res.attachment(exported.filename);
+      res.setHeader('Content-Type', exported.mime);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(exported.content);
+      return;
+    }
+    res.json({ projectId, boardId: req.params.boardId.toUpperCase(), format, ...exported });
+  }));
   router.get(`${route}/artifacts/:id`, authorized, handle(async (req, res, projectId, actor) => {
     const artifactId = designId(req.params.id, '稿件附件');
     const artifact = await deps.service.artifact(projectId, actor, artifactId);

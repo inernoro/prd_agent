@@ -22,6 +22,13 @@
 .dw-card-grid .dw-card-meta { justify-content: space-between; width: 100%; flex-wrap: nowrap; white-space: nowrap; }
 .dw-card-provenance { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
 .dw-card-grid .dw-card-provenance { display: none; }
+.dw-card-grid .dw-design-card[data-has-board-ref='true'] .dw-card-provenance,
+.dw-card-grid .dw-design-card[data-kind='board'] .dw-card-provenance { display: flex; }
+.db-card-badge-pos { position: absolute; top: 8px; left: 8px; z-index: 2; pointer-events: none; }
+.db-board-svg-thumb { display: block; width: 100%; height: 100%; }
+.db-board-meta-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-board-meta-time { flex: none; white-space: nowrap; }
+.dw-library-scope .dw-segments { margin-inline-start: 0; flex-wrap: wrap; max-width: 100%; }
 .dw-folder { padding: 0; text-align: start; overflow: hidden; }
 .dw-folder-art { position: relative; display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); aspect-ratio: 2;
   padding: 8px; align-items: stretch; background: var(--dw-sunken); }

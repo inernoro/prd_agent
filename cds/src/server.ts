@@ -78,6 +78,7 @@ import { hasActiveGrant } from './services/identity.js';
 
 import { rejectPlanning } from './services/engineering-planning-input.js';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from './routes/design-workspace.js';
+import { DesignBoardService, type DesignBoardCommit } from './services/design-board.js';
 import { DesignWorkspaceService, type DesignWorkspaceCommit } from './services/design-workspace.js';
 import { createDesignFrameworkBrowser, createDesignReferenceBrowser } from './services/design-framework-browser.js';
 import { createDesignAcceptanceContainer, createDesignCoverContainer, createDesignHandoffContainer, createDesignReferenceContainer } from './services/design-cover-container.js';
@@ -1466,6 +1467,13 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/projects\/[^/]+\/design\/feedback$/, '保存实施反馈'],
     [/^POST \/projects\/[^/]+\/design\/feedback\/attachments$/, '保存实施反馈对照图'],
     [/^POST \/projects\/[^/]+\/design\/shares\/[^/]+\/handoff$/, '交接稿件分享'],
+    [/^GET \/projects\/[^/]+\/design\/boards$/, '列出自由画板'],
+    [/^POST \/projects\/[^/]+\/design\/boards$/, '创建自由画板'],
+    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+$/, '读取自由画板'],
+    [/^PUT \/projects\/[^/]+\/design\/boards\/[^/]+$/, '更新自由画板'],
+    [/^DELETE \/projects\/[^/]+\/design\/boards\/[^/]+$/, '删除自由画板'],
+    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/frames$/, '写入画板画面'],
+    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+\/export$/, '导出自由画板'],
     [/^GET \/projects\/[^/]+\/planning\/changes$/, '读取配置变更'],
     [/^GET \/projects\/[^/]+\/planning\/preview\/[^/]+$/, '核对预览访问'],
     [/^GET \/auth\/preview\/access$/, '查看分支预览访问状态'],
@@ -2064,12 +2072,15 @@ function projectKeyAllowsRequest(
     const route = '/api/projects/:projectId/design';
     const path = normalizedDesignPath(url);
     return read && (path === route || path === `${route}/intake` || path === `${route}/diff` || path === `${route}/installed`
-      || path === `${route}/artifacts/:artifactId`)
+      || path === `${route}/artifacts/:artifactId` || path === `${route}/boards` || path === `${route}/boards/:boardId`
+      || path === `${route}/boards/:boardId/export`)
       || ((key.designAccess === 'feedback' || key.designAccess === 'publish') && method === 'POST'
         && (path === `${route}/feedback` || path === `${route}/feedback/attachments`))
-      || (key.designAccess === 'publish' && method === 'POST'
-        && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
-          || path === `${route}/acceptance/recheck`));
+      || (key.designAccess === 'publish' && (
+        (method === 'POST' && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
+          || path === `${route}/acceptance/recheck` || path === `${route}/boards` || path === `${route}/boards/:boardId/frames`))
+        || ((method === 'PUT' || method === 'DELETE') && path === `${route}/boards/:boardId`)
+      ));
   }
   if (/^\/planning(?:\/|$)/.test(suffix)) {
     const path = normalizedPlanningPath(url);
@@ -6179,6 +6190,13 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new MongoProjectRevisionStore<DesignWorkspaceCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_workspace_commits')
     : new FileProjectRevisionStore<DesignWorkspaceCommit>(path.join(
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-workspace'));
+  const designBoardStore: ProjectRevisionStore<DesignBoardCommit> = planningMongoUri
+    ? new MongoProjectRevisionStore<DesignBoardCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_board_commits')
+    : new FileProjectRevisionStore<DesignBoardCommit>(path.join(
+      path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-boards'));
+  const designBoards = new DesignBoardService(designBoardStore, {
+    readDesigns: (projectId, actor) => designWorkspace.designEntries(projectId, actor),
+  });
   const installedWebDist = path.join(deps.config.repoRoot, 'cds', 'web', 'dist');
   const isolatedDesignBrowser = !isPreviewInstance() && clusterIdentity.getConfig()?.role !== 'member'
     && fs.existsSync(path.join(installedWebDist, '.build-sha'));
@@ -6195,6 +6213,7 @@ export function createServer(deps: ServerDeps): express.Express {
   const pullRequestMerges = createPullRequestMerges({ recorded: (projectId, numbers) => planning.mergedPullRequests(projectId, numbers),
     read: releaseMergeBackReader(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore) });
   designWorkspace = new DesignWorkspaceService(designStore, {
+    boards: designBoards,
     activity: agentActivity,
     shipping: createDesignShippingLookup({
       merges: pullRequestMerges,
@@ -6330,6 +6349,7 @@ export function createServer(deps: ServerDeps): express.Express {
   const designShareHandoff = isPreviewInstance() ? undefined : designShareHandoffConfig(publicBaseUrl, process.env);
   app.use('/api', createDesignWorkspaceRouter({
     service: designWorkspace,
+    boards: designBoards,
     resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
     mapShareHandoff: () => designShareHandoff,
     reviewCandidates: async projectId => (await projectMemberDirectory(projectId))
@@ -6379,7 +6399,7 @@ export function createServer(deps: ServerDeps): express.Express {
     });
     try {
       await Promise.race([deadline, stopPlanningSweep().then(async () => {
-        await Promise.all([planningStore.close?.(), designStore.close?.(), previewAccessStore.close?.()]);
+        await Promise.all([planningStore.close?.(), designStore.close?.(), designBoardStore.close?.(), previewAccessStore.close?.()]);
       })]);
     } finally {
       clearTimeout(timer);
