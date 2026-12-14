@@ -89,7 +89,7 @@ export async function deploymentPreviewMemoryCapacity(): Promise<PreviewMemoryCa
 
 function samplePreviewStartupMemoryMB(): number {
   const capacity = samplePreviewMemoryCapacity();
-  return capacity ? Math.max(0, capacity.limitMB - capacity.usedMB) : 0;
+  return capacity ? Math.max(0, capacity.limitMB - capacity.usedMB) : Number.NaN;
 }
 
 let memoryProvider = samplePreviewStartupMemoryMB;
@@ -130,6 +130,7 @@ export class DeploymentPhaseBudget {
   private readonly memoryReservations = new Map<string, { memoryMB: number; pids: number; owner: DeploymentPhaseOwner;
     startup?: { check?: () => void }; recovered?: boolean; containerId?: string }>();
   private timer?: NodeJS.Timeout;
+  private onRecoveredMemoryPressure?: () => void;
   private readonly limits: Record<DeploymentPhase, number>;
   constructor(private readonly availableMemoryMB: () => number = () => memoryProvider(),
     limits: Partial<Record<DeploymentPhase, number>> = {},
@@ -139,11 +140,17 @@ export class DeploymentPhaseBudget {
   snapshot() {
     return Object.fromEntries((['pull', 'start', 'ready', 'cleanup', 'terminal'] as const).map(phase => [phase, {
       limit: this.limits[phase], active: [...(this.active.get(phase) || [])].map(request => ({ ...request.owner, memoryMB: request.memoryMB })),
-      queued: (this.waiting.get(phase) || []).map(request => ({ ...request.owner, enqueuedAt: request.enqueuedAt,
-        reason: phase === 'start' && !this.memoryAllows(request.memoryMB, request.reservationKey) ? 'memory-headroom'
-          : phase === 'start' && !this.pidsAllow(request) ? 'pid-headroom'
-          : phase === 'start' && !this.cpuAllows(request) ? 'cpu-startup-capacity'
-          : phase === 'start' && request.tryAcquireBuild && (this.active.get(phase)?.size || 0) < this.limits[phase] ? 'build-capacity' : 'phase-capacity' })),
+      queued: (this.waiting.get(phase) || []).map(request => {
+        const memory = phase === 'start' ? this.startupMemory(request.memoryMB, request.reservationKey) : undefined;
+        const blocked = memory && (memory.availableMB === null || memory.availableMB < memory.requiredMB);
+        return { ...request.owner, enqueuedAt: request.enqueuedAt,
+          ...(blocked ? { memory: { ...memory,
+            deficitMB: memory.availableMB === null ? null : memory.requiredMB - memory.availableMB } } : {}),
+          reason: blocked ? 'memory-headroom'
+            : phase === 'start' && !this.pidsAllow(request) ? 'pid-headroom'
+            : phase === 'start' && !this.cpuAllows(request) ? 'cpu-startup-capacity'
+            : phase === 'start' && request.tryAcquireBuild && (this.active.get(phase)?.size || 0) < this.limits[phase] ? 'build-capacity' : 'phase-capacity' };
+      }),
     }]));
   }
 
@@ -207,11 +214,19 @@ export class DeploymentPhaseBudget {
     }
     return { released, retained };
   }
-  private memoryAllows(memoryMB: number, key?: string): boolean {
+  setRecoveredMemoryPressureHandler(handler?: () => void): void { this.onRecoveredMemoryPressure = handler; }
+
+  private startupMemory(requestedMB: number, key?: string) {
     const available = this.availableMemoryMB();
-    const reserved = [...this.memoryReservations].reduce((sum, [name, reservation]) => sum + (name === key ? 0 : reservation.memoryMB), 0)
+    const reservedMB = [...this.memoryReservations].reduce((sum, [name, reservation]) => sum + (name === key ? 0 : reservation.memoryMB), 0)
       + [...(this.active.get('start') || [])].filter(request => !request.reservationKey).reduce((sum, request) => sum + request.memoryMB, 0);
-    return Number.isFinite(available) && available >= this.headroomMB + reserved + memoryMB;
+    return { availableMB: Number.isFinite(available) ? available : null, reservedMB,
+      requestedMB, headroomMB: this.headroomMB, requiredMB: this.headroomMB + reservedMB + requestedMB };
+  }
+
+  private memoryAllows(memoryMB: number, key?: string): boolean {
+    const { availableMB, requiredMB } = this.startupMemory(memoryMB, key);
+    return availableMB !== null && availableMB >= requiredMB;
   }
   private pidsAllow(request: Request): boolean {
     const reserved = [...this.memoryReservations].reduce((sum, [key, value]) => sum + (key === request.reservationKey ? 0 : value.pids), 0)
@@ -255,6 +270,12 @@ export class DeploymentPhaseBudget {
       };
       options.signal?.addEventListener('abort', request.abort, { once: true });
       waiting.push(request); this.pump();
+      if (phase === 'start' && this.onRecoveredMemoryPressure && waiting.includes(request)
+        && !this.memoryAllows(request.memoryMB, request.reservationKey)
+        && [...this.memoryReservations].some(([key, reservation]) => key !== request.reservationKey && reservation.recovered && reservation.containerId)) {
+        // Start the same bounded read-only reconciliation as the periodic sweep without waiting for the next tick.
+        queueMicrotask(() => { if (waiting.includes(request)) this.onRecoveredMemoryPressure?.(); });
+      }
       if (!this.timer && [...this.waiting.values()].some(queue => queue.length)) {
         this.timer = setInterval(() => this.pump(), 500); this.timer.unref();
       }

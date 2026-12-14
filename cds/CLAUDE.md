@@ -13,7 +13,7 @@
 
 详见根 `CLAUDE.md` §0。违反一律 reject。
 
----
+**CDS 图标**只改 `src/widget-v13/cds-hole.js`。在仓库根运行 `pnpm -C cds brand:sync` 导出静态帧并一并提交，`pnpm -C cds brand:check` 核对同步。不要手改静态帧或另存 favicon。
 
 ## 构建 & 运行
 

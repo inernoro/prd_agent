@@ -1,3 +1,4 @@
+import { IMAGE_PULL_QUIESCENCE } from './image-pull-quiescence.js';
 import { DISK_RESOURCE_NATIVE } from './disk-resource-native.js';
 
 export const IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS = 9_000;
@@ -9,6 +10,7 @@ PULL_OVERDUE_MS=10*60*1000
 MAX_UNSETTLED_PULLS=32
 DEFAULT_PULL_PEAK_BYTES=4*1024**3
 EXACT_MISSING_REUSE_MS=2*60*1000
+BATCH_RECEIPT_MAX_AGE_MS=2*60*1000
 PULL_BIRTH_LIST_SECONDS=1
 PULL_RECEIPT_WRITE_MARGIN_SECONDS=1
 PULL_RECEIPT_MAX_WINDOW_SECONDS=${IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS}/1000
@@ -47,7 +49,7 @@ def read_catalog():
  except FileNotFoundError:pass
  if state.get('schema')!=1:raise ValueError('cache-schema-unconfirmed')
  return state
-state=read_catalog();now=req.get('nowMs',int(time.time()*1000));instance=req['instanceId']
+state=read_catalog();now=req.get('nowMs',int(time.time()*1000));instance=req['instanceId'];pull_snapshot={}
 def save():
  if directory(root)[1]!=root_identity:raise ValueError('catalog-replaced')
  name='image-write-'+secrets.token_hex(8);fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=root_fd)
@@ -55,7 +57,7 @@ def save():
  os.replace(name,'images.json',src_dir_fd=root_fd,dst_dir_fd=root_fd);os.fsync(root_fd)
 def preview_unavailable(reason):
  if action!='preview':raise ValueError(reason)
- print(json.dumps({'scanStatus':'partial','catalogError':reason,'budgetBytes':req.get('budgetBytes',0),'imageBytesEstimate':None,'protectedBytesEstimate':None,'canExecute':False,'counts':{'candidates':None,'held':None,'unknown':None,'pending':None},'unknown':[{'reason':reason}]}));sys.exit(0)
+ print(json.dumps({'scanStatus':'partial','catalogError':reason,'budgetBytes':req.get('budgetBytes',0),'imageBytesEstimate':None,'protectedBytesEstimate':None,'canExecute':False,'counts':{'candidates':None,'held':None,'unknown':None,'pending':None},'unknown':[{'reason':reason}],**pull_snapshot}));sys.exit(0)
 def docker(args,seconds=8):
  if time.monotonic()>deadline:preview_unavailable('inspection-budget-exceeded')
  check()
@@ -68,6 +70,8 @@ info=json.loads(docker(['info','--format','{{json .}}']))
 def bind_daemon():
  if state.get('daemonId') and state['daemonId']!=info['ID']:raise ValueError('daemon-identity-changed')
  state['daemonId']=info['ID']
+if action=='reuse-batch' and (not state.get('daemonId') or state['daemonId']!=info.get('ID')):
+ print(json.dumps({'images':{}}));sys.exit(0)
 bind_daemon()
 
 class DockerUnixConnection(http.client.HTTPConnection):
@@ -76,9 +80,9 @@ class DockerUnixConnection(http.client.HTTPConnection):
   self.sock.settimeout(self.timeout)
   self.sock.connect(self.unix_path)
 
-def local_docker_json(socket_path,endpoint):
+def local_docker_json(socket_path,endpoint,timeout_seconds=20):
  check()
- conn=DockerUnixConnection('localhost',timeout=max(.1,min(20,deadline-time.monotonic())))
+ conn=DockerUnixConnection('localhost',timeout=max(.1,min(timeout_seconds,deadline-time.monotonic())))
  conn.unix_path=socket_path
  try:
   conn.request('GET',endpoint)
@@ -189,12 +193,12 @@ def stop_expired_pull_client(pull):
 
 def docker_summary(endpoint):
  try:
-  rows=local_docker_json(local_socket,endpoint)
+  rows=local_docker_json(local_socket,endpoint,5)
   if not isinstance(rows,list) or len(rows)>5000 or any(not isinstance(row,dict) for row in rows):
    raise ValueError('docker-api-inventory-unconfirmed')
   if len({row.get('Id') for row in rows})!=len(rows):raise ValueError('docker-api-duplicate-id')
   return rows
- except (OSError,ValueError,http.client.HTTPException):preview_unavailable('docker-api-inventory-unconfirmed')
+ except (OSError,ValueError,http.client.HTTPException):return None
 
 def created_second(value):
  if isinstance(value,int):return value
@@ -227,9 +231,9 @@ def image_content_size(row):
  return row['Size']
 
 def images(include_content_sizes=True):
- if local_socket:
-  endpoint='/images/json?all=1&digests=1'
-  rows=docker_summary(endpoint+'&manifests=1' if include_content_sizes else endpoint)
+ endpoint='/images/json?all=1&digests=1'
+ rows=docker_summary(endpoint+'&manifests=1' if include_content_sizes else endpoint) if local_socket else None
+ if rows is not None:
   for row in rows:
    if not isinstance(row.get('Id'),str) or not row['Id'].startswith('sha256:') or type(row.get('Size')) is not int or row['Size']<0 or type(row.get('Created')) is not int:
     preview_unavailable('docker-api-image-summary-unconfirmed')
@@ -239,6 +243,8 @@ def images(include_content_sizes=True):
    row['RepoDigests']=[ref for ref in row.get('RepoDigests') or [] if ref!='<none>@<none>']
    row['Config']={'Labels':row.get('Labels') or {}}
   return rows
+ # If the daemon cannot return one bulk response, use its CLI to read the
+ # same inventory in bounded batches and verify identities before using it.
  ids=sorted(set(docker(['image','ls','-aq','--no-trunc']).splitlines()))
  if len(ids)>5000:raise ValueError('image-inventory-budget')
  rows=[]
@@ -257,11 +263,11 @@ def reference_key(reference):
 def matches_pull_digest(receipt,image,digests):
  digest=receipt.get('registryDigest')
  return isinstance(digest,str) and re.fullmatch(r'sha256:[a-f0-9]{64}',digest) and repository(image)+'@'+digest in digests
-def inspect_image(reference):
+def inspect_image(reference,timeout_seconds=8):
  reference=reference_key(reference)
  if not isinstance(reference,str) or not reference or reference.startswith('-'):raise ValueError('image-reference-invalid')
  check()
- try:p=subprocess.run(['docker','image','inspect',reference],capture_output=True,text=True,timeout=max(.1,min(8,deadline-time.monotonic())))
+ try:p=subprocess.run(['docker','image','inspect',reference],capture_output=True,text=True,timeout=max(.1,min(timeout_seconds,deadline-time.monotonic())))
  except (subprocess.TimeoutExpired,OSError):raise ValueError('docker-image-inspect-unconfirmed')
  if p.returncode:
   if p.stderr.strip().endswith('No such image: '+reference):return None
@@ -397,22 +403,19 @@ if action=='execute-pull':
  completed=execution_state=='exited'
  outcome='verification-unavailable'
  if completed:outcome='success' if exit_code==0 else pull_diagnostic(stdout,stderr,image)
- observation='unconfirmed';observed_id=None
- if completed:
-  deadline=min(time.monotonic()+8,pull_deadline-PULL_RECEIPT_WRITE_MARGIN_SECONDS)
-  try:
-   if json.loads(docker(['info','--format','{{json .}}'],3))['ID']!=state['daemonId']:raise ValueError('pull-daemon-identity-changed')
-   observed=inspect_image(image)
-   observation='present' if observed else 'absent'
-   observed_id=observed['Id'] if observed else None
-  except (OSError,ValueError,KeyError):pass
+ # Persist the transfer result before any post-pull Docker read. A later
+ # process can re-observe the artifact by digest if this caller disappears.
  digest=re.search(r'^Digest:\s+(sha256:[a-f0-9]{64})\s*$',stdout,re.M)
  receipt={**pull_receipt_identity(token,pull),'completedAt':max(pull['startedAt'],int(time.time()*1000)),
-          'exitCode':exit_code,'executionState':execution_state,'outcome':outcome,'observation':observation,'observedId':observed_id,
+          'exitCode':exit_code,'executionState':execution_state,'outcome':outcome,'observation':'unconfirmed','observedId':None,
           'registryDigest':digest.group(1) if digest else None,
           'diagnostic':{**pull_evidence(stdout,stderr,execution_state,outcome),
                        'stdoutTailBytes':len(stdout_bytes),'stderrTailBytes':len(stderr_bytes)},
           'diagnosticSha256':hashlib.sha256(stdout_bytes+b'\n'+stderr_bytes).hexdigest()}
+ # Docker CLI distinguishes a daemon rejection from a client transport error.
+ # Store only the presence of this terminal response, never the error body.
+ if completed and exit_code>0 and stderr.lstrip().startswith('Error response from daemon: '):
+  receipt['daemonRejected']=True
  write_pull_receipt(token,receipt)
  print(json.dumps({'outcome':outcome,'recorded':completed}));sys.exit(0)
 
@@ -423,8 +426,8 @@ def remove_image_reference(reference):
   # Only an exact not-found result proves that the mutation took effect.
   if str(e)!='docker-query-timeout' or inspect_image(reference) is not None:raise
 def containers():
- if local_socket:
-  rows=docker_summary('/containers/json?all=1')
+ rows=docker_summary('/containers/json?all=1') if local_socket else None
+ if rows is not None:
   for row in rows:
    if not isinstance(row.get('Id'),str) or not isinstance(row.get('ImageID'),str) or not row['ImageID'].startswith('sha256:'):
     preview_unavailable('docker-api-container-reference-unconfirmed')
@@ -476,6 +479,108 @@ def observe_pull_birth_baseline():
  state['seenForeignIds']=sorted(foreign|(ids-set(state['images'])))
  return True
 
+def pending_fallback(image):
+ # The old pull remains charged. A local tag is only a lookup hint. Reopen
+ # the exact digest and pin the content ID, without claiming cache ownership.
+ tagged=inspect_image(image)
+ if not tagged:return None
+ identity=tagged['Id']
+ if not re.fullmatch(r'sha256:[0-9a-f]{64}',identity):return None
+ digests={d for d in tagged.get('RepoDigests') or [] if isinstance(d,str) and
+          repository(d)==repository(image) and re.fullmatch(r'.+@sha256:[0-9a-f]{64}',d)}
+ if len(digests)!=1:return None
+ digest=next(iter(digests))
+ pinned=inspect_image(digest)
+ if not pinned or pinned['Id']!=identity or digest not in (pinned.get('RepoDigests') or []):return None
+ def revision(row):return ((row.get('Config') or {}).get('Labels') or {}).get('org.opencontainers.image.revision')
+ rev=revision(pinned)
+ if not isinstance(rev,str) or not re.fullmatch('[a-f0-9]{40}',rev) or revision(tagged)!=rev:return None
+ arch={'x86_64':'amd64','aarch64':'arm64'}.get(info.get('Architecture'),info.get('Architecture'))
+ if pinned.get('Os')!=info.get('OSType') or pinned.get('Architecture')!=arch:return None
+ if any(not pinned.get(k) or pinned[k]!=tagged.get(k) for k in ('Os','Architecture')):return None
+ pin=next((p for p in state['pulls'].values() if p.get('localFallback') and p.get('confirmed') and
+           p['instanceId']==instance and p['image']==digest and p['identity']==identity),None)
+ if not pin:
+  pin={'image':digest,'identity':identity,'instanceId':instance,'createdAt':now,'reserveBytes':0,
+       'beforeId':identity,'localFallback':True,'confirmed':True}
+  state['pulls'][secrets.token_hex(16)]=pin
+ pin['reuseUntil']=now+PULL_OVERDUE_MS
+ save()
+ return {'Id':identity,'RepoDigests':[digest],'Os':pinned['Os'],'Architecture':pinned['Architecture'],
+         'Config':{'Labels':{'org.opencontainers.image.revision':rev}}}
+
+def batch_pull_pin(image,digest):
+ # The ledger is append-ordered. A later settlement of any kind supersedes
+ # an earlier success, even if it came from another master on this daemon.
+ history=[(token,r) for token,r in state.get('settledPulls',{}).items() if r['image']==image]
+ if not history:return None
+ token,last=history[-1]
+ started=last.get('startedAt')
+ if type(started) is not int or not 0<=now-started<BATCH_RECEIPT_MAX_AGE_MS:return None
+ for _,other in history[:-1]:
+  times=[other[k] for k in ('startedAt','completedAt','reconciledAt') if k in other]
+  if not times or any(type(at) is not int or at>=started for at in times):return None
+ pin=state['pulls'].get(cache_token(token))
+ if not pin or pin.get('nativePull') is not True or pin.get('confirmed') is not True or pin.get('image')!=image or pin.get('instanceId')!=instance:return None
+ if any(last.get(k)!=v for k,v in pull_receipt_identity(token,pin).items()):return None
+ if (last.get('outcome')!='success' or last.get('executionState')!='exited' or
+     type(last.get('exitCode')) is not int or last['exitCode']!=0 or last.get('observation')!='present' or
+     type(last.get('completedAt')) is not int or not started<=last['completedAt']<=now or
+     not matches_pull_digest(last,image,[digest]) or last.get('observedId')!=pin.get('identity') or
+     not re.fullmatch(r'sha256:[a-f0-9]{64}',last.get('observedId') or '')):return None
+ for other in state['pulls'].values():
+  if other is pin or other.get('image')!=image:continue
+  if not other.get('confirmed') and not other.get('capacitySettledAt'):return None
+  if other.get('capacitySettledAt',0)>=started or other.get('startedAt',other['createdAt'])>=started:return None
+ return pin
+
+def reuse_batch():
+ requested=req.get('imageDigests')
+ if not isinstance(requested,dict) or not 1<=len(requested)<=16 or not instance:return {}
+ references=req.get('references',[])
+ if not isinstance(references,list) or any(not isinstance(ref,str) for ref in references):return {}
+ candidates={}
+ for image,digest in requested.items():
+  if (len(image)>512 or not re.fullmatch(r'[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/(?:[a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*:sha-[a-f0-9]{40}',image)
+      or not isinstance(digest,str) or not digest.startswith(repository(image)+'@') or not re.fullmatch(r'[^@]+@sha256:[a-f0-9]{64}',digest)):return {}
+  pin=batch_pull_pin(image,digest)
+  if pin:candidates[image]=pin
+ if not candidates or not matched_local_docker_socket():return {}
+ arch={'x86_64':'amd64','aarch64':'arm64'}.get(info['Architecture'],info['Architecture'])
+ if not arch or not info.get('OSType'):return {}
+ rows=json.loads(docker(['image','inspect',*candidates]))
+ if not isinstance(rows,list) or len(rows)!=len(candidates):return {}
+ # Docker may reorder output or list several aliases per ID. Require an
+ # unambiguous bijection by exact tag, never match by argument position.
+ result={}
+ for row in rows:
+  tags=row['RepoTags']
+  if not isinstance(tags,list) or not all(isinstance(tag,str) for tag in tags):return {}
+  names=[tag for tag in tags if tag in candidates]
+  if len(names)!=1 or names[0] in result:return {}
+  image=names[0];digest=requested[image];revision=image[-40:]
+  digests=row['RepoDigests']
+  if (row['Id']!=candidates[image]['identity'] or created_second(row['Created']) is None or
+      row['Architecture']!=arch or row['Os']!=info['OSType'] or
+      row['Config']['Labels']['org.opencontainers.image.revision']!=revision or
+      not isinstance(digests,list) or not all(isinstance(d,str) for d in digests) or
+      [d for d in digests if repository(d)==repository(image)]!=[digest]):return {}
+  result[image]={'Id':row['Id'],'RepoDigests':[digest],'Os':row['Os'],'Architecture':arch,
+                 'Config':{'Labels':{'org.opencontainers.image.revision':revision}}}
+ # Only renew the original pins, in the same atomic publication as the
+ # caller's current references. Reuse creates no pin, transfer or ownership.
+ checked=req.get('nowMs',int(time.time()*1000))
+ if any(not 0<=checked-p['startedAt']<BATCH_RECEIPT_MAX_AGE_MS for p in candidates.values()):return {}
+ for pin in candidates.values():pin['reuseUntil']=max(pin.get('reuseUntil',0),checked+PULL_OVERDUE_MS)
+ if 'references' in req:publish_references(req['references'])
+ else:save()
+ return result
+
+if action=='reuse-batch':
+ try:result=reuse_batch()
+ except (OSError,ValueError,KeyError,TypeError,AttributeError):result={}
+ print(json.dumps({'images':result}));sys.exit(0)
+
 if action=='prepare':
  if 'references' in req:publish_references(req['references'])
  image=req['image'];force_new=req.get('forceNew')
@@ -507,6 +612,15 @@ if action=='prepare':
      evidence={'Id':present['Id'],'RepoDigests':digests,'Os':present['Os'],'Architecture':arch,
                'Config':{'Labels':{'org.opencontainers.image.revision':revision}}}
      save();print(json.dumps({'confirmedImage':evidence}));sys.exit(0)
+ pending=[p for p in state['pulls'].values() if p.get('nativePull') and not p.get('confirmed')
+          and not p.get('capacitySettledAt') and reference_key(p['image'])==reference_key(image)]
+ if req.get('nativePull') and pending:
+  if req.get('allowPendingFallback') is True and '@' not in image and all(pull_has_been_overdue(p) for p in pending):
+   try:evidence=pending_fallback(image)
+   except (OSError,ValueError,KeyError,TypeError,AttributeError):evidence=None
+   if evidence:
+    print(json.dumps({'confirmedImage':evidence}));sys.exit(0)
+  print(json.dumps({'awaitingPullResult':True}));sys.exit(0)
  if req.get('requirePresent') or not force_new and '@sha256:' in image:
   # A present immutable reference cannot create a new image. Pin its exact identity without scanning unrelated images.
   present=inspect_image(image)
@@ -564,15 +678,18 @@ if action=='abort':
 
 def pull_public_id(token):return 'pull:'+hashlib.sha256(token.encode()).hexdigest()[:16]
 
+${IMAGE_PULL_QUIESCENCE}
+
 def settle_preboot_capacity(pull,boot):
  created=pull.get('createdAt')
  started=pull.get('startedAt',created)
- if not boot or not pull.get('reserveBytes') or type(created) is not int or type(started) is not int:return None
- if max(created,started)>=boot-PULL_OVERDUE_MS or not pull_has_been_overdue(pull):return None
- pull['capacitySettledAt']=now
+ if not boot or not (pull.get('reserveBytes') or pull.get('nativePull')) or type(created) is not int or type(started) is not int:return None
+ # Kernel boot evidence has second-level precision. Entries from the same
+ # second stay unresolved, while the normal overdue window is applied once.
+ if max(created,started)>=boot or not pull_has_been_overdue(pull):return None
  return {'outcome':'host-reboot-ended-write','completedAt':boot,'referenceRetained':True}
 
-def settle_pull(token,pull,release_unstarted=False):
+def settle_pull(token,pull,release_unstarted=False,fresh=None):
  if not pull or pull['instanceId']!=instance or not pull.get('nativePull') or pull.get('confirmed'):
   return None
  if 'startedAt' not in pull:
@@ -581,17 +698,34 @@ def settle_pull(token,pull,release_unstarted=False):
   return {'outcome':'never-started','completedAt':now}
  receipt=read_pull_receipt(token,pull)
  if not receipt or receipt['exitCode'] is None:return None
- row=inspect_image(pull['image'])
+ failed=receipt['exitCode']>0 and (receipt['outcome'] in ('missing','access-denied') or (
+  receipt.get('executionState')=='exited' and receipt.get('daemonRejected') is True))
+ if failed:
+  # The transfer ended. A missing post-pull observation does not hold its
+  # peak indefinitely. Keep its reference protected if identity is uncertain.
+  try:row=inspect_image(pull['image'])
+  except (OSError,ValueError,KeyError):return {**receipt,'referenceRetained':True}
+  current_id=row['Id'] if row else None
+  return {**receipt,'observation':'present' if row else 'absent','observedId':current_id,
+          'referenceRetained':bool(row and current_id!=pull.get('beforeId'))}
+ if receipt['outcome']!='success' or receipt['exitCode']!=0:return None
+ capacity_only={**receipt,'outcome':'completed-without-artifact','referenceRetained':True}
+ try:row=inspect_image(pull['image'])
+ except (OSError,ValueError,KeyError):return capacity_only
  current_id=row['Id'] if row else None
  if receipt['observation']!=('present' if row else 'absent') or receipt['observedId']!=current_id:
-  if not (receipt['observation']=='unconfirmed' and receipt['exitCode']==0 and receipt['outcome']=='success' and row
-          and matches_pull_digest(receipt,pull['image'],row.get('RepoDigests') or [])):
-   return None
+  if not (receipt['observation']=='unconfirmed' and row and matches_pull_digest(receipt,pull['image'],row.get('RepoDigests') or [])):
+   return capacity_only
   receipt={**receipt,'observation':'present','observedId':current_id,'reobserved':True}
- if receipt['outcome']=='success' and receipt['exitCode']==0 and row:
-  confirm_pull(pull,row)
- elif receipt['exitCode']<=0 or receipt['outcome'] not in ('missing','access-denied') or (row and current_id!=pull['beforeId']):
-  return None
+ if not row:return capacity_only
+ confirm_pull(pull,row)
+ if fresh is not None:
+  # Expose only the fields used for admission. Never persist this observation:
+  # a caller replaying an existing receipt must inspect its current Docker image.
+  revision=((row.get('Config') or {}).get('Labels') or {}).get('org.opencontainers.image.revision')
+  labels={'org.opencontainers.image.revision':revision.strip()} if isinstance(revision,str) and re.fullmatch(r'[0-9a-fA-F]{40}',revision.strip()) else {}
+  digests=[ref for ref in row.get('RepoDigests') or [] if isinstance(ref,str) and repository(ref)==repository(pull['image'])]
+  fresh['freshImage']={'Id':row['Id'],'RepoDigests':digests,'Os':row.get('Os'),'Architecture':row.get('Architecture'),'Config':{'Labels':labels}}
  return receipt
 
 if action=='settle-pulls':
@@ -599,8 +733,16 @@ if action=='settle-pulls':
  settled=[];written=[];pending=[];client_stops=[]
  candidates=[(specific,state['pulls'].get(specific))] if specific else list(state['pulls'].items())
  history=state.setdefault('settledPulls',{})
- need_boot_proof=not specific and any(p.get('reserveBytes') and not p.get('confirmed') and pull_has_been_overdue(p) for _,p in candidates)
+ def overdue(p):
+  return p and p['instanceId']==instance and not p.get('confirmed') and not p.get('capacitySettledAt') and (
+   p.get('reserveBytes') or p.get('nativePull')) and pull_has_been_overdue(p)
+ need_boot_proof=not specific and any(overdue(p) for _,p in candidates)
  boot=verified_docker_host_boot_ms() if need_boot_proof else None
+ # Two independent scheduled observations bound to the same process and
+ # reservation. No sleeping under the lock. Missing evidence resets the pair.
+ inspect_idle=bool(boot and any(overdue(p) and not settle_preboot_capacity(p,boot) for _,p in candidates))
+ idle=verified_idle_pull_runtime() if inspect_idle else None
+ changed=False
  for token,pull in candidates:
   if specific:
    prior=history.get(token)
@@ -608,11 +750,26 @@ if action=='settle-pulls':
     settled.append(prior);continue
   if not pull or pull['instanceId']!=instance or pull.get('confirmed') or pull.get('capacitySettledAt'):continue
   if time.monotonic()>deadline-4:break
+  fresh={} if specific else None
   try:
    cache_token(token)
-   receipt=settle_preboot_capacity(pull,boot) or settle_pull(token,pull,bool(specific) and req.get('releaseUnstarted') is True)
+   receipt=settle_preboot_capacity(pull,boot) or settle_pull(token,pull,bool(specific) and req.get('releaseUnstarted') is True,fresh)
   except (OSError,ValueError,KeyError,TypeError):
    pending.append(pull_public_id(token));continue
+  if not receipt and not specific and overdue(pull):
+   previous=pull.get('idleObservation') or {}
+   at=previous.get('at')
+   if not idle or not original_client_gone(pull):
+    if 'idleObservation' in pull:
+     del pull['idleObservation'];changed=True
+   elif previous.get('runtime')==idle and type(at) is int and 30000<=now-at<=180000:
+    # A quiet runtime proves the peak is no longer needed, not that the
+    # tag, digest, revision, pull result or ownership can be trusted.
+    receipt={'outcome':'host-idle-ended-write','completedAt':now,'referenceRetained':True,
+             'firstIdleAt':at,'lastIdleAt':now}
+    del pull['idleObservation']
+   elif previous.get('runtime')!=idle or type(at) is not int or not 0<=now-at<30000:
+    pull['idleObservation']={'at':now,'runtime':idle};changed=True
   if not receipt:
    if not specific and stop_expired_pull_client(pull):client_stops.append(pull_public_id(token))
    continue
@@ -620,10 +777,12 @@ if action=='settle-pulls':
          'reservedBytesEstimate':pull['reserveBytes'],'reconciledAt':now,'source':'caller' if specific else 'scheduled'}
   if pull.get('recovery'):entry['recovery']=True
   history[token]=entry
-  if receipt.get('referenceRetained'):pull['reserveBytes']=0
+  if receipt.get('referenceRetained'):
+   pull['capacitySettledAt']=now
+   pull['reserveBytes']=0
   elif not pull.get('confirmed'):del state['pulls'][token]
-  settled.append(entry);written.append(token)
- if written or client_stops:
+  settled.append({**entry,**(fresh or {})});written.append(token)
+ if written or client_stops or changed:
   while len(history)>64:del history[next(iter(history))]
   save()
   # The receipt now lives in the atomic ledger. A crash before unlink leaves
@@ -632,11 +791,70 @@ if action=='settle-pulls':
    try:os.unlink('pull-receipt-'+token,dir_fd=root_fd)
    except FileNotFoundError:pass
   os.fsync(root_fd)
- print(json.dumps({'settled':settled,'unreadable':pending,'clientStops':client_stops,'localBootProof':bool(boot) if need_boot_proof else None}));sys.exit(0)
+ print(json.dumps({'settled':settled,'unreadable':pending,'clientStops':client_stops,'idleEvidence':('observed' if idle else idle_stage) if inspect_idle else None,'localBootProof':bool(boot) if need_boot_proof else None}));sys.exit(0)
+
+def pull_reservation_report(token,pull):
+ confirmed=bool(pull.get('confirmed'))
+ report={'identity':pull_public_id(token),'image':pull['image'],'instanceId':pull['instanceId'],'createdAt':pull['createdAt'],
+         'confirmed':confirmed,'reservedBytesEstimate':pull.get('reserveBytes',0),'slotState':pull_slot_state(pull),
+         'overdue':not confirmed and not pull.get('capacitySettledAt') and pull_has_been_overdue(pull),
+         'reason':'awaiting-current-and-inflight-reference-publication' if confirmed or pull.get('capacitySettledAt') else 'native-pull-result-unconfirmed'}
+ if pull.get('recovery'):report['recovery']=True
+ if pull.get('clientStopRequestedAt'):report['clientStopRequestedAt']=pull['clientStopRequestedAt']
+ if not confirmed and pull.get('nativePull') and 'startedAt' in pull:
+  try:
+   receipt=read_pull_receipt(cache_token(token),pull)
+   if receipt and receipt.get('diagnostic'):report['diagnostic']=receipt['diagnostic']
+  except (OSError,ValueError,TypeError):pass
+ return report
+
+def pull_budget_report(filesystem_available=None,image_bytes=None):
+ reservations=[pull_reservation_report(token,pull) for token,pull in state['pulls'].items()]
+ unconfirmed=[pull for pull in reservations if not pull['confirmed']]
+ reserved=sum(pull['reservedBytesEstimate'] for pull in unconfirmed)
+ overdue=[pull for pull in unconfirmed if pull['overdue']]
+ budget_bytes=req.get('budgetBytes',0)
+ available=None
+ if filesystem_available is not None:
+  available=max(0,filesystem_available-disk_reserve-reserved)
+ elif budget_bytes and image_bytes is not None:
+  available=budget_bytes-image_bytes-reserved
+ peak=req.get('peakBytes',DEFAULT_PULL_PEAK_BYTES)
+ headroom=None if available is None else 'blocked' if available<peak else 'low' if available<2*peak else 'normal'
+ budget={'reservedBytes':reserved,'overdueCount':len(overdue),'overdueReservedBytes':sum(pull['reservedBytesEstimate'] for pull in overdue),
+         'availableBytes':available,'headroom':headroom,'peakBytes':peak,'overdueAfterMs':PULL_OVERDUE_MS,
+         'activeSlotCount':sum(pull['slotState']=='active' for pull in unconfirmed),'slotLimit':MAX_UNSETTLED_PULLS,
+         'reconciliationCount':sum(pull['slotState']=='awaiting-reconciliation' for pull in unconfirmed)}
+ if filesystem_available is not None:
+  budget.update({'diskReserveBytes':disk_reserve,'filesystemAvailableBytes':filesystem_available})
+ return {'pullBudget':budget,'pullReservations':reservations,'recentPullSettlements':list(state.get('settledPulls',{}).values())[-16:][::-1]}
 
 if action not in ['preview','reconcile','adopt']:raise ValueError('cache-action-unsupported')
-observed_receipts=state['images'] if action=='reconcile' else {}
-rows=images();by_ref={reference_key(value):row for row in rows for value in refs(row)}
+if action=='preview' and disk_reserve and local_socket:
+ # Capacity uses the ledger and statvfs even when full inventory cannot finish.
+ pull_snapshot=pull_budget_report(filesystem_available=docker_filesystem_available(local_socket))
+known_batch=req.get('knownBatch') is True and bool(disk_reserve) and action in ('preview','reconcile')
+observed_receipts=state['images'] if action=='reconcile' and not known_batch else {}
+scan_cursor=None
+if known_batch:
+ # Only already-owned IDs are eligible. Container inventory and registry
+ # proof are still required by the same deletion path below.
+ ids=sorted(state['images'])
+ if action=='preview':
+  cursor=next((index for index,identity in enumerate(ids) if identity>state.get('scanAfterImage','')),0)
+  ids=(ids[cursor:]+ids[:cursor])[:4]
+ else:
+  ids=[identity for identity in req.get('targetIdentities',[]) if identity in state['images']][:2]
+ rows=[]
+ for identity in ids:
+  # Leave time for the mandatory container inventory and the scan cursor.
+  if time.monotonic()>=deadline-12:break
+  scan_cursor=identity
+  try:row=inspect_image(identity,2)
+  except (OSError,ValueError,KeyError):continue
+  if row:rows.append(row)
+else:rows=images()
+by_ref={reference_key(value):row for row in rows for value in refs(row)}
 refs_now=containers()
 if action=='reconcile':
  # A slow inventory must not hold the catalog gate used by deployments. Read
@@ -658,34 +876,8 @@ def masters_without_pins(rows):
  return {((r.get('Config') or {}).get('Labels') or {}).get('cds.instance') for r in rows}-set(state['masters'])-{None,'',instance}
 foreign_masters=masters_without_pins(refs_now)
 out={'scanStatus':'complete','daemonId':state['daemonId'],'platform':{'os':info.get('OSType'),'architecture':{'x86_64':'amd64','aarch64':'arm64'}.get(info.get('Architecture'),info.get('Architecture'))},'budgetBytes':req.get('budgetBytes',0),'imageBytesEstimate':sum(r['Size'] for r in rows),'protectedBytesEstimate':0,'candidates':[],'held':[],'removed':[],'failed':[],'pending':[],'unknown':[],'measurement':'unique-image-logical-size-is-a-conservative-budget-not-released-bytes'}
-def pull_reservation_report(token,pull):
- confirmed=bool(pull.get('confirmed'))
- report={'identity':pull_public_id(token),'image':pull['image'],'instanceId':pull['instanceId'],'createdAt':pull['createdAt'],
-         'confirmed':confirmed,'reservedBytesEstimate':pull.get('reserveBytes',0),'slotState':pull_slot_state(pull),
-         'overdue':not confirmed and not pull.get('capacitySettledAt') and pull_has_been_overdue(pull),
-         'reason':'awaiting-current-and-inflight-reference-publication' if confirmed or pull.get('capacitySettledAt') else 'native-pull-result-unconfirmed'}
- if pull.get('recovery'):report['recovery']=True
- if pull.get('clientStopRequestedAt'):report['clientStopRequestedAt']=pull['clientStopRequestedAt']
- if not confirmed and pull.get('nativePull') and 'startedAt' in pull:
-  try:
-   receipt=read_pull_receipt(cache_token(token),pull)
-   if receipt and receipt.get('diagnostic'):report['diagnostic']=receipt['diagnostic']
-  except (OSError,ValueError,TypeError):pass
- return report
-out['pullReservations']=[pull_reservation_report(token,pull) for token,pull in state['pulls'].items()]
-unconfirmed=[p for p in out['pullReservations'] if not p['confirmed']]
-reserved=sum(p['reservedBytesEstimate'] for p in unconfirmed)
-overdue=[p for p in unconfirmed if p['overdue']]
 filesystem_available=docker_filesystem_available(local_socket) if disk_reserve else None
-available=max(0,filesystem_available-disk_reserve-reserved) if disk_reserve else out['budgetBytes']-out['imageBytesEstimate']-reserved if out['budgetBytes'] else None
-default_peak=req.get('peakBytes',DEFAULT_PULL_PEAK_BYTES)
-headroom=None if available is None else 'blocked' if available<default_peak else 'low' if available<2*default_peak else 'normal'
-out['pullBudget']={'reservedBytes':reserved,'overdueCount':len(overdue),'overdueReservedBytes':sum(p['reservedBytesEstimate'] for p in overdue),
-                   'availableBytes':available,'headroom':headroom,'peakBytes':default_peak,'overdueAfterMs':PULL_OVERDUE_MS,
-                   'activeSlotCount':sum(p['slotState']=='active' for p in unconfirmed),'slotLimit':MAX_UNSETTLED_PULLS,
-                   'reconciliationCount':sum(p['slotState']=='awaiting-reconciliation' for p in unconfirmed)}
-if disk_reserve:out['pullBudget'].update({'diskReserveBytes':disk_reserve,'filesystemAvailableBytes':filesystem_available})
-out['recentPullSettlements']=list(state.get('settledPulls',{}).values())[-16:][::-1]
+out.update(pull_budget_report(filesystem_available,out['imageBytesEstimate']))
 out['unknown'].extend({'identity':pull['identity'],'reason':pull['reason']} for pull in out['pullReservations'] if not pull['confirmed'])
 for row in rows:
  identity=row['Id'];receipt=state['images'].get(identity);reason=None
@@ -765,7 +957,9 @@ def assert_unref_for_retirement(identity):
 
 if action=='reconcile':
  selected=[v for v in ordered if v['identity'] in req.get('targetIdentities',[])][:maximum]
- if req.get('attemptedIdentities'):state['scanAfterImage']=req['attemptedIdentities'][-1];save()
+ if known_batch and req.get('scanCursor') in state['images']:
+  state['scanAfterImage']=req['scanCursor'];save()
+ elif req.get('attemptedIdentities'):state['scanAfterImage']=req['attemptedIdentities'][-1];save()
  for index,item in enumerate(selected):
   if not req.get('attemptedIdentities'):state['scanAfterImage']=item['identity'];save()
   try:
@@ -803,6 +997,8 @@ if action=='reconcile' and req.get('executionId'):
  except FileNotFoundError:pass
 if out['unknown'] or out['pending']:out['scanStatus']='partial'
 out['capacityGapEstimate']=max(0,out['protectedBytesEstimate']-req['budgetBytes']) if req.get('budgetBytes') and not disk_reserve else None
+if known_batch:
+ out.update({'scanStatus':'partial','imageBytesEstimate':None,'protectedBytesEstimate':None,'knownBatch':True,'scanCursor':scan_cursor})
 out['counts']={key:len(out[key]) for key in ['candidates','held','removed','failed','pending','unknown']}
 print(json.dumps(out,separators=(',',':')))
 `;

@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
-import { HistoryDialog } from '../HistoryDialog';
+import { HistoryDialog, HistoryGrid } from '../HistoryDialog';
 
 const list = vi.hoisted(() => vi.fn());
 vi.mock('@/services', async (load) => ({ ...await load<object>(), listEmergenceTrees: list }));
@@ -76,4 +76,25 @@ it('封面用做出来的作品，图坏了退回行星和原文', async () => {
   expect(made.querySelector('img')).toBeNull();
   expect(made.querySelector('q')).not.toBeNull();
   expect(made.textContent).toContain('海报');
+});
+
+it('首页展示画布截图和有顺序的替代文字，旧画布可以照常打开', async () => {
+  const open = vi.fn();
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:canvas-preview';
+    static revokeObjectURL = revokeObjectURL;
+  });
+  const items = [tree('多', { directions: 4 }), tree('旧', { directions: 1 })];
+  const names = '先做验证、再看边界、补齐材料、对齐验收';
+  const previews = new Map([['多', { image: new Blob([], { type: 'image/webp' }), description: names }]]);
+  await act(async () => root.render(<HistoryGrid row items={items} previews={previews} onOpen={open} />));
+  const [many, legacy] = document.querySelectorAll('[data-testid=recent-canvas]');
+  expect(many.querySelector('img')?.getAttribute('src')).toBe('blob:canvas-preview');
+  expect(many.querySelector('img')?.alt).toBe(`画布方向依次为 ${names}`);
+  expect(legacy.querySelector('img')).toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-session=多]')!.click());
+  expect(open).toHaveBeenCalledWith('多');
+  await act(async () => root.render(null));
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:canvas-preview');
 });

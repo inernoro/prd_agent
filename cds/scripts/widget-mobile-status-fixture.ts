@@ -21,7 +21,7 @@ const { chromium } = loadPlaywright();
 
 declare global {
   interface Window {
-    widgetFixture: { calls: string[]; unknown: string[]; status: string; copied?: string; runningSha: string; delivery: Record<string, unknown>; updateDelivery: (patch: Record<string, unknown>) => void; emit: (status: string) => void; showOwnedPanel?: (kind: 'handshake' | 'navigate') => void; detachedReads?: number };
+    widgetFixture: { calls: string[]; unknown: string[]; status: string; accountEnabled?: boolean; cdsSessionReady?: boolean; switchAccount?: boolean; copied?: string; runningSha: string; delivery: Record<string, unknown>; updateDelivery: (patch: Record<string, unknown>) => void; emit: (status: string) => void; showOwnedPanel?: (kind: 'handshake' | 'navigate') => void; detachedReads?: number };
   }
 }
 
@@ -35,22 +35,32 @@ const script = buildWidgetScript('fixture-branch', 'fixture/mobile', 'a'.repeat(
   .replace(/^\s*<script data-cds-widget>/, '').replace(/<\/script>\s*$/, '');
 const scriptSha256 = createHash('sha256').update(script).digest('hex');
 
-async function fixture(hosted = false, width = 390, tags: string[] = [], profileCount = 0) {
+const fixtureLoginUrl = 'https://preview.example.test/login';
+
+async function fixture(hosted = false, width = 390, tags: string[] = [], profileCount = 0, firstLogin = false) {
   const page = await browser.newPage({ viewport: { width, height: 664 } });
   page.on('pageerror', error => { pageErrors.push(error.message); });
   await page.route('**/*', route => { externalRequests.push(route.request().url()); return route.abort(); });
-  await page.setContent('<html><head><title>deterministic-fixture</title></head><body style="margin:0;min-height:1200px;background:#faf9f6"><h1 style="margin:16px;font:20px sans-serif">业务主任务</h1></body></html>');
-  await page.evaluate(({ tags, profileCount }) => {
+  const pageHtml = '<html><head><meta charset="utf-8"><title>deterministic-fixture</title></head><body style="margin:0;min-height:1200px;background:#faf9f6"><h1 style="margin:16px;font:20px sans-serif">业务主任务</h1>';
+  if (firstLogin) {
+    await page.route(fixtureLoginUrl, route => route.fulfill({ contentType: 'text/html', body:
+      pageHtml + '<a hidden href="/api/v1/auth/cds/start?returnUrl=%2Fsettings" data-cds-login-entry data-cds-project-account-selector></a></body></html>' }));
+    await page.goto(fixtureLoginUrl);
+  } else {
+    await page.setContent(pageHtml + '</body></html>');
+  }
+  await page.evaluate(({ tags, profileCount, firstLogin }) => {
     const streams: EventTarget[] = [];
     window.EventSource = class extends EventTarget {
       constructor(public url: string) {
         super(); streams.push(this);
-        if (!['/_cds/api/branches/stream', '/_cds/api/activity-stream'].includes(url)) window.widgetFixture.unknown.push(url);
+        if (!['/_cds/api/branches/stream?branch=fixture-branch', '/_cds/api/activity-stream'].includes(url)) window.widgetFixture.unknown.push(url);
       }
       close() {}
     } as unknown as typeof EventSource;
     window.widgetFixture = {
       calls: [], unknown: [], status: 'running',
+      accountEnabled: firstLogin, cdsSessionReady: firstLogin,
       runningSha: 'a'.repeat(40), delivery: {},
       updateDelivery(patch) {
         this.delivery = { ...this.delivery, ...patch };
@@ -71,7 +81,7 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
       const url = String(input);
       window.widgetFixture.calls.push(url);
       let body;
-      if (url === '/_cds/api/branches') body = { consoleOrigin: 'https://cds.example.test', tabTitleEnabled: false, branches: [{ id: 'fixture-branch', projectId: 'fixture-project', branch: 'fixture/mobile', status: window.widgetFixture.status, runningCommitSha: window.widgetFixture.runningSha, tags, ...window.widgetFixture.delivery,
+      if (url === '/_cds/api/branches?branch=fixture-branch') body = { consoleOrigin: 'https://cds.example.test', tabTitleEnabled: false, branches: [{ id: 'fixture-branch', projectId: 'fixture-project', branch: 'fixture/mobile', status: window.widgetFixture.status, runningCommitSha: window.widgetFixture.runningSha, tags, ...window.widgetFixture.delivery,
         previewEntries: profileCount ? [
           { name: 'MAP 工作台', url: 'https://preview.example.test/workspace' },
           { name: '模型网关', url: 'https://gateway.example.test/' },
@@ -79,7 +89,15 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
         ] : [],
       }] };
       else if (url === '/_cds/api/build-profiles?project=fixture-project') body = { profiles: Array.from({ length: profileCount }, (_, index) => ({ id: `service-${index}`, name: `合成服务 ${index}`, projectId: 'fixture-project' })) };
-      else if (url === '/_cds/api/hosted-sso/panel/status') body = { enabled: false };
+      else if (url === '/_cds/api/hosted-sso/panel/status') {
+        if (firstLogin && window.widgetFixture.calls.filter(call => call === url).length === 1)
+          return new Response('', { status: 503 });
+        body = { enabled: Boolean(window.widgetFixture.accountEnabled), sessionCheckUrl: 'https://cds.example.test/api/hosted-sso/panel/session' };
+      } else if (url === 'https://cds.example.test/api/hosted-sso/panel/session') {
+        if (firstLogin && window.widgetFixture.calls.filter(call => call === url).length === 1)
+          return new Response('', { status: 502 });
+        body = { ready: Boolean(window.widgetFixture.cdsSessionReady), switchAccount: window.widgetFixture.switchAccount };
+      }
       else if (url === '/_cds/api/branches/fixture-branch/container-logs') {
         const profileId = JSON.parse(typeof init?.body === 'string' ? init.body : '{}').profileId;
         body = { logs: profileId === 'service-1' ? '第二个容器的日志' : '服务 ready\n当前路由 <root>' };
@@ -88,7 +106,7 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
       } else { window.widgetFixture.unknown.push(url); throw new Error(`未登记的夹具请求：${url}`); }
       return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
     };
-  }, { tags, profileCount });
+  }, { tags, profileCount, firstLogin });
   const content = hosted ? buildWidgetScript('fixture-branch', 'fixture/mobile', 'a'.repeat(40), '', true).replace(/^\s*<script data-cds-widget>/, '').replace(/<\/script>\s*$/, '') : script;
   const close = content.lastIndexOf('\n})();'); assert.ok(close > 0);
   // 仅暴露实际渲染闭包与固定合成请求；不启用Bridge、不点击授权或发送请求。
@@ -135,22 +153,27 @@ async function geometry(page: Page) {
   });
 }
 
-async function check(name: string, run: (page: Page) => Promise<void>, hosted = false, width = 390, tags: string[] = [], profileCount = 0, finish?: (page: Page) => Promise<void>) {
-  const page = await fixture(hosted, width, tags, profileCount);
+async function check(name: string, run: (page: Page) => Promise<void>, hosted = false, width = 390, tags: string[] = [], profileCount = 0, finish?: (page: Page) => Promise<void>, firstLogin = false) {
+  const page = await fixture(hosted, width, tags, profileCount, firstLogin);
   try {
     await run(page);
     assert.deepEqual(await page.evaluate(() => window.widgetFixture.unknown), []);
     assert.equal(await page.locator('button[data-action="site-sign-in"], button[data-action="site-switch"]').count(), 0);
-    const measured = await geometry(page);
-    if (await page.evaluate(() => innerWidth <= 640)) assert.equal(measured.touch, true, '手机保留 44px 触控目标');
-    assert.equal(measured.visible, true, '保留可见、可命中的徽标入口');
-    if (measured.placement === 'clear') assert.equal(measured.safe, true, '避让成功必须以落位后的真实安全区为准');
-    if (finish) await finish(page);
-    results.push({ name, status: 'PASS', geometry: measured });
+    // In this scenario V13 owns the hit targets and hides the legacy badge.
+    if (firstLogin) {
+      results.push({ name, status: 'PASS' });
+    } else {
+      const measured = await geometry(page);
+      if (await page.evaluate(() => innerWidth <= 640)) assert.equal(measured.touch, true, '手机保留 44px 触控目标');
+      assert.equal(measured.visible, true, '保留可见、可命中的徽标入口');
+      if (measured.placement === 'clear') assert.equal(measured.safe, true, '避让成功必须以落位后的真实安全区为准');
+      if (finish) await finish(page);
+      results.push({ name, status: 'PASS', geometry: measured });
+    }
   } catch (error) {
     results.push({ name, status: 'FAIL', detail: String(error), geometry: await geometry(page).catch(() => ({ detached: true })) });
   } finally {
-    await page.screenshot({ path: path.join(output, `${name}.png`) });
+    await page.screenshot({ path: path.join(output, `${name}.png`), animations: 'disabled' });
     await page.close();
   }
 }
@@ -194,6 +217,168 @@ try {
     await panel.getByRole('button', { name: '关闭 CDS 操纵面板' }).click();
     assert.equal((await page.locator('.cds-ring-button').boundingBox())!.height, badgeHeight);
   }, false, width, [], 4);
+  await check('v13-first-login-recovers-without-reload', async page => {
+    await page.evaluate(() => {
+      const target = 'a'.repeat(40);
+      window.widgetFixture.updateDelivery({ githubCommitSha: target, targetCommitSha: target });
+    });
+    const widget = page.locator('#cds-v13-widget');
+    const login = widget.getByRole('button', { name: '一键登录', exact: true });
+    await login.waitFor({ state: 'visible', timeout: 3500 });
+    const badge = widget.getByRole('button', { name: /CDS.*点击打开/ });
+    assert.ok((await login.boundingBox())!.x > (await badge.boundingBox())!.x, '入口在徽标右侧');
+    assert.equal(await login.evaluate(button => {
+      const bounds = button.getBoundingClientRect();
+      const root = button.getRootNode() as ShadowRoot;
+      return button.contains(root.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+    }), true, 'V13 的一键登录按钮可以点击');
+    assert.equal(page.url(), fixtureLoginUrl);
+    const calls = await page.evaluate(() => window.widgetFixture.calls);
+    assert.equal(calls.filter(url => url === '/_cds/api/hosted-sso/panel/status').length, 2);
+    assert.equal(calls.filter(url => url === 'https://cds.example.test/api/hosted-sso/panel/session').length, 2);
+    await page.setViewportSize({ width: 375, height: 664 });
+    await page.evaluate(() => {
+      const submit = document.createElement('button');
+      submit.type = 'submit';
+      submit.style.cssText = 'position:fixed;left:8px;right:8px;bottom:12px;height:50px';
+      document.body.append(submit);
+    });
+    await page.waitForFunction(() => {
+      const bar = document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('.cds-bar');
+      return !!bar && bar.getBoundingClientRect().bottom < document.querySelector('button[type="submit"]')!.getBoundingClientRect().top;
+    });
+    await page.evaluate(() => {
+      window.widgetFixture.cdsSessionReady = false;
+      window.widgetFixture.switchAccount = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await widget.getByRole('button', { name: '切换个人账号', exact: true }).waitFor();
+    assert.equal(await login.isVisible(), false);
+  }, false, 1440, [], 0, undefined, true);
+  await check('v13-account-action-clears-fixed-bottom-navigation', async page => {
+    await page.evaluate(() => {
+      window.widgetFixture.accountEnabled = true;
+      window.widgetFixture.cdsSessionReady = true;
+      const target = 'a'.repeat(40);
+      window.widgetFixture.updateDelivery({ githubCommitSha: target, targetCommitSha: target });
+      document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state: 'ready', account: 'local-editor' } }));
+    });
+    const widget = page.locator('#cds-v13-widget');
+    const bind = widget.getByRole('button', { name: '绑定当前账号' });
+    await bind.waitFor({ state: 'visible' });
+    const initial = (await bind.boundingBox())!;
+    await page.evaluate(() => {
+      const nav = document.createElement('nav');
+      nav.id = 'fixture-bottom-nav';
+      nav.style.cssText = 'position:fixed;bottom:0;left:0;right:0;height:56px';
+      document.body.append(nav);
+    });
+    await page.waitForFunction(() => {
+      const nav = document.querySelector('#fixture-bottom-nav')!;
+      const widget = document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('.cds');
+      return !!widget && widget.getBoundingClientRect().bottom <= nav.getBoundingClientRect().top - 8;
+    });
+    await page.locator('#fixture-bottom-nav').evaluate(nav => { (nav as HTMLElement).style.height = '74px'; });
+    await page.waitForFunction(() => {
+      const nav = document.querySelector('#fixture-bottom-nav')!;
+      const bind = document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('[data-cds-project-account="bind"]');
+      return !!bind && bind.getBoundingClientRect().bottom <= nav.getBoundingClientRect().top - 8;
+    });
+    await page.locator('#fixture-bottom-nav').evaluate(nav => nav.remove());
+    await page.waitForFunction(y => {
+      const bind = document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('[data-cds-project-account="bind"]');
+      return !!bind && Math.abs(bind.getBoundingClientRect().y - y) < 1;
+    }, initial.y);
+    await page.evaluate(() => {
+      document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state: 'hidden' } }));
+      window.widgetFixture.updateDelivery({ githubCommitSha: null, targetCommitSha: null });
+    });
+    await widget.waitFor({ state: 'detached' });
+  });
+  await check('v13-project-account-link-requires-project-and-cds-session', async page => {
+    await page.evaluate(() => {
+      const target = 'a'.repeat(40);
+      window.widgetFixture.updateDelivery({ githubCommitSha: target, targetCommitSha: target });
+      document.addEventListener('cds:account-link-start', () => {
+        document.body.dataset.bindingStarted = 'yes';
+        document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+          detail: { state: 'confirm', account: 'local-editor', cdsAccount: 'cds-reviewer' },
+        }));
+      });
+      document.addEventListener('cds:account-link-confirm', () => {
+        document.body.dataset.bindingConfirmed = 'yes';
+        document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+          detail: { state: 'linked', account: 'local-editor', notice: 'CDS 账号已绑定' },
+        }));
+      });
+      document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+        detail: { state: 'ready', account: 'local-editor' },
+      }));
+    });
+    const widget = page.locator('#cds-v13-widget');
+    await widget.waitFor({ state: 'attached' });
+    const bind = widget.getByRole('button', { name: '绑定当前账号' });
+    assert.equal(await bind.isVisible(), false);
+    await page.evaluate(() => {
+      window.widgetFixture.accountEnabled = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await page.waitForFunction(() => window.widgetFixture.calls.includes('https://cds.example.test/api/hosted-sso/panel/session'));
+    assert.equal(await bind.isVisible(), false);
+    await widget.getByRole('button', { name: '登录 CDS 后绑定' }).waitFor();
+    await page.evaluate(() => {
+      window.widgetFixture.switchAccount = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await widget.getByRole('button', { name: '切换个人账号绑定' }).waitFor();
+    assert.equal(await bind.isVisible(), false);
+    await page.evaluate(() => {
+      window.widgetFixture.switchAccount = false;
+      window.widgetFixture.cdsSessionReady = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await bind.waitFor({ state: 'visible' });
+    assert.equal(await bind.getAttribute('title'), 'local-editor');
+    const offer = widget.getByRole('button', { name: '暂不绑定' });
+    await offer.waitFor();
+    assert.equal(await page.locator('body').getAttribute('data-binding-started'), null);
+    await offer.click();
+    await page.evaluate(() => {
+      for (const state of ['hidden', 'ready']) document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+        detail: { state, account: 'local-editor' },
+      }));
+    });
+    await bind.waitFor();
+    assert.equal(await offer.isVisible(), false);
+    await bind.click();
+    assert.equal(await page.locator('body').getAttribute('data-binding-started'), 'yes');
+    assert.equal(await page.locator('body').getAttribute('data-binding-confirmed'), null);
+    const consent = page.getByRole('dialog', { name: '确认账号绑定' });
+    await consent.getByText('项目账号 local-editor', { exact: true }).waitFor();
+    await consent.getByText('CDS 账号 cds-reviewer', { exact: true }).waitFor();
+    await consent.getByRole('button', { name: '确认绑定' }).click();
+    await consent.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('body').getAttribute('data-binding-confirmed'), 'yes');
+    const manage = widget.getByRole('button', { name: '已绑定 · 管理' });
+    assert.equal(await manage.getAttribute('title'), 'CDS 账号已绑定');
+    await manage.click();
+    await widget.getByRole('button', { name: '切换 CDS 账号' }).waitFor();
+    assert.equal(await consent.isVisible(), false);
+    await page.screenshot({ path: path.join(output, 'project-account-link.png'), animations: 'disabled' });
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+      detail: { state: 'ineligible' },
+    })));
+    await widget.getByRole('button', { name: '需使用个人项目账号' }).click();
+    await widget.getByText(/此项目账号不支持绑定/).waitFor();
+    assert.equal(await consent.isVisible(), false);
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+      detail: { state: 'hidden' },
+    })));
+    await bind.waitFor({ state: 'hidden' });
+    await page.evaluate(() => window.widgetFixture.updateDelivery({ githubCommitSha: null, targetCommitSha: null }));
+    await widget.waitFor({ state: 'detached' });
+  }, false, 660, [], 4);
+
   await check('v13-delivery-with-previous-running-version', async page => {
     const target = 'b'.repeat(40);
     const update = (patch: Record<string, unknown>) => page.evaluate(patch => window.widgetFixture.updateDelivery(patch), patch);

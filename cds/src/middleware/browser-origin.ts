@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import { CDS_BROWSER_COOKIE_NAMES, readBrowserCookie } from '../services/browser-session-cookies.js';
 
-const loginNavigation = /^\/api\/(?:oidc\/auth(?:\/[A-Za-z0-9_-]+)?|hosted-sso\/interaction\/[A-Za-z0-9_-]+|auth\/github\/(?:login|callback)|auth\/sso\/start)$/;
+const loginNavigation = /^\/api\/(?:oidc\/auth(?:\/[A-Za-z0-9_-]+)?|hosted-sso\/(?:interaction\/[A-Za-z0-9_-]+|project-session)|auth\/github\/(?:login|callback)|auth\/sso\/start)$/;
 const loginMutation = /^\/api\/(?:login|auth\/(?:login|bootstrap|sso\/exchange))\/?$/i;
 const reportImage = /^\/api\/reports\/assets\/[a-f0-9]{64}\.(?:png|jpe?g|gif|webp|svg)\/?$/i;
 

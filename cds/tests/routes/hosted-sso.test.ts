@@ -7,7 +7,7 @@ import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
 import { AuthService } from '../../src/services/auth-service.js';
 import { HostedSso } from '../../src/services/hosted-sso.js';
 import { createHostedSsoRouter, protectHostedSsoControlBrowser } from '../../src/routes/hosted-sso.js';
-import type { BranchEntry } from '../../src/types.js';
+import type { BranchEntry, Project, ReleaseTarget } from '../../src/types.js';
 import type { StateService } from '../../src/services/state.js';
 
 const origin = new URL('https://cds.example.net');
@@ -19,11 +19,21 @@ describe('hosted SSO administration', () => {
     const owner = await auth.createLocalUser({ username: 'site-owner', password: 'isolated-owner-password', isSystemOwner: true });
     const meta = { userAgent: null, ipAddress: null };
     const ordinary = await auth.createSessionForUser(owner.id, meta);
+    const member = await auth.createLocalUser({ username: 'site-member', password: 'isolated-member-password' });
+    const memberSession = await auth.createSessionForUser(member.id, meta);
     const verified = await auth.createSessionForUser(owner.id, { ...meta, passkeyAuthenticated: true });
     const branch = { id: 'site-a', projectId: 'project-a', branch: 'feat/test', services: {} } as BranchEntry;
+    const production = 'https://map.example.org';
+    const project = { id: branch.projectId, kind: 'git', name: 'Example' } as Project;
+    const target = { projectId: project.id, isEnabled: true,
+      ssh: { healthcheckUrl: production + '/api/version' } } as ReleaseTarget;
     const state = {
+      getProjects: () => [project],
+      getReleaseTargets: () => [target],
+      updateProject: (_id: string, changes: Partial<Project>) => Object.assign(project, changes),
       getBranch: (id: string) => id === branch.id ? branch : undefined,
-      getProject: () => ({ id: branch.projectId, kind: 'git' }),
+      getProject: () => project,
+      getBuildProfiles: () => [{ id: 'api', name: 'API', projectId: project.id }],
       getAllBranches: () => [branch],
       save: () => {},
       flush: async () => {},
@@ -34,7 +44,9 @@ describe('hosted SSO administration', () => {
     app.use(protectHostedSsoControlBrowser(origin, () => sso));
     app.use(express.json());
     app.use('/api', createHostedSsoRouter({
-      auth, state, sso, accepting: () => true, oidcStore: {} as Collection<OidcArtifact>,
+      auth, state, sso, accepting: () => true,
+      hasSystemSession: req => req.headers.cookie === '__Host-cds_token=verified-fixture',
+      oidcStore: {} as Collection<OidcArtifact>,
     }));
     const server = http.createServer(app);
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -74,9 +86,31 @@ describe('hosted SSO administration', () => {
       expect((await request(sites + '/site-a', verified.token, payload)).status).toBe(200);
       expect(sso.site(branch.id)?.origin.origin).toBe(siteAddress);
       const read = JSON.parse((await request(sites, verified.token)).body) as { sites: unknown[] };
-      expect(read.sites).toMatchObject([{ id: 'site-a', origins: [siteAddress], config: { origin: siteAddress } }]);
+      expect(read.sites).toMatchObject([
+        { id: 'project:project-a', origins: [production], config: null },
+        { id: 'site-a', origins: [siteAddress], config: { origin: siteAddress } },
+      ]);
+      const projectSite = sites + '/project:project-a';
+      expect((await request(projectSite, ordinary.token, { ...payload, origin: siteAddress })).status).toBe(409);
+      expect((await request(projectSite, ordinary.token, { ...payload, origin: production })).status).toBe(200);
+      expect(sso.site('project:project-a')?.origin.origin).toBe(production);
+      const clientQuery = '?client_id=cds-site%3Aproject%3Aproject-a';
+      const projectReady = '/api/hosted-sso/project-ready' + clientQuery;
+      const projectSession = '/api/hosted-sso/project-session' + clientQuery + '&state=' + 'A'.repeat(43);
+      const productionOrigin = { Origin: production, 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'cross-site' };
+      expect(JSON.parse((await request(projectReady, '', undefined, productionOrigin)).body)).toEqual({ enabled: true });
+      expect((await request(projectReady, '', undefined, { ...productionOrigin, Origin: 'https://unrelated.example.org' })).status).toBe(403);
+      expect((await request(projectSession, ordinary.token, undefined, productionOrigin)).status).toBe(403);
+      const navigation = { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': 'cross-site' };
+      expect((await request(projectSession, ordinary.token, undefined, navigation)).headers.location)
+        .toBe(production + '/auth/callback/status?state=' + 'A'.repeat(43) + '&ready=1');
+      expect((await request(projectSession, '', undefined, navigation)).headers.location)
+        .toBe(production + '/auth/callback/status?state=' + 'A'.repeat(43) + '&ready=0');
+      target.isEnabled = false;
+      expect(sso.site('project:project-a')).toBeUndefined();
+      target.isEnabled = true;
       expect(JSON.parse((await request(panel + '/status', '', undefined, projectProxy)).body)).toEqual({
-        enabled: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
+        enabled: true, panelBinding: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
       });
       expect(JSON.parse((await request(panel + '/status', '')).body)).toEqual({ enabled: false });
       const allowed = await request(session, ordinary.token, undefined, previewOrigin);
@@ -87,6 +121,10 @@ describe('hosted SSO administration', () => {
       expect(allowed.headers['cache-control']).toBe('no-store');
       const anonymous = await request(session, '', undefined, previewOrigin);
       expect(JSON.parse(anonymous.body)).toEqual({ ready: false });
+      const system = await request(session, '', undefined, { ...previewOrigin, Cookie: '__Host-cds_token=verified-fixture' });
+      expect(JSON.parse(system.body)).toEqual({ ready: false, switchAccount: true });
+      const invalid = await request(session, '', undefined, { ...previewOrigin, Cookie: '__Host-cds_token=expired' });
+      expect(JSON.parse(invalid.body)).toEqual({ ready: false });
       const unregistered = await request(session, ordinary.token, undefined, { ...previewOrigin, Origin: 'https://unpublished.example.net' });
       expect(unregistered.status).toBe(403);
       expect(unregistered.headers['access-control-allow-origin']).toBeUndefined();
@@ -96,11 +134,21 @@ describe('hosted SSO administration', () => {
       expect((await request(session, ordinary.token, undefined, { ...previewOrigin, ...projectProxy })).status).toBe(403);
       expect((await request(panel + '/start?returnUrl=/work&switchAccount=true', '', undefined, projectProxy)).status).toBe(303);
       expect((await request(sites + '/site-a', verified.token, { ...payload, deniedUserIds: [owner.id] })).status).toBe(200);
-      expect(JSON.parse((await request(session, ordinary.token, undefined, previewOrigin)).body)).toEqual({ ready: false });
+      expect(JSON.parse((await request(session, ordinary.token, undefined, previewOrigin)).body)).toEqual({ ready: false, switchAccount: true });
       expect((await request(sites + '/site-a', verified.token, { ...payload, suspended: true })).status).toBe(200);
       expect(sso.site(branch.id)).toBeUndefined();
       expect((await request(session, ordinary.token, undefined, previewOrigin)).status).toBe(403);
       expect((await request(panel + '/start', '', undefined, projectProxy)).status).toBe(404);
+      const path = '/api/hosted-sso/projects/' + project.id;
+      const policy = { apiProfileId: 'api', deniedUserIds: [], application: payload.application };
+      expect(project.hostedSso).toBeUndefined();
+      expect((await request(path, memberSession.token, policy)).status).toBe(403);
+      expect((await request(path, ordinary.token, { ...policy, apiProfileId: 'unrelated' })).status).toBe(400);
+      expect((await request(path, ordinary.token, policy, previewOrigin)).status).toBe(403);
+      expect((await request(path, ordinary.token, policy)).status).toBe(200);
+      expect(project.hostedSso).toMatchObject(policy);
+      expect((await request(path, ordinary.token, { ...policy, suspended: true })).status).toBe(200);
+      expect(project.hostedSso?.suspended).toBe(true);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

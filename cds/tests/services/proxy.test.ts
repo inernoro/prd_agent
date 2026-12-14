@@ -42,6 +42,7 @@ describe('ProxyService', () => {
     await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
     const port = (upstream.address() as { port: number }).port;
     const server = http.createServer((req, res) => {
+      if (req.url?.startsWith('/_cds/assets/')) return proxy.handleRequest(req, res);
       (proxy as any).proxyRequest(req, res, `http://127.0.0.1:${port}`, { branchId: 'owned', branchName: 'owned' });
     });
     try {
@@ -53,8 +54,14 @@ describe('ProxyService', () => {
       expect(response.status).toBe(200);
       expect(forwardedHost).toBe(`127.0.0.1:${address.port}`);
       const body = await response.text();
-      if (inject) expect(body).toContain('data-cds-widget');
-      else expect(body).toBe(original);
+      if (inject) {
+        const src = body.match(/data-cds-widget[^>]+src="([^"]+)"/)?.[1];
+        expect(src).toBeDefined();
+        const asset = await fetch(`http://127.0.0.1:${address.port}${src}`);
+        expect(asset.status).toBe(200);
+        expect(asset.headers.get('cache-control')).toContain('immutable');
+        expect(await asset.text()).toContain('document.currentScript.dataset.branchId');
+      } else expect(body).toBe(original);
     } finally {
       server.closeAllConnections(); upstream.closeAllConnections();
       await Promise.all([new Promise<void>(resolve => server.close(() => resolve())),
@@ -273,7 +280,7 @@ describe('ProxyService', () => {
       expect(written.body).not.toContain('rings-orbit');
       expect(written.body).not.toContain('class="panel"');
       expect(written.body).toContain('/_cds/waiting-status');
-      expect(written.body).toContain('cds-waiting-gem');
+      expect(written.body).toContain('cds-black-hole');
       expect(written.body).not.toContain('setTimeout(function(){location.reload');
     });
 
@@ -428,11 +435,10 @@ describe('ProxyService', () => {
       const match = htmlWritten.body.match(/data-role="progress-percent">([0-9.]+)%/);
       expect(match).not.toBeNull();
       expect(Number(match![1])).toBeGreaterThan(50);
-      // 等待页保留品牌几何与原版动作，只将中央暗面改为纯黑。
-      expect(htmlWritten.body).toContain('cds-waiting-gem');
-      expect(htmlWritten.body).toContain('cds-waiting-core-black');
-      expect(htmlWritten.body).toContain('43%,47%{opacity:1;fill:#000000;stroke:#000000}');
-      expect(htmlWritten.body).not.toContain('cds-waiting-gem-edge');
+      expect(htmlWritten.body).toContain('cds-black-hole');
+      expect(htmlWritten.body).toContain('href="data:image/png;base64,');
+      expect(htmlWritten.body).toContain('cds-hole-load');
+      expect(htmlWritten.body).not.toContain('cds-gem-story-facet');
       expect(htmlWritten.body).not.toContain('fill="#22d3ee"');
     });
 

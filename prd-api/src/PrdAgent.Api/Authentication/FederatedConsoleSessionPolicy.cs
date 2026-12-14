@@ -18,8 +18,13 @@ public static class FederatedConsoleSessionPolicy
             StringComparison.Ordinal);
 
     public static bool IsEligibleBrowserSession(ClaimsPrincipal user)
+        => IsAdminBrowser(user) && !CdsSsoSessions.IsDelegated(user.FindFirst("sessionKey")?.Value);
+
+    // Only for the signed-in account's read-only panel. Never use this to issue a ticket or start a link.
+    internal static bool CanReadBindingPanel(ClaimsPrincipal user) => IsAdminBrowser(user);
+
+    private static bool IsAdminBrowser(ClaimsPrincipal user)
         => !IsSynthetic(user)
-           && !CdsSsoSessions.IsDelegated(user.FindFirst("sessionKey")?.Value)
            && string.IsNullOrWhiteSpace(user.FindFirst("authType")?.Value)
            && string.Equals(user.FindFirst("clientType")?.Value, "admin", StringComparison.Ordinal)
            && !string.IsNullOrWhiteSpace(user.FindFirst("sessionKey")?.Value);

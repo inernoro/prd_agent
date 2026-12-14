@@ -192,9 +192,34 @@ total_timeout_seconds="${FAST_PULL_TOTAL_TIMEOUT_SECONDS:-420}"
 warm_started_at="$(date +%s)"
 release_intent_file="${PRD_AGENT_RELEASE_INTENT_FILE:-.prd-agent-release-intent.env}"
 
+# A release retry or rollback often finds these exact commit images on the
+# host. Inspect all five in one short local call, including partial cache
+# hits. A slow daemon must leave time for warmup. The deployment's own image
+# pull policy remains authoritative.
+local_image_tags=""
+case "$release_ref_type:$tag" in
+  commit:*|ref:sha-*)
+    if [ -z "${SKIP_API_PULL:-}" ] && [ "$total_timeout_seconds" -gt 2 ] && command -v timeout >/dev/null 2>&1; then
+      local_image_tags="$(timeout 2 docker image inspect \
+        --format '{{if .RepoDigests}}{{range .RepoTags}}{{println .}}{{end}}{{end}}' -- \
+        "$api_image" "$llmgw_image" "$llmgw_serve_image" "$llmgw_web_image" "$design_opendesign_image" \
+        2>/dev/null || true)"
+    fi
+    ;;
+esac
+
 warm_image() {
   name="$1"
   image="$2"
+
+  case "$image" in
+    *":$tag")
+      if [ -n "$local_image_tags" ] && printf '%s\n' "$local_image_tags" | grep -Fxq -- "$image"; then
+        echo "${name} image already available locally: $image"
+        return 0
+      fi
+      ;;
+  esac
 
   elapsed=$(( $(date +%s) - warm_started_at ))
   if [ "$elapsed" -ge "$total_timeout_seconds" ]; then

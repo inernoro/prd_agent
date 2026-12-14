@@ -3,7 +3,6 @@
   <head>
     <meta charset="UTF-8" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>CDS · Cloud Dev Suite</title>
     <script>
@@ -35,6 +34,23 @@
         } catch (_) {
           /* ignore */
         }
+      })();
+    </script>
+    <script id="cds-shell-preload">
+      // 让浏览器在加载入口时并行取回壳层探针。和 apiUrl 一样，预览子实例必须直连。
+      // preload 仅供本次导航复用，鉴权结果仍由 AppShell 实际请求处理。
+      (function () {
+        if (!/^\/(?:project-list|branch-list|branches\/[^/]+|branch-panel(?:\/[^/]+)?)\/?$/.test(location.pathname)) return;
+        var direct = window.__CDS_PREVIEW_INSTANCE__ === true || window.__CDS_SAME_ORIGIN_API__ === true ||
+          ['', 'localhost', '127.0.0.1', '::1'].includes(location.hostname);
+        ['/api/auth/status', '/api/instance-mode'].forEach(function (endpoint) {
+          var hint = document.createElement('link');
+          hint.rel = 'preload';
+          hint.as = 'fetch';
+          hint.crossOrigin = 'use-credentials';
+          hint.href = direct ? endpoint : '/_cds' + endpoint;
+          document.head.appendChild(hint);
+        });
       })();
     </script>
   </head>
