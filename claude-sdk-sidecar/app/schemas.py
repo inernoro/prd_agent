@@ -63,6 +63,8 @@ class SidecarRunRequest(BaseModel):
     workspace_root: Optional[str] = Field(None, alias="workspaceRoot")
     git_repository: Optional[str] = Field(None, alias="gitRepository")
     git_ref: Optional[str] = Field(None, alias="gitRef")
+    project_workspace_key: Optional[str] = Field(None, alias="projectWorkspaceKey", pattern=r"^[a-f0-9]{64}$")
+    require_existing_workspace: bool = Field(False, alias="requireExistingWorkspace")
 
     # Per-run override for the SDK's own built-in tools (Read/Grep/Glob/...).
     # None keeps the process-wide CLAUDE_AGENT_SDK_ALLOWED_TOOLS default, so every

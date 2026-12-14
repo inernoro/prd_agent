@@ -42,7 +42,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("sidecar")
 
+from .project_drafts import router as project_router
+
 app = FastAPI(title="Claude Agent SDK Sidecar", version="0.1.0")
+app.include_router(project_router)
 
 SIDECAR_TOKEN = os.environ.get("SIDECAR_TOKEN", "").strip()
 SIDECAR_VERSION = os.environ.get("SIDECAR_VERSION", "0.1.0")

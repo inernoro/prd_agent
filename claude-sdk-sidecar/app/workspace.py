@@ -45,6 +45,7 @@ def workspace_diagnostics() -> dict[str, Any]:
         "autoGitWorkspace": True,
         "workspacesRoot": str(root),
         "workspacesRootExists": root.exists(),
+        "projectWorkspaceVersion": 1 if root == Path("/workspaces") and root.is_mount() else None,
         "gitInstalled": shutil.which("git") is not None,
         "supportedRepositoryHosts": ["github.com"],
         "supportedRepositoryFormats": ["owner/repo", "https://github.com/owner/repo"],
@@ -101,6 +102,16 @@ async def prepare_git_workspace(req: SidecarRunRequest) -> tuple[str | None, dic
     repo_slug, clone_url = parsed
     git_ref = normalize_git_ref(req.git_ref)
     root = Path(os.environ.get("SIDECAR_WORKSPACES_ROOT", "/tmp/cds-agent-workspaces")).expanduser()
+    scope = req.project_workspace_key
+    if req.require_existing_workspace and not scope:
+        raise ValueError("恢复项目需要原对话的工作区标识，请重新打开原对话。")
+    if scope:
+        # CDS 挂载并管理目录。对话不共用检出，不回退到容器内的临时目录。
+        if not os.environ.get("SIDECAR_WORKSPACES_ROOT", "").strip() or not root.is_absolute() or not root.is_dir():
+            raise RuntimeError("项目存储未就绪，请管理员检查 CDS 工作区挂载后再试。")
+        root = root / scope
+        if root.is_symlink():
+            raise RuntimeError("项目存储路径异常，请管理员检查 CDS 工作区挂载。")
     target = root / workspace_slug(repo_slug, git_ref)
     git_env = git_auth_env()
     metadata: dict[str, Any] = {
@@ -113,9 +124,20 @@ async def prepare_git_workspace(req: SidecarRunRequest) -> tuple[str | None, dic
         "privateRepositoryAuthConfigured": git_env is not None,
     }
 
-    root.mkdir(parents=True, exist_ok=True)
+    if not req.require_existing_workspace:
+        root.mkdir(parents=True, exist_ok=True)
     async with workspace_lock(target):
-        if (target / ".git").exists():
+        if scope and (target.is_symlink() or (target / ".git").is_symlink()):
+            raise RuntimeError("工作区路径已变化，请管理员检查原项目目录。")
+        if scope and (target / ".git").is_dir():
+            # 保留索引、未提交的文件以及本地提交。续改时不拉取或重置远端分支。
+            origin = await run_git(["config", "--local", "--get", "remote.origin.url"], cwd=target)
+            if origin != clone_url:
+                raise RuntimeError("仓库来源已变化，请核对原对话绑定的项目。")
+            metadata["workspaceAction"] = "resume"
+        elif req.require_existing_workspace:
+            raise RuntimeError("未找到原对话的代码，已暂停续改。请管理员恢复 CDS 工作区后重试。")
+        elif not scope and (target / ".git").exists():
             metadata["workspaceAction"] = "fetch"
             if git_ref:
                 await run_git(["fetch", "--depth", "1", "origin", git_ref], cwd=target, env=git_env)
