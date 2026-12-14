@@ -379,6 +379,11 @@ function AuthForm({ preview }: { preview?: PreviewLoginContext }): JSX.Element {
         </div>
       )}
 
+      <details className="cds-auth-hint">
+        <summary className="cursor-pointer">没有个人账号？</summary>
+        <p>请联系 CDS 管理员邀请你加入并授予项目访问权限。已有个人账号但缺少权限，可在项目预览的 CDS 浮窗中打开「快捷登录」申请访问。</p>
+        <p>项目账号由项目管理员开通。你仍可使用项目原有的登录方式。</p>
+      </details>
       <p className="cds-auth-hint"><a className="font-medium text-primary underline" href="/login?recovery=1">申请身份恢复</a></p>
     </form>
   );

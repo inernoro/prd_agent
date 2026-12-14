@@ -3211,6 +3211,8 @@ export function createServer(deps: ServerDeps): express.Express {
   };
   const previewAccess = new PlanningPreviewAccess({
     store: previewAccessStore,
+    hosted: host => isPreviewInstance() || clusterIdentity.getConfig()?.role === 'member'
+      ? undefined : resolvePanelSso()?.previewAccessTarget(host),
     approver: async (projectId, userId) => {
       const user = await authService?.findUserById(userId);
       if (!user || !activeProjectMember(user, projectId)) return undefined;
