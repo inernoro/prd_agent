@@ -645,6 +645,42 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     });
     expect(narrowCollapsedLayout.gwEntries).toHaveLength(6);
     assertNoCardOverlapsAndNoBusCrossings(narrowCollapsedLayout);
+
+    // 4. 存在短前缀展开复合子站（sub）且折叠独立子域组含长连字符子域（sub-1..sub-6，自定义前缀域名走 prefix fallback）时，短前缀子站绝不错抢折叠长子域链接
+    const prefixFallbackProfiles = [...profiles, 'sub-portal-web', 'sub-portal-api'];
+    const prefixFallbackGraph: ServiceGraphView = {
+      ...graph,
+      nodes: [
+        ...graph.nodes,
+        { id: 'service:sub-portal-web', rawId: 'sub-portal-web', name: 'sub-portal-web', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:sub-portal-api', rawId: 'sub-portal-api', name: 'sub-portal-api', kind: 'service', role: 'api', roleSource: 'declared' },
+      ],
+      layers: [prefixFallbackProfiles],
+      sites: [
+        ...graph.sites!,
+        {
+          id: 'sub:sub',
+          kind: 'subdomain',
+          subdomain: 'sub',
+          shellId: 'sub-portal-web',
+          shellSource: 'declared',
+          members: [{ id: 'sub-portal-api', prefixes: ['/api/'] }],
+          conflicts: [],
+        },
+      ],
+    };
+    const fallbackTopo = parseTopology(prefixFallbackProfiles, prefixFallbackGraph, [], 'https://main-demo.miduo.org');
+    const fallbackLayout = layoutDirectedArchitecture(fallbackTopo, {
+      collapsedClusters: new Set(['cluster:subsites']),
+      // 自定义别名域名不命中 baseHost 精确后缀，触发 h.startsWith('sub-') 前缀回退且短子站 sub 自身暂未配置入口链接
+      entries: [
+        { name: '主站', url: 'https://main-demo.miduo.org' },
+        { name: '长子域 1', url: 'https://sub-1-alias.custom.org' },
+      ],
+      previewUrl: 'https://main-demo.miduo.org',
+    });
+    expect(fallbackLayout.clusterFrames.find((f) => f.id === 'site:sub:sub')?.entryLink).toBeUndefined();
+    expect(fallbackLayout.gwEntries.map((e) => e.name)).toEqual(['长子域 1']);
   });
 
   it('resolvePendingWeight、isProjectGroupDraftAction 与 memberDirectUrl 保持行为契约', () => {

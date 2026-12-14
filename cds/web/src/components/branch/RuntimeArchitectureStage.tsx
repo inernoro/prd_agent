@@ -867,7 +867,8 @@ function allocateEntryLinks(
     return { clusterEntryLink, serviceEntryLink, unclaimedGwEntries: [] };
   }
 
-  const claimedUrls = new Set<string>();
+  const matchedUrls = new Set<string>();
+  const assignedNonGwUrls = new Set<string>();
   const baseHost = topo.entryHost !== '预览入口未就绪' ? topo.entryHost.toLowerCase() : '';
 
   // 1. 主站优先匹配 previewUrl 或与主域名完全一致的入口
@@ -886,25 +887,36 @@ function allocateEntryLinks(
         : entries[0]);
     if (exactMain) {
       clusterEntryLink.set(mainCluster.id, exactMain);
-      claimedUrls.add(exactMain.url);
+      matchedUrls.add(exactMain.url);
+      assignedNonGwUrls.add(exactMain.url);
     }
   }
 
   // 2. 收集所有子域归属目标（复合子站归到集群框标题，单服务子域归到各自服务卡），按子域名长度降序匹配防止短前缀抢长子域链接
-  const subTargets: Array<{ subdomain: string; kind: 'cluster' | 'service'; targetId: string }> = [];
+  // 当独立子域站点组处于折叠态时，仍参与长子域优先占位（matchedUrls）以防止短前缀复合站点错抢，但跳过服务卡分配使其安全回退到 GW
+  const subTargets: Array<{
+    subdomain: string;
+    kind: 'cluster' | 'service';
+    targetId: string;
+    collapsedFallback?: boolean;
+  }> = [];
   for (const c of topo.clusters) {
     if (c.kind === 'composite-site' && c.site?.kind === 'subdomain' && c.site.subdomain) {
       subTargets.push({ subdomain: c.site.subdomain, kind: 'cluster', targetId: c.id });
     } else if (c.kind === 'subsite-grid') {
-      // 当独立子域站点组处于局部压缩态时，内部服务卡不渲染；跳过认领以使其入口按钮自动回退展示在顶部 GW 卡片上
-      if (c.allServiceIds.length >= 3 && collapsedSet.has(c.id)) {
-        continue;
-      }
+      const isCollapsedSubsiteGrid = c.allServiceIds.length >= 3 && collapsedSet.has(c.id);
       for (const item of c.items) {
         const sub =
           topo.nodeById.get(item.id)?.subdomain ||
           topo.siteGroups.find((g) => g.shell === item.id)?.subdomain;
-        if (sub) subTargets.push({ subdomain: sub, kind: 'service', targetId: item.id });
+        if (sub) {
+          subTargets.push({
+            subdomain: sub,
+            kind: 'service',
+            targetId: item.id,
+            collapsedFallback: isCollapsedSubsiteGrid,
+          });
+        }
       }
     }
   }
@@ -915,7 +927,7 @@ function allocateEntryLinks(
     const hit =
       (baseHost
         ? entries.find((e) => {
-            if (claimedUrls.has(e.url)) return false;
+            if (matchedUrls.has(e.url)) return false;
             try {
               const h = new URL(e.url).hostname.toLowerCase();
               return h === `${needle}.${baseHost}` || h === `${needle}-${baseHost}`;
@@ -925,7 +937,7 @@ function allocateEntryLinks(
           })
         : undefined) ??
       entries.find((e) => {
-        if (claimedUrls.has(e.url)) return false;
+        if (matchedUrls.has(e.url)) return false;
         try {
           const h = new URL(e.url).hostname.toLowerCase();
           return h.startsWith(`${needle}.`) || h.startsWith(`${needle}-`);
@@ -935,13 +947,16 @@ function allocateEntryLinks(
       });
 
     if (hit) {
-      claimedUrls.add(hit.url);
-      if (t.kind === 'cluster') clusterEntryLink.set(t.targetId, hit);
-      else serviceEntryLink.set(t.targetId, hit);
+      matchedUrls.add(hit.url);
+      if (!t.collapsedFallback) {
+        assignedNonGwUrls.add(hit.url);
+        if (t.kind === 'cluster') clusterEntryLink.set(t.targetId, hit);
+        else serviceEntryLink.set(t.targetId, hit);
+      }
     }
   }
 
-  const unclaimedGwEntries = entries.filter((e) => !claimedUrls.has(e.url));
+  const unclaimedGwEntries = entries.filter((e) => !assignedNonGwUrls.has(e.url));
   return { clusterEntryLink, serviceEntryLink, unclaimedGwEntries };
 }
 
@@ -4280,13 +4295,23 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
 
   const groupStatus = (
     k: number,
-  ): { ok: number; boot: number; bad: number; missing: number; weightPct: number; weightPending: boolean } => {
+  ): {
+    ok: number;
+    boot: number;
+    bad: number;
+    missing: number;
+    weightPct: number;
+    rawWeight: number;
+    weightPending: boolean;
+  } => {
     let ok = 0;
     let boot = 0;
     let bad = 0;
     let missing = 0;
     let pct = 0;
     let pctN = 0;
+    let rawSum = 0;
+    let rawN = 0;
     let weightPending = false;
     for (const pid of profileIds) {
       const m = groups[k]?.[pid];
@@ -4294,26 +4319,37 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
         missing += 1;
         continue;
       }
+      const mwAll = resolvePendingWeight(draftSteps, pid, m.id, m.weight);
+      rawSum += mwAll.weight;
+      rawN += 1;
+      if (mwAll.pending) weightPending = true;
       if (m.status === 'running' && m.reachable !== false) ok += 1;
       else if (m.status === 'provisioning') boot += 1;
       else bad += 1;
       const rs = replicaSets[pid];
       if (rs && m.status === 'running') {
         const pw = resolvePendingWeight(draftSteps, pid, 'primary', rs.primaryWeight);
-        const mw = resolvePendingWeight(draftSteps, pid, m.id, m.weight);
-        if (pw.pending || mw.pending) weightPending = true;
+        if (pw.pending || mwAll.pending) weightPending = true;
         const tw =
           pw.weight +
           rs.members
             .filter((x) => x.status === 'running')
             .reduce((s, x) => s + resolvePendingWeight(draftSteps, pid, x.id, x.weight).weight, 0);
         if (tw > 0) {
-          pct += (mw.weight / tw) * 100;
+          pct += (mwAll.weight / tw) * 100;
           pctN += 1;
         }
       }
     }
-    return { ok, boot, bad, missing, weightPct: pctN ? Math.round(pct / pctN) : 0, weightPending };
+    return {
+      ok,
+      boot,
+      bad,
+      missing,
+      weightPct: pctN ? Math.round(pct / pctN) : 0,
+      rawWeight: rawN ? Math.round(rawSum / rawN) : 100,
+      weightPending,
+    };
   };
 
   const addGroup = (): void => {
@@ -4507,7 +4543,7 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                           type="button"
                           onClick={() => {
                             setWeightFor(k);
-                            setWeightDraft(String(st.weightPct));
+                            setWeightDraft(String(st.rawWeight));
                           }}
                           className={`rounded border px-2 py-0.5 font-mono font-semibold ${
                             st.weightPending
