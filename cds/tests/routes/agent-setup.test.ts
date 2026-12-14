@@ -338,7 +338,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
   it.each(['projects', 'project-onboarding', 'service-integration'])('先核对启动依赖再声明和验证预览服务 %s', async mission => {
     const query = `target=existing&project=proj-a&mission=${mission}`;
     const manifest = await (await fetch(`${origin}/api/agent/setup.json?${query}`)).json();
-    expect(manifest.minCliVersion).toBe('0.26.45');
+    expect(manifest.minCliVersion).toBe('0.26.46');
     expect(manifest.skills).toEqual(expect.arrayContaining(['cds-project-scan', 'cds-deploy-pipeline', 'preview-url']));
     const task = await (await fetch(`${origin}/api/agent/setup.md?${query}&stage=task`)).text();
     expect(task).toMatch(/scan --signals-only[\s\S]*启动源码和已有 Compose[\s\S]*Apollo → Redis[\s\S]*声明依赖[\s\S]*固定提交验收/);
@@ -350,7 +350,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
   it('新项目默认安装具备脱敏扫描能力的技能，普通系统任务保持原版本下限', async () => {
     const fresh = await (await fetch(`${origin}/api/agent/setup.json?target=new`)).json();
     expect(fresh.skills).toContain('cds-project-scan');
-    expect(fresh.minCliVersion).toBe('0.26.45');
+    expect(fresh.minCliVersion).toBe('0.26.46');
     const system = await (await fetch(`${origin}/api/agent/setup.json?target=system&mission=projects`)).json();
     expect(system.skills).not.toContain('cds-project-scan');
     expect(system.minCliVersion).toBe('0.17.5');
@@ -481,7 +481,7 @@ describe('setup version follows the actual distributed skill bundle', () => {
     expect(await general.json()).toMatchObject({ minCliVersion: '0.17.5', cliVersion: '0.26.26' });
     const onboarding = await fetch(`${entry}&mission=project-onboarding`);
     expect(onboarding.status).toBe(503);
-    expect(await onboarding.json()).toMatchObject({ error: 'skill_bundle_incompatible', minCliVersion: '0.26.45', cliVersion: '0.26.26' });
+    expect(await onboarding.json()).toMatchObject({ error: 'skill_bundle_incompatible', minCliVersion: '0.26.46', cliVersion: '0.26.26' });
     const scoped = await fetch(`${entry}&mission=design-publish`);
     expect(scoped.status).toBe(503);
     expect(await scoped.json()).toMatchObject({ error: 'skill_bundle_incompatible', minCliVersion: '0.26.40', cliVersion: '0.26.26' });
