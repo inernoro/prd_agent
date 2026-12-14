@@ -443,9 +443,10 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
       previewUrl: 'https://main.example.test',
     });
 
-    // 独立子域站点组成功认领子站 A 与子站 B 的入口链接
-    const subCluster = layout.clusterFrames.find((f) => f.id === 'cluster:subsites')!;
-    expect(subCluster.entryLinks.map((e) => e.name)).toEqual(['子站 A', '子站 B']);
+    // 独立子域站点组服务卡各自精准认领对应的子域入口链接（长子域优先，不抢短前缀链接、不撑爆集群框标题栏）
+    expect(layout.serviceCards.get('sub-a')?.entryLink?.name).toBe('子站 A');
+    expect(layout.serviceCards.get('sub-b')?.entryLink?.name).toBe('子站 B');
+    expect(layout.gwEntries.map((e) => e.name)).toEqual(['额外入口 1', '额外入口 2', '额外入口 3']);
 
     // 网格内互调、同排互调、环路回边与第二行存储读写总线均完整生成
     const busKeys = new Set(layout.buses.map((b) => b.key));
@@ -459,6 +460,84 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(busKeys.has('data-drop-redis-2')).toBe(true);
 
     // 全部复杂调用线与多行存储总线严格满足 G6 零穿卡零重叠
+    assertNoCardOverlapsAndNoBusCrossings(layout);
+  });
+
+  it('覆盖多行专属挂载调用链（a->b->c->d 跨两排）、无根孤立环路防误吞并及连字符短前缀子域防错抢链接', () => {
+    const chainProfiles = ['shell', 'api', 'att-a', 'att-b', 'att-c', 'att-d', 'orphan-1', 'orphan-2', 'shared-x', 'sub-short', 'sub-long'];
+    const chainGraph: ServiceGraphView = {
+      nodes: chainProfiles.map((id) => ({
+        id: `service:${id}`,
+        rawId: id,
+        name: id,
+        kind: 'service' as const,
+        role: id.startsWith('sub-') || id === 'shell' ? ('web' as const) : ('api' as const),
+        roleSource: 'declared',
+        subdomain: id === 'sub-short' ? 'work' : id === 'sub-long' ? 'work-batch' : undefined,
+      })),
+      edges: [
+        // 4 个专属内网服务跨 2 排链式调用：shell -> api -> att-a -> att-b -> att-c -> att-d
+        { from: 'service:api', to: 'service:att-a', envKeys: ['A'], dependsOn: false },
+        { from: 'service:att-a', to: 'service:att-b', envKeys: ['B'], dependsOn: false },
+        { from: 'service:att-b', to: 'service:att-c', envKeys: ['C'], dependsOn: false },
+        { from: 'service:att-c', to: 'service:att-d', envKeys: ['D'], dependsOn: false },
+        // 无外部根的孤立环路 orphan-1 <-> orphan-2 同时调用 shared-x，且 api 也调用 shared-x：shared-x 不得被主站误吞并
+        { from: 'service:orphan-1', to: 'service:orphan-2', envKeys: ['O2'], dependsOn: false },
+        { from: 'service:orphan-2', to: 'service:orphan-1', envKeys: ['O1'], dependsOn: false },
+        { from: 'service:orphan-1', to: 'service:shared-x', envKeys: ['SX'], dependsOn: false },
+        { from: 'service:api', to: 'service:shared-x', envKeys: ['SX'], dependsOn: false },
+      ],
+      layers: [chainProfiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'shell',
+          shellSource: 'declared',
+          members: [{ id: 'api', prefixes: ['/api/'] }],
+          conflicts: [],
+        },
+        {
+          id: 'sub:work',
+          kind: 'subdomain',
+          subdomain: 'work',
+          shellId: 'sub-short',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+        {
+          id: 'sub:work-batch',
+          kind: 'subdomain',
+          subdomain: 'work-batch',
+          shellId: 'sub-long',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+      ],
+    };
+
+    const topo = parseTopology(chainProfiles, chainGraph, [], 'https://feat-1.miduo.org');
+    const mainSite = topo.stackedSites.find((s) => s.id === 'main')!;
+    expect(mainSite.attached.map((a) => a.id)).toEqual(['att-a', 'att-b', 'att-c', 'att-d']);
+    // shared-x 因同时被无根孤立环路调用，保留在公共内网服务而非被主站吞并
+    expect(topo.internalServiceItems.map((x) => x.id)).toContain('shared-x');
+
+    const layout = layoutDirectedArchitecture(topo, {
+      entries: [
+        { name: '主站入口', url: 'https://feat-1.miduo.org' },
+        { name: '批处理子站', url: 'https://work-batch-feat-1.miduo.org' },
+        { name: '工作台子站', url: 'https://work-feat-1.miduo.org' },
+      ],
+      previewUrl: 'https://feat-1.miduo.org',
+    });
+
+    // 连字符短前缀 work 不会错抢 work-batch 的入口链接
+    expect(layout.serviceCards.get('sub-long')?.entryLink?.name).toBe('批处理子站');
+    expect(layout.serviceCards.get('sub-short')?.entryLink?.name).toBe('工作台子站');
+
+    // 4 个跨排挂载服务链式调用全部满足 G6 零穿卡零重叠
     assertNoCardOverlapsAndNoBusCrossings(layout);
   });
 

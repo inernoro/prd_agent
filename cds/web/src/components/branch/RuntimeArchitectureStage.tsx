@@ -365,22 +365,36 @@ export function parseTopology(
     }
   }
 
-  let reachChanged = true;
-  while (reachChanged) {
-    reachChanged = false;
-    for (const e of rawSvcEdges) {
-      if (routedNodeIds.has(e.to)) continue;
-      const fromTags = reachSources.get(e.from);
-      const toTags = reachSources.get(e.to);
-      if (!fromTags || !toTags) continue;
-      for (const tag of fromTags) {
-        if (!toTags.has(tag)) {
-          toTags.add(tag);
-          reachChanged = true;
+  const propagateReach = () => {
+    let reachChanged = true;
+    while (reachChanged) {
+      reachChanged = false;
+      for (const e of rawSvcEdges) {
+        if (routedNodeIds.has(e.to)) continue;
+        const fromTags = reachSources.get(e.from);
+        const toTags = reachSources.get(e.to);
+        if (!fromTags || !toTags) continue;
+        for (const tag of fromTags) {
+          if (!toTags.has(tag)) {
+            toTags.add(tag);
+            reachChanged = true;
+          }
         }
       }
     }
+  };
+  propagateReach();
+
+  // 无外部根的内网孤立环路（第一轮传播后标签仍为空）打上独立环路源标记并二次传播，防止其下游共享服务被单一站点误吞并
+  let taggedDisconnectedCycle = false;
+  for (const pid of internalServices) {
+    const tags = reachSources.get(pid);
+    if (tags && tags.size === 0) {
+      tags.add('__unrouted_cycle__');
+      taggedDisconnectedCycle = true;
+    }
   }
+  if (taggedDisconnectedCycle) propagateReach();
 
   const attachCandidates = Array.from(unroutedPool)
     .filter((cand) => {
@@ -704,6 +718,7 @@ export interface ServiceCardLayout {
   rect: LayoutRect;
   routeTag?: string;
   routeInferred?: boolean;
+  entryLink?: { name: string; url: string };
   rowIdx: number;
   rowMinTop: number;
   rowMaxBottom: number;
@@ -732,6 +747,7 @@ export interface DirectedArchitectureLayout {
   width: number;
   height: number;
   entryBox: LayoutRect;
+  gwEntries: Array<{ name: string; url: string }>;
   clusterFrames: ClusterFrameLayout[];
   serviceCards: Map<string, ServiceCardLayout>;
   dataFrame: DataFrameLayout;
@@ -835,52 +851,93 @@ export interface LayoutArchitectureOptions {
   previewUrl?: string;
 }
 
-function matchEntryBySubdomain(
-  subdomain: string | undefined,
-  entries: Array<{ name: string; url: string }>,
-): { name: string; url: string } | undefined {
-  if (!subdomain || entries.length === 0) return undefined;
-  const needle = subdomain.toLowerCase();
-  return entries.find((e) => {
-    try {
-      const h = new URL(e.url).hostname.toLowerCase();
-      return h.startsWith(`${needle}.`) || h.startsWith(`${needle}-`);
-    } catch {
-      return e.url.toLowerCase().includes(needle);
-    }
-  });
-}
-
-function matchEntriesForCluster(
-  cluster: ArchitectureCluster,
+function allocateEntryLinks(
   topo: ParsedTopology,
   entries: Array<{ name: string; url: string }>,
   previewUrl?: string,
-): Array<{ name: string; url: string }> {
-  if (entries.length === 0) return [];
-  if (cluster.kind === 'composite-site' && cluster.site) {
-    if (cluster.site.kind === 'main') {
-      if (previewUrl) {
-        const exact = entries.find((e) => e.url === previewUrl);
-        if (exact) return [exact];
+): {
+  clusterEntryLink: Map<string, { name: string; url: string }>;
+  serviceEntryLink: Map<string, { name: string; url: string }>;
+  unclaimedGwEntries: Array<{ name: string; url: string }>;
+} {
+  const clusterEntryLink = new Map<string, { name: string; url: string }>();
+  const serviceEntryLink = new Map<string, { name: string; url: string }>();
+  if (entries.length === 0) {
+    return { clusterEntryLink, serviceEntryLink, unclaimedGwEntries: [] };
+  }
+
+  const claimedUrls = new Set<string>();
+  const baseHost = topo.entryHost !== '预览入口未就绪' ? topo.entryHost.toLowerCase() : '';
+
+  // 1. 主站优先匹配 previewUrl 或与主域名完全一致的入口
+  const mainCluster = topo.clusters.find((c) => c.kind === 'composite-site' && c.site?.kind === 'main');
+  if (mainCluster) {
+    const exactMain =
+      (previewUrl ? entries.find((e) => e.url === previewUrl) : undefined) ??
+      (baseHost
+        ? entries.find((e) => {
+            try {
+              return new URL(e.url).hostname.toLowerCase() === baseHost;
+            } catch {
+              return false;
+            }
+          })
+        : entries[0]);
+    if (exactMain) {
+      clusterEntryLink.set(mainCluster.id, exactMain);
+      claimedUrls.add(exactMain.url);
+    }
+  }
+
+  // 2. 收集所有子域归属目标（复合子站归到集群框标题，单服务子域归到各自服务卡），按子域名长度降序匹配防止短前缀抢长子域链接
+  const subTargets: Array<{ subdomain: string; kind: 'cluster' | 'service'; targetId: string }> = [];
+  for (const c of topo.clusters) {
+    if (c.kind === 'composite-site' && c.site?.kind === 'subdomain' && c.site.subdomain) {
+      subTargets.push({ subdomain: c.site.subdomain, kind: 'cluster', targetId: c.id });
+    } else if (c.kind === 'subsite-grid') {
+      for (const item of c.items) {
+        const sub =
+          topo.nodeById.get(item.id)?.subdomain ||
+          topo.siteGroups.find((g) => g.shell === item.id)?.subdomain;
+        if (sub) subTargets.push({ subdomain: sub, kind: 'service', targetId: item.id });
       }
-      return entries[0] ? [entries[0]] : [];
     }
-    const subHit = matchEntryBySubdomain(cluster.site.subdomain, entries);
-    return subHit ? [subHit] : [];
   }
-  if (cluster.kind === 'subsite-grid') {
-    const out: Array<{ name: string; url: string }> = [];
-    for (const item of cluster.items) {
-      const sub =
-        topo.nodeById.get(item.id)?.subdomain ||
-        topo.siteGroups.find((g) => g.shell === item.id)?.subdomain;
-      const hit = matchEntryBySubdomain(sub, entries);
-      if (hit && !out.some((x) => x.url === hit.url)) out.push(hit);
+  subTargets.sort((a, b) => b.subdomain.length - a.subdomain.length);
+
+  for (const t of subTargets) {
+    const needle = t.subdomain.toLowerCase();
+    const hit =
+      (baseHost
+        ? entries.find((e) => {
+            if (claimedUrls.has(e.url)) return false;
+            try {
+              const h = new URL(e.url).hostname.toLowerCase();
+              return h === `${needle}.${baseHost}` || h === `${needle}-${baseHost}`;
+            } catch {
+              return false;
+            }
+          })
+        : undefined) ??
+      entries.find((e) => {
+        if (claimedUrls.has(e.url)) return false;
+        try {
+          const h = new URL(e.url).hostname.toLowerCase();
+          return h.startsWith(`${needle}.`) || h.startsWith(`${needle}-`);
+        } catch {
+          return false;
+        }
+      });
+
+    if (hit) {
+      claimedUrls.add(hit.url);
+      if (t.kind === 'cluster') clusterEntryLink.set(t.targetId, hit);
+      else serviceEntryLink.set(t.targetId, hit);
     }
-    return out;
   }
-  return [];
+
+  const unclaimedGwEntries = entries.filter((e) => !claimedUrls.has(e.url));
+  return { clusterEntryLink, serviceEntryLink, unclaimedGwEntries };
 }
 
 export function layoutDirectedArchitecture(
@@ -1149,10 +1206,8 @@ export function layoutDirectedArchitecture(
   const rowTotalW = (row: PreparedCluster[]): number =>
     row.reduce((s, p) => s + p.w, 0) + Math.max(0, row.length - 1) * G.frameGapX;
 
-  const preClaimedUrls = new Set(
-    topo.clusters.flatMap((c) => matchEntriesForCluster(c, topo, entries, options.previewUrl).map((e) => e.url)),
-  );
-  const unclaimedGwCount = entries.filter((e) => !preClaimedUrls.has(e.url)).length;
+  const allocatedLinks = allocateEntryLinks(topo, entries, options.previewUrl);
+  const unclaimedGwCount = allocatedLinks.unclaimedGwEntries.length;
   const desiredEntryW = unclaimedGwCount > 1 ? 472 : 360;
   const dynamicEntryH = G.entryH + Math.max(0, Math.ceil(unclaimedGwCount / 2) - 1) * 28;
   const maxClustersW = Math.max(
@@ -1187,7 +1242,7 @@ export function layoutDirectedArchitecture(
         const collapsedRect = p.collapsed
           ? makeRect(fx + G.framePadX, cursorY + G.frameHeaderH, G.cardW, 46)
           : undefined;
-        const matchedLinks = matchEntriesForCluster(p.cluster, topo, entries, options.previewUrl);
+        const singleClusterLink = allocatedLinks.clusterEntryLink.get(p.cluster.id);
         const frame: ClusterFrameLayout = {
           id: p.cluster.id,
           kind: p.cluster.kind,
@@ -1200,8 +1255,8 @@ export function layoutDirectedArchitecture(
           collapsed: p.collapsed,
           collapsedRect,
           allServiceIds: p.cluster.allServiceIds,
-          entryLink: matchedLinks[0],
-          entryLinks: matchedLinks,
+          entryLink: singleClusterLink,
+          entryLinks: singleClusterLink ? [singleClusterLink] : [],
         };
         clusterFrames.push(frame);
         placedInRow.push(frame);
@@ -1227,6 +1282,7 @@ export function layoutDirectedArchitecture(
             rect: makeRect(fx + lc.lx, cursorY + lc.ly, lc.w, lc.h),
             routeTag: lc.routeTag,
             routeInferred: lc.routeInferred,
+            entryLink: allocatedLinks.serviceEntryLink.get(lc.pid),
             rowIdx: lc.rowIdx,
             rowMinTop: rb.minTop,
             rowMaxBottom: rb.maxBottom,
@@ -1455,8 +1511,7 @@ export function layoutDirectedArchitecture(
     }
   }
 
-  // 3B. 各复合业务集群框内：前缀分流树（第一排直落，第二排起走双列中央 20 单位走廊，零穿卡！）+ 专属内网调用线
-  const emittedIntraCallPairs = new Set<string>();
+  // 3B. 各复合业务集群框内：前缀分流树（第一排直落，第二排起走双列中央 20 单位走廊，零穿卡！）
   for (const { prep, frame } of preparedById.values()) {
     if (frame.collapsed) continue;
 
@@ -1582,59 +1637,9 @@ export function layoutDirectedArchitecture(
         }
       }
     }
-
-    // 框内专属内网服务调用线（如 api -> design-opendesign、llmgw-web -> llmgw）
-    if (prep.attachSpec && prep.attachSpec.length > 0) {
-      const firstAttachTop = Math.min(...prep.attachSpec.map((a) => serviceCards.get(a.pid)!.rect.y));
-      const cardsAbove = Array.from(serviceCards.values()).filter(
-        (sc) => sc.clusterId === frame.id && sc.rect.bottom <= firstAttachTop - 10,
-      );
-      const maxAboveRow = cardsAbove.reduce((mx, sc) => Math.max(mx, sc.rowIdx), -1);
-      const prevBottom = cardsAbove.reduce((mx, sc) => Math.max(mx, sc.rect.bottom), frame.rect.y + G.frameHeaderH);
-      const yAttachRail = Math.round((prevBottom + firstAttachTop) / 2);
-
-      for (const att of prep.attachSpec) {
-        const targetCard = serviceCards.get(att.pid);
-        if (!targetCard) continue;
-        for (const callerId of att.calledBy) {
-          const callerCard = serviceCards.get(callerId);
-          if (!callerCard) continue;
-          const isDirectAboveRow = callerCard.rowIdx === maxAboveRow;
-          // 若调用方不在紧邻上一排（中间隔着别的排），先下潜到整排最大底边 +6 进空槽，再贴框右侧 7 单位无卡内走廊下潜到 yAttachRail
-          const gutterX = frame.rect.right - 7;
-          const yRowSafeGap = callerCard.rowMaxBottom + 6;
-          const pts: Array<[number, number]> = isDirectAboveRow
-            ? [
-                [callerCard.rect.cx, callerCard.rect.bottom],
-                [callerCard.rect.cx, yAttachRail],
-                [targetCard.rect.cx, yAttachRail],
-                [targetCard.rect.cx, targetCard.rect.y],
-              ]
-            : [
-                [callerCard.rect.cx, callerCard.rect.bottom],
-                [callerCard.rect.cx, yRowSafeGap],
-                [gutterX, yRowSafeGap],
-                [gutterX, yAttachRail],
-                [targetCard.rect.cx, yAttachRail],
-                [targetCard.rect.cx, targetCard.rect.y],
-              ];
-          const p = buildOrthoPath(pts, [callerId, att.pid]);
-          emittedIntraCallPairs.add(`${callerId}->${att.pid}`);
-          buses.push({
-            key: `intra-call-${callerId}-${att.pid}`,
-            kind: 'call',
-            d: p.d,
-            markerEnd: 'arrow-call',
-            touchNodes: [callerId, att.pid],
-            tooltip: `内部服务调用：${callerId} → ${att.pid}`,
-            segments: p.segments,
-          });
-        }
-      }
-    }
   }
 
-  // 3C. 同集群非挂载调用线（含网格集群互调、同排互调、环路回边）与跨集群服务调用线
+  // 3C. 集群内全部服务调用线（含多行专属内网链、网格集群互调、同排互调、环路回边，逐行感知空槽零穿卡）与跨集群调用线
   const clusterOfService = new Map<string, ClusterFrameLayout>();
   for (const cf of clusterFrames) {
     for (const sid of cf.allServiceIds) clusterOfService.set(sid, cf);
@@ -1649,7 +1654,7 @@ export function layoutDirectedArchitecture(
     if (cFrom.id === cTo.id) {
       if (cFrom.collapsed) continue;
       const directKey = `${se.from}->${se.to}`;
-      if (emittedIntraCallPairs.has(directKey) || prefixPairSet.has(directKey) || seenClusterCallPairs.has(directKey)) {
+      if (prefixPairSet.has(directKey) || seenClusterCallPairs.has(directKey)) {
         continue;
       }
       seenClusterCallPairs.add(directKey);
@@ -2060,6 +2065,7 @@ export function layoutDirectedArchitecture(
     width: canvasW,
     height: totalHeight,
     entryBox,
+    gwEntries: allocatedLinks.unclaimedGwEntries,
     clusterFrames,
     serviceCards,
     dataFrame,
@@ -2233,6 +2239,7 @@ function ServiceCanvasNode({
   picking,
   routeTag,
   routeInferred,
+  entryLink,
   onSelect,
   onAction,
   onRemoveAction,
@@ -2254,6 +2261,7 @@ function ServiceCanvasNode({
   picking: boolean;
   routeTag?: string;
   routeInferred?: boolean;
+  entryLink?: { name: string; url: string };
   onSelect: () => void;
   onAction: (label: string, steps: DraftStep[]) => void;
   onRemoveAction: (key: string) => void;
@@ -2392,6 +2400,18 @@ function ServiceCanvasNode({
 
           {/* 紧凑操作区：单实例保持清爽低噪，纯图标按钮 24x24 + 14x14 = 58.3% >= 55% */}
           <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+            {entryLink ? (
+              <a
+                href={entryLink.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`打开 ${entryLink.name}`}
+                title={`打开 ${entryLink.name}：${entryLink.url}`}
+                className="inline-flex h-6 w-6 items-center justify-center rounded border border-ok/50 bg-ok-soft text-[hsl(var(--ok-ink))] transition-colors hover:border-ok"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            ) : null}
             {canAdd ? (
               <button
                 type="button"
@@ -3262,11 +3282,8 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
     return touchNodes.includes(cleanSel) || (touchNodes.length === 2 && touchNodes.every((n) => neighbors.has(n)));
   };
 
-  // 未被任何站点集群标题认领的入口按钮，全量保留在顶部 GW 卡片上（不截断丢失）
-  const claimedEntryUrls = new Set(
-    layout.clusterFrames.flatMap((cf) => cf.entryLinks.map((e) => e.url)),
-  );
-  const gwEntries = entries.filter((e) => !claimedEntryUrls.has(e.url));
+  // 未被任何站点集群标题或独立子域卡认领的入口按钮，全量保留在顶部 GW 卡片上
+  const gwEntries = layout.gwEntries;
 
   const pctText = `${Math.round(effectiveScale * 100)}%`;
 
@@ -3389,6 +3406,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
 
         <div className="flex w-full justify-center py-2">
           <div
+            data-canvas-inner="true"
             style={{
               width: toRem(layout.width),
               height: toRem(layout.height),
@@ -3763,6 +3781,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                 picking={pickingFor === sc.pid}
                 routeTag={sc.routeTag}
                 routeInferred={sc.routeInferred}
+                entryLink={sc.entryLink}
                 onSelect={() => toggleSelect(sc.pid)}
                 onAction={onAction}
                 onRemoveAction={onRemoveAction}
@@ -3893,15 +3912,28 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                 layout.width,
                 layout.height,
               );
-              const stageRect = activeBox.node?.getBoundingClientRect();
+              const stageEl = activeBox.node;
+              const stageRect = stageEl?.getBoundingClientRect();
               const winH = typeof window !== 'undefined' ? window.innerHeight : 900;
-              const visTop = stageRect ? Math.max(0, stageRect.top) : 0;
-              const visBot = stageRect ? Math.min(winH, stageRect.bottom) : activeBox.height || 600;
+              let visTop = stageRect ? Math.max(0, stageRect.top) : 0;
+              let visBot = stageRect ? Math.min(winH, stageRect.bottom) : activeBox.height || 600;
+              // 向上遍历祖先滚动/裁剪容器（如抽屉滚动区），取真实可见视口交集
+              let anc = stageEl?.parentElement ?? null;
+              while (anc && anc !== document.body && typeof window !== 'undefined') {
+                const cs = window.getComputedStyle(anc);
+                if (/(auto|scroll|hidden|clip)/.test(`${cs.overflow}${cs.overflowY}`)) {
+                  const ar = anc.getBoundingClientRect();
+                  visTop = Math.max(visTop, ar.top);
+                  visBot = Math.min(visBot, ar.bottom);
+                }
+                anc = anc.parentElement;
+              }
               const visibleCenterY =
                 stageRect && visBot > visTop
                   ? (visTop + visBot) / 2 - stageRect.top
                   : (activeBox.height || 520) / 2;
-              const stageTopOffsetPx = (selected ? 54 : 0) + 8;
+              const innerEl = stageEl?.querySelector<HTMLElement>('[data-canvas-inner="true"]');
+              const stageTopOffsetPx = innerEl ? innerEl.offsetTop : 0;
               setPan(
                 computeMinimapPanOffset({
                   ptX: pt.x,
