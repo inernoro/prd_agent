@@ -27,14 +27,15 @@ public sealed partial class DesignArtifactsController
         => code switch
         {
             "task_request_invalid" => "平台提交的任务未通过执行服务校验，生成还没开始。请联系管理员核对生成设置，处理后可用原稿重试。",
+            "design_model_context_invalid" => "上游模型无法读取上一轮的加密上下文。请用原稿重新生成，若再次出现，请联系管理员检查模型线路。",
             OpenDesignFailureMessage.NoRouteCode => OpenDesignFailureMessage.NoRouteMessage,
             "open_design_run_failed" => "生成服务在执行中报错，未返回具体原因。请将任务链接交给管理员排查，处理后可用原稿重试。",
             _ => GatewayBillingFailure.FromCode(code)?.UserMessage,
         };
 
     // 执行器最后一次重试可能只收到熔断后的“无线路”。只查同一用户、任务和用途的最后一次
-    // 物理调用。成功记录、普通模型输出和非结构化报错都不能证明欠费。
-    internal static string? NativeBillingCode(string? status, int? httpStatus, string? audit)
+    // 物理调用。成功记录、普通模型输出和非结构化报错都不能作为上游失败的证据。
+    internal static string? NativeFailureCode(string? status, int? httpStatus, string? audit)
     {
         if (status != "failed" || string.IsNullOrWhiteSpace(audit)) return null;
         try
@@ -45,13 +46,16 @@ public sealed partial class DesignArtifactsController
                 || !tag.ValueEquals("native-responses-terminal-usage")
                 || !doc.RootElement.TryGetProperty("error", out var error)
                 || error.ValueKind != JsonValueKind.Object) return null;
+            if (httpStatus == 400 && error.TryGetProperty("code", out var code)
+                && code.ValueKind == JsonValueKind.String && code.ValueEquals("invalid_encrypted_content"))
+                return "design_model_context_invalid";
             return GatewayBillingFailure.Classify(httpStatus, audit)?.Code;
         }
         catch (JsonException) { return null; }
         catch (InvalidOperationException) { return null; }
     }
 
-    private async Task<string?> LastDesignBillingCodeAsync(DesignArtifactRun run, CancellationToken ct)
+    private async Task<string?> LastDesignProviderCodeAsync(DesignArtifactRun run, CancellationToken ct)
     {
         if (run.Status != RunStatuses.Error || (run.RuntimeFailure?.Code ?? run.LifecycleFailureCode)
             is not (OpenDesignFailureMessage.NoRouteCode or "open_design_run_failed")) return null;
@@ -66,7 +70,7 @@ public sealed partial class DesignArtifactsController
                 .SortByDescending(x => x.StartedAt)
                 .Project(x => new { x.Status, x.StatusCode, x.AnswerText })
                 .FirstOrDefaultAsync(deadline.Token);
-            return NativeBillingCode(row?.Status, row?.StatusCode, row?.AnswerText);
+            return NativeFailureCode(row?.Status, row?.StatusCode, row?.AnswerText);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested
             && ex is MongoException or TimeoutException or OperationCanceledException)
@@ -1282,7 +1286,7 @@ public sealed partial class DesignArtifactsController
             ?? (status == "done" && run.ArtifactType == DesignArtifactTypes.WebPage ? run.ArtifactSiteId : null);
         var failureCode = run.RuntimeFailure?.Code ?? run.LifecycleFailureCode;
         if (includePrivate && status == "failed")
-            failureCode = await LastDesignBillingCodeAsync(run, ct) ?? failureCode;
+            failureCode = await LastDesignProviderCodeAsync(run, ct) ?? failureCode;
         var classifiedFailure = DescribeQuickCreationFailure(failureCode);
         object? failure = status == "failed" ? new
         {

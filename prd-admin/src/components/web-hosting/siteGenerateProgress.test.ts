@@ -183,6 +183,8 @@ describe('浏览器质量失败的用户恢复文案', () => {
     expect(runtimeFailureRecoveryMessage(failed, 'edit')).toContain('账户余额不足');
     expect(runtimeFailureRecoveryMessage(run({ failureCode: 'design_model_route_unavailable' }), 'generate'))
       .toContain('没有可用的上游服务');
+    expect(runtimeFailureRecoveryMessage(run({ ...failed, failureCode: 'design_model_context_invalid' }), 'generate'))
+      .toContain('加密上下文');
   });
 
   it('shows stable recovery categories without leaking raw diagnostics', () => {

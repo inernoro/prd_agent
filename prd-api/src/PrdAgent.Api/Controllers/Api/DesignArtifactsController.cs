@@ -721,7 +721,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             x => x.Id == runId && x.UserId == this.GetRequiredUserId(), CancellationToken.None);
         return run == null
             ? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "设计任务不存在"))
-            : Ok(ApiResponse<object>.Ok(ToDetailDto(run, await LastDesignBillingCodeAsync(run, HttpContext.RequestAborted))));
+            : Ok(ApiResponse<object>.Ok(ToDetailDto(run, await LastDesignProviderCodeAsync(run, HttpContext.RequestAborted))));
     }
 
     private static bool LegacyCodeFilmEnabled() =>
@@ -1341,7 +1341,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
 
     private static object ToDto(DesignArtifactRun run) => ToDetailDto(run, null);
 
-    private static object ToDetailDto(DesignArtifactRun run, string? billingCode) => new
+    private static object ToDetailDto(DesignArtifactRun run, string? providerFailureCode) => new
     {
         runId = run.Id,
         run.Status,
@@ -1415,8 +1415,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         run.DestinationApplyError,
         run.LinkedRunId,
         run.RestartedFromRunId,
-        error = DescribeQuickCreationFailure(billingCode) ?? run.Error,
-        failureCode = billingCode ?? run.LifecycleFailureCode,
+        error = DescribeQuickCreationFailure(providerFailureCode) ?? run.Error,
+        failureCode = providerFailureCode ?? run.LifecycleFailureCode,
         retryInstruction = IsRestartableWebGenerationFailure(run) ? EmergenceHandoff.Visible(run.Instruction) : null,
         run.EmergenceWorkId,
         runtimeFailure = ToRuntimeFailureDto(run.RuntimeFailure),

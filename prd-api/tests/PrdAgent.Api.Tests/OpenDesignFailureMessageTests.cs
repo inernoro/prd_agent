@@ -15,12 +15,24 @@ public sealed class OpenDesignFailureMessageTests
     public void OnlyVerifiedFailedNativeCallsCanOverrideTheFinalRouteError()
     {
         const string audit = """{"_gateway_audit":"native-responses-terminal-usage","status":"failed","error":{"type":"insufficient_quota","code":"credit_balance_exhausted"}}""";
-        var code = PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeBillingCode("failed", 502, audit);
+        var code = PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 502, audit);
         Assert.Equal("LLM_INSUFFICIENT_BALANCE", code);
         Assert.Contains("上游 AI 服务账户余额不足", PrdAgent.Api.Controllers.Api.DesignArtifactsController.DescribeQuickCreationFailure(code));
-        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeBillingCode("succeeded", 200, audit));
-        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeBillingCode("failed", 502, audit.Replace("_gateway_audit", "text")));
-        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeBillingCode("failed", 502, "{"));
+        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("succeeded", 200, audit));
+        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 502, audit.Replace("_gateway_audit", "text")));
+        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 502, "{"));
+    }
+
+    [Fact]
+    public void InvalidContextOnlyMatchesTheStructuredProviderCode()
+    {
+        const string audit = """{"_gateway_audit":"native-responses-terminal-usage","error":{"code":"invalid_encrypted_content","message":"private"}}""";
+        var code = PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 400, audit);
+        Assert.Equal("design_model_context_invalid", code);
+        var message = PrdAgent.Api.Controllers.Api.DesignArtifactsController.DescribeQuickCreationFailure(code);
+        Assert.Contains("加密上下文", message);
+        Assert.DoesNotContain("private", message);
+        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 400, audit.Replace("code", "text")));
     }
 
     [Fact]

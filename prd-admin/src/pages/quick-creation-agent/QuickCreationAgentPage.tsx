@@ -1071,9 +1071,18 @@ export function QuickCreationAgentPage() {
         : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '在左边发布到作品广场，可以选择谁能预览。')
           : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
+    } else if (run.kind === 'web' && run.status === 'failed' && !run.previewHtml && !run.sections?.length) {
+      // 原因和恢复按钮在对话里。没有可预览的结果时，停掉骨架并展示自己的已保存资料。
+      const materials = run.isOwner === false ? [] : run.attachments.filter(item => item.status === 'ready');
+      previewTitle = materials.length ? '已保存的原稿' : '网页未生成';
+      previewNote = materials.length ? '本次提交的资料，只读' : '';
+      nextHint = '可在对话里查看原因和重试方式。';
+      body = materials.length
+        ? <MaterialsPanel mode="review" items={materials} onSelect={openReview} />
+        : <div className="flex h-full items-center justify-center p-6 text-sm text-token-secondary">本次没有生成可预览的网页。</div>;
     } else {
       previewTitle = run.kind === 'video' ? run.scenes?.length ? '分镜' : '视频进度' : '页面';
-      previewNote = run.status === 'failed' ? run.failure?.message ?? '没有完成' : '';
+      previewNote = run.status === 'failed' ? '生成已停止' : '';
       nextHint = run.status === 'failed' ? '可回看原稿与要求，再重试。' : '';
       body = run.kind === 'web' && run.previewHtml
         ? <WebPreview run={run} template={runTemplate} /> : <ProgressPreview run={run} template={runTemplate} />;

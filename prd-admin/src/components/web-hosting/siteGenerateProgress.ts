@@ -60,7 +60,7 @@ export function runtimeFailureRecoveryMessage(
 ): string {
   const failure = run.runtimeFailure;
   const reason = [run.failureCode, failure?.code].find(code => code && (
-    code === 'design_model_route_unavailable' || BILLING_CODES.has(code)
+    code === 'design_model_route_unavailable' || code === 'design_model_context_invalid' || BILLING_CODES.has(code)
   ));
   if (reason) {
     const message = generationFailureMessage(reason);
@@ -87,6 +87,7 @@ export function runtimeFailureRecoveryMessage(
 const BILLING_CODES = new Set(['LLM_ACCOUNT_OVERDUE', 'LLM_INSUFFICIENT_BALANCE', 'LLM_QUOTA_EXCEEDED', 'LLM_PAYMENT_REQUIRED']);
 
 const GENERATION_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
+  design_model_context_invalid: '上游模型无法读取上一轮的加密上下文。请用原稿重新生成，若再次出现，请联系管理员检查模型线路。',
   design_model_route_unavailable: '当前生成模型没有可用的上游服务。请联系管理员检查模型线路，恢复后可用原稿重试。',
   design_artifact_interrupted: '设计服务重启中断了生成。可以用原资料和要求重试。',
   open_design_run_timeout: '设计服务在规定时间内没有交出网页。可以减少资料或缩小要求后再生成。',
