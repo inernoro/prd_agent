@@ -131,6 +131,13 @@ export async function verifyPublicLoading(browser, base, out) {
         assert.equal(await page.getByRole('link',{name:'申请身份恢复',exact:true}).getAttribute('href'), '/login?recovery=1');
         const ready=await page.locator('form.cds-auth-card').boundingBox();
         assert(Math.abs(ready.height-code.height)<1 && Math.abs(ready.y-code.y)<1, 'basic login readiness must preserve card geometry');
+        const help = page.getByRole('button', { name: '没有个人账号？', exact: true });
+        await help.click();
+        await page.getByText(/联系 CDS 管理员邀请/).waitFor({ state: 'visible' });
+        await help.click();
+        await page.getByText(/联系 CDS 管理员邀请/).waitFor({ state: 'hidden' });
+        const restored = await page.locator('form.cds-auth-card').boundingBox();
+        assert(Math.abs(restored.height-code.height)<1 && Math.abs(restored.y-code.y)<1, 'closing help must restore card geometry');
       } else {
         session.release(); config.release();
         await page.waitForFunction(()=>performance.getEntriesByType('resource').some(e=>/PublicStatusPage-.*\.js/.test(e.name)));
