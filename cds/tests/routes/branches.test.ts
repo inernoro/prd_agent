@@ -1742,6 +1742,50 @@ describe('Branch Routes', () => {
       return ((res.body as any).webEntries as Array<{ name: string }>).map((e) => e.name);
     }
 
+    it('临时预览端口在访问容器前拒绝文档和协议升级', async () => {
+      seedProject('proj-a', 'a');
+      seedProfiles('proj-a');
+      seedRunningBranch('branch-a', 'proj-a', 'main', ['web']);
+      const allocate = vi.spyOn(stateService, 'allocatePort').mockReturnValueOnce(0);
+      const create = vi.spyOn(http, 'createServer');
+      try {
+        const opened = await request(server, 'POST', '/api/branches/branch-a/preview-port', {}, { 'X-Test-Key': 'A' });
+        expect(opened.status).toBe(200);
+        const preview = create.mock.results[0].value as http.Server;
+        for (const headers of [{}, { Connection: 'Upgrade', Upgrade: 'websocket' }]) {
+          const res = await request(preview, 'GET', '/api/swagger/v1/swagger.json', undefined, headers);
+          expect(res.status).toBe(404);
+          expect(res.headers['cache-control']).toContain('no-store');
+          expect(res.body).toBe('');
+        }
+      } finally {
+        create.mock.results[0]?.value?.close();
+        create.mockRestore();
+        allocate.mockRestore();
+      }
+    });
+
+    it('拒绝配置私有文档入口，已有声明也不出现在分支入口中', async () => {
+      seedProject('proj-a', 'a');
+      seedProfiles('proj-a');
+      seedRunningBranch('branch-a', 'proj-a', 'main', ['web', 'gateway']);
+      const gateway = stateService.getBuildProfile('gateway')!;
+      gateway.webEntry = { name: '私有文档', path: '/swagger/index.html', primary: true };
+      gateway.subdomain = 'gateway';
+      const result = await request(server, 'GET', '/api/branches/branch-a/web-entry-config', undefined, { 'X-Test-Key': 'A' });
+      expect(result.status).toBe(200);
+      expect((result.body as any).services.find((s: any) => s.serviceId === 'gateway').url).toBe('');
+      const list = await request(server, 'GET', '/api/branches?project=proj-a');
+      const branch = (list.body as any).branches.find((b: any) => b.id === 'branch-a');
+      expect(branch.previewEntries.map((e: any) => e.name)).toEqual(['主应用']);
+      expect(branch.previewUrl).not.toContain('swagger');
+      const change = await request(server, 'PUT', '/api/branches/branch-a/web-entry-config', {
+        scope: 'branch', entries: [{ serviceId: 'gateway', name: '文档', path: '/openapi.json' }],
+      }, { 'X-Test-Key': 'A' });
+      expect(change.status).toBe(400);
+      expect((change.body as any).error).toContain('私有接口文档');
+    });
+
     it('GET 扫描出每个服务的端口、运行状态与当前入口来源', async () => {
       seedProject('proj-a', 'a');
       seedProfiles('proj-a');
