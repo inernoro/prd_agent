@@ -28,14 +28,19 @@ function rectsOverlap(a: LayoutRect, b: LayoutRect, pad = 1): boolean {
   );
 }
 
-/** 几何守卫（判据 G6）：任何轴对齐总线线段绝不能穿过非端点卡片的内部 */
+/** 几何守卫（判据 G6 + G7）：任何轴对齐总线线段绝不能穿过非端点卡片内部或任何集群/数据底座标题栏文字区，且线上零遮挡悬浮胶囊 */
 function assertNoCardOverlapsAndNoBusCrossings(layout: DirectedArchitectureLayout): void {
+  expect(layout.pills, '线上不挂悬浮胶囊，避免遮挡箭头或产生穿字横线').toEqual([]);
+
   const namedBoxes: Array<{ key: string; rect: LayoutRect }> = [
     { key: 'entry', rect: layout.entryBox },
+    ...layout.clusterFrames.map((cf) => ({ key: `hdr:${cf.id}`, rect: cf.headerRect })),
     ...Array.from(layout.serviceCards.values()).map((sc) => ({ key: sc.pid, rect: sc.rect })),
     ...layout.clusterFrames
       .filter((cf) => cf.collapsed && cf.collapsedRect)
       .map((cf) => ({ key: `collapsed:${cf.id}`, rect: cf.collapsedRect! })),
+    { key: 'hdr:data-left', rect: layout.dataFrame.leftHeaderRect },
+    { key: 'hdr:data-iso', rect: layout.dataFrame.isoHeaderRect },
     ...layout.dataFrame.storeCards.map((sc) => ({ key: `infra:${sc.item.id}`, rect: sc.rect })),
     { key: 'iso-zone', rect: layout.dataFrame.isoZoneRect },
   ];
@@ -247,9 +252,10 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(placedAll).toHaveLength(impProfiles.length);
     expect(new Set(placedAll).size).toBe(impProfiles.length);
 
-    // 展开全貌态：宽度控制在 <= 900 画布单位（1440 屏抽屉内无需强缩），零穿卡零重叠
+    // 展开全貌态：按 24 字符长服务名（imp-worker-product-batch）及长路由前缀（/api/open-platform/）动态放宽卡宽防截断，总画布宽 <= 1080 单位，零穿卡零穿标题零重叠
     const fullLayout = layoutDirectedArchitecture(topo, { hasIsoFlow: false });
-    expect(fullLayout.width).toBeLessThanOrEqual(900);
+    expect(fullLayout.width).toBeLessThanOrEqual(1080);
+    expect(fullLayout.serviceCards.get('imp-worker-product-batch')!.rect.w).toBeGreaterThanOrEqual(290);
     expect(fullLayout.dataFrame.projectSharedFallback).toBe(true);
     expect(fullLayout.dataFrame.storeCards).toHaveLength(2);
     assertNoCardOverlapsAndNoBusCrossings(fullLayout);
@@ -448,18 +454,20 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(layout.serviceCards.get('sub-b')?.entryLink?.name).toBe('子站 B');
     expect(layout.gwEntries.map((e) => e.name)).toEqual(['额外入口 1', '额外入口 2', '额外入口 3']);
 
-    // 网格内互调、同排互调、环路回边与第二行存储读写总线均完整生成
+    // 网格内互调、同排互调、环路回边与底部极简中轴数据底座/隔离宽箭头主干均完整生成且覆盖全量引用存储
     const busKeys = new Set(layout.buses.map((b) => b.key));
     expect(busKeys.has('same-cluster-call-shared-1->shared-2')).toBe(true);
     expect(busKeys.has('same-cluster-call-api->api-b')).toBe(true);
     expect(busKeys.has('same-cluster-call-cycle-b->cycle-a')).toBe(true);
     expect(busKeys.has('cross-call-worker-1->api')).toBe(true);
-    expect(busKeys.has('data-drop-db-1')).toBe(true);
-    expect(busKeys.has('data-drop-db-2')).toBe(true);
-    expect(busKeys.has('data-drop-redis-1')).toBe(true);
-    expect(busKeys.has('data-drop-redis-2')).toBe(true);
+    expect(busKeys.has('data-inlet-shared')).toBe(true);
+    expect(busKeys.has('iso-split-trunk')).toBe(true);
+    const sharedInlet = layout.buses.find((b) => b.key === 'data-inlet-shared')!;
+    expect(sharedInlet.touchNodes).toEqual(
+      expect.arrayContaining(['infra:db-1', 'infra:db-2', 'infra:redis-1', 'infra:redis-2']),
+    );
 
-    // 全部复杂调用线与多行存储总线严格满足 G6 零穿卡零重叠
+    // 全部复杂调用线与多行存储总线严格满足 G6 + G7 零穿卡、零穿标题文字、零重叠
     assertNoCardOverlapsAndNoBusCrossings(layout);
   });
 
@@ -731,6 +739,158 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
       '短子站精确入口',
     );
     expect(exactVsPrefixLayout.gwEntries.map((e) => e.name)).toEqual(['折叠长子域别名']);
+  });
+
+  it('覆盖多行超长服务名/存储名/网关域名折行高度预留、同行跨框调用实线、仅上排访问存储馈线及窄屏纵向隔离落点', () => {
+    const longId = 'ultra-long-enterprise-microservice-orchestrator-gateway-engine-v2';
+    const profiles = ['admin', longId, 'att-only', 'sub-peer', 'worker-a', 'worker-b'];
+    const graph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:admin', rawId: 'admin', name: 'admin', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: `service:${longId}`, rawId: longId, name: longId, kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:att-only', rawId: 'att-only', name: 'att-only', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:sub-peer', rawId: 'sub-peer', name: 'sub-peer', kind: 'service', role: 'web', roleSource: 'declared', subdomain: 'peer' },
+        { id: 'service:worker-a', rawId: 'worker-a', name: 'worker-a', kind: 'service', role: 'worker', roleSource: 'declared' },
+        { id: 'service:worker-b', rawId: 'worker-b', name: 'worker-b', kind: 'service', role: 'worker', roleSource: 'declared' },
+      ],
+      edges: [
+        // longId 下方有独占挂载服务 att-only，且同时发起跨框同行调用（-> sub-peer）并单独访问数据库（底层 worker 不访问数据库）
+        { from: `service:${longId}`, to: 'service:att-only', envKeys: ['ATT'], dependsOn: false },
+        { from: `service:${longId}`, to: 'service:sub-peer', envKeys: ['PEER_URL'], dependsOn: false },
+        { from: 'service:worker-a', to: `service:${longId}`, envKeys: ['CB_URL'], dependsOn: false },
+        { from: `service:${longId}`, to: 'infra:long-db', envKeys: ['MONGODB_URI'], dependsOn: true },
+        { from: `service:${longId}`, to: 'infra:long-pg', envKeys: ['PG_URI'], dependsOn: true },
+      ],
+      layers: [profiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'admin',
+          shellSource: 'declared',
+          members: [{ id: longId, prefixes: ['/api/v2/enterprise/orchestrator/'] }],
+          conflicts: [],
+        },
+        {
+          id: 'sub:peer',
+          kind: 'subdomain',
+          subdomain: 'peer',
+          shellId: 'sub-peer',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+      ],
+    };
+    const longStores: PanelInfraInfo[] = [
+      {
+        id: 'long-db',
+        name: '超大企业级多租户核心交易文档数据库主实例集群 MongoDB 8.0 Enterprise',
+        dockerImage: 'mongo:8.0',
+        status: 'running',
+      },
+      {
+        id: 'long-pg',
+        name: '超大企业级跨区域订单审计关系型数据库集群 PostgreSQL 16 HA',
+        dockerImage: 'postgres:16',
+        status: 'running',
+      },
+    ];
+
+    const normalHostTopo = parseTopology(
+      profiles,
+      graph,
+      longStores,
+      'https://main-enterprise.preview.example.com',
+    );
+    const topo = parseTopology(
+      profiles,
+      graph,
+      longStores,
+      'https://very-long-feature-branch-enterprise-preview-gateway-20261214.preview.example.com',
+    );
+    const fourUnclaimedEntries = [
+      { name: '额外公开业务入口名称测试0', url: 'https://e0.example.com' },
+      { name: '额外公开业务入口名称测试1', url: 'https://e1.example.com' },
+      { name: '额外公开业务入口名称测试2', url: 'https://e2.example.com' },
+      { name: '额外公开业务入口名称测试3', url: 'https://e3.example.com' },
+    ];
+
+    // 1a. 常规网关域名 + 4 个未认领长入口在宽屏保持横排（stackGwEntriesBelow=false），并按 max-w-[22rem] 实际折行数预留网关高度
+    const sideBySideGwLayout = layoutDirectedArchitecture(normalHostTopo, {
+      hasIsoFlow: true,
+      entries: fourUnclaimedEntries,
+    });
+    expect(sideBySideGwLayout.stackGwEntriesBelow).toBe(false);
+    expect(sideBySideGwLayout.entryBox.h).toBeGreaterThanOrEqual(54 + 3 * 28);
+    assertNoCardOverlapsAndNoBusCrossings(sideBySideGwLayout);
+
+    // 1b. 80 字符超长网关域名 + 4 个未认领长入口自动切换为上下堆叠（stackGwEntriesBelow=true），同行调用为非虚线且出线锚定在调用卡自身底边
+    const wideLayout = layoutDirectedArchitecture(topo, {
+      hasIsoFlow: true,
+      entries: fourUnclaimedEntries,
+    });
+    expect(wideLayout.stackGwEntriesBelow).toBe(true);
+    const peerCall = wideLayout.buses.find((b) => b.key === `cross-call-${longId}->sub-peer`)!;
+    expect(peerCall).toBeDefined();
+    expect(peerCall.dashed).toBe(false);
+    expect(peerCall.segments[0].y1).toBe(wideLayout.serviceCards.get(longId)!.rect.bottom);
+    const peerLastSeg = peerCall.segments[peerCall.segments.length - 1];
+    const subPeerFrame = wideLayout.clusterFrames.find((f) => f.allServiceIds.includes('sub-peer'))!;
+    expect(peerLastSeg.y1).toBe(peerLastSeg.y2);
+    expect(peerLastSeg.x2).toBe(subPeerFrame.rect.x - 2);
+    expect(Math.min(...peerCall.segments.map((s) => Math.min(s.y1, s.y2)))).toBeGreaterThanOrEqual(subPeerFrame.rect.y);
+
+    const upwardCallback = wideLayout.buses.find((b) => b.key === `cross-call-worker-a->${longId}`)!;
+    expect(upwardCallback.dashed).toBe(true);
+
+    // 仅上排主站访问数据库（底层 Worker 集群未访问数据库）：主站依然拥有完整的 data-feeder-site:main 馈线
+    expect(wideLayout.buses.some((b) => b.key === 'data-feeder-site:main')).toBe(true);
+    assertNoCardOverlapsAndNoBusCrossings(wideLayout);
+
+    // 2. 窄分屏（availWidthUnits: 580）：长服务名折 3+ 行、长存储名折行、长网关域名折行均按完整折行数预留高度，且纵向隔离总线准确落向隔离区标题正上方
+    const narrowLayout = layoutDirectedArchitecture(topo, {
+      availWidthUnits: 580,
+      hasIsoFlow: true,
+    });
+    expect(narrowLayout.serviceCards.get(longId)!.rect.h).toBeGreaterThanOrEqual(54 + 32);
+    expect(narrowLayout.dataFrame.storeCards[0].rect.h).toBeGreaterThan(78);
+    expect(narrowLayout.entryBox.h).toBeGreaterThan(54);
+    const isoBus = narrowLayout.buses.find((b) => b.key === 'iso-split-trunk')!;
+    const lastIsoSeg = isoBus.segments[isoBus.segments.length - 1];
+    expect(lastIsoSeg.x2).toBe(narrowLayout.dataFrame.isoZoneRect.cx);
+    expect(lastIsoSeg.y2).toBe(narrowLayout.dataFrame.isoHeaderRect.y - 2);
+    assertNoCardOverlapsAndNoBusCrossings(narrowLayout);
+
+    // 3. 多副本胶囊（x3 + 三按钮操作区）与双长名称数据库在横排窄隔离区（availWidthUnits: 860, stackDataVertical=false, isoW~284）下的草稿镜像折行增高
+    const replicaAndIsoPreviewLayout = layoutDirectedArchitecture(topo, {
+      availWidthUnits: 860,
+      cardExtraRowsOf: (id) => (id === longId ? 3 : 0),
+      hasIsoFlow: true,
+      isoPreview: true,
+    });
+    const baseWithoutReplica = layoutDirectedArchitecture(topo, {
+      availWidthUnits: 860,
+      hasIsoFlow: true,
+    });
+    // 带 x3 胶囊与 3 个操作按钮时，卡片高度必须大于等于无副本基础高 + 3 行副本高（3*29）且计入折行
+    expect(replicaAndIsoPreviewLayout.serviceCards.get(longId)!.rect.h).toBeGreaterThanOrEqual(
+      baseWithoutReplica.serviceCards.get(longId)!.rect.h + 3 * 29,
+    );
+    // 两台超长名称数据库在 isoPreview 模式下纵向镜像，isoZoneRect 高度必须覆盖两张折行卡片之和（> 190）
+    expect(replicaAndIsoPreviewLayout.dataFrame.isoZoneRect.h).toBeGreaterThan(190);
+    assertNoCardOverlapsAndNoBusCrossings(replicaAndIsoPreviewLayout);
+
+    // 4. 单个 70 汉字超长未认领入口按钮：自动切换为网关全宽堆叠（stackGwEntriesBelow=true）并按按钮内部折行数撑高 entryBox
+    const hugeEntryName = '企业级全链路多租户统一身份认证与跨境供应链协同管理门户公开预览验证专用超长业务入口名称测试七十字符上限验证锚点';
+    const hugePillLayout = layoutDirectedArchitecture(normalHostTopo, {
+      availWidthUnits: 580,
+      entries: [{ name: hugeEntryName, url: 'https://huge-entry.example.com' }],
+    });
+    expect(hugePillLayout.stackGwEntriesBelow).toBe(true);
+    expect(hugePillLayout.entryBox.w).toBeLessThanOrEqual(hugePillLayout.width - 48);
+    expect(hugePillLayout.entryBox.h).toBeGreaterThan(54 + 24 + 12);
+    assertNoCardOverlapsAndNoBusCrossings(hugePillLayout);
   });
 
   it('resolvePendingWeight、isProjectGroupDraftAction 与 memberDirectUrl 保持行为契约', () => {
