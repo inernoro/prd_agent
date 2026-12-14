@@ -1,4 +1,4 @@
-# 版本差异：V2 → V5
+# 版本差异：V2 → V6
 
 > 程序生成（version-diff.mjs），不要手改。方向：升级。只列净变化：中间版本加了又删的不出现。
 
@@ -25,10 +25,10 @@
 ## 四、自检
 
 - V2：12/12
-- V5：12/12
+- V6：12/12
 
 ## 五、稿件属性
 
-- prototypeVersion：2 → 5
+- prototypeVersion：2 → 6
 
-源码差异没有附在包里（7 个文件）。需要时运行 `node version-diff.mjs --dir <稿件目录> --from v2 --to v5`；没有 git 时，从 CDS 下载两版归档，用 --from-dir、--to-dir 比较。
+源码差异没有附在包里（7 个文件）。需要时运行 `node version-diff.mjs --dir <稿件目录> --from v2 --to v6`；没有 git 时，从 CDS 下载两版归档，用 --from-dir、--to-dir 比较。

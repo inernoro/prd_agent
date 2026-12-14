@@ -8,7 +8,7 @@
   "framework": "FW-CDS-UI",
   "frameworkVersion": 5,
   "acceptanceMode": "objective",
-  "prototypeVersion": 5,
+  "prototypeVersion": 6,
   "date": "2026-12-15",
   "prototype": "dist/index.html",
   "rationale": "思路.md",
@@ -16,14 +16,14 @@
   "docs": [
     "交付说明.md"
   ],
-  "notes": "V4 视觉去彩虹化与线上真实主页 1:1 贴合版：1) 第一屏《设计》主页 1:1 还原线上真实卡片两行底栏、原生浅灰凹陷留白 + 浅色页面缩略图与单行紧凑工具栏，自由画板采用同色系暖石点阵多画框微缩预览与原生白底角标；2) 彻底移除画板宿主自造的电光紫、亮蓝与亮黄高饱和贴片，悬浮胶囊坞、便签（定义/做法中性灰 + 代价暗赤陶字色）、画框头尾决策条与沙箱演示稿全面对齐 CDS 暖纸中性色与 Claude Design 无色安静宿主标准，保留 V3 全部六项国际标准能力。",
+  "notes": "V6 线上沙箱与截图采样 1:1 完全对齐版：1) 修复 V5 原型在同域 sandbox iframe（origin=null）下因仅匹配 .invalid 域名且演示 workspace 未直接内嵌 boards 导致第一屏漏载 3 张画板与卡片缩略封面的缺陷；2) 演示 workspace 与正式 GET /api/projects/:id/design 一致直接返回内嵌 boards，并统一 DesignWorkspacePage / DesignBoardCanvas / DesignLibrary 原型构建识别标记，确保线上交互原型与右侧八屏缩略截图在深浅双主题下 100% 一致。",
   "source": "src",
   "demoData": {
     "files": [
       "src/fixtures.ts",
       "src/data-design.ts"
     ],
-    "sha256": "42934728e7bdd1455060a9fbca7040c36d5dff9aed2c6dcc5ac42a17260c0fae",
+    "sha256": "d5183ba9c12fd9a723163cc2ed9ba7a904a6f2ae656b197c93a9114d32071904",
     "note": "包含三大系统（CDS / MAP / LLMGW）同库混排的 5 份结构化设计稿与 3 张多 HTML 自由画板（含定义/做法/代价方案说明便签、SVG 流程箭头连线、画框投票简评与拍板胜出状态、免登录签名分享及 .zip / .dc.html / JSON Canvas 1.0 转换数据）"
   },
   "modelOutputs": {

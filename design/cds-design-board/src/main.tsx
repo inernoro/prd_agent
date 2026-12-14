@@ -155,7 +155,7 @@ function installMocks() {
       );
     }
     if (name === `${p}/design`) {
-      return new Response(JSON.stringify(workspace), {
+      return new Response(JSON.stringify({ ...workspace, boards }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });

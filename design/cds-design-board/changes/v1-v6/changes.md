@@ -1,4 +1,4 @@
-# 版本差异：V1 → V5
+# 版本差异：V1 → V6
 
 > 程序生成（version-diff.mjs），不要手改。方向：升级。只列净变化：中间版本加了又删的不出现。
 
@@ -25,9 +25,9 @@
 ## 四、自检
 
 - V1：12/12
-- V5：12/12
+- V6：12/12
 
 ## 五、稿件属性
 
 - frameworkVersion：3 → 5
-- prototypeVersion：1 → 5
+- prototypeVersion：1 → 6

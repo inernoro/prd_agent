@@ -76,9 +76,10 @@ export interface BoardShareCreationResult {
 function isOfflineSandboxHost(): boolean {
   return (
     typeof window !== 'undefined' &&
-    (window.location.hostname.endsWith('.invalid') ||
-      window.location.protocol === 'about:' ||
-      window.location.origin === 'null')
+    (Boolean(window.location?.hostname?.endsWith('.invalid')) ||
+      window.location?.protocol === 'about:' ||
+      window.location?.origin === 'null' ||
+      Boolean(typeof document !== 'undefined' && document?.querySelector?.('meta[name="cds-prototype-build"]')))
   );
 }
 
@@ -371,9 +372,8 @@ export function DesignBoardCanvas({
   const shareOrigin = useMemo(() => {
     if (
       typeof window !== 'undefined' &&
-      window.location?.origin &&
-      window.location.origin !== 'null' &&
-      !window.location.hostname.endsWith('.invalid')
+      !isOfflineSandboxHost() &&
+      window.location?.origin
     ) {
       return window.location.origin;
     }

@@ -503,10 +503,11 @@ export function createDemoBoards(): DesignBoardEntry[] {
   ];
 }
 
-export function createBoardDemoWorkspace(): DesignWorkspace {
+export function createBoardDemoWorkspace(): DesignWorkspace & { boards: DesignBoardEntry[] } {
   return {
     projectId: PROJECT_ID,
     designs: createBoardDemoDesigns(),
+    boards: createDemoBoards(),
     frameworks: createBoardDemoFrameworks(),
     requirements: [],
     systems: [
