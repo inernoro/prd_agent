@@ -1837,6 +1837,7 @@ export function layoutDirectedArchitecture(
     ) => {
       const colW = laneWidth - LANE_FRAME_PAD_L - padR;
       const items = specs.map((sp, idx) => {
+        const hdrInnerW = Math.max(140, laneWidth - 24);
         const collapseBtnText = sp.collapsible
           ? sp.collapsed
             ? `展开 (${sp.totalCount})`
@@ -1845,26 +1846,50 @@ export function layoutDirectedArchitecture(
         const collapseBtnW = collapseBtnText
           ? estimateTextUnits(collapseBtnText, 13.8) + 30
           : 0;
-        const rightControlsW =
-          (sp.entryLink ? estimateTextUnits(sp.entryLink.name, 13.8) + 34 : 0) +
-          collapseBtnW;
-        const titleAvailW = Math.max(
-          72,
-          laneWidth - 24 - (rightControlsW > 0 ? rightControlsW + 8 : 0),
-        );
-        const hdrExtraLines = Math.max(
-          0,
-          Math.ceil((estimateTextUnits(sp.title, 14.2) * 1.05) / titleAvailW) - 1,
-        );
-        const hdrH = 24 + hdrExtraLines * 18;
-        const headerOffset = LANE_HEADER_H + hdrExtraLines * 18;
+        const entryPillTextW = sp.entryLink ? estimateTextUnits(sp.entryLink.name, 13.8) : 0;
+        const entryPillW = sp.entryLink ? Math.min(hdrInnerW, entryPillTextW + 30) : 0;
+        const entryPillExtraLines = sp.entryLink
+          ? Math.max(0, Math.ceil((entryPillTextW * 1.05) / Math.max(48, hdrInnerW - 30)) - 1)
+          : 0;
+        const rightControlsFitsInline =
+          (entryPillW > 0 ? entryPillW : 0) +
+            (entryPillW > 0 && collapseBtnW > 0 ? 4 : 0) +
+            collapseBtnW <=
+          hdrInnerW * 0.62;
+        const rightControlsW = rightControlsFitsInline
+          ? (entryPillW > 0 ? entryPillW : 0) +
+            (entryPillW > 0 && collapseBtnW > 0 ? 4 : 0) +
+            collapseBtnW
+          : 0;
+        const titleTextW = estimateTextUnits(sp.title, 14.2);
+        const hdrItems: Array<{ w: number; h: number }> = [];
+        if (rightControlsFitsInline) {
+          const titleAvailW = Math.max(
+            72,
+            hdrInnerW - (rightControlsW > 0 ? rightControlsW + 8 : 0),
+          );
+          const titleExtra = Math.max(0, Math.ceil((titleTextW * 1.05) / titleAvailW) - 1);
+          hdrItems.push({ w: hdrInnerW, h: 24 + titleExtra * 18 });
+        } else {
+          const titleExtra = Math.max(0, Math.ceil((titleTextW * 1.05) / hdrInnerW) - 1);
+          hdrItems.push({ w: Math.min(hdrInnerW, titleTextW), h: 22 + titleExtra * 18 });
+          if (sp.entryLink) {
+            hdrItems.push({ w: entryPillW, h: 22 + entryPillExtraLines * 18 });
+          }
+          if (collapseBtnW > 0) {
+            hdrItems.push({ w: Math.min(hdrInnerW, collapseBtnW), h: 22 });
+          }
+        }
+        const hdrH = Math.max(24, measureFlexWrapHeight(hdrItems, hdrInnerW, 6, 4));
+        const hdrExtraH = Math.max(0, hdrH - 24);
+        const headerOffset = LANE_HEADER_H + hdrExtraH;
         if (sp.collapsed) {
           return {
             sp,
             colW,
             hdrH,
             headerOffset,
-            showSubtitle: hdrExtraLines === 0 && laneWidth >= measured[idx].fullHdrW,
+            showSubtitle: hdrExtraH === 0 && laneWidth >= measured[idx].fullHdrW,
             h: headerOffset + 50 + LANE_FRAME_PAD_B,
             cardHeights: [] as number[],
           };
@@ -1877,7 +1902,7 @@ export function layoutDirectedArchitecture(
           colW,
           hdrH,
           headerOffset,
-          showSubtitle: hdrExtraLines === 0 && laneWidth >= measured[idx].fullHdrW,
+          showSubtitle: hdrExtraH === 0 && laneWidth >= measured[idx].fullHdrW,
           h: headerOffset + bodyH + LANE_FRAME_PAD_B,
           cardHeights,
         };
@@ -5720,9 +5745,9 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                       width: toRem(cf.headerRect.w),
                       minHeight: toRem(cf.headerRect.h),
                     }}
-                    className="flex items-start justify-between gap-1.5 text-xs"
+                    className="flex flex-wrap items-start justify-between gap-x-1.5 gap-y-1 text-xs"
                   >
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
                       <span className="min-w-0 [overflow-wrap:anywhere] text-xs font-bold leading-snug text-foreground" title={`${cf.title} · ${cf.subtitle}`}>
                         {cf.title}
                       </span>
@@ -5730,7 +5755,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                         <span className="whitespace-nowrap text-xs leading-snug text-muted-foreground">· {cf.subtitle}</span>
                       ) : null}
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
                       {cf.entryLinks.map((lnk) => (
                         <a
                           key={lnk.url}
@@ -5738,9 +5763,9 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                           target="_blank"
                           rel="noreferrer"
                           title={`打开该业务入口：${lnk.url}`}
-                          className="inline-flex h-5 items-center gap-1 whitespace-nowrap rounded border border-ok/50 bg-ok-soft px-1.5 text-xs font-semibold text-[hsl(var(--ok-ink))] hover:border-ok"
+                          className="inline-flex min-h-[1.25rem] max-w-full items-center gap-1 rounded border border-ok/50 bg-ok-soft px-1.5 py-0.5 text-xs font-semibold leading-snug text-[hsl(var(--ok-ink))] hover:border-ok"
                         >
-                          <span>{lnk.name}</span>
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{lnk.name}</span>
                           <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                         </a>
                       ))}
@@ -5750,7 +5775,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                           data-testid={`toggle-cluster-${cf.id}`}
                           onClick={() => toggleClusterCollapse(cf.id)}
                           title={cf.collapsed ? '展开该集群内的全部容器节点' : '局部压缩该集群为单枚摘要胶囊'}
-                          className="inline-flex h-5 items-center gap-0.5 rounded border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
+                          className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
                         >
                           {cf.collapsed ? (
                             <>

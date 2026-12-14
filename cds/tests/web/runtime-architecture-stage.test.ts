@@ -1254,6 +1254,23 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(longSubCard.rect.y).toBeGreaterThanOrEqual(longSubEntryFrame.headerRect.bottom + 8);
     assertNoCardOverlapsAndNoBusCrossings(longSubLayout);
 
+    // 3b) 短标题复合主站 + 26 汉字超长公开入口名称：入口胶囊在 headerRect 内自动折行并动态撑高 headerOffset，绝不溢出右侧泳道
+    const longEntryNameLayout = layoutDirectedArchitecture(splitTopo, {
+      availWidthUnits: 1020,
+      previewUrl: 'https://split.example.com',
+      entries: [
+        {
+          name: '企业级全链路多租户统一身份认证与跨境供应链协同门户入口',
+          url: 'https://split.example.com',
+        },
+      ],
+    });
+    const mainFrameWithLongEntry = longEntryNameLayout.clusterFrames.find((f) => f.id === 'site:main')!;
+    const firstShellInLongEntry = longEntryNameLayout.serviceCards.get('web-shell')!;
+    expect(mainFrameWithLongEntry.headerRect.h).toBeGreaterThan(44);
+    expect(firstShellInLongEntry.rect.y).toBeGreaterThanOrEqual(mainFrameWithLongEntry.headerRect.bottom + 8);
+    assertNoCardOverlapsAndNoBusCrossings(longEntryNameLayout);
+
     // 4) 仅含 Worker 子域壳 + 内网服务（无第 2 泳道公网框）：Worker 子域被归入第 3 泳道后，网关兜底焦点仍准确覆盖全部后台服务
     const subWorkerProfiles = ['worker-sub', 'internal-svc'];
     const subWorkerGraph: ServiceGraphView = {
