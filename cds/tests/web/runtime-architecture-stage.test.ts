@@ -127,7 +127,7 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
   ];
 
   it('按独占调用链将专属内网服务自动归入所属业务站点整体，跨站共用服务独立归入公共内网层，且零穿卡零重叠', () => {
-    const topo = parseTopology(mapProfiles, mapGraph, infra, 'https://main-prd-agent.miduo.org');
+    const topo = parseTopology(mapProfiles, mapGraph, infra, 'https://main-prd-agent.example.com');
     // 主站归拢：admin + api + 独占调用的 design-opendesign
     const mainSite = topo.stackedSites.find((s) => s.id === 'main')!;
     expect(mainSite.shell).toBe('admin');
@@ -147,10 +147,10 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
       hasIsoFlow: true,
       isoPreview: true,
       entries: [
-        { name: 'PRD Agent', url: 'https://main-prd-agent.miduo.org' },
-        { name: 'LLM Gateway', url: 'https://llmgw-main-prd-agent.miduo.org' },
+        { name: 'PRD Agent', url: 'https://main-prd-agent.example.com' },
+        { name: 'LLM Gateway', url: 'https://llmgw-main-prd-agent.example.com' },
       ],
-      previewUrl: 'https://main-prd-agent.miduo.org',
+      previewUrl: 'https://main-prd-agent.example.com',
     });
 
     // 入口直达按钮精准挂到各自所属的业务整体框上
@@ -242,7 +242,7 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
       { id: 'mysql-mdimp', name: 'mysql-mdimp', dockerImage: 'mysql:8', status: 'running' },
     ];
 
-    const topo = parseTopology(impProfiles, impGraph, impInfra, 'https://main-mdimp.miduo.org');
+    const topo = parseTopology(impProfiles, impGraph, impInfra, 'https://main-mdimp.example.com');
     const placedAll = topo.clusters.flatMap((c) => c.allServiceIds);
     expect(placedAll).toHaveLength(impProfiles.length);
     expect(new Set(placedAll).size).toBe(impProfiles.length);
@@ -291,7 +291,7 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
   });
 
   it('computeFocusRelation 精确区分入口网关下游、服务上下游及存储调用方', () => {
-    const topo = parseTopology(mapProfiles, mapGraph, infra, 'https://main-prd-agent.miduo.org');
+    const topo = parseTopology(mapProfiles, mapGraph, infra, 'https://main-prd-agent.example.com');
     expect(computeFocusRelation(topo, 'entry', 'entry')).toBe('self');
     expect(computeFocusRelation(topo, 'entry', 'admin')).toBe('downstream');
     expect(computeFocusRelation(topo, 'entry', 'api')).toBe('downstream');
@@ -518,7 +518,7 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
       ],
     };
 
-    const topo = parseTopology(chainProfiles, chainGraph, [], 'https://feat-1.miduo.org');
+    const topo = parseTopology(chainProfiles, chainGraph, [], 'https://feat-1.example.com');
     const mainSite = topo.stackedSites.find((s) => s.id === 'main')!;
     expect(mainSite.attached.map((a) => a.id)).toEqual(['att-a', 'att-b', 'att-c', 'att-d']);
     // shared-x 因同时被无根孤立环路调用，保留在公共内网服务而非被主站吞并
@@ -526,11 +526,11 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
 
     const layout = layoutDirectedArchitecture(topo, {
       entries: [
-        { name: '主站入口', url: 'https://feat-1.miduo.org' },
-        { name: '批处理子站', url: 'https://work-batch-feat-1.miduo.org' },
-        { name: '工作台子站', url: 'https://work-feat-1.miduo.org' },
+        { name: '主站入口', url: 'https://feat-1.example.com' },
+        { name: '批处理子站', url: 'https://work-batch-feat-1.example.com' },
+        { name: '工作台子站', url: 'https://work-feat-1.example.com' },
       ],
-      previewUrl: 'https://feat-1.miduo.org',
+      previewUrl: 'https://feat-1.example.com',
     });
 
     // 连字符短前缀 work 不会错抢 work-batch 的入口链接
@@ -603,18 +603,18 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     };
 
     const entries = [
-      { name: '主站', url: 'https://main-demo.miduo.org' },
+      { name: '主站', url: 'https://main-demo.example.com' },
       ...[1, 2, 3, 4, 5, 6].map((n) => ({
         name: `子站 ${n}`,
-        url: `https://sub-${n}-main-demo.miduo.org`,
+        url: `https://sub-${n}-main-demo.example.com`,
       })),
     ];
 
-    const topo = parseTopology(profiles, graph, [], 'https://main-demo.miduo.org');
+    const topo = parseTopology(profiles, graph, [], 'https://main-demo.example.com');
     const layout = layoutDirectedArchitecture(topo, {
       collapsedClusters: new Set(['cluster:internal', 'cluster:subsites']),
       entries,
-      previewUrl: 'https://main-demo.miduo.org',
+      previewUrl: 'https://main-demo.example.com',
     });
 
     // 1. 展开主站的 api 与 api-b 各自保留独立的跨集群调用总线，且 touchNodes 聚合了各自调用的全部折叠目标
@@ -641,7 +641,7 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
       availWidthUnits: 620,
       collapsedClusters: new Set(['cluster:internal', 'cluster:subsites']),
       entries,
-      previewUrl: 'https://main-demo.miduo.org',
+      previewUrl: 'https://main-demo.example.com',
     });
     expect(narrowCollapsedLayout.gwEntries).toHaveLength(6);
     assertNoCardOverlapsAndNoBusCrossings(narrowCollapsedLayout);
@@ -669,20 +669,20 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
         },
       ],
     };
-    const fallbackTopo = parseTopology(prefixFallbackProfiles, prefixFallbackGraph, [], 'https://main-demo.miduo.org');
+    const fallbackTopo = parseTopology(prefixFallbackProfiles, prefixFallbackGraph, [], 'https://main-demo.example.com');
     const fallbackLayout = layoutDirectedArchitecture(fallbackTopo, {
       collapsedClusters: new Set(['cluster:subsites']),
       // 自定义别名域名不命中 baseHost 精确后缀，触发 h.startsWith('sub-') 前缀回退且短子站 sub 自身暂未配置入口链接
       entries: [
-        { name: '主站', url: 'https://main-demo.miduo.org' },
+        { name: '主站', url: 'https://main-demo.example.com' },
         { name: '长子域 1', url: 'https://sub-1-alias.custom.org' },
       ],
-      previewUrl: 'https://main-demo.miduo.org',
+      previewUrl: 'https://main-demo.example.com',
     });
     expect(fallbackLayout.clusterFrames.find((f) => f.id === 'site:sub:sub')?.entryLink).toBeUndefined();
     expect(fallbackLayout.gwEntries.map((e) => e.name)).toEqual(['长子域 1']);
 
-    // 5. 当主域名为 main-demo.miduo.org、短子站 sub 拥有精确入口 sub-main-demo.miduo.org，即使存在名为 sub-main 的折叠长子域走前缀回退，也绝不抢走短子站的精确入口
+    // 5. 当主域名为 main-demo.example.com、短子站 sub 拥有精确入口 sub-main-demo.example.com，即使存在名为 sub-main 的折叠长子域走前缀回退，也绝不抢走短子站的精确入口
     const exactVsPrefixProfiles = [...prefixFallbackProfiles, 'sub-main'];
     const exactVsPrefixGraph: ServiceGraphView = {
       ...prefixFallbackGraph,
@@ -716,16 +716,16 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
       exactVsPrefixProfiles,
       exactVsPrefixGraph,
       [],
-      'https://main-demo.miduo.org',
+      'https://main-demo.example.com',
     );
     const exactVsPrefixLayout = layoutDirectedArchitecture(exactVsPrefixTopo, {
       collapsedClusters: new Set(['cluster:subsites']),
       entries: [
-        { name: '主站', url: 'https://main-demo.miduo.org' },
-        { name: '短子站精确入口', url: 'https://sub-main-demo.miduo.org' },
+        { name: '主站', url: 'https://main-demo.example.com' },
+        { name: '短子站精确入口', url: 'https://sub-main-demo.example.com' },
         { name: '折叠长子域别名', url: 'https://sub-main-alias.custom.org' },
       ],
-      previewUrl: 'https://main-demo.miduo.org',
+      previewUrl: 'https://main-demo.example.com',
     });
     expect(exactVsPrefixLayout.clusterFrames.find((f) => f.id === 'site:sub:sub')?.entryLink?.name).toBe(
       '短子站精确入口',
