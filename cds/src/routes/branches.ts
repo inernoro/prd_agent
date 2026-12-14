@@ -90,6 +90,7 @@ import {
   resolveBranchEntrypointsEnv,
 } from '../services/preview-entrypoints.js';
 import { handlesRootPath, mainDomainEntryPath, normalizeWebEntryPath, resolveWebEntry } from '../services/web-entry.js';
+import { isPrivateApiDocPath, refusePublicApiDocs } from '../forwarder/private-api-docs.js';
 import { branchAppNetworkName, branchNetworkIsolationEnabled } from '../services/branch-network.js';
 import { normalizeReadOnlyStatement, normalizeConsoleWrite } from '../services/sql-statement-policy.js';
 import { SqlConsoleExecutionError, type SqlConsoleResult } from '../services/sql-console-results.js';
@@ -5914,8 +5915,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
       b.previewUrl = b.previewUrls[0] || '';
       // 父实例镜像来的分支：地址用父实例算好的那份（本实例的域名算出来的是一个不存在的入口）
       if (b.mirror?.previewUrl) {
-        b.previewUrl = b.mirror.previewUrl;
-        b.previewUrls = b.mirror.previewUrls?.length ? [...b.mirror.previewUrls] : [b.mirror.previewUrl];
+        const parentUrls = b.mirror.previewUrls?.length ? b.mirror.previewUrls : [b.mirror.previewUrl];
+        b.previewUrls = parentUrls.filter((url) => !isPrivateApiDocPath(url));
+        b.previewUrl = b.previewUrls[0] || '';
         // 入口卡也跟着换：名字沿用本实例按 compose 算出的入口名，地址换成父实例的
         b.previewEntries = b.previewUrls.map((url, i) => ({ name: entries[i]?.name || (i === 0 ? '主应用入口' : `入口 ${i + 1}`), url, serviceId: entries[i]?.serviceId, primary: i === 0 }));
       }
@@ -17183,6 +17185,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     // Create a lightweight HTTP proxy that routes by path-prefix
     const server = http.createServer((proxyReq, proxyRes) => {
+      if (refusePublicApiDocs(proxyReq.url, proxyRes)) return;
       const url = proxyReq.url || '/';
 
       // Detect which profile handles this path (reuse same logic as main proxy)
@@ -17246,6 +17249,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     // WebSocket upgrade support (for Vite HMR)
     server.on('upgrade', (proxyReq, socket, head) => {
+      if (refusePublicApiDocs(proxyReq.url, socket)) return;
       const url = proxyReq.url || '/';
       const profileIds = Object.keys(entry.services);
       let targetProfileId: string | undefined;
@@ -17989,7 +17993,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const useNamedHost = !handlesRoot && Boolean(label) && isPublishableNamedLabel(label);
         const host = useNamedHost ? `${label}.${primaryRoot}` : `${previewSlug}.${primaryRoot}`;
         const hostPath = useNamedHost ? effectiveEntry.path : mainDomainEntryPath(effective, effectiveEntry.path);
-        url = `https://${host}${hostPath === '/' ? '' : hostPath}`;
+        if (!isPrivateApiDocPath(hostPath)) url = `https://${host}${hostPath === '/' ? '' : hostPath}`;
       }
       return {
         serviceId: baseline.id,
@@ -18206,7 +18210,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // 早先在这里 400 会把这类服务逼进死角：要么编一个入口名，要么把行删掉，
       // 而删行等于把它已有的命名 API 路由清掉（Codex review P1）。
       if (name && normalizeWebEntryPath(path) === null) {
-        res.status(400).json({ error: `入口路径 "${path}" 非法：必须是以 / 开头的同源路径，且不能是健康探针路径` });
+        res.status(400).json({ error: `入口路径 "${path}" 非法：必须是以 / 开头的同源路径，且不能是健康探针或私有接口文档路径` });
         return;
       }
       if (subdomain) {
