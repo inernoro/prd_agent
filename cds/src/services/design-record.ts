@@ -67,7 +67,7 @@ function involved(entry: DesignEntry, index: RecordIndex, id: string, round: str
       Object.values(run.programEvidence ?? {}).some(row => row?.by === id || row?.review?.by === id))) return true;
   if (entry.feedback?.some(f => [f.author, f.handler, f.confirmer, ...f.replies.map(r => r.author), ...f.decisions.map(r => r.author),
     ...(f.transitions ?? []).map(r => r.author)].some(a => a?.id === id)) ||
-    entry.comments.some(c => c.author.id === id || c.replies.some(r => r.author.id === id) || c.reviews.some(r => r.author?.id === id))) return true;
+    entry.comments.some(c => c.author.id === id || c.replies.some(r => r.author.id === id) || c.reviews.some(r => r.by === id || r.author?.id === id))) return true;
   for (const row of index.values()) {
     for (let link: Link | undefined = row.tail; link; link = link.previous) {
       const fact = link.fact;
@@ -172,9 +172,11 @@ export function prepareRecord(entry: DesignEntry, version: DesignVersion, index:
     deny('请由没有开轮、交图或取证的设计方或评审人独立核对');
   }
   if (kind === '复验') {
+    const reviewers = new Set(rows.flatMap(({ proof }) => proof?.review ? [proof.review.by] : []));
     if (prior.review || refs.length !== 1 || refs[0] !== run.id || !rows.length || status.invalidProvenance ||
-      !rows.some(r => r.proof?.review) || rows.some(({ proof }) => proof?.review && proof.review.by !== actor.id)) {
-      conflict('请引用本人在本轮的独立复验记录，已有结论不能替换');
+      !reviewers.has(actor.id) || reviewers.has(run.openedBy) || reviewers.has(prior.proof.author.id) ||
+      rows.some(({ proof }) => proof && reviewers.has(proof.by))) {
+      conflict('请由本轮独立复验人汇总，开轮、举证和取证者不能参与复验，已有结论不能替换');
     }
     const mismatch = rows.some(r => r.proof?.review?.matched === false);
     if (!mismatch && (status.invalid || status.reviewed !== rows.length)) conflict('还有画面没有有效复验结论，请逐一复验');

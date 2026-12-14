@@ -29,20 +29,22 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
 
 type Props = {
   entry: DesignEntry; version: DesignVersion; requirement?: DesignRequirement;
+  initialProof?: string; onProofVersion: (run: DesignRun) => void;
   onView: (view: string) => void; onAccept: () => void; onOriginal: (key: string, version: number) => void;
 };
 
-export function RecordTimeline({ entry, version, requirement, onView, onAccept, onOriginal }: Props) {
+export function RecordTimeline({ entry, version, requirement, onView, onAccept, onOriginal, initialProof, onProofVersion }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(-1);
   const [expanded, setExpanded] = useState(false);
   const [opened, setOpen] = useState<string[]>([]);
-  const [panel, setPanel] = useState('');
+  const [panel, setPanel] = useState(initialProof ? '同轮图证' : '');
   const [back, setBack] = useState('');
   const [msg, setMsg] = useState<Line>();
   const [term, setTerm] = useState('');
   const [branch, setBranch] = useState('');
-  const [chosen, setChosen] = useState<string>();
+  const [chosen, setChosen] = useState(initialProof);
+  const factRun = msg?.fact && entry.runs.find(r => r.version === msg.version && r.id === msg.fact?.round);
   const [proofKey, setProofKey] = useState('');
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [pic, setPic] = useState(0);
@@ -74,7 +76,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   function go(n: number, instant = false) {
     const box = scroll.current, target = node(n);
     if (!box || !target) return;
-    setPanel('');
+    if (!instant) setPanel('');
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced';
     box.scrollTo({ top: box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top - (n === -1 ? 42 : 4),
       behavior: instant || reduce ? 'instant' : 'smooth' });
@@ -124,6 +126,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const links = rows.filter(row => row.event?.start.parents.length || row.event?.next.length)
     .sort((a, b) => Number(b.key === branch) - Number(a.key === branch) || b.event!.next.length - a.event!.next.length);
   const fork = links.find(row => row.event!.next.length > 1);
+  const revisions = new Map(rows.flatMap(row => row.event?.start.change ? [[row.event.start.change.from, row] as const] : []).reverse());
   const planTitle = requirement ? requirement.title : '目标与计划';
   const showChange = (row: Group) => { setMsg(source(row)); setPanel('计划变更'); };
   const label = (key: string) => {
@@ -157,7 +160,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
         <div className="rt-links"><strong><Target />V{version.version} · {recent ? '逐屏验收' : '实施进度'}</strong>
           <button data-basis onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />CDS 判定依据<ChevronRight /></button></div>
         <h1>{plan.headline}</h1><p>{plan.reason}</p>
-        {recent && counts.failed > 0 && decision && <p>计划调整原因　{decision.reason}</p>}
+        {decision && (!recent || counts.failed > 0) && <p>计划调整原因　{decision.reason}</p>}
         {summary && !latest && <p><b>本版改动　</b>{summary}</p>}
         {recent && <div className="rt-counts">独立复验<span>{counts.reviewed} 组一致</span><strong>{counts.failed} 组不符</strong>
           <span>{counts.missing} 组无结论</span></div>}
@@ -176,11 +179,14 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
       {rows.map((row, i) => {
         if (!visible(row)) return null;
         const open = expanded || opened.includes(row.key), event = row.event;
+        const revision = revisions.get(row.key);
         const line = !open && row.decision ? row.decision : row.lines[0];
         return <article key={row.key} data-node={i}><i>{event ? <GitFork /> : <MessagesSquare />}</i>
           <time>{date(line.at).slice(0, 5)}<br />{date(line.at).slice(-5)}</time>
           <small>V{line.version} · {event ? '提议 · ' + event.start.goal : '原始讨论'}　<span className="rt-mobile">{date(line.at)}</span></small>
           <h2><button aria-expanded={open} onClick={() => change(i)}>{row.title}</button></h2>
+          {revision && <button className="rt-diff" onClick={() => showChange(revision)}>
+            <b>后续{revision.event!.start.change!.type ?? '调整'}</b> {revision.title}<ChevronRight /></button>}
           {line.text !== row.title && <button className="rt-report" onClick={() => show(line)}>{brief(line.text)}<ChevronRight /></button>}
           {event?.start.change && <button data-diff className="rt-diff" onClick={() => showChange(row)}>
             <span>原来　{brief(event.start.change.before)}</span><ArrowRight /><b>现在　{brief(event.start.lead)}</b><ChevronRight /></button>}
@@ -215,8 +221,8 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
             flushSync(() => { setPanel(''); setOpen(ids => [...ids, msg.topic]); });
             go(i);
           }}>定位到该事件<ChevronRight /></button>}
-          {msg.fact && runs.some(r => r.id === msg.fact?.round) &&
-            <button onClick={() => openRun(runs.find(r => r.id === msg.fact?.round), '同轮图证')}>查看同轮图证</button>}</div></>}
+          {factRun && <button onClick={() => factRun.version === version.version
+            ? openRun(factRun, '同轮图证') : onProofVersion(factRun)}>查看同轮图证</button>}</div></>}
       {panel === 'CDS 判定依据' && <><h2>{basis.result} · {run?.signed ? '已签收' : '未签收'}</h2>
         <p>{version.framework} {version.frameworkVersion && '第 ' + version.frameworkVersion + ' 版'}</p>
         {run && <><p>{run.id} · 构建 {run.commit}</p><h3>逐项判定与独立复验</h3>
@@ -260,7 +266,9 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
       {panel === '目标与计划' && <>{requirement && <><h2>{requirement.title}</h2><small>工程提案 {requirement.proposalId} · 计划第 {requirement.planVersion} 版</small>
         <div className="rt-text">{requirement.requirements}</div></>}
         <h3>V{version.version} 的目标</h3>
-        {version.goals?.map(goal => <section key={goal.id}><b>{goal.goal}</b><p>{goal.doneWhen}</p></section>)}
+        {version.goals?.map(goal => <section key={goal.id}><b>{goal.goal}</b><p>{goal.doneWhen}</p>
+          <ul>{goal.items.map(id => <li key={id}>{id}　{version.acceptance.find(item => item.id === id)?.rule}</li>)}</ul>
+        </section>)}
         {!version.goals?.length && <p>此版没有单列目标。可查看交付资料中的原始说明。</p>}
         {rows.filter(row => row.event?.start.version === version.version).map(row => lineButton(source(row)))}
         <p>计划调整不改变历史轮次的验收结论。</p></>}

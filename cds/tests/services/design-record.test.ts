@@ -1,8 +1,11 @@
+import { once } from 'node:events';
+import express from 'express';
+import { createPreviewWorkspaceDemoRouter } from '../../src/routes/preview-workspace-demo.js';
 import { describe, expect, it } from 'vitest';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { appendRecord, milestones, readTopics, type RecordIndex } from '../../src/services/design-record.js';
 import { readingChecks, type RecordFact } from '../../src/shared/design-record.js';
-import type { DesignRun, DesignVersion } from '../../src/shared/design-workspace.js';
+import type { DesignRun, DesignVersion, DesignWorkspace } from '../../src/shared/design-workspace.js';
 
 const project = 'project', id = 'DSN-test', at = '2026-12-01T01:02:03.000Z';
 const design: DesignActor = { id: 'designer', label: '设计', kind: 'agent', designRole: 'design-agent', permissions: ['read', 'write'] };
@@ -138,6 +141,23 @@ describe('设计记录的身份、因果与验收', () => {
     expect((await read())[0].stage).toBe(pass ? '接手达标，未签收' : '接手未达标，待修订');
     await expect(service.command(project, design, { type: 'acceptance.sign', designId: id, requestId: 'sign', runId: 'run' })).rejects.toThrow();
   });
+  it('允许独立复验人分屏协作，拒绝交图人参与和历史评审人初读', async () => {
+    const { post, review, save, run } = setup();
+    await post(design, '提议', 'plan');
+    await post(impl, '举证', 'proof');
+    review();
+    const last = Object.values(run.programEvidence!).at(-1)!;
+    last.review!.by = impl.id;
+    save({ run });
+    await expect(post(design, '复验', 'mixed')).rejects.toThrow(/不能参与复验/);
+    last.review!.by = 'another-independent-reviewer';
+    save({ run });
+    await post(design, '复验', 'joint');
+    save({ comment: { id: 'legacy', version: 1, screenId: 'desktop', body: '旧评审', createdAt: at,
+      x: 0, y: 0, author: design, closed: true, replies: [],
+      reviews: [{ by: reader.id, at, body: '已解决', decision: 'resolved', version: 1 }] } });
+    await expect(post(reader, '初读', 'legacy', { path: '原话' })).rejects.toThrow(/换一位/);
+  });
   it('一次未评判的独立访问可以分目标描述，审查后不能再次作为新读者', async () => {
     const full = { ...version, goals: ['G', 'G2', 'G3'].map(id => ({ ...version.goals![0], id })) };
     const { post, review } = setup(full);
@@ -177,4 +197,31 @@ describe('设计记录的身份、因果与验收', () => {
     expect(readTopics(index, 'two')[0].facts).toHaveLength(10001);
     expect(readTopics(index, undefined, true)[0].facts).toBeUndefined();
   });
+});
+
+it('公开预览仅演示导航决策，保留迟到原话和整组判据，不生成验收结论或写入接口', async () => {
+  let enabled = false;
+  const server = express().use(createPreviewWorkspaceDemoRouter(() => enabled)).listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('未取得测试端口');
+    const path = 'http://127.0.0.1:' + address.port + '/projects/preview-demo/design?designId=DSN-preview-navigation&version=1';
+    expect((await fetch(path)).status).toBe(404);
+    enabled = true;
+    expect((await fetch(path, { method: 'POST' })).status).toBe(404);
+    expect((await fetch(path.replace('navigation', 'other'))).status).toBe(404);
+    const result = await (await fetch(path)).json() as DesignWorkspace;
+    expect(result.permissions).toMatchObject({ write: false, review: false, sign: false });
+    const [draft] = result.designs;
+    const [root, , change] = draft.recordTopics!;
+    expect(root.next).toHaveLength(2);
+    expect(change.start.change?.before).toBe(root.start.lead);
+    expect(root.latest.at > change.start.at).toBe(true);
+    expect(root.start.milestone).toBe(milestones(draft.versions[0])[0].milestone);
+    expect(draft.runs).toEqual([]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });

@@ -1327,6 +1327,26 @@ describe('已发布的演示、评论和交付布局', () => {
     }, { viewport: { width: 375, height: 812 }, hasTouch: true, reducedMotion: 'reduce' });
   }, 20_000);
 
+  it('从新版记录查旧版的举证时，加载原版并按原运行打开图证', async () => {
+    const proof = { id: 'rec-proof', topic: 'original', parents: [], version: 1, goal: 'g', milestone: 'm',
+      round: 'historical-run', kind: '举证' as const, at, lead: '原版验收实拍', refs: ['photo'], author };
+    const original: DesignRun = { id: proof.round, version: 1, createdAt: at, commit: first.sourceCommit,
+      previewUrl: 'https://example.invalid', cells: [], verdict: 'needs_evidence', issues: {} };
+    const other = { ...original, id: 'newer-run' };
+    const input = { ...historyWorkspace, designs: [{ ...historyDraft, runs: [original, other],
+      recordTopics: [{ start: proof, latest: proof, facts: [proof], count: 1, next: [] }] }] };
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: historyDraft.id, version: '2', tab: 'log' }));
+      await page.locator('[data-search]').click();
+      await page.locator('dialog .rt-row').filter({ hasText: proof.lead }).click();
+      await page.getByText('查看同轮图证').click();
+      await page.getByRole('dialog', { name: '同轮图证' }).waitFor();
+      expect(new URL(page.url()).searchParams.get('version')).toBe('1');
+      expect(await page.locator('dialog').innerText()).toContain(original.id);
+      expect(await page.locator('dialog').innerText()).not.toContain(other.id);
+    });
+  }, 20_000);
+
   it.each([375, 1280])('记录页 %i 宽可定位现在、展开、搜索并区分同一原话的两条后续', async width => {
     const records = ['原提议', '第一项调整', '第二项调整'].map((lead, i) => {
       const start = { id: 'rec-' + i, topic: 'event-' + i, parents: i ? ['event-0'] : [], version: 2,

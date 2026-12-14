@@ -314,6 +314,7 @@ export function DesignWorkspacePage() {
   }, [largeOpen, wakeLarge]);
   const onChange = (fields: Record<string, string>, replace = false) => {
     const next = new URLSearchParams(params);
+    next.delete('recordProof');
     for (const [key, value] of Object.entries(fields)) {
       if (value) next.set(key, value);
       else next.delete(key);
@@ -727,6 +728,9 @@ export function DesignWorkspacePage() {
             command={command} onPreviewStale={refreshWorkspace} />}
           {tab === 'log' && logView === 'timeline' && <RecordTimeline key={entry.id + '/' + version.version}
             entry={entry} version={version} requirement={draftRequirement} onView={recordTabs}
+            initialProof={entry.runs.find(r => r.version === version.version && r.id === params.get('recordProof'))?.id}
+            onProofVersion={r => onChange({ ...deliveryQuery, tab: 'log', version: String(r.version),
+              recordProof: r.id, thread: '', screen: '', log: '' })}
             onAccept={() => onChange({ ...deliveryQuery, tab: 'accept', log: '', thread: '' })}
             onOriginal={(key, number) => onChange({ ...deliveryQuery, version: String(number), tab: 'log',
               ...(key.startsWith('f:') ? { log: 'delivery', part: 'feedback', fb: key.slice(2) } : { log: 'versions', thread: key }) })} />}
