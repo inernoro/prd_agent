@@ -26,9 +26,14 @@ const RULES: FailureRule[] = [
     owner: 'code', retryable: false, suggestedAction: '核对依赖清单与 lockfile，并确认 install 阶段成功',
   },
   {
+    code: 'registry.authentication_required',
+    pattern: /(?:failed to resolve reference|docker pull|pull access denied|error response from daemon)[^\n]*no basic auth credentials/i,
+    owner: 'unknown', retryable: true, suggestedAction: '由 CDS 管理员核对执行器凭据，项目管理员确认镜像拉取授权',
+  },
+  {
     code: 'artifact.image.pull',
     pattern: /image.+(?:not found|pull access denied)|manifest unknown|repository does not exist|镜像拉取失败/i,
-    owner: 'external', retryable: true, suggestedAction: '确认镜像引用、Registry 权限和网络后重试',
+    owner: 'unknown', retryable: true, suggestedAction: '确认镜像引用、Registry 权限和网络后重试',
   },
   {
     code: 'runtime.port.conflict',
@@ -38,13 +43,13 @@ const RULES: FailureRule[] = [
   {
     code: 'runtime.memory.oom',
     pattern: /OOMKilled|out of memory|cannot allocate memory/i,
-    owner: 'config', retryable: true, suggestedAction: '降低并发或提高可用内存后重试',
+    owner: 'unknown', retryable: true, suggestedAction: '检查执行器可用内存、容器限制和应用峰值后重试',
   },
   {
     code: 'runtime.readiness.timeout',
     pattern: /readiness|health.*timeout|就绪探测超时|容器进程未监听端口/i,
     phases: /ready|verif|start/i,
-    owner: 'code', retryable: false, suggestedAction: '检查应用监听地址、端口和健康路径，并查看该服务启动日志',
+    owner: 'unknown', retryable: false, suggestedAction: '检查应用监听地址、端口和健康路径，并查看该服务启动日志',
   },
   {
     code: 'config.environment.missing',
@@ -80,7 +85,7 @@ const RULES: FailureRule[] = [
   {
     code: 'runtime.process.crashed',
     pattern: /exit(?:\s+code|ed with code)?\s*[:=]?\s*\d+|segmentation fault|进程异常退出/i,
-    owner: 'code', retryable: false, suggestedAction: '查看进程退出前的最后一段服务日志并修复应用错误',
+    owner: 'unknown', retryable: false, suggestedAction: '核对退出码、服务日志和执行器事件，确认首个错误',
   },
 ];
 
@@ -105,7 +110,8 @@ export function classifyDeploymentFailure(input: {
     code: rule?.code || 'deploy.unknown',
     owner: rule?.owner || 'unknown',
     retryable: rule?.retryable ?? true,
-    summary: sanitizeSummary(input.message),
+    summary: rule?.code === 'registry.authentication_required'
+      ? 'Docker 拉取镜像时没有可用的认证凭据。' : sanitizeSummary(input.message),
     serviceId: input.serviceId || inferServiceId(input.run),
     phase: input.phase,
     evidenceRefs,

@@ -413,6 +413,26 @@ describe('Executor /exec/deploy', () => {
     expect(mock.commands.some(cmd => /docker (run|create|rm|stop|network create)|git |mkdir /.test(cmd))).toBe(false);
   });
 
+  it.each(['0', '1'])('镜像仓库明确拒绝在两种执行器回执中均绑定目标，监控=%s', async monitor => {
+    vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', monitor);
+    const f = artifactFixture();
+    mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'no basic auth credentials', exitCode: 1 }));
+    const { branchId, branchName, projectId } = f.payload;
+    const preflight = await artifactPost({ profiles: f.profiles, commitSha: f.target, remainingMs: 120_000,
+      measure: true, owner: { branchId, branchName, projectId } });
+    expect(preflight.body).toMatchObject({ state: 'waiting', targetCommitSha: f.target,
+      reason: 'access-denied', registryDenialConfirmed: true });
+    if (monitor === '0') expect(preflight.body.probe).toBeUndefined();
+    else expect(preflight.body.probe?.signals).toContain('registry-no-credentials');
+    const owner = { branchId, projectId, executorId: 'exec-a', deploymentRunId: 'run-a', operationId: 'op-a', operationGeneration: 1 };
+    const claim = await postJson(server, '/exec/deployment-owner', { ...owner, action: 'claim' });
+    const deployment = await postSse(server, '/exec/deploy', { ...f.payload, ...owner, admissionId: claim.body.admissionId });
+    expect(deployment.events.find(e => e.event === 'error')?.data).toMatchObject({ ...owner, code: 'artifact_not_ready',
+      accepted: false, targetCommitSha: f.target, reason: 'access-denied', registryDenialConfirmed: true });
+    expect(mock.commands.some(cmd => /docker (run|create|rm|stop)/.test(cmd))).toBe(false);
+    expect(stateService.getBranch(branchId)?.services.api.containerName).toBe('old-api');
+  });
+
   it.each(['preflight', 'deploy'])('executor %s保留未复制Master项目的exact-primary只读合同', async mode => {
     const branchId = 'remote-only-project', projectId = 'master-real-project', target = 'b'.repeat(40), imageId = `sha256:${'c'.repeat(64)}`;
     const profiles = ['api', 'web'].map(id => ({ id, name: id, dockerImage: `ghcr.io/owned/${id}:sha-${target}`,

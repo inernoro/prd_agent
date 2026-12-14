@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.43"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.44"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -13232,7 +13232,7 @@ def _load_recommendation() -> dict[str, Any]:
                                             f"instance connect {entry['id']} --project <目标项目ID>"})
     result = {"host": host, "state": state, "cpu": metrics, "thresholdPercent": 80,
               "status": status, "alternatives": alternatives, "switched": False,
-              "alternativeHealthChecked": False}
+              "alternativeHealthChecked": False, "advisoryOnly": True, "requiresSiteChoice": False}
     # Preserve bounded response evidence without upstream free text, headers or credentials.
     snapshot = json.dumps(body, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
     evidence = {"operation": "instance-load-check", "trace": _TRACE_ID, "host": host,
@@ -13258,8 +13258,9 @@ def _notify_high_load(result: dict[str, Any]) -> None:
     options = "；".join(
         f"{item['name']} {item['url']}（{'复用集群授权' if item['authorization'] == 'shared-cluster' else '授权需校验'}）"
         for item in result["alternatives"])
-    message = (f"当前 CDS {result['host']} CPU 负载偏高（{result['cpu']['loadPercent']}%）。"
-               + (f"可选择备用站点：{options}。" if options else "当前项目未登记备用站点，请先补充实例目录。")
+    message = (f"当前 CDS {result['host']} CPU 负载偏高（{result['cpu']['loadPercent']}%），预览可能排队。"
+               + "负载只作提示，不阻塞 Git 推送或 CI。沿用已确认的当前目标，无需等待选站。"
+               + (f"备用站点供参考：{options}。" if options else "当前项目未登记备用站点。")
                + "已注册集群成员复用统一授权，切换前检查身份与项目绑定。尚未自动切换或向备用重试。")
     _LOAD_NOTICES.append({"code": "cds-load-high", "message": message, **result})
     print(f"[cdscli] {message}", file=sys.stderr)
@@ -13269,7 +13270,7 @@ def cmd_instance_recommend(args: argparse.Namespace) -> None:
     result = _load_recommendation()
     _notify_high_load(result)
     notes = {"normal": "当前站点负载未达到提示阈值；未检查备用站点健康状态",
-             "high": "请向用户说明备用选择与集群授权状态；尚未切换或部署",
+             "high": "负载仅供参考，继续已授权的推送并沿用已确认的目标。实际准入由服务端决定，本次查询未切换或部署",
              "unknown": "无法确定当前负载，不据此认定过载；可用 instance list 查看已登记备用入口"}
     ok(result, note=notes[result["state"]])
 

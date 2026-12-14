@@ -33,6 +33,7 @@ interface PullSettlement {
   identity: string;
   outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write' | 'host-idle-ended-write' | 'completed-without-artifact';
   source: 'caller' | 'scheduled';
+  diagnostic?: { signals?: { code: string }[] };
   reservedBytesEstimate: number;
   /** Only the caller settling its own successful pull may receive this current Docker observation. */
   freshImage?: ObservedImageMetadata;
@@ -143,7 +144,7 @@ export class ImageCacheGovernance {
   }
   confirm(token: string, assertCurrent: () => void) { return this.request('confirm', { token }, assertCurrent); }
   abort(token: string, assertCurrent: () => void, completedNativeOperation = false) { return this.request('abort', { token, completedNativeOperation }, assertCurrent); }
-  async executePull(token: string, image: string, assertCurrent: () => void, remainingMs?: () => number): Promise<{ outcome: NativePullOutcome; recorded: boolean }> {
+  async executePull(token: string, image: string, assertCurrent: () => void, remainingMs?: () => number): Promise<{ outcome: NativePullOutcome; recorded: boolean; signal?: 'registry-no-credentials' }> {
     const limit = Math.min(remainingMs?.() ?? Infinity, NATIVE_PULL_LIMIT_MS + NATIVE_PULL_STARTUP_WINDOW_MS + IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS);
     return this.request('execute-pull', remaining => ({
       token, image, pullTimeoutMs: NATIVE_PULL_LIMIT_MS,

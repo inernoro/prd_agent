@@ -25,6 +25,8 @@ import { ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
 import { BranchDrawerSkeleton } from '@/components/branch/BranchDrawerSkeleton';
 import { DRAWER_TAB_BUTTON_CLASS, DRAWER_TAB_NAV_CLASS, drawerTabs, type DrawerTab } from '@/components/branch/drawerTabs';
 import { EnvEditor } from '@/pages/cds-settings/EnvEditor';
+import type { DeploymentPath } from '../../../src/shared/deployment-path';
+import { DeploymentFailurePath } from '@/components/deployment/DeploymentFailurePath';
 import { ActiveDeployment } from '@/components/deployment/ActiveDeployment';
 import { HistoryRow } from '@/components/deployment/HistoryRow';
 import { PreviewActionSplitButton } from '@/components/branch/PreviewActionSplitButton';
@@ -243,6 +245,7 @@ interface DeploymentRunSummary {
 }
 
 interface DeploymentDiagnosisResponse {
+  path?: DeploymentPath;
   runId: string;
   status: DeploymentRunStatus;
   headline: string;
@@ -2606,7 +2609,7 @@ export function BranchDetailDrawer({
                       </section>
                     ) : null}
                     {/* 2026-07-26 用户拍板：部署子模块（进行中/历史部署卡，含分阶段容器日志）
-                        置顶——放在部署事实账本与版本账本之上 */}
+                        置顶——放在部署记录与版本账本之上 */}
                     {!activeDeployment && historyDeployments.length === 0 ? (
                       <section className="cds-surface-raised cds-hairline rounded-md border border-dashed border-[hsl(var(--hairline))] px-4 py-8 text-center text-sm text-muted-foreground">
                         {readFailures['部署日志'] || readFailures['部署记录'] ? '部署记录读取不完整，请重试读取；不能据此判断是否已有部署。' : '还没有构建记录。点击部署后，构建计划和日志会出现在这里。'}
@@ -3193,7 +3196,7 @@ function DeploymentVersionLedger({
   );
 }
 
-function DeploymentRunLedger({
+export function DeploymentRunLedger({
   runs,
   currentRunId,
   now,
@@ -3209,17 +3212,17 @@ function DeploymentRunLedger({
     <section className="overflow-hidden rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]">
       <header className="flex items-center justify-between gap-3 border-b border-[hsl(var(--hairline))] px-4 py-3">
         <div>
-          <h4 className="text-sm font-semibold">部署事实账本</h4>
-          <p className="mt-0.5 text-xs text-muted-foreground">页面刷新或连接中断后，仍从同一个 runId 继续读取阶段和根因。</p>
+          <h4 className="text-sm font-semibold">部署记录</h4>
+          <p className="mt-0.5 text-xs text-muted-foreground">查看部署进度、中断环节和处理建议。</p>
         </div>
         <span className="shrink-0 text-xs text-muted-foreground">最近 {visible.length} 次</span>
       </header>
       <div className="divide-y divide-[hsl(var(--hairline))]">
-        {visible.map((run) => {
+        {visible.map((run, index) => {
           const meta = deploymentRunStatusMeta(run);
           const ciFailure = run.failure?.owner === 'external' && run.failure.code.startsWith('upstream.ci.');
           const buildUrl = ciFailure ? run.failure?.evidenceRefs?.find(ref => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(ref)) : undefined;
-          const message = ciFailure ? '失败来自 GitHub Actions。部署尚未开始。'
+          const message = ciFailure ? 'GitHub Actions 构建未成功，本次部署未进入启动阶段。'
             : run.failure?.summary || run.latestEvent?.message || '等待部署事件';
           return (
             <div key={run.id} className="px-4 py-3">
@@ -3241,17 +3244,17 @@ function DeploymentRunLedger({
               <p className={`mt-2 break-words text-xs leading-5 ${run.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
                 {message}
               </p>
-              {run.failure?.suggestedAction ? (
+              {run.failure?.suggestedAction && run.phase !== 'artifact-wait-ended' && !run.failure.code.startsWith('registry.') ? (
                 <p className="mt-1 break-words text-xs leading-5 text-warn">
                   建议: {run.failure.suggestedAction}
                 </p>
               ) : null}
               {buildUrl ? (
-                <a className="mt-1 inline-block text-xs text-primary underline" href={buildUrl} target="_blank" rel="noreferrer">
+                <a className="mr-4 mt-1 inline-block text-xs text-primary underline" href={buildUrl} target="_blank" rel="noreferrer">
                   查看 GitHub 构建记录
                 </a>
               ) : null}
-              {run.status === 'failed' && !ciFailure ? <DeploymentRunDiagnosis runId={run.id} /> : null}
+              {run.status === 'failed' ? <RunDiagnosisDisclosure run={run} newest={index === 0} /> : null}
             </div>
           );
         })}
@@ -3260,7 +3263,19 @@ function DeploymentRunLedger({
   );
 }
 
-function DeploymentRunDiagnosis({ runId }: { runId: string }): JSX.Element {
+function RunDiagnosisDisclosure({ run, newest }: { run: DeploymentRunSummary; newest: boolean }) {
+  const [expanded, setExpanded] = useState<boolean>();
+  const open = expanded ?? newest;
+  return (
+    <>
+      <button type="button" aria-expanded={open} className="mt-2 text-xs text-primary hover:underline"
+        onClick={() => setExpanded(!open)}>{open ? '收起诊断' : '查看中断链路'}</button>
+      {open ? <DeploymentRunDiagnosis runId={run.id} commit={run.commitSha} /> : null}
+    </>
+  );
+}
+
+function DeploymentRunDiagnosis({ runId, commit }: { runId: string; commit?: string }): JSX.Element {
   const [diagnosis, setDiagnosis] = useState<DeploymentDiagnosisResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [aiState, setAiState] = useState<{ status: 'idle' | 'loading' | 'ready' | 'error'; message?: string }>({ status: 'idle' });
@@ -3297,7 +3312,7 @@ function DeploymentRunDiagnosis({ runId }: { runId: string }): JSX.Element {
           setDiagnosis(data as DeploymentDiagnosisResponse);
           const ai = (data as DeploymentDiagnosisResponse).ai;
           if (ai.status === 'ready' && ai.explanation) setAiState({ status: 'ready' });
-          else if (ai.status === 'disabled') setAiState({ status: 'error', message: '当前 CDS 未配置 AI Gateway，确定性诊断仍可使用' });
+          else if (ai.status === 'disabled') setAiState({ status: 'idle' });
           else if (ai.status === 'failed') setAiState({ status: 'error', message: ai.error || 'AI 解释失败' });
         }
       };
@@ -3316,21 +3331,18 @@ function DeploymentRunDiagnosis({ runId }: { runId: string }): JSX.Element {
   }, [runId]);
 
   if (loading) return <ContentLoading label="读取结构化诊断" variant="rows" />;
-  if (!diagnosis) return <></>;
+  if (!diagnosis) return <p className="mt-2 text-xs text-muted-foreground">暂时无法读取诊断，请收起后重新打开。</p>;
   const failure = diagnosis.failure;
   return (
     <div className="mt-3 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {failure?.code ? <span className="rounded border border-destructive/25 bg-destructive/5 px-2 py-0.5 font-mono text-[0.6875rem] text-destructive">{failure.code}</span> : null}
-        {failure?.owner ? <span className="text-xs text-muted-foreground">责任侧: {deploymentFailureOwnerLabel(failure.owner)}</span> : null}
-        {failure ? <span className="text-xs text-muted-foreground">{failure.retryable ? '修复前置条件后可重试' : '需先修复根因'}</span> : null}
-      </div>
-      <p className="mt-2 text-xs leading-5 text-foreground/85">{diagnosis.headline}</p>
-      {diagnosis.actions.length > 0 ? (
-        <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-5 text-muted-foreground">
-          {diagnosis.actions.map((action) => <li key={action}>{action}</li>)}
-        </ul>
-      ) : null}
+      {diagnosis.path ? (
+        <DeploymentFailurePath path={diagnosis.path} runId={runId} code={failure?.code} commit={commit} />
+      ) : (
+        <div className="text-xs leading-5">
+          <p>{failure?.code || diagnosis.headline}</p>
+          {diagnosis.actions.map(action => <p key={action} className="text-muted-foreground">{action}</p>)}
+        </div>
+      )}
       {diagnosis.ai.explanation ? (
         <div className="mt-3 border-t border-[hsl(var(--hairline))] pt-3 text-xs leading-5">
           <div className="font-semibold">AI 解释</div>
@@ -3338,25 +3350,27 @@ function DeploymentRunDiagnosis({ runId }: { runId: string }): JSX.Element {
           {diagnosis.ai.explanation.actions.map((action) => <div key={action} className="mt-1 text-muted-foreground">{action}</div>)}
         </div>
       ) : null}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => void explainWithAi()} disabled={aiState.status === 'loading'}>
-          {aiState.status === 'loading' ? <Loader2 className="animate-spin" /> : <Braces />}
-          {aiState.status === 'loading' ? aiState.message || 'AI 正在解释' : 'AI 解释'}
-        </Button>
-        {aiState.status === 'error' ? <span className="text-xs text-warn">{aiState.message}</span> : null}
-      </div>
+      {diagnosis.ai.status !== 'disabled' ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => void explainWithAi()} disabled={aiState.status === 'loading'}>
+            {aiState.status === 'loading' ? <Loader2 className="animate-spin" /> : <Braces />}
+            {aiState.status === 'loading' ? aiState.message || 'AI 正在解释' : 'AI 解释'}
+          </Button>
+          {aiState.status === 'error' ? <span className="text-xs text-warn">{aiState.message}</span> : null}
+        </div>
+      ) : null}
     </div>
   );
-}
-
-function deploymentFailureOwnerLabel(owner: NonNullable<DeploymentRunSummary['failure']>['owner']): string {
-  return ({ code: '代码', config: '配置', cds: 'CDS', external: '外部依赖', unknown: '未归类' })[owner];
 }
 
 function deploymentRunStatusMeta({ status, phase, failure }: DeploymentRunSummary): { label: string; className: string } {
   if (status === 'running') return { label: '部署成功', className: 'border-ok/30 bg-ok-soft text-ok' };
   if (status === 'failed') return {
-    label: failure?.code.startsWith('upstream.ci.') ? failure.summary : phase === 'artifact-wait-ended' ? '等待部署产物超时' : '部署失败',
+    label: failure?.code.startsWith('upstream.ci.') ? failure.summary
+      : failure?.code === 'registry.authentication_required' ? '缺少拉取凭据'
+      : failure?.code === 'registry.access_denied' ? '镜像访问被拒'
+      : failure?.code === 'deployment.artifact_verification_stalled' ? '镜像核验中断'
+      : phase === 'artifact-wait-ended' ? '等待部署产物超时' : '部署失败',
     className: 'border-destructive/30 bg-destructive/10 text-destructive',
   };
   if (status === 'cancelled') return { label: '已取消', className: 'border-slate-500/30 bg-slate-500/10 text-slate-600 dark:text-slate-300' };

@@ -2,6 +2,11 @@ import { IMAGE_PULL_QUIESCENCE } from './image-pull-quiescence.js';
 import { DISK_RESOURCE_NATIVE } from './disk-resource-native.js';
 
 export const IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS = 9_000;
+// The Docker CLI's terminal cause is shared with the direct (non-governed) pull path.
+export const DOCKER_NO_BASIC_AUTH_CREDENTIALS = /(?:^|[\r\n]|:[ \t]+)no basic auth credentials$/i;
+
+// Do not make a host's "permission denied: ..." or an image name a terminal registry refusal.
+export const DOCKER_REGISTRY_DENIED = /(?:^|[\r\n]|:[ \t]+)(?:unauthorized(?=[:\s]|$)|authentication required(?=[:\s]|$)|denied:[ \t]|requested access[^\r\n]*\bdenied\b|insufficient_scope(?=[:\s]|$))|\b401 Unauthorized\b/i;
 
 /** Host image-ID receipts and cross-master pins. Never accesses Docker layer directories. */
 export const IMAGE_CACHE_PROGRAM = DISK_RESOURCE_NATIVE + String.raw`
@@ -321,7 +326,7 @@ def read_pull_receipt(token,pull):
 
 def pull_diagnostic(out,err,image):
  text=err+'\n'+out
- if re.search(r'unauthorized|authentication required|denied:|requested access.*denied|insufficient_scope',text,re.I):return 'access-denied'
+ if re.search(r'${DOCKER_REGISTRY_DENIED.source}',text,re.I):return 'access-denied'
  if re.search(r'manifest unknown|manifest not found|name unknown|not found: manifest',text,re.I):return 'missing'
  if text.strip().endswith('failed to resolve reference "'+image+'": '+image+': not found'):return 'missing'
  return 'verification-unavailable'
@@ -338,11 +343,12 @@ PULL_DIAGNOSTIC_SIGNALS=(
  ('rate-limit','镜像仓库限制了拉取频率',r'toomanyrequests|too many requests|rate limit'),
 )
 
-def pull_evidence(stdout,stderr,execution_state,outcome):
+def pull_evidence(stdout,stderr,execution_state,outcome,no_credentials):
  # A registry can include arbitrary user text in an error. Retain only known
  # diagnostics and actual output channel/size observations, never raw lines.
  observed=stderr+'\n'+stdout
  signals=[{'code':code,'summary':summary} for code,summary,pattern in PULL_DIAGNOSTIC_SIGNALS if re.search(pattern,observed,re.I)]
+ if no_credentials:signals.append({'code':'registry-no-credentials','summary':'拉取镜像时缺少仓库认证凭据'})
  summary={
   'timeout':'拉取等待超时，完成结果未知',
   'unavailable':'拉取程序未能启动，没有收到响应',
@@ -402,22 +408,26 @@ if action=='execute-pull':
  stdout,stderr=(output.decode('utf8',errors='replace') for output in (stdout_bytes,stderr_bytes))
  completed=execution_state=='exited'
  outcome='verification-unavailable'
- if completed:outcome='success' if exit_code==0 else pull_diagnostic(stdout,stderr,image)
+ no_credentials=completed and exit_code>0 and bool(re.search(r'${DOCKER_NO_BASIC_AUTH_CREDENTIALS.source}',stderr.rstrip() or stdout.rstrip(),re.I))
+ if no_credentials:outcome='access-denied'
+ elif completed:outcome='success' if exit_code==0 else pull_diagnostic(stdout,stderr,image)
  # Persist the transfer result before any post-pull Docker read. A later
  # process can re-observe the artifact by digest if this caller disappears.
  digest=re.search(r'^Digest:\s+(sha256:[a-f0-9]{64})\s*$',stdout,re.M)
  receipt={**pull_receipt_identity(token,pull),'completedAt':max(pull['startedAt'],int(time.time()*1000)),
           'exitCode':exit_code,'executionState':execution_state,'outcome':outcome,'observation':'unconfirmed','observedId':None,
           'registryDigest':digest.group(1) if digest else None,
-          'diagnostic':{**pull_evidence(stdout,stderr,execution_state,outcome),
+          'diagnostic':{**pull_evidence(stdout,stderr,execution_state,outcome,no_credentials),
                        'stdoutTailBytes':len(stdout_bytes),'stderrTailBytes':len(stderr_bytes)},
           'diagnosticSha256':hashlib.sha256(stdout_bytes+b'\n'+stderr_bytes).hexdigest()}
  # Docker CLI distinguishes a daemon rejection from a client transport error.
  # Store only the presence of this terminal response, never the error body.
  if completed and exit_code>0 and stderr.lstrip().startswith('Error response from daemon: '):
   receipt['daemonRejected']=True
+ result={'outcome':outcome,'recorded':completed}
+ if no_credentials:result['signal']='registry-no-credentials'
  write_pull_receipt(token,receipt)
- print(json.dumps({'outcome':outcome,'recorded':completed}));sys.exit(0)
+ print(json.dumps(result));sys.exit(0)
 
 def remove_image_reference(reference):
  try:docker(['image','rm','--no-prune',reference])

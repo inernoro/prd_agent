@@ -5432,7 +5432,191 @@ describe('Branch Routes', () => {
       } finally { github.mockRestore(); }
     });
 
-    it('执行器持续核验失败时结束原等待，保留现有服务', async () => {
+    function registryFixture(id: string) {
+      vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', '1');
+      const target = 'b'.repeat(40);
+      stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'API',
+        dockerImage: 'ghcr.io/owned/api:sha-${CDS_COMMIT_SHA}', workDir: '.', command: '', containerPort: 3000, prebuiltImage: true });
+      stateService.addBranch({ id, projectId: 'default', branch: `feature/${id}`, worktreePath: path.join(tmpDir, 'worktrees', id),
+        status: 'running', createdAt: new Date().toISOString(), githubCommitSha: 'a'.repeat(40),
+        services: { api: { profileId: 'api', containerName: 'old-api', hostPort: 10031, status: 'running' } } });
+      readyArtifactFixture();
+      return target;
+    }
+
+    it.each([
+      ['/deploy', 'request: no basic auth credentials', 'registry.authentication_required'],
+      ['/deploy/api', 'denied: insufficient_scope', 'registry.access_denied'],
+    ])('镜像仓库明确拒绝 %s 后只拉取一次，重启不再重放，修复后可手动重试', async (endpoint, stderr, code) => {
+      const id = 'registry-denial', target = registryFixture(id);
+      const deploy = () => request(server, 'POST', `/api/branches/${id}${endpoint}`, { commitSha: target });
+      mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: `synthetic-private-detail\n${stderr}`, exitCode: 1 }));
+      const response = await deploy();
+      expect(response.status).toBe(200);
+      const runId = String(response.headers['x-cds-deployment-run-id']);
+      await requestArtifactWaitRefresh(branchOperationCoordinator);
+      const run = deploymentRunService.get(runId)!;
+      expect(run).toMatchObject({ status: 'failed', phase: 'artifact-wait-ended', failure: {
+        code, owner: 'unknown', retryable: true, phase: 'artifact-wait-ended',
+        summary: expect.stringContaining('未进入应用启动'), suggestedAction: expect.stringMatching(/执行器.*仓库.*手动/),
+      } });
+      expect(JSON.stringify([run, operationEvents])).not.toContain('synthetic-private-detail');
+      expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
+      expect(stateService.getBranch(id)?.services.api).toMatchObject({ containerName: 'old-api', status: 'running' });
+      expect(mock.commands.some(isAppLaunchCommand)).toBe(false);
+      expect(mock.commands.filter(cmd => /docker pull /.test(cmd))).toHaveLength(1);
+      const restarted = new StateService(path.join(tmpDir, 'state.json')); restarted.load();
+      const recovered = new DeploymentRunService(restarted);
+      expect(recovered.restoreQueued(new BranchOperationCoordinator())).toEqual([]);
+      expect(restarted.getDeploymentIntents()).toEqual([]);
+      expect(recovered.get(runId)).toMatchObject({ status: 'failed', failure: { code } });
+      readyArtifactFixture();
+      const retry = await waitForAcceptedRun(await deploy());
+      expect(retry.id).not.toBe(runId);
+      expect(retry.status).toBe('running');
+    });
+
+    it.each(['1', '0'])('镜像仓库明确拒绝一次性部署，直接返回原因且不创建可重放记录，监控=%s', async monitor => {
+      const id = 'registry-one-shot', target = registryFixture(id);
+      vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', monitor);
+      mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'no basic auth credentials', exitCode: 1 }));
+      const response = await request(server, 'POST', `/api/branches/${id}/deploy?force=1`, { commitSha: target });
+      expect(response.status).toBe(409);
+      expect(response.body).toMatchObject({ ok: false, operationStatus: 'rejected',
+        error: monitor === '1' ? 'registry.authentication_required' : 'registry.access_denied',
+        failure: { owner: 'unknown', retryable: true }, message: expect.stringMatching(/未进入应用启动.*手动/) });
+      expect(deploymentRunService.list({ branchId: id })).toEqual([]);
+      expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
+      expect(stateService.getBranch(id)?.services.api.containerName).toBe('old-api');
+      expect(mock.commands.some(isAppLaunchCommand)).toBe(false);
+    });
+
+    it('受理写盘中的镜像仓库拒绝不能抢先结案导致受理方丢失运行编号', async () => {
+      const id = 'registry-acceptance', target = registryFixture(id);
+      mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'no basic auth credentials', exitCode: 1 }));
+      let release!: () => void, started!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const blocked = new Promise<void>(resolve => { started = resolve; });
+      const original = stateService.flushDeploymentRun.bind(stateService);
+      const flush = vi.spyOn(stateService, 'flushDeploymentRun').mockImplementationOnce(async key => {
+        started(); await gate; await original(key);
+      });
+      const accepted = request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: target });
+      try {
+        await blocked;
+        const refresh = requestArtifactWaitRefresh(branchOperationCoordinator);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(mock.commands.some(cmd => /docker pull /.test(cmd))).toBe(false);
+        release();
+        const response = await accepted;
+        await refresh;
+        expect(response.status).toBe(200);
+        expect(deploymentRunService.get(String(response.headers['x-cds-deployment-run-id']))).toMatchObject({
+          status: 'failed', failure: { code: 'registry.authentication_required' },
+        });
+      } finally { release(); await accepted; flush.mockRestore(); }
+    });
+
+    it('镜像仓库旧一代的迟到拒绝不能取消新一代的等待', async () => {
+      const id = 'registry-superseded', target = registryFixture(id);
+      let release!: () => void, started!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const blocked = new Promise<void>(resolve => { started = resolve; });
+      const inspect = vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementationOnce(async () => {
+        started(); await gate;
+        return { state: 'waiting', reason: 'access-denied', artifacts: [], targetCommitSha: target, checkedAt: new Date().toISOString() };
+      });
+      mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'connection reset', exitCode: 1 }));
+      try {
+        const deploy = (commitSha: string) => request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha });
+        const old = await deploy(target);
+        await blocked;
+        const next = await deploy('c'.repeat(40));
+        release();
+        await requestArtifactWaitRefresh(branchOperationCoordinator);
+        expect(deploymentRunService.get(String(old.headers['x-cds-deployment-run-id']))?.status).toBe('cancelled');
+        expect(deploymentRunService.get(String(next.headers['x-cds-deployment-run-id']))?.status).toBe('queued');
+        expect(branchOperationCoordinator.getArtifactWaiters().map(w => w.pending.request.commitSha)).toEqual(['c'.repeat(40)]);
+        expect(mock.commands.some(isAppLaunchCommand)).toBe(false);
+      } finally { release(); inspect.mockRestore(); }
+    });
+
+    function remoteRegistryFixture() {
+      const id = 'registry-remote', target = registryFixture(id), now = new Date().toISOString();
+      registryNodes.push({ id: 'exec-registry', host: '127.0.0.1', port: 9102, status: 'online', role: 'remote', labels: [], branches: [],
+        capacity: { maxBranches: 10, memoryMB: 1024, cpuCores: 2 }, load: { memoryUsedMB: 0, cpuPercent: 0 }, registeredAt: now, lastHeartbeat: now });
+      return { id, target, now };
+    }
+
+    it.each(['legacy', 'legacy-stalled', 'malformed', 'other-target', 'confirmed', 'probe'] as const)(
+      '远端镜像仓库拒绝须有明确回执才提前结案 %s', async evidence => {
+        const { id, target, now } = remoteRegistryFixture();
+        if (evidence === 'confirmed') vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', '0');
+        const clock = evidence === 'legacy-stalled' ? vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60_000) : undefined;
+        const fetch = vi.fn(async () => Response.json({
+          state: 'waiting', targetCommitSha: evidence === 'other-target' ? 'f'.repeat(40) : target,
+          reason: 'access-denied', checkedAt: now, artifacts: [],
+          registryDenialConfirmed: evidence === 'malformed' ? 'true' : ['confirmed', 'other-target'].includes(evidence) ? true : undefined,
+          probe: evidence === 'probe' ? { stepsMs: {}, pullRequests: 1, pullsSucceeded: 0, reusedImages: 0, signals: ['registry-no-credentials'] } : undefined,
+        }));
+        vi.stubGlobal('fetch', fetch);
+        try {
+          const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: target });
+          await requestArtifactWaitRefresh(branchOperationCoordinator);
+          const run = deploymentRunService.get(String(response.headers['x-cds-deployment-run-id']))!;
+          expect(fetch).toHaveBeenCalledOnce();
+          expect(run.commitSha).toBe(target);
+          if (evidence === 'confirmed' || evidence === 'probe') {
+            expect(run).toMatchObject({ status: 'failed', failure: { owner: 'unknown', phase: 'artifact-wait-ended',
+              code: evidence === 'probe' ? 'registry.authentication_required' : 'registry.access_denied' } });
+          } else {
+            expect(run.events.some(e => e.detail?.reason === 'access-denied')).toBe(false);
+            if (evidence === 'legacy-stalled') expect(run.failure?.code).toBe('deployment.artifact_verification_stalled');
+            else {
+              expect(run.status).toBe('queued');
+              expect(branchOperationCoordinator.getArtifactWaiters()[0].input.artifactAdmission?.reason).toBe('verification-unavailable');
+            }
+          }
+          expect(stateService.getBranch(id)?.services.api.containerName).toBe('old-api');
+        } finally { clock?.mockRestore(); vi.unstubAllGlobals(); }
+      });
+
+    it.each(['preflight', 'legacy', 'other-owner', 'other-target', 'after-preflight'] as const)(
+      '派发后远端镜像仓库拒绝只按本次核验回执判断 %s', async stage => {
+        const { id, target, now } = remoteRegistryFixture();
+        let dispatched = 0;
+        vi.stubGlobal('fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body));
+          if (String(url).endsWith('/exec/deployment-owner')) return Response.json({ qualified: true, admissionId: 'fixture-admission' });
+          if (String(url).endsWith('/exec/artifact-preflight')) {
+            return Response.json({ state: 'ready', targetCommitSha: target, checkedAt: now, artifacts: [{ profileIds: ['api'],
+              requestedImage: body.profiles[0].dockerImage, image: `ghcr.io/owned/api@sha256:${'d'.repeat(64)}`, revision: target, platform: 'linux/amd64' }] });
+          }
+          dispatched++;
+          const { projectId, branchId, executorId, deploymentRunId, operationId, operationGeneration } = body;
+          const error = { code: 'artifact_not_ready', accepted: false, reason: 'access-denied',
+            projectId, branchId, executorId, deploymentRunId, operationId,
+            operationGeneration: stage === 'other-owner' ? operationGeneration + 1 : operationGeneration,
+            targetCommitSha: stage === 'other-target' ? 'f'.repeat(40) : body.commitSha,
+            registryDenialConfirmed: stage === 'legacy' ? undefined : true };
+          return new Response(`event: step\ndata: {"step":"artifact-preflight","status":"${stage === 'after-preflight' ? 'done' : 'running'}"}\n\n`
+            + `event: error\ndata: ${JSON.stringify(error)}\n\n`);
+        });
+        try {
+          const response = await request(server, 'POST', `/api/branches/${id}/deploy`,
+            { commitSha: target, targetExecutorId: 'exec-registry' });
+          await requestArtifactWaitRefresh(branchOperationCoordinator);
+          const run = await waitForAcceptedRun(response);
+          expect(run.status).toBe('failed');
+          expect(run.commitSha).toBe(target);
+          expect(dispatched).toBe(1);
+          if (stage === 'preflight') expect(run.failure).toMatchObject({ owner: 'unknown', phase: 'artifact-wait-ended', code: 'registry.access_denied' });
+          else expect(run.failure?.code).not.toMatch(/^registry\./);
+          expect(stateService.getBranch(id)?.services.api.containerName).toBe('old-api');
+        } finally { vi.unstubAllGlobals(); }
+      });
+
+    it.each([false, true])('执行器持续核验失败时结束原等待，保留现有服务，容量证据=%s', async capacity => {
       const target = 'b'.repeat(40);
       const id = 'artifact-verifier-stalled';
       const image = `ghcr.io/owned/api:sha-${target}`;
@@ -5443,6 +5627,9 @@ describe('Branch Routes', () => {
         services: { api: { profileId: 'api', containerName: 'old-api', hostPort: 10031, status: 'running' } } });
       mock.addResponsePatternFirst(/docker info/, () => ({ stdout: JSON.stringify({ Architecture: 'x86_64', OSType: 'linux' }), stderr: '', exitCode: 0 }));
       mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'daemon did not respond', exitCode: 1 }));
+      if (capacity) vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockResolvedValueOnce({
+        state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(), reason: 'cache-budget', artifacts: [],
+      });
       const wallTime = Date.now();
       // Acceptance timestamps are wall-clock dates; advance the watchdog's age without sleeping.
       const clock = vi.spyOn(Date, 'now').mockReturnValue(wallTime + 16 * 60_000);
@@ -5452,7 +5639,8 @@ describe('Branch Routes', () => {
         await requestArtifactWaitRefresh(branchOperationCoordinator);
         expect(response.status).toBe(200);
         const run = deploymentRunService.get(String(response.headers['x-cds-deployment-run-id']))!;
-        expect(run).toMatchObject({ status: 'failed', failure: { code: 'deployment.artifact_verification_stalled', owner: 'cds' } });
+        expect(run).toMatchObject({ status: 'failed', failure: { code: 'deployment.artifact_verification_stalled', owner: 'unknown' } });
+        expect(run.failure?.suggestedAction?.includes('容量预算不足')).toBe(capacity);
         expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
         expect(stateService.getBranch(id)?.services.api).toMatchObject({ containerName: 'old-api', status: 'running' });
         expect(mock.commands.some(command => isAppLaunchCommand(command))).toBe(false);
@@ -8491,6 +8679,19 @@ describe('Branch Routes', () => {
       expect((result.body as any).error).toContain('unsafe_deployment_storage');
       expect(stop).not.toHaveBeenCalled();
       expect(stateService.getInfraService('old-db')).toEqual(before);
+    });
+    it('导入部署被镜像仓库拒绝时在启动业务服务前返回结构化错误', async () => {
+      vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', '1');
+      vi.spyOn(containerService, 'inspectDeploymentArtifacts').mockImplementationOnce(async (_profiles, target, _assert, options) => {
+        options?.measurement?.signal('registry-no-credentials');
+        return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(), reason: 'access-denied', artifacts: [] };
+      });
+      const launch = vi.spyOn(containerService, 'runService');
+      const result = await request(server, 'POST', '/api/import-and-init', { config: { $schema: 'cds-config', buildProfiles: [
+        { id: 'imported', projectId: 'default', name: 'imported', dockerImage: 'fixture:image', prebuiltImage: true, containerPort: 8080, workDir: '.', command: '' },
+      ] } });
+      expect(String(result.body)).toContain('"code":"registry.authentication_required"');
+      expect(launch).not.toHaveBeenCalled();
     });
     it('first import supplies the admitted full target even when the new branch has no cached SHA', async () => {
       const sha='abc1234'+'0'.repeat(33), image='fixture:image', digest='fixture@sha256:'+'d'.repeat(64);

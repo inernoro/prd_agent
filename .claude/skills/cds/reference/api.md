@@ -224,8 +224,9 @@ CLI 优先读取项目根目录；没有时回退技能包 `reference/instance-c
 
 `instance recommend` 只读查询当前 `GET /api/host-stats`，返回 `state=normal|high|unknown`、
 CPU 数值、阈值 80%、HTTP 状态和备用列表。备用 `authorization` 是本地授权存在性
-（`required|stored-not-verified`），不代表健康或授权有效；命令不会访问备用或改变选择。
-站点密钥隔离沿用 `instance connect/check/use`，跨站点复用 Key、项目和分支 ID 均被禁止。
+（`required|stored-not-verified|shared-cluster`），不代表健康或授权有效；命令不会访问备用或改变选择。
+已验证的集群成员按登记的身份和项目绑定复用统一授权，未核实的地址不得转发 Key 或复用 ID。
+`advisoryOnly=true` 和 `requiresSiteChoice=false` 表示负载建议本身不要求选站，不阻塞 Git 推送或 CI，也不授予写权限。仅沿用目标明确且获授权的实例，实际资源准入与正式发布门禁独立判断。
 常用部署命令的高负载提示额外出现在顶层 `notices`，正常结果不增加该字段，也不改变原命令退出码。
 负载查询成功、非成功响应、网络失败和解析异常均在本地 `.cds/instance-load-checks/` 留下
 trace、来源、状态、响应类型/哈希及有限 CPU 数值；不保存原始正文、密钥或错误文本。

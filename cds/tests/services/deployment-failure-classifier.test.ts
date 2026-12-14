@@ -32,9 +32,11 @@ describe('classifyDeploymentFailure', () => {
   });
 
   it.each([
-    ['docker pull failed: manifest unknown', 'artifact.image.pull', 'external', true],
+    ['Error response from daemon: failed to resolve reference "image": pull access denied, repository does not exist or may require authorization: authorization failed: no basic auth credentials', 'registry.authentication_required', 'unknown', true],
+    ['process exited with code 1', 'runtime.process.crashed', 'unknown', false],
+    ['docker pull failed: manifest unknown', 'artifact.image.pull', 'unknown', true],
     ['listen EADDRINUSE: address already in use', 'runtime.port.conflict', 'config', true],
-    ['readiness probe failed: timeout', 'runtime.readiness.timeout', 'code', false],
+    ['readiness probe failed: timeout', 'runtime.readiness.timeout', 'unknown', false],
     ['state-flush timed out', 'cds.state.persist', 'cds', true],
     ['owning_executor_offline', 'cds.executor.unavailable', 'cds', true],
   ])('classifies %s', (message, code, owner, retryable) => {
