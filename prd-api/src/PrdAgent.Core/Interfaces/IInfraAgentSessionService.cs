@@ -3,9 +3,20 @@ using System.Text.Json.Serialization;
 
 namespace PrdAgent.Core.Interfaces;
 
+public sealed record ProjectFileChange(string Path, string Diff);
+public sealed record ProjectApproval(string Revision);
+public sealed record ProjectDraftView(string Branch, string Base, string Revision, ProjectFileChange[] Files,
+    string? Commit, string? PreviewUrl, string? Warning);
+
 public interface IInfraAgentSessionService
 {
+    Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct);
+
     Task<List<InfraAgentSessionView>> ListAsync(string userId, int limit, CancellationToken ct);
+
+    Task<List<InfraAgentSessionView>> ListArchivedAsync(string userId, int limit, CancellationToken ct);
+
+    Task<InfraAgentSessionView?> RestoreAsync(string userId, string id, CancellationToken ct);
 
     Task<List<InfraAgentRuntimeProviderView>> ListRuntimeProvidersAsync(
         string userId,
@@ -239,7 +250,9 @@ public record InfraAgentSessionView(
     string? RuntimeProfileId = null,
     string? ModelBaseUrl = null,
     string WorkloadKind = "general",
-    string IsolationMode = "shared-runtime"
+    string IsolationMode = "shared-runtime",
+    string? ClientApp = null,
+    DateTime? ActiveTurnStartedAt = null
 );
 
 public record InfraAgentRuntimeProviderView(
@@ -259,7 +272,9 @@ public record InfraAgentRuntimeProviderView(
     string IsolationOwnedBy,
     bool ResourcePolicyEnforcedPerSession,
     string? Reason,
-    bool VerificationPending = false
+    bool VerificationPending = false,
+    string? GitRepository = null,
+    string? GitRef = null
 );
 
 public record InfraAgentEventView(
@@ -527,6 +542,7 @@ public static class InfraAgentSessionErrorCodes
 {
     public const string ConnectionIdRequired = "connection_id_required";
     public const string ConnectionNotFound = "connection_not_found";
+    public const string CdsProjectNotFound = "cds_project_not_found";
     public const string ConnectionNotActive = "connection_not_active";
     public const string SessionNotFound = "session_not_found";
     public const string TokenUnavailable = "token_unavailable";

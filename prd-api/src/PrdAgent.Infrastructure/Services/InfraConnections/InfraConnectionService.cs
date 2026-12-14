@@ -689,6 +689,61 @@ public class InfraConnectionService : IInfraConnectionService
         return payload;
     }
 
+    // 专用部署可固定一个预先登记的运行池。客户端不能通过粘贴内容选择其他池。
+    internal sealed record CodeProject(string Id, string Repo, string Ref)
+    {
+        // 运行池只负责执行。旧版 CDS 尚未返回代码来源时，限用管理员显式绑定的应用仓库。
+        internal static CodeProject? Resolve(IConfiguration? config, InfraConnection c)
+        {
+            const string prefix = "InfraConnections:DedicatedPool:";
+            if (config == null || c.Partner != "cds" || c.WorkspaceOnly || c.Status != "active"
+                || c.ProjectId != config[prefix + "ProjectId"]?.Trim()
+                || NormalizeBaseUrl(c.PartnerBaseUrl) != config[prefix + "Origin"]?.Trim().TrimEnd('/')) return null;
+            var id = config[prefix + "CodeProjectId"]?.Trim();
+            var repo = config[prefix + "GitRepository"]?.Trim();
+            var gitRef = config[prefix + "GitRef"]?.Trim();
+            if (string.IsNullOrEmpty(id) && string.IsNullOrEmpty(repo) && string.IsNullOrEmpty(gitRef)) return null;
+            PoolBinding.Resolve(config, c.PartnerBaseUrl).Verify(c.ProjectId);
+            if (string.IsNullOrEmpty(id) || !System.Text.RegularExpressions.Regex.IsMatch(id, @"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+                || string.IsNullOrEmpty(repo) || repo.Contains("..") || repo.EndsWith(".git", StringComparison.OrdinalIgnoreCase)
+                || !System.Text.RegularExpressions.Regex.IsMatch(repo, @"^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+                || string.IsNullOrEmpty(gitRef) || !System.Text.RegularExpressions.Regex.IsMatch(gitRef, @"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
+                || gitRef.Contains("..") || gitRef.Contains("//") || gitRef.Contains("/.") || gitRef.EndsWith('/')
+                || gitRef.EndsWith('.') || gitRef.Split('/').Any(part => part.EndsWith(".lock", StringComparison.Ordinal)))
+                throw new InfraConnectionException(InfraConnectionErrorCodes.CdsBaseUrlInvalid,
+                    "专用编程池的应用项目、GitHub 仓库或分支配置不完整，请联系管理员。", StatusCodes.Status409Conflict);
+            return new(id, repo, gitRef);
+        }
+    }
+
+    internal sealed record PoolBinding(string DisplayName, string? ExpectedId)
+    {
+        public static PoolBinding Resolve(IConfiguration configuration, string endpoint)
+        {
+            const string prefix = "InfraConnections:DedicatedPool:";
+            var origin = configuration[prefix + "Origin"]?.Trim().TrimEnd('/');
+            var name = configuration[prefix + "Name"]?.Trim();
+            var id = configuration[prefix + "ProjectId"]?.Trim();
+            if (string.IsNullOrEmpty(origin) && string.IsNullOrEmpty(name) && string.IsNullOrEmpty(id))
+                return new("Claude SDK Sidecar Pool", null);
+
+            if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(id)
+                || !Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
+                || origin != uri.GetLeftPart(UriPartial.Authority) || uri.UserInfo.Length > 0
+                || NormalizeBaseUrl(endpoint) != origin)
+                throw new InfraConnectionException(InfraConnectionErrorCodes.CdsBaseUrlInvalid,
+                    "未连接编程服务，请管理员核对专用运行池的站点和项目配置。", StatusCodes.Status409Conflict);
+            return new(name, id);
+        }
+
+        public void Verify(string? actualId)
+        {
+            if (ExpectedId != null && actualId != ExpectedId)
+                throw new InfraConnectionException(InfraConnectionErrorCodes.AcceptResponseInvalid,
+                    "返回的项目与指定运行池不一致，未保存连接。请管理员检查配对。", StatusCodes.Status409Conflict);
+        }
+    }
+
     private async Task<AcceptResponse> CallCdsAcceptAsync(
         ClipboardPayload payload,
         string mapId,
@@ -700,6 +755,7 @@ public class InfraConnectionService : IInfraConnectionService
         client.Timeout = TimeSpan.FromSeconds(10);
 
         var url = JoinUrl(payload.CdsBaseUrl!, "/api/cds-system/connections/accept");
+        var pool = PoolBinding.Resolve(_configuration, payload.CdsBaseUrl!);
         var body = new AcceptRequest
         {
             PairingToken = payload.PairingToken!,
@@ -710,7 +766,7 @@ public class InfraConnectionService : IInfraConnectionService
             {
                 Kind = "shared-service",
                 Name = "sidecar-pool",
-                DisplayName = "Claude SDK Sidecar Pool"
+                DisplayName = pool.DisplayName
             }
         };
 
@@ -762,6 +818,7 @@ public class InfraConnectionService : IInfraConnectionService
                 StatusCodes.Status502BadGateway);
         }
 
+        pool.Verify(parsed.ProjectId);
         return parsed;
     }
 
@@ -777,6 +834,7 @@ public class InfraConnectionService : IInfraConnectionService
         client.Timeout = TimeSpan.FromSeconds(10);
 
         var url = JoinUrl(cdsBaseUrl, "/api/cds-system/connections/token");
+        var pool = PoolBinding.Resolve(_configuration, cdsBaseUrl);
         var body = new TokenRequest
         {
             Code = code,
@@ -787,7 +845,7 @@ public class InfraConnectionService : IInfraConnectionService
             {
                 Kind = "shared-service",
                 Name = "sidecar-pool",
-                DisplayName = "Claude SDK Sidecar Pool"
+                DisplayName = pool.DisplayName
             }
         };
 
@@ -839,6 +897,7 @@ public class InfraConnectionService : IInfraConnectionService
                 StatusCodes.Status502BadGateway);
         }
 
+        pool.Verify(parsed.ProjectId);
         return parsed;
     }
 
@@ -1049,7 +1108,7 @@ public class InfraConnectionService : IInfraConnectionService
         return WebEncoders.Base64UrlEncode(hmac.ComputeHash(Encoding.UTF8.GetBytes(payloadPart)));
     }
 
-    internal static InfraConnectionPublicView ToPublicView(InfraConnection c)
+    private InfraConnectionPublicView ToPublicView(InfraConnection c)
     {
         return new InfraConnectionPublicView(
             Id: c.Id,
@@ -1067,7 +1126,8 @@ public class InfraConnectionService : IInfraConnectionService
             LastProbeOk: c.LastProbeOk,
             LastProbeError: c.LastProbeError,
             LongTokenExpiresAt: c.LongTokenExpiresAt,
-            WorkspaceOnly: c.WorkspaceOnly
+            WorkspaceOnly: c.WorkspaceOnly,
+            CodeProjectId: CodeProject.Resolve(_configuration, c)?.Id
         );
     }
 

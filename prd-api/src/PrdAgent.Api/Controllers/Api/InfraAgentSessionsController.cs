@@ -1118,6 +1118,42 @@ public class InfraAgentSessionsController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { items }));
     }
 
+    [HttpGet("project-source")]
+    public async Task<IActionResult> ProjectSource([FromQuery] string connectionId, CancellationToken ct)
+    {
+        try
+        {
+            var providers = await _service.ListRuntimeProvidersAsync(this.GetRequiredUserId(), connectionId, ct);
+            var sdk = providers.FirstOrDefault(p => p.Id == InfraAgentRuntimes.ClaudeSdk
+                && p.WorkloadKinds.Contains(InfraAgentWorkloadKinds.RepositoryChange));
+            return Ok(ApiResponse<object>.Ok(new { gitRepository = sdk?.GitRepository,
+                gitRef = sdk?.GitRef, available = sdk?.Selectable == true }));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode,
+                ex.ErrorCode == InfraAgentSessionErrorCodes.CdsProjectNotFound
+                    ? "CDS 找不到这条连接绑定的项目。请管理员核对原项目和运行池绑定后重试。"
+                    : "暂时无法读取项目，请检查 CDS 授权后重试。"));
+        }
+    }
+
+    [HttpGet("archived")]
+    public async Task<IActionResult> Archived([FromQuery] int limit, CancellationToken ct)
+    {
+        var items = await _service.ListArchivedAsync(this.GetRequiredUserId(), limit, ct);
+        return Ok(ApiResponse<object>.Ok(new { items }));
+    }
+
+    [HttpPost("{id}/restore")]
+    public async Task<IActionResult> Restore(string id, CancellationToken ct)
+    {
+        var item = await _service.RestoreAsync(this.GetRequiredUserId(), id, ct);
+        if (item == null) return NotFound(ApiResponse<object>.Fail(
+            InfraAgentSessionErrorCodes.SessionNotFound, "找不到这条对话，请刷新归档列表后重试。"));
+        return Ok(ApiResponse<object>.Ok(new { item }));
+    }
+
     [HttpGet("sla-dashboard")]
     public async Task<IActionResult> SlaDashboard([FromQuery] int days = 7, CancellationToken ct = default)
     {
@@ -1177,6 +1213,26 @@ public class InfraAgentSessionsController : ControllerBase
         }
 
         return Ok(ApiResponse<object>.Ok(new { item }));
+    }
+
+    [HttpGet("{id}/project-draft")]
+    public Task<IActionResult> GetProjectDraft(string id, CancellationToken ct) => ReviewProject(id, null, ct);
+
+    [HttpPost("{id}/project-draft/approve")]
+    public Task<IActionResult> ApproveProjectDraft(string id, [FromBody] ProjectApproval approval, CancellationToken ct)
+        => ReviewProject(id, approval, ct);
+
+    private async Task<IActionResult> ReviewProject(string id, ProjectApproval? approval, CancellationToken ct)
+    {
+        try
+        {
+            var item = await _service.ProjectDraftAsync(this.GetRequiredUserId(), id, approval, ct);
+            return Ok(ApiResponse<object>.Ok(new { item }));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
     }
 
     [HttpPost("{id}/start")]

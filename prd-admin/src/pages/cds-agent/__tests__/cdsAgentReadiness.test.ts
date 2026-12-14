@@ -121,6 +121,15 @@ describe('CDS Agent execution runway', () => {
 });
 
 describe('CDS Agent simple session runtime state', () => {
+  it('按本轮领取时间判断续聊超时，长时间归档不占用新一轮的时间', () => {
+    const turn = { status: 'running', startedAt: '2026-12-15T00:00:00Z',
+      activeTurnStartedAt: '2026-12-15T01:00:00Z', timeoutSeconds: 240 };
+    const running = resolveSessionRuntimeState(turn, Date.parse('2026-12-15T01:00:12Z'));
+    expect(running.isLive).toBe(true);
+    expect(running.elapsedSeconds).toBe(12);
+    expect(resolveSessionRuntimeState(turn, Date.parse('2026-12-15T01:04:00Z')).timedOut).toBe(true);
+  });
+
   it('demotes stale running sessions to timed_out after timeoutAt', () => {
     const state = resolveSessionRuntimeState({
       status: 'running',

@@ -2,6 +2,8 @@ using System.Net;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.Services.InfraAgentSessions;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Security;
@@ -161,6 +163,45 @@ public sealed class MapModelEgressGuardTests
         request.Headers.Add("X-Gateway-Key", "internal-key");
         await Assert.ThrowsAsync<TaskExecutionAdmissionException>(() => http.SendAsync(request));
         Assert.Equal(0, transport.Sends);
+    }
+
+    [Theory]
+    [InlineData("paired", 1)]
+    [InlineData("different-origin", 0)]
+    [InlineData("different-session", 0)]
+    [InlineData("no-permit", 0)]
+    [InlineData("wrong-client", 0)]
+    [InlineData("vendor-header", 0)]
+    [InlineData("gateway-header", 0)]
+    [InlineData("plain-json", 0)]
+    [InlineData("revoked", 0)]
+    [InlineData("wrong-method", 0)]
+    [InlineData("different-permit", 0)]
+    public async Task CdsTurn_MustMatchItsAdmittedRequest(string mode, int expected)
+    {
+        using var admission = TaskExecutionContext.Enter(mode == "no-permit" ? null : new("turn-1"));
+        var transport = new RecordingHandler();
+        using var http = GuardedClient(transport, mode == "wrong-client" ? "other" : nameof(IInfraAgentSessionService));
+        var pair = new InfraConnection { Partner = "cds", Status = mode == "revoked" ? "revoked" : "active",
+            PartnerBaseUrl = "https://cds.invalid", ProjectId = "project" };
+        var origin = mode == "different-origin" ? "https://other.invalid" : pair.PartnerBaseUrl;
+        var sessionId = mode == "different-session" ? "other" : "session";
+        using var request = new HttpRequestMessage(mode == "wrong-method" ? HttpMethod.Get : HttpMethod.Post,
+            $"{origin}/api/projects/project/agent-sessions/{sessionId}/messages");
+        request.Headers.Authorization = new("Bearer", "test");
+        request.Content = mode == "plain-json" ? new StringContent("{}") :
+            new InfraAgentSessionService.CdsAgentTurnContent(pair, new("session", "hello", "msg"));
+        if (mode == "vendor-header") request.Headers.Add("anthropic-version", "test");
+        if (mode == "gateway-header") request.Headers.Add("X-Gateway-Key", "test");
+        using var attempt = TaskExecutionContext.Enter(mode == "different-permit" ? new("turn-2") : TaskExecutionContext.Current);
+        if (expected == 0) await Assert.ThrowsAsync<TaskExecutionAdmissionException>(() => http.SendAsync(request));
+        else
+        {
+            using var response = await http.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("""{"content":"hello","clientMessageId":"msg"}""", await request.Content.ReadAsStringAsync());
+        }
+        Assert.Equal(expected, transport.Sends);
     }
 
     private static HttpClient GuardedClient(RecordingHandler transport, string name = "future-business")

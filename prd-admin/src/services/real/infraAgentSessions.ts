@@ -5,6 +5,7 @@ import type { ApiResponse } from '@/types/api';
 import { apiRequest } from './apiClient';
 
 export interface InfraAgentSessionView {
+  clientApp?: string | null;
   id: string;
   userId: string;
   connectionId: string;
@@ -40,6 +41,7 @@ export interface InfraAgentSessionView {
   createdAt: string;
   updatedAt: string;
   startedAt?: string | null;
+  activeTurnStartedAt?: string | null;
   stoppedAt?: string | null;
 }
 
@@ -741,8 +743,22 @@ export async function getInfraAgentGovernanceDashboard(): Promise<ApiResponse<Go
   return await apiRequest<GovernanceDashboardResp>(api.infraAgentSessions.governanceDashboard(), { method: 'GET' });
 }
 
+export function getProjectSource(connectionId: string) {
+  return apiRequest<{ gitRepository: string | null; gitRef: string | null; available: boolean }>(
+    `${api.infraAgentSessions.projectSource()}?connectionId=${encodeURIComponent(connectionId)}`, { method: 'GET' });
+}
+
+export function listArchivedSessions(): Promise<ApiResponse<ListResp>> {
+  return apiRequest<ListResp>(`${api.infraAgentSessions.archived()}?limit=200`, { method: 'GET' });
+}
+
+export function restoreAgentSession(id: string): Promise<ApiResponse<ItemResp>> {
+  return apiRequest<ItemResp>(api.infraAgentSessions.restore(encodeURIComponent(id)), { method: 'POST', body: {} });
+}
+
 export async function createInfraAgentSession(input: {
   connectionId: string;
+  clientApp?: string;
   runtime?: string;
   model?: string;
   runtimeProfileId?: string;
@@ -1060,4 +1076,20 @@ export async function testInfraAgentRuntimeProfile(id: string): Promise<ApiRespo
     method: 'POST',
     body: {},
   });
+}
+
+export interface ProjectDraft {
+  branch: string;
+  base: string;
+  revision: string;
+  files: { path: string; diff: string }[];
+  commit?: string | null;
+  previewUrl?: string | null;
+  warning?: string | null;
+}
+
+export function reviewProjectDraft(id: string, revision?: string) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<{ item: ProjectDraft | null }>(revision ? url + '/approve' : url,
+    revision ? { method: 'POST', body: { revision } } : { method: 'GET' });
 }

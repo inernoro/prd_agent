@@ -1,0 +1,264 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
+using MongoDB.Driver;
+using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.Services.InfraConnections;
+
+namespace PrdAgent.Infrastructure.Services.InfraAgentSessions;
+
+public partial class InfraAgentSessionService
+{
+    private const string ProjectConfig = "InfraConnections:DedicatedPool:";
+    private sealed record ProjectBinding(string Session, string Scope, string Repository, string Branch,
+        string? Commit = null, string? Digest = null);
+    private sealed record DraftFile(string Path, string Text, string Diff);
+    private sealed record WorkerDraft(string Base, string Digest, DraftFile[] Files);
+    private static readonly JsonSerializerOptions ProjectJson = new(JsonSerializerDefaults.Web);
+    private static InfraAgentSessionException DraftConflict(string reason) =>
+        new("project_draft_conflict", reason, StatusCodes.Status409Conflict);
+
+    private ProjectBinding? BindingFor(InfraAgentSession session, InfraConnection connection, string? remote)
+    {
+        if (session.ClientApp != "map-cloud-app" || string.IsNullOrEmpty(_configuration?[ProjectConfig + "WorkerUrl"]))
+            return null;
+        var project = InfraConnectionService.CodeProject.Resolve(_configuration, connection);
+        if (project == null) return null;
+        if (session.UserId != _configuration![ProjectConfig + "DeveloperUserId"]
+            || session.ConnectionId != _configuration[ProjectConfig + "ConnectionId"]
+            || session.ToolPolicy != InfraAgentToolPolicies.CodeWritableConfirm
+            || remote == null || session.GitRepository != project.Repo || session.GitRef != project.Ref
+            || !project.Ref.StartsWith("codex/", StringComparison.Ordinal))
+            throw new InfraAgentSessionException("project_draft_forbidden",
+                "此对话没有该开发分支的修改权限。请使用原连接和已授权的分支。", 403);
+        var scope = Hash(JsonSerializer.Serialize(new[] { connection.Id, project.Id, session.UserId,
+            session.Id, project.Repo, project.Ref }));
+        return new(remote, scope, project.Repo, project.Ref);
+    }
+
+    private static string Hash(string content) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content))).ToLowerInvariant();
+
+    private static Uri SecureOrigin(string? origin) =>
+        Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+        && uri.AbsolutePath == "/" && uri.Query == "" && uri.Fragment == "" && uri.UserInfo == ""
+            ? uri : throw DraftConflict("项目连接配置不完整，请联系管理员检查专用编程池。");
+
+    private async Task DocumentOperation(InfraAgentSession session, string action, DateTime start, int? status,
+        string raw, string result, string? upstreamId = null)
+    {
+        // 只保留返回中允许展示的字段。草稿内容、原始文件、凭证不写入事件。
+        string? code = null, revision = null;
+        int? count = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                revision = GetString(root, "base");
+                if (root.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array)
+                    count = files.GetArrayLength();
+                if (root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0)
+                    code = GetString(errors[0], "type");
+                if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
+                    && data.TryGetProperty("createCommitOnBranch", out var pushed) && pushed.ValueKind == JsonValueKind.Object
+                    && pushed.TryGetProperty("commit", out var commit)) revision = GetString(commit, "oid");
+            }
+        }
+        catch (JsonException) { }
+        var evidence = new { source = "project-review", action, start, durationMs = (DateTime.UtcNow-start).TotalMilliseconds,
+            status, result, upstreamId, size = Encoding.UTF8.GetByteCount(raw), responseHash = Hash(raw), count,
+            revision = Regex.IsMatch(revision ?? "", "^[a-f0-9]{40}$") ? revision : null,
+            code = Regex.IsMatch(code ?? "", "^[A-Za-z_]{1,50}$") ? code : null,
+            session.UserId, session.GitRepository, session.GitRef };
+        await AppendRawEventAsync(session.Id, await NextEventSeqAsync(session.Id, CancellationToken.None),
+            InfraAgentEventTypes.Log, JsonSerializer.Serialize(evidence), CancellationToken.None);
+    }
+
+    private async Task<string> WorkerCall(InfraAgentSession session, ProjectBinding binding, string action, CancellationToken ct)
+    {
+        var origin = SecureOrigin(_configuration![ProjectConfig + "WorkerUrl"]);
+        var credential = _configuration[ProjectConfig + "WorkerToken"];
+        if (credential is not { Length: >= 32 }) throw DraftConflict("编程池未完成配对，请联系管理员。");
+        using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "v1/project/" + action));
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+        req.Content = JsonContent.Create(binding);
+        var start = DateTime.UtcNow;
+        int? status = null;
+        var raw = "";
+        var result = "unavailable";
+        try
+        {
+            using var res = await _http.SendAsync(req, ct);
+            status = (int)res.StatusCode;
+            raw = await res.Content.ReadAsStringAsync(ct);
+            if (!res.IsSuccessStatusCode)
+                throw DraftConflict(status == 409 ? "工作区或版本已变化，请刷新草稿后重试。"
+                    : "暂时无法读取原工作区，请等待专用编程池恢复后重试。");
+            using var doc = JsonDocument.Parse(raw);
+            if (action == "bind" && (!doc.RootElement.TryGetProperty("bound", out var ok) || ok.ValueKind != JsonValueKind.True)
+                || action == "published" && GetString(doc.RootElement, "base") != binding.Commit)
+                throw new JsonException();
+            result = "confirmed";
+            return raw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            result = ex.GetType().Name;
+            throw DraftConflict("编程池暂时无法确认草稿状态，请稍后刷新原对话。");
+        }
+        finally { await DocumentOperation(session, "worker/" + action, start, status, raw, result); }
+    }
+
+    internal static bool IsReviewableProjectFile(string path) =>
+        Regex.IsMatch(path, @"\A[a-zA-Z0-9_][a-zA-Z0-9_.@/ -]{0,239}\.(html|css|tsx?|jsx?|vue|md|cs|py)\z")
+        && !path.Split('/').Any(part => part.Length == 0 || part.StartsWith('.') || part is "node_modules" or "bin" or "obj")
+        && !path.StartsWith("scripts/", StringComparison.Ordinal);
+
+    private async Task<WorkerDraft> ReadProjectDraft(InfraAgentSession s, ProjectBinding binding, CancellationToken ct)
+    {
+        var raw = await WorkerCall(s, binding, "draft", ct);
+        WorkerDraft? draft;
+        try { draft = JsonSerializer.Deserialize<WorkerDraft>(raw, ProjectJson); }
+        catch (JsonException) { draft = null; }
+        if (draft?.Files == null || !Regex.IsMatch(draft.Base ?? "", "^[a-f0-9]{40}$")
+            || draft.Files.Length > 12 || draft.Files.Any(f => f is null || f.Path is null || !IsReviewableProjectFile(f.Path)
+                || f.Text == null || f.Text.Contains('\0') || string.IsNullOrEmpty(f.Diff))
+            || draft.Files.Select(f => f.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != draft.Files.Length
+            || draft.Files.Sum(f => Encoding.UTF8.GetByteCount(f.Text)) > 262144
+            || draft.Digest != Hash(draft.Base + string.Concat(draft.Files.Select(f => "\0" + f.Path + "\0" + f.Text))))
+            throw DraftConflict("无法核对所有文件，请检查工作区内容后重试。");
+        return draft;
+    }
+
+    private static string ReviewId(ProjectBinding b, WorkerDraft d) =>
+        Hash(b.Scope + b.Session + d.Digest + JsonSerializer.Serialize(d.Files.Select(f => f.Diff)));
+
+    public async Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct)
+    {
+        var s = await FindOwnedSessionAsync(userId, id, ct);
+        if (s is null || s.ClientApp != "map-cloud-app" || s.IsArchived || s.CdsSessionId == null) return null;
+        var binding = BindingFor(s, await GetActiveConnectionAsync(s, ct), s.CdsSessionId);
+        if (binding == null) return null;
+        if (s.ActiveMessageId != null || s.Status != InfraAgentSessionStatuses.Idle)
+            throw DraftConflict("请等待这一轮修改完成，再核对草稿。");
+        var preview = SecureOrigin(_configuration![ProjectConfig + "PreviewUrl"]).AbsoluteUri;
+        var draft = await ReadProjectDraft(s, binding, ct);
+        var revision = ReviewId(binding, draft);
+        ProjectDraftView View(string? commit, string? warning = null) => new(binding.Branch, draft.Base, revision,
+            commit == null ? draft.Files.Select(f => new ProjectFileChange(f.Path, f.Diff)).ToArray() : [],
+            commit, commit != null ? preview : null, warning);
+        if (approval == null)
+            return View(draft.Files.Length == 0 && draft.Base == s.ProjectCommit ? draft.Base : null);
+        if (draft.Files.Length == 0 || revision != approval.Revision)
+            throw DraftConflict("草稿已经变化，请重新核对改动后再批准。");
+
+        var now = DateTime.UtcNow;
+        var until = now.AddMinutes(3);
+        var claim = await _db.InfraAgentSessions.UpdateOneAsync(x => x.Id == id && x.UserId == userId
+            && x.CdsSessionId == s.CdsSessionId && x.ActiveMessageId == null && !x.IsArchived
+            && x.Status == InfraAgentSessionStatuses.Idle && x.LastTurnStartedAt == s.LastTurnStartedAt
+            && (x.ProjectReviewUntil == null || x.ProjectReviewUntil < now),
+            Builders<InfraAgentSession>.Update.Set(x => x.ProjectReviewUntil, until), cancellationToken: ct);
+        if (claim.ModifiedCount != 1) throw DraftConflict("对话已有新操作，请刷新草稿后再批准。");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(65));
+        try
+        {
+            await DocumentOperation(s, "approval/" + revision, now, null, "", "approved");
+            var commit = s.ProjectCommit != null && s.ProjectRevision == revision
+                ? s.ProjectCommit : await PublishProject(s, binding, draft, revision, timeout.Token);
+            await _db.InfraAgentSessions.UpdateOneAsync(x => x.Id == id && x.UserId == userId && x.ProjectReviewUntil == until,
+                Builders<InfraAgentSession>.Update.Set(x => x.ProjectCommit, commit).Set(x => x.ProjectRevision, revision),
+                cancellationToken: CancellationToken.None);
+            try
+            {
+                await WorkerCall(s, binding with { Commit = commit, Digest = draft.Digest }, "published", timeout.Token);
+                return View(commit);
+            }
+            catch (InfraAgentSessionException)
+            {
+                return View(commit, "已提交，工作区还未同步。请刷新后重试同步，无需重复提交。");
+            }
+        }
+        finally
+        {
+            await _db.InfraAgentSessions.UpdateOneAsync(x => x.Id == id && x.ProjectReviewUntil == until,
+                Builders<InfraAgentSession>.Update.Unset(x => x.ProjectReviewUntil), cancellationToken: CancellationToken.None);
+        }
+    }
+
+    private async Task<string> PublishProject(InfraAgentSession session, ProjectBinding b, WorkerDraft draft, string revision, CancellationToken ct)
+    {
+        // GitHub 原子校验基线。凭证仅存在于受信任的 MAP 进程，CDS 和模型均无仓库写权限。
+        const string mutation = "mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}";
+        var payload = JsonSerializer.Serialize(new { query = mutation, variables = new { input = new {
+            branch = new { repositoryNameWithOwner = b.Repository, branchName = b.Branch },
+            expectedHeadOid = draft.Base,
+            message = new { headline = "feat(map): 应用本轮已审批的轻应用改动", body = "MAP review " + revision },
+            fileChanges = new { additions = draft.Files.Select(f => new { path = f.Path,
+                contents = Convert.ToBase64String(Encoding.UTF8.GetBytes(f.Text)) }) }
+        } } });
+        var start = DateTime.UtcNow;
+        var raw = "";
+        int? status = null;
+        string? upstreamId = null;
+        var outcome = "unconfirmed";
+        try
+        {
+            if (_configuration![ProjectConfig + "UseGitHubCli"] == "true")
+            {
+                var info = new ProcessStartInfo("gh") { UseShellExecute = false, RedirectStandardInput = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true };
+                foreach (var arg in new[] { "api", "graphql", "--hostname", "github.com", "--input", "-" }) info.ArgumentList.Add(arg);
+                using var gh = Process.Start(info) ?? throw new InvalidOperationException();
+                using var reg = ct.Register(() => { try { if (!gh.HasExited) gh.Kill(); } catch (InvalidOperationException) { } });
+                var output = gh.StandardOutput.ReadToEndAsync(ct);
+                var error = gh.StandardError.ReadToEndAsync(ct);
+                await gh.StandardInput.WriteAsync(payload.AsMemory(), ct);
+                gh.StandardInput.Close();
+                await gh.WaitForExitAsync(ct);
+                raw = await output;
+                _ = await error;
+            }
+            else
+            {
+                var token = _configuration[ProjectConfig + "GitHubToken"];
+                if (string.IsNullOrEmpty(token)) throw DraftConflict("尚未配置分支提交凭据，草稿已保留。");
+                using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.github.com/graphql");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                request.Headers.UserAgent.ParseAdd("MAP-Project-Review/1.0");
+                request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                using var response = await _http.SendAsync(request, ct);
+                status = (int)response.StatusCode;
+                if (response.Headers.TryGetValues("X-GitHub-Request-Id", out var ids)) upstreamId = ids.FirstOrDefault();
+                raw = await response.Content.ReadAsStringAsync(ct);
+                if (!response.IsSuccessStatusCode) throw new HttpRequestException();
+            }
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.TryGetProperty("errors", out var errors) && errors.GetArrayLength() > 0)
+            {
+                var type = GetString(errors[0], "type");
+                throw DraftConflict(type == "STALE_DATA" || raw.Contains("expectedHeadOid", StringComparison.OrdinalIgnoreCase)
+                    ? "远端分支已经变化，已停止提交。请先核对最新版本。"
+                    : "GitHub 未接受这次提交，草稿已保留。请检查分支权限和保护规则。");
+            }
+            var sha = doc.RootElement.GetProperty("data").GetProperty("createCommitOnBranch").GetProperty("commit").GetProperty("oid").GetString();
+            if (sha == null || !Regex.IsMatch(sha, "^[a-f0-9]{40}$")) throw new JsonException();
+            outcome = "committed";
+            return sha;
+        }
+        catch (Exception ex) when (ex is not InfraAgentSessionException)
+        {
+            outcome = ex.GetType().Name;
+            throw DraftConflict("还未确认 GitHub 提交结果。草稿已保留，请先检查分支记录。");
+        }
+        finally { await DocumentOperation(session, "github/createCommitOnBranch", start, status, raw, outcome, upstreamId); }
+    }
+}

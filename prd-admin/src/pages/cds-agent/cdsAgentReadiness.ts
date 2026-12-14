@@ -36,6 +36,7 @@ export type ExecutionRunwayState = {
 export type SessionRuntimeStateInput = {
   status?: string | null;
   startedAt?: string | null;
+  activeTurnStartedAt?: string | null;
   stoppedAt?: string | null;
   timeoutSeconds?: number | null;
 };
@@ -53,7 +54,8 @@ export function resolveSessionRuntimeState(
   nowMs = Date.now(),
 ): SessionRuntimeState {
   const status = input?.status || 'idle';
-  const startedAt = input?.startedAt ? new Date(input.startedAt) : null;
+  const start = input?.activeTurnStartedAt ?? input?.startedAt;
+  const startedAt = start ? new Date(start) : null;
   const stoppedAt = input?.stoppedAt ? new Date(input.stoppedAt) : null;
   const timeoutSeconds = Math.max(0, Math.round(input?.timeoutSeconds ?? 0));
   const timeoutAt = startedAt && timeoutSeconds > 0

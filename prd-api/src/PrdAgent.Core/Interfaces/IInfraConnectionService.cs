@@ -76,7 +76,8 @@ public record InfraConnectionPublicView(
     bool? LastProbeOk,
     string? LastProbeError,
     DateTime LongTokenExpiresAt,
-    bool WorkspaceOnly = false
+    bool WorkspaceOnly = false,
+    string? CodeProjectId = null
 );
 
 public record CdsAuthorizationStartView(

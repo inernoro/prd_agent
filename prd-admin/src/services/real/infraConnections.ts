@@ -8,6 +8,7 @@ import type { ApiResponse } from '@/types/api';
 
 export interface InfraConnectionPublicView {
   workspaceOnly?: boolean;
+  codeProjectId?: string | null;
   id: string;
   partner: string;
   partnerName: string;
