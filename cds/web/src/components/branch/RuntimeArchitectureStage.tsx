@@ -4442,11 +4442,11 @@ function ServiceCanvasNode({
                 title={`打开 ${entryLink.name}：${entryLink.url}`}
                 className="inline-flex min-w-0 items-center gap-0.5 rounded px-1 font-mono text-xs font-semibold leading-snug text-[hsl(var(--ok-ink))] underline decoration-ok/50 outline-none transition-colors hover:bg-ok-soft focus-visible:ring-1 focus-visible:ring-primary"
               >
-                <span className="break-words">{routeTag || entryLink.name}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{routeTag || entryLink.name}</span>
                 <ExternalLink className="h-2.5 w-2.5 shrink-0" />
               </a>
             ) : routeTag ? (
-              <span className="min-w-0 break-words font-mono leading-snug text-foreground/80" title={routeTitle || routeTag}>
+              <span className="min-w-0 [overflow-wrap:anywhere] font-mono leading-snug text-foreground/80" title={routeTitle || routeTag}>
                 · {routeTag}
               </span>
             ) : null}
@@ -5673,7 +5673,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                   GW
                 </span>
                 <div className="min-w-0">
-                  <div className="break-words font-mono text-xs font-bold leading-snug text-foreground" title={topo.entryHost}>
+                  <div className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs font-bold leading-snug text-foreground" title={topo.entryHost}>
                     {topo.entryHost}
                   </div>
                   <div className="text-xs leading-snug text-muted-foreground">
@@ -5723,7 +5723,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                     className="flex items-start justify-between gap-1.5 text-xs"
                   >
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span className="min-w-0 break-words text-xs font-bold leading-snug text-foreground" title={`${cf.title} · ${cf.subtitle}`}>
+                      <span className="min-w-0 [overflow-wrap:anywhere] text-xs font-bold leading-snug text-foreground" title={`${cf.title} · ${cf.subtitle}`}>
                         {cf.title}
                       </span>
                       {cf.showSubtitle ? (
@@ -5842,7 +5842,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               className="flex items-start justify-between gap-2 text-xs"
             >
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <span className="min-w-0 break-words font-bold leading-snug text-foreground" title={layout.dataFrame.leftTitle}>
+                <span className="min-w-0 [overflow-wrap:anywhere] font-bold leading-snug text-foreground" title={layout.dataFrame.leftTitle}>
                   {layout.dataFrame.leftTitle}
                 </span>
                 {layout.dataFrame.leftNote ? (
