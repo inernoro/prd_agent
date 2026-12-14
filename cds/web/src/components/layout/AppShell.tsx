@@ -18,7 +18,8 @@ import { BugReportDialog, OPEN_BUG_REPORT_EVENT } from '@/components/BugReportDi
 import { OperatorApprovalModal } from '@/components/OperatorApprovalModal';
 import { Button } from '@/components/ui/button';
 import { SiteNoticeInbox } from '@/components/SiteNoticeInbox';
-import { CdsGem } from '@/components/brand/CdsGem';
+import { NavigationMark } from '@/components/brand/NavigationMark';
+import { acknowledgeChange } from '@/lib/navigationReceipt';
 import { pageSkeletonForPath } from '@/components/skeletons/PageSkeletons';
 import { ListLoadingBoundary, ListLoadingFeedback } from '@/components/skeletons/ListLoadingBoundary';
 import {
@@ -27,7 +28,7 @@ import {
 } from '@/lib/agent-onboarding';
 import { apiRequest, apiUrl, fetchInstanceMode, formatMirrorCapturedAt, isChildPreviewCdsInstance, type PreviewMirrorSummary } from '@/lib/api';
 import { applyThemeMode, runThemeTransition, useTheme } from '@/lib/theme';
-import { UI_SCALE_PRESETS, useUiScale } from '@/lib/uiScale';
+import { UI_SCALE_PRESETS, useUiScale, readStoredUiScale } from '@/lib/uiScale';
 import { cn } from '@/lib/utils';
 import { readStatusLocation } from '@/lib/statusHome';
 import { MonitorViewNav } from './MonitorViewNav';
@@ -589,7 +590,7 @@ export function PaletteHint(): JSX.Element | null {
       onClick={open}
       title="搜索项目 / 分支 / 操作（Cmd/Ctrl + K）"
       aria-label="打开命令面板"
-      className="hidden h-8 items-center gap-2 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
+      className="cds-palette-hint hidden h-8 items-center gap-2 rounded-md px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
     >
       <Search className="h-3.5 w-3.5" />
       搜索
@@ -1013,7 +1014,11 @@ function UserAccountMenu({
                 data-active={active ? 'true' : 'false'}
                 data-ui-scale-option={item.value}
                 title={item.hint}
-                onClick={() => setScale(item.value)}
+                onClick={() => {
+                  if (active) return;
+                  setScale(item.value);
+                  if (readStoredUiScale() === item.value) acknowledgeChange();
+                }}
               >
                 <Icon />
                 <span>{item.label}</span>
@@ -1105,7 +1110,7 @@ function MobileNavDrawer({
         <div className="cds-mobile-drawer-head">
           <div className="cds-rail-brand !pb-0">
             <div className="cds-rail-avatar" aria-label="CDS">
-              <CdsGem mode="brand" detail="simple" className="cds-rail-avatar-icon" aria-hidden />
+              <NavigationMark drawerOpen={open} />
             </div>
             <div className="min-w-0 flex-1">
               <div className="cds-rail-brand-title truncate">Cloud Dev Suite</div>
@@ -1153,8 +1158,7 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
   const sheetRef = useRef<HTMLDivElement>(null);
   const kebabRef = useRef<HTMLButtonElement>(null);
   // sheet 通过 portal 挂到 <body>(见下),所以用固定坐标定位到 ⋮ 按钮下方。
-  // 不能留在 .cds-topbar 内:topbar 有 backdrop-filter,会成为 fixed 的包含块,
-  // 导致全屏 backdrop 只盖住顶栏(Bugbot #741 Medium「Sheet backdrop clipped」)。
+  // 菜单放在 portal 中，避免顶栏的层叠上下文限制浮层。
   const sheetPosition = useAnchoredPosition({ open: actionsOpen, anchorRef: kebabRef, panelRef: sheetRef, widthRem: 18, align: 'end' });
   const toggleSheet = (): void => setActionsOpen(value => !value);
   // 菜单里的动作把页面切走（含同一路由换视图）后就收起，否则遮罩会盖住刚打开的内容。
@@ -1186,9 +1190,7 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
   }, [actionsOpen]);
   return (
     <header className="cds-topbar">
-      {/* 品牌宝石(2026-07-05「顶部导航贯穿」):header 横贯全宽后,logo 从左侧
-          rail 移到这里,紧邻面包屑根段 "CDS" 组成 logo + 字标;点击回项目列表。
-          手机端隐藏(app-bar 空间让给汉堡 + 标题;抽屉头部仍有品牌磁贴)。 */}
+      {/* 桌面标志与侧栏共轴，手机在抽屉中显示同一标志。 */}
       <Link
         to="/project-list"
         className="cds-topbar-brand"
@@ -1197,7 +1199,7 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
         onMouseEnter={preloadProjectListPage}
         onFocus={preloadProjectListPage}
       >
-        <CdsGem mode="brand" detail="simple" className="h-[1.875rem] w-[1.875rem]" aria-hidden />
+        <NavigationMark />
       </Link>
       {/* Hamburger — phone only. Opens the slide-in nav drawer. */}
       <button
@@ -1295,7 +1297,12 @@ export function Crumb({ items }: CrumbProps): JSX.Element {
         const isLast = idx === items.length - 1;
         const className = cn('truncate', isLast && !item.onSelect ? 'cds-crumb-active' : 'transition-colors hover:text-foreground');
         return (
-          <span key={`${item.label}-${idx}`} className={cn('min-w-0 items-center gap-1.5', item.desktopOnly ? 'hidden md:inline-flex' : 'inline-flex')}>
+          <span
+            key={`${item.label}-${idx}`}
+            data-root={(idx === 0 && item.label === 'CDS') || undefined}
+            aria-current={isLast ? 'page' : undefined}
+            className={cn('min-w-0 items-center', item.desktopOnly ? 'hidden md:inline-flex' : 'inline-flex')}
+          >
             {item.onSelect ? (
               <button type="button" className={className} onClick={item.onSelect}>{item.label}</button>
             ) : item.href && !isLast ? (
@@ -1308,7 +1315,7 @@ export function Crumb({ items }: CrumbProps): JSX.Element {
               <span className={className}>{item.label}</span>
             )}
             {item.dropdown ?? null}
-            {isLast ? null : <span className="text-muted-foreground/60">/</span>}
+            {isLast ? null : <span aria-hidden className="cds-crumb-divider" />}
           </span>
         );
       })}

@@ -1564,7 +1564,8 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
      * 让页面渲染的 topbar / main 直接成为本网格的 item。
      */
     @apply grid h-screen overflow-hidden;
-    background-color: hsl(var(--surface-base));
+    --cds-shell-bg: color-mix(in srgb, hsl(var(--surface-base)) 91%, hsl(var(--surface-sunken)));
+    background-color: var(--cds-shell-bg);
     color: hsl(var(--foreground));
     /* rail 宽度是壳层网格的 SSOT，移动端断点会将其归零。 */
     --cds-rail-w: 4.5rem;
@@ -1584,56 +1585,48 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   .cds-app-shell .cds-main {
     grid-column: 2;
     grid-row: 2;
+    margin: 0 0.84rem 0.84rem 0;
+    border-radius: 1.15rem;
+    background: hsl(var(--surface-raised));
+    box-shadow: 0 0 0 1px hsl(var(--foreground) / .062), 0 .19rem .5rem hsl(var(--foreground) / .023);
   }
 
   .cds-rail {
-    @apply flex min-h-0 flex-col gap-3 overflow-y-auto px-2 py-2.5;
+    @apply flex min-h-0 flex-col overflow-y-auto;
     grid-column: 1;
     grid-row: 2;
-    background-color: hsl(var(--surface-sunken));
-    border-right: 1px solid hsl(var(--hairline));
+    background-color: var(--cds-shell-bg);
+    padding: .28rem .55rem .7rem;
+    gap: .95rem;
   }
 
   .cds-rail-brand {
     @apply flex min-w-0 items-center justify-center gap-4 pb-5;
   }
 
-  /* 品牌磁贴:与下方导航 tile 同一表面语言(圆角瓷贴片),黑洞居中 —— 治
-     2026-07-04 用户反馈"长方形 + logo 不自在":品牌区不再是悬浮的发光体,
-     而是导航列里第一块磁贴。 */
   .cds-rail-avatar {
-    @apply relative flex h-12 w-12 shrink-0 items-center justify-center;
-    border-radius: 0.875rem;
-    background-color: hsl(var(--surface-raised));
-    border: 1px solid hsl(var(--hairline));
-    /* 品牌磁贴呼吸辉光:柔和的品牌色外发光每 4.2s 起落一次,让磁贴"活着"
-       (辉光在磁贴外圈,保留小尺寸黑洞的轮廓)。 */
-    animation: cds-rail-avatar-breath 4.2s ease-in-out infinite;
-    color: hsl(var(--foreground));
+    @apply flex h-12 w-12 shrink-0 items-center justify-center;
   }
 
-  /* 导航磁贴保留原有呼吸动效。 */
-  @keyframes cds-rail-avatar-breath {
-    0%,
-    100% {
-      box-shadow:
-        inset 0 1px 0 hsl(0 0% 100% / 0.05),
-        0 1px 2px rgb(0 0 0 / 0.18),
-        0 0 0 0 hsl(255 90% 66% / 0);
-    }
-    50% {
-      box-shadow:
-        inset 0 1px 0 hsl(0 0% 100% / 0.05),
-        0 1px 2px rgb(0 0 0 / 0.18),
-        0 0 1rem -3px hsl(255 90% 66% / 0.5);
-    }
-  }
-
-  .cds-rail-avatar-icon {
+  .cds-navigation-mark {
     position: relative;
-    z-index: 1;
-    width: 2.25rem;
-    height: 2.25rem;
+    display: block;
+    flex: none;
+    width: 2.15rem;
+    height: 2.15rem;
+    border-radius: 50%;
+    overflow: hidden;
+  }
+  .cds-rail-avatar .cds-navigation-mark { width: 2.25rem; height: 2.25rem; }
+  [data-theme='dark'] .cds-navigation-mark { outline: 1px solid hsl(var(--foreground) / .20); }
+  .cds-navigation-mark .cds-black-hole { filter: none; }
+  .cds-navigation-mark > img {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 800%;
+    height: 700%;
+    max-width: none;
+    pointer-events: none;
   }
 
   .cds-black-hole {
@@ -1674,42 +1667,14 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   }
 
   .cds-rail-brand-title {
-    background: linear-gradient(
-      100deg,
-      hsl(var(--foreground)) 0%,
-      hsl(var(--foreground)) 38%,
-      hsl(var(--primary) / 0.92) 50%,
-      hsl(var(--foreground)) 62%,
-      hsl(var(--foreground)) 100%
-    );
-    background-size: 240% 100%;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    color: hsl(var(--foreground));
     font-size: 1.25rem;
     font-weight: 800;
     line-height: 1.05;
-    letter-spacing: 0;
-    animation: cds-brand-title-shine 7s ease-in-out infinite;
-  }
-
-  @keyframes cds-brand-title-shine {
-    0%,
-    58% {
-      background-position: 140% 0;
-    }
-    100% {
-      background-position: -80% 0;
-    }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .cds-rail-avatar,
-    .cds-rail-avatar-icon,
-    .cds-black-hole,
-    .cds-rail-brand-title {
-      animation: none !important;
-    }
+    .cds-black-hole { animation: none !important; }
   }
 
   .cds-rail-section {
@@ -3036,35 +3001,45 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
    * 之内,保留文字标签。每个 item 已有 aria-label + title,隐藏文字后无障碍 + 悬停提示不丢。
    */
   .cds-rail .cds-rail-item {
-    /* 2026-09-01 定档（两位设计评审独立比对 60/64/68/72 四稿后一致选 72 这一档）：
-       上一版收到 60px 栏 / 44px 项是矫枉过正——47px 的项装进 60px 的栏，
-       左右只剩 6.5px，选中的实心块贴着栏边像「把栏染了一段色」，
-       容器反而比内容窄；标签 9.5px 已经在汉字的渲染下限以下，
-       「报」「缺」「设」的笔画并成灰块，那才是「失真」的来源。
-       现在：栏 72 ⊃ 项 56 ⊃ 内容，三层包含关系正过来；竖向 10+20+4+14+4=52。 */
-    @apply h-[3.25rem] flex-col justify-center gap-1 rounded-xl px-1;
+    @apply relative h-[3.25rem] flex-col justify-center gap-1 px-1;
+    border-radius: .82rem;
+    min-height: 3.1rem;
   }
 
-  /* 图标：全栏一档 20px + 描边 1.7。lucide 把 stroke-width 写成表现属性，
-     CSS 声明压得过它，所以不用改任何组件调用点。 */
-  /* 2026-09-08 用户拍板（方案 S1）：项距 2px → 6px，五个导航项从「一根柱子」变成五个块；
-     工具组沉到栏底贴账号，上方不再画分割线——栏中间的空白就是页面与动作的边界。 */
   .cds-rail .cds-rail-section,
   .cds-rail .cds-rail-tools,
   .cds-rail .cds-rail-footer {
-    gap: 0.375rem;
+    gap: clamp(.2rem, calc((100dvh - 52rem) / 14), .62rem);
+    flex-shrink: 0;
   }
 
-  .cds-rail .cds-rail-tools {
+  .cds-rail .cds-rail-tools, .cds-mobile-drawer .cds-rail-tools {
     margin-top: 0;
-    padding-top: 0;
-    padding-bottom: 0.75rem;
+    padding: 0;
     border-top: 0;
   }
 
+  .cds-rail-footer {
+    position: relative;
+    padding-top: .68rem;
+    border: 0;
+  }
+  .cds-rail-footer::before {
+    content: '';
+    position: absolute;
+    top: -.1rem;
+    width: 56%;
+    left: 22%;
+    height: 1px;
+    background: hsl(var(--hairline));
+  }
+  .cds-rail .cds-rail-item:not([data-active='true']):hover {
+    background: hsl(var(--foreground) / .045);
+    color: hsl(var(--foreground));
+  }
   .cds-rail .cds-rail-item svg {
-    width: 1.25rem;
-    height: 1.25rem;
+    width: 1.34rem;
+    height: 1.34rem;
     /* lucide 默认 2 是照 24px 画的；20px 上用 2 会让「缺陷」「Agent」这类密纹图标糊成块。 */
     stroke-width: 1.75;
   }
@@ -3076,11 +3051,9 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   /* 11px 是两个汉字在桌面端有余量的第一档：10.5 勉强立住、10 在临界、9.5 已经糊。 */
   .cds-rail .cds-rail-item > .cds-rail-short {
     display: block;
-    /* 11px 在 85% 基准下是 9.35px，低于「10px 临界、9.5 已糊」的实测下限：
-       保底 10 物理像素，只有这一处允许字号不随根字号一起缩。 */
-    font-size: max(0.625rem, 0.6875rem);
+    font-size: max(10px, 0.6875rem);
     font-weight: 500;
-    line-height: 0.875rem;
+    line-height: 1;
     letter-spacing: 0.02em;
   }
 
@@ -3099,38 +3072,26 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     color: hsl(var(--foreground-muted));
   }
 
-  /* 当前页（2026-09-02 改为「竖条」，四稿比对后用户选定方向 A）：
-     一根 3px 竖条 + 抬升底 + 主色图标 + 满墨标签。
-
-     此前是整项实心橙。它的问题从来不是看不清（实心那档白天 5.13:1、暗色 7.67:1，
-     都过 AA），是**太清楚**：一个只表示「你在这」的指示物，主色铺了约 3400px²，
-     抢在页面上所有真正的操作前面；而底部的「接入 Agent」又是第二块橙，
-     同一根栏里两种高亮在互相抢。现在主色只剩竖条约 60px² 加图标描边，
-     是全栏唯一的彩色。
-
-     再往前一档（2026-08-31 之前）是「淡橙底 + 橙字」，白天 4.25:1，比非活动的
-     还低——那一档已经否掉，不要回去：判据见 palette-contrast-guard。
-
-     现在这一档的数值：图标对抬升底白天 5.13:1、暗色 6.74:1；标签走满墨
-     白天 15.04:1、暗色 12.91:1；竖条不是文字，判据取非文字构件的 3:1，
-     白天 4.22:1、暗色 8.16:1。 */
   .cds-rail .cds-rail-item[data-active='true'] {
-    position: relative;
     background-color: hsl(var(--surface-raised));
     color: hsl(var(--primary-ink));
-    box-shadow: none;
+    box-shadow: 0 1px 2px hsl(var(--foreground) / .06), 0 0 0 1px hsl(var(--foreground) / .045);
   }
-
   .cds-rail .cds-rail-item[data-active='true']::before {
     content: '';
     position: absolute;
-    left: 0;
+    left: -.14rem;
     top: 50%;
     width: 3px;
-    height: 1.25rem;
+    height: 1.18rem;
     transform: translateY(-50%);
-    border-radius: 0 3px 3px 0;
+    border-radius: 1rem;
     background-color: hsl(var(--primary-ink));
+  }
+
+  @media (min-width: 768px) and (max-height: 790px) {
+    .cds-rail { gap: .33rem; }
+    .cds-rail .cds-rail-item { height: 3.08rem; min-height: 2.95rem; gap: .25rem; }
   }
 
   /* 底部动作在栏里不再各自带盒子：强调只留颜色，边框与底色交给 hover/active，
@@ -3142,25 +3103,16 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     box-shadow: none !important;
   }
 
-  /* 2026-09-02：接入 Agent 在栏里不再用橙字。
-     它是一个入口，不是当前页；用主色写它，就是在和「你在这」抢同一种语言——
-     一根栏里两处橙，眼睛不知道该看哪个。强调改为图标右上一颗 5px 的点：
-     位置压在 20px 图标的右上角（图标顶边距项顶 7px、水平居中）。
-     抽屉里保留原来的主色文字，那里没有这场竞争。 */
+  /* 辅助操作和普通菜单共用中性色，强调色留给选中页。 */
+  .cds-mobile-drawer .cds-rail-tools button {
+    background: transparent !important;
+    border: 0 !important;
+    color: hsl(var(--foreground-muted)) !important;
+    box-shadow: none;
+  }
   .cds-rail .cds-agent-access-entry {
     position: relative;
     color: hsl(var(--foreground-muted)) !important;
-  }
-
-  .cds-rail .cds-agent-access-entry::after {
-    content: '';
-    position: absolute;
-    top: 0.375rem;
-    left: calc(50% + 0.375rem);
-    width: 0.3125rem;
-    height: 0.3125rem;
-    border-radius: 62.4375rem;
-    background-color: hsl(var(--primary-ink));
   }
 
   .cds-rail .cds-agent-access-entry:hover {
@@ -3202,6 +3154,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
 
     .cds-app-shell .cds-main {
       grid-column: 1 / -1;
+      margin-inline: .46rem;
     }
 
     .cds-rail {
@@ -3279,9 +3232,11 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     transform: translateX(0);
   }
 
-  .cds-mobile-drawer-head {
-    @apply flex items-center justify-between gap-2 pb-3;
-    border-bottom: 1px solid hsl(var(--hairline));
+  .cds-mobile-drawer-head { @apply flex items-center justify-between gap-2 pb-2; }
+  .cds-mobile-drawer .cds-rail-section { border-color: hsl(var(--hairline) / .58); }
+  .cds-mobile-drawer .cds-rail-item[data-active='true'] {
+    color: hsl(var(--primary-ink));
+    background: hsl(var(--surface-raised));
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -3296,21 +3251,57 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   }
 
   .cds-topbar {
-    /* shrink-0 必须有：topbar 是 flex 列的子项，h-14(56px) 在没锁 shrink 时会被下方
-       高内容(加载完成的长列表/设置页)挤压到 ~37px —— 表现为"刷新完成顶栏就收缩"，
-       且因为是共享 header，所有页面一样(2026-06-26 用户反馈"一样的")。锁 shrink 即恒 56px。 */
-    @apply sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 px-6;
-    background-color: hsl(var(--surface-base) / 0.92);
-    backdrop-filter: saturate(180%) blur(0.625rem);
-    border-bottom: 1px solid hsl(var(--hairline));
+    @apply sticky top-0 z-20 flex shrink-0 items-center;
+    height: 4.05rem;
+    padding-right: 1.16rem;
+    gap: .05rem;
+    background: var(--cds-shell-bg, hsl(var(--surface-base)));
   }
 
-  /* 顶栏品牌位(2026-07-05「顶部导航贯穿」):裸宝石落在横贯 header 的最左端,
-     紧邻面包屑根段 "CDS" 即 logo + 字标;手机端隐藏(app-bar 空间让给汉堡+标题)。
-     px-6(24px) + 宝石半径 ≈ rail 中轴(36px),与下方导航图标近乎同轴。 */
   .cds-topbar-brand {
-    @apply hidden shrink-0 items-center md:inline-flex;
-    margin-right: 0.125rem;
+    @apply hidden shrink-0 items-center justify-center self-stretch md:inline-flex;
+    width: var(--cds-rail-w);
+  }
+
+  .cds-topbar .cds-topbar-trailing { gap: .46rem; }
+  .cds-topbar .cds-topbar-actions > button:not(.bg-primary, .bg-destructive, [aria-pressed="true"]),
+  .cds-topbar .cds-topbar-trailing > details > summary,
+  .cds-topbar .cds-site-notice-trigger:not(.cds-site-notice-trigger--active) {
+    border-color: transparent;
+    background: transparent;
+    color: hsl(var(--foreground-muted));
+  }
+  .cds-topbar .cds-topbar-actions > button.cds-palette-hint {
+    min-width: 8.55rem;
+    background: hsl(var(--foreground) / .045);
+    color: hsl(var(--muted-foreground));
+  }
+  .cds-topbar .cds-palette-hint kbd {
+    margin-left: auto;
+    background: hsl(var(--surface-raised));
+    border: 1px solid hsl(var(--hairline) / .58);
+  }
+  .cds-topbar .cds-topbar-actions > button:not(.bg-primary, .bg-destructive, [aria-pressed="true"]):enabled:hover,
+  .cds-topbar .cds-topbar-trailing > details > summary:hover,
+  .cds-topbar .cds-site-notice-trigger:not(.cds-site-notice-trigger--active):hover {
+    background: hsl(var(--foreground) / .065);
+    color: hsl(var(--foreground));
+  }
+  @media (min-width: 768px) {
+    .cds-topbar-trailing > details {
+      display: flex;
+      align-items: center;
+      padding-left: .68rem;
+    }
+    .cds-topbar-trailing > details::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: calc(50% - .565rem);
+      height: 1.13rem;
+      width: 1px;
+      background: hsl(var(--hairline));
+    }
   }
 
   /*
@@ -3348,7 +3339,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     }
 
     /* 面包屑首段(通常是 "CDS" 根)在手机端冗余,隐去,留出标题空间。 */
-    .cds-topbar-left .cds-crumb > span:first-child {
+    .cds-topbar-left .cds-crumb > [data-root]:not(:only-child) {
       display: none;
     }
   }
@@ -4008,11 +3999,74 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
    * Distinguishes from .cds-breadcrumb (legacy) by having no border.
    */
   .cds-crumb {
-    @apply inline-flex items-center gap-2 text-sm text-muted-foreground;
+    @apply inline-flex items-center text-muted-foreground;
+    gap: .78rem;
+    font-size: .98rem;
+    font-weight: 450;
+    white-space: nowrap;
   }
-
-  .cds-crumb-active {
-    @apply font-medium text-foreground;
+  .cds-crumb > span { gap: .7rem; }
+  .cds-crumb > [data-root] {
+    flex-shrink: 0;
+    font-size: 1.125rem;
+    color: hsl(var(--foreground));
+    font-weight: 680;
+    letter-spacing: -.035em;
+  }
+  .cds-crumb-divider {
+    flex: none;
+    width: .4rem;
+    height: .4rem;
+    border-top: 1.35px solid;
+    border-right: 1.35px solid;
+    transform: rotate(45deg);
+    opacity: .56;
+    margin-inline: .05rem .12rem;
+  }
+  .cds-crumb > [data-root] .cds-crumb-divider {
+    width: 1px;
+    height: 1.04rem;
+    transform: none;
+    border: 0;
+    opacity: 1;
+    margin-inline: .46rem .31rem;
+    background: hsl(var(--hairline));
+  }
+  .cds-crumb .cds-crumb-active, .cds-crumb > [aria-current] > button:first-child {
+    font-weight: 620;
+    color: hsl(var(--foreground));
+  }
+  .cds-crumb :is(a, button):hover { color: hsl(var(--primary-ink)); }
+  /* 极窄手机保留原可用行宽，避免三列角色卡被外边距挤成一列。 */
+  @media (max-width: 359px) {
+    .cds-app-shell .cds-main { margin-inline: 0; }
+  }
+  @media (max-width: 767px) {
+    .cds-crumb, .cds-crumb > span { gap: .4rem; }
+    .cds-crumb { font-size: .9rem; }
+    .cds-topbar-trailing > details > summary span { max-width: 5rem; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not(.cds-reduced-motion) :is(.cds-rail .cds-rail-item, .cds-rail-item svg, .cds-crumb button, .cds-topbar-actions > button, .cds-topbar-trailing summary svg:last-child) {
+      transition: background-color .18s, color .16s, transform .22s cubic-bezier(.22,.8,.24,1), box-shadow .2s;
+    }
+    :root:not(.cds-reduced-motion) .cds-rail-item:hover svg { transform: scale(1.08); }
+    :root:not(.cds-reduced-motion) .cds-rail-item:active svg,
+    :root:not(.cds-reduced-motion) .cds-topbar-actions > button:active { transform: scale(.94); }
+    :root:not(.cds-reduced-motion) .cds-topbar-trailing details[open] > summary svg:last-child { transform: rotate(180deg); }
+    :root:not(.cds-reduced-motion) .cds-topbar-actions button:hover:disabled .lucide-refresh-cw:not(.animate-spin) { animation: cds-refresh-once .68s ease-out; }
+    :root:not(.cds-reduced-motion) .cds-site-notice-trigger:hover > svg { animation: cds-bell-ring .56s ease-out; }
+    :root:not(.cds-reduced-motion) .cds-rail-item[data-active='true']::before { animation: cds-current-rail .27s ease-out; }
+  }
+  @keyframes cds-refresh-once { to { transform: rotate(360deg); } }
+  @keyframes cds-bell-ring {
+    25% { transform: rotate(-13deg); }
+    52% { transform: rotate(10deg); }
+    74% { transform: rotate(-4deg); }
+  }
+  @keyframes cds-current-rail {
+    from { opacity: 0; transform: translateY(-50%) scaleY(.28); }
+    to { opacity: 1; transform: translateY(-50%); }
   }
 
   .cds-page-title {
