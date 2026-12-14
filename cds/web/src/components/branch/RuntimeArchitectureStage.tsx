@@ -1,8 +1,9 @@
-/* RuntimeArchitectureStage — 分支运行分流与数据库隔离操作台（与「总览 -> 关系」视觉同源 · 无飞线版）：
- *   1. 明确职责边界：「总览 -> 关系」专管只读调用拓扑与配置体检；「运行」专管多版本灰度副本、流量权重分流、压测与统一战线数据库隔离，右上角一键跳转完整调用关系图，不再重复绘制穿卡蜘蛛网飞线或缩放画布。
- *   2. 视觉家族同源：主域名与带前缀分流的站点采用与 RelationFlowStrip 完全一致的点阵凹陷底 + 左竖线缩进树（整行铺开，长服务名零截断，有副本时行内展开权重条）；独立子域、后台 Worker（按服务端 JOB 角色自动归拢）与内网服务采用自适应宽卡分组网格，彻底消除单卡套娃虚线框。
- *   3. 基础设施按引用与项目共享诚实呈现：存在显式连线时默认聚焦已引用存储并标注「被 xxx 使用」、折叠临时无关实例；未检出单容器显式变量连线（如通过项目公共环境变量注入）时默认展示项目共享存储并如实标注运行态，不再误显为空。 */
-import { useMemo, useState } from 'react';
+/* RuntimeArchitectureStage — 分支运行全景有向架构画布（子系统归拢 + 局部压缩 + 正交总线收敛版）：
+ *   1. 排列方式（一眼分清什么是一个整体）：按服务端 service-graph 的站点与独占调用链，将「对外站点壳 + 前缀接口 + 专属内网跟班」自动聚合成独立业务集群框（如 PRD Agent 主站框、LLM Gateway 子站框），单服务子域合入「独立子域站点组」，后台 JOB 容器合入「后台 Worker 集群」，跨站共用容器入「共享内网服务」，底部整合「数据底座与统一战线隔离」。
+ *   2. 局部压缩（全景一屏尽收眼底）：单实例卡片紧凑定高且保证 24 字符长服务名零截断，仅在存在多版本副本或变更草稿时按需纵向展开权重行；>=3 容器的集群框支持一键局部折叠为摘要胶囊；未引用临时存储默认折叠进「+N 未引用」。
+ *   3. 线条收敛（正交圆角汇聚总线 · 零穿卡）：废除跨屏斜向穿卡贝塞尔曲线，全部有向流向线收敛为走专用通道槽的正交圆角主干总线（网关分发 T 型总线、框内中央走廊前缀树、层间跨集群调用槽、底部数据读写汇聚主干与隔离副本库分流线），支持适应屏幕自适应缩放、Ctrl/Cmd+滚轮无级缩放、缩略导览图、大屏弹窗及单点点击追流高亮。 */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   ChevronDown,
@@ -14,8 +15,12 @@ import {
   Layers,
   Loader2,
   Lock,
+  Map as MapIcon,
+  Maximize2,
+  Minimize2,
   Plus,
   RefreshCw,
+  RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -80,9 +85,12 @@ const ROLE_TOKEN: Record<ServiceRoleView, string> = { web: '--badge-web', api: '
 const tone = (token: string, alpha?: number): string =>
   alpha === undefined ? `hsl(var(${token}))` : `hsl(var(${token}) / ${alpha})`;
 
-const DOT_LANE_STYLE = {
-  backgroundImage: 'radial-gradient(hsl(var(--hairline)) 1px, transparent 1px)',
-  backgroundSize: '1.625rem 1.625rem',
+/** 画布设计单位转 rem（16 单位 = 1rem）：SVG viewBox 与 DOM 卡片在 80%/85%/100% 全站尺度下 0 误差同步缩放 */
+const toRem = (u: number): string => `${(u / 16).toFixed(4)}rem`;
+
+const DOT_CANVAS_STYLE = {
+  backgroundImage: 'radial-gradient(hsl(var(--hairline-strong) / 0.65) 1px, transparent 1px)',
+  backgroundSize: '1.5rem 1.5rem',
 } as const;
 
 function roleTitle(node: GraphNodeView | undefined): string {
@@ -115,7 +123,47 @@ export function isProjectGroupDraftAction(action: DraftAction): boolean {
   return action.steps.some((s) => s.kind === 'add-replica' && Boolean(s.params?.projectGroupId));
 }
 
-/* ── 拓扑语义与树状/分组网格解析（纯函数，保证每个 profileId 唯一落位且零遗漏） ── */
+/** 单调滚轮缩放步进：缩小手势上界受当前比例约束，低 fitScale 大拓扑下不会反向跳大 */
+export function computeNextWheelScale(currentScale: number, fitScale: number, deltaY: number): number {
+  const safeCurrent = Number.isFinite(currentScale) && currentScale > 0 ? currentScale : 1;
+  const safeFit = Number.isFinite(fitScale) && fitScale > 0 ? fitScale : 1;
+  const fitFloor = Math.max(0.08, Math.floor(safeFit * 85) / 100);
+  const minScale = Math.min(0.75, safeCurrent, fitFloor);
+  const maxScale = Math.max(1.85, safeCurrent);
+  const step = deltaY < 0 ? 0.08 : -0.08;
+  const raw = Math.round((safeCurrent + step) * 100) / 100;
+  if (step < 0) return Math.min(safeCurrent, Math.max(minScale, raw));
+  return Math.max(safeCurrent, Math.min(maxScale, raw));
+}
+
+/** 缩略导览图 xMidYMid meet 等比留白坐标换算 */
+export function mapMinimapClickToCanvas(
+  offsetX: number,
+  offsetY: number,
+  boxW: number,
+  boxH: number,
+  canvasW: number,
+  canvasH: number,
+): { x: number; y: number } {
+  if (boxW <= 0 || boxH <= 0 || canvasW <= 0 || canvasH <= 0) return { x: 0, y: 0 };
+  const scale = Math.min(boxW / canvasW, boxH / canvasH);
+  const drawnW = canvasW * scale;
+  const drawnH = canvasH * scale;
+  const padX = (boxW - drawnW) / 2;
+  const padY = (boxH - drawnH) / 2;
+  const x = Math.max(0, Math.min(canvasW, (offsetX - padX) / scale));
+  const y = Math.max(0, Math.min(canvasH, (offsetY - padY) / scale));
+  return { x, y };
+}
+
+/* ============================================================================
+ * 1. 拓扑解析与业务整体归拢（纯函数，保证全量 profileId 唯一落位且零遗漏）
+ * ============================================================================ */
+export interface AttachedInternalItem {
+  id: string;
+  calledBy: string[];
+}
+
 export interface SiteGroup {
   id: string;
   kind: 'main' | 'subdomain';
@@ -125,6 +173,8 @@ export interface SiteGroup {
   shell?: string;
   shellInferred?: boolean;
   members: Array<{ id: string; prefixes: string[]; viaConvention: boolean }>;
+  /** 仅被该站点内部独占调用的内网服务（同框纵向串联成一个业务整体） */
+  attached: AttachedInternalItem[];
 }
 
 export interface GroupedServiceItem {
@@ -133,20 +183,37 @@ export interface GroupedServiceItem {
   inferred?: boolean;
 }
 
+export type ClusterKind = 'composite-site' | 'subsite-grid' | 'worker-grid' | 'internal-grid';
+
+export interface ArchitectureCluster {
+  id: string;
+  kind: ClusterKind;
+  band: 1 | 2;
+  isPublicEntry: boolean;
+  subdomain?: string;
+  title: string;
+  subtitle: string;
+  site?: SiteGroup;
+  items: GroupedServiceItem[];
+  allServiceIds: string[];
+}
+
 export interface ParsedTopology {
   entryHost: string;
   nodeById: Map<string, GraphNodeView>;
   siteGroups: SiteGroup[];
-  /** 主域名站点及带前缀成员的复合子域站点（按图 1 左竖线缩进树展示） */
+  /** 主域名及带前缀成员或带专属内网跟班的完整业务站点 */
   stackedSites: SiteGroup[];
-  /** 单服务独立子域（合并进单层「独立子域」网格，消除套娃虚线框） */
+  /** 单服务非 Worker 独立子域 */
   subsiteServices: GroupedServiceItem[];
-  /** 后台 Worker 任务组（服务端 role === 'worker' 且 >=2 个或带子域时独立归拢） */
+  /** 后台 Worker 任务组 */
   workerServices: GroupedServiceItem[];
-  /** 原始未挂站点的内网服务 ID 列表 */
+  /** 原始未挂站点的内网服务 ID（兼容既有字段） */
   internalServices: string[];
-  /** 归入「内网与后台服务」网格的展示项 */
+  /** 未被单一站点独占的公共/游离内网服务 */
   internalServiceItems: GroupedServiceItem[];
+  /** 全景架构图按业务整体归拢后的集群框列表（MECE 覆盖全部 profileIds） */
+  clusters: ArchitectureCluster[];
   svcEdges: Array<{ from: string; to: string; envKeys: string[]; dependsOn: boolean }>;
   prefixEdges: Array<{ from: string; to: string; prefixes: string[]; viaConvention: boolean }>;
   infraEdges: Array<{ from: string; to: string; envKeys: string[] }>;
@@ -184,7 +251,9 @@ export function parseTopology(
   );
 
   const orderedSites = [...(graph.sites ?? [])]
-    .filter((site) => (site.shellId ? profileIds.includes(site.shellId) : site.members.some((m) => profileIds.includes(m.id))))
+    .filter((site) =>
+      site.shellId ? profileIds.includes(site.shellId) : site.members.some((m) => profileIds.includes(m.id)),
+    )
     .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'main' ? -1 : 1));
 
   const placed = new Set<string>();
@@ -202,17 +271,15 @@ export function parseTopology(
       const title =
         site.kind === 'main'
           ? entryHost !== '预览入口未就绪'
-            ? `主域名 · ${entryHost}`
-            : '主域名站点'
-          : `子域 · ${site.subdomain}`;
+            ? `主站 · ${entryHost}`
+            : '主域名业务集群'
+          : `子站 · ${site.subdomain}`;
       const subtitle =
         site.kind === 'main'
           ? site.shellSource === 'convention'
-            ? '壳按名兜底承接 /，其余按前缀分流'
-            : '壳承接 /，其余按前缀分流'
-          : members.length > 0
-            ? '独立子域 · 子域下按前缀分流'
-            : '独立子域';
+            ? '壳按名兜底 / · 前缀分流'
+            : '壳承接 / · 前缀与专属服务'
+          : '独立子域业务整体';
       return {
         id: site.id,
         kind: site.kind,
@@ -222,15 +289,10 @@ export function parseTopology(
         shell,
         shellInferred: site.kind === 'main' && site.shellSource === 'convention',
         members,
+        attached: [],
       };
     })
     .filter((g) => g.shell || g.members.length > 0);
-
-  const isSimpleSubdomain = (g: SiteGroup): boolean =>
-    g.kind === 'subdomain' && Boolean(g.shell) && g.members.length === 0;
-
-  const stackedSites = siteGroups.filter((g) => !isSimpleSubdomain(g));
-  const simpleSubGroups = siteGroups.filter(isSimpleSubdomain);
 
   const rawSvcEdges = graph.edges
     .filter((e) => e.from.startsWith('service:') && (e.to.startsWith('service:') || profileIds.includes(e.to)))
@@ -240,19 +302,51 @@ export function parseTopology(
       envKeys: e.envKeys ?? [],
       dependsOn: Boolean(e.dependsOn),
     }))
-    .filter((e) => profileIds.includes(e.from) && profileIds.includes(e.to));
+    .filter((e) => profileIds.includes(e.from) && profileIds.includes(e.to) && e.from !== e.to);
 
   const internalServices = profileIds.filter((id) => !placed.has(id));
-
   const isWorkerRole = (pid: string): boolean => nodeById.get(pid)?.role === 'worker';
+
+  // 不动点归拢：若某个非 Worker 内网服务的所有调用方均属于同一站点整体，则归入该站点框内纵向串联
+  const unroutedPool = new Set(internalServices.filter((id) => !isWorkerRole(id)));
+  const ownerOf = new Map<string, SiteGroup>();
+  for (const g of siteGroups) {
+    if (g.shell) ownerOf.set(g.shell, g);
+    for (const m of g.members) ownerOf.set(m.id, g);
+  }
+  let attachedProgress = true;
+  while (attachedProgress) {
+    attachedProgress = false;
+    for (const cand of Array.from(unroutedPool)) {
+      const callers = Array.from(new Set(rawSvcEdges.filter((e) => e.to === cand).map((e) => e.from)));
+      if (callers.length === 0) continue;
+      const firstOwner = ownerOf.get(callers[0]);
+      if (!firstOwner) continue;
+      if (callers.every((c) => ownerOf.get(c) === firstOwner)) {
+        firstOwner.attached.push({ id: cand, calledBy: callers });
+        ownerOf.set(cand, firstOwner);
+        unroutedPool.delete(cand);
+        placed.add(cand);
+        attachedProgress = true;
+      }
+    }
+  }
+
+  const isSimpleSubdomain = (g: SiteGroup): boolean =>
+    g.kind === 'subdomain' && Boolean(g.shell) && g.members.length === 0 && g.attached.length === 0;
+
+  const stackedSites = siteGroups.filter((g) => !isSimpleSubdomain(g));
+  const simpleSubGroups = siteGroups.filter(isSimpleSubdomain);
+
   const subWorkers: GroupedServiceItem[] = simpleSubGroups
     .filter((g) => isWorkerRole(g.shell!))
     .map((g) => ({ id: g.shell!, routeLabel: g.subdomain ? `子域 ${g.subdomain}` : '独立子域' }));
-  const internalWorkers: GroupedServiceItem[] = internalServices
+  const remainingInternal = profileIds.filter((id) => !placed.has(id));
+  const internalWorkers: GroupedServiceItem[] = remainingInternal
     .filter((pid) => isWorkerRole(pid))
     .map((pid) => {
       const sub = nodeById.get(pid)?.subdomain;
-      return { id: pid, routeLabel: sub ? `子域 ${sub}` : '内网 · 不对外' };
+      return { id: pid, routeLabel: sub ? `子域 ${sub}` : '异步任务 · 不对外' };
     });
   const totalWorkerItems = [...subWorkers, ...internalWorkers];
   const splitWorkerBand = totalWorkerItems.length >= 2 || subWorkers.length > 0;
@@ -263,12 +357,72 @@ export function parseTopology(
 
   const workerServices: GroupedServiceItem[] = splitWorkerBand ? totalWorkerItems : [];
 
-  const internalServiceItems: GroupedServiceItem[] = internalServices
+  const internalServiceItems: GroupedServiceItem[] = remainingInternal
     .filter((pid) => !(splitWorkerBand && isWorkerRole(pid)))
     .map((pid) => {
       const sub = nodeById.get(pid)?.subdomain;
-      return { id: pid, routeLabel: sub ? `子域 ${sub}` : '内网 · 不对外' };
+      return { id: pid, routeLabel: sub ? `子域 ${sub}` : '内网 · 跨服务调用' };
     });
+
+  const clusters: ArchitectureCluster[] = [];
+  for (const s of stackedSites) {
+    const ids = [
+      ...(s.shell ? [s.shell] : []),
+      ...s.members.map((m) => m.id),
+      ...s.attached.map((a) => a.id),
+    ];
+    clusters.push({
+      id: `site:${s.id}`,
+      kind: 'composite-site',
+      band: 1,
+      isPublicEntry: true,
+      subdomain: s.subdomain,
+      title: s.title,
+      subtitle: s.subtitle,
+      site: s,
+      items: [],
+      allServiceIds: ids,
+    });
+  }
+  if (subsiteServices.length > 0) {
+    clusters.push({
+      id: 'cluster:subsites',
+      kind: 'subsite-grid',
+      band: 1,
+      isPublicEntry: true,
+      title: `独立子域站点组 · ${subsiteServices.length}`,
+      subtitle: '单服务独占子域',
+      items: subsiteServices,
+      allServiceIds: subsiteServices.map((x) => x.id),
+    });
+  }
+  if (workerServices.length > 0) {
+    clusters.push({
+      id: 'cluster:workers',
+      kind: 'worker-grid',
+      band: clusters.length > 0 ? 2 : 1,
+      isPublicEntry: false,
+      title: `后台 Worker 集群 · ${workerServices.length}`,
+      subtitle: '异步队列与批处理容器',
+      items: workerServices,
+      allServiceIds: workerServices.map((x) => x.id),
+    });
+  }
+  if (internalServiceItems.length > 0) {
+    clusters.push({
+      id: 'cluster:internal',
+      kind: 'internal-grid',
+      band: clusters.length > 0 ? 2 : 1,
+      isPublicEntry: false,
+      title:
+        stackedSites.length > 1
+          ? `公共内网服务 · ${internalServiceItems.length}`
+          : `内网服务 · ${internalServiceItems.length}`,
+      subtitle: '容器网络内部调用',
+      items: internalServiceItems,
+      allServiceIds: internalServiceItems.map((x) => x.id),
+    });
+  }
 
   const prefixEdges = siteGroups.flatMap((g) =>
     g.shell
@@ -342,6 +496,7 @@ export function parseTopology(
     workerServices,
     internalServices,
     internalServiceItems,
+    clusters,
     svcEdges: rawSvcEdges,
     prefixEdges,
     infraEdges,
@@ -354,145 +509,6 @@ export function parseTopology(
     conflictsOf,
     neighborsOf,
   };
-}
-
-/* ── 共用基础控件（纯 rem 尺寸 + 双主题语义 token，适配 80% / 85% / 100% 全站尺度） ── */
-function LaneHead({
-  title,
-  note,
-  rightSlot,
-}: {
-  title: string;
-  note?: string;
-  rightSlot?: React.ReactNode;
-}): JSX.Element {
-  const [head, ...rest] = title.split(' · ');
-  return (
-    <div className="mb-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-      <span className="min-w-0 truncate font-semibold text-foreground" title={title}>
-        {head}
-        {rest.length > 0 ? (
-          <>
-            {' · '}
-            <span className={rest[0].includes('.') ? 'font-mono font-medium text-muted-foreground' : 'font-normal text-muted-foreground'}>
-              {rest.join(' · ')}
-            </span>
-          </>
-        ) : null}
-      </span>
-      <div className="flex items-center gap-2">
-        {note ? <span className="hidden sm:inline">{note}</span> : null}
-        {rightSlot}
-      </div>
-    </div>
-  );
-}
-
-function WeightInput({
-  value,
-  onChange,
-  onCommit,
-  onCancel,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  onCommit: () => void;
-  onCancel: () => void;
-}): JSX.Element {
-  return (
-    <input
-      autoFocus
-      type="number"
-      min={0}
-      max={100}
-      value={value}
-      onClick={(e) => e.stopPropagation()}
-      onMouseDown={(e) => e.stopPropagation()}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={onCommit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') onCommit();
-        if (e.key === 'Escape') onCancel();
-      }}
-      aria-label="实例分流权重"
-      className="h-6 w-14 shrink-0 rounded border border-primary bg-background px-1.5 text-center font-mono text-xs text-foreground outline-none"
-    />
-  );
-}
-
-function ReplicaRow({
-  dotToken,
-  mono,
-  sub,
-  weight,
-  weightPending,
-  onWeightClick,
-  weightInput,
-  actions,
-  danger,
-  boot,
-  ghost,
-  dim,
-}: {
-  dotToken: string;
-  mono: string;
-  sub?: string;
-  weight?: string;
-  weightPending?: boolean;
-  onWeightClick?: () => void;
-  weightInput?: JSX.Element;
-  actions?: JSX.Element;
-  danger?: boolean;
-  boot?: boolean;
-  ghost?: boolean;
-  dim?: boolean;
-}): JSX.Element {
-  return (
-    <div
-      className={`flex min-h-[1.875rem] items-center gap-2 border-t border-[hsl(var(--hairline))] px-3 py-1 text-xs ${
-        danger ? 'bg-bad-soft text-destructive' : ghost ? 'bg-warn-soft text-[hsl(var(--warn-ink))]' : 'bg-[hsl(var(--surface-sunken))]/35'
-      } ${dim ? 'opacity-55' : ''}`}
-    >
-      {boot ? (
-        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
-      ) : (
-        <span
-          className="h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{ background: danger ? 'hsl(var(--bad))' : ghost ? 'hsl(var(--warn))' : tone(dotToken) }}
-        />
-      )}
-      <span className="min-w-0 flex-1 truncate font-mono" title={sub ? `${mono} · ${sub}` : mono}>
-        {mono}
-        {sub ? <span className="ml-1.5 font-sans text-muted-foreground">{sub}</span> : null}
-      </span>
-      {weightInput}
-      {weight !== undefined && !weightInput ? (
-        <button
-          type="button"
-          disabled={!onWeightClick}
-          onClick={(e) => {
-            e.stopPropagation();
-            onWeightClick?.();
-          }}
-          title={
-            weightPending
-              ? '待保存分流权重预览（点击继续调整）'
-              : onWeightClick
-                ? '点击调整分流权重（进变更清单）'
-                : undefined
-          }
-          className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-semibold ${
-            weightPending
-              ? 'border-warn/65 bg-warn-soft text-[hsl(var(--warn-ink))]'
-              : 'border-info/50 bg-info-soft text-info'
-          } ${onWeightClick ? 'cursor-pointer hover:border-primary' : ''}`}
-        >
-          {weight}
-        </button>
-      ) : null}
-      {actions}
-    </div>
-  );
 }
 
 export type FocusRelation = 'none' | 'self' | 'upstream' | 'downstream' | 'dim';
@@ -529,9 +545,1461 @@ export function computeFocusRelation(
   return 'dim';
 }
 
-function ServiceRuntimeCard({
+/* ============================================================================
+ * 2. 全景有向架构图几何与正交圆角总线引擎（零穿卡保证，纯函数可单测）
+ * ============================================================================ */
+export interface LayoutRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+  right: number;
+  bottom: number;
+}
+
+export interface AxisSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** 允许在端点处接触的节点 key（如 'entry'、profileId、'infra:xxx'、'cluster:xxx'、'iso-zone'） */
+  endpoints: string[];
+}
+
+export interface DirectedBusPath {
+  key: string;
+  kind: 'entry' | 'prefix' | 'call' | 'data' | 'iso';
+  d: string;
+  dashed?: boolean;
+  animated?: boolean;
+  markerEnd?: 'arrow-neutral' | 'arrow-call' | 'arrow-ok' | 'arrow-warn';
+  touchNodes: string[];
+  tooltip?: string;
+  segments: AxisSegment[];
+}
+
+export interface BusJunction {
+  x: number;
+  y: number;
+  kind: 'entry' | 'prefix' | 'call' | 'data' | 'iso';
+  touchNodes: string[];
+}
+
+export interface BusPillLabel {
+  key: string;
+  x: number;
+  y: number;
+  text: string;
+  tone: 'neutral' | 'warn' | 'call' | 'ok';
+  touchNodes: string[];
+}
+
+export interface ClusterFrameLayout {
+  id: string;
+  kind: ClusterKind;
+  band: 1 | 2;
+  rect: LayoutRect;
+  title: string;
+  subtitle: string;
+  totalCount: number;
+  collapsible: boolean;
+  collapsed: boolean;
+  collapsedRect?: LayoutRect;
+  allServiceIds: string[];
+  entryLink?: { name: string; url: string };
+}
+
+export interface ServiceCardLayout {
+  pid: string;
+  clusterId: string;
+  rect: LayoutRect;
+  routeTag?: string;
+  routeInferred?: boolean;
+  rowIdx: number;
+  isBottomRowInCluster: boolean;
+}
+
+export interface StoreCardLayout {
+  item: PanelInfraInfo;
+  rect: LayoutRect;
+  referenced: boolean;
+  isMainDb: boolean;
+}
+
+export interface DataFrameLayout {
+  rect: LayoutRect;
+  leftZoneW: number;
+  leftTitle: string;
+  leftNote?: string;
+  projectSharedFallback: boolean;
+  hiddenUnrefCount: number;
+  storeCards: StoreCardLayout[];
+  isoZoneRect: LayoutRect;
+}
+
+export interface DirectedArchitectureLayout {
+  width: number;
+  height: number;
+  entryBox: LayoutRect;
+  clusterFrames: ClusterFrameLayout[];
+  serviceCards: Map<string, ServiceCardLayout>;
+  dataFrame: DataFrameLayout;
+  buses: DirectedBusPath[];
+  junctions: BusJunction[];
+  pills: BusPillLabel[];
+}
+
+function makeRect(x: number, y: number, w: number, h: number): LayoutRect {
+  return { x, y, w, h, cx: x + w / 2, cy: y + h / 2, right: x + w, bottom: y + h };
+}
+
+/** 将正交折线顶点转为圆角 SVG path（M / L / Q），同时生成精确轴对齐线段供零穿卡单测断言 */
+export function buildOrthoPath(
+  pts: Array<[number, number]>,
+  endpoints: string[],
+  cornerRadius = 7,
+): { d: string; segments: AxisSegment[] } {
+  const clean: Array<[number, number]> = [];
+  for (const p of pts) {
+    const prev = clean[clean.length - 1];
+    if (!prev || Math.abs(prev[0] - p[0]) > 0.5 || Math.abs(prev[1] - p[1]) > 0.5) {
+      clean.push([Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
+    }
+  }
+  if (clean.length < 2) return { d: '', segments: [] };
+
+  const segments: AxisSegment[] = [];
+  for (let i = 0; i < clean.length - 1; i += 1) {
+    segments.push({
+      x1: clean[i][0],
+      y1: clean[i][1],
+      x2: clean[i + 1][0],
+      y2: clean[i + 1][1],
+      endpoints,
+    });
+  }
+
+  let d = `M${clean[0][0]} ${clean[0][1]}`;
+  for (let i = 1; i < clean.length - 1; i += 1) {
+    const [px, py] = clean[i - 1];
+    const [cx, cy] = clean[i];
+    const [nx, ny] = clean[i + 1];
+    const dx1 = cx - px;
+    const dy1 = cy - py;
+    const dx2 = nx - cx;
+    const dy2 = ny - cy;
+    const len1 = Math.hypot(dx1, dy1);
+    const len2 = Math.hypot(dx2, dy2);
+    const colinear = Math.abs(dx1 * dy2 - dy1 * dx2) < 0.5;
+    if (colinear || len1 < 2 || len2 < 2) {
+      d += ` L${cx} ${cy}`;
+      continue;
+    }
+    const r = Math.min(cornerRadius, len1 / 2, len2 / 2);
+    const inX = Math.round((cx - (dx1 / len1) * r) * 10) / 10;
+    const inY = Math.round((cy - (dy1 / len1) * r) * 10) / 10;
+    const outX = Math.round((cx + (dx2 / len2) * r) * 10) / 10;
+    const outY = Math.round((cy + (dy2 / len2) * r) * 10) / 10;
+    d += ` L${inX} ${inY} Q${cx} ${cy} ${outX} ${outY}`;
+  }
+  const last = clean[clean.length - 1];
+  d += ` L${last[0]} ${last[1]}`;
+  return { d, segments };
+}
+
+const ARCH_GEO = {
+  outerMarginX: 24, // 左侧预留 24 单位外侧总线走线走廊（x=11 处走跨层汇聚竖干线，绝不碰任何框）
+  outerTop: 14,
+  outerBottom: 16,
+  entryW: 316,
+  entryH: 52,
+  entryGapY: 36,
+  cardW: 244, // 24 字符长服务名（如 imp-worker-product-batch）单行完整可读零截断
+  cardBaseH: 52,
+  replicaRowH: 29,
+  cardGapX: 20, // 双列中间留足 20 单位中央走线巷道（xAlley = frame.cx）
+  cardGapY: 12,
+  tierBusGapY: 32,
+  framePadX: 16,
+  frameHeaderH: 34,
+  framePadB: 14,
+  frameGapX: 22,
+  bandGapY: 36,
+  dataBusGapY: 44,
+  storeCardW: 196,
+  storeCardH: 76,
+  storeGap: 12,
+  isoZoneMinW: 256,
+} as const;
+
+export interface LayoutArchitectureOptions {
+  availWidthUnits?: number;
+  cardExtraRowsOf?: (pid: string) => number;
+  collapsedClusters?: ReadonlySet<string>;
+  expandUnrefInfra?: boolean;
+  hasIsoFlow?: boolean;
+  isoPreview?: boolean;
+  isoExtraHeight?: number;
+  entries?: Array<{ name: string; url: string }>;
+  previewUrl?: string;
+}
+
+function matchEntryForSite(
+  site: SiteGroup | undefined,
+  entries: Array<{ name: string; url: string }>,
+  previewUrl?: string,
+): { name: string; url: string } | undefined {
+  if (!site || entries.length === 0) return undefined;
+  if (site.kind === 'main') {
+    if (previewUrl) {
+      const exact = entries.find((e) => e.url === previewUrl);
+      if (exact) return exact;
+    }
+    return entries[0];
+  }
+  if (site.subdomain) {
+    const needle = site.subdomain.toLowerCase();
+    return entries.find((e) => {
+      try {
+        const h = new URL(e.url).hostname.toLowerCase();
+        return h.startsWith(`${needle}.`) || h.startsWith(`${needle}-`);
+      } catch {
+        return e.url.toLowerCase().includes(needle);
+      }
+    });
+  }
+  return undefined;
+}
+
+export function layoutDirectedArchitecture(
+  topo: ParsedTopology,
+  options: LayoutArchitectureOptions = {},
+): DirectedArchitectureLayout {
+  const G = ARCH_GEO;
+  const extraRowsOf = options.cardExtraRowsOf ?? (() => 0);
+  const collapsedSet = options.collapsedClusters ?? new Set<string>();
+  const expandUnref = Boolean(options.expandUnrefInfra);
+  const hasIsoFlow = Boolean(options.hasIsoFlow);
+  const isoPreview = Boolean(options.isoPreview);
+  const entries = options.entries ?? [];
+
+  const cardH = (pid: string): number => G.cardBaseH + Math.max(0, extraRowsOf(pid)) * G.replicaRowH;
+
+  // 第一步：先在局部坐标系 (0,0) 计算每个集群框的内部卡片摆放与框宽高
+  interface PreparedCluster {
+    cluster: ArchitectureCluster;
+    w: number;
+    h: number;
+    collapsible: boolean;
+    collapsed: boolean;
+    entryLocalX: number;
+    entryTargetId: string;
+    entryLandsOnShell: boolean;
+    localCards: Array<{
+      pid: string;
+      lx: number;
+      ly: number;
+      w: number;
+      h: number;
+      routeTag?: string;
+      routeInferred?: boolean;
+      rowIdx: number;
+      isBottomRow: boolean;
+    }>;
+    prefixSpec?: {
+      shellId: string;
+      rows: Array<Array<{ pid: string; prefixes: string[]; viaConvention: boolean }>>;
+    };
+    attachSpec?: Array<{ pid: string; calledBy: string[] }>;
+  }
+
+  const prepareCluster = (c: ArchitectureCluster): PreparedCluster => {
+    const collapsible = c.allServiceIds.length >= 3;
+    const collapsed = collapsible && collapsedSet.has(c.id);
+    if (collapsed) {
+      const w = G.cardW + G.framePadX * 2;
+      const h = G.frameHeaderH + 46 + G.framePadB;
+      return {
+        cluster: c,
+        w,
+        h,
+        collapsible,
+        collapsed: true,
+        entryLocalX: w / 2,
+        entryTargetId: c.id,
+        entryLandsOnShell: false,
+        localCards: [],
+      };
+    }
+
+    if (c.kind === 'composite-site' && c.site) {
+      const s = c.site;
+      const maxCols = Math.max(1, s.members.length >= 2 || s.attached.length >= 2 ? 2 : 1);
+      const innerW = maxCols * G.cardW + (maxCols - 1) * G.cardGapX;
+      const w = innerW + G.framePadX * 2;
+      let cy = G.frameHeaderH;
+      const localCards: PreparedCluster['localCards'] = [];
+      let rowCounter = 0;
+
+      if (s.shell) {
+        const sh = cardH(s.shell);
+        localCards.push({
+          pid: s.shell,
+          lx: (w - G.cardW) / 2,
+          ly: cy,
+          w: G.cardW,
+          h: sh,
+          routeTag: s.kind === 'main' ? (s.shellInferred ? '壳 · 兜底 /' : '壳 · 承接 /') : `子域 ${s.subdomain ?? ''}`,
+          routeInferred: s.shellInferred,
+          rowIdx: rowCounter,
+          isBottomRow: false,
+        });
+        cy += sh;
+        rowCounter += 1;
+      }
+
+      const memberRows: Array<Array<{ pid: string; prefixes: string[]; viaConvention: boolean }>> = [];
+      if (s.members.length > 0) {
+        if (s.shell) cy += G.tierBusGapY;
+        const cols = s.members.length >= 2 ? 2 : 1;
+        for (let i = 0; i < s.members.length; i += cols) {
+          const slice = s.members.slice(i, i + cols);
+          memberRows.push(slice.map((m) => ({ pid: m.id, prefixes: m.prefixes, viaConvention: m.viaConvention })));
+          if (i > 0) cy += 22; // 第二排起预留中央走廊分叉横槽 + 前缀胶囊空间
+          const rowW = slice.length * G.cardW + (slice.length - 1) * G.cardGapX;
+          const startX = (w - rowW) / 2;
+          let rowMaxH = 0;
+          slice.forEach((m, j) => {
+            const mh = cardH(m.id);
+            rowMaxH = Math.max(rowMaxH, mh);
+            const pfx = m.prefixes.slice(0, 2).join(' ') + (m.prefixes.length > 2 ? ` +${m.prefixes.length - 2}` : '');
+            localCards.push({
+              pid: m.id,
+              lx: startX + j * (G.cardW + G.cardGapX),
+              ly: cy,
+              w: G.cardW,
+              h: mh,
+              routeTag: pfx || '/',
+              routeInferred: m.viaConvention,
+              rowIdx: rowCounter,
+              isBottomRow: false,
+            });
+          });
+          cy += rowMaxH;
+          rowCounter += 1;
+        }
+      }
+
+      if (s.attached.length > 0) {
+        if (s.shell || s.members.length > 0) cy += G.tierBusGapY;
+        const cols = s.attached.length >= 2 ? 2 : 1;
+        for (let i = 0; i < s.attached.length; i += cols) {
+          const slice = s.attached.slice(i, i + cols);
+          if (i > 0) cy += G.cardGapY;
+          const rowW = slice.length * G.cardW + (slice.length - 1) * G.cardGapX;
+          const startX = (w - rowW) / 2;
+          let rowMaxH = 0;
+          slice.forEach((a, j) => {
+            const ah = cardH(a.id);
+            rowMaxH = Math.max(rowMaxH, ah);
+            localCards.push({
+              pid: a.id,
+              lx: startX + j * (G.cardW + G.cardGapX),
+              ly: cy,
+              w: G.cardW,
+              h: ah,
+              routeTag: `专属内网 · 由 ${a.calledBy.join('/')} 调用`,
+              rowIdx: rowCounter,
+              isBottomRow: false,
+            });
+          });
+          cy += rowMaxH;
+          rowCounter += 1;
+        }
+      }
+
+      const maxRow = localCards.reduce((mx, c0) => Math.max(mx, c0.rowIdx), 0);
+      for (const lc of localCards) lc.isBottomRow = lc.rowIdx === maxRow;
+
+      const h = cy + G.framePadB;
+      return {
+        cluster: c,
+        w,
+        h,
+        collapsible,
+        collapsed: false,
+        entryLocalX: w / 2,
+        entryTargetId: s.shell ?? c.id,
+        entryLandsOnShell: Boolean(s.shell),
+        localCards,
+        prefixSpec: s.shell && memberRows.length > 0 ? { shellId: s.shell, rows: memberRows } : undefined,
+        attachSpec: s.attached.length > 0 ? s.attached.map((a) => ({ pid: a.id, calledBy: a.calledBy })) : undefined,
+      };
+    }
+
+    // 网格型集群（独立子域组 / 后台 Worker 组 / 公共内网组）
+    // 当同层左侧已有 2 列宽的主站框时，独立子域组若 <= 3 项采用紧凑单列纵排，使总画布宽度锁在 3 列以内（1440 屏 100% 原生清晰度！）
+    const preferSingleColSidecar =
+      c.kind === 'subsite-grid' &&
+      c.items.length <= 3 &&
+      topo.clusters.some((other) => other.kind === 'composite-site' && (other.site?.members.length ?? 0) >= 2);
+    const cols = !preferSingleColSidecar && c.items.length >= 2 ? 2 : 1;
+    const innerW = cols * G.cardW + (cols - 1) * G.cardGapX;
+    const w = innerW + G.framePadX * 2;
+    let cy = G.frameHeaderH;
+    const localCards: PreparedCluster['localCards'] = [];
+    let rowCounter = 0;
+
+    for (let i = 0; i < c.items.length; i += cols) {
+      const slice = c.items.slice(i, i + cols);
+      if (i > 0) cy += G.cardGapY;
+      const rowW = slice.length * G.cardW + (slice.length - 1) * G.cardGapX;
+      const startX = (w - rowW) / 2;
+      let rowMaxH = 0;
+      slice.forEach((item, j) => {
+        const ih = cardH(item.id);
+        rowMaxH = Math.max(rowMaxH, ih);
+        localCards.push({
+          pid: item.id,
+          lx: startX + j * (G.cardW + G.cardGapX),
+          ly: cy,
+          w: G.cardW,
+          h: ih,
+          routeTag: item.routeLabel,
+          routeInferred: item.inferred,
+          rowIdx: rowCounter,
+          isBottomRow: false,
+        });
+      });
+      cy += rowMaxH;
+      rowCounter += 1;
+    }
+    const maxRow = localCards.reduce((mx, c0) => Math.max(mx, c0.rowIdx), 0);
+    for (const lc of localCards) lc.isBottomRow = lc.rowIdx === maxRow;
+
+    return {
+      cluster: c,
+      w,
+      h: cy + G.framePadB,
+      collapsible,
+      collapsed: false,
+      entryLocalX: w / 2,
+      entryTargetId: c.id,
+      entryLandsOnShell: false,
+      localCards,
+    };
+  };
+
+  const prepared = topo.clusters.map(prepareCluster);
+  const band1List = prepared.filter((p) => p.cluster.band === 1);
+  const band2List = prepared.filter((p) => p.cluster.band === 2);
+
+  const availUnits = options.availWidthUnits && options.availWidthUnits > 0 ? options.availWidthUnits : 960;
+  const maxFramesPerRow = availUnits < 820 ? 1 : 2;
+
+  // 将同一层的集群框按可用宽度排成 1 或 2 列（窄分屏自动单列纵排，保持 100% 原生清晰字号，不强缩到 75%）
+  const packRows = (list: PreparedCluster[]): PreparedCluster[][] => {
+    const out: PreparedCluster[][] = [];
+    for (let i = 0; i < list.length; i += maxFramesPerRow) {
+      out.push(list.slice(i, i + maxFramesPerRow));
+    }
+    return out;
+  };
+  const band1Rows = packRows(band1List);
+  const band2Rows = packRows(band2List);
+
+  // 数据底座层尺寸预算（窄分屏下存储区与隔离沙箱上下叠放，宽屏左右并排）
+  const hasExplicitRefs = topo.referencedInfra.length > 0;
+  const projectSharedFallback = !hasExplicitRefs && topo.unreferencedInfra.length > 0;
+  const shownInfra = hasExplicitRefs
+    ? expandUnref
+      ? [...topo.referencedInfra, ...topo.unreferencedInfra]
+      : topo.referencedInfra
+    : projectSharedFallback
+      ? expandUnref
+        ? topo.unreferencedInfra
+        : topo.unreferencedInfra.slice(0, 4)
+      : [];
+  const hiddenUnrefCount = hasExplicitRefs
+    ? topo.unreferencedInfra.length
+    : projectSharedFallback
+      ? Math.max(0, topo.unreferencedInfra.length - 4)
+      : 0;
+
+  const stackDataVertical = availUnits < 820;
+  const storeCols = Math.max(1, Math.min(2, shownInfra.length || 1));
+  const minLeftDataW =
+    shownInfra.length === 0 ? 260 : storeCols * G.storeCardW + (storeCols - 1) * G.storeGap + 32;
+  const minDataFrameW = stackDataVertical
+    ? Math.max(minLeftDataW, G.isoZoneMinW + 32)
+    : minLeftDataW + 16 + G.isoZoneMinW + 32;
+
+  const rowTotalW = (row: PreparedCluster[]): number =>
+    row.reduce((s, p) => s + p.w, 0) + Math.max(0, row.length - 1) * G.frameGapX;
+
+  const desiredEntryW = entries.length > 1 ? 456 : 360;
+  const maxClustersW = Math.max(
+    Math.min(desiredEntryW, availUnits - G.outerMarginX * 2),
+    minDataFrameW,
+    ...band1Rows.map(rowTotalW),
+    ...band2Rows.map(rowTotalW),
+  );
+  const canvasW = maxClustersW + G.outerMarginX * 2;
+  const actualEntryW = Math.min(maxClustersW, desiredEntryW);
+
+  const entryBox = makeRect((canvasW - actualEntryW) / 2, G.outerTop, actualEntryW, G.entryH);
+
+  const clusterFrames: ClusterFrameLayout[] = [];
+  const serviceCards = new Map<string, ServiceCardLayout>();
+  const preparedById = new Map<string, { prep: PreparedCluster; frame: ClusterFrameLayout; bandRowGlobalIdx: number }>();
+
+  let cursorY = entryBox.bottom + (band1Rows.length > 0 ? G.entryGapY : 20);
+  let globalBandRowIdx = 0;
+  const bandRowYBounds: Array<{ top: number; bottom: number; frames: ClusterFrameLayout[] }> = [];
+
+  const placeBandRows = (rows: PreparedCluster[][]) => {
+    rows.forEach((row, rIdx) => {
+      if (rIdx > 0) cursorY += G.bandGapY;
+      const rw = rowTotalW(row);
+      let fx = (canvasW - rw) / 2;
+      const rowHeight = Math.max(...row.map((p) => p.h));
+      const placedInRow: ClusterFrameLayout[] = [];
+
+      for (const p of row) {
+        const rect = makeRect(fx, cursorY, p.w, p.h);
+        const collapsedRect = p.collapsed
+          ? makeRect(fx + G.framePadX, cursorY + G.frameHeaderH, G.cardW, 46)
+          : undefined;
+        const frame: ClusterFrameLayout = {
+          id: p.cluster.id,
+          kind: p.cluster.kind,
+          band: p.cluster.band,
+          rect,
+          title: p.cluster.title,
+          subtitle: p.cluster.subtitle,
+          totalCount: p.cluster.allServiceIds.length,
+          collapsible: p.collapsible,
+          collapsed: p.collapsed,
+          collapsedRect,
+          allServiceIds: p.cluster.allServiceIds,
+          entryLink: matchEntryForSite(p.cluster.site, entries, options.previewUrl),
+        };
+        clusterFrames.push(frame);
+        placedInRow.push(frame);
+        preparedById.set(p.cluster.id, { prep: p, frame, bandRowGlobalIdx: globalBandRowIdx });
+
+        for (const lc of p.localCards) {
+          serviceCards.set(lc.pid, {
+            pid: lc.pid,
+            clusterId: p.cluster.id,
+            rect: makeRect(fx + lc.lx, cursorY + lc.ly, lc.w, lc.h),
+            routeTag: lc.routeTag,
+            routeInferred: lc.routeInferred,
+            rowIdx: lc.rowIdx,
+            isBottomRowInCluster: lc.isBottomRow,
+          });
+        }
+        fx += p.w + G.frameGapX;
+      }
+
+      bandRowYBounds.push({ top: cursorY, bottom: cursorY + rowHeight, frames: placedInRow });
+      cursorY += rowHeight;
+      globalBandRowIdx += 1;
+    });
+  };
+
+  placeBandRows(band1Rows);
+  if (band2Rows.length > 0) {
+    if (band1Rows.length > 0) cursorY += G.bandGapY;
+    placeBandRows(band2Rows);
+  }
+
+  const servicesBottomY = cursorY;
+  const dataFrameTop = servicesBottomY + G.dataBusGapY;
+  const dataFrameW = canvasW - G.outerMarginX * 2;
+  const dataFrameX = G.outerMarginX;
+  const isoW = stackDataVertical ? dataFrameW - 28 : Math.max(G.isoZoneMinW, Math.round(dataFrameW * 0.34));
+  const leftZoneW = stackDataVertical ? dataFrameW - 28 : dataFrameW - isoW - 28;
+
+  const availStoreInnerW = stackDataVertical ? leftZoneW : leftZoneW - 24;
+  const actualStoreCols = Math.max(1, Math.floor((availStoreInnerW + G.storeGap) / (G.storeCardW + G.storeGap)));
+  const storeCards: StoreCardLayout[] = [];
+  const storeStartY = dataFrameTop + 42;
+  let storeBottom = storeStartY + 56;
+
+  if (shownInfra.length > 0) {
+    for (let i = 0; i < shownInfra.length; i += actualStoreCols) {
+      const slice = shownInfra.slice(i, i + actualStoreCols);
+      const rowIdx = Math.floor(i / actualStoreCols);
+      const ry = storeStartY + rowIdx * (G.storeCardH + 14);
+      const rw = slice.length * G.storeCardW + (slice.length - 1) * G.storeGap;
+      const sx = dataFrameX + 14 + Math.max(0, (availStoreInnerW - rw) / 2);
+      slice.forEach((inf, j) => {
+        const rect = makeRect(sx + j * (G.storeCardW + G.storeGap), ry, G.storeCardW, G.storeCardH);
+        storeCards.push({
+          item: inf,
+          rect,
+          referenced: topo.referencedInfra.some((r) => r.id === inf.id),
+          isMainDb: inf.id === topo.mainDbId,
+        });
+        storeBottom = Math.max(storeBottom, rect.bottom);
+      });
+    }
+  }
+
+  const minIsoH = Math.max(92, 82 + (options.isoExtraHeight ?? 0));
+  const isoZoneY = stackDataVertical ? storeBottom + 38 : dataFrameTop + 32;
+  const dataInnerBottom = stackDataVertical
+    ? isoZoneY + minIsoH
+    : Math.max(storeBottom, dataFrameTop + 34 + minIsoH);
+  const dataFrameH = dataInnerBottom - dataFrameTop + 14;
+  const dataFrameRect = makeRect(dataFrameX, dataFrameTop, dataFrameW, dataFrameH);
+  const isoZoneRect = makeRect(
+    stackDataVertical ? dataFrameX + 14 : dataFrameRect.right - isoW - 14,
+    isoZoneY,
+    isoW,
+    stackDataVertical ? minIsoH : dataFrameH - 46,
+  );
+
+  const leftTitle = hasExplicitRefs
+    ? `共享基础设施 · 已引用 ${topo.referencedInfra.length}`
+    : projectSharedFallback
+      ? `共享基础设施 · 项目共享 ${topo.unreferencedInfra.length}`
+      : '共享基础设施';
+
+  const dataFrame: DataFrameLayout = {
+    rect: dataFrameRect,
+    leftZoneW,
+    leftTitle,
+    leftNote: hasExplicitRefs ? '同项目所有分支共用实例' : projectSharedFallback ? '项目公共环境变量共享' : undefined,
+    projectSharedFallback,
+    hiddenUnrefCount,
+    storeCards,
+    isoZoneRect,
+  };
+
+  /* ── 第三步：生成 100% 走通道槽、零穿卡的正交圆角汇聚总线 ── */
+  const buses: DirectedBusPath[] = [];
+  const junctions: BusJunction[] = [];
+  const pills: BusPillLabel[] = [];
+
+  // 3A. 网关入口分发 T 型主干线（仅在首排公网集群上方水平走廊分发）
+  const publicFirstRowFrames = (bandRowYBounds[0]?.frames ?? []).filter((f) => {
+    const p = preparedById.get(f.id);
+    return p?.prep.cluster.isPublicEntry;
+  });
+
+  if (publicFirstRowFrames.length > 0) {
+    const yEntryBus = entryBox.bottom + Math.round(G.entryGapY / 2);
+    const allTouch = [
+      'entry',
+      ...publicFirstRowFrames.flatMap((f) => {
+        const p = preparedById.get(f.id)!;
+        return p.prep.entryLandsOnShell ? [p.prep.entryTargetId] : f.allServiceIds;
+      }),
+    ];
+
+    const dropTargets = publicFirstRowFrames.map((f) => {
+      const p = preparedById.get(f.id)!;
+      if (p.prep.entryLandsOnShell) {
+        const shellCard = serviceCards.get(p.prep.entryTargetId);
+        if (shellCard) {
+          return {
+            x: shellCard.rect.cx,
+            y: shellCard.rect.y,
+            endpoints: ['entry', shellCard.pid],
+            touch: ['entry', shellCard.pid],
+            inferred: Boolean(p.prep.cluster.site?.shellInferred),
+          };
+        }
+      }
+      return {
+        x: f.rect.cx,
+        y: f.rect.y,
+        endpoints: ['entry', f.id],
+        touch: ['entry', ...f.allServiceIds],
+        inferred: false,
+      };
+    });
+
+    // 网关主干竖杆 + 水平分发横梁
+    const xs = [entryBox.cx, ...dropTargets.map((t) => t.x)];
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const stem = buildOrthoPath(
+      [
+        [entryBox.cx, entryBox.bottom],
+        [entryBox.cx, yEntryBus],
+      ],
+      ['entry'],
+    );
+    buses.push({
+      key: 'entry-stem',
+      kind: 'entry',
+      d: stem.d,
+      animated: true,
+      touchNodes: allTouch,
+      tooltip: '公网入口流量分发主干',
+      segments: stem.segments,
+    });
+    if (maxX - minX > 1) {
+      const rail = buildOrthoPath(
+        [
+          [minX, yEntryBus],
+          [maxX, yEntryBus],
+        ],
+        ['entry'],
+      );
+      buses.push({
+        key: 'entry-rail',
+        kind: 'entry',
+        d: rail.d,
+        touchNodes: allTouch,
+        segments: rail.segments,
+      });
+      junctions.push({ x: entryBox.cx, y: yEntryBus, kind: 'entry', touchNodes: allTouch });
+    }
+    dropTargets.forEach((t, idx) => {
+      const drop = buildOrthoPath(
+        [
+          [t.x, yEntryBus],
+          [t.x, t.y],
+        ],
+        t.endpoints,
+      );
+      buses.push({
+        key: `entry-drop-${idx}`,
+        kind: 'entry',
+        d: drop.d,
+        dashed: t.inferred,
+        animated: true,
+        markerEnd: 'arrow-neutral',
+        touchNodes: t.touch,
+        tooltip: '公网域名与路由分发',
+        segments: drop.segments,
+      });
+      if (dropTargets.length > 1) {
+        junctions.push({ x: t.x, y: yEntryBus, kind: 'entry', touchNodes: t.touch });
+      }
+    });
+
+    // 若第二排及以下仍有公网集群（例如窄屏单列纵排或 3+ 公网站点集群），沿左侧 17 单位外走廊接入其顶边走廊
+    for (let rIdx = 1; rIdx < bandRowYBounds.length; rIdx += 1) {
+      const pubFrames = bandRowYBounds[rIdx].frames.filter((f) => preparedById.get(f.id)?.prep.cluster.isPublicEntry);
+      if (pubFrames.length === 0) continue;
+      const rowCorridorY = Math.round((bandRowYBounds[rIdx - 1].bottom + bandRowYBounds[rIdx].top) / 2);
+      const entryOuterX = 17;
+      for (const f of pubFrames) {
+        const p = preparedById.get(f.id)!;
+        const shellCard = p.prep.entryLandsOnShell ? serviceCards.get(p.prep.entryTargetId) : undefined;
+        const tx = shellCard ? shellCard.rect.cx : f.rect.cx;
+        const ty = shellCard ? shellCard.rect.y : f.rect.y;
+        const ep = shellCard ? ['entry', shellCard.pid] : ['entry', f.id];
+        const touch = shellCard ? ['entry', shellCard.pid] : ['entry', ...f.allServiceIds];
+        const sideDrop = buildOrthoPath(
+          [
+            [minX, yEntryBus],
+            [entryOuterX, yEntryBus],
+            [entryOuterX, rowCorridorY],
+            [tx, rowCorridorY],
+            [tx, ty],
+          ],
+          ep,
+        );
+        buses.push({
+          key: `entry-lower-${f.id}`,
+          kind: 'entry',
+          d: sideDrop.d,
+          dashed: Boolean(p.prep.cluster.site?.shellInferred),
+          animated: true,
+          markerEnd: 'arrow-neutral',
+          touchNodes: touch,
+          tooltip: '公网域名与路由分发',
+          segments: sideDrop.segments,
+        });
+      }
+    }
+  }
+
+  // 3B. 各复合业务集群框内：前缀分流树（第一排直落，第二排起走双列中央 20 单位走廊，零穿卡！）+ 专属内网调用线
+  for (const { prep, frame } of preparedById.values()) {
+    if (frame.collapsed) continue;
+
+    if (prep.prefixSpec) {
+      const shellCard = serviceCards.get(prep.prefixSpec.shellId);
+      if (shellCard) {
+        const firstMemberRow = prep.prefixSpec.rows[0] ?? [];
+        const firstRowTop = Math.min(...firstMemberRow.map((m) => serviceCards.get(m.pid)?.rect.y ?? shellCard.rect.bottom + 32));
+        const yPrefixBus = Math.round((shellCard.rect.bottom + firstRowTop) / 2);
+        const allMemberIds = prep.prefixSpec.rows.flatMap((r) => r.map((m) => m.pid));
+
+        const stem = buildOrthoPath(
+          [
+            [shellCard.rect.cx, shellCard.rect.bottom],
+            [shellCard.rect.cx, yPrefixBus],
+          ],
+          [shellCard.pid],
+        );
+        buses.push({
+          key: `pfx-stem-${frame.id}`,
+          kind: 'prefix',
+          d: stem.d,
+          touchNodes: [shellCard.pid, ...allMemberIds],
+          segments: stem.segments,
+        });
+
+        const row0Xs = [
+          shellCard.rect.cx,
+          ...firstMemberRow.map((m) => serviceCards.get(m.pid)!.rect.cx),
+          ...(prep.prefixSpec.rows.length > 1 ? [frame.rect.cx] : []),
+        ];
+        const rMinX = Math.min(...row0Xs);
+        const rMaxX = Math.max(...row0Xs);
+        if (rMaxX - rMinX > 1) {
+          const rail = buildOrthoPath(
+            [
+              [rMinX, yPrefixBus],
+              [rMaxX, yPrefixBus],
+            ],
+            [shellCard.pid],
+          );
+          buses.push({
+            key: `pfx-rail-${frame.id}`,
+            kind: 'prefix',
+            d: rail.d,
+            touchNodes: [shellCard.pid, ...allMemberIds],
+            segments: rail.segments,
+          });
+          junctions.push({ x: shellCard.rect.cx, y: yPrefixBus, kind: 'prefix', touchNodes: [shellCard.pid, ...allMemberIds] });
+        }
+
+        // 第一排前缀服务直落
+        for (const m of firstMemberRow) {
+          const mc = serviceCards.get(m.pid);
+          if (!mc) continue;
+          const drop = buildOrthoPath(
+            [
+              [mc.rect.cx, yPrefixBus],
+              [mc.rect.cx, mc.rect.y],
+            ],
+            [shellCard.pid, m.pid],
+          );
+          buses.push({
+            key: `pfx-${shellCard.pid}-${m.pid}`,
+            kind: 'prefix',
+            d: drop.d,
+            dashed: m.viaConvention,
+            markerEnd: m.viaConvention ? 'arrow-warn' : 'arrow-neutral',
+            touchNodes: [shellCard.pid, m.pid],
+            tooltip: `${shellCard.pid} → ${m.pid}（前缀：${m.prefixes.join('、') || '/'}）`,
+            segments: drop.segments,
+          });
+          const shortPfx = m.prefixes[0] ? (m.prefixes.length > 1 ? `${m.prefixes[0]} +${m.prefixes.length - 1}` : m.prefixes[0]) : '/';
+          pills.push({
+            key: `pill-pfx-${m.pid}`,
+            x: mc.rect.cx,
+            y: mc.rect.y - 8,
+            text: shortPfx.length > 14 ? `${shortPfx.slice(0, 13)}…` : shortPfx,
+            tone: m.viaConvention ? 'warn' : 'neutral',
+            touchNodes: [shellCard.pid, m.pid],
+          });
+        }
+
+        // 第二排及更深排：严格走双列中间 20 单位无卡走廊 frame.rect.cx 下潜，再在目标行上方间隙分叉
+        if (prep.prefixSpec.rows.length > 1) {
+          const alleyX = frame.rect.cx;
+          for (let rIdx = 1; rIdx < prep.prefixSpec.rows.length; rIdx += 1) {
+            const row = prep.prefixSpec.rows[rIdx];
+            const rowTop = Math.min(...row.map((m) => serviceCards.get(m.pid)!.rect.y));
+            const yRowRail = rowTop - 13;
+            for (const m of row) {
+              const mc = serviceCards.get(m.pid)!;
+              const branch = buildOrthoPath(
+                [
+                  [alleyX, yPrefixBus],
+                  [alleyX, yRowRail],
+                  [mc.rect.cx, yRowRail],
+                  [mc.rect.cx, mc.rect.y],
+                ],
+                [shellCard.pid, m.pid],
+              );
+              buses.push({
+                key: `pfx-${shellCard.pid}-${m.pid}`,
+                kind: 'prefix',
+                d: branch.d,
+                dashed: m.viaConvention,
+                markerEnd: m.viaConvention ? 'arrow-warn' : 'arrow-neutral',
+                touchNodes: [shellCard.pid, m.pid],
+                tooltip: `${shellCard.pid} → ${m.pid}（前缀：${m.prefixes.join('、') || '/'}）`,
+                segments: branch.segments,
+              });
+              const shortPfx = m.prefixes[0] ? (m.prefixes.length > 1 ? `${m.prefixes[0]} +${m.prefixes.length - 1}` : m.prefixes[0]) : '/';
+              pills.push({
+                key: `pill-pfx-${m.pid}`,
+                x: mc.rect.cx,
+                y: mc.rect.y - 7,
+                text: shortPfx.length > 14 ? `${shortPfx.slice(0, 13)}…` : shortPfx,
+                tone: m.viaConvention ? 'warn' : 'neutral',
+                touchNodes: [shellCard.pid, m.pid],
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // 框内专属内网服务调用线（如 api -> design-opendesign、llmgw-web -> llmgw）
+    if (prep.attachSpec && prep.attachSpec.length > 0) {
+      const firstAttachTop = Math.min(...prep.attachSpec.map((a) => serviceCards.get(a.pid)!.rect.y));
+      const cardsAbove = Array.from(serviceCards.values()).filter(
+        (sc) => sc.clusterId === frame.id && sc.rect.bottom <= firstAttachTop - 10,
+      );
+      const maxAboveRow = cardsAbove.reduce((mx, sc) => Math.max(mx, sc.rowIdx), -1);
+      const prevBottom = cardsAbove.reduce((mx, sc) => Math.max(mx, sc.rect.bottom), frame.rect.y + G.frameHeaderH);
+      const yAttachRail = Math.round((prevBottom + firstAttachTop) / 2);
+
+      for (const att of prep.attachSpec) {
+        const targetCard = serviceCards.get(att.pid);
+        if (!targetCard) continue;
+        for (const callerId of att.calledBy) {
+          const callerCard = serviceCards.get(callerId);
+          if (!callerCard) continue;
+          const isDirectAboveRow = callerCard.rowIdx === maxAboveRow;
+          // 若调用方不在紧邻上一排（中间隔着别的排），先下潜 6 单位进本行间隙，再贴框右侧 7 单位无卡内走廊下潜到 yAttachRail
+          const gutterX = frame.rect.right - 7;
+          const pts: Array<[number, number]> = isDirectAboveRow
+            ? [
+                [callerCard.rect.cx, callerCard.rect.bottom],
+                [callerCard.rect.cx, yAttachRail],
+                [targetCard.rect.cx, yAttachRail],
+                [targetCard.rect.cx, targetCard.rect.y],
+              ]
+            : [
+                [callerCard.rect.cx, callerCard.rect.bottom],
+                [callerCard.rect.cx, callerCard.rect.bottom + 6],
+                [gutterX, callerCard.rect.bottom + 6],
+                [gutterX, yAttachRail],
+                [targetCard.rect.cx, yAttachRail],
+                [targetCard.rect.cx, targetCard.rect.y],
+              ];
+          const p = buildOrthoPath(pts, [callerId, att.pid]);
+          buses.push({
+            key: `intra-call-${callerId}-${att.pid}`,
+            kind: 'call',
+            d: p.d,
+            markerEnd: 'arrow-call',
+            touchNodes: [callerId, att.pid],
+            tooltip: `内部服务调用：${callerId} → ${att.pid}`,
+            segments: p.segments,
+          });
+        }
+      }
+    }
+  }
+
+  // 3C. 跨集群服务调用线（如主站 api -> 共享内网 llmgw-serve）：走框内侧边无卡走廊 + 层间水平通道槽
+  const clusterOfService = new Map<string, ClusterFrameLayout>();
+  for (const cf of clusterFrames) {
+    for (const sid of cf.allServiceIds) clusterOfService.set(sid, cf);
+  }
+  const seenClusterCallPairs = new Set<string>();
+  for (const se of topo.svcEdges) {
+    const cFrom = clusterOfService.get(se.from);
+    const cTo = clusterOfService.get(se.to);
+    if (!cFrom || !cTo || cFrom.id === cTo.id) continue;
+
+    const fromMeta = preparedById.get(cFrom.id)!;
+    const toMeta = preparedById.get(cTo.id)!;
+    const pairKey = cFrom.collapsed || cTo.collapsed ? `${cFrom.id}->${cTo.id}` : `${se.from}->${se.to}`;
+    if (seenClusterCallPairs.has(pairKey)) continue;
+    seenClusterCallPairs.add(pairKey);
+
+    const fromCard = serviceCards.get(se.from);
+    const toCard = serviceCards.get(se.to);
+
+    // 确定源行下方走廊与目标行上方走廊；若跨越中间行（rowDiff > 1），走画布右侧 11 单位无框外走廊绕过中间行！
+    const fromRowIdx = fromMeta.bandRowGlobalIdx;
+    const toRowIdx = toMeta.bandRowGlobalIdx;
+    const exitCorridorY =
+      bandRowYBounds[fromRowIdx] && bandRowYBounds[fromRowIdx + 1]
+        ? Math.round((bandRowYBounds[fromRowIdx].bottom + bandRowYBounds[fromRowIdx + 1].top) / 2)
+        : cFrom.rect.bottom + 12;
+    const enterCorridorY =
+      toRowIdx > 0 && bandRowYBounds[toRowIdx - 1]
+        ? Math.round((bandRowYBounds[toRowIdx - 1].bottom + bandRowYBounds[toRowIdx].top) / 2)
+        : exitCorridorY;
+
+    const exitPts: Array<[number, number]> = (() => {
+      if (!fromCard || cFrom.collapsed) {
+        return [
+          [cFrom.rect.cx, cFrom.rect.bottom],
+          [cFrom.rect.cx, exitCorridorY],
+        ];
+      }
+      if (fromCard.isBottomRowInCluster) {
+        return [
+          [fromCard.rect.cx, fromCard.rect.bottom],
+          [fromCard.rect.cx, exitCorridorY],
+        ];
+      }
+      const gx = cFrom.rect.right - 6;
+      return [
+        [fromCard.rect.cx, fromCard.rect.bottom],
+        [fromCard.rect.cx, fromCard.rect.bottom + 6],
+        [gx, fromCard.rect.bottom + 6],
+        [gx, exitCorridorY],
+      ];
+    })();
+
+    const bridgePts: Array<[number, number]> =
+      Math.abs(exitCorridorY - enterCorridorY) > 2
+        ? [
+            [canvasW - 11, exitCorridorY],
+            [canvasW - 11, enterCorridorY],
+          ]
+        : [];
+
+    const enterPts: Array<[number, number]> = (() => {
+      if (!toCard || cTo.collapsed) {
+        return [
+          [cTo.rect.cx, enterCorridorY],
+          [cTo.rect.cx, cTo.rect.y],
+        ];
+      }
+      if (toRowIdx > fromRowIdx && toCard.rowIdx === 0) {
+        return [
+          [toCard.rect.cx, enterCorridorY],
+          [toCard.rect.cx, toCard.rect.y],
+        ];
+      }
+      const gx = cTo.rect.x + 6;
+      return [
+        [gx, enterCorridorY],
+        [gx, toCard.rect.y - 6],
+        [toCard.rect.cx, toCard.rect.y - 6],
+        [toCard.rect.cx, toCard.rect.y],
+      ];
+    })();
+
+    const endpoints = [
+      fromCard && !cFrom.collapsed ? se.from : cFrom.id,
+      toCard && !cTo.collapsed ? se.to : cTo.id,
+      ...(cFrom.collapsedRect ? [`collapsed:${cFrom.id}`] : []),
+      ...(cTo.collapsedRect ? [`collapsed:${cTo.id}`] : []),
+    ];
+    const cp = buildOrthoPath([...exitPts, ...bridgePts, ...enterPts], endpoints);
+    buses.push({
+      key: `cross-call-${pairKey}`,
+      kind: 'call',
+      d: cp.d,
+      markerEnd: 'arrow-call',
+      touchNodes: [se.from, se.to],
+      tooltip: `${se.from} → ${se.to}${se.envKeys.length ? `（${se.envKeys.join('、')}）` : ''}`,
+      segments: cp.segments,
+    });
+  }
+
+  // 3D. 底部数据底座汇聚总线（各集群汇聚为一根数据主干 -> 落入共享存储区，隔离态分流出一根动态隔离主干 -> 落入隔离沙箱！）
+  const yDataBus = servicesBottomY + 18;
+  const lastRowIdx = bandRowYBounds.length - 1;
+
+  // 哪些集群需要向数据汇聚总线投递读写连接
+  const dbAccessingClusters = clusterFrames.filter((cf) => {
+    if (hasExplicitRefs) {
+      return topo.infraEdges.some((ie) => cf.allServiceIds.includes(ie.from));
+    }
+    if (projectSharedFallback) {
+      return cf.allServiceIds.some((pid) => topo.nodeById.get(pid)?.role !== 'web' || clusterFrames.length === 1);
+    }
+    return false;
+  });
+
+  if (dbAccessingClusters.length > 0 && (storeCards.length > 0 || hasIsoFlow)) {
+    const allDbServiceTouch = hasExplicitRefs
+      ? Array.from(new Set(topo.infraEdges.map((e) => e.from)))
+      : dbAccessingClusters.flatMap((c) => c.allServiceIds);
+    const allInfraTouch = [
+      ...allDbServiceTouch,
+      ...storeCards.filter((s) => s.referenced || projectSharedFallback).map((s) => `infra:${s.item.id}`),
+    ];
+
+    const feederXPoints: number[] = [];
+    const outerLeftSpineX = 11; // 位于 outerMarginX (24) 左侧的纯净无框纵向走线槽
+
+    for (const cf of dbAccessingClusters) {
+      const meta = preparedById.get(cf.id)!;
+      const clusterDbServices = hasExplicitRefs
+        ? cf.allServiceIds.filter((pid) => topo.infraEdges.some((e) => e.from === pid))
+        : cf.allServiceIds;
+
+      if (meta.bandRowGlobalIdx === lastRowIdx) {
+        // 最底排集群：直接从框底中心垂直落入数据汇聚总线（20 单位纯空白通道）
+        const fp = buildOrthoPath(
+          [
+            [cf.rect.cx, cf.rect.bottom],
+            [cf.rect.cx, yDataBus],
+          ],
+          [cf.id],
+        );
+        buses.push({
+          key: `data-feeder-${cf.id}`,
+          kind: 'data',
+          d: fp.d,
+          dashed: projectSharedFallback,
+          touchNodes: clusterDbServices,
+          tooltip: `${cf.title} → 数据访问汇聚总线`,
+          segments: fp.segments,
+        });
+        feederXPoints.push(cf.rect.cx);
+        junctions.push({ x: cf.rect.cx, y: yDataBus, kind: 'data', touchNodes: clusterDbServices });
+      } else {
+        // 上排集群（下方还有 Band 2 集群）：落入层间水平空槽后走画布左侧 11 单位外走廊直达 yDataBus，绝不穿越 Band 2！
+        const interY = Math.round(
+          (bandRowYBounds[meta.bandRowGlobalIdx].bottom + bandRowYBounds[meta.bandRowGlobalIdx + 1].top) / 2,
+        );
+        const fp = buildOrthoPath(
+          [
+            [cf.rect.cx, cf.rect.bottom],
+            [cf.rect.cx, interY],
+            [outerLeftSpineX, interY],
+            [outerLeftSpineX, yDataBus],
+          ],
+          [cf.id],
+        );
+        buses.push({
+          key: `data-feeder-${cf.id}`,
+          kind: 'data',
+          d: fp.d,
+          dashed: projectSharedFallback,
+          touchNodes: clusterDbServices,
+          tooltip: `${cf.title} → 数据访问汇聚总线`,
+          segments: fp.segments,
+        });
+        feederXPoints.push(outerLeftSpineX);
+        junctions.push({ x: outerLeftSpineX, y: yDataBus, kind: 'data', touchNodes: clusterDbServices });
+      }
+    }
+
+    const activeRow0Stores = storeCards.filter(
+      (sc) => sc.rect.y === storeStartY && (sc.referenced || projectSharedFallback),
+    );
+    const storeTrunkX =
+      activeRow0Stores.length > 0
+        ? Math.round(
+            (activeRow0Stores[0].rect.cx + activeRow0Stores[activeRow0Stores.length - 1].rect.cx) / 2,
+          )
+        : dataFrameRect.x + Math.round(leftZoneW / 2);
+
+    const isoTargetX = stackDataVertical ? dataFrameRect.right - 7 : isoZoneRect.cx;
+    const railXPoints = [...feederXPoints];
+    if (activeRow0Stores.length > 0) railXPoints.push(storeTrunkX);
+    if (hasIsoFlow) railXPoints.push(isoTargetX);
+
+    const busMinX = Math.min(...railXPoints);
+    const busMaxX = Math.max(...railXPoints);
+    if (busMaxX - busMinX > 1) {
+      const mainBus = buildOrthoPath(
+        [
+          [busMinX, yDataBus],
+          [busMaxX, yDataBus],
+        ],
+        [],
+      );
+      buses.push({
+        key: 'data-main-rail',
+        kind: 'data',
+        d: mainBus.d,
+        dashed: projectSharedFallback,
+        touchNodes: allInfraTouch,
+        tooltip: '数据层读写汇聚总线',
+        segments: mainBus.segments,
+      });
+    }
+
+    // 从数据汇聚主干穿入共享基础设施区（在存储框标题下方 yStoreRail 分发给各存储卡，不压左上标题字）
+    if (activeRow0Stores.length > 0) {
+      const yStoreRail = dataFrameTop + 32;
+      const storeInlet = buildOrthoPath(
+        [
+          [storeTrunkX, yDataBus],
+          [storeTrunkX, yStoreRail],
+        ],
+        [],
+      );
+      buses.push({
+        key: 'data-store-inlet',
+        kind: 'data',
+        d: storeInlet.d,
+        dashed: projectSharedFallback,
+        touchNodes: allInfraTouch,
+        segments: storeInlet.segments,
+      });
+      junctions.push({ x: storeTrunkX, y: yDataBus, kind: 'data', touchNodes: allInfraTouch });
+
+      const sMinX = Math.min(storeTrunkX, ...activeRow0Stores.map((s) => s.rect.cx));
+      const sMaxX = Math.max(storeTrunkX, ...activeRow0Stores.map((s) => s.rect.cx));
+      if (sMaxX - sMinX > 1) {
+        const sRail = buildOrthoPath(
+          [
+            [sMinX, yStoreRail],
+            [sMaxX, yStoreRail],
+          ],
+          [],
+        );
+        buses.push({
+          key: 'data-store-rail',
+          kind: 'data',
+          d: sRail.d,
+          dashed: projectSharedFallback,
+          touchNodes: allInfraTouch,
+          segments: sRail.segments,
+        });
+      }
+
+      for (const sc of activeRow0Stores) {
+        const callers = topo.infraUsedBy.get(sc.item.id) ?? allDbServiceTouch;
+        const touch = [`infra:${sc.item.id}`, ...callers];
+        const drop = buildOrthoPath(
+          [
+            [sc.rect.cx, yStoreRail],
+            [sc.rect.cx, sc.rect.y],
+          ],
+          [`infra:${sc.item.id}`],
+        );
+        buses.push({
+          key: `data-drop-${sc.item.id}`,
+          kind: 'data',
+          d: drop.d,
+          dashed: projectSharedFallback,
+          markerEnd: 'arrow-call',
+          touchNodes: touch,
+          tooltip:
+            topo.infraUsedBy.get(sc.item.id)?.length
+              ? `被 ${topo.infraUsedBy.get(sc.item.id)!.join('、')} 读写`
+              : `${sc.item.name || sc.item.id}（项目共享存储）`,
+          segments: drop.segments,
+        });
+      }
+
+      pills.push({
+        key: 'pill-data-converge',
+        x: storeTrunkX,
+        y: yDataBus,
+        text: hasExplicitRefs
+          ? `${allDbServiceTouch.length} 服务汇聚读写`
+          : '项目公共变量共享连接',
+        tone: 'call',
+        touchNodes: allInfraTouch,
+      });
+    }
+
+    // 隔离态 / 隔离草稿预览态：独立醒目的动态流向总线直指「统一战线数据库隔离」沙箱！
+    if (hasIsoFlow) {
+      const isoPts: Array<[number, number]> = stackDataVertical
+        ? [
+            [isoTargetX, yDataBus],
+            [isoTargetX, isoZoneRect.y - 6],
+            [isoZoneRect.cx, isoZoneRect.y - 6],
+            [isoZoneRect.cx, isoZoneRect.y],
+          ]
+        : [
+            [isoZoneRect.cx, yDataBus],
+            [isoZoneRect.cx, isoZoneRect.y],
+          ];
+      const isoDrop = buildOrthoPath(isoPts, ['iso-zone']);
+      buses.push({
+        key: 'iso-split-trunk',
+        kind: 'iso',
+        d: isoDrop.d,
+        dashed: isoPreview,
+        animated: true,
+        markerEnd: isoPreview ? 'arrow-warn' : 'arrow-ok',
+        touchNodes: allDbServiceTouch,
+        tooltip: isoPreview
+          ? '待保存预览：保存后实验副本写流量将分流至独立克隆隔离库'
+          : '统一战线已生效：实验副本写流量已定向至右侧独立隔离库',
+        segments: isoDrop.segments,
+      });
+      pills.push({
+        key: 'pill-iso-flow',
+        x: stackDataVertical ? isoZoneRect.cx : isoZoneRect.cx,
+        y: stackDataVertical ? isoZoneRect.y - 6 : yDataBus,
+        text: isoPreview ? '副本写流 · 待切隔离库' : '副本写流 · 已切隔离库',
+        tone: isoPreview ? 'warn' : 'ok',
+        touchNodes: allDbServiceTouch,
+      });
+    }
+  }
+
+  const totalHeight = dataFrameRect.bottom + G.outerBottom;
+
+  return {
+    width: canvasW,
+    height: totalHeight,
+    entryBox,
+    clusterFrames,
+    serviceCards,
+    dataFrame,
+    buses,
+    junctions,
+    pills,
+  };
+}
+
+/* ============================================================================
+ * 3. 画布节点与控件组件（纯 rem + 语义 token，无 >3px 字面量）
+ * ============================================================================ */
+function useMeasuredBox(): {
+  ref: (node: HTMLDivElement | null) => void;
+  node: HTMLDivElement | null;
+  width: number;
+  height: number;
+  rootRemPx: number;
+} {
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0, rootRemPx: 13.6 });
+
+  useEffect(() => {
+    if (!node) return undefined;
+    const readRootRem = () => {
+      if (typeof window === 'undefined') return 13.6;
+      const v = parseFloat(window.getComputedStyle(document.documentElement).fontSize);
+      return Number.isFinite(v) && v > 0 ? v : 13.6;
+    };
+    const update = () => {
+      const nextW = node.clientWidth;
+      const nextH = node.clientHeight;
+      const nextRem = readRootRem();
+      setSize((prev) =>
+        prev.width === nextW && prev.height === nextH && Math.abs(prev.rootRemPx - nextRem) < 0.05
+          ? prev
+          : { width: nextW, height: nextH, rootRemPx: nextRem },
+      );
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(update);
+    ro.observe(node);
+    ro.observe(document.documentElement);
+    return () => ro.disconnect();
+  }, [node]);
+
+  return { ref: setNode, node, width: size.width, height: size.height, rootRemPx: size.rootRemPx };
+}
+
+function WeightInput({
+  value,
+  onChange,
+  onCommit,
+  onCancel,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onCommit: () => void;
+  onCancel: () => void;
+}): JSX.Element {
+  return (
+    <input
+      autoFocus
+      type="number"
+      min={0}
+      max={100}
+      value={value}
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onCommit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onCommit();
+        if (e.key === 'Escape') onCancel();
+      }}
+      aria-label="实例分流权重"
+      className="h-5 w-12 shrink-0 rounded border border-primary bg-background px-1 text-center font-mono text-xs text-foreground outline-none"
+    />
+  );
+}
+
+function ReplicaRow({
+  dotToken,
+  mono,
+  sub,
+  weight,
+  weightPending,
+  onWeightClick,
+  weightInput,
+  actions,
+  danger,
+  boot,
+  ghost,
+  dim,
+}: {
+  dotToken: string;
+  mono: string;
+  sub?: string;
+  weight?: string;
+  weightPending?: boolean;
+  onWeightClick?: () => void;
+  weightInput?: JSX.Element;
+  actions?: JSX.Element;
+  danger?: boolean;
+  boot?: boolean;
+  ghost?: boolean;
+  dim?: boolean;
+}): JSX.Element {
+  return (
+    <div
+      className={`flex h-[1.8125rem] items-center gap-1.5 border-t border-[hsl(var(--hairline))] px-2.5 text-xs ${
+        danger ? 'bg-bad-soft text-destructive' : ghost ? 'bg-warn-soft text-[hsl(var(--warn-ink))]' : 'bg-[hsl(var(--surface-sunken))]/40'
+      } ${dim ? 'opacity-55' : ''}`}
+    >
+      {boot ? (
+        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
+      ) : (
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{ background: danger ? 'hsl(var(--bad))' : ghost ? 'hsl(var(--warn))' : tone(dotToken) }}
+        />
+      )}
+      <span className="min-w-0 flex-1 truncate font-mono text-xs" title={sub ? `${mono} · ${sub}` : mono}>
+        {mono}
+        {sub ? <span className="ml-1 font-sans text-muted-foreground">{sub}</span> : null}
+      </span>
+      {weightInput}
+      {weight !== undefined && !weightInput ? (
+        <button
+          type="button"
+          disabled={!onWeightClick}
+          onClick={(e) => {
+            e.stopPropagation();
+            onWeightClick?.();
+          }}
+          title={
+            weightPending
+              ? '待保存分流权重预览（点击继续调整）'
+              : onWeightClick
+                ? '点击调整分流权重（进变更清单）'
+                : undefined
+          }
+          className={`shrink-0 rounded border px-1.5 py-0 font-mono text-xs font-semibold leading-5 ${
+            weightPending
+              ? 'border-warn/65 bg-warn-soft text-[hsl(var(--warn-ink))]'
+              : 'border-info/50 bg-info-soft text-info'
+          } ${onWeightClick ? 'cursor-pointer hover:border-primary' : ''}`}
+        >
+          {weight}
+        </button>
+      ) : null}
+      {actions}
+    </div>
+  );
+}
+
+function ServiceCanvasNode({
   pid,
   node,
+  rect,
   hostPort,
   serviceStatus,
   rs,
@@ -552,6 +2020,7 @@ function ServiceRuntimeCard({
 }: {
   pid: string;
   node: GraphNodeView | undefined;
+  rect?: LayoutRect;
   hostPort?: number;
   serviceStatus?: string;
   rs: ProfileReplicaSetView | undefined;
@@ -624,26 +2093,26 @@ function ServiceRuntimeCard({
         : relation === 'downstream'
           ? 'hsl(var(--ok))'
           : hasBadMember
-            ? 'hsl(var(--bad) / 0.72)'
+            ? 'hsl(var(--bad) / 0.78)'
             : conflicts.length > 0 || draftAdds.length > 0
-              ? 'hsl(var(--warn) / 0.72)'
+              ? 'hsl(var(--warn) / 0.75)'
               : members.length > 0
-                ? 'hsl(var(--info) / 0.55)'
-                : 'hsl(var(--hairline))';
+                ? 'hsl(var(--info) / 0.65)'
+                : 'hsl(var(--hairline-strong))';
 
   const statusText =
     serviceStatus === 'error'
-      ? '主实例异常'
+      ? '异常'
       : rs?.primaryReachable === false
-        ? '主实例不可达'
+        ? '不可达'
         : primaryStarting
-          ? '主实例启动中'
+          ? '启动中'
           : primaryStopped
-            ? '主实例已停止'
+            ? '已停止'
             : members.some((m) => m.status === 'provisioning')
-              ? '副本创建中'
+              ? '扩容中'
               : members.length > 0
-                ? '按权重分流'
+                ? '分流中'
                 : '单实例';
 
   const portText = hostPort ? `:${hostPort}` : node?.containerPort ? `:${node.containerPort}` : '';
@@ -653,17 +2122,26 @@ function ServiceRuntimeCard({
       data-service-card={pid}
       onClick={onSelect}
       style={{
-        opacity: relation === 'dim' ? 0.38 : 1,
+        ...(rect
+          ? {
+              position: 'absolute',
+              left: toRem(rect.x),
+              top: toRem(rect.y),
+              width: toRem(rect.w),
+              minHeight: toRem(rect.h),
+            }
+          : undefined),
+        opacity: relation === 'dim' ? 0.32 : 1,
         borderColor,
         borderStyle: routeInferred ? 'dashed' : 'solid',
-        boxShadow: relation === 'self' ? '0 0 0 2px hsl(var(--primary) / 0.22)' : 'var(--shadow-chip)',
+        boxShadow: relation === 'self' ? '0 0 0 2px hsl(var(--primary) / 0.25)' : 'var(--shadow-chip)',
       }}
-      className="relative flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-[0.75rem] border-[1.5px] bg-background text-xs transition-[opacity,border-color,box-shadow] duration-150"
+      className="group flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-[0.6875rem] border-[1.5px] bg-background text-xs transition-[opacity,border-color,box-shadow] duration-150"
     >
-      <div className="flex flex-col gap-1.5 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex h-[3.25rem] flex-col justify-center gap-1 px-2.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <span
-            className={`inline-flex h-[1.5rem] min-w-[2.125rem] shrink-0 items-center justify-center rounded-[0.375rem] px-1.5 text-xs font-extrabold tracking-wide ${
+            className={`inline-flex h-[1.25rem] min-w-[1.875rem] shrink-0 items-center justify-center rounded-[0.3125rem] px-1 text-xs font-extrabold tracking-wide ${
               roleInferred ? 'border border-dashed' : ''
             }`}
             style={{
@@ -678,38 +2156,20 @@ function ServiceRuntimeCard({
             {ROLE_BADGE[role]}
           </span>
 
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span className="truncate text-sm font-bold leading-tight text-foreground" title={node?.name || pid}>
-              {node?.name || pid}
-            </span>
-            {members.length > 0 ? (
-              <span
-                className="inline-flex h-[1.125rem] shrink-0 items-center rounded-full bg-info-soft px-1.5 font-mono text-xs font-bold text-info"
-                title={`1 主实例 + ${members.length} 副本`}
-              >
-                x{1 + members.length}
-              </span>
-            ) : null}
-            {conflicts.length > 0 ? (
-              <span
-                className="inline-flex h-[1.125rem] shrink-0 items-center rounded-full border border-warn/60 bg-warn-soft px-1.5 text-xs font-semibold text-[hsl(var(--warn-ink))]"
-                title={`前缀冲突：${conflicts.join('、')}`}
-              >
-                冲突
-              </span>
-            ) : null}
-            {relation === 'upstream' ? (
-              <span className="inline-flex h-[1.125rem] shrink-0 items-center rounded-full border border-warn/60 bg-warn-soft px-1.5 text-xs font-semibold text-[hsl(var(--warn-ink))]">
-                上游
-              </span>
-            ) : relation === 'downstream' ? (
-              <span className="inline-flex h-[1.125rem] shrink-0 items-center rounded-full border border-ok/55 bg-ok-soft px-1.5 text-xs font-semibold text-[hsl(var(--ok-ink))]">
-                下游
-              </span>
-            ) : null}
-          </div>
+          <span className="min-w-0 flex-1 truncate text-xs font-bold leading-tight text-foreground" title={node?.name || pid}>
+            {node?.name || pid}
+          </span>
 
-          {/* 右侧操作区：纯图标按钮严格保持 28x28 + 16x16 图标 = 57.1% >= 55% */}
+          {members.length > 0 ? (
+            <span
+              className="inline-flex h-4 shrink-0 items-center rounded-full bg-info-soft px-1.5 font-mono text-xs font-bold text-info"
+              title={`1 主实例 + ${members.length} 副本`}
+            >
+              x{1 + members.length}
+            </span>
+          ) : null}
+
+          {/* 紧凑操作区：单实例保持清爽低噪，纯图标按钮 24x24 + 14x14 = 58.3% >= 55% */}
           <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
             {canAdd ? (
               <button
@@ -719,10 +2179,9 @@ function ServiceRuntimeCard({
                 disabled={!hasCurrent}
                 title={hasCurrent ? '新增当前版本副本（进变更清单）' : '缺少当前版本可复用镜像快照'}
                 onClick={() => onAction(`${pid} · 新增当前版本副本`, [{ kind: 'add-replica', profileId: pid }])}
-                className="inline-flex h-7 items-center justify-center gap-0.5 rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-2 text-xs font-semibold text-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
+                className="inline-flex h-6 w-6 items-center justify-center rounded border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] text-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-35"
               >
-                <Plus className="h-3.5 w-3.5 shrink-0" />
-                <span>副本</span>
+                <Plus className="h-3.5 w-3.5" />
               </button>
             ) : null}
             {canAdd && hasHistorical ? (
@@ -731,35 +2190,37 @@ function ServiceRuntimeCard({
                 aria-label={`为 ${pid} 选择历史版本副本`}
                 title="选择历史快照版本起副本"
                 onClick={onPickHistory}
-                className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+                className={`inline-flex h-6 w-6 items-center justify-center rounded border transition-colors ${
                   picking
                     ? 'border-primary bg-primary text-primary-foreground'
-                    : 'border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:text-foreground'
+                    : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <ChevronDown className="h-4 w-4" />
+                <ChevronDown className="h-3.5 w-3.5" />
               </button>
             ) : null}
-            <button
-              type="button"
-              aria-label={`${pid} 分流实测`}
-              title="发 20 次真实探针验证分流落点"
-              onClick={onRunProbe}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground transition-colors hover:border-info hover:text-info"
-            >
-              <RefreshCw className="h-4 w-4" />
-            </button>
+            {members.length > 0 || relation === 'self' ? (
+              <button
+                type="button"
+                aria-label={`${pid} 分流实测`}
+                title="发 20 次真实探针验证分流落点"
+                onClick={onRunProbe}
+                className="inline-flex h-6 w-6 items-center justify-center rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground transition-colors hover:border-info hover:text-info"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
           </div>
         </div>
 
         <div
-          className={`flex min-w-0 items-center justify-between gap-2 text-xs leading-tight ${
+          className={`flex min-w-0 items-center justify-between gap-1.5 text-xs leading-tight ${
             hasBadMember ? 'font-semibold text-destructive' : 'text-muted-foreground'
           }`}
         >
           <div className="flex min-w-0 items-center gap-1.5">
             {primaryStarting ? (
-              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
+              <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
             ) : (
               <span
                 className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -774,10 +2235,20 @@ function ServiceRuntimeCard({
             )}
             <span className="min-w-0 truncate" title={`${statusText}${routeTag ? ` · ${routeTag}` : ''}`}>
               {statusText}
-              {routeTag ? <span className="ml-1 font-mono text-foreground/85">· {routeTag}</span> : null}
+              {routeTag ? <span className="ml-1 font-mono text-foreground/80">· {routeTag}</span> : null}
             </span>
           </div>
-          {portText ? <span className="shrink-0 font-mono text-muted-foreground">{portText}</span> : null}
+          {conflicts.length > 0 ? (
+            <span className="shrink-0 font-semibold text-[hsl(var(--warn-ink))]" title={`前缀冲突：${conflicts.join('、')}`}>
+              冲突
+            </span>
+          ) : relation === 'upstream' ? (
+            <span className="shrink-0 font-semibold text-[hsl(var(--warn-ink))]">上游</span>
+          ) : relation === 'downstream' ? (
+            <span className="shrink-0 font-semibold text-[hsl(var(--ok-ink))]">下游</span>
+          ) : portText ? (
+            <span className="shrink-0 font-mono text-muted-foreground">{portText}</span>
+          ) : null}
         </div>
       </div>
 
@@ -918,6 +2389,7 @@ function ServiceRuntimeCard({
 
 function InfraStoreCard({
   item,
+  rect,
   isMainDb,
   referenced,
   projectSharedFallback,
@@ -930,6 +2402,7 @@ function InfraStoreCard({
   onRemoveDraft,
 }: {
   item: PanelInfraInfo;
+  rect?: LayoutRect;
   isMainDb?: boolean;
   referenced: boolean;
   projectSharedFallback?: boolean;
@@ -973,9 +2446,9 @@ function InfraStoreCard({
         : projectSharedFallback
           ? `项目共享实例 · ${connLabel}`
           : isBad
-            ? '本分支未引用 · 异常'
+            ? '未引用 · 异常'
             : isStopped
-              ? '本分支未引用 · 未运行'
+              ? '未引用 · 未运行'
               : '本分支未引用';
 
   const usedText = draftMirror
@@ -983,7 +2456,7 @@ function InfraStoreCard({
     : usedBy && usedBy.length > 0
       ? `被 ${usedBy.join('、')} 使用`
       : projectSharedFallback
-        ? '所有分支共用（未检出单容器显式变量连线）'
+        ? '所有分支共用（公共环境变量）'
         : `${item.id}-vol`;
 
   return (
@@ -991,27 +2464,36 @@ function InfraStoreCard({
       data-infra-card={draftMirror ? `iso-${item.id}` : item.id}
       onClick={onClick}
       style={{
-        opacity: relation === 'dim' ? 0.38 : locked ? 0.72 : 1,
+        ...(rect
+          ? {
+              position: 'absolute',
+              left: toRem(rect.x),
+              top: toRem(rect.y),
+              width: toRem(rect.w),
+              height: toRem(rect.h),
+            }
+          : undefined),
+        opacity: relation === 'dim' ? 0.32 : locked ? 0.72 : 1,
         filter: locked ? 'grayscale(0.85)' : undefined,
         borderColor: draftMirror
-          ? 'hsl(var(--warn) / 0.7)'
+          ? 'hsl(var(--warn) / 0.72)'
           : relation === 'self'
             ? 'hsl(var(--primary))'
             : relation === 'downstream'
               ? 'hsl(var(--ok))'
               : isBad && (referenced || projectSharedFallback)
-                ? 'hsl(var(--bad) / 0.65)'
+                ? 'hsl(var(--bad) / 0.7)'
                 : referenced || projectSharedFallback
                   ? 'hsl(var(--hairline-strong))'
                   : 'hsl(var(--hairline))',
       }}
-      className={`relative flex min-w-0 flex-col overflow-hidden rounded-[0.75rem] border bg-background text-xs transition-[opacity,border-color] ${
-        draftMirror ? 'border-[1.5px] border-dashed bg-warn-soft/50' : ''
+      className={`relative flex min-w-0 flex-col justify-between overflow-hidden rounded-[0.6875rem] border-[1.5px] bg-background text-xs shadow-[var(--shadow-chip)] transition-[opacity,border-color] ${
+        draftMirror ? 'border-dashed bg-warn-soft/50' : ''
       } ${onClick ? 'cursor-pointer' : ''}`}
     >
       {locked ? (
         <span
-          className="absolute right-2.5 top-2.5 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground"
+          className="absolute right-2 top-2 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground"
           title={lockPending ? '保存变更后写流量将切换至右侧专用隔离库' : '写流量已切换至右侧专用隔离库'}
         >
           <Lock className="h-3 w-3" />
@@ -1025,40 +2507,42 @@ function InfraStoreCard({
             e.stopPropagation();
             onRemoveDraft();
           }}
-          className="absolute right-2 top-2 inline-flex h-6 w-6 items-center justify-center rounded-md border border-warn/60 bg-background text-[hsl(var(--warn-ink))] hover:text-destructive"
+          className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded border border-warn/60 bg-background text-[hsl(var(--warn-ink))] hover:text-destructive"
           title="撤销复制隔离草稿"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       ) : null}
-      <div className="flex items-center gap-2 px-3 pt-2.5">
-        <span
-          className="inline-flex h-[1.5rem] min-w-[1.625rem] shrink-0 items-center justify-center rounded-[0.375rem] px-1 text-xs font-extrabold"
-          style={{ background: tone(badgeToken), color: 'hsl(var(--badge-ink))' }}
-        >
-          {isRedis ? 'R' : 'DB'}
-        </span>
-        <span
-          className={`min-w-0 flex-1 truncate pr-5 text-sm font-bold leading-tight ${
-            draftMirror ? 'text-[hsl(var(--warn-ink))]' : 'text-foreground'
-          }`}
-          title={item.name || item.id}
-        >
-          {item.name || item.id}
-        </span>
-      </div>
-      <div className="flex items-center gap-1.5 px-3 pb-2 pt-1 text-xs text-muted-foreground">
-        {!draftMirror && isStarting ? (
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
-        ) : (
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: dotColor }} />
-        )}
-        <span className={`truncate ${!draftMirror && isBad && (referenced || projectSharedFallback) ? 'font-semibold text-destructive' : ''}`}>
-          {subtitle}
-        </span>
+      <div className="px-2.5 pt-1.5">
+        <div className="flex items-center gap-1.5">
+          <span
+            className="inline-flex h-[1.25rem] min-w-[1.5rem] shrink-0 items-center justify-center rounded-[0.3125rem] px-1 text-xs font-extrabold"
+            style={{ background: tone(badgeToken), color: 'hsl(var(--badge-ink))' }}
+          >
+            {isRedis ? 'R' : 'DB'}
+          </span>
+          <span
+            className={`min-w-0 flex-1 truncate pr-5 text-xs font-bold leading-tight ${
+              draftMirror ? 'text-[hsl(var(--warn-ink))]' : 'text-foreground'
+            }`}
+            title={item.name || item.id}
+          >
+            {item.name || item.id}
+          </span>
+        </div>
+        <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+          {!draftMirror && isStarting ? (
+            <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
+          ) : (
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: dotColor }} />
+          )}
+          <span className={`truncate ${!draftMirror && isBad && (referenced || projectSharedFallback) ? 'font-semibold text-destructive' : ''}`}>
+            {subtitle}
+          </span>
+        </div>
       </div>
       <div
-        className="truncate border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-1.5 text-xs text-muted-foreground"
+        className="truncate border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 py-1 text-xs text-muted-foreground"
         title={usedText}
       >
         {usedText}
@@ -1095,14 +2579,14 @@ function IsolationZoneContent({
   if (previewIso) {
     if (isoMirrorList.length === 0) {
       return (
-        <div className="relative rounded-[0.75rem] border-[1.5px] border-dashed border-warn/70 bg-warn-soft/45 p-3 pr-9 text-xs text-[hsl(var(--warn-ink))]">
+        <div className="relative flex h-full flex-col justify-center rounded-[0.6875rem] border-[1.5px] border-dashed border-warn/70 bg-warn-soft/50 p-2.5 pr-8 text-xs text-[hsl(var(--warn-ink))]">
           <div className="font-bold">复制隔离草稿 · 待保存</div>
-          <div className="mt-1 text-xs text-muted-foreground">保存后按服务端数据库配置克隆专用隔离库</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">保存后克隆专用隔离库</div>
           <button
             type="button"
             aria-label="撤销隔离草稿"
             onClick={removeIsoDrafts}
-            className="absolute right-2 top-2 inline-flex h-6 w-6 items-center justify-center rounded-md border border-warn/60 bg-background text-[hsl(var(--warn-ink))] hover:text-destructive"
+            className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded border border-warn/60 bg-background text-[hsl(var(--warn-ink))] hover:text-destructive"
             title="撤销复制隔离草稿"
           >
             <X className="h-3.5 w-3.5" />
@@ -1111,7 +2595,7 @@ function IsolationZoneContent({
       );
     }
     return (
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2">
         {isoMirrorList.map((inf) => (
           <InfraStoreCard
             key={`iso-${inf.id}`}
@@ -1131,23 +2615,23 @@ function IsolationZoneContent({
         type="button"
         data-testid="isolate-db-btn"
         onClick={isolateAll}
-        className="flex min-h-[5.5rem] w-full flex-col items-center justify-center gap-1 rounded-[0.75rem] border-2 border-dashed border-ok/55 bg-background/90 px-3 py-2.5 text-xs font-semibold text-[hsl(var(--ok-ink))] transition-colors hover:border-ok hover:bg-ok-soft"
+        className="flex h-full min-h-[4.75rem] w-full flex-col items-center justify-center gap-1 rounded-[0.6875rem] border-[1.5px] border-dashed border-ok/60 bg-background/90 px-2.5 py-2 text-xs font-semibold text-[hsl(var(--ok-ink))] transition-colors hover:border-ok hover:bg-ok-soft"
       >
         <span className="inline-flex items-center gap-1.5">
-          <Copy className="h-4 w-4" />
+          <Copy className="h-3.5 w-3.5 shrink-0" />
           一键复制隔离数据库
         </span>
-        <span className="text-xs font-normal text-muted-foreground">
+        <span className="text-center text-xs font-normal leading-tight text-muted-foreground">
           {isolateTargets.length > 0
-            ? `克隆当前库并切换 ${isolateTargets.length} 个有状态服务的副本写流量`
-            : '为实验副本创建独立数据库沙箱，保护共享主库'}
+            ? `克隆主库并切换 ${isolateTargets.length} 个有状态服务的副本写流量`
+            : '为实验副本创建独立数据库沙箱'}
         </span>
       </button>
     );
   }
   if (branchIso.state === 'cloning' || branchIso.state === 'switching') {
     return (
-      <div className="rounded-[0.75rem] border border-warn/60 bg-warn-soft/35 p-3 text-xs">
+      <div className="flex h-full flex-col justify-center rounded-[0.6875rem] border border-warn/60 bg-warn-soft/35 p-2.5 text-xs">
         <div className="flex items-center gap-1.5 font-bold text-[hsl(var(--warn-ink))]">
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
           <span>{branchIso.state === 'cloning' ? '正在克隆专用隔离库' : '正在切换副本连接至隔离库'}</span>
@@ -1160,19 +2644,19 @@ function IsolationZoneContent({
   }
   if (branchIso.state === 'partial') {
     return (
-      <div className="rounded-[0.75rem] border border-warn/60 bg-warn-soft/35 p-3 text-xs">
+      <div className="flex h-full flex-col justify-center rounded-[0.6875rem] border border-warn/60 bg-warn-soft/35 p-2.5 text-xs">
         <div className="font-bold text-[hsl(var(--warn-ink))]">
-          部分服务已隔离（{branchIso.isolatedProfiles.length}/{branchIso.effectiveProfiles.length}）
+          部分已隔离（{branchIso.isolatedProfiles.length}/{branchIso.effectiveProfiles.length}）
         </div>
         <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
           {branchIso.dbNames.join(' · ') || 'isolated-db'}
         </div>
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
+        <div className="mt-2 flex flex-wrap gap-1">
           {isolateTargets.length > 0 ? (
             <button
               type="button"
               onClick={isolateAll}
-              className="rounded border border-warn/60 bg-background px-2.5 py-1 text-xs font-semibold text-[hsl(var(--warn-ink))]"
+              className="rounded border border-warn/60 bg-background px-2 py-0.5 text-xs font-semibold text-[hsl(var(--warn-ink))]"
             >
               补齐隔离
             </button>
@@ -1180,7 +2664,7 @@ function IsolationZoneContent({
           <button
             type="button"
             onClick={onRunAudit}
-            className="rounded border border-info/50 bg-info-soft px-2.5 py-1 text-xs font-semibold text-info"
+            className="rounded border border-info/50 bg-info-soft px-2 py-0.5 text-xs font-semibold text-info"
           >
             隔离审计
           </button>
@@ -1188,7 +2672,7 @@ function IsolationZoneContent({
             <button
               type="button"
               onClick={revertAll}
-              className="rounded border border-ok/50 bg-ok-soft px-2.5 py-1 text-xs font-semibold text-[hsl(var(--ok-ink))]"
+              className="rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-xs font-semibold text-[hsl(var(--ok-ink))]"
             >
               回切主库
             </button>
@@ -1199,21 +2683,21 @@ function IsolationZoneContent({
   }
   return (
     <div
-      className={`rounded-[0.75rem] border bg-background p-3 text-xs ${
-        draftRevertCount > 0 ? 'border-dashed border-warn/65 bg-warn-soft/30' : 'border-ok/50'
+      className={`flex h-full flex-col justify-center rounded-[0.6875rem] border bg-background p-2.5 text-xs ${
+        draftRevertCount > 0 ? 'border-dashed border-warn/65 bg-warn-soft/30' : 'border-ok/55'
       }`}
     >
       <div className="font-bold text-foreground">
-        {draftRevertCount > 0 ? '专用隔离库 · 待保存回切主库' : '专用隔离库已生效'}
+        {draftRevertCount > 0 ? '专用隔离库 · 待回切' : '专用隔离库已生效'}
       </div>
       <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
         {branchIso.dbNames.join(' · ') || 'isolated-db'}
       </div>
-      <div className="mt-2.5 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1">
         <button
           type="button"
           onClick={onRunAudit}
-          className="rounded border border-info/50 bg-info-soft px-2.5 py-1 text-xs font-semibold text-info"
+          className="rounded border border-info/50 bg-info-soft px-2 py-0.5 text-xs font-semibold text-info"
         >
           隔离审计
         </button>
@@ -1221,7 +2705,7 @@ function IsolationZoneContent({
           <button
             type="button"
             onClick={revertAll}
-            className="rounded border border-ok/50 bg-ok-soft px-2.5 py-1 text-xs font-semibold text-[hsl(var(--ok-ink))]"
+            className="rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-xs font-semibold text-[hsl(var(--ok-ink))]"
           >
             回切主库
           </button>
@@ -1231,15 +2715,17 @@ function IsolationZoneContent({
   );
 }
 
-/* ── 页头与页脚公共外框（明确与「总览 -> 关系」的职责分工） ── */
+/* ── 页头与页脚外框 ── */
 function StageChrome({
   props,
   badgeText,
+  toolbarExtras,
   footerHint,
   children,
 }: {
   props: RuntimeStageProps;
   badgeText: string;
+  toolbarExtras?: JSX.Element;
   footerHint: string;
   children: React.ReactNode;
 }): JSX.Element {
@@ -1254,17 +2740,18 @@ function StageChrome({
     onOpenLoadTest,
     onOpenRelations,
   } = props;
+
   return (
     <section className="cds-surface-raised cds-hairline overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2.5 border-b border-[hsl(var(--hairline))] px-4 py-2.5 sm:px-5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[hsl(var(--hairline))] px-4 py-2.5 sm:px-5">
         {headerLeft}
-        <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-md border border-info/45 bg-info-soft px-2 py-0.5 text-xs font-semibold text-info">
+        <span className="inline-flex items-center gap-1 rounded-md border border-info/45 bg-info-soft px-2 py-0.5 text-xs font-semibold text-info">
           <Layers className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{badgeText}</span>
+          <span>{badgeText}</span>
         </span>
         {branchIso.state === 'done' ? (
           <span className="rounded-md border border-ok/50 bg-ok-soft px-2 py-0.5 text-xs font-semibold text-[hsl(var(--ok-ink))]">
-            已隔离 · 统一战线
+            数据库已隔离
           </span>
         ) : null}
         {branchIso.state === 'partial' ? (
@@ -1277,10 +2764,11 @@ function StageChrome({
             data-testid="draft-count-badge"
             className="rounded-md border border-warn/60 bg-warn-soft px-2 py-0.5 text-xs font-semibold text-[hsl(var(--warn-ink))]"
           >
-            {draftActions.length} 项变更待保存
+            {draftActions.length} 项待保存
           </span>
         ) : null}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {toolbarExtras}
           {onOpenRelations ? (
             draftActions.length > 0 ? (
               <ConfirmAction
@@ -1321,9 +2809,9 @@ function StageChrome({
         </div>
       </div>
 
-      <div className="p-3 sm:p-4">{children}</div>
+      <div className="relative">{children}</div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-4 py-2.5 text-xs sm:px-5">
+      <div className="flex flex-wrap items-center gap-2 border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-4 py-2 text-xs sm:px-5">
         <Button type="button" size="sm" variant="outline" onClick={() => onRunAudit()}>
           <Database />
           隔离审计
@@ -1348,147 +2836,64 @@ function StageChrome({
   );
 }
 
-/* ── 公共基础设施与统一战线隔离双栏 ── */
-function SharedInfraAndIsolationSection({
-  topo,
-  branchIso,
-  previewIso,
-  draftRevertCount,
-  isolateTargets,
-  revertTargets,
-  isolateAll,
-  revertAll,
-  removeIsoDrafts,
-  onRunAudit,
-  expandUnref,
-  onToggleExpandUnref,
-  relationOf,
-  onSelectInfra,
+/* ── 全屏大画布模态弹窗（使用语义遮罩 --scrim） ── */
+function FullscreenStageModal({
+  title,
+  toolbar,
+  onClose,
+  children,
 }: {
-  topo: ParsedTopology;
-  branchIso: BranchIso;
-  previewIso: boolean;
-  draftRevertCount: number;
-  isolateTargets: string[];
-  revertTargets: string[];
-  isolateAll: () => void;
-  revertAll: () => void;
-  removeIsoDrafts: () => void;
-  onRunAudit: () => void;
-  expandUnref: boolean;
-  onToggleExpandUnref: () => void;
-  relationOf?: (nodeKey: string) => FocusRelation;
-  onSelectInfra?: (infraId: string) => void;
+  title: string;
+  toolbar: JSX.Element;
+  onClose: () => void;
+  children: React.ReactNode;
 }): JSX.Element {
-  const hasExplicitRefs = topo.referencedInfra.length > 0;
-  const projectSharedFallback = !hasExplicitRefs && topo.unreferencedInfra.length > 0;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
 
-  const shownInfra = hasExplicitRefs
-    ? expandUnref
-      ? [...topo.referencedInfra, ...topo.unreferencedInfra]
-      : topo.referencedInfra
-    : projectSharedFallback
-      ? expandUnref
-        ? topo.unreferencedInfra
-        : topo.unreferencedInfra.slice(0, 4)
-      : [];
-
-  const hiddenCount = hasExplicitRefs
-    ? topo.unreferencedInfra.length
-    : projectSharedFallback
-      ? Math.max(0, topo.unreferencedInfra.length - 4)
-      : 0;
-
-  const infraTitle = hasExplicitRefs
-    ? `共享基础设施 · 已引用 ${topo.referencedInfra.length} 个`
-    : projectSharedFallback
-      ? `共享基础设施 · 项目共享 ${topo.unreferencedInfra.length} 个`
-      : '共享基础设施';
-
-  return (
-    <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1.45fr)_minmax(15rem,0.85fr)]">
-      <div className="rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3.5 py-3 sm:px-4">
-        <LaneHead
-          title={infraTitle}
-          note={hasExplicitRefs ? '同项目所有分支共用实例' : undefined}
-          rightSlot={
-            hiddenCount > 0 ? (
-              <button
-                type="button"
-                data-testid="toggle-unref-infra"
-                onClick={onToggleExpandUnref}
-                title={topo.unreferencedInfra.map((u) => u.name || u.id).join('、')}
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-[hsl(var(--hairline-strong))] bg-background px-2 text-xs font-medium text-foreground transition-colors hover:border-primary"
-              >
-                {expandUnref ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
-                <span>
-                  {expandUnref
-                    ? `收起 (${hiddenCount})`
-                    : hasExplicitRefs
-                      ? `+${hiddenCount} 未引用实例`
-                      : `+${hiddenCount} 更多实例`}
-                </span>
-              </button>
-            ) : null
-          }
-        />
-
-        {shownInfra.length === 0 ? (
-          <div className="rounded-[0.75rem] border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 py-4 text-center text-xs text-muted-foreground">
-            本项目未配置共享数据库或缓存
-          </div>
-        ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13.5rem),1fr))] gap-2.5">
-            {shownInfra.map((inf) => {
-              const isRef = topo.referencedInfra.some((r) => r.id === inf.id);
-              const isTargetDb = topo.isolatableDbIds.has(inf.id);
-              return (
-                <InfraStoreCard
-                  key={inf.id}
-                  item={inf}
-                  referenced={isRef}
-                  projectSharedFallback={projectSharedFallback}
-                  usedBy={topo.infraUsedBy.get(inf.id)}
-                  isMainDb={inf.id === topo.mainDbId}
-                  locked={isTargetDb && (branchIso.state === 'done' || previewIso)}
-                  lockPending={previewIso}
-                  relation={relationOf ? relationOf(`infra:${inf.id}`) : 'none'}
-                  onClick={onSelectInfra ? () => onSelectInfra(inf.id) : undefined}
-                />
-              );
-            })}
-          </div>
-        )}
-      </div>
-
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[280] flex items-center justify-center bg-[hsl(var(--scrim)/0.58)] p-3 sm:p-5"
+      onClick={onClose}
+    >
       <div
-        className={`flex flex-col justify-between rounded-[0.75rem] border border-dashed px-3.5 py-3 sm:px-4 ${
-          previewIso || branchIso.state === 'cloning' || branchIso.state === 'switching' || branchIso.state === 'partial'
-            ? 'border-warn/70 bg-warn-soft/25'
-            : 'border-ok/55 bg-ok-soft/20'
-        }`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="flex h-[90vh] w-[96vw] flex-col overflow-hidden rounded-xl border border-[hsl(var(--hairline-strong))] bg-background shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
       >
-        <LaneHead title="统一战线数据库隔离" note="实验副本写独立库" />
-        <IsolationZoneContent
-          branchIso={branchIso}
-          previewIso={previewIso}
-          draftRevertCount={draftRevertCount}
-          isoMirrorList={topo.isoMirrorInfra}
-          mainDbId={topo.mainDbId}
-          isolateTargets={isolateTargets}
-          revertTargets={revertTargets}
-          isolateAll={isolateAll}
-          revertAll={revertAll}
-          removeIsoDrafts={removeIsoDrafts}
-          onRunAudit={onRunAudit}
-        />
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-4 py-2.5">
+          <span className="text-sm font-bold text-foreground">{title}</span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {toolbar}
+            <button
+              type="button"
+              aria-label="退出全屏架构图"
+              onClick={onClose}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
 /* ============================================================================
- * 容器级分流与数据库隔离操作台（与图 1 RelationFlowStrip 同款树状 + 分组网格版式）
+ * 4. 容器级全景有向架构画布（桌面自适应缩放有向图 + 窄屏 <520px 纵向有向流兜底）
  * ============================================================================ */
 export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element {
   const {
@@ -1522,258 +2927,929 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
     () => parseTopology(profileIds, graph, infra, previewUrl),
     [profileIds, graph, infra, previewUrl],
   );
+
   const [selected, setSelected] = useState<string | null>(null);
   const [expandUnref, setExpandUnref] = useState(false);
+  const [collapsedClusters, setCollapsedClusters] = useState<Set<string>>(() => {
+    // 超过 5 个同类无副本后台 Worker 时默认局部折叠，确保超大规模项目首屏一目了然
+    const init = new Set<string>();
+    for (const c of topo.clusters) {
+      if ((c.kind === 'worker-grid' || c.kind === 'subsite-grid') && c.allServiceIds.length >= 6) {
+        init.add(c.id);
+      }
+    }
+    return init;
+  });
+  const [zoomPreset, setZoomPreset] = useState<'fit' | number>('fit');
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [showMinimap, setShowMinimap] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+
+  const inlineBox = useMeasuredBox();
+  const modalBox = useMeasuredBox();
+  const activeBox = fullscreen ? modalBox : inlineBox;
+  const isPhoneFlow = !fullscreen && inlineBox.width > 0 && inlineBox.width < 520;
+
+  const previewIso = branchIso.state === 'idle' && draftIsoCount > 0;
+  const hasIsoFlow = branchIso.state !== 'idle' || previewIso;
+
+  const cardExtraRowsOf = useCallback(
+    (pid: string): number => {
+      const members = replicaSets[pid]?.enabled ? replicaSets[pid].members : [];
+      const adds = draftSteps.filter((d) => d.profileId === pid && d.kind === 'add-replica').length;
+      return (members.length > 0 ? 1 + members.length : 0) + adds;
+    },
+    [replicaSets, draftSteps],
+  );
+
+  const isoExtraHeight =
+    previewIso && topo.isoMirrorInfra.length > 1 ? (topo.isoMirrorInfra.length - 1) * 84 : 0;
+
+  const availWidthUnits =
+    activeBox.width > 0 && activeBox.rootRemPx > 0
+      ? Math.floor(((activeBox.width - 16) / activeBox.rootRemPx) * 16)
+      : 960;
+
+  const layout = useMemo(
+    () =>
+      layoutDirectedArchitecture(topo, {
+        availWidthUnits,
+        cardExtraRowsOf,
+        collapsedClusters,
+        expandUnrefInfra: expandUnref,
+        hasIsoFlow,
+        isoPreview: previewIso,
+        isoExtraHeight,
+        entries,
+        previewUrl,
+      }),
+    [topo, availWidthUnits, cardExtraRowsOf, collapsedClusters, expandUnref, hasIsoFlow, previewIso, isoExtraHeight, entries, previewUrl],
+  );
+
+  // 自然像素尺寸 = (画布单位 / 16) * 当前根字号像素（85% 下 1rem = 13.6px）
+  const naturalW = (layout.width / 16) * activeBox.rootRemPx;
+  const naturalH = (layout.height / 16) * activeBox.rootRemPx;
+  const fitScale = useMemo(() => {
+    if (activeBox.width <= 0 || naturalW <= 0) return 1;
+    const availW = Math.max(260, activeBox.width - 16);
+    if (fullscreen && activeBox.height > 0 && naturalH > 0) {
+      const availH = Math.max(260, activeBox.height - 16);
+      return Math.min(1.15, availW / naturalW, availH / naturalH);
+    }
+    return Math.min(1, availW / naturalW);
+  }, [activeBox.width, activeBox.height, naturalW, naturalH, fullscreen]);
+
+  const effectiveScale = zoomPreset === 'fit' ? fitScale : zoomPreset;
+
+  // 非被动 Ctrl/Cmd + 滚轮无级缩放
+  useEffect(() => {
+    const el = activeBox.node;
+    if (!el || isPhoneFlow) return undefined;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      setZoomPreset((prev) => {
+        const cur = prev === 'fit' ? fitScale : prev;
+        return computeNextWheelScale(cur, fitScale, e.deltaY);
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [activeBox.node, isPhoneFlow, fitScale]);
 
   const toggleSelect = (id: string) => setSelected((cur) => (cur === id ? null : id));
-  const previewIso = branchIso.state === 'idle' && draftIsoCount > 0;
+  const toggleClusterCollapse = (clusterId: string) => {
+    setCollapsedClusters((prev) => {
+      const next = new Set(prev);
+      if (next.has(clusterId)) next.delete(clusterId);
+      else next.add(clusterId);
+      return next;
+    });
+  };
 
   const relationOf = useMemo(
     () => (key: string): FocusRelation => computeFocusRelation(topo, selected, key),
-    [selected, topo],
+    [topo, selected],
   );
 
-  const renderCard = (pid: string, routeTag?: string, routeInferred?: boolean) => (
-    <ServiceRuntimeCard
-      key={pid}
-      pid={pid}
-      node={topo.nodeById.get(pid)}
-      hostPort={services?.[pid]?.hostPort}
-      serviceStatus={services?.[pid]?.status}
-      rs={replicaSets[pid]}
-      candidates={candidates[pid] ?? []}
-      memberLimit={memberLimit}
-      previewUrl={previewUrl}
-      conflicts={topo.conflictsOf(pid)}
-      draftSteps={draftSteps}
-      relation={relationOf(pid)}
-      picking={pickingFor === pid}
-      routeTag={routeTag}
-      routeInferred={routeInferred}
-      onSelect={() => toggleSelect(pid)}
-      onAction={onAction}
-      onRemoveAction={onRemoveAction}
-      onPickHistory={() => onPickHistory(pid)}
-      onRunProbe={() => onRunProbe(pid)}
-    />
-  );
+  const busTouchesSelected = (touchNodes: string[]): boolean => {
+    if (!selected) return true;
+    const cleanSel = selected;
+    if (touchNodes.includes(cleanSel)) return true;
+    const neighbors = topo.neighborsOf(cleanSel);
+    return touchNodes.includes(cleanSel) || (touchNodes.length === 2 && touchNodes.every((n) => neighbors.has(n)));
+  };
 
-  const entryRow = (
-    <div
-      data-node="entry"
-      onClick={() => toggleSelect('entry')}
-      style={{
-        opacity: relationOf('entry') === 'dim' ? 0.38 : 1,
-        borderColor:
-          relationOf('entry') === 'self'
-            ? 'hsl(var(--primary))'
-            : relationOf('entry') === 'upstream'
-              ? 'hsl(var(--warn))'
-              : 'hsl(var(--hairline))',
-      }}
-      className="flex min-h-[3.25rem] cursor-pointer flex-wrap items-center justify-between gap-2.5 rounded-[0.75rem] border-[1.5px] bg-background px-3 py-2 shadow-[var(--shadow-chip)] transition-colors"
-    >
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span
-          className="inline-flex h-[1.625rem] min-w-[2.125rem] shrink-0 items-center justify-center rounded-[0.4rem] px-1.5 text-xs font-extrabold tracking-wide"
-          style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
+  // 未被任何站点集群标题认领的入口按钮，继续保留在顶部 GW 卡片上
+  const claimedEntryUrls = new Set(
+    layout.clusterFrames.map((cf) => cf.entryLink?.url).filter((u): u is string => Boolean(u)),
+  );
+  const gwEntries = entries.filter((e) => !claimedEntryUrls.has(e.url));
+
+  const pctText = `${Math.round(effectiveScale * 100)}%`;
+
+  const zoomControls = !isPhoneFlow ? (
+    <div className="flex items-center gap-1">
+      <select
+        aria-label="架构图缩放比例"
+        value={zoomPreset === 'fit' ? 'fit' : String(zoomPreset)}
+        onChange={(e) => {
+          const v = e.target.value;
+          setPan({ x: 0, y: 0 });
+          setZoomPreset(v === 'fit' ? 'fit' : Number(v));
+        }}
+        className="h-7 rounded-md border border-[hsl(var(--hairline-strong))] bg-background px-2 text-xs font-medium text-foreground outline-none hover:border-primary"
+      >
+        <option value="fit">适应屏幕 ({Math.round(fitScale * 100)}%)</option>
+        <option value="0.75">75%</option>
+        <option value="1">100%</option>
+        <option value="1.25">125%</option>
+      </select>
+      {zoomPreset !== 'fit' || pan.x !== 0 || pan.y !== 0 ? (
+        <button
+          type="button"
+          aria-label="重置视图居中"
+          title="重置为适应屏幕居中"
+          onClick={() => {
+            setZoomPreset('fit');
+            setPan({ x: 0, y: 0 });
+          }}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:text-foreground"
         >
-          GW
-        </span>
-        <div className="flex min-w-0 flex-col justify-center">
-          <div className="truncate font-mono text-sm font-bold leading-tight text-foreground" title={topo.entryHost}>
-            {topo.entryHost}
+          <RotateCcw className="h-4 w-4" />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        aria-label="切换缩略导览图"
+        title={showMinimap ? '隐藏缩略导览图' : '显示缩略导览图'}
+        onClick={() => setShowMinimap((v) => !v)}
+        className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+          showMinimap
+            ? 'border-primary bg-[hsl(var(--primary-soft))] text-primary'
+            : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:text-foreground'
+        }`}
+      >
+        <MapIcon className="h-4 w-4" />
+      </button>
+      {!fullscreen ? (
+        <button
+          type="button"
+          aria-label="全屏查看架构图"
+          title="全屏查看全景有向架构图"
+          onClick={() => {
+            setPan({ x: 0, y: 0 });
+            setFullscreen(true);
+          }}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:text-foreground"
+        >
+          <Maximize2 className="h-4 w-4" />
+        </button>
+      ) : null}
+    </div>
+  ) : undefined;
+
+  const renderDirectedCanvas = (boxRef: (node: HTMLDivElement | null) => void, isModal: boolean) => {
+    const scaledH = Math.ceil(naturalH * effectiveScale) + 16;
+
+    return (
+      <div
+        ref={boxRef}
+        data-testid={isModal ? 'runtime-zoom-stage-modal' : 'runtime-zoom-stage'}
+        data-layout-mode="converged-directed-graph"
+        data-effective-scale={pctText}
+        style={{
+          ...DOT_CANVAS_STYLE,
+          minHeight: isModal ? undefined : toRem(Math.round((scaledH / activeBox.rootRemPx) * 16)),
+        }}
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest('button, a, input, select, [data-service-card], [data-infra-card], [data-node]')) {
+            return;
+          }
+          dragRef.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
+        }}
+        onMouseMove={(e) => {
+          if (!dragRef.current) return;
+          setPan({
+            x: dragRef.current.origX + (e.clientX - dragRef.current.startX),
+            y: dragRef.current.origY + (e.clientY - dragRef.current.startY),
+          });
+        }}
+        onMouseUp={() => {
+          dragRef.current = null;
+        }}
+        onMouseLeave={() => {
+          dragRef.current = null;
+        }}
+        className={`relative w-full select-none overflow-hidden bg-[hsl(var(--surface-sunken))]/75 ${
+          isModal ? 'flex-1' : ''
+        }`}
+      >
+        {/* 单点追流提示浮条 */}
+        {selected ? (
+          <div className=" relative z-20 mx-3 mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/45 bg-background/95 px-3 py-1.5 text-xs shadow-sm">
+            <span className="min-w-0 truncate text-foreground">
+              正在追流：<b className="font-mono">{selected === 'entry' ? topo.entryHost : selected.replace(/^infra:/, '')}</b>
+              <span className="ml-1.5 text-muted-foreground">（已点亮关联上下游总线，再次点击节点恢复全貌）</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelected(null)}
+              className="shrink-0 rounded border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-2 py-0.5 text-xs font-medium text-foreground hover:border-primary"
+            >
+              恢复全景
+            </button>
           </div>
-          <div className="mt-0.5 truncate text-xs leading-tight text-muted-foreground">
-            入口 · 按域名与路径前缀分流
+        ) : null}
+
+        <div className="flex w-full justify-center py-2">
+          <div
+            style={{
+              width: toRem(layout.width),
+              height: toRem(layout.height),
+              transform: `translate(${toRem((pan.x / activeBox.rootRemPx) * 16)}, ${toRem((pan.y / activeBox.rootRemPx) * 16)}) scale(${effectiveScale})`,
+              transformOrigin: 'top center',
+              marginBottom:
+                effectiveScale < 1 ? toRem(-Math.round(layout.height * (1 - effectiveScale))) : undefined,
+            }}
+            className="relative shrink-0"
+          >
+            {/* ── SVG 层：集群整体外框 + 数据底座外框 + 正交圆角汇聚有向总线 ── */}
+            <svg
+              viewBox={`0 0 ${layout.width} ${layout.height}`}
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              aria-hidden
+            >
+              <defs>
+                <marker id="archArrNeutral" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto">
+                  <path d="M0,0.5 L6.5,3.5 L0,6.5 z" fill="hsl(var(--foreground-muted))" />
+                </marker>
+                <marker id="archArrCall" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto">
+                  <path d="M0,0.5 L6.5,3.5 L0,6.5 z" fill="hsl(var(--graph-call))" />
+                </marker>
+                <marker id="archArrOk" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto">
+                  <path d="M0,0.5 L6.5,3.5 L0,6.5 z" fill="hsl(var(--ok))" />
+                </marker>
+                <marker id="archArrWarn" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto">
+                  <path d="M0,0.5 L6.5,3.5 L0,6.5 z" fill="hsl(var(--warn))" />
+                </marker>
+              </defs>
+
+              {/* 1. 各业务子系统集群外框（实底色块区分，一眼分清什么是一个整体） */}
+              {layout.clusterFrames.map((cf) => {
+                const accentStroke =
+                  cf.kind === 'composite-site'
+                    ? 'hsl(var(--info) / 0.45)'
+                    : cf.kind === 'worker-grid'
+                      ? 'hsl(var(--badge-job) / 0.45)'
+                      : 'hsl(var(--hairline-strong))';
+                const anyLit = !selected || cf.allServiceIds.some((id) => relationOf(id) !== 'dim');
+                return (
+                  <g key={cf.id} opacity={anyLit ? 1 : 0.42} data-cluster-frame={cf.id}>
+                    <rect
+                      x={cf.rect.x}
+                      y={cf.rect.y}
+                      width={cf.rect.w}
+                      height={cf.rect.h}
+                      rx={14}
+                      fill="hsl(var(--surface-raised))"
+                      fillOpacity={0.86}
+                      stroke={accentStroke}
+                      strokeWidth={1.5}
+                    />
+                  </g>
+                );
+              })}
+
+              {/* 2. 底部数据底座与统一战线隔离整体外框 */}
+              <g data-cluster-frame="data-foundation">
+                <rect
+                  x={layout.dataFrame.rect.x}
+                  y={layout.dataFrame.rect.y}
+                  width={layout.dataFrame.rect.w}
+                  height={layout.dataFrame.rect.h}
+                  rx={14}
+                  fill="hsl(var(--surface-raised))"
+                  fillOpacity={0.9}
+                  stroke="hsl(var(--hairline-strong))"
+                  strokeWidth={1.5}
+                />
+                {/* 分区柔和分隔线：宽屏竖隔线，窄屏横隔线 */}
+                {layout.dataFrame.isoZoneRect.y > layout.dataFrame.rect.y + 60 ? (
+                  <line
+                    x1={layout.dataFrame.rect.x + 14}
+                    y1={layout.dataFrame.isoZoneRect.y - 30}
+                    x2={layout.dataFrame.rect.right - 14}
+                    y2={layout.dataFrame.isoZoneRect.y - 30}
+                    stroke="hsl(var(--hairline))"
+                    strokeDasharray="4 4"
+                    strokeWidth={1.2}
+                  />
+                ) : (
+                  <line
+                    x1={layout.dataFrame.isoZoneRect.x - 10}
+                    y1={layout.dataFrame.rect.y + 12}
+                    x2={layout.dataFrame.isoZoneRect.x - 10}
+                    y2={layout.dataFrame.rect.bottom - 12}
+                    stroke="hsl(var(--hairline))"
+                    strokeDasharray="4 4"
+                    strokeWidth={1.2}
+                  />
+                )}
+              </g>
+
+              {/* 3. 正交圆角汇聚有向总线 */}
+              {layout.buses.map((b) => {
+                const active = busTouchesSelected(b.touchNodes);
+                const stroke =
+                  b.kind === 'iso'
+                    ? previewIso
+                      ? 'hsl(var(--warn))'
+                      : 'hsl(var(--ok))'
+                    : b.kind === 'call' || b.kind === 'data'
+                      ? 'hsl(var(--graph-call))'
+                      : 'hsl(var(--foreground-muted))';
+                const marker =
+                  b.markerEnd === 'arrow-call'
+                    ? 'url(#archArrCall)'
+                    : b.markerEnd === 'arrow-ok'
+                      ? 'url(#archArrOk)'
+                      : b.markerEnd === 'arrow-warn'
+                        ? 'url(#archArrWarn)'
+                        : b.markerEnd === 'arrow-neutral'
+                          ? 'url(#archArrNeutral)'
+                          : undefined;
+                const dash = b.dashed ? '4 4' : b.animated ? '6 4' : undefined;
+                return (
+                  <g
+                    key={b.key}
+                    opacity={selected ? (active ? 1 : 0.16) : b.kind === 'data' ? 0.78 : 0.88}
+                    data-bus-key={b.key}
+                    data-bus-kind={b.kind}
+                  >
+                    {b.tooltip ? <title>{b.tooltip}</title> : null}
+                    <path
+                      d={b.d}
+                      fill="none"
+                      stroke={stroke}
+                      strokeWidth={selected && active ? 2.1 : b.kind === 'iso' ? 2 : 1.55}
+                      strokeDasharray={dash}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      markerEnd={marker}
+                      className={b.animated ? 'cds-arch-flow pointer-events-stroke' : undefined}
+                    />
+                  </g>
+                );
+              })}
+
+              {/* 4. 总线汇聚节点圆点 */}
+              {layout.junctions.map((j, idx) => {
+                const active = busTouchesSelected(j.touchNodes);
+                const fill =
+                  j.kind === 'call' || j.kind === 'data' ? 'hsl(var(--graph-call))' : 'hsl(var(--foreground-muted))';
+                return (
+                  <circle
+                    key={`j-${idx}`}
+                    cx={j.x}
+                    cy={j.y}
+                    r={2.6}
+                    fill={fill}
+                    opacity={selected ? (active ? 1 : 0.16) : 0.85}
+                  />
+                );
+              })}
+
+              {/* 5. 收敛胶囊微标签（前缀与数据汇聚摘要） */}
+              {layout.pills.map((p) => {
+                const active = busTouchesSelected(p.touchNodes);
+                const estW = Math.max(38, Math.min(138, p.text.length * 7.2 + 12));
+                const stroke =
+                  p.tone === 'ok'
+                    ? 'hsl(var(--ok) / 0.6)'
+                    : p.tone === 'warn'
+                      ? 'hsl(var(--warn) / 0.65)'
+                      : p.tone === 'call'
+                        ? 'hsl(var(--graph-call) / 0.5)'
+                        : 'hsl(var(--hairline-strong))';
+                const textFill =
+                  p.tone === 'ok'
+                    ? 'hsl(var(--ok-ink))'
+                    : p.tone === 'warn'
+                      ? 'hsl(var(--warn-ink))'
+                      : 'hsl(var(--foreground-muted))';
+                return (
+                  <g key={p.key} opacity={selected ? (active ? 1 : 0.14) : 0.94}>
+                    <rect
+                      x={p.x - estW / 2}
+                      y={p.y - 7.5}
+                      width={estW}
+                      height={15}
+                      rx={7.5}
+                      fill="hsl(var(--background))"
+                      stroke={stroke}
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={p.x}
+                      y={p.y + 3.2}
+                      textAnchor="middle"
+                      fontSize="9.5"
+                      fontWeight="600"
+                      fill={textFill}
+                      className="font-mono"
+                    >
+                      {p.text}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* ── DOM 交互层：网关入口卡 + 集群标题栏/局部压缩开关 + 服务卡 + 数据底座 ── */}
+
+            {/* 1. 顶部公网入口网关 GW */}
+            <div
+              data-node="entry"
+              onClick={() => toggleSelect('entry')}
+              style={{
+                position: 'absolute',
+                left: toRem(layout.entryBox.x),
+                top: toRem(layout.entryBox.y),
+                width: toRem(layout.entryBox.w),
+                height: toRem(layout.entryBox.h),
+                opacity: relationOf('entry') === 'dim' ? 0.32 : 1,
+                borderColor:
+                  relationOf('entry') === 'self'
+                    ? 'hsl(var(--primary))'
+                    : relationOf('entry') === 'upstream'
+                      ? 'hsl(var(--warn))'
+                      : 'hsl(var(--hairline-strong))',
+              }}
+              className="flex cursor-pointer items-center justify-between gap-2 rounded-[0.75rem] border-[1.5px] bg-background px-3 shadow-[var(--shadow-chip)] transition-[opacity,border-color]"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className="inline-flex h-[1.5rem] min-w-[2rem] shrink-0 items-center justify-center rounded-[0.375rem] px-1.5 text-xs font-extrabold"
+                  style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
+                >
+                  GW
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate font-mono text-xs font-bold leading-tight text-foreground" title={topo.entryHost}>
+                    {topo.entryHost}
+                  </div>
+                  <div className="truncate text-xs leading-tight text-muted-foreground">
+                    公网入口网关 · 域名与前缀总分发
+                  </div>
+                </div>
+              </div>
+              {gwEntries.length > 0 ? (
+                <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                  {gwEntries.slice(0, 2).map((e) => (
+                    <a
+                      key={e.url}
+                      href={e.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={`${e.name}：${e.url}`}
+                      className="inline-flex h-6 max-w-[6.5rem] items-center gap-1 rounded border border-ok/50 bg-ok-soft px-1.5 text-xs font-semibold text-[hsl(var(--ok-ink))] hover:border-ok"
+                    >
+                      <span className="truncate">{e.name}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                    </a>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {/* 2. 各业务集群框标题栏（含对应站点直达按钮 + 局部压缩/展开按钮）与压缩态胶囊 */}
+            {layout.clusterFrames.map((cf) => {
+              const activeReplicasInCluster = cf.allServiceIds.filter(
+                (id) => (replicaSets[id]?.members.length ?? 0) > 0,
+              ).length;
+              return (
+                <div key={`hdr-${cf.id}`}>
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: toRem(cf.rect.x + 12),
+                      top: toRem(cf.rect.y + 6),
+                      width: toRem(cf.rect.w - 24),
+                      height: toRem(24),
+                    }}
+                    className="flex items-center justify-between gap-1.5 text-xs"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-xs font-bold text-foreground" title={`${cf.title} · ${cf.subtitle}`}>
+                        {cf.title}
+                      </span>
+                      {cf.rect.w >= 420 ? (
+                        <span className="truncate text-xs text-muted-foreground">· {cf.subtitle}</span>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {cf.entryLink ? (
+                        <a
+                          href={cf.entryLink.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={`打开该业务入口：${cf.entryLink.url}`}
+                          className="inline-flex h-5 max-w-[7.5rem] items-center gap-1 rounded border border-ok/50 bg-ok-soft px-1.5 text-xs font-semibold text-[hsl(var(--ok-ink))] hover:border-ok"
+                        >
+                          <span className="truncate">{cf.entryLink.name}</span>
+                          <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                        </a>
+                      ) : null}
+                      {cf.collapsible ? (
+                        <button
+                          type="button"
+                          data-testid={`toggle-cluster-${cf.id}`}
+                          onClick={() => toggleClusterCollapse(cf.id)}
+                          title={cf.collapsed ? '展开该集群内的全部容器节点' : '局部压缩该集群为单枚摘要胶囊'}
+                          className="inline-flex h-5 items-center gap-0.5 rounded border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
+                        >
+                          {cf.collapsed ? (
+                            <>
+                              <Maximize2 className="h-2.5 w-2.5 shrink-0" />
+                              <span>展开 ({cf.totalCount})</span>
+                            </>
+                          ) : (
+                            <>
+                              <Minimize2 className="h-2.5 w-2.5 shrink-0" />
+                              <span>压缩</span>
+                            </>
+                          )}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {cf.collapsed && cf.collapsedRect ? (
+                    <button
+                      type="button"
+                      data-collapsed-cluster={cf.id}
+                      onClick={() => toggleClusterCollapse(cf.id)}
+                      style={{
+                        position: 'absolute',
+                        left: toRem(cf.collapsedRect.x),
+                        top: toRem(cf.collapsedRect.y),
+                        width: toRem(cf.collapsedRect.w),
+                        height: toRem(cf.collapsedRect.h),
+                      }}
+                      className="flex items-center justify-between gap-2 rounded-[0.6875rem] border-[1.5px] border-dashed border-[hsl(var(--hairline-strong))] bg-background px-3 text-left text-xs shadow-[var(--shadow-chip)] transition-colors hover:border-primary"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-bold text-foreground">
+                          已折叠 {cf.totalCount} 个容器
+                          {activeReplicasInCluster > 0 ? `（${activeReplicasInCluster} 个分流中）` : ''}
+                        </div>
+                        <div className="truncate text-xs text-muted-foreground">
+                          {cf.allServiceIds.slice(0, 3).join('、')}
+                          {cf.allServiceIds.length > 3 ? '…' : ''}
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-1.5 py-0.5 text-xs font-semibold text-foreground">
+                        展开
+                      </span>
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+
+            {/* 3. 各服务实例操作节点 */}
+            {Array.from(layout.serviceCards.values()).map((sc) => (
+              <ServiceCanvasNode
+                key={sc.pid}
+                pid={sc.pid}
+                node={topo.nodeById.get(sc.pid)}
+                rect={sc.rect}
+                hostPort={services?.[sc.pid]?.hostPort}
+                serviceStatus={services?.[sc.pid]?.status}
+                rs={replicaSets[sc.pid]}
+                candidates={candidates[sc.pid] ?? []}
+                memberLimit={memberLimit}
+                previewUrl={previewUrl}
+                conflicts={topo.conflictsOf(sc.pid)}
+                draftSteps={draftSteps}
+                relation={relationOf(sc.pid)}
+                picking={pickingFor === sc.pid}
+                routeTag={sc.routeTag}
+                routeInferred={sc.routeInferred}
+                onSelect={() => toggleSelect(sc.pid)}
+                onAction={onAction}
+                onRemoveAction={onRemoveAction}
+                onPickHistory={() => onPickHistory(sc.pid)}
+                onRunProbe={() => onRunProbe(sc.pid)}
+              />
+            ))}
+
+            {/* 4. 底部数据底座标题栏、存储卡片与右侧统一战线隔离沙箱 */}
+            <div
+              style={{
+                position: 'absolute',
+                left: toRem(layout.dataFrame.rect.x + 14),
+                top: toRem(layout.dataFrame.rect.y + 6),
+                width: toRem(layout.dataFrame.leftZoneW - 8),
+                height: toRem(22),
+              }}
+              className="flex items-center justify-between gap-2 text-xs"
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate font-bold text-foreground">{layout.dataFrame.leftTitle}</span>
+                {layout.dataFrame.leftNote ? (
+                  <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                    · {layout.dataFrame.leftNote}
+                  </span>
+                ) : null}
+              </div>
+              {layout.dataFrame.hiddenUnrefCount > 0 ? (
+                <button
+                  type="button"
+                  data-testid="toggle-unref-infra"
+                  onClick={() => setExpandUnref((v) => !v)}
+                  title={topo.unreferencedInfra.map((u) => u.name || u.id).join('、')}
+                  className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-1.5 text-xs font-medium text-foreground hover:border-primary"
+                >
+                  {expandUnref ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                  <span>
+                    {expandUnref
+                      ? `收起 (${layout.dataFrame.hiddenUnrefCount})`
+                      : `+${layout.dataFrame.hiddenUnrefCount} 未引用`}
+                  </span>
+                </button>
+              ) : null}
+            </div>
+
+            {layout.dataFrame.storeCards.length === 0 ? (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: toRem(layout.dataFrame.rect.x + 14),
+                  top: toRem(layout.dataFrame.rect.y + 40),
+                  width: toRem(layout.dataFrame.leftZoneW - 14),
+                  height: toRem(62),
+                }}
+                className="flex items-center justify-center rounded-[0.6875rem] border border-dashed border-[hsl(var(--hairline))] bg-background/60 px-3 text-xs text-muted-foreground"
+              >
+                本项目未配置共享数据库或缓存
+              </div>
+            ) : (
+              layout.dataFrame.storeCards.map((sc) => (
+                <InfraStoreCard
+                  key={sc.item.id}
+                  item={sc.item}
+                  rect={sc.rect}
+                  referenced={sc.referenced}
+                  projectSharedFallback={layout.dataFrame.projectSharedFallback}
+                  usedBy={topo.infraUsedBy.get(sc.item.id)}
+                  isMainDb={sc.isMainDb}
+                  locked={topo.isolatableDbIds.has(sc.item.id) && (branchIso.state === 'done' || previewIso)}
+                  lockPending={previewIso}
+                  relation={relationOf(`infra:${sc.item.id}`)}
+                  onClick={() => toggleSelect(`infra:${sc.item.id}`)}
+                />
+              ))
+            )}
+
+            {/* 统一战线数据库隔离沙箱 */}
+            <div
+              style={{
+                position: 'absolute',
+                left: toRem(layout.dataFrame.isoZoneRect.x),
+                top: toRem(layout.dataFrame.isoZoneRect.y - 24),
+                width: toRem(layout.dataFrame.isoZoneRect.w),
+                height: toRem(22),
+              }}
+              className="flex items-center justify-between text-xs"
+            >
+              <span className="font-bold text-foreground">统一战线数据库隔离</span>
+              <span className="text-xs text-muted-foreground">副本写独立库</span>
+            </div>
+            <div
+              style={{
+                position: 'absolute',
+                left: toRem(layout.dataFrame.isoZoneRect.x),
+                top: toRem(layout.dataFrame.isoZoneRect.y),
+                width: toRem(layout.dataFrame.isoZoneRect.w),
+                minHeight: toRem(layout.dataFrame.isoZoneRect.h),
+              }}
+            >
+              <IsolationZoneContent
+                branchIso={branchIso}
+                previewIso={previewIso}
+                draftRevertCount={draftRevertCount}
+                isoMirrorList={topo.isoMirrorInfra}
+                mainDbId={topo.mainDbId}
+                isolateTargets={isolateTargets}
+                revertTargets={revertTargets}
+                isolateAll={isolateAll}
+                revertAll={revertAll}
+                removeIsoDrafts={removeIsoDrafts}
+                onRunAudit={() => onRunAudit()}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* 右下角交互缩略导览图（支持留白校准点击跳转） */}
+        {showMinimap ? (
+          <div
+            data-testid="runtime-minimap"
+            onClick={(e) => {
+              const box = e.currentTarget.getBoundingClientRect();
+              const pt = mapMinimapClickToCanvas(
+                e.clientX - box.left,
+                e.clientY - box.top,
+                box.width,
+                box.height,
+                layout.width,
+                layout.height,
+              );
+              const dx = ((layout.width / 2 - pt.x) / 16) * activeBox.rootRemPx * effectiveScale;
+              const dy = ((layout.height / 2 - pt.y) / 16) * activeBox.rootRemPx * effectiveScale;
+              setPan({ x: Math.round(dx), y: Math.round(dy) });
+            }}
+            className="absolute bottom-3 right-3 z-20 h-[6.5rem] w-[10.5rem] cursor-crosshair overflow-hidden rounded-lg border border-[hsl(var(--hairline-strong))] bg-background/95 p-1 shadow-lg"
+            title="点击缩略图定位视野"
+          >
+            <svg viewBox={`0 0 ${layout.width} ${layout.height}`} preserveAspectRatio="xMidYMid meet" className="h-full w-full">
+              <rect
+                x={layout.entryBox.x}
+                y={layout.entryBox.y}
+                width={layout.entryBox.w}
+                height={layout.entryBox.h}
+                rx={8}
+                fill="hsl(var(--badge-gw) / 0.55)"
+              />
+              {layout.clusterFrames.map((cf) => (
+                <rect
+                  key={cf.id}
+                  x={cf.rect.x}
+                  y={cf.rect.y}
+                  width={cf.rect.w}
+                  height={cf.rect.h}
+                  rx={10}
+                  fill="hsl(var(--surface-sunken))"
+                  stroke="hsl(var(--hairline-strong))"
+                  strokeWidth={3}
+                />
+              ))}
+              {Array.from(layout.serviceCards.values()).map((sc) => (
+                <rect
+                  key={sc.pid}
+                  x={sc.rect.x}
+                  y={sc.rect.y}
+                  width={sc.rect.w}
+                  height={sc.rect.h}
+                  rx={6}
+                  fill="hsl(var(--primary) / 0.55)"
+                />
+              ))}
+              <rect
+                x={layout.dataFrame.rect.x}
+                y={layout.dataFrame.rect.y}
+                width={layout.dataFrame.rect.w}
+                height={layout.dataFrame.rect.h}
+                rx={10}
+                fill="hsl(var(--ok-soft))"
+                stroke="hsl(var(--ok) / 0.6)"
+                strokeWidth={3}
+              />
+            </svg>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  // 窄屏 (<520px) 手机纵向有向流兜底：保证 375x812 视口零横向溢出且保留清晰流向箭头
+  const renderPhoneDirectedFlow = () => (
+    <div
+      ref={inlineBox.ref}
+      data-testid="runtime-zoom-stage"
+      data-layout-mode="phone-directed-flow"
+      className="flex flex-col gap-2.5 p-3"
+    >
+      <div className="rounded-[0.75rem] border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background px-3 py-2">
+        <div className="flex items-center gap-2">
+          <span
+            className="inline-flex h-6 min-w-[2rem] items-center justify-center rounded px-1.5 text-xs font-extrabold"
+            style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
+          >
+            GW
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-mono text-xs font-bold">{topo.entryHost}</div>
+            <div className="text-xs text-muted-foreground">公网入口网关 · 自上而下有向流</div>
           </div>
         </div>
       </div>
 
-      {entries.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-          {entries.slice(0, 4).map((e) => (
-            <a
-              key={e.url}
-              href={e.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-7 max-w-[11rem] items-center gap-1 rounded-md border border-ok/45 bg-ok-soft px-2.5 text-xs font-medium text-[hsl(var(--ok-ink))] transition-colors hover:border-ok"
-              title={`${e.name}：${e.url}`}
-            >
-              <span className="truncate">{e.name}</span>
-              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-            </a>
-          ))}
+      {topo.clusters.map((c) => (
+        <div
+          key={c.id}
+          className="rounded-[0.75rem] border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] p-2.5"
+        >
+          <div className="mb-2 flex items-center justify-between text-xs">
+            <span className="font-bold text-foreground">{c.title}</span>
+            <span className="text-xs text-muted-foreground">{c.subtitle}</span>
+          </div>
+          <div className="flex flex-col gap-2">
+            {c.allServiceIds.map((pid) => (
+              <ServiceCanvasNode
+                key={pid}
+                pid={pid}
+                node={topo.nodeById.get(pid)}
+                hostPort={services?.[pid]?.hostPort}
+                serviceStatus={services?.[pid]?.status}
+                rs={replicaSets[pid]}
+                candidates={candidates[pid] ?? []}
+                memberLimit={memberLimit}
+                previewUrl={previewUrl}
+                conflicts={topo.conflictsOf(pid)}
+                draftSteps={draftSteps}
+                relation={relationOf(pid)}
+                picking={pickingFor === pid}
+                onSelect={() => toggleSelect(pid)}
+                onAction={onAction}
+                onRemoveAction={onRemoveAction}
+                onPickHistory={() => onPickHistory(pid)}
+                onRunProbe={() => onRunProbe(pid)}
+              />
+            ))}
+          </div>
         </div>
-      ) : null}
+      ))}
+
+      <div className="rounded-[0.75rem] border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] p-2.5">
+        <div className="mb-2 text-xs font-bold text-foreground">{layout.dataFrame.leftTitle}</div>
+        <div className="flex flex-col gap-2">
+          {layout.dataFrame.storeCards.map((sc) => (
+            <InfraStoreCard
+              key={sc.item.id}
+              item={sc.item}
+              referenced={sc.referenced}
+              projectSharedFallback={layout.dataFrame.projectSharedFallback}
+              usedBy={topo.infraUsedBy.get(sc.item.id)}
+              isMainDb={sc.isMainDb}
+              locked={topo.isolatableDbIds.has(sc.item.id) && (branchIso.state === 'done' || previewIso)}
+              lockPending={previewIso}
+            />
+          ))}
+          <IsolationZoneContent
+            branchIso={branchIso}
+            previewIso={previewIso}
+            draftRevertCount={draftRevertCount}
+            isoMirrorList={topo.isoMirrorInfra}
+            mainDbId={topo.mainDbId}
+            isolateTargets={isolateTargets}
+            revertTargets={revertTargets}
+            isolateAll={isolateAll}
+            revertAll={revertAll}
+            removeIsoDrafts={removeIsoDrafts}
+            onRunAudit={() => onRunAudit()}
+          />
+        </div>
+      </div>
     </div>
   );
 
   const activeReplicaServices = profileIds.filter((pid) => (replicaSets[pid]?.members.length ?? 0) > 0).length;
 
   return (
-    <StageChrome
-      props={props}
-      badgeText={`${profileIds.length} 容器 · 流量分流与数据库隔离${
-        activeReplicaServices > 0 ? `（${activeReplicaServices} 服务已启用多版本分流）` : ''
-      }`}
-      footerHint="专注运行时版本分流与数据库隔离：点击「+ 副本」并排启动当前或历史版本并按百分比调权；需要查看跨服务调用线与配置体检可点右上角「调用关系图」。"
-    >
-      <div data-testid="runtime-zoom-stage" data-layout-mode="tree-grid" className="flex min-w-0 flex-col gap-3">
-        {selected ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/40 bg-[hsl(var(--primary-soft))] px-3 py-1.5 text-xs">
-            <span className="min-w-0 truncate text-foreground">
-              当前聚焦：<b className="font-mono">{selected.replace(/^infra:/, '')}</b>（已高亮直接关联的上下游服务与存储，再次点击卡片可取消）
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelected(null)}
-              className="shrink-0 rounded border border-[hsl(var(--hairline-strong))] bg-background px-2 py-0.5 text-xs font-medium text-foreground hover:border-primary"
-            >
-              取消聚焦
-            </button>
-          </div>
-        ) : null}
+    <>
+      <StageChrome
+        props={props}
+        badgeText={`${profileIds.length} 容器 · 全景有向架构${
+          activeReplicaServices > 0 ? `（${activeReplicaServices} 服务分流中）` : ''
+        }`}
+        toolbarExtras={zoomControls}
+        footerHint="全景有向流向图：外框即一套独立业务集群，总线汇聚数据流向；点击任意节点追流上下游，点击集群右上角「压缩」可局部收起次要容器组。"
+      >
+        {isPhoneFlow ? renderPhoneDirectedFlow() : renderDirectedCanvas(inlineBox.ref, false)}
+      </StageChrome>
 
-        {/* 1. 主域名及带前缀成员的站点：与「总览 -> 关系」完全同款的点阵底 + 左竖线缩进树 */}
-        {topo.stackedSites.length > 0 ? (
-          topo.stackedSites.map((site, siteIdx) => {
-            const lineCls = 'bg-[hsl(var(--hairline-strong))]';
-            return (
-              <div
-                key={site.id}
-                style={DOT_LANE_STYLE}
-                className="rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3.5 pb-3.5 pt-3 sm:px-4"
-                data-testid={`runtime-site-lane-${site.id}`}
-              >
-                <LaneHead title={site.title} note={site.subtitle} />
-                <div className="flex min-w-0 flex-col">
-                  {siteIdx === 0 ? entryRow : null}
-                  {site.shell ? (
-                    <div className="flex min-w-0 flex-col">
-                      {siteIdx === 0 ? <span aria-hidden className={`ml-[1.375rem] h-3 w-px ${lineCls}`} /> : null}
-                      {renderCard(
-                        site.shell,
-                        site.kind === 'main'
-                          ? site.shellInferred
-                            ? '壳 · 按名兜底承接 /'
-                            : '壳 · 承接 /'
-                          : `子域 ${site.subdomain ?? ''} · 壳`,
-                        site.shellInferred,
-                      )}
-                      {site.members.length > 0 ? (
-                        <div className="flex min-w-0 flex-col pt-2.5">
-                          {site.members.map((m, idx) => {
-                            const last = idx === site.members.length - 1;
-                            const pfx = m.prefixes.join(' · ') || '/';
-                            return (
-                              <div key={m.id} className="relative pb-2.5 pl-9 last:pb-0 sm:pl-10" data-tree-member={m.id}>
-                                <span
-                                  aria-hidden
-                                  className={`absolute left-[1.375rem] top-[-0.625rem] w-px ${lineCls}`}
-                                  style={{ height: last ? 'calc(1.625rem + 0.625rem)' : 'calc(100% + 0.625rem)' }}
-                                />
-                                <span
-                                  aria-hidden
-                                  className={`absolute left-[1.375rem] top-[1.625rem] h-px w-[1.125rem] ${lineCls} ${
-                                    m.viaConvention ? 'opacity-60' : ''
-                                  }`}
-                                />
-                                {renderCard(m.id, m.viaConvention ? `${pfx} · 按名推断` : pfx, m.viaConvention)}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <div className="mt-2.5 flex min-w-0 flex-col gap-2.5">
-                      {site.members.map((m) =>
-                        renderCard(
-                          m.id,
-                          m.viaConvention ? `${m.prefixes.join(' · ') || '/'} · 按名推断` : m.prefixes.join(' · ') || '/',
-                          m.viaConvention,
-                        ),
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })
-        ) : (
-          <div className="rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3.5 py-3 sm:px-4">
-            {entryRow}
-          </div>
-        )}
-
-        {/* 2. 单服务独立子域：合为一框规整宽卡网格，消除多子域套娃虚线框 */}
-        {topo.subsiteServices.length > 0 ? (
-          <div
-            className="rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3.5 py-3 sm:px-4"
-            data-testid="runtime-subsites-lane"
-          >
-            <LaneHead title={`独立子域服务 · ${topo.subsiteServices.length} 个`} note="每个子域整站归一个服务" />
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-2.5">
-              {topo.subsiteServices.map((item) => renderCard(item.id, item.routeLabel, item.inferred))}
-            </div>
-          </div>
-        ) : null}
-
-        {/* 3. 后台 Worker 任务组：按服务端 JOB 角色自动聚拢展示 */}
-        {topo.workerServices.length > 0 ? (
-          <div
-            className="rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3.5 py-3 sm:px-4"
-            data-testid="runtime-workers-lane"
-          >
-            <LaneHead title={`后台 Worker 任务 · ${topo.workerServices.length} 个`} note="异步任务与队列处理容器" />
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-2.5">
-              {topo.workerServices.map((item) => renderCard(item.id, item.routeLabel, item.inferred))}
-            </div>
-          </div>
-        ) : null}
-
-        {/* 4. 其它内网与后台服务：不直接挂在站点壳下的内部服务 */}
-        {topo.internalServiceItems.length > 0 ? (
-          <div
-            className="rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3.5 py-3 sm:px-4"
-            data-testid="runtime-internal-lane"
-          >
-            <LaneHead
-              title={`内网与其它服务 · ${topo.internalServiceItems.length} 个`}
-              note="容器网络内部调用，或没有挂在任何壳下"
-            />
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-2.5">
-              {topo.internalServiceItems.map((item) => renderCard(item.id, item.routeLabel, item.inferred))}
-            </div>
-          </div>
-        ) : null}
-
-        {/* 5. 共享基础设施与统一战线数据库隔离 */}
-        <SharedInfraAndIsolationSection
-          topo={topo}
-          branchIso={branchIso}
-          previewIso={previewIso}
-          draftRevertCount={draftRevertCount}
-          isolateTargets={isolateTargets}
-          revertTargets={revertTargets}
-          isolateAll={isolateAll}
-          revertAll={revertAll}
-          removeIsoDrafts={removeIsoDrafts}
-          onRunAudit={() => onRunAudit()}
-          expandUnref={expandUnref}
-          onToggleExpandUnref={() => setExpandUnref((v) => !v)}
-          relationOf={relationOf}
-          onSelectInfra={(id) => toggleSelect(`infra:${id}`)}
-        />
-      </div>
-    </StageChrome>
+      {fullscreen ? (
+        <FullscreenStageModal
+          title={`全景有向运行架构图 · ${topo.entryHost}`}
+          toolbar={zoomControls ?? <span />}
+          onClose={() => {
+            setPan({ x: 0, y: 0 });
+            setFullscreen(false);
+          }}
+        >
+          {renderDirectedCanvas(modalBox.ref, true)}
+        </FullscreenStageModal>
+      ) : null}
+    </>
   );
 }
 
 /* ============================================================================
- * 项目级整组复制集视图（与容器级共用同一套基础设施与统一战线隔离底栏）
+ * 5. 项目级整组复制集视图（保持整组分流与底部数据底座能力）
  * ============================================================================ */
 export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
   const {
@@ -1911,6 +3987,23 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
     if (steps.length) onAction(`整组副本 ${k + 1} 权重 → ${v}`, steps);
   };
 
+  const hasExplicitRefs = topo.referencedInfra.length > 0;
+  const projectSharedFallback = !hasExplicitRefs && topo.unreferencedInfra.length > 0;
+  const shownInfra = hasExplicitRefs
+    ? expandUnref
+      ? [...topo.referencedInfra, ...topo.unreferencedInfra]
+      : topo.referencedInfra
+    : projectSharedFallback
+      ? expandUnref
+        ? topo.unreferencedInfra
+        : topo.unreferencedInfra.slice(0, 4)
+      : [];
+  const hiddenCount = hasExplicitRefs
+    ? topo.unreferencedInfra.length
+    : projectSharedFallback
+      ? Math.max(0, topo.unreferencedInfra.length - 4)
+      : 0;
+
   return (
     <StageChrome
       props={props}
@@ -1919,18 +4012,18 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
       }`}
       footerHint="项目级模式：以整套项目为单位同步新增或下线全部容器的副本并统一调整分流占比。"
     >
-      <div data-testid="runtime-project-stage" className="flex flex-col gap-3">
-        <div className="rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3.5 sm:p-4">
+      <div data-testid="runtime-project-stage" className="flex flex-col gap-3 p-3.5 sm:p-4">
+        <div className="rounded-[0.75rem] border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] p-3.5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 rounded-[0.75rem] border-[1.5px] border-[hsl(var(--hairline))] bg-background px-3 py-2 shadow-[var(--shadow-chip)]">
+            <div className="flex items-center gap-2.5 rounded-[0.75rem] border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background px-3 py-2 shadow-[var(--shadow-chip)]">
               <span
-                className="inline-flex h-[1.625rem] min-w-[2.125rem] items-center justify-center rounded-[0.4rem] px-1.5 text-xs font-extrabold"
+                className="inline-flex h-[1.5rem] min-w-[2rem] items-center justify-center rounded-[0.375rem] px-1.5 text-xs font-extrabold"
                 style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
               >
                 GW
               </span>
               <div>
-                <div className="font-mono text-sm font-bold leading-tight text-foreground">{topo.entryHost}</div>
+                <div className="font-mono text-xs font-bold leading-tight text-foreground">{topo.entryHost}</div>
                 <div className="text-xs text-muted-foreground">入口 · 整组分流</div>
               </div>
             </div>
@@ -1961,254 +4054,184 @@ export function ResponsiveProjectStage(props: RuntimeStageProps): JSX.Element {
                 <RefreshCw />
                 分流实测
               </Button>
+              <Button type="button" size="sm" variant="default" onClick={addGroup}>
+                <Plus />
+                新增整组副本
+              </Button>
             </div>
           </div>
 
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17.5rem),1fr))] gap-3">
-            <div className="rounded-[0.75rem] border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background p-3 text-xs shadow-[var(--shadow-chip)]">
-              <div className="flex items-center gap-2 text-sm font-bold">
-                <span
-                  className="inline-flex h-[1.5rem] min-w-[2.125rem] items-center justify-center rounded-[0.375rem] px-1.5 text-xs font-extrabold"
-                  style={{ background: tone('--badge-web'), color: 'hsl(var(--badge-ink))' }}
-                >
-                  PRJ
-                </span>
-                <span>项目主实例组</span>
-              </div>
-              <div
-                className={`mt-1 flex items-center gap-1.5 text-xs ${
-                  primaryFailedCount > 0 ? 'font-semibold text-destructive' : 'text-muted-foreground'
-                }`}
-              >
-                {primaryStartingCount > 0 ? (
-                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
-                ) : (
+          <div className="grid gap-2.5">
+            <div className="rounded-[0.75rem] border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      primaryFailedCount > 0
-                        ? 'bg-destructive'
-                        : primaryOnlineCount === profileIds.length && profileIds.length > 0
-                          ? 'bg-ok'
-                          : 'bg-muted-foreground/65'
-                    }`}
+                    className="h-2 w-2 rounded-full"
+                    style={{
+                      background:
+                        primaryFailedCount > 0
+                          ? 'hsl(var(--bad))'
+                          : primaryStartingCount > 0
+                            ? 'hsl(var(--warn))'
+                            : primaryOnlineCount > 0
+                              ? 'hsl(var(--ok))'
+                              : 'hsl(var(--muted-foreground))',
+                    }}
                   />
-                )}
-                {primaryFailedCount > 0
-                  ? `${primaryFailedCount} 容器异常 · 在线 ${primaryOnlineCount}/${profileIds.length}`
-                  : primaryStartingCount > 0
-                    ? `${primaryStartingCount} 容器启动中 · 在线 ${primaryOnlineCount}/${profileIds.length}`
-                    : primaryOnlineCount === profileIds.length
-                      ? `${profileIds.length} 容器全部在线`
-                      : `在线 ${primaryOnlineCount}/${profileIds.length} 容器`}
+                  <b className="text-sm text-foreground">主实例整组（{profileIds.length} 容器）</b>
+                  {branchIso.state === 'done' ? (
+                    <span className="rounded bg-[hsl(var(--surface-sunken))] px-1.5 py-0.5 text-xs text-muted-foreground">
+                      共享主库
+                    </span>
+                  ) : null}
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {primaryOnlineCount}/{profileIds.length} 运行中
+                  {primaryFailedCount > 0 ? ` · ${primaryFailedCount} 异常` : ''}
+                </span>
               </div>
-              <div className="mt-2.5 flex flex-col gap-1">
+              <div className="mt-2 flex flex-wrap gap-1.5">
                 {profileIds.map((pid) => {
-                  const st = services?.[pid]?.status ?? 'running';
-                  const dotCls =
-                    st === 'error'
-                      ? 'bg-destructive'
-                      : st === 'building' || st === 'starting' || st === 'restarting'
-                        ? 'bg-warn'
-                        : st === 'running'
-                          ? 'bg-ok'
-                          : 'bg-muted-foreground/55';
+                  const role = topo.nodeById.get(pid)?.role ?? 'api';
                   return (
-                    <div
+                    <span
                       key={pid}
-                      className="flex h-6 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-2 text-xs"
+                      className="inline-flex items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2 py-0.5 font-mono text-xs"
                     >
-                      <span className={`h-1.5 w-1.5 rounded-full ${dotCls}`} />
-                      <span className="min-w-0 flex-1 truncate font-mono">{pid}</span>
-                      {services?.[pid]?.hostPort ? (
-                        <span className="font-mono text-xs text-muted-foreground">:{services[pid].hostPort}</span>
-                      ) : st !== 'running' ? (
-                        <span className="font-mono text-xs text-muted-foreground">{st}</span>
-                      ) : null}
-                    </div>
+                      <span className="font-sans text-xs font-bold" style={{ color: tone(ROLE_TOKEN[role]) }}>
+                        {ROLE_BADGE[role]}
+                      </span>
+                      {pid}
+                    </span>
                   );
                 })}
               </div>
             </div>
 
-            {Array.from({ length: groupCount }, (_, k) => {
-              const firstMember = Object.values(groups[k] ?? {}).find(Boolean);
+            {groups.map((_, k) => {
               const st = groupStatus(k);
-              const danger = st.bad > 0;
               return (
                 <div
                   key={`grp-${k}`}
-                  className={`rounded-[0.75rem] border-[1.5px] bg-background p-3 text-xs shadow-[var(--shadow-chip)] ${
-                    danger ? 'border-destructive/65' : 'border-info/55'
-                  }`}
+                  className="rounded-[0.75rem] border-[1.5px] border-info/50 bg-background px-3.5 py-2.5 text-xs"
                 >
-                  <div className="flex items-center gap-2 text-sm font-bold">
-                    <span
-                      className="inline-flex h-[1.5rem] min-w-[2.125rem] items-center justify-center rounded-[0.375rem] px-1.5 text-xs font-extrabold"
-                      style={{ background: tone('--badge-api'), color: 'hsl(var(--badge-ink))' }}
-                    >
-                      PRJ
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">整组副本 #{k + 1}</span>
-                    {weightFor === k ? (
-                      <WeightInput
-                        value={weightDraft}
-                        onChange={setWeightDraft}
-                        onCommit={() => commitGroupWeight(k)}
-                        onCancel={() => setWeightFor(null)}
-                      />
-                    ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-foreground">整组副本 #{k + 1}</span>
+                      <span className="text-muted-foreground">
+                        {st.ok} 在线{st.boot ? ` · ${st.boot} 启动中` : ''}
+                        {st.bad ? ` · ${st.bad} 异常` : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {weightFor === k ? (
+                        <WeightInput
+                          value={weightDraft}
+                          onChange={setWeightDraft}
+                          onCommit={() => commitGroupWeight(k)}
+                          onCancel={() => setWeightFor(null)}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWeightFor(k);
+                            setWeightDraft(String(st.weightPct));
+                          }}
+                          className={`rounded border px-2 py-0.5 font-mono font-semibold ${
+                            st.weightPending
+                              ? 'border-warn/65 bg-warn-soft text-[hsl(var(--warn-ink))]'
+                              : 'border-info/50 bg-info-soft text-info'
+                          }`}
+                        >
+                          约 {st.weightPct}%
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          const curW = firstMember
-                            ? resolvePendingWeight(
-                                draftSteps,
-                                profileIds.find((p) => groups[k]?.[p]?.id === firstMember.id) ?? profileIds[0] ?? '',
-                                firstMember.id,
-                                firstMember.weight,
-                              ).weight
-                            : 50;
-                          setWeightFor(k);
-                          setWeightDraft(String(curW));
-                        }}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-xs font-semibold ${
-                          st.weightPending
-                            ? 'border-warn/65 bg-warn-soft text-[hsl(var(--warn-ink))]'
-                            : 'border-info/50 bg-info-soft text-info'
-                        }`}
-                        title="点击调整这一组的整组统一权重（进变更清单）"
+                        aria-label={`下线整组副本 ${k + 1}`}
+                        onClick={() => removeGroup(k)}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded border border-[hsl(var(--hairline))] text-muted-foreground hover:text-destructive"
                       >
-                        {st.ok > 0 ? `${st.weightPct}%` : `权重 ${firstMember?.weight ?? 50}`}
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={`下线整组副本 ${k + 1}`}
-                      onClick={() => removeGroup(k)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground hover:text-destructive"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <div
-                    className={`mt-1 flex items-center gap-1.5 text-xs ${
-                      danger ? 'font-semibold text-destructive' : 'text-muted-foreground'
-                    }`}
-                  >
-                    {st.boot > 0 ? (
-                      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
-                    ) : (
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ background: danger ? 'hsl(var(--bad))' : 'hsl(var(--ok))' }}
-                      />
-                    )}
-                    <span className="truncate">
-                      {st.boot > 0
-                        ? '创建中'
-                        : danger
-                          ? `${st.bad} 个容器副本异常`
-                          : st.missing > 0
-                            ? `覆盖 ${profileIds.length - st.missing}/${profileIds.length} 容器`
-                            : '复制集成员 · 已负载'}
-                    </span>
-                  </div>
-                  <div className="mt-2.5 flex flex-col gap-1">
-                    {profileIds.map((pid) => {
-                      const m = groups[k]?.[pid];
-                      const dotCls = !m
-                        ? 'bg-muted-foreground/45'
-                        : m.status === 'error' || (m.status === 'running' && m.reachable === false)
-                          ? 'bg-destructive'
-                          : m.status === 'provisioning'
-                            ? 'bg-warn'
-                            : m.status === 'running'
-                              ? 'bg-ok'
-                              : 'bg-muted-foreground/55';
-                      return (
-                        <div
-                          key={pid}
-                          className="flex h-6 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-2 text-xs"
-                        >
-                          <span className={`h-1.5 w-1.5 rounded-full ${dotCls}`} />
-                          <span className="min-w-0 flex-1 truncate font-mono">{pid}</span>
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {m?.hostPort ? `:${m.hostPort}` : m?.id ?? '缺'}
-                          </span>
-                        </div>
-                      );
-                    })}
+                    </div>
                   </div>
                 </div>
               );
             })}
 
-            {ghostGroupActions.map((a, gi) => (
+            {ghostGroupActions.map((ga, idx) => (
               <div
-                key={a.key}
-                className="rounded-[0.75rem] border-[1.5px] border-dashed border-warn/70 bg-warn-soft/30 p-3 text-xs"
+                key={ga.key}
+                className="flex items-center justify-between rounded-[0.75rem] border-[1.5px] border-dashed border-warn/65 bg-warn-soft/45 px-3.5 py-2 text-xs text-[hsl(var(--warn-ink))]"
               >
-                <div className="flex items-center gap-2 text-sm font-bold text-[hsl(var(--warn-ink))]">
-                  <span
-                    className="inline-flex h-[1.5rem] min-w-[2.125rem] items-center justify-center rounded-[0.375rem] px-1.5 text-xs font-extrabold"
-                    style={{ background: 'hsl(var(--warn))', color: 'hsl(var(--status-ink))' }}
-                  >
-                    PRJ
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">整组副本 #{groupCount + gi + 1}（待保存）</span>
-                  <button
-                    type="button"
-                    aria-label="撤销整组副本草稿"
-                    onClick={() => onRemoveAction(a.key)}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-warn/60 bg-background text-[hsl(var(--warn-ink))] hover:text-destructive"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-                <div className="mt-2.5 flex flex-col gap-1">
-                  {profileIds.map((pid) => (
-                    <div
-                      key={pid}
-                      className="flex h-6 items-center gap-1.5 rounded-md border border-warn/40 bg-background/70 px-2 text-xs text-[hsl(var(--warn-ink))]"
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-warn" />
-                      <span className="min-w-0 flex-1 truncate font-mono">{pid}</span>
-                      <span className="font-mono text-xs">待创建</span>
-                    </div>
-                  ))}
-                </div>
+                <span className="font-semibold">整组副本草稿 #{idx + 1} · 待保存</span>
+                <button
+                  type="button"
+                  aria-label="撤销整组副本草稿"
+                  onClick={() => onRemoveAction(ga.key)}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded border border-warn/60 bg-background hover:text-destructive"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             ))}
-
-            <button
-              type="button"
-              data-testid="add-project-group-btn"
-              onClick={addGroup}
-              className="flex min-h-[10.5rem] flex-col items-center justify-center gap-1.5 rounded-[0.75rem] border-2 border-dashed border-info/50 bg-info-soft/40 p-4 text-xs font-semibold text-info transition-colors hover:border-info hover:bg-info-soft"
-            >
-              <Plus className="h-5 w-5" />
-              <span>新增整组副本</span>
-              <span className="text-xs font-normal text-muted-foreground">
-                {profileIds.length} 个容器同步各起 1 个副本（进变更清单）
-              </span>
-            </button>
           </div>
         </div>
 
-        <SharedInfraAndIsolationSection
-          topo={topo}
-          branchIso={branchIso}
-          previewIso={previewIso}
-          draftRevertCount={draftRevertCount}
-          isolateTargets={isolateTargets}
-          revertTargets={revertTargets}
-          isolateAll={isolateAll}
-          revertAll={revertAll}
-          removeIsoDrafts={removeIsoDrafts}
-          onRunAudit={() => onRunAudit()}
-          expandUnref={expandUnref}
-          onToggleExpandUnref={() => setExpandUnref((v) => !v)}
-        />
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(15rem,0.85fr)]">
+          <div className="rounded-[0.75rem] border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] p-3">
+            <div className="mb-2 flex items-center justify-between text-xs">
+              <span className="font-bold text-foreground">
+                {hasExplicitRefs
+                  ? `共享基础设施 · 已引用 ${topo.referencedInfra.length}`
+                  : projectSharedFallback
+                    ? `共享基础设施 · 项目共享 ${topo.unreferencedInfra.length}`
+                    : '共享基础设施'}
+              </span>
+              {hiddenCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setExpandUnref((v) => !v)}
+                  className="rounded border border-[hsl(var(--hairline-strong))] bg-background px-2 py-0.5 text-xs"
+                >
+                  {expandUnref ? `收起 (${hiddenCount})` : `+${hiddenCount} 更多`}
+                </button>
+              ) : null}
+            </div>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] gap-2">
+              {shownInfra.map((inf) => (
+                <InfraStoreCard
+                  key={inf.id}
+                  item={inf}
+                  referenced={topo.referencedInfra.some((r) => r.id === inf.id)}
+                  projectSharedFallback={projectSharedFallback}
+                  usedBy={topo.infraUsedBy.get(inf.id)}
+                  isMainDb={inf.id === topo.mainDbId}
+                  locked={topo.isolatableDbIds.has(inf.id) && (branchIso.state === 'done' || previewIso)}
+                  lockPending={previewIso}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="rounded-[0.75rem] border border-dashed border-ok/55 bg-ok-soft/20 p-3">
+            <div className="mb-2 text-xs font-bold text-foreground">统一战线数据库隔离</div>
+            <IsolationZoneContent
+              branchIso={branchIso}
+              previewIso={previewIso}
+              draftRevertCount={draftRevertCount}
+              isoMirrorList={topo.isoMirrorInfra}
+              mainDbId={topo.mainDbId}
+              isolateTargets={isolateTargets}
+              revertTargets={revertTargets}
+              isolateAll={isolateAll}
+              revertAll={revertAll}
+              removeIsoDrafts={removeIsoDrafts}
+              onRunAudit={() => onRunAudit()}
+            />
+          </div>
+        </div>
       </div>
     </StageChrome>
   );
