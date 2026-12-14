@@ -34,6 +34,7 @@ import {
 } from './prebuilt-reuse.js';
 import { sanitizeDockerRestartPolicy } from '../config/docker-restart-policy.js';
 import { resolveProfileRuntimeEnvWithProvenance, type PublishedEntrypointsEnv } from './env-provenance.js';
+import { deployModeImage } from './deploy-mode-image.js';
 import { slugifyBranchForImage } from './image-template-vars.js';
 import { branchAppNetworkName, branchNetworkIsolationEnabled, resolveAppNetworkPlan } from './branch-network.js';
 import { buildInfraPublishFlags, infraPublishBindHint, resolveInfraPublishHosts } from './infra-publish.js';
@@ -256,7 +257,7 @@ export function resolveProfileWithMode(profile: BuildProfile): BuildProfile {
       // (镜像里没有 SDK/源码,跑 baseline 命令必失败),置空 → runService 用镜像
       // 自带 ENTRYPOINT/CMD 启动。
       command: override.command ?? (willBePrebuilt ? '' : profile.command),
-      dockerImage: override.dockerImage ?? profile.dockerImage,
+      dockerImage: deployModeImage(override) ?? profile.dockerImage,
       staticWeb: override.staticWeb ?? profile.staticWeb,
       env: override.env
         ? { ...profile.env, ...override.env }
