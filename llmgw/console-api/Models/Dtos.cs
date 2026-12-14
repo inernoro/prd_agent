@@ -139,8 +139,11 @@ public sealed class AccountProfileDto
 }
 
 // ── 日志列表 ──
+public sealed record LogTaskCost(string? Currency, decimal Amount, int ProviderCount, int EstimatedCount);
+
 public sealed record LogTaskSummary(int Count, int Failed, int Running, int Succeeded,
-    long? Tokens, decimal? CostUsd, int MissingCost, long? ElapsedMs);
+    long? Tokens, decimal? CostUsd, int MissingCost, long? ElapsedMs,
+    IReadOnlyList<LogTaskCost> Costs, int NoUsageCount, long? InputTokens, long? OutputTokens);
 
 public sealed class LlmLogListItem
 {

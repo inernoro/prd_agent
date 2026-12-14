@@ -52,11 +52,11 @@ export function ConsumptionAlertsPanel({ refreshToken }: { refreshToken: number 
   if (alerts.length === 0) return null;
 
   return (
-    <details onToggle={(event) => setExpanded(event.currentTarget.open)}
+    <details className="lg-consumption-alerts" onToggle={(event) => setExpanded(event.currentTarget.open)}
       style={{ flexShrink: 0, border: '1px solid var(--warn)', borderRadius: 8, padding: '8px 12px' }}>
       <summary style={{ cursor: 'pointer', color: 'var(--warn)' }}>
         <AlertTriangle size={15} aria-hidden="true" style={{ verticalAlign: 'middle', marginRight: 8 }} />
-        平台请求预警：{alerts.some((alert) => alert.kind === 'blocked') ? '已拦截超限调用' : alerts.some((alert) => alert.metric === 'request_rate_baseline') ? '检测到调用量异常增长' : '调用量接近保护上限'}，展开查看
+        <span className="lg-alert-prefix">平台请求预警：</span>{alerts.some((alert) => alert.kind === 'blocked') ? '已拦截超限调用' : alerts.some((alert) => alert.metric === 'request_rate_baseline') ? '检测到调用量异常增长' : '调用量接近保护上限'}<span className="lg-alert-suffix">，展开查看</span>
       </summary>
       <p style={{ color: 'var(--text-secondary)', margin: '8px 0' }}>
         以下为最近 7 天预警。固定限制在对应窗口结束后恢复；动态增长预警仅提示历史基线变化，不修改现有限额。请先核对任务范围，避免重复重试。次数保护不代表实际费用上限。

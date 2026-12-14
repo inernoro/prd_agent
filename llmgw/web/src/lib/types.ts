@@ -72,6 +72,10 @@ export type AccountProfile = {
 
 // ── 日志列表项 ──
 export type LogTaskSummary = {
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  noUsageCount?: number;
+  costs?: {currency: string | null; amount: number; providerCount: number; estimatedCount: number}[];
   count: number;
   failed: number;
   running: number;

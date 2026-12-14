@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { RefreshCw, ChevronUp, Search, SlidersHorizontal } from 'lucide-react';
+import { RefreshCw, ChartNoAxesCombined, Search, SlidersHorizontal, ScanSearch } from 'lucide-react';
 import { getLogDetail, getLogs, getLogsMeta, getLogsSessions, getLogsSummary, getLogsTimeseries } from '@/lib/api';
 import type { LlmLogDetail, LlmLogListItem, LogsSummaryData, SessionItem, TimeseriesPoint } from '@/lib/types';
 import { Button, Card, Chip, SectionLoader, Spinner, TabBar } from './ui';
@@ -359,7 +359,7 @@ export function LogTable<T>({
                   }}
                 >
                   {visibleColumns.map((c) => (
-                    <div key={c.key} style={{ minWidth: 0, textAlign: alignOf(c.align) }}>
+                    <div key={c.key} data-column={c.key} style={{ minWidth: 0, textAlign: alignOf(c.align) }}>
                       {render(c, t)}
                     </div>
                   ))}
@@ -973,14 +973,9 @@ export function LogsView() {
         const fullLabel = costKindLabel(it.costKind, it.platformName || it.provider);
         const badgeLabel = costKindBadgeLabel(it.costKind, it.platformName || it.provider);
         return (
-          <span
-            style={{ display: 'inline-flex', minWidth: 0, flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}
-            title={fullLabel}
-          >
-            <strong className="tabular" style={{ color: 'var(--text-primary)', fontWeight: 650 }}>
-              {amount ?? DASH}
-            </strong>
-            <Chip label={badgeLabel} color="var(--text-muted)" bg="var(--bg-elevated)" title={fullLabel} />
+          <span className="lg-task-cost" title={fullLabel}>
+            <strong className="tabular">{amount ?? DASH}</strong>
+            <small>{badgeLabel}</small>
           </span>
         );
       }
@@ -1238,35 +1233,41 @@ export function LogsView() {
     { label: '状态查询', value: fmtCompact(summary?.statusQueries) },
     { label: '成功率', value: successRate },
     { label: 'Token', value: fmtCompact(summary?.totalTokens) },
-    { label: 'Gateway 估算', value: fmtCost(summary?.estimatedCostUsd, 'USD') },
   ].filter((fact) => fact.value !== DASH);
 
   return (
     <div className="lg-logs-view" style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <ConsumptionAlertsPanel refreshToken={refreshToken} />
       <header className="lg-logs-heading">
-        <div>
-          <div className="lg-logs-title-line"><h1>请求记录</h1><span className="tabular">{subtab === 'sessions' ? sessTotal : total} 条</span></div>
-          <Link className="lg-secondary-link" to={buildLogTraceHref('', listContext)}>按业务操作或请求编号排查</Link>
-          {/* 汇总条：拿不到值的项**整条不渲染**，而不是渲染成「上游调用 —」。
-              一排破折号既不承载信息，又和真实数字抢同样的横向位置，
-              读起来是「这里坏了」而不是「这里没有」。过滤在 summaryFacts 里做。 */}
-          {subtab === 'generations' ? (
-            <p className="lg-log-summary-strip">
-              {summaryFacts.map((fact) => (
-                <span key={fact.label}>{fact.label} <strong className="tabular">{fact.value}</strong></span>
-              ))}
-              {summary?.unknownCostRequests ? <span className="lg-log-summary-warn">{summary.unknownCostRequests} 条未计价</span> : null}
-            </p>
-          ) : null}
+        <div className="lg-logs-title-line">
+          <h1>请求记录</h1>
+          <span className="tabular">{(subtab === 'sessions' ? sessTotal : total).toLocaleString()} 条</span>
+          <Link className="lg-secondary-link" to={buildLogTraceHref('', listContext)} title="按业务操作或请求编号排查">
+            <ScanSearch size={15} /> 请求排查
+          </Link>
         </div>
+        <ConsumptionAlertsPanel refreshToken={refreshToken} />
+      </header>
+      <div className="lg-log-views">
+        <div className="lg-logs-tabs">
+          <TabBar items={LOGS_SUBTABS} activeKey={subtab} onChange={(k) => setSubtab(k)} />
+        </div>
+
+        {subtab === 'generations' && !filterRequestId.trim() && (
+          <div className="lg-task-switch" role="group" aria-label="业务请求展示方式">
+            {[true, false].map(value => (
+              <Button key={String(value)} size="sm" variant="ghost" aria-pressed={groupTasks === value}
+                title={value ? '按当前筛选范围内的 MAP 执行 ID 折叠，其他请求单独显示' : '逐条查看业务请求'}
+                onClick={() => setGroupTasks(value)}>{value ? '按任务' : '逐条'}</Button>
+            ))}
+          </div>
+        )}
         <div className="lg-log-page-actions">
           <Button variant="ghost" size="sm" aria-label="刷新日志" title="刷新日志" onClick={refresh} disabled={loading || sessLoading}>
             {loading || sessLoading ? <Spinner size={15} /> : <RefreshCw size={15} />}
           </Button>
           <details className="lg-log-filters lg-log-filter-menu" onKeyDownCapture={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFilters(event.currentTarget); } }}>
             <summary aria-label="筛选日志" title="筛选日志">
-              <SlidersHorizontal size={16} aria-hidden="true" />
+              <SlidersHorizontal size={16} aria-hidden="true" /><span className="lg-filter-label">筛选</span>
               {activeFilterCount > 0 ? <span className="lg-log-filter-count">{activeFilterCount}</span> : null}
             </summary>
             <div>
@@ -1361,22 +1362,6 @@ export function LogsView() {
             {TIME_RANGE_PRESETS.map((preset) => <option key={preset.key} value={preset.key}>{preset.label}</option>)}
           </select>
         </div>
-      </header>
-
-      <div className="lg-log-views">
-        <div className="lg-logs-tabs">
-          <TabBar items={LOGS_SUBTABS} activeKey={subtab} onChange={(k) => setSubtab(k)} />
-        </div>
-
-        {subtab === 'generations' && !filterRequestId.trim() && (
-          <div className="lg-task-switch" role="group" aria-label="业务请求展示方式">
-            {[true, false].map(value => (
-              <Button key={String(value)} size="sm" variant="ghost" aria-pressed={groupTasks === value}
-                title={value ? '按当前筛选范围内的 MAP 执行 ID 折叠，其他请求单独显示' : '逐条查看业务请求'}
-                onClick={() => setGroupTasks(value)}>{value ? '按任务' : '逐条'}</Button>
-            ))}
-          </div>
-        )}
       </div>
       {requestLookupReady && subtab === 'generations' && !selectedLogId && !!filterRequestId.trim() && total === 0 && rows.length === 0 ? <div role="status" style={{ flexShrink: 0, padding: '0 12px', fontSize: 'var(--fs-secondary)', color: 'var(--text-secondary)' }}>当前时间与权限范围无 <code style={{ overflowWrap: 'anywhere' }}>{filterRequestId}</code> 的业务请求。<Button variant="ghost" size="sm" onClick={() => setSubtab('upstream')}>查看其他调用记录</Button></div> : null}
       {ambiguousRequestLookup ? <p role="status" style={{ margin: 0, padding: '0 12px', flexShrink: 0, fontSize: 'var(--fs-secondary)', color: 'var(--text-secondary)' }}>编号 <code style={{ overflowWrap: 'anywhere' }}>{filterRequestId}</code> 对应多条记录，请选择具体记录。</p> : null}
@@ -1400,22 +1385,27 @@ export function LogsView() {
       <Card className="lg-log-table-card" style={{ flex: '0 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }}>
         {subtab === 'generations' && (
           <>
-            {/* 趋势是余光信息：无边框、无标题、无坐标轴，直接坐在表头上方，可折叠。
-                没有数据点时整块不渲染——空图占位比没有更糟。 */}
-            {series.length > 0 ? (
-            <div className={`lg-log-trend${trendOpen ? '' : ' is-collapsed'}`} aria-label="请求趋势">
-              {trendOpen ? <MiniBarChart data={series} height={78} /> : null}
-              <button
-                type="button"
-                className="lg-log-trend-toggle"
-                aria-label={trendOpen ? '收起趋势' : '展开趋势'}
-                title={trendOpen ? '收起趋势' : '展开趋势'}
-                onClick={() => setTrendOpen((v) => !v)}
-              >
-                <ChevronUp size={15} style={{ transform: trendOpen ? 'none' : 'rotate(180deg)', transition: 'transform .18s ease' }} />
-              </button>
+            <div className="lg-log-summary-strip">
+              {summaryFacts.map(fact => (
+                <span key={fact.label}>{fact.label} <strong className="tabular">{fact.value}</strong></span>
+              ))}
+              {(series.length > 0 || summary) && (
+                <button type="button" aria-expanded={trendOpen} onClick={() => setTrendOpen(v => !v)}
+                  aria-label={trendOpen ? '收起趋势' : '展开趋势'}>
+                  <ChartNoAxesCombined size={15} />{trendOpen ? '收起' : '趋势与估算'}
+                </button>
+              )}
             </div>
-            ) : null}
+            {trendOpen && (
+              <div className="lg-trend-details">
+                {series.length > 0 && <MiniBarChart data={series} height={78} />}
+                {summary && <span className="tabular">
+                  Gateway 估算（预算用） {summary.unknownCostRequests && !summary.estimatedCostUsd ? DASH : fmtCost(summary.estimatedCostUsd, 'USD')}
+                  {summary.unknownCostRequests ? ' · ' + summary.unknownCostRequests + ' 条未纳入估算' : ''}
+                  {' · 列表金额优先采用供应商实际费用'}
+                </span>}
+              </div>
+            )}
             {loading && rows.length === 0 ? (
               <SectionLoader text="正在加载…" />
             ) : (

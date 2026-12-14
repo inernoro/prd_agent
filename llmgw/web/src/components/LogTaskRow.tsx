@@ -16,6 +16,32 @@ type Props = {
   onOpen: (id: string, ids: string[]) => void;
 };
 
+function TaskCost({ summary }: { summary: LogTaskSummary }) {
+  const { costs, missingCost, noUsageCount } = summary;
+  // 旧接口只提供预算估算。未计价的零值不能当作实际免费。
+  if (!costs) {
+    const known = summary.costUsd != null && (summary.costUsd !== 0 || !missingCost);
+    return <span className="lg-task-cost"><strong>{known ? fmtCost(summary.costUsd, 'USD') : DASH}</strong>
+      <small>{missingCost ? missingCost + ' 条未计价' : '网关估算'}</small></span>;
+  }
+  const missing = missingCost ? missingCost + ' 条未计价' : '';
+  const unused = noUsageCount ? noUsageCount + ' 条无可计价用量' : '';
+  const amounts = costs.map(cost => {
+    const source = cost.providerCount ? (cost.estimatedCount ? '实际 + 估算' : '供应商实际') : '估算';
+    const label = cost.currency ? source : source + ' · 未知币种';
+    const detail = [cost.providerCount && cost.providerCount + ' 条供应商实际',
+      cost.estimatedCount && cost.estimatedCount + ' 条估算', missing, unused].filter(Boolean).join('，');
+    return <span className="lg-task-cost" key={cost.currency ?? ''} title={detail}>
+      <strong>{fmtCost(cost.amount, cost.currency)}</strong><small>{label}</small>
+    </span>;
+  });
+  return <span className="lg-task-costs">
+    {amounts.length ? amounts : <span className="lg-task-cost" title={unused}><strong>{DASH}</strong>
+      {!missing && <small>{noUsageCount ? '无可计价用量' : '暂无金额'}</small>}</span>}
+    {missing && <small className="lg-cost-missing">{missing}</small>}
+  </span>;
+}
+
 export function LogTaskRow({ anchor, summary, params, height, columns, gridCols, onOpen }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [items, setItems] = useState<LlmLogListItem[]>([]);
@@ -58,7 +84,7 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
       {summary.failed > 0 && <span style={{ color: 'var(--err)' }}>{summary.failed} 条异常</span>}
       {summary.running > 0 && <span style={{ color: 'var(--info)' }}>{summary.running} 进行中</span>}
       {other > 0 && <span>{other} 未完成</span>}
-      {summary.succeeded === summary.count && '全部成功'}
+      {summary.succeeded === summary.count && <span className="lg-task-success">全部成功</span>}
     </span>
   );
   const count = <span className="lg-task-count">
@@ -66,13 +92,13 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
     {summary.count} 条请求
   </span>;
   const tokens = summary.tokens == null ? DASH : fmtCompact(summary.tokens) + ' tok';
-  const tokenColumn = columns.findIndex(c => c.key === 'input' || c.key === 'output');
-  // 汇总只提供总量。仅当两列相邻时合并，避免列重排后覆盖其他数据。
+  const tokenColumn = summary.costs != null || summary.inputTokens != null || summary.outputTokens != null ? -1 : columns.findIndex(c => c.key === 'input' || c.key === 'output');
+  // 旧接口只提供总量。仅当两列相邻时合并，避免列重排后覆盖其他数据。
   const mergeTokens = tokenColumn >= 0 && ['input', 'output'].includes(columns[tokenColumn + 1]?.key);
   const cell = (key: string) => {
     switch (key) {
       case 'date': return <>{fmtShortTime(anchor.startedAt)}{count}{!hasStatus && <>
-        <strong className="lg-truncate">{app === DASH ? 'MAP 任务' : app}</strong>{state}
+        {!columns.some(c => c.key === 'app') && <strong className="lg-truncate">{app === DASH ? 'MAP 任务' : app}</strong>}{state}
       </>}</>;
       case 'generation': return <span className="lg-truncate" title={anchor.requestId}>{anchor.requestId}</span>;
       case 'model': return <span className="lg-log-entity" title={'首条请求模型 ' + model}>
@@ -82,16 +108,14 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
         <ProviderEntityIcon provider={provider} /><span className="lg-truncate">{provider}</span>
       </span>;
       case 'app': return <>
-        <span className="lg-log-entity" title={'首个调用方 ' + app}>
+        <span className="lg-log-entity" title={'首个调用方 ' + app + ' · Run ID ' + anchor.runId}>
           <AppEntityIcon app={app} sourceSystem={anchor.sourceSystem} />
           <strong className="lg-truncate">{app === DASH ? 'MAP 任务' : app}</strong>
         </span>
-        <span className="lg-truncate lg-task-run" title={anchor.runId ?? undefined}>Run {anchor.runId}</span>
       </>;
-      case 'cost': return <span className="lg-task-cost" title="Gateway 估算（USD）">
-        {summary.missingCost < summary.count && <strong>{fmtCost(summary.costUsd, 'USD')}</strong>}
-        {summary.missingCost > 0 && <small>{summary.missingCost} 条未计价</small>}
-      </span>;
+      case 'input': return summary.inputTokens == null ? DASH : fmtCompact(summary.inputTokens) + ' tok';
+      case 'output': return summary.outputTokens == null ? DASH : fmtCompact(summary.outputTokens) + ' tok';
+      case 'cost': return <TaskCost summary={summary} />;
       case 'speed': return <span title="首条请求开始至最后一条结束">耗时 {fmtMs(span)}</span>;
       case 'status': return state;
       default: return DASH;
@@ -113,6 +137,14 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
       </button>
       {expanded && (
         <div className="lg-task-steps">
+          <div className="lg-steps-title">
+            <strong>调用明细</strong>
+            <span className="lg-task-run">Run ID <code>{anchor.runId}</code></span>
+            <span className="tabular">{summary.count} 条请求 · {summary.running ? '进行中' : fmtMs(span)}</span>
+          </div>
+          <div className="lg-step-head" aria-hidden="true">
+            <span>调用方</span><span>模型</span><span>时间轴</span><span>耗时</span><span>用量</span><span>状态</span>
+          </div>
           {items.map(item => {
             const status = statusBadgeStyle(item.status, item.status === 'failed' && (item.statusCode ?? 0) < 400 ? null : item.statusCode);
             const model = item.logicalModelPublicId || item.model;

@@ -29,7 +29,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
         globalThis.__journey.calls.push(params);
         if (globalThis.__journey.group && params.groupTasks === 'true') {
           const anchor = { ...globalThis.__journey.rows[0], runId: 'sample-run',
-            taskSummary: { count: 2, failed: 1, succeeded: 1, running: 0, missingCost: 1, costUsd: 0.02, tokens: 42, elapsedMs: 1000 } };
+            taskSummary: globalThis.__journey.summary ?? { count: 2, failed: 1, succeeded: 1, running: 0, missingCost: 1, costUsd: 0.02, tokens: 42, elapsedMs: 1000 } };
           return { success: true, data: { items: [anchor], total: 1 } };
         }
         if (params.taskAnchor) return { success: true, data: { items: globalThis.__journey.rows.slice(0, 2), total: 2 } };
@@ -211,6 +211,25 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.ok(!document.body.textContent.includes('该请求不在当前已加载'));
     await click(document.querySelector('.lg-task-row'));
     assert.equal(document.querySelectorAll('.lg-task-step').length, 0);
+    const usd = { currency: 'USD', amount: 1.1425, providerCount: 10, estimatedCount: 0 };
+    const summary = { count: 12, failed: 2, succeeded: 10, running: 0, missingCost: 0, noUsageCount: 2,
+      inputTokens: 123, outputTokens: 45, costs: [usd], elapsedMs: 1000 };
+    const showSummary = async (runId, overrides = {}) => {
+      globalThis.__journey.summary = { ...summary, ...overrides };
+      await act(async () => globalThis.__journey.navigate('/logs?runId=' + runId));
+      return document.querySelector('.lg-task-row [data-column="cost"]');
+    };
+    const paid = await showSummary('paid');
+    assert.equal(paid.textContent, '$1.14供应商实际');
+    assert.match(paid.querySelector('[title]').title, /10 条供应商实际，2 条无可计价用量/);
+    assert.equal(document.querySelector('.lg-task-row [data-column="input"]').textContent, '123 tok');
+    assert.equal(document.querySelector('.lg-task-row [data-column="output"]').textContent, '45 tok');
+    const mixed = await showSummary('mixed', { costs: [usd, { currency: null, amount: 2, providerCount: 0, estimatedCount: 1 }], missingCost: 1, noUsageCount: 0 });
+    assert.equal(mixed.textContent, '$1.14供应商实际2.00估算 · 未知币种1 条未计价');
+    const empty = await showSummary('empty', { costs: [], noUsageCount: 12, inputTokens: null, outputTokens: null });
+    assert.match(empty.textContent, /无可计价用量/);
+    assert.doesNotMatch(empty.textContent, /0|未计价/);
+    assert.ok(document.querySelector('.lg-task-row [data-column="output"]'));
     await click([...document.querySelectorAll('button')].find(node => node.textContent === '逐条'));
     assert.equal(globalThis.__journey.calls.at(-1).groupTasks, undefined);
     assert.equal(document.querySelector('.lg-task-row'), null);

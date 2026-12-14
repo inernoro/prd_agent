@@ -36,9 +36,38 @@ public static class LogTaskQuery
               { "$ne": [{"$trim":{"input":{"$cond":[{"$eq":[{"$type":"$RunId"},"string"]},"$RunId",""]}}}, ""] }
             ] }
             """);
-        // Keep the group bounded even for long tasks. Fetch only the current page's
-        // representative documents after pagination, never push payloads into an array.
-        var group = BsonDocument.Parse("""
+        // Mirror recordedCostAmount on each request. EstimatedCostUsd is a separate
+        // budget metric, not the amount displayed on a request or a task.
+        var normalize = BsonDocument.Parse("""
+            {"$addFields":{
+              "Actual":{"$convert":{"input":"$ProviderReportedCost","to":"decimal","onError":null,"onNull":null}},
+              "Estimate":{"$convert":{"input":"$EstimatedCost","to":"decimal","onError":null,"onNull":null}},
+              "InputTokens":{"$convert":{"input":"$InputTokens","to":"long","onError":null,"onNull":null}},
+              "OutputTokens":{"$convert":{"input":"$OutputTokens","to":"long","onError":null,"onNull":null}}
+            }}
+            """);
+        var recorded = BsonDocument.Parse("""
+            {"$addFields":{
+              "Amount":{"$ifNull":["$Actual","$Estimate"]},
+              "Currency":{"$toUpper":{"$trim":{"input":{"$convert":{
+                "input":{"$cond":[{"$ne":["$Actual",null]},
+                  {"$cond":[{"$eq":[{"$ifNull":["$ProviderCostCurrency",""]},""]},"USD","$ProviderCostCurrency"]},
+                  "$EstimatedCostCurrency"]},
+                "to":"string","onError":"","onNull":""
+              }}}}},
+              "NoUsage":{"$or":[
+                {"$eq":["$CostStatus","no_usage"]},
+                {"$and":[
+                  {"$not":[{"$in":["$CostStatus",["priced","unpriced","stale_currency"]]}]},
+                  {"$lte":["$InputTokens",0]},{"$lte":["$OutputTokens",0]},
+                  {"$lte":[{"$ifNull":["$ImageSuccessCount",0]},0]}
+                ]}
+              ]}
+            }}
+            """);
+        // First reduce each currency within its authorized task, then regroup before
+        // pagination. Never collect an unbounded array of request IDs or payloads.
+        var byCurrency = BsonDocument.Parse("""
             {
               "Anchor":{"$top":{"sortBy":{"StartedAt":1,"_id":1},"output":"$_id"}},
               "Count":{"$sum":1},
@@ -47,13 +76,35 @@ public static class LogTaskQuery
               "Failed":{"$sum":{"$cond":[{"$in":["$Status",["failed","blackhole"]]},1,0]}},
               "Running":{"$sum":{"$cond":[{"$eq":["$Status","running"]},1,0]}},
               "Succeeded":{"$sum":{"$cond":[{"$eq":["$Status","succeeded"]},1,0]}},
-              "Tokens":{"$sum":{"$add":["$InputTokens","$OutputTokens"]}},
-              "UsageCount":{"$sum":{"$cond":[{"$gt":[{"$add":["$InputTokens","$OutputTokens"]},0]},1,0]}}
+              "Input":{"$sum":"$InputTokens"},
+              "Output":{"$sum":"$OutputTokens"},
+              "HasInput":{"$max":{"$ne":["$InputTokens",null]}},
+              "HasOutput":{"$max":{"$ne":["$OutputTokens",null]}},
+              "Cost":{"$sum":"$Amount"},
+              "ProviderCount":{"$sum":{"$cond":[{"$ne":["$Actual",null]},1,0]}},
+              "EstimatedCount":{"$sum":{"$cond":[{"$and":[{"$eq":["$Actual",null]},{"$ne":["$Estimate",null]}]},1,0]}},
+              "NoUsageCount":{"$sum":{"$cond":[{"$and":[{"$eq":["$Amount",null]},"$NoUsage"]},1,0]}}
             }
             """);
-        group["Cost"] = LogCostAggregation.UsdSum();
-        group["MissingCost"] = LogCostAggregation.UnpricedCount();
-        group["_id"] = new BsonDocument("$cond", new BsonArray { eligible, key, "$_id" });
+        byCurrency["_id"] = new BsonDocument
+        {
+            { "Task", new BsonDocument("$cond", new BsonArray { eligible, key, "$_id" }) },
+            { "Currency", "$Currency" }
+        };
+        var group = BsonDocument.Parse("""
+            {
+              "_id":"$_id.Task",
+              "Anchor":{"$top":{"sortBy":{"Start":1,"Anchor":1},"output":"$Anchor"}},
+              "Start":{"$min":"$Start"},
+              "End":{"$max":"$End"},
+              "HasInput":{"$max":"$HasInput"},
+              "HasOutput":{"$max":"$HasOutput"},
+              "Costs":{"$push":{"Currency":"$_id.Currency","Amount":"$Cost",
+                "ProviderCount":"$ProviderCount","EstimatedCount":"$EstimatedCount"}}
+            }
+            """);
+        foreach (var field in new[] { "Count", "Failed", "Running", "Succeeded", "Input", "Output", "NoUsageCount" })
+            group[field] = new BsonDocument("$sum", "$" + field);
         var facet = new BsonDocument
         {
             { "total", new BsonArray { new BsonDocument("$count", "n") } },
@@ -65,13 +116,9 @@ public static class LogTaskQuery
         };
         var result = await logs.Aggregate(new AggregateOptions { AllowDiskUse = true })
             .Match(filter)
-            .AppendStage<BsonDocument>(BsonDocument.Parse("""
-                {"$addFields":{
-                  "EstimatedCostUsd":{"$convert":{"input":"$EstimatedCostUsd","to":"decimal","onError":null,"onNull":null}},
-                  "InputTokens":{"$convert":{"input":"$InputTokens","to":"long","onError":0,"onNull":0}},
-                  "OutputTokens":{"$convert":{"input":"$OutputTokens","to":"long","onError":0,"onNull":0}}
-                }}
-                """))
+            .AppendStage<BsonDocument>(normalize)
+            .AppendStage<BsonDocument>(recorded)
+            .AppendStage<BsonDocument>(new BsonDocument("$group", byCurrency))
             .AppendStage<BsonDocument>(new BsonDocument("$group", group))
             .AppendStage<BsonDocument>(new BsonDocument("$facet", facet))
             .FirstAsync(ct);
@@ -89,10 +136,21 @@ public static class LogTaskQuery
             if (count > 1)
             {
                 var elapsed = row.AsNullableUtcDateTime("End") - row.AsNullableUtcDateTime("Start");
+                var costs = row["Costs"].AsBsonArray.Select(v => v.AsBsonDocument)
+                    .Where(c => c["ProviderCount"].ToInt32() + c["EstimatedCount"].ToInt32() > 0)
+                    .Select(c => new LogTaskCost(c["Currency"].AsString is { Length: > 0 } code ? code : null,
+                        c["Amount"].ToDecimal(), c["ProviderCount"].ToInt32(), c["EstimatedCount"].ToInt32()))
+                    .OrderBy(c => c.Currency is null).ThenBy(c => c.Currency, StringComparer.Ordinal).ToList();
+                var noUsage = row["NoUsageCount"].ToInt32();
+                var missing = count - noUsage - costs.Sum(c => c.ProviderCount + c.EstimatedCount);
+                long? input = row["HasInput"].AsBoolean ? row["Input"].ToInt64() : null;
+                long? output = row["HasOutput"].AsBoolean ? row["Output"].ToInt64() : null;
+                var tokens = input.GetValueOrDefault() + output.GetValueOrDefault();
                 item.TaskSummary = new LogTaskSummary(count, row["Failed"].ToInt32(),
-                    row["Running"].ToInt32(), row["Succeeded"].ToInt32(), row["UsageCount"].ToInt32() > 0 ? row["Tokens"].ToInt64() : null,
-                    row.AsNullableDecimal("Cost"), row["MissingCost"].ToInt32(),
-                    elapsed?.TotalMilliseconds is >= 0 ? (long)elapsed.Value.TotalMilliseconds : null);
+                    row["Running"].ToInt32(), row["Succeeded"].ToInt32(), tokens > 0 ? tokens : null,
+                    costs.FirstOrDefault(c => c.Currency == "USD")?.Amount, missing,
+                    elapsed?.TotalMilliseconds is >= 0 ? (long)elapsed.Value.TotalMilliseconds : null,
+                    costs, noUsage, input, output);
             }
             data.Items.Add(item);
         }
