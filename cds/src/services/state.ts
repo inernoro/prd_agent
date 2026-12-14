@@ -1376,7 +1376,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const idx = this.state.scheduledJobs.findIndex((item) => item.id === job.id);
     if (idx >= 0) this.state.scheduledJobs[idx] = job;
     else this.state.scheduledJobs.push(job);
-    this.save();
+    this.save(HINT_GLOBAL);
     return job;
   }
 
@@ -1385,7 +1385,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const before = this.state.scheduledJobs.length;
     this.state.scheduledJobs = this.state.scheduledJobs.filter((job) => job.id !== id);
     if (before === this.state.scheduledJobs.length) return false;
-    this.save();
+    this.save(HINT_GLOBAL);
     return true;
   }
 
@@ -2256,7 +2256,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const logs = entry.logs || '';
     const archived: ContainerLogArchiveEntry = {
       ...entry,
-      id: `${branchId}:${capturedAt}:${this.state.containerLogArchives[branchId].length + 1}`,
+      // 并发采集可在同一毫秒完成，归档窗口满后长度也不变。旧存储还会截断长键。
+      id: crypto.randomUUID(),
       branchId,
       capturedAt,
       sha256: crypto.createHash('sha256').update(logs).digest('hex'),
@@ -2524,7 +2525,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       project.identityHistory = [identityRecord(project, project.mirror ? 'baseline' : 'created', context)];
     }
     this.state.projects.push(project);
-    this.save();
+    this.save([{ kind: 'projects', id: project.id }]);
   }
 
   // ── 容器清理墓碑（项目删除异步清理的持久化意图，见 types.ts 注释）──
@@ -2921,7 +2922,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       next.identityHistory = [...history, identityRecord(next, 'changed', context, projectIdentitySnapshot(current))];
     }
     this.state.projects[idx] = next;
-    this.save();
+    this.save([{ kind: 'projects', id }]);
   }
 
   /** 恢复未确认保存的字段；后续身份版本和独立并发修改不被回退。 */
@@ -3678,7 +3679,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       throw new Error(`CdsConnection id '${connection.id}' already exists`);
     }
     this.state.cdsConnections[connection.id] = connection;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -3706,14 +3707,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       connections[previous.id] = { ...previous, status: 'revoked', longTokenHash: undefined };
     }
     connections[id] = active;
-    this.save();
+    this.save(HINT_GLOBAL);
     return active;
   }
 
   removeCdsConnection(id: string): boolean {
     if (!this.state.cdsConnections || !this.state.cdsConnections[id]) return false;
     delete this.state.cdsConnections[id];
-    this.save();
+    this.save(HINT_GLOBAL);
     return true;
   }
 
@@ -3736,7 +3737,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       delete this.state.cdsConnections[id];
       removed.push(id);
     }
-    if (removed.length > 0) this.save();
+    if (removed.length > 0) this.save(HINT_GLOBAL);
     return removed;
   }
 

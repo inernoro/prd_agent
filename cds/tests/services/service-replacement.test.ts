@@ -116,6 +116,24 @@ describe('就绪切换与保旧回退', () => {
     expect(service.retainedRuntimes?.some(runtime => runtime.containerName === names[0])).toBe(true);
   });
 
+  it.each([false, true])('新候选端口与全局游标一同保存，复用预约不重写游标，static=%s', async isStatic => {
+    const f = fixture();
+    Object.assign(f.state, { getEffectiveProfilesForBranch: () => [{ id: 'api' }] });
+    const options = { ...f, profileIds: ['api'], portStart: 10000, operationId: 'deploy',
+      staticProfileIds: isStatic ? ['api'] : [], profile: { id: 'api', staticWeb: isStatic ? {} : undefined } as never };
+    const branch = { kind: 'branches', id: f.entry.id };
+    reserveServiceReplacements(options);
+    expect(f.state.save).toHaveBeenLastCalledWith([branch, { kind: 'global' }]);
+    const reserved = f.service.pendingRuntime!.hostPort;
+    reserveServiceReplacements(options);
+    expect(f.state.save).toHaveBeenLastCalledWith([branch]);
+    expect((await prepareServiceReplacement(options)).hostPort).toBe(reserved);
+    expect(f.state.save).toHaveBeenLastCalledWith([branch]);
+    f.service.pendingRuntime!.creationIssued = true;
+    expect((await prepareServiceReplacement(options)).hostPort).not.toBe(reserved);
+    expect(f.state.save).toHaveBeenLastCalledWith([branch, { kind: 'global' }]);
+  });
+
   it.each([false, true])('候选先落盘，仅在补连旧服务后再保存网络，补连=%s', async connect => {
     const f = fixture();
     f.entry.services.web = { profileId: 'web', containerName: 'web', hostPort: 10003, status: 'running',

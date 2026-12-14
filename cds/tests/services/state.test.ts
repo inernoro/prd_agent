@@ -436,6 +436,18 @@ describe('StateService', () => {
       } as any);
     }
 
+    it('同一毫秒完成的归档在环形窗口满后仍有独立的持久化 ID', async () => {
+      const capturedAt = new Date().toISOString();
+      const ids = Array.from({ length: 16 }, (_, i) =>
+        appendArchive('arch-test', { capturedAt, logs: String(i) }).id);
+      expect(new Set(ids).size).toBe(ids.length);
+      service.save();
+      await service.flush();
+      const cold = new StateService(stateFile);
+      cold.load();
+      expect(cold.getContainerLogArchives('arch-test').map(item => item.id)).toEqual(ids.slice(-10));
+    });
+
     it('caps entries per branch at 10, keeping the newest', () => {
       for (let i = 0; i < 14; i++) {
         appendArchive('arch-test', { capturedAt: `2026-07-09T00:${String(i).padStart(2, '0')}:00Z` });
