@@ -95,7 +95,7 @@ export function refreshArtifactWaiters(options: {
         const result = options.inspect
           ? await options.inspect(item.pending, item.input, branch, assertCurrent, fresh, roundPulls)
           : await options.containerService.inspectDeploymentArtifacts(profiles, previous.targetCommitSha, assertCurrent,
-            { roundPulls, retry: !fresh && previous.checkedAt ? { profileId: previous.profileIds?.[0] } : undefined,
+            { projectId: project, roundPulls, retry: !fresh && previous.checkedAt ? { profileId: previous.profileIds?.[0] } : undefined,
               previousArtifacts: previous.executorId === 'local' ? previous.artifacts : undefined });
         assertCurrent();
         if (isSelfUpdateDraining(Date.now())) return [];

@@ -5,7 +5,7 @@ import { CodeReviewUserKeys } from './services/code-review-user-keys.js';
 import { createInstanceCatalogRouter } from './routes/instance-catalog.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import express from 'express';
-import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog } from './services/hosted-site-preview-log-policy.js';
+import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
 import { describeRestartWait, getRestartWait, resolveRestartStatus } from './services/self-restart-wait.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -30,6 +30,8 @@ import { createCdsEventsRouter } from './routes/cds-events.js';
 import { createOperatorConsoleRouter } from './routes/operator-console.js';
 import { createBridgeRouter } from './routes/bridge.js';
 import { createProjectsRouter, assertProjectAccess, isBranchGroupsSaveRequest } from './routes/projects.js';
+import { createRegistryCredentialsRouter } from './routes/registry-credentials.js';
+import { registryStore } from './services/registry-access.js';
 import { createPendingImportRouter } from './routes/pending-import.js';
 import { createTopologyRouter } from './routes/topology.js';
 import { createBootstrapRouter } from './routes/bootstrap.js';
@@ -760,7 +762,8 @@ function normalizedPrivateWorkspacePath(value: unknown) {
   const environment = /^\/api\/env(?:\/(?:[^/]+))?\/?$/i.test(path) ? '/api/env' : undefined;
   const profile = /^\/api\/build-profiles(?:\/[^/]+)?\/?$/i.test(path) ? '/api/build-profiles'
     : /^\/api\/branches\/[^/]+\/profile-overrides(?:\/[^/]+)?\/?$/i.test(path) ? '/api/branches/:branchId/profile-overrides' : undefined;
-  return normalizedPlanningPath(value) ?? normalizedDesignPath(value) ?? normalizedPreviewAccessPath(value) ?? environment ?? profile;
+  return normalizedPlanningPath(value) ?? normalizedDesignPath(value) ?? normalizedPreviewAccessPath(value)
+    ?? environment ?? profile ?? registryCredentialLogPath(path);
 }
 
 function requestPathForLogs(req: express.Request, res: express.Response): string {
@@ -1706,6 +1709,11 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^GET \/projects\/(.+)\/scope-options$/, '读构建范围候选'],
     [/^POST \/projects\/(.+)\/scope-options\/apply$/, '采纳构建范围建议'],
     [/^GET \/projects\/(.+)\/agent-keys$/, '列出项目 Agent Keys'],
+    [/^GET \/projects\/[^/]+\/registry-credentials\/audit$/, '查询项目镜像读取记录'],
+    [/^GET \/projects\/[^/]+\/registry-credentials$/, '列出项目镜像凭据'],
+    [/^PUT \/projects\/[^/]+\/registry-credentials$/, '保存项目镜像凭据'],
+    [/^DELETE \/projects\/[^/]+\/registry-credentials$/, '删除项目镜像凭据'],
+    [/^POST \/projects\/[^/]+\/registry-credentials\/check$/, '验证项目镜像读取权限'],
     [/^POST \/projects\/(.+)\/agent-keys$/, '创建项目 Agent Key'],
     [/^GET \/projects\/(.+)\/agent-keys\/(.+)\/activity$/, '查看 Agent Key 读写'],
     [/^DELETE \/projects\/(.+)\/agent-keys\/(.+)$/, '删除项目 Agent Key'],
@@ -3804,6 +3812,7 @@ export function createServer(deps: ServerDeps): express.Express {
           /\/prune-stale-branches/,
           /\/api\/env/,            // global/project env read+write (incl. reveal)
           /\/api\/projects\/[^/]+\/agent-keys/,
+          /\/api\/projects\/[^/]+\/registry-credentials/i,
           /\/api\/global-agent-keys/,
           /\/api\/cluster\/(issue-token|join|strategy)/,
           /\/api\/cds-system\/connections\/(issue|accept)/,
@@ -3874,7 +3883,9 @@ export function createServer(deps: ServerDeps): express.Express {
             url: url.replace(/\?.*/, ''),
             method: reqMethodUpper,
           }));
-          console.warn('[security] x-cds-internal bypass denied', { remoteIp, method: reqMethodUpper, url });
+          console.warn('[security] x-cds-internal bypass denied', {
+            remoteIp, method: reqMethodUpper, url: requestPathForLogs(req, res).split('?')[0],
+          });
           return;
         }
 
@@ -5515,13 +5526,14 @@ export function createServer(deps: ServerDeps): express.Express {
       const status = res.statusCode || 200;
       const severity: ServerEventSeverity = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
       const fullPath = privatePlanningPath ?? redactHostedSitePreviewLog(`/api${req.path}`);
+      const registry = res.locals.registryCredentialAudit;
       deps.serverEventLogStore?.record({
         category: 'system',
         severity,
         source: 'api-mutation',
         action: 'api.request.completed',
         message: `${req.method.toUpperCase()} ${fullPath} -> ${status}`,
-        projectId,
+        projectId: registry?.projectId ?? projectId,
         branchId,
         profileId,
         status: String(status),
@@ -5532,7 +5544,13 @@ export function createServer(deps: ServerDeps): express.Express {
           originalUrl: requestPathForLogs(req, res),
           status,
           durationMs: Date.now() - start,
-          actor,
+          actor: registry?.actor ?? actor,
+          ...(registry ? {
+            resultCode: registry.resultCode,
+            image: registry.image,
+            authVersion: registry.authVersion,
+            evidence: registry.evidence,
+          } : {}),
           trigger: suppressRequestDetails
             ? null
             : req.headers['x-cds-trigger'] || req.headers['x-github-event'] || null,
@@ -5708,7 +5726,12 @@ export function createServer(deps: ServerDeps): express.Express {
     return publicWorkspacePreview() && demo?.id === PREVIEW_DEMO_PROJECT_ID && !demo.mirror;
   };
   app.use('/api', createPreviewWorkspaceDemoRouter(workspaceDemoEnabled));
+  const registryCredentials = registryStore(deps.config.repoRoot, deps.serverEventLogStore);
+  app.use('/api', createRegistryCredentialsRouter({
+    state: deps.stateService, store: registryCredentials, shell: deps.shell, authMode,
+  }));
   app.use('/api', createProjectsRouter({
+    registryCredentials: isPreviewInstance() ? undefined : registryCredentials,
     workspaceDemoProject: () => publicWorkspacePreview() ? PREVIEW_DEMO_PROJECT_ID : undefined,
     stateService: deps.stateService,
     shell: deps.shell,

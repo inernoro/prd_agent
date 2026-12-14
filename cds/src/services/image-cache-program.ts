@@ -1,5 +1,6 @@
 import { IMAGE_PULL_QUIESCENCE } from './image-pull-quiescence.js';
 import { DISK_RESOURCE_NATIVE } from './disk-resource-native.js';
+import { REGISTRY_DOCKER_CONFIG } from './registry-docker-config.js';
 
 export const IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS = 9_000;
 // The Docker CLI's terminal cause is shared with the direct (non-governed) pull path.
@@ -368,6 +369,8 @@ def pull_has_been_overdue(pull):
  started=pull.get('startedAt',created)
  return type(created) is int and type(started) is int and now-max(created,started)>PULL_OVERDUE_MS
 
+${REGISTRY_DOCKER_CONFIG}
+
 if action=='execute-pull':
  token=cache_token(req['token']);pull=state['pulls'].get(token)
  if not pull or pull['instanceId']!=instance or not pull.get('nativePull') or pull['image']!=req['image'] or pull.get('confirmed') or 'startedAt' in pull or pull_has_been_overdue(pull):
@@ -385,10 +388,13 @@ if action=='execute-pull':
   if time.monotonic()>=pull_stop:
    print(json.dumps({'outcome':'verification-unavailable','recorded':False}));sys.exit(0)
  execution_state='exited';exit_code=None
- with tempfile.TemporaryFile() as out,tempfile.TemporaryFile() as err:
+ auth=req.get('registryAuth');managed='registryAuth' in req
+ config=registry_docker_config(image,auth,info,pull_stop) if managed else contextlib.nullcontext({})
+ output_file=private_registry_file if managed else tempfile.TemporaryFile
+ with config as docker_options,output_file() as out,output_file() as err:
   # The subprocess cannot enter Docker before its birth and deadline are durable.
   launch='import os,sys\nif sys.stdin.buffer.read(1)==b"1":os.execvp("docker",["docker","pull",sys.argv[1]])'
-  child=subprocess.Popen([sys.executable,'-c',launch,image],stdin=subprocess.PIPE,stdout=out,stderr=err)
+  child=subprocess.Popen([sys.executable,'-c',launch,image],stdin=subprocess.PIPE,stdout=out,stderr=err,**docker_options)
   try:
    pull['startedAt']=max(pull['createdAt'],int(time.time()*1000))
    birth=pull_client_birth(child.pid)
@@ -414,6 +420,8 @@ if action=='execute-pull':
  # Persist the transfer result before any post-pull Docker read. A later
  # process can re-observe the artifact by digest if this caller disappears.
  digest=re.search(r'^Digest:\s+(sha256:[a-f0-9]{64})\s*$',stdout,re.M)
+ # A registry error can echo a credential that itself looks like a SHA-256.
+ if auth and digest and any(value in (digest.group(1),digest.group(1).split(':')[1]) for value in (auth['username'],auth['token'])):digest=None
  receipt={**pull_receipt_identity(token,pull),'completedAt':max(pull['startedAt'],int(time.time()*1000)),
           'exitCode':exit_code,'executionState':execution_state,'outcome':outcome,'observation':'unconfirmed','observedId':None,
           'registryDigest':digest.group(1) if digest else None,
