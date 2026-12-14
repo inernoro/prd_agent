@@ -24,7 +24,7 @@ function client(bootFromActualEntry = false) {
     branchStreamRetryTimer: null, branchInfoFetchTimer: null, syncClearTimer: null,
     syncState: { visible: true, phase: 'syncing', progress: 34, stepsSeen: {} },
     profiles: [], commitSha: '', commitMsg: '', branchInfoFetchSequence: 0,
-    initialBranchPending: bootFromActualEntry, getPreviewDelivery: () => null, AbortSignal,
+    initialBranchPending: bootFromActualEntry, branchStreamInterrupted: false, getPreviewDelivery: () => null, AbortSignal,
     EventSource: Source, setTimeout, clearTimeout,
     render: () => { terminal.push(state.syncState.phase); },
     unwatchTitle: () => {},
@@ -67,6 +67,16 @@ it('首屏按真实初始化入口执行，流尚无快照时仍采用成功的�
   expect(state.branchStatus).toBe('error');
   expect(state.commitSha).toBe('a'.repeat(40));
   expect(state.branchConnectionState).toBe('connected');
+});
+
+it.each(['disconnect', 'reconnecting', 'unavailable', 'forbidden'])('首读期间遇到%s仍可展示控件，不把断开的流标为正常', async reason => {
+  const { state } = client(true);
+  if (reason === 'disconnect') Source.instances[0].onerror?.();
+  else Source.instances[0].emit('cds.transport', { state: reason });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.initialBranchPending).toBe(false);
+  expect(state.branchConnectionState).toBe(reason === 'disconnect' ? 'reconnecting' : reason);
+  expect(state.commitSha).toBe(reason === 'forbidden' ? '' : 'a'.repeat(40));
 });
 
 it.each([false, true])('首次真实握手不把首读%s完成的正常连接改成过期', async loaded => {

@@ -375,6 +375,7 @@ ${v13PanelSource}
   var panelFolds={preview:false,logs:false,deployment:false,account:false};
   var branchStatus='';
   var branchConnectionState='connecting';
+  var branchStreamInterrupted=false;
   // Transport, login and status events may all render before the branch lookup settles.
   var initialBranchPending=true;
   var commitSha=${context.sha};
@@ -537,7 +538,9 @@ ${v13PanelSource}
   }
 
   function invalidateBranchInfoRefresh(){
-    branchInfoFetchSequence++;
+    // During bootstrap, the independent authorized GET may be the only usable source.
+    // Ordinary stream reconnects must not starve it. Explicit denial still invalidates it.
+    if(!initialBranchPending)branchInfoFetchSequence++;
     if(branchInfoFetchTimer){clearTimeout(branchInfoFetchTimer);branchInfoFetchTimer=null;}
   }
 
@@ -646,7 +649,9 @@ ${v13PanelSource}
       if(branchEventSource!==source)return;
       try{
         var transport=JSON.parse(msg.data);
-        if(transport.state!=='connected'){
+        branchStreamInterrupted=transport.state!=='connected';
+        if(branchStreamInterrupted){
+          if(transport.state==='forbidden')initialBranchPending=false;
           invalidateBranchInfoRefresh();
           liveDeliverySnapshot=null;
         }
@@ -731,6 +736,7 @@ ${v13PanelSource}
     source.onerror=function(){
       if(branchEventSource!==source)return;
       liveDeliverySnapshot=null;
+      branchStreamInterrupted=true;
       if(branchConnectionState!=='forbidden'&&branchConnectionState!=='unavailable')branchConnectionState='reconnecting';
       render();
       invalidateBranchInfoRefresh();
@@ -2200,7 +2206,10 @@ ${v13PanelSource}
     }).then(function(res){
       if(refreshSequence!==branchInfoFetchSequence)return;
       initialBranchPending=false;
-      branchConnectionState='connected';
+      // An HTTP read (including finishSync's follow-up) cannot reconnect a lost stream.
+      if(!branchStreamInterrupted||branchConnectionState==='refreshing'){
+        branchConnectionState='connected';
+      }
       var branchRes=res.branchRes||{};
       var profileRes=res.profileRes||{};
       var found=res.found||null;
