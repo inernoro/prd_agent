@@ -19,6 +19,7 @@
  */
 
 import http from 'node:http';
+import { refusePublicApiDocs } from './private-api-docs.js';
 import { ControlPlaneStreams, type WidgetStreamRecoveryOptions } from './control-plane-stream.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog } from '../services/hosted-site-preview-log-policy.js';
 import { setCdsForwardedHost } from '../services/forwarded-host.js';
@@ -188,6 +189,7 @@ export class ProxyHandler {
     res: ServerResponse,
     route: RouteRecord | null,
   ): Promise<void> {
+    if (refusePublicApiDocs(req.url, res)) return;
     if (servePreviewWidgetAsset(req, res)) return;
     const t0 = Date.now();
     const host = (req.headers.host ?? '').split(':')[0];
@@ -754,6 +756,7 @@ export class ProxyHandler {
     /** 复制集亲和 cookie（Codex 第二十一轮 P2）：追加进 101 握手响应，WS-first 客户端也能建立粘性 */
     extraSetCookies?: string[],
   ): Promise<void> {
+    if (refusePublicApiDocs(req.url, socket)) return;
     // /_cds/* passthrough 同样适用于 WebSocket Upgrade(/_cds/api/*/stream 等)
     // 同 handle():用本地变量,不 mutate req(Cursor Bugbot Low)。
     const originalUrlUp = req.url ?? '/';

@@ -254,6 +254,52 @@ describe('ProxyService', () => {
       stateService.save();
     }
 
+    it('主控预览代理拦截接口文档及升级请求，不转发到运行中的分支', async () => {
+      addBranch('demo', 'running', { api: { profileId: 'api', status: 'running' } });
+      const arrivals: string[] = [];
+      const upstream = http.createServer((req, res) => {
+        arrivals.push(req.url!);
+        res.end('fixture');
+      });
+      upstream.on('upgrade', (req, socket) => {
+        arrivals.push(req.url!);
+        socket.destroy();
+      });
+      const server = http.createServer((req, res) => proxy.handleRequest(req, res));
+      server.on('upgrade', (req, socket, head) => proxy.handleUpgrade(req, socket, head));
+      try {
+        await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+        proxy.setResolveUpstream(() => `http://127.0.0.1:${(upstream.address() as { port: number }).port}`);
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        const headers = { 'x-branch': 'demo' };
+        for (const path of ['/swagger/index.html', '/api/swagger/v1/swagger.json', '/openapi.json']) {
+          const response = await fetch(base + path, { headers, redirect: 'manual' });
+          expect(response.status, path).toBe(404);
+          expect(response.headers.get('cache-control')).toContain('no-store');
+          expect(await response.text()).not.toMatch(/fixture|swagger|openapi/i);
+        }
+        const upgrade = await new Promise<http.IncomingMessage>((resolve, reject) => {
+          http.get(base + '/swagger/index.html', {
+            headers: { ...headers, connection: 'Upgrade', upgrade: 'websocket' },
+          }, resolve).on('error', reject);
+        });
+        upgrade.resume();
+        expect(upgrade.statusCode).toBe(404);
+        expect(upgrade.headers['cache-control']).toContain('no-store');
+        expect(arrivals).toEqual([]);
+        const allowed = ['/health', '/api/data?next=/swagger'];
+        for (const path of allowed) {
+          const response = await fetch(base + path, { headers });
+          expect(response.status).toBe(200);
+          expect(await response.text()).toBe('fixture');
+        }
+        expect(arrivals).toEqual(allowed);
+      } finally {
+        await Promise.all([server, upstream].map(s => new Promise<void>(resolve => s.close(() => resolve()))));
+      }
+    });
+
     it('should serve loading page (HTTP 503 + Retry-After) when branch status is starting', () => {
       addBranch('my-branch', 'starting', {
         admin: { profileId: 'admin', status: 'starting' },

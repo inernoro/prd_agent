@@ -1,5 +1,6 @@
 import { projectBranchPreviewSlugs } from './preview-entrypoints.js';
 import http from 'node:http';
+import { refusePublicApiDocs } from '../forwarder/private-api-docs.js';
 import { runningCommitSha } from './running-version.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog } from './hosted-site-preview-log-policy.js';
 import { setCdsForwardedHost } from './forwarded-host.js';
@@ -461,6 +462,7 @@ export class ProxyService {
   handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
     const host = req.headers.host || '';
     const url = req.url || '/';
+    if (refusePublicApiDocs(req.url, res)) return;
     if (servePreviewWidgetAsset(req, res)) return;
     const handleStart = Date.now();
 
@@ -2778,6 +2780,7 @@ ${shouldAutoRefresh ? `;(function(){
    * Handle WebSocket upgrade for the worker proxy.
    */
   handleUpgrade(req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer): void {
+    if (refusePublicApiDocs(req.url, socket)) return;
     // Try preview subdomain first, then normal branch resolution
     const host = req.headers.host || '';
     const previewSlug = this.extractPreviewBranch(host);
