@@ -8,7 +8,7 @@
   "framework": "FW-CDS-UI",
   "frameworkVersion": 5,
   "acceptanceMode": "objective",
-  "prototypeVersion": 4,
+  "prototypeVersion": 5,
   "date": "2026-12-15",
   "prototype": "dist/index.html",
   "rationale": "思路.md",

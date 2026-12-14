@@ -9,8 +9,8 @@
   --db-card-alt: #f4f2ec;
   --db-paper-warm: #faf9f5;
   --db-ink: #1c1917;
-  --db-sub: #57534e;
-  --db-muted: #78716c;
+  --db-sub: #44403c;
+  --db-muted: #57534e;
   --db-line: rgba(28, 25, 23, 0.11);
   --db-line-strong: rgba(28, 25, 23, 0.21);
   --db-focus-ring: rgba(28, 25, 23, 0.55);
@@ -35,8 +35,8 @@
   --db-card-alt: #21242b;
   --db-paper-warm: #1b1d23;
   --db-ink: #f4f4f5;
-  --db-sub: #a1a1aa;
-  --db-muted: #71717a;
+  --db-sub: #d4d4d8;
+  --db-muted: #a1a1aa;
   --db-line: rgba(255, 255, 255, 0.1);
   --db-line-strong: rgba(255, 255, 255, 0.21);
   --db-focus-ring: rgba(255, 255, 255, 0.62);
@@ -62,23 +62,44 @@
   max-width: 100%;
 }
 
-/* 保持 1280px+ 桌面端顶栏单行清爽排布，搜索框与系统选择不挤压换行 */
-@media (min-width: 1180px) {
+/* 保持桌面端顶栏所有标题、分段器与按钮永不竖排折字，1240px+ 单行舒展排布 */
+.dw-library-bar h1,
+.dw-library-bar .ep-button,
+.dw-library-bar .dw-segments button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dw-library-bar .dw-segments {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+@media (min-width: 1240px) {
   .dw-library-bar:has([data-testid='filter-kind-all']) {
     flex-wrap: nowrap;
+    gap: 6px 10px;
   }
   .dw-library-bar:has([data-testid='filter-kind-all']) .dw-library-scope {
     flex-wrap: nowrap;
-    flex: 0 1 auto;
+    flex: 0 0 auto;
+    column-gap: 6px;
   }
   .dw-library-bar:has([data-testid='filter-kind-all']) .dw-library-scope select {
-    max-width: 108px;
+    width: auto;
+    max-width: 98px;
   }
   .dw-library-bar:has([data-testid='filter-kind-all']) .dw-tools {
     flex-wrap: nowrap;
+    flex: 0 0 auto;
+    column-gap: 6px;
+  }
+  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-tools select {
+    width: auto;
+    max-width: 98px;
   }
   .dw-library-bar:has([data-testid='filter-kind-all']) .dw-search input {
-    width: 168px;
+    width: 154px;
   }
 }
 

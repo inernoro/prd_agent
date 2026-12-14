@@ -6577,6 +6577,15 @@ diff --git a/src/overrides/DesignLibrary.tsx b/src/overrides/DesignLibrary.tsx
        </footer>
      </article>
    );
+@@ -238,7 +363,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
+   const system = systems.find(row => row.id === query.system);
+   const module = system?.modules.find(row => row.id === query.module);
+   const systemModules = systems.flatMap(owner => owner.modules.map(row => ({ owner, module: row })));
+-  const tags = [...new Set(drafts.flatMap(row => latestDesign(row).tags))].sort();
++  const tags = [...new Set(drafts.flatMap(row => latestDesign(row).tags).filter(t => !/^board:/i.test(t)))].sort();
+   const scopeMatches = (ref?: DesignModuleRef) => (!query.system || ref?.systemId === query.system)
+     && (!query.module || ref?.moduleId === query.module);
+   const inScope = (entry: DesignEntry) => scopeMatches(entry.scope) || entry.scope?.related?.some(scopeMatches);
 @@ -305,6 +430,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
        .includes(normalize(query.search.trim()));
    });
@@ -6612,14 +6621,16 @@ diff --git a/src/overrides/DesignLibrary.tsx b/src/overrides/DesignLibrary.tsx
            <div className="dw-segments" aria-label="内容类型">
              <button
                type="button"
-@@ -406,7 +532,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
+@@ -406,8 +532,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                aria-pressed={kindFilter === 'design'}
                onClick={() => onChange({ kind: 'design' })}
              >
 -              <span className="db-kind-dot db-kind-dot--design" aria-hidden="true" />
-               设计稿 {totalDesignCount}
+-              设计稿 {totalDesignCount}
++              稿件 {totalDesignCount}
              </button>
              <button
+               type="button"
 @@ -415,7 +540,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                aria-pressed={kindFilter === 'board'}
                onClick={() => onChange({ kind: 'board' })}
@@ -7083,7 +7094,7 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
 diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
 --- a/src/overrides/design-board.css
 +++ b/src/overrides/design-board.css
-@@ -1,122 +1,132 @@
+@@ -1,122 +1,153 @@
 -/* CDS 设计 · 自由画板与设计稿同库混排双主题样式（严格遵循 cds/CLAUDE.md 白天零暗块与令牌双写规范） */
 -:is(.dw-workspace, .dw-surface, .dw-board-dialog) {
 -  --db-canvas-bg: #f3f4f8;
@@ -7132,8 +7143,8 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
 +  --db-card-alt: #f4f2ec;
 +  --db-paper-warm: #faf9f5;
 +  --db-ink: #1c1917;
-+  --db-sub: #57534e;
-+  --db-muted: #78716c;
++  --db-sub: #44403c;
++  --db-muted: #57534e;
 +  --db-line: rgba(28, 25, 23, 0.11);
 +  --db-line-strong: rgba(28, 25, 23, 0.21);
 +  --db-focus-ring: rgba(28, 25, 23, 0.55);
@@ -7158,8 +7169,8 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
 +  --db-card-alt: #21242b;
 +  --db-paper-warm: #1b1d23;
 +  --db-ink: #f4f4f5;
-+  --db-sub: #a1a1aa;
-+  --db-muted: #71717a;
++  --db-sub: #d4d4d8;
++  --db-muted: #a1a1aa;
    --db-line: rgba(255, 255, 255, 0.1);
 -  --db-line-strong: rgba(255, 255, 255, 0.2);
 +  --db-line-strong: rgba(255, 255, 255, 0.21);
@@ -7187,8 +7198,10 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
 -  --db-accent-warm-bg: rgba(251, 146, 60, 0.16);
 -
 -  --db-frame-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
--}
--
++  --db-float-shadow: 0 6px 16px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(255, 255, 255, 0.11);
++  --db-frame-shadow: 0 14px 30px rgba(0, 0, 0, 0.48);
+ }
+ 
 -/* Home Library Type Badges & Board Mini Thumbnails */
 -.db-kind-pill {
 -  display: inline-flex;
@@ -7200,20 +7213,6 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
 -  font-size: 12px;
 -  font-weight: 600;
 -  line-height: 1.2;
--}
--
--.db-kind-pill--design {
--  background: var(--db-card-bg);
--  border: 1px solid var(--db-dsn-line);
--  color: var(--db-dsn-ink);
-+  --db-float-shadow: 0 6px 16px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(255, 255, 255, 0.11);
-+  --db-frame-shadow: 0 14px 30px rgba(0, 0, 0, 0.48);
- }
- 
--.db-kind-pill--board {
--  background: var(--db-card-bg);
--  border: 1px solid var(--db-brd-line);
--  color: var(--db-brd-ink);
 +/* =========================================================================
 +   HOME LIBRARY: 1:1 NATIVE CDS CARD GRID + QUIET BOARD THUMBNAILS
 +   ========================================================================= */
@@ -7223,27 +7222,56 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
 +  max-width: 100%;
  }
  
+-.db-kind-pill--design {
+-  background: var(--db-card-bg);
+-  border: 1px solid var(--db-dsn-line);
+-  color: var(--db-dsn-ink);
++/* 保持桌面端顶栏所有标题、分段器与按钮永不竖排折字，1240px+ 单行舒展排布 */
++.dw-library-bar h1,
++.dw-library-bar .ep-button,
++.dw-library-bar .dw-segments button {
++  white-space: nowrap;
++  flex-shrink: 0;
+ }
+ 
+-.db-kind-pill--board {
+-  background: var(--db-card-bg);
+-  border: 1px solid var(--db-brd-line);
+-  color: var(--db-brd-ink);
++.dw-library-bar .dw-segments {
++  flex-wrap: nowrap;
++  flex-shrink: 0;
+ }
+ 
 -.db-kind-dot {
 -  width: 8px;
 -  height: 8px;
 -  flex: none;
-+/* 保持 1280px+ 桌面端顶栏单行清爽排布，搜索框与系统选择不挤压换行 */
-+@media (min-width: 1180px) {
++@media (min-width: 1240px) {
 +  .dw-library-bar:has([data-testid='filter-kind-all']) {
 +    flex-wrap: nowrap;
++    gap: 6px 10px;
 +  }
 +  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-library-scope {
 +    flex-wrap: nowrap;
-+    flex: 0 1 auto;
++    flex: 0 0 auto;
++    column-gap: 6px;
 +  }
 +  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-library-scope select {
-+    max-width: 108px;
++    width: auto;
++    max-width: 98px;
 +  }
 +  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-tools {
 +    flex-wrap: nowrap;
++    flex: 0 0 auto;
++    column-gap: 6px;
++  }
++  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-tools select {
++    width: auto;
++    max-width: 98px;
 +  }
 +  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-search input {
-+    width: 168px;
++    width: 154px;
 +  }
  }
  
@@ -7309,7 +7337,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
  }
  
  .db-board-meta-time {
-@@ -124,6 +134,36 @@
+@@ -124,6 +155,36 @@
    white-space: nowrap;
  }
  
@@ -7346,7 +7374,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
  main.cds-main {
    scroll-padding-block: 18px;
  }
-@@ -132,33 +172,79 @@ main.cds-main {
+@@ -132,33 +193,79 @@ main.cds-main {
    padding-bottom: 28px;
  }
  
@@ -7437,13 +7465,16 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
    display: flex;
    flex-direction: column;
    min-height: 0;
-@@ -166,39 +252,31 @@ main.cds-main {
+@@ -166,39 +273,31 @@ main.cds-main {
    gap: 0;
  }
  
 -.db-toolbar {
 -  flex: none;
--  display: flex;
++.db-embed-shell {
++  width: 100vw;
++  height: 100dvh;
+   display: flex;
 -  flex-wrap: wrap;
 -  align-items: center;
 -  justify-content: space-between;
@@ -7451,23 +7482,20 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
 -  padding: 8px 14px;
 -  background: var(--dw-pane);
 -  border-bottom: 1px solid var(--dw-line);
--}
--
--.db-toolbar-group {
-+.db-embed-shell {
-+  width: 100vw;
-+  height: 100dvh;
-   display: flex;
--  flex-wrap: wrap;
--  align-items: center;
--  gap: 8px;
--  min-width: 0;
 +  flex-direction: column;
 +  overflow: hidden;
 +  background: var(--db-canvas-bg);
 +  color: var(--db-ink);
  }
  
+-.db-toolbar-group {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: center;
+-  gap: 8px;
+-  min-width: 0;
+-}
+-
 -.db-board-select {
 -  min-height: 32px;
 -  max-width: min(380px, 78vw) !important;
@@ -7492,7 +7520,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
    background-size: 24px 24px;
    user-select: none;
  }
-@@ -211,6 +289,153 @@ main.cds-main {
+@@ -211,6 +310,153 @@ main.cds-main {
    cursor: grabbing;
  }
  
@@ -7646,7 +7674,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
  .db-canvas-world {
    position: absolute;
    top: 0;
-@@ -220,27 +445,31 @@ main.cds-main {
+@@ -220,27 +466,31 @@ main.cds-main {
  
  .db-snap-line {
    position: absolute;
@@ -7685,7 +7713,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
    align-items: center;
    justify-content: space-between;
    gap: 8px;
-@@ -248,8 +477,12 @@ main.cds-main {
+@@ -248,8 +498,12 @@ main.cds-main {
    overflow: hidden;
  }
  
@@ -7699,7 +7727,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
  }
  
  .db-frame-code {
-@@ -257,15 +490,17 @@ main.cds-main {
+@@ -257,15 +511,17 @@ main.cds-main {
    align-items: center;
    padding: 1px 6px;
    border-radius: 5px;
@@ -7721,7 +7749,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
    font-weight: 600;
    color: var(--db-ink);
    overflow: hidden;
-@@ -275,184 +510,361 @@ main.cds-main {
+@@ -275,184 +531,361 @@ main.cds-main {
  
  .db-frame-mini-btn {
    min-height: 24px;
@@ -8178,7 +8206,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
  .db-export-grid {
    display: grid;
    grid-template-columns: repeat(2, minmax(0, 1fr));
-@@ -460,42 +872,69 @@ main.cds-main {
+@@ -460,42 +893,69 @@ main.cds-main {
  }
  
  .db-export-card {
@@ -8257,7 +8285,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
    }
  
    .db-canvas-world {
-@@ -503,23 +942,42 @@ main.cds-main {
+@@ -503,23 +963,42 @@ main.cds-main {
      transform: none !important;
      display: flex;
      flex-direction: column;

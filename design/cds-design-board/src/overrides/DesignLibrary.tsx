@@ -363,7 +363,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const system = systems.find(row => row.id === query.system);
   const module = system?.modules.find(row => row.id === query.module);
   const systemModules = systems.flatMap(owner => owner.modules.map(row => ({ owner, module: row })));
-  const tags = [...new Set(drafts.flatMap(row => latestDesign(row).tags))].sort();
+  const tags = [...new Set(drafts.flatMap(row => latestDesign(row).tags).filter(t => !/^board:/i.test(t)))].sort();
   const scopeMatches = (ref?: DesignModuleRef) => (!query.system || ref?.systemId === query.system)
     && (!query.module || ref?.moduleId === query.module);
   const inScope = (entry: DesignEntry) => scopeMatches(entry.scope) || entry.scope?.related?.some(scopeMatches);
@@ -532,7 +532,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               aria-pressed={kindFilter === 'design'}
               onClick={() => onChange({ kind: 'design' })}
             >
-              设计稿 {totalDesignCount}
+              稿件 {totalDesignCount}
             </button>
             <button
               type="button"

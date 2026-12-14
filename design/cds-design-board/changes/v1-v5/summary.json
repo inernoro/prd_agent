@@ -6,10 +6,10 @@
   "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V1）"
  },
  "to": {
-  "label": "V4",
-  "version": 4,
+  "label": "V5",
+  "version": 5,
   "commit": null,
-  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V4）"
+  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V5）"
  },
  "direction": "upgrade",
  "acceptance": {
@@ -119,7 +119,7 @@
   },
   "prototypeVersion": {
    "from": 1,
-   "to": 4
+   "to": 5
   }
  },
  "files": {
@@ -218,6 +218,6 @@
  },
  "source": {
   "files": 7,
-  "bytes": 354896
+  "bytes": 356219
  }
 }

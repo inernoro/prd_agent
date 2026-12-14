@@ -1,0 +1,85 @@
+{
+ "from": {
+  "label": "V4",
+  "version": 4,
+  "commit": "9bd16566fb3379e7e815f323330dcb764541b158",
+  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V4）"
+ },
+ "to": {
+  "label": "V5",
+  "version": 5,
+  "commit": null,
+  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V5）"
+ },
+ "direction": "upgrade",
+ "acceptance": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "screens": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "docs": {
+  "added": [],
+  "removed": []
+ },
+ "meta": {
+  "prototypeVersion": {
+   "from": 4,
+   "to": 5
+  }
+ },
+ "files": {
+  "added": [],
+  "removed": [],
+  "changed": [
+   {
+    "path": "design.json",
+    "area": "其他"
+   },
+   {
+    "path": "dist/index.html",
+    "area": "原型"
+   },
+   {
+    "path": "src/overrides/DesignLibrary.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/design-board.css",
+    "area": "源码"
+   },
+   {
+    "path": "versions.json",
+    "area": "其他"
+   },
+   {
+    "path": "交付说明.md",
+    "area": "文档"
+   },
+   {
+    "path": "思路.md",
+    "area": "文档"
+   }
+  ]
+ },
+ "checks": {
+  "from": {
+   "passed": 12,
+   "total": 12,
+   "failed": []
+  },
+  "to": {
+   "passed": 12,
+   "total": 12,
+   "failed": []
+  }
+ },
+ "source": {
+  "files": 2,
+  "bytes": 3482
+ }
+}

@@ -1,19 +1,31 @@
 {
  "from": {
-  "label": "V3",
-  "version": 3,
-  "commit": "400d5d112d5d8f29d64e950a54883c10e1639122",
-  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V3）"
+  "label": "V2",
+  "version": 2,
+  "commit": "ac85afa444c0e2745f2cff864e4b6bd794cf0e19",
+  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V2）"
  },
  "to": {
-  "label": "V4",
-  "version": 4,
+  "label": "V5",
+  "version": 5,
   "commit": null,
-  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V4）"
+  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V5）"
  },
  "direction": "upgrade",
  "acceptance": {
-  "added": [],
+  "added": [
+   {
+    "id": "A-13",
+    "rule": "支持签发带有效期、可随时吊销的免登录只读签名分享链接与外部文档 iframe 嵌入代码，同时在画布内提供方案说明便签、流程箭头连线、画框投票拍板及标准 .zip / MCP 交接能力。",
+    "expected": "检查：深链与免登录分享弹窗清晰展示成员深链与 Signed Token 免登录分享签发区，浅色与深色双主题对比度达标且无遮挡。",
+    "how": "measure",
+    "screenId": "board-share-embed",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ]
+   }
+  ],
   "removed": [],
   "changed": [
    {
@@ -31,7 +43,14 @@
   ]
  },
  "screens": {
-  "added": [],
+  "added": [
+   {
+    "id": "board-share-embed",
+    "name": "帧级深链、免登录只读签名分享与飞书外部嵌入面板",
+    "route": "#/design?project=star-portal&board=BRD-9F2A&panel=share",
+    "viewport": "desktop"
+   }
+  ],
   "removed": [],
   "changed": []
  },
@@ -41,8 +60,8 @@
  },
  "meta": {
   "prototypeVersion": {
-   "from": 3,
-   "to": 4
+   "from": 2,
+   "to": 5
   }
  },
  "files": {
@@ -125,6 +144,6 @@
  },
  "source": {
   "files": 7,
-  "bytes": 128335
+  "bytes": 333449
  }
 }
