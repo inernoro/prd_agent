@@ -37,6 +37,13 @@
    "tag": "design/DSN-245322C6/v5",
    "committedAt": "2026-12-15T03:30:04+08:00",
    "subject": "feat(design): 升级 DSN-245322C6 V5 校准第一屏单行顶栏防折字与深色便签对比度"
+  },
+  {
+   "version": 6,
+   "commit": "23f005838de2716eece1b211ceb7950d4b741186",
+   "tag": "design/DSN-245322C6/v6",
+   "committedAt": "2026-12-15T03:56:08+08:00",
+   "subject": "feat(design): 发布 DSN-245322C6 V6 统一线上沙箱与截图采样同库数据源"
   }
  ]
 }
