@@ -1,13 +1,13 @@
 ---
 name: cds-project-scan
 metadata:
-  version: 1.1.0
-description: Scans local project structure and generates or uploads CDS compose YAML for project onboarding (the cold path of CDS lifecycle). Activates when the user wants to register a new project to CDS, regenerate the compose contract after structural changes, or push cds-compose.yml to CDS for approval. Detects tech stacks (.NET, Node, Rust, Python, Go), infrastructure services (MongoDB/Redis/Postgres), environment variables and routing prefixes; can submit via --apply-to-cds. Does NOT handle deployed-branch debugging, container logs, deploy failures, smoke tests, or CDS service self-update — those belong to cds-deploy-pipeline (hot path) and cds (core). Trigger phrases include "扫描项目", "接入 CDS", "生成 compose", "上传 cds 配置", "apply to cds", "注册项目到 cds", "register project", "/cds-scan", "--apply-to-cds".
+  version: 1.2.0
+description: Scans local project structure and generates or uploads CDS compose YAML for project onboarding (the cold path of CDS lifecycle). Activates when the user wants to register a new project to CDS, regenerate the compose contract after structural changes, or push cds-compose.yml to CDS for approval. Checks startup code for configuration providers and indirect dependencies (Apollo, Redis) even with existing Compose. Detects tech stacks (.NET, Node, Rust, Python, Go), infrastructure services (MongoDB/Redis/Postgres), environment variables and routing prefixes; can submit via --apply-to-cds. Does NOT handle deployed-branch debugging, container logs, deploy failures, smoke tests, or CDS service self-update — those belong to cds-deploy-pipeline (hot path) and cds (core). Trigger phrases include "扫描项目", "接入 CDS", "生成 compose", "上传 cds 配置", "apply to cds", "注册项目到 cds", "register project", "/cds-scan", "--apply-to-cds".
 ---
 
 # CDS 项目扫描（冷路径：项目接入 / 配置生成）
 
-> **版本**：v1.1.0 | **状态**：已落地 | **触发**：`/cds-scan`、"扫描项目"、"接入 CDS"、"生成 compose"、"--apply-to-cds"
+> **版本**：v1.2.0 | **状态**：已落地 | **触发**：`/cds-scan`、"扫描项目"、"接入 CDS"、"生成 compose"、"--apply-to-cds"
 
 > **冷路径定位**：一次性 / 低频。把"本地仓库"变成"CDS 可识别的项目"。
 > 已部署后的调试、日志、冒烟 → 走 `cds-deploy-pipeline`（热路径）。
@@ -41,47 +41,23 @@ description: Scans local project structure and generates or uploads CDS compose 
 
 ## 快速开始
 
-所有操作走共享的 cdscli（位于 `cds` 技能下，避免多份维护）：
+按 `cds` 接入说明完成自检，复用工作区技能包中的 `cds/cli/cdscli.py`。本流程需要 CLI 0.26.45 或更新版本，缺命令时更新整个技能包。
 
 ```bash
-CLI="python3 $(git rev-parse --show-toplevel)/.claude/skills/cds/cli/cdscli.py"
-
-# 1. 首次接入
-$CLI init                                  # 配 CDS_HOST + AI_ACCESS_KEY
-$CLI scan                                  # 仅扫描，stdout 输出 YAML
-$CLI scan --output compose.yaml            # 写文件
-$CLI scan --apply-to-cds <projectId>       # 扫 + 提交 CDS 审批
-$CLI verify <repo-root>                    # 校验 cds-compose.yml 合规
+# 在待接入仓库根目录运行，CDS_CLI 指向实际安装的 cds/cli 目录
+python3 "$CDS_CLI/cdscli.py" scan --signals-only
 ```
 
-CLI 输出格式 `{ok, data|error, trace}`；加 `--human` 切人读表格。
+## 先读启动链路，再声明基础设施
 
-## AI 决策规则（不要反复询问用户）
+1. 核对仓库、目标项目、分支和提交。先运行 `cdscli scan --signals-only`。查看 `data.signals.startup` 下的 `source` 和 `compose`，分别列出 `configProviders`、`dependencies` 类别。此模式只读本地文件，无需凭据。命中仅供查找，空结果也须检查实际入口。遇到 `partial: true`，手动补查未覆盖模块。
+2. 沿启动源码核对配置加载顺序、命名空间、键名、覆盖方式和真实消费者。已有 `cds-compose.yml` 时保留原声明，逐项核对缺口。例如 .NET 通过 `AddApollo` 加载命名空间后读取 `RedisConnStr`，单独设置 `Redis__ConnectionString` 可能无效。缺少可用 Apollo 时，按 [Apollo 预览接入](../cds/reference/preview-apollo.md) 核对兼容范围和分支覆盖。
+3. 按服务列出依赖类别、启动必需或可选、现有来源、作用域、隔离方式、缺口与验收方法。确认同项目信任边界后才可使用项目私网专属依赖。只修改已授权的预览分支覆盖，保留原覆盖与其他服务，不自动连接生产或改动项目默认配置。无法确认隔离时说明具体缺口。
+4. 无现有契约且需要生成时，使用 `cdscli scan --output cds-compose.yml`，检查生成内容并移除真实凭据。项目级持久依赖走经确认的 Compose 变更和审批。按实际使用方声明 `depends_on`，需要外部配置时用受保护的配置引用。禁止向对话、日志或仓库输出原始 YAML、密码、连接串、令牌或配置值。普通 `scan` 会输出完整 YAML，Agent 默认使用 `--signals-only`。
+5. 运行 `cdscli verify <repo-root>`，展示脱敏差异。获准提交项目变更时再运行 `cdscli scan --apply-to-cds <projectId>`。仅分支覆盖无需重新导入整个项目。
+6. 固定提交重新部署，按 `cds-deploy-pipeline` 检查冷启动、全部健康检查、实际依赖访问和运行版本。通过 `preview-url` 验证公开入口。分别报告已验证、失败和未验证项。
 
-用户说"扫一下我的项目" / "接入 CDS" / "生成 compose" 时，AI 直接：
-
-1. 跑 `cdscli scan <repo-root>`，看 `data.signals.source`：
-   - `cds-compose.yml` = 项目根已有 SSOT，直接用，不要再生成
-   - `docker-compose (xxx)` = 已识别基础设施 + 应用服务，可用
-   - `monorepo-scan` = 已扫到子目录服务，可用
-   - `skeleton` = 完全空白，告诉用户"未识别已知栈，请补充 docker-compose 或子目录 manifest"
-2. **直接展示**前 30 行 YAML + signals 给用户审视，**不追问**"要不要改"。OK 后才 `--apply-to-cds`。
-3. 不要询问"用什么端口 / 用什么镜像 / 怎么命名"——这些都从扫描信号里推断；用户主动提才调整。
-
-## 执行流程（复杂项目时复制 checklist）
-
-```
-CDS 扫描进度：
-- [ ] Phase 1: 识别项目根（git rev-parse --show-toplevel）
-- [ ] Phase 2: 扫描技术栈（后端 / 前端 / Monorepo）
-- [ ] Phase 3: 扫描基础设施（docker-compose / 代码连接串）
-- [ ] Phase 4: 扫描环境变量（.env.example → appsettings.json → 代码引用）
-- [ ] Phase 5: 展示摘要 → 用户确认
-- [ ] Phase 6: 生成 cds-compose YAML
-- [ ] Phase 7 (可选): --apply-to-cds 提交审批
-```
-
-详细检测规则 → [reference/tech-detection.md](reference/tech-detection.md)
+扫描信号覆盖范围见 [技术栈检测规则](reference/tech-detection.md)。
 
 ## 输出契约（cds-compose YAML）
 
@@ -127,7 +103,7 @@ CDS 扫描进度：
 | proxy connection refused | 应用监听端口 ≠ ports 段 | 手 grep `port` 应用配置 |
 | 改完 compose 但 CDS 不识别 | first clone 后 detect 不再跑 | 重新 `cdscli scan --apply-to-cds <projectId>` 提交 |
 
-## Phase 7：提交到 CDS（仅显式触发时）
+## 提交到 CDS（仅显式触发时）
 
 默认关闭。仅当用户说"提交到 CDS" / "apply to cds"，或传 `--apply-to-cds <projectId>` 才执行。
 

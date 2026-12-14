@@ -347,6 +347,10 @@ export function getAgentCapabilitiesForMission(
   return CDS_AGENT_CAPABILITY_DEFINITIONS.filter((capability) => ids.has(capability.id));
 }
 
+const READ_STARTUP_DEPENDENCIES = '先运行 cdscli scan --signals-only，再读启动源码和已有 Compose，沿配置源、命名空间、键名核对间接依赖（如 Apollo → Redis），只回报脱敏摘要';
+const DECLARE_PREVIEW_DEPENDENCIES = '按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置';
+const VERIFY_PREVIEW_DEPENDENCIES = '固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本';
+
 /**
  * CDS Agent 任务与提示词的唯一注册表。
  *
@@ -444,7 +448,9 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
       '列出 CDS 项目并用仓库远端、项目 ID 和 slug 识别真实目标',
       '优先连接已有项目，只有确认不存在时才创建',
       '检查项目默认分支、仓库绑定和构建配置',
-      '部署后调用 preview-url 获取真实入口',
+      `涉及仓库接入时，${READ_STARTUP_DEPENDENCIES}`,
+      `涉及预览依赖时，${DECLARE_PREVIEW_DEPENDENCIES}`,
+      `部署后调用 preview-url 获取真实入口，${VERIFY_PREVIEW_DEPENDENCIES}`,
     ],
     checks: ['避免重复创建项目', '所有访问权限都走 CDS 页面批准', '不根据分支名或项目名自行拼预览域名'],
     completion: ['项目身份唯一确定', '项目与仓库绑定正确', '真实预览入口可访问'],
@@ -538,9 +544,10 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     goal: '在不要求用户学习 Compose 和 CDS 参数的前提下，将当前仓库安全接入目标项目。',
     steps: [
       '检查当前仓库、远端和已有 CDS 项目绑定',
-      '运行 cdscli scan 与 verify 生成并校验部署结构',
-      '列出缺失的项目环境变量和外部依赖',
-      '提交接入方案并在批准后部署验证',
+      READ_STARTUP_DEPENDENCIES,
+      DECLARE_PREVIEW_DEPENDENCIES,
+      '列出缺失的项目环境变量和外部依赖，用 cdscli verify 校验部署结构，提交接入方案',
+      `批准后部署，${VERIFY_PREVIEW_DEPENDENCIES}`,
     ],
     checks: ['优先复用仓库已有部署结构', '密钥值只存 CDS 项目环境变量', '扫描结果必须经 verify，不直接当作可部署事实'],
     completion: ['项目绑定正确', '部署结构验证通过', '缺失依赖和变量均有明确状态'],
@@ -744,6 +751,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
   },
   'service-integration': {
     id: 'service-integration',
+    requiredSkills: ['preview-url'],
     categoryId: 'integrate',
     scope: 'project',
     icon: 'service',
@@ -752,7 +760,8 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     title: '项目服务与依赖接入',
     summary: '识别数据库、缓存、消息和外部服务依赖，优先复用 CDS 已有能力。',
     goal: '为目标项目接入真实依赖服务，建立连接、健康和隔离验证。',
-    steps: ['扫描代码和部署结构中的依赖声明', '查询 CDS 当前项目可用资源与连接信息', '选择复用、创建或外部接入方案', '部署后验证应用到依赖的真实连接'],
+    steps: [READ_STARTUP_DEPENDENCIES, '查询 CDS 当前项目可用资源与连接元数据', DECLARE_PREVIEW_DEPENDENCIES,
+      '选择复用、创建或外部接入方案，运行 cdscli verify', VERIFY_PREVIEW_DEPENDENCIES],
     checks: ['不假定不存在的服务已经提供', '连接信息和密钥不进入对话', '项目级与共享资源作用域必须明确'],
     completion: ['依赖资源状态健康', '应用连接成功', '作用域和生命周期符合预期'],
     pagePath: (projectId) => projectPath('/settings', projectId),
