@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const script = fileURLToPath(new URL('../project-feature.mjs', import.meta.url));
+const page = 'prd-admin/src/Feature.tsx';
+const spec = 'prd-admin/src/Feature.test.tsx';
+
+function project(t) {
+  const cwd = mkdtempSync(join(tmpdir(), 'feature-test-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const run = (program, args, input) => execFileSync(program, args, { cwd, input, stdio: 'pipe', encoding: 'utf8' });
+  const git = (...args) => run('git', args);
+  const cli = (...args) => run(process.execPath, [script, ...args]);
+  git('init', '-q');
+  mkdirSync(join(cwd, 'prd-admin/src'), { recursive: true });
+  writeFileSync(join(cwd, page), 'export const n = 1;\n');
+  git('add', page);
+  const commit = () => git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', '基线');
+  commit();
+  const { dir, receipt } = JSON.parse(cli('prepare', '新增筛选', page, spec));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const edit = path => join(dir, 'edit', path);
+  writeFileSync(edit(page), 'export const n = 2;\n');
+  writeFileSync(edit(spec), 'export const ok = true;\n');
+  return { cwd, dir, edit, cli, commit, review: () => cli('review', dir, receipt),
+    apply: (patch, ...args) => run('git', ['apply', ...args], patch) };
+}
+
+test('只输出补丁，修改和新增都可应用及撤销', t => {
+  const { cwd, review, apply } = project(t);
+  const patch = review();
+  const read = () => readFileSync(join(cwd, page), 'utf8');
+  assert.match(read(), /1;/);
+  apply(patch);
+  assert.match(read(), /2;/);
+  assert.match(readFileSync(join(cwd, spec), 'utf8'), /true/);
+  apply(patch, '-R');
+  assert.match(read(), /1;/);
+  assert.throws(() => readFileSync(join(cwd, spec)), { code: 'ENOENT' });
+});
+
+test('拒绝越界路径、额外文件和修改过的需求', t => {
+  const { dir, edit, cli, review } = project(t);
+  assert.throws(() => cli('prepare', '测试', 'prd-admin/src/../other.ts'), /仅支持/);
+  writeFileSync(edit('extra.ts'), 'abc');
+  assert.throws(review, /范围外/);
+  writeFileSync(join(dir, 'request.json'), '{}');
+  assert.throws(review, /范围已变化/);
+});
+
+test('拒绝链接和缺失文件', t => {
+  const { edit, review } = project(t);
+  rmSync(edit(spec));
+  assert.throws(review, /补齐/);
+  symlinkSync(edit(page), edit(spec));
+  assert.throws(review, /范围外/);
+});
+
+test('保护工作区和基线', t => {
+  const { cwd, review, commit } = project(t);
+  writeFileSync(join(cwd, page), 'local');
+  assert.throws(review, /已有改动/);
+  commit();
+  assert.throws(review, /版本已变化/);
+});

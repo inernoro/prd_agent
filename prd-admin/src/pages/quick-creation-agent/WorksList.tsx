@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { ChevronRight, Globe, PlayCircle, Plus } from 'lucide-react';
 import { Badge } from '@/components/design/Badge';
 import { Button } from '@/components/design/Button';
+import { Select } from '@/components/design/Select';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { StyleFrame } from './TemplateFrames';
-import type { QcTemplate, QcWork } from './types';
+import type { OutputKind, QcTemplate, QcWork } from './types';
 
 type Filter = 'all' | 'active' | 'attention' | 'published';
 
@@ -27,15 +28,22 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
   onCreate: () => void;
 }) {
   const [filter, setFilter] = useState<Filter>('all');
-  const counts = useMemo(() => ({
-    active: works.filter(w => w.status === 'queued' || w.status === 'running').length,
-    attention: works.filter(w => w.status === 'failed' || w.status === 'trial-ready' || w.publishStatus === 'failed').length,
-    published: works.filter(w => w.publishStatus === 'done').length,
-  }), [works]);
-  const shown = works.filter(w => filter === 'all'
-    || (filter === 'active' && (w.status === 'queued' || w.status === 'running'))
-    || (filter === 'attention' && (w.status === 'failed' || w.status === 'trial-ready' || w.publishStatus === 'failed'))
-    || (filter === 'published' && w.publishStatus === 'done'));
+  const [kind, setKind] = useState<OutputKind | 'all'>('all');
+  const recentOnly = total != null && total > works.length;
+  const byKind = kind === 'all' ? works : works.filter(w => w.kind === kind);
+  const groups = {
+    all: byKind,
+    active: byKind.filter(w => w.status === 'queued' || w.status === 'running'),
+    attention: byKind.filter(w => w.status === 'failed' || w.status === 'trial-ready' || w.publishStatus === 'failed'),
+    published: byKind.filter(w => w.publishStatus === 'done'),
+  };
+  const statuses = [
+    { value: 'all', label: '全部状态' },
+    { value: 'active', label: '进行中' },
+    { value: 'attention', label: '需要处理' },
+    { value: 'published', label: '已发布' },
+  ] as const;
+  const shown = groups[filter];
   const tpl = (id: string) => templates.find(t => t.id === id);
 
   return (
@@ -44,22 +52,37 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
         <div className="min-w-0 flex-1">
           <div className="text-[12px] text-token-muted">快速创作 · 我的作品</div>
           <h1 className="m-0 mt-1 text-[20px] font-semibold text-token-primary">创作任务{total != null ? ` · ${total}` : ''}</h1>
-          <p className="mb-0 mt-1 text-xs text-token-secondary">此环境的网页、视频和待确认试看。成片可在视频库单独查看。</p>
+          <p className="mb-0 mt-1 text-xs text-token-secondary">{recentOnly ? `仅显示和筛选最近 ${works.length} 个任务` : '可按作品类型和任务状态筛选'}</p>
         </div>
         <Button variant="primary" className="max-md:min-h-11" onClick={onCreate}><Plus size={15} />新建</Button>
       </div>
-      <SegmentPills<Filter>
-        ariaLabel="按状态筛选"
-        className="self-start"
-        value={filter}
-        onChange={setFilter}
-        options={[
-          { value: 'all', label: total != null && total > works.length ? '最近' : '全部', badge: works.length },
-          { value: 'active', label: '进行中', badge: counts.active },
-          { value: 'attention', label: '需要处理', badge: counts.attention },
-          { value: 'published', label: '已发布', badge: counts.published },
-        ]}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SegmentPills<OutputKind | 'all'>
+          ariaLabel="按作品类型筛选"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: 'all', label: '全部类型' },
+            { value: 'video', label: '视频' },
+            { value: 'web', label: '网页' },
+          ]}
+        />
+        <div className="hidden md:block">
+          <SegmentPills<Filter>
+            ariaLabel="按状态筛选"
+            value={filter}
+            onChange={setFilter}
+            options={statuses.map(option => ({ ...option, badge: groups[option.value].length }))}
+          />
+        </div>
+        <div className="w-32 md:hidden">
+          <Select aria-label="按状态筛选" value={filter} uiSize="sm" onValueChange={value => setFilter(value as Filter)}>
+            {statuses.map(({ value, label }) => (
+              <option key={value} value={value}>{`${label} · ${groups[value].length}`}</option>
+            ))}
+          </Select>
+        </div>
+      </div>
       <ul className="m-0 list-none divide-y divide-[var(--border-faint)] overflow-hidden rounded-[var(--radius-card)] border border-token-subtle bg-[var(--bg-card)] p-0">
         {shown.map(w => {
           const t = tpl(w.templateId);
@@ -92,7 +115,16 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
             </li>
           );
         })}
-        {!shown.length && <li className="px-4 py-10 text-center text-[13px] text-token-muted">这个分类下暂时没有作品</li>}
+        {!shown.length && (
+          <li className="px-4 py-10 text-center text-[13px] text-token-muted">
+            {works.length ? (
+              <>
+                <p className="mb-2 mt-0">{recentOnly ? '最近的任务中没有符合条件的作品' : '没有符合条件的作品'}</p>
+                <Button variant="secondary" onClick={() => { setKind('all'); setFilter('all'); }}>清除筛选</Button>
+              </>
+            ) : '暂时没有作品'}
+          </li>
+        )}
       </ul>
     </div>
   );
