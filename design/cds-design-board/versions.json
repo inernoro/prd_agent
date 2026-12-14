@@ -30,6 +30,13 @@
    "tag": "design/DSN-245322C6/v4",
    "committedAt": "2026-12-15T03:25:03+08:00",
    "subject": "feat(design): 升级 DSN-245322C6 V4 去彩虹化并 1:1 贴合线上真实设计主页"
+  },
+  {
+   "version": 5,
+   "commit": "3bf0c8c8efdee65560558477684936649860d8e6",
+   "tag": "design/DSN-245322C6/v5",
+   "committedAt": "2026-12-15T03:30:04+08:00",
+   "subject": "feat(design): 升级 DSN-245322C6 V5 校准第一屏单行顶栏防折字与深色便签对比度"
   }
  ]
 }
