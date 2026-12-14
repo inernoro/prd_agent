@@ -934,7 +934,7 @@ function allocateEntryLinks(
     }
   };
 
-  // 第一遍：全部子域先执行 baseHost 精确后缀匹配，确保任何前缀回退绝不抢占其他子站的精确域名（例如 sub-feat 前缀不得抢 sub 的 sub-feat.miduo.org）
+  // 第一遍：全部子域先执行 baseHost 精确后缀匹配，确保任何前缀回退绝不抢占其他子站的精确域名（例如 sub-feat 前缀不得抢 sub 的 sub-feat.example.com）
   const pendingTargets: typeof subTargets = [];
   for (const t of subTargets) {
     const needle = t.subdomain.toLowerCase();
