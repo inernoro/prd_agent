@@ -442,14 +442,21 @@ try {
       window.widgetFixture.accountEnabled = window.widgetFixture.cdsSessionReady = true;
       const target = 'a'.repeat(40);
       window.widgetFixture.updateDelivery({ githubCommitSha: target, targetCommitSha: target });
+    });
+    const widget = page.locator('#cds-v13-widget');
+    const avatar = page.getByRole('button', { name: 'QA' });
+    await widget.locator('.cds-fold').waitFor();
+    await settle(page);
+    // MAP exposes its menu before the account probe finishes and while a binding is refreshed.
+    await avatar.click({ timeout: 2000 });
+    await page.evaluate(() => {
       document.dispatchEvent(new CustomEvent('cds:account-link-state', {
         detail: { state: 'reauth', linked: true, account: 'linked-editor' },
       }));
     });
-    const widget = page.locator('#cds-v13-widget');
     await widget.locator('.cds-account:not([hidden])').waitFor({ state: 'attached' });
     await settle(page);
-    await page.getByRole('button', { name: 'QA' }).click({ timeout: 2000 });
+    await avatar.click({ timeout: 2000 });
     await page.screenshot({ path: path.join(output, 'project-account-quiet.png'), animations: 'disabled' });
     assert.equal(await widget.locator('.cds-bar .cds-cta:visible,.cds-account-tip:visible').count(), 0);
     await widget.locator('.cds-fold').click();

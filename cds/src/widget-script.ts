@@ -1092,7 +1092,7 @@ ${v13PanelSource}
       checkSiteSignIn();
     }
   });
-  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-live','href','data-cds-login-entry']});
+  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-live','aria-haspopup','href','data-cds-login-entry']});
   document.addEventListener('scroll',scheduleWidgetAvoidance,true);
   document.addEventListener('cds:account-link-client-ready',probeProjectAccount);
   document.addEventListener('cds:account-link-state',projectAccountChanged);
@@ -1389,9 +1389,12 @@ ${v13PanelSource}
       var nx=Math.max(left,Math.min(x,right-w));
       var ny=Math.max(top+8,Math.min(y,bottom-h-8));
       if(accountTip&&root.classList.contains('open'))dismissOffer();
-      if(siteLoginEntry){
-        var obstacles=Array.from(document.querySelectorAll('[role="menu"],[aria-haspopup="menu"],button[type="submit"],input[type="submit"]'))
-          .map(visibleObstacle).filter(Boolean);
+      // The app's menu remains usable even while the binding probe has no result.
+      var selector='[role="menu"],[aria-haspopup="menu"]';
+      if(siteLoginEntry)selector+=',button[type="submit"],input[type="submit"]';
+      var controls=document.querySelectorAll(selector);
+      if(controls.length){
+        var obstacles=Array.from(controls).map(visibleObstacle).filter(Boolean);
         var positions=[[nx,ny]];
         // Prefer a small horizontal adjustment beside the user's menu trigger.
         obstacles.forEach(function(r){
@@ -1648,6 +1651,7 @@ ${v13PanelSource}
       v13Payload=key;
     }
     syncAccountPanel();
+    scheduleWidgetAvoidance();
     if(failedPhase){
       v13Root.querySelector('.cds-head').textContent=visible.label;
       v13Root.querySelector('.cds-status').textContent=visible.label;
