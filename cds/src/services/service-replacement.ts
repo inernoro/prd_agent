@@ -32,14 +32,23 @@ export function assertBrowserOnlyStaticConsumers(entry: BranchEntry, profileId: 
   }
 }
 
+// 新分配端口时还修改了 global.nextPortIndex。候选与游标必须在同一次 flush 前声明，
+// 不能依靠调用方在别处恰好做了一次全量保存。复用已预约端口则只需保存分支。
+function saveCandidate(state: StateService, entry: BranchEntry, allocatedPort: boolean): void {
+  const branch = { kind: 'branches' as const, id: entry.id };
+  state.save(allocatedPort ? [branch, { kind: 'global' }] : [branch]);
+}
+
 export function reserveServiceReplacements(options: {
   entry: BranchEntry; profileIds: readonly string[]; state: StateService; portStart: number; operationId?: string;
   staticProfileIds?: readonly string[];
+  liveUsedPorts?: ReadonlySet<number>;
 }): void {
   const { entry, state, profileIds } = options;
   if (!profileIds.length || (profileIds.length === 1 && !entry.services[profileIds[0]]?.servingRuntime)) return;
   const generation = options.operationId || randomUUID().replaceAll('-', '');
   const staticIds = new Set(options.staticProfileIds);
+  let allocatedPort = false;
   if (entry.replacementOperationId !== generation) {
     entry.replacementOperationId = generation;
     entry.replacementNetwork = profileIds.some(id => !staticIds.has(id))
@@ -55,9 +64,10 @@ export function reserveServiceReplacements(options: {
       && service.pendingRuntime.networkName === (isStatic ? undefined : entry.replacementNetwork) && !service.pendingRuntime.creationIssued) continue;
     if (service.pendingRuntime) service.retainedRuntimes = [...(service.retainedRuntimes || []), runtimeRef(service.pendingRuntime)];
     service.pendingRuntime = { containerName: `${service.containerName.slice(0, 92)}-r-${randomUUID().replaceAll('-', '')}`,
-      hostPort: state.allocatePort(options.portStart), networkName: isStatic ? undefined : entry.replacementNetwork, runtimeKind: isStatic ? 'static' : undefined };
+      hostPort: state.allocatePort(options.portStart, options.liveUsedPorts), networkName: isStatic ? undefined : entry.replacementNetwork, runtimeKind: isStatic ? 'static' : undefined };
+    allocatedPort = true;
   }
-  state.save([{ kind: 'branches', id: entry.id }]);
+  saveCandidate(state, entry, allocatedPort);
 }
 
 /** 容器环境解析使用本轮已预约身份，入口仍从原Entry的servingRuntime读取。 */
@@ -134,7 +144,7 @@ export async function prepareServiceReplacement(options: {
       containerName: reserved?.containerName || `${service.containerName.slice(0, 92)}-r-${randomUUID().replaceAll('-', '')}`,
       hostPort: reserved?.hostPort ?? state.allocatePort(options.portStart), status: 'building', runtimeKind: 'static' };
     service.pendingRuntime = runtimeRef(candidate);
-    state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+    saveCandidate(state, entry, reserved?.hostPort == null); await state.flush();
     return candidate;
   }
   const generation = options.operationId || entry.replacementOperationId || randomUUID().replaceAll('-', '');
@@ -146,7 +156,7 @@ export async function prepareServiceReplacement(options: {
   const candidate: ServiceState = { profileId: profile.id, containerName: `${service.containerName.slice(0, 92)}-r-${randomUUID().replaceAll('-', '')}`,
     hostPort: reserved?.hostPort ?? state.allocatePort(options.portStart), status: 'building', networkName: network, ...reserved };
   service.pendingRuntime = runtimeRef(candidate);
-  state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+  saveCandidate(state, entry, reserved?.hostPort == null); await state.flush();
   assertCurrent?.('after candidate persistence before peer checks');
   let connectedPeer = false;
   for (const peerProfile of state.getEffectiveProfilesForBranch(entry)) {
@@ -338,7 +348,7 @@ export async function commitServiceReplacements(options: {
         branch: entry, source: 'deploy-error', profileIds: new Set(profileIds), assertCurrent });
       assertCurrent?.('before failed replacement archive persistence');
       options.onFailureDiagnostics?.(archived.map(snapshot => ({ ...snapshot, source: 'deploy-error', tailLines: 500 })));
-      state.save(); await state.flush();
+      state.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]); await state.flush();
       assertCurrent?.('after failed replacement archive persistence');
       try { await abortUnpublishedServiceReplacements(options); }
       catch (error) {
