@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { assertBrowserOnlyStaticConsumers, commitServiceReplacements, prepareServiceReplacement, replacementLaunchEntry, reserveServiceReplacements } from '../../src/services/service-replacement.js';
 import { resolveBranchUpstream } from '../../src/services/proxy.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
+import { ObservationExecutionError } from '../../src/services/isolated-shell-executor.js';
 
 function fixture() {
   const service: ServiceState = { profileId: 'api', containerName: 'new-api', hostPort: 10002, status: 'starting',
@@ -113,6 +114,100 @@ describe('就绪切换与保旧回退', () => {
     reserveServiceReplacements({ entry, profileIds: ['api'], state, portStart: 10000, operationId: 'second' });
     expect(entry.replacementNetwork).not.toBe(first);
     expect(service.retainedRuntimes?.some(runtime => runtime.containerName === names[0])).toBe(true);
+  });
+
+  it.each([false, true])('候选先落盘，仅在补连旧服务后再保存网络，补连=%s', async connect => {
+    const f = fixture();
+    f.entry.services.web = { profileId: 'web', containerName: 'web', hostPort: 10003, status: 'running',
+      networkName: 'old-network', servingRuntime: { containerName: 'web', hostPort: 10003, networkName: 'old-network' } };
+    Object.assign(f.state, { getEffectiveProfilesForBranch: () => [{ id: 'api' }, { id: 'web' }] });
+    reserveServiceReplacements({ ...f, profileIds: connect ? ['api'] : ['api', 'web'], portStart: 10000, operationId: 'deploy' });
+    vi.mocked(f.state.save).mockClear();
+    f.container.connectReplacementPeer = vi.fn(async (_entry, _profile, live, network) => {
+      expect(f.state.flush).toHaveBeenCalledTimes(1);
+      live.connectedNetworks = [network];
+    });
+    const candidate = await prepareServiceReplacement({ ...f, profile: { id: 'api' } as never, portStart: 10000, operationId: 'deploy' });
+    expect(f.service.pendingRuntime?.containerName).toBe(candidate.containerName);
+    expect(f.container.connectReplacementPeer).toHaveBeenCalledTimes(connect ? 1 : 0);
+    expect(f.state.save).toHaveBeenCalledTimes(connect ? 2 : 1);
+    expect(f.state.flush).toHaveBeenCalledTimes(connect ? 2 : 1);
+    if (connect) expect(f.entry.services.web.servingRuntime?.connectedNetworks).toEqual([candidate.networkName]);
+  });
+
+  it('冷启动没有旧实例时不扫容器，仍结算网络并保存', async () => {
+    const f = fixture();
+    f.service.status = 'running'; f.service.servingRuntime = undefined;
+    f.entry.replacementNetwork = 'new-network'; f.entry.replacementOperationId = 'deploy';
+    await commitServiceReplacements({ ...f, profileIds: ['api'] });
+    expect(f.container.inspectOwnedRuntime).not.toHaveBeenCalled();
+    expect(f.container.cleanupUnusedReplacementNetworks).toHaveBeenCalledTimes(1);
+    expect(f.entry.replacementNetwork).toBeUndefined();
+    expect(f.entry.replacementOperationId).toBeUndefined();
+    expect(f.state.flush).toHaveBeenCalledTimes(3);
+  });
+
+  function sixServices() {
+    const f = fixture();
+    f.service.status = 'running'; f.service.containerId = 'b'.repeat(64);
+    for (let i = 1; i <= 5; i++) {
+      const id = 'peer-' + i;
+      f.entry.services[id] = { profileId: id, containerName: id, hostPort: 10002 + i, networkName: 'new-network', status: 'running' };
+    }
+    return f;
+  }
+
+  it('首轮只读盘点最多并发两项，回收前仍逐项复核当前实例和旧实例', async () => {
+    const f = sixServices();
+    let inFlight = 0, peak = 0;
+    const calls: string[] = [];
+    vi.mocked(f.container.inspectOwnedRuntime).mockImplementation(async (_entry, _id, runtime) => {
+      peak = Math.max(peak, ++inFlight);
+      calls.push(runtime.containerName);
+      await Promise.resolve();
+      inFlight--;
+      return { ...runtime, aliasNetworks: [runtime.networkName!] };
+    });
+    await commitServiceReplacements({ ...f, profileIds: ['api'] });
+    expect(peak).toBe(2);
+    expect(calls).toEqual(['new-api', 'peer-1', 'peer-2', 'peer-3', 'peer-4', 'peer-5', 'new-api', 'old-api']);
+    expect(f.container.removeOwnedRuntime).toHaveBeenCalledTimes(1);
+  });
+
+  it('盘点失败等同批查询返回，明确归属错误优先于查询超时，不再盘点下一批或删除', async () => {
+    const f = sixServices();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    vi.mocked(f.container.inspectOwnedRuntime)
+      .mockRejectedValueOnce(new ObservationExecutionError('deadline'))
+      .mockImplementationOnce(async () => { await pending; throw new Error('归属不一致'); });
+    let done = false;
+    const result = commitServiceReplacements({ ...f, profileIds: ['api'] }).catch(error => error).finally(() => { done = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    const finishedEarly = done;
+    release();
+    expect(await result).toEqual(new Error('归属不一致'));
+    expect(finishedEarly).toBe(false);
+    expect(f.container.inspectOwnedRuntime).toHaveBeenCalledTimes(2);
+    expect(f.container.removeOwnedRuntime).not.toHaveBeenCalled();
+    expect(f.container.cleanupUnusedReplacementNetworks).not.toHaveBeenCalled();
+    expect(f.service.retainedRuntimes?.[0].containerName).toBe('old-api');
+  });
+
+  it.each([false, true])('盘点期间被取代后不再发起新查询，同批已派发=%s', async bothStarted => {
+    const f = sixServices();
+    let current = true;
+    vi.mocked(f.container.inspectOwnedRuntime).mockImplementationOnce(async () => {
+      if (bothStarted) await Promise.resolve();
+      current = false;
+      return null;
+    });
+    await expect(commitServiceReplacements({ ...f, profileIds: ['api'], assertCurrent: () => {
+      if (!current) throw new Error('superseded');
+    } })).rejects.toThrow('superseded');
+    expect(f.container.inspectOwnedRuntime).toHaveBeenCalledTimes(bothStarted ? 2 : 1);
+    expect(f.container.removeOwnedRuntime).not.toHaveBeenCalled();
+    expect(f.container.cleanupUnusedReplacementNetworks).not.toHaveBeenCalled();
   });
 
   it.each(['starting', 'error'] as const)('候选%s或任一必需服务失败时不切换、不删旧容器', async status => {

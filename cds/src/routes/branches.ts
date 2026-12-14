@@ -8,7 +8,7 @@ import { DOCKER_LOG_LIMIT_FLAGS } from '../services/docker-log-policy.js';
 import { normalizeRestrictedIpv4Allowlist } from '../services/restricted-ipv4-allowlist.js';
 import { createPreviewAddressRouter } from './preview-address.js';
 import { computePublishedBranchWebEntries, publicPreviewHost } from '../services/branch-web-entrypoints.js';
-import { preserveServingRuntime, runtimeRef } from '../services/service-runtime.js';
+import { preserveServingRuntime, runtimeRef, servingRuntime } from '../services/service-runtime.js';
 import { buildCdsSkillManifest, copyCdsSkillSource } from '../services/cds-skill-manifest.js';
 import { CDS_SKILL_KEYS } from '../shared/agent-setup.js';
 import { recoverBranchRuntime } from '../services/branch-runtime-recovery.js';
@@ -127,7 +127,7 @@ import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
 import { canHumanAccessProject, isScopedHuman, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
 import { EVENT_LOOP_LAG_CRITICAL_MS, EVENT_LOOP_LAG_WARN_MS } from '../services/control-plane-pressure.js';
-import { runLayerWithSharedAbort } from '../services/deploy-layer-runner.js';
+import { runDeploymentLayers } from '../services/deploy-layer-runner.js';
 import { createDeployQueueTracker } from '../services/deploy-queue-tracker.js';
 import { recordBuild, assessDeployLoop } from '../services/build-activity-tracker.js';
 import type { ContainerService, ContainerRemoveContext } from '../services/container.js';
@@ -3236,8 +3236,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   async function inspectArtifactInput(entry: BranchEntry, input: DeploymentInputSnapshot, profileId: string | null | undefined,
-    assertCurrent: () => void, explicitTarget?: string, measurement?: ArtifactVerificationAttempt, fresh = false,
-    roundPulls?: Map<string, string>, registryRunId?: string): Promise<ArtifactAdmission> {
+    assertCurrent: () => void, explicitTarget?: string, measurement?: ArtifactVerificationAttempt,
+    attempt: { fresh?: boolean; roundPulls?: Map<string, string>; registryRunId?: string; replayVersionId?: string } = {}): Promise<ArtifactAdmission> {
+    const { fresh, roundPulls, registryRunId, replayVersionId } = attempt;
     const profiles = input.profiles.filter(profile => !profileId || profile.id === profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(input, entry)));
     const target = input.artifactAdmission!.targetCommitSha;
@@ -3256,8 +3257,18 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 当前单服务入口执行于本机；整分支按其实际派发执行器核验，不借Master架构冒充。
     const executor = profileId ? null : resolveDeployTarget(entry, explicitTarget);
     measurement?.onExecutor(executor?.id || 'local', profiles.filter(profile => profile.prebuiltImage && !profile.managedBuild && !profile.localArtifact).length);
-    if (!executor) return { ...await containerService.inspectDeploymentArtifacts(profiles, target, assertOwner,
-      { ...context, projectId, retry, roundPulls, registryRunId, previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
+    if (!executor) {
+      // 只认可本分支已物化、正在运行的同版服务。普通部署、回滚和远端执行器不借用本机记录。
+      if (replayVersionId && entry.currentVersionId === replayVersionId) {
+        context.replayImages = new Set(profiles.filter(profile => {
+          const live = entry.services[profile.id];
+          return live?.status === 'running' && !live.pendingRuntime && live.deployedImage === profile.dockerImage
+            && servingRuntime(live)?.deployedImage === profile.dockerImage;
+        }).map(profile => profile.dockerImage));
+      }
+      return { ...await containerService.inspectDeploymentArtifacts(profiles, target, assertOwner,
+        { ...context, projectId, retry, roundPulls, registryRunId, previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
+    }
     assertCurrent();
     const response = await fetch(`http://${executor.host}:${executor.port}/exec/artifact-preflight`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': config.executorToken || '' },
@@ -3327,7 +3338,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const measurement = monitoredRun && new ArtifactVerificationAttempt(Boolean(input.artifactAdmission?.checkedAt));
         let result: ArtifactAdmission | undefined;
         try {
-          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement, fresh, roundPulls, candidate?.id)
+          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement, { fresh, roundPulls, registryRunId: candidate?.id })
             .catch((): ArtifactAdmission => {
               assertCurrent();
               return { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
@@ -3463,6 +3474,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(deploymentInput!, entry))) || [];
     const requiresArtifacts = artifactProfiles.some(profile => profile.prebuiltImage && !profile.localArtifact && !profile.managedBuild);
     let denied: DeploymentFailure | undefined;
+    let preflight: ArtifactVerificationAttempt | undefined;
     if (deploymentInput && requiresArtifacts && !deploymentInput.artifactAdmission) {
       const target = deploymentInput.targetCommitSha || (input.commitPinned ? input.commitSha : deploymentInput.ciTargetSha || entry.githubCommitSha) || '';
       deploymentInput.artifactAdmission = { state: 'waiting', targetCommitSha: target, checkedAt: '', reason: 'verification-unavailable', artifacts: [] };
@@ -3479,8 +3491,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
           preparation = latestTargetPreparations.has(deploymentInput) ? undefined : branchOperationCoordinator.beginDeploymentPreparation(buildBranchOperationRequest(req, entry, input));
           const { assertCurrent } = latestTargetPreparations.get(deploymentInput) || preparation!;
           const measurement = artifactVerificationMonitorEnabled() ? new ArtifactVerificationAttempt() : undefined;
-          const result = await inspectArtifactInput(entry, deploymentInput, input.profileId, assertCurrent, req.body?.targetExecutorId, measurement);
+          // runInput.versionId 来自已校验归属并物化的版本，不能只信调用方填写的 versionId。
+          const replayVersionId = !input.profileId && input.versionId === runInput.versionId ? runInput.versionId : undefined;
+          const result = await inspectArtifactInput(entry, deploymentInput, input.profileId, assertCurrent,
+            req.body?.targetExecutorId, measurement, { replayVersionId });
           assertCurrent();
+          measurement?.finish();
+          preflight = measurement;
           deploymentInput.artifactAdmission = result;
           if (result.state === 'waiting' && result.reason === 'access-denied') denied = registryAccessFailure(measurement);
         } catch {
@@ -3558,6 +3575,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       if (run?.status === 'cancelled' || run?.status === 'failed') throw new BranchOperationSupersededError(decision?.operationId || run.operationId || '', entry.id, '受理期间原部署已结束');
       decision?.lease?.assertCurrent('after-admission-persistence');
+      if (run && decision?.status === 'started' && originalRequest && preflight && deploymentInput?.artifactAdmission) {
+        try {
+          const log = preflight.record(serverEventLogStore, run, originalRequest, deploymentInput.artifactAdmission);
+          deploymentRunService?.append(run.id, { phase: 'artifact-check', status: run.status, level: log.level,
+            message: log.message, detail: { ...log.details } });
+        } catch { /* 诊断失败不改变已完成的受理。 */ }
+      }
     } catch (err) {
       const superseded = err instanceof BranchOperationSupersededError;
       const failedRun = run || (decision && deploymentRunService?.getForOperation(decision.operationId, decision.generation));
@@ -14791,33 +14815,18 @@ export function createBranchRouter(deps: RouterDeps): Router {
       reserveServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), staticProfileIds: profiles.filter(profile => acceptedProfiles.get(profile.id)?.staticWeb).map(profile => profile.id), state: stateService,
         portStart: config.portStart, operationId: branchOperationLease?.operationId });
       await stateService.flush();
-      // ── Execute layer by layer (parallel within each layer) ──
-      for (let layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-        const layer = layers[layerIdx];
-        const layerServiceNames = layer.items.map(p => p.name).join(', ');
-        logEvent({
-          step: `layer-${layer.layer}`,
-          status: 'running',
-          title: `启动第 ${layer.layer} 层: ${layerServiceNames}`,
-          timestamp: new Date().toISOString(),
+      // 仅当本轮依赖图和最终配置一致、全部服务可先启新再停旧时，允许已就绪链路独立推进。
+      // 源码构建、独占数据卷、依赖歧义仍按层串行。最终入口切换继续等待整组服务。
+      const overlap = topoWarnings.length === 0 && layers.length > 1 && acceptedProfiles.size === profiles.length
+        && profiles.every(profile => {
+          const effective = acceptedProfiles.get(profile.id);
+          return effective?.prebuiltImage && !effective.managedBuild && !effective.sourceFallbackProfile
+            && effective.updateOrder !== 'stop-first' && !infraIds.has(profile.id)
+            && JSON.stringify(effective.dependsOn ?? []) === JSON.stringify(profile.dependsOn ?? []);
         });
-        // Progress PATCH to GitHub so PR reviewers refreshing the Checks
-        // panel see "构建第 X/Y 层 (services...)" instead of a stale
-        // "Deploying to CDS…" for the entire build. Force=true so layer
-        // transitions always push even inside the 5s throttle window.
-        await checkRunRunner.progress(entry, {
-          title: `构建第 ${layerIdx + 1}/${layers.length} 层`,
-          summary: `分支 \`${entry.branch}\` 正在并行构建: ${layerServiceNames}`,
-          force: true,
-        });
-
-        const layerStartTime = Date.now();
-
-        // 层内 fan-out 走共享 abort 执行器（deploy-layer-runner）：任一服务被
-        // supersede 时踢出仍在排队的兄弟，且等**所有**服务闭包终结才继续——
-        // 部署收尾（释放分支租约）绝不发生在兄弟闭包还存活的时刻，根治
-        // 「脱管闭包 + 同分支重复租约叠加」（2026-07-16 队列堵死复盘）。
-        await runLayerWithSharedAbort(layer.items, async (profile, layerSignal) => {
+      await runDeploymentLayers(layers,
+        async (profile, layerSignal) => {
+          assertBranchOperationCurrent(branchOperationLease, 'before-service-start-' + profile.id);
           // Resolve baseline → 项目默认 → 分支 override → mode override
           // Agent 极速版门禁下摘掉 sourceFallbackProfile：镜像拉不到就失败等 CI，
           // 不在宿主上回退源码编译（那正是门禁要禁的事，Codex PR #1513 P1）。
@@ -14851,9 +14860,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
             }
           };
           const gateAbort = new AbortController();
-          // 层级共享 abort（兄弟被 supersede 首败广播）级联到本服务的排队等待。
-          if (layerSignal.aborted) gateAbort.abort();
-          else layerSignal.addEventListener('abort', () => gateAbort.abort(), { once: true });
+          // 跨层共用取消信号，已完成的服务不要一直挂在整次部署上。
+          const cancelGate = () => gateAbort.abort();
+          if (layerSignal.aborted) cancelGate();
+          else layerSignal.addEventListener('abort', cancelGate, { once: true });
           const leaseCancelled = () => !!branchOperationLease && !branchOperationLease.isCurrent();
           const acquireGateSlot = async (acquire: typeof acquireBuildSlot = acquireBuildSlot): Promise<BuildSlot> => {
             try {
@@ -15215,10 +15225,34 @@ export function createBranchRouter(deps: RouterDeps): Router {
             });
           } finally {
             // 释放构建槽位（幂等），唤醒下一个排队的构建。极速版未占槽则为 no-op。
+            layerSignal.removeEventListener('abort', cancelGate);
             clearQueueTimer();
             releaseBuildSlot();
           }
         }, {
+          overlap,
+          dependencyReady: profile => entry.services[profile.id]?.status === 'running',
+          onStart: async (layer, layerIdx) => {
+            assertBranchOperationCurrent(branchOperationLease, 'before-deployment-layer');
+            const names = layer.items.map(p => p.name).join(', ');
+            logEvent({
+              step: `layer-${layer.layer}`, status: 'running',
+              title: `启动第 ${layer.layer} 层: ${names}`,
+              timestamp: new Date().toISOString(),
+            });
+            await checkRunRunner.progress(entry, {
+              title: `构建第 ${layerIdx + 1}/${layers.length} 层`,
+              summary: `分支 \`${entry.branch}\` 正在构建，当前层包含: ${names}`,
+              force: true,
+            });
+          },
+          onDone: (layer, elapsedMs) => {
+            logEvent({
+              step: `layer-${layer.layer}`, status: 'done',
+              title: `第 ${layer.layer} 层完成`, detail: { elapsedMs },
+              timestamp: new Date().toISOString(),
+            });
+          },
           // Superseded 优先（整个 run 收敛为 cancelled）；真实构建错误次之；
           // 兄弟连坐产生的排队取消（BuildSlotCancelledError）垫底，不掩盖根因。
           pickError: (errors) => {
@@ -15228,16 +15262,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
             return real ?? errors[0];
           },
         });
-
-        const layerElapsed = Date.now() - layerStartTime;
-        logEvent({
-          step: `layer-${layer.layer}`,
-          status: 'done',
-          title: `第 ${layer.layer} 层完成`,
-          detail: { elapsedMs: layerElapsed },
-          timestamp: new Date().toISOString(),
-        });
-      }
 
       // ── Update overall status ──
       assertBranchOperationCurrent(branchOperationLease, 'before-deploy-finalize');

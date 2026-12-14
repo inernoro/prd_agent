@@ -39,6 +39,9 @@ export function readArtifactVerificationProbe(value: unknown): ArtifactVerificat
 
 export class ArtifactVerificationAttempt {
   private readonly startedAt = performance.now();
+  private finishedAt?: number;
+  /** 同步核验发生在受理之前，单号落盘耗时不能算进镜像核验。 */
+  finish(): void { this.finishedAt ??= performance.now(); }
   private readonly local: ArtifactVerificationProbe = { stepsMs: {}, pullRequests: 0, pullsSucceeded: 0, reusedImages: 0 };
   private executorId = 'unknown';
   private requiredProfiles = 0;
@@ -73,7 +76,7 @@ export class ArtifactVerificationAttempt {
     request: Pick<BranchOperationRequest, 'actor' | 'kind' | 'source' | 'requestId'>, result?: ArtifactAdmission) {
     const probe = this.executorId === 'local' ? this.snapshot() : this.executorProbe;
     const outcome = result?.state || 'interrupted';
-    const executionMs = Math.round(performance.now() - this.startedAt);
+    const executionMs = Math.round((this.finishedAt ?? performance.now()) - this.startedAt);
     const checkpointedProfiles = result ? new Set(result.artifacts.flatMap(artifact => artifact.profileIds)).size : undefined;
     const details: ArtifactVerificationEventDetails = {
       ...probe, runId: run.id, executorId: this.executorId, retry: this.retry, requiredProfiles: this.requiredProfiles,
