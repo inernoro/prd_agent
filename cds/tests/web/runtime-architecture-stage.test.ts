@@ -541,6 +541,112 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     assertNoCardOverlapsAndNoBusCrossings(layout);
   });
 
+  it('单端折叠跨集群调用保留展开端独立服务连线并聚合 touchNodes，折叠独立子域组时入口链接自动回退至 GW', () => {
+    const profiles = [
+      'admin',
+      'api',
+      'api-b',
+      'sub-1',
+      'sub-2',
+      'sub-3',
+      'sub-4',
+      'sub-5',
+      'sub-6',
+      'shared-1',
+      'shared-2',
+      'shared-3',
+    ];
+    const graph: ServiceGraphView = {
+      nodes: profiles.map((id) => ({
+        id: `service:${id}`,
+        rawId: id,
+        name: id,
+        kind: 'service' as const,
+        role: id.startsWith('sub-') || id === 'admin' ? ('web' as const) : ('api' as const),
+        roleSource: 'declared',
+        subdomain: id.startsWith('sub-') ? id : undefined,
+      })),
+      edges: [
+        // 展开主站内两个可见服务 api、api-b 分别调用已折叠公共内网集群中的多个服务
+        { from: 'service:api', to: 'service:shared-1', envKeys: ['S1_URL'], dependsOn: false },
+        { from: 'service:api', to: 'service:shared-2', envKeys: ['S2_URL'], dependsOn: false },
+        { from: 'service:api-b', to: 'service:shared-2', envKeys: ['S2_URL'], dependsOn: false },
+        { from: 'service:api-b', to: 'service:shared-3', envKeys: ['S3_URL'], dependsOn: false },
+        // 同时 sub-1 调用这些公共内网服务，使它们保持在 cluster:internal
+        { from: 'service:sub-1', to: 'service:shared-1', envKeys: ['S1_URL'], dependsOn: false },
+        { from: 'service:sub-1', to: 'service:shared-2', envKeys: ['S2_URL'], dependsOn: false },
+        { from: 'service:sub-1', to: 'service:shared-3', envKeys: ['S3_URL'], dependsOn: false },
+      ],
+      layers: [profiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'admin',
+          shellSource: 'declared',
+          members: [
+            { id: 'api', prefixes: ['/api/'] },
+            { id: 'api-b', prefixes: ['/api-b/'] },
+          ],
+          conflicts: [],
+        },
+        ...[1, 2, 3, 4, 5, 6].map((n) => ({
+          id: `sub:sub-${n}`,
+          kind: 'subdomain' as const,
+          subdomain: `sub-${n}`,
+          shellId: `sub-${n}`,
+          shellSource: 'declared' as const,
+          members: [],
+          conflicts: [],
+        })),
+      ],
+    };
+
+    const entries = [
+      { name: '主站', url: 'https://main-demo.miduo.org' },
+      ...[1, 2, 3, 4, 5, 6].map((n) => ({
+        name: `子站 ${n}`,
+        url: `https://sub-${n}-main-demo.miduo.org`,
+      })),
+    ];
+
+    const topo = parseTopology(profiles, graph, [], 'https://main-demo.miduo.org');
+    const layout = layoutDirectedArchitecture(topo, {
+      collapsedClusters: new Set(['cluster:internal', 'cluster:subsites']),
+      entries,
+      previewUrl: 'https://main-demo.miduo.org',
+    });
+
+    // 1. 展开主站的 api 与 api-b 各自保留独立的跨集群调用总线，且 touchNodes 聚合了各自调用的全部折叠目标
+    const apiBus = layout.buses.find((b) => b.key === 'cross-call-api->cluster:internal');
+    const apiBBus = layout.buses.find((b) => b.key === 'cross-call-api-b->cluster:internal');
+    expect(apiBus).toBeDefined();
+    expect(apiBBus).toBeDefined();
+    expect(apiBus?.touchNodes).toEqual(['api', 'shared-1', 'shared-2']);
+    expect(apiBBus?.touchNodes).toEqual(['api-b', 'shared-2', 'shared-3']);
+
+    // 2. 折叠 cluster:subsites 时，6 个独立子域入口链接全部回退展示在顶部 GW 卡片上，无一丢失
+    expect(layout.gwEntries.map((e) => e.name)).toEqual([
+      '子站 1',
+      '子站 2',
+      '子站 3',
+      '子站 4',
+      '子站 5',
+      '子站 6',
+    ]);
+
+    // 3. 即使在窄分屏 (availWidthUnits: 620) + 6 个回退入口按钮下，GW 框动态增高且严格满足 G6 零穿卡零重叠
+    assertNoCardOverlapsAndNoBusCrossings(layout);
+    const narrowCollapsedLayout = layoutDirectedArchitecture(topo, {
+      availWidthUnits: 620,
+      collapsedClusters: new Set(['cluster:internal', 'cluster:subsites']),
+      entries,
+      previewUrl: 'https://main-demo.miduo.org',
+    });
+    expect(narrowCollapsedLayout.gwEntries).toHaveLength(6);
+    assertNoCardOverlapsAndNoBusCrossings(narrowCollapsedLayout);
+  });
+
   it('resolvePendingWeight、isProjectGroupDraftAction 与 memberDirectUrl 保持行为契约', () => {
     const draftSteps: DraftStepEx[] = [
       { actionKey: 'a1', kind: 'set-weight', profileId: 'api', params: { memberId: 'res-1', weight: 25 } },

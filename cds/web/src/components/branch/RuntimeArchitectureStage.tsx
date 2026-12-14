@@ -855,6 +855,7 @@ function allocateEntryLinks(
   topo: ParsedTopology,
   entries: Array<{ name: string; url: string }>,
   previewUrl?: string,
+  collapsedSet: ReadonlySet<string> = new Set<string>(),
 ): {
   clusterEntryLink: Map<string, { name: string; url: string }>;
   serviceEntryLink: Map<string, { name: string; url: string }>;
@@ -895,6 +896,10 @@ function allocateEntryLinks(
     if (c.kind === 'composite-site' && c.site?.kind === 'subdomain' && c.site.subdomain) {
       subTargets.push({ subdomain: c.site.subdomain, kind: 'cluster', targetId: c.id });
     } else if (c.kind === 'subsite-grid') {
+      // 当独立子域站点组处于局部压缩态时，内部服务卡不渲染；跳过认领以使其入口按钮自动回退展示在顶部 GW 卡片上
+      if (c.allServiceIds.length >= 3 && collapsedSet.has(c.id)) {
+        continue;
+      }
       for (const item of c.items) {
         const sub =
           topo.nodeById.get(item.id)?.subdomain ||
@@ -1206,10 +1211,9 @@ export function layoutDirectedArchitecture(
   const rowTotalW = (row: PreparedCluster[]): number =>
     row.reduce((s, p) => s + p.w, 0) + Math.max(0, row.length - 1) * G.frameGapX;
 
-  const allocatedLinks = allocateEntryLinks(topo, entries, options.previewUrl);
+  const allocatedLinks = allocateEntryLinks(topo, entries, options.previewUrl, collapsedSet);
   const unclaimedGwCount = allocatedLinks.unclaimedGwEntries.length;
   const desiredEntryW = unclaimedGwCount > 1 ? 472 : 360;
-  const dynamicEntryH = G.entryH + Math.max(0, Math.ceil(unclaimedGwCount / 2) - 1) * 28;
   const maxClustersW = Math.max(
     Math.min(desiredEntryW, availUnits - G.outerMarginX * 2),
     minDataFrameW,
@@ -1218,6 +1222,11 @@ export function layoutDirectedArchitecture(
   );
   const canvasW = maxClustersW + G.outerMarginX * 2;
   const actualEntryW = Math.min(maxClustersW, desiredEntryW);
+  const stackGwEntriesBelow = unclaimedGwCount > 0 && actualEntryW < 432;
+  const gwEntryRows = unclaimedGwCount > 0 ? Math.ceil(unclaimedGwCount / 2) : 0;
+  const dynamicEntryH = stackGwEntriesBelow
+    ? G.entryH + gwEntryRows * 28 + 4
+    : G.entryH + Math.max(0, gwEntryRows - 1) * 28;
 
   const entryBox = makeRect((canvasW - actualEntryW) / 2, G.outerTop, actualEntryW, dynamicEntryH);
 
@@ -1646,6 +1655,7 @@ export function layoutDirectedArchitecture(
   }
   const prefixPairSet = new Set(topo.prefixEdges.map((pe) => `${pe.from}->${pe.to}`));
   const seenClusterCallPairs = new Set<string>();
+  const crossBusByPairKey = new Map<string, DirectedBusPath>();
   for (const se of topo.svcEdges) {
     const cFrom = clusterOfService.get(se.from);
     const cTo = clusterOfService.get(se.to);
@@ -1701,12 +1711,22 @@ export function layoutDirectedArchitecture(
 
     const fromMeta = preparedById.get(cFrom.id)!;
     const toMeta = preparedById.get(cTo.id)!;
-    const pairKey = cFrom.collapsed || cTo.collapsed ? `${cFrom.id}->${cTo.id}` : `${se.from}->${se.to}`;
-    if (seenClusterCallPairs.has(pairKey)) continue;
-    seenClusterCallPairs.add(pairKey);
-
     const fromCard = serviceCards.get(se.from);
     const toCard = serviceCards.get(se.to);
+    // 两端独立按各自展开/压缩状态决定汇聚粒度：展开端保留具体服务 ID，压缩端收敛到集群 ID，并聚合全部代表节点以便高亮
+    const fromEndpointKey = cFrom.collapsed || !fromCard ? cFrom.id : se.from;
+    const toEndpointKey = cTo.collapsed || !toCard ? cTo.id : se.to;
+    const pairKey = `${fromEndpointKey}->${toEndpointKey}`;
+    const nextCallDesc = `${se.from} → ${se.to}${se.envKeys.length ? `（${se.envKeys.join('、')}）` : ''}`;
+    const existingCrossBus = crossBusByPairKey.get(pairKey);
+    if (existingCrossBus) {
+      if (!existingCrossBus.touchNodes.includes(se.from)) existingCrossBus.touchNodes.push(se.from);
+      if (!existingCrossBus.touchNodes.includes(se.to)) existingCrossBus.touchNodes.push(se.to);
+      if (existingCrossBus.tooltip && !existingCrossBus.tooltip.includes(nextCallDesc)) {
+        existingCrossBus.tooltip = `${existingCrossBus.tooltip}；${nextCallDesc}`;
+      }
+      continue;
+    }
 
     // 确定源整行下方走廊（基于整排最大高度而非单框高度）与目标整行上方走廊；跨行或上行一律走右侧 11 单位外走廊
     const fromRowIdx = fromMeta.bandRowGlobalIdx;
@@ -1782,15 +1802,17 @@ export function layoutDirectedArchitecture(
       ...(cTo.collapsedRect ? [`collapsed:${cTo.id}`] : []),
     ];
     const cp = buildOrthoPath([...exitPts, ...bridgePts, ...enterPts], endpoints);
-    buses.push({
+    const crossBus: DirectedBusPath = {
       key: `cross-call-${pairKey}`,
       kind: 'call',
       d: cp.d,
       markerEnd: 'arrow-call',
       touchNodes: [se.from, se.to],
-      tooltip: `${se.from} → ${se.to}${se.envKeys.length ? `（${se.envKeys.join('、')}）` : ''}`,
+      tooltip: nextCallDesc,
       segments: cp.segments,
-    });
+    };
+    buses.push(crossBus);
+    crossBusByPairKey.set(pairKey, crossBus);
   }
 
   // 3D. 底部数据底座汇聚总线（各集群汇聚为一根数据主干 -> 落入共享存储区全行，隔离态分流出一根动态隔离主干 -> 落入隔离沙箱！）
@@ -2398,20 +2420,8 @@ function ServiceCanvasNode({
             </span>
           ) : null}
 
-          {/* 紧凑操作区：单实例保持清爽低噪，纯图标按钮 24x24 + 14x14 = 58.3% >= 55% */}
+          {/* 紧凑操作区：单实例保持清爽低噪，纯图标按钮 24x24 + 14x14 = 58.3% >= 55%；独立子域链接下移至次行以保障 24 字符服务名完整可读 */}
           <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
-            {entryLink ? (
-              <a
-                href={entryLink.url}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`打开 ${entryLink.name}`}
-                title={`打开 ${entryLink.name}：${entryLink.url}`}
-                className="inline-flex h-6 w-6 items-center justify-center rounded border border-ok/50 bg-ok-soft text-[hsl(var(--ok-ink))] transition-colors hover:border-ok"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            ) : null}
             {canAdd ? (
               <button
                 type="button"
@@ -2459,7 +2469,7 @@ function ServiceCanvasNode({
             hasBadMember ? 'font-semibold text-destructive' : 'text-muted-foreground'
           }`}
         >
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-1">
             {primaryStarting ? (
               <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin text-[hsl(var(--warn-ink))]" />
             ) : (
@@ -2474,10 +2484,27 @@ function ServiceCanvasNode({
                 }}
               />
             )}
-            <span className="min-w-0 truncate" title={`${statusText}${routeTag ? ` · ${routeTag}` : ''}`}>
+            <span className="shrink-0" title={statusText}>
               {statusText}
-              {routeTag ? <span className="ml-1 font-mono text-foreground/80">· {routeTag}</span> : null}
             </span>
+            {entryLink ? (
+              <a
+                href={entryLink.url}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                aria-label={`打开 ${entryLink.name}`}
+                title={`打开 ${entryLink.name}：${entryLink.url}`}
+                className="inline-flex min-w-0 items-center gap-0.5 rounded px-1 font-mono text-xs font-semibold text-[hsl(var(--ok-ink))] underline decoration-ok/50 outline-none transition-colors hover:bg-ok-soft focus-visible:ring-1 focus-visible:ring-primary"
+              >
+                <span className="truncate">{routeTag || entryLink.name}</span>
+                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+              </a>
+            ) : routeTag ? (
+              <span className="min-w-0 truncate font-mono text-foreground/80" title={routeTag}>
+                · {routeTag}
+              </span>
+            ) : null}
           </div>
           {conflicts.length > 0 ? (
             <span className="shrink-0 font-semibold text-[hsl(var(--warn-ink))]" title={`前缀冲突：${conflicts.join('、')}`}>
@@ -3629,7 +3656,11 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                       ? 'hsl(var(--warn))'
                       : 'hsl(var(--hairline-strong))',
               }}
-              className="flex cursor-pointer items-center justify-between gap-2 rounded-[0.75rem] border-[1.5px] bg-background px-3 shadow-[var(--shadow-chip)] transition-[opacity,border-color]"
+              className={`flex cursor-pointer rounded-[0.75rem] border-[1.5px] bg-background px-3 shadow-[var(--shadow-chip)] transition-[opacity,border-color] ${
+                gwEntries.length > 0 && layout.entryBox.w < 432
+                  ? 'flex-col justify-center gap-1.5 py-2'
+                  : 'items-center justify-between gap-2'
+              }`}
             >
               <div className="flex min-w-0 items-center gap-2">
                 <span
@@ -3648,7 +3679,12 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                 </div>
               </div>
               {gwEntries.length > 0 ? (
-                <div className="flex max-w-[16rem] flex-wrap items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                <div
+                  className={`flex flex-wrap items-center gap-1 ${
+                    layout.entryBox.w < 432 ? 'justify-start' : 'max-w-[16rem] justify-end'
+                  }`}
+                  onClick={(e) => e.stopPropagation()}
+                >
                   {gwEntries.map((e) => (
                     <a
                       key={e.url}
@@ -3999,64 +4035,107 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
     );
   };
 
-  // 窄屏 (<520px) 手机纵向有向流兜底：保证 375x812 视口零横向溢出且保留清晰流向箭头
-  const renderPhoneDirectedFlow = () => (
-    <div
-      ref={inlineBox.ref}
-      data-testid="runtime-zoom-stage"
-      data-layout-mode="phone-directed-flow"
-      className="flex flex-col gap-2.5 p-3"
-    >
-      <div className="rounded-[0.75rem] border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background px-3 py-2">
-        <div className="flex items-center gap-2">
-          <span
-            className="inline-flex h-6 min-w-[2rem] items-center justify-center rounded px-1.5 text-xs font-extrabold"
-            style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
-          >
-            GW
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="truncate font-mono text-xs font-bold">{topo.entryHost}</div>
-            <div className="text-xs text-muted-foreground">公网入口网关 · 自上而下有向流</div>
+  // 窄屏 (<520px) 手机纵向有向流兜底：保证 375x812 视口零横向溢出且完整保留主站/子域预览入口链接
+  const renderPhoneDirectedFlow = () => {
+    const phoneExpandedLayout = layoutDirectedArchitecture(topo, { entries, previewUrl });
+    const phoneClusterById = new Map(phoneExpandedLayout.clusterFrames.map((f) => [f.id, f]));
+    return (
+      <div
+        ref={inlineBox.ref}
+        data-testid="runtime-zoom-stage"
+        data-layout-mode="phone-directed-flow"
+        className="flex flex-col gap-2.5 p-3"
+      >
+        <div className="rounded-[0.75rem] border-[1.5px] border-[hsl(var(--hairline-strong))] bg-background px-3 py-2">
+          <div className="flex items-center gap-2">
+            <span
+              className="inline-flex h-6 min-w-[2rem] items-center justify-center rounded px-1.5 text-xs font-extrabold"
+              style={{ background: tone('--badge-gw'), color: 'hsl(var(--badge-ink))' }}
+            >
+              GW
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-mono text-xs font-bold">{topo.entryHost}</div>
+              <div className="text-xs text-muted-foreground">公网入口网关 · 自上而下有向流</div>
+            </div>
           </div>
+          {phoneExpandedLayout.gwEntries.length > 0 ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {phoneExpandedLayout.gwEntries.map((e) => (
+                <a
+                  key={e.url}
+                  href={e.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`${e.name}：${e.url}`}
+                  className="inline-flex h-6 max-w-[11rem] items-center gap-1 rounded border border-ok/50 bg-ok-soft px-2 text-xs font-semibold text-[hsl(var(--ok-ink))] hover:border-ok"
+                >
+                  <span className="truncate">{e.name}</span>
+                  <ExternalLink className="h-3 w-3 shrink-0" />
+                </a>
+              ))}
+            </div>
+          ) : null}
         </div>
-      </div>
 
-      {topo.clusters.map((c) => (
-        <div
-          key={c.id}
-          className="rounded-[0.75rem] border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] p-2.5"
-        >
-          <div className="mb-2 flex items-center justify-between text-xs">
-            <span className="font-bold text-foreground">{c.title}</span>
-            <span className="text-xs text-muted-foreground">{c.subtitle}</span>
-          </div>
-          <div className="flex flex-col gap-2">
-            {c.allServiceIds.map((pid) => (
-              <ServiceCanvasNode
-                key={pid}
-                pid={pid}
-                node={topo.nodeById.get(pid)}
-                hostPort={services?.[pid]?.hostPort}
-                serviceStatus={services?.[pid]?.status}
-                rs={replicaSets[pid]}
-                candidates={candidates[pid] ?? []}
-                memberLimit={memberLimit}
-                previewUrl={previewUrl}
-                conflicts={topo.conflictsOf(pid)}
-                draftSteps={draftSteps}
-                relation={relationOf(pid)}
-                picking={pickingFor === pid}
-                onSelect={() => toggleSelect(pid)}
-                onAction={onAction}
-                onRemoveAction={onRemoveAction}
-                onPickHistory={() => onPickHistory(pid)}
-                onRunProbe={() => onRunProbe(pid)}
-              />
-            ))}
-          </div>
-        </div>
-      ))}
+        {topo.clusters.map((c) => {
+          const clusterLink = phoneClusterById.get(c.id)?.entryLink;
+          return (
+            <div
+              key={c.id}
+              className="rounded-[0.75rem] border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] p-2.5"
+            >
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-xs">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-bold text-foreground">{c.title}</span>
+                  <span className="truncate text-xs text-muted-foreground">· {c.subtitle}</span>
+                </div>
+                {clusterLink ? (
+                  <a
+                    href={clusterLink.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`打开 ${clusterLink.name}：${clusterLink.url}`}
+                    className="inline-flex h-6 max-w-[10rem] shrink-0 items-center gap-1 rounded border border-ok/50 bg-ok-soft px-2 text-xs font-semibold text-[hsl(var(--ok-ink))] hover:border-ok"
+                  >
+                    <span className="truncate">{clusterLink.name}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                ) : null}
+              </div>
+              <div className="flex flex-col gap-2">
+                {c.allServiceIds.map((pid) => {
+                  const phoneSc = phoneExpandedLayout.serviceCards.get(pid);
+                  return (
+                    <ServiceCanvasNode
+                      key={pid}
+                      pid={pid}
+                      node={topo.nodeById.get(pid)}
+                      routeTag={phoneSc?.routeTag}
+                      routeInferred={phoneSc?.routeInferred}
+                      entryLink={phoneSc?.entryLink}
+                      hostPort={services?.[pid]?.hostPort}
+                      serviceStatus={services?.[pid]?.status}
+                      rs={replicaSets[pid]}
+                      candidates={candidates[pid] ?? []}
+                      memberLimit={memberLimit}
+                      previewUrl={previewUrl}
+                      conflicts={topo.conflictsOf(pid)}
+                      draftSteps={draftSteps}
+                      relation={relationOf(pid)}
+                      picking={pickingFor === pid}
+                      onSelect={() => toggleSelect(pid)}
+                      onAction={onAction}
+                      onRemoveAction={onRemoveAction}
+                      onPickHistory={() => onPickHistory(pid)}
+                      onRunProbe={() => onRunProbe(pid)}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
 
       <div className="rounded-[0.75rem] border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] p-2.5">
         <div className="mb-2 flex items-center justify-between gap-2 text-xs">
@@ -4107,6 +4186,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
       </div>
     </div>
   );
+  };
 
   const activeReplicaServices = profileIds.filter((pid) => (replicaSets[pid]?.members.length ?? 0) > 0).length;
 
