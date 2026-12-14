@@ -27,6 +27,12 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     if (id.endsWith('/src/lib/api.ts')) return apiNames.map(name => {
       if (name === 'getLogs') return `export async function getLogs(params) {
         globalThis.__journey.calls.push(params);
+        if (globalThis.__journey.group && params.groupTasks === 'true') {
+          const anchor = { ...globalThis.__journey.rows[0], runId: 'sample-run',
+            taskSummary: { count: 2, failed: 1, succeeded: 1, running: 0, missingCost: 1, costUsd: 0.02, tokens: 42, elapsedMs: 1000 } };
+          return { success: true, data: { items: [anchor], total: 1 } };
+        }
+        if (params.taskAnchor) return { success: true, data: { items: globalThis.__journey.rows.slice(0, 2), total: 2 } };
         if (globalThis.__journey.delay && params.status === 'succeeded') return new Promise(resolve => { globalThis.__journey.resolve = resolve; });
         const rows = globalThis.__journey.rows.filter(row =>
           Date.parse(row.startedAt) >= Date.parse(params.from) && Date.parse(row.startedAt) < Date.parse(params.to)
@@ -183,6 +189,27 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
       Date.now = realNow;
     }
 
+    // The task row should load only scoped children, never open its representative by accident.
+    globalThis.__journey.group = true;
+    await act(async () => globalThis.__journey.navigate('/logs?runId=sample-run'));
+    const group = document.querySelector('.lg-task-row');
+    assert.match(group.textContent, /2 条请求/);
+    assert.match(group.textContent, /1 条异常/);
+    assert.equal(document.querySelectorAll('.lg-task-step').length, 0);
+    await click(group);
+    assert.equal(globalThis.__journey.calls.at(-1).taskAnchor, globalThis.__journey.rows[0].id);
+    assert.equal(globalThis.__journey.calls.at(-1).runId, 'sample-run');
+    assert.equal(document.querySelectorAll('.lg-task-step').length, 2);
+    await click(document.querySelectorAll('.lg-task-step')[1]);
+    assert.equal(new URLSearchParams(document.querySelector('#route').textContent.split('?')[1]).get('transaction'), globalThis.__journey.rows[1].id);
+    await click(document.querySelector('[aria-label="关闭详情"]'));
+    assert.ok(!document.body.textContent.includes('该请求不在当前已加载'));
+    await click(document.querySelector('.lg-task-row'));
+    assert.equal(document.querySelectorAll('.lg-task-step').length, 0);
+    await click([...document.querySelectorAll('button')].find(node => node.textContent === '逐条'));
+    assert.equal(globalThis.__journey.calls.at(-1).groupTasks, undefined);
+    assert.equal(document.querySelector('.lg-task-row'), null);
+    assert.match(document.querySelector('#route').textContent, /group=none/);
   } finally {
     if (root) await act(async () => root.unmount()); await server.close(); dom.window.close();
     for (const name of names) globalThis[name] = previous[name];

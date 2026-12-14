@@ -1,0 +1,109 @@
+import { useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { getLogs } from '@/lib/api';
+import { appDisplayName, DASH, fmtCompact, fmtCost, fmtMs, fmtShortTime, statusBadgeStyle } from '@/lib/logsHelpers';
+import type { LlmLogListItem, LogsListParams, LogTaskSummary } from '@/lib/types';
+import { AppEntityIcon, ModelEntityIcon } from './LogEntityIcon';
+import { Button, Chip, Spinner } from './ui';
+
+type Props = {
+  anchor: LlmLogListItem;
+  summary: LogTaskSummary;
+  params: LogsListParams;
+  height: number;
+  onOpen: (id: string, ids: string[]) => void;
+};
+
+export function LogTaskRow({ anchor, summary, params, height, onOpen }: Props) {
+  const [expanded, setExpanded] = useState(false);
+  const [items, setItems] = useState<LlmLogListItem[]>([]);
+  const [page, setPage] = useState(0);
+  const [more, setMore] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const app = appDisplayName(anchor);
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    const pageSize = 50;
+    try {
+      const res = await getLogs({ ...params, taskAnchor: anchor.id, page: page + 1, pageSize });
+      if (!res.success || !res.data) {
+        setError(res.error?.message || '加载任务请求失败');
+        return;
+      }
+      const incoming = res.data.items;
+      setItems(current => [...current, ...incoming.filter(row => !current.some(old => old.id === row.id))]);
+      setPage(page + 1);
+      setMore(incoming.length > 0 && (page + 1) * pageSize < res.data.total);
+    } catch {
+      setError('加载任务请求失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+  const toggle = () => {
+    if (!expanded && !loading && !page) void load();
+    setExpanded(!expanded);
+  };
+  const span = summary.running ? null : summary.elapsedMs;
+  const other = summary.count - summary.failed - summary.running - summary.succeeded;
+  return (
+    <>
+      <button type="button" className="lg-task-row tabular" aria-expanded={expanded}
+        style={{ minHeight: height }} onClick={toggle}>
+        {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+        <span>{fmtShortTime(anchor.startedAt)}</span>
+        <span className="lg-log-entity" title={'首个调用方 ' + app + ' · Run ID ' + anchor.runId}>
+          <AppEntityIcon app={app} sourceSystem={anchor.sourceSystem} />
+          <strong className="lg-truncate">{app === DASH ? 'MAP 任务' : app}</strong>
+        </span>
+        <span className="lg-truncate lg-task-run" title={anchor.runId ?? undefined}>Run {anchor.runId}</span>
+        <span className="lg-task-count">{summary.count} 条请求</span>
+        <span className="lg-task-state">
+          {summary.failed > 0 && <Chip label={summary.failed + ' 条异常'} color="var(--err)" bg="var(--err-bg)" />}
+          {summary.running > 0 && <Chip label={summary.running + ' 进行中'} color="var(--info)" bg="var(--info-bg)" />}
+          {other > 0 && <span>{other} 未完成</span>}
+          {summary.succeeded === summary.count && '全部成功'}
+        </span>
+        <span title="输入与输出 Token 合计">{summary.tokens == null ? DASH : fmtCompact(summary.tokens) + ' Token'}</span>
+        <span title="首条请求开始至最后一条结束">{fmtMs(span)}</span>
+        <span className="lg-task-cost" title="Gateway 估算（USD）">
+          {summary.missingCost < summary.count && fmtCost(summary.costUsd, 'USD')}
+          {summary.missingCost > 0 && <small> {summary.missingCost} 条未计价</small>}
+        </span>
+      </button>
+      {expanded && (
+        <div className="lg-task-steps">
+          {items.map(item => {
+            const status = statusBadgeStyle(item.status, item.status === 'failed' && (item.statusCode ?? 0) < 400 ? null : item.statusCode);
+            const model = item.logicalModelPublicId || item.model;
+            const offset = Date.parse(item.startedAt) - Date.parse(anchor.startedAt);
+            const duration = item.durationMs;
+            return (
+              <button type="button" className="lg-task-step tabular" key={item.id}
+                onClick={() => onOpen(item.id, items.map(row => row.id))}>
+                <span className="lg-truncate" title={item.requestId}>{appDisplayName(item)}</span>
+                <span className="lg-log-entity"><ModelEntityIcon model={model} /><span className="lg-truncate">{model}</span></span>
+                <span className="lg-task-track" title={'开始于 +' + fmtMs(offset)}>
+                  {span && span > 0 && duration != null && Number.isFinite(offset) ? (
+                    <i style={{ left: 100 * offset / span + '%', width: 100 * duration / span + '%',
+                      background: status.quiet ? 'var(--accent)' : status.color }} />
+                  ) : fmtShortTime(item.startedAt)}
+                </span>
+                <span>{fmtMs(duration)}</span>
+                <span>{item.inputTokens == null && item.outputTokens == null ? DASH : fmtCompact((item.inputTokens ?? 0) + (item.outputTokens ?? 0)) + ' Token'}</span>
+                <span>{status.quiet ? status.label : <Chip label={status.label} color={status.color} bg={status.bg} />}</span>
+                <ChevronRight size={14} />
+              </button>
+            );
+          })}
+          {loading ? <Spinner size={16} /> : error ? (
+            <span role="alert">{error} <Button size="sm" onClick={load}>重试</Button></span>
+          ) : more ? <Button size="sm" onClick={load}>加载更多请求</Button>
+            : !items.length && '暂无可见请求，请刷新列表'}
+        </div>
+      )}
+    </>
+  );
+}

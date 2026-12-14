@@ -139,8 +139,12 @@ public sealed class AccountProfileDto
 }
 
 // ── 日志列表 ──
+public sealed record LogTaskSummary(int Count, int Failed, int Running, int Succeeded,
+    long? Tokens, decimal? CostUsd, int MissingCost, long? ElapsedMs);
+
 public sealed class LlmLogListItem
 {
+    public LogTaskSummary? TaskSummary { get; set; }
     public string Id { get; set; } = string.Empty;
     public string RequestId { get; set; } = string.Empty;
     public string? ReleaseCommit { get; set; }

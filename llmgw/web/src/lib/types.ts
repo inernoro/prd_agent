@@ -71,7 +71,19 @@ export type AccountProfile = {
 };
 
 // ── 日志列表项 ──
+export type LogTaskSummary = {
+  count: number;
+  failed: number;
+  running: number;
+  succeeded: number;
+  tokens?: number | null;
+  costUsd?: number | null;
+  missingCost: number;
+  elapsedMs?: number | null;
+};
+
 export type LlmLogListItem = {
+  taskSummary?: LogTaskSummary | null;
   id: string;
   requestId: string;
   releaseCommit?: string | null;
@@ -467,6 +479,8 @@ export type ProtocolCoverageData = {
 
 // ── 列表查询参数 ──
 export type LogsListParams = {
+  groupTasks?: 'true';
+  taskAnchor?: string;
   page?: number;
   pageSize?: number;
   from?: string;

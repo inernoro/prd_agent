@@ -2753,7 +2753,7 @@ app.MapGet("/gw/logs", async (
     string? sourceSystem, string? ingressProtocol, string? modelPolicy, string? releaseCommit,
     string? runId, string? requestId, string? sessionId, string? modelPoolId,
     string? serviceKeyId, string? clientCode, string? environment,
-    string? operation, string? view, string? platformId) =>
+    string? operation, string? view, string? platformId, bool? groupTasks, string? taskAnchor) =>
 {
     var p = page is > 0 ? page.Value : 1;
     var ps = pageSize is > 0 and <= 500 ? pageSize.Value : 50;
@@ -2761,13 +2761,28 @@ app.MapGet("/gw/logs", async (
     var (fromUtc, toUtc) = ResolveRange(from, to, defaultDays: 7);
     var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId));
 
+    var members = !string.IsNullOrEmpty(taskAnchor);
+    if (members || groupTasks == true)
+    {
+        // Task mode is restricted to logical business requests.
+        filter &= BuildBusinessOperationFilter();
+        if (members)
+            filter = await LogTaskQuery.MembersAsync(logs, filter, taskAnchor!, http.RequestAborted);
+        else
+        {
+            var grouped = await LogTaskQuery.PageAsync(logs, filter, p, ps, MapListItem, http.RequestAborted);
+            return Json(ApiEnvelope<LogsListData>.Ok(grouped), jsonOptions);
+        }
+    }
+
     var total = await logs.CountDocumentsAsync(filter);
     // 排序必须带唯一 tiebreaker。只按 StartedAt 排时，并列的文档在两次查询之间不保证同序
     // （StartedAt 是毫秒精度，忙时并列很常见），跨页边界就会重复一批、漏掉一批。
     // 前端改成瀑布累加后这不再只是「某页重复一行」：重复行把 rows.length 顶高，
     // `rows.length < total` 提前变假，用户看到「已全部加载」而记录其实还缺。
     var docs = await logs.Find(filter)
-        .Sort(Builders<BsonDocument>.Sort.Descending("StartedAt").Ascending("_id"))
+        .Sort(members ? Builders<BsonDocument>.Sort.Ascending("StartedAt").Ascending("_id")
+            : Builders<BsonDocument>.Sort.Descending("StartedAt").Ascending("_id"))
         .Skip((p - 1) * ps)
         .Limit(ps)
         .ToListAsync();
