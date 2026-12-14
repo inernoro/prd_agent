@@ -9,6 +9,13 @@
    "tag": "design/DSN-245322C6/v1",
    "committedAt": "2026-12-14T18:01:18+08:00",
    "subject": "docs(cds): 发布设计稿 V1 自由画板与设计稿同库混排及国际开放标准导出"
+  },
+  {
+   "version": 2,
+   "commit": "ac85afa444c0e2745f2cff864e4b6bd794cf0e19",
+   "tag": "design/DSN-245322C6/v2",
+   "committedAt": "2026-12-14T21:42:42+08:00",
+   "subject": "feat(design): 升级 DSN-245322C6 V2 绑定 FW-CDS-UI V5 并 1:1 还原获准 Demo 视觉"
   }
  ]
 }
