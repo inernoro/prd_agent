@@ -543,43 +543,43 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
   const kind = frame.template;
 
   if (kind === 'mob-1a') {
-    const apps: Array<[string, string, string]> = [
-      ['知识库', '#eab308', '128 篇'],
-      ['周报', '#22c55e', '第 35 周'],
-      ['生图', '#6366f1', '4 张新'],
-      ['缺陷', '#ef4444', '3 待确认'],
-      ['市场', '#06b6d4', '19 技能'],
-      ['早报', '#f97316', '今日已更'],
-      ['更新', '#a855f7', 'V2.4'],
-      ['评审', '#3b82f6', '2 进行中'],
+    const apps: Array<[string, string]> = [
+      ['知识库', '128 篇'],
+      ['周报', '第 35 周'],
+      ['生图', '4 张新'],
+      ['缺陷', '3 待确认'],
+      ['市场', '19 技能'],
+      ['早报', '今日已更'],
+      ['更新', 'V2.4'],
+      ['评审', '2 进行中'],
     ];
     const tiles = apps
       .map(
-        ([name, col, sub]) =>
-          `<button type="button" class="tile" onclick="ping('1a 宫格点击：进入「${name}」')"><span class="ico" style="background:${col}24;color:${col};border:1px solid ${col}4a">${name.slice(0, 1)}</span><span class="t-name">${name}</span><span class="t-sub">${sub}</span></button>`,
+        ([name, sub]) =>
+          `<button type="button" class="tile" onclick="ping('1a 宫格点击：进入「${name}」')"><span class="ico">${name.slice(0, 1)}</span><span class="t-name">${name}</span><span class="t-sub">${sub}</span></button>`,
       )
       .join('');
     return wrapStandaloneDoc(
       frame.title,
       `
-      body{background:#0d0f14;color:#f1f5f9}
-      .pill{padding:2px 8px;border-radius:6px;background:rgba(255,255,255,0.07);color:#cbd5e1;font-size:11px}
-      .sec-lbl{font-size:12px;font-weight:600;color:#94a3b8;margin-bottom:8px}
-      .card{border-radius:14px;padding:13px;background:#171b24;border:1px solid rgba(255,255,255,0.08);margin-bottom:16px}
+      body{background:#121214;color:#f5f5f4}
+      .pill{padding:2px 8px;border-radius:6px;background:rgba(255,255,255,0.07);color:#d6d3d1;font-size:11px}
+      .sec-lbl{font-size:12px;font-weight:600;color:#a8a29e;margin-bottom:8px}
+      .card{border-radius:14px;padding:13px;background:#1a1a1e;border:1px solid rgba(255,255,255,0.08);margin-bottom:16px}
       .btn-cont{padding:5px 11px;border-radius:8px;background:rgba(255,255,255,0.11);color:#fff;font-size:12px;font-weight:600}
-      .btn-cont:hover{background:rgba(255,255,255,0.19)}
-      .subline{margin-top:10px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.06);font-size:11px;color:#64748b}
+      .btn-cont:hover{background:rgba(255,255,255,0.18)}
+      .subline{margin-top:10px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.06);font-size:11px;color:#78716c}
       .grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-      .tile{border-radius:12px;padding:10px 4px;background:#161a23;border:1px solid rgba(255,255,255,0.06);display:flex;flex-direction:column;align-items:center;gap:6px;transition:background .15s}
-      .tile:hover{background:#1e2431}
-      .ico{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px}
-      .t-name{font-size:12px;font-weight:600;color:#e2e8f0}
-      .t-sub{font-size:10.5px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-      .foot{border-radius:13px;padding:12px 14px;background:#151922;border:1px solid rgba(255,255,255,0.07)}
+      .tile{border-radius:12px;padding:10px 4px;background:#18181c;border:1px solid rgba(255,255,255,0.06);display:flex;flex-direction:column;align-items:center;gap:6px;transition:background .15s}
+      .tile:hover{background:#222227}
+      .ico{width:34px;height:34px;border-radius:9px;background:rgba(255,255,255,0.07);border:1px solid rgba(255,255,255,0.11);color:#e7e5e4;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px}
+      .t-name{font-size:12px;font-weight:600;color:#e7e5e4}
+      .t-sub{font-size:10.5px;color:#78716c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+      .foot{border-radius:13px;padding:12px 14px;background:#18181c;border:1px solid rgba(255,255,255,0.07)}
       `,
       `<div class="shell">
         <div>
-          <div class="row" style="font-size:12px;color:#94a3b8;margin-bottom:14px">
+          <div class="row" style="font-size:12px;color:#a8a29e;margin-bottom:14px">
             <span class="mono">09:41 · MAP Mobile</span>
             <span class="pill">现状 1:1 基准</span>
           </div>
@@ -588,7 +588,7 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
             <div class="row">
               <div style="min-width:0">
                 <div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">支付回调重试机制 PRD</div>
-                <div style="font-size:12px;color:#94a3b8;margin-top:3px">缺陷智能体 · 3/5 已确认</div>
+                <div style="font-size:12px;color:#a8a29e;margin-top:3px">缺陷智能体 · 3/5 已确认</div>
               </div>
               <button type="button" class="btn-cont" onclick="ping('1a 画面交互：继续上次未完成需求')">继续</button>
             </div>
@@ -597,19 +597,19 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
             </div>
           </div>
           <div class="row" style="margin-bottom:9px;font-size:12px">
-            <span style="font-weight:600;color:#cbd5e1">常用应用</span>
-            <span style="color:#fbbf24;font-weight:600">全部 8</span>
+            <span style="font-weight:600;color:#d6d3d1">常用应用</span>
+            <span style="color:#a8a29e;font-weight:500">全部 8</span>
           </div>
           <div class="grid4">${tiles}</div>
         </div>
         <div class="foot row">
           <div>
-            <div style="font-size:11.5px;color:#94a3b8">本周团队调用</div>
+            <div style="font-size:11.5px;color:#a8a29e">本周团队调用</div>
             <div class="mono" style="font-size:15px;font-weight:700;color:#fff;margin-top:2px">1,420 次</div>
           </div>
           <div style="text-align:right">
-            <div style="font-size:12.5px;font-weight:700;color:#34d399">+18.4%</div>
-            <div style="font-size:11px;color:#64748b;margin-top:2px">每个成员都有 AI 团队</div>
+            <div style="font-size:12.5px;font-weight:600;color:#d6d3d1">+18.4%</div>
+            <div style="font-size:11px;color:#78716c;margin-top:2px">每个成员都有 AI 团队</div>
           </div>
         </div>
       </div>`,
@@ -620,18 +620,18 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
     return wrapStandaloneDoc(
       frame.title,
       `
-      body{background:#111013;color:#f5f5f4}
-      .tag{padding:2px 8px;border-radius:6px;background:rgba(234,88,12,0.2);color:#fdba74;font-size:11px;font-weight:600}
-      .hero{border-radius:16px;padding:14px;background:linear-gradient(160deg,#241815,#171417);border:1px solid rgba(251,146,60,0.44);margin-bottom:15px}
-      .dot{width:8px;height:8px;border-radius:50%;background:#fb923c;display:inline-block;margin-right:6px}
-      .bar{width:100%;height:6px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;margin:11px 0 12px}
-      .bar-in{height:100%;border-radius:99px;background:#ea580c;transition:width .25s ease}
-      .cta{width:100%;height:36px;border-radius:11px;background:#c2410c;color:#fff;font-size:12.5px;font-weight:600}
-      .cta:hover{background:#ea580c}
-      .q-item{border-radius:12px;padding:11px 12px;background:#19181d;border:1px solid rgba(255,255,255,0.07);margin-bottom:8px;cursor:pointer}
-      .q-item:hover{background:#212027}
+      body{background:#121213;color:#f5f5f4}
+      .tag{padding:2px 8px;border-radius:6px;background:rgba(255,255,255,0.07);color:#d6d3d1;font-size:11px;font-weight:600}
+      .hero{border-radius:16px;padding:14px;background:#1b1817;border:1px solid rgba(194,94,54,0.38);margin-bottom:15px}
+      .dot{width:7px;height:7px;border-radius:50%;background:#d97757;display:inline-block;margin-right:6px}
+      .bar{width:100%;height:5px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;margin:11px 0 12px}
+      .bar-in{height:100%;border-radius:99px;background:#c25e36;transition:width .25s ease}
+      .cta{width:100%;height:36px;border-radius:10px;background:#b8522b;color:#fff;font-size:12.5px;font-weight:600}
+      .cta:hover{background:#c25e36}
+      .q-item{border-radius:12px;padding:11px 12px;background:#19191c;border:1px solid rgba(255,255,255,0.07);margin-bottom:8px;cursor:pointer}
+      .q-item:hover{background:#212126}
       .dock4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-      .mini{height:33px;border-radius:9px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);font-size:12px;font-weight:500;color:#e7e5e4}
+      .mini{height:33px;border-radius:9px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);font-size:12px;font-weight:500;color:#d6d3d1}
       .mini:hover{background:rgba(255,255,255,0.11)}
       `,
       `<div class="shell">
@@ -640,10 +640,10 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
             <span class="mono">星期二 · 09:42</span>
             <span class="tag">工作队列优先</span>
           </div>
-          <div style="font-size:19px;font-weight:700;letter-spacing:-0.01em;margin-bottom:13px">今天有 <span style="color:#fb923c">3</span> 件事在等你</div>
+          <div style="font-size:19px;font-weight:700;letter-spacing:-0.01em;margin-bottom:13px">今天有 <span style="color:#d97757">3</span> 件事在等你</div>
           <div class="hero">
             <div class="row" style="font-size:12px;margin-bottom:7px">
-              <span style="color:#fb923c;font-weight:600;display:inline-flex;align-items:center"><span class="dot"></span>正在进行</span>
+              <span style="color:#d97757;font-weight:600;display:inline-flex;align-items:center"><span class="dot"></span>正在进行</span>
               <span class="mono" style="color:#a8a29e">已跑 12m</span>
             </div>
             <div style="font-size:14px;font-weight:700;margin-bottom:4px">支付回调重试机制 PRD</div>
@@ -657,7 +657,7 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
               <div style="font-size:12.5px;font-weight:600">V2.4 缺陷收效核对</div>
               <div style="font-size:11.5px;color:#a8a29e;margin-top:2px">3 条待你拍板 · 1 小时前</div>
             </div>
-            <span style="font-size:12px;color:#fdba74;font-weight:600">去拍板 -></span>
+            <span style="font-size:12px;color:#d6d3d1;font-weight:500">处理 -></span>
           </div>
           <div class="q-item row" onclick="ping('1b 队列项：审阅第 35 周周报草稿')">
             <div>
@@ -691,37 +691,37 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
   }
 
   if (kind === 'mob-1c') {
-    const agents: Array<[string, string, string, string]> = [
-      ['质检员', '3 待确认', '今日收敛 5 条缺陷', '#eab308'],
-      ['周报秘书', '草稿就绪', '第 35 周 · 昨天 18:40', '#38bdf8'],
-      ['知识馆长', '在岗', '归档 4 份评审纪要', '#34d399'],
-      ['架构侦探', '在岗', '完成 2 次调用链追踪', '#a78bfa'],
+    const agents: Array<[string, string, string]> = [
+      ['质检员', '3 待确认', '今日收敛 5 条缺陷'],
+      ['周报秘书', '草稿就绪', '第 35 周 · 昨天 18:40'],
+      ['知识馆长', '在岗', '归档 4 份评审纪要'],
+      ['架构侦探', '在岗', '完成 2 次调用链追踪'],
     ];
     const cards = agents
       .map(
-        ([role, badge, desc, col]) =>
-          `<button type="button" class="ag-card" data-role="${role}" data-col="${col}" onclick="pickAgent('${role}','${desc}','${col}')"><div class="row" style="margin-bottom:8px"><span style="width:9px;height:9px;border-radius:50%;background:${col}"></span><span style="font-size:11px;padding:2px 6px;border-radius:5px;background:${col}22;color:${col};font-weight:600">${badge}</span></div><div style="font-size:13px;font-weight:700;color:#f1f5f9;margin-bottom:3px">${role}</div><div style="font-size:11.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${desc}</div></button>`,
+        ([role, badge, desc]) =>
+          `<button type="button" class="ag-card" data-role="${role}" onclick="pickAgent('${role}','${desc}')"><div class="row" style="margin-bottom:8px"><span style="width:7px;height:7px;border-radius:50%;background:#a8a29e"></span><span style="font-size:11px;padding:2px 6px;border-radius:5px;background:rgba(255,255,255,0.07);color:#d6d3d1;font-weight:500">${badge}</span></div><div style="font-size:13px;font-weight:700;color:#f5f5f4;margin-bottom:3px">${role}</div><div style="font-size:11.5px;color:#a8a29e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${desc}</div></button>`,
       )
       .join('');
     return wrapStandaloneDoc(
       frame.title,
       `
-      body{background:#0f131c;color:#f1f5f9}
-      .stage{border-radius:16px;padding:14px;background:linear-gradient(145deg,#1d2233,#151926);border:1px solid rgba(167,139,250,0.44);margin-bottom:13px}
-      .ava{width:34px;height:34px;border-radius:10px;background:rgba(244,114,182,0.2);color:#f472b6;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none}
-      .bar{width:100%;height:6px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;margin-top:11px}
-      .bar-in{width:75%;height:100%;border-radius:99px;background:#a78bfa}
+      body{background:#121315;color:#f5f5f4}
+      .stage{border-radius:16px;padding:14px;background:#1b1a1c;border:1px solid rgba(255,255,255,0.14);margin-bottom:13px}
+      .ava{width:34px;height:34px;border-radius:10px;background:rgba(217,119,87,0.18);color:#e29578;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none}
+      .bar{width:100%;height:5px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;margin-top:11px}
+      .bar-in{width:75%;height:100%;border-radius:99px;background:#d97757}
       .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-      .ag-card{border-radius:13px;padding:11px;text-align:left;background:#161c28;border:1px solid rgba(255,255,255,0.08);transition:border-color .15s,background .15s}
-      .ag-card:hover{background:#1d2535}
-      .foot{border-radius:12px;padding:10px 13px;background:#161b27;border:1px solid rgba(255,255,255,0.07);font-size:12px}
+      .ag-card{border-radius:13px;padding:11px;text-align:left;background:#191a1e;border:1px solid rgba(255,255,255,0.08);transition:border-color .15s,background .15s}
+      .ag-card:hover{background:#212228}
+      .foot{border-radius:12px;padding:10px 13px;background:#18191d;border:1px solid rgba(255,255,255,0.07);font-size:12px}
       `,
       `<div class="shell">
         <div>
-          <div style="font-size:12px;font-weight:600;color:#fb923c;margin-bottom:4px">每个成员，都有一支 AI 团队</div>
+          <div style="font-size:12px;font-weight:500;color:#a8a29e;margin-bottom:4px">每个成员，都有一支 AI 团队</div>
           <div class="row" style="margin-bottom:13px">
             <span style="font-size:19px;font-weight:700">你的团队</span>
-            <span class="mono" style="font-size:12px;color:#34d399;font-weight:600">8 位在岗 · 1 位干活中</span>
+            <span class="mono" style="font-size:12px;color:#d6d3d1;font-weight:500">8 位在岗 · 1 位运行中</span>
           </div>
           <div class="stage">
             <div class="row">
@@ -729,30 +729,28 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
                 <span id="ag-ava" class="ava">视</span>
                 <div style="min-width:0">
                   <div id="ag-name" style="font-size:13px;font-weight:700">视觉设计师</div>
-                  <div id="ag-desc" style="font-size:11.5px;color:#94a3b8;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">正在出图：百宝箱深浅双主题卡 3/4</div>
+                  <div id="ag-desc" style="font-size:11.5px;color:#a8a29e;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">正在出图：百宝箱深浅双主题卡 3/4</div>
                 </div>
               </div>
-              <span class="mono" style="font-size:12px;color:#c4b5fd;flex:none">约 40s</span>
+              <span class="mono" style="font-size:12px;color:#a8a29e;flex:none">约 40s</span>
             </div>
             <div class="bar"><div class="bar-in"></div></div>
           </div>
           <div class="grid2">${cards}</div>
         </div>
         <div class="foot row">
-          <span style="color:#94a3b8">点选任意工位可切换主舞台值守预览</span>
-          <span class="mono" style="color:#c4b5fd;font-weight:600">在岗 8/8</span>
+          <span style="color:#a8a29e">点选任意工位可切换主舞台值守预览</span>
+          <span class="mono" style="color:#d6d3d1;font-weight:600">在岗 8/8</span>
         </div>
       </div>`,
       `
-      function pickAgent(role,desc,col){
+      function pickAgent(role,desc){
         document.getElementById('ag-name').textContent=role;
         document.getElementById('ag-desc').textContent='当前值守：'+desc;
         var ava=document.getElementById('ag-ava');
         ava.textContent=role.slice(0,1);
-        ava.style.color=col;
-        ava.style.background=col+'28';
         document.querySelectorAll('.ag-card').forEach(function(b){
-          b.style.borderColor=b.dataset.role===role?col:'rgba(255,255,255,0.08)';
+          b.style.borderColor=b.dataset.role===role?'rgba(255,255,255,0.32)':'rgba(255,255,255,0.08)';
         });
         ping('1c 工位切换：已聚焦「'+role+'」');
       }
@@ -776,21 +774,21 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
     return wrapStandaloneDoc(
       frame.title,
       `
-      body{background:#f7f4ee;color:#1c1917;transition:background .2s,color .2s}
-      body.dark{background:#101218;color:#f1f5f9}
-      .t-btn{padding:5px 10px;border-radius:8px;background:#ffffff;border:1px solid rgba(28,25,23,0.15);font-size:11.5px;font-weight:600;color:#1c1917}
-      body.dark .t-btn{background:#181c26;border-color:rgba(255,255,255,0.14);color:#f1f5f9}
-      .box{border-radius:16px;padding:14px;background:#ffffff;border:1px solid rgba(28,25,23,0.14);box-shadow:0 4px 14px rgba(28,25,23,0.05);margin-bottom:14px}
-      body.dark .box{background:#181c26;border-color:rgba(255,255,255,0.12);box-shadow:none}
-      .sub{color:#57534e;font-size:12px}
-      body.dark .sub{color:#94a3b8}
-      .line{border-top:1px solid rgba(28,25,23,0.12)}
+      body{background:#f7f5f0;color:#1c1917;transition:background .2s,color .2s}
+      body.dark{background:#121316;color:#f4f4f5}
+      .t-btn{padding:5px 10px;border-radius:8px;background:#ffffff;border:1px solid rgba(28,25,23,0.14);font-size:11.5px;font-weight:600;color:#1c1917}
+      body.dark .t-btn{background:#1c1e24;border-color:rgba(255,255,255,0.14);color:#f4f4f5}
+      .box{border-radius:16px;padding:14px;background:#ffffff;border:1px solid rgba(28,25,23,0.13);box-shadow:0 4px 14px rgba(28,25,23,0.04);margin-bottom:14px}
+      body.dark .box{background:#1b1d23;border-color:rgba(255,255,255,0.12);box-shadow:none}
+      .sub{color:#78716c;font-size:12px}
+      body.dark .sub{color:#a1a1aa}
+      .line{border-top:1px solid rgba(28,25,23,0.11)}
       body.dark .line{border-top-color:rgba(255,255,255,0.11)}
-      .send{padding:6px 13px;border-radius:9px;background:#c2410c;color:#fff;font-size:12px;font-weight:600}
-      .send:hover{background:#ea580c}
+      .send{padding:6px 13px;border-radius:9px;background:#1c1917;color:#fff;font-size:12px;font-weight:600}
+      body.dark .send{background:#f4f4f5;color:#18181b}
       .chips{display:flex;flex-wrap:wrap;gap:7px}
-      .chip{padding:6px 11px;border-radius:9px;background:#ffffff;border:1px solid rgba(28,25,23,0.14);font-size:12px;font-weight:500}
-      body.dark .chip{background:#181c26;border-color:rgba(255,255,255,0.13);color:#e2e8f0}
+      .chip{padding:6px 11px;border-radius:9px;background:#ffffff;border:1px solid rgba(28,25,23,0.13);font-size:12px;font-weight:500}
+      body.dark .chip{background:#1b1d23;border-color:rgba(255,255,255,0.13);color:#e4e4e7}
       `,
       `<div class="shell">
         <div>
@@ -798,7 +796,7 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
             <span class="mono" style="font-size:12px;font-weight:700;letter-spacing:0.05em">MAP · PROMPT</span>
             <button id="theme-btn" type="button" class="t-btn" onclick="flipPaper()">暖纸浅色 · 切深墨</button>
           </div>
-          <div style="font-size:12px;font-weight:600;color:#d97706;margin-bottom:5px">每个成员，都有一支 AI 团队</div>
+          <div style="font-size:12px;font-weight:500;color:#9a3412;margin-bottom:5px">每个成员，都有一支 AI 团队</div>
           <div style="font-size:22px;font-weight:700;letter-spacing:-0.015em;margin-bottom:16px">今天要做什么？</div>
           <div class="box">
             <div id="p-txt" style="font-size:13px;line-height:1.55;min-height:56px;font-weight:500;margin-bottom:10px">把 V2.4 本周已修复的 14 个缺陷整理成客户可懂的周报摘要</div>
@@ -835,29 +833,29 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
     const cols = bars
       .map(
         (h, i) =>
-          `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:7px"><div style="width:100%;height:${h}px;border-radius:6px 6px 2px 2px;background:${i === 5 ? '#38bdf8' : 'rgba(56,189,248,0.32)'}"></div><span class="mono" style="font-size:11px;color:#94a3b8">${days[i]}</span></div>`,
+          `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:7px"><div style="width:100%;height:${h}px;border-radius:6px 6px 2px 2px;background:${i === 5 ? '#e7e5e4' : 'rgba(231,229,228,0.24)'}"></div><span class="mono" style="font-size:11px;color:#a8a29e">${days[i]}</span></div>`,
       )
       .join('');
     return wrapStandaloneDoc(
       frame.title,
-      `body{background:#101520;color:#f1f5f9}`,
+      `body{background:#131417;color:#f5f5f4}`,
       `<div class="shell">
         <div>
-          <div class="row" style="font-size:12px;color:#67e8f9;margin-bottom:14px">
+          <div class="row" style="font-size:12px;color:#d6d3d1;margin-bottom:14px">
             <span class="mono">导入自 .dc.html · 1e</span>
-            <span style="padding:2px 8px;border-radius:6px;background:rgba(6,182,212,0.16);border:1px solid rgba(34,211,238,0.32)">七日产能读数</span>
+            <span style="padding:2px 8px;border-radius:6px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.14)">七日产能读数</span>
           </div>
-          <div style="font-size:12px;color:#94a3b8">近 7 日 AI 团队交付闭环</div>
-          <div class="mono" style="font-size:24px;font-weight:700;margin:6px 0 16px">148 <span style="font-size:12.5px;font-weight:500;color:#34d399">件已完成 (+24%)</span></div>
-          <div style="border-radius:16px;padding:16px;background:#171f2e;border:1px solid rgba(56,189,248,0.26);margin-bottom:14px">
+          <div style="font-size:12px;color:#a8a29e">近 7 日 AI 团队交付闭环</div>
+          <div class="mono" style="font-size:24px;font-weight:700;margin:6px 0 16px">148 <span style="font-size:12.5px;font-weight:500;color:#a8a29e">件已完成 (+24%)</span></div>
+          <div style="border-radius:16px;padding:16px;background:#1b1c21;border:1px solid rgba(255,255,255,0.1);margin-bottom:14px">
             <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:9px;height:136px;padding-top:12px">${cols}</div>
           </div>
-          <div style="border-radius:12px;padding:12px;background:#161d2b;border:1px solid rgba(255,255,255,0.07);font-size:12px;color:#cbd5e1;line-height:1.5">
-            缺陷一次闭环率 <strong style="color:#34d399">94.2%</strong> · 设计交接通过率 <strong style="color:#38bdf8">88.5%</strong>
+          <div style="border-radius:12px;padding:12px;background:#191a1f;border:1px solid rgba(255,255,255,0.07);font-size:12px;color:#d6d3d1;line-height:1.5">
+            缺陷一次闭环率 <strong>94.2%</strong> · 设计交接通过率 <strong>88.5%</strong>
           </div>
         </div>
-        <div style="border-radius:12px;padding:11px 13px;background:#161d2b;border:1px solid rgba(255,255,255,0.07);font-size:12px;color:#cbd5e1">
-          兼容外部导入的 <code class="mono" style="color:#67e8f9">.html / .dc.html</code>，独立沙箱隔离渲染。
+        <div style="border-radius:12px;padding:11px 13px;background:#191a1f;border:1px solid rgba(255,255,255,0.07);font-size:12px;color:#a8a29e">
+          兼容外部导入的 <code class="mono" style="color:#f5f5f4">.html / .dc.html</code>，独立沙箱隔离渲染。
         </div>
       </div>`,
     );
@@ -873,21 +871,21 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
     const listHtml = rows
       .map(
         (r, idx) =>
-          `<button type="button" class="tr-row${idx === 0 ? ' active' : ''}" data-idx="${idx}" onclick="pickTrace(${idx},'${r[0]}','${r[1]}',${r[5]})"><div class="row" style="margin-bottom:5px"><code class="mono" style="color:#7dd3fc;font-weight:600;font-size:12.5px">${r[0]}</code><span class="mono" style="font-size:12px;font-weight:600;color:${r[2].includes('429') ? '#fcd34d' : '#34d399'}">${r[2]}</span></div><div class="row" style="font-size:12px;color:#94a3b8"><span>模型：${r[1]}</span><span class="mono">${r[3]} · ${r[4]}</span></div></button>`,
+          `<button type="button" class="tr-row${idx === 0 ? ' active' : ''}" data-idx="${idx}" onclick="pickTrace(${idx},'${r[0]}','${r[1]}',${r[5]})"><div class="row" style="margin-bottom:5px"><code class="mono" style="color:#f4f4f5;font-weight:600;font-size:12.5px">${r[0]}</code><span class="mono" style="font-size:12px;font-weight:600;color:${r[2].includes('429') ? '#fdba74' : '#a1a1aa'}">${r[2]}</span></div><div class="row" style="font-size:12px;color:#71717a"><span>模型：${r[1]}</span><span class="mono">${r[3]} · ${r[4]}</span></div></button>`,
       )
       .join('');
     return wrapStandaloneDoc(
       frame.title,
       `
-      body{background:#0d121c;color:#f1f5f9}
-      .hdr{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid rgba(255,255,255,0.1)}
-      .badge{padding:3px 8px;border-radius:6px;background:rgba(14,165,233,0.2);color:#7dd3fc;font-size:12px;font-weight:600}
+      body{background:#121316;color:#f4f4f5}
+      .hdr{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid rgba(255,255,255,0.09)}
+      .badge{padding:3px 8px;border-radius:6px;background:rgba(255,255,255,0.08);color:#e4e4e7;font-size:12px;font-weight:600}
       .cols{display:grid;grid-template-columns:7fr 5fr;gap:12px;flex:1;min-height:0}
       .list{display:flex;flex-direction:column;gap:8px}
-      .tr-row{border-radius:12px;padding:12px;text-align:left;background:#131a28;border:1px solid rgba(255,255,255,0.08);transition:all .14s}
-      .tr-row:hover{background:#172033}
-      .tr-row.active{background:#172236;border-color:#38bdf8}
-      .audit{border-radius:12px;padding:14px;background:#090d14;border:1px solid rgba(255,255,255,0.11);display:flex;flex-direction:column;justify-content:space-between;font-size:12.5px;line-height:1.7}
+      .tr-row{border-radius:12px;padding:12px;text-align:left;background:#191b20;border:1px solid rgba(255,255,255,0.08);transition:all .14s}
+      .tr-row:hover{background:#20232a}
+      .tr-row.active{background:#20232a;border-color:rgba(255,255,255,0.34)}
+      .audit{border-radius:12px;padding:14px;background:#0e0f12;border:1px solid rgba(255,255,255,0.1);display:flex;flex-direction:column;justify-content:space-between;font-size:12.5px;line-height:1.7}
       `,
       `<div class="shell" style="justify-content:flex-start">
         <div class="row hdr">
@@ -895,14 +893,14 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
             <span class="badge">LLMGW · 方案 A</span>
             <span style="font-size:14px;font-weight:700">双栏流式调用链与上游原始回执审计台</span>
           </div>
-          <span class="mono" style="font-size:12px;color:#34d399;font-weight:600">RPM 412 · P95 1.38s</span>
+          <span class="mono" style="font-size:12px;color:#a1a1aa;font-weight:500">RPM 412 · P95 1.38s</span>
         </div>
         <div class="cols">
           <div class="list">${listHtml}</div>
           <div class="audit mono">
             <div>
-              <div style="color:#c4b5fd;font-weight:600;margin-bottom:8px">// 上游脱敏响应审计证据</div>
-              <div id="audit-body" style="color:#cbd5e1">
+              <div style="color:#a1a1aa;font-weight:600;margin-bottom:8px">// 上游脱敏响应审计证据</div>
+              <div id="audit-body" style="color:#e4e4e7">
                 traceId: "req_98f2a1"<br/>
                 upstreamModel: "claude-opus-4-6"<br/>
                 ttftMs: 340<br/>
@@ -910,7 +908,7 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
                 auditStored: true
               </div>
             </div>
-            <div style="color:#34d399;padding-top:10px;border-top:1px solid rgba(255,255,255,0.1);font-size:11.5px">点左侧任意请求行实时切换回执</div>
+            <div style="color:#a1a1aa;padding-top:10px;border-top:1px solid rgba(255,255,255,0.09);font-size:11.5px">点左侧任意请求行实时切换回执</div>
           </div>
         </div>
       </div>`,
@@ -933,39 +931,39 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
       ['自动故障转移', '2 次无感接管', '429 零透出'],
       ['缓存命中节省', '18.6%', '今日省 142k tok'],
     ];
-    const channels: Array<[string, string, string, string]> = [
-      ['Anthropic 主通道', '99.94%', '310ms TTFT · 权重 60%', '#34d399'],
-      ['Vertex Gemini 通道', '99.88%', '205ms TTFT · 权重 30%', '#38bdf8'],
-      ['备用故障转移池', '待命热备', '自动接管 429 · 权重 10%', '#fbbf24'],
+    const channels: Array<[string, string, string, boolean]> = [
+      ['Anthropic 主通道', '99.94%', '310ms TTFT · 权重 60%', false],
+      ['Vertex Gemini 通道', '99.88%', '205ms TTFT · 权重 30%', false],
+      ['备用故障转移池', '待命热备', '自动接管 429 · 权重 10%', true],
     ];
     const kpiHtml = kpis
       .map(
         ([k, v, sub]) =>
-          `<div style="border-radius:12px;padding:11px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1)"><div style="font-size:11.5px;color:#94a3b8">${k}</div><div class="mono" style="font-size:15px;font-weight:700;color:#fff;margin-top:4px">${v}</div><div style="font-size:11px;color:#34d399;margin-top:3px">${sub}</div></div>`,
+          `<div style="border-radius:12px;padding:11px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09)"><div style="font-size:11.5px;color:#a1a1aa">${k}</div><div class="mono" style="font-size:15px;font-weight:700;color:#fff;margin-top:4px">${v}</div><div style="font-size:11px;color:#a1a1aa;margin-top:3px">${sub}</div></div>`,
       )
       .join('');
     const chHtml = channels
-      .map(
-        ([name, sla, lat, col]) =>
-          `<div style="border-radius:13px;padding:14px;background:#171c2b;border:1px solid ${col}48;display:flex;flex-direction:column;gap:8px;cursor:pointer" onclick="ping('方案 B：查看「${name}」实时熔断阈值')"><div class="row"><span style="width:10px;height:10px;border-radius:50%;background:${col}"></span><span class="mono" style="font-size:12.5px;font-weight:700;color:${col}">${sla}</span></div><div style="font-size:13px;font-weight:700">${name}</div><div class="mono" style="font-size:11.5px;color:#94a3b8">${lat}</div><div style="height:48px;border-radius:8px;background:rgba(0,0,0,0.28);padding:6px;display:flex;align-items:flex-end;gap:6px"><span style="flex:1;height:16px;border-radius:3px;background:${col}55"></span><span style="flex:1;height:26px;border-radius:3px;background:${col}77"></span><span style="flex:1;height:21px;border-radius:3px;background:${col}66"></span><span style="flex:1;height:34px;border-radius:3px;background:${col}aa"></span><span style="flex:1;height:30px;border-radius:3px;background:${col}"></span></div></div>`,
-      )
+      .map(([name, sla, lat, warm]) => {
+        const barCol = warm ? '#d97757' : '#d4d4d8';
+        return `<div style="border-radius:13px;padding:14px;background:#181a20;border:1px solid rgba(255,255,255,0.1);display:flex;flex-direction:column;gap:8px;cursor:pointer" onclick="ping('方案 B：查看「${name}」实时熔断阈值')"><div class="row"><span style="width:7px;height:7px;border-radius:50%;background:${warm ? '#d97757' : '#86efac'}"></span><span class="mono" style="font-size:12px;font-weight:600;color:#e4e4e7">${sla}</span></div><div style="font-size:13px;font-weight:700">${name}</div><div class="mono" style="font-size:11.5px;color:#a1a1aa">${lat}</div><div style="height:48px;border-radius:8px;background:rgba(0,0,0,0.28);padding:6px;display:flex;align-items:flex-end;gap:6px"><span style="flex:1;height:16px;border-radius:3px;background:${barCol};opacity:0.25"></span><span style="flex:1;height:26px;border-radius:3px;background:${barCol};opacity:0.4"></span><span style="flex:1;height:21px;border-radius:3px;background:${barCol};opacity:0.35"></span><span style="flex:1;height:34px;border-radius:3px;background:${barCol};opacity:0.62"></span><span style="flex:1;height:30px;border-radius:3px;background:${barCol};opacity:0.85"></span></div></div>`;
+      })
       .join('');
     return wrapStandaloneDoc(
       frame.title,
-      `body{background:#10131e;color:#f1f5f9}`,
+      `body{background:#121316;color:#f4f4f5}`,
       `<div class="shell">
-        <div class="row" style="padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,0.1)">
+        <div class="row" style="padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,0.09)">
           <div style="display:flex;align-items:center;gap:9px">
-            <span style="padding:3px 8px;border-radius:6px;background:rgba(139,92,246,0.22);color:#c4b5fd;font-size:12px;font-weight:600">LLMGW · 方案 B</span>
+            <span style="padding:3px 8px;border-radius:6px;background:rgba(255,255,255,0.08);color:#e4e4e7;font-size:12px;font-weight:600">LLMGW · 方案 B</span>
             <span style="font-size:14px;font-weight:700">供应商拓扑路由矩阵与自动降级热力台</span>
           </div>
-          <span class="mono" style="font-size:12px;color:#34d399;font-weight:600">3 通道健康 · 0 阻断</span>
+          <span class="mono" style="font-size:12px;color:#a1a1aa;font-weight:500">3 通道健康 · 0 阻断</span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">${kpiHtml}</div>
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">${chHtml}</div>
-        <div class="row" style="border-radius:11px;padding:10px 14px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);font-size:12px">
-          <span style="color:#cbd5e1">对比焦点：方案 A 强于单次流式排障，方案 B 强于全局路由权重与熔断态势</span>
-          <span class="mono" style="color:#c4b5fd;font-weight:600">宽屏 HTML 画框</span>
+        <div class="row" style="border-radius:11px;padding:10px 14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);font-size:12px">
+          <span style="color:#a1a1aa">对比焦点：方案 A 强于单次流式排障，方案 B 强于全局路由权重与熔断态势</span>
+          <span class="mono" style="color:#e4e4e7;font-weight:600">宽屏 HTML 画框</span>
         </div>
       </div>`,
     );
@@ -974,23 +972,23 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
   if (kind === 'cds-table') {
     return wrapStandaloneDoc(
       frame.title,
-      `body{background:#111622;color:#f1f5f9}table{width:100%;border-collapse:collapse;font-size:12px}th,td{padding:10px 8px;text-align:left;border-bottom:1px solid rgba(255,255,255,0.08)}th{color:#94a3b8;font-weight:600}`,
+      `body{background:#131418;color:#f4f4f5}table{width:100%;border-collapse:collapse;font-size:12px}th,td{padding:10px 8px;text-align:left;border-bottom:1px solid rgba(255,255,255,0.08)}th{color:#a1a1aa;font-weight:600}`,
       `<div class="shell">
-        <div class="row" style="padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.1)">
+        <div class="row" style="padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.09)">
           <span style="font-size:13px;font-weight:700">${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)}</span>
-          <span class="mono" style="font-size:12px;color:#c4b5fd">${escapeHtmlAttr(frame.file)}</span>
+          <span class="mono" style="font-size:12px;color:#a1a1aa">${escapeHtmlAttr(frame.file)}</span>
         </div>
         <table>
           <thead><tr><th>分支</th><th>运行 SHA</th><th>容器</th><th>状态</th></tr></thead>
           <tbody>
-            <tr><td class="mono" style="color:#6ee7b7">main</td><td class="mono">d5610b7</td><td>3/3</td><td style="color:#34d399">基线健康</td></tr>
-            <tr><td class="mono" style="color:#7dd3fc">feat/figjam-board</td><td class="mono">0598cce</td><td>2/2</td><td style="color:#38bdf8">预览就绪</td></tr>
-            <tr><td class="mono" style="color:#cbd5e1">fix/loading-skeleton</td><td class="mono">98a41c2</td><td>0/2</td><td style="color:#94a3b8">已合并 #2283</td></tr>
+            <tr><td class="mono" style="color:#f4f4f5">main</td><td class="mono">d5610b7</td><td>3/3</td><td style="color:#d4d4d8">基线健康</td></tr>
+            <tr><td class="mono" style="color:#e4e4e7">feat/figjam-board</td><td class="mono">0598cce</td><td>2/2</td><td style="color:#d4d4d8">预览就绪</td></tr>
+            <tr><td class="mono" style="color:#a1a1aa">fix/loading-skeleton</td><td class="mono">98a41c2</td><td>0/2</td><td style="color:#71717a">已合并 #2283</td></tr>
           </tbody>
         </table>
-        <div class="row" style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.1);font-size:12px;color:#94a3b8">
+        <div class="row" style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.09);font-size:12px;color:#a1a1aa">
           <span>早期高密表格方案永久独立留存</span>
-          <span style="color:#c4b5fd">已被 DSN-88B310 引用</span>
+          <span style="color:#d4d4d8">已被 DSN-88B310 引用</span>
         </div>
       </div>`,
     );
@@ -999,20 +997,20 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
   if (kind === 'cds-lanes') {
     return wrapStandaloneDoc(
       frame.title,
-      `body{background:#111622;color:#f1f5f9}.lane{border-radius:11px;padding:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);display:flex;flex-direction:column;gap:8px}`,
+      `body{background:#131418;color:#f4f4f5}.lane{border-radius:11px;padding:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);display:flex;flex-direction:column;gap:8px}`,
       `<div class="shell">
-        <div class="row" style="padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.1)">
+        <div class="row" style="padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.09)">
           <span style="font-size:13px;font-weight:700">${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)}</span>
-          <span class="mono" style="font-size:12px;color:#c4b5fd">${escapeHtmlAttr(frame.file)}</span>
+          <span class="mono" style="font-size:12px;color:#a1a1aa">${escapeHtmlAttr(frame.file)}</span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;flex:1;align-items:stretch;padding:4px 0">
-          <div class="lane"><div style="font-size:11.5px;color:#fcd34d;font-weight:700">构建部署中 · 1</div><div style="border-radius:8px;padding:9px;background:#1a2030;font-size:11.5px">chore/token-sync<div class="mono" style="color:#94a3b8;margin-top:4px">镜像打包 42s</div></div></div>
-          <div class="lane"><div style="font-size:11.5px;color:#38bdf8;font-weight:700">预览就绪 · 2</div><div style="border-radius:8px;padding:9px;background:#162436;border:1px solid rgba(56,189,248,0.3);font-size:11.5px">feat/figjam-board<div class="mono" style="color:#7dd3fc;margin-top:4px">2 容器绿灯</div></div></div>
-          <div class="lane"><div style="font-size:11.5px;color:#34d399;font-weight:700">主干基线 · 1</div><div style="border-radius:8px;padding:9px;background:#132822;border:1px solid rgba(52,211,153,0.3);font-size:11.5px">main<div class="mono" style="color:#6ee7b7;margin-top:4px">d5610b7 稳定</div></div></div>
+          <div class="lane"><div style="font-size:11.5px;color:#d4d4d8;font-weight:600">构建部署中 · 1</div><div style="border-radius:8px;padding:9px;background:#1c1e24;font-size:11.5px">chore/token-sync<div class="mono" style="color:#a1a1aa;margin-top:4px">镜像打包 42s</div></div></div>
+          <div class="lane"><div style="font-size:11.5px;color:#e4e4e7;font-weight:600">预览就绪 · 2</div><div style="border-radius:8px;padding:9px;background:#1c1e24;border:1px solid rgba(255,255,255,0.16);font-size:11.5px">feat/figjam-board<div class="mono" style="color:#d4d4d8;margin-top:4px">2 容器绿灯</div></div></div>
+          <div class="lane"><div style="font-size:11.5px;color:#e4e4e7;font-weight:600">主干基线 · 1</div><div style="border-radius:8px;padding:9px;background:#1c1e24;border:1px solid rgba(255,255,255,0.16);font-size:11.5px">main<div class="mono" style="color:#d4d4d8;margin-top:4px">d5610b7 稳定</div></div></div>
         </div>
-        <div class="row" style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.1);font-size:12px;color:#94a3b8">
+        <div class="row" style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.09);font-size:12px;color:#a1a1aa">
           <span>三泳道阶段看板探索草图独立留存</span>
-          <span style="color:#c4b5fd">已被 DSN-88B310 引用</span>
+          <span style="color:#d4d4d8">已被 DSN-88B310 引用</span>
         </div>
       </div>`,
     );
@@ -1020,29 +1018,29 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
 
   return wrapStandaloneDoc(
     frame.title,
-    `body{background:#111622;color:#f1f5f9}`,
+    `body{background:#131418;color:#f4f4f5}`,
     `<div class="shell">
-      <div class="row" style="padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.1)">
+      <div class="row" style="padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.09)">
         <span style="font-size:13px;font-weight:700">${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)}</span>
-        <span class="mono" style="font-size:12px;color:#c4b5fd">${escapeHtmlAttr(frame.file)}</span>
+        <span class="mono" style="font-size:12px;color:#a1a1aa">${escapeHtmlAttr(frame.file)}</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px;margin:auto 0;padding:8px 0">
-        <div class="row" style="border-radius:12px;padding:13px;background:rgba(16,185,129,0.12);border:1px solid rgba(52,211,153,0.32);font-size:12.5px">
-          <span style="font-weight:700;color:#6ee7b7">main (基线运行中)</span>
-          <span class="mono">d5610b7 · 绿灯</span>
+        <div class="row" style="border-radius:12px;padding:13px;background:#1b1d23;border:1px solid rgba(255,255,255,0.2);font-size:12.5px">
+          <span style="font-weight:700;color:#f4f4f5">main (基线运行中)</span>
+          <span class="mono" style="color:#d4d4d8">d5610b7 · 绿灯</span>
         </div>
-        <div class="row" style="border-radius:12px;padding:13px;margin-left:22px;background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.34);font-size:12.5px">
-          <span style="font-weight:700;color:#7dd3fc">feat/figjam-board-canvas</span>
-          <span class="mono">预览就绪 · 2 容器</span>
+        <div class="row" style="border-radius:12px;padding:13px;margin-left:22px;background:#191b20;border:1px solid rgba(255,255,255,0.12);font-size:12.5px">
+          <span style="font-weight:600;color:#e4e4e7">feat/figjam-board-canvas</span>
+          <span class="mono" style="color:#a1a1aa">预览就绪 · 2 容器</span>
         </div>
-        <div class="row" style="border-radius:12px;padding:13px;margin-left:22px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);font-size:12.5px">
-          <span style="color:#cbd5e1">fix/loading-skeleton</span>
-          <span class="mono" style="color:#94a3b8">已合并 #2283</span>
+        <div class="row" style="border-radius:12px;padding:13px;margin-left:22px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);font-size:12.5px">
+          <span style="color:#a1a1aa">fix/loading-skeleton</span>
+          <span class="mono" style="color:#71717a">已合并 #2283</span>
         </div>
       </div>
-      <div class="row" style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.1);font-size:12px;color:#94a3b8">
+      <div class="row" style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.09);font-size:12px;color:#a1a1aa">
         <span>早期探索草图永久独立留存在本画板</span>
-        <span style="color:#c4b5fd">已被 DSN-88B310 引用</span>
+        <span style="color:#d4d4d8">已被 DSN-88B310 引用</span>
       </div>
     </div>`,
   );
@@ -1071,15 +1069,15 @@ export function toPortableDcHtml(
   const notesHtml = (board.notes ?? [])
     .map(note => {
       const rows = [
-        note.definition ? `<div><strong style="color:#6d28d9">定义：</strong>${escapeHtmlAttr(note.definition)}</div>` : '',
-        note.approach ? `<div><strong style="color:#0f766e">做法：</strong>${escapeHtmlAttr(note.approach)}</div>` : '',
-        note.tradeoff ? `<div><strong style="color:#b45309">代价：</strong>${escapeHtmlAttr(note.tradeoff)}</div>` : '',
+        note.definition ? `<div><strong style="color:#78716c">定义：</strong>${escapeHtmlAttr(note.definition)}</div>` : '',
+        note.approach ? `<div><strong style="color:#78716c">做法：</strong>${escapeHtmlAttr(note.approach)}</div>` : '',
+        note.tradeoff ? `<div><strong style="color:#9a3412">代价：</strong>${escapeHtmlAttr(note.tradeoff)}</div>` : '',
         note.text ? `<div>${escapeHtmlAttr(note.text)}</div>` : '',
       ]
         .filter(Boolean)
         .join('');
-      return `    <aside data-note-id="${escapeHtmlAttr(note.id)}" style="position:absolute;left:${Math.round(note.x)}px;top:${Math.round(note.y)}px;width:${Math.round(note.width)}px;padding:12px 14px;border-radius:14px;background:#ffffff;border:1px solid rgba(109,40,217,0.22);box-shadow:0 8px 22px rgba(15,23,42,0.06);font-size:12px;line-height:1.5;color:#1e293b;">
-      <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:#0f172a;">${escapeHtmlAttr(note.title)}</div>
+      return `    <aside data-note-id="${escapeHtmlAttr(note.id)}" style="position:absolute;left:${Math.round(note.x)}px;top:${Math.round(note.y)}px;width:${Math.round(note.width)}px;padding:12px 14px;border-radius:14px;background:#faf9f5;border:1px solid rgba(28,25,23,0.18);box-shadow:0 8px 22px rgba(28,25,23,0.06);font-size:12px;line-height:1.5;color:#292524;">
+      <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:#1c1917;">${escapeHtmlAttr(note.title)}</div>
       <div style="display:flex;flex-direction:column;gap:4px;">${rows}</div>
     </aside>`;
     })
@@ -1093,22 +1091,22 @@ export function toPortableDcHtml(
       const isWinner = board.winnerFrameId === frame.id;
       const voteBadge = frame.votes?.length ? ` · 赞同 ${frame.votes.length}` : '';
       const winnerBadge = isWinner
-        ? `<span style="margin-left:6px;padding:1px 7px;border-radius:99px;background:#059669;color:#fff;font-size:11px;">已拍板方案</span>`
+        ? `<span style="margin-left:6px;padding:1px 7px;border-radius:6px;background:#f4f2ec;border:1px solid rgba(28,25,23,0.2);color:#1c1917;font-size:11px;">已拍板方案</span>`
         : '';
       return `    <section data-artboard-id="${escapeHtmlAttr(frame.code)}" data-frame-id="${escapeHtmlAttr(frame.id)}" data-file="${escapeHtmlAttr(frame.file)}" data-title="${escapeHtmlAttr(frame.title)}" data-x="${Math.round(frame.x)}" data-y="${Math.round(frame.y)}" data-width="${Math.round(frame.width)}" data-height="${Math.round(frame.height)}"${frame.template ? ` data-template="${escapeHtmlAttr(frame.template)}"` : ''} style="position:absolute;left:${Math.round(frame.x)}px;top:${Math.round(frame.y)}px;width:${Math.round(frame.width)}px;">
-      <header style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;margin-bottom:8px;border-radius:10px;background:rgba(255,255,255,0.92);border:1px solid ${isWinner ? '#059669' : 'rgba(15,23,42,0.12)'};font:600 12.5px/1.4 Inter,system-ui,sans-serif;color:#1e293b;">
-        <span><strong style="color:#6d28d9">${escapeHtmlAttr(frame.code)}</strong> · ${escapeHtmlAttr(frame.title)}${winnerBadge}</span>
-        <span style="font-size:11.5px;color:#475569;">${Math.round(frame.width)}x${Math.round(frame.height)}${escapeHtmlAttr(voteBadge)}</span>
+      <header style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;margin-bottom:8px;border-radius:10px;background:rgba(255,255,255,0.94);border:1px solid ${isWinner ? '#1c1917' : 'rgba(28,25,23,0.14)'};font:600 12.5px/1.4 Inter,system-ui,sans-serif;color:#1c1917;">
+        <span><strong>${escapeHtmlAttr(frame.code)}</strong> · ${escapeHtmlAttr(frame.title)}${winnerBadge}</span>
+        <span style="font-size:11.5px;color:#57534e;">${Math.round(frame.width)}x${Math.round(frame.height)}${escapeHtmlAttr(voteBadge)}</span>
       </header>
-      <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="${escapeHtmlAttr(frame.title)}" srcdoc="${srcDocAttr}" style="width:${Math.round(frame.width)}px;height:${Math.round(frame.height)}px;border-radius:16px;border:${isWinner ? '2px solid #059669' : '1px solid rgba(15,23,42,0.16)'};background:#111319;display:block;box-shadow:0 16px 36px rgba(15,23,42,0.14);"></iframe>
+      <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="${escapeHtmlAttr(frame.title)}" srcdoc="${srcDocAttr}" style="width:${Math.round(frame.width)}px;height:${Math.round(frame.height)}px;border-radius:16px;border:${isWinner ? '1.5px solid #1c1917' : '1px solid rgba(28,25,23,0.18)'};background:#141416;display:block;box-shadow:0 16px 36px rgba(28,25,23,0.12);"></iframe>
       <script type="text/plain" data-cds-frame-b64="${escapeHtmlAttr(frame.id)}">${encodedPayload}</script>
     </section>`;
     })
     .join('\n');
 
   const shareBanner = options?.readOnlyShare
-    ? `<span style="padding:3px 9px;border-radius:99px;background:rgba(109,40,217,0.12);color:#5b21b6;font-size:12px;font-weight:600;">免登录只读分享视图${options.expiresAt ? ` · 有效期至 ${escapeHtmlAttr(options.expiresAt.slice(0, 16).replace('T', ' '))}` : ''}</span>`
-    : `<span style="padding:3px 9px;border-radius:99px;background:rgba(109,40,217,0.12);color:#5b21b6;font-size:12px;font-weight:600;">便携离线画板 (.dc.html)</span>`;
+    ? `<span style="padding:3px 9px;border-radius:99px;background:#f4f2ec;border:1px solid rgba(28,25,23,0.14);color:#44403c;font-size:12px;font-weight:600;">免登录只读分享视图${options.expiresAt ? ` · 有效期至 ${escapeHtmlAttr(options.expiresAt.slice(0, 16).replace('T', ' '))}` : ''}</span>`
+    : `<span style="padding:3px 9px;border-radius:99px;background:#f4f2ec;border:1px solid rgba(28,25,23,0.14);color:#44403c;font-size:12px;font-weight:600;">便携离线画板 (.dc.html)</span>`;
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -1121,8 +1119,8 @@ export function toPortableDcHtml(
   <title>${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</title>
   <style>
     *{box-sizing:border-box}
-    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#eeeff3;color:#0f172a;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
-    #stage{position:relative;width:100%;height:100%;background-image:radial-gradient(rgba(15,23,42,0.16) 1.15px,transparent 1.15px);background-size:24px 24px;cursor:grab;overflow:hidden}
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#efede7;color:#1c1917;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
+    #stage{position:relative;width:100%;height:100%;background-image:radial-gradient(rgba(28,25,23,0.15) 1.15px,transparent 1.15px);background-size:24px 24px;cursor:grab;overflow:hidden}
     #stage.panning{cursor:grabbing}
     #world{position:absolute;left:0;top:0;transform-origin:0 0}
     .topbar{position:fixed;top:14px;left:16px;right:16px;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:none}
@@ -1840,12 +1838,12 @@ export function renderBoardReviewDocumentHtml(
         .pdf-page{page-break-after:always;padding:16px 20px;display:flex;flex-direction:column;gap:12px;min-height:94vh}
         .pdf-page:last-child{page-break-after:auto}
         .pdf-head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1px solid #e2e8f0;padding-bottom:10px}
-        .eyebrow{font-size:11.5px;color:#6d28d9;font-weight:700}
+        .eyebrow{font-size:11.5px;color:#57534e;font-weight:600}
         h1{margin:4px 0 0;font-size:18px;display:flex;align-items:center;gap:8px}
-        .win{padding:2px 8px;border-radius:99px;background:#059669;color:#fff;font-size:11px}
-        .meta{font-size:12px;color:#475569;font-family:monospace}
-        .note-box{padding:10px 14px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1;font-size:12px;line-height:1.5;display:grid;gap:3px}
-        .frame-stage{flex:1;display:flex;align-items:center;justify-content:center;background:#f1f5f9;border-radius:16px;padding:16px}
+        .win{padding:2px 8px;border-radius:6px;background:#f4f2ec;border:1px solid #d6d3cd;color:#1c1917;font-size:11px}
+        .meta{font-size:12px;color:#57534e;font-family:monospace}
+        .note-box{padding:10px 14px;border-radius:10px;background:#faf9f5;border:1px solid #d6d3cd;font-size:12px;line-height:1.5;display:grid;gap:3px}
+        .frame-stage{flex:1;display:flex;align-items:center;justify-content:center;background:#efede7;border-radius:16px;padding:16px}
       </style></head><body>${pages}</body></html>`,
     };
   }
@@ -1880,16 +1878,16 @@ export function renderBoardReviewDocumentHtml(
   const offsetY = pad + headerH - minY;
   const bgCss =
     options.background === 'solid'
-      ? 'background:#f4f5f8;'
-      : 'background-color:#eeeff3;background-image:radial-gradient(rgba(15,23,42,0.16) 1.2px,transparent 1.2px);background-size:24px 24px;';
+      ? 'background:#f6f5f0;'
+      : 'background-color:#efede7;background-image:radial-gradient(rgba(28,25,23,0.15) 1.2px,transparent 1.2px);background-size:24px 24px;';
 
   const notesDom = notes
     .map(
-      n => `<div style="position:absolute;left:${Math.round(n.x + offsetX)}px;top:${Math.round(n.y + offsetY)}px;width:${Math.round(n.width)}px;padding:11px 13px;border-radius:13px;background:#fff;border:1px solid rgba(109,40,217,0.24);box-shadow:0 6px 18px rgba(15,23,42,0.06);font-size:11.5px;line-height:1.45;color:#1e293b;">
-      <div style="font-weight:700;margin-bottom:4px;color:#0f172a;">${escapeHtmlAttr(n.title)}</div>
-      ${n.definition ? `<div><b style="color:#6d28d9">定义：</b>${escapeHtmlAttr(n.definition)}</div>` : ''}
-      ${n.approach ? `<div><b style="color:#0f766e">做法：</b>${escapeHtmlAttr(n.approach)}</div>` : ''}
-      ${n.tradeoff ? `<div><b style="color:#b45309">代价：</b>${escapeHtmlAttr(n.tradeoff)}</div>` : ''}
+      n => `<div style="position:absolute;left:${Math.round(n.x + offsetX)}px;top:${Math.round(n.y + offsetY)}px;width:${Math.round(n.width)}px;padding:11px 13px;border-radius:13px;background:#faf9f5;border:1px solid rgba(28,25,23,0.18);box-shadow:0 6px 18px rgba(28,25,23,0.06);font-size:11.5px;line-height:1.45;color:#292524;">
+      <div style="font-weight:700;margin-bottom:4px;color:#1c1917;">${escapeHtmlAttr(n.title)}</div>
+      ${n.definition ? `<div><b style="color:#78716c">定义：</b>${escapeHtmlAttr(n.definition)}</div>` : ''}
+      ${n.approach ? `<div><b style="color:#78716c">做法：</b>${escapeHtmlAttr(n.approach)}</div>` : ''}
+      ${n.tradeoff ? `<div><b style="color:#9a3412">代价：</b>${escapeHtmlAttr(n.tradeoff)}</div>` : ''}
     </div>`,
     )
     .join('\n');
@@ -1898,11 +1896,11 @@ export function renderBoardReviewDocumentHtml(
     .map(f => {
       const isWinner = board.winnerFrameId === f.id;
       return `<div style="position:absolute;left:${Math.round(f.x + offsetX)}px;top:${Math.round(f.y + offsetY)}px;width:${Math.round(f.width)}px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 10px;margin-bottom:8px;border-radius:9px;background:rgba(255,255,255,0.95);border:1px solid ${isWinner ? '#059669' : 'rgba(15,23,42,0.14)'};font-size:12px;font-weight:600;">
-          <span><b style="color:#6d28d9">${escapeHtmlAttr(f.code)}</b> · ${escapeHtmlAttr(f.title)}${isWinner ? ' [已拍板]' : ''}</span>
-          <span style="color:#64748b;font-size:11px;">${Math.round(f.width)}×${Math.round(f.height)}</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 10px;margin-bottom:8px;border-radius:9px;background:rgba(255,255,255,0.95);border:1px solid ${isWinner ? '#1c1917' : 'rgba(28,25,23,0.14)'};font-size:12px;font-weight:600;">
+          <span><b>${escapeHtmlAttr(f.code)}</b> · ${escapeHtmlAttr(f.title)}${isWinner ? ' [已拍板]' : ''}</span>
+          <span style="color:#78716c;font-size:11px;">${Math.round(f.width)}×${Math.round(f.height)}</span>
         </div>
-        <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtmlAttr(resolveBoardFrameSrcDoc(f))}" style="width:${Math.round(f.width)}px;height:${Math.round(f.height)}px;border-radius:16px;border:${isWinner ? '2px solid #059669' : '1px solid rgba(15,23,42,0.16)'};background:#111319;display:block;"></iframe>
+        <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtmlAttr(resolveBoardFrameSrcDoc(f))}" style="width:${Math.round(f.width)}px;height:${Math.round(f.height)}px;border-radius:16px;border:${isWinner ? '1.5px solid #1c1917' : '1px solid rgba(28,25,23,0.18)'};background:#141416;display:block;"></iframe>
       </div>`;
     })
     .join('\n');

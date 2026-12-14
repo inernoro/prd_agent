@@ -53,7 +53,6 @@ import {
   type DesignBoardFrame,
   type DesignBoardLayoutMode,
   type DesignBoardNote,
-  type DesignBoardNoteColor,
   type DesignBoardShareRecord,
   type JsonCanvasDocument,
 } from '../../../../src/shared/design-board';
@@ -132,14 +131,14 @@ async function renderBrowser2xBoardPngBlob(
   ctx.scale(scale, scale);
 
   // Background
-  ctx.fillStyle = background === 'solid' ? '#f4f5f8' : '#eeeff3';
+  ctx.fillStyle = background === 'solid' ? '#f6f5f0' : '#efede7';
   ctx.fillRect(0, 0, logicalW, logicalH);
   if (background === 'dots') {
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+    ctx.fillStyle = 'rgba(28, 25, 23, 0.14)';
     for (let y = 16; y < logicalH; y += 24) {
       for (let x = 16; x < logicalW; x += 24) {
         ctx.beginPath();
-        ctx.arc(x, y, 1.3, 0, Math.PI * 2);
+        ctx.arc(x, y, 1.25, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -150,13 +149,13 @@ async function renderBrowser2xBoardPngBlob(
 
   // Board Header Capsule
   ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
+  ctx.strokeStyle = 'rgba(28, 25, 23, 0.16)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.roundRect(24, 16, Math.min(logicalW - 48, 520), 34, 17);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = '#1c1917';
   ctx.font = '700 13px Inter, system-ui, sans-serif';
   ctx.fillText(`${board.id} · ${board.title} (2x PNG 评审快照)`, 38, 37);
 
@@ -164,16 +163,16 @@ async function renderBrowser2xBoardPngBlob(
   for (const note of notes) {
     const nx = note.x + ox;
     const ny = note.y + oy;
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = 'rgba(124, 58, 237, 0.32)';
+    ctx.fillStyle = '#faf9f5';
+    ctx.strokeStyle = 'rgba(28, 25, 23, 0.18)';
     ctx.beginPath();
     ctx.roundRect(nx, ny, note.width, note.height, 12);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#1c1917';
     ctx.font = '700 12px Inter, system-ui, sans-serif';
     ctx.fillText(note.title.slice(0, 34), nx + 12, ny + 22);
-    ctx.fillStyle = '#475569';
+    ctx.fillStyle = '#57534e';
     ctx.font = '500 11px Inter, system-ui, sans-serif';
     if (note.definition) ctx.fillText(`定义：${note.definition.slice(0, 38)}`, nx + 12, ny + 44);
     if (note.approach) ctx.fillText(`做法：${note.approach.slice(0, 38)}`, nx + 12, ny + 64);
@@ -186,14 +185,14 @@ async function renderBrowser2xBoardPngBlob(
     const fy = frame.y + oy;
     const isWin = board.winnerFrameId === frame.id;
     ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = isWin ? '#059669' : 'rgba(15, 23, 42, 0.16)';
-    ctx.lineWidth = isWin ? 2 : 1;
+    ctx.strokeStyle = isWin ? '#1c1917' : 'rgba(28, 25, 23, 0.16)';
+    ctx.lineWidth = isWin ? 1.6 : 1;
     ctx.beginPath();
     ctx.roundRect(fx, fy, frame.width, 32, 8);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#6d28d9';
+    ctx.fillStyle = '#1c1917';
     ctx.font = '700 12px Inter, system-ui, sans-serif';
     ctx.fillText(
       `${frame.code} · ${frame.title.slice(0, 22)}${isWin ? ' [已拍板]' : ''}`,
@@ -201,21 +200,21 @@ async function renderBrowser2xBoardPngBlob(
       fy + 20,
     );
 
-    ctx.fillStyle = '#12151e';
-    ctx.strokeStyle = isWin ? '#059669' : 'rgba(15, 23, 42, 0.2)';
+    ctx.fillStyle = '#161618';
+    ctx.strokeStyle = isWin ? '#1c1917' : 'rgba(28, 25, 23, 0.2)';
     ctx.beginPath();
     ctx.roundRect(fx, fy + 38, frame.width, frame.height, 16);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#1d2230';
+    ctx.fillStyle = '#222226';
     ctx.beginPath();
     ctx.roundRect(fx + 16, fy + 58, frame.width - 32, 68, 12);
     ctx.fill();
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = '#f4f4f5';
     ctx.font = '600 13px Inter, system-ui, sans-serif';
     ctx.fillText(frame.title.slice(0, 28), fx + 28, fy + 86);
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = '#a1a1aa';
     ctx.font = '500 11px monospace';
     ctx.fillText(`${frame.file} · ${frame.width}x${frame.height}`, fx + 28, fy + 108);
   }
@@ -1132,7 +1131,7 @@ export function DesignBoardCanvas({
       y: anchor ? anchor.y - noteHeight - 18 : -166,
       width: anchor ? anchor.width : 375,
       height: noteHeight,
-      color: 'violet',
+      color: 'neutral',
       ...(anchor ? { linkedFrameId: anchor.id } : {}),
     };
     setEditingNote(draft);
@@ -1621,7 +1620,7 @@ export function DesignBoardCanvas({
             </button>
             <button
               type="button"
-              className="db-dock-btn db-dock-btn--violet"
+              className="db-dock-btn db-dock-btn--primary"
               data-testid="present-exit-btn"
               onClick={() => onTogglePresent(false)}
             >
@@ -1712,7 +1711,7 @@ export function DesignBoardCanvas({
             <button
               type="button"
               data-testid="board-referenced-by-chip"
-              className="db-ref-link"
+              className="db-topbar-ref"
               onClick={() => onOpenDesign(activeBoard.referencedByDesignId!)}
             >
               <Link2 size={12} />
@@ -1741,7 +1740,7 @@ export function DesignBoardCanvas({
           </button>
           <button
             type="button"
-            className="db-dock-btn db-dock-btn--violet"
+            className="db-dock-btn db-dock-btn--primary"
             data-testid="board-open-export-btn"
             onClick={() => onOpenPanel('export')}
           >
@@ -1837,7 +1836,7 @@ export function DesignBoardCanvas({
               </button>
               <button
                 type="button"
-                className="db-dock-btn db-dock-btn--violet"
+                className="db-dock-btn db-dock-btn--primary"
                 data-testid="board-open-export-btn"
                 onClick={() => onOpenPanel('export')}
               >
@@ -1892,7 +1891,7 @@ export function DesignBoardCanvas({
                   markerHeight="6"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--db-brd-accent)" />
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--db-sub)" />
                 </marker>
               </defs>
               {(activeBoard.edges ?? []).map(edge => {
@@ -2336,7 +2335,7 @@ export function DesignBoardCanvas({
                             width={Math.max(6, n.width * scale)}
                             height={Math.max(4, n.height * scale)}
                             rx="2"
-                            fill="rgba(124, 58, 237, 0.25)"
+                            fill="rgba(120, 113, 108, 0.28)"
                           />
                         ))}
                         {activeBoard.frames.map(f => {
@@ -2351,13 +2350,11 @@ export function DesignBoardCanvas({
                               height={Math.max(10, f.height * scale)}
                               rx="2.5"
                               fill={
-                                isWin
-                                  ? 'rgba(5, 150, 105, 0.55)'
-                                  : isSel
-                                    ? 'rgba(124, 58, 237, 0.55)'
-                                    : 'rgba(100, 116, 139, 0.35)'
+                                isWin || isSel
+                                  ? 'rgba(120, 113, 108, 0.55)'
+                                  : 'rgba(120, 113, 108, 0.28)'
                               }
-                              stroke={isWin ? '#059669' : isSel ? '#7c3aed' : 'none'}
+                              stroke={isWin || isSel ? 'var(--db-ink)' : 'none'}
                               strokeWidth="1.2"
                             />
                           );
@@ -2423,7 +2420,7 @@ export function DesignBoardCanvas({
                 <div className="space-y-1">
                   <div className="dw-row justify-between">
                     <strong>1. 便携单文件画板 (.dc.html)</strong>
-                    <span className="db-kind-pill db-kind-pill--board">对标 Claude Design</span>
+                    <span className="db-topbar-tag">对标 Claude Design</span>
                   </div>
                   <small className="block">
                     封装全部 HTML 画框源码、便签连线与离线 2D 查看器，双击浏览器即开，亦可拖回 CDS 无损还原。
@@ -2463,7 +2460,7 @@ export function DesignBoardCanvas({
                 <div className="space-y-1">
                   <div className="dw-row justify-between">
                     <strong>2. 标准多文件源码包 (.zip + Canvas)</strong>
-                    <span className="db-kind-pill db-kind-pill--design">JSON Canvas 1.0</span>
+                    <span className="db-topbar-tag">JSON Canvas 1.0</span>
                   </div>
                   <small className="block">
                     一键打包 frames/*.html、board.canvas、W3C DTCG tokens.json 与 README.md，支持拖入 .zip 双向还原。
@@ -2639,7 +2636,7 @@ export function DesignBoardCanvas({
                 <div className="db-export-card space-y-2">
                   <div className="dw-row justify-between flex-wrap gap-2">
                     <strong>2. 免登录只读签名分享与外部 iframe 嵌入（无需登录 · 可随时吊销）</strong>
-                    <span className="db-kind-pill db-kind-pill--board">Signed Token</span>
+                    <span className="db-topbar-tag">Signed Token</span>
                   </div>
                   <div className="dw-row gap-2 flex-wrap">
                     <select
@@ -2841,23 +2838,6 @@ export function DesignBoardCanvas({
                     value={editingNote.title}
                     onChange={e => setEditingNote({ ...editingNote, title: e.target.value })}
                   />
-                </label>
-                <label className="block space-y-1">
-                  <span className="font-semibold">边框色调</span>
-                  <select
-                    value={editingNote.color ?? 'neutral'}
-                    onChange={e =>
-                      setEditingNote({
-                        ...editingNote,
-                        color: e.target.value as DesignBoardNoteColor,
-                      })
-                    }
-                  >
-                    <option value="neutral">中性灰</option>
-                    <option value="violet">画板紫</option>
-                    <option value="amber">提示琥珀</option>
-                    <option value="emerald">拍板翠绿</option>
-                  </select>
                 </label>
               </div>
               <label className="block space-y-1">
