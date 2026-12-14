@@ -43,7 +43,8 @@
   gap: 12px;
   padding: 6px 16px;
   text-align: left;
-  font: inherit;
+  font-weight: inherit;
+  line-height: inherit;
   color: var(--text-secondary);
   background: transparent;
   border: none;
@@ -84,6 +85,12 @@
   font-size: var(--fs-secondary);
   min-height: 40px;
   border-bottom: none;
+}
+/* 表格滚动容器会裁切外侧焦点环。 */
+.lg-logs-view :is(.lg-log-table-row, .lg-task-row, .lg-task-step):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  box-shadow: none;
 }
 .lg-task-row:hover, .lg-task-step:hover { background: var(--bg-hover); }
 .lg-task-track {
