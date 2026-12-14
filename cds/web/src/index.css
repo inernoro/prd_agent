@@ -6426,3 +6426,14 @@ button[aria-label='关闭分支详情']:focus-visible,
   outline-offset: -2px;
   box-shadow: none;
 }
+
+@keyframes cds-arch-flow {
+  from { stroke-dashoffset: 20; }
+  to { stroke-dashoffset: 0; }
+}
+.cds-arch-flow {
+  animation: cds-arch-flow 1.35s linear infinite;
+}
+.cds-reduced-motion .cds-arch-flow {
+  animation: none !important;
+}
