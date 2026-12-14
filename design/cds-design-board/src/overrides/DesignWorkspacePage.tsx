@@ -1,0 +1,1109 @@
+import { useExperienceReady } from '@/lib/experience-diagnostics';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { ChevronLeft, Layers, Maximize, MoreHorizontal, PanelRightOpen, Plus, Upload, X } from 'lucide-react';
+import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
+import { MotionLink, rememberRouteFocus } from '@/components/layout/RouteMotion';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { ContentLoading } from '@/components/skeletons/ContentLoading';
+import { DesignWorkspaceSkeleton } from '@/components/skeletons/MenuWorkspaceSkeletons';
+import { apiRequest, apiUrl } from '@/lib/api';
+import { requestAgentAccess } from '@/lib/agent-onboarding';
+import type { DesignComment, DesignEntry, DesignReviewer, DesignScreen, DesignTheme, DesignUpgrade, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../src/shared/design-workspace';
+import { adoptedFrameworkVersion, currentDesignRun, designProgramEvidenceRequired, frameworkInUse, frameworkMaterialCandidates, isDesignRecordDelivery, latestDesignFeedbackAt, latestDesignRecordAt, type DesignMaterialKey, type FrameworkResolutions } from '../../../src/shared/design-workspace';
+import { workspaceProjects, type PlanningProject, type WorkspaceProjectList, usePlanningRead } from './engineering-planning/planning-ui';
+import { DesignCanvas, DesignReviewDialog, type SidePin } from './design-workspace/DesignCanvas';
+import { DesignAcceptancePanel } from './design-workspace/DesignAcceptancePanel';
+import { DesignDeliveryPanel } from './design-workspace/DesignDelivery';
+import { arrangeScreens, DesignDeliverySide, readScreenOrder, saveScreenOrder, type DesignFullView, type ScreenOrder, type SideTab } from './design-workspace/DesignDeliverySide';
+import { DesignLegacyDeliverySide } from './design-workspace/DesignLegacyDeliverySide';
+import { DesignRationale } from './design-workspace/DesignRationale';
+import { DesignNeed, needTrace } from './design-workspace/DesignNeed';
+import { DesignRecord } from './design-workspace/DesignRecord';
+import { DesignRequirementView } from './design-workspace/DesignRequirements';
+import { DesignWays } from './design-workspace/DesignWays';
+import { DesignControlBar } from './design-workspace/DesignControl';
+import { HighlightStrip } from './design-workspace/DesignHighlights';
+import { DesignLibrary, libraryStatus, type LibraryKindFilter } from './design-workspace/DesignLibrary';
+import { DesignBoardCanvas, DesignBoardCreateDialog, type BoardPanelKind } from './design-workspace/DesignBoardCanvas';
+import type { DesignBoardEntry, DesignBoardListResponse } from './design-workspace/design-board-types';
+import { DesignShareDialog } from './design-workspace/DesignShareDialog';
+import { DesignFrameworkView, FrameworkBadge, FrameworkFullscreenCanvas, frameworkTabs } from './design-workspace/DesignFramework';
+import { CopyDesignBuildPrompt, designBuildPrompt, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
+import { defaultDesignScreen, designDate, designDetailPath, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, designStatus, emptyDesignViewer, failedBaseline, latestDesign, legacyRequirementGroup, materialNames, openReviews, scopePath, statusNames, type DesignCommand } from './design-workspace/design-ui';
+import './engineering-planning/planning.css';
+import './design-workspace/design.css';
+import './design-workspace/design-v17-delivery.css';
+import './design-workspace/design-v18.css';
+import './design-workspace/design-v25.css';
+import './design-workspace/design-v26-record.css';
+import './design-workspace/design-board.css';
+
+const tabs = [['delivery', '交付', '人和智能体'], ['accept', '验收', '人和智能体按规则执行'], ['log', '记录', '操作时自动写入']] as const;
+const deliveryQuery = { full: '', part: '', fb: '', file: '', about: '', compare: '' };
+type ReviewTarget = { entryId: string; commentId: string; version: number; sourceVersion: number };
+type LargeTarget = { entryId: string; version: number };
+type ImplementationSwitchNotice = { designId: string; from: number; to: number; upgradeId: string; undoing: boolean };
+type DesignWriteResult = { type?: string; designId?: string; version?: number; upgradeId?: string };
+const validSha = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+
+function frameworkVersionPath(project: string, version: DesignVersion) {
+  return '/design?' + new URLSearchParams({ project, framework: version.framework!,
+    ...(version.frameworkVersion ? { version: String(version.frameworkVersion) } : {}) });
+}
+
+export function DesignWorkspacePage() {
+  const [params, setParams] = useSearchParams();
+  const { key: locationKey, hash } = useLocation();
+  const [reload, refresh] = useState(0);
+  const [controlRevision, refreshControl] = useState(0);
+  const refreshWorkspace = useCallback(() => refresh(value => value + 1), []);
+  const [openGallery, setOpenGallery] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
+  const [issue, setIssue] = useState('');
+  const [notice, setNotice] = useState('');
+  const [switchNotice, setSwitchNotice] = useState<ImplementationSwitchNotice>();
+  const switchNoticeRef = useRef<HTMLParagraphElement>(null);
+  const [canvasTheme, setCanvasTheme] = useState<DesignTheme>(() =>
+    document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  const [upload, setUpload] = useState(false);
+  const [assignReviewers, setAssignReviewers] = useState<string>();
+  const [extract, setExtract] = useState(false);
+  const [freezeTarget, setFreezeTarget] = useState<{ id: string; version: number; expectedUpgradeId?: string }>();
+  const [freezeReason, setFreezeReason] = useState('');
+  const [cancelUpgrade, setCancelUpgrade] = useState<{ id: string; entryId: string }>();
+  const [cancelReason, setCancelReason] = useState('');
+  const [selectedScene, setScene] = useState<{ draft: string; screen?: DesignScreen }>();
+  const [screenOrder, setScreenOrder] = useState(readScreenOrder);
+  const [allSideScreens, setAllSideScreens] = useState('');
+  const changeScreenOrder = (value: ScreenOrder) => { setScreenOrder(value); saveScreenOrder(value); };
+  const [unfreezeTarget, setUnfreeze] = useState<{ id: string; version: number }>();
+  const [share, setShare] = useState(false);
+  const [review, setReview] = useState<ReviewTarget>();
+  const [large, setLarge] = useState<LargeTarget>();
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const deliveryReturn = useRef<{ designId: string; version: number; origin: string; fields: Record<string, string> }>();
+  const pending = useRef<{ key: string; id: string }>();
+  const mode = params.get('mode') === 'list' ? 'list' : 'cards';
+  const group = params.get('group') ?? '';
+  const tag = params.get('tag') ?? '';
+  const system = params.get('system') ?? '';
+  const module = params.get('module') ?? '';
+  const search = params.get('q') ?? '';
+  const status = libraryStatus(params.get('status') ?? params.get('filter'));
+  const frameworkId = params.get('framework');
+  const libraryFilter = params.get('view') === 'library' || Boolean((group || tag || status || search) && !params.has('tab') && !params.has('version'));
+  const frameworkFilter = params.get('frameworkFilter') || (libraryFilter ? frameworkId : null) || '';
+  const query = { search, group, tag, status, system, module, framework: frameworkFilter };
+
+  const projects = usePlanningRead<WorkspaceProjectList>('/api/projects?view=workspace-picker', 0);
+  const demo = projects.data?.workspaceDemoProjectId !== undefined;
+  const options = workspaceProjects(projects.data);
+  const selector = params.get('project') ?? options[0]?.id ?? '';
+  const option = options.find(row => row.id === selector);
+  const draftId = params.get('design');
+  const versionParam = params.get('version');
+  const selectedVersion = Number(versionParam);
+  // The design endpoint resolves the selector and checks access. Start deep-link reads
+  // alongside the picker while waiting for its project scope before rendering.
+  const loadPath = !selector || (demo && !option) ? null : draftId
+    ? designDetailPath(selector, draftId, Number.isSafeInteger(selectedVersion) && selectedVersion > 0 ? selectedVersion : undefined) + '&view=content'
+    : designPath(selector) + '?view=summary';
+  const source = usePlanningRead<DesignWorkspace>(loadPath, reload);
+  const alias = usePlanningRead<PlanningProject>(!demo && !option && options.length && selector && source.error
+    ? `/api/projects/${encodeURIComponent(selector)}` : null, reload);
+  const resolvedProjectId = source.data?.projectId ?? alias.data?.id;
+  const project = option?.id ?? (demo ? '' : options.find(row => row.id === resolvedProjectId)?.id ?? '');
+  const authorized = Boolean(project);
+  const workspace = source.data?.projectId === project ? source.data : undefined;
+  const boardsSource = usePlanningRead<DesignBoardListResponse>(
+    authorized ? `${designPath(project)}/boards` : null,
+    reload,
+  );
+  const [boardEdits, setBoardEdits] = useState<Record<string, DesignBoardEntry>>({});
+  const [createdBoards, setCreatedBoards] = useState<DesignBoardEntry[]>([]);
+  const boards: DesignBoardEntry[] = [
+    ...createdBoards.filter(item => item.projectId === project),
+    ...(boardsSource.data?.projectId === project ? boardsSource.data.boards : []),
+  ].map(item => boardEdits[item.id] ?? item);
+  const boardId = params.get('board') ?? '';
+  const activeBoard = !draftId ? boards.find(item => item.id === boardId) : undefined;
+  const kindParam = params.get('kind');
+  const kindFilter: LibraryKindFilter = kindParam === 'design' || kindParam === 'board' ? kindParam : 'all';
+  const boardPresent = Boolean(activeBoard) && params.get('mode') === 'present';
+  const boardPanel: BoardPanelKind =
+    params.get('panel') === 'export' || params.get('panel') === 'share' || params.get('panel') === 'spec'
+      ? (params.get('panel') as BoardPanelKind)
+      : '';
+  useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? 'workspace'}`, Boolean(workspace));
+  const coverPending = !draftId && workspace?.coverPending;
+  useEffect(() => {
+    if (!coverPending || source.loading || source.error) return;
+    const timer = window.setTimeout(refreshWorkspace, 2500);
+    return () => window.clearTimeout(timer);
+  }, [coverPending, project, loadPath, source.loading, source.error, refreshWorkspace]);
+  const permissions = workspace?.permissions;
+  const entry = workspace?.designs.find(row => row.id === draftId);
+  const openFeedbackCount = entry?.feedback?.filter(row => row.status !== 'closed').length ?? 0;
+  const buildPrompt = entry ? designBuildPrompt(entry) : null;
+  const requirementKey = params.get('brief');
+  const requirement = workspace?.requirements?.find(row => row.designKey === requirementKey);
+  const draftRequirement = entry?.designKey ? workspace?.requirements?.find(row => row.designKey === entry.designKey) : undefined;
+  const assignment = workspace?.designs.find(row => row.id === assignReviewers);
+  const framework = !libraryFilter && !entry ? workspace?.frameworks.find(row => row.id === frameworkId) : undefined;
+  const frameworkVersion = framework?.versions.find(row => row.version === Number(params.get('version')));
+  const frameworkList = params.get('view') === 'frameworks';
+  const waysLibrary = params.get('view') === 'ways';
+  const version = entry?.versions.find(row => row.version === Number(versionParam)) ?? (entry ? latestDesign(entry) : undefined);
+  const handoffBlocks = Boolean(version?.handoff && version.handoff.status !== 'passed' && version.handoff.status !== 'legacy'
+    && entry?.frozen !== version.version);
+  useEffect(() => {
+    const retryAt = version?.handoff?.retryAt;
+    if (version?.handoff?.status !== 'running' && !retryAt) return;
+    const timer = window.setTimeout(refreshWorkspace, retryAt ? 15_000 : 1800);
+    return () => window.clearTimeout(timer);
+  }, [version?.handoff?.status, version?.handoff?.retryAt, refreshWorkspace, reload]);
+  const canFreeze = permissions?.review && (!entry?.reviewers?.length || entry.reviewers.some(reviewer => reviewer.id === permissions.actorId));
+  const canSwitch = canFreeze || permissions?.implementation;
+  const canUnfreeze = permissions?.review && (permissions.steward || canFreeze);
+  const activeUpgrade = entry?.upgrade?.status === 'active' ? entry.upgrade : undefined;
+  const versionGap = entry?.versionGap;
+  const panel = params.get('panel');
+  const draftVisible = !demo && !requirementKey && !framework && Boolean(entry && version);
+  const currentSwitch = draftVisible && switchNotice?.designId === entry?.id ? switchNotice : undefined;
+  useEffect(() => {
+    if (!currentSwitch) return;
+    const frame = window.requestAnimationFrame(() => switchNoticeRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [currentSwitch]);
+  const requestedBaseline = Number(params.get('baseline'));
+  const linkedUnfreeze = draftVisible && canUnfreeze && panel === 'unfreeze' && entry && entry.frozen === requestedBaseline
+    ? { id: entry.id, version: requestedBaseline } : undefined;
+  const unfreeze = unfreezeTarget ?? linkedUnfreeze;
+  const freeze: typeof freezeTarget = freezeTarget ?? (draftVisible && panel === 'freeze' && entry && version
+    ? { id: entry.id, version: version.version } : undefined);
+  const fromUpgradeId = freeze?.expectedUpgradeId;
+  const canEditBaseline = fromUpgradeId ? canSwitch && activeUpgrade?.id === fromUpgradeId : canFreeze && !activeUpgrade;
+  const showCandidates = draftVisible && permissions?.review && entry?.frozen === version?.version
+    && (extract || (panel === 'framework-candidates' && (!versionParam || Number(versionParam) === version?.version)));
+  const canAssign = permissions?.write && entry && (permissions.steward || latestDesign(entry).publisher.id === permissions.actorId);
+  const pinnedFramework = workspace?.frameworks.find(row => row.id === version?.framework)?.versions.find(row => row.version === version?.frameworkVersion);
+  const requestedTab = params.get('tab');
+  /* V26（用户：反馈和资料不应该在交付，而是在记录；记录里要有一个能点进去看真正反馈的地方）：
+   * 记录页两个视图——按版本（log 不写）和反馈和资料（log=delivery，part/fb/file 照旧）。旧地址 tab=delivery&full=delivery&part=… 打开记录里的反馈和资料。 */
+  const recordDelivery = isDesignRecordDelivery(params, hash);
+  const tab = requestedTab === 'accept' || requestedTab === 'delivery' && params.get('part') === 'checks' ? 'accept'
+    : requestedTab === 'log' || recordDelivery ? 'log' : 'delivery';
+  const roundSwitch = draftVisible && tab === 'accept' && entry && version && activeUpgrade?.targetVersion === version.version
+    && !entry.runs.some(run => run.version === version.version) && activeUpgrade.replaces;
+  const visibleSwitch = currentSwitch ?? (roundSwitch && entry && activeUpgrade ? {
+    designId: entry.id, from: roundSwitch.targetVersion, to: activeUpgrade.targetVersion, upgradeId: activeUpgrade.id, undoing: false,
+  } : undefined);
+  const logView = recordDelivery ? 'delivery' : 'versions';
+  const comparing = tab === 'delivery' && (requestedTab === 'diff' || params.get('compare') === '1');
+  const requestedFull = params.get('full');
+  const fullView: DesignFullView | undefined = tab !== 'delivery' ? undefined
+    : requestedFull === 'need' || requestedFull === 'notes' || requestedFull === 'delivery' ? requestedFull
+    : requestedTab === 'need' ? 'need'
+    : requestedTab === 'rationale' || requestedTab === 'notes' || requestedTab === 'spec' ? 'notes' : undefined;
+  const sideClosed = params.get('side') === 'off';
+  const pane = params.get('pane');
+  const sideTab: SideTab = pane === 'comments' || pane === 'points' || pane === 'deliver' ? pane : 'demo';
+  const availablePanes = new Set(version?.screens.flatMap(({ route }) => route.startsWith('#/design?')
+    ? new URLSearchParams(route.slice('#/design?'.length)).getAll('pane') : []));
+  const guidedDelivery = Boolean(version?.screens.length && (
+    version.demo?.length || version.goals?.length || designProgramEvidenceRequired(version)
+    || (availablePanes.has('comments') && availablePanes.has('deliver'))
+  ));
+  const frameworkTab = frameworkTabs.find(value => value === params.get('tab')) ?? 'overview';
+  const screenParam = params.get('screen') ?? undefined;
+  const commentParam = params.get('comment') ?? undefined;
+  /* V25：右栏「对话」和记录页右侧打开的是哪一条对话（f:反馈编号 或 c:评论编号），写进地址，刷新和分享都还在 */
+  const threadParam = params.get('thread') ?? undefined;
+  /* V26：「在画面上评论」的放置状态和位置放在页面上，画布画评论点，右栏「评论」写正文 */
+  const [pinDraft, setPinDraft] = useState<SidePin>();
+  useEffect(() => { setPinDraft(undefined); }, [entry?.id, version?.version]);
+  const sceneDraft = entry && version ? `${entry.id}/${version.version}/${screenParam ?? ''}` : '';
+  const screenOrderKey = entry && version ? entry.id + '/' + version.version : '';
+  const allScreens = allSideScreens === screenOrderKey;
+  const arranged = version?.highlights ? arrangeScreens(version, screenOrder, allScreens, screenParam) : undefined;
+  const defaultScene = version && (screenParam ? defaultDesignScreen(version, screenParam)
+    : arranged?.steps[0]?.screen ?? defaultDesignScreen(version));
+  const scene = selectedScene?.draft === sceneDraft ? selectedScene.screen
+    : defaultScene;
+  /* V28：换了画面，在别的画面上点下的评论位置作废（A-74：切换画面或版本后草稿清除） */
+  useEffect(() => { setPinDraft(undefined); }, [scene?.id]);
+  const rememberScene = useCallback((screen?: DesignScreen) => setScene(current =>
+    current?.draft === sceneDraft && current.screen === screen ? current : { draft: sceneDraft, screen }), [sceneDraft]);
+  const compareFrom = Number(params.get('compareFrom') ?? params.get('from')) || undefined;
+  const currentVersion = entry ? latestDesign(entry).version : undefined;
+  const activeFeedback = permissions?.feedback ? entry?.feedback?.filter(row => designFeedbackAwaitsViewer(entry, row, permissions.actorId)).length : 0;
+  const readKey = permissions?.actorId && project + '/' + permissions.actorId;
+  const [read, setRead] = useState<{ key: string; viewer: DesignViewerState }>();
+  const viewer = read?.key === readKey && read ? read.viewer : workspace?.viewer ?? emptyDesignViewer;
+  const viewedVersion = draftVisible ? version?.version : undefined;
+  const viewedDesign = draftVisible ? entry?.id : undefined;
+  const viewedFeedback = recordDelivery && draftVisible && entry
+    && (params.get('part') !== 'files' && !params.has('file')) ? latestDesignFeedbackAt(entry) || undefined : undefined;
+  const viewedRecord = tab === 'log' && draftVisible && entry ? latestDesignRecordAt(entry) || undefined : undefined;
+  const viewedBrief = requirement?.designKey;
+  const viewedBriefAt = requirement?.sharedAt;
+  const viewingLibrary = !requirementKey && !draftId && !framework && !frameworkList && !waysLibrary;
+  const serverReading = Boolean(workspace?.viewer);
+  useEffect(() => {
+    if (!readKey) return;
+    const mark = viewedDesign && viewedVersion ? { kind: 'design', designId: viewedDesign, version: viewedVersion,
+      ...(viewedFeedback ? { feedbackAt: viewedFeedback } : {}), ...(viewedRecord ? { recordAt: viewedRecord } : {}) }
+      : viewedBrief && viewedBriefAt ? { kind: 'brief', designKey: viewedBrief, sharedAt: viewedBriefAt }
+        : viewingLibrary ? { kind: 'library' } : undefined;
+    if (!mark) return;
+    if (viewedDesign && viewedVersion || viewedBrief && viewedBriefAt) {
+      setRead(current => {
+        const base = current?.key === readKey ? current.viewer : workspace?.viewer ?? emptyDesignViewer;
+        if (viewedDesign && viewedVersion) {
+          const old = base.designs?.[viewedDesign];
+          const feedbackAt = [old?.feedbackAt ?? '', viewedFeedback ?? ''].sort().at(-1);
+          const recordAt = [old?.recordAt ?? '', viewedRecord ?? ''].sort().at(-1);
+          const updated = { version: Math.max(old?.version ?? 0, viewedVersion), ...(feedbackAt ? { feedbackAt } : {}),
+            ...(recordAt ? { recordAt } : {}) };
+          return { key: readKey, viewer: { ...base, designs: { ...base.designs, [viewedDesign]: updated } } };
+        }
+        return { key: readKey, viewer: { ...base, briefs: { ...base.briefs, [viewedBrief!]: viewedBriefAt! } } };
+      });
+    }
+    if (!serverReading) return;
+    const controller = new AbortController();
+    void apiRequest<{ projectId: string; viewer: DesignViewerState }>(designPath(project) + '/viewed',
+      { method: 'POST', body: mark, signal: controller.signal }).then(result => {
+      if (!controller.signal.aborted && result.projectId === project) setRead({ key: readKey, viewer: result.viewer });
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [readKey, project, serverReading, viewedDesign, viewedVersion, viewedFeedback, viewedRecord, viewedBrief, viewedBriefAt, viewingLibrary]);
+  const objectScope = entry?.scope ?? activeBoard?.scope ?? requirement?.scope;
+  const objectSystem = workspace?.systems?.find(row => row.id === objectScope?.systemId);
+  const objectModule = objectSystem?.modules.find(row => row.id === objectScope?.moduleId);
+  const canvas = !demo && !!entry && tab === 'delivery';
+  useEffect(() => {
+    const source = deliveryReturn.current;
+    if (!recordDelivery || !source || entry?.id !== source.designId || version?.version !== source.version) return;
+    const frame = requestAnimationFrame(() => {
+      const element = document.getElementById(source.origin);
+      if (!element) return;
+      for (let parent = element.closest('details'); parent; parent = parent.parentElement?.closest('details') ?? null) {
+        parent.open = true;
+      }
+      element.scrollIntoView({ block: 'center' });
+      element.focus({ preventScroll: true });
+      deliveryReturn.current = undefined;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [entry?.id, version?.version, recordDelivery]);
+  const needsDetail = (id: string, version: number) =>
+    !workspace?.designs.some(entry => entry.id === id && entry.versions.some(row => row.version === version && row.prototypeId));
+  const modalSource = usePlanningRead<DesignWorkspace>(authorized && review
+    && (needsDetail(review.entryId, review.version) || needsDetail(review.entryId, review.sourceVersion))
+    ? designDetailPath(project, review.entryId, review.version, review.sourceVersion) : null, reload);
+  const largeSource = usePlanningRead<DesignWorkspace>(authorized && large && needsDetail(large.entryId, large.version)
+    ? designDetailPath(project, large.entryId, large.version) : null, reload);
+  const modalEntry = (modalSource.data ?? workspace)?.designs.find(item => item.id === review?.entryId);
+  const reviewComment = modalEntry?.comments.find(item => item.id === review?.commentId);
+  const reviewVersion = modalEntry?.versions.find(item => item.version === review?.version);
+  const largeEntry = (largeSource.data ?? workspace)?.designs.find(item => item.id === large?.entryId);
+  const largeVersion = largeEntry?.versions.find(item => item.version === large?.version);
+  /* 大屏里标题、工具和画面列表浮在画面上，2.5 秒不动就收起；动鼠标、按键、点一下就回来 */
+  const largeFull = useRef(false), largeTimer = useRef<number>();
+  const [largeIdle, setLargeIdle] = useState(false);
+  const wakeLarge = useCallback(() => {
+    setLargeIdle(false); window.clearTimeout(largeTimer.current);
+    largeTimer.current = window.setTimeout(() => setLargeIdle(true), 2500);
+  }, []);
+  const largeOpen = Boolean(large);
+  useEffect(() => {
+    if (!largeOpen) return undefined;
+    wakeLarge();
+    /* 在全屏里按 Esc，浏览器先退出全屏、页面收不到按键：退出全屏就等于退出大屏 */
+    const changed = () => {
+      if (document.fullscreenElement) { largeFull.current = true; return; }
+      if (!largeFull.current) return;
+      largeFull.current = false; setLarge(undefined);
+      window.requestAnimationFrame(() => returnFocus.current?.isConnected && returnFocus.current.focus());
+    };
+    document.addEventListener('fullscreenchange', changed);
+    return () => { document.removeEventListener('fullscreenchange', changed); window.clearTimeout(largeTimer.current); setLargeIdle(false); };
+  }, [largeOpen, wakeLarge]);
+  const onChange = (fields: Record<string, string>, replace = false) => {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(fields)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next, { replace });
+    setIssue(''); setNotice('');
+  };
+  const dismissPanel = (name: string) => {
+    if (panel !== name) return;
+    const next = new URLSearchParams(params);
+    next.delete('panel');
+    next.delete('baseline');
+    setParams(next, { replace: true });
+  };
+  const setControlOpen = useCallback((next: boolean) => setParams(current => {
+    const updated = new URLSearchParams(current);
+    if (next) updated.set('panel', 'control');
+    else if (updated.get('panel') === 'control') updated.delete('panel');
+    return updated;
+  }, { replace: true }), [setParams]);
+  const closeUnfreeze = () => { setUnfreeze(undefined); dismissPanel('unfreeze'); };
+  const closeFreeze = () => { setFreezeTarget(undefined); setFreezeReason(''); dismissPanel('freeze'); };
+  const selectEntry = (id: string) => {
+    deliveryReturn.current = undefined;
+    onChange({ design: id, framework: '', brief: '', tab: '', version: '', view: '', screen: '', comment: '', compareFrom: '', from: '', panel: '', baseline: '', side: '', pane: '', run: '', check: '', log: '', ...deliveryQuery,
+      ...(!id && !module && !group && entry ? (entry.scope ? { system: entry.scope.systemId, module: entry.scope.moduleId }
+        : { group: latestDesign(entry).group ?? '' }) : {}) });
+  };
+  const selectFramework = (id: string, targetTab: (typeof frameworkTabs)[number] = 'overview') =>
+    onChange({ design: '', framework: id, tab: targetTab, version: '', view: '', compareFrom: '', panel: '', baseline: '', mode: '' });
+  const changeLibrary = (fields: Record<string, string>) => {
+    const keepFrameworkFilter = frameworkId && libraryFilter && fields.framework !== '' && !fields.view;
+    onChange(keepFrameworkFilter ? { ...fields, view: 'library' } : fields, Object.hasOwn(fields, 'q'));
+  };
+  const openReview = (row: DesignEntry, comment: DesignComment, version: DesignVersion) => {
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setReview({ entryId: row.id, commentId: comment.id, version: version.version, sourceVersion: comment.version });
+  };
+  const openLarge = (row: DesignEntry, version: DesignVersion) => {
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    /* 大屏就是真全屏：只能在这次点击里向浏览器要，离开点击就要不到了。浏览器不给（如 iPhone）就铺满窗口 */
+    const root = document.documentElement;
+    if (!document.fullscreenElement && root.requestFullscreen) root.requestFullscreen({ navigationUI: 'hide' }).catch(() => undefined);
+    setLarge({ entryId: row.id, version: version.version });
+  };
+  const replayFocus = () => window.requestAnimationFrame(() => returnFocus.current?.isConnected && returnFocus.current.focus());
+  const closeLarge = () => {
+    if (largeFull.current && document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
+    largeFull.current = false; setLarge(undefined); replayFocus();
+  };
+  const closeReview = () => { setReview(undefined); replayFocus(); };
+  const openFull = (view: DesignFullView, fields?: Record<string, string>, trigger?: HTMLButtonElement) => {
+    const menu = trigger?.closest<HTMLDetailsElement>('details[data-design-panel="design-info"]');
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    returnFocus.current = menu?.querySelector('summary') ?? focused;
+    if (view === 'delivery') {
+      onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', thread: '', ...(menu ? { panel: '', baseline: '' } : {}), ...fields });
+      if (menu) menu.open = false;
+      return;
+    }
+    onChange({ ...deliveryQuery, tab: 'delivery', full: view, compare: comparing ? '1' : '',
+      ...(menu ? { panel: '', baseline: '' } : {}),
+      screen: scene?.id ?? '', ...fields });
+    if (menu) menu.open = false;
+  };
+  const closeFull = () => {
+    onChange({ ...deliveryQuery, tab: 'delivery', compare: comparing ? '1' : '' });
+    replayFocus();
+  };
+
+  const command = async (type: string, fields: Record<string, unknown>, onSaved?: (result?: DesignWriteResult) => void): Promise<boolean> => {
+    if (writing.current) return false;
+    writing.current = true;
+    setBusy(true);
+    setNotice(''); setIssue('');
+    if (type !== 'implementation.switch') setSwitchNotice(undefined);
+    const key = JSON.stringify([project, type, fields]);
+    const requestId = pending.current?.key === key ? pending.current.id : crypto.randomUUID();
+    pending.current = { key, id: requestId };
+    try {
+      const endpoint = type === 'handoff.check' ? '/handoff/check' : type === 'feedback.attach' ? '/feedback/attachments'
+        : type.startsWith('feedback.') || type.startsWith('turn.') || type.startsWith('control.') || ['brief.reply', 'brief.claim', 'brief.release'].includes(type) ? '/feedback' : '/commands';
+      const response = await apiRequest<{ projectId: string; result?: DesignWriteResult }>(designPath(project) + endpoint,
+        { method: 'POST', body: { type, requestId, ...fields } });
+      if (response.projectId !== project) throw new Error('操作回执与当前项目不符');
+      onSaved?.(response.result);
+      pending.current = undefined;
+      if (!onSaved) setNotice(type === 'reference.generate' ? '已提交补图，请在画廊查看进度。'
+        : type === 'handoff.check' ? '已提交交接检查。' : '操作已保存');
+      if (type !== 'reference.generate') {
+        refreshWorkspace();
+        refreshControl(value => value + 1);
+      }
+      return true;
+    } catch (error) {
+      setIssue(error instanceof Error ? error.message : '未能保存操作，请重试');
+      if (type === 'implementation.switch') refreshWorkspace();
+      return false;
+    }
+    finally { writing.current = false; setBusy(false); }
+  };
+
+  const switchImplementation = (designId: string, previous: Pick<DesignUpgrade, 'id' | 'targetVersion'>,
+    to: number, reason?: string, undoing = false) => command('implementation.switch', {
+    designId, version: to, expectedUpgradeId: previous.id, ...(reason ? { reason } : {}),
+  }, result => {
+    if (result?.type !== 'implementation.switch' || result.designId !== designId || result.version !== to || !result.upgradeId) {
+      throw new Error('换版回执与当前稿件或实施版本不符');
+    }
+    setSwitchNotice({ designId, from: previous.targetVersion, to, upgradeId: result.upgradeId, undoing });
+  });
+
+  const libraryPath = scopePath(project);
+  const folder = version?.group ?? activeBoard?.group ?? (requirement && workspace ? legacyRequirementGroup(requirement, workspace.designs) : undefined);
+  const parent = framework ? { name: '框架', href: libraryPath + '&view=frameworks' }
+    : objectModule && objectScope ? { name: objectModule.name, href: scopePath(project, objectScope) }
+    : folder && folder !== '未分组' ? { name: folder, href: scopePath(project, undefined, folder) }
+    : undefined;
+  const inDetail = authorized && Boolean(entry || activeBoard || requirementKey || framework || frameworkList || waysLibrary || group || module);
+  const projectSwitcher = options.length > 0 && <select className="dw-crumb-project" aria-label="设计项目" value={authorized ? project : ''}
+    onChange={event => setParams(new URLSearchParams({ project: event.target.value }))}>
+    {!authorized && <option value="" disabled>选择设计项目</option>}
+    {options.map(option => <option key={option.id} value={option.id}>{option.aliasName || option.name}</option>)}
+  </select>;
+  const failingVersion = entry && failedBaseline(entry);
+  const draftState = entry && designStatus(entry);
+  const statusText = draftState === 'failed' && failingVersion
+    ? `V${failingVersion} ${statusNames.failed}` : draftState && statusNames[draftState];
+  const breadcrumbs = <TopBar left={<nav className="dw-crumb" aria-label="位置" data-detail={inDetail || undefined}>
+    <span className="dw-crumb-desktop"><MotionLink to="/project-list">CDS</MotionLink><span aria-hidden="true">/</span>
+      {inDetail ? <MotionLink to={libraryPath}>设计</MotionLink> : <span>设计</span>}<span aria-hidden="true">/</span>
+      {projectSwitcher}
+      {parent && <><span aria-hidden="true">/</span><MotionLink className="dw-crumb-parent" to={parent.href}>{parent.name}</MotionLink></>}
+      {waysLibrary && <><span aria-hidden="true">/</span><span aria-current="page">验收方式</span></>}
+      {activeBoard && <><span aria-hidden="true">/</span><span className="dw-crumb-draft" aria-current="page">
+        <strong title={activeBoard.title}>{activeBoard.title}</strong>
+      </span></>}
+      {draftVisible && entry && version && <><span aria-hidden="true">/</span><span className="dw-crumb-draft" aria-current="page">
+        <strong title={version.title}>{version.title}</strong><span className="dw-status" data-state={draftState}>{statusText}</span>
+      </span></>}
+    </span>
+    {inDetail && <MotionLink className="dw-crumb-mobile" to={parent?.href ?? libraryPath}><ChevronLeft size={15} />{parent?.name ?? '设计'}</MotionLink>}
+  </nav>} />;
+  const versionRun = entry?.runs.filter(run => run.version === version?.version).at(-1);
+  const acceptanceAlerts = (entry && failingVersion && !versionRun
+    ? currentDesignRun(entry) : versionRun)?.cells.filter(cell => cell.status === 'failed') ?? [];
+  const commentTodos = permissions?.review && entry ? openReviews(entry).filter(({ comment }) =>
+    permissions.steward || comment.author.id === permissions.actorId).length : 0;
+  const requirementGaps = entry && version && draftRequirement ? needTrace(entry, version, draftRequirement).gaps : 0;
+  const summaryTabLinks = entry && version && <nav className="dw-tablinks" aria-label="稿件标签">
+    {tabs.map(([value, label, role]) => {
+      const count = value === 'delivery' ? (activeFeedback ?? 0) + commentTodos + requirementGaps
+        : value === 'accept' ? new Set(acceptanceAlerts.map(cell => cell.itemId)).size : undefined;
+      const oldFailure = value === 'accept' && !versionRun && failingVersion && failingVersion !== version.version && count;
+      const details = value === 'delivery' ? '条待处理' : `项不通过${oldFailure ? ` · 基线 V${failingVersion}` : ''}`;
+      return <button type="button" className="dw-tab" key={value} aria-current={tab === value} title={role}
+        aria-label={count ? label + ' ' + count + ' ' + details : undefined} onClick={() => {
+          if (tab === value) { if (value === 'delivery' && fullView) closeFull(); return; }
+          onChange({ tab: value, compareFrom: '', from: '', run: '', panel: '', screen: value === 'delivery' ? screenParam ?? '' : scene?.id ?? '',
+            ...(oldFailure ? { version: String(failingVersion) } : {}), ...deliveryQuery });
+        }}>
+        {label}{count ? <small className="dw-tab-todo" data-negative={value === 'accept'} title={count + ' ' + details}>{count}</small> : null}
+      </button>;
+    })}
+  </nav>;
+  const canvasCommon = {
+    command, canComment: Boolean(permissions?.review), canWrite: Boolean(permissions?.write),
+    actorId: permissions?.actorId ?? '', steward: Boolean(permissions?.steward), commandBusy: busy,
+    selectedTheme: canvasTheme, onThemeChange: setCanvasTheme, onThumbnailsUpdated: refreshWorkspace, revision: reload,
+  };
+  const switchFrom = activeUpgrade && canSwitch && tab === 'delivery' && !comparing && version && activeUpgrade.targetVersion !== version.version
+    ? activeUpgrade : undefined;
+  const draftActions = entry && version && <div className="dw-tools dw-draft-actions">
+    <select className="dw-version-select" value={version.version} aria-label="稿件版本" disabled={comparing}
+      title={comparing ? '对比时请在画布选择左右版本' : undefined}
+      onChange={event => onChange({ version: event.target.value, screen: '', compareFrom: '', from: '', run: '', panel: '',
+        ...deliveryQuery, ...(fullView === 'need' || fullView === 'notes' ? { full: fullView } : {}) })}>
+      {[...entry.versions].reverse().map(row => {
+        const implementation = activeUpgrade
+          ? activeUpgrade.targetVersion === row.version ? ' · 正在实施'
+            : row.version === version.version ? ` · 实施 V${activeUpgrade.targetVersion}` : ''
+          : entry.frozen === row.version ? ' · 实施基线'
+            : row.version === version.version && entry.frozen !== undefined ? ` · 基线 V${entry.frozen}` : '';
+        const label = `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${implementation}`;
+        return <option key={row.version} value={row.version}>{label}</option>;
+      })}
+    </select>
+    {tab === 'delivery' && <CopyDesignBuildPrompt key={buildPrompt?.path ?? entry.id} prompt={buildPrompt} />}
+    <button className="ep-button ep-icon-button" type="button" aria-label="大屏" title="大屏" onClick={() => openLarge(entry, version)}><Maximize /></button>
+    <details className="ep-new dw-info" data-design-panel="design-info" open={panel === 'design-info' || undefined}
+      onToggle={event => { if (!event.currentTarget.open) dismissPanel('design-info'); }}>
+      <summary className="ep-button ep-icon-button" aria-label="更多稿件操作" title="稿件信息和更多操作" data-action="design-info"><MoreHorizontal /></summary>
+      <div className="dw-info-body dw-info-panel" role="dialog" aria-label="稿件信息和操作">
+        <header className="dw-row"><strong>{entry.id}</strong><small>V{version.version} · {designDate(version.createdAt)}</small></header>
+        <dl>
+          <dt>稿件</dt><dd>{version.title}</dd>
+          <dt>发布</dt><dd>{designPublisherLabel(version.publisher.label)}</dd>
+          <dt>来源</dt><dd><code>{version.sourceCommit.slice(0, 12)}</code> · {designSourceNames[version.sourceVerification ?? 'declared']}</dd>
+          <dt>{activeUpgrade ? '实施' : '基线'}</dt><dd>{activeUpgrade ? `正在实施 V${activeUpgrade.targetVersion}`
+            : entry.frozen === undefined ? '尚未定稿' : `实施基线 V${entry.frozen}`}</dd>
+          <dt>已实现</dt><dd>{entry.implementedVersion === undefined ? '待首次签收' : `V${entry.implementedVersion}`}
+            {versionGap?.direction === 'behind' && ` · 落后 ${versionGap.count} 版`}
+            {versionGap?.direction === 'ahead' && ` · 待回退 ${versionGap.count} 版`}</dd>
+          <dt>需求</dt><dd>{draftRequirement
+            ? <button className="ep-link" type="button" onClick={event => openFull('need', undefined, event.currentTarget)}>查看来源需求</button> : '无交接记录'}</dd>
+          <dt>框架</dt><dd>{version.framework ? <Link className="ep-link" to={frameworkVersionPath(project, version)}>
+            <FrameworkBadge id={version.framework} version={version.frameworkVersion}
+              adopted={adoptedFrameworkVersion(workspace?.frameworks.find(row => row.id === version.framework))} />
+          </Link> : '未绑定框架'}</dd>
+          <dt>评审人</dt><dd>{entry.reviewers?.map(reviewer => reviewer.label).join('、') || '待指定'}</dd>
+          <dt>说明</dt><dd>{version.note || '本版未附发布说明'}
+            {version.tags.length > 0 && <nav className="dw-draft-tags" aria-label="稿件分类">{version.tags.map(tag =>
+              <Link className="ep-link" to={'/design?' + new URLSearchParams({ project, tag })} key={tag}>#{tag}</Link>)}</nav>}</dd>
+          <dt>决策</dt><dd className="dw-draft-tags">{version.decisionIds.length ? version.decisionIds.map(id =>
+            <Link className="ep-link" key={id} to={`/engineering-planning?project=${encodeURIComponent(project)}&kind=decision&item=${encodeURIComponent(id)}`}>{id}</Link>) : '未关联决策'}</dd>
+        </dl>
+        <SkillGuide designId={entry.id} version={version.version} buildPrompt={buildPrompt} handoffBlocks={handoffBlocks} />
+        <footer className="dw-row">
+          {version.handoff && version.handoff.status !== 'legacy' &&
+            <button className="ep-button" type="button" onClick={event => openFull('delivery', { part: 'handoff' }, event.currentTarget)}>查看交接检查</button>}
+          {canFreeze && !handoffBlocks && !activeUpgrade && entry.frozen !== version.version
+            && <button className="ep-button" type="button" disabled={busy} data-action="freeze" onClick={() => setFreezeTarget({ id: entry.id, version: version.version })}>定为实施基线</button>}
+          {canFreeze && !handoffBlocks && !activeUpgrade && (version.version === currentVersion || version.version === entry.frozen)
+            && version.version !== entry.implementedVersion && <button className="ep-button" type="button" disabled={busy}
+              data-action="start-upgrade" onClick={() => void command('implementation.start', {
+                designId: entry.id, version: version.version, expectedBaseline: entry.frozen ?? null,
+              })}>开始实施 V{version.version}</button>}
+          {canFreeze && activeUpgrade && <button className="ep-button" type="button" disabled={busy}
+            data-action="cancel-upgrade" onClick={() => setCancelUpgrade({ id: activeUpgrade.id, entryId: entry.id })}>结束实施 V{activeUpgrade.targetVersion}</button>}
+          {permissions?.review && entry.frozen === version.version
+            && <button className="ep-button" type="button" data-action="extract-framework" onClick={() => { setIssue(''); setExtract(true); }}><Layers />框架候选</button>}
+          {canAssign && <button className="ep-button" type="button" onClick={() => setAssignReviewers(entry.id)}>设置评审人</button>}
+          {canFreeze && version.sourceVerification === 'git' && (entry.frozen === version.version || entry.freezes?.some(row => row.version === version.version))
+            && <button className="ep-button" type="button" onClick={() => setShare(true)}>固定版本分享</button>}
+          {canUnfreeze && !activeUpgrade && entry.frozen !== undefined && <button className="ep-button dw-revoke-baseline" type="button" data-action="unfreeze"
+            onClick={() => setUnfreeze({ id: entry.id, version: entry.frozen! })}>撤销定稿</button>}
+        </footer>
+      </div>
+    </details>
+  </div>;
+  const draftHeader = entry && version && <header className="dw-head dw-head--draft dw-head--v18">
+    <div className="dw-draft-bar">
+      <div className="dw-draft-heading">
+        <h1 title={version.title}>{version.title}</h1>
+        <span className="dw-status" data-state={draftState}>{statusText}</span>
+      </div>
+      {draftActions}
+    </div>
+    <div className="dw-draft-tabbar">
+      {summaryTabLinks}
+      <DesignControlBar key={entry.id} entry={entry} actorId={permissions?.actorId} canWrite={Boolean(permissions?.write)} steward={Boolean(permissions?.steward)} busy={busy}
+        command={(type, fields) => command(type, fields, () => { /* 结果就在这一条上，不另弹提示 */ })}
+        open={panel === 'control'} onOpen={setControlOpen} detailsRevision={controlRevision} />
+      {switchFrom ? <div className="dw-implementation-mark dw-switch">
+        {handoffBlocks
+          ? <button className="ep-button dw-switch-implementation" type="button" title={`V${version.version} 通过交接检查后可开始实施`}
+            onClick={event => openFull('delivery', { part: 'handoff' }, event.currentTarget)}>查看交接检查</button>
+          : <button className="ep-button dw-switch-implementation" type="button" disabled={busy} data-action="switch-upgrade"
+            title={`结束 V${switchFrom.targetVersion} 的实施轮次，保留已有验收记录`}
+            onClick={() => {
+              if (version.version !== currentVersion) {
+                setIssue(''); setFreezeReason('');
+                setFreezeTarget({ id: entry.id, version: version.version, expectedUpgradeId: switchFrom.id });
+              } else {
+                void switchImplementation(entry.id, switchFrom, version.version);
+              }
+            }}>{busy ? '正在保存' : `改为实施 V${version.version}`}</button>}
+      </div> : !guidedDelivery && entry.implementedVersion !== undefined &&
+        <div className="dw-implementation-mark" aria-label="实现进度">
+          <span>已实现 V{entry.implementedVersion}</span>
+          {versionGap?.direction === 'behind' && <span data-gap="behind">落后 {versionGap.count} 版</span>}
+          {versionGap?.direction === 'ahead' && <span data-gap="ahead">待回退 {versionGap.count} 版</span>}
+        </div>}
+    </div>
+  </header>;
+  const messages = <>
+    {issue && <div className="dw-message ep-error" role="alert">{issue}</div>}
+    {notice && <p className="dw-message" role="status">{notice}</p>}
+    {visibleSwitch && <p className="dw-message dw-switch-notice" role="status" tabIndex={-1} ref={switchNoticeRef}>
+      {visibleSwitch.undoing ? `已改回实施 V${visibleSwitch.to}。`
+        : `已从 V${visibleSwitch.from} 改为实施 V${visibleSwitch.to}，V${visibleSwitch.from} 的验收记录${tab === 'accept' ? '已' : ''}保留。`}
+      {!visibleSwitch.undoing && canSwitch && <button className="ep-link dw-switch-undo" type="button" data-action="undo-switch"
+        disabled={busy || activeUpgrade?.id !== visibleSwitch.upgradeId}
+        onClick={() => void switchImplementation(visibleSwitch.designId,
+          { id: visibleSwitch.upgradeId, targetVersion: visibleSwitch.to }, visibleSwitch.from,
+          `撤回实施切换：V${visibleSwitch.from} 改为 V${visibleSwitch.to}`, true)}>{tab === 'accept' ? '撤回' : '改回'} V{visibleSwitch.from}</button>}
+    </p>}
+  </>;
+  const fullscreenFrameworkCanvas = params.get('mode') === 'canvas' && !draftId;
+  if (fullscreenFrameworkCanvas) {
+    const loadIssue = !workspace ? (projects.error || (authorized && source.error)) : undefined;
+    const canvasFeedback = (
+      <>
+        {messages}
+        {loadIssue && (
+          <p role="alert" className="dw-message ep-error">
+            {loadIssue}{' '}
+            <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>
+              重试
+            </button>
+          </p>
+        )}
+      </>
+    );
+    return <FrameworkFullscreenCanvas workspace={workspace} command={command} feedback={canvasFeedback} />;
+  }
+  return <AppShell active="design" topbar={breadcrumbs} wide>
+    <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${activeBoard ? ' cds-workspace--fill dw-board-workspace' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
+      {!draftVisible && messages}
+      {!workspace ? (projects.error || (authorized && source.error))
+        ? <p role="alert" className="dw-placeholder">{projects.error ?? source.error} <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>重试</button></p>
+        : projects.loading || alias.loading || source.loading ? <DesignWorkspaceSkeleton search={params} />
+        : <p className="dw-placeholder">{demo ? '请在页头选择只读演示项目。' : options.length ? '请先在页头选择设计项目，再打开「用技能」接入实施智能体。'
+          : '当前没有可查看的设计项目。请项目负责人授予访问权限后，再接入实施智能体。'}</p>
+      : demo && entry && version ? <article className="dw-surface p-4 space-y-3">
+        <MotionLink className="ep-button" to={`/design?project=${encodeURIComponent(project)}`}>返回稿件库</MotionLink>
+        <header>
+          <h1>{version.title}</h1>
+          <p className="ep-caption">只读演示 · V{version.version}</p>
+        </header>
+        <p>{version.note}</p>
+        <section aria-label="设计说明">
+          <h2>设计说明</h2>
+          <p>{version.rationale}</p>
+        </section>
+      </article>
+      : requirementKey ? <DesignRequirementView key={`${project}/${requirementKey}`} project={project} requirement={requirement} workspace={workspace} command={command} busy={busy} startOpen={panel === 'brief-start'} />
+      : framework ? <DesignFrameworkView key={framework.id} framework={framework} revision={frameworkVersion} tab={frameworkTab} designs={workspace.designs}
+        workspace={workspace} command={command}
+        onTab={value => onChange({ tab: value })} busy={busy}
+        onAdopt={workspace.permissions.review ? value => command('framework.adopt', { frameworkId: framework.id, version: value }) : undefined} />
+      : entry && version ? <>
+        {share && <DesignShareDialog key={`${entry.id}/${version.version}`} entry={entry} version={version} busy={busy} command={command} close={() => setShare(false)} />}
+        {draftHeader}
+        {messages}
+        {canvas && permissions && guidedDelivery && version.highlights && !fullView && <div className="dw-hl-top">
+          <HighlightStrip version={version} onOpen={() => {
+            onChange({ pane: 'points', side: '' }, true);
+            requestAnimationFrame(() => document.querySelector('.dw-sp')?.scrollIntoView({ block: 'start' }));
+          }} />
+        </div>}
+        {canvas && permissions ? <div className="dw-deliver" data-guided={guidedDelivery || undefined} data-side={sideClosed ? 'off' : undefined}>
+          <div className="dw-canvas-slot" aria-hidden={Boolean(fullView) || undefined}>
+            <DesignCanvas key={`${entry.id}/${version.version}/${commentParam ?? ''}/${compareFrom ?? ''}`} {...canvasCommon}
+              entry={entry} version={version} active={!large && !review && !fullView}
+              comparing={comparing} initialScreenId={comparing ? screenParam : defaultScene?.id} initialCommentId={commentParam} initialComparisonVersion={compareFrom}
+              cornerTools onSceneChange={rememberScene} orderedScreenIds={arranged?.ids} galleryOpen={openGallery === `${entry.id}/${version.version}`}
+              onGalleryChange={open => setOpenGallery(open ? `${entry.id}/${version.version}` : undefined)}
+              onSelectScreen={id => onChange({ screen: id, comment: '' }, true)}
+              onModeChange={(compare, screen, from) => onChange({ ...deliveryQuery, tab: 'delivery', compare: compare ? '1' : '',
+                screen: screen ?? '', compareFrom: from === undefined ? '' : String(from), from: '' })}
+              onReview={(comment, sourceVersion) => openReview(entry, comment, sourceVersion)}
+              sideComments={guidedDelivery} sidePin={pinDraft} onSidePin={setPinDraft}
+              onCommentOpen={id => onChange({ pane: 'comments', thread: 'c:' + id, side: '' }, true)} />
+            {!fullView && deliveryReturn.current?.designId === entry.id && <button className="ep-button dw-delivery-back" type="button"
+              aria-label="返回交付" title="返回交付" onClick={() => {
+                const prior = deliveryReturn.current!;
+                onChange({ ...deliveryQuery, ...prior.fields, tab: 'log', log: 'delivery', version: String(prior.version) });
+              }}><ChevronLeft /><span>返回交付</span></button>}
+          </div>
+          {sideClosed ? <button className="ep-button dw-side-open" type="button" data-action="side-open"
+            onClick={() => onChange({ side: '' })}><PanelRightOpen />{guidedDelivery ? '画面、要点和评论' : '打开右栏'}</button>
+            : guidedDelivery ? <DesignDeliverySide key={`${entry.id}/${version.version}`} entry={entry} version={version} screenId={scene?.id}
+              requirement={draftRequirement} permissions={permissions} tab={sideTab} theme={canvasTheme}
+              onTab={value => onChange({ pane: value === 'demo' ? '' : value }, true)}
+              open={openFull} onCollapse={() => onChange({ side: 'off' })}
+              order={screenOrder} onOrder={changeScreenOrder} all={allScreens} onAll={all => setAllSideScreens(all ? screenOrderKey : '')}
+              onVersion={(number, id) => {
+                setOpenGallery(undefined);
+                onChange({ version: String(number), screen: id ?? '', pane: 'points', comment: '', thread: '', compare: '', compareFrom: '' });
+              }}
+              onDiscussion={number => onChange({ tab: 'log', log: 'delivery', part: 'feedback', version: String(number), pane: '', fb: '', file: '', full: '' })}
+              onOriginal={key => key.startsWith('f:')
+                ? onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', part: 'feedback', fb: key.slice(2), pane: '', thread: '' })
+                : onChange({ pane: 'comments', thread: key, side: '' })}
+              onWrong={permissions.feedback ? number => onChange({ tab: 'log', log: 'delivery', part: 'feedback', version: String(number), pane: '',
+                fb: 'new', about: 'highlights', file: '', full: '' }) : undefined}
+              onScreen={id => {
+                setOpenGallery(undefined);
+                onChange({ screen: id, comment: '' }, true);
+              }}
+              command={command} busy={busy} thread={threadParam}
+              onThread={key => onChange({ pane: 'comments', thread: key ?? '' }, true)}
+              onPin={() => { setOpenGallery(undefined); setPinDraft({ placing: true }); }}
+              draft={pinDraft && (pinDraft.placing || pinDraft.screenId === scene?.id) ? { ...pinDraft, screenName: scene?.name } : undefined}
+              onDraftCancel={() => setPinDraft(undefined)}
+              onDraftSubmit={async body => {
+                if (!pinDraft?.point || !scene) return false;
+                const ok = await command('comment.create', { designId: entry.id, version: version.version, screenId: scene.id, ...pinDraft.point, body });
+                if (ok) setPinDraft(undefined);
+                return Boolean(ok);
+              }}
+              onAccept={() => onChange({ ...deliveryQuery, tab: 'accept', screen: scene?.id ?? '' })} />
+            : <DesignLegacyDeliverySide entry={entry} version={version} screen={scene} requirement={draftRequirement}
+              permissions={permissions} onOpen={openFull} onCollapse={() => onChange({ side: 'off' })} />}
+          {fullView && fullView !== 'delivery' && <DesignFullOverlay view={fullView} onClose={closeFull}>
+            {fullView === 'need' ? <DesignNeed entry={entry} version={version} requirement={draftRequirement} />
+              : <DesignRationale entry={entry} version={version} baseline={pinnedFramework} focusSpec={requestedTab === 'spec'} />}
+          </DesignFullOverlay>}
+        </div> : <>
+          {tab === 'accept' && <DesignAcceptancePanel key={`${entry.id}/${version.version}`} entry={entry} version={version} busy={busy}
+            canWrite={Boolean(permissions?.write)} canReview={Boolean(permissions?.review)}
+            actorId={permissions?.actorId} projectWays={workspace.ways}
+            canSign={Boolean(permissions?.sign ?? (permissions?.write && permissions?.review))}
+            installedAcceptance={permissions?.installedAcceptance} requirement={draftRequirement} onOpen={(view, screen) => {
+              if (view === 'need') openFull('need');
+              else {
+                setOpenGallery(undefined);
+                onChange({ ...deliveryQuery, tab: 'delivery', screen: screen ?? '' });
+              }
+            }} onOpenPrototype={() => setOpenGallery(undefined)}
+            onSetBaseline={canFreeze && !handoffBlocks && !activeUpgrade ? () => setFreezeTarget({ id: entry.id, version: version.version }) : undefined}
+            command={command} onPreviewStale={refreshWorkspace} />}
+          {tab === 'log' && logView === 'delivery' && <nav className="dr-views" role="tablist" aria-label="记录">
+            <button type="button" role="tab" aria-selected={logView !== 'delivery'} data-log="versions"
+              onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: '', part: '', fb: '', file: '', about: '' }, true)}>按版本</button>
+            <button type="button" role="tab" aria-label="反馈和资料" aria-selected={logView === 'delivery'} data-log="delivery"
+              onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', thread: '' }, true)}>反馈和资料
+              {openFeedbackCount > 0 && <small>{openFeedbackCount} 条反馈进行中</small>}</button>
+            {params.get('part') === 'handoff' && <button type="button" className="ep-button" onClick={closeFull}>回到画面</button>}
+          </nav>}
+          {tab === 'log' && logView === 'delivery' && permissions && <div className="dr-delivery">
+              <DesignDeliveryPanel key={`${entry.id}/${version.version}`} entry={entry} version={version}
+                permissions={permissions} busy={busy} command={command} refresh={refreshWorkspace}
+                openScreen={(selected, screen, origin) => {
+                  const fields = Object.fromEntries(['screen', 'part', 'fb', 'file', 'about']
+                    .flatMap(key => params.has(key) ? [[key, params.get(key)!]] : []));
+                  const thread = origin.startsWith('delivery-feedback-') ? origin.slice('delivery-feedback-'.length) : undefined;
+                  if (thread) Object.assign(fields, { part: 'feedback', fb: thread });
+                  deliveryReturn.current = { designId: entry.id, version: version.version, origin, fields };
+                  rememberRouteFocus(locationKey, origin);
+                  onChange({ ...deliveryQuery, version: String(selected), tab: 'delivery', screen, log: '' });
+                }}
+                openVersion={selected => onChange({ version: String(selected), tab: 'log', log: 'delivery', screen: '',
+                  part: 'files', fb: '', file: '', about: '' })} /></div>}
+          {/* V26：记录页从零重新设计（三栏对稿 + 监控中心调性），替换原来的「按版本因果 / 时间线」 */}
+          {tab === 'log' && logView === 'versions' && <DesignRecord key={`${readKey}/${entry.id}`} entry={entry} version={version}
+            readAt={viewer.designs?.[entry.id]?.recordAt} lead={<nav className="dr-views" role="tablist" aria-label="记录">
+            <button type="button" role="tab" aria-selected={logView === 'versions'} data-log="versions"
+              onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: '', part: '', fb: '', file: '', about: '' }, true)}>按版本</button>
+            <button type="button" role="tab" aria-label="反馈和资料" aria-selected={logView !== 'versions'} data-log="delivery"
+              onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', thread: '' }, true)}>反馈和资料
+              {openFeedbackCount > 0 && <small>{openFeedbackCount} 条反馈进行中</small>}</button>
+          </nav>}
+            onPick={(selected, key) => onChange({ version: String(selected), thread: key ?? '' }, true)}
+            thread={threadParam} onThread={key => onChange({ thread: key ?? '' }, true)}
+            onReply={key => onChange({ ...deliveryQuery, tab: 'delivery', pane: 'comments', thread: key, side: '', screen: '' })}
+            onOpen={key => key.startsWith('f:')
+              ? onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', part: 'feedback', fb: key.slice(2), thread: '' })
+              : onChange({ ...deliveryQuery, tab: 'delivery', pane: 'comments', thread: key, side: '', screen: '' })} />}
+        </>}
+      </> : activeBoard ? <DesignBoardCanvas
+        projectId={workspace.projectId}
+        boards={boards}
+        activeBoard={activeBoard}
+        initialFrameCode={params.get('frame') ?? undefined}
+        presentMode={boardPresent}
+        panel={boardPanel}
+        onSelectBoard={nextId => onChange({ board: nextId, frame: '', mode: '', panel: '' })}
+        onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
+        onTogglePresent={(nextPresent, frameCode) =>
+          onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
+        }
+        onOpenDesign={designId => selectEntry(designId)}
+        onUpdateBoard={updated => {
+          setBoardEdits(prev => ({ ...prev, [updated.id]: updated }));
+          void apiRequest(`${designPath(project)}/boards/${encodeURIComponent(updated.id)}`, {
+            method: 'PUT',
+            body: updated,
+          }).catch(() => {});
+        }}
+      /> : waysLibrary ? <DesignWays workspace={workspace} way={params.get('way') ?? undefined}
+        types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
+        <DesignLibrary workspace={workspace} boards={boards} kindFilter={kindFilter} query={query} onChange={changeLibrary} mode={mode}
+          viewer={viewer} frameworkList={frameworkList} onFramework={selectFramework} command={command}
+          onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
+            <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
+              dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} />
+            {permissions?.write && <button className="ep-button db-new-board-btn" type="button" data-testid="open-new-board-btn" onClick={() => onChange({ panel: 'new-board' })}><Plus />新建画板</button>}
+            {permissions?.write && <button className="ep-button ep-button--primary" type="button" onClick={() => setUpload(true)}><Upload />发布稿件</button>}
+          </>} />
+      </>}
+    </Workspace>
+    {panel === 'new-board' && workspace && (
+      <DesignBoardCreateDialog
+        projectId={project}
+        systems={workspace.systems ?? []}
+        onClose={() => dismissPanel('new-board')}
+        onCreated={created => {
+          setCreatedBoards(prev => [created, ...prev.filter(item => item.id !== created.id)]);
+          void apiRequest(`${designPath(project)}/boards`, { method: 'POST', body: created }).catch(() => {});
+          onChange({ board: created.id, panel: '', kind: '' });
+        }}
+      />
+    )}
+    {upload && <DesignUpload project={project} entries={workspace?.designs ?? []} close={() => setUpload(false)}
+      onPublished={id => { setUpload(false); refreshWorkspace(); refreshControl(value => value + 1); selectEntry(id); }} />}
+    {assignment && <DesignReviewerDialog key={`${project}/${assignment.id}`} project={project} entry={assignment} command={command}
+      busy={busy} close={() => setAssignReviewers(undefined)} />}
+    {large && <Dialog open onOpenChange={open => { if (!open) closeLarge(); }}>
+      <DialogContent className="dw-stage ep-dialog" frame data-idle={largeIdle || undefined} onPointerMove={wakeLarge} onPointerDown={wakeLarge}
+        onKeyDown={wakeLarge} onCloseAutoFocus={event => { event.preventDefault(); replayFocus(); }}>
+        <header><DialogTitle>{largeVersion ? `${largeVersion.title} · V${largeVersion.version}` : '大屏查看'}</DialogTitle><button className="ep-button" type="button" onClick={closeLarge}><X />退出大屏</button></header>
+        <DialogDescription className="sr-only">方向键切换画面，按 C 显示评论，按 Esc 退出。</DialogDescription>
+        {largeEntry && largeVersion?.prototypeId ? <DesignCanvas {...canvasCommon} entry={largeEntry} version={largeVersion} comparing={false} active={!review} full onEscape={closeLarge}
+          onReview={(comment, sourceVersion) => openReview(largeEntry, comment, sourceVersion)} />
+          : largeSource.error ? <p role="alert" className="dw-placeholder">{largeSource.error} <button type="button" className="ep-button" onClick={refreshWorkspace}>重试</button></p>
+          : <ContentLoading variant="table" label="正在打开大屏" />}
+      </DialogContent>
+    </Dialog>}
+    {modalEntry && reviewComment && reviewVersion?.prototypeId && !modalSource.loading && <DesignReviewDialog entry={modalEntry} comment={reviewComment} version={reviewVersion}
+      canReview={Boolean(permissions?.review && (permissions.steward || permissions.actorId === reviewComment.author.id))}
+      command={command} busy={busy} onClose={closeReview} />}
+    {review && (modalSource.loading || modalSource.error) && <Dialog open onOpenChange={open => { if (!open) closeReview(); }}><DialogContent>
+      <DialogTitle>核对评论</DialogTitle>
+      {modalSource.error ? <p role="alert">{modalSource.error} <button type="button" className="ep-button" onClick={refreshWorkspace}>重试</button></p>
+        : <ContentLoading variant="table" label="正在读取评论画面" />}
+    </DialogContent></Dialog>}
+    {showCandidates && entry && version && workspace && <ExtractFramework key={`${entry.id}/${version.version}`} entry={entry} version={version} workspace={workspace} command={command}
+      busy={busy} issue={issue} close={() => { setIssue(''); setExtract(false); dismissPanel('framework-candidates'); }} />}
+    {draftVisible && canEditBaseline && !handoffBlocks && entry && version && freeze?.id === entry.id && freeze.version === version.version
+      && entry.frozen !== version.version && <Dialog open onOpenChange={open => { if (!open && !busy) closeFreeze(); }}>
+      <DialogContent className="dw-modal dw-surface" data-design-panel={fromUpgradeId ? 'switch' : 'freeze'}>
+        <DialogTitle>{fromUpgradeId ? `改为实施 V${version.version}` : `将 V${version.version} 定为实施基线`}</DialogTitle>
+        <DialogDescription>{fromUpgradeId ? `结束 V${activeUpgrade?.targetVersion} 的实施轮次，保留已有验收记录。`
+          : entry.frozen === undefined ? '实现方将以此版本作为对照。' : `实施基线将从 V${entry.frozen} 移到 V${version.version}。`}</DialogDescription>
+        {!fromUpgradeId && <ul className="dw-consequences">
+          <li>原基线的验收和签收继续保留在原版本。</li>
+          <li>本次定稿会记入稿件记录，保留操作者和时间。</li>
+          <li>同一稿件可继续续版，续版不会移动实施基线。</li>
+        </ul>}
+        {(fromUpgradeId || version.version !== currentVersion) && <label>
+          {fromUpgradeId ? `为什么实施 V${version.version}，不是最新的 V${currentVersion}` : '选择历史版本的理由'}
+          <textarea value={freezeReason} required maxLength={1000} onChange={event => setFreezeReason(event.target.value)}
+            aria-describedby={fromUpgradeId ? 'dw-historical-switch-reason' : undefined} />
+          {fromUpgradeId && <small id="dw-historical-switch-reason">理由会随实施切换记录保存。</small>}
+        </label>}
+        <footer className="dw-row">
+          <button className="ep-button" type="button" disabled={busy} onClick={closeFreeze}>取消</button>
+          <button className="ep-button ep-button--primary" type="button" disabled={busy || Boolean(fromUpgradeId || version.version !== currentVersion) && !freezeReason.trim()} onClick={async () => {
+            const selection = { designId: entry.id, version: version.version };
+            const reason = freezeReason.trim();
+            const saved = fromUpgradeId && activeUpgrade
+              ? await switchImplementation(entry.id, activeUpgrade, version.version, reason)
+              : await command('design.freeze', { ...selection, expectedBaseline: entry.frozen ?? null, ...(reason ? { reason } : {}) });
+            if (saved) closeFreeze();
+          }}>{fromUpgradeId ? `改为实施 V${version.version}` : '确认实施基线'}</button>
+        </footer>
+      </DialogContent>
+    </Dialog>}
+    {draftVisible && canUnfreeze && !activeUpgrade && unfreeze && entry?.id === unfreeze.id && entry.frozen === unfreeze.version
+      && <Dialog open onOpenChange={open => { if (!open && !busy) closeUnfreeze(); }}>
+      <DialogContent className="dw-modal dw-surface" data-design-panel="unfreeze">
+        <DialogTitle>撤销 V{unfreeze.version} 定稿</DialogTitle>
+        <DialogDescription>撤销后这份稿件没有实施基线，实现方会看到「未定稿」。</DialogDescription>
+        <ul className="dw-consequences"><li>所有历史版本保留，可以随时重新定稿。</li><li>已有的做法验收和签收仍挂在 V{unfreeze.version} 上，可以追溯。</li><li>撤销记入稿件记录，写明谁在什么时候撤销。</li></ul>
+        <footer className="dw-row">
+          <button className="ep-button" type="button" disabled={busy} onClick={closeUnfreeze}>取消</button>
+          <button className="ep-button ep-button--primary" type="button" disabled={busy} onClick={async () => {
+            if (await command('design.unfreeze', { designId: unfreeze.id, version: unfreeze.version })) closeUnfreeze();
+          }}>确认撤销定稿</button>
+        </footer>
+      </DialogContent>
+    </Dialog>}
+    {draftVisible && cancelUpgrade && activeUpgrade?.id === cancelUpgrade.id && entry?.id === cancelUpgrade.entryId && canFreeze &&
+      <Dialog open onOpenChange={open => { if (!open && !busy) { setCancelUpgrade(undefined); setCancelReason(''); } }}>
+        <DialogContent className="dw-modal dw-surface">
+          <DialogTitle>结束实施 V{activeUpgrade.targetVersion}</DialogTitle>
+          <DialogDescription>结束后可以开始实施别的版本，已记录的验收仍可回看。</DialogDescription>
+          <label>结束原因<textarea value={cancelReason} onChange={event => setCancelReason(event.target.value)} maxLength={1000} required /></label>
+          <footer className="dw-row">
+            <button className="ep-button" type="button" disabled={busy} onClick={() => { setCancelUpgrade(undefined); setCancelReason(''); }}>取消</button>
+            <button className="ep-button ep-button--primary" type="button" disabled={busy || !cancelReason.trim()} onClick={async () => {
+              if (await command('implementation.cancel', { designId: entry.id, upgradeId: activeUpgrade.id, reason: cancelReason.trim() })) {
+                setCancelUpgrade(undefined); setCancelReason('');
+              }
+            }}>结束实施 V{activeUpgrade.targetVersion}</button>
+          </footer>
+        </DialogContent>
+      </Dialog>}
+  </AppShell>;
+}
+
+const fullTitles: Record<DesignFullView, string> = { need: '原始需求与验收对照', notes: '说明全文', delivery: '反馈和资料' };
+
+function DesignFullOverlay({ view, onClose, children }: { view: DesignFullView; onClose: () => void; children: ReactNode }) {
+  const close = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!panel.current?.contains(document.activeElement)) close.current?.focus({ preventScroll: true });
+  }, [view]);
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const dialogOpen = [...document.querySelectorAll('[role="dialog"]')]
+        .some(dialog => !dialog.closest('details:not([open])') && dialog.getClientRects().length > 0);
+      if (dialogOpen) return;
+      onClose();
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [onClose]);
+  return <section className="dw-overlay" aria-labelledby="dw-full-title" data-full-view={view} ref={panel}>
+    <header><h2 id="dw-full-title">{fullTitles[view]}</h2><button ref={close} type="button" className="ep-button" onClick={onClose}>
+      <ChevronLeft />回到画面</button></header>
+    <div className="dw-overlay-body">{children}</div>
+  </section>;
+}
+
+function DesignUpload({ project, entries, close, onPublished }: {
+  project: string; entries: DesignEntry[]; close: () => void; onPublished: (id: string) => void;
+}) {
+  const [file, setFile] = useState<File>();
+  const [commit, setCommit] = useState('');
+  const [sourcePath, setSourcePath] = useState('');
+  const [entry, setEntry] = useState('');
+  const [note, setNote] = useState('');
+  const [requestReview, setRequestReview] = useState(true);
+  const [reviewerIds, setReviewerIds] = useState<string[]>();
+  const [resolves, setResolves] = useState<Record<string, string>>({});
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const previous = useRef<{ fingerprint: string; id: string }>();
+  const existing = entries.find(row => row.id === entry);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!file || !validSha.test(commit.trim()) || busy) return;
+    if (!file.name.toLowerCase().endsWith('.zip') || file.size > 4 * 1024 * 1024) { setError('请选择 4 MiB 内的稿件 ZIP'); return; }
+    setBusy(true); setError('');
+    try {
+      const query = new URLSearchParams({ sourceCommit: commit.trim() });
+      if (sourcePath.trim()) query.set('sourcePath', sourcePath.trim());
+      if (entry) query.set('designId', entry);
+      if (note.trim()) query.set('note', note.trim());
+      if (requestReview) query.set('review', 'true');
+      if (requestReview && reviewerIds) query.set('reviewerIds', JSON.stringify(reviewerIds));
+      if (Object.keys(resolves).length) query.set('resolves', JSON.stringify(Object.fromEntries(Object.entries(resolves).filter(([, value]) => value.trim()))));
+      const fingerprint = query.toString() + '/' + file.name + '/' + file.size + '/' + file.lastModified;
+      const requestId = previous.current?.fingerprint === fingerprint ? previous.current.id : crypto.randomUUID();
+      previous.current = { fingerprint, id: requestId };
+      query.set('requestId', requestId);
+      const result = await fetch(apiUrl(`${designPath(project)}/packages?${query}`), {
+        method: 'POST', body: file, credentials: 'include', redirect: 'error', headers: { 'Content-Type': 'application/zip' },
+      });
+      const value = await result.json();
+      if (!result.ok || value.projectId !== project || !value.result?.designId) throw new Error(value.message ?? '未收到有效发布回执');
+      onPublished(value.result.designId);
+    } catch (error) { setError(error instanceof Error ? error.message : '发布未确认，可沿用原稿件重试'); }
+    finally { setBusy(false); }
+  };
+  return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}><DialogContent className="dw-modal dw-surface">
+    <DialogTitle>发布设计稿件</DialogTitle><DialogDescription>上传含 design.json、思路和独立 HTML 原型的稿件包。</DialogDescription>
+    <form onSubmit={submit}>
+      <label>发布到<select value={entry} onChange={event => { setEntry(event.target.value); setResolves({}); setReviewerIds(undefined); }}>
+        <option value="">新稿件</option>{entries.map(row => <option key={row.id} value={row.id}>{latestDesign(row).title}</option>)}
+      </select></label>
+      <label>稿件 ZIP<input type="file" accept=".zip,application/zip" required onChange={event => setFile(event.target.files?.item(0) ?? undefined)} /></label>
+      <label>完整 Git 提交<input value={commit} onChange={event => setCommit(event.target.value)} required autoComplete="off" /></label>
+      <label>仓库内稿件目录（可选）<input value={sourcePath} maxLength={400} placeholder="例如 design/members" onChange={event => setSourcePath(event.target.value)} /></label>
+      <label>发布说明<textarea value={note} onChange={event => setNote(event.target.value)} maxLength={1000}/></label>
+      <label className="dw-row"><input type="checkbox" checked={requestReview} onChange={event => setRequestReview(event.target.checked)} />请求评审</label>
+      {requestReview && <DesignReviewerPicker project={project} selected={reviewerIds ?? existing?.reviewers?.map(reviewer => reviewer.id) ?? []}
+        onChange={setReviewerIds} busy={busy} />}
+      {existing?.comments.filter(row => !row.closed).map(row => <label key={row.id}>
+        {row.body}<input value={resolves[row.id] ?? ''} placeholder="填写本版处理说明" onChange={event => setResolves({ ...resolves, [row.id]: event.target.value })} />
+      </label>)}
+      {error && <p role="alert" className="ep-error">{error}</p>}
+      <footer><button type="button" className="ep-button" onClick={close} disabled={busy}>取消</button>
+        <button type="submit" className="ep-button ep-button--primary" disabled={busy || !file || !validSha.test(commit.trim())}>发布稿件</button></footer>
+    </form>
+  </DialogContent></Dialog>;
+}
+
+function DesignReviewerPicker({ project, selected, onChange, busy }: {
+  project: string; selected: string[]; onChange: (ids: string[]) => void; busy: boolean;
+}) {
+  const members = usePlanningRead<{ projectId: string; reviewers: DesignReviewer[] }>(designPath(project) + '/reviewers', 0);
+  const reviewers = members.data?.projectId === project ? members.data.reviewers : [];
+  return <fieldset className="dw-reviewer-picker" disabled={busy}>
+    <legend>评审人</legend>
+    {members.loading ? <ContentLoading label="正在读取项目成员" /> : members.error ? <p role="alert">{members.error}</p>
+      : reviewers.length ? <div>{reviewers.map(member => <label className="dw-row" key={member.id}>
+        <input type="checkbox" checked={selected.includes(member.id)} disabled={selected.length >= 20 && !selected.includes(member.id)}
+          onChange={event => onChange(event.target.checked ? [...selected, member.id] : selected.filter(id => id !== member.id))} />
+        {member.label}
+      </label>)}</div> : <p>当前项目没有可选成员。</p>}
+  </fieldset>;
+}
+
+function DesignReviewerDialog({ project, entry, command, busy, close }: {
+  project: string; entry: DesignEntry; command: DesignCommand; busy: boolean; close: () => void;
+}) {
+  const [selected, setSelected] = useState(entry.reviewers?.map(reviewer => reviewer.id) ?? []);
+  return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}><DialogContent className="dw-modal dw-surface">
+    <DialogTitle>设置稿件评审人</DialogTitle>
+    <DialogDescription>{latestDesign(entry).title} · V{latestDesign(entry).version}</DialogDescription>
+    <form onSubmit={async event => {
+      event.preventDefault();
+      if (await command('design.review', { designId: entry.id, reviewerIds: selected })) close();
+    }}>
+      <DesignReviewerPicker project={project} selected={selected} onChange={setSelected} busy={busy} />
+      <footer><button type="button" className="ep-button" onClick={close} disabled={busy}>取消</button>
+        <button type="submit" className="ep-button ep-button--primary" disabled={busy}>保存评审人</button></footer>
+    </form>
+  </DialogContent></Dialog>;
+}
+
+function ExtractFramework({ entry, version, workspace, command, busy, issue, close }: {
+  entry: DesignEntry; version: DesignVersion; workspace: DesignWorkspace; command: DesignCommand; busy: boolean; issue: string; close: () => void;
+}) {
+  const derivedId = `fw-${entry.id.toLowerCase()}`;
+  const [step, setStep] = useState(1);
+  const [id, setId] = useState(() => workspace.frameworks.some(row => row.id === version.framework) ? version.framework! : derivedId);
+  const [title, setTitle] = useState(`${version.title.slice(0, 140)}框架`);
+  const [excluded, setExcluded] = useState<DesignMaterialKey[]>([]);
+  const current = workspace.frameworks.find(row => row.id === id)?.versions.at(-1);
+  const candidates = frameworkMaterialCandidates(version.spec, current?.material);
+  const changes = candidates.filter(row => row.state !== 'same').map(row => row.key);
+  const keys = changes.filter(key => !excluded.includes(key));
+  const shared = frameworkInUse(id, current, workspace.designs);
+  const conflicts = candidates.filter(row => row.state === 'conflict').map(row => row.key);
+  const [selection, setSelection] = useState<{ target: string; values: FrameworkResolutions }>();
+  const target = id + '/' + (current?.version ?? 0);
+  const choice = selection?.target === target ? selection.values : {};
+  const undecided = shared ? conflicts.filter(key => !choice[key]) : [];
+  const adopted = keys.filter(key => !shared || !conflicts.includes(key) || choice[key] === 'adopt');
+  if (!candidates.length) return <Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent className="dw-modal dw-surface" data-design-panel="framework-candidates">
+    <DialogTitle>没有可提取的规范</DialogTitle>
+    <DialogDescription>{version.title} V{version.version} 没有附令牌、规则、组件或页面骨架。</DialogDescription>
+    <p>在稿件包的 <code>spec/</code> 里加上 <code>tokens.json</code> 或 <code>rules.md</code>，下一版发布后再提取。也可以直接用 CLI 导入 Git 里的规范。</p>
+    <footer><button className="ep-button" type="button" onClick={close}>知道了</button></footer>
+  </DialogContent></Dialog>;
+  return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}><DialogContent className="dw-modal dw-surface" data-design-panel="framework-candidates">
+    <DialogTitle>{step === 1 ? '选择框架' : '确认采用规范'}</DialogTitle>
+    <DialogDescription>第 {step} 步，共 2 步 · {version.title} V{version.version} 已自动提取 {candidates.length} 类规范</DialogDescription>
+    <form onSubmit={async event => {
+      event.preventDefault();
+      if (step === 1) { setStep(2); return; }
+      if (busy || !adopted.length || undecided.length) return;
+      if (await command('framework.extract', { designId: entry.id, frameworkId: id, title: current ? undefined : title.trim(),
+        version: version.version, expectedVersion: current?.version ?? 0, keys: adopted, ...(shared ? { resolutions: choice } : {}) })) close();
+    }}>
+      {step === 1 ? <>
+        <label>采用到<select value={id} onChange={event => { setId(event.target.value); setExcluded([]); setSelection(undefined); }}>
+          {!workspace.frameworks.some(row => row.id === derivedId) && <option value={derivedId}>新建本稿框架</option>}
+          {workspace.frameworks.map(row => <option key={row.id} value={row.id}>{row.versions.at(-1)?.title}</option>)}
+        </select></label>
+        {!current && <label>框架名称<input value={title} maxLength={150} onChange={event => setTitle(event.target.value)} required /></label>}
+        <p>自动提取了 {candidates.length} 类规范，请核对来源和内容。</p>
+        <ul className="dw-candidates">{candidates.map(({ key, state }) => <li key={key}><strong>{materialNames[key]}</strong>
+          <small>来自 {entry.id} V{version.version} · 规范 / {materialNames[key]} · 提交 <code>{version.sourceCommit.slice(0, 8)}</code></small>
+          <span className="dw-fw-status" data-state={state === 'new' ? 'adopted' : state === 'conflict' ? 'draft' : 'unknown'}>{state === 'new' ? '新增' : state === 'conflict' ? '和目标不同' : '相同'}</span></li>)}</ul>
+        {shared && <p className="dw-muted">目标框架已采用，和它不同的项下一步要逐项确认。</p>}
+      </> : <>
+        <p>{current?.title ?? title} · 将生成 V{(current?.version ?? 0) + 1}</p>
+        <p>{changes.length ? `将采用 ${adopted.map(key => materialNames[key]).join('、') || '0 项规范'}` : '目标框架已包含这版的规范。'}</p>
+        {shared && !!conflicts.length && <fieldset className="dw-conflicts"><legend>和已采用的 {current?.title} 冲突 {conflicts.length} 项，逐项选择</legend>
+          {conflicts.map(key => <div className="dw-row" key={key}><strong>{materialNames[key]}</strong>
+            <label><input type="radio" name={`c-${key}`} checked={choice[key] === 'keep'} onChange={() => setSelection({ target, values: { ...choice, [key]: 'keep' } })} />保留现有</label>
+            <label><input type="radio" name={`c-${key}`} checked={choice[key] === 'adopt'} onChange={() => setSelection({ target, values: { ...choice, [key]: 'adopt' } })} />采用候选</label></div>)}
+          {!!undecided.length && <small>还有 {undecided.length} 项没有选择</small>}</fieldset>}
+        {!!changes.length && !shared && <details><summary>手动选择采用的规范</summary>
+          {changes.map(key => <label className="dw-row" key={key}><input type="checkbox" checked={!excluded.includes(key)}
+            onChange={event => setExcluded(event.target.checked ? excluded.filter(item => item !== key) : [...excluded, key])} />
+            {materialNames[key]}</label>)}
+        </details>}
+      </>}
+      {issue && <p className="ep-error" role="alert">{issue}</p>}
+      <footer><button className="ep-button" type="button" disabled={busy} onClick={step === 1 ? close : () => setStep(1)}>{step === 1 ? '取消' : '上一步'}</button>
+        <button className="ep-button ep-button--primary" disabled={busy || (step === 2 && (!adopted.length || undecided.length > 0))}>{step === 1 ? '下一步' : busy ? '正在采用…' : '确认采用'}</button></footer>
+    </form>
+  </DialogContent></Dialog>;
+}

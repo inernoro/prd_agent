@@ -1,0 +1,26 @@
+{
+  "web": "cds/web",
+  "shared": "cds/src/shared",
+  "baseline": "67dde5d5d35bbd68f3b873e5368532ec79db439d",
+  "entry": "src/main.tsx",
+  "overrides": {
+    "src/pages/DesignWorkspacePage.tsx": "src/overrides/DesignWorkspacePage.tsx",
+    "src/pages/design-workspace/DesignLibrary.tsx": "src/overrides/DesignLibrary.tsx"
+  },
+  "added": {
+    "src/pages/design-workspace/DesignBoardCanvas.tsx": "src/overrides/DesignBoardCanvas.tsx",
+    "src/pages/design-workspace/design-board.css": "src/overrides/design-board.css",
+    "src/pages/design-workspace/design-board-types.ts": "src/data-design.ts",
+    "src/pages/design-workspace/design-board-fixtures.ts": "src/fixtures.ts"
+  },
+  "skipPreloads": [
+    "@/pages/ProjectListPage",
+    "@/pages/CdsSettingsPage",
+    "@/pages/ReleaseCenterPage",
+    "@/pages/ReportsPage",
+    "@/pages/CodeReviewsPage",
+    "@/pages/TaskSchedulePage",
+    "@/pages/StatusPage"
+  ],
+  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出"
+}

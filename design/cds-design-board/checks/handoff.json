@@ -1,0 +1,51 @@
+{
+ "policy": "local-prototype-v1",
+ "status": "passed",
+ "binding": "41b72c437aa1f7e1ea740ca49a9e20321c254fa5b778b635737317fd1784f8a7",
+ "runAt": "2026-12-14T09:58:06.605Z",
+ "runner": "cds/src/services/design-handoff-browser.ts",
+ "cases": [
+  {
+   "caseId": "library-kind-filter-and-create-board",
+   "status": "passed",
+   "ruleIds": [
+    "A-07"
+   ]
+  },
+  {
+   "caseId": "mobile-board-interact-viewport-and-import",
+   "status": "passed",
+   "ruleIds": [
+    "A-08"
+   ]
+  },
+  {
+   "caseId": "desktop-board-llmgw-trace-switch",
+   "status": "passed",
+   "ruleIds": [
+    "A-09"
+   ]
+  },
+  {
+   "caseId": "export-handoff-standards-flow",
+   "status": "passed",
+   "ruleIds": [
+    "A-10"
+   ]
+  },
+  {
+   "caseId": "present-mode-frame-step-and-exit",
+   "status": "passed",
+   "ruleIds": [
+    "A-11"
+   ]
+  },
+  {
+   "caseId": "spec-inspector-and-light-reference-jump",
+   "status": "passed",
+   "ruleIds": [
+    "A-12"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,84 @@
+{
+  "total": 12,
+  "passed": 12,
+  "items": [
+    {
+      "id": "A-01",
+      "ruleId": "R-01",
+      "name": "A-01 R-01 公共导航与同库混排统一入口（取消孤立临时区与作品展示按钮）",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-02",
+      "ruleId": "R-02",
+      "name": "A-02 R-02 双主题表面层级与白天主题零暗色背景块",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-03",
+      "ruleId": "R-03",
+      "name": "A-03 R-03 字体与 2D 画布缩放可读字阶尺度",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-04",
+      "ruleId": "R-04",
+      "name": "A-04 R-04 保留《设计》三段式模块结构并同台混排设计稿与画板",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-05",
+      "ruleId": "R-07",
+      "name": "A-05 R-07 375px 移动端窄屏自然流兜底与零横向溢出",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-06",
+      "ruleId": "R-11",
+      "name": "A-06 R-11 框架绑定与设计稿/画板各自独立双向轻引用关联",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-07",
+      "name": "A-07 主页全部/设计稿/画板类型分段筛选与在线新建自由画板",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-08",
+      "name": "A-08 移动端四方向画板内真实交互、视口断点切换与导入 .dc.html 画框",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-09",
+      "name": "A-09 桌面宽屏双方案画板同屏对照与上游回执实时交互",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-10",
+      "name": "A-10 四层国际标准导出与智能体 CLI/MCP 帧级交接面板",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-11",
+      "name": "A-11 对标 Claude Design 的画板内 Present 全屏逐帧交互演示",
+      "status": "passed",
+      "pass": true
+    },
+    {
+      "id": "A-12",
+      "name": "A-12 JSON Canvas 1.0 实时空间拓扑检查器与轻引用跳转",
+      "status": "passed",
+      "pass": true
+    }
+  ]
+}
