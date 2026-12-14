@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getLogs } from '@/lib/api';
-import { appDisplayName, DASH, fmtCompact, fmtCost, fmtMs, fmtShortTime, statusBadgeStyle } from '@/lib/logsHelpers';
+import { appDisplayName, DASH, fmtCompact, fmtCost, fmtMs, fmtShortTime, shortModelName, statusBadgeStyle, type ColumnDef } from '@/lib/logsHelpers';
 import type { LlmLogListItem, LogsListParams, LogTaskSummary } from '@/lib/types';
-import { AppEntityIcon, ModelEntityIcon } from './LogEntityIcon';
+import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import { Button, Chip, Spinner } from './ui';
 
 type Props = {
@@ -11,10 +11,12 @@ type Props = {
   summary: LogTaskSummary;
   params: LogsListParams;
   height: number;
+  columns: ColumnDef[];
+  gridCols: string;
   onOpen: (id: string, ids: string[]) => void;
 };
 
-export function LogTaskRow({ anchor, summary, params, height, onOpen }: Props) {
+export function LogTaskRow({ anchor, summary, params, height, columns, gridCols, onOpen }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [items, setItems] = useState<LlmLogListItem[]>([]);
   const [page, setPage] = useState(0);
@@ -48,30 +50,66 @@ export function LogTaskRow({ anchor, summary, params, height, onOpen }: Props) {
   };
   const span = summary.running ? null : summary.elapsedMs;
   const other = summary.count - summary.failed - summary.running - summary.succeeded;
-  return (
-    <>
-      <button type="button" className="lg-task-row tabular" aria-expanded={expanded}
-        style={{ minHeight: height }} onClick={toggle}>
-        {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-        <span>{fmtShortTime(anchor.startedAt)}</span>
-        <span className="lg-log-entity" title={'首个调用方 ' + app + ' · Run ID ' + anchor.runId}>
+  const model = anchor.logicalModelPublicId || anchor.model || DASH;
+  const provider = anchor.platformName || anchor.provider || DASH;
+  const hasStatus = columns.some(c => c.key === 'status');
+  const state = (
+    <span className="lg-task-state">
+      {summary.failed > 0 && <span style={{ color: 'var(--err)' }}>{summary.failed} 条异常</span>}
+      {summary.running > 0 && <span style={{ color: 'var(--info)' }}>{summary.running} 进行中</span>}
+      {other > 0 && <span>{other} 未完成</span>}
+      {summary.succeeded === summary.count && '全部成功'}
+    </span>
+  );
+  const count = <span className="lg-task-count">
+    {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+    {summary.count} 条请求
+  </span>;
+  const tokens = summary.tokens == null ? DASH : fmtCompact(summary.tokens) + ' tok';
+  const tokenColumn = columns.findIndex(c => c.key === 'input' || c.key === 'output');
+  // 汇总只提供总量。仅当两列相邻时合并，避免列重排后覆盖其他数据。
+  const mergeTokens = tokenColumn >= 0 && ['input', 'output'].includes(columns[tokenColumn + 1]?.key);
+  const cell = (key: string) => {
+    switch (key) {
+      case 'date': return <>{fmtShortTime(anchor.startedAt)}{count}{!hasStatus && <>
+        <strong className="lg-truncate">{app === DASH ? 'MAP 任务' : app}</strong>{state}
+      </>}</>;
+      case 'generation': return <span className="lg-truncate" title={anchor.requestId}>{anchor.requestId}</span>;
+      case 'model': return <span className="lg-log-entity" title={'首条请求模型 ' + model}>
+        <ModelEntityIcon model={model} /><span className="lg-truncate lg-log-model-name">{shortModelName(model)}</span>
+      </span>;
+      case 'provider': return <span className="lg-log-entity" title={'首条请求 Provider ' + provider}>
+        <ProviderEntityIcon provider={provider} /><span className="lg-truncate">{provider}</span>
+      </span>;
+      case 'app': return <>
+        <span className="lg-log-entity" title={'首个调用方 ' + app}>
           <AppEntityIcon app={app} sourceSystem={anchor.sourceSystem} />
           <strong className="lg-truncate">{app === DASH ? 'MAP 任务' : app}</strong>
         </span>
         <span className="lg-truncate lg-task-run" title={anchor.runId ?? undefined}>Run {anchor.runId}</span>
-        <span className="lg-task-count">{summary.count} 条请求</span>
-        <span className="lg-task-state">
-          {summary.failed > 0 && <Chip label={summary.failed + ' 条异常'} color="var(--err)" bg="var(--err-bg)" />}
-          {summary.running > 0 && <Chip label={summary.running + ' 进行中'} color="var(--info)" bg="var(--info-bg)" />}
-          {other > 0 && <span>{other} 未完成</span>}
-          {summary.succeeded === summary.count && '全部成功'}
-        </span>
-        <span title="输入与输出 Token 合计">{summary.tokens == null ? DASH : fmtCompact(summary.tokens) + ' Token'}</span>
-        <span title="首条请求开始至最后一条结束">{fmtMs(span)}</span>
-        <span className="lg-task-cost" title="Gateway 估算（USD）">
-          {summary.missingCost < summary.count && fmtCost(summary.costUsd, 'USD')}
-          {summary.missingCost > 0 && <small> {summary.missingCost} 条未计价</small>}
-        </span>
+      </>;
+      case 'cost': return <span className="lg-task-cost" title="Gateway 估算（USD）">
+        {summary.missingCost < summary.count && <strong>{fmtCost(summary.costUsd, 'USD')}</strong>}
+        {summary.missingCost > 0 && <small>{summary.missingCost} 条未计价</small>}
+      </span>;
+      case 'speed': return <span title="首条请求开始至最后一条结束">耗时 {fmtMs(span)}</span>;
+      case 'status': return state;
+      default: return DASH;
+    }
+  };
+  return (
+    <>
+      <button type="button" className="lg-task-row tabular" aria-expanded={expanded}
+        style={{ minHeight: height, gridTemplateColumns: gridCols }} onClick={toggle}>
+        {columns.map(({ key, align }, index) => {
+          if (mergeTokens && index === tokenColumn + 1) return null;
+          const total = index === tokenColumn;
+          return <span key={key} data-column={key}
+            style={{ textAlign: align, gridColumn: total && mergeTokens ? 'span 2' : undefined }}>
+            {total ? <span title="输入与输出 Token 合计">合计 {tokens}</span> : cell(key)}
+          </span>;
+        })}
+        <span aria-hidden="true" />
       </button>
       {expanded && (
         <div className="lg-task-steps">

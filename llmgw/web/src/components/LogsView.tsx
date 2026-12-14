@@ -216,7 +216,7 @@ export function LogTable<T>({
   columns: ColumnDef[];
   items: T[];
   rowKey: (t: T, idx: number) => string;
-  renderGroup?: (t: T, height: number) => ReactNode;
+  renderGroup?: (t: T, height: number, columns: ColumnDef[], gridCols: string) => ReactNode;
   onRow?: (t: T) => void;
   render: (col: ColumnDef, t: T) => ReactNode;
   rowTone?: (t: T) => 'error' | 'running' | null;
@@ -331,7 +331,7 @@ export function LogTable<T>({
         <div ref={bodyRef} className="lg-log-table-body" style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
           {items.length === 0
             ? empty
-            : items.map((t, idx) => renderGroup?.(t, rowHeight) ?? (
+            : items.map((t, idx) => renderGroup?.(t, rowHeight, visibleColumns, gridCols) ?? (
                 <div
                   key={rowKey(t, idx)}
                   data-log-row-id={rowKey(t, idx)}
@@ -1432,9 +1432,9 @@ export function LogsView() {
                 loadingMore={loadingMore}
                 onLoadMore={loadMoreRows}
                 paused={moreError != null}
-                renderGroup={(item, height) => item.taskSummary && (
+                renderGroup={(item, height, columns, gridCols) => item.taskSummary && (
                   <LogTaskRow key={item.id + ':' + refreshToken} anchor={item} summary={item.taskSummary}
-                    height={height} params={baseParams} onOpen={(id, ids) => {
+                    height={height} columns={columns} gridCols={gridCols} params={baseParams} onOpen={(id, ids) => {
                       setTaskNavigation(ids);
                       openLogDetail(id);
                     }} />

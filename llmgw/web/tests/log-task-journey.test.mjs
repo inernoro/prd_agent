@@ -193,6 +193,11 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     globalThis.__journey.group = true;
     await act(async () => globalThis.__journey.navigate('/logs?runId=sample-run'));
     const group = document.querySelector('.lg-task-row');
+    const header = document.querySelector('.lg-log-table-head');
+    assert.equal(group.style.gridTemplateColumns, header.style.gridTemplateColumns);
+    assert.equal(group.querySelector('[data-column="input"]').style.gridColumn, 'span 2');
+    assert.match(group.querySelector('[data-column="cost"]').textContent, /\$|未计价/);
+    assert.match(group.querySelector('[data-column="status"]').textContent, /1 条异常/);
     assert.match(group.textContent, /2 条请求/);
     assert.match(group.textContent, /1 条异常/);
     assert.equal(document.querySelectorAll('.lg-task-step').length, 0);
