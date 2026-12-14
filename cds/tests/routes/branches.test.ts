@@ -400,6 +400,7 @@ describe('Branch Routes', () => {
       if (h === 'B') (req as any).cdsProjectKey = { projectId: 'proj-b', keyId: 'key-b' };
       const source = req.headers['x-test-resolved-source'];
       if (typeof source === 'string') (req as any)._cdsSourceProject = { projectId: source || null };
+      if (req.headers['x-test-request-id']) (req as any).cdsRequestId = 'req-preflight-fixture';
       next();
     });
     app.use('/api', createBranchRouter({
@@ -5553,6 +5554,57 @@ describe('Branch Routes', () => {
       expect(retry.status).toBe('running');
     });
 
+    it.each(['1', '0'])('暂停例外预检拒绝保留 SSE 错误并说明中断服务和已核验数，监控=%s', async monitor => {
+      const id = 'paused-preflight', target = registryFixture(id);
+      vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', monitor);
+      stateService.updateProject('default', { paused: true });
+      stateService.addBuildProfile({ id: 'worker', projectId: 'default', name: 'Worker',
+        dockerImage: `ghcr.io/owned/worker:sha-${target}`, workDir: '.', command: '', containerPort: 3001, prebuiltImage: true });
+      mock.addResponsePatternFirst(/docker image inspect .*owned\/worker/, () => ({ stdout: JSON.stringify([{
+        Id: `sha256:${'c'.repeat(64)}`, Config: { Labels: { 'org.opencontainers.image.revision': 'a'.repeat(40) } },
+      }]), stderr: '', exitCode: 0 }));
+      const path = `/api/branches/${id}/deploy`;
+      expect((await request(server, 'POST', path, { commitSha: target })).status).toBe(423);
+      const response = await request(server, 'POST', path + '?force=1', { commitSha: target },
+        { 'x-test-request-id': '1', 'x-cds-request-id': 'not-the-canonical-id' });
+      expect(response.status).toBe(200);
+      expect(response.headers['x-cds-deployment-run-id']).toBeUndefined();
+      expect(response.body).toMatch(/^event: error\ndata:/);
+      const result = JSON.parse(String(response.body).split('data: ')[1]);
+      expect(result).toMatchObject({ ok: false, operationStatus: 'rejected', code: 'deployment.artifact_preflight_rejected',
+        artifactCheck: { profileId: 'worker', reason: 'revision-mismatch', verifiedProfiles: 1, requiredProfiles: 2 },
+        message: expect.stringMatching(/未受理，未排队.*1\/2.*worker.*部署模式.*镜像.*目标提交.*一次性选项不能/) });
+      const events = operationEvents.filter(event => event.action === 'artifact-verification.preflight-rejected');
+      expect(events).toHaveLength(monitor === '1' ? 1 : 0);
+      if (monitor === '1') expect(events[0]).toMatchObject({ operationId: result.operationId, requestId: 'req-preflight-fixture', branchId: id, commitSha: target,
+        details: { ...result.artifactCheck, code: result.code, executionMs: expect.any(Number) } });
+      expect(JSON.stringify([result, events])).not.toContain('ghcr.io');
+      expect(stateService.getProject('default')?.paused).toBe(true);
+      expect(stateService.getBranch(id)?.services.api.containerName).toBe('old-api');
+      expect(deploymentRunService.list({ branchId: id })).toEqual([]);
+      expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
+      expect(mock.commands.some(isAppLaunchCommand)).toBe(false);
+    });
+
+    it('一次性预检仅传递允许的核验信号，不转发远端原始字段', async () => {
+      const { id, target, now } = remoteRegistryFixture();
+      const secret = '/private/synthetic-secret';
+      vi.stubGlobal('fetch', async () => Response.json({
+        state: 'waiting', targetCommitSha: target, checkedAt: now, reason: secret, profileIds: [secret],
+        artifacts: [null, { image: secret, profileIds: 'api' }, { image: secret, profileIds: ['api'] }],
+        probe: { stepsMs: {}, pullRequests: 1, pullsSucceeded: 0, reusedImages: 0, signals: [secret, 'pull-result-unknown'] },
+      }));
+      try {
+        const response = await request(server, 'POST', `/api/branches/${id}/deploy?force=1`, { commitSha: target });
+        const result = JSON.parse(String(response.body).split('data: ')[1]);
+        expect(result.artifactCheck).toEqual({ reason: 'verification-unavailable', verifiedProfiles: 0, requiredProfiles: 1 });
+        const event = operationEvents.find(event => event.action === 'artifact-verification.preflight-rejected');
+        expect(event?.details?.signals).toEqual(['pull-result-unknown']);
+        expect(JSON.stringify([result, event])).not.toContain(secret);
+        expect(deploymentRunService.list({ branchId: id })).toEqual([]);
+      } finally { vi.unstubAllGlobals(); }
+    });
+
     it.each(['1', '0'])('镜像仓库明确拒绝一次性部署，直接返回原因且不创建可重放记录，监控=%s', async monitor => {
       const id = 'registry-one-shot', target = registryFixture(id);
       vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', monitor);
@@ -5889,7 +5941,8 @@ describe('Branch Routes', () => {
       const before = structuredClone(branch);
       const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { versionId: version.id });
       expect(response.status).toBe(409);
-      expect(response.body).toMatchObject({ ok: false, operationStatus: 'rejected', error: expect.stringContaining('产物') });
+      expect(response.body).toMatchObject({ ok: false, operationStatus: 'rejected', error: expect.stringContaining('产物'),
+        code: 'deployment.artifact_preflight_rejected', artifactCheck: { reason: 'revision-mismatch', verifiedProfiles: 0, requiredProfiles: 1 } });
       expect(response.headers['x-cds-deployment-run-id']).toBeUndefined();
       expect(stateService.getBranch(id)).toEqual(before);
       expect(deploymentRunService.list({ branchId: id })).toEqual([]);

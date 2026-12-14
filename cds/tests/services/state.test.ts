@@ -280,6 +280,22 @@ describe('StateService', () => {
       expect(service.getBuildProfile('api')?.name).toBe('API');
     });
 
+    it('normalizes mode images on create and update, rejecting a conflict before writing', () => {
+      const mode = { label: 'Fast', image: 'example/api:sha-${CDS_COMMIT_SHA}', prebuilt: true };
+      const profile = { id: 'api', name: 'API', dockerImage: 'node:20-slim', workDir: '.', command: 'x',
+        containerPort: 8080, deployModes: { express: mode } };
+      service.addBuildProfile(profile);
+      expect(service.getBuildProfile('api')!.deployModes!.express).toEqual({ label: mode.label, dockerImage: mode.image, prebuilt: true });
+      const changed = { ...mode, image: 'example/next:stable' };
+      service.updateBuildProfile('api', { deployModes: { express: changed } });
+      const conflict = { express: { ...mode, dockerImage: 'example/api:other' } };
+      expect(() => service.updateBuildProfile('api', { name: 'changed', deployModes: conflict })).toThrow('不一致');
+      expect(() => service.assertBuildProfileBatchStorageAllowed([profile, { ...profile, deployModes: conflict }])).toThrow('不一致');
+      expect(service.getBuildProfile('api')).toMatchObject({ name: 'API', deployModes: { express: { dockerImage: changed.image } } });
+      const forbidden = { ...mode, image: 'example/claude-sidecar:stable' };
+      expect(() => service.updateBuildProfile('api', { deployModes: { express: forbidden } })).toThrow('agent runtime');
+    });
+
     it('should throw on duplicate profile id', () => {
       const p = { id: 'api', name: 'API', dockerImage: 'x', workDir: '.', command: 'x', containerPort: 8080 };
       service.addBuildProfile(p);
