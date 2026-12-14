@@ -805,15 +805,24 @@ ${v13PanelSource}
     for(var attempt=0;attempt<delays.length&&isCurrent();attempt++){
       if(delays[attempt])await new Promise(function(resolve){setTimeout(resolve,delays[attempt]);});
       if(!isCurrent())return null;
+      var timer=null;
       try{
-        var response=await fetch(url,{credentials:credentials,cache:'no-store',redirect:'error',signal:AbortSignal.timeout?.(5000)});
+        var signal=AbortSignal.timeout?.(5000);
+        if(!signal){
+          const controller=new AbortController();
+          timer=setTimeout(function(){controller.abort();},5000);
+          signal=controller.signal;
+        }
+        var response=await fetch(url,{credentials:credentials,cache:'no-store',redirect:'error',signal:signal});
         if(response.ok){
           var data=await response.json();
           if(data&&typeof data[field]==='boolean')return data;
         }else if(response.status<500&&response.status!==408){
           return null;
         }
-      }catch(_error){}
+      }catch(_error){}finally{
+        if(timer!==null)clearTimeout(timer);
+      }
     }
     return null;
   }

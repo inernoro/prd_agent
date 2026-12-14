@@ -98,6 +98,15 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
       else if (url === '/_cds/api/hosted-sso/panel/status') {
         if (firstLogin && window.widgetFixture.calls.filter(call => call === url).length === 1)
           return new Response('', { status: 503 });
+        if (firstLogin && window.widgetFixture.calls.filter(call => call === url).length === 2) {
+          // A stalled probe must abort even without the native timeout helper.
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              document.body.dataset.probeAborted = 'yes';
+              reject(new DOMException('aborted', 'AbortError'));
+            }, { once: true });
+          });
+        }
         body = { enabled: Boolean(window.widgetFixture.accountEnabled), sessionCheckUrl: 'https://cds.example.test/api/hosted-sso/panel/session' };
       } else if (url === 'https://cds.example.test/api/hosted-sso/panel/session') {
         if (firstLogin && window.widgetFixture.calls.filter(call => call === url).length === 1)
@@ -233,7 +242,8 @@ try {
     });
     const widget = page.locator('#cds-v13-widget');
     const login = widget.getByRole('button', { name: '一键登录', exact: true });
-    await login.waitFor({ state: 'visible', timeout: 3500 });
+    await login.waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.locator('body').getAttribute('data-probe-aborted'), 'yes');
     const badge = widget.getByRole('button', { name: /CDS.*点击打开/ });
     assert.ok((await login.boundingBox())!.x > (await badge.boundingBox())!.x, '入口在徽标右侧');
     assert.equal(await login.evaluate(button => {
@@ -249,7 +259,7 @@ try {
     await widget.getByRole('button', { name: '切换项目账号' }).waitFor();
     await widget.locator('.cds-fold').click();
     const calls = await page.evaluate(() => window.widgetFixture.calls);
-    assert.equal(calls.filter(url => url === '/_cds/api/hosted-sso/panel/status').length, 2);
+    assert.equal(calls.filter(url => url === '/_cds/api/hosted-sso/panel/status').length, 3);
     assert.equal(calls.filter(url => url === 'https://cds.example.test/api/hosted-sso/panel/session').length, 2);
     await page.setViewportSize({ width: 375, height: 664 });
     await page.evaluate(() => {
