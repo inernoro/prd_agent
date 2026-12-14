@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from '../../src/routes/design-workspace.js';
 import { resolveApiLabel } from '../../src/server.js';
 import { DesignBoardService, type DesignBoardCommit } from '../../src/services/design-board.js';
+import { designPngDimensions } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import {
@@ -79,7 +80,9 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     boardStore = new FileProjectRevisionStore<DesignBoardCommit>(path.join(directory, 'boards'));
     boardService = new DesignBoardService(boardStore, {
       now: () => new Date('2026-12-14T10:00:00.000Z'),
+      knownProjects: () => [projectId],
       readDesigns: (pid, actor) => workspaceService.designEntries(pid, actor),
+      promoteBrief: (pid, actor, input) => workspaceService.promoteBoardFrameBrief(pid, actor, input),
     });
     workspaceService = new DesignWorkspaceService(wsStore, {
       boards: boardService,
@@ -92,6 +95,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       createDesignWorkspaceRouter({
         service: workspaceService,
         boards: boardService,
+        knownProjects: () => [projectId],
         resolveAccess: (_req, project) => (project === projectId ? currentActor : null),
       }),
     );
@@ -121,10 +125,40 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         '写入画板画面',
       ],
       [
+        'POST',
+        '/projects/:projectId/design/boards/:boardId/frames/:frameId/decide',
+        '/projects/prd-agent/design/boards/BRD-9F2A/frames/1b/decide',
+        '拍板画板方案',
+      ],
+      [
+        'POST',
+        '/projects/:projectId/design/boards/:boardId/shares',
+        '/projects/prd-agent/design/boards/BRD-9F2A/shares',
+        '创建画板分享',
+      ],
+      [
+        'DELETE',
+        '/projects/:projectId/design/boards/:boardId/shares/:shareId',
+        '/projects/prd-agent/design/boards/BRD-9F2A/shares/BSH-1A2B',
+        '吊销画板分享',
+      ],
+      [
         'GET',
         '/projects/:projectId/design/boards/:boardId/export',
         '/projects/prd-agent/design/boards/BRD-9F2A/export',
         '导出自由画板',
+      ],
+      [
+        'POST',
+        '/projects/:projectId/design/boards-mcp',
+        '/projects/prd-agent/design/boards-mcp',
+        '调用画板 MCP',
+      ],
+      [
+        'GET',
+        '/public/design-boards/:token',
+        '/public/design-boards/9f2a4c187e05a1b2c3d4e5f607189900',
+        '访问公开画板',
       ],
     ];
 
@@ -565,6 +599,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     for (const rel of [
       'src/shared/design-board.ts',
       'src/services/design-board.ts',
+      'src/services/design-board-mcp.ts',
       'web/src/pages/design-workspace/DesignBoardCanvas.tsx',
       'web/src/pages/design-workspace/DesignLibrary.tsx',
       'web/src/pages/design-workspace/design-board.css',
@@ -573,4 +608,245 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect(EMOJI_OR_CIRCLED_RE.test(content), `${rel} must contain zero emojis`).toBe(false);
     }
   });
+
+  it('supports H (real ZIP/PNG/PDF exports + ZIP round-trip), I (notes + edges), J (voting + winner -> formal requirement), K (revocable public share tokens), and L (MCP 2025-03-26 JSON-RPC)', async () => {
+    const baseOrigin = api.replace(`/api/projects/${projectId}/design`, '');
+
+    // 1. L: Create board & push frames + notes + edges through Standard MCP JSON-RPC 2.0
+    const mcpInitRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'vitest', version: '1.0' } },
+      }),
+    });
+    expect(mcpInitRes.status).toBe(200);
+    const mcpInit = await mcpInitRes.json();
+    expect(mcpInit.result.protocolVersion).toBe('2025-03-26');
+    expect(mcpInit.result.serverInfo.name).toBe('cds-design-boards');
+
+    const mcpNotif = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    });
+    expect(mcpNotif.status).toBe(202);
+
+    const mcpToolsRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+    });
+    const mcpTools = (await mcpToolsRes.json()).result.tools as Array<{ name: string }>;
+    expect(mcpTools.map(t => t.name)).toEqual([
+      'cds_board_list',
+      'cds_board_get',
+      'cds_board_create',
+      'cds_board_put_frame',
+      'cds_board_put_note',
+      'cds_board_pull_winner',
+    ]);
+
+    const mcpCreateRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'cds_board_create',
+          arguments: {
+            title: '国际终态全链路验证画板',
+            frames: [
+              {
+                code: '1a',
+                title: '现状宫格基准',
+                file: '1a-base.html',
+                width: 375,
+                height: 640,
+                html: '<!doctype html><html><body><h1>基准宫格 1a</h1></body></html>',
+              },
+            ],
+          },
+        },
+      }),
+    });
+    const createdInfo = JSON.parse((await mcpCreateRes.json()).result.content[0].text);
+    const boardId = createdInfo.boardId as string;
+    expect(boardId).toMatch(/^BRD-/);
+
+    // Push 1b with Claude-Design-style note (definition / approach / tradeoff) + flow edge from 1a!
+    const mcpPutRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'cds_board_put_frame',
+          arguments: {
+            boardId,
+            code: '1b',
+            title: '今日工作队列方案',
+            file: '1b-queue.html',
+            width: 375,
+            height: 640,
+            html: '<!doctype html><html><body><h1>今日工作队列 1b</h1></body></html>',
+            connectFrom: '1a',
+            edgeLabel: '队列重构演进',
+            note: {
+              title: '1b 方案说明卡',
+              definition: '首屏聚焦今日待处理事项',
+              approach: '主队列占首屏 1/3，应用收进底栏',
+              tradeoff: '低频入口退至二线',
+              color: 'violet',
+            },
+          },
+        },
+      }),
+    });
+    const putInfo = JSON.parse((await mcpPutRes.json()).result.content[0].text);
+    expect(putInfo.frameCount).toBe(2);
+    expect(putInfo.noteCount).toBe(1);
+    expect(putInfo.edgeCount).toBe(1);
+
+    // 2. J-轻: Vote, leave 1-line comment, mark 1b as winner, and promote to formal DesignRequirement!
+    currentActor = readerActor;
+    const voteRes = await fetch(`${api}/boards/${boardId}/frames/1b/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'vote',
+        comment: '首屏待办队列主次非常清晰，赞同采用 1b',
+      }),
+    });
+    expect(voteRes.status).toBe(201);
+    const afterVote = (await voteRes.json()).board as DesignBoardEntry;
+    const frame1b = afterVote.frames.find(f => f.code === '1b')!;
+    expect(frame1b.votes).toHaveLength(1);
+    expect(frame1b.comments?.[0].body).toContain('赞同采用 1b');
+
+    currentActor = writerActor;
+    const promoteRes = await fetch(`${api}/boards/${boardId}/frames/1b/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'promote-requirement',
+        designKey: 'mobile-home/today-queue-v1',
+        title: 'MAP 移动端首页 · 今日工作队列正式稿需求',
+      }),
+    });
+    expect(promoteRes.status).toBe(201);
+    const afterPromote = (await promoteRes.json()).board as DesignBoardEntry;
+    expect(afterPromote.winnerFrameId).toBe(frame1b.id);
+    expect(afterPromote.promotedDesignKey).toBe('mobile-home/today-queue-v1');
+
+    // Verify formal DesignRequirement actually landed in DesignWorkspace & DesignIntake!
+    const intakeRes = await fetch(`${api}/intake`);
+    expect(intakeRes.status).toBe(200);
+    const intake = await intakeRes.json();
+    const promotedReq = intake.requirements.find(
+      (r: { designKey: string }) => r.designKey === 'mobile-home/today-queue-v1',
+    );
+    expect(promotedReq).toBeDefined();
+    expect(promotedReq.requirements).toContain(`关联画板: ${boardId}`);
+
+    // Pull winner via MCP tool
+    const mcpPullRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'cds_board_pull_winner', arguments: { boardId } },
+      }),
+    });
+    const pulledWinner = JSON.parse((await mcpPullRes.json()).result.content[0].text);
+    expect(pulledWinner.isWinner).toBe(true);
+    expect(pulledWinner.frame.code).toBe('1b');
+    expect(pulledWinner.note.definition).toBe('首屏聚焦今日待处理事项');
+
+    // 3. H: Real binary exports (.zip, 2x PNG, multi-page PDF) + .zip lossless import into a new board!
+    const zipDownloadRes = await fetch(`${api}/boards/${boardId}/export?format=zip&download=true`);
+    expect(zipDownloadRes.status).toBe(200);
+    expect(zipDownloadRes.headers.get('content-type')).toContain('application/zip');
+    const zipBuf = Buffer.from(await zipDownloadRes.arrayBuffer());
+    expect(zipBuf.subarray(0, 4).toString('hex')).toBe('504b0304'); // PKZIP magic header
+
+    // Import that exact .zip into a brand-new board and verify frames + notes + edges + winner survive!
+    const reimportRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'BRD-ZIP1',
+        zipBase64: zipBuf.toString('base64'),
+      }),
+    });
+    expect(reimportRes.status).toBe(201);
+    const reimported = (await reimportRes.json()).board as DesignBoardEntry;
+    expect(reimported.frames).toHaveLength(2);
+    expect(reimported.notes).toHaveLength(1);
+    expect(reimported.notes?.[0].definition).toBe('首屏聚焦今日待处理事项');
+    expect(reimported.edges).toHaveLength(1);
+    expect(reimported.winnerFrameId).toBe(frame1b.id);
+
+    // Real 2x PNG binary validation (passes designPngDimensions!)
+    const pngRes = await fetch(`${api}/boards/${boardId}/export?format=png&bg=dots&download=true`);
+    expect(pngRes.status).toBe(200);
+    expect(pngRes.headers.get('content-type')).toContain('image/png');
+    const pngBuf = Buffer.from(await pngRes.arrayBuffer());
+    const dims = designPngDimensions(pngBuf);
+    expect(dims).toBeDefined();
+    expect(dims!.width).toBeGreaterThanOrEqual(520);
+    expect(dims!.height).toBeGreaterThanOrEqual(380);
+
+    // Real multi-page PDF binary validation (%PDF- header & %%EOF trailer)
+    const pdfRes = await fetch(`${api}/boards/${boardId}/export?format=pdf&download=true`);
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get('content-type')).toContain('application/pdf');
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    expect(pdfBuf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(pdfBuf.toString('ascii')).toContain('%%EOF');
+
+    // 4. K: Expiring & Revocable Signed Public Read-Only Share Link (/api/public/design-boards/:token)
+    const shareCreateRes = await fetch(`${api}/boards/${boardId}/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresInHours: 72, label: '飞书产品周会外发链接' }),
+    });
+    expect(shareCreateRes.status).toBe(201);
+    const sharePayload = await shareCreateRes.json();
+    expect(sharePayload.token).toMatch(/^[a-f0-9]{32}$/);
+    expect(sharePayload.share.tokenHash).toBe(''); // Never leaks hash to client
+    expect(sharePayload.sharePath).toBe(`/b/${sharePayload.token}`);
+
+    // Unauthenticated visitor (even when currentActor has NO project access) can read public board via token!
+    const savedActor = currentActor;
+    currentActor = null as unknown as DesignActor;
+    const pubRes = await fetch(`${baseOrigin}/api/public/design-boards/${sharePayload.token}`);
+    expect(pubRes.status).toBe(200);
+    const pubData = await pubRes.json();
+    expect(pubData.board.id).toBe(boardId);
+    expect(pubData.board.shares).toBeUndefined(); // Strips share records
+    expect(pubData.board.frames[1].votes[0].actorId).toBe('voter-1'); // Scrubs internal actor IDs
+    expect(pubData.board.notes).toHaveLength(1);
+
+    // Owner revokes the share link -> public access immediately returns 410 Gone!
+    currentActor = savedActor;
+    const revokeRes = await fetch(
+      `${api}/boards/${boardId}/shares/${sharePayload.share.id}`,
+      { method: 'DELETE' },
+    );
+    expect(revokeRes.status).toBe(200);
+
+    currentActor = null as unknown as DesignActor;
+    const revokedPubRes = await fetch(`${baseOrigin}/api/public/design-boards/${sharePayload.token}`);
+    expect(revokedPubRes.status).toBe(410);
+  }, 30_000);
 });

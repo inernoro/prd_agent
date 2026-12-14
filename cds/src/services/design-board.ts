@@ -1,26 +1,42 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
+import type { Browser } from 'playwright';
 import type { DesignEntry, DesignScope } from '../shared/design-workspace.js';
 import {
+  alignNotesToFrames,
   applyJsonCanvasDocument,
   arrangeBoardFrames,
   attachBoardDesignReferences,
+  buildBoardZipBytes,
   buildW3cDesignTokensJson,
+  parseBoardZipBytes,
   parsePortableDcHtml,
+  renderBoardReviewDocumentHtml,
   summarizeBoardDeviceHint,
   toJsonCanvasDocument,
   toPortableDcHtml,
+  type DesignBoardEdge,
   type DesignBoardEntry,
   type DesignBoardFrame,
+  type DesignBoardFrameComment,
+  type DesignBoardFrameVote,
   type DesignBoardLayoutMode,
+  type DesignBoardNote,
+  type DesignBoardNoteColor,
+  type DesignBoardShareRecord,
   type DesignBoardTemplateKind,
   type JsonCanvasDocument,
 } from '../shared/design-board.js';
+import { crc32 } from '../utils/zip.js';
 import type { DesignActor } from './design-workspace.js';
 import { parseDesignScope } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import type { ProjectRevisionStore } from './project-revision-store.js';
 
 const MAX_BOARD_FRAMES = 40;
+const MAX_BOARD_NOTES = 60;
+const MAX_BOARD_EDGES = 120;
+const MAX_BOARD_SHARES = 30;
 const MAX_FRAME_HTML_BYTES = 512 * 1024;
 const VALID_TEMPLATES = new Set<DesignBoardTemplateKind>([
   'mob-1a',
@@ -34,14 +50,19 @@ const VALID_TEMPLATES = new Set<DesignBoardTemplateKind>([
   'cds-table',
   'cds-lanes',
 ]);
+const VALID_NOTE_COLORS = new Set<DesignBoardNoteColor>(['neutral', 'violet', 'amber', 'emerald']);
 const SECRET_LEAK_PATTERN =
   /(?:\bAI_ACCESS_KEY\s*=\s*\S+|\bcds[pu]_[A-Za-z0-9_-]{12,}|\bghp_[A-Za-z0-9]{20,}|\bsk-(?:ant|proj)-[A-Za-z0-9_-]{16,})/i;
+
+export type DesignBoardExportFormat = 'dc-html' | 'canvas' | 'tokens' | 'zip' | 'png' | 'pdf';
 
 export type DesignBoardReceiptResult = {
   type: string;
   boardId: string;
   frameId?: string;
   frameCount?: number;
+  shareId?: string;
+  designKey?: string;
 };
 
 type RequestReceipt = {
@@ -125,6 +146,44 @@ function checkNoSecretInHtml(html: string) {
   }
 }
 
+function sanitizeVotes(raw: unknown, fallback?: DesignBoardFrameVote[]): DesignBoardFrameVote[] | undefined {
+  if (raw === undefined) return fallback ? structuredClone(fallback) : undefined;
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: DesignBoardFrameVote[] = [];
+  for (const item of raw.slice(0, 100)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const actorId = typeof obj.actorId === 'string' && obj.actorId.trim() ? obj.actorId.trim().slice(0, 120) : '';
+    if (!actorId || seen.has(actorId)) continue;
+    seen.add(actorId);
+    const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 64) : actorId;
+    const votedAt = typeof obj.votedAt === 'string' && obj.votedAt.trim() ? obj.votedAt.trim().slice(0, 40) : new Date().toISOString();
+    out.push({ actorId, label, votedAt });
+  }
+  return out.length ? out : undefined;
+}
+
+function sanitizeComments(raw: unknown, fallback?: DesignBoardFrameComment[]): DesignBoardFrameComment[] | undefined {
+  if (raw === undefined) return fallback ? structuredClone(fallback) : undefined;
+  if (!Array.isArray(raw)) return undefined;
+  const out: DesignBoardFrameComment[] = [];
+  for (const item of raw.slice(0, 60)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const body = typeof obj.body === 'string' ? obj.body.trim().slice(0, 400) : '';
+    if (!body) continue;
+    checkNoSecretInHtml(body);
+    const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : `BFC-${randomUUID().slice(0, 8)}`;
+    const actorId = typeof obj.actorId === 'string' && obj.actorId.trim() ? obj.actorId.trim().slice(0, 120) : 'member';
+    const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 64) : actorId;
+    const createdAt =
+      typeof obj.createdAt === 'string' && obj.createdAt.trim() ? obj.createdAt.trim().slice(0, 40) : new Date().toISOString();
+    out.push({ id, actorId, label, body, createdAt });
+  }
+  return out.length ? out : undefined;
+}
+
 function sanitizeFrame(
   raw: unknown,
   index: number,
@@ -180,6 +239,9 @@ function sanitizeFrame(
     html = previous?.html;
   }
 
+  const votes = sanitizeVotes(item.votes, previous?.votes);
+  const comments = sanitizeComments(item.comments, previous?.comments);
+
   return {
     id: idRaw,
     code,
@@ -191,12 +253,116 @@ function sanitizeFrame(
     height,
     ...(template ? { template } : {}),
     ...(html !== undefined ? { html } : {}),
+    ...(votes ? { votes } : {}),
+    ...(comments ? { comments } : {}),
   };
+}
+
+function sanitizeNote(raw: unknown, index: number, previous?: DesignBoardNote): DesignBoardNote {
+  if (!raw || typeof raw !== 'object') {
+    rejectPlanning(400, 'invalid_board_note', `第 ${index + 1} 张方案便签格式无效`);
+  }
+  const item = raw as Record<string, unknown>;
+  const id =
+    typeof item.id === 'string' && item.id.trim()
+      ? item.id.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64)
+      : previous?.id ?? `note-${index + 1}-${randomBytes(2).toString('hex')}`;
+  const title =
+    typeof item.title === 'string' && item.title.trim()
+      ? planningText(item.title, '便签标题', 140)
+      : previous?.title ?? `方案说明 ${index + 1}`;
+  const optText = (val: unknown, fallback: string | undefined, max: number) => {
+    if (val === null || val === '') return undefined;
+    if (typeof val === 'string' && val.trim()) {
+      const t = val.trim().slice(0, max);
+      checkNoSecretInHtml(t);
+      return t;
+    }
+    return fallback;
+  };
+  const definition = optText(item.definition, previous?.definition, 400);
+  const approach = optText(item.approach, previous?.approach, 400);
+  const tradeoff = optText(item.tradeoff, previous?.tradeoff, 400);
+  const text = optText(item.text, previous?.text, 1000);
+  const x = Number.isFinite(Number(item.x)) ? Math.round(Number(item.x)) : previous?.x ?? 40 + index * 400;
+  const y = Number.isFinite(Number(item.y)) ? Math.round(Number(item.y)) : previous?.y ?? -160;
+  const width = Number.isFinite(Number(item.width))
+    ? Math.min(1200, Math.max(180, Math.round(Number(item.width))))
+    : previous?.width ?? 375;
+  const height = Number.isFinite(Number(item.height))
+    ? Math.min(900, Math.max(88, Math.round(Number(item.height))))
+    : previous?.height ?? 156;
+  const color =
+    typeof item.color === 'string' && VALID_NOTE_COLORS.has(item.color as DesignBoardNoteColor)
+      ? (item.color as DesignBoardNoteColor)
+      : previous?.color ?? 'neutral';
+  const linkedFrameId =
+    item.linkedFrameId === null || item.linkedFrameId === ''
+      ? undefined
+      : typeof item.linkedFrameId === 'string' && item.linkedFrameId.trim()
+        ? item.linkedFrameId.trim().slice(0, 64)
+        : previous?.linkedFrameId;
+
+  return {
+    id,
+    title,
+    ...(definition ? { definition } : {}),
+    ...(approach ? { approach } : {}),
+    ...(tradeoff ? { tradeoff } : {}),
+    ...(text ? { text } : {}),
+    x: Math.max(-8000, Math.min(16000, x)),
+    y: Math.max(-8000, Math.min(16000, y)),
+    width,
+    height,
+    color,
+    ...(linkedFrameId ? { linkedFrameId } : {}),
+  };
+}
+
+function sanitizeEdges(raw: unknown, fallback?: DesignBoardEdge[]): DesignBoardEdge[] | undefined {
+  if (raw === undefined) return fallback ? structuredClone(fallback) : undefined;
+  if (raw === null) return undefined;
+  if (!Array.isArray(raw)) {
+    rejectPlanning(400, 'invalid_board_edges', '画板连线列表格式无效');
+  }
+  if (raw.length > MAX_BOARD_EDGES) {
+    rejectPlanning(422, 'board_too_many_edges', `单张画板最多支持 ${MAX_BOARD_EDGES} 条流程连线`);
+  }
+  const out: DesignBoardEdge[] = [];
+  raw.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const obj = item as Record<string, unknown>;
+    const fromNode = typeof obj.fromNode === 'string' ? obj.fromNode.trim().slice(0, 64) : '';
+    const toNode = typeof obj.toNode === 'string' ? obj.toNode.trim().slice(0, 64) : '';
+    if (!fromNode || !toNode || fromNode === toNode) return;
+    const id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64)
+        : `edge-${idx + 1}-${fromNode.slice(0, 12)}-${toNode.slice(0, 12)}`;
+    const label =
+      typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 64) : undefined;
+    out.push({ id, fromNode, toNode, ...(label ? { label } : {}) });
+  });
+  return out.length ? out : undefined;
 }
 
 function summarizeBoardForLibrary(board: DesignBoardEntry): DesignBoardEntry {
   return {
     ...board,
+    ...(board.shares?.length
+      ? {
+          shares: board.shares.map(s => ({
+            id: s.id,
+            tokenHash: '',
+            tokenPrefix: s.tokenPrefix,
+            ...(s.label ? { label: s.label } : {}),
+            createdAt: s.createdAt,
+            expiresAt: s.expiresAt,
+            createdBy: s.createdBy,
+            ...(s.revokedAt ? { revokedAt: s.revokedAt } : {}),
+          })),
+        }
+      : {}),
     frames: board.frames.map(frame => {
       if (!frame.html) return { ...frame };
       const htmlBytes = Buffer.byteLength(frame.html, 'utf8');
@@ -210,6 +376,59 @@ function summarizeBoardForLibrary(board: DesignBoardEntry): DesignBoardEntry {
   };
 }
 
+function sanitizeBoardForClient(board: DesignBoardEntry): DesignBoardEntry {
+  const clone = structuredClone(board);
+  if (clone.shares) {
+    clone.shares = clone.shares.map(s => ({
+      ...s,
+      tokenHash: '',
+    }));
+  }
+  return clone;
+}
+
+function sanitizeBoardForPublicShare(board: DesignBoardEntry): DesignBoardEntry {
+  return {
+    id: board.id,
+    projectId: board.projectId,
+    title: board.title,
+    createdAt: board.createdAt,
+    updatedAt: board.updatedAt,
+    author: { id: 'shared', label: board.author.label },
+    defaultLayout: board.defaultLayout,
+    deviceHint: board.deviceHint,
+    ...(board.winnerFrameId ? { winnerFrameId: board.winnerFrameId } : {}),
+    ...(board.notes?.length ? { notes: structuredClone(board.notes) } : {}),
+    ...(board.edges?.length ? { edges: structuredClone(board.edges) } : {}),
+    frames: board.frames.map(f => ({
+      id: f.id,
+      code: f.code,
+      title: f.title,
+      file: f.file,
+      x: f.x,
+      y: f.y,
+      width: f.width,
+      height: f.height,
+      ...(f.template ? { template: f.template } : {}),
+      ...(f.html ? { html: f.html } : {}),
+      ...(f.votes?.length
+        ? { votes: f.votes.map((v, idx) => ({ actorId: `voter-${idx + 1}`, label: v.label, votedAt: v.votedAt })) }
+        : {}),
+      ...(f.comments?.length
+        ? {
+            comments: f.comments.map((c, idx) => ({
+              id: c.id,
+              actorId: `reviewer-${idx + 1}`,
+              label: c.label,
+              body: c.body,
+              createdAt: c.createdAt,
+            })),
+          }
+        : {}),
+    })),
+  };
+}
+
 function defaultStarterFrames(boardId: string): DesignBoardFrame[] {
   const prefix = boardId.toLowerCase();
   return [
@@ -219,7 +438,7 @@ function defaultStarterFrames(boardId: string): DesignBoardFrame[] {
       title: '方向一：基准主方案',
       file: 'direction-a.html',
       x: 32,
-      y: 24,
+      y: 204,
       width: 480,
       height: 400,
       template: 'cds-tree',
@@ -230,7 +449,7 @@ function defaultStarterFrames(boardId: string): DesignBoardFrame[] {
       title: '方向二：对照探索方案',
       file: 'direction-b.html',
       x: 540,
-      y: 24,
+      y: 204,
       width: 480,
       height: 400,
       template: 'cds-lanes',
@@ -242,6 +461,236 @@ function fingerprintPayload(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value ?? {})).digest('hex');
 }
 
+function hashShareToken(token: string): string {
+  return createHash('sha256').update(`cds-board-share:${token}`).digest('hex');
+}
+
+/**
+ * 纯 Node 无外部浏览器兜底：生成合法 2x 高分 PNG 二进制（带点阵/纯色背景、画框卡片与胜出高亮）
+ */
+function buildFallback2xBoardPng(board: DesignBoardEntry, background: 'dots' | 'solid'): Buffer {
+  const frames = board.frames.length ? board.frames : defaultStarterFrames(board.id);
+  const cardW = 190;
+  const cardH = 260;
+  const gap = 24;
+  const cols = Math.min(4, Math.max(1, frames.length));
+  const rows = Math.ceil(frames.length / cols);
+  const width = Math.min(1600, Math.max(520, 64 + cols * cardW + (cols - 1) * gap));
+  const height = Math.min(1200, Math.max(380, 96 + rows * cardH + (rows - 1) * gap));
+  const rgba = Buffer.alloc(width * height * 4);
+
+  const setPx = (x: number, y: number, r: number, g: number, b: number) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const i = (y * width + x) * 4;
+    rgba[i] = r;
+    rgba[i + 1] = g;
+    rgba[i + 2] = b;
+    rgba[i + 3] = 255;
+  };
+
+  const fillRect = (x0: number, y0: number, w: number, h: number, r: number, g: number, b: number) => {
+    const xe = Math.min(width, x0 + w);
+    const ye = Math.min(height, y0 + h);
+    for (let y = Math.max(0, y0); y < ye; y++) {
+      for (let x = Math.max(0, x0); x < xe; x++) {
+        setPx(x, y, r, g, b);
+      }
+    }
+  };
+
+  // Base surface + optional 2x dot grid
+  fillRect(0, 0, width, height, 238, 239, 243);
+  if (background === 'dots') {
+    for (let y = 16; y < height; y += 24) {
+      for (let x = 16; x < width; x += 24) {
+        fillRect(x, y, 2, 2, 198, 203, 214);
+      }
+    }
+  }
+
+  // Top floating header capsule
+  fillRect(32, 20, Math.min(width - 64, 340), 36, 255, 255, 255);
+  fillRect(38, 30, 64, 16, 124, 58, 237);
+
+  // Render each frame card
+  frames.forEach((frame, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const fx = 32 + col * (cardW + gap);
+    const fy = 74 + row * (cardH + gap);
+    const isWin = board.winnerFrameId === frame.id;
+    // Border
+    if (isWin) {
+      fillRect(fx - 3, fy - 3, cardW + 6, cardH + 6, 5, 150, 105);
+    } else {
+      fillRect(fx - 1, fy - 1, cardW + 2, cardH + 2, 203, 213, 225);
+    }
+    // Header bar
+    fillRect(fx, fy, cardW, 28, 255, 255, 255);
+    fillRect(fx + 8, fy + 7, 28, 14, 124, 58, 237);
+    // Artboard body
+    fillRect(fx, fy + 28, cardW, cardH - 28, 22, 25, 34);
+    fillRect(fx + 14, fy + 44, cardW - 28, 44, 38, 43, 58);
+    fillRect(fx + 14, fy + 100, Math.floor((cardW - 36) / 2), 68, 34, 40, 54);
+    fillRect(fx + 22 + Math.floor((cardW - 36) / 2), fy + 100, Math.floor((cardW - 36) / 2), 68, 34, 40, 54);
+    fillRect(fx + 14, fy + 182, cardW - 28, 32, isWin ? 16 : 124, isWin ? 185 : 58, isWin ? 129 : 237);
+  });
+
+  // Encode standard PNG chunks (IHDR + IDAT + IEND)
+  const stride = width * 4 + 1;
+  const rawScanlines = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    rawScanlines[y * stride] = 0; // filter type 0
+    rgba.copy(rawScanlines, y * stride + 1, y * width * 4, (y + 1) * width * 4);
+  }
+  const compressed = deflateSync(rawScanlines);
+
+  const makeChunk = (type: string, data: Buffer): Buffer => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, 4, 'ascii');
+    data.copy(out, 8);
+    const crc = crc32(out.subarray(4, 8 + data.length));
+    out.writeUInt32BE(crc, 8 + data.length);
+    return out;
+  };
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    makeChunk('IHDR', ihdr),
+    makeChunk('IDAT', compressed),
+    makeChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function escapePdfAscii(input: string): string {
+  return input
+    .replace(/[^\x20-\x7e]/g, '?')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
+
+/**
+ * 纯 Node 无外部浏览器兜底：生成合法多页 %PDF-1.4 评审讲义（一帧一页 A4 横向）
+ */
+function buildFallbackMultiPagePdf(board: DesignBoardEntry, frameSelector?: string): Buffer {
+  const selector = frameSelector?.trim().toLowerCase();
+  const filtered = selector
+    ? board.frames.filter(
+        f => f.id.toLowerCase() === selector || f.code.toLowerCase() === selector || f.file.toLowerCase() === selector,
+      )
+    : board.frames;
+  const frames = filtered.length ? filtered : board.frames;
+
+  // Object 1: Catalog, Object 2: Pages, Objects 3..: (Page, ContentStream) pairs, Last: Font
+  const objects: string[] = [];
+  const pageObjNums: number[] = [];
+  const fontObjNum = 3 + frames.length * 2;
+
+  objects.push('<< /Type /Catalog /Pages 2 0 R >>');
+  objects.push(''); // placeholder for Pages
+
+  frames.forEach((frame, idx) => {
+    const pageNum = 3 + idx * 2;
+    const contentNum = pageNum + 1;
+    pageObjNums.push(pageNum);
+    const isWin = board.winnerFrameId === frame.id;
+    const headerLine = escapePdfAscii(
+      `${board.id} | Frame ${idx + 1}/${frames.length}: ${frame.code} (${frame.file}) [${frame.width}x${frame.height}]${isWin ? ' [WINNER]' : ''}`,
+    );
+    const votesLine = escapePdfAscii(
+      `Votes: ${frame.votes?.length ?? 0} | Comments: ${frame.comments?.length ?? 0} | Updated: ${board.updatedAt}`,
+    );
+    const stream = [
+      '0.95 0.96 0.98 rg 24 24 794 547 re f',
+      isWin ? '0.02 0.59 0.41 RG 2 w 44 64 754 440 re S' : '0.48 0.23 0.93 RG 1.5 w 44 64 754 440 re S',
+      '0.09 0.11 0.16 rg 56 76 730 396 re f',
+      'BT /F1 14 Tf 0.1 0.12 0.18 rg 44 536 Td (' + headerLine + ') Tj ET',
+      'BT /F1 10 Tf 0.35 0.40 0.48 rg 44 516 Td (' + votesLine + ') Tj ET',
+    ].join('\n');
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 ${fontObjNum} 0 R >> >> /Contents ${contentNum} 0 R >>`,
+    );
+    objects.push(`<< /Length ${Buffer.byteLength(stream, 'ascii')} >>\nstream\n${stream}\nendstream`);
+  });
+
+  objects[1] = `<< /Type /Pages /Kids [${pageObjNums.map(n => `${n} 0 R`).join(' ')}] /Count ${pageObjNums.length} >>`;
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [0];
+  objects.forEach((body, idx) => {
+    offsets.push(Buffer.byteLength(pdf, 'ascii'));
+    pdf += `${idx + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xrefStart = Buffer.byteLength(pdf, 'ascii');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  return Buffer.from(pdf, 'ascii');
+}
+
+let sharedChromiumPromise: Promise<Browser | null> | null = null;
+
+async function renderWithOfflineChromium(
+  board: DesignBoardEntry,
+  options: { format: 'png' | 'pdf'; background: 'dots' | 'solid'; frameSelector?: string },
+): Promise<Buffer | null> {
+  try {
+    if (!sharedChromiumPromise) {
+      sharedChromiumPromise = import('playwright')
+        .then(pw => pw.chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] }))
+        .catch(() => null);
+    }
+    const browser = await sharedChromiumPromise;
+    if (!browser || !browser.isConnected()) {
+      sharedChromiumPromise = null;
+      return null;
+    }
+    const rendered = renderBoardReviewDocumentHtml(board, options);
+    const context = await browser.newContext({
+      viewport: { width: rendered.width, height: rendered.height },
+      deviceScaleFactor: options.format === 'png' ? 2 : 1,
+    });
+    try {
+      // Hard SSRF & external network block inside snapshot context
+      await context.route('**/*', route => route.abort());
+      const page = await context.newPage();
+      await page.setContent(rendered.html, { waitUntil: 'load', timeout: 8_000 });
+      await page.waitForTimeout(80);
+      if (options.format === 'pdf') {
+        const pdfBytes = await page.pdf({
+          format: 'A4',
+          landscape: true,
+          printBackground: true,
+        });
+        return Buffer.from(pdfBytes);
+      }
+      const pngBytes = await page.screenshot({
+        type: 'png',
+        fullPage: true,
+      });
+      return Buffer.from(pngBytes);
+    } finally {
+      await context.close().catch(() => {});
+    }
+  } catch {
+    return null;
+  }
+}
+
 export class DesignBoardService {
   private readonly cache = new Map<string, BoardProjectState>();
 
@@ -250,6 +699,24 @@ export class DesignBoardService {
     private readonly deps: {
       now?: () => Date;
       readDesigns?: (projectId: string, actor: DesignActor) => Promise<DesignEntry[]>;
+      knownProjects?: () => string[];
+      promoteBrief?: (
+        projectId: string,
+        actor: DesignActor,
+        input: {
+          requestId: string;
+          boardId: string;
+          frameCode: string;
+          designKey: string;
+          title: string;
+          requirements: string;
+          scope?: DesignScope;
+        },
+      ) => Promise<unknown>;
+      renderSnapshot?: (
+        board: DesignBoardEntry,
+        options: { format: 'png' | 'pdf'; background: 'dots' | 'solid'; frameSelector?: string },
+      ) => Promise<Buffer | null>;
     } = {},
   ) {}
 
@@ -285,7 +752,11 @@ export class DesignBoardService {
     actor: DesignActor,
     rawRequestId: unknown,
     payload: unknown,
-    apply: (state: BoardProjectState, now: string) => {
+    apply: (state: BoardProjectState, now: string) => Promise<{
+      result: DesignBoardReceiptResult;
+      board?: DesignBoardEntry;
+      deletedBoardId?: string;
+    }> | {
       result: DesignBoardReceiptResult;
       board?: DesignBoardEntry;
       deletedBoardId?: string;
@@ -309,13 +780,13 @@ export class DesignBoardService {
         return {
           projectId,
           reused: true,
-          ...(savedBoard ? { board: structuredClone(savedBoard) } : {}),
+          ...(savedBoard ? { board: sanitizeBoardForClient(savedBoard) } : {}),
           result: prior.result,
         };
       }
 
       const now = this.nowIso();
-      const next = apply(state, now);
+      const next = await apply(state, now);
       const commit: DesignBoardCommit = {
         projectId,
         revision: state.revision + 1,
@@ -328,7 +799,7 @@ export class DesignBoardService {
         return {
           projectId,
           reused: false,
-          ...(next.board ? { board: structuredClone(next.board) } : {}),
+          ...(next.board ? { board: sanitizeBoardForClient(next.board) } : {}),
           result: next.result,
         };
       }
@@ -345,7 +816,7 @@ export class DesignBoardService {
     const state = await this.load(projectId);
     const ordered = [...state.boards.values()]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
-      .map(board => (options?.summary ? summarizeBoardForLibrary(board) : structuredClone(board)));
+      .map(board => (options?.summary ? summarizeBoardForLibrary(board) : sanitizeBoardForClient(board)));
     const designs =
       options?.designs ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
     return attachBoardDesignReferences(ordered, designs);
@@ -364,7 +835,7 @@ export class DesignBoardService {
     if (!found) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
     const knownDesigns =
       designs ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
-    return attachBoardDesignReferences([structuredClone(found!)], knownDesigns)[0];
+    return attachBoardDesignReferences([sanitizeBoardForClient(found!)], knownDesigns)[0];
   }
 
   async create(
@@ -374,6 +845,18 @@ export class DesignBoardService {
   ): Promise<{ projectId: string; reused: boolean; board: DesignBoardEntry; result: DesignBoardReceiptResult }> {
     requireWrite(actor);
     const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    let zipParsed: Awaited<ReturnType<typeof parseBoardZipBytes>> | undefined;
+    if (typeof body.zipBase64 === 'string' && body.zipBase64.trim()) {
+      const zipBuf = Buffer.from(body.zipBase64.trim(), 'base64');
+      if (zipBuf.length > 4 * 1024 * 1024) {
+        rejectPlanning(413, 'board_zip_too_large', '导入的画板 ZIP 包不得超过 4 MiB');
+      }
+      zipParsed = await parseBoardZipBytes(new Uint8Array(zipBuf));
+      for (const f of zipParsed.frames) {
+        if (f.html) checkNoSecretInHtml(f.html);
+      }
+    }
+
     const receipt = await this.mutate(projectId, actor, body.requestId, body, (state, now) => {
       const requestedId = typeof body.id === 'string' && body.id.trim() ? normalizeBoardId(body.id) : undefined;
       if (requestedId && state.boards.has(requestedId)) {
@@ -381,9 +864,13 @@ export class DesignBoardService {
       }
       const id = requestedId ?? generateBoardId(state.boards);
 
-      let importedFrames: DesignBoardFrame[] | undefined;
-      let importedTitle: string | undefined;
-      if (typeof body.dcHtml === 'string' && body.dcHtml.trim()) {
+      let importedFrames: DesignBoardFrame[] | undefined = zipParsed?.frames;
+      let importedTitle: string | undefined = zipParsed?.title;
+      let importedNotes: DesignBoardNote[] | undefined = zipParsed?.notes;
+      let importedEdges: DesignBoardEdge[] | undefined = zipParsed?.edges;
+      let importedWinnerId: string | undefined = zipParsed?.winnerFrameId;
+
+      if (!importedFrames && typeof body.dcHtml === 'string' && body.dcHtml.trim()) {
         checkNoSecretInHtml(body.dcHtml);
         const parsed = parsePortableDcHtml(
           body.dcHtml,
@@ -391,6 +878,9 @@ export class DesignBoardService {
         );
         importedFrames = parsed.frames;
         importedTitle = parsed.title;
+        importedNotes = parsed.notes;
+        importedEdges = parsed.edges;
+        importedWinnerId = parsed.winnerFrameId;
       }
 
       const title =
@@ -413,6 +903,17 @@ export class DesignBoardService {
         rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
       }
       let frames = rawFrames.map((item, idx) => sanitizeFrame(item, idx));
+
+      let notes: DesignBoardNote[] | undefined;
+      const rawNotes = Array.isArray(body.notes) ? body.notes : importedNotes;
+      if (rawNotes) {
+        if (rawNotes.length > MAX_BOARD_NOTES) {
+          rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+        }
+        notes = rawNotes.map((n, idx) => sanitizeNote(n, idx));
+      }
+      let edges = sanitizeEdges(body.edges !== undefined ? body.edges : importedEdges);
+
       if (body.canvas && typeof body.canvas === 'object') {
         const tempBoard: DesignBoardEntry = {
           id,
@@ -423,13 +924,28 @@ export class DesignBoardService {
           author: { id: actor.id, label: actor.label },
           defaultLayout,
           deviceHint: '',
+          ...(notes ? { notes } : {}),
+          ...(edges ? { edges } : {}),
           frames,
         };
-        frames = applyJsonCanvasDocument(tempBoard, body.canvas as Partial<JsonCanvasDocument>).frames;
+        const applied = applyJsonCanvasDocument(tempBoard, body.canvas as Partial<JsonCanvasDocument>);
+        frames = applied.frames;
+        notes = applied.notes;
+        edges = applied.edges;
+        if (applied.winnerFrameId) importedWinnerId = applied.winnerFrameId;
       }
       if (body.arrangeLayout === true) {
-        frames = arrangeBoardFrames(frames, defaultLayout);
+        const hasLinked = Boolean(notes?.some(n => n.linkedFrameId));
+        frames = arrangeBoardFrames(frames, defaultLayout, hasLinked);
+        notes = alignNotesToFrames(frames, notes);
       }
+
+      const winnerCandidate =
+        typeof body.winnerFrameId === 'string' && body.winnerFrameId.trim()
+          ? body.winnerFrameId.trim()
+          : importedWinnerId;
+      const winnerFrameId =
+        winnerCandidate && frames.some(f => f.id === winnerCandidate) ? winnerCandidate : undefined;
 
       const deviceHint =
         typeof body.deviceHint === 'string' && body.deviceHint.trim()
@@ -452,6 +968,9 @@ export class DesignBoardService {
         defaultLayout,
         deviceHint,
         ...(referencedByDesignId ? { referencedByDesignId } : {}),
+        ...(winnerFrameId ? { winnerFrameId } : {}),
+        ...(notes?.length ? { notes } : {}),
+        ...(edges?.length ? { edges } : {}),
         frames,
       };
       return {
@@ -477,6 +996,7 @@ export class DesignBoardService {
       const current = existing!;
       const byId = new Map(current.frames.map(f => [f.id, f]));
       const byCode = new Map(current.frames.map(f => [f.code.toLowerCase(), f]));
+      const notesById = new Map((current.notes ?? []).map(n => [n.id, n]));
 
       const title =
         typeof body.title === 'string' && body.title.trim()
@@ -510,8 +1030,41 @@ export class DesignBoardService {
         });
       }
 
+      let notes = current.notes;
+      if (body.notes === null) {
+        notes = undefined;
+      } else if (Array.isArray(body.notes)) {
+        if (body.notes.length > MAX_BOARD_NOTES) {
+          rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+        }
+        notes = body.notes.map((raw, idx) => {
+          const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+          const prev = typeof obj.id === 'string' ? notesById.get(obj.id) : undefined;
+          return sanitizeNote(raw, idx, prev);
+        });
+      }
+
+      let edges = sanitizeEdges(body.edges, current.edges);
+      let winnerFrameId =
+        body.winnerFrameId === null || body.winnerFrameId === ''
+          ? undefined
+          : typeof body.winnerFrameId === 'string'
+            ? body.winnerFrameId.trim()
+            : current.winnerFrameId;
+
       if (body.canvas && typeof body.canvas === 'object') {
-        frames = applyJsonCanvasDocument({ ...current, frames }, body.canvas as Partial<JsonCanvasDocument>).frames;
+        const applied = applyJsonCanvasDocument(
+          { ...current, frames, notes, edges },
+          body.canvas as Partial<JsonCanvasDocument>,
+        );
+        frames = applied.frames;
+        notes = applied.notes;
+        edges = applied.edges;
+        if (applied.winnerFrameId) winnerFrameId = applied.winnerFrameId;
+      }
+
+      if (winnerFrameId && !frames.some(f => f.id === winnerFrameId)) {
+        winnerFrameId = undefined;
       }
 
       const deviceHint =
@@ -534,6 +1087,9 @@ export class DesignBoardService {
         defaultLayout,
         deviceHint,
         ...(referencedByDesignId ? { referencedByDesignId } : { referencedByDesignId: undefined }),
+        ...(winnerFrameId ? { winnerFrameId } : { winnerFrameId: undefined }),
+        ...(notes?.length ? { notes } : { notes: undefined }),
+        ...(edges?.length ? { edges } : { edges: undefined }),
         frames,
       };
       return {
@@ -554,22 +1110,42 @@ export class DesignBoardService {
     const boardId = normalizeBoardId(rawBoardId);
     const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
 
+    let zipParsed: Awaited<ReturnType<typeof parseBoardZipBytes>> | undefined;
+    if (typeof body.zipBase64 === 'string' && body.zipBase64.trim()) {
+      const zipBuf = Buffer.from(body.zipBase64.trim(), 'base64');
+      if (zipBuf.length > 4 * 1024 * 1024) {
+        rejectPlanning(413, 'board_zip_too_large', '导入的画板 ZIP 包不得超过 4 MiB');
+      }
+      zipParsed = await parseBoardZipBytes(new Uint8Array(zipBuf));
+      for (const f of zipParsed.frames) {
+        if (f.html) checkNoSecretInHtml(f.html);
+      }
+    }
+
     const receipt = await this.mutate(projectId, actor, body.requestId, { boardId, op: 'frame', ...body }, (state, now) => {
       const existing = state.boards.get(boardId);
       if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
       const current = existing!;
-      const nextFrames = current.frames.map(f => ({ ...f }));
+      const nextFrames = current.frames.map(f => structuredClone(f));
+      let nextNotes = (current.notes ?? []).map(n => structuredClone(n));
+      let nextEdges = (current.edges ?? []).map(e => structuredClone(e));
 
-      // Multi-artboard .dc.html import or single HTML file import
-      if (typeof body.dcHtml === 'string' && body.dcHtml.trim()) {
-        checkNoSecretInHtml(body.dcHtml);
-        const parsed = parsePortableDcHtml(
-          body.dcHtml,
-          typeof body.file === 'string' ? body.file : 'imported.dc.html',
-          nextFrames.length,
-        );
+      const parsedBundle =
+        zipParsed ??
+        (typeof body.dcHtml === 'string' && body.dcHtml.trim()
+          ? (() => {
+              checkNoSecretInHtml(body.dcHtml);
+              return parsePortableDcHtml(
+                body.dcHtml,
+                typeof body.file === 'string' ? body.file : 'imported.dc.html',
+                nextFrames.length,
+              );
+            })()
+          : undefined);
+
+      if (parsedBundle) {
         let lastFrameId = nextFrames.at(-1)?.id;
-        for (const incoming of parsed.frames) {
+        for (const incoming of parsedBundle.frames) {
           const hitIndex = nextFrames.findIndex(
             f => f.id === incoming.id || f.code.toLowerCase() === incoming.code.toLowerCase(),
           );
@@ -593,10 +1169,22 @@ export class DesignBoardService {
             lastFrameId = positioned.id;
           }
         }
+        if (parsedBundle.notes?.length) {
+          for (const incomingNote of parsedBundle.notes) {
+            const idx = nextNotes.findIndex(n => n.id === incomingNote.id);
+            if (idx >= 0) nextNotes[idx] = sanitizeNote(incomingNote, idx, nextNotes[idx]);
+            else if (nextNotes.length < MAX_BOARD_NOTES) nextNotes.push(sanitizeNote(incomingNote, nextNotes.length));
+          }
+        }
+        if (parsedBundle.edges?.length) {
+          nextEdges = sanitizeEdges([...nextEdges, ...parsedBundle.edges]) ?? [];
+        }
         const updated: DesignBoardEntry = {
           ...current,
           updatedAt: now,
           deviceHint: summarizeBoardDeviceHint(nextFrames),
+          ...(nextNotes.length ? { notes: nextNotes } : {}),
+          ...(nextEdges.length ? { edges: nextEdges } : {}),
           frames: nextFrames,
         };
         return {
@@ -610,11 +1198,10 @@ export class DesignBoardService {
       const hitIndex = nextFrames.findIndex(
         f => (idKey && f.id === idKey) || (codeKey && f.code.toLowerCase() === codeKey),
       );
-      let frameId: string;
+      let targetFrame: DesignBoardFrame;
       if (hitIndex >= 0) {
-        const merged = sanitizeFrame({ ...nextFrames[hitIndex], ...body }, hitIndex, nextFrames[hitIndex]);
-        nextFrames[hitIndex] = merged;
-        frameId = merged.id;
+        targetFrame = sanitizeFrame({ ...nextFrames[hitIndex], ...body }, hitIndex, nextFrames[hitIndex]);
+        nextFrames[hitIndex] = targetFrame;
       } else {
         if (nextFrames.length >= MAX_BOARD_FRAMES) {
           rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
@@ -622,32 +1209,382 @@ export class DesignBoardService {
         const maxX = nextFrames.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
         const defaultWidth = current.frames[0]?.width ?? 375;
         const defaultHeight = current.frames[0]?.height ?? 520;
-        const added = sanitizeFrame(
+        targetFrame = sanitizeFrame(
           {
             width: defaultWidth,
             height: defaultHeight,
             ...body,
-            x: body.x !== undefined ? body.x : nextFrames.length ? maxX + 24 : 32,
-            y: body.y !== undefined ? body.y : nextFrames[0]?.y ?? 24,
+            x: body.x !== undefined ? body.x : nextFrames.length ? maxX + 28 : 40,
+            y: body.y !== undefined ? body.y : nextFrames[0]?.y ?? (body.note ? 204 : 28),
           },
           nextFrames.length,
         );
-        nextFrames.push(added);
-        frameId = added.id;
+        nextFrames.push(targetFrame);
+      }
+
+      // Optional Claude-Design-style companion sticky note positioned right above the frame
+      if (body.note && typeof body.note === 'object') {
+        const noteObj = body.note as Record<string, unknown>;
+        const existingNoteIdx = nextNotes.findIndex(n => n.linkedFrameId === targetFrame.id);
+        const noteHeight = Number.isFinite(Number(noteObj.height)) ? Math.round(Number(noteObj.height)) : 156;
+        const rawNote = {
+          ...noteObj,
+          title:
+            typeof noteObj.title === 'string' && noteObj.title.trim()
+              ? noteObj.title
+              : `${targetFrame.code} · ${targetFrame.title}`,
+          x: targetFrame.x,
+          y: targetFrame.y - noteHeight - 16,
+          width: targetFrame.width,
+          height: noteHeight,
+          linkedFrameId: targetFrame.id,
+        };
+        if (existingNoteIdx >= 0) {
+          nextNotes[existingNoteIdx] = sanitizeNote(rawNote, existingNoteIdx, nextNotes[existingNoteIdx]);
+        } else if (nextNotes.length < MAX_BOARD_NOTES) {
+          nextNotes.push(sanitizeNote(rawNote, nextNotes.length));
+        }
+      }
+
+      if (typeof body.connectFrom === 'string' && body.connectFrom.trim()) {
+        const fromSel = body.connectFrom.trim().toLowerCase();
+        const sourceFrame = nextFrames.find(
+          f => f.id.toLowerCase() === fromSel || f.code.toLowerCase() === fromSel,
+        );
+        if (sourceFrame && sourceFrame.id !== targetFrame.id) {
+          const exists = nextEdges.some(
+            e => e.fromNode === sourceFrame.id && e.toNode === targetFrame.id,
+          );
+          if (!exists && nextEdges.length < MAX_BOARD_EDGES) {
+            nextEdges.push({
+              id: `edge-${sourceFrame.code}-${targetFrame.code}`.replace(/[^a-zA-Z0-9_-]/g, '-'),
+              fromNode: sourceFrame.id,
+              toNode: targetFrame.id,
+              ...(typeof body.edgeLabel === 'string' && body.edgeLabel.trim()
+                ? { label: body.edgeLabel.trim().slice(0, 48) }
+                : {}),
+            });
+          }
+        }
       }
 
       const updated: DesignBoardEntry = {
         ...current,
         updatedAt: now,
         deviceHint: summarizeBoardDeviceHint(nextFrames),
+        ...(nextNotes.length ? { notes: nextNotes } : {}),
+        ...(nextEdges.length ? { edges: nextEdges } : {}),
         frames: nextFrames,
       };
       return {
-        result: { type: 'board.frame.upsert', boardId, frameId, frameCount: nextFrames.length },
+        result: { type: 'board.frame.upsert', boardId, frameId: targetFrame.id, frameCount: nextFrames.length },
         board: updated,
       };
     });
     return { ...receipt, board: receipt.board! };
+  }
+
+  async decideFrame(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    rawFrameSelector: unknown,
+    input: unknown,
+  ): Promise<{
+    projectId: string;
+    reused: boolean;
+    board: DesignBoardEntry;
+    result: DesignBoardReceiptResult;
+  }> {
+    requireRead(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const selector =
+      typeof rawFrameSelector === 'string' && rawFrameSelector.trim()
+        ? rawFrameSelector.trim()
+        : rejectPlanning(400, 'invalid_board_frame', '请指定要投票或拍板的画框代号');
+    const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    const action = typeof body.action === 'string' ? body.action.trim() : 'vote';
+    if (!['vote', 'comment', 'select-winner', 'promote-requirement'].includes(action)) {
+      rejectPlanning(400, 'invalid_board_decision', '画框决策动作须为 vote、comment、select-winner 或 promote-requirement');
+    }
+    if (action === 'select-winner' || action === 'promote-requirement') {
+      requireWrite(actor);
+    }
+
+    const receipt = await this.mutate(
+      projectId,
+      actor,
+      body.requestId,
+      { op: 'decide', boardId, selector, ...body },
+      async (state, now) => {
+        const existing = state.boards.get(boardId);
+        if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+        const current = structuredClone(existing!);
+        const frame = current.frames.find(
+          f => f.id.toLowerCase() === selector.toLowerCase() || f.code.toLowerCase() === selector.toLowerCase(),
+        );
+        if (!frame) rejectPlanning(404, 'board_frame_not_found', `画板 ${boardId} 中未找到画框 ${selector}`);
+        const target = frame!;
+
+        if (action === 'vote') {
+          const votes = [...(target.votes ?? [])];
+          const existingIdx = votes.findIndex(v => v.actorId === actor.id);
+          if (existingIdx >= 0 && body.vote !== true) {
+            votes.splice(existingIdx, 1);
+          } else if (existingIdx < 0 && body.vote !== false) {
+            votes.push({ actorId: actor.id, label: actor.label, votedAt: now });
+          }
+          target.votes = votes.length ? votes : undefined;
+        }
+
+        if (typeof body.comment === 'string' && body.comment.trim()) {
+          const commentText = planningText(body.comment, '画框简评', 400);
+          checkNoSecretInHtml(commentText);
+          target.comments = [
+            ...(target.comments ?? []),
+            {
+              id: `BFC-${randomUUID().slice(0, 8)}`,
+              actorId: actor.id,
+              label: actor.label,
+              body: commentText,
+              createdAt: now,
+            },
+          ].slice(-60);
+        } else if (action === 'comment') {
+          rejectPlanning(400, 'invalid_board_comment', '请填写画框评审简评内容');
+        }
+
+        if (action === 'select-winner') {
+          current.winnerFrameId = body.winner === false ? undefined : target.id;
+        }
+
+        let designKey: string | undefined;
+        if (action === 'promote-requirement') {
+          current.winnerFrameId = target.id;
+          const cleanModule = current.scope?.moduleId || 'design-board';
+          const cleanSlug = `${current.id.toLowerCase()}-${target.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 48);
+          const rawKey =
+            typeof body.designKey === 'string' && body.designKey.trim()
+              ? body.designKey.trim().toLowerCase()
+              : `${cleanModule}/${cleanSlug}`;
+          designKey = rawKey;
+          const linkedNote = (current.notes ?? []).find(n => n.linkedFrameId === target.id);
+          const reqTitle =
+            typeof body.title === 'string' && body.title.trim()
+              ? planningText(body.title, '设计需求标题', 180)
+              : `${current.title} · 拍板方案 ${target.code}（${target.title}）`;
+          const reqBody = [
+            `由自由画板 ${current.id}（${current.title}）拍板选定画框 ${target.code} · ${target.title}（${target.width}×${target.height}，文件 ${target.file}）转入正式结构化设计稿需求。`,
+            `关联画板: ${current.id}`,
+            ...(linkedNote?.definition ? [`方案定义：${linkedNote.definition}`] : []),
+            ...(linkedNote?.approach ? [`实现做法：${linkedNote.approach}`] : []),
+            ...(linkedNote?.tradeoff ? [`已知取舍：${linkedNote.tradeoff}`] : []),
+            `智能体拉取胜出画框源码：cdscli design board pull ${current.id} --frame ${target.code}`,
+          ].join('\n');
+
+          if (this.deps.promoteBrief) {
+            await this.deps.promoteBrief(projectId, actor, {
+              requestId: `bpr-${boardId.toLowerCase()}-${randomUUID().slice(0, 12)}`,
+              boardId: current.id,
+              frameCode: target.code,
+              designKey,
+              title: reqTitle,
+              requirements: reqBody,
+              scope: current.scope,
+            });
+          }
+          current.promotedDesignKey = designKey;
+        }
+
+        current.updatedAt = now;
+        return {
+          result: {
+            type: `board.frame.${action}`,
+            boardId,
+            frameId: target.id,
+            frameCount: current.frames.length,
+            ...(designKey ? { designKey } : {}),
+          },
+          board: current,
+        };
+      },
+    );
+    return { ...receipt, board: receipt.board! };
+  }
+
+  async createShare(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    input: unknown,
+  ): Promise<{
+    projectId: string;
+    reused: boolean;
+    board: DesignBoardEntry;
+    share: DesignBoardShareRecord;
+    token?: string;
+    sharePath?: string;
+    apiPath?: string;
+    result: DesignBoardReceiptResult;
+  }> {
+    requireWrite(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    const rawHours = body.expiresInHours !== undefined ? Number(body.expiresInHours) : 168;
+    if (!Number.isFinite(rawHours) || rawHours < 1 || rawHours > 24 * 90) {
+      rejectPlanning(400, 'invalid_share_expiry', '免登录分享有效期须在 1 至 2160 小时（90 天）之间');
+    }
+    const expiresInHours = Math.round(rawHours);
+    const label =
+      typeof body.label === 'string' && body.label.trim()
+        ? planningText(body.label, '分享备注', 80)
+        : undefined;
+
+    let issuedToken: string | undefined;
+    let issuedShare: DesignBoardShareRecord | undefined;
+
+    const receipt = await this.mutate(
+      projectId,
+      actor,
+      body.requestId,
+      { op: 'share.create', boardId, expiresInHours, label },
+      (state, now) => {
+        const existing = state.boards.get(boardId);
+        if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+        const current = structuredClone(existing!);
+        const activeShares = (current.shares ?? []).filter(s => !s.revokedAt);
+        if (activeShares.length >= MAX_BOARD_SHARES) {
+          rejectPlanning(422, 'board_too_many_shares', `单张画板最多保留 ${MAX_BOARD_SHARES} 条有效分享链接`);
+        }
+
+        const token = randomBytes(16).toString('hex');
+        const shareId = `BSH-${randomBytes(4).toString('hex').toUpperCase()}`;
+        const expiresAt = new Date(new Date(now).getTime() + expiresInHours * 3600 * 1000).toISOString();
+        const record: DesignBoardShareRecord = {
+          id: shareId,
+          tokenHash: hashShareToken(token),
+          tokenPrefix: token.slice(0, 8),
+          ...(label ? { label } : {}),
+          createdAt: now,
+          expiresAt,
+          createdBy: { id: actor.id, label: actor.label },
+        };
+        issuedToken = token;
+        issuedShare = { ...record, tokenHash: '' };
+        current.shares = [...(current.shares ?? []), record];
+        current.updatedAt = now;
+        return {
+          result: { type: 'board.share.create', boardId, shareId },
+          board: current,
+        };
+      },
+    );
+
+    const safeBoard = receipt.board!;
+    const shareOut =
+      issuedShare ??
+      safeBoard.shares?.find(s => s.id === receipt.result.shareId) ?? {
+        id: receipt.result.shareId ?? 'BSH-REUSED',
+        tokenHash: '',
+        tokenPrefix: '',
+        createdAt: safeBoard.updatedAt,
+        expiresAt: safeBoard.updatedAt,
+        createdBy: { id: actor.id, label: actor.label },
+      };
+
+    return {
+      ...receipt,
+      board: safeBoard,
+      share: shareOut,
+      ...(issuedToken
+        ? {
+            token: issuedToken,
+            sharePath: `/b/${issuedToken}`,
+            apiPath: `/api/public/design-boards/${issuedToken}`,
+          }
+        : {}),
+    };
+  }
+
+  async revokeShare(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    rawShareId: unknown,
+    rawRequestId?: unknown,
+  ): Promise<{ projectId: string; reused: boolean; board: DesignBoardEntry; result: DesignBoardReceiptResult }> {
+    requireWrite(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const shareId =
+      typeof rawShareId === 'string' && /^BSH-[A-Z0-9_-]{4,32}$/i.test(rawShareId.trim())
+        ? rawShareId.trim().toUpperCase()
+        : rejectPlanning(400, 'invalid_share_id', '请提供有效的分享链接编号 BSH-XXXX');
+
+    const receipt = await this.mutate(
+      projectId,
+      actor,
+      rawRequestId,
+      { op: 'share.revoke', boardId, shareId },
+      (state, now) => {
+        const existing = state.boards.get(boardId);
+        if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+        const current = structuredClone(existing!);
+        const target = (current.shares ?? []).find(s => s.id.toUpperCase() === shareId);
+        if (!target) rejectPlanning(404, 'board_share_not_found', `未找到分享记录 ${shareId}`);
+        target!.revokedAt = target!.revokedAt ?? now;
+        current.updatedAt = now;
+        return {
+          result: { type: 'board.share.revoke', boardId, shareId },
+          board: current,
+        };
+      },
+    );
+    return { ...receipt, board: receipt.board! };
+  }
+
+  async resolvePublicShare(
+    rawToken: unknown,
+    extraProjectIds: readonly string[] = [],
+  ): Promise<{
+    projectId: string;
+    board: DesignBoardEntry;
+    share: { id: string; expiresAt: string; label?: string };
+  }> {
+    if (typeof rawToken !== 'string' || !/^[a-f0-9]{32}$/.test(rawToken.trim())) {
+      rejectPlanning(404, 'board_share_not_found', '未找到对应的公开自由画板分享链接');
+    }
+    const token = rawToken.trim();
+    const targetHash = hashShareToken(token);
+    const now = this.nowIso();
+
+    const candidateProjects = new Set<string>([
+      ...this.cache.keys(),
+      ...(this.deps.knownProjects?.() ?? []),
+      ...extraProjectIds,
+    ]);
+
+    for (const pid of candidateProjects) {
+      const state = await this.load(pid);
+      for (const board of state.boards.values()) {
+        const hit = (board.shares ?? []).find(s => s.tokenHash === targetHash);
+        if (!hit) continue;
+        if (hit.revokedAt || hit.expiresAt <= now) {
+          rejectPlanning(410, 'board_share_expired', '此画板分享链接已过期或已被创建者吊销');
+        }
+        return {
+          projectId: pid,
+          board: sanitizeBoardForPublicShare(board),
+          share: {
+            id: hit.id,
+            expiresAt: hit.expiresAt,
+            ...(hit.label ? { label: hit.label } : {}),
+          },
+        };
+      }
+    }
+    return rejectPlanning(404, 'board_share_not_found', '未找到对应的公开自由画板分享链接');
   }
 
   async remove(
@@ -676,10 +1613,25 @@ export class DesignBoardService {
     projectId: string,
     actor: DesignActor,
     rawBoardId: unknown,
-    format: 'dc-html' | 'canvas' | 'tokens' = 'dc-html',
+    format: DesignBoardExportFormat = 'dc-html',
     frameSelector?: string,
-  ): Promise<{ filename: string; mime: string; content: string }> {
+    options?: { background?: 'dots' | 'solid' },
+  ): Promise<{ filename: string; mime: string; content?: string; bytes?: Buffer; base64?: string }> {
     const board = await this.get(projectId, actor, rawBoardId);
+    const selector = frameSelector?.trim();
+    let targetFrame: DesignBoardFrame | undefined;
+    if (selector) {
+      targetFrame = board.frames.find(
+        f =>
+          f.id.toLowerCase() === selector.toLowerCase() ||
+          f.code.toLowerCase() === selector.toLowerCase() ||
+          f.file.toLowerCase() === selector.toLowerCase(),
+      );
+      if (!targetFrame) {
+        rejectPlanning(404, 'board_frame_not_found', `画板 ${board.id} 中未找到画框 ${selector}`);
+      }
+    }
+
     if (format === 'canvas') {
       return {
         filename: `${board.id}.canvas`,
@@ -694,21 +1646,52 @@ export class DesignBoardService {
         content: JSON.stringify(buildW3cDesignTokensJson(board), null, 2) + '\n',
       };
     }
-    const selector = frameSelector?.trim();
-    if (selector) {
-      const target = board.frames.find(
-        f =>
-          f.id.toLowerCase() === selector.toLowerCase() ||
-          f.code.toLowerCase() === selector.toLowerCase() ||
-          f.file.toLowerCase() === selector.toLowerCase(),
-      );
-      if (!target) {
-        rejectPlanning(404, 'board_frame_not_found', `画板 ${board.id} 中未找到画框 ${selector}`);
-      }
+    if (format === 'zip') {
+      const scopedBoard = targetFrame ? { ...board, frames: [targetFrame] } : board;
+      const zipBytes = Buffer.from(buildBoardZipBytes(scopedBoard));
+      const suffix = targetFrame ? `-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}` : '';
       return {
-        filename: `${board.id}-${target!.code.replace(/[^a-zA-Z0-9_-]/g, '') || target!.id}.html`,
+        filename: `${board.id}${suffix}.zip`,
+        mime: 'application/zip',
+        bytes: zipBytes,
+        base64: zipBytes.toString('base64'),
+      };
+    }
+    if (format === 'png') {
+      const bg = options?.background === 'solid' ? 'solid' : 'dots';
+      const scopedBoard = targetFrame ? { ...board, frames: [targetFrame] } : board;
+      const renderer = this.deps.renderSnapshot ?? renderWithOfflineChromium;
+      const pngBytes =
+        (await renderer(scopedBoard, { format: 'png', background: bg, frameSelector: selector })) ??
+        buildFallback2xBoardPng(scopedBoard, bg);
+      const suffix = targetFrame ? `-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}` : '';
+      return {
+        filename: `${board.id}${suffix}-2x.png`,
+        mime: 'image/png',
+        bytes: pngBytes,
+        base64: pngBytes.toString('base64'),
+      };
+    }
+    if (format === 'pdf') {
+      const scopedBoard = targetFrame ? { ...board, frames: [targetFrame] } : board;
+      const renderer = this.deps.renderSnapshot ?? renderWithOfflineChromium;
+      const pdfBytes =
+        (await renderer(scopedBoard, { format: 'pdf', background: 'solid', frameSelector: selector })) ??
+        buildFallbackMultiPagePdf(scopedBoard, selector);
+      const suffix = targetFrame ? `-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}` : '';
+      return {
+        filename: `${board.id}${suffix}-review.pdf`,
+        mime: 'application/pdf',
+        bytes: pdfBytes,
+        base64: pdfBytes.toString('base64'),
+      };
+    }
+
+    if (targetFrame) {
+      return {
+        filename: `${board.id}-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}.html`,
         mime: 'text/html; charset=utf-8',
-        content: toPortableDcHtml(board, { singleFrameSelector: target!.id }),
+        content: toPortableDcHtml(board, { singleFrameSelector: targetFrame.id }),
       };
     }
     return {

@@ -1,1 +1,1 @@
-| feat | cds | 设计主页新增类 Figma 与 FigJam 同库混排及兼容便携 .dc.html、JSON Canvas 1.0、W3C DTCG 令牌与全窗口沉浸 Present 舞台的 2D 多 HTML 沙箱自由画板，同步升级 FW-CDS-UI V5（R-12 沙箱画框与悬浮胶囊契约）并补齐 cdscli design board 系列子命令 |
+| feat | cds | 设计主页新增类 Figma 与 FigJam 同库混排及 2D 多 HTML 沙箱自由画板，完整支持便携 .dc.html、标准多文件 .zip、JSON Canvas 1.0 便签与流程连线、W3C DTCG 令牌、2x PNG 与多页 PDF 真导出、画框投票拍板一键转正式设计需求、可吊销免登录签名分享（/b/:token）、标准 MCP Server（2025-03-26）及触控板框选小地图交互 |

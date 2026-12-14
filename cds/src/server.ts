@@ -76,9 +76,10 @@ import { planningDecisionHref, planningPreviewDecisionSubject } from './shared/e
 import type { PlanningPullRequestPreview } from './shared/engineering-planning.js';
 import { hasActiveGrant } from './services/identity.js';
 
-import { rejectPlanning } from './services/engineering-planning-input.js';
+import { PlanningError, rejectPlanning } from './services/engineering-planning-input.js';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from './routes/design-workspace.js';
 import { DesignBoardService, type DesignBoardCommit } from './services/design-board.js';
+import { toPortableDcHtml } from './shared/design-board.js';
 import { DesignWorkspaceService, type DesignWorkspaceCommit } from './services/design-workspace.js';
 import { createDesignFrameworkBrowser, createDesignReferenceBrowser } from './services/design-framework-browser.js';
 import { createDesignAcceptanceContainer, createDesignCoverContainer, createDesignHandoffContainer, createDesignReferenceContainer } from './services/design-cover-container.js';
@@ -1473,7 +1474,12 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^PUT \/projects\/[^/]+\/design\/boards\/[^/]+$/, '更新自由画板'],
     [/^DELETE \/projects\/[^/]+\/design\/boards\/[^/]+$/, '删除自由画板'],
     [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/frames$/, '写入画板画面'],
+    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/frames\/[^/]+\/decide$/, '拍板画板方案'],
+    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/shares$/, '创建画板分享'],
+    [/^DELETE \/projects\/[^/]+\/design\/boards\/[^/]+\/shares\/[^/]+$/, '吊销画板分享'],
     [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+\/export$/, '导出自由画板'],
+    [/^POST \/projects\/[^/]+\/design\/boards-mcp$/, '调用画板 MCP'],
+    [/^GET \/public\/design-boards\/[^/]+$/, '访问公开画板'],
     [/^GET \/projects\/[^/]+\/planning\/changes$/, '读取配置变更'],
     [/^GET \/projects\/[^/]+\/planning\/preview\/[^/]+$/, '核对预览访问'],
     [/^GET \/auth\/preview\/access$/, '查看分支预览访问状态'],
@@ -1958,6 +1964,8 @@ function isPublicAccessRequestRoute(method: string, path: string): boolean {
   // 载荷由 public-status-board 白名单构造。只放行读取，不放行开关。
   // 与 middleware/github-auth.ts 的 PUBLIC_PATHS 保持同步。
   if (method === 'GET' && /^\/api\/public\/status\/[a-f0-9]{32}$/.test(path)) return true;
+  if (method === 'GET' && /^\/api\/public\/design-boards\/[a-f0-9]{32}$/.test(path)) return true;
+  if (method === 'GET' && /^\/b\/[a-f0-9]{32}$/.test(path)) return true;
   // CDS 自检（2026-09-16）：CDS 用监控自发现协议监控自己，探测器从本机回环打这条。
   // 出参只有数字与结论，不含地址、凭据、持有者身份。与 github-auth.ts PUBLIC_PATHS 保持同步。
   if (method === 'GET' && path === '/api/self-check') return true;
@@ -3721,8 +3729,9 @@ export function createServer(deps: ServerDeps): express.Express {
       if (req.method === 'POST' && req.path === '/api/github/webhook') return next();
       // E6 验收报告匿名分享：`/r/:token` 由 token 自鉴权（不可枚举随机串），公开只读。
       if (req.method === 'GET' && /^\/r\/[^/]+$/.test(req.path)) return next();
-      // 公开状态页 `/s/:token`：同款 token 自鉴权，公开只读的 SPA 入口。
+      // 公开状态页 `/s/:token` 与自由画板免登录只读分享 `/b/:token`：token 自鉴权，公开只读。
       if (req.method === 'GET' && /^\/s\/[a-f0-9]{32}$/.test(req.path)) return next();
+      if (req.method === 'GET' && /^\/b\/[a-f0-9]{32}$/.test(req.path)) return next();
       // 验收报告图片资源：name 为内容寻址 sha256+扩展名（不可枚举），公开只读，
       // 供跨源（如 MAP 知识库）渲染报告时直接加载正文里的截图。
       if (req.method === 'GET' && req.path.startsWith('/api/reports/assets/')) return next();
@@ -6196,6 +6205,8 @@ export function createServer(deps: ServerDeps): express.Express {
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-boards'));
   const designBoards = new DesignBoardService(designBoardStore, {
     readDesigns: (projectId, actor) => designWorkspace.designEntries(projectId, actor),
+    knownProjects: () => deps.stateService.getProjects().map(project => project.id),
+    promoteBrief: (projectId, actor, input) => designWorkspace.promoteBoardFrameBrief(projectId, actor, input),
   });
   const installedWebDist = path.join(deps.config.repoRoot, 'cds', 'web', 'dist');
   const isolatedDesignBrowser = !isPreviewInstance() && clusterIdentity.getConfig()?.role !== 'member'
@@ -6350,6 +6361,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createDesignWorkspaceRouter({
     service: designWorkspace,
     boards: designBoards,
+    knownProjects: () => deps.stateService.getProjects().map(project => project.id),
     resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
     mapShareHandoff: () => designShareHandoff,
     reviewCandidates: async projectId => (await projectMemberDirectory(projectId))
@@ -6365,6 +6377,41 @@ export function createServer(deps: ServerDeps): express.Express {
         feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true } : null;
     },
   }));
+  // 免登录只读签名分享与飞书/外部文档嵌入入口 `/b/:token`（不携带管理台会话，允许跨源 iframe 嵌入）
+  app.get('/b/:token', async (req, res) => {
+    res.set({
+      'Cache-Control': 'private, no-store, no-transform',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors *",
+    });
+    try {
+      const resolved = await designBoards.resolvePublicShare(
+        req.params.token,
+        deps.stateService.getProjects().map(project => project.id),
+      );
+      const frame = typeof req.query.frame === 'string' && req.query.frame.trim() ? req.query.frame.trim() : undefined;
+      res
+        .status(200)
+        .type('text/html; charset=utf-8')
+        .send(
+          toPortableDcHtml(resolved.board, {
+            readOnlyShare: true,
+            expiresAt: resolved.share.expiresAt,
+            ...(frame ? { singleFrameSelector: frame } : {}),
+          }),
+        );
+    } catch (error) {
+      const status = error instanceof PlanningError ? error.status : 404;
+      const msg = error instanceof PlanningError ? error.message : '未找到对应的公开自由画板分享链接';
+      res
+        .status(status)
+        .type('text/html; charset=utf-8')
+        .send(
+          `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><title>分享链接不可用</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#f4f5f8;color:#0f172a;font-family:Inter,system-ui,sans-serif;"><div style="padding:24px 28px;border-radius:16px;background:#fff;border:1px solid rgba(15,23,42,0.12);max-width:440px;text-align:center;"><h1 style="font-size:16px;margin:0 0 8px;">画板分享链接不可用</h1><p style="font-size:13px;color:#475569;margin:0;">${msg.replace(/[<>&"]/g, '')}</p></div></body></html>`,
+        );
+    }
+  });
   app.get('/api/auth/design/notices', async (req, res) => {
     res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' });
     res.locals.cdsSkipHttpLog = true;

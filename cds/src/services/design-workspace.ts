@@ -2391,6 +2391,60 @@ export class DesignWorkspaceService {
     return issueDesignShareHandoff(config, binding, projectId, id, preparation, designDigest(prototype.bytes));
   }
 
+  async promoteBoardFrameBrief(
+    projectId: string,
+    actor: DesignActor,
+    input: {
+      requestId: string;
+      boardId: string;
+      frameCode: string;
+      designKey: string;
+      title: string;
+      requirements: string;
+      scope?: DesignScope;
+    },
+  ): Promise<Receipt> {
+    const requestId = designId(input.requestId, '请求编号');
+    const designKey = designIntakeKey(input.designKey);
+    const boardId = designId(input.boardId, '画板编号');
+    const frameCode = planningText(input.frameCode, '画框代号', 32);
+    const title = planningText(input.title, '设计需求标题', 180);
+    const requirements = planningText(input.requirements, '设计需求说明', 8_000);
+    return this.mutate(projectId, actor, requestId, { op: 'board.promoteBrief', ...input }, ({ state, now }) => {
+      const prior = state.requirements.get(designKey);
+      const nextVersion = (prior?.planVersion ?? 0) + 1;
+      let validScope: DesignScope | undefined = input.scope ?? prior?.scope;
+      if (validScope && state.systems.size > 0) {
+        const sys = state.systems.get(validScope.systemId);
+        if (!sys || !sys.modules.some(m => m.id === validScope!.moduleId)) {
+          validScope = undefined;
+        }
+      }
+      const value: DesignRequirement = {
+        designKey,
+        planId: boardId,
+        planVersion: nextVersion,
+        proposalId: `BPR-${boardId}-${frameCode.replace(/[^A-Za-z0-9_-]/g, '') || 'WIN'}`,
+        title,
+        requirements,
+        sharedAt: now,
+        owner: prior?.owner ?? identity(actor),
+        ...(prior?.assignee ? { assignee: prior.assignee } : {}),
+        ...(prior?.replies ? { replies: prior.replies } : {}),
+        ...(validScope ? { scope: validScope } : {}),
+      };
+      return {
+        result: {
+          type: 'brief.promote_from_board',
+          designKey,
+          planId: boardId,
+          version: nextVersion,
+        },
+        changes: { brief: { designKey, value } },
+      };
+    });
+  }
+
   private comment(type: string, input: Record<string, unknown>, { actor, now }: Context, entry: DesignEntry): Update {
     let comment: DesignComment;
     if (type === 'comment.create') {
