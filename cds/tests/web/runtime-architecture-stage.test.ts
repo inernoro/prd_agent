@@ -759,6 +759,7 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
         { from: `service:${longId}`, to: 'service:sub-peer', envKeys: ['PEER_URL'], dependsOn: false },
         { from: 'service:worker-a', to: `service:${longId}`, envKeys: ['CB_URL'], dependsOn: false },
         { from: `service:${longId}`, to: 'infra:long-db', envKeys: ['MONGODB_URI'], dependsOn: true },
+        { from: `service:${longId}`, to: 'infra:long-pg', envKeys: ['PG_URI'], dependsOn: true },
       ],
       layers: [profiles],
       sites: [
@@ -786,6 +787,12 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
         id: 'long-db',
         name: '超大企业级多租户核心交易文档数据库主实例集群 MongoDB 8.0 Enterprise',
         dockerImage: 'mongo:8.0',
+        status: 'running',
+      },
+      {
+        id: 'long-pg',
+        name: '超大企业级跨区域订单审计关系型数据库集群 PostgreSQL 16 HA',
+        dockerImage: 'postgres:16',
         status: 'running',
       },
     ];
@@ -854,6 +861,25 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(lastIsoSeg.x2).toBe(narrowLayout.dataFrame.isoZoneRect.cx);
     expect(lastIsoSeg.y2).toBe(narrowLayout.dataFrame.isoHeaderRect.y - 2);
     assertNoCardOverlapsAndNoBusCrossings(narrowLayout);
+
+    // 3. 多副本胶囊（x3 + 三按钮操作区）与双长名称数据库在横排窄隔离区（availWidthUnits: 860, stackDataVertical=false, isoW~284）下的草稿镜像折行增高
+    const replicaAndIsoPreviewLayout = layoutDirectedArchitecture(topo, {
+      availWidthUnits: 860,
+      cardExtraRowsOf: (id) => (id === longId ? 3 : 0),
+      hasIsoFlow: true,
+      isoPreview: true,
+    });
+    const baseWithoutReplica = layoutDirectedArchitecture(topo, {
+      availWidthUnits: 860,
+      hasIsoFlow: true,
+    });
+    // 带 x3 胶囊与 3 个操作按钮时，卡片高度必须大于等于无副本基础高 + 3 行副本高（3*29）且计入折行
+    expect(replicaAndIsoPreviewLayout.serviceCards.get(longId)!.rect.h).toBeGreaterThanOrEqual(
+      baseWithoutReplica.serviceCards.get(longId)!.rect.h + 3 * 29,
+    );
+    // 两台超长名称数据库在 isoPreview 模式下纵向镜像，isoZoneRect 高度必须覆盖两张折行卡片之和（> 190）
+    expect(replicaAndIsoPreviewLayout.dataFrame.isoZoneRect.h).toBeGreaterThan(190);
+    assertNoCardOverlapsAndNoBusCrossings(replicaAndIsoPreviewLayout);
   });
 
   it('resolvePendingWeight、isProjectGroupDraftAction 与 memberDirectUrl 保持行为契约', () => {

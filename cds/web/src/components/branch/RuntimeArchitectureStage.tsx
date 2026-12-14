@@ -1014,8 +1014,12 @@ export function layoutDirectedArchitecture(
     const name = topo.nodeById.get(pid)?.name || pid;
     const link = allocatedLinks.serviceEntryLink.get(pid);
     const tagText = link ? routeTag || link.name : routeTag || '';
-    const hasExtraReplicas = extraRowsOf(pid) > 0;
-    const actionAreaW = hasExtraReplicas ? 84 : 54;
+    const extraReplicas = extraRowsOf(pid);
+    const hasExtraReplicas = extraReplicas > 0;
+    const replicaPillW = hasExtraReplicas
+      ? estimateTextUnits(`x${Math.max(2, extraReplicas)}`, 12, true) + 18
+      : 0;
+    const actionAreaW = (hasExtraReplicas ? 80 : 54) + replicaPillW;
     const row1FixedW = 20 + 30 + 6 + 6 + actionAreaW + 8;
     const row1TextW = estimateTextUnits(name, 12, false);
     const row2FixedW =
@@ -1573,7 +1577,19 @@ export function layoutDirectedArchitecture(
     }
   }
 
-  const minIsoH = Math.max(94, 84 + (options.isoExtraHeight ?? 0));
+  const computedIsoPreviewH =
+    isoPreview && topo.isoMirrorInfra.length > 0
+      ? topo.isoMirrorInfra.reduce((sum, inf, idx) => {
+          const isoNameAvailW = Math.max(84, isoW - 72);
+          const isoInnerTextW = Math.max(110, isoW - 22);
+          const nameW = estimateTextUnits(inf.name || inf.id, 12, false);
+          const nameExtra = Math.max(0, Math.ceil((nameW * 1.06) / isoNameAvailW) - 1);
+          const usedW = estimateTextUnits(`${inf.id}-iso`, 12, false);
+          const usedExtra = Math.max(0, Math.ceil((usedW * 1.05) / isoInnerTextW) - 1);
+          return sum + G.storeCardH + (nameExtra + usedExtra) * 16 + (idx > 0 ? 8 : 0);
+        }, 0) + 8
+      : 0;
+  const minIsoH = Math.max(94, 84 + (options.isoExtraHeight ?? 0), computedIsoPreviewH);
   const isoZoneY = stackDataVertical ? storeBottom + 60 : dataFrameTop + 40;
   const dataInnerBottom = stackDataVertical
     ? isoZoneY + minIsoH
