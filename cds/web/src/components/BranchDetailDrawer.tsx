@@ -1134,10 +1134,8 @@ export function BranchDetailDrawer({
     const failures: Record<string, string> = {};
     const read = <T,>(source: string, request: Promise<T>) => partialRead(source, request, failures);
     try {
-      // The backend exposes /api/branches?project=<id> (list) but no
-      // single-branch endpoint, mirroring how BranchDetailPage loads.
       const [branchesRes, logsRes, runsRes, versionsRes, profilesRes, infraRes, resourcesRes, aliasesRes] = await Promise.all([
-        apiRequest<{ branches: BranchDetailData[] }>(`/api/branches?project=${encodeURIComponent(projectId)}&live=false`),
+        apiRequest<{ branches: BranchDetailData[] }>(`/api/branches?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&live=false`),
         read('部署日志', apiRequest<{ logs: OperationLog[] }>(`/api/branches/${encodeURIComponent(branchId)}/logs`)),
         read('部署记录', apiRequest<{ runs: DeploymentRunSummary[] }>(`/api/deployment-runs?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&limit=10`)),
         read('版本记录', canManageConsole ? apiRequest<{ versions: DeploymentVersionSummary[] }>(`/api/deployment-versions?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&limit=10`) : Promise.resolve({ versions: [] })),
@@ -1370,9 +1368,9 @@ export function BranchDetailDrawer({
       const ticket = factsGateRef.current.begin();
       try {
         const [branches, runs, versions, history] = await Promise.all([
-          apiRequest<{ branches: BranchDetailData[] }>(`/api/branches?project=${encodeURIComponent(projectId)}&live=false`),
+          apiRequest<{ branches: BranchDetailData[] }>(`/api/branches?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&live=false`),
           apiRequest<{ runs: DeploymentRunSummary[] }>(`/api/deployment-runs?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&limit=10`),
-          apiRequest<{ versions: DeploymentVersionSummary[] }>(`/api/deployment-versions?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&limit=10`),
+          canManageConsole ? apiRequest<{ versions: DeploymentVersionSummary[] }>(`/api/deployment-versions?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&limit=10`) : Promise.resolve({ versions: [] }),
           apiRequest<{ logs: OperationLog[] }>(`/api/branches/${encodeURIComponent(branchId)}/logs`),
         ]);
         if (cancelled || branchIdRef.current !== branchId || !factsGateRef.current.accept(ticket)) return;
@@ -1388,7 +1386,7 @@ export function BranchDetailDrawer({
     };
     const timer = window.setInterval(() => void refreshFacts(), 2_000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [branchId, open, projectId]);
+  }, [branchId, canManageConsole, open, projectId]);
 
   useEffect(() => {
     if (!open || !initialResourceId) return;
