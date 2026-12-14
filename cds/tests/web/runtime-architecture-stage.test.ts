@@ -28,14 +28,19 @@ function rectsOverlap(a: LayoutRect, b: LayoutRect, pad = 1): boolean {
   );
 }
 
-/** 几何守卫（判据 G6）：任何轴对齐总线线段绝不能穿过非端点卡片的内部 */
+/** 几何守卫（判据 G6 + G7）：任何轴对齐总线线段绝不能穿过非端点卡片内部或任何集群/数据底座标题栏文字区，且线上零遮挡悬浮胶囊 */
 function assertNoCardOverlapsAndNoBusCrossings(layout: DirectedArchitectureLayout): void {
+  expect(layout.pills, '线上不挂悬浮胶囊，避免遮挡箭头或产生穿字横线').toEqual([]);
+
   const namedBoxes: Array<{ key: string; rect: LayoutRect }> = [
     { key: 'entry', rect: layout.entryBox },
+    ...layout.clusterFrames.map((cf) => ({ key: `hdr:${cf.id}`, rect: cf.headerRect })),
     ...Array.from(layout.serviceCards.values()).map((sc) => ({ key: sc.pid, rect: sc.rect })),
     ...layout.clusterFrames
       .filter((cf) => cf.collapsed && cf.collapsedRect)
       .map((cf) => ({ key: `collapsed:${cf.id}`, rect: cf.collapsedRect! })),
+    { key: 'hdr:data-left', rect: layout.dataFrame.leftHeaderRect },
+    { key: 'hdr:data-iso', rect: layout.dataFrame.isoHeaderRect },
     ...layout.dataFrame.storeCards.map((sc) => ({ key: `infra:${sc.item.id}`, rect: sc.rect })),
     { key: 'iso-zone', rect: layout.dataFrame.isoZoneRect },
   ];
@@ -247,9 +252,10 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(placedAll).toHaveLength(impProfiles.length);
     expect(new Set(placedAll).size).toBe(impProfiles.length);
 
-    // 展开全貌态：宽度控制在 <= 900 画布单位（1440 屏抽屉内无需强缩），零穿卡零重叠
+    // 展开全貌态：按 24 字符长服务名（imp-worker-product-batch）及长路由前缀（/api/open-platform/）动态放宽卡宽防截断，总画布宽 <= 1080 单位，零穿卡零穿标题零重叠
     const fullLayout = layoutDirectedArchitecture(topo, { hasIsoFlow: false });
-    expect(fullLayout.width).toBeLessThanOrEqual(900);
+    expect(fullLayout.width).toBeLessThanOrEqual(1080);
+    expect(fullLayout.serviceCards.get('imp-worker-product-batch')!.rect.w).toBeGreaterThanOrEqual(290);
     expect(fullLayout.dataFrame.projectSharedFallback).toBe(true);
     expect(fullLayout.dataFrame.storeCards).toHaveLength(2);
     assertNoCardOverlapsAndNoBusCrossings(fullLayout);
@@ -448,18 +454,20 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(layout.serviceCards.get('sub-b')?.entryLink?.name).toBe('子站 B');
     expect(layout.gwEntries.map((e) => e.name)).toEqual(['额外入口 1', '额外入口 2', '额外入口 3']);
 
-    // 网格内互调、同排互调、环路回边与第二行存储读写总线均完整生成
+    // 网格内互调、同排互调、环路回边与底部极简中轴数据底座/隔离宽箭头主干均完整生成且覆盖全量引用存储
     const busKeys = new Set(layout.buses.map((b) => b.key));
     expect(busKeys.has('same-cluster-call-shared-1->shared-2')).toBe(true);
     expect(busKeys.has('same-cluster-call-api->api-b')).toBe(true);
     expect(busKeys.has('same-cluster-call-cycle-b->cycle-a')).toBe(true);
     expect(busKeys.has('cross-call-worker-1->api')).toBe(true);
-    expect(busKeys.has('data-drop-db-1')).toBe(true);
-    expect(busKeys.has('data-drop-db-2')).toBe(true);
-    expect(busKeys.has('data-drop-redis-1')).toBe(true);
-    expect(busKeys.has('data-drop-redis-2')).toBe(true);
+    expect(busKeys.has('data-inlet-shared')).toBe(true);
+    expect(busKeys.has('iso-split-trunk')).toBe(true);
+    const sharedInlet = layout.buses.find((b) => b.key === 'data-inlet-shared')!;
+    expect(sharedInlet.touchNodes).toEqual(
+      expect.arrayContaining(['infra:db-1', 'infra:db-2', 'infra:redis-1', 'infra:redis-2']),
+    );
 
-    // 全部复杂调用线与多行存储总线严格满足 G6 零穿卡零重叠
+    // 全部复杂调用线与多行存储总线严格满足 G6 + G7 零穿卡、零穿标题文字、零重叠
     assertNoCardOverlapsAndNoBusCrossings(layout);
   });
 
