@@ -834,14 +834,29 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(laneGwLayout.entryBox.h).toBeGreaterThanOrEqual(58 + 4 * 26);
     assertNoCardOverlapsAndNoBusCrossings(laneGwLayout);
 
-    const sideBySideGwLayout = layoutDirectedArchitecture(normalHostTopo, {
+    const shortHostTopo = parseTopology(
+      profiles,
+      graph,
+      longStores,
+      'https://demo.example.com',
+    );
+    const sideBySideGwLayout = layoutDirectedArchitecture(shortHostTopo, {
       availWidthUnits: 780,
       hasIsoFlow: true,
       entries: fourUnclaimedEntries,
     });
     expect(sideBySideGwLayout.stackGwEntriesBelow).toBe(false);
-    expect(sideBySideGwLayout.entryBox.h).toBeGreaterThanOrEqual(54 + 3 * 28);
+    expect(sideBySideGwLayout.entryBox.h).toBeGreaterThanOrEqual(58 + 3 * 28);
     assertNoCardOverlapsAndNoBusCrossings(sideBySideGwLayout);
+
+    // 14u 字号下 35 字符域名 + 4 个长入口在 780u 窄栈模式超出 720u 横排预算，自动折为上下堆叠防挤压
+    const mediumStackedGwLayout = layoutDirectedArchitecture(normalHostTopo, {
+      availWidthUnits: 780,
+      hasIsoFlow: true,
+      entries: fourUnclaimedEntries,
+    });
+    expect(mediumStackedGwLayout.stackGwEntriesBelow).toBe(true);
+    assertNoCardOverlapsAndNoBusCrossings(mediumStackedGwLayout);
 
     // 1b. 80 字符超长网关域名 + 4 个未认领长入口自动撑高网关；跨泳道调用（Lane 3 -> Lane 2）为实线且直接经泳道间净空水平衔接对端
     const wideLayout = layoutDirectedArchitecture(topo, {
@@ -1118,5 +1133,87 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(vendorApiToCoreApi.segments[vendorApiToCoreApi.segments.length - 1].x2).toBe(impApiRect.right + 2);
 
     assertNoCardOverlapsAndNoBusCrossings(impLayout);
+  });
+
+  it('覆盖四泳道边界契约：拆分子框独立折叠、双泳道同站数据馈线唯一 key、第 2 泳道右侧跨泳道与同框绕行共享端口、纯后台项目网关兜底连线', () => {
+    // 1) 主站含 3 个前端 WEB 成员（shell -> web2，shell -> web3 跨过 web2 走右侧绕行）+ 2 个后端 API（前后两框均访问数据库）
+    const splitProfiles = ['web-shell', 'web-mid', 'web-bot', 'api-core', 'api-pay'];
+    const splitGraph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:web-shell', rawId: 'web-shell', name: 'web-shell', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:web-mid', rawId: 'web-mid', name: 'web-mid', kind: 'service', role: 'web', roleSource: 'declared', pathPrefixes: ['/mid/'] },
+        { id: 'service:web-bot', rawId: 'web-bot', name: 'web-bot', kind: 'service', role: 'web', roleSource: 'declared', pathPrefixes: ['/bot/'] },
+        { id: 'service:api-core', rawId: 'api-core', name: 'api-core', kind: 'service', role: 'api', roleSource: 'declared', pathPrefixes: ['/api/'] },
+        { id: 'service:api-pay', rawId: 'api-pay', name: 'api-pay', kind: 'service', role: 'api', roleSource: 'declared', pathPrefixes: ['/pay/'] },
+        { id: 'infra:mongodb', rawId: 'mongodb', name: 'MongoDB 8', kind: 'infra', dockerImage: 'mongo:8.0' },
+      ],
+      edges: [
+        { from: 'service:web-shell', to: 'infra:mongodb', envKeys: ['SSR_DB'], dependsOn: false },
+        { from: 'service:api-core', to: 'infra:mongodb', envKeys: ['MONGODB_URI'], dependsOn: true },
+      ],
+      layers: [splitProfiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'web-shell',
+          shellSource: 'declared',
+          members: [
+            { id: 'web-mid', prefixes: ['/mid/'] },
+            { id: 'web-bot', prefixes: ['/bot/'] },
+            { id: 'api-core', prefixes: ['/api/'] },
+            { id: 'api-pay', prefixes: ['/pay/'] },
+          ],
+          conflicts: [],
+        },
+      ],
+    };
+    const splitTopo = parseTopology(splitProfiles, splitGraph, infra, 'https://split.example.com');
+    const expandedSplit = layoutDirectedArchitecture(splitTopo, { availWidthUnits: 1020 });
+
+    // a) 全部 bus key 严格唯一（前后拆分子框同时访问数据库绝不撞 data-feeder-site:main key）
+    const busKeys = expandedSplit.buses.map((b) => b.key);
+    expect(new Set(busKeys).size).toBe(busKeys.length);
+    expect(busKeys).toContain('data-feeder-site:main');
+    expect(busKeys).toContain('data-feeder-lane2:site:main');
+
+    // b) web-shell 右边框同时发出同框跨卡绕行边（-> web-bot）与跨泳道边（-> api-core、-> api-pay）：右侧出线端口 Y 严格两两不同
+    const rightOutBuses = expandedSplit.buses.filter((b) =>
+      ['pfx-web-shell-web-bot', 'pfx-web-shell-api-core', 'pfx-web-shell-api-pay'].includes(b.key),
+    );
+    expect(rightOutBuses).toHaveLength(3);
+    const startYs = rightOutBuses.map((b) => b.segments[0].y1);
+    expect(new Set(startYs).size).toBe(3);
+    assertNoCardOverlapsAndNoBusCrossings(expandedSplit);
+
+    // c) 折叠主站入口框（site:main）时，仅收起第 2 泳道的 3 张前端卡片，第 3 泳道的 backend:site:main 依然独立展开保留 2 张 API 卡片
+    const entryFolded = layoutDirectedArchitecture(splitTopo, {
+      availWidthUnits: 1020,
+      collapsedClusters: new Set(['site:main']),
+    });
+    expect(entryFolded.clusterFrames.find((f) => f.id === 'site:main')?.collapsed).toBe(true);
+    expect(entryFolded.clusterFrames.find((f) => f.id === 'backend:site:main')?.collapsed).toBe(false);
+    expect(entryFolded.serviceCards.has('api-core')).toBe(true);
+    expect(entryFolded.serviceCards.has('api-pay')).toBe(true);
+    assertNoCardOverlapsAndNoBusCrossings(entryFolded);
+
+    // 2) 纯后台 Worker / 内网服务分支（无任何第 2 泳道公网站点）：网关自动兜底连向第 3 泳道框，绝不悬空断联
+    const workerOnlyProfiles = ['job-sync', 'job-clean', 'internal-rpc'];
+    const workerOnlyGraph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:job-sync', rawId: 'job-sync', name: 'job-sync', kind: 'service', role: 'worker', roleSource: 'declared' },
+        { id: 'service:job-clean', rawId: 'job-clean', name: 'job-clean', kind: 'service', role: 'worker', roleSource: 'declared' },
+        { id: 'service:internal-rpc', rawId: 'internal-rpc', name: 'internal-rpc', kind: 'service', role: 'api', roleSource: 'declared' },
+      ],
+      edges: [],
+      layers: [workerOnlyProfiles],
+      sites: [],
+    };
+    const workerOnlyTopo = parseTopology(workerOnlyProfiles, workerOnlyGraph, infra, 'https://jobs.example.com');
+    const workerOnlyLayout = layoutDirectedArchitecture(workerOnlyTopo, { availWidthUnits: 1020 });
+    const entryBuses = workerOnlyLayout.buses.filter((b) => b.kind === 'entry');
+    expect(entryBuses.length).toBeGreaterThanOrEqual(2);
+    expect(entryBuses.every((b) => b.dashed)).toBe(true);
+    assertNoCardOverlapsAndNoBusCrossings(workerOnlyLayout);
   });
 });

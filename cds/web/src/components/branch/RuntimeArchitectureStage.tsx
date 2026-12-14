@@ -1489,31 +1489,8 @@ export function layoutDirectedArchitecture(
       const cLink = allocatedLinks.clusterEntryLink.get(c.id);
       if (c.kind === 'composite-site' && c.site) {
         const s = c.site;
-        const wholeCollapsed = c.allServiceIds.length >= 3 && collapsedSet.has(c.id);
         const shellTag =
           s.kind === 'main' ? (s.shellInferred ? '壳 · 兜底 /' : '壳 · 承接 /') : `子域 ${s.subdomain ?? ''}`;
-
-        if (wholeCollapsed) {
-          lane2Specs.push({
-            id: c.id,
-            semanticSiteId: c.id,
-            lane: 2,
-            kind: c.kind,
-            band: 1,
-            isPublicEntry: true,
-            shellInferred: Boolean(s.shellInferred),
-            shellPid: s.shell,
-            title: c.title,
-            subtitle: c.subtitle,
-            collapsible: true,
-            collapsed: true,
-            totalCount: c.allServiceIds.length,
-            allServiceIds: c.allServiceIds,
-            entryLink: cLink,
-            cards: [],
-          });
-          continue;
-        }
 
         const frontendCards: LaneSpec['cards'] = [];
         const backendCards: LaneSpec['cards'] = [];
@@ -1560,6 +1537,8 @@ export function layoutDirectedArchitecture(
         }
 
         if (frontendCards.length > 0) {
+          const fCollapsible = frontendCards.length >= 3;
+          const fCollapsed = fCollapsible && collapsedSet.has(c.id);
           lane2Specs.push({
             id: c.id,
             semanticSiteId: c.id,
@@ -1571,17 +1550,17 @@ export function layoutDirectedArchitecture(
             shellPid: s.shell,
             title: c.title,
             subtitle: backendCards.length > 0 ? '站点入口' : c.subtitle,
-            collapsible: frontendCards.length >= 3,
-            collapsed: false,
+            collapsible: fCollapsible,
+            collapsed: fCollapsed,
             totalCount: frontendCards.length,
             allServiceIds: frontendCards.map((x) => x.pid),
             entryLink: cLink,
-            cards: frontendCards,
+            cards: fCollapsed ? [] : frontendCards,
           });
         }
 
         if (backendCards.length > 0) {
-          const bId = `backend:${c.id}`;
+          const bId = frontendCards.length > 0 ? `backend:${c.id}` : c.id;
           const bCollapsible = backendCards.length >= 3;
           const bCollapsed = bCollapsible && collapsedSet.has(bId);
           lane3Specs.push({
@@ -1592,7 +1571,7 @@ export function layoutDirectedArchitecture(
             band: 2,
             isPublicEntry: false,
             shellInferred: false,
-            title: `${c.title} · 后端服务`,
+            title: frontendCards.length > 0 ? `${c.title} · 后端服务` : c.title,
             subtitle: s.members.length > 0 ? '前缀与专属 API' : '专属内网服务',
             collapsible: bCollapsible,
             collapsed: bCollapsed,
@@ -1753,8 +1732,8 @@ export function layoutDirectedArchitecture(
         ? '项目公共环境变量共享'
         : undefined;
     const minDataHdrW =
-      estimateTextUnits(leftTitle, 14.2) + (hiddenUnrefCount > 0 ? 104 : 0) + 32;
-    const lane4W = Math.min(292, Math.max(284, G.isoZoneMinW + 22, minDataHdrW));
+      estimateTextUnits(leftTitle, 14.2) + (hiddenUnrefCount > 0 ? 96 : 0) + 28;
+    const lane4W = Math.min(324, Math.max(284, G.isoZoneMinW + 22, minDataHdrW));
     const effectiveStoreW = lane4W - 24;
 
     const storeUsedTextOf = (inf: PanelInfraInfo): string => {
@@ -1986,13 +1965,17 @@ export function layoutDirectedArchitecture(
       return Math.round(Math.max(rect.y + 10, Math.min(rect.bottom - 10, rect.cy + offset)) * 10) / 10;
     };
 
-    // A) 网关 (Lane 1) -> 全部公网站点框 (Lane 2)
-    const pubFrames = clusterFrames
-      .filter((f) => specById.get(f.id)?.isPublicEntry)
-      .sort((a, b) => a.rect.cy - b.rect.cy);
-    if (pubFrames.length > 0) {
-      const midGap12 = Math.round((entryBox.right + pubFrames[0].rect.x) / 2);
-      pubFrames.forEach((f, idx) => {
+    // A) 网关 (Lane 1) -> 全部公网站点框 (Lane 2)；纯内网/Worker 分支无公网站点时兜底连向第 3 泳道框，防止网关悬空断联
+    const pubFrames = clusterFrames.filter((f) => specById.get(f.id)?.isPublicEntry);
+    const entryTargetFrames = (
+      pubFrames.length > 0
+        ? pubFrames
+        : clusterFrames.filter((f) => laneOfCluster.get(f.id) === 3)
+    ).sort((a, b) => a.rect.cy - b.rect.cy);
+    if (entryTargetFrames.length > 0) {
+      const midGapEntry = Math.round((entryBox.right + entryTargetFrames[0].rect.x) / 2);
+      const fallbackToBackend = pubFrames.length === 0;
+      entryTargetFrames.forEach((f, idx) => {
         const sp = specById.get(f.id)!;
         const shellCard = sp.shellPid ? serviceCards.get(sp.shellPid) : undefined;
         const targetY =
@@ -2001,7 +1984,7 @@ export function layoutDirectedArchitecture(
             : shellCard
               ? shellCard.rect.cy
               : f.rect.y + LANE_HEADER_H + 24;
-        const sy = calcPortY(entryBox, idx, pubFrames.length, 7);
+        const sy = calcPortY(entryBox, idx, entryTargetFrames.length, 7);
         const touch =
           sp.shellPid && !f.collapsed
             ? ['entry', sp.shellPid]
@@ -2012,16 +1995,16 @@ export function layoutDirectedArchitecture(
           f.rect.x - 2,
           targetY,
           ['entry', f.id],
-          midGap12,
+          midGapEntry,
         );
         buses.push({
           key: `entry-drop-${idx}`,
           kind: 'entry',
           d: curve.d,
-          dashed: sp.shellInferred,
+          dashed: fallbackToBackend || sp.shellInferred,
           markerEnd: 'arrow-neutral',
           touchNodes: touch,
-          tooltip: '公网域名与路由分发',
+          tooltip: fallbackToBackend ? '无公网壳服务 · 网关兜底路由关联' : '公网域名与路由分发',
           segments: curve.segments,
         });
       });
@@ -2282,35 +2265,88 @@ export function layoutDirectedArchitecture(
       }
     }
 
+    // 统一规划第 2/3 泳道卡片的全部右侧端口（跨泳道边 + 同泳道受阻绕右通道边共享同一套 Sugiyama 端口表，彻底杜绝第 2 泳道右边框端口重叠）
+    const laneObstacles = (ln: 2 | 3): Array<{ key: string; rect: LayoutRect }> => {
+      const obs: Array<{ key: string; rect: LayoutRect }> = [];
+      for (const cf of clusterFrames) {
+        if (laneOfCluster.get(cf.id) !== ln) continue;
+        obs.push({ key: `hdr:${cf.id}`, rect: cf.headerRect });
+        if (cf.collapsed && cf.collapsedRect) {
+          obs.push({ key: cf.id, rect: cf.collapsedRect });
+        } else {
+          for (const sid of cf.allServiceIds) {
+            const sc = serviceCards.get(sid);
+            if (sc) obs.push({ key: sid, rect: sc.rect });
+          }
+        }
+      }
+      return obs;
+    };
+    const obsByLane = { 2: laneObstacles(2), 3: laneObstacles(3) };
+
+    const preparedSameTasks = sameLaneTasks.map((t) => {
+      const minY = Math.min(t.fromRect.bottom, t.toRect.bottom);
+      const maxY = Math.max(t.fromRect.y, t.toRect.y);
+      const midX = Math.round((t.fromRect.cx + t.toRect.cx) / 2);
+      const blockedVertically = obsByLane[t.lane].some((ob) => {
+        if (ob.key === t.fromKey || ob.key === t.toKey) return false;
+        return (
+          ob.rect.bottom > minY + 1 &&
+          ob.rect.y < maxY - 1 &&
+          midX > ob.rect.x - 6 &&
+          midX < ob.rect.right + 6
+        );
+      });
+      return { t, midX, blockedVertically };
+    });
+
+    interface UnifiedPortEntry {
+      portId: string;
+      peerY: number;
+    }
+    const unifiedRightPorts = new Map<string, UnifiedPortEntry[]>();
+    const pushRightPort = (ownerKey: string, portId: string, peerY: number) => {
+      const list = unifiedRightPorts.get(ownerKey) ?? [];
+      list.push({ portId, peerY });
+      unifiedRightPorts.set(ownerKey, list);
+    };
+
+    const leftPortMap = new Map<string, CrossLaneEdgeTask[]>();
+    for (const t of crossLaneTasks) {
+      const rOwner = t.forward ? t.fromKey : t.toKey;
+      const lOwner = t.forward ? t.toKey : t.fromKey;
+      pushRightPort(rOwner, `cross:${t.key}`, t.forward ? t.toRect.cy : t.fromRect.cy);
+      const lList = leftPortMap.get(lOwner) ?? [];
+      lList.push(t);
+      leftPortMap.set(lOwner, lList);
+    }
+    for (const { t, blockedVertically } of preparedSameTasks) {
+      if (!blockedVertically) continue;
+      pushRightPort(t.fromKey, `same-out:${t.key}`, t.toRect.cy);
+      pushRightPort(t.toKey, `same-in:${t.key}`, t.fromRect.cy);
+    }
+
+    for (const list of unifiedRightPorts.values()) {
+      list.sort((a, b) => a.peerY - b.peerY || a.portId.localeCompare(b.portId));
+    }
+    for (const list of leftPortMap.values()) {
+      list.sort((a, b) => (a.forward ? a.fromRect.cy : a.toRect.cy) - (b.forward ? b.fromRect.cy : b.toRect.cy));
+    }
+
+    const resolveRightPortY = (ownerKey: string, portId: string, rect: LayoutRect, step = 6): number => {
+      const list = unifiedRightPorts.get(ownerKey);
+      if (!list || list.length <= 1) return Math.round(rect.cy * 10) / 10;
+      const idx = Math.max(0, list.findIndex((p) => p.portId === portId));
+      return calcPortY(rect, idx, list.length, step);
+    };
+
     // 渲染跨泳道（Lane 2 <-> Lane 3）平滑 S 曲线，按对端 Y 排序分配独立端口避免箭头碰撞
     if (crossLaneTasks.length > 0) {
       const midGap23 = Math.round((lane2X + lane2W + lane3X) / 2);
-      const rightPortMap = new Map<string, CrossLaneEdgeTask[]>();
-      const leftPortMap = new Map<string, CrossLaneEdgeTask[]>();
-
-      for (const t of crossLaneTasks) {
-        const rOwner = t.forward ? t.fromKey : t.toKey;
-        const lOwner = t.forward ? t.toKey : t.fromKey;
-        const rList = rightPortMap.get(rOwner) ?? [];
-        rList.push(t);
-        rightPortMap.set(rOwner, rList);
-        const lList = leftPortMap.get(lOwner) ?? [];
-        lList.push(t);
-        leftPortMap.set(lOwner, lList);
-      }
-
-      for (const list of rightPortMap.values()) {
-        list.sort((a, b) => (a.forward ? a.toRect.cy : a.fromRect.cy) - (b.forward ? b.toRect.cy : b.fromRect.cy));
-      }
-      for (const list of leftPortMap.values()) {
-        list.sort((a, b) => (a.forward ? a.fromRect.cy : a.toRect.cy) - (b.forward ? b.fromRect.cy : b.toRect.cy));
-      }
-
       for (const t of crossLaneTasks) {
         if (t.forward) {
-          const outList = rightPortMap.get(t.fromKey)!;
           const inList = leftPortMap.get(t.toKey)!;
-          const sy = calcPortY(t.fromRect, outList.indexOf(t), outList.length, 6);
+          const sy = resolveRightPortY(t.fromKey, `cross:${t.key}`, t.fromRect, 6);
           const ty = calcPortY(t.toRect, inList.indexOf(t), inList.length, 7);
           const curve = buildLaneCurvePath(
             t.fromRect.right,
@@ -2332,9 +2368,8 @@ export function layoutDirectedArchitecture(
           });
         } else {
           const outList = leftPortMap.get(t.fromKey)!;
-          const inList = rightPortMap.get(t.toKey)!;
           const sy = calcPortY(t.fromRect, outList.indexOf(t), outList.length, 6);
-          const ty = calcPortY(t.toRect, inList.indexOf(t), inList.length, 7);
+          const ty = resolveRightPortY(t.toKey, `cross:${t.key}`, t.toRect, 7);
           const curve = buildLaneCurvePath(
             t.fromRect.x,
             sy,
@@ -2357,53 +2392,13 @@ export function layoutDirectedArchitecture(
       }
     }
 
-    // 渲染同泳道调用线：相邻无障碍直接垂直一步直指（20px），跨卡/跨框走右侧独立净空槽（绝不碰撞左侧跨泳道入线端口！）
-    if (sameLaneTasks.length > 0) {
-      const laneObstacles = (ln: 2 | 3): Array<{ key: string; rect: LayoutRect }> => {
-        const obs: Array<{ key: string; rect: LayoutRect }> = [];
-        for (const cf of clusterFrames) {
-          if (laneOfCluster.get(cf.id) !== ln) continue;
-          obs.push({ key: `hdr:${cf.id}`, rect: cf.headerRect });
-          if (cf.collapsed && cf.collapsedRect) {
-            obs.push({ key: cf.id, rect: cf.collapsedRect });
-          } else {
-            for (const sid of cf.allServiceIds) {
-              const sc = serviceCards.get(sid);
-              if (sc) obs.push({ key: sid, rect: sc.rect });
-            }
-          }
-        }
-        return obs;
-      };
-
-      const obsByLane = { 2: laneObstacles(2), 3: laneObstacles(3) };
-      const rightSidePortUseCount = new Map<string, number>();
-      const nextRightPortY = (ownerKey: string, rect: LayoutRect): number => {
-        const used = rightSidePortUseCount.get(ownerKey) ?? 0;
-        rightSidePortUseCount.set(ownerKey, used + 1);
-        const offsets = [0, -7, 7, -13, 13];
-        const off = offsets[used % offsets.length];
-        return Math.round(Math.max(rect.y + 9, Math.min(rect.bottom - 9, rect.cy + off)) * 10) / 10;
-      };
-
+    // 渲染同泳道调用线：相邻无障碍直接垂直一步直指（19u），跨卡/跨框走右侧独立净空槽（与跨泳道边共享右侧端口表，绝不碰撞）
+    if (preparedSameTasks.length > 0) {
       const intraSlotCountByFrame = new Map<string, number>();
       let interLane2Slot = 0;
       let interLane3Slot = 0;
 
-      for (const t of sameLaneTasks) {
-        const minY = Math.min(t.fromRect.bottom, t.toRect.bottom);
-        const maxY = Math.max(t.fromRect.y, t.toRect.y);
-        const midX = Math.round((t.fromRect.cx + t.toRect.cx) / 2);
-        const blockedVertically = obsByLane[t.lane].some((ob) => {
-          if (ob.key === t.fromKey || ob.key === t.toKey) return false;
-          return (
-            ob.rect.bottom > minY + 1 &&
-            ob.rect.y < maxY - 1 &&
-            midX > ob.rect.x - 6 &&
-            midX < ob.rect.right + 6
-          );
-        });
-
+      for (const { t, midX, blockedVertically } of preparedSameTasks) {
         let pts: Array<[number, number]>;
         if (!blockedVertically) {
           const hasReverse = sameLaneTasks.some(
@@ -2424,8 +2419,8 @@ export function layoutDirectedArchitecture(
           const slot = intraSlotCountByFrame.get(t.cFrom.id) ?? 0;
           intraSlotCountByFrame.set(t.cFrom.id, slot + 1);
           const gx = t.cFrom.rect.right - 6 - (slot % 3) * 4;
-          const sy = nextRightPortY(t.fromKey, t.fromRect);
-          const ty = nextRightPortY(t.toKey, t.toRect);
+          const sy = resolveRightPortY(t.fromKey, `same-out:${t.key}`, t.fromRect, 7);
+          const ty = resolveRightPortY(t.toKey, `same-in:${t.key}`, t.toRect, 7);
           pts = [
             [t.fromRect.right, sy],
             [gx, sy],
@@ -2436,8 +2431,8 @@ export function layoutDirectedArchitecture(
           const laneRight = t.lane === 3 ? lane3X + lane3W : lane2X + lane2W;
           const slot = t.lane === 3 ? interLane3Slot++ : interLane2Slot++;
           const gx = laneRight + 9 + (slot % 4) * 5;
-          const sy = nextRightPortY(t.fromKey, t.fromRect);
-          const ty = nextRightPortY(t.toKey, t.toRect);
+          const sy = resolveRightPortY(t.fromKey, `same-out:${t.key}`, t.fromRect, 7);
+          const ty = resolveRightPortY(t.toKey, `same-in:${t.key}`, t.toRect, 7);
           pts = [
             [t.fromRect.right, sy],
             [gx, sy],
@@ -2507,9 +2502,14 @@ export function layoutDirectedArchitecture(
           usedFeederKeys.add(preferred);
           return preferred;
         }
-        const fallback = `data-feeder-${cf.id}`;
-        usedFeederKeys.add(fallback);
-        return fallback;
+        const direct = `data-feeder-${cf.id}`;
+        if (!usedFeederKeys.has(direct)) {
+          usedFeederKeys.add(direct);
+          return direct;
+        }
+        const laneScoped = `data-feeder-lane${laneOfCluster.get(cf.id) ?? 2}:${cf.id}`;
+        usedFeederKeys.add(laneScoped);
+        return laneScoped;
       };
 
       const feederTouchOf = (cf: ClusterFrameLayout): string[] => {
@@ -2679,13 +2679,13 @@ export function layoutDirectedArchitecture(
     };
   }
   const hostTextW = Math.max(
-    estimateTextUnits(topo.entryHost, 12.5, true),
-    estimateTextUnits('公网入口网关 · 域名与前缀总分发', 12),
+    estimateTextUnits(topo.entryHost, 14.2, true),
+    estimateTextUnits('公网入口网关 · 域名与前缀总分发', 13.8),
   );
   const gwPillTextWidths = unclaimedGwEntries.map((e) =>
-    Math.ceil(estimateTextUnits(e.name, 12) * 1.05),
+    Math.ceil(estimateTextUnits(e.name, 13.8) * 1.05),
   );
-  const gwPillWidths = gwPillTextWidths.map((tw) => tw + 34);
+  const gwPillWidths = gwPillTextWidths.map((tw) => tw + 36);
   const hasOversizedGwPill = gwPillWidths.some((w) => w > 352);
   const totalGwPillsSingleRowW =
     gwPillWidths.reduce((s, w) => s + w, 0) + Math.max(0, gwPillWidths.length - 1) * 4;
@@ -2717,28 +2717,28 @@ export function layoutDirectedArchitecture(
   );
   const entryHostExtraLines = Math.max(
     0,
-    Math.ceil((estimateTextUnits(topo.entryHost, 12.5, true) * 1.06) / entryLeftTextAvailW) - 1,
+    Math.ceil((estimateTextUnits(topo.entryHost, 14.2, true) * 1.06) / entryLeftTextAvailW) - 1,
   );
   const entrySubExtraLines = Math.max(
     0,
-    Math.ceil((estimateTextUnits('公网入口网关 · 域名与前缀总分发', 12, false) * 1.04) / entryLeftTextAvailW) - 1,
+    Math.ceil((estimateTextUnits('公网入口网关 · 域名与前缀总分发', 13.8, false) * 1.05) / entryLeftTextAvailW) - 1,
   );
-  const entryTextWrapH = (entryHostExtraLines + entrySubExtraLines) * 17;
+  const entryTextWrapH = (entryHostExtraLines + entrySubExtraLines) * 19;
   const pillContainerAvailW = stackGwEntriesBelow
     ? Math.max(120, actualEntryW - 24)
     : rightGwMaxW;
   const gwPillItems = gwPillTextWidths.map((tw) => {
-    const pillTextAvailW = Math.max(48, pillContainerAvailW - 34);
+    const pillTextAvailW = Math.max(48, pillContainerAvailW - 36);
     const pillExtraLines = Math.max(0, Math.ceil((tw * 1.05) / pillTextAvailW) - 1);
     return {
-      w: Math.min(pillContainerAvailW, tw + 34),
-      h: 24 + pillExtraLines * 16,
+      w: Math.min(pillContainerAvailW, tw + 36),
+      h: 26 + pillExtraLines * 19,
     };
   });
   const gwPillsTotalH = measureFlexWrapHeight(gwPillItems, pillContainerAvailW, 4, 4);
   const dynamicEntryH = stackGwEntriesBelow
-    ? G.entryH + entryTextWrapH + gwPillsTotalH + 12
-    : G.entryH + Math.max(entryTextWrapH, Math.max(0, gwPillsTotalH - 24));
+    ? G.entryH + entryTextWrapH + gwPillsTotalH + 14
+    : G.entryH + Math.max(entryTextWrapH, Math.max(0, gwPillsTotalH - 26));
 
   const entryBox = makeRect((canvasW - actualEntryW) / 2, G.outerTop, actualEntryW, dynamicEntryH);
 
@@ -2874,14 +2874,14 @@ export function layoutDirectedArchitecture(
       const maxExtraLines = Math.max(
         0,
         ...slice.map((inf) => {
-          const nameW = estimateTextUnits(inf.name || inf.id, 12, false);
+          const nameW = estimateTextUnits(inf.name || inf.id, 14, false);
           const nameExtra = Math.max(0, Math.ceil((nameW * 1.06) / nameAvailW) - 1);
-          const txtW = estimateTextUnits(storeUsedTextOf(inf), 12, false);
-          const usedExtra = Math.max(0, Math.ceil((txtW * 1.05) / innerTextW) - 1);
+          const txtW = estimateTextUnits(storeUsedTextOf(inf), 14, false);
+          const usedExtra = Math.max(0, Math.ceil((txtW * 1.06) / innerTextW) - 1);
           return nameExtra + usedExtra;
         }),
       );
-      const rowStoreH = G.storeCardH + maxExtraLines * 16;
+      const rowStoreH = G.storeCardH + maxExtraLines * 19;
       const rw = slice.length * effectiveStoreW + (slice.length - 1) * G.storeGap;
       const sx = dataFrameX + 14 + Math.max(0, (availStoreInnerW - rw) / 2);
       slice.forEach((inf, j) => {
@@ -2903,14 +2903,14 @@ export function layoutDirectedArchitecture(
       ? topo.isoMirrorInfra.reduce((sum, inf, idx) => {
           const isoNameAvailW = Math.max(84, isoW - 72);
           const isoInnerTextW = Math.max(110, isoW - 22);
-          const nameW = estimateTextUnits(inf.name || inf.id, 12, false);
+          const nameW = estimateTextUnits(inf.name || inf.id, 14, false);
           const nameExtra = Math.max(0, Math.ceil((nameW * 1.06) / isoNameAvailW) - 1);
-          const usedW = estimateTextUnits(`${inf.id}-iso`, 12, false);
-          const usedExtra = Math.max(0, Math.ceil((usedW * 1.05) / isoInnerTextW) - 1);
-          return sum + G.storeCardH + (nameExtra + usedExtra) * 16 + (idx > 0 ? 8 : 0);
+          const usedW = estimateTextUnits(`${inf.id}-iso`, 14, false);
+          const usedExtra = Math.max(0, Math.ceil((usedW * 1.06) / isoInnerTextW) - 1);
+          return sum + G.storeCardH + (nameExtra + usedExtra) * 19 + (idx > 0 ? 8 : 0);
         }, 0) + 8
       : 0;
-  const minIsoH = Math.max(94, 84 + (options.isoExtraHeight ?? 0), computedIsoPreviewH);
+  const minIsoH = Math.max(98, 90 + (options.isoExtraHeight ?? 0), computedIsoPreviewH);
   const isoZoneY = stackDataVertical ? storeBottom + 60 : dataFrameTop + 40;
   const dataInnerBottom = stackDataVertical
     ? isoZoneY + minIsoH
@@ -2935,9 +2935,9 @@ export function layoutDirectedArchitecture(
       ? '项目公共环境变量共享'
       : undefined;
   const leftHdrNeedWithNote =
-    estimateTextUnits(leftTitle, 12.5) +
-    (rawLeftNote ? estimateTextUnits(`· ${rawLeftNote}`, 12) + 14 : 0) +
-    (hiddenUnrefCount > 0 ? 96 : 0) +
+    estimateTextUnits(leftTitle, 14.2) +
+    (rawLeftNote ? estimateTextUnits(`· ${rawLeftNote}`, 13.8) + 14 : 0) +
+    (hiddenUnrefCount > 0 ? 104 : 0) +
     24;
 
   const leftHeaderRect = makeRect(dataFrameX + 14, dataFrameTop + 8, leftZoneW - 8, 22);
@@ -5670,12 +5670,12 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                     }}
                     className="flex items-center justify-between gap-1.5 text-xs"
                   >
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="whitespace-nowrap text-xs font-bold text-foreground" title={`${cf.title} · ${cf.subtitle}`}>
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                      <span className="min-w-0 truncate text-xs font-bold text-foreground" title={`${cf.title} · ${cf.subtitle}`}>
                         {cf.title}
                       </span>
                       {cf.showSubtitle ? (
-                        <span className="whitespace-nowrap text-xs text-muted-foreground">· {cf.subtitle}</span>
+                        <span className="min-w-0 truncate text-xs text-muted-foreground">· {cf.subtitle}</span>
                       ) : null}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -5789,10 +5789,12 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               }}
               className="flex items-center justify-between gap-2 text-xs"
             >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="whitespace-nowrap font-bold text-foreground">{layout.dataFrame.leftTitle}</span>
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                <span className="min-w-0 truncate font-bold text-foreground" title={layout.dataFrame.leftTitle}>
+                  {layout.dataFrame.leftTitle}
+                </span>
                 {layout.dataFrame.leftNote ? (
-                  <span className="hidden whitespace-nowrap text-xs text-muted-foreground sm:inline">
+                  <span className="hidden min-w-0 truncate text-xs text-muted-foreground sm:inline">
                     · {layout.dataFrame.leftNote}
                   </span>
                 ) : null}
