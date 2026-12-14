@@ -2005,23 +2005,13 @@ export function layoutDirectedArchitecture(
 
     const fromRowIdx = fromMeta.bandRowGlobalIdx;
     const toRowIdx = toMeta.bandRowGlobalIdx;
-    const exitCorridorY =
-      bandRowYBounds[fromRowIdx] && bandRowYBounds[fromRowIdx + 1]
-        ? Math.round((bandRowYBounds[fromRowIdx].bottom + bandRowYBounds[fromRowIdx + 1].top) / 2)
-        : (bandRowYBounds[fromRowIdx]?.bottom ?? cFrom.rect.bottom) + 12;
-    const enterCorridorY =
-      toRowIdx > 0 && bandRowYBounds[toRowIdx - 1]
-        ? Math.round((bandRowYBounds[toRowIdx - 1].bottom + bandRowYBounds[toRowIdx].top) / 2)
-        : bandRowYBounds[0]
-          ? bandRowYBounds[0].top - 10
-          : exitCorridorY;
 
     // 出线端口：始终从真实调用方服务卡片底边出发；若下方有同框卡片遮挡，优先走双列中轴巷道，其次走就近侧边净空槽
-    const exitPts: Array<[number, number]> = (() => {
+    const buildExitToY = (targetCorridorY: number): Array<[number, number]> => {
       if (!fromCard || cFrom.collapsed) {
         return [
           [cFrom.rect.cx, cFrom.rect.bottom],
-          [cFrom.rect.cx, exitCorridorY],
+          [cFrom.rect.cx, targetCorridorY],
         ];
       }
       const lowerCardsInCluster = Array.from(serviceCards.values()).filter(
@@ -2033,7 +2023,7 @@ export function layoutDirectedArchitecture(
       if (!blockedDirect) {
         return [
           [fromCard.rect.cx, fromCard.rect.bottom],
-          [fromCard.rect.cx, exitCorridorY],
+          [fromCard.rect.cx, targetCorridorY],
         ];
       }
       const ySafe = fromCard.rowMaxBottom + 8;
@@ -2049,56 +2039,108 @@ export function layoutDirectedArchitecture(
         [fromCard.rect.cx, fromCard.rect.bottom],
         [fromCard.rect.cx, ySafe],
         [escapeX, ySafe],
-        [escapeX, exitCorridorY],
+        [escapeX, targetCorridorY],
       ];
-    })();
+    };
 
-    const bridgePts: Array<[number, number]> = (() => {
-      if (Math.abs(exitCorridorY - enterCorridorY) <= 2) return [];
-      if (toRowIdx > fromRowIdx + 1) {
-        const midX = findClearVerticalChannel(fromRowIdx + 1, toRowIdx, Math.round((cFrom.rect.cx + cTo.rect.cx) / 2));
-        if (midX > 20 && midX < canvasW - 20) {
+    let fullPts: Array<[number, number]>;
+    if (fromRowIdx === toRowIdx) {
+      // 同排并排集群互调：直接利用集群间中央净空巷道水平直指目标集群朝向侧边（对齐目标服务行高），彻底消除绕整排外墙与屋顶的大回环
+      const goingLeft = cTo.rect.cx < cFrom.rect.cx;
+      const targetWallX = goingLeft ? cTo.rect.right + 2 : cTo.rect.x - 2;
+      const alleyOffset = Math.max(12, Math.round(G.frameGapX / 2));
+      const alleyX = goingLeft ? cTo.rect.right + alleyOffset : cTo.rect.x - alleyOffset;
+      const rawTargetY = toCard && !cTo.collapsed ? toCard.rect.cy : cTo.rect.cy;
+      const targetY = Math.max(
+        cTo.rect.y + G.frameHeaderH + 12,
+        Math.min(cTo.rect.bottom - 12, rawTargetY),
+      );
+      const minSpanX = Math.min(cFrom.rect.x, cTo.rect.x);
+      const maxSpanX = Math.max(cFrom.rect.right, cTo.rect.right);
+      const spanFrames = (bandRowYBounds[fromRowIdx]?.frames ?? []).filter(
+        (f) => f.id !== cTo.id && f.rect.right > minSpanX + 2 && f.rect.x < maxSpanX - 2,
+      );
+      const maxSpanBottom = Math.max(cFrom.rect.bottom, ...spanFrames.map((f) => f.rect.bottom));
+      const nextRowTop = bandRowYBounds[fromRowIdx + 1]?.top ?? Number.POSITIVE_INFINITY;
+
+      if (targetY >= maxSpanBottom + 8 && targetY <= nextRowTop - 8) {
+        fullPts = [...buildExitToY(targetY), [targetWallX, targetY]];
+      } else {
+        const sameRowUnderY = Math.min(nextRowTop - 10, maxSpanBottom + 10);
+        fullPts = [
+          ...buildExitToY(sameRowUnderY),
+          [alleyX, sameRowUnderY],
+          [alleyX, targetY],
+          [targetWallX, targetY],
+        ];
+      }
+    } else {
+      const exitCorridorY =
+        bandRowYBounds[fromRowIdx] && bandRowYBounds[fromRowIdx + 1]
+          ? Math.round((bandRowYBounds[fromRowIdx].bottom + bandRowYBounds[fromRowIdx + 1].top) / 2)
+          : (bandRowYBounds[fromRowIdx]?.bottom ?? cFrom.rect.bottom) + 12;
+      const enterCorridorY =
+        toRowIdx > 0 && bandRowYBounds[toRowIdx - 1]
+          ? Math.round((bandRowYBounds[toRowIdx - 1].bottom + bandRowYBounds[toRowIdx].top) / 2)
+          : bandRowYBounds[0]
+            ? bandRowYBounds[0].top - 10
+            : exitCorridorY;
+
+      const exitPts = buildExitToY(exitCorridorY);
+
+      const bridgePts: Array<[number, number]> = (() => {
+        if (Math.abs(exitCorridorY - enterCorridorY) <= 2) return [];
+        if (toRowIdx > fromRowIdx + 1) {
+          const midX = findClearVerticalChannel(
+            fromRowIdx + 1,
+            toRowIdx,
+            Math.round((cFrom.rect.cx + cTo.rect.cx) / 2),
+          );
+          if (midX > 20 && midX < canvasW - 20) {
+            return [
+              [midX, exitCorridorY],
+              [midX, enterCorridorY],
+            ];
+          }
+        }
+        const minR = Math.min(fromRowIdx, toRowIdx);
+        const maxR = Math.max(fromRowIdx, toRowIdx);
+        let maxRight = 0;
+        for (let r = minR; r <= maxR; r += 1) {
+          for (const f of bandRowYBounds[r]?.frames ?? []) maxRight = Math.max(maxRight, f.rect.right);
+        }
+        const tightRightX = Math.min(canvasW - 11, maxRight + 13);
+        return [
+          [tightRightX, exitCorridorY],
+          [tightRightX, enterCorridorY],
+        ];
+      })();
+
+      // 入线端口：目标位于首排时一律直指目标集群顶边外缘（对齐目标列中线），绝不穿过集群标题文字！
+      const enterPts: Array<[number, number]> = (() => {
+        if (!toCard || cTo.collapsed) {
           return [
-            [midX, exitCorridorY],
-            [midX, enterCorridorY],
+            [cTo.rect.cx, enterCorridorY],
+            [cTo.rect.cx, cTo.rect.y - 2],
           ];
         }
-      }
-      const minR = Math.min(fromRowIdx, toRowIdx);
-      const maxR = Math.max(fromRowIdx, toRowIdx);
-      let maxRight = 0;
-      for (let r = minR; r <= maxR; r += 1) {
-        for (const f of bandRowYBounds[r]?.frames ?? []) maxRight = Math.max(maxRight, f.rect.right);
-      }
-      const tightRightX = Math.min(canvasW - 11, maxRight + 13);
-      return [
-        [tightRightX, exitCorridorY],
-        [tightRightX, enterCorridorY],
-      ];
-    })();
+        if (toRowIdx > fromRowIdx && toCard.rowIdx === 0) {
+          return [
+            [toCard.rect.cx, enterCorridorY],
+            [toCard.rect.cx, cTo.rect.y - 2],
+          ];
+        }
+        const gx = cTo.rect.x + 6;
+        return [
+          [gx, enterCorridorY],
+          [gx, toCard.rowMinTop - 7],
+          [toCard.rect.cx, toCard.rowMinTop - 7],
+          [toCard.rect.cx, toCard.rect.y - 2],
+        ];
+      })();
 
-    // 入线端口：目标位于首排时一律直指目标集群顶边外缘（对齐目标列中线），绝不穿过集群标题文字！
-    const enterPts: Array<[number, number]> = (() => {
-      if (!toCard || cTo.collapsed) {
-        return [
-          [cTo.rect.cx, enterCorridorY],
-          [cTo.rect.cx, cTo.rect.y - 2],
-        ];
-      }
-      if (toRowIdx > fromRowIdx && toCard.rowIdx === 0) {
-        return [
-          [toCard.rect.cx, enterCorridorY],
-          [toCard.rect.cx, cTo.rect.y - 2],
-        ];
-      }
-      const gx = cTo.rect.x + 6;
-      return [
-        [gx, enterCorridorY],
-        [gx, toCard.rowMinTop - 7],
-        [toCard.rect.cx, toCard.rowMinTop - 7],
-        [toCard.rect.cx, toCard.rect.y - 2],
-      ];
-    })();
+      fullPts = [...exitPts, ...bridgePts, ...enterPts];
+    }
 
     const endpoints = [
       fromCard && !cFrom.collapsed ? se.from : cFrom.id,
@@ -2108,7 +2150,7 @@ export function layoutDirectedArchitecture(
       ...(cFrom.collapsedRect ? [`collapsed:${cFrom.id}`] : []),
       ...(cTo.collapsedRect ? [`collapsed:${cTo.id}`] : []),
     ];
-    const cp = buildOrthoPath([...exitPts, ...bridgePts, ...enterPts], endpoints);
+    const cp = buildOrthoPath(fullPts, endpoints);
     const crossBus: DirectedBusPath = {
       key: `cross-call-${pairKey}`,
       kind: 'call',

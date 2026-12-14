@@ -828,6 +828,11 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(peerCall).toBeDefined();
     expect(peerCall.dashed).toBe(false);
     expect(peerCall.segments[0].y1).toBe(wideLayout.serviceCards.get(longId)!.rect.bottom);
+    const peerLastSeg = peerCall.segments[peerCall.segments.length - 1];
+    const subPeerFrame = wideLayout.clusterFrames.find((f) => f.allServiceIds.includes('sub-peer'))!;
+    expect(peerLastSeg.y1).toBe(peerLastSeg.y2);
+    expect(peerLastSeg.x2).toBe(subPeerFrame.rect.x - 2);
+    expect(Math.min(...peerCall.segments.map((s) => Math.min(s.y1, s.y2)))).toBeGreaterThanOrEqual(subPeerFrame.rect.y);
 
     const upwardCallback = wideLayout.buses.find((b) => b.key === `cross-call-worker-a->${longId}`)!;
     expect(upwardCallback.dashed).toBe(true);
