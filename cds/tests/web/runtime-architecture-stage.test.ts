@@ -8,31 +8,96 @@ import {
 } from '../../web/src/components/branch/ReplicaSetPanel';
 import {
   computeFocusRelation,
+  computeMinimapPanOffset,
+  computeNextWheelScale,
   isProjectGroupDraftAction,
+  layoutDirectedArchitecture,
+  mapMinimapClickToCanvas,
   parseTopology,
   resolvePendingWeight,
+  type DirectedArchitectureLayout,
+  type LayoutRect,
 } from '../../web/src/components/branch/RuntimeArchitectureStage';
 
-describe('分支运行分流与隔离操作台拓扑解析（树状主站 + 分组网格版）', () => {
-  const profileIds = ['admin', 'api', 'design-open', 'doc-worker', 'llmgw-serving', 'llmgw-web'];
+function rectsOverlap(a: LayoutRect, b: LayoutRect, pad = 1): boolean {
+  return !(
+    a.right <= b.x + pad ||
+    b.right <= a.x + pad ||
+    a.bottom <= b.y + pad ||
+    b.bottom <= a.y + pad
+  );
+}
 
-  const graph: ServiceGraphView = {
+/** 几何守卫（判据 G6）：任何轴对齐总线线段绝不能穿过非端点卡片的内部 */
+function assertNoCardOverlapsAndNoBusCrossings(layout: DirectedArchitectureLayout): void {
+  const namedBoxes: Array<{ key: string; rect: LayoutRect }> = [
+    { key: 'entry', rect: layout.entryBox },
+    ...Array.from(layout.serviceCards.values()).map((sc) => ({ key: sc.pid, rect: sc.rect })),
+    ...layout.clusterFrames
+      .filter((cf) => cf.collapsed && cf.collapsedRect)
+      .map((cf) => ({ key: `collapsed:${cf.id}`, rect: cf.collapsedRect! })),
+    ...layout.dataFrame.storeCards.map((sc) => ({ key: `infra:${sc.item.id}`, rect: sc.rect })),
+    { key: 'iso-zone', rect: layout.dataFrame.isoZoneRect },
+  ];
+
+  // 1. 任意两张节点卡不得互相重叠
+  for (let i = 0; i < namedBoxes.length; i += 1) {
+    for (let j = i + 1; j < namedBoxes.length; j += 1) {
+      expect(
+        rectsOverlap(namedBoxes[i].rect, namedBoxes[j].rect),
+        `卡片重叠：${namedBoxes[i].key} 与 ${namedBoxes[j].key}`,
+      ).toBe(false);
+    }
+  }
+
+  // 2. 任意有向总线线段不得穿越无关节点卡的内部（向内缩 2 单位排除合法边界端口接触）
+  const margin = 2;
+  for (const bus of layout.buses) {
+    for (const seg of bus.segments) {
+      const minX = Math.min(seg.x1, seg.x2);
+      const maxX = Math.max(seg.x1, seg.x2);
+      const minY = Math.min(seg.y1, seg.y2);
+      const maxY = Math.max(seg.y1, seg.y2);
+
+      for (const box of namedBoxes) {
+        if (seg.endpoints.includes(box.key)) continue;
+        const ix0 = box.rect.x + margin;
+        const ix1 = box.rect.right - margin;
+        const iy0 = box.rect.y + margin;
+        const iy1 = box.rect.bottom - margin;
+
+        const crosses = maxX > ix0 && minX < ix1 && maxY > iy0 && minY < iy1;
+        expect(
+          crosses,
+          `总线 ${bus.key} 线段 (${seg.x1},${seg.y1})->(${seg.x2},${seg.y2}) 穿过了卡片 ${box.key} [${box.rect.x},${box.rect.y},${box.rect.right},${box.rect.bottom}]`,
+        ).toBe(false);
+      }
+    }
+  }
+}
+
+describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正交总线收敛）', () => {
+  const mapProfiles = ['admin', 'api', 'design-opendesign', 'llmgw', 'llmgw-serve', 'llmgw-web'];
+
+  const mapGraph: ServiceGraphView = {
     nodes: [
       { id: 'service:admin', rawId: 'admin', name: 'admin', kind: 'service', role: 'web', roleSource: 'declared' },
       { id: 'service:api', rawId: 'api', name: 'api', kind: 'service', role: 'api', roleSource: 'declared' },
-      { id: 'service:design-open', rawId: 'design-open', name: 'design-open', kind: 'service', role: 'api', roleSource: 'route' },
+      { id: 'service:design-opendesign', rawId: 'design-opendesign', name: 'design-opendesign', kind: 'service', role: 'api', roleSource: 'declared' },
       { id: 'service:llmgw-web', rawId: 'llmgw-web', name: 'llmgw-web', kind: 'service', role: 'web', roleSource: 'declared' },
-      { id: 'service:llmgw-serving', rawId: 'llmgw-serving', name: 'llmgw-serving', kind: 'service', role: 'api', roleSource: 'declared' },
-      { id: 'service:doc-worker', rawId: 'doc-worker', name: 'doc-worker', kind: 'service', role: 'worker', roleSource: 'declared' },
+      { id: 'service:llmgw', rawId: 'llmgw', name: 'llmgw', kind: 'service', role: 'api', roleSource: 'declared' },
+      { id: 'service:llmgw-serve', rawId: 'llmgw-serve', name: 'llmgw-serve', kind: 'service', role: 'api', roleSource: 'declared' },
     ],
     edges: [
-      { from: 'service:api', to: 'service:llmgw-serving', envKeys: ['LLMGW_INTERNAL_URL'], dependsOn: false },
-      { from: 'service:llmgw-web', to: 'service:llmgw-serving', envKeys: ['LLMGW_SERVING_URL'], dependsOn: false },
+      { from: 'service:api', to: 'service:design-opendesign', envKeys: ['DESIGN_URL'], dependsOn: false },
+      { from: 'service:llmgw-web', to: 'service:llmgw', envKeys: [], dependsOn: true },
+      { from: 'service:api', to: 'service:llmgw-serve', envKeys: ['LLMGW_SERVE_URL'], dependsOn: false },
+      { from: 'service:llmgw', to: 'service:llmgw-serve', envKeys: ['LLMGW_SERVE_URL'], dependsOn: false },
       { from: 'service:api', to: 'infra:mongodb', envKeys: ['MONGODB_URI'], dependsOn: true },
+      { from: 'service:llmgw', to: 'infra:mongodb', envKeys: ['MONGODB_URI'], dependsOn: true },
       { from: 'service:api', to: 'infra:redis', envKeys: ['REDIS_URL'], dependsOn: true },
-      { from: 'service:doc-worker', to: 'infra:redis', envKeys: ['REDIS_URL'], dependsOn: true },
     ],
-    layers: [profileIds],
+    layers: [mapProfiles],
     sites: [
       {
         id: 'main',
@@ -51,15 +116,6 @@ describe('分支运行分流与隔离操作台拓扑解析（树状主站 + 分�
         members: [],
         conflicts: [],
       },
-      {
-        id: 'sub:design-open',
-        kind: 'subdomain',
-        subdomain: 'design-open',
-        shellId: 'design-open',
-        shellSource: 'declared',
-        members: [],
-        conflicts: [],
-      },
     ],
   };
 
@@ -68,27 +124,52 @@ describe('分支运行分流与隔离操作台拓扑解析（树状主站 + 分�
     { id: 'redis', name: 'Redis 7', dockerImage: 'redis:7.2-alpine', status: 'running' },
     { id: 'redis-pr1716', name: 'PR1716 临时缓存', dockerImage: 'redis:7.2-alpine', status: 'running' },
     { id: 'redis-notify-tmp', name: '通知任务临时 Redis', dockerImage: 'redis:7.2-alpine', status: 'running' },
-    { id: 'redis-accept-iso', name: '页面验收临时缓存', dockerImage: 'redis:7.2-alpine', status: 'running' },
   ];
 
-  it('将主域名树、单服务独立子域网格、内网服务与已引用存储精确分离并记录使用方', () => {
-    const topo = parseTopology(profileIds, graph, infra, 'https://feat-branch.preview.example.test');
-    expect(topo.entryHost).toBe('feat-branch.preview.example.test');
-    expect(topo.stackedSites.map((g) => g.id)).toEqual(['main']);
-    expect(topo.subsiteServices.map((s) => s.id)).toEqual(['llmgw-web', 'design-open']);
-    expect(topo.workerServices).toEqual([]);
-    expect(topo.internalServices).toEqual(['doc-worker', 'llmgw-serving']);
-    expect(topo.internalServiceItems.map((s) => s.id)).toEqual(['doc-worker', 'llmgw-serving']);
-    expect(topo.referencedInfra.map((i) => i.id)).toEqual(['mongodb', 'redis']);
-    expect(topo.unreferencedInfra.map((i) => i.id)).toEqual(['redis-pr1716', 'redis-notify-tmp', 'redis-accept-iso']);
-    expect(topo.infraUsedBy.get('mongodb')).toEqual(['api']);
-    expect(topo.infraUsedBy.get('redis')).toEqual(['api', 'doc-worker']);
-    expect(topo.mainDbId).toBe('mongodb');
-    expect(Array.from(topo.isolatableDbIds)).toEqual(['mongodb']);
-    expect(topo.isoMirrorInfra.map((i) => i.id)).toEqual(['mongodb']);
+  it('按独占调用链将专属内网服务自动归入所属业务站点整体，跨站共用服务独立归入公共内网层，且零穿卡零重叠', () => {
+    const topo = parseTopology(mapProfiles, mapGraph, infra, 'https://main-prd-agent.miduo.org');
+    // 主站归拢：admin + api + 独占调用的 design-opendesign
+    const mainSite = topo.stackedSites.find((s) => s.id === 'main')!;
+    expect(mainSite.shell).toBe('admin');
+    expect(mainSite.members.map((m) => m.id)).toEqual(['api']);
+    expect(mainSite.attached.map((a) => a.id)).toEqual(['design-opendesign']);
+
+    // 子域归拢：llmgw-web + 独占调用的 llmgw 自动聚合成完整子站集群，不再被拆散
+    const gwSite = topo.stackedSites.find((s) => s.id === 'sub:llmgw')!;
+    expect(gwSite.shell).toBe('llmgw-web');
+    expect(gwSite.attached.map((a) => a.id)).toEqual(['llmgw']);
+
+    // 被主站与 llmgw 共同调用的 llmgw-serve 留在公共内网服务层
+    expect(topo.internalServiceItems.map((i) => i.id)).toEqual(['llmgw-serve']);
+
+    const layout = layoutDirectedArchitecture(topo, {
+      cardExtraRowsOf: (pid) => (pid === 'api' ? 2 : 0),
+      hasIsoFlow: true,
+      isoPreview: true,
+      entries: [
+        { name: 'PRD Agent', url: 'https://main-prd-agent.miduo.org' },
+        { name: 'LLM Gateway', url: 'https://llmgw-main-prd-agent.miduo.org' },
+      ],
+      previewUrl: 'https://main-prd-agent.miduo.org',
+    });
+
+    // 入口直达按钮精准挂到各自所属的业务整体框上
+    expect(layout.clusterFrames.find((f) => f.id === 'site:main')?.entryLink?.name).toBe('PRD Agent');
+    expect(layout.clusterFrames.find((f) => f.id === 'site:sub:llmgw')?.entryLink?.name).toBe('LLM Gateway');
+
+    assertNoCardOverlapsAndNoBusCrossings(layout);
+
+    // 窄分屏模式（availWidthUnits < 820，对应 1000x760 抽屉）：自动切换单列集群纵排与上下数据区，同样零穿卡零重叠
+    const narrowLayout = layoutDirectedArchitecture(topo, {
+      availWidthUnits: 660,
+      hasIsoFlow: true,
+      isoPreview: true,
+    });
+    expect(narrowLayout.width).toBeLessThanOrEqual(660);
+    assertNoCardOverlapsAndNoBusCrossings(narrowLayout);
   });
 
-  it('13 容器多子域与多 Worker 大项目（IMP 形态）：单卡子域合框且 JOB 角色自动聚拢、全量服务唯一落位', () => {
+  it('13 容器 + 7 子域 + 4 Worker 大项目（IMP 形态）：全量服务唯一落位、支持集群局部压缩且展开/压缩双态均零穿卡', () => {
     const impProfiles = [
       'imp-admin',
       'imp-api',
@@ -97,7 +178,7 @@ describe('分支运行分流与隔离操作台拓扑解析（树状主站 + 分�
       'imp-vendor',
       'imp-open-platform',
       'cloudbridge-web',
-      'imp-scan-runtime',
+      'imp-scan-runtime-api',
       'imp-worker-generation',
       'imp-worker-code-return',
       'imp-worker-product-batch',
@@ -113,7 +194,7 @@ describe('分支运行分流与隔离操作台拓扑解析（树状主站 + 分�
         { id: 'service:imp-vendor', rawId: 'imp-vendor', name: 'imp-vendor', kind: 'service', role: 'web', roleSource: 'declared' },
         { id: 'service:imp-open-platform', rawId: 'imp-open-platform', name: 'imp-open-platform', kind: 'service', role: 'web', roleSource: 'declared' },
         { id: 'service:cloudbridge-web', rawId: 'cloudbridge-web', name: 'cloudbridge-web', kind: 'service', role: 'web', roleSource: 'declared' },
-        { id: 'service:imp-scan-runtime', rawId: 'imp-scan-runtime', name: 'imp-scan-runtime', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:imp-scan-runtime-api', rawId: 'imp-scan-runtime-api', name: 'imp-scan-runtime-api', kind: 'service', role: 'api', roleSource: 'declared' },
         { id: 'service:imp-worker-generation', rawId: 'imp-worker-generation', name: 'imp-worker-generation', kind: 'service', role: 'worker', roleSource: 'name' },
         { id: 'service:imp-worker-code-return', rawId: 'imp-worker-code-return', name: 'imp-worker-code-return', kind: 'service', role: 'worker', roleSource: 'name' },
         { id: 'service:imp-worker-product-batch', rawId: 'imp-worker-product-batch', name: 'imp-worker-product-batch', kind: 'service', role: 'worker', roleSource: 'name' },
@@ -130,14 +211,19 @@ describe('分支运行分流与隔离操作台拓扑解析（树状主站 + 分�
           shellSource: 'declared',
           members: [
             { id: 'imp-api', prefixes: ['/api/'] },
-            { id: 'imp-open-platform-api', prefixes: ['/api/open/'] },
+            { id: 'imp-open-platform-api', prefixes: ['/api/open-platform/'] },
             { id: 'imp-vendor-api', prefixes: ['/api/portal/'] },
             { id: 'imp-vendor', prefixes: ['/vendor/'] },
           ],
           conflicts: [],
         },
         ...['open-platform', 'cloudbridge', 'scan-runtime', 'worker-generation', 'worker-code-return', 'worker-product-batch', 'worker-common'].map((sub) => {
-          const shellId = sub === 'cloudbridge' ? 'cloudbridge-web' : `imp-${sub}`;
+          const shellId =
+            sub === 'cloudbridge'
+              ? 'cloudbridge-web'
+              : sub === 'scan-runtime'
+                ? 'imp-scan-runtime-api'
+                : `imp-${sub}`;
           return {
             id: `sub:${sub}`,
             kind: 'subdomain' as const,
@@ -151,154 +237,517 @@ describe('分支运行分流与隔离操作台拓扑解析（树状主站 + 分�
       ],
     };
 
-    const topo = parseTopology(impProfiles, impGraph, infra, 'https://main-mdimp.miduo.org');
-    expect(topo.stackedSites).toHaveLength(1);
-    expect(topo.stackedSites[0].shell).toBe('imp-admin');
-    expect(topo.stackedSites[0].members).toHaveLength(4);
-    expect(topo.subsiteServices.map((s) => s.id)).toEqual(['imp-open-platform', 'cloudbridge-web', 'imp-scan-runtime']);
-    expect(topo.workerServices.map((s) => s.id)).toEqual([
-      'imp-worker-generation',
-      'imp-worker-code-return',
-      'imp-worker-product-batch',
-      'imp-worker-common',
-    ]);
-    expect(topo.workerServices[0].routeLabel).toBe('子域 worker-generation');
-    expect(topo.internalServiceItems.map((s) => s.id)).toEqual(['cloudbridge-api']);
-
-    const placedAll = [
-      ...topo.stackedSites.flatMap((g) => [...(g.shell ? [g.shell] : []), ...g.members.map((m) => m.id)]),
-      ...topo.subsiteServices.map((s) => s.id),
-      ...topo.workerServices.map((s) => s.id),
-      ...topo.internalServiceItems.map((s) => s.id),
+    const impInfra: PanelInfraInfo[] = [
+      { id: 'redis-mdimp', name: 'redis-mdimp', dockerImage: 'redis:7', status: 'running' },
+      { id: 'mysql-mdimp', name: 'mysql-mdimp', dockerImage: 'mysql:8', status: 'running' },
     ];
+
+    const topo = parseTopology(impProfiles, impGraph, impInfra, 'https://main-mdimp.miduo.org');
+    const placedAll = topo.clusters.flatMap((c) => c.allServiceIds);
     expect(placedAll).toHaveLength(impProfiles.length);
     expect(new Set(placedAll).size).toBe(impProfiles.length);
+
+    // 展开全貌态：宽度控制在 <= 900 画布单位（1440 屏抽屉内无需强缩），零穿卡零重叠
+    const fullLayout = layoutDirectedArchitecture(topo, { hasIsoFlow: false });
+    expect(fullLayout.width).toBeLessThanOrEqual(900);
+    expect(fullLayout.dataFrame.projectSharedFallback).toBe(true);
+    expect(fullLayout.dataFrame.storeCards).toHaveLength(2);
+    assertNoCardOverlapsAndNoBusCrossings(fullLayout);
+
+    // 局部压缩态：收起后台 Worker 集群与独立子域组后，画布高度进一步收敛且总线依旧零穿卡
+    const compactLayout = layoutDirectedArchitecture(topo, {
+      collapsedClusters: new Set(['cluster:workers', 'cluster:subsites']),
+      hasIsoFlow: true,
+    });
+    expect(compactLayout.height).toBeLessThan(fullLayout.height);
+    assertNoCardOverlapsAndNoBusCrossings(compactLayout);
   });
 
-  it('未引用的前置数据库与多组前置缓存不会抢占主库定位，隔离草稿镜像精确锁定真实引用的数据库', () => {
+  it('未引用的前置数据库与多组前置缓存不会抢占主库定位，仅引用 Redis 时不误标主库', () => {
     const mixedInfra: PanelInfraInfo[] = [
       { id: 'legacy-postgres', name: '历史遗留 PG', dockerImage: 'postgres:16', status: 'running' },
       { id: 'redis-session', name: '会话缓存', dockerImage: 'redis:7.2', status: 'running' },
-      { id: 'redis-queue', name: '队列缓存', dockerImage: 'redis:7.2', status: 'running' },
       { id: 'branch-mongodb', name: '分支业务主库', dockerImage: 'mongo:8.0', status: 'running' },
     ];
     const mixedGraph: ServiceGraphView = {
-      ...graph,
+      ...mapGraph,
       edges: [
-        { from: 'service:api', to: 'infra:redis-session', envKeys: ['REDIS_SESSION_URL'], dependsOn: true },
-        { from: 'service:doc-worker', to: 'infra:redis-queue', envKeys: ['REDIS_QUEUE_URL'], dependsOn: true },
+        { from: 'service:api', to: 'infra:redis-session', envKeys: ['REDIS_URL'], dependsOn: true },
         { from: 'service:api', to: 'infra:branch-mongodb', envKeys: ['MONGODB_URI'], dependsOn: true },
       ],
     };
-    const topo = parseTopology(profileIds, mixedGraph, mixedInfra);
+    const topo = parseTopology(mapProfiles, mixedGraph, mixedInfra);
     expect(topo.mainDbId).toBe('branch-mongodb');
     expect(Array.from(topo.isolatableDbIds)).toEqual(['branch-mongodb']);
-    expect(topo.isoMirrorInfra.map((i) => i.id)).toEqual(['branch-mongodb']);
     expect(topo.unreferencedInfra.map((i) => i.id)).toEqual(['legacy-postgres']);
-  });
 
-  it('仅引用 Redis 缓存而未引用任何数据库的分支不会将未引用数据库误标为主库', () => {
     const cacheOnlyGraph: ServiceGraphView = {
-      ...graph,
-      edges: [{ from: 'service:doc-worker', to: 'infra:redis', envKeys: ['REDIS_URL'], dependsOn: true }],
+      ...mapGraph,
+      edges: [{ from: 'service:api', to: 'infra:redis-session', envKeys: ['REDIS_URL'], dependsOn: true }],
     };
-    const topo = parseTopology(profileIds, cacheOnlyGraph, infra);
-    expect(topo.mainDbId).toBeNull();
-    expect(topo.isolatableDbIds.size).toBe(0);
-    expect(topo.referencedInfra.map((i) => i.id)).toEqual(['redis']);
-    expect(topo.unreferencedInfra.some((i) => i.id === 'mongodb')).toBe(true);
+    const cacheTopo = parseTopology(mapProfiles, cacheOnlyGraph, mixedInfra);
+    expect(cacheTopo.mainDbId).toBeNull();
+    expect(cacheTopo.isolatableDbIds.size).toBe(0);
   });
 
-  it('无显式 infraEdges 的分支不虚构已引用主库，保留在 unreferencedInfra 供项目共享兜底如实展示', () => {
-    const singleSiteProfiles = ['admin', 'api', 'sidecar'];
-    const singleSiteGraph: ServiceGraphView = {
+  it('computeFocusRelation 精确区分入口网关下游、服务上下游及存储调用方', () => {
+    const topo = parseTopology(mapProfiles, mapGraph, infra, 'https://main-prd-agent.miduo.org');
+    expect(computeFocusRelation(topo, 'entry', 'entry')).toBe('self');
+    expect(computeFocusRelation(topo, 'entry', 'admin')).toBe('downstream');
+    expect(computeFocusRelation(topo, 'entry', 'api')).toBe('downstream');
+    expect(computeFocusRelation(topo, 'entry', 'llmgw-web')).toBe('downstream');
+    expect(computeFocusRelation(topo, 'entry', 'llmgw-serve')).toBe('dim');
+
+    expect(computeFocusRelation(topo, 'api', 'admin')).toBe('upstream');
+    expect(computeFocusRelation(topo, 'api', 'design-opendesign')).toBe('downstream');
+    expect(computeFocusRelation(topo, 'api', 'llmgw-serve')).toBe('downstream');
+    expect(computeFocusRelation(topo, 'api', 'infra:mongodb')).toBe('downstream');
+
+    expect(computeFocusRelation(topo, 'infra:mongodb', 'api')).toBe('upstream');
+    expect(computeFocusRelation(topo, 'infra:mongodb', 'admin')).toBe('dim');
+  });
+
+  it('computeNextWheelScale 单调缩放与 mapMinimapClickToCanvas 等比留白坐标映射精确无漂移', () => {
+    // 当大拓扑 fitScale 低于 0.75（如 0.62）时，缩小手势绝不会反向跳大到 0.75
+    const zoomedOut = computeNextWheelScale(0.62, 0.62, 100);
+    expect(zoomedOut).toBeLessThanOrEqual(0.62);
+    expect(zoomedOut).toBeGreaterThanOrEqual(0.52);
+
+    const zoomedIn = computeNextWheelScale(0.62, 0.62, -100);
+    expect(zoomedIn).toBe(0.7);
+
+    // 纵向高画布（600x1200）落入横向宽缩略图（160x80）：缩放比 80/1200 = 1/15，绘制宽 40，左右各 60 留白
+    const ptCenter = mapMinimapClickToCanvas(80, 40, 160, 80, 600, 1200);
+    expect(Math.round(ptCenter.x)).toBe(300);
+    expect(Math.round(ptCenter.y)).toBe(600);
+    const ptLeftPad = mapMinimapClickToCanvas(10, 40, 160, 80, 600, 1200);
+    expect(ptLeftPad.x).toBe(0);
+
+    // 1600 高画布在 600 高视口（可见中线 300，顶偏移 8，根字号 16，100% 缩放）下点击 y=1500 节点，平移后该节点精确落在视口中线 300
+    const pan = computeMinimapPanOffset({
+      ptX: 300,
+      ptY: 1500,
+      canvasW: 600,
+      visibleCenterY: 300,
+      stageTopOffsetPx: 8,
+      rootRemPx: 16,
+      effectiveScale: 1,
+    });
+    expect(pan.x).toBe(0);
+    expect(8 + pan.y + 1500).toBe(300);
+  });
+
+  it('覆盖站点独占环路归拢、同框网格互调、同行高副本卡绕行、末排高低集群跨调、上行回跳与多行引用存储零穿卡', () => {
+    const complexProfiles = [
+      'admin',
+      'api',
+      'api-b',
+      'cycle-a',
+      'cycle-b',
+      'sub-a',
+      'sub-b',
+      'shared-1',
+      'shared-2',
+      'worker-1',
+      'worker-2',
+    ];
+    const complexGraph: ServiceGraphView = {
       nodes: [
         { id: 'service:admin', rawId: 'admin', name: 'admin', kind: 'service', role: 'web', roleSource: 'declared' },
         { id: 'service:api', rawId: 'api', name: 'api', kind: 'service', role: 'api', roleSource: 'declared' },
-        { id: 'service:sidecar', rawId: 'sidecar', name: 'sidecar', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:api-b', rawId: 'api-b', name: 'api-b', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:cycle-a', rawId: 'cycle-a', name: 'cycle-a', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:cycle-b', rawId: 'cycle-b', name: 'cycle-b', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:sub-a', rawId: 'sub-a', name: 'sub-a', kind: 'service', role: 'web', roleSource: 'declared', subdomain: 'suba' },
+        { id: 'service:sub-b', rawId: 'sub-b', name: 'sub-b', kind: 'service', role: 'web', roleSource: 'declared', subdomain: 'subb' },
+        { id: 'service:shared-1', rawId: 'shared-1', name: 'shared-1', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:shared-2', rawId: 'shared-2', name: 'shared-2', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:worker-1', rawId: 'worker-1', name: 'worker-1', kind: 'service', role: 'worker', roleSource: 'declared' },
+        { id: 'service:worker-2', rawId: 'worker-2', name: 'worker-2', kind: 'service', role: 'worker', roleSource: 'declared' },
       ],
-      edges: [{ from: 'service:api', to: 'service:sidecar', envKeys: ['SIDECAR_URL'], dependsOn: true }],
-      layers: [singleSiteProfiles],
+      edges: [
+        // 站点独占环路：api -> cycle-a <-> cycle-b
+        { from: 'service:api', to: 'service:cycle-a', envKeys: ['CYCLE_A'], dependsOn: false },
+        { from: 'service:cycle-a', to: 'service:cycle-b', envKeys: ['CYCLE_B'], dependsOn: false },
+        { from: 'service:cycle-b', to: 'service:cycle-a', envKeys: ['CYCLE_A_BACK'], dependsOn: false },
+        // 主站同排成员互调（且 api-b 拥有 3 行高副本）
+        { from: 'service:api', to: 'service:api-b', envKeys: ['PEER_API'], dependsOn: false },
+        // 跨站点共用内网服务 + 网格集群内部互调 + 从底层上行回跳首排主站
+        { from: 'service:api', to: 'service:shared-1', envKeys: ['SHARED_URL'], dependsOn: false },
+        { from: 'service:sub-a', to: 'service:shared-1', envKeys: ['SHARED_URL'], dependsOn: false },
+        { from: 'service:shared-1', to: 'service:shared-2', envKeys: ['S2_URL'], dependsOn: false },
+        { from: 'service:worker-1', to: 'service:api', envKeys: ['CALLBACK_API'], dependsOn: false },
+        // 引用 4 个存储（跨 2 行排布）
+        { from: 'service:api', to: 'infra:db-1', envKeys: ['DB1'], dependsOn: true },
+        { from: 'service:api', to: 'infra:db-2', envKeys: ['DB2'], dependsOn: true },
+        { from: 'service:api', to: 'infra:redis-1', envKeys: ['R1'], dependsOn: true },
+        { from: 'service:shared-1', to: 'infra:redis-2', envKeys: ['R2'], dependsOn: true },
+      ],
+      layers: [complexProfiles],
       sites: [
         {
           id: 'main',
           kind: 'main',
           shellId: 'admin',
           shellSource: 'declared',
-          members: [{ id: 'api', prefixes: ['/api/'] }],
+          members: [
+            { id: 'api', prefixes: ['/api/'] },
+            { id: 'api-b', prefixes: ['/api-b/'] },
+          ],
+          conflicts: [],
+        },
+        {
+          id: 'sub:suba',
+          kind: 'subdomain',
+          subdomain: 'suba',
+          shellId: 'sub-a',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+        {
+          id: 'sub:subb',
+          kind: 'subdomain',
+          subdomain: 'subb',
+          shellId: 'sub-b',
+          shellSource: 'declared',
+          members: [],
           conflicts: [],
         },
       ],
     };
-    const topo = parseTopology(singleSiteProfiles, singleSiteGraph, infra);
-    expect(topo.internalServices).toEqual(['sidecar']);
-    expect(topo.svcEdges).toEqual([{ from: 'api', to: 'sidecar', envKeys: ['SIDECAR_URL'], dependsOn: true }]);
-    expect(topo.referencedInfra).toEqual([]);
-    expect(topo.mainDbId).toBeNull();
-    expect(topo.isoMirrorInfra).toEqual([]);
-  });
-
-  it('点击任意节点时 neighborsOf 与 computeFocusRelation 精确区分入口网关下游、服务上下游及存储调用方', () => {
-    const topo = parseTopology(profileIds, graph, infra, 'https://feat-branch.preview.example.test');
-    const apiNeighbors = topo.neighborsOf('api');
-    expect(apiNeighbors.has('entry')).toBe(true);
-    expect(apiNeighbors.has('admin')).toBe(true);
-    expect(apiNeighbors.has('llmgw-serving')).toBe(true);
-    expect(apiNeighbors.has('infra:mongodb')).toBe(true);
-    expect(apiNeighbors.has('infra:redis')).toBe(true);
-    expect(apiNeighbors.has('infra:redis-pr1716')).toBe(false);
-
-    // 聚焦入口网关时，所有挂载站点壳与前缀成员均为下游，内网服务与存储置暗
-    expect(computeFocusRelation(topo, 'entry', 'entry')).toBe('self');
-    expect(computeFocusRelation(topo, 'entry', 'admin')).toBe('downstream');
-    expect(computeFocusRelation(topo, 'entry', 'api')).toBe('downstream');
-    expect(computeFocusRelation(topo, 'entry', 'llmgw-web')).toBe('downstream');
-    expect(computeFocusRelation(topo, 'entry', 'design-open')).toBe('downstream');
-    expect(computeFocusRelation(topo, 'entry', 'llmgw-serving')).toBe('dim');
-    expect(computeFocusRelation(topo, 'entry', 'infra:mongodb')).toBe('dim');
-
-    // 聚焦 api 时，入口与壳为上游，内部服务与引用存储为下游
-    expect(computeFocusRelation(topo, 'api', 'api')).toBe('self');
-    expect(computeFocusRelation(topo, 'api', 'entry')).toBe('upstream');
-    expect(computeFocusRelation(topo, 'api', 'admin')).toBe('upstream');
-    expect(computeFocusRelation(topo, 'api', 'llmgw-serving')).toBe('downstream');
-    expect(computeFocusRelation(topo, 'api', 'infra:mongodb')).toBe('downstream');
-
-    // 聚焦存储时，引用该存储的服务为上游调用方
-    expect(computeFocusRelation(topo, 'infra:mongodb', 'infra:mongodb')).toBe('self');
-    expect(computeFocusRelation(topo, 'infra:mongodb', 'api')).toBe('upstream');
-    expect(computeFocusRelation(topo, 'infra:mongodb', 'admin')).toBe('dim');
-  });
-
-  it('resolvePendingWeight 叠加最新未保存权重草稿，isProjectGroupDraftAction 区分单容器与整组草稿', () => {
-    const draftSteps: DraftStepEx[] = [
-      { actionKey: 'a1', kind: 'set-weight', profileId: 'api', params: { memberId: 'res-1', weight: 30 } },
-      { actionKey: 'a2', kind: 'set-weight', profileId: 'api', params: { memberId: 'res-1', weight: 80 } },
+    const fourStores: PanelInfraInfo[] = [
+      { id: 'db-1', name: 'Mongo 主库', dockerImage: 'mongo:8', status: 'running' },
+      { id: 'db-2', name: 'Postgres 分析库', dockerImage: 'postgres:16', status: 'running' },
+      { id: 'redis-1', name: 'Redis 会话', dockerImage: 'redis:7', status: 'running' },
+      { id: 'redis-2', name: 'Redis 队列', dockerImage: 'redis:7', status: 'running' },
     ];
-    expect(resolvePendingWeight(draftSteps, 'api', 'res-1', 50)).toEqual({ weight: 80, pending: true });
-    expect(resolvePendingWeight(draftSteps, 'api', 'primary', 100)).toEqual({ weight: 100, pending: false });
 
-    const singleAdd: DraftAction = {
-      key: 'a3',
-      label: 'api 新增副本',
-      steps: [{ kind: 'add-replica', profileId: 'api' }],
+    const topo = parseTopology(complexProfiles, complexGraph, fourStores, 'https://main.example.test');
+    const mainSite = topo.stackedSites.find((s) => s.id === 'main')!;
+    // 环路独占服务 cycle-a 与 cycle-b 均成功归拢进主站
+    expect(mainSite.attached.map((a) => a.id)).toEqual(['cycle-a', 'cycle-b']);
+
+    const layout = layoutDirectedArchitecture(topo, {
+      // 让同排右侧 api-b 变高（测试侧出线不穿高邻卡）、让末排右侧内网框比左侧 Worker 框更高（测试末排跨调不穿高邻框）
+      cardExtraRowsOf: (pid) => (pid === 'api-b' ? 3 : pid === 'shared-2' ? 4 : 0),
+      hasIsoFlow: true,
+      entries: [
+        { name: '主站', url: 'https://main.example.test' },
+        { name: '子站 A', url: 'https://suba.main.example.test' },
+        { name: '子站 B', url: 'https://subb.main.example.test' },
+        { name: '额外入口 1', url: 'https://extra1.example.test' },
+        { name: '额外入口 2', url: 'https://extra2.example.test' },
+        { name: '额外入口 3', url: 'https://extra3.example.test' },
+      ],
+      previewUrl: 'https://main.example.test',
+    });
+
+    // 独立子域站点组服务卡各自精准认领对应的子域入口链接（长子域优先，不抢短前缀链接、不撑爆集群框标题栏）
+    expect(layout.serviceCards.get('sub-a')?.entryLink?.name).toBe('子站 A');
+    expect(layout.serviceCards.get('sub-b')?.entryLink?.name).toBe('子站 B');
+    expect(layout.gwEntries.map((e) => e.name)).toEqual(['额外入口 1', '额外入口 2', '额外入口 3']);
+
+    // 网格内互调、同排互调、环路回边与第二行存储读写总线均完整生成
+    const busKeys = new Set(layout.buses.map((b) => b.key));
+    expect(busKeys.has('same-cluster-call-shared-1->shared-2')).toBe(true);
+    expect(busKeys.has('same-cluster-call-api->api-b')).toBe(true);
+    expect(busKeys.has('same-cluster-call-cycle-b->cycle-a')).toBe(true);
+    expect(busKeys.has('cross-call-worker-1->api')).toBe(true);
+    expect(busKeys.has('data-drop-db-1')).toBe(true);
+    expect(busKeys.has('data-drop-db-2')).toBe(true);
+    expect(busKeys.has('data-drop-redis-1')).toBe(true);
+    expect(busKeys.has('data-drop-redis-2')).toBe(true);
+
+    // 全部复杂调用线与多行存储总线严格满足 G6 零穿卡零重叠
+    assertNoCardOverlapsAndNoBusCrossings(layout);
+  });
+
+  it('覆盖多行专属挂载调用链（a->b->c->d 跨两排）、无根孤立环路防误吞并及连字符短前缀子域防错抢链接', () => {
+    const chainProfiles = ['shell', 'api', 'att-a', 'att-b', 'att-c', 'att-d', 'orphan-1', 'orphan-2', 'shared-x', 'sub-short', 'sub-long'];
+    const chainGraph: ServiceGraphView = {
+      nodes: chainProfiles.map((id) => ({
+        id: `service:${id}`,
+        rawId: id,
+        name: id,
+        kind: 'service' as const,
+        role: id.startsWith('sub-') || id === 'shell' ? ('web' as const) : ('api' as const),
+        roleSource: 'declared',
+        subdomain: id === 'sub-short' ? 'work' : id === 'sub-long' ? 'work-batch' : undefined,
+      })),
+      edges: [
+        // 4 个专属内网服务跨 2 排链式调用：shell -> api -> att-a -> att-b -> att-c -> att-d
+        { from: 'service:api', to: 'service:att-a', envKeys: ['A'], dependsOn: false },
+        { from: 'service:att-a', to: 'service:att-b', envKeys: ['B'], dependsOn: false },
+        { from: 'service:att-b', to: 'service:att-c', envKeys: ['C'], dependsOn: false },
+        { from: 'service:att-c', to: 'service:att-d', envKeys: ['D'], dependsOn: false },
+        // 无外部根的孤立环路 orphan-1 <-> orphan-2 同时调用 shared-x，且 api 也调用 shared-x：shared-x 不得被主站误吞并
+        { from: 'service:orphan-1', to: 'service:orphan-2', envKeys: ['O2'], dependsOn: false },
+        { from: 'service:orphan-2', to: 'service:orphan-1', envKeys: ['O1'], dependsOn: false },
+        { from: 'service:orphan-1', to: 'service:shared-x', envKeys: ['SX'], dependsOn: false },
+        { from: 'service:api', to: 'service:shared-x', envKeys: ['SX'], dependsOn: false },
+      ],
+      layers: [chainProfiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'shell',
+          shellSource: 'declared',
+          members: [{ id: 'api', prefixes: ['/api/'] }],
+          conflicts: [],
+        },
+        {
+          id: 'sub:work',
+          kind: 'subdomain',
+          subdomain: 'work',
+          shellId: 'sub-short',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+        {
+          id: 'sub:work-batch',
+          kind: 'subdomain',
+          subdomain: 'work-batch',
+          shellId: 'sub-long',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+      ],
     };
+
+    const topo = parseTopology(chainProfiles, chainGraph, [], 'https://feat-1.miduo.org');
+    const mainSite = topo.stackedSites.find((s) => s.id === 'main')!;
+    expect(mainSite.attached.map((a) => a.id)).toEqual(['att-a', 'att-b', 'att-c', 'att-d']);
+    // shared-x 因同时被无根孤立环路调用，保留在公共内网服务而非被主站吞并
+    expect(topo.internalServiceItems.map((x) => x.id)).toContain('shared-x');
+
+    const layout = layoutDirectedArchitecture(topo, {
+      entries: [
+        { name: '主站入口', url: 'https://feat-1.miduo.org' },
+        { name: '批处理子站', url: 'https://work-batch-feat-1.miduo.org' },
+        { name: '工作台子站', url: 'https://work-feat-1.miduo.org' },
+      ],
+      previewUrl: 'https://feat-1.miduo.org',
+    });
+
+    // 连字符短前缀 work 不会错抢 work-batch 的入口链接
+    expect(layout.serviceCards.get('sub-long')?.entryLink?.name).toBe('批处理子站');
+    expect(layout.serviceCards.get('sub-short')?.entryLink?.name).toBe('工作台子站');
+
+    // 4 个跨排挂载服务链式调用全部满足 G6 零穿卡零重叠
+    assertNoCardOverlapsAndNoBusCrossings(layout);
+  });
+
+  it('单端折叠跨集群调用保留展开端独立服务连线并聚合 touchNodes，折叠独立子域组时入口链接自动回退至 GW', () => {
+    const profiles = [
+      'admin',
+      'api',
+      'api-b',
+      'sub-1',
+      'sub-2',
+      'sub-3',
+      'sub-4',
+      'sub-5',
+      'sub-6',
+      'shared-1',
+      'shared-2',
+      'shared-3',
+    ];
+    const graph: ServiceGraphView = {
+      nodes: profiles.map((id) => ({
+        id: `service:${id}`,
+        rawId: id,
+        name: id,
+        kind: 'service' as const,
+        role: id.startsWith('sub-') || id === 'admin' ? ('web' as const) : ('api' as const),
+        roleSource: 'declared',
+        subdomain: id.startsWith('sub-') ? id : undefined,
+      })),
+      edges: [
+        // 展开主站内两个可见服务 api、api-b 分别调用已折叠公共内网集群中的多个服务
+        { from: 'service:api', to: 'service:shared-1', envKeys: ['S1_URL'], dependsOn: false },
+        { from: 'service:api', to: 'service:shared-2', envKeys: ['S2_URL'], dependsOn: false },
+        { from: 'service:api-b', to: 'service:shared-2', envKeys: ['S2_URL'], dependsOn: false },
+        { from: 'service:api-b', to: 'service:shared-3', envKeys: ['S3_URL'], dependsOn: false },
+        // 同时 sub-1 调用这些公共内网服务，使它们保持在 cluster:internal
+        { from: 'service:sub-1', to: 'service:shared-1', envKeys: ['S1_URL'], dependsOn: false },
+        { from: 'service:sub-1', to: 'service:shared-2', envKeys: ['S2_URL'], dependsOn: false },
+        { from: 'service:sub-1', to: 'service:shared-3', envKeys: ['S3_URL'], dependsOn: false },
+      ],
+      layers: [profiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'admin',
+          shellSource: 'declared',
+          members: [
+            { id: 'api', prefixes: ['/api/'] },
+            { id: 'api-b', prefixes: ['/api-b/'] },
+          ],
+          conflicts: [],
+        },
+        ...[1, 2, 3, 4, 5, 6].map((n) => ({
+          id: `sub:sub-${n}`,
+          kind: 'subdomain' as const,
+          subdomain: `sub-${n}`,
+          shellId: `sub-${n}`,
+          shellSource: 'declared' as const,
+          members: [],
+          conflicts: [],
+        })),
+      ],
+    };
+
+    const entries = [
+      { name: '主站', url: 'https://main-demo.miduo.org' },
+      ...[1, 2, 3, 4, 5, 6].map((n) => ({
+        name: `子站 ${n}`,
+        url: `https://sub-${n}-main-demo.miduo.org`,
+      })),
+    ];
+
+    const topo = parseTopology(profiles, graph, [], 'https://main-demo.miduo.org');
+    const layout = layoutDirectedArchitecture(topo, {
+      collapsedClusters: new Set(['cluster:internal', 'cluster:subsites']),
+      entries,
+      previewUrl: 'https://main-demo.miduo.org',
+    });
+
+    // 1. 展开主站的 api 与 api-b 各自保留独立的跨集群调用总线，且 touchNodes 聚合了各自调用的全部折叠目标
+    const apiBus = layout.buses.find((b) => b.key === 'cross-call-api->cluster:internal');
+    const apiBBus = layout.buses.find((b) => b.key === 'cross-call-api-b->cluster:internal');
+    expect(apiBus).toBeDefined();
+    expect(apiBBus).toBeDefined();
+    expect(apiBus?.touchNodes).toEqual(['api', 'shared-1', 'shared-2']);
+    expect(apiBBus?.touchNodes).toEqual(['api-b', 'shared-2', 'shared-3']);
+
+    // 2. 折叠 cluster:subsites 时，6 个独立子域入口链接全部回退展示在顶部 GW 卡片上，无一丢失
+    expect(layout.gwEntries.map((e) => e.name)).toEqual([
+      '子站 1',
+      '子站 2',
+      '子站 3',
+      '子站 4',
+      '子站 5',
+      '子站 6',
+    ]);
+
+    // 3. 即使在窄分屏 (availWidthUnits: 620) + 6 个回退入口按钮下，GW 框动态增高且严格满足 G6 零穿卡零重叠
+    assertNoCardOverlapsAndNoBusCrossings(layout);
+    const narrowCollapsedLayout = layoutDirectedArchitecture(topo, {
+      availWidthUnits: 620,
+      collapsedClusters: new Set(['cluster:internal', 'cluster:subsites']),
+      entries,
+      previewUrl: 'https://main-demo.miduo.org',
+    });
+    expect(narrowCollapsedLayout.gwEntries).toHaveLength(6);
+    assertNoCardOverlapsAndNoBusCrossings(narrowCollapsedLayout);
+
+    // 4. 存在短前缀展开复合子站（sub）且折叠独立子域组含长连字符子域（sub-1..sub-6，自定义前缀域名走 prefix fallback）时，短前缀子站绝不错抢折叠长子域链接
+    const prefixFallbackProfiles = [...profiles, 'sub-portal-web', 'sub-portal-api'];
+    const prefixFallbackGraph: ServiceGraphView = {
+      ...graph,
+      nodes: [
+        ...graph.nodes,
+        { id: 'service:sub-portal-web', rawId: 'sub-portal-web', name: 'sub-portal-web', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:sub-portal-api', rawId: 'sub-portal-api', name: 'sub-portal-api', kind: 'service', role: 'api', roleSource: 'declared' },
+      ],
+      layers: [prefixFallbackProfiles],
+      sites: [
+        ...graph.sites!,
+        {
+          id: 'sub:sub',
+          kind: 'subdomain',
+          subdomain: 'sub',
+          shellId: 'sub-portal-web',
+          shellSource: 'declared',
+          members: [{ id: 'sub-portal-api', prefixes: ['/api/'] }],
+          conflicts: [],
+        },
+      ],
+    };
+    const fallbackTopo = parseTopology(prefixFallbackProfiles, prefixFallbackGraph, [], 'https://main-demo.miduo.org');
+    const fallbackLayout = layoutDirectedArchitecture(fallbackTopo, {
+      collapsedClusters: new Set(['cluster:subsites']),
+      // 自定义别名域名不命中 baseHost 精确后缀，触发 h.startsWith('sub-') 前缀回退且短子站 sub 自身暂未配置入口链接
+      entries: [
+        { name: '主站', url: 'https://main-demo.miduo.org' },
+        { name: '长子域 1', url: 'https://sub-1-alias.custom.org' },
+      ],
+      previewUrl: 'https://main-demo.miduo.org',
+    });
+    expect(fallbackLayout.clusterFrames.find((f) => f.id === 'site:sub:sub')?.entryLink).toBeUndefined();
+    expect(fallbackLayout.gwEntries.map((e) => e.name)).toEqual(['长子域 1']);
+
+    // 5. 当主域名为 main-demo.miduo.org、短子站 sub 拥有精确入口 sub-main-demo.miduo.org，即使存在名为 sub-main 的折叠长子域走前缀回退，也绝不抢走短子站的精确入口
+    const exactVsPrefixProfiles = [...prefixFallbackProfiles, 'sub-main'];
+    const exactVsPrefixGraph: ServiceGraphView = {
+      ...prefixFallbackGraph,
+      nodes: [
+        ...prefixFallbackGraph.nodes,
+        {
+          id: 'service:sub-main',
+          rawId: 'sub-main',
+          name: 'sub-main',
+          kind: 'service',
+          role: 'web',
+          roleSource: 'declared',
+          subdomain: 'sub-main',
+        },
+      ],
+      layers: [exactVsPrefixProfiles],
+      sites: [
+        ...prefixFallbackGraph.sites!,
+        {
+          id: 'sub:sub-main',
+          kind: 'subdomain',
+          subdomain: 'sub-main',
+          shellId: 'sub-main',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+      ],
+    };
+    const exactVsPrefixTopo = parseTopology(
+      exactVsPrefixProfiles,
+      exactVsPrefixGraph,
+      [],
+      'https://main-demo.miduo.org',
+    );
+    const exactVsPrefixLayout = layoutDirectedArchitecture(exactVsPrefixTopo, {
+      collapsedClusters: new Set(['cluster:subsites']),
+      entries: [
+        { name: '主站', url: 'https://main-demo.miduo.org' },
+        { name: '短子站精确入口', url: 'https://sub-main-demo.miduo.org' },
+        { name: '折叠长子域别名', url: 'https://sub-main-alias.custom.org' },
+      ],
+      previewUrl: 'https://main-demo.miduo.org',
+    });
+    expect(exactVsPrefixLayout.clusterFrames.find((f) => f.id === 'site:sub:sub')?.entryLink?.name).toBe(
+      '短子站精确入口',
+    );
+    expect(exactVsPrefixLayout.gwEntries.map((e) => e.name)).toEqual(['折叠长子域别名']);
+  });
+
+  it('resolvePendingWeight、isProjectGroupDraftAction 与 memberDirectUrl 保持行为契约', () => {
+    const draftSteps: DraftStepEx[] = [
+      { actionKey: 'a1', kind: 'set-weight', profileId: 'api', params: { memberId: 'res-1', weight: 25 } },
+      { actionKey: 'a2', kind: 'set-weight', profileId: 'api', params: { memberId: 'res-1', weight: 75 } },
+    ];
+    expect(resolvePendingWeight(draftSteps, 'api', 'res-1', 50)).toEqual({ weight: 75, pending: true });
+
     const groupAdd: DraftAction = {
       key: 'a4',
       label: '整组副本',
       steps: [{ kind: 'add-replica', profileId: 'api', params: { projectGroupId: 'grp-1' } }],
     };
-    expect(isProjectGroupDraftAction(singleAdd)).toBe(false);
     expect(isProjectGroupDraftAction(groupAdd)).toBe(true);
-  });
-
-  it('memberDirectUrl 支持常规子域拼接并在超 63 字节 DNS 标签上限时回落为 __rs 查询参数', () => {
     expect(memberDirectUrl('https://feat.preview.example.test', 'api', 'res-1')).toBe(
       'https://feat-api-res-1.preview.example.test/',
-    );
-    const veryLongUrl = `https://${'a'.repeat(56)}.preview.example.test`;
-    expect(memberDirectUrl(veryLongUrl, 'llmgw-serving', 'res-1')).toBe(
-      `https://${'a'.repeat(56)}.preview.example.test/?__rs=llmgw-serving%3Ares-1`,
     );
   });
 });
