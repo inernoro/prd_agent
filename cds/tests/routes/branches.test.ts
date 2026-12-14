@@ -5786,7 +5786,54 @@ describe('Branch Routes', () => {
       expect(mock.commands.filter(command => isAppLaunchCommand(command))).toHaveLength(executions);
     });
 
-    it('历史A固定产物准入不被当前B部署模式覆盖，按A版本运行并保留B待发布目标', async () => {
+    it('整组预构建按实际依赖启动，所有健康检查结束前不切换', async () => {
+      const id = 'prebuilt-edges', target = 'a'.repeat(40);
+      const branch: BranchEntry = { id, projectId: 'default', branch: 'feature/edges', worktreePath: path.join(tmpDir, id),
+        status: 'running', createdAt: new Date().toISOString(), githubCommitSha: target, services: {} };
+      const roles = ['api', 'slow', 'web'];
+      for (const [i, role] of roles.entries()) {
+        const dockerImage = `ghcr.io/owned/${role}:sha-${target}`;
+        await request(server, 'POST', '/api/build-profiles', { id: role, name: role, dockerImage, prebuiltImage: true,
+          workDir: '.', command: '', containerPort: 3000, dependsOn: role === 'web' ? ['api'] : [] });
+        branch.services[role] = { profileId: role, containerName: 'old-' + role, hostPort: 11000 + i, status: 'running',
+          deployedImage: dockerImage + '@sha256:' + 'a'.repeat(64) };
+      }
+      stateService.addBranch(branch);
+      const version = deploymentVersionService.create({ projectId: 'default', branchId: id, commitSha: target, configHash: 'c'.repeat(64),
+        profiles: roles.map(role => stateService.getBuildProfile(role)!), branch, createdByRunId: 'old' });
+      readyArtifactFixture();
+      let finishSlow!: () => void;
+      const slow = new Promise<void>(resolve => { finishSlow = resolve; });
+      const probes: string[] = [];
+      // 只阻塞探针本身，保留真实启动额度占用和就绪后的内存结算。
+      (containerService as any).waitForReadinessUnbudgeted = async (port: number) => {
+        const role = roles.find(r => branch.services[r].hostPort === port)!;
+        probes.push(role);
+        if (role === 'slow') await slow;
+        return true;
+      };
+      setDeploymentPhaseMemoryProvider(() => 10000);
+      setBuildGateHostLoadProvider(() => ({ cores: 18, load1: 0 }));
+      const deploy = request(server, 'POST', `/api/branches/${id}/deploy`, { versionId: version.id });
+      try {
+        await vi.waitFor(() => expect(probes).toContain('web'), { timeout: 3000, interval: 10 });
+        expect(branch.services.api.status).toBe('running');
+        expect(probes).toContain('slow');
+        expect(branch.services.slow.status).toBe('starting');
+        expect(branch.services.api.servingRuntime?.containerName).toBe('old-api');
+      } finally {
+        finishSlow();
+        try { await deploy; }
+        finally { setDeploymentPhaseMemoryProvider(null); setBuildGateHostLoadProvider(null); }
+      }
+      const run = await waitForAcceptedRun(await deploy);
+      expect(run.status).toBe('running');
+      expect(probes.sort()).toEqual(roles);
+      expect(run.events.findIndex(event => event.phase === 'build-web')).toBeLessThan(
+        run.events.findIndex(event => event.phase === 'build-slow' && event.status === 'done'));
+    });
+
+    it.each(['rollback', 'current', 'different-serving'])('历史A固定产物准入不被当前B部署模式覆盖，按A版本运行并保留B待发布目标 %s', async scenario => {
       const A = 'a'.repeat(40), B = 'b'.repeat(40), digest = 'd'.repeat(64);
       const artifact = `ghcr.io/owned/api:sha-${A}@sha256:${digest}`;
       await request(server, 'POST', '/api/build-profiles', { id: 'api', name: 'API', dockerImage: 'node:22',
@@ -5799,7 +5846,11 @@ describe('Branch Routes', () => {
       stateService.addBranch(branch);
       const version = deploymentVersionService.create({ projectId: 'default', branchId: branch.id, commitSha: A,
         configHash: 'c'.repeat(64), profiles: [resolveEffectiveProfile(stateService.getBuildProfile('api')!, branch)], branch, createdByRunId: 'verified-old' });
-      branch.services.api.deployedImage = `ghcr.io/owned/api:sha-${B}`;
+      const inspection = vi.spyOn(containerService, 'inspectDeploymentArtifacts');
+      if (scenario === 'different-serving') branch.services.api.servingRuntime = { containerName: 'old-api',
+        hostPort: 10011, deployedImage: 'ghcr.io/owned/api:other' };
+      if (scenario !== 'rollback') branch.currentVersionId = version.id;
+      else branch.services.api.deployedImage = `ghcr.io/owned/api:sha-${B}`;
       mock.addResponsePatternFirst(/docker info/, () => ({ stdout: JSON.stringify({ OSType: 'linux', Architecture: 'amd64' }), stderr: '', exitCode: 0 }));
       mock.addResponsePatternFirst(/docker pull (.+)/, match => ({ stdout: match[1].includes(`@sha256:${digest}`) ? 'fixed artifact available' : '',
         stderr: match[1].includes(`@sha256:${digest}`) ? '' : 'manifest unknown', exitCode: match[1].includes(`@sha256:${digest}`) ? 0 : 1 }));
@@ -5812,6 +5863,12 @@ describe('Branch Routes', () => {
       expect(run.status).toBe('running'); expect(run.versionId).toBe(version.id);
       expect(stateService.getBranch(branch.id)?.services.api.deployedImage).toBe(artifact);
       expect(stateService.getBranch(branch.id)?.ciTargetSha).toBe(B);
+      expect(inspection.mock.calls[0][3]?.replayImages).toEqual(scenario === 'rollback'
+        ? undefined : new Set(scenario === 'current' ? [artifact] : []));
+      expect(run.events.filter(event => event.phase === 'artifact-check')).toEqual([
+        expect.objectContaining({ detail: expect.objectContaining({ runId: run.id, outcome: 'ready',
+          checkpointedProfiles: 1, pullRequests: 1, reusedImages: 0, executionMs: expect.any(Number) }) }),
+      ]);
       expect(mock.commands.some(command => command.startsWith('git fetch') || command.includes('source-build'))).toBe(false);
     });
 

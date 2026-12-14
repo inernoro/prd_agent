@@ -33,6 +33,8 @@ export interface ArtifactInspectionOptions {
   retry?: { profileId?: string };
   /** Local-only hints from successful exact-tag pulls in this project and waiter snapshot. */
   roundPulls?: Map<string, string>;
+  /** Server-selected current version of this branch only. Never forwarded to an executor. */
+  replayImages?: ReadonlySet<string>;
   /** Private progress from the same queued target and executor. Digests are rechecked before admission. */
   previousArtifacts?: readonly VerifiedDeploymentArtifact[];
   measurement?: ArtifactVerificationAttempt;
@@ -193,6 +195,28 @@ export async function inspectDeploymentArtifacts(
     return active;
   }
   const reused = new Map<string, ObservedImageMetadata>();
+  if (cache && options.replayImages?.size) {
+    // Only replay the exact GHCR artifact already serving this project. Managed
+    // registry grants, mutable tags and other versions keep the normal pull path.
+    const fixed = new Map<string, string>();
+    for (const profile of required) {
+      const image = profile.dockerImage;
+      if (!options.replayImages.has(image) || profile.localArtifact || progress.has(profile.id)
+        || !/^ghcr\.io\/[a-z0-9._/-]+(?::sha-[a-f0-9]{40})?@sha256:[a-f0-9]{64}$/.test(image)) continue;
+      fixed.set(image, imageRepositoryOf(image) + image.slice(image.indexOf('@')));
+      if (fixed.size === 16) break;
+    }
+    if (fixed.size) {
+      const digests = [...new Set(fixed.values())];
+      const checked = await time('reserve', () => cache.reuseDeploymentDigests(digests, checkInspection, options.remainingMs?.()))
+        .catch(() => undefined);
+      checkInspection();
+      for (const [image, digest] of fixed) {
+        const row = checked?.[digest];
+        if (row?.RepoDigests?.length === 1 && row.RepoDigests[0] === digest) reused.set(image, row);
+      }
+    }
+  }
   if (cache && options.roundPulls?.size) {
     const hints = new Map<string, string>();
     for (const profile of required) {
@@ -232,7 +256,8 @@ export async function inspectDeploymentArtifacts(
       }
       checkInspection();
       let pin: { token: string } | undefined;
-      let confirmedImage = needsPull && exactTarget ? reused.get(image) : undefined;
+      let confirmedImage = needsPull && (exactTarget || !allowPendingFallback && options.replayImages?.has(image))
+        ? reused.get(image) : undefined;
       if (confirmedImage) measurement?.reuseImage();
       let pulled = false;
       const digestPinned = /^.+@sha256:[0-9a-f]{64}$/.test(image);
