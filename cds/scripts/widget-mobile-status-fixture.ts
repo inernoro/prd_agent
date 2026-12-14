@@ -47,6 +47,8 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
     await page.route(fixtureLoginUrl, route => route.fulfill({ contentType: 'text/html', body:
       pageHtml + '<a hidden href="/api/v1/auth/cds/start?returnUrl=%2Fsettings" data-cds-login-entry data-cds-project-account-selector></a></body></html>' }));
     await page.goto(fixtureLoginUrl);
+    // Older WebKit has AbortController, but no AbortSignal.timeout. Exercise both reads.
+    await page.evaluate(() => Object.defineProperty(AbortSignal, 'timeout', { value: undefined, configurable: true }));
   } else {
     // Serve the fixture on a real origin so Web Storage behaves like a preview.
     const home = new URL('/', fixtureLoginUrl).href;

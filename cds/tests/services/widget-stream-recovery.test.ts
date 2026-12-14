@@ -24,7 +24,7 @@ function client(bootFromActualEntry = false) {
     branchStreamRetryTimer: null, branchInfoFetchTimer: null, syncClearTimer: null,
     syncState: { visible: true, phase: 'syncing', progress: 34, stepsSeen: {} },
     profiles: [], commitSha: '', commitMsg: '', branchInfoFetchSequence: 0,
-    initialBranchPending: bootFromActualEntry, branchStreamInterrupted: false, getPreviewDelivery: () => null, AbortSignal,
+    initialBranchPending: bootFromActualEntry, branchStreamInterrupted: false, getPreviewDelivery: () => null, AbortController,
     EventSource: Source, setTimeout, clearTimeout,
     render: () => { terminal.push(state.syncState.phase); },
     unwatchTitle: () => {},

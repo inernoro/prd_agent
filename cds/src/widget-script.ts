@@ -806,7 +806,7 @@ ${v13PanelSource}
       if(delays[attempt])await new Promise(function(resolve){setTimeout(resolve,delays[attempt]);});
       if(!isCurrent())return null;
       try{
-        var response=await fetch(url,{credentials:credentials,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
+        var response=await fetch(url,{credentials:credentials,cache:'no-store',redirect:'error',signal:AbortSignal.timeout?.(5000)});
         if(response.ok){
           var data=await response.json();
           if(data&&typeof data[field]==='boolean')return data;
@@ -2181,7 +2181,17 @@ ${v13PanelSource}
   // ── CDS API calls ──
   function fetchBranchInfo(){
     var refreshSequence=++branchInfoFetchSequence;
-    fetch(API+'/branches?branch='+encodeURIComponent(BRANCH_ID),{signal:AbortSignal.timeout(15000)}).then(function(r){if(!r.ok)throw new Error('branch read unavailable');return r.json();}).then(function(branchRes){
+    // AbortController also works on browsers without AbortSignal.timeout.
+    async function readBranchJson(url){
+      var controller=new AbortController();
+      var timer=setTimeout(function(){controller.abort();},15000);
+      try{
+        var response=await fetch(url,{signal:controller.signal});
+        if(!response.ok)throw new Error('branch resource unavailable');
+        return await response.json();
+      }finally{clearTimeout(timer);}
+    }
+    readBranchJson(API+'/branches?branch='+encodeURIComponent(BRANCH_ID)).then(function(branchRes){
       var branchList=(branchRes&&branchRes.branches)||[];
       var found=null;
       for(var i=0;i<branchList.length;i++){
@@ -2200,8 +2210,7 @@ ${v13PanelSource}
       }
       var profileUrl=API+'/build-profiles';
       if(found&&found.projectId)profileUrl+='?project='+encodeURIComponent(found.projectId);
-      return fetch(profileUrl,{signal:AbortSignal.timeout(15000)})
-        .then(function(r){return r.ok?r.json():null;})
+      return readBranchJson(profileUrl)
         .catch(function(){return null;})
         .then(function(profileRes){
           // Profile actions can disappear without changing the authoritative branch connection.
