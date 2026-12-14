@@ -8,6 +8,7 @@ import {
 } from '../../web/src/components/branch/ReplicaSetPanel';
 import {
   computeFocusRelation,
+  computeMinimapPanOffset,
   computeNextWheelScale,
   isProjectGroupDraftAction,
   layoutDirectedArchitecture,
@@ -321,6 +322,144 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     expect(Math.round(ptCenter.y)).toBe(600);
     const ptLeftPad = mapMinimapClickToCanvas(10, 40, 160, 80, 600, 1200);
     expect(ptLeftPad.x).toBe(0);
+
+    // 1600 高画布在 600 高视口（可见中线 300，顶偏移 8，根字号 16，100% 缩放）下点击 y=1500 节点，平移后该节点精确落在视口中线 300
+    const pan = computeMinimapPanOffset({
+      ptX: 300,
+      ptY: 1500,
+      canvasW: 600,
+      visibleCenterY: 300,
+      stageTopOffsetPx: 8,
+      rootRemPx: 16,
+      effectiveScale: 1,
+    });
+    expect(pan.x).toBe(0);
+    expect(8 + pan.y + 1500).toBe(300);
+  });
+
+  it('覆盖站点独占环路归拢、同框网格互调、同行高副本卡绕行、末排高低集群跨调、上行回跳与多行引用存储零穿卡', () => {
+    const complexProfiles = [
+      'admin',
+      'api',
+      'api-b',
+      'cycle-a',
+      'cycle-b',
+      'sub-a',
+      'sub-b',
+      'shared-1',
+      'shared-2',
+      'worker-1',
+      'worker-2',
+    ];
+    const complexGraph: ServiceGraphView = {
+      nodes: [
+        { id: 'service:admin', rawId: 'admin', name: 'admin', kind: 'service', role: 'web', roleSource: 'declared' },
+        { id: 'service:api', rawId: 'api', name: 'api', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:api-b', rawId: 'api-b', name: 'api-b', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:cycle-a', rawId: 'cycle-a', name: 'cycle-a', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:cycle-b', rawId: 'cycle-b', name: 'cycle-b', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:sub-a', rawId: 'sub-a', name: 'sub-a', kind: 'service', role: 'web', roleSource: 'declared', subdomain: 'suba' },
+        { id: 'service:sub-b', rawId: 'sub-b', name: 'sub-b', kind: 'service', role: 'web', roleSource: 'declared', subdomain: 'subb' },
+        { id: 'service:shared-1', rawId: 'shared-1', name: 'shared-1', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:shared-2', rawId: 'shared-2', name: 'shared-2', kind: 'service', role: 'api', roleSource: 'declared' },
+        { id: 'service:worker-1', rawId: 'worker-1', name: 'worker-1', kind: 'service', role: 'worker', roleSource: 'declared' },
+        { id: 'service:worker-2', rawId: 'worker-2', name: 'worker-2', kind: 'service', role: 'worker', roleSource: 'declared' },
+      ],
+      edges: [
+        // 站点独占环路：api -> cycle-a <-> cycle-b
+        { from: 'service:api', to: 'service:cycle-a', envKeys: ['CYCLE_A'], dependsOn: false },
+        { from: 'service:cycle-a', to: 'service:cycle-b', envKeys: ['CYCLE_B'], dependsOn: false },
+        { from: 'service:cycle-b', to: 'service:cycle-a', envKeys: ['CYCLE_A_BACK'], dependsOn: false },
+        // 主站同排成员互调（且 api-b 拥有 3 行高副本）
+        { from: 'service:api', to: 'service:api-b', envKeys: ['PEER_API'], dependsOn: false },
+        // 跨站点共用内网服务 + 网格集群内部互调 + 从底层上行回跳首排主站
+        { from: 'service:api', to: 'service:shared-1', envKeys: ['SHARED_URL'], dependsOn: false },
+        { from: 'service:sub-a', to: 'service:shared-1', envKeys: ['SHARED_URL'], dependsOn: false },
+        { from: 'service:shared-1', to: 'service:shared-2', envKeys: ['S2_URL'], dependsOn: false },
+        { from: 'service:worker-1', to: 'service:api', envKeys: ['CALLBACK_API'], dependsOn: false },
+        // 引用 4 个存储（跨 2 行排布）
+        { from: 'service:api', to: 'infra:db-1', envKeys: ['DB1'], dependsOn: true },
+        { from: 'service:api', to: 'infra:db-2', envKeys: ['DB2'], dependsOn: true },
+        { from: 'service:api', to: 'infra:redis-1', envKeys: ['R1'], dependsOn: true },
+        { from: 'service:shared-1', to: 'infra:redis-2', envKeys: ['R2'], dependsOn: true },
+      ],
+      layers: [complexProfiles],
+      sites: [
+        {
+          id: 'main',
+          kind: 'main',
+          shellId: 'admin',
+          shellSource: 'declared',
+          members: [
+            { id: 'api', prefixes: ['/api/'] },
+            { id: 'api-b', prefixes: ['/api-b/'] },
+          ],
+          conflicts: [],
+        },
+        {
+          id: 'sub:suba',
+          kind: 'subdomain',
+          subdomain: 'suba',
+          shellId: 'sub-a',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+        {
+          id: 'sub:subb',
+          kind: 'subdomain',
+          subdomain: 'subb',
+          shellId: 'sub-b',
+          shellSource: 'declared',
+          members: [],
+          conflicts: [],
+        },
+      ],
+    };
+    const fourStores: PanelInfraInfo[] = [
+      { id: 'db-1', name: 'Mongo 主库', dockerImage: 'mongo:8', status: 'running' },
+      { id: 'db-2', name: 'Postgres 分析库', dockerImage: 'postgres:16', status: 'running' },
+      { id: 'redis-1', name: 'Redis 会话', dockerImage: 'redis:7', status: 'running' },
+      { id: 'redis-2', name: 'Redis 队列', dockerImage: 'redis:7', status: 'running' },
+    ];
+
+    const topo = parseTopology(complexProfiles, complexGraph, fourStores, 'https://main.example.test');
+    const mainSite = topo.stackedSites.find((s) => s.id === 'main')!;
+    // 环路独占服务 cycle-a 与 cycle-b 均成功归拢进主站
+    expect(mainSite.attached.map((a) => a.id)).toEqual(['cycle-a', 'cycle-b']);
+
+    const layout = layoutDirectedArchitecture(topo, {
+      // 让同排右侧 api-b 变高（测试侧出线不穿高邻卡）、让末排右侧内网框比左侧 Worker 框更高（测试末排跨调不穿高邻框）
+      cardExtraRowsOf: (pid) => (pid === 'api-b' ? 3 : pid === 'shared-2' ? 4 : 0),
+      hasIsoFlow: true,
+      entries: [
+        { name: '主站', url: 'https://main.example.test' },
+        { name: '子站 A', url: 'https://suba.main.example.test' },
+        { name: '子站 B', url: 'https://subb.main.example.test' },
+        { name: '额外入口 1', url: 'https://extra1.example.test' },
+        { name: '额外入口 2', url: 'https://extra2.example.test' },
+        { name: '额外入口 3', url: 'https://extra3.example.test' },
+      ],
+      previewUrl: 'https://main.example.test',
+    });
+
+    // 独立子域站点组成功认领子站 A 与子站 B 的入口链接
+    const subCluster = layout.clusterFrames.find((f) => f.id === 'cluster:subsites')!;
+    expect(subCluster.entryLinks.map((e) => e.name)).toEqual(['子站 A', '子站 B']);
+
+    // 网格内互调、同排互调、环路回边与第二行存储读写总线均完整生成
+    const busKeys = new Set(layout.buses.map((b) => b.key));
+    expect(busKeys.has('same-cluster-call-shared-1->shared-2')).toBe(true);
+    expect(busKeys.has('same-cluster-call-api->api-b')).toBe(true);
+    expect(busKeys.has('same-cluster-call-cycle-b->cycle-a')).toBe(true);
+    expect(busKeys.has('cross-call-worker-1->api')).toBe(true);
+    expect(busKeys.has('data-drop-db-1')).toBe(true);
+    expect(busKeys.has('data-drop-db-2')).toBe(true);
+    expect(busKeys.has('data-drop-redis-1')).toBe(true);
+    expect(busKeys.has('data-drop-redis-2')).toBe(true);
+
+    // 全部复杂调用线与多行存储总线严格满足 G6 零穿卡零重叠
+    assertNoCardOverlapsAndNoBusCrossings(layout);
   });
 
   it('resolvePendingWeight、isProjectGroupDraftAction 与 memberDirectUrl 保持行为契约', () => {
