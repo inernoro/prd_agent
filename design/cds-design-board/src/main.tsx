@@ -73,7 +73,7 @@ function installMocks() {
   };
   const projects = {
     projects: [
-      { id: PROJECT_ID, name: '星图平台', aliasName: '星图平台' },
+      { id: PROJECT_ID, name: 'MAP 平台', aliasName: 'MAP 平台' },
       { id: 'ops-console', name: '运维控制台' },
     ],
   };

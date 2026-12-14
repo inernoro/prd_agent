@@ -1,9 +1,9 @@
 {
  "policy": "states-v1",
  "status": "passed",
- "prototype": "723250167f35150f1e4ae317157b5d789edba3fdada4b7f20d1c2227e349fc1c",
- "checkedAt": "2026-12-14T17:14:39.100Z",
- "seconds": 52,
+ "prototype": "7158e5d25fbbfb9e220e0fdb59f7e510f1ebd71077a427aba7c0093e85db8518",
+ "checkedAt": "2026-12-14T19:24:40.060Z",
+ "seconds": 53,
  "screens": {
   "board-library": [
    "1000",

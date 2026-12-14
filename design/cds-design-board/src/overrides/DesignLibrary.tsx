@@ -39,42 +39,70 @@ function usePageTheme(): DesignTheme {
   return theme;
 }
 
-function DesignMicroCoverSvg({ entry, version }: { entry?: DesignEntry; version: DesignVersion }) {
+function DesignMicroCoverSvg({ entry, version, theme }: { entry?: DesignEntry; version: DesignVersion; theme: DesignTheme }) {
   const key = `${entry?.designKey ?? ''} ${version.framework ?? ''} ${entry?.scope?.moduleId ?? ''}`.toLowerCase();
-  const isFieldMobile = key.includes('mobile') || key.includes('field');
-  const isDefect = key.includes('defect');
-  const isVisual = key.includes('visual');
-  const isRecord = key.includes('record');
+  const isSplit = key.includes('record') || key.includes('visual');
+  const isMobile = key.includes('mobile') || key.includes('field');
+  const dark = theme === 'dark';
 
-  const palette = isFieldMobile
-    ? { bg: '#f3f5fa', card: '#ffffff', line: '#cbd5e1', c1: '#d97706', c2: '#1e3a8a', text: '#1e3a8a', sub: '#475569', badge: '工作台 -> 待验收 -> 提交', cap: '包材验收 · 单手提交主流程' }
-    : isRecord
-    ? { bg: '#101521', card: '#182032', line: '#29354d', c1: '#ef4444', c2: '#3b82f6', text: '#93c5fd', sub: '#64748b', badge: '交付 8 · 验收 1 · 记录 48', cap: '过程记录 · 复验对比台账' }
-    : isDefect
-    ? { bg: '#111725', card: '#192236', line: '#2b3954', c1: '#f59e0b', c2: '#60a5fa', text: '#93c5fd', sub: '#64748b', badge: '缺陷解析 · 修复确认单', cap: 'AI 辅助修复 · 门禁走查' }
-    : isVisual
-    ? { bg: '#151223', card: '#201b34', line: '#352d54', c1: '#ec4899', c2: '#8b5cf6', text: '#c4b5fd', sub: '#64748b', badge: '蒙版重绘 · 版本时间轴', cap: '多图对比 · 生成回执记录' }
-    : { bg: '#0e1726', card: '#162338', line: '#253958', c1: '#10b981', c2: '#38bdf8', text: '#7dd3fc', sub: '#64748b', badge: 'main -> preview 拓扑树', cap: '容器健康 · 实时部署诊断' };
+  const pageBg = dark ? '#191b20' : '#ffffff';
+  const pageHead = dark ? '#21242c' : '#f8f6f2';
+  const pageBorder = dark ? '#2f333d' : '#e4e0d8';
+  const inkStrong = dark ? '#d4d4d8' : '#44403c';
+  const inkMuted = dark ? '#52525b' : '#d6d3cd';
+  const inkSoft = dark ? '#2c303a' : '#ece9e2';
+  const statusBar = dark ? '#4ade80' : '#5b9a6f';
+  const cta = '#e05d26';
 
   return (
-    <svg className="db-board-svg-thumb" viewBox="0 0 260 150" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <rect width="260" height="150" fill={palette.bg} />
-      <rect x="12" y="44" width="154" height="74" rx="8" fill={palette.card} stroke={palette.line} strokeWidth="1" />
-      <rect x="20" y="54" width="54" height="7" rx="3.5" fill={palette.c2} opacity="0.88" />
-      <text x="158" y="60" textAnchor="end" fill={palette.text} fontSize="8.5" fontFamily="JetBrains Mono, monospace">{palette.badge}</text>
-      <rect x="20" y="69" width="138" height="6" rx="3" fill={palette.sub} opacity="0.28" />
-      <rect x="20" y="82" width="138" height="26" rx="5" fill={palette.c1} opacity="0.22" />
-      <rect x="26" y="91" width="64" height="8" rx="3" fill={palette.c1} opacity="0.72" />
+    <svg className="db-doc-svg-thumb" viewBox="0 0 240 142" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      <rect x="0.5" y="0.5" width="239" height="141" rx="4.5" fill={pageBg} stroke={pageBorder} strokeWidth="1" />
+      <rect x="1" y="1" width="238" height="22" rx="4" fill={pageHead} />
+      <line x1="1" y1="23" x2="239" y2="23" stroke={pageBorder} strokeWidth="1" />
+      <rect x="12" y="9" width="34" height="5" rx="2" fill={inkStrong} opacity="0.72" />
+      <rect x="52" y="10" width="24" height="3.5" rx="1.5" fill={inkMuted} />
+      <rect x="182" y="8" width="18" height="7" rx="2" fill={inkSoft} />
+      <rect x="204" y="8" width="24" height="7" rx="2" fill={cta} opacity="0.9" />
 
-      <rect x="174" y="44" width="74" height="74" rx="8" fill={palette.card} stroke={palette.line} strokeWidth="1" />
-      <rect x="182" y="54" width="38" height="7" rx="3.5" fill={palette.c1} opacity="0.8" />
-      <rect x="182" y="69" width="58" height="39" rx="5" fill={palette.c2} opacity="0.14" />
-      <circle cx="195" cy="88" r="6" fill={palette.c2} opacity="0.55" />
-      <rect x="206" y="83" width="26" height="4" rx="2" fill={palette.text} opacity="0.6" />
-      <rect x="206" y="91" width="18" height="4" rx="2" fill={palette.sub} opacity="0.45" />
+      {isMobile ? (
+        <>
+          <rect x="76" y="30" width="88" height="102" rx="7" fill={pageHead} stroke={pageBorder} strokeWidth="1" />
+          <rect x="85" y="39" width="42" height="5" rx="2" fill={inkStrong} opacity="0.72" />
+          <rect x="85" y="50" width="70" height="24" rx="4" fill={pageBg} stroke={pageBorder} strokeWidth="0.8" />
+          <rect x="85" y="80" width="70" height="20" rx="4" fill={pageBg} stroke={pageBorder} strokeWidth="0.8" />
+          <rect x="85" y="108" width="70" height="14" rx="3.5" fill={inkStrong} opacity="0.82" />
+        </>
+      ) : isSplit ? (
+        <>
+          <rect x="12" y="32" width="144" height="98" rx="4" fill={pageBg} stroke={pageBorder} strokeWidth="0.9" />
+          <rect x="20" y="42" width="54" height="5" rx="2" fill={inkStrong} opacity="0.7" />
+          <rect x="20" y="55" width="126" height="12" rx="2.5" fill={inkSoft} />
+          <rect x="20" y="72" width="126" height="12" rx="2.5" fill={inkSoft} />
+          <rect x="20" y="89" width="126" height="12" rx="2.5" fill={inkSoft} />
+          <rect x="20" y="108" width="78" height="10" rx="2.5" fill={inkMuted} opacity="0.55" />
 
-      <text x="14" y="136" fill={palette.sub} fontSize="9.5" fontFamily="JetBrains Mono, monospace">{palette.cap}</text>
-      <text x="246" y="136" textAnchor="end" fill={palette.sub} fontSize="9.5" fontFamily="JetBrains Mono, monospace">{entry?.id ?? `V${version.version}`}</text>
+          <rect x="164" y="32" width="64" height="98" rx="4" fill={pageHead} stroke={pageBorder} strokeWidth="0.9" />
+          <rect x="172" y="42" width="34" height="4.5" rx="2" fill={inkStrong} opacity="0.65" />
+          <rect x="172" y="54" width="48" height="18" rx="3" fill={pageBg} stroke={pageBorder} strokeWidth="0.8" />
+          <rect x="172" y="78" width="48" height="18" rx="3" fill={pageBg} stroke={pageBorder} strokeWidth="0.8" />
+        </>
+      ) : (
+        <>
+          <rect x="14" y="33" width="48" height="5.5" rx="2" fill={inkStrong} opacity="0.76" />
+          <line x1="14" y1="47" x2="226" y2="47" stroke={pageBorder} strokeWidth="0.9" />
+          {[58, 74, 90, 106].map((y, i) => (
+            <g key={y}>
+              <rect x="14" y={y} width={i % 2 === 0 ? 44 : 38} height="4.5" rx="2" fill={inkStrong} opacity="0.66" />
+              <rect x="86" y={y} width="26" height="4.5" rx="2" fill={inkMuted} opacity="0.7" />
+              <rect x="150" y={y} width="18" height="4.5" rx="2" fill={statusBar} opacity="0.78" />
+              <rect x="198" y={y} width="24" height="4.5" rx="2" fill={inkMuted} opacity="0.5" />
+            </g>
+          ))}
+        </>
+      )}
+      <text x="228" y="135" textAnchor="end" fill={inkMuted} fontSize="7.5" fontFamily="JetBrains Mono, monospace">
+        V{version.version}
+      </text>
     </svg>
   );
 }
@@ -89,16 +117,26 @@ function DesignCover({ projectId, entry, version, theme, pending, richFallback }
   const render = [version.cover, version.coverDark].find(cover => cover?.theme === theme) ?? shot?.[theme]
     ?? version.cover ?? shot?.[selectedTheme];
   if (render) return <img src={designArtifact(projectId, render.id)} alt="" loading="lazy" />;
-  if (richFallback) return <DesignMicroCoverSvg entry={entry} version={version} />;
+  if (richFallback) return <DesignMicroCoverSvg entry={entry} version={version} theme={theme} />;
   return <span className="dw-mini-empty" aria-hidden>{pending ? '封面生成中' : <Layers size={16} />}</span>;
 }
 
-function BoardMiniThumbnail({ board }: { board: DesignBoardEntry }) {
+function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: DesignTheme }) {
   const count = board.frames.length;
   const firstW = board.frames[0]?.width ?? 375;
   const isTwoWide = count <= 2 && firstW >= 460;
   const isThreeDesktop = count === 3 && firstW >= 460;
-  const patternId = `dots-${board.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const patternId = `dots-${board.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${theme}`;
+  const dark = theme === 'dark';
+
+  const cardBg = dark ? '#1c1e24' : '#ffffff';
+  const cardAlt = dark ? '#23262f' : '#faf8f4';
+  const border = dark ? '#343844' : '#d5d0c6';
+  const borderFocus = dark ? '#a1a1aa' : '#57534e';
+  const ink = dark ? '#e4e4e7' : '#292524';
+  const sub = dark ? '#71717a' : '#78716c';
+  const block = dark ? '#2a2d37' : '#ebe8e1';
+  const warmHint = dark ? 'rgba(224, 93, 38, 0.34)' : 'rgba(194, 65, 12, 0.18)';
 
   return (
     <svg
@@ -109,7 +147,7 @@ function BoardMiniThumbnail({ board }: { board: DesignBoardEntry }) {
     >
       <defs>
         <pattern id={patternId} width="14" height="14" patternUnits="userSpaceOnUse">
-          <circle cx="3" cy="3" r="1.05" fill="var(--db-canvas-dot)" />
+          <circle cx="3" cy="3" r="1" fill="var(--db-canvas-dot)" />
         </pattern>
       </defs>
       <rect width="260" height="150" fill="var(--db-canvas-bg)" />
@@ -117,84 +155,85 @@ function BoardMiniThumbnail({ board }: { board: DesignBoardEntry }) {
 
       {isTwoWide ? (
         <>
-          <g transform="translate(16, 44)">
-            <rect width="108" height="82" rx="8" fill="#121722" stroke="#a78bfa" strokeWidth="1.6" />
-            <text x="8" y="14" fill="#c4b5fd" fontSize="8.5" fontFamily="JetBrains Mono, monospace">A 分栏追踪</text>
-            <circle cx="96" cy="11" r="3" fill="#34d399" />
-            <rect x="8" y="22" width="48" height="50" rx="5" fill="#0ea5e9" fillOpacity="0.16" stroke="#38bdf8" strokeOpacity="0.35" />
-            <rect x="13" y="29" width="34" height="5" rx="2" fill="#38bdf8" fillOpacity="0.7" />
-            <rect x="13" y="39" width="26" height="5" rx="2" fill="#34d399" fillOpacity="0.6" />
-            <rect x="61" y="22" width="39" height="50" rx="5" fill="#1e293b" />
-            <rect x="66" y="29" width="28" height="5" rx="2" fill="#a78bfa" fillOpacity="0.7" />
-            <rect x="66" y="39" width="28" height="24" rx="3" fill="#ffffff" fillOpacity="0.07" />
+          <line x1="120" y1="84" x2="138" y2="88" stroke={sub} strokeWidth="1.1" strokeDasharray="3 2" />
+          <g transform="translate(16, 42)">
+            <rect width="106" height="84" rx="7" fill={cardBg} stroke={borderFocus} strokeWidth="1.3" />
+            <text x="8" y="14" fill={ink} fontSize="8" fontWeight="600" fontFamily="JetBrains Mono, monospace">A 分栏追踪</text>
+            <rect x="8" y="22" width="48" height="52" rx="4" fill={block} />
+            <rect x="13" y="29" width="34" height="4.5" rx="2" fill={ink} fillOpacity="0.55" />
+            <rect x="13" y="39" width="26" height="4.5" rx="2" fill={sub} fillOpacity="0.5" />
+            <rect x="61" y="22" width="37" height="52" rx="4" fill={cardAlt} stroke={border} strokeWidth="0.8" />
+            <rect x="66" y="29" width="26" height="4.5" rx="2" fill={ink} fillOpacity="0.45" />
+            <rect x="66" y="39" width="26" height="24" rx="2.5" fill={block} />
           </g>
-          <g transform="translate(136, 50)">
-            <rect width="108" height="82" rx="8" fill="#141824" stroke="#475569" strokeWidth="1.1" />
-            <text x="8" y="14" fill="#94a3b8" fontSize="8.5" fontFamily="JetBrains Mono, monospace">B 路由热力</text>
-            <rect x="8" y="23" width="28" height="49" rx="5" fill="#10b981" fillOpacity="0.22" stroke="#34d399" strokeOpacity="0.35" />
-            <rect x="40" y="23" width="28" height="49" rx="5" fill="#38bdf8" fillOpacity="0.22" stroke="#38bdf8" strokeOpacity="0.35" />
-            <rect x="72" y="23" width="28" height="49" rx="5" fill="#f59e0b" fillOpacity="0.22" stroke="#fbbf24" strokeOpacity="0.35" />
+          <g transform="translate(138, 48)">
+            <rect width="106" height="84" rx="7" fill={cardBg} stroke={border} strokeWidth="1" />
+            <text x="8" y="14" fill={sub} fontSize="8" fontFamily="JetBrains Mono, monospace">B 路由矩阵</text>
+            <rect x="8" y="23" width="28" height="50" rx="4" fill={block} />
+            <rect x="40" y="23" width="28" height="50" rx="4" fill={block} />
+            <rect x="72" y="23" width="26" height="50" rx="4" fill={warmHint} />
           </g>
         </>
       ) : isThreeDesktop ? (
         <>
-          <g transform="translate(12, 44)">
-            <rect width="74" height="76" rx="7" fill="#131926" stroke="#a78bfa" strokeWidth="1.5" />
-            <text x="7" y="14" fill="#c4b5fd" fontSize="8" fontFamily="JetBrains Mono, monospace">树状拓扑</text>
-            <rect x="7" y="22" width="44" height="10" rx="3" fill="#34d399" fillOpacity="0.38" />
-            <rect x="15" y="37" width="48" height="10" rx="3" fill="#38bdf8" fillOpacity="0.34" />
-            <rect x="15" y="52" width="46" height="10" rx="3" fill="#ffffff" fillOpacity="0.12" />
+          <g transform="translate(12, 43)">
+            <rect width="74" height="78" rx="6.5" fill={cardBg} stroke={borderFocus} strokeWidth="1.3" />
+            <text x="7" y="14" fill={ink} fontSize="7.8" fontWeight="600" fontFamily="JetBrains Mono, monospace">树状拓扑</text>
+            <rect x="7" y="22" width="46" height="10" rx="3" fill={warmHint} />
+            <rect x="15" y="37" width="48" height="10" rx="3" fill={block} />
+            <rect x="15" y="52" width="46" height="10" rx="3" fill={block} />
           </g>
-          <g transform="translate(93, 52)">
-            <rect width="74" height="76" rx="7" fill="#131926" stroke="#475569" strokeWidth="1.1" />
-            <text x="7" y="14" fill="#94a3b8" fontSize="8" fontFamily="JetBrains Mono, monospace">紧凑表格</text>
-            <rect x="7" y="24" width="60" height="7" rx="2.5" fill="#ffffff" fillOpacity="0.18" />
-            <rect x="7" y="36" width="60" height="7" rx="2.5" fill="#ffffff" fillOpacity="0.12" />
-            <rect x="7" y="48" width="60" height="7" rx="2.5" fill="#ffffff" fillOpacity="0.1" />
+          <g transform="translate(93, 50)">
+            <rect width="74" height="78" rx="6.5" fill={cardBg} stroke={border} strokeWidth="1" />
+            <text x="7" y="14" fill={sub} fontSize="7.8" fontFamily="JetBrains Mono, monospace">紧凑表格</text>
+            <rect x="7" y="24" width="60" height="7" rx="2" fill={block} />
+            <rect x="7" y="36" width="60" height="7" rx="2" fill={block} />
+            <rect x="7" y="48" width="60" height="7" rx="2" fill={block} />
           </g>
-          <g transform="translate(174, 46)">
-            <rect width="74" height="76" rx="7" fill="#131926" stroke="#475569" strokeWidth="1.1" />
-            <text x="7" y="14" fill="#94a3b8" fontSize="8" fontFamily="JetBrains Mono, monospace">环境泳道</text>
-            <rect x="7" y="23" width="18" height="43" rx="3" fill="#fbbf24" fillOpacity="0.25" />
-            <rect x="28" y="23" width="18" height="43" rx="3" fill="#38bdf8" fillOpacity="0.25" />
-            <rect x="49" y="23" width="18" height="43" rx="3" fill="#34d399" fillOpacity="0.25" />
+          <g transform="translate(174, 45)">
+            <rect width="74" height="78" rx="6.5" fill={cardBg} stroke={border} strokeWidth="1" />
+            <text x="7" y="14" fill={sub} fontSize="7.8" fontFamily="JetBrains Mono, monospace">阶段泳道</text>
+            <rect x="7" y="23" width="18" height="44" rx="3" fill={block} />
+            <rect x="28" y="23" width="18" height="44" rx="3" fill={block} />
+            <rect x="49" y="23" width="18" height="44" rx="3" fill={block} />
           </g>
         </>
       ) : (
         <>
-          <g transform="translate(14, 44)">
-            <rect width="53" height="92" rx="8" fill="#141720" stroke="#475569" strokeWidth="1.1" />
-            <text x="6" y="13" fill="#94a3b8" fontSize="8" fontFamily="JetBrains Mono, monospace">1a</text>
-            <rect x="6" y="19" width="41" height="17" rx="4" fill="#f97316" fillOpacity="0.25" stroke="#fb923c" strokeOpacity="0.35" />
-            <rect x="6" y="41" width="19" height="19" rx="3.5" fill="#facc15" fillOpacity="0.24" />
-            <rect x="28" y="41" width="19" height="19" rx="3.5" fill="#38bdf8" fillOpacity="0.24" />
-            <rect x="6" y="64" width="19" height="19" rx="3.5" fill="#a855f7" fillOpacity="0.24" />
-            <rect x="28" y="64" width="19" height="19" rx="3.5" fill="#fb7185" fillOpacity="0.24" />
+          <line x1="66" y1="84" x2="75" y2="82" stroke={sub} strokeWidth="1" strokeDasharray="2.5 2" />
+          <g transform="translate(14, 43)">
+            <rect width="52" height="90" rx="7" fill={cardBg} stroke={border} strokeWidth="1" />
+            <text x="6" y="13" fill={sub} fontSize="7.8" fontFamily="JetBrains Mono, monospace">1a</text>
+            <rect x="6" y="19" width="40" height="17" rx="3.5" fill={block} />
+            <rect x="6" y="41" width="18" height="18" rx="3" fill={block} />
+            <rect x="28" y="41" width="18" height="18" rx="3" fill={block} />
+            <rect x="6" y="63" width="18" height="18" rx="3" fill={block} />
+            <rect x="28" y="63" width="18" height="18" rx="3" fill={block} />
           </g>
-          <g transform="translate(74, 38)">
-            <rect width="53" height="92" rx="8" fill="#161316" stroke="#a78bfa" strokeWidth="1.7" />
-            <text x="6" y="13" fill="#ddd6fe" fontSize="8" fontFamily="JetBrains Mono, monospace">1b</text>
-            <rect x="6" y="19" width="41" height="34" rx="5" fill="#ea580c" fillOpacity="0.32" stroke="#fb923c" strokeOpacity="0.45" />
-            <rect x="10" y="43" width="33" height="5" rx="2.5" fill="#fb923c" />
-            <rect x="6" y="58" width="41" height="11" rx="3" fill="#ffffff" fillOpacity="0.12" />
-            <rect x="6" y="73" width="41" height="11" rx="3" fill="#ffffff" fillOpacity="0.1" />
+          <g transform="translate(74, 37)">
+            <rect width="52" height="90" rx="7" fill={cardBg} stroke={borderFocus} strokeWidth="1.35" />
+            <text x="6" y="13" fill={ink} fontSize="7.8" fontWeight="600" fontFamily="JetBrains Mono, monospace">1b</text>
+            <rect x="6" y="19" width="40" height="32" rx="4.5" fill={warmHint} />
+            <rect x="10" y="41" width="32" height="4.5" rx="2" fill={ink} fillOpacity="0.68" />
+            <rect x="6" y="56" width="40" height="11" rx="3" fill={block} />
+            <rect x="6" y="71" width="40" height="11" rx="3" fill={block} />
           </g>
-          <g transform="translate(134, 44)">
-            <rect width="53" height="92" rx="8" fill="#131823" stroke="#475569" strokeWidth="1.1" />
-            <text x="6" y="13" fill="#94a3b8" fontSize="8" fontFamily="JetBrains Mono, monospace">1c</text>
-            <rect x="6" y="19" width="41" height="22" rx="4.5" fill="#8b5cf6" fillOpacity="0.28" stroke="#a78bfa" strokeOpacity="0.38" />
-            <rect x="6" y="46" width="19" height="18" rx="3.5" fill="#34d399" fillOpacity="0.24" />
-            <rect x="28" y="46" width="19" height="18" rx="3.5" fill="#22d3ee" fillOpacity="0.24" />
-            <rect x="6" y="68" width="19" height="18" rx="3.5" fill="#fbbf24" fillOpacity="0.24" />
-            <rect x="28" y="68" width="19" height="18" rx="3.5" fill="#818cf8" fillOpacity="0.24" />
+          <g transform="translate(134, 43)">
+            <rect width="52" height="90" rx="7" fill={cardBg} stroke={border} strokeWidth="1" />
+            <text x="6" y="13" fill={sub} fontSize="7.8" fontFamily="JetBrains Mono, monospace">1c</text>
+            <rect x="6" y="19" width="40" height="21" rx="4" fill={block} />
+            <rect x="6" y="45" width="18" height="17" rx="3" fill={block} />
+            <rect x="28" y="45" width="18" height="17" rx="3" fill={block} />
+            <rect x="6" y="66" width="18" height="17" rx="3" fill={block} />
+            <rect x="28" y="66" width="18" height="17" rx="3" fill={block} />
           </g>
           <g transform="translate(194, 39)">
-            <rect width="53" height="92" rx="8" fill="#f6f3ec" stroke="#94a3b8" strokeWidth="1.1" />
-            <text x="6" y="13" fill="#57534e" fontSize="8" fontFamily="JetBrains Mono, monospace">1d</text>
-            <rect x="6" y="19" width="32" height="6" rx="2.5" fill="#292524" />
-            <rect x="6" y="30" width="41" height="34" rx="5" fill="#ffffff" stroke="#d6d3d1" strokeWidth="1" />
-            <rect x="6" y="69" width="19" height="8" rx="2.5" fill="#d6d3d1" />
-            <rect x="28" y="69" width="19" height="8" rx="2.5" fill="#fdba74" />
+            <rect width="52" height="90" rx="7" fill={cardAlt} stroke={border} strokeWidth="1" />
+            <text x="6" y="13" fill={sub} fontSize="7.8" fontFamily="JetBrains Mono, monospace">1d</text>
+            <rect x="6" y="19" width="30" height="5.5" rx="2" fill={ink} fillOpacity="0.65" />
+            <rect x="6" y="29" width="40" height="33" rx="4.5" fill={cardBg} stroke={border} strokeWidth="0.9" />
+            <rect x="6" y="67" width="18" height="8" rx="2.5" fill={block} />
+            <rect x="28" y="67" width="18" height="8" rx="2.5" fill={block} />
           </g>
         </>
       )}
@@ -220,25 +259,14 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, show
   const held = controlShort(entry.control);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
   const refBoardId = sourceBoardIdOfVersion(version.note, version.tags);
-  return <article className="dw-design-card" data-state={status} data-kind={showKindBadge ? 'design' : undefined} data-testid={`design-card-${entry.id}`}>
+  return <article className="dw-design-card" data-state={status} data-testid={`design-card-${entry.id}`}>
     <div className="dw-thumb">
       <DesignCover projectId={workspace.projectId} entry={entry} version={version} theme={theme} pending={workspace.coverPending} richFallback={showKindBadge} />
       {action && 'open' in action
         ? <button className="dw-card-cover" type="button" aria-label={'打开稿件 ' + version.title} aria-description={action.label} onClick={action.open} />
         : <Link className="dw-card-cover" to={target}
           aria-label={'打开稿件 ' + version.title} aria-description={action?.label} />}
-      {showKindBadge && (
-        <span className="db-card-badge-pos">
-          <span className="db-kind-pill db-kind-pill--design">
-            <span className="db-kind-dot db-kind-dot--design" aria-hidden="true" />
-            设计稿
-          </span>
-        </span>
-      )}
-      {showKindBadge && action && (
-        <span className="db-card-task-pos">{action.label}</span>
-      )}
-      {unread && !showKindBadge && <span className="dw-card-new">{unread}</span>}
+      {unread && <span className="dw-card-new">{unread}</span>}
       <button className="ep-button dw-card-screen" type="button" aria-label={'大屏查看 ' + version.title}
         onClick={() => onLarge(entry, version)}><Maximize />大屏</button>
     </div>
@@ -249,66 +277,60 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, show
       <div className="dw-card-meta">
         <span className="dw-status" data-state={status}>{status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
         {held ? <span className="dw-card-ctl" data-state={held.state} data-mine={held.mine || undefined} title={held.title}>{held.text}</span>
+          : refBoardId ? (
+            <Link
+              className="db-ref-inline"
+              data-testid={`ref-board-chip-${entry.id}`}
+              to={'/design?' + new URLSearchParams({ project: workspace.projectId, board: refBoardId })}
+            >
+              <Link2 size={11} />引自画板 {refBoardId}
+            </Link>
+          )
           : <time dateTime={version.createdAt}>{designDate(version.createdAt)}</time>}
       </div>
       <div className="dw-card-provenance">
         <span className="dw-card-person" title={designPublisherLabel(version.publisher.label)}>{designPublisherLabel(version.publisher.label).slice(0, 1)}</span>
         <code>V{version.version}</code>
         {entry.comments.length > 0 && <small className="dw-card-comments"><MessageSquare />{entry.comments.length}</small>}
-        {refBoardId ? (
-          <Link
-            className="db-ref-link dw-card-framework"
-            data-testid={`ref-board-chip-${entry.id}`}
-            to={'/design?' + new URLSearchParams({ project: workspace.projectId, board: refBoardId })}
-          >
-            <Link2 size={12} />引自画板 {refBoardId}
-          </Link>
-        ) : (
-          <span className="dw-card-framework">{framework
-            ? <FrameworkBadge id={framework.id} version={version.frameworkVersion} adopted={adoptedFrameworkVersion(framework)} />
-            : <span className="dw-fw-badge" data-missing>未绑定框架</span>}</span>
-        )}
+        <span className="dw-card-framework">{framework
+          ? <FrameworkBadge id={framework.id} version={version.frameworkVersion} adopted={adoptedFrameworkVersion(framework)} />
+          : <span className="dw-fw-badge" data-missing>未绑定框架</span>}</span>
       </div>
     </footer>
   </article>;
 }
 
-function DesignBoardCard({ board, projectId }: { board: DesignBoardEntry; projectId: string }) {
+function DesignBoardCard({ board, projectId, theme }: { board: DesignBoardEntry; projectId: string; theme: DesignTheme }) {
   const boardHref = '/design?' + new URLSearchParams({ project: projectId, board: board.id });
   return (
     <article className="dw-design-card" data-kind="board" data-testid={`board-card-${board.id}`}>
       <div className="dw-thumb">
-        <BoardMiniThumbnail board={board} />
+        <BoardMiniThumbnail board={board} theme={theme} />
         <Link className="dw-card-cover" to={boardHref} aria-label={'打开画板 ' + board.title} />
-        <span className="db-card-badge-pos">
-          <span className="db-kind-pill db-kind-pill--board">
-            <span className="db-kind-dot db-kind-dot--board" aria-hidden="true" />
-            画板 · {board.frames.length} 张画面
-          </span>
-        </span>
+        <span className="dw-card-new db-board-tag">画板 · {board.frames.length} 屏</span>
       </div>
       <footer>
         <div className="dw-card-heading">
           <Link className="dw-card-title" to={boardHref} title={board.title}>{board.title}</Link>
         </div>
         <div className="dw-card-meta">
-          <span className="db-board-meta-text">{board.deviceHint}</span>
-          <time className="db-board-meta-time" dateTime={board.updatedAt}>{designDate(board.updatedAt)}</time>
+          <span className="db-board-status">自由画板 · {board.frames.length} 屏</span>
+          {board.referencedByDesignId ? (
+            <Link
+              className="db-ref-inline"
+              data-testid={`referenced-by-chip-${board.id}`}
+              to={'/design?' + new URLSearchParams({ project: projectId, design: board.referencedByDesignId })}
+            >
+              <Link2 size={11} />被 {board.referencedByDesignId} 引用
+            </Link>
+          ) : (
+            <time className="db-board-meta-time" dateTime={board.updatedAt}>{designDate(board.updatedAt)}</time>
+          )}
         </div>
         <div className="dw-card-provenance">
           <span className="dw-card-person" title={board.author.label}>{board.author.label.slice(0, 1)}</span>
           <code>{board.id}</code>
-          {board.referencedByDesignId ? (
-            <Link
-              className="db-ref-link dw-card-framework"
-              data-testid={`referenced-by-chip-${board.id}`}
-              to={'/design?' + new URLSearchParams({ project: projectId, design: board.referencedByDesignId })}
-            >
-              <Link2 size={12} />被 {board.referencedByDesignId} 引用
-            </Link>
-          ) : (
-            <small className="dw-card-framework">进入 2D 画板 -&gt;</small>
-          )}
+          <small className="dw-card-framework">{board.deviceHint}</small>
         </div>
       </footer>
     </article>
@@ -510,7 +532,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               aria-pressed={kindFilter === 'design'}
               onClick={() => onChange({ kind: 'design' })}
             >
-              <span className="db-kind-dot db-kind-dot--design" aria-hidden="true" />
               设计稿 {totalDesignCount}
             </button>
             <button
@@ -519,7 +540,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               aria-pressed={kindFilter === 'board'}
               onClick={() => onChange({ kind: 'board' })}
             >
-              <span className="db-kind-dot db-kind-dot--board" aria-hidden="true" />
               画板 {totalBoardCount}
             </button>
           </div>
@@ -531,7 +551,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         </div>}
       </div>
       {!frameworkList && <div className="dw-tools dw-right">
-        <label className="dw-search"><Search /><input aria-label={hasAnyBoards ? '搜索稿件与画板' : '搜索稿件'} placeholder={hasAnyBoards ? '搜设计稿、画板、文件夹或 PR' : '搜名称、文件夹、编号或 PR'} value={query.search}
+        <label className="dw-search"><Search /><input aria-label={hasAnyBoards ? '搜索稿件与画板' : '搜索稿件'} placeholder={hasAnyBoards ? '搜稿件、画板或 PR' : '搜名称、文件夹、编号或 PR'} value={query.search}
           onChange={event => onChange({ q: event.target.value })} /></label>
         <select value={query.status || 'all'} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '' })}>
           {libraryStatuses.map(([value, label]) => <option key={value} value={value}>{label}{value === 'attention' ? ' ' + (scoped.filter(attention).length + pendingBriefs.length) : ''}</option>)}
@@ -589,7 +609,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             <div className={layout} data-testid="recent-mixed-grid">
               {mixedRecent.map(item => item.kind === 'design'
                 ? renderCard(item.entry)
-                : <DesignBoardCard key={item.board.id} board={item.board} projectId={projectId} />)}
+                : <DesignBoardCard key={item.board.id} board={item.board} projectId={projectId} theme={theme} />)}
             </div>
           </section>}
           {home && populatedFolders.length > 0 && <section aria-label="文件夹" data-testid="section-folders">
@@ -603,7 +623,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 <span className="dw-folder-art" data-count={Math.min(4, Math.max(1, totalCount))}>
                   {folder.entries.slice(0, 2).map(row => <span key={row.id}><DesignCover projectId={projectId} entry={row} version={latestDesign(row)}
                     theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards} /></span>)}
-                  {folder.boards.slice(0, 2).map(board => <span key={board.id}><BoardMiniThumbnail board={board} /></span>)}
+                  {folder.boards.slice(0, 2).map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
                   {!totalCount && <span className="dw-mini-empty"><Folder size={20} /></span>}
                   {newVersions > 0 && <small className="dw-card-new">{newVersions} 份新</small>}
                 </span>
@@ -624,7 +644,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             {visibleBoards.length > 0 && <section aria-label="自由画板">
               <h2>自由画板 <small>{visibleBoards.length}</small></h2>
               <div className={layout}>
-                {visibleBoards.map(board => <DesignBoardCard key={board.id} board={board} projectId={projectId} />)}
+                {visibleBoards.map(board => <DesignBoardCard key={board.id} board={board} projectId={projectId} theme={theme} />)}
               </div>
             </section>}
             {[...sections].map(([key, rows]) => <section key={key}>

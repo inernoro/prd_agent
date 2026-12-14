@@ -588,10 +588,7 @@ export function DesignWorkspacePage() {
       {activeBoard && !draftVisible && <>
         <span aria-hidden="true">/</span>
         <MotionLink className="db-topbar-back" to={libraryPath}><ChevronLeft size={14} />返回主页</MotionLink>
-        <span className="db-kind-pill db-kind-pill--board">
-          <span className="db-kind-dot db-kind-dot--board" aria-hidden="true" />
-          画板
-        </span>
+        <span className="db-topbar-tag">画板</span>
         {!isMobileViewport && (
           <select
             aria-label="切换画板"
@@ -611,7 +608,7 @@ export function DesignWorkspacePage() {
           <button
             type="button"
             data-testid="board-referenced-by-chip"
-            className="db-ref-link"
+            className="db-topbar-ref"
             onClick={() => selectEntry(activeBoard.referencedByDesignId!)}
           >
             <Link2 size={12} />
@@ -1005,7 +1002,7 @@ export function DesignWorkspacePage() {
           onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
               dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} />
-            {permissions?.write && <button className="ep-button db-new-board-btn" type="button" data-testid="open-new-board-btn" onClick={() => onChange({ panel: 'new-board' })}><Plus />新建画板</button>}
+            {permissions?.write && <button className="ep-button" type="button" data-testid="open-new-board-btn" onClick={() => onChange({ panel: 'new-board' })}><Plus />新建画板</button>}
             {permissions?.write && <button className="ep-button ep-button--primary" type="button" onClick={() => setUpload(true)}><Upload />发布稿件</button>}
           </>} />
       </>}

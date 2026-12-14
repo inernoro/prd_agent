@@ -1,180 +1,96 @@
-/* CDS 设计 · 自由画板与设计稿同库混排双主题样式（严格遵循 FW-CDS-UI V5 R-02 & R-12 白天宿主零暗块与沙箱隔离规范） */
+/* CDS 设计 · 自由画板与设计稿同库混排双主题样式
+ * 色彩准则：对齐 CDS 原生暖纸中性体系与 Claude Design 无色安静画板宿主——
+ * 宿主外壳退为暖石白 / 石墨灰中性色，不设独立电光紫或高饱和标签色，把色彩完整留给沙箱内的业务作品。 */
 :is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .cds-topbar) {
-  --db-canvas-bg: #eeeff3;
-  --db-canvas-dot: rgba(15, 23, 42, 0.16);
-  --db-glass-float: rgba(255, 255, 255, 0.92);
+  --db-canvas-bg: #efede7;
+  --db-canvas-dot: rgba(28, 25, 23, 0.14);
+  --db-glass-float: rgba(255, 255, 255, 0.94);
   --db-card-bg: #ffffff;
-  --db-card-alt: #f5f6fa;
-  --db-paper-warm: #faf7f0;
-  --db-ink: #0f172a;
-  --db-sub: #475569;
-  --db-muted: #64748b;
-  --db-line: rgba(15, 23, 42, 0.11);
-  --db-line-strong: rgba(15, 23, 42, 0.2);
+  --db-card-alt: #f4f2ec;
+  --db-paper-warm: #faf9f5;
+  --db-ink: #1c1917;
+  --db-sub: #57534e;
+  --db-muted: #78716c;
+  --db-line: rgba(28, 25, 23, 0.11);
+  --db-line-strong: rgba(28, 25, 23, 0.21);
+  --db-focus-ring: rgba(28, 25, 23, 0.55);
 
-  --db-dsn-accent: #2563eb;
-  --db-dsn-bg: rgba(37, 99, 235, 0.1);
-  --db-dsn-line: rgba(37, 99, 235, 0.3);
-  --db-dsn-ink: #1d4ed8;
+  --db-active-bg: #1f1d1a;
+  --db-active-ink: #fafaf9;
+  --db-seg-on-bg: #ebe8e0;
+  --db-seg-on-line: rgba(28, 25, 23, 0.24);
 
-  --db-brd-accent: #7c3aed;
-  --db-brd-bg: rgba(124, 58, 237, 0.11);
-  --db-brd-line: rgba(124, 58, 237, 0.32);
-  --db-brd-ink: #6d28d9;
+  --db-tradeoff-ink: #9a3412;
+  --db-ok-dot: #16a34a;
 
-  --db-ok-bg: rgba(5, 150, 105, 0.11);
-  --db-ok-ink: #065f46;
-  --db-warn-bg: rgba(217, 119, 6, 0.14);
-  --db-warn-ink: #92400e;
-  --db-accent-warm: #c2410c;
-  --db-accent-warm-bg: rgba(194, 65, 12, 0.1);
-
-  --db-float-shadow: 0 4px 14px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(15, 23, 42, 0.1);
-  --db-frame-shadow: 0 12px 26px rgba(15, 23, 42, 0.13);
+  --db-float-shadow: 0 4px 14px rgba(28, 25, 23, 0.08), 0 0 0 1px rgba(28, 25, 23, 0.1);
+  --db-frame-shadow: 0 12px 26px rgba(28, 25, 23, 0.11);
 }
 
 [data-theme='dark'] :is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .cds-topbar) {
-  --db-canvas-bg: #101218;
-  --db-canvas-dot: rgba(255, 255, 255, 0.12);
-  --db-glass-float: rgba(22, 26, 36, 0.9);
-  --db-card-bg: #151923;
-  --db-card-alt: #1b202e;
-  --db-paper-warm: #1c1a17;
-  --db-ink: #f1f5f9;
-  --db-sub: #94a3b8;
-  --db-muted: #64748b;
+  --db-canvas-bg: #121316;
+  --db-canvas-dot: rgba(255, 255, 255, 0.11);
+  --db-glass-float: rgba(24, 25, 30, 0.92);
+  --db-card-bg: #181a1f;
+  --db-card-alt: #21242b;
+  --db-paper-warm: #1b1d23;
+  --db-ink: #f4f4f5;
+  --db-sub: #a1a1aa;
+  --db-muted: #71717a;
   --db-line: rgba(255, 255, 255, 0.1);
-  --db-line-strong: rgba(255, 255, 255, 0.2);
+  --db-line-strong: rgba(255, 255, 255, 0.21);
+  --db-focus-ring: rgba(255, 255, 255, 0.62);
 
-  --db-dsn-accent: #3b82f6;
-  --db-dsn-bg: rgba(59, 130, 246, 0.16);
-  --db-dsn-line: rgba(96, 165, 250, 0.38);
-  --db-dsn-ink: #93c5fd;
+  --db-active-bg: #f4f4f5;
+  --db-active-ink: #18181b;
+  --db-seg-on-bg: #2a2d36;
+  --db-seg-on-line: rgba(255, 255, 255, 0.26);
 
-  --db-brd-accent: #8b5cf6;
-  --db-brd-bg: rgba(139, 92, 246, 0.18);
-  --db-brd-line: rgba(167, 139, 250, 0.42);
-  --db-brd-ink: #ddd6fe;
+  --db-tradeoff-ink: #fdba74;
+  --db-ok-dot: #4ade80;
 
-  --db-ok-bg: rgba(16, 185, 129, 0.16);
-  --db-ok-ink: #6ee7b7;
-  --db-warn-bg: rgba(245, 158, 11, 0.16);
-  --db-warn-ink: #fcd34d;
-  --db-accent-warm: #fb923c;
-  --db-accent-warm-bg: rgba(251, 146, 60, 0.16);
-
-  --db-float-shadow: 0 6px 16px rgba(0, 0, 0, 0.46), 0 0 0 1px rgba(255, 255, 255, 0.12);
-  --db-frame-shadow: 0 14px 30px rgba(0, 0, 0, 0.5);
+  --db-float-shadow: 0 6px 16px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(255, 255, 255, 0.11);
+  --db-frame-shadow: 0 14px 30px rgba(0, 0, 0, 0.48);
 }
 
 /* =========================================================================
-   HOME LIBRARY DUAL-ENTITY CARDS & MICRO-UI THUMBNAILS
+   HOME LIBRARY: 1:1 NATIVE CDS CARD GRID + QUIET BOARD THUMBNAILS
    ========================================================================= */
-.db-kind-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 23px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.2;
-  backdrop-filter: blur(8px);
+.dw-library-scope .dw-segments {
+  margin-inline-start: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
-.db-kind-pill--design {
-  background: var(--db-glass-float);
-  border: 1px solid var(--db-dsn-line);
-  color: var(--db-dsn-ink);
+/* 保持 1280px+ 桌面端顶栏单行清爽排布，搜索框与系统选择不挤压换行 */
+@media (min-width: 1180px) {
+  .dw-library-bar:has([data-testid='filter-kind-all']) {
+    flex-wrap: nowrap;
+  }
+  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-library-scope {
+    flex-wrap: nowrap;
+    flex: 0 1 auto;
+  }
+  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-library-scope select {
+    max-width: 108px;
+  }
+  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-tools {
+    flex-wrap: nowrap;
+  }
+  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-search input {
+    width: 168px;
+  }
 }
 
-.db-kind-pill--board {
-  background: var(--db-glass-float);
-  border: 1px solid var(--db-brd-line);
-  color: var(--db-brd-ink);
-}
-
-.db-kind-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-}
-
-.db-kind-dot--design {
-  border-radius: 999px;
-  background: var(--db-dsn-accent);
-}
-
-.db-kind-dot--board {
-  border-radius: 2px;
-  background: var(--db-brd-accent);
-}
-
-.db-card-badge-pos {
-  position: absolute;
-  top: 9px;
-  left: 9px;
-  z-index: 2;
-  pointer-events: none;
-}
-
-.db-card-task-pos {
-  position: absolute;
-  top: 9px;
-  right: 9px;
-  z-index: 2;
-  pointer-events: none;
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 700;
-  background: #f59e0b;
-  color: #111827;
-}
-
-.dw-gallery[data-mixed-library='true'] .dw-thumb {
+/* 仅自由画板卡片缩略图铺满点阵底，正式设计稿完全保留原生 .dw-thumb 留白与两行底栏 */
+.dw-design-card[data-kind='board'] > .dw-thumb {
   padding: 0;
 }
 
-.dw-gallery[data-mixed-library='true'] .dw-thumb .dw-card-screen {
-  top: auto;
-  bottom: 8px;
-  right: 8px;
-}
-
-.dw-gallery[data-mixed-library='true'] .dw-design-card:not(:hover):not(:focus-within) .dw-card-screen {
-  pointer-events: none;
-}
-
-.dw-gallery[data-mixed-library='true'] .dw-card-grid .dw-card-provenance {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: nowrap;
-  gap: 6px;
-  padding-top: 6px;
-  margin-top: 2px;
-  border-top: 1px solid var(--dw-line);
-}
-
-.dw-gallery[data-mixed-library='true'] .dw-card-provenance .dw-card-framework {
-  margin-left: auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dw-gallery[data-mixed-library='true'] .dw-design-card[data-kind='board']:hover {
-  border-color: var(--db-brd-line);
-}
-
-.dw-gallery[data-mixed-library='true'] .dw-design-card[data-kind='design']:hover {
-  border-color: var(--db-dsn-line);
+.dw-design-card .dw-card-new.db-board-tag {
+  color: var(--dw-ink);
+  box-shadow: 0 0 0 1px var(--dw-line);
+  font-weight: 600;
 }
 
 .db-board-svg-thumb {
@@ -183,18 +99,69 @@
   height: 100%;
 }
 
-.db-board-meta-text {
+.db-doc-svg-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+}
+
+.db-board-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--db-brd-ink);
+  font-size: 12.5px;
   font-weight: 500;
+  color: var(--dw-muted);
+}
+
+.db-board-status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
+  background: var(--dw-muted);
+  opacity: 0.72;
+  flex: none;
 }
 
 .db-board-meta-time {
   flex: none;
   white-space: nowrap;
+}
+
+.db-ref-inline {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dw-muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.db-ref-inline:hover {
+  color: var(--dw-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 740px) {
+  .dw-card-grid .dw-card-meta:has(.db-ref-inline) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
 }
 
 main.cds-main {
@@ -205,32 +172,7 @@ main.cds-main {
   padding-bottom: 28px;
 }
 
-.db-ref-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 23px;
-  padding: 1px 7px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  background: var(--db-brd-bg);
-  border: 1px solid var(--db-brd-line);
-  color: var(--db-brd-ink);
-  white-space: nowrap;
-}
-
-.db-ref-link:hover {
-  border-color: var(--db-brd-accent);
-}
-
-.db-new-board-btn {
-  border-color: var(--db-brd-line) !important;
-  background: var(--db-brd-bg) !important;
-  color: var(--db-brd-ink) !important;
-}
-
-/* TopBar inline board controls */
+/* TopBar inline board controls (neutral warm-paper pills) */
 .db-topbar-back {
   display: inline-flex;
   align-items: center;
@@ -248,7 +190,42 @@ main.cds-main {
 }
 
 .db-topbar-back:hover {
-  border-color: var(--db-brd-line);
+  background: var(--db-card-alt);
+}
+
+.db-topbar-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--db-card-alt);
+  border: 1px solid var(--db-line);
+  color: var(--db-sub);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.db-topbar-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--db-card-alt);
+  border: 1px solid var(--db-line-strong);
+  color: var(--db-ink);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.db-topbar-ref:hover {
+  background: var(--db-card-bg);
 }
 
 .db-board-select {
@@ -264,7 +241,7 @@ main.cds-main {
 }
 
 /* =========================================================================
-   2D FREEFORM MULTI-HTML CANVAS + FLOATING GLASS CAPSULES (FIGJAM 1:1)
+   2D FREEFORM MULTI-HTML CANVAS + QUIET NEUTRAL GLASS CAPSULES
    ========================================================================= */
 .dw-board-workspace,
 .db-board-root {
@@ -289,7 +266,7 @@ main.cds-main {
 .dw-board-dialog :is(button, a, select, input):is(:focus, :focus-visible),
 .db-present-theater :is(button, a, select, input):is(:focus, :focus-visible) {
   outline: none !important;
-  box-shadow: inset 0 0 0 2px var(--db-brd-accent) !important;
+  box-shadow: inset 0 0 0 2px var(--db-focus-ring) !important;
   scroll-margin: 14px;
 }
 
@@ -299,7 +276,7 @@ main.cds-main {
   position: relative;
   overflow: hidden;
   background-color: var(--db-canvas-bg);
-  background-image: radial-gradient(var(--db-canvas-dot) 1.35px, transparent 1.35px);
+  background-image: radial-gradient(var(--db-canvas-dot) 1.25px, transparent 1.25px);
   background-size: 24px 24px;
   user-select: none;
 }
@@ -313,7 +290,7 @@ main.cds-main {
 }
 
 .db-canvas-stage[data-drop-active='true'] {
-  box-shadow: inset 0 0 0 2px var(--db-brd-accent);
+  box-shadow: inset 0 0 0 2px var(--db-ink);
 }
 
 /* Floating Glass Capsule Bars */
@@ -410,9 +387,9 @@ main.cds-main {
 }
 
 .db-dock-btn[aria-pressed='true'] {
-  background: var(--db-brd-bg);
-  border-color: var(--db-brd-line);
-  color: var(--db-brd-ink);
+  background: var(--db-seg-on-bg);
+  border-color: var(--db-seg-on-line);
+  color: var(--db-ink);
   font-weight: 600;
 }
 
@@ -423,19 +400,20 @@ main.cds-main {
 }
 
 .db-dock-btn--outline:hover {
-  border-color: var(--db-brd-line);
+  background: var(--db-card-alt);
 }
 
-.db-dock-btn--violet {
-  background: #6d28d9;
-  border-color: rgba(167, 139, 250, 0.45);
-  color: #ffffff;
+.db-dock-btn--primary {
+  background: var(--db-active-bg);
+  border-color: var(--db-active-bg);
+  color: var(--db-active-ink);
   font-weight: 600;
 }
 
-.db-dock-btn--violet:hover {
-  background: #5b21b6;
-  color: #ffffff;
+.db-dock-btn--primary:hover {
+  opacity: 0.9;
+  background: var(--db-active-bg);
+  color: var(--db-active-ink);
 }
 
 .db-zoom-readout {
@@ -470,7 +448,8 @@ main.cds-main {
   left: -1600px;
   width: 6400px;
   height: 1px;
-  background: var(--db-brd-accent);
+  background: var(--db-sub);
+  opacity: 0.5;
   pointer-events: none;
   z-index: 35;
 }
@@ -503,7 +482,7 @@ main.cds-main {
 }
 
 .db-frame-node[data-selected='true'] .db-frame-handle {
-  border-color: var(--db-brd-accent);
+  border-color: var(--db-ink);
 }
 
 .db-frame-code {
@@ -513,8 +492,9 @@ main.cds-main {
   border-radius: 5px;
   font-size: 1em;
   font-weight: 700;
-  background: var(--db-brd-bg);
-  color: var(--db-brd-ink);
+  background: var(--db-card-alt);
+  border: 1px solid var(--db-line);
+  color: var(--db-ink);
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   flex: none;
 }
@@ -542,29 +522,23 @@ main.cds-main {
 
 .db-frame-mini-btn:hover {
   color: var(--db-ink);
-  border-color: var(--db-brd-line);
+  border-color: var(--db-line-strong);
 }
 
 .db-frame-viewport {
   border-radius: 16px;
   overflow: hidden;
-  background: #111319;
-  border: 2px solid var(--db-line-strong);
+  background: #141416;
+  border: 1.5px solid var(--db-line-strong);
   box-shadow: var(--db-frame-shadow);
   position: relative;
 }
 
 .db-frame-node[data-selected='true'] .db-frame-viewport,
-.db-frame-node[data-multi-selected='true'] .db-frame-viewport {
-  border-color: var(--db-brd-accent);
-}
-
+.db-frame-node[data-multi-selected='true'] .db-frame-viewport,
+.db-frame-node[data-winner='true'] .db-frame-viewport,
 .db-frame-node[data-winner='true'] .db-frame-handle {
-  border-color: #059669;
-}
-
-.db-frame-node[data-winner='true'] .db-frame-viewport {
-  border-color: #059669;
+  border-color: var(--db-ink);
 }
 
 .db-frame-resizer {
@@ -587,8 +561,8 @@ main.cds-main {
 
 .db-frame-resizer:hover {
   opacity: 1;
-  border-color: var(--db-brd-accent);
-  color: var(--db-brd-ink);
+  border-color: var(--db-ink);
+  color: var(--db-ink);
 }
 
 /* Frame-level voting, 1-line comment, winner badge & requirement promotion strip */
@@ -614,37 +588,46 @@ main.cds-main {
 .db-winner-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
+  gap: 5px;
+  padding: 1px 7px;
   border-radius: 6px;
   font-size: 1em;
-  font-weight: 700;
-  background: var(--db-ok-bg);
-  border: 1px solid rgba(5, 150, 105, 0.36);
-  color: var(--db-ok-ink);
+  font-weight: 600;
+  background: var(--db-card-alt);
+  border: 1px solid var(--db-line-strong);
+  color: var(--db-ink);
   white-space: nowrap;
 }
 
+.db-winner-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--db-ok-dot);
+  flex: none;
+}
+
 .db-frame-mini-btn[data-active='true'] {
-  background: var(--db-brd-bg);
-  border-color: var(--db-brd-line);
-  color: var(--db-brd-ink);
+  background: var(--db-seg-on-bg);
+  border-color: var(--db-seg-on-line);
+  color: var(--db-ink);
   font-weight: 600;
 }
 
 .db-frame-mini-btn--winner {
-  background: var(--db-ok-bg);
-  border-color: rgba(5, 150, 105, 0.36);
-  color: var(--db-ok-ink);
+  background: var(--db-card-bg);
+  border-color: var(--db-line-strong);
+  color: var(--db-ink);
   font-weight: 600;
 }
 
-/* Claude-Design-style structured sticky notes (JSON Canvas 1.0 type: "text") */
+/* Claude-Design-style quiet warm-paper sticky notes (JSON Canvas 1.0 type: "text") */
 .db-note-card {
   position: absolute;
   padding: 9px 11px;
   border-radius: 12px;
-  background: var(--db-card-bg);
+  background: var(--db-paper-warm);
   border: 1px solid var(--db-line-strong);
   box-shadow: var(--db-float-shadow);
   color: var(--db-ink);
@@ -656,20 +639,8 @@ main.cds-main {
   z-index: 6;
 }
 
-.db-note-card[data-color='violet'] {
-  border-color: var(--db-brd-line);
-}
-
-.db-note-card[data-color='amber'] {
-  border-color: rgba(217, 119, 6, 0.38);
-}
-
-.db-note-card[data-color='emerald'] {
-  border-color: rgba(5, 150, 105, 0.4);
-}
-
 .db-note-card[data-multi-selected='true'] {
-  box-shadow: 0 0 0 2px var(--db-brd-accent), var(--db-float-shadow);
+  box-shadow: 0 0 0 1.5px var(--db-ink), var(--db-float-shadow);
 }
 
 .db-note-head {
@@ -681,7 +652,7 @@ main.cds-main {
 
 .db-note-title {
   font-size: 1em;
-  font-weight: 700;
+  font-weight: 650;
   color: var(--db-ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -698,21 +669,20 @@ main.cds-main {
   text-overflow: ellipsis;
 }
 
-.db-note-tag {
-  font-weight: 700;
-  color: var(--db-brd-ink);
-  margin-right: 4px;
-}
-
+.db-note-tag,
 .db-note-tag--how {
-  color: var(--db-ok-ink);
+  font-weight: 600;
+  color: var(--db-muted);
+  margin-right: 5px;
 }
 
 .db-note-tag--cost {
-  color: var(--db-warn-ink);
+  font-weight: 600;
+  color: var(--db-tradeoff-ink);
+  margin-right: 5px;
 }
 
-/* JSON Canvas 1.0 SVG Flow Arrow Edges */
+/* JSON Canvas 1.0 SVG Flow Arrow Edges (quiet graphite) */
 .db-edges-svg {
   position: absolute;
   left: 0;
@@ -726,10 +696,10 @@ main.cds-main {
 
 .db-edge-path {
   fill: none;
-  stroke: var(--db-brd-accent);
-  stroke-width: 2.2;
-  stroke-dasharray: 6 4;
-  opacity: 0.78;
+  stroke: var(--db-sub);
+  stroke-width: 1.8;
+  stroke-dasharray: 5 4;
+  opacity: 0.58;
 }
 
 .db-edge-pill {
@@ -738,8 +708,8 @@ main.cds-main {
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--db-card-bg);
-  border: 1px solid var(--db-brd-line);
-  color: var(--db-brd-ink);
+  border: 1px solid var(--db-line-strong);
+  color: var(--db-sub);
   font-weight: 600;
   white-space: nowrap;
   z-index: 7;
@@ -749,8 +719,8 @@ main.cds-main {
 /* Marquee multi-frame selection rectangle */
 .db-marquee-rect {
   position: absolute;
-  border: 1.5px solid var(--db-brd-accent);
-  background: var(--db-brd-bg);
+  border: 1px solid var(--db-ink);
+  background: rgba(120, 113, 108, 0.12);
   border-radius: 6px;
   pointer-events: none;
   z-index: 32;
@@ -799,7 +769,7 @@ main.cds-main {
 }
 
 /* =========================================================================
-   FULL-VIEWPORT IMMERSIVE PRESENT THEATER (CLAUDE DESIGN / FIGMA PRESENT)
+   FULL-VIEWPORT IMMERSIVE PRESENT THEATER
    ========================================================================= */
 .db-present-theater {
   position: fixed;
@@ -812,12 +782,12 @@ main.cds-main {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 35%, #ffffff 0%, #e6eaf3 80%);
+  background: radial-gradient(circle at 50% 35%, #ffffff 0%, #eae7df 82%);
   color: var(--db-ink);
 }
 
 [data-theme='dark'] .db-present-theater {
-  background: radial-gradient(circle at 50% 35%, #171c2b 0%, #080a0f 76%);
+  background: radial-gradient(circle at 50% 35%, #1c1e24 0%, #0b0c0f 78%);
 }
 
 .db-present-header {
@@ -929,7 +899,7 @@ main.cds-main {
 .db-dropzone {
   border-radius: 10px;
   padding: 12px;
-  border: 1.5px dashed var(--db-brd-line);
+  border: 1.5px dashed var(--db-line-strong);
   background: var(--db-card-alt);
   display: flex;
   flex-direction: column;
