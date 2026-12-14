@@ -954,6 +954,12 @@ describe('Server route ordering (regression)', () => {
       const checked = await requestJson(server, 'POST', route + '/check', { image }, admin);
       expect(checked.status).toBe(200);
       expect(JSON.parse(checked.body)).toEqual({ ok: false, code: 'registry_denied', message: expect.stringContaining('权限') });
+      const audit = await request(server, route + '/audit', admin);
+      expect(audit.status).toBe(200);
+      expect(JSON.parse(audit.body).attempts).toEqual([expect.objectContaining({
+        requestId: checked.headers['x-cds-request-id'], code: 'registry_denied', image, action: 'check', ...evidence,
+      })]);
+      expect(JSON.parse((await request(server, route.replace('registry-a', 'registry-b') + '/audit', admin)).body).attempts).toEqual([]);
       expect(shell.stdins.some(input => input?.includes(registration.token))).toBe(true);
       expect(shell.commands.join(' ')).not.toContain(registration.token);
       expect(events).toContainEqual(expect.objectContaining({
@@ -974,7 +980,7 @@ describe('Server route ordering (regression)', () => {
       expect(widget.status).toBe(403);
       expect(logs.length).toBeGreaterThan(5);
       expect(logs.every(log => !log.response?.bodyPreview && !Object.keys(log.request.headers ?? {}).length)).toBe(true);
-      const all = JSON.stringify([saved, listed, checked, malformed, bad, widget, logs, events, warnings.mock.calls]);
+      const all = JSON.stringify([saved, listed, checked, audit, malformed, bad, widget, logs, events, warnings.mock.calls]);
       for (const value of [registration.token, registration.username, admin['X-AI-Access-Key']]) expect(all).not.toContain(value);
       expect((await requestJson(server, 'PUT', route, registration, admin)).status).toBe(200);
       const store = registryStore(tmpDir);

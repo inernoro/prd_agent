@@ -1,4 +1,4 @@
-import { authorizeRegistryImage, pullRegistryImage, registryStore } from './registry-access.js';
+import { pullRegistryCandidate, registryStore } from './registry-access.js';
 import {withWritableSourceLayer, sourceWorkspaceCommand} from './source-workspace.js';
 import { nativeBindMountInspector, guardBindMountShell, type BindMountInspector } from './deployment-bind-mount-proof.js';
 import { acquireBuildSlot } from './build-gate.js';
@@ -1051,7 +1051,7 @@ export class ContainerService {
   ) {}
 
   private get registryCredentials() {
-    return this.config.repoRoot ? registryStore(this.config.repoRoot) : undefined;
+    return this.config.repoRoot ? registryStore(this.config.repoRoot, this.serverEventLogStore) : undefined;
   }
 
   inspectDeploymentArtifacts(profiles: readonly BuildProfile[], targetCommitSha: string, assertCurrent: () => void, options: ArtifactInspectionOptions = {}) {
@@ -1990,8 +1990,8 @@ export class ContainerService {
           // 绕过 extra-services 的严格镜像校验;裸拼进宿主机 `docker pull` 时 `alpine; touch /tmp/pwn` 这类值
           // 会在 CDS 宿主机执行。这里单引号兜底关掉注入面(入口另有镜像引用白名单作边界防御)。
           const pull = await deploymentPhaseBudget.run('pull', phaseOwner,
-            async () => pullRegistryImage(shell, cand.image,
-              await authorizeRegistryImage(shell, this.registryCredentials, entry.projectId, cand.image)), { check: phaseCheck });
+            () => pullRegistryCandidate(shell, cand.image,
+              { store: this.registryCredentials, projectId: entry.projectId, requestId: context.requestId ?? undefined }), { check: phaseCheck });
           if (pull.stdout) onOutput?.(pull.stdout + '\n');
           if (pull.exitCode === 0 && cand.kind === 'latest') {
             pulledImage = cand.image;
@@ -2143,14 +2143,12 @@ export class ContainerService {
         if (picked) {
           // 在跑的那一版镜像本机一定有；台账里的历史版本可能已被镜像回收清掉，
           // 故仍要确认本地存在或能拉到，拉不到就继续往下走源码编译。
-          const auth = await authorizeRegistryImage(shell, this.registryCredentials, entry.projectId, picked.image);
-          const localHit = await shell.exec(`docker image inspect ${this.shellQuote(picked.image)}`);
-          let usable = localHit.exitCode === 0;
-          if (!usable) {
-            const rePull = await deploymentPhaseBudget.run('pull', phaseOwner,
-              () => pullRegistryImage(shell, picked.image, auth), { check: phaseCheck });
-            usable = rePull.exitCode === 0;
-          }
+          const rePull = await deploymentPhaseBudget.run('pull', phaseOwner,
+            () => pullRegistryCandidate(shell, picked.image,
+              { store: this.registryCredentials, projectId: entry.projectId, requestId: context.requestId ?? undefined },
+              async () => (await shell.exec(`docker image inspect ${this.shellQuote(picked.image)}`)).exitCode === 0),
+            { check: phaseCheck });
+          const usable = rePull.exitCode === 0;
           if (usable) {
             pulledImage = picked.image;
             onOutput?.(`── 本组件此次无代码变更（${buildScope.join(' ')} 在 ${picked.sha.slice(0, 7)}..${targetSha.slice(0, 7)} 间无差异），复用上一版镜像 ${picked.image}，不在宿主重编 ──\n`);

@@ -50,6 +50,10 @@ describe('project CNB credential store', () => {
     return fs.readdirSync(vault).filter(name => name.endsWith('.json')).map(name => path.join(vault, name));
   }
 
+  function journals() {
+    return fs.readdirSync(vault).filter(name => name.endsWith('.audit')).map(name => path.join(vault, name));
+  }
+
   function expectError(operation: () => unknown, code: RegistryPolicyError['code']) {
     expect(operation).toThrowError(expect.objectContaining({ name: 'RegistryPolicyError', code }));
   }
@@ -117,6 +121,57 @@ describe('project CNB credential store', () => {
     expect(store.clear('two')).toBe(true);
     expect(store.configured()).toBe(false);
     expect(new RegistryCredentialStore(dir).managedHost()).toBe(true);
+  });
+
+  it('reloads only the latest 64 encrypted summaries, newest first, independently of credential revocation', () => {
+    const evidence = { image: repository, code: 'registry_denied', response: { bytes: 14, sha256: 'a'.repeat(64) } };
+    expect(store.recentAudit('p')).toEqual([]);
+    store.put('p', specific);
+    for (let attempt = 1; attempt <= 67; attempt++) store.recordAudit('p', { ...evidence, attempt });
+    store.remove('p', repository);
+    expect(store.configured()).toBe(false);
+    const [journal] = journals();
+    expect(fs.statSync(journal).mode & 0o777).toBe(0o700);
+    expect(fs.readdirSync(journal)).toHaveLength(64);
+    const latest = path.join(journal, '67');
+    expect(fs.statSync(latest).mode & 0o777).toBe(0o600);
+    expect(fs.readFileSync(latest, 'utf8')).not.toContain(repository);
+    const restarted = new RegistryCredentialStore(dir);
+    expect(restarted.recentAudit('p')).toEqual(Array.from({ length: 64 }, (_, i) => ({ ...evidence, attempt: 67 - i })));
+    expect(restarted.recentAudit('other')).toEqual([]);
+    expect(restarted.clear('p')).toBe(true);
+    expect(store.recentAudit('p')).toEqual([]);
+    expect(journals()).toEqual([]);
+  });
+
+  it('authenticates the project and sequence of journal entries and rejects credential substitution', () => {
+    vi.stubEnv('CDS_SECRET_KEY', 'ab'.repeat(32));
+    store.recordAudit('one', { code: 'registry_ok' });
+    const [first] = journals();
+    store.recordAudit('two', { code: 'registry_denied' });
+    const second = journals().find(name => name !== first)!;
+    fs.copyFileSync(path.join(first, '1'), path.join(second, '1'));
+    expectError(() => store.recentAudit('two'), 'registry_unavailable');
+    store.recordAudit('one', { code: 'registry_missing' });
+    fs.copyFileSync(path.join(first, '2'), path.join(first, '1'));
+    expectError(() => store.recentAudit('one'), 'registry_unavailable');
+    store.put('one', specific);
+    fs.copyFileSync(records()[0], path.join(first, '1'));
+    expectError(() => store.recentAudit('one'), 'registry_unavailable');
+    expect(store.clear('one')).toBe(true);
+    expect(journals()).toEqual([second]);
+  });
+
+  it('rejects symlinked journals for both reads and writes', () => {
+    store.recordAudit('p', { code: 'registry_ok' });
+    const [journal] = journals();
+    const elsewhere = path.join(dir, 'outside');
+    fs.renameSync(journal, elsewhere);
+    fs.symlinkSync(elsewhere, journal);
+    expectError(() => store.recentAudit('p'), 'registry_unavailable');
+    expectError(() => store.recordAudit('p', { code: 'registry_denied' }), 'registry_unavailable');
+    expectError(() => store.clear('p'), 'registry_unavailable');
+    expect(fs.readdirSync(elsewhere)).toEqual(['1']);
   });
 
   it('rejects ambiguous credentials and malformed selectors without widening or erasing scope', () => {

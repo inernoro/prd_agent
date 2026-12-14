@@ -14,6 +14,7 @@ interface RegistryRouteDeps {
 }
 
 interface RegistryAudit {
+  requestId?: string;
   actor: string;
   projectId: string;
   resultCode?: string;
@@ -61,7 +62,7 @@ export function createRegistryCredentialsRouter({ state, store, shell, authMode 
       if (!actor) return reject(403, 'registry_owner_required', '请由 CDS 系统所有者在项目设置中管理镜像仓库凭据。');
       const project = state.getProject(req.params.id);
       if (!project) return reject(404, 'project_not_found', '找不到该项目，请刷新项目列表后重试。');
-      const audit: RegistryAudit = { projectId: project.id, actor };
+      const audit: RegistryAudit = { projectId: project.id, actor, requestId: res.locals.cdsRequestId };
       res.locals.registryCredentialAudit = audit;
       if (isPreviewInstance() || project.mirror) {
         return reject(403, 'registry_read_only', '预览实例和只读项目不管理镜像仓库凭据，请回到原项目操作。');
@@ -78,6 +79,7 @@ export function createRegistryCredentialsRouter({ state, store, shell, authMode 
     };
 
   router.get(route, manage(projectId => ({ credentials: store.list(projectId) })));
+  router.get(route + '/audit', manage(projectId => ({ attempts: store.recentAudit(projectId) })));
   router.put(route, manage((projectId, body, audit) => {
     const credential = store.put(projectId, body);
     audit.authVersion = credential.version;
@@ -92,7 +94,7 @@ export function createRegistryCredentialsRouter({ state, store, shell, authMode 
   }));
   router.post(route + '/check', manage(async (projectId, body, audit) => {
     const image = onlyField(body, 'image');
-    const { ok, code, message, authVersion, evidence } = await checkRegistryAccess(store, projectId, image, shell);
+    const { ok, code, message, authVersion, evidence } = await checkRegistryAccess(store, projectId, image, shell, audit.requestId);
     audit.resultCode = code;
     if (authVersion && normalizeCnbRepository(image)) {
       audit.authVersion = authVersion;

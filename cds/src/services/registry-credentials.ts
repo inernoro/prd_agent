@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CNB_HOST, CNB_TOKEN, CNB_USERNAME, CNB_VERSION, isCnbRepository, normalizeCnbRepository } from '../shared/registry-credentials.js';
 import { isSealedSecret, isSealingEnabled, sealToken, unsealToken } from '../infra/secret-seal.js';
+import type { ServerEventLogSink } from './server-event-log-store.js';
 
 export * from '../shared/registry-credentials.js';
 
@@ -21,6 +22,7 @@ export interface RegistryAuth {
 }
 
 type Entry = RegistrySummary & RegistryAuth;
+const AUDIT_LIMIT = 64;
 
 const errors = {
   registry_invalid_input: [400, '镜像仓库凭据格式不正确，请检查用户名、访问令牌和不含标签的完整仓库路径。'],
@@ -85,25 +87,30 @@ function readPrivate(file: string): Buffer | undefined {
   } finally { fs.closeSync(fd); }
 }
 
-function atomicWrite(file: string, content: string | Buffer, exclusive = false): void {
+function atomicWrite(file: string, content: string | Buffer, mode: 'replace' | 'initialize' | 'append' = 'replace'): void {
   const temporary = path.join(path.dirname(file), '.' + randomBytes(16).toString('hex'));
   const fd = fs.openSync(temporary, 'wx', 0o600);
   try {
     try { fs.writeFileSync(fd, content); fs.fsyncSync(fd); }
     finally { fs.closeSync(fd); }
     // Concurrent first use must never replace a key that another process already published.
-    if (exclusive) {
+    if (mode !== 'replace') {
       try { fs.linkSync(temporary, file); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+      catch (error) { if (mode !== 'initialize' || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     } else fs.renameSync(temporary, file);
   } finally { fs.rmSync(temporary, { force: true }); }
+}
+
+function syncDirectory(directory: string): void {
+  const fd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
 function nodeKey(directory: string, create: boolean): Buffer {
   const file = path.join(directory, 'node.key');
   let key = readPrivate(file);
   if (!key && create) {
-    atomicWrite(file, randomBytes(32), true);
+    atomicWrite(file, randomBytes(32), 'initialize');
     key = readPrivate(file);
   }
   if (key?.length !== 32) throw new Error('Missing node key');
@@ -120,7 +127,7 @@ function validBase64(value: unknown, size?: number): boolean {
 export class RegistryCredentialStore {
   private readonly directory: string;
 
-  constructor(directory: string) {
+  constructor(directory: string, readonly events?: ServerEventLogSink | null) {
     this.directory = path.resolve(directory, 'registry-credentials');
   }
 
@@ -140,11 +147,35 @@ export class RegistryCredentialStore {
     return true;
   }
 
-  private file(projectId: string): string {
+  private file(projectId: string, suffix: '.json' | '.audit' = '.json'): string {
     if (typeof projectId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(projectId)) {
       throw new RegistryPolicyError('registry_invalid_input');
     }
-    return path.join(this.directory, createHash('sha256').update(projectId).digest('hex') + '.json');
+    return path.join(this.directory, createHash('sha256').update(projectId).digest('hex') + suffix);
+  }
+
+  private seal(projectId: string, schema: string, entries: unknown[]): string {
+    const keyScope = isSealingEnabled() ? 'system' : 'node';
+    const key = keyScope === 'node' ? nodeKey(this.directory, true) : undefined;
+    const sealed = sealToken(JSON.stringify({ schema, projectId, keyScope, entries }), key);
+    if (!isSealedSecret(sealed)) throw new Error('Missing encryption key');
+    return JSON.stringify({ keyScope, sealed });
+  }
+
+  private unseal(projectId: string, schema: string, content: Buffer): Record<string, unknown>[] {
+    const { keyScope, sealed } = JSON.parse(content.toString('utf8'));
+    if ((keyScope !== 'node' && keyScope !== 'system') || !isSealedSecret(sealed)
+      || !validBase64(sealed.iv, 12) || !validBase64(sealed.tag, 16) || !validBase64(sealed.data)) {
+      throw new Error('Invalid sealed credentials');
+    }
+    const key = keyScope === 'node' ? nodeKey(this.directory, false) : undefined;
+    const record = JSON.parse(unsealToken(sealed, key));
+    if (record.schema !== schema || record.projectId !== projectId || record.keyScope !== keyScope
+      || !Array.isArray(record.entries) || !record.entries.length
+      || !record.entries.every((row: unknown) => row && typeof row === 'object' && !Array.isArray(row))) {
+      throw new Error('Invalid project record');
+    }
+    return record.entries;
   }
 
   private read(projectId: string): Entry[] {
@@ -153,21 +184,13 @@ export class RegistryCredentialStore {
       if (!this.ready()) return [];
       const content = readPrivate(file);
       if (!content) return [];
-      const { keyScope, sealed } = JSON.parse(content.toString('utf8'));
-      if ((keyScope !== 'node' && keyScope !== 'system') || !isSealedSecret(sealed)
-        || !validBase64(sealed.iv, 12) || !validBase64(sealed.tag, 16) || !validBase64(sealed.data)) {
-        throw new Error('Invalid sealed credentials');
-      }
-      const key = keyScope === 'node' ? nodeKey(this.directory, false) : undefined;
-      const policy = JSON.parse(unsealToken(sealed, key));
-      if (policy.schema !== 'cnb-v1' || policy.projectId !== projectId || policy.keyScope !== keyScope
-        || !Array.isArray(policy.entries) || !policy.entries.length) throw new Error('Invalid project policy');
+      const entries = this.unseal(projectId, 'cnb-v1', content);
       // Validate the entire policy before selecting an entry. A broken override cannot expose the default.
       const seen = new Set<string>();
-      return policy.entries.map(({ version, updatedAt, ...credentials }: Entry) => {
+      return entries.map(({ version, updatedAt, ...credentials }) => {
         const item = registration(credentials);
         if (seen.has(item.repository) || typeof version !== 'string' || !CNB_VERSION.test(version)
-          || new Date(updatedAt).toISOString() !== updatedAt) throw new Error('Invalid credential record');
+          || typeof updatedAt !== 'string' || new Date(updatedAt).toISOString() !== updatedAt) throw new Error('Invalid credential record');
         seen.add(item.repository);
         return { ...item, version, updatedAt };
       });
@@ -179,16 +202,53 @@ export class RegistryCredentialStore {
     storage(() => {
       if (!this.ready(true)) throw new Error('Missing credential directory');
       if (!entries.length) fs.unlinkSync(file);
-      else {
-        const keyScope = isSealingEnabled() ? 'system' : 'node';
-        const key = keyScope === 'node' ? nodeKey(this.directory, true) : undefined;
-        const sealed = sealToken(JSON.stringify({ schema: 'cnb-v1', projectId, keyScope, entries }), key);
-        if (!isSealedSecret(sealed)) throw new Error('Missing encryption key');
-        atomicWrite(file, JSON.stringify({ keyScope, sealed }));
-      }
-      const fd = fs.openSync(this.directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      else atomicWrite(file, this.seal(projectId, 'cnb-v1', entries));
+      syncDirectory(this.directory);
     });
+  }
+
+  private auditFiles(directory: string, create = false): number[] | undefined {
+    if (!this.ready(create)) return;
+    if (create) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const stat = fs.lstatSync(directory, { throwIfNoEntry: false });
+    if (!stat) return;
+    assertPrivate(stat);
+    if (!stat.isDirectory()) throw new Error('Unsafe journal directory');
+    const files = fs.readdirSync(directory, { withFileTypes: true });
+    const sequences: number[] = [];
+    for (const file of files) {
+      if (!file.isFile()) throw new Error('Unsafe journal file');
+      if (/^\.[0-9a-f]{32}$/.test(file.name)) continue; // Interrupted atomic publication.
+      if (!/^[1-9][0-9]*$/.test(file.name) || !Number.isSafeInteger(Number(file.name))) throw new Error('Invalid journal sequence');
+      sequences.push(Number(file.name));
+    }
+    return sequences.sort((a, b) => b - a);
+  }
+
+  /** Callers supply a sanitized evidence summary. The sequence is authenticated along with the project. */
+  recordAudit(projectId: string, evidence: Record<string, unknown>): void {
+    const directory = this.file(projectId, '.audit');
+    storage(() => {
+      const files = this.auditFiles(directory, true);
+      if (!files) throw new Error('Missing audit directory');
+      const sequence = (files[0] ?? 0) + 1;
+      if (!Number.isSafeInteger(sequence)) throw new Error('Invalid journal sequence');
+      const sealed = this.seal(projectId, 'cnb-audit-v1/' + sequence, [evidence]);
+      atomicWrite(path.join(directory, String(sequence)), sealed, 'append');
+      // Publish before pruning so a failed write cannot erase prior evidence.
+      for (const old of files.slice(AUDIT_LIMIT - 1)) fs.unlinkSync(path.join(directory, String(old)));
+      syncDirectory(directory);
+      if (!files.length) syncDirectory(this.directory);
+    });
+  }
+
+  recentAudit(projectId: string): Record<string, unknown>[] {
+    const directory = this.file(projectId, '.audit');
+    return storage(() => (this.auditFiles(directory) ?? []).slice(0, AUDIT_LIMIT).map(sequence => {
+      const content = readPrivate(path.join(directory, String(sequence)));
+      if (!content) throw new Error('Missing audit evidence');
+      return this.unseal(projectId, 'cnb-audit-v1/' + sequence, content)[0];
+    }));
   }
 
   configured(): boolean {
@@ -225,9 +285,16 @@ export class RegistryCredentialStore {
   }
 
   clear(projectId: string): boolean {
-    if (!this.has(projectId)) return false;
-    this.write(projectId, []);
-    return true;
+    const hadCredentials = this.has(projectId);
+    if (hadCredentials) this.write(projectId, []);
+    const directory = this.file(projectId, '.audit');
+    return storage(() => {
+      if (!this.auditFiles(directory)) return hadCredentials;
+      for (const name of fs.readdirSync(directory)) fs.unlinkSync(path.join(directory, name));
+      fs.rmdirSync(directory);
+      syncDirectory(this.directory);
+      return true;
+    });
   }
 
   resolve(projectId: string, image: string): RegistryAuth | undefined {

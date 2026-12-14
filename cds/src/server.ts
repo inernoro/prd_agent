@@ -1709,6 +1709,7 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^GET \/projects\/(.+)\/scope-options$/, '读构建范围候选'],
     [/^POST \/projects\/(.+)\/scope-options\/apply$/, '采纳构建范围建议'],
     [/^GET \/projects\/(.+)\/agent-keys$/, '列出项目 Agent Keys'],
+    [/^GET \/projects\/[^/]+\/registry-credentials\/audit$/, '查询项目镜像读取记录'],
     [/^GET \/projects\/[^/]+\/registry-credentials$/, '列出项目镜像凭据'],
     [/^PUT \/projects\/[^/]+\/registry-credentials$/, '保存项目镜像凭据'],
     [/^DELETE \/projects\/[^/]+\/registry-credentials$/, '删除项目镜像凭据'],
@@ -5725,7 +5726,7 @@ export function createServer(deps: ServerDeps): express.Express {
     return publicWorkspacePreview() && demo?.id === PREVIEW_DEMO_PROJECT_ID && !demo.mirror;
   };
   app.use('/api', createPreviewWorkspaceDemoRouter(workspaceDemoEnabled));
-  const registryCredentials = registryStore(deps.config.repoRoot);
+  const registryCredentials = registryStore(deps.config.repoRoot, deps.serverEventLogStore);
   app.use('/api', createRegistryCredentialsRouter({
     state: deps.stateService, store: registryCredentials, shell: deps.shell, authMode,
   }));

@@ -193,7 +193,7 @@ export async function resolveStorageImage(shell: IShellExecutor, image: string, 
   const query = `docker image inspect ${quote(image)} --format '[{{json .Id}},{{json (index .Config "Volumes")}}]'`;
   let result = await shell.exec(query, {executionLane: 'observation'});
   if (result.exitCode !== 0 && pullMissing && /no such (object|image)/i.test(result.stderr)) {
-    const pull = await pullRegistryImage(shell, image, auth);
+    const pull = await pullRegistryImage(shell, image, auth, { store: registry, projectId: plan.owner?.projectId });
     if (pull.exitCode !== 0) fail('storage-image-unavailable');
     result = await shell.exec(query, {executionLane: 'observation'});
   }

@@ -7,8 +7,8 @@ const SHARE_CREATE = '/api/web-pages/share';
 // The forwarder, fallback proxy and dashboard must all omit credential bodies,
 // including malformed requests and requests rejected before authentication.
 export function registryCredentialLogPath(value: string): string | undefined {
-  const match = /\/api\/projects\/[^/]+\/registry-credentials(\/check)?(?:\/|$)/i.exec(value.split(/[?#]/, 1)[0]);
-  if (match) return '/api/projects/:projectId/registry-credentials' + (match[1] ? '/check' : '');
+  const match = /\/api\/projects\/[^/]+\/registry-credentials(\/(?:check|audit))?(?:\/|$)/i.exec(value.split(/[?#]/, 1)[0]);
+  if (match) return '/api/projects/:projectId/registry-credentials' + (match[1]?.toLowerCase() ?? '');
 }
 
 function previewLogPath(value: string): string | null {

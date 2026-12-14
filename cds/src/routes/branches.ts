@@ -3236,7 +3236,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   async function inspectArtifactInput(entry: BranchEntry, input: DeploymentInputSnapshot, profileId: string | null | undefined,
     assertCurrent: () => void, explicitTarget?: string, measurement?: ArtifactVerificationAttempt, fresh = false,
-    roundPulls?: Map<string, string>): Promise<ArtifactAdmission> {
+    roundPulls?: Map<string, string>, registryRunId?: string): Promise<ArtifactAdmission> {
     const profiles = input.profiles.filter(profile => !profileId || profile.id === profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(input, entry)));
     const target = input.artifactAdmission!.targetCommitSha;
@@ -3256,7 +3256,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const executor = profileId ? null : resolveDeployTarget(entry, explicitTarget);
     measurement?.onExecutor(executor?.id || 'local', profiles.filter(profile => profile.prebuiltImage && !profile.managedBuild && !profile.localArtifact).length);
     if (!executor) return { ...await containerService.inspectDeploymentArtifacts(profiles, target, assertOwner,
-      { ...context, projectId, retry, roundPulls, previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
+      { ...context, projectId, retry, roundPulls, registryRunId, previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
     assertCurrent();
     const response = await fetch(`http://${executor.host}:${executor.port}/exec/artifact-preflight`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': config.executorToken || '' },
@@ -3326,7 +3326,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const measurement = monitoredRun && new ArtifactVerificationAttempt(Boolean(input.artifactAdmission?.checkedAt));
         let result: ArtifactAdmission | undefined;
         try {
-          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement, fresh, roundPulls)
+          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement, fresh, roundPulls, candidate?.id)
             .catch((): ArtifactAdmission => {
               assertCurrent();
               return { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };

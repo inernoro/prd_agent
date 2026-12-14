@@ -27,6 +27,7 @@ export interface VerifiedDeploymentArtifact {
 export interface ArtifactInspectionOptions {
   /** Supplied by the executor, never serialized in deployment intents. */
   registryStore?: RegistryCredentialStore;
+  registryRunId?: string;
   projectId?: string;
   inspectLocalArtifacts?: boolean;
   retry?: { profileId?: string };
@@ -186,7 +187,7 @@ export async function inspectDeploymentArtifacts(
     let active = grants.get(image);
     if (!active) {
       active = authorizeRegistryImage(shell, options.registryStore, options.projectId, image,
-        { beforeStart: checkInspection, timeout: options.remainingMs?.() });
+        { beforeStart: checkInspection, timeout: options.remainingMs?.() }, options.registryRunId);
       grants.set(image, active);
     }
     return active;
@@ -312,6 +313,7 @@ export async function inspectDeploymentArtifacts(
       } else if (needsPull && !cache) {
         measurement?.requestPull();
         const pull = await time('pull', () => pullRegistryImage(shell, image, auth,
+          { store: options.registryStore, projectId: options.projectId, registryRunId: options.registryRunId },
           { timeout: Math.min(90_000, options.remainingMs?.() ?? 90_000), beforeStart: checkInspection, executionLane: 'operation' })).catch(() => undefined);
         if (!pull) { assertCurrent();return { reason: 'verification-unavailable' }; }
         if (pull.exitCode) failure = classifyPullFailure(pull.stdout, pull.stderr, image);

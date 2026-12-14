@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authorizeRegistryImage, checkRegistryAccess, pullRegistryImage } from '../../src/services/registry-access.js';
+import { authorizeRegistryImage, checkRegistryAccess, pullRegistryCandidate, pullRegistryImage } from '../../src/services/registry-access.js';
 import { RegistryCredentialStore } from '../../src/services/registry-credentials.js';
 import { MockShellExecutor, ShellExecutor } from '../../src/services/shell-executor.js';
 import { configureImageCacheGovernance, ImageCacheGovernance } from '../../src/services/image-cache-governance.js';
@@ -40,6 +40,22 @@ afterEach(() => {
 });
 
 describe('managed CNB pull path', () => {
+  it('advances only on a missing candidate, blocking cache reuse or fallback on denied and unknown access', async () => {
+    const { store, shell, dir } = setup();
+    const scope = { store, projectId, requestId: 'req-test' };
+    const responses = ['registry_missing', 'registry_ok', 'registry_ok', 'registry_denied', 'registry_unavailable'];
+    shell.addResponsePattern(/^python3/, () => probe(responses.shift()!));
+    const localHit = vi.fn(async () => true);
+    expect((await pullRegistryCandidate(shell, image, scope, localHit)).exitCode).toBe(1);
+    expect((await pullRegistryCandidate(shell, repository + ':available', scope)).exitCode).toBe(0);
+    for (const code of ['registry_denied', 'registry_unavailable']) {
+      await expect(pullRegistryCandidate(shell, image, scope, localHit)).rejects.toMatchObject({ code });
+    }
+    expect(localHit).not.toHaveBeenCalled();
+    const rows = new RegistryCredentialStore(dir).recentAudit(projectId);
+    expect(rows.map(r => r.action)).toEqual(['authorize', 'authorize', 'pull', 'authorize', 'authorize']);
+    expect(JSON.stringify(rows)).not.toContain(login.token);
+  });
   it('checks auth before reserving and never falls through an explicit rejection to project defaults', async () => {
     const { store, shell } = setup();
     store.put(projectId, { repository, ...override });
@@ -49,7 +65,8 @@ describe('managed CNB pull path', () => {
     const reuse = vi.spyOn(cache, 'reuseBatch');
     shell.addResponsePattern(/^python3/, () => probe('registry_denied'));
     const refused = await inspectDeploymentArtifacts(shell, [profile], target, () => {},
-      { registryStore: store, projectId, roundPulls: new Map([[image, digest]]) });
+      { registryStore: store, projectId, registryRunId: 'dr_abc', roundPulls: new Map([[image, digest]]) });
+    expect(store.recentAudit(projectId)).toMatchObject([{ deploymentRunId: 'dr_abc', action: 'authorize', code: 'registry_denied' }]);
     expect(refused.reason).toBe('access-denied');
     expect(prepare).not.toHaveBeenCalled();
     expect(reuse).not.toHaveBeenCalled();
@@ -117,9 +134,99 @@ sys.exit(1)
     const outcome = await checkRegistryAccess(store, projectId, image, shell);
     expect(outcome.ok).toBe(true);
     expect(outcome.evidence?.bytes).toBeGreaterThan(0);
-    const pull = await pullRegistryImage(shell, image, store.resolve(projectId, image));
+    const pull = await pullRegistryImage(shell, image, store.resolve(projectId, image), { store, projectId });
     expect(pull.exitCode).toBe(1);
     expect(pull.stderr).toMatch(/denied/);
     expect(JSON.stringify([outcome, pull])).not.toContain(login.token);
+  });
+
+  it.each([
+    ['manifest', 'oci', 'manifest', 'ok', null, 'registry_ok'],
+    ['manifest', 'untrusted-media', 'manifest', 'ok', null, 'registry_ok'],
+    ['manifest', 'malformed', 'parse', 'invalid-json', null, 'registry_unavailable'],
+    ['manifest', 'bad-schema', 'parse', 'invalid-manifest', null, 'registry_unavailable'],
+    ['manifest', 'x509: certificate signed by unknown authority', 'manifest', 'tls', null, 'registry_unavailable'],
+    ['manifest', 'lookup registry: no such host', 'manifest', 'dns', null, 'registry_unavailable'],
+    ['manifest', 'unexpected status from HEAD request to https://example.invalid/: 429 Too Many Requests', 'manifest', 'rate-limit', 429, 'registry_unavailable'],
+    ['manifest', 'unauthorized: credentials rejected', 'manifest', 'denied', null, 'registry_denied'],
+    ['manifest', 'no such manifest: unknown', 'manifest', 'missing', null, 'registry_missing'],
+    ['manifest', 'unrecognised diagnostic', 'manifest', 'unknown', null, 'registry_unavailable'],
+    ['manifest', 'timeout', 'manifest', 'timeout', null, 'registry_unavailable'],
+    ['pull', 'bad-daemon', 'daemon', 'invalid-json', null, 'registry_unavailable'],
+    ['pull', 'HTTP/1.1 403 Forbidden', 'pull', 'denied', 403, 'registry_denied'],
+    ['pull', 'connection reset by peer', 'pull', 'connection', null, 'registry_unavailable'],
+    ['pull', 'context deadline exceeded', 'pull', 'upstream-timeout', null, 'registry_unavailable'],
+    ['pull', 'done', 'pull', 'ok', null, 'registry_ok'],
+  ] as const)('records only safe %s worker facts for %s', async (operation, mode, stage, signal, httpStatus, code) => {
+    const { store, dir } = setup();
+    writeFileSync(path.join(dir, 'docker'), `#!/usr/bin/env python3
+import sys,os,base64,json,time
+mode=${JSON.stringify(mode)}
+if sys.argv[1]=='info':
+ print('unsafe-response' if mode=='bad-daemon' else json.dumps({'ID':'daemon','DockerRootDir':'/test'}))
+ sys.exit()
+encoded=json.load(open(os.path.join(os.environ['DOCKER_CONFIG'],'config.json')))['auths']['docker.cnb.cool']['auth']
+reflection='unsafe-response '+encoded+' '+base64.b64decode(encoded).decode()
+if mode in ('oci','untrusted-media','bad-schema'):
+ print(json.dumps({'schemaVersion':reflection if mode=='bad-schema' else 2,'annotations':reflection,
+  'mediaType':reflection if mode=='untrusted-media' else 'application/vnd.oci.image.manifest.v1+json'}))
+elif mode in ('malformed','done'):print(reflection)
+else:
+ print(mode+': '+reflection,file=sys.stderr,flush=True)
+ if mode=='timeout':time.sleep(10)
+ sys.exit(1)
+`, { mode: 0o700 });
+    const base = new ShellExecutor();
+    let worker = { stdout: '', stderr: '', exitCode: -1 };
+    const shell: Pick<ShellExecutor, 'exec'> = {
+      async exec(command, options) {
+        const stdin = mode === 'timeout' ? JSON.stringify({ ...JSON.parse(options!.stdin!), seconds: 1 }) : options?.stdin;
+        worker = await base.exec(command, { ...options, stdin, env: { PATH: dir + ':' + process.env.PATH } });
+        return worker;
+      },
+    };
+    if (operation === 'manifest') await checkRegistryAccess(store, projectId, image, shell);
+    else await pullRegistryImage(shell, image, store.resolve(projectId, image), { store, projectId });
+    expect(worker.exitCode).toBe(0);
+    expect(worker.stderr).toBe('');
+    const persisted = new RegistryCredentialStore(dir).recentAudit(projectId);
+    for (const text of ['unsafe-response', login.token, login.username, Buffer.from(login.username + ':' + login.token).toString('base64')]) {
+      expect(worker.stdout).not.toContain(text);
+      expect(JSON.stringify(persisted)).not.toContain(text);
+    }
+    const row = JSON.parse(worker.stdout);
+    expect(row).toEqual({
+      code, stage, signal, httpStatus, exitCode: mode === 'timeout' ? null : stage === 'parse' || stage === 'daemon' || signal === 'ok' ? 0 : 1,
+      schemaVersion: signal === 'ok' && stage === 'manifest' ? 2 : null,
+      mediaType: mode === 'oci' ? 'application/vnd.oci.image.manifest.v1+json' : null,
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/), bytes: row.stdoutBytes + row.stderrBytes + 1,
+      stdoutBytes: expect.any(Number), stderrBytes: expect.any(Number),
+    });
+    expect(row.stdoutBytes + row.stderrBytes).toBeGreaterThan(0);
+    expect(persisted).toMatchObject([{ ...row, projectId, cliReceipt: true, image, action: operation === 'pull' ? 'pull' : 'check', summary: expect.any(String) }]);
+  });
+
+  it('distinguishes an isolated configuration failure before Docker provides any response', async () => {
+    const { store, dir } = setup();
+    writeFileSync(path.join(dir, 'docker'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+    const base = new ShellExecutor();
+    let worker = { stdout: '', stderr: '', exitCode: -1 };
+    const shell: Pick<ShellExecutor, 'exec'> = {
+      async exec(command, options) {
+        const input = JSON.parse(options!.stdin!);
+        input.auth.repository += '-mismatch';
+        worker = await base.exec(command, { ...options, stdin: JSON.stringify(input), env: { PATH: dir + ':' + process.env.PATH } });
+        return worker;
+      },
+    };
+    const check = await checkRegistryAccess(store, projectId, image, shell);
+    expect(check.code).toBe('registry_unavailable');
+    expect(worker.exitCode).toBe(0);
+    expect(worker.stderr).toBe('');
+    expect(JSON.parse(worker.stdout)).toMatchObject({
+      code: 'registry_unavailable', stage: 'config', signal: 'unavailable', exitCode: null,
+      bytes: 0, stdoutBytes: 0, stderrBytes: 0, httpStatus: null, schemaVersion: null, mediaType: null,
+    });
+    expect(worker.stdout).not.toContain(login.token);
   });
 });
