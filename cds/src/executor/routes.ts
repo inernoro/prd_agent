@@ -28,6 +28,13 @@ export interface ExecutorRouterDeps {
   config: CdsConfig;
 }
 
+// 旧执行器可能把 Docker 本地权限错误归为 access-denied。新版只为本次目标的
+// 明确拒绝签发此标记，它属于准入结果，不能依赖诊断采集开关。
+function confirmedRegistryDenial(result: ArtifactAdmission, target: string): true | undefined {
+  return result.state === 'waiting' && result.reason === 'access-denied'
+    && result.targetCommitSha === target.toLowerCase() ? true : undefined;
+}
+
 export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
   const { stateService, worktreeService, containerService, shell, config } = deps;
   const router = Router();
@@ -118,7 +125,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       const result = await containerService.inspectDeploymentArtifacts(profiles as BuildProfile[], commitSha, assertCurrent,
         { ...context, retry: retryContext });
       context.remainingMs();
-      res.json(measurement ? { ...result, probe: measurement.snapshot() } : result);
+      res.json({ ...result, registryDenialConfirmed: confirmedRegistryDenial(result, commitSha), probe: measurement?.snapshot() });
     } catch {
       res.status(503).json({ error: '产物核验暂不可用，尚未开始部署' });
     } finally { preparation?.release(); res.off('close', onClose); }
@@ -267,8 +274,12 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
         }
         assertCurrent();
         if (admission.state !== 'ready') {
+          const registryDenialConfirmed = confirmedRegistryDenial(admission, target!);
           sendEvent('error', { code: 'artifact_not_ready', accepted: false, retryable: true, reason: admission.reason, profileIds: admission.profileIds,
-            message: '必需产物尚未通过核验，尚未受理；请由Master等待正确产物后重试，旧服务继续保留',
+            ...(registryDenialConfirmed ? { ...remoteOwner, targetCommitSha: admission.targetCommitSha, registryDenialConfirmed } : {}),
+            message: registryDenialConfirmed
+              ? '镜像仓库拒绝拉取，未进入应用启动。请核对执行器凭据和仓库权限，修复后手动重试。'
+              : '必需产物尚未通过核验，尚未受理；请由Master等待正确产物后重试，旧服务继续保留',
             ...(currentEntry ? { services: currentEntry.services } : {}) }); return;
         }
         profilesData = profilesData.map(profile => profile.prebuiltImage && !profile.managedBuild

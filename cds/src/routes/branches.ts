@@ -15,7 +15,7 @@ import { recoverBranchRuntime } from '../services/branch-runtime-recovery.js';
 import { isObservationUnknown } from '../services/observation-recheck.js';
 import { prepareServiceReplacement, commitServiceReplacements, preserveReplacementNames, reserveServiceReplacements, replacementLaunchEntry } from '../services/service-replacement.js';
 import { deploymentPhaseBudget, type SourceStartAdmission } from '../services/deployment-phase-budget.js';
-import { remoteProxyOwner, readOwnedRemoteChunk, type RemoteDeploymentIdentity } from '../services/remote-deployment-owner.js';
+import { remoteProxyOwner, readOwnedRemoteChunk, remoteIdentity, sameRemoteOwner, type RemoteDeploymentIdentity } from '../services/remote-deployment-owner.js';
 import { internalPendingReplayAuth } from '../services/internal-pending-replay-auth.js';
 import { replaceDirectoriesAtomically, type AtomicDirectoryReplacement } from '../services/atomic-directory-replacement.js';
 import { SelfMaintenanceRuntime, type SelfMaintenanceOwner, type SelfMaintenanceSource } from '../services/self-maintenance-runtime.js';
@@ -210,7 +210,7 @@ import { DEPLOYMENT_RUN_TERMINAL_STATUSES } from '../services/deployment-run.js'
 import type { DeploymentVersionService } from '../services/deployment-version.js';
 import type { ManagedProjectPlan, ManagedProjectService } from '../services/managed-project.js';
 import { classifyDeploymentFailure } from '../services/deployment-failure-classifier.js';
-import type { DeploymentRun, DeploymentRunStatus, DeploymentRunTrigger } from '../types.js';
+import type { DeploymentFailure, DeploymentRun, DeploymentRunStatus, DeploymentRunTrigger } from '../types.js';
 import {
   buildSecureMongoDockerInvocation,
   buildSecureMongoHostInvocation,
@@ -2954,11 +2954,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     });
   }
 
-  function failDeploymentRun(runId: string | undefined, message: string, phase: string): void {
+  function failDeploymentRun(runId: string | undefined, message: string | DeploymentFailure, phase: string): void {
     if (!deploymentRunService || !runId) return;
     const run = deploymentRunService.get(runId);
     if (!run || run.status === 'running' || run.status === 'failed' || run.status === 'cancelled') return;
-    deploymentRunService.fail(runId, classifyDeploymentFailure({ message, phase, run }));
+    deploymentRunService.fail(runId, typeof message === 'string' ? classifyDeploymentFailure({ message, phase, run }) : message);
   }
 
   /** 只回写原执行体的真实清理进展；排队、失效身份和终态均不能借此续命。 */
@@ -3278,14 +3278,21 @@ export function createBranchRouter(deps: RouterDeps): Router {
         chunks.push(Buffer.from(value));
       }
     } finally { await reader.cancel().catch(() => {}); }
-    const responseBody = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as (ArtifactAdmission & { probe?: unknown }) | null;
+    const responseBody = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as (ArtifactAdmission & {
+      probe?: unknown; registryDenialConfirmed?: unknown;
+    }) | null;
     context.remainingMs();
     if (!responseBody || responseBody.targetCommitSha !== target || !['ready', 'waiting'].includes(responseBody.state) || !Array.isArray(responseBody.artifacts)) {
       return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
         reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
     }
-    const { probe, ...result } = responseBody;
+    const { probe, registryDenialConfirmed, ...result } = responseBody;
     measurement?.useRemoteProbe(probe);
+    // 旧执行器的宽匹配不能单独证明仓库拒绝。归入核验待确认，保留停滞保护。
+    if (result.state === 'waiting' && result.reason === 'access-denied'
+      && registryDenialConfirmed !== true && !measurement?.hasSignal('registry-no-credentials')) {
+      result.reason = 'verification-unavailable';
+    }
     if (result.state === 'ready' && !await verifyArtifactAdmission(profiles, target, result, compare, () => { context.remainingMs(); })) {
       return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
         reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
@@ -3293,11 +3300,29 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return { ...result, artifacts: result.state === 'ready' ? result.artifacts : [], executorId: executor.id };
   }
 
+  // 仅在本次核验明确返回 access-denied 时调用。错误原文可能包含凭据，不能进入回执。
+  function registryAccessFailure(measurement?: ArtifactVerificationAttempt): DeploymentFailure {
+    const missingCredentials = measurement?.hasSignal('registry-no-credentials');
+    return {
+      code: missingCredentials ? 'registry.authentication_required' : 'registry.access_denied',
+      owner: 'unknown', retryable: true, phase: 'artifact-wait-ended', evidenceRefs: [],
+      summary: missingCredentials
+        ? '镜像拉取缺少认证凭据，未进入应用启动，原服务保留'
+        : '镜像仓库拒绝拉取，未进入应用启动，原服务保留',
+      suggestedAction: '请同时核对执行器的登录凭据和镜像仓库的拉取权限，修复后手动重新部署。',
+    };
+  }
+
   if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async targetKeys => {
     const ready = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService, targetKeys,
       getBranch: id => stateService.getBranch(id), inspect: async (pending, input, entry, assertCurrent, fresh, roundPulls) => {
-        const monitoredRun = artifactVerificationMonitorEnabled()
-          ? deploymentRunService?.getForOperation(pending.operationId, pending.generation) : undefined;
+        // 定时巡检可能先于受理落盘看到 pending。提前结案会使受理方误报被取代、丢失运行编号。
+        const candidate = deploymentRunService?.getForOperation(pending.operationId, pending.generation);
+        if (candidate && deploymentRunService) {
+          await deploymentRunService.waitForAcceptance(candidate.id);
+          assertCurrent();
+        }
+        const monitoredRun = artifactVerificationMonitorEnabled() ? candidate : undefined;
         const measurement = monitoredRun && new ArtifactVerificationAttempt(Boolean(input.artifactAdmission?.checkedAt));
         let result: ArtifactAdmission | undefined;
         try {
@@ -3323,6 +3348,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const run = deploymentRunService.getForOperation(pending.operationId, pending.generation);
         if (!run || run.status !== 'queued' || run.commitSha?.toLowerCase() !== result.targetCommitSha) return result;
         assertCurrent();
+        if (result.reason === 'access-denied') {
+          // 已有明确拒绝回执，直接持久化终态，不再写入可恢复的等待检查点。
+          await finishWait(registryAccessFailure(measurement));
+          return result;
+        }
         await deploymentRunService.checkpointArtifactWait(run, result).catch(() => {
           try { deploymentRunService.append(run.id, { phase: 'artifact-check', status: 'queued', level: 'warn',
             message: '镜像核验进度保存失败，重启后可能需要重新核验' }); } catch { /* The owner may have changed. */ }
@@ -3332,8 +3362,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const previousRoles = new Set(input.artifactAdmission!.artifacts.flatMap(artifact => artifact.profileIds));
         const advanced = result.artifacts.some(artifact => artifact.profileIds.some(profileId => !previousRoles.has(profileId)));
         if (!advanced && isArtifactVerifierWait(result.reason) && stalledSince !== undefined && Date.now() - stalledSince >= ARTIFACT_STALL_STOP_MS) {
-          await finishWait(ARTIFACT_STALL_FAILURE, 'cds', '执行器镜像核验持续无进展，已结束本次部署等待',
-            '在系统事件查看最后卡住的服务、宿主预留、拉取回执和各阶段耗时。', []);
+          const capacity = result.reason === 'cache-budget' || measurement?.hasSignal('image-budget');
+          await finishWait({ code: ARTIFACT_STALL_FAILURE, owner: 'unknown',
+            summary: '执行器镜像核验持续无进展，未进入应用启动，原服务保留',
+            suggestedAction: capacity
+              ? '本次核验报告镜像容量预算不足，请检查宿主可用磁盘、拉取预留和回收记录后重试。'
+              : '请在系统事件查看最后卡住的服务、宿主预留、拉取回执和各阶段耗时。' });
           return result;
         }
         const project = stateService.getProject(run.projectId);
@@ -3365,7 +3399,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
             const ci = diagnosis?.ciDiagnosis;
             if (ci && diagnosis?.ciWorkflowRunUrl
               && ['startup_failed', 'build_failed', 'cancelled', 'build_timed_out'].includes(ci.code)) {
-              await finishWait(`upstream.ci.${ci.code}`, 'external', ci.title, ci.message, [diagnosis.ciWorkflowRunUrl]);
+              await finishWait({ code: `upstream.ci.${ci.code}`, owner: 'external', summary: ci.title,
+                suggestedAction: ci.message, evidenceRefs: [diagnosis.ciWorkflowRunUrl] });
               return result;
             }
             if (ci?.code === 'result_unsynced' && diagnosis?.ciWorkflowConclusion === 'success' && diagnosis.ciWorkflowRunUrl) {
@@ -3376,17 +3411,17 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
         if (waitedMs >= waitLimitMs) {
           const summary = unresolvedCi ? '等待部署产物超时，GitHub 构建状态未确认' : '等待部署产物超时';
-          await finishWait('deployment.artifact_wait_timeout', 'unknown', summary, '请先查看构建和镜像状态，确认产物可用后重新部署。', []);
+          await finishWait({ code: 'deployment.artifact_wait_timeout', owner: 'unknown', summary,
+            suggestedAction: '请先查看构建和镜像状态，确认产物可用后重新部署。' });
         }
         return result;
 
-        async function finishWait(code: string, owner: 'external' | 'unknown' | 'cds', summary: string,
-          suggestedAction: string, evidenceRefs: string[]): Promise<void> {
+        async function finishWait(failure: Pick<DeploymentFailure, 'code' | 'owner' | 'summary' | 'suggestedAction'>
+          & { evidenceRefs?: string[] }): Promise<void> {
           assertCurrent();
           if (!run || run.status !== 'queued') return;
-          deploymentRunService!.fail(run.id, { code, owner, retryable: true, phase: 'artifact-wait-ended',
-            summary, evidenceRefs, suggestedAction });
-          branchOperationCoordinator!.finishArtifactWait(pending, code);
+          deploymentRunService!.fail(run.id, { evidenceRefs: [], ...failure, retryable: true, phase: 'artifact-wait-ended' });
+          branchOperationCoordinator!.finishArtifactWait(pending, failure.code);
           await stateService.flushDeploymentRun(run.id);
           branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: run.branchId, projectId: run.projectId, patch: {}, ts: nowIso() } });
         }
@@ -3400,7 +3435,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
         if (!run || run.status !== 'queued') return;
         const messages: Partial<Record<NonNullable<ArtifactAdmission['reason']>, string>> = {
           missing: '必需镜像尚未发布，等待CI产物；旧服务继续保留',
-          'access-denied': '执行器无法访问必需镜像，请检查镜像访问权限；旧服务继续保留',
           'revision-mismatch': '镜像内容与目标提交不一致，等待正确产物；旧服务继续保留',
           'platform-mismatch': '镜像平台与执行器不匹配，等待适用产物；旧服务继续保留',
           'target-unresolved': '目标提交的完整身份尚未确认，暂不部署；旧服务继续保留',
@@ -3427,6 +3461,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const artifactProfiles = deploymentInput?.profiles.filter(profile => !input.profileId || profile.id === input.profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(deploymentInput!, entry))) || [];
     const requiresArtifacts = artifactProfiles.some(profile => profile.prebuiltImage && !profile.localArtifact && !profile.managedBuild);
+    let denied: DeploymentFailure | undefined;
     if (deploymentInput && requiresArtifacts && !deploymentInput.artifactAdmission) {
       const target = deploymentInput.targetCommitSha || (input.commitPinned ? input.commitSha : deploymentInput.ciTargetSha || entry.githubCommitSha) || '';
       deploymentInput.artifactAdmission = { state: 'waiting', targetCommitSha: target, checkedAt: '', reason: 'verification-unavailable', artifacts: [] };
@@ -3441,14 +3476,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
         try {
           if (!branchOperationCoordinator) throw new Error('产物核验资格能力不可用');
           preparation = latestTargetPreparations.has(deploymentInput) ? undefined : branchOperationCoordinator.beginDeploymentPreparation(buildBranchOperationRequest(req, entry, input));
-          deploymentInput.artifactAdmission = await inspectArtifactInput(entry, deploymentInput, input.profileId, (latestTargetPreparations.get(deploymentInput) || preparation!).assertCurrent, req.body?.targetExecutorId);
+          const { assertCurrent } = latestTargetPreparations.get(deploymentInput) || preparation!;
+          const measurement = artifactVerificationMonitorEnabled() ? new ArtifactVerificationAttempt() : undefined;
+          const result = await inspectArtifactInput(entry, deploymentInput, input.profileId, assertCurrent, req.body?.targetExecutorId, measurement);
+          assertCurrent();
+          deploymentInput.artifactAdmission = result;
+          if (result.state === 'waiting' && result.reason === 'access-denied') denied = registryAccessFailure(measurement);
         } catch {
           deploymentInput.artifactAdmission = { ...deploymentInput.artifactAdmission, state: 'waiting', reason: 'verification-unavailable', artifacts: [] };
         } finally { preparation?.release(); }
       }
     }
     const waitForArtifacts = deploymentInput?.artifactAdmission?.state === 'waiting';
-    if (waitForArtifacts && (!branchOperationCoordinator || !deploymentRunService)) {
+    if (waitForArtifacts && !denied && (!branchOperationCoordinator || !deploymentRunService)) {
       res.status(503).json({ error: 'artifact_wait_unavailable', message: '产物尚未确认齐备，可靠排队能力不可用，请稍后重试；尚未开始部署' });
       return { started: false, lease: null, run: undefined };
     }
@@ -3458,6 +3498,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     try {
       preparation?.assertCurrent();
       if (req.body?.standbyExpected !== undefined && !guardStandbyRuntimeSnapshot(req, res, entry, 'deploy')) {
+        return { started: false, lease: null, run: undefined };
+      }
+      if (denied) {
+        res.status(409).json({ ok: false, operationStatus: 'rejected', error: denied.code,
+          message: `${denied.summary}。${denied.suggestedAction}`, failure: denied });
         return { started: false, lease: null, run: undefined };
       }
       // 协调先行：重复和拒绝请求不创建占位记录，也不触发全量状态落盘。
@@ -4263,6 +4308,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     };
     let proxyHasError = false;
     let remoteCompleted = false;
+    let remoteArtifactCheck = false;
+    let remoteDenial: DeploymentFailure | undefined;
     // 远端 error 事件携带的失败原因（executor SSE error.message），供 finally 把分支态从派发时的 building
     // 落到 error 时回填 errorMessage（Bugbot「Remote deploy error stuck building」）。
     let proxyErrorMessage: string | null = null;
@@ -4385,12 +4432,25 @@ export function createBranchRouter(deps: RouterDeps): Router {
           return;
         }
         if (eventName === 'complete') remoteCompleted = true;
+        if (eventName === 'step') remoteArtifactCheck = parsed.step === 'artifact-preflight' && parsed.status === 'running';
         // Reuse complete frames already parsed for history; never forward raw
         // executor network chunks to members, including split credentials.
         if (res.locals.cdsScopedHuman) sendSSE(res, eventName, parsed);
         if (eventName === 'error') {
           proxyHasError = true;
-          if (typeof parsed.message === 'string' && parsed.message.trim() !== '') proxyErrorMessage = parsed.message;
+          // 只认执行器在启动前复核时明确拒绝的回执，不从 HTTP 状态或错误文字推断。
+          if (remoteArtifactCheck && parsed.code === 'artifact_not_ready' && parsed.accepted === false && parsed.reason === 'access-denied') {
+            const confirmed = parsed.registryDenialConfirmed === true && typeof payload.commitSha === 'string'
+              && /^[a-f0-9]{40}$/i.test(payload.commitSha) && parsed.targetCommitSha === payload.commitSha.toLowerCase()
+              && sameRemoteOwner(remoteIdentity(parsed), owner);
+            // 已派发的旧执行器拒绝受理，按原约定失败，但不从旧文案反推仓库责任。
+            remoteDenial = confirmed ? registryAccessFailure() : {
+              code: 'deploy.unknown', owner: 'unknown', retryable: true, phase: 'remote-finalize', evidenceRefs: [],
+              summary: '远端执行器未能确认必需镜像，未进入应用启动，原服务保留',
+              suggestedAction: '请核对执行器版本和拉取回执，确认原因后再部署。',
+            };
+            proxyErrorMessage = remoteDenial.summary;
+          } else if (typeof parsed.message === 'string' && parsed.message.trim() !== '') proxyErrorMessage = parsed.message;
         }
         // 2026-05-14 Codex review P2 "Don't stamp remote deploys before
         // checking service failures"：/exec/deploy 仅单服务失败时发
@@ -4680,7 +4740,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
         if (!entry.errorMessage) entry.errorMessage = branchStateFlushFailureMessage(flushResult, '远端部署执行完成');
       }
       if (proxyHasError) {
-        failDeploymentRun(context.deploymentRunId, entry.errorMessage || '远端执行器部署失败', 'remote-finalize');
+        const denial = !remoteCompleted && remoteDenial;
+        failDeploymentRun(context.deploymentRunId, denial || entry.errorMessage || '远端执行器部署失败', 'remote-finalize');
+        if (denial) await stateService.flushDeploymentRun(owner.deploymentRunId);
       } else {
         advanceDeploymentRun(context.deploymentRunId, 'running', {
           phase: 'complete',
@@ -23589,8 +23651,17 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       const importSource = importNeedsInitializationSource
         ? await worktreeService.prepareDeploymentSource(entry.branch,entry.worktreePath,importTarget.afterFull,config.repoRoot) : undefined;
       const importStorageEntry = importSource ? {...entry,worktreePath:importSource.sourcePath,githubCommitSha:importSource.afterFull} : entry;
+      const measurement = artifactVerificationMonitorEnabled() ? new ArtifactVerificationAttempt() : undefined;
       const importAdmission = await containerService.inspectDeploymentArtifacts(importEffective,
-        importTarget.afterFull, () => {});
+        importTarget.afterFull, () => {}, { measurement });
+      if (importAdmission.state === 'waiting' && importAdmission.reason === 'access-denied') {
+        const failure = registryAccessFailure(measurement);
+        const message = `${failure.summary}。${failure.suggestedAction}`;
+        send('error', 'error', message);
+        sendSSE(res, 'error', { code: failure.code, message, failure });
+        res.end();
+        return;
+      }
       if (importAdmission.state !== 'ready') throw new Error('导入部署产物未通过完整核验，保留原服务与数据');
       const importedStorage = await containerService.preflightDeploymentStorage(importStorageEntry,
         importEffective.map(profile=>admittedArtifactProfile(profile,importAdmission)),

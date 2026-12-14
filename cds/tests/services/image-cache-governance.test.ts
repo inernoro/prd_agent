@@ -702,6 +702,23 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     expect(f.request({budgetBytes:6144,peakBytes:2048,nowMs:Date.now()+700_000}).pullBudget)
       .toMatchObject({reservedBytes:3072,availableBytes:2048,overdueCount:3,overdueReservedBytes:3072,headroom:'low'});
   });
+  it('records only a bounded credentials signal and settles the failed native pull', () => {
+    const f = fixture(), image = 'registry.example/test:old';
+    const pin = f.request({ action: 'prepare', image, nativePull: true, peakBytes: 1024 });
+    const marker = 'private-registry-detail';
+    f.values.pullError = `Error response from daemon: failed to resolve reference "${image}": pull access denied, repository does not exist or may require authorization: ${marker}: authorization failed: no basic auth credentials`;
+    f.save();
+    expect(f.request({ action: 'execute-pull', token: pin.token, image, pullTimeoutMs: 1_000 })).toEqual({
+      outcome: 'access-denied', recorded: true, signal: 'registry-no-credentials',
+    });
+    const proof = fs.readFileSync(path.join(f.root, 'catalog', 'pull-receipt-' + pin.token), 'utf8');
+    expect(proof).not.toContain(marker);
+    expect(JSON.parse(proof)).toMatchObject({ outcome: 'access-denied', diagnostic: { signals: [{ code: 'registry-no-credentials' }] } });
+    const { settled } = f.request({ action: 'settle-pulls', token: pin.token });
+    expect(settled).toMatchObject([{ outcome: 'access-denied', diagnostic: { signals: [{ code: 'registry-no-credentials' }] } }]);
+    expect(JSON.stringify(settled)).not.toContain(marker);
+    expect(f.request({}).pullReservations).toEqual([]);
+  });
   it('keeps a queryable safe diagnostic for an unknown native failure with arbitrary stderr', () => {
     const f=fixture(), image='registry.example/test:old';
     const pin=f.request({action:'prepare',image,nativePull:true,peakBytes:1024});

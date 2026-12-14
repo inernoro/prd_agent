@@ -1,4 +1,5 @@
 import type { BuildProfile, IShellExecutor } from '../types.js';
+import { DOCKER_NO_BASIC_AUTH_CREDENTIALS, DOCKER_REGISTRY_DENIED } from './image-cache-program.js';
 import type { WorktreeService } from './worktree.js';
 import { shellQuoteArg } from './secure-database-cli.js';
 import { configuredImageCacheGovernance, ImageCacheBudgetError, ImageCachePullSlotLimitError, type ObservedImageMetadata } from './image-cache-governance.js';
@@ -92,15 +93,20 @@ function readJson(value: string): any {
   try { return JSON.parse(value); } catch { return undefined; }
 }
 
-function pullFailureReason(stdout: string, stderr: string, image: string): ArtifactWaitReason {
+type PullFailure = { reason: ArtifactWaitReason; signal?: 'registry-no-credentials' };
+
+function classifyPullFailure(stdout: string, stderr: string, image: string): PullFailure {
+  if (DOCKER_NO_BASIC_AUTH_CREDENTIALS.test(stderr.trimEnd() || stdout.trimEnd())) {
+    return { reason: 'access-denied', signal: 'registry-no-credentials' };
+  }
   const output = `${stderr}\n${stdout}`;
   // registry 明确拒绝与明确不存在分开；网络、超时、daemon等错误不得猜成镜像缺失。
-  if (/unauthorized|authentication required|denied:|requested access.*denied|insufficient_scope/i.test(output)) return 'access-denied';
-  if (/manifest unknown|manifest not found|name unknown|not found: manifest/i.test(output)) return 'missing';
+  if (DOCKER_REGISTRY_DENIED.test(output)) return { reason: 'access-denied' };
+  if (/manifest unknown|manifest not found|name unknown|not found: manifest/i.test(output)) return { reason: 'missing' };
   // Docker29/containerd uses this exact resolution diagnostic. Only match
   // the requested reference twice; unrelated "not found" stays unknown.
-  if (output.trim().endsWith(`failed to resolve reference "${image}": ${image}: not found`)) return 'missing';
-  return 'verification-unavailable';
+  if (output.trim().endsWith(`failed to resolve reference "${image}": ${image}: not found`)) return { reason: 'missing' };
+  return { reason: 'verification-unavailable' };
 }
 
 /** 全部必需预构建角色检查通过才返回ready，共用引用只拉取和核验一次。 */
@@ -189,7 +195,7 @@ export async function inspectDeploymentArtifacts(
       }
     }
   }
-  type Inspection = { reason: ArtifactWaitReason; absent?: boolean } | { image: string; revision: string; platform: string };
+  type Inspection = (PullFailure & { absent?: boolean }) | { image: string; revision: string; platform: string };
   const inspections = new Map<string, Promise<Inspection>>();
   const inspect = (image: string, needsPull: boolean, exactTarget = false, allowPendingFallback = false): Promise<Inspection> => {
     const key = JSON.stringify([image, needsPull, exactTarget, allowPendingFallback]);
@@ -229,7 +235,7 @@ export async function inspectDeploymentArtifacts(
           return { reason: error instanceof ImageCacheBudgetError ? 'cache-budget' : 'verification-unavailable' };
         }
       }
-      let failure: ArtifactWaitReason | undefined;
+      let failure: PullFailure | undefined;
       if (needsPull && cache && !confirmedImage) {
         if (!pin) return { reason: 'verification-unavailable' };
         const token = pin.token;
@@ -249,7 +255,11 @@ export async function inspectDeploymentArtifacts(
             measurement?.succeedPull();
             confirmedImage = receipt.freshImage;
           } else if (receipt?.outcome === 'missing' || receipt?.outcome === 'access-denied') {
-            failure = receipt.outcome;
+            failure = { reason: receipt.outcome };
+            const signals = receipt.diagnostic?.signals;
+            if (receipt.outcome === 'access-denied' && Array.isArray(signals) && signals.some(signal => signal?.code === 'registry-no-credentials')) {
+              failure.signal = 'registry-no-credentials';
+            }
           } else {
             measurement?.signal(receipt?.outcome === 'never-started' ? 'pull-never-started' : 'pull-result-unknown');
             assertCurrent(); return { reason: budgetChanged ? 'cache-budget' : 'verification-unavailable' };
@@ -260,8 +270,10 @@ export async function inspectDeploymentArtifacts(
           if (pull.outcome === 'success') measurement?.succeedPull();
           const settlements = await time('receipt', () => cache.settlePulls(token)).catch(() => []);
           const settled = settlements.find(row => row.outcome === 'success');
-          if (pull.outcome !== 'success') failure = pull.outcome;
-          else if (!settled) {
+          if (pull.outcome !== 'success') {
+            failure = { reason: pull.outcome };
+            if (pull.outcome === 'access-denied' && pull.signal === 'registry-no-credentials') failure.signal = pull.signal;
+          } else if (!settled) {
             measurement?.signal('receipt-unconfirmed');
             assertCurrent();return { reason: 'verification-unavailable' };
           } else confirmedImage = settled.freshImage;
@@ -272,12 +284,12 @@ export async function inspectDeploymentArtifacts(
         measurement?.requestPull();
         const pull = await time('pull', () => startCommand(`docker pull ${shellQuoteArg(image)}`, 90_000, 'operation')).catch(() => undefined);
         if (!pull) { assertCurrent();return { reason: 'verification-unavailable' }; }
-        if (pull.exitCode) failure = pullFailureReason(pull.stdout, pull.stderr, image);
+        if (pull.exitCode) failure = classifyPullFailure(pull.stdout, pull.stderr, image);
         else measurement?.succeedPull();
       }
       try { checkInspection(); }
       catch { assertCurrent(); return { reason: 'verification-unavailable' }; }
-      if (failure) return { reason: failure };
+      if (failure) return failure;
       let metadata = confirmedImage;
       if (!metadata) {
         const inspection = await time('inspect', () => exec(`docker image inspect ${shellQuoteArg(image)}`)).catch(() => undefined);
@@ -340,7 +352,12 @@ export async function inspectDeploymentArtifacts(
         const result = await inspect(selectedImage, index > 0 || !profile.localArtifact, exactTarget, index > 0);
         assertCurrent();
         if ('reason' in result) {
-          if (result.reason !== 'missing') return waiting(result.reason, [profile.id]);
+          // An optional alias cannot establish why the required primary is unavailable.
+          if (index > 0 && result.reason === 'access-denied') continue;
+          if (result.reason !== 'missing') {
+            if (result.signal) measurement?.signal(result.signal);
+            return waiting(result.reason, [profile.id]);
+          }
           if (!index) allowFallback = true;
           continue;
         }

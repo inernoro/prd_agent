@@ -1,6 +1,8 @@
 import type { DeploymentFailure, DeploymentRun, DeploymentVersion } from '../types.js';
 import type { DeploymentRunService } from './deployment-run.js';
 import type { DeploymentVersionService } from './deployment-version.js';
+import type { DeploymentPath } from '../shared/deployment-path.js';
+import { deploymentPath } from './deployment-path.js';
 import { redactBodyText } from './http-log-store.js';
 
 export interface DeploymentExplanationFacts {
@@ -37,6 +39,7 @@ export interface DeploymentDiagnosis {
   runId: string;
   status: DeploymentRun['status'];
   headline: string;
+  path?: DeploymentPath;
   failure?: DeploymentFailure;
   facts: DeploymentExplanationFacts;
   actions: string[];
@@ -62,7 +65,8 @@ export class DeploymentDiagnosisService {
     const run = this.runService.get(runId);
     if (!run) throw new Error(`DeploymentRun not found: ${runId}`);
     const facts = this.getFacts(runId);
-    const failure = run.failure;
+    const failure = facts.run.failure;
+    const path = deploymentPath(run);
     const actions = failure
       ? [failure.suggestedAction || '查看证据后修复首个失败点', ...(failure.retryable ? ['修复前置条件后可直接重试本次部署'] : [])]
       : run.status === 'running'
@@ -72,14 +76,16 @@ export class DeploymentDiagnosisService {
     return {
       runId,
       status: run.status,
+      path,
       headline: failure
-        ? `${ownerLabel(failure.owner)}问题: ${failure.summary}`
+        ? (path?.title || failure.summary)
         : run.status === 'running'
           ? '部署成功，运行态与版本事实一致'
           : `部署仍在 ${run.phase} 阶段`,
       failure,
       facts,
-      actions,
+      actions: path && (failure?.code.startsWith('registry.') || run.phase === 'artifact-wait-ended')
+        ? path.actions : actions,
       evidenceRefs: [...new Set(evidenceRefs)].slice(0, 20),
       ai: { status: this.provider ? 'ready' : 'disabled' },
     };
@@ -115,7 +121,7 @@ export class GatewayDeploymentExplanationProvider implements DeploymentExplanati
           messages: [
             {
               role: 'system',
-              content: '你是 CDS 部署解释器。只解释输入的结构化事实，不推翻状态，不补造日志。输出 JSON: summary, actions, cautions。',
+              content: '你是 CDS 部署解释器。只解释输入的结构化事实，不推翻状态，不补造日志。区分中断位置、已知原因和处理方，超时或 owner 字段不能单独证明责任归属。证据不足写待确认。输出 JSON: summary, actions, cautions。',
             },
             { role: 'user', content: JSON.stringify(facts) },
           ],
@@ -158,6 +164,7 @@ function toFacts(run: DeploymentRun, version?: DeploymentVersion): DeploymentExp
       failure: run.failure ? {
         ...run.failure,
         summary: redactBodyText(run.failure.summary),
+        suggestedAction: run.failure.suggestedAction ? redactBodyText(run.failure.suggestedAction) : undefined,
       } : undefined,
     },
     version: version ? {
@@ -178,8 +185,4 @@ function toFacts(run: DeploymentRun, version?: DeploymentVersion): DeploymentExp
       evidenceRefs: event.evidenceRefs || [],
     })),
   };
-}
-
-function ownerLabel(owner: DeploymentFailure['owner']): string {
-  return ({ code: '代码侧', config: '配置侧', cds: 'CDS 侧', external: '外部依赖侧', unknown: '未归类' })[owner];
 }
