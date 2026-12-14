@@ -16,6 +16,13 @@
    "tag": "design/DSN-245322C6/v2",
    "committedAt": "2026-12-14T21:42:42+08:00",
    "subject": "feat(design): 升级 DSN-245322C6 V2 绑定 FW-CDS-UI V5 并 1:1 还原获准 Demo 视觉"
+  },
+  {
+   "version": 3,
+   "commit": "400d5d112d5d8f29d64e950a54883c10e1639122",
+   "tag": "design/DSN-245322C6/v3",
+   "committedAt": "2026-12-15T01:15:04+08:00",
+   "subject": "feat(design): 发布 DSN-245322C6 V3 国际接轨终态完整版（真多格式导出、便签连线、投票拍板、免登录签名分享与 MCP）"
   }
  ]
 }
