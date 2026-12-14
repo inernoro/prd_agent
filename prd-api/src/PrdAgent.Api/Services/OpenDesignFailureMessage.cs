@@ -173,6 +173,15 @@ internal static class OpenDesignFailureMessage
     /// 构造交给用户的那条异常：Message 是人话，远端原文放进 InnerException。
     /// 有远端原因的抛点一律走这里，不再自己 new InvalidOperationException(Describe(...))。
     /// </summary>
+    internal const string NoRouteCode = "design_model_route_unavailable";
+    internal const string NoRouteMessage = "当前生成模型没有可用的上游服务。请联系管理员检查模型线路，恢复后可用原稿重试。";
+
+    // 远端执行器有时仅转交网关的诊断文本。单独的 404 或 502 不能证明线路耗尽。
+    private static bool NoRoute(string? code, string? diagnostic) =>
+        code is NoRouteCode or "offering_unresolvable" or "model_pool_all_unavailable"
+        || ((code is null or "open_design_run_failed" or "open_design_execution_failed")
+            && diagnostic?.Contains("逻辑模型没有可用上游 Offering", StringComparison.OrdinalIgnoreCase) == true);
+
     internal static InvalidOperationException Failure(
         OpenDesignFailureStage stage,
         string? remoteReason,
@@ -181,6 +190,7 @@ internal static class OpenDesignFailureMessage
         bool codeFilm = false)
     {
         var diagnostic = string.IsNullOrWhiteSpace(remoteReason) ? null : remoteReason.Trim();
+        if (NoRoute(remoteCode, diagnostic)) remoteCode = NoRouteCode;
         var structuredDiagnostic = diagnostic != null
                                    || !string.IsNullOrWhiteSpace(remoteCode)
                                    || details != null
@@ -197,6 +207,7 @@ internal static class OpenDesignFailureMessage
     internal static string Describe(OpenDesignFailureStage stage, string? remoteReason, string? remoteCode = null, bool codeFilm = false)
     {
         var failure = codeFilm ? "视频生成失败" : "网页生成失败";
+        if (NoRoute(remoteCode, remoteReason)) return failure + "。" + NoRouteMessage;
         if (!HasReason(remoteReason))
             return $"{failure}：{stage.Happened}，而且远端没有回传原因。下一步：{OpenDesignFailureStage.NextStepWithoutReason}。";
 

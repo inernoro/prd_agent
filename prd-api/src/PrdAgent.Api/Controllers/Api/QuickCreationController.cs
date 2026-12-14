@@ -24,9 +24,57 @@ namespace PrdAgent.Api.Controllers.Api;
 public sealed partial class DesignArtifactsController
 {
     internal static string? DescribeQuickCreationFailure(string? code)
-        => code == "task_request_invalid"
-            ? "平台提交的任务未通过执行服务校验，生成还没开始。请联系管理员核对生成设置，处理后可用原稿重试。"
-            : GatewayBillingFailure.FromCode(code)?.UserMessage;
+        => code switch
+        {
+            "task_request_invalid" => "平台提交的任务未通过执行服务校验，生成还没开始。请联系管理员核对生成设置，处理后可用原稿重试。",
+            OpenDesignFailureMessage.NoRouteCode => OpenDesignFailureMessage.NoRouteMessage,
+            "open_design_run_failed" => "生成服务在执行中报错，未返回具体原因。请将任务链接交给管理员排查，处理后可用原稿重试。",
+            _ => GatewayBillingFailure.FromCode(code)?.UserMessage,
+        };
+
+    // 执行器最后一次重试可能只收到熔断后的“无线路”。只查同一用户、任务和用途的最后一次
+    // 物理调用。成功记录、普通模型输出和非结构化报错都不能证明欠费。
+    internal static string? NativeBillingCode(string? status, int? httpStatus, string? audit)
+    {
+        if (status != "failed" || string.IsNullOrWhiteSpace(audit)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(audit);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("_gateway_audit", out var tag)
+                || !tag.ValueEquals("native-responses-terminal-usage")
+                || !doc.RootElement.TryGetProperty("error", out var error)
+                || error.ValueKind != JsonValueKind.Object) return null;
+            return GatewayBillingFailure.Classify(httpStatus, audit)?.Code;
+        }
+        catch (JsonException) { return null; }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private async Task<string?> LastDesignBillingCodeAsync(DesignArtifactRun run, CancellationToken ct)
+    {
+        if (run.Status != RunStatuses.Error || (run.RuntimeFailure?.Code ?? run.LifecycleFailureCode)
+            is not (OpenDesignFailureMessage.NoRouteCode or "open_design_run_failed")) return null;
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(2));
+            var caller = DesignArtifactGatewayGrantService.CallerFor(run);
+            var row = await _gatewayDb.LlmRequestLogs
+                .Find(x => x.RunId == run.Id && x.UserId == run.UserId && x.AppCallerCode == caller
+                    && x.SourceSystem == "map" && x.Model != "")
+                .SortByDescending(x => x.StartedAt)
+                .Project(x => new { x.Status, x.StatusCode, x.AnswerText })
+                .FirstOrDefaultAsync(deadline.Token);
+            return NativeBillingCode(row?.Status, row?.StatusCode, row?.AnswerText);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is MongoException or TimeoutException or OperationCanceledException)
+        {
+            _logger?.LogWarning("生成失败原因暂不可读 run={RunId}", run.Id);
+            return null;
+        }
+    }
 
     [HttpGet("/api/quick-creation/preferences")]
     public async Task<IActionResult> GetQuickCreationPreferences(CancellationToken ct) =>
@@ -102,7 +150,16 @@ public sealed partial class DesignArtifactsController
         ?? QuickCreationAcceptanceBranch();
 
     private string QuickCreationModel() =>
-        _configuration["DesignRuntime:QuickCreation:Model"]?.Trim() is { Length: > 0 } model ? model : "gpt-6.2-sol";
+        DesignArtifactModelSelection.CurrentDesignModel(_configuration["DesignRuntime:QuickCreation:Model"]?.Trim()) is { Length: > 0 } model
+            ? model : DesignArtifactModelSelection.QuickCreationDefaultModel;
+
+    internal static DesignArtifactLlmRequestPolicy? PolicyForNewAttempt(DesignArtifactLlmRequestPolicy? source)
+    {
+        if (source?.Model is not { } original || DesignArtifactModelSelection.CurrentDesignModel(original) == original) return source;
+        if (source.ModelPoolId != null || source.PinnedModelId != null || source.PinnedPlatformId != null)
+            throw new DesignArtifactModelUnavailableException();
+        return source.WithModel(DesignArtifactModelSelection.QuickCreationDefaultModel);
+    }
 
     private bool QuickCreationEnabled() => _configuration.GetValue<bool>("DesignRuntime:QuickCreation:Enabled")
         || QuickCreationAcceptanceBranch();
@@ -1223,10 +1280,13 @@ public sealed partial class DesignArtifactsController
         var incompleteScene = timedOut ? null : checkpoint?.IncompleteScene;
         var hostedSiteId = run.QuickCreationPublishedSiteId
             ?? (status == "done" && run.ArtifactType == DesignArtifactTypes.WebPage ? run.ArtifactSiteId : null);
-        var failureCode = run.RuntimeFailure?.Code;
+        var failureCode = run.RuntimeFailure?.Code ?? run.LifecycleFailureCode;
+        if (includePrivate && status == "failed")
+            failureCode = await LastDesignBillingCodeAsync(run, ct) ?? failureCode;
         var classifiedFailure = DescribeQuickCreationFailure(failureCode);
         object? failure = status == "failed" ? new
         {
+            code = classifiedFailure == null ? null : failureCode,
             stageKey = incompleteScene.HasValue ? "scene" : run.PhaseCode,
             unitIndex = incompleteScene,
             completedScenes = checkpoint?.CompletedScenes,

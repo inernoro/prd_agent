@@ -1,11 +1,14 @@
 // 本地单项目试点。只在已信任的 Git 仓库根目录运行，不执行候选代码。
 // prepare <需求> <允许修改的文件...> → 保留回执，仅向编辑者提供 edit 目录。
+// od-import <目录> <原回执摘要> → 在本机隔离的 OpenDesign 检查导入，不启动模型。
+// opendesign <目录> <原回执摘要> → 启动一次改码并通过 verify 后输出补丁，回执目录见 stderr。
+// 仅向可信隔离实例配置 OD_BASE_URL、OD_API_TOKEN，TMPDIR 必须位于允许导入的临时区。
 // review <目录> <原回执摘要> > feature.patch → 人工审阅后在原分支 git apply。
 // verify <目录> <原回执摘要> > feature.patch → 在基线快照中通过 tsc 后才输出同一份补丁。
 // 这是限定输入输出的本地工具，进程与网络隔离仍由调用方负责。
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -91,12 +94,35 @@ function verifyTypes(temp, base, patch) {
   check(result.status === 0, result.error?.message || '候选代码未通过类型检查，未修改项目文件');
 }
 
-function review(dir, receipt, verify) {
+function readRequest(dir, receipt) {
   const raw = readFileSync(join(dir, 'request.json'));
   check(digest(raw) === receipt, '需求或修改范围已变化，请重新准备');
-  const { base, paths } = JSON.parse(raw);
+  const { base, paths, request } = JSON.parse(raw);
   check(base === head(), '项目版本已变化，请重新准备');
   validate(paths);
+  return { raw, base, paths, request };
+}
+
+async function withOpenDesign(source, receipt, importOnly) {
+  const { raw, base, paths, request } = readRequest(source, receipt);
+  const { editWithOpenDesign } = await import('./project-opendesign.mjs');
+  const attempt = join(source, 'opendesign-attempt.json');
+  check(importOnly || !existsSync(attempt), '本次需求已提交，请核对原回执，不要重复启动');
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'map-od-'));
+  console.error('OpenDesign 回执目录 ' + dir);
+  // 始终从 Git 重新导出白名单，不向守护进程提供原仓库、未审阅的 edit 内容或依赖。
+  checkout(join(dir, 'edit'), base, paths);
+  put(dir, 'request.json', raw);
+  const result = await editWithOpenDesign({
+    dir, base, paths, request, importOnly,
+    beforeSubmit: () => put(source, 'opendesign-attempt.json', JSON.stringify({ dir, base })),
+  });
+  if (importOnly) console.log(JSON.stringify({ ...result, dir, base, receipt }));
+  else review(dir, receipt, true);
+}
+
+function review(dir, receipt, verify) {
+  const { base, paths } = readRequest(dir, receipt);
   const temp = mkdtempSync(join(tmpdir(), 'map-review-'));
   try {
     checkout(join(temp, 'a'), base, paths);
@@ -134,9 +160,11 @@ try {
       rmSync(dir, { recursive: true, force: true });
       throw error;
     }
+  } else if ((command === 'opendesign' || command === 'od-import') && arg && paths.length === 1) {
+    await withOpenDesign(resolve(arg), paths[0], command === 'od-import');
   } else if ((command === 'review' || command === 'verify') && arg && paths.length === 1) {
     review(resolve(arg), paths[0], command === 'verify');
-  } else throw new Error('用法见脚本顶部的 prepare、review 和 verify 说明');
+  } else throw new Error('用法见脚本顶部说明');
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

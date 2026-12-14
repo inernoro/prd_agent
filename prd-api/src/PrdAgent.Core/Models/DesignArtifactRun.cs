@@ -15,6 +15,13 @@ public sealed class DesignArtifactLlmRequestPolicy
     /// <summary>仅显式 omit 省略执行器输出 Token 上限；null 保留既有请求，不与 strict 隐式联动。</summary>
     public string? OutputTokenMode { get; set; }
     public bool RequireDeclaredParameters { get; set; }
+
+    public DesignArtifactLlmRequestPolicy WithModel(string model)
+    {
+        var copy = (DesignArtifactLlmRequestPolicy)MemberwiseClone();
+        copy.Model = model;
+        return copy;
+    }
 }
 
 /// <summary>

@@ -716,6 +716,27 @@ public class GatewayKeyGateContractTests
         finally { await app.StopAsync(); }
     }
 
+    [Fact]
+    public async Task NativeResponses_ReportsCreditExhaustionFromFailedTerminal()
+    {
+        var handler = new NativeResponsesHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"status":"failed","error":{"type":"insufficient_quota","code":"credit_balance_exhausted","message":"private diagnostic"}}""", System.Text.Encoding.UTF8, "application/json"),
+        }));
+        await using var app = BuildHostWithGateway(NativeResponsesGateway(NativeResponsesResolver(), handler));
+        await app.StartAsync();
+        try
+        {
+            using var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(
+                NativeResponsesRequest(JsonNode.Parse("{\"model\":\"native-model\",\"store\":false,\"input\":\"hello\"}")!.AsObject(), "native-truncated"));
+            response.StatusCode.ShouldBe(HttpStatusCode.BadGateway);
+            var text = await response.Content.ReadAsStringAsync();
+            text.ShouldContain("LLM_INSUFFICIENT_BALANCE");
+            text.ShouldNotContain("private diagnostic");
+        }
+        finally { await app.StopAsync(); }
+    }
+
     // Codex P1（2026-09-15）：上游 200 但没走到终态时，以前是先把 body 转发出去再判定失败，
     // Response.HasStarted 已为真 → 合成的 502 被吞掉，调用方读到一次干净的 200 加残缺输出，
     // 只有内部账目知道它失败了（判据与接线纪律 形状 10：静默降级）。

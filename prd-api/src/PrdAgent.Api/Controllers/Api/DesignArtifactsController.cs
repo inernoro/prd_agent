@@ -38,6 +38,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         "open_design_execution_failed",
         "open_design_not_ready",
         "open_design_run_failed",
+        OpenDesignFailureMessage.NoRouteCode,
         "open_design_run_cancelled",
         "open_design_run_timeout",
         "workspace_commit_invalid_response",
@@ -372,10 +373,10 @@ public sealed partial class DesignArtifactsController : ControllerBase
             var configuredModel = filmComparison switch
             {
                 "legacy-high" => "gpt-5.6-sol",
-                not null => "gpt-6.2-sol",
+                not null => DesignArtifactModelSelection.QuickCreationDefaultModel,
                 _ => quickCreation == null ? null : QuickCreationModel(),
             };
-            requestPolicy = resumeFilm?.LlmRequestPolicy ?? await DesignArtifactModelSelection.CaptureForWebPageAsync(_configuration,
+            requestPolicy = PolicyForNewAttempt(resumeFilm?.LlmRequestPolicy) ?? await DesignArtifactModelSelection.CaptureForWebPageAsync(_configuration,
                 _modelResolver, request.ModelOptionId, DesignArtifactOperations.Generate, CancellationToken.None,
                 configuredDefault: configuredModel);
             var filmReasoningEffort = filmComparison switch
@@ -654,7 +655,15 @@ public sealed partial class DesignArtifactsController : ControllerBase
         }
 
         var now = DateTime.UtcNow;
-        var restarted = CloneForRestart(source, capability, deterministicId, keyHash, now);
+        DesignArtifactRun restarted;
+        try
+        {
+            restarted = CloneForRestart(source, capability, deterministicId, keyHash, now);
+        }
+        catch (DesignArtifactModelUnavailableException ex)
+        {
+            return Conflict(ApiResponse<object>.Fail(DesignArtifactModelUnavailableException.Code, ex.Message));
+        }
         WebPageDesignArtifactLifecycleAdapter.InitializeNewRun(restarted, capability, currentHtml);
         try
         {
@@ -712,7 +721,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             x => x.Id == runId && x.UserId == this.GetRequiredUserId(), CancellationToken.None);
         return run == null
             ? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "设计任务不存在"))
-            : Ok(ApiResponse<object>.Ok(ToDto(run)));
+            : Ok(ApiResponse<object>.Ok(ToDetailDto(run, await LastDesignBillingCodeAsync(run, HttpContext.RequestAborted))));
     }
 
     private static bool LegacyCodeFilmEnabled() =>
@@ -1330,7 +1339,9 @@ public sealed partial class DesignArtifactsController : ControllerBase
         }
     }
 
-    private static object ToDto(DesignArtifactRun run) => new
+    private static object ToDto(DesignArtifactRun run) => ToDetailDto(run, null);
+
+    private static object ToDetailDto(DesignArtifactRun run, string? billingCode) => new
     {
         runId = run.Id,
         run.Status,
@@ -1404,8 +1415,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         run.DestinationApplyError,
         run.LinkedRunId,
         run.RestartedFromRunId,
-        run.Error,
-        failureCode = run.LifecycleFailureCode,
+        error = DescribeQuickCreationFailure(billingCode) ?? run.Error,
+        failureCode = billingCode ?? run.LifecycleFailureCode,
         retryInstruction = IsRestartableWebGenerationFailure(run) ? EmergenceHandoff.Visible(run.Instruction) : null,
         run.EmergenceWorkId,
         runtimeFailure = ToRuntimeFailureDto(run.RuntimeFailure),
@@ -1483,7 +1494,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         EmergenceWorkId = source.EmergenceWorkId,
         RestartedFromRunId = source.Id,
         RestartIdempotencyKeyHash = keyHash,
-        LlmRequestPolicy = source.LlmRequestPolicy,
+        LlmRequestPolicy = PolicyForNewAttempt(source.LlmRequestPolicy),
         KnowledgeReferences = source.KnowledgeReferences,
         KnowledgeOriginals = source.KnowledgeOriginals,
         DesignDirection = source.DesignDirection,

@@ -172,6 +172,13 @@ public partial class LlmGateway
             else observer.Complete();
             auditBody = observer.AuditBody;
             var successful = response.IsSuccessStatusCode && observer.Completed && wantsStream == isStream;
+            // 原生流可能以 HTTP 200 开始，再用 response.failed 报余额耗尽。
+            // 保留原始审计和传输状态，不能把不完整流或普通 502 推断成额度问题。
+            var billing = successful ? null : GatewayBillingFailure.Classify(status, auditBody);
+            if (billing != null)
+                await GatewayQuotaAlertPolicy.NotifyIfNeededAsync(_failoverNotifier, billing.Code,
+                    billing.UserMessage, resolution.ActualPlatformName ?? resolution.ActualPlatformId,
+                    resolution.ActualModel, _logger);
             var usage = ToGatewayTokenUsage(RawGatewayUsageParser.Parse(auditBody));
             // 缓冲路径只在校验通过后交付；不通过就一个字节都不发，让调用方发结构化错误。
             if (buffered != null && successful)
@@ -183,8 +190,8 @@ public partial class LlmGateway
             {
                 Success = successful,
                 StatusCode = successful ? status : response.IsSuccessStatusCode ? 502 : status,
-                ErrorCode = successful ? null : response.IsSuccessStatusCode ? "NATIVE_RESPONSES_OUTCOME_UNKNOWN" : "NATIVE_RESPONSES_UPSTREAM_FAILED",
-                ErrorMessage = successful ? null : "上游未返回完整成功结果，请检查本次任务记录",
+                ErrorCode = successful ? null : billing?.Code ?? (response.IsSuccessStatusCode ? "NATIVE_RESPONSES_OUTCOME_UNKNOWN" : "NATIVE_RESPONSES_UPSTREAM_FAILED"),
+                ErrorMessage = successful ? null : billing?.UserMessage ?? "上游未返回完整成功结果，请检查本次任务记录",
                 Resolution = resolution,
                 TokenUsage = usage,
                 LogId = logId,

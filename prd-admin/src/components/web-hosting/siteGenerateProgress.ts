@@ -1,3 +1,4 @@
+import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import type { SseEvent } from '@/lib/sse';
 import type { DesignArtifactRunSummary, DesignTimingStats } from '@/services/real/webPages';
 
@@ -58,6 +59,13 @@ export function runtimeFailureRecoveryMessage(
   operation: 'generate' | 'edit',
 ): string {
   const failure = run.runtimeFailure;
+  const reason = [run.failureCode, failure?.code].find(code => code && (
+    code === 'design_model_route_unavailable' || BILLING_CODES.has(code)
+  ));
+  if (reason) {
+    const message = generationFailureMessage(reason);
+    return operation === 'edit' ? message + '已保留最后一版预览，线上页面没有变化。' : message;
+  }
   if (failure?.code === 'design_browser_quality_rejected') {
     const problems: string[] = [];
     if (failure.issueCodes.includes('mobile_navigation_unusable')) problems.push('移动端导航还不能可靠操作');
@@ -76,7 +84,10 @@ export function runtimeFailureRecoveryMessage(
   return run.error?.trim() || '页面修改未完成，请重新发起';
 }
 
+const BILLING_CODES = new Set(['LLM_ACCOUNT_OVERDUE', 'LLM_INSUFFICIENT_BALANCE', 'LLM_QUOTA_EXCEEDED', 'LLM_PAYMENT_REQUIRED']);
+
 const GENERATION_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
+  design_model_route_unavailable: '当前生成模型没有可用的上游服务。请联系管理员检查模型线路，恢复后可用原稿重试。',
   design_artifact_interrupted: '设计服务重启中断了生成。可以用原资料和要求重试。',
   open_design_run_timeout: '设计服务在规定时间内没有交出网页。可以减少资料或缩小要求后再生成。',
   open_design_run_cancelled: '设计服务在交出网页前停止了。可以稍后重试。',
@@ -89,7 +100,7 @@ const GENERATION_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   design_output_too_large: '生成的网页文件超出大小限制。可以减少资料或缩小要求后再生成。',
   workspace_commit_invalid_response: '设计结果未能保存到网页托管。请稍后重试。',
   RUNTIME_NOT_READY: '设计服务暂时不可用，请稍后重试。',
-  DESIGN_MODEL_UNAVAILABLE: '所选模型目前无法生成网页，请重新选择模型后发送。',
+  DESIGN_MODEL_UNAVAILABLE: '当前模型暂时无法生成网页。请改选可用模型，或联系管理员检查模型线路和访问权限。',
   REFERENCE_STYLE_UNAVAILABLE: '暂时无法读取网页样式。请稍后重试或选择另一种风格。',
   REFERENCE_SITE_STYLE_UNAVAILABLE: '无法提取这张网页的样式。请在「参考网页」里换一张你创建的 HTML 网页。',
   PERMISSION_DENIED: '当前账号没有权限使用这份资料或目标空间，请检查权限后再试。',
@@ -100,6 +111,9 @@ const GENERATION_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
 };
 
 export function generationFailureMessage(code?: string | null, phaseCode?: string | null): string {
+  if (code && BILLING_CODES.has(code)) return toUserReadableErrorMessage({ code }, {
+    fallbackMessage: '上游 AI 服务无法完成请求', recoveryMessage: '请联系管理员检查上游账户后重试。',
+  });
   if (phaseCode === 'interrupted') return GENERATION_FAILURE_MESSAGES.design_artifact_interrupted;
   if (code === 'open_design_execution_failed' && phaseCode === 'collecting-artifact')
     return '设计服务在整理页面产物时出错，未能交付完整网页。可以稍后重试。';

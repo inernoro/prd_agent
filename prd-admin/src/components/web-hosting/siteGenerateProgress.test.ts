@@ -176,6 +176,15 @@ describe('浏览器质量失败的用户恢复文案', () => {
     },
   };
 
+  it('keeps upstream billing and route errors distinct even after a generic runtime failure', () => {
+    const failed = run({ status: 'Error', failureCode: 'LLM_INSUFFICIENT_BALANCE',
+      runtimeFailure: { ...runtimeFailure, code: 'open_design_run_failed' } });
+    expect(runtimeFailureRecoveryMessage(failed, 'generate')).toContain('账户余额不足');
+    expect(runtimeFailureRecoveryMessage(failed, 'edit')).toContain('账户余额不足');
+    expect(runtimeFailureRecoveryMessage(run({ failureCode: 'design_model_route_unavailable' }), 'generate'))
+      .toContain('没有可用的上游服务');
+  });
+
   it('shows stable recovery categories without leaking raw diagnostics', () => {
     const message = runtimeFailureRecoveryMessage(run({
       status: 'Error',

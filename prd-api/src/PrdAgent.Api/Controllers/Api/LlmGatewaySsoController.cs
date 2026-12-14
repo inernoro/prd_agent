@@ -7,6 +7,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Authentication;
+using PrdAgent.Api.Services;
 using PrdAgent.Api.Models.Responses;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
@@ -57,6 +58,11 @@ public sealed class LlmGatewaySsoController : ControllerBase
                 ApiResponse<object>.Fail(
                     "SYNTHETIC_SESSION_FEDERATION_FORBIDDEN",
                     "合成测试会话不能进入外部控制台，请使用真人管理员会话登录"));
+        }
+        if (CdsSsoSessions.IsDelegated(User.FindFirst("sessionKey")?.Value))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden,
+                ApiResponse<object>.Fail("MAP_SSO_DELEGATED_SESSION", "从 CDS 一键登录的会话不能跳转到模型网关。请在隐私窗口用账号直接登录 MAP，再从头像菜单打开模型网关。"));
         }
         if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User))
         {
