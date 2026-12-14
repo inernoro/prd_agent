@@ -43,10 +43,12 @@ import { resolveActorFromRequest } from '../services/actor-resolver.js';
 import { WorktreeService, deploymentNeedsSourceCheckout, hasDeploymentSource, type DeploymentSourceRecoveryPolicy } from '../services/worktree.js';
 import { proveNoRepositoryInitialization } from '../services/deployment-source-tree-proof.js';
 import { worktreePathActivity, WorktreeClaimHeldError } from '../services/worktree-path-activity.js';
+import { DeployModeImageError, normalizeDeployModeImages } from '../services/deploy-mode-image.js';
 import { captureDeploymentInput, deploymentInputBranch, type DeploymentInputSnapshot } from '../services/deployment-input.js';
 import { appendEnvironmentAudit, freezeEnvironmentAudit } from '../services/environment-audit.js';
 import { admittedArtifactProfile, artifactInspectionContext, verifyArtifactAdmission, type ArtifactAdmission } from '../services/artifact-admission.js';
 import { ArtifactVerificationAttempt, artifactVerificationMonitorEnabled } from '../services/artifact-verification-probe.js';
+import { ARTIFACT_VERIFICATION_SIGNALS, ARTIFACT_VERIFICATION_SOURCE, ARTIFACT_WAIT_REASONS } from '../shared/artifact-verification-metrics.js';
 import { resolveArtifactCommitIdentity } from '../services/artifact-commit-identity.js';
 import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck } from '../services/artifact-admission-wait.js';
 import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
@@ -3463,6 +3465,43 @@ export function createBranchRouter(deps: RouterDeps): Router {
     for (const pending of ready) dispatchPendingWebhookDeploy(pending);
   });
 
+  // 一次性条件无法重放，拒绝时没有 run 可写。只返回固定原因与本次受理方能确认的进度。
+  function rejectedArtifactPreflight(req: Request, entry: BranchEntry, operationId: string, result: ArtifactAdmission,
+    required: BuildProfile[], measurement: ArtifactVerificationAttempt | undefined, startedAt: number) {
+    const reason = result.reason && ARTIFACT_WAIT_REASONS.includes(result.reason) ? result.reason : 'verification-unavailable';
+    const hints = {
+      'revision-mismatch': '镜像的提交标识缺失或不匹配，请核对部署模式的镜像配置与目标提交',
+      'platform-mismatch': '镜像平台与执行器不匹配，请核对系统和架构',
+      'target-unresolved': '目标提交尚未确认，请核对完整提交号',
+      'image-unresolved': '镜像引用尚未确认，请核对部署模式的镜像模板',
+      'cache-budget': '宿主镜像预算不足，请检查镜像占用和预留',
+      'verification-unavailable': '执行器未完成镜像核验，请核对镜像拉取和回执状态',
+      'access-denied': '镜像仓库拒绝拉取，请核对访问权限',
+      missing: '未找到所需镜像，请核对镜像名称、标签和发布结果',
+    };
+    const ids = new Set(required.map(profile => profile.id));
+    const profileId = Array.isArray(result.profileIds) ? result.profileIds.find(id =>
+      ids.has(id) && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(id)) : undefined;
+    const verifiedProfiles = new Set((Array.isArray(result.artifacts) ? result.artifacts : [])
+      .flatMap(item => Array.isArray(item?.profileIds) ? item.profileIds : []).filter(id => ids.has(id))).size;
+    const code = 'deployment.artifact_preflight_rejected';
+    const artifactCheck = { reason, profileId, verifiedProfiles, requiredProfiles: ids.size };
+    const message = `部署未受理，未排队。已核验 ${verifiedProfiles}/${ids.size}。${profileId ? `服务 ${profileId} ` : ''}${hints[reason]}。`;
+    if (measurement) {
+      try {
+        const requestId = (req as Request & { cdsRequestId?: string }).cdsRequestId;
+        serverEventLogStore?.record({ category: 'system', severity: 'warn', source: ARTIFACT_VERIFICATION_SOURCE,
+          action: 'artifact-verification.preflight-rejected', status: 'rejected', message, operationId,
+          requestId: typeof requestId === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(requestId) ? requestId : undefined,
+          projectId: entry.projectId || 'default', branchId: entry.id, profileId,
+          commitSha: /^[a-f0-9]{40}$/.test(result.targetCommitSha) ? result.targetCommitSha : undefined,
+          details: { code, ...artifactCheck, executionMs: Math.round(performance.now() - startedAt),
+            signals: ARTIFACT_VERIFICATION_SIGNALS.filter(signal => measurement.hasSignal(signal)) } });
+      } catch { /* 诊断写入不改变准入结果。 */ }
+    }
+    return { code, artifactCheck, message };
+  }
+
   async function admitBranchDeployment(
     req: Request, res: Response, entry: BranchEntry, input: Parameters<typeof beginBranchOperation>[3],
     runInput: Omit<BeginDeploymentRunInput, 'projectId' | 'branchId' | 'operationId' | 'operationGeneration' | 'initialStatus'>,
@@ -3472,10 +3511,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (req.body?.standbyExpected !== undefined) input = { ...input, hasOneShotOptions: true };
     const artifactProfiles = deploymentInput?.profiles.filter(profile => !input.profileId || profile.id === input.profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(deploymentInput!, entry))) || [];
-    const requiresArtifacts = artifactProfiles.some(profile => profile.prebuiltImage && !profile.localArtifact && !profile.managedBuild);
+    const requiredArtifacts = artifactProfiles.filter(profile => profile.prebuiltImage && !profile.localArtifact && !profile.managedBuild);
     let denied: DeploymentFailure | undefined;
     let preflight: ArtifactVerificationAttempt | undefined;
-    if (deploymentInput && requiresArtifacts && !deploymentInput.artifactAdmission) {
+    let preflightStartedAt: number | undefined;
+    if (deploymentInput && requiredArtifacts.length && !deploymentInput.artifactAdmission) {
       const target = deploymentInput.targetCommitSha || (input.commitPinned ? input.commitSha : deploymentInput.ciTargetSha || entry.githubCommitSha) || '';
       deploymentInput.artifactAdmission = { state: 'waiting', targetCommitSha: target, checkedAt: '', reason: 'verification-unavailable', artifacts: [] };
       if (/^[0-9a-f]{40}$/i.test(target)) {
@@ -3490,16 +3530,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
           if (!branchOperationCoordinator) throw new Error('产物核验资格能力不可用');
           preparation = latestTargetPreparations.has(deploymentInput) ? undefined : branchOperationCoordinator.beginDeploymentPreparation(buildBranchOperationRequest(req, entry, input));
           const { assertCurrent } = latestTargetPreparations.get(deploymentInput) || preparation!;
-          const measurement = artifactVerificationMonitorEnabled() ? new ArtifactVerificationAttempt() : undefined;
+          preflightStartedAt = performance.now();
+          preflight = artifactVerificationMonitorEnabled() ? new ArtifactVerificationAttempt() : undefined;
           // runInput.versionId 来自已校验归属并物化的版本，不能只信调用方填写的 versionId。
           const replayVersionId = !input.profileId && input.versionId === runInput.versionId ? runInput.versionId : undefined;
           const result = await inspectArtifactInput(entry, deploymentInput, input.profileId, assertCurrent,
-            req.body?.targetExecutorId, measurement, { replayVersionId });
+            req.body?.targetExecutorId, preflight, { replayVersionId });
           assertCurrent();
-          measurement?.finish();
-          preflight = measurement;
+          preflight?.finish();
           deploymentInput.artifactAdmission = result;
-          if (result.state === 'waiting' && result.reason === 'access-denied') denied = registryAccessFailure(measurement);
+          if (result.state === 'waiting' && result.reason === 'access-denied') denied = registryAccessFailure(preflight);
         } catch {
           deploymentInput.artifactAdmission = { ...deploymentInput.artifactAdmission, state: 'waiting', reason: 'verification-unavailable', artifacts: [] };
         } finally { preparation?.release(); }
@@ -3537,7 +3577,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (deploymentInput) latestTargetPreparations.delete(deploymentInput);
     }
     if (decision?.status === 'rejected') {
-      beginBranchOperation(req, res, entry, input, decision);
+      const rejection = preflightStartedAt !== undefined && deploymentInput?.artifactAdmission?.state === 'waiting'
+        ? rejectedArtifactPreflight(req, entry, decision.operationId, deploymentInput.artifactAdmission, requiredArtifacts, preflight, preflightStartedAt)
+        : undefined;
+      beginBranchOperation(req, res, entry, input, decision, rejection);
       return { started: false, lease: null, run: undefined };
     }
     if (decision && deploymentInput) branchOperationCoordinator?.rememberDeploymentInput(decision.operationId, decision.generation, deploymentInput);
@@ -3638,6 +3681,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       deploymentRunId?: string | null;
     },
     decisionOverride?: BranchOperationDecision,
+    preflightRejection?: ReturnType<typeof rejectedArtifactPreflight>,
   ): BranchOperationLease | null {
     if (!branchOperationCoordinator) return null;
     const decision = decisionOverride || branchOperationCoordinator.begin(buildBranchOperationRequest(req, entry, input));
@@ -3659,14 +3703,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
     (res.locals as Record<string, unknown>).cdsJoinedDeploymentRunId = joinedRunId || undefined;
 
     const payload = {
-      ok: true,
+      ok: accepted,
       operationStatus: decision.status,
       operationId: decision.operationId,
       activeOperationId: decision.activeOperationId,
       activeKind: decision.activeKind,
       pendingCommitSha: decision.pendingCommitSha,
       deploymentRunId: acceptedRunId || joinedRunId || undefined,
-      message: decision.reason === 'waiting for required deployment artifacts' ? '目标部署已可靠排队，等待全部必需产物；旧服务继续保留'
+      ...(preflightRejection && { code: preflightRejection.code, artifactCheck: preflightRejection.artifactCheck }),
+      message: preflightRejection ? preflightRejection.message + (decision.reason || '')
+        : decision.reason === 'waiting for required deployment artifacts' ? '目标部署已可靠排队，等待全部必需产物；旧服务继续保留'
         : decision.status === 'joined'
         ? (decision.joinedPending ? '同一目标部署已在队列，本次请求沿用原排队任务'
           : `同一提交（${(input.commitSha || '').slice(0, 7)}）的部署已在进行中，本次请求已并入在途部署，不再重复拆装容器`)
@@ -19762,7 +19808,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       stateService.save();
       res.status(201).json({ profile });
     } catch (err) {
-      res.status(500).json({ error: (err as Error).message });
+      res.status(err instanceof DeployModeImageError ? 400 : 500).json({ error: (err as Error).message });
     }
   });
 
@@ -19875,7 +19921,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       stateService.save();
       res.json({ message: '已更新' });
     } catch (err) {
-      res.status((err as Error).message.startsWith('storage_retained_') ? 409 : 500).json({ error: (err as Error).message });
+      res.status(err instanceof DeployModeImageError ? 400 : (err as Error).message.startsWith('storage_retained_') ? 409 : 500).json({ error: (err as Error).message });
     }
   });
 
@@ -22858,6 +22904,11 @@ router.post('/branches/:id/storage/provision',async(req,res)=>{
           if (!p.id) errors.push(`buildProfiles[${i}]: 缺少 id`);
           if (!p.name) errors.push(`buildProfiles[${i}]: 缺少 name`);
           if (!p.dockerImage) errors.push(`buildProfiles[${i}]: 缺少 dockerImage`);
+          try { normalizeDeployModeImages(p.deployModes as BuildProfile['deployModes']); }
+          catch (error) {
+            if (!(error instanceof DeployModeImageError)) throw error;
+            errors.push(`buildProfiles[${i}]: ${error.message}`);
+          }
           // 预构建镜像站点（prebuiltImage）用镜像自带 ENTRYPOINT/CMD 启动，command 合法为空（见
           // container.ts usePrebuiltEntrypoint）；只对非预构建 profile 强制 command。
           if (!p.command && p.prebuiltImage !== true) errors.push(`buildProfiles[${i}]: 缺少 command`);

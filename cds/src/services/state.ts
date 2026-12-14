@@ -1,3 +1,4 @@
+import { normalizeDeployModeImages } from './deploy-mode-image.js';
 import type {StorageBinding} from '../types.js';
 import type { ProjectAgentKeyPermissions } from '../shared/project-agent-key.js';
 import {profileStorageTargetKey,profileStorageBranchIdentity,profileStorageDeclarationDigest,type ProfileStorageTarget,type ProfileStorageBinding} from "./profile-storage-provision.js";
@@ -251,6 +252,7 @@ function isAgentRuntimeBuildProfile(profile: Partial<BuildProfile>): boolean {
     profile.id,
     profile.name,
     profile.dockerImage,
+    ...Object.values(profile.deployModes ?? {}).map(mode => mode?.dockerImage),
     profile.workDir,
     profile.containerWorkDir,
     profile.command,
@@ -1605,6 +1607,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   assertBuildProfileBatchStorageAllowed(incoming: readonly BuildProfile[]): void {
     let rows = [...this.state.buildProfiles];
     for (const input of incoming) {
+      normalizeDeployModeImages(input.deployModes);
       const index = rows.findIndex(p=>p.id===input.id);
       const candidate = index >= 0 ? {...rows[index],...input} : {...input,
         projectId:input.projectId || this.resolveOrphanFallbackProject()?.id || 'default'};
@@ -2028,6 +2031,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
     // PR_B.1: 兜底到 legacy project 的真实 id（不是硬编码 'default'）。
     if (!profile.projectId) profile.projectId = this.resolveOrphanFallbackProject()?.id ?? 'default';
+    if (profile.deployModes) profile.deployModes = normalizeDeployModeImages(profile.deployModes);
     this.assertBuildProfileRuntimeBoundary(profile);
     this.assertProfileStorageDeclarationsPreserved(undefined,[...this.state.buildProfiles,profile]);
     this.state.buildProfiles.push(profile);
@@ -2036,6 +2040,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   updateBuildProfile(id: string, updates: Partial<BuildProfile>): void {
     const idx = this.state.buildProfiles.findIndex(p => p.id === id);
     if (idx === -1) throw new Error(`构建配置 "${id}" 不存在`);
+    if (updates.deployModes) updates = { ...updates, deployModes: normalizeDeployModeImages(updates.deployModes) };
     this.assertBuildProfileRuntimeBoundary({ ...this.state.buildProfiles[idx], ...updates });
     this.assertProfileStorageDeclarationsPreserved(undefined,this.state.buildProfiles.map((p,i)=>i===idx?{...p,...updates}:p));
     Object.assign(this.state.buildProfiles[idx], updates);
