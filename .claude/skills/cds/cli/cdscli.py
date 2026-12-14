@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.44"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.46"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -983,7 +983,7 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
             candidate.resolve().relative_to(skills_root.resolve())
             contents = candidate.read_bytes() if candidate.is_file() else None
             matches = contents is not None and hashlib.sha256(contents).hexdigest() == digest
-            is_text = relative.name == ".gitignore" or relative.suffix in {".md", ".json", ".py", ".mjs"}
+            is_text = relative.name == ".gitignore" or relative.suffix in {".md", ".json", ".py", ".mjs", ".cjs"}
             if not matches and contents is not None and is_text and b"\r\n" in contents and b"\0" not in contents:
                 canonical = contents.replace(b"\r\n", b"\n")
                 contents.decode("utf-8")
@@ -7539,6 +7539,94 @@ def cmd_init(args: argparse.Namespace) -> None:
     cmd_connect(connect_args)
 
 
+# Presence hints only. Never return captured text, paths, config values or parser errors.
+# Separate source from Compose: a dependency read through a configuration provider
+# may have no corresponding environment variable in the deployment contract.
+_STARTUP_HINTS = {
+    "configProviders": {
+        "apollo": ("addapollo", "ctrip.framework.apollo", "apollo.meta", "apollo:metaserver",
+                   "apollo__metaserver", "apollo_meta", "apollo.bootstrap", "enableapolloconfig"),
+        "nacos": ("addnacos", "nacos.config", "nacos_config", "nacos__serveraddresses"),
+        "consul": ("addconsul", "consul.config", "consul_http_addr"),
+    },
+    "dependencies": {
+        "redis": ("stackexchange.redis", "connectionmultiplexer.connect", "redisconnstr",
+                  "redisconnectionstring", "redis__connectionstring", "redis:connectionstring",
+                  "redis_host", "redis_url", "redis://", "rediss://", "spring.data.redis",
+                  "spring.redis", "redis:"),
+    },
+}
+
+
+def _scan_startup_dependencies(root: str) -> dict[str, Any]:
+    """Bounded local inspection, including projects that already have cds-compose.yml."""
+    found = {scope: {key: set() for key in _STARTUP_HINTS} for scope in ("source", "compose")}
+    partial = False
+    files_read = 0
+    remaining = 16 * 1024 * 1024
+
+    def unreadable(_error: OSError) -> None:
+        nonlocal partial
+        partial = True
+
+    def inspect(path: Path, scope: str) -> None:
+        nonlocal files_read, remaining, partial
+        try:
+            if path.is_symlink() or not path.is_file():
+                partial = True
+                return
+            limit = min(remaining, 256 * 1024)
+            with path.open("rb") as stream:
+                data = stream.read(limit + 1)
+        except OSError as error:
+            unreadable(error)
+            return
+        if len(data) > limit:
+            partial = True
+        text = data[:limit].decode("utf-8", errors="ignore").lower()
+        remaining -= min(limit, len(data))
+        files_read += 1
+        for category, patterns in _STARTUP_HINTS.items():
+            for name, markers in patterns.items():
+                if any(marker in text for marker in markers):
+                    found[scope][category].add(name)
+        # .NET also binds nested JSON options, e.g. Apollo -> MetaServer.
+        if ('"apollo"' in text and '"metaserver"' in text) or (
+                "apollo:" in text and ("metaserver:" in text or "meta:" in text)):
+            found[scope]["configProviders"].add("apollo")
+
+    excluded = {"node_modules", "vendor", "bin", "obj", "target", "dist", "build",
+                "coverage", "tests", "test", "__tests__", "__pycache__", "venv"}
+    source_ext = (".cs", ".csproj", ".deps.json", ".java", ".kt", ".ts", ".js", ".py", ".go")
+    compose = Path(root) / "cds-compose.yml"
+    try:
+        has_contract = compose.exists() or compose.is_symlink()
+    except OSError:
+        has_contract = partial = True
+    if has_contract:
+        inspect(compose, "compose")
+    for index, (directory, dirs, files) in enumerate(os.walk(root, onerror=unreadable)):
+        if index >= 1024 or files_read >= 2048 or not remaining:
+            partial = True
+            break
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.lower() not in excluded
+                         and not d.lower().endswith(".tests"))
+        for name in sorted(files):
+            if files_read >= 2048 or not remaining:
+                partial = True
+                break
+            lower = name.lower()
+            if (not has_contract and lower.startswith(("docker-compose", "compose."))
+                    and lower.endswith((".yaml", ".yml"))):
+                inspect(Path(directory) / name, "compose")
+            elif ((lower.endswith(source_ext) and not lower.endswith((".min.js", ".test.ts", ".test.js")))
+                  or (lower.startswith(("appsettings", "application", "bootstrap"))
+                      and lower.endswith((".json", ".yaml", ".yml", ".properties")))):
+                inspect(Path(directory) / name, "source")
+    result = {scope: {key: sorted(values) for key, values in hints.items()} for scope, hints in found.items()}
+    return {**result, "filesRead": files_read, "partial": partial}
+
+
 def cmd_scan(args: argparse.Namespace) -> None:
     """扫描本地项目结构，输出 cds-compose YAML。
 
@@ -7551,11 +7639,18 @@ def cmd_scan(args: argparse.Namespace) -> None:
 
     --apply-to-cds 直接 POST 到 CDS。
     """
+    signals_only = getattr(args, "signals_only", False)
+    if signals_only and (args.apply_to_cds is not None or args.output is not None or args.force_rescan):
+        die("--signals-only 是只读操作，不能与 --output、--apply-to-cds 或 --force-rescan 同用")
     root = os.path.abspath(args.path or ".")
     if not os.path.isdir(root):
-        die(f"目录不存在: {root}", code=1)
+        die("扫描目录不存在" if signals_only else f"目录不存在: {root}", code=1)
 
-    signals: dict[str, Any] = {"root": root}
+    signals: dict[str, Any] = {"startup": _scan_startup_dependencies(root)}
+    if signals_only:
+        ok({"signals": signals}, note="只读线索，需沿启动代码核对实际依赖与隔离范围")
+        return
+    signals["root"] = root
 
     # 优先级 1: 根目录已有 cds-compose.yml 就直接返回（SSOT）
     # --force-rescan 跳过此步
@@ -13956,6 +14051,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sc = sub.add_parser("scan", help="扫描本地项目 → compose YAML")
     sc.add_argument("path", nargs="?", default=".")
+    sc.add_argument("--signals-only", action="store_true",
+                    help="只读源码与 Compose，只输出启动依赖类别和扫描范围，不输出路径、YAML 或配置值")
     sc.add_argument("--apply-to-cds", metavar="projectId",
                     help="扫描后 POST 到 CDS pending-import")
     sc.add_argument("--output", "-o", help="YAML 写入文件（默认 stdout）")
@@ -14256,7 +14353,7 @@ def main(argv: list[str] | None = None) -> None:
         previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
     else:
-        if func is cmd_design_preview:
+        if func is cmd_design_preview or (func is cmd_scan and args.signals_only):
             func(args)
             return
         if func is cmd_design_workspace and args.host is not None:

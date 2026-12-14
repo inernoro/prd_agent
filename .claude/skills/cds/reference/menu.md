@@ -12,7 +12,7 @@
 | `/cds 有哪些项目`、`/cds 看项目状态` | 项目与 Agent 接入 | `cds-deploy-pipeline/SKILL.md`、`preview-url/SKILL.md` | `cdscli project`、`cdscli env`、`cdscli key` | 会写入 |
 | `/cds 部署这个分支`、`/cds 看预览地址` | 分支部署与预览 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run`、`cdscli deployment-version` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 改项目配置`、`/cds 改路由` | 项目设置 | `cds-project-scan/SKILL.md` | `cdscli scan`、`cdscli verify`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
-| `/cds 接数据库`、`/cds 接缓存` | 项目服务与依赖接入 | `cds-deploy-pipeline/SKILL.md`、`cds-project-scan/SKILL.md` | `cdscli branch`、`cdscli db` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 接数据库`、`/cds 接缓存` | 项目服务与依赖接入 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md`、`cds-project-scan/SKILL.md` | `cdscli branch`、`cdscli db` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 设置环境变量`、`/cds 环境变量没生效` | 项目环境变量排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli project`、`cdscli env`、`cdscli key` | 会写入 |
 | `/cds 构建失败了` | 构建失败排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |
 | `/cds 服务起不来` | 服务无法启动排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |
@@ -27,9 +27,10 @@
 
 步骤：
 1. 检查当前仓库、远端和已有 CDS 项目绑定
-2. 运行 cdscli scan 与 verify 生成并校验部署结构
-3. 列出缺失的项目环境变量和外部依赖
-4. 提交接入方案并在批准后部署验证
+2. 先运行 cdscli scan --signals-only，再读启动源码和已有 Compose，沿配置源、命名空间、键名核对间接依赖（如 Apollo → Redis），只回报脱敏摘要
+3. 按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置
+4. 列出缺失的项目环境变量和外部依赖，用 cdscli verify 校验部署结构，提交接入方案
+5. 批准后部署，固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
 
 完成标准：项目绑定正确；部署结构验证通过；缺失依赖和变量均有明确状态。
 
@@ -41,7 +42,9 @@
 1. 列出 CDS 项目并用仓库远端、项目 ID 和 slug 识别真实目标
 2. 优先连接已有项目，只有确认不存在时才创建
 3. 检查项目默认分支、仓库绑定和构建配置
-4. 部署后调用 preview-url 获取真实入口
+4. 涉及仓库接入时，先运行 cdscli scan --signals-only，再读启动源码和已有 Compose，沿配置源、命名空间、键名核对间接依赖（如 Apollo → Redis），只回报脱敏摘要
+5. 涉及预览依赖时，按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置
+6. 部署后调用 preview-url 获取真实入口，固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
 
 完成标准：项目身份唯一确定；项目与仓库绑定正确；真实预览入口可访问。
 
@@ -75,10 +78,11 @@
 识别数据库、缓存、消息和外部服务依赖，优先复用 CDS 已有能力。 页面：`/settings/<项目>`。
 
 步骤：
-1. 扫描代码和部署结构中的依赖声明
-2. 查询 CDS 当前项目可用资源与连接信息
-3. 选择复用、创建或外部接入方案
-4. 部署后验证应用到依赖的真实连接
+1. 先运行 cdscli scan --signals-only，再读启动源码和已有 Compose，沿配置源、命名空间、键名核对间接依赖（如 Apollo → Redis），只回报脱敏摘要
+2. 查询 CDS 当前项目可用资源与连接元数据
+3. 按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置
+4. 选择复用、创建或外部接入方案，运行 cdscli verify
+5. 固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
 
 完成标准：依赖资源状态健康；应用连接成功；作用域和生命周期符合预期。
 
