@@ -636,14 +636,14 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
               branch.lastDeployDispatchStatus = 'failed';
               branch.lastDeployDispatchError = 'CDS 自更新中，部署已排队等待有界补发';
               try {
-                stateService.save();
+                stateService.save([{ kind: 'branches', id: request.branchId }]);
                 await stateService.flush();
               } catch {
                 const reason = '自更新补发队列保存失败，请在更新结束后手动重试部署';
                 if (branch.maintenanceDeferredDeploy === pending) {
                   branch.maintenanceDeferredDeploy = undefined;
                   branch.lastDeployDispatchError = reason;
-                  try { stateService.save(); } catch { /* 保留内存诊断，不把异步异常抛出 Express。 */ }
+                  try { stateService.save([{ kind: 'branches', id: request.branchId }]); } catch { /* 保留内存诊断，不把异步异常抛出 Express。 */ }
                 }
                 if (isPrimary) { outcome.deployDispatched = false; outcome.dispatchAction = 'error'; outcome.deployDispatchError = reason; outcome.dispatchReason = reason; }
                 else fanoutDeployFailed += 1;
@@ -1377,7 +1377,8 @@ function markWebhookDeployDispatch(
       timestamp: ts,
     }],
   });
-  stateService.save();
+  // appendLog 写入全局 logs；即使部署端点在两次派发记录之间触发 flush，也要各自持久化。
+  stateService.save([{ kind: 'branches', id: branchId }, { kind: 'global' }]);
 }
 
 function markWebhookDeployDispatchFailed(stateService: StateService, branchId: string, message: string): void {
@@ -1411,7 +1412,7 @@ function markWebhookDeployDispatchFailed(stateService: StateService, branchId: s
     actor: 'system:webhook',
     note: `Webhook 部署未启动: ${message.slice(0, 180)}`,
   });
-  stateService.save();
+  stateService.save([{ kind: 'branches', id: branchId }, { kind: 'global' }, { kind: 'activityLogs' }]);
 }
 
 export function defaultLocalhostDeploy(config: CdsConfig, stateService: StateService): (branchId: string, commitSha: string) => Promise<void> {
@@ -1567,7 +1568,7 @@ async function postOrUpdatePrComment(
   stateService.updateBranchGithubMeta(branchId, {
     githubPreviewCommentId: result.id,
   });
-  stateService.save();
+  stateService.save([{ kind: 'branches', id: branchId }]);
 }
 
 /**
