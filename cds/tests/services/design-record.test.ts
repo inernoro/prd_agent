@@ -1,4 +1,4 @@
-import type { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
+import { AcceptanceError, type AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { once } from 'node:events';
 import express from 'express';
 import { createPreviewWorkspaceDemoRouter } from '../../src/routes/preview-workspace-demo.js';
@@ -21,7 +21,7 @@ const version: DesignVersion = {
   screens: (['desktop', 'phone'] as const).map(viewport => ({ id: viewport, viewport, name: viewport, themes: ['light'], route: '/', impl: '/' })),
 };
 const milestone = milestones(version)[0].milestone;
-function setup(initial = version, acceptanceTasks?: AcceptanceTaskService) {
+function setup(initial = version, acceptanceTasks?: AcceptanceTaskService, priorTaskId?: string) {
   const commits: DesignWorkspaceCommit[] = [];
   const store = {
     async read(projectId: string, after: number) { return structuredClone(commits.filter(c => c.projectId === projectId && c.revision > after)); },
@@ -44,6 +44,7 @@ function setup(initial = version, acceptanceTasks?: AcceptanceTaskService) {
     commits.push(structuredClone({ projectId: project, revision, request: { key: String(revision), fingerprint: '', result: { type: 'seed' } },
       design: { id, ...update } }));
   };
+  if (priorTaskId) save({ run: { ...run, id: 'old', taskId: priorTaskId, upgradeId: 'earlier', openedBy: undefined } });
   save({ version: initial, run, frozen: 1, upgrade: { id: 'upgrade', targetVersion: 1, status: 'active', startedBy: impl.id, startedAt: at } });
   let deployed = run.commit;
   const service = new DesignWorkspaceService(store, { acceptanceTasks, resolveInstalled: async () => ({ commit: deployed, url: run.previewUrl }) });
@@ -176,6 +177,27 @@ describe('设计记录的身份、因果与验收', () => {
       await expect(post({ ...reader, id }, '初读', 'visit', { path: '原话' })).rejects.toMatchObject({ status: 403 });
     }
     await post({ ...reader, id: 'independent' }, '初读', 'visit', { path: '原话' });
+  });
+  it.each(['历史发起人', '任务缺失', '其他异常'])('从旧轮次核对初读资格：%s', async scenario => {
+    const fault = scenario === '任务缺失' ? new AcceptanceError(404, 'task_not_found', '验收任务不存在')
+      : new AcceptanceError(503, 'acceptance_storage', '暂不可用');
+    const tasks = { getTask: (taskId: string) => {
+      expect(taskId).toBe('old-task');
+      if (scenario !== '历史发起人') throw fault;
+      return { startedBy: reader.id, results: {} };
+    } } as unknown as AcceptanceTaskService;
+    const { post, review } = setup(version, tasks, 'old-task');
+    await post(design, '提议', 'plan');
+    await post(impl, '举证', 'proof');
+    review();
+    await post(design, '复验', 'joint');
+    const visit = post(reader, '初读', 'visit', { path: '原话' });
+    if (scenario === '历史发起人') {
+      await expect(visit).rejects.toMatchObject({ status: 403 });
+      await post({ ...reader, id: 'independent' }, '初读', 'visit', { path: '原话' });
+    } else if (scenario === '任务缺失') {
+      await expect(visit).rejects.toMatchObject({ status: 409, code: 'design_conflict', message: expect.stringContaining('恢复') });
+    } else await expect(visit).rejects.toBe(fault);
   });
   it('一次未评判的独立访问可以分目标描述，审查后不能再次作为新读者', async () => {
     const full = { ...version, goals: ['G', 'G2', 'G3'].map(id => ({ ...version.goals![0], id })) };
