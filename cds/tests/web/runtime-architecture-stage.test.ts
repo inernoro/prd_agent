@@ -1250,7 +1250,8 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     });
     const longSubEntryFrame = longSubLayout.clusterFrames.find((f) => f.id === `site:sub:${longSubName}`)!;
     const longSubCard = longSubLayout.serviceCards.get('sub-web')!;
-    expect(longSubEntryFrame.headerRect.h).toBeGreaterThan(24);
+    // 长标题占 2 行 + 右侧入口胶囊自动换行至独立第 3 行：预留 >= 64u 高度（40 + 4 + 22 = 66），绝不压住首张卡片
+    expect(longSubEntryFrame.headerRect.h).toBeGreaterThanOrEqual(64);
     expect(longSubCard.rect.y).toBeGreaterThanOrEqual(longSubEntryFrame.headerRect.bottom + 8);
     assertNoCardOverlapsAndNoBusCrossings(longSubLayout);
 

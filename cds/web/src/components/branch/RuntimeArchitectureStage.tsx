@@ -1847,38 +1847,34 @@ export function layoutDirectedArchitecture(
           ? estimateTextUnits(collapseBtnText, 13.8) + 30
           : 0;
         const entryPillTextW = sp.entryLink ? estimateTextUnits(sp.entryLink.name, 13.8) : 0;
-        const entryPillW = sp.entryLink ? Math.min(hdrInnerW, entryPillTextW + 30) : 0;
+        const entryPillW = sp.entryLink
+          ? Math.min(hdrInnerW, Math.ceil(entryPillTextW * 1.05) + 30)
+          : 0;
         const entryPillExtraLines = sp.entryLink
           ? Math.max(0, Math.ceil((entryPillTextW * 1.05) / Math.max(48, hdrInnerW - 30)) - 1)
           : 0;
-        const rightControlsFitsInline =
-          (entryPillW > 0 ? entryPillW : 0) +
-            (entryPillW > 0 && collapseBtnW > 0 ? 4 : 0) +
-            collapseBtnW <=
-          hdrInnerW * 0.62;
-        const rightControlsW = rightControlsFitsInline
-          ? (entryPillW > 0 ? entryPillW : 0) +
-            (entryPillW > 0 && collapseBtnW > 0 ? 4 : 0) +
-            collapseBtnW
-          : 0;
-        const titleTextW = estimateTextUnits(sp.title, 14.2);
-        const hdrItems: Array<{ w: number; h: number }> = [];
-        if (rightControlsFitsInline) {
-          const titleAvailW = Math.max(
-            72,
-            hdrInnerW - (rightControlsW > 0 ? rightControlsW + 8 : 0),
-          );
-          const titleExtra = Math.max(0, Math.ceil((titleTextW * 1.05) / titleAvailW) - 1);
-          hdrItems.push({ w: hdrInnerW, h: 24 + titleExtra * 18 });
-        } else {
-          const titleExtra = Math.max(0, Math.ceil((titleTextW * 1.05) / hdrInnerW) - 1);
-          hdrItems.push({ w: Math.min(hdrInnerW, titleTextW), h: 22 + titleExtra * 18 });
-          if (sp.entryLink) {
-            hdrItems.push({ w: entryPillW, h: 22 + entryPillExtraLines * 18 });
-          }
-          if (collapseBtnW > 0) {
-            hdrItems.push({ w: Math.min(hdrInnerW, collapseBtnW), h: 22 });
-          }
+        const titleTextW = Math.ceil(estimateTextUnits(sp.title, 14.2) * 1.05);
+        const titleExtraLines = Math.max(0, Math.ceil(titleTextW / hdrInnerW) - 1);
+        const titleBlock = {
+          w: Math.min(hdrInnerW, titleTextW),
+          h: 22 + titleExtraLines * 18,
+        };
+        const controlSubItems: Array<{ w: number; h: number }> = [];
+        if (sp.entryLink) {
+          controlSubItems.push({ w: entryPillW, h: 22 + entryPillExtraLines * 18 });
+        }
+        if (collapseBtnW > 0) {
+          controlSubItems.push({ w: Math.min(hdrInnerW, collapseBtnW), h: 22 });
+        }
+        const hdrItems: Array<{ w: number; h: number }> = [titleBlock];
+        if (controlSubItems.length > 0) {
+          const controlsRawW =
+            controlSubItems.reduce((s, it) => s + it.w, 0) +
+            Math.max(0, controlSubItems.length - 1) * 4;
+          hdrItems.push({
+            w: Math.min(hdrInnerW, controlsRawW),
+            h: measureFlexWrapHeight(controlSubItems, hdrInnerW, 4, 4),
+          });
         }
         const hdrH = Math.max(24, measureFlexWrapHeight(hdrItems, hdrInnerW, 6, 4));
         const hdrExtraH = Math.max(0, hdrH - 24);
