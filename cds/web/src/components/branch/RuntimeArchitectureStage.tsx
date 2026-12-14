@@ -1355,21 +1355,32 @@ export function layoutDirectedArchitecture(
   const rowTotalW = (row: PreparedCluster[]): number =>
     row.reduce((s, p) => s + p.w, 0) + Math.max(0, row.length - 1) * G.frameGapX;
 
-  const countFlexRows = (itemWidths: number[], maxRowW: number, gap: number): number => {
-    if (itemWidths.length === 0) return 0;
-    let rows = 1;
-    let cur = 0;
-    for (const w of itemWidths) {
-      if (cur === 0) {
-        cur = w;
-      } else if (cur + gap + w <= maxRowW) {
-        cur += gap + w;
+  const measureFlexWrapHeight = (
+    items: Array<{ w: number; h: number }>,
+    maxRowW: number,
+    gapX: number,
+    gapY: number,
+  ): number => {
+    if (items.length === 0) return 0;
+    let totalH = 0;
+    let curW = 0;
+    let rowMaxH = 0;
+    for (const it of items) {
+      const w = Math.min(maxRowW, it.w);
+      if (curW === 0) {
+        curW = w;
+        rowMaxH = it.h;
+      } else if (curW + gapX + w <= maxRowW) {
+        curW += gapX + w;
+        rowMaxH = Math.max(rowMaxH, it.h);
       } else {
-        rows += 1;
-        cur = w;
+        totalH += rowMaxH + gapY;
+        curW = w;
+        rowMaxH = it.h;
       }
     }
-    return rows;
+    totalH += rowMaxH;
+    return totalH;
   };
 
   const unclaimedGwEntries = allocatedLinks.unclaimedGwEntries;
@@ -1378,16 +1389,23 @@ export function layoutDirectedArchitecture(
     estimateTextUnits(topo.entryHost, 12.5, true),
     estimateTextUnits('公网入口网关 · 域名与前缀总分发', 12),
   );
-  const gwPillWidths = unclaimedGwEntries.map(
-    (e) => Math.ceil(estimateTextUnits(e.name, 12) * 1.05) + 34,
+  const gwPillTextWidths = unclaimedGwEntries.map((e) =>
+    Math.ceil(estimateTextUnits(e.name, 12) * 1.05),
   );
+  const gwPillWidths = gwPillTextWidths.map((tw) => tw + 34);
+  const hasOversizedGwPill = gwPillWidths.some((w) => w > 352);
   const totalGwPillsSingleRowW =
     gwPillWidths.reduce((s, w) => s + w, 0) + Math.max(0, gwPillWidths.length - 1) * 4;
   const rightGwMaxW = 352; // 对应 JSX max-w-[22rem]
   const rightGwNeed = unclaimedGwCount === 0 ? 0 : Math.min(rightGwMaxW, totalGwPillsSingleRowW);
+  const maxSingleGwPillW = gwPillWidths.length > 0 ? Math.max(...gwPillWidths) : 0;
   const desiredEntryW = Math.min(
     720,
-    Math.max(G.entryW, 68 + hostTextW + (unclaimedGwCount > 0 ? rightGwNeed + 12 : 0) + 12),
+    Math.max(
+      G.entryW,
+      68 + hostTextW + (unclaimedGwCount > 0 && !hasOversizedGwPill ? rightGwNeed + 12 : 0) + 12,
+      hasOversizedGwPill ? maxSingleGwPillW + 24 : 0,
+    ),
   );
   const maxClustersW = Math.max(
     Math.min(desiredEntryW, availUnits - G.outerMarginX * 2),
@@ -1398,7 +1416,8 @@ export function layoutDirectedArchitecture(
   const canvasW = maxClustersW + G.outerMarginX * 2;
   const actualEntryW = Math.min(maxClustersW, desiredEntryW);
   const stackGwEntriesBelow =
-    unclaimedGwCount > 0 && actualEntryW < 68 + hostTextW + rightGwNeed + 24;
+    unclaimedGwCount > 0 &&
+    (hasOversizedGwPill || actualEntryW < 68 + hostTextW + rightGwNeed + 24);
   const entryLeftTextAvailW = Math.max(
     96,
     actualEntryW - 68 - (stackGwEntriesBelow ? 12 : unclaimedGwCount > 0 ? rightGwNeed + 12 : 12),
@@ -1412,12 +1431,21 @@ export function layoutDirectedArchitecture(
     Math.ceil((estimateTextUnits('公网入口网关 · 域名与前缀总分发', 12, false) * 1.04) / entryLeftTextAvailW) - 1,
   );
   const entryTextWrapH = (entryHostExtraLines + entrySubExtraLines) * 17;
-  const gwEntryRows = stackGwEntriesBelow
-    ? countFlexRows(gwPillWidths, Math.max(120, actualEntryW - 24), 4)
-    : countFlexRows(gwPillWidths, rightGwMaxW, 4);
+  const pillContainerAvailW = stackGwEntriesBelow
+    ? Math.max(120, actualEntryW - 24)
+    : rightGwMaxW;
+  const gwPillItems = gwPillTextWidths.map((tw) => {
+    const pillTextAvailW = Math.max(48, pillContainerAvailW - 34);
+    const pillExtraLines = Math.max(0, Math.ceil((tw * 1.05) / pillTextAvailW) - 1);
+    return {
+      w: Math.min(pillContainerAvailW, tw + 34),
+      h: 24 + pillExtraLines * 16,
+    };
+  });
+  const gwPillsTotalH = measureFlexWrapHeight(gwPillItems, pillContainerAvailW, 4, 4);
   const dynamicEntryH = stackGwEntriesBelow
-    ? G.entryH + entryTextWrapH + gwEntryRows * 28 + 8
-    : G.entryH + Math.max(entryTextWrapH, Math.max(0, gwEntryRows - 1) * 28);
+    ? G.entryH + entryTextWrapH + gwPillsTotalH + 12
+    : G.entryH + Math.max(entryTextWrapH, Math.max(0, gwPillsTotalH - 24));
 
   const entryBox = makeRect((canvasW - actualEntryW) / 2, G.outerTop, actualEntryW, dynamicEntryH);
 
@@ -4005,8 +4033,8 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               </div>
               {gwEntries.length > 0 ? (
                 <div
-                  className={`flex flex-wrap items-center gap-1 ${
-                    layout.stackGwEntriesBelow ? 'justify-start' : 'max-w-[22rem] justify-end'
+                  className={`flex min-w-0 max-w-full flex-wrap items-center gap-1 ${
+                    layout.stackGwEntriesBelow ? 'w-full justify-start' : 'max-w-[22rem] justify-end'
                   }`}
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -4017,9 +4045,9 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                       target="_blank"
                       rel="noreferrer"
                       title={`${e.name}：${e.url}`}
-                      className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded border border-ok/50 bg-ok-soft px-2 text-xs font-semibold text-[hsl(var(--ok-ink))] hover:border-ok"
+                      className="inline-flex min-h-[1.5rem] max-w-full items-center gap-1 rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-xs font-semibold leading-snug text-[hsl(var(--ok-ink))] hover:border-ok"
                     >
-                      <span>{e.name}</span>
+                      <span className="min-w-0 break-all">{e.name}</span>
                       <ExternalLink className="h-3 w-3 shrink-0" />
                     </a>
                   ))}

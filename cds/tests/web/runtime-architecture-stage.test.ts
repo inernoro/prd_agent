@@ -880,6 +880,17 @@ describe('分支全景有向架构画布（子系统归拢 + 局部压缩 + 正�
     // 两台超长名称数据库在 isoPreview 模式下纵向镜像，isoZoneRect 高度必须覆盖两张折行卡片之和（> 190）
     expect(replicaAndIsoPreviewLayout.dataFrame.isoZoneRect.h).toBeGreaterThan(190);
     assertNoCardOverlapsAndNoBusCrossings(replicaAndIsoPreviewLayout);
+
+    // 4. 单个 70 汉字超长未认领入口按钮：自动切换为网关全宽堆叠（stackGwEntriesBelow=true）并按按钮内部折行数撑高 entryBox
+    const hugeEntryName = '企业级全链路多租户统一身份认证与跨境供应链协同管理门户公开预览验证专用超长业务入口名称测试七十字符上限验证锚点';
+    const hugePillLayout = layoutDirectedArchitecture(normalHostTopo, {
+      availWidthUnits: 580,
+      entries: [{ name: hugeEntryName, url: 'https://huge-entry.example.com' }],
+    });
+    expect(hugePillLayout.stackGwEntriesBelow).toBe(true);
+    expect(hugePillLayout.entryBox.w).toBeLessThanOrEqual(hugePillLayout.width - 48);
+    expect(hugePillLayout.entryBox.h).toBeGreaterThan(54 + 24 + 12);
+    assertNoCardOverlapsAndNoBusCrossings(hugePillLayout);
   });
 
   it('resolvePendingWeight、isProjectGroupDraftAction 与 memberDirectUrl 保持行为契约', () => {
