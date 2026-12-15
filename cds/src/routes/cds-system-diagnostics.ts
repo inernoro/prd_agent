@@ -32,6 +32,7 @@ import type { OpsHistory } from '../services/ops-history.js';
 import type { ExperienceArchive } from '../services/experience-archive.js';
 import { experienceTrace, parseEvidence, type EvidenceInput } from '../shared/experience-diagnostics.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from '../services/human-auth.js';
+import { planningPressure } from '../services/planning-pressure.js';
 import { collectBrowserExperience, getExperienceSamples } from '../services/experience-diagnostics.js';
 
 function denySystemScope(req: Request, res: Response): boolean {
@@ -146,6 +147,7 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
       eventLoop: getEventLoopLag(),
       mainThread: getMainThreadDiagnostics(),
       experience: getExperienceSamples(),
+      planning: { ...planningPressure },
       process: {
         pid: process.pid,
         uptimeSec: Math.round(process.uptime()),
