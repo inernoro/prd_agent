@@ -81,6 +81,7 @@ import { sanitizeProfileOverride, resolveEffectiveProfile } from './container.js
 import { normalizeCacheHostPath, resolveCacheBase } from './cache-paths.js';
 import { createReportObjectStore, type ReportObjectStore } from './report-object-store.js';
 import { retireGeneratedCatalogCaches, mergeRetiredCatalogCaches } from './cache-catalog.js';
+import { isLegacySelfCache } from './legacy-self-cache.js';
 import { resolveDockerBridgeHost, resolveInfraPublishHosts } from './infra-publish.js';
 import { getGithubAppWhitelistSettings, normalizeGitHubOwnerList } from './github-app-whitelist.js';
 import { isGenericPreviewProjectSlug, repoNameFromGitRef, projectHistoricalSlugs, projectReservedIdentifiers } from './preview-slug.js';
@@ -540,7 +541,7 @@ export class StateService {
       if (!this.state.scheduledJobs) this.state.scheduledJobs = [];
       if (!this.state.scheduledJobRuns) this.state.scheduledJobRuns = [];
       if (!this.state.projects) this.state.projects = [];
-      // Migrate: backfill cacheMounts for existing build profiles
+      // Retire proven historical compiler-cache declarations without touching physical storage.
       this.migrateCacheMounts();
       // Migrate: ensure deployModes field exists on profiles (no-op if already present)
       this.migrateDeployModes();
@@ -677,9 +678,27 @@ export class StateService {
    * Do not regenerate host bindings or move/delete the original cache bytes. */
   private migrateCacheMounts(): void {
     let changed = false;
+    if (!this.state.buildProfiles.some(p => p.cacheMounts?.length)) return;
+    const cacheBase = this.getCacheBase();
+    // Old controllers fell back to the repo when /data was read-only. The
+    // current cache base may have changed since then. Never match by suffix.
+    const roots = [cacheBase];
+    if (this.repoRoot) roots.push(path.resolve(this.repoRoot, '.cds-cache', this.projectSlug));
     for (const profile of this.state.buildProfiles) {
-      const result = retireGeneratedCatalogCaches(profile.dockerImage, this.getCacheBase(), profile.cacheMounts || []);
+      if (!profile.cacheMounts?.length) continue;
+      const result = isLegacySelfCache(profile, this.getProject(profile.projectId), roots)
+        ? { kept: [], retired: profile.cacheMounts }
+        : retireGeneratedCatalogCaches(profile.dockerImage, cacheBase, profile.cacheMounts);
       if (!result.retired.length) continue;
+      // A private volume can be pending even before any branch has a runtime.
+      // Its original declaration digest must survive a restart unchanged.
+      const owns = (target: { projectId: string; serviceId: string }) =>
+        target.projectId === profile.projectId && target.serviceId === profile.id;
+      if (profile.cacheMounts.some(m => m.storage !== undefined)
+        || Object.values(this.state.storageBirths || {}).some(row => owns(row.binding))
+        || [...this.profileStorageDrafts.values()].some(row => owns(row.target))
+        || Object.values(this.state.profileStorageBindings || {}).some(row => owns(row.target))
+        || Object.values(this.state.profileStoragePublications || {}).some(row => owns(row.binding.target))) continue;
       profile.cacheMounts = result.kept;
       profile.retiredCatalogCacheMounts = mergeRetiredCatalogCaches(profile.retiredCatalogCacheMounts || [], result.retired);
       changed = true;

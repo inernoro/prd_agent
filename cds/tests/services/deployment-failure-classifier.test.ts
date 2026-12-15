@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { classifyDeploymentFailure } from '../../src/services/deployment-failure-classifier.js';
+import {
+  classifyDeploymentFailure, deploymentRunForDisplay, storageDeclarationFailure,
+  storageDeclarationFailureByCode, storageDeclarationReason,
+} from '../../src/services/deployment-failure-classifier.js';
+import { UnsafeDeploymentStorageError } from '../../src/services/deployment-storage-plan.js';
 import type { DeploymentRun } from '../../src/types.js';
 
 function runWithError(message: string, detail?: Record<string, unknown>): DeploymentRun {
@@ -14,6 +18,41 @@ function runWithError(message: string, detail?: Record<string, unknown>): Deploy
 }
 
 describe('classifyDeploymentFailure', () => {
+  it.each([
+    ['storage-bind-pin-required', 'config.storage.bind_pin_required'],
+    ['storage-contract-required', 'config.storage.contract_required'],
+    ['storage-contract-invalid', 'config.storage.contract_invalid'],
+    ['storage-policy-invalid', 'config.storage.policy_invalid'],
+    ['volume-is-host-path', 'config.storage.volume_is_host_path'],
+    ['source-cache-overlap', 'config.storage.source_cache_overlap'],
+    ['source-data-directory', 'config.storage.source_data_directory'],
+  ])('uses the same non-retryable classification for local and remote %s', (reason, code) => {
+    const message = new UnsafeDeploymentStorageError('worker', reason).message;
+    const failure = classifyDeploymentFailure({ message, phase: 'deploy', run: runWithError('error TS1234') });
+    expect(failure).toMatchObject({ code, owner: 'config', retryable: false, serviceId: 'worker', phase: 'deploy' });
+    expect(failure.evidenceRefs).toContain('deployment-run:dr_1');
+    expect(failure.summary).not.toContain(reason);
+    expect(failure.suggestedAction).toContain('保留业务数据');
+    expect(storageDeclarationReason(code)).toBe(reason);
+    expect(storageDeclarationFailureByCode(code, 'storage-preflight', 'worker'))
+      .toEqual(storageDeclarationFailure(reason, 'storage-preflight', 'worker'));
+  });
+
+  it('does not assign config blame from unrelated logs, transient errors or arbitrary executor codes', () => {
+    const old = new UnsafeDeploymentStorageError('old', 'storage-bind-pin-required').message;
+    const transient = new UnsafeDeploymentStorageError('api', 'storage-image-identity-unknown').message;
+    const run = runWithError(old);
+    expect(classifyDeploymentFailure({ message: transient, phase: 'deploy', run })).toMatchObject({ code: 'deploy.unknown' });
+    expect(classifyDeploymentFailure({ message: 'process exited with code 1', phase: 'deploy', run }))
+      .toMatchObject({ code: 'runtime.process.crashed' });
+    expect(storageDeclarationFailureByCode('config.storage.image_identity_unknown', 'deploy')).toBeUndefined();
+    expect(storageDeclarationFailure('storage-bind-identity-unconfirmed', 'deploy')).toBeUndefined();
+    expect(storageDeclarationFailure('storage-bind-pin-required', 'deploy', '/private/path')?.serviceId).toBeUndefined();
+    run.status = 'failed';
+    run.failure = { code: 'runtime.process.crashed', phase: 'deploy', owner: 'unknown', retryable: false, summary: old, evidenceRefs: [] };
+    expect(deploymentRunForDisplay(run)).toBe(run);
+  });
+
   it('classifies compiler failures with responsibility and event evidence', () => {
     const failure = classifyDeploymentFailure({
       message: '部分服务启动失败: api',
