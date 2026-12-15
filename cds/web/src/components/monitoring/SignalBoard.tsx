@@ -1,3 +1,4 @@
+import LoadEvidence from './LoadEvidence';
 import { memo, useMemo, useState } from 'react';
 import { ArrowUpRight, ChartNoAxesCombined, ChevronDown, ChevronUp, Crosshair } from 'lucide-react';
 import { minSignals, type SignalKey } from '../../../../src/shared/ops-history';
@@ -67,8 +68,8 @@ const Trace=memo(function Trace({trend,signal,changes}:{trend:OpsTrend;signal:Si
   </svg>;
 });
 
-type Props = { trend:OpsTrend; events:OpsEvent[]; pick:(rows:OpsEvent[])=>void; show:(tab:string)=>void; stale:boolean };
-export default function SignalBoard({trend,events,pick,show,stale}:Props) {
+type Props = { projects:Map<string,string>; trend:OpsTrend; events:OpsEvent[]; pick:(rows:OpsEvent[])=>void; show:(tab:string)=>void; stale:boolean };
+export default function SignalBoard({trend,events,pick,show,stale,projects}:Props) {
   const {from,to,bucketMs,points,latest}=trend;
   const [more,expand]=useState(false);
   const [pin,lock]=useState<number>();
@@ -77,7 +78,8 @@ export default function SignalBoard({trend,events,pick,show,stale}:Props) {
   const focus=pin??hover;
   const selected=focus!=null && focus>=from && focus<=to ? focus : undefined;
   const fresh=!stale && latest && to-latest.at<=60_000 ? latest : undefined;
-  const sample=selected==null ? fresh : points.find(p=>p.at<=selected && selected<p.at+bucketMs);
+  const bucket=selected==null ? undefined : points.find(p=>p.at<=selected && selected<p.at+bucketMs);
+  const sample=selected==null ? fresh : bucket;
   const start=selected==null ? null : Math.floor(selected/bucketMs)*bucketMs;
   const {changes,buckets}=useMemo(()=>{
     const markers=new Set<number>();
@@ -117,6 +119,7 @@ export default function SignalBoard({trend,events,pick,show,stale}:Props) {
           {more?'收起指标':'展开全部指标'}{more?<ChevronUp size={15}/>:<ChevronDown size={15}/>}</button>
       </div>
     </div>
+    <LoadEvidence frame={sample?.context} projects={projects} pinned={selected!=null} load={bucket?.peak??fresh?.load} show={show}/>
     <div className="ops-sync"><Crosshair size={14}/><span>{detail || hint}</span></div>
     <div className="ops-signal-grid" onPointerLeave={()=>{inspect(undefined);describe(undefined);}}>
       {groups.map((g,i)=><div key={g.name} className="ops-signal-group">

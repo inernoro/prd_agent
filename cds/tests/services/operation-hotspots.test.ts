@@ -23,6 +23,25 @@ describe('主控操作耗时窗口', () => {
   });
   afterEach(() => { vi.useRealTimers(); vi.resetModules(); });
 
+  it('并发请求按采样间隔分摊耗时，面板查询不清零，收尾只记一次',()=>{
+    const first=stats.beginOperationRequest('GET','/api/branches/private/metrics')!;
+    vi.advanceTimersByTime(5000);
+    const second=stats.beginOperationRequest('GET','/api/branches/hidden/metrics')!;
+    vi.advanceTimersByTime(5000);
+    stats.getOperationHotspots();
+    expect(stats.collectOperationLoad()).toEqual({spanMs:10000,actions:[
+      {name:'分支指标',busyMs:15000,active:2,completed:0,aborted:0,failed:0},
+    ]});
+    vi.advanceTimersByTime(1000);
+    first(500);first();
+    vi.advanceTimersByTime(3000);
+    second();
+    expect(stats.collectOperationLoad()).toEqual({spanMs:4000,actions:[
+      {name:'分支指标',busyMs:5000,active:0,completed:1,failed:1,aborted:1},
+    ]});
+    expect(stats.collectOperationLoad().actions).toEqual([]);
+  });
+
   it('并发终止只结算一次，断开和服务端错误分别统计', () => {
     const a = stats.beginOperationRequest('GET', '/api/branches/private-a/metrics')!;
     const b = stats.beginOperationRequest('GET', '/API/branches/private-b/METRICS/')!;
