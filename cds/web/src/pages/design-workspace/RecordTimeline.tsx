@@ -200,12 +200,19 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     else onProofVersion?.(row);
   }
   // 回复会改变列表顺序，但不会改变原计划被修订的时间。
+  // 与 CDS 一致，调整只补充细节，不会终止原提议，也不能覆盖已经生效的替换或作废。
+  const retires = (type?: string) => type === '替换' || type === '删除' || type === '作废';
   const revisions = new Map<string, Group>();
   for (const row of rows) {
     const start = row.event?.start;
     if (!start?.change) continue;
     const previous = revisions.get(start.change.from)?.event?.start;
-    if (!previous || Date.parse(previous.at) < Date.parse(start.at)) revisions.set(start.change.from, row);
+    if (previous) {
+      const wasFinal = retires(previous.change?.type), isFinal = retires(start.change.type);
+      if (wasFinal && !isFinal) continue;
+      if (wasFinal === isFinal && Date.parse(previous.at) >= Date.parse(start.at)) continue;
+    }
+    revisions.set(start.change.from, row);
   }
   const heading = (key: string, title: string) => {
     const change = revisions.get(key)?.event?.start.change;
@@ -219,16 +226,19 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     return start ? date(start.at) + ' 原提议已' + (revision.change?.type ?? '调整') : '';
   };
   const inEffect = (proposal?: Line) => proposal?.fact?.change?.type === '替换' &&
-    proposal.version === version.version && !revisions.has(proposal.topic) && !proposal.fact.trace?.retired &&
+    proposal.version === version.version && !retires(revisions.get(proposal.topic)?.event?.start.change?.type) && !proposal.fact.trace?.retired &&
     revisions.get(proposal.fact.change.from)?.event?.start.id === proposal.id;
-  const replacement = inEffect(proposalChange) ? proposalChange : undefined;
+  const adjusted = decision && !retires(decision.type) ? topics.get(decision.from) : undefined;
+  const candidate = adjusted ? source(adjusted) : proposalChange;
+  const replacement = inEffect(candidate) ? candidate : undefined;
+  const original = replacement?.fact?.change;
   const selectedFor = (line: Line) => {
     if (!lateNote(line) || line.version !== version.version) return;
     const row = revisions.get(line.topic);
     const chosen = row && source(row);
     if (inEffect(chosen)) return chosen;
   };
-  const followup = replacement && all.find(line => line.topic === decision?.from && selectedFor(line)?.id === replacement.id);
+  const followup = replacement && all.find(line => line.topic === original?.from && selectedFor(line)?.id === replacement.id);
   const continuity = (line: Line) => {
     const chosen = selectedFor(line);
     return chosen && <div className="rt-continuity"><b>方案不变</b><span>{brief(chosen.text)}</span></div>;
@@ -318,9 +328,9 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           <Role who={plan.first} />{plan.action}<ChevronRight />
         </button> : <>
           <p>{plan.reason}</p>
-          {replacement && decision && <div className="rt-decision">
+          {replacement && original && <div className="rt-decision">
             <button className="rt-diff rt-compare" onClick={() => showChange(topics.get(replacement.topic)!)}>
-              <span><small>原方案</small>{brief(decision.before)}</span>
+              <span><small>原方案</small>{brief(original.before)}</span>
               <b><small>选定方案</small>{brief(replacement.text)}</b>
               <em>{date(replacement.at).slice(0, 5)} 查看变更<ChevronRight /></em>
             </button>

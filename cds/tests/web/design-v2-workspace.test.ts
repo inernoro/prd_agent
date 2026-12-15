@@ -2037,7 +2037,28 @@ describe('设计的导航与状态', () => {
     expect(html).toContain('12/03 08:00</time> 原提议的 1 条后续');
   });
 
-  it.each(['替换', '作废'] as const)('选定方案再次被%s后，原提议的迟到回复不能把中间方案标成当前方案', async type => {
+  it.each([1, 2])('V%i 调整选定方案时仍可从 V1 对照旧提议和后补反馈', async version => {
+    const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
+    const { attachRecordTraces } = await import('../../src/services/design-record.js');
+    const draft = { ...navigationExample(), projectId };
+    const topics = draft.recordTopics!;
+    const chosen = topics.find(row => row.start.change?.type === '替换')!;
+    const adjustment = { ...chosen.start, id: 'adjust', topic: 'adjust', version, parents: [chosen.start.topic],
+      at: '2026-12-05T04:00:00.000Z', lead: '微调入口间距',
+      change: { type: '调整' as const, from: chosen.start.topic, before: chosen.start.lead, reason: '留出点击空间' } };
+    chosen.next.push(adjustment.topic);
+    topics.push({ start: adjustment, latest: adjustment, facts: [adjustment], count: 1, next: [] });
+    draft.recordTopics = attachRecordTraces(draft, topics);
+    const html = design(`&design=${draft.id}&version=1&tab=log`, { ...workspace, designs: [draft] });
+    const now = html.split('data-node="-1"')[1].split('</article>')[0];
+    expect(text(now)).toContain('选定方案 ' + chosen.start.lead);
+    expect(now).toContain('rt-followup');
+    expect(now).toContain('手机直达后，返回时仍要选中原项目');
+    expect(html).toContain('rt-continuity');
+    expect(html).toContain(adjustment.lead);
+  });
+
+  it.each(['替换', '作废', '删除'] as const)('选定方案再次被%s后，原提议的迟到回复不能把中间方案标成当前方案', async type => {
     const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
     const { attachRecordTraces } = await import('../../src/services/design-record.js');
     const draft = { ...navigationExample(), projectId };
