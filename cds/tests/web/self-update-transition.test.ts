@@ -342,8 +342,8 @@ describe('自更新重启的结构（源码守卫）', () => {
   it('真实helper准备spawn，缺PID或保存未确认都取消而不退出', () => {
     expect(launch).toContain('prepareDetachedCdsRestart(spawn, cdsDir, { ...process.env }, stdio)');
     expect(helper).toContain("spawnProcess('bash', ['-p', '-c', CDS_RESTART_PERMIT_COMMAND]");
-    expect(launch).toContain("saved !== 'flushed' || input.preserveQueued !== true || !permit?.hasChildPid");
-    expect(launch).toContain('normalShutdown: input.preserveQueued === true && permit?.hasChildPid === true');
+    expect(launch).toContain("saved !== 'flushed' || input.flushResult !== 'flushed' || !permit?.hasChildPid");
+    expect(launch).toContain("normalShutdown: input.flushResult === 'flushed' && permit?.hasChildPid === true");
     expect(launch).toMatch(/await permit\?\.cancel\(\);\s+try \{\s*await input\.rollback\?\.\(\);\s*\}\s*finally \{/);
     expect(launch).toContain('if (operationsInterrupted && branchOperationCoordinator) deploymentRunService?.restoreQueued(branchOperationCoordinator);');
   });

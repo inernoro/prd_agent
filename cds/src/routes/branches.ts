@@ -157,6 +157,7 @@ import {
 } from '../services/self-update-checkout.js';
 import {
   diagnoseSelfUpdateFailure,
+  SelfUpdateHandoffError,
   formatSelfUpdateFailureMessage,
   type SelfUpdateFailureStage,
 } from '../services/self-update-failure-diagnosis.js';
@@ -191,7 +192,7 @@ import { installSelfUpdateEventProjector } from '../services/self-update-event-p
 import { nodeModulesVolumePrefix } from '../util/node-modules-volume.js';
 import { analyzeChangeImpact, isWebOnlyChange } from '../services/change-impact-analyzer.js';
 import { computeBundleFreshness } from '../services/bundle-freshness.js';
-import { waitForFlushWithTimeout, type BoundedFlushResult } from '../services/bounded-flush.js';
+import { SELF_UPDATE_CHECKPOINT_TIMEOUT_MS, waitForSelfUpdateCheckpoint, waitForFlushWithTimeout, type BoundedFlushResult } from '../services/bounded-flush.js';
 import { readBundledCdsCliVersion } from '../services/cdscli-version.js';
 import { isFullCommitSha, shouldTryCdsPrebuilt } from '../services/cds-prebuilt.js';
 import { isPreviewInstance, profileHostsPreviewInstance } from '../services/preview-instance.js';
@@ -2674,9 +2675,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     });
     context.onSafeToRestart();
     selfMaintenance.setPhase(maintenanceOwner, 'flush');
-    const result = await waitForFlushWithTimeout(
+    const result = await waitForSelfUpdateCheckpoint(
       () => stateService.flush(),
-      SELF_UPDATE_STATE_FLUSH_TIMEOUT_MS,
       (err) => {
         serverEventLogStore?.record({
           category: 'system',
@@ -2686,7 +2686,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           message: `self-update state flush failed before restart: ${(err as Error).message}`,
           details: {
             ...context,
-            timeoutMs: SELF_UPDATE_STATE_FLUSH_TIMEOUT_MS,
+            timeoutMs: SELF_UPDATE_CHECKPOINT_TIMEOUT_MS,
           },
           error: { message: (err as Error).message },
         });
@@ -2702,7 +2702,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         message: 'self-update state flush timed out before restart; restart must be cancelled',
         details: {
           ...context,
-          timeoutMs: SELF_UPDATE_STATE_FLUSH_TIMEOUT_MS,
+          timeoutMs: SELF_UPDATE_CHECKPOINT_TIMEOUT_MS,
         },
       });
     }
@@ -2714,7 +2714,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     source: 'api.self-update' | 'api.self-force-sync' | 'api.self-restart';
     maintenanceOwner: SelfMaintenanceOwner;
     delayMs?: number;
-    preserveQueued?: boolean;
+    flushResult: BoundedFlushResult;
     rollback?: () => Promise<void>;
   }): Promise<void> {
       selfMaintenance.setPhase(input.maintenanceOwner, 'handoff');
@@ -2762,20 +2762,26 @@ export function createBranchRouter(deps: RouterDeps): Router {
         try { permit = prepareDetachedCdsRestart(spawn, cdsDir, { ...process.env }, stdio); }
         catch (error) { safely('spawn-error', () => fs.appendFileSync(errorLogPath, `spawn error: ${(error as Error).message}\n`)); }
         // 已知保存失败或没有子进程时，旧服务继续运行，不能先破坏其部署任务。
-        if (input.preserveQueued !== true || !permit?.hasChildPid) {
-          throw new Error('CDS 重启未获可靠交接许可，已取消更新与重启。请检查状态存储及重启脚本后重试。');
+        if (input.flushResult !== 'flushed') {
+          throw new SelfUpdateHandoffError(input.flushResult === 'timeout'
+            ? 'self_update_checkpoint_timeout' : 'self_update_checkpoint_failed');
         }
+        if (!permit?.hasChildPid) throw new SelfUpdateHandoffError('self_update_restart_unavailable');
         if (branchOperationCoordinator && !branchOperationCoordinator.isQuiescentForRestart()) {
           throw new Error('CDS 重启未获可靠交接许可：检测到新的在途分支操作，已取消更新与重启。请等待该操作结束后重试。');
         }
         operationsInterrupted = Boolean(branchOperationCoordinator);
         branchOperationCoordinator?.interruptAll(
           `CDS restart requested by ${input.source}`, input.source,
-          { normalShutdown: input.preserveQueued === true && permit?.hasChildPid === true },
+          { normalShutdown: input.flushResult === 'flushed' && permit?.hasChildPid === true },
         );
         const saved = await waitForFlushWithTimeout(() => stateService.flush(), Math.max(0, deadline - Date.now()));
-        if (saved !== 'flushed' || input.preserveQueued !== true || !permit?.hasChildPid) {
-          throw new Error('CDS 重启未获可靠交接许可，已取消更新与重启。请检查状态存储及重启脚本后重试。');
+        if (saved !== 'flushed' || input.flushResult !== 'flushed' || !permit?.hasChildPid) {
+          if (saved !== 'flushed') {
+            throw new SelfUpdateHandoffError(saved === 'timeout'
+              ? 'self_update_final_flush_timeout' : 'self_update_final_flush_failed');
+          }
+          throw new SelfUpdateHandoffError('self_update_restart_unavailable');
         }
         if (branchOperationCoordinator && !branchOperationCoordinator.isQuiescentForRestart()) {
           throw new Error('CDS 重启最终保存期间出现新的在途分支操作，已取消重启并保留原操作资格。请等待该操作结束后重试。');
@@ -25699,7 +25705,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         },
       }, maintenanceOwner);
       await scheduleDetachedCdsRestart({ branchLabel: branch, source: 'api.self-restart', delayMs: 500,
-        maintenanceOwner, preserveQueued: restartFlush === 'flushed' });
+        maintenanceOwner, flushResult: restartFlush });
       sendSSE(res, 'step', {
         step: 'restart',
         status: 'running',
@@ -25723,13 +25729,15 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       } else {
         stateService.recordSelfUpdate({ ts: new Date().toISOString(), branch, fromSha: fullSha.slice(0, 8),
           toSha: fullSha.slice(0, 8), trigger: 'manual', status: 'failed', durationMs: Date.now() - startedAt,
-          actor, updateMode: 'restart-only', error: (err as Error).message });
+          actor, updateMode: 'restart-only', error: (err as Error).message,
+          ...(err instanceof SelfUpdateHandoffError ? { failure: err.diagnosis } : {}) });
       }
       stateService.clearSelfUpdateActive();
       commitSelfRestartState(true);
       sendSSE(res, 'error', {
-        code: err instanceof SelfUpdateRestartBlockedError ? err.code : 'self_restart_failed',
+        code: err instanceof SelfUpdateRestartBlockedError || err instanceof SelfUpdateHandoffError ? err.code : 'self_restart_failed',
         message: (err as Error).message,
+        ...(err instanceof SelfUpdateHandoffError ? err.diagnosis : {}),
       });
       res.end();
     } finally {
@@ -26630,7 +26638,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         },
       }, maintenanceOwner);
       await scheduleDetachedCdsRestart({ branchLabel: branch || '', source: 'api.self-update', delayMs: 500,
-        maintenanceOwner, preserveQueued: restartFlush === 'flushed', rollback: rollbackCheckpoint });
+        maintenanceOwner, flushResult: restartFlush, rollback: rollbackCheckpoint });
       keepUpdate = true;
 
       // Step 4: restart CDS via detached process
@@ -26661,6 +26669,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     } catch (err) {
       if (err === targetUnconfirmed) {
         failWith('gate', { code: 'self_update_target_unconfirmed', message: targetUnconfirmed.message });
+        return;
+      }
+      if (err instanceof SelfUpdateHandoffError) {
+        if (!res.writableEnded) failWith('restart', { code: err.code, raw: err.message });
+        else recordFailure(err.diagnosis.cause, err.diagnosis);
         return;
       }
       if (err instanceof SelfUpdateRestartBlockedError) {
@@ -27622,7 +27635,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         },
       }, maintenanceOwner);
       await scheduleDetachedCdsRestart({ branchLabel: target, source: 'api.self-force-sync',
-        maintenanceOwner, preserveQueued: restartFlush === 'flushed', rollback: rollbackCheckpoint });
+        maintenanceOwner, flushResult: restartFlush, rollback: rollbackCheckpoint });
       keepUpdate = true;
 
       // * 2026-05-06 双模式 self-update 出口:
@@ -27649,6 +27662,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       res.end();
 
     } catch (err) {
+      if (err instanceof SelfUpdateHandoffError) {
+        if (!res.writableEnded) failWith('restart', { code: err.code, raw: err.message });
+        else recordFailure(err.diagnosis.cause, err.diagnosis);
+        return;
+      }
       if (err instanceof SelfUpdateRestartBlockedError) {
         failWith('restart-drain', { code: err.code, message: err.message,
           raw: err.remaining.join(', '), extra: { pendingRuns: err.remaining, waitedMs: err.waitedMs } });
