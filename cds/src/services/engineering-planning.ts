@@ -212,12 +212,28 @@ export class EngineeringPlanningService {
         for (const item of batch) item.reject(error);
         continue;
       }
+      let wroteSinceRead = false;
       for (const item of batch) {
         try {
           const event = item.observation;
           const repository = event.type === 'pull_request' ? event.pullRequest.repository : event.repository;
           if (this.github?.repositoryFor(projectId)?.toLowerCase() === repository.toLowerCase()) {
-            state = await this.applyObservation(projectId, state, event);
+            if (!state) {
+              state = await this.load(projectId);
+              wroteSinceRead = false;
+            }
+            let changes = applyPullRequestObservation(state.pullRequests, event);
+            if (!changes.length && wroteSinceRead) {
+              // Another writer can advance the head during our await. A no-op
+              // has no CAS to detect this, so confirm it against a fresh delta.
+              state = await this.load(projectId);
+              wroteSinceRead = false;
+              changes = applyPullRequestObservation(state.pullRequests, event);
+            }
+            if (changes.length) {
+              state = await this.publishObservation(projectId, state, event, changes);
+              wroteSinceRead = true;
+            }
           }
           item.resolve();
         } catch (error) {
@@ -233,18 +249,20 @@ export class EngineeringPlanningService {
     this.observations.delete(projectId);
   }
 
-  private async applyObservation(projectId: string, state: PlanningState | undefined, observation: PlanningGitHubObservation): Promise<PlanningState> {
+  private async publishObservation(projectId: string, state: PlanningState, observation: PlanningGitHubObservation,
+    pullRequests: ReturnType<typeof applyPullRequestObservation>): Promise<PlanningState> {
     for (let attempts = 0; attempts < 10; attempts++) {
-      state ??= await this.load(projectId);
-      const pullRequests = applyPullRequestObservation(state.pullRequests, observation);
-      if (!pullRequests.length) return state;
+      if (attempts) {
+        state = await this.load(projectId);
+        pullRequests = applyPullRequestObservation(state.pullRequests, observation);
+        if (!pullRequests.length) return state;
+      }
       if (await this.publish(state, { projectId, revision: state.revision + 1,
         pullRequests, debts: [], decisions: [], plans: [], proposals: [], events: [] })) {
         planningPressure.committed++;
         return this.latest.get(projectId)!;
       }
       planningPressure.conflicts++;
-      state = undefined;
     }
     throw new Error('PR observation could not acquire a project revision');
   }

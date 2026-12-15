@@ -13,7 +13,7 @@ const row = (projectId: string): EngineeringPlanningCommit => ({
     openedAt: now, updatedAt: now, state: 'open', headSha, headBranch: 'demo',
     decisionRefs: [], debtRefs: [], observation: { action: 'opened' }, checks: {} }],
 });
-const event = (id: number): PlanningGitHubObservation => ({
+const event = (id: number): Extract<PlanningGitHubObservation, { type: 'check_run' }> => ({
   type: 'check_run', repository, numbers: [7], headSha, checkKey: 'check-' + id,
   check: { id, action: 'completed', state: 'pass' },
 });
@@ -73,6 +73,23 @@ describe('工程规划 GitHub 并发回执', () => {
     expect(read.mock.calls).toEqual([['a', 0], ['a', 1], ['a', 2]]);
     expect(Object.keys(history.at(-1)!.pullRequests![0].checks)).toEqual(['check-1', 'check-2']);
     expect(planningPressure.pending).toBe(0);
+  });
+
+  it('同批写入期间外部推进 PR 提交，下一条检查不能基于旧状态直接忽略', async () => {
+    const { service, append, history, read } = fixture();
+    const next = '2'.repeat(40);
+    append.mockImplementationOnce(async commit => {
+      const update = row('a');
+      update.revision = 3;
+      update.pullRequests![0].headSha = next;
+      history.push(commit, update);
+      return true;
+    });
+    await Promise.all([service.recordGithubObservation('a', event(1)),
+      service.recordGithubObservation('a', { ...event(2), headSha: next })]);
+    expect(history.at(-1)?.revision).toBe(4);
+    expect(history.at(-1)?.pullRequests![0].checks['check-2'].state).toBe('pass');
+    expect(read.mock.calls).toEqual([['a', 0], ['a', 2]]);
   });
 
   it('首读失败不缓存错误，下一批重读，写入完成前不回成功', async () => {
