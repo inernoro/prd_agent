@@ -39,6 +39,9 @@ export function readArtifactVerificationProbe(value: unknown): ArtifactVerificat
 
 export class ArtifactVerificationAttempt {
   private readonly startedAt = performance.now();
+  private finishedAt?: number;
+  /** 同步核验发生在受理之前，单号落盘耗时不能算进镜像核验。 */
+  finish(): void { this.finishedAt ??= performance.now(); }
   private readonly local: ArtifactVerificationProbe = { stepsMs: {}, pullRequests: 0, pullsSucceeded: 0, reusedImages: 0 };
   private executorId = 'unknown';
   private requiredProfiles = 0;
@@ -53,6 +56,9 @@ export class ArtifactVerificationAttempt {
   useRemoteProbe(value: unknown): void { this.executorProbe = readArtifactVerificationProbe(value); }
   signal(signal: ArtifactVerificationSignal): void {
     this.local.signals = [...new Set([...this.local.signals ?? [], signal])];
+  }
+  hasSignal(signal: ArtifactVerificationSignal): boolean {
+    return this.local.signals?.includes(signal) === true || this.executorProbe?.signals?.includes(signal) === true;
   }
   requestPull(): void { this.local.pullRequests++; }
   succeedPull(): void { this.local.pullsSucceeded++; }
@@ -70,7 +76,7 @@ export class ArtifactVerificationAttempt {
     request: Pick<BranchOperationRequest, 'actor' | 'kind' | 'source' | 'requestId'>, result?: ArtifactAdmission) {
     const probe = this.executorId === 'local' ? this.snapshot() : this.executorProbe;
     const outcome = result?.state || 'interrupted';
-    const executionMs = Math.round(performance.now() - this.startedAt);
+    const executionMs = Math.round((this.finishedAt ?? performance.now()) - this.startedAt);
     const checkpointedProfiles = result ? new Set(result.artifacts.flatMap(artifact => artifact.profileIds)).size : undefined;
     const details: ArtifactVerificationEventDetails = {
       ...probe, runId: run.id, executorId: this.executorId, retry: this.retry, requiredProfiles: this.requiredProfiles,
@@ -79,11 +85,13 @@ export class ArtifactVerificationAttempt {
       outcome, executionMs, elapsedSinceAcceptedMs: Math.max(0, Date.now() - Date.parse(run.startedAt)),
       reason: result?.reason && ARTIFACT_WAIT_REASONS.includes(result.reason) ? result.reason : undefined,
     };
-    const level = result?.reason === 'verification-unavailable' ? 'warn' : 'info';
+    const level = result?.reason === 'verification-unavailable' || result?.reason === 'access-denied' ? 'warn' : 'info';
     const profileId = result?.profileIds?.[0];
     const counts = probe ? ` · 拉取请求 ${probe.pullRequests} · 复用 ${probe.reusedImages}` : '';
     const progress = checkpointedProfiles === undefined ? '' : ` · 累计已核验 ${checkpointedProfiles}/${this.requiredProfiles}`;
-    const message = `镜像核验${outcome === 'ready' ? '通过' : outcome === 'waiting' ? '等待重试' : '中断'} · ${executionMs} 毫秒 · 执行器 ${this.executorId}${profileId ? ` · 服务 ${profileId}` : ''}${progress}${counts}`;
+    const status = outcome === 'waiting' && result?.reason === 'access-denied' ? '：镜像仓库拒绝拉取'
+      : { ready: '通过', waiting: '等待重试', interrupted: '中断' }[outcome];
+    const message = `镜像核验${status} · ${executionMs} 毫秒 · 执行器 ${this.executorId}${profileId ? ` · 服务 ${profileId}` : ''}${progress}${counts}`;
     try {
       sink?.record({
         category: 'system', severity: level,

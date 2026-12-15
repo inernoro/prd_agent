@@ -113,12 +113,45 @@ describe('hosted SSO administration', () => {
         enabled: true, panelBinding: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
       });
       expect(JSON.parse((await request(panel + '/status', '')).body)).toEqual({ enabled: false });
+      expect(sso.previewAccessTarget('preview.example.net')).toMatchObject({
+        projectId: project.id, branchId: branch.id, origin: siteAddress,
+      });
+      expect(sso.previewAccessTarget('map.example.org')).toBeUndefined();
+      expect(sso.previewAccessTarget('unpublished.example.net')).toBeUndefined();
       const allowed = await request(session, ordinary.token, undefined, previewOrigin);
       expect(allowed.status).toBe(200);
       expect(JSON.parse(allowed.body)).toEqual({ ready: true });
       expect(allowed.headers['access-control-allow-origin']).toBe(siteAddress);
       expect(allowed.headers['access-control-allow-credentials']).toBe('true');
       expect(allowed.headers['cache-control']).toBe('no-store');
+      const probe = session + '?bindingCheck=1';
+      const issue = async () => JSON.parse((await request(probe, ordinary.token, undefined, previewOrigin)).body);
+      const hint = await issue();
+      expect(hint).toEqual({ ready: true, ticket: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+      expect(JSON.parse((await request(probe, '', undefined, previewOrigin)).body)).toEqual({ ready: false });
+      const site = sso.site(branch.id)!;
+      expect(await sso.consumeBindingCheck({ ...site, projectId: 'other' }, hint.ticket)).toBeUndefined();
+      expect(await sso.consumeBindingCheck(site, hint.ticket)).toBeUndefined();
+      expect(await sso.consumeBindingCheck({ ...site, id: 'other' }, (await issue()).ticket)).toBeUndefined();
+      expect(await sso.consumeBindingCheck({ ...site, revision: 'changed' }, (await issue()).ticket)).toBeUndefined();
+      const redeem = async (ticket: string, browser = false) => {
+        return new Promise<{ status: number; body: string }>((resolve, reject) => {
+          const req = http.request({ hostname: '127.0.0.1', port: address.port, path: panel + '/check', method: 'POST',
+            headers: { Host: origin.host, 'Content-Type': 'application/json', ...(browser ? previewOrigin : {}) } }, res => {
+            const chunks: Buffer[] = [];
+            res.on('data', chunk => chunks.push(chunk));
+            res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString() }));
+          });
+          req.on('error', reject);
+          req.end(JSON.stringify({ ticket, clientId: 'cds-site:' + site.id, redirectUri: siteAddress + '/auth/callback' }));
+        });
+      };
+      const one = (await issue()).ticket;
+      expect((await redeem(one, true)).status).toBe(403);
+      const checked = await redeem(one);
+      expect(checked.status).toBe(200);
+      expect(JSON.parse(checked.body)).toEqual({ sub: owner.id, projectId: project.id });
+      expect((await redeem(one)).status).toBe(403);
       const anonymous = await request(session, '', undefined, previewOrigin);
       expect(JSON.parse(anonymous.body)).toEqual({ ready: false });
       const system = await request(session, '', undefined, { ...previewOrigin, Cookie: '__Host-cds_token=verified-fixture' });

@@ -72,6 +72,7 @@ describe('预览角标运行版本刷新', () => {
     let latest: string | null = 'b'.repeat(40);
     const context: Record<string, unknown> = {
       API: '/api', BRANCH_ID: 'b', commitSha: 'a'.repeat(40), syncState: { visible: false }, branchInfoFetchSequence: 0,
+      branchStreamInterrupted: false, initialBranchPending: true, AbortController, setTimeout, clearTimeout,
       unwatchTitle: () => {},
       fetch: async (url: string) => ({ ok: true, json: async () => url.split('?')[0].endsWith('/branches')
         ? { tabTitleEnabled: false, branches: [{ id: 'b', status: 'running', runningCommitSha: latest }] }

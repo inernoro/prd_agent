@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import type { DeploymentRun, DeploymentRunStatus } from '../types.js';
 import type { DeploymentRunService } from '../services/deployment-run.js';
 import type { DeploymentDiagnosisService } from '../services/deployment-diagnosis.js';
+import { deploymentRunForDisplay } from '../services/deployment-failure-classifier.js';
 import { logPayloadForHumanView } from '../services/human-project-access.js';
 
 const DEPLOYMENT_RUN_STATUSES = new Set<DeploymentRunStatus>([
@@ -103,7 +104,7 @@ export function createDeploymentRunsRouter(deps: DeploymentRunsRouterDeps): Rout
         });
         snapshotSent = true;
       }
-      for (const event of result.events) {
+      for (const event of deploymentRunForDisplay({ ...result.run, events: result.events }).events) {
         writeSse(res, 'deployment-event', event, event.seq);
         afterSeq = event.seq;
       }
@@ -189,7 +190,7 @@ export function createDeploymentRunsRouter(deps: DeploymentRunsRouterDeps): Rout
       res.status(access.status).json(access.body);
       return;
     }
-    res.json(logPayloadForHumanView(req, { run }));
+    res.json(logPayloadForHumanView(req, { run: deploymentRunForDisplay(run) }));
   });
 
   return router;
@@ -216,8 +217,8 @@ function toRunSummary(run: DeploymentRun): Omit<DeploymentRun, 'events'> & {
   eventCount: number;
   latestEvent?: DeploymentRun['events'][number];
 } {
-  const { events, ...summary } = run;
-  return { ...summary, eventCount: events.length, latestEvent: events.at(-1) };
+  const { events, ...summary } = deploymentRunForDisplay({ ...run, events: run.events.slice(-1) });
+  return { ...summary, eventCount: run.events.length, latestEvent: events.at(-1) };
 }
 
 function writeSse(res: Response, eventName: string, data: unknown, id?: number): void {

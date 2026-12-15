@@ -12,6 +12,8 @@ import type { CdsConfig, IShellExecutor, BranchEntry, OperationLog, OperationLog
 import { topoSortLayers } from '../services/topo-sort.js';
 import { admittedArtifactProfile, artifactInspectionContext, type ArtifactAdmission } from '../services/artifact-admission.js';
 import { ArtifactVerificationAttempt, artifactVerificationMonitorEnabled } from '../services/artifact-verification-probe.js';
+import { profileStoragePreflightFailure } from '../services/deployment-storage-boundary.js';
+import { storageDeclarationReason } from '../services/deployment-failure-classifier.js';
 import { componentInputComparator } from '../services/prebuilt-reuse.js';
 import { BranchOperationCoordinator, BranchOperationSupersededError, type BranchOperationTrigger } from '../services/branch-operation-coordinator.js';
 import { normalizeProjectProfileDependencies } from '../services/project-profile-dependencies.js';
@@ -26,6 +28,21 @@ export interface ExecutorRouterDeps {
   containerService: ContainerService;
   shell: IShellExecutor;
   config: CdsConfig;
+}
+
+// 旧执行器可能把 Docker 本地权限错误归为 access-denied。新版只为本次目标的
+// 明确拒绝签发此标记，它属于准入结果，不能依赖诊断采集开关。
+function confirmedRegistryDenial(result: ArtifactAdmission, target: string): true | undefined {
+  return result.state === 'waiting' && result.reason === 'access-denied'
+    && result.targetCommitSha === target.toLowerCase() ? true : undefined;
+}
+
+// 旧主控可能未预检。只返回确定性声明错误，实际卷、镜像和运行时身份仍由启动前检查确认。
+function storagePreflightRejection(profiles: BuildProfile[], worktreePath: string) {
+  const failure = profileStoragePreflightFailure(profiles, worktreePath);
+  if (!failure) return;
+  return { code: failure.code, reason: storageDeclarationReason(failure.code), accepted: false,
+    retryable: failure.retryable, message: failure.summary + (failure.suggestedAction || ''), failure };
 }
 
 export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
@@ -109,6 +126,13 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       const qualification = owner ? artifactOwnerGuard(owner.branchId, owner.branchName, owner.projectId, assertRequest) : { assertCurrent: assertRequest, worktree: undefined };
       const { assertCurrent } = qualification;
       assertCurrent();
+      const worktreePath = owner ? stateService.getBranch(owner.branchId)?.worktreePath
+        || WorktreeService.worktreePathFor(config.worktreeBase, owner.projectId, owner.branchId) : config.repoRoot;
+      const rejection = storagePreflightRejection(profiles, worktreePath);
+      if (rejection) {
+        res.status(409).json({ ...rejection, error: rejection.code, targetCommitSha: commitSha.toLowerCase() });
+        return;
+      }
       if (owner) preparation = preparations.beginDeploymentPreparation({ branchId: owner.branchId, projectId: owner.projectId,
         kind: 'deploy', trigger: 'system', commitSha, commitPinned: true, source: 'executor.artifact-preflight' });
       const measurement = owner && measure === true && artifactVerificationMonitorEnabled() ? new ArtifactVerificationAttempt() : undefined;
@@ -116,9 +140,9 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       const retryContext = owner && retry && typeof retry === 'object' && !Array.isArray(retry)
         ? { profileId: typeof retry.profileId === 'string' && retry.profileId.length <= 256 ? retry.profileId : undefined } : undefined;
       const result = await containerService.inspectDeploymentArtifacts(profiles as BuildProfile[], commitSha, assertCurrent,
-        { ...context, retry: retryContext });
+        { ...context, projectId: owner?.projectId, retry: retryContext });
       context.remainingMs();
-      res.json(measurement ? { ...result, probe: measurement.snapshot() } : result);
+      res.json({ ...result, registryDenialConfirmed: confirmedRegistryDenial(result, commitSha), probe: measurement?.snapshot() });
     } catch {
       res.status(503).json({ error: '产物核验暂不可用，尚未开始部署' });
     } finally { preparation?.release(); res.off('close', onClose); }
@@ -249,6 +273,12 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       }
       const { assertCurrent: assertArtifactOwner, worktree: artifactWorktree } = artifactOwnerGuard(branchId, branchName, resolvedProjectId, assertCurrent);
       if (requiresArtifactAdmission) assertArtifactOwner();
+      const rejection = storagePreflightRejection(profilesData,
+        currentEntry?.worktreePath || WorktreeService.worktreePathFor(config.worktreeBase, resolvedProjectId, branchId));
+      if (rejection) {
+        sendEvent('error', { ...rejection, ...remoteOwner, targetCommitSha: target?.toLowerCase() });
+        return;
+      }
       const allowedTriggers: BranchOperationTrigger[] = ['manual', 'webhook', 'auto-lifecycle', 'scheduler', 'janitor', 'system'];
       preparation = preparations.beginDeploymentPreparation({ branchId, projectId: actualProjectId, kind: 'deploy',
         trigger: allowedTriggers.includes(trigger as BranchOperationTrigger) ? trigger as BranchOperationTrigger : 'manual',
@@ -259,7 +289,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
         sendEvent('step', { step: 'artifact-preflight', status: 'running', title: '正在核验全部必需镜像及本地产物' });
         try {
           const context = artifactInspectionContext(shell, artifactWorktree, config.repoRoot, assertArtifactOwner);
-          admission = await containerService.inspectDeploymentArtifacts(profilesData as BuildProfile[], target!, assertArtifactOwner, { ...context, inspectLocalArtifacts: true });
+          admission = await containerService.inspectDeploymentArtifacts(profilesData as BuildProfile[], target!, assertArtifactOwner, { ...context, projectId: actualProjectId, inspectLocalArtifacts: true });
         } catch (error) {
           assertCurrent();
           if (error instanceof BranchOperationSupersededError) throw error;
@@ -267,8 +297,12 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
         }
         assertCurrent();
         if (admission.state !== 'ready') {
+          const registryDenialConfirmed = confirmedRegistryDenial(admission, target!);
           sendEvent('error', { code: 'artifact_not_ready', accepted: false, retryable: true, reason: admission.reason, profileIds: admission.profileIds,
-            message: '必需产物尚未通过核验，尚未受理；请由Master等待正确产物后重试，旧服务继续保留',
+            ...(registryDenialConfirmed ? { ...remoteOwner, targetCommitSha: admission.targetCommitSha, registryDenialConfirmed } : {}),
+            message: registryDenialConfirmed
+              ? '镜像仓库拒绝拉取，未进入应用启动。请核对执行器凭据和仓库权限，修复后手动重试。'
+              : '必需产物尚未通过核验，尚未受理；请由Master等待正确产物后重试，旧服务继续保留',
             ...(currentEntry ? { services: currentEntry.services } : {}) }); return;
         }
         profilesData = profilesData.map(profile => profile.prebuiltImage && !profile.managedBuild

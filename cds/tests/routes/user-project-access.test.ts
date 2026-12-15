@@ -2453,10 +2453,12 @@ describe('human project grants through the production server', () => {
     });
     expect(poll.status).toBe(200);
     const { authorizationKey, userCredential } = await poll.json();
-    const visible = await credentialCall('GET', '/api/projects', userCredential);
-    expect(visible.status).toBe(200);
-    expect(visible.body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
-    expect(visible.body.projects[0].customEnv).toBeUndefined();
+    for (const path of ['/api/projects', '/api/projects?view=cards', '/api/projects?view=branch-switcher']) {
+      const visible = await credentialCall('GET', path, userCredential);
+      expect(visible.status).toBe(200);
+      expect(visible.body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
+      expect(visible.body.projects[0].customEnv).toBeUndefined();
+    }
     const renewed = await credentialCall('POST', '/api/identity/project-credentials', userCredential, { projectId: 'project-a' });
     expect(renewed.status).toBe(201);
     expect((await credentialCall('POST', '/api/identity/project-credentials', userCredential, { projectId: 'project-b' })).status).toBe(403);

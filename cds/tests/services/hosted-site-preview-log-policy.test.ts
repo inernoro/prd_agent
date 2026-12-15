@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { HttpLogStore, redactHeaders, redactBodyText } from '../../src/services/http-log-store.js';
-import { isHostedSitePreviewRequest, redactHostedSitePreviewLog } from '../../src/services/hosted-site-preview-log-policy.js';
+import { isHostedSitePreviewRequest, redactHostedSitePreviewLog, registryCredentialLogPath } from '../../src/services/hosted-site-preview-log-policy.js';
 import { ProxyService } from '../../src/services/proxy.js';
 import { ProxyHandler } from '../../src/forwarder/proxy-handler.js';
 import { normalizedPlanningPath } from '../../src/routes/engineering-planning.js';
@@ -93,7 +93,7 @@ describe('hosted site preview logging boundary', () => {
     expect(record.request.bodyPreview).toContain(ticket);
   });
 
-  it.each((['master', 'forwarder'] as const).flatMap((layer) => [preview, '/api/hosted-site-preview-access'].flatMap((requestPath) =>
+  it.each((['master', 'forwarder'] as const).flatMap((layer) => [preview, '/api/hosted-site-preview-access', '/api/projects/demo/registry-credentials'].flatMap((requestPath) =>
     [200, 404].map((status) => ({ layer, requestPath, status })))))('keeps real forwarding bytes but sanitizes all log sinks: $layer $requestPath $status', async ({ layer, requestPath, status }) => {
     vi.stubEnv('CDS_FORWARDER_ACCESS_LOG', '1');
     const records: unknown[] = [];
@@ -264,7 +264,7 @@ function loadMasterMiddleware(kind: 'early-failure' | 'activity' | 'mutation', o
     deps: { config: { repoRoot: '/synthetic-no-read' }, stateService: { getBranch: () => undefined }, serverEventLogStore: { record: (value: unknown) => output.push(value) } },
     console: { warn: (...args: unknown[]) => output.push(args) },
     createRequestId: () => 'synthetic-master-request', readBundledCdsCliVersion: () => undefined,
-    isHostedSitePreviewRequest, redactHostedSitePreviewLog, normalizedPlanningPath, normalizedDesignPath, normalizedPreviewAccessPath,
+    isHostedSitePreviewRequest, redactHostedSitePreviewLog, registryCredentialLogPath, normalizedPlanningPath, normalizedDesignPath, normalizedPreviewAccessPath,
     normalizedSealedStoragePath: () => null, resolveApiLabel: () => 'Synthetic endpoint', activitySeq: 0,
     broadcastActivity: (value: unknown) => output.push(value), getRemoteAddr: () => '127.0.0.1',
     extractApiMutationContext: () => ({}), resolveActorFromRequest: () => 'synthetic-user',

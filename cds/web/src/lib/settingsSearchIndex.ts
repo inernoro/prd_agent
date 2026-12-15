@@ -78,8 +78,6 @@ export const PROJECT_TAB_LABELS: Record<string, string> = {
   migration: '迁移',
   cache: '缓存诊断',
   backup: '周期备份',
-  // 「交付模式」是这条守卫落地时才发现漏登记的（它比周期备份早）。补的是名字，
-  // 让命令面板显示得出路径；它还缺 PROJECT_SETTINGS_INDEX 条目，记在台账 E89。
   delivery: '交付模式',
   stats: '统计',
   activity: '活动日志',
@@ -444,6 +442,14 @@ export const PROJECT_SETTINGS_INDEX: SettingsIndexEntry[] = [
     tab: 'env',
     scope: 'project',
     keywords: ['项目环境变量', '环境变量', 'env', 'project env', 'customenv', 'key=value', '变量'],
+  },
+  {
+    id: 'proj:delivery:registry-credentials',
+    label: 'CNB 镜像拉取凭据',
+    hint: '交付模式 · 系统所有者管理本项目的默认凭据和仓库专用凭据',
+    tab: 'delivery',
+    scope: 'project',
+    keywords: ['交付模式', 'CNB', 'docker.cnb.cool', 'registry', 'pull', '私有镜像', '镜像仓库', '镜像凭据', '拉取凭据', '访问令牌'],
   },
   {
     id: 'proj:runtime-defaults',

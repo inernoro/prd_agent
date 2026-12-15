@@ -301,13 +301,14 @@ x-cds-deploy-modes:
       containerPort: 80
 services:
   # ── App Services (有相对路径 volume mount) ──
+  # 源码模式的 NuGet 和 pnpm 缓存使用构建容器的私有可写层。
+  # 极速模式直接运行镜像，不能继承共享构建卷。
 
   api:
     image: mcr.microsoft.com/dotnet/sdk:8.0
     working_dir: /repo
     volumes:
       - .:/repo
-      - api-nuget-cache:/root/.nuget/packages
     ports:
       - "5000"
     command: >-
@@ -402,7 +403,6 @@ services:
     volumes:
       # 挂载仓库根目录，确保 prd-admin/public 内指向仓库级资源的符号链接可解析。
       - .:/repo
-      - admin-pnpm-store:/pnpm/store
     ports:
       - "8000"
     # 默认 dev：秒级就绪，避免 static 冷构建 OOM（exitCode=137）。需要 dist 时在 CDS 切 static 模式。
@@ -433,7 +433,6 @@ services:
     working_dir: /repo
     volumes:
       - .:/repo
-      - api-nuget-cache:/root/.nuget/packages
     ports:
       - "8090"
     command: >-
@@ -485,7 +484,6 @@ services:
     working_dir: /repo
     volumes:
       - .:/repo
-      - api-nuget-cache:/root/.nuget/packages
     ports:
       - "8091"
     command: >-
@@ -569,7 +567,6 @@ services:
     working_dir: /repo
     volumes:
       - .:/repo
-      - llmgw-web-pnpm-store:/pnpm/store
     ports:
       - "8100"
     command: >-
@@ -641,8 +638,5 @@ services:
       retries: 3
 
 volumes:
-  api-nuget-cache:
-  admin-pnpm-store:
-  llmgw-web-pnpm-store:
   mongodb-data:
   redis-data:

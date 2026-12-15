@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { getConsumptionAlerts, resolveConsumptionAlert } from '@/lib/api';
-import type { ConsumptionAlert, ConsumptionAlertAction } from '@/lib/types';
+import { getConsumptionAlerts, grantRateRelief, restoreRateLimit, resolveConsumptionAlert } from '@/lib/api';
+import type { ConsumptionAlert, ConsumptionAlertAction, ConsumptionAlertFeed, RateRelief } from '@/lib/types';
 import { fmtDate } from '@/lib/logsHelpers';
 import { Button } from './ui';
 
@@ -15,10 +15,30 @@ const resolutionErrors: Record<string, string> = {
 
 const localTime = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false });
 
-export function ConsumptionAlertsPanel({ refreshToken }: { refreshToken: number }) {
-  const [alerts, setAlerts] = useState<ConsumptionAlert[]>([]);
+const reliefErrors: Record<string, string> = {
+  RATE_RELIEF_FORBIDDEN: '需要当前租户的网关管理权限。',
+  RATE_RELIEF_INVALID: '请检查放开范围及原因。',
+  ALERT_NOT_FOUND: '这条预警已过期或不可见。',
+  RATE_RELIEF_UNAVAILABLE: '这条预警不支持所选范围。',
+  RATE_RELIEF_ACTIVE: '该范围已临时放开，请核对到期时间。',
+  RATE_RELIEF_INACTIVE: '该操作已经结束，请核对最新状态。',
+};
+
+function isCovered(alert: ConsumptionAlert, reliefs: RateRelief[]) {
+  return reliefs.some(item => item.scope === 'tenant' ||
+    (alert.scope === 'app-caller' && item.appCallerCode?.trim().toUpperCase() === alert.appCallerCode?.trim().toUpperCase()));
+}
+
+export function ConsumptionAlertsPanel({ refreshToken, alertId }: { refreshToken: number; alertId?: string }) {
+  const [feed, setFeed] = useState<ConsumptionAlertFeed>();
+  const scroll = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const [choice, setChoice] = useState<{ id: string; scope: RateRelief['scope'] }>();
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(!!alertId);
   const [revision, setRevision] = useState(0);
   const [now, setNow] = useState(Date.now);
 
@@ -27,10 +47,10 @@ export function ConsumptionAlertsPanel({ refreshToken }: { refreshToken: number 
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function load() {
       try {
-        const result = await getConsumptionAlerts();
+        const result = await getConsumptionAlerts(alertId);
         if (!active) return;
         if (result.success && result.data) {
-          setAlerts(result.data.items ?? []);
+          setFeed(result.data);
           setError(null);
         } else {
           setError('请求预警暂时无法更新，请刷新请求记录。');
@@ -40,31 +60,83 @@ export function ConsumptionAlertsPanel({ refreshToken }: { refreshToken: number 
       } finally {
         if (active) {
           setNow(Date.now());
-          if (expanded) timer = setTimeout(load, 12_000);
+          timer = setTimeout(load, expanded ? 12_000 : 30_000);
         }
       }
     }
     void load();
     return () => { active = false; clearTimeout(timer); };
-  }, [refreshToken, revision, expanded]);
+  }, [refreshToken, revision, expanded, alertId]);
 
-  if (error && alerts.length === 0) return <p role="status" style={{ color: 'var(--text-muted)', margin: 0 }}>{error}</p>;
-  if (alerts.length === 0) return null;
+  useEffect(() => {
+    if (choice) form.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [choice]);
 
+  async function update(run: () => Promise<{ success: boolean; error?: { code?: string } | null }>, message: string) {
+    setBusy(true);
+    setNotice('');
+    try {
+      const result = await run();
+      if (result.success) {
+        setChoice(undefined);
+        setNotice(message);
+      } else {
+        setNotice(reliefErrors[result.error?.code ?? ''] ?? '操作未确认，请刷新后核对。');
+      }
+    } catch {
+      setNotice('网络异常，请先核对最新状态。');
+    } finally {
+      if (scroll.current) scroll.current.scrollTop = 0;
+      setBusy(false);
+      setRevision(value => value + 1);
+    }
+  }
+
+  const alerts = feed?.items ?? [];
+  const reliefs = (feed?.rateReliefs ?? []).filter(row => Date.parse(row.expiresAt) > now);
+  const active = alerts.filter(row => row.kind === 'blocked' && row.restoresAt &&
+    Date.parse(row.restoresAt) > now && !isCovered(row, reliefs));
+  const targetMissing = alertId && !alerts.some(row => row.id === alertId);
+  if (error && !feed) return <p role="status" style={{ color: 'var(--text-muted)', margin: 0 }}>{error}</p>;
+  if (!feed || (!alerts.length && !reliefs.length && !targetMissing && !notice)) return null;
+
+  function choose(id: string, scope: RateRelief['scope']) {
+    setNotice('');
+    setReason('临时恢复业务并观察请求量');
+    setChoice({ id, scope });
+  }
+
+  const summary = active.length ? '已限流 · ' + active.length + ' 条预警'
+    : reliefs.length ? '限流已临时放开 · ' + reliefs.length + ' 项'
+    : alerts.some(row => row.kind === 'blocked') ? '历史限流记录'
+    : alerts.some(row => row.metric === 'request_rate_baseline') ? '调用量异常增长' : '请求预警';
   return (
-    <details onToggle={(event) => setExpanded(event.currentTarget.open)}
-      style={{ flexShrink: 0, border: '1px solid var(--warn)', borderRadius: 8, padding: '8px 12px' }}>
+    <details open={expanded} className="lg-consumption-alerts" onToggle={(event) => {
+      setExpanded(event.currentTarget.open);
+      if (!event.currentTarget.open) setChoice(undefined);
+    }}
+      style={{ minWidth: 0, maxWidth: '100%', flexShrink: 0, border: '1px solid var(--warn)', borderRadius: 8, padding: '8px 12px' }}>
       <summary style={{ cursor: 'pointer', color: 'var(--warn)' }}>
         <AlertTriangle size={15} aria-hidden="true" style={{ verticalAlign: 'middle', marginRight: 8 }} />
-        平台请求预警：{alerts.some((alert) => alert.kind === 'blocked') ? '已拦截超限调用' : alerts.some((alert) => alert.metric === 'request_rate_baseline') ? '检测到调用量异常增长' : '调用量接近保护上限'}，展开查看
+        <span aria-live="polite">{summary}</span>
       </summary>
-      <p style={{ color: 'var(--text-secondary)', margin: '8px 0' }}>
-        以下为最近 7 天预警。固定限制在对应窗口结束后恢复；动态增长预警仅提示历史基线变化，不修改现有限额。请先核对任务范围，避免重复重试。次数保护不代表实际费用上限。
-      </p>
       {error && <p role="status">{error}</p>}
-      <ul style={{ paddingLeft: 20, margin: 0, maxHeight: 'min(65vh, 600px)', overflowY: 'auto' }}>
+      {notice && <p role="status">{notice}</p>}
+      {targetMissing && <p role="status">通知中的预警已过期或当前账号不可见。以下仅列出可见记录。</p>}
+      <div className="lg-alert-scroll" ref={scroll}>
+        {reliefs.map(({ id, scope, appCallerCode, expiresAt, reason }) => (
+          <div className="lg-relief-active" key={id ?? scope + ":" + appCallerCode}>
+            <strong>{scope === 'tenant' ? '全系统（当前租户）' : appCallerCode} · 已临时放开</strong>
+            <span>{localTime(expiresAt)} 自动恢复限流{reason && ' · ' + reason}</span>
+            {feed.canManageRateRelief && id && <Button size="sm" disabled={busy}
+              onClick={() => void update(() => restoreRateLimit(id), '已结束本次放开。其他放开记录仍按各自范围生效。')}>提前恢复限流</Button>}
+          </div>
+        ))}
+        <p>最近 7 天的请求预警。动态增长仅提示异常，不修改现有限额。放开前请检查近期发布和异常重试。</p>
+        <ul>
         {alerts.map((alert) => (
-          <li key={alert.id} style={{ marginBottom: 8, overflowWrap: 'anywhere' }}>
+          <li key={alert.id} className={alert.id === alertId ? 'lg-alert-target' : ''}>
+            {alert.id === alertId && <strong>来自通知 · </strong>}
             <strong>{alert.kind === 'blocked' ? '已拦截' : alert.metric === 'request_rate_baseline' ? '动态增长' : '接近上限'}</strong>{' · '}
             {alert.scope === 'tenant' ? '租户合计' : <span title={alert.appCallerCode}>{alert.appCallerTitle || alert.appCallerCode}</span>}{' · '}
             <span title={alert.origin === 'automatic' ? undefined : '一般基线与自动基线独立；已明确配置的共享限额仍汇总全部调用。'}>
@@ -78,9 +150,35 @@ export function ConsumptionAlertsPanel({ refreshToken }: { refreshToken: number 
             {alert.kind === 'blocked' && alert.restoresAt && (
               <AlertResolution alert={alert} restoresAt={alert.restoresAt} now={now} refresh={() => setRevision(value => value + 1)} />
             )}
+            {alert.id === alertId && active.includes(alert) && !feed.canManageRateRelief &&
+              <div>需要临时放开时，请联系当前租户的网关管理员。</div>}
+            {alert.kind === 'blocked' && alert.restoresAt && feed.canManageRateRelief && !reliefs.some(row => row.scope === 'tenant') && (
+              <div className="lg-relief-controls">
+                {alert.scope === 'app-caller' && alert.appCallerCode && !isCovered(alert, reliefs) &&
+                  <Button size="sm" disabled={busy} onClick={() => choose(alert.id, 'app-caller')}>放开此调用方</Button>}
+                <Button size="sm" disabled={busy} onClick={() => choose(alert.id, 'tenant')}>放开全系统</Button>
+                {choice?.id === alert.id && (choice.scope === 'tenant' || !isCovered(alert, reliefs)) && (
+                  <form ref={form} onSubmit={event => {
+                    event.preventDefault();
+                    const scope = choice.scope;
+                    void update(() => grantRateRelief(alert.id, scope, reason.trim()), '已临时放开 15 分钟，未自动重试已拦截的请求。');
+                  }}>
+                    <strong>{choice.scope === 'tenant' ? '当前租户的所有调用方和租户总量' :
+                      alert.appCallerCode + ' 的所有请求类型（仍受租户总量限制）'}</strong>
+                    <span>暂停请求频率限制 15 分钟，可能增加费用。预算、鉴权、密钥和上游限制继续生效。</span>
+                    <label>操作原因 <input required maxLength={200} value={reason} onChange={e => setReason(e.target.value)} /></label>
+                    <Button type="submit" size="sm" variant="primary" disabled={busy || !reason.trim()}>
+                      {choice.scope === 'tenant' ? '确认放开当前租户 15 分钟' : '确认放开 15 分钟'}
+                    </Button>
+                    <Button type="button" size="sm" disabled={busy} onClick={() => setChoice(undefined)}>取消</Button>
+                  </form>
+                )}
+              </div>
+            )}
           </li>
         ))}
-      </ul>
+        </ul>
+      </div>
     </details>
   );
 }

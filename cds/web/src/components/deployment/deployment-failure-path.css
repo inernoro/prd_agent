@@ -1,0 +1,33 @@
+.deployment-failure-path { container-type: inline-size; }
+.deployment-failure-path ol { display: flex; }
+.deployment-failure-path ol li {
+  position: relative;
+  display: grid;
+  flex: 1;
+  justify-items: center;
+  gap: .125rem;
+}
+.deployment-failure-path ol li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset: .625rem auto auto calc(50% + 1rem);
+  width: calc(100% - 2rem);
+  border-top: 1px solid hsl(var(--hairline));
+}
+.deployment-failure-path ol li[aria-current]:not(:last-child)::after { border-top-style: dashed; }
+@container (width < 20rem) {
+  .deployment-failure-path ol { flex-direction: column; gap: .75rem; }
+  .deployment-failure-path ol li {
+    grid-template-columns: 1.25rem 1fr auto;
+    justify-items: start;
+    align-items: center;
+    gap: .5rem;
+  }
+  .deployment-failure-path ol li:not(:last-child)::after {
+    inset: calc(100% + .125rem) auto auto .625rem;
+    width: 0;
+    height: .5rem;
+    border-top: 0;
+    border-left: 1px solid hsl(var(--hairline));
+  }
+}

@@ -448,6 +448,7 @@ describe('ReleaseService 阶段一止血', () => {
     expect(timedOut.status).toBe('failed');
     expect(timedOut.errorMessage).toContain('发布命令执行超时');
     expect(timedOut.failure?.code).toBe('release.exec.timeout');
+    expect(timedOut.failure?.owner).toBe('unknown');
     expect(timedOut.failure?.retryable).toBe(true);
     // 超时必须真的中止在跑的 SSH，而不是只改一条记录。
     expect(calls.some((call) => isDeployCommand(call.command) && call.signal.aborted)).toBe(true);
@@ -574,7 +575,7 @@ describe('ReleaseService 阶段一止血', () => {
 
     const failed = stateService.getReleaseRun(run.releaseId)!;
     expect(failed.failure?.code).toBe('release.ssh.unreachable');
-    expect(failed.failure?.owner).toBe('external');
+    expect(failed.failure?.owner).toBe('unknown');
     expect(failed.failure?.retryable).toBe(true);
     expect(failed.failure?.suggestedAction).toContain('SSH 端口');
     expect(failed.failure?.evidenceRefs).toContain(`release-run:${run.releaseId}`);
@@ -585,7 +586,9 @@ describe('ReleaseService 阶段一止血', () => {
       message: 'ssh exec exit=1 stderr=dotnet build failed',
       phase: 'deploy',
     });
-    expect(scriptExit.owner).not.toBe('unknown');
+    // Exit 1 alone neither proves a compiler error nor identifies a responsible party.
+    expect(scriptExit.code).toBe('runtime.process.crashed');
+    expect(scriptExit.owner).toBe('unknown');
     expect(scriptExit.retryable).toBe(false);
     expect(scriptExit.suggestedAction).toBeTruthy();
 
@@ -594,7 +597,7 @@ describe('ReleaseService 阶段一止血', () => {
       phase: 'healthcheck',
     });
     expect(healthcheck.code).toBe('release.healthcheck.failed');
-    expect(healthcheck.owner).toBe('code');
+    expect(healthcheck.owner).toBe('unknown');
     expect(healthcheck.retryable).toBe(true);
     expect(healthcheck.suggestedAction).toBeTruthy();
 

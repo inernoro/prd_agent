@@ -59,6 +59,7 @@ import { EnvSetupDialog } from '@/components/env/EnvSetupDialog';
 import { CommentTemplateTab } from '@/pages/project-settings/CommentTemplateTab';
 import { BackupTab } from '@/pages/project-settings/BackupTab';
 import { DbIsolationTab } from '@/pages/project-settings/DbIsolationTab';
+import { RegistryCredentialsSection } from '@/pages/project-settings/RegistryCredentialsSection';
 import type { SettingsGroupLabel } from '@/lib/settingsTaxonomy';
 import { resolveProjectSettingsTab } from '@/lib/settingsSearchIndex';
 import { bottomRightToastStyle } from '@/lib/overlayOffsets';
@@ -757,6 +758,7 @@ export function ProjectSettingsPage(): JSX.Element {
                 </TabsContent>
                 <TabsContent value="delivery">
                   <ProjectDeliveryTab key={project.id} projectId={project.id} onToast={setToast} />
+                  <RegistryCredentialsSection projectId={project.id} />
                 </TabsContent>
                 <TabsContent value="compose">
                   <ProjectComposeTab projectId={project.id} onToast={setToast} />

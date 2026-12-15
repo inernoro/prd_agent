@@ -1,13 +1,13 @@
 ---
 name: cds
 metadata:
-  version: 0.26.43
+  version: 0.27.0
 description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
 
-> **版本**：v0.26.43 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.27.0 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -77,13 +77,33 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 
 集群配置保存在各节点仓库的私有 `.cds/cluster-identity.json`（0600，排除 Git）；主节点保存成员凭据摘要，成员保存专用节点连接凭据。项目绑定须在两侧一致，改变绑定必须核对实际项目，不能按项目名猜测。配置无效时启动失败，不退回独立授权；已入群节点的集群、节点标识与角色固定，不能通过配置接口改回独立身份。配置与状态入口为 `PUT /api/cluster/identity/config`、`GET /api/cluster/identity/status`；仅系统所有者或静态管理凭据可配置，状态不返回连接密钥。主节点配置只由当前系统所有者授权的操作建立，不因为地址目录有一个站点就自动加入信任。
 
-开始部署、拉取或创建分支前，执行 `instance recommend`。CPU 一分钟负载占核心数比例达到 80% 才判为 high；失败、超时、权限问题、维护或缺字段均为 unknown。高负载时向用户说明当前负载、备用入口和已核对的集群授权状态；已有明确节点选择则沿用。CLI 不自动切换，不跨节点重放写请求；超时先查询原任务是否被接受。
+**高负载只提示，不阻塞 Git 推送。** 已授权且符合仓库规则的推送、CI 和 PR 不依赖 CDS 在线、授权或预览选站。仅推送不查 CDS。推送并预览时先独立推送，核对远端 SHA，再按 [交付与选站](../cds-deploy-pipeline/SKILL.md#交付与选站分开判断) 查同提交自动部署，避免重复触发。
+
+CDS 部署、拉取或创建分支前执行 `instance recommend`。一分钟负载占核心数达到 80% 为 `high`，提示负载与备用信息后，继续用户指定或已确认绑定的当前授权目标，无需等待选站。失败、超时、权限问题、维护或缺字段为 `unknown`，不据此判过载。只有目标不明确、缺授权或需要另行确认切站时，才就这些事项暂停对应 CDS 写入。不得自动切换或跨节点重放。超时回查原任务，服务端排空、容量、授权、健康检查和正式发布门禁照常执行。
 
 备用部署沿用同提交 CI 与预构建门禁：从目标实际返回的项目、profile、分支、部署运行及全部公开预览入口核对；不能用原有 running 状态冒充本次部署成功。身份统一不意味着项目、分支或运行数据已经同步。
 
 新项目先在主 CDS 创建并建立成员项目绑定，成员不独立创建或签发项目授权。原授权被撤销或主体被停用后，两侧均须拒绝后续请求；不得用旧本地凭据、自助补发或匿名审批绕过。
 
 ## cdscli — 唯一 CLI 入口（其他两个技能也走它）
+
+### 授权运维与审批回执
+
+收到运维、数据库建库或“提交了却没人看见”的请求，先核实原 CDS 站点与项目。能从现有凭据和回执核实的事情由 Agent 自行处理。仅在需要审批、目标有歧义或确实缺少权限时说明所需的人类操作。
+
+```bash
+cdscli operator capabilities
+cdscli operator request <opId> --args-file <私有参数文件.json> --wait 60
+cdscli operator status <requestId>
+cdscli operator wait <requestId> --timeout 60
+cdscli operator mine --limit 20
+```
+
+- 从 `capabilities` 取当前实例的动作 ID、风险、`requestable` 和参数清单。仅对已授权目标、明确操作和获准范围发起申请。用不纳入版本控制的私有 UTF-8 JSON 文件传参数对象，无参动作写 `{}`。例如获授权查看主机状态时用 `host.stats`。禁止在终端参数、报告和对话中暴露 SQL、命令、日志、密钥或审批内容。
+- `request` 先查目录，只提交一次。已有符合条件的精确授权可能直接进入执行，其他申请等系统所有者在 CDS 审批。机器不能自批、扩大范围、直接调管理端执行或拿另一项操作绕过拒绝。
+- 提交后读取 `data.id`、`status`、`code`、`nextAction` 和 `retryable`。仅 `completed` 表示已执行成功。收到编号和 `pending` 才能报告已进入待审批，无法证明通知已送达或已读。`approved` 表示已批准且结果待确认。两者均返回 `ok:false`、退出码 3。Agent 必须用原编号主动 `wait`，不要让用户查状态。提交时可用 `--wait 60` 一并等待。`wait` 只读，默认等 60 秒。超时保留原申请和编号，报告当前阶段，稍后按编号继续查。
+- `not_accepted` 说明未进入审批，可能有诊断编号。失败时按 `nextAction` 主动处理。`discover` 查目录，`fix_request` 核对参数和资源，`check_access` 或 `use_project_key` 核对站点和凭据范围，`verify_result` 先验证实际影响，`retry_later` 等待准入条件恢复。`rejected` 停止重复提交。`expired` 需重核任务和权限。`failed` 或 `unknown` 先核实实际状态，尤其注意部分生效。上述情况均非零退出。不能将非零退出或 `retryable` 当成自动重发指令。
+- 进程中断、站点重启或响应丢失时，必须先用原凭据在原站点查 `operator mine`，按编号、动作与时间核实，再查原记录。列表查询成功只证明读取成功。多笔相似或未查到时，不能认定未执行。旧站没有目录或最近记录时，已有编号仍可查 `status`，禁止改查所有者收件箱、切站重放或重建同一申请。
 
 ### 账号操作提案
 
@@ -156,9 +176,10 @@ $CLI db tables <branchId> <resourceId> --project <projectId>
 $CLI db query <branchId> <resourceId> --project <projectId> --sql-file read.sql
 $CLI db execute <branchId> <resourceId> --project <projectId> --sql-file change.sql
 $CLI db status <requestId>
+$CLI db wait <requestId> --timeout 60
 # query 复用只读工作台。execute 支持 MySQL/PostgreSQL 多条 SQL，在一条连接内执行。
 # 写入需要目标项目 Key，提交具体 SQL 后由系统所有者在 CDS 批准；机器不能自审自批。
-# pending/approved 返回退出码 3，表示尚未完成；只有 status=completed 才能报告已执行。
+# pending/approved 退出码 3。必须用 db wait 等待原编号，只有 completed 才能报告已执行。
 # 批准仅针对该请求的项目、分支、资源和 SQL。不得改成任意 shell 或转向别的数据库。
 # 遇错即停；MySQL 的已提交修改和 DDL 不保证自动回滚，实际修改前确认范围与恢复方式。
 # JSON 隔离预览没有真实数据库；对当前主机的真实数据库工作台执行，不借用别的环境。
@@ -218,6 +239,8 @@ $CLI report-folder list [--project <id>]
 数据库验收按三轴建立覆盖矩阵：网页、项目 Agent CLI、原生连接；MySQL、PostgreSQL、MongoDB；读取、写入、批量、事务、数据复制与引擎特性。再覆盖身份/审批、运行/过期/失败状态、明暗主题与数据隔离。每格写已通过、失败、未支持、按设计拒绝或未执行及证据，不用一条 SELECT 代替整库通过。
 
 - UI 与 CLI 是数据库管理通道，Agent 写入需要本次具体请求审批。
+- SQL Server 建库从 `db resources` 选择当前项目和分支的托管实例，普通服务类型也可能是 SQL Server，以实际镜像和资源 ID 为准。在支持的站点用 `db execute` 和私有 SQL 文件申请。仅支持一条 `CREATE DATABASE <库名>`，库名为 1 至 128 位英文字母、数字或下划线，首位不能是数字，禁止系统库。可用方括号和一个末尾分号。仅允许本次审批。建库通过不能证明已建表、已导入数据或已开放通用 SQL 管理。
+- 见[授权运维与审批回执](#授权运维与审批回执)。预检不通过时，按 `code` 核对单条建库、资源、受管凭据和客户端。遇到已存在、目标变化或结果不确定时，先核实库与归属。旧站没有建库能力时说明版本限制，切勿让用户等待不存在的审批或转向任意命令。
 - 临时通行证是独立账号、指定库、IP 白名单和最多 30 分钟的只读通道；写入、跨库和到期续连必须拒绝。
 - 克隆保留源库，恢复可能覆盖目标，连接已有仅改配置；三者都不能直接称为「移动完成」。跨主机数据迁移要核对源/目标库名、集合范围、行数、索引和失败回滚。跨引擎转换不支持。
 - 同一连接内执行 SQL 事务；MySQL DDL 有隐式提交，不能承诺所有脚本自动回滚。MongoDB 事务还依赖 replica set，当前 UI/CLI 没有事务入口。

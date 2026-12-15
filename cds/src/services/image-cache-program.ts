@@ -1,7 +1,13 @@
 import { IMAGE_PULL_QUIESCENCE } from './image-pull-quiescence.js';
 import { DISK_RESOURCE_NATIVE } from './disk-resource-native.js';
+import { REGISTRY_DOCKER_CONFIG } from './registry-docker-config.js';
 
 export const IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS = 9_000;
+// The Docker CLI's terminal cause is shared with the direct (non-governed) pull path.
+export const DOCKER_NO_BASIC_AUTH_CREDENTIALS = /(?:^|[\r\n]|:[ \t]+)no basic auth credentials$/i;
+
+// Do not make a host's "permission denied: ..." or an image name a terminal registry refusal.
+export const DOCKER_REGISTRY_DENIED = /(?:^|[\r\n]|:[ \t]+)(?:unauthorized(?=[:\s]|$)|authentication required(?=[:\s]|$)|denied:[ \t]|requested access[^\r\n]*\bdenied\b|insufficient_scope(?=[:\s]|$))|\b401 Unauthorized\b/i;
 
 /** Host image-ID receipts and cross-master pins. Never accesses Docker layer directories. */
 export const IMAGE_CACHE_PROGRAM = DISK_RESOURCE_NATIVE + String.raw`
@@ -70,7 +76,7 @@ info=json.loads(docker(['info','--format','{{json .}}']))
 def bind_daemon():
  if state.get('daemonId') and state['daemonId']!=info['ID']:raise ValueError('daemon-identity-changed')
  state['daemonId']=info['ID']
-if action=='reuse-batch' and (not state.get('daemonId') or state['daemonId']!=info.get('ID')):
+if action in ('reuse-batch','reuse-deployment-digests') and (not state.get('daemonId') or state['daemonId']!=info.get('ID')):
  print(json.dumps({'images':{}}));sys.exit(0)
 bind_daemon()
 
@@ -321,7 +327,7 @@ def read_pull_receipt(token,pull):
 
 def pull_diagnostic(out,err,image):
  text=err+'\n'+out
- if re.search(r'unauthorized|authentication required|denied:|requested access.*denied|insufficient_scope',text,re.I):return 'access-denied'
+ if re.search(r'${DOCKER_REGISTRY_DENIED.source}',text,re.I):return 'access-denied'
  if re.search(r'manifest unknown|manifest not found|name unknown|not found: manifest',text,re.I):return 'missing'
  if text.strip().endswith('failed to resolve reference "'+image+'": '+image+': not found'):return 'missing'
  return 'verification-unavailable'
@@ -338,11 +344,12 @@ PULL_DIAGNOSTIC_SIGNALS=(
  ('rate-limit','镜像仓库限制了拉取频率',r'toomanyrequests|too many requests|rate limit'),
 )
 
-def pull_evidence(stdout,stderr,execution_state,outcome):
+def pull_evidence(stdout,stderr,execution_state,outcome,no_credentials):
  # A registry can include arbitrary user text in an error. Retain only known
  # diagnostics and actual output channel/size observations, never raw lines.
  observed=stderr+'\n'+stdout
  signals=[{'code':code,'summary':summary} for code,summary,pattern in PULL_DIAGNOSTIC_SIGNALS if re.search(pattern,observed,re.I)]
+ if no_credentials:signals.append({'code':'registry-no-credentials','summary':'拉取镜像时缺少仓库认证凭据'})
  summary={
   'timeout':'拉取等待超时，完成结果未知',
   'unavailable':'拉取程序未能启动，没有收到响应',
@@ -362,6 +369,8 @@ def pull_has_been_overdue(pull):
  started=pull.get('startedAt',created)
  return type(created) is int and type(started) is int and now-max(created,started)>PULL_OVERDUE_MS
 
+${REGISTRY_DOCKER_CONFIG}
+
 if action=='execute-pull':
  token=cache_token(req['token']);pull=state['pulls'].get(token)
  if not pull or pull['instanceId']!=instance or not pull.get('nativePull') or pull['image']!=req['image'] or pull.get('confirmed') or 'startedAt' in pull or pull_has_been_overdue(pull):
@@ -379,10 +388,13 @@ if action=='execute-pull':
   if time.monotonic()>=pull_stop:
    print(json.dumps({'outcome':'verification-unavailable','recorded':False}));sys.exit(0)
  execution_state='exited';exit_code=None
- with tempfile.TemporaryFile() as out,tempfile.TemporaryFile() as err:
+ auth=req.get('registryAuth');managed='registryAuth' in req
+ config=registry_docker_config(image,auth,info,pull_stop) if managed else contextlib.nullcontext({})
+ output_file=private_registry_file if managed else tempfile.TemporaryFile
+ with config as docker_options,output_file() as out,output_file() as err:
   # The subprocess cannot enter Docker before its birth and deadline are durable.
   launch='import os,sys\nif sys.stdin.buffer.read(1)==b"1":os.execvp("docker",["docker","pull",sys.argv[1]])'
-  child=subprocess.Popen([sys.executable,'-c',launch,image],stdin=subprocess.PIPE,stdout=out,stderr=err)
+  child=subprocess.Popen([sys.executable,'-c',launch,image],stdin=subprocess.PIPE,stdout=out,stderr=err,**docker_options)
   try:
    pull['startedAt']=max(pull['createdAt'],int(time.time()*1000))
    birth=pull_client_birth(child.pid)
@@ -402,22 +414,28 @@ if action=='execute-pull':
  stdout,stderr=(output.decode('utf8',errors='replace') for output in (stdout_bytes,stderr_bytes))
  completed=execution_state=='exited'
  outcome='verification-unavailable'
- if completed:outcome='success' if exit_code==0 else pull_diagnostic(stdout,stderr,image)
+ no_credentials=completed and exit_code>0 and bool(re.search(r'${DOCKER_NO_BASIC_AUTH_CREDENTIALS.source}',stderr.rstrip() or stdout.rstrip(),re.I))
+ if no_credentials:outcome='access-denied'
+ elif completed:outcome='success' if exit_code==0 else pull_diagnostic(stdout,stderr,image)
  # Persist the transfer result before any post-pull Docker read. A later
  # process can re-observe the artifact by digest if this caller disappears.
  digest=re.search(r'^Digest:\s+(sha256:[a-f0-9]{64})\s*$',stdout,re.M)
+ # A registry error can echo a credential that itself looks like a SHA-256.
+ if auth and digest and any(value in (digest.group(1),digest.group(1).split(':')[1]) for value in (auth['username'],auth['token'])):digest=None
  receipt={**pull_receipt_identity(token,pull),'completedAt':max(pull['startedAt'],int(time.time()*1000)),
           'exitCode':exit_code,'executionState':execution_state,'outcome':outcome,'observation':'unconfirmed','observedId':None,
           'registryDigest':digest.group(1) if digest else None,
-          'diagnostic':{**pull_evidence(stdout,stderr,execution_state,outcome),
+          'diagnostic':{**pull_evidence(stdout,stderr,execution_state,outcome,no_credentials),
                        'stdoutTailBytes':len(stdout_bytes),'stderrTailBytes':len(stderr_bytes)},
           'diagnosticSha256':hashlib.sha256(stdout_bytes+b'\n'+stderr_bytes).hexdigest()}
  # Docker CLI distinguishes a daemon rejection from a client transport error.
  # Store only the presence of this terminal response, never the error body.
  if completed and exit_code>0 and stderr.lstrip().startswith('Error response from daemon: '):
   receipt['daemonRejected']=True
+ result={'outcome':outcome,'recorded':completed}
+ if no_credentials:result['signal']='registry-no-credentials'
  write_pull_receipt(token,receipt)
- print(json.dumps({'outcome':outcome,'recorded':completed}));sys.exit(0)
+ print(json.dumps(result));sys.exit(0)
 
 def remove_image_reference(reference):
  try:docker(['image','rm','--no-prune',reference])
@@ -479,6 +497,15 @@ def observe_pull_birth_baseline():
  state['seenForeignIds']=sorted(foreign|(ids-set(state['images'])))
  return True
 
+def pin_local_digest(digest,identity,checked):
+ pin=next((p for p in state['pulls'].values() if p.get('localFallback') and p.get('confirmed') and
+           p['instanceId']==instance and p['image']==digest and p['identity']==identity),None)
+ if not pin:
+  pin={'image':digest,'identity':identity,'instanceId':instance,'createdAt':checked,'reserveBytes':0,
+       'beforeId':identity,'localFallback':True,'confirmed':True}
+  state['pulls'][secrets.token_hex(16)]=pin
+ pin['reuseUntil']=max(pin.get('reuseUntil',0),checked+PULL_OVERDUE_MS)
+
 def pending_fallback(image):
  # The old pull remains charged. A local tag is only a lookup hint. Reopen
  # the exact digest and pin the content ID, without claiming cache ownership.
@@ -498,52 +525,75 @@ def pending_fallback(image):
  arch={'x86_64':'amd64','aarch64':'arm64'}.get(info.get('Architecture'),info.get('Architecture'))
  if pinned.get('Os')!=info.get('OSType') or pinned.get('Architecture')!=arch:return None
  if any(not pinned.get(k) or pinned[k]!=tagged.get(k) for k in ('Os','Architecture')):return None
- pin=next((p for p in state['pulls'].values() if p.get('localFallback') and p.get('confirmed') and
-           p['instanceId']==instance and p['image']==digest and p['identity']==identity),None)
- if not pin:
-  pin={'image':digest,'identity':identity,'instanceId':instance,'createdAt':now,'reserveBytes':0,
-       'beforeId':identity,'localFallback':True,'confirmed':True}
-  state['pulls'][secrets.token_hex(16)]=pin
- pin['reuseUntil']=now+PULL_OVERDUE_MS
+ pin_local_digest(digest,identity,now)
  save()
  return {'Id':identity,'RepoDigests':[digest],'Os':pinned['Os'],'Architecture':pinned['Architecture'],
          'Config':{'Labels':{'org.opencontainers.image.revision':rev}}}
 
-def batch_pull_pin(image,digest):
+def batch_pull_evidence(image,digest,fixed):
  # The ledger is append-ordered. A later settlement of any kind supersedes
  # an earlier success, even if it came from another master on this daemon.
- history=[(token,r) for token,r in state.get('settledPulls',{}).items() if r['image']==image]
+ ledger=state.get('settledPulls',{})
+ if fixed:
+  # Docker strips the tag in tag@digest. A first deployment may have pulled
+  # a SHA tag alone. Include later failures and pending pulls of that alias.
+  aliases={digest}
+  for r in ledger.values():
+   if reference_key(r['image'])==digest or matches_pull_digest(r,r['image'],[digest]):
+    aliases.add(r['image'].split('@')[0])
+  def matches(ref):return reference_key(ref) in aliases
+ else:
+  def matches(ref):return ref==image
+ history=[(token,r) for token,r in ledger.items() if matches(r['image'])]
  if not history:return None
  token,last=history[-1]
  started=last.get('startedAt')
- if type(started) is not int or not 0<=now-started<BATCH_RECEIPT_MAX_AGE_MS:return None
+ if type(started) is not int or started>now or (not fixed and now-started>=BATCH_RECEIPT_MAX_AGE_MS):return None
  for _,other in history[:-1]:
   times=[other[k] for k in ('startedAt','completedAt','reconciledAt') if k in other]
   if not times or any(type(at) is not int or at>=started for at in times):return None
  pin=state['pulls'].get(cache_token(token))
- if not pin or pin.get('nativePull') is not True or pin.get('confirmed') is not True or pin.get('image')!=image or pin.get('instanceId')!=instance:return None
- if any(last.get(k)!=v for k,v in pull_receipt_identity(token,pin).items()):return None
+ source=last['image']
+ if fixed:
+  if reference_key(source)!=digest and not re.fullmatch(re.escape(repository(digest))+':sha-[0-9a-f]{40}',source):return None
+  if (last.get('instanceId')!=instance or type(last.get('reconciledAt')) is not int
+      or not 0<started<=last['completedAt']<=last['reconciledAt']<=now):return None
+ if pin is None and not fixed:return None
+ if pin is not None and (pin.get('nativePull') is not True or pin.get('confirmed') is not True or pin.get('image')!=source
+                         or pin.get('instanceId')!=instance or last.get('observedId')!=pin.get('identity')):return None
+ # The original pin expires before the durable receipt. In that case verify
+ # its token binding, daemon and instance before rechecking the live ID.
+ binding=pull_receipt_identity(token,pin if pin is not None else last)
+ if any(last.get(k)!=v for k,v in binding.items()):return None
  if (last.get('outcome')!='success' or last.get('executionState')!='exited' or
      type(last.get('exitCode')) is not int or last['exitCode']!=0 or last.get('observation')!='present' or
      type(last.get('completedAt')) is not int or not started<=last['completedAt']<=now or
-     not matches_pull_digest(last,image,[digest]) or last.get('observedId')!=pin.get('identity') or
+     not matches_pull_digest(last,source,[digest]) or
      not re.fullmatch(r'sha256:[a-f0-9]{64}',last.get('observedId') or '')):return None
  for other in state['pulls'].values():
-  if other is pin or other.get('image')!=image:continue
+  if other is pin or not matches(other.get('image')):continue
+  if fixed and other.get('confirmed') and not other.get('nativePull'):continue
   if not other.get('confirmed') and not other.get('capacitySettledAt'):return None
   if other.get('capacitySettledAt',0)>=started or other.get('startedAt',other['createdAt'])>=started:return None
- return pin
+ return {'identity':last['observedId']} if fixed else pin
 
 def reuse_batch():
- requested=req.get('imageDigests')
+ fixed=action=='reuse-deployment-digests'
+ if fixed:
+  images=req.get('images')
+  if not isinstance(images,list) or not 1<=len(images)<=16 or len(set(images))!=len(images) or 'references' not in req:return {}
+  requested={image:image for image in images}
+ else:requested=req.get('imageDigests')
  if not isinstance(requested,dict) or not 1<=len(requested)<=16 or not instance:return {}
  references=req.get('references',[])
  if not isinstance(references,list) or any(not isinstance(ref,str) for ref in references):return {}
  candidates={}
+ suffix=r'@sha256:[a-f0-9]{64}' if fixed else r':sha-[a-f0-9]{40}'
  for image,digest in requested.items():
-  if (len(image)>512 or not re.fullmatch(r'[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/(?:[a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*:sha-[a-f0-9]{40}',image)
+  if fixed and image.split('/')[0].split(':')[0].rstrip('.')=='docker.cnb.cool':return {}
+  if (len(image)>512 or not re.fullmatch(r'[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/(?:[a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*'+suffix,image)
       or not isinstance(digest,str) or not digest.startswith(repository(image)+'@') or not re.fullmatch(r'[^@]+@sha256:[a-f0-9]{64}',digest)):return {}
-  pin=batch_pull_pin(image,digest)
+  pin=batch_pull_evidence(image,digest,fixed)
   if pin:candidates[image]=pin
  if not candidates or not matched_local_docker_socket():return {}
  arch={'x86_64':'amd64','aarch64':'arm64'}.get(info['Architecture'],info['Architecture'])
@@ -551,14 +601,16 @@ def reuse_batch():
  rows=json.loads(docker(['image','inspect',*candidates]))
  if not isinstance(rows,list) or len(rows)!=len(candidates):return {}
  # Docker may reorder output or list several aliases per ID. Require an
- # unambiguous bijection by exact tag, never match by argument position.
+ # unambiguous bijection by exact reference, never match by argument position.
  result={}
  for row in rows:
-  tags=row['RepoTags']
+  tags=row['RepoDigests' if fixed else 'RepoTags']
   if not isinstance(tags,list) or not all(isinstance(tag,str) for tag in tags):return {}
   names=[tag for tag in tags if tag in candidates]
   if len(names)!=1 or names[0] in result:return {}
-  image=names[0];digest=requested[image];revision=image[-40:]
+  image=names[0];digest=requested[image]
+  revision=row['Config']['Labels']['org.opencontainers.image.revision'] if fixed else image[-40:]
+  if fixed and not re.fullmatch(r'[a-f0-9]{40}',revision):return {}
   digests=row['RepoDigests']
   if (row['Id']!=candidates[image]['identity'] or created_second(row['Created']) is None or
       row['Architecture']!=arch or row['Os']!=info['OSType'] or
@@ -567,16 +619,19 @@ def reuse_batch():
       [d for d in digests if repository(d)==repository(image)]!=[digest]):return {}
   result[image]={'Id':row['Id'],'RepoDigests':[digest],'Os':row['Os'],'Architecture':arch,
                  'Config':{'Labels':{'org.opencontainers.image.revision':revision}}}
- # Only renew the original pins, in the same atomic publication as the
- # caller's current references. Reuse creates no pin, transfer or ownership.
+ # Protect the exact observed IDs in the same atomic publication as the
+ # caller's current references. Mutable tags require the original fresh pin.
  checked=req.get('nowMs',int(time.time()*1000))
- if any(not 0<=checked-p['startedAt']<BATCH_RECEIPT_MAX_AGE_MS for p in candidates.values()):return {}
- for pin in candidates.values():pin['reuseUntil']=max(pin.get('reuseUntil',0),checked+PULL_OVERDUE_MS)
+ if fixed:
+  for digest,row in result.items():pin_local_digest(digest,row['Id'],checked)
+ else:
+  if any(not 0<=checked-p['startedAt']<BATCH_RECEIPT_MAX_AGE_MS for p in candidates.values()):return {}
+  for pin in candidates.values():pin['reuseUntil']=max(pin.get('reuseUntil',0),checked+PULL_OVERDUE_MS)
  if 'references' in req:publish_references(req['references'])
  else:save()
  return result
 
-if action=='reuse-batch':
+if action in ('reuse-batch','reuse-deployment-digests'):
  try:result=reuse_batch()
  except (OSError,ValueError,KeyError,TypeError,AttributeError):result={}
  print(json.dumps({'images':result}));sys.exit(0)

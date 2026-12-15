@@ -337,3 +337,57 @@ describe('Codex 评审（PR #1654）', () => {
     expect(only).not.toContain(' 建议</span>');
   });
 });
+
+describe('抽屉宽度紧凑四泳道与未引用存储折叠（2026-12-15）', () => {
+  it('桌面右侧详情抽屉（~768px 内容宽）足以容纳四泳道横排，不再强制退化为千像素竖排树', async () => {
+    const { flowRowMin } = await import('../../web/src/components/branch/RelationFlowStrip.js');
+    const m = layoutFlow(payload(), 'main-prd-agent.miduo.org');
+    expect(flowRowMin(m) + 28).toBeLessThanOrEqual(760);
+    const html = renderToStaticMarkup(createElement(RelationFlowStrip, { model: m }));
+    expect(html).toContain('1. 公网网关');
+    expect(html).toContain('2. 站点入口壳');
+    expect(html).toContain('3. 前缀与内网');
+    expect(html).toContain('4. 已引用存储');
+  });
+
+  it('默认隐藏没有任何服务直接引用的无关共享基础设施，只展示已引用实例并提供展开按钮', () => {
+    const p = payload();
+    p.graph.nodes.push(
+      { id: 'infra:orphan-redis-1', name: '临时测试 Redis 1', kind: 'infra', dockerImage: 'redis:7' },
+      { id: 'infra:orphan-redis-2', name: '临时测试 Redis 2', kind: 'infra', dockerImage: 'redis:7' },
+      { id: 'infra:orphan-db-3', name: '临时测试 DB 3', kind: 'infra', dockerImage: 'mongo:7' },
+    );
+    const m = layoutFlow(p, 'main-prd-agent.miduo.org');
+    expect(m.tail).toHaveLength(5);
+    const html = renderToStaticMarkup(createElement(RelationFlowStrip, { model: m }));
+    expect(html).toContain('data-node="infra:mongo"');
+    expect(html).toContain('data-node="infra:redis"');
+    expect(html).not.toContain('data-node="infra:orphan-redis-1"');
+    expect(html).toContain('data-testid="relation-toggle-unlinked-infra"');
+    expect(html).toContain('+3 未引用共享实例');
+  });
+
+  it('仅由壳服务或独立子域壳直连的共享存储仍判定为已引用，不会被误折进「未引用共享实例」', () => {
+    const p = payload();
+    p.graph.nodes.push(
+      { id: 'infra:shell-only-db', name: '壳直连专属库', kind: 'infra', dockerImage: 'postgres:16' },
+      { id: 'infra:orphan-cache', name: '真正未引用缓存', kind: 'infra', dockerImage: 'redis:7' },
+    );
+    p.graph.edges.push({ from: 'service:admin-web', to: 'infra:shell-only-db', kind: 'env', label: 'DATABASE_URL' });
+    const m = layoutFlow(p, 'main-prd-agent.miduo.org');
+    const html = renderToStaticMarkup(createElement(RelationFlowStrip, { model: m }));
+    expect(html).toContain('data-node="infra:shell-only-db"');
+    expect(html).not.toContain('data-node="infra:orphan-cache"');
+    expect(html).toContain('+1 未引用共享实例');
+  });
+
+  it('关系卡支持「四泳道 / 仅体检」切换并在抽屉中接入「运行台」快捷跳转', () => {
+    const card = stripComments(fs.readFileSync(path.join(SRC, 'components/branch/RelationCard.tsx'), 'utf8'));
+    expect(card).toContain('data-testid="relation-view-toggle"');
+    expect(card).toContain('data-testid="relation-view-flow"');
+    expect(card).toContain('data-testid="relation-view-summary"');
+    expect(card).toContain('onOpenRuntime');
+    const drawer = stripComments(fs.readFileSync(path.join(SRC, 'components/BranchDetailDrawer.tsx'), 'utf8'));
+    expect(drawer).toMatch(/<RelationCard[\s\S]{0,400}onOpenRuntime=\{\(\)\s*=>\s*setActiveTab\('run'\)\}/);
+  });
+});

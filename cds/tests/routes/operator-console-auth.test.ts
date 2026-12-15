@@ -5,7 +5,7 @@
  * shell,且能读 destructive op 的 confirmText。本测试锁死:run/ops/approve/reject/
  * requests 必须由已登录的系统所有者执行,普通本地用户、AI/项目 key 一律 403。
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -14,6 +14,9 @@ import os from 'node:os';
 import { createOperatorConsoleRouter } from '../../src/routes/operator-console.js';
 import { StateService } from '../../src/services/state.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
+import { operatorOpRegistry } from '../../src/services/operator-console.js';
+import { operatorApprovalService, OperatorQueueFull } from '../../src/services/operator-approval.js';
+import { installClusterIdentity } from '../../src/services/cluster-identity-context.js';
 
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
 async function request(
@@ -47,10 +50,11 @@ async function request(
 describe('operator-console 人类鉴权门', () => {
   let tmpDir: string;
   let server: http.Server;
+  let shell: MockShellExecutor;
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-opc-'));
-    const stateService = new StateService(path.join(tmpDir, 'state.json'));
+    const stateService = new StateService(path.join(tmpDir, 'state.json'), tmpDir);
     const app = express();
     app.use(express.json());
     // 模拟 server.ts 顶层 auth:持久化会话会同时挂 cdsUser + cdsSession。
@@ -63,11 +67,22 @@ describe('operator-console 人类鉴权门', () => {
         (req as any).cdsUser = { username: 'member', isSystemOwner: false, authProvider: 'local' };
         (req as any).cdsSession = { id: 'member-session' };
       }
+      if (req.get('x-test-caller')) {
+        Object.assign(req, { _aiSession: { id: 'static', token: req.get('x-test-caller') } });
+      }
+      if (req.get('x-test-peer')) {
+        const peer = req.get('x-test-peer')!;
+        installClusterIdentity(req, {
+          clusterId: 'cluster', authorityNodeId: 'authority', nodeId: 'node',
+          aiSession: { id: peer, token: '', agentName: 'test', approvedAt: '', expiresAt: '' },
+        });
+      }
       next();
     });
+    shell = new MockShellExecutor();
     app.use('/api', createOperatorConsoleRouter({
       stateService,
-      shell: new MockShellExecutor() as any,
+      shell,
       repoRoot: tmpDir,
     }));
     await new Promise<void>((resolve) => { server = app.listen(0, resolve); });
@@ -81,6 +96,8 @@ describe('operator-console 人类鉴权门', () => {
 
   const OWNER = { 'x-test-owner': '1' };
   const MEMBER = { 'x-test-member': '1' };
+  const AGENT = { 'x-test-caller': 'first-agent' };
+  const base = '/api/cds-system/operator';
 
   it('非人类调用 POST /operator/run → 403(封死 AI/项目 key 跑 root shell)', async () => {
     const res = await request(server, 'POST', '/api/cds-system/operator/run', { opId: 'shell.run', args: { command: 'id' } });
@@ -118,9 +135,133 @@ describe('operator-console 人类鉴权门', () => {
     expect(res.status).toBe(404);
   });
 
-  it('AI 仍可发起待批请求 POST /operator/request(请求入口对 AI 开放)', async () => {
-    const res = await request(server, 'POST', '/api/cds-system/operator/request', { opId: 'host.stats' });
-    // 不是 403(鉴权门不拦 request);具体 200/202 由审批服务决定
-    expect(res.status).not.toBe(403);
+  it('信息中心只给所有者返回待批与异常，人工拒绝后不产生预检提醒', async () => {
+    const url = '/api/cds-system/operator/request';
+    const inbox = url + 's?view=inbox';
+    const created = await request(server, 'POST', url, { opId: 'host.stats' }, AGENT);
+    expect(created.status).toBe(202);
+    const id = created.body.request.id;
+    expect((await request(server, 'GET', inbox, undefined, MEMBER)).status).toBe(403);
+    expect((await request(server, 'GET', inbox, undefined, OWNER)).body).toEqual({
+      ok: true, pending: [expect.objectContaining({ id })], alerts: [],
+    });
+    const rejected = await request(server, 'POST', url + 's/' + id + '/reject', {}, OWNER);
+    expect(rejected.body.request).toMatchObject({ status: 'rejected', approvedBy: 'owner' });
+    expect((await request(server, 'GET', inbox, undefined, OWNER)).body).toEqual({ ok: true, pending: [], alerts: [] });
+    expect((await request(server, 'GET', url + 's', undefined, OWNER)).body.recent[0].id).toBe(id);
+  });
+
+  it('匿名请求与未经认证的头都不能发现或提交操作，不能按同一 IP 恢复记录', async () => {
+    const forged = { 'x-ai-access-key': 'first-agent', authorization: 'Bearer first-agent' };
+    for (const [method, path] of [['GET', '/capabilities'], ['GET', '/mine'], ['POST', '/request']]) {
+      const result = await request(server, method, base + path, { opId: 'host.stats' }, forged);
+      expect(result.status).toBe(401);
+      expect(result.body.receipt).toMatchObject({ id: null, code: 'unauthorized', retryable: false });
+    }
+  });
+
+  it('可发现已注册操作的入参名称，但没有二次确认口令或管理权限', async () => {
+    const result = await request(server, 'GET', base + '/capabilities', undefined, AGENT);
+    expect(result.status).toBe(200);
+    expect(JSON.stringify(result.body.ops)).not.toContain('docker exec');
+    expect(result.body.ops.map((op: { id: string }) => op.id)).toEqual(operatorOpRegistry.list().map(op => op.id));
+    expect(result.body.ops).toContainEqual(expect.objectContaining({
+      id: 'shell.run', requiredArgs: ['command'], requestable: true, danger: 'destructive',
+    }));
+    for (const op of result.body.ops) {
+      expect(Object.keys(op).sort()).toEqual(['danger', 'id', 'name', 'optionalArgs', 'requestable', 'requiredArgs', 'requiresProjectKey']);
+    }
+    for (const { confirmText } of operatorOpRegistry.list()) {
+      if (confirmText) expect(JSON.stringify(result.body)).not.toContain(confirmText);
+    }
+    expect((await request(server, 'GET', base + '/ops', undefined, AGENT)).status).toBe(403);
+    expect((await request(server, 'POST', base + '/run', { opId: 'host.stats' }, AGENT)).status).toBe(403);
+    expect(shell.commands).toHaveLength(0);
+  });
+
+  it('断线后按认证凭据找回回执，凭据优先级与同一来源的其他头无关', async () => {
+    const body = { opId: 'shell.run', args: { command: 'private-command' } };
+    const mixed = { ...AGENT, authorization: 'Bearer spoof', 'x-ai-impersonate': 'private-actor' };
+    const other = { ...mixed, 'x-test-caller': 'different-key' };
+    const created = await request(server, 'POST', base + '/request', body, mixed);
+    expect(created.status).toBe(202);
+    const id = created.body.request.id;
+    const path = base + '/requests/' + id;
+    expect(created.body.request.requestedBy).toBe('ai');
+    expect(created.body.receipt).toMatchObject({ id, opId: 'shell.run', status: 'pending', nextAction: 'poll', retryable: false });
+    expect((await request(server, 'GET', path, undefined, AGENT)).body.receipt).toEqual(created.body.receipt);
+    expect((await request(server, 'POST', path + '/approve', {}, AGENT)).status).toBe(403);
+    expect((await request(server, 'GET', path, undefined, other)).body.receipt).toMatchObject({ code: 'forbidden', id: null });
+    expect((await request(server, 'GET', base + '/mine', undefined, other)).body.receipts).toEqual([]);
+    expect((await request(server, 'GET', base + '/mine', undefined, OWNER)).body.receipts).toEqual([]);
+    await request(server, 'POST', path + '/reject', {}, OWNER);
+    const recent = (await request(server, 'GET', base + '/mine', undefined, AGENT)).body.receipts;
+    expect(recent).toEqual([expect.objectContaining({ id, status: 'rejected', nextAction: 'stop', retryable: false })]);
+    expect(JSON.stringify(recent)).not.toMatch(/private-|first-agent|spoof|callerKey|args|logs|stdout|stderr/);
+    expect(shell.commands).toHaveLength(0);
+  });
+
+  it('从节点仅信任已验证的集群身份，不采用本地密钥头或共用 static 标识', async () => {
+    const peer = { 'x-test-peer': 'approved-session', 'x-ai-access-key': 'first-agent' };
+    const receipt = (await request(server, 'POST', base + '/request', { opId: 'host.stats' }, peer)).body.receipt;
+    expect(receipt.status).toBe('pending');
+    const read = (headers: Record<string, string>) => request(server, 'GET', base + '/mine', undefined, headers);
+    expect((await read(peer)).body.receipts).toEqual([receipt]);
+    expect((await read(AGENT)).body.receipts).toEqual([]);
+    expect((await read({ ...peer, 'x-test-peer': 'static' })).status).toBe(401);
+  });
+
+  it('提交参数有误、凭据不适用和操作不存在时均能读取下一步且不会进入审批', async () => {
+    const rejected = await request(server, 'POST', base + '/request', { opId: 'database.sql' }, AGENT);
+    expect(rejected.status).toBe(403);
+    expect(rejected.body.receipt).toMatchObject({ id: null, status: 'not_accepted', nextAction: 'use_project_key' });
+    const bad = await request(server, 'POST', base + '/request', { opId: 'shell.run', args: { command: ' ' } }, AGENT);
+    expect(bad.status).toBe(400);
+    expect(bad.body.receipt).toMatchObject({ id: null, status: 'not_accepted', code: 'invalid_request', nextAction: 'fix_request' });
+    const { body } = await request(server, 'POST', base + '/request', { opId: 'private-op', args: { sql: 'private-query' } }, AGENT);
+    expect(body).toMatchObject({ ok: false, request: { status: 'rejected' },
+      receipt: { opId: null, status: 'not_accepted', code: 'unknown_operation', nextAction: 'discover', retryable: false } });
+    const receipts = (await request(server, 'GET', base + '/mine?limit=1', undefined, AGENT)).body.receipts;
+    expect(receipts).toEqual([body.receipt]);
+    expect(JSON.stringify(receipts)).not.toContain('private-');
+    expect((await request(server, 'GET', base + '/requests?view=inbox', undefined, OWNER)).body.pending).toEqual([]);
+  });
+
+  it('队列满明确未受理，查询记录不存在时不建议重放', async () => {
+    const mock = vi.spyOn(operatorApprovalService, 'submitRequest').mockRejectedValueOnce(new OperatorQueueFull());
+    try {
+      const result = await request(server, 'POST', base + '/request', { opId: 'host.stats' }, AGENT);
+      expect(result.status).toBe(429);
+      expect(result.body.receipt).toMatchObject({
+        id: null, opId: 'host.stats', status: 'not_accepted', code: 'operator_queue_full', nextAction: 'retry_later', retryable: true,
+      });
+    } finally { mock.mockRestore(); }
+    const missing = await request(server, 'GET', base + '/requests/missing', undefined, AGENT);
+    expect(missing.status).toBe(404);
+    expect(missing.body.receipt).toMatchObject({ id: null, status: 'unknown', code: 'request_not_found', retryable: false });
+  });
+
+  it.each([0, 7])('按实际退出码 %i 回报命令成败，精确授权不跨凭据、不跨参数', async exitCode => {
+    shell.addResponse('private-command', { stdout: 'private-output', stderr: 'private-error', exitCode });
+    const body = { opId: 'shell.run', args: { command: 'private-command' } };
+    const created = await request(server, 'POST', base + '/request', body, AGENT);
+    const path = base + '/requests/' + created.body.request.id;
+    const approved = await request(server, 'POST', path + '/approve', { scope: 'session' }, OWNER);
+    expect(approved.body.receipt).toMatchObject({ status: 'approved', nextAction: 'poll', retryable: false });
+    const done = await request(server, 'GET', path, undefined, AGENT);
+    expect(done.body.request.result.details.exitCode).toBe(exitCode);
+    expect(done.body.receipt).toMatchObject(exitCode === 0
+      ? { status: 'completed', code: 'completed', nextAction: 'done' }
+      : { status: 'failed', code: 'shell_exit_nonzero', nextAction: 'verify_result', retryable: false });
+    expect(JSON.stringify(done.body.receipt)).not.toContain('private-');
+    const fake = { 'x-test-caller': 'another', authorization: 'Bearer first-agent' };
+    expect((await request(server, 'POST', base + '/request', body, fake)).status).toBe(202);
+    const changed = { ...body, args: { command: 'different' } };
+    expect((await request(server, 'POST', base + '/request', changed, AGENT)).status).toBe(202);
+    const reused = await request(server, 'POST', base + '/request', body, AGENT);
+    expect(reused.body.request.approvedScope).toBe('session');
+    expect(reused.body.receipt.status).toBe(exitCode === 0 ? 'completed' : 'failed');
+    expect(reused.body.ok).toBe(exitCode === 0);
+    expect(shell.commands).toEqual(['private-command', 'private-command']);
   });
 });

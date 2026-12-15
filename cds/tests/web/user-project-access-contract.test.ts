@@ -102,7 +102,7 @@ describe('human project access UI wiring', () => {
     expect(routes).toContain('<Route element={<OwnerConsoleRoute />}>');
     expect(branches).toContain('const canManageConsole = useCanManageConsole();');
     expect(branches).toContain('canManageConsole ? apiRequest');
-    expect(drawer).toContain('canManageConsole ? apiRequest');
+    expect(drawer).toContain('showingDeployments && canManageConsole ? `/api/deployment-versions?');
     expect(drawer).toContain('不可变部署版本仅系统所有者可用');
   });
   it('opens the global activity stream only after the owner capability is confirmed', () => {
