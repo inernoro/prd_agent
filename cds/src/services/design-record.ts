@@ -129,9 +129,15 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
   const runs = new Map(entry.runs.map(run => [run.id, run]));
   const upgrades = new Map(entry.runs.filter(run => run.upgradeId).map(run => [run.version + '/' + run.upgradeId, run]));
   const handoffs = new Map<string, RecordTopic>();
+  const retired = new Map<string, RecordFact>();
   const milestones = Array.from(context);
   const pending = current && pendingMilestone(milestones, current);
   for (const row of milestones) {
+    const change = row.start.change;
+    if (change?.type && change.type !== '调整') {
+      const prior = retired.get(change.from);
+      if (!prior || Date.parse(prior.at) <= Date.parse(row.start.at)) retired.set(change.from, row.start);
+    }
     if (row.proof) handoffs.set(row.start.milestone + '/' + row.proof.round, row);
   }
   const cache = new Map<DesignRun | DesignVersion, ReturnType<typeof runEvidence>>();
@@ -155,6 +161,14 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
     }
     const historical = run ? run.id !== current?.id || !!run.signed && entry.currentSignoffRunId !== undefined && entry.currentSignoffRunId !== run.id
       : entry.upgrade?.id !== fact.round || entry.upgrade.targetVersion !== fact.version || entry.upgrade.status !== 'active';
+    // 撤销的是原提议，后来挂在同一话题的独立反馈仍按自己的验收项跟进。
+    const revision = fact.kind === '提议' && retired.get(fact.topic);
+    if (revision) {
+      return { ...fact, trace: { retired: true, owner: '无', result: '原提议已' + revision.change!.type,
+        next: '旧方案无需再验。' + revision.lead,
+        items: historical ? items : items.map(({ id, rule }) => ({ id, rule, result: '仅作历史关联', slots: [] })),
+        ...(historical && run && { historical, runId: run.id, commit: run.commit }) } };
+    }
     const handoff = run && handoffs.get(fact.milestone + '/' + run.id);
     return { ...fact, trace: { items, ...traceProgress(items, handoff ?? topic, run, evidence.proof, historical, pending),
       ...(run && { runId: run.id, commit: run.commit }), ...(historical && { historical }) } };

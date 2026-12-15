@@ -6,7 +6,7 @@ export type RecordTrace = {
   items: Array<{ id: string; rule: string; result: string;
     slots: Array<{ slot: string; status: string; actual?: string; imageId?: string }> }>;
   owner: string; next: string; result: string;
-  runId?: string; commit?: string; historical?: boolean;
+  runId?: string; commit?: string; historical?: boolean; retired?: boolean;
 };
 export type RecordFact = {
   id: string; topic: string; parents: string[]; version: number; goal: string; milestone: string;

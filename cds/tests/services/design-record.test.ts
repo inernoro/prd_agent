@@ -64,6 +64,18 @@ function setup(initial = version, acceptanceTasks?: AcceptanceTaskService, prior
 }
 
 describe('设计记录的身份、因果与验收', () => {
+  it.each(['作废', '替换', '删除'])('%s原提议时只保留原关联，迟到回复独立跟进', async type => {
+    const { post, read } = setup();
+    await post(design, '提议', 'first-plan', { itemIds: ['A'] });
+    await post(design, '提议', 'revise', { topic: 'second', parents: ['first'], itemIds: ['A'],
+      change: { from: 'first', reason: '已经调整', type } });
+    await post(impl, '回复', 'reply', { itemIds: ['B'] });
+    const [topic] = await read('first');
+    expect(topic.start.trace).toMatchObject({ result: '原提议已' + type, owner: '无', retired: true, items: [{ id: 'A', slots: [] }] });
+    expect(topic.latest.trace?.items[0].id).toBe('B');
+    expect(topic.latest.trace?.retired).toBeUndefined();
+    expect((await read('second'))[0].start.trace?.retired).toBeUndefined();
+  });
   it('只接受属于本版目标的验收项，旧记录不推断，派生结果不落库', async () => {
     const { post, read, store } = setup({ ...version, acceptance: [...version.acceptance, { ...version.acceptance[0], id: 'X' }] });
     await post(design, '提议', 'plan');

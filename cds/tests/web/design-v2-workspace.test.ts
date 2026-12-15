@@ -1499,7 +1499,12 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await rows.first().locator('h2').innerText()).toContain(root.latest.lead);
       expect(await rows.first().locator('[data-fork]').count()).toBe(0);
       expect(await rows.first().locator('.rt-trace-link').innerText()).toContain('已纳入 A-02');
-      expect(await rows.last().locator('.rt-trace-link').innerText()).toContain('已纳入 A-01');
+      expect(await rows.last().locator('.rt-trace-link').innerText()).toContain('原关联 A-01 · 原提议已替换');
+      expect(await rows.nth(1).locator('.rt-trace-link').innerText()).toContain('已纳入 A-01');
+      await rows.last().locator('.rt-trace-link').click();
+      expect(await detail.innerText()).toContain('旧方案无需再验');
+      expect(await detail.innerText()).not.toContain('待验收');
+      await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
       if (width === 375) await page.getByRole('button', { name: '时间导航' }).click();
       await page.getByRole('button', { name: /实现补充.*12\/04 11:00/ }).click();
       await expect.poll(() => scroll.evaluate(el => el.querySelector('[data-node="0"]')!.getBoundingClientRect().top - el.getBoundingClientRect().top),
