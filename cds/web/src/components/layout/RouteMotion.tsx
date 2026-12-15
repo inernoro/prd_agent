@@ -6,6 +6,7 @@ import { Router, Link as RouterLink, useLocation, useNavigate, useNavigationType
 import { runSurfaceMotion, skipSurfaceMotion, reducedSurfaceMotion } from '@/lib/surfaceMotion';
 
 export const SurfaceOriginContext = createContext<Element | null>(null);
+const HistoryEntryContext = createContext<{ readonly current: { key: string } } | null>(null);
 export function isSameDocumentFragment(href: string, currentHref: string): boolean {
   const current = new URL(currentHref), target = new URL(href, current);
   return (target.hash !== '' || href.endsWith('#')) && target.origin === current.origin
@@ -138,13 +139,18 @@ function awaitPage(key: string, returnCard: string | undefined, commit: () => vo
 export function SurfaceRouter({ children }: { children: ReactNode }) {
   const [history] = useState(() => createBrowserHistory({ v5Compat: true }));
   const [state, setState] = useState(() => ({ action: history.action, location: history.location }));
-  const current = useRef(state.location);
+  // Browser history advances synchronously, while React can still be showing
+  // the previous list during a lazy load or a pending view transition.
+  const cursor = useRef(state.location);
+  const renderedKey = useRef(state.location.key);
   useLayoutEffect(() => {
-    current.current = state.location;
-  }, [state.location]);
+    renderedKey.current = state.location.key;
+  }, [state.location.key]);
   useLayoutEffect(() => history.listen(({ action, location: next }) => {
-    const previous = current.current;
-    const source = lastSource?.isConnected ? lastSource : null;
+    const previous = cursor.current;
+    cursor.current = next;
+    const fromRendered = previous.key === renderedKey.current;
+    const source = fromRendered && lastSource?.isConnected ? lastSource : null;
     lastSource = null;
     waiter?.finish();
     const commit = () => startTransition(() => setState({ action, location: next }));
@@ -164,7 +170,7 @@ export function SurfaceRouter({ children }: { children: ReactNode }) {
       if (origin) origins.set(next.key, origin);
     }
     if (origins.size > 100) origins.delete(origins.keys().next().value!);
-    const move = action === 'REPLACE' ? null : historyMotion(origins, previous.key, next.key);
+    const move = action === 'REPLACE' || !fromRendered ? null : historyMotion(origins, previous.key, next.key);
     if (!move) { skipSurfaceMotion(); commit(); return; }
     const find = () => findSurfaceCard(move.cardId);
     runSurfaceMotion(
@@ -172,7 +178,11 @@ export function SurfaceRouter({ children }: { children: ReactNode }) {
       move.reverse ? find : entering ?? find(), move.reverse,
     );
   }), [history]);
-  return <Router navigator={history} location={state.location} navigationType={state.action}>{children}</Router>;
+  return (
+    <HistoryEntryContext.Provider value={cursor}>
+      <Router navigator={history} location={state.location} navigationType={state.action}>{children}</Router>
+    </HistoryEntryContext.Provider>
+  );
 }
 
 /** Mounted by the actual page shell, inside any owner/lazy Suspense boundary. */
@@ -191,9 +201,10 @@ export function RouteMotionCommit(): null {
 
 export function useSurfaceNavigate(): NavigateFunction {
   const navigate = useNavigate(), location = useLocation();
+  const cursor = useContext(HistoryEntryContext);
   return useCallback(((to: To | number, options?: NavigateOptions) => {
     if (typeof to === 'number') { navigate(to); return; }
-    const origin = origins.get(location.key);
+    const origin = cursor?.current.key === location.key ? origins.get(location.key) : undefined;
     const raw = typeof to === 'string' ? to : createPath({ ...to, pathname: to.pathname ?? location.pathname });
     // Returning via a breadcrumb should behave like Back. Rail links and
     // explicit state/replace navigations always keep their own semantics.
@@ -202,7 +213,7 @@ export function useSurfaceNavigate(): NavigateFunction {
       lastSource = null;
       navigate(-1);
     } else navigate(to, options);
-  }) as NavigateFunction, [navigate, location]);
+  }) as NavigateFunction, [navigate, location, cursor]);
 }
 
 /** Preserve React Router Link's real navigation options and caller handlers. */

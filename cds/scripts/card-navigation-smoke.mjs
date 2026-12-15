@@ -19,6 +19,7 @@ try {
   page.setDefaultTimeout(6000);
   const errors = [];
   let member = false;
+  let rapidNavigation = false;
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -28,6 +29,10 @@ try {
     if (path.startsWith('/api/')) {
       if (isEventStream(path)) return route.fulfill({ contentType: 'text/event-stream', body: ': ready\n\n' });
       let json = resolveFixture(path) ?? {};
+      if (rapidNavigation && path === '/api/projects') {
+        const second = { ...json.projects[0], id: 'another', slug: 'another', name: '另一个项目', aliasName: '另一个项目' };
+        json = { ...json, projects: [...json.projects, second] };
+      }
       if (member && path === '/api/auth/status') json = { ...json, user: { ...json.user, isSystemOwner: false } };
       return route.fulfill({ json });
     }
@@ -181,6 +186,26 @@ try {
   assert.equal(await scope.count(), 0);
   await search.press('Control+k');
   assert.equal(await palette.count(), 0);
+  // Dispatch both activations in one task so the first PUSH is in history
+  // before React can commit the branch page. A breadcrumb must still open
+  // the list, even though Back would now land on the other project's page.
+  rapidNavigation = true;
+  member = false;
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(base + '/project-list');
+  await project.waitFor();
+  const first = page.locator('[data-surface-card="project:another"] a[data-surface-route]');
+  await first.waitFor();
+  const paths = await page.evaluate(([a, b]) => [a, b].map(link => {
+    link.click();
+    return location.pathname;
+  }), [await first.elementHandle(), await project.elementHandle()]);
+  assert.deepEqual(paths, ['/branches/another', '/branches/fixture-project']);
+  await branch.waitFor();
+  await page.getByRole('link', { name: 'CDS 项目列表', exact: true }).click();
+  await project.waitFor();
+  assert.equal(new URL(page.url()).pathname, '/project-list');
+  console.log('通过：连续点击两个项目后，面包屑返回列表。');
   assert.deepEqual(errors, []);
   console.log('通过：合并搜索、权限、详情往返、窗口变化后退和前进、左栏和减少动效。');
 } finally {
