@@ -54,3 +54,12 @@ describe('独立进程逐笔判定', () => {
     expect(state.tasks.map(c => [c.row.name, c.row.priority])).toEqual([['生图', 'key'], ['合同导出', 'routine']]);
   });
 });
+
+it('同一秒内先成功再失败时，依据交付状态显示结果，不推测恢复', () => {
+  const state = read([result(1, { block: 'quota' })]).state;
+  const once = read([result(2, { outcome: 'delivered' })], state).state;
+  expect(once.tasks[0].row.state).toBe('verifying');
+  const again = read([result(3, { at: result(2).at })], once);
+  expect(resultTitle(again.state.tasks[0].row)).toContain('再次未完成');
+  expect(again.receipts).toHaveLength(0);
+});

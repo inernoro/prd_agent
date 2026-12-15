@@ -8,7 +8,7 @@ export interface MonitorGuidance {
   readingLabel?: string;
 }
 
-export type ResultState = 'waiting' | 'watch' | 'failed' | 'backup' | 'recovered' | 'delivered';
+export type ResultState = 'waiting' | 'watch' | 'failed' | 'backup' | 'verifying' | 'recovered' | 'delivered';
 export type ResultBlock = 'billing' | 'quota' | 'rate_block';
 export interface ResultReading {
   id: string;
@@ -36,12 +36,12 @@ export function resultTitle(row: ResultReading): string {
     case 'watch': return `${name}最近一次未完成`;
     case 'delivered': return `${name}最近一次成功`;
     case 'backup': return `${name}已由备用线路完成，原线路仍待验证`;
+    case 'verifying': return `${name}已成功一次，等待再次确认恢复`;
     case 'recovered': return `${name}已恢复，原线路连续两次成功`;
     case 'failed':
       if (row.block === 'billing') return `${name}因余额不足被拒绝`;
       if (row.block === 'quota') return `${name}因额度用尽被拒绝`;
       if (row.block === 'rate_block') return `${name}被限流，任务无法继续`;
-      if (row.lastAt && row.lastAt === row.lastSuccessAt) return `${name}已成功一次，等待再次确认恢复`;
       return row.consecutive < 3 ? `${name}再次未完成，问题尚未解决` : `${name}连续 ${row.consecutive} 次未完成`;
   }
 }

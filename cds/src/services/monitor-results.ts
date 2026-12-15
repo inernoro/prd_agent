@@ -118,7 +118,7 @@ function consume(c: Cursor, batch: FinalResult[], now: number, receipts: Receipt
         if (++c.successes >= 2) {
           c.open = false;
           row.state = change = 'recovered';
-        } else row.state = 'failed';
+        } else row.state = 'verifying';
       } else row.state = 'delivered';
     }
     if (change) {
