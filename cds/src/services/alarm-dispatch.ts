@@ -25,7 +25,7 @@ import { PhoneDispatchQueue, type PhoneItem } from './phone-dispatch-queue.js';
 import { withAlarmDeliveryHistory } from './alarm-delivery-history.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
 import { MapNotifier, buildNotificationPayload } from './map-notifier.js';
-import { alarmPlaceholders, renderAlarmMessage } from './alarm-route.js';
+import { alarmPlaceholders, renderAlarmMessage, renderPhoneMessage } from './alarm-route.js';
 import type { AlarmChannelConfig, AlarmEvent, AlarmMessage } from './alarm-route.js';
 
 export interface AlarmDeliveryResult {
@@ -146,7 +146,7 @@ export async function sendAlarm(
   opts: { boardUrl?: string; timeoutMs?: number; history?: ServerEventLogSink | null; deliveryKind?: 'alert' | 'drill' } = {},
 ): Promise<AlarmDeliveryResult> {
   const boardUrl = independentIncidentUrl(channel, event, opts.boardUrl) || opts.boardUrl;
-  const message = renderAlarmMessage(event, boardUrl ? { boardUrl } : {});
+  const message = channel.kind === 'bark' ? renderPhoneMessage(event, boardUrl, opts.boardUrl) : renderAlarmMessage(event, { boardUrl });
   if (channel.kind === 'bark' && phoneQueue) return phoneQueue.enqueue({ channel, event, message, boardUrl: opts.boardUrl });
   const mapPayload = channel.kind === 'map' ? buildNotificationPayload({
     identity: event.identity, notificationFacts: event.notificationFacts, drill: event.drill,
@@ -170,7 +170,7 @@ async function sendAlarmTransport(
   channel: AlarmChannelConfig, event: AlarmEvent, opts: { boardUrl?: string; timeoutMs?: number },
 ): Promise<AlarmDeliveryResult> {
   const boardUrl = independentIncidentUrl(channel, event, opts.boardUrl) || opts.boardUrl;
-  const message = renderAlarmMessage(event, boardUrl ? { boardUrl } : {});
+  const message = channel.kind === 'bark' ? renderPhoneMessage(event, boardUrl, opts.boardUrl) : renderAlarmMessage(event, { boardUrl });
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   try {
     if (channel.kind === 'bark') {

@@ -201,6 +201,7 @@ export interface SelfCheckItem {
   'cds:monitor'?: {
     name: string;
     publicName?: string;
+    guidance?: import('../shared/monitor-result.js').MonitorGuidance;
     op: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte';
     value: number | string;
     intervalSeconds: number;
@@ -425,7 +426,16 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
         : streamFailures > 0 ? `近 6 小时采样发现 ${streamFailures} 次挂件上游失败；检查控制面切换、恢复和鉴权，重连成功不能抹去失败`
           : '近 6 小时采样未发现挂件上游失败',
     },
-    { name: 'CDS · 挂件流上游失败', publicName: '预览状态连接连续性', op: 'lte', value: 0, failuresToAlarm: 1, severity: 'P1', intervalSeconds: 21600 },
+    {
+      name: 'CDS · 挂件流上游失败', publicName: '预览状态连接连续性',
+      op: 'lte', value: 0, failuresToAlarm: 1, severity: 'P1', intervalSeconds: 21600,
+      guidance: {
+        target: '预览页的分支状态与活动更新', windowSeconds: 21600, readingLabel: '连接失败次数',
+        issue: '预览页曾连不上状态服务',
+        impact: '当时页面上的进度可能没及时更新。单凭这份记录无法判断部署成败。',
+        action: '先到部署记录确认进度。若页面仍未更新，请核对状态服务的连接日志。',
+      },
+    },
     time,
   ));
   checks.push(monitored(

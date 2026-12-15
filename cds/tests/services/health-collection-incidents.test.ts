@@ -35,8 +35,8 @@ it('真实 HTTP：五项共同失败仅投递一次、重启不重报、无数�
   try{
     service=create();for(let i=0;i<4;i++)await cycle();await service.flush();
     expect(calls).toBe(4);expect(pushes).toHaveLength(1);
-    expect(decodeURIComponent(pushes[0].pathname)).toContain('监控读取失败');
-    expect(decodeURIComponent(pushes[0].pathname)).toContain('状态未知');
+    expect(decodeURIComponent(pushes[0].pathname)).toContain('未能读取');
+    expect(decodeURIComponent(pushes[0].pathname)).toContain('监控数据');
     expect(pushes[0].searchParams.get('icon')).toBe('https://static.example/observer-a.png');
     const member=service.getRecord('monitor@metric-0')!;
     expect(member.samples).toHaveLength(4);expect(member.samples.every(s=>s.noData)).toBe(true);

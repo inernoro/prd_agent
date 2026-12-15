@@ -68,6 +68,7 @@ export interface DiscoveredMonitor {
   intervalSeconds: number;
   failuresToAlarm: number;
   severity: DiscoverySeverity;
+  guidance?: import('../shared/monitor-result.js').MonitorGuidance;
   /** 被动观测时，样本量取哪条 check 的 observedValue */
   sampleComponentId?: string;
   observeMode: 'active' | 'passive';
@@ -103,8 +104,29 @@ function asRecord(v: unknown): Record<string, unknown> | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined;
 }
 
+// 不允许服务借展示字段改变请求地址、注入链接或携带额外属性。
+export function plainLabel(value: unknown, max = 80): string {
+  const text = str(value);
+  return text.length <= max && !/[\x00-\x1f\x7f<>]|:\/\/|www\.|[\u202a-\u202e\u2066-\u2069]/i.test(text) ? text : '';
+}
+
+function parseGuidance(value: unknown): DiscoveredMonitor['guidance'] {
+  const g = asRecord(value);
+  if (!g) return;
+  const target = plainLabel(g.target);
+  const issue = plainLabel(g.issue);
+  const impact = plainLabel(g.impact, 160);
+  const action = plainLabel(g.action, 160);
+  const seconds = g.windowSeconds;
+  if (!target || !issue || !impact || !action) return;
+  if (seconds === undefined) return { target, issue, impact, action };
+  if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 1 || seconds > 31 * 86400) return;
+  const readingLabel = plainLabel(g.readingLabel, 24);
+  return { target, issue, impact, action, windowSeconds: seconds, ...(readingLabel ? { readingLabel } : {}) };
+}
+
 /** 把 health+json 的 checks 摊平成 [componentId, check] 列表。三种写法都认，与 findHealthCheck 同口径。 */
-function flattenChecks(doc: unknown): Array<[string, Record<string, unknown>]> {
+export function flattenChecks(doc: unknown): Array<[string, Record<string, unknown>]> {
   const checks = asRecord(doc)?.checks;
   if (!checks || typeof checks !== 'object') return [];
   const entries: Array<[string, unknown]> = Array.isArray(checks)
@@ -216,6 +238,10 @@ export function discoverMonitors(doc: unknown, endpointUrl: string): DiscoveryRe
       continue;
     }
 
+    const guidance = parseGuidance(spec.guidance);
+    if (spec.guidance !== undefined && !guidance) {
+      reject('guidance 需要简短的检查目标、问题、影响与操作说明，时间窗口须为有效秒数'); continue;
+    }
     seen.add(componentId);
     monitors.push({
       key: discoveryKey(endpointUrl, componentId),
@@ -227,6 +253,7 @@ export function discoverMonitors(doc: unknown, endpointUrl: string): DiscoveryRe
       intervalSeconds,
       failuresToAlarm,
       severity,
+      ...(guidance ? { guidance } : {}),
       ...(sampleComponentId ? { sampleComponentId } : {}),
       observeMode,
       ...(environment ? { environment } : {}),

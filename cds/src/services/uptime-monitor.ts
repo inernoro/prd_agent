@@ -1001,7 +1001,7 @@ export interface UptimeTargetSummary {
   /** 自定义监控的定义 id（source=custom 时有），前端据此编辑 / 暂停 / 删除 */
   monitorId?: string;
   /** 结构化检查语义；仅摘要展示，不包含地址凭据或请求头。 */
-  healthCheck?: { componentId: string; field: string; op: string; value: string };
+  healthCheck?: { guidance?: import('../shared/monitor-result.js').MonitorGuidance; componentId: string; field: string; op: string; value: string };
   /** 自定义监控的标签 */
   tags?: string[];
   /** 这条业务是否出现在项目的公开面板上（第一屏那行「N 条业务对外」靠它数） */
@@ -2222,7 +2222,7 @@ export class UptimeMonitorService {
       enabled: monitor ? monitor.enabled : true,
       publicVisible: Boolean(monitor?.publicVisible),
       ...(monitor?.kind === 'health-json' && monitor.healthComponentId ? {
-        healthCheck: { componentId: monitor.healthComponentId, field: monitor.healthField || 'observedValue', op: monitor.healthOp || 'eq', value: monitor.healthValue || '' },
+        healthCheck: { ...(monitor.healthGuidance ? { guidance: monitor.healthGuidance } : {}), componentId: monitor.healthComponentId, field: monitor.healthField || 'observedValue', op: monitor.healthOp || 'eq', value: monitor.healthValue || '' },
       } : {}),
       // 归属跟着定义走，不另存一份：定义改了（比如管理员接管），面板下一轮就跟上。
       ...(monitor

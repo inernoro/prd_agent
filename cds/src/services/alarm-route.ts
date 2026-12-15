@@ -219,6 +219,7 @@ export function routeAlarm(
 
 /** 一条渲染好的通知。协议层只管把它变成各自的请求，不再自己拼句子。 */
 export interface AlarmMessage {
+  contentFirst?: boolean;
   notificationOrigin?: Pick<NotificationFacts, 'environment' | 'system'>;
   icon?: string;
   group?: string;
@@ -244,6 +245,21 @@ export function renderAlarmMessage(event: AlarmEvent, opts: { boardUrl?: string 
   return { ...message, icon: observer.iconUrl,
     group: `${event.businessName || event.projectId} · ${NOTIFICATION_ENVIRONMENTS[message.notificationOrigin?.environment || 'unknown']}` };
 }
+/** 手机锁屏只展示经过模板脱敏的业务首句，环境次之。图标来源只用配置的控制台域名。 */
+export function renderPhoneMessage(event: AlarmEvent, url?: string, consoleUrl?: string): AlarmMessage {
+  const base = renderAlarmMessage(event, { boardUrl: url });
+  let icon = base.icon;
+  if (consoleUrl) {
+    try {
+      const host = new URL(consoleUrl);
+      if (host.protocol === 'https:' && !host.username && !host.password) {
+        icon = host.origin + (event.kind.endsWith('-recovered') ? '/assets/monitor-recovered.png' : '/assets/monitor-failed.png');
+      }
+    } catch { /* 沿用已登记的检查方图标 */ }
+  }
+  return { ...base, contentFirst: true, icon, title: base.body, body: base.title };
+}
+
 function renderAlarmContent(event: AlarmEvent, opts: { boardUrl?: string }): AlarmMessage {
   const notification = alarmNotification(event);
   return { title: notification.title, body: notification.body, notificationOrigin: { environment: notification.facts.environment, system: notification.id === 'MON-02' ? 'cds' : notification.facts.system },

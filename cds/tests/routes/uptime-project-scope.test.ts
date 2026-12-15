@@ -7,6 +7,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import express from 'express';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createUptimeRouter } from '../../src/routes/uptime.js';
 
 type Json = Record<string, unknown>;
@@ -60,6 +63,31 @@ async function get(app: express.Express, url: string) {
 }
 
 describe('存活监控项目作用域', () => {
+  it('独立结果按授权项目隔离，公开页面不带私有读数，停止更新会明确标注', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cds-view-'));
+    const previous = process.env.CDS_MONITOR_VIEW_DIR;
+    try {
+      process.env.CDS_MONITOR_VIEW_DIR = dir;
+      const data = ['proj-a', 'proj-b'].map(projectId => ({ id: projectId, projectId, name: projectId, checkedAt: 1, nextAt: 2 }));
+      writeFileSync(join(dir, 'results.json'), JSON.stringify(data));
+      const url = '/api/uptime/summary';
+      expect((await get(appWith(), url)).body.results).toBeUndefined();
+      const scoped = await get(appWith('proj-a'), url);
+      expect(scoped.body.results).toEqual([{ ...data[0], gap: expect.stringContaining('没有按时更新') }]);
+      expect((await get(appWith('proj-a'), url + '?subscribed=true')).body.results).toBeUndefined();
+      const admin = express().use((req, _res, next) => { Object.assign(req, { cdsUser: { isSystemOwner: true } }); next(); }).use(appWith());
+      expect((await get(admin, url)).body.results).toHaveLength(2);
+      writeFileSync(join(dir, 'results.json'), '{');
+      const broken = await get(admin, url);
+      expect(broken.body.resultsIssue).toContain('暂时读不到');
+      expect(broken.body.targets).toHaveLength(2);
+    } finally {
+      if (previous === undefined) delete process.env.CDS_MONITOR_VIEW_DIR;
+      else process.env.CDS_MONITOR_VIEW_DIR = previous;
+      rmSync(dir, { recursive: true });
+    }
+  });
+
   it('无 cdsProjectKey（人类/全局 Key）看全量', async () => {
     const res = await get(appWith(), '/api/uptime/summary');
     expect((res.body.targets as unknown[]).length).toBe(2);

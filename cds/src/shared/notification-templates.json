@@ -1,4 +1,5 @@
 {
+  "phoneMore": "另有{count}条",
   "categories": {
     "availability": "服务可用性",
     "result": "功能结果",
@@ -41,7 +42,7 @@
       "categories": [
         "availability"
       ],
-      "text": "监控读取失败，{subject}状态未知"
+      "text": "未能读取{subject}的监控数据"
     },
     "MON-03": {
       "categories": [
@@ -57,7 +58,7 @@
       "categories": [
         "availability"
       ],
-      "text": "{function}检查异常，原因未明",
+      "text": "{function}检查未通过，请核对记录",
       "required": [
         "function"
       ]

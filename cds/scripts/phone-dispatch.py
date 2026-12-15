@@ -45,7 +45,9 @@ class PhoneDispatch:
             # 新故障排在恢复消息前；不按项目或来源把真正独立的故障过滤掉。
             items.sort(key=lambda i: i['message'].get('level') == 'passive')
             message = dict(items[0]['message'])
-            if len(items) > 1:
+            if len(items) > 1 and message.get('contentFirst'):
+                message['body'] += ' · ' + CATALOG['phoneMore'].replace('{count}', str(len(items) - 1))
+            elif len(items) > 1:
                 # 收件环境与主体从服务端的结构化消息取得，不能以转发服务器替代。
                 origins = [i['message'].get('notificationOrigin', {}) for i in items]
                 environments = {o.get('environment', 'unknown') for o in origins}

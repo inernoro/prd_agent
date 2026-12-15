@@ -1,3 +1,4 @@
+import { monitorProjection } from '../services/monitor-projection.js';
 import { identityForAlarm, type AlarmIdentitySettings } from '../services/alarm-identity.js';
 /**
  * uptime — 监控中心的 API（状态页 + 自定义监控管理）。
@@ -249,7 +250,7 @@ export function createUptimeRouter(deps: {
     };
   };
 
-  router.get('/uptime/summary', (req, res) => {
+  router.get('/uptime/summary', (req, res, next) => {
     const segments = resolveBucketCount(req.query.segments, DEFAULT_BAR_SEGMENTS);
     const raw = deps.monitor.getSummary(segments);
     const subscriptions = deps.store?.getMonitorSubscriptions?.() ?? {};
@@ -264,25 +265,31 @@ export function createUptimeRouter(deps: {
       return { ...target, subscribed: relation, overviewIncluded: relation && eligible(target) };
     });
     const selected = req.query.subscribed === 'true' ? annotated.filter(target => target.overviewIncluded) : annotated;
-    const summary = { ...raw, targets: selected, overall: tallyTargetSummaries(selected) };
     const scope = projectScopeOf(req);
-    if (!scope) {
-      res.json(withAlarm(summary));
-      return;
-    }
-    // 收窄到本项目，并按收窄后的集合重算总览计数与覆盖面，避免「只看得到 1 个目标
-    // 却显示全实例 139 个」这种对不上的数字；计数口径与全量同一个函数，未实测不会
-    // 被算成正常；覆盖面的未纳入清单同样只给本项目的。
-    const targets = summary.targets.filter((t) => t.projectId === scope);
-    // 项目级 Key 不带通知通道：那是系统级配置，带着别的项目的通道名、项目清单、
-    // 投递计数与最近失败原因（Codex #1543 P1）。它要看「有没有人被通知」得用管理员会话。
-    res.json({
-      ...summary,
-      targets,
-      overall: tallyTargetSummaries(targets),
-      coverage: deps.monitor.getCoverage(scope),
-      projectScope: scope,
-    });
+    // 公开演示实例与限权全局 Key 不得凭摘要读取独立监控的私有数据。
+    const viewer = req as Request & { cdsUser?: { isSystemOwner?: boolean }; cdsAccess?: { access: { projects: unknown } } };
+    const allowed = scope || (viewer.cdsAccess ? viewer.cdsAccess.access.projects === 'all' : viewer.cdsUser?.isSystemOwner);
+    const view = allowed && req.query.subscribed !== 'true' ? monitorProjection(scope) : Promise.resolve({});
+    void view.then(projection => {
+      const summary = { ...raw, targets: selected, overall: tallyTargetSummaries(selected), ...projection };
+      if (!scope) {
+        res.json(withAlarm(summary));
+        return;
+      }
+      // 收窄到本项目，并按收窄后的集合重算总览计数与覆盖面，避免「只看得到 1 个目标
+      // 却显示全实例 139 个」这种对不上的数字；计数口径与全量同一个函数，未实测不会
+      // 被算成正常；覆盖面的未纳入清单同样只给本项目的。
+      const targets = summary.targets.filter((t) => t.projectId === scope);
+      // 项目级 Key 不带通知通道：那是系统级配置，带着别的项目的通道名、项目清单、
+      // 投递计数与最近失败原因（Codex #1543 P1）。它要看「有没有人被通知」得用管理员会话。
+      res.json({
+        ...summary,
+        targets,
+        overall: tallyTargetSummaries(targets),
+        coverage: deps.monitor.getCoverage(scope),
+        projectScope: scope,
+      });
+    }).catch(next);
   });
 
   router.put('/uptime/targets/:id/subscription', async (req, res) => {

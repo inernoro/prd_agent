@@ -177,3 +177,13 @@ CDS 暴露 `GET /api/self-check`，每条 check 自带 `cds:monitor`；启动时
 - `cds/src/services/self-check-auth.ts` —— 自检端点的令牌门：只发给自己、只认回环
 - `cds/tests/services/self-check.test.ts` —— CDS 自检文档喂真解析器的一致性守卫
 - `scripts/tests/test_monitor_discovery_contract.py` —— 跨语言契约自检
+
+## 独立测试采集器的可选字段
+
+业务可以在单项声明里添加 `guidance`，提供检查目标 `target`、发生过的问题 `issue`、用户影响 `impact` 与操作建议 `action`。四项都是用于页面展示的短文本。历史统计另给 `windowSeconds` 和 `readingLabel`。例如预览服务声明过去六小时的连接失败次数。页面分别显示统计时段、实际次数和检查时间，事件打开时长只能说明处理进度。
+
+逐笔判定使用同一个检查对象上的 `finalResults` 数组，与 `cds:monitor` 平级。每项给出在该组件内单调递增且连续的 `seq`、稳定业务请求 `id`、Unix 秒时间 `at`、`final: true`、最终结果 `outcome`（delivered 或 failed）、交付线路 `route`（primary 或 backup）。可附 HTTP 状态码 `code`。只有明确阻断交付时才附 `block`（billing、quota 或 rate_block）。普通 429 不附。业务方只返回近五分钟的最终记录，每批至多两千项，单个来源响应不超过 1 MB。没有逐笔记录时返回空数组。旧版聚合读数继续走现有检查。
+
+独立服务只读取管理员登记的测试来源。使用独立目录保存配置与状态，构建 CDS 后以单实例运行 `node dist/monitor-runtime.js`。设置 `CDS_MONITOR_RUNTIME_DIR` 指向该目录。目录下的 `sources.json` 是来源数组，每项填写唯一的 `id`、实际授权项目 `projectId`、`environment`（staging 或 preview）、显示名 `name`、`url`、`intervalSeconds`（远端 30 至 300 秒）、`kind`（results 或 heartbeat）、`keyTasks`（重点任务的组件标识数组）。心跳只确认端点明确返回了 `ok: true`。它不证明具体业务可用。
+
+仅将独立目录中的 `view` 子目录只读挂载给 CDS，并把 `CDS_MONITOR_VIEW_DIR` 指向挂载点。保留同一系统账号或匹配的文件访问权限。系统所有者或全权密钥可查看全部记录，项目密钥仅可查看本项目。匿名访问不返回记录。未配置时原页面保持原有数据来源。测试回执和去重位置共同保存在隔离目录，保留最近五百条回执。移除只读挂载配置即可撤回展示。这个进程没有手机发送权限。

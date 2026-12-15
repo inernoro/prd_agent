@@ -1,0 +1,95 @@
+/** 独立启动的只读测试采集器。不要从 CDS 或 MAP 主进程导入。 */
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { plainLabel } from './services/monitor-discovery.js';
+import { observe, sourceKey, type Receipt, type ResultSource, type SourceState } from './services/monitor-results.js';
+
+const root = process.env.CDS_MONITOR_RUNTIME_DIR;
+if (!root) throw new Error('需要独立工作目录 CDS_MONITOR_RUNTIME_DIR');
+const stateFile = join(root, 'checkpoint.json');
+const viewDir = join(root, 'view');
+const viewFile = join(viewDir, 'results.json');
+const sources: ResultSource[] = JSON.parse(await readFile(join(root, 'sources.json'), 'utf8'));
+if (!Array.isArray(sources) || !sources.length || sources.length > 20) throw new Error('请登记 1 至 20 个测试来源');
+const ids = new Set<string>();
+for (const s of sources) {
+  const url = new URL(s.url);
+  const local = ['127.0.0.1', '[::1]'].includes(url.hostname);
+  if (!(url.protocol === 'https:' || (local && url.protocol === 'http:')) || url.username || url.password || (url.search && !(s.kind === 'heartbeat' && url.search === '?lightweight=1')) || url.hash
+    || !['staging', 'preview'].includes(s.environment) || !['results', 'heartbeat'].includes(s.kind)
+    || !plainLabel(s.id) || !plainLabel(s.projectId) || !plainLabel(s.name) || ids.has(s.id)
+    || !Array.isArray(s.keyTasks) || !s.keyTasks.every(t => plainLabel(t))
+    || !Number.isSafeInteger(s.intervalSeconds) || s.intervalSeconds < (local ? 1 : 30) || s.intervalSeconds > 300) {
+    throw new Error('请检查测试来源的环境、名称、地址、重点任务和检查间隔');
+  }
+  ids.add(s.id);
+}
+
+async function readSource(s: ResultSource) {
+  const response = await fetch(s.url, {
+    signal: AbortSignal.timeout(Math.min(s.intervalSeconds * 900, 8000)),
+    redirect: 'manual', headers: { Accept: 'application/health+json, application/json' },
+  });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    return { error: response.status >= 300 && response.status < 400 ? '入口发生跳转，未取得业务结果' : `采集接口返回 HTTP ${response.status}` };
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > 1_048_576) return { error: '结果超过 1 MB，需要缩小采样范围' };
+    chunks.push(chunk);
+  }
+  return { doc: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown };
+}
+
+function explain(e: unknown) {
+  if (e instanceof SyntaxError) return '采集接口没有返回可读的 JSON';
+  if (e instanceof Error && e.name === 'TimeoutError') return '采集接口响应超时';
+  const code = String((e as { cause?: { code?: string } })?.cause?.code || '');
+  if (/ENOTFOUND|EAI_AGAIN/.test(code)) return '采集地址的域名解析失败';
+  if (/CERT|TLS/.test(code)) return '采集地址的安全连接验证失败';
+  return '未能连接采集接口';
+}
+
+async function save(path: string, data: unknown) {
+  const tmp = path + '.tmp';
+  await writeFile(tmp, JSON.stringify(data), { mode: 0o600, flush: true });
+  await rename(tmp, path);
+}
+interface Checkpoint { sources: Record<string, SourceState>; receipts: Receipt[] }
+await mkdir(viewDir, { recursive: true, mode: 0o700 });
+const previous: Checkpoint = JSON.parse(await readFile(stateFile, 'utf8').catch(e => {
+  if (e.code !== 'ENOENT') throw e;
+  return '{"sources":{},"receipts":[]}';
+}));
+const checkpoint: Checkpoint = { sources: {}, receipts: previous.receipts };
+for (const source of sources) {
+  const key = sourceKey(source);
+  if (previous.sources[key]) checkpoint.sources[key] = previous.sources[key];
+}
+const startedAt = Date.now();
+let commit = Promise.resolve();
+async function run(source: ResultSource) {
+  const key = sourceKey(source);
+  while (true) {
+    const start = Date.now();
+    const { doc, error } = await readSource(source).catch(e => ({ error: explain(e), doc: undefined }));
+    commit = commit.then(async () => {
+      const result = observe(source, checkpoint.sources[key], doc, Date.now(), error);
+      checkpoint.sources[key] = result.state;
+      // 本地隔离收件箱，与采样位置一并提交。没有外发路径。
+      checkpoint.receipts = checkpoint.receipts.concat(result.receipts).slice(-500);
+      await save(stateFile, checkpoint);
+      const rows = Object.values(checkpoint.sources).flatMap(s => s.tasks.map(c => c.row));
+      await save(viewFile, rows);
+      console.log(JSON.stringify({ startedAt, source: source.id, at: result.state.lastPollAt, samples: result.state.samples,
+        received: result.receipts.length, gaps: result.state.tasks.filter(c => c.row.gap).length }));
+    });
+    await commit;
+    await delay(Math.max(0, start + source.intervalSeconds * 1000 - Date.now()));
+  }
+}
+await Promise.all(sources.map(run));
