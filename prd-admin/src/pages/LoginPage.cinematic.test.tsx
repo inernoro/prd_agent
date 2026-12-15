@@ -127,6 +127,8 @@ describe('登录表单与快速入场', () => {
     expect(host.querySelector('a[data-cds-login-entry]')).toBeNull();
     expect(host.querySelector('a[href*="switchAccount=true"]')?.getAttribute('href'))
       .toBe('/api/v1/auth/cds/start?returnUrl=%2Fquick-creation-agent&switchAccount=true');
+    expect(host.querySelectorAll('a[href*="switchAccount=true"]')).toHaveLength(1);
+    expect(host.querySelector('[role="status"] + a')?.textContent).toBe('切换 CDS 账号');
     expect(host.querySelector('input[type="password"]')).not.toBeNull();
     expect(host.textContent).not.toContain('账户管理');
     expect(host.textContent?.includes('绑定当前账号')).toBe(result === 'unbound');

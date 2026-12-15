@@ -714,8 +714,14 @@ function LoginCard({
   const reason = cdsRejection || (panelOwnsCdsLogin ? panelRejection : null);
   const showCdsLogin = cdsEnabled && !cdsRejection && !panelOwnsCdsLogin;
   const canSwitchCds = cdsEnabled && (!panelOwnsCdsLogin || Boolean(reason));
-  const hasSso = canSwitchCds || canRecheckCds || ssoOptions.length > 0;
   const cdsHref = `${api.auth.cdsStart()}?${new URLSearchParams({ returnUrl })}`;
+  const switchCds = canSwitchCds && (
+    <a href={ssoLoading ? undefined : `${cdsHref}&switchAccount=true`} aria-disabled={ssoLoading} className="login-back">
+      切换 CDS 账号
+    </a>
+  );
+  const recovery = !error && reason;
+  const hasSso = showCdsLogin || (canSwitchCds && !recovery) || canRecheckCds || ssoOptions.length > 0;
   const buildSsoHref = (option: SsoLoginOption) => {
     if (!option.baseUrl || !option.appCode || !option.redirectUri) return '#';
     const baseUrl = normalizeAbsoluteHttpUrl(option.baseUrl, true);
@@ -821,15 +827,18 @@ function LoginCard({
           </>
         )}
 
-        {!error && reason && (
-          <p role="status" className="cinema-form-description">
-            {CDS_SSO_ERRORS.get(reason)}
-            {reason === 'unbound' && (passwordLoginDisabled
-              ? '请切换到已绑定的 CDS 账号，或联系项目管理员。'
-              : cdsPanelBinding
-                ? '请先用 MAP 个人账号登录，再打开左下角 CDS 浮窗，在「快捷登录」中选择「绑定当前账号」。'
-                : '请使用其他方式登录 MAP，或切换到已绑定的 CDS 账号。')}
-          </p>
+        {recovery && (
+          <div className="text-center">
+            <p role="status" className="cinema-form-description">
+              {CDS_SSO_ERRORS.get(recovery)}
+              {recovery === 'unbound' && (passwordLoginDisabled
+                ? '请切换到已绑定的 CDS 账号，或联系项目管理员。'
+                : cdsPanelBinding
+                  ? '请先登录 MAP，再到左下角 CDS 浮窗的「快捷登录」选择「绑定当前账号」。'
+                  : '请使用其他方式登录 MAP，或切换到已绑定的 CDS 账号。')}
+            </p>
+            {switchCds}
+          </div>
         )}
         {error && (
           <div>
@@ -877,16 +886,12 @@ function LoginCard({
                   </a>
                 );
               })}
-              {canSwitchCds && (
-                <a href={ssoLoading ? undefined : `${cdsHref}&switchAccount=true`} aria-disabled={ssoLoading} className="login-back">
-                  切换 CDS 账号
-                </a>
-              )}
+              {!recovery && switchCds}
             </div>
           </div>
         )}
 
-        {passwordLoginDisabled && !hasSso && (
+        {passwordLoginDisabled && !hasSso && !canSwitchCds && (
           <div>
             <ErrorBar>暂时没有可用的登录方式，请联系管理员恢复登录服务。</ErrorBar>
           </div>
