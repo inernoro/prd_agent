@@ -43,7 +43,7 @@ export function recordGroups(entry: DesignEntry) {
       const fact = line.fact!;
       const source = fact.source;
       if (source) line.cited = originals.get(source.thread + '/' + source.at) ?? undefined;
-      if (!fact.trace?.items.length) continue;
+      if (!fact.trace?.items.length && !fact.trace?.retired) continue;
       const link = { fact, trace: fact.trace };
       line.traces = [link];
       if (line.cited) (line.cited.traces ??= []).push(link);

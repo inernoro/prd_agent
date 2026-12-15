@@ -143,8 +143,10 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
   const cache = new Map<DesignRun | DesignVersion, ReturnType<typeof runEvidence>>();
   function project(fact: RecordFact, topic: RecordTopic): RecordFact {
     const source = versions.get(fact.version);
-    if (!fact.itemIds?.length || !source) return fact;
+    const revision = fact.kind === '提议' && retired.get(fact.topic);
+    if (!source || (!fact.itemIds?.length && !revision)) return fact;
     const direct = runs.get(fact.round);
+    if (fact.kind === '回复' && !replyInScope(topic.start, fact.round, direct)) return fact;
     const run = direct ?? upgrades.get(fact.version + '/' + fact.round);
     if (run && (run.version !== fact.version || fact.commit && fact.commit !== run.commit)) return fact;
     const key = run ?? source.version;
@@ -154,7 +156,7 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
       cache.set(key, evidence);
     }
     const items: TraceItem[] = [];
-    for (const id of fact.itemIds) {
+    for (const id of fact.itemIds ?? []) {
       const rule = source.rules.get(id);
       if (!rule) return fact;
       items.push(evidence.item(rule));
@@ -162,10 +164,9 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
     const historical = run ? run.id !== current?.id || !!run.signed && entry.currentSignoffRunId !== undefined && entry.currentSignoffRunId !== run.id
       : entry.upgrade?.id !== fact.round || entry.upgrade.targetVersion !== fact.version || entry.upgrade.status !== 'active';
     // 撤销的是原提议，后来挂在同一话题的独立反馈仍按自己的验收项跟进。
-    const revision = fact.kind === '提议' && retired.get(fact.topic);
     if (revision) {
       return { ...fact, trace: { retired: true, owner: '无', result: '原提议已' + revision.change!.type,
-        next: '旧方案无需再验。' + revision.lead + (revision.milestone === fact.milestone || historical ? ''
+        next: '旧方案无需再验。' + revision.lead + (revision.milestone === fact.milestone || revision.version !== fact.version ? ''
           : '。原目标「' + (source.version.goals?.find(goal => goal.id === fact.goal)?.goal || fact.goal) + '」仍按本版要求独立验收。'),
         items: historical ? items : items.map(({ id, rule }) => ({ id, rule, result: '仅作历史关联', slots: [] })),
         ...(historical && run && { historical, runId: run.id, commit: run.commit }) } };
@@ -180,6 +181,10 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
     const facts = topic.facts?.map(fact => fact === topic.start ? start : fact === topic.latest ? latest : project(fact, topic));
     return { ...topic, start, latest, ...(facts && { facts }) };
   });
+}
+
+function replyInScope(start: RecordFact, round: string, run?: DesignRun) {
+  return round === start.round || (!start.commit && run?.version === start.version && run.upgradeId === start.round);
 }
 
 function identifiers(value: unknown, name: string, max: number) {
@@ -277,7 +282,7 @@ export function prepareRecord(entry: DesignEntry, version: DesignVersion, index:
     return conflict('请按原事件的目标、里程碑和版本追加记录，不能改写起因');
   }
   if (kind === '回复') {
-    if (refs.length || (round !== prior.start.round && !run)) conflict('请回复原事件或所属历史轮次，图证请单独提交');
+    if (refs.length || !replyInScope(prior.start, round, run)) conflict('请回复原事件或所属历史轮次，图证请单独提交');
     return fact;
   }
   if (!active || !run || !run.openedBy || run.signed || currentDesignRun(entry)?.id !== round || run.upgradeId !== upgrade.id ||

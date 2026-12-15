@@ -20,8 +20,8 @@ const slotNames: Record<string, string> = {
 
 function TraceSummary({ line }: { line: Line }) {
   return line.traces?.map(({ fact, trace }) => <span className="rt-trace" key={fact.id}>
-    {trace.retired ? '原关联' : trace.historical ? '历史 · 已纳入' : '已纳入'} {trace.items.map(item => item.id).join('、')}
-    {trace.owner !== '无' && ' · ' + trace.owner + '跟进'} · {trace.result}
+    {trace.items.length > 0 && <>{trace.retired ? '原关联' : trace.historical ? '历史 · 已纳入' : '已纳入'} {trace.items.map(item => item.id).join('、')}
+      {trace.owner !== '无' && ' · ' + trace.owner + '跟进'} · </>}{trace.result}
   </span>);
 }
 
@@ -36,6 +36,7 @@ function TraceDetail({ link, entry, open }: {
     <div><b>{trace.historical && '历史记录 · '}V{fact.version} {trace.retired ? '计划变更' : '验收结果'}　{trace.result}</b>
       {trace.owner !== '无' && <span>{trace.owner}跟进</span>}</div>
     {trace.next && <p>{trace.retired ? '变更说明' : '下一步'}　{trace.next}</p>}
+    {!trace.items.length && <p>原提议未关联验收项。</p>}
     {trace.items.map(item => <div className="rt-item" key={item.id}>
       <b>{item.id} · {item.result}</b>　{item.rule}
       {item.slots.map(cell => {

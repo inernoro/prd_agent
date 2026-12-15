@@ -4,7 +4,7 @@ import express from 'express';
 import { createPreviewWorkspaceDemoRouter, navigationExample } from '../../src/routes/preview-workspace-demo.js';
 import { describe, expect, it } from 'vitest';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
-import { appendRecord, milestones, readTopics, type RecordIndex } from '../../src/services/design-record.js';
+import { appendRecord, attachRecordTraces, milestones, readTopics, type RecordIndex } from '../../src/services/design-record.js';
 import { readingChecks, type RecordFact } from '../../src/shared/design-record.js';
 import type { DesignRun, DesignVersion, DesignWorkspace } from '../../src/shared/design-workspace.js';
 
@@ -371,6 +371,36 @@ describe('设计记录的身份、因果与验收', () => {
       .rejects.toThrow(/里程碑/);
     save({ run: { ...run, version: 2 } });
     expect((await read('first'))[0].stage).toBe('待实现交图');
+  });
+  it('迟到回复不得跨实施借用同版验收结果，锁到具体运行的提议也不能跨轮', async () => {
+    const { post, save, run, read } = setup();
+    await post(design, '提议', 'one');
+    await post(design, '提议', 'pinned', { topic: 'pin', round: 'run' });
+    const other = { ...run, id: 'foreign', upgradeId: 'elsewhere' };
+    save({ run: other });
+    save({ run: { ...run, id: 'new' } });
+    await expect(post(impl, '回复', 'bad', { round: other.id, itemIds: ['A'] })).rejects.toThrow(/原事件/);
+    await expect(post(impl, '回复', 'wrong', { round: 'new', topic: 'pin' })).rejects.toThrow(/原事件/);
+    await post(impl, '回复', 'ok', { round: 'run', topic: 'pin' });
+    await post(impl, '回复', 'late', { round: 'new', itemIds: ['A'] });
+    const [topic] = await read('first');
+    const { trace, ...reply } = topic.latest;
+    expect(trace?.runId).toBe('new');
+    const [row] = attachRecordTraces({ id, projectId: project, versions: [version], comments: [], runs: [other] },
+      [{ ...topic, latest: { ...reply, round: other.id } }]);
+    expect(row.latest.trace).toBeUndefined();
+  });
+  it('未绑定验收项的旧方案换轮后仍标示撤下和原目标', async () => {
+    const initial = { ...version, goals: ['G', 'G2'].map(id => ({ ...version.goals![0], id })) };
+    const { post, read, save, run } = setup(initial);
+    await post(design, '提议', 'old', { round: 'run' });
+    save({ run: { ...run, id: 'new' } });
+    await post(design, '提议', 'move', { goal: 'G2', topic: 'second', parents: ['first'],
+      milestone: milestones(initial)[1].milestone, change: { from: 'first', reason: '换了入口', type: '作废' } });
+    const [old] = await read('first');
+    expect(old.stage).toBe('原提议已作废');
+    expect(old.start.trace).toMatchObject({ retired: true, items: [], historical: true, owner: '无' });
+    expect(old.start.trace?.next).toContain('原目标「独立接手」仍按本版要求独立验收');
   });
   it('跨目标替换仅撤下旧方案，锁定目标仍由 CDS 控制验收', async () => {
     const initial = { ...version, goals: ['G', 'G2'].map(id => ({ ...version.goals![0], id })) };
