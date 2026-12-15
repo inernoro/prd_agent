@@ -12,7 +12,7 @@
 
 `.claude/skills/` 下技能数量多，但头部各写各的，在技能列表和文件里都「很难分辨」：
 
-- 有的整文件**没有 frontmatter**（`add-image-gen-model` 直接 `# Xxx Skill` 开头，harness 只能拿 H1 当描述）
+- 有的整文件**没有 frontmatter**（如已下线的 `add-image-gen-model` 早期直接 `# Xxx Skill` 开头，harness 只能拿 H1 当描述）
 - `description` 从空到 900+ 字符不等，有的不带触发词，中英混杂
 - 版本写法三套：`## 版本与优先级` 列「当前版本」/ `> 版本：1.1.0` / 完全没有
 - 首节标题混乱：目录 / 核心理念 / Overview / Purpose / 何时触发 / 概述 …
@@ -89,7 +89,7 @@ H1 之后**必须**紧跟一行 blockquote 元信息，对齐 [doc/rule.doc.nami
 ## 五、落地
 
 - **新建技能**：由 `create-skill-file` 技能按本规则生成头部。
-- **存量技能**：逐步对齐。本规则落地首批样板：`ai-defect-resolve`、`issues-autofix`、`add-image-gen-model`。
+- **存量技能**：逐步对齐。本规则落地首批样板：`ai-defect-resolve`、`issues-autofix`（原样板 `add-image-gen-model` 已下线）。
 - 其余存量技能可在触碰时顺手对齐，或集中跑一次头部对齐 sweep。
 
 ---

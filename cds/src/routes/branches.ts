@@ -31,6 +31,7 @@ import { resolveProjectScope } from '../services/project-scope.js';
 import { resolvePreviewDispatch, type PreviewProjectFacts } from '../services/preview-dispatch.js';
 import https from 'node:https';
 import { isIP } from 'node:net';
+import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -100,6 +101,9 @@ import { SqlConsoleExecutionError, type SqlConsoleResult } from '../services/sql
 import { executeSqlConsole, type SqlConsoleOptions } from '../services/sql-console-executor.js';
 import { RESOURCE_TCP_PROXY_SCRIPT, resourceTcpAccessConfig } from '../services/resource-tcp-access.js';
 import { databaseApprovalBinding } from '../services/database-approval-binding.js';
+import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
+import { DatabaseApprovalError } from '../services/operator-receipt.js';
+import { createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
 import {
@@ -125,7 +129,7 @@ import { recordMainThreadSection, timeMainThreadSection } from '../services/main
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
-import { branchVersionFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
+import { branchVersionFacts, confirmedRunningRevisionSha, matchesServingDeployment } from '../services/running-version.js';
 import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
 import { canHumanAccessProject, isScopedHuman, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
@@ -4959,6 +4963,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
    */
   function branchForView<T extends BranchEntry>(branch: T): T {
     const run = branch.lastDeploymentRunId ? deploymentRunService?.get(branch.lastDeploymentRunId) : undefined;
+    const version = branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined;
     const failure = run?.failure;
     const target = branch.pinnedCommit || branch.githubCommitSha || branch.ciTargetSha;
     const lastDeploymentCiFailure = run?.status === 'failed' && run.branchId === branch.id
@@ -4976,12 +4981,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       previewDeployment = {
         id: run.id, commitSha: run.commitSha, status: run.status,
+        servingVersionVerified: matchesServingDeployment(branch, run, version),
         phases: Array.from(phases, ([status, at]) => ({ status, at })),
         failure: failure ? { code: failure.code, owner: failure.owner, retryable: failure.retryable, suggestedAction: failure.suggestedAction } : null,
       };
     }
     return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure, previewDeployment,
-      ...branchVersionFacts(branch, branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined) });
+      ...branchVersionFacts(branch, version) });
   }
 
   function isSqlInitInfra(service: InfraService): boolean {
@@ -7447,7 +7453,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ready: false,
         writeSupported: false,
         customPanels: ['schema', 'ddl', 'backup'],
-        note: 'SQL Server for Linux 已进入工作台协议，执行器需要 sqlcmd/mssql-tools 后接入。',
+        note: '此工作台暂不支持 T-SQL。托管实例可由项目 Agent 单独申请建库，系统所有者批准后执行一次。',
       };
     }
     if (runtimeKey === 'mongodb') {
@@ -10594,15 +10600,49 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   // Resolve before approval and again immediately before execution. Resource IDs,
   // names and ports can be reused; the running Docker ID and credentials cannot.
-  async function resolveDatabaseApproval(args: Record<string, unknown> | undefined, mongo: boolean) {
+  async function resolveDatabaseApproval(args: Record<string, unknown> | undefined, mongo: boolean, executing = false) {
     if (isPreviewInstance()) throw new Error('预览实例不能执行数据库审批操作。');
+    const approvedSqlServer = executing && (args?.databaseTarget as { runtime?: unknown } | undefined)?.runtime === 'sqlserver';
     const branch = stateService.getBranch(String(args?.branchId || ''));
-    if (!branch || !args?.projectId || branch.projectId !== args.projectId) throw new Error('项目与分支不匹配，未执行数据库操作。');
-    const resource = (await getBranchResourceSnapshot(branch)).find((item) => item.id === args?.resourceId);
-    if (!resource || resource.source !== 'infra' || resource.kind !== 'database') throw new Error('数据库资源不存在，未执行操作。');
+    if (!branch || !args?.projectId || branch.projectId !== args.projectId) {
+      if (approvedSqlServer) throw new DatabaseApprovalError('sqlserver_target_changed');
+      throw new Error('项目与分支不匹配，未执行数据库操作。');
+    }
+    const resource = (await getBranchResourceSnapshot(branch)).find((item) => item.id === args.resourceId);
+    if (!resource || resource.source !== 'infra') {
+      if (approvedSqlServer) throw new DatabaseApprovalError('sqlserver_target_changed');
+      throw new Error('数据库资源不存在，未执行操作。');
+    }
+    // A SQL Server catalog item can still appear as a generic service. Detection
+    // alone never grants execution. The dedicated path verifies the actual owner.
+    const raw = getUnifiedResourceInternalRaw(resource) as InfraService;
+    const sqlServer = raw.basePresetId === 'sqlserver' || /(?:^|\/)mssql\/server(?:[:@]|$)/i.test(raw.dockerImage)
+      || resourceWorkbenchRuntimeKey(resource.runtime) === 'sqlserver';
+    if (executing && sqlServer !== approvedSqlServer) throw new DatabaseApprovalError('sqlserver_target_changed');
+    if (sqlServer) {
+      if (mongo) throw new UnsupportedDatabaseApproval();
+      const service = structuredClone(raw);
+      const frozenBranch = structuredClone(branch);
+      const environment = resolvedInfraEnv(service);
+      // The shared operation pool can queue after Docker inspection. Recheck the
+      // project and configuration in the controller when an actual slot opens.
+      const beforeStart = () => {
+        const current = stateService.getInfraServiceForProjectAndId(service.projectId, service.id);
+        if (isPreviewInstance() || stateService.getBranch(frozenBranch.id)?.projectId !== service.projectId
+            || !current || !isDeepStrictEqual(current, service) || !isDeepStrictEqual(resolvedInfraEnv(current), environment)) {
+          throw new DatabaseApprovalError('sqlserver_target_changed');
+        }
+      };
+      const target = await resolveSqlServerCreation({
+        args, service, shell, executing, environment, beforeStart, instanceId: computeCdsInstanceId(config.repoRoot),
+        privateDirectory: path.join(stateService.getCacheBase(), 'database-passes'),
+      });
+      return { branch: frozenBranch, resource, service, runtime: 'sqlserver' as const, target, beforeStart, sql: '', write: null, credentials: undefined };
+    }
+    if (resource.kind !== 'database') throw new Error('数据库资源不存在，未执行操作。');
     const runtime = resourceRuntimeKey(resource.runtime);
     if (mongo ? runtime !== 'mongodb' : runtime !== 'mysql' && runtime !== 'postgres') throw new Error('数据库类型与审批通道不匹配。');
-    const service = structuredClone(getUnifiedResourceInternalRaw(resource) as InfraService);
+    const service = structuredClone(raw);
     const frozenBranch = structuredClone(branch);
     if (service.status !== 'running' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(service.containerName || '')) throw new Error('数据库实例未运行，请启动后重新申请。');
     const write = mongo ? buildMongoStructuredWrite(mongoJsonObject(args?.write, 'write'), mongoDatabaseForBranch(service, frozenBranch)) : null;
@@ -10623,11 +10663,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   async function prepareDatabaseApproval(args: Record<string, unknown> | undefined, mongo: boolean): Promise<Record<string, unknown>> {
     const resolved = await resolveDatabaseApproval(args, mongo);
+    if (resolved.runtime === 'sqlserver') {
+      const { projectId, branchId, resourceId } = resolved.target;
+      return { projectId, branchId, resourceId, databaseTarget: resolved.target };
+    }
     return { ...args, databaseTarget: resolved.target };
   }
 
   function assertDatabaseApprovalTarget(approved: unknown, current: unknown): void {
     if (!approved || JSON.stringify(approved) !== JSON.stringify(current)) {
+      if ((current as { runtime?: unknown })?.runtime === 'sqlserver') throw new DatabaseApprovalError('sqlserver_target_changed');
       throw new Error('数据库目标或连接凭据已变化，本次未执行。请重新提交并审批。');
     }
   }
@@ -10635,27 +10680,37 @@ export function createBranchRouter(deps: RouterDeps): Router {
   operatorOpRegistry.register({
     id: 'database.sql',
     name: '执行项目数据库 SQL',
-    description: '项目 Agent 提交明确的项目、分支、数据库资源与 SQL；系统所有者批准后在同一连接执行，失败即停止。',
+    description: '项目 Agent 提交具体数据库操作。SQL Server 仅支持单次建库。系统所有者批准后核对原实例，再执行。',
     danger: 'destructive',
     confirmText: '确认执行数据库 SQL',
     estimatedSeconds: 10,
     prepareArgs: (args) => prepareDatabaseApproval(args, false),
     run: async ({ actor, log }, args) => {
-      const resolved = await resolveDatabaseApproval(args, false);
+      const resolved = await resolveDatabaseApproval(args, false, true);
       assertDatabaseApprovalTarget(args?.databaseTarget, resolved.target);
       const { branch, resource, service, sql, credentials } = resolved;
-      const runtime = resolved.runtime as SqlDataRuntime;
-      log('info', `在 ${resource.displayName} 执行已批准的 SQL`);
+      const action = resolved.runtime === 'sqlserver' ? 'SQL Server 建库' : '数据库 SQL';
+      log('info', `在 ${resource.displayName} 执行已批准的${action}`);
       try {
-        const result = await runSqlDataQuery(runtime, service, branch, sql, 120_000, false, credentials);
-        stateService.recordDestructiveOp({ type: 'purge-database', projectId: branch.projectId, summary: `已批准数据库 SQL：${resource.displayName}`, triggeredBy: actor });
-        stateService.appendActivityLog(branch.projectId || 'default', { type: 'resource-data-query', branchId: branch.id, branchName: branch.branch, actor, resourceId: resource.id, resourceName: resource.displayName, result: 'success', note: '执行已批准的数据库 SQL' });
+        const result = resolved.runtime === 'sqlserver'
+          ? await createSqlServerDatabase(shell, resolved.target, resolved.beforeStart)
+          : await runSqlDataQuery(resolved.runtime as SqlDataRuntime, service, branch, sql, 120_000, false, credentials);
+        stateService.recordDestructiveOp({ type: resolved.runtime === 'sqlserver' ? 'other' : 'purge-database', projectId: branch.projectId, summary: `已批准${action}：${resource.displayName}`, triggeredBy: actor });
+        stateService.appendActivityLog(branch.projectId || 'default', { type: 'resource-data-query', branchId: branch.id, branchName: branch.branch, actor, resourceId: resource.id, resourceName: resource.displayName, result: 'success', note: `执行已批准的${action}` });
         stateService.save();
-        return { summary: `${resource.displayName} SQL 执行完成`, details: result as unknown as Record<string, unknown> };
+        return { summary: `${resource.displayName} ${action}执行完成`, details: result as unknown as Record<string, unknown> };
       } catch (error) {
-        stateService.appendActivityLog(branch.projectId || 'default', { type: 'resource-data-query', branchId: branch.id, branchName: branch.branch, actor, resourceId: resource.id, resourceName: resource.displayName, result: 'failed', note: `已批准 SQL 执行失败：${(error as Error).message}` });
-        stateService.save();
-        throw error;
+        // A local audit write can fail after the database has already been created.
+        // Preserve that uncertainty even if recording the failure also fails.
+        const failure = resolved.runtime === 'sqlserver' && !(error instanceof DatabaseApprovalError)
+          ? new DatabaseApprovalError('sqlserver_execution_failed') : error;
+        try {
+          stateService.appendActivityLog(branch.projectId || 'default', { type: 'resource-data-query', branchId: branch.id, branchName: branch.branch, actor, resourceId: resource.id, resourceName: resource.displayName, result: 'failed', note: `已批准 SQL 执行失败：${(failure as Error).message}` });
+          stateService.save();
+        } catch (auditError) {
+          if (resolved.runtime !== 'sqlserver') throw auditError;
+        }
+        throw failure;
       }
     },
   });
@@ -27909,7 +27964,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     }
 
     res.json({
-      host: { loadAvg1, loadAvg5: Number((load[1] || 0).toFixed(2)), loadAvg15: Number((load[2] || 0).toFixed(2)), cores, loadPercent, memPercent },
+      host: { totalMB, freeMB, uptimeSeconds: Math.floor(os.uptime()), loadAvg1, loadAvg5: Number((load[1] || 0).toFixed(2)), loadAvg15: Number((load[2] || 0).toFixed(2)), cores, loadPercent, memPercent },
       containers: { running: runningContainers },
       scheduler,
       build,

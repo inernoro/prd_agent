@@ -1,0 +1,116 @@
+// One projection for POST, polling, missed-event recovery and the owner inbox.
+// Do not forward driver errors, operation arguments, output or caller-controlled IDs.
+import type { PendingRequest } from './operator-approval.js';
+import { operatorOpRegistry } from './operator-console.js';
+
+const databaseMessages = {
+  sqlserver_create_only: 'SQL Server 仅支持单条 CREATE DATABASE 建库申请。请核对库名，移除其他语句。',
+  sqlserver_target_unavailable: '无法确认 SQL Server 实例。请检查资源、容器和运行状态。',
+  sqlserver_client_unavailable: 'SQL Server 客户端不可用。请检查实例中的 sqlcmd。',
+  sqlserver_auth_unavailable: '无法用受管凭据访问 SQL Server。请核对实例凭据与登录权限。',
+  sqlserver_target_changed: 'SQL Server 审批目标已变化，本次未执行。请核实当前实例后重新申请。',
+  sqlserver_database_exists: '目标数据库已存在。请核实归属和内容，停止重复建库。',
+  sqlserver_execution_failed: 'SQL Server 建库结果未确认。请先核实实际库状态，禁止重放。',
+} as const;
+export type DatabaseReason = keyof typeof databaseMessages;
+export class DatabaseApprovalError extends Error {
+  constructor(readonly code: DatabaseReason) { super(databaseMessages[code]); }
+}
+
+export const messages = {
+  ...databaseMessages,
+  database_engine_unsupported: '该数据库不支持当前审批操作。请核实数据库引擎和可用操作。',
+  preflight_failed: '提交前检查未通过。请核对资源、连接状态和操作内容，修正后再提交。',
+  unknown_operation: '当前 CDS 不支持这项操作。请查询可申请操作后修正名称。',
+  invalid_request: '请求参数不完整或格式错误。请按操作要求修正参数。',
+  database_project_key_required: '数据库操作需要目标项目的 Agent Key。请切换到对应项目的密钥。',
+  project_mismatch: '密钥与目标项目不匹配。请核实项目及分支归属。',
+  operator_queue_full: '运维审批队列已满，未受理。可稍后再提交。',
+  pending: '已进入审批队列。请按编号查询进度，勿重复提交。',
+  approved: '已获批准，正在执行。请按编号查询结果，勿重复提交。',
+  completed: '操作已执行成功。',
+  rejected: '审批人已拒绝请求，未执行。请停止重复提交。',
+  rejection_unknown: '记录中没有审批人或预检依据，无法确定拒绝环节。请核对原始记录。',
+  expired: '请求在 24 小时内未获审批，已过期。仍需操作时，请重新申请。',
+  shell_exit_nonzero: '命令返回非零退出码。请核实已生效的操作及退出原因，勿直接重放。',
+  execution_failed: '操作执行失败。请核实实际状态和执行记录，避免重复执行。',
+  execution_unknown: '执行结果未确认。请核实实际状态，禁止重放。',
+  request_not_found: '未找到该运维记录。请用原凭据查询最近回执，勿直接重放。',
+  forbidden: '无权查看该请求。请使用发起申请的凭据核对结果。',
+  unauthorized: '未识别已验证的申请身份。请检查访问凭据。',
+} as const;
+export type PreflightReason = DatabaseReason | 'database_engine_unsupported' | 'preflight_failed' | 'unknown_operation';
+export type ExecutionReason = DatabaseReason | 'shell_exit_nonzero' | 'execution_unknown';
+type ReceiptCode = keyof typeof messages;
+type ReceiptStatus = 'not_accepted' | 'pending' | 'approved' | 'completed' | 'rejected' | 'expired' | 'failed' | 'unknown';
+type NextAction = 'poll' | 'done' | 'fix_request' | 'use_project_key' | 'check_access' | 'discover' |
+  'retry_later' | 'stop' | 'request_again' | 'verify_result';
+
+export const interruptedMessage = '服务重启后执行状态未知，请先核实实际结果，避免重复执行。';
+
+function outcome(status: ReceiptStatus, code: ReceiptCode, nextAction: NextAction, retryable = false) {
+  return { status, code, nextAction, retryable, message: messages[code] };
+}
+
+function blocked(code: PreflightReason | 'invalid_request' | 'project_mismatch' | 'database_project_key_required' |
+  'operator_queue_full' | 'unauthorized') {
+  switch (code) {
+    case 'unknown_operation': return outcome('not_accepted', code, 'discover');
+    case 'database_project_key_required':
+    case 'project_mismatch': return outcome('not_accepted', code, 'use_project_key');
+    case 'unauthorized':
+    case 'sqlserver_auth_unavailable': return outcome('not_accepted', code, 'check_access');
+    case 'operator_queue_full': return outcome('not_accepted', code, 'retry_later', true);
+    case 'sqlserver_database_exists': return outcome('not_accepted', code, 'verify_result');
+    default: return outcome('not_accepted', code, 'fix_request');
+  }
+}
+
+export function noRequestReceipt(code: Parameters<typeof blocked>[0], opId?: string) {
+  return { id: null, opId: opId ? operatorOpRegistry.get(opId)?.id ?? null : null, ...blocked(code) };
+}
+
+export function unreadableReceipt(code: 'request_not_found' | 'forbidden' | 'unauthorized') {
+  return { id: null, opId: null, ...outcome('unknown', code, 'check_access') };
+}
+
+function requestOutcome(req: PendingRequest) {
+  switch (req.status) {
+    case 'pending':
+    case 'approved': return outcome(req.status, req.status, 'poll');
+    case 'completed': {
+      // Older controllers reported success on any shell exit, including nonzero.
+      if (req.opId === 'shell.run') {
+        const exit = req.result?.details?.exitCode;
+        if (typeof exit !== 'number') return outcome('unknown', 'execution_unknown', 'verify_result');
+        if (exit !== 0) return outcome('failed', 'shell_exit_nonzero', 'verify_result');
+      }
+      return outcome('completed', 'completed', 'done');
+    }
+    case 'expired': return outcome('expired', 'expired', 'request_again', true);
+    case 'rejected':
+      if (!req.approvedBy && (req.preflightReason || (!req.rejectedAt && req.error))) {
+        const code = req.preflightReason;
+        return blocked(code && Object.hasOwn(messages, code) ? code : 'preflight_failed');
+      }
+      return outcome('rejected', req.approvedBy ? 'rejected' : 'rejection_unknown', 'stop');
+    case 'failed': {
+      const code = req.executionReason;
+      if (code === 'sqlserver_execution_failed') return outcome('unknown', code, 'verify_result');
+      if (code === 'execution_unknown' || req.error === interruptedMessage) {
+        return outcome('unknown', 'execution_unknown', 'verify_result');
+      }
+      return outcome('failed', code && Object.hasOwn(messages, code) ? code : 'execution_failed', 'verify_result');
+    }
+    default: return outcome('unknown', 'execution_unknown', 'verify_result');
+  }
+}
+
+export function operatorReceipt(req: PendingRequest) {
+  return {
+    id: req.id, opId: operatorOpRegistry.get(req.opId)?.id ?? null,
+    requestedAt: req.requestedAt,
+    updatedAt: req.finishedAt || req.rejectedAt || req.startedAt || req.approvedAt || req.requestedAt,
+    ...requestOutcome(req),
+  };
+}

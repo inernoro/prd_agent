@@ -1,3 +1,4 @@
+import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { useAnchoredPosition } from '@/components/ui/anchored-popover';
 /*
  * SiteNoticeInbox — 右上角「信息中心」（合并了两条主线，2026-07-30）：
@@ -33,6 +34,8 @@ import { apiRequest, ApiError } from '@/lib/api';
 import { shouldDismissOnEscape, shouldDismissOnPointerDown } from '@/lib/outside-dismiss';
 import { useOverlayDock } from '@/lib/useOverlayDock';
 import { useCdsEvents } from '@/hooks/useCdsEvents';
+import { OPEN_APPROVAL_INBOX, type OperatorInbox } from '@/hooks/approvalPolling';
+import { OperatorRecords, useOperatorReadState } from './OperatorRecords';
 import type { DesignReviewNotice } from '../../../src/shared/design-workspace';
 
 type NoticeLevel = 'info' | 'warning' | 'danger';
@@ -80,6 +83,55 @@ interface NoticesResponse {
 type PreviewAccessNotices = { pending: number; approved: Array<{ id: string; project: string }> };
 const emptyPreviewAccess: PreviewAccessNotices = { pending: 0, approved: [] };
 
+// 每个私有来源单独超时、提交。慢的预览服务不应挡住账号审批或设计评审。
+function usePrivateNotice<T>(identity: string | undefined, url: string, validate: (value: T) => boolean) {
+  const [snapshot, setSnapshot] = useState<{ identity: string; data?: T }>();
+  useEffect(() => {
+    if (!identity) { setSnapshot(undefined); return; }
+    let active = true;
+    let request: AbortController | undefined;
+    const refresh = async () => {
+      if (request || document.hidden) return;
+      const controller = new AbortController();
+      request = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 8000);
+      try {
+        const data = await apiRequest<T>(url, { signal: controller.signal });
+        if (active) setSnapshot({ identity, data: validate(data) ? data : undefined });
+      } catch {
+        if (active) setSnapshot({ identity });
+      } finally {
+        window.clearTimeout(timeout);
+        request = undefined;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 10000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    window.addEventListener(OPEN_APPROVAL_INBOX, refresh);
+    return () => {
+      active = false;
+      request?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener(OPEN_APPROVAL_INBOX, refresh);
+    };
+  }, [identity, url, validate]);
+  return identity && snapshot?.identity === identity ? snapshot : undefined;
+}
+
+function validPending(data: { pending: number }): boolean {
+  return Number.isSafeInteger(data?.pending) && data.pending >= 0;
+}
+function validPreview(data: PreviewAccessNotices): boolean {
+  return validPending(data) && Array.isArray(data.approved);
+}
+function validReviews(data: { notices: DesignReviewNotice[] }): boolean {
+  return Array.isArray(data?.notices);
+}
+
 function levelClass(level: NoticeLevel = 'info'): string {
   // 语义色走 token，暗/亮双主题各自成立（禁暗色字面量 fallback）。
   if (level === 'danger') return 'border-[hsl(var(--destructive))]/35 bg-[hsl(var(--destructive))]/10 text-[hsl(var(--destructive))]';
@@ -121,11 +173,13 @@ export function NoticeRecordTimes({ createdAt, updatedAt }: Pick<SiteNotice, 'cr
 }
 
 export function SiteNoticeInbox({
-  canReadAccessRequests = false, operatorPendingCount = 0, onOpenOperatorRequests, includeOperations = true, previewAccessIdentity, designReviewIdentity, accountApprovalIdentity,
+  canReadAccessRequests = false, operatorPendingCount = 0, operatorInbox, operatorIdentity, onOpenOperatorRequests, includeOperations = true, previewAccessIdentity, designReviewIdentity, accountApprovalIdentity,
 }: {
   canReadAccessRequests?: boolean;
   operatorPendingCount?: number;
-  onOpenOperatorRequests?: () => void;
+  operatorInbox?: OperatorInbox;
+  operatorIdentity?: string;
+  onOpenOperatorRequests?: (id: string) => void;
   includeOperations?: boolean;
   previewAccessIdentity?: string;
   designReviewIdentity?: string;
@@ -135,9 +189,15 @@ export function SiteNoticeInbox({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [notices, setNotices] = useState<SiteNotice[]>([]);
-  const [previewSnapshot, setPreviewSnapshot] = useState<{ identity: string; data: PreviewAccessNotices }>();
-  const [accountSnapshot, setAccountSnapshot] = useState<{ identity: string; pending: number }>();
-  const [designSnapshot, setDesignSnapshot] = useState<{ identity: string; notices: DesignReviewNotice[] }>();
+  const preview = usePrivateNotice(previewAccessIdentity, '/api/auth/preview/notices', validPreview);
+  const accounts = usePrivateNotice(accountApprovalIdentity, '/api/auth/account-actions/pending', validPending);
+  const reviews = usePrivateNotice(designReviewIdentity, '/api/auth/design/notices', validReviews);
+  const unavailable = [
+    preview && !preview.data && '预览访问',
+    accounts && !accounts.data && '账号审批',
+    reviews && !reviews.data && '设计评审',
+  ].filter(Boolean);
+  const loading = (previewAccessIdentity && !preview) || (accountApprovalIdentity && !accounts) || (designReviewIdentity && !reviews);
   const [outbound, setOutbound] = useState<{ configured: boolean; reason?: string }>({ configured: true });
   const [open, setOpen] = useState(false);
   const [expandedNoticeIds, setExpandedNoticeIds] = useState<Set<string>>(() => new Set());
@@ -209,44 +269,6 @@ export function SiteNoticeInbox({
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  useEffect(() => {
-    if (!previewAccessIdentity && !designReviewIdentity && !accountApprovalIdentity) return;
-    const lifetime = new AbortController();
-    let refreshing = false;
-    const refreshPrivate = async () => {
-      if (refreshing || document.hidden) return;
-      refreshing = true;
-      const options = { signal: lifetime.signal };
-      try {
-        const [preview, design, accounts] = await Promise.allSettled([
-          previewAccessIdentity ? apiRequest<PreviewAccessNotices>('/api/auth/preview/notices', options) : undefined,
-          designReviewIdentity ? apiRequest<{ notices: DesignReviewNotice[] }>('/api/auth/design/notices', options) : undefined,
-          accountApprovalIdentity ? apiRequest<{ pending: number }>('/api/auth/account-actions/pending', options) : undefined,
-        ]);
-        if (lifetime.signal.aborted) return;
-        const data = preview.status === 'fulfilled' ? preview.value : undefined;
-        const reviews = design.status === 'fulfilled' ? design.value?.notices : undefined;
-        setPreviewSnapshot(previewAccessIdentity && Array.isArray(data?.approved) && Number.isSafeInteger(data.pending) && data.pending >= 0
-          ? { identity: previewAccessIdentity, data } : undefined);
-        setDesignSnapshot(designReviewIdentity && Array.isArray(reviews) ? { identity: designReviewIdentity, notices: reviews } : undefined);
-        const pending = accounts.status === 'fulfilled' ? accounts.value?.pending : undefined;
-        setAccountSnapshot(accountApprovalIdentity && pending !== undefined && Number.isSafeInteger(pending) && pending >= 0
-          ? { identity: accountApprovalIdentity, pending } : undefined);
-      } finally { refreshing = false; }
-    };
-    void refreshPrivate();
-    const timer = window.setInterval(() => void refreshPrivate(), 10000);
-    const show = () => { void refreshPrivate(); };
-    document.addEventListener('visibilitychange', show);
-    window.addEventListener('focus', show);
-    return () => {
-      lifetime.abort();
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', show);
-      window.removeEventListener('focus', show);
-    };
-  }, [previewAccessIdentity, designReviewIdentity, accountApprovalIdentity, open]);
-
   // 服务端记了新通知 → 实时增量刷新（不轮询）。
   useEffect(() => {
     if (!noticeEventTs) return;
@@ -309,9 +331,10 @@ export function SiteNoticeInbox({
   }, [includeOperations]);
 
   const activeNotices = useMemo(() => includeOperations ? notices.filter((item) => !item.dismissedAt) : [], [includeOperations, notices]);
-  const previewAccess = previewSnapshot && previewSnapshot.identity === previewAccessIdentity ? previewSnapshot.data : emptyPreviewAccess;
-  const designReviews = designSnapshot?.identity === designReviewIdentity ? designSnapshot?.notices ?? [] : [];
-  const accountPending = accountSnapshot?.identity === accountApprovalIdentity ? accountSnapshot?.pending ?? 0 : 0;
+  const previewAccess = preview?.data ?? emptyPreviewAccess;
+  const designReviews = reviews?.data?.notices ?? [];
+  const accountPending = accounts?.data?.pending ?? 0;
+  const operatorRead = useOperatorReadState(operatorIdentity, operatorInbox?.alerts);
   const unreadCount = activeNotices.filter((item) => !item.readAt).length;
   const informationCount = unreadCount
     + sourceCounts.access
@@ -323,6 +346,7 @@ export function SiteNoticeInbox({
     + designReviews.length
     + accountPending
     + operatorPendingCount;
+  const alertLabel = operatorRead.unread ? `，${operatorRead.unread} 条运维异常未读` : '';
 
   const dismissNotice = useCallback((id: string): void => {
     const now = new Date().toISOString();
@@ -381,7 +405,8 @@ export function SiteNoticeInbox({
       .catch(() => { setNotices(before); });
   };
 
-  if (!host || (!includeOperations && previewAccess.pending + previewAccess.approved.length + designReviews.length + accountPending === 0)) return <></>;
+  // 单独获准处理项目授权的用户不一定有系统设置权限，其浮动收件箱也必须挂载。
+  if (!host || (!includeOperations && !canReadAccessRequests && !operatorInbox && !unavailable.length && !informationCount)) return <></>;
 
   return createPortal((
     <>
@@ -389,13 +414,14 @@ export function SiteNoticeInbox({
         <button
           ref={triggerRef}
           type="button"
-          className={`cds-site-notice-trigger inline-flex h-9 w-9 items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground transition-colors hover:text-foreground ${informationCount > 0 ? 'cds-site-notice-trigger--active' : ''}`}
-          aria-label={`信息中心${informationCount ? `，${informationCount} 条待处理` : ''}`}
+          className={`cds-site-notice-trigger inline-flex h-9 w-9 items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground transition-colors hover:text-foreground ${informationCount > 0 || operatorRead.unread > 0 ? 'cds-site-notice-trigger--active' : ''}`}
+          aria-label={`信息中心${informationCount ? `，${informationCount} 条待处理` : ''}${alertLabel}`}
           aria-expanded={open}
-          title={`信息中心${informationCount ? ` · ${informationCount} 条待处理` : ''}`}
+          title={`信息中心${informationCount ? ` · ${informationCount} 条待处理` : ''}${alertLabel}`}
           onClick={() => {
             const nextOpen = !open;
             if (nextOpen) {
+              window.dispatchEvent(new Event(OPEN_APPROVAL_INBOX));
               void refresh();
               if (includeOperations) markAllRead();
             }
@@ -403,6 +429,7 @@ export function SiteNoticeInbox({
           }}
         >
           <Bell className="h-5 w-5" />
+          {operatorRead.unread > 0 && <span aria-hidden className="absolute -left-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-destructive" />}
           {informationCount > 0 ? (
             <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-center font-mono text-[0.625rem] leading-4 text-primary-foreground">
               {informationCount > 99 ? '99+' : informationCount}
@@ -424,7 +451,7 @@ export function SiteNoticeInbox({
           <div className="flex items-center justify-between gap-3 border-b border-[hsl(var(--hairline))] px-3 py-2.5">
             <div className="min-w-0">
               <div className="text-sm font-semibold">信息中心</div>
-              {includeOperations && <div className="mt-0.5 truncate text-[0.6875rem] text-muted-foreground">系统动态、授权审批与服务端站内信</div>}
+              {includeOperations && <div className="mt-0.5 truncate text-[0.6875rem] text-muted-foreground">系统动态、运维操作待授权与站内信</div>}
             </div>
             <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted/30 hover:text-foreground" onClick={() => setOpen(false)} aria-label="关闭信息中心">
               <X className="h-4 w-4" />
@@ -438,10 +465,8 @@ export function SiteNoticeInbox({
           ) : null}
 
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3" style={{ overscrollBehavior: 'contain' }}>
-            {operatorPendingCount > 0 ? <button type="button" className="flex w-full items-center justify-between gap-3 rounded-md border border-warn/35 bg-warn-soft p-3 text-left text-sm" onClick={() => { setOpen(false); onOpenOperatorRequests?.(); }}>
-              <span><strong className="block font-medium">运维操作待授权</strong><span className="text-xs text-muted-foreground">{operatorPendingCount} 项请求尚未批准或拒绝</span></span>
-              <span className="shrink-0 text-primary">查看请求</span>
-            </button> : null}
+            {operatorInbox && <OperatorRecords inbox={operatorInbox} read={operatorRead}
+              onReview={id => { setOpen(false); onOpenOperatorRequests?.(id); }} />}
             {canReadAccessRequests ? <AccessRequestInbox /> : null}
             {includeOperations && <>
               <PendingImportInbox onCountChange={handleImportCount} />
@@ -480,7 +505,11 @@ export function SiteNoticeInbox({
               </Link>
             ))}
 
-            {activeNotices.length === 0 && informationCount === 0 ? (
+            {unavailable.length > 0 && <div role="status" className="text-xs text-warn">
+              {unavailable.join('、')}提醒读取失败，稍后自动重试
+            </div>}
+            {loading && <ContentLoading label="正在读取更多提醒" variant="inline" />}
+            {activeNotices.length === 0 && informationCount === 0 && !operatorInbox?.alerts.length && !loading && !unavailable.length ? (
               <div className="px-4 py-8 text-center text-sm text-muted-foreground">暂无提醒</div>
             ) : activeNotices.length > 0 ? (
               <section className="overflow-hidden rounded-md border border-[hsl(var(--hairline))]">
