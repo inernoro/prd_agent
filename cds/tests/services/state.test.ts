@@ -280,6 +280,22 @@ describe('StateService', () => {
       expect(service.getBuildProfile('api')?.name).toBe('API');
     });
 
+    it('normalizes mode images on create and update, rejecting a conflict before writing', () => {
+      const mode = { label: 'Fast', image: 'example/api:sha-${CDS_COMMIT_SHA}', prebuilt: true };
+      const profile = { id: 'api', name: 'API', dockerImage: 'node:20-slim', workDir: '.', command: 'x',
+        containerPort: 8080, deployModes: { express: mode } };
+      service.addBuildProfile(profile);
+      expect(service.getBuildProfile('api')!.deployModes!.express).toEqual({ label: mode.label, dockerImage: mode.image, prebuilt: true });
+      const changed = { ...mode, image: 'example/next:stable' };
+      service.updateBuildProfile('api', { deployModes: { express: changed } });
+      const conflict = { express: { ...mode, dockerImage: 'example/api:other' } };
+      expect(() => service.updateBuildProfile('api', { name: 'changed', deployModes: conflict })).toThrow('不一致');
+      expect(() => service.assertBuildProfileBatchStorageAllowed([profile, { ...profile, deployModes: conflict }])).toThrow('不一致');
+      expect(service.getBuildProfile('api')).toMatchObject({ name: 'API', deployModes: { express: { dockerImage: changed.image } } });
+      const forbidden = { ...mode, image: 'example/claude-sidecar:stable' };
+      expect(() => service.updateBuildProfile('api', { deployModes: { express: forbidden } })).toThrow('agent runtime');
+    });
+
     it('should throw on duplicate profile id', () => {
       const p = { id: 'api', name: 'API', dockerImage: 'x', workDir: '.', command: 'x', containerPort: 8080 };
       service.addBuildProfile(p);
@@ -435,6 +451,18 @@ describe('StateService', () => {
         logs: opts.logs ?? 'line1\nline2',
       } as any);
     }
+
+    it('同一毫秒完成的归档在环形窗口满后仍有独立的持久化 ID', async () => {
+      const capturedAt = new Date().toISOString();
+      const ids = Array.from({ length: 16 }, (_, i) =>
+        appendArchive('arch-test', { capturedAt, logs: String(i) }).id);
+      expect(new Set(ids).size).toBe(ids.length);
+      service.save();
+      await service.flush();
+      const cold = new StateService(stateFile);
+      cold.load();
+      expect(cold.getContainerLogArchives('arch-test').map(item => item.id)).toEqual(ids.slice(-10));
+    });
 
     it('caps entries per branch at 10, keeping the newest', () => {
       for (let i = 0; i < 14; i++) {

@@ -102,7 +102,7 @@ describe('human project access UI wiring', () => {
     expect(routes).toContain('<Route element={<OwnerConsoleRoute />}>');
     expect(branches).toContain('const canManageConsole = useCanManageConsole();');
     expect(branches).toContain('canManageConsole ? apiRequest');
-    expect(drawer).toContain('canManageConsole ? apiRequest');
+    expect(drawer).toContain('showingDeployments && canManageConsole ? `/api/deployment-versions?');
     expect(drawer).toContain('不可变部署版本仅系统所有者可用');
   });
   it('opens the global activity stream only after the owner capability is confirmed', () => {
@@ -112,7 +112,10 @@ describe('human project access UI wiring', () => {
     const effect = branches.slice(branches.lastIndexOf('useEffect(() => {', activity), branches.indexOf('const branches =', activity));
     expect(effect).toMatch(/if \(!canManageConsole\) return;\s*const diagnostics = observeExperienceStream/);
     expect(effect).toContain('const source = new EventSource(diagnostics.url);');
-    expect(effect).toContain('}, [canManageConsole]);');
+    expect(effect).toContain('}, [canManageConsole, combineActivity, separateActivity, pauseStream, acceptActivity]);');
+    expect(branches).toContain('const combineActivity = http1 && canManageConsole && Boolean(projectId)');
+    expect(branches).toContain("const query = combineActivity ? '&activity=1' : ''");
+    expect(branches).toContain('activityConfirmed = combineActivity && data.activity === true');
   });
   it('passes the owner capability through stable card handlers to the cooling editor entry and mount', () => {
     const branches = read('pages/BranchListPage.tsx');

@@ -56,10 +56,11 @@ function panelSessionSite(req: Request, sso: HostedSso): Site | undefined {
   if (site && req.get('origin') === site.origin.origin) return site;
 }
 
-export function protectHostedSsoControlBrowser(authority: URL, resolveSso: () => HostedSso | undefined): RequestHandler {
-  const protect = protectControlBrowser(authority);
+export function protectHostedSsoControlBrowser(authority: URL, resolveSso: () => HostedSso | undefined,
+  verifiedMember?: (req: Request) => boolean, handoffNavigation?: (req: Request) => boolean): RequestHandler {
+  const protect = protectControlBrowser(authority, verifiedMember, handoffNavigation);
   return (req, res, next) => {
-    // The registered preview can read this one boolean via CORS. All other
+    // The registered preview can read only the panel action via CORS. All other
     // requests retain the control-plane origin and cookie boundary.
     if (req.method === 'GET' && req.path === `/api${PANEL_SESSION_PATH}`
       && req.get('sec-fetch-mode') === 'cors' && req.get('sec-fetch-site') === 'same-site') {
@@ -112,7 +113,7 @@ async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Coll
     },
     interactions: { policy, url: (_ctx, interaction) => `${INTERACTION_PATH}${interaction.uid}` },
     features: { devInteractions: { enabled: false }, userinfo: { enabled: true }, resourceIndicators: { enabled: false } },
-    responseTypes: ['code'], scopes: ['openid'], claims: { openid: ['sub'] },
+    responseTypes: ['code'], scopes: ['openid', 'profile'], claims: { openid: ['sub'], profile: ['preferred_username'] },
     pkce: { required: () => true },
     // The provider's browser session changes when another site selects a different account.
     // Site grants are checked against their own CDS session in findAccount.
@@ -120,6 +121,7 @@ async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Coll
     ttl: { AuthorizationCode: 60, IdToken: 120, AccessToken: OIDC_SESSION_MS / 1000, Grant: OIDC_SESSION_MS / 1000,
       Interaction: 300, Session: OIDC_SESSION_MS / 1000 },
     async findAccount(ctx, userId, token) {
+      let user: CdsUser | null | undefined;
       if (token) {
         const grant = token.grantId ? await store.findOne({ _id: `Binding:${token.grantId}`, expiresAt: { $gt: new Date() } }) : null;
         const binding = grant?.authorization;
@@ -127,11 +129,13 @@ async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Coll
         if (!binding || !site?.application || site.revision !== binding.revision || ctx.oidc.client?.clientId !== `${CLIENT_PREFIX}${site.id}`) return undefined;
         const verified = await sso.authorized(site, binding.cdsToken);
         if (verified?.user.id !== userId) return undefined;
+        user = verified.user;
       } else {
-        const user = await auth.findUserById(userId);
+        user = await auth.findUserById(userId);
         if (user?.status !== 'active') return undefined;
       }
-      return { accountId: userId, claims: () => ({ sub: userId }) };
+      const username = user.username || user.githubLogin;
+      return { accountId: userId, claims: () => ({ sub: userId, preferred_username: username }) };
     },
   });
   provider.proxy = true;
@@ -147,6 +151,7 @@ export function createHostedSsoRouter(deps: {
   auth: AuthService;
   state: StateService;
   accepting: () => boolean;
+  hasSystemSession?: (req: Request) => boolean;
   oidcStore?: Collection<OidcArtifact>;
 }): Router {
   const { sso, auth, state } = deps;
@@ -172,7 +177,7 @@ export function createHostedSsoRouter(deps: {
 
   router.get('/hosted-sso/panel/status', (req, res) => {
     const site = panelSite(req);
-    res.json(site ? { enabled: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href } : { enabled: false });
+    res.json(site ? { enabled: true, panelBinding: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href } : { enabled: false });
   });
 
   router.get(PANEL_SESSION_PATH, (req, res, next) => { void (async () => {
@@ -185,7 +190,22 @@ export function createHostedSsoRouter(deps: {
     res.set('Access-Control-Allow-Origin', site.origin.origin);
     res.set('Access-Control-Allow-Credentials', 'true');
     const token = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
-    res.json({ ready: Boolean(await sso.authorized(site, token)) });
+    res.json(await sso.panelSession(site, token, () => deps.hasSystemSession?.(req) === true, req.query.bindingCheck === '1'));
+  })().catch(next); });
+
+  // Back channel only. Do not expose a CDS subject to a browser or accept
+  // a browser cookie, a caller-supplied identity or the production client.
+  router.post('/hosted-sso/panel/check', (req, res, next) => { void (async () => {
+    if (!oidcStore || !primaryHost(req) || req.get('origin') || req.get('cookie') || req.get('sec-fetch-mode')
+      || !req.is('application/json')) { res.sendStatus(403); return; }
+    const site = clientSite(sso, req.body?.clientId);
+    if (!site?.application || site.scope === 'project'
+      || req.body.redirectUri !== new URL(site.application.callbackPath, site.origin).href) {
+      res.sendStatus(403); return;
+    }
+    const result = await sso.consumeBindingCheck(site, req.body.ticket);
+    if (!result) { res.sendStatus(403); return; }
+    res.json(result);
   })().catch(next); });
 
   router.get('/hosted-sso/panel/start', (req, res) => {
@@ -277,7 +297,8 @@ export function createHostedSsoRouter(deps: {
             return;
           }
           const grant = new instance.Grant({ accountId: selected, clientId: `${CLIENT_PREFIX}${site.id}` });
-          grant.addOIDCScope('openid');
+          const requested = typeof detail.params.scope === 'string' ? detail.params.scope.split(/\s+/) : [];
+          grant.addOIDCScope(requested.includes('profile') ? 'openid profile' : 'openid');
           const grantId = await grant.save();
           await store.insertOne({ _id: `Binding:${grantId}`, expiresAt: new Date(Date.now() + OIDC_SESSION_MS),
             authorization: { siteId: site.id, revision: site.revision, cdsToken } });
@@ -324,7 +345,13 @@ export function createHostedSsoRouter(deps: {
   router.put('/hosted-sso/projects/:projectId', (req, res, next) => { void (async () => {
     const verified = primaryHost(req) && req.get('origin') === sso.authority.origin ? await validate(req) : null;
     if (!verified?.user.isSystemOwner) {
-      res.status(403).json({ error: '请使用 CDS 系统所有者账号登录后审批项目接入。', code: 'hosted_sso_owner_required' });
+      res.status(403).json({ error: '请使用 CDS 系统所有者账号审批项目接入。', code: 'hosted_sso_owner_required' });
+      return;
+    }
+    const freshLocal = verified.user.authProvider === 'local' && !verified.user.temporaryPassword
+      && isRecentAuthentication(verified.session, false);
+    if (!freshLocal && !isRecentAuthentication(verified.session, true)) {
+      res.status(403).json({ error: '请重新登录系统所有者账号，再保存项目登录授权。', code: 'fresh_owner_login_required' });
       return;
     }
     const project = state.getProject(req.params.projectId);
@@ -356,10 +383,10 @@ export function createHostedSsoRouter(deps: {
     const freshPasswordOwner = verified && verified.user.isSystemOwner && verified.user.authProvider === 'local'
       && !verified.user.temporaryPassword && isRecentAuthentication(verified.session, false);
     const freshPasskeyOwner = verified?.user.isSystemOwner && isRecentAuthentication(verified.session, true);
-    if (!verified?.user.isSystemOwner || (projectScoped && !freshPasswordOwner && !freshPasskeyOwner)) {
+    if (!freshPasskeyOwner && !(projectScoped && freshPasswordOwner)) {
       res.status(403).json(projectScoped
         ? { error: '请重新登录个人系统所有者账号，再保存项目登录授权。', code: 'fresh_owner_login_required' }
-        : { error: '请使用 CDS 系统所有者账号登录后审批站点接入。', code: 'hosted_sso_owner_required' });
+        : { error: '请先在 CDS 用户菜单重新验证通行密钥，再修改站点授权。', code: 'passkey_verification_required' });
       return;
     }
     const project = projectScoped ? state.getProject(siteId.slice(PROJECT_SITE_PREFIX.length)) : undefined;

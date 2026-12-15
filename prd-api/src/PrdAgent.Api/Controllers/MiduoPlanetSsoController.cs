@@ -78,6 +78,7 @@ public class MiduoPlanetSsoController : ControllerBase
         {
             Items = items,
             CdsEnabled = cdsEnabled,
+            CdsPreviewBindingCheck = cdsEnabled && cds.PreviewBindingScope is not null,
             CdsProjectStatusUrl = cdsEnabled && cds.IsProjectClient ? cds.ProjectCheckUrl("ready") : null,
             CdsProjectBrowserReady = cdsEnabled && cds.IsProjectClient && Request.Cookies[CdsSsoSettings.ReadyCookie] == "1",
             PasswordLoginDisabled = options.PasswordLoginDisabled
@@ -190,11 +191,10 @@ public class MiduoPlanetSsoController : ControllerBase
         var (sessionKey, refreshToken) = await _authSessionService.CreateRefreshSessionAsync(user.UserId, clientType);
         var accessToken = _jwtService.GenerateAccessToken(user, clientType, sessionKey, tokenVersion);
         if (clientType == "admin"
-            && HttpContext?.RequestServices?.GetService<CdsSsoSettings>() is { IsProjectClient: true } cds
-            && cds.IsForRequest(Request) && Request.Headers.Origin.ToString() == cds.RedirectUri!.GetLeftPart(UriPartial.Authority)
+            && HttpContext?.RequestServices?.GetService<CdsSsoSettings>() is { } cds
             && HttpContext.RequestServices.GetService<IDataProtectionProvider>() is { } bindingProtection)
         {
-            try { CdsSsoBindingProof.Record(Response, bindingProtection, cds, user.UserId, sessionKey); }
+            try { CdsSsoBindingProof.RecordForRequest(Request, bindingProtection, cds, user.UserId, sessionKey); }
             catch (Exception ex) when (ex is CryptographicException or InvalidOperationException)
             {
                 _logger.LogWarning("CDS account binding proof unavailable ({Reason})", ex.GetType().Name);
@@ -635,6 +635,7 @@ public class SsoOptionsResponse
 {
     public List<SsoLoginOption> Items { get; set; } = new();
     public bool CdsEnabled { get; set; }
+    public bool CdsPreviewBindingCheck { get; set; }
     public string? CdsProjectStatusUrl { get; set; }
     public bool CdsProjectBrowserReady { get; set; }
     public bool PasswordLoginDisabled { get; set; }

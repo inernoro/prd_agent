@@ -80,7 +80,9 @@ interface SelfUpdateRecord {
   trigger: 'manual' | 'force-sync' | 'auto-poll' | 'webhook';
   status: 'success' | 'failed' | 'aborted' | 'deferred';
   durationMs?: number;
-  /** 2026-05-07 真实总耗时(含 daemon 重启 + SSE 重连)。 */
+  /** 旧记录只计从记录写入到下次监听的间隔。第 2 版将更新流程和进程交接分别计时。 */
+  timingVersion?: 2;
+  handoffMs?: number;
   totalElapsedMs?: number;
   /** 失败简述。2026-07-30 起是中文归因(failure.cause)，不再是工具的英文原文。 */
   error?: string;
@@ -101,7 +103,7 @@ interface SelfUpdateRecord {
    *               改了依赖/Dockerfile/tsconfig/.env/路由表/types schema 等。
    *  noOp       = HEAD 已是 .build-sha 的版本,啥都没做(~3s)
    */
-  updateMode?: 'hot-reload' | 'restart' | 'noOp' | 'web-only' | 'doc-only' | 'prebuilt';
+  updateMode?: 'hot-reload' | 'restart' | 'restart-only' | 'noOp' | 'web-only' | 'doc-only' | 'prebuilt';
   noOp?: boolean;
   /** 完整 SSE 步骤序列。/api/self-status 默认 slim payload 不带这个字段,
    *  改用 stepsCount 作为前端"是否有日志可展开"的提示;真展开时通过
@@ -1760,7 +1762,7 @@ function SelfUpdateHistoryList({ historyState, onManualRefresh, refreshing }: {
                   <th className="px-3 py-2 text-left font-medium">触发</th>
                   <th className="px-3 py-2 text-left font-medium">分支</th>
                   <th className="px-3 py-2 text-left font-medium">版本</th>
-                  <th className="px-3 py-2 text-left font-medium">耗时</th>
+                  <th className="px-3 py-2 text-left font-medium">流程耗时</th>
                   <th className="px-3 py-2 text-left font-medium">日志</th>
                 </tr>
               </thead>
@@ -1816,14 +1818,43 @@ function SelfUpdateHistoryList({ historyState, onManualRefresh, refreshing }: {
             </table>
           </div>
         </div>
-        <div className="divide-y divide-border xl:hidden">{visibleRecords.map((record, index) => <article key={recordKey(record,index)} data-update-record={record.branch} className="space-y-2 py-3"><div className="flex flex-wrap items-center justify-between gap-2"><time className="text-sm font-medium">{formatAbsoluteTime(record.ts)}</time><span className={`rounded px-2 py-1 text-sm ${selfUpdateStatusClass(record.status)}`}>{selfUpdateStatusLabel(record.status)}</span></div><h3 className="break-all font-mono text-sm">{record.branch || '(当前分支)'}</h3><p className="text-sm text-muted-foreground">{selfUpdateTriggerLabel(record.trigger)}{record.actor ? ` · ${record.actor}` : ''} · {fmtMs(record.durationMs)}</p>{record.failure?.cause || record.error ? <p className="break-words text-sm text-destructive">{record.failure?.cause || record.error}</p> : null}<Button type="button" variant="outline" className="min-h-[3.25rem] text-base" onClick={event => { returnFocus.current=event.currentTarget;setSelectedKey(recordKey(record,index));setMobileRecord(record); }}>查看详情</Button></article>)}</div>
+        <div className="divide-y divide-border xl:hidden">{visibleRecords.map((record, index) => <article key={recordKey(record,index)} data-update-record={record.branch} className="space-y-2 py-3"><div className="flex flex-wrap items-center justify-between gap-2"><time className="text-sm font-medium">{formatAbsoluteTime(record.ts)}</time><span className={`rounded px-2 py-1 text-sm ${selfUpdateStatusClass(record.status)}`}>{selfUpdateStatusLabel(record.status)}</span></div><h3 className="break-all font-mono text-sm">{record.branch || '(当前分支)'}</h3><p className="text-sm text-muted-foreground">{selfUpdateTriggerLabel(record.trigger)}{record.actor ? ` · ${record.actor}` : ''} · 流程耗时 {fmtMs(record.durationMs)}</p>{record.failure?.cause || record.error ? <p className="break-words text-sm text-destructive">{record.failure?.cause || record.error}</p> : null}<Button type="button" variant="outline" className="min-h-[3.25rem] text-base" onClick={event => { returnFocus.current=event.currentTarget;setSelectedKey(recordKey(record,index));setMobileRecord(record); }}>查看详情</Button></article>)}</div>
       </div>
       {detailDialog}
     </div>
   );
 }
 
-function SelfUpdateHistoryDetail({ selected }: { selected: SelfUpdateRecord }): JSX.Element {
+function SelfUpdateTimingMetrics({ record }: { record: SelfUpdateRecord }): JSX.Element {
+  const { durationMs, handoffMs, totalElapsedMs } = record;
+  const legacy = record.timingVersion === undefined;
+  const noRestart = record.noOp || ['noOp', 'web-only', 'doc-only'].includes(record.updateMode ?? '');
+  const showHandoff = record.timingVersion === 2 && record.status === 'success' && !noRestart;
+  // 仅展示服务端已确认的合计。重启的监听回执缺失时，不能把交接当作零。
+  const validMs = (ms?: number): ms is number => typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0;
+  const totalValid = record.timingVersion === 2 && validMs(durationMs) && validMs(totalElapsedMs)
+    && (showHandoff ? validMs(handoffMs) && totalElapsedMs === durationMs + handoffMs
+      : handoffMs === undefined && totalElapsedMs === durationMs);
+
+  return (
+    <div className="space-y-1.5">
+      <div className={`grid grid-cols-2 gap-2 text-xs${showHandoff ? ' sm:grid-cols-3' : ''}`}>
+        <SelfUpdateDetailMetric label="流程耗时" value={fmtMs(durationMs)} />
+        {showHandoff ? <SelfUpdateDetailMetric label="进程交接" value={fmtMs(validMs(handoffMs) ? handoffMs : undefined)} /> : null}
+        {legacy
+          ? <SelfUpdateDetailMetric label="历史记录至监听" value={fmtMs(totalElapsedMs)} />
+          : <SelfUpdateDetailMetric label="合计" value={fmtMs(totalValid ? totalElapsedMs : undefined)} />}
+      </div>
+      {legacy || showHandoff ? (
+        <p className="text-xs text-muted-foreground">
+          {legacy ? '旧版间隔从写入记录计至下次监听，无法确认是否对应本次更新。' : '进程交接计至新进程开始监听，不含浏览器重连和页面加载。'}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function SelfUpdateHistoryDetail({ selected }: { selected: SelfUpdateRecord }): JSX.Element {
   const selectedSteps = Array.isArray(selected.steps) ? selected.steps : [];
   return <section className="min-w-0">
           <div className="pb-3">
@@ -1842,9 +1873,8 @@ function SelfUpdateHistoryDetail({ selected }: { selected: SelfUpdateRecord }): 
             </div>
           </div>
           <div className="space-y-4">
+            <SelfUpdateTimingMetrics record={selected} />
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <SelfUpdateDetailMetric label="流程耗时" value={fmtMs(selected.durationMs)} />
-              <SelfUpdateDetailMetric label="体感耗时" value={fmtMs(selected.totalElapsedMs)} />
               <SelfUpdateDetailMetric label="更新前版本" value={selected.fromSha || '-'} mono />
               <SelfUpdateDetailMetric label="更新后版本" value={selected.toSha || '-'} mono />
             </div>
@@ -2000,6 +2030,7 @@ function selfUpdateModeClass(mode: SelfUpdateMode): string {
       return 'border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300';
     case 'noOp':
       return 'border-info/40 bg-info-soft text-info';
+    case 'restart-only':
     case 'restart':
       return 'border-warn/40 bg-warn-soft text-warn';
   }
@@ -2013,13 +2044,14 @@ function selfUpdateModeLabel(mode: SelfUpdateMode): string {
     case 'doc-only': return '文档零停机';
     case 'noOp': return '已是最新';
     case 'restart': return '源码构建';
+    case 'restart-only': return '仅重启';
   }
 }
 
 function selfUpdateModeDescription(mode?: SelfUpdateMode): string {
   switch (mode) {
     case 'prebuilt':
-      return '命中 CI 预构建产物，跳过本机 pnpm install、tsc、后端编译和 web build，只替换 dist 并确认重启。';
+      return '命中 CI 预构建产物，跳过本机编译，替换产物后请求重启。';
     case 'hot-reload':
       return '应用代码热路径，跳过完整 validate，但仍会更新 dist 并执行 systemd 重启。';
     case 'web-only':
@@ -2029,7 +2061,9 @@ function selfUpdateModeDescription(mode?: SelfUpdateMode): string {
     case 'noOp':
       return 'HEAD 与当前 dist/web bundle 已一致，本次没有执行构建或重启。';
     case 'restart':
-      return '源码构建路径，执行依赖校验、类型检查、后端 dist 编译、web build 和重启确认。';
+      return '源码构建路径，执行依赖校验、类型检查和前后端编译后请求重启。';
+    case 'restart-only':
+      return '沿用当前版本，仅请求重启 CDS 服务。';
     default:
       return '旧记录未标记更新模式，只能从步骤日志和阶段耗时判断执行路径。';
   }
@@ -2085,7 +2119,7 @@ export function summariseHistory(records: SelfUpdateRecord[]): SelfUpdateHistory
 }
 
 function fmtMs(ms: number | null | undefined): string {
-  if (ms == null) return '-';
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '未知';
   if (ms < 1000) return `${ms} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
   return `${(ms / 60_000).toFixed(1)} min`;
@@ -2117,7 +2151,7 @@ function SelfUpdateHistoryStats({ stats }: { stats: SelfUpdateHistoryStatsData }
         ) : null}
         <span className="text-muted-foreground">成功率 {successRate}%</span>
       </div>
-      <details className="mt-2"><summary className="min-h-[3.25rem] cursor-pointer text-sm text-muted-foreground xl:min-h-0">查看耗时统计</summary><p className="mt-2 text-xs text-muted-foreground">以有效耗时记录计算，少量样本的分位数仅供参考。</p>
+      <details className="mt-2"><summary className="min-h-[3.25rem] cursor-pointer text-sm text-muted-foreground xl:min-h-0">查看耗时统计</summary><p className="mt-2 text-xs text-muted-foreground">只统计有记录的流程耗时，不含进程交接。少量样本的分位数仅供参考。</p>
       <div className="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
         <div>
           <div className="text-muted-foreground">最快</div>
@@ -2376,9 +2410,7 @@ function SelfUpdateStageBar({ timings, totalMs }: { timings: SelfUpdateTimings; 
   const total = Math.max(totalSeg, timings.totalMs ?? 0, totalMs ?? 0);
   if (total === 0) return null;
 
-  // 2026-06-03 用户反馈:进度条大片黢黑 + 看不到"总计"。根因是各 step 之和
-  // (totalSeg)远小于 total(含排空等待 / 进程退出后才发生的重启)。把差额补成
-  // 一段"其他",让进度条铺满;再单列"总计"chip,让用户对得上账。
+  // 图形比例允许阶段重叠。计时只展示记录里的流程耗时，不能用各阶段求和推断合计。
   // 2026-06-27 二次修(用户反馈仍见黑块):
   //  (1) **进度条**任何 >0 的未计量时间都补「其他」铺满,绝不留 surface-sunken 黑轨道;
   //  (2) 「其他」颜色从 /30(暗色下≈纯黑、看着像 bug)提到 /55 中性灰,作为可辨识的正常分段;
@@ -2408,9 +2440,7 @@ function SelfUpdateStageBar({ timings, totalMs }: { timings: SelfUpdateTimings; 
             {seg.label} {fmtMs(seg.ms)}
           </span>
         ))}
-        <span className="font-medium text-foreground/80" title="各阶段实测总和(含排空等待 / 未计量的进程退出后重启)">
-          总计 {fmtMs(total)}
-        </span>
+        <span className="font-medium text-foreground/80">流程耗时 {fmtMs(totalMs)}</span>
         {timings.webBuildSkipped ? (
           <span className="text-ok">
             (web 命中缓存 · {timings.webBuildReason})

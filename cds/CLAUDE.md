@@ -13,7 +13,7 @@
 
 详见根 `CLAUDE.md` §0。违反一律 reject。
 
----
+**CDS 图标**只改 `src/widget-v13/cds-hole.js`。在仓库根运行 `pnpm -C cds brand:sync` 导出静态帧并一并提交，`pnpm -C cds brand:check` 核对同步。不要手改静态帧或另存 favicon。
 
 ## 构建 & 运行
 
@@ -41,6 +41,7 @@ URL 路由优先级：`/api/*`（含复活接口 `POST /api/factory-reset`） > 
 新初始化默认使用 MongoDB split store：`CDS_STORAGE_MODE=mongo-split`。`state.json` 只作为旧数据迁移入口，不再作为新业务默认存储；fresh install 不应自动生成空 `default` 项目。
 
 核心链路优先级高于边缘设置：选择 GitHub 仓库 → 创建项目 → clone → detect stack → 自动 BuildProfile → 分支预览。`POST /api/projects/:id/clone` 已负责 clone 后 detect/profile；GitHub clone URL 创建项目时会自动记录 `githubRepoFullName`，首次 webhook 回填 `githubInstallationId`。后续迁移不得把这些步骤重新变成手动配置。
+部署或预览异常按[跨系统故障归因原则](../.claude/rules/external-cause-first.md#跨系统故障归因)核对同一部署记录，从实际制品、运行节点和路由追到浏览器可用的版本。
 
 ---
 

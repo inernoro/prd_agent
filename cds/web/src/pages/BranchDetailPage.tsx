@@ -618,9 +618,9 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
         return;
       }
 
-      const branchesPath = projectId
-        ? `/api/branches?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`
-        : `/api/branches?live=${forceLive ? 'true' : 'false'}`;
+      const query = new URLSearchParams({ branch: branchId, live: String(forceLive) });
+      if (projectId) query.set('project', projectId);
+      const branchesPath = `/api/branches?${query}`;
       const branchesRes = await apiRequest<BranchesResponse>(branchesPath);
       const branch = (branchesRes.branches || []).find((item) => item.id === branchId);
       if (!branch) {
@@ -643,7 +643,7 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
         realProjectId
           ? read('预览模式', apiRequest<PreviewModeResponse>(`/api/projects/${encodeURIComponent(realProjectId)}/preview-mode`))
           : Promise.resolve(undefined),
-        read('实例配置', apiRequest<CdsConfigResponse>('/api/config')),
+        read('实例配置', apiRequest<CdsConfigResponse>('/api/config?view=preview-address')),
       ]);
       if (!loadGate.current.accept(ticket)) return;
       setState(previous => {
@@ -681,7 +681,7 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
 
   useEffect(() => {
     if (!branchStreamProjectId || !branchStreamBranchId) return;
-    const source = new EventSource(`/api/branches/stream?project=${encodeURIComponent(branchStreamProjectId)}`);
+    const source = new EventSource(`/api/branches/stream?project=${encodeURIComponent(branchStreamProjectId)}&branch=${encodeURIComponent(branchStreamBranchId)}`);
     // 2026-05-28 阻断浏览器原生 3s 重试,避免 Cloudflare 边缘 400 风暴
     source.onerror = () => { try { source.close(); } catch { /* tolerate */ } };
     source.addEventListener('branch.status', (ev) => {

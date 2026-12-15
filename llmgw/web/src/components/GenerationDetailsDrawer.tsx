@@ -12,7 +12,7 @@ import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import './GenerationDetailsDrawer.css';
-import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, computeTokPerSec, costKindBadgeLabel, costKindLabel, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta } from '@/lib/logsHelpers';
+import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, computeTokPerSec, costKindBadgeLabel, costKindLabel, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta } from '@/lib/logsHelpers';
 
 function MetricCard({ title, value, note, icon }: { title: string; value: string; note?: ReactNode; icon: ReactNode }) {
   return (
@@ -362,6 +362,7 @@ export function GenerationDetailsDrawer({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<'overview' | 'content' | 'routing' | 'audit'>('overview');
+  const rejection = detail && gatewayRejection(detail);
   const hasFailureEvidence = Boolean(detail && (detail.error || detail.status === 'failed'));
   const [reload, setReload] = useState(0);
   const [bodyTab, setBodyTab] = useState<'request' | 'response' | 'raw'>('request');
@@ -546,6 +547,7 @@ export function GenerationDetailsDrawer({
                   {hasFailureEvidence ? (
                     <div className="lg-generation-error">
                       <div>{deriveLifecycle(detail).label}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}</div>
+                      {rejection && <div>{rejection.hint}</div>}
                       <pre>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
                       <Link to={buildLogTraceHref(detail.id, context)}>核对上游尝试与失败依据</Link>
                     </div>

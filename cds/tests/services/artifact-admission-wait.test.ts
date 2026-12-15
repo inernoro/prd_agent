@@ -263,3 +263,25 @@ describe('精确镜像发布回执与等待复核', () => {
     expect(coordinator.isArtifactWaiterCurrent(pending)).toBe(true);
   });
 });
+
+it('本机拉取提示只在同轮同一项目可见，下一轮与构建唤醒均从空集合开始', async () => {
+  const { coordinator, request, input } = fixture();
+  for (const [branchId, projectId] of [['c', 'p'], ['d', 'other']]) {
+    const next = coordinator.begin({ ...request, branchId, projectId }, { waitForArtifacts: true });
+    coordinator.rememberDeploymentInput(next.operationId, next.generation, input);
+  }
+  const seen: string[] = [];
+  const inspect: NonNullable<Parameters<typeof refreshArtifactWaiters>[0]['inspect']> =
+    async (pending, _input, _entry, _assert, _fresh, pulls) => {
+      seen.push(pending.request.projectId + '-' + pulls.size);
+      pulls.set('ref', 'hint');
+      return waiting;
+    };
+  const options = { coordinator, inspect, recheckMs: 0, getBranch: (id: string) => ({ ...branch, id, projectId: id === 'd' ? 'other' : 'p' }),
+    containerService: { inspectDeploymentArtifacts: async () => waiting } };
+  await refreshArtifactWaiters(options);
+  expect(seen.sort()).toEqual(['other-0', 'p-0', 'p-1']);
+  seen.length = 0;
+  await refreshArtifactWaiters({ ...options, targetKeys: new Set(coordinator.getArtifactWaiterKeys()) });
+  expect(seen.sort()).toEqual(['other-0', 'p-0', 'p-1']);
+});

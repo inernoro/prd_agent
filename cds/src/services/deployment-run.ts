@@ -421,6 +421,7 @@ export class DeploymentRunService {
   attachVersion(id: string, versionId: string, configHash: string): DeploymentRun {
     return this.stateService.updateDeploymentRun(id, (run) => {
       this.assertActive(run);
+      if (run.configHash !== configHash) run.admissionConfigHash ??= run.configHash;
       run.versionId = versionId;
       run.configHash = configHash;
       run.updatedAt = this.nowIso();

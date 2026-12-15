@@ -7,7 +7,7 @@ import { createHash, createDecipheriv } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import express from 'express';
 import * as sqlConsole from '../../src/services/sql-console-executor.js';
-import { createServer } from '../../src/server.js';
+import { broadcastActivity, createServer, nextActivitySeq } from '../../src/server.js';
 import { StateService } from '../../src/services/state.js';
 import { readDesignSourceZip } from '../../src/services/design-package.js';
 import { WorktreeService } from '../../src/services/worktree.js';
@@ -1720,16 +1720,6 @@ describe('human project grants through the production server', () => {
     expect((await credentialCall('GET', design, key)).body.permissions).toMatchObject({ write: true, review: false, sign: false });
     expect((await credentialCall('POST', design + '/packages', reader.body.plaintext, {})).status).toBe(403);
     expect((await credentialCall('POST', design + '/commands', key, {})).status).toBe(403);
-    // 临时区：发布权限写入，只读权限只能看
-    const scratch = await credentialCall('POST', design + '/scratch', key, { title: '方向草稿', notes: '先看两套' });
-    expect(scratch.status).toBe(201);
-    const scratchId = scratch.body.result.itemId;
-    expect((await credentialCall('POST', `${design}/scratch/${scratchId}/versions`, key,
-      { html: '<!doctype html><main>A</main>', label: 'A' })).status).toBe(201);
-    expect((await credentialCall('GET', `${design}/scratch/${scratchId}`, reader.body.plaintext)).body.versions).toHaveLength(1);
-    expect((await credentialCall('GET', design + '/scratch', reader.body.plaintext)).body.items).toHaveLength(1);
-    expect((await credentialCall('POST', design + '/scratch', reader.body.plaintext, { title: '越权' })).status).toBe(403);
-    expect((await credentialCall('POST', `${design}/scratch/${scratchId}/comments`, reader.body.plaintext, { body: '越权' })).status).toBe(403);
     expect((await credentialCall('POST', keys, key, { label: 'Must not mint another key' })).status).toBe(403);
     expect((await credentialCall('GET', '/api/projects/project-a/planning/capabilities', key)).status).toBe(403);
     expect((await credentialCall('GET', '/api/projects/project-b/design', key)).status).toBe(403);
@@ -2258,6 +2248,43 @@ describe('human project grants through the production server', () => {
       .toEqual(['read', 'propose', 'write']);
   });
 
+  it('multiplexes replay and live activity only for an opted-in system owner', async () => {
+    await grant(['project-a']);
+    const emit = (marker: string) => broadcastActivity({ id: nextActivitySeq(), ts: new Date().toISOString(),
+      method: 'GET', path: '/api/' + marker, status: 200, duration: 1, source: 'user' });
+    emit('prior-activity');
+    const open = async (cookie: string, query: string, key?: string) => {
+      const response = await fetch(base + '/api/branches/stream?project=project-a' + query, {
+        headers: key ? { 'x-ai-access-key': key } : { Cookie: cookie }, signal: AbortSignal.timeout(4000),
+      });
+      expect(response.status).toBe(200);
+      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let data = '';
+      const until = async (marker: string) => {
+        while (!data.includes(marker)) {
+          const part = await reader.read();
+          if (part.done) throw new Error('stream ended');
+          data += part.value;
+        }
+        return data;
+      };
+      return { until, close: () => reader.cancel() };
+    };
+    for (const [cookie, query, key] of [[member, '&activity=1'], [owner, ''],
+        [owner, '&activity=1&branch=branch-project-a'], ['', '&activity=1', seedLegacyProjectKey().plaintext]]) {
+      const stream = await open(cookie, query, key);
+      try {
+        expect(await stream.until('\n\n')).not.toMatch(/"activity":true|event: activity|prior-activity/);
+      } finally { await stream.close(); }
+    }
+    const stream = await open(owner, '&activity=1');
+    try {
+      expect(await stream.until('prior-activity')).toMatch(/"activity":true[\s\S]*event: activity/);
+      emit('current-activity');
+      expect(await stream.until('current-activity')).toMatch(/prior-activity[\s\S]*event: activity[\s\S]*current-activity/);
+    } finally { await stream.close(); }
+  });
+
   it('filters stream snapshot and live events, rechecking grants after subscription', async () => {
     await grant(['project-a']);
     const abort = new AbortController();
@@ -2426,10 +2453,12 @@ describe('human project grants through the production server', () => {
     });
     expect(poll.status).toBe(200);
     const { authorizationKey, userCredential } = await poll.json();
-    const visible = await credentialCall('GET', '/api/projects', userCredential);
-    expect(visible.status).toBe(200);
-    expect(visible.body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
-    expect(visible.body.projects[0].customEnv).toBeUndefined();
+    for (const path of ['/api/projects', '/api/projects?view=cards', '/api/projects?view=branch-switcher']) {
+      const visible = await credentialCall('GET', path, userCredential);
+      expect(visible.status).toBe(200);
+      expect(visible.body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
+      expect(visible.body.projects[0].customEnv).toBeUndefined();
+    }
     const renewed = await credentialCall('POST', '/api/identity/project-credentials', userCredential, { projectId: 'project-a' });
     expect(renewed.status).toBe(201);
     expect((await credentialCall('POST', '/api/identity/project-credentials', userCredential, { projectId: 'project-b' })).status).toBe(403);

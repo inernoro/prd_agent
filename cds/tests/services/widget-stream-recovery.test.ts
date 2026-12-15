@@ -24,6 +24,7 @@ function client(bootFromActualEntry = false) {
     branchStreamRetryTimer: null, branchInfoFetchTimer: null, syncClearTimer: null,
     syncState: { visible: true, phase: 'syncing', progress: 34, stepsSeen: {} },
     profiles: [], commitSha: '', commitMsg: '', branchInfoFetchSequence: 0,
+    initialBranchPending: bootFromActualEntry, branchStreamInterrupted: false, getPreviewDelivery: () => null, AbortController,
     EventSource: Source, setTimeout, clearTimeout,
     render: () => { terminal.push(state.syncState.phase); },
     unwatchTitle: () => {},
@@ -49,8 +50,9 @@ it.each(['connecting', 'connected', 'reconnecting'])('实际角标首次渲染%s
   const start = script.indexOf('function render(){');
   const end = script.indexOf('    if(compactNow){', start);
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
-  const state = { compact: false, expanded: false, siteSignInEnabled: false, syncState: { visible: false },
-    branchConnectionState: connection, root: { setAttribute: vi.fn() }, deliveryFacts: {}, liveDeliverySnapshot: null, commitSha: '', branchStatus: '',
+  const state = { compact: false, expanded: false, siteSignInEnabled: false, siteAccountAction: '', syncState: { visible: false },
+    initialBranchPending: false, branchConnectionState: connection, root: { setAttribute: vi.fn() },
+    deliveryFacts: {}, liveDeliverySnapshot: null, commitSha: '', branchStatus: '',
     getPreviewDelivery: () => null, noteDeliveryCompletion: () => {}, v13Panel: null, result: '' };
   vm.runInNewContext(script.slice(start, end) + 'return h;} result=render();', state);
   expect(state.root.setAttribute).toHaveBeenCalledWith('data-cds-connection', connection);
@@ -65,6 +67,16 @@ it('首屏按真实初始化入口执行，流尚无快照时仍采用成功的�
   expect(state.branchStatus).toBe('error');
   expect(state.commitSha).toBe('a'.repeat(40));
   expect(state.branchConnectionState).toBe('connected');
+});
+
+it.each(['disconnect', 'reconnecting', 'unavailable', 'forbidden'])('首读期间遇到%s仍可展示控件，不把断开的流标为正常', async reason => {
+  const { state } = client(true);
+  if (reason === 'disconnect') Source.instances[0].onerror?.();
+  else Source.instances[0].emit('cds.transport', { state: reason });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.initialBranchPending).toBe(false);
+  expect(state.branchConnectionState).toBe(reason === 'disconnect' ? 'reconnecting' : reason);
+  expect(state.commitSha).toBe(reason === 'forbidden' ? '' : 'a'.repeat(40));
 });
 
 it.each([false, true])('首次真实握手不把首读%s完成的正常连接改成过期', async loaded => {
@@ -157,6 +169,30 @@ it('先发后到的旧权威读取不能覆盖已恢复的失败终态', async (
   release({ ok: true, json: async () => ({ tabTitleEnabled: false, branches: [{ id: 'owned', status: 'running' }] }) });
   await vi.advanceTimersByTimeAsync(1);
   expect(state.branchStatus).toBe('error');
+});
+
+it.each(['failed', 'timeout', 'malformed'])('首次分支读取成功后配置请求%s不应误报分支失联', async reason => {
+  const { state } = client();
+  const sha = 'f'.repeat(40);
+  state.initialBranchPending = true;
+  state.getPreviewDelivery = () => ({ target: sha });
+  state.profiles = [{ id: 'previous' }];
+  let shownBeforeProfiles = false;
+  state.syncState.visible = false;
+  state.fetch = async (url: string) => {
+    if (url.includes('/branches?')) return { ok: true, json: async () => ({ tabTitleEnabled: false,
+      branches: [{ id: 'owned', projectId: 'project-owned', status: 'running', runningCommitSha: sha }] }) };
+    shownBeforeProfiles = !state.initialBranchPending && state.commitSha === sha;
+    if (reason === 'timeout') throw new Error('timeout');
+    return { ok: reason !== 'failed', json: async () => ({ profiles: {} }) };
+  };
+  state.fetchBranchInfo();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).toBe('connected');
+  expect(state.branchStatus).toBe('running');
+  expect(shownBeforeProfiles).toBe(true);
+  expect(state.commitSha).toBe(sha);
+  expect(state.profiles).toEqual([]);
 });
 
 it('传输恢复不是分支健康，必须等权威补读；读取失败明确不可用且不伪造注销', async () => {

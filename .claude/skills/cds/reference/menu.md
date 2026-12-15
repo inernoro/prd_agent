@@ -12,7 +12,7 @@
 | `/cds 有哪些项目`、`/cds 看项目状态` | 项目与 Agent 接入 | `cds-deploy-pipeline/SKILL.md`、`preview-url/SKILL.md` | `cdscli project`、`cdscli env`、`cdscli key` | 会写入 |
 | `/cds 部署这个分支`、`/cds 看预览地址` | 分支部署与预览 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run`、`cdscli deployment-version` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 改项目配置`、`/cds 改路由` | 项目设置 | `cds-project-scan/SKILL.md` | `cdscli scan`、`cdscli verify`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
-| `/cds 接数据库`、`/cds 接缓存` | 项目服务与依赖接入 | `cds-deploy-pipeline/SKILL.md`、`cds-project-scan/SKILL.md` | `cdscli branch`、`cdscli db` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 接数据库`、`/cds 接缓存` | 项目服务与依赖接入 | `preview-url/SKILL.md`、`cds-deploy-pipeline/SKILL.md`、`cds-project-scan/SKILL.md` | `cdscli branch`、`cdscli db` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 设置环境变量`、`/cds 环境变量没生效` | 项目环境变量排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli project`、`cdscli env`、`cdscli key` | 会写入 |
 | `/cds 构建失败了` | 构建失败排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |
 | `/cds 服务起不来` | 服务无法启动排查 | `cds-deploy-pipeline/SKILL.md` | `cdscli branch`、`cdscli deployment-run` | 会写入 |
@@ -27,9 +27,10 @@
 
 步骤：
 1. 检查当前仓库、远端和已有 CDS 项目绑定
-2. 运行 cdscli scan 与 verify 生成并校验部署结构
-3. 列出缺失的项目环境变量和外部依赖
-4. 提交接入方案并在批准后部署验证
+2. 先运行 cdscli scan --signals-only，再读启动源码和已有 Compose，沿配置源、命名空间、键名核对间接依赖（如 Apollo → Redis），只回报脱敏摘要
+3. 按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置
+4. 列出缺失的项目环境变量和外部依赖，用 cdscli verify 校验部署结构，提交接入方案
+5. 批准后部署，固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
 
 完成标准：项目绑定正确；部署结构验证通过；缺失依赖和变量均有明确状态。
 
@@ -41,7 +42,9 @@
 1. 列出 CDS 项目并用仓库远端、项目 ID 和 slug 识别真实目标
 2. 优先连接已有项目，只有确认不存在时才创建
 3. 检查项目默认分支、仓库绑定和构建配置
-4. 部署后调用 preview-url 获取真实入口
+4. 涉及仓库接入时，先运行 cdscli scan --signals-only，再读启动源码和已有 Compose，沿配置源、命名空间、键名核对间接依赖（如 Apollo → Redis），只回报脱敏摘要
+5. 涉及预览依赖时，按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置
+6. 部署后调用 preview-url 获取真实入口，固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
 
 完成标准：项目身份唯一确定；项目与仓库绑定正确；真实预览入口可访问。
 
@@ -75,10 +78,13 @@
 识别数据库、缓存、消息和外部服务依赖，优先复用 CDS 已有能力。 页面：`/settings/<项目>`。
 
 步骤：
-1. 扫描代码和部署结构中的依赖声明
-2. 查询 CDS 当前项目可用资源与连接信息
-3. 选择复用、创建或外部接入方案
-4. 部署后验证应用到依赖的真实连接
+1. 先运行 cdscli scan --signals-only，再读启动源码和已有 Compose，沿配置源、命名空间、键名核对间接依赖（如 Apollo → Redis），只回报脱敏摘要
+2. 查询 CDS 当前项目可用资源与连接元数据
+3. 按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置
+4. 选择复用、创建或外部接入方案，运行 cdscli verify
+5. 数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 仅支持一次一库的 CREATE DATABASE，建表和写入数据需单独核实授权和执行能力。
+6. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
+7. 固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本
 
 完成标准：依赖资源状态健康；应用连接成功；作用域和生命周期符合预期。
 
@@ -239,7 +245,7 @@
 | --- | --- | --- | --- | --- |
 | `/cds 加一个 xx 的监控` | 加一条功能监控（用户说「帮我增加 XX 的监控」时） | `SKILL.md`「加一条功能监控（用户说「帮我增加 XX 的监控」时）」 | — | 见文档 |
 | `/cds CDS 健康吗` | CDS 系统健康检查 | 本技能 | `cdscli health`、`cdscli auth`、`cdscli self` | 含删除、覆盖或回滚，执行前要明确授权 |
-| `/cds 看慢请求和错误` | CDS 系统接口与事件排查 | 本技能 | `cdscli health`、`cdscli auth`、`cdscli self` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 看慢请求和错误` | CDS 系统接口与事件排查 | 本技能 | `cdscli operator`、`cdscli health`、`cdscli auth`、`cdscli self` | 含删除、覆盖或回滚，执行前要明确授权 |
 
 ### CDS 系统健康检查
 
@@ -262,6 +268,7 @@
 2. 读取同一时间窗口的服务事件和容器状态
 3. 对重要接口做最小只读复现并记录 trace
 4. 将请求失败关联到鉴权、路由、依赖或应用错误
+5. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
 
 完成标准：异常请求已定位；关联事件和服务状态一致；复现或排除步骤可重复。
 
@@ -329,7 +336,7 @@
 
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
 | --- | --- | --- | --- | --- |
-| `/cds 给智能体授权`、`/cds 提权到另一个项目` | Agent 授权与提权 | 本技能 | `cdscli connect`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 给智能体授权`、`/cds 提权到另一个项目` | Agent 授权与提权 | 本技能 | `cdscli connect`、`cdscli operator`、`cdscli project`、`cdscli env`、`cdscli key` | 含删除、覆盖或回滚，执行前要明确授权 |
 
 ### Agent 授权与提权
 
@@ -355,7 +362,7 @@
 | --- | --- | --- | --- | --- |
 | `/cds 配登录和 SSO` | 登录与 SSO 认证 | 本技能 | — | 会写入 |
 | `/cds 接 GitHub` | GitHub 接入 | 本技能 | — | 会写入 |
-| `/cds 更新或重启 CDS` | CDS 更新与维护 | 本技能 | `cdscli disk`、`cdscli health`、`cdscli auth`、`cdscli self` | 含删除、覆盖或回滚，执行前要明确授权 |
+| `/cds 更新或重启 CDS` | CDS 更新与维护 | 本技能 | `cdscli disk`、`cdscli operator`、`cdscli health`、`cdscli auth`、`cdscli self` | 含删除、覆盖或回滚，执行前要明确授权 |
 | `/cds 改系统设置` | CDS 系统设置 | 本技能 | `cdscli peer` | 含删除、覆盖或回滚，执行前要明确授权 |
 
 ### 登录与 SSO 认证
@@ -389,8 +396,9 @@
 步骤：
 1. 读取当前版本、目标版本和实例健康状态
 2. 确认更新来源、影响范围与回滚条件
-3. 获得明确授权后执行更新或重启
-4. 验证版本、健康状态和公开入口
+3. 如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。
+4. 获得明确授权后执行更新或重启
+5. 验证版本、健康状态和公开入口
 
 完成标准：目标版本运行；健康检查通过；公开入口和核心接口可访问。
 

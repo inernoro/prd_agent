@@ -2,7 +2,8 @@
  * 涌现页的状态。一次涌现的内容只有一份，就是服务端最近给的那份；
  * 页面自己记的只有「正在看哪里」这类东西。生成在服务端跑，这里只是看着它写完。
  */
-import { create } from 'zustand';
+import { createContext, useContext } from 'react';
+import { create, useStore, type StoreApi } from 'zustand';
 import {
   addEmergenceLenses, addEmergenceMaterials, addEmergenceUpload, cancelEmergenceRun, createEmergenceTree, deleteEmergenceTree, getEmergenceTree, listEmergenceLenses, listEmergenceTrees, makeEmergenceWork, markEmergenceTrial, pinEmergenceLenses, removeEmergenceDeck, setEmergenceLensKinds, settleEmergenceProbe, settleEmergenceTrial,
   removeEmergenceMaterial, startEmergenceRun, updateEmergenceNode, updateEmergenceTree, watchEmergenceRun,
@@ -108,7 +109,7 @@ type Workbench = {
   remove: (treeId: string) => Promise<boolean>;
 };
 
-export const useWorkbench = create<Workbench>((set, get) => {
+const workbench = create<Workbench>((set, get) => {
   let watching: { id: string; abort: AbortController } | undefined;
   /** 换了一次涌现以后，上一次迟到的结果不许盖过来 */
   let generation = 0;
@@ -407,6 +408,12 @@ export const useWorkbench = create<Workbench>((set, get) => {
   };
 });
 
+/** 截图用同一张画布，但不能把首页或用户正在看的画布切到另一棵树。 */
+export const CanvasWorkbench = createContext<StoreApi<Workbench> | null>(null);
+function useWorkbenchSelection<T>(selector: (state: Workbench) => T) {
+  return useStore(useContext(CanvasWorkbench) ?? workbench, selector);
+}
+export const useWorkbench = Object.assign(useWorkbenchSelection, workbench);
 export const useSession = () => useWorkbench((state) => state.session);
 export const runningOf = (session: Session) => active(session.run);
 /** 往树上长东西的那几种：画布上占位、可以停 */

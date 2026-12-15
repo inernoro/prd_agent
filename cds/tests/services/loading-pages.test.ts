@@ -7,17 +7,25 @@
  */
 
 import vm from 'node:vm';
-import { buildGemStorySvg, buildWaitingGemSvg, WAITING_GEM_CSS } from '../../src/loading-pages/gem.js';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { cdsHoleImage, cdsHoleImageHash, cdsHoleShaderHash, cdsHoleStyleHash } from '../../src/shared/cds-hole.js';
+import { buildHoleSvg, HOLE_CSS, HOLE_ICON } from '../../src/loading-pages/gem.js';
 import { describe, expect, it } from 'vitest';
 import { buildForwarderWaitingPageHtml, buildNginxWaitingHtml } from '../../src/loading-pages/index.js';
 import { buildForwarderWaitingPageHtml as legacyExport } from '../../src/forwarder/waiting-page.js';
+
+// The generated module owns the image fingerprint. Snapshots lock the page markup.
+function snapshotHtml(html: string) {
+  return html.replaceAll(cdsHoleImage, '[CDS brand PNG]');
+}
 
 describe('loading-pages SSOT', () => {
   it('forwarder 等待页：旧 import 路径 re-export 与 SSOT 字节级等价', () => {
     expect(legacyExport()).toBe(buildForwarderWaitingPageHtml());
   });
 
-  it('forwarder 等待页：关键结构锚点不漂移（2026-07-22 起含宝石核心叙事）', () => {
+  it('forwarder 等待页：关键结构锚点不漂移', () => {
     const html = buildForwarderWaitingPageHtml();
     // 结构锚点（非全文快照，避免脆断；改这些等于改产品行为，须显式过评审）
     expect(html).toContain('<title>分支环境正在构建</title>');
@@ -25,9 +33,9 @@ describe('loading-pages SSOT', () => {
     expect(html).toContain('持续检测服务恢复');
     expect(html).toContain("cache:'no-store'");
     expect(html).toContain('scheduleProbe(2000)');
-    // 宝石六芒(组装-碎裂叙事)是系统核心叙事,所有等待页前景必须携带
-    expect(html).toContain('cds-gem-story');
-    expect(html).toMatchSnapshot();
+    // 等待页必须在应用资源就绪前展示品牌图标。
+    expect(html).toContain('cds-black-hole');
+    expect(snapshotHtml(html)).toMatchSnapshot();
   });
 
   it('forwarder 等待页：上游从 503 恢复到 200 后自动刷新真实页面', async () => {
@@ -85,40 +93,46 @@ describe('loading-pages SSOT', () => {
     expect(html).toContain('--bg-page:#0d1117');
     // 历史伪双主题：light media query 里是暗色值的完整复制，只会误导维护者
     expect(html).not.toContain('prefers-color-scheme:light');
-    // CDS 自升级页 = 「CDS 重启中」核心场景,宝石(iris)替代旧圆圈 spinner
-    expect(html).toContain('cds-gem-story');
+    // CDS 自升级页 = 「CDS 重启中」核心场景,黑洞替代旧圆圈 spinner
+    expect(html).toContain('cds-black-hole');
     expect(html).not.toContain('class="spinner"');
-    expect(html).toMatchSnapshot();
+    expect(snapshotHtml(html)).toMatchSnapshot();
   });
 });
 
 
-describe('等待页六芒星', () => {
-  it('复用十二个品牌切面及其相位，保留六个完整星尖，不增加镂空或边光覆盖层', () => {
-    const original = buildGemStorySvg('galaxy', 40);
-    const waiting = buildWaitingGemSvg(40);
-    const points = (svg: string) => [...svg.matchAll(/points="([^"]+)"/g)].map(match => match[1]);
-    const phases = (svg: string) => [...svg.matchAll(/--gi:(\d+)/g)].map(match => Number(match[1]));
-    expect(points(waiting)).toEqual(points(original));
-    expect(points(waiting)).toHaveLength(12);
-    expect(phases(waiting)).toEqual(phases(original));
-    expect(waiting.match(/class="cds-gem-story-facet cds-waiting-gem-core"/g)).toHaveLength(6);
-    expect(waiting.match(/fill="#f8f8fb"/g)).toHaveLength(6);
-    expect(waiting).not.toContain('<mask');
-    expect(waiting).not.toContain('cds-waiting-gem-edge');
+describe('V13 黑洞标识', () => {
+  it('浮窗源文件或导出图变化后必须同步静态标识', () => {
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+    const source = (name: string) => readFileSync(new URL('../../src/widget-v13/' + name, import.meta.url), 'utf8');
+    expect(digest(source('cds-hole.js')), 'pnpm -C cds brand:sync').toBe(cdsHoleShaderHash);
+    expect(digest(source('cds-panel.css')), 'pnpm -C cds brand:sync').toBe(cdsHoleStyleHash);
+    expect(digest(cdsHoleImage)).toBe(cdsHoleImageHash);
+    expect(cdsHoleImage).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
   });
 
-  it('中央暗面使用不透明纯黑，外围沿用组装 / 呼吸 / 碎裂动作并支持减少动态效果', () => {
-    expect(WAITING_GEM_CSS).toContain('animation:cds-gem-story var(--cds-gem-dur,2.9s)');
-    expect(WAITING_GEM_CSS).toContain('animation-name:cds-waiting-core-black');
-    expect(WAITING_GEM_CSS).toContain('43%,47%{opacity:1;fill:#000000;stroke:#000000}');
-    expect(WAITING_GEM_CSS).toContain('88%{transform:scale(.5) rotate(-10deg);opacity:0}');
-    expect(WAITING_GEM_CSS).toContain('@media(prefers-reduced-motion:reduce){.cds-waiting-gem .cds-gem-story-facet{animation:none;transform:none;opacity:1}}');
+  it('旧页面与控制台共用构建产物，不允许另外维护 favicon', () => {
+    for (const dir of ['web/public', 'web-legacy']) {
+      expect(existsSync(new URL(`../../${dir}/favicon.svg`, import.meta.url))).toBe(false);
+    }
+    for (const page of ['cds-settings', 'index', 'login-gh', 'project-list', 'settings']) {
+      const html = readFileSync(new URL(`../../web-legacy/${page}.html`, import.meta.url), 'utf8');
+      expect(html).toContain('href="../web/dist/favicon.svg"');
+    }
   });
 
-  it('双主题按切面着色，覆盖页面旧的单类反色规则以保留实际绘制的纯黑暗面', () => {
-    expect(WAITING_GEM_CSS).toContain('.cds-gem-story.cds-waiting-gem{display:block;filter:none}');
-    expect(WAITING_GEM_CSS).toContain('@media(prefers-color-scheme:light){.cds-waiting-gem .cds-gem-story-facet{--cds-waiting-face:var(--cds-waiting-face-light)');
-    expect(buildWaitingGemSvg(40).match(/--cds-waiting-face-light:/g)).toHaveLength(12);
+  it('离线等待页和执行器不依赖控制面静态目录', () => {
+    const executor = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
+    expect(executor).toContain('${HOLE_ICON}');
+    expect(buildHoleSvg(40)).toContain('width="40" height="40"');
+    expect(buildHoleSvg(40)).toContain(cdsHoleImage);
+    expect(HOLE_CSS).toContain('@media(prefers-reduced-motion:reduce){.cds-black-hole{animation:none}}');
+    for (const html of [buildForwarderWaitingPageHtml(), buildNginxWaitingHtml()]) {
+      expect(html.indexOf('<meta charset=')).toBeLessThan(1024);
+      expect(html.split(cdsHoleImage)).toHaveLength(3);
+      expect(html).toContain(HOLE_ICON);
+      expect(html).toContain(HOLE_CSS);
+      expect(html).not.toContain('cds-gem-story-facet');
+    }
   });
 });

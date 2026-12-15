@@ -170,6 +170,35 @@
   position: absolute; right: 1px; top: 3px; min-width: 15px; min-height: 15px; padding: 0 3px;
   border-radius: 999px; color: var(--review-b-paper); background: var(--review-b-ink); line-height: 15px;
 }
+.review-workbench[data-review-layout="mobile"] .share-topbar.review-reader-toolbar {
+  background: var(--review-b-paper);
+  backdrop-filter: none;
+}
+.review-workbench[data-review-layout="mobile"] .share-topbar .review-reader-tabs {
+  flex: 0 1 auto;
+}
+.review-workbench[data-review-layout="mobile"] .share-topbar .review-reader-tabs > button {
+  flex: none;
+  min-width: 44px;
+  padding-inline: 8px;
+}
+/* 默认单行阅读栏。有版本、关联、批注或提问错误时保留第二行空间。 */
+.review-workbench[data-review-layout="mobile"] .share-topbar.review-reader-toolbar:not(:has(
+  > .review-version-control:not([data-idle]), .related-documents-bar, .review-bubble-toggle, .review-ask-error
+)) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: 48px;
+  min-height: calc(48px + env(safe-area-inset-top, 0px));
+  padding-block-end: 0;
+  padding-inline: max(var(--mobile-padding), env(safe-area-inset-left, 0px)) max(var(--mobile-padding), env(safe-area-inset-right, 0px));
+
+  > .review-reader-title { grid-column: 1; }
+  > .review-reader-mobile-nav { grid-column: 2; grid-row: 1; }
+  > .review-version-control[data-idle] { display: none; }
+
+  .share-topbar-btn.review-ask-trigger { width: 44px; min-height: 44px; padding: 0; }
+  .review-ask-trigger > span:not([role="status"]) { display: none; }
+}
 .review-workbench[data-review-layout="mobile"] .review-workbench-desktop-only { display: none; }
 .review-workbench[data-review-layout="mobile"] .review-document-stage[aria-hidden="true"] {
   visibility: hidden;

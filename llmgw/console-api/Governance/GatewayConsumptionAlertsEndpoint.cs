@@ -9,7 +9,7 @@ using PrdAgent.LlmGw.Mongo;
 
 namespace PrdAgent.LlmGw.Governance;
 
-public static class GatewayConsumptionAlertsEndpoint
+public static partial class GatewayConsumptionAlertsEndpoint
 {
     private static readonly FilterDefinitionBuilder<BsonDocument> Where = Builders<BsonDocument>.Filter;
     private static readonly UpdateDefinitionBuilder<BsonDocument> Update = Builders<BsonDocument>.Update;
@@ -25,7 +25,8 @@ public static class GatewayConsumptionAlertsEndpoint
         var alerts = database.GetCollection<BsonDocument>("llmgw_consumption_alerts");
         var retries = database.GetCollection<BsonDocument>("llmgw_consumption_retries");
         var group = app.MapGroup("/gw/logs/consumption-alerts").RequireAuthorization("LogsRead");
-        group.MapGet("", async (HttpContext http, int? limit) =>
+        MapRateRelief(group, database, alerts, jsonOptions);
+        group.MapGet("", async (HttpContext http, int? limit, string? alertId) =>
         {
             var now = DateTime.UtcNow;
             var access = TenantAccess.GetRequired(http);
@@ -33,6 +34,16 @@ public static class GatewayConsumptionAlertsEndpoint
                 .Sort(Builders<BsonDocument>.Sort.Descending("UpdatedAt").Ascending("_id"))
                 .Limit(Math.Clamp(limit ?? 10, 1, 100))
                 .ToListAsync(http.RequestAborted);
+            if (!string.IsNullOrWhiteSpace(alertId))
+            {
+                var target = docs.FirstOrDefault(d => d.GetStringOrEmpty("_id") == alertId)
+                    ?? await alerts.Find(RecentVisibleAlerts(http, now) & Where.Eq("_id", alertId)).FirstOrDefaultAsync(http.RequestAborted);
+                if (target is not null)
+                {
+                    docs.Remove(target);
+                    docs.Insert(0, target);
+                }
+            }
             var retryCounts = await ReadRetryCountsAsync(retries, access.TenantId,
                 docs.Where(CanResolve).Select(doc => doc["_id"].AsString).ToArray(), now, http.RequestAborted);
             var callers = await ReadCallersAsync(database, http, docs);
@@ -64,7 +75,11 @@ public static class GatewayConsumptionAlertsEndpoint
                 Retry = retryCounts.GetValueOrDefault(doc.GetStringOrEmpty("_id")),
                 Quota = ReadQuota(doc, now),
             }).ToList();
-            return Results.Json(ApiEnvelope<object>.Ok(new { Items = items }), jsonOptions);
+            var active = await VisibleReliefsAsync(database, access.TenantId, canApprove, docs, now, http.RequestAborted);
+            return Results.Json(ApiEnvelope<object>.Ok(new
+            {
+                Items = items, CanManageRateRelief = canApprove, RateReliefs = active
+            }), jsonOptions);
         });
 
         group.MapPost("/{id}/resolution", async (HttpContext http, string id, ConsumptionAlertResolutionInput input) =>
