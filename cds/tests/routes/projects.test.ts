@@ -576,6 +576,18 @@ describe('Projects router (P4 Part 2)', () => {
       expect(res.body.branchCount).toBe(0);
     });
 
+    it('分支视图随项目返回精简地址与项目模式，其他项目响应不变', async () => {
+      ensureLegacyProject(stateService);
+      stateService.setProjectPreviewMode(LEGACY_PROJECT_ID, 'port');
+      const detail = await request(server, 'GET', '/api/projects/default');
+      expect(detail.body).not.toHaveProperty('branchPreview');
+      const cards = await request(server, 'GET', '/api/projects/default?view=branch-list');
+      expect(cards.body.branchPreview).toEqual({ mode: 'port', address: { previewDomain: 'preview.test' } });
+      const missing = await request(server, 'GET', '/api/projects/unknown?view=branch-list');
+      expect(missing.status).toBe(404);
+      expect(missing.body).not.toHaveProperty('branchPreview');
+    });
+
     it('returns 404 for any other project id', async () => {
       const res = await request(server, 'GET', '/api/projects/unknown');
 

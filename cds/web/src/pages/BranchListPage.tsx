@@ -132,6 +132,7 @@ import { ErrorBlock, MetricTile } from '@/pages/cds-settings/components';
 import { bottomRightToastStyle } from '@/lib/overlayOffsets';
 
 interface ProjectSummary {
+  branchPreview?: { mode: PreviewModeResponse['mode']; address: CdsConfigResponse };
   id: string;
   slug: string;
   name: string;
@@ -1816,6 +1817,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const refreshVersion = useRef(0);
   const startupRead = useRef<AbortController | null>(null);
+  const supplementalRead = useRef<AbortController | null>(null);
   const pendingSnapshots = useRef(new Set<ReturnType<typeof trackBranchSnapshot>>());
   useExperienceReady('branches', projectId, state.status === 'ok' && state.project.id === projectId,
     state.status === 'error' || state.status === 'unavailable');
@@ -2259,6 +2261,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const refresh = useCallback(async (showLoading = false, forceLive = false, fresh = false) => {
     if (!projectId) return;
     const version = ++refreshVersion.current;
+    supplementalRead.current?.abort();
     const initial = showLoading ? new AbortController() : null;
     if (initial) {
       startupRead.current = initial;
@@ -2270,14 +2273,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
-      const infraRequest = canManageConsole ? apiRequest<{ services: InfraServiceSummary[] }>(infraUrl)
-        .catch(() => null) : null;
-      const [projectResult, branchesResult, previewModeResult, configResult, profilesResult] = await Promise.allSettled([
-        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}`),
+      const [projectResult, branchesResult] = await Promise.allSettled([
+        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}?view=branch-list`),
         apiRequest<BranchesResponse>(branchUrl),
-        apiRequest<PreviewModeResponse>(`/api/projects/${encodeURIComponent(projectId)}/preview-mode`),
-        apiRequest<CdsConfigResponse>('/api/config?view=preview-address'),
-        apiRequest<{ profiles: BuildProfileSummary[] }>(profilesUrl),
       ]);
       if (version !== refreshVersion.current) return;
       const unavailable = projectResult.status === 'rejected' ? projectUnavailable(projectResult.reason) : null;
@@ -2305,12 +2303,18 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const projectWarning = projectResult.status === 'rejected'
         ? `项目元信息暂时不可读，分支列表已降级继续显示。${readableError(projectResult.reason)}`
         : undefined;
-      const previewModeRes = previewModeResult.status === 'fulfilled'
-        ? previewModeResult.value
-        : { mode: 'multi' as const };
-      const config = configResult.status === 'fulfilled' ? configResult.value : {};
-      const buildProfiles = profilesResult.status === 'fulfilled' ? (profilesResult.value.profiles || []) : [];
-      const buildProfilesLoaded = profilesResult.status === 'fulfilled';
+      // A rolling upgrade can serve the previous API to a newer client.
+      let preview = project.branchPreview;
+      if (!preview) {
+        const [mode, address] = await Promise.allSettled([
+          apiRequest<PreviewModeResponse>(`/api/projects/${encodeURIComponent(projectId)}/preview-mode`),
+          apiRequest<CdsConfigResponse>('/api/config?view=preview-address'),
+        ]);
+        if (version !== refreshVersion.current) return;
+        preview = { mode: mode.status === 'fulfilled' ? mode.value.mode : 'multi',
+          address: address.status === 'fulfilled' ? address.value : {} };
+      }
+      const { mode: previewMode, address: config } = preview;
       let needsEmptyRecheck = false;
       pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
@@ -2325,10 +2329,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             branches: [],
             lastKnownGoodBranches: [],
             remoteBranches: [],
-            previewMode: previewModeRes.mode || 'multi',
-            config,
-            buildProfiles,
-            buildProfilesLoaded,
+            previewMode, config,
+            buildProfiles: [],
+            buildProfilesLoaded: false,
             infraServices: [],
             capacity: branchesRes.capacity,
             projectWarning,
@@ -2347,10 +2350,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           project,
           // 保留之前已加载的远程分支(若有),避免主刷新时远程区闪空
           remoteBranches: prev.status === 'ok' ? prev.remoteBranches : [],
-          previewMode: previewModeRes.mode || 'multi',
-          config,
-          buildProfiles,
-          buildProfilesLoaded,
+          previewMode, config,
           infraServices: canManageConsole ? base.infraServices : [],
           capacity: branchesRes.capacity,
           projectWarning: applied.state.projectWarning || projectWarning,
@@ -2361,10 +2361,25 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (initial) window.setTimeout(() => {
         if (!initial.signal.aborted) void refreshLiveBranches(initial.signal);
       }, 0);
-      if (infraRequest) {
-        const infra = await infraRequest;
+      // Neither diagnostic source controls first paint or completion of a
+      // user action. Keep them independent, including on subsequent refreshes.
+      const supplement = new AbortController();
+      supplementalRead.current = supplement;
+      void apiRequest<{ profiles: BuildProfileSummary[] }>(profilesUrl, { signal: supplement.signal }).then(result => {
         if (version !== refreshVersion.current) return;
-        const infraServices = infra?.services || [];
+        if (!Array.isArray(result.profiles)) throw new Error('构建配置返回格式异常');
+        setState(previous => previous.status !== 'ok' ? previous : {
+          ...previous, buildProfiles: result.profiles, buildProfilesLoaded: true,
+        });
+      }).catch(() => {
+        if (version !== refreshVersion.current) return;
+        setState(previous => previous.status !== 'ok' ? previous : {
+          ...previous, buildProfilesLoaded: false,
+        });
+      });
+      if (canManageConsole) void apiRequest<{ services: InfraServiceSummary[] }>(infraUrl, { signal: supplement.signal }).then(infra => {
+        if (version !== refreshVersion.current) return;
+        const infraServices = infra.services || [];
         // 只有 SQL 类型的服务才需要显示 schema.sql 初始化提示。
         const hasSchemafulInfra = infraServices.some(service =>
           /(mysql|mariadb|postgres)/i.test(`${service.dockerImage || ''} ${service.id || ''}`));
@@ -2373,7 +2388,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           if (!infraServices.length && !previous.infraServices.length && !previous.hasSchemafulInfra) return previous;
           return { ...previous, infraServices, hasSchemafulInfra };
         });
-      }
+      }).catch(() => { /* Retain the last successful infrastructure snapshot. */ });
     } catch (err) {
       if (version !== refreshVersion.current) return;
       const message = err instanceof ApiError ? err.message : String(err);
@@ -2405,7 +2420,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   useEffect(() => {
     void refresh(true);
-    return () => { refreshVersion.current++; };
+    return () => { refreshVersion.current++; supplementalRead.current?.abort(); };
   }, [refresh]);
 
   useEffect(() => {
@@ -2417,8 +2432,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   // 主 refresh 完成后再异步拉远程分支,首次用 ?nofetch=true 走 cache
   useEffect(() => {
-    void refreshRemoteBranches(false);
-  }, [refreshRemoteBranches]);
+    if (state.status === 'ok') void refreshRemoteBranches(false);
+  }, [refreshRemoteBranches, state.status]);
 
   const refreshSlowHttp = useCallback(async () => {
     setSlowHttpState((current) => current.status === 'ok' ? current : { status: 'loading' });
@@ -2467,7 +2482,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   // Phase 9.6 — 缺失必填 env 检测(独立于 TODO 占位符模式)
   const [missingRequiredKeys, setMissingRequiredKeys] = useState<string[]>([]);
   useEffect(() => {
-    if (!projectId || !canManageConsole) return;
+    if (!projectId || !canManageConsole || state.status !== 'ok') return;
     let cancelled = false;
     void apiRequest<{
       env: Record<string, string>;
@@ -4570,7 +4585,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             {branches.length === 0 ? (
               <div className="cds-surface-raised cds-hairline px-8 py-16">
                 <div className="mx-auto flex max-w-md flex-col items-center text-center">
-                  {state.status === 'ok' && state.buildProfiles.length === 0 && canManageConsole ? (
+                  {state.status === 'ok' && state.buildProfilesLoaded && state.buildProfiles.length === 0 && canManageConsole ? (
                     // 波5:项目还没有构建配置(webhook 自动 clone / 建时没勾服务)→
                     // 先引导「检测技术栈」,否则即便建了分支也无从部署。
                     <>
@@ -4596,7 +4611,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       </div>
                       <h2 className="mt-5 text-lg font-semibold">还没有分支</h2>
                       <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
-                        {state.buildProfiles.length === 0 && !canManageConsole
+                        {state.buildProfilesLoaded && state.buildProfiles.length === 0 && !canManageConsole
                           ? '请联系系统所有者完成项目构建配置，再创建分支预览。'
                           : '在顶部搜索框粘贴远程分支名，或在下拉中选择已有远程分支，CDS 会自动创建工作树并打开预览。'}
                       </p>

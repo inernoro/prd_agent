@@ -1946,7 +1946,16 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
             : 'CDS 仍未配置 reposBase，请先在 .cds.env 设置 CDS_REPOS_BASE 后重试。',
         };
       }
-      res.json({ ...summary, ...(recovery ? { recovery } : {}) });
+      // Same project guard as the two legacy reads. Only the address fields
+      // exposed by GET /config?view=preview-address belong in the card view.
+      const branchPreview = req.query.view === 'branch-list' && config ? {
+        mode: stateService.getPreviewModeFor(project.id),
+        address: {
+          workerPort: config.workerPort, mainDomain: config.mainDomain,
+          previewDomain: config.previewDomain || config.rootDomains?.[0],
+        },
+      } : undefined;
+      res.json({ ...summary, ...(recovery ? { recovery } : {}), ...(branchPreview ? { branchPreview } : {}) });
     } catch (err) {
       const msg = (err as Error)?.message || String(err);
       // eslint-disable-next-line no-console
