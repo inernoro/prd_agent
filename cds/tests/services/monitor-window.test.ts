@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { observe, type ResultSource, type SourceState } from '../../src/services/monitor-results.js';
-import { previewSourceHeaders } from '../../src/monitor-runtime.js';
+import { collectionIssue, collectionResponseIssue, previewSourceHeaders } from '../../src/monitor-runtime.js';
 import { resultReason, resultTitle } from '../../src/shared/monitor-result.js';
 import { projectResults } from '../../src/services/monitor-projection.js';
 
@@ -86,4 +86,26 @@ describe('完整终态窗口', () => {
     expect(() => previewSourceHeaders([{ ...source, kind: 'heartbeat' }], env)).toThrow();
     expect(() => previewSourceHeaders([{ ...source, url: source.url + '2' }], env)).toThrow();
   });
+});
+
+describe('采集与交付分开判断', () => {
+  it.each([[401, '有效期'], [403, '项目授权'], [404, '接口'], [429, '采集频率'],
+    [502, '后端服务'], [503, '完整结果'], [504, '响应超时']] as const)(
+    '采集返回 %i 保留上次故障和影响，不新增或关闭业务事件', (status, label) => {
+      const initial = read([sample(-3), sample(-2), sample(-1)]);
+      const gap = collectionResponseIssue(status);
+      expect(gap).toContain(label);
+      const result = observe(source, initial.state, undefined, now + 30_000, gap);
+      expect(result.receipts).toHaveLength(0);
+      expect(result.state.tasks[0].row).toMatchObject({ state: 'failed', consecutive: 3, gap });
+      expect(result.state.incidents?.[0].impact).toMatchObject({ requests: 3, users: 3 });
+    });
+
+  it.each([['ECONNREFUSED', '拒绝'], ['ECONNRESET', '断开'], ['ETIMEDOUT', '超时'],
+    ['EHOSTUNREACH', '无法到达'], ['ENOTFOUND', '域名'], ['CERT_HAS_EXPIRED', '安全连接']])(
+    '解释 %s 时不显示原始内容', (code, label) => {
+      const detail = collectionIssue(new Error('private', { cause: { code, message: 'private' } }));
+      expect(detail).toContain(label);
+      expect(detail).not.toContain('private');
+    });
 });

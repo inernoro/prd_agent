@@ -202,6 +202,10 @@ CDS 暴露 `GET /api/self-check`，每条 check 自带 `cds:monitor`；启动时
 
 在带项目、分支和版本标识的预览实例上单独配置 `MAP_MONITOR_PREVIEW_TOKEN` 后，MAP 开放 `GET /api/healthz/delivery`。请求使用独立 Bearer 凭据。缺少配置时不注册该端点，不向公开健康检查追加结果。采集进程需配置同值的 `CDS_MONITOR_PREVIEW_TOKEN`、与来源完全一致的 `CDS_MONITOR_PREVIEW_URL` 和 `CDS_MONITOR_PREVIEW_PROJECT`。只允许一个匹配的 preview 结果来源。通过密钥管理分别注入，不写入配置文件、地址或日志。
 
+临时验证时同时配置 `MAP_MONITOR_PREVIEW_UNTIL`，值为绝对到期时间的 Unix 毫秒整数。到期时拒绝新读取，并在查库完成后再次核对。重启不会延长授权。格式错误时不注册端点。未设置此项时沿用持续采集模式，移除令牌后需让进程重新载入配置。按实际响应复验关闭结果。
+
+采集返回 401、403、404、429 和常见网关错误时显示对应的配置或连接问题。采集 429 只说明读取受到限制。只有业务任务中的明确阻断才可以触发限流故障。
+
 MAP 只读当前部署的文生图和文章配图已完成或失败任务，留两秒等待写入。未完成与取消任务不计。两项合计超过 2000 笔、读取超时或成功标记与数量冲突时返回 503，避免依据残缺数据推断恢复。任务和人员分别以带密钥的摘要去重，不传账号、提示词、图片或原始报错。来源声明业务名称、目标、影响与处理建议。监控配置用 `keyTasks` 设定重点，组件为 `visual-image.text2img` 和 `literary-image.text2img`。
 
 明确余额不足、欠费、付款受限和额度耗尽分别使用 `billing`、`overdue`、`payment`、`quota`。这些阻断与已有的 `rate_block` 均可首笔告警。普通请求限制用 `request_limit`，其他已知原因包括 `invalid_input`、`generation_timeout` 和 `generation_unavailable`。没有业务判据时只说明已证实的失败。通知复核见 [监控通知技能](../.claude/skills/monitor-notifications/SKILL.md)。

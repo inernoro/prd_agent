@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using MongoDB.Driver;
@@ -15,6 +16,7 @@ internal sealed class ImageDeliveryMonitor
 {
     private const int Limit = 2000;
     private readonly string _scope;
+    private readonly long? _expiresAt;
     private readonly byte[] _key;
     private readonly byte[] _fingerprint;
     private sealed record Target(string Caller, string Id, string Name);
@@ -24,21 +26,30 @@ internal sealed class ImageDeliveryMonitor
         new(AppCallerRegistry.LiteraryAgent.Illustration.Text2Img, "literary-image.text2img", "文章配图")
     ];
 
-    private ImageDeliveryMonitor(string scope, string key)
+    private ImageDeliveryMonitor(string scope, string key, long? expiresAt)
     {
         _scope = scope;
+        _expiresAt = expiresAt;
         _key = Encoding.UTF8.GetBytes(key);
         _fingerprint = SHA256.HashData(_key);
     }
 
-    internal static ImageDeliveryMonitor? Create(string? branchScope, string? scope, string? key)
+    internal static ImageDeliveryMonitor? Create(string? branchScope, string? scope, string? key, string? until = null)
     {
         if (string.IsNullOrWhiteSpace(branchScope) || !branchScope.Contains("::") || string.IsNullOrWhiteSpace(scope)
             || !scope.StartsWith(branchScope + "::revision::", StringComparison.Ordinal)
             || scope.Length == branchScope.Length + "::revision::".Length
             || string.IsNullOrWhiteSpace(key) || key.Length is < 32 or > 256
             || key.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '~' or '-'))) return null;
-        return new ImageDeliveryMonitor(scope, key);
+        // 临时联测使用绝对时刻。进程在运行中或重新启动都不能延长这次授权。
+        long? expiry = null;
+        if (until is not null)
+        {
+            if (!long.TryParse(until, NumberStyles.None, CultureInfo.InvariantCulture, out var epoch)
+                || epoch <= 0 || epoch > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()) return null;
+            expiry = epoch;
+        }
+        return new ImageDeliveryMonitor(scope, key, expiry);
     }
 
     internal void Map(IEndpointRouteBuilder app)
@@ -53,6 +64,7 @@ internal sealed class ImageDeliveryMonitor
             try
             {
                 var payload = await ReadAsync(db.ImageGenRuns, DateTimeOffset.UtcNow, deadline.Token);
+                if (Expired(DateTimeOffset.UtcNow)) return Results.Unauthorized();
                 return payload is null ? Results.StatusCode(503) : Results.Json(payload, contentType: "application/health+json");
             }
             catch (Exception e) when (e is MongoException or TimeoutException or OperationCanceledException)
@@ -62,8 +74,10 @@ internal sealed class ImageDeliveryMonitor
         });
     }
 
-    internal bool Authorized(string header) =>
-        header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) &&
+    private bool Expired(DateTimeOffset at) => _expiresAt is long until && at.ToUnixTimeMilliseconds() >= until;
+
+    internal bool Authorized(string header, DateTimeOffset? at = null) =>
+        !Expired(at ?? DateTimeOffset.UtcNow) && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) &&
         CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(header[7..])), _fingerprint);
 
     // 域分离，只让同一部署的同类记录可关联。不会暴露任务号、账号或部署名。

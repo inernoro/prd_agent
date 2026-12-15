@@ -29,7 +29,7 @@ async function readSource(s: ResultSource, auth?: { Authorization: string }) {
   });
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    return { error: response.status >= 300 && response.status < 400 ? '入口发生跳转，未取得业务结果' : `采集接口返回 HTTP ${response.status}` };
+    return { error: collectionResponseIssue(response.status) };
   }
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -41,12 +41,31 @@ async function readSource(s: ResultSource, auth?: { Authorization: string }) {
   return { doc: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown };
 }
 
-function explain(e: unknown) {
+/** 这些状态只反映本次采集。业务任务中的 429、账单拒绝等另行判定。 */
+export function collectionResponseIssue(status: number): string {
+  if (status >= 300 && status < 400) return '采集入口发生跳转，请检查登录要求和接口地址';
+  switch (status) {
+    case 401: return '采集凭据未通过验证，请核对有效期和配置（HTTP 401）';
+    case 403: return '采集账号无权读取，请核对项目授权（HTTP 403）';
+    case 404: return '没有找到采集接口，请核对地址和启用状态（HTTP 404）';
+    case 429: return '采集请求受到限流，请核对采集频率（HTTP 429）';
+    case 502: return '采集网关没有收到有效响应，请检查后端服务（HTTP 502）';
+    case 503: return '采集接口暂时无法提供完整结果（HTTP 503）';
+    case 504: return '采集网关等待后端响应超时（HTTP 504）';
+    default: return `采集接口返回 HTTP ${status}`;
+  }
+}
+
+export function collectionIssue(e: unknown) {
   if (e instanceof SyntaxError) return '采集接口没有返回可读的 JSON';
   if (e instanceof Error && e.name === 'TimeoutError') return '采集接口响应超时';
   const code = String((e as { cause?: { code?: string } })?.cause?.code || '');
   if (/ENOTFOUND|EAI_AGAIN/.test(code)) return '采集地址的域名解析失败';
   if (/CERT|TLS/.test(code)) return '采集地址的安全连接验证失败';
+  if (code === 'ECONNREFUSED') return '采集连接被拒绝，请核对服务是否启动和端口是否正确';
+  if (code === 'ECONNRESET') return '采集连接中途断开，请核对服务重启和网关记录';
+  if (code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT') return '连接采集接口超时，请核对网络和服务地址';
+  if (code === 'ENETUNREACH' || code === 'EHOSTUNREACH') return '采集进程无法到达目标网络，请核对网络配置';
   return '未能连接采集接口';
 }
 
@@ -98,7 +117,7 @@ async function main() {
     const key = sourceKey(source);
     while (true) {
       const start = Date.now();
-      const { doc, error } = await readSource(source, headersFor(source)).catch(e => ({ error: explain(e), doc: undefined }));
+      const { doc, error } = await readSource(source, headersFor(source)).catch(e => ({ error: collectionIssue(e), doc: undefined }));
       commit = commit.then(async () => {
         const result = observe(source, checkpoint.sources[key], doc, Date.now(), error);
         checkpoint.sources[key] = result.state;

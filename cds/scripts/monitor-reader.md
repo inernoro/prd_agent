@@ -26,3 +26,7 @@ CDS 核对预览系统管理员身份后，为浏览器签发最多 6 分钟的�
 在独立预览实例配置一次性生成的专用只读凭据 `MAP_MONITOR_PREVIEW_TOKEN`，要求 32 至 256 位 URL 安全字符。实例需具备项目、分支与版本信息。在采集器的 `sources.json` 登记实际项目、环境 `preview`、类型 `results` 和该实例 HTTPS 地址下的 `/api/healthz/delivery`。采集器只向唯一匹配的来源附加凭据。把完全相同的地址、项目和凭据分别注入 `CDS_MONITOR_PREVIEW_URL`、`CDS_MONITOR_PREVIEW_PROJECT` 和 `CDS_MONITOR_PREVIEW_TOKEN`。凭据只交给 MAP 与采集服务，不提供给只读页面。移除两端这组配置并重启即可关闭。
 
 文生图和文章配图分别声明为 `visual-image.text2img`、`literary-image.text2img`。将要重点关注的标识加入来源的 `keyTasks`。首轮核对最后五分钟的已结束任务与监控记录，空窗口应显示等待结果。两笔成功只能证明业务恢复，无法证明具体上游线路已恢复。
+
+临时联测同时为 MAP 配置 `MAP_MONITOR_PREVIEW_UNTIL`，使用绝对的 Unix 毫秒到期时间。到期后即使进程没有重启，原令牌也无法读取。格式不合法时不开启接口。未设置时按持续采集处理。联测结束移除相应配置，核对原令牌失效。仅清除配置不能证明运行中的服务已经更新。
+
+采集进程通过代理访问测试站时，确认 Node.js 进程实际使用了预定的代理与受信任的根证书。先用匿名读取确认已到达接口，再核对授权读取和发现的任务。空窗口表示目前没有完成记录。

@@ -273,6 +273,20 @@ public sealed class ImageGenRunTerminalPersistenceTests
     }
 
     [Fact]
+    public void TemporaryDeliveryAccessExpiresWithoutReloadAndCannotBeRenewedByRestart()
+    {
+        const string until = "1800000000000";
+        var end = DateTimeOffset.FromUnixTimeMilliseconds(1800000000000);
+        var reader = ImageDeliveryMonitor.Create(Branch, Scope, ReadToken, until)!;
+        Assert.True(reader.Authorized("Bearer " + ReadToken, end.AddMilliseconds(-1)));
+        Assert.False(reader.Authorized("Bearer " + ReadToken, end));
+        var restarted = ImageDeliveryMonitor.Create(Branch, Scope, ReadToken, until)!;
+        Assert.False(restarted.Authorized("Bearer " + ReadToken, end.AddMinutes(1)));
+        foreach (var bad in new[] { "", " ", "-1", "0", "1800000.00", "abc", "999999999999999999" })
+            Assert.Null(ImageDeliveryMonitor.Create(Branch, Scope, ReadToken, bad));
+    }
+
+    [Fact]
     public async Task DeliveryWindowReadsOnlyCommittedScopedRunsAndKeepsPrivateFieldsOut()
     {
         await using var fixture = await MongoFixture.CreateAsync();

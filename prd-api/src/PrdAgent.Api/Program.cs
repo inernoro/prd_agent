@@ -1735,7 +1735,8 @@ app.MapGet("/api/healthz/deep", DeepHealth).AllowAnonymous();
 PrdAgent.Api.Services.ImageDeliveryMonitor.Create(
     PrdAgent.Core.Models.DeploymentScope.CurrentDurable,
     PrdAgent.Core.Models.DeploymentScope.Current,
-    Environment.GetEnvironmentVariable("MAP_MONITOR_PREVIEW_TOKEN"))?.Map(app);
+    Environment.GetEnvironmentVariable("MAP_MONITOR_PREVIEW_TOKEN"),
+    Environment.GetEnvironmentVariable("MAP_MONITOR_PREVIEW_UNTIL"))?.Map(app);
 app.MapGet("/api/v", VersionInfo);
 app.MapGet("/api/version", VersionInfo);
 
