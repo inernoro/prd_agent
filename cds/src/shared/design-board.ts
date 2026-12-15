@@ -1451,14 +1451,31 @@ export function arrangeBoardFrames(
     });
   }
   if (mode === 'grid') {
-    const cols = frames.length <= 2 ? 2 : Math.ceil(frames.length / 2);
+    const cols = Math.max(1, frames.length <= 2 ? 2 : Math.ceil(frames.length / 2));
+    const rows = Math.ceil(frames.length / cols);
+    const colWidths = new Array<number>(cols).fill(0);
+    const rowHeights = new Array<number>(rows).fill(0);
+    frames.forEach((frame, index) => {
+      const col = index % cols;
+      const row = Math.floor(index / cols);
+      colWidths[col] = Math.max(colWidths[col], frame.width);
+      rowHeights[row] = Math.max(rowHeights[row], frame.height);
+    });
+    const colOffsets = new Array<number>(cols).fill(40);
+    for (let c = 1; c < cols; c += 1) {
+      colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gapX;
+    }
+    const rowOffsets = new Array<number>(rows).fill(topY);
+    for (let r = 1; r < rows; r += 1) {
+      rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + 84 + gapY;
+    }
     return frames.map((frame, index) => {
       const col = index % cols;
       const row = Math.floor(index / cols);
       return {
         ...frame,
-        x: 40 + col * (frame.width + gapX),
-        y: topY + row * (frame.height + 84 + gapY),
+        x: colOffsets[col],
+        y: rowOffsets[row],
       };
     });
   }
@@ -1981,6 +1998,7 @@ export function renderBoardReviewDocumentHtml(
                   ${linked.definition ? `<div><b>定义：</b>${escapeHtmlAttr(linked.definition)}</div>` : ''}
                   ${linked.approach ? `<div><b>做法：</b>${escapeHtmlAttr(linked.approach)}</div>` : ''}
                   ${linked.tradeoff ? `<div><b>代价：</b>${escapeHtmlAttr(linked.tradeoff)}</div>` : ''}
+                  ${linked.text ? `<div>${escapeHtmlAttr(linked.text)}</div>` : ''}
                 </div>`
               : ''
           }
@@ -2055,6 +2073,7 @@ export function renderBoardReviewDocumentHtml(
       ${n.definition ? `<div><b style="color:#78716c">定义：</b>${escapeHtmlAttr(n.definition)}</div>` : ''}
       ${n.approach ? `<div><b style="color:#78716c">做法：</b>${escapeHtmlAttr(n.approach)}</div>` : ''}
       ${n.tradeoff ? `<div><b style="color:#9a3412">代价：</b>${escapeHtmlAttr(n.tradeoff)}</div>` : ''}
+      ${n.text ? `<div>${escapeHtmlAttr(n.text)}</div>` : ''}
     </div>`,
     )
     .join('\n');

@@ -19,6 +19,7 @@ import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } 
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import {
   applyJsonCanvasDocument,
+  arrangeBoardFrames,
   attachBoardDesignReferences,
   buildBoardZipBytes,
   buildW3cDesignTokensJson,
@@ -1718,5 +1719,39 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(afterLegacyZip.board.frames[0].template).toBe('cds-tree');
     expect(afterLegacyZip.board.frames[0].html).toBeUndefined();
     expect(afterLegacyZip.board.frames[1].html).toBe('<main>KEEP_STORED_HTML</main>');
+
+    // 13. Mixed-dimension grid layout avoids column/row overlap, and PNG/PDF rendered review documents include freeform note.text
+    const mixedGrid = arrangeBoardFrames(
+      [
+        { id: 'mg-1', code: '1a', title: '桌面宽屏', file: 'a.html', x: 0, y: 0, width: 760, height: 820 },
+        { id: 'mg-2', code: '1b', title: '移动窄屏', file: 'b.html', x: 0, y: 0, width: 375, height: 400 },
+        { id: 'mg-3', code: '1c', title: '次排左屏', file: 'c.html', x: 0, y: 0, width: 375, height: 500 },
+      ],
+      'grid',
+    );
+    expect(mixedGrid[1].x).toBeGreaterThanOrEqual(mixedGrid[0].x + mixedGrid[0].width + 28);
+    expect(mixedGrid[2].y).toBeGreaterThanOrEqual(mixedGrid[0].y + mixedGrid[0].height + 84);
+
+    const freeformNoteBoard: DesignBoardEntry = {
+      ...legacyZipBoard.board,
+      notes: [
+        {
+          id: 'fn-1',
+          title: '自由文本便签',
+          text: 'FREEFORM_CANVAS_NOTE_BODY_VISIBLE',
+          linkedFrameId: legacyZipBoard.board.frames[0].id,
+          x: 40,
+          y: 20,
+          width: 360,
+          height: 120,
+        },
+      ],
+    };
+    expect(renderBoardReviewDocumentHtml(freeformNoteBoard, { format: 'png' }).html).toContain(
+      'FREEFORM_CANVAS_NOTE_BODY_VISIBLE',
+    );
+    expect(renderBoardReviewDocumentHtml(freeformNoteBoard, { format: 'pdf' }).html).toContain(
+      'FREEFORM_CANVAS_NOTE_BODY_VISIBLE',
+    );
   }, 30_000);
 });

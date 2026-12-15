@@ -211,8 +211,9 @@ export function DesignWorkspacePage() {
   const cachedActiveEdit = activeBoardKey ? boardEdits[activeBoardKey] : undefined;
   const cachedActiveIsCurrentFull = Boolean(
     cachedActiveEdit &&
+      summaryBoard &&
       !cachedActiveEdit.frames.some(f => f.htmlOmitted) &&
-      (summaryBoard?.revision === undefined || (cachedActiveEdit.revision ?? 0) >= summaryBoard.revision),
+      (summaryBoard.revision === undefined || (cachedActiveEdit.revision ?? 0) >= summaryBoard.revision),
   );
   const needsFullBoard = Boolean(
     authorized &&
