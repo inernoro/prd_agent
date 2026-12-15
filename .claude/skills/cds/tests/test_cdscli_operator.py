@@ -309,3 +309,31 @@ def test_wait_stops_on_credential_error_but_recovers_connection_refused(site, pa
     data = site.run(3, "operator", "wait", "req-1")
     assert not errors and pauses == [1]
     assert data["id"] == "req-1" and not data["retryable"] and "timedOut" not in data
+
+
+def test_only_allowlisted_operator_evidence_round_trips(site):
+    missing = dict(kind="host_samples", observed=4, missing=["memory", "docker"], checked=True)
+    exited = dict(kind="process_exit", exitCode=7)
+    for op, code, proof in (("host.stats", "host_stats_incomplete", missing),
+                            ("shell.run", "shell_exit_nonzero", exited)):
+        site.replies.append((200, {"receipt": receipt("failed", code, opId=op,
+                                                      verification={**proof, "stderr": PRIVATE})}))
+        data = site.run(1, "operator", "wait", "req-1", "--timeout", "3")
+        assert data["verification"] == proof and data["code"] == code
+        assert data["nextAction"] == "verify_result" and not data["retryable"]
+    recorded = dict(kind="host_samples", observed=6, missing=[], checked=False)
+    site.replies.append((200, {"receipt": receipt("completed", verification=recorded)}))
+    assert site.run(0, "operator", "status", "req-1")["verification"] == recorded
+
+
+@pytest.mark.parametrize("op,proof", [
+    ("host.stats", dict(kind="host_samples", observed=5, missing=["memory"], checked=True)),
+    ("host.stats", dict(kind="host_samples", observed=5, missing=[PRIVATE], checked=True)),
+    ("host.stats", dict(kind="host_samples", observed=6, missing=[], checked="false")),
+    ("shell.run", dict(kind="process_exit", exitCode=False)),
+    ("shell.run", dict(kind="process_exit", exitCode=1)),
+])
+def test_success_with_conflicting_evidence_never_completes(site, op, proof):
+    site.replies.append((200, {"receipt": receipt("completed", opId=op, verification=proof)}))
+    data = site.run(3, "operator", "status", "req-1")
+    assert data["status"] == "unknown" and data["nextAction"] == "verify_result" and "verification" not in data

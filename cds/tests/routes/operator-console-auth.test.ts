@@ -241,6 +241,40 @@ describe('operator-console 人类鉴权门', () => {
     expect(missing.body.receipt).toMatchObject({ id: null, status: 'unknown', code: 'request_not_found', retryable: false });
   });
 
+  it.each([false, true])('授权主机采集限并发、只投递一次，缺失项对申请人可见 (故障 %s)', async broken => {
+    let inFlight = 0, peak = 0, total = 0;
+    Object.assign(shell, { execBackgroundObservation: async (cmd: string) => {
+      total++;
+      peak = Math.max(peak, ++inFlight);
+      await new Promise(resolve => setTimeout(resolve, 2));
+      inFlight--;
+      if (broken && cmd === 'uptime') throw new Error('private-timeout');
+      if (broken && cmd.startsWith('free')) return { stdout: 'private-error', stderr: '', exitCode: 7 };
+      if (broken && cmd.startsWith('df')) return { stdout: '', stderr: 'private-error', exitCode: 0 };
+      return { stdout: cmd.startsWith('docker') ? '' : 'private-output', stderr: '', exitCode: 0 };
+    } });
+    const pending = await request(server, 'POST', base + '/request', { opId: 'host.stats' }, AGENT);
+    const path = base + '/requests/' + pending.body.receipt.id;
+    expect(pending.body.receipt.verification).toBeUndefined();
+    expect(total).toBe(0);
+    expect((await request(server, 'POST', path + '/approve', { scope: 'once' }, OWNER)).status).toBe(200);
+    let receipt;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      receipt = (await request(server, 'GET', path, undefined, AGENT)).body.receipt;
+      if (receipt.status !== 'approved') break;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    expect(receipt).toMatchObject(broken
+      ? { status: 'failed', code: 'host_stats_incomplete', nextAction: 'verify_result', retryable: false }
+      : { status: 'completed', nextAction: 'done' });
+    expect(receipt.verification).toEqual({ kind: 'host_samples', observed: broken ? 3 : 6,
+      checked: true, missing: broken ? ['uptime', 'memory', 'disk'] : [] });
+    expect(JSON.stringify(receipt)).not.toContain('private-');
+    expect((await request(server, 'GET', base + '/mine', undefined, AGENT)).body.receipts).toContainEqual(receipt);
+    expect({ peak, total }).toEqual({ peak: 2, total: 6 });
+    expect(shell.commands).toHaveLength(0);
+  });
+
   it.each([0, 7])('按实际退出码 %i 回报命令成败，精确授权不跨凭据、不跨参数', async exitCode => {
     shell.addResponse('private-command', { stdout: 'private-output', stderr: 'private-error', exitCode });
     const body = { opId: 'shell.run', args: { command: 'private-command' } };
@@ -250,6 +284,7 @@ describe('operator-console 人类鉴权门', () => {
     expect(approved.body.receipt).toMatchObject({ status: 'approved', nextAction: 'poll', retryable: false });
     const done = await request(server, 'GET', path, undefined, AGENT);
     expect(done.body.request.result.details.exitCode).toBe(exitCode);
+    expect(done.body.receipt.verification).toEqual({ kind: 'process_exit', exitCode });
     expect(done.body.receipt).toMatchObject(exitCode === 0
       ? { status: 'completed', code: 'completed', nextAction: 'done' }
       : { status: 'failed', code: 'shell_exit_nonzero', nextAction: 'verify_result', retryable: false });
