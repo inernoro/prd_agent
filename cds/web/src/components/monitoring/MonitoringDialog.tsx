@@ -14,7 +14,7 @@
  *
  * Theme: every color goes through tokens (light + dark). See cds-theme-tokens.md.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -124,10 +124,11 @@ function activityTypeLabel(type: string): string {
 }
 
 const TAB_TRIGGER_CLASS =
-  'w-auto min-h-9 flex-row justify-center rounded-md border border-transparent px-4 data-[state=active]:border-[hsl(var(--hairline))] data-[state=active]:bg-[hsl(var(--surface-raised))]';
+  'w-auto min-h-9 flex-row justify-center rounded-md border border-transparent px-2 sm:px-4 data-[state=active]:border-[hsl(var(--hairline))] data-[state=active]:bg-[hsl(var(--surface-raised))]';
 
 // 依赖主机监控数据（host-stats/executors）的页签——只有这些在数据加载时显示
 // 「加载监控数据」骨架；日志中心 / 运维操作 各自独立取数，不被它阻塞。
+const OperationHotspots = lazy(() => import('./OperationHotspots'));
 const HOST_TABS = new Set(['performance', 'executors', 'activity']);
 
 interface ServerEvent {
@@ -184,13 +185,14 @@ export function MonitoringDialog({
   projectName,
   opsTabs,
 }: MonitoringDialogProps): JSX.Element {
-  const { state, activity, reload } = useMonitoringData(open, projectId);
   const [tab, setTab] = useState('performance');
+  const [refresh, setRefresh] = useState(0);
+  const { state, activity, reload } = useMonitoringData(open && HOST_TABS.has(tab), tab === 'activity' ? projectId : undefined);
   const ops = opsTabs || [];
 
   const title = projectName ? `运维 · ${projectName}` : '运维';
   const description = projectId
-    ? '主机性能、执行器节点与本项目运维操作。每 15 秒自动刷新。'
+    ? '资源热点可查看耗时操作与本项目服务占用。每 15 秒刷新。'
     : '主机性能与执行器节点（系统级）。每 15 秒自动刷新。';
 
   useEffect(() => {
@@ -225,7 +227,7 @@ export function MonitoringDialog({
             <p className="mt-1.5 text-sm text-muted-foreground">{description}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
+            <Button type="button" variant="outline" size="sm" onClick={() => tab === 'hotspots' ? setRefresh(n => n + 1) : void reload()}>
               <RefreshCw />
               刷新
             </Button>
@@ -236,10 +238,14 @@ export function MonitoringDialog({
         </header>
 
         <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
-          <TabsList className="shrink-0 flex-row flex-wrap gap-2 border-b border-[hsl(var(--hairline))] px-6 py-3">
+          <TabsList className="shrink-0 flex-row flex-wrap gap-1 border-b border-[hsl(var(--hairline))] px-3 py-2 sm:gap-2 sm:px-6 sm:py-3">
             <TabsTrigger value="performance" className={TAB_TRIGGER_CLASS}>
               <Gauge className="h-4 w-4 shrink-0" />
               性能
+            </TabsTrigger>
+            <TabsTrigger value="hotspots" className={TAB_TRIGGER_CLASS}>
+              <Cpu className="h-4 w-4 shrink-0" />
+              资源热点
             </TabsTrigger>
             <TabsTrigger value="executors" className={TAB_TRIGGER_CLASS}>
               <Server className="h-4 w-4 shrink-0" />
@@ -262,7 +268,7 @@ export function MonitoringDialog({
           </TabsList>
 
           <div
-            className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+            className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5"
             style={{ minHeight: 0, overscrollBehavior: 'contain' }}
           >
             {HOST_TABS.has(tab) && state.status === 'loading' ? <LoadingBlock label="加载监控数据" /> : null}
@@ -284,6 +290,11 @@ export function MonitoringDialog({
                 </TabsContent>
               </>
             ) : null}
+            <TabsContent value="hotspots">
+              <Suspense fallback={<LoadingBlock label="加载资源热点" />}>
+                <OperationHotspots projectId={projectId} refresh={refresh} />
+              </Suspense>
+            </TabsContent>
             <TabsContent value="logs">
               <LogCenterTab projectId={projectId} />
             </TabsContent>

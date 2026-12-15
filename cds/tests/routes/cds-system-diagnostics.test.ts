@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createCdsSystemDiagnosticsRouter } from '../../src/routes/cds-system-diagnostics.js';
 import { recordFullSnapshot, snapshotCallers } from '../../src/services/experience-diagnostics.js';
-import { sseConnectionTrackerMiddleware } from '../../src/services/main-thread-diagnostics.js';
+import { beginOperationRequest } from '../../src/services/operation-hotspots.js';
+import { recordMainThreadSection, sseConnectionTrackerMiddleware } from '../../src/services/main-thread-diagnostics.js';
 import { ReleaseCommitRailReader } from '../../src/services/release-commit-rail.js';
 
 async function call(server: http.Server, method: string, urlPath: string, headers: Record<string, string> = {}, body?: unknown) {
@@ -200,9 +201,9 @@ describe('正式浏览器样本收据', () => {
     app.use(express.json());
     app.use((req, _, next) => {
       const role = req.headers.role;
-      if (role === 'project') Object.assign(req, { cdsProjectKey: { projectId: 'p' } });
-      if (role === 'member' || role === 'owner') Object.assign(req, {
-        cdsUser: { id: 'user', isSystemOwner: role === 'owner' }, cdsSession: { id: 'session' },
+      if (role === 'project' || role === 'both') Object.assign(req, { cdsProjectKey: { projectId: 'p' } });
+      if (['member', 'owner', 'sso', 'both'].includes(String(role))) Object.assign(req, {
+        cdsUser: { id: 'user', isSystemOwner: role !== 'member', authProvider: role === 'sso' ? 'sso' : 'local' }, cdsSession: { id: 'session' },
       });
       next();
     });
@@ -221,6 +222,27 @@ describe('正式浏览器样本收据', () => {
     await new Promise<void>(resolve => server.once('listening', resolve));
   });
   afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
+
+  it('操作热点仅允许系统所有者读取，拒绝混合身份、重复项目参数，不回传路径和追踪信息', async () => {
+    const url = '/api/cds-system/diagnostics/operation-hotspots';
+    for (const role of ['project', 'member', 'unknown', 'sso', 'both']) {
+      expect((await call(server, 'GET', url, { role })).status).toBe(403);
+    }
+    const owner = { role: 'owner' };
+    expect((await call(server, 'GET', url + '?project=a&project=b', owner)).status).toBe(400);
+    expect((await call(server, 'GET', url + '?project=../secret', owner)).status).toBe(400);
+    beginOperationRequest('GET', '/api/branches/private-branch/metrics')?.(503);
+    recordMainThreadSection('api.branches.compute', 42);
+    recordMainThreadSection('private-branch', 66);
+    const res = await call(server, 'GET', url + '?project=proj_1', owner);
+    expect(res.status).toBe(200);
+    const text = JSON.stringify(res.body);
+    expect(text).not.toMatch(/private-branch|caller|stream-server|proj_1|\/api\/branches/);
+    const data = res.body as {requests: {current: {rows: unknown[]}; previous?: {rows: unknown[]}}; thread: {current: {rows: unknown[]}; previous?: {rows: unknown[]}}};
+    expect([...data.requests.current.rows, ...data.requests.previous?.rows ?? []]).toContainEqual(expect.objectContaining({name:'分支指标', errors:1}));
+    expect([...data.thread.current.rows, ...data.thread.previous?.rows ?? []]).toContainEqual(expect.objectContaining({name:'计算分支列表'}));
+    expect(res.body.services).toBeNull();
+  });
 
   it('仅系统所有者可回读，旧标签和接收版本分列，拒绝项不阻塞其他样本', async () => {
     const rejected = 'f'.repeat(32);
