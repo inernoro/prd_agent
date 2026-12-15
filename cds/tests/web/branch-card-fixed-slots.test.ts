@@ -460,7 +460,10 @@ describe('构建页脚：阶段条接线', () => {
     expect(source).toContain('return failed.filter((service) => projectProfileIds.has(service.profileId) || extraIds.has(service.profileId));');
     expect(source).toContain('return branch.status === \'error\' || failedLiveServices(branch, projectProfileIds).length > 0;');
     expect(source).toContain('state.status === \'ok\' && state.buildProfilesLoaded');
-    expect(source).toContain('const buildProfilesLoaded = profilesResult.status === \'fulfilled\';');
+    // Only a valid reply enables filtering, never an unfinished or failed request.
+    expect(source).toContain('if (!Array.isArray(result.profiles)) throw');
+    expect(source).toContain('buildProfiles: result.profiles, buildProfilesLoaded: true,');
+    expect(source).toContain('...previous, buildProfilesLoaded: false,');
     expect(source).toContain('projectProfileIds={projectProfileIds}');
     // 卡片里的失败文案也走同一份过滤，不再各自扫全部 services
     expect(source).not.toMatch(/deployFailureMessage\(branch\)/);
