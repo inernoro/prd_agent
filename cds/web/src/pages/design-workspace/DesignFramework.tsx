@@ -85,6 +85,7 @@ import { CDS_LIVE_SHOTS } from '../../../../src/shared/cds-live-shots';
 import { designDate, designStatus, latestDesign, materialNames, statusNames, type DesignCommand } from './design-ui';
 import { describeDesignValue } from './design-structure';
 import { ReadableNotes } from './DesignMarkdown';
+import { COMMERCIAL_COMPONENT_DEFS, CommercialUiCatalog } from './CommercialUiCatalog';
 import './design-framework-v2.css';
 
 /* 00 初衷与范围（首页）+ 01 原则架构 + 02 设计规范 + 03 组件 + 04 通用状态 + 05+ 自定义扩展板 + 采用绑定 + 提议版本 */
@@ -1232,6 +1233,10 @@ function MetaGovernanceDialog({
               </h3>
               <p>{tier.summary}</p>
               <dl className="fw2-tier-dl">
+                <dt>规范粒度</dt>
+                <dd>
+                  <strong>{tier.scopeBadge}</strong> — {tier.coverageSummary}
+                </dd>
                 <dt>缺项策略</dt>
                 <dd>{tier.uncoveredPolicy}</dd>
                 <dt>覆盖权限</dt>
@@ -1662,6 +1667,60 @@ function ArtboardCustomBoard({
   );
 }
 
+function TierScopeModeStrip({
+  activeTier,
+  onChangeTier,
+  rightSlot,
+}: {
+  activeTier: GovernanceTierId;
+  onChangeTier?: (next: GovernanceTierId) => void;
+  rightSlot?: ReactNode;
+}) {
+  const spec = GOVERNANCE_TIERS.find(t => t.id === activeTier) ?? GOVERNANCE_TIERS[2];
+  return (
+    <div className="fw2-tier-mode-strip" data-tier={spec.id} data-testid={`tier-mode-strip-${spec.id}`}>
+      <div className="fw2-tier-mode-copy">
+        <div className="fw2-btn-row" style={{ gap: '0.4375rem' }}>
+          <GovernanceTierBadge tier={spec.id} />
+          <strong>{spec.scopeBadge}</strong>
+        </div>
+        <span>{spec.coverageSummary}</span>
+      </div>
+      <div className="fw2-btn-row">
+        {rightSlot}
+        {onChangeTier && (
+          <div className="fw2-seg" role="group" aria-label="切换框架规范粒度等级">
+            <button
+              type="button"
+              data-testid="tier-pill-strict"
+              aria-pressed={activeTier === 'strict'}
+              onClick={() => onChangeTier('strict')}
+            >
+              严格 (36全组件)
+            </button>
+            <button
+              type="button"
+              data-testid="tier-pill-standard"
+              aria-pressed={activeTier === 'standard'}
+              onClick={() => onChangeTier('standard')}
+            >
+              标准 (色彩+参照包)
+            </button>
+            <button
+              type="button"
+              data-testid="tier-pill-loose"
+              aria-pressed={activeTier === 'loose'}
+              onClick={() => onChangeTier('loose')}
+            >
+              宽松 (极简引导)
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /* ============================================================================
  * 画板 00（框架首页）：实时基准截图 + 01–05 外壳重要元素硬约定 + 初衷边界 + Agent 机器契约
  * ============================================================================ */
@@ -1672,6 +1731,8 @@ function Artboard00Home({
   showAgentFirst,
   standalone,
   onNavigateTab,
+  activeTier = 'loose',
+  onChangeTier,
 }: {
   profile: DesignFrameworkProfile;
   framework?: Framework;
@@ -1679,8 +1740,11 @@ function Artboard00Home({
   showAgentFirst?: boolean;
   standalone?: boolean;
   onNavigateTab?: (tab: (typeof frameworkTabs)[number]) => void;
+  activeTier?: GovernanceTierId;
+  onChangeTier?: (next: GovernanceTierId) => void;
 }) {
   const [copiedCli, setCopiedCli] = useState(false);
+  const [copiedColor, setCopiedColor] = useState('');
   const [activePin, setActivePin] = useState<string>('01');
   const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
   const [stageView, setStageView] = useState<'mockup' | 'shots'>('mockup');
@@ -1825,6 +1889,93 @@ function Artboard00Home({
       )}
 
       {!rawOnly && (
+        <TierScopeModeStrip
+          activeTier={activeTier}
+          onChangeTier={onChangeTier}
+          rightSlot={
+            activeTier === 'strict' && onNavigateTab ? (
+              <button type="button" className="ep-button ep-button--primary" onClick={() => onNavigateTab('components')}>
+                浏览全部 {COMMERCIAL_COMPONENT_DEFS.length} 项售卖级 UI 组件
+              </button>
+            ) : activeTier === 'standard' && onNavigateTab ? (
+              <button type="button" className="ep-button" onClick={() => onNavigateTab('tokens')}>
+                查看 02 完整色彩体系
+              </button>
+            ) : undefined
+          }
+        />
+      )}
+
+      {!rawOnly && (activeTier === 'standard' || activeTier === 'loose') && (
+        <section className="fw2-sec" aria-label="核心色彩体系基因速览">
+          <div className="fw2-sec-head">
+            <h3 className="fw2-sec-title">
+              {activeTier === 'standard'
+                ? '标准色彩体系核心令牌（点击复制，须全员统一遵守）'
+                : '核心品牌色卡基因带（宽松模式锚定主色与表面基调）'}
+            </h3>
+            {copiedColor ? (
+              <span className="fw2-chip" data-ok="true">
+                已复制 {copiedColor}
+              </span>
+            ) : onNavigateTab ? (
+              <button type="button" className="ep-link" onClick={() => onNavigateTab('tokens')}>
+                查看完整 20 色阶与状态色总表
+              </button>
+            ) : null}
+          </div>
+          <div className="fw2-palette-dna-strip">
+            {[
+              ...profile.palettes.primary.slice(0, 3),
+              ...profile.palettes.neutral.slice(0, 2),
+              ...profile.palettes.semantic.slice(0, 2),
+            ].map(sw => (
+              <button
+                key={sw.name}
+                type="button"
+                className="fw2-dna-swatch"
+                onClick={() => {
+                  const val = sw.cssVar || sw.lightHex;
+                  setCopiedColor(val);
+                  try {
+                    void navigator.clipboard?.writeText(val);
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+              >
+                <span className="fw2-dna-chip" style={{ backgroundColor: sw.lightHex }} />
+                <span className="fw2-dna-meta">
+                  <strong>{sw.name}</strong>
+                  <code>{sw.lightHex} · {sw.cssVar}</code>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!rawOnly && activeTier === 'loose' && (
+        <section className="fw2-sec" aria-label="宽松模式三条底线劝导">
+          <h3 className="fw2-sec-title">宽松模式 · 三条体验底线（其余组件与版式完全放开自由设计）</h3>
+          <div className="fw2-loose-guardrails">
+            <article className="fw2-guardrail-card">
+              <strong>01 双主题可读对比度底线</strong>
+              <p>继承上方品牌主色与冷/暖中性底色基调；深浅双主题正文对比度不低于 4.5:1，白天浅色模式严禁混入暗黑硬编码块。</p>
+            </article>
+            <article className="fw2-guardrail-card">
+              <strong>02 异常直白说人话与恢复出口</strong>
+              <p>空态、弱网与报错界面给出下一步可点动作，不向用户裸露 HTTP 状态码、堆栈或英文枚举。</p>
+            </article>
+            <article className="fw2-guardrail-card">
+              <strong>03 组件形态与多框架自由权</strong>
+              <p>允许自由创造新组件、局部或整页重构及多系统框架并行混搭；下方外壳与标准画板仅作灵感参考，不做阻断拦截。</p>
+            </article>
+          </div>
+        </section>
+      )}
+
+      {!rawOnly && activeTier !== 'loose' && (
         <section className="fw2-sec" aria-label="核心外壳与重要元素约定">
           <div className="fw2-sec-head">
             <h3 className="fw2-sec-title">外壳五要素定位（点击高亮样机区域）</h3>
@@ -1863,9 +2014,47 @@ function Artboard00Home({
         </section>
       )}
 
-      {!rawOnly && standalone && onNavigateTab && (
+      {!rawOnly && activeTier === 'loose' && (
+        <details className="fw2-clean-drawer" aria-label="核心外壳与重要元素约定">
+          <summary>
+            <span>按需参考：外壳五要素定位与标准四画板跳链（宽松模式不强制）</span>
+            <span className="fw2-chip">5 项外壳参考</span>
+          </summary>
+          <div className="fw2-clean-drawer-body">
+            {profile.disabledSections?.['00.shell'] ? (
+              <SectionExemptionBanner sectionKey="00.shell" label="公共外壳五要素" disabledSections={profile.disabledSections} />
+            ) : (
+              <div className="fw2-anatomy-grid-5" style={{ paddingTop: '0.5rem' }}>
+                {profile.shellConventions.map(item => (
+                  <button
+                    key={item.pin}
+                    type="button"
+                    className="fw2-anatomy-tile"
+                    data-active={activePin === item.pin || undefined}
+                    onMouseEnter={() => setActivePin(item.pin)}
+                    onClick={() => setActivePin(item.pin)}
+                  >
+                    <div className="fw2-btn-row" style={{ justifyContent: 'space-between', width: '100%' }}>
+                      <span className="fw2-pin-badge">{item.pin}</span>
+                      <code style={{ fontSize: '0.75rem' }} className="dw-muted">
+                        {item.selectorOrFile.split(' ')[0]}
+                      </code>
+                    </div>
+                    <strong style={{ fontSize: '0.8125rem' }}>{item.element}</strong>
+                    <small>{item.spec}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+
+      {!rawOnly && standalone && onNavigateTab && activeTier !== 'loose' && (
         <section className="fw2-sec" aria-label="四大规范画板视觉导航">
-          <h3 className="fw2-sec-title">规范展厅速览</h3>
+          <h3 className="fw2-sec-title">
+            {activeTier === 'strict' ? '严格全量规范画板（含 36 项售卖级 UI 组件库）' : '标准规范画板（色彩体系与参照规范包全集）'}
+          </h3>
           <div className="fw2-pillar-bento-4">
             <button type="button" className="fw2-pillar-tile" onClick={() => onNavigateTab('principles')}>
               <div className="fw2-pillar-art" aria-hidden="true">
@@ -1903,9 +2092,9 @@ function Artboard00Home({
                 </strong>
               </div>
               <div>
-                <strong>02 设计规范</strong>
+                <strong>02 色彩体系与设计规范</strong>
                 <div className="dw-muted" style={{ fontSize: '0.75rem' }}>
-                  20 色令牌 · 字阶 · 间距圆角阴影 · 32 图标
+                  20 色令牌 · 状态色对照 · 字阶间距阴影 · 32 图标
                 </div>
               </div>
             </button>
@@ -1919,13 +2108,19 @@ function Artboard00Home({
                   主动作
                 </span>
                 <span className="fw2-stag" data-tone="ok">
-                  已就绪
+                  {activeTier === 'strict' ? '6 大类 36 项' : '14 核心项'}
                 </span>
               </div>
               <div>
-                <strong>03 活体组件 ({profile.componentSpecimens.length})</strong>
+                <strong>
+                  {activeTier === 'strict'
+                    ? `03 售卖级全量组件 (${COMMERCIAL_COMPONENT_DEFS.length})`
+                    : `03 标准核心组件 (${profile.componentSpecimens.length})`}
+                </strong>
                 <div className="dw-muted" style={{ fontSize: '0.75rem' }}>
-                  全部按真实品牌色与纸面隔离可交互预览
+                  {activeTier === 'strict'
+                    ? '对标商业 UI 组件库完整列举全部 36 项标准控件'
+                    : '对齐参照规范包 14 类业务核心活体组件'}
                 </div>
               </div>
             </button>
@@ -3299,28 +3494,53 @@ function ComponentSpecimenCard({
   );
 }
 
+const LOOSE_SEED_SPECIMEN_KINDS = new Set([
+  'button',
+  'object-card',
+  'field-row',
+  'status-tag',
+  'notice-bar',
+  'sheet-dialog',
+]);
+
 function Artboard03Components({
   profile,
   revision,
   standalone,
+  activeTier = 'loose',
+  onChangeTier,
 }: {
   profile: DesignFrameworkProfile;
   revision?: FrameworkRevision;
   standalone?: boolean;
+  activeTier?: GovernanceTierId;
+  onChangeTier?: (next: GovernanceTierId) => void;
 }) {
   const [cat, setCat] = useState<CompCategoryFilter>('all');
   const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
+  const [looseShowAll14, setLooseShowAll14] = useState(false);
   const rawOnly = hasRawMaterialWithoutProfile(revision);
   const rawComponents = typeof revision?.material?.components === 'string' ? revision.material.components.trim() : '';
   const specimens = profile.componentSpecimens;
-  const visible = cat === 'all' ? specimens : specimens.filter(item => item.category === cat);
+  const basePool =
+    activeTier === 'loose' && !looseShowAll14
+      ? specimens.filter(item => LOOSE_SEED_SPECIMEN_KINDS.has(item.kind))
+      : specimens;
+  const visible = cat === 'all' ? basePool : basePool.filter(item => item.category === cat);
+
+  const headingSuffix =
+    activeTier === 'strict'
+      ? `售卖级全量 UI 组件目录（6 大类 ${COMMERCIAL_COMPONENT_DEFS.length} 项）`
+      : activeTier === 'standard'
+        ? `标准核心组件规范（${specimens.length} 项参照基准）`
+        : '基础组件灵感参考（宽松模式不限制新组件）';
 
   return (
     <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'components' : undefined}>
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow03 || profile.eyebrow02}</span>
-          {!rawOnly && (
+          {!rawOnly && activeTier !== 'strict' && (
           <div className="fw2-btn-row">
             <div className="fw2-seg" role="group" aria-label="组件样张底色">
               <button type="button" aria-pressed={stageTheme === 'light'} onClick={() => setStageTheme('light')}>
@@ -3332,7 +3552,7 @@ function Artboard03Components({
             </div>
             <div className="fw2-seg" role="group" aria-label="组件分类筛选">
               <button type="button" aria-pressed={cat === 'all'} onClick={() => setCat('all')}>
-                全部 ({specimens.length})
+                全部 ({basePool.length})
               </button>
               <button type="button" aria-pressed={cat === 'action'} onClick={() => setCat('action')}>
                 动作栏
@@ -3350,9 +3570,29 @@ function Artboard03Components({
           </div>
           )}
         </div>
-        <h2 className="fw2-sheet-title">{profile.displayTitle} · 组件规范</h2>
-        <p className="fw2-sheet-lead">{profile.summary03}</p>
+        <h2 className="fw2-sheet-title">{profile.displayTitle} · {headingSuffix}</h2>
+        <p className="fw2-sheet-lead">
+          {activeTier === 'strict'
+            ? '严格模式执行商业售卖级前端 UI 组件库标准：完整列举通用动作、导航外壳、表单录入、数据展示、筛选命令、反馈浮层共 6 大类 36 项活体控件，未列举组件严禁私造。'
+            : activeTier === 'standard'
+              ? profile.summary03
+              : '宽松模式下仅精选 6 项高频种子控件展示品牌色与质感倾向，业务稿件可自由创造专属新组件形态。'}
+        </p>
       </header>
+
+      {!rawOnly && (
+        <TierScopeModeStrip
+          activeTier={activeTier}
+          onChangeTier={onChangeTier}
+          rightSlot={
+            activeTier === 'loose' ? (
+              <button type="button" className="ep-button" onClick={() => setLooseShowAll14(v => !v)}>
+                {looseShowAll14 ? '收起为 6 项种子参考' : `展开标准 ${specimens.length} 项参考`}
+              </button>
+            ) : undefined
+          }
+        />
+      )}
 
       {rawOnly ? (
         <section className="fw2-sec" aria-label="已登记组件规范全文">
@@ -3367,6 +3607,8 @@ function Artboard03Components({
         </section>
       ) : profile.disabledSections?.['03.components'] ? (
         <SectionExemptionBanner sectionKey="03.components" label="标准业务组件集" disabledSections={profile.disabledSections} />
+      ) : activeTier === 'strict' ? (
+        <CommercialUiCatalog profile={profile} stageTheme={stageTheme} onChangeStageTheme={setStageTheme} />
       ) : (
         <div className="fw2-comp-grid">
           {visible.map(spec => (
@@ -3571,18 +3813,28 @@ function StateSpecimenViewport({
   );
 }
 
+const LOOSE_CORE_STATE_KINDS = new Set(['loading', 'empty', 'load-error', 'toast-receipt']);
+
 function Artboard04UniversalStates({
   profile,
   revision,
   standalone,
+  activeTier = 'loose',
 }: {
   profile: DesignFrameworkProfile;
   revision?: FrameworkRevision;
   standalone?: boolean;
+  activeTier?: GovernanceTierId;
 }) {
   const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
+  const [looseShowAllStates, setLooseShowAllStates] = useState(false);
   const mobile = isMobileFramework(profile);
   const rawOnly = hasRawMaterialWithoutProfile(revision);
+  const visibleStates =
+    activeTier === 'loose' && !looseShowAllStates
+      ? profile.stateSpecimens.filter(s => LOOSE_CORE_STATE_KINDS.has(s.kind))
+      : profile.stateSpecimens;
+
   return (
     <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'states' : undefined}>
       <header className="fw2-sheet-hero">
@@ -3598,13 +3850,21 @@ function Artboard04UniversalStates({
                 深底实景
               </button>
             </div>
-            <span className="fw2-chip" data-ok="true">
-              {profile.stateSpecimens.length} 态全覆盖 · 零错误码裸露
-            </span>
+            {activeTier === 'loose' ? (
+              <button type="button" className="ep-button" onClick={() => setLooseShowAllStates(v => !v)}>
+                {looseShowAllStates ? '收起为 4 项基础状态' : `展开标准全部 ${profile.stateSpecimens.length} 态`}
+              </button>
+            ) : (
+              <span className="fw2-chip" data-ok="true">
+                {profile.stateSpecimens.length} 态全覆盖 · 零错误码裸露
+              </span>
+            )}
           </div>
           )}
         </div>
-        <h2 className="fw2-sheet-title">{profile.displayTitle} · 通用状态</h2>
+        <h2 className="fw2-sheet-title">
+          {profile.displayTitle} · {activeTier === 'loose' && !looseShowAllStates ? '核心反馈四态（宽松精简参考）' : '通用状态'}
+        </h2>
         <p className="fw2-sheet-lead">{profile.summary04}</p>
       </header>
 
@@ -3618,7 +3878,7 @@ function Artboard04UniversalStates({
         <SectionExemptionBanner sectionKey="04.states" label="标准十态异常恢复" disabledSections={profile.disabledSections} />
       ) : (
         <div className="fw2-states-grid">
-          {profile.stateSpecimens.map(st => (
+          {visibleStates.map(st => (
             <article key={`${profile.id}-${st.kind}`} className="fw2-state-col">
               <div className="fw2-state-caption">
                 <strong>{st.captionTitle}</strong>
@@ -3735,6 +3995,17 @@ export function FrameworkFullscreenCanvas({
   const [metaGovOpen, setMetaGovOpen] = useState(false);
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const { activeTier, setActiveTier } = useGovernanceState(workspace, command);
+  const urlTier = params.get('tier');
+  const effectiveTier: GovernanceTierId =
+    urlTier === 'strict' || urlTier === 'standard' || urlTier === 'loose' ? urlTier : activeTier;
+  const changeEffectiveTier = (nextTier: GovernanceTierId) => {
+    void setActiveTier(nextTier);
+    if (params.has('tier')) {
+      const next = new URLSearchParams(params);
+      next.set('tier', nextTier);
+      setParams(next);
+    }
+  };
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
@@ -3861,6 +4132,8 @@ export function FrameworkFullscreenCanvas({
           framework={currentFw}
           revision={currentRev}
           showAgentFirst={agentFirst}
+          activeTier={effectiveTier}
+          onChangeTier={changeEffectiveTier}
           onNavigateTab={targetTab => {
             const map: Record<string, string> = { principles: '01', tokens: '02', components: '03', states: '04' };
             const b = map[targetTab];
@@ -3882,12 +4155,19 @@ export function FrameworkFullscreenCanvas({
     {
       no: '03',
       brief: profile.artboardBriefs['03'],
-      render: () => <Artboard03Components profile={profile} revision={currentRev} />,
+      render: () => (
+        <Artboard03Components
+          profile={profile}
+          revision={currentRev}
+          activeTier={effectiveTier}
+          onChangeTier={changeEffectiveTier}
+        />
+      ),
     },
     {
       no: '04',
       brief: profile.artboardBriefs['04'],
-      render: () => <Artboard04UniversalStates profile={profile} revision={currentRev} />,
+      render: () => <Artboard04UniversalStates profile={profile} revision={currentRev} activeTier={effectiveTier} />,
     },
     ...customBoards.map(cb => ({
       no: cb.no,
@@ -4022,7 +4302,7 @@ export function FrameworkFullscreenCanvas({
             {agentFirst ? 'Agent 契约置顶' : '人 + Agent'}
           </button>
 
-          <ConstraintTriggerButton activeTier={activeTier} testId="canvas-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
+          <ConstraintTriggerButton activeTier={effectiveTier} testId="canvas-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
 
           <button type="button" className="ep-button" onClick={toggleTheme} aria-label="切换画布主题">
             {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
@@ -4105,8 +4385,8 @@ export function FrameworkFullscreenCanvas({
 
       <MetaGovernanceDialog
         open={metaGovOpen}
-        activeTier={activeTier}
-        onChangeActiveTier={setActiveTier}
+        activeTier={effectiveTier}
+        onChangeActiveTier={changeEffectiveTier}
         onClose={() => setMetaGovOpen(false)}
         feedback={feedback}
       />
@@ -5180,6 +5460,17 @@ export function DesignFrameworkView({
     createProposal,
     acceptProposal,
   } = useGovernanceState(workspace, command);
+  const urlTier = params.get('tier');
+  const effectiveTier: GovernanceTierId =
+    urlTier === 'strict' || urlTier === 'standard' || urlTier === 'loose' ? urlTier : activeTier;
+  const changeEffectiveTier = (nextTier: GovernanceTierId) => {
+    void setActiveTier(nextTier);
+    if (params.has('tier')) {
+      const next = new URLSearchParams(params);
+      next.set('tier', nextTier);
+      setParams(next);
+    }
+  };
 
   const [proposalModalOpen, setProposalModalOpen] = useState(false);
   const [propPillar, setPropPillar] = useState('00 外壳与截图');
@@ -5382,7 +5673,7 @@ export function DesignFrameworkView({
             </select>
           )}
 
-          <ConstraintTriggerButton activeTier={activeTier} testId="detail-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
+          <ConstraintTriggerButton activeTier={effectiveTier} testId="detail-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
 
           {isLatestRevision ? (
             <button
@@ -5468,9 +5759,15 @@ export function DesignFrameworkView({
                   {item.no && <span className="fw2-tab-no">{item.no} </span>}
                   <span>
                     {item.id === 'components'
-                      ? `组件 (${profile.componentSpecimens.length})`
+                      ? effectiveTier === 'strict'
+                        ? `组件全集 (${COMMERCIAL_COMPONENT_DEFS.length})`
+                        : effectiveTier === 'loose'
+                          ? '核心组件 (6)'
+                          : `组件 (${profile.componentSpecimens.length})`
                       : item.id === 'states'
-                        ? `通用状态 (${profile.stateSpecimens.length})`
+                        ? effectiveTier === 'loose'
+                          ? '核心状态 (4)'
+                          : `通用状态 (${profile.stateSpecimens.length})`
                         : item.label}
                   </span>
                 </>
@@ -5507,12 +5804,30 @@ export function DesignFrameworkView({
         ) : (
           <>
             {normalizedTab === 'overview' && (
-              <Artboard00Home profile={profile} framework={framework} revision={current} standalone onNavigateTab={onTab} />
+              <Artboard00Home
+                profile={profile}
+                framework={framework}
+                revision={current}
+                standalone
+                onNavigateTab={onTab}
+                activeTier={effectiveTier}
+                onChangeTier={changeEffectiveTier}
+              />
             )}
             {normalizedTab === 'principles' && <Artboard01Principles profile={profile} revision={current} standalone />}
             {normalizedTab === 'tokens' && <Artboard02DesignSpec profile={profile} revision={current} standalone />}
-            {normalizedTab === 'components' && <Artboard03Components profile={profile} revision={current} standalone />}
-            {normalizedTab === 'states' && <Artboard04UniversalStates profile={profile} revision={current} standalone />}
+            {normalizedTab === 'components' && (
+              <Artboard03Components
+                profile={profile}
+                revision={current}
+                standalone
+                activeTier={effectiveTier}
+                onChangeTier={changeEffectiveTier}
+              />
+            )}
+            {normalizedTab === 'states' && (
+              <Artboard04UniversalStates profile={profile} revision={current} standalone activeTier={effectiveTier} />
+            )}
             {normalizedTab === 'adoption' && (
               <GovernanceAndAdoptionView
                 framework={framework}
@@ -5523,7 +5838,7 @@ export function DesignFrameworkView({
                 onAdopt={onAdopt}
                 allFrameworks={allFrameworks}
                 bindings={bindings}
-                activeTier={activeTier}
+                activeTier={effectiveTier}
                 onSaveBinding={saveBinding}
                 onOpenProposalModal={openProposalModal}
                 onOpenMetaGov={() => setMetaGovOpen(true)}
@@ -5543,8 +5858,8 @@ export function DesignFrameworkView({
 
       <MetaGovernanceDialog
         open={metaGovOpen}
-        activeTier={activeTier}
-        onChangeActiveTier={setActiveTier}
+        activeTier={effectiveTier}
+        onChangeActiveTier={changeEffectiveTier}
         onClose={() => setMetaGovOpen(false)}
       />
 

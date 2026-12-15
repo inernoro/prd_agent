@@ -845,5 +845,44 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(mobileCanvasHtml).toContain('fw2-phone-trio');
     expect(mobileCanvasHtml).toContain('data-authentic="true"');
     expect(mobileCanvasHtml).toContain('fw2-comp-spec-drawer');
+
+    const catalogSource = await readFile(
+      path.resolve('web/src/pages/design-workspace/CommercialUiCatalog.tsx'),
+      'utf8',
+    );
+    expect(EMOJI_OR_CIRCLED_RE.test(catalogSource)).toBe(false);
+    expect(FORBIDDEN_DARK_HEX_IN_WEB_RE.test(catalogSource)).toBe(false);
+
+    // Strict tier: enumerates all 36 commercial UI components across 6 sold-UI-Kit categories (C-01..C-36)
+    const strictCanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/design?project=prd-agent&framework=FW-FIELD-MOBILE&mode=canvas&tier=strict'] },
+        createElement(FrameworkFullscreenCanvas, {}),
+      ),
+    );
+    expect(strictCanvasHtml).toContain('约束机制 · 当前【严格】');
+    expect(strictCanvasHtml).toContain('data-testid="strict-commercial-catalog"');
+    for (let i = 1; i <= 36; i += 1) {
+      const id = `C-${String(i).padStart(2, '0')}`;
+      expect(strictCanvasHtml).toContain(`data-commercial-id="${id}"`);
+    }
+
+    // Standard tier: locks color system + 14 reference-pack components + 10 universal states
+    const standardCanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/design?project=prd-agent&framework=FW-FIELD-MOBILE&mode=canvas&tier=standard'] },
+        createElement(FrameworkFullscreenCanvas, {}),
+      ),
+    );
+    expect(standardCanvasHtml).toContain('约束机制 · 当前【标准】');
+    expect(standardCanvasHtml).toContain('标准色彩体系核心令牌');
+    expect(standardCanvasHtml).toContain('标准核心组件规范（14 项参照基准）');
+    expect(standardCanvasHtml).not.toContain('data-testid="strict-commercial-catalog"');
+
+    // Loose tier: distills to essential hero + brand color DNA + 3 non-negotiable guardrails + 6 seed components
+    expect(mobileCanvasHtml).toContain('宽松模式 · 三条体验底线');
+    expect(mobileCanvasHtml).toContain('展开标准 14 项参考');
   });
 });
