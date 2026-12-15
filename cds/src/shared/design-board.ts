@@ -1660,17 +1660,46 @@ export function buildBoardZipBytes(board: DesignBoardEntry): Uint8Array {
   return out;
 }
 
-async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+const MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES = 2 * 1024 * 1024;
+const MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 8 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 120;
+
+async function inflateRawBytes(compressed: Uint8Array, maxOutputBytes = MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES): Promise<Uint8Array> {
   if (typeof DecompressionStream !== 'undefined') {
     const ds = new DecompressionStream('deflate-raw');
-    const readPromise = new Response(ds.readable).arrayBuffer();
+    const reader = ds.readable.getReader();
     const writer = ds.writable.getWriter();
     const writePromise = (async () => {
-      await writer.write(compressed as unknown as BufferSource);
-      await writer.close();
+      try {
+        await writer.write(compressed as unknown as BufferSource);
+        await writer.close();
+      } catch {
+        // Reader cancellation on oversized stream rejects pending writer; readTask surfaces the cap error
+      }
     })();
-    const [buffer] = await Promise.all([readPromise, writePromise]);
-    return new Uint8Array(buffer);
+    const readTask = (async () => {
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxOutputBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`ZIP_UNCOMPRESSED_TOO_LARGE:${total}`);
+        }
+        chunks.push(value);
+      }
+      const merged = new Uint8Array(total);
+      let pos = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, pos);
+        pos += chunk.byteLength;
+      }
+      return merged;
+    })();
+    const [output] = await Promise.all([readTask, writePromise]);
+    return output;
   }
   throw new Error('当前运行环境不支持 deflate-raw 解压');
 }
@@ -1695,13 +1724,18 @@ export async function parseBoardZipBytes(
   if (eocdOffset < 0) throw new Error('无效的 ZIP 归档文件');
 
   const entryCount = readU16LE(zipBytes, eocdOffset + 10);
+  if (entryCount > MAX_ZIP_ENTRIES) {
+    throw new Error(`ZIP_TOO_MANY_ENTRIES:${entryCount}`);
+  }
   let cdPos = readU32LE(zipBytes, eocdOffset + 16);
   const textEntries = new Map<string, string>();
+  let totalUncompressedBytes = 0;
 
   for (let idx = 0; idx < entryCount && cdPos + 46 <= zipBytes.length; idx++) {
     if (readU32LE(zipBytes, cdPos) !== 0x02014b50) break;
     const method = readU16LE(zipBytes, cdPos + 10);
     const compSize = readU32LE(zipBytes, cdPos + 20);
+    const uncompSizeHint = readU32LE(zipBytes, cdPos + 24);
     const nameLen = readU16LE(zipBytes, cdPos + 28);
     const extraLen = readU16LE(zipBytes, cdPos + 30);
     const commentLen = readU16LE(zipBytes, cdPos + 32);
@@ -1717,6 +1751,12 @@ export async function parseBoardZipBytes(
     if (localOffset + 30 > zipBytes.length) continue;
     if (readU32LE(zipBytes, localOffset) !== 0x04034b50) continue;
 
+    const remainingTotal = MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES - totalUncompressedBytes;
+    const entryBudget = Math.min(MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES, remainingTotal);
+    if (entryBudget <= 0 || uncompSizeHint > entryBudget) {
+      throw new Error(`ZIP_UNCOMPRESSED_TOO_LARGE:${uncompSizeHint}`);
+    }
+
     const lNameLen = readU16LE(zipBytes, localOffset + 26);
     const lExtraLen = readU16LE(zipBytes, localOffset + 28);
     const dataStart = localOffset + 30 + lNameLen + lExtraLen;
@@ -1726,12 +1766,16 @@ export async function parseBoardZipBytes(
     const rawSlice = zipBytes.subarray(dataStart, dataEnd);
     let plain: Uint8Array;
     if (method === 0) {
+      if (rawSlice.byteLength > entryBudget) {
+        throw new Error(`ZIP_UNCOMPRESSED_TOO_LARGE:${rawSlice.byteLength}`);
+      }
       plain = rawSlice;
     } else if (method === 8) {
-      plain = await inflateRawBytes(rawSlice);
+      plain = await inflateRawBytes(rawSlice, entryBudget);
     } else {
       continue;
     }
+    totalUncompressedBytes += plain.byteLength;
     textEntries.set(rawName, dec.decode(plain));
   }
 

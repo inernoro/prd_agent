@@ -783,8 +783,16 @@ export class DesignBoardService {
       if (zipBuf.length > 4 * 1024 * 1024) {
         rejectPlanning(413, 'board_zip_too_large', '导入的画板 ZIP 包不得超过 4 MiB');
       }
-      zipParsed = await parseBoardZipBytes(new Uint8Array(zipBuf));
-      for (const f of zipParsed.frames) {
+      try {
+        zipParsed = await parseBoardZipBytes(new Uint8Array(zipBuf));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.startsWith('ZIP_UNCOMPRESSED_TOO_LARGE:') || msg.startsWith('ZIP_TOO_MANY_ENTRIES:')) {
+          rejectPlanning(413, 'board_zip_too_large', '导入的画板 ZIP 包解压后体积或条目数超出安全上限');
+        }
+        rejectPlanning(400, 'invalid_board_zip', msg || '无法解析导入的画板 ZIP 包');
+      }
+      for (const f of zipParsed!.frames) {
         if (f.html) checkNoSecretInHtml(f.html);
       }
     }
@@ -861,9 +869,21 @@ export class DesignBoardService {
           frames,
         };
         const applied = applyJsonCanvasDocument(tempBoard, body.canvas as Partial<JsonCanvasDocument>);
-        frames = applied.frames;
-        notes = applied.notes;
-        edges = applied.edges;
+        if (applied.frames.length > MAX_BOARD_FRAMES) {
+          rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+        }
+        const prevFramesById = new Map(frames.map(f => [f.id, f]));
+        frames = applied.frames.map((item, idx) => sanitizeFrame(item, idx, prevFramesById.get(item.id)));
+        if (applied.notes) {
+          if (applied.notes.length > MAX_BOARD_NOTES) {
+            rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+          }
+          const prevNotesById = new Map((notes ?? []).map(n => [n.id, n]));
+          notes = applied.notes.map((n, idx) => sanitizeNote(n, idx, prevNotesById.get(n.id)));
+        } else {
+          notes = undefined;
+        }
+        edges = sanitizeEdges(applied.edges);
         if (applied.winnerFrameId) importedWinnerId = applied.winnerFrameId;
       }
       if (body.arrangeLayout === true) {
@@ -1002,9 +1022,21 @@ export class DesignBoardService {
           { ...current, frames, notes, edges },
           body.canvas as Partial<JsonCanvasDocument>,
         );
-        frames = applied.frames;
-        notes = applied.notes;
-        edges = applied.edges;
+        if (applied.frames.length > MAX_BOARD_FRAMES) {
+          rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+        }
+        const prevFramesById = new Map(frames.map(f => [f.id, f]));
+        frames = applied.frames.map((item, idx) => sanitizeFrame(item, idx, prevFramesById.get(item.id)));
+        if (applied.notes) {
+          if (applied.notes.length > MAX_BOARD_NOTES) {
+            rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+          }
+          const prevNotesById = new Map((notes ?? []).map(n => [n.id, n]));
+          notes = applied.notes.map((n, idx) => sanitizeNote(n, idx, prevNotesById.get(n.id)));
+        } else {
+          notes = undefined;
+        }
+        edges = sanitizeEdges(applied.edges);
         if (applied.winnerFrameId) winnerFrameId = applied.winnerFrameId;
       }
 
@@ -1062,8 +1094,16 @@ export class DesignBoardService {
       if (zipBuf.length > 4 * 1024 * 1024) {
         rejectPlanning(413, 'board_zip_too_large', '导入的画板 ZIP 包不得超过 4 MiB');
       }
-      zipParsed = await parseBoardZipBytes(new Uint8Array(zipBuf));
-      for (const f of zipParsed.frames) {
+      try {
+        zipParsed = await parseBoardZipBytes(new Uint8Array(zipBuf));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.startsWith('ZIP_UNCOMPRESSED_TOO_LARGE:') || msg.startsWith('ZIP_TOO_MANY_ENTRIES:')) {
+          rejectPlanning(413, 'board_zip_too_large', '导入的画板 ZIP 包解压后体积或条目数超出安全上限');
+        }
+        rejectPlanning(400, 'invalid_board_zip', msg || '无法解析导入的画板 ZIP 包');
+      }
+      for (const f of zipParsed!.frames) {
         if (f.html) checkNoSecretInHtml(f.html);
       }
     }
@@ -1093,7 +1133,7 @@ export class DesignBoardService {
         let lastFrameId = nextFrames.at(-1)?.id;
         for (const incoming of parsedBundle.frames) {
           const hitIndex = nextFrames.findIndex(
-            f => f.id === incoming.id || f.code.toLowerCase() === incoming.code.toLowerCase(),
+            f => f.id === incoming.id || (!incoming.id && f.code.toLowerCase() === incoming.code.toLowerCase()),
           );
           if (hitIndex >= 0) {
             nextFrames[hitIndex] = sanitizeFrame(
@@ -1106,9 +1146,17 @@ export class DesignBoardService {
             if (nextFrames.length >= MAX_BOARD_FRAMES) {
               rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
             }
+            let uniqueCode = incoming.code;
+            if (nextFrames.some(f => f.code.toLowerCase() === uniqueCode.toLowerCase())) {
+              let n = 2;
+              while (nextFrames.some(f => f.code.toLowerCase() === `${incoming.code}-${n}`.toLowerCase())) {
+                n += 1;
+              }
+              uniqueCode = `${incoming.code}-${n}`.slice(0, 32);
+            }
             const maxX = nextFrames.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
             const positioned = sanitizeFrame(
-              { ...incoming, x: nextFrames.length ? maxX + 24 : 32, y: nextFrames[0]?.y ?? 24 },
+              { ...incoming, code: uniqueCode, x: nextFrames.length ? maxX + 24 : 32, y: nextFrames[0]?.y ?? 24 },
               nextFrames.length,
             );
             nextFrames.push(positioned);

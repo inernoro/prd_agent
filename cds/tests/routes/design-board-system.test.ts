@@ -1190,5 +1190,84 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expiresInHours: 24,
     });
     expect(afterExpiry.token).toMatch(/^[a-f0-9]{32}$/);
+
+    // 8. Round-4 regressions: canvas import enforces secret & limit validation, bundle upsert preserves matching frame codes with distinct IDs, and oversized >2MiB deflated ZIP entry is rejected with 413
+    await expect(
+      expiryService.update(projectId, writerActor, expiryBoard.board.id, {
+        canvas: {
+          nodes: [
+            {
+              id: 'secret-note',
+              type: 'text',
+              text: '泄露密钥 AI_ACCESS_KEY=secret_leak_value_123456',
+              x: 0,
+              y: 0,
+              width: 300,
+              height: 120,
+            },
+          ],
+          edges: [],
+        },
+      }),
+    ).rejects.toMatchObject({ status: 422, code: 'board_secret_rejected' });
+
+    const targetDefaultBoard = await expiryService.create(projectId, writerActor, {
+      title: '目标默认画板',
+      frames: [{ id: 'brd-target-a', code: '方案 A', title: '既有甲方案', html: '<main>EXISTING_TARGET_A</main>' }],
+    });
+    const otherDefaultBoard = await expiryService.create(projectId, writerActor, {
+      title: '外部导入画板',
+      frames: [{ id: 'brd-other-a', code: '方案 A', title: '外部甲方案', html: '<main>IMPORTED_OTHER_A</main>' }],
+    });
+    const otherDcHtml = toPortableDcHtml(otherDefaultBoard.board);
+    const mergedBundle = await expiryService.upsertFrame(projectId, writerActor, targetDefaultBoard.board.id, {
+      dcHtml: otherDcHtml,
+    });
+    expect(mergedBundle.board.frames).toHaveLength(2);
+    expect(mergedBundle.board.frames[0].html).toContain('EXISTING_TARGET_A');
+    expect(mergedBundle.board.frames[1].code).toBe('方案 A-2');
+    expect(mergedBundle.board.frames[1].html).toContain('IMPORTED_OTHER_A');
+
+    // Oversized >2MiB uncompressed deflate entry inside tiny compressed ZIP rejected with 413
+    const bombRaw = Buffer.alloc(2.5 * 1024 * 1024, 0x41);
+    const bombComp = deflateRawSync(bombRaw);
+    expect(bombComp.length).toBeLessThan(16 * 1024);
+    const bombName = Buffer.from('frames/bomb.html', 'utf8');
+    const bombCrc = crc32(bombRaw);
+    const bombLocal = Buffer.alloc(30 + bombName.length);
+    bombLocal.writeUInt32LE(0x04034b50, 0);
+    bombLocal.writeUInt16LE(20, 4);
+    bombLocal.writeUInt16LE(0x0800, 6);
+    bombLocal.writeUInt16LE(8, 8);
+    bombLocal.writeUInt32LE(bombCrc, 14);
+    bombLocal.writeUInt32LE(bombComp.length, 18);
+    bombLocal.writeUInt32LE(0, 22); // Spoofed 0 header hint to test streaming byte counter enforcement
+    bombLocal.writeUInt16LE(bombName.length, 26);
+    bombName.copy(bombLocal, 30);
+    const bombCentral = Buffer.alloc(46 + bombName.length);
+    bombCentral.writeUInt32LE(0x02014b50, 0);
+    bombCentral.writeUInt16LE(20, 4);
+    bombCentral.writeUInt16LE(20, 6);
+    bombCentral.writeUInt16LE(0x0800, 8);
+    bombCentral.writeUInt16LE(8, 10);
+    bombCentral.writeUInt32LE(bombCrc, 16);
+    bombCentral.writeUInt32LE(bombComp.length, 20);
+    bombCentral.writeUInt32LE(0, 24); // Spoofed 0 central directory hint
+    bombCentral.writeUInt16LE(bombName.length, 28);
+    bombCentral.writeUInt32LE(0, 42);
+    bombName.copy(bombCentral, 46);
+    const bombEocd = Buffer.alloc(22);
+    bombEocd.writeUInt32LE(0x06054b50, 0);
+    bombEocd.writeUInt16LE(1, 8);
+    bombEocd.writeUInt16LE(1, 10);
+    bombEocd.writeUInt32LE(bombCentral.length, 12);
+    bombEocd.writeUInt32LE(bombLocal.length + bombComp.length, 16);
+    const bombZip = Buffer.concat([bombLocal, bombComp, bombCentral, bombEocd]);
+    await expect(
+      expiryService.create(projectId, writerActor, {
+        title: '压缩炸弹拦截校验',
+        zipBase64: bombZip.toString('base64'),
+      }),
+    ).rejects.toMatchObject({ status: 413, code: 'board_zip_too_large' });
   }, 30_000);
 });

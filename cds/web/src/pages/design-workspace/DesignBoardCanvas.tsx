@@ -1003,37 +1003,119 @@ export function DesignBoardCanvas({
     let addedCount = 0;
     let firstNewFrameId: string | undefined;
 
+    const appendImportedBundle = (
+      currentBoard: DesignBoardEntry,
+      parsedBundle: Awaited<ReturnType<typeof parseBoardZipBytes>>,
+    ): { nextBoard: DesignBoardEntry; added: number; firstFrameId?: string } => {
+      if (!parsedBundle.frames.length) {
+        return { nextBoard: currentBoard, added: 0 };
+      }
+      const usedNodeIds = new Set<string>([
+        ...currentBoard.frames.map(f => f.id),
+        ...(currentBoard.notes ?? []).map(n => n.id),
+      ]);
+      const usedCodes = new Set<string>(currentBoard.frames.map(f => f.code.toLowerCase()));
+      const usedEdgeIds = new Set<string>((currentBoard.edges ?? []).map(e => e.id));
+      const idMap = new Map<string, string>();
+      const stamp = Date.now().toString(36);
+
+      const allocId = (rawId: string, prefix: string) => {
+        let candidate = rawId || `${prefix}-${stamp}`;
+        let seq = 2;
+        while (usedNodeIds.has(candidate)) {
+          candidate = `${rawId || prefix}-${stamp}-${seq}`;
+          seq += 1;
+        }
+        usedNodeIds.add(candidate);
+        if (rawId) idMap.set(rawId, candidate);
+        return candidate;
+      };
+
+      let maxX = Math.max(...currentBoard.frames.map(f => f.x + f.width), 12);
+      const baseY = currentBoard.frames[0]?.y ?? 28;
+      const startXOffset = currentBoard.frames.length > 0 ? maxX + 28 - (parsedBundle.frames[0]?.x ?? 0) : 0;
+
+      const relocatedFrames = parsedBundle.frames.map(frame => {
+        const nextId = allocId(frame.id, 'frame');
+        let nextCode = frame.code;
+        if (usedCodes.has(nextCode.toLowerCase())) {
+          let seq = 2;
+          while (usedCodes.has(`${frame.code}-${seq}`.toLowerCase())) {
+            seq += 1;
+          }
+          nextCode = `${frame.code}-${seq}`;
+        }
+        usedCodes.add(nextCode.toLowerCase());
+        const placedX = parsedBundle.isDcHtml
+          ? Math.round(frame.x + startXOffset)
+          : (() => {
+              const x = maxX + 28;
+              maxX = Math.max(maxX, x + frame.width);
+              return x;
+            })();
+        if (parsedBundle.isDcHtml) {
+          maxX = Math.max(maxX, placedX + frame.width);
+        }
+        return {
+          ...frame,
+          id: nextId,
+          code: nextCode,
+          x: placedX,
+          y: parsedBundle.isDcHtml ? frame.y : baseY,
+        };
+      });
+
+      const relocatedNotes = parsedBundle.notes?.map(note => {
+        const nextNoteId = allocId(note.id, 'note');
+        const mappedFrameId = note.linkedFrameId ? idMap.get(note.linkedFrameId) ?? note.linkedFrameId : undefined;
+        return {
+          ...note,
+          id: nextNoteId,
+          ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+          x: parsedBundle.isDcHtml ? Math.round(note.x + startXOffset) : note.x,
+        };
+      });
+
+      const relocatedEdges = parsedBundle.edges?.map((edge, idx) => {
+        let nextEdgeId = edge.id || `edge-${stamp}-${idx + 1}`;
+        let seq = 2;
+        while (usedEdgeIds.has(nextEdgeId)) {
+          nextEdgeId = `${edge.id || 'edge'}-${stamp}-${seq}`;
+          seq += 1;
+        }
+        usedEdgeIds.add(nextEdgeId);
+        return {
+          ...edge,
+          id: nextEdgeId,
+          fromNode: idMap.get(edge.fromNode) ?? edge.fromNode,
+          toNode: idMap.get(edge.toNode) ?? edge.toNode,
+        };
+      });
+
+      return {
+        nextBoard: {
+          ...currentBoard,
+          frames: [...currentBoard.frames, ...relocatedFrames],
+          ...(relocatedNotes?.length ? { notes: [...(currentBoard.notes ?? []), ...relocatedNotes] } : {}),
+          ...(relocatedEdges?.length ? { edges: [...(currentBoard.edges ?? []), ...relocatedEdges] } : {}),
+        },
+        added: relocatedFrames.length,
+        firstFrameId: relocatedFrames[0]?.id,
+      };
+    };
+
     for (const file of files) {
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.zip')) {
         try {
           const zipBytes = new Uint8Array(await file.arrayBuffer());
           const parsedZip = await parseBoardZipBytes(zipBytes, file.name, workingBoard.frames.length);
-          if (parsedZip.frames.length) {
-            let maxX = Math.max(...workingBoard.frames.map(f => f.x + f.width), 12);
-            const relocated = parsedZip.frames.map((frame, idx) => {
-              const placedX = idx > 0 && parsedZip.isDcHtml ? frame.x : maxX + 28;
-              maxX = Math.max(maxX, placedX + frame.width);
-              return {
-                ...frame,
-                id: workingBoard.frames.some(existing => existing.id === frame.id)
-                  ? `${frame.id}-${Date.now().toString(36)}`
-                  : frame.id,
-              };
-            });
-            if (!firstNewFrameId && relocated[0]) firstNewFrameId = relocated[0].id;
-            workingBoard = {
-              ...workingBoard,
-              frames: [...workingBoard.frames, ...relocated],
-              ...(parsedZip.notes?.length
-                ? { notes: [...(workingBoard.notes ?? []), ...parsedZip.notes] }
-                : {}),
-              ...(parsedZip.edges?.length
-                ? { edges: [...(workingBoard.edges ?? []), ...parsedZip.edges] }
-                : {}),
-            };
-            addedCount += relocated.length;
-            announce(`已无损解压并导入标准 ZIP 画板包 ${file.name}（${relocated.length} 张画框）`);
+          const appended = appendImportedBundle(workingBoard, parsedZip);
+          if (appended.added > 0) {
+            workingBoard = appended.nextBoard;
+            if (!firstNewFrameId && appended.firstFrameId) firstNewFrameId = appended.firstFrameId;
+            addedCount += appended.added;
+            announce(`已无损解压并导入标准 ZIP 画板包 ${file.name}（${appended.added} 张画框）`);
           }
         } catch {
           announce(`ZIP 包 ${file.name} 解析失败，请核对是否包含有效 HTML 或 board.canvas`);
@@ -1055,33 +1137,11 @@ export function DesignBoardCanvas({
         }
       }
       const parsedBoard = parsePortableDcHtml(content, file.name, workingBoard.frames.length);
-      if (parsedBoard.frames.length) {
-        let maxX = Math.max(...workingBoard.frames.map(f => f.x + f.width), 12);
-        const baseY = workingBoard.frames[0]?.y ?? 28;
-        const relocated = parsedBoard.frames.map((frame, index) => {
-          const placedX = parsedBoard.isDcHtml && index > 0 ? frame.x : maxX + 28;
-          maxX = Math.max(maxX, placedX + frame.width);
-          return {
-            ...frame,
-            id: workingBoard.frames.some(existing => existing.id === frame.id)
-              ? `${frame.id}-${Date.now().toString(36)}`
-              : frame.id,
-            x: placedX,
-            y: parsedBoard.isDcHtml ? frame.y : baseY,
-          };
-        });
-        if (!firstNewFrameId && relocated[0]) firstNewFrameId = relocated[0].id;
-        workingBoard = {
-          ...workingBoard,
-          frames: [...workingBoard.frames, ...relocated],
-          ...(parsedBoard.notes?.length
-            ? { notes: [...(workingBoard.notes ?? []), ...parsedBoard.notes] }
-            : {}),
-          ...(parsedBoard.edges?.length
-            ? { edges: [...(workingBoard.edges ?? []), ...parsedBoard.edges] }
-            : {}),
-        };
-        addedCount += relocated.length;
+      const appended = appendImportedBundle(workingBoard, parsedBoard);
+      if (appended.added > 0) {
+        workingBoard = appended.nextBoard;
+        if (!firstNewFrameId && appended.firstFrameId) firstNewFrameId = appended.firstFrameId;
+        addedCount += appended.added;
       }
     }
 
@@ -1360,8 +1420,11 @@ export function DesignBoardCanvas({
           );
           return;
         }
-      } catch {
-        /* fallback to optimistic local state below */
+        announce('画框决策未生效，请检查登录状态或权限后重试');
+        return;
+      } catch (err) {
+        announce(err instanceof Error ? err.message : '画框决策请求失败，请稍后重试');
+        return;
       }
     }
 
