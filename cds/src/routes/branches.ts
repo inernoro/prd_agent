@@ -201,6 +201,7 @@ import { computeCdsInstanceId } from '../services/orphan-container-reaper.js';
 import { fetchCdsPrebuilt, ownedPrebuiltWebContainer } from '../services/cds-prebuilt-runtime.js';
 import { preparePrebuiltImageClaim, verifyPrebuiltWorkflowRun } from '../services/prebuilt-image-claim.js';
 import { ProxyService } from '../services/proxy.js';
+import { saveBranchStop } from '../services/docker-lifecycle-state.js';
 import { archiveBranchContainerLogs } from '../services/container-log-archiver.js';
 import { normalizeLogText, type ServerEventLogSink } from '../services/server-event-log-store.js';
 import {
@@ -16849,7 +16850,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             svc.status = 'stopping';
           }
         }
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: entry.id }]);
         const upstreamUrl = `http://${remoteExecutor.host}:${remoteExecutor.port}/exec/stop`;
         const upstream = await fetch(upstreamUrl, {
           method: 'POST',
@@ -16892,7 +16893,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           actor: resolveActorForActivity(req),
           note: entry.lastStopReason,
         });
-        stateService.save();
+        saveBranchStop(stateService, entry, 'remote-stop');
         await stateService.flush();
         assertBranchOperationCurrent(branchOperationLease, 'remote-stop-confirmation');
         res.json({ message: `已请求执行器 ${remoteExecutor.id} 停止所有服务` });
@@ -16916,7 +16917,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           svc.status = 'stopping';
         }
       }
-      stateService.save();
+      stateService.save([{ kind: 'branches', id: entry.id }]);
 
       const failedServices: string[] = [];
       // Actually stop containers
@@ -17018,7 +17019,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (failedServices.length > 0) {
         branchOperationFinalStatus = 'failed';
         entry.status = 'error';
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]);
         await stateService.flush();
         assertBranchOperationCurrent(branchOperationLease, 'failed-stop-confirmation');
         res.status(503).json({ error: '部分服务停止结果未确认，请查看服务状态并重试', failedServices });
@@ -17039,7 +17040,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         actor: resolveActorForActivity(req),
         note: stopAttribution.reason,
       });
-      stateService.save();
+      saveBranchStop(stateService, entry, 'local-stop');
       await stateService.flush();
       assertBranchOperationCurrent(branchOperationLease, 'local-stop-confirmation');
       res.json({ message: '所有服务已停止' });
