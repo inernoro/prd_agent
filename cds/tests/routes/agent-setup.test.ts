@@ -338,13 +338,23 @@ describe('Agent public bootstrap through the real auth gate', () => {
   it.each(['projects', 'project-onboarding', 'service-integration'])('先核对启动依赖再声明和验证预览服务 %s', async mission => {
     const query = `target=existing&project=proj-a&mission=${mission}`;
     const manifest = await (await fetch(`${origin}/api/agent/setup.json?${query}`)).json();
-    expect(manifest.minCliVersion).toBe('0.26.46');
+    expect(manifest.minCliVersion).toBe(mission === 'service-integration' ? '0.27.0' : '0.26.46');
     expect(manifest.skills).toEqual(expect.arrayContaining(['cds-project-scan', 'cds-deploy-pipeline', 'preview-url']));
     const task = await (await fetch(`${origin}/api/agent/setup.md?${query}&stage=task`)).text();
     expect(task).toMatch(/scan --signals-only[\s\S]*启动源码和已有 Compose[\s\S]*Apollo → Redis[\s\S]*声明依赖[\s\S]*固定提交验收/);
     expect(task).toContain('同项目信任边界');
     expect(task).toContain('分支覆盖');
     expect(task).toContain('禁止自动改动生产配置');
+  });
+
+  it.each(['system-observability','maintenance','service-integration'])('把当前权限、原请求跟踪和失联恢复直接交给 Agent %s', async mission => {
+    const target=mission==='service-integration'?'existing&project=proj-a':'system';
+    const query='target='+target+'&mission='+mission;
+    const manifest=await (await fetch(origin+'/api/agent/setup.json?'+query)).json();
+    expect(manifest.minCliVersion).toBe('0.27.0');
+    const task=await (await fetch(origin+'/api/agent/setup.md?'+query+'&stage=task')).text();
+    expect(task).toMatch(/operator capabilities.*operator request.*operator wait.*operator mine.*nextAction.*completed/);
+    if (mission==='service-integration') expect(task).toContain('db wait');
   });
 
   it('新项目默认安装具备脱敏扫描能力的技能，普通系统任务保持原版本下限', async () => {
