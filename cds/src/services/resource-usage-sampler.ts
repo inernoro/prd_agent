@@ -68,7 +68,7 @@ interface StatsProvider {
 
 const DEFAULT_INTERVAL_MS = Math.max(
   15_000,
-  Number.parseInt(process.env.CDS_RESOURCE_SAMPLE_INTERVAL_MS || '', 10) || 45_000,
+  Number.parseInt(process.env.CDS_RESOURCE_SAMPLE_INTERVAL_MS || '', 10) || 30_000,
 );
 
 let latest: ResourceUsageSnapshot | null = null;
