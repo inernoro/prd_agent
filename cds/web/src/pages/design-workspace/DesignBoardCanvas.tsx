@@ -1394,8 +1394,8 @@ export function DesignBoardCanvas({
       deviceHint: summarizeBoardDeviceHint(nextFrames),
       winnerFrameId: activeBoard.winnerFrameId === frameId ? undefined : activeBoard.winnerFrameId,
       frames: nextFrames,
-      notes: nextNotes?.length ? nextNotes : undefined,
-      edges: nextEdges?.length ? nextEdges : undefined,
+      notes: nextNotes ?? [],
+      edges: nextEdges ?? [],
     });
     setSelectedFrameId(nextFrames[0]?.id ?? '');
     setEditingFrame(null);
@@ -1571,12 +1571,19 @@ export function DesignBoardCanvas({
     setCreatingShare(true);
     try {
       if (onCreateShare && !isOfflineSandboxHost()) {
-        const created = await onCreateShare(shareHours, shareLabel);
-        if (created?.sharePath) {
-          const fullUrl = `${shareOrigin}${created.sharePath}`;
-          setLatestShareUrl(fullUrl);
-          void copyToClipboard(fullUrl);
-          announce(`已签发免登录只读分享链接并复制：${fullUrl}`);
+        try {
+          const created = await onCreateShare(shareHours, shareLabel);
+          if (created?.sharePath) {
+            const fullUrl = `${shareOrigin}${created.sharePath}`;
+            setLatestShareUrl(fullUrl);
+            void copyToClipboard(fullUrl);
+            announce(`已签发免登录只读分享链接并复制：${fullUrl}`);
+            return;
+          }
+          announce('签发免登录只读分享链接未返回有效地址，请重试');
+          return;
+        } catch (err) {
+          announce(err instanceof Error ? err.message : '签发免登录分享链接失败，请稍后重试');
           return;
         }
       }
@@ -1611,9 +1618,13 @@ export function DesignBoardCanvas({
 
   const handleRevokePublicShare = async (shareId: string) => {
     if (onRevokeShare && !isOfflineSandboxHost()) {
-      await onRevokeShare(shareId);
-      if (latestShareUrl) setLatestShareUrl('');
-      announce(`已吊销免登录分享链接 ${shareId}，外部访问即刻失效`);
+      try {
+        await onRevokeShare(shareId);
+        if (latestShareUrl) setLatestShareUrl('');
+        announce(`已吊销免登录分享链接 ${shareId}，外部访问即刻失效`);
+      } catch (err) {
+        announce(err instanceof Error ? err.message : '吊销分享链接失败，请稍后重试');
+      }
       return;
     }
     const now = new Date().toISOString();

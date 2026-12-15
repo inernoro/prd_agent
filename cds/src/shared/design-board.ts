@@ -359,7 +359,10 @@ export function applyJsonCanvasDocument(
     const node = rawNode as JsonCanvasFileNode;
     const rawId = typeof node.id === 'string' && node.id.trim() ? node.id.trim() : `frame-${idx + 1}`;
     const rawFile = typeof node.file === 'string' ? node.file.trim() : '';
-    const existing = byId.get(rawId) ?? (rawFile ? byFile.get(rawFile) : undefined);
+    const existing =
+      byId.get(rawId) ??
+      byId.get(rawId.replace(/[^a-zA-Z0-9_-]/g, '-')) ??
+      (rawFile ? byFile.get(rawFile) : undefined);
     const code =
       (typeof node.x_cds?.code === 'string' && node.x_cds.code.trim()) ||
       existing?.code ||

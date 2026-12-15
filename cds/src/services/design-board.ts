@@ -607,6 +607,91 @@ function buildBriefPromotionInput(
   };
 }
 
+function allocateUniqueFrameCode(rawCode: string, existingFrames: readonly DesignBoardFrame[]): string {
+  const trimmed = rawCode.trim().slice(0, 32) || '1a';
+  if (!existingFrames.some(f => f.code.toLowerCase() === trimmed.toLowerCase())) {
+    return trimmed;
+  }
+  let n = 2;
+  while (true) {
+    const suffix = `-${n}`;
+    const candidate = `${trimmed.slice(0, Math.max(1, 32 - suffix.length))}${suffix}`;
+    if (!existingFrames.some(f => f.code.toLowerCase() === candidate.toLowerCase())) {
+      return candidate;
+    }
+    n += 1;
+  }
+}
+
+function sanitizeAppliedCanvasResult(
+  applied: ReturnType<typeof applyJsonCanvasDocument>,
+  prevFrames: readonly DesignBoardFrame[],
+  prevNotes: readonly DesignBoardNote[] | undefined,
+): {
+  frames: DesignBoardFrame[];
+  notes?: DesignBoardNote[];
+  edges?: DesignBoardEdge[];
+  winnerFrameId?: string;
+} {
+  if (applied.frames.length > MAX_BOARD_FRAMES) {
+    rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+  }
+  const idMap = new Map<string, string>();
+  const usedNodeIds = new Set<string>();
+  const prevFramesById = new Map(prevFrames.map(f => [f.id, f]));
+  const frames = applied.frames.map((item, idx) => {
+    const sanitized = sanitizeFrame(item, idx, prevFramesById.get(item.id));
+    let finalId = sanitized.id;
+    let seq = 2;
+    while (usedNodeIds.has(finalId)) {
+      const suffix = `-${seq}`;
+      finalId = `${sanitized.id.slice(0, Math.max(1, 48 - suffix.length))}${suffix}`;
+      seq += 1;
+    }
+    usedNodeIds.add(finalId);
+    if (item.id) idMap.set(item.id, finalId);
+    return finalId === sanitized.id ? sanitized : { ...sanitized, id: finalId };
+  });
+
+  const resolveMappedId = (rawRef: string) =>
+    idMap.get(rawRef) ?? idMap.get(rawRef.replace(/[^a-zA-Z0-9_-]/g, '-')) ?? rawRef;
+
+  let notes: DesignBoardNote[] | undefined;
+  if (applied.notes) {
+    if (applied.notes.length > MAX_BOARD_NOTES) {
+      rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+    }
+    const prevNotesById = new Map((prevNotes ?? []).map(n => [n.id, n]));
+    notes = applied.notes.map((n, idx) => {
+      const sanitized = sanitizeNote(n, idx, prevNotesById.get(n.id));
+      let finalId = sanitized.id;
+      let seq = 2;
+      while (usedNodeIds.has(finalId)) {
+        const suffix = `-${seq}`;
+        finalId = `${sanitized.id.slice(0, Math.max(1, 48 - suffix.length))}${suffix}`;
+        seq += 1;
+      }
+      usedNodeIds.add(finalId);
+      if (n.id) idMap.set(n.id, finalId);
+      const mappedFrameId = sanitized.linkedFrameId ? resolveMappedId(sanitized.linkedFrameId) : undefined;
+      return {
+        ...sanitized,
+        id: finalId,
+        ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+      };
+    });
+  }
+
+  const remappedRawEdges = applied.edges?.map(e => ({
+    ...e,
+    fromNode: resolveMappedId(e.fromNode),
+    toNode: resolveMappedId(e.toNode),
+  }));
+  const edges = sanitizeEdges(remappedRawEdges);
+  const winnerFrameId = applied.winnerFrameId ? resolveMappedId(applied.winnerFrameId) : undefined;
+  return { frames, notes, edges, winnerFrameId };
+}
+
 export class DesignBoardService {
   private readonly cache = new Map<string, BoardProjectState>();
   private readonly ephemeralShareSecret = randomBytes(32);
@@ -869,22 +954,11 @@ export class DesignBoardService {
           frames,
         };
         const applied = applyJsonCanvasDocument(tempBoard, body.canvas as Partial<JsonCanvasDocument>);
-        if (applied.frames.length > MAX_BOARD_FRAMES) {
-          rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
-        }
-        const prevFramesById = new Map(frames.map(f => [f.id, f]));
-        frames = applied.frames.map((item, idx) => sanitizeFrame(item, idx, prevFramesById.get(item.id)));
-        if (applied.notes) {
-          if (applied.notes.length > MAX_BOARD_NOTES) {
-            rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
-          }
-          const prevNotesById = new Map((notes ?? []).map(n => [n.id, n]));
-          notes = applied.notes.map((n, idx) => sanitizeNote(n, idx, prevNotesById.get(n.id)));
-        } else {
-          notes = undefined;
-        }
-        edges = sanitizeEdges(applied.edges);
-        if (applied.winnerFrameId) importedWinnerId = applied.winnerFrameId;
+        const cleanCanvas = sanitizeAppliedCanvasResult(applied, frames, notes);
+        frames = cleanCanvas.frames;
+        notes = cleanCanvas.notes;
+        edges = cleanCanvas.edges;
+        if (cleanCanvas.winnerFrameId) importedWinnerId = cleanCanvas.winnerFrameId;
       }
       if (body.arrangeLayout === true) {
         const hasLinked = Boolean(notes?.some(n => n.linkedFrameId));
@@ -1022,22 +1096,11 @@ export class DesignBoardService {
           { ...current, frames, notes, edges },
           body.canvas as Partial<JsonCanvasDocument>,
         );
-        if (applied.frames.length > MAX_BOARD_FRAMES) {
-          rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
-        }
-        const prevFramesById = new Map(frames.map(f => [f.id, f]));
-        frames = applied.frames.map((item, idx) => sanitizeFrame(item, idx, prevFramesById.get(item.id)));
-        if (applied.notes) {
-          if (applied.notes.length > MAX_BOARD_NOTES) {
-            rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
-          }
-          const prevNotesById = new Map((notes ?? []).map(n => [n.id, n]));
-          notes = applied.notes.map((n, idx) => sanitizeNote(n, idx, prevNotesById.get(n.id)));
-        } else {
-          notes = undefined;
-        }
-        edges = sanitizeEdges(applied.edges);
-        if (applied.winnerFrameId) winnerFrameId = applied.winnerFrameId;
+        const cleanCanvas = sanitizeAppliedCanvasResult(applied, frames, notes);
+        frames = cleanCanvas.frames;
+        notes = cleanCanvas.notes;
+        edges = cleanCanvas.edges;
+        if (cleanCanvas.winnerFrameId) winnerFrameId = cleanCanvas.winnerFrameId;
       }
 
       if (winnerFrameId && !frames.some(f => f.id === winnerFrameId)) {
@@ -1131,47 +1194,81 @@ export class DesignBoardService {
 
       if (parsedBundle) {
         let lastFrameId = nextFrames.at(-1)?.id;
-        for (const incoming of parsedBundle.frames) {
-          const hitIndex = nextFrames.findIndex(
-            f => f.id === incoming.id || (!incoming.id && f.code.toLowerCase() === incoming.code.toLowerCase()),
-          );
-          if (hitIndex >= 0) {
-            nextFrames[hitIndex] = sanitizeFrame(
-              { ...nextFrames[hitIndex], ...incoming },
-              hitIndex,
-              nextFrames[hitIndex],
-            );
-            lastFrameId = nextFrames[hitIndex].id;
-          } else {
-            if (nextFrames.length >= MAX_BOARD_FRAMES) {
-              rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
-            }
-            let uniqueCode = incoming.code;
-            if (nextFrames.some(f => f.code.toLowerCase() === uniqueCode.toLowerCase())) {
-              let n = 2;
-              while (nextFrames.some(f => f.code.toLowerCase() === `${incoming.code}-${n}`.toLowerCase())) {
-                n += 1;
-              }
-              uniqueCode = `${incoming.code}-${n}`.slice(0, 32);
-            }
-            const maxX = nextFrames.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
-            const positioned = sanitizeFrame(
-              { ...incoming, code: uniqueCode, x: nextFrames.length ? maxX + 24 : 32, y: nextFrames[0]?.y ?? 24 },
-              nextFrames.length,
-            );
-            nextFrames.push(positioned);
-            lastFrameId = positioned.id;
+        const usedNodeIds = new Set<string>([...nextFrames.map(f => f.id), ...nextNotes.map(n => n.id)]);
+        const bundleIdMap = new Map<string, string>();
+        const allocateUniqueNodeId = (preferred: string, fallbackPrefix: string) => {
+          const base = preferred.replace(/[^A-Za-z0-9_-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || fallbackPrefix;
+          if (!usedNodeIds.has(base)) {
+            usedNodeIds.add(base);
+            return base;
           }
+          let n = 2;
+          while (true) {
+            const suffix = `-${n}`;
+            const candidate = `${base.slice(0, Math.max(1, 48 - suffix.length))}${suffix}`;
+            if (!usedNodeIds.has(candidate)) {
+              usedNodeIds.add(candidate);
+              return candidate;
+            }
+            n += 1;
+          }
+        };
+
+        for (const incoming of parsedBundle.frames) {
+          if (nextFrames.length >= MAX_BOARD_FRAMES) {
+            rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+          }
+          const uniqueId = allocateUniqueNodeId(incoming.id || `frame-${nextFrames.length + 1}`, `frame-${nextFrames.length + 1}`);
+          if (incoming.id) bundleIdMap.set(incoming.id, uniqueId);
+          const uniqueCode = allocateUniqueFrameCode(incoming.code, nextFrames);
+          const maxX = nextFrames.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
+          const positioned = sanitizeFrame(
+            { ...incoming, id: uniqueId, code: uniqueCode, x: nextFrames.length ? maxX + 24 : 32, y: nextFrames[0]?.y ?? 24 },
+            nextFrames.length,
+          );
+          nextFrames.push(positioned);
+          lastFrameId = positioned.id;
         }
         if (parsedBundle.notes?.length) {
           for (const incomingNote of parsedBundle.notes) {
-            const idx = nextNotes.findIndex(n => n.id === incomingNote.id);
-            if (idx >= 0) nextNotes[idx] = sanitizeNote(incomingNote, idx, nextNotes[idx]);
-            else if (nextNotes.length < MAX_BOARD_NOTES) nextNotes.push(sanitizeNote(incomingNote, nextNotes.length));
+            if (nextNotes.length >= MAX_BOARD_NOTES) break;
+            const uniqueNoteId = allocateUniqueNodeId(incomingNote.id || `note-${nextNotes.length + 1}`, `note-${nextNotes.length + 1}`);
+            if (incomingNote.id) bundleIdMap.set(incomingNote.id, uniqueNoteId);
+            const mappedFrameId = incomingNote.linkedFrameId
+              ? (bundleIdMap.get(incomingNote.linkedFrameId) ?? incomingNote.linkedFrameId)
+              : undefined;
+            nextNotes.push(
+              sanitizeNote(
+                {
+                  ...incomingNote,
+                  id: uniqueNoteId,
+                  ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+                },
+                nextNotes.length,
+              ),
+            );
           }
         }
         if (parsedBundle.edges?.length) {
-          nextEdges = sanitizeEdges([...nextEdges, ...parsedBundle.edges]) ?? [];
+          const usedEdgeIds = new Set<string>(nextEdges.map(e => e.id));
+          const remappedEdges = parsedBundle.edges.map((e, idx) => {
+            const baseEdgeId = (e.id || `edge-${nextEdges.length + idx + 1}`).replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40) || `edge-${idx + 1}`;
+            let edgeId = baseEdgeId;
+            let seq = 2;
+            while (usedEdgeIds.has(edgeId)) {
+              const suffix = `-${seq}`;
+              edgeId = `${baseEdgeId.slice(0, Math.max(1, 48 - suffix.length))}${suffix}`;
+              seq += 1;
+            }
+            usedEdgeIds.add(edgeId);
+            return {
+              ...e,
+              id: edgeId,
+              fromNode: bundleIdMap.get(e.fromNode) ?? e.fromNode,
+              toNode: bundleIdMap.get(e.toNode) ?? e.toNode,
+            };
+          });
+          nextEdges = sanitizeEdges([...nextEdges, ...remappedEdges]) ?? [];
         }
         const updated: DesignBoardEntry = {
           ...current,

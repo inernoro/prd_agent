@@ -1269,5 +1269,105 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         zipBase64: bombZip.toString('base64'),
       }),
     ).rejects.toMatchObject({ status: 413, code: 'board_zip_too_large' });
+
+    // 9. Round-5 regressions: /b/:token redacts in normalizedDesignPath, >4MiB multi-frame PUT succeeds via router, canvas sanitization remaps dotted IDs across notes/edges/winner, and bundle upsert remaps generic frame-1-1a IDs + 32-char colliding codes
+    expect(normalizedDesignPath('/b/0123456789abcdef0123456789abcdef?frame=1a')).toBe('/b/:token');
+    expect(normalizedDesignPath('/_cds/b/0123456789abcdef0123456789abcdef')).toBe('/b/:token');
+
+    // Router PUT /boards/:boardId accepts >4MiB aggregate board snapshots (e.g. nine 490KiB frames)
+    const heavyBoardCreated = await boardService.create(projectId, writerActor, {
+      title: '九帧大体积保存测试',
+      frames: Array.from({ length: 9 }, (_, idx) => ({
+        id: `hf-${idx + 1}`,
+        code: `1${String.fromCharCode(97 + idx)}`,
+        title: `大画面 ${idx + 1}`,
+        html: `<!doctype html><html><body>${'H'.repeat(490 * 1024)}</body></html>`,
+      })),
+    });
+    const heavyPutRes = await fetch(`${api}/boards/${heavyBoardCreated.board.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...heavyBoardCreated.board, title: '九帧大体积保存成功' }),
+    });
+    expect(heavyPutRes.status).toBe(200);
+
+    // Canvas import with dotted node IDs preserves linkedFrameId, edges, and winnerFrameId after ID sanitization
+    const dottedCanvasBoard = await expiryService.create(projectId, writerActor, {
+      title: '带点节点 ID 拓扑重映射校验',
+      frames: [
+        { id: 'frame.alpha.1', code: '1a', title: '甲', html: '<main>A</main>' },
+        { id: 'frame.beta.2', code: '1b', title: '乙', html: '<main>B</main>' },
+      ],
+      canvas: {
+        nodes: [
+          {
+            id: 'frame.alpha.1',
+            type: 'file',
+            file: 'frames/a.html',
+            label: '甲',
+            x: 20,
+            y: 180,
+            width: 400,
+            height: 500,
+            x_cds: { boardId: 'BRD-DOTS', code: '1a', sandbox: 'allow-scripts', winner: true },
+          },
+          {
+            id: 'frame.beta.2',
+            type: 'file',
+            file: 'frames/b.html',
+            label: '乙',
+            x: 460,
+            y: 180,
+            width: 400,
+            height: 500,
+            x_cds: { boardId: 'BRD-DOTS', code: '1b', sandbox: 'allow-scripts' },
+          },
+          {
+            id: 'note.alpha.doc',
+            type: 'text',
+            text: '### 甲便签\n- **定义**：校验带点 ID 重映射',
+            x: 20,
+            y: 20,
+            width: 400,
+            height: 140,
+            x_cds: { linkedFrameId: 'frame.alpha.1' },
+          },
+        ],
+        edges: [{ id: 'edge.1', fromNode: 'frame.alpha.1', toNode: 'frame.beta.2', label: '连线' }],
+      },
+    });
+    const cleanAlphaId = dottedCanvasBoard.board.frames[0].id;
+    const cleanBetaId = dottedCanvasBoard.board.frames[1].id;
+    expect(dottedCanvasBoard.board.winnerFrameId).toBe(cleanAlphaId);
+    expect(dottedCanvasBoard.board.notes?.[0].linkedFrameId).toBe(cleanAlphaId);
+    expect(dottedCanvasBoard.board.edges?.[0].fromNode).toBe(cleanAlphaId);
+    expect(dottedCanvasBoard.board.edges?.[0].toNode).toBe(cleanBetaId);
+
+    // Server bundle upsert with colliding generic IDs (frame-1-1a) and 32-char colliding codes appends remapped copies without overwriting
+    const maxLenCode = 'c'.repeat(32);
+    const baseGeneric = await expiryService.create(projectId, writerActor, {
+      title: '通用ID基线画板',
+      frames: [{ id: 'frame-1-1a', code: maxLenCode, title: '原画面', html: '<main>ORIG_GENERIC</main>' }],
+      notes: [{ id: 'note-1', title: '原便签', definition: '保留原便签', linkedFrameId: 'frame-1-1a', x: 0, y: 0, width: 300, height: 120 }],
+    });
+    const incomingGeneric = await expiryService.create(projectId, writerActor, {
+      title: '外部同ID画板',
+      frames: [{ id: 'frame-1-1a', code: maxLenCode, title: '新画面', html: '<main>NEW_GENERIC</main>' }],
+      notes: [{ id: 'note-1', title: '新便签', definition: '关联新画面', linkedFrameId: 'frame-1-1a', x: 0, y: 0, width: 300, height: 120 }],
+      edges: [{ id: 'e-self', fromNode: 'note-1', toNode: 'frame-1-1a' }],
+    });
+    const upsertedGeneric = await expiryService.upsertFrame(projectId, writerActor, baseGeneric.board.id, {
+      dcHtml: toPortableDcHtml(incomingGeneric.board),
+    });
+    expect(upsertedGeneric.board.frames).toHaveLength(2);
+    expect(upsertedGeneric.board.frames[0].html).toContain('ORIG_GENERIC');
+    expect(upsertedGeneric.board.frames[1].html).toContain('NEW_GENERIC');
+    expect(upsertedGeneric.board.frames[1].id).not.toBe(upsertedGeneric.board.frames[0].id);
+    expect(upsertedGeneric.board.frames[1].code).not.toBe(upsertedGeneric.board.frames[0].code);
+    expect(upsertedGeneric.board.frames[1].code.length).toBeLessThanOrEqual(32);
+    expect(upsertedGeneric.board.notes).toHaveLength(2);
+    expect(upsertedGeneric.board.notes?.[1].linkedFrameId).toBe(upsertedGeneric.board.frames[1].id);
+    expect(upsertedGeneric.board.edges?.[0].fromNode).toBe(upsertedGeneric.board.notes?.[1].id);
+    expect(upsertedGeneric.board.edges?.[0].toNode).toBe(upsertedGeneric.board.frames[1].id);
   }, 30_000);
 });

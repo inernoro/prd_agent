@@ -17,6 +17,7 @@ export function normalizedDesignPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0];
   if (/^(?:\/_cds)?\/api\/auth\/design\/notices\/?$/i.test(path)) return '/api/auth/design/notices';
   if (/^(?:\/_cds)?\/api\/public\/design-boards\/[^/]+\/?$/i.test(path)) return '/api/public/design-boards/:token';
+  if (/^(?:\/_cds)?\/b\/[^/]+\/?$/i.test(path)) return '/b/:token';
   const match = path.match(normalize);
   if (!match) return undefined;
   return '/api/projects/:projectId/design' + (match[1] ? '/' + match[1].toLowerCase().replace(/^artifacts\/.+$/, 'artifacts/:artifactId')
@@ -164,7 +165,7 @@ export function createDesignWorkspaceRouter(deps: {
     const board = await boardService.get(projectId, actor, req.params.boardId);
     res.json({ projectId, board });
   }));
-  router.put(`${route}/boards/:boardId`, authorized, express.json({ limit: '4mb' }),
+  router.put(`${route}/boards/:boardId`, authorized, express.json({ limit: '24mb' }),
     handle(async (req, res, projectId, actor) => {
       res.json(await boardService.update(projectId, actor, req.params.boardId, req.body));
     }));
@@ -197,7 +198,7 @@ export function createDesignWorkspaceRouter(deps: {
         req.body?.requestId ?? req.query.requestId,
       ));
     }));
-  router.post(`${route}/boards-mcp`, authorized, express.json({ limit: '4mb' }),
+  router.post(`${route}/boards-mcp`, authorized, express.json({ limit: '24mb' }),
     handle(async (req, res, projectId, actor) => {
       const rpc = await handleDesignBoardMcpRpc(projectId, actor, boardService, req.body);
       if (rpc.body === undefined) {
