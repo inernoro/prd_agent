@@ -70,7 +70,7 @@
 .rt input{width:100%;border:1px solid var(--line);padding:10px;border-radius:7px;background:var(--tint);margin-bottom:14px}
 .rt .rt-mobile{display:none}
 @media(max-width:1150px){.rt{--left:70px;--pad:28px;--map:196px;--gap:32px}.rt .rt-next{gap:11px;font-size:13px}.rt h1{font-size:25px}}
-@media(max-width:1020px){.rt{--map:0px;--gap:0px;--width:min(840px,95%)}.rt aside{display:none}.rt .rt-mobile{display:inline-flex}}
+@media(max-width:1020px){.rt{--map:0px;--gap:0px;--width:min(840px,95%)}.rt .rt-desktop,.rt aside{display:none}.rt .rt-mobile{display:inline-flex}}
 @media(max-width:735px){
 .rt{--width:100%;--left:19px;--pad:23px;--gap:15px;--top:auto}
 .rt .rt-top{gap:3px 6px;padding:6px 11px;flex-wrap:wrap;font-size:12px}
@@ -169,3 +169,5 @@
 .dw-workspace--log .rt .rt-role { color: var(--ink); }
 .dw-workspace--log .rt .rt-role[data-role="设计"] { color: var(--accent); }
 .dw-workspace--log .rt .rt-role[data-role="实现"] { color: color-mix(in srgb,hsl(var(--info)) 46%,var(--ink)); }
+.rt article[data-current] > i { border-color: var(--accent); color: var(--accent); background: var(--tint); }
+.rt :is(aside, nav) button[data-jump] small { font-variant-numeric: tabular-nums; }

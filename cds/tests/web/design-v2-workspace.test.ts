@@ -1392,9 +1392,10 @@ describe('已发布的演示、评论和交付布局', () => {
       await page.reload();
       await page.locator('.rt').waitFor();
       const oldPlan = page.locator('.rt article').filter({ hasText: '已被替换 · 放在二级菜单' });
-      expect(await oldPlan.locator('h2').innerText()).toBe('实现补充 · ' + reply.lead);
+      const replyTitle = '实现补充 · 回复已替换的提议 · ' + reply.lead;
+      expect(await oldPlan.locator('h2').innerText()).toBe(replyTitle);
       expect(await oldPlan.innerText()).toContain('设计原提议 · 03/16');
-      expect(await page.locator('aside [data-jump="1"]').innerText()).toContain('实现补充 · ' + reply.lead);
+      expect(await page.locator('aside [data-jump="1"]').innerText()).toContain(replyTitle.slice(0, 24));
       expect(await oldPlan.locator('[data-fork]').innerText()).toContain('03/16 01:00 原提议的 2 条后续');
       const jump = page.locator('aside [data-jump="1"]');
       expect(await jump.locator('small').innerText()).toBe('03/18');
@@ -1421,6 +1422,72 @@ describe('已发布的演示、评论和交付布局', () => {
       await page.getByRole('heading', { name: '设计说明' }).waitFor();
     });
   }, 20_000);
+
+  it.each([375, 1280])('分开定位 %i 宽的原提议、两条分支和迟到补充', async width => {
+    const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
+    const draft = { ...navigationExample(), readOnlyDemo: true as const, projectId };
+    const root = draft.recordTopics!.find(topic => topic.next.length === 2)!;
+    root.next.reverse(); // 输入顺序不同，分支仍按提议时间排列。
+    const input = { ...workspace, designs: [draft] };
+    const css = await layoutStyles(design(`&design=${draft.id}&version=1&tab=log`, input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '1', tab: 'log' }));
+      await applyFixtureStyles(page, css);
+      const rows = page.locator('.rt-scroll article[data-node]:not([data-node^="-"])');
+      await rows.first().waitFor();
+      expect(await rows.count()).toBe(3);
+      const now = page.locator('.rt [data-node="-1"]');
+      const replacement = draft.recordTopics!.find(topic => topic.start.change)!.start;
+      expect(await now.locator('.rt-diff').innerText()).toContain(root.start.lead);
+      expect((await now.innerText()).split(replacement.lead)).toHaveLength(2);
+      expect(await now.innerText()).toContain(draft.versions[0].note);
+      expect(await page.locator('.rt footer').innerText()).toContain('当前 3 组 · 共 4 条记录');
+      expect(await rows.first().locator('[data-expand]').innerText()).toContain('提议与回复');
+      expect(await rows.first().locator('[data-fork]').innerText()).toContain('2 条后续事件');
+      expect(await page.locator('[data-future]').innerText()).toContain(width === 375 ? '下拉看计划' : '向上看计划');
+      expect(await rows.first().locator('h2').innerText()).toContain('实现补充 · 回复已替换的提议 · ' + root.latest.lead);
+      await now.locator('.rt-diff').click();
+      const comparison = page.getByRole('dialog', { name: '计划变更' });
+      const originals = comparison.locator('.rt-row');
+      await comparison.waitFor();
+      expect(await originals.count()).toBe(2);
+      expect(await originals.first().innerText()).toContain(root.start.lead);
+      expect(await originals.last().innerText()).toContain(replacement.lead);
+      expect(await comparison.innerText()).toContain(replacement.change!.reason);
+      await comparison.getByRole('button', { name: '关闭' }).click();
+      await rows.first().locator('[data-fork]').click();
+      const graph = page.getByRole('dialog', { name: '事件关系' });
+      expect(await graph.locator('section h3').first().innerText()).toBe(root.start.lead);
+      const children = graph.locator('[data-causal-branch] button');
+      expect(await children.count()).toBe(2);
+      expect(await children.first().innerText()).toContain('09:00');
+      expect(await children.last().innerText()).toContain('10:00');
+      expect(await graph.locator('section').first().innerText()).toContain(root.latest.lead);
+      await graph.getByRole('button', { name: '关闭' }).click();
+      const nav = page.locator('.rt aside');
+      if (width === 375) await page.getByRole('button', { name: '时间导航' }).click();
+      await page.getByRole('button', { name: '关联 12/03 08:00 原提议' }).click();
+      await page.getByText('定位到该事件').click();
+      expect(await rows.count()).toBe(4);
+      expect(await nav.locator('[data-jump] small').allTextContents()).toEqual(['12/04 11:00', '12/03 10:00', '12/03 09:00', '12/03 08:00']);
+      const scroll = page.locator('.rt-scroll');
+      await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop), { timeout: 4000 }).toBeLessThanOrEqual(1);
+      await scroll.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect(await nav.locator('[aria-current=true]').textContent()).toContain('12/03 08:00');
+      expect(await rows.last().locator('h2').innerText()).toContain(root.start.lead);
+      expect(await rows.first().locator('h2').innerText()).toContain(root.latest.lead);
+      expect(await rows.first().locator('[data-fork]').count()).toBe(0);
+      if (width === 375) await page.getByRole('button', { name: '时间导航' }).click();
+      await page.getByRole('button', { name: /实现补充.*12\/04 11:00/ }).click();
+      await expect.poll(() => scroll.evaluate(el => el.querySelector('[data-node="0"]')!.getBoundingClientRect().top - el.getBoundingClientRect().top),
+        { timeout: 4000 }).toBeGreaterThan(1);
+      await expect.poll(() => nav.locator('[aria-current=true]').textContent()).toContain('12/04 11:00');
+      await page.locator('[data-key]').click();
+      expect(await rows.count()).toBe(3);
+      expect(await nav.locator('[aria-current=true]').textContent()).toContain('实现补充');
+    }, { viewport: { width, height: 800 }, reducedMotion: 'no-preference' });
+  }, 30_000);
 
   it.each(['reduce', 'no-preference'] as const)('时间导航页尾定位 %s 保留点击项，展开和手动滚动后可重新定位', async reducedMotion => {
     const topics = Array.from({ length: 7 }, (_, i) => {
@@ -1509,6 +1576,10 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await scroll.locator('.rt-reveal').innerText()).toContain('第二项调整');
       await page.locator('[data-all]').click();
       expect(await scroll.innerText()).toContain(currentComment.body);
+      const entry = scroll.locator('article').filter({ hasText: currentComment.body }).first();
+      await entry.locator('button[data-row][data-index]').click();
+      expect(await page.getByRole('dialog', { name: '记录原文' }).innerText()).toContain(currentComment.body);
+      await page.getByRole('button', { name: '关闭' }).click();
       await page.locator('[data-key]').click();
       await page.locator('[data-search]').click();
       await page.getByRole('searchbox').fill(currentComment.body);
@@ -1830,9 +1901,9 @@ describe('设计的导航与状态', () => {
       { start: change, latest: change, facts: [change], count: 1, next: [] },
     ] };
     const html = design(`&design=${draft.id}&version=2&tab=log`, { ...historyWorkspace, designs: [draft] });
-    const title = label + '补充 · ' + reply.lead;
+    const title = label + '补充 · 回复已替换的提议 · ' + reply.lead;
     expect(html).toContain('>' + title + '</button></h2>');
-    expect(html.split('<aside>').at(-1)).toContain(title);
+    expect(html.split('<aside>').at(-1)).toContain(title.slice(0, 24));
     expect(html).not.toContain('实现补充 · ');
     expect(html).toContain('关联 12/03 08:00 原提议');
     expect(html).toContain('12/03 08:00</time> 原提议的 1 条后续');
