@@ -1342,7 +1342,7 @@ public sealed partial class DesignArtifactsController
             completedScenes = checkpoint?.CompletedScenes,
             message = status == "paused" ? checkpoint != null
                     ? "可以补充要求，从已保存的进度继续。"
-                    : "已退出队列。可以补充要求，再用原稿重新生成。"
+                    : "原稿已保留。可以先补充要求，再用原稿重新生成。"
                 : run.Status == RunStatuses.Cancelled ? "任务已停止，稿件和要求仍可回看"
                 : timedOut && checkpoint != null ? "生成超时，已完成的分镜仍保留，可以从断点继续"
                 : timedOut ? "生成在规定时间内没有交付成品。可用原稿重新排队"

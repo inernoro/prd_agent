@@ -149,7 +149,6 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
 
     private const string RetiredScope = "project-a::branch-a::revision::revision-retired";
 
-    /// <summary>上一版 revision 的执行方已经退出：租约早已到期、没人续租、结果也没落定。</summary>
     [DesignScopeMongoTheory]
     [InlineData(DesignArtifactTypes.CodeFilm, DesignArtifactTypes.WebPage)]
     [InlineData(DesignArtifactTypes.WebPage, DesignArtifactTypes.CodeFilm)]
@@ -219,6 +218,75 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         Assert.Equal("保留开场", stopping.QuickCreation!.Ask);
     }
 
+    [DesignScopeMongoTheory]
+    [InlineData(DesignArtifactTypes.CodeFilm)]
+    [InlineData(DesignArtifactTypes.WebPage)]
+    public async Task QuickCreationPause_RevokedExecutionAcknowledgesStopBeforeLeaseExpiry(string kind)
+    {
+        var run = Run("quick-pause-worker", RunStatuses.Queued);
+        run.ArtifactType = kind;
+        run.Operation = DesignArtifactOperations.Generate;
+        run.Runtime = DesignArtifactRuntimes.OpenDesign;
+        run.Instruction = "介绍骑行路线";
+        run.QuickCreation = new QuickCreationInput { Ask = "保留开场" };
+        var coordinator = new TaskExecutionCoordinator(_gateway);
+        var tenant = GatewayTenantDefaults.InternalTenantId;
+        var admission = await coordinator.RegisterAsync(new GatewayTaskPermitRecord
+        {
+            Id = TaskExecutionCoordinator.BusinessId(tenant, run.UserId, "quick-pause", run.Id),
+            TenantId = tenant, ActorUserId = run.UserId, SubjectUserIds = [run.UserId],
+            ExecutionContractVersion = TaskExecutionCoordinator.ContractVersion,
+            BusinessKeyHash = TaskExecutionCoordinator.Fingerprint(run.Id),
+            RequestFingerprint = TaskExecutionCoordinator.Fingerprint(run.Instruction),
+            Origin = TaskExecutionOrigins.Interactive, TriggerCredentialId = "synthetic-session",
+            SourceDeployment = CurrentScope, SourceTask = "quick-pause", MaxRuns = 1, MaxCalls = 1,
+            AllowedAppCallerCodes = [AppCallerRegistry.Admin.WebHosting.GenerateHtml],
+            CreatedAt = Now, ExpiresAt = Now.AddMinutes(15),
+        }, false, default);
+        run.TaskPermitId = admission.Permit.Id;
+        await InsertAsync(run, CurrentScope);
+        var started = new TaskCompletionSource<PrdAgent.Core.Security.TaskExecutionLeaseProof>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<DesignArtifactExecutorChunk> WaitForPause(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            started.SetResult(PrdAgent.Core.Security.TaskExecutionContext.Current!.Lease!);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            yield break;
+        }
+        var executor = new Mock<IDesignArtifactExecutor>();
+        executor.SetupGet(x => x.Runtime).Returns(run.Runtime);
+        executor.Setup(x => x.Supports(kind, run.Operation)).Returns(true);
+        executor.Setup(x => x.ExecuteAsync(It.IsAny<DesignArtifactRun>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns((DesignArtifactRun _, string? _, CancellationToken ct) => WaitForPause(ct));
+        var lifecycle = Lifecycle();
+        using var services = new ServiceCollection()
+            .AddSingleton(_db).AddSingleton<IDesignArtifactLifecycleService>(lifecycle)
+            .AddSingleton<IWebPageDesignArtifactLifecycleAdapter>(new WebPageDesignArtifactLifecycleAdapter(
+                _db, lifecycle, Mock.Of<IDesignArtifactWorkspaceBroker>(), NullLogger<WebPageDesignArtifactLifecycleAdapter>.Instance))
+            .AddSingleton(Mock.Of<IHostedSiteService>()).AddSingleton(Mock.Of<IHostedSiteRevisionService>())
+            .AddSingleton(Mock.Of<IActivityActionRecorder>()).AddSingleton(Mock.Of<IDesignKnowledgeSnapshotResolver>())
+            .AddSingleton(executor.Object).BuildServiceProvider();
+        using var worker = new HostedSiteEditRunWorker(services.GetRequiredService<IServiceScopeFactory>(),
+            _queue, _events, NullLogger<HostedSiteEditRunWorker>.Instance, coordinator);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var processing = worker.ProcessAsync(run.Id, limit.Token);
+        var first = await Task.WhenAny(started.Task, processing).WaitAsync(limit.Token);
+        if (first == processing) await processing;
+        var lease = await started.Task.WaitAsync(limit.Token);
+        Assert.True(await coordinator.ValidateAsync(lease, false, default));
+        Assert.IsType<OkObjectResult>(await ProductionWiredGenerationController().CancelRun(run.Id));
+        Assert.False(await coordinator.ValidateAsync(lease, false, default));
+        await processing.WaitAsync(limit.Token);
+        var paused = await Read(run.Id);
+        Assert.True(DesignArtifactsController.UserPaused(paused));
+        Assert.Null(paused.LeaseExpiresAt);
+        Assert.Null(paused.ProducedArtifactSiteId);
+        Assert.Equal("保留开场", paused.QuickCreation!.Ask);
+        Assert.False(await coordinator.ValidateAsync(lease, false, default));
+    }
+
+    /// <summary>上一版 revision 的执行方已经退出：租约早已到期、没人续租、结果也没落定。</summary>
     private static DesignArtifactRun OrphanedGeneration(string id, bool publicLifecycle = false)
     {
         var run = Run(id, RunStatuses.Running);
