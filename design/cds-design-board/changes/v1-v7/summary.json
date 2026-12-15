@@ -1,0 +1,547 @@
+{
+ "from": {
+  "label": "V1",
+  "version": 1,
+  "commit": "17efa01343a269f0b94448eeb9909b4810d628a9",
+  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V1）"
+ },
+ "to": {
+  "label": "V7",
+  "version": 7,
+  "commit": null,
+  "title": "CDS 设计 · 自由画板与设计稿同库混排及国际开放标准导出 · 交付说明（V7）"
+ },
+ "direction": "upgrade",
+ "acceptance": {
+  "added": [
+   {
+    "id": "A-13",
+    "rule": "免登录签名外链管理面板支持设置 24 小时 / 7 天 / 30 天有效期签发 Signed Token 外链与飞书 iframe 嵌入码，并展示已生效分享令牌列表，支持一键立即吊销。",
+    "expected": "检查：分享弹窗默认展示已生效的「飞书产品周会只读内嵌」令牌记录；点击「生成免登录分享链接」输出 /b/:token 地址与 iframe 代码，点击「吊销」立即移除对应令牌。",
+    "how": "measure",
+    "screenId": "board-share-embed",
+    "priority": "high",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-14",
+    "rule": "新建与导入自由画板面板（?panel=new-board）支持填写标题、绑定同库模块文件夹，以及拖入本地 .html、Claude Design .dc.html 或标准多文件 .zip 包零门禁直接建板。",
+    "expected": "检查：新建弹窗清晰渲染模块归属选择与 .html / .dc.html / .zip 导入投放区；填写画板标题并点击「创建并进入画板」后直接进入新画板 BRD-6D19 的 2D 画布。",
+    "how": "measure",
+    "screenId": "board-create-import",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-15",
+    "rule": "自由错落全景画布支持右下角可折叠小地图雷达（Minimap）展开查看全局便签与画框空间分布、点击雷达快速定位，并支持空白处拖拽框选多张画框与切换排布。",
+    "expected": "检查：BRD-7E05&minimap=1 打开时完整呈现三张桌面分支方案与右下角展开态小地图雷达；点击「小地图」开关可折叠收起雷达面板，切换「一行并排」实时重排三帧。",
+    "how": "measure",
+    "screenId": "board-canvas-minimap",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-16",
+    "rule": "方案说明便签编辑器（?panel=note）支持按「定义 / 做法 / 代价」三段式结构化编辑 JSON Canvas 1.0 标准文本便签节点，保存后实时更新画布便签与 board.canvas 拓扑。",
+    "expected": "检查：便签编辑弹窗完整加载 note-f-1b 既有标题与「定义 / 做法 / 代价」字段；修改标题点击「保存便签」后弹窗关闭且画布对应便签即时更新。",
+    "how": "measure",
+    "screenId": "board-note-editor",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-17",
+    "rule": "单画框属性编辑器（?panel=frame-edit）支持单帧改代号与标题、精确输入视口宽高、一键复制为衍生变体及删除单帧，配合画布右下角拉伸手柄实现自由尺寸控制。",
+    "expected": "检查：画框编辑弹窗加载 BRD-4C18 方案 A 的 760×520 参数；点击「复制为衍生变体」后弹窗关闭，画布新增 A-副本 画框且底部计数由 2 张 HTML 更新为 3 张 HTML。",
+    "how": "measure",
+    "screenId": "board-frame-editor",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-18",
+    "rule": "画框选型简评与拍板面板（?panel=review）支持成员赞同投票、提交一句话选型短评、标记「已拍板」胜出方案，并支持一键将胜出画框转入 CDS 正式待出稿设计需求。",
+    "expected": "检查：选型面板展示 1b 的赞同票数与历史评审意见流；输入新简评提交并点击「以此方案发起正式稿需求」后，顶栏出现「已转需求 mobile/brd-9f2a-1b」溯源标识。",
+    "how": "measure",
+    "screenId": "board-frame-review",
+    "priority": "high",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-19",
+    "rule": "标准多文件源码包导出与 MCP 智能体交接支持真下载含 frames/*.html + board.canvas + tokens.json + README.md 的 .zip 包，并支持一键复制 MCP Server（2025-03-26）JSON 配置与 cdscli 拉取指令。",
+    "expected": "检查：点击「下载 .zip」输出标准多文件源码包导出回执，点击「复制 MCP 配置」与「复制指令」分别输出标准 MCP Server 配置与 cdscli 帧级拉取指令回执。",
+    "how": "measure",
+    "screenId": "board-export-handoff",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-20",
+    "rule": "飞书与外部文档免登录只读嵌入视图（/b/:token 与 embed=1）彻底隐去控制台全局侧栏与一切编辑/删除入口，仅保留免登录只读标识、2D 平移缩放与一键进入全屏 Present 演示。",
+    "expected": "检查：只读嵌入视图无控制台左侧导航栏与写操作按钮，左上展示「免登录只读分享」标识，点击右上「全屏演示 (Present)」可直接进入全屏逐帧演示舞台。",
+    "how": "measure",
+    "screenId": "board-public-embed",
+    "priority": "high",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-21",
+    "rule": "同一画板并排挂载多张可交互 HTML 沙箱画框时，平移缩放仅驱动单容器复合层变换，在 4 倍 CPU 降速下首屏 5 秒内就绪且静止态无高频重排占用。",
+    "expected": "检查：四张移动端沙箱画框与四张说明便签同屏挂载时，4 倍慢速机器首屏打开耗时低于 5000ms 且静止空闲 CPU 占用低于门禁上限。",
+    "how": "measure",
+    "screenId": "board-canvas-mobile",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ]
+   },
+   {
+    "id": "A-22",
+    "rule": "自由画板采用独立 /design/boards 存储命名空间与 BRD-* 标识前缀，新建、编辑或分享画板零侵入现有 DSN-* 结构化设计稿的冻结基线、交接门禁与签收流水线。",
+    "expected": "检查：同库主页中 DSN-* 设计稿完整保留既有评审/通过状态与框架版本徽章，BRD-* 画板独立显示「自由画板 · N 屏」状态与双向引用芯片。",
+    "how": "measure",
+    "screenId": "board-library",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ]
+   },
+   {
+    "id": "A-23",
+    "rule": "画板宿主外壳（点阵底、悬浮胶囊坞、便签卡、底栏决策条与小地图）须保持无色安静的暖石中性视觉，不出现电光紫、亮蓝或亮黄贴片，把色彩焦点完整留给画框内的业务界面。",
+    "expected": "人工审阅：浅色与深色主题下画板宿主克制安静、无刺眼高饱和彩色贴片，四张手机作品主次分明、与 Claude Design / FigJam 专业画板质感一致。",
+    "how": "human",
+    "screenId": "board-canvas-mobile",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ]
+   },
+   {
+    "id": "A-24",
+    "rule": "同库主页两行卡片结构与线上现有《设计》主页浑然一体，且画板内每张画框头顶的「定义 / 做法 / 代价」三段式便签能让评审人在 3 秒内看清各方案的核心取舍。",
+    "expected": "人工审阅：主页设计稿缩略封面与自由画板点阵微缩图同台陈列和谐自然、顶栏单行不拥挤；进入画板后无需阅读长文档即可看懂各候选方案差异。",
+    "how": "human",
+    "screenId": "board-library",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ]
+   }
+  ],
+  "removed": [],
+  "changed": [
+   {
+    "id": "A-01",
+    "fields": [
+     "expected",
+     "priority"
+    ],
+    "from": {
+     "expected": "检查：正式壳体 .cds-main 唯一可见，页头操作栏提供「新建画板」与「发布稿件」且不存在旧「临时区」或「作品展示」孤岛按钮。"
+    },
+    "to": {
+     "expected": "检查：正式壳体 .cds-main 唯一可见，页头单行操作栏提供「新建画板」与「发布稿件」，不存在旧「临时区」或「作品展示」孤岛按钮。",
+     "priority": "high"
+    }
+   },
+   {
+    "id": "A-02",
+    "fields": [
+     "rule",
+     "priority"
+    ],
+    "from": {
+     "rule": "白天与黑天双主题全量使用根主题令牌与双写表面变量，2D 点阵画布、HTML 画框、Present 舞台、标准导出弹窗及 JSON 代码预览在白天主题下严禁出现任何暗色背景块。"
+    },
+    "to": {
+     "rule": "白天与黑天双主题全量使用根主题令牌与双写表面变量，2D 点阵画布、悬浮坞、便签、Present 舞台及全部 6 类弹窗在白天主题下严禁出现任何暗色背景块。",
+     "priority": "high"
+    }
+   },
+   {
+    "id": "A-03",
+    "fields": [
+     "rule",
+     "expected"
+    ],
+    "from": {
+     "rule": "正文采用 Inter 与系统中文字体栈，画板编号、文件名、视口尺寸与 JSON Canvas 坐标采用等宽字体，缩放适应后画面承载文字不低于可读阈值且无文字重叠裁切。",
+     "expected": "检查：2D 画布四张移动端 HTML 画面顶栏、交互卡片与底部缩放工具栏文字清晰完整，零横向切断与重叠。"
+    },
+    "to": {
+     "rule": "正文采用 Inter 与系统中文字体栈，画板编号、文件名、视口尺寸与 JSON Canvas 坐标采用 JetBrains Mono 等宽字体，缩放适应后画面承载文字清晰无重叠裁切。",
+     "expected": "检查：2D 画布四张移动端 HTML 画面顶栏、说明便签、底栏决策条与底部缩放工具栏文字清晰完整，零横向切断与重叠。"
+    }
+   },
+   {
+    "id": "A-04",
+    "fields": [
+     "expected",
+     "priority"
+    ],
+    "from": {
+     "expected": "检查：主页「等你处理」仅含结构化设计稿，「最近更新」同时陈列蓝色「设计稿」与紫色点阵「画板」卡片，「文件夹」显示设计稿数与画板数。"
+    },
+    "to": {
+     "expected": "检查：主页「等你处理」仅含结构化设计稿，「最近更新」同时陈列原生设计稿卡片与点阵多画框「画板」卡片，「文件夹」显示设计稿数与画板数。",
+     "priority": "high"
+    }
+   },
+   {
+    "id": "A-05",
+    "fields": [
+     "rule",
+     "expected",
+     "priority"
+    ],
+    "from": {
+     "rule": "375px 手机视口下整页零横向溢出，2D 画布自动降级为单列纵向自然流画框阅读器，所有画框交互控件与顶栏动作完整可触达。",
+     "expected": "检查：375px 视口下 documentElement 无横向滚动溢出，四张 HTML 画框纵向排布且内部按钮完整可点。"
+    },
+    "to": {
+     "rule": "375px 手机视口下整页零横向溢出，2D 画布自动降级为单列纵向自然流画框阅读器，方案便签、画框交互控件与顶栏动作完整可触达。",
+     "expected": "检查：375px 视口下 documentElement 无横向滚动溢出，四张方案便签与四张 HTML 画框纵向排布且内部按钮完整可点。",
+     "priority": "high"
+    }
+   },
+   {
+    "id": "A-06",
+    "fields": [
+     "rule"
+    ],
+    "from": {
+     "rule": "遵循 FW-CDS-UI v3 框架约定，结构化设计稿与自由画板保持各自独立生命周期，通过「引自画板 BRD-*」与「被 DSN-* 引用」实现双向轻引用关联，不把画板原地改写为验收稿。"
+    },
+    "to": {
+     "rule": "遵循 FW-CDS-UI v5 框架约定，结构化设计稿与自由画板保持各自独立生命周期，通过「引自画板 BRD-*」与「被 DSN-* 引用」实现双向轻引用关联，不把画板原地改写为验收稿。"
+    }
+   },
+   {
+    "id": "A-07",
+    "fields": [
+     "rule",
+     "expected"
+    ],
+    "from": {
+     "rule": "主页顶栏支持「全部 / 设计稿 / 画板」分段筛选与在线新建自由画板；切至「画板」筛选时自动收起「等你处理」待办区，新建画板后直接进入对应 2D 画布。",
+     "expected": "检查：点击「画板 3」筛选后待办区隐藏且最近更新仅展示画板卡片；点击「新建画板」提交标题后立即进入新创建的 BRD-6D19 画板画布。"
+    },
+    "to": {
+     "rule": "主页顶栏提供「全部 / 稿件 / 画板」紧凑分段筛选；切至「画板」筛选时自动收起「等你处理」待办区，仅展示匹配范围的自由画板卡片。",
+     "expected": "检查：点击「画板 3」分段筛选后「等你处理」待办区立即隐藏，列表仅呈现自由画板点阵卡片。"
+    }
+   },
+   {
+    "id": "A-08",
+    "fields": [
+     "rule",
+     "expected"
+    ],
+    "from": {
+     "rule": "2D 自由画板支持「一行并排 / 双排矩阵 / 自由错落」排布切换、标准响应式断点宽度切换、画框内部真实交互以及动态导入外部 .html / .dc.html 画框。",
+     "expected": "检查：在 BRD-9F2A 内点击 1d 快捷胶囊更新派活文案、点击 1b 视口断点切换至 375×488、点击「导入 HTML / .dc.html」后新增 1e 七日产能读数画框。"
+    },
+    "to": {
+     "rule": "2D 自由画板支持「一行并排 / 双排矩阵 / 自由错落」排布切换、独立沙箱画框标准视口断点切换以及动态导入外部 .html / .dc.html 画框。",
+     "expected": "检查：在 BRD-9F2A 内切换至「双排矩阵」排布、点击 1b 视口断点切换至 430×660、点击「导入 HTML / .dc.html」后新增 1e 七日产能读数画框且底部计数更新为 5 张 HTML。"
+    }
+   },
+   {
+    "id": "A-09",
+    "fields": [
+     "rule",
+     "expected"
+    ],
+    "from": {
+     "rule": "自由画板同样支持桌面宽屏 HTML 多方案并排比对，可在画板切换器中切换至宽屏遥测控制台画板并在画框内实时交互切换审计回执。",
+     "expected": "检查：BRD-4C18 并排展示方案 A 与方案 B 两张 500×420 宽屏画框；点击方案 A 第二条请求行后右侧审计证据即时刷新为 req_98f29c。"
+    },
+    "to": {
+     "rule": "自由画板支持桌面宽屏 760×520 高保真多方案沙箱画框并排比对与 SVG 贝塞尔流程箭头连线，支持宽屏视口断点切换与单画框一键居中聚焦。",
+     "expected": "检查：BRD-4C18 并排展示方案 A 与方案 B 两张 760×520 宽屏沙箱画框与中间流程连线；点击方案 A 视口断点切换至 920×520，点击方案 B「聚焦」将其置为当前选中画框。"
+    }
+   },
+   {
+    "id": "A-10",
+    "fields": [
+     "rule",
+     "expected"
+    ],
+    "from": {
+     "rule": "四层国际标准导出与智能体交接弹窗（Ctrl+Shift+E）支持整板与单选中画框范围切换，提供便携单文件 .dc.html、JSON Canvas 1.0 board.canvas、2x PNG / PDF 快照与 MCP / CLI 帧级拉取指令。",
+     "expected": "检查：导出弹窗切换至「当前选中画框」时目标文件名同步变为单框 HTML 名，点击「下载 .dc.html」与「复制指令」均在底部状态区输出明确回执。"
+    },
+    "to": {
+     "rule": "标准导出面板支持「整张画板」与「当前选中画框」范围切换，切换单框时自动重算便携 .dc.html / .html 目标文件名并输出明确下载回执。",
+     "expected": "检查：导出弹窗切换至「当前选中画框」时目标文件名由 BRD-9F2A.dc.html 变为 BRD-9F2A-1b.html，点击「下载 .dc.html」输出明确导出回执。"
+    }
+   },
+   {
+    "id": "A-11",
+    "fields": [
+     "rule"
+    ],
+    "from": {
+     "rule": "对标 Claude Design Present 标准，在画板右上角内置全屏逐帧交互演示舞台（?mode=present），支持顶栏帧页签、上一帧/下一帧翻页与退出演示回到 2D 画布。"
+    },
+    "to": {
+     "rule": "对标 Claude Design Present 标准，激活 ?mode=present 时隐藏全局侧栏进入全窗口沉浸逐帧交互演示舞台，支持顶栏帧页签、上一帧/下一帧翻页与退出演示回到 2D 画布。"
+    }
+   },
+   {
+    "id": "A-12",
+    "fields": [
+     "rule",
+     "expected"
+    ],
+    "from": {
+     "rule": "开放规范检查器实时输出符合 jsoncanvas.org 1.0 规范的 board.canvas 空间节点 JSON、沙箱隔离契约与 Figma / FigJam 通用快捷键，并支持从轻引用标签跳回关联设计稿。",
+     "expected": "检查：规范弹窗实时展示含 nodes 与 x_cds 的 JSON Canvas 1.0 数据；关闭弹窗后点击「已被设计稿 DSN-88B310 引用」标签跳入对应结构化设计稿。"
+    },
+    "to": {
+     "rule": "开放规范实时检查器实时输出符合 jsoncanvas.org 1.0 规范的 board.canvas 节点与边 JSON、沙箱隔离契约与 Figma / FigJam 通用快捷键，并支持从轻引用标签跳回关联设计稿。",
+     "expected": "检查：规范弹窗实时展示含 nodes 与 edges 的 JSON Canvas 1.0 清单；关闭弹窗后点击「已被设计稿 DSN-88B310 引用」跳入对应结构化设计稿详情。"
+    }
+   }
+  ]
+ },
+ "screens": {
+  "added": [
+   {
+    "id": "board-canvas-minimap",
+    "name": "自由错落三方案拓扑画布 · 右下角小地图雷达（Minimap）展开与框选导航",
+    "route": "#/design?project=star-portal&board=BRD-7E05&minimap=1",
+    "viewport": "desktop"
+   },
+   {
+    "id": "board-create-import",
+    "name": "新建与导入自由画板 · 纯画板筛选态与 .html / .dc.html / .zip 零门禁建板",
+    "route": "#/design?project=star-portal&kind=board&panel=new-board",
+    "viewport": "desktop"
+   },
+   {
+    "id": "board-frame-editor",
+    "name": "单画框属性与尺寸编辑 · 单帧改名、精确宽高、复制衍生变体与删除",
+    "route": "#/design?project=star-portal&board=BRD-4C18&panel=frame-edit&frame=A",
+    "viewport": "desktop"
+   },
+   {
+    "id": "board-frame-review",
+    "name": "画框投票短评与拍板转正式需求 · 团队选型共识一键转入待出稿队列",
+    "route": "#/design?project=star-portal&board=BRD-9F2A&panel=review&frame=1b",
+    "viewport": "desktop"
+   },
+   {
+    "id": "board-note-editor",
+    "name": "方案说明便签编辑器 · JSON Canvas 1.0「定义 / 做法 / 代价」三段式便签",
+    "route": "#/design?project=star-portal&board=BRD-9F2A&panel=note&note=note-f-1b",
+    "viewport": "desktop"
+   },
+   {
+    "id": "board-public-embed",
+    "name": "飞书 / 外部文档免登录纯净只读嵌入视图（/b/:token 与 embed=1 无侧栏画布）",
+    "route": "#/design?project=star-portal&board=BRD-9F2A&embed=1",
+    "viewport": "desktop"
+   },
+   {
+    "id": "board-share-embed",
+    "name": "帧级深链与免登录签名外链管理 · 有效期签发、飞书嵌入代码与一键吊销",
+    "route": "#/design?project=star-portal&board=BRD-9F2A&panel=share",
+    "viewport": "desktop"
+   }
+  ],
+  "removed": [],
+  "changed": [
+   {
+    "id": "board-canvas-desktop",
+    "fields": [
+     "name"
+    ],
+    "from": {
+     "name": "自由画板 · LLMGW 桌面宽屏双方案并排画布"
+    },
+    "to": {
+     "name": "自由画板 · LLMGW 桌面宽屏双方案并排画布与流程连线"
+    }
+   },
+   {
+    "id": "board-canvas-mobile",
+    "fields": [
+     "name"
+    ],
+    "from": {
+     "name": "自由画板 · MAP 移动端四方向可交互 HTML 2D 画布"
+    },
+    "to": {
+     "name": "自由画板 · MAP 移动端四方向可交互 HTML 2D 画布与方案说明便签"
+    }
+   },
+   {
+    "id": "board-export-handoff",
+    "fields": [
+     "name"
+    ],
+    "from": {
+     "name": "四层国际标准导出与智能体交接面板（.dc.html / JSON Canvas 1.0 / CLI）"
+    },
+    "to": {
+     "name": "四层国际标准真导出与 MCP 智能体交接（.dc.html / .zip / 2x PNG / PDF / MCP）"
+    }
+   },
+   {
+    "id": "board-spec-inspector",
+    "fields": [
+     "name"
+    ],
+    "from": {
+     "name": "开放规范实时检查器（JSON Canvas 1.0 拓扑、轻引用与通用快捷键）"
+    },
+    "to": {
+     "name": "开放规范实时检查器（JSON Canvas 1.0 拓扑、沙箱隔离与通用快捷键）"
+    }
+   }
+  ]
+ },
+ "docs": {
+  "added": [],
+  "removed": []
+ },
+ "meta": {
+  "frameworkVersion": {
+   "from": 3,
+   "to": 5
+  },
+  "prototypeVersion": {
+   "from": 1,
+   "to": 7
+  }
+ },
+ "files": {
+  "added": [],
+  "removed": [],
+  "changed": [
+   {
+    "path": "checks/handoff.json",
+    "area": "自检"
+   },
+   {
+    "path": "checks/result.json",
+    "area": "自检"
+   },
+   {
+    "path": "checks/states.json",
+    "area": "自检"
+   },
+   {
+    "path": "design.json",
+    "area": "其他"
+   },
+   {
+    "path": "dist/index.html",
+    "area": "原型"
+   },
+   {
+    "path": "spec/components.md",
+    "area": "文档"
+   },
+   {
+    "path": "spec/rules.md",
+    "area": "文档"
+   },
+   {
+    "path": "spec/tokens.json",
+    "area": "其他"
+   },
+   {
+    "path": "src/data-design.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/fixtures.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/main.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/DesignBoardCanvas.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/DesignLibrary.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/DesignWorkspacePage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/design-board.css",
+    "area": "源码"
+   },
+   {
+    "path": "versions.json",
+    "area": "其他"
+   },
+   {
+    "path": "交付说明.md",
+    "area": "文档"
+   },
+   {
+    "path": "交接清单.md",
+    "area": "文档"
+   },
+   {
+    "path": "思路.md",
+    "area": "文档"
+   }
+  ]
+ },
+ "checks": {
+  "from": {
+   "passed": 12,
+   "total": 12,
+   "failed": []
+  },
+  "to": {
+   "passed": 12,
+   "total": 12,
+   "failed": []
+  }
+ },
+ "source": {
+  "files": 7,
+  "bytes": 364020
+ }
+}

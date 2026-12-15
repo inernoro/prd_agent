@@ -2012,7 +2012,7 @@ diff --git a/src/fixtures.ts b/src/fixtures.ts
            createdAt: '2026-12-14T07:30:00.000Z',
            publisher: { id: 'u-lin', label: '林岚' },
            note: '推导背景关联画板: BRD-7E05（在三种早期布局中选定树状拓扑进入正式门禁）。',
-@@ -285,15 +285,128 @@ export function createDemoBoards(): DesignBoardEntry[] {
+@@ -285,15 +285,144 @@ export function createDemoBoards(): DesignBoardEntry[] {
        scope: { systemId: 'map', moduleId: 'mobile' },
        group: 'MAP 移动端重构',
        createdAt: '2026-12-14T08:00:00.000Z',
@@ -2077,6 +2077,15 @@ diff --git a/src/fixtures.ts b/src/fixtures.ts
 +          linkedFrameId: 'f-1d',
 +        },
 +      ],
++      shares: [
++        {
++          id: 'shr-feishu-01',
++          label: '飞书产品周会只读内嵌',
++          createdAt: '2026-12-14T22:00:00.000Z',
++          expiresAt: '2026-12-21T22:00:00.000Z',
++          createdBy: { id: 'u-lin', label: '林岚' },
++        },
++      ],
 +      edges: [
 +        { id: 'edge-1a-1b', fromNode: 'f-1a', toNode: 'f-1b', label: '队列重构' },
 +      ],
@@ -2119,6 +2128,13 @@ diff --git a/src/fixtures.ts b/src/fixtures.ts
 +              body: '首屏 3 秒内就能看清待办主次，建议拍板按 1b 转入正式设计稿。',
 +              createdAt: '2026-12-14T22:15:00.000Z',
 +            },
++            {
++              id: 'bfc-2',
++              actorId: 'u-gu',
++              label: '顾言',
++              body: '低频入口沉入底栏后新成员也不会迷路，赞同直接转正式待出稿需求。',
++              createdAt: '2026-12-14T22:21:00.000Z',
++            },
 +          ],
 +        },
 +        {
@@ -2147,7 +2163,7 @@ diff --git a/src/fixtures.ts b/src/fixtures.ts
        ],
      },
      {
-@@ -303,13 +416,69 @@ export function createDemoBoards(): DesignBoardEntry[] {
+@@ -303,13 +432,69 @@ export function createDemoBoards(): DesignBoardEntry[] {
        scope: { systemId: 'llmgw', moduleId: 'telemetry' },
        group: 'LLMGW 模型网关',
        createdAt: '2026-12-13T18:00:00.000Z',
@@ -2221,7 +2237,7 @@ diff --git a/src/fixtures.ts b/src/fixtures.ts
        ],
      },
      {
-@@ -322,21 +491,23 @@ export function createDemoBoards(): DesignBoardEntry[] {
+@@ -322,21 +507,26 @@ export function createDemoBoards(): DesignBoardEntry[] {
        updatedAt: '2026-12-11T16:20:00.000Z',
        author: { id: 'u-lin', label: '林岚' },
        defaultLayout: 'freeform',
@@ -2229,6 +2245,9 @@ diff --git a/src/fixtures.ts b/src/fixtures.ts
 +      deviceHint: '3 张桌面草图 HTML · 560×430',
        referencedByDesignId: 'DSN-88B310',
 +      winnerFrameId: 'cds-1',
++      edges: [
++        { id: 'edge-cds-12', fromNode: 'cds-1', toNode: 'cds-2', label: '树状 vs 表格对照' },
++      ],
        frames: [
 -        { id: 'cds-1', code: '方案 1', title: '树状父子分支拓扑台', file: 'branch-tree.html', x: 32, y: 20, width: 340, height: 350, template: 'cds-tree' },
 -        { id: 'cds-2', code: '方案 2', title: '高密度紧凑状态表格', file: 'branch-table.html', x: 396, y: 56, width: 340, height: 350, template: 'cds-table' },
@@ -2274,7 +2293,7 @@ diff --git a/src/main.tsx b/src/main.tsx
 diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanvas.tsx
 --- a/src/overrides/DesignBoardCanvas.tsx
 +++ b/src/overrides/DesignBoardCanvas.tsx
-@@ -1,391 +1,282 @@
+@@ -1,391 +1,300 @@
 -/* CDS 设计 · 自由画板 2D 多 HTML 画布、画板内 Present 逐帧演示与国际开放标准导出工作台 */
 -import { Download, Hand, Info, Link2, MousePointer, Play, Plus, Share2 } from 'lucide-react';
 -import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -2337,7 +2356,8 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +  type JsonCanvasDocument,
  } from './design-board-types';
  
- export type BoardPanelKind = '' | 'export' | 'share' | 'spec';
+-export type BoardPanelKind = '' | 'export' | 'share' | 'spec';
++export type BoardPanelKind = '' | 'export' | 'share' | 'spec' | 'note' | 'frame-edit' | 'review';
  
 -function LiveHtmlFrameSpecimen({
 -  frame,
@@ -2499,8 +2519,20 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +    minY = Math.min(minY, f.y);
 +    maxX = Math.max(maxX, f.x + f.width);
 +    maxY = Math.max(maxY, f.y + f.height + 84);
++  }
++  for (const n of notes) {
++    minX = Math.min(minX, n.x);
++    minY = Math.min(minY, n.y);
++    maxX = Math.max(maxX, n.x + n.width);
++    maxY = Math.max(maxY, n.y + n.height);
++  }
++  if (!Number.isFinite(minX)) {
++    minX = 0;
++    minY = 0;
++    maxX = 960;
++    maxY = 640;
    }
--
+ 
 -  if (kind === 'mob-1c') {
 -    const roster = [
 -      ['质检员', '3 待确认'],
@@ -2548,17 +2580,30 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 -        </div>
 -      </div>
 -    );
-+  for (const n of notes) {
-+    minX = Math.min(minX, n.x);
-+    minY = Math.min(minY, n.y);
-+    maxX = Math.max(maxX, n.x + n.width);
-+    maxY = Math.max(maxY, n.y + n.height);
-+  }
-+  if (!Number.isFinite(minX)) {
-+    minX = 0;
-+    minY = 0;
-+    maxX = 960;
-+    maxY = 640;
++  const pad = 44;
++  const topHeader = 54;
++  const logicalW = Math.min(2400, Math.max(540, Math.round(maxX - minX + pad * 2)));
++  const logicalH = Math.min(1800, Math.max(460, Math.round(maxY - minY + pad * 2 + topHeader)));
++  const scale = 2; // 2x Retina PNG
++
++  const canvas = document.createElement('canvas');
++  canvas.width = logicalW * scale;
++  canvas.height = logicalH * scale;
++  const ctx = canvas.getContext('2d')!;
++  ctx.scale(scale, scale);
++
++  // Background
++  ctx.fillStyle = background === 'solid' ? '#f6f5f0' : '#efede7';
++  ctx.fillRect(0, 0, logicalW, logicalH);
++  if (background === 'dots') {
++    ctx.fillStyle = 'rgba(28, 25, 23, 0.14)';
++    for (let y = 16; y < logicalH; y += 24) {
++      for (let x = 16; x < logicalW; x += 24) {
++        ctx.beginPath();
++        ctx.arc(x, y, 1.25, 0, Math.PI * 2);
++        ctx.fill();
++      }
++    }
    }
  
 -  if (kind === 'mob-1d') {
@@ -2629,58 +2674,6 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 -        </div>
 -      </div>
 -    );
-+  const pad = 44;
-+  const topHeader = 54;
-+  const logicalW = Math.min(2400, Math.max(540, Math.round(maxX - minX + pad * 2)));
-+  const logicalH = Math.min(1800, Math.max(460, Math.round(maxY - minY + pad * 2 + topHeader)));
-+  const scale = 2; // 2x Retina PNG
-+
-+  const canvas = document.createElement('canvas');
-+  canvas.width = logicalW * scale;
-+  canvas.height = logicalH * scale;
-+  const ctx = canvas.getContext('2d')!;
-+  ctx.scale(scale, scale);
-+
-+  // Background
-+  ctx.fillStyle = background === 'solid' ? '#f6f5f0' : '#efede7';
-+  ctx.fillRect(0, 0, logicalW, logicalH);
-+  if (background === 'dots') {
-+    ctx.fillStyle = 'rgba(28, 25, 23, 0.14)';
-+    for (let y = 16; y < logicalH; y += 24) {
-+      for (let x = 16; x < logicalW; x += 24) {
-+        ctx.beginPath();
-+        ctx.arc(x, y, 1.25, 0, Math.PI * 2);
-+        ctx.fill();
-+      }
-+    }
-   }
- 
--  if (kind === 'mob-1e') {
--    return (
--      <div className="db-specimen" data-testid="specimen-mob-1e">
--        <div className="space-y-3">
--          <div className="dw-row justify-between">
--            <code className="text-xs">导入自 .dc.html · 1e</code>
--            <span className="db-kind-pill db-kind-pill--board">七日产能读数</span>
--          </div>
--          <div>
--            <small className="block">近 7 日 AI 团队交付闭环</small>
--            <strong className="text-lg">148 件已完成 (+24%)</strong>
--          </div>
--          <div className="db-spec-box space-y-2">
--            <div className="dw-row justify-between">
--              <span>缺陷闭环率</span>
--              <strong>94.2%</strong>
--            </div>
--            <div className="dw-row justify-between">
--              <span>设计稿一次交接通过率</span>
--              <strong>88.5%</strong>
--            </div>
--          </div>
--        </div>
--        <small>由外部便携 .dc.html 画框无损导入并沙箱隔离渲染。</small>
--      </div>
--    );
 +  const ox = pad - minX;
 +  const oy = pad + topHeader - minY;
 +
@@ -2714,6 +2707,71 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +    if (note.definition) ctx.fillText(`定义：${note.definition.slice(0, 38)}`, nx + 12, ny + 44);
 +    if (note.approach) ctx.fillText(`做法：${note.approach.slice(0, 38)}`, nx + 12, ny + 64);
 +    if (note.tradeoff) ctx.fillText(`代价：${note.tradeoff.slice(0, 38)}`, nx + 12, ny + 84);
+   }
+ 
+-  if (kind === 'mob-1e') {
+-    return (
+-      <div className="db-specimen" data-testid="specimen-mob-1e">
+-        <div className="space-y-3">
+-          <div className="dw-row justify-between">
+-            <code className="text-xs">导入自 .dc.html · 1e</code>
+-            <span className="db-kind-pill db-kind-pill--board">七日产能读数</span>
+-          </div>
+-          <div>
+-            <small className="block">近 7 日 AI 团队交付闭环</small>
+-            <strong className="text-lg">148 件已完成 (+24%)</strong>
+-          </div>
+-          <div className="db-spec-box space-y-2">
+-            <div className="dw-row justify-between">
+-              <span>缺陷闭环率</span>
+-              <strong>94.2%</strong>
+-            </div>
+-            <div className="dw-row justify-between">
+-              <span>设计稿一次交接通过率</span>
+-              <strong>88.5%</strong>
+-            </div>
+-          </div>
+-        </div>
+-        <small>由外部便携 .dc.html 画框无损导入并沙箱隔离渲染。</small>
+-      </div>
++  // Frames
++  for (const frame of frames) {
++    const fx = frame.x + ox;
++    const fy = frame.y + oy;
++    const isWin = board.winnerFrameId === frame.id;
++    ctx.fillStyle = '#ffffff';
++    ctx.strokeStyle = isWin ? '#1c1917' : 'rgba(28, 25, 23, 0.16)';
++    ctx.lineWidth = isWin ? 1.6 : 1;
++    ctx.beginPath();
++    ctx.roundRect(fx, fy, frame.width, 32, 8);
++    ctx.fill();
++    ctx.stroke();
++
++    ctx.fillStyle = '#1c1917';
++    ctx.font = '700 12px Inter, system-ui, sans-serif';
++    ctx.fillText(
++      `${frame.code} · ${frame.title.slice(0, 22)}${isWin ? ' [已拍板]' : ''}`,
++      fx + 10,
++      fy + 20,
+     );
++
++    ctx.fillStyle = '#161618';
++    ctx.strokeStyle = isWin ? '#1c1917' : 'rgba(28, 25, 23, 0.2)';
++    ctx.beginPath();
++    ctx.roundRect(fx, fy + 38, frame.width, frame.height, 16);
++    ctx.fill();
++    ctx.stroke();
++
++    ctx.fillStyle = '#222226';
++    ctx.beginPath();
++    ctx.roundRect(fx + 16, fy + 58, frame.width - 32, 68, 12);
++    ctx.fill();
++    ctx.fillStyle = '#f4f4f5';
++    ctx.font = '600 13px Inter, system-ui, sans-serif';
++    ctx.fillText(frame.title.slice(0, 28), fx + 28, fy + 86);
++    ctx.fillStyle = '#a1a1aa';
++    ctx.font = '500 11px monospace';
++    ctx.fillText(`${frame.file} · ${frame.width}x${frame.height}`, fx + 28, fy + 108);
    }
  
 -  if (kind === 'gw-split') {
@@ -2764,74 +2822,6 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 -          </div>
 -        </div>
 -      </div>
-+  // Frames
-+  for (const frame of frames) {
-+    const fx = frame.x + ox;
-+    const fy = frame.y + oy;
-+    const isWin = board.winnerFrameId === frame.id;
-+    ctx.fillStyle = '#ffffff';
-+    ctx.strokeStyle = isWin ? '#1c1917' : 'rgba(28, 25, 23, 0.16)';
-+    ctx.lineWidth = isWin ? 1.6 : 1;
-+    ctx.beginPath();
-+    ctx.roundRect(fx, fy, frame.width, 32, 8);
-+    ctx.fill();
-+    ctx.stroke();
-+
-+    ctx.fillStyle = '#1c1917';
-+    ctx.font = '700 12px Inter, system-ui, sans-serif';
-+    ctx.fillText(
-+      `${frame.code} · ${frame.title.slice(0, 22)}${isWin ? ' [已拍板]' : ''}`,
-+      fx + 10,
-+      fy + 20,
-     );
-+
-+    ctx.fillStyle = '#161618';
-+    ctx.strokeStyle = isWin ? '#1c1917' : 'rgba(28, 25, 23, 0.2)';
-+    ctx.beginPath();
-+    ctx.roundRect(fx, fy + 38, frame.width, frame.height, 16);
-+    ctx.fill();
-+    ctx.stroke();
-+
-+    ctx.fillStyle = '#222226';
-+    ctx.beginPath();
-+    ctx.roundRect(fx + 16, fy + 58, frame.width - 32, 68, 12);
-+    ctx.fill();
-+    ctx.fillStyle = '#f4f4f5';
-+    ctx.font = '600 13px Inter, system-ui, sans-serif';
-+    ctx.fillText(frame.title.slice(0, 28), fx + 28, fy + 86);
-+    ctx.fillStyle = '#a1a1aa';
-+    ctx.font = '500 11px monospace';
-+    ctx.fillText(`${frame.file} · ${frame.width}x${frame.height}`, fx + 28, fy + 108);
-   }
- 
--  if (kind === 'gw-matrix') {
--    const channels = [
--      ['Anthropic 主通道', '99.94%', '310ms 首字 · 权重 60%'],
--      ['Vertex Gemini 通道', '99.88%', '205ms 首字 · 权重 30%'],
--      ['热备故障转移池', '待命接管', '429 自动降级 · 权重 10%'],
--    ] as const;
--    return (
--      <div className="db-specimen" data-testid="specimen-gw-matrix">
--        <div className="dw-row justify-between">
--          <strong>方案 B · 供应商拓扑路由矩阵与自动降级热力台</strong>
--          <code className="text-xs">3 通道健康运行</code>
--        </div>
--        <div className="db-spec-grid-3">
--          {channels.map(([name, sla, detail]) => (
--            <div key={name} className="db-spec-box space-y-1.5">
--              <div className="dw-row justify-between">
--                <strong>{name}</strong>
--                <code className="text-xs">{sla}</code>
--              </div>
--              <small className="block">{detail}</small>
--            </div>
--          ))}
--        </div>
--        <div className="db-spec-box dw-row justify-between">
--          <span>对比结论：方案 A 强于单次流式排障，方案 B 强于全局熔断态势</span>
--          <code className="text-xs">宽屏等比画框</code>
--        </div>
--      </div>
 +  return new Promise<Blob>((resolve, reject) => {
 +    canvas.toBlob(blob => {
 +      if (blob) resolve(blob);
@@ -2862,7 +2852,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +    const isWin = board.winnerFrameId === f.id;
 +    const hLine = esc(
 +      `${board.id} | Page ${idx + 1}/${frames.length} | ${f.code} (${f.file}) [${f.width}x${f.height}]${isWin ? ' [WINNER]' : ''}`,
-+    );
+     );
 +    const stream = [
 +      '0.95 0.96 0.98 rg 24 24 794 547 re f',
 +      '0.09 0.11 0.16 rg 56 76 730 400 re f',
@@ -2870,7 +2860,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +    ].join('\n');
 +    objects.push(
 +      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 ${fontObj} 0 R >> >> /Contents ${cNum} 0 R >>`,
-     );
++    );
 +    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
 +  });
 +  objects[1] = `<< /Type /Pages /Kids [${pageNums.map(n => `${n} 0 R`).join(' ')}] /Count ${pageNums.length} >>`;
@@ -2887,7 +2877,48 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +  for (let i = 1; i < offsets.length; i++) {
 +    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
    }
--
++  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
++  return new Blob([pdf], { type: 'application/pdf' });
++}
+ 
+-  if (kind === 'gw-matrix') {
+-    const channels = [
+-      ['Anthropic 主通道', '99.94%', '310ms 首字 · 权重 60%'],
+-      ['Vertex Gemini 通道', '99.88%', '205ms 首字 · 权重 30%'],
+-      ['热备故障转移池', '待命接管', '429 自动降级 · 权重 10%'],
+-    ] as const;
+-    return (
+-      <div className="db-specimen" data-testid="specimen-gw-matrix">
+-        <div className="dw-row justify-between">
+-          <strong>方案 B · 供应商拓扑路由矩阵与自动降级热力台</strong>
+-          <code className="text-xs">3 通道健康运行</code>
+-        </div>
+-        <div className="db-spec-grid-3">
+-          {channels.map(([name, sla, detail]) => (
+-            <div key={name} className="db-spec-box space-y-1.5">
+-              <div className="dw-row justify-between">
+-                <strong>{name}</strong>
+-                <code className="text-xs">{sla}</code>
+-              </div>
+-              <small className="block">{detail}</small>
+-            </div>
+-          ))}
+-        </div>
+-        <div className="db-spec-box dw-row justify-between">
+-          <span>对比结论：方案 A 强于单次流式排障，方案 B 强于全局熔断态势</span>
+-          <code className="text-xs">宽屏等比画框</code>
+-        </div>
+-      </div>
++function resolveBoardFrameByCode(board: DesignBoardEntry, code?: string): DesignBoardFrame | null {
++  if (code) {
++    const hit = board.frames.find(
++      f => f.code.toLowerCase() === code.toLowerCase() || f.id === code,
+     );
++    if (hit) return hit;
+   }
++  return board.frames[0] ?? null;
++}
+ 
 -  return (
 -    <div className="db-specimen" data-testid={`specimen-${frame.id}`}>
 -      <div className="dw-row justify-between">
@@ -2912,14 +2943,21 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 -      </div>
 -    </div>
 -  );
-+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-+  return new Blob([pdf], { type: 'application/pdf' });
++function resolveBoardNoteById(board: DesignBoardEntry, noteId?: string): DesignBoardNote | null {
++  if (noteId) {
++    const hit = (board.notes ?? []).find(n => n.id === noteId);
++    if (hit) return hit;
++  }
++  return board.notes?.[0] ?? null;
  }
  
  export function DesignBoardCanvas({
-@@ -394,46 +285,109 @@ export function DesignBoardCanvas({
+@@ -393,47 +302,144 @@ export function DesignBoardCanvas({
+   boards,
    activeBoard,
    initialFrameCode,
++  initialNoteId,
++  initialMinimapOpen = false,
    presentMode,
 +  embedMode = false,
 +  canWrite = true,
@@ -2940,6 +2978,8 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
    boards: DesignBoardEntry[];
    activeBoard: DesignBoardEntry;
    initialFrameCode?: string;
++  initialNoteId?: string;
++  initialMinimapOpen?: boolean;
    presentMode: boolean;
 +  embedMode?: boolean;
 +  canWrite?: boolean;
@@ -2983,13 +3023,43 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +  const [dropActive, setDropActive] = useState(false);
 +  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
 +  const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
-+  const [minimapOpen, setMinimapOpen] = useState(false);
++  const [minimapOpen, setMinimapOpen] = useState(() => Boolean(initialMinimapOpen));
 +
 +  // Dialog states for Note Editor, Single-Frame Editor, and Frame Review/Vote
-+  const [editingNote, setEditingNote] = useState<DesignBoardNote | null>(null);
-+  const [editingFrame, setEditingFrame] = useState<DesignBoardFrame | null>(null);
-+  const [reviewingFrameId, setReviewingFrameId] = useState<string | null>(null);
++  const [editingNote, setEditingNote] = useState<DesignBoardNote | null>(() =>
++    panel === 'note' ? resolveBoardNoteById(activeBoard, initialNoteId) : null,
++  );
++  const [editingFrame, setEditingFrame] = useState<DesignBoardFrame | null>(() =>
++    panel === 'frame-edit' ? resolveBoardFrameByCode(activeBoard, initialFrameCode) : null,
++  );
++  const [reviewingFrameId, setReviewingFrameId] = useState<string | null>(() =>
++    panel === 'review' ? (resolveBoardFrameByCode(activeBoard, initialFrameCode)?.id ?? null) : null,
++  );
 +  const [commentDraft, setCommentDraft] = useState('');
++
++  useEffect(() => {
++    setMinimapOpen(Boolean(initialMinimapOpen));
++  }, [activeBoard.id, initialMinimapOpen]);
++
++  useEffect(() => {
++    if (panel === 'note') {
++      setEditingNote(resolveBoardNoteById(activeBoard, initialNoteId));
++      setEditingFrame(null);
++      setReviewingFrameId(null);
++    } else if (panel === 'frame-edit') {
++      setEditingFrame(resolveBoardFrameByCode(activeBoard, initialFrameCode));
++      setEditingNote(null);
++      setReviewingFrameId(null);
++    } else if (panel === 'review') {
++      setReviewingFrameId(resolveBoardFrameByCode(activeBoard, initialFrameCode)?.id ?? null);
++      setEditingNote(null);
++      setEditingFrame(null);
++    } else {
++      setEditingNote(null);
++      setEditingFrame(null);
++      setReviewingFrameId(null);
++    }
++  }, [activeBoard.id, panel, initialNoteId, initialFrameCode]);
 +
 +  // Export & Public Share states
    const [exportScope, setExportScope] = useState<'all' | 'frame'>('all');
@@ -3031,7 +3101,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
    const initialSelected = useMemo(() => {
      if (initialFrameCode) {
        const hit = activeBoard.frames.find(
-@@ -441,23 +395,55 @@ export function DesignBoardCanvas({
+@@ -441,23 +447,55 @@ export function DesignBoardCanvas({
        );
        if (hit) return hit.id;
      }
@@ -3091,7 +3161,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
        const el = stageRef.current;
        if (!el || !frames.length || window.innerWidth < 768) return;
        const rect = el.getBoundingClientRect();
-@@ -471,21 +457,30 @@ export function DesignBoardCanvas({
+@@ -471,21 +509,30 @@ export function DesignBoardCanvas({
          minX = Math.min(minX, f.x);
          minY = Math.min(minY, f.y);
          maxX = Math.max(maxX, f.x + f.width);
@@ -3130,7 +3200,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
    );
  
    const focusSingleFrame = useCallback(
-@@ -496,34 +491,49 @@ export function DesignBoardCanvas({
+@@ -496,34 +543,49 @@ export function DesignBoardCanvas({
        setSelectedFrameId(frameId);
        if (!el || window.innerWidth < 768) return;
        const rect = el.getBoundingClientRect();
@@ -3188,7 +3258,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
    useEffect(() => {
      if (presentMode) return undefined;
      const stage = stageRef.current;
-@@ -532,40 +542,97 @@ export function DesignBoardCanvas({
+@@ -532,40 +594,97 @@ export function DesignBoardCanvas({
      let dragState:
        | { kind: 'pan'; startX: number; startY: number; origX: number; origY: number }
        | {
@@ -3297,7 +3367,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
          event.preventDefault();
          setPanning(true);
          dragState = {
-@@ -575,6 +642,28 @@ export function DesignBoardCanvas({
+@@ -575,6 +694,28 @@ export function DesignBoardCanvas({
            origX: pan.x,
            origY: pan.y,
          };
@@ -3326,7 +3396,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
        }
      };
  
-@@ -585,26 +674,78 @@ export function DesignBoardCanvas({
+@@ -585,26 +726,78 @@ export function DesignBoardCanvas({
            x: Math.round(dragState.origX + (event.clientX - dragState.startX)),
            y: Math.round(dragState.origY + (event.clientY - dragState.startY)),
          });
@@ -3418,7 +3488,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
        }
      };
  
-@@ -612,21 +753,39 @@ export function DesignBoardCanvas({
+@@ -612,21 +805,39 @@ export function DesignBoardCanvas({
        if (!dragState) return;
        dragState = null;
        setPanning(false);
@@ -3467,7 +3537,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
      };
  
      stage.addEventListener('mousedown', onDown);
-@@ -639,7 +798,18 @@ export function DesignBoardCanvas({
+@@ -639,7 +850,18 @@ export function DesignBoardCanvas({
        window.removeEventListener('mouseup', onUp);
        stage.removeEventListener('wheel', onWheel);
      };
@@ -3487,7 +3557,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
  
    // International FigJam / Claude Design Keyboard Shortcuts
    useEffect(() => {
-@@ -662,7 +832,11 @@ export function DesignBoardCanvas({
+@@ -662,7 +884,11 @@ export function DesignBoardCanvas({
          return;
        }
  
@@ -3500,7 +3570,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
          event.preventDefault();
          setSpaceHeld(true);
        } else if (event.shiftKey && event.code === 'Digit1') {
-@@ -674,12 +848,14 @@ export function DesignBoardCanvas({
+@@ -674,12 +900,14 @@ export function DesignBoardCanvas({
        } else if ((event.ctrlKey || event.metaKey) && event.code === 'Digit0') {
          event.preventDefault();
          setZoom(1);
@@ -3517,7 +3587,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
            `已复制画框直达深链：/design?project=${projectId}&board=${activeBoard.id}&frame=${selectedFrame.code}`,
          );
        } else if (event.altKey && event.code === 'KeyP') {
-@@ -700,27 +876,39 @@ export function DesignBoardCanvas({
+@@ -700,27 +928,39 @@ export function DesignBoardCanvas({
      };
    }, [
      presentMode,
@@ -3562,7 +3632,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
      const existing = activeBoard.frames.find(f => f.code === '1e');
      if (existing) {
        focusSingleFrame(existing.id);
-@@ -733,94 +921,664 @@ export function DesignBoardCanvas({
+@@ -733,36 +973,480 @@ export function DesignBoardCanvas({
        code: '1e',
        title: '方向四：七日产能读数',
        file: '1e-weekly-metrics.html',
@@ -3709,16 +3779,6 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 -  const triggerDownload = (filename: string, body: string, mime: string) => {
 -    try {
 -      const blob = new Blob([body], { type: mime });
--      const url = URL.createObjectURL(blob);
--      const anchor = document.createElement('a');
--      anchor.href = url;
--      anchor.download = filename;
--      document.body.appendChild(anchor);
--      anchor.click();
--      anchor.remove();
--      window.setTimeout(() => URL.revokeObjectURL(url), 800);
--    } catch {
--      /* sandboxed preview environment records receipt in status bar */
 +  const handleImportClick = () => {
 +    if (isOfflineSandboxHost()) {
 +      appendSample1eFrame();
@@ -3729,9 +3789,9 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +      fileInputRef.current.click();
 +    } else {
 +      appendSample1eFrame();
-     }
-   };
- 
++    }
++  };
++
 +  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
 +    if (event.target.files?.length) {
 +      void ingestImportedFiles(event.target.files);
@@ -3824,6 +3884,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +      notes: nextNotes,
 +    });
 +    setEditingNote(null);
++    if (panel === 'note') onOpenPanel('');
 +    announce(`已保存方案说明便签「${editingNote.title}」并同步至 JSON Canvas 1.0`);
 +    window.requestAnimationFrame(() => fitAllFrames(activeBoard.frames, nextNotes));
 +  };
@@ -3836,6 +3897,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +      notes: nextNotes.length ? nextNotes : undefined,
 +    });
 +    setEditingNote(null);
++    if (panel === 'note') onOpenPanel('');
 +    announce('已移除方案说明便签');
 +  };
 +
@@ -3909,6 +3971,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +      frames: nextFrames,
 +    });
 +    setEditingFrame(null);
++    if (panel === 'frame-edit') onOpenPanel('');
 +    announce(`已更新画框 ${editingFrame.code} 标题与视口尺寸`);
 +  };
 +
@@ -3934,6 +3997,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +    });
 +    setSelectedFrameId(clone.id);
 +    setEditingFrame(null);
++    if (panel === 'frame-edit') onOpenPanel('');
 +    announce(`已复制画框 ${source.code} 生成衍生变体 ${copyCode}`);
 +  };
 +
@@ -3956,6 +4020,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +    });
 +    setSelectedFrameId(nextFrames[0]?.id ?? '');
 +    setEditingFrame(null);
++    if (panel === 'frame-edit') onOpenPanel('');
 +    announce('已从画板移除该画框及其关联连线');
 +  };
 +
@@ -4063,15 +4128,17 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +
 +  const triggerBlobDownload = (filename: string, blob: Blob) => {
 +    try {
-+      const url = URL.createObjectURL(blob);
-+      const anchor = document.createElement('a');
-+      anchor.href = url;
-+      anchor.download = filename;
-+      document.body.appendChild(anchor);
-+      anchor.click();
-+      anchor.remove();
+       const url = URL.createObjectURL(blob);
+       const anchor = document.createElement('a');
+       anchor.href = url;
+@@ -770,57 +1454,188 @@ export function DesignBoardCanvas({
+       document.body.appendChild(anchor);
+       anchor.click();
+       anchor.remove();
+-      window.setTimeout(() => URL.revokeObjectURL(url), 800);
 +      window.setTimeout(() => URL.revokeObjectURL(url), 900);
-+    } catch {
+     } catch {
+-      /* sandboxed preview environment records receipt in status bar */
 +      /* sandboxed preview records receipt in status bar */
 +    }
 +  };
@@ -4168,7 +4235,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +      if (latestShareUrl) setLatestShareUrl('');
 +      announce(`已吊销免登录分享链接 ${shareId}，外部访问即刻失效`);
 +      return;
-+    }
+     }
 +    const now = new Date().toISOString();
 +    onUpdateBoard({
 +      ...activeBoard,
@@ -4178,8 +4245,8 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +    });
 +    setLatestShareUrl('');
 +    announce(`已吊销免登录分享链接 ${shareId}`);
-+  };
-+
+   };
+ 
 +  const mcpServerJsonConfig = useMemo(
 +    () =>
 +      JSON.stringify(
@@ -4265,7 +4332,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
                data-testid="present-prev-btn"
                onClick={() => {
                  const prev =
-@@ -832,12 +1590,12 @@ export function DesignBoardCanvas({
+@@ -832,12 +1647,12 @@ export function DesignBoardCanvas({
              >
                上一帧
              </button>
@@ -4280,7 +4347,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
                data-testid="present-next-btn"
                onClick={() => {
                  const next = activeBoard.frames[(currentIndex + 1) % activeBoard.frames.length];
-@@ -848,53 +1606,94 @@ export function DesignBoardCanvas({
+@@ -848,53 +1663,109 @@ export function DesignBoardCanvas({
              </button>
              <button
                type="button"
@@ -4347,7 +4414,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 -      </section>
 +      </main>
      );
-+    return typeof document !== 'undefined' && !embedMode
++    return typeof document !== 'undefined' && document.body
 +      ? createPortal(theaterNode, document.body)
 +      : theaterNode;
    }
@@ -4388,12 +4455,27 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +      />
 +
 +      {/* Mobile-only compact header (< 768px) */}
++      {isMobile && embedMode && (
++        <header className="db-mobile-flow-bar">
++          <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
++          <strong className="truncate">{activeBoard.id} · {activeBoard.title}</strong>
++          <button
++            type="button"
++            className="db-dock-btn db-dock-btn--outline"
++            data-testid="embed-open-present-btn"
++            onClick={() => onTogglePresent(true, selectedFrame?.code)}
++          >
++            <Play size={13} />
++            演示
++          </button>
++        </header>
++      )}
 +      {isMobile && !embedMode && (
 +        <header className="db-mobile-flow-bar">
            <select
              aria-label="切换画板"
              data-testid="board-switcher"
-@@ -904,112 +1703,173 @@ export function DesignBoardCanvas({
+@@ -904,112 +1775,193 @@ export function DesignBoardCanvas({
            >
              {boards.map(item => (
                <option key={item.id} value={item.id}>
@@ -4529,6 +4611,26 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
            backgroundPosition: `${pan.x}px ${pan.y}px`,
          }}
        >
++        {!isMobile && embedMode && (
++          <div className="db-float-top-row" data-testid="board-embed-topbar">
++            <div className="db-float-bar db-float-bar--tl" role="region" aria-label="免登录只读嵌入信息">
++              <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
++              <strong>{activeBoard.id} · {activeBoard.title}</strong>
++            </div>
++            <div className="db-float-bar db-float-bar--tr" role="toolbar" aria-label="只读嵌入操作">
++              <button
++                type="button"
++                className="db-dock-btn db-dock-btn--outline"
++                data-testid="embed-open-present-btn"
++                onClick={() => onTogglePresent(true, selectedFrame?.code)}
++              >
++                <Play size={13} />
++                全屏演示 (Present)
++              </button>
++            </div>
++          </div>
++        )}
++
 +        {!isMobile && !embedMode && (
 +          <div className="db-float-top-row">
 +            {/* Top-Left Floating Capsule: Layout Presets */}
@@ -4636,7 +4738,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
          <div
            className="db-canvas-world"
            style={{
-@@ -1017,121 +1877,520 @@ export function DesignBoardCanvas({
+@@ -1017,121 +1969,520 @@ export function DesignBoardCanvas({
            }}
          >
            {snapY !== null && <div className="db-snap-line" style={{ top: `${snapY}px` }} />}
@@ -4795,7 +4897,12 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +                  width: `${frame.width}px`,
 +                }}
 +                onMouseDown={() => handleFrameClickForConnect(frame)}
-+              >
+               >
+-                <div className="dw-row min-w-0 gap-1.5">
+-                  <span className="db-frame-code">{frame.code}</span>
+-                  <span className="db-frame-title" title={frame.title}>
+-                    {frame.title}
+-                  </span>
 +                <header
 +                  className="db-frame-handle"
 +                  data-frame-drag={frame.id}
@@ -4870,7 +4977,8 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +                      </svg>
 +                    </span>
 +                  )}
-+                </div>
+                 </div>
+-                <div className="dw-row flex-none gap-1">
 +
 +                {/* Frame-Level Voting, 1-Line Review Comment & Winner -> Formal Requirement Bar */}
 +                {!embedMode && (
@@ -4984,14 +5092,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +                  setToolMode('select');
 +                  setConnectSourceId(null);
 +                }}
-               >
--                <div className="dw-row min-w-0 gap-1.5">
--                  <span className="db-frame-code">{frame.code}</span>
--                  <span className="db-frame-title" title={frame.title}>
--                    {frame.title}
--                  </span>
--                </div>
--                <div className="dw-row flex-none gap-1">
++              >
 +                <MousePointer size={13} />
 +                交互与摆位
 +              </button>
@@ -5247,7 +5348,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
              </DialogDescription>
  
              <div className="dw-row justify-between flex-wrap gap-2 py-2">
-@@ -1153,7 +2412,7 @@ export function DesignBoardCanvas({
+@@ -1153,7 +2504,7 @@ export function DesignBoardCanvas({
                    当前选中画框 ({selectedFrame?.code ?? '1a'})
                  </button>
                </div>
@@ -5256,7 +5357,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
              </div>
  
              <div className="db-export-grid">
-@@ -1161,14 +2420,14 @@ export function DesignBoardCanvas({
+@@ -1161,14 +2512,14 @@ export function DesignBoardCanvas({
                  <div className="space-y-1">
                    <div className="dw-row justify-between">
                      <strong>1. 便携单文件画板 (.dc.html)</strong>
@@ -5274,7 +5375,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
                      {exportScope === 'all'
                        ? `${activeBoard.id}.dc.html`
                        : `${activeBoard.id}-${selectedFrame?.code ?? '1a'}.html`}
-@@ -1182,7 +2441,13 @@ export function DesignBoardCanvas({
+@@ -1182,7 +2533,13 @@ export function DesignBoardCanvas({
                          exportScope === 'all'
                            ? `${activeBoard.id}.dc.html`
                            : `${activeBoard.id}-${selectedFrame?.code ?? '1a'}.html`;
@@ -5289,7 +5390,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
                        setStatusMessage(`已按便携标准导出 ${fname}`);
                      }}
                    >
-@@ -1194,41 +2459,80 @@ export function DesignBoardCanvas({
+@@ -1194,41 +2551,80 @@ export function DesignBoardCanvas({
                <div className="db-export-card">
                  <div className="space-y-1">
                    <div className="dw-row justify-between">
@@ -5393,7 +5494,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
                    </small>
                  </div>
                  <div className="dw-row justify-between gap-2">
-@@ -1243,10 +2547,12 @@ export function DesignBoardCanvas({
+@@ -1243,10 +2639,12 @@ export function DesignBoardCanvas({
                    </select>
                    <button
                      type="button"
@@ -5408,7 +5509,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
                    </button>
                  </div>
                </div>
-@@ -1254,37 +2560,48 @@ export function DesignBoardCanvas({
+@@ -1254,37 +2652,48 @@ export function DesignBoardCanvas({
                <div className="db-export-card">
                  <div className="space-y-1">
                    <div className="dw-row justify-between">
@@ -5477,7 +5578,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
                <button type="button" className="ep-button" onClick={() => onOpenPanel('')}>
                  完成
                </button>
-@@ -1293,50 +2610,140 @@ export function DesignBoardCanvas({
+@@ -1293,50 +2702,140 @@ export function DesignBoardCanvas({
          </Dialog>
        )}
  
@@ -5645,7 +5746,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
              </footer>
            </DialogContent>
          </Dialog>
-@@ -1349,44 +2756,40 @@ export function DesignBoardCanvas({
+@@ -1349,44 +2848,40 @@ export function DesignBoardCanvas({
              className="ep-dialog dw-board-dialog"
              data-testid="board-spec-dialog"
            >
@@ -5705,7 +5806,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
                      </div>
                      <div className="dw-row justify-between">
                        <span>全屏逐帧演示模式</span>
-@@ -1395,9 +2798,9 @@ export function DesignBoardCanvas({
+@@ -1395,9 +2890,9 @@ export function DesignBoardCanvas({
                    </div>
                  </div>
                  <div className="db-export-card">
@@ -5717,14 +5818,22 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
                    </small>
                  </div>
                </div>
-@@ -1415,18 +2818,316 @@ export function DesignBoardCanvas({
+@@ -1415,18 +2910,355 @@ export function DesignBoardCanvas({
            </DialogContent>
          </Dialog>
        )}
 +
 +      {/* Dialog 4: Structured Claude-Design-Style Sticky Note Editor */}
 +      {editingNote && (
-+        <Dialog open onOpenChange={open => !open && setEditingNote(null)}>
++        <Dialog
++          open
++          onOpenChange={open => {
++            if (!open) {
++              setEditingNote(null);
++              if (panel === 'note') onOpenPanel('');
++            }
++          }}
++        >
 +          <DialogContent className="ep-dialog dw-board-dialog" data-testid="board-note-dialog">
 +            <DialogTitle>编辑方案说明便签（JSON Canvas 1.0 标准文本节点）</DialogTitle>
 +            <DialogDescription>
@@ -5784,7 +5893,14 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +                删除便签
 +              </button>
 +              <div className="dw-row gap-2">
-+                <button type="button" className="ep-button" onClick={() => setEditingNote(null)}>
++                <button
++                  type="button"
++                  className="ep-button"
++                  onClick={() => {
++                    setEditingNote(null);
++                    if (panel === 'note') onOpenPanel('');
++                  }}
++                >
 +                  取消
 +                </button>
 +                <button
@@ -5804,7 +5920,15 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +
 +      {/* Dialog 5: Single-Frame Rename / Resize / Duplicate / Delete */}
 +      {editingFrame && (
-+        <Dialog open onOpenChange={open => !open && setEditingFrame(null)}>
++        <Dialog
++          open
++          onOpenChange={open => {
++            if (!open) {
++              setEditingFrame(null);
++              if (panel === 'frame-edit') onOpenPanel('');
++            }
++          }}
++        >
 +          <DialogContent
 +            className="ep-dialog dw-board-dialog"
 +            data-testid="board-frame-edit-dialog"
@@ -5889,7 +6013,14 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +                )}
 +              </div>
 +              <div className="dw-row gap-2">
-+                <button type="button" className="ep-button" onClick={() => setEditingFrame(null)}>
++                <button
++                  type="button"
++                  className="ep-button"
++                  onClick={() => {
++                    setEditingFrame(null);
++                    if (panel === 'frame-edit') onOpenPanel('');
++                  }}
++                >
 +                  取消
 +                </button>
 +                <button
@@ -5909,7 +6040,15 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +
 +      {/* Dialog 6: Frame-Level Review Comments, Upvotes & Winner -> Formal Requirement */}
 +      {reviewingFrame && (
-+        <Dialog open onOpenChange={open => !open && setReviewingFrameId(null)}>
++        <Dialog
++          open
++          onOpenChange={open => {
++            if (!open) {
++              setReviewingFrameId(null);
++              if (panel === 'review') onOpenPanel('');
++            }
++          }}
++        >
 +          <DialogContent
 +            className="ep-dialog dw-board-dialog"
 +            data-testid="board-frame-review-dialog"
@@ -5957,6 +6096,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
 +                    onClick={() => {
 +                      void executeFrameDecision(reviewingFrame, { action: 'promote-requirement' });
 +                      setReviewingFrameId(null);
++                      if (panel === 'review') onOpenPanel('');
 +                    }}
 +                  >
 +                    以此方案发起正式稿需求
@@ -6034,7 +6174,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
    onClose: () => void;
    onCreated: (board: DesignBoardEntry) => void;
  }) {
-@@ -1435,6 +3136,45 @@ export function DesignBoardCreateDialog({
+@@ -1435,6 +3267,45 @@ export function DesignBoardCreateDialog({
      ? `${systems[0].id}::${systems[0].modules[0].id}`
      : '';
    const [scopePair, setScopePair] = useState(firstScope);
@@ -6080,7 +6220,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
  
    const commitCreate = () => {
      const [systemId, moduleId] = scopePair.split('::');
-@@ -1443,41 +3183,53 @@ export function DesignBoardCreateDialog({
+@@ -1443,41 +3314,53 @@ export function DesignBoardCreateDialog({
      const modName =
        systems.find(s => s.id === systemId)?.modules.find(m => m.id === moduleId)?.name ??
        '未分组';
@@ -6164,7 +6304,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
      };
      onCreated(created);
    };
-@@ -1485,13 +3237,13 @@ export function DesignBoardCreateDialog({
+@@ -1485,13 +3368,13 @@ export function DesignBoardCreateDialog({
    return (
      <Dialog open onOpenChange={open => !open && onClose()}>
        <DialogContent className="ep-dialog dw-board-dialog" data-testid="new-board-dialog">
@@ -6181,7 +6321,7 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
              <input
                type="text"
                data-testid="new-board-title-input"
-@@ -1502,7 +3254,7 @@ export function DesignBoardCreateDialog({
+@@ -1502,7 +3385,7 @@ export function DesignBoardCreateDialog({
            </label>
            {systems.length > 0 && (
              <label className="block space-y-1">
@@ -6190,28 +6330,27 @@ diff --git a/src/overrides/DesignBoardCanvas.tsx b/src/overrides/DesignBoardCanv
                <select
                  className="w-full"
                  value={scopePair}
-@@ -1518,6 +3270,24 @@ export function DesignBoardCreateDialog({
+@@ -1518,6 +3401,23 @@ export function DesignBoardCreateDialog({
                </select>
              </label>
            )}
-+          {!isOfflineSandboxHost() && (
-+            <label className="db-dropzone">
-+              <span className="font-semibold">
-+                导入初始 HTML / .dc.html / .zip 文件（可选，可多选）
-+              </span>
-+              <small>
-+                {uploadedFrames?.length
-+                  ? `已载入 ${uploadedFrames.length} 张 HTML 画框，创建后立即挂载画布`
-+                  : '不选文件则自动生成双方案起始画布，进入画板后也可随时点击导入或拖入文件'}
-+              </small>
-+              <input
-+                type="file"
-+                accept=".html,.htm,.dc.html,.zip,text/html,application/zip"
-+                multiple
-+                onChange={event => void handleCreateFiles(event)}
-+              />
-+            </label>
-+          )}
++          <label className="db-dropzone" data-testid="new-board-dropzone">
++            <span className="font-semibold">
++              导入初始 HTML / .dc.html / .zip 文件（可选，支持多选与双向还原）
++            </span>
++            <small>
++              {uploadedFrames?.length
++                ? `已载入 ${uploadedFrames.length} 张 HTML 画框，创建后立即挂载画布`
++                : '点击此处选择本地 .html、Claude Design .dc.html 或标准 .zip 包；不选文件则创建双方案起始画板'}
++            </small>
++            <input
++              type="file"
++              className="sr-only"
++              accept=".html,.htm,.dc.html,.zip,text/html,application/zip"
++              multiple
++              onChange={event => void handleCreateFiles(event)}
++            />
++          </label>
            <footer className="dw-row justify-end gap-2 pt-2">
              <button type="button" className="ep-button" onClick={onClose}>
                取消
@@ -6753,16 +6892,17 @@ diff --git a/src/overrides/DesignLibrary.tsx b/src/overrides/DesignLibrary.tsx
 diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspacePage.tsx
 --- a/src/overrides/DesignWorkspacePage.tsx
 +++ b/src/overrides/DesignWorkspacePage.tsx
-@@ -1,7 +1,7 @@
+@@ -1,7 +1,8 @@
  import { useExperienceReady } from '@/lib/experience-diagnostics';
  import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
++import { createPortal } from 'react-dom';
  import { Link, useLocation, useSearchParams } from 'react-router-dom';
 -import { ChevronLeft, Layers, Maximize, MoreHorizontal, PanelRightOpen, Plus, Upload, X } from 'lucide-react';
 +import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Plus, Upload, X } from 'lucide-react';
  import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
  import { MotionLink, rememberRouteFocus } from '@/components/layout/RouteMotion';
  import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-@@ -25,8 +25,14 @@ import { DesignWays } from './design-workspace/DesignWays';
+@@ -25,8 +26,14 @@ import { DesignWays } from './design-workspace/DesignWays';
  import { DesignControlBar } from './design-workspace/DesignControl';
  import { HighlightStrip } from './design-workspace/DesignHighlights';
  import { DesignLibrary, libraryStatus, type LibraryKindFilter } from './design-workspace/DesignLibrary';
@@ -6779,7 +6919,7 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
  import { DesignShareDialog } from './design-workspace/DesignShareDialog';
  import { DesignFrameworkView, FrameworkBadge, FrameworkFullscreenCanvas, frameworkTabs } from './design-workspace/DesignFramework';
  import { CopyDesignBuildPrompt, designBuildPrompt, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
-@@ -117,26 +123,134 @@ export function DesignWorkspacePage() {
+@@ -117,26 +124,136 @@ export function DesignWorkspacePage() {
    const project = option?.id ?? (demo ? '' : options.find(row => row.id === resolvedProjectId)?.id ?? '');
    const authorized = Boolean(project);
    const workspace = source.data?.projectId === project ? source.data : undefined;
@@ -6835,9 +6975,13 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
    const kindFilter: LibraryKindFilter = kindParam === 'design' || kindParam === 'board' ? kindParam : 'all';
    const boardPresent = Boolean(activeBoard) && params.get('mode') === 'present';
 +  const boardEmbed = Boolean(activeBoard) && params.get('embed') === '1';
++  const rawBoardPanel = params.get('panel') ?? '';
    const boardPanel: BoardPanelKind =
-     params.get('panel') === 'export' || params.get('panel') === 'share' || params.get('panel') === 'spec'
-       ? (params.get('panel') as BoardPanelKind)
+-    params.get('panel') === 'export' || params.get('panel') === 'share' || params.get('panel') === 'spec'
+-      ? (params.get('panel') as BoardPanelKind)
++    rawBoardPanel === 'export' || rawBoardPanel === 'share' || rawBoardPanel === 'spec'
++      || rawBoardPanel === 'note' || rawBoardPanel === 'frame-edit' || rawBoardPanel === 'review'
++      ? rawBoardPanel
        : '';
 -  useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? 'workspace'}`, Boolean(workspace));
 +  const persistBoardUpdate = useCallback((updated: DesignBoardEntry) => {
@@ -6922,7 +7066,7 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
    const coverPending = !draftId && workspace?.coverPending;
    useEffect(() => {
      if (!coverPending || source.loading || source.error) return;
-@@ -249,7 +363,7 @@ export function DesignWorkspacePage() {
+@@ -249,7 +366,7 @@ export function DesignWorkspacePage() {
    const viewedRecord = tab === 'log' && draftVisible && entry ? latestDesignRecordAt(entry) || undefined : undefined;
    const viewedBrief = requirement?.designKey;
    const viewedBriefAt = requirement?.sharedAt;
@@ -6931,7 +7075,7 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
    const serverReading = Boolean(workspace?.viewer);
    useEffect(() => {
      if (!readKey) return;
-@@ -358,12 +472,12 @@ export function DesignWorkspacePage() {
+@@ -358,12 +475,12 @@ export function DesignWorkspacePage() {
    const closeFreeze = () => { setFreezeTarget(undefined); setFreezeReason(''); dismissPanel('freeze'); };
    const selectEntry = (id: string) => {
      deliveryReturn.current = undefined;
@@ -6946,7 +7090,7 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
    const changeLibrary = (fields: Record<string, string>) => {
      const keepFrameworkFilter = frameworkId && libraryFilter && fields.framework !== '' && !fields.view;
      onChange(keepFrameworkFilter ? { ...fields, view: 'library' } : fields, Object.hasOwn(fields, 'q'));
-@@ -447,8 +561,16 @@ export function DesignWorkspacePage() {
+@@ -447,8 +564,16 @@ export function DesignWorkspacePage() {
    });
  
    const libraryPath = scopePath(project);
@@ -6964,7 +7108,7 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
      : objectModule && objectScope ? { name: objectModule.name, href: scopePath(project, objectScope) }
      : folder && folder !== '未分组' ? { name: folder, href: scopePath(project, undefined, folder) }
      : undefined;
-@@ -468,9 +590,37 @@ export function DesignWorkspacePage() {
+@@ -468,9 +593,45 @@ export function DesignWorkspacePage() {
        {projectSwitcher}
        {parent && <><span aria-hidden="true">/</span><MotionLink className="dw-crumb-parent" to={parent.href}>{parent.name}</MotionLink></>}
        {waysLibrary && <><span aria-hidden="true">/</span><span aria-current="page">验收方式</span></>}
@@ -7001,22 +7145,36 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
 +            已被设计稿 {activeBoard.referencedByDesignId} 引用
 +          </button>
 +        )}
++        {!isMobileViewport && activeBoard.promotedDesignKey && (
++          <span
++            data-testid="board-promoted-brief-chip"
++            className="db-topbar-ref"
++          >
++            已转需求 {activeBoard.promotedDesignKey}
++          </span>
++        )}
 +      </>}
        {draftVisible && entry && version && <><span aria-hidden="true">/</span><span className="dw-crumb-draft" aria-current="page">
          <strong title={version.title}>{version.title}</strong><span className="dw-status" data-state={draftState}>{statusText}</span>
        </span></>}
-@@ -640,6 +790,49 @@ export function DesignWorkspacePage() {
+@@ -640,6 +801,58 @@ export function DesignWorkspacePage() {
      );
      return <FrameworkFullscreenCanvas workspace={workspace} command={command} feedback={canvasFeedback} />;
    }
 +  if (boardEmbed && activeBoard && workspace) {
-+    return (
-+      <div className="db-embed-shell">
++    const embedNode = (
++      <main
++        className="cds-main db-embed-shell"
++        data-board-screen="embed"
++        data-testid="board-embed-shell"
++        aria-label="画板免登录只读嵌入视图"
++      >
 +        <DesignBoardCanvas
 +          projectId={workspace.projectId}
 +          boards={boards}
 +          activeBoard={activeBoard}
 +          initialFrameCode={params.get('frame') ?? undefined}
++          initialMinimapOpen={params.get('minimap') === '1'}
 +          presentMode={boardPresent}
 +          embedMode
 +          canWrite={false}
@@ -7029,8 +7187,11 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
 +          onOpenDesign={designId => selectEntry(designId)}
 +          onUpdateBoard={() => {}}
 +        />
-+      </div>
++      </main>
 +    );
++    return typeof document !== 'undefined' && document.body
++      ? createPortal(embedNode, document.body)
++      : embedNode;
 +  }
 +  if (activeBoard && boardPresent) {
 +    return (
@@ -7055,17 +7216,22 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
    return <AppShell active="design" topbar={breadcrumbs} wide>
      <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${activeBoard ? ' cds-workspace--fill dw-board-workspace' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
        {!draftVisible && messages}
-@@ -791,6 +984,9 @@ export function DesignWorkspacePage() {
+@@ -790,29 +1003,33 @@ export function DesignWorkspacePage() {
+         boards={boards}
          activeBoard={activeBoard}
          initialFrameCode={params.get('frame') ?? undefined}
++        initialNoteId={params.get('note') ?? undefined}
++        initialMinimapOpen={params.get('minimap') === '1'}
          presentMode={boardPresent}
 +        canWrite={!demo && Boolean(permissions?.write)}
 +        actorId={permissions?.actorId ?? 'member'}
 +        actorLabel={activeBoard.author.id === permissions?.actorId ? activeBoard.author.label : '团队成员'}
          panel={boardPanel}
-         onSelectBoard={nextId => onChange({ board: nextId, frame: '', mode: '', panel: '' })}
-         onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
-@@ -798,21 +994,20 @@ export function DesignWorkspacePage() {
+-        onSelectBoard={nextId => onChange({ board: nextId, frame: '', mode: '', panel: '' })}
+-        onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
++        onSelectBoard={nextId => onChange({ board: nextId, frame: '', note: '', minimap: '', mode: '', panel: '' })}
++        onOpenPanel={nextPanel => onChange({ panel: nextPanel, ...(nextPanel ? {} : { note: '' }) }, true)}
+         onTogglePresent={(nextPresent, frameCode) =>
            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
          }
          onOpenDesign={designId => selectEntry(designId)}
@@ -7095,7 +7261,7 @@ diff --git a/src/overrides/DesignWorkspacePage.tsx b/src/overrides/DesignWorkspa
              {permissions?.write && <button className="ep-button ep-button--primary" type="button" onClick={() => setUpload(true)}><Upload />发布稿件</button>}
            </>} />
        </>}
-@@ -820,11 +1015,22 @@ export function DesignWorkspacePage() {
+@@ -820,11 +1037,22 @@ export function DesignWorkspacePage() {
      {panel === 'new-board' && workspace && (
        <DesignBoardCreateDialog
          projectId={project}
@@ -7493,16 +7659,13 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
    display: flex;
    flex-direction: column;
    min-height: 0;
-@@ -166,39 +273,31 @@ main.cds-main {
+@@ -166,39 +273,36 @@ main.cds-main {
    gap: 0;
  }
  
 -.db-toolbar {
 -  flex: none;
-+.db-embed-shell {
-+  width: 100vw;
-+  height: 100dvh;
-   display: flex;
+-  display: flex;
 -  flex-wrap: wrap;
 -  align-items: center;
 -  justify-content: space-between;
@@ -7510,20 +7673,28 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
 -  padding: 8px 14px;
 -  background: var(--dw-pane);
 -  border-bottom: 1px solid var(--dw-line);
+-}
+-
+-.db-toolbar-group {
++.db-embed-shell {
++  position: fixed;
++  inset: 0;
++  z-index: 48;
++  width: 100%;
++  height: 100dvh;
++  margin: 0 !important;
++  padding: 0 !important;
+   display: flex;
+-  flex-wrap: wrap;
+-  align-items: center;
+-  gap: 8px;
+-  min-width: 0;
 +  flex-direction: column;
 +  overflow: hidden;
 +  background: var(--db-canvas-bg);
 +  color: var(--db-ink);
  }
  
--.db-toolbar-group {
--  display: flex;
--  flex-wrap: wrap;
--  align-items: center;
--  gap: 8px;
--  min-width: 0;
--}
--
 -.db-board-select {
 -  min-height: 32px;
 -  max-width: min(380px, 78vw) !important;
@@ -7548,7 +7719,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
    background-size: 24px 24px;
    user-select: none;
  }
-@@ -211,6 +310,153 @@ main.cds-main {
+@@ -211,6 +315,153 @@ main.cds-main {
    cursor: grabbing;
  }
  
@@ -7702,7 +7873,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
  .db-canvas-world {
    position: absolute;
    top: 0;
-@@ -220,27 +466,31 @@ main.cds-main {
+@@ -220,27 +471,31 @@ main.cds-main {
  
  .db-snap-line {
    position: absolute;
@@ -7741,7 +7912,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
    align-items: center;
    justify-content: space-between;
    gap: 8px;
-@@ -248,8 +498,12 @@ main.cds-main {
+@@ -248,8 +503,12 @@ main.cds-main {
    overflow: hidden;
  }
  
@@ -7755,7 +7926,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
  }
  
  .db-frame-code {
-@@ -257,15 +511,17 @@ main.cds-main {
+@@ -257,15 +516,17 @@ main.cds-main {
    align-items: center;
    padding: 1px 6px;
    border-radius: 5px;
@@ -7777,7 +7948,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
    font-weight: 600;
    color: var(--db-ink);
    overflow: hidden;
-@@ -275,184 +531,361 @@ main.cds-main {
+@@ -275,184 +536,361 @@ main.cds-main {
  
  .db-frame-mini-btn {
    min-height: 24px;
@@ -8234,7 +8405,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
  .db-export-grid {
    display: grid;
    grid-template-columns: repeat(2, minmax(0, 1fr));
-@@ -460,42 +893,69 @@ main.cds-main {
+@@ -460,42 +898,69 @@ main.cds-main {
  }
  
  .db-export-card {
@@ -8313,7 +8484,7 @@ diff --git a/src/overrides/design-board.css b/src/overrides/design-board.css
    }
  
    .db-canvas-world {
-@@ -503,23 +963,42 @@ main.cds-main {
+@@ -503,23 +968,42 @@ main.cds-main {
      transform: none !important;
      display: flex;
      flex-direction: column;

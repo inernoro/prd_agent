@@ -344,6 +344,15 @@ export function createDemoBoards(): DesignBoardEntry[] {
           linkedFrameId: 'f-1d',
         },
       ],
+      shares: [
+        {
+          id: 'shr-feishu-01',
+          label: '飞书产品周会只读内嵌',
+          createdAt: '2026-12-14T22:00:00.000Z',
+          expiresAt: '2026-12-21T22:00:00.000Z',
+          createdBy: { id: 'u-lin', label: '林岚' },
+        },
+      ],
       edges: [
         { id: 'edge-1a-1b', fromNode: 'f-1a', toNode: 'f-1b', label: '队列重构' },
       ],
@@ -381,6 +390,13 @@ export function createDemoBoards(): DesignBoardEntry[] {
               label: '沈青',
               body: '首屏 3 秒内就能看清待办主次，建议拍板按 1b 转入正式设计稿。',
               createdAt: '2026-12-14T22:15:00.000Z',
+            },
+            {
+              id: 'bfc-2',
+              actorId: 'u-gu',
+              label: '顾言',
+              body: '低频入口沉入底栏后新成员也不会迷路，赞同直接转正式待出稿需求。',
+              createdAt: '2026-12-14T22:21:00.000Z',
             },
           ],
         },
@@ -494,6 +510,9 @@ export function createDemoBoards(): DesignBoardEntry[] {
       deviceHint: '3 张桌面草图 HTML · 560×430',
       referencedByDesignId: 'DSN-88B310',
       winnerFrameId: 'cds-1',
+      edges: [
+        { id: 'edge-cds-12', fromNode: 'cds-1', toNode: 'cds-2', label: '树状 vs 表格对照' },
+      ],
       frames: [
         { id: 'cds-1', code: '方案 1', title: '树状父子分支拓扑台', file: 'branch-tree.html', x: 40, y: 36, width: 560, height: 430, template: 'cds-tree' },
         { id: 'cds-2', code: '方案 2', title: '高密度紧凑状态表格', file: 'branch-table.html', x: 634, y: 88, width: 560, height: 430, template: 'cds-table' },

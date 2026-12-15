@@ -57,7 +57,7 @@ import {
   type JsonCanvasDocument,
 } from './design-board-types';
 
-export type BoardPanelKind = '' | 'export' | 'share' | 'spec';
+export type BoardPanelKind = '' | 'export' | 'share' | 'spec' | 'note' | 'frame-edit' | 'review';
 
 export interface BoardFrameDecisionInput {
   action: 'vote' | 'comment' | 'select-winner' | 'promote-requirement';
@@ -279,11 +279,31 @@ function renderBrowserPdfBlob(board: DesignBoardEntry, singleFrame?: DesignBoard
   return new Blob([pdf], { type: 'application/pdf' });
 }
 
+function resolveBoardFrameByCode(board: DesignBoardEntry, code?: string): DesignBoardFrame | null {
+  if (code) {
+    const hit = board.frames.find(
+      f => f.code.toLowerCase() === code.toLowerCase() || f.id === code,
+    );
+    if (hit) return hit;
+  }
+  return board.frames[0] ?? null;
+}
+
+function resolveBoardNoteById(board: DesignBoardEntry, noteId?: string): DesignBoardNote | null {
+  if (noteId) {
+    const hit = (board.notes ?? []).find(n => n.id === noteId);
+    if (hit) return hit;
+  }
+  return board.notes?.[0] ?? null;
+}
+
 export function DesignBoardCanvas({
   projectId,
   boards,
   activeBoard,
   initialFrameCode,
+  initialNoteId,
+  initialMinimapOpen = false,
   presentMode,
   embedMode = false,
   canWrite = true,
@@ -304,6 +324,8 @@ export function DesignBoardCanvas({
   boards: DesignBoardEntry[];
   activeBoard: DesignBoardEntry;
   initialFrameCode?: string;
+  initialNoteId?: string;
+  initialMinimapOpen?: boolean;
   presentMode: boolean;
   embedMode?: boolean;
   canWrite?: boolean;
@@ -344,13 +366,43 @@ export function DesignBoardCanvas({
   const [dropActive, setDropActive] = useState(false);
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
-  const [minimapOpen, setMinimapOpen] = useState(false);
+  const [minimapOpen, setMinimapOpen] = useState(() => Boolean(initialMinimapOpen));
 
   // Dialog states for Note Editor, Single-Frame Editor, and Frame Review/Vote
-  const [editingNote, setEditingNote] = useState<DesignBoardNote | null>(null);
-  const [editingFrame, setEditingFrame] = useState<DesignBoardFrame | null>(null);
-  const [reviewingFrameId, setReviewingFrameId] = useState<string | null>(null);
+  const [editingNote, setEditingNote] = useState<DesignBoardNote | null>(() =>
+    panel === 'note' ? resolveBoardNoteById(activeBoard, initialNoteId) : null,
+  );
+  const [editingFrame, setEditingFrame] = useState<DesignBoardFrame | null>(() =>
+    panel === 'frame-edit' ? resolveBoardFrameByCode(activeBoard, initialFrameCode) : null,
+  );
+  const [reviewingFrameId, setReviewingFrameId] = useState<string | null>(() =>
+    panel === 'review' ? (resolveBoardFrameByCode(activeBoard, initialFrameCode)?.id ?? null) : null,
+  );
   const [commentDraft, setCommentDraft] = useState('');
+
+  useEffect(() => {
+    setMinimapOpen(Boolean(initialMinimapOpen));
+  }, [activeBoard.id, initialMinimapOpen]);
+
+  useEffect(() => {
+    if (panel === 'note') {
+      setEditingNote(resolveBoardNoteById(activeBoard, initialNoteId));
+      setEditingFrame(null);
+      setReviewingFrameId(null);
+    } else if (panel === 'frame-edit') {
+      setEditingFrame(resolveBoardFrameByCode(activeBoard, initialFrameCode));
+      setEditingNote(null);
+      setReviewingFrameId(null);
+    } else if (panel === 'review') {
+      setReviewingFrameId(resolveBoardFrameByCode(activeBoard, initialFrameCode)?.id ?? null);
+      setEditingNote(null);
+      setEditingFrame(null);
+    } else {
+      setEditingNote(null);
+      setEditingFrame(null);
+      setReviewingFrameId(null);
+    }
+  }, [activeBoard.id, panel, initialNoteId, initialFrameCode]);
 
   // Export & Public Share states
   const [exportScope, setExportScope] = useState<'all' | 'frame'>('all');
@@ -1151,6 +1203,7 @@ export function DesignBoardCanvas({
       notes: nextNotes,
     });
     setEditingNote(null);
+    if (panel === 'note') onOpenPanel('');
     announce(`已保存方案说明便签「${editingNote.title}」并同步至 JSON Canvas 1.0`);
     window.requestAnimationFrame(() => fitAllFrames(activeBoard.frames, nextNotes));
   };
@@ -1163,6 +1216,7 @@ export function DesignBoardCanvas({
       notes: nextNotes.length ? nextNotes : undefined,
     });
     setEditingNote(null);
+    if (panel === 'note') onOpenPanel('');
     announce('已移除方案说明便签');
   };
 
@@ -1236,6 +1290,7 @@ export function DesignBoardCanvas({
       frames: nextFrames,
     });
     setEditingFrame(null);
+    if (panel === 'frame-edit') onOpenPanel('');
     announce(`已更新画框 ${editingFrame.code} 标题与视口尺寸`);
   };
 
@@ -1261,6 +1316,7 @@ export function DesignBoardCanvas({
     });
     setSelectedFrameId(clone.id);
     setEditingFrame(null);
+    if (panel === 'frame-edit') onOpenPanel('');
     announce(`已复制画框 ${source.code} 生成衍生变体 ${copyCode}`);
   };
 
@@ -1283,6 +1339,7 @@ export function DesignBoardCanvas({
     });
     setSelectedFrameId(nextFrames[0]?.id ?? '');
     setEditingFrame(null);
+    if (panel === 'frame-edit') onOpenPanel('');
     announce('已从画板移除该画框及其关联连线');
   };
 
@@ -1660,7 +1717,7 @@ export function DesignBoardCanvas({
         </div>
       </main>
     );
-    return typeof document !== 'undefined' && !embedMode
+    return typeof document !== 'undefined' && document.body
       ? createPortal(theaterNode, document.body)
       : theaterNode;
   }
@@ -1692,6 +1749,21 @@ export function DesignBoardCanvas({
       />
 
       {/* Mobile-only compact header (< 768px) */}
+      {isMobile && embedMode && (
+        <header className="db-mobile-flow-bar">
+          <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
+          <strong className="truncate">{activeBoard.id} · {activeBoard.title}</strong>
+          <button
+            type="button"
+            className="db-dock-btn db-dock-btn--outline"
+            data-testid="embed-open-present-btn"
+            onClick={() => onTogglePresent(true, selectedFrame?.code)}
+          >
+            <Play size={13} />
+            演示
+          </button>
+        </header>
+      )}
       {isMobile && !embedMode && (
         <header className="db-mobile-flow-bar">
           <select
@@ -1766,6 +1838,26 @@ export function DesignBoardCanvas({
           backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}
       >
+        {!isMobile && embedMode && (
+          <div className="db-float-top-row" data-testid="board-embed-topbar">
+            <div className="db-float-bar db-float-bar--tl" role="region" aria-label="免登录只读嵌入信息">
+              <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
+              <strong>{activeBoard.id} · {activeBoard.title}</strong>
+            </div>
+            <div className="db-float-bar db-float-bar--tr" role="toolbar" aria-label="只读嵌入操作">
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="embed-open-present-btn"
+                onClick={() => onTogglePresent(true, selectedFrame?.code)}
+              >
+                <Play size={13} />
+                全屏演示 (Present)
+              </button>
+            </div>
+          </div>
+        )}
+
         {!isMobile && !embedMode && (
           <div className="db-float-top-row">
             {/* Top-Left Floating Capsule: Layout Presets */}
@@ -2821,7 +2913,15 @@ export function DesignBoardCanvas({
 
       {/* Dialog 4: Structured Claude-Design-Style Sticky Note Editor */}
       {editingNote && (
-        <Dialog open onOpenChange={open => !open && setEditingNote(null)}>
+        <Dialog
+          open
+          onOpenChange={open => {
+            if (!open) {
+              setEditingNote(null);
+              if (panel === 'note') onOpenPanel('');
+            }
+          }}
+        >
           <DialogContent className="ep-dialog dw-board-dialog" data-testid="board-note-dialog">
             <DialogTitle>编辑方案说明便签（JSON Canvas 1.0 标准文本节点）</DialogTitle>
             <DialogDescription>
@@ -2881,7 +2981,14 @@ export function DesignBoardCanvas({
                 删除便签
               </button>
               <div className="dw-row gap-2">
-                <button type="button" className="ep-button" onClick={() => setEditingNote(null)}>
+                <button
+                  type="button"
+                  className="ep-button"
+                  onClick={() => {
+                    setEditingNote(null);
+                    if (panel === 'note') onOpenPanel('');
+                  }}
+                >
                   取消
                 </button>
                 <button
@@ -2901,7 +3008,15 @@ export function DesignBoardCanvas({
 
       {/* Dialog 5: Single-Frame Rename / Resize / Duplicate / Delete */}
       {editingFrame && (
-        <Dialog open onOpenChange={open => !open && setEditingFrame(null)}>
+        <Dialog
+          open
+          onOpenChange={open => {
+            if (!open) {
+              setEditingFrame(null);
+              if (panel === 'frame-edit') onOpenPanel('');
+            }
+          }}
+        >
           <DialogContent
             className="ep-dialog dw-board-dialog"
             data-testid="board-frame-edit-dialog"
@@ -2986,7 +3101,14 @@ export function DesignBoardCanvas({
                 )}
               </div>
               <div className="dw-row gap-2">
-                <button type="button" className="ep-button" onClick={() => setEditingFrame(null)}>
+                <button
+                  type="button"
+                  className="ep-button"
+                  onClick={() => {
+                    setEditingFrame(null);
+                    if (panel === 'frame-edit') onOpenPanel('');
+                  }}
+                >
                   取消
                 </button>
                 <button
@@ -3006,7 +3128,15 @@ export function DesignBoardCanvas({
 
       {/* Dialog 6: Frame-Level Review Comments, Upvotes & Winner -> Formal Requirement */}
       {reviewingFrame && (
-        <Dialog open onOpenChange={open => !open && setReviewingFrameId(null)}>
+        <Dialog
+          open
+          onOpenChange={open => {
+            if (!open) {
+              setReviewingFrameId(null);
+              if (panel === 'review') onOpenPanel('');
+            }
+          }}
+        >
           <DialogContent
             className="ep-dialog dw-board-dialog"
             data-testid="board-frame-review-dialog"
@@ -3054,6 +3184,7 @@ export function DesignBoardCanvas({
                     onClick={() => {
                       void executeFrameDecision(reviewingFrame, { action: 'promote-requirement' });
                       setReviewingFrameId(null);
+                      if (panel === 'review') onOpenPanel('');
                     }}
                   >
                     以此方案发起正式稿需求
@@ -3270,24 +3401,23 @@ export function DesignBoardCreateDialog({
               </select>
             </label>
           )}
-          {!isOfflineSandboxHost() && (
-            <label className="db-dropzone">
-              <span className="font-semibold">
-                导入初始 HTML / .dc.html / .zip 文件（可选，可多选）
-              </span>
-              <small>
-                {uploadedFrames?.length
-                  ? `已载入 ${uploadedFrames.length} 张 HTML 画框，创建后立即挂载画布`
-                  : '不选文件则自动生成双方案起始画布，进入画板后也可随时点击导入或拖入文件'}
-              </small>
-              <input
-                type="file"
-                accept=".html,.htm,.dc.html,.zip,text/html,application/zip"
-                multiple
-                onChange={event => void handleCreateFiles(event)}
-              />
-            </label>
-          )}
+          <label className="db-dropzone" data-testid="new-board-dropzone">
+            <span className="font-semibold">
+              导入初始 HTML / .dc.html / .zip 文件（可选，支持多选与双向还原）
+            </span>
+            <small>
+              {uploadedFrames?.length
+                ? `已载入 ${uploadedFrames.length} 张 HTML 画框，创建后立即挂载画布`
+                : '点击此处选择本地 .html、Claude Design .dc.html 或标准 .zip 包；不选文件则创建双方案起始画板'}
+            </small>
+            <input
+              type="file"
+              className="sr-only"
+              accept=".html,.htm,.dc.html,.zip,text/html,application/zip"
+              multiple
+              onChange={event => void handleCreateFiles(event)}
+            />
+          </label>
           <footer className="dw-row justify-end gap-2 pt-2">
             <button type="button" className="ep-button" onClick={onClose}>
               取消

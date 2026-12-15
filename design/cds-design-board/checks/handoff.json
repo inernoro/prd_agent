@@ -1,15 +1,22 @@
 {
  "policy": "local-prototype-v1",
  "status": "passed",
- "binding": "bd05cc6baf32b80a3d1aa79f45a22cfcd5e70e04a6ba759f4a35f84c43e52ea0",
- "runAt": "2026-12-14T19:55:42.540Z",
+ "binding": "2f2c306a5fa8456ef21600236d69c668dd207aa582c56b238fb9b27d710b563f",
+ "runAt": "2026-12-15T08:42:05.268Z",
  "runner": "cds/src/services/design-handoff-browser.ts",
  "cases": [
   {
-   "caseId": "library-kind-filter-and-create-board",
+   "caseId": "library-kind-filter-hide-attention",
    "status": "passed",
    "ruleIds": [
     "A-07"
+   ]
+  },
+  {
+   "caseId": "create-import-board-zero-gate-flow",
+   "status": "passed",
+   "ruleIds": [
+    "A-14"
    ]
   },
   {
@@ -27,10 +34,53 @@
    ]
   },
   {
+   "caseId": "minimap-radar-and-freeform-layout-flow",
+   "status": "passed",
+   "ruleIds": [
+    "A-15"
+   ]
+  },
+  {
+   "caseId": "sticky-note-structured-edit-flow",
+   "status": "passed",
+   "ruleIds": [
+    "A-16"
+   ]
+  },
+  {
+   "caseId": "single-frame-duplicate-variant-flow",
+   "status": "passed",
+   "ruleIds": [
+    "A-17"
+   ]
+  },
+  {
+   "caseId": "frame-review-comment-and-promote-brief",
+   "status": "passed",
+   "ruleIds": [
+    "A-18"
+   ]
+  },
+  {
    "caseId": "export-handoff-standards-flow",
    "status": "passed",
    "ruleIds": [
-    "A-10"
+    "A-10",
+    "A-19"
+   ]
+  },
+  {
+   "caseId": "public-share-issue-and-revoke-flow",
+   "status": "passed",
+   "ruleIds": [
+    "A-13"
+   ]
+  },
+  {
+   "caseId": "public-embed-readonly-to-present-flow",
+   "status": "passed",
+   "ruleIds": [
+    "A-20"
    ]
   },
   {
