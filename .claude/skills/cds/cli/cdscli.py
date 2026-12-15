@@ -37,6 +37,7 @@ import http.cookiejar
 import html
 import io
 import http.client  # noqa: F401  -- 用于 IncompleteRead 类型捕获
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import math
 import os
@@ -53,12 +54,13 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.41"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.0"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -372,7 +374,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _request(method: str, path: str, body: Any = None, timeout: int = 15,
+def _request(method: str, path: str, body: Any = None, timeout: float = 15,
              extra_headers: dict[str, str] | None = None,
              fatal_network_errors: bool = True,
              follow_redirects: bool = True) -> tuple[int, Any, dict[str, str]]:
@@ -602,10 +604,11 @@ def _describe_trigger_failure(trigger: dict[str, Any]) -> str:
     return trigger.get("error") or (f"http_{status}" if status is not None else "unknown")
 
 
-def _call(method: str, path: str, body: Any = None, timeout: int = 15,
-          quiet: bool = False) -> Any:
+def _call(method: str, path: str, body: Any = None, timeout: float = 15,
+          quiet: bool = False, *, protected: bool = False) -> Any:
     """High-level HTTP: returns parsed body on 2xx, exits with code on error."""
-    status, parsed, _hdrs = _request(method, path, body=body, timeout=timeout)
+    options = {"follow_redirects": False, "fatal_network_errors": False} if protected else {}
+    status, parsed, _hdrs = _request(method, path, body=body, timeout=timeout, **options)
     if 200 <= status < 300:
         return parsed
     if quiet:
@@ -981,7 +984,7 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
             candidate.resolve().relative_to(skills_root.resolve())
             contents = candidate.read_bytes() if candidate.is_file() else None
             matches = contents is not None and hashlib.sha256(contents).hexdigest() == digest
-            is_text = relative.name == ".gitignore" or relative.suffix in {".md", ".json", ".py", ".mjs"}
+            is_text = relative.name == ".gitignore" or relative.suffix in {".md", ".json", ".py", ".mjs", ".cjs"}
             if not matches and contents is not None and is_text and b"\r\n" in contents and b"\0" not in contents:
                 canonical = contents.replace(b"\r\n", b"\n")
                 contents.decode("utf-8")
@@ -1539,22 +1542,281 @@ def cmd_branch_status(args: argparse.Namespace) -> None:
     die(f"分支不存在: {args.id}", code=2)
 
 
+_OPERATOR_BASE = "/api/cds-system/operator"
+_DB_OPS = ("database.sql", "database.mongo")
+_REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_OP_ID = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+")
+# 旧站的 error、args、result 可能包含 SQL、凭据和原始输出。只解释已知的结构化状态。
+_OPERATOR_STATES = {
+    "pending": ("pending", "poll", "已进入待审批，尚未执行。无法确认通知送达或已读。"),
+    "approved": ("approved", "poll", "已批准，执行结果待确认。"),
+    "completed": ("completed", "done", "已执行完成。"),
+    "not_accepted": ("preflight_failed", "fix_request", "预检未受理，未进入待审批，未执行。请核对项目、资源和操作内容。"),
+    "rejected": ("rejected", "stop", "审批人已拒绝，未执行。请停止并核对授权范围。"),
+    "expired": ("expired", "request_again", "等待审批已过期，未执行。确认仍有需要后再申请。"),
+    "failed": ("execution_failed", "verify_result", "已批准，执行失败或结果未知。请先核实实际状态，避免重复执行。"),
+    "unknown": ("execution_unknown", "verify_result", "未能确认执行结果。请核对原请求和目标状态，避免重复执行。"),
+}
+_OPERATOR_REASONS = {
+    "invalid_request": "请核对必填参数、项目、分支和资源。",
+    "database_project_key_required": "请使用目标项目已授权的项目凭据。",
+    "project_mismatch": "请核对当前凭据与目标项目，不得切换项目重放。",
+    "unknown_operation": "请用 operator capabilities 核对当前站点支持的操作。",
+    "operator_queue_full": "审批队列已满，请等待队列释放。",
+    "database_engine_unsupported": "当前站点不支持该数据库操作。SQL Server 建库需要支持此能力的控制面。",
+    "sqlserver_create_only": "SQL Server 仅允许单条 CREATE DATABASE 和合法的非系统库名，请修正申请内容。",
+    "sqlserver_target_unavailable": "请核实 SQL Server 资源绑定及实例是否已就绪。",
+    "sqlserver_client_unavailable": "请由管理员核对 SQL Server 实例中的管理客户端。",
+    "sqlserver_auth_unavailable": "请由管理员核对 SQL Server 托管凭据，不要传递密码。",
+    "sqlserver_database_exists": "目标数据库已存在，请核对库名和归属，勿重复建库。",
+    "sqlserver_target_changed": "目标或凭据已发生变化，请核实原资源，重新申请审批。",
+    "sqlserver_execution_failed": "建库结果未知，请先核实数据库是否已存在，勿重复提交。",
+    "shell_exit_nonzero": "命令返回非零退出码，请检查实际影响，勿重复执行。",
+    "request_not_found": "未找到原请求，请在原站点用 operator mine 核实，勿重复提交。",
+    "unauthorized": "未确认当前凭据，请用 auth inspect --strict 核对原站点与当前项目。",
+    "forbidden": "请核对原站点、当前凭据和操作权限，勿改用其他身份重放。",
+    "rejection_unknown": "请求已被拒绝，无法确定拒绝环节。请核对原请求。",
+}
+
+
+def _operator_problem(code: str, message: str, action: str, *, request_id: str | None = None,
+                      exit_code: int = 3, status: str = "unknown") -> None:
+    data = {"id": request_id, "status": status, "code": code, "message": message, "nextAction": action, "retryable": False}
+    die(message, code=exit_code, extra={"approvalState": status, "data": data})
+
+
+def _operator_http(method: str, path: str, *, body: Any = None, timeout: float = 15,
+                   request_id: str | None = None) -> dict[str, Any]:
+    """每次调用只发一个请求。尤其不能把带凭据的写申请重定向、重放或原样打印。"""
+    try:
+        payload = _call(method, path, body=body, timeout=timeout, quiet=True, protected=True)
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        payload = None
+    if isinstance(payload, dict) and not payload.get("__error__"):
+        return payload
+    http_status = payload.get("status") if isinstance(payload, dict) else 0
+    error = payload.get("body") if isinstance(payload, dict) else None
+    if (path.startswith(_OPERATOR_BASE + "/request") and isinstance(error, dict)
+            and isinstance(error.get("receipt"), dict) and error["receipt"].get("status") in ("not_accepted", "unknown")):
+        return {"ok": False, "receipt": error["receipt"]}
+    if http_status == 404 and path.startswith((_OPERATOR_BASE + "/capabilities", _OPERATOR_BASE + "/mine")):
+        _operator_problem("unsupported", "当前站点未提供此查询。已有编号可用 operator status 核对，请勿重发。", "check_access", exit_code=2)
+    if http_status in (400, 401, 403, 404, 413, 422, 429):
+        code = {401: "unauthorized", 403: "forbidden", 404: "request_not_found", 429: "operator_queue_full"}.get(http_status, "invalid_request")
+        if isinstance(error, dict) and error.get("error") in ("database_project_key_required", "project_mismatch", "operator_queue_full"):
+            code = error["error"]
+        action = {"database_project_key_required": "use_project_key", "forbidden": "check_access", "unauthorized": "check_access",
+                  "request_not_found": "verify_result", "operator_queue_full": "retry_later"}.get(code, "fix_request")
+        _operator_problem(code, _OPERATOR_REASONS[code], action, request_id=request_id, exit_code=2,
+                          status="not_accepted" if method == "POST" else "unknown")
+    _operator_problem("response_unknown", "未能确认 CDS 响应。请在原站点用 operator mine 或原编号核对，勿重复提交。",
+                      "verify_result", request_id=request_id)
+
+
+def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_id: str | None = None,
+                      db: bool = False, history: bool = False) -> dict[str, Any]:
+    """统一解释新站脱敏回执与旧站 request。身份、阶段或执行证据冲突时绝不报成功。"""
+    payload = payload if isinstance(payload, dict) else {}
+    modern = "receipt" in payload
+    raw = payload.get("receipt" if modern else "request")
+    raw = raw if isinstance(raw, dict) else {}
+    request_id, op, status = raw.get("id"), raw.get("opId"), raw.get("status")
+    legacy = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+    if (not isinstance(status, str) or status not in _OPERATOR_STATES
+            or not (isinstance(request_id, str) and _REQUEST_ID.fullmatch(request_id)
+                    or (not history and modern and request_id is None and status in ("not_accepted", "unknown")))
+            or not (isinstance(op, str) and _OP_ID.fullmatch(op)
+                    or (modern and op is None and (history or status in ("not_accepted", "unknown"))))
+            or (expected_id and request_id not in (None, expected_id))
+            or (expected_op and op not in (None, expected_op))
+            or (db and op is not None and op not in _DB_OPS)
+            or (modern and (legacy.get("id", request_id) != request_id or (op and legacy.get("opId", op) != op)))
+            or (status in ("pending", "approved", "completed") and (
+                payload.get("ok", True) is not True or legacy.get("status", status) != status
+                or (modern and raw.get("code", status) != status)))):
+        _operator_problem("invalid_receipt", "未能确认请求回执。请在原站点用 operator mine 或原编号核对，避免重复提交。",
+                          "verify_result", request_id=expected_id)
+    code = raw.get("code") if modern else None
+    if not modern and status == "rejected" and not raw.get("approvedBy"):
+        if raw.get("preflightReason") or (not raw.get("rejectedAt") and raw.get("error")):
+            status, code = "not_accepted", raw.get("preflightReason")
+        else:
+            code = "rejection_unknown"
+    if op == "shell.run" and status == "completed" and (not modern or "result" in legacy):
+        result = legacy.get("result")
+        details = result.get("details") if isinstance(result, dict) else None
+        exit_code = details.get("exitCode") if isinstance(details, dict) else None
+        if type(exit_code) is not int:
+            status, code = "unknown", "execution_unknown"
+        elif exit_code != 0:
+            status, code = "failed", "shell_exit_nonzero"
+    default_code, action, message = _OPERATOR_STATES[status]
+    if status in ("not_accepted", "unknown", "failed", "rejected") and isinstance(code, str) and code in _OPERATOR_REASONS:
+        message = ("预检未受理，未进入待审批。" if status == "not_accepted" else "") + _OPERATOR_REASONS[code]
+        action = {"database_project_key_required": "use_project_key", "unknown_operation": "discover",
+                  "operator_queue_full": "retry_later", "forbidden": "check_access"}.get(code, action)
+    else:
+        code = default_code
+    if modern and status in ("not_accepted", "failed", "unknown") and raw.get("nextAction") in (
+            "fix_request", "use_project_key", "check_access", "discover", "retry_later", "stop", "verify_result"):
+        action = raw["nextAction"]
+    data = {"id": request_id or expected_id, "opId": op or expected_op, "status": status, "code": code,
+            "nextAction": action, "message": message,
+            "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
+    for key in ("requestedAt", "updatedAt", "approvedAt", "rejectedAt", "finishedAt"):
+        stamp = raw.get(key)
+        if isinstance(stamp, str) and re.fullmatch(r"\d{4}-\d\d-\d\d(?:T[0-9:.+-]{5,24}Z?)?", stamp):
+            data[key] = stamp
+    return data
+
+
+def _operator_finish(data: dict[str, Any], *, db: bool = False, timed_out: bool = False) -> None:
+    status, rid = data["status"], data["id"]
+    message = (f"请求 {rid} " if rid else "") + data["message"]
+    if status == "completed":
+        ok(data, note=message)
+    if status in ("pending", "approved"):
+        if timed_out:
+            data["timedOut"] = True
+            message += "本次等待已结束，原请求未取消。"
+        message += f"请用 {'db' if db else 'operator'} status {rid} 核对，勿重复提交。"
+        if _HUMAN:
+            print("[WAIT] " + message)
+            sys.exit(3)
+    extra = {"approvalState": status, "data": data}
+    if db and status in ("rejected", "failed", "expired", "not_accepted"):
+        extra["request"] = data  # 兼容旧 db status 读取失败回执的字段。
+    die(message, code=3 if status in ("pending", "approved", "unknown") else 1, extra=extra)
+
+
+def _db_receipt(payload: Any, *, expected_op: str | None = None, expected_id: str | None = None) -> None:
+    _operator_finish(_operator_receipt(payload, expected_op=expected_op, expected_id=expected_id, db=True), db=True)
+
+
+def _operator_timeout(args: argparse.Namespace) -> int | None:
+    timeout = getattr(args, "timeout", None)
+    if timeout is not None and not 1 <= timeout <= 3600:
+        _operator_problem("invalid_request", "等待时间须为 1 至 3600 秒。", "fix_request", exit_code=2)
+    return timeout
+
+
+def _operator_status(rid: str, timeout: int | None, *, op: str | None = None, db: bool = False) -> None:
+    if not _REQUEST_ID.fullmatch(rid):
+        _operator_problem("invalid_request", "请使用原请求编号。", "fix_request", exit_code=2)
+    deadline = time.monotonic() + timeout if timeout else None
+    last_status = None
+    while True:
+        remaining = deadline - time.monotonic() if deadline else 15
+        payload = _operator_http("GET", f"{_OPERATOR_BASE}/requests/{rid}", request_id=rid,
+                                 timeout=max(0.01, min(15, remaining)))
+        data = _operator_receipt(payload, expected_id=rid, expected_op=op, db=db)
+        if deadline is None or data["status"] not in ("pending", "approved"):
+            _operator_finish(data, db=db)
+        if last_status != data["status"]:
+            print(f"[WAIT] 请求 {rid} {data['message']}正在等待，最多 {timeout} 秒。", file=sys.stderr, flush=True)
+            last_status = data["status"]
+        op = data["opId"]
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(2, remaining))
+        if time.monotonic() >= deadline:
+            _operator_finish(data, db=db, timed_out=True)
+
+
+def _operator_capabilities() -> list[dict[str, Any]]:
+    payload = _operator_http("GET", _OPERATOR_BASE + "/capabilities")
+    ops = payload.get("ops")
+    if payload.get("ok") is not True or not isinstance(ops, list):
+        _operator_problem("invalid_capabilities", "无法确认当前站点的操作目录，未提交。请核对站点版本和权限。", "check_access")
+    public = {}
+    for item in ops:
+        item = item if isinstance(item, dict) else {}
+        op, required, optional = item.get("id"), item.get("requiredArgs"), item.get("optionalArgs", [])
+        if (not isinstance(op, str) or not _OP_ID.fullmatch(op) or op in public
+                or not isinstance(required, list) or not isinstance(optional, list)
+                or not all(isinstance(k, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,63}", k) for k in required + optional)
+                or item.get("danger") not in ("safe", "sensitive", "destructive")
+                or type(item.get("requiresProjectKey")) is not bool or type(item.get("requestable")) is not bool):
+            _operator_problem("invalid_capabilities", "操作目录不完整，未提交。请核对当前站点版本。", "discover")
+        name = item.get("name")
+        name = name.split("(")[0].strip() if isinstance(name, str) else ""
+        public[op] = {"id": op, "name": name if re.fullmatch(r"[\w .-]{1,100}", name) else op, "danger": item["danger"],
+                      "requiredArgs": required, "optionalArgs": optional,
+                      "requiresProjectKey": item["requiresProjectKey"], "requestable": item["requestable"]}
+    return list(public.values())
+
+
+def _operator_args(filename: str) -> dict[str, Any]:
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError()
+        return obj
+    try:
+        data = json.loads(Path(filename).read_text(encoding="utf-8"), object_pairs_hook=unique)
+        if not isinstance(data, dict):
+            raise ValueError()
+        json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        return data
+    except (OSError, ValueError, RecursionError):
+        _operator_problem("invalid_request", "未提交。请提供无重复字段的 UTF-8 JSON 参数对象。", "fix_request",
+                          exit_code=2, status="not_accepted")
+
+
+def cmd_operator(args: argparse.Namespace) -> None:
+    action = args.operator_action
+    timeout = _operator_timeout(args)  # 参数不合法时，必须在提交之前停止。
+    if action in ("status", "wait"):
+        _operator_status(args.request_id, timeout)
+    if action == "mine":
+        if not 1 <= args.limit <= 100:
+            _operator_problem("invalid_request", "请查看最近 1 至 100 笔请求。", "fix_request", exit_code=2)
+        payload = _operator_http("GET", f"{_OPERATOR_BASE}/mine?limit={args.limit}")
+        receipts = payload.get("receipts")
+        if payload.get("ok") is not True or not isinstance(receipts, list):
+            _operator_problem("invalid_receipt", "无法读取本人记录，请核对原站点和凭据，勿重发。", "check_access")
+        ok({"receipts": [_operator_receipt({"receipt": r}, history=True) for r in receipts]},
+           note="仅查询当前凭据的近期回执。按编号核实结果，不能据此认定通知送达或自动重提。")
+    if action == "capabilities":
+        ok({"ops": _operator_capabilities()}, note="可申请的操作仍需 CDS 核对权限和审批。")
+    params = _operator_args(args.args_file)
+    project = os.environ.get("CDS_PROJECT_ID", "").strip()
+    if project and params.get("projectId", project) != project:
+        _operator_problem("project_mismatch", _OPERATOR_REASONS["project_mismatch"], "check_access",
+                          exit_code=2, status="not_accepted")
+    capability = next((op for op in _operator_capabilities() if op["id"] == args.op_id), None)
+    if capability and not capability["requestable"] and capability["requiresProjectKey"]:
+        _operator_problem("database_project_key_required", _OPERATOR_REASONS["database_project_key_required"],
+                          "use_project_key", exit_code=2, status="not_accepted")
+    if not capability or not capability["requestable"]:
+        _operator_problem("unavailable_operation", "当前身份无法申请该操作，未提交。请用 operator capabilities 核对。", "discover",
+                          exit_code=2, status="not_accepted")
+    required = set(capability["requiredArgs"])
+    if not required <= params.keys() <= required.union(capability["optionalArgs"]):
+        _operator_problem("invalid_request", "参数与操作目录不一致，未提交。请核对必填和可选参数。", "fix_request",
+                          exit_code=2, status="not_accepted")
+    payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={"opId": args.op_id, "args": params})
+    data = _operator_receipt(payload, expected_op=args.op_id)
+    if timeout and data["status"] in ("pending", "approved"):
+        print(f"[WAIT] 原请求编号 {data['id']}，正在查询执行结果。", file=sys.stderr, flush=True)
+        _operator_status(data["id"], timeout, op=args.op_id)
+    _operator_finish(data)
+
+
 def cmd_db(args: argparse.Namespace) -> None:
     """复用数据库工作台与具体 SQL 审批，不获取数据库密码或自行提升权限。"""
-    if args.db_action == "status":
-        payload = _call("GET", f"/api/cds-system/operator/requests/{urllib.parse.quote(args.request_id, safe='')}")
-        request = payload.get("request", {})
-        if request.get("opId") not in ("database.sql", "database.mongo"):
-            die("该请求不是数据库操作", code=2)
-        status = request.get("status")
-        if status in ("failed", "rejected", "expired"):
-            die(request.get("error") or f"数据库请求 {status}", extra={"request": request})
-        ok(request, note="数据库操作已执行" if status == "completed" else "数据库操作尚未执行完成", code=0 if status == "completed" else 3)
+    if args.db_action in ("status", "wait"):
+        _operator_status(args.request_id, _operator_timeout(args), db=True)
     project = args.project
+    bound_project = os.environ.get("CDS_PROJECT_ID", "").strip()
+    if bound_project and bound_project != project:
+        _operator_problem("project_mismatch", _OPERATOR_REASONS["project_mismatch"], "check_access",
+                          exit_code=2, status="not_accepted")
     branch_id = urllib.parse.quote(args.branch, safe="")
-    branch = _call("GET", f"/api/branches/{branch_id}").get("branch", {})
-    if branch.get("projectId") != project:
-        die("分支不属于指定项目，未执行数据库操作", code=2)
+    branch = _operator_http("GET", f"/api/branches/{branch_id}").get("branch", {})
+    if not isinstance(branch, dict) or branch.get("projectId") != project:
+        _operator_problem("project_mismatch", "分支不属于指定项目，未执行数据库操作。请核对项目和分支。", "check_access",
+                          exit_code=2, status="not_accepted")
     base = f"/api/branches/{branch_id}/resources"
     if args.db_action == "resources":
         ok(_call("GET", base))
@@ -1578,32 +1840,26 @@ def cmd_db(args: argparse.Namespace) -> None:
             write["database"] = args.database
             if write.get("action") not in ("insertOne", "updateMany", "deleteMany", "createCollection", "dropCollection"):
                 die("仅支持 insertOne/updateMany/deleteMany/createCollection/dropCollection；不执行任意 mongosh 脚本", code=2)
-        except (OSError, UnicodeError, ValueError) as error:
-            die(f"无法读取 MongoDB UTF-8 文件：{error}", code=2)
-        payload = _call("POST", "/api/cds-system/operator/request", body={"opId": "database.mongo", "args": {
+        except (OSError, ValueError, RecursionError):
+            die("无法读取 MongoDB 文件。请核对 UTF-8 编码和文件格式。", code=2)
+        payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={"opId": "database.mongo", "args": {
             "projectId": project, "branchId": args.branch, "resourceId": args.resource, "write": write,
         }})
-        request = payload.get("request", {})
-        if request.get("status") in ("rejected", "failed", "expired"):
-            die(request.get("error") or "MongoDB 请求未获批准", extra={"request": request})
-        ok(request, note="MongoDB 写入已提交审批，尚未执行；批准后用 db status 查询结果", code=3)
+        _db_receipt(payload, expected_op="database.mongo")
     try:
         sql = pathlib.Path(args.sql_file).read_text(encoding="utf-8") if args.sql_file else args.sql
-    except (OSError, UnicodeError) as error:
-        die(f"无法读取 UTF-8 SQL 文件：{error}", code=2)
+    except (OSError, ValueError):
+        die("无法读取 SQL 文件。请核对 UTF-8 编码和文件位置。", code=2)
     if not sql or not sql.strip() or len(sql) > 100_000:
         die("SQL 不能为空，且不能超过 100KB", code=2)
     if args.db_action == "query":
         ok(_call("POST", base + "/query", body={"sql": sql}, timeout=45))
-    payload = _call("POST", "/api/cds-system/operator/request", body={
+    payload = _operator_http("POST", _OPERATOR_BASE + "/request", body={
         "opId": "database.sql", "args": {
             "projectId": project, "branchId": args.branch, "resourceId": args.resource, "sql": sql,
         },
     })
-    request = payload.get("request", {})
-    if request.get("status") == "rejected":
-        die(request.get("error") or "数据库请求被拒绝", extra={"request": request})
-    ok(request, note="写 SQL 已提交 CDS 审批，尚未执行；批准后用 db status 查询结果", code=3)
+    _db_receipt(payload, expected_op="database.sql")
 
 
 def cmd_branch_deploy(args: argparse.Namespace) -> None:
@@ -6696,8 +6952,109 @@ def _pending_identity_request(host: str, repository: str) -> dict[str, Any]:
     return {}
 
 
+def _new_device_request(args: argparse.Namespace, host: str, repository: str, project_hint: str,
+                        deadline: float, save_ticket: Callable[[dict[str, Any]], dict[str, Any]],
+                        clear_ticket: Callable[[], None]) -> dict[str, Any]:
+    expected_id = getattr(args, "user_id", None)
+    payload = {
+        "repository": repository, "agentName": str(getattr(args, "agent", "Agent") or "Agent"), "selfService": True,
+        **({"projectId": project_hint} if project_hint else {}),
+        **({"expectedAccountId": expected_id} if expected_id else {}),
+    }
+
+    def start_request() -> dict[str, Any]:
+        status, body, _ = _request("POST", "/api/identity-connections", body=payload, timeout=30, follow_redirects=False)
+        if status != 201 or not isinstance(body, dict) or not body.get("requestId") or not body.get("pollToken"):
+            die("无法发起设备接入，请核对 CDS 地址或稍后重试。", code=2)
+        if expected_id and body.get("accountBound") is not True:
+            die("此 CDS 版本无法核对指定账号，请使用已支持本人确认的 CDS。", code=2)
+        return body
+
+    if getattr(args, "device_code", False):
+        return start_request()
+
+    verifier = secrets.token_urlsafe(32)
+    state = secrets.token_urlsafe(32)
+    code = ""
+    callback_path = "/cds-device/callback"
+
+    class Callback(BaseHTTPRequestHandler):
+        def setup(self) -> None:
+            self.request.settimeout(2)
+            super().setup()
+
+        def log_message(self, *args: Any) -> None:
+            pass  # The request path contains the one-time code.
+
+        def do_GET(self) -> None:
+            nonlocal code
+            url = urllib.parse.urlsplit(self.path)
+            params = urllib.parse.parse_qs(url.query)
+            candidate = params.get("code", [""])
+            if (url.path != callback_path or url.netloc or url.scheme
+                    or self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}"
+                    or params.get("state") != [state] or len(candidate) != 1
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{43}", candidate[0])):
+                self.send_error(400, "Invalid CDS device callback")
+                return
+            code = candidate[0]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write("已确认接入。请返回终端查看连接结果。".encode("utf-8"))
+
+    if urllib.parse.urlsplit(host).scheme != "https":
+        die("同机接入需要 CDS 的 HTTPS 地址，请核对接入地址。", code=1)
+    with HTTPServer(("127.0.0.1", 0), Callback) as listener:
+        listener.timeout = 0.5
+        payload["loopback"] = {
+            "port": listener.server_port, "state": state,
+            "challenge": base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii"),
+        }
+        body = start_request()
+        if body.get("mode") != "local":
+            return body  # Compatibility with an older CDS that only supports device codes.
+        try:
+            save_ticket({**body, "listenerPort": listener.server_port})
+            url = urllib.parse.urlsplit(str(body.get("confirmationUrl") or ""))
+            authority = urllib.parse.urlsplit(host)
+            if (url.scheme != "https" or url.netloc.lower() != authority.netloc.lower()
+                    or url.path != "/connect-device" or url.fragment
+                    or urllib.parse.parse_qs(url.query) != {"request": [body["requestId"]], "mode": ["local"]}):
+                die("CDS 返回的确认地址不匹配，请核对目标实例。", code=2)
+            print(f"请在本机浏览器确认接入：{url.geturl()}", file=sys.stderr, flush=True)
+            try:
+                webbrowser.open(url.geturl())
+            except (OSError, webbrowser.Error):
+                pass  # The printed link is available on the same machine.
+            while not code and time.monotonic() < deadline:
+                listener.handle_request()
+            if not code:
+                die("等待浏览器确认超时。请在本机重跑；浏览器不在同一台设备时，加 --device-code。", code=2)
+            return {**body, "callbackCode": code, "codeVerifier": verifier}
+        finally:
+            if not code and _cancel_device_request(body):
+                clear_ticket()
+
+
+def _cancel_device_request(body: dict[str, Any]) -> bool:
+    path = "/api/identity-connections/" + urllib.parse.quote(str(body["requestId"]), safe="")
+    headers = {"X-Poll-Token": str(body["pollToken"])}
+    status, _, _ = _request("POST", path + "/cancel", body={}, timeout=3, extra_headers=headers,
+                            fatal_network_errors=False, follow_redirects=False)
+    if status == 409:  # The previous process may have cancelled before clearing the local record.
+        status, result, _ = _request("GET", path, timeout=3, extra_headers=headers,
+                                     fatal_network_errors=False, follow_redirects=False)
+        return status in (404, 410) or (
+            status == 200 and isinstance(result, dict) and result.get("status") in ("cancelled", "rejected")
+        )
+    return status in (200, 404, 410)
+
+
 def _connect_original_identity(args: argparse.Namespace, host: str, repository: str, project_hint: str = "") -> None:
-    """无本地身份时只申请恢复，原账号/项目由所有者核对，秘密自动落地。"""
+    """没有本地身份时，通过 CDS 网页确认原项目的设备接入。"""
     if not repository:
         die("无法读取原仓库origin；请让Agent先核对所在仓库，不要另建项目。", code=1)
     previous = {key: os.environ.get(key) for key in ("CDS_HOST", "CDS_PROJECT_ID", "CDS_PROJECT_KEY", "AI_ACCESS_KEY")}
@@ -6709,25 +7066,59 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
     try:
         body = _pending_identity_request(host, repository)
         ticket_path = os.path.join(_workspace_root(), ".cds", "identity-recovery.json")
-        if body and body.get("projectHint") and body["projectHint"] != project_hint and project_hint:
-            die("本地未完成申请对应不同项目，未覆盖原申请。", code=2)
-        if not body:
-            status, body, _ = _request("POST", "/api/identity-connections", body={
-                "repository": repository, "agentName": str(getattr(args, "agent", "Agent") or "Agent"),
-                **({"projectId": project_hint} if project_hint else {}),
-            }, timeout=30)
-            if status != 201 or not isinstance(body, dict) or not body.get("requestId") or not body.get("pollToken"):
-                die("无法发起原身份恢复申请，未保存任何凭据。", code=2)
-            body = {**body, "host": host, "repository": _repository_identity(repository), "projectHint": project_hint, "expires": time.time() + 15 * 60}
-            _exclude_local_path(_workspace_root(), "/.cds/identity-recovery.json")
-            _exclude_local_path(_workspace_root(), "/.cds/*.tmp")
-            _write_private_json(ticket_path, body)
-        path = "/api/identity-connections/" + urllib.parse.quote(str(body["requestId"]))
-        headers = {"X-Poll-Token": str(body["pollToken"])}
-        print(f"已自动读取原仓库。请管理员在 {host}/cds-settings#users 核对原账号与原项目后批准。无需复制密钥。", file=sys.stderr)
+        expected = getattr(args, "user_id", None)
         def clear_ticket() -> None:
             try: os.unlink(ticket_path)
             except FileNotFoundError: pass
+
+        def save_ticket(ticket: dict[str, Any]) -> dict[str, Any]:
+            saved = {**ticket, "host": host, "repository": _repository_identity(repository),
+                     "projectHint": project_hint, "expectedAccountId": expected, "expires": time.time() + 15 * 60}
+            _exclude_local_path(_workspace_root(), "/.cds/identity-recovery.json")
+            _exclude_local_path(_workspace_root(), "/.cds/*.tmp")
+            _write_private_json(ticket_path, saved)
+            return saved
+
+        if body.get("mode") == "local" and not body.get("callbackCode"):
+            # Avoid cancelling a concurrent CLI that still owns this loopback port.
+            with socket.socket() as probe:
+                try:
+                    probe.bind(("127.0.0.1", int(body["listenerPort"])))
+                except (OSError, KeyError, ValueError, TypeError, OverflowError):
+                    die("本工作区已有接入正在等待确认。请返回原命令，或等待原接入结束后再重跑。", code=2)
+                if not _cancel_device_request(body):
+                    die("暂时无法清理上一次接入，请稍后重跑原命令。", code=2)
+                clear_ticket()
+            body = {}
+        if body and body.get("projectHint") and body["projectHint"] != project_hint and project_hint:
+            die("本地未完成申请对应不同项目，未覆盖原申请。", code=2)
+        if body and expected and body.get("expectedAccountId") != expected:
+            die("有一条接入仍在进行，归属账号不同。请先完成原接入或等待它过期。", code=2)
+        if not body:
+            body = save_ticket(_new_device_request(args, host, repository, project_hint, deadline, save_ticket, clear_ticket))
+        path = "/api/identity-connections/" + urllib.parse.quote(str(body["requestId"]))
+        headers = {"X-Poll-Token": str(body["pollToken"])}
+        local = body.get("mode") == "local"
+        if local:
+            headers.update({"X-CDS-Device-Code": str(body["callbackCode"]), "X-CDS-Device-Verifier": str(body["codeVerifier"])})
+            deadline = max(deadline, time.monotonic() + 15)  # Allow delivery after the last-second confirmation.
+        confirmation_code = str(body.get("confirmationCode") or "")
+        confirmation_url = urllib.parse.urlsplit(str(body.get("confirmationUrl") or ""))
+        self_confirm = (bool(re.fullmatch(r"[a-f0-9]{16}", confirmation_code))
+                        and confirmation_url.scheme == "https" and bool(confirmation_url.hostname)
+                        and not confirmation_url.username and not confirmation_url.password
+                        and confirmation_url.path == "/connect-device" and not confirmation_url.fragment
+                        and urllib.parse.parse_qs(confirmation_url.query) == {"request": [body["requestId"]]})
+        if local:
+            print("浏览器已确认，正在保存并验证连接。", file=sys.stderr)
+        elif self_confirm:
+            print(f"请打开 {confirmation_url.geturl()}，"
+                  f"使用自己的 CDS 账号登录，输入本机确认码 {confirmation_code}，核对项目后确认。"
+                  "确认码有效期 15 分钟，请只在此 CDS 页面输入。", file=sys.stderr)
+        else:
+            print(f"设备接入申请 {body['requestId']} 已提交。请系统所有者打开 "
+                  f"{host}/cds-settings?accountView=recovery#users，在「设备接入与身份恢复」核对原账号和原项目。"
+                  "申请有效期 15 分钟，无需复制密钥。", file=sys.stderr)
 
         def reuse_saved_receipt() -> bool:
             local = _read_local_credentials_file()
@@ -6749,7 +7140,8 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
         last = 0.0
         while time.monotonic() < deadline:
             _instance_store()
-            code, result, _ = _request("GET", path, timeout=10, extra_headers=headers, fatal_network_errors=False)
+            code, result, _ = _request("GET", path, timeout=10, extra_headers=headers, fatal_network_errors=False,
+                                       follow_redirects=False)
             if code == 0:
                 result = {"status": "pending"}
             elif code in (403, 404, 410):
@@ -6778,13 +7170,16 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
                 save_user_credential(host, user_key)
                 _save_local_credentials(host=host, project_id=project_id, project_key=project_key,
                     project_name=result.get("projectName"), project_slug=result.get("projectSlug"), repository=repository)
-                ack, _, _ = _request("POST", path + "/ack", body={}, timeout=10, extra_headers=headers, fatal_network_errors=False)
+                ack, _, _ = _request("POST", path + "/ack", body={}, timeout=10, extra_headers=headers, fatal_network_errors=False, follow_redirects=False)
                 if ack == 200:
                     clear_ticket()
                 if ack != 200:
                     print("原连接已验证保存，领取回执暂未确认；重跑原口令会直接复用。", file=sys.stderr)
                 ok({"projectId": project_id, "identityRecovered": True, "verified": True}, note="原账号与原项目已接通，无需复制密钥。")
                 return
+            if state == "cancelled":
+                clear_ticket()
+                die("接入已取消，请重跑原命令。", code=2)
             if state in ("rejected", "delivered"):
                 if state == "delivered" and reuse_saved_receipt(): return
                 clear_ticket()
@@ -6792,12 +7187,23 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
             if state not in ("pending", "blocked"):
                 die("恢复状态无法识别，未保存凭据。", code=2)
             if time.monotonic() - last >= 10:
-                print(str(result.get("message") or "等待管理员核对原账号与原项目；原命令将自动继续。"), file=sys.stderr)
+                waiting = "等待你在 CDS 页面确认设备" if self_confirm else "等待管理员核对原账号与原项目"
+                print(str(result.get("message") or waiting + "；原命令将自动继续。"), file=sys.stderr)
                 last = time.monotonic()
             time.sleep(interval)
-        die("等待原身份恢复超时；没有另建项目，请管理员核对后重跑原口令。", code=2)
+        die("设备确认等待超时；请在 CDS 页面确认后重跑原口令。", code=2)
     finally:
         _restore_auth_env(previous)
+
+
+def _verify_connect_account(credential: str, expected_id: str | None) -> None:
+    if not expected_id:
+        return
+    status, data, _ = _request("GET", "/api/identity/whoami", timeout=10,
+                                extra_headers={"X-AI-Access-Key": credential}, follow_redirects=False)
+    principal = data.get("principal") if isinstance(data, dict) else None
+    if status != 200 or not isinstance(principal, dict) or principal.get("id") != "human:" + expected_id:
+        die("已保存的 CDS 身份与指定账号不一致或无法验证，请核对当前设备的 CDS 身份。", code=2)
 
 
 def cmd_connect(args: argparse.Namespace) -> None:
@@ -6812,6 +7218,12 @@ def cmd_connect(args: argparse.Namespace) -> None:
     new_project = bool(getattr(args, "new_project", False))
     recover = bool(getattr(args, "recover", False))
     design_access = getattr(args, "design_access", None)
+    expected_id = getattr(args, "user_id", None)
+    device_code = getattr(args, "device_code", False)
+    if expected_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", expected_id):
+        die("请使用 CDS 的用户 ID。", code=1)
+    if (expected_id or device_code) and (design_access or new_project):
+        die("本人设备确认用于接入已有项目。", code=1)
     if sum((bool(project_id), new_project, recover)) != 1:
         die("请选择项目接入、新建或原身份恢复中的一项", code=1)
     if design_access:
@@ -6834,7 +7246,8 @@ def cmd_connect(args: argparse.Namespace) -> None:
     if recover:
         repo = _safe_repository_url(_origin_repository())
         pending = _pending_identity_request(host, repo)
-        if pending:
+        if pending.get("receivedProjectId"):
+            # Complete a partial write/ack before treating either credential as the whole connection.
             _connect_original_identity(args, host, repo, str(pending.get("projectHint") or ""))
             return
         known = _connection_context() or _read_local_credentials_file()
@@ -6848,6 +7261,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
             previous_host = os.environ.get("CDS_HOST")
             os.environ["CDS_HOST"] = host
             try:
+                _verify_connect_account(saved, expected_id)
                 code, body, _ = _request("GET", "/api/projects", extra_headers={"X-AI-Access-Key": saved}, timeout=10)
             finally:
                 if previous_host is None: os.environ.pop("CDS_HOST", None)
@@ -6861,7 +7275,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
             args.project = matches[0]["id"]; args.recover = False
             cmd_connect(args)
             return
-        _connect_original_identity(args, host, _safe_repository_url(_origin_repository()))
+        _connect_original_identity(args, host, repo)
         return
     # --create-project 的校验必须在发起申请**之前**做完。放到批准之后再报错，等于让用户
     # 白批一次、还把已经换来的一次性授权丢掉（明文只发一次），下一轮得重新申请重新批。
@@ -6939,13 +7353,37 @@ def cmd_connect(args: argparse.Namespace) -> None:
 
     saved_user_cred = _load_user_credential(host)
     recovery_deadline = time.monotonic() + timeout_seconds
-    if not new_project and not design_access and _pending_identity_request(host, git_url):
-        _restore_auth_env(previous)
-        _connect_original_identity(args, host, git_url, project_id)
-        return
+    if saved_user_cred and expected_id:
+        try:
+            _verify_connect_account(saved_user_cred, expected_id)
+        except SystemExit:
+            _restore_auth_env(previous)
+            raise
     local_key = ""
     if not new_project and not design_access:
+        pending = _pending_identity_request(host, git_url)
+        if pending.get("receivedProjectId"):
+            _restore_auth_env(previous)
+            _connect_original_identity(args, host, git_url, project_id)
+            return
         local_key = str(local.get("projectKey") or "") if str(local.get("host") or "").rstrip("/") == host and local.get("projectId") == project_id else ""
+        if expected_id:
+            if not saved_user_cred:
+                local_key = ""
+            elif local_key:
+                status, ownership, _ = _request(
+                    "GET", f"/api/projects/{urllib.parse.quote(project_id, safe='')}/access-status?include=project-principal",
+                    timeout=10, extra_headers={"X-AI-Access-Key": local_key},
+                    fatal_network_errors=False, follow_redirects=False,
+                )
+                if status not in (200, 401, 403, 404, 405):
+                    _restore_auth_env(previous)
+                    die("暂时无法核对项目凭据归属，当前连接已保留，请稍后重试。", code=2)
+                if (status != 200 or not isinstance(ownership, dict)
+                        or ownership.get("projectId") != project_id
+                        or ownership.get("principalId") != "human:" + expected_id):
+                    # Only the verified user credential can replace an unverified project key.
+                    local_key = ""
         if local_key:
             check_status, check_body, _ = _request(
                 "GET", f"/api/projects/{urllib.parse.quote(project_id)}", timeout=10,
@@ -7006,7 +7444,12 @@ def cmd_connect(args: argparse.Namespace) -> None:
                 _restore_auth_env(previous)
                 ok(healed, note="已恢复原项目授权，无需复制密钥。")
                 return
-            print("正在申请恢复原项目访问；批准后自动保存凭据。", file=sys.stderr)
+            if not expected_id and not device_code and not pending:
+                print("正在申请恢复原项目访问；批准后自动保存凭据。", file=sys.stderr)
+        if expected_id or device_code or pending:
+            _restore_auth_env(previous)
+            _connect_original_identity(args, host, git_url, project_id)
+            return
 
     approval_url = host + "/project-list"
     safe_transport = {"follow_redirects": False, "fatal_network_errors": False} if design_access else {}
@@ -7350,6 +7793,94 @@ def cmd_init(args: argparse.Namespace) -> None:
     cmd_connect(connect_args)
 
 
+# Presence hints only. Never return captured text, paths, config values or parser errors.
+# Separate source from Compose: a dependency read through a configuration provider
+# may have no corresponding environment variable in the deployment contract.
+_STARTUP_HINTS = {
+    "configProviders": {
+        "apollo": ("addapollo", "ctrip.framework.apollo", "apollo.meta", "apollo:metaserver",
+                   "apollo__metaserver", "apollo_meta", "apollo.bootstrap", "enableapolloconfig"),
+        "nacos": ("addnacos", "nacos.config", "nacos_config", "nacos__serveraddresses"),
+        "consul": ("addconsul", "consul.config", "consul_http_addr"),
+    },
+    "dependencies": {
+        "redis": ("stackexchange.redis", "connectionmultiplexer.connect", "redisconnstr",
+                  "redisconnectionstring", "redis__connectionstring", "redis:connectionstring",
+                  "redis_host", "redis_url", "redis://", "rediss://", "spring.data.redis",
+                  "spring.redis", "redis:"),
+    },
+}
+
+
+def _scan_startup_dependencies(root: str) -> dict[str, Any]:
+    """Bounded local inspection, including projects that already have cds-compose.yml."""
+    found = {scope: {key: set() for key in _STARTUP_HINTS} for scope in ("source", "compose")}
+    partial = False
+    files_read = 0
+    remaining = 16 * 1024 * 1024
+
+    def unreadable(_error: OSError) -> None:
+        nonlocal partial
+        partial = True
+
+    def inspect(path: Path, scope: str) -> None:
+        nonlocal files_read, remaining, partial
+        try:
+            if path.is_symlink() or not path.is_file():
+                partial = True
+                return
+            limit = min(remaining, 256 * 1024)
+            with path.open("rb") as stream:
+                data = stream.read(limit + 1)
+        except OSError as error:
+            unreadable(error)
+            return
+        if len(data) > limit:
+            partial = True
+        text = data[:limit].decode("utf-8", errors="ignore").lower()
+        remaining -= min(limit, len(data))
+        files_read += 1
+        for category, patterns in _STARTUP_HINTS.items():
+            for name, markers in patterns.items():
+                if any(marker in text for marker in markers):
+                    found[scope][category].add(name)
+        # .NET also binds nested JSON options, e.g. Apollo -> MetaServer.
+        if ('"apollo"' in text and '"metaserver"' in text) or (
+                "apollo:" in text and ("metaserver:" in text or "meta:" in text)):
+            found[scope]["configProviders"].add("apollo")
+
+    excluded = {"node_modules", "vendor", "bin", "obj", "target", "dist", "build",
+                "coverage", "tests", "test", "__tests__", "__pycache__", "venv"}
+    source_ext = (".cs", ".csproj", ".deps.json", ".java", ".kt", ".ts", ".js", ".py", ".go")
+    compose = Path(root) / "cds-compose.yml"
+    try:
+        has_contract = compose.exists() or compose.is_symlink()
+    except OSError:
+        has_contract = partial = True
+    if has_contract:
+        inspect(compose, "compose")
+    for index, (directory, dirs, files) in enumerate(os.walk(root, onerror=unreadable)):
+        if index >= 1024 or files_read >= 2048 or not remaining:
+            partial = True
+            break
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.lower() not in excluded
+                         and not d.lower().endswith(".tests"))
+        for name in sorted(files):
+            if files_read >= 2048 or not remaining:
+                partial = True
+                break
+            lower = name.lower()
+            if (not has_contract and lower.startswith(("docker-compose", "compose."))
+                    and lower.endswith((".yaml", ".yml"))):
+                inspect(Path(directory) / name, "compose")
+            elif ((lower.endswith(source_ext) and not lower.endswith((".min.js", ".test.ts", ".test.js")))
+                  or (lower.startswith(("appsettings", "application", "bootstrap"))
+                      and lower.endswith((".json", ".yaml", ".yml", ".properties")))):
+                inspect(Path(directory) / name, "source")
+    result = {scope: {key: sorted(values) for key, values in hints.items()} for scope, hints in found.items()}
+    return {**result, "filesRead": files_read, "partial": partial}
+
+
 def cmd_scan(args: argparse.Namespace) -> None:
     """扫描本地项目结构，输出 cds-compose YAML。
 
@@ -7362,11 +7893,18 @@ def cmd_scan(args: argparse.Namespace) -> None:
 
     --apply-to-cds 直接 POST 到 CDS。
     """
+    signals_only = getattr(args, "signals_only", False)
+    if signals_only and (args.apply_to_cds is not None or args.output is not None or args.force_rescan):
+        die("--signals-only 是只读操作，不能与 --output、--apply-to-cds 或 --force-rescan 同用")
     root = os.path.abspath(args.path or ".")
     if not os.path.isdir(root):
-        die(f"目录不存在: {root}", code=1)
+        die("扫描目录不存在" if signals_only else f"目录不存在: {root}", code=1)
 
-    signals: dict[str, Any] = {"root": root}
+    signals: dict[str, Any] = {"startup": _scan_startup_dependencies(root)}
+    if signals_only:
+        ok({"signals": signals}, note="只读线索，需沿启动代码核对实际依赖与隔离范围")
+        return
+    signals["root"] = root
 
     # 优先级 1: 根目录已有 cds-compose.yml 就直接返回（SSOT）
     # --force-rescan 跳过此步
@@ -13043,7 +13581,7 @@ def _load_recommendation() -> dict[str, Any]:
                                             f"instance connect {entry['id']} --project <目标项目ID>"})
     result = {"host": host, "state": state, "cpu": metrics, "thresholdPercent": 80,
               "status": status, "alternatives": alternatives, "switched": False,
-              "alternativeHealthChecked": False}
+              "alternativeHealthChecked": False, "advisoryOnly": True, "requiresSiteChoice": False}
     # Preserve bounded response evidence without upstream free text, headers or credentials.
     snapshot = json.dumps(body, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
     evidence = {"operation": "instance-load-check", "trace": _TRACE_ID, "host": host,
@@ -13069,8 +13607,9 @@ def _notify_high_load(result: dict[str, Any]) -> None:
     options = "；".join(
         f"{item['name']} {item['url']}（{'复用集群授权' if item['authorization'] == 'shared-cluster' else '授权需校验'}）"
         for item in result["alternatives"])
-    message = (f"当前 CDS {result['host']} CPU 负载偏高（{result['cpu']['loadPercent']}%）。"
-               + (f"可选择备用站点：{options}。" if options else "当前项目未登记备用站点，请先补充实例目录。")
+    message = (f"当前 CDS {result['host']} CPU 负载偏高（{result['cpu']['loadPercent']}%），预览可能排队。"
+               + "负载只作提示，不阻塞 Git 推送或 CI。沿用已确认的当前目标，无需等待选站。"
+               + (f"备用站点供参考：{options}。" if options else "当前项目未登记备用站点。")
                + "已注册集群成员复用统一授权，切换前检查身份与项目绑定。尚未自动切换或向备用重试。")
     _LOAD_NOTICES.append({"code": "cds-load-high", "message": message, **result})
     print(f"[cdscli] {message}", file=sys.stderr)
@@ -13080,7 +13619,7 @@ def cmd_instance_recommend(args: argparse.Namespace) -> None:
     result = _load_recommendation()
     _notify_high_load(result)
     notes = {"normal": "当前站点负载未达到提示阈值；未检查备用站点健康状态",
-             "high": "请向用户说明备用选择与集群授权状态；尚未切换或部署",
+             "high": "负载仅供参考，继续已授权的推送并沿用已确认的目标。实际准入由服务端决定，本次查询未切换或部署",
              "unknown": "无法确定当前负载，不据此认定过载；可用 instance list 查看已登记备用入口"}
     ok(result, note=notes[result["state"]])
 
@@ -13294,9 +13833,24 @@ def _build_parser() -> argparse.ArgumentParser:
         if action != "mongo-collections":
             command.add_argument("--input-file", required=True, help="UTF-8 文件：只读命令或结构化写入 JSON")
         command.set_defaults(func=cmd_db)
-    db_status = db.add_parser("status", help="读取本次 SQL 审批与执行结果")
-    db_status.add_argument("request_id")
-    db_status.set_defaults(func=cmd_db)
+    operator = sub.add_parser("operator", help="查询可申请的运维操作、提交申请及恢复本人回执").add_subparsers(
+        dest="operator_action", required=True)
+    operator.add_parser("capabilities", help="查看当前身份可申请的操作和参数").set_defaults(func=cmd_operator)
+    request = operator.add_parser("request", help="提交一项明确的运维申请，不自动重试")
+    request.add_argument("op_id", help="来自 operator capabilities 的操作 ID")
+    request.add_argument("--args-file", required=True, help="私有 UTF-8 JSON 参数对象文件，无参数时内容为 {}")
+    request.add_argument("--wait", dest="timeout", type=int, metavar="SECONDS", help="提交一次后仅查询原编号，最多等待 1 至 3600 秒")
+    request.set_defaults(func=cmd_operator)
+    mine = operator.add_parser("mine", help="按当前凭据恢复自己的近期回执")
+    mine.add_argument("--limit", type=int, default=20, help="最近 1 至 100 笔，默认 20")
+    mine.set_defaults(func=cmd_operator)
+    for group, handler in ((operator, cmd_operator), (db, cmd_db)):
+        for action, title in (("status", "读取本人请求的审批与执行状态"), ("wait", "限时等待原请求，仅查询，不重发")):
+            item = group.add_parser(action, help=title)
+            item.add_argument("request_id", help="原站点返回的请求编号")
+            if action == "wait":
+                item.add_argument("--timeout", type=int, default=60, help="等待秒数，1 至 3600，默认 60")
+            item.set_defaults(func=handler)
 
     br = sub.add_parser("branch", help="分支").add_subparsers(dest="sub", required=True)
     bl = br.add_parser("list"); bl.add_argument("--project"); bl.set_defaults(func=cmd_branch_list)
@@ -13716,7 +14270,9 @@ def _build_parser() -> argparse.ArgumentParser:
                      help="批准后立刻用一次性授权创建该项目并换成项目级授权（与 --new-project 搭配，一条命令走完接入全链路）")
     con.add_argument("--git-url", help="随 --create-project 一起给新项目绑定的 Git 仓库地址（可选）")
     con.add_argument("--slug", help="随 --create-project 一起指定 slug（可选，默认后端从名称推导）")
-    con.add_argument("--agent", default="Agent", help="审批盒中显示的 Agent 名称")
+    con.add_argument("--agent", default="Agent", help="接入页面显示的 Agent 名称")
+    con.add_argument("--user-id", help="期望接入的 CDS 用户 ID，仍由本人登录确认")
+    con.add_argument("--device-code", action="store_true", help="CLI 与浏览器不在同一台设备时使用确认码")
     con.add_argument("--design-access", choices=("read", "feedback", "publish"), help="申请所选范围的设计权限")
     con.add_argument("--timeout", type=int, default=300, help="等待批准秒数（默认 300）")
     con.add_argument("--interval", type=int, default=2, help="轮询间隔秒数（默认 2）")
@@ -13764,6 +14320,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sc = sub.add_parser("scan", help="扫描本地项目 → compose YAML")
     sc.add_argument("path", nargs="?", default=".")
+    sc.add_argument("--signals-only", action="store_true",
+                    help="只读源码与 Compose，只输出启动依赖类别和扫描范围，不输出路径、YAML 或配置值")
     sc.add_argument("--apply-to-cds", metavar="projectId",
                     help="扫描后 POST 到 CDS pending-import")
     sc.add_argument("--output", "-o", help="YAML 写入文件（默认 stdout）")
@@ -14064,7 +14622,7 @@ def main(argv: list[str] | None = None) -> None:
         previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
     else:
-        if func is cmd_design_preview:
+        if func is cmd_design_preview or (func is cmd_scan and args.signals_only):
             func(args)
             return
         if func is cmd_design_workspace and args.host is not None:

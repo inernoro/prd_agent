@@ -1,0 +1,111 @@
+{
+  "runAt": "2026-12-13",
+  "browser": "Chromium，本机沙箱预览容器（正式 CSP 响应头隔离）；覆盖 1920×1080、1440×900、1000×760 与手机 375×812 四种宽度及深浅双主题，6 个画面全部 0 控制台异常、0 页面错误",
+  "url": "dist/index.html",
+  "total": 16,
+  "passed": 16,
+  "items": [
+    {
+      "id": "A-01",
+      "name": "A-01 R-01 公共导航",
+      "pass": true,
+      "evidence": "原型直接挂载正式 ConsoleLayout（AppShell）+ BranchListPage + BranchDetailDrawer，左侧系统导航、顶栏面包屑与抽屉页签顺序与正式系统一致",
+      "ruleId": "R-01"
+    },
+    {
+      "id": "A-02",
+      "name": "A-02 R-02 双主题和表面层级",
+      "pass": true,
+      "evidence": "深色与暖米浅色双主题实拍核对通过：画布凹陷层、站点抬升虚线框、节点卡片三层表面分明，零硬编码深色底泄漏，状态色全部取 ok / warn / bad / info 根令牌",
+      "ruleId": "R-02"
+    },
+    {
+      "id": "A-03",
+      "name": "A-03 R-03 字体和界面尺度",
+      "pass": true,
+      "evidence": "正文采用 Inter Variable 与中文栈，端口、路由前缀与卷标识采用 JetBrains Mono；跟随整站 85% 根字号尺度，画布内最小字号 11px，100% 适应屏幕下实测 >= 11px",
+      "ruleId": "R-03"
+    },
+    {
+      "id": "A-04",
+      "name": "A-04 R-04 模块规则",
+      "pass": true,
+      "evidence": "服务角色与基础设施徽标沿用 --badge-gw/web/api/job/db/r 令牌；服务卡右上纯图标按钮尺寸 28x28px、SVG 16x16px（占比 57.1% >= 55%）；模块差异已记入交付说明",
+      "ruleId": "R-04"
+    },
+    {
+      "id": "A-05",
+      "name": "A-05 R-07 窄屏的可达性",
+      "pass": true,
+      "evidence": "375x812 双主题实测：data-layout-mode=phone-flow 自动启用 1:1 单列纵向拓扑流，整页横向溢出 0px，全部服务操作按钮与底部隔离按钮均在视口内可触达",
+      "ruleId": "R-07"
+    },
+    {
+      "id": "A-06",
+      "name": "A-06 R-11 框架版本与对照依据",
+      "pass": true,
+      "evidence": "design.json 记录 FW-CDS-UI V3，dist/index.html 含 prototype-build 正式构建指纹与基线提交 20fd404f2d70487d758dd3a788e2c04b057ae3b1，demoData 摘要与源码严格一致",
+      "ruleId": "R-11"
+    },
+    {
+      "id": "A-07",
+      "name": "A-07 屏幕比例自适应列数排布：宽屏 3 列封顶、分屏窄抽屉 2 列均衡叠放",
+      "pass": true,
+      "evidence": "实测 1920 与 1440 宽下 stageW=1223/903px 均排为 cols-3，1000 宽下 stageW=609px 自动排为 cols-2（左主站 + 右双子域叠放），零横向滚动条与右边界截断"
+    },
+    {
+      "id": "A-08",
+      "name": "A-08 打开默认适应屏幕居中展示全貌，首屏完整呈现四层拓扑",
+      "pass": true,
+      "evidence": "1920、1440、1000 三种宽度打开后默认均为「适应屏幕 (100%)」，1440x900 下画布高 669px，公网入口、6 个服务、2 个引用存储、隔离区与小地图首屏一屏看全"
+    },
+    {
+      "id": "A-09",
+      "name": "A-09 无后台轮询动画与低配机器空闲低占用",
+      "pass": true,
+      "evidence": "静止态无大面积无限动画，通过 states.mjs 减少动态与 4 倍 CPU 降速空闲占用检查"
+    },
+    {
+      "id": "A-10",
+      "name": "A-10 基础设施按引用聚焦，未引用实例折叠且展开时纵向多行排布",
+      "pass": true,
+      "evidence": "交接场景 toggle-unreferenced-infra 通过：默认仅显示 MongoDB 8 与 Redis 7，点击「+5 未引用实例」后纵向展开 7 张存储卡且仍保持适应屏幕 (100%)，再点可收起"
+    },
+    {
+      "id": "A-11",
+      "name": "A-11 统一战线复制隔离草稿纵向紧凑预览且可撤销",
+      "pass": true,
+      "evidence": "交接场景 isolate-db-draft-and-cancel 通过：点击「复制隔离到此」后左框显示上锁态、右框纵向生成隔离副本草稿卡并显示「1 项变更待保存」，点关闭按钮可撤销"
+    },
+    {
+      "id": "A-12",
+      "name": "A-12 独立画布工具栏承载单一缩放下拉菜单与缩略导览图开关",
+      "pass": true,
+      "evidence": "交接场景 zoom-and-minimap-controls 通过：单一 select 切换 115% 立即生效，点击小地图按钮可显隐右下角缩略导览图，工具栏位于画布上方零遮挡"
+    },
+    {
+      "id": "A-13",
+      "name": "A-13 支持一键进入大屏全视口画布并可安全退出",
+      "pass": true,
+      "evidence": "交接场景 open-and-close-fullscreen 通过：点击全屏按钮打开 fullscreen-stage-dialog，点击「退出大屏」后关闭弹窗回到原位"
+    },
+    {
+      "id": "A-14",
+      "name": "A-14 服务卡新增副本进变更清单并支持保存执行闭环",
+      "pass": true,
+      "evidence": "交接场景 add-replica-and-execute-plan 通过：点击 api 服务「+」生成待保存副本草稿与变更清单项，点击「保存执行」后草稿清空并生效为正式副本"
+    },
+    {
+      "id": "A-15",
+      "name": "A-15 切换项目级模式采用响应式网格与引用聚焦数据层",
+      "pass": true,
+      "evidence": "交接场景 switch-project-mode-and-add-group 通过：切换「项目级」后响应式渲染项目主实例组与双栏数据层（高 440px，零横向溢出），点击「新增整组副本」生成整组草稿"
+    },
+    {
+      "id": "A-16",
+      "name": "A-16 拓扑边与隔离审计仅展示环境变量键名与脱敏连接证据",
+      "pass": true,
+      "evidence": "源码与构建产物扫描通过 G-08：仅展示 MONGODB_URI、REDIS_URL 等键名及 .example.test 脱敏标识，无任何密码、Token 或私钥明文"
+    }
+  ]
+}

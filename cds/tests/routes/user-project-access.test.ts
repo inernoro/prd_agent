@@ -7,7 +7,7 @@ import { createHash, createDecipheriv } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import express from 'express';
 import * as sqlConsole from '../../src/services/sql-console-executor.js';
-import { createServer } from '../../src/server.js';
+import { broadcastActivity, createServer, nextActivitySeq } from '../../src/server.js';
 import { StateService } from '../../src/services/state.js';
 import { readDesignSourceZip } from '../../src/services/design-package.js';
 import { WorktreeService } from '../../src/services/worktree.js';
@@ -100,7 +100,7 @@ describe('human project grants through the production server', () => {
     vi.stubEnv('CDS_AUTH_MODE', 'basic');
     vi.stubEnv('CDS_USERNAME', 'owner');
     vi.stubEnv('CDS_PASSWORD', 'test-owner-password');
-    vi.stubEnv('CDS_PUBLIC_BASE_URL', 'http://localhost');
+    vi.stubEnv('CDS_PUBLIC_BASE_URL', 'https://localhost');
     vi.stubEnv('CDS_UPSTREAM', '');
     vi.stubEnv('CDS_SSO_ENABLED', 'false');
     vi.stubEnv('CDS_GRANT_RECONCILE_MS', '20');
@@ -1118,6 +1118,10 @@ describe('human project grants through the production server', () => {
     expect(state.getProject('project-a')!.agentKeys).toHaveLength(keyCount);
     expect((await credentialCall('GET', '/api/projects/project-b/access-status', key)).status).toBe(401);
     expect((await credentialCall('GET', '/api/projects/project-a/access-status', 'cdsu_unknown')).status).toBe(401);
+    const ownershipPath = '/api/projects/project-a/access-status?include=project-principal';
+    expect((await credentialCall('GET', ownershipPath, key)).body.principalId).toBe(principalId);
+    expect((await credentialCall('GET', ownershipPath, userKey)).body).not.toHaveProperty('principalId');
+    expect((await credentialCall('GET', ownershipPath, 'cdsp_unknown')).body).not.toHaveProperty('principalId');
     if (reason === 'account') await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'active' });
     else await grant(['project-a']);
     expect((await credentialCall('GET', '/api/projects/project-a/access-status', key)).body.state).toBe('ready');
@@ -2244,6 +2248,43 @@ describe('human project grants through the production server', () => {
       .toEqual(['read', 'propose', 'write']);
   });
 
+  it('multiplexes replay and live activity only for an opted-in system owner', async () => {
+    await grant(['project-a']);
+    const emit = (marker: string) => broadcastActivity({ id: nextActivitySeq(), ts: new Date().toISOString(),
+      method: 'GET', path: '/api/' + marker, status: 200, duration: 1, source: 'user' });
+    emit('prior-activity');
+    const open = async (cookie: string, query: string, key?: string) => {
+      const response = await fetch(base + '/api/branches/stream?project=project-a' + query, {
+        headers: key ? { 'x-ai-access-key': key } : { Cookie: cookie }, signal: AbortSignal.timeout(4000),
+      });
+      expect(response.status).toBe(200);
+      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let data = '';
+      const until = async (marker: string) => {
+        while (!data.includes(marker)) {
+          const part = await reader.read();
+          if (part.done) throw new Error('stream ended');
+          data += part.value;
+        }
+        return data;
+      };
+      return { until, close: () => reader.cancel() };
+    };
+    for (const [cookie, query, key] of [[member, '&activity=1'], [owner, ''],
+        [owner, '&activity=1&branch=branch-project-a'], ['', '&activity=1', seedLegacyProjectKey().plaintext]]) {
+      const stream = await open(cookie, query, key);
+      try {
+        expect(await stream.until('\n\n')).not.toMatch(/"activity":true|event: activity|prior-activity/);
+      } finally { await stream.close(); }
+    }
+    const stream = await open(owner, '&activity=1');
+    try {
+      expect(await stream.until('prior-activity')).toMatch(/"activity":true[\s\S]*event: activity/);
+      emit('current-activity');
+      expect(await stream.until('current-activity')).toMatch(/prior-activity[\s\S]*event: activity[\s\S]*current-activity/);
+    } finally { await stream.close(); }
+  });
+
   it('filters stream snapshot and live events, rechecking grants after subscription', async () => {
     await grant(['project-a']);
     const abort = new AbortController();
@@ -2386,6 +2427,63 @@ describe('human project grants through the production server', () => {
     expect((await t.poll()).body.status).toBe('blocked');
     await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'active' });
     expect((await t.poll()).body.authorizationKey).toBe(first.authorizationKey);
+  });
+
+  it('limits self-confirmed and refreshed CLI credentials to the member view of their original project', async () => {
+    state.getProject('project-a')!.gitRepoUrl = 'https://github.com/test/original.git';
+    state.getProject('project-a')!.customEnv = { API_TOKEN: 'member-project-fixture-secret' };
+    expect((await grant(['project-a', 'project-b'])).status).toBe(200);
+    const request = await call('POST', '/api/identity-connections', '', {
+      repository: 'https://github.com/test/original.git', selfService: true, expectedAccountId: memberId,
+    });
+    expect(request.status).toBe(201);
+    const { requestId, confirmationCode, pollToken } = request.body;
+    const approval = JSON.stringify({ code: confirmationCode, accountId: memberId, projectId: 'project-a', approve: true });
+    const approved = await new Promise<number | undefined>((resolve, reject) => {
+      const req = http.request(base + `/api/identity/connections/${requestId}/self-confirm`, {
+        method: 'POST',
+        headers: { Cookie: member, Origin: 'https://localhost', Host: 'localhost', 'Content-Type': 'application/json' },
+      }, res => { res.resume(); resolve(res.statusCode); });
+      req.on('error', reject);
+      req.end(approval);
+    });
+    expect(approved).toBe(200);
+    const poll = await fetch(base + `/api/identity-connections/${requestId}`, {
+      headers: { 'x-poll-token': pollToken },
+    });
+    expect(poll.status).toBe(200);
+    const { authorizationKey, userCredential } = await poll.json();
+    for (const path of ['/api/projects', '/api/projects?view=cards', '/api/projects?view=branch-switcher']) {
+      const visible = await credentialCall('GET', path, userCredential);
+      expect(visible.status).toBe(200);
+      expect(visible.body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
+      expect(visible.body.projects[0].customEnv).toBeUndefined();
+    }
+    const renewed = await credentialCall('POST', '/api/identity/project-credentials', userCredential, { projectId: 'project-a' });
+    expect(renewed.status).toBe(201);
+    expect((await credentialCall('POST', '/api/identity/project-credentials', userCredential, { projectId: 'project-b' })).status).toBe(403);
+
+    for (const key of [authorizationKey, renewed.body.plaintext]) {
+      const projects = await credentialCall('GET', '/api/projects', key);
+      expect(projects.status).toBe(200);
+      expect(projects.body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
+      expect(JSON.stringify(projects.body)).not.toContain('member-project-fixture-secret');
+      const detail = await credentialCall('GET', '/api/projects/project-a', key);
+      expect(detail.status).toBe(200);
+      expect(detail.body.customEnv).toBeUndefined();
+      expect(await credentialCall('GET', '/api/projects/project-a/access-status?include=project-principal', key))
+        .toMatchObject({ status: 200, body: { principalId: humanPrincipalId(memberId) } });
+      expect((await credentialCall('GET', '/api/credentials/self-check', key)).status).toBe(200);
+      expect((await credentialCall('GET', '/api/branches/branch-project-a', key)).status).toBe(200);
+      expect((await credentialCall('GET', '/api/branches/branch-project-b', key)).status).toBe(403);
+      expect((await credentialCall('POST', '/api/branches/branch-project-a/container-exec', key)).status).toBe(403);
+      expect((await credentialCall('POST', '/api/branches/branch-project-a/container-logs?unmask=1', key)).status).toBe(403);
+      expect((await credentialCall('GET', '/api/projects/project-a/agent-keys', key)).status).toBe(403);
+      expect((await credentialCall('PATCH', '/api/projects/project-a', key, { name: 'not authorized' })).status).toBe(403);
+    }
+    expect((await grant(['project-b'])).status).toBe(200);
+    expect((await credentialCall('GET', '/api/projects/project-a', authorizationKey)).status).toBe(401);
+    expect((await credentialCall('GET', '/api/projects/project-a', renewed.body.plaintext)).status).toBe(401);
   });
 
   it('rejects unknown poll tickets, expired requests, approval replay and approval by a member', async () => {

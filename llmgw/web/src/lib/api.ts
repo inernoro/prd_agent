@@ -15,7 +15,8 @@
 
 import type {
   AccountProfile,
-  ConsumptionAlert,
+  ConsumptionAlertFeed,
+  RateRelief,
   ConsumptionAlertAction,
   ApiResponse,
   SystemGatewaySettings,
@@ -536,8 +537,20 @@ export function getLogs(params: LogsListParams): Promise<ApiResponse<LogsListDat
   return apiRequest<LogsListData>('/logs', { query: { ...params } });
 }
 
-export function getConsumptionAlerts(): Promise<ApiResponse<{ items: ConsumptionAlert[] }>> {
-  return apiRequest<{ items: ConsumptionAlert[] }>('/logs/consumption-alerts', { query: { limit: 10 } });
+export function getConsumptionAlerts(alertId?: string): Promise<ApiResponse<ConsumptionAlertFeed>> {
+  return apiRequest<ConsumptionAlertFeed>('/logs/consumption-alerts', { query: { limit: 10, alertId } });
+}
+
+export function grantRateRelief(alertId: string, scope: RateRelief['scope'], reason: string) {
+  return apiRequest<RateRelief>('/logs/consumption-alerts/rate-relief', {
+    method: 'POST', body: { alertId, scope, reason },
+  });
+}
+
+export function restoreRateLimit(id: string) {
+  return apiRequest<{ restored: boolean }>(`/logs/consumption-alerts/rate-relief/${encodeURIComponent(id)}/restore`, {
+    method: 'POST', body: { reason: '管理员从请求预警提前恢复限流' },
+  });
 }
 
 export function resolveConsumptionAlert(id: string, action: ConsumptionAlertAction): Promise<ApiResponse<{ updated: boolean }>> {

@@ -15,7 +15,7 @@ export async function detectBrowserExport(aspect?: QcAspect): Promise<ExportCont
   return null;
 }
 
-async function canvasFrame(frameWindow: Window, time: number, signal: AbortSignal): Promise<ImageBitmap> {
+async function canvasFrame(frameWindow: Window, time: number, signal: AbortSignal): Promise<{ bitmap: ImageBitmap; caption: string }> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const id = crypto.randomUUID();
@@ -29,7 +29,10 @@ async function canvasFrame(frameWindow: Window, time: number, signal: AbortSigna
     const onReply = (event: MessageEvent) => {
       if (event.source !== frameWindow || event.data?.id !== id) return;
       if (event.data.type === 'map-film-frame-error') { finish(); reject(new Error('这一帧画面无法绘制')); }
-      if (event.data.type === 'map-film-bitmap' && event.data.bitmap instanceof ImageBitmap) { finish(); resolve(event.data.bitmap); }
+      if (event.data.type === 'map-film-bitmap' && event.data.bitmap instanceof ImageBitmap) {
+        finish();
+        resolve({ bitmap: event.data.bitmap, caption: typeof event.data.caption === 'string' ? event.data.caption : '' });
+      }
     };
     window.addEventListener('message', onReply);
     signal.addEventListener('abort', onAbort, { once: true });
@@ -71,14 +74,13 @@ export async function exportFilmInBrowser(bundle: QcPlayBundle, frameWindow: Win
     for (frame = 0; frame < frames; frame++) {
       signal.throwIfAborted();
       const time = frame / bundle.fps;
-      const bitmap = await canvasFrame(frameWindow, time, signal);
+      const { bitmap, caption } = await canvasFrame(frameWindow, time, signal);
       try { context.drawImage(bitmap, 0, 0); } finally { bitmap.close(); }
-      const cue = bundle.captions.find(item => item.fromSec <= time && time < item.toSec);
-      if (cue) {
+      if (caption) {
         context.font = '36px sans-serif';
         context.textAlign = 'center';
         context.textBaseline = 'middle';
-        for (const [index, line] of cue.text.split('\n').entries()) {
+        for (const [index, line] of caption.split('\n').entries()) {
           const y = canvas.height * 0.91 + index * 40;
           const width = Math.min(canvas.width * 0.8, context.measureText(line).width) + 34;
           context.fillStyle = 'black';

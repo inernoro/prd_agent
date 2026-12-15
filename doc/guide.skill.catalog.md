@@ -11,7 +11,7 @@
 > 完整的 Claude Code 技能索引。每个技能说明"输入什么、输出什么、什么时候用"。
 
 
-## 技能总览（核心 32 个）
+## 技能总览（核心 31 个）
 
 > 本表为核心常用技能摘录，**不是全量清单**——完整且权威的技能列表以根 `CLAUDE.md` 的「质量保障技能链」为准（本文件可能滞后）。
 
@@ -40,15 +40,14 @@
 | 21 | 运维 辅助 | agent-guide | `/help` | Agent 开发新手引导（阶段跟踪 + 技能推荐） |
 | 22 |  专项修复 | map-design | `/map-design` | MAP 后台页面的唯一设计标准：选骨架、用共用件、自动测量，也给 cds-design 出稿用 |
 | 23 |  专项修复 | add-agent-permission | `加权限` | 新增权限：自动同步后端枚举 + 前端类型 + 角色分配 |
-| 24 |  专项修复 | add-image-gen-model | `添加生图模型` | 注册新图片生成模型到后端 Config + 前端 Adapter |
-| 25 |  专项修复 | update-model-size | `更新模型尺寸` | 对比官方 API 文档更新模型尺寸配置 |
-| 26 |  专项修复 | release-version | `/release` | 自动检测版本 + 分析变更 + 执行 patch/minor/major 发版 |
-| 27 |  专项修复 | ai-defect-resolve | `修复缺陷` | 通过缺陷链接自动化：列清单→评论→修复→验收 |
-| 28 |  专项修复 | remotion-scene-codegen | `优化场景` | Remotion API 上下文 + 视频场景代码生成 |
-| 29 | 文档 文档写作 | ui-ux-pro-max | — | 67 风格 + 96 配色 + 57 字体搭配设计系统 |
-| 30 |  元技能 | find-skills | `找技能` | 搜索并推荐可安装的第三方技能 |
-| 31 |  元技能 | api-debug | — | 查询真实 API 数据辅助调试 |
-| 32 |  元技能 | dev-setup | `装环境` | 自动检测并安装 SDK + 执行 API 测试 |
+| 24 |  专项修复 | update-model-size | `更新模型尺寸` | 对比官方 API 文档更新模型尺寸配置 |
+| 25 |  专项修复 | release-version | `/release` | 自动检测版本 + 分析变更 + 执行 patch/minor/major 发版 |
+| 26 |  专项修复 | ai-defect-resolve | `修复缺陷` | 通过缺陷链接自动化：列清单→评论→修复→验收 |
+| 27 |  专项修复 | remotion-scene-codegen | `优化场景` | Remotion API 上下文 + 视频场景代码生成 |
+| 28 | 文档 文档写作 | ui-ux-pro-max | — | 67 风格 + 96 配色 + 57 字体搭配设计系统 |
+| 29 |  元技能 | find-skills | `找技能` | 搜索并推荐可安装的第三方技能 |
+| 30 |  元技能 | api-debug | — | 查询真实 API 数据辅助调试 |
+| 31 |  元技能 | dev-setup | `装环境` | 自动检测并安装 SDK + 执行 API 测试 |
 
 ---
 
@@ -75,10 +74,11 @@
 
 | 技能 | 分析结果 |
 |------|---------|
-| add-image-gen-model vs update-model-size | 互补关系：一个新增模型，一个更新配置，保留两个 |
 | find-skills | 搜索外部技能生态，非循环引用，保留 |
 
 > 2026-05-30 裁剪：`fix-unused-imports`（仅处理 TS6133，`eslint --fix` 即可替代）、`cn-brief-summary`（已并入 `dev-completion-report` Part 1）、`daily-entropy-plan`（`entropy-cleanup` + `doc-sync` 的无人值守编排壳）、`bridge`（Bridge HTTP 轮询默认关闭，验收改走 `/验收` Playwright 直连）一并下线。
+>
+> 2026-12-15 裁剪：`add-image-gen-model` 已下线（生图模型统一在模型网关控制台配置逻辑模型与 Offering，操作指引归入网关实战教程）。
 
 ---
 

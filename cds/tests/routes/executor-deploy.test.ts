@@ -326,6 +326,46 @@ describe('Executor /exec/deploy', () => {
     return { target, imageId, profiles, entry, payload: { branchId: entry.id, branchName: entry.branch, projectId: 'default', commitSha: target, profiles } };
   }
 
+  it.each([
+    ['bind', 'storage-bind-pin-required', 'config.storage.bind_pin_required'],
+    ['volume', 'storage-contract-required', 'config.storage.contract_required'],
+  ])('执行器的预检和部署都在拉取第一张镜像前拒绝不安全的 %s 声明', async (kind, reason, code) => {
+    const f = artifactFixture();
+    const before = structuredClone(f.entry);
+    const source = kind === 'bind' ? '/private/legacy-store' : 'private-documents';
+    const profiles = [f.profiles[0], { ...f.profiles[1], prebuiltImage: false,
+      cacheMounts: [{ kind, hostPath: source, containerPath: '/private-target', readOnly: true }] }];
+    const inspect = vi.spyOn(containerService, 'inspectDeploymentArtifacts');
+    const expected = { accepted: false, retryable: false, code, reason,
+      failure: { code, owner: 'config', serviceId: 'web', phase: 'storage-preflight', retryable: false } };
+    const owner = { branchId: f.entry.id, branchName: f.entry.branch, projectId: 'default' };
+    const preflight = await artifactPost({ profiles, commitSha: f.target, owner, remainingMs: 120_000 });
+    expect(preflight.status).toBe(409);
+    expect(preflight.body).toMatchObject(expected);
+    const deploy = await postSse(server, '/exec/deploy', { ...f.payload, profiles });
+    expect(deploy.status).toBe(200);
+    expect(deploy.events).toMatchObject([{ event: 'error', data: expected }]);
+    for (const response of [preflight.body, deploy.events[0].data]) {
+      expect(response.message).toContain(response.failure.suggestedAction);
+      expect(JSON.stringify(response)).not.toContain(source);
+      expect(JSON.stringify(response)).not.toContain('/private-target');
+    }
+    expect(inspect).not.toHaveBeenCalled();
+    expect(mock.commands).toEqual([]);
+    expect(stateService.getBranch(f.entry.id)).toEqual(before);
+  });
+
+  it('未提供归属的旧执行器预检也拒绝遗留宿主机绑定，不回显非法服务标识', async () => {
+    const profile = { id: 'unsafe/id', dockerImage: 'ghcr.io/owned/api:latest', prebuiltImage: true,
+      cacheMounts: [{ hostPath: '/private/cds-self-pnpm-store', containerPath: '/pnpm/store' }] };
+    const result = await artifactPost({ profiles: [profile], commitSha: 'b'.repeat(40) });
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({ code: 'config.storage.bind_pin_required', retryable: false });
+    expect(JSON.stringify(result.body)).not.toMatch(/unsafe\/id|private|pnpm/);
+    expect(mock.commands).toEqual([]);
+    expect(stateService.getAllBranches()).toEqual([]);
+  });
+
   it.each(['volume', 'bind'])('executor artifact source classification respects %s host dependencies', async kind => {
     const f=artifactFixture();f.profiles.splice(1);
     config.storageInstanceId='fixture-instance';
@@ -411,6 +451,26 @@ describe('Executor /exec/deploy', () => {
     const error = result.events.find(e => e.event === 'error'); expect(error?.data.accepted).toBe(false);
     expect(result.events.some(e => e.event === 'complete')).toBe(false);
     expect(mock.commands.some(cmd => /docker (run|create|rm|stop|network create)|git |mkdir /.test(cmd))).toBe(false);
+  });
+
+  it.each(['0', '1'])('镜像仓库明确拒绝在两种执行器回执中均绑定目标，监控=%s', async monitor => {
+    vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', monitor);
+    const f = artifactFixture();
+    mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'no basic auth credentials', exitCode: 1 }));
+    const { branchId, branchName, projectId } = f.payload;
+    const preflight = await artifactPost({ profiles: f.profiles, commitSha: f.target, remainingMs: 120_000,
+      measure: true, owner: { branchId, branchName, projectId } });
+    expect(preflight.body).toMatchObject({ state: 'waiting', targetCommitSha: f.target,
+      reason: 'access-denied', registryDenialConfirmed: true });
+    if (monitor === '0') expect(preflight.body.probe).toBeUndefined();
+    else expect(preflight.body.probe?.signals).toContain('registry-no-credentials');
+    const owner = { branchId, projectId, executorId: 'exec-a', deploymentRunId: 'run-a', operationId: 'op-a', operationGeneration: 1 };
+    const claim = await postJson(server, '/exec/deployment-owner', { ...owner, action: 'claim' });
+    const deployment = await postSse(server, '/exec/deploy', { ...f.payload, ...owner, admissionId: claim.body.admissionId });
+    expect(deployment.events.find(e => e.event === 'error')?.data).toMatchObject({ ...owner, code: 'artifact_not_ready',
+      accepted: false, targetCommitSha: f.target, reason: 'access-denied', registryDenialConfirmed: true });
+    expect(mock.commands.some(cmd => /docker (run|create|rm|stop)/.test(cmd))).toBe(false);
+    expect(stateService.getBranch(branchId)?.services.api.containerName).toBe('old-api');
   });
 
   it.each(['preflight', 'deploy'])('executor %s保留未复制Master项目的exact-primary只读合同', async mode => {

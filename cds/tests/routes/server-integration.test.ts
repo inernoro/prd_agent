@@ -51,6 +51,7 @@ import { createServer, installSpaFallback } from '../../src/server.js';
 import { createClusterRouter } from '../../src/routes/cluster.js';
 import { createSchedulerRouter } from '../../src/scheduler/routes.js';
 import { StateService } from '../../src/services/state.js';
+import { registryStore } from '../../src/services/registry-access.js';
 import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
@@ -357,10 +358,13 @@ describe('Server route ordering (regression)', () => {
     onFindActiveFilter?: (filter: HttpActiveRequestFilter) => void,
     captureWrites = false,
     serverEvents: Array<Record<string, unknown>> = [],
+    setupState?: (state: StateService) => void,
+    shell = new MockShellExecutor(),
   ): express.Express {
     const stateFile = path.join(tmpDir, 'state.json');
     const stateService = new StateService(stateFile);
     stateService.load();
+    setupState?.(stateService);
     const httpLogStore: HttpLogSink = {
       record(record) {
         if (!captureWrites) return;
@@ -413,7 +417,7 @@ describe('Server route ordering (regression)', () => {
         handleSwitchFromExpress: (_req: unknown, _res: unknown) => {},
       } as any,
       bridgeService: {} as any,
-      shell: new MockShellExecutor(),
+      shell,
       config: makeConfig({ repoRoot: tmpDir, worktreeBase: path.join(tmpDir, 'worktrees') }),
       httpLogStore,
       serverEventLogStore: {
@@ -421,6 +425,63 @@ describe('Server route ordering (regression)', () => {
       },
     });
   }
+
+  it('关闭站点登录时运维仍验证已批准的配对令牌，撤销即失效', async () => {
+    vi.stubEnv('CDS_AUTH_MODE', 'disabled');
+    vi.stubEnv('CDS_CACHE_BASE', path.join(tmpDir, 'cache'));
+    try {
+      server = await startServer(buildRealServerWithHttpLogs([]));
+      const url = '/api/cds-system/operator/';
+      const pair = await requestJson(server, 'POST', '/api/ai/request-access', {agentName:'fixture-operator'});
+      const { requestId } = JSON.parse(pair.body);
+      expect((await requestJson(server, 'POST', '/api/ai/approve/'+requestId, {})).status).toBe(200);
+      const { token } = JSON.parse((await request(server, '/api/ai/request-status/'+requestId)).body);
+      expect(token).toBeTruthy();
+      const headers = {'X-CDS-AI-Token':token};
+      expect((await request(server,url+'capabilities',headers)).status).toBe(200);
+      const submitted = await requestJson(server,'POST',url+'request',{opId:'host.stats'},headers);
+      expect(submitted.status).toBe(202);
+      const target = url+'requests/'+JSON.parse(submitted.body).receipt.id;
+      expect((await request(server,target,headers)).status).toBe(200);
+      expect((await request(server,url+'mine',headers)).status).toBe(200);
+      expect((await request(server,target,{'X-CDS-AI-Token':'unknown'})).status).toBe(401);
+      expect((await requestJson(server,'DELETE','/api/ai/sessions/'+requestId,{})).status).toBe(200);
+      expect((await request(server,target,headers)).status).toBe(401);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it.each(['disabled', 'basic'])('运维回执始终跟随真实身份且 HTTP 日志不含操作输入输出 (%s)', async mode => {
+    const logs: HttpLogRecord[] = [];
+    vi.stubEnv('CDS_AUTH_MODE', mode);
+    vi.stubEnv('CDS_USERNAME', 'fixture-admin');
+    vi.stubEnv('CDS_PASSWORD', 'fixture-password');
+    vi.stubEnv('CDS_AI_ACCESS_KEY', 'fixture-operator-a');
+    vi.stubEnv('CDS_CACHE_BASE', path.join(tmpDir, 'cache'));
+    try {
+      server=await startServer(buildRealServerWithHttpLogs(logs, [], undefined, true));
+      const url='/api/cds-system/operator/';
+      const headers={'X-AI-Access-Key':'fixture-operator-a'};
+      const ops=await request(server,url+'capabilities',headers);
+      expect(ops.status).toBe(200);
+      expect(JSON.parse(ops.body).ops).toContainEqual(expect.objectContaining({id:'shell.run',requestable:true}));
+      const args={command:'echo private-argument-marker'};
+      const submit=await requestJson(server,'POST',url+'request',{opId:'shell.run',args},
+        {...headers,Authorization:'Bearer decoy-for-log'});
+      expect(submit.status).toBe(202);
+      const {receipt}=JSON.parse(submit.body);
+      expect(receipt.status).toBe('pending');
+      const mine=await request(server,url+'mine',headers);
+      expect(JSON.parse(mine.body).receipts).toContainEqual(expect.objectContaining({id:receipt.id}));
+      expect(mine.body).not.toContain('private-argument-marker');
+      const target=url+'requests/'+receipt.id;
+      expect((await request(server,target,headers)).status).toBe(200);
+      vi.stubEnv('CDS_AI_ACCESS_KEY','fixture-operator-b');
+      expect((await request(server,target,{'X-AI-Access-Key':'fixture-operator-b'})).status).toBe(403);
+      expect((await request(server,url+'mine')).status).toBe(401);
+      expect(logs.map(log=>log.path)).toContain(url+'request');
+      expect(JSON.stringify(logs)).not.toMatch(/private-argument-marker|decoy-for-log|fixture-operator-a/);
+    } finally { vi.unstubAllEnvs(); }
+  });
 
   it.each([68, 512 * 1024])('preserves %i-byte screenshots across asynchronous basic authentication and HTTP logging', async (size) => {
     const logs: HttpLogRecord[] = [];
@@ -449,7 +510,8 @@ describe('Server route ordering (regression)', () => {
       const download = await request(server, new URL(asset.url, 'http://localhost').pathname);
       expect(download.status).toBe(200);
       expect(download.contentType).toContain('image/png');
-      expect(fs.readFileSync(path.join(tmpDir, 'report-assets', asset.name))).toEqual(png);
+      const savedPng = fs.readFileSync(path.join(tmpDir, 'report-assets', asset.name));
+      expect(savedPng.equals(png)).toBe(true);
       const log = logs.find((row) => row.path === '/api/reports/assets');
       expect(log?.status).toBe(201);
       expect(log?.request?.bodyBytes).toBe(png.length);
@@ -860,6 +922,136 @@ describe('Server route ordering (regression)', () => {
     const log=logs.find(row=>row.path===route);
     expect(log).toBeDefined();expect(JSON.stringify(log)).not.toContain(canary);
     expect(log?.response?.bodyPreview||'').not.toContain('public-test-ca');
+  });
+
+  describe('项目镜像仓库凭据', () => {
+    const route = '/api/projects/registry-a/registry-credentials';
+    const admin = { 'X-AI-Access-Key': 'fixture-static-admin' };
+    const repository = 'docker.cnb.cool/acme/app';
+    const registration = { repository, username: 'private-user-canary', token: 'private-registry-canary' };
+    const credentials = { username: 'operator', password: 'fixture-password' };
+    const action = { 'X-CDS-Human-Action': 'manage-registry-credentials' };
+    const setup = (state: StateService) => {
+      const createdAt = new Date().toISOString();
+      for (const id of ['registry-a', 'registry-b', 'mirror']) {
+        state.addProject({ id, slug: id + '-slug', name: id, kind: 'git', createdAt, updatedAt: createdAt,
+          ...(id === 'mirror' ? { mirror: { source: 'parent-cds' as const, capturedAt: createdAt } } : {}) });
+      }
+      const key = (id: string, value: string) => ({ id, label: id, scope: 'rw' as const, createdAt,
+        hash: crypto.createHash('sha256').update(value).digest('hex') });
+      state.addAgentKey('registry-a', { ...key('project', 'cdsp_registry_key'), projectAccess: 'admin' });
+      state.addGlobalAgentKey({ ...key('one', 'cdsg_single'), access: { projects: ['registry-a'], canCreateProjects: false } });
+      state.addGlobalAgentKey({ ...key('all', 'cdsg_admin'), access: { projects: 'all', canCreateProjects: false } });
+    };
+
+    beforeEach(() => {
+      vi.stubEnv('CDS_AUTH_MODE', 'basic');
+      vi.stubEnv('CDS_USERNAME', credentials.username);
+      vi.stubEnv('CDS_PASSWORD', credentials.password);
+      vi.stubEnv('CDS_AI_ACCESS_KEY', admin['X-AI-Access-Key']);
+      vi.stubEnv('CDS_PREVIEW_INSTANCE', '0');
+      vi.stubEnv('CDS_SECRET_KEY', 'fixture-sealing-key');
+    });
+    afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+    it('拒绝匿名、项目管理员密钥、受限全局密钥、普通成员及缺少操作头的会话', async () => {
+      server = await startServer(buildRealServerWithEvents([], setup));
+      const cookie = async (account: typeof credentials) => {
+        const login = await requestJson(server!, 'POST', '/api/auth/login', account);
+        expect(login.status).toBe(200);
+        return { Cookie: login.headers['set-cookie']![0].split(';')[0] };
+      };
+      const owner = await cookie(credentials);
+      const member = { username: 'member', password: 'member-password-1' };
+      const created = await requestJson(server, 'POST', '/api/auth/users', member, owner);
+      expect(created.status).toBe(201);
+      const grant = await requestJson(server, 'PUT', `/api/auth/users/${JSON.parse(created.body).user.id}/projects`,
+        { projectIds: ['registry-a'] }, owner);
+      expect(grant.status).toBe(200);
+      expect((await request(server, route)).status).toBe(401);
+      const project = { 'X-AI-Access-Key': 'cdsp_registry_key' };
+      for (const headers of [project, { ...owner, ...project }, { 'X-AI-Access-Key': 'cdsg_single' }, await cookie(member)]) {
+        expect((await request(server, route, headers)).status).toBe(403);
+        for (const method of ['PUT', 'DELETE', 'POST']) {
+          const result = await requestJson(server, method, route + (method === 'POST' ? '/check' : ''), registration, { ...headers, ...action });
+          expect(result.status).toBe(403);
+        }
+      }
+      expect((await requestJson(server, 'PUT', route, registration, owner)).status).toBe(403);
+      expect((await requestJson(server, 'PUT', route, registration, { ...owner, ...action })).status).toBe(200);
+      expect((await request(server, route.replace('registry-a', 'mirror'), admin)).status).toBe(403);
+      vi.stubEnv('CDS_PREVIEW_INSTANCE', '1');
+      expect((await request(server, route, owner)).status).toBe(403);
+    });
+
+    it('系统凭据按真实项目隔离，验证、撤销、删除项目全程不回显密钥或记录请求', async () => {
+      const logs: HttpLogRecord[] = [], events: Array<Record<string, unknown>> = [];
+      const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const shell = new MockShellExecutor();
+      const evidence = { bytes: 74, truncated: true, sha256: 'a'.repeat(64) };
+      shell.addResponsePattern(/manifest.*inspect/, () => ({
+        exitCode: 0, stdout: JSON.stringify({ code: 'registry_denied', ...evidence }), stderr: '',
+      }));
+      server = await startServer(buildRealServerWithHttpLogs(logs, [], undefined, true, events, setup, shell));
+      const alias = '/_cds/api/PROJECTS/registry-a-slug/REGISTRY-CREDENTIALS/';
+      const global = { 'X-AI-Access-Key': 'cdsg_admin' };
+      const saved = await requestJson(server, 'PUT', alias, registration, global);
+      expect(saved.status).toBe(200);
+      const { credential } = JSON.parse(saved.body);
+      expect(credential.repository).toBe(repository);
+      const listed = await request(server, route, admin);
+      expect(listed.headers['cache-control']).toContain('no-store');
+      expect(JSON.parse(listed.body)).toEqual({ credentials: [credential] });
+      expect(JSON.parse((await request(server, route.replace('registry-a', 'registry-b'), admin)).body)).toEqual({ credentials: [] });
+      const image = repository + ':release';
+      const outside = await requestJson(server, 'POST', route + '/check', { image: repository + '-other:release' }, admin);
+      expect(outside.status).toBe(200);
+      expect(JSON.parse(outside.body)).toMatchObject({ ok: false, code: 'registry_scope_denied' });
+      expect(shell.stdins.some(input => input?.includes(registration.token))).toBe(false);
+      const checked = await requestJson(server, 'POST', route + '/check', { image }, admin);
+      expect(checked.status).toBe(200);
+      expect(JSON.parse(checked.body)).toEqual({ ok: false, code: 'registry_denied', message: expect.stringContaining('权限') });
+      const audit = await request(server, route + '/audit', admin);
+      expect(audit.status).toBe(200);
+      expect(JSON.parse(audit.body).attempts).toEqual([expect.objectContaining({
+        requestId: checked.headers['x-cds-request-id'], code: 'registry_denied', image, action: 'check', ...evidence,
+      })]);
+      expect(JSON.parse((await request(server, route.replace('registry-a', 'registry-b') + '/audit', admin)).body).attempts).toEqual([]);
+      expect(shell.stdins.some(input => input?.includes(registration.token))).toBe(true);
+      expect(shell.commands.join(' ')).not.toContain(registration.token);
+      expect(events).toContainEqual(expect.objectContaining({
+        projectId: 'registry-a', requestId: checked.headers['x-cds-request-id'],
+        details: expect.objectContaining({ actor: 'ai:static', resultCode: 'registry_denied', image, authVersion: credential.version, evidence }),
+      }));
+      expect((await requestJson(server, 'DELETE', route, {}, admin)).status).toBe(400);
+      expect(JSON.parse((await requestJson(server, 'DELETE', route, { repository }, admin)).body)).toEqual({ removed: true });
+      expect(JSON.parse((await requestJson(server, 'DELETE', route, { repository }, admin)).body)).toEqual({ removed: false });
+      expect(JSON.parse((await request(server, route, admin)).body)).toEqual({ credentials: [] });
+      const malformed = await requestRaw(server, 'PUT', alias, JSON.stringify(registration).slice(0, -1), admin);
+      expect(malformed.status).toBe(400);
+      const bad = await requestJson(server, 'PUT', alias + '?value=' + registration.token, registration,
+        { ...admin, 'User-Agent': registration.token, 'X-CDS-Request-Id': registration.token });
+      expect(bad.status).toBe(400);
+      const widget = await requestJson(server, 'PUT', alias + '?value=' + registration.token, registration,
+        { ...admin, 'X-CDS-Internal': '1' });
+      expect(widget.status).toBe(403);
+      expect(logs.length).toBeGreaterThan(5);
+      expect(logs.every(log => !log.response?.bodyPreview && !Object.keys(log.request.headers ?? {}).length)).toBe(true);
+      const all = JSON.stringify([saved, listed, checked, audit, malformed, bad, widget, logs, events, warnings.mock.calls]);
+      for (const value of [registration.token, registration.username, admin['X-AI-Access-Key']]) expect(all).not.toContain(value);
+      expect((await requestJson(server, 'PUT', route, registration, admin)).status).toBe(200);
+      const store = registryStore(tmpDir);
+      expect(store.has('registry-a')).toBe(true);
+      expect((await requestJson(server, 'DELETE', '/api/projects/registry-a', {}, admin)).status).toBe(200);
+      expect(store.has('registry-a')).toBe(false);
+    });
+
+    it('未启用认证时不允许匿名访问', async () => {
+      vi.stubEnv('CDS_AUTH_MODE', 'disabled');
+      server = await startServer(buildRealServerWithEvents([], setup));
+      expect((await request(server, route)).status).toBe(403);
+      expect((await requestJson(server, 'PUT', route, registration, action)).status).toBe(403);
+    });
   });
 
   it('密封存储全部 Express 路径变体在解析和认证前抑制请求材料', async () => {
@@ -2050,7 +2242,7 @@ describe('Server route ordering (regression)', () => {
     }
   });
 
-  it('keeps ordinary password login available when only hosted-site SSO is enabled', async () => {
+  it.each([true, false])('keeps password and hosted project login available (passkey store: %s)', async (withPasskeys) => {
     const authority = 'https://cds.example.org';
     const version = Object.getOwnPropertyDescriptor(process.versions, 'node')!;
     vi.stubEnv('CDS_AUTH_MODE', 'basic');
@@ -2060,7 +2252,15 @@ describe('Server route ordering (regression)', () => {
     vi.stubEnv('CDS_HOSTED_SSO_ENABLED', '1');
     Object.defineProperty(process.versions, 'node', { ...version, value: '22.0.0' });
     try {
-      const store = Object.assign(new MemoryAuthStore(), { oidcArtifacts: {} }) as MemoryAuthStore;
+      const store = Object.assign(new MemoryAuthStore(), {
+        passkeys: withPasskeys ? {
+          find: async () => null,
+          list: async () => [],
+          insert: async () => {},
+          advanceCounter: async () => false,
+        } : undefined,
+        oidcArtifacts: {},
+      }) as unknown as MemoryAuthStore;
       const app = buildRealServerWithEvents([], undefined, store);
       const password = 'fixture-account-password';
       await app.locals.cdsAuthService.createLocalUser({ username: 'fixture-member', password });
@@ -2072,7 +2272,7 @@ describe('Server route ordering (regression)', () => {
       const status = await request(listener, '/api/auth/public-status', browser);
       expect(JSON.parse(status.body).loginMethods).toMatchObject({ local: true });
       expect(JSON.parse(status.body).loginMethods.passkey).toBeUndefined();
-      expect((await requestJson(listener, 'POST', '/api/auth/passkeys/login/options', {}, browser)).status).toBe(401);
+      expect((await requestJson(listener, 'POST', '/api/auth/passkeys/login/options', {}, browser)).status).toBe(withPasskeys ? 404 : 401);
 
       for (const username of ['fixture-member', 'fixture-site-owner']) {
         const loggedIn = await requestJson(listener, 'POST', '/api/auth/login', { username, password }, browser);
@@ -2082,18 +2282,15 @@ describe('Server route ordering (regression)', () => {
         const signedIn = { ...browser, Cookie: cookie };
         const who = JSON.parse((await request(listener, '/api/auth/status', signedIn)).body);
         expect(who.user.username).toBe(username);
-        expect(who.canUsePasskeys).toBeUndefined();
-        const passkeyRegistration = await requestJson(listener, 'POST', '/api/auth/passkeys/register/options', {}, signedIn);
-        expect([403, 404]).toContain(passkeyRegistration.status);
         if (username === 'fixture-member') {
-          const denied = await requestJson(listener, 'PUT', '/api/hosted-sso/sites/fixture', {}, signedIn);
-          expect(denied.status).toBe(403);
-          expect(JSON.parse(denied.body).code).toBe('hosted_sso_owner_required');
+          expect(who.canUsePasskeys).toBeUndefined();
+          expect((await requestJson(listener, 'POST', '/api/auth/passkeys/register/options', {}, signedIn)).status).toBe(withPasskeys ? 401 : 403);
         } else {
           expect(who.hostedSiteSso).toBe(true);
+          expect(who.canUsePasskeys).toBe(withPasskeys ? true : undefined);
           expect((await request(listener, '/api/hosted-sso/sites', signedIn)).status).toBe(200);
           const saved = await requestJson(listener, 'PUT', '/api/hosted-sso/sites/fixture', {}, signedIn);
-          expect(saved.status).toBe(404);
+          expect(JSON.parse(saved.body).code).toBe('passkey_verification_required');
         }
       }
     } finally {
@@ -2566,6 +2763,22 @@ describe('Server route ordering (regression)', () => {
     expect(hello.status).toBe(404);
     expect(hello.contentType).toContain('text/html');
     expect(hello.body).not.toContain('DASHBOARD');
+  });
+
+  it('uses the served stamp even after a doc-only release, never injects arbitrary stamp data', async () => {
+    const app = buildApp();
+    app.locals.browserEvidence = true;
+    const dist = path.join(tmpDir, 'stamped');
+    fs.mkdirSync(dist);
+    fs.writeFileSync(path.join(dist, 'index.html'), '<html><head></head><body>CDS</body></html>');
+    installSpaFallback(app, webDir, dist);
+    server = await startServer(app);
+    for (const stamp of ['a'.repeat(40), 'b'.repeat(40)]) {
+      fs.writeFileSync(path.join(dist, '.build-sha'), stamp);
+      expect((await request(server, '/project-list')).body).toContain(`__CDS_EVIDENCE_BUILD__="${stamp}"`);
+    }
+    fs.writeFileSync(path.join(dist, '.build-sha'), '</script><script>private');
+    expect((await request(server, '/project-list')).body).not.toMatch(/private|__CDS_EVIDENCE_BUILD__/);
   });
 
   it('react mount: serves all dashboard routes from React and leaves recovery API intact', async () => {

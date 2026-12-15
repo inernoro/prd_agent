@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -20,6 +21,11 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
     internal const string ForwardedHostHeader = "X-CDS-Forwarded-Host";
     public const string AuthPath = "/api/v1/auth/cds";
     public const string CallbackPath = AuthPath + "/callback";
+    public const string ReadyCookie = "__Host-map-cds-project-ready";
+    public bool IsProjectClient => ClientId.StartsWith("cds-site:project:", StringComparison.Ordinal);
+
+    public string ProjectCheckUrl(string action) => QueryHelpers.AddQueryString(
+        new Uri(Issuer!, $"/api/hosted-sso/project-{action}").AbsoluteUri, "client_id", ClientId);
 
     public bool IsForRequest(HttpRequest request)
     {
@@ -36,6 +42,45 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
     }
 
     public string Scope => $"{Issuer}|{ClientId}|{RedirectUri}";
+    // Only account links cross previews. Flow cookies, delegation keys and OIDC
+    // audiences continue to use the exact site above.
+    internal string? PreviewBindingScope { get; private set; }
+    internal string? PreviewProjectId { get; private set; }
+    internal IReadOnlyList<string> LegacyBindingScopes { get; private set; } = [];
+
+    private sealed record PreviewBindingSites(string Issuer, string ProjectId, string Database,
+        Dictionary<string, string> Sites);
+
+    private void ReadBindingSites(IConfiguration config)
+    {
+        var project = config["CDS_PROJECT_ID"];
+        var database = config["MongoDB:DatabaseName"];
+        if (IsProjectClient || config["CDS_PREVIEW_SSO_TRUST_GATEWAY"] != "1"
+            || string.IsNullOrWhiteSpace(project) || string.IsNullOrWhiteSpace(database)
+            || project.Contains('|') || database.Contains('|')) return;
+
+        PreviewProjectId = project;
+        PreviewBindingScope = $"{Issuer}|map-preview-bindings-v1|{project}|{database}";
+        var raw = config["CdsSso:PreviewBindingSites"];
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        // Administrator-supplied inventory of pre-migration sites. Never infer
+        // other branches from the request host, a slug prefix or an account name.
+        PreviewBindingSites? catalog;
+        try { catalog = JsonSerializer.Deserialize<PreviewBindingSites>(raw); }
+        catch (JsonException) { return; }
+        if (catalog?.Sites is not { Count: > 0 and <= 256 } || catalog.Issuer != Issuer!.AbsoluteUri
+            || catalog.ProjectId != project || catalog.Database != database) return;
+        var scopes = new List<string>();
+        foreach (var (branch, address) in catalog.Sites)
+        {
+            if (branch.Length is < 1 or > 240 || branch.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
+                || !TryHttps(address, out var origin) || origin!.AbsolutePath != "/"
+                || origin.IdnHost == Issuer.IdnHost)
+                return;
+            scopes.Add($"{Issuer}|cds-site:{branch}|{new Uri(origin, CallbackPath)}");
+        }
+        LegacyBindingScopes = scopes;
+    }
     internal string? LocalAccount(string subject) => _accounts.GetValueOrDefault(subject);
     internal bool HasLocalAccount(string userId) => _accounts.ContainsValue(userId);
 
@@ -52,6 +97,7 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
             throw new InvalidOperationException("CDS SSO needs a trusted HTTPS issuer, a CDS site client ID and the exact MAP callback URL.");
 
         var settings = new CdsSsoSettings(issuer, clientId, redirect);
+        settings.ReadBindingSites(config);
         foreach (var entry in config.GetSection("CdsSso:TrustedProxyIps").GetChildren())
         {
             if (!IPAddress.TryParse(entry.Value, out var peer))
@@ -104,7 +150,7 @@ public sealed class CdsSsoClient
             ["client_id"] = _settings.ClientId,
             ["redirect_uri"] = _settings.RedirectUri!.AbsoluteUri,
             ["response_type"] = "code",
-            ["scope"] = "openid",
+            ["scope"] = flow.PanelBinding ? "openid profile" : "openid",
             ["state"] = flow.State,
             ["nonce"] = flow.Nonce,
             ["code_challenge"] = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(flow.Verifier))),
@@ -152,8 +198,27 @@ public sealed class CdsSsoClient
         if (identity?.Subject != subject) return null;
 
         return new(subject, tokens.AccessToken,
-            startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)));
+            startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)), identity.PreferredUsername);
     }
+
+    // This one-use lookup never enters the authorization code or token flow.
+    internal async Task<string?> CheckBindingTicketAsync(string ticket, CancellationToken ct)
+    {
+        if (_settings.PreviewBindingScope is null || ticket.Length != 43
+            || ticket.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_')) return null;
+        using var client = _clients.CreateClient(nameof(CdsSsoClient));
+        using var response = await client.PostAsJsonAsync(new Uri(_settings.Issuer!, "/api/hosted-sso/panel/check"), new
+        {
+            ticket, clientId = _settings.ClientId, redirectUri = _settings.RedirectUri!.AbsoluteUri
+        }, ct);
+        if (IsDenied(response.StatusCode)) return null;
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<BindingCheck>(cancellationToken: ct);
+        return result?.Sub is { Length: > 0 and <= 128 } sub
+            && result.ProjectId == _settings.PreviewProjectId ? sub : null;
+    }
+
+    private sealed record BindingCheck(string Sub, string ProjectId);
 
     internal async Task<CdsSsoIdentity?> GetIdentityAsync(string accessToken, CancellationToken ct)
     {
@@ -236,8 +301,44 @@ public sealed class CdsSsoClient
 }
 
 internal sealed record CdsSsoFlow(string State, string Nonce, string Verifier, string SessionProof, string ReturnUrl,
-    string? BindingUser = null, string? BindingSession = null);
-internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, DateTime ExpiresAt);
-internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject);
+    string? BindingUser = null, string? BindingSession = null, bool PanelBinding = false, bool ChooseProjectAccount = false);
+internal sealed record CdsSsoAuthorization(string Subject, string AccessToken, DateTime ExpiresAt, string? PreferredUsername = null);
+internal sealed record CdsSsoIdentity([property: JsonPropertyName("sub")] string? Subject,
+    [property: JsonPropertyName("preferred_username")] string? PreferredUsername = null);
 internal sealed record CdsSsoDelegation(string Subject, string LocalAccount, string AccessToken, DateTime ExpiresAt,
-    string? BindingSession = null);
+    string? BindingSession = null, string? CdsAccountName = null);
+
+
+internal sealed record CdsSsoBindingProof(string UserId, string SessionKey)
+{
+    private const string Name = "__Host-map-cds-enterprise-binding";
+    private static readonly TimeSpan Validity = TimeSpan.FromMinutes(5);
+
+    internal static void RecordForRequest(HttpRequest request, IDataProtectionProvider protection, CdsSsoSettings settings,
+        string userId, string sessionKey)
+    {
+        if (!settings.IsForRequest(request) || request.Headers.Origin.ToString() != settings.RedirectUri!.GetLeftPart(UriPartial.Authority))
+            return;
+
+        var payload = JsonSerializer.Serialize(new CdsSsoBindingProof(userId, sessionKey));
+        request.HttpContext.Response.Cookies.Append(Name, Protector(protection, settings).Protect(payload, Validity), new CookieOptions
+        {
+            Path = "/", HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, MaxAge = Validity
+        });
+    }
+
+    internal static bool Verify(HttpRequest request, IDataProtectionProvider protection, CdsSsoSettings settings,
+        string userId, string? sessionKey)
+    {
+        if (string.IsNullOrEmpty(sessionKey) || !request.Cookies.TryGetValue(Name, out var protectedValue)) return false;
+        try
+        {
+            var proof = JsonSerializer.Deserialize<CdsSsoBindingProof>(Protector(protection, settings).Unprotect(protectedValue));
+            return proof is not null && proof.UserId == userId && proof.SessionKey == sessionKey;
+        }
+        catch (Exception ex) when (ex is CryptographicException or JsonException) { return false; }
+    }
+
+    private static ITimeLimitedDataProtector Protector(IDataProtectionProvider protection, CdsSsoSettings settings)
+        => protection.CreateProtector("MAP.CdsSso.EnterpriseBinding.v1", settings.Scope).ToTimeLimitedDataProtector();
+}

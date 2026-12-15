@@ -15,6 +15,8 @@
 import os from 'node:os';
 import { Router, type Request, type Response } from 'express';
 
+import { getOperationHotspots } from '../services/operation-hotspots.js';
+import { getServiceHotspots, getLatestResourceUsage } from '../services/resource-usage-sampler.js';
 import { getEventLoopLag } from '../services/event-loop-lag.js';
 import { getMainThreadDiagnostics } from '../services/main-thread-diagnostics.js';
 import {
@@ -25,7 +27,11 @@ import {
   summarizeCpuProfile,
 } from '../services/cpu-profile.js';
 import { isScopedHuman } from '../services/human-project-access.js';
-import { isAuthenticatedHuman } from '../services/human-auth.js';
+import { opsPeriods, type OpsPeriod } from '../shared/ops-history.js';
+import type { OpsHistory } from '../services/ops-history.js';
+import type { ExperienceArchive } from '../services/experience-archive.js';
+import { experienceTrace, parseEvidence, type EvidenceInput } from '../shared/experience-diagnostics.js';
+import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from '../services/human-auth.js';
 import { collectBrowserExperience, getExperienceSamples } from '../services/experience-diagnostics.js';
 
 function denySystemScope(req: Request, res: Response): boolean {
@@ -44,8 +50,92 @@ function mb(bytes: number): number {
   return Math.round(bytes / 1024 / 1024);
 }
 
-export function createCdsSystemDiagnosticsRouter(): Router {
+// Only known section names can reach the browser, even if future instrumentation
+// includes a dynamic label. Avoid adding nested sections into one CPU percentage.
+const sectionLabels = new Map([
+  ['api.branches.compute', '计算分支列表'], ['api.branches.serialize', '序列化分支列表'],
+  ['api.branches.widget-serialize', '序列化浮窗数据'], ['sse.state.broadcast', '广播状态更新'],
+  ['sse.branches.snapshot.project', '推送项目分支快照'], ['sse.branches.snapshot.all', '推送全部分支快照'],
+  ['sse.branches.event', '分发分支事件'], ['uptime.persist', '保存探活历史'],
+  ['state.snapshot.full-clone', '复制完整状态'], ['state.snapshot.partial-clone', '复制增量状态'],
+  ['state.snapshot.sanitize', '整理状态快照'], ['state.persist.serialize.global', '序列化全局状态'],
+  ['state.persist.serialize.json-file', '写入本地状态'], ['state.persist.serialize.projects', '序列化项目'],
+  ['state.persist.serialize.branches', '序列化分支'], ['state.persist.serialize.deploymentRuns', '序列化部署记录'],
+  ['state.persist.serialize.deploymentVersions', '序列化部署版本'], ['state.persist.serialize.selfUpdateHistory', '序列化更新历史'],
+  ['state.persist.serialize.webhookDeliveries', '序列化推送回执'], ['state.persist.serialize.activityLogs', '序列化活动日志'],
+  ['state.persist.serialize.acceptanceTasks', '序列化验收任务'],
+]);
+
+function threadWindow(snapshot: ReturnType<typeof getMainThreadDiagnostics>['current']) {
+  const { startedAt, durationMs, sections, gc } = snapshot;
+  const rows = sections.flatMap(({ name, count, totalMs, maxMs }) => {
+    const label = sectionLabels.get(name);
+    return label ? [{ name: label, count, totalMs, maxMs }] : [];
+  });
+  if (gc.count) rows.push({ name: '内存回收', count: gc.count, totalMs: gc.totalMs, maxMs: gc.maxMs });
+  return { startedAt, durationMs, rows };
+}
+
+interface BrowserArchive {
+  store: Pick<ExperienceArchive, 'append' | 'read'>;
+  currentBuild(): Promise<string>;
+}
+
+export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
+  operations?: Pick<OpsHistory,'trend' | 'events' | 'visits'>): Router {
+  // Limit storage pressure without allowing one noisy tab to exhaust every user's quota.
+  const perAccount = new Map<string, number>();
+  let minute = 0;
+  let total = 0;
   const router = Router();
+
+  for (const view of ['trend','events','visits'] as const) {
+    router.get('/cds-system/diagnostics/ops-' + view, async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      if (denySystemScope(req,res)) return;
+      if (!isHumanSystemOwner(req)) return void res.status(403).json({ error: 'owner_required' });
+      const { period, source = 'browser' } = req.query;
+      if (typeof period !== 'string' || !Object.hasOwn(opsPeriods, period) ||
+          (source !== 'browser' && source !== 'automation')) {
+        return void res.status(400).json({ error: 'invalid_window' });
+      }
+      if (!operations) return void res.status(503).json({ error: 'history_unavailable' });
+      try {
+        res.json(await operations[view](period as OpsPeriod, source));
+      } catch {
+        res.status(503).json({ error: 'history_unavailable' });
+      }
+    });
+  }
+
+  // No Docker, profiling, log queries or persisted request identities on the operator's read path.
+  router.get('/cds-system/diagnostics/operation-hotspots', (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (denySystemScope(req, res)) return;
+    if (!isHumanSystemOwner(req)) return void res.status(403).json({ error: 'owner_required' });
+    const project = req.query.project;
+    if (project !== undefined && (typeof project !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(project))) {
+      return void res.status(400).json({ error: 'invalid_project' });
+    }
+    const now = Date.now();
+    const thread = getMainThreadDiagnostics();
+    const usage = project ? getLatestResourceUsage() : null;
+    const builds = usage && now - usage.sampledAt <= 2 * usage.intervalMs
+      ? usage.projects.find(p => p.projectId === project)?.recentBuilds1h ?? null : null;
+    // Do not return raw SSE keys, project inventory, browser traces or state call stacks.
+    res.json({
+      generatedAt: new Date(now).toISOString(),
+      requests: getOperationHotspots(),
+      thread: {
+        current: threadWindow(thread.current),
+        previous: thread.previous && threadWindow(thread.previous),
+        eventLoop: getEventLoopLag().current,
+        streams: Object.values(thread.sseOpen).reduce((sum, n) => sum + n, 0),
+      },
+      builds,
+      services: project ? getServiceHotspots(project) : null,
+    });
+  });
 
   router.get('/cds-system/diagnostics/main-thread', (req, res) => {
     if (denySystemScope(req, res)) return;
@@ -72,13 +162,65 @@ export function createCdsSystemDiagnosticsRouter(): Router {
     });
   });
 
-  router.post('/client-performance', (req, res) => {
+  router.get('/cds-system/diagnostics/browser-evidence', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!isHumanSystemOwner(req)) return void res.status(403).json({ error: 'owner_required' });
+    if (!archive) return void res.status(503).json({ error: 'archive_unavailable' });
+    const { after, limit } = req.query;
+    if ((after !== undefined && typeof after !== 'string') ||
+        (limit !== undefined && (typeof limit !== 'string' || !/^[1-9]\d{0,2}$/.test(limit)))) {
+      return void res.status(400).json({ error: 'invalid_page' });
+    }
+    try {
+      res.json(await archive.store.read(after, limit === undefined ? undefined : Number(limit)));
+    } catch (error) {
+      if (error instanceof RangeError) return void res.status(400).json({ error: 'invalid_page' });
+      res.status(503).json({ error: 'archive_unavailable' });
+    }
+  });
+
+  router.post('/client-performance', async (req, res) => {
     if (!isAuthenticatedHuman(req)) {
       res.status(403).json({ error: 'browser_session_required' });
       return;
     }
-    collectBrowserExperience(req.body);
-    res.sendStatus(204);
+    const input: unknown = req.body?.events;
+    if (input === undefined) {
+      // Existing explicit diagnostics beacons have no durable delivery contract.
+      collectBrowserExperience(req.body);
+      res.sendStatus(204);
+      return;
+    }
+    if (!archive) return void res.status(503).json({ error: 'archive_unavailable' });
+    if (!Array.isArray(input) || !input.length || input.length > 12) {
+      return void res.status(400).json({ error: 'invalid_batch' });
+    }
+    const now = Math.floor(Date.now() / 60_000);
+    if (now !== minute) { minute = now; total = 0; perAccount.clear(); }
+    const key = verifiedHumanAccountId(req) || 'legacy';
+    const count = (perAccount.get(key) ?? 0) + input.length;
+    if (count > 480 || total + input.length > 2_400) {
+      return void res.set('Retry-After', '60').status(429).json({ error: 'retry_later' });
+    }
+    total += input.length;
+    perAccount.set(key, count);
+    const events: EvidenceInput[] = [];
+    const ids = new Set<string>();
+    for (const raw of input) {
+      if (!experienceTrace(raw?.id) || ids.has(raw.id)) return void res.status(400).json({ error: 'invalid_id' });
+      ids.add(raw.id);
+      const event = parseEvidence(raw);
+      if (event) events.push(event);
+    }
+    try {
+      const build = await archive.currentBuild();
+      if (!/^[0-9a-f]{40}$/.test(build)) throw new Error('Unstamped build');
+      const acknowledged = await archive.store.append(events, build);
+      for (const id of acknowledged) ids.delete(id);
+      res.json({ acknowledged, rejected: [...ids] });
+    } catch {
+      res.status(503).json({ error: 'archive_unavailable' });
+    }
   });
 
   router.post('/cds-system/diagnostics/cpu-profile', async (req, res) => {

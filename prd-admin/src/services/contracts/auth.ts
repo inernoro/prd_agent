@@ -33,6 +33,9 @@ export type SsoOptionsResponse = {
   items: SsoLoginOption[];
   passwordLoginDisabled: boolean;
   cdsEnabled?: boolean;
+  cdsProjectStatusUrl?: string | null;
+  cdsPreviewBindingCheck?: boolean;
+  cdsProjectBrowserReady?: boolean;
 };
 
 export type GetSsoOptionsContract = () => Promise<ApiResponse<SsoOptionsResponse>>;

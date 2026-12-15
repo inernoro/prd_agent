@@ -199,8 +199,10 @@ describe('Projects router (P4 Part 2)', () => {
 
   describe('GET /api/projects', () => {
     it('returns an empty list for a fresh install', async () => {
+      const branchScan = vi.spyOn(stateService, 'getAllBranches');
       const res = await request(server, 'GET', '/api/projects');
 
+      expect(branchScan).not.toHaveBeenCalled();
       expect(res.status).toBe(200);
       expect(res.body).toHaveProperty('total', 0);
       expect(res.body.projects).toHaveLength(0);
@@ -239,6 +241,82 @@ describe('Projects router (P4 Part 2)', () => {
         id, name, ...(aliasName ? { aliasName } : {}),
       })));
       expect(picker.body.projects).toHaveLength(2);
+    });
+
+    function seedProjectViews() {
+      const shared = { kind: 'git' as const, githubRepoFullName: 'team/demo', createdAt: NOW, updatedAt: NOW };
+      stateService.addProject({ ...shared, id: 'idle', slug: 'idle', name: 'Idle' });
+      stateService.addProject({
+        ...shared, id: 'live', slug: 'live', name: 'Live', aliasName: 'Live alias',
+        gitRepoUrl: 'https://example.test/team/demo.git', gitDefaultBranch: 'main',
+        description: 'Live description', cloneStatus: 'ready', autoDetectOnClone: true,
+        customEnv: { INTERNAL_TOKEN: 'fixture' }, defaultEnv: { ENV: 'dev' }, composeYaml: 'services: {}',
+        agentKeys: [{ id: 'agent', label: 'test', hash: 'fixture', scope: 'rw', createdAt: NOW }],
+        envChangeLog: [{ ts: NOW, op: 'set', keys: ['H'.repeat(128 * 1024)] }],
+      });
+      stateService.addBuildProfile({ id: 'api', projectId: 'live', name: 'API', dockerImage: 'node:20',
+        command: 'node server.js', workDir: 'src', containerPort: 80 });
+      stateService.addBranch({ id: 'br-a', branch: 'main', projectId: 'live', worktreePath: tmpDir,
+        status: 'running', createdAt: NOW, lastDeployAt: NOW,
+        services: { api: { profileId: 'api', containerName: 'c1', hostPort: 10001, status: 'running' } } });
+    }
+
+    it('项目卡片保留活动排序、运行与同仓信息，默认接口仍返回完整配置和历史', async () => {
+      seedProjectViews();
+      const cards = await request(server, 'GET', '/api/projects?view=cards');
+      const full = await request(server, 'GET', '/api/projects');
+      expect(cards.status).toBe(200);
+      expect(cards.body).toMatchObject({ total: 2, canManageProjects: true, projects: [{
+        id: 'live', aliasName: 'Live alias', gitDefaultBranch: 'main', cloneStatus: 'ready',
+        description: 'Live description', autoDetectOnClone: true, branchCount: 1,
+        lastDeployedAt: NOW, runningServiceCount: 1, appServices: [{ id: 'api', command: 'node server.js' }],
+        repoSharing: { siblings: expect.any(Array) },
+      }, { id: 'idle' }] });
+      expect(full.status).toBe(200);
+      expect(full.body).toMatchObject(cards.body);
+      expect(full.body.projects[0].envChangeLog[0].keys[0]).toHaveLength(128 * 1024);
+      expect(full.body.projects[0]).toMatchObject({
+        customEnv: { INTERNAL_TOKEN: 'fixture' }, defaultEnv: { ENV: 'dev' }, composeYaml: 'services: {}',
+      });
+      for (const key of ['customEnv', 'defaultEnv', 'composeYaml', 'envChangeLog', 'agentKeys']) {
+        expect(cards.body.projects[0]).not.toHaveProperty(key);
+      }
+      expect(JSON.stringify(cards.body).length).toBeLessThan(4096);
+    });
+
+    it('分支页切换器只取名称与仓库标识，跳过分支扫描和同仓分析', async () => {
+      seedProjectViews();
+      const branches = vi.spyOn(stateService, 'getAllBranches');
+      const siblings = vi.spyOn(stateService, 'findProjectsByRepoFullName');
+      const picker = await request(server, 'GET', '/api/projects?view=branch-switcher');
+      expect(picker.status).toBe(200);
+      expect(picker.body).toEqual({ projects: [
+        { id: 'idle', slug: 'idle', name: 'Idle', githubRepoFullName: 'team/demo' },
+        { id: 'live', slug: 'live', name: 'Live', aliasName: 'Live alias', githubRepoFullName: 'team/demo' },
+      ] });
+      expect(branches).not.toHaveBeenCalled();
+      expect(siblings).not.toHaveBeenCalled();
+    });
+
+    it.each(['cards', 'branch-switcher'])('%s 保留项目密钥与成员授权边界，撤销立即生效', async view => {
+      seedProjectViews();
+      const path = `/api/projects?view=${view}`;
+      const scoped = await request(server, 'GET', path, undefined, { 'x-test-project-key': 'idle' });
+      expect(scoped.body.projects).toMatchObject([{ id: 'idle' }]);
+      if (view === 'cards') expect(scoped.body.projects[0].repoSharing).toBeNull();
+      stateService.addPrincipal({ id: 'human:member', name: 'Member', kind: 'human', status: 'active', createdAt: NOW });
+      stateService.addProjectGrant({ id: 'grant', projectId: 'live', principalId: 'human:member', origin: 'approved', grantedAt: NOW });
+      const member = () => request(server, 'GET', path, undefined, { 'x-test-human': 'member' });
+      const visible = await member();
+      expect(visible.body.projects).toMatchObject([{ id: 'live' }]);
+      if (view === 'cards') {
+        expect(visible.body.canManageProjects).toBe(false);
+        expect(visible.body.projects[0].repoSharing).toBeNull();
+        expect(visible.body.projects[0].appServices[0]).not.toHaveProperty('command');
+        expect(visible.body.projects[0].appServices[0]).not.toHaveProperty('workDir');
+      }
+      stateService.revokeProjectGrant('grant');
+      expect((await member()).body.projects).toEqual([]);
     });
 
     it('reflects the current branch count from state.json', async () => {
@@ -304,8 +382,16 @@ describe('Projects router (P4 Part 2)', () => {
       stateService.addBranch({ id: 'legacy-1', name: 'main', ...baseBranch });
       stateService.addBranch({ id: 'alt-1', name: 'feat/a', projectId: 'alt', ...baseBranch });
       stateService.addBranch({ id: 'alt-2', name: 'feat/b', projectId: 'alt', ...baseBranch });
+      stateService.addBranch({
+        id: 'alt-archived', projectId: 'alt', branch: 'archived', status: 'idle', services: {}, worktreePath: '/tmp/alt-archived', createdAt: now,
+        archive: { archivedAt: now, retireAt: now, reason: 'test', actor: 'tester' },
+      });
+      const branchScan = vi.spyOn(stateService, 'getAllBranches');
+      const projectScan = vi.spyOn(stateService, 'getBranchesForProject');
 
       const res = await request(server, 'GET', '/api/projects');
+      expect(branchScan).toHaveBeenCalledTimes(1);
+      expect(projectScan).not.toHaveBeenCalled();
       expect(res.status).toBe(200);
 
       const byId = Object.fromEntries(res.body.projects.map((p: any) => [p.id, p]));

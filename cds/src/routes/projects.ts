@@ -82,7 +82,7 @@ import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 import * as nodeOs from 'node:os';
 import { spawn } from 'node:child_process';
-import type { IShellExecutor, Project, ProjectAgentProfile, CdsConfig, AgentKey, AgentKeyAccess, BuildProfile, InfraService } from '../types.js';
+import type { IShellExecutor, Project, BranchEntry, ProjectAgentProfile, CdsConfig, AgentKey, AgentKeyAccess, BuildProfile, InfraService } from '../types.js';
 import { isAgentKeyExpiryDays, isLegacyProjectAgentKey, type ProjectAgentKeyIssuer, type ProjectAgentKeyPermissions } from '../shared/project-agent-key.js';
 import { combinedOutput } from '../types.js';
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
@@ -117,6 +117,7 @@ function requestUserId(req: unknown): string | undefined {
 }
 
 export interface ProjectsRouterDeps {
+  registryCredentials?: { clear(projectId: string): boolean };
   workspaceDemoProject?: () => string | undefined;
   stateService: StateService;
   /** Shell for docker network create/inspect/rm. Injectable for tests. */
@@ -648,6 +649,22 @@ function toSummary(project: Project, stats: ProjectStats, usage?: ProjectResourc
   return { ...rest, ...stats, resourceUsage: usage ?? null };
 }
 
+/** 项目卡片只取展示字段，避免每次刷新都复制并序列化环境历史、密钥和 Compose 配置。 */
+function toCardSummary(project: Project, stats: ProjectStats, usage?: ProjectResourceUsage | null): ProjectSummary {
+  const {
+    id, slug, name, aliasName, description, kind, legacyFlag, createdAt, updatedAt, mirror,
+    githubRepoFullName, gitRepoUrl, gitDefaultBranch, cloneStatus, cloneError, autoDetectOnClone,
+    paused, pausedAt, pauseReason,
+  } = project;
+  return {
+    id, slug, name, aliasName, description, kind, legacyFlag, createdAt, updatedAt,
+    mirror: mirror ? { source: mirror.source, capturedAt: mirror.capturedAt } : undefined,
+    githubRepoFullName, gitRepoUrl: gitRepoUrl ? _redactUrlUserInfo(gitRepoUrl) : undefined,
+    gitDefaultBranch, cloneStatus, cloneError, autoDetectOnClone, paused, pausedAt, pauseReason,
+    identityVersion: projectIdentityVersion(project), ...stats, resourceUsage: usage ?? null,
+  };
+}
+
 function projectActivityOrder(
   a: Pick<ProjectSummary, 'legacyFlag' | 'runningServiceCount' | 'lastDeployedAt'>,
   b: Pick<ProjectSummary, 'legacyFlag' | 'runningServiceCount' | 'lastDeployedAt'>,
@@ -692,7 +709,7 @@ function hasOwnerAccess(req: unknown, projectId: string): boolean {
     cdsProjectKey?: { projectId: string };
   };
   if (isHumanSystemOwner(req)) return true;
-  if (r.cdsProjectKey && r.cdsProjectKey.projectId === projectId) return true;
+  if (!isScopedHuman(req) && r.cdsProjectKey?.projectId === projectId) return true;
   return false;
 }
 
@@ -866,14 +883,9 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     };
   }
 
-  function statsFor(project: Project): ProjectStats {
-    // P4 Part 17 (G9 fix): use the project-scoped helper so non-legacy
-    // projects show their real branch count instead of always 0. The
-    // helper treats branches without a projectId as belonging to the
-    // legacy 'default' project, which preserves the pre-P4 rollup
-    // behaviour for the legacy project.
-    const isSharedService = project.kind === 'shared-service';
-    const branches = isSharedService ? [] : stateService.getBranchesForProject(project.id).filter(branch => !branch.archive);
+  function statsFor(project: Project, projectBranches?: readonly BranchEntry[]): ProjectStats {
+    const branches = project.kind === 'shared-service' ? []
+      : (projectBranches ?? stateService.getBranchesForProject(project.id)).filter(branch => !branch.archive);
     let runningBranchCount = 0;
     let appServiceCount = 0;
     let runningServiceCount = 0;
@@ -1821,7 +1833,11 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       ).cdsPrincipal?.principalId;
       const grants = principalId ? stateService.getProjectGrants() : [];
       const credentialId = (req as unknown as { cdsPrincipal?: { credentialId: string } }).cdsPrincipal?.credentialId;
-      const projectIds = stateService.getUserCredentials().find(c => c.id === credentialId)?.projectIds;
+      const credential = stateService.getUserCredentials().find(c => c.id === credentialId);
+      const projectIds = credential?.projectIds;
+      if (credential?.memberScoped && projectIds?.length === 1) {
+        Object.assign(req, { cdsMemberDevice: { projectId: projectIds[0], principalId: credential.principalId } });
+      }
       const projects = stateService
         .getProjects()
         .filter((project) => canHumanAccessProject(req, stateService, project.id))
@@ -1830,11 +1846,29 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
           ? trustedClusterIdentity(req)!.principalProjects?.includes(project.id) === true
           : hasActiveGrant(grants, principalId, project.id)))
         .filter((project) => !projectIds || projectIds.includes(project.id));
+      // 分支页按项目名称排序，无需扫描分支、计算资源或同仓关系。
+      if (req.query.view === 'branch-switcher') {
+        res.json({ projects: projects.map(({ id, slug, name, aliasName, githubRepoFullName }) => ({
+          id, slug, name, aliasName, githubRepoFullName,
+        })) });
+        return;
+      }
+      // A project detail needs one scoped lookup. A list would otherwise scan all
+      // branches for each project. Only keep entries for projects visible to this caller.
+      const branchesByProject = new Map<string, BranchEntry[]>();
+      for (const project of projects) {
+        if (project.kind !== 'shared-service') branchesByProject.set(project.id, []);
+      }
+      if (branchesByProject.size > 0) {
+        for (const branch of stateService.getAllBranches()) {
+          branchesByProject.get(branch.projectId || LEGACY_PROJECT_ID)?.push(branch);
+        }
+      }
       const demoId = deps.workspaceDemoProject?.();
       if (req.query.view === 'workspace-picker') {
         const options = projects.map(project => {
           const { id, name, aliasName, legacyFlag } = project;
-          const { runningServiceCount, lastDeployedAt } = statsFor(project);
+          const { runningServiceCount, lastDeployedAt } = statsFor(project, branchesByProject.get(id));
           const mirror = project.mirror && (!isScopedHuman(req) || hasOwnerAccess(req, id)) ? true : undefined;
           return { id, name, aliasName, mirror, legacyFlag, runningServiceCount, lastDeployedAt };
         }).sort(projectActivityOrder).map(({ id, name, aliasName, mirror }) => ({ id, name, aliasName, mirror }));
@@ -1843,12 +1877,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         res.json({ projects: options, workspaceDemoProjectId });
         return;
       }
+      const summarize = req.query.view === 'cards' ? toCardSummary : toSummary;
       const usageMap = resourceUsageLookup();
       // SECURITY P1 (2026-05-09): mask customEnv/defaultEnv for non-owners.
       // Static AI_ACCESS_KEY / cdsg_ global key callers get key names but
       // not values. cdsp_ project key (matching) and cookie auth bypass.
       const summaries = projects.map((p) => {
-        const summary = maskProjectSummary(req, toSummary(p, statsFor(p), usageMap.get(p.id) || null));
+        const summary = maskProjectSummary(req, summarize(p, statsFor(p, branchesByProject.get(p.id)), usageMap.get(p.id) || null));
         summary.repoSharing = repoSharingFor(req, p);
         return summary;
       });
@@ -4554,6 +4589,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       return;
     }
 
+    // Only discard the vault after durable deletion. A failed delete keeps its credentials.
+    let credentialCleanupFailed = false;
+    try { if (!project.mirror) deps.registryCredentials?.clear(project.id); }
+    catch {
+      credentialCleanupFailed = true;
+      console.warn(`[projects] 项目 ${project.id} 已删除，镜像凭据清理失败，请检查凭据存储。`);
+    }
     cdsEventsBus.publish('access-request.progress', { projectId: project.id, stage: 'project-deleted' });
 
     // 容器 + 网络的物理清理放后台异步跑（不拖慢 DELETE 响应到多秒级）。
@@ -4618,6 +4660,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       ok: true,
       projectId: project.id,
       cascade: summary,
+      ...(credentialCleanupFailed ? { warning: '项目已删除，镜像凭据尚未清理，请联系系统所有者检查凭据存储。' } : {}),
       // 容器/网络物理清理在后台进行；这里如实告知调度了哪些（expectation-management）。
       containerTeardown: {
         scheduled: teardownContainers,

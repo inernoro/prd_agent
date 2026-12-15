@@ -1,0 +1,595 @@
+{
+  "project": "prd-agent",
+  "title": "分支运行架构屏幕自适应缩放导览画布",
+  "group": "CDS 分支详情与运行拓扑",
+  "scope": {
+    "systemId": "cds",
+    "moduleId": "public-shell"
+  },
+  "framework": "FW-CDS-UI",
+  "frameworkVersion": 3,
+  "prototypeVersion": 1,
+  "date": "2026-12-13",
+  "rationale": "思路.md",
+  "prototype": "dist/index.html",
+  "checks": "checks/result.json",
+  "source": "src",
+  "docs": [
+    "交付说明.md",
+    "设计文档/目标与验收.md"
+  ],
+  "demoData": {
+    "files": [
+      "src/fixtures.ts",
+      "src/data-design.ts"
+    ],
+    "sha256": "e0afb3cbb643b47c2109cc8b5cee58ce8d16eb0b586ce754dac8c1281db6b602",
+    "note": "演示数据：虚构项目 acme-platform 与功能分支 feat/product-workspace-isolation（6 个服务容器 + 7 个共享基础设施实例，其中 2 个已引用、5 个未引用临时 Redis，域名均为 .example.test），经 src/fixtures.ts 闭环合成分支列表、抽屉详情、复制集拓扑、计划执行、分流实测与隔离审计接口"
+  },
+  "modelOutputs": {
+    "none": "分支运行架构拓扑页仅渲染容器、站点路由、环境变量键名、复制集权重与共享基础设施的确定性运行事实，无大模型生成内容。"
+  },
+  "notes": "V1：基于用户选定的方案 B（缩放导览画布）深化定稿。按当前视口与抽屉容器宽度动态决定列数（宽屏最多 3 列、分屏/常规窄抽屉 2 列均衡叠放、375 手机 1:1 单列纵向拓扑流），默认仅展开本分支有连线引用的存储实例并将无关临时实例收纳为「+N 未引用实例」向下多行展开，使首屏默认以 100% 适应屏幕完整呈现入口网关、各站点容器、内网服务与统一战线隔离区，彻底消除 2400px+ 超宽截断与左上留白。",
+  "goals": [
+    {
+      "id": "T-01",
+      "goal": "打开分支详情「运行」页签即可在当前屏幕比例下一屏看全完整运行架构，消除超宽横条与左上留白",
+      "doneWhen": "1920、1440、1000 三种桌面宽度打开后默认均为适应屏幕（94%–100%），入口网关、全部站点容器、内网服务、已引用存储与统一战线隔离区首屏完整可见，无横向截断；375 手机自动回退为 1:1 单列纵向拓扑流",
+      "items": [
+        "A-07",
+        "A-08",
+        "A-09"
+      ]
+    },
+    {
+      "id": "T-02",
+      "goal": "区分本分支实际引用的基础设施与其他分支遗留的无关共享实例，展开或预览隔离草稿均向下生长而不撑宽画布",
+      "doneWhen": "底部共享基础设施默认只展开与本分支存在连线引用的实例，其余收纳为「+N 未引用实例」按钮；点击展开或点击「复制隔离到此」生成隔离镜像草稿时均按网格向下增行，画布宽度不膨胀",
+      "items": [
+        "A-10",
+        "A-11"
+      ]
+    },
+    {
+      "id": "T-03",
+      "goal": "提供不遮挡拓扑节点的缩放、拖拽平移、缩略导览、链路高亮与全屏查看能力",
+      "doneWhen": "画布上方设有独立工具栏承载公开入口胶囊、单一缩放下拉菜单、小地图开关与全屏按钮；点击任意节点可高亮上下游调用链，右下角缩略导览图与全部拓扑卡片零遮挡",
+      "items": [
+        "A-12",
+        "A-13"
+      ]
+    },
+    {
+      "id": "T-04",
+      "goal": "完整保留容器级与项目级复制集、按手势聚合变更草稿、分流实测与隔离审计等既有运维能力",
+      "doneWhen": "服务卡新增副本、统一战线复制隔离、保存执行变更计划、切换项目级整组副本、分流实测与 MECE 隔离审计均可端到端跑通，无能力回退且不暴露连接串明文密钥",
+      "items": [
+        "A-14",
+        "A-15",
+        "A-16"
+      ]
+    }
+  ],
+  "acceptancePlan": {
+    "mece": {
+      "applicable": true
+    },
+    "compare": {
+      "applicable": true
+    },
+    "visual": {
+      "applicable": true
+    },
+    "regress": {
+      "applicable": true,
+      "reason": "必须完整保留原有复制集契约：容器级与项目级二选一互斥、一次用户手势记一条变更清单草稿、统一战线复制隔离、分流实测与 MECE 隔离审计不回退（A-11、A-14、A-15）"
+    },
+    "flow": {
+      "applicable": true,
+      "reason": "展开/收起未引用基础设施、缩放与小地图切换、打开大屏弹窗、新增副本草稿与复制隔离草稿并保存执行均需按真实交互顺序跑通"
+    },
+    "human": {
+      "applicable": true
+    },
+    "smoke": {
+      "applicable": true,
+      "reason": "正式实现部署后直连分支列表打开分支详情抽屉「运行」页签，核对 GET /api/branches/:id/replica-sets 返回的真实拓扑首屏完整居中渲染"
+    },
+    "debt": {
+      "applicable": false,
+      "reason": "本稿全部画面与交互场景均已在沙箱容器和多视口状态检查器中闭环验真，无延期验收债务"
+    }
+  },
+  "screens": [
+    {
+      "id": "runtime-default",
+      "name": "容器级运行架构（默认屏幕自适应全貌）",
+      "route": "#/branches/acme-platform",
+      "viewport": "desktop",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "impl": "/branches",
+      "readySelector": "[data-testid=\"runtime-zoom-stage\"]",
+      "entryReadySelector": "html[data-cds-design-ready=\"default\"]"
+    },
+    {
+      "id": "runtime-unref-expanded",
+      "name": "展开未引用共享基础设施（纵向多行网格）",
+      "route": "#/branches/acme-platform?demo=unref",
+      "viewport": "desktop",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "impl": "/branches",
+      "readySelector": "[data-infra-card=\"redis-pr1716\"]",
+      "entryReadySelector": "html[data-cds-design-ready=\"unref\"]"
+    },
+    {
+      "id": "runtime-iso-draft",
+      "name": "统一战线复制隔离草稿预览",
+      "route": "#/branches/acme-platform?demo=iso-draft",
+      "viewport": "desktop",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "impl": "/branches",
+      "readySelector": "[data-infra-card^=\"iso-\"]",
+      "entryReadySelector": "html[data-cds-design-ready=\"iso-draft\"]"
+    },
+    {
+      "id": "runtime-replica-draft",
+      "name": "容器新增副本草稿与变更清单联动",
+      "route": "#/branches/acme-platform?demo=replica",
+      "viewport": "desktop",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "impl": "/branches",
+      "readySelector": "[data-testid=\"plan-draft-item\"]",
+      "entryReadySelector": "html[data-cds-design-ready=\"replica\"]"
+    },
+    {
+      "id": "runtime-project-mode",
+      "name": "项目级整组复制集自适应视图",
+      "route": "#/branches/acme-platform?demo=project",
+      "viewport": "desktop",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "impl": "/branches",
+      "readySelector": "[data-testid=\"runtime-project-stage\"]",
+      "entryReadySelector": "html[data-cds-design-ready=\"project\"]"
+    },
+    {
+      "id": "runtime-phone",
+      "name": "运行架构窄屏单列纵向拓扑流（手机 375px）",
+      "route": "#/branches/acme-platform",
+      "viewport": "phone",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "impl": "/branches",
+      "readySelector": "[data-testid=\"runtime-zoom-stage\"][data-layout-mode=\"phone-flow\"]",
+      "entryReadySelector": "html[data-cds-design-ready=\"default\"]"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "A-01",
+      "rule": "R-01 公共导航",
+      "how": "human",
+      "screenId": "runtime-default",
+      "expected": "复用正式 ConsoleLayout（AppShell）、左侧系统导航、分支列表页与右侧 BranchDetailDrawer 抽屉页签（总览 / 运行 / 部署 / 日志 / 配置 / 资源），不自造孤立壳体",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "experience"
+    },
+    {
+      "id": "A-02",
+      "rule": "R-02 双主题和表面层级",
+      "how": "human",
+      "screenId": "runtime-default",
+      "expected": "深色与暖米浅色双主题全部采用根主题令牌（--background、--surface-raised、--surface-sunken、--hairline、--badge-*），浅色主题下画布、节点卡与小地图无黑块泄漏，正文对比度达标",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "experience"
+    },
+    {
+      "id": "A-03",
+      "rule": "R-03 字体和界面尺度",
+      "how": "measure",
+      "screenId": "runtime-default",
+      "expected": "检查：正文采用 Inter 与系统中文字体栈，端口、路由前缀、容器与卷名采用 JetBrains Mono；跟随整站 85% 根字号尺度且缩放后画布内全部可见文字渲染字号 >= 9px",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "experience"
+    },
+    {
+      "id": "A-04",
+      "rule": "R-04 模块规则",
+      "how": "human",
+      "screenId": "runtime-default",
+      "expected": "服务角色徽标沿用 WEB / API / JOB 与 DB / R 既有令牌，纯图标操作按钮满足图标占按钮盒 >= 55%（28x28 按钮配 16x16 SVG = 57%），模块差异记录于交付说明",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "experience"
+    },
+    {
+      "id": "A-05",
+      "rule": "R-07 窄屏的可达性",
+      "how": "measure",
+      "screenId": "runtime-phone",
+      "probe": {
+        "type": "horizontal-overflow"
+      },
+      "expected": "检查：375x812 视口下画布自动回退为 1:1 单列纵向拓扑流，整页横向溢出为 0，新增副本、展开未引用实例与复制隔离按钮均可直接点击",
+      "slots": [
+        "phone-dark",
+        "phone-light"
+      ],
+      "dimension": "compatibility"
+    },
+    {
+      "id": "A-06",
+      "rule": "R-11 框架版本与对照依据",
+      "how": "human",
+      "screenId": "runtime-default",
+      "expected": "稿件记录 FW-CDS-UI V3 与构建基线提交 20fd404f2d70487d758dd3a788e2c04b057ae3b1，正式实现后在同演示数据、同视口、双主题下逐画面核对",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "operations"
+    },
+    {
+      "id": "A-07",
+      "rule": "屏幕比例自适应列数排布：宽屏 3 列封顶、常规/分屏窄抽屉 2 列均衡叠放，消除超宽一字长蛇阵",
+      "how": "measure",
+      "screenId": "runtime-default",
+      "expected": "检查：1920 与 1440 宽下站点按 3 列均衡排布（cols-3），1000 分屏宽下自动切换为左列主域名站点、右列双子域上下叠放的 2 列排布（cols-2），无横向滚动条且无核心节点被右边界截断",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "compatibility"
+    },
+    {
+      "id": "A-08",
+      "rule": "打开默认适应屏幕居中展示全貌，首屏完整呈现入口网关、站点服务、内网服务与底部数据层",
+      "how": "screenshot",
+      "screenId": "runtime-default",
+      "expected": "默认缩放档位为「适应屏幕 (100%)」，公网入口网关、6 个服务容器、2 个已引用存储实例、统一战线隔离区与右下角缩略导览图在同一视口内完整呈现，无左上大片空白",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-09",
+      "rule": "无后台轮询动画与低配机器空闲低占用",
+      "how": "measure",
+      "screenId": "runtime-default",
+      "expected": "检查：静止态无无限循环大面积位移动画，满足系统减少动态（prefers-reduced-motion）与 4 倍 CPU 降速下的首屏打开耗时与空闲占用门槛",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "performance"
+    },
+    {
+      "id": "A-10",
+      "rule": "基础设施按本分支真实连线引用聚焦，未引用实例折叠并在展开时纵向多行排布",
+      "how": "measure",
+      "interaction": true,
+      "screenId": "runtime-default",
+      "expected": "检查：默认仅展示 MongoDB 8 与 Redis 7 两个已引用实例，点击「+5 未引用实例」后展开全部 7 个实例且向纵向增行，按钮文案变为「收起未引用 (5)」，再次点击可收起",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-11",
+      "rule": "统一战线复制隔离草稿纵向紧凑预览且可撤销",
+      "how": "measure",
+      "interaction": true,
+      "screenId": "runtime-default",
+      "expected": "检查：点击右侧「复制隔离到此」后，左框已引用主库显示上锁态，右框纵向展示隔离副本草稿卡，页头与变更清单同步显示「1 项变更待保存」，点击草稿卡关闭按钮可一键撤销",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-12",
+      "rule": "独立画布工具栏承载单一缩放下拉菜单与缩略导览图开关，浮层与拓扑节点零遮挡",
+      "how": "measure",
+      "interaction": true,
+      "screenId": "runtime-default",
+      "expected": "检查：缩放控件采用单一 select 下拉菜单（不拆成三个散装按钮），切换 115% / 85% / 适应屏幕以及开关右下角缩略导览图均立即生效，工具栏独立于画布上方不遮挡任何节点",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "experience"
+    },
+    {
+      "id": "A-13",
+      "rule": "支持一键进入大屏全视口画布并可安全退出",
+      "how": "measure",
+      "interaction": true,
+      "screenId": "runtime-default",
+      "expected": "检查：点击画布工具栏全屏按钮弹出全视口缩放导览画布对话框，点击「退出大屏」后关闭弹窗并回到抽屉原位",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "experience"
+    },
+    {
+      "id": "A-14",
+      "rule": "服务卡新增副本进变更清单并支持保存执行闭环",
+      "how": "measure",
+      "interaction": true,
+      "screenId": "runtime-default",
+      "expected": "检查：点击 api 服务卡「+」按钮后，卡片内即时出现黄色待保存副本草稿行，底部变更清单新增 1 条草稿，点击「保存执行」后草稿清空并转为正式运行副本（x2）",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "operations"
+    },
+    {
+      "id": "A-15",
+      "rule": "切换项目级模式采用响应式网格与引用聚焦数据层，支持整组新增副本草稿",
+      "how": "measure",
+      "interaction": true,
+      "screenId": "runtime-default",
+      "expected": "检查：点击顶栏「项目级」切换到整组复制集视图，无横向超宽滚动；点击「新增整组副本」后生成包含全部 6 个容器的待保存整组草稿卡",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-16",
+      "rule": "拓扑边与隔离审计仅展示环境变量键名与脱敏连接证据，不暴露数据库密码或私钥明文",
+      "how": "measure",
+      "screenId": "runtime-default",
+      "expected": "检查：运行架构拓扑与审计证据只展示环境变量键名（如 MONGODB_URI、REDIS_URL）及脱敏主机/库名，不包含任何密码、Token 或私钥明文",
+      "slots": [
+        "desktop-dark",
+        "desktop-light"
+      ],
+      "dimension": "security"
+    }
+  ],
+  "handoff": {
+    "cases": [
+      {
+        "id": "toggle-unreferenced-infra",
+        "title": "展开与收起未引用共享基础设施实例（纵向增行不撑宽）",
+        "screenId": "runtime-default",
+        "theme": "dark",
+        "ruleIds": [
+          "A-10"
+        ],
+        "steps": [
+          {
+            "action": "expect",
+            "selector": "[data-infra-card=\"redis-pr1716\"]",
+            "check": "visible",
+            "equals": false
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid=\"toggle-unref-infra\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-infra-card=\"redis-pr1716\"]",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid=\"toggle-unref-infra\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-infra-card=\"redis-pr1716\"]",
+            "check": "visible",
+            "equals": false
+          }
+        ]
+      },
+      {
+        "id": "isolate-db-draft-and-cancel",
+        "title": "点击复制隔离到此生成隔离镜像草稿并支持一键撤销",
+        "screenId": "runtime-default",
+        "theme": "dark",
+        "ruleIds": [
+          "A-11"
+        ],
+        "steps": [
+          {
+            "action": "click",
+            "selector": "[data-testid=\"isolate-db-btn\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-infra-card=\"iso-mongodb\"]",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"draft-count-badge\"]",
+            "check": "text",
+            "equals": "1 项变更待保存"
+          },
+          {
+            "action": "click",
+            "selector": "[data-infra-card=\"iso-mongodb\"] button[aria-label=\"撤销隔离草稿\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"isolate-db-btn\"]",
+            "check": "visible",
+            "equals": true
+          }
+        ]
+      },
+      {
+        "id": "zoom-and-minimap-controls",
+        "title": "单一缩放下拉切换比例与右下角缩略导览图显隐",
+        "screenId": "runtime-default",
+        "theme": "light",
+        "ruleIds": [
+          "A-12"
+        ],
+        "steps": [
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"arch-minimap\"]",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "select",
+            "selector": "[data-testid=\"zoom-select\"]",
+            "value": "115"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"zoom-select\"]",
+            "check": "value",
+            "equals": "115"
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid=\"toggle-minimap-btn\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"arch-minimap\"]",
+            "check": "visible",
+            "equals": false
+          }
+        ]
+      },
+      {
+        "id": "open-and-close-fullscreen",
+        "title": "打开全屏缩放导览画布并安全退出",
+        "screenId": "runtime-default",
+        "theme": "dark",
+        "ruleIds": [
+          "A-13"
+        ],
+        "steps": [
+          {
+            "action": "click",
+            "selector": "[data-testid=\"open-fullscreen-btn\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"fullscreen-stage-dialog\"]",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid=\"exit-fullscreen-btn\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"fullscreen-stage-dialog\"]",
+            "check": "visible",
+            "equals": false
+          }
+        ]
+      },
+      {
+        "id": "add-replica-and-execute-plan",
+        "title": "为 api 服务新增副本草稿并点击保存执行",
+        "screenId": "runtime-default",
+        "theme": "dark",
+        "ruleIds": [
+          "A-14"
+        ],
+        "steps": [
+          {
+            "action": "click",
+            "selector": "[data-testid=\"add-replica-api\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"plan-draft-item\"]",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid=\"save-plan-btn\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"plan-draft-item\"]",
+            "check": "visible",
+            "equals": false
+          }
+        ]
+      },
+      {
+        "id": "switch-project-mode-and-add-group",
+        "title": "切换到项目级模式并新增整组副本草稿",
+        "screenId": "runtime-default",
+        "theme": "light",
+        "ruleIds": [
+          "A-15"
+        ],
+        "steps": [
+          {
+            "action": "click",
+            "selector": "[data-testid=\"mode-project-btn\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"runtime-project-stage\"]",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "click",
+            "selector": "[data-testid=\"add-project-group-btn\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"plan-draft-item\"]",
+            "check": "visible",
+            "equals": true
+          }
+        ]
+      }
+    ]
+  }
+}

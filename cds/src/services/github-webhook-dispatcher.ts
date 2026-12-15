@@ -500,6 +500,7 @@ export interface GitHubWorkflowRunEvent {
     /** 触发该 run 的 workflow 文件路径（如 `.github/workflows/branch-image.yml`）。 */
     path?: string;
     head_branch?: string;
+    head_repository?: { full_name?: string } | null;
     head_sha?: string;
     status?: string;
     conclusion?: string | null;
@@ -538,6 +539,12 @@ export interface WebhookDispatcherDeps {
 
 export class GitHubWebhookDispatcher {
   constructor(private readonly deps: WebhookDispatcherDeps) {}
+
+  // 仅用于本次分支创建、GitHub 元数据和 PR 派生指针。安装绑定、旧地址释放由
+  // updateProject 独立声明项目变更，发布规则也自行保存，不能用一次全量快照兜底。
+  private saveBranchMetadata(branchId: string): void {
+    this.deps.stateService.save([{ kind: 'branches', id: branchId }]);
+  }
 
   /**
    * 近期已完成的 branch-image.yml workflow_run 结果缓存（按 repo+sha）。
@@ -660,7 +667,7 @@ export class GitHubWebhookDispatcher {
         ciWaitingSince: '',
         ciImageError: '',
       });
-      this.deps.stateService.save();
+      this.saveBranchMetadata(branchId);
       this.emitCiStatus(branchId, projectId, 'ready', commitSha, cached.htmlUrl);
       return {
         action: 'ci-image-ready',
@@ -680,7 +687,7 @@ export class GitHubWebhookDispatcher {
       ciWaitingSince: '',
       ciImageError: `CI 构建未成功（${cached.conclusion}）。请查看 CI 日志，修复后重新运行 CI；通过后再部署。`,
     });
-    this.deps.stateService.save();
+    this.saveBranchMetadata(branchId);
     this.emitCiStatus(branchId, projectId, 'failed', commitSha, cached.htmlUrl);
     return {
       action: 'ci-image-failed',
@@ -1201,7 +1208,7 @@ export class GitHubWebhookDispatcher {
           ciDiagnosis: { code: 'building', targetSha: headSha, checkedAt: at, title: 'CI 正在构建',
             message: 'GitHub 已开始构建镜像，完成后自动部署。', actionUrl, actionLabel: '查看构建' },
         });
-        this.deps.stateService.save();
+        this.saveBranchMetadata(branchId);
         this.emitCiStatus(branchId, target.projectId, 'waiting', headSha, actionUrl);
       }
       return { action: 'workflow-acknowledged', branchId, message: 'GitHub 构建进度回执已确认' };
@@ -1224,7 +1231,7 @@ export class GitHubWebhookDispatcher {
           ciWaitingSince: '',
           ciImageError: '',
         });
-        this.deps.stateService.save();
+        this.saveBranchMetadata(branchId);
         this.emitCiStatus(branchId, target.projectId, 'ready', headSha, run.html_url);
       }
       return {
@@ -1248,7 +1255,7 @@ export class GitHubWebhookDispatcher {
         ciWaitingSince: '',
         ciImageError: `CI 构建未成功（${conclusion}）。请查看 CI 日志，修复后重新运行 CI；通过后再部署。`,
       });
-      this.deps.stateService.save();
+      this.saveBranchMetadata(branchId);
       this.emitCiStatus(branchId, target.projectId, 'failed', headSha, run.html_url);
     }
     return {
@@ -1403,7 +1410,7 @@ export class GitHubWebhookDispatcher {
             });
           }
         }
-        this.deps.stateService.save();
+        this.saveBranchMetadata(branchId);
       }
       return {
         action: 'pr-comment-posted',
@@ -1676,7 +1683,7 @@ export class GitHubWebhookDispatcher {
           githubSenderAvatarUrl: event.sender?.avatar_url,
           githubInstallationId: project.githubInstallationId ?? event.installation?.id,
         });
-        this.deps.stateService.save();
+        this.saveBranchMetadata(branchId);
         const updatedEntry = this.deps.stateService.getBranch(branchId);
         if (updatedEntry) {
           branchEvents.emitEvent({
@@ -1806,7 +1813,7 @@ export class GitHubWebhookDispatcher {
 
     // 分支记录与 commit 都已落定，这时候规则才能找到分支、并按**本次**的 commit 发布。
     firePushRules();
-    this.deps.stateService.save();
+    this.saveBranchMetadata(branchId);
 
     // Live UI stream: notify any subscribed Dashboard about this change
     // so the branch card animates in / refreshes without a page reload.
@@ -1875,7 +1882,7 @@ export class GitHubWebhookDispatcher {
           ciWaitingSince: '',
           ciImageError: missingError,
         });
-        this.deps.stateService.save();
+        this.saveBranchMetadata(branchId);
         const failedEntry = this.deps.stateService.getBranch(branchId);
         if (failedEntry) {
           branchEvents.emitEvent({
@@ -1910,7 +1917,7 @@ export class GitHubWebhookDispatcher {
         ciWaitingSince: receivedAt,
         ciImageError: '',
       });
-      this.deps.stateService.save();
+      this.saveBranchMetadata(branchId);
       const waitEntry = this.deps.stateService.getBranch(branchId);
       if (waitEntry) {
         branchEvents.emitEvent({
@@ -2024,7 +2031,7 @@ export class GitHubWebhookDispatcher {
     // 会把 githubCommitSha 倒退到旧提交，并触发错误的「镜像落后 HEAD」告警。
     if (!dryRun) {
       this.deps.stateService.updateBranchGithubMeta(branchId, { githubCommitSha: commitSha });
-      this.deps.stateService.save();
+      this.saveBranchMetadata(branchId);
     }
     return {
       action: 'check-run-requeued',

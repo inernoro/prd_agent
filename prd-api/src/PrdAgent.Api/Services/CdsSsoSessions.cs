@@ -46,6 +46,14 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
         }
     }
 
+    internal async Task<CdsSsoDelegation?> ReadPendingAsync(string sessionKey, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var id = SessionId(sessionKey);
+        return Read(await _sessions.Find(x => x.Id == id && !x.Redeemed && x.RedeemBy > now && x.ExpiresAt > now)
+            .FirstOrDefaultAsync(ct));
+    }
+
     internal async Task<CdsSsoDelegation?> RedeemAsync(string sessionKey, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
@@ -73,17 +81,82 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
     internal async Task<bool> IsAuthorizedAsync(CdsSsoDelegation delegation, CancellationToken ct)
     {
         if (delegation.ExpiresAt <= DateTime.UtcNow
-            || await ResolveLocalAccountAsync(delegation.Subject, ct) != delegation.LocalAccount) return false;
+            || !await IsAccountBoundAsync(delegation.Subject, delegation.LocalAccount, ct)) return false;
         return await HasValidAuthorizationAsync(delegation, ct);
     }
 
-    internal async Task<string?> ResolveLocalAccountAsync(string subject, CancellationToken ct)
+    // Query only the verified subject's exact keys, never scan bindings or
+    // associate two people by username. Keep old rows usable by older previews.
+    private readonly string[] _bindingScopes = new[] { settings.PreviewBindingScope ?? settings.Scope, settings.Scope }
+        .Concat(settings.LegacyBindingScopes).Distinct(StringComparer.Ordinal).ToArray();
+
+    private async Task<List<CdsSsoAccountBinding>> LinksAsync(string subject, CancellationToken ct)
+    {
+        var keys = _bindingScopes.Select(scope => ScopeId($"{scope}|{subject}")).ToArray();
+        var rows = await _bindings.Find(Builders<CdsSsoAccountBinding>.Filter.In(x => x.Id, keys)).ToListAsync(ct);
+        return keys.Select((key, i) => rows.Find(x => x.Id == key && x.Scope == ScopeId(_bindingScopes[i])))
+            .OfType<CdsSsoAccountBinding>().ToList();
+    }
+
+    private static IEnumerable<string> Accounts(CdsSsoAccountBinding row) =>
+        row.AdditionalAccounts.Prepend(row.LocalAccount);
+
+    internal async Task<(string? Account, bool Choose)> ResolveLoginAsync(string subject, CancellationToken ct)
     {
         var configured = settings.LocalAccount(subject);
-        if (configured is not null) return configured;
+        if (configured is not null) return (configured, false);
+        return ResolvePreference(await LinksAsync(subject, ct), ScopeId(_bindingScopes[0]));
+    }
+
+    internal static (string? Account, bool Choose) ResolvePreference(IReadOnlyList<CdsSsoAccountBinding> links, string primaryScope)
+    {
+        if (links.Count == 0) return (null, false);
+        static string DefaultFor(CdsSsoAccountBinding link) =>
+            link.PreferredAccount is { } saved && Accounts(link).Contains(saved, StringComparer.Ordinal)
+                ? saved : link.LocalAccount;
+
+        var first = links[0];
+        // Merely linking an additional account creates a project row. It is
+        // not an instruction to replace an existing login preference.
+        if (first.Scope == primaryScope && first.PreferredAccount is { } selected
+            && Accounts(first).Contains(selected, StringComparer.Ordinal))
+            return (selected, false);
+        var start = first.Scope == primaryScope && links.Count > 1 ? 1 : 0;
+        var preferred = DefaultFor(links[start]);
+        return (preferred, links.Skip(start + 1).Any(other => DefaultFor(other) != preferred));
+    }
+
+    internal async Task<IReadOnlyList<string>> BoundAccountsAsync(string subject, CancellationToken ct)
+    {
+        var configured = settings.LocalAccount(subject);
+        if (configured is not null) return [configured];
+        return (await LinksAsync(subject, ct)).SelectMany(Accounts).Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    internal async Task<IReadOnlyList<User>> BoundLoginUsersAsync(string subject, CancellationToken ct)
+    {
+        var users = new List<User>();
+        foreach (var account in await BoundAccountsAsync(subject, ct))
+        {
+            if (await FindLoginUserAsync(account, ct) is { } user) users.Add(user);
+        }
+        return users;
+    }
+
+    private async Task<bool> IsAccountBoundAsync(string subject, string localAccount, CancellationToken ct)
+        => (await BoundAccountsAsync(subject, ct)).Contains(localAccount, StringComparer.Ordinal);
+
+    internal async Task RememberAccountAsync(string subject, string localAccount, CancellationToken ct)
+    {
+        if (settings.LocalAccount(subject) is not null || !await IsAccountBoundAsync(subject, localAccount, ct)) return;
+        // Promote only a verified, explicitly selected legacy account.
+        if (settings.PreviewBindingScope is not null) await StoreLinkAsync(subject, localAccount, ct);
         var id = BindingId(subject);
-        var binding = await _bindings.Find(x => x.Id == id).FirstOrDefaultAsync(ct);
-        return binding?.LocalAccount;
+        var filter = Builders<CdsSsoAccountBinding>.Filter.Eq(x => x.Id, id)
+            & (Builders<CdsSsoAccountBinding>.Filter.Eq(x => x.LocalAccount, localAccount)
+                | Builders<CdsSsoAccountBinding>.Filter.AnyEq(x => x.AdditionalAccounts, localAccount));
+        await _bindings.UpdateOneAsync(filter, Builders<CdsSsoAccountBinding>.Update.Set(x => x.PreferredAccount, localAccount),
+            cancellationToken: ct);
     }
 
     internal async Task<BindingResult> BindAsync(CdsSsoDelegation delegation, CancellationToken ct)
@@ -94,37 +167,48 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
         if (configured is not null)
             return configured == delegation.LocalAccount ? BindingResult.Linked : BindingResult.AccountConflict;
 
-        var id = BindingId(delegation.Subject);
+        return await StoreLinkAsync(delegation.Subject, delegation.LocalAccount, ct);
+    }
+
+    private async Task<BindingResult> StoreLinkAsync(string subject, string account, CancellationToken ct)
+    {
+        var id = BindingId(subject);
+        var scope = ScopeId(_bindingScopes[0]);
         try
         {
             await _bindings.InsertOneAsync(new CdsSsoAccountBinding
             {
-                Id = id, Scope = ScopeId(settings.Scope), LocalAccount = delegation.LocalAccount
+                Id = id, Scope = scope, LocalAccount = account
             }, cancellationToken: ct);
             return BindingResult.Linked;
         }
         catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
         {
-            return await ResolveLocalAccountAsync(delegation.Subject, ct) == delegation.LocalAccount
-                ? BindingResult.Linked
-                : BindingResult.AccountConflict;
+            var updated = await _bindings.UpdateOneAsync(x => x.Id == id && x.Scope == scope && x.LocalAccount != account,
+                Builders<CdsSsoAccountBinding>.Update.AddToSet(x => x.AdditionalAccounts, account), cancellationToken: ct);
+            if (updated.MatchedCount > 0 || await IsAccountBoundAsync(subject, account, ct))
+                return BindingResult.Linked;
+            return BindingResult.AccountConflict;
         }
     }
 
     internal async Task<bool> HasBindingAsync(string userId, CancellationToken ct)
     {
         if (settings.HasLocalAccount(userId)) return true;
-        var scope = ScopeId(settings.Scope);
-        return await _bindings.Find(x => x.Scope == scope && x.LocalAccount == userId).AnyAsync(ct);
+        var scopes = _bindingScopes.Select(ScopeId).ToArray();
+        var filter = Builders<CdsSsoAccountBinding>.Filter.In(x => x.Scope, scopes)
+            & (Builders<CdsSsoAccountBinding>.Filter.Eq(x => x.LocalAccount, userId)
+                | Builders<CdsSsoAccountBinding>.Filter.AnyEq(x => x.AdditionalAccounts, userId));
+        return await _bindings.Find(filter).AnyAsync(ct);
     }
 
-    private async Task<bool> HasValidAuthorizationAsync(CdsSsoDelegation delegation, CancellationToken ct)
+    internal async Task<bool> HasValidAuthorizationAsync(CdsSsoDelegation delegation, CancellationToken ct)
     {
         var identity = await client.GetIdentityAsync(delegation.AccessToken, ct);
         return identity?.Subject == delegation.Subject;
     }
 
-    private string BindingId(string subject) => ScopeId($"{settings.Scope}|{subject}");
+    private string BindingId(string subject) => ScopeId($"{_bindingScopes[0]}|{subject}");
     private static string ScopeId(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     internal async Task<User?> FindLoginUserAsync(string localAccount, CancellationToken ct)

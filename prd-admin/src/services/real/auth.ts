@@ -41,67 +41,89 @@ export const loginReal: LoginContract = async (username, password): Promise<ApiR
   });
 };
 
+const loginDiscoveryRetryDelays = [300, 900];
+const transientLoginDiscoveryErrors = new Set([
+  'DISCONNECTED', 'NETWORK_ERROR', 'TIMEOUT', 'SERVER_UNAVAILABLE', 'SERVER_ERROR', 'INVALID_FORMAT',
+]);
+const waitForLoginDiscovery = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 export const getSsoOptionsReal: GetSsoOptionsContract = async (): Promise<ApiResponse<SsoOptionsResponse>> => {
-  return apiRequest<SsoOptionsResponse>(api.auth.ssoOptions(), {
+  const read = () => apiRequest<SsoOptionsResponse>(api.auth.ssoOptions(), {
     method: 'GET',
     auth: false,
+    timeoutMs: 5000,
   });
+  let options = await read();
+  for (const delay of loginDiscoveryRetryDelays) {
+    if (options.success || !transientLoginDiscoveryErrors.has(options.error.code)) break;
+    await waitForLoginDiscovery(delay);
+    options = await read();
+  }
+  return options;
 };
 
-const CDS_HOSTED_STATUS_PATH = '/_cds/api/hosted-sso/panel/status';
-const CDS_HOSTED_SESSION_PATH = '/api/hosted-sso/panel/session';
-
-async function readCdsHostedStatus(url: string, credentials: 'omit' | 'include') {
-  try {
-    const response = await fetch(url, {
-      headers: { Accept: 'application/json' },
-      credentials,
-      redirect: 'error',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(3000),
-    });
-    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return null;
-    return await response.json() as { enabled?: unknown; sessionCheckUrl?: unknown; ready?: unknown } | null;
-  } catch {
-    return null;
+export async function getCdsHostedLoginStatus(configured: boolean, projectStatusUrl?: string | null) {
+  const disabled = { enabled: false, panelBinding: false };
+  if (!configured) return disabled;
+  // A temporary gateway response must not turn off the entry for the whole page.
+  for (const delay of [0, ...loginDiscoveryRetryDelays]) {
+    if (delay) await waitForLoginDiscovery(delay);
+    try {
+      const response = await fetch(projectStatusUrl || '/_cds/api/hosted-sso/panel/status', {
+        headers: { Accept: 'application/json' },
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
+        const status = await response.json();
+        if (typeof status?.enabled === 'boolean') {
+          return { enabled: status.enabled, panelBinding: status.enabled && status.panelBinding === true };
+        }
+      } else if (!response.ok && response.status < 500 && response.status !== 408) {
+        return disabled;
+      }
+    } catch {
+      // Retry a timeout, interrupted connection, or incomplete response.
+    }
   }
+  return disabled;
 }
 
-export async function isCdsHostedLoginReady(configured: boolean): Promise<boolean> {
-  return configured && (await readCdsHostedStatus(CDS_HOSTED_STATUS_PATH, 'omit'))?.enabled === true;
+export async function isCdsHostedLoginReady(configured: boolean, projectStatusUrl?: string | null): Promise<boolean> {
+  return (await getCdsHostedLoginStatus(configured, projectStatusUrl)).enabled;
 }
 
 export const getCdsBinding = () =>
-  apiRequest<{ eligible: boolean; linked: boolean; sessionCheckUrl?: string | null }>(api.auth.cdsBinding(), { method: 'GET' });
-
-export async function canOfferCdsQuickLogin(): Promise<boolean> {
-  const options = await getSsoOptionsReal();
-  if (!options.success || options.data.cdsEnabled !== true) return false;
-
-  const status = await readCdsHostedStatus(CDS_HOSTED_STATUS_PATH, 'omit');
-  if (status?.enabled !== true || typeof status.sessionCheckUrl !== 'string') return false;
-
-  const binding = await getCdsBinding();
-  if (!binding.success || binding.data.eligible !== true || binding.data.linked !== false
-      || binding.data.sessionCheckUrl !== status.sessionCheckUrl) return false;
-
-  let check: URL;
-  try {
-    check = new URL(status.sessionCheckUrl);
-  } catch {
-    return false;
-  }
-  if (check.protocol !== 'https:' || check.pathname !== CDS_HOSTED_SESSION_PATH
-      || check.username || check.password || check.search || check.hash) return false;
-
-  return (await readCdsHostedStatus(check.href, 'include'))?.ready === true;
-}
+  apiRequest<{ eligible: boolean; linked: boolean; verification?: 'enterprise' | 'password' | 'enterprise_required' }>(api.auth.cdsBinding(), { method: 'GET' });
 
 export const startCdsBinding = (password: string) =>
   apiRequest<{ url: string }>(api.auth.cdsBindingStart(), { method: 'POST', body: { password } });
 
+export const getHostedAccountLink = () =>
+  apiRequest<{ eligible: boolean; linked: boolean; verification: 'recent' | 'reauth'; account?: string }>(
+    api.auth.cdsBinding() + '?panel=true', { method: 'GET' });
+
+export const startHostedAccountLink = (panelReturnUrl: string) =>
+  apiRequest<{ url: string }>(api.auth.cdsBindingStart(), { method: 'POST', body: { panelReturnUrl } });
+
+export const getHostedAccountConfirmation = () =>
+  apiRequest<{ account: string; cdsAccount: string }>(api.auth.cdsBindingConfirmation(), { method: 'GET' });
+
+export const cancelHostedAccountLink = () =>
+  apiRequest<{ cancelled: boolean }>(api.auth.cdsBindingCancel(), { method: 'POST' });
+
 export const completeCdsBinding = () =>
   apiRequest<{ linked: boolean }>(api.auth.cdsBindingComplete(), { method: 'POST' });
+
+export type HostedProjectAccount = { id: string; username: string; displayName: string };
+
+export const getHostedProjectAccounts = () =>
+  apiRequest<{ accounts: HostedProjectAccount[] }>(api.auth.cdsProjectAccounts(), { method: 'GET', auth: false });
+
+export const selectHostedProjectAccount = (accountId: string) =>
+  apiRequest<{ selected: boolean }>(api.auth.cdsSelectProjectAccount(), { method: 'POST', auth: false, body: { accountId } });
 
 export const completeCdsLoginReal = (): Promise<ApiResponse<LoginResponse>> =>
   apiRequest<LoginResponse>(api.auth.cdsComplete(), { method: 'POST', auth: false });
