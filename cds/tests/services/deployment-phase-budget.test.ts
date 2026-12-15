@@ -297,6 +297,21 @@ describe('部署阶段容量准入', () => {
 
 describe('重启后的部署内存预留', () => {
   const id = 'a'.repeat(64);
+  it('仅为确有未决创建预约的分支解析配置，多条预约共享一次解析', async () => {
+    const {branch,budget}=fixture('running');
+    const empty={...branch,id:'idle',services:{}};
+    const busy={...branch,services:{...branch.services,
+      api:{...branch.services.web,containerName:'api',profileId:'api'}}};
+    let count=0;
+    const result=await restoreDeploymentMemoryReservations([empty,busy],owner=>{
+      expect(owner.id).toBe(branch.id);
+      count++;
+      return [];
+    },{budget});
+    expect(count).toBe(1);
+    expect(result.retained).toBe(2);
+    expect(budget.memorySnapshot()).toHaveLength(2);
+  });
   function fixture(status: string, receipt: Record<string, unknown> = {}) {
     const branch = { id: 'branch', projectId: 'project', services: { web: {
       profileId: 'web', containerName: 'old-web', containerId: id, creationIssued: true,
