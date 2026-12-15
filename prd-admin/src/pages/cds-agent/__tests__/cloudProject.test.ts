@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { projectLinks, projectProfile, projectSource } from '../cloudProject';
+import { CLOUD_APP, idleProjectLabel, projectLinks, projectProfile, projectSource } from '../cloudProject';
 
 const connection = { id: 'c', partner: 'cds', projectId: 'app', partnerBaseUrl: 'https://cds.example.com', status: 'active' };
 const session = { connectionId: 'c', cdsProjectId: 'app', gitRef: 'feature/signup' };
 
 describe('轻应用连接', () => {
+  it('空闲项目区分首次输入与续改，运行中、超时和共享会话沿用原状态', () => {
+    const project = { clientApp: CLOUD_APP, cdsSessionId: 'conversation' };
+    expect(idleProjectLabel({ clientApp: CLOUD_APP }, 'idle')).toBe('等待需求');
+    expect(idleProjectLabel(project, 'idle')).toBe('可继续修改');
+    expect(idleProjectLabel(project, 'running')).toBeNull();
+    expect(idleProjectLabel(project, 'timed_out')).toBeNull();
+    expect(idleProjectLabel({ cdsSessionId: 'shared' }, 'idle')).toBeNull();
+  });
+
   it('只用绑定的项目模型，不借用共享池或其他项目的凭据', () => {
     const shared = { id: 'shared', runtime: 'claude-sdk', protocol: 'anthropic', hasApiKey: true, baseUrl: 'https://gateway.test' };
     const own = { ...shared, id: 'own' };

@@ -1,7 +1,7 @@
 import { PageHeader } from '@/components/design/PageHeader';
 import { ProjectDraftReview } from './ProjectDraftReview';
 import { CloudProjectActions, CloudProjectLinks } from './CloudProjectActions';
-import { CLOUD_APP, projectLinks, projectProfile } from './cloudProject';
+import { CLOUD_APP, idleProjectLabel, projectLinks, projectProfile } from './cloudProject';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -65,10 +65,10 @@ const EVENT_PAGE_LIMIT = 500;
 const EVENT_MAX_BATCHES_PER_REFRESH = 20;
 const ANTHROPIC_OFFICIAL_PROFILE_TEMPLATE_ID = 'anthropic-official-claude-sonnet-4';
 
-function statusLabel(status: string): string {
+function statusLabel(status: string, session: InfraAgentSessionView | null = null): string {
   if (status === 'creating') return '准备中';
   if (status === 'running') return '运行中';
-  if (status === 'idle') return '待启动';
+  if (status === 'idle') return idleProjectLabel(session, status) ?? '待启动';
   if (status === 'stopping') return '停止中';
   if (status === 'stopped') return '已停止';
   if (status === 'failed') return '失败';
@@ -1072,9 +1072,7 @@ export default function CdsAgentPage() {
   const activeSessionTimedOut = activeSessionRuntimeState.timedOut;
   const cloudConnections = codeConnections ?? connections;
   const pinnedProfile = cloudProject && codeConnections?.find(item => item.id === activeSession.connectionId)?.codeRuntimeProfileId;
-  const sessionStatusText = cloudProject && activeSessionEffectiveStatus === 'idle'
-    ? (activeSession.cdsSessionId ? '可继续修改' : '等待需求')
-    : statusLabel(activeSessionEffectiveStatus);
+  const sessionStatusText = statusLabel(activeSessionEffectiveStatus, activeSession);
   const activeSessionProfile = pinnedProfile ? projectProfile(pinnedProfile, projectProfiles) : activeSession?.runtimeProfileId
     ? profiles.find((item) => item.id === activeSession.runtimeProfileId)
       ?? (runtimeStatusDefaultProfile?.id === activeSession.runtimeProfileId ? runtimeStatusDefaultProfile : null)
@@ -3733,15 +3731,15 @@ export default function CdsAgentPage() {
     );
     const sendDisabled = !canRunSimplePrompt;
 
-    // 左侧任务分组：运行中 vs 已完成。
-    const runningSessions = visibleSessions.filter((s) => {
-      const state = resolveSessionRuntimeState(s, nowTick).effectiveStatus;
-      return state === 'running' || state === 'creating' || state === 'idle';
-    });
-    const finishedSessions = visibleSessions.filter((s) => {
-      const state = resolveSessionRuntimeState(s, nowTick).effectiveStatus;
-      return state === 'stopped' || state === 'failed' || state === 'stopping' || state === 'timed_out';
-    });
+    const runningSessions: InfraAgentSessionView[] = [];
+    const waitingProjects: InfraAgentSessionView[] = [];
+    const finishedSessions: InfraAgentSessionView[] = [];
+    for (const session of visibleSessions) {
+      const state = resolveSessionRuntimeState(session, nowTick).effectiveStatus;
+      if (idleProjectLabel(session, state)) waitingProjects.push(session);
+      else if (state === 'running' || state === 'creating' || state === 'idle') runningSessions.push(session);
+      else finishedSessions.push(session);
+    }
     const promptPresets = cloudProject
       ? ['先介绍这个项目和可以修改的范围', '按现有风格添加一个活动报名表', '检查刚才的改动并总结验证结果']
       : simpleTaskMode === 'code'
@@ -3834,7 +3832,7 @@ export default function CdsAgentPage() {
         ? `${draft.gitRepository.trim() || '默认 workspace'} · ${draft.gitRef.trim() || 'main'}`
         : '对话模式 · 不要求仓库';
 	    const sessionReady = cloudProject ? !projectBlocked : canCreateSession;
-        const readinessChecklist = [
+	    const readinessChecklist = [
 	      { label: simpleTaskMode === 'code' || activeSession ? '目标仓库' : '交互模式', detail: activeTargetLabel, state: 'pass' },
 	      {
 	        label: sessionReady ? '运行环境就绪' : '等待模型配置',
@@ -4111,6 +4109,7 @@ export default function CdsAgentPage() {
 	              ) : (
                 ([
                   ['运行中', runningSessions],
+                  ['等待操作', waitingProjects],
                   ['已完成', finishedSessions],
                 ] as const).filter(([, list]) => list.length > 0).map(([groupLabel, list]) => (
 	                  <div key={groupLabel} className="space-y-1.5">
@@ -4118,7 +4117,7 @@ export default function CdsAgentPage() {
 	                    {list.map((session) => {
 	                      const selected = session.id === activeSession?.id;
 	                      const sessionState = resolveSessionRuntimeState(session, nowTick);
-	                      const live = sessionState.isLive;
+	                      const live = sessionState.isLive && !idleProjectLabel(session, sessionState.effectiveStatus);
 	                      return (
                         <button
                           key={session.id}
@@ -4141,7 +4140,7 @@ export default function CdsAgentPage() {
 	                            <span className={`h-2 w-2 shrink-0 rounded-full ${live ? 'animate-pulse bg-sky-400' : selected ? 'bg-sky-400/80' : 'bg-token-muted'}`} />
 	                            <span className="truncate text-sm font-medium text-token-secondary">{session.title}</span>
 	                          </div>
-	                          <div className="mt-1 truncate pl-4 text-xs text-token-muted">{statusLabel(sessionState.effectiveStatus)} · {formatRelativePast(session.updatedAt, nowTick)}</div>
+	                          <div className="mt-1 truncate pl-4 text-xs text-token-muted">{statusLabel(sessionState.effectiveStatus, session)} · {formatRelativePast(session.updatedAt, nowTick)}</div>
 	                        </button>
 	                      );
 	                    })}
@@ -5256,7 +5255,7 @@ export default function CdsAgentPage() {
                     }}
                   >
                     <div className="truncate text-sm font-medium text-token-primary">{session.title}</div>
-                    <div className="mt-1 text-xs text-token-muted">{statusLabel(resolveSessionRuntimeState(session, nowTick).effectiveStatus)} · {session.model ?? '未配置模型'}</div>
+                    <div className="mt-1 text-xs text-token-muted">{statusLabel(resolveSessionRuntimeState(session, nowTick).effectiveStatus, session)} · {session.model ?? '未配置模型'}</div>
                     {(session.gitRepository || session.gitRef || session.workspaceRoot) && (
                       <div className="mt-1 truncate text-[11px] text-token-muted">
                         {session.gitRepository || session.cdsProjectId} · {session.gitRef || 'ref 未指定'} · {session.workspaceRoot || '默认 workspace'}

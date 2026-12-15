@@ -3,6 +3,11 @@ import type { InfraConnectionPublicView } from '@/services/real/infraConnections
 
 export const CLOUD_APP = 'map-cloud-app';
 
+export function idleProjectLabel(session: Pick<InfraAgentSessionView, 'clientApp' | 'cdsSessionId'> | null, status: string) {
+  if (session?.clientApp !== CLOUD_APP || status !== 'idle') return null;
+  return session.cdsSessionId ? '可继续修改' : '等待需求';
+}
+
 type Connection = Pick<InfraConnectionPublicView, 'id' | 'partner' | 'status' | 'projectId' | 'partnerBaseUrl' | 'workspaceOnly' | 'codeProjectId'>;
 
 type ProjectModel = { id: string; runtime: string; protocol: string; hasApiKey: boolean; baseUrl: string };
