@@ -115,11 +115,7 @@ export async function getDesignReference(run: QcRun): Promise<DesignReference | 
       if (!el.matches('img') || !/^data:image\//i.test(el.getAttribute('src') || '')) el.removeAttribute('src');
     });
     const { documentHtml, text } = readDraftPage(template.innerHTML);
-    // Charts sometimes render their entire copy as SVG text. Keep it editable, outside the geometry.
-    const labels = Array.from(root.querySelectorAll('svg text'))
-      .filter(el => !el.closest('[hidden],[aria-hidden=true],defs,symbol'))
-      .map(el => el.textContent?.trim()).filter(Boolean);
-    return { documentHtml, text: [text, ...labels].filter(Boolean).join('\n'), style: summarize(root) };
+    return { documentHtml, text, style: summarize(root) };
   } catch {
     return null;
   }

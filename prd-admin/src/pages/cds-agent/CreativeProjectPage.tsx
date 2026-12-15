@@ -161,7 +161,8 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
     {!!showProgress && <div role="status" className="flex items-center gap-2 text-xs text-token-secondary"><MapSpinner size={14} />{showProgress}</div>}
     {chat.error && <div role="alert" className="text-sm">{chat.error} <Button size="sm" disabled={locked} onClick={reload}>刷新对话</Button></div>}
   </>;
-  return <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden max-lg:[&_.map-btn]:min-h-11 max-lg:[&_.surface-segment]:min-h-11 px-2 pb-2 pt-1 text-token-primary lg:flex-row lg:gap-6 lg:px-5 lg:pb-5 lg:pt-3" data-project-desk="">
+  // CDS 的预览浮条停在底部导航上方。只在注入浮条时给操作区留出触控空间。
+  return <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden [body:has(#cds-v13-widget)_&]:pb-12 max-lg:[&_.map-btn]:min-h-11 max-lg:[&_.surface-segment]:min-h-11 px-2 pb-2 pt-1 text-token-primary lg:flex-row lg:gap-6 lg:px-5 lg:pb-5 lg:pt-3" data-project-desk="">
     {!isDesktop && <div className="flex shrink-0 items-center justify-between gap-1">
       {chooseProject}
       <SegmentPills<Panel | 'chat'> className="min-w-0" ariaLabel="工作区" options={[

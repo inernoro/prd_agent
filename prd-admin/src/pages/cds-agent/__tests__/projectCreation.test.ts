@@ -41,6 +41,14 @@ describe('项目创作交接', () => {
     expect(page.documentHtml).toContain("default-src 'none'");
     expect(page.documentHtml).not.toContain('send()');
   });
+  it('保留草稿中海报的可见文案，按正文顺序只取一次，不混入隐藏图层与图形定义', () => {
+    const page = readDraftPage('<p>出发</p><details><summary>纪念卡</summary><svg>'
+      + '<defs><text>样本</text></defs><g style="display:none"><text>隐藏</text></g>'
+      + '<text>北岸<tspan>完骑</tspan></text><text>把这段晨光，留给下一次出发。</text>'
+      + '<svg><text>终点</text></svg><desc>说明</desc></svg></details><p>下次见</p>');
+    expect(page.text).toBe('出发\n纪念卡\n北岸完骑\n把这段晨光，留给下一次出发。\n终点\n下次见');
+    expect(page.documentHtml).toContain('<text>北岸<tspan>完骑</tspan></text>');
+  });
   it('不接受草稿声明的跳转、外链和内嵌应用', () => {
     const page = readDraftPage('<meta http-equiv="refresh" content="0;url=/x"><base href="/test"><a href="https://example.org" onclick="x()">链接</a><iframe></iframe><form action="/submit"><input type="file"></form>');
     expect(page.documentHtml).not.toMatch(/refresh|href=|onclick|example\.org|iframe|action=|type="file"/);

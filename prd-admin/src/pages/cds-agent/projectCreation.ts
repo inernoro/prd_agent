@@ -41,7 +41,18 @@ export function readDraftPage(html: string) {
   const policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
   const documentHtml = '<!doctype html><html lang="zh-CN"><head><meta http-equiv="Content-Security-Policy" content="' + policy
     + '"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>' + template.innerHTML + '</body></html>';
-  fragment.querySelectorAll('style,svg,[hidden],[aria-hidden=true],button,select,textarea').forEach(el => el.remove());
+  fragment.querySelectorAll('style,[hidden],[aria-hidden=true],button,select,textarea').forEach(el => el.remove());
+  // 海报中的文字也是视频文稿。按版面顺序保留文字，排除图形定义、说明与隐藏图层。
+  fragment.querySelectorAll('svg').forEach(svg => {
+    if (svg.parentElement?.closest('svg')) return;
+    for (const element of [svg, ...svg.querySelectorAll('*')]) {
+      const { display, visibility } = element instanceof SVGElement ? element.style : {};
+      if (element.matches('defs,symbol,desc,metadata,clipPath,mask,pattern,marker,foreignObject,[display=none],[visibility=hidden]')
+        || display === 'none' || visibility === 'hidden') element.remove();
+    }
+    const lines = Array.from(svg.querySelectorAll('text'), label => label.textContent?.trim()).filter(Boolean);
+    svg.replaceWith('\n' + lines.join('\n') + '\n');
+  });
   fragment.querySelectorAll('h1,h2,h3,h4,h5,h6,br,li,section,p,article,div,header,footer').forEach(el => el.after('\n'));
   const text = fragment.textContent?.split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n') || '';
   return { title, text, documentHtml };
