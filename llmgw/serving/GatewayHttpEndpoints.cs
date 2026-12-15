@@ -140,6 +140,8 @@ public static class GatewayHttpEndpoints
                         authorizationInputs,
                         path,
                         context.RequestAborted);
+                    if (await TryWriteProjectGrantExhaustedAsync(context, authorization.StatusCode, authorization.ErrorCode))
+                        return;
                     context.Response.StatusCode = authorization.StatusCode;
                     context.Response.ContentType = "application/json";
                     await context.Response.WriteAsync(JsonSerializer.Serialize(new
@@ -206,6 +208,8 @@ public static class GatewayHttpEndpoints
                 {
                     await WriteRejectedGatewayRequestLogAsync(context, authorization, authorizationInputs, path,
                         CancellationToken.None, admission.StatusCode, admission.ErrorCode);
+                    if (await TryWriteProjectGrantExhaustedAsync(context, admission.StatusCode, admission.ErrorCode))
+                        return;
                     context.Response.StatusCode = admission.StatusCode;
                     context.Response.ContentType = "application/json";
                     await context.Response.WriteAsync(JsonSerializer.Serialize(new
@@ -624,9 +628,20 @@ public static class GatewayHttpEndpoints
                     };
                 }
                 var disconnected = false;
+                // 项目专用请求保留成功工具流。失败时仅读取有限的分类依据，不把供应商原文传入对话。
+                var projectNative = GetProjectNativeGrant(http) is not null;
+                using var projectError = projectNative ? new MemoryStream() : null;
+                var providerRefused = false;
                 var outcome = await gateway.SendNativeResponsesWithResolutionAsync(request, resolution, async (chunk, _) =>
                 {
                     if (disconnected) return;
+                    if (projectError is not null && chunk.StatusCode >= 400)
+                    {
+                        providerRefused = true;
+                        var limit = Math.Min(chunk.Data.Length, 8192 - (int)projectError.Length);
+                        if (limit > 0) projectError.Write(chunk.Data.Span[..limit]);
+                        return;
+                    }
                     try
                     {
                         if (!http.Response.HasStarted)
@@ -660,7 +675,17 @@ public static class GatewayHttpEndpoints
                     http.Items[GatewayBudgetCoordinator.HttpContextOutcomeUnknownKey] = true;
                 if (!outcome.Success && !disconnected)
                 {
-                    if (!http.Response.HasStarted)
+                    if (providerRefused && !http.Response.HasStarted && outcome.ErrorCode == "NATIVE_RESPONSES_UPSTREAM_FAILED")
+                    {
+                        var (code, message) = ProjectProviderError(outcome.StatusCode, projectError!.ToArray());
+                        services.GetService<ILoggerFactory>()?.CreateLogger("GatewayProjectResponses")
+                            .LogWarning("项目模型请求被拒绝 RequestId={RequestId} LogId={LogId} Status={Status} Code={Code}",
+                                requestId, outcome.LogId, outcome.StatusCode, code);
+                        http.Response.Headers.CacheControl = "no-store";
+                        // 官方 App Server 只在错误事件中保留 message 和 HTTP 状态。
+                        await WriteCompatErrorAsync(http, $"[{code}] {message}", "api_error", code, outcome.StatusCode);
+                    }
+                    else if (!http.Response.HasStarted)
                         await WriteCompatErrorAsync(http, outcome.ErrorMessage ?? "原生请求失败", "api_error", outcome.ErrorCode, outcome.StatusCode);
                     else if (http.Response.StatusCode is >= 200 and < 300)
                         // 只有「看起来成功」的那种才需要补救。上游非 2xx 是原样透传的，状态码
@@ -827,6 +852,8 @@ public static class GatewayHttpEndpoints
             if (projectGrant is not null)
             {
                 // task-sidecar 在外部入口中间件已预留一次，不重复按内部设计授权计数。
+                // 只设置单次模型输出默认值，随后仍由任务授权和模型自身上限收紧。
+                body["max_output_tokens"] ??= 8192;
                 ApplyRuntimeGrantPolicy(body, projectGrant);
                 await SendNativeResponsesAsync(http, gateway, accessor, services, ingress, runtimeGrant: null);
                 return;
@@ -4272,6 +4299,46 @@ public static class GatewayHttpEndpoints
         }
 
         return null;
+    }
+
+    private static async Task<bool> TryWriteProjectGrantExhaustedAsync(HttpContext http, int status, string? code)
+    {
+        // 仅调整已拒绝请求的呈现。Codex 会丢弃 429 正文，故将本轮授权耗尽单独表示为状态冲突。
+        // 真实上游限流和其他客户端仍返回 429。拒绝审计保留原始状态和原因。
+        var codex = http.Request.Path.Equals("/v1/responses", StringComparison.OrdinalIgnoreCase)
+            && ResolveHeader(http, "X-MAP-Project-Responses") == "native";
+        if (status != 429 || code != "GATEWAY_RUNTIME_GRANT_EXHAUSTED"
+            || ResolveHeader(http, "X-Gateway-App-Caller") != AppCallerRegistry.InfraAgent.NativeProject.Chat
+            || !codex && !http.Request.Path.Equals("/v1/messages", StringComparison.OrdinalIgnoreCase))
+            return false;
+        await WriteCompatErrorAsync(http, $"[{code}] 本轮授权次数已用完，请检查草稿后发送新要求。",
+            "api_error", code, codex ? StatusCodes.Status409Conflict : status);
+        return true;
+    }
+
+    private static (string Code, string Message) ProjectProviderError(int status, byte[] body)
+    {
+        if (status == 402)
+        {
+            try
+            {
+                if (JsonNode.Parse(body) is JsonObject root && root["error"] is JsonObject error
+                    && ReadString(error, "message") is { } detail
+                    && (detail.Contains("fewer max_tokens", StringComparison.OrdinalIgnoreCase)
+                        || detail.Contains("requested", StringComparison.OrdinalIgnoreCase)
+                            && detail.Contains("can only afford", StringComparison.OrdinalIgnoreCase)))
+                    return ("project_upstream_output_budget_exceeded", "本次请求按输出上限估算的费用超出上游可用额度，请管理员核对输出上限和余额。");
+            }
+            catch (JsonException) { /* 无法确认具体计费原因。 */ }
+            return ("project_upstream_payment_required", "上游拒绝了本次计费请求，请管理员核对余额和可用额度后重试。");
+        }
+        return status switch
+        {
+            401 or 403 => ("project_upstream_unauthorized", "上游未通过模型授权，请管理员检查连接和访问权限后重试。"),
+            429 => ("project_upstream_rate_limited", "上游请求达到限流阈值，请稍后重试。"),
+            400 or 422 => ("project_upstream_request_rejected", "上游未接受请求，请检查所选模型是否支持本次操作。"),
+            _ => ("project_upstream_unavailable", "上游模型暂时无法使用，请稍后重试或更换模型。"),
+        };
     }
 
     private static GatewayRuntimeGrantRecord? GetProjectNativeGrant(HttpContext http)

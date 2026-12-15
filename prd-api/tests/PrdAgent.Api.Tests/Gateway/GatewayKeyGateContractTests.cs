@@ -664,6 +664,7 @@ public class GatewayKeyGateContractTests
                   {"type":"function_call","call_id":"call_1","name":"project_replace","arguments":"{}"},
                   {"type":"function_call_output","call_id":"call_1","output":"saved"}]}
                 """)!.AsObject();
+            next["max_output_tokens"] = 12288;
             foreach (var body in new[] { first, next })
             {
                 using var response = await client.SendAsync(ProjectResponsesRequest(body));
@@ -674,6 +675,8 @@ public class GatewayKeyGateContractTests
             authorizer.AppCallerCode.ShouldBe(grant.AppCallerCode);
             JsonNode.DeepEquals(bodies[0]["tools"], first["tools"]).ShouldBeTrue();
             JsonNode.DeepEquals(bodies[1]["input"], next["input"]).ShouldBeTrue();
+            bodies[0]["max_output_tokens"]!.GetValue<int>().ShouldBe(8192);
+            bodies[1]["max_output_tokens"]!.GetValue<int>().ShouldBe(12288);
             starts.Count.ShouldBe(2);
             starts.All(x => x.AppCallerCode == grant.AppCallerCode && x.ServiceKeyId == "capturing-key").ShouldBeTrue();
             dones.Count.ShouldBe(2);
@@ -694,6 +697,87 @@ public class GatewayKeyGateContractTests
             (await stateful.Content.ReadAsStringAsync()).ShouldContain("NATIVE_RESPONSES_STATELESS_REQUIRED");
             counter.CallCount.ShouldBe(2);
             handler.Count.ShouldBe(2);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [Theory]
+    [InlineData(402, "Insufficient credits", "project_upstream_payment_required")]
+    [InlineData(402, "You requested up to 8192 tokens, but can only afford 200", "project_upstream_output_budget_exceeded")]
+    [InlineData(402, "", "project_upstream_payment_required")]
+    [InlineData(401, "Invalid key", "project_upstream_unauthorized")]
+    [InlineData(429, "Too many requests", "project_upstream_rate_limited")]
+    [InlineData(503, "Unavailable", "project_upstream_unavailable")]
+    [InlineData(400, "Invalid parameter", "project_upstream_request_rejected")]
+    public async Task ProjectResponses_KeepsSmallerModelLimitAndClassifiesRefusalOnce(int status, string detail, string code)
+    {
+        var bodies = new List<JsonObject>();
+        var handler = new NativeResponsesHandler(async (request, ct) =>
+        {
+            bodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject());
+            var data = detail == "" ? "" : JsonSerializer.Serialize(new { error = new { message = detail + " private-sentinel" } });
+            return new HttpResponseMessage((HttpStatusCode)status)
+            {
+                Content = new StringContent(data, System.Text.Encoding.UTF8, "application/json"),
+            };
+        });
+        var gateway = NativeResponsesGateway(NativeResponsesResolver(maxTokens: 4096), handler);
+        var authorizer = new CapturingScopedKeyAuthorizer(_ => true, runtimeGrant: ProjectGrant());
+        var counter = new CapturingRuntimeGrantCallCounter();
+        await using var app = BuildHostWithGateway(gateway, keyAuthorizer: authorizer, runtimeGrantCallCounter: counter);
+        await app.StartAsync();
+        try
+        {
+            var client = GatewayAuthorizedTaskFixture.Client(app);
+            var body = JsonNode.Parse("""
+                {"model":"native-model","stream":true,"store":false,"input":"edit",
+                 "tools":[{"type":"function","name":"project_replace"}]}
+                """)!.AsObject();
+            using var response = await client.SendAsync(ProjectResponsesRequest(body));
+            response.StatusCode.ShouldBe((HttpStatusCode)status);
+            var json = await response.Content.ReadAsStringAsync();
+            json.ShouldNotContain("private-sentinel");
+            var error = JsonNode.Parse(json)!["error"]!;
+            error["code"]!.GetValue<string>().ShouldBe(code);
+            error["message"]!.GetValue<string>().ShouldContain("[" + code + "]");
+            bodies.Single()["max_output_tokens"]!.GetValue<int>().ShouldBe(4096);
+            counter.CallCount.ShouldBe(1);
+            handler.Count.ShouldBe(1);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [Theory]
+    [InlineData(true, true, 409)]
+    [InlineData(false, true, 409)]
+    [InlineData(true, false, 429)]
+    public async Task ProjectResponses_DistinguishesExhaustedGrantFromProviderRateLimit(
+        bool alreadyExhausted, bool native, int status)
+    {
+        const string code = "GATEWAY_RUNTIME_GRANT_EXHAUSTED";
+        var counter = new CapturingRuntimeGrantCallCounter { RuntimeAdmission = new(false, 429, code, "limit") };
+        var authorizer = new CapturingScopedKeyAuthorizer(_ => true, runtimeGrant: ProjectGrant())
+        {
+            Rejection = alreadyExhausted ? new(false, true, 429, code, "limit") : null,
+        };
+        var handler = new NativeResponsesHandler((_, _) => throw new InvalidOperationException("must not send"));
+        await using var app = BuildHostWithGateway(NativeResponsesGateway(NativeResponsesResolver(), handler),
+            keyAuthorizer: authorizer, runtimeGrantCallCounter: counter);
+        await app.StartAsync();
+        try
+        {
+            var request = ProjectResponsesRequest(JsonNode.Parse("""
+                {"model":"native-model","stream":true,"store":false,"input":"edit",
+                 "tools":[{"type":"function","name":"project_replace"}]}
+                """)!.AsObject());
+            if (!native) request.Headers.Remove("X-MAP-Project-Responses");
+            using var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(request);
+            response.StatusCode.ShouldBe((HttpStatusCode)status);
+            var json = await response.Content.ReadAsStringAsync();
+            json.ShouldContain(code);
+            if (native) json.ShouldContain("[" + code + "]");
+            handler.Count.ShouldBe(0);
+            counter.CallCount.ShouldBe(alreadyExhausted ? 0 : 1);
         }
         finally { await app.StopAsync(); }
     }
@@ -1375,14 +1459,14 @@ public class GatewayKeyGateContractTests
     }
 
     private static Mock<IModelResolver> NativeResponsesResolver(bool? functionCalling = true,
-        string model = "native-model", bool? vision = true, string? logicalModelPublicId = null)
+        string model = "native-model", bool? vision = true, string? logicalModelPublicId = null, int? maxTokens = null)
     {
         var resolver = new Mock<IModelResolver>();
         resolver.Setup(x => x.ResolveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(),
             It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ModelResolutionResult
             {
                 Success = true, ActualModel = model, ActualPlatformId = "native-platform", ApiUrl = "https://upstream.test",
-                LogicalModelPublicId = logicalModelPublicId,
+                LogicalModelPublicId = logicalModelPublicId, MaxTokens = maxTokens,
                 ApiKey = "synthetic-provider-key", PlatformType = "openai", Protocol = "openai",
                 SupportsFunctionCalling = functionCalling, SupportsThinking = true, SupportsVision = vision,
                 InputPricePerMillion = 1, OutputPricePerMillion = 2,
@@ -4835,6 +4919,7 @@ public class GatewayKeyGateContractTests
         private readonly string? _resolvedAppCallerCode;
         private readonly GatewayRuntimeGrantRecord? _runtimeGrant;
         internal GatewayRuntimeGrantRecord? RuntimeGrantFixture => _runtimeGrant;
+        public GatewayKeyAuthorization? Rejection { get; init; }
 
         public CapturingScopedKeyAuthorizer(
             Func<string, bool> scopeAllowed,
@@ -4871,6 +4956,7 @@ public class GatewayKeyGateContractTests
             RequiredScope = requiredScope;
             RequestPath = requestPath;
             AllowSingleAppCallerInference = allowSingleAppCallerInference;
+            if (Rejection is not null) return Task.FromResult(Rejection);
             var allowed = _scopeAllowed(requiredScope);
             return Task.FromResult(new GatewayKeyAuthorization(
                 allowed,

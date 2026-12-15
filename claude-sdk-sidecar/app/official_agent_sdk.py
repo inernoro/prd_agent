@@ -8,12 +8,14 @@ official SDK boundary.
 import logging
 import os
 import asyncio
+import re
 from pathlib import Path
 from typing import Any, AsyncIterator
 
 from .schemas import SidecarEvent, SidecarRunRequest
 from .tool_bridge import ToolBridge
 from . import project_drafts
+from .project_runs import provider_failure
 from .workspace import prepare_git_workspace, workspace_diagnostics, workspace_error_diagnostics
 from .sdk_events import SdkEventAccumulator, handle_sdk_message
 from .sdk_tooling import build_sdk_tooling
@@ -208,6 +210,7 @@ async def run_official_agent(
             "SIDECAR_", "GITHUB_", "GIT_", "ANTHROPIC_", "CLAUDE_", "OPENAI_"
         )) and k not in env})
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        env["CLAUDE_CODE_MAX_RETRIES"] = "0"
         if req.app_caller_code:
             env["ANTHROPIC_CUSTOM_HEADERS"] = f"X-Gateway-App-Caller: {req.app_caller_code}"
 
@@ -291,6 +294,7 @@ async def run_official_agent(
     )
 
     sdk_state = SdkEventAccumulator()
+    project_failure = None
     cancelled = False
     interrupt_task: asyncio.Task | None = None
     try:
@@ -303,6 +307,16 @@ async def run_official_agent(
                 if cancel_event is not None and cancel_event.is_set():
                     cancelled = True
 
+                if editing and getattr(message, "error", None) and project_failure is None:
+                    # Claude surfaces HTTP errors as synthetic assistant text. Do not stream that text.
+                    detail = " ".join(str(getattr(block, "text", "")) for block in getattr(message, "content", []) or [])
+                    match = re.search(r"API Error: (?:Request rejected \()?([45]\d\d)\b", detail)
+                    status = int(match[1]) if match else {
+                        "authentication_failed": 401, "billing_error": 402, "rate_limit": 429,
+                    }.get(message.error, 503)
+                    project_failure = provider_failure(status, detail)
+                if project_failure is not None:
+                    continue
                 for event in handle_sdk_message(message, ResultMessage, sdk_state, cancelled=cancelled):
                     yield event
                 if editing and isinstance(message, ResultMessage) and getattr(message, "is_error", False):
@@ -329,6 +343,9 @@ async def run_official_agent(
         )
     if cancelled:
         yield SidecarEvent(type="error", error_code="cancelled", message="run cancelled")
+        return
+    if project_failure is not None:
+        yield project_failure
         return
     if sdk_state.result_error or (editing and sdk_state.result_metadata.get("subtype") != "success"):
         yield SidecarEvent(

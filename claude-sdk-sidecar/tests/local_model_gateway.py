@@ -39,7 +39,7 @@ def _messages(index, args, model):
 
 
 @contextmanager
-def local_gateway():
+def local_gateway(status=200, code=""):
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -70,6 +70,15 @@ def local_gateway():
                         and all(flat(t) for t in tool["tools"])
                     ) for tool in body["tools"])
             calls.append((path, body.get("model"), tools, key_ok))
+            if status != 200:
+                data = json.dumps({"error": {"type": "api_error", "code": code,
+                                              "message": f"[{code}] private-sentinel"}}).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path.endswith("responses"):
                 events = _responses(index, {"path": "app.ts", "before": "baseline", "after": "codex draft"})
             else:

@@ -16,6 +16,7 @@ vi.mock('@/components/ui/ResponsiveDialog', () => ({
 }));
 
 const session = { id: 'mine', status: 'idle', connectionId: 'project-test', cdsSessionId: 'workspace', updatedAt: 'today' } as InfraAgentSessionView;
+const failed = { ...session, status: 'failed', clientApp: 'map-cloud-app', toolPolicy: 'code-writable-confirm', runtimeProfileId: 'paired' };
 const draft = { branch: 'codex/test', revision: 'first', base: 'initial', files: [{ path: 'index.html', previewHtml: '当前画面', diff: '+当前画面' }] };
 let root: Root;
 let host: HTMLElement;
@@ -98,4 +99,35 @@ it('在审阅期间有新版本，必须重开审阅，不能把批准交给另�
   await render(false, { ...session, updatedAt: 'tomorrow' });
   expect(find('批准并提交')).toBeUndefined();
   expect(inspect.mock.calls).toEqual([['mine'], ['mine']]);
+});
+
+it.each([
+  { isArchived: true }, { activeTurnStartedAt: 'today' }, { manualTakeoverEnabled: true },
+  { toolPolicy: 'readonly-auto' }, { clientApp: 'other' }, { runtimeProfileId: null },
+  { cdsSessionId: null }, { connectionId: 'shared' },
+])('失败后不能在未经授权或未结束的对话中读取草稿 %o', async change => {
+  await render(false, { ...failed, ...change });
+  expect(inspect).not.toHaveBeenCalled();
+  expect(find('查看改动')).toBeUndefined();
+});
+
+it('失败时原审批失效，只读查看保留的文件，重连但新轮未成功时仍不能批准或回收', async () => {
+  inspect.mockResolvedValue(ok({ item: { ...draft, canRecycle: true } }));
+  await render();
+  await click('查看改动');
+  expect(find('批准并提交')).toBeDefined();
+  await render(false, failed);
+  expect(find('批准并提交')).toBeUndefined();
+  expect(find('回收容器')).toBeUndefined();
+  expect(host.textContent).toContain('当前画面');
+  await click('查看改动');
+  expect(find('关闭')).toBeDefined();
+  expect(find('批准并提交')).toBeUndefined();
+  inspect.mockResolvedValue(ok({ item: { ...draft, canRecycle: true, executionStatus: 'failed' } }));
+  await render(false, session);
+  await click('查看改动');
+  expect(find('批准并提交')).toBeUndefined();
+  expect(find('回收容器')).toBeUndefined();
+  expect(inspect.mock.calls).toEqual([['mine'], ['mine'], ['mine']]);
+  expect(recycle).not.toHaveBeenCalled();
 });

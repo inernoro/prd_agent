@@ -206,13 +206,24 @@ public partial class InfraAgentSessionService
     private static string ReviewId(ProjectBinding b, WorkerDraft d) =>
         Hash(b.Scope + b.Session + d.Digest + JsonSerializer.Serialize(d.Files.Select(f => f.Diff)));
 
+    // 已终止的一轮只允许查看原工作卷。新消息仍由 StartAsync 重新连回原项目。
+    internal static bool CanReadFailedProject(InfraAgentSession s) =>
+        s.Status == InfraAgentSessionStatuses.Failed && s.ClientApp == "map-cloud-app"
+        && ProjectScope.IsProject(s.ConnectionId) && !string.IsNullOrWhiteSpace(s.CdsSessionId)
+        && !s.IsArchived && !s.ManualTakeoverEnabled && s.ActiveMessageId == null && s.CurrentRuntimeRunId == null
+        && s.StartAttemptId == null && s.CleanupRequestedAt == null && s.PendingCdsSessionIds.Count == 0
+        && s.ProjectRecovery is not { Current: null };
+
+    internal static bool CanApproveExecution(string? status) => status is null or "completed";
+
     public async Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct)
     {
         var s = await FindOwnedSessionAsync(userId, id, ct);
         if (s is null || s.ClientApp != "map-cloud-app" || s.IsArchived || s.CdsSessionId == null) return null;
         var binding = BindingFor(s, await GetActiveConnectionAsync(s, ct), s.CdsSessionId);
         if (binding == null) return null;
-        if (s.ActiveMessageId != null || s.Status != InfraAgentSessionStatuses.Idle)
+        var failedRead = approval == null && CanReadFailedProject(s);
+        if (s.ActiveMessageId != null || s.Status != InfraAgentSessionStatuses.Idle && !failedRead)
             throw DraftConflict("请等待这一轮修改完成，再核对草稿。");
         var prefix = ProjectConfig(s);
         var origin = SecureOrigin(_configuration![prefix + "PreviewUrl"]);
@@ -223,7 +234,7 @@ public partial class InfraAgentSessionService
         var dedicated = ProjectScope.IsProject(s.ConnectionId);
         var executors = dedicated && draft.VolumeMounted ? ConfiguredExecutors(_configuration, prefix) : [];
         var recovering = s.ProjectRecovery is { Current: null };
-        var canRecycle = dedicated && draft.VolumeMounted && draft.PoolBusy is false
+        var canRecycle = !failedRead && dedicated && draft.VolumeMounted && draft.PoolBusy is false
             && (recovering || draft.ExecutionStatus == "completed") && draft.Files.Length > 0 && s.ProjectRecovery?.Current == null
             && !string.IsNullOrEmpty(_configuration[prefix + "PoolBranchId"])
             && !string.IsNullOrEmpty(_configuration[prefix + "PoolProfileId"])
@@ -235,6 +246,8 @@ public partial class InfraAgentSessionService
             canRecycle, recovering);
         if (approval == null)
             return View(draft.Files.Length == 0 && draft.Base == s.ProjectCommit ? draft.Base : null);
+        if (!CanApproveExecution(draft.ExecutionStatus))
+            throw DraftConflict("上一轮修改没有完成。请在原对话继续修改，完成后再查看改动并提交。");
         if (recovering || draft.PoolBusy == true)
             throw DraftConflict("正在恢复工作区或修改文件，请稍后刷新草稿再批准。");
         if (draft.Files.Length == 0 || revision != approval.Revision)

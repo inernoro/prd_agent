@@ -20,6 +20,26 @@ from . import project_drafts as drafts
 from .schemas import SidecarEvent, SidecarRunRequest
 
 
+def provider_failure(status: int, detail: str = "") -> SidecarEvent:
+    """Classify only SDK-reported failures. Never relay provider text, keys or endpoint URLs."""
+    if status in (409, 429) and "[gateway_runtime_grant_exhausted]" in detail.lower():
+        return SidecarEvent(type="error", error_code="gateway_runtime_grant_exhausted",
+                            message="本轮授权次数已用完，请核对草稿后在原对话发送新要求。")
+    if status == 402 and "[project_upstream_output_budget_exceeded]" in detail:
+        code, message = "output_budget_exceeded", "单次输出的预估费用超出上游可用额度，请管理员检查输出上限和余额。"
+    elif status == 402:
+        code, message = "payment_required", "上游拒绝了本次计费请求，请管理员核对余额和可用额度后重试。"
+    elif status in (401, 403):
+        code, message = "unauthorized", "模型服务授权未通过，请管理员检查项目连接和访问权限后重试。"
+    elif status == 429:
+        code, message = "rate_limited", "模型服务暂时限流，请稍后再试。"
+    elif status in (400, 422):
+        code, message = "request_rejected", "模型服务未接受本次请求，请检查所选模型是否支持本次操作。"
+    else:
+        code, message = "unavailable", "模型服务暂时不可用，请稍后再试或更换模型。"
+    return SidecarEvent(type="error", error_code="project_upstream_" + code, message=message)
+
+
 class Prepared(drafts.Binding):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     executor: Literal["codex", "claude"]

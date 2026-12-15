@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import WebPagesPage from './WebPagesPage';
 
@@ -25,6 +27,10 @@ vi.mock('@/services', async (importOriginal) => ({
 vi.mock('@/services/real/teams', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/real/teams')>(),
   listMyTeams: async () => ({ success: true, data: { items: [] } }),
+}));
+vi.mock('@/services/real/quickCreation', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/real/quickCreation')>(),
+  listQuickCreationTemplates: async () => ({ success: true, data: [] }),
 }));
 vi.mock('@/components/web-hosting/useRelatedSummaries', () => ({ useRelatedSummaries: () => ({}) }));
 vi.mock('@/components/web-hosting/useSitePreviewHtml', () => ({
@@ -77,6 +83,43 @@ function inputText(input: HTMLInputElement, value: string, isComposing = false) 
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
   input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing }));
 }
+
+it('手机托管列表仍在加载时，生成按钮只在 CDS 浮条存在时上移，并能立即进入快速创作', async () => {
+  viewport.isMobile = true;
+  listSites.mockImplementationOnce(() => new Promise(() => {}));
+  const router = createMemoryRouter([
+    { path: '/web-pages', element: <WebPagesPage /> },
+    { path: '/quick-creation-agent', element: <div /> },
+  ], { initialEntries: ['/web-pages'] });
+  const style = document.createElement('style');
+  style.textContent = readFileSync(path.resolve(__dirname, '../components/web-hosting/web-hosting-toolbar.css'), 'utf8');
+  const widget = document.createElement('div');
+  widget.id = 'cds-v13-widget';
+  document.head.append(style);
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />));
+    const page = host.querySelector<HTMLElement>('[data-tour-id="webpages-root"]')!;
+    expect(page.classList.contains('overflow-auto')).toBe(true);
+    const button = host.querySelector<HTMLButtonElement>('[data-tour-id="webpages-mobile-generate"]')!;
+    expect(host.textContent).toContain('加载中');
+    const fullHeight = getComputedStyle(page).maxHeight;
+    const normal = getComputedStyle(button).marginBottom;
+    expect(parseFloat(normal) || 0).toBe(0);
+    document.body.append(widget);
+    expect(getComputedStyle(page).maxHeight).toBe('calc(100% - 48px)');
+    expect(getComputedStyle(button).marginBottom).toBe('48px');
+    widget.remove();
+    expect(getComputedStyle(page).maxHeight).toBe(fullHeight);
+    expect(getComputedStyle(button).marginBottom).toBe(normal);
+    document.body.append(widget);
+    await act(async () => button.click());
+    expect(router.state.location).toMatchObject({ pathname: '/quick-creation-agent', search: '?from=web-pages' });
+  } finally {
+    widget.remove();
+    style.remove();
+    router.dispose();
+  }
+});
 
 it.each([
   ['桌面网格', false, 'grid', '搜索标题、描述、标签'],

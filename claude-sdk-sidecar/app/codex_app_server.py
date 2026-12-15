@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from . import project_drafts
+from .project_runs import provider_failure
 from .official_agent_sdk import _prompt_from_messages
 from .schemas import SidecarEvent, SidecarRunRequest
 from .workspace import prepare_git_workspace
@@ -101,6 +102,15 @@ async def _turn(process, req, cwd, root):
             continue
         if params.get("threadId") != thread or params.get("turnId", turn) != turn:
             continue
+        if method == "error" or (method == "turn/completed" and params["turn"]["id"] == turn):
+            error = (params.get("error") if method == "error" else params["turn"].get("error")) or {}
+            info = error.get("codexErrorInfo")
+            if isinstance(info, dict):
+                for failure in info.values():
+                    status = failure.get("httpStatusCode") if isinstance(failure, dict) else None
+                    if isinstance(status, int) and 400 <= status < 600:
+                        yield provider_failure(status, error.get("additionalDetails") or error.get("message") or "")
+                        return
         if method == "item/agentMessage/delta":
             yield SidecarEvent(type="text_delta", text=params["delta"])
         elif method == "item/completed" and params["item"]["type"] == "agentMessage":
@@ -165,6 +175,8 @@ async def run_codex(req: SidecarRunRequest, cancel_event: asyncio.Event):
             "model_provider": "map", "model_providers.map.name": "MAP",
             "model_providers.map.base_url": url, "model_providers.map.wire_api": "responses",
             "model_providers.map.env_key": "MAP_CODEX_MODEL_TOKEN",
+            # Retrying the same refusal spends another grant call and can hide its cause.
+            "model_providers.map.request_max_retries": 0, "model_providers.map.stream_max_retries": 0,
             "model_providers.map.requires_openai_auth": False,
             "model_providers.map.supports_websockets": False, "web_search": "disabled",
             "analytics.enabled": False, "check_for_update_on_startup": False, "history.persistence": "none",

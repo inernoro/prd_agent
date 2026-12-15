@@ -162,6 +162,32 @@ print(meta["workspaceAction"], folder)
             await d.replace(root, "extra.ts", "missing", "x")
         self.assertEqual(d.read(root, "extra.ts"), "hello")
 
+    async def test_official_runtimes_report_refusals_once_without_leaking_provider_text(self):
+        from app import project_runs as runs
+        from local_model_gateway import local_gateway
+        b = self.draft_pool()
+        for executor, model in (("codex", "gpt-6.3-astra"), ("claude", "claude-sonnet-4-6")):
+            for status, reason in ((402, "payment_required"), (402, "output_budget_exceeded"),
+                                   (401, "unauthorized"), (429, "rate_limited"), (503, "unavailable"),
+                                   (409 if executor == "codex" else 429, "GATEWAY_RUNTIME_GRANT_EXHAUSTED")):
+                code = reason if reason.startswith("GATEWAY_") else "project_upstream_" + reason
+                with self.subTest(executor=executor, reason=reason), local_gateway(status, code) as (url, calls):
+                    runs.prepare(runs.Prepared(**b.model_dump(), executor=executor, model=model,
+                                               messageHash=hashlib.sha256(b"edit").hexdigest(),
+                                               apiKey="test-only-key", baseUrl=url,
+                                               appCaller="infra-agent.native-project::chat"))
+                    req = SidecarRunRequest(runId=executor, mapSessionId=b.session, timeoutSeconds=20,
+                                            gitRepository=b.repository, gitRef=b.branch, model="ignored",
+                                            messages=[dict(role="user", content="edit")])
+                    events = [ev async for ev in runs.run(req, asyncio.Event())]
+                    self.assertEqual(len(calls), 1)
+                    self.assertTrue(calls[0][-1])
+                    self.assertEqual(events[-1].error_code, code.lower())
+                    self.assertNotIn("private-sentinel", str(events))
+                    self.assertNotIn("test-only-key", str(events))
+                    self.assertNotIn("done", [ev.type for ev in events])
+                    self.assertEqual(runs.receipt(b.scope)["executionStatus"], "failed")
+
     async def test_official_codex_then_claude_edit_same_uncommitted_draft_via_loopback_gateway(self):
         from app import project_drafts as d, project_runs as runs
         from local_model_gateway import local_gateway

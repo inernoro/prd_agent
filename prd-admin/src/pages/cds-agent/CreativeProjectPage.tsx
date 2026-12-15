@@ -44,9 +44,11 @@ function Conversation({ id, userId }: { id: string; userId: string }) {
 }
 
 function Message({ message }: { message: InfraAgentMessageView }) {
-  const text = message.content.replace(/^【(?:Code 巡检模式|对话模式)】[^\n]*\n/, '').trim();
   const [more, setMore] = useState(false);
   const mine = message.role === 'user';
+  // 失败回复可能只有上游诊断。恢复说明统一使用会话错误码映射，不渲染原文。
+  if (!mine && message.status === 'failed') return <p className="text-sm text-token-secondary">此条回复已中断</p>;
+  const text = message.content.replace(/^【(?:Code 巡检模式|对话模式)】[^\n]*\n/, '').trim();
   const cutoff = mine ? 155 : 410;
   const summary = mine ? text.split('\n\n【已确认的作品参考】')[0] : text;
   const long = text.length > cutoff || summary !== text;
@@ -54,7 +56,7 @@ function Message({ message }: { message: InfraAgentMessageView }) {
   return <article className={'min-w-0 text-[14px] leading-6 [overflow-wrap:anywhere] ' + (mine ? 'ml-auto w-fit max-w-[94%] rounded-2xl rounded-br-sm bg-token-nested px-4 py-3' : 'pr-2')}>
     {mine ? <div className="whitespace-pre-wrap">{body}</div> : <MarkdownContent content={body} className="min-w-0 overflow-x-auto text-sm leading-6" />}
     {summary !== text && !more && <div className="mt-2 flex items-center gap-1 text-xs text-token-secondary"><Paperclip size={13} />已附作品参考</div>}
-    {message.status === 'failed' && <div className="mt-1 text-sm text-[var(--semantic-danger-text)]">{mine ? '消息未能送达' : '本轮没有完成'}</div>}
+    {message.status === 'failed' && <div className="mt-1 text-sm text-[var(--semantic-danger-text)]">消息未能送达</div>}
     {message.status === 'streaming' && <span className="text-xs text-token-secondary">正在回复</span>}
     {long && <Button size="sm" variant="ghost" className="mt-1" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起' : '展开全文'}</Button>}
   </article>;
@@ -70,9 +72,10 @@ interface WorkspaceProps {
   pending: boolean;
   posting: boolean;
   verified: boolean;
+  retryBlocked: boolean;
 }
 
-function Workspace({ session, chat, draft, actions, refresh, pending, posting, verified }: WorkspaceProps) {
+function Workspace({ session, chat, draft, actions, refresh, pending, posting, verified, retryBlocked }: WorkspaceProps) {
   const { isDesktop } = useBreakpoint();
   const [query, setQuery] = useSearchParams();
   const [projectMenu, setProjectMenu] = useState(false);
@@ -107,7 +110,8 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
   const showingChat = isDesktop ? !wide : talk;
   const showingWork = isDesktop || !talk;
   const locked = chat.busy || posting || chat.loading || !!draft?.recovering || pending;
-  const blocked = chat.needsRefresh || session.toolPolicy !== 'code-writable-confirm' || session.manualTakeoverEnabled;
+  const failed = session.status === 'failed' || draft?.executionStatus === 'failed';
+  const blocked = retryBlocked || chat.needsRefresh || session.toolPolicy !== 'code-writable-confirm' || session.manualTakeoverEnabled;
   const lastMessage = messages[messages.length - 1];
   const earlier = history ? 0 : Math.max(0, messages.map(m => m.role).lastIndexOf('user'));
   const visible = messages.slice(earlier);
@@ -163,7 +167,9 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
   const reload = () => { chat.refresh(); refresh(); };
   const feedback = <>
     {!!showProgress && <div role="status" className="flex items-center gap-2 text-xs text-token-secondary"><MapSpinner size={14} />{showProgress}</div>}
-    {chat.error && <div role="alert" className="text-sm">{chat.error} <Button size="sm" disabled={locked} onClick={reload}>刷新对话</Button></div>}
+    {chat.error && <div role="alert" className="text-sm">{chat.error}
+      {failed && !showingChat && !blocked && executor && <Button size="sm" disabled={locked} onClick={focusChat}>去对话</Button>}
+      <Button size="sm" disabled={locked} onClick={reload}>刷新对话</Button></div>}
   </>;
   // CDS 的预览浮条停在底部导航上方。只在注入浮条时给操作区留出触控空间。
   return <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden [body:has(#cds-v13-widget)_&]:pb-12 max-lg:[&_.map-btn]:min-h-11 max-lg:[&_.surface-segment]:min-h-11 px-2 pb-2 pt-1 text-token-primary lg:flex-row lg:gap-6 lg:px-5 lg:pb-5 lg:pt-3" data-project-desk="">
@@ -200,7 +206,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
             <Paperclip size={14} className="shrink-0" /><span className="truncate">{reference.name}</span></Button>
           <Button variant="ghost" size="sm" onClick={() => setReference(undefined)} disabled={locked} aria-label="移除引用"><X size={15} /></Button>
         </div>}
-        <textarea aria-label="修改要求" placeholder={reference ? '想用这份参考做什么？' : '想改哪里？'} ref={editor} rows={3}
+        <textarea aria-label="修改要求" placeholder={reference ? '想用这份参考做什么？' : failed ? '核对草稿后，想接着改哪里？' : '想改哪里？'} ref={editor} rows={3}
           className="block w-full resize-none bg-transparent p-1 text-base leading-6 outline-none lg:text-sm" value={input}
           readOnly={submitting.current} onChange={e => setInput(e.target.value)} onKeyDown={e => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void submit(); }
@@ -209,7 +215,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
           {executor ? <div className="min-w-0">
             <SegmentPills<ProjectExecutor> ariaLabel="本次由谁修改" options={executors.map(value => ({ value, label: names[value] }))}
               value={executor} onChange={setSelected} />
-          </div> : <span className="text-xs text-token-secondary">审批前不会提交</span>}
+          </div> : <span className="text-xs text-token-secondary">{retryBlocked ? '请先核对草稿和项目授权' : '审批前不会提交'}</span>}
           <Button size="sm" variant="primary" className="min-h-9" disabled={locked || blocked || !input.trim()} onClick={() => void submit()}>发送<ArrowUp size={15} /></Button>
         </div>
       </div>
@@ -240,7 +246,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
           </div>}
         <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-token-secondary">
           {page && <span className="flex min-w-0 flex-1 items-center gap-1" title={file.path}>
-            <Check size={14} />{!verified ? '上一版' : draft?.commit ? '已审阅' : '未提交'}<span className="hidden truncate md:inline"> · {file.path.split('/').pop()}</span>
+            <Check size={14} />{failed && !pending && !chat.busy ? '已保留' : !verified ? '上一版' : draft?.commit ? '已审阅' : '未提交'}<span className="hidden truncate md:inline"> · {file.path.split('/').pop()}</span>
           </span>}
           {actions}
           {page && <Button size="sm" disabled={posting || !verified} onClick={() => setScript(true)}><Clapperboard size={15} />做成视频</Button>}

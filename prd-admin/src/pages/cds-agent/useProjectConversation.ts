@@ -29,9 +29,31 @@ const unavailable = '无法打开这条对话，请检查账号或重新选择�
 const reconnect = '项目连接或授权已变更，请重新连接原项目后刷新。';
 const uncertain = '尚未确认消息是否送达，请先刷新原对话查看记录，避免重复发送。';
 
+const turnErrors = new Map([
+  ['project_upstream_unauthorized', '上游服务拒绝了当前线路的授权。请切换工具后发送，或联系管理员核对线路授权。'],
+  ['project_upstream_payment_required', '上游服务因账单或额度限制拒绝了请求。请联系管理员核对费用，或切换工具后再发送。'],
+  ['project_upstream_rate_limited', '上游服务限制了请求频率。请稍后重试，或切换工具后再发送。'],
+  ['project_upstream_unavailable', '上游服务暂时不可用。请切换工具或稍后重新发送。'],
+  ['project_upstream_request_rejected', '上游服务未接受本次请求。请核对工具是否支持这项操作，或切换工具后再发送。'],
+  ['project_upstream_output_budget_exceeded', '按本轮输出上限估算的费用超出了上游可用额度。请联系管理员核对输出上限和余额。'],
+  ['project_turn_not_authorized', '本轮修改未获授权。请核对项目连接，在原对话中重新发送。'],
+  ['gateway_runtime_grant_exhausted', '本轮授权次数已用完。请核对草稿后发送新要求，获取新一轮授权。'],
+  ['project_execution_failed', '项目修改中断。请核对草稿后再发送新的修改要求。'],
+  ['codex_turn_failed', '所选编程工具未完成本轮修改。请核对草稿，切换工具或稍后重新发送。'],
+  ['codex_workspace_unavailable', '工作区还没准备好。请稍后刷新，仍无法连接时请联系管理员。'],
+  ['codex_timeout', '本轮修改超时。请先核对草稿，再发送剩余的修改要求。'],
+]);
+
+function turnError(lastError: Session['lastError']) {
+  // 兼容已保存的「执行失败(code)：诊断」和独立错误码。诊断正文不参与展示。
+  const value = lastError?.trim() ?? '';
+  const code = value.match(/^[^()\n]*\(([a-z0-9_]+)\)(?=[:：]|$)/i)?.[1] ?? value;
+  return turnErrors.get(code.toLowerCase()) ?? '本轮修改未完成，原因尚未确认。请先检查对话和草稿，再发送新的修改要求。';
+}
+
 function turnState(item: Session) {
-  // 旧轮结束的状态与本轮标记可能同时到达，仍按本轮开始时间计算超时。
-  return resolveSessionRuntimeState(item.status === 'idle' && item.activeTurnStartedAt
+  // CDS 可能先报 failed，再写入错误码并清除活动消息。只跟进状态，不重发请求。
+  return resolveSessionRuntimeState((item.status === 'idle' || item.status === 'failed') && item.activeTurnStartedAt
     ? { ...item, status: 'running' } : item);
 }
 
@@ -111,9 +133,10 @@ export function useProjectConversation(id: string, userId: string): Conversation
 
         const runtime = turnState(item);
         const live = runtime.isLive;
-        const phase = item.status === 'creating' ? '正在连接工作区' : item.status === 'stopping' ? '正在停止' : '正在修改';
+        const phase = item.status === 'creating' ? '正在连接工作区' : item.status === 'stopping' ? '正在停止'
+          : item.status === 'failed' ? '正在核对本轮结果' : '正在修改';
         const error = notice || (live ? '' : blocked(item) ||
-          (item.status === 'failed' ? '上一轮没有完成，请检查对话后继续修改。' : ''));
+          (item.status === 'failed' ? turnError(item.lastError) : ''));
         update({ session, error, progress: live ? phase + ' · 已用 ' + runtime.elapsedSeconds + ' 秒' : '' });
         // 消息接口会同步远端记录。首次、接收、终态都读一次，运行中降低读取频率。
         if (immediate || !live || ++tick % 3 === 0) {
@@ -171,7 +194,7 @@ export function useProjectConversation(id: string, userId: string): Conversation
           const start = await startInfraAgentSession(id);
           const next = start.data?.item;
           if (!authorized()) return false;
-          if (!owns(next) || !sameProject(next, item) || !next.cdsSessionId || blocked(next, true)) {
+          if (!start.success || !owns(next) || !sameProject(next, item) || !next.cdsSessionId || blocked(next, true)) {
             error = '尚未连接到原工作区，消息未发送。请稍后刷新原对话。';
             return false;
           }

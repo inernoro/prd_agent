@@ -5,6 +5,16 @@
   min-width: min(100%, 160px);
 }
 
+/* 仅在 CDS 手机预览给浮条让出一行。缩短滚动视口，避免卡片菜单滑进浮条的避让区。 */
+body:has(> #cds-v13-widget) [data-tour-id='webpages-root']:has([data-tour-id='webpages-mobile-toolbar']) {
+  max-height: calc(100% - 48px);
+}
+
+/* 固定按钮独立于滚动区，保留 MobileFab 的底栏和安全区计算。 */
+body:has(> #cds-v13-widget) [data-tour-id='webpages-mobile-generate'] {
+  margin-bottom: 48px;
+}
+
 .web-hosting-toolbar-input {
   width: 100%;
   height: 34px;

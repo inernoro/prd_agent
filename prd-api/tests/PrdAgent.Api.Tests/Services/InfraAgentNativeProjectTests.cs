@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services.InfraAgentSessions;
 using Xunit;
 using Service = PrdAgent.Infrastructure.Services.InfraAgentSessions.InfraAgentSessionService;
@@ -8,6 +9,33 @@ namespace PrdAgent.Api.Tests.Services;
 
 public class InfraAgentNativeProjectTests
 {
+    [Fact]
+    public void ReadingAnInterruptedDraftNeverEnablesAnActiveOrUnpairedSession()
+    {
+        var s = new InfraAgentSession
+        {
+            Status = InfraAgentSessionStatuses.Failed, ClientApp = "map-cloud-app",
+            ConnectionId = "project-map", CdsSessionId = "cds-agent-test"
+        };
+        Assert.True(Service.CanReadFailedProject(s));
+        s.ActiveMessageId = "busy";
+        Assert.False(Service.CanReadFailedProject(s));
+        s.ActiveMessageId = null;
+        s.CleanupRequestedAt = DateTime.UtcNow;
+        Assert.False(Service.CanReadFailedProject(s));
+        s.CleanupRequestedAt = null;
+        s.ProjectRecovery = new();
+        Assert.False(Service.CanReadFailedProject(s));
+        s.ProjectRecovery = null;
+        s.ConnectionId = "shared";
+        Assert.False(Service.CanReadFailedProject(s));
+        Assert.False(Service.CanApproveExecution("failed"));
+        Assert.False(Service.CanApproveExecution("running"));
+        Assert.False(Service.CanApproveExecution("unexpected"));
+        Assert.True(Service.CanApproveExecution("completed"));
+        Assert.True(Service.CanApproveExecution(null)); // 旧工作卷没有原生执行记录
+    }
+
     [Fact]
     public void ExistingProjectChoosesOnlyItsOwnConfiguredTools()
     {

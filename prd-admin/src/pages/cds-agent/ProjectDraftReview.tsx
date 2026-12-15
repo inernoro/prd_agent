@@ -3,13 +3,15 @@ import { ProjectStudio } from './ProjectStudio';
 import { Button } from '@/components/design/Button';
 import { ResponsiveDialog as Dialog } from '@/components/ui/ResponsiveDialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
+import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import { recycleProject, reviewProjectDraft, type ProjectDraft, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
+import { canInspectFailedDraft } from './cloudProject';
 
 export function ProjectDraftReview({ session, onInsert, busy, children }: {
   session: InfraAgentSessionView;
   onInsert?: (text: string) => void;
   busy?: boolean;
-  children?: (state: { draft: ProjectDraft | null; actions: ReactNode; verified: boolean; pending: boolean; posting: boolean; refresh: () => void }) => ReactNode;
+  children?: (state: { draft: ProjectDraft | null; actions: ReactNode; verified: boolean; pending: boolean; posting: boolean; retryBlocked: boolean; refresh: () => void }) => ReactNode;
 }) {
   const [draft, setDraft] = useState<ProjectDraft | null>(null);
   const [examined, setExamined] = useState('');
@@ -21,15 +23,19 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   const submitting = useRef(false);
   const [posting, setPosting] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const ready = !busy && session.status === 'idle' && !!session.cdsSessionId && !session.activeTurnStartedAt;
-  const version = [session.id, session.updatedAt, refresh].join('/');
+  const failed = session.status === 'failed';
+  const inspectFailed = canInspectFailedDraft(session);
+  const ready = !busy && !!session.cdsSessionId && !session.activeTurnStartedAt && (session.status === 'idle' || inspectFailed);
+  // 重连成功与修改成功是两件事。新消息尚未完成时，不能批准失败轮留下的文件。
+  const readOnly = failed || draft?.executionStatus === 'failed' || draft?.executionStatus === 'running';
+  const version = [session.id, session.cdsSessionId, session.status, session.updatedAt, refresh].join('/');
   const pending = ready && loaded !== version;
   const open = !!examined && ready && !pending && examined === draft?.revision;
   useEffect(() => {
+    setExamined('');
+    setRecycling('');
     if (!ready) {
       setLoaded('');
-      setExamined('');
-      setRecycling('');
       setRecycleError('');
       setError('');
       return;
@@ -43,7 +49,9 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
         setError('');
       } else {
         setDraft(null);
-        setError(result.error?.message || '读取草稿失败，请刷新重试。');
+        setError(result.error?.code === 'project_draft_forbidden'
+          ? '项目授权已变更，请核对原项目连接后刷新。'
+          : toUserReadableErrorMessage(result.error, { fallbackMessage: '读取草稿失败', recoveryMessage: '请刷新重试。' }));
       }
     }).catch(() => { if (!ignore) { setDraft(null); setError('暂时无法读取草稿，请刷新重试。'); } })
       .finally(() => { if (!ignore) setLoaded(version); });
@@ -51,7 +59,7 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   }, [session.id, version, ready]);
 
   async function recycle() {
-    if (!ready || !draft || draft.revision !== recycling || pending || error || submitting.current || !draft.canRecycle) return;
+    if (readOnly || !ready || !draft || draft.revision !== recycling || pending || error || submitting.current || !draft.canRecycle) return;
     submitting.current = true;
     setPosting(true);
     setRecycleError('');
@@ -59,7 +67,7 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       const result = await recycleProject(session.id, draft.revision);
       const item = result.success && result.data?.item;
       if (!item || item.revision !== draft.revision || !item.current || !item.previous || item.previous === item.current) {
-        setRecycleError(result.error?.message || '尚未确认回收结果，请刷新后核对原草稿。');
+        setRecycleError(toUserReadableErrorMessage(result.error, { fallbackMessage: '尚未确认回收结果', recoveryMessage: '请刷新后核对原草稿。' }));
         return;
       }
       setRestored(item);
@@ -74,13 +82,13 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   }
 
   async function approve() {
-    if (!draft || !open || submitting.current || error || draft.commit || draft.recovering) return;
+    if (readOnly || !draft || !open || submitting.current || error || draft.commit || draft.recovering) return;
     submitting.current = true;
     setPosting(true);
     try {
       const result = await reviewProjectDraft(session.id, draft.revision);
       if (!result.success || !result.data?.item?.commit) {
-        setError(result.error?.message || '还未确认提交结果，请刷新草稿。');
+        setError(toUserReadableErrorMessage(result.error, { fallbackMessage: '还未确认提交结果', recoveryMessage: '请刷新草稿。' }));
         return;
       }
       setDraft({ ...result.data.item, files: draft.files });
@@ -93,10 +101,16 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
     }
   }
 
-  const studio = onInsert && session.status === 'idle' && !session.activeTurnStartedAt
+  const studio = onInsert && !readOnly && session.status === 'idle' && !session.activeTurnStartedAt
     ? <ProjectStudio session={session} draft={ready && !error ? draft : null} onInsert={onInsert} /> : null;
   function render(actions: ReactNode) {
-    return children ? children({ draft, actions, pending, verified: ready && !pending && !error && !!draft && !draft.recovering && !posting, posting, refresh: () => setRefresh(n => n + 1) }) : actions;
+    const retryBlocked = draft?.executionStatus === 'running' && ready
+      || failed && !!session.cdsSessionId && (!inspectFailed || !!error || (!!draft?.files.length && !draft.executors?.length));
+    return children ? children({
+      draft: failed && !inspectFailed ? null : draft, actions, pending, retryBlocked,
+      verified: ready && !readOnly && !pending && !error && !!draft && !draft.recovering && !posting,
+      posting, refresh: () => setRefresh(n => n + 1),
+    }) : actions;
   }
   if (!ready) return render(studio);
   if (pending) return render(<span role="status" className="inline-flex items-center gap-2 text-xs"><MapSpinner size={14} />正在核对草稿</span>);
@@ -113,14 +127,14 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
     {studio}
     {recycleError && <span className="w-full text-xs" role="alert">{recycleError}</span>}
     {draft.recovering && !recycleError && <span className="text-xs">正在等待原草稿恢复，已暂停修改与提交</span>}
-    {restored?.revision === draft.revision && !draft.recovering && <span role="status" title={restored.previous + ' → ' + restored.current}>
+    {!readOnly && restored?.revision === draft.revision && !draft.recovering && <span role="status" title={restored.previous + ' → ' + restored.current}>
       容器已更换，未提交的草稿一致
     </span>}
-    {draft.canRecycle && <Button variant="ghost" size="sm" disabled={posting} onClick={() => setRecycling(draft.revision)}>
+    {!readOnly && draft.canRecycle && <Button variant="ghost" size="sm" disabled={posting} onClick={() => setRecycling(draft.revision)}>
       {draft.recovering ? '核对恢复结果' : '回收容器'}
     </Button>}
-    {draft.recovering && !draft.canRecycle && reload}
-    <Dialog open={!!recycling && recycling === draft.revision} maxWidth={440} onOpenChange={value => { if (!value && !posting) setRecycling(''); }}
+    {draft.recovering && (readOnly || !draft.canRecycle) && reload}
+    <Dialog open={!readOnly && !!recycling && recycling === draft.revision} maxWidth={440} onOpenChange={value => { if (!value && !posting) setRecycling(''); }}
       title={draft.recovering ? '核对原草稿' : '回收项目专用容器？'}
       description={draft.recovering ? '只核对上一次的回收结果，不会再次回收。' : '未提交的改动会保留在项目工作卷上。新容器启动后，将在这条对话核对草稿。期间暂时无法修改或提交。'}
       content={<p role="status" className="flex items-center gap-2 text-sm text-token-secondary">
@@ -131,10 +145,12 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
         <Button variant="primary" disabled={posting} onClick={() => void recycle()}>{draft.recovering ? '确认核对' : '保留草稿并回收'}</Button>
       </div>} />
     {!draft.recovering && <Button size="sm" variant="secondary" disabled={posting} onClick={() => setExamined(draft.revision)}>查看改动 · {draft.files.length} 个文件</Button>}
-    {!children && <span className="text-xs text-token-secondary">草稿已保存，审批前不会提交</span>}
+    {readOnly && !draft.recovering && <span className="text-xs text-token-secondary">草稿只读，修改成功后可提交</span>}
+    {!readOnly && !children && <span className="text-xs text-token-secondary">草稿已保存，审批前不会提交</span>}
     <Dialog open={open} mobileHeight="full" maxWidth={860} onOpenChange={value => { if (!value && !posting) setExamined(''); }}
       title="核对本次改动"
-      description={`${session.connectionId.startsWith('project-') ? '用你的 GitHub 账号' : ''}提交到 ${draft.branch} 后将自动触发分支预览。继续修改会保留草稿。`}
+      description={readOnly ? '这是原工作区保留的改动。请回到对话继续修改，成功后再审批或回收容器。'
+        : `${session.connectionId.startsWith('project-') ? '用你的 GitHub 账号' : ''}提交到 ${draft.branch} 后将自动触发分支预览。继续修改会保留草稿。`}
       content={<div className="max-h-[52dvh] space-y-3 overflow-y-auto">
         <p className="text-xs text-token-secondary">基于 {draft.base.slice(0, 8)} · {draft.files.length} 个文件</p>
         {draft.files.map(file => <section key={file.path} className="min-w-0">
@@ -145,10 +161,10 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       </div>}
       actions={<div className="flex w-full flex-wrap items-center justify-end gap-2">
         {error && <p role="alert" className="w-full text-sm">{error}</p>}
-        <Button disabled={posting} onClick={() => setExamined('')}>继续修改</Button>
-        {error ? reload : <Button variant="primary" disabled={posting} onClick={() => void approve()}>
+        <Button disabled={posting} onClick={() => setExamined('')}>{readOnly ? '关闭' : '继续修改'}</Button>
+        {!readOnly && (error ? reload : <Button variant="primary" disabled={posting} onClick={() => void approve()}>
           {posting ? <><MapSpinner size={14} /> 正在提交</> : '批准并提交预览'}
-        </Button>}
+        </Button>)}
       </div>} />
   </>);
 }

@@ -3,6 +3,13 @@ import type { InfraConnectionPublicView } from '@/services/real/infraConnections
 
 export const CLOUD_APP = 'map-cloud-app';
 
+// 失败的专用对话只读原草稿。项目、分支和工作卷的实际授权仍由服务端核验。
+export function canInspectFailedDraft(session: InfraAgentSessionView) {
+  return session.status === 'failed' && session.clientApp === CLOUD_APP && session.connectionId.startsWith('project-')
+    && !!session.runtimeProfileId && !!session.cdsSessionId && session.toolPolicy === 'code-writable-confirm'
+    && !session.activeTurnStartedAt && !session.manualTakeoverEnabled && !session.isArchived;
+}
+
 export function idleProjectLabel(session: Pick<InfraAgentSessionView, 'clientApp' | 'cdsSessionId'> | null, status: string) {
   if (session?.clientApp !== CLOUD_APP || status !== 'idle') return null;
   return session.cdsSessionId ? '可继续修改' : '等待需求';
