@@ -20,6 +20,9 @@ public sealed record ReaderAnswer(string Answer, string Quote, bool Supported, s
                 supported.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
             var text = answer.GetString()!.Trim();
             var excerpt = quote.GetString()!.Trim();
+            // 明确判为缺证时，空答案表示无法作答。保留该判定，不把它误报为服务失败。
+            if (!supported.GetBoolean() && text.Length == 0 && excerpt.Length == 0)
+                return new("此版本没有足够的原文依据来回答这道题。", "", false, model, version);
             if (text.Length is 0 or > 1200 || excerpt.Length > 1000) return null;
             if (excerpt.Length > 0)
             {

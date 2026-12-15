@@ -31,6 +31,12 @@ public class ReaderCheckTests
         Assert.False(ReaderAnswer.Parse("""{"supported":false,"answer":"未说明标准","quote":""}""", input, "m", default)!.Supported);
         Assert.Null(ReaderAnswer.Parse("""{"supported":true,"answer":"有","quote":"查余额"}""", input, "m", default));
         Assert.Null(ReaderAnswer.Parse("""{"supported":true,"answer":"有","quote":""}""", input, "m", default));
+        var gap = ReaderAnswer.Parse("""{"supported":false,"answer":"","quote":""}""", input, "m", default)!;
+        Assert.False(gap.Supported);
+        Assert.Empty(gap.Quote);
+        Assert.Contains("没有足够", gap.Answer);
+        Assert.Null(ReaderAnswer.Parse("""{"supported":true,"answer":"","quote":""}""", input, "m", default));
+        Assert.Null(ReaderAnswer.Parse("""{"answer":"","quote":""}""", input, "m", default));
         Assert.Null(ReaderAnswer.Parse("出错", input, "m", default));
     }
 
