@@ -165,7 +165,8 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
     const revision = fact.kind === '提议' && retired.get(fact.topic);
     if (revision) {
       return { ...fact, trace: { retired: true, owner: '无', result: '原提议已' + revision.change!.type,
-        next: '旧方案无需再验。' + revision.lead,
+        next: '旧方案无需再验。' + revision.lead + (revision.milestone === fact.milestone || historical ? ''
+          : '。原目标「' + (source.version.goals?.find(goal => goal.id === fact.goal)?.goal || fact.goal) + '」仍按本版要求独立验收。'),
         items: historical ? items : items.map(({ id, rule }) => ({ id, rule, result: '仅作历史关联', slots: [] })),
         ...(historical && run && { historical, runId: run.id, commit: run.commit }) } };
     }

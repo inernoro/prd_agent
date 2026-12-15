@@ -88,10 +88,13 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
   if (invalid || run.verdict === 'failed') return plan('上轮未通过，待重新验收',
     failed ? '同条件重拍与原图证不一致，无法据此判定实现有偏差。请核对设计图重拍和真实页面实拍各自的结果。' : invalid ? '图证来源、构建或数据集不一致。' : '本轮存在未通过的验收项。',
     role, start, '设计', review);
-  if (pending && pending.proof?.round !== run.id) return plan('待实现交图', pending.start.lead, '实现', '核对本轮全部图证，提交截图编号', '设计', review);
   if (pending) {
+    // 交接按锁定目标推进。即便原提议已替换，标题也只指向仍需交接的目标。
+    const goal = version.goals?.find(row => row.id === pending.start.goal);
+    const reason = '待交接目标 · ' + (goal?.goal || pending.start.goal);
+    if (pending.proof?.round !== run.id) return plan('待实现交图', reason, '实现', '核对本轮全部图证，提交截图编号', '设计', review);
     const misses = pending.assessment?.misses;
-    return plan(recordStage(pending, run), misses?.length ? '首次读者未能说明' + misses.join('、') : pending.start.lead,
+    return plan(recordStage(pending, run), misses?.length ? '首次读者未能说明' + misses.join('、') : reason,
       !pending.review || misses?.length ? '设计' : pending.reading ? '审查' : '首次读者',
       !pending.review ? review : misses?.length ? '修订后另开一轮' : pending.reading ? '核对原话和路径' : '复述进度并找回依据',
       misses?.length ? '新读者' : '负责人', misses?.length ? '重新验证接手' : '核对各项结论后签收');

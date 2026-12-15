@@ -26,7 +26,7 @@ export type RecordTopic = {
 };
 
 export function recordStage(topic: RecordTopic, run?: DesignRun) {
-  if (!topic.proof || topic.proof.round !== run?.id) return '待实现交图';
+  if (!topic.proof || topic.proof.round !== run?.id) return topic.start.trace?.retired ? topic.start.trace.result : '待实现交图';
   if (!topic.review) return '待独立复验';
   if (!topic.review.matched) return '需重新取证';
   if (!topic.assessment) return topic.reading ? '待审查初读记录' : '复验一致，待盲读';

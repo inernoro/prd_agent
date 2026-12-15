@@ -372,6 +372,18 @@ describe('设计记录的身份、因果与验收', () => {
     save({ run: { ...run, version: 2 } });
     expect((await read('first'))[0].stage).toBe('待实现交图');
   });
+  it('跨目标替换仅撤下旧方案，锁定目标仍由 CDS 控制验收', async () => {
+    const initial = { ...version, goals: ['G', 'G2'].map(id => ({ ...version.goals![0], id })) };
+    const { post, read, service } = setup(initial);
+    await post(design, '提议', 'old', { itemIds: ['A'] });
+    await post(design, '提议', 'move', { goal: 'G2', topic: 'second', parents: ['first'],
+      milestone: milestones(initial)[1].milestone, change: { from: 'first', reason: '改用新入口', type: '替换' } });
+    const [old] = await read('first');
+    expect(old.stage).toBe('原提议已替换');
+    expect(old.start.trace?.next).toContain('原目标「独立接手」仍按本版要求独立验收');
+    await expect(service.command(project, reader, { type: 'acceptance.sign', requestId: 'lock', designId: id, runId: 'run' }))
+      .rejects.toThrow(/里程碑/);
+  });
   it('锁定里程碑后跳过举证、换轮和同目标另起话题均不能绕过签收', async () => {
     const { post, service, save, run } = setup();
     await post(design, '提议', 'one');
