@@ -350,12 +350,12 @@ describe('自更新重启的结构（源码守卫）', () => {
 
   it('中断终态保存及pipe许可后才排退出，仍用原期限与开闸兜底', () => {
     const interruptAt = launch.indexOf('interruptAll('), flushAt = launch.indexOf('stateService.flush()');
-    const permitAt = launch.indexOf('await permit.release()'), exitAt = launch.indexOf('process.exit(0)');
+    const permitAt = launch.indexOf('await permit.release()'), exitAt = launch.indexOf('process.exit(plannedMasterExitCode(input.source))');
     expect(interruptAt).toBeGreaterThan(-1);
     expect(flushAt).toBeGreaterThan(interruptAt);
     expect(permitAt).toBeGreaterThan(flushAt);
     expect(exitAt).toBeGreaterThan(permitAt);
-    expect(launch).toContain('setTimeout(() => process.exit(0), Math.max(0, deadline - Date.now()))');
+    expect(launch).toContain('setTimeout(() => process.exit(plannedMasterExitCode(input.source)), Math.max(0, deadline - Date.now()))');
     expect(launch).toContain('}, RESTART_GATE_RELEASE_MS).unref?.()');
   });
 

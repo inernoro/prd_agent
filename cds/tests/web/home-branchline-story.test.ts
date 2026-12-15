@@ -19,6 +19,11 @@ const loop = fs.readFileSync(path.join(WEB, 'components/effects/branchlineLoop.t
 const css = fs.readFileSync(path.join(WEB, 'pages/HomePage.css'), 'utf-8');
 
 describe('首页 Branchline 叙事区', () => {
+  it('未登录时让服务端处理主备跳转，不在备用站直接渲染本地密码表单', () => {
+    expect(home).toContain("window.location.assign('/login?redirect=/project-list')");
+    expect(home).toContain('<a href="/login">Log in</a>');
+    expect(home).not.toContain("navigate('/login");
+  });
   it('HomePage 挂了叙事区，五章齐全，顶栏锚点仍有落点', () => {
     // Codex 2026-09-20 P2：three + postprocessing 不进首页主链路，滚到叙事区才下载
     expect(home, '场景必须 lazy 动态引入').toMatch(/lazy\(\(\) => import\('@\/components\/effects\/BranchlineScene'\)\)/);

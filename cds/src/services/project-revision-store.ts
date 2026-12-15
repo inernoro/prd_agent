@@ -63,8 +63,13 @@ export class FileProjectRevisionStore<T extends ProjectRevision> implements Proj
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
         throw error;
       }
-      const parent = await open(directory, 'r');
-      try { await parent.sync(); } finally { await parent.close(); }
+      try {
+        const parent = await open(directory, 'r');
+        try { await parent.sync(); } finally { await parent.close(); }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'EPERM' && code !== 'EISDIR' && code !== 'EINVAL') throw error;
+      }
       return true;
     } finally {
       await unlink(temporary).catch(() => undefined);

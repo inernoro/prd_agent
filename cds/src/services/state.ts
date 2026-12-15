@@ -1,3 +1,5 @@
+import { normalizeDeployModeImages } from './deploy-mode-image.js';
+import { isNoRestartUpdateMode } from './self-restart-wait.js';
 import type {StorageBinding} from '../types.js';
 import type { ProjectAgentKeyPermissions } from '../shared/project-agent-key.js';
 import {profileStorageTargetKey,profileStorageBranchIdentity,profileStorageDeclarationDigest,type ProfileStorageTarget,type ProfileStorageBinding} from "./profile-storage-provision.js";
@@ -16,6 +18,7 @@ import { customProbeTargetId } from './uptime-custom-monitor.js';
 import type {
   DbLedgerEntry,
   CdsState,
+  SelfUpdateRecord,
   BranchEntry,
   BranchTombstone,
   BuildProfile,
@@ -80,6 +83,7 @@ import { sanitizeProfileOverride, resolveEffectiveProfile } from './container.js
 import { normalizeCacheHostPath, resolveCacheBase } from './cache-paths.js';
 import { createReportObjectStore, type ReportObjectStore } from './report-object-store.js';
 import { retireGeneratedCatalogCaches, mergeRetiredCatalogCaches } from './cache-catalog.js';
+import { isLegacySelfCache } from './legacy-self-cache.js';
 import { resolveDockerBridgeHost, resolveInfraPublishHosts } from './infra-publish.js';
 import { getGithubAppWhitelistSettings, normalizeGitHubOwnerList } from './github-app-whitelist.js';
 import { isGenericPreviewProjectSlug, repoNameFromGitRef, projectHistoricalSlugs, projectReservedIdentifiers } from './preview-slug.js';
@@ -251,6 +255,7 @@ function isAgentRuntimeBuildProfile(profile: Partial<BuildProfile>): boolean {
     profile.id,
     profile.name,
     profile.dockerImage,
+    ...Object.values(profile.deployModes ?? {}).map(mode => mode?.dockerImage),
     profile.workDir,
     profile.containerWorkDir,
     profile.command,
@@ -370,6 +375,35 @@ export interface ProjectRemovalSummary {
   projectGrants: string[];
   dbLedgerEntries: string[];
   uptimeMonitors: string[];
+}
+
+const SELF_UPDATE_READY_WINDOW_MS = 5 * 60_000;
+
+function validElapsed(ms: number | undefined): ms is number {
+  return typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0;
+}
+
+function noRestart(record: SelfUpdateRecord): boolean {
+  return isNoRestartUpdateMode(record.updateMode) || ('noOp' in record && record.noOp === true);
+}
+
+/** 上线时间的读口径。旧记录的 totalElapsedMs 从 ts 起算，v2 已含 ts 之前的前段。 */
+export function selfUpdateCompletionAt(record?: SelfUpdateRecord): string | undefined {
+  if (!record || record.status !== 'success') return;
+  const ts = Date.parse(record.ts);
+  if (!Number.isFinite(ts)) return;
+  if (noRestart(record)) return record.ts;
+  if (record.timingVersion === 2) {
+    if (record.readyAt && validElapsed(record.handoffMs) && ts + record.handoffMs === Date.parse(record.readyAt)
+      && validElapsed(record.durationMs) && Date.parse(record.startedAt ?? '') + record.durationMs === ts
+      && record.durationMs + record.handoffMs === record.totalElapsedMs) {
+      return record.readyAt;
+    }
+    return;
+  }
+  if (record.timingVersion !== undefined || !validElapsed(record.totalElapsedMs)) return;
+  const completed = new Date(ts + record.totalElapsedMs);
+  return Number.isFinite(completed.getTime()) ? completed.toISOString() : undefined;
 }
 
 export class StateService {
@@ -538,7 +572,7 @@ export class StateService {
       if (!this.state.scheduledJobs) this.state.scheduledJobs = [];
       if (!this.state.scheduledJobRuns) this.state.scheduledJobRuns = [];
       if (!this.state.projects) this.state.projects = [];
-      // Migrate: backfill cacheMounts for existing build profiles
+      // Retire proven historical compiler-cache declarations without touching physical storage.
       this.migrateCacheMounts();
       // Migrate: ensure deployModes field exists on profiles (no-op if already present)
       this.migrateDeployModes();
@@ -675,9 +709,27 @@ export class StateService {
    * Do not regenerate host bindings or move/delete the original cache bytes. */
   private migrateCacheMounts(): void {
     let changed = false;
+    if (!this.state.buildProfiles.some(p => p.cacheMounts?.length)) return;
+    const cacheBase = this.getCacheBase();
+    // Old controllers fell back to the repo when /data was read-only. The
+    // current cache base may have changed since then. Never match by suffix.
+    const roots = [cacheBase];
+    if (this.repoRoot) roots.push(path.resolve(this.repoRoot, '.cds-cache', this.projectSlug));
     for (const profile of this.state.buildProfiles) {
-      const result = retireGeneratedCatalogCaches(profile.dockerImage, this.getCacheBase(), profile.cacheMounts || []);
+      if (!profile.cacheMounts?.length) continue;
+      const result = isLegacySelfCache(profile, this.getProject(profile.projectId), roots)
+        ? { kept: [], retired: profile.cacheMounts }
+        : retireGeneratedCatalogCaches(profile.dockerImage, cacheBase, profile.cacheMounts);
       if (!result.retired.length) continue;
+      // A private volume can be pending even before any branch has a runtime.
+      // Its original declaration digest must survive a restart unchanged.
+      const owns = (target: { projectId: string; serviceId: string }) =>
+        target.projectId === profile.projectId && target.serviceId === profile.id;
+      if (profile.cacheMounts.some(m => m.storage !== undefined)
+        || Object.values(this.state.storageBirths || {}).some(row => owns(row.binding))
+        || [...this.profileStorageDrafts.values()].some(row => owns(row.target))
+        || Object.values(this.state.profileStorageBindings || {}).some(row => owns(row.target))
+        || Object.values(this.state.profileStoragePublications || {}).some(row => owns(row.binding.target))) continue;
       profile.cacheMounts = result.kept;
       profile.retiredCatalogCacheMounts = mergeRetiredCatalogCaches(profile.retiredCatalogCacheMounts || [], result.retired);
       changed = true;
@@ -1376,7 +1428,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const idx = this.state.scheduledJobs.findIndex((item) => item.id === job.id);
     if (idx >= 0) this.state.scheduledJobs[idx] = job;
     else this.state.scheduledJobs.push(job);
-    this.save();
+    this.save(HINT_GLOBAL);
     return job;
   }
 
@@ -1385,7 +1437,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const before = this.state.scheduledJobs.length;
     this.state.scheduledJobs = this.state.scheduledJobs.filter((job) => job.id !== id);
     if (before === this.state.scheduledJobs.length) return false;
-    this.save();
+    this.save(HINT_GLOBAL);
     return true;
   }
 
@@ -1605,6 +1657,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   assertBuildProfileBatchStorageAllowed(incoming: readonly BuildProfile[]): void {
     let rows = [...this.state.buildProfiles];
     for (const input of incoming) {
+      normalizeDeployModeImages(input.deployModes);
       const index = rows.findIndex(p=>p.id===input.id);
       const candidate = index >= 0 ? {...rows[index],...input} : {...input,
         projectId:input.projectId || this.resolveOrphanFallbackProject()?.id || 'default'};
@@ -2028,6 +2081,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
     // PR_B.1: 兜底到 legacy project 的真实 id（不是硬编码 'default'）。
     if (!profile.projectId) profile.projectId = this.resolveOrphanFallbackProject()?.id ?? 'default';
+    if (profile.deployModes) profile.deployModes = normalizeDeployModeImages(profile.deployModes);
     this.assertBuildProfileRuntimeBoundary(profile);
     this.assertProfileStorageDeclarationsPreserved(undefined,[...this.state.buildProfiles,profile]);
     this.state.buildProfiles.push(profile);
@@ -2036,6 +2090,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   updateBuildProfile(id: string, updates: Partial<BuildProfile>): void {
     const idx = this.state.buildProfiles.findIndex(p => p.id === id);
     if (idx === -1) throw new Error(`构建配置 "${id}" 不存在`);
+    if (updates.deployModes) updates = { ...updates, deployModes: normalizeDeployModeImages(updates.deployModes) };
     this.assertBuildProfileRuntimeBoundary({ ...this.state.buildProfiles[idx], ...updates });
     this.assertProfileStorageDeclarationsPreserved(undefined,this.state.buildProfiles.map((p,i)=>i===idx?{...p,...updates}:p));
     Object.assign(this.state.buildProfiles[idx], updates);
@@ -2256,7 +2311,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const logs = entry.logs || '';
     const archived: ContainerLogArchiveEntry = {
       ...entry,
-      id: `${branchId}:${capturedAt}:${this.state.containerLogArchives[branchId].length + 1}`,
+      // 并发采集可在同一毫秒完成，归档窗口满后长度也不变。旧存储还会截断长键。
+      id: crypto.randomUUID(),
       branchId,
       capturedAt,
       sha256: crypto.createHash('sha256').update(logs).digest('hex'),
@@ -2524,7 +2580,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       project.identityHistory = [identityRecord(project, project.mirror ? 'baseline' : 'created', context)];
     }
     this.state.projects.push(project);
-    this.save();
+    this.save([{ kind: 'projects', id: project.id }]);
   }
 
   // ── 容器清理墓碑（项目删除异步清理的持久化意图，见 types.ts 注释）──
@@ -2899,6 +2955,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         | 'composeVersion'
         | 'composeSource'
         | 'openDesignWorkspaceVersions'
+        | 'productionHostedSso'
         | 'hostedSso'
       >
     >,
@@ -2920,7 +2977,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       next.identityHistory = [...history, identityRecord(next, 'changed', context, projectIdentitySnapshot(current))];
     }
     this.state.projects[idx] = next;
-    this.save();
+    this.save([{ kind: 'projects', id }]);
   }
 
   /** 恢复未确认保存的字段；后续身份版本和独立并发修改不被回退。 */
@@ -3677,7 +3734,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       throw new Error(`CdsConnection id '${connection.id}' already exists`);
     }
     this.state.cdsConnections[connection.id] = connection;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -3705,14 +3762,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       connections[previous.id] = { ...previous, status: 'revoked', longTokenHash: undefined };
     }
     connections[id] = active;
-    this.save();
+    this.save(HINT_GLOBAL);
     return active;
   }
 
   removeCdsConnection(id: string): boolean {
     if (!this.state.cdsConnections || !this.state.cdsConnections[id]) return false;
     delete this.state.cdsConnections[id];
-    this.save();
+    this.save(HINT_GLOBAL);
     return true;
   }
 
@@ -3735,7 +3792,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       delete this.state.cdsConnections[id];
       removed.push(id);
     }
-    if (removed.length > 0) this.save();
+    if (removed.length > 0) this.save(HINT_GLOBAL);
     return removed;
   }
 
@@ -4031,7 +4088,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
    * Returns null on any failure (malformed prefix, no
    * matching hash, key revoked).
    */
-  findAgentKeyForAuth(plaintextKey: string): ({ projectId: string; keyId: string } & ProjectAgentKeyPermissions) | null {
+  findAgentKeyForAuth(plaintextKey: string): ({ projectId: string; keyId: string; memberPrincipalId?: string } & ProjectAgentKeyPermissions) | null {
     if (!plaintextKey || !plaintextKey.startsWith('cdsp_')) return null;
     // Strict shape: cdsp_<slugHead>_<suffix>
     const parts = plaintextKey.split('_');
@@ -4048,7 +4105,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
           const entryBuf = Buffer.from(entry.hash, 'hex');
           if (entryBuf.length !== hashBuf.length) continue;
           if (crypto.timingSafeEqual(entryBuf, hashBuf)) {
+            const source = entry.issuedByCredentialId
+              && this.getUserCredentials().find(credential => credential.id === entry.issuedByCredentialId);
             return { projectId: project.id, keyId: entry.id,
+              ...(source && source.memberScoped ? { memberPrincipalId: source.principalId } : {}),
               ...(entry.projectAccess ? { projectAccess: entry.projectAccess } : {}),
               ...(entry.planningAccess ? { planningAccess: entry.planningAccess } : {}),
               ...(entry.designAccess ? { designAccess: entry.designAccess } : {}) };
@@ -4089,8 +4149,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   addIdentityConnection(item: IdentityConnection): void {
     const now = Date.now();
-    this.state.identityConnections = (this.state.identityConnections || []).filter(r => Date.parse(r.expiresAt) > now);
-    this.state.identityConnections.push(item);
+    const rows = this.state.identityConnections || [];
+    const current = rows.filter(r => Date.parse(r.expiresAt) > now);
+    const history = rows.filter(r => Date.parse(r.expiresAt) <= now).slice(-50).map(r => ({
+      ...r, envelope: undefined, confirmationCodeHash: undefined, loopback: undefined,
+      selfService: Boolean(r.selfService || r.loopback || r.expectedAccountId),
+    }));
+    this.state.identityConnections = [...history, ...current, item];
     this.save();
   }
 
@@ -5301,29 +5366,48 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
    */
   static readonly SELF_UPDATE_HISTORY_MAX = 20;
 
-  /**
-   * 2026-05-07 timing 审视 (report.cds.self-update-timing-audit):
-   * 新进程 server.listen 后调,盖戳 daemon 完整 ready 的时刻。
-   * recordSelfUpdate 在 daemon 重启后第一次跑(no-op 短路或新一次 update)时,
-   * 会用此时间戳回填上一条 success record 的 totalElapsedMs。
-   */
+  private observedDaemonReady = false;
+  private incomingUpdate?: { record: SelfUpdateRecord; readyAt: string; expectedSha: string; handoffMs: number };
+
+  /** 只认下一代主控的首次监听。先消费交接标记，避免 HEAD 不可读或回滚后被后续启动补认。 */
   recordDaemonReady(): void {
-    const now = new Date().toISOString();
-    this.state.daemonReadyAt = now;
-    // 顺手回填上一条 success entry 的 totalElapsedMs(如果它没填过)
-    // 这条是关键:真实"用户感受到的等待"= daemonReady - update.ts
-    const list = this.state.selfUpdateHistory || [];
-    if (list.length > 0) {
-      const last = list[list.length - 1];
-      if (last && last.status === 'success' && !last.totalElapsedMs) {
-        const updateMs = Date.parse(last.ts);
-        const readyMs = Date.parse(now);
-        if (Number.isFinite(updateMs) && Number.isFinite(readyMs) && readyMs > updateMs) {
-          last.totalElapsedMs = readyMs - updateMs;
-          try { this.save(); } catch { /* 失败不致命 */ }
-        }
-      }
-    }
+    if (this.observedDaemonReady) return;
+    this.observedDaemonReady = true;
+    const previous = this.state.daemonReadyAt;
+    const readyAt = new Date().toISOString();
+    this.state.daemonReadyAt = readyAt;
+    const record = this.state.selfUpdateHistory?.at(-1);
+    if (record?.timingVersion !== 2 || record.pendingReady !== true) return;
+    delete record.pendingReady;
+    this.save([...HINT_GLOBAL, ...HINT_SELF_UPDATE_HISTORY]);
+    const ts = Date.parse(record.ts);
+    const started = (globalThis as { __CDS_PROCESS_STARTED_AT?: string }).__CDS_PROCESS_STARTED_AT;
+    const pidMs = Date.parse(started ?? '');
+    const readyMs = Date.parse(readyAt);
+    if (record.status !== 'success' || noRestart(record) || record.readyAt !== undefined
+      || record.handoffMs !== undefined || record.totalElapsedMs !== undefined
+      || !validElapsed(record.durationMs) || Date.parse(record.startedAt ?? '') + record.durationMs !== ts
+      || !(pidMs > ts && pidMs <= readyMs && readyMs - ts <= SELF_UPDATE_READY_WINDOW_MS)
+      || (previous !== undefined && !(Date.parse(previous) < ts))
+      || typeof record.toSha !== 'string' || !/^[a-f\d]{7,40}$/i.test(record.toSha)) return;
+    this.incomingUpdate = { record, readyAt, expectedSha: record.toSha, handoffMs: readyMs - ts };
+  }
+
+  /** 复用启动阶段异步 HEAD 对账，等 git 时发生的其他更新不能串到这次交接。 */
+  confirmSelfUpdateReady(actualHeadSha: string): void {
+    const pending = this.incomingUpdate;
+    this.incomingUpdate = undefined;
+    if (!pending) return;
+    const { record, readyAt, expectedSha, handoffMs } = pending;
+    if (this.state.selfUpdateHistory?.at(-1) !== record || this.state.daemonReadyAt !== readyAt
+      || record.toSha !== expectedSha || record.status !== 'success' || record.totalElapsedMs !== undefined
+      || Date.parse(record.ts) + handoffMs !== Date.parse(readyAt)
+      || !validElapsed(record.durationMs) || Date.parse(record.startedAt ?? '') + record.durationMs !== Date.parse(record.ts)
+      || !/^[a-f\d]{40}$/i.test(actualHeadSha) || !actualHeadSha.toLowerCase().startsWith(expectedSha.toLowerCase())) return;
+    record.readyAt = readyAt;
+    record.handoffMs = handoffMs;
+    record.totalElapsedMs = record.durationMs + handoffMs;
+    this.save(HINT_SELF_UPDATE_HISTORY);
   }
 
   /** Agent 请求历史（观测台持久层）：ring buffer 500 条，会话终态时落一条摘要 */
@@ -5388,7 +5472,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return Object.values(this.state.agentSessionReservations || {});
   }
 
-  recordSelfUpdate(record: import('../types.js').SelfUpdateRecord): void {
+  recordSelfUpdate(record: SelfUpdateRecord): void {
+    this.appendSelfUpdate(record, false);
+  }
+
+  private appendSelfUpdate(record: SelfUpdateRecord, provisional: boolean): void {
     // 2026-05-07 用户反馈"以前的更新日志去哪了":在写历史前,把当前 active 的
     // logTail 转储到 record.steps,历史抽屉就能展开看完整步骤序列。
     // 调用方传了自己的 steps 时不覆盖(留兜底);否则从 active 抓。
@@ -5401,7 +5489,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
     const context = getAgentOperationContext();
     const list = this.state.selfUpdateHistory || [];
-    list.push({
+    const entry: SelfUpdateRecord = {
       ...record,
       // active-update.json belongs to the original operation and survives the
       // daemon restart. Prefer it over any unrelated request context that may
@@ -5410,7 +5498,22 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       operationId: record.operationId ?? active?.operationId ?? context?.operationId,
       agentIdentity: record.agentIdentity ?? active?.agentIdentity ?? context?.identity,
       steps: stepsForRecord,
-    });
+      timingVersion: 2,
+    };
+    // 只信任这次调用的前段时长，不从可能属于其他请求的 active 或历史记录借时间。
+    delete entry.startedAt;
+    delete entry.pendingReady;
+    delete entry.readyAt;
+    delete entry.handoffMs;
+    delete entry.totalElapsedMs;
+    const ts = Date.parse(entry.ts);
+    if (!validElapsed(entry.durationMs)) delete entry.durationMs;
+    else if (Number.isFinite(ts) && entry.durationMs <= ts) {
+      entry.startedAt = new Date(ts - entry.durationMs).toISOString();
+      if (entry.status !== 'success' || noRestart(entry)) entry.totalElapsedMs = entry.durationMs;
+      else if (provisional && entry.updateMode) entry.pendingReady = true;
+    }
+    list.push(entry);
     while (list.length > StateService.SELF_UPDATE_HISTORY_MAX) list.shift();
     this.state.selfUpdateHistory = list;
     // 只保存更新历史。重启前的 flush 仍等它真实落盘，Mongo split 无需为一条记录重做全量快照。
@@ -5426,10 +5529,10 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   }
 
   /** 仅撤回本次未交接成功；历史环已满时也恢复被临时挤出的原记录。 */
-  recordProvisionalSelfUpdateSuccess(record: import('../types.js').SelfUpdateRecord): () => void {
+  recordProvisionalSelfUpdateSuccess(record: SelfUpdateRecord): () => void {
     if (record.status !== 'success') throw new Error('CDS 临时成功记录状态无效。');
     const originals = [...(this.state.selfUpdateHistory || [])];
-    this.recordSelfUpdate(record);
+    this.appendSelfUpdate(record, true);
     const pending = this.state.selfUpdateHistory?.at(-1);
     let undone = false;
     return () => {

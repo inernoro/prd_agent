@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Bot } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 
-import { SkillDownloadDialog, type AgentProjectOption } from '@/components/SkillDownloadDialog';
+import type { AgentProjectOption } from '@/components/SkillDownloadDialog';
 import {
   OPEN_AGENT_ACCESS_EVENT,
   resolveAgentPageContext,
   type AgentPageContextId,
 } from '@/lib/agent-onboarding';
 import { ApiError, apiRequest, isChildPreviewCdsInstance } from '@/lib/api';
+
+const SkillDownloadDialog = lazy(() => import('@/components/SkillDownloadDialog')
+  .then(({ SkillDownloadDialog }) => ({ default: SkillDownloadDialog })));
 
 type AgentProjectsResponse = {
   projects?: Array<{
@@ -39,7 +42,9 @@ const STANDALONE_PATHS = new Set(['/', '/login', '/auth/sso', '/preview-preparin
  */
 export function GlobalAgentAccess(): JSX.Element {
   const routerLocation = useLocation();
-  const [open, setOpen] = useState(false);
+  // 首次打开才下载；关闭后保留面板内的选择和焦点恢复逻辑。
+  const [dialog, setDialog] = useState<'idle' | 'open' | 'closed'>('idle');
+  const open = dialog === 'open';
   const [requestedContextId, setRequestedContextId] = useState<AgentPageContextId | undefined>(undefined);
   const [projects, setProjects] = useState<AgentProjectOption[] | null>(null);
   const [projectsError, setProjectsError] = useState('');
@@ -58,7 +63,7 @@ export function GlobalAgentAccess(): JSX.Element {
     const openAgentAccess = (event: Event): void => {
       const detail = (event as CustomEvent<{ contextId?: AgentPageContextId }>).detail;
       setRequestedContextId(detail?.contextId);
-      setOpen(true);
+      setDialog('open');
     };
     window.addEventListener(OPEN_AGENT_ACCESS_EVENT, openAgentAccess);
     return () => window.removeEventListener(OPEN_AGENT_ACCESS_EVENT, openAgentAccess);
@@ -97,11 +102,11 @@ export function GlobalAgentAccess(): JSX.Element {
 
   useEffect(() => {
     setRequestedContextId(undefined);
-    setOpen(false);
+    setDialog(current => current === 'idle' ? current : 'closed');
   }, [routerLocation.pathname, routerLocation.search, routerLocation.hash]);
 
   const handleOpenChange = (nextOpen: boolean): void => {
-    setOpen(nextOpen);
+    setDialog(nextOpen ? 'open' : 'closed');
     if (!nextOpen) setRequestedContextId(undefined);
   };
 
@@ -113,7 +118,7 @@ export function GlobalAgentAccess(): JSX.Element {
           className="cds-agent-access-floating"
           onClick={() => {
             setRequestedContextId(context.id);
-            setOpen(true);
+            setDialog('open');
           }}
           data-agent-action="connect"
           data-agent-context={context.id}
@@ -125,15 +130,19 @@ export function GlobalAgentAccess(): JSX.Element {
           <span>接入 Agent</span>
         </button>
       ) : null}
-      <SkillDownloadDialog
-        open={open}
-        onOpenChange={handleOpenChange}
-        projects={projects || []}
-        projectsLoading={projects === null}
-        projectsError={projectsError}
-        onReloadProjects={() => setProjectsRequest((value) => value + 1)}
-        context={context}
-      />
+      {dialog !== 'idle' && (
+        <Suspense fallback={open ? <span role="status" className="sr-only">正在打开 Agent 接入</span> : null}>
+          <SkillDownloadDialog
+            open={open}
+            onOpenChange={handleOpenChange}
+            projects={projects || []}
+            projectsLoading={projects === null}
+            projectsError={projectsError}
+            onReloadProjects={() => setProjectsRequest((value) => value + 1)}
+            context={context}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

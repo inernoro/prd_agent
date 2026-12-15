@@ -1,24 +1,40 @@
 import { readdir, readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { execFile } from 'node:child_process';
+
+const PROC_BATCH = 32;
 
 /** 只读取 PID/进程组/状态，不读取命令、环境或共享容器。 */
 async function runnableMembers(group: number, exclude?: number): Promise<number[]> {
   if (process.platform === 'linux') {
+    // 整组退出后由内核确认组已不存在，不必为每个并行关停的槽位重扫一次 /proc。
+    // 信号 0 不发送信号。存活、权限不足、僵尸或结果不明时仍逐个核对。
+    if (exclude === undefined) {
+      try { process.kill(-group, 0); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return [];
+      }
+    }
     const entries = (await readdir('/proc')).filter(name => /^\d+$/.test(name));
     const found: number[] = [];
-    // 有界并发读 /proc，避免清理本身制造一个新的文件读取风暴。
-    for (let index = 0; index < entries.length; index += 32) {
-      await Promise.all(entries.slice(index, index + 32).map(async name => {
-        const pid = Number(name);
-        if (pid === exclude) return;
-        try {
-          const stat = await readFile(`/proc/${name}/stat`, 'utf8');
-          const fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
-          if (Number(fields[2]) === group && fields[0] !== 'Z') found.push(pid);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && (error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-        }
-      }));
+    // 仅私有执行进程清理本组时，分片直读内核的小 stat，避免每条命令排入数千次
+    // 线程池工作。控制面与监督进程回收其他组时仍用有界异步读取。
+    const ownActor = exclude === process.pid;
+    const inspect = async (name: string) => {
+      const pid = Number(name);
+      if (pid === exclude) return;
+      try {
+        const path = `/proc/${name}/stat`;
+        const stat = ownActor ? readFileSync(path, 'utf8') : await readFile(path, 'utf8');
+        const fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/, 3);
+        if (Number(fields[2]) === group && fields[0] !== 'Z') found.push(pid);
+      } catch (error) {
+        if (!['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code || '')) throw error;
+      }
+    };
+    for (let index = 0; index < entries.length; index += PROC_BATCH) {
+      if (ownActor && index) await yieldToIO();
+      await Promise.all(entries.slice(index, index + PROC_BATCH).map(inspect));
     }
     return found;
   }
@@ -64,15 +80,19 @@ export async function findObservationOwners(owner: string): Promise<Array<{ pid:
   if (!/^cds-observation-[a-f0-9]{32}$/.test(owner)) throw new Error('Invalid observation process owner');
   if (process.platform === 'linux') {
     const found: Array<{ pid: number; group: number }> = [];
-    for (const name of (await readdir('/proc')).filter(name => /^\d+$/.test(name))) {
+    const entries = (await readdir('/proc')).filter(name => /^\d+$/.test(name));
+    const inspect = async (name: string) => {
       try {
-        if (!(await readFile(`/proc/${name}/cmdline`, 'utf8')).split('\0').includes(owner)) continue;
+        if (!(await readFile(`/proc/${name}/cmdline`, 'utf8')).split('\0').includes(owner)) return;
         const stat = await readFile(`/proc/${name}/stat`, 'utf8');
         const fields = stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/);
         found.push({ pid: Number(name), group: Number(fields[2]) });
       } catch (error) {
         if (!['ENOENT', 'ESRCH', 'EACCES'].includes((error as NodeJS.ErrnoException).code || '')) throw error;
       }
+    };
+    for (let index = 0; index < entries.length; index += PROC_BATCH) {
+      await Promise.all(entries.slice(index, index + PROC_BATCH).map(inspect));
     }
     return found;
   }

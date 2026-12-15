@@ -100,7 +100,11 @@ describe('project-owned publishing contract', () => {
     state.addRemoteHost({ id: 'host', name: 'Host', host: '127.0.0.1', sshPort: 22, sshUser: 'deploy', sshPrivateKeyEncrypted: 'fixture', sshPrivateKeyFingerprint: 'fixture', tags: [], isEnabled: true, createdAt: now });
     state.upsertReleaseTarget({ id: 'target', projectId: 'project', name: 'Target', type: 'ssh', isEnabled: true, createdAt: now, strategy: { mode: 'project-script', scriptFile: 'cds-release.sh' }, ssh: { host: '127.0.0.1', port: 22, user: 'deploy', privateKeyRef: 'host', appPath: f.repo, deployCommand: '', healthcheckUrl: 'https://project.example.test/health' } });
     let deployments = 0, ciOk = false;
+    const probes: string[] = [];
+    let missingDependency = false;
     const service = new ReleaseService(state, { verifyProjectCI: async () => ({ ok: ciOk, message: 'project CI result' }), sshExecutor: async req => {
+      probes.push(req.command);
+      if (missingDependency && req.command.includes('command -v flock')) throw new Error('flock unavailable');
       if (req.command.includes('CDS_RELEASE_ID=')) deployments++;
       return req.command.includes('CDS_REPO_ORIGIN=') ? 'CDS_REPO_ORIGIN=https://github.com/owner/project.git\n' : '';
     } });
@@ -109,12 +113,25 @@ describe('project-owned publishing contract', () => {
     expect(missing.ok).toBe(false);
     expect(missing.checks.find(c => c.id === 'release-ci')?.status).toBe('fail');
     ciOk = true; // source-mode branch has no prebuilt-image CI fields at all
+    probes.length = 0;
     const green = await service.preflight(input);
     expect(green.ok, JSON.stringify(green.checks)).toBe(true);
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toContain('CDS_REPO_ORIGIN=');
+    expect(probes[0]).toContain('command -v flock');
     expect(green.checks.find(c => c.id === 'release-script')?.message).toContain(crypto.createHash('sha256').update(f.content).digest('hex'));
     ciOk = false; // a newer CI rerun invalidates the cached preflight
     await expect(service.startRelease({ ...input, preflightId: green.preflightId })).rejects.toThrow(/发布前检查未通过/);
     expect(deployments).toBe(0);
+    ciOk = true;
+    missingDependency = true;
+    const failed = await service.preflight(input);
+    expect(failed.ok).toBe(false);
+    expect(failed.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'ssh', status: 'pass' }),
+      expect.objectContaining({ id: 'remote-repository', status: 'pass' }),
+      expect.objectContaining({ id: 'scripts', status: 'fail', message: 'flock unavailable' }),
+    ]));
     await state.flush();
   });
   it.each([

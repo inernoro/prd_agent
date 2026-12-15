@@ -1,7 +1,10 @@
+import { authorizeRegistryImage, pullRegistryImage, RegistryReadError } from './registry-access.js';
+import { RegistryPolicyError, type RegistryCredentialStore } from './registry-credentials.js';
 import type { BuildProfile, IShellExecutor } from '../types.js';
+import { DOCKER_NO_BASIC_AUTH_CREDENTIALS, DOCKER_REGISTRY_DENIED } from './image-cache-program.js';
 import type { WorktreeService } from './worktree.js';
 import { shellQuoteArg } from './secure-database-cli.js';
-import { configuredImageCacheGovernance, ImageCacheBudgetError, ImageCachePullSlotLimitError } from './image-cache-governance.js';
+import { configuredImageCacheGovernance, ImageCacheBudgetError, ImageCachePullSlotLimitError, type ObservedImageMetadata } from './image-cache-governance.js';
 import type { ArtifactVerificationStep, ArtifactWaitReason } from '../shared/artifact-verification-metrics.js';
 import type { ArtifactVerificationAttempt } from './artifact-verification-probe.js';
 import {
@@ -22,8 +25,16 @@ export interface VerifiedDeploymentArtifact {
 }
 
 export interface ArtifactInspectionOptions {
+  /** Supplied by the executor, never serialized in deployment intents. */
+  registryStore?: RegistryCredentialStore;
+  registryRunId?: string;
+  projectId?: string;
   inspectLocalArtifacts?: boolean;
   retry?: { profileId?: string };
+  /** Local-only hints from successful exact-tag pulls in this project and waiter snapshot. */
+  roundPulls?: Map<string, string>;
+  /** Server-selected current version of this branch only. Never forwarded to an executor. */
+  replayImages?: ReadonlySet<string>;
   /** Private progress from the same queued target and executor. Digests are rechecked before admission. */
   previousArtifacts?: readonly VerifiedDeploymentArtifact[];
   measurement?: ArtifactVerificationAttempt;
@@ -47,9 +58,24 @@ export function artifactInspectionContext(shell: IShellExecutor, worktree: Pick<
     return remaining;
   };
   const compare = componentInputComparator(shell, repoRoot, () => { remainingMs(); }, remainingMs);
+  // Several service roles may use the same immutable build inputs. Keep
+  // successful proofs only for this repository, owner and verification round.
+  const availableCommits = new Set<string>();
+  const unchangedInputs = new Set<string>();
   return { remainingMs, measurement, isComponentUnchangedSince: async (from, to, scope) => {
-    if (worktree) for (const sha of [from, to]) await worktree.ensureCommitAvailable(repoRoot, sha, assertCurrent, remainingMs);
-    return compare(from, to, scope);
+    remainingMs();
+    const key = JSON.stringify([from, to, scope]);
+    if (unchangedInputs.has(key)) return true;
+    if (worktree) {
+      for (const sha of [from, to]) {
+        if (availableCommits.has(sha)) continue;
+        await worktree.ensureCommitAvailable(repoRoot, sha, assertCurrent, remainingMs);
+        availableCommits.add(sha);
+      }
+    }
+    const unchanged = await compare(from, to, scope);
+    if (unchanged) unchangedInputs.add(key);
+    return unchanged;
   } };
 }
 
@@ -75,15 +101,20 @@ function readJson(value: string): any {
   try { return JSON.parse(value); } catch { return undefined; }
 }
 
-function pullFailureReason(stdout: string, stderr: string, image: string): ArtifactWaitReason {
+type PullFailure = { reason: ArtifactWaitReason; signal?: 'registry-no-credentials' };
+
+function classifyPullFailure(stdout: string, stderr: string, image: string): PullFailure {
+  if (DOCKER_NO_BASIC_AUTH_CREDENTIALS.test(stderr.trimEnd() || stdout.trimEnd())) {
+    return { reason: 'access-denied', signal: 'registry-no-credentials' };
+  }
   const output = `${stderr}\n${stdout}`;
   // registry 明确拒绝与明确不存在分开；网络、超时、daemon等错误不得猜成镜像缺失。
-  if (/unauthorized|authentication required|denied:|requested access.*denied|insufficient_scope/i.test(output)) return 'access-denied';
-  if (/manifest unknown|manifest not found|name unknown|not found: manifest/i.test(output)) return 'missing';
+  if (DOCKER_REGISTRY_DENIED.test(output)) return { reason: 'access-denied' };
+  if (/manifest unknown|manifest not found|name unknown|not found: manifest/i.test(output)) return { reason: 'missing' };
   // Docker29/containerd uses this exact resolution diagnostic. Only match
   // the requested reference twice; unrelated "not found" stays unknown.
-  if (output.trim().endsWith(`failed to resolve reference "${image}": ${image}: not found`)) return 'missing';
-  return 'verification-unavailable';
+  if (output.trim().endsWith(`failed to resolve reference "${image}": ${image}: not found`)) return { reason: 'missing' };
+  return { reason: 'verification-unavailable' };
 }
 
 /** 全部必需预构建角色检查通过才返回ready，共用引用只拉取和核验一次。 */
@@ -150,25 +181,103 @@ export async function inspectDeploymentArtifacts(
   const arch = platformArchitecture(info?.Architecture);
   const system = info?.OSType;
   if (!arch || typeof system !== 'string' || !system) return waiting('verification-unavailable');
-  type Inspection = { reason: ArtifactWaitReason; absent?: boolean } | { image: string; revision: string; platform: string };
+  const cache = configuredImageCacheGovernance();
+  // Authorization precedes both the warm cache and any reservation. Reuse only
+  // within this operation, including when several profiles name the same image.
+  const grants = new Map<string, ReturnType<typeof authorizeRegistryImage>>();
+  function grant(image: string) {
+    let active = grants.get(image);
+    if (!active) {
+      active = authorizeRegistryImage(shell, options.registryStore, options.projectId, image,
+        { beforeStart: checkInspection, timeout: options.remainingMs?.() }, options.registryRunId);
+      grants.set(image, active);
+    }
+    return active;
+  }
+  const reused = new Map<string, ObservedImageMetadata>();
+  if (cache && options.replayImages?.size) {
+    // Only replay the exact GHCR artifact already serving this project. Managed
+    // registry grants, mutable tags and other versions keep the normal pull path.
+    const fixed = new Map<string, string>();
+    for (const profile of required) {
+      const image = profile.dockerImage;
+      if (!options.replayImages.has(image) || profile.localArtifact || progress.has(profile.id)
+        || !/^ghcr\.io\/[a-z0-9._/-]+(?::sha-[a-f0-9]{40})?@sha256:[a-f0-9]{64}$/.test(image)) continue;
+      fixed.set(image, imageRepositoryOf(image) + image.slice(image.indexOf('@')));
+      if (fixed.size === 16) break;
+    }
+    if (fixed.size) {
+      const digests = [...new Set(fixed.values())];
+      const checked = await time('reserve', () => cache.reuseDeploymentDigests(digests, checkInspection, options.remainingMs?.()))
+        .catch(() => undefined);
+      checkInspection();
+      for (const [image, digest] of fixed) {
+        const row = checked?.[digest];
+        if (row?.RepoDigests?.length === 1 && row.RepoDigests[0] === digest) reused.set(image, row);
+      }
+    }
+  }
+  if (cache && options.roundPulls?.size) {
+    const hints = new Map<string, string>();
+    for (const profile of required) {
+      const image = profile.dockerImage.trim();
+      const digest = options.roundPulls.get(image);
+      if (!progress.has(profile.id) && primaryNeedsTarget(profile, image) && image.endsWith(`:sha-${target}`) && digest) {
+        // Batch reuse has no access hook. Managed images go through inspect below.
+        if (options.registryStore && /^docker\.cnb\.cool\//i.test(image)) continue;
+        hints.set(image, digest);
+        if (hints.size === 16) break;
+      }
+    }
+    if (hints.size) {
+      const checked = await time('reserve', () => cache.reuseBatch(Object.fromEntries(hints), checkInspection, options.remainingMs?.()))
+        .catch(() => undefined);
+      checkInspection();
+      for (const [image, digest] of hints) {
+        const row = checked?.[image];
+        if (row?.RepoDigests?.length === 1 && row.RepoDigests[0] === digest) reused.set(image, row);
+      }
+    }
+  }
+  type Inspection = (PullFailure & { absent?: boolean }) | { image: string; revision: string; platform: string };
   const inspections = new Map<string, Promise<Inspection>>();
-  const inspect = (image: string, needsPull: boolean, exactTarget = false): Promise<Inspection> => {
-    const key = JSON.stringify([image, needsPull, exactTarget]);
+  const inspect = (image: string, needsPull: boolean, exactTarget = false, allowPendingFallback = false): Promise<Inspection> => {
+    const key = JSON.stringify([image, needsPull, exactTarget, allowPendingFallback]);
     const cached = inspections.get(key); if (cached) return cached;
     const promise = (async (): Promise<Inspection> => {
-      const cache = configuredImageCacheGovernance();let pin: { token: string } | undefined;
-      let confirmedImage: { Id: string; RepoDigests: string[]; Os: string; Architecture: string; Config: { Labels: Record<string, string> } } | undefined;
+      let auth: Awaited<ReturnType<typeof grant>>;
+      try { auth = await grant(image); }
+      catch (error) {
+        assertCurrent();
+        if (error instanceof RegistryReadError && error.code === 'registry_missing') return { reason: 'missing' };
+        if (error instanceof RegistryPolicyError && error.code === 'registry_scope_denied'
+          || error instanceof RegistryReadError && error.code === 'registry_denied') return { reason: 'access-denied' };
+        return { reason: 'verification-unavailable' };
+      }
+      checkInspection();
+      let pin: { token: string } | undefined;
+      let confirmedImage = needsPull && (exactTarget || !allowPendingFallback && options.replayImages?.has(image))
+        ? reused.get(image) : undefined;
+      if (confirmedImage) measurement?.reuseImage();
+      let pulled = false;
       const digestPinned = /^.+@sha256:[0-9a-f]{64}$/.test(image);
       const storagePinned = !needsPull && options.localStorageImageId &&
         (digestPinned || /^sha256:[0-9a-f]{64}$/.test(image));
       // This local image already belongs to the admitted deployment graph. Do
       // not issue another pull receipt in parallel startup; still verify Docker's
       // current identity, revision and platform against that graph.
-      if (cache && !storagePinned) {
+      if (cache && !storagePinned && !confirmedImage) {
         const reuseRevision = options.retry && exactTarget && image.endsWith(`:sha-${target}`) ? target : undefined;
         try {
-          const prepared = await time('reserve', () => cache.prepare(image, checkInspection, !needsPull, needsPull && !digestPinned, needsPull, reuseRevision));
+          // Only a configured same-repository fallback can use an independently
+          // pinned local digest during a pending pull. It still needs the proof below.
+          const args = [image, checkInspection, !needsPull, needsPull && !digestPinned, needsPull, reuseRevision] as const;
+          const prepared = await time('reserve', () => allowPendingFallback ? cache.prepare(...args, true) : cache.prepare(...args));
           if (prepared.knownMissing) return { reason: 'missing' };
+          if (prepared.awaitingPullResult) {
+            measurement?.signal('pull-reservation-pending');
+            return { reason: 'verification-unavailable' };
+          }
           if (prepared.absent) return { reason: 'verification-unavailable', absent: true };
           if (prepared.token) pin = { token: prepared.token };
           confirmedImage = prepared.confirmedImage;
@@ -181,43 +290,63 @@ export async function inspectDeploymentArtifacts(
           return { reason: error instanceof ImageCacheBudgetError ? 'cache-budget' : 'verification-unavailable' };
         }
       }
-      let failure: ArtifactWaitReason | undefined;
+      let failure: PullFailure | undefined;
       if (needsPull && cache && !confirmedImage) {
         if (!pin) return { reason: 'verification-unavailable' };
         const token = pin.token;
         measurement?.requestPull();
         let budgetChanged = false;
-        const pull = await time('pull', () => cache.executePull(token, image, checkInspection, options.remainingMs)).catch(error => {
+        const pull = await time('pull', () => cache.executePull(token, image, checkInspection, options.remainingMs, auth)).catch(error => {
           budgetChanged = error instanceof ImageCacheBudgetError;
           if (budgetChanged) measurement?.signal('image-budget');
           return undefined;
         });
         if (!pull?.recorded) {
-          // The host lock fences late launches. Started pulls with no proof remain reserved.
+          // A lost reply may follow a durable receipt. Only the host's single
+          // token-specific settlement can recover it. Still validate the image below.
           const settled = await time('receipt', () => cache.settlePulls(token, true)).catch(() => []);
-          measurement?.signal(settled.some(item => item.outcome === 'never-started') ? 'pull-never-started' : 'pull-result-unknown');
-          assertCurrent(); return { reason: budgetChanged ? 'cache-budget' : 'verification-unavailable' };
-        }
-        // The native receipt is durable. Try the fast path before rechecking
-        // this caller's deadline. The scheduled pass can finish without it.
-        if (pull.outcome === 'success') measurement?.succeedPull();
-        const settlements = await time('receipt', () => cache.settlePulls(token)).catch(() => []);
-        if (pull.outcome !== 'success') failure = pull.outcome;
-        else if (!settlements.some(row => row.outcome === 'success')) {
-          measurement?.signal('receipt-unconfirmed');
-          assertCurrent();return { reason: 'verification-unavailable' };
+          const receipt = settled.length === 1 ? settled[0] : undefined;
+          if (receipt?.outcome === 'success') {
+            measurement?.succeedPull();
+            confirmedImage = receipt.freshImage;
+          } else if (receipt?.outcome === 'missing' || receipt?.outcome === 'access-denied') {
+            failure = { reason: receipt.outcome };
+            const signals = receipt.diagnostic?.signals;
+            if (receipt.outcome === 'access-denied' && Array.isArray(signals) && signals.some(signal => signal?.code === 'registry-no-credentials')) {
+              failure.signal = 'registry-no-credentials';
+            }
+          } else {
+            measurement?.signal(receipt?.outcome === 'never-started' ? 'pull-never-started' : 'pull-result-unknown');
+            assertCurrent(); return { reason: budgetChanged ? 'cache-budget' : 'verification-unavailable' };
+          }
+        } else {
+          // The native receipt is durable. Try the fast path before rechecking
+          // this caller's deadline. The scheduled pass can finish without it.
+          if (pull.outcome === 'success') measurement?.succeedPull();
+          const settlements = await time('receipt', () => cache.settlePulls(token)).catch(() => []);
+          const settled = settlements.find(row => row.outcome === 'success');
+          if (pull.outcome !== 'success') {
+            failure = { reason: pull.outcome };
+            if (pull.outcome === 'access-denied' && pull.signal === 'registry-no-credentials') failure.signal = pull.signal;
+          } else if (!settled) {
+            measurement?.signal('receipt-unconfirmed');
+            assertCurrent();return { reason: 'verification-unavailable' };
+          } else confirmedImage = settled.freshImage;
         }
         pin = undefined;
+        pulled = !failure;
       } else if (needsPull && !cache) {
         measurement?.requestPull();
-        const pull = await time('pull', () => startCommand(`docker pull ${shellQuoteArg(image)}`, 90_000, 'operation')).catch(() => undefined);
+        const pull = await time('pull', () => pullRegistryImage(shell, image, auth,
+          { store: options.registryStore, projectId: options.projectId, registryRunId: options.registryRunId },
+          { timeout: Math.min(90_000, options.remainingMs?.() ?? 90_000), beforeStart: checkInspection, executionLane: 'operation' })).catch(() => undefined);
         if (!pull) { assertCurrent();return { reason: 'verification-unavailable' }; }
-        if (pull.exitCode) failure = pullFailureReason(pull.stdout, pull.stderr, image);
+        if (pull.exitCode) failure = classifyPullFailure(pull.stdout, pull.stderr, image);
         else measurement?.succeedPull();
       }
       try { checkInspection(); }
       catch { assertCurrent(); return { reason: 'verification-unavailable' }; }
-      if (failure) return { reason: failure };
+      if (failure) return failure;
       let metadata = confirmedImage;
       if (!metadata) {
         const inspection = await time('inspect', () => exec(`docker image inspect ${shellQuoteArg(image)}`)).catch(() => undefined);
@@ -246,6 +375,7 @@ export async function inspectDeploymentArtifacts(
         ? metadata.RepoDigests.find((value: unknown) => typeof value === 'string' && /^.+@sha256:[0-9a-f]{64}$/.test(value)
           && imageRepositoryOf(value) === imageRepositoryOf(image)) : undefined;
       if (!digest) return { reason: 'verification-unavailable' };
+      if (pulled && exactTarget && image.endsWith(`:sha-${target}`)) options.roundPulls?.set(image, digest);
       return { image: digest, revision, platform: `${system}/${arch}` };
     })();
     inspections.set(key, promise); return promise;
@@ -276,10 +406,15 @@ export async function inspectDeploymentArtifacts(
       for (const [index, selectedImage] of allowed.entries()) {
         if (index && !allowFallback) break;
         const exactTarget = !index && primaryNeedsTarget(profile, primary);
-        const result = await inspect(selectedImage, index > 0 || !profile.localArtifact, exactTarget);
+        const result = await inspect(selectedImage, index > 0 || !profile.localArtifact, exactTarget, index > 0);
         assertCurrent();
         if ('reason' in result) {
-          if (result.reason !== 'missing') return waiting(result.reason, [profile.id]);
+          // An optional alias cannot establish why the required primary is unavailable.
+          if (index > 0 && result.reason === 'access-denied') continue;
+          if (result.reason !== 'missing') {
+            if (result.signal) measurement?.signal(result.signal);
+            return waiting(result.reason, [profile.id]);
+          }
           if (!index) allowFallback = true;
           continue;
         }

@@ -217,6 +217,24 @@ describe('GET /api/branches/stream', () => {
     expect(d).toBeDefined();
   });
 
+  it('sends only the selected branch in the initial snapshot and subsequent events', async () => {
+    const existing = stateService.getBranch('existing')!;
+    stateService.addBranch({ ...existing, id: 'other', branch: 'other', worktreePath: '/w/other' });
+    const delivered: string[] = [];
+    await collectSseEvents(server, '/api/branches/stream?branch=existing&project=default', (event) => {
+      if (event.event === 'snapshot') {
+        expect(event.data.branches.map((branch: BranchEntry) => branch.id)).toEqual(['existing']);
+        for (const branchId of ['other', 'existing']) {
+          branchEvents.emit('any', { type: 'branch.status', payload: { branchId, status: 'running', projectId: 'default' } });
+        }
+      } else if (event.event === 'branch.status') {
+        delivered.push(event.data.branchId);
+        return event.data.branchId === 'existing';
+      }
+    });
+    expect(delivered).toEqual(['existing']);
+  });
+
   it('detaches the listener when the client disconnects (no leak)', async () => {
     const before = branchEvents.listenerCount('any');
     await collectSseEvents(server, '/api/branches/stream', (ev) => ev.event === 'snapshot');

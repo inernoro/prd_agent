@@ -114,3 +114,43 @@ describe('CI 镜像原因对账', () => {
     }
   });
 });
+
+describe('预构建部署的 GitHub 完成回执', () => {
+  const completed = { ...run, path: '.github/workflows/cds-prebuilt.yml@refs/heads/feature/test',
+    conclusion: 'success', run_attempt: 1, repository: { full_name: 'Owner/Repo' }, head_repository: { full_name: 'owner/repo' } };
+
+  it.each([1, 2])('只查一次 runs，校验仓库和来源后返回标准回执 URL，执行次数为 %i', async attempt => {
+    const { input, audit, fetchImpl } = fixture([[200, { workflow_runs: [{ ...completed, run_attempt: attempt }] }]]);
+    const patch = await diagnoseCiImage({ ...input, receiptWorkflow: 'cds-prebuilt.yml' });
+    expect(patch).toMatchObject({ ciImageStatus: 'waiting', ciWorkflowConclusion: 'success',
+      ciWorkflowRunUrl: 'https://github.com/owner/repo/actions/runs/42' + (attempt > 1 ? '/attempts/2' : ''),
+      ciDiagnosis: { targetSha: sha, code: 'result_unsynced' } });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(`https://api.github.com/repos/owner/repo/actions/runs?branch=feature%2Ftest&head_sha=${sha}&per_page=100`,
+      expect.objectContaining({ redirect: 'error' }));
+    expect(audit.recordImmediate).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(audit.recordImmediate.mock.calls)).not.toContain('must-not-be-logged');
+  });
+
+  it.each([
+    [], [{ ...completed, repository: undefined }], [{ ...completed, head_repository: undefined }],
+    [{ ...completed, repository: { full_name: 'owner/other' } }], [{ ...completed, head_repository: { full_name: 'fork/repo' } }],
+    [{ ...completed, head_branch: 'other' }], [{ ...completed, head_sha: sha.slice(0, 7) }],
+    [{ ...completed, path: '.github/workflows/branch-image.yml' }], [{ ...completed, conclusion: 'cancelled' }],
+    [{ ...completed, id: 0 }], [{ ...completed, run_attempt: undefined }], [{ ...completed, run_attempt: 1.1 }],
+    [completed, { ...completed, id: 43, conclusion: 'failure' }],
+    [completed, { ...completed, run_attempt: 2, status: 'in_progress' }],
+  ].map(runs => ({ runs })))('证据不足不查作业、源码或注释，也不改成终态 (#$#)', async ({ runs }) => {
+    const { input, fetchImpl } = fixture([[200, { workflow_runs: runs }]]);
+    const patch = await diagnoseCiImage({ ...input, receiptWorkflow: 'cds-prebuilt.yml' });
+    expect(patch).toMatchObject({ ciImageStatus: 'waiting', ciWorkflowConclusion: 'status_unknown',
+      ciWorkflowRunUrl: '', ciDiagnosis: { code: 'unknown' } });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('普通产物诊断也不能把其他仓库的成功当成可信回执', async () => {
+    const { input } = fixture([[200, { workflow_runs: [{ ...completed, head_repository: { full_name: 'fork/repo' } }] }]]);
+    const patch = await diagnoseCiImage({ ...input, artifactProducer: { workflow: 'cds-prebuilt.yml' } });
+    expect(patch.ciWorkflowConclusion).not.toBe('success');
+  });
+});

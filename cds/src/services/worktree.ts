@@ -54,7 +54,7 @@ export type DeploymentSourcePreparationErrorCode =
 
 /** 只由部署入口的配置与分支台账提供；外部路径缺失时不能借旧登记自动重建。 */
 export type DeploymentSourceRecoveryPolicy =
-  | { kind: 'existing-only' }
+  | { kind: 'existing-only'; assertCurrent?: () => void }
   | { kind: 'managed-missing'; worktreeBase: string; projectId?: string | null; branchId: string; assertCurrent?: () => void };
 
 /** 部署源码准备失败的稳定分类，避免把 cwd 缺失误报成非法分支。 */
@@ -765,9 +765,10 @@ export class WorktreeService {
 
   /** Fetch and resolve the exact target without allocating a source checkout. */
   async resolveDeploymentCommit(branch: string, targetDir: string, commitSha?: string, repoRoot?: string,
-    recovery: DeploymentSourceRecoveryPolicy = { kind: 'existing-only' }) {
+    recovery: DeploymentSourceRecoveryPolicy = { kind: 'existing-only' },
+    proveRemoteTree?: (gitCwd: string, target: string) => Promise<boolean>) {
     return worktreePathActivity.run([targetDir, WorktreeService.deploymentSourceRootFor(targetDir)], async () => {
-      const { gitCwd: _gitCwd, ...target } = await this.resolveDeploymentTarget(branch, targetDir, commitSha, repoRoot, recovery);
+      const { gitCwd: _gitCwd, ...target } = await this.resolveDeploymentTarget(branch, targetDir, commitSha, repoRoot, recovery, proveRemoteTree);
       return target;
     }, true);
   }
@@ -783,7 +784,8 @@ export class WorktreeService {
   }
 
   private async resolveDeploymentTarget(branch: string, targetDir: string, commitSha: string | undefined,
-    repoRoot: string | undefined, recovery: DeploymentSourceRecoveryPolicy) {
+    repoRoot: string | undefined, recovery: DeploymentSourceRecoveryPolicy,
+    proveRemoteTree?: (gitCwd: string, target: string) => Promise<boolean>) {
     if (commitSha !== undefined && !/^[0-9a-f]{7,40}$/i.test(commitSha)) throw new Error('目标提交必须是有效的 Git SHA');
     const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
     let absent = false;
@@ -833,7 +835,35 @@ export class WorktreeService {
     const localExact = commitSha?.length === 40 && resolved.exitCode === 0
       && resolved.stdout.trim().toLowerCase() === commitSha.toLowerCase();
     if (!localExact) {
-      const fetched = await this.fetchWithLockRetry(gitCwd, branch, 3, repoRoot || gitCwd);
+      const backup = resolved.exitCode !== 0 && commitSha?.length === 40 && proveRemoteTree
+        ? { target: commitSha.toLowerCase(), verify: proveRemoteTree } : undefined;
+      const owned = this.shell.execOwnedOperation?.bind(this.shell);
+      const check = recovery.assertCurrent;
+      const fetchNormally = () => this.fetchWithLockRetry(gitCwd, branch, 3, repoRoot || gitCwd);
+      let fetched: Awaited<ReturnType<typeof fetchNormally>> | undefined;
+      if (backup && owned && check) {
+        // Wait for the owned Git process to settle before using any other transport.
+        // An unconfirmed cleanup keeps the repository mutation fenced.
+        try {
+          fetched = await this.fetchWithLockRetry(gitCwd, branch, 3, repoRoot || gitCwd, {
+            shell: { exec: (command, options) => owned(command, { ...options, timeout: 3_000, beforeStart: check }) },
+            resolveEnv: async provider => { check(); const env = await provider(); check(); return env; },
+          });
+        } catch (error) {
+          if ((error as {code?: string})?.code !== 'deadline') throw error;
+        }
+        check();
+      } else {
+        fetched = await fetchNormally();
+      }
+      const transportFailed = !fetched || (fetched.exitCode !== 0 && /GnuTLS|TLS (?:connect|handshake)|SSL_ERROR|connection (?:reset|refused|timed out)|failed to connect|could not resolve host|RPC failed|HTTP (?:502|503|504)/i.test(combinedOutput(fetched)));
+      if (backup && transportFailed && await backup.verify(gitCwd, backup.target)) {
+        const sha = backup.target;
+        return { gitCwd, head: sha, before: before.stdout.trim(), after: sha.slice(0, 7), afterFull: sha,
+          updated: before.stdout.trim().toLowerCase() !== sha, initializationTreeProven: true };
+      }
+      // Only a budgeted attempt interrupted in flight still needs the normal fetch.
+      if (!fetched) fetched = await fetchNormally();
       if (fetched.exitCode !== 0) throw new Error(`部署源码拉取失败:\n${combinedOutput(fetched)}`);
       resolved = await resolve();
     }

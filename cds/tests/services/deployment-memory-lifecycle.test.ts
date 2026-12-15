@@ -24,7 +24,8 @@ const branch = (): BranchEntry => ({ id: 'b1', projectId: 'p1', branch: 'codex/m
   worktreePath: '/tmp/memory-regression', services: { api: structuredClone(runtime) }, status: 'error', createdAt: '2026-10-15T00:00:00.000Z' });
 const profile: BuildProfile = { id: 'api', name: 'API', dockerImage: 'node:20', workDir: '.',
   command: 'node server.js', containerPort: 8080, resources: { memoryMB: 512 } };
-const absent = (): ExecResult => ({ stdout: '', stderr: 'Error response from daemon: No such container: cds-b1-api', exitCode: 1 });
+const missingContainer = (reference: string): ExecResult => ({ stdout: '', stderr: `Error response from daemon: No such container: ${reference}`, exitCode: 1 });
+const absent = () => missingContainer(runtime.containerName);
 
 function inspection(running: boolean, labels: Record<string, string> = {}, id = runtime.containerId!): ExecResult {
   return { stdout: JSON.stringify({ id, running, restarting: false, status: running ? 'running' : 'exited',
@@ -316,7 +317,7 @@ describe('原创建与就绪资格记录保留', () => {
 
   it.each(['created', 'absent'] as const)('create已确认但start结果未知时，%s快照不能退还责任', async state => {
     const { candidate, entry } = prepareSplitRun(() => { throw new Error('启动结果未知'); }, () =>
-      state === 'absent' ? absent() : { ...inspection(false), stdout: JSON.stringify({
+      state === 'absent' ? missingContainer(runtime.containerId!) : { ...inspection(false), stdout: JSON.stringify({
         id: runtime.containerId, running: false, restarting: false, status: 'created', project: 'p1', branch: 'b1', profile: 'api' }) });
     await expect(service.runService(entry, profile, candidate, undefined, undefined, owner)).rejects.toThrow('启动结果未知');
     expect(mock.commands.some(command => command.startsWith('docker create'))).toBe(true);
@@ -327,7 +328,7 @@ describe('原创建与就绪资格记录保留', () => {
 
   it.each(['created', 'absent'] as const)('start明确失败且真实确认%s时，可释放本次预约', async state => {
     const { candidate, entry } = prepareSplitRun(() => ({ stdout: '', stderr: 'start failed', exitCode: 1 }), () =>
-      state === 'absent' ? absent() : { ...inspection(false), stdout: JSON.stringify({
+      state === 'absent' ? missingContainer(runtime.containerId!) : { ...inspection(false), stdout: JSON.stringify({
         id: runtime.containerId, running: false, restarting: false, status: 'created', project: 'p1', branch: 'b1', profile: 'api' }) });
     await expect(service.runService(entry, profile, candidate, undefined, undefined, owner)).rejects.toThrow('start failed');
     expect(mock.commands).toContain(`docker start ${candidate.containerId}`);
@@ -576,7 +577,7 @@ describe('原有界冷盘点与不可变身份回归', () => {
     const creationSettled = new Function('shutdownInProgress', `return (${predicate});`)(false) as NonNullable<Parameters<ContainerService['reconcileDeploymentMemoryReservations']>[1]>['creationSettled'];
     const entry = branch(); if (state === 'unknown-create') entry.services.api.containerId = undefined;
     await restoreDeploymentMemoryReservations([entry], () => [profile]);
-    mock.addResponsePattern(/docker inspect/, () => state === 'absent' || state === 'unknown-create' ? absent()
+    mock.addResponsePattern(/docker inspect/, () => state === 'absent' || state === 'unknown-create' ? missingContainer(entry.services.api.containerId || runtime.containerName)
       : { ...inspection(false), stdout: JSON.stringify({ ...JSON.parse(inspection(false).stdout), status: state }) });
     const result = await service.reconcileDeploymentMemoryReservations([entry], { creationSettled });
     const unknown = state === 'unknown-create' || state === 'created';
@@ -600,7 +601,7 @@ describe('原有界冷盘点与不可变身份回归', () => {
       const entry = branch();
       await restoreDeploymentMemoryReservations([entry], () => [profile]);
       entry.services.api = { ...runtime, containerName: 'replacement', containerId: 'b'.repeat(64), status: 'running' };
-      mock.addResponsePattern(/docker inspect/, () => state === 'absent' ? absent()
+      mock.addResponsePattern(/docker inspect/, () => state === 'absent' ? missingContainer(runtime.containerId!)
         : state === 'unavailable' ? { stdout: '', stderr: 'daemon unavailable', exitCode: 1 }
           : state === 'foreign' ? inspection(false, { project: 'foreign' })
             : state === 'wrong-id' ? inspection(false, {}, 'c'.repeat(64))
@@ -613,6 +614,10 @@ describe('原有界冷盘点与不可变身份回归', () => {
       expect(mock.commands[0]).toContain(runtime.containerId!);
       expect(mock.commands[0]).not.toContain(entry.services.api.containerId!);
       expect(result.released).toHaveLength(state === 'absent' || state === 'exited' ? 1 : 0);
+      const reason = { absent: null, exited: null, running: 'running', created: 'created', unavailable: 'observation-unconfirmed',
+        foreign: 'identity-unconfirmed', 'wrong-id': 'identity-unconfirmed' }[state];
+      expect(service.deploymentMemoryReconciliation).toEqual({ completedAt: expect.any(String), released: result.released.length,
+        retained: result.retained.length, retainedByReason: reason ? { [reason]: 1 } : {} });
       expect(entry.services.api.status).toBe('running');
       expect(mock.commands.every(command => command.startsWith('docker inspect'))).toBe(true);
     });
@@ -648,7 +653,7 @@ describe('原有界冷盘点与不可变身份回归', () => {
       entry.services[id] = { ...runtime, profileId: id, containerName: `cds-b1-${id}` };
     }
     await restoreDeploymentMemoryReservations([entry], () => []);
-    mock.addResponsePattern(/docker inspect/, absent);
+    mock.addResponsePattern(/docker inspect/, () => missingContainer(runtime.containerId!));
     const result = await service.reconcileDeploymentMemoryReservations([entry], { creationSettled: () => true });
     expect(mock.commands).toHaveLength(64);
     expect(result.released).toHaveLength(64);
@@ -662,13 +667,27 @@ describe('原有界冷盘点与不可变身份回归', () => {
       containerId: (index + 1).toString(16).padStart(64, '0') };
     await restoreDeploymentMemoryReservations([entry], () => []);
     mock.addResponsePattern(/docker inspect/, match => match.input!.includes(entry.services['api-64'].containerId!)
-      ? absent() : inspection(true));
+      ? missingContainer(entry.services['api-64'].containerId!) : inspection(true));
     const options = { creationSettled: () => true, recoveredOnly: true };
     await service.reconcileDeploymentMemoryReservations([entry], options);
     const second = await service.reconcileDeploymentMemoryReservations([entry], options);
     expect(second.released).toEqual(['cds-b1-api-64']);
     expect(deploymentPhaseBudget.memorySnapshot()).toHaveLength(64);
     expect(mock.commands).toHaveLength(128);
+  });
+
+  it.each([
+    { ...missingContainer('b'.repeat(64)) },
+    { ...missingContainer(runtime.containerId!), exitCode: 125 },
+    { ...missingContainer(runtime.containerId!), stdout: 'unexpected output' },
+    { ...missingContainer(runtime.containerId!), stderr: `failed to call plugin: No such object: ${runtime.containerId}` },
+  ])('不明确的 Docker 缺席回执不得释放冷预约', async receipt => {
+    const entry = branch(); await restoreDeploymentMemoryReservations([entry], () => [profile]);
+    mock.addResponsePattern(/docker inspect/, () => receipt);
+    const result = await service.reconcileDeploymentMemoryReservations([entry], {
+      recoveredOnly: true, creationSettled: () => true });
+    expect(result.released).toEqual([]);
+    expect(result.retained).toEqual([runtime.containerName]);
   });
 
   it('实际宿主Docker对已知CID返回no such object时释放原冷预约', async () => {
@@ -702,7 +721,7 @@ describe('原有界冷盘点与不可变身份回归', () => {
     vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
     const timeouts: number[] = [];
     const bounded = new ContainerService({ exec: async (_command, options) => {
-      timeouts.push(options!.timeout!); elapsed += 6000; return absent();
+      timeouts.push(options!.timeout!); elapsed += 6000; return missingContainer(runtime.containerId!);
     } }, config, undefined, undefined, undefined, undefined, unitBindMountInspector);
     const result = await bounded.reconcileDeploymentMemoryReservations([entry], { creationSettled: () => true });
     expect(timeouts).toEqual([5000, 5000, 3000]);

@@ -4,7 +4,7 @@
 # 2026-05-28 用户反馈:"Linux service 越来越鸡肋",改用纯后台进程。
 # 目标:
 #   - 替代 systemd 的 Restart=always
-#   - 子进程死了 2s 后重启(self-update process.exit(0) 就靠这个)
+#   - 默认等待 2s 后重启，只有约定好的 master 自更新可立即接管
 #   - 接到 SIGTERM 优雅关闭(传给 child,等 child 退出)
 #   - 写 PID 文件供 stop/status 用
 #   - 日志追加到 /var/log/cds-*.log,不抢 stdout
@@ -90,7 +90,10 @@ run_loop() {
   while true; do
     local started_epoch; started_epoch="$(date +%s)"
     if [ "$role" = "master" ]; then
-      "$NODE_BIN" "$script" "${CDS_CONFIG:-cds.config.json}" &
+      # 只向直属 master 声明支持自更新交接码 85。显式设置的重启间隔仍优先。
+      local handoff_parent=""
+      if [ -z "${CDS_RESTART_DELAY_SEC:-}" ]; then handoff_parent=$$; fi
+      CDS_MASTER_HANDOFF_PARENT_PID="$handoff_parent" "$NODE_BIN" "$script" "${CDS_CONFIG:-cds.config.json}" &
     else
       "$NODE_BIN" "$script" &
     fi
@@ -109,6 +112,8 @@ run_loop() {
       echo "[supervisor $role $(date -u '+%Y-%m-%dT%H:%M:%SZ')] child 连续 ${rapid_failures} 次快速退出，熔断 ${CIRCUIT_BREAK_SEC}s，避免配置错误重启风暴"
       sleep "$CIRCUIT_BREAK_SEC"
       rapid_failures=0
+    elif [ "$role" = "master" ] && [ "$rc" -eq 85 ] && [ -n "${handoff_parent:-}" ]; then
+      echo "[supervisor $role $(date -u '+%Y-%m-%dT%H:%M:%SZ')] child exited code=$rc,runtime=${runtime_sec}s,自更新交接，立即重启"
     else
       echo "[supervisor $role $(date -u '+%Y-%m-%dT%H:%M:%SZ')] child exited code=$rc,runtime=${runtime_sec}s,${RESTART_DELAY_SEC}s 后重启"
       sleep "$RESTART_DELAY_SEC"

@@ -134,18 +134,22 @@ public static class EmergenceTreeRules
     public static bool HasKids(IEnumerable<EmergenceNode> nodes, string id) => nodes.Any(x => x.ParentId == id && x.NodeType == EmergenceNodeType.Capability);
 
     /// <summary>模型写的一个方向。没有一条依据是真的，就不算。only 限定这次只能用哪几段</summary>
-    public static EmergenceNode? ReadDirection(JsonObject item, EmergenceSources sources, IReadOnlySet<string>? only = null)
+    public static EmergenceNode? ReadDirection(JsonObject item, EmergenceSources sources, IReadOnlySet<string>? only = null,
+        bool answering = false)
     {
         var title = Text(item, "title", 40);
         var refs = sources.ResolveAll(Strings(item, "refs"));
         if (only != null) refs = refs.Where(x => only.Contains(x.Key)).ToList();
         if (title == null || refs.Count == 0 || IsOrigin(item)) return null;
-        var description = Text(item, "description", 300) ?? string.Empty;
+        var description = Text(item, "description", answering ? EmergencePrompts.BranchAnswerTextLimit : 300) ?? string.Empty;
+        var task = Text(item, "task", answering ? EmergencePrompts.BranchAnswerTextLimit : 400) ?? description;
+        // 超长的追问答案走现有补写流程，避免存入正文缺半截的卡片。
+        if (answering && Math.Max(description.Length, task.Length) > EmergencePrompts.BranchAnswerTextLimit) return null;
         return new EmergenceNode
         {
             Title = title,
             Description = description,
-            Task = Text(item, "task", 400) ?? description,
+            Task = task,
             Audience = Text(item, "audience", 100),
             Unknown = Text(item, "unknown", 300),
             Refs = refs,

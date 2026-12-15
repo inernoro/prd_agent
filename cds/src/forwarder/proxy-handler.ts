@@ -19,6 +19,7 @@
  */
 
 import http from 'node:http';
+import { refusePublicApiDocs } from './private-api-docs.js';
 import { ControlPlaneStreams, type WidgetStreamRecoveryOptions } from './control-plane-stream.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog } from '../services/hosted-site-preview-log-policy.js';
 import { setCdsForwardedHost } from '../services/forwarded-host.js';
@@ -26,7 +27,9 @@ import zlib from 'node:zlib';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import type { ProxyStats, RouteRecord } from './types.js';
-import { buildWidgetScript, isPreviewWidgetNavigation } from '../widget-script.js';
+import { isPreviewWidgetNavigation } from '../widget-script.js';
+import { applyPreviewCachePolicy } from '../services/preview-cache-policy.js';
+import { buildPreviewWidgetTag, servePreviewWidgetAsset } from '../services/preview-widget-asset.js';
 import { buildForwarderWaitingPageHtml } from './waiting-page.js';
 import { PROBE_MARKER_HEADER } from '../services/probe-marker.js';
 import { PreviewActivityCollector, type PreviewActivitySnapshot } from './preview-activity.js';
@@ -186,6 +189,8 @@ export class ProxyHandler {
     res: ServerResponse,
     route: RouteRecord | null,
   ): Promise<void> {
+    if (refusePublicApiDocs(req.url, res)) return;
+    if (servePreviewWidgetAsset(req, res)) return;
     const t0 = Date.now();
     const host = (req.headers.host ?? '').split(':')[0];
     const requestId = String(req.headers['x-cds-request-id'] || '').trim() || createRequestId();
@@ -558,15 +563,7 @@ export class ProxyHandler {
             delete respHeaders['x-cds-replica'];
             delete respHeaders['x-cds-replica-group'];
           }
-          // Cookie cache control:cookie 含 cds_branch 时禁缓存(对齐 master proxy.ts:971-973)。
-          // 防止浏览器在 cookie 路由场景下混用不同分支的 disk cache。
-          if (req.headers.cookie?.includes('cds_branch')) {
-            respHeaders['cache-control'] = 'no-store, must-revalidate';
-            respHeaders['vary'] = 'Cookie';
-          }
-          if (route.branchId && this.isStaticAssetRequest(req.url || '/')) {
-            respHeaders['cache-control'] = 'no-cache, must-revalidate';
-          }
+          applyPreviewCachePolicy(req, respHeaders, !!route.branchId && this.isStaticAssetRequest(originalUrl));
           // 复制集粘性 cookie 合并（Codex P1，2026-07-26）：forwarder-main 在代理前用
           // res.setHeader 种 cds_rs，但 writeHead 的同名头会覆盖 setHeader——上游响应
           // 自己也带 Set-Cookie（登录/会话端点必带）时，浏览器只收到应用 cookie、
@@ -759,6 +756,7 @@ export class ProxyHandler {
     /** 复制集亲和 cookie（Codex 第二十一轮 P2）：追加进 101 握手响应，WS-first 客户端也能建立粘性 */
     extraSetCookies?: string[],
   ): Promise<void> {
+    if (refusePublicApiDocs(req.url, socket)) return;
     // /_cds/* passthrough 同样适用于 WebSocket Upgrade(/_cds/api/*/stream 等)
     // 同 handle():用本地变量,不 mutate req(Cursor Bugbot Low)。
     const originalUrlUp = req.url ?? '/';
@@ -977,7 +975,7 @@ export class ProxyHandler {
           bodyPreview: suppressPreviewBody ? undefined : body.slice(0, 8 * 1024),
           bodyBytes: Buffer.byteLength(body, 'utf8'),
         };
-        const widget = buildWidgetScript(route.branchId ?? '', route.branchName ?? '');
+        const widget = buildPreviewWidgetTag(body, headers, route.branchId ?? '', route.branchName ?? '');
         const idx = body.lastIndexOf('</body>');
         if (idx !== -1) {
           body = body.slice(0, idx) + widget + body.slice(idx);

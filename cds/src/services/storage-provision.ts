@@ -1,3 +1,4 @@
+import { registryStore } from './registry-access.js';
 import { allocateStorageBirths, type StorageProvisionTarget } from './storage-birth-primitive.js';
 export { allocateStorageBirths } from './storage-birth-primitive.js';
 export type { StorageProvisionTarget } from './storage-birth-primitive.js';
@@ -151,7 +152,7 @@ export class StorageProvisionService {
             const preparedShell = {exec: async (command, options) => {
                 fence(); const result=await this.shell.exec(command,{...options,timeout:Math.min(30000,deadline-Date.now()),beforeStart:fence});fence();return result;
             }} as IShellExecutor;
-            const preparedImage=await resolveStorageImage(preparedShell,service.dockerImage,plan,true);
+            const preparedImage=await resolveStorageImage(preparedShell,service.dockerImage,plan,true, registryStore(this.config.repoRoot));
             await allocateStorageBirths({ store: this.store, shell: this.shell, plan, newNames: targets.map(m => m.source), target, serviceDigest: originalDigest, operationId, deadline, assertCurrent: fence, publish: async names => {
                 await this.initializeFreshCatalogStorage(service, plan, names, operationId, deadline, fence, preparedImage); fence();
                 return this.store.publishProvisionedInfraDurably(service, names, operationId, () => { assertCurrent(); if (Date.now() >= deadline) throw reject(); });

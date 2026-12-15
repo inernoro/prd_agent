@@ -5,7 +5,7 @@ import { CodeReviewUserKeys } from './services/code-review-user-keys.js';
 import { createInstanceCatalogRouter } from './routes/instance-catalog.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import express from 'express';
-import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog } from './services/hosted-site-preview-log-policy.js';
+import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
 import { describeRestartWait, getRestartWait, resolveRestartStatus } from './services/self-restart-wait.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -30,6 +30,8 @@ import { createCdsEventsRouter } from './routes/cds-events.js';
 import { createOperatorConsoleRouter } from './routes/operator-console.js';
 import { createBridgeRouter } from './routes/bridge.js';
 import { createProjectsRouter, assertProjectAccess, isBranchGroupsSaveRequest } from './routes/projects.js';
+import { createRegistryCredentialsRouter } from './routes/registry-credentials.js';
+import { registryStore } from './services/registry-access.js';
 import { createPendingImportRouter } from './routes/pending-import.js';
 import { createTopologyRouter } from './routes/topology.js';
 import { createBootstrapRouter } from './routes/bootstrap.js';
@@ -129,6 +131,9 @@ import { isDrainBlockedPath, selfUpdateDrainBlockReason } from './services/deplo
 import { createCdsSystemConnectionsRouter } from './routes/cds-system-connections.js';
 import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } from './services/connection/pairing-service.js';
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
+import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
+import { OpsHistory } from './services/ops-history.js';
+import { ExperienceArchive } from './services/experience-archive.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
 import { createCdsSystemOffsiteBackupRouter } from './routes/cds-system-offsite-backup.js';
@@ -207,7 +212,7 @@ import { createHumanProjectAccessMiddleware } from './middleware/human-project-a
 import { ARTIFACT_VERIFICATION_SOURCE } from './shared/artifact-verification-metrics.js';
 import { createUserProjectAccessRouter } from './routes/user-project-access.js';
 import { resolveActorFromRequest } from './services/actor-resolver.js';
-import type { StateService } from './services/state.js';
+import { selfUpdateCompletionAt, type StateService } from './services/state.js';
 import type { WorktreeService } from './services/worktree.js';
 import type { ContainerService } from './services/container.js';
 import type { ProxyService } from './services/proxy.js';
@@ -233,6 +238,7 @@ import {
   type HttpRequestKind,
   type HttpLogSink,
 } from './services/http-log-store.js';
+import { beginOperationRequest } from './services/operation-hotspots.js';
 import type { ServerEventLogSink, ServerEventCategory, ServerEventSeverity } from './services/server-event-log-store.js';
 import type { BranchOperationCoordinator } from './services/branch-operation-coordinator.js';
 import { computeBundleFreshness } from './services/bundle-freshness.js';
@@ -759,21 +765,27 @@ function normalizedPrivateWorkspacePath(value: unknown) {
   const environment = /^\/api\/env(?:\/(?:[^/]+))?\/?$/i.test(path) ? '/api/env' : undefined;
   const profile = /^\/api\/build-profiles(?:\/[^/]+)?\/?$/i.test(path) ? '/api/build-profiles'
     : /^\/api\/branches\/[^/]+\/profile-overrides(?:\/[^/]+)?\/?$/i.test(path) ? '/api/branches/:branchId/profile-overrides' : undefined;
-  return normalizedPlanningPath(value) ?? normalizedDesignPath(value) ?? normalizedPreviewAccessPath(value) ?? environment ?? profile;
+  return normalizedPlanningPath(value) ?? normalizedDesignPath(value) ?? normalizedPreviewAccessPath(value)
+    ?? environment ?? profile ?? registryCredentialLogPath(path);
 }
 
 function requestPathForLogs(req: express.Request, res: express.Response): string {
+  if (res.locals.cdsOperationHotspots) return req.path;
   const raw = req.originalUrl || req.url || '/';
   const planning = normalizedPrivateWorkspacePath(raw);
   if (planning) return planning;
   if (/^\/api\/cluster\/identity\//i.test(raw)) return raw.split('?')[0];
-  if (isHostedIdentityTraffic(raw)) return raw.split('?')[0];
+  if (isHostedIdentityTraffic(raw) || isOperatorTraffic(raw)) return raw.split('?')[0];
   if (!(res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails) return redactHostedSitePreviewLog(raw);
   return normalizedSealedStoragePath(req.url)
     ?? normalizedSealedStoragePath(raw)
     ?? normalizedDatabasePassCredentialPath(req.url)
     ?? normalizedDatabasePassCredentialPath(raw)
     ?? '/api/cds-system/sealed-storage';
+}
+
+function isOperatorTraffic(path: string): boolean {
+  return /^\/(?:_cds\/)?api\/cds-system\/operator(?:\/|\?|$)/i.test(path);
 }
 
 function isHostedIdentityTraffic(path: string): boolean {
@@ -1266,6 +1278,8 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /self-status/stream': '订阅自更新状态',
     'GET /cds-events': '订阅 CDS 事件流',
     'POST /self-refresh': '触发自更新刷新',
+    'GET /cds-system/operator/capabilities': '查看当前凭据可申请的运维操作',
+    'GET /cds-system/operator/mine': '找回本凭据的运维执行回执',
     'GET /cds-system/operator/ops': '列出运维控制台操作',
     'POST /cds-system/operator/run': '执行运维控制台操作',
     'POST /cds-system/operator/request': '发起运维操作审批请求',
@@ -1314,7 +1328,10 @@ export function resolveApiLabel(method: string, path: string): string {
     'POST /auth/passkeys/logout-everywhere': '退出所有站点',
     'GET /hosted-sso/panel/status': '查询项目 CDS 登录',
     'GET /hosted-sso/panel/session': '检查预览登录会话',
+    'POST /hosted-sso/panel/check': '核验绑定查询',
     'GET /hosted-sso/panel/start': '跳转项目登录入口',
+    'GET /hosted-sso/project-ready': '查询正式登录',
+    'GET /hosted-sso/project-session': '检查项目会话',
     'GET /hosted-sso/sites': '列出站点授权',
     'GET /instance-mode': '获取实例模式',
     'POST /auth/login': '本地账号登录',
@@ -1347,6 +1364,11 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /host-stats': '获取主机状态',
     'GET /cds-system/perf-health': '运维健康观测',
     'GET /cds-system/diagnostics/main-thread': '主线程诊断',
+    'GET /cds-system/diagnostics/operation-hotspots': '查看操作耗时和服务负载',
+    'GET /cds-system/diagnostics/ops-trend': '查看主机负载和构建队列趋势',
+    'GET /cds-system/diagnostics/ops-events': '查看构建、部署和版本更新事件',
+    'GET /cds-system/diagnostics/ops-visits': '查看浏览器分版本耗时',
+    'GET /cds-system/diagnostics/browser-evidence': '浏览器观测记录',
     'POST /client-performance': '页面性能观测',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
     'GET /state-stream': '订阅状态流',
@@ -1676,8 +1698,9 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^GET \/projects\/[^/]+\/backup-health$/, '查看周期备份'],
     [/^POST \/infra\/(.+)\/query$/, '查询数据库'],
     [/^POST \/identity\/connections\/[^/]+\/self-confirm$/, '确认本人设备'],
+    [/^POST \/identity-connections\/[^/]+\/cancel$/, '取消设备接入'],
     [/^PUT \/hosted-sso\/sites\/[^/]+$/, '保存站点授权'],
-    [/^PUT \/hosted-sso\/projects\/[^/]+$/, '保存项目登录授权'],
+    [/^PUT \/hosted-sso\/projects\/[^/]+$/, '保存项目授权'],
     [/^(GET|POST) \/hosted-sso\/interaction\/[^/]+$/, '验证应用登录'],
     [/^GET \/infra\/(.+)\/lifecycle-events$/, '查基础设施生命周期'],
     [/^GET \/infra\/(.+)\/schema$/, '查看数据库结构'],
@@ -1701,6 +1724,11 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^GET \/projects\/(.+)\/scope-options$/, '读构建范围候选'],
     [/^POST \/projects\/(.+)\/scope-options\/apply$/, '采纳构建范围建议'],
     [/^GET \/projects\/(.+)\/agent-keys$/, '列出项目 Agent Keys'],
+    [/^GET \/projects\/[^/]+\/registry-credentials\/audit$/, '查询项目镜像读取记录'],
+    [/^GET \/projects\/[^/]+\/registry-credentials$/, '列出项目镜像凭据'],
+    [/^PUT \/projects\/[^/]+\/registry-credentials$/, '保存项目镜像凭据'],
+    [/^DELETE \/projects\/[^/]+\/registry-credentials$/, '删除项目镜像凭据'],
+    [/^POST \/projects\/[^/]+\/registry-credentials\/check$/, '验证项目镜像读取权限'],
     [/^POST \/projects\/(.+)\/agent-keys$/, '创建项目 Agent Key'],
     [/^GET \/projects\/(.+)\/agent-keys\/(.+)\/activity$/, '查看 Agent Key 读写'],
     [/^DELETE \/projects\/(.+)\/agent-keys\/(.+)$/, '删除项目 Agent Key'],
@@ -1848,6 +1876,13 @@ export function resolveApiLabel(method: string, path: string): string {
 }
 
 const activityClients = new Set<express.Response>();
+const branchActivityClients = new Set<express.Response>();
+function subscribeBranchActivity(res: express.Response) {
+  // Same replay and ordering as /api/activity-stream, with a distinct SSE event type.
+  for (const event of activityBuffer) res.write(`event: activity\ndata: ${JSON.stringify(event)}\n\n`);
+  branchActivityClients.add(res);
+  res.once('close', () => branchActivityClients.delete(res));
+}
 let activitySeq = 0;
 export function nextActivitySeq(): number { return ++activitySeq; }
 const activityBuffer: ActivityEvent[] = []; // ring buffer, keep last 200
@@ -1857,6 +1892,9 @@ export function broadcastActivity(event: ActivityEvent) {
   activityBuffer.push(event);
   if (activityBuffer.length > ACTIVITY_BUFFER_MAX) activityBuffer.shift();
   const data = JSON.stringify(event);
+  for (const client of branchActivityClients) {
+    try { client.write(`event: activity\ndata: ${data}\n\n`); } catch { branchActivityClients.delete(client); }
+  }
   for (const client of activityClients) {
     try { client.write(`data: ${data}\n\n`); } catch { activityClients.delete(client); }
   }
@@ -1902,7 +1940,7 @@ function isPublicAccessRequestRoute(method: string, path: string): boolean {
   if (isMonitorOnboardingAgentRoute(method, path)) return true;
   if (method === 'POST' && path === '/api/identity-connections') return true;
   if (method === 'GET' && /^\/api\/identity-connections\/[^/]+$/.test(path)) return true;
-  if (method === 'POST' && /^\/api\/identity-connections\/[^/]+\/ack$/.test(path)) return true;
+  if (method === 'POST' && /^\/api\/identity-connections\/[^/]+\/(?:ack|cancel)$/.test(path)) return true;
   if (isPublicAgentSetupRoute(method, path)) return true;
   if (method === 'GET' && /^\/api\/projects\/[^/]+\/access-status$/.test(path)) return true;
   if (method === 'POST' && /^\/api\/projects\/[^/]+\/access-requests$/.test(path)) return true;
@@ -1956,6 +1994,18 @@ function projectKeyAllowsRequest(
   state: StateService,
   member?: PairingMember,
 ): boolean {
+  if (key.memberPrincipalId) {
+    // These routes also pass through the member project guard and its response projections.
+    // A device key cannot delegate to another node or acquire a separate machine capability.
+    const url = req.path.replace(/\/+$/, '');
+    if (member || !dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
+    return req.method === 'GET' && (
+      /^\/api\/(?:config|credentials\/self-check|remote-branches|build-profiles)$/i.test(url)
+      || /^\/api\/projects(?:\/[^/]+(?:\/(?:access-status|preview-mode))?)?$/i.test(url)
+      || /^\/api\/branches(?:\/[^/]+(?:\/logs)?)?$/i.test(url)
+      || /^\/api\/deployment-runs(?:\/[^/]+(?:\/(?:stream|diagnosis))?)?$/i.test(url)
+    ) || req.method === 'POST' && /^\/api\/branches(?:\/[^/]+\/(?:pull|deploy|stop|restart|container-logs))?$/i.test(url);
+  }
   const project = state.getProject(key.projectId);
   const collaboration = project?.agentKeyCollaboration === true;
   const legacy = isLegacyProjectAgentKey(key);
@@ -2110,6 +2160,8 @@ function resolveAiSession(req: express.Request, stateService?: StateService, mem
       if (!userCredentialRouteAllowed(req.method, req.path)) return null;
       const principalCtx = resolveUserCredential(stateService, headerKey);
       if (principalCtx) {
+        if (member && stateService.getUserCredentials().some(credential =>
+          credential.id === principalCtx.credentialId && credential.memberScoped)) return null;
         (req as unknown as { cdsPrincipal?: { principalId: string; credentialId: string } })
           .cdsPrincipal = principalCtx;
         return {
@@ -2504,24 +2556,41 @@ export function createServer(deps: ServerDeps): express.Express {
     next();
   });
   let resolvePanelSso: () => HostedSso | undefined = () => undefined;
-  if (passkeyOrigin && hostSessionCookies) app.use(protectHostedSsoControlBrowser(passkeyOrigin, () => resolvePanelSso()));
+  if (passkeyOrigin && hostSessionCookies) app.use(protectHostedSsoControlBrowser(passkeyOrigin,
+    () => resolvePanelSso(), request => Boolean(clusterIdentity.memberOf(request)),
+    request => clusterIdentity.isHandoffNavigation(request)));
   // SSE 长连接计数（2026-10-08 卡顿复盘，药方第 1 步）：挂在所有路由之前，一处覆盖
   // 全部 text/event-stream 端点；非 SSE 响应只多两个闭包。数据见
   // GET /api/cds-system/diagnostics/main-thread 的 mainThread.sseOpen / sse。
   app.use(sseConnectionTrackerMiddleware);
+  const switchDomain = deps.config.switchDomain?.toLowerCase();
+  const isSwitchHost = (req: express.Request) => switchDomain && (req.headers.host || '').split(':')[0].toLowerCase() === switchDomain;
   // 密封存储初始化端点永远不接收客户端材料。必须在任何 body parser 和认证
   // 之前识别并脱敏；否则畸形或超限 JSON 会在 Express 解析阶段提前失败，
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
     if (/^\/(?:login|connect-device|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
-    if (req.method === 'POST' && req.path === '/api/client-performance') {
+    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/(?:operation-hotspots|ops-trend|ops-events|ops-visits)\/?$/i.test(req.path)) {
+      res.locals.cdsOperationHotspots = true;
+    }
+    if (res.locals.cdsOperationHotspots || /^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
+      res.locals.cdsSuppressRequestBodyLog = true;
+      res.locals.cdsSuppressRequestDetails = true;
       res.locals.cdsSkipHttpLog = true;
       res.locals.cdsSuppressActivity = true;
     }
-    if (isAccountCredentialRequest(req) || isSealedStorageRequest(req) || isDatabasePassCredentialRequest(req) || normalizedPrivateWorkspacePath(req.path) || /^\/api\/cluster\/identity\//i.test(req.path)) {
+    if (isOperatorTraffic(req.path) || isAccountCredentialRequest(req) || isSealedStorageRequest(req) || isDatabasePassCredentialRequest(req) || normalizedPrivateWorkspacePath(req.path) || /^\/api\/cluster\/identity\//i.test(req.path)) {
       (res.locals as { cdsSuppressRequestBodyLog?: boolean }).cdsSuppressRequestBodyLog = true;
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails = true;
       (res.locals as { cdsSuppressActivity?: boolean }).cdsSuppressActivity = true;
+    }
+    // 在读请求体前开始，上传中断也能结算。只为白名单动作挂回调，独立于持久日志。
+    if (!res.locals.cdsSuppressRequestDetails && !isSwitchHost(req)) {
+      const finish = beginOperationRequest(req.method, req.path);
+      if (finish) {
+        res.once('finish', function (this: express.Response) { finish(this.statusCode); });
+        res.once('close', finish);
+      }
     }
     next();
   });
@@ -2535,6 +2604,9 @@ export function createServer(deps: ServerDeps): express.Express {
         error, message: '当前凭据没有此操作权限，请联系项目负责人签发所需权限的项目密钥。',
       });
       return;
+    }
+    if (match?.memberPrincipalId) {
+      Object.assign(req, { cdsMemberDevice: { projectId: match.projectId, principalId: match.memberPrincipalId } });
     }
     next();
   });
@@ -2877,7 +2949,10 @@ export function createServer(deps: ServerDeps): express.Express {
 
   // Persistent HTTP log for master/dashboard requests. This intentionally
   // writes one Mongo document per request, never an array inside cds_state.
+  const controlTraffic = new ControlTraffic();
   app.use((req, res, next) => {
+    // 诊断轮询不应进入它所观察的活跃请求、响应采集与落盘流程。
+    if (res.locals.cdsOperationHotspots) return next();
     const suppressRequestDetails = Boolean(
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails,
     );
@@ -2898,6 +2973,9 @@ export function createServer(deps: ServerDeps): express.Express {
       path: requestPathForLogs(req, res),
       headers: req.headers,
     });
+    const isStream = requestKind === 'sse';
+    controlTraffic.open(isStream);
+    let counted = false;
     const activeRequestId = deps.httpLogStore?.beginActive?.({
       layer: 'master',
       requestKind,
@@ -2925,12 +3003,13 @@ export function createServer(deps: ServerDeps): express.Express {
       deps.httpLogStore?.completeActive?.(activeRequestId);
     };
     const scheduleActiveCleanup = () => {
+      if (!counted) { counted = true; controlTraffic.close(isStream); }
       if (activeCompleted || !activeRequestId || activeCleanupTimer) return;
       activeCleanupTimer = setTimeout(completeActiveRequest, 60_000);
       activeCleanupTimer.unref?.();
     };
     const hostedIdentityTraffic = isHostedIdentityTraffic(req.originalUrl || req.url);
-    const suppressPreviewBody = hostedIdentityTraffic || isAccountCredentialRequest(req) || isDatabasePassCredentialRequest(req) || !!normalizedPrivateWorkspacePath(req.path)
+    const suppressPreviewBody = hostedIdentityTraffic || isOperatorTraffic(req.path) || isAccountCredentialRequest(req) || isDatabasePassCredentialRequest(req) || !!normalizedPrivateWorkspacePath(req.path)
       || /^\/api\/cluster\/identity\//i.test(req.path)
       || [req.originalUrl, req.url].some((value) => isHostedSitePreviewRequest(value || '/'));
     const requestCapture = createBodyCapture(suppressPreviewBody ? 0 : undefined, req.headers['content-type']);
@@ -2962,6 +3041,7 @@ export function createServer(deps: ServerDeps): express.Express {
     };
 
     res.once('finish', () => {
+      if (!counted) { counted = true; controlTraffic.close(isStream, res.statusCode); }
       completeActiveRequest();
       // 路由可声明本次请求不值得落 HTTP 日志（2026-09-08：webhook CI 噪声廉价 ack，
       // 每条都写 Mongo 是宿主过载的一部分）。active 表照常收尾。
@@ -3042,11 +3122,9 @@ export function createServer(deps: ServerDeps): express.Express {
   });
 
   // ── Switch domain middleware (before auth) ──
-  const switchDomain = deps.config.switchDomain?.toLowerCase();
   if (switchDomain) {
     app.use((req, res, next) => {
-      const host = (req.headers.host || '').split(':')[0].toLowerCase();
-      if (host === switchDomain) {
+      if (isSwitchHost(req)) {
         deps.proxyService.handleSwitchFromExpress(req, res);
         return;
       }
@@ -3169,6 +3247,8 @@ export function createServer(deps: ServerDeps): express.Express {
   };
   const previewAccess = new PlanningPreviewAccess({
     store: previewAccessStore,
+    hosted: host => isPreviewInstance() || clusterIdentity.getConfig()?.role === 'member'
+      ? undefined : resolvePanelSso()?.previewAccessTarget(host),
     approver: async (projectId, userId) => {
       const user = await authService?.findUserById(userId);
       if (!user || !activeProjectMember(user, projectId)) return undefined;
@@ -3241,15 +3321,15 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use((req, res, next) => { void clusterIdentity.middleware(req, res, next).catch(next); });
 
   const acceptingHostSessions = () => hostSessionCookies && Boolean(authService) && clusterIdentity.getConfig()?.role !== 'member';
-  const acceptingPasskeys = () => dashboardPasskeys && Boolean(authStore?.passkeys) && acceptingHostSessions();
+  const acceptingPasskeys = () => Boolean(authStore?.passkeys) && acceptingHostSessions();
   const passkeysEnabled = (req: express.Request) => acceptingPasskeys() && req.get('host')?.toLowerCase() === passkeyOrigin?.host;
-  if (dashboardPasskeys && hostSessionCookies && passkeyOrigin && authService && authStore?.passkeys) {
+  if (hostSessionCookies && passkeyOrigin && authService && authStore?.passkeys) {
     app.use('/api', createPasskeyRouter({
       origin: passkeyOrigin, auth: authService, store: authStore.passkeys,
-      enabled: acceptingPasskeys,
+      enabled: acceptingPasskeys, ownerVerificationOnly: !dashboardPasskeys,
     }));
     app.use((req, res, next) => {
-      if (!acceptingPasskeys() || !requiresSensitivePasskey(req.method, req.path)) { next(); return; }
+      if (!dashboardPasskeys || !acceptingPasskeys() || !requiresSensitivePasskey(req.method, req.path)) { next(); return; }
       const token = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
       void authService.validateSession(token, { renew: false }).then(verified => {
         if (verified && !isRecentAuthentication(verified.session, true)) {
@@ -3267,6 +3347,10 @@ export function createServer(deps: ServerDeps): express.Express {
     resolvePanelSso = () => acceptingHostSessions() ? sso : undefined;
     app.use('/api', createHostedSsoRouter({
       sso, auth: authService, state: deps.stateService, accepting: acceptingHostSessions, oidcStore: authStore.oidcArtifacts,
+      hasSystemSession: req => authEnabled && verifyHumanSessionToken(
+        readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),
+        cdsUser!, browserPassword(), sessionTtlMs,
+      ),
     }));
   } else {
     app.get('/api/hosted-sso/panel/status', (_req, res) => {
@@ -3766,6 +3850,7 @@ export function createServer(deps: ServerDeps): express.Express {
           /\/prune-stale-branches/,
           /\/api\/env/,            // global/project env read+write (incl. reveal)
           /\/api\/projects\/[^/]+\/agent-keys/,
+          /\/api\/projects\/[^/]+\/registry-credentials/i,
           /\/api\/global-agent-keys/,
           /\/api\/cluster\/(issue-token|join|strategy)/,
           /\/api\/cds-system\/connections\/(issue|accept)/,
@@ -3836,7 +3921,9 @@ export function createServer(deps: ServerDeps): express.Express {
             url: url.replace(/\?.*/, ''),
             method: reqMethodUpper,
           }));
-          console.warn('[security] x-cds-internal bypass denied', { remoteIp, method: reqMethodUpper, url });
+          console.warn('[security] x-cds-internal bypass denied', {
+            remoteIp, method: reqMethodUpper, url: requestPathForLogs(req, res).split('?')[0],
+          });
           return;
         }
 
@@ -4647,6 +4734,7 @@ export function createServer(deps: ServerDeps): express.Express {
             : null,
       postLogoutRedirect: ssoIdentity ? '/login' : null,
       ...(passkeysEnabled(req) && sessionUser?.id && !ssoIdentity && sessionUser.authProvider !== 'legacy'
+        && (dashboardPasskeys || sessionUser.isSystemOwner)
         ? { canUsePasskeys: true } : {}),
       ...(hostedSiteLogin && acceptingHostSessions() && req.get('host')?.toLowerCase() === passkeyOrigin?.host
         && sessionUser?.isSystemOwner && !ssoIdentity && sessionUser.authProvider !== 'legacy'
@@ -4663,6 +4751,11 @@ export function createServer(deps: ServerDeps): express.Express {
   // disabled. Explicit keys still have to be valid on protected APIs.
   app.use((req, _res, next) => {
     const h = trustedClusterIdentity(req) ? undefined : presentedAiAccessKey(req);
+    // Even on an open controller receipts and approval grants belong to a verified caller.
+    if (authMode === 'disabled' && isOperatorTraffic(req.path) && !isAuthenticatedHuman(req) && !trustedClusterIdentity(req)) {
+      const session = resolveAiSession(req, deps.stateService);
+      if (session) Object.assign(req, { _aiSession: session });
+    }
     const rejectInvalidAgentKey = () => authMode === 'disabled' && req.path.startsWith('/api/')
       && !isPublicAccessRequestRoute(req.method, req.path) && !isAuthenticatedHuman(req)
       && resolveAiSession(req, deps.stateService)?.id !== 'static';
@@ -5341,7 +5434,11 @@ export function createServer(deps: ServerDeps): express.Express {
       fromSha: record.fromSha,
       toSha: record.toSha,
       status: record.status,
+      timingVersion: record.timingVersion,
+      startedAt: record.startedAt,
       durationMs: record.durationMs,
+      readyAt: record.readyAt,
+      handoffMs: record.handoffMs,
       totalElapsedMs: record.totalElapsedMs,
       updateMode: record.updateMode,
       timings: record.timings,
@@ -5476,13 +5573,14 @@ export function createServer(deps: ServerDeps): express.Express {
       const status = res.statusCode || 200;
       const severity: ServerEventSeverity = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
       const fullPath = privatePlanningPath ?? redactHostedSitePreviewLog(`/api${req.path}`);
+      const registry = res.locals.registryCredentialAudit;
       deps.serverEventLogStore?.record({
         category: 'system',
         severity,
         source: 'api-mutation',
         action: 'api.request.completed',
         message: `${req.method.toUpperCase()} ${fullPath} -> ${status}`,
-        projectId,
+        projectId: registry?.projectId ?? projectId,
         branchId,
         profileId,
         status: String(status),
@@ -5493,7 +5591,13 @@ export function createServer(deps: ServerDeps): express.Express {
           originalUrl: requestPathForLogs(req, res),
           status,
           durationMs: Date.now() - start,
-          actor,
+          actor: registry?.actor ?? actor,
+          ...(registry ? {
+            resultCode: registry.resultCode,
+            image: registry.image,
+            authVersion: registry.authVersion,
+            evidence: registry.evidence,
+          } : {}),
           trigger: suppressRequestDetails
             ? null
             : req.headers['x-cds-trigger'] || req.headers['x-github-event'] || null,
@@ -5669,7 +5773,12 @@ export function createServer(deps: ServerDeps): express.Express {
     return publicWorkspacePreview() && demo?.id === PREVIEW_DEMO_PROJECT_ID && !demo.mirror;
   };
   app.use('/api', createPreviewWorkspaceDemoRouter(workspaceDemoEnabled));
+  const registryCredentials = registryStore(deps.config.repoRoot, deps.serverEventLogStore);
+  app.use('/api', createRegistryCredentialsRouter({
+    state: deps.stateService, store: registryCredentials, shell: deps.shell, authMode,
+  }));
   app.use('/api', createProjectsRouter({
+    registryCredentials: isPreviewInstance() ? undefined : registryCredentials,
     workspaceDemoProject: () => publicWorkspacePreview() ? PREVIEW_DEMO_PROJECT_ID : undefined,
     stateService: deps.stateService,
     shell: deps.shell,
@@ -5918,7 +6027,21 @@ export function createServer(deps: ServerDeps): express.Express {
     masterPort: deps.config.masterPort,
   });
   app.use('/api', createCdsSystemTopologyRouter({ aggregator: topologyAggregator }));
-  app.use('/api', createCdsSystemDiagnosticsRouter());
+  const archive = planningMongoUri && !isPreviewInstance() && process.env.CDS_BROWSER_EVIDENCE !== '0'
+    ? new ExperienceArchive(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db') : undefined;
+  app.locals.browserEvidence = Boolean(archive);
+  if (archive) deps.registerResourceShutdown?.(() => archive.close());
+  const operations = !isPreviewInstance() && deps.registerResourceShutdown
+    ? new OpsHistory(() => deps.stateService.getState(), planningMongoUri,
+      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive), new SignalSampler(deps.config.repoRoot,controlTraffic)) : undefined;
+  if (operations) {
+    operations.start();
+    deps.registerResourceShutdown?.(() => operations.close());
+  }
+  app.use('/api', createCdsSystemDiagnosticsRouter(archive && {
+    store: archive,
+    currentBuild: async () => (await fs.promises.readFile(path.join(installedWebDist, '.build-sha'), 'utf8')).trim(),
+  }, operations));
   // 离机备份（R2）配置入口，系统级。先实测再落盘、落盘后热生效，见 routes/cds-system-offsite-backup.ts。
   app.use('/api', createCdsSystemOffsiteBackupRouter());
   app.use('/api', createCdsSystemSealedStorageRouter({
@@ -6133,7 +6256,7 @@ export function createServer(deps: ServerDeps): express.Express {
       cdsAt: sha => {
         const update = deps.stateService.getSelfUpdateHistory(20)
           .find(row => row.status === 'success' && row.toSha && sha.startsWith(row.toSha.toLowerCase()));
-        return update ? new Date(Date.parse(update.ts) + (update.totalElapsedMs ?? 0)).toISOString() : undefined;
+        return selfUpdateCompletionAt(update);
       },
       production: projectId => readDesignProductionRelease(deps.stateService, projectId),
       applicationRoots: projectId => deps.stateService.getBuildProfiles().filter(profile => profile.projectId === projectId)
@@ -6500,6 +6623,7 @@ export function createServer(deps: ServerDeps): express.Express {
 
   if (deps.branchLifecycleService) app.use('/api', createBranchLifecycleRouter(deps.stateService, deps.branchLifecycleService));
   app.use('/api', createBranchRouter({
+    subscribeBranchActivity,
     selfMaintenanceRuntime: selfMaintenance,
     revalidateSelfUpdate: async req => {
       if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) return true;
@@ -6590,6 +6714,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // other endpoints return 503 — the frontend hides the integration UI.
   app.use('/api', createGithubWebhookRouter({
     stateService: deps.stateService,
+    branchOperationCoordinator: deps.branchOperationCoordinator,
     worktreeService: deps.worktreeService,
     shell: deps.shell,
     config: deps.config,
@@ -6933,17 +7058,17 @@ export function installSpaFallback(
     // 对任意 host 都把 /_cds 路由到 master）——子实例的 API 被整体绕过。服务端在
     // 自己是预览实例时往 index.html 注入 window.__CDS_PREVIEW_INSTANCE__=true，
     // web 端据此关闭 /_cds 直通（见 cds/web/src/lib/api.ts shouldPreferCdsPassthrough）。
-    // 生产实例走原 sendFile 路径，零改动。
+    // 有持久化能力时把实际产物的标记随 HTML 返回，旧标签重传时仍携带原版本。
     // A normal independent CDS hosted behind another CDS also owns its API.
     // Routing is explicit and separate from preview security/storage behavior.
     const dashboardSameOriginApi = process.env.CDS_DASHBOARD_API_MODE === 'same-origin';
-    let previewInstanceIndexCache: { filePath: string; mtimeMs: number; html: string } | null = null;
+    let indexCache: { filePath: string; inode: number; mtimeMs: number; build: string; html: string } | null = null;
     const resolveReactIndex = (): string | null => {
       if (fs.existsSync(reactIndex)) return reactIndex;
       if (fs.existsSync(previousReactIndex)) return previousReactIndex;
       return null;
     };
-    const sendReactIndex = (res: express.Response): void => {
+    const sendReactIndex = async (res: express.Response): Promise<void> => {
       // 管理操作不能被不可信预览页以透明 iframe 诱导点击；报告 raw 嵌入走独立 API。
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
       res.setHeader('X-Frame-Options', 'DENY');
@@ -6953,23 +7078,28 @@ export function installSpaFallback(
         res.status(503).type('text/plain').send('CDS web release is switching; retry shortly.');
         return;
       }
-      if (!isPreviewInstance() && !dashboardSameOriginApi) {
+      if (!isPreviewInstance() && !dashboardSameOriginApi && !app.locals.browserEvidence) {
         res.sendFile(selectedIndex);
         return;
       }
-      const mtimeMs = fs.statSync(selectedIndex).mtimeMs;
-      if (
-        previewInstanceIndexCache === null ||
-        previewInstanceIndexCache.filePath !== selectedIndex ||
-        previewInstanceIndexCache.mtimeMs !== mtimeMs
-      ) {
-        const raw = fs.readFileSync(selectedIndex, 'utf-8');
-        previewInstanceIndexCache = {
-          filePath: selectedIndex,
-          mtimeMs,
+      // Doc-only releases restamp the same HTML. Recheck the version if HTML was replaced during a swap.
+      const dir = path.dirname(selectedIndex);
+      const stamp = () => app.locals.browserEvidence
+        ? fs.promises.readFile(path.join(dir, '.build-sha'), 'utf8').then(value => value.trim(), () => '')
+        : Promise.resolve('');
+      const [stat, build] = await Promise.all([fs.promises.stat(selectedIndex), stamp()]);
+      const { mtimeMs, ino: inode } = stat;
+      if (!indexCache || indexCache.filePath !== selectedIndex || indexCache.inode !== inode ||
+          indexCache.mtimeMs !== mtimeMs || indexCache.build !== build) {
+        const raw = await fs.promises.readFile(selectedIndex, 'utf-8');
+        // Inconclusive during an atomic swap: serve the page without attribution.
+        const verified = build && build === await stamp() ? build : '';
+        indexCache = {
+          filePath: selectedIndex, inode, mtimeMs, build: verified,
           html: raw.replace(
             '<head>',
             '<head><script>' + [
+              /^[0-9a-f]{40}$/.test(verified) ? `window.__CDS_EVIDENCE_BUILD__="${verified}"` : '',
               isPreviewInstance() ? 'window.__CDS_PREVIEW_INSTANCE__=true' : '',
               dashboardSameOriginApi ? 'window.__CDS_SAME_ORIGIN_API__=true' : '',
             ].filter(Boolean).join(';') + '</script>',
@@ -6977,7 +7107,7 @@ export function installSpaFallback(
         };
       }
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(previewInstanceIndexCache.html);
+      res.send(indexCache.html);
     };
     app.get('*', (req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();
@@ -6995,7 +7125,7 @@ export function installSpaFallback(
           : res.redirect(302, '/project-list');
       }
       if (req.path === '/settings') return res.redirect(302, '/project-list');
-      sendReactIndex(res);
+      void sendReactIndex(res).catch(next);
     });
   } else {
     console.warn(

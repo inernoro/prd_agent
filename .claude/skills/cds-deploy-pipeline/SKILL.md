@@ -1,12 +1,12 @@
 ---
 name: cds-deploy-pipeline
-version: 1.0.3
-description: Deploys code to an existing CDS branch, monitors readiness, runs layered smoke tests, fetches container logs, and diagnoses deploy failures (the hot path of CDS lifecycle). Activates when the user wants to push and verify on the grey/灰度 environment, inspect logs from a deployed branch, debug a failing deploy, restart a profile, or check live grey-env status. Every operation runs through cdscli (no hand-written curl). Does NOT handle initial project onboarding, tech-stack scanning, or cds-compose.yml generation — those belong to cds-project-scan (cold path). Does NOT handle credential setup or CDS self-update — those belong to cds (core). Trigger phrases include "部署到灰度", "deploy pipeline", "推送并测试", "灰度状态", "容器报错", "看容器日志", "deploy 失败", "帮我看看 cds 报错", "重启 api", "冒烟测试", "/cds-deploy", "/cds-debug", "/cds-smoke".
+version: 1.0.4
+description: Deploys code to an existing CDS branch, monitors readiness, runs layered smoke tests, fetches container logs, and diagnoses deploy failures (the hot path of CDS lifecycle). Activates when the user wants to push and verify on the grey/灰度 environment, inspect logs from a deployed branch, debug a failing deploy, restart a profile, or check live grey-env status. CDS operations run through cdscli. Authorized Git push and CI proceed independently of preview load or site choice. Does NOT handle initial project onboarding, tech-stack scanning, or cds-compose.yml generation — those belong to cds-project-scan (cold path). Does NOT handle credential setup or CDS self-update — those belong to cds (core). Trigger phrases include "部署到灰度", "deploy pipeline", "推送并测试", "灰度状态", "容器报错", "看容器日志", "deploy 失败", "帮我看看 cds 报错", "重启 api", "冒烟测试", "/cds-deploy", "/cds-debug", "/cds-smoke".
 ---
 
 # CDS 部署流水线
 
-> **版本**：v1.0.3 | **状态**：已落地 | **触发**：`/cds-deploy`、`/cds-debug`、`/cds-smoke`、"部署到灰度"、"看容器日志"、"deploy 失败"
+> **版本**：v1.0.4 | **状态**：已落地 | **触发**：`/cds-deploy`、`/cds-debug`、`/cds-smoke`、"部署到灰度"、"看容器日志"、"deploy 失败"
 
 > **热路径定位**：高频 / 每天 N 次。已部署项目的"代码 → 灰度 → 验证 → 排错"闭环。
 > 还没接入 CDS 的新项目 → 走 `cds-project-scan`（冷路径）。
@@ -14,23 +14,17 @@ description: Deploys code to an existing CDS branch, monitors readiness, runs la
 
 涉及 `exec_dep.sh`、`fast.sh`、nginx、静态产物或生产 workflow 时，必须先读 `doc/rule.platform.production-release-safety.md`。CDS 的 running/smoke 只证明灰度部署层，不能替代公网 HTML、入口资源和真人页面验收。
 
-## 主备实例选择
+## 交付与选站分开判断
 
-部署、拉取、创建分支前先运行 `cdscli instance recommend`（见 `cds` 核心技能）。
-若 `state=high`，先在对话告知用户负载偏高、可选备用地址和“站点密钥各自独立”，
-按用户选择继续；若尚未选择则等选择后再写操作。不要只把通知藏在工具输出里。
-`unknown` 代表负载未确认，不能把超时、401 或维护误报为过载。
-CLI 的自动提示不停止原命令，也不自动切换，因此不能替代部署前的只读检查。
+**高负载只提示，不阻塞 Git 推送。** `instance recommend` 是预览建议，不是 Git、CI、PR 的准入检查。只要求推送时不查 CDS，不创建预览或发布。沿用用户授权、分支保护、测试和仓库既有提交规则。若推送本身会触发未获授权的正式发布，须先遵守对应发布约束。
 
-部署前若用户选择备用 CDS，先执行 `instance list` → `instance check <实例ID>` →
-`instance use <实例ID>`。这些命令见 `cds` 核心技能。后续所有 CLI 命令读取所选实例独立授权。
-重新查询目标项目的 profile 与分支 ID，核对 CI 预构建模式、环境变量与外部依赖后再部署。
-不得把主用分支 ID、项目 Key 或旧预览地址带到备用；超时不自动跨实例重放部署请求。
+1. **交付代码**。用户已授权推送且本地检查通过，先 `git push` 到约定的功能分支，核对远端完整 SHA 并跟踪 CI。即使 CDS 负载高、不可达、未授权或站点未定，也继续这一步。不要把含 CDS 解析与触发的 `cdscli deploy` 当成唯一推送途径。
+2. **准备预览**。已要求预览时，在 CDS 拉取、创建或部署前执行 `cdscli instance recommend`，可与 CI 并行。优先用户指定站点，其次沿用已核对项目绑定的当前实例。出现 `high`，说明负载、可能排队和可用备选，沿用当前已授权目标，无需等待用户选站或等待负载降到阈值以下。`unknown` 只表示采样未知，不推断过载或准入成功。
+3. **只触发一次**。核对目标项目、分支、提交和构建产物。先查 webhook 是否已为该 SHA 创建部署，已受理就跟踪原运行，尚未受理才按项目约定触发一次。拒绝、排空、限流、容量、权限和健康检查按服务端真实结果处理。请求超时先回查，禁止盲目重发或跨站重放。
+4. **仅暂停受影响环节**。目标确实不明确、无权写入或要切换到未获同意的备用时，保留已推送结果，仅就必要选择或授权询问用户。严禁自动切站。经确认换站后，按 `cds` 核心技能执行 `instance list`、`instance check <实例ID>`、`instance use <实例ID>`。已登记的集群成员使用经核对的统一授权和项目绑定，不向未核实地址转发密钥。重新查询分支、profile、依赖和预览 URL，不复用其他站点 ID。
+5. **分别验收**。报告推送 SHA、CI、预览运行编号与实际可见版本、正式发布各自状态。预览沿用同一提交 CI、预构建、漂移与公网入口验收。正式发布及 CDS 自更新走各自的独立授权、审批和安全门禁。
 
-现有备用分支继续部署时，遵循 `cds` 核心技能的“备用继续部署：现有分支的完整验收路径”：
-固定同 CI 提交 → 只触发一次 branch deploy → 跟踪本次 DeploymentRun → 校验运行提交、
-预构建与漂移 → 读取实际预览 URL 并检查公网入口。首次安装优先用项目目录，缺省使用
-包内公开地址快照；包内没有任何站点授权，主备项目 Key 始终各自接入。
+例：主用负载 109%，功能分支已获推送与预览授权且绑定明确。推送并核对 SHA，提示“当前站点负载 109%，预览可能排队，继续使用当前站点”，跟踪同 SHA 的 CI 和原部署。仅凭该读数不得要求选站。
 
 ## 本技能处理 / 不处理
 
@@ -55,12 +49,12 @@ CLI 的自动提示不停止原命令，也不自动切换，因此不能替代�
 
 ## 快速开始
 
-所有操作走共享的 cdscli（位于 `cds` 技能下，单一来源）：
+Git 推送可独立进行，CDS 操作走共享的 cdscli（位于 `cds` 技能下，单一来源）：
 
 ```bash
 CLI="python3 $(git rev-parse --show-toplevel)/.claude/skills/cds/cli/cdscli.py"
 
-# 一键全链路
+# 仅当尚未推送、已核对目标且不会重复触发时使用一键全链路
 $CLI deploy                              # git push + pull + deploy + ready + smoke
 
 # 拆步骤
@@ -80,11 +74,11 @@ $CLI help-me-check <branchId>            # diagnose + 根因分析 + 修复建�
 ### 场景 1：日常迭代部署
 
 ```bash
-$CLI deploy                              # 单条命令搞定
+$CLI deployment-run list --project <projectId>  # 已推送时先按分支和 SHA 查已有部署
 ```
 
 `cdscli deploy` 内部一条龙：`git push → CDS pull → 全量 deploy → 轮询就绪 → smoke`。
-单分支不重新 push 只重部署用 `$CLI branch deploy <branchId>`。
+若已推送，不再执行整条流水线。未发现重复触发风险且只需重部署时用 `$CLI branch deploy <branchId>`。
 
 > 注：cdscli 走全量 deploy（所有 profile），不做"只改后端就只部署 api"的单 profile
 > 拆分。需要单 profile 重建时直接调 API（见 [../cds/reference/api.md](../cds/reference/api.md)
@@ -109,7 +103,7 @@ $CLI help-me-check <branchId>
 
 【修复建议】
   1. 本地 `dotnet build` 复现错误
-  2. 修改后 git push → cdscli deploy
+  2. 修改后单次推送，跟踪同提交的 CI 和部署。若已推送不要再运行 cdscli deploy。
 
 【历史操作】
   最近一次: deploy 失败于 2026-04-18T15:32

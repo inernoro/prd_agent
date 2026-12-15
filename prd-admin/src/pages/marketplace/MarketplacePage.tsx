@@ -274,7 +274,7 @@ export const MarketplacePage: React.FC = () => {
   };
 
   const loadAllData = useCallback(async (background = false) => {
-    // 收藏刷新可以接替已发起的全量查询，但不能把它降级成仅技能而丢掉其他类型。
+    // 技能列表的后台刷新可以接替已发起的全量查询，但不能把它降级成仅技能而丢掉其他类型。
     const skillsOnly = background && activeLoadRef.current?.kind !== 'full';
     const requestId = ++loadRequestRef.current;
     activeLoadRef.current = { requestId, kind: skillsOnly ? 'skills' : 'full' };
@@ -317,7 +317,7 @@ export const MarketplacePage: React.FC = () => {
             ? { ...previous.byType, ...results } : results,
         }));
         setLoadError(background ? '' : personalError);
-        if (background && requestFailed) toast.error('列表刷新失败', '收藏已更新，已保留当前内容，请稍后刷新页面');
+        if (background && requestFailed) toast.error('列表刷新失败', '已保留当前内容，请稍后刷新页面');
       }
     } finally {
       if (requestId === loadRequestRef.current) setLoading(false);
@@ -371,10 +371,20 @@ export const MarketplacePage: React.FC = () => {
     if (!typeDef) return;
     setForkingId(input.id);
     try {
+      if (typeKey === 'skill') {
+        const projectName = await systemDialog.prompt({
+          title: '下载技能包',
+          message: '项目名会显示在该技能的使用项目列表中。个人使用可以留空。',
+          placeholder: '项目名（选填，最多 80 字）',
+          confirmText: '下载',
+        });
+        if (projectName === null) return;
+        input = { ...input, projectName: projectName.trim() };
+      }
       const res = await typeDef.api.fork(input);
       if (res.success) {
         toast.success(typeKey === 'skill' ? '已开始下载技能包' : '已添加到我的配置');
-        await refreshCurrentList();
+        await refreshCurrentList(typeKey === 'skill');
       } else {
         toast.error('下载失败', res.error?.message || '未知错误');
       }
@@ -511,7 +521,10 @@ export const MarketplacePage: React.FC = () => {
             {!isMobile && primaryActions}
           </div>
           <div className="marketplace-results-scroll" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
-            {showHighlights && !hasFilters && <MarketplaceHighlights skills={(dataByType.skill || []) as MarketplaceSkill[]} picks={picks} />}
+            {showHighlights && !hasFilters && (
+              <MarketplaceHighlights skills={(dataByType.skill || []) as MarketplaceSkill[]} picks={picks}
+                downloadingId={forkingId} onDownload={id => handleFork('skill', { id })} />
+            )}
             <div className="marketplace-results-heading">
               <h2>{scope !== 'all' ? MARKETPLACE_VIEWS[scope].label : hasFilters ? `筛选${categoryLabel}` : `全部${categoryLabel}`}</h2>
               <span role="status">{viewLoading ? '正在加载…' : loadError ? '加载失败' : `${filtered.length} 项`}</span>

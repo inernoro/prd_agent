@@ -37,6 +37,13 @@ async function verifyHomeOpening(browser, base, out) {
       await page.goto(base + '/');
       await page.getByRole('heading', { name: '分支，即环境。', exact: true }).waitFor({ state: 'attached' });
       await page.locator('.cdsh-boot').waitFor({ state: 'attached' });
+      assert(await page.evaluate(() => {
+        const button = document.querySelector('.cdsh-cta button');
+        return document.querySelector('.cdsh-bg > .cdsh-boot') && button &&
+          !button.closest('.cdsh-rise') && !button.disabled && getComputedStyle(button).opacity === '1';
+      }), 'opening animation must leave the console action immediately available');
+      assert(!requested.some(url => /\/assets\/(SkillDownloadDialog|ProjectListPage|LoginPage)-/.test(url)),
+        'before the session probe resolves, do not speculate on the next page or load a closed dialog');
       if (scenario.reducedMotion === 'reduce') {
         assert.equal(await page.locator('.cdsh-boot').evaluate(e => getComputedStyle(e).display), 'none');
       } else {
@@ -50,6 +57,14 @@ async function verifyHomeOpening(browser, base, out) {
       assert(!requested.some(url => /\/assets\/BranchlineScene-/.test(url)), '3D narrative must remain deferred until scroll');
       assert.deepEqual(errors, []);
       await page.screenshot({ path: path.join(out, `home-${scenario.name}.jpg`) });
+      // 键盘或浏览器按元素顶部定位后，吸顶栏不能挡住入口。
+      const consoleAction = page.locator('.cdsh-hero .cdsh-cta button.cdsh-btn-primary');
+      await consoleAction.click({ trial: true, timeout: 5500 });
+      assert(await consoleAction.evaluate(button => {
+        button.scrollIntoView({ block: 'start', behavior: 'instant' });
+        const rect = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      }), 'sticky navigation must not cover the console button after scrolling to it');
       results.push({ kind: 'home', scenario: scenario.name, ...opening, deferred3D: true, errors });
       console.log(`PASS standalone home ${scenario.name}`);
     } finally { session.release(); await context.close(); }
@@ -116,6 +131,13 @@ export async function verifyPublicLoading(browser, base, out) {
         assert.equal(await page.getByRole('link',{name:'申请身份恢复',exact:true}).getAttribute('href'), '/login?recovery=1');
         const ready=await page.locator('form.cds-auth-card').boundingBox();
         assert(Math.abs(ready.height-code.height)<1 && Math.abs(ready.y-code.y)<1, 'basic login readiness must preserve card geometry');
+        const help = page.getByRole('button', { name: '没有个人账号？', exact: true });
+        await help.click();
+        await page.getByText(/联系 CDS 管理员邀请/).waitFor({ state: 'visible' });
+        await help.click();
+        await page.getByText(/联系 CDS 管理员邀请/).waitFor({ state: 'hidden' });
+        const restored = await page.locator('form.cds-auth-card').boundingBox();
+        assert(Math.abs(restored.height-code.height)<1 && Math.abs(restored.y-code.y)<1, 'closing help must restore card geometry');
       } else {
         session.release(); config.release();
         await page.waitForFunction(()=>performance.getEntriesByType('resource').some(e=>/PublicStatusPage-.*\.js/.test(e.name)));

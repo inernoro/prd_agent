@@ -837,9 +837,14 @@ export class BranchOperationCoordinator {
       this.deploymentInputs.get(this.replayKey(pending))?.artifactAdmission?.state === 'waiting').map(pending => this.replayKey(pending));
   }
 
-  getArtifactWaiters(limit = 16, offset = 0): Array<{ pending: PendingWebhookDeploy; input: DeploymentInputSnapshot }> {
-    const pending = [...this.pendingWebhookDeploys.values()].filter(item =>
-      this.deploymentInputs.get(this.replayKey(item))?.artifactAdmission?.state === 'waiting');
+  getArtifactWaiters(limit = 16, offset = 0, filter?: { targetCommitSha?: string; keys?: ReadonlySet<string> }):
+    Array<{ pending: PendingWebhookDeploy; input: DeploymentInputSnapshot }> {
+    const pending = [...this.pendingWebhookDeploys.values()].filter(item => {
+      const key = this.replayKey(item);
+      const admission = this.deploymentInputs.get(key)?.artifactAdmission;
+      return admission?.state === 'waiting' && (!filter?.keys || filter.keys.has(key))
+        && (!filter?.targetCommitSha || admission.targetCommitSha.toLowerCase() === filter.targetCommitSha);
+    });
     const selected = [];
     for (let index = 0; index < Math.min(16, limit, pending.length); index++) {
       const item = pending[(offset + index) % pending.length];

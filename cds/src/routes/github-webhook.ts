@@ -37,6 +37,8 @@ import {
   classifyWebhookNoise,
   type WebhookNoiseStats,
 } from '../services/github-webhook-noise.js';
+import { wakeArtifactWaitersAfterWorkflow } from '../services/artifact-admission-wait.js';
+import type { BranchOperationCoordinator } from '../services/branch-operation-coordinator.js';
 import type { StateService } from '../services/state.js';
 import { projectIdentityResponse, projectIdentityActorFromRequest } from '../services/project-identity-history.js';
 import type { GithubWebhookDelivery, GithubAppWhitelistSettings } from '../types.js';
@@ -51,6 +53,7 @@ import {
 import {
   GitHubWebhookDispatcher,
   type WebhookDispatchResult,
+  type GitHubWorkflowRunEvent,
 } from '../services/github-webhook-dispatcher.js';
 import {
   evaluateGitHubOwner,
@@ -75,6 +78,7 @@ import type { PlanningGithubObserver } from '../services/engineering-planning-pu
 
 export interface GitHubWebhookRouterDeps {
   stateService: StateService;
+  branchOperationCoordinator?: BranchOperationCoordinator;
   /** Receives repository facts only after the existing signature and owner gates. */
   observePlanningGithubEvent?: PlanningGithubObserver;
   /**
@@ -530,6 +534,15 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
       return;
     }
 
+    if (eventName === 'workflow_run' && deps.branchOperationCoordinator && config.mode !== 'executor') {
+      try {
+        wakeArtifactWaitersAfterWorkflow(deps.branchOperationCoordinator, stateService, payload as GitHubWorkflowRunEvent);
+      } catch {
+        // 提前复核异常时仍保留原巡检和 dispatcher 已返回的正常部署请求。
+        console.warn(`[webhook] 镜像等待复核调度失败，等待巡检 (delivery=${deliveryId || '?'})`);
+      }
+    }
+
     /*
      * 逐项目分发时某个项目抛了错：dispatcher 已把它兜成一条结果、其余项目照常跑完
      * （见 runPerProject）。但**失败必须仍然看得见**——这条响应契约的本意是「不回
@@ -623,14 +636,14 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
               branch.lastDeployDispatchStatus = 'failed';
               branch.lastDeployDispatchError = 'CDS 自更新中，部署已排队等待有界补发';
               try {
-                stateService.save();
+                stateService.save([{ kind: 'branches', id: request.branchId }]);
                 await stateService.flush();
               } catch {
                 const reason = '自更新补发队列保存失败，请在更新结束后手动重试部署';
                 if (branch.maintenanceDeferredDeploy === pending) {
                   branch.maintenanceDeferredDeploy = undefined;
                   branch.lastDeployDispatchError = reason;
-                  try { stateService.save(); } catch { /* 保留内存诊断，不把异步异常抛出 Express。 */ }
+                  try { stateService.save([{ kind: 'branches', id: request.branchId }]); } catch { /* 保留内存诊断，不把异步异常抛出 Express。 */ }
                 }
                 if (isPrimary) { outcome.deployDispatched = false; outcome.dispatchAction = 'error'; outcome.deployDispatchError = reason; outcome.dispatchReason = reason; }
                 else fanoutDeployFailed += 1;
@@ -1364,7 +1377,8 @@ function markWebhookDeployDispatch(
       timestamp: ts,
     }],
   });
-  stateService.save();
+  // appendLog 写入全局 logs；即使部署端点在两次派发记录之间触发 flush，也要各自持久化。
+  stateService.save([{ kind: 'branches', id: branchId }, { kind: 'global' }]);
 }
 
 function markWebhookDeployDispatchFailed(stateService: StateService, branchId: string, message: string): void {
@@ -1398,7 +1412,7 @@ function markWebhookDeployDispatchFailed(stateService: StateService, branchId: s
     actor: 'system:webhook',
     note: `Webhook 部署未启动: ${message.slice(0, 180)}`,
   });
-  stateService.save();
+  stateService.save([{ kind: 'branches', id: branchId }, { kind: 'global' }, { kind: 'activityLogs' }]);
 }
 
 export function defaultLocalhostDeploy(config: CdsConfig, stateService: StateService): (branchId: string, commitSha: string) => Promise<void> {
@@ -1554,7 +1568,7 @@ async function postOrUpdatePrComment(
   stateService.updateBranchGithubMeta(branchId, {
     githubPreviewCommentId: result.id,
   });
-  stateService.save();
+  stateService.save([{ kind: 'branches', id: branchId }]);
 }
 
 /**
