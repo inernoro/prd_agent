@@ -8,6 +8,8 @@ import { MongoSplitStateBackingStore, type ISplitMongoCollection, type ISplitMon
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
 import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
 import { StateService } from '../../src/services/state.js';
+import { WorktreeService, CURRENT_WORKTREE_LAYOUT_VERSION } from '../../src/services/worktree.js';
+import { reconcileStaleDeployDispatches } from '../../src/services/deploy-dispatch-reconciler.js';
 import { SchedulerService } from '../../src/services/scheduler.js';
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
@@ -301,6 +303,53 @@ describe('MongoSplitStateBackingStore', () => {
         for (const run of Object.values(durable.deploymentRuns ?? {})) expect(run.events[0].message).toBe('history'.repeat(1024));
       } finally { await reopened.close(); }
     } finally { saves.mockRestore(); clones.mockRestore(); scheduler.stop(); await store.close(); }
+  });
+
+  it('persists migration, dispatch recovery, reports and alarm receipts without cloning unrelated history', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-scoped-notifications-'));
+    const base = path.join(dir, 'worktrees'), legacy = path.join(base, 'preview');
+    fs.mkdirSync(legacy, { recursive: true });
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.branches.b = { id: 'b', branch: 'preview', worktreePath: legacy, status: 'idle', services: {},
+      createdAt: '2026-07-21T00:00:00Z', lastDeployDispatchAt: '2026-07-21T00:01:00Z', lastDeployDispatchStatus: 'dispatching' };
+    seed.deploymentRuns = { kept: makeRun('kept', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService(path.join(dir, 'state.json'), dir, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone'), saves = vi.spyOn(state, 'save');
+    try {
+      expect(WorktreeService.migrateStoredLayout(base, state)).toBe(1);
+      await state.flush();
+      saves.mockClear();
+      expect(WorktreeService.migrateStoredLayout(base, state)).toBe(0);
+      expect(saves).not.toHaveBeenCalled();
+      const record = await state.createAcceptanceReportAsync({ title: 'initial', format: 'md', content: 'first' });
+      await state.flush();
+      await state.updateAcceptanceReportAsync(record.id, { title: 'updated', content: 'second' });
+      await state.flush();
+      state.upsertAlarmChannel({ id: 'receipt', name: 'receipt', kind: 'bark', enabled: true, projects: [],
+        events: ['business-down'], createdAt: 1, updatedAt: 2 });
+      await state.flush();
+      expect(reconcileStaleDeployDispatches(state, { now: new Date('2026-07-21T01:00:00Z') })).toHaveLength(1);
+      await state.flush();
+      expect(clones.mock.calls.some(([v]) => v === state.getState())).toBe(false);
+      expect(saves).not.toHaveBeenCalledWith();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.worktreeLayoutVersion).toBe(CURRENT_WORKTREE_LAYOUT_VERSION);
+        expect(durable.branches.b).toMatchObject({ worktreePath: path.join(base, 'default', 'preview'),
+          lastDeployDispatchStatus: 'interrupted' });
+        expect(durable.logs.b.at(-1)?.events[0]?.step).toBe('webhook-dispatch');
+        expect(durable.acceptanceReports).toContainEqual(expect.objectContaining({ id: record.id, title: 'updated' }));
+        expect(durable.alarmChannels?.[0]?.id).toBe('receipt');
+        expect(durable.deploymentRuns?.kept?.id).toBe('kept');
+      } finally { await reopened.close(); }
+    } finally {
+      saves.mockRestore(); clones.mockRestore(); await store.close(); fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   async function acceptedRunFixture() {

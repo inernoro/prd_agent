@@ -2667,18 +2667,10 @@ const worktreeService = new WorktreeService(shell);
 // so subsequent boots skip the scan. See doc/plan.cds.backlog-matrix.md
 // §FU-04 for the rationale.
 try {
-  const migratedCount = WorktreeService.migrateFlatLayoutIfNeeded({
-    worktreeBase: config.worktreeBase,
-    projectIds: stateService.getProjects().map(p => p.id),
-    branches: stateService.getAllBranches().map(b => ({ id: b.id, projectId: b.projectId, worktreePath: b.worktreePath })),
-    currentVersion: stateService.getWorktreeLayoutVersion(),
-    updateBranchWorktreePath: (branchId, nextPath) => stateService.setBranchWorktreePath(branchId, nextPath),
-    markMigrated: (v) => stateService.setWorktreeLayoutVersion(v),
-  });
+  const migratedCount = WorktreeService.migrateStoredLayout(config.worktreeBase, stateService);
   if (migratedCount > 0) {
     console.log(`  [worktree] FU-04 migration: adopted ${migratedCount} legacy worktree(s) under '${config.worktreeBase}/default/'`);
   }
-  stateService.save();
 } catch (err) {
   console.warn(`  [worktree] FU-04 migration skipped due to error: ${(err as Error).message}`);
 }
