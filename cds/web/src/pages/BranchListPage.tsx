@@ -1840,12 +1840,13 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     setPerfCriticals([]);
     if (!canManageConsole) return;
     const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
     const read = apiRequest<PerfHealth>('/api/cds-system/perf-health', {signal:controller.signal});
     const clear = healthRead.offer(read);
     read.then((res) => {
       if (!controller.signal.aborted) setPerfCriticals((res.warnings || []).filter((w) => w.level === 'critical'));
-    }).catch(() => { /* best-effort */ });
-    return () => { clear(); controller.abort(); };
+    }).catch(() => { /* best-effort */ }).finally(() => window.clearTimeout(timeout));
+    return () => { window.clearTimeout(timeout); clear(); controller.abort(); };
   }, [canManageConsole, healthRead]);
   const [slowHttpState, setSlowHttpState] = useState<SlowHttpState>({ status: 'idle' });
   const [redeployFailedRunning, setRedeployFailedRunning] = useState(false);

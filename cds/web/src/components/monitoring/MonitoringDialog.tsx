@@ -27,7 +27,7 @@ export interface MonitoringDialogProps {
   onOpenChange: (open: boolean) => void;
   projectId?: string;
   projectName?: string;
-  takeHealth?: () => Promise<PerfHealth> | undefined;
+  takeHealth?: (signal:AbortSignal) => Promise<PerfHealth> | undefined;
   /**
    * 项目级运维操作页签（清理 / 请求观测 / 访问痕迹 等）。由项目页拆成多个页签传入，
    * 与内置的 性能/执行器/活动 并列，统一在一个「运维」侧抽屉里（2026-06-22 用户：
