@@ -1,5 +1,6 @@
 import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -52,7 +53,7 @@ import rustIconUrl from 'devicon/icons/rust/rust-original.svg';
 import { useCdsEvents } from '@/hooks/useCdsEvents';
 import { useNowTick } from '@/hooks/useNowTick';
 import { readProjectInventoryPreferences, writeProjectInventoryPreferences, type ProjectInventoryPreferences } from '@/lib/projectInventoryPreferences';
-import { AppShell, ProjectListTopBar, Workspace, useCanShowProjectActions } from '@/components/layout/AppShell';
+import { AppShell, PaletteHint, ProjectListTopBar, Workspace, openCommandPalette, useCanShowProjectActions } from '@/components/layout/AppShell';
 import { ProjectListSkeleton } from '@/components/skeletons/PageSkeletons';
 import { ProjectInventorySections } from '@/components/project/ProjectInventorySections';
 import { INITIAL_PROJECT_SELECTION, ProjectInventoryHeader, projectEnvironmentNames, selectInventoryProjects, type ProjectEnvironmentStatus, type ProjectEnvironmentTarget, type ProjectInventorySelection } from '@/components/project/ProjectInventoryHeader';
@@ -875,6 +876,7 @@ export function ProjectListPage(): JSX.Element {
 
         {state.status === 'ok' ? <ProjectInventoryHeader
           projects={projects} selection={inventorySelection} onChange={updateInventorySelection}
+          globalSearch={<PaletteHint inlineSearch={() => openCommandPalette(inventorySelection.query)} />}
           targets={environmentTargets} environmentStatus={environmentStatus} canManageProjects={canManageProjects}
           importOpen={repositoryImportOpen} onImport={() => setRepositoryImportOpen(open => !open)}
           onCreate={() => { setCreateAutoPickRepo(false); setCreateOpen(true); }}
@@ -1985,7 +1987,8 @@ export function ProjectCard({
   const monogram = (project.slug || project.name || project.id).slice(0, 2).toLocaleUpperCase();
 
   return (
-    <article className="cds-project-card cds-cv-auto" data-project-id={project.id} data-paused={paused || undefined} data-pinned={pinned || undefined}>
+    <SurfaceCard surfaceId={`project:${project.id}`} detailHref={projectHref(project)}
+      className="cds-project-card cds-cv-auto" data-project-id={project.id} data-paused={paused || undefined} data-pinned={pinned || undefined}>
       <a data-surface-route href={projectHref(project)}
         onClick={event => {
           if (project.kind !== 'shared-service' && event.button === 0 && !event.metaKey && !event.ctrlKey
@@ -2050,7 +2053,7 @@ export function ProjectCard({
           </DropdownMenu>
         </div>
       ) : null}
-    </article>
+    </SurfaceCard>
   );
 }
 

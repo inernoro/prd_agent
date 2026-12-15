@@ -9,6 +9,8 @@
  * - JSON only. Multipart uploads should fetch directly.
  */
 
+import { acknowledgeChange, isConfirmedChange } from './navigationReceipt';
+
 export class ApiError extends Error {
   /**
    * 2026-05-28 增:transient 标志。
@@ -178,6 +180,7 @@ async function fetchAndParse(
       // leave as text
     }
   }
+  if (isConfirmedChange(init.method ?? 'GET', res.status, parsed)) acknowledgeChange();
   const requestId = res.headers.get('x-cds-request-id') || undefined;
   return { res, parsed, requestId };
 }

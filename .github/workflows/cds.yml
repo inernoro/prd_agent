@@ -304,6 +304,24 @@ jobs:
         if: matrix.part == 1
         run: pnpm run smoke:mobile-layout:offline
 
+      - name: Project and branch search and card navigation (offline)
+        if: matrix.part == 2
+        env:
+          CDS_CARD_EVIDENCE: ${{ github.workspace }}/work/card-navigation
+        run: |
+          pnpm --dir web typecheck
+          pnpm --dir web build
+          pnpm exec vitest run tests/web/{palette-contrast-guard,page-enter-containing-block,navigation-receipt,surface-motion,theme-ripple,topbar-actions-right}.test.ts
+          pnpm run smoke:card-navigation
+
+      - name: Preserve card navigation evidence
+        if: always() && matrix.part == 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: cds-card-navigation
+          path: work/card-navigation/
+          if-no-files-found: ignore
+
       - name: Report reading and small-data layout regression
         if: matrix.part == 2
         env:

@@ -19,6 +19,7 @@
     "smoke:mobile-layout": "node scripts/mobile-layout-smoke.mjs",
     "smoke:branch-lifecycle": "node scripts/branch-lifecycle-smoke.mjs",
     "smoke:mobile-layout:offline": "node scripts/mobile-layout-smoke.mjs --offline",
+    "smoke:card-navigation": "node scripts/card-navigation-smoke.mjs",
     "smoke:branch-picker-motion": "node scripts/branch-picker-motion-smoke.mjs",
     "smoke:select-boundary": "node scripts/select-boundary-smoke.mjs",
     "audit:dropdowns": "node scripts/dropdown-inventory.mjs",
