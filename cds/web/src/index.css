@@ -6421,11 +6421,14 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 /* 抽屉与运行操作台焦点环内缩校准：避免滚动容器边缘切掉键盘焦点环，并确保未展开 details 子菜单不外溢 */
 details:not([open]) > :not(summary) { display: none; }
 .cds-branch-detail-drawer [aria-label='部署事实更新时间'],
-.cds-branch-detail-header .text-\[0\.625rem\] { font-size: 0.71875rem; font-weight: 500; }
-.cds-branch-detail-drawer :is(dt, th) { font-weight: 600; color: hsl(var(--foreground) / 0.78); }
-.cds-branch-detail-drawer :is(dd, code) { font-weight: 500; }
-.cds-branch-detail-drawer .text-\[0\.6875rem\],
-.cds-branch-detail-drawer .text-\[0\.625rem\] { font-weight: 500; }
+.cds-branch-detail-header .text-\[0\.625rem\] { font-size: 0.71875rem; }
+:where(.cds-branch-detail-drawer) :where(dt, th):not(.font-normal, .font-medium, .font-bold) {
+  font-weight: 600;
+  color: hsl(var(--foreground) / 0.78);
+}
+:where(.cds-branch-detail-drawer) :where(dd, code, .text-\[0\.6875rem\], .text-\[0\.625rem\]):not(.font-semibold, .font-bold) {
+  font-weight: 500;
+}
 button[aria-label='关闭分支详情']:focus-visible,
 .cds-branch-detail-drawer :is(button, a, input, select, [tabindex]):focus-visible {
   outline: 2px solid hsl(var(--ring));

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { drawerTabs } from '../../web/src/components/branch/drawerTabs.js';
+import { drawerTabs, resolveDrawerTabShortcutIndex } from '../../web/src/components/branch/drawerTabs.js';
 import { isSameCommitSha } from '../../web/src/components/branch/BranchCommitsLedger.js';
 import {
   mergeRuntimeOverrideFields,
@@ -231,5 +231,55 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(html).toContain('text-bad');
     expect(html).toContain('text-[hsl(var(--warn-ink))]');
     expect(html).toContain('text-[hsl(var(--ok-ink))]');
+  });
+
+  it('页签快捷键兼容 macOS Option 符号输出与 AZERTY Shift 数字行，且双屏对照采用共享顶栏行对齐', () => {
+    expect(
+      resolveDrawerTabShortcutIndex({
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        code: 'Digit1',
+        key: '¡',
+      }),
+    ).toBe(0);
+    expect(
+      resolveDrawerTabShortcutIndex({
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: true,
+        code: 'Digit4',
+        key: '4',
+      }),
+    ).toBe(3);
+    expect(
+      resolveDrawerTabShortcutIndex({
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        code: 'Digit9',
+        key: '9',
+      }),
+    ).toBeNull();
+    expect(
+      resolveDrawerTabShortcutIndex({
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        code: 'Digit2',
+        key: '2',
+      }),
+    ).toBeNull();
+
+    const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
+    const css = stripComments(read('index.css'));
+    expect(drawer).toContain('skipNextTabScrollResetRef');
+    expect(drawer).toContain('lg:grid-rows-[auto_minmax(0,1fr)]');
+    expect(css).toContain(':where(.cds-branch-detail-drawer)');
+    expect(css).toContain(':not(.font-semibold, .font-bold)');
   });
 });

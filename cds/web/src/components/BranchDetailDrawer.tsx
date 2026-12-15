@@ -25,7 +25,7 @@ import { useNowTick } from '@/hooks/useNowTick';
 import { statusClass, statusRailClass } from '@/lib/statusStyle';
 import { ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
 import { BranchDrawerSkeleton } from '@/components/branch/BranchDrawerSkeleton';
-import { DRAWER_TAB_BUTTON_CLASS, DRAWER_TAB_NAV_CLASS, drawerTabs, type DrawerTab } from '@/components/branch/drawerTabs';
+import { DRAWER_TAB_BUTTON_CLASS, DRAWER_TAB_NAV_CLASS, drawerTabs, resolveDrawerTabShortcutIndex, type DrawerTab } from '@/components/branch/drawerTabs';
 import { EnvEditor } from '@/pages/cds-settings/EnvEditor';
 import type { DeploymentPath } from '../../../src/shared/deployment-path';
 import { DeploymentFailurePath } from '@/components/deployment/DeploymentFailurePath';
@@ -1201,6 +1201,8 @@ export function BranchDetailDrawer({
   const [logQuery, setLogQuery] = useState('');
   const logsSectionRef = useRef<HTMLElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const skipNextTabScrollResetRef = useRef(false);
+  const lastScrollBranchIdRef = useRef<string | null>(branchId);
   const [copiedHeaderField, setCopiedHeaderField] = useState<'branch' | 'sha' | null>(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
   // 失败诊断(2026-05-04 UX 优化):分支 status === 'error' 时 lazy-load,显示
@@ -2376,11 +2378,14 @@ export function BranchDetailDrawer({
   }, [activeTab, loadSecondaryServiceLogs, logsMode, open, secondaryLogService?.profileId, secondaryServiceLogs.profileId, secondaryServiceLogs.status, splitLogsOpen]);
 
   const openFailureLogs = useCallback((profileId?: string) => {
+    if (activeTab !== 'logs') {
+      skipNextTabScrollResetRef.current = true;
+    }
     openContainerLogs(profileId);
     window.requestAnimationFrame(() => {
       logsSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     });
-  }, [openContainerLogs]);
+  }, [activeTab, openContainerLogs]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -2391,13 +2396,28 @@ export function BranchDetailDrawer({
   }, [open]);
 
   useEffect(() => {
+    const branchChanged = lastScrollBranchIdRef.current !== branchId;
+    lastScrollBranchIdRef.current = branchId;
+    if (branchChanged) {
+      skipNextTabScrollResetRef.current = false;
+      scrollBodyRef.current?.scrollTo({ top: 0 });
+      return;
+    }
+    if (skipNextTabScrollResetRef.current) {
+      skipNextTabScrollResetRef.current = false;
+      window.requestAnimationFrame(() => {
+        logsSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      });
+      return;
+    }
     scrollBodyRef.current?.scrollTo({ top: 0 });
   }, [activeTab, branchId]);
 
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const idx = resolveDrawerTabShortcutIndex(event, drawerTabs.length);
+      if (idx === null) return;
       const target = event.target as HTMLElement | null;
       if (
         target
@@ -2408,8 +2428,6 @@ export function BranchDetailDrawer({
       ) {
         return;
       }
-      const idx = Number(event.key) - 1;
-      if (!Number.isInteger(idx) || idx < 0 || idx >= drawerTabs.length) return;
       const nextTab = drawerTabs[idx];
       if (!nextTab) return;
       event.preventDefault();
@@ -3109,60 +3127,60 @@ export function BranchDetailDrawer({
                           ) : null}
                         </div>
                         {splitLogsOpen && services.length > 1 ? (
-                          <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[hsl(var(--hairline))] overflow-hidden lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-                            <div className="flex min-h-0 flex-col overflow-hidden">
-                              <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-1.5 text-xs">
-                                <span className="font-semibold text-foreground/85">基准容器</span>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {selectedLogService ? (
-                                    <span className="inline-flex items-center gap-1.5 rounded border border-primary/50 bg-primary/10 px-2 py-0.5 font-mono text-[0.6875rem] font-semibold text-foreground">
-                                      <span className={`h-1.5 w-1.5 rounded-full ${selectedLogService.status === 'running' ? 'bg-ok' : selectedLogService.status === 'error' ? 'bg-destructive' : 'bg-muted-foreground/40'}`} />
-                                      {selectedMemberTarget ? `${selectedMemberTarget.pid} · ${selectedMemberTarget.member.id}` : selectedLogService.profileId}
-                                      <span className="text-muted-foreground">:{selectedLogService.hostPort || '?'}</span>
-                                    </span>
-                                  ) : (
-                                    <span className="text-muted-foreground">未选择</span>
-                                  )}
-                                </div>
+                          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-2 lg:grid-rows-[auto_minmax(0,1fr)]">
+                            <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-1.5 text-xs lg:col-start-1 lg:row-start-1">
+                              <span className="font-semibold text-foreground/85">基准容器</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {selectedLogService ? (
+                                  <span className="inline-flex items-center gap-1.5 rounded border border-primary/50 bg-primary/10 px-2 py-0.5 font-mono text-[0.6875rem] font-semibold text-foreground">
+                                    <span className={`h-1.5 w-1.5 rounded-full ${selectedLogService.status === 'running' ? 'bg-ok' : selectedLogService.status === 'error' ? 'bg-destructive' : 'bg-muted-foreground/40'}`} />
+                                    {selectedMemberTarget ? `${selectedMemberTarget.pid} · ${selectedMemberTarget.member.id}` : selectedLogService.profileId}
+                                    <span className="text-muted-foreground">:{selectedLogService.hostPort || '?'}</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-muted-foreground">未选择</span>
+                                )}
                               </div>
+                            </div>
+                            <div className="flex min-h-0 flex-col overflow-hidden lg:col-start-1 lg:row-start-2">
                               <ServiceLogsPanel
                                 service={selectedLogService}
                                 state={filterServiceLogs(serviceLogs, logQuery)}
                                 replica={selectedMemberTarget ? { pid: selectedMemberTarget.pid, memberId: selectedMemberTarget.member.id } : undefined}
                               />
                             </div>
-                            <div className="flex min-h-0 flex-col overflow-hidden">
-                              <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-1.5 text-xs">
-                                <span className="font-semibold text-foreground/85">对照容器</span>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {services.map((svc) => (
-                                    <button
-                                      key={svc.profileId}
-                                      type="button"
-                                      onClick={() => void loadSecondaryServiceLogs(svc.profileId)}
-                                      className={`rounded border px-2 py-0.5 font-mono text-[0.6875rem] font-medium transition-colors ${
-                                        secondaryLogService?.profileId === svc.profileId
-                                          ? 'border-primary bg-primary/10 font-semibold text-foreground'
-                                          : 'border-[hsl(var(--hairline))] text-foreground/75 hover:text-foreground'
-                                      }`}
-                                    >
-                                      {svc.profileId}
-                                    </button>
-                                  ))}
+                            <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-y border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-1.5 text-xs lg:col-start-2 lg:row-start-1 lg:border-l lg:border-t-0">
+                              <span className="font-semibold text-foreground/85">对照容器</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {services.map((svc) => (
                                   <button
+                                    key={svc.profileId}
                                     type="button"
-                                    className="ml-1 inline-flex items-center rounded p-0.5 text-muted-foreground hover:text-foreground"
-                                    title="关闭对照容器"
-                                    aria-label="关闭对照容器"
-                                    onClick={() => {
-                                      setSplitLogsOpen(false);
-                                      setTempWideForSplit(false);
-                                    }}
+                                    onClick={() => void loadSecondaryServiceLogs(svc.profileId)}
+                                    className={`rounded border px-2 py-0.5 font-mono text-[0.6875rem] font-medium transition-colors ${
+                                      secondaryLogService?.profileId === svc.profileId
+                                        ? 'border-primary bg-primary/10 font-semibold text-foreground'
+                                        : 'border-[hsl(var(--hairline))] text-foreground/75 hover:text-foreground'
+                                    }`}
                                   >
-                                    <X className="h-3.5 w-3.5" />
+                                    {svc.profileId}
                                   </button>
-                                </div>
+                                ))}
+                                <button
+                                  type="button"
+                                  className="ml-1 inline-flex items-center rounded p-0.5 text-muted-foreground hover:text-foreground"
+                                  title="关闭对照容器"
+                                  aria-label="关闭对照容器"
+                                  onClick={() => {
+                                    setSplitLogsOpen(false);
+                                    setTempWideForSplit(false);
+                                  }}
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
                               </div>
+                            </div>
+                            <div className="flex min-h-0 flex-col overflow-hidden lg:col-start-2 lg:row-start-2 lg:border-l lg:border-[hsl(var(--hairline))]">
                               <ServiceLogsPanel
                                 service={secondaryLogService}
                                 state={filterServiceLogs(secondaryServiceLogs, logQuery)}
