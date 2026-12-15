@@ -15,6 +15,8 @@
 import os from 'node:os';
 import { Router, type Request, type Response } from 'express';
 
+import { getOperationHotspots } from '../services/operation-hotspots.js';
+import { getServiceHotspots, getLatestResourceUsage } from '../services/resource-usage-sampler.js';
 import { getEventLoopLag } from '../services/event-loop-lag.js';
 import { getMainThreadDiagnostics } from '../services/main-thread-diagnostics.js';
 import {
@@ -46,6 +48,32 @@ function mb(bytes: number): number {
   return Math.round(bytes / 1024 / 1024);
 }
 
+// Only known section names can reach the browser, even if future instrumentation
+// includes a dynamic label. Avoid adding nested sections into one CPU percentage.
+const sectionLabels = new Map([
+  ['api.branches.compute', '计算分支列表'], ['api.branches.serialize', '序列化分支列表'],
+  ['api.branches.widget-serialize', '序列化浮窗数据'], ['sse.state.broadcast', '广播状态更新'],
+  ['sse.branches.snapshot.project', '推送项目分支快照'], ['sse.branches.snapshot.all', '推送全部分支快照'],
+  ['sse.branches.event', '分发分支事件'], ['uptime.persist', '保存探活历史'],
+  ['state.snapshot.full-clone', '复制完整状态'], ['state.snapshot.partial-clone', '复制增量状态'],
+  ['state.snapshot.sanitize', '整理状态快照'], ['state.persist.serialize.global', '序列化全局状态'],
+  ['state.persist.serialize.json-file', '写入本地状态'], ['state.persist.serialize.projects', '序列化项目'],
+  ['state.persist.serialize.branches', '序列化分支'], ['state.persist.serialize.deploymentRuns', '序列化部署记录'],
+  ['state.persist.serialize.deploymentVersions', '序列化部署版本'], ['state.persist.serialize.selfUpdateHistory', '序列化更新历史'],
+  ['state.persist.serialize.webhookDeliveries', '序列化推送回执'], ['state.persist.serialize.activityLogs', '序列化活动日志'],
+  ['state.persist.serialize.acceptanceTasks', '序列化验收任务'],
+]);
+
+function threadWindow(snapshot: ReturnType<typeof getMainThreadDiagnostics>['current']) {
+  const { startedAt, durationMs, sections, gc } = snapshot;
+  const rows = sections.flatMap(({ name, count, totalMs, maxMs }) => {
+    const label = sectionLabels.get(name);
+    return label ? [{ name: label, count, totalMs, maxMs }] : [];
+  });
+  if (gc.count) rows.push({ name: '内存回收', count: gc.count, totalMs: gc.totalMs, maxMs: gc.maxMs });
+  return { startedAt, durationMs, rows };
+}
+
 interface BrowserArchive {
   store: Pick<ExperienceArchive, 'append' | 'read'>;
   currentBuild(): Promise<string>;
@@ -57,6 +85,35 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive): Rout
   let minute = 0;
   let total = 0;
   const router = Router();
+
+  // No Docker, profiling, log queries or persisted request identities on the operator's read path.
+  router.get('/cds-system/diagnostics/operation-hotspots', (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (denySystemScope(req, res)) return;
+    if (!isHumanSystemOwner(req)) return void res.status(403).json({ error: 'owner_required' });
+    const project = req.query.project;
+    if (project !== undefined && (typeof project !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(project))) {
+      return void res.status(400).json({ error: 'invalid_project' });
+    }
+    const now = Date.now();
+    const thread = getMainThreadDiagnostics();
+    const usage = project ? getLatestResourceUsage() : null;
+    const builds = usage && now - usage.sampledAt <= 2 * usage.intervalMs
+      ? usage.projects.find(p => p.projectId === project)?.recentBuilds1h ?? null : null;
+    // Do not return raw SSE keys, project inventory, browser traces or state call stacks.
+    res.json({
+      generatedAt: new Date(now).toISOString(),
+      requests: getOperationHotspots(),
+      thread: {
+        current: threadWindow(thread.current),
+        previous: thread.previous && threadWindow(thread.previous),
+        eventLoop: getEventLoopLag().current,
+        streams: Object.values(thread.sseOpen).reduce((sum, n) => sum + n, 0),
+      },
+      builds,
+      services: project ? getServiceHotspots(project) : null,
+    });
+  });
 
   router.get('/cds-system/diagnostics/main-thread', (req, res) => {
     if (denySystemScope(req, res)) return;
