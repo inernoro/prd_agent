@@ -1,3 +1,4 @@
+import { startupTimingSnapshot } from '../services/startup-timing.js';
 import {assertConfigOnlyInfraStorage,planFreshCatalogInfra,assertFreshLegacyVolumesAbsent,type FreshInfraPlan} from '../services/fresh-catalog-storage-plan.js';
 import {ProfileStorageProvisionService,profileStorageBranchIdentity} from '../services/profile-storage-provision.js';
 import { StorageProvisionService,storageProvisionDigest } from '../services/storage-provision.js';
@@ -895,6 +896,7 @@ async function computeSelfStatusPayload(
     remoteAheadSubjects,
     lastSelfUpdate,
     selfUpdateHistory: history,
+    processStartup: startupTimingSnapshot(),
     activeSelfUpdate,
     webBuildSha,
     webBuildError,

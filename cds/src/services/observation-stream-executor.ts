@@ -8,7 +8,7 @@ export class ObservationStreamExecutor {
   private admitted = 0;
   private closed = false;
   constructor(private readonly concurrency = 8) {
-    this.shell = new IsolatedShellExecutor(new ShellExecutor(), { concurrency, maxQueued: 1 });
+    this.shell = new IsolatedShellExecutor(new ShellExecutor(), { concurrency, maxQueued: 1, onDemandStreams: true });
   }
   start(): Promise<void> { return this.shell.start(); }
   getLifecycle(): ReturnType<IsolatedShellExecutor['getLifecycle']> { return this.shell.getLifecycle(); }
