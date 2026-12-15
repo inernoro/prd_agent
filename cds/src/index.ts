@@ -174,7 +174,7 @@ import { startRotationRecoveryArtifactCleanup } from './services/infra-local-rec
 (globalThis as unknown as { __CDS_PROCESS_STARTED_AT?: string }).__CDS_PROCESS_STARTED_AT = new Date().toISOString();
 import type { ServerEventLogSink, ServerEventSeverity } from './services/server-event-log-store.js';
 import { DockerEventMonitor } from './services/container-diagnostics.js';
-import { classifyDockerLifecycleEvent } from './services/docker-lifecycle-classifier.js';
+import { applyDockerStop, saveBranchStop } from './services/docker-lifecycle-state.js';
 import { SystemLogMonitor } from './services/system-log-monitor.js';
 import {
   BranchOperationCoordinator,
@@ -2817,50 +2817,10 @@ const resourceUsageSampler = (config.mode === 'executor' || isPreviewInstance())
   : new ResourceUsageSampler(stateService, containerService);
 resourceUsageSampler?.start();
 
-function allBranchServicesInactive(branch: { services?: Record<string, { status?: string }> }): boolean {
-  return Object.values(branch.services || {}).every((item) =>
-    item.status !== 'running' &&
-    item.status !== 'starting' &&
-    item.status !== 'building' &&
-    item.status !== 'restarting'
-  );
-}
-
 const dockerEventMonitor = new DockerEventMonitor(shell, activeServerEventLogStore, async (event) => {
-  const action = String(event.action || '').toLowerCase();
-  if (!['die', 'kill', 'destroy', 'oom'].includes(action)) return;
-  if (!event.branchId || !event.profileId || !event.containerName) return;
-  const branch = stateService.getBranch(event.branchId);
-  const svc = branch?.services?.[event.profileId];
-  if (!branch || !svc || svc.containerName !== event.containerName) return;
-  const previousStatus = svc.status;
-  if (!['running', 'starting', 'building', 'restarting'].includes(String(previousStatus || ''))) return;
-
-  // 分支名只有 state 这边有（docker label 只带 cds.branch.id），传进去让停止原因
-  // 能说「分支 xxx」而不是一串容器名 —— 外因要说给人听（external-cause-first）。
-  const classified = classifyDockerLifecycleEvent({ ...event, branchName: branch.branch });
-  svc.status = classified.nextServiceStatus;
-  svc.errorMessage = classified.reason;
-  if (allBranchServicesInactive(branch)) {
-    branch.status = classified.nextBranchStatus;
-    branch.errorMessage = classified.nextBranchStatus === 'error' ? classified.reason : undefined;
-  }
-  branch.lastStoppedAt = new Date().toISOString();
-  branch.lastStopReason = classified.reason;
-  branch.lastStopSource = classified.source;
-  if (classified.unexpected) {
-    stateService.incrementBranchStat(branch.id, 'stopCount');
-  }
-  try {
-    stateService.appendActivityLog(branch.projectId, {
-      type: classified.unexpected ? 'crash' : 'stop',
-      branchId: branch.id,
-      branchName: branch.branch,
-      actor: 'docker-events',
-      note: classified.reason,
-    });
-  } catch { /* activity log is best-effort */ }
-  stateService.save();
+  const change = applyDockerStop(stateService, event);
+  if (!change) return;
+  const { branch, svc, previousStatus, classified, action } = change;
   branchEvents.emitEvent({
     type: 'branch.status',
     payload: {
@@ -3133,7 +3093,7 @@ schedulerService.setCoolFn(async (slug: string) => {
   let branchOperationFinalStatus: 'completed' | 'failed' | 'cancelled' = 'completed';
   try {
   branch.status = 'stopping';
-  stateService.save();
+  stateService.save([{ kind: 'branches', id: branch.id }]);
   for (const svc of Object.values(branch.services)) {
     branchOperationLease?.assertCurrent(`scheduler cooling before ${svc.profileId}`);
     const observed = getObservedRunningContainerNames();
@@ -3258,7 +3218,7 @@ schedulerService.setCoolFn(async (slug: string) => {
   // 调度器降温也要 +1 stopCount，否则 UI 上"停止次数"对调度器停止漏计。
   stateService.incrementBranchStat(slug, 'stopCount');
   branchOperationLease?.assertCurrent('scheduler cooling before final save');
-  stateService.save();
+  saveBranchStop(stateService, branch, 'scheduler');
   } catch (err) {
     branchOperationFinalStatus = 'failed';
     throw err;
