@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { Browser } from 'playwright';
 import type { DesignEntry, DesignScope } from '../shared/design-workspace.js';
 import {
@@ -63,10 +63,21 @@ export type DesignBoardReceiptResult = {
   designKey?: string;
 };
 
+type PendingBriefPromotion = {
+  requestId: string;
+  boardId: string;
+  frameCode: string;
+  designKey: string;
+  title: string;
+  requirements: string;
+  scope?: DesignScope;
+};
+
 type RequestReceipt = {
   key: string;
   fingerprint: string;
   result: DesignBoardReceiptResult;
+  pendingBriefPromotion?: PendingBriefPromotion;
 };
 
 export type DesignBoardCommit = {
@@ -522,9 +533,83 @@ async function renderWithOfflineChromium(
   }
 }
 
+const DESIGN_INTAKE_KEY_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function normalizeIntakeSegment(raw: string, fallback: string, maxLength?: number): string {
+  let slug = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (maxLength && slug.length > maxLength) {
+    slug = slug.slice(0, maxLength).replace(/-+$/g, '');
+  }
+  return slug || fallback;
+}
+
+function composePromotedDesignKey(
+  board: DesignBoardEntry,
+  target: DesignBoardFrame,
+  explicitKey: unknown,
+): string {
+  if (typeof explicitKey === 'string' && explicitKey.trim()) {
+    const candidate = explicitKey.trim().toLowerCase();
+    if (candidate.length > 129 || !DESIGN_INTAKE_KEY_PATTERN.test(candidate)) {
+      rejectPlanning(400, 'invalid_design_key', '设计接入标识须使用 module/draft 形式的小写字母、数字和连字符');
+    }
+    return candidate;
+  }
+  const moduleSlug = normalizeIntakeSegment(board.scope?.moduleId || 'design-board', 'design-board', 64);
+  const boardSlug = normalizeIntakeSegment(board.id, 'board', 28);
+  const frameSlug =
+    normalizeIntakeSegment(target.code, '', 18) ||
+    normalizeIntakeSegment(target.id, 'frame', 18);
+  const draftSlug = normalizeIntakeSegment(`${boardSlug}-${frameSlug}`, boardSlug, 48);
+  const composed = `${moduleSlug}/${draftSlug}`;
+  if (composed.length > 129 || !DESIGN_INTAKE_KEY_PATTERN.test(composed)) {
+    rejectPlanning(400, 'invalid_design_key', '设计接入标识须使用 module/draft 形式的小写字母、数字和连字符');
+  }
+  return composed;
+}
+
+function buildBriefPromotionInput(
+  board: DesignBoardEntry,
+  target: DesignBoardFrame,
+  designKey: string,
+  rawTitle: unknown,
+  rawRequestId: unknown,
+): PendingBriefPromotion {
+  const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
+  const reqTitle =
+    typeof rawTitle === 'string' && rawTitle.trim()
+      ? planningText(rawTitle, '设计需求标题', 180)
+      : `${board.title} · 拍板方案 ${target.code}（${target.title}）`;
+  const reqBody = [
+    `由自由画板 ${board.id}（${board.title}）拍板选定画框 ${target.code} · ${target.title}（${target.width}×${target.height}，文件 ${target.file}）转入正式结构化设计稿需求。`,
+    `关联画板: ${board.id}`,
+    ...(linkedNote?.definition ? [`方案定义：${linkedNote.definition}`] : []),
+    ...(linkedNote?.approach ? [`实现做法：${linkedNote.approach}`] : []),
+    ...(linkedNote?.tradeoff ? [`已知取舍：${linkedNote.tradeoff}`] : []),
+    `智能体拉取胜出画框源码：cdscli design board pull ${board.id} --frame ${target.code}`,
+  ].join('\n');
+  const trimmedRequestId = typeof rawRequestId === 'string' && rawRequestId.trim() ? rawRequestId.trim() : '';
+  const digestSource = trimmedRequestId
+    ? `req:${board.id}:${target.id}:${designKey}:${trimmedRequestId}`
+    : `rev:${board.id}:${target.id}:${designKey}:${board.revision ?? 1}`;
+  const briefRequestId = `bpr-${createHash('sha256').update(digestSource).digest('hex').slice(0, 32)}`;
+  return {
+    requestId: briefRequestId,
+    boardId: board.id,
+    frameCode: target.code,
+    designKey,
+    title: reqTitle,
+    requirements: reqBody,
+    scope: board.scope,
+  };
+}
+
 export class DesignBoardService {
   private readonly cache = new Map<string, BoardProjectState>();
-  private readonly ephemeralShareTokens = new Map<string, string>();
+  private readonly ephemeralShareSecret = randomBytes(32);
 
   constructor(
     private readonly store: ProjectRevisionStore<DesignBoardCommit> = new InMemoryBoardRevisionStore(),
@@ -588,12 +673,20 @@ export class DesignBoardService {
       result: DesignBoardReceiptResult;
       board?: DesignBoardEntry;
       deletedBoardId?: string;
+      pendingBriefPromotion?: PendingBriefPromotion;
     }> | {
       result: DesignBoardReceiptResult;
       board?: DesignBoardEntry;
       deletedBoardId?: string;
+      pendingBriefPromotion?: PendingBriefPromotion;
     },
-  ): Promise<{ projectId: string; reused: boolean; board?: DesignBoardEntry; result: DesignBoardReceiptResult }> {
+  ): Promise<{
+    projectId: string;
+    reused: boolean;
+    board?: DesignBoardEntry;
+    result: DesignBoardReceiptResult;
+    pendingBriefPromotion?: PendingBriefPromotion;
+  }> {
     const requestId =
       typeof rawRequestId === 'string' && rawRequestId.trim()
         ? rawRequestId.trim().slice(0, 120)
@@ -614,6 +707,7 @@ export class DesignBoardService {
           reused: true,
           ...(savedBoard ? { board: sanitizeBoardForClient(savedBoard) } : {}),
           result: prior.result,
+          ...(prior.pendingBriefPromotion ? { pendingBriefPromotion: prior.pendingBriefPromotion } : {}),
         };
       }
 
@@ -622,7 +716,12 @@ export class DesignBoardService {
       const commit: DesignBoardCommit = {
         projectId,
         revision: state.revision + 1,
-        request: { key: requestKey, fingerprint, result: next.result },
+        request: {
+          key: requestKey,
+          fingerprint,
+          result: next.result,
+          ...(next.pendingBriefPromotion ? { pendingBriefPromotion: next.pendingBriefPromotion } : {}),
+        },
         ...(next.board ? { board: next.board } : {}),
         ...(next.deletedBoardId ? { deletedBoardId: next.deletedBoardId } : {}),
       };
@@ -633,6 +732,7 @@ export class DesignBoardService {
           reused: false,
           ...(next.board ? { board: sanitizeBoardForClient(next.board) } : {}),
           result: next.result,
+          ...(next.pendingBriefPromotion ? { pendingBriefPromotion: next.pendingBriefPromotion } : {}),
         };
       }
     }
@@ -1159,18 +1259,6 @@ export class DesignBoardService {
       requireWrite(actor);
     }
 
-    let pendingBriefPromotion:
-      | {
-          requestId: string;
-          boardId: string;
-          frameCode: string;
-          designKey: string;
-          title: string;
-          requirements: string;
-          scope?: DesignScope;
-        }
-      | undefined;
-
     const receipt = await this.mutate(
       projectId,
       actor,
@@ -1219,45 +1307,11 @@ export class DesignBoardService {
         }
 
         let designKey: string | undefined;
+        let briefPromotion: PendingBriefPromotion | undefined;
         if (action === 'promote-requirement') {
           current.winnerFrameId = target.id;
-          const cleanModule = current.scope?.moduleId || 'design-board';
-          const cleanSlug = `${current.id.toLowerCase()}-${target.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
-            .replace(/^-+|-+$/g, '')
-            .slice(0, 48);
-          const rawKey =
-            typeof body.designKey === 'string' && body.designKey.trim()
-              ? body.designKey.trim().toLowerCase()
-              : `${cleanModule}/${cleanSlug}`;
-          designKey = rawKey;
-          const linkedNote = (current.notes ?? []).find(n => n.linkedFrameId === target.id);
-          const reqTitle =
-            typeof body.title === 'string' && body.title.trim()
-              ? planningText(body.title, '设计需求标题', 180)
-              : `${current.title} · 拍板方案 ${target.code}（${target.title}）`;
-          const reqBody = [
-            `由自由画板 ${current.id}（${current.title}）拍板选定画框 ${target.code} · ${target.title}（${target.width}×${target.height}，文件 ${target.file}）转入正式结构化设计稿需求。`,
-            `关联画板: ${current.id}`,
-            ...(linkedNote?.definition ? [`方案定义：${linkedNote.definition}`] : []),
-            ...(linkedNote?.approach ? [`实现做法：${linkedNote.approach}`] : []),
-            ...(linkedNote?.tradeoff ? [`已知取舍：${linkedNote.tradeoff}`] : []),
-            `智能体拉取胜出画框源码：cdscli design board pull ${current.id} --frame ${target.code}`,
-          ].join('\n');
-
-          const briefRequestId =
-            typeof body.requestId === 'string' && body.requestId.trim()
-              ? `bpr-${body.requestId.trim().slice(0, 64)}`
-              : `bpr-${boardId.toLowerCase()}-${target.id}-${designKey.replace(/[^a-z0-9-]+/gi, '-').slice(0, 36)}`;
-
-          pendingBriefPromotion = {
-            requestId: briefRequestId,
-            boardId: current.id,
-            frameCode: target.code,
-            designKey,
-            title: reqTitle,
-            requirements: reqBody,
-            scope: current.scope,
-          };
+          designKey = composePromotedDesignKey(current, target, body.designKey);
+          briefPromotion = buildBriefPromotionInput(current, target, designKey, body.title, body.requestId);
           current.promotedDesignKey = designKey;
         }
 
@@ -1272,14 +1326,35 @@ export class DesignBoardService {
             ...(designKey ? { designKey } : {}),
           },
           board: current,
+          ...(briefPromotion ? { pendingBriefPromotion: briefPromotion } : {}),
         };
       },
     );
 
-    if (pendingBriefPromotion && this.deps.promoteBrief) {
-      await this.deps.promoteBrief(projectId, actor, pendingBriefPromotion);
+    if (action === 'promote-requirement' && this.deps.promoteBrief) {
+      let promotion = receipt.pendingBriefPromotion;
+      if (!promotion && receipt.board) {
+        const targetFrame = receipt.board.frames.find(
+          f =>
+            f.id === receipt.result.frameId ||
+            f.id.toLowerCase() === selector.toLowerCase() ||
+            f.code.toLowerCase() === selector.toLowerCase(),
+        );
+        const resolvedKey = receipt.result.designKey ?? receipt.board.promotedDesignKey;
+        if (targetFrame && resolvedKey) {
+          promotion = buildBriefPromotionInput(receipt.board, targetFrame, resolvedKey, body.title, body.requestId);
+        }
+      }
+      if (promotion) {
+        await this.deps.promoteBrief(projectId, actor, promotion);
+      }
     }
-    return { ...receipt, board: receipt.board! };
+    return {
+      projectId: receipt.projectId,
+      reused: receipt.reused,
+      board: receipt.board!,
+      result: receipt.result,
+    };
   }
 
   async createShare(
@@ -1310,12 +1385,16 @@ export class DesignBoardService {
         ? planningText(body.label, '分享备注', 80)
         : undefined;
 
-    const replayKey =
+    const trimmedRequestId =
       typeof body.requestId === 'string' && body.requestId.trim()
-        ? `${projectId}:${actor.id}:${body.requestId.trim()}`
+        ? body.requestId.trim().slice(0, 120)
         : undefined;
-    let issuedToken: string | undefined;
-    let issuedShare: DesignBoardShareRecord | undefined;
+    const replayKey = trimmedRequestId ? `${projectId}:${actor.id}:${trimmedRequestId}` : undefined;
+    const deterministicToken = replayKey
+      ? createHmac('sha256', this.ephemeralShareSecret).update(replayKey).digest('hex').slice(0, 32)
+      : undefined;
+    let committedAttemptToken: string | undefined;
+    let committedAttemptShare: DesignBoardShareRecord | undefined;
 
     const receipt = await this.mutate(
       projectId,
@@ -1331,8 +1410,10 @@ export class DesignBoardService {
           rejectPlanning(422, 'board_too_many_shares', `单张画板最多保留 ${MAX_BOARD_SHARES} 条有效分享链接`);
         }
 
-        const token = randomBytes(16).toString('hex');
-        const shareId = `BSH-${randomBytes(4).toString('hex').toUpperCase()}`;
+        const token = deterministicToken ?? randomBytes(16).toString('hex');
+        const shareId = deterministicToken
+          ? `BSH-${createHmac('sha256', this.ephemeralShareSecret).update(`id:${replayKey}`).digest('hex').slice(0, 8).toUpperCase()}`
+          : `BSH-${randomBytes(4).toString('hex').toUpperCase()}`;
         const expiresAt = new Date(new Date(now).getTime() + expiresInHours * 3600 * 1000).toISOString();
         const record: DesignBoardShareRecord = {
           id: shareId,
@@ -1343,8 +1424,8 @@ export class DesignBoardService {
           expiresAt,
           createdBy: { id: actor.id, label: actor.label },
         };
-        issuedToken = token;
-        issuedShare = { ...record, tokenHash: '' };
+        committedAttemptToken = token;
+        committedAttemptShare = { ...record, tokenHash: '' };
         current.shares = [...(current.shares ?? []), record];
         current.updatedAt = now;
         current.revision = (current.revision ?? 1) + 1;
@@ -1355,18 +1436,19 @@ export class DesignBoardService {
       },
     );
 
-    if (replayKey && issuedToken) {
-      if (this.ephemeralShareTokens.size >= 256) {
-        const oldest = this.ephemeralShareTokens.keys().next().value;
-        if (oldest) this.ephemeralShareTokens.delete(oldest);
-      }
-      this.ephemeralShareTokens.set(replayKey, issuedToken);
-    }
-    const resolvedToken = issuedToken ?? (replayKey ? this.ephemeralShareTokens.get(replayKey) : undefined);
+    const rawStoredShare = this.cache
+      .get(projectId)
+      ?.boards.get(boardId)
+      ?.shares?.find(s => s.id === receipt.result.shareId);
+    const candidateToken = receipt.reused ? deterministicToken : committedAttemptToken;
+    const resolvedToken =
+      candidateToken && rawStoredShare && rawStoredShare.tokenHash === hashShareToken(candidateToken)
+        ? candidateToken
+        : undefined;
 
     const safeBoard = receipt.board!;
     const shareOut =
-      issuedShare ??
+      (!receipt.reused ? committedAttemptShare : undefined) ??
       safeBoard.shares?.find(s => s.id === receipt.result.shareId) ?? {
         id: receipt.result.shareId ?? 'BSH-REUSED',
         tokenHash: '',
@@ -1377,9 +1459,11 @@ export class DesignBoardService {
       };
 
     return {
-      ...receipt,
+      projectId: receipt.projectId,
+      reused: receipt.reused,
       board: safeBoard,
       share: shareOut,
+      result: receipt.result,
       ...(resolvedToken
         ? {
             token: resolvedToken,

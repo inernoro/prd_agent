@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from '../../src/routes/design-workspace.js';
 import { projectKeyAllowsRequest, resolveApiLabel } from '../../src/server.js';
-import { DesignBoardService, type DesignBoardCommit } from '../../src/services/design-board.js';
+import { DesignBoardService, InMemoryBoardRevisionStore, type DesignBoardCommit } from '../../src/services/design-board.js';
 import { crc32 } from '../../src/utils/zip.js';
 import { designPngDimensions } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
@@ -978,5 +978,89 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         `${method} ${reqPath}`,
       ).toBe(true);
     }
+
+    // 6. Round-2 regressions: starter frame CJK slug normalization, colon/slash requestId hashing, retry after transient promoteBrief error, and concurrent createShare CAS replay
+    const promotedPayloads: Array<{ requestId: string; designKey: string }> = [];
+    let shouldFailFirstPromotion = true;
+    const flakyPromotionService = new DesignBoardService(new InMemoryBoardRevisionStore(), {
+      promoteBrief: async (proj, act, payload) => {
+        expect(payload.requestId).toMatch(/^[A-Za-z0-9_.-]+$/);
+        expect(payload.designKey).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/);
+        if (shouldFailFirstPromotion) {
+          shouldFailFirstPromotion = false;
+          throw new Error('transient workspace store outage');
+        }
+        promotedPayloads.push({ requestId: payload.requestId, designKey: payload.designKey });
+        return workspaceService.promoteBoardFrameBrief(proj, act, payload);
+      },
+    });
+    const starterCreated = await flakyPromotionService.create(projectId, writerActor, {
+      title: '默认双画框升级测试',
+      frames: [
+        { code: '方案 A', title: '默认方案甲', html: '<main>甲</main>', width: 375, height: 812 },
+        { code: '方案 B', title: '默认方案乙', html: '<main>乙</main>', width: 375, height: 812 },
+      ],
+    });
+    const complexReqId = 'req:promote/starter-a#1';
+    await expect(
+      flakyPromotionService.decideFrame(projectId, writerActor, starterCreated.board.id, '方案 A', {
+        action: 'promote-requirement',
+        requestId: complexReqId,
+      }),
+    ).rejects.toThrow('transient workspace store outage');
+    expect(promotedPayloads).toHaveLength(0);
+
+    // Retry with same requestId replays receipt AND retries unfinished promoteBrief
+    const retriedPromotion = await flakyPromotionService.decideFrame(
+      projectId,
+      writerActor,
+      starterCreated.board.id,
+      '方案 A',
+      {
+        action: 'promote-requirement',
+        requestId: complexReqId,
+      },
+    );
+    expect(retriedPromotion.reused).toBe(true);
+    expect(promotedPayloads).toHaveLength(1);
+    expect(promotedPayloads[0].designKey).toBe(`design-board/${starterCreated.board.id.toLowerCase()}-a`);
+
+    // Concurrent createShare where second caller loses first CAS append and replays winner receipt
+    const baseStore = new InMemoryBoardRevisionStore();
+    let interceptOnce = true;
+    let concurrentService!: DesignBoardService;
+    let nestedResultPromise: ReturnType<DesignBoardService['createShare']> | undefined;
+    const racingStore = {
+      read: (proj: string, after: number) => baseStore.read(proj, after),
+      append: async (commit: Parameters<InMemoryBoardRevisionStore['append']>[0]) => {
+        if (interceptOnce && commit.request.result.type === 'board.share.create') {
+          interceptOnce = false;
+          // Simulate another concurrent caller with the exact same requestId winning the commit first
+          nestedResultPromise = concurrentService.createShare(projectId, writerActor, commit.request.result.boardId, {
+            requestId: 'concurrent-share-req',
+            expiresInHours: 12,
+          });
+          await nestedResultPromise;
+          return false; // Outer caller loses CAS on attempt 0 and must replay on attempt 1
+        }
+        return baseStore.append(commit);
+      },
+    };
+    concurrentService = new DesignBoardService(racingStore);
+    const raceBoard = await concurrentService.create(projectId, writerActor, {
+      title: '并发分享回放校验',
+      frames: [{ code: '1a', title: '主画面', html: '<main>并发校验</main>' }],
+    });
+    const loserReplay = await concurrentService.createShare(projectId, writerActor, raceBoard.board.id, {
+      requestId: 'concurrent-share-req',
+      expiresInHours: 12,
+    });
+    const winnerResult = await nestedResultPromise!;
+    expect(winnerResult.reused).toBe(false);
+    expect(loserReplay.reused).toBe(true);
+    expect(loserReplay.token).toBe(winnerResult.token);
+    expect(loserReplay.share.id).toBe(winnerResult.share.id);
+    const resolvedPublic = await concurrentService.resolvePublicShare(loserReplay.token, [projectId]);
+    expect(resolvedPublic.board.id).toBe(raceBoard.board.id);
   }, 30_000);
 });

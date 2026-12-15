@@ -59,6 +59,35 @@ function frameworkVersionPath(project: string, version: DesignVersion) {
     ...(version.frameworkVersion ? { version: String(version.frameworkVersion) } : {}) });
 }
 
+function mergeServerMetaIntoPendingDraft(
+  pending: DesignBoardEntry,
+  serverBoard: DesignBoardEntry,
+  mode: 'put' | 'decide' | 'share',
+): DesignBoardEntry {
+  const serverFramesById = new Map(serverBoard.frames.map(f => [f.id, f]));
+  const serverFramesByCode = new Map(serverBoard.frames.map(f => [f.code.toLowerCase(), f]));
+  const frames =
+    mode === 'decide'
+      ? pending.frames.map(f => {
+          const sf = serverFramesById.get(f.id) ?? serverFramesByCode.get(f.code.toLowerCase());
+          return sf ? { ...f, votes: sf.votes, comments: sf.comments } : f;
+        })
+      : pending.frames;
+  return {
+    ...pending,
+    revision: serverBoard.revision ?? pending.revision,
+    updatedAt: serverBoard.updatedAt,
+    shares: serverBoard.shares,
+    ...(mode === 'decide'
+      ? {
+          winnerFrameId: serverBoard.winnerFrameId,
+          promotedDesignKey: serverBoard.promotedDesignKey,
+        }
+      : {}),
+    frames,
+  };
+}
+
 export function DesignWorkspacePage() {
   const [params, setParams] = useSearchParams();
   const { key: locationKey, hash } = useLocation();
@@ -141,8 +170,17 @@ export function DesignWorkspacePage() {
   );
   const [boardEdits, setBoardEdits] = useState<Record<string, DesignBoardEntry>>({});
   const [createdBoards, setCreatedBoards] = useState<DesignBoardEntry[]>([]);
-  const boardSaveTimer = useRef<number>();
-  useEffect(() => () => { if (boardSaveTimer.current) window.clearTimeout(boardSaveTimer.current); }, []);
+  const boardSaveTimersRef = useRef<Record<string, number>>({});
+  const boardSaveInFlightRef = useRef<Record<string, boolean>>({});
+  const pendingBoardDraftRef = useRef<Record<string, DesignBoardEntry>>({});
+  const latestServerRevisionRef = useRef<Record<string, number>>({});
+  const boardConflictRetryRef = useRef<Record<string, number>>({});
+  useEffect(() => () => {
+    for (const timer of Object.values(boardSaveTimersRef.current)) {
+      window.clearTimeout(timer);
+    }
+    boardSaveTimersRef.current = {};
+  }, []);
   const rawBoards: DesignBoardEntry[] = [
     ...createdBoards.filter(item => item.projectId === project),
     ...(workspace?.boards ?? (boardsFallback.data?.projectId === project ? boardsFallback.data.boards : [])),
@@ -157,6 +195,17 @@ export function DesignWorkspacePage() {
     reload,
   );
   const hydratedDetail = boardDetail.data?.projectId === project ? boardDetail.data.board : undefined;
+  useEffect(() => {
+    const candidates = hydratedDetail ? [hydratedDetail, ...rawBoards] : rawBoards;
+    for (const b of candidates) {
+      if (typeof b.revision === 'number') {
+        const known = latestServerRevisionRef.current[b.id] ?? 0;
+        if (b.revision > known) {
+          latestServerRevisionRef.current[b.id] = b.revision;
+        }
+      }
+    }
+  }, [hydratedDetail, rawBoards]);
   const boards: DesignBoardEntry[] = attachBoardDesignReferences(
     (hydratedDetail && !rawBoards.some(item => item.id === hydratedDetail.id)
       ? [hydratedDetail, ...rawBoards]
@@ -175,36 +224,119 @@ export function DesignWorkspacePage() {
       || rawBoardPanel === 'note' || rawBoardPanel === 'frame-edit' || rawBoardPanel === 'review'
       ? rawBoardPanel
       : '';
-  const persistBoardUpdate = useCallback((updated: DesignBoardEntry) => {
-    setBoardEdits(prev => ({ ...prev, [updated.id]: updated }));
-    if (isIsolatedOfflineCapture()) return;
-    if (boardSaveTimer.current) window.clearTimeout(boardSaveTimer.current);
-    boardSaveTimer.current = window.setTimeout(() => {
-      boardSaveTimer.current = undefined;
-      void apiRequest<{ projectId: string; board: DesignBoardEntry }>(
-        `${designPath(project)}/boards/${encodeURIComponent(updated.id)}`,
+  const applyServerSideBoardUpdate = useCallback((serverBoard: DesignBoardEntry, mode: 'decide' | 'share') => {
+    if (typeof serverBoard.revision === 'number') {
+      latestServerRevisionRef.current[serverBoard.id] = serverBoard.revision;
+    }
+    const currentPending = pendingBoardDraftRef.current[serverBoard.id];
+    if (currentPending) {
+      const merged = mergeServerMetaIntoPendingDraft(currentPending, serverBoard, mode);
+      pendingBoardDraftRef.current[serverBoard.id] = merged;
+      setBoardEdits(prev => ({ ...prev, [serverBoard.id]: merged }));
+      return merged;
+    }
+    setBoardEdits(prev => ({ ...prev, [serverBoard.id]: serverBoard }));
+    return serverBoard;
+  }, []);
+
+  const flushBoardSave = useCallback(async (targetBoardId: string) => {
+    if (boardSaveInFlightRef.current[targetBoardId]) return;
+    const snapshot = pendingBoardDraftRef.current[targetBoardId];
+    if (!snapshot) return;
+    const expectedRevision = latestServerRevisionRef.current[targetBoardId] ?? snapshot.revision;
+    const payload: DesignBoardEntry = {
+      ...snapshot,
+      ...(expectedRevision !== undefined ? { revision: expectedRevision } : {}),
+    };
+    boardSaveInFlightRef.current[targetBoardId] = true;
+    let shouldFlushFollowup = false;
+    try {
+      const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
+        `${designPath(project)}/boards/${encodeURIComponent(targetBoardId)}`,
         {
           method: 'PUT',
-          body: updated,
+          body: payload,
         },
-      )
-        .then(res => {
-          if (res?.board && !boardSaveTimer.current) {
-            setBoardEdits(prev => ({ ...prev, [res.board.id]: res.board }));
+      );
+      if (res?.board) {
+        if (typeof res.board.revision === 'number') {
+          latestServerRevisionRef.current[targetBoardId] = res.board.revision;
+        }
+        const currentPending = pendingBoardDraftRef.current[targetBoardId];
+        if (!currentPending || currentPending === snapshot) {
+          delete pendingBoardDraftRef.current[targetBoardId];
+          delete boardConflictRetryRef.current[targetBoardId];
+          setBoardEdits(prev => ({ ...prev, [res.board.id]: res.board }));
+        } else {
+          const merged = mergeServerMetaIntoPendingDraft(currentPending, res.board, 'put');
+          pendingBoardDraftRef.current[targetBoardId] = merged;
+          setBoardEdits(prev => ({ ...prev, [res.board.id]: merged }));
+          if (!boardSaveTimersRef.current[targetBoardId]) {
+            shouldFlushFollowup = true;
           }
-        })
-        .catch(() => {
-          void apiRequest<{ projectId: string; board: DesignBoardEntry }>(
-            `${designPath(project)}/boards/${encodeURIComponent(updated.id)}`,
-            { headers: { 'x-cds-poll': 'true' } },
-          )
-            .then(latest => {
-              if (latest?.board) setBoardEdits(prev => ({ ...prev, [latest.board.id]: latest.board }));
-            })
-            .catch(() => {});
-        });
-    }, 320);
+        }
+      }
+    } catch {
+      try {
+        const latest = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
+          `${designPath(project)}/boards/${encodeURIComponent(targetBoardId)}`,
+          { headers: { 'x-cds-poll': 'true' } },
+        );
+        if (latest?.board) {
+          if (typeof latest.board.revision === 'number') {
+            latestServerRevisionRef.current[targetBoardId] = latest.board.revision;
+          }
+          const currentPending = pendingBoardDraftRef.current[targetBoardId];
+          const latestRev = latest.board.revision ?? 0;
+          if (
+            currentPending &&
+            currentPending !== snapshot &&
+            boardConflictRetryRef.current[targetBoardId] !== latestRev
+          ) {
+            boardConflictRetryRef.current[targetBoardId] = latestRev;
+            const merged = mergeServerMetaIntoPendingDraft(currentPending, latest.board, 'put');
+            pendingBoardDraftRef.current[targetBoardId] = merged;
+            setBoardEdits(prev => ({ ...prev, [latest.board.id]: merged }));
+            if (!boardSaveTimersRef.current[targetBoardId]) {
+              shouldFlushFollowup = true;
+            }
+          } else {
+            delete pendingBoardDraftRef.current[targetBoardId];
+            delete boardConflictRetryRef.current[targetBoardId];
+            setBoardEdits(prev => ({ ...prev, [latest.board.id]: latest.board }));
+          }
+        }
+      } catch {
+        // Ignore transient network errors during fallback refresh
+      }
+    } finally {
+      boardSaveInFlightRef.current[targetBoardId] = false;
+      if (shouldFlushFollowup) {
+        void flushBoardSave(targetBoardId);
+      }
+    }
   }, [project]);
+
+  const persistBoardUpdate = useCallback((updated: DesignBoardEntry) => {
+    if (typeof updated.revision === 'number' && latestServerRevisionRef.current[updated.id] === undefined) {
+      latestServerRevisionRef.current[updated.id] = updated.revision;
+    }
+    const knownRev = latestServerRevisionRef.current[updated.id];
+    const nextDraft: DesignBoardEntry = {
+      ...updated,
+      ...(knownRev !== undefined ? { revision: knownRev } : {}),
+    };
+    pendingBoardDraftRef.current[updated.id] = nextDraft;
+    setBoardEdits(prev => ({ ...prev, [updated.id]: nextDraft }));
+    if (isIsolatedOfflineCapture()) return;
+    if (boardSaveTimersRef.current[updated.id]) {
+      window.clearTimeout(boardSaveTimersRef.current[updated.id]);
+    }
+    boardSaveTimersRef.current[updated.id] = window.setTimeout(() => {
+      delete boardSaveTimersRef.current[updated.id];
+      void flushBoardSave(updated.id);
+    }, 320);
+  }, [flushBoardSave]);
 
   const decideBoardFrame = useCallback(async (frameId: string, input: BoardFrameDecisionInput) => {
     if (!activeBoard || isIsolatedOfflineCapture()) return undefined;
@@ -213,14 +345,14 @@ export function DesignWorkspacePage() {
       { method: 'POST', body: input },
     );
     if (res?.board) {
-      setBoardEdits(prev => ({ ...prev, [res.board.id]: res.board }));
+      const merged = applyServerSideBoardUpdate(res.board, 'decide');
       if (input.action === 'promote-requirement') {
         refreshWorkspace();
       }
-      return res.board;
+      return merged;
     }
     return undefined;
-  }, [activeBoard, project, refreshWorkspace]);
+  }, [activeBoard, applyServerSideBoardUpdate, project, refreshWorkspace]);
 
   const createBoardShare = useCallback(async (expiresInHours: number, label?: string): Promise<BoardShareCreationResult | undefined> => {
     if (!activeBoard || isIsolatedOfflineCapture()) return undefined;
@@ -235,10 +367,10 @@ export function DesignWorkspacePage() {
       body: { expiresInHours, label },
     });
     if (res?.board) {
-      setBoardEdits(prev => ({ ...prev, [res.board.id]: res.board }));
+      applyServerSideBoardUpdate(res.board, 'share');
     }
     return res ? { share: res.share, token: res.token, sharePath: res.sharePath } : undefined;
-  }, [activeBoard, project]);
+  }, [activeBoard, applyServerSideBoardUpdate, project]);
 
   const revokeBoardShare = useCallback(async (shareId: string) => {
     if (!activeBoard || isIsolatedOfflineCapture()) return undefined;
@@ -247,17 +379,22 @@ export function DesignWorkspacePage() {
       { method: 'DELETE' },
     );
     if (res?.board) {
-      setBoardEdits(prev => ({ ...prev, [res.board.id]: res.board }));
-      return res.board;
+      return applyServerSideBoardUpdate(res.board, 'share');
     }
     return undefined;
-  }, [activeBoard, project]);
+  }, [activeBoard, applyServerSideBoardUpdate, project]);
 
   // Silent incremental board revision sync (replaces heavy WebSocket when external Agent pushes frames)
   useEffect(() => {
     if (!authorized || demo || !activeBoard || isIsolatedOfflineCapture()) return undefined;
     const timer = window.setInterval(() => {
-      if (boardSaveTimer.current) return;
+      if (
+        boardSaveTimersRef.current[activeBoard.id] ||
+        boardSaveInFlightRef.current[activeBoard.id] ||
+        pendingBoardDraftRef.current[activeBoard.id]
+      ) {
+        return;
+      }
       void apiRequest<{ projectId: string; board: DesignBoardEntry }>(
         `${designPath(project)}/boards/${encodeURIComponent(activeBoard.id)}`,
         { headers: { 'x-cds-poll': 'true' } },
@@ -266,15 +403,20 @@ export function DesignWorkspacePage() {
           if (
             res?.board &&
             ((res.board.revision ?? 0) > (activeBoard.revision ?? 0) || res.board.updatedAt > activeBoard.updatedAt) &&
-            !boardSaveTimer.current
+            !boardSaveTimersRef.current[activeBoard.id] &&
+            !boardSaveInFlightRef.current[activeBoard.id] &&
+            !pendingBoardDraftRef.current[activeBoard.id]
           ) {
+            if (typeof res.board.revision === 'number') {
+              latestServerRevisionRef.current[res.board.id] = res.board.revision;
+            }
             setBoardEdits(prev => ({ ...prev, [res.board.id]: res.board }));
           }
         })
         .catch(() => {});
     }, 6000);
     return () => window.clearInterval(timer);
-  }, [authorized, demo, activeBoard?.id, activeBoard?.updatedAt, project]);
+  }, [authorized, demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, project]);
   useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? (boardId || 'workspace')}`, Boolean(workspace));
   const coverPending = !draftId && workspace?.coverPending;
   useEffect(() => {
@@ -1074,6 +1216,9 @@ export function DesignWorkspacePage() {
               body: created,
             }).then(res => {
               if (res.board) {
+                if (typeof res.board.revision === 'number') {
+                  latestServerRevisionRef.current[res.board.id] = res.board.revision;
+                }
                 setCreatedBoards(prev => [res.board!, ...prev.filter(item => item.id !== res.board!.id && item.id !== created.id)]);
               }
             }).catch(() => {});
