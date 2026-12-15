@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Share2 } from 'lucide-react';
+import { Download, X, Share2 } from 'lucide-react';
+import { useSystemDialogStore } from '@/lib/systemDialog';
 import { Button } from '@/components/design/Button';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { MarketplaceSkillDto } from '@/services/contracts/marketplaceSkills';
@@ -14,20 +15,23 @@ import { skillShareDialog, useSkillShareDialogStore } from './skillShareDialogSt
 export function SkillDetailModal({
   open,
   skill,
+  downloading,
+  onDownload,
   onClose,
 }: {
   open: boolean;
   skill: MarketplaceSkillDto;
+  downloading: boolean;
+  onDownload: () => Promise<void>;
   onClose: () => void;
 }) {
   const isMobile = useIsMobile();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      // 分享弹窗在上层时，Esc 先关它，不要连详情弹窗一起关掉（Bugbot Medium）。
-      // 两个 window keydown 监听按注册顺序触发：详情先注册先跑，此刻 target 仍在 → 让位。
-      if (useSkillShareDialogStore.getState().target) return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // 下载和分享弹窗在详情上层，Esc 只关闭最上面的一层。
+      if (useSkillShareDialogStore.getState().target || useSystemDialogStore.getState().current) return;
       onClose();
     };
     window.addEventListener('keydown', onKey);
@@ -61,10 +65,10 @@ export function SkillDetailModal({
       >
         {/* Header */}
         <div
-          className="shrink-0 flex items-center gap-3 px-5 py-4 border-b"
+          className="shrink-0 flex items-center gap-2 px-3 py-4 sm:gap-3 sm:px-5 border-b"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
-          <span className="text-[20px] leading-none">{skill.iconEmoji}</span>
+          {skill.iconEmoji && <span className="text-[20px] leading-none">{skill.iconEmoji}</span>}
           <div className="min-w-0 flex-1">
             <div className="truncate text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
               {skill.title}
@@ -73,20 +77,26 @@ export function SkillDetailModal({
               {skill.originalFileName}
             </div>
           </div>
+          <Button size="sm" variant="primary" disabled={downloading} onClick={onDownload} title="下载技能包">
+            <Download size={13} />
+            {downloading ? '下载中' : '下载'}
+          </Button>
           <Button
             size="sm"
             variant="secondary"
             onClick={() => skillShareDialog.open({ id: skill.id, title: skill.title })}
+            aria-label="分享"
             title="生成公开分享链接"
           >
             <Share2 size={13} />
-            分享
+            <span className="hidden sm:inline">分享</span>
           </Button>
           <button
             type="button"
             onClick={onClose}
             className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover-bg-soft"
             style={{ color: 'var(--text-muted)' }}
+            aria-label="关闭"
             title="关闭 (Esc)"
           >
             <X size={16} />

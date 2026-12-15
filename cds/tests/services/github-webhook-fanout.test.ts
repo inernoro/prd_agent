@@ -12,7 +12,7 @@
  *   4. 单项目仓库的行为与启用前逐字节一致（不出现 fanout 字段）。
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -322,6 +322,71 @@ describe('一仓多项目 push 分发', () => {
   });
 
   describe('后续事件同样分发到仓库下每个项目', () => {
+    it('CI 进度、失败和重跑只保存各自命中的分支，并在重启后保留成功回执', async () => {
+      addProject('p-main', 'mainp', 'MAP');
+      addProject('p-self', 'selfp', 'CDS Self');
+      addPrebuiltProfile('p-main', 'api');
+      addPrebuiltProfile('p-self', 'cds');
+      const d = dispatcher();
+      await d.handle('push', push(['src/app.ts']));
+      const ids = ['p-main', 'p-self'].map(id => stateService.findBranchByProjectAndName(id, 'feature/x')!.id);
+      const save = vi.spyOn(stateService, 'save');
+      const event = (action: 'in_progress' | 'completed', attempt: number, conclusion?: string) => ({
+        action, repository: { full_name: REPO },
+        workflow_run: { id: 99, path: '.github/workflows/branch-image.yml', head_sha: SHA, head_branch: 'feature/x',
+          status: action, run_attempt: attempt, conclusion },
+      });
+      await d.handle('workflow_run', event('in_progress', 1), { dryRun: true });
+      expect(save).not.toHaveBeenCalled();
+      for (const payload of [event('in_progress', 1), event('completed', 1, 'failure'),
+        event('in_progress', 2), event('completed', 2, 'success')]) {
+        save.mockClear();
+        await d.handle('workflow_run', payload);
+        expect(save.mock.calls).toEqual(ids.map(id => [[{ kind: 'branches', id }]]));
+        await stateService.flush();
+        const recovered = new StateService(path.join(tmp, 'state.json'), tmp);
+        recovered.load();
+        for (const id of ids) {
+          expect(recovered.getBranch(id)).toMatchObject({
+            ciImageStatus: payload.action === 'in_progress' ? 'waiting' : payload.workflow_run.conclusion === 'success' ? 'ready' : 'failed',
+            ciRunTiming: { runId: 99, targetSha: SHA, attempt: payload.workflow_run.run_attempt },
+          });
+        }
+      }
+    });
+
+    it('新建分支保留项目变更，文档推送、PR 派生和检查重发只刷新目标分支', async () => {
+      addProject('p-main', 'mainp', 'MAP');
+      const d = dispatcher();
+      const base = await d.handle('push', { ...push(['src/app.ts']), ref: 'refs/heads/main' });
+      stateService.updateProject('p-main', { githubInstallationId: undefined,
+        previewAddresses: { 'feature/x': { branchName: 'released' } } });
+      const save = vi.spyOn(stateService, 'save');
+      const updates = vi.spyOn(stateService, 'updateProject');
+      const created = await d.handle('push', { ...push(['src/app.ts']), installation: { id: 73 } });
+      const id = created.branchId!;
+      const branch = [{ kind: 'branches', id }];
+      expect(updates).toHaveBeenCalledTimes(2);
+      expect(updates.mock.calls[0]).toMatchObject(['p-main', { githubInstallationId: 73 }]);
+      expect(updates.mock.calls[1]).toMatchObject(['p-main', { previewAddresses: {},
+        previewAddressAudit: [{ branchId: id, action: 'release' }] }, { actor: 'system:branch-lifecycle' }]);
+      expect(save).toHaveBeenLastCalledWith(branch);
+      save.mockClear();
+      const docs = await d.handle('push', { ...push(['README.md']), after: 'd'.repeat(40) });
+      expect(docs.action).toBe('ignored-doc-only');
+      await d.handle('pull_request', { action: 'opened', repository: { full_name: REPO },
+        pull_request: { number: 12, head: { ref: 'feature/x' }, base: { ref: 'main' } } });
+      await d.handle('check_run', { action: 'rerequested', check_run: { external_id: id, head_sha: SHA } });
+      expect(save.mock.calls).toEqual([[branch], [branch], [branch]]);
+      await stateService.flush();
+      const recovered = new StateService(path.join(tmp, 'state.json'), tmp);
+      recovered.load();
+      expect(recovered.getProject('p-main')?.githubInstallationId).toBe(73);
+      expect(recovered.getProject('p-main')?.previewAddresses?.['feature/x']).toBeUndefined();
+      expect(recovered.getProject('p-main')?.previewAddressAudit?.at(-1)).toMatchObject({ branchId: id, action: 'release' });
+      expect(recovered.getBranch(id)).toMatchObject({ derivedFromBranchId: base.branchId, githubPrNumber: 12, githubCommitSha: SHA });
+    });
+
     it('删分支：每个项目的同名预览都要被清理，不是只清第一个', async () => {
       addProject('p-main', 'mainp', 'MAP');
       addProject('p-self', 'selfp', 'CDS Self');

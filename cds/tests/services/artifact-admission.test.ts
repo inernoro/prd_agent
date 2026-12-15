@@ -75,6 +75,51 @@ describe('完整预构建产物准入', () => {
         expect(measurement.snapshot()).toMatchObject({ pullRequests: 0, reusedImages: 1 });
       } else expect(result).toMatchObject({ state: 'waiting', artifacts: [] });
     });
+  it.each([false, true])('可选回退缺凭据时保留主镜像等待，获证候选仍可用（有后续候选=%s）', async hasLaterFallback => {
+    const shell = fixture();
+    const denied = 'ghcr.io/owned/worker:branch-private', later = 'ghcr.io/owned/worker:branch-main';
+    const api = { ...profile('api'), fallbackImage: hasLaterFallback ? [denied, later] : [denied] };
+    let primaryReady = false;
+    const pulls: string[] = [];
+    shell.addResponsePatternFirst(/docker pull '([^']+)'/, ([, reference]) => {
+      pulls.push(reference);
+      if (reference === image && !primaryReady) return { stdout: '', stderr: 'manifest unknown', exitCode: 1 };
+      if (reference === denied) return { stdout: '', stderr: 'authorization failed: no basic auth credentials', exitCode: 1 };
+      return { stdout: 'pulled', stderr: '', exitCode: 0 };
+    });
+    const first = new ArtifactVerificationAttempt();
+    const seen = await inspectDeploymentArtifacts(shell, [api], target, () => {}, { measurement: first });
+    if (hasLaterFallback) {
+      expect(seen).toMatchObject({ state: 'ready', artifacts: [{ requestedImage: image, selectedImage: later, image: digest, revision: target }] });
+    } else {
+      expect(seen).toMatchObject({ state: 'waiting', reason: 'missing', profileIds: ['api'], artifacts: [] });
+    }
+    expect(pulls).toEqual(hasLaterFallback ? [image, denied, later] : [image, denied]);
+    expect(first.hasSignal('registry-no-credentials')).toBe(false);
+    primaryReady = true;
+    const retry = new ArtifactVerificationAttempt(true);
+    expect(await inspectDeploymentArtifacts(shell, [api], target, () => {}, { measurement: retry, retry: { profileId: 'api' } }))
+      .toMatchObject({ state: 'ready', artifacts: [{ requestedImage: image, selectedImage: image, image: digest, revision: target }] });
+    expect(pulls.at(-1)).toBe(image);
+    expect(retry.hasSignal('registry-no-credentials')).toBe(false);
+  });
+  it('回退镜像的原生拒绝回执不污染后续必需服务的普通拒绝凭据诊断', async () => {
+    const { shell, execute, settle, measurement } = lostResponse();
+    const denied = 'ghcr.io/owned/worker:branch-private', later = 'ghcr.io/owned/worker:branch-main';
+    const web = { ...profile('web'), dockerImage: `ghcr.io/owned/web:sha-${target}` };
+    execute.mockResolvedValueOnce({ outcome: 'missing', recorded: true })
+      .mockRejectedValueOnce(new Error('lost response'))
+      .mockResolvedValueOnce({ outcome: 'success', recorded: true })
+      .mockResolvedValueOnce({ outcome: 'access-denied', recorded: true });
+    const receipt = { identity: 'pull:owned', source: 'caller' as const, reservedBytesEstimate: 1024 };
+    settle.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...receipt, outcome: 'access-denied', diagnostic: { signals: [{ code: 'registry-no-credentials' }] } }])
+      .mockResolvedValueOnce([{ ...receipt, outcome: 'success' }]);
+    const result = await inspectDeploymentArtifacts(shell, [{ ...profile('api'), fallbackImage: [denied, later] }, web],
+      target, () => {}, { measurement });
+    expect(result).toMatchObject({ state: 'waiting', reason: 'access-denied', profileIds: ['web'] });
+    expect(execute.mock.calls.map(([, ref]) => ref)).toEqual([image, denied, later, web.dockerImage]);
+    expect(measurement.hasSignal('registry-no-credentials')).toBe(false);
+  });
   it('本轮拉取响应与回执均未收到时继续等待', async () => {
     const { inspect, measurement, settle } = lostResponse();
     expect(await inspect()).toMatchObject({ state: 'waiting', reason: 'verification-unavailable' });
@@ -88,6 +133,22 @@ describe('完整预构建产物准入', () => {
     expect(settle).toHaveBeenCalledTimes(1);
     expect(settle).toHaveBeenCalledWith('owned-pin', true);
     expect(measurement.snapshot().signals).toBeUndefined();
+  });
+  it.each(['immediate', 'replayed'] as const)('保留原生凭据缺失信号（%s）', async path => {
+    const { execute, settle, inspect, measurement } = lostResponse();
+    if (path === 'immediate') {
+      execute.mockResolvedValue({ outcome: 'access-denied', recorded: true, signal: 'registry-no-credentials' });
+    } else {
+      settle.mockResolvedValue([{ identity: 'pull:owned', outcome: 'access-denied', source: 'scheduled', reservedBytesEstimate: 1024,
+        diagnostic: { signals: [{ code: 'registry-no-credentials' }] } }]);
+    }
+    expect(await inspect()).toMatchObject({ state: 'waiting', reason: 'access-denied', artifacts: [] });
+    expect(measurement.hasSignal('registry-no-credentials')).toBe(true);
+  });
+  it('远端执行器的认证子原因经过探针白名单后可用于首轮判定', () => {
+    const measurement = new ArtifactVerificationAttempt();
+    measurement.useRemoteProbe({ pullRequests: 1, pullsSucceeded: 0, reusedImages: 0, stepsMs: {}, signals: ['registry-no-credentials'] });
+    expect(measurement.hasSignal('registry-no-credentials')).toBe(true);
   });
   it('本轮响应丢失但后台已有成功回执时重新核验本地镜像', async () => {
     const { shell, inspect, settle, measurement } = lostResponse();
@@ -361,11 +422,19 @@ describe('完整预构建产物准入', () => {
   it.each([
     ['unauthorized: authentication required', 'access-denied'],
     ['denied: requested access to the resource is denied', 'access-denied'],
+    ['Error response from daemon: unexpected status from HEAD request: 401 Unauthorized', 'access-denied'],
+    ['Error response from daemon: unauthorized-proxy/api:latest: manifest unknown', 'missing'],
+    ['permission denied: /var/run/docker.sock', 'verification-unavailable'],
+    ['failed to resolve reference "registry.example/unauthorized:latest": TLS handshake timeout', 'verification-unavailable'],
+    [`Error response from daemon: failed to resolve reference "${image}": pull access denied, repository does not exist or may require authorization: authorization failed: no basic auth credentials`, 'access-denied'],
+    ['Error response from daemon: failed to resolve reference: no basic auth credentials helper: connection refused', 'verification-unavailable'],
     ['manifest unknown', 'missing'],
     ['TLS handshake timeout', 'verification-unavailable'],
   ])('拉取失败%s与其他原因区分', async (stderr, reason) => {
     const shell = fixture(); shell.addResponsePatternFirst(/docker pull/, () => ({ stdout: '', stderr, exitCode: 1 }));
-    expect(await inspectDeploymentArtifacts(shell, [profile('api')], target)).toMatchObject({ state: 'waiting', reason });
+    const measurement = new ArtifactVerificationAttempt();
+    expect(await inspectDeploymentArtifacts(shell, [profile('api')], target, () => {}, { measurement })).toMatchObject({ state: 'waiting', reason });
+    expect(measurement.hasSignal('registry-no-credentials')).toBe(stderr.endsWith('authorization failed: no basic auth credentials'));
   });
 
   it('Docker29确认目标引用不存在时明确等待镜像，保留完整准入而不回退源码', async () => {
@@ -508,5 +577,66 @@ describe('同轮本机精确镜像复核', () => {
     expect(await inspect()).toMatchObject({ state: 'waiting', reason: 'missing' });
     expect(roundPulls.size).toBe(0);
     expect(reuse).not.toHaveBeenCalled();
+  });
+});
+
+describe('当前版本整组重放', () => {
+  const fixed = image + '@' + id;
+  const labels = (revision: string) => ({ Labels: { 'org.opencontainers.image.revision': revision } });
+  const metadata = { Id: id, RepoDigests: [digest], Os: 'linux', Architecture: 'amd64', Config: labels(target) };
+  const roles = ['api', 'worker'].map(role => ({ ...profile(role), dockerImage: fixed, buildScope: ['api'] }));
+  function replay() {
+    const shell = fixture();
+    const measurement = new ArtifactVerificationAttempt();
+    const cache = new ImageCacheGovernance({ shell, catalog: '/unused', instanceId: 'same', budgetBytes: 1, protectedReferences: () => [] });
+    configureImageCacheGovernance(cache);
+    const batch = vi.fn(async () => ({ [digest]: metadata }));
+    Object.assign(cache, { reuseDeploymentDigests: batch });
+    const prepare = vi.spyOn(cache, 'prepare').mockResolvedValue({ token: 'new-pin' });
+    const pull = vi.spyOn(cache, 'executePull').mockResolvedValue({ recorded: true, outcome: 'access-denied' });
+    vi.spyOn(cache, 'settlePulls').mockResolvedValue([]);
+    return { shell, measurement, batch, prepare, pull, options: { measurement, replayImages: new Set([fixed]) } };
+  }
+
+  it('逐个服务重算证明，共享镜像只查一次，命中不再申请拉取', async () => {
+    const { shell, options, batch, prepare, measurement } = replay();
+    const result = await inspectDeploymentArtifacts(shell, roles, target, undefined, options);
+    expect(result).toMatchObject({ state: 'ready', artifacts: [{ profileIds: ['api', 'worker'], image: digest, revision: target }] });
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith([digest], expect.any(Function), undefined);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(measurement.snapshot()).toMatchObject({ pullRequests: 0, reusedImages: 1 });
+  });
+
+  it('重放仍校验执行器平台和每项历史组件范围', async () => {
+    const { shell, batch, options } = replay();
+    batch.mockResolvedValueOnce({ [digest]: { ...metadata, Architecture: 'arm64' } });
+    expect(await inspectDeploymentArtifacts(shell, roles, target, undefined, options)).toMatchObject({ reason: 'platform-mismatch' });
+    batch.mockResolvedValueOnce({ [digest]: { ...metadata, Config: labels('a'.repeat(40)) } });
+    const compare = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(await inspectDeploymentArtifacts(shell, [roles[0], { ...roles[1], buildScope: ['worker'] }], target,
+      undefined, { ...options, isComponentUnchangedSince: compare })).toMatchObject({ reason: 'revision-mismatch', profileIds: ['worker'] });
+    expect(compare).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['mismatch', 'unavailable', 'untrusted', 'tag', 'cnb'])('%s 继续按原路径拉取，拒绝时不能启动', async scenario => {
+    const { shell, batch, pull, options } = replay();
+    if (scenario === 'mismatch') batch.mockResolvedValueOnce({ [digest]: { ...metadata, RepoDigests: [digest.replace('worker', 'other')] } });
+    if (scenario === 'unavailable') batch.mockRejectedValueOnce(new Error('busy'));
+    const dockerImage = scenario === 'tag' ? image : scenario === 'cnb' ? fixed.replace('ghcr.io', 'docker.cnb.cool') : fixed;
+    const replayImages = scenario === 'untrusted' ? undefined : new Set([dockerImage]);
+    const response = await inspectDeploymentArtifacts(shell, [{ ...roles[0], dockerImage }], target, undefined, { ...options, replayImages });
+    expect(response).toMatchObject({ state: 'waiting', reason: 'access-denied' });
+    expect(batch).toHaveBeenCalledTimes(['mismatch', 'unavailable'].includes(scenario) ? 1 : 0);
+    expect(pull).toHaveBeenCalledTimes(1);
+  });
+
+  it('宿主批量核验中资格失效时终止且不重新拉取', async () => {
+    const { shell, batch, options, prepare } = replay();
+    let valid = true;
+    batch.mockImplementationOnce(async () => { valid = false; return { [digest]: metadata }; });
+    await expect(inspectDeploymentArtifacts(shell, roles, target, () => { if (!valid) throw new Error('superseded'); }, options))
+      .rejects.toThrow('superseded');
+    expect(prepare).not.toHaveBeenCalled();
   });
 });

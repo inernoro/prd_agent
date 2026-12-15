@@ -154,6 +154,48 @@ describe('Deployment runs router', () => {
     expect(stream.raw).toContain('结构化事实表明构建失败');
     expect(stream.raw).toContain('event: complete');
   });
+
+  it('recognizes a legacy rejected mount in every read model without overwriting its original evidence', async () => {
+    const run = await runService.begin({ projectId: 'p1', branchId: 'b-p1', trigger: 'manual' });
+    runService.append(run.id, {
+      phase: 'artifact-check', status: 'pending', level: 'info', message: '镜像核验通过',
+      detail: { runId: run.id, executorId: 'local', outcome: 'ready', requiredProfiles: 1, checkpointedProfiles: 1,
+        pullRequests: 1, pullsSucceeded: 1, reusedImages: 0, stepsMs: { pull: 21642 } },
+    });
+    const summary = "unsafe_deployment_storage: 服务 'cds-cds-self' 的新挂载计划被拒绝 (storage-bind-pin-required)；保留原容器与数据，请提供明确的安全存储绑定。";
+    runService.append(run.id, {
+      phase: 'deploy', status: 'error', level: 'error',
+      message: `部署整体失败: ${summary}\nUnsafeDeploymentStorageError: ${summary}\n    at /private/server/container.js:123`,
+    });
+    runService.fail(run.id, {
+      code: 'deploy.unknown', owner: 'unknown', retryable: true, phase: 'deploy',
+      summary, evidenceRefs: ['deployment-run:dr_1:event:3'], suggestedAction: '直接重试',
+    });
+    const original = structuredClone(runService.get(run.id));
+    const [list, detail, stream, diagnostic] = await Promise.all(
+      ['', '/dr_1', '/dr_1/stream?afterSeq=2', '/dr_1/diagnosis'].map(suffix =>
+        request(server, 'GET', '/api/deployment-runs' + suffix)),
+    );
+    const { diagnosis } = diagnostic.body;
+    for (const response of [list, detail, stream, diagnostic]) {
+      expect(response.status).toBe(200);
+      expect(response.raw).not.toMatch(/unsafe_deployment_storage|private\/server|直接重试/);
+      expect(response.raw).toContain('config.storage.bind_pin_required');
+    }
+    expect(stream.raw).toContain('id: 3\n');
+    expect(stream.raw).not.toContain('id: 2\n');
+    for (const item of [list.body.runs[0], detail.body.run, diagnosis, diagnosis.facts.run]) {
+      expect(item.failure).toMatchObject({
+        code: 'config.storage.bind_pin_required', owner: 'config', serviceId: 'cds-cds-self', retryable: false,
+        evidenceRefs: ['deployment-run:dr_1:event:3'],
+      });
+    }
+    expect(diagnosis.path.nodes.find((node: any) => node.state === 'blocked')?.label).toBe('存储挂载');
+    expect(diagnosis.path).toMatchObject({ service: 'cds-cds-self', executor: 'local', eventSeq: 2 });
+    expect(diagnosis.path.evidence).toContain('镜像核验已通过（1/1）');
+    expect(diagnosis.actions).toEqual(diagnosis.path.actions);
+    expect(runService.get(run.id)).toEqual(original);
+  });
 });
 
 async function request(

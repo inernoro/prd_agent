@@ -20,6 +20,7 @@ export const api = {
     cdsProjectAccounts: () => '/api/v1/auth/cds/accounts',
     cdsSelectProjectAccount: () => '/api/v1/auth/cds/accounts/select',
     cdsBinding: () => '/api/v1/auth/cds/binding',
+    cdsBindingStatus: () => '/api/v1/auth/cds/binding/status',
     cdsBindingStart: () => '/api/v1/auth/cds/binding/start',
     cdsBindingComplete: () => '/api/v1/auth/cds/binding/complete',
     cdsBindingConfirmation: () => '/api/v1/auth/cds/binding/confirmation',

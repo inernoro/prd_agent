@@ -101,8 +101,62 @@ describe('登录表单与快速入场', () => {
     const entry = host.querySelector<HTMLAnchorElement>('a[data-cds-login-entry][data-cds-project-account-selector]');
     expect(entry?.getAttribute('href')).toBe('/api/v1/auth/cds/start?returnUrl=%2F');
     expect(entry?.hidden).toBe(hidden);
+    expect(entry?.hasAttribute('data-cds-binding-check')).toBe(false);
     expect(host.textContent?.includes('一键登录')).toBe(!hidden);
     expect(host.textContent?.includes('切换 CDS 账号')).toBe(!hidden);
+  });
+
+  it('浮窗预检只展示绑定指引，切换到已绑定账号后自动恢复且不触发登录', async () => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: false, cdsEnabled: true, cdsPreviewBindingCheck: true } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ enabled: true, panelBinding: true })));
+    await mount();
+    expect(host.querySelector('a[data-cds-login-entry]')?.getAttribute('data-cds-binding-check')).toBe('/api/v1/auth/cds/binding/status');
+    const report = (detail: string) => act(async () => { document.dispatchEvent(new CustomEvent('cds:binding-status', { detail })); });
+    await report('unbound');
+    expect(host.textContent).toContain('绑定当前账号');
+    expect(host.textContent).toContain('切换 CDS 账号');
+    await report('linked');
+    expect(host.textContent).not.toContain('绑定当前账号');
+    expect(host.textContent).not.toContain('切换 CDS 账号');
+    expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it.each(['unbound', 'denied'])('CDS 返回 %s 后撤回无效快捷登录，切换账号保留原目标', async (result) => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: false, cdsEnabled: true } });
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => Response.json({ enabled: true, panelBinding: true })));
+    await mount('/login?cdsSso=' + result + '&returnUrl=%2Fquick-creation-agent');
+    expect(host.querySelector('a[data-cds-login-entry]')).toBeNull();
+    expect(host.querySelector('a[href*="switchAccount=true"]')?.getAttribute('href'))
+      .toBe('/api/v1/auth/cds/start?returnUrl=%2Fquick-creation-agent&switchAccount=true');
+    expect(host.querySelectorAll('a[href*="switchAccount=true"]')).toHaveLength(1);
+    expect(host.querySelector('[role="status"] + a')?.textContent).toBe('切换 CDS 账号');
+    expect(host.querySelector('input[type="password"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('账户管理');
+    expect(host.textContent?.includes('绑定当前账号')).toBe(result === 'unbound');
+    expect(navigation.navigate).toHaveBeenCalledWith('/login?returnUrl=%2Fquick-creation-agent', { replace: true });
+  });
+
+  it('初次打开登录页遇到网关错误后会自动交出浮窗登录入口', async () => {
+    vi.useFakeTimers();
+    try {
+      api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: false, cdsEnabled: true } });
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(new Response('', { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ enabled: true, panelBinding: true }));
+      vi.stubGlobal('fetch', fetch);
+
+      await mount('/login?returnUrl=%2Fsettings');
+      expect(host.querySelector('a[data-cds-login-entry]')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+
+      const entry = host.querySelector<HTMLAnchorElement>('a[data-cds-login-entry]');
+      expect(entry?.hidden).toBe(true);
+      expect(entry?.getAttribute('href')).toBe('/api/v1/auth/cds/start?returnUrl=%2Fsettings');
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(navigation.navigate).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('已登录的用户先完成企业 SSO 回跳，再返回业务页面', async () => {

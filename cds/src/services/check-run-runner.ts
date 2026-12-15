@@ -60,6 +60,13 @@ export class CheckRunRunner {
       : undefined;
   }
 
+  /** 仅清除 GitHub 已确认、分支仍指向的 ID。由调用方保存成功清除的分支。 */
+  private clearIfCurrent(branchId: string, checkRunId: number): boolean {
+    if (this.deps.stateService.getBranch(branchId)?.githubCheckRunId !== checkRunId) return false;
+    this.deps.stateService.updateBranchGithubMeta(branchId, { githubCheckRunId: undefined });
+    return true;
+  }
+
   /**
    * Parse "owner/repo" from a repo full name. GitHub always uses one slash
    * separating exactly two segments so split+validate is adequate.
@@ -112,10 +119,11 @@ export class CheckRunRunner {
           },
         },
       );
-      this.deps.stateService.updateBranchGithubMeta(entry.id, {
-        githubCheckRunId: result.id,
-      });
-      this.deps.stateService.save();
+      const latest = this.deps.stateService.getBranch(entry.id);
+      if (latest && latest.githubCheckRunId !== result.id) {
+        this.deps.stateService.updateBranchGithubMeta(entry.id, { githubCheckRunId: result.id });
+        this.deps.stateService.save([{ kind: 'branches', id: entry.id }]);
+      }
       return result.id;
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -301,14 +309,8 @@ export class CheckRunRunner {
     // CAS 语义（Codex P2，PR #1235）：只有 state 上的 id 仍等于刚 PATCH 的那个
     // 才清除。并发的新一轮部署可能已经用 ensureOpen 盖上了新 id——无条件清除
     // 会把新部署的 id 抹掉，让它的 finalize 变成 no-op、check run 永远黄灯。
-    if (patched) {
-      const latest = this.deps.stateService.getBranch(entry.id);
-      if (latest && latest.githubCheckRunId === id) {
-        this.deps.stateService.updateBranchGithubMeta(entry.id, {
-          githubCheckRunId: undefined,
-        });
-        try { this.deps.stateService.save(); } catch { /* best-effort */ }
-      }
+    if (patched && this.clearIfCurrent(entry.id, id)) {
+      try { this.deps.stateService.save([{ kind: 'branches', id: entry.id }]); } catch { /* best-effort */ }
     }
   }
 
@@ -524,6 +526,7 @@ export class CheckRunRunner {
   async reconcileOrphans(): Promise<void> {
     if (!this.enabled) return;
     const branches = this.deps.stateService.getAllBranches();
+    const cleared: string[] = [];
     for (const entry of branches) {
       const id = entry.githubCheckRunId;
       const repoFullName = entry.githubRepoFullName;
@@ -573,10 +576,7 @@ export class CheckRunRunner {
         // leaving the deploy's finalize() unable to close the run.
         // Only clear when the id still matches the one we just PATCHed.
         // Caught by Cursor Bugbot #450 round 5.
-        const latest = this.deps.stateService.getBranch(entry.id);
-        if (latest && latest.githubCheckRunId === id) {
-          this.deps.stateService.updateBranchGithubMeta(entry.id, { githubCheckRunId: undefined });
-        }
+        if (this.clearIfCurrent(entry.id, id)) cleared.push(entry.id);
       } catch (err) {
         // eslint-disable-next-line no-console
         console.warn(
@@ -585,6 +585,8 @@ export class CheckRunRunner {
         );
       }
     }
-    try { this.deps.stateService.save(); } catch { /* best-effort */ }
+    if (cleared.length > 0) {
+      try { this.deps.stateService.save(cleared.map(id => ({ kind: 'branches', id }))); } catch { /* best-effort */ }
+    }
   }
 }

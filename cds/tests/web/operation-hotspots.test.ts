@@ -1,0 +1,33 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it } from 'vitest';
+import { HotspotReport } from '../../web/src/components/monitoring/OperationHotspots.js';
+
+const frame = { startedAt: '2026-12-15T00:00:00Z', durationMs: 32_000, rows: [
+  { name: '分支列表', totalMs: 101, count: 1, maxMs: 101, errors: 1 },
+  { name: '分支指标', totalMs: 6000, count: 3, maxMs: 4000, aborted: 2 },
+] };
+const data = {
+  generatedAt: frame.startedAt, builds: 6,
+  requests: { current: frame, previous: null, active: [{name: '部署诊断', count: 2}] },
+  thread: { current: { ...frame, rows: [] }, previous: null, streams: 4, eventLoop: {samples: 0, p99Ms: 0} },
+  services: { sampledAt: Date.now(), intervalMs: 15_000,
+    services: [{branch: 'main', service: 'api', cpuPercent: 148.2, memUsedMB: 490}] },
+};
+const local = [{ name: '读取版本', protocol: 'http/1.1', count: 4, beforeMs: 11264, ttfbMs: 104, totalMs: 11430 }];
+function render(props: Parameters<typeof HotspotReport>[0]) {
+  return renderToStaticMarkup(createElement(HotspotReport, props)).replace(/<[^>]*>/g, '');
+}
+it('按累计请求耗时定位高频操作，分列 CPU、阻塞、断开和本机网络时间', () => {
+  const html = render({data, local, hasProject: true});
+  expect(html.indexOf('分支指标')).toBeLessThan(html.indexOf('分支列表'));
+  for (const text of ['6.00 秒', '5xx 1 次', '中途断开 2 次', '部署诊断 × 2', '148.2%', '内存 490 MB',
+    '待采样', '近 1 小时构建 6 次', '发出前 11.26 秒', '等首字节 104 ms']) expect(html).toContain(text);
+  expect(render({ data, local, hasProject: false })).not.toContain('main / api');
+});
+it('无系统权限或主控不可用时仍提供本地耗时，不构造服务占用数据', () => {
+  const html = render({ data: null, local, hasProject: true });
+  expect(html).toContain('读取版本');
+  expect(html).not.toMatch(/主控请求|主线程|本项目服务|CPU/);
+  expect(render({ data: {...data, services: null}, local: [], hasProject: true })).toContain('暂无可归属');
+});

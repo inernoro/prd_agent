@@ -41,31 +41,54 @@ export const loginReal: LoginContract = async (username, password): Promise<ApiR
   });
 };
 
+const loginDiscoveryRetryDelays = [300, 900];
+const transientLoginDiscoveryErrors = new Set([
+  'DISCONNECTED', 'NETWORK_ERROR', 'TIMEOUT', 'SERVER_UNAVAILABLE', 'SERVER_ERROR', 'INVALID_FORMAT',
+]);
+const waitForLoginDiscovery = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 export const getSsoOptionsReal: GetSsoOptionsContract = async (): Promise<ApiResponse<SsoOptionsResponse>> => {
-  return apiRequest<SsoOptionsResponse>(api.auth.ssoOptions(), {
+  const read = () => apiRequest<SsoOptionsResponse>(api.auth.ssoOptions(), {
     method: 'GET',
     auth: false,
+    timeoutMs: 5000,
   });
+  let options = await read();
+  for (const delay of loginDiscoveryRetryDelays) {
+    if (options.success || !transientLoginDiscoveryErrors.has(options.error.code)) break;
+    await waitForLoginDiscovery(delay);
+    options = await read();
+  }
+  return options;
 };
 
 export async function getCdsHostedLoginStatus(configured: boolean, projectStatusUrl?: string | null) {
-  if (!configured) return { enabled: false, panelBinding: false };
-  try {
-    const response = await fetch(projectStatusUrl || '/_cds/api/hosted-sso/panel/status', {
-      headers: { Accept: 'application/json' },
-      credentials: 'omit',
-      redirect: 'error',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(3000),
-    });
-    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
-      return { enabled: false, panelBinding: false };
+  const disabled = { enabled: false, panelBinding: false };
+  if (!configured) return disabled;
+  // A temporary gateway response must not turn off the entry for the whole page.
+  for (const delay of [0, ...loginDiscoveryRetryDelays]) {
+    if (delay) await waitForLoginDiscovery(delay);
+    try {
+      const response = await fetch(projectStatusUrl || '/_cds/api/hosted-sso/panel/status', {
+        headers: { Accept: 'application/json' },
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
+        const status = await response.json();
+        if (typeof status?.enabled === 'boolean') {
+          return { enabled: status.enabled, panelBinding: status.enabled && status.panelBinding === true };
+        }
+      } else if (!response.ok && response.status < 500 && response.status !== 408) {
+        return disabled;
+      }
+    } catch {
+      // Retry a timeout, interrupted connection, or incomplete response.
     }
-    const status = await response.json();
-    return { enabled: status?.enabled === true, panelBinding: status?.panelBinding === true };
-  } catch {
-    return { enabled: false, panelBinding: false };
   }
+  return disabled;
 }
 
 export async function isCdsHostedLoginReady(configured: boolean, projectStatusUrl?: string | null): Promise<boolean> {

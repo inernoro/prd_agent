@@ -5,6 +5,33 @@ const v13PanelSource = readFileSync(new URL('./widget-v13/cds-panel.js', import.
 const v13HoleSource = readFileSync(new URL('./widget-v13/cds-hole.js', import.meta.url), 'utf8');
 const v13Styles = readFileSync(new URL('./widget-v13/cds-panel.css', import.meta.url), 'utf8');
 const v13IntegrationStyles = `
+.cds-bar { max-width:calc(100vw - 24px); flex-wrap:wrap; }
+.cds[data-h="right"] .cds-bar { justify-content:flex-end; }
+.cds-account-tip {
+  position:absolute; left:0; bottom:calc(100% + 10px); width:min(300px,calc(100vw - 24px));
+  padding:14px 16px; background:var(--bg); color:var(--ink); border:1px solid var(--line);
+  border-radius:14px; box-shadow:0 6px 20px rgba(0,0,0,.18); overflow-wrap:anywhere;
+}
+.cds[data-h="right"] .cds-account-tip { left:auto; right:0; }
+.cds[data-v="top"] .cds-account-tip { bottom:auto; top:calc(100% + 10px); }
+.cds.open .cds-account-tip { display:none; }
+.cds-account-tip p { margin:0 0 12px; }
+.cds-account-tip footer { display:flex; align-items:center; justify-content:flex-end; gap:14px; }
+.cds-account-tip button { min-height:32px; }
+.cds-account-tip button:first-child { color:var(--dim); }
+.cds-account p { color:var(--ink2); font-size:12.5px; padding:2px 0 6px; overflow-wrap:anywhere; }
+.cds-account .cds-acts { flex-wrap:wrap; }
+.cds-feedback {
+  position:absolute; bottom:calc(100% + 10px); left:0; width:max-content; max-width:min(290px,calc(100vw - 24px));
+  padding:9px 13px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:14px;
+  font:500 13px/1.5 system-ui,sans-serif; box-shadow:0 4px 18px rgb(0 0 0 / .16); pointer-events:none;
+}
+.cds-feedback:empty { display:none; }
+.cds[data-h="right"] .cds-feedback { left:auto; right:0; }
+.cds[data-v="top"] .cds-feedback { bottom:auto; top:calc(100% + 10px); }
+.cds.open .cds-feedback { position:static; margin:6px 0; box-shadow:none; }
+.cds-feedback[data-result="failed"] { color:var(--bad,var(--ink)); }
+.cds-feedback svg { width:16px; height:16px; vertical-align:-3px; margin-right:6px; }
 .cds-panel { overflow-y: auto; overscroll-behavior: contain; }
 .cds-log-source { max-width: 100%; padding: 4px 8px; margin: 2px 0; color: var(--ink); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; font: inherit; }
@@ -302,7 +329,14 @@ ${v13PanelSource}
   var expanded=false;
   var siteLoginEntry;
   var siteSignInEnabled=false;
+  var siteAccountAction='';
+  var siteAccountLogin='';
+  var accountTip='';
+  var offeredAccounts=new Set();
+  var offerTimer;
   var siteSignInCheck=0;
+  var siteSignInPending=false;
+  var siteSignInRefresh=false;
   var projectAccount={state:'hidden',account:'',notice:'',cdsAccount:''};
   var accountConsent=null;
   // 手机上整条徽章压在业务内容上（2026-09-14 稳定冒烟：移动首页底部被分支状态条遮挡）。
@@ -338,9 +372,12 @@ ${v13PanelSource}
   var activeDeliveryTarget='';
   var deliveryNoticeTimer=null;
   var completedDeliveryTarget='';
-  var panelFolds={preview:false,logs:false,deployment:false};
+  var panelFolds={preview:false,logs:false,deployment:false,account:false};
   var branchStatus='';
   var branchConnectionState='connecting';
+  var branchStreamInterrupted=false;
+  // Transport, login and status events may all render before the branch lookup settles.
+  var initialBranchPending=true;
   var commitSha=${context.sha};
   var commitMsg='';
   var branchTags=[];
@@ -501,7 +538,9 @@ ${v13PanelSource}
   }
 
   function invalidateBranchInfoRefresh(){
-    branchInfoFetchSequence++;
+    // During bootstrap, the independent authorized GET may be the only usable source.
+    // Ordinary stream reconnects must not starve it. Explicit denial still invalidates it.
+    if(!initialBranchPending)branchInfoFetchSequence++;
     if(branchInfoFetchTimer){clearTimeout(branchInfoFetchTimer);branchInfoFetchTimer=null;}
   }
 
@@ -610,7 +649,9 @@ ${v13PanelSource}
       if(branchEventSource!==source)return;
       try{
         var transport=JSON.parse(msg.data);
-        if(transport.state!=='connected'){
+        branchStreamInterrupted=transport.state!=='connected';
+        if(branchStreamInterrupted){
+          if(transport.state==='forbidden')initialBranchPending=false;
           invalidateBranchInfoRefresh();
           liveDeliverySnapshot=null;
         }
@@ -695,6 +736,7 @@ ${v13PanelSource}
     source.onerror=function(){
       if(branchEventSource!==source)return;
       liveDeliverySnapshot=null;
+      branchStreamInterrupted=true;
       if(branchConnectionState!=='forbidden'&&branchConnectionState!=='unavailable')branchConnectionState='reconnecting';
       render();
       invalidateBranchInfoRefresh();
@@ -758,36 +800,136 @@ ${v13PanelSource}
     return loginEntry()||(window.top===window&&projectAccount.state!=='hidden'?'bind':'');
   }
 
-  function checkSiteSignIn(force){
+  async function readSiteSignInStatus(url,credentials,field,isCurrent){
+    var delays=[0,300,900];
+    for(var attempt=0;attempt<delays.length&&isCurrent();attempt++){
+      if(delays[attempt])await new Promise(function(resolve){setTimeout(resolve,delays[attempt]);});
+      if(!isCurrent())return null;
+      var timer=null;
+      try{
+        var signal=AbortSignal.timeout?.(5000);
+        if(!signal){
+          const controller=new AbortController();
+          timer=setTimeout(function(){controller.abort();},5000);
+          signal=controller.signal;
+        }
+        var response=await fetch(url,{credentials:credentials,cache:'no-store',redirect:'error',signal:signal});
+        if(response.ok){
+          var data=await response.json();
+          if(data&&typeof data[field]==='boolean')return data;
+        }else if(response.status<500&&response.status!==408){
+          return null;
+        }
+      }catch(_error){}finally{
+        if(timer!==null)clearTimeout(timer);
+      }
+    }
+    return null;
+  }
+
+  // Older apps strip the callback error with replaceState right after mount.
+  // A rejected callback may suppress a retry, but can never grant access.
+  var rejectedLoginReturn=typeof location!=='undefined'&&location.pathname==='/login'&&
+    ['unbound','denied'].includes(new URL(location.href).searchParams.get('cdsSso'));
+  function bindingCheckPath(entry){
+    if(entry==='bind'||typeof document==='undefined')return '';
+    var link=document.querySelector('a[data-cds-login-entry][href]');
+    if(!link||link.href!==entry||!link.hasAttribute('data-cds-binding-check'))return '';
+    var path=link.getAttribute('data-cds-binding-check');
+    // Only a relative, same-origin check. Never follow redirects with a ticket.
+    return path&&/^\\/[a-zA-Z0-9_-][a-zA-Z0-9_/-]*$/.test(path)?path:null;
+  }
+  async function checkBinding(path,ticket){
+    if(!path||typeof ticket!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(ticket))return 'retry';
+    try{
+      var response=await fetch(new URL(path,location.origin).href,{
+        method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7000),
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:ticket})
+      });
+      if(response.ok){
+        var result=await response.json();
+        if(result&&['linked','unbound','denied'].includes(result.state))return result.state;
+      }
+    }catch(_error){}
+    return 'retry';
+  }
+
+  async function checkSiteSignIn(force){
     if(!root.isConnected)return;
     var entry=authEntry();
-    if(entry===siteLoginEntry&&(!force||!entry))return;
-    if(entry!==siteLoginEntry&&siteSignInEnabled){
-      siteSignInEnabled=false;
-      render();
+    if((!entry&&location.pathname!=='/login')||entry==='bind')rejectedLoginReturn=false;
+    var changed=entry!==siteLoginEntry;
+    if(!changed){
+      if(!force||!entry)return;
+      // Coalesce focus/pageshow while checking. The session may have changed in another tab.
+      if(siteSignInPending){siteSignInRefresh=true;return;}
     }
+    siteSignInRefresh=false;
     siteLoginEntry=entry;
     var check=++siteSignInCheck;
-    if(!entry)return;
-    var signal=AbortSignal.timeout(5000);
-    fetch(API+'/hosted-sso/panel/status',{credentials:'omit',cache:'no-store',signal:signal}).then(function(response){
-      return response.ok?response.json():null;
-    }).then(function(status){
-      if(!status||status.enabled!==true||typeof status.sessionCheckUrl!=='string')return null;
-      return fetch(status.sessionCheckUrl,{credentials:'include',cache:'no-store',redirect:'error',signal:signal});
-    }).then(function(response){
-      return response&&response.ok?response.json():null;
-    }).catch(function(){return null;}).then(function(status){
-      if(!root.isConnected||check!==siteSignInCheck||authEntry()!==entry)return;
-      var enabled=Boolean(status&&status.ready===true);
-      if(enabled===siteSignInEnabled)return;
-      siteSignInEnabled=enabled;
+    siteSignInPending=Boolean(entry);
+    if(changed&&(siteSignInEnabled||siteAccountAction)){
+      siteSignInEnabled=false;
+      siteAccountAction=siteAccountLogin=accountTip='';
       render();
-    });
+    }
+    if(!entry)return;
+    function isCurrent(){return root.isConnected&&check===siteSignInCheck&&authEntry()===entry;}
+    var status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
+    var authority=null;
+    if(status&&status.enabled&&typeof status.sessionCheckUrl==='string'){
+      try{
+        var endpoint=new URL(status.sessionCheckUrl);
+        if(endpoint.protocol==='https:'&&!endpoint.username&&!endpoint.password&&endpoint.pathname==='/api/hosted-sso/panel/session')authority=endpoint;
+      }catch(_invalid){}
+    }
+    var path=bindingCheckPath(entry);
+    var verify=path!=='';
+    if(authority&&verify)authority.searchParams.set('bindingCheck','1');
+    var session=authority?await readSiteSignInStatus(authority.href,'include','ready',isCurrent):null;
+    var binding=verify&&session&&session.ready===true&&isCurrent()?await checkBinding(path,session.ticket):'';
+    if(!root.isConnected||check!==siteSignInCheck)return;
+    siteSignInPending=false;
+    if(authEntry()!==entry)return checkSiteSignIn();
+    if(siteSignInRefresh)return checkSiteSignIn(true);
+    var enabled=Boolean(session&&session.ready===true&&(verify?binding==='linked':!rejectedLoginReturn));
+    if(verify)document.dispatchEvent(new CustomEvent('cds:binding-status',{detail:binding}));
+    // A recovery action never enables login or account binding.
+    var action=binding==='unbound'||binding==='denied'||(!verify&&rejectedLoginReturn&&session?.ready)?'':binding==='retry'?'retry':
+      !authority||enabled?'':!session?'retry':session.switchAccount===true?'switch':'login';
+    siteAccountLogin=authority?authority.origin+'/login?choose_account=1':'';
+    if(enabled===siteSignInEnabled&&action===siteAccountAction)return;
+    siteAccountAction=action;
+    accountTip='';
+    siteSignInEnabled=enabled;
+    render();
   }
   function probeProjectAccount(){document.dispatchEvent(new Event('cds:account-link-probe'));}
   function closeAccountConsent(){
     if(accountConsent){accountConsent.remove();accountConsent=null;}
+  }
+  var saveAccount='';
+  var feedback=null,feedbackTimer;
+  function pulseEntry(saved){
+    var entry=v13Root&&v13Root.querySelector('.cds-entry');
+    if(!entry||!entry.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    entry.animate(saved?[
+      {scale:1,boxShadow:'0 0 0 0 rgba(132,160,255,.55)'},
+      {scale:1.07,offset:.32},
+      {scale:1,boxShadow:'0 0 0 12px rgba(132,160,255,0)'}
+    ]:[{scale:1},{scale:.94},{scale:1}],{duration:saved?540:180,easing:'ease-out'});
+  }
+  function showSaveResult(){
+    if(!v13Root||!feedback||feedback.shown)return;
+    feedback.shown=true;
+    var box=v13Root.querySelector('.cds-feedback');
+    box.dataset.result=feedback.saved?'saved':'failed';
+    if(feedback.saved)box.innerHTML='<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4 4 8-9"/></svg>';
+    else box.replaceChildren();
+    box.append(document.createTextNode(feedback.saved?'已保存，下次可一键登录':'未确认保存，请从「快捷登录」重试'));
+    if(feedback.saved)pulseEntry(true);
+    clearTimeout(feedbackTimer);
+    feedbackTimer=setTimeout(function(){box.replaceChildren();feedback=null;},feedback.saved?3400:5000);
   }
   function updateAccountConsent(){
     closeAccountConsent();
@@ -806,7 +948,17 @@ ${v13PanelSource}
     cdsText.textContent='CDS 账号 '+projectAccount.cdsAccount;
     var actions=document.createElement('footer');
     function decide(confirm){
+      if(actions.firstElementChild.disabled)return;
       actions.querySelectorAll('button').forEach(function(button){button.disabled=true;});
+      if(confirm){
+        saveAccount=projectAccount.account;
+        var submit=actions.lastElementChild;
+        submit.textContent='正在保存…';
+        submit.setAttribute('aria-busy','true');
+        if(submit.animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+          submit.animate([{opacity:1},{opacity:.55},{opacity:1}],{duration:1000,iterations:Infinity});
+        }
+      }
       document.dispatchEvent(new Event(confirm?'cds:account-link-confirm':'cds:account-link-cancel'));
     }
     [['取消',false],['确认绑定',true]].forEach(function(action){
@@ -823,12 +975,22 @@ ${v13PanelSource}
   }
   function projectAccountChanged(event){
     var next=event.detail;
-    if(!next||!['ready','reauth','linked','busy','confirm','hidden'].includes(next.state))return;
+    if(!next||!['ready','reauth','linked','busy','confirm','hidden','ineligible'].includes(next.state))return;
     var account=typeof next.account==='string'?next.account.slice(0,120):'';
     var notice=typeof next.notice==='string'?next.notice.slice(0,160):'';
     var cdsAccount=typeof next.cdsAccount==='string'?next.cdsAccount.slice(0,120):'';
-    if(projectAccount.state===next.state&&projectAccount.account===account&&projectAccount.notice===notice&&projectAccount.cdsAccount===cdsAccount)return;
-    projectAccount={state:next.state,account:account,notice:notice,cdsAccount:cdsAccount};
+    var linked=next.state==='linked'||next.linked===true;
+    if(projectAccount.linked===linked&&projectAccount.state===next.state&&projectAccount.account===account&&projectAccount.notice===notice&&projectAccount.cdsAccount===cdsAccount)return;
+    accountTip='';
+    // Only acknowledge the explicit confirmation. A passive linked status (including
+    // the old link after a failed rebind) is not a successful save receipt.
+    if(saveAccount&&next.state!=='busy'){
+      if((next.state==='hidden'||account===saveAccount)&&next.state!=='confirm'&&notice){
+        feedback={saved:notice==='CDS 账号已绑定',shown:false};
+      }
+      saveAccount='';
+    }
+    projectAccount={state:next.state,account:account,notice:notice,cdsAccount:cdsAccount,linked:linked};
     updateAccountConsent();
     checkSiteSignIn();
     render();
@@ -836,9 +998,17 @@ ${v13PanelSource}
 
   function recheckSiteSignIn(){checkSiteSignIn(true);probeProjectAccount();}
 
+  function resumeSiteSignIn(){if(document.visibilityState==='visible')recheckSiteSignIn();}
+
   function siteActionLabel(){
+    var binding=siteLoginEntry==='bind';
+    if(binding&&projectAccount.state==='ineligible')return '需使用个人项目账号';
+    if(siteAccountAction==='retry')return '重新检查 CDS 登录';
+    if(siteAccountAction==='switch')return binding?'切换个人账号绑定':'切换个人账号';
+    if(siteAccountAction==='login')return binding?'登录 CDS 后绑定':'登录 CDS';
     if(siteLoginEntry!=='bind')return '一键登录';
     if(projectAccount.state==='busy')return '正在绑定…';
+    if(projectAccount.linked)return projectAccount.state==='reauth'?'验证后重新绑定':'重新绑定';
     if(projectAccount.state==='reauth')return '验证身份后绑定';
     return '绑定当前账号';
   }
@@ -848,11 +1018,94 @@ ${v13PanelSource}
     return Boolean(document.querySelector('a[data-cds-login-entry][data-cds-project-account-selector][href]'));
   }
 
+  function openPersonalLogin(){
+    if(siteAccountLogin)window.open(siteAccountLogin,'_blank','noopener,noreferrer');
+  }
+
+  function dismissOffer(){
+    clearTimeout(offerTimer);
+    accountTip='';
+    if(v13Root)v13Root.querySelector('.cds-account-tip').hidden=true;
+  }
+
+  // Remember just the invitation, never a grant. The server remains authoritative for every action.
+  async function offerBinding(tip,account){
+    var scope=JSON.stringify([consoleOrigin,projectId,account]);
+    if(offeredAccounts.has(scope))return;
+    offeredAccounts.add(scope);
+    var key;
+    try{
+      var hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(scope));
+      key='cds:binding-offered:'+Array.from(new Uint8Array(hash),function(b){return b.toString(16).padStart(2,'0');}).join('');
+    }catch(_unavailable){return;}
+    if(!tip.isConnected||!canOfferBinding()||projectAccount.account!==account){
+      offeredAccounts.delete(scope);
+      return;
+    }
+    try{
+      if(localStorage.getItem(key))return;
+      localStorage.setItem(key,'1');
+    }catch(_unavailable){return;} // No durable marker: keep manual binding in the panel instead of nagging.
+    accountTip='offer';
+    tip.querySelector('p').textContent='将当前项目账号 '+account+' 保存为 CDS 快捷登录账号？';
+    tip.hidden=false;
+    function expire(){
+      if(tip.matches(':focus-within, :hover'))offerTimer=setTimeout(expire,2000);
+      else dismissOffer();
+    }
+    offerTimer=setTimeout(expire,12000);
+  }
+
+  function canOfferBinding(){
+    return siteSignInEnabled&&siteLoginEntry==='bind'&&projectAccount.state==='ready'&&
+      !projectAccount.linked&&!projectAccount.notice&&projectAccount.account&&!v13Root.classList.contains('open');
+  }
+
+  function accountSummary(){
+    var status=projectAccount.notice||(projectAccount.linked?'已绑定':'');
+    return [projectAccount.account,status].filter(Boolean).join(' · ');
+  }
+
+  function syncAccountPanel(){
+    var section=v13Root.querySelector('.cds-account');
+    var bind=siteLoginEntry==='bind'&&(siteSignInEnabled||siteAccountAction)&&projectAccount.state!=='confirm';
+    var blocked=projectAccount.state==='ineligible';
+    var choose=canChooseProjectAccount();
+    var recovery=v13Root.querySelector('.cds-bar [data-recover-login]');
+    recovery.hidden=!(siteAccountAction&&loginEntry());
+    recovery.textContent=siteActionLabel();
+    var canRequest=siteAccountAction==='switch'&&!blocked;
+    section.hidden=!bind&&!choose&&!canRequest;
+    section.querySelector('[data-project-access]').hidden=!canRequest;
+    if(section.hidden)section.open=false;
+    var info=section.querySelector('p');
+    info.textContent=canRequest?'请使用 CDS 个人账号。已有个人账号但缺少项目权限，可到 CDS 申请访问。':
+      !bind?'':blocked?'此项目账号不支持绑定。请退出项目，使用个人账号登录。没有个人账号，请联系项目管理员开通。':
+      accountSummary();
+    info.hidden=!info.textContent;
+    var button=section.querySelector('[data-cds-project-account="bind"]');
+    button.hidden=!bind||blocked;
+    button.disabled=projectAccount.state==='busy';
+    button.textContent=siteActionLabel();
+    section.querySelector('[data-switch]').hidden=!(bind&&siteSignInEnabled&&projectAccount.linked);
+    section.querySelector('[data-cds-project-account="choose"]').hidden=!choose;
+    var eligible=canOfferBinding();
+    if(!eligible||!accountTip)dismissOffer();
+    if(eligible)offerBinding(v13Root.querySelector('.cds-account-tip'),projectAccount.account);
+  }
+
   function signInToPreview(choose){
     var entry=authEntry();
-    if(!siteSignInEnabled||!entry||entry!==siteLoginEntry)return;
+    if(!entry||entry!==siteLoginEntry)return;
+    if(entry==='bind'&&projectAccount.state==='ineligible')return;
+    if(siteAccountAction==='retry'){recheckSiteSignIn();return;}
+    if(siteAccountAction){openPersonalLogin();return;}
+    if(!siteSignInEnabled)return;
     if(entry==='bind'){
-      if(projectAccount.state!=='busy')document.dispatchEvent(new Event('cds:account-link-start'));
+      if(projectAccount.state==='busy'||projectAccount.state==='confirm')return;
+      dismissOffer();
+      pulseEntry(false);
+      document.dispatchEvent(new Event('cds:account-link-start'));
       return;
     }
     var login=new URL(entry);
@@ -946,13 +1199,14 @@ ${v13PanelSource}
       checkSiteSignIn();
     }
   });
-  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-live','href','data-cds-login-entry']});
+  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-live','aria-haspopup','href','data-cds-login-entry']});
   document.addEventListener('scroll',scheduleWidgetAvoidance,true);
   document.addEventListener('cds:account-link-client-ready',probeProjectAccount);
   document.addEventListener('cds:account-link-state',projectAccountChanged);
   probeProjectAccount();
   window.addEventListener('focus',recheckSiteSignIn);
   window.addEventListener('pageshow',recheckSiteSignIn);
+  document.addEventListener('visibilitychange',resumeSiteSignIn);
   checkSiteSignIn();
   if(window.visualViewport){
     var refreshVisualViewport=function(){if(expanded)setWidgetPosition(pos.x,pos.y);else scheduleWidgetAvoidance();};
@@ -1157,6 +1411,11 @@ ${v13PanelSource}
     if(deployment==='preparing'||deployment==='building'||deployment==='starting'||deployment==='verifying'
       ||(dispatch&&['building','starting','restarting'].includes(runtimeStatus)))return stage('deploying','正在部署','正在部署','active');
     if(runtimeStatus==='running'&&runningSha===target)return stage('deployed','部署完成','部署完成','done');
+    if(deployment==='running'&&runtimeStatus==='running'&&!runningSha&&facts.previewDeployment.servingVersionVerified===true){
+      var verified=stage('deployed','部署完成','部署完成','done','服务镜像与本次部署清单一致，未改动的服务沿用已有镜像。');
+      verified.servingVersion=target;
+      return verified;
+    }
     if(deployment==='running'&&runtimeStatus==='error')return stage('deploy_failed','预览运行异常','运行异常','failed','可展开服务日志查看原因。');
     if(deployment==='running')return stage('confirming','部署完成，运行版本待确认','版本待确认','active');
     if(ci==='ready')return stage('await_deploy','CI 构建完成，等待部署','等待部署','active');
@@ -1228,6 +1487,47 @@ ${v13PanelSource}
   function fitV13Panel(root){
     var panel=root.querySelector('.cds-panel');
     var viewport=window.visualViewport;
+    var dx=0,dy=0;
+    function avoidAccountControls(bounds,top,bottom){
+      // Keep the saved anchor intact when avoiding sign-in and account menus.
+      var left=(viewport?.offsetLeft||0)+8,right=left+(viewport?.width||window.innerWidth)-16;
+      var x=bounds.left-dx,y=bounds.top-dy,w=bounds.width,h=bounds.height;
+      var tip=root.querySelector('.cds-account-tip');
+      if(tip&&!tip.hidden&&tip.offsetWidth){
+        var rect=tip.getBoundingClientRect();
+        x=Math.min(x,rect.left-dx);y=Math.min(y,rect.top-dy);
+        w=Math.max(bounds.right,rect.right)-dx-x;h=Math.max(bounds.bottom,rect.bottom)-dy-y;
+      }
+      var nx=Math.max(left,Math.min(x,right-w));
+      var ny=Math.max(top+8,Math.min(y,bottom-h-8));
+      if(accountTip&&root.classList.contains('open'))dismissOffer();
+      // The app's menu remains usable even while the binding probe has no result.
+      var selector='[role="menu"],[aria-haspopup="menu"]';
+      if(siteLoginEntry)selector+=',button[type="submit"],input[type="submit"]';
+      var controls=document.querySelectorAll(selector);
+      if(controls.length){
+        var obstacles=Array.from(controls).map(visibleObstacle).filter(Boolean);
+        var positions=[[nx,ny]];
+        // Prefer a small horizontal adjustment beside the user's menu trigger.
+        obstacles.forEach(function(r){
+          if(nx+w<=r.left||nx>=r.right||ny+h<=r.top||ny>=r.bottom)return;
+          if(r.right+12+w<=right)positions.push([r.right+12,ny]);
+          if(r.left-12-w>=left)positions.push([r.left-12-w,ny]);
+        });
+        positions.push([left,bottom-h-8],[right-w,bottom-h-8],[left,top+8],[right-w,top+8]);
+        var pos=positions.find(function(point){
+          return obstacles.every(function(r){
+            return point[0]+w+6<=r.left||point[0]>=r.right+6||point[1]+h+6<=r.top||point[1]>=r.bottom+6;
+          });
+        });
+        if(pos){nx=pos[0];ny=pos[1];}
+      }
+      var nextX=Math.round(nx-x),nextY=Math.round(ny-y);
+      if(nextX===dx&&nextY===dy)return bounds;
+      dx=nextX;dy=nextY;
+      root.style.translate=dx||dy?dx+'px '+dy+'px':'';
+      return root.getBoundingClientRect();
+    }
     function fit(){
       var bounds=root.getBoundingClientRect();
       var previous=parseFloat(root.style.marginBottom)||0;
@@ -1248,14 +1548,34 @@ ${v13PanelSource}
       }
       var top=viewport?.offsetTop||0;
       var bottom=top+(viewport?.height||window.innerHeight);
+      bounds=avoidAccountControls(bounds,top,bottom);
+      // On narrow screens the bar can move beside an avatar while the wider panel stays on screen.
+      if(root.classList.contains('open')){
+        var left=(viewport?.offsetLeft||0)+8,right=left+(viewport?.width||window.innerWidth)-16;
+        var panelWidth=panel.offsetWidth;
+        var panelX=root.dataset.h==='right'?bounds.right-panelWidth:bounds.left;
+        var shift=Math.max(left-panelX,Math.min(0,right-panelX-panelWidth));
+        panel.style.translate=shift?shift+'px':'';
+      }
       var space=root.dataset.v==='top'?bottom-bounds.bottom:bounds.top-top;
       panel.style.maxHeight=Math.max(0,Math.floor(space-18))+'px';
     }
     var resize=new ResizeObserver(fit);
-    var move=new MutationObserver(fit);
+    var wasOpen=root.classList.contains('open');
+    var move=new MutationObserver(function(){
+      var open=root.classList.contains('open');
+      if(wasOpen&&!open){
+        root.querySelector('.cds-account').open=false;
+        // The session may have become ready while the open panel suppressed the first invitation.
+        syncAccountPanel();
+      }
+      wasOpen=open;
+      fit();
+    });
     var cleanup=new AbortController();
     resize.observe(root);
-    move.observe(root,{attributes:true,attributeFilter:['style','data-v']});
+    resize.observe(root.querySelector('.cds-account-tip'));
+    move.observe(root,{attributes:true,attributeFilter:['style','data-v','class']});
     window.addEventListener('resize',fit,{signal:cleanup.signal});
     viewport?.addEventListener('resize',fit,{signal:cleanup.signal});
     viewport?.addEventListener('scroll',fit,{signal:cleanup.signal});
@@ -1344,16 +1664,49 @@ ${v13PanelSource}
       document.body.appendChild(v13Host);
       v13Panel=mountCdsPanel(mount,{hole:mountCdsHole,login:signInToPreview,action:deployFromV13});
       v13Root=mount.firstElementChild;
-      var accountBar=v13Root.querySelector('.cds-bar');
-      [['bind',false],['choose',true]].forEach(function(action){
-        var button=document.createElement('button');
-        button.className='cds-cta';
-        button.type='button';
-        button.dataset.cdsProjectAccount=action[0];
-        button.hidden=true;
-        button.addEventListener('click',function(){signInToPreview(action[1]);});
-        accountBar.append(button);
+      // Keep V13's login button in the bar. Secondary actions use the panel's native disclosure.
+      var recoveryLogin=document.createElement('button');
+      recoveryLogin.type='button';recoveryLogin.className='cds-cta';recoveryLogin.hidden=true;
+      recoveryLogin.setAttribute('data-recover-login','');
+      recoveryLogin.onclick=function(){signInToPreview(false);};
+      v13Root.querySelector('.cds-bar').append(recoveryLogin);
+      var section=document.createElement('details');
+      section.className='cds-account';
+      section.innerHTML='<summary class="cds-row">'+ICON_LOGIN+'<span>快捷登录</span></summary>'+
+        '<p></p><div class="cds-acts"><button type="button" data-cds-project-account="bind"></button>'+
+        '<button type="button" data-switch>切换 CDS 账号</button><button type="button" data-cds-project-account="choose">切换项目账号</button></div>';
+      var summary=section.querySelector('summary');
+      summary.querySelector('svg').classList.add('cds-ico');
+      summary.append(v13Root.querySelector('.cds-foot .cds-chev').cloneNode(true));
+      section.querySelector('[data-switch]').onclick=openPersonalLogin;
+      var access=document.createElement('button');
+      access.type='button';access.hidden=true;access.textContent='申请项目访问';
+      access.setAttribute('data-project-access','');
+      access.onclick=function(){
+        if(!siteAccountLogin||siteAccountAction!=='switch')return;
+        var url=new URL('/preview-access',siteAccountLogin);
+        url.searchParams.set('client','hosted:'+location.hostname);
+        window.open(url.href,'_blank','noopener,noreferrer');
+      };
+      section.querySelector('.cds-acts').append(access);
+      section.querySelectorAll('[data-cds-project-account]').forEach(function(button){
+        button.onclick=function(){signInToPreview(button.dataset.cdsProjectAccount==='choose');};
       });
+      v13Root.querySelector('.cds-foot').prepend(section);
+      var tip=document.createElement('aside');
+      tip.className='cds-account-tip';
+      tip.setAttribute('aria-label','快捷登录设置');
+      tip.setAttribute('aria-live','polite');
+      tip.hidden=true;
+      tip.innerHTML='<p></p><footer><button type="button" data-dismiss>暂不绑定</button><button type="button" class="cds-cta" data-accept>绑定账号</button></footer>';
+      tip.querySelector('[data-dismiss]').onclick=dismissOffer;
+      tip.querySelector('[data-accept]').onclick=function(){signInToPreview(false);};
+      v13Root.appendChild(tip);
+      var feedbackBox=document.createElement('div');
+      feedbackBox.className='cds-feedback';
+      feedbackBox.setAttribute('role','status');
+      feedbackBox.setAttribute('aria-atomic','true');
+      v13Root.querySelector('.cds-bar').before(feedbackBox);
       v13Layout=fitV13Panel(v13Root);
       v13Root.querySelector('.cds-seg').addEventListener('click',setV13Links);
       var log=v13Root.querySelector('.cds-log');
@@ -1392,7 +1745,7 @@ ${v13PanelSource}
       v13LastPush=facts.githubCommitSha;
     }
     var stale=branchConnectionState!=='connected'&&branchConnectionState!=='connecting';
-    var visible=stale&&v13VisibleDelivery?v13VisibleDelivery:showV13Delivery({phase:delivery.phase,target:delivery.target,running:runningSha,
+    var visible=stale&&v13VisibleDelivery?v13VisibleDelivery:showV13Delivery({phase:delivery.phase,target:delivery.target,running:runningSha||delivery.servingVersion,
       label:delivery.label,ciLink:delivery.ciLink,message:delivery.message||(facts.githubCommitSha===delivery.target?facts.subject:'')||'',
       runId:facts.previewDeployment?.commitSha===delivery.target?facts.previewDeployment.id:'',
       fast:facts.ciTargetSha===delivery.target&&Boolean(facts.ciImageStatus),
@@ -1415,7 +1768,7 @@ ${v13PanelSource}
     }
     var timing=v13PhaseTiming(facts,visible);
     var connectionNotice=stale?'CDS 状态暂未同步，以下是上次确认的进度。':'';
-    var details=[connectionNotice||v13DeployNotice||v13PushNotice,projectAccount.notice,visible.fast?'极速版 · GitHub Actions':'',visible.message].filter(Boolean).join(' · ');
+    var details=[connectionNotice||v13DeployNotice||v13PushNotice,visible.fast?'极速版 · GitHub Actions':'',visible.message].filter(Boolean).join(' · ');
     var payload={project:projectId,branch:deliveryFacts.branch||BRANCH_NAME,stage:stage,since:visible.since||timing.since,
       target:{sha:visible.target.slice(0,length),msg:details},running:{sha:visible.running?.slice(0,length)||'待确认'},
       ciUrl:ciUrl,links:{monitor:'',report:''},log:[timing.summary,v13Log].filter(Boolean).join('\\n\\n'),onLoginPage:Boolean(loginEntry()),sessionValid:siteSignInEnabled};
@@ -1424,14 +1777,9 @@ ${v13PanelSource}
       v13Panel.update(payload);
       v13Payload=key;
     }
-    var bindButton=v13Root.querySelector('[data-cds-project-account="bind"]');
-    bindButton.hidden=!siteSignInEnabled||siteLoginEntry!=='bind';
-    bindButton.disabled=projectAccount.state==='busy';
-    bindButton.textContent=siteActionLabel();
-    bindButton.title=projectAccount.notice||projectAccount.account;
-    var accountChoice=v13Root.querySelector('[data-cds-project-account="choose"]');
-    accountChoice.hidden=!canChooseProjectAccount();
-    accountChoice.textContent='切换项目账号';
+    syncAccountPanel();
+    showSaveResult();
+    scheduleWidgetAvoidance();
     if(failedPhase){
       v13Root.querySelector('.cds-head').textContent=visible.label;
       v13Root.querySelector('.cds-status').textContent=visible.label;
@@ -1441,6 +1789,10 @@ ${v13PanelSource}
         buildStep.className='done';buildStep.textContent='构建';
         deployStep.className='now';deployStep.textContent=phase==='cds_interrupted'?'部署中断':phase==='deploy_cancelled'?'部署取消':'部署失败';
       }
+    }else if(phase==='confirming'){
+      v13Root.querySelector('.cds-head').textContent=visible.label;
+      v13Root.querySelector('.cds-status').textContent='版本待确认';
+      v13Root.querySelector('.cds-sub').textContent='部署已结束，尚未核实全部服务的运行版本。';
     }else if(phase==='await_deploy'){
       v13Root.querySelector('.cds-head').textContent='等待部署';
       v13Root.querySelector('.cds-status').textContent='等待部署';
@@ -1502,11 +1854,13 @@ ${v13PanelSource}
 
   // ── Render ──
   function render(){
+    // Select one renderer from real branch facts; never paint the legacy badge as a loading skeleton.
+    if(initialBranchPending)return;
     var h='';
-    var badgeActionsClass='cds-badge-actions'+(siteSignInEnabled?' has-site-login':'');
-    var chooseButton=siteSignInEnabled&&canChooseProjectAccount()?'<button class="cds-login-button" type="button" data-action="site-switch-account">切换项目账号</button>':'';
-    var loginButton=siteSignInEnabled?'<button class="cds-login-button" type="button" data-action="site-sign-in" title="'+escapeWidgetHtml(projectAccount.notice||projectAccount.account)+'">'+ICON_LOGIN+escapeWidgetHtml(siteActionLabel())+'</button>':'';
-    loginButton+=chooseButton;
+    var showSiteAction=siteSignInEnabled||siteAccountAction;
+    var primary=showSiteAction&&siteLoginEntry!=='bind';
+    var badgeActionsClass='cds-badge-actions'+(primary?' has-site-login':'');
+    var loginButton=primary?'<button class="cds-login-button" type="button" data-action="site-sign-in">'+ICON_LOGIN+escapeWidgetHtml(siteActionLabel())+'</button>':'';
     // 同步（自动更新）进行中或失败时不许缩成圆钮：缩了就看不见转圈、进度轨和失败态，
     // 用户会以为什么都没发生；同步结束（visible 归位）后下一次渲染自然回到紧凑态。
     var facts=liveDeliverySnapshot||deliveryFacts;
@@ -1522,6 +1876,7 @@ ${v13PanelSource}
     }
     if(v13Panel){
       v13Layout.dispose();
+      dismissOffer();
       v13Panel.destroy();v13Host.remove();
       clearTimeout(v13StageTimer);
       clearTimeout(v13PushTimer);
@@ -1564,6 +1919,16 @@ ${v13PanelSource}
         else if(branchConnectionState==='connected')h+='<div class="cds-entry-empty">当前分支未在 CDS 注册</div>';
       }else{
         h+=renderShortcuts();
+        if(showSiteAction&&(!primary||canChooseProjectAccount())){
+          h+='<details class="cds-panel-fold" data-panel-fold="account"'+(panelFolds.account?' open':'')+'><summary>快捷登录</summary><div class="cds-tool-list">';
+          if(primary)h+='<button type="button" data-action="site-switch-account">切换项目账号</button>';
+          else if(projectAccount.state==='ineligible')h+='<span class="cds-entry-empty">请使用个人项目账号绑定</span>';
+          else if(projectAccount.state!=='confirm'){
+            h+='<span class="cds-entry-empty">'+escapeWidgetHtml(accountSummary())+'</span>';
+            h+='<button type="button" data-action="site-sign-in">'+escapeWidgetHtml(siteActionLabel())+'</button>';
+          }
+          h+='</div></details>';
+        }
         if(delivery)h+=renderDelivery(delivery,facts);
         if(showSync){
           var syncPanelClass='cds-sync-panel'+(syncState.phase==='done'?' done':syncState.phase==='error'?' error':'');
@@ -1791,6 +2156,7 @@ ${v13PanelSource}
       closeAccountConsent();
       window.removeEventListener('focus',recheckSiteSignIn);
       window.removeEventListener('pageshow',recheckSiteSignIn);
+      document.removeEventListener('visibilitychange',resumeSiteSignIn);
       if(avoidanceFrame)cancelAnimationFrame(avoidanceFrame);
       document.removeEventListener('scroll',scheduleWidgetAvoidance,true);
       if(window.visualViewport){window.visualViewport.removeEventListener('resize',refreshVisualViewport);window.visualViewport.removeEventListener('scroll',refreshVisualViewport);}
@@ -1867,20 +2233,48 @@ ${v13PanelSource}
   // ── CDS API calls ──
   function fetchBranchInfo(){
     var refreshSequence=++branchInfoFetchSequence;
-    fetch(API+'/branches?branch='+encodeURIComponent(BRANCH_ID)).then(function(r){if(!r.ok)throw new Error('branch read unavailable');return r.json();}).then(function(branchRes){
+    // AbortController also works on browsers without AbortSignal.timeout.
+    async function readBranchJson(url){
+      var controller=new AbortController();
+      var timer=setTimeout(function(){controller.abort();},15000);
+      try{
+        var response=await fetch(url,{signal:controller.signal});
+        if(!response.ok)throw new Error('branch resource unavailable');
+        return await response.json();
+      }finally{clearTimeout(timer);}
+    }
+    readBranchJson(API+'/branches?branch='+encodeURIComponent(BRANCH_ID)).then(function(branchRes){
       var branchList=(branchRes&&branchRes.branches)||[];
       var found=null;
       for(var i=0;i<branchList.length;i++){
         if(branchList[i].id===BRANCH_ID){found=branchList[i];break;}
       }
+      // Profiles only affect manual actions. Don't wait for them to show the current build.
+      if(initialBranchPending&&refreshSequence===branchInfoFetchSequence&&found?.projectId&&
+          getPreviewDelivery(found,found.runningCommitSha,found.status)){
+        initialBranchPending=false;
+        projectId=found.projectId;
+        deliveryFacts=found;
+        branchStatus=found.status;
+        commitSha=found.runningCommitSha||'';
+        consoleOrigin=branchRes.consoleOrigin||'';
+        render();
+      }
       var profileUrl=API+'/build-profiles';
       if(found&&found.projectId)profileUrl+='?project='+encodeURIComponent(found.projectId);
-      return fetch(profileUrl).then(function(r){if(!r.ok)throw new Error('profile read unavailable');return r.json();}).then(function(profileRes){
-        return {branchRes:branchRes,profileRes:profileRes,found:found};
-      });
+      return readBranchJson(profileUrl)
+        .catch(function(){return null;})
+        .then(function(profileRes){
+          // Profile actions can disappear without changing the authoritative branch connection.
+          return {branchRes:branchRes,profileRes:profileRes,found:found};
+        });
     }).then(function(res){
       if(refreshSequence!==branchInfoFetchSequence)return;
-      branchConnectionState='connected';
+      initialBranchPending=false;
+      // An HTTP read (including finishSync's follow-up) cannot reconnect a lost stream.
+      if(!branchStreamInterrupted||branchConnectionState==='refreshing'){
+        branchConnectionState='connected';
+      }
       var branchRes=res.branchRes||{};
       var profileRes=res.profileRes||{};
       var found=res.found||null;
@@ -1893,7 +2287,7 @@ ${v13PanelSource}
       commitSha=(found&&found.runningCommitSha)||'';
       commitMsg=found&&found.githubCommitSha===commitSha&&found.subject?found.subject:'';
       branchTags=(found&&found.tags)||[];
-      var sourceProfiles=(profileRes&&profileRes.profiles)||[];
+      var sourceProfiles=Array.isArray(profileRes.profiles)?profileRes.profiles.filter(Boolean):[];
       profiles=found&&found.projectId
         ? sourceProfiles.filter(function(p){return (p.projectId||'default')===found.projectId;})
         : sourceProfiles;
@@ -1924,6 +2318,7 @@ ${v13PanelSource}
       }
     }).catch(function(){
       if(refreshSequence!==branchInfoFetchSequence)return;
+      initialBranchPending=false;
       branchConnectionState='unavailable';
       render();
     });
@@ -2920,7 +3315,7 @@ ${v13PanelSource}
   setBranchFavicon();
   setInterval(setBranchFavicon, 3000);
 
-  // ── Initial: render badge + fetch branch info to update tab title immediately ──
+  // ── Initial: defer badge paint until the first branch read selects the renderer ──
   render();
   scheduleMobileCompact(4000);
   initBranchStream();

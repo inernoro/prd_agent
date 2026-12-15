@@ -1,6 +1,7 @@
 /** 原版 V13 + 真实 CDS 分支路由 / SSE。GitHub 和部署结果由本地测试数据驱动。 */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { cdsHoleShaderHash } from '../src/shared/cds-hole.js';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -53,7 +54,7 @@ await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
 const address = server.address();
 assert.ok(address && typeof address !== 'string');
 const base = `http://127.0.0.1:${address.port}`;
-const browser = await chromium.launch({ args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+const browser = await chromium.launch({ executablePath: process.env.ACC_BROWSER_EXECUTABLE, args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
 const actionUrl = 'https://github.com/example/fixture/actions/runs/123';
 const diagnosis = (code: CiImageDiagnosis['code'], title: string): CiImageDiagnosis => ({ code, title,
   message: code === 'build_failed' ? '镜像构建失败，详情见 GitHub。' : '', targetSha: target, checkedAt: nowIso(), actionUrl, actionLabel: '查看构建' });
@@ -98,7 +99,7 @@ try {
   for (const [name, expected] of Object.entries({
     'cds-panel.js': '9be962a6123b84f8240692cb50c1bae0e69b7d79cc99c4d8d77fdda75d3ff8c0',
     'cds-panel.css': '285d4a086f9b496a0a81324c20a217132241033d694eacf78c79c8c7cbef2059',
-    'cds-hole.js': 'd3c2e6d63a09218fa70d78f09804ef8ebbe93d16fa630b22c15121887ea7dbae',
+    'cds-hole.js': cdsHoleShaderHash,
   })) {
     const asset = readFileSync(new URL('../src/widget-v13/' + name, import.meta.url));
     assert.equal(createHash('sha256').update(asset).digest('hex'), expected);

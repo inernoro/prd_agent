@@ -12,6 +12,7 @@
 - [分支](#分支)
 - [日志与诊断](#日志与诊断)
 - [基础设施](#基础设施)
+- [运维申请与本人回执](#运维申请与本人回执)
 - [环境变量（scope 感知）](#环境变量scope-感知)
 - [Agent Key](#agent-key)
 - [自更新](#自更新)
@@ -35,6 +36,7 @@
 | 分支 | `/api/branches*` | 部署 / 拉取 / 停止 / 删除 |
 | 诊断 | `/api/branches/:id/container-*` | 容器日志 / exec / env |
 | 基础设施 | `/api/infra*` | MongoDB / Redis 等 |
+| 运维申请 | `/api/cds-system/operator/*` | 可申请动作与本人回执 |
 | 环境变量 | `/api/env*` | scope 感知 _global / projectId |
 | Agent Key | `/api/projects/:id/agent-keys`, `/api/global-agent-keys` | 签发 / 吊销 |
 | 自更新 | `/api/self-*` | 切 CDS 自身分支 |
@@ -142,6 +144,19 @@
 | GET | `/api/infra/:id/logs` | 日志 |
 | GET | `/api/infra/:id/health` | 健康 |
 
+## 运维申请与本人回执
+
+| 方法 | 路径 | CLI 等价 |
+|------|------|----------|
+| GET | `/api/cds-system/operator/capabilities` | `operator capabilities` |
+| POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --wait 60`、`db execute`、`db mongo-write` |
+| GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait` |
+| GET | `/api/cds-system/operator/mine?limit=20` | `operator mine --limit 20`，取本人最近 1 至 100 笔回执 |
+
+按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args}`。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。SQL Server 仅允许受支持的托管实例单次审批建库。
+
+HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
+
 ## 环境变量（scope 感知）
 
 | 方法 | 路径 | 行为 | CLI 等价 |
@@ -224,8 +239,9 @@ CLI 优先读取项目根目录；没有时回退技能包 `reference/instance-c
 
 `instance recommend` 只读查询当前 `GET /api/host-stats`，返回 `state=normal|high|unknown`、
 CPU 数值、阈值 80%、HTTP 状态和备用列表。备用 `authorization` 是本地授权存在性
-（`required|stored-not-verified`），不代表健康或授权有效；命令不会访问备用或改变选择。
-站点密钥隔离沿用 `instance connect/check/use`，跨站点复用 Key、项目和分支 ID 均被禁止。
+（`required|stored-not-verified|shared-cluster`），不代表健康或授权有效；命令不会访问备用或改变选择。
+已验证的集群成员按登记的身份和项目绑定复用统一授权，未核实的地址不得转发 Key 或复用 ID。
+`advisoryOnly=true` 和 `requiresSiteChoice=false` 表示负载建议本身不要求选站，不阻塞 Git 推送或 CI，也不授予写权限。仅沿用目标明确且获授权的实例，实际资源准入与正式发布门禁独立判断。
 常用部署命令的高负载提示额外出现在顶层 `notices`，正常结果不增加该字段，也不改变原命令退出码。
 负载查询成功、非成功响应、网络失败和解析异常均在本地 `.cds/instance-load-checks/` 留下
 trace、来源、状态、响应类型/哈希及有限 CPU 数值；不保存原始正文、密钥或错误文本。

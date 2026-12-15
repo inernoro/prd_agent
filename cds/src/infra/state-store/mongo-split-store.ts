@@ -68,6 +68,7 @@ import type {
 } from '../../types.js';
 import type { StateBackingStore, StateDirtyKind, StateSaveHint } from './backing-store.js';
 import { performance } from 'node:perf_hooks';
+import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { pruneWebhookDeliveries } from '../../services/webhook-delivery-retention.js';
 import { isReleaseRunInFlight, isSuccessfulReleaseRun } from '../../services/release-retention.js';
 import { recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
@@ -318,18 +319,45 @@ function leanScheduledRun(run: ScheduledJobRun): ScheduledJobRun {
   };
 }
 
+// 与 takeLastRecordEntries 使用同一键序。每档只保留前一档的尾部，条目本身
+// 不变，故可在本次快照中复用后缀字节数。超出预算即停，避免编码必丢的旧条目。
+function tailByteCounter(record: Record<string, unknown> | undefined) {
+  const entries = Object.entries(record || {});
+  const bytes = [0];
+  return (limit: number, budget: number): number => {
+    const count = Math.min(limit, entries.length);
+    while (bytes.length <= count) {
+      const previous = bytes[bytes.length - 1];
+      if (previous > budget) return Infinity;
+      const [key, value] = entries[entries.length - bytes.length];
+      // 保留 JSON 键值转义和 undefined 省略规则，减掉外层 {}，非空项间补逗号。
+      const item = jsonByteLength({ [key]: value }) - 2;
+      bytes.push(previous + item + Number(previous > 0 && item > 0));
+    }
+    return bytes[count];
+  };
+}
+
 function compactGlobalRestToFit(restOfState: GlobalRest): GlobalRest {
-  // Each retention step only changes these five fields. Count the other fields
-  // once, including their escaped UTF-8 size, and keep the same retention tiers.
-  const historyFields = ['logs', 'containerLogArchives', 'serviceDeployments', 'releaseRuns', 'scheduledJobRuns'] as const;
-  const fixed: Partial<GlobalRest> = { ...restOfState };
-  for (const key of historyFields) delete fixed[key];
-  const fixedBytes = jsonByteLength(fixed);
-  const fits = () => {
-    const history = Object.fromEntries(historyFields.map(key => [key, restOfState[key]]));
-    const historyBytes = jsonByteLength(history);
-    // Account for one pair of outer braces and a comma only when both sides contain fields.
-    return fixedBytes + historyBytes - 2 + Number(fixedBytes > 2 && historyBytes > 2) <= MAX_GLOBAL_REST_BYTES;
+  const counters = [
+    tailByteCounter(restOfState.logs),
+    tailByteCounter(restOfState.containerLogArchives),
+    tailByteCounter(restOfState.serviceDeployments),
+  ];
+  // globalRestOf 已为这三类生成对象；先计入键和 {}，上方只累计括号内的字节。
+  const fixedBytes = jsonByteLength({
+    ...restOfState, logs: {}, containerLogArchives: {}, serviceDeployments: {},
+    releaseRuns: undefined, scheduledJobRuns: undefined,
+  });
+  const fits = (limit = Infinity) => {
+    let budget = MAX_GLOBAL_REST_BYTES - fixedBytes;
+    for (const counter of counters) {
+      budget -= counter(limit, budget);
+      if (budget < 0) return false;
+    }
+    // 两类运行史会随档位逐条改写，不能复用原条目。去外层 {}，非空时补一个逗号。
+    const extra = jsonByteLength({ releaseRuns: restOfState.releaseRuns, scheduledJobRuns: restOfState.scheduledJobRuns }) - 2;
+    return extra + Number(extra > 0) <= budget;
   };
   if (fits()) return restOfState;
 
@@ -357,7 +385,7 @@ function compactGlobalRestToFit(restOfState: GlobalRest): GlobalRest {
       restOfState.scheduledJobs,
       maxEntries,
     );
-    if (fits()) return restOfState;
+    if (fits(maxEntries)) return restOfState;
   }
 
   return restOfState;
@@ -957,7 +985,13 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     const pending: PendingWrite = { generation, full: null };
     // init 从 legacy 内嵌字段回退读过数据时必须尽快重写 global doc 剥离 legacy
     // 字段——哪怕后续 save 全是非 global 的 hint。
-    if (this.forceGlobalRewrite) kinds.add('global');
+    if (this.forceGlobalRewrite) {
+      // 首次保存也可能只改一个分支。在清理旧 global 之前，先持久化从它恢复的记录。
+      kinds.add('selfUpdateHistory');
+      kinds.add('webhookDeliveries');
+      kinds.add('activityLogs');
+      kinds.add('global');
+    }
     if (this.unsavedAcceptanceTasks && kinds.has('global')) { kinds.add('acceptanceTasks'); idMap.set('acceptanceTasks', null); }
     for (const kind of kinds) {
       const dirtyIds = idMap.get(kind) ?? null;
@@ -1026,11 +1060,25 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     const ops: unknown[] = [];
     const upserts: Array<[string, string]> = [];
     const removals: string[] = [];
-    // 下面这段到 await 之前全是同步的：每个候选实体都 stableJson 一遍再和缓存比。
-    // 全量快照时它会把所有分支 / 部署记录 / 活动日志依次序列化，是主线程卡顿的头号嫌疑。
-    const serializeStartedAt = performance.now();
+    // 只在不可变快照上分片。小批直接完成，大批即使全命中缓存也要给 HTTP/SSE
+    // 处理机会。保持原有单批提交和确认顺序，不把等待调度的时间记为主线程开销。
+    let sliceStart = performance.now();
+    let inspected = 0;
     let serializedBytes = 0;
+    const recordSlice = () => recordMainThreadSection(
+      `state.persist.serialize.${input.label}`, performance.now() - sliceStart, serializedBytes,
+    );
+    const overBudget = () => performance.now() - sliceStart >= 6;
+    const nextSlice = async () => {
+      recordSlice();
+      await yieldToIO();
+      sliceStart = performance.now();
+      serializedBytes = 0;
+      inspected = 0;
+    };
     for (const [id, entity] of input.candidates) {
+      if (inspected >= 128 || (inspected > 0 && overBudget())) await nextSlice();
+      inspected++;
       // 合并期间可能残留「已被删除实体」的旧克隆——以最新 id 集为准跳过。
       if (!input.currentIds.has(id)) continue;
       const { json, replacement } = input.serialize(id, entity);
@@ -1039,12 +1087,15 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       ops.push({ replaceOne: { filter: { _id: id }, replacement, upsert: true } });
       upserts.push([id, json]);
     }
+    // 即使只保存一个实体也要扫描缓存键以识别删除。查键很轻，只按时间让出。
+    let checked = 0;
     for (const id of input.cache.keys()) {
+      if (++checked % 128 === 0 && overBudget()) await nextSlice();
       if (input.currentIds.has(id)) continue;
       ops.push({ deleteOne: { filter: { _id: id } } });
       removals.push(id);
     }
-    recordMainThreadSection(`state.persist.serialize.${input.label}`, performance.now() - serializeStartedAt, serializedBytes);
+    recordSlice();
     if (ops.length === 0) return;
     await input.collection.bulkWrite(ops, input.label === 'deploymentRuns' ? { ignoreUndefined: true } : undefined);
     for (const [id, json] of upserts) input.cache.set(id, json);

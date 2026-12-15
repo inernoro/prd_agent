@@ -94,20 +94,48 @@ public sealed class CdsSsoController(
 
     private sealed record ProjectCheck(string State, string ReturnUrl);
 
+    public sealed record BindingCheckRequest(string? Ticket);
+
+    [AllowAnonymous]
+    [HttpPost("binding/status")]
+    [RequestSizeLimit(1024)]
+    public async Task<IActionResult> CheckBinding([FromBody] BindingCheckRequest request, CancellationToken ct)
+    {
+        if (settings.PreviewBindingScope is null || !settings.IsForRequest(Request)) return NotFound();
+        if (!IsSameOrigin() || request.Ticket is not { Length: 43 }) return Forbid();
+        try
+        {
+            var subject = await client.CheckBindingTicketAsync(request.Ticket, ct);
+            if (subject is null) return Unauthorized();
+            var linked = await sessions.BoundAccountsAsync(subject, ct);
+            foreach (var id in linked)
+                if (await sessions.FindLoginUserAsync(id, ct) is not null) return Ok(new { state = "linked" });
+            return Ok(new { state = linked.Count == 0 ? "unbound" : "denied" });
+        }
+        catch (Exception ex) when (IsUpstreamFailure(ex, ct))
+        {
+            logger.LogWarning("CDS binding check unavailable ({Reason})", ex.GetBaseException().GetType().Name);
+            return BindingUnavailable();
+        }
+    }
+
     [Authorize]
     [HttpGet("binding")]
     public async Task<IActionResult> Binding(CancellationToken ct, bool panel = false)
     {
         if (!settings.IsForRequest(Request)) return NotFound();
         var userId = this.GetRequiredUserId();
-        var local = FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)
+        var independent = FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User);
+        // A CDS login has already passed the live binding check in JWT validation.
+        // Show its existing link, but require a fresh independent login before any change.
+        var local = (panel ? FederatedConsoleSessionPolicy.CanReadBindingPanel(User) : independent)
             ? await sessions.FindLoginUserAsync(userId, ct) : null;
-        var eligible = local is not null;
+        var linked = local is not null && await sessions.HasBindingAsync(userId, ct);
+        var eligible = local is not null && (independent || linked);
         var verification = panel
-            ? HasFreshIdentityProof(userId) ? "recent" : "reauth"
+            ? independent && HasFreshIdentityProof(userId) ? "recent" : "reauth"
             : !settings.IsProjectClient ? "password" : HasFreshIdentityProof(userId) ? "enterprise" : "enterprise_required";
-        return Ok(ApiResponse<object>.Ok(new { eligible, linked = eligible && await sessions.HasBindingAsync(userId, ct),
-            verification, account = panel ? local?.Username : null }));
+        return Ok(ApiResponse<object>.Ok(new { eligible, linked, verification, account = panel && eligible ? local?.Username : null }));
     }
 
     [Authorize]
@@ -184,10 +212,12 @@ public sealed class CdsSsoController(
             if (flow.PanelBinding && (string.IsNullOrWhiteSpace(authorization.PreferredUsername)
                 || authorization.PreferredUsername.Length > 120 || authorization.PreferredUsername.Any(char.IsControl)))
                 return Result("unavailable");
-            var local = flow.BindingUser ?? await sessions.ResolveLocalAccountAsync(authorization.Subject, ct);
+            var (local, choose) = flow.BindingUser is null
+                ? await sessions.ResolveLoginAsync(authorization.Subject, ct)
+                : (flow.BindingUser, false);
             if (local is null) return Result("unbound");
             var localUser = await sessions.FindLoginUserAsync(local, ct);
-            if (flow.BindingUser is null && (flow.ChooseProjectAccount || localUser is null))
+            if (flow.BindingUser is null && (choose || flow.ChooseProjectAccount || localUser is null))
             {
                 var candidates = await sessions.BoundLoginUsersAsync(authorization.Subject, ct);
                 // If the saved account can no longer sign in, let the user confirm a different identity.

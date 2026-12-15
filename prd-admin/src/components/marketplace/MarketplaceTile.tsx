@@ -4,7 +4,6 @@ import { PersonAvatar } from '@/components/ui/PersonAvatar';
 import { formatDistanceToNow } from '@/lib/dateUtils';
 import { isNewMarketplaceUpload, marketplaceReleaseTime, MARKETPLACE_HOT_DOWNLOADS } from '@/lib/marketplaceActivity';
 import { CONFIG_TYPE_REGISTRY, type MarketplaceSkill, type MixedMarketplaceItem } from '@/lib/marketplaceTypes';
-import { systemDialog } from '@/lib/systemDialog';
 import { getCoverImageUrl, getDescriptionText, getDownloadCount, getPreviewLink, getShareCount, getTags, promptForkName } from './marketplaceItem';
 import { SkillDetailModal } from './SkillDetailModal';
 import { SkillFavorite } from './SkillFavorite';
@@ -49,13 +48,7 @@ export function MarketplaceTile({ item, onFork, onEdit, onShowProjects, currentU
     setNaming(true);
     try {
       if (skill) {
-        const projectName = await systemDialog.prompt({
-          title: '下载技能包',
-          message: '项目名会显示在该技能的使用项目列表中。个人使用可以留空。',
-          placeholder: '项目名（选填，最多 80 字）',
-          confirmText: '下载',
-        });
-        if (projectName !== null) await onFork(item.type, { id: skill.id, projectName: projectName.trim() });
+        await onFork(item.type, { id: skill.id });
         return;
       }
       const name = await promptForkName(title);
@@ -120,7 +113,7 @@ export function MarketplaceTile({ item, onFork, onEdit, onShowProjects, currentU
           <Download size={14} /><span>{busy ? '下载中' : getDownloadCount(item)}</span>
         </button>
       </div>
-      {detailOpen && skill && <SkillDetailModal open={detailOpen} skill={skill} onClose={() => setDetailOpen(false)} />}
+      {detailOpen && skill && <SkillDetailModal open skill={skill} downloading={busy} onDownload={download} onClose={() => setDetailOpen(false)} />}
     </article>
   );
 }

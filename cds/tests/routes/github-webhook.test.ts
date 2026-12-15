@@ -25,6 +25,7 @@ import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backin
 import { getHttpFixtureTrace, listenLoopbackFixture } from '../helpers/loopback-http-fixture.js';
 import {
   createGithubWebhookRouter,
+  type GitHubWebhookRouterDeps,
   __resetWebhookDedupForTests,
 } from '../../src/routes/github-webhook.js';
 
@@ -131,6 +132,7 @@ describe('GitHub webhook route', () => {
     configOverrides?: Partial<CdsConfig>,
     dispatchOverride?: (branchId: string, commitSha: string) => Promise<void>,
     branchOperationCoordinator?: BranchOperationCoordinator,
+    githubApp: GitHubWebhookRouterDeps['githubApp'] = null,
   ): http.Server {
     const app = express();
     // Same verify hook production uses — stashes rawBody on the request.
@@ -149,7 +151,7 @@ describe('GitHub webhook route', () => {
       worktreeService: worktree,
       shell,
       config,
-      githubApp: null, // listInstallations-type endpoints return 503 in these tests
+      githubApp,
       dispatchDeploy: dispatchOverride || (async (branchId, commitSha) => {
         deployCalls.push({ branchId, commitSha });
       }),
@@ -286,6 +288,7 @@ describe('GitHub webhook route', () => {
       githubRepoFullName: 'octocat/repo',
       githubInstallationId: 42,
     });
+    const save = vi.spyOn(stateService, 'save');
     server = startServer();
     const payload = {
       ref: 'refs/heads/feature-x',
@@ -303,9 +306,10 @@ describe('GitHub webhook route', () => {
     expect(res.body.branchId).toBe('sample-feature-x');
     expect(res.body.deployDispatched).toBe(true);
 
-    // Deploy dispatcher runs async; allow it a beat.
-    await new Promise((r) => setTimeout(r, 20));
     expect(deployCalls).toEqual([{ branchId: 'sample-feature-x', commitSha: 'deadbeef01234567890abcdef1234567890abcde' }]);
+    // JSON 存储会忽略 hints。单独核对派发中、已接收和响应结束后的投递历史。
+    const dispatch = [{ kind: 'branches', id: res.body.branchId }, { kind: 'global' }];
+    expect(save.mock.calls.slice(-3).map(([hints]) => hints)).toEqual([dispatch, dispatch, [{ kind: 'webhookDeliveries' }]]);
   });
 
   it('filters a signed dependabot push before branch creation and deploy dispatch', async () => {
@@ -355,6 +359,7 @@ describe('GitHub webhook route', () => {
       githubRepoFullName: 'octocat/repo',
       githubInstallationId: 42,
     });
+    const save = vi.spyOn(stateService, 'save');
     server = startServer(undefined, async () => {
       throw new Error('source-project-unresolved');
     });
@@ -380,6 +385,39 @@ describe('GitHub webhook route', () => {
     const latestLog = logs[logs.length - 1];
     expect(latestLog?.status).toBe('error');
     expect(latestLog?.events[latestLog.events.length - 1]?.title).toBe('Webhook 部署未启动');
+    expect(stateService.getActivityLogs('pDispatch')[0]).toMatchObject({ type: 'deploy-failed', branchId: branch!.id });
+    const dispatch = [{ kind: 'branches', id: branch!.id }, { kind: 'global' }];
+    expect(save.mock.calls.slice(-3).map(([hints]) => hints)).toEqual([
+      dispatch, [...dispatch, { kind: 'activityLogs' }], [{ kind: 'webhookDeliveries' }],
+    ]);
+  });
+
+  it('PR 评论在响应结束后才返回时，只补写该分支的评论编号', async () => {
+    stateService.setGithubAppWhitelistOwners(['octocat']);
+    stateService.addProject({ id: 'p', slug: 'sample', name: 'Sample', kind: 'git', createdAt: '', updatedAt: '',
+      githubRepoFullName: 'octocat/repo', githubInstallationId: 42 });
+    const id = 'sample-feature';
+    stateService.addBranch({ id, projectId: 'p', branch: 'feature', status: 'running', createdAt: '',
+      services: {}, worktreePath: tmp });
+    let complete!: (result: { id: number; htmlUrl: string }) => void;
+    const comment = new Promise<{ id: number; htmlUrl: string }>(resolve => { complete = resolve; });
+    const createIssueComment = vi.fn(() => comment);
+    server = startServer(undefined, undefined, undefined, { createIssueComment } as unknown as GitHubWebhookRouterDeps['githubApp']);
+    const body = JSON.stringify({ action: 'opened', repository: { full_name: 'octocat/repo' }, installation: { id: 42 },
+      pull_request: { number: 99, head: { ref: 'feature', sha: 'a'.repeat(40) }, base: { ref: 'main' } } });
+    const res = await request(server, 'POST', '/api/github/webhook', body, {
+      'X-GitHub-Event': 'pull_request', 'X-Hub-Signature-256': sign('whsec-test', body),
+    });
+    expect(res.body.action).toBe('pr-comment-posted');
+    expect(createIssueComment).toHaveBeenCalledOnce();
+    expect(stateService.getBranch(id)?.githubPreviewCommentId).toBeUndefined();
+    await stateService.flush();
+    const save = vi.spyOn(stateService, 'save');
+    complete({ id: 123, htmlUrl: 'https://github.com/octocat/repo/pull/99#issuecomment-123' });
+    await comment;
+    expect(stateService.getBranch(id)?.githubPreviewCommentId).toBe(123);
+    expect(save).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledWith([{ kind: 'branches', id }]);
   });
 
   it('fills missing project installation id from the first matching push', async () => {
@@ -576,6 +614,7 @@ describe('GitHub webhook route', () => {
     stateService.setGithubAppWhitelistOwners(['octocat']);
     stateService.addProject({ id: 'pZ', slug: 'sample', name: 'Sample', kind: 'git', createdAt: '', updatedAt: '',
       githubRepoFullName: 'octocat/repo', githubInstallationId: 42 });
+    const save = vi.spyOn(stateService, 'save');
     server = startServer(undefined, async () => { throw new SelfUpdateDeferredError('draining'); });
     const body = JSON.stringify({ ref: 'refs/heads/feature-deferred', after: 'a'.repeat(40), repository: { full_name: 'octocat/repo' }, installation: { id: 42 } });
     const res = await request(server, 'POST', '/api/github/webhook', body, {
@@ -587,6 +626,7 @@ describe('GitHub webhook route', () => {
     const savedBranch = Object.values(saved.branches)[0] as any;
     expect(savedBranch.maintenanceDeferredDeploy).toMatchObject({ commitSha: 'a'.repeat(40), attempts: 0 });
     expect(savedBranch.status).not.toBe('error');
+    expect(save.mock.calls.at(-2)?.[0]).toEqual([{ kind: 'branches', id: savedBranch.id }]);
   });
 
   it('补发队列落盘失败不谎报排队成功，也不抛出异步未处理异常', async () => {
@@ -595,6 +635,7 @@ describe('GitHub webhook route', () => {
       githubRepoFullName: 'octocat/repo', githubInstallationId: 42 });
     server = startServer(undefined, async () => { throw new SelfUpdateDeferredError('draining'); });
     const body = JSON.stringify({ ref: 'refs/heads/feature-deferred', after: 'a'.repeat(40), repository: { full_name: 'octocat/repo' }, installation: { id: 42 } });
+    const save = vi.spyOn(stateService, 'save');
     const flush = vi.spyOn(stateService, 'flush').mockRejectedValueOnce(new Error('store unavailable'));
     const res = await request(server, 'POST', '/api/github/webhook', body, {
       'X-GitHub-Event': 'push', 'X-Hub-Signature-256': sign('whsec-test', body),
@@ -603,6 +644,8 @@ describe('GitHub webhook route', () => {
     expect(res.status).toBe(200);
     expect(res.body.deployDispatchError).toContain('保存失败');
     expect(stateService.getAllBranches()[0].maintenanceDeferredDeploy).toBeUndefined();
+    const deferred = [{ kind: 'branches', id: res.body.branchId }];
+    expect(save.mock.calls.slice(-3, -1).map(([hints]) => hints)).toEqual([deferred, deferred]);
   });
 
   it('dedups repeated (branchId, sha) deploy dispatches within the window', async () => {

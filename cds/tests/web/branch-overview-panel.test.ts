@@ -91,8 +91,8 @@ describe('图的时间轴只有一个口径（2026-09-02：X 轴在说谎）', (
     const code = stripComments(DRAWER);
     const idx = code.indexOf('metrics/series?after=');
     expect(idx, '找不到 series 请求，选择器过时了').toBeGreaterThan(0);
-    // 该请求所在的 loadSeries 必须被挂进一个 setInterval
-    expect(code).toMatch(/loadSeries[\s\S]{0,400}setInterval\(\(\)\s*=>\s*void\s+loadSeries/);
+    // 共享轮询器负责可见性与单飞，实际时序由 branch-detail-polling.test.ts 验证。
+    expect(code).toContain('useDrawerPolling(pollOverview ? loadSeries : null, 5_000)');
   });
 
   /*
@@ -1852,5 +1852,362 @@ describe('四处文案真的接上了状态表（台账 D11，形状 2）', () =
     expect(html).toContain('正在部署，当前服务仍在运行');
     expect(html, '入口卡不该说服务未就绪').not.toContain('服务未就绪，暂不可达');
     expect(html).toContain('正在部署，入口可能短暂不可达');
+  });
+});
+
+describe('专业遥测升级：平滑时序（默认 1）与服务×时间热力矩阵（方式 2）双视图切换（2026-12-15）', () => {
+  const start = new Date(2026, 11, 15, 17, 24).getTime();
+  const end = new Date(2026, 11, 15, 17, 55).getTime();
+
+  const eightServices = [
+    { profileId: 'admin', containerName: 'c-admin', status: 'running' },
+    { profileId: 'api', containerName: 'c-api', status: 'running' },
+    { profileId: 'cloudbridge', containerName: 'c-cb', status: 'running' },
+    { profileId: 'design', containerName: 'c-ds', status: 'running' },
+    { profileId: 'llmgw', containerName: 'c-gw', status: 'running' },
+    { profileId: 'llmgw-serve', containerName: 'c-gws', status: 'running' },
+    { profileId: 'worker-batch', containerName: 'c-wb', status: 'running' },
+    { profileId: 'worker-dead', containerName: 'c-wd', status: 'stopped' },
+  ];
+
+  const seriesMap: Record<string, ReturnType<typeof seedMetricSeries>> = {
+    admin: seedMetricSeries([
+      { cpuPercent: 0.03, memUsedBytes: 40_000_000, rxRate: 100, txRate: 200 },
+      { cpuPercent: 0.05, memUsedBytes: 40_000_000, rxRate: 120, txRate: 220 },
+      { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null },
+      { cpuPercent: 0.02, memUsedBytes: 40_000_000, rxRate: 90, txRate: 180 },
+    ]),
+    api: seedMetricSeries([
+      { cpuPercent: 9.5, memUsedBytes: 620_000_000, rxRate: 5000, txRate: 12000 },
+      { cpuPercent: 19.86, memUsedBytes: 640_000_000, rxRate: 9000, txRate: 22000 },
+      { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null },
+      { cpuPercent: 12.47, memUsedBytes: 630_000_000, rxRate: 6000, txRate: 18000 },
+    ]),
+    cloudbridge: seedMetricSeries([
+      { cpuPercent: 0.2, memUsedBytes: 80_000_000, rxRate: 10, txRate: 10 },
+      { cpuPercent: 0.4, memUsedBytes: 80_000_000, rxRate: 10, txRate: 10 },
+      { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null },
+      { cpuPercent: 0.3, memUsedBytes: 80_000_000, rxRate: 10, txRate: 10 },
+    ]),
+    design: seedMetricSeries([
+      { cpuPercent: 0.01, memUsedBytes: 150_000_000, rxRate: 0, txRate: 0 },
+      { cpuPercent: 0.12, memUsedBytes: 150_000_000, rxRate: 0, txRate: 0 },
+      { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null },
+      { cpuPercent: 0.02, memUsedBytes: 150_000_000, rxRate: 0, txRate: 0 },
+    ]),
+    llmgw: seedMetricSeries([
+      { cpuPercent: 0.1, memUsedBytes: 160_000_000, rxRate: 120, txRate: 160 },
+      { cpuPercent: 0.64, memUsedBytes: 160_000_000, rxRate: 150, txRate: 190 },
+      { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null },
+      { cpuPercent: 0.08, memUsedBytes: 160_000_000, rxRate: 118, txRate: 168 },
+    ]),
+    'llmgw-serve': seedMetricSeries([
+      { cpuPercent: 0.1, memUsedBytes: 230_000_000, rxRate: 900, txRate: 4400 },
+      { cpuPercent: 11.0, memUsedBytes: 235_000_000, rxRate: 5300, txRate: 7100 },
+      { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null },
+      { cpuPercent: 0.1, memUsedBytes: 235_000_000, rxRate: 5300, txRate: 5300 },
+    ]),
+    'worker-batch': seedMetricSeries([
+      { cpuPercent: 0.05, memUsedBytes: 90_000_000, rxRate: 0, txRate: 0 },
+      { cpuPercent: 0.1, memUsedBytes: 90_000_000, rxRate: 0, txRate: 0 },
+      { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null },
+      { cpuPercent: 0.05, memUsedBytes: 90_000_000, rxRate: 0, txRate: 0 },
+    ]),
+    'worker-dead': seedMetricSeries([
+      { cpuPercent: 4.56, memUsedBytes: 95_000_000, rxRate: 0, txRate: 0 },
+      { cpuPercent: 0.05, memUsedBytes: 95_000_000, rxRate: 0, txRate: 0 },
+      { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null },
+      { cpuPercent: 4.56, memUsedBytes: 95_000_000, rxRate: 0, txRate: 0 },
+    ]),
+  };
+
+  it('默认显示方式 1（时序曲线）：采用保形三次贝塞尔曲线、36% 紧凑刻度（不跳 60%）、多刻度时间轴与悬停交互浮层', () => {
+    // 合计峰值约 19.86 + 11.0 + 0.64 + 0.4 + 0.12 + 0.1 + 0.05 + 0.05 = 32.22%，紧贴 36% 上限而非暴跳到 60%
+    const html = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: eightServices,
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: seriesMap,
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '2 个',
+      now: end,
+      windowMinutes: 31,
+      rangeStart: start,
+      rangeEnd: end,
+      onRefreshMetrics: () => {},
+    }));
+    expect(html).toContain('data-testid="cpu-view-switcher"');
+    expect(html).toMatch(/aria-selected="true"[^>]*data-testid="cpu-view-area"/);
+    expect(html).toContain('data-testid="cpu-plot-host"');
+    expect(html).toContain('data-testid="cpu-interactive-overlay"');
+    expect(html).not.toContain('data-testid="cpu-heatmap-matrix"');
+
+    // 验证保形三次贝塞尔曲线指令 C 已替代生硬折线（单桶孤岛之外均为平滑 C 曲线）
+    const dPaths = stackAreas([[1, 5, 2, 4]], [true, true, true, true], 10, 100);
+    expect(dPaths[0]).toContain(' C');
+    expect(areaPath([1, 5, 2, 4], [true, true, true, true], 10, 100)).toContain(' C');
+
+    // 验证 Y 轴刻度吸附到 36 / 24 / 12 / 0，不再把 32% 峰值翻倍顶到 60%
+    const cpuSection = html.slice(html.indexOf('CPU 占用'), html.indexOf('内存占用'));
+    expect(cpuSection).toContain('>36</span>');
+    expect(cpuSection).toContain('>24</span>');
+    expect(cpuSection).toContain('>12</span>');
+    expect(cpuSection).not.toContain('>60</span>');
+
+    // 验证 X 轴输出 6 个真实钟点刻度（含首尾 17:24 / 17:55 及中间时刻）
+    expect(cpuSection).toContain('17:24');
+    expect(cpuSection).toContain('17:30');
+    expect(cpuSection).toContain('17:55');
+  });
+
+  it('切换到方式 2（热力矩阵）：全部 8 个服务按窗口峰值展开不折进「其他」，空桶保留虚线槽，已停服务显示「停止」', () => {
+    const html = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: eightServices,
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: seriesMap,
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '2 个',
+      now: end,
+      windowMinutes: 31,
+      rangeStart: start,
+      rangeEnd: end,
+      initialCpuView: 'heatmap',
+      onRefreshMetrics: () => {},
+    }));
+    expect(html).toMatch(/aria-selected="true"[^>]*data-testid="cpu-view-heatmap"/);
+    expect(html).toContain('data-testid="cpu-heatmap-matrix"');
+    const rowMatches = [...html.matchAll(/data-heatmap-service="([^"]+)"/g)].map((m) => m[1]);
+    // 8 个服务全部独立成行，且峰值最高的 api（19.86%）与 llmgw-serve（11.0%）排在最前
+    expect(rowMatches).toHaveLength(8);
+    expect(rowMatches[0]).toBe('api');
+    expect(rowMatches[1]).toBe('llmgw-serve');
+    // 已停容器 worker-dead 右栏不端出停机前残值 <b>4.56%</b>，只显示「已停止」（历史格子悬停提示仍保留过去采样）
+    const deadRowStart = html.indexOf('data-heatmap-service="worker-dead"');
+    const deadRowHtml = html.slice(deadRowStart, html.indexOf('</div></div>', deadRowStart) + 20);
+    expect(deadRowHtml).toContain('<span class="font-bold text-bad">已停止</span>');
+    expect(deadRowHtml).not.toContain('<b class="text-foreground">4.56%</b>');
+    // 空桶画成内描边空槽（零边框占位以适配 375px 移动端 120 桶高密排布），图例保留虚线样式说明
+    expect(html).toContain('data-heatmap-empty="true"');
+    expect(html).toContain('border-dashed');
+  });
+
+  it('P95 计算保留合法 0% 采样点，空闲突发序列（96 个 0% + 4 个 20%）不误报 P95 20.0%', () => {
+    const idleBurstySamples = Array.from({ length: 100 }, (_, i) => ({
+      cpuPercent: i >= 96 ? 20 : 0,
+      memUsedBytes: 50_000_000,
+      rxRate: 0,
+      txRate: 0,
+    }));
+    const html = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: [{ profileId: 'api', containerName: 'api-1', status: 'running' }],
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: { api: seedMetricSeries(idleBurstySamples) },
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '无',
+      now: end,
+      windowMinutes: 30,
+      rangeStart: start,
+      rangeEnd: end,
+      onRefreshMetrics: () => {},
+    }));
+    // 100 个有效采样点中第 95 百分位仍是 0%，不应把 4% 的突发尖峰谎报成 P95 20.0%
+    expect(html).not.toContain('P95 20.0%');
+  });
+
+  it('热力矩阵对缺样本运行态显示「—」，对在途与异常状态显示真实状态名，且 120 桶窄屏采用 col-span-2 零溢出轨道', () => {
+    const emptyPt = { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null };
+    const dense120 = Array.from({ length: 120 }, (_, i) => (
+      i % 10 === 0 ? emptyPt : { cpuPercent: 4.2, memUsedBytes: 64_000_000, rxRate: 0, txRate: 0 }
+    ));
+    const empty120 = Array.from({ length: 120 }, () => emptyPt);
+    const html = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: [
+        { profileId: 'api-dense', containerName: 'api-1', status: 'running' },
+        { profileId: 'worker-unsampled', containerName: 'worker-1', status: 'running' },
+        { profileId: 'web-starting', containerName: 'web-1', status: 'starting' },
+        { profileId: 'job-error', containerName: 'job-1', status: 'error' },
+      ],
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: {
+        'api-dense': seedMetricSeries(dense120),
+        'worker-unsampled': seedMetricSeries(empty120),
+        'web-starting': seedMetricSeries(empty120),
+        'job-error': seedMetricSeries(empty120),
+      },
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '无',
+      now: end,
+      windowMinutes: 30,
+      rangeStart: start,
+      rangeEnd: end,
+      initialCpuView: 'heatmap',
+      onRefreshMetrics: () => {},
+    }));
+    const sliceRow = (id: string): string => {
+      const s = html.indexOf(`data-heatmap-service="${id}"`);
+      const next = html.indexOf('data-heatmap-service="', s + 1);
+      const endOfMatrix = html.indexOf('>时间轴</span>', s);
+      return html.slice(s, next > s ? next : (endOfMatrix > s ? endOfMatrix : s + 40_000));
+    };
+    // 1. 尚无实时样本也无历史桶的运行中服务显示「—」，不伪造 0.00% / 0.0
+    const unsampledRow = sliceRow('worker-unsampled');
+    expect(unsampledRow).toContain('>—</span>');
+    expect(unsampledRow).not.toContain('0.00%');
+    // 2. 启动中与异常服务如实显示 STATUS_LABEL，不一刀切写成「已停止」
+    expect(sliceRow('web-starting')).toContain('>启动中</span>');
+    expect(sliceRow('web-starting')).not.toContain('停止');
+    expect(sliceRow('job-error')).toContain('>异常</span>');
+    // 3. 120 桶窄屏采用 col-span-2 满宽轨道 + gap-0 sm:gap-px + ring-inset 零边框下限
+    expect(sliceRow('api-dense')).toContain('col-span-2');
+    expect(sliceRow('api-dense')).toContain('gap-0 sm:gap-px');
+  });
+
+  it('stackAreas 在上层归零同时下层爬升时保持上下边界永不交叉（无倒置伪色带）', () => {
+    const paths = stackAreas([[10, 17, 30], [7, 0, 0]], [true, true, true], 100, 100);
+    // 解析第 2 层（[7, 0, 0]）正向顶边与反向底边的三次贝塞尔段落，采样验证 yTop(t) <= yBottom(t) 恒成立
+    const upper = paths[1];
+    const [topPart, botPart] = upper.replace(/ Z$/, '').split(' L');
+    const parseCubics = (part: string): Array<[number, number, number, number]> => {
+      const tokens = part.trim().split(/\s+/);
+      const startY = Number(tokens[0].slice(1).split(',')[1]);
+      const segs: Array<[number, number, number, number]> = [];
+      let prevY = startY;
+      for (let i = 1; i < tokens.length; i += 3) {
+        const c1y = Number(tokens[i].slice(1).split(',')[1]);
+        const c2y = Number(tokens[i + 1].split(',')[1]);
+        const endY = Number(tokens[i + 2].split(',')[1]);
+        segs.push([prevY, c1y, c2y, endY]);
+        prevY = endY;
+      }
+      return segs;
+    };
+    const topSegs = parseCubics(topPart);
+    const botSegsRev = parseCubics(`M${botPart}`);
+    const evalBezier = ([p0, p1, p2, p3]: [number, number, number, number], t: number): number => {
+      const u = 1 - t;
+      return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+    };
+    expect(topSegs).toHaveLength(2);
+    expect(botSegsRev).toHaveLength(2);
+    for (let segIdx = 0; segIdx < 2; segIdx += 1) {
+      const tSeg = topSegs[segIdx];
+      const bSegRev = botSegsRev[1 - segIdx];
+      const bSeg: [number, number, number, number] = [bSegRev[3], bSegRev[2], bSegRev[1], bSegRev[0]];
+      for (let step = 0; step <= 20; step += 1) {
+        const t = step / 20;
+        const yt = evalBezier(tSeg, t);
+        const yb = evalBezier(bSeg, t);
+        expect(yt).toBeLessThanOrEqual(yb + 1e-6);
+        if (segIdx === 1) {
+          // 在 [1, 2] 区间上层两端均为 0，顶边与底边必须严格重合（零伪色带）
+          expect(Math.abs(yb - yt)).toBeLessThanOrEqual(1e-6);
+        }
+      }
+    }
+  });
+
+  it('热力矩阵兼容缺 profileId 服务且实时快照不虚高窗口峰值，时序悬停命中区按半桶首尾 Voronoi 对齐', () => {
+    const emptyPt = { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null };
+    const htmlHeat = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: [
+        { profileId: 'api', containerName: 'api-1', status: 'running' },
+        { profileId: 'fresh-worker', containerName: 'fresh-1', status: 'running' },
+        // 合成/旧库缺 profileId 的容错记录
+        { profileId: '' as unknown as string, containerName: 'legacy-sidecar', status: 'running' },
+        { profileId: undefined as unknown as string, containerName: '', status: 'running' },
+      ],
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: {
+        api: seedMetricSeries([
+          { cpuPercent: 6.5, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+          { cpuPercent: 8.0, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+          { cpuPercent: 5.0, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+        ]),
+        'fresh-worker': seedMetricSeries([emptyPt, emptyPt, emptyPt]),
+      },
+      liveStats: {
+        'fresh-worker': { cpuPercent: 45.0, memUsedBytes: 60_000_000 },
+      },
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '无',
+      now: end,
+      windowMinutes: 30,
+      rangeStart: start,
+      rangeEnd: end,
+      initialCpuView: 'heatmap',
+      onRefreshMetrics: () => {},
+    }));
+    // 1. 缺 profileId 时退回 containerName 或 service-N，不崩溃
+    expect(htmlHeat).toContain('data-heatmap-service="legacy-sidecar"');
+    expect(htmlHeat).toContain('data-heatmap-service="service-4"');
+    // 2. fresh-worker 仅有实时 45% 但无历史采样桶：当前显示 45.00%，峰显示 —，且窗口最高峰保持 8.00% 不被虚高到 45.00%
+    expect(htmlHeat).toContain('窗口单服务最高峰 8.00%');
+    expect(htmlHeat).not.toContain('窗口单服务最高峰 45.00%');
+    expect(htmlHeat).toContain('<b class="text-foreground">45.00%</b><span class="text-muted-foreground"> / —</span>');
+
+    // 3. 时序曲线悬停区首尾桶使用 0.5 权重 Voronoi 边界，严格对齐 i / (n - 1) 十字准星
+    const htmlArea = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: [{ profileId: 'api', containerName: 'api-1', status: 'running' }],
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: {
+        api: seedMetricSeries([
+          { cpuPercent: 4, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+          { cpuPercent: 8, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+          { cpuPercent: 6, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+        ]),
+      },
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '无',
+      now: end,
+      windowMinutes: 30,
+      rangeStart: start,
+      rangeEnd: end,
+      onRefreshMetrics: () => {},
+    }));
+    expect(htmlArea).toContain('flex:0.5 1 0%');
+    expect(htmlArea).toContain('flex:1 1 0%');
+  });
+
+  it('吞吐卡标签带 whitespace-nowrap，窄分栏下「网络」「磁盘」不竖排折成两行', () => {
+    const html = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: eightServices.slice(0, 2),
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: seriesMap,
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '无',
+      now: end,
+      windowMinutes: 31,
+      onRefreshMetrics: () => {},
+    }));
+    const tp = html.slice(html.indexOf('吞吐'));
+    expect(tp).toMatch(/whitespace-nowrap[^>]*>[\s\S]{0,120}>网络<\/span>/);
+    expect(tp).toMatch(/whitespace-nowrap[^>]*>[\s\S]{0,120}>磁盘<\/span>/);
   });
 });

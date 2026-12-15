@@ -37,6 +37,10 @@ export function getAgentSetupDesignAccess(selection: AgentSetupSelection): 'publ
 }
 
 export function getAgentSetupMinCliVersion(selection: AgentSetupSelection): string {
+  if (selection.mission && ['system-observability', 'maintenance', 'service-integration', 'agent-access'].includes(selection.mission)) return '0.27.0';
+  // Only onboarding workflows require the local, redacted startup scan.
+  if (selection.skills.includes('cds-project-scan') && (!selection.mission ||
+      ['projects', 'project-onboarding'].includes(selection.mission))) return '0.26.46';
   if (getAgentSetupDesignAccess(selection) === 'read') return '0.26.30';
   if (selection.skills.includes('cds-build')) return '0.26.28';
   // Publishing checks the receipts of the state and model runs. Older bundles have no tool that writes them.
@@ -63,7 +67,8 @@ export function parseAgentSetupSelection(query: Record<string, unknown>): AgentS
   }
   return {
     target,
-    skills: query.mission ? getAgentSetupSkillKeys(target, query.mission as AgentPageContextId) : skills as CdsSkillKey[],
+    skills: query.mission || query.skills === undefined
+      ? getAgentSetupSkillKeys(target, query.mission as AgentPageContextId | undefined) : skills as CdsSkillKey[],
     mission: query.mission as AgentPageContextId | undefined,
     stage: query.stage === 'task' ? 'task' : 'connect',
   };
@@ -74,6 +79,7 @@ export function getAgentSetupSkillKeys(target: CdsConnectTarget, mission?: Agent
     ...getAgentCapabilitiesForMission(mission).map((item) => item.preferredSkill),
     ...(AGENT_MISSION_DEFINITIONS[mission].requiredSkills || []),
   ])] : ['cds' as const];
-  if (target.kind === 'new' && !skills.includes('cds-project-scan')) skills.push('cds-project-scan');
+  if ((target.kind === 'new' || (target.kind === 'existing' && mission === 'projects'))
+    && !skills.includes('cds-project-scan')) skills.push('cds-project-scan');
   return skills;
 }
