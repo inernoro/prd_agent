@@ -240,6 +240,9 @@ export function reconcileStaleDeployDispatches(
     });
   }
 
-  if (results.length > 0 || mutatedLogs) stateService.save();
+  // Reconciliation updates global operation logs and only the branches named in results.
+  if (results.length > 0 || mutatedLogs) {
+    stateService.save([{ kind: 'global' }, ...results.map(row => ({ kind: 'branches' as const, id: row.branchId }))]);
+  }
   return results;
 }
