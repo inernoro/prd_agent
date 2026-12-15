@@ -80,12 +80,13 @@ export type DesignWorkspaceCommit = {
     methodSetting?: { version: number; method: string; setting: DesignMethodSetting }; knownIssue?: DesignKnownIssue;
     question?: { version: number; value: DesignQuestion } };
   framework?: DesignFramework;
+  frameworkRemoved?: string;
   frameworkGovernance?: DesignFrameworkGovernance;
   system?: DesignSystem;
   viewing?: { actorId: string; state: DesignViewerState };
   brief?: { designKey: string; value: DesignRequirement | null };
 };
-type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkGovernance' | 'system' | 'brief' | 'viewing'>;
+type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkRemoved' | 'frameworkGovernance' | 'system' | 'brief' | 'viewing'>;
 type Preview = { commit: string; url: string };
 type WorkspaceState = {
   revision: number; designs: Map<string, DesignEntry>; frameworks: Map<string, DesignFramework>;
@@ -235,6 +236,7 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
   state.requests.set(commit.request.key, commit.request);
   for (const asset of commit.assets ?? []) state.assets.set(asset.id, commit.revision);
   if (commit.framework) state.frameworks.set(commit.framework.id, commit.framework);
+  if (commit.frameworkRemoved) state.frameworks.delete(commit.frameworkRemoved);
   if (commit.frameworkGovernance) state.frameworkGovernance = structuredClone(commit.frameworkGovernance);
   if (commit.system) state.systems.set(commit.system.id, commit.system);
   if (commit.viewing) state.viewers.set(commit.viewing.actorId, commit.viewing.state);
@@ -2102,6 +2104,7 @@ export class DesignWorkspaceService {
     const receipt = await this.mutate(projectId, actor, requestId, input, async context => {
       if (type === 'framework.import' || type === 'framework.extract') return this.framework(type, input, context);
       if (type === 'framework.adopt') return this.adoptFramework(input, context);
+      if (type === 'framework.delete') return this.deleteFramework(input, context);
       if (type === 'framework.governance.tier' || type === 'framework.governance.bind'
         || type === 'framework.proposal.create' || type === 'framework.proposal.status'
         || type === 'framework.custom.board') {
@@ -3787,6 +3790,43 @@ export class DesignWorkspaceService {
       ...(latest.charter ? { charter: { ...latest.charter, status: 'adopted' as const } } : {}) };
     return { result: { type: 'framework.adopt', frameworkId: id, version },
       changes: { framework: { ...framework, versions: [...framework.versions.slice(0, -1), revision] } } };
+  }
+
+  private deleteFramework(input: Record<string, unknown>, { actor, state }: Context): Update {
+    review(actor);
+    designRecord(input, '移除项目框架', ['type', 'requestId', 'frameworkId']);
+    const id = designId(input.frameworkId, '框架编号');
+    const existing = state.frameworks.get(id) ?? missing('当前项目没有该框架');
+    if (frameworkInUse(id, undefined, state.designs.values())
+      || [...state.designs.values()].some(entry => entry.versions.some(v => v.framework === id))) {
+      conflict('当前项目仍有设计稿引用该框架，请先解绑后再迁移或移除');
+    }
+    if ([...state.systems.values()].some(sys => sys.framework === id || sys.modules.some(m => m.framework === id))) {
+      conflict('当前项目仍有系统或模块默认绑定该框架，请先解绑后再迁移或移除');
+    }
+    const governance = state.frameworkGovernance ? structuredClone(state.frameworkGovernance) : undefined;
+    let governanceChanged = false;
+    if (governance) {
+      const beforeBindings = governance.bindings.length;
+      governance.bindings = governance.bindings
+        .filter(b => b.primaryFramework !== id)
+        .map(b => {
+          const nextParallel = b.parallelFrameworks.filter(pf => pf !== id);
+          if (nextParallel.length !== b.parallelFrameworks.length) governanceChanged = true;
+          return { ...b, parallelFrameworks: nextParallel };
+        });
+      if (governance.bindings.length !== beforeBindings) governanceChanged = true;
+      const beforeProposals = governance.proposals.length;
+      governance.proposals = governance.proposals.filter(p => p.frameworkId !== id);
+      if (governance.proposals.length !== beforeProposals) governanceChanged = true;
+    }
+    return {
+      result: { type: 'framework.delete', frameworkId: existing.id },
+      changes: {
+        frameworkRemoved: existing.id,
+        ...(governanceChanged && governance ? { frameworkGovernance: governance } : {}),
+      },
+    };
   }
 
   private async framework(type: 'framework.publish' | 'framework.import' | 'framework.extract',

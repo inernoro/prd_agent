@@ -886,4 +886,85 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(mobileCanvasHtml).toContain('宽松模式 · 三条体验底线');
     expect(mobileCanvasHtml).toContain('展开标准 14 项参考');
   });
+
+  it('renders dedicated 1:1 MAP paper + 5-slot mobile workbench, scopes canvas switcher strictly to project frameworks, and supports framework.delete for cross-project migration', async () => {
+    const fwSource = await readFile(path.resolve('web/src/pages/design-workspace/DesignFramework.tsx'), 'utf8');
+    expect(fwSource).not.toContain('<details');
+
+    for (const id of ['FW-CDS-UI', 'FW-MAP-ADMIN', 'FW-LLMGW', 'FW-FIELD-MOBILE'] as const) {
+      const p = BUILTIN_FRAMEWORK_PROFILES[id];
+      const pubRes = await publishFramework(id, 0, p.displayTitle, { profile: p });
+      expect(pubRes.status).toBe(201);
+      const adoptRes = await postCommand('framework.adopt', { frameworkId: id, version: 1 });
+      expect(adoptRes.status).toBe(201);
+    }
+
+    const beforeWs = await getWorkspace();
+    expect(beforeWs.frameworks.map(f => f.id).sort()).toEqual([
+      'FW-CDS-UI',
+      'FW-FIELD-MOBILE',
+      'FW-LLMGW',
+      'FW-MAP-ADMIN',
+    ]);
+
+    // Remove FW-FIELD-MOBILE from prd-agent workspace after migrating it to IMP
+    const delRes = await postCommand('framework.delete', { frameworkId: 'FW-FIELD-MOBILE' });
+    expect(delRes.status).toBe(201);
+
+    const afterWs = await getWorkspace();
+    expect(afterWs.frameworks.map(f => f.id).sort()).toEqual(['FW-CDS-UI', 'FW-LLMGW', 'FW-MAP-ADMIN']);
+
+    // Project-scoped canvas switcher for prd-agent (3 frameworks) must NOT leak FW-FIELD-MOBILE
+    const mapCanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-MAP-ADMIN&mode=canvas`] },
+        createElement(FrameworkFullscreenCanvas, { workspace: afterWs }),
+      ),
+    );
+    expect(mapCanvasHtml).toContain('fw2-map-bento');
+    expect(mapCanvasHtml).toContain('fw2-map-paper-shell');
+    expect(mapCanvasHtml).toContain('fw2-map-list');
+    expect(mapCanvasHtml).toContain('fw2-map-tab5');
+    expect(mapCanvasHtml).toContain('五槽固定底栏');
+    expect(mapCanvasHtml).toContain('canvas-sys-FW-CDS-UI');
+    expect(mapCanvasHtml).toContain('canvas-sys-FW-MAP-ADMIN');
+    expect(mapCanvasHtml).toContain('canvas-sys-FW-LLMGW');
+    expect(mapCanvasHtml).not.toContain('canvas-sys-FW-FIELD-MOBILE');
+
+    // Dedicated IMP workspace with only FW-FIELD-MOBILE renders only IMP's framework without MAP/CDS/LLMGW tabs or synergy table
+    const impWs: DesignWorkspace = {
+      ...afterWs,
+      projectId: 'defd4695ab5f',
+      frameworks: beforeWs.frameworks
+        .filter(f => f.id === 'FW-FIELD-MOBILE')
+        .map(f => ({ ...f, projectId: 'defd4695ab5f' })),
+    };
+    const impCanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/design?project=defd4695ab5f&framework=FW-FIELD-MOBILE&mode=canvas'] },
+        createElement(FrameworkFullscreenCanvas, { workspace: impWs }),
+      ),
+    );
+    expect(impCanvasHtml).toContain('canvas-sys-FW-FIELD-MOBILE');
+    expect(impCanvasHtml).not.toContain('canvas-sys-FW-CDS-UI');
+    expect(impCanvasHtml).not.toContain('canvas-sys-FW-MAP-ADMIN');
+    expect(impCanvasHtml).not.toContain('canvas-sys-FW-LLMGW');
+
+    const impHubHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/design?project=defd4695ab5f&view=frameworks'] },
+        createElement(DesignFrameworkHub, {
+          workspace: impWs,
+          frameworks: impWs.frameworks,
+          designs: [],
+          onSelectFramework: () => {},
+        }),
+      ),
+    );
+    expect(impHubHtml).toContain('fw-card-FW-FIELD-MOBILE');
+    expect(impHubHtml).not.toContain('三大系统如何相得益彰');
+  });
 });
