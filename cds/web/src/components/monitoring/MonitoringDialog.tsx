@@ -2,9 +2,12 @@ import { Component, lazy, Suspense, useContext, useEffect, useRef, useState, typ
 import { Activity, ChartNoAxesCombined, Cpu, Gauge, RefreshCw, ScrollText, Server, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
-import type { OpsPeriod } from '../../../../src/shared/ops-history';
-import { useOpsRead, type PerfHealth } from './useMonitoringData';
+import type { OpsEvents, OpsPeriod, OpsTrend } from '../../../../src/shared/ops-history';
+import { historyBase, useOpsRead, type PerfHealth } from './useMonitoringData';
+import { Snapshot } from './OpsSnapshot';
+import type { Metric } from './metrics';
 import './operations.css';
 
 const Overview = lazy(() => import('./OpsOverview'));
@@ -24,6 +27,7 @@ export interface MonitoringDialogProps {
   onOpenChange: (open: boolean) => void;
   projectId?: string;
   projectName?: string;
+  takeHealth?: () => Promise<PerfHealth> | undefined;
   /**
    * 项目级运维操作页签（清理 / 请求观测 / 访问痕迹 等）。由项目页拆成多个页签传入，
    * 与内置的 性能/执行器/活动 并列，统一在一个「运维」侧抽屉里（2026-06-22 用户：
@@ -37,11 +41,11 @@ const builtIns = [
   ['executors','执行器',Server], ['activity','活动',Activity], ['logs','日志中心',ScrollText],
 ] as const;
 
-class PanelGuard extends Component<{children:ReactNode},{failed:boolean}> {
+class PanelGuard extends Component<{children:ReactNode; detail?:boolean},{failed:boolean}> {
   state = {failed:false};
   static getDerivedStateFromError() { return {failed:true}; }
   render() {
-    return this.state.failed ? <p role="alert">此页未能加载。可查看其他页签，或刷新浏览器获取最新版本。</p> : this.props.children;
+    return this.state.failed ? <p role="alert">{this.props.detail?'历史与操作未能加载，请刷新浏览器重试。':'此页未能加载。可查看其他页签，或刷新浏览器获取最新版本。'}</p> : this.props.children;
   }
 }
 
@@ -50,17 +54,16 @@ export function MonitoringDialog(props: MonitoringDialogProps): JSX.Element {
   if (!props.open) return <></>;
   const user = status?.user;
   const owner = user?.isSystemOwner === true && user.authProvider !== 'sso';
-  return <Workspace key={JSON.stringify([props.projectId,user?.id,owner])} {...props} owner={owner}/>;
+  return <Workspace key={JSON.stringify([props.projectId,consoleAccountIdentity(status),user?.authProvider,owner,!!props.takeHealth])} {...props} owner={owner}/>;
 }
 
-function Workspace({onOpenChange,projectId,projectName,owner,opsTabs = []}: MonitoringDialogProps & {owner:boolean}) {
+function Workspace({onOpenChange,projectId,projectName,owner,takeHealth,opsTabs = []}: MonitoringDialogProps & {owner:boolean}) {
   const [tab,setTab] = useState('performance');
   const [refresh,setRefresh] = useState(0);
   const [period,setPeriod] = useState<OpsPeriod>('1h');
   const [update,setUpdate] = useState<string>();
   const area = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
-  const live = useOpsRead<PerfHealth>(tab === 'performance' ? '/api/cds-system/perf-health' : undefined,refresh);
   const show = (key:string) => { setTab(key); area.current?.scrollTo(0,0); };
   const verify = (id?:string) => { setUpdate(id); show('evidence'); };
   const visible = builtIns.filter(([key]) => key !== 'evidence' || owner);
@@ -100,7 +103,7 @@ function Workspace({onOpenChange,projectId,projectName,owner,opsTabs = []}: Moni
           <div className="ops-body">
             <TabsContent value={tab} key={tab}>
               <PanelGuard><Suspense fallback={<div className="ops-pending" role="status">正在读取{slots.find(t=>t.value===tab)?.label}…</div>}>
-                {tab === 'performance' && <Overview {...{live,refresh,period,setPeriod,owner,projectId,show,verify}}/>}
+                {tab === 'performance' && <Performance {...{takeHealth,refresh,period,setPeriod,owner,projectId,show,verify}}/>}
                 {tab === 'hotspots' && <Hotspots {...{projectId,refresh}}/>}
                 {tab === 'evidence' && owner && <Evidence {...{refresh,projectId,update}} initialPeriod={period}/>}
                 {(tab === 'executors' || tab === 'activity') && <Nodes {...{tab,projectId,refresh}}/>}
@@ -112,5 +115,32 @@ function Workspace({onOpenChange,projectId,projectName,owner,opsTabs = []}: Moni
         </div>
       </Tabs>
     </div>
+  </div>;
+}
+
+// Keep the live read and its renderer independent of every secondary chunk.
+// Start the two history reads in parallel, only while the owner has this tab open.
+function Performance({takeHealth,refresh,period,setPeriod,owner,projectId,show,verify}:{
+  takeHealth?: MonitoringDialogProps['takeHealth'];
+  refresh:number; period:OpsPeriod; owner:boolean; projectId?:string;
+  setPeriod:(period:OpsPeriod)=>void; show:(tab:string)=>void; verify:(id?:string)=>void;
+}) {
+  const live=useOpsRead<PerfHealth>('/api/cds-system/perf-health',refresh,15_000,takeHealth);
+  const trend=useOpsRead<OpsTrend>(owner?historyBase+'trend?period='+period:undefined,refresh,30000);
+  const list=useOpsRead<OpsEvents>(owner?historyBase+'events?period='+period:undefined,refresh,30000);
+  const [metric,select]=useState<Metric>('load');
+  const data=live?.value;
+  return <div className="ops-overview">
+    <div className="ops-heading"><h2>运行概览</h2><span className="ops-mute">全站主机
+      {data && ' · '+new Date(data.generatedAt).toLocaleTimeString('zh-CN',{hour12:false})+' 更新'}</span>
+    </div>
+    {live?.issue && <p role="alert">{live.issue}{data?'，以下为上次采样':''}</p>}
+    {data?<Snapshot live={data} trend={trend?.value} metric={metric} select={select}/>:
+      !live?.issue && <div className="ops-pending" role="status">正在读取实时负载…</div>}
+    <PanelGuard detail>
+      <Suspense fallback={<div className="ops-pending" role="status">正在读取历史与操作…</div>}>
+        <Overview {...{live,trend,list,metric,period,setPeriod,owner,projectId,show,verify}}/>
+      </Suspense>
+    </PanelGuard>
   </div>;
 }
