@@ -2944,9 +2944,9 @@ export function createServer(deps: ServerDeps): express.Express {
     next();
   });
 
-  const controlTraffic = new ControlTraffic();
   // Persistent HTTP log for master/dashboard requests. This intentionally
   // writes one Mongo document per request, never an array inside cds_state.
+  const controlTraffic = new ControlTraffic();
   app.use((req, res, next) => {
     // 诊断轮询不应进入它所观察的活跃请求、响应采集与落盘流程。
     if (res.locals.cdsOperationHotspots) return next();
