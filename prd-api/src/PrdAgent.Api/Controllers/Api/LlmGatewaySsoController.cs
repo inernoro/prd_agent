@@ -62,6 +62,10 @@ public sealed class LlmGatewaySsoController : ControllerBase
         var preview = MapPreviewGrant.Scope(_configuration["CDS_PROJECT_ID"], _configuration[PlatformEntrypoints.PreviewUrlKey]);
         if (!FederatedConsoleSessionPolicy.TryGetGatewayAccess(HttpContext, preview, DateTime.UtcNow, out var grant))
         {
+            if (FederatedConsoleSessionPolicy.IsCdsLogin(User))
+                return StatusCode(StatusCodes.Status403Forbidden, preview is null
+                    ? ApiResponse<object>.Fail("MAP_GATEWAY_PREVIEW_REQUIRED", "当前预览缺少网关配置，请联系项目管理员检查预览入口。")
+                    : ApiResponse<object>.Fail("MAP_CDS_SESSION_INVALID", "无法确认当前 CDS 登录状态，请重新一键登录后重试。"));
             return StatusCode(StatusCodes.Status403Forbidden,
                 ApiResponse<object>.Fail("MAP_SSO_BROWSER_SESSION_REQUIRED", "请使用 MAP 管理后台登录后再打开模型网关"));
         }

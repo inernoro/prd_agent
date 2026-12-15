@@ -163,7 +163,6 @@ import {
   getRecordingUpload,
   getTutorialLinkGraph,
   resolveTutorialLinkRoute,
-  createLlmGatewaySsoTicket,
 } from '@/services';
 import { ShareToTeamDialog } from '@/components/team/ShareToTeamDialog';
 import { UserAvatar } from '@/components/ui/UserAvatar';
@@ -229,7 +228,7 @@ import { ViewersDrawer } from './ViewersDrawer';
 import { useReprocessRunStore, selectStreamingByEntry } from '@/stores/reprocessRunStore';
 import { parseCdsReportImportDeepLink, withoutCdsReportImportDeepLink } from './cdsReportImportDeepLink';
 import { TutorialLinkGraphDrawer, TutorialLinkedPages } from './TutorialLinkGraphDrawer';
-import { resolveLlmGatewaySso } from '@/lib/llmGatewaySso';
+import { openLlmGateway as openGatewayRoute } from '@/lib/openLlmGateway';
 import { getSharedQuickCaptureRequest, type QuickCaptureRequestHolder } from './quickCaptureRequest';
 
 // 上传白名单：文档 + 音频 + 视频 + 图片（音频进库后可转录/生成字幕；后端 InferMime 已支持这些扩展名）。
@@ -1683,22 +1682,6 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     setShowTutorialGraph(false);
     setSelectedEntryId(entry.id);
   }, [entries]);
-
-  const openGatewayRoute = useCallback(async (route: string) => {
-    const ticket = await createLlmGatewaySsoTicket();
-    if (!ticket.success) {
-      toast.error('无法打开 LLM Gateway', ticket.error?.message ?? '当前账号没有管理员跳转权限');
-      return;
-    }
-    // 落点由服务端按平台已发布入口表下发；前端不再自己按 hostname 拼域名。
-    const resolution = resolveLlmGatewaySso(ticket.data.code, ticket.data.console, route);
-    if (!resolution.ok) {
-      toast.error('无法打开 LLM Gateway', resolution.message);
-      return;
-    }
-    const target = resolution.href;
-    window.location.assign(target);
-  }, []);
 
   // ── 文档再加工：页面级任务中枢（关抽屉 / 刷新都不丢） ──
   const dismissRun = useReprocessRunStore((s) => s.dismissRun);

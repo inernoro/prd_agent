@@ -380,21 +380,21 @@ public sealed class CdsSsoTests
     [InlineData("admin", "cds-fixture-session", "agent-apikey", false, false)]
     [InlineData("desktop", "cds-fixture-session", "", false, false)]
     [InlineData("admin", "", "", false, false)]
-    public void BindingPanelReadDoesNotGrantFederation(string client, string key, string type, bool read, bool issue)
+    public void MapAccessDoesNotGrantIndependentFederation(string client, string key, string type, bool read, bool issue)
     {
         var session = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim("clientType", client), new Claim("sessionKey", key), new Claim("authType", type)], "jwt"));
-        Assert.Equal(read, FederatedConsoleSessionPolicy.CanReadBindingPanel(session));
-        Assert.Equal(issue, FederatedConsoleSessionPolicy.IsEligibleBrowserSession(session));
+        Assert.Equal(issue, FederatedConsoleSessionPolicy.IsIndependentBrowserSession(session));
         var http = new DefaultHttpContext { User = session };
+        Assert.Equal(issue, FederatedConsoleSessionPolicy.CanUseMap(http));
         Assert.Equal(issue, FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", DateTime.UtcNow, out var grant));
         Assert.Null(grant);
-        if (!read)
-        {
-            ((ClaimsIdentity)session.Identity!).AddClaim(new Claim("sub", "alice"));
-            http.Features.Set(new CdsSsoSessions.VerifiedLogin("fixture", "alice", DateTime.UtcNow.AddMinutes(1)));
-            Assert.False(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", DateTime.UtcNow, out _));
-        }
+        ((ClaimsIdentity)session.Identity!).AddClaim(new Claim("sub", "alice"));
+        http.Features.Set(new CdsSsoSessions.VerifiedLogin("fixture", "alice", DateTime.UtcNow.AddMinutes(1)));
+        Assert.Equal(read, FederatedConsoleSessionPolicy.CanUseMap(http));
+        Assert.Equal(read, FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", DateTime.UtcNow, out grant));
+        Assert.Equal(read && !issue, grant is not null);
+        Assert.Equal(issue, FederatedConsoleSessionPolicy.IsIndependentBrowserSession(session));
     }
 
     [Fact]
@@ -414,12 +414,44 @@ public sealed class CdsSsoTests
         Assert.True(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", now, out var grant));
         Assert.Equal(verified.Id, grant!.SessionId);
         Assert.Equal(verified.ExpiresAt, grant.ExpiresAt);
-        Assert.False(FederatedConsoleSessionPolicy.IsEligibleBrowserSession(http.User));
+        Assert.False(FederatedConsoleSessionPolicy.IsIndependentBrowserSession(http.User));
+        http.Features.Set(verified with { ExpiresAt = now.AddMinutes(-1) });
+        Assert.False(FederatedConsoleSessionPolicy.CanUseMap(http));
         http.Features.Set(verified with { UserId = "bob" });
+        Assert.False(FederatedConsoleSessionPolicy.CanUseMap(http));
         Assert.False(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", now, out _));
         http.Features.Set(verified);
         identity.AddClaim(new Claim("isRoot", "1"));
+        Assert.False(FederatedConsoleSessionPolicy.CanUseMap(http));
         Assert.False(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", now, out _));
+    }
+
+    [Fact]
+    public async Task VerifiedCdsLoginCannotReadOrChangeExportSettingsOrInspectDataScope()
+    {
+        var http = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
+                new Claim("clientType", "admin"), new Claim("sub", "alice"), new Claim("sessionKey", "cds-fixture")
+            ], "jwt"))
+        };
+        http.Features.Set(new CdsSsoSessions.VerifiedLogin("fixture", "alice", DateTime.UtcNow.AddMinutes(2)));
+        Assert.True(FederatedConsoleSessionPolicy.CanUseMap(http));
+        var provider = new DataSyncProviderController(null!, Configuration(ReturnUri), NullLogger<DataSyncProviderController>.Instance)
+        {
+            ControllerContext = new() { HttpContext = http }
+        };
+        var ct = CancellationToken.None;
+        foreach (var result in new[] {
+            await provider.ScopeCatalog(null, ct),
+            await provider.GetProviderSettings(ct),
+            await provider.UpdateProviderSettings(new(), ct),
+        })
+        {
+            var denial = Assert.IsType<ObjectResult>(result);
+            Assert.Equal(StatusCodes.Status403Forbidden, denial.StatusCode);
+            Assert.Equal("MAP_INDEPENDENT_LOGIN_REQUIRED", Assert.IsType<ApiResponse<object>>(denial.Value).Error?.Code);
+        }
     }
 
     [Fact]
@@ -438,6 +470,7 @@ public sealed class CdsSsoTests
         var result = Assert.IsType<ObjectResult>(await lab.Impersonate(new AdminImpersonateRequest { UserId = "fixture-user" }));
 
         Assert.Equal(StatusCodes.Status403Forbidden, result.StatusCode);
+        Assert.Equal("MAP_INDEPENDENT_LOGIN_REQUIRED", Assert.IsType<ApiResponse<object>>(result.Value).Error?.Code);
         jwt.VerifyNoOtherCalls();
         sessions.VerifyNoOtherCalls();
     }
@@ -509,6 +542,7 @@ public sealed class CdsSsoTests
         context.User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("sub", first.LocalAccount), new Claim("clientType", "admin"),
             new Claim("sessionKey", CdsSsoSessions.SessionKey("fixture-login"))], "jwt"));
+        context.Features.Set(new CdsSsoSessions.VerifiedLogin("fixture", first.LocalAccount, DateTime.UtcNow.AddMinutes(2)));
         var controller = new CdsSsoController(settings, client, sessions, protection, null!, null!, null!,
             Configuration(ReturnUri), NullLogger<CdsSsoController>.Instance) { ControllerContext = new() { HttpContext = context } };
         var panel = Assert.IsType<OkObjectResult>(await controller.Binding(ct, panel: true));

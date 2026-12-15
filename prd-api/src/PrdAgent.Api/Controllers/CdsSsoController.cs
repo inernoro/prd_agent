@@ -125,10 +125,10 @@ public sealed class CdsSsoController(
     {
         if (!settings.IsForRequest(Request)) return NotFound();
         var userId = this.GetRequiredUserId();
-        var independent = FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User);
+        var independent = FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User);
         // A CDS login has already passed the live binding check in JWT validation.
         // Show its existing link, but require a fresh independent login before any change.
-        var local = (panel ? FederatedConsoleSessionPolicy.CanReadBindingPanel(User) : independent)
+        var local = (panel ? FederatedConsoleSessionPolicy.CanUseMap(HttpContext) : independent)
             ? await sessions.FindLoginUserAsync(userId, ct) : null;
         var linked = local is not null && await sessions.HasBindingAsync(userId, ct);
         var eligible = local is not null && (independent || linked);
@@ -143,7 +143,7 @@ public sealed class CdsSsoController(
     public async Task<IActionResult> StartBinding([FromBody] BindingRequest request, [FromServices] ILoginAttemptService attempts, CancellationToken ct)
     {
         if (!settings.IsForRequest(Request)) return NotFound();
-        if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+        if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User)) return Forbid();
         var local = await sessions.FindLoginUserAsync(this.GetRequiredUserId(), ct);
         if (local is null) return Forbid();
         var panelBinding = request.PanelReturnUrl is not null;
@@ -257,7 +257,7 @@ public sealed class CdsSsoController(
     public async Task<IActionResult> BindingConfirmation(CancellationToken ct)
     {
         if (!settings.IsForRequest(Request)) return NotFound();
-        if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+        if (!FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User)) return Forbid();
         var key = ReadPendingBindingKey();
         if (key is null) return InvalidBinding();
         try
@@ -280,7 +280,7 @@ public sealed class CdsSsoController(
     public async Task<IActionResult> CancelBinding(CancellationToken ct)
     {
         if (!settings.IsForRequest(Request)) return NotFound();
-        if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+        if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User)) return Forbid();
         var key = ReadPendingBindingKey();
         Response.Cookies.Delete(BindingReadyCookie, Cookie());
         if (key is not null && await sessions.ReadPendingAsync(key, ct) is { } binding && BindingMatchesCurrentSession(binding))
@@ -299,7 +299,7 @@ public sealed class CdsSsoController(
     public async Task<IActionResult> CompleteBinding(CancellationToken ct)
     {
         if (!settings.IsForRequest(Request)) return NotFound();
-        if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+        if (!IsSameOrigin() || !FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User)) return Forbid();
         var key = ReadPendingBindingKey();
         if (key is null) return InvalidBinding();
 
