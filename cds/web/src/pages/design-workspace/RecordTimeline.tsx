@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, Clock3, Code2, CornerUpLeft, Diamond,
   GitFork, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
@@ -20,7 +20,7 @@ const slotNames: Record<string, string> = {
 
 function TraceSummary({ line }: { line: Line }) {
   return line.traces?.map(({ fact, trace }) => <span className="rt-trace" key={fact.id}>
-    {trace.items.length > 0 && <>{trace.retired ? '原关联' : trace.historical ? '历史 · 已纳入' : '已纳入'} {trace.items.map(item => item.id).join('、')}
+    {trace.items.length > 0 && <>{trace.retired ? '原关联' : trace.historical ? '历史验收项' : '验收项'} {trace.items.map(item => item.id).join('、')}
       {trace.owner !== '无' && ' · ' + trace.owner + '跟进'} · </>}{trace.result}
   </span>);
 }
@@ -112,7 +112,6 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const summary = version.note?.trim() || version.highlights?.why;
   const proposalChange = all.find(line => line.version === version.version && line.fact?.kind === '提议' && line.fact.change);
   const decision = proposalChange?.fact?.change;
-  const replacement = decision?.type === '替换' ? proposalChange : undefined;
   const selectedReview = pair && run?.programEvidence?.[pair[0] as keyof NonNullable<DesignRun['programEvidence']>]?.review;
   const proposals = all.filter(line => line.action === '提议').length;
   const results = all.filter(line => [line.text, line.author, line.who, 'V' + line.version, line.title, line.action, line.topic,
@@ -212,18 +211,31 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     const change = revisions.get(key)?.event?.start.change;
     return change ? '已被' + (change.type ?? '调整') + ' · ' + title : title;
   };
+  // 回复保留原话题。是否变更方案只看正式提议，不从发言内容或验收状态推断。
   const lateNote = (line: Line) => {
     const revision = revisions.get(line.topic)?.event?.start;
     if (line.fact?.kind !== '回复' || !revision || Date.parse(line.at) <= Date.parse(revision.at)) return '';
     const start = topics.get(line.topic)?.event?.start;
-    return start ? '补充旧计划 · 原提议 ' + date(start.at).slice(0, 5) : '';
+    return start ? date(start.at) + ' 原提议已' + (revision.change?.type ?? '调整') : '';
+  };
+  const inEffect = (proposal?: Line) => proposal?.fact?.change?.type === '替换' &&
+    proposal.version === version.version && !revisions.has(proposal.topic) && !proposal.fact.trace?.retired &&
+    revisions.get(proposal.fact.change.from)?.event?.start.id === proposal.id;
+  const replacement = inEffect(proposalChange) ? proposalChange : undefined;
+  const selectedFor = (line: Line) => {
+    if (!lateNote(line) || line.version !== version.version) return;
+    const row = revisions.get(line.topic);
+    const chosen = row && source(row);
+    if (inEffect(chosen)) return chosen;
+  };
+  const followup = replacement && all.find(line => line.topic === decision?.from && selectedFor(line)?.id === replacement.id);
+  const continuity = (line: Line) => {
+    const chosen = selectedFor(line);
+    return chosen && <div className="rt-continuity"><b>方案不变</b><span>{brief(chosen.text)}</span></div>;
   };
   const crossVersion = (line: Line) => line.raisedIn !== undefined && line.raisedIn !== line.version;
   const progress = (line: Line) => {
-    if (lateNote(line)) {
-      const context = revisions.get(line.topic)?.event?.start.change?.type === '替换' ? '回复已替换的提议 · ' : '';
-      return (line.who === '未标注' ? '' : line.who) + '补充 · ' + context + brief(line.text);
-    }
+    if (lateNote(line)) return brief(line.text);
     if (!crossVersion(line)) return heading(line.topic, line.title);
     const first = line.text.trim().split(/[。！？\n]/, 1)[0].replace(/^#+\s*/, '').replace(/[`*]/g, '').trim();
     const versionTag = 'V' + line.version;
@@ -246,16 +258,20 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     const prefix = text.slice(0, 24);
     prefixes.set(prefix, (prefixes.get(prefix) ?? 0) + 1);
   }
+  const branchSummary = (row: Group) => {
+    const replies = row.lines.filter(line => line.fact?.kind === '回复').length;
+    return row.event!.next.length + ' 条后续提议' + (replies ? ' · ' + replies + ' 条回复' : '');
+  };
   const originTime = (row: Group) => row.event && row.event.start.id !== row.lines[0].id ? date(row.event.start.at) : '';
   const map = <>{['后续计划', '现在', ...navLabels].map((name, j) => {
     const index = j - 2, line = timeline[index], row = rows[index];
     if (!expanded && row && !visible(row)) return null;
     const origin = !expanded && row && originTime(row);
-    return <Fragment key={j}>
+    return <div key={j} className={origin ? 'rt-nav-group' : undefined}>
       <button onClick={() => go(index)} aria-current={active === index} data-jump={index}><i />{name.length > 24 && prefixes.get(name.slice(0, 24)) === 1 ? name.slice(0, 24) + '…' : name}
         {line && <small>{expanded ? date(line.at) : date(line.at).slice(0, 5)}</small>}</button>
-      {origin && <button className="rt-origin" onClick={() => show(source(row))}>关联 {origin} 原提议</button>}
-    </Fragment>;
+      {origin && <button className="rt-origin" onClick={() => show(source(row))}>查看 {origin} 原提议</button>}
+    </div>;
   })}
     <button className="rt-net" onClick={() => graph()}><Network />查看事件关系<ChevronRight /></button></>;
   const relation = (id: string) => {
@@ -302,17 +318,27 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           <Role who={plan.first} />{plan.action}<ChevronRight />
         </button> : <>
           <p>{plan.reason}</p>
-          {replacement && decision && <button className="rt-diff rt-compare" onClick={() => showChange(topics.get(replacement.topic)!)}>
-            <span>原来　{brief(decision.before)}</span><ArrowRight /><b>现在　{brief(replacement.text)}</b><em>查看变更<ChevronRight /></em></button>}
+          {replacement && decision && <div className="rt-decision">
+            <button className="rt-diff rt-compare" onClick={() => showChange(topics.get(replacement.topic)!)}>
+              <span><small>原方案</small>{brief(decision.before)}</span>
+              <b><small>选定方案</small>{brief(replacement.text)}</b>
+              <em>{date(replacement.at).slice(0, 5)} 查看变更<ChevronRight /></em>
+            </button>
+            {followup && <button className="rt-followup" onClick={() => show(followup)}>
+              <span><small><Role who={followup.who} />{date(followup.at).slice(0, 5)} 回复原提议 · 方案不变</small>
+                <strong>{brief(followup.text)}</strong><TraceSummary line={followup} /></span><ChevronRight />
+            </button>}
+          </div>}
           {decision && (!recent || counts.failed > 0) && <p>计划调整原因　{decision.reason}</p>}
-          {summary && <p><b>{version.note?.trim() ? '本版改动' : '改动原因'}　</b>{summary}</p>}
+          {!followup && summary && <p><b>{version.note?.trim() ? '本版改动' : '改动原因'}　</b>{summary}</p>}
           {recent && <div className="rt-counts">独立复验<span>{counts.reviewed} 组一致</span><strong>{counts.failed} 组重拍不符</strong>
             <span>{counts.missing} 组无结论</span></div>}
-          {proposals > 0 && <small>{all.length - proposals} 条发言 · {proposals} 条提议</small>}
           {latest && latest !== replacement && <button className="rt-report" onClick={() => show(latest)}><Role who={latest.who} />{brief(latest.text)}<small>{date(latest.at)}</small><ChevronRight /></button>}
           <button className="rt-next" data-next onClick={() => go(-2)}><b>查看<span>下一步</span></b>
             <span><Role who={plan.first} /><small>{plan.action}</small></span><ArrowRight />
             <span><Role who={plan.next} /><small>{plan.after}</small></span><ChevronRight /></button>
+          {followup && summary && <p><b>{version.note?.trim() ? '本版改动' : '改动原因'}　</b>{summary}</p>}
+          {proposals > 0 && <small>{all.length - proposals} 条发言 · {proposals} 条提议</small>}
         </>}
         <div className="rt-links">
           {(recent || onAccept) && <><button data-proof onClick={() => openRun(recent, '同轮图证')}><Images />设计图与实拍</button>
@@ -334,33 +360,35 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           <time>{date(line.at).slice(0, 5)}<br />{date(line.at).slice(-5)}</time>
           <small>V{line.version} · {line.author} · {line.action}　<span className="rt-mobile">{date(line.at)}</span></small>
           <h2><button onClick={() => show(line)}>{titleFor(line)}</button></h2>
+          {supplement && continuity(line)}
           {traceButton(line)}
           {line !== first && <button className="rt-report" onClick={() => locateLine(first)}>
-            <span>关联 {date(first.at)} {event ? '原提议' : '原讨论'} · {row.title}</span><ChevronRight /></button>}
+            <span>关联 {date(first.at)} {event ? '原提议' : '原讨论'} · {supplement ? heading(row.key, row.title) : row.title}</span><ChevronRight /></button>}
           {line.fact?.change && <button className="rt-diff" onClick={() => showChange(row)}>查看计划变更<ChevronRight /></button>}
           <div className="rt-links"><Role who={line.who} />
             <button data-row={line.at} data-index={line.index} onClick={() => show(line)}>查看原文<ChevronRight /></button>
             {event && line === first && !!event.next.length &&
-              <button data-fork onClick={() => graph(row.key)}><GitFork />{event.next.length} 条后续事件</button>}
+              <button data-fork onClick={() => graph(row.key)}><GitFork />{branchSummary(row)}</button>}
           </div>
         </article>;
         return <article key={row.key} data-node={i}><i>{event ? <GitFork /> : <MessagesSquare />}</i>
           <time>{date(line.at).slice(0, 5)}<br />{date(line.at).slice(-5)}</time>
-          <small>{cross ? '原讨论始于 V' + line.raisedIn : 'V' + line.version + ' · ' + (supplement ? line.author : event ? '提议 · ' + event.start.goal : '原始讨论')}　<span className="rt-mobile">{date(line.at)}</span></small>
+          <small>{supplement ? <><Role who={line.who} /> 补充 · V{line.version}</> : cross ? '原讨论始于 V' + line.raisedIn : 'V' + line.version + ' · ' + (event ? '提议 · ' + event.start.goal : '原始讨论')}　<span className="rt-mobile">{date(line.at)}</span></small>
           <h2><button aria-expanded={open} onClick={() => change(i)}>{progress(line)}</button></h2>
+          {supplement && continuity(line)}
           {(supplement || cross || line === first) && traceButton(line)}
           {supplement && <button className="rt-report" onClick={() => show(first)}>
             <span>{first.who}原提议 · {date(first.at)} · {heading(row.key, row.title)}</span><ChevronRight /></button>}
           {revision && <button className="rt-diff" onClick={() => showChange(revision)}>
-            <span><b>{supplement ? date(revision.event!.start.at) + ' · ' : '后续'}{revision.event!.start.change!.type ?? '调整'}</b>　{revision.title}</span><ChevronRight /></button>}
+            <span><b>{supplement ? date(revision.event!.start.at) + ' · ' : '后续'}{revision.event!.start.change!.type ?? '调整'}</b>　{supplement && selectedFor(line) ? '查看变更' : revision.title}</span><ChevronRight /></button>}
           {!supplement && !cross && line.text !== row.title && <button className="rt-report" onClick={() => show(line)}>{brief(line.text)}<ChevronRight /></button>}
           {!supplement && !cross && line !== first && traceButton(line)}
           {cross && <button className="rt-report" onClick={() => show(source(row))}>查看原话 · {row.title}<ChevronRight /></button>}
           {event?.start.change && <button data-diff className="rt-diff" onClick={() => showChange(row)}>
-            <span>原来　{brief(event.start.change.before)}</span><ArrowRight /><b>现在　{brief(event.start.lead)}</b><ChevronRight /></button>}
+            <span>原方案　{brief(event.start.change.before)}</span><ArrowRight /><b>{event.start.change.type ?? '调整'}后　{brief(event.start.lead)}</b><ChevronRight /></button>}
           {!!event?.next.length && <button data-fork className="rt-fork" onClick={() => graph(row.key)}><GitFork />
-            <span>{originTime(row) && <><time>{originTime(row)}</time> 原提议的 </>}{event.next.length} 条后续事件</span></button>}
-          <div className="rt-links">{[...new Set(row.lines.map(item => item.who))].map(who => <Role key={who} who={who} />)}
+            <span>{originTime(row) && <><time>{originTime(row)}</time> 原提议的 </>}{branchSummary(row)}</span></button>}
+          <div className="rt-links">{!supplement && [...new Set(row.lines.map(item => item.who))].map(who => <Role key={who} who={who} />)}
             <button data-expand={i} aria-expanded={open} onClick={() => change(i)}>{open ? '收起 ' : ''}{event && row.lines.length > 1 && row.lines.slice(0, -1).every(item => item.action === '回复')
               ? '提议与回复 · ' + row.lines.length + ' 条' : row.lines.length + ' 条记录'}<ChevronDown /></button>
             {cross || supplement ? <button onClick={() => show(line)}>查看{supplement ? '补充' : line.action}原文<ChevronRight /></button>
@@ -379,7 +407,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
       {panel === '记录原文' && msg && <>
         <div className="rt-links"><Role who={msg.who} />{msg.author} · V{msg.version} · {date(msg.at)} · {msg.action}</div>
         {!crossVersion(msg) && !lateNote(msg) && progress(msg) !== msg.text && <h3>{progress(msg)}</h3>}
-        {lateNote(msg) && <small>{lateNote(msg)}</small>}
+        {lateNote(msg) && <><small>{lateNote(msg)}</small>{continuity(msg)}</>}
         {progress(msg) === msg.text ? <h3>{msg.text}</h3> : <div className="rt-text">{msg.text}</div>}
         {msg.raisedIn && msg.raisedIn !== msg.version && <p>V{msg.raisedIn} 原讨论 · {msg.title}</p>}
         {msg.traces?.map(link => <TraceDetail key={link.fact.id} link={link} entry={entry} open={onProofVersion && showProof} />)}
@@ -434,7 +462,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           {row.event!.start.change && <button className="rt-diff" onClick={() => showChange(row)}>
             <b>{row.event!.start.change.type ?? '调整'}原计划</b> {brief(row.event!.start.change.before)}<ChevronRight /></button>}
           <div className="rt-lanes" data-causal-branch={row === fork || undefined}><div><b>直接起因</b>{row.event!.start.parents.length ? row.event!.start.parents.map(relation) : <p>没有登记起因</p>}</div>
-            <div><b>后续事件</b>{row.event!.next.length ? [...row.event!.next].sort(byStart).map(relation) : <p>还没有后续</p>}</div></div>
+            <div><b>后续提议</b>{row.event!.next.length ? [...row.event!.next].sort(byStart).map(relation) : <p>还没有后续</p>}</div></div>
           {row.lines.length > 1 && <div><b>对原提议的后续发言</b>{row.lines.slice(0, -1).reverse().map(lineButton)}</div>}
         </section>)}
         {rows.filter(row => row.lines.length > 1 && !links.includes(row)).map(row => <section key={row.key}><h3>{progress(row.lines[0])}</h3>
@@ -448,7 +476,8 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           <ul>{goal.items.map(id => <li key={id}>{id}　{version.acceptance.find(item => item.id === id)?.rule}</li>)}</ul>
         </section>)}
         {!version.goals?.length && <p>此版没有单列目标。可查看交付资料中的原始说明。</p>}
-        {rows.filter(row => row.event?.start.version === version.version).map(row => lineButton(source(row)))}
+        {all.filter(line => line.version === version.version && (line.fact?.kind === '提议' ||
+          line.fact?.kind === '回复' && line.fact.itemIds?.length)).map(lineButton)}
         <p>计划调整不改变历史轮次的验收结论。</p></>}
     </Modal>}
   </div>;

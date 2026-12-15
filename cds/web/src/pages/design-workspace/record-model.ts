@@ -83,7 +83,7 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
   }
   if (!run || active?.id !== run.id) return plan(entry.upgrade?.status === 'active' ? '实施已开始，待验收' : '待开始验收',
     run ? '之前的结果保留在原轮次。' : entry.feedback?.some(row => row.stage === 'raised' || (!row.stage && row.status === 'open'))
-      ? '还没有验收运行。反馈中的待接手只表示该条讨论未被认领。' : '还没有验收运行。',
+      ? '还没有验收运行。反馈中的待接手只表示该条讨论未被认领。' : '本版尚未开始验收。',
     role, '核对部署并开始验收', '设计', '待取证后逐项核对');
   if (invalid || run.verdict === 'failed') return plan('上轮未通过，待重新验收',
     failed ? '同条件重拍与原图证不一致，无法据此判定实现有偏差。请核对设计图重拍和真实页面实拍各自的结果。' : invalid ? '图证来源、构建或数据集不一致。' : '本轮存在未通过的验收项。',

@@ -32,7 +32,7 @@
     "cds/reference/auth.md": "958f28c4f5eaa60e3b245984cd978110b4969f1baf54fd00ed59ef579fe189bd",
     "cds/reference/design-intake.md": "c44245231530b520b24ef619b6c832e0703bf3ea0fd0e785ff54cd101cc2cede",
     "cds/reference/design-loop.md": "6252999cf0ff53c857117fdf81543972fd65a2ce8d937d9f72fbf5447c93c4e1",
-    "cds/reference/design-record.md": "933911e7c01d5ea02f1ba640564ff6891c7cb5542e302d23f1db60c6e374aae3",
+    "cds/reference/design-record.md": "8a5f1d175b81d1643ba39c44878012634f6970ea8354dbdf95eec0c1e10c1209",
     "cds/reference/diagnose.md": "0b4d1c3957f560c095f3cbca5e43f277e3cc75f92b5573d6833e85a6ce248b78",
     "cds/reference/drop-in.md": "f4cde6d2f3705d3bea763ffc33f01dbafd48e04afdd52da4e29f3eccd98fcbb4",
     "cds/reference/instance-catalog.json": "ba7e9fe58f72fc6eddd2a016ee15ff4cf09d57b588e017d7e99be2f8272fbb92",
@@ -116,5 +116,5 @@
     "cds-release/references/configuration-contract.md": "f25c5b7650f5410780120a56472131dfecd9f3e754d136df4a1706caaf6b572e",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-15T17:38:04.210818+00:00"
+  "generatedAt": "2026-12-15T19:56:34.789744+00:00"
 }

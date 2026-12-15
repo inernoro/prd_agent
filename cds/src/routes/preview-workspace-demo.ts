@@ -36,7 +36,7 @@ export function navigationExample(): DesignEntry {
       change: { type: '替换', from: base.topic, before: original, reason: '首次使用的人找不到更多菜单里的入口。' } },
     { ...base, id: 'demo-late', kind: '回复', itemIds: ['A-02'], at: '2026-12-04T03:00:00.000Z',
       author: { id: 'demo-impl', kind: 'impl-agent', label: '导航实现（演示）' },
-      lead: '补充昨天的原计划。手机上也有人漏看更多菜单，改成直达后还要验证能否回到原项目。' },
+      lead: '手机直达后，返回时仍要选中原项目\n补充昨天的原计划。手机上也有人漏看更多菜单，改成直达后还要验证能否回到原项目。' },
   ];
   const index = facts.reduce<RecordIndex>(appendRecord, new Map());
   const entry: DesignEntry = { id: designId, projectId, comments: [], runs: [], versions: [version],
