@@ -31,7 +31,22 @@ export const signalKeys = [
 export type SignalKey = typeof signalKeys[number];
 export type OpsSignals = Partial<Record<SignalKey,number|null>>;
 export const minSignals: ReadonlySet<SignalKey> = new Set(['freeRam','diskFree']);
+/** One source sample, never combine the maxima of different samples into a diagnosis. */
+export interface ServiceLoad {
+  project: string;
+  branchId: string;
+  service: string;
+  cpuPercent: number;
+  memUsedMB: number;
+}
+export interface LoadContext {
+  at: number;
+  spanMs: number;
+  actions: Array<{ name: string; busyMs: number; active: number; completed: number; failed: number; aborted: number }>;
+  containers?: { at: number; cpu: ServiceLoad; memory: ServiceLoad };
+}
 export interface OpsPoint extends OpsSignals {
+  context?: LoadContext;
   at: number;
   load: number;
   cpu: number | null;

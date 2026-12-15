@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.0"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.1"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -411,7 +411,13 @@ def _request(method: str, path: str, body: Any = None, timeout: float = 15,
             _maybe_warn_version_drift(dict(resp.headers))
             return resp.status, parsed, dict(resp.headers)
     except urllib.error.HTTPError as e:
-        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            raw = e.read().decode("utf-8", errors="replace")
+        except (http.client.HTTPException, OSError):
+            if fatal_network_errors:
+                raise
+            # 401/403 的正文即使截断也要保留鉴权结果，避免被误判成断线。
+            return e.code, None, dict(e.headers or {})
         parsed = raw
         try:
             parsed = json.loads(raw)
@@ -421,7 +427,9 @@ def _request(method: str, path: str, body: Any = None, timeout: float = 15,
         return e.code, parsed, dict(e.headers or {})
     except urllib.error.URLError as e:
         if not fatal_network_errors:
-            return 0, {"error": "network_error", "message": str(e.reason)}, {}
+            transient = (isinstance(e.reason, (ConnectionError, TimeoutError))
+                         or isinstance(e.reason, socket.gaierror) and e.reason.errno == socket.EAI_AGAIN)
+            return 0, {"error": "network_error", "message": str(e.reason), "transient": transient}, {}
         die(f"网络错误: {e.reason} (host={url})", code=1)
     except (TimeoutError, socket.timeout):
         if not fatal_network_errors:
@@ -610,9 +618,17 @@ def _call(method: str, path: str, body: Any = None, timeout: float = 15,
     options = {"follow_redirects": False, "fatal_network_errors": False} if protected else {}
     status, parsed, _hdrs = _request(method, path, body=body, timeout=timeout, **options)
     if 200 <= status < 300:
+        # 禁止将成功响应的字段当作内部传输错误重试。
+        if protected and isinstance(parsed, dict) and "__error__" in parsed:
+            return None
         return parsed
     if quiet:
-        return {"__error__": True, "status": status, "body": parsed}
+        failure = {"__error__": True, "status": status, "body": parsed}
+        if protected:
+            delay = next((v for k, v in _hdrs.items() if k.lower() == "retry-after"), "")
+            if re.fullmatch(r"[0-9]{1,10}", delay):
+                failure["retryAfter"] = int(delay)
+        return failure
     code = 2 if 400 <= status < 500 else 3
     msg = parsed
     if isinstance(parsed, dict):
@@ -1585,12 +1601,23 @@ def _operator_problem(code: str, message: str, action: str, *, request_id: str |
     die(message, code=exit_code, extra={"approvalState": status, "data": data})
 
 
+class _ReceiptReadInterrupted(Exception):
+    """仅传内部诊断码和等待秒数，不携带原始响应或网络异常文本。"""
+
+    def __init__(self, code: str, retry_after: int = 0):
+        self.code = code
+        self.retry_after = retry_after
+
+
 def _operator_http(method: str, path: str, *, body: Any = None, timeout: float = 15,
-                   request_id: str | None = None) -> dict[str, Any]:
+                   request_id: str | None = None, waiting: bool = False) -> dict[str, Any]:
     """每次调用只发一个请求。尤其不能把带凭据的写申请重定向、重放或原样打印。"""
+    polling = waiting and method == "GET" and request_id and path == f"{_OPERATOR_BASE}/requests/{request_id}"
     try:
         payload = _call(method, path, body=body, timeout=timeout, quiet=True, protected=True)
-    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+    except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
+        if polling and isinstance(exc, (ConnectionError, TimeoutError, http.client.IncompleteRead)):
+            raise _ReceiptReadInterrupted("connection") from None
         payload = None
     if isinstance(payload, dict) and not payload.get("__error__"):
         return payload
@@ -1599,6 +1626,11 @@ def _operator_http(method: str, path: str, *, body: Any = None, timeout: float =
     if (path.startswith(_OPERATOR_BASE + "/request") and isinstance(error, dict)
             and isinstance(error.get("receipt"), dict) and error["receipt"].get("status") in ("not_accepted", "unknown")):
         return {"ok": False, "receipt": error["receipt"]}
+    if polling:
+        if http_status == 0 and isinstance(error, dict) and (error.get("transient") or error.get("error") == "timeout"):
+            raise _ReceiptReadInterrupted("connection")
+        if http_status in (502, 503, 504) and not (isinstance(error, dict) and ("receipt" in error or "request" in error)):
+            raise _ReceiptReadInterrupted(f"http_{http_status}", payload.get("retryAfter", 0))
     if http_status == 404 and path.startswith((_OPERATOR_BASE + "/capabilities", _OPERATOR_BASE + "/mine")):
         _operator_problem("unsupported", "当前站点未提供此查询。已有编号可用 operator status 核对，请勿重发。", "check_access", exit_code=2)
     if http_status in (400, 401, 403, 404, 413, 422, 429):
@@ -1700,27 +1732,52 @@ def _operator_timeout(args: argparse.Namespace) -> int | None:
     return timeout
 
 
-def _operator_status(rid: str, timeout: int | None, *, op: str | None = None, db: bool = False) -> None:
+def _operator_status(rid: str, timeout: int | None, *, op: str | None = None, db: bool = False,
+                     last_status: str | None = None) -> None:
     if not _REQUEST_ID.fullmatch(rid):
         _operator_problem("invalid_request", "请使用原请求编号。", "fix_request", exit_code=2)
     deadline = time.monotonic() + timeout if timeout else None
-    last_status = None
+    interrupted = consecutive = 0
+    last_error = None
+    data = None
     while True:
-        remaining = deadline - time.monotonic() if deadline else 15
-        payload = _operator_http("GET", f"{_OPERATOR_BASE}/requests/{rid}", request_id=rid,
-                                 timeout=max(0.01, min(15, remaining)))
-        data = _operator_receipt(payload, expected_id=rid, expected_op=op, db=db)
-        if deadline is None or data["status"] not in ("pending", "approved"):
-            _operator_finish(data, db=db)
-        if last_status != data["status"]:
-            print(f"[WAIT] 请求 {rid} {data['message']}正在等待，最多 {timeout} 秒。", file=sys.stderr, flush=True)
-            last_status = data["status"]
-        op = data["opId"]
+        remaining = deadline - time.monotonic() if deadline is not None else 15
+        if remaining <= 0:
+            break
+        try:
+            payload = _operator_http("GET", f"{_OPERATOR_BASE}/requests/{rid}", request_id=rid,
+                                     waiting=deadline is not None, timeout=min(15, remaining))
+        except _ReceiptReadInterrupted as exc:
+            interrupted += 1
+            consecutive += 1
+            last_error = exc.code
+            if consecutive == 1:
+                print(f"[WAIT] 请求 {rid} 暂时无法读取回执（{last_error}），仅继续查询原编号。", file=sys.stderr, flush=True)
+            # 主控重启后错开并发重连，网关要求等待更久时仍受原等待期限约束。
+            delay = max(exc.retry_after, (1, 2, 4, 5)[min(3, consecutive - 1)] + secrets.randbelow(251) / 1000)
+        else:
+            data = _operator_receipt(payload, expected_id=rid, expected_op=op, db=db)
+            consecutive = 0
+            if deadline is None or data["status"] not in ("pending", "approved"):
+                break
+            if last_status != data["status"]:
+                print(f"[WAIT] 请求 {rid} {data['message']}正在等待，最多 {timeout} 秒。", file=sys.stderr, flush=True)
+            op, last_status = data["opId"], data["status"]
+            delay = 2
         remaining = deadline - time.monotonic()
         if remaining > 0:
-            time.sleep(min(2, remaining))
-        if time.monotonic() >= deadline:
-            _operator_finish(data, db=db, timed_out=True)
+            time.sleep(min(delay, remaining))
+    if consecutive or data is None:
+        # 已知的 pending/approved 只证明此前已受理，不能推断当前结果。
+        resume = f"cdscli {'db' if db else 'operator'} wait {rid}"
+        data = {"id": rid, "opId": op, "status": "unknown", "code": "response_unknown", "timedOut": True,
+                "nextAction": "verify_result", "retryable": False,
+                "message": f"本次等待结束，未能确认最新结果。请在原站点用原凭据运行 {resume}，勿重复提交。"}
+        if last_status:
+            data["lastKnownStatus"] = last_status
+    if interrupted:
+        data.update(interruptedReads=interrupted, lastReadError=last_error)
+    _operator_finish(data, db=db, timed_out=deadline is not None and time.monotonic() >= deadline)
 
 
 def _operator_capabilities() -> list[dict[str, Any]]:
@@ -1799,7 +1856,7 @@ def cmd_operator(args: argparse.Namespace) -> None:
     data = _operator_receipt(payload, expected_op=args.op_id)
     if timeout and data["status"] in ("pending", "approved"):
         print(f"[WAIT] 原请求编号 {data['id']}，正在查询执行结果。", file=sys.stderr, flush=True)
-        _operator_status(data["id"], timeout, op=args.op_id)
+        _operator_status(data["id"], timeout, op=args.op_id, last_status=data["status"])
     _operator_finish(data)
 
 

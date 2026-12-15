@@ -49,6 +49,15 @@ describe('真实HTTP固定授权与期限', () => {
     return fetch(base + route, { method, headers: { 'Content-Type': 'application/json', 'x-fixture-role': role, ...headers }, body: JSON.stringify(body) });
   }
 
+  it('轻量健康查询和活动回执无需构造所有分支的保护明细',async()=>{
+    const full=scheduler.getSnapshot();
+    scheduler.getSnapshot=()=>{ throw new Error('full snapshot should not be called'); };
+    const health=await fetch(base+'/cds-system/perf-health').then(r=>r.json());
+    expect(health.scheduler).toMatchObject({wired:true,hotCount:full.hot.length,
+      enabled:full.enabled,maxHotBranches:full.config.maxHotBranches,idleTTLSeconds:full.config.idleTTLSeconds});
+    expect(await scheduler.readPreviewActivityStatus()).toEqual(full.previewActivity);
+  });
+
   it('读取实时内存额度，旧数量配置和保存空闲时长不影响动态容量', async () => {
     let usedMB = 24 * 1024;
     scheduler.setMemoryCapacityProvider(async () => ({ scope: 'host', totalMB: 100 * 1024, limitMB: 85 * 1024, usedMB }));
