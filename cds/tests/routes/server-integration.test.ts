@@ -426,6 +426,39 @@ describe('Server route ordering (regression)', () => {
     });
   }
 
+  it.each(['disabled', 'basic'])('运维回执始终跟随真实身份且 HTTP 日志不含操作输入输出 (%s)', async mode => {
+    const logs: HttpLogRecord[] = [];
+    vi.stubEnv('CDS_AUTH_MODE', mode);
+    vi.stubEnv('CDS_USERNAME', 'fixture-admin');
+    vi.stubEnv('CDS_PASSWORD', 'fixture-password');
+    vi.stubEnv('CDS_AI_ACCESS_KEY', 'fixture-operator-a');
+    vi.stubEnv('CDS_CACHE_BASE', path.join(tmpDir, 'cache'));
+    try {
+      server=await startServer(buildRealServerWithHttpLogs(logs, [], undefined, true));
+      const url='/api/cds-system/operator/';
+      const headers={'X-AI-Access-Key':'fixture-operator-a'};
+      const ops=await request(server,url+'capabilities',headers);
+      expect(ops.status).toBe(200);
+      expect(JSON.parse(ops.body).ops).toContainEqual(expect.objectContaining({id:'shell.run',requestable:true}));
+      const args={command:'echo private-argument-marker'};
+      const submit=await requestJson(server,'POST',url+'request',{opId:'shell.run',args},
+        {...headers,Authorization:'Bearer decoy-for-log'});
+      expect(submit.status).toBe(202);
+      const {receipt}=JSON.parse(submit.body);
+      expect(receipt.status).toBe('pending');
+      const mine=await request(server,url+'mine',headers);
+      expect(JSON.parse(mine.body).receipts).toContainEqual(expect.objectContaining({id:receipt.id}));
+      expect(mine.body).not.toContain('private-argument-marker');
+      const target=url+'requests/'+receipt.id;
+      expect((await request(server,target,headers)).status).toBe(200);
+      vi.stubEnv('CDS_AI_ACCESS_KEY','fixture-operator-b');
+      expect((await request(server,target,{'X-AI-Access-Key':'fixture-operator-b'})).status).toBe(403);
+      expect((await request(server,url+'mine')).status).toBe(401);
+      expect(logs.map(log=>log.path)).toContain(url+'request');
+      expect(JSON.stringify(logs)).not.toMatch(/private-argument-marker|decoy-for-log|fixture-operator-a/);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it.each([68, 512 * 1024])('preserves %i-byte screenshots across asynchronous basic authentication and HTTP logging', async (size) => {
     const logs: HttpLogRecord[] = [];
     vi.stubEnv('CDS_AUTH_MODE', 'basic');
