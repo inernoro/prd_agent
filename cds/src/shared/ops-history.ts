@@ -20,7 +20,18 @@ export interface OpsEvent {
   effective?: number;
   note?: string;
 }
-export interface OpsPoint {
+/** Supplementary counters have no synthetic zero before collection starts.
+ * Each window keeps the worst sampled value, except for available bytes (minimum).
+ * Rates are interval deltas, never lifetime counters. */
+export const signalKeys = [
+  'cpuPressure','ioPressure','memoryPressure','freeRam','swapUsed','diskUsed','diskFree',
+  'readRate','writeRate','rxRate','txRate','rss','heap','processCpu',
+  'requests','streams','requestRate','serverErrors','aborts',
+] as const;
+export type SignalKey = typeof signalKeys[number];
+export type OpsSignals = Partial<Record<SignalKey,number|null>>;
+export const minSignals: ReadonlySet<SignalKey> = new Set(['freeRam','diskFree']);
+export interface OpsPoint extends OpsSignals {
   at: number;
   load: number;
   cpu: number | null;

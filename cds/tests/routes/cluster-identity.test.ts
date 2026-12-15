@@ -87,6 +87,25 @@ describe('cluster identity through two real HTTP control planes', () => {
     await flushAllJsonStateStores(); vi.restoreAllMocks(); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it('recognizes only registered, top-level handoff documents and never a password submission', async () => {
+    const service = new ClusterIdentityService(primary.dir, primary.state, primary.sink);
+    const peer = new ClusterIdentityService(member.dir, member.state, member.sink);
+    const start = await request(member, '/login?redirect=%2Fproject-list');
+    const redirect = new URL(start.headers.get('location')!).searchParams.get('redirect')!;
+    const navigation = (path: string, query: Record<string, string>, referer: string, dest = 'document', method = 'GET') => {
+      const headers: Record<string, string> = { referer, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': dest, 'sec-fetch-site': 'cross-site' };
+      return { path, query, method, get: (key: string) => headers[key] } as unknown as express.Request;
+    };
+    const from = member.url + '/';
+    expect(service.isHandoffNavigation(navigation('/login', { redirect }, from))).toBe(true);
+    expect(service.isHandoffNavigation(navigation('/login', { redirect }, 'https://unrelated.example/'))).toBe(false);
+    expect(service.isHandoffNavigation(navigation('/login', { redirect }, from, 'iframe'))).toBe(false);
+    expect(service.isHandoffNavigation(navigation('/login', { redirect: redirect.replace('node=standby', 'node=unknown') }, from))).toBe(false);
+    expect(service.isHandoffNavigation(navigation('/api/auth/login', { redirect }, from, 'document', 'POST'))).toBe(false);
+    expect(peer.isHandoffNavigation(navigation('/api/cluster/identity/callback', { ticket: 'a'.repeat(64) }, ''))).toBe(true);
+    expect(peer.isHandoffNavigation(navigation('/api/cluster/identity/callback', { ticket: 'invalid' }, ''))).toBe(false);
+  });
+
   it('checks member cookies through the hosted origin guard with real server fetch headers', async () => {
     const service = new ClusterIdentityService(primary.dir, primary.state, primary.sink);
     const edge = express();
