@@ -778,6 +778,13 @@
       },
       "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
     },
+    "prd-api/src/PrdAgent.Infrastructure/Services/InfraAgentSessions/InfraAgentSessionService.Project.cs": {
+      "calls": {
+        "new:ProcessStartInfo:7f32383d46e787f70c9395ff": 1,
+        "static:Process.Start:5837e3d79eaf72047c9cdc4b": 1
+      },
+      "purpose": "仅限旧连接显式开启 UseGitHubCli 时，审批后通过固定的 gh api graphql 向 github.com 提交已审阅的文件。参数固定且禁用 Shell。项目专用连接无法使用该分支，模型调用仍由统一网关授权。"
+    },
     "prd-api/src/PrdAgent.Infrastructure/Services/InfraAgentSessions/InfraAgentSessionService.cs": {
       "calls": {
         "call:SendAsync:fb81492e0969d7d0e50988a6": 1
