@@ -249,6 +249,7 @@ describe('Branch Routes', () => {
     severity?: string;
     action: string;
     branchId?: string | null;
+    profileId?: string | null;
     requestId?: string | null;
     operationId?: string | null;
     operationKind?: string | null;
@@ -373,6 +374,7 @@ describe('Branch Routes', () => {
           severity: record.severity,
           action: record.action,
           branchId: record.branchId,
+          profileId: record.profileId,
           requestId: record.requestId,
           operationId: record.operationId,
           operationKind: record.operationKind,
@@ -5552,6 +5554,64 @@ describe('Branch Routes', () => {
       const retry = await waitForAcceptedRun(await deploy());
       expect(retry.id).not.toBe(runId);
       expect(retry.status).toBe('running');
+    });
+
+    it.each([
+      ['/deploy', false, 'bind', 'bind_pin_required'],
+      ['/deploy?force=1', true, 'bind', 'bind_pin_required'],
+      ['/deploy/api', false, 'volume', 'contract_required'],
+    ] as const)('存储预检 %s 在镜像核验前拒绝，无排队、无容器变更', async (endpoint, paused, kind, suffix) => {
+      const id = 'storage-invalid', target = registryFixture(id);
+      stateService.updateBuildProfile('api', { cacheMounts: [{
+        kind, hostPath: kind === 'bind' ? '/private/host/cache' : 'private-volume', containerPath: '/pnpm/store',
+      }] });
+      if (paused) stateService.updateProject('default', { paused: true });
+      const inspect = vi.spyOn(containerService, 'inspectDeploymentArtifacts');
+      const response = await request(server, 'POST', `/api/branches/${id}${endpoint}`, { commitSha: target },
+        { 'x-test-request-id': '1' });
+      const code = 'config.storage.' + suffix;
+      expect(response.status).toBe(409);
+      expect(response.body).toMatchObject({ code, retryable: false, operationStatus: 'rejected',
+        failure: { owner: 'config', serviceId: 'api', code, phase: 'storage-preflight', retryable: false } });
+      expect(inspect).not.toHaveBeenCalled();
+      expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
+      expect(deploymentRunService.list({ branchId: id })).toEqual([]);
+      expect(stateService.getBranch(id)?.services.api.containerName).toBe('old-api');
+      expect(stateService.getProject('default')?.paused === true).toBe(paused);
+      const events = operationEvents.filter(e => e.action === 'deployment-storage.preflight-rejected');
+      expect(events).toMatchObject([{ requestId: 'req-preflight-fixture', profileId: 'api', details: { code, retryable: false } }]);
+      expect(JSON.stringify([response.body, events])).not.toMatch(/private-volume|private\/host/);
+      expect(mock.commands.some(c => /docker (pull|rm|run|stop)/.test(c))).toBe(false);
+    });
+
+    it('存储预检拒绝整图中的非法源码角色，单独部署其他角色不受影响', async () => {
+      const id = 'storage-mixed', target = registryFixture(id);
+      stateService.addBuildProfile({ id: 'other', projectId: 'default', name: 'Other', dockerImage: 'node:20-slim',
+        workDir: '.', command: 'node server', containerPort: 3002, cacheMounts: [{hostPath: '/foreign', containerPath: '/data'}] });
+      const inspect = vi.spyOn(containerService, 'inspectDeploymentArtifacts');
+      const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: target });
+      expect(response.body).toMatchObject({ failure: { serviceId: 'other', code: 'config.storage.bind_pin_required' } });
+      expect(inspect).not.toHaveBeenCalled();
+      const single = await request(server, 'POST', `/api/branches/${id}/deploy/api?force=1`, { commitSha: target });
+      expect(single.status).toBe(200);
+      expect(inspect.mock.calls[0][0].map(p => p.id)).toEqual(['api']);
+    });
+
+    it.each([true, false])('远端存储预检拒绝只结清同目标等待记录，目标匹配=%s', async same => {
+      const { id, target } = remoteRegistryFixture();
+      const code = 'config.storage.contract_required';
+      const remote = vi.fn(async () => Response.json({ targetCommitSha: same ? target : 'f'.repeat(40),
+        code, retryable: false, accepted: false, failure: { code, serviceId: 'api', summary: 'private-value' } }, {status:409}));
+      vi.stubGlobal('fetch', remote);
+      const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: target });
+      await requestArtifactWaitRefresh(branchOperationCoordinator);
+      const run = deploymentRunService.get(String(response.headers['x-cds-deployment-run-id']))!;
+      expect(remote).toHaveBeenCalledOnce();
+      if (same) {
+        expect(run).toMatchObject({status:'failed', failure:{code, retryable:false, serviceId:'api', phase:'storage-preflight'}});
+        expect(branchOperationCoordinator.getArtifactWaiters()).toHaveLength(0);
+      } else expect(run.status).toBe('queued');
+      expect(JSON.stringify(run)).not.toContain('private-value');
     });
 
     it.each(['1', '0'])('暂停例外预检拒绝保留 SSE 错误并说明中断服务和已核验数，监控=%s', async monitor => {

@@ -8,15 +8,68 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { Router, type Request, type Response } from 'express';
 import type { StateService } from '../services/state.js';
-import type { IShellExecutor } from '../types.js';
+import type { AgentKeyAccess, IShellExecutor } from '../types.js';
 import type { ServerEventLogSink } from '../services/server-event-log-store.js';
 import { operatorOpRegistry, type OperatorOpContext } from '../services/operator-console.js';
 import { resolveActorFromRequest } from '../services/actor-resolver.js';
-import { operatorApprovalService } from '../services/operator-approval.js';
-import { isHumanSystemOwner } from '../services/human-auth.js';
+import { operatorApprovalService, OperatorQueueFull } from '../services/operator-approval.js';
+import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
+import { trustedClusterIdentity } from '../services/cluster-identity-context.js';
+import { messages, noRequestReceipt, operatorReceipt, unreadableReceipt } from '../services/operator-receipt.js';
 import { assertProjectAccess } from './projects.js';
 
-import { LEGACY_SESSION_COOKIE, readBrowserCookie, sessionCookieName } from '../services/browser-session-cookies.js';
+type OperatorCaller = Request & {
+  cdsSession?: { id?: string };
+  cdsUser?: { id?: string };
+  _aiSession?: { id: string; token?: string };
+  cdsProjectKey?: { projectId: string; keyId: string };
+  cdsAccess?: { access: AgentKeyAccess; keyId: string };
+  cdsLegacyMachineAuth?: true;
+};
+
+// Bind to the identity authenticated by server.ts. Never reselect a different
+// header, an unverified cookie or a shared IP for receipt access or auto-approval.
+function callerKeyFor(req: OperatorCaller): string | null {
+  const cluster = trustedClusterIdentity(req);
+  let raw: string | undefined;
+  if (cluster) {
+    // Peer sessions intentionally transport no token. Namespace trusted IDs,
+    // and do not group distinct static credentials under the shared "static" ID.
+    const actor = cluster.user?.id ? ['account', cluster.user.id]
+      : cluster.projectKey ? ['project', cluster.projectKey.projectId, cluster.projectKey.keyId]
+      : cluster.access ? ['global', cluster.access.keyId]
+      : cluster.aiSession?.id && !['static', 'legacy-machine'].includes(cluster.aiSession.id)
+        ? ['session', cluster.aiSession.id] : null;
+    if (actor) raw = JSON.stringify([cluster.clusterId, cluster.authorityNodeId, ...actor]);
+  } else if (isAuthenticatedHuman(req)) {
+    raw = req.cdsSession?.id || (req.cdsUser?.id && JSON.stringify(['account', req.cdsUser.id]));
+  } else if (req.cdsLegacyMachineAuth) {
+    raw = req.get('x-cds-token');
+  } else if (req._aiSession?.token) {
+    raw = req._aiSession.token;
+  } else if (req.cdsProjectKey?.keyId) {
+    raw = JSON.stringify(['project', req.cdsProjectKey.projectId, req.cdsProjectKey.keyId]);
+  } else if (req.cdsAccess?.keyId) {
+    raw = JSON.stringify(['global', req.cdsAccess.keyId]);
+  }
+  return raw ? crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16) : null;
+}
+
+function isDatabaseOp(opId: string) {
+  return opId === 'database.sql' || opId === 'database.mongo';
+}
+
+function agentCapabilities(req: OperatorCaller) {
+  const access = req.cdsAccess?.access;
+  const createOnly = access?.canCreateProjects && Array.isArray(access.projects) && !access.projects.length;
+  return operatorOpRegistry.list().map(({ id, name, danger }) => {
+    const requiresProjectKey = isDatabaseOp(id);
+    const requiredArgs = requiresProjectKey ? ['projectId', 'branchId', 'resourceId', id === 'database.sql' ? 'sql' : 'write']
+      : id === 'shell.run' ? ['command'] : [];
+    return { id, name: name.split(/[（(]/, 1)[0].trim(), danger, requiredArgs, optionalArgs: [], requiresProjectKey,
+      requestable: !createOnly && (!requiresProjectKey || !!req.cdsProjectKey || isHumanSystemOwner(req)) };
+  });
+}
 
 export function createOperatorConsoleRouter(deps: {
   stateService: StateService;
@@ -35,6 +88,12 @@ export function createOperatorConsoleRouter(deps: {
   });
 
   const router = Router();
+
+  router.use('/cds-system/operator', (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.locals.cdsSuppressRequestBodyLog = true;
+    next();
+  });
 
   // ── 人类鉴权门 ────────────────────────────────────────────────────
   // Cursor Bugbot(PR #684, High)+ Codex(P1×2):operator console 能执行 root
@@ -55,18 +114,25 @@ export function createOperatorConsoleRouter(deps: {
     });
   };
 
-  // 把 caller 标识哈希成 session key。Codex review(PR #684, P1):session 审批
-  // 必须绑定到"实际鉴权身份",否则同一 host/NAT 下另一个 AI/project key 会蹭到
-  // 7 天 session 自动跑同一 root 命令。因此优先用真实凭据(含 Authorization Bearer
-  // 与 ai-access-key 别名 + GitHub 会话 id),IP 仅作最末兜底。
-  const callerKeyFor = (req: Request): string => {
-    const bearer = String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '').trim();
-    const aiKey = String(req.headers['x-ai-access-key'] || req.headers['ai-access-key'] || '').trim();
-    const sessionId = (req as { cdsSession?: { id?: string } }).cdsSession?.id || '';
-    const cookieToken = readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, deps.hostSessionCookies));
-    const raw = sessionId || bearer || aiKey || cookieToken || String(req.socket?.remoteAddress || 'anon');
-    return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+  const requireCaller = (req: Request, res: Response, next: () => void) => {
+    const callerKey = callerKeyFor(req);
+    if (!callerKey) {
+      res.status(401).json({ ok: false, error: 'unauthorized', receipt: noRequestReceipt('unauthorized') });
+      return;
+    }
+    res.locals.operatorCallerKey = callerKey;
+    next();
   };
+
+  router.get('/cds-system/operator/capabilities', requireCaller, (req, res) => {
+    res.json({ ok: true, ops: agentCapabilities(req) });
+  });
+
+  router.get('/cds-system/operator/mine', requireCaller, (req, res) => {
+    const limit = Number(req.query.limit);
+    const count = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
+    res.json({ ok: true, receipts: operatorApprovalService.listReceipts(res.locals.operatorCallerKey, count) });
+  });
 
   router.get('/cds-system/operator/ops', requireHuman, (_req, res) => {
     res.json({
@@ -76,46 +142,59 @@ export function createOperatorConsoleRouter(deps: {
   });
 
   // ── 弹窗审批流(AI 发起) ────────────────────────────────────────
-  router.post('/cds-system/operator/request', async (req, res) => {
+  router.post('/cds-system/operator/request', requireCaller, async (req, res) => {
     const { opId, args } = (req.body ?? {}) as { opId?: string; args?: Record<string, unknown> };
-    if (!opId || typeof opId !== 'string') {
-      res.status(400).json({ ok: false, error: 'opId 必填' });
-      return;
+    const invalid = (error: string) => {
+      res.status(400).json({ ok: false, error, receipt: noRequestReceipt('invalid_request', opId) });
+    };
+    if (!opId || typeof opId !== 'string') return invalid('opId 必填');
+    if (args !== undefined && (!args || Array.isArray(args) || typeof args !== 'object')) return invalid('args 必须为 JSON object。');
+    if (opId === 'shell.run' && (typeof args?.command !== 'string' || !args.command.trim())) {
+      return invalid('args.command 不能为空');
     }
-    if (opId === 'database.sql' || opId === 'database.mongo') {
-      const branch = deps.stateService.getBranch(String(args?.branchId || ''));
-      if (!branch || !args?.projectId || branch.projectId !== args.projectId || !args?.resourceId || (opId === 'database.sql' ? !args?.sql : !args?.write)) {
-        res.status(400).json({ error: '必须提供匹配的项目、分支、数据库资源与具体 SQL 或 MongoDB 写入。' });
+    if (isDatabaseOp(opId)) {
+      const caller: OperatorCaller = req;
+      if (!isHumanSystemOwner(req) && !caller.cdsProjectKey) {
+        const error = 'database_project_key_required';
+        res.status(403).json({ ok: false, error, message: messages[error], receipt: noRequestReceipt(error, opId) });
         return;
       }
+      if (typeof args?.projectId !== 'string' || !args.projectId || typeof args.branchId !== 'string' ||
+          typeof args.resourceId !== 'string' || !args.resourceId) return invalid('必须提供匹配的项目、分支和数据库资源。');
+      const mismatch = assertProjectAccess(caller, args.projectId);
+      if (mismatch) {
+        res.status(mismatch.status).json({ ok: false, ...mismatch.body, receipt: noRequestReceipt('project_mismatch', opId) });
+        return;
+      }
+      const branch = deps.stateService.getBranch(args.branchId);
+      if (!branch || branch.projectId !== args.projectId) return invalid('必须提供匹配的项目、分支和数据库资源。');
       if (opId === 'database.mongo' && (!args.write || typeof args.write !== 'object' || Array.isArray(args.write) || JSON.stringify(args.write).length > 100_000)) {
-        res.status(400).json({ error: 'MongoDB write 必须为 JSON object 且不能超过 100KB。' });
-        return;
+        return invalid('MongoDB write 必须为 JSON object 且不能超过 100KB。');
       }
-      if (opId === 'database.sql' && (typeof args.sql !== 'string' || args.sql.length > 100_000)) {
-        res.status(400).json({ error: 'SQL 必须为文本且不能超过 100KB。' });
-        return;
+      if (opId === 'database.sql' && (typeof args.sql !== 'string' || !args.sql.trim() || args.sql.length > 100_000)) {
+        return invalid('SQL 必须为非空文本且不能超过 100KB。');
       }
-      if (!isHumanSystemOwner(req) && !(req as Request & { cdsProjectKey?: unknown }).cdsProjectKey) {
-        res.status(403).json({ error: 'database_project_key_required', message: '数据库请求需要目标项目的 Agent Key；全局密钥不能申请数据库写入。' });
-        return;
-      }
-      const mismatch = assertProjectAccess(req as any, branch.projectId || 'default');
-      if (mismatch) { res.status(mismatch.status).json(mismatch.body); return; }
     }
     const actor =
       (req as { cdsUser?: { githubLogin?: string; login?: string; username?: string } }).cdsUser?.githubLogin ||
       (req as { cdsUser?: { githubLogin?: string; login?: string; username?: string } }).cdsUser?.login ||
       (req as { cdsUser?: { username?: string } }).cdsUser?.username ||
-      resolveActorFromRequest(req) ||
       'ai';
     const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
       req.socket?.remoteAddress;
-    const callerKey = callerKeyFor(req);
-    const pending = await operatorApprovalService.submitRequest({ opId, args, actor, ip, callerKey });
+    const callerKey = res.locals.operatorCallerKey;
+    let pending;
+    try {
+      pending = await operatorApprovalService.submitRequest({ opId, args, actor, ip, callerKey });
+    } catch (error) {
+      if (!(error instanceof OperatorQueueFull)) throw error;
+      res.status(429).json({ ok: false, error: 'operator_queue_full', message: messages.operator_queue_full,
+        receipt: noRequestReceipt('operator_queue_full', opId) });
+      return;
+    }
     res.status(pending.status === 'pending' ? 202 : 200).json({
-      ok: pending.status !== 'rejected',
-      request: pending,
+      ok: ['pending', 'approved', 'completed'].includes(pending.status),
+      request: pending, receipt: operatorReceipt(pending),
     });
   });
 
@@ -132,7 +211,7 @@ export function createOperatorConsoleRouter(deps: {
       res.status(404).json({ ok: false, error: 'request not found 或已审批' });
       return;
     }
-    res.json({ ok: true, request: updated });
+    res.json({ ok: true, request: updated, receipt: operatorReceipt(updated) });
   });
 
   router.post('/cds-system/operator/requests/:id/reject', requireHuman, (req, res) => {
@@ -147,7 +226,7 @@ export function createOperatorConsoleRouter(deps: {
       res.status(404).json({ ok: false, error: 'request not found 或已审批' });
       return;
     }
-    res.json({ ok: true, request: updated });
+    res.json({ ok: true, request: updated, receipt: operatorReceipt(updated) });
   });
 
   // Cursor Bugbot(PR #684, Medium):该端点返回 PendingRequest,内含 result.details
@@ -156,17 +235,28 @@ export function createOperatorConsoleRouter(deps: {
   // 系统级敏感数据。改为「人类管理员 OR 本请求发起方」:AI 发起方仍能轮询自己请求
   // 的状态(callerKey 匹配),但读不到别人的;人类管理员可读全部。
   router.get('/cds-system/operator/requests/:id', (req, res) => {
-    const r = operatorApprovalService.get(req.params.id);
-    if (!r) { res.status(404).json({ ok: false, error: 'not found' }); return; }
-    const owns = r.callerKey && r.callerKey === callerKeyFor(req);
-    if (!isHumanSystemOwner(req) && !owns) {
-      res.status(403).json({ ok: false, error: 'forbidden', message: '只能查看自己发起的运维请求,或以人类管理员身份查看全部。' });
+    const owner = isHumanSystemOwner(req);
+    const callerKey = callerKeyFor(req);
+    if (!callerKey && !owner) {
+      res.status(401).json({ ok: false, error: 'unauthorized', receipt: unreadableReceipt('unauthorized') });
       return;
     }
-    res.json({ ok: true, request: r });
+    const r = operatorApprovalService.get(req.params.id);
+    if (!r) { res.status(404).json({ ok: false, error: 'not found', receipt: unreadableReceipt('request_not_found') }); return; }
+    const owns = r.callerKey && r.callerKey === callerKey;
+    if (!owner && !owns) {
+      res.status(403).json({ ok: false, error: 'forbidden', message: messages.forbidden, receipt: unreadableReceipt('forbidden') });
+      return;
+    }
+    res.json({ ok: true, request: r, receipt: operatorReceipt(r) });
   });
 
-  router.get('/cds-system/operator/requests', requireHuman, (_req, res) => {
+  router.get('/cds-system/operator/requests', requireHuman, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (req.query.view === 'inbox') {
+      res.json({ ok: true, pending: operatorApprovalService.listPending(), alerts: operatorApprovalService.listAlerts() });
+      return;
+    }
     res.json({
       ok: true,
       pending: operatorApprovalService.listPending(),
@@ -231,6 +321,7 @@ export function createOperatorConsoleRouter(deps: {
       send('log', { level, message, ts: new Date().toISOString() });
     };
 
+    const database = isDatabaseOp(op.id);
     const startedAt = Date.now();
     deps.serverEventLogStore?.record({
       category: 'system',
@@ -238,7 +329,7 @@ export function createOperatorConsoleRouter(deps: {
       source: 'operator-console',
       action: 'operator.op.started',
       message: `operator op started: ${op.id} by ${actor}`,
-      details: { opId: op.id, danger: op.danger, actor, args },
+      details: { opId: op.id, danger: op.danger, actor, ...(!database && { args }) },
     });
     send('started', { opId: op.id, name: op.name, danger: op.danger, actor, startedAt: new Date(startedAt).toISOString() });
 
@@ -277,7 +368,8 @@ export function createOperatorConsoleRouter(deps: {
         if (typeof s !== 'string') return s;
         return s.length <= limit ? s : `${s.slice(0, limit)}\n... [truncated ${s.length - limit} chars]`;
       };
-      const safeDetails = result.details
+      const summary = database ? messages.completed : result.summary;
+      const safeDetails = !database && result.details
         ? Object.fromEntries(
             Object.entries(result.details).map(([k, v]) => [k, truncate(v)]),
           )
@@ -287,11 +379,11 @@ export function createOperatorConsoleRouter(deps: {
         severity: 'info',
         source: 'operator-console',
         action: 'operator.op.completed',
-        message: `operator op completed: ${op.id} (${durationMs}ms) — ${result.summary}`,
-        details: { opId: op.id, durationMs, summary: result.summary, actor, ...(safeDetails ? { output: safeDetails } : {}) },
+        message: `operator op completed: ${op.id} (${durationMs}ms) — ${summary}`,
+        details: { opId: op.id, durationMs, summary, actor, ...(safeDetails ? { output: safeDetails } : {}) },
       });
     } catch (err) {
-      const message = (err as Error).message || String(err);
+      const message = database ? messages.execution_failed : (err as Error).message || String(err);
       log('error', message);
       send('failed', { opId: op.id, error: message });
       deps.serverEventLogStore?.record({

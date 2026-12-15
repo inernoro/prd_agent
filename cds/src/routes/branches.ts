@@ -1,9 +1,10 @@
+import { startupTimingSnapshot } from '../services/startup-timing.js';
 import {assertConfigOnlyInfraStorage,planFreshCatalogInfra,assertFreshLegacyVolumesAbsent,type FreshInfraPlan} from '../services/fresh-catalog-storage-plan.js';
 import {ProfileStorageProvisionService,profileStorageBranchIdentity} from '../services/profile-storage-provision.js';
 import { StorageProvisionService,storageProvisionDigest } from '../services/storage-provision.js';
 import {infraStoragePlan,stableStorageVolumeName} from '../services/deployment-storage-plan.js';
 import { UnsafeDeploymentStorageError } from '../services/deployment-storage-plan.js';
-import { assertProfileStorageBoundary } from '../services/deployment-storage-boundary.js';
+import { assertProfileStorageBoundary, profileStoragePreflightFailure } from '../services/deployment-storage-boundary.js';
 import { DOCKER_LOG_LIMIT_FLAGS } from '../services/docker-log-policy.js';
 import { normalizeRestrictedIpv4Allowlist } from '../services/restricted-ipv4-allowlist.js';
 import { createPreviewAddressRouter } from './preview-address.js';
@@ -30,6 +31,7 @@ import { resolveProjectScope } from '../services/project-scope.js';
 import { resolvePreviewDispatch, type PreviewProjectFacts } from '../services/preview-dispatch.js';
 import https from 'node:https';
 import { isIP } from 'node:net';
+import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -99,6 +101,9 @@ import { SqlConsoleExecutionError, type SqlConsoleResult } from '../services/sql
 import { executeSqlConsole, type SqlConsoleOptions } from '../services/sql-console-executor.js';
 import { RESOURCE_TCP_PROXY_SCRIPT, resourceTcpAccessConfig } from '../services/resource-tcp-access.js';
 import { databaseApprovalBinding } from '../services/database-approval-binding.js';
+import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
+import { DatabaseApprovalError } from '../services/operator-receipt.js';
+import { createSqlServerDatabase, resolveSqlServerCreation } from '../services/sqlserver-database-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
 import {
@@ -124,7 +129,7 @@ import { recordMainThreadSection, timeMainThreadSection } from '../services/main
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
-import { branchVersionFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
+import { branchVersionFacts, confirmedRunningRevisionSha, matchesServingDeployment } from '../services/running-version.js';
 import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
 import { canHumanAccessProject, isScopedHuman, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
@@ -212,7 +217,7 @@ import { DeploymentRunService, type BeginDeploymentRunInput } from '../services/
 import { DEPLOYMENT_RUN_TERMINAL_STATUSES } from '../services/deployment-run.js';
 import type { DeploymentVersionService } from '../services/deployment-version.js';
 import type { ManagedProjectPlan, ManagedProjectService } from '../services/managed-project.js';
-import { classifyDeploymentFailure } from '../services/deployment-failure-classifier.js';
+import { classifyDeploymentFailure, storageDeclarationFailureByCode, storageDeclarationReason } from '../services/deployment-failure-classifier.js';
 import type { DeploymentFailure, DeploymentRun, DeploymentRunStatus, DeploymentRunTrigger } from '../types.js';
 import {
   buildSecureMongoDockerInvocation,
@@ -895,6 +900,7 @@ async function computeSelfStatusPayload(
     remoteAheadSubjects,
     lastSelfUpdate,
     selfUpdateHistory: history,
+    processStartup: startupTimingSnapshot(),
     activeSelfUpdate,
     webBuildSha,
     webBuildError,
@@ -3237,12 +3243,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
     } finally { if (!retained) release(); }
   }
 
+  class StoragePreflightDenied extends Error {
+    constructor(readonly failure: DeploymentFailure) { super(failure.code); }
+  }
+
   async function inspectArtifactInput(entry: BranchEntry, input: DeploymentInputSnapshot, profileId: string | null | undefined,
     assertCurrent: () => void, explicitTarget?: string, measurement?: ArtifactVerificationAttempt,
     attempt: { fresh?: boolean; roundPulls?: Map<string, string>; registryRunId?: string; replayVersionId?: string } = {}): Promise<ArtifactAdmission> {
     const { fresh, roundPulls, registryRunId, replayVersionId } = attempt;
     const profiles = input.profiles.filter(profile => !profileId || profile.id === profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(input, entry)));
+    // Covers persisted waiters accepted by older versions as well as one-shot requests.
+    const storageFailure = profileStoragePreflightFailure(profiles, entry.worktreePath);
+    if (storageFailure) throw new StoragePreflightDenied(storageFailure);
     const target = input.artifactAdmission!.targetCommitSha;
     const projectId = entry.projectId || 'default', branchName = entry.branch;
     const repoRoot = stateService.getProjectRepoRoot(entry.projectId, config.repoRoot);
@@ -3279,7 +3292,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       signal: AbortSignal.timeout(context.remainingMs()),
     });
     context.remainingMs();
-    if (!response.ok) return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
+    if (!response.ok && response.status !== 409) return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
       reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
     const reader = response.body?.getReader();
     const chunks: Buffer[] = []; let bytes = 0;
@@ -3292,7 +3305,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
         chunks.push(Buffer.from(value));
       }
     } finally { await reader.cancel().catch(() => {}); }
-    const responseBody = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as (ArtifactAdmission & {
+    const payload = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'));
+    if (response.status === 409) {
+      // Never relay arbitrary executor text or mistake transient errors for a permanent rejection.
+      const serviceId = payload?.failure?.serviceId;
+      const failure = payload?.targetCommitSha === target && payload?.retryable === false && payload?.accepted === false
+        && typeof payload?.code === 'string' && payload?.failure?.code === payload.code && typeof serviceId === 'string'
+        && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(serviceId) && profiles.some(p => p.id === serviceId)
+        ? storageDeclarationFailureByCode(payload.code, 'storage-preflight', serviceId) : undefined;
+      if (failure) throw new StoragePreflightDenied(failure);
+      return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
+        reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
+    }
+    const responseBody = payload as (ArtifactAdmission & {
       probe?: unknown; registryDenialConfirmed?: unknown;
     }) | null;
     context.remainingMs();
@@ -3340,13 +3365,17 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const measurement = monitoredRun && new ArtifactVerificationAttempt(Boolean(input.artifactAdmission?.checkedAt));
         let result: ArtifactAdmission | undefined;
         try {
-          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement, { fresh, roundPulls, registryRunId: candidate?.id })
-            .catch((): ArtifactAdmission => {
-              assertCurrent();
-              return { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
-            });
+          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement,
+            { fresh, roundPulls, registryRunId: candidate?.id });
+        } catch (error) {
+          assertCurrent();
+          if (error instanceof StoragePreflightDenied) {
+            await finishWait(error.failure);
+            return input.artifactAdmission!;
+          }
+          result = { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
         } finally {
-          if (monitoredRun && measurement) {
+          if (monitoredRun && measurement && result) {
             const log = measurement.record(serverEventLogStore, monitoredRun, pending.request, result);
             if (result && deploymentRunService?.get(monitoredRun.id)?.status === 'queued') {
               try {
@@ -3431,10 +3460,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
         return result;
 
         async function finishWait(failure: Pick<DeploymentFailure, 'code' | 'owner' | 'summary' | 'suggestedAction'>
-          & { evidenceRefs?: string[] }): Promise<void> {
+          & Partial<Pick<DeploymentFailure, 'evidenceRefs' | 'retryable' | 'phase' | 'serviceId'>>): Promise<void> {
           assertCurrent();
-          if (!run || run.status !== 'queued') return;
-          deploymentRunService!.fail(run.id, { evidenceRefs: [], ...failure, retryable: true, phase: 'artifact-wait-ended' });
+          const run = deploymentRunService?.getForOperation(pending.operationId, pending.generation);
+          if (!run || run.status !== 'queued' || run.commitSha?.toLowerCase() !== input.artifactAdmission?.targetCommitSha) return;
+          deploymentRunService!.fail(run.id, { evidenceRefs: [], retryable: true, phase: 'artifact-wait-ended', ...failure });
           branchOperationCoordinator!.finishArtifactWait(pending, failure.code);
           await stateService.flushDeploymentRun(run.id);
           branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: run.branchId, projectId: run.projectId, patch: {}, ts: nowIso() } });
@@ -3512,10 +3542,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const artifactProfiles = deploymentInput?.profiles.filter(profile => !input.profileId || profile.id === input.profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(deploymentInput!, entry))) || [];
     const requiredArtifacts = artifactProfiles.filter(profile => profile.prebuiltImage && !profile.localArtifact && !profile.managedBuild);
-    let denied: DeploymentFailure | undefined;
+    // Reject before creating a waiter or pulling any image, including mixed source/image graphs.
+    // Replays with a ready admission retain their existing operation and terminal-run handling.
+    let denied = requiredArtifacts.length && !deploymentInput?.artifactAdmission
+      ? profileStoragePreflightFailure(artifactProfiles, entry.worktreePath) : undefined;
     let preflight: ArtifactVerificationAttempt | undefined;
     let preflightStartedAt: number | undefined;
-    if (deploymentInput && requiredArtifacts.length && !deploymentInput.artifactAdmission) {
+    if (!denied && deploymentInput && requiredArtifacts.length && !deploymentInput.artifactAdmission) {
       const target = deploymentInput.targetCommitSha || (input.commitPinned ? input.commitSha : deploymentInput.ciTargetSha || entry.githubCommitSha) || '';
       deploymentInput.artifactAdmission = { state: 'waiting', targetCommitSha: target, checkedAt: '', reason: 'verification-unavailable', artifacts: [] };
       if (/^[0-9a-f]{40}$/i.test(target)) {
@@ -3540,8 +3573,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
           preflight?.finish();
           deploymentInput.artifactAdmission = result;
           if (result.state === 'waiting' && result.reason === 'access-denied') denied = registryAccessFailure(preflight);
-        } catch {
-          deploymentInput.artifactAdmission = { ...deploymentInput.artifactAdmission, state: 'waiting', reason: 'verification-unavailable', artifacts: [] };
+        } catch (error) {
+          if (error instanceof StoragePreflightDenied) denied = error.failure;
+          else deploymentInput.artifactAdmission = { ...deploymentInput.artifactAdmission, state: 'waiting', reason: 'verification-unavailable', artifacts: [] };
         } finally { preparation?.release(); }
       }
     }
@@ -3559,8 +3593,21 @@ export function createBranchRouter(deps: RouterDeps): Router {
         return { started: false, lease: null, run: undefined };
       }
       if (denied) {
+        const storage = denied.phase === 'storage-preflight';
+        const message = `${denied.serviceId ? '服务 ' + denied.serviceId + ' ' : ''}${denied.summary}${storage ? '' : '。'}${denied.suggestedAction}`;
+        if (storage) {
+          try {
+            const requestId = (req as Request & { cdsRequestId?: string }).cdsRequestId;
+            serverEventLogStore?.record({ category: 'system', severity: 'warn', source: 'deployment-storage',
+              action: 'deployment-storage.preflight-rejected', status: 'rejected', message,
+              requestId: typeof requestId === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(requestId) ? requestId : undefined,
+              projectId: entry.projectId || 'default', branchId: entry.id, profileId: denied.serviceId,
+              commitSha: typeof runInput.commitSha === 'string' && /^[a-f0-9]{40}$/.test(runInput.commitSha) ? runInput.commitSha : undefined,
+              details: { code: denied.code, phase: denied.phase, retryable: false } });
+          } catch { /* A diagnostic write cannot change admission. */ }
+        }
         res.status(409).json({ ok: false, operationStatus: 'rejected', error: denied.code,
-          message: `${denied.summary}。${denied.suggestedAction}`, failure: denied });
+          ...(storage && { code: denied.code, reason: storageDeclarationReason(denied.code), retryable: false }), message, failure: denied });
         return { started: false, lease: null, run: undefined };
       }
       // 协调先行：重复和拒绝请求不创建占位记录，也不触发全量状态落盘。
@@ -4916,6 +4963,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
    */
   function branchForView<T extends BranchEntry>(branch: T): T {
     const run = branch.lastDeploymentRunId ? deploymentRunService?.get(branch.lastDeploymentRunId) : undefined;
+    const version = branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined;
     const failure = run?.failure;
     const target = branch.pinnedCommit || branch.githubCommitSha || branch.ciTargetSha;
     const lastDeploymentCiFailure = run?.status === 'failed' && run.branchId === branch.id
@@ -4933,12 +4981,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       previewDeployment = {
         id: run.id, commitSha: run.commitSha, status: run.status,
+        servingVersionVerified: matchesServingDeployment(branch, run, version),
         phases: Array.from(phases, ([status, at]) => ({ status, at })),
         failure: failure ? { code: failure.code, owner: failure.owner, retryable: failure.retryable, suggestedAction: failure.suggestedAction } : null,
       };
     }
     return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure, previewDeployment,
-      ...branchVersionFacts(branch, branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined) });
+      ...branchVersionFacts(branch, version) });
   }
 
   function isSqlInitInfra(service: InfraService): boolean {
@@ -7404,7 +7453,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ready: false,
         writeSupported: false,
         customPanels: ['schema', 'ddl', 'backup'],
-        note: 'SQL Server for Linux 已进入工作台协议，执行器需要 sqlcmd/mssql-tools 后接入。',
+        note: '此工作台暂不支持 T-SQL。托管实例可由项目 Agent 单独申请建库，系统所有者批准后执行一次。',
       };
     }
     if (runtimeKey === 'mongodb') {
@@ -10551,15 +10600,49 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   // Resolve before approval and again immediately before execution. Resource IDs,
   // names and ports can be reused; the running Docker ID and credentials cannot.
-  async function resolveDatabaseApproval(args: Record<string, unknown> | undefined, mongo: boolean) {
+  async function resolveDatabaseApproval(args: Record<string, unknown> | undefined, mongo: boolean, executing = false) {
     if (isPreviewInstance()) throw new Error('预览实例不能执行数据库审批操作。');
+    const approvedSqlServer = executing && (args?.databaseTarget as { runtime?: unknown } | undefined)?.runtime === 'sqlserver';
     const branch = stateService.getBranch(String(args?.branchId || ''));
-    if (!branch || !args?.projectId || branch.projectId !== args.projectId) throw new Error('项目与分支不匹配，未执行数据库操作。');
-    const resource = (await getBranchResourceSnapshot(branch)).find((item) => item.id === args?.resourceId);
-    if (!resource || resource.source !== 'infra' || resource.kind !== 'database') throw new Error('数据库资源不存在，未执行操作。');
+    if (!branch || !args?.projectId || branch.projectId !== args.projectId) {
+      if (approvedSqlServer) throw new DatabaseApprovalError('sqlserver_target_changed');
+      throw new Error('项目与分支不匹配，未执行数据库操作。');
+    }
+    const resource = (await getBranchResourceSnapshot(branch)).find((item) => item.id === args.resourceId);
+    if (!resource || resource.source !== 'infra') {
+      if (approvedSqlServer) throw new DatabaseApprovalError('sqlserver_target_changed');
+      throw new Error('数据库资源不存在，未执行操作。');
+    }
+    // A SQL Server catalog item can still appear as a generic service. Detection
+    // alone never grants execution. The dedicated path verifies the actual owner.
+    const raw = getUnifiedResourceInternalRaw(resource) as InfraService;
+    const sqlServer = raw.basePresetId === 'sqlserver' || /(?:^|\/)mssql\/server(?:[:@]|$)/i.test(raw.dockerImage)
+      || resourceWorkbenchRuntimeKey(resource.runtime) === 'sqlserver';
+    if (executing && sqlServer !== approvedSqlServer) throw new DatabaseApprovalError('sqlserver_target_changed');
+    if (sqlServer) {
+      if (mongo) throw new UnsupportedDatabaseApproval();
+      const service = structuredClone(raw);
+      const frozenBranch = structuredClone(branch);
+      const environment = resolvedInfraEnv(service);
+      // The shared operation pool can queue after Docker inspection. Recheck the
+      // project and configuration in the controller when an actual slot opens.
+      const beforeStart = () => {
+        const current = stateService.getInfraServiceForProjectAndId(service.projectId, service.id);
+        if (isPreviewInstance() || stateService.getBranch(frozenBranch.id)?.projectId !== service.projectId
+            || !current || !isDeepStrictEqual(current, service) || !isDeepStrictEqual(resolvedInfraEnv(current), environment)) {
+          throw new DatabaseApprovalError('sqlserver_target_changed');
+        }
+      };
+      const target = await resolveSqlServerCreation({
+        args, service, shell, executing, environment, beforeStart, instanceId: computeCdsInstanceId(config.repoRoot),
+        privateDirectory: path.join(stateService.getCacheBase(), 'database-passes'),
+      });
+      return { branch: frozenBranch, resource, service, runtime: 'sqlserver' as const, target, beforeStart, sql: '', write: null, credentials: undefined };
+    }
+    if (resource.kind !== 'database') throw new Error('数据库资源不存在，未执行操作。');
     const runtime = resourceRuntimeKey(resource.runtime);
     if (mongo ? runtime !== 'mongodb' : runtime !== 'mysql' && runtime !== 'postgres') throw new Error('数据库类型与审批通道不匹配。');
-    const service = structuredClone(getUnifiedResourceInternalRaw(resource) as InfraService);
+    const service = structuredClone(raw);
     const frozenBranch = structuredClone(branch);
     if (service.status !== 'running' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(service.containerName || '')) throw new Error('数据库实例未运行，请启动后重新申请。');
     const write = mongo ? buildMongoStructuredWrite(mongoJsonObject(args?.write, 'write'), mongoDatabaseForBranch(service, frozenBranch)) : null;
@@ -10580,11 +10663,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   async function prepareDatabaseApproval(args: Record<string, unknown> | undefined, mongo: boolean): Promise<Record<string, unknown>> {
     const resolved = await resolveDatabaseApproval(args, mongo);
+    if (resolved.runtime === 'sqlserver') {
+      const { projectId, branchId, resourceId } = resolved.target;
+      return { projectId, branchId, resourceId, databaseTarget: resolved.target };
+    }
     return { ...args, databaseTarget: resolved.target };
   }
 
   function assertDatabaseApprovalTarget(approved: unknown, current: unknown): void {
     if (!approved || JSON.stringify(approved) !== JSON.stringify(current)) {
+      if ((current as { runtime?: unknown })?.runtime === 'sqlserver') throw new DatabaseApprovalError('sqlserver_target_changed');
       throw new Error('数据库目标或连接凭据已变化，本次未执行。请重新提交并审批。');
     }
   }
@@ -10592,27 +10680,37 @@ export function createBranchRouter(deps: RouterDeps): Router {
   operatorOpRegistry.register({
     id: 'database.sql',
     name: '执行项目数据库 SQL',
-    description: '项目 Agent 提交明确的项目、分支、数据库资源与 SQL；系统所有者批准后在同一连接执行，失败即停止。',
+    description: '项目 Agent 提交具体数据库操作。SQL Server 仅支持单次建库。系统所有者批准后核对原实例，再执行。',
     danger: 'destructive',
     confirmText: '确认执行数据库 SQL',
     estimatedSeconds: 10,
     prepareArgs: (args) => prepareDatabaseApproval(args, false),
     run: async ({ actor, log }, args) => {
-      const resolved = await resolveDatabaseApproval(args, false);
+      const resolved = await resolveDatabaseApproval(args, false, true);
       assertDatabaseApprovalTarget(args?.databaseTarget, resolved.target);
       const { branch, resource, service, sql, credentials } = resolved;
-      const runtime = resolved.runtime as SqlDataRuntime;
-      log('info', `在 ${resource.displayName} 执行已批准的 SQL`);
+      const action = resolved.runtime === 'sqlserver' ? 'SQL Server 建库' : '数据库 SQL';
+      log('info', `在 ${resource.displayName} 执行已批准的${action}`);
       try {
-        const result = await runSqlDataQuery(runtime, service, branch, sql, 120_000, false, credentials);
-        stateService.recordDestructiveOp({ type: 'purge-database', projectId: branch.projectId, summary: `已批准数据库 SQL：${resource.displayName}`, triggeredBy: actor });
-        stateService.appendActivityLog(branch.projectId || 'default', { type: 'resource-data-query', branchId: branch.id, branchName: branch.branch, actor, resourceId: resource.id, resourceName: resource.displayName, result: 'success', note: '执行已批准的数据库 SQL' });
+        const result = resolved.runtime === 'sqlserver'
+          ? await createSqlServerDatabase(shell, resolved.target, resolved.beforeStart)
+          : await runSqlDataQuery(resolved.runtime as SqlDataRuntime, service, branch, sql, 120_000, false, credentials);
+        stateService.recordDestructiveOp({ type: resolved.runtime === 'sqlserver' ? 'other' : 'purge-database', projectId: branch.projectId, summary: `已批准${action}：${resource.displayName}`, triggeredBy: actor });
+        stateService.appendActivityLog(branch.projectId || 'default', { type: 'resource-data-query', branchId: branch.id, branchName: branch.branch, actor, resourceId: resource.id, resourceName: resource.displayName, result: 'success', note: `执行已批准的${action}` });
         stateService.save();
-        return { summary: `${resource.displayName} SQL 执行完成`, details: result as unknown as Record<string, unknown> };
+        return { summary: `${resource.displayName} ${action}执行完成`, details: result as unknown as Record<string, unknown> };
       } catch (error) {
-        stateService.appendActivityLog(branch.projectId || 'default', { type: 'resource-data-query', branchId: branch.id, branchName: branch.branch, actor, resourceId: resource.id, resourceName: resource.displayName, result: 'failed', note: `已批准 SQL 执行失败：${(error as Error).message}` });
-        stateService.save();
-        throw error;
+        // A local audit write can fail after the database has already been created.
+        // Preserve that uncertainty even if recording the failure also fails.
+        const failure = resolved.runtime === 'sqlserver' && !(error instanceof DatabaseApprovalError)
+          ? new DatabaseApprovalError('sqlserver_execution_failed') : error;
+        try {
+          stateService.appendActivityLog(branch.projectId || 'default', { type: 'resource-data-query', branchId: branch.id, branchName: branch.branch, actor, resourceId: resource.id, resourceName: resource.displayName, result: 'failed', note: `已批准 SQL 执行失败：${(failure as Error).message}` });
+          stateService.save();
+        } catch (auditError) {
+          if (resolved.runtime !== 'sqlserver') throw auditError;
+        }
+        throw failure;
       }
     },
   });
@@ -27866,7 +27964,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     }
 
     res.json({
-      host: { loadAvg1, loadAvg5: Number((load[1] || 0).toFixed(2)), loadAvg15: Number((load[2] || 0).toFixed(2)), cores, loadPercent, memPercent },
+      host: { totalMB, freeMB, uptimeSeconds: Math.floor(os.uptime()), loadAvg1, loadAvg5: Number((load[1] || 0).toFixed(2)), loadAvg15: Number((load[2] || 0).toFixed(2)), cores, loadPercent, memPercent },
       containers: { running: runningContainers },
       scheduler,
       build,

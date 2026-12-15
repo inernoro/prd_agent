@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import express from 'express';
+import { protectHostedSsoControlBrowser } from '../../src/routes/hosted-sso.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from '../../src/server.js';
 import { ClusterIdentityService, parseClusterIdentityConfig } from '../../src/services/cluster-identity.js';
@@ -83,6 +85,48 @@ describe('cluster identity through two real HTTP control planes', () => {
   afterEach(async () => {
     for (const s of servers) if (s.listening) { s.closeAllConnections(); await new Promise<void>(resolve => s.close(() => resolve())); }
     await flushAllJsonStateStores(); vi.restoreAllMocks(); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('recognizes only registered, top-level handoff documents and never a password submission', async () => {
+    const service = new ClusterIdentityService(primary.dir, primary.state, primary.sink);
+    const peer = new ClusterIdentityService(member.dir, member.state, member.sink);
+    const start = await request(member, '/login?redirect=%2Fproject-list');
+    const redirect = new URL(start.headers.get('location')!).searchParams.get('redirect')!;
+    const navigation = (path: string, query: Record<string, string>, referer: string, dest = 'document', method = 'GET') => {
+      const headers: Record<string, string> = { referer, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': dest, 'sec-fetch-site': 'cross-site' };
+      return { path, query, method, get: (key: string) => headers[key] } as unknown as express.Request;
+    };
+    const from = member.url + '/';
+    expect(service.isHandoffNavigation(navigation('/login', { redirect }, from))).toBe(true);
+    expect(service.isHandoffNavigation(navigation('/login', { redirect }, 'https://unrelated.example/'))).toBe(false);
+    expect(service.isHandoffNavigation(navigation('/login', { redirect }, from, 'iframe'))).toBe(false);
+    expect(service.isHandoffNavigation(navigation('/login', { redirect: redirect.replace('node=standby', 'node=unknown') }, from))).toBe(false);
+    expect(service.isHandoffNavigation(navigation('/api/auth/login', { redirect }, from, 'document', 'POST'))).toBe(false);
+    expect(peer.isHandoffNavigation(navigation('/api/cluster/identity/callback', { ticket: 'a'.repeat(64) }, ''))).toBe(true);
+    expect(peer.isHandoffNavigation(navigation('/api/cluster/identity/callback', { ticket: 'invalid' }, ''))).toBe(false);
+  });
+
+  it('checks member cookies through the hosted origin guard with real server fetch headers', async () => {
+    const service = new ClusterIdentityService(primary.dir, primary.state, primary.sink);
+    const edge = express();
+    const server = http.createServer(edge);
+    servers.push(server);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const authority = new URL(`http://127.0.0.1:${(server.address() as { port: number }).port}`);
+    edge.use(protectHostedSsoControlBrowser(authority, () => undefined, req => !!service.memberOf(req)));
+    edge.use(primary.app);
+    const signed = await login(member);
+    const headers = { 'x-cds-cluster-id': 'fixture-cluster', 'x-cds-cluster-node': 'standby',
+      'x-cds-cluster-token': nodeToken, cookie: signed.cookie, 'content-type': 'application/json' };
+    const resolve = (extra: Record<string, string>) => fetch(new URL('/api/cluster/identity/resolve', authority), {
+      method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify({ method: 'GET', path: '/project-list' }),
+    });
+    expect((await resolve({})).status).toBe(200);
+    for (const extra of [{ 'x-cds-cluster-token': 'stale' }, { origin: 'https://unrelated.example' }]) {
+      const blocked = await resolve(extra as Record<string, string>);
+      expect(blocked.status).toBe(403);
+      expect(await blocked.json()).toMatchObject({ code: 'cds_browser_origin_required' });
+    }
   });
 
   it('pins enrolled membership so an owner cannot restore independent authorization through reconfiguration', async () => {

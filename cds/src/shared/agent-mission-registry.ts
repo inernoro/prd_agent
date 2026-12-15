@@ -206,11 +206,11 @@ const CDS_AGENT_CAPABILITY_SEEDS = [
   ['github-webhook', 'GitHub App、仓库绑定与 Webhook', 'github-webhook.ts', 'mixed', 'system', 'write', 'guided', 'cds', '', 'Webhook 回调由 HMAC 鉴权，不作为普通调用工具'],
   ['infra-backup', '基础设施备份与恢复', 'infra-backup.ts', 'project', 'project', 'destructive', 'guided', 'cds', '', '恢复前必须确认备份、目标资源、影响范围和回滚点'],
   ['infra-credential-rotation', '基础设施凭据轮换', 'infra-credential-rotation.ts', 'project', 'project', 'destructive', 'guided', 'cds', '', '仅在密封存储就绪、维护作业排空并完成可恢复备份后轮换；必须验证旧凭据撤销和业务就绪'],
-  ['infra-data', '基础设施数据与 Schema', 'infra-data.ts', 'project', 'project', 'write', 'guided', 'cds', 'db', 'db query 默认只读；db execute 将具体项目、分支、数据库资源和 SQL 提交系统所有者批准，db status 读取结果，机器不能自批'],
+  ['infra-data', '基础设施数据与 Schema', 'infra-data.ts', 'project', 'project', 'write', 'guided', 'cds', 'db', 'db query 默认只读。db execute 申请具体项目、分支与数据库资源，db wait 跟踪原编号。SQL Server 仅支持受管实例单次审批创建数据库。'],
   ['legacy-cleanup', '遗留数据清理', 'legacy-cleanup.ts', 'system', 'human-only', 'destructive', 'guided', 'cds', '', '只允许先查看状态，再由人类明确批准清理或重命名'],
   ['managed-projects', '托管项目目录', 'managed-projects.ts', 'system', 'system', 'write', 'direct', 'cds', '', '托管目录和普通项目身份需要分别核对'],
   ['notices', '服务端站内信账本', 'notices.ts', 'mixed', 'system', 'write', 'direct', 'cds', '', '账本记录发布失败、生产掉线等告警；外发未配置时状态是「未外发」，不得当作已通知到人'],
-  ['operator-console', '系统运维审批台', 'operator-console.ts', 'system', 'human-only', 'destructive', 'guided', 'cds', '', 'AI 可以发起请求和查状态，批准、拒绝和执行仅人类可做'],
+  ['operator-console', '系统运维审批台', 'operator-console.ts', 'system', 'system', 'destructive', 'guided', 'cds', 'operator', '用 operator capabilities 查本凭据可申请的操作，operator request 申请。CDS 在授权范围内代为执行。仅系统所有者可批准、拒绝与直接执行。'],
   ['peer-sync', 'Peer Sync 配对与资源同步', 'peer-sync.ts', 'system', 'protocol-token', 'destructive', 'protocol-only', 'cds', 'peer', '配对码、HMAC 和资源 apply 属于专用同步协议'],
   ['pending-import', '项目配置导入审批', 'pending-import.ts', 'project', 'project', 'write', 'direct', 'cds-project-scan', 'import', 'Agent 可提交，审批和拒绝由页面完成'],
   ['project-compose', 'Compose 与配置漂移', 'project-compose.ts', 'project', 'project', 'write', 'direct', 'cds-project-scan', 'scan / verify', '变更 Compose 前先读取当前 SSOT 并执行 drift scan'],
@@ -318,7 +318,7 @@ export const AGENT_MISSION_CAPABILITY_BINDINGS: Record<AgentPageContextId, reado
   projects: ['projects', 'managed-projects', 'workspaces'],
   'system-health': ['server-control-plane', 'cds-system-topology', 'cds-system-diagnostics', 'docker-network-health', 'cluster', 'executor-scheduler'],
   'system-observability': ['server-control-plane', 'cds-events', 'operator-console'],
-  maintenance: ['server-control-plane', 'cache', 'snapshots', 'storage-mode', 'legacy-cleanup', 'janitor-observation', 'host-capacity-observation', 'host-capacity-sampling', 'backup-retention', 'owned-resource-retention'],
+  maintenance: ['operator-console', 'server-control-plane', 'cache', 'snapshots', 'storage-mode', 'legacy-cleanup', 'janitor-observation', 'host-capacity-observation', 'host-capacity-sampling', 'backup-retention', 'owned-resource-retention'],
   settings: ['comment-template', 'cds-system-connections', 'cds-system-offsite-backup', 'cds-system-sealed-storage', 'peer-sync', 'remote-hosts'],
   'project-onboarding': ['projects', 'pending-import', 'project-compose'],
   'code-review': ['code-reviews', 'project-compose', 'deployment-runs'],
@@ -349,6 +349,7 @@ export function getAgentCapabilitiesForMission(
 
 const READ_STARTUP_DEPENDENCIES = '先运行 cdscli scan --signals-only，再读启动源码和已有 Compose，沿配置源、命名空间、键名核对间接依赖（如 Apollo → Redis），只回报脱敏摘要';
 const DECLARE_PREVIEW_DEPENDENCIES = '按 cds-project-scan 声明依赖和隔离范围，确认同项目信任边界后才可使用项目私网专属依赖，预览用分支覆盖，禁止自动改动生产配置';
+const OPERATOR_FOLLOWUP = '如任务需要运维操作，先用 cdscli operator capabilities 核对当前凭据可申请的操作与参数。用户已授权的操作用 operator request <opId> --args-file <私有文件> --wait 60 提交一次。待批或执行中用 operator wait <原编号> 继续，断线缺编号先用 operator mine 查回执。未受理或失败按 code 与 nextAction 处理，结果未知先核实，禁止重复提交。只有 completed 且业务验收通过才算完成。';
 const VERIFY_PREVIEW_DEPENDENCIES = '固定提交验收冷启动、健康检查、实际依赖访问与预览入口，核对运行版本';
 
 /**
@@ -491,6 +492,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
       '读取同一时间窗口的服务事件和容器状态',
       '对重要接口做最小只读复现并记录 trace',
       '将请求失败关联到鉴权、路由、依赖或应用错误',
+      OPERATOR_FOLLOWUP,
     ],
     checks: ['日志查询默认脱敏', '不使用破坏性接口做探针', '不能只凭一条日志断言根因'],
     completion: ['异常请求已定位', '关联事件和服务状态一致', '复现或排除步骤可重复'],
@@ -509,6 +511,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     steps: [
       '读取当前版本、目标版本和实例健康状态',
       '确认更新来源、影响范围与回滚条件',
+      OPERATOR_FOLLOWUP,
       '获得明确授权后执行更新或重启',
       '验证版本、健康状态和公开入口',
     ],
@@ -761,7 +764,9 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     summary: '识别数据库、缓存、消息和外部服务依赖，优先复用 CDS 已有能力。',
     goal: '为目标项目接入真实依赖服务，建立连接、健康和隔离验证。',
     steps: [READ_STARTUP_DEPENDENCIES, '查询 CDS 当前项目可用资源与连接元数据', DECLARE_PREVIEW_DEPENDENCIES,
-      '选择复用、创建或外部接入方案，运行 cdscli verify', VERIFY_PREVIEW_DEPENDENCIES],
+      '选择复用、创建或外部接入方案，运行 cdscli verify',
+      '数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 仅支持一次一库的 CREATE DATABASE，建表和写入数据需单独核实授权和执行能力。',
+      OPERATOR_FOLLOWUP, VERIFY_PREVIEW_DEPENDENCIES],
     checks: ['不假定不存在的服务已经提供', '连接信息和密钥不进入对话', '项目级与共享资源作用域必须明确'],
     completion: ['依赖资源状态健康', '应用连接成功', '作用域和生命周期符合预期'],
     pagePath: (projectId) => projectPath('/settings', projectId),

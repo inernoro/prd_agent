@@ -220,9 +220,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     page.on('request', req => {
       if (req.method() !== 'GET' && new URL(req.url()).pathname.startsWith('/api/')) mutations.push(new URL(req.url()).pathname);
     });
-    await page.route('**/api/cds-system/operator/requests', async route => {
+    const alerts = [{ id: 'preflight-sql', opName: '数据库建库', reason: 'database_engine_unsupported',
+      requestedAt: pending[0].requestedAt, eventAt: pending[0].requestedAt, message: 'SQL Server 暂不支持自动审批执行。' }];
+    await page.route('**/api/cds-system/operator/requests?view=inbox', async route => {
       reads++;
-      await route.fulfill({ json: { pending } });
+      await route.fulfill({ json: { ok: true, pending, alerts } });
     });
     // 真实 EventSource 重连及心跳触发组件的正常刷新，不直接改 React 状态。
     await page.route('**/api/cds-events', async route => route.fulfill({
@@ -244,10 +246,26 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect.poll(() => reads, { timeout: 15000 }).toBeGreaterThan(beforeNewRequestReads);
     await expect(dialog).toContainText('新的隔离运维请求');
     await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+    expect(mutations).toEqual([]);
+
+    // 两条请求均已暂缓，主动选旧请求。预检异常只能标为已读，不能当作第三条待批。
+    await page.getByRole('button', { name: /^信息中心.*1 条运维异常未读/ }).click();
+    const panel = page.getByTestId('cds-information-center-panel');
+    const rejected = panel.getByRole('region', { name: '运维申请异常' });
+    await expect(rejected).toContainText('数据库类型不支持 · 未进入审批');
+    await expect(rejected).toContainText('SQL Server 暂不支持自动审批执行');
+    await expect(rejected).toContainText('preflight-sql');
+    await rejected.getByRole('button', { name: '1 条标为已读' }).click();
+    await expect(rejected.getByRole('button')).toHaveCount(0);
+    const requests = panel.getByRole('region', { name: '运维操作待授权' });
+    await expect(requests.getByRole('button')).toHaveCount(2);
+    await requests.getByRole('button', { name: /pending-one/ }).click();
+    await expect(dialog.getByText('隔离运维请求', { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: '稍后处理', exact: true }).click();
     await page.reload();
     await expect(dialog).toContainText('新的隔离运维请求');
     expect(pending.every(item => item.status === 'pending')).toBe(true);
-    expect(mutations).toEqual([]);
+    expect(mutations).toEqual(['/api/notices/read-all']);
   });
 
   test(`${viewport.width} 授权提醒可稍后处理，预检就绪批次可直接取消`, async ({ page }) => {
