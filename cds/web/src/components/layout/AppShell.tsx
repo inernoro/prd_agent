@@ -33,7 +33,7 @@ import { cn } from '@/lib/utils';
 import { readStatusLocation } from '@/lib/statusHome';
 import { MonitorViewNav } from './MonitorViewNav';
 import '@/pages/status/monitor-frame.css';
-import { canReadApproval } from '@/hooks/approvalPolling';
+import { canReadApproval, type OperatorInbox } from '@/hooks/approvalPolling';
 import { readProjectActionsContour, rememberProjectActionsContour } from '@/lib/projectActionsContour';
 import { registerPasskey, signInWithPasskey } from '@/lib/passkeys';
 
@@ -379,8 +379,6 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
    * page gets the palette for free, regardless of which page added the rail.
    */
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [operatorPendingCount, setOperatorPendingCount] = useState(0);
-  const [operatorOpenRequest, setOperatorOpenRequest] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
   const [authStatus, setAuthStatus] = useState<ShellAuthStatus | null>(null);
   const [authPending, setAuthPending] = useState(true);
@@ -561,18 +559,33 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
       )}
       {canManageSettings ? <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} /> : null}
       {canManageSettings ? <BugReportDialog /> : null}
-      {/* 2026-05-28 运维操作审批弹窗,挂全局,任何页面都能弹 */}
-      {canPollOperatorApprovals ? <OperatorApprovalModal onCountChange={setOperatorPendingCount} openRequest={operatorOpenRequest} /> : null}
-      {/* 信息中心常驻在壳层，状态与 SSE 不随页面切换重建；视觉入口 portal 到
-          当前页面的 TopBar 宿主。授权、导入、更新和 GitHub 提交通知只在这里聚合。 */}
-      {canManageSettings || previewAccessIdentity || designReviewIdentity ? <SiteNoticeInbox canReadAccessRequests={canReadAccessRequests} operatorPendingCount={operatorPendingCount}
-        onOpenOperatorRequests={() => setOperatorOpenRequest(value => value + 1)}
-        includeOperations={canManageSettings} previewAccessIdentity={previewAccessIdentity} designReviewIdentity={designReviewIdentity}
-        accountApprovalIdentity={accountApprovalIdentity} /> : null}
+      <ApprovalCenter key={JSON.stringify([notificationIdentity, canPollOperatorApprovals, canReadAccessRequests, canManageSettings])}
+        {...{ canPollOperatorApprovals, canReadAccessRequests, canManageSettings, notificationIdentity,
+          previewAccessIdentity, designReviewIdentity, accountApprovalIdentity }} />
     </div>
     </MobileNavContext.Provider>
     </ConsoleAuthContext.Provider>
   );
+}
+
+/** Limit approval snapshots to the current identity and keep their updates out of the page tree. */
+function ApprovalCenter({ canPollOperatorApprovals, canReadAccessRequests, canManageSettings, notificationIdentity,
+  previewAccessIdentity, designReviewIdentity, accountApprovalIdentity }: {
+  canPollOperatorApprovals: boolean; canReadAccessRequests: boolean; canManageSettings: boolean;
+  notificationIdentity?: string; previewAccessIdentity?: string; designReviewIdentity?: string; accountApprovalIdentity?: string;
+}) {
+  const [operatorInbox, setOperatorInbox] = useState<OperatorInbox>();
+  const [operatorOpenRequest, setOperatorOpenRequest] = useState<{ id: string }>();
+  const operatorPendingCount = operatorInbox?.pending.length ?? 0;
+  return <>
+    {canPollOperatorApprovals ? <OperatorApprovalModal onInboxChange={setOperatorInbox} openRequest={operatorOpenRequest} /> : null}
+    {canManageSettings || canReadAccessRequests || canPollOperatorApprovals || previewAccessIdentity || designReviewIdentity || accountApprovalIdentity ?
+      <SiteNoticeInbox canReadAccessRequests={canReadAccessRequests} operatorPendingCount={operatorPendingCount}
+        operatorInbox={operatorInbox} operatorIdentity={canPollOperatorApprovals ? notificationIdentity : undefined}
+        onOpenOperatorRequests={id => setOperatorOpenRequest({ id })}
+        includeOperations={canManageSettings} previewAccessIdentity={previewAccessIdentity} designReviewIdentity={designReviewIdentity}
+        accountApprovalIdentity={accountApprovalIdentity} /> : null}
+  </>;
 }
 
 /*

@@ -12,7 +12,7 @@ import type { IShellExecutor } from '../types.js';
 import type { ServerEventLogSink } from '../services/server-event-log-store.js';
 import { operatorOpRegistry, type OperatorOpContext } from '../services/operator-console.js';
 import { resolveActorFromRequest } from '../services/actor-resolver.js';
-import { operatorApprovalService } from '../services/operator-approval.js';
+import { operatorApprovalService, OperatorQueueFull } from '../services/operator-approval.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
 import { assertProjectAccess } from './projects.js';
 
@@ -112,7 +112,14 @@ export function createOperatorConsoleRouter(deps: {
     const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
       req.socket?.remoteAddress;
     const callerKey = callerKeyFor(req);
-    const pending = await operatorApprovalService.submitRequest({ opId, args, actor, ip, callerKey });
+    let pending;
+    try {
+      pending = await operatorApprovalService.submitRequest({ opId, args, actor, ip, callerKey });
+    } catch (error) {
+      if (!(error instanceof OperatorQueueFull)) throw error;
+      res.status(429).json({ ok: false, error: 'operator_queue_full', message: '运维审批队列已满，未受理。请先处理已有待批请求。' });
+      return;
+    }
     res.status(pending.status === 'pending' ? 202 : 200).json({
       ok: pending.status !== 'rejected',
       request: pending,
@@ -166,7 +173,12 @@ export function createOperatorConsoleRouter(deps: {
     res.json({ ok: true, request: r });
   });
 
-  router.get('/cds-system/operator/requests', requireHuman, (_req, res) => {
+  router.get('/cds-system/operator/requests', requireHuman, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (req.query.view === 'inbox') {
+      res.json({ ok: true, pending: operatorApprovalService.listPending(), alerts: operatorApprovalService.listAlerts() });
+      return;
+    }
     res.json({
       ok: true,
       pending: operatorApprovalService.listPending(),

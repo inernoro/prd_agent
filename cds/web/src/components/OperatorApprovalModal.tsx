@@ -18,9 +18,9 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { apiRequest } from '@/lib/api';
-import { useCdsEvents } from '@/hooks/useCdsEvents';
-import { nextUnseenApproval, createApprovalPollingGate } from '@/hooks/approvalPolling';
+import { apiRequest, ApiError } from '@/lib/api';
+import { useApprovalWakeup } from '@/hooks/useApprovalWakeup';
+import { nextUnseenApproval, createApprovalPollingGate, type OperatorInbox, type OperatorAlert } from '@/hooks/approvalPolling';
 
 interface PendingRequest {
   id: string;
@@ -41,11 +41,10 @@ const DANGER_META: Record<string, { label: string; tone: string; icon: React.Rea
   destructive: { label: '高危', tone: 'text-destructive', icon: <ShieldX className="h-4 w-4" /> },
 };
 
-export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
-  onCountChange: (count: number) => void;
-  openRequest?: number;
+export function OperatorApprovalModal({ onInboxChange, openRequest }: {
+  onInboxChange: (inbox: OperatorInbox) => void;
+  openRequest?: { id: string };
 }): JSX.Element | null {
-  const events = useCdsEvents();
   const [pending, setPending] = useState<PendingRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [requests, setRequests] = useState<PendingRequest[]>([]);
@@ -54,37 +53,47 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
   const deferred = useRef(new Set<string>());
   const unknownResults = useRef(new Set<string>());
   const [refreshError, setRefreshError] = useState('');
-  const [refreshGate] = useState(() => createApprovalPollingGate<{ pending: PendingRequest[] }>());
+  const [refreshGate] = useState(() => createApprovalPollingGate<{ pending: PendingRequest[]; alerts?: OperatorAlert[] }>());
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  // 拿当前所有 pending request,选最新一条展示
-  const refresh = useCallback(async (requireFresh = false) => {
-    const checkingIds = requireFresh ? new Set(unknownResults.current) : new Set<string>();
+  const refresh = useCallback(async (fresh = false) => {
+    // 仅能用写入结束后发出的新 GET 核验该次操作。
+    const checkingIds = fresh ? new Set(unknownResults.current) : new Set<string>();
     try {
-      const read = () => apiRequest<{ pending: PendingRequest[] }>('/api/cds-system/operator/requests');
-      const result = await (requireFresh ? refreshGate.runFresh(read) : refreshGate.run(read));
+      const read = (signal: AbortSignal) => apiRequest<{ pending: PendingRequest[]; alerts?: OperatorAlert[] }>(
+        '/api/cds-system/operator/requests?view=inbox', { signal });
+      const result = await (fresh ? refreshGate.runFresh(read) : refreshGate.run(read));
       if (!mounted.current) return;
       setRefreshError('');
-      if (requireFresh) { for (const id of checkingIds) unknownResults.current.delete(id); setActionError(''); }
-      if (result.kind === 'forbidden') { setRequests([]); setPending(null); return; }
+      if (checkingIds.size) { for (const id of checkingIds) unknownResults.current.delete(id); setActionError(''); }
+      if (result.kind === 'forbidden') {
+        setRequests([]); setPending(null); onInboxChange({ pending: [], alerts: [] }); return;
+      }
       const data = result.data;
       const list = (data.pending || []).filter((r) => r.status === 'pending');
       setRequests(list);
+      onInboxChange({
+        pending: list.map(({ id, opName, requestedAt }) => ({ id, opName, requestedAt })),
+        alerts: data.alerts ?? [],
+      });
       const activeIds = new Set(list.map(request => request.id));
       for (const id of deferred.current) if (!activeIds.has(id)) deferred.current.delete(id);
       setPending(current => nextUnseenApproval(list, deferred.current, current?.id) ?? null);
     } catch (error) {
-      if (mounted.current) setRefreshError(error instanceof Error ? error.message : '请求失败，请稍后重试');
+      if (!mounted.current) return;
+      if (error instanceof ApiError && error.status === 401) { setRequests([]); setPending(null); onInboxChange({ pending: [], alerts: [] }); }
+      setRefreshError(error instanceof Error ? error.message : '请求失败，请稍后重试');
     }
-  }, [refreshGate]);
+  }, [refreshGate, onInboxChange]);
 
-  useEffect(() => { onCountChange(requests.length); }, [requests.length, onCountChange]);
+  useApprovalWakeup('operator', refresh);
   useEffect(() => {
     if (!openRequest) return;
     setActionError('');
-    setPending(requests[0] ?? null);
-    void refresh();
+    // Only reopen the requested item, even if the newest item changed while the bell was open.
+    setPending(requests.find(row => row.id === openRequest.id) ?? null);
+    void refresh(true);
   }, [openRequest]);
 
   const deferPending = (): void => {
@@ -93,17 +102,6 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
     setPending(null);
     setActionError('');
   };
-
-  // 初始进页面拉一次
-  useEffect(() => { void refresh(); }, [refresh]);
-
-  // 订阅 cds-events 总线:operator.request.* 事件一来立即 refresh(实时弹窗)。
-  // Codex review(PR #684, P2):此前只盯 lastHeartbeatAt → 新审批请求最多隐身 25s。
-  // 现在 useCdsEvents 单独路由 operator.request.* 到 lastOperatorRequestEvent,
-  // 这里观察它即可秒级反应;heartbeat 仍保留作兜底刷新。
-  useEffect(() => {
-    void refresh();
-  }, [events.lastOperatorRequestEvent, events.lastHeartbeatAt, refresh]);
 
   const approve = useCallback(async (scope: 'once' | 'session') => {
     if (!pending || busy) return;
@@ -116,8 +114,7 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
       });
       deferred.current.add(pending.id);
       setPending(null);
-      // 给后端一点时间 publish completed,再 refresh
-      window.setTimeout(() => void refresh(), 500);
+      void refresh(true);
     } catch (error) {
       unknownResults.current.add(pending.id);
       setActionError(error instanceof Error ? error.message : '请求中断');
@@ -137,7 +134,7 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
       });
       deferred.current.add(pending.id);
       setPending(null);
-      void refresh();
+      void refresh(true);
     } catch (error) {
       unknownResults.current.add(pending.id);
       setActionError(error instanceof Error ? error.message : '请求中断');
@@ -216,7 +213,7 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
           </div>
 
           <p className="text-xs leading-5 text-muted-foreground">
-            关闭仅收起提醒，不会批准或拒绝；刷新页面可再次处理待批请求。<br />
+            关闭仅收起提醒，不会批准或拒绝。可在信息中心重新选择待批请求。<br />
             选择「<strong>允许本次</strong>」只放行这一次请求。<br />
             选择「<strong>授权 7 天</strong>」仅放行接下来 7 天内同一发起方、同一操作且参数完全相同的请求；更换目标或 SQL 需要重新批准。
           </p>

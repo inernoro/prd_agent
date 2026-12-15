@@ -177,7 +177,7 @@ export function appDisplayName(item: {
   const displayName = [item.appCallerCodeDisplayName, item.appCallerTitle]
     .map(value => value?.trim())
     .find(value => value && value.toLowerCase() !== code?.toLowerCase());
-  return displayName || (code ? '未命名 App' : DASH);
+  return displayName || code || '未知调用方';
 }
 
 // ── 仅注册后端有真实数据来源的视图 ──
@@ -200,34 +200,20 @@ export interface ColumnDef {
 }
 
 export const GENERATIONS_COLUMNS: ColumnDef[] = [
-  // 列宽 = minmax(内容下限, 按下限等比的 fr)。
-  // 关键在 fr 权重与下限成正比：宽屏多出来的空间按比例摊给每一列，
-  // 于是每列都有 30~50% 的均匀富余（OpenRouter 那一屏就是这个比例），
-  // 而不是把余量全塞进某一列、在表格中间撑出一个空洞。
-  // 全部左对齐——右对齐 + 富余会在每列中间再撑出一条空白山谷。
-  //
-  // 2026-08-14 按实测占用率重排了一次下限。此前 App 列 192px 而内容要 296px（占用率 154%，
-  // 每一行都被截断），同一屏里 Provider 只用掉 58%、费用只用掉 47% —— 余量堆在用不上的列里
-  // 空转，而最需要它的那一列在截断。原则 2 要求各列占用率落在同一条窄带（参照 48%~88%）。
-  // 挪动时保持「fr 权重与下限等比」不变，并让下限总和 + 间隙(8×12) + 内边距(32) + 齿轮(42)
-  // 仍小于 1440 视口下滚动容器的 clientWidth（实测 1156px），否则会重新逼出横向滚动条——
-  // 那正是这套列宽当初要治的病。第一版把 App 提到 296（内容完整宽度）时合计 1162，
-  // 超了 6px，1440 下真的冒出了滚动条；退到 288 后合计 1150，留 6px 余量。
-  // 代价写明白：1440 下最长的 appCallerCode（37 字符 / 296px）仍会截掉约一个字符，
-  // ≥1600 的屏按 fr 摊分后完整显示（实测 1600 → 341px、1920 → 441px）。
+  // 任务与单条共用列宽。优先展示调用方，长标识通过悬停或展开查看。
   { key: 'date', label: '时间', width: 'minmax(92px, 0.92fr)', required: true },
   { key: 'generation', label: '请求 ID', width: 'minmax(150px, 1.5fr)', defaultVisible: false },
+  { key: 'app', label: '调用方', width: 'minmax(214px, 2.14fr)', tip: '点击查看 appCaller 摘要与治理入口' },
   { key: 'model', label: '模型', width: 'minmax(160px, 1.6fr)' },
-  { key: 'provider', label: 'Provider', width: 'minmax(100px, 1fr)' },
-  { key: 'app', label: 'App', width: 'minmax(288px, 2.88fr)', tip: '点击查看 appCaller 摘要与治理入口' },
+  { key: 'provider', label: '供应商', width: 'minmax(100px, 1fr)' },
   { key: 'input', label: '输入', width: 'minmax(60px, 0.6fr)' },
   { key: 'output', label: '输出', width: 'minmax(64px, 0.64fr)' },
   { key: 'cost', label: '金额', width: 'minmax(112px, 1.12fr)' },
   { key: 'usage', label: '用途', width: 'minmax(84px, 0.84fr)', defaultVisible: false },
-  { key: 'speed', label: '速度', width: 'minmax(88px, 0.88fr)' },
+  { key: 'speed', label: '速度 / 耗时', width: 'minmax(88px, 0.88fr)' },
   { key: 'finish', label: '结束原因', width: 'minmax(88px, 0.88fr)', defaultVisible: false },
   { key: 'user', label: '客户端用户', width: 'minmax(120px, 1.2fr)', defaultVisible: false },
-  { key: 'status', label: '状态', width: '48px', align: 'center', required: true },
+  { key: 'status', label: '状态', width: '66px', align: 'center', required: true },
 ];
 
 export const UPSTREAM_COLUMNS: ColumnDef[] = [
@@ -367,4 +353,23 @@ export function deriveLifecycle(it: {
     return { key: 'sending', label: '发送中', color: '#a5b4fc', bg: 'rgba(165,180,252,0.16)', pulse: true };
   }
   return { key: status || 'unknown', label: status || DASH, color: '#94a3b8', bg: 'rgba(148,163,184,0.14)' };
+}
+
+/** 仅根据网关记录的错误码给出处置建议，不能从 HTTP 429 推断限流范围。 */
+export function gatewayRejection(item: Pick<LlmLogListItem, 'provider' | 'error' | 'statusCode'>) {
+  if (item.provider !== 'gateway-auth' || item.statusCode !== 429) return null;
+  switch (item.error) {
+    case 'APP_CALLER_RATE_LIMITED':
+    case 'TENANT_RATE_LIMITED':
+    case 'GATEWAY_SAFETY_LIMITED':
+    case 'AUTOMATIC_CONSUMPTION_LIMITED':
+      return { label: '已限流', hint: '请求频率超过网关上限。请在请求预警中核对限流范围和恢复时间，管理员可临时放开。' };
+    case 'TASK_PERMIT_EXHAUSTED':
+      return { label: '任务受限', hint: '任务执行次数已达上限或授权已失效。请核对任务范围和授权，放开请求频率无法恢复此任务。' };
+    case 'GATEWAY_KEY_RATE_LIMITED':
+      return { label: '密钥限流', hint: '已达到服务密钥的请求频率上限。请核对密钥配置，调用方和租户放开不影响此限制。' };
+    case 'GATEWAY_REQUEST_REJECTED':
+      return { label: '429', hint: '网关已拒绝请求，原记录未细分原因。请核对同一时间的预警和任务授权。' };
+    default: return null;
+  }
 }
