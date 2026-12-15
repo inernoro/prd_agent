@@ -88,6 +88,7 @@ import { BranchViewGroupHeader } from '@/components/branch-groups/BranchSubmitte
 import { BranchViewManagerDialog } from '@/components/branch-groups/BranchViewManagerDialog';
 import { BRANCH_VIEW_SOURCES, branchViewGroups, branchViewsStorageKey, defaultBranchViews, groupBranchesByView, readBranchViews, type BranchViewGroup, type BranchViewsSettings } from '@/lib/branchViews';
 import { MonitoringDialog } from '@/components/monitoring/MonitoringDialog';
+import { firstRead } from '@/components/monitoring/firstRead';
 import type { PerfHealth, PerfWarning } from '@/components/monitoring/useMonitoringData';
 import { PreviewActionSplitButton } from '@/components/branch/PreviewActionSplitButton';
 import { buildReleaseEnvironmentTask } from '@/lib/releaseAgentTask';
@@ -1833,16 +1834,20 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   // 会拖垮主机的状态用户不点开弹窗就永远看不到，「避免静默复发」的目标落空一半。
   // 挂载轻量拉一次即可（弹窗内已有实时链路），旧版无端点/失败一律静默。
   const [perfCriticals, setPerfCriticals] = useState<PerfWarning[]>([]);
+  const healthRead = useMemo(() => firstRead<PerfHealth>(),
+    [relationActor, projectId, canManageConsole, authStatus?.user?.isSystemOwner, authStatus?.user?.authProvider]);
   useEffect(() => {
+    setPerfCriticals([]);
     if (!canManageConsole) return;
-    let cancelled = false;
-    apiRequest<PerfHealth>('/api/cds-system/perf-health')
-      .then((res) => {
-        if (!cancelled) setPerfCriticals((res.warnings || []).filter((w) => w.level === 'critical'));
-      })
-      .catch(() => { /* best-effort */ });
-    return () => { cancelled = true; };
-  }, [canManageConsole]);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
+    const read = apiRequest<PerfHealth>('/api/cds-system/perf-health', {signal:controller.signal});
+    const clear = healthRead.offer(read);
+    read.then((res) => {
+      if (!controller.signal.aborted) setPerfCriticals((res.warnings || []).filter((w) => w.level === 'critical'));
+    }).catch(() => { /* best-effort */ }).finally(() => window.clearTimeout(timeout));
+    return () => { window.clearTimeout(timeout); clear(); controller.abort(); };
+  }, [canManageConsole, healthRead]);
   const [slowHttpState, setSlowHttpState] = useState<SlowHttpState>({ status: 'idle' });
   const [redeployFailedRunning, setRedeployFailedRunning] = useState(false);
   const [cleanupDamagedRunning, setCleanupDamagedRunning] = useState(false);
@@ -4801,6 +4806,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         {state.status === 'ok' ? (
           <MonitoringDialog
             open={opsDrawerOpen}
+            takeHealth={canManageConsole && relationActor ? healthRead.take : undefined}
             onOpenChange={setOpsDrawerOpen}
             projectId={projectId}
             projectName={title}

@@ -24,7 +24,7 @@ export const historyBase = '/api/cds-system/diagnostics/ops-';
 export type ReadResult<T> = { url: string; value?: T; issue?: string; at?: number };
 
 /** Each feed owns a timeout and cancellation. Never relabel another project's last good data. */
-export function useOpsRead<T>(url: string | undefined, refresh: number, interval = 15_000) {
+export function useOpsRead<T>(url: string | undefined, refresh: number, interval = 15_000, takeInitial?: (signal:AbortSignal) => Promise<T> | undefined) {
   const [visible,setVisible] = useState(() => !document.hidden);
   const [result,setResult] = useState<ReadResult<T>>();
   const lastRefresh = useRef(refresh);
@@ -36,7 +36,7 @@ export function useOpsRead<T>(url: string | undefined, refresh: number, interval
   const read = useCallback<DrawerReadTask>(async (signal, current) => {
     if (!url) return;
     try {
-      const value = await apiRequest<T>(url, {signal});
+      const value = await (takeInitial?.(signal) ?? apiRequest<T>(url, {signal}));
       if (current() && !signal.aborted) setResult({ url, value, at: Date.now() });
     } catch (err) {
       if (!current()) return;
@@ -44,7 +44,7 @@ export function useOpsRead<T>(url: string | undefined, refresh: number, interval
       const issue = denied ? '需要系统所有者权限' : '暂时无法读取，稍后可刷新重试';
       setResult(old => !denied && old?.url === url ? {...old, issue} : { url, issue });
     }
-  }, [url]);
+  }, [url, takeInitial]);
   const reload = useDrawerPolling(visible && url ? read : null, interval);
   useEffect(() => {
     if (lastRefresh.current !== refresh) { lastRefresh.current = refresh; void reload(); }

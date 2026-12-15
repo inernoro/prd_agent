@@ -46,12 +46,18 @@ const data={
 };
 try {
   const context=await browser.newContext({viewport:{width:1440,height:960}});
-  let release;
+  let release, requested, failHistory=false;
+  const historyRequested=new Promise(resolve=>{requested=resolve;});
   const gate=new Promise(r=>{release=r;});
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
     if(url.origin!==base)return route.abort();
     const path=url.pathname.replace(/^\/_cds/,'');
+    if(/\/OpsOverview(?:-[\w-]+)?\.(js|tsx)$/.test(path)){
+      requested();
+      if(failHistory)return route.fulfill({status:503,contentType:'application/javascript',body:''});
+      await gate;
+    }
     if(!path.startsWith('/api/'))return route.continue();
     if(isEventStream(path))return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
     const key=path.split('/').at(-1);requests.push(key);
@@ -64,10 +70,22 @@ try {
   await page.getByRole('button',{name:'运维',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'运维面板'});
   const click=(role,name)=>dialog.getByRole(role,{name,exact:true}).click();
-  await dialog.locator('[data-ops-current]').waitFor();
+  await Promise.race([historyRequested,page.waitForTimeout(3500).then(()=>{throw Error('history chunk was not requested')})]);
+  const snapshot=dialog.locator('[data-ops-current]');
+  await snapshot.waitFor();
+  assert.match(await snapshot.innerText(),/125%/);
+  const queue=snapshot.getByRole('button',{name:/构建队列/});
+  await queue.click();
+  assert.equal(await queue.getAttribute('aria-pressed'),'true');
+  assert.equal(await dialog.locator('.ops-plot-card').count(),0);
+  assert.equal(requests.filter(k=>k==='perf-health').length,1);
+  await Promise.all([page.waitForResponse(r=>r.url().includes('/perf-health')),click('button','刷新')]);
+  assert.equal(requests.filter(k=>k==='perf-health').length,2);
   assert(!requests.includes('ops-visits'));
   release();
   await dialog.locator('.ops-lane button').first().waitFor();
+  assert.match(await dialog.locator('.ops-plot-card h3').innerText(),/构建队列/);
+  await snapshot.getByRole('button',{name:/主机负载比/}).click();
   const snap=async(name,theme='light')=>{
     await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
     await page.waitForTimeout(350);
@@ -123,5 +141,15 @@ try {
   await click('button','关闭');
   await dialog.waitFor({state:'hidden'});
   assert.deepEqual(errors,[]);
-  console.log('PASS slow history isolation, event markers, lazy version comparison, light/dark, mobile, nodes, close');
+  failHistory=true;
+  const degraded=await context.newPage();
+  degraded.setDefaultTimeout(7500);
+  await degraded.goto(base+'/branches/fixture-project',{waitUntil:'domcontentloaded'});
+  await degraded.getByRole('button',{name:'运维',exact:true}).click();
+  const panel=degraded.getByRole('dialog',{name:'运维面板'});
+  await panel.getByText('历史与操作未能加载，请刷新浏览器重试。').waitFor();
+  assert.match(await panel.locator('[data-ops-current]').innerText(),/125%/);
+  await panel.getByRole('button',{name:'关闭',exact:true}).click();
+  await panel.waitFor({state:'hidden'});
+  console.log('PASS pending and failed history chunk, slow history isolation, event markers, lazy version comparison, light/dark, mobile, nodes, close');
 } finally {await browser.close()}

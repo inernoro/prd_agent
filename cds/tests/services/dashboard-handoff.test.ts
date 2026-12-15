@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -81,6 +81,12 @@ describe.skipIf(process.platform !== 'linux')('主控跨进程交接', () => {
   });
   it('监听范围或端口变化就丢弃旧句柄，可正常重新绑定',async()=>{
     const root=setup();
+    // Make the sender hold its copy long enough to reproduce a preemption after sendmsg.
+    const file=path.join(root,'dist/services/dashboard-handoff.js');
+    const compiled=readFileSync(file,'utf8');
+    const delayed=compiled.replace(/(peer\.sendmsg[^\n]+\n)/,'$1                    import time; time.sleep(0.15)\n');
+    expect(delayed).not.toBe(compiled);
+    writeFileSync(file,delayed);
     for(const mismatch of ['host','port']){
       const port=await run(root,leave);
       expect(await run(root,`
