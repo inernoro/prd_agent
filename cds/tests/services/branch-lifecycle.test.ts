@@ -36,6 +36,32 @@ function fixture() {
 function partial(): Partial<BranchEntry> { return { services: { api: { profileId: 'api', containerName: 'owned-api', status: 'running', hostPort: 12000 } } }; }
 
 describe('分支生命周期与归档', () => {
+  it('扫描只保存计时改变的分支，计时稳定后不重复写入', async () => {
+    const f = fixture();
+    const since = '2026-11-09T11:59:00Z';
+    const starting = f.add('partial', partial());
+    const ready = f.add('ready', { status: 'running', incompleteSince: since, services: {
+      api: { profileId: 'api', containerName: 'ready-api', status: 'running', hostPort: 12001 },
+      web: { profileId: 'web', containerName: 'ready-web', status: 'running', hostPort: 12002 },
+    } });
+    const idle = f.add('idle', { incompleteSince: since, lastAccessedAt: since });
+    f.add('untouched', { lastAccessedAt: since });
+    const save = vi.spyOn(f.state.getBackingStore(), 'save');
+    await f.service.sweep();
+    expect(save.mock.calls.map(([, hints]) => hints)).toEqual([
+      [{ kind: 'branches', id: starting.id }],
+      [{ kind: 'branches', id: ready.id }],
+      [{ kind: 'branches', id: idle.id }],
+    ]);
+    expect(starting.incompleteSince).toBe('2026-11-09T12:00:00.000Z');
+    expect(ready.incompleteSince).toBeNull();
+    expect(idle.incompleteSince).toBeNull();
+    save.mockClear();
+    f.advance(60_000);
+    await f.service.sweep();
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('被动预览访问在归档前可唤醒、归档中拒绝，恢复后才重新允许', async () => {
     const f = fixture();
     const branch = f.add('cooled', { ...partial(), status: 'idle', lastStopSource: 'cds' });
@@ -52,7 +78,12 @@ describe('分支生命周期与归档', () => {
     const f = fixture(); const branch = f.add('partial', partial());
     await f.service.sweep(); expect(f.stop).not.toHaveBeenCalled();
     f.advance(30 * 60_000 - 1); await f.service.sweep(); expect(f.stop).not.toHaveBeenCalled();
+    const save = vi.spyOn(f.state.getBackingStore(), 'save');
     f.advance(1); await f.service.sweep(); expect(f.stop).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls.map(([, hints]) => hints)).toEqual([
+      [{ kind: 'branches', id: branch.id }, { kind: 'activityLogs' }],
+    ]);
+    expect(f.state.getActivityLogs(branch.projectId)[0]).toMatchObject({ type: 'stop', branchId: branch.id });
     expect(branch.services.api.status).toBe('stopped'); expect(branch.lastStopSource).toBe('cds');
     expect(branch.lastStopReason).toContain('整组未完全启动超过 30 分钟');
     expect(branch.archive).toBeUndefined(); expect(branch.incompleteSince).toBeNull();
@@ -109,14 +140,19 @@ describe('分支生命周期与归档', () => {
 
   it('归档只隐藏和停止；工作区、数据及服务元数据在保留期内仍存在，重载可恢复', async () => {
     const f = fixture(); const branch = f.add('partial', partial());
+    const save = vi.spyOn(f.state.getBackingStore(), 'save');
     await f.service.archive(branch.id, 'manual archive', 'user');
     expect(f.stop).toHaveBeenCalledTimes(1); expect(f.remove).not.toHaveBeenCalled();
     expect(fs.existsSync(path.join(branch.worktreePath, 'data'))).toBe(true);
     const reloaded = new StateService(path.join(f.root, 'state.json')); reloaded.load();
     expect(reloaded.getBranch(branch.id)?.archive?.actor).toBe('user');
+    expect(reloaded.getActivityLogs(branch.projectId)[0]).toMatchObject({ type: 'branch-archived', branchId: branch.id });
     expect(reloaded.getBranch(branch.id)?.services.api.status).toBe('stopped');
     await f.service.restore(branch.id, 'user'); expect(branch.archive).toBeNull();
     await f.service.sweep(); expect(branch.archive).toBeNull(); expect(f.stop).toHaveBeenCalledTimes(1);
+    const scope = [{ kind: 'branches', id: branch.id }, { kind: 'activityLogs' }];
+    expect(save.mock.calls.map(([, hints]) => hints)).toEqual([scope, scope]);
+    expect(f.state.getActivityLogs(branch.projectId)[0]).toMatchObject({ type: 'branch-restored', branchId: branch.id });
   });
 
   it('归档30天边界之前绝不物理回收，到期才调用已有分支回收流程', async () => {

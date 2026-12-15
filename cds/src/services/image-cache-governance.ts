@@ -138,6 +138,12 @@ export class ImageCacheGovernance {
       assertCurrent, Math.min(remainingMs ?? Infinity, 8_000));
     return result?.images ?? {};
   }
+  /** Only the caller can establish that these digests are the branch's running deployment version. */
+  async reuseDeploymentDigests(images: string[], assertCurrent: () => void, remainingMs?: number): Promise<Record<string, ObservedImageMetadata>> {
+    const result = await this.request('reuse-deployment-digests', () => ({ images, references: this.options.protectedReferences() }),
+      assertCurrent, Math.min(remainingMs ?? Infinity, 8_000));
+    return result?.images ?? {};
+  }
   async prepare(image: string, assertCurrent: () => void, requirePresent = false, forceNew = false, nativePull = false,
     reuseVerifiedRevision?: string, allowPendingFallback = false) {
     return this.request('prepare', () => ({ image, requirePresent, forceNew, nativePull, reuseVerifiedRevision, allowPendingFallback,

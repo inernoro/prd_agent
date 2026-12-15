@@ -1,3 +1,4 @@
+import { logStartupStage } from './services/startup-timing.js';
 import { notificationFunction } from './shared/notification-templates.js';
 import { HOLE_ICON } from './loading-pages/gem.js';
 import { NotificationReportRecorder, systemForProject } from './services/notification-report.js';
@@ -205,14 +206,10 @@ import { selfStatusCache } from './services/self-status-cache.js';
 import { selfCheckAuth, SELF_CHECK_HEADER } from './services/self-check-auth.js';
 
 
+// performance.now() includes Node startup and evaluation of static dependencies.
+logStartupStage('module-load', 0);
 const configPath = process.argv[2] || undefined;
 const config = loadConfig(configPath);
-
-function logStartupStage(stage: string, startedAt: number): void {
-  console.log(`[startup-timing] ${JSON.stringify({ stage, durationMs: Math.round(performance.now() - startedAt),
-    sinceProcessStartMs: Math.round(process.uptime() * 1000) })}`);
-}
-
 
 /**
  * 启动依赖起不来时的磁盘诊断：**仓库盘与 docker 数据根都量**（Codex 十轮 P2）。
@@ -2270,27 +2267,34 @@ try {
 let activeAuthStore: import('./infra/auth-store/memory-store.js').AuthStore | undefined;
 const activeHttpLogStore = httpLogStoreFromEnv();
 let activeHttpLogStoreReady = false;
-if (activeHttpLogStore) {
-  try {
-    await activeHttpLogStore.init();
-    activeHttpLogStoreReady = true;
-    console.log('  [http-log] persistent request logging enabled (collection=cds_http_logs)');
-  } catch (err) {
-    console.warn(`  [http-log] init failed, persistent request logging disabled: ${(err as Error).message}`);
-  }
-}
 const localServerEventLogStore = serverEventLogStoreFromEnv();
 let localServerEventLogReady = false;
-if (localServerEventLogStore) {
-  try {
-    await localServerEventLogStore.init();
-    localServerEventLogReady = true;
-    console.log('  [server-event-log] persistent diagnostics enabled (collection=cds_server_events)');
-  } catch (err) {
-    console.warn(`  [server-event-log] init failed, persistent diagnostics disabled: ${(err as Error).message}`);
+async function initRequestLog(): Promise<void> {
+  if (activeHttpLogStore) {
+    try {
+      await activeHttpLogStore.init();
+      activeHttpLogStoreReady = true;
+      console.log('  [http-log] persistent request logging enabled (collection=cds_http_logs)');
+    } catch (err) {
+      console.warn(`  [http-log] init failed, persistent request logging disabled: ${(err as Error).message}`);
+    }
   }
 }
-const agentActivityStore = await agentActivityStoreFromEnv();
+async function initLocalEvents(): Promise<void> {
+  if (localServerEventLogStore) {
+    try {
+      await localServerEventLogStore.init();
+      localServerEventLogReady = true;
+      console.log('  [server-event-log] persistent diagnostics enabled (collection=cds_server_events)');
+    } catch (err) {
+      console.warn(`  [server-event-log] init failed, persistent diagnostics disabled: ${(err as Error).message}`);
+    }
+  }
+}
+// Separate collections and fallback paths. Settle all three before mounting any consumer.
+const diagnosticStoresStartedAt = performance.now();
+const [agentActivityStore] = await Promise.all([agentActivityStoreFromEnv(), initRequestLog(), initLocalEvents()]);
+logStartupStage('diagnostic-stores', diagnosticStoresStartedAt);
 const offHostAuditConfig = offHostAuditConfigFromEnv();
 const activeServerEventLogStore: ServerEventLogSink | null = offHostAuditConfig
   ? new OffHostAuditLogSink({ primary: localServerEventLogStore, ...offHostAuditConfig })
@@ -2381,8 +2385,11 @@ async function reconcileSelfUpdateAfterRestart(): Promise<void> {
   try {
     const last = stateService.getSelfUpdateHistory(1)[0];
     if (!last) return;
-    const head = await shell.exec('git rev-parse --short HEAD', { cwd: config.repoRoot, timeout: 15_000 });
-    const outcome = reconcileSelfUpdateOutcome(last, head.exitCode === 0 ? head.stdout.trim() : '');
+    const head = await shell.exec('git rev-parse HEAD', { cwd: config.repoRoot, timeout: 15_000 });
+    const actualSha = head.exitCode === 0 ? head.stdout.trim() : '';
+    try { stateService.confirmSelfUpdateReady(actualSha); }
+    catch (err) { console.warn('[self-update] 交接耗时写入失败', (err as Error).message); }
+    const outcome = reconcileSelfUpdateOutcome(last, actualSha);
     if (!outcome.rolledBack) return;
     console.error(`[self-update] ${outcome.message}`);
     activeServerEventLogStore?.record({
@@ -2576,7 +2583,9 @@ async function initAuthStore(): Promise<void> {
   }
 }
 
+const authStartedAt = performance.now();
 await initAuthStore();
+logStartupStage('auth-store', authStartedAt);
 
 // ── Sync deploy modes from compose file into existing profiles ──
 {
@@ -2784,11 +2793,13 @@ await containerService.restoreStaticWebRuntimes(stateService.getAllBranches());
 // 对外受理部署前恢复并核对历史预约；只读 Docker 实况，未知结果保留，绝不停止或删除容器。
 const localMemoryBranches = stateService.getAllBranches().filter(branch =>
   config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
+const reservationStartedAt = performance.now();
 const memoryRecovery = await restoreDeploymentMemoryReservations(localMemoryBranches,
   branch => stateService.getEffectiveProfilesForBranch(branch), { shell });
 if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
   `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,
 );
+logStartupStage('memory-recovery', reservationStartedAt);
 logStartupStage('runtime-restore', runtimeRestoreStartedAt);
 
 // 2026-09-08 宿主过载复盘：托管容器挂低权重 slice。探测一次 docker cgroup driver，
@@ -2798,7 +2809,9 @@ logStartupStage('runtime-restore', runtimeRestoreStartedAt);
 // executor 节点同样要跑：它用的是同一个 ContainerService 在**自己那台宿主**上构建和
 // 起容器，那些负载照样会和 executor API 抢 CPU（Codex 八轮 P2）。跳过的只有预览实例
 // ——它跑在容器里，不接管宿主 cgroup，这个判断在 resolveWorkloadCgroup 内部做。
+const cgroupStartedAt = performance.now();
 const cg = await resolveWorkloadCgroup(shell);
+logStartupStage('cgroup', cgroupStartedAt);
 console.log(`  [workload-cgroup] ${cg.enabled ? `启用 --cgroup-parent ${cg.parent}` : '未启用'}（driver=${cg.driver}，权重${cg.weightManaged ? '由 systemd 接管' : '未接管'}）：${cg.reason}`);
 
 // 2026-06-23：项目级资源占用采样（CPU/内存/构建频次）。每 N 秒跑一次
@@ -6018,13 +6031,6 @@ function listenWithRetry(
     if (listening) return; // retry scheduled before success became visible
     const s = server.listen(port, bind.host, () => {
       listening = true;
-      // 2026-05-07 timing 审视:盖戳 daemon ready,让 recordSelfUpdate 能算
-      // 真实"用户感受到的等待" totalElapsedMs。详见 report.cds.self-update-timing-audit.md
-      try { stateService.recordDaemonReady(); } catch { /* 不致命 */ }
-      // 自更新结果对账（E37）：**更新成没成，以重启之后的 HEAD 为准**。
-      // 上一版把「构建成功」当成了「更新成功」——2026-08-18 一次崩溃回滚之后，
-      // 历史里仍然写着 success 与新 sha，而机器上是旧版，回滚在任何地方都查不到。
-      void reconcileSelfUpdateAfterRestart();
       // 监听地址永远不该靠猜：直连裸端口失败时，这一行就是答案。
       console.log(`  ${label}: ${describeListenDecision(bind)}`);
       logStartupStage(`${label.toLowerCase()}-listening`, listenStartedAt);
@@ -6193,6 +6199,10 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
 } else {
   // ── Standalone or Scheduler mode: start dashboard + proxy ──
   listenWithRetry(app, config.masterPort, 'Dashboard', () => {
+    // 只以 Dashboard 成功监听为交接终点，Worker、Executor 端口就绪不能代替主控。
+    try { stateService.recordDaemonReady(); }
+    catch (err) { console.warn('[self-update] 监听时间写入失败', (err as Error).message); }
+    void reconcileSelfUpdateAfterRestart();
     confirmMaintenanceBoot(config.repoRoot);
     console.log(`  Dashboard:  http://localhost:${config.masterPort}`);
     console.log(`  Worker:     http://localhost:${config.workerPort}`);

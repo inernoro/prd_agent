@@ -1020,7 +1020,7 @@ function ServiceTable({
 export function OverviewPanel({
   services: rawServices, running, lifecycle, branchName, commitSha, commitMessage, targetCommitSha, ciImageStatus,
   lastReadyAt, lastDeployAt, deployDurationMs,
-  entries, deployments, metricSeries, liveStats, metricsReady, metricsError, seriesError,
+  entries, entryReadStatus, deployments, metricSeries, liveStats, metricsReady, metricsError, seriesError,
   replicaSummary, infraSummary,
   now, windowMinutes, bucketSeconds, rangeStart, rangeEnd,
   onRefreshMetrics, onConfigureEntries, onOpenDeployments, relationSlot,
@@ -1048,6 +1048,7 @@ export function OverviewPanel({
   lastDeployAt?: string;
   deployDurationMs?: number;
   entries: OverviewEntry[];
+  entryReadStatus?: 'loading' | 'error';
   deployments: OverviewDeployment[];
   metricSeries: Record<string, MetricSeries>;
   /**
@@ -1423,8 +1424,11 @@ export function OverviewPanel({
             {badServices.length > 0 ? <p className="mt-1 text-sm text-bad">异常服务：{badServices.map(sv => sv.profileId).join('、')}</p> : null}
           </div>
           <div className="min-w-0 max-w-full text-sm" data-testid="kpi-entries">
-            {primaryEntry ? <a href={primaryEntry.url} target="_blank" rel="noreferrer" className={`inline-flex max-w-full items-center gap-2 break-all font-medium hover:underline ${entriesReachable ? 'text-primary' : 'text-muted-foreground'}`} title={primaryEntry.url}><ExternalLink className="h-4 w-4 shrink-0" />{entryHost}</a> : <span className="text-muted-foreground">尚无入口</span>}
-            <p className="mt-1 text-sm text-muted-foreground">{entries.length} 个入口 · {copy.entryLabel.replace(/^\s*·\s*/, '')}</p>
+            {primaryEntry ? <a href={primaryEntry.url} target="_blank" rel="noreferrer" className={`inline-flex max-w-full items-center gap-2 break-all font-medium hover:underline ${entriesReachable ? 'text-primary' : 'text-muted-foreground'}`} title={primaryEntry.url}><ExternalLink className="h-4 w-4 shrink-0" />{entryHost}</a> : <span className="text-muted-foreground">{entryReadStatus ? '入口' : '尚无入口'}</span>}
+            <p className="mt-1 text-sm text-muted-foreground">
+              {entryReadStatus === 'loading' ? '正在读取入口' : entryReadStatus === 'error' ? '入口列表尚未确认'
+                : <>{entries.length} 个入口 · {copy.entryLabel.replace(/^\s*·\s*/, '')}</>}
+            </p>
             {onConfigureEntries ? <button type="button" className="mt-1 inline-flex min-h-8 items-center gap-1 text-sm text-muted-foreground hover:text-foreground" onClick={onConfigureEntries}><Settings className="h-4 w-4" />修改地址</button> : null}
           </div>
         </div>

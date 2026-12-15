@@ -210,7 +210,7 @@ import { createHumanProjectAccessMiddleware } from './middleware/human-project-a
 import { ARTIFACT_VERIFICATION_SOURCE } from './shared/artifact-verification-metrics.js';
 import { createUserProjectAccessRouter } from './routes/user-project-access.js';
 import { resolveActorFromRequest } from './services/actor-resolver.js';
-import type { StateService } from './services/state.js';
+import { selfUpdateCompletionAt, type StateService } from './services/state.js';
 import type { WorktreeService } from './services/worktree.js';
 import type { ContainerService } from './services/container.js';
 import type { ProxyService } from './services/proxy.js';
@@ -3211,6 +3211,8 @@ export function createServer(deps: ServerDeps): express.Express {
   };
   const previewAccess = new PlanningPreviewAccess({
     store: previewAccessStore,
+    hosted: host => isPreviewInstance() || clusterIdentity.getConfig()?.role === 'member'
+      ? undefined : resolvePanelSso()?.previewAccessTarget(host),
     approver: async (projectId, userId) => {
       const user = await authService?.findUserById(userId);
       if (!user || !activeProjectMember(user, projectId)) return undefined;
@@ -5391,7 +5393,11 @@ export function createServer(deps: ServerDeps): express.Express {
       fromSha: record.fromSha,
       toSha: record.toSha,
       status: record.status,
+      timingVersion: record.timingVersion,
+      startedAt: record.startedAt,
       durationMs: record.durationMs,
+      readyAt: record.readyAt,
+      handoffMs: record.handoffMs,
       totalElapsedMs: record.totalElapsedMs,
       updateMode: record.updateMode,
       timings: record.timings,
@@ -6202,7 +6208,7 @@ export function createServer(deps: ServerDeps): express.Express {
       cdsAt: sha => {
         const update = deps.stateService.getSelfUpdateHistory(20)
           .find(row => row.status === 'success' && row.toSha && sha.startsWith(row.toSha.toLowerCase()));
-        return update ? new Date(Date.parse(update.ts) + (update.totalElapsedMs ?? 0)).toISOString() : undefined;
+        return selfUpdateCompletionAt(update);
       },
       production: projectId => readDesignProductionRelease(deps.stateService, projectId),
       applicationRoots: projectId => deps.stateService.getBuildProfiles().filter(profile => profile.projectId === projectId)

@@ -121,7 +121,7 @@ import { resolveReleaseSteps, type ReleaseRunProgressLike, type ReleaseStepState
 import {
   buildBranchResources,
   ResourceIcon,
-  type BranchResource,
+  type BranchResourceCard,
   type BranchResourceInfraInput,
   type BranchResourceProfileInput,
 } from '@/lib/resources';
@@ -187,7 +187,7 @@ const PENDING_ACTION_LABELS: Record<string, string> = {
 };
 
 /* 稳定的空数组引用：给 memo 化的 BranchCard 当默认值，避免每次渲染新建 [] 打破浅比较。 */
-const EMPTY_RESOURCES: BranchResource[] = [];
+const EMPTY_RESOURCES: BranchResourceCard[] = [];
 const EMPTY_ACTIVITY: ActivityEvent[] = [];
 
 // BranchListSkeleton 的 SSOT 在 @/components/skeletons/PageSkeletons（路由切换骨架与本页数据骨架共用同一副）。
@@ -230,7 +230,7 @@ interface BranchSummary {
   replicaSets?: Record<string, { enabled?: boolean; members?: RsCardMember[] }>;
   /** 本分支额外服务（branch-local profile）；后端列表接口随分支下发，env 已脱敏，这里只用 id */
   extraProfiles?: Array<{ id: string }>;
-  resources?: BranchResource[];
+  resources?: BranchResourceCard[];
   createdAt: string;
   lastPushAt?: string;
   lastAccessedAt?: string;
@@ -799,8 +799,8 @@ export function indexBranchActivity(events: ActivityEvent[]): Map<string, Activi
 export function createBranchResourceLookup(
   { buildProfiles, infraServices, config, previewMode }: Pick<OkLoadState, 'buildProfiles' | 'infraServices' | 'config' | 'previewMode'>,
 ) {
-  const fallback = new WeakMap<BranchSummary, BranchResource[]>();
-  return (branch: BranchSummary): BranchResource[] => {
+  const fallback = new WeakMap<BranchSummary, BranchResourceCard[]>();
+  return (branch: BranchSummary): BranchResourceCard[] => {
     if (branch.resources?.length) return branch.resources;
     const cached = fallback.get(branch);
     if (cached) return cached;
@@ -2145,7 +2145,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     try {
       const [projectResult, branchesResult] = await Promise.allSettled([
         apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}`),
-        apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&live=false`),
+        apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false`),
       ]);
       const unavailable = projectResult.status === 'rejected' ? projectUnavailable(projectResult.reason) : null;
       if (unavailable) {
@@ -2209,7 +2209,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     const snapshot = trackBranchSnapshot(projectId);
     pendingSnapshots.current.add(snapshot);
     try {
-      const branchesRes = await apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&live=false${fresh ? '&fresh=1' : ''}`, { signal });
+      const branchesRes = await apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}`, { signal });
       if (signal?.aborted) return;
       let needsEmptyRecheck = false;
       pendingSnapshots.current.delete(snapshot);
@@ -2262,7 +2262,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     const snapshot = trackBranchSnapshot(projectId);
     pendingSnapshots.current.add(snapshot);
     try {
-      const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
+      const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
       const infraRequest = canManageConsole ? apiRequest<{ services: InfraServiceSummary[] }>(infraUrl)
@@ -2271,7 +2271,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}`),
         apiRequest<BranchesResponse>(branchUrl),
         apiRequest<PreviewModeResponse>(`/api/projects/${encodeURIComponent(projectId)}/preview-mode`),
-        apiRequest<CdsConfigResponse>('/api/config'),
+        apiRequest<CdsConfigResponse>('/api/config?view=preview-address'),
         apiRequest<{ profiles: BuildProfileSummary[] }>(profilesUrl),
       ]);
       if (version !== refreshVersion.current) return;
@@ -2443,7 +2443,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   // 失败静默降级到"无 dropdown,但 Crumb 项目名仍能跳 /project-list"。
   useEffect(() => {
     let cancelled = false;
-    void apiRequest<{ projects: ProjectSummary[] }>('/api/projects')
+    void apiRequest<{ projects: ProjectSummary[] }>('/api/projects?view=branch-switcher')
       .then((res) => {
         if (cancelled) return;
         setAllProjects(res.projects || []);
@@ -2885,7 +2885,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     [resourceConfig?.buildProfiles, resourceConfig?.infraServices, resourceConfig?.config, resourceConfig?.previewMode],
   );
   const branchResourcesById = useMemo(() => {
-    const map = new Map<string, BranchResource[]>();
+    const map = new Map<string, BranchResourceCard[]>();
     if (resourcesFor) for (const branch of allBranches) map.set(branch.id, resourcesFor(branch));
     return map;
   }, [allBranches, resourcesFor]);
@@ -3072,7 +3072,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   }, [pinIntoGroup, saveBranchGroups]);
   const branchOverview = useMemo(() => {
     const { parts, queued, slot } = summarizeBranchStates(branches, actions, projectProfileIds);
-    const infraById = new Map<string, BranchResource>();
+    const infraById = new Map<string, BranchResourceCard>();
     for (const list of branchResourcesById.values()) {
       for (const resource of list) {
         if (resource.source === 'infra' && !infraById.has(resource.id)) infraById.set(resource.id, resource);
@@ -3209,7 +3209,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     });
   }, [showDrawer]);
 
-  const openBranchResourcePanel = useCallback((branch: BranchSummary, resource: BranchResource) => {
+  const openBranchResourcePanel = useCallback((branch: BranchSummary, resource: BranchResourceCard) => {
     void showDrawer(branch.id, () => {
       setDetailDrawerResourceFocus({
         resourceId: resource.id,
@@ -3247,7 +3247,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       }
       let latestBranch: BranchSummary | undefined;
       if (projectId) {
-        const latest = await apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&live=false`);
+        const latest = await apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false`);
         latestBranch = latest.branches.find((item) => item.id === branch.id);
       }
       const failure = deployFailureMessage(latestBranch, projectProfileIds);
@@ -3626,7 +3626,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     onRelease: canManageConsole ? (branch: BranchSummary) => cardCallbacksRef.current.setReleaseBranchId(branch.id) : undefined,
     onDeploy: (branch: BranchSummary) => void cardCallbacksRef.current.deployBranch(branch, false),
     onDetail: (branch: BranchSummary) => cardCallbacksRef.current.openBranchDetail(branch.id),
-    onResourcePanel: (branch: BranchSummary, resource: BranchResource) => cardCallbacksRef.current.openBranchResourcePanel(branch, resource),
+    onResourcePanel: (branch: BranchSummary, resource: BranchResourceCard) => cardCallbacksRef.current.openBranchResourcePanel(branch, resource),
     onPull: (branch: BranchSummary) => void cardCallbacksRef.current.pullBranch(branch),
     onStop: (branch: BranchSummary) => void cardCallbacksRef.current.stopBranch(branch),
     onRestart: (branch: BranchSummary) => void cardCallbacksRef.current.restartBranch(branch),
@@ -5581,7 +5581,7 @@ interface BranchCardHandlers {
   // 里已有的服务，补不回缺失的 profile（正是本次 openvisual 漂移的病根）。
   onDeploy: (branch: BranchSummary) => void;
   onDetail: (branch: BranchSummary) => void;
-  onResourcePanel: (branch: BranchSummary, resource: BranchResource) => void;
+  onResourcePanel: (branch: BranchSummary, resource: BranchResourceCard) => void;
   onPull: (branch: BranchSummary) => void;
   onStop: (branch: BranchSummary) => void;
   onRestart: (branch: BranchSummary) => void;
@@ -5764,7 +5764,7 @@ const BranchCard = memo(function BranchCard({
   draggableToGroup,
 }: {
   branch: BranchSummary;
-  resources: BranchResource[];
+  resources: BranchResourceCard[];
   /** 项目构建配置 id；认僵尸服务用，null = 没取到、不过滤 */
   projectProfileIds?: ReadonlySet<string> | null;
   action?: BranchAction;
@@ -5807,7 +5807,7 @@ const BranchCard = memo(function BranchCard({
   const onRelease = handlers.onRelease ? () => handlers.onRelease?.(branch) : undefined;
   const onDeploy = () => handlers.onDeploy(branch);
   const onDetail = () => handlers.onDetail(branch);
-  const onResourcePanel = (resource: BranchResource) => handlers.onResourcePanel(branch, resource);
+  const onResourcePanel = (resource: BranchResourceCard) => handlers.onResourcePanel(branch, resource);
   const onPull = () => handlers.onPull(branch);
   const onStop = () => handlers.onStop(branch);
   const onRestart = () => handlers.onRestart(branch);

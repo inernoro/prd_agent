@@ -579,3 +579,64 @@ describe('同轮本机精确镜像复核', () => {
     expect(reuse).not.toHaveBeenCalled();
   });
 });
+
+describe('当前版本整组重放', () => {
+  const fixed = image + '@' + id;
+  const labels = (revision: string) => ({ Labels: { 'org.opencontainers.image.revision': revision } });
+  const metadata = { Id: id, RepoDigests: [digest], Os: 'linux', Architecture: 'amd64', Config: labels(target) };
+  const roles = ['api', 'worker'].map(role => ({ ...profile(role), dockerImage: fixed, buildScope: ['api'] }));
+  function replay() {
+    const shell = fixture();
+    const measurement = new ArtifactVerificationAttempt();
+    const cache = new ImageCacheGovernance({ shell, catalog: '/unused', instanceId: 'same', budgetBytes: 1, protectedReferences: () => [] });
+    configureImageCacheGovernance(cache);
+    const batch = vi.fn(async () => ({ [digest]: metadata }));
+    Object.assign(cache, { reuseDeploymentDigests: batch });
+    const prepare = vi.spyOn(cache, 'prepare').mockResolvedValue({ token: 'new-pin' });
+    const pull = vi.spyOn(cache, 'executePull').mockResolvedValue({ recorded: true, outcome: 'access-denied' });
+    vi.spyOn(cache, 'settlePulls').mockResolvedValue([]);
+    return { shell, measurement, batch, prepare, pull, options: { measurement, replayImages: new Set([fixed]) } };
+  }
+
+  it('逐个服务重算证明，共享镜像只查一次，命中不再申请拉取', async () => {
+    const { shell, options, batch, prepare, measurement } = replay();
+    const result = await inspectDeploymentArtifacts(shell, roles, target, undefined, options);
+    expect(result).toMatchObject({ state: 'ready', artifacts: [{ profileIds: ['api', 'worker'], image: digest, revision: target }] });
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith([digest], expect.any(Function), undefined);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(measurement.snapshot()).toMatchObject({ pullRequests: 0, reusedImages: 1 });
+  });
+
+  it('重放仍校验执行器平台和每项历史组件范围', async () => {
+    const { shell, batch, options } = replay();
+    batch.mockResolvedValueOnce({ [digest]: { ...metadata, Architecture: 'arm64' } });
+    expect(await inspectDeploymentArtifacts(shell, roles, target, undefined, options)).toMatchObject({ reason: 'platform-mismatch' });
+    batch.mockResolvedValueOnce({ [digest]: { ...metadata, Config: labels('a'.repeat(40)) } });
+    const compare = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(await inspectDeploymentArtifacts(shell, [roles[0], { ...roles[1], buildScope: ['worker'] }], target,
+      undefined, { ...options, isComponentUnchangedSince: compare })).toMatchObject({ reason: 'revision-mismatch', profileIds: ['worker'] });
+    expect(compare).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['mismatch', 'unavailable', 'untrusted', 'tag', 'cnb'])('%s 继续按原路径拉取，拒绝时不能启动', async scenario => {
+    const { shell, batch, pull, options } = replay();
+    if (scenario === 'mismatch') batch.mockResolvedValueOnce({ [digest]: { ...metadata, RepoDigests: [digest.replace('worker', 'other')] } });
+    if (scenario === 'unavailable') batch.mockRejectedValueOnce(new Error('busy'));
+    const dockerImage = scenario === 'tag' ? image : scenario === 'cnb' ? fixed.replace('ghcr.io', 'docker.cnb.cool') : fixed;
+    const replayImages = scenario === 'untrusted' ? undefined : new Set([dockerImage]);
+    const response = await inspectDeploymentArtifacts(shell, [{ ...roles[0], dockerImage }], target, undefined, { ...options, replayImages });
+    expect(response).toMatchObject({ state: 'waiting', reason: 'access-denied' });
+    expect(batch).toHaveBeenCalledTimes(['mismatch', 'unavailable'].includes(scenario) ? 1 : 0);
+    expect(pull).toHaveBeenCalledTimes(1);
+  });
+
+  it('宿主批量核验中资格失效时终止且不重新拉取', async () => {
+    const { shell, batch, options, prepare } = replay();
+    let valid = true;
+    batch.mockImplementationOnce(async () => { valid = false; return { [digest]: metadata }; });
+    await expect(inspectDeploymentArtifacts(shell, roles, target, () => { if (!valid) throw new Error('superseded'); }, options))
+      .rejects.toThrow('superseded');
+    expect(prepare).not.toHaveBeenCalled();
+  });
+});
