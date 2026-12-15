@@ -188,6 +188,7 @@ describe('Branch Routes', () => {
     });
     it('仅传提交时自动查询并保存核验后的规范运行链接', async () => {
       const entry = seedClaim(); const original = globalThis.fetch;
+      const save = vi.spyOn(stateService, 'save');
       globalThis.fetch = vi.fn<typeof fetch>()
         .mockResolvedValueOnce(new Response(JSON.stringify({ workflow_runs: [{ ...run, id: 123 }] })))
         .mockResolvedValueOnce(new Response(JSON.stringify(run)));
@@ -197,7 +198,9 @@ describe('Branch Routes', () => {
         expect((result.body as any).patch.ciWorkflowRunUrl).toBe('https://github.com/acme/old-repo/actions/runs/123');
         expect(stateService.getBranch(entry.id)?.ciWorkflowRunUrl).toBe('https://github.com/acme/old-repo/actions/runs/123');
         expect(stateService.getBranch(entry.id)?.ciImageStatus).toBe('ready');
-      } finally { globalThis.fetch = original; }
+        expect(save).toHaveBeenCalledWith([{ kind: 'branches', id: entry.id }]);
+        expect(save).not.toHaveBeenCalledWith();
+      } finally { globalThis.fetch = original; save.mockRestore(); }
     });
     it('省略链接时不复用旧失败运行链接，而是查询同提交的新运行', async () => {
       const entry = seedClaim(); entry.ciWorkflowRunUrl = 'https://github.com/acme/old-repo/actions/runs/123'; entry.ciImageStatus = 'failed';

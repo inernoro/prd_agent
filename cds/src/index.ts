@@ -2603,7 +2603,8 @@ logStartupStage('auth-store', authStartedAt);
           stateService.updateBuildProfile(bp.id, { deployModes: bp.deployModes });
         }
       }
-      stateService.save();
+      // buildProfiles belongs to the global document. Leave unrelated run history untouched.
+      stateService.save([{ kind: 'global' }]);
       break; // Only process first matching compose file
     } catch { /* skip */ }
   }
@@ -4298,7 +4299,8 @@ janitorService.setRemoveFn(async id => {
       console.warn(`  [infra] Orphan container detected: ${info.containerName} (service.id=${id}). Not managed by current state.`);
     }
 
-    stateService.save();
+    // All infrastructure rows, including same-named services in other projects, live in global.
+    stateService.save([{ kind: 'global' }]);
     if (stateServices.length > 0) {
       const running = stateServices.filter(s => s.status === 'running').length;
       console.log(`  [infra] ${stateServices.length} service(s) configured, ${running} running`);
@@ -4941,12 +4943,7 @@ janitorService.setRemoveFn(async id => {
     dockerEventMonitor.start();
     void systemLogMonitor.start();
     if (schedulerService.isEnabled()) {
-      for (const b of stateService.getAllBranches()) {
-        if (b.heatState === undefined && b.status === 'running') {
-          b.heatState = 'hot';
-        }
-      }
-      stateService.save();
+      schedulerService.restoreRunningHeat();
       schedulerService.start();
     }
     if (config.mode !== 'executor') {

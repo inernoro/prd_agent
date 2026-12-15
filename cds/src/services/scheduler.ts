@@ -300,6 +300,18 @@ export class SchedulerService {
     console.log(`[scheduler] maxHotBranches set to ${max} at runtime (via UI)`);
   }
 
+  /** Upgrade legacy running rows once at boot, preserving access times and explicit heat states. */
+  restoreRunningHeat(): void {
+    if (!this.isEnabled()) return;
+    const changed: string[] = [];
+    for (const [id, branch] of Object.entries(this.stateService.getState().branches)) {
+      if (branch.heatState !== undefined || branch.status !== 'running') continue;
+      branch.heatState = 'hot';
+      changed.push(id);
+    }
+    if (changed.length) this.stateService.save(changed.map(id => ({ kind: 'branches', id })));
+  }
+
   /**
    * Start the periodic tick. Safe to call multiple times.
    * Does nothing when scheduler is disabled.

@@ -250,6 +250,59 @@ describe('MongoSplitStateBackingStore', () => {
     } finally { clones.mockRestore(); scheduler.stop(); await store.close(); }
   });
 
+  it.each(['scoped', 'pending-full'] as const)('boot heat and image claims preserve %s state across reopen', async mode => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    const running: BranchEntry = { id: 'b', projectId: 'prd-agent', branch: 'main', worktreePath: '/unused',
+      status: 'running', createdAt: '2026-07-21T00:00:00.000Z', services: {} };
+    seed.branches = { b: running, cold: { ...running, id: 'cold', branch: 'cold', heatState: 'cold' },
+      idle: { ...running, id: 'idle', branch: 'idle', status: 'idle' }, another: { ...running, id: 'another', branch: 'another' } };
+    seed.deploymentRuns = Object.fromEntries(Array.from({ length: 20 }, (_, i) => {
+      const run = makeRun('kept-' + i, 'cold'); run.events[0].message = 'history'.repeat(1024); return [run.id, run];
+    }));
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-boot-unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const scheduler = new SchedulerService(state, { enabled: true, maxHotBranches: 3,
+      idleTTLSeconds: 900, tickIntervalSeconds: 60, pinnedBranches: [] });
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    const saves = vi.spyOn(state, 'save');
+    try {
+      state.getState().buildProfiles.push({ id: 'web', projectId: 'prd-agent', name: 'web',
+        dockerImage: 'node', workDir: '.', containerPort: 8080 } as CdsState['buildProfiles'][number]);
+      state.getState().infraServices.push({ id: 'db', projectId: 'prd-agent', status: 'running' } as CdsState['infraServices'][number]);
+      if (mode === 'pending-full') state.save();
+      state.save([{ kind: 'global' }]);
+      scheduler.restoreRunningHeat();
+      expect(saves).toHaveBeenLastCalledWith(expect.arrayContaining([
+        { kind: 'branches', id: 'b' }, { kind: 'branches', id: 'another' },
+      ]));
+      saves.mockClear();
+      scheduler.restoreRunningHeat();
+      expect(saves).not.toHaveBeenCalled();
+      state.updateBranchGithubMeta('b', { ciTargetSha: 'a'.repeat(40), ciImageStatus: 'ready' });
+      state.save([{ kind: 'branches', id: 'b' }]);
+      await state.flush();
+      expect(clones.mock.calls.filter(([v]) => v === state.getState())).toHaveLength(mode === 'scoped' ? 0 : 1);
+      clones.mockRestore();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.branches.b).toMatchObject({ heatState: 'hot', ciTargetSha: 'a'.repeat(40), ciImageStatus: 'ready' });
+        expect(durable.branches.b.lastAccessedAt).toBeUndefined();
+        expect(durable.branches.another.heatState).toBe('hot');
+        expect(durable.branches.cold.heatState).toBe('cold');
+        expect(durable.branches.idle.heatState).toBeUndefined();
+        expect(durable.buildProfiles).toContainEqual(expect.objectContaining({ id: 'web' }));
+        expect(durable.infraServices).toContainEqual(expect.objectContaining({ id: 'db', status: 'running' }));
+        expect(Object.keys(durable.deploymentRuns ?? {})).toHaveLength(20);
+        for (const run of Object.values(durable.deploymentRuns ?? {})) expect(run.events[0].message).toBe('history'.repeat(1024));
+      } finally { await reopened.close(); }
+    } finally { saves.mockRestore(); clones.mockRestore(); scheduler.stop(); await store.close(); }
+  });
+
   async function acceptedRunFixture() {
     const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle); await store.init();
     const seed = emptyState(); seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
