@@ -255,6 +255,94 @@ public sealed class ImageGenRunTerminalPersistenceTests
         Assert.Equal(JsonValueKind.Null, payload.RootElement.GetProperty("errorMessage").ValueKind);
     }
 
+    private const string Branch = "test-project::test-branch";
+    private const string Scope = Branch + "::revision::test-commit";
+    private static readonly string ReadToken = Guid.NewGuid().ToString("N");
+
+    [Fact]
+    public void DeliveryReaderRequiresPreviewRevisionAndOwnToken()
+    {
+        Assert.Null(ImageDeliveryMonitor.Create(null, null, ReadToken));
+        Assert.Null(ImageDeliveryMonitor.Create(Branch, null, ReadToken));
+        Assert.Null(ImageDeliveryMonitor.Create(Branch, "elsewhere::revision::other", ReadToken));
+        Assert.Null(ImageDeliveryMonitor.Create(Branch, Scope, "short"));
+        var reader = Assert.IsType<ImageDeliveryMonitor>(ImageDeliveryMonitor.Create(Branch, Scope, ReadToken));
+        Assert.False(reader.Authorized(""));
+        Assert.False(reader.Authorized("Bearer " + Guid.NewGuid().ToString("N")));
+        Assert.True(reader.Authorized("Bearer " + ReadToken));
+    }
+
+    [Fact]
+    public async Task DeliveryWindowReadsOnlyCommittedScopedRunsAndKeepsPrivateFieldsOut()
+    {
+        await using var fixture = await MongoFixture.CreateAsync();
+        var monitor = ImageDeliveryMonitor.Create(Branch, Scope, ReadToken)!;
+        var visual = AppCallerRegistry.VisualAgent.Image.Text2Img;
+        var illustration = AppCallerRegistry.LiteraryAgent.Illustration.Text2Img;
+        async Task<ImageGenRun> Finish(string caller, string? error, string? scope)
+        {
+            var run = NewRun(ImageGenRunStatus.Running, error == null ? 0 : 1);
+            run.DeploymentSlug = scope;
+            run.AppCallerCode = caller;
+            await fixture.Db.ImageGenRuns.InsertOneAsync(run);
+            if (error != null)
+                await fixture.Db.ImageGenRunItems.InsertOneAsync(new ImageGenRunItem
+                {
+                    Id = $"{run.Id}:0:0", RunId = run.Id, OwnerAdminId = run.OwnerAdminId,
+                    Status = ImageGenRunItemStatus.Error, ErrorCode = error, ErrorMessage = "private-detail"
+                });
+            var status = error == null ? ImageGenRunStatus.Completed : ImageGenRunStatus.Failed;
+            Assert.True(await fixture.Worker.PersistTerminalStateAsync(run, run, status, default));
+            return run;
+        }
+
+        var failure = await Finish(visual, GatewayBillingFailure.InsufficientBalance, Scope);
+        await Finish(visual, null, Scope);
+        await Finish(illustration, ErrorCodes.RATE_LIMITED, Scope);
+        await Finish(visual, ErrorCodes.IMAGE_GEN_TIMEOUT, null);
+        await Finish(visual, ErrorCodes.IMAGE_GEN_TIMEOUT, Scope + "-other");
+        await Finish("other-business", null, Scope);
+        foreach (var status in new[] { ImageGenRunStatus.Running, ImageGenRunStatus.Cancelled, ImageGenRunStatus.Completed })
+        {
+            var run = NewRun(status, 0);
+            run.DeploymentSlug = Scope;
+            run.AppCallerCode = visual;
+            run.EndedAt = status == ImageGenRunStatus.Completed ? DateTime.UtcNow.AddMinutes(-7) : DateTime.UtcNow;
+            await fixture.Db.ImageGenRuns.InsertOneAsync(run);
+        }
+        var now = DateTimeOffset.UtcNow.AddSeconds(3);
+        async Task<string> Read() => JsonSerializer.Serialize(await monitor.ReadAsync(fixture.Db.ImageGenRuns, now, default));
+        var snapshot = await Read();
+        Assert.Equal(snapshot, await Read());
+        foreach (var secret in new[] { ReadToken, failure.Id, failure.OwnerAdminId, "private-detail", Branch })
+            Assert.DoesNotContain(secret, snapshot);
+        using var doc = JsonDocument.Parse(snapshot);
+        var checks = doc.RootElement.GetProperty("checks");
+        JsonElement Results(string id) => checks.GetProperty(id)[0].GetProperty("finalWindow").GetProperty("results");
+        var results = Results("visual-image.text2img");
+        Assert.Equal(2, results.GetArrayLength());
+        var failed = results.EnumerateArray().Single(r => r.GetProperty("outcome").GetString() == "failed");
+        var done = results.EnumerateArray().Single(r => r.GetProperty("outcome").GetString() == "delivered");
+        Assert.Equal("billing", failed.GetProperty("block").GetString());
+        Assert.Equal("business", done.GetProperty("route").GetString());
+        Assert.Equal(done.GetProperty("userKey").GetString(), failed.GetProperty("userKey").GetString());
+        Assert.NotEqual(done.GetProperty("id").GetString(), failed.GetProperty("id").GetString());
+        var other = Assert.Single(Results("literary-image.text2img").EnumerateArray());
+        Assert.False(other.TryGetProperty("block", out _));
+        Assert.Equal("request_limit", other.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public void IncompleteOrOverloadedWindowsCannotClaimSuccessfulDelivery()
+    {
+        var reader = ImageDeliveryMonitor.Create(Branch, Scope, ReadToken)!;
+        var row = new ImageDeliveryMonitor.Terminal("r", "u", AppCallerRegistry.VisualAgent.Image.Text2Img,
+            DateTime.UtcNow, ImageGenRunStatus.Completed, null, 2, 1, 0);
+        var end = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Assert.Null(reader.Describe([row], end));
+        Assert.Null(reader.Describe(Enumerable.Repeat(row with { Done = 2 }, 2001).ToList(), end));
+    }
+
     private static ImageGenRun NewRun(ImageGenRunStatus status, int failed) => new()
     {
         Id = Guid.NewGuid().ToString("N"),

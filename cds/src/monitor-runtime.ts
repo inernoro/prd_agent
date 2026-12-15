@@ -8,10 +8,24 @@ import { notifyTestReceipt, testDestination } from './services/result-notificati
 import { projectResults } from './services/monitor-projection.js';
 import { observe, sourceKey, type Receipt, type ResultSource, type SourceState } from './services/monitor-results.js';
 
-async function readSource(s: ResultSource) {
+/** 只给配置绑定的单个预览来源加凭据。自检内容和重定向都不能指定接收方。 */
+export function previewSourceHeaders(sources: ResultSource[], env: NodeJS.ProcessEnv) {
+  const key = env.CDS_MONITOR_PREVIEW_TOKEN;
+  const url = env.CDS_MONITOR_PREVIEW_URL;
+  const project = env.CDS_MONITOR_PREVIEW_PROJECT;
+  if (!key && !url && !project) return () => undefined;
+  const matches = sources.filter(s => s.url === url && s.kind === 'results'
+    && s.projectId === project && s.environment === 'preview');
+  if (matches.length !== 1 || !key || !/^[A-Za-z0-9._~-]{32,256}$/.test(key)) {
+    throw new Error('请为唯一的预览来源配置匹配的地址、项目与只读令牌');
+  }
+  return (s: ResultSource) => s === matches[0] ? { Authorization: 'Bearer ' + key } : undefined;
+}
+
+async function readSource(s: ResultSource, auth?: { Authorization: string }) {
   const response = await fetch(s.url, {
     signal: AbortSignal.timeout(Math.min(s.intervalSeconds * 900, 8000)),
-    redirect: 'manual', headers: { Accept: 'application/health+json, application/json' },
+    redirect: 'manual', headers: { ...auth, Accept: 'application/health+json, application/json' },
   });
   if (!response.ok || !response.body) {
     await response.body?.cancel();
@@ -66,6 +80,7 @@ async function main() {
     ids.add(s.id);
   }
 
+  const headersFor = previewSourceHeaders(sources, process.env);
   await mkdir(viewDir, { recursive: true, mode: 0o700 });
   const previous: Checkpoint = JSON.parse(await readFile(stateFile, 'utf8').catch(e => {
     if (e.code !== 'ENOENT') throw e;
@@ -83,7 +98,7 @@ async function main() {
     const key = sourceKey(source);
     while (true) {
       const start = Date.now();
-      const { doc, error } = await readSource(source).catch(e => ({ error: explain(e), doc: undefined }));
+      const { doc, error } = await readSource(source, headersFor(source)).catch(e => ({ error: explain(e), doc: undefined }));
       commit = commit.then(async () => {
         const result = observe(source, checkpoint.sources[key], doc, Date.now(), error);
         checkpoint.sources[key] = result.state;

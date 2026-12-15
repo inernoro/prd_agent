@@ -25,11 +25,11 @@ function conclusion(row: ResultReading): [string, string?, string?] {
     const action = resultAction(row, row.guidance);
     return [resultTitle(row), row.guidance?.impact, action];
   }
-  if (row.state === 'recovered') return [`${row.name}已恢复`, '原线路已连续两次成功。', '此前失败的任务仍需单独核对。'];
-  if (row.state === 'verifying') return [`${row.name}已成功一次`, '原线路再成功一次，才能确认恢复。'];
+  if (row.state === 'recovered') return [`${row.name}已恢复`, row.businessOnly ? '连续两笔任务已完成。' : '原线路已连续两次成功。', '此前失败的任务仍需单独核对。'];
+  if (row.state === 'verifying') return [`${row.name}已成功一次`, row.businessOnly ? '下一笔任务也完成后，再确认恢复。' : '原线路再成功一次，才能确认恢复。'];
   if (row.state === 'backup') return [`${row.name}已由备用线路完成`, '原线路仍待验证。'];
   if (row.state === 'watch') return [
-    row.code === 429 ? `${row.name}最近一次被限流` : resultTitle(row),
+    row.code === 429 ? `${row.name}最近一次被限流` : row.reason === 'request_limit' ? `${row.name}触发请求限制` : resultTitle(row),
     '这次失败只做记录，不发送提醒。',
   ];
   return [resultTitle(row)];
@@ -85,7 +85,7 @@ function ResultCard({ row, context, now, featured }: { row: ResultReading; conte
   const receipt = row.event
     ? `${row.event.state === row.state && !row.gap ? '' : '上次'}${row.event.state === 'failed' ? '失败' : '恢复'}提醒已记录`
     : '未触发提醒';
-  const brief = row.state === 'watch' ? row.name + (row.code === 429 ? '被限流' : '未完成') : row.name;
+  const brief = row.state === 'watch' ? row.name + (row.code === 429 ? '被限流' : row.reason === 'request_limit' ? '触发请求限制' : '未完成') : row.name;
   const state = row.gap ? 'gap' : row.state;
   if (!featured) return <details data-state={state} className="br-brief">
     <summary>

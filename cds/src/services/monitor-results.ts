@@ -1,3 +1,4 @@
+import { readFinalWindow, type WindowCursor } from './monitor-window.js';
 import { createHash } from 'node:crypto';
 import { discoverMonitors, flattenChecks, plainLabel } from './monitor-discovery.js';
 import { recordImpact, failedRequest, type ImpactCursor } from './result-impact.js';
@@ -21,7 +22,7 @@ export interface FinalResult {
   at: number; // Unix 秒
   final: true;
   outcome: 'delivered' | 'failed';
-  route: 'primary' | 'backup';
+  route: 'primary' | 'backup' | 'business';
   code?: number;
   block?: ResultBlock;
   reason?: ResultReason;
@@ -35,6 +36,7 @@ interface Cursor extends ImpactCursor {
   failures: number[];
   open: boolean;
   successes: number;
+  window?: WindowCursor;
 }
 export type SourceState = { tasks: Cursor[]; incidents?: ResultIncident[]; samples: number; lastPollAt: number };
 export type Receipt = NonNullable<ResultReading['event']> & Pick<ResultReading, 'projectId' | 'environment' | 'priority'>;
@@ -48,9 +50,9 @@ function isFinal(r: FinalResult, now: number): boolean {
   return !!r && Number.isSafeInteger(r.seq) && r.seq > 0 && r.final === true
     && typeof r.id === 'string' && !!r.id.trim() && r.id.length <= 200
     && Number.isFinite(r.at) && r.at > 0 && r.at * 1000 <= now + 5000
-    && ['delivered', 'failed'].includes(r.outcome) && ['primary', 'backup'].includes(r.route)
+    && ['delivered', 'failed'].includes(r.outcome) && ['primary', 'backup', 'business'].includes(r.route)
     && (r.code === undefined || (Number.isInteger(r.code) && r.code >= 100 && r.code <= 599))
-    && (r.block === undefined || (r.outcome === 'failed' && ['billing', 'quota', 'rate_block'].includes(r.block)));
+    && (r.block === undefined || (r.outcome === 'failed' && ['billing', 'quota', 'rate_block', 'payment', 'overdue'].includes(r.block)));
 }
 
 function resetStreak(c: Cursor): void {
@@ -98,6 +100,7 @@ function consume(c: Cursor, batch: FinalResult[], now: number, receipts: Receipt
     c.recent.push([id, at]);
     if (row.lastAt && at - row.lastAt > windowMs) resetStreak(c);
     row.lastAt = at;
+    row.businessOnly = r.route === 'business';
     row.code = r.code;
     row.reason = r.outcome === 'failed' && r.reason && resultReasons.includes(r.reason) ? r.reason : undefined;
     row.recent = [...(row.recent ?? []), { at, outcome: r.outcome, route: r.route, code: r.code }].slice(-4);
@@ -176,12 +179,24 @@ export function observe(source: ResultSource, previous: SourceState | undefined,
       components.add(id);
     }
     for (const item of monitors) {
-      const results = byId.get(item.componentId)?.finalResults;
-      if (results === undefined || invalid.has(item.componentId) || item.environment === 'production') continue;
+      const check = byId.get(item.componentId);
+      const results = check?.finalResults;
+      const window = check?.finalWindow;
+      if ((results === undefined && window === undefined) || invalid.has(item.componentId) || item.environment === 'production') continue;
       if (!plainLabel(item.name) || (tasks.size >= 100 && !tasks.has(taskKey(source, item.componentId)))) continue;
       const c = touch(item.componentId, item.name);
       c.row.guidance = item.guidance;
-      if (Array.isArray(results)) consume(c, results, now, receipts, incidents);
+      if (window !== undefined) {
+        const next = results === undefined && (!c.seq || c.window) && readFinalWindow(window, c.window, c.seq, now, isFinal);
+        if (!next) {
+          c.row.gap = '任务记录重复、过期或不完整，等待重新读取';
+          continue;
+        }
+        c.window = next.cursor;
+        if (next.reset) resetStreak(c);
+        if (next.changed) c.row.gap = '历史交付记录有变化，已重新计算连续次数';
+        consume(c, next.batch, now, receipts, incidents);
+      } else if (Array.isArray(results) && !c.window) consume(c, results, now, receipts, incidents);
       else c.row.gap = '没有读到逐笔结果列表';
     }
   }

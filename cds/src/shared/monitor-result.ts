@@ -9,7 +9,7 @@ export interface MonitorGuidance {
 }
 
 export type ResultState = 'waiting' | 'watch' | 'failed' | 'backup' | 'verifying' | 'recovered' | 'delivered';
-export type ResultBlock = 'billing' | 'quota' | 'rate_block';
+export type ResultBlock = 'overdue' | 'payment' | 'billing' | 'quota' | 'rate_block';
 export interface ResultReading {
   id: string;
   projectId: string;
@@ -22,8 +22,9 @@ export interface ResultReading {
   lastAt?: number;
   lastSuccessAt?: number;
   /** 仅保留去重后的最终交付。旧快照没有这段记录。 */
-  recent?: { at: number; outcome: 'delivered' | 'failed'; route: 'primary' | 'backup'; code?: number }[];
+  recent?: { at: number; outcome: 'delivered' | 'failed'; route: 'primary' | 'backup' | 'business'; code?: number }[];
   consecutive: number;
+  businessOnly?: boolean;
   block?: ResultBlock;
   code?: number;
   reason?: ResultReason;
@@ -40,8 +41,10 @@ export function resultTitle(row: ResultReading): string {
     case 'delivered': return `${name}最近一次成功`;
     case 'backup': return `${name}已由备用线路完成，原线路仍待验证`;
     case 'verifying': return `${name}已成功一次，等待再次确认恢复`;
-    case 'recovered': return `${name}已恢复，原线路连续两次成功`;
+    case 'recovered': return row.businessOnly ? `${name}已恢复，连续两笔任务完成` : `${name}已恢复，原线路连续两次成功`;
     case 'failed':
+      if (row.block === 'overdue') return `${name}因账户欠费被拒绝`;
+      if (row.block === 'payment') return `${name}因账单限制被拒绝`;
       if (row.block === 'billing') return `${name}因余额不足被拒绝`;
       if (row.block === 'quota') return `${name}因额度用尽被拒绝`;
       if (row.block === 'rate_block') return `${name}被限流，任务无法继续`;
@@ -50,7 +53,7 @@ export function resultTitle(row: ResultReading): string {
 }
 
 /** 只接收业务确认过的分类，禁止把原始错误、请求内容或人员标识写入快照。 */
-export const resultReasons = ['upstream_timeout', 'upstream_unavailable', 'auth_rejected', 'policy_rejected'] as const;
+export const resultReasons = ['generation_timeout', 'generation_unavailable', 'request_limit', 'invalid_input', 'upstream_timeout', 'upstream_unavailable', 'auth_rejected', 'policy_rejected'] as const;
 export type ResultReason = typeof resultReasons[number];
 export interface ResultImpact {
   requests: number;
@@ -88,6 +91,12 @@ export function resultEventPath(id: string) {
 
 /** 502 只能说明网关没有拿到有效响应。原因说明必须与本笔证据相符。 */
 export function resultReason(sample: Pick<ResultSnapshot, 'block' | 'reason' | 'code'>): string {
+  if (sample.block === 'overdue') return '上游账户欠费';
+  if (sample.block === 'payment') return '上游账单或费用限制阻止了生成';
+  if (sample.reason === 'generation_timeout') return '图片生成超过规定时间';
+  if (sample.reason === 'generation_unavailable') return '图片生成服务暂时无法接单';
+  if (sample.reason === 'request_limit') return '任务触发了请求限制';
+  if (sample.reason === 'invalid_input') return '任务参数未通过校验';
   if (sample.block === 'billing') return '账户余额不足，请求被拒绝';
   if (sample.block === 'quota') return '可用额度已用尽';
   if (sample.block === 'rate_block') return '限流规则已阻止任务继续执行';
@@ -103,6 +112,10 @@ export function resultReason(sample: Pick<ResultSnapshot, 'block' | 'reason' | '
 }
 
 export function resultAction(sample: Pick<ResultSnapshot, 'block' | 'reason' | 'code'>, guidance?: MonitorGuidance) {
+  if (sample.block === 'overdue') return '请管理员补缴费用或切换可用线路，再重试。';
+  if (sample.block === 'payment') return '请管理员核对账单和费用上限，解除限制后再试。';
+  if (sample.reason === 'request_limit') return '核对单次生成张数和请求频率后再试。';
+  if (sample.reason === 'invalid_input') return '核对生成参数后重新提交任务。';
   if (sample.block === 'billing') return '先补足余额，再重试失败的任务。';
   if (sample.block === 'quota') return '先增加可用额度，或等额度重置后再试。';
   if (sample.block === 'rate_block') return '核对限流规则，解除限制后再试。';

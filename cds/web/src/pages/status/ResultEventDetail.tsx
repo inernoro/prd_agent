@@ -36,7 +36,9 @@ function current(incident: ResultIncident, row: ResultReading, gap: string | und
   };
   if (row.state === 'verifying') return {
     icon: Clock3, tone: 'review', title: name + '正在确认恢复',
-    text: '原线路已有一笔成功。', action: '等待原线路再次成功，再确认恢复。', evidence: '原线路成功 1 次，还需再成功 1 次',
+    text: row.businessOnly ? '已有一笔任务完成。' : '原线路已有一笔成功。',
+    action: row.businessOnly ? '等待下一笔任务完成，再确认恢复。' : '等待原线路再次成功，再确认恢复。',
+    evidence: row.businessOnly ? '已完成 1 笔，还需再成功 1 笔' : '原线路成功 1 次，还需再成功 1 次',
   };
   if (row.state === 'watch') return {
     icon: Clock3, tone: 'review', title: name + '最近一次未完成',
@@ -44,8 +46,9 @@ function current(incident: ResultIncident, row: ResultReading, gap: string | und
   };
   if (incident.recovery && (row.state === 'recovered' || row.state === 'delivered')) return {
     icon: CheckCircle2, tone: 'success', title: name + '已恢复',
-    text: '原线路连续两次交付成功。', action: '无需再处理线路。请核对之前失败的任务，避免重复补发。',
-    evidence: '原线路已恢复交付',
+    text: row.businessOnly ? '连续两笔任务已完成。' : '原线路连续两次交付成功。',
+    action: row.businessOnly ? '核对之前失败的任务，只补做未完成的部分。' : '无需再处理线路。请核对之前失败的任务，避免重复补发。',
+    evidence: row.businessOnly ? '任务已恢复交付' : '原线路已恢复交付',
   };
   return {
     icon: Clock3, tone: 'review', title: name + '等待确认', text: '还没有足够的恢复证据。',
@@ -77,7 +80,7 @@ export function ResultEventDetail({ summary, eventId, now, readFailed, onBack, o
   const showRecovery = !!recovery && original && (state.tone !== 'success' || another);
   const sameFailure = lastFailure.at === failure.resultAt;
   const currentEvidence = recovery && state.tone === 'success' && !another
-    ? `原线路于 ${time(recovery.resultAt, now)} 恢复交付` : state.evidence;
+    ? `${row.businessOnly ? '任务' : '原线路'}于 ${time(recovery.resultAt, now)} 恢复交付` : state.evidence;
   return <section aria-label="事件详情" className="result-event" data-tone={state.tone}>
     <nav>{back}<span>事件详情</span></nav>
     <div className="re-grid">
@@ -91,7 +94,7 @@ export function ResultEventDetail({ summary, eventId, now, readFailed, onBack, o
             {impact.limited && <small>仅统计有去重记录的请求</small>}
           </dd>
           <dt>{gap ? '上次失败原因' : '失败原因'}</dt><dd>{resultReason(lastFailure)}
-            {lastFailure.code && <small>最近失败于 {time(lastFailure.at, now)} · HTTP {lastFailure.code}</small>}
+            <small>最近失败于 {time(lastFailure.at, now)}{lastFailure.code && <> · HTTP {lastFailure.code}</>}</small>
           </dd>
           <dt>下一步</dt><dd>{state.action}
             {another && <a className="re-link" href={resultEventPath(another)} onClick={e => {
@@ -108,7 +111,7 @@ export function ResultEventDetail({ summary, eventId, now, readFailed, onBack, o
             {!!gap && <small>最后记录　{row.lastAt ? time(row.lastAt, now) + ' · ' : ''}{resultTitle(row)}</small>}
           </div></li>
           {showRecovery && recovery && <li className="re-ok"><CheckCircle2 size={20} aria-hidden /><div>
-            <header><b>原事件恢复</b><time>{time(recovery.at, now)}</time></header><p>原线路连续两次成功</p>
+            <header><b>原事件恢复</b><time>{time(recovery.at, now)}</time></header><p>{row.businessOnly ? '连续两笔任务完成' : '原线路连续两次成功'}</p>
           </div></li>}
           <li className={original ? 're-bad' : 're-ok'}>{original ? <CircleX size={20} aria-hidden /> : <CheckCircle2 size={20} aria-hidden />}
             <div><header><b>{original ? '失败通知时' : '恢复通知时'}</b><time>{time(notice.at, now)}</time></header>
