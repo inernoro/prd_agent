@@ -9,6 +9,11 @@ import type { AskMessage } from './askTypes';
 import './askThread.css';
 
 interface Props {
+  renderMessage?: (index: number) => React.ReactNode;
+  intro?: React.ReactNode;
+  afterMessages?: React.ReactNode;
+  hideActions?: boolean;
+  scrollRef?: React.RefObject<HTMLDivElement>;
   messages: AskMessage[];
   onRate?: (answerId: string, rating: number) => Promise<void>;
   /** 一条都还没问时的开场白；空则用站点标题兜底 */
@@ -43,9 +48,10 @@ interface Props {
 export default function AskThread({
   messages, welcome, title, openingQuestions, onPick, onRate,
   refusal, refusalServerMessage, onLogin, onRetry,
-  isBusy, phaseMessage, elapsedSeconds, onCancel, hideIntro,
+  isBusy, phaseMessage, elapsedSeconds, onCancel, hideIntro, intro, renderMessage, afterMessages, hideActions, scrollRef,
 }: Props) {
-  const innerRef = useRef<HTMLDivElement>(null);
+  const localRef = useRef<HTMLDivElement>(null);
+  const innerRef = scrollRef ?? localRef;
 
   const followsBottom = useRef(true);
 
@@ -54,7 +60,7 @@ export default function AskThread({
     if (!el) return;
     // 在 DOM 增长前记录用户是否贴底，避免完成区突然增高后误判为用户正在上翻。
     if (messages.length > 0 && followsBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages, openingQuestions, isBusy]);
+  }, [messages, openingQuestions, isBusy, innerRef]);
 
   const empty = messages.length === 0;
   const showOpening = empty && openingQuestions.length > 0 && !refusal;
@@ -71,7 +77,8 @@ export default function AskThread({
       }}
       style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: 14, display: 'flex', flexDirection: 'column' }}
     >
-      {empty && !hideIntro && (
+      {empty && intro}
+      {empty && !intro && !hideIntro && (
         <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
           {welcome?.trim() || `关于「${title}」，有什么想了解的？`}
           {/* 「只依据本页正文」是个约束，光说约束等于让人自己去猜后果。
@@ -115,10 +122,10 @@ export default function AskThread({
       )}
 
       <div style={{ flexShrink: 0 }}>
-      {messages.map((m) => (
+      {messages.map((m, index) => (
         // id 给历史面板做锚点：点一条历史要能滚回那一轮，而不是只把面板关掉
         <div key={m.id} id={`ask-msg-${m.id}`} style={{ marginTop: 16 }}>
-          {m.role === 'user' ? (
+          {renderMessage ? renderMessage(index) : m.role === 'user' ? (
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <div
                 style={{
@@ -127,6 +134,7 @@ export default function AskThread({
                   fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
                 }}
               >
+                {m.skill && <div className="text-xs text-token-secondary">@{m.skill.label}</div>}
                 {m.content}
               </div>
             </div>
@@ -160,8 +168,9 @@ export default function AskThread({
           <Square size={10} fill="currentColor" />停止
         </button>
       </div>}
-      {completedAnswer && <AskAnswerFooter key={completedAnswer.id} answer={completedAnswer}
-        messages={messages} openingQuestions={openingQuestions} blocked={!!refusal} onAsk={onPick} onRate={onRate} />}
+      {afterMessages}
+      {!hideActions && completedAnswer && <AskAnswerFooter key={completedAnswer.id} answer={completedAnswer}
+        messages={messages} blocked={!!refusal} onAsk={onPick} onRate={onRate} />}
     </div>
   );
 }

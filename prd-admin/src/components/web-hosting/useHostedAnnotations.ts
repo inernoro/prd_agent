@@ -52,6 +52,15 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   onOpen: () => void, contentVersionKey?: string, options?: HostedAnnotationOptions) {
   const siteId = site?.id ?? '', siteUrl = site?.siteUrl ?? '';
   const [enabled, setEnabled] = useState(false);
+  const editPicker = useRef<((anchor: HostedSiteCommentAnchor | null) => void) | null>(null);
+  const finishEditPick = useCallback((anchor: HostedSiteCommentAnchor | null) => {
+    const fn = editPicker.current;
+    if (!fn) return false;
+    editPicker.current = null;
+    setEnabled(false);
+    fn(anchor);
+    return true;
+  }, []);
   const [displayMode, setDisplayMode] = useState<AnnotationDisplayMode>('bubble');
   const [preview, setPreview] = useState<AnnotationPreview | null>(null);
   const [previews, setPreviews] = useState<AnnotationPreview[] | null>(null);
@@ -119,6 +128,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     }, '*');
   };
   useEffect(() => {
+    editPicker.current = null;
     connected.current = false;
     setReady(false); setEnabled(false); setDraftAnchor(null); setActiveId(null); setPreview(null); setPreviews(null);
     setMissingIds([]);
@@ -181,6 +191,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
         if (pinOpensDiscussion.current) { setEnabled(false); openRef.current(); }
       }
       if (data.type === 'map-annotation-selected' && isAnnotationAnchor(data.anchor)) {
+        if (finishEditPick(data.anchor)) return;
         setDraftAnchor(data.anchor); setActiveId(null); setEnabled(false); openRef.current();
       }
       if (data.type === 'map-annotation-activate' && typeof data.id === 'string') {
@@ -208,7 +219,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
         setSelectionCandidate(isAnnotationAnchor(data.anchor) && data.anchor.kind === 'text' && isRect(data.rect)
           ? { anchor: data.anchor, rect: data.rect } : null);
       }
-      if (data.type === 'map-annotation-cancel') { setEnabled(false); openRef.current(); }
+      if (data.type === 'map-annotation-cancel' && !finishEditPick(null)) { setEnabled(false); openRef.current(); }
     };
     window.addEventListener('message', receive);
     initRef.current();
@@ -217,7 +228,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
       window.removeEventListener('message', receive);
       window.clearInterval(retry);
     };
-  }, [frameRef, nonce, siteId, revealPreview, dualColumn]);
+  }, [frameRef, nonce, siteId, revealPreview, dualColumn, finishEditPick]);
   useEffect(() => { initRef.current(); }, [enabled, displayMode, threads, activeId, draftAnchor, contentVersionKey, dualColumn, suggestSelection, penHues]);
   useEffect(() => () => window.clearTimeout(connectionTimeout.current), []);
   const notifyFrame = useCallback(() => {
@@ -291,12 +302,19 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     setSelectionCandidate(null);
     frameRef.current?.contentWindow?.postMessage({ type: 'map-annotation-dismiss-selection', siteId, nonce }, '*');
   }, [frameRef, siteId, nonce]);
-  return { enabled, ready, connectionChecked, displayMode, setDisplayMode, preview, previews, allPreviewsHidden, hasHiddenPreviews: allPreviewsHidden || dismissedPreviewIds.size > 0, hideAllPreviews, showAllPreviews, dismissPreview, openThread, draftAnchor, activeId, missingIds, threads,
+  const selectForEdit = useCallback((picked: (anchor: HostedSiteCommentAnchor | null) => void) => {
+    editPicker.current = picked;
+    select();
+    return () => {
+      if (editPicker.current === picked) { editPicker.current = null; setEnabled(false); }
+    };
+  }, [select]);
+  return { selectForEdit, pickingText: !!editPicker.current, cancelEditPick: () => finishEditPick(null), enabled, ready, connectionChecked, displayMode, setDisplayMode, preview, previews, allPreviewsHidden, hasHiddenPreviews: allPreviewsHidden || dismissedPreviewIds.size > 0, hideAllPreviews, showAllPreviews, dismissPreview, openThread, draftAnchor, activeId, missingIds, threads,
     select, clearDraft, focus, notifyFrame, setThreads, setEnabled, setActiveId, dualColumn, anchorLocations, readingId, column, headerTints, penHues,
     bindDiscussionActions, discussionActions, selectionCandidate, acceptSelection, dismissSelection, documentScrollTop, documentTopInset, getDocumentScroll, scrollDocument, subscribeDocumentScroll };
 }
 
 type Annotations = ReturnType<typeof useHostedAnnotations>;
-type ReaderExtras = 'dualColumn' | 'anchorLocations' | 'readingId' | 'column' | 'headerTints' | 'penHues' | 'bindDiscussionActions' | 'discussionActions'
+type ReaderExtras = 'selectForEdit' | 'pickingText' | 'cancelEditPick' | 'dualColumn' | 'anchorLocations' | 'readingId' | 'column' | 'headerTints' | 'penHues' | 'bindDiscussionActions' | 'discussionActions'
   | 'selectionCandidate' | 'acceptSelection' | 'dismissSelection' | 'documentScrollTop' | 'documentTopInset' | 'getDocumentScroll' | 'scrollDocument' | 'subscribeDocumentScroll';
 export type HostedAnnotations = Omit<Annotations, ReaderExtras> & Partial<Pick<Annotations, ReaderExtras>>;

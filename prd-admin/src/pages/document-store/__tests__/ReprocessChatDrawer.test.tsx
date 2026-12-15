@@ -81,7 +81,7 @@ describe('问问 AI', () => {
   });
   it('无百宝箱权限时不启用普通文档问答', async () => {
     await mount({ permitted: false });
-    expect(button('引用技能').textContent).not.toContain('文档问答');
+    expect(button('选择智能体').textContent).not.toContain('文档问答');
     expect(button('核心结论')).toBeUndefined();
   });
   it('正文为空时不允许按文档发送', async () => {

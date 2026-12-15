@@ -1157,6 +1157,8 @@ public partial class DocumentStoreController : ControllerBase
         if (entry is null || store is null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "文档条目不存在"));
 
+        if (request.ExpectedUpdatedAt is { } expected && entry.UpdatedAt != expected)
+            return Conflict(ApiResponse<object>.Fail("DOCUMENT_CONTENT_CONFLICT", "文档已有新版本，未覆盖其他修改。请刷新后重新选取。"));
         if (entry.Writing != null) return Conflict(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请在作者工作区编辑并审核发布"));
         if (entry.IsFolder)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "文件夹不支持编辑"));
@@ -1198,7 +1200,8 @@ public partial class DocumentStoreController : ControllerBase
         // 抽取到 EntryContentWriteService，与版本恢复 / 自动补链批处理共用同一条路径。
         var writeResult = await _entryContentWriter.WriteAsync(
             entry, store, content, userId, userName,
-            DocumentVersionSource.Edit, contentTypeOverride: request.ContentType);
+            DocumentVersionSource.Edit, contentTypeOverride: request.ContentType,
+            expectedUpdatedAt: request.ExpectedUpdatedAt);
 
         if (writeResult.Conflicted)
             return Conflict(ApiResponse<object>.Fail("DOCUMENT_TRASH_CONFLICT", "内容已被删除或发生变化，请刷新后重试"));
@@ -4026,6 +4029,7 @@ public partial class DocumentStoreController : ControllerBase
         {
             entryId = entry.Id,
             title = entry.Writing?.Published?.Title ?? title ?? entry.Title,
+            updatedAt = entry.UpdatedAt,
             content,
             contentType = entry.ContentType,
             fileUrl,
@@ -8623,6 +8627,7 @@ public class MoveEntryRequest
 
 public class UpdateEntryContentRequest
 {
+    public DateTime? ExpectedUpdatedAt { get; set; }
     /// <summary>文档内容（Markdown / 纯文本 / 富文本 HTML）</summary>
     public string Content { get; set; } = string.Empty;
     /// <summary>可选：同时更新条目的 contentType（如富文本编辑后置为 text/html）；null=不变</summary>

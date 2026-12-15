@@ -2182,6 +2182,17 @@ export async function publishHostedSiteRevision(
   });
 }
 
+export function getSiteTextFragments(siteId: string) {
+  return apiRequest<{ contentVersion: string; fragments: { offset: number; text: string }[] }>(
+    api.webPages.textFragments(siteId), { method: 'GET' });
+}
+
+export function changeSiteText(siteId: string, body: { contentVersion: string } & (
+  { offset: number; original: string; replacement: string } | { undoRevisionId: string }
+)) {
+  return apiRequest<HostedSiteRevisionMutation>(api.webPages.textChange(siteId), { method: 'POST', body });
+}
+
 export async function rollbackHostedSiteRevision(
   siteId: string,
   revisionId: string,

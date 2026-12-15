@@ -1389,6 +1389,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     id?: string;
     title: string;
     mode?: 'document' | 'short-video';
+    selection?: import('@/components/context-ask/MicroReplace').TextSelection;
     initialInput?: string;
   } | null>(null);
   /** 当前打开的「单篇文档分享」目标（null = 未打开） */
@@ -2062,8 +2063,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     }
   }, [loadEntries, setEntries]);
 
-  const handleSaveContent = useCallback(async (entryId: string, newContent: string) => {
-    const res = await updateDocumentContent(entryId, newContent);
+  const handleSaveContent = useCallback(async (entryId: string, newContent: string, expectedUpdatedAt?: string) => {
+    const res = await updateDocumentContent(entryId, newContent, undefined, expectedUpdatedAt);
     if (res.success) {
       // 更新本地 entries 中的 summary（前 200 字）
       const summary = newContent.length > 200 ? newContent.slice(0, 200) : newContent;
@@ -2707,7 +2708,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           onEntryContentRestored={(entryId, updatedAt) => {
             setEntries(prev => prev.map(e => e.id === entryId ? { ...e, updatedAt } : e));
           }}
-          enableSelectionAi
+          enableSelectionAi={canWriteEntries && hasWritingPermission}
           loadContent={loadContent}
           onCreateFolder={handleCreateFolder}
           onCreateDocument={handleCreateDocument}
@@ -2792,9 +2793,9 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           }}
           onUploadAudio={() => setShowRecorder(true)}
           onQuickRecord={() => navigate('/document-store?quickRecord=1')}
-          onReprocess={(id) => {
+          onReprocess={(id, selection) => {
             const entry = entries.find(e => e.id === id);
-            if (entry) setReprocessTarget({ id, title: entry.title });
+            if (entry) setReprocessTarget({ id, title: entry.title, selection });
           }}
           onAskRecording={(id) => {
             const entry = entries.find(e => e.id === id);
@@ -3233,6 +3234,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
             key={`${reprocessTarget.mode ?? 'document'}:${reprocessTarget.id ?? 'tool'}:${reprocessTarget.initialInput ?? ''}`}
             entryId={reprocessTarget.id}
             entryTitle={reprocessTarget.title}
+            saveSelection={canWriteEntries && hasWritingPermission ? handleSaveContent : undefined}
+            initialSelection={reprocessTarget.selection}
             storeId={storeId}
             initialMode={reprocessTarget.mode ?? 'document'}
             initialInput={reprocessTarget.initialInput}

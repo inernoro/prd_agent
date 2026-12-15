@@ -1414,6 +1414,36 @@ public sealed class HostedSiteEditsControllerTests
         }
     }
 
+    [Fact]
+    public async Task ChangeText_BlocksStaleUndoAndRestoresExactParent()
+    {
+        var prior = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
+        var version = prior.AddDays(1);
+        var site = new HostedSite { Id = "site", OwnerUserId = "owner", ContentVersion = version };
+        var entry = new HostedSiteEditableEntry(site, "<html>新版</html>", version);
+        var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
+        sites.Setup(x => x.GetEditableEntryHtmlAsync("site", "owner", CancellationToken.None)).ReturnsAsync(entry);
+        var revisions = new Mock<IHostedSiteRevisionService>(MockBehavior.Strict);
+        var controller = BuildController(NewLazyDb(), "owner", sites.Object, revisions: revisions.Object);
+        var undo = new SiteTextChange(prior, 0, null, null, "latest");
+        Assert.IsType<ConflictObjectResult>(await controller.ChangeText("site", undo));
+        revisions.VerifyNoOtherCalls();
+
+        var latest = new HostedSiteRevision { Id = "latest", Runtime = "text-change", ParentRevisionId = "old",
+            BasedOnContentVersion = prior, PublishedContentVersion = version };
+        revisions.Setup(x => x.EnsureCurrentSnapshotAsync("site", "owner", entry, CancellationToken.None)).ReturnsAsync(latest);
+        Assert.IsType<ConflictObjectResult>(await controller.ChangeText("site", undo with { ContentVersion = version, UndoRevisionId = "other" }));
+        const string original = "<html>  A &#38; B </html>";
+        revisions.Setup(x => x.GetAsync("site", "old", "owner", CancellationToken.None))
+            .ReturnsAsync(new HostedSiteRevision { Html = original, PublishedContentVersion = prior });
+        var draft = new HostedSiteRevision { Id = "undo", Runtime = "text-change-undo" };
+        revisions.Setup(x => x.CreateDraftAsync("site", "owner", original, "撤回微替换", "text-change-undo",
+            It.IsAny<string>(), latest.Id, latest.KnowledgeEntryIds, version, CancellationToken.None)).ReturnsAsync(draft);
+        revisions.Setup(x => x.PublishAsync("site", "undo", "owner", CancellationToken.None))
+            .ReturnsAsync(new HostedSiteRevisionMutationResult(draft, site, true));
+        Assert.IsType<OkObjectResult>(await controller.ChangeText("site", undo with { ContentVersion = version }));
+    }
+
     private static HostedSiteEditsController BuildController(
         MongoDbContext db,
         string userId,

@@ -1,3 +1,4 @@
+import { SiteMicroReplace, useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from './ReviewSidebarResizeHandle';
 import RelatedDocumentsBar from './RelatedDocumentsBar';
@@ -98,6 +99,7 @@ export default function SitePreviewModal({
     if (review.historical) setRightPanel(panel => panel === 'ask' ? 'none' : panel);
   }, [review.historical]);
   const showComments = rightPanel === 'comments';
+  const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, () => setRightPanel('none'));
   const reviewSidebar = useReviewSidebarWidth(readerWidth);
   const setShowComments = (next: boolean | ((v: boolean) => boolean)) => {
     const want = typeof next === 'function' ? next(rightPanel === 'comments') : next;
@@ -313,7 +315,9 @@ export default function SitePreviewModal({
               }} />}
             {!isMobile && <ReviewToolbarControls review={review} canUpload={canToggleComments} onOpen={() => setShowComments(value => !value)}
               expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!originalSite.wrappedAssetType} readerLayout />}
+            {textEdit.dialog}
             <ShareMoreMenu adaptive>
+              {textEdit.menu}
               {isMobile && !originalSite.wrappedAssetType && <ReviewMobileMenuItems review={review} />}
               {review.showVersionHistory && isMobile && historyHint && !review.historical && <ReviewHistoryHint menu value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
               {canToggleComments && !originalSite.wrappedAssetType && <ReviewUploadMenuItem review={review} inputRef={replaceInputRef} />}
@@ -469,7 +473,9 @@ export default function SitePreviewModal({
                 display: rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
               }}
             >
-              <AskPanelInline siteId={site.id} title={site.title} />
+              <AskPanelInline siteId={site.id} title={site.title}
+                actions={canToggleComments && !site.wrappedAssetType && <SiteMicroReplace review={review} siteId={site.id}
+                  title={site.title} setAskOpen={open => setRightPanel(open ? 'ask' : 'none')} />} />
             </aside>
           )}
 

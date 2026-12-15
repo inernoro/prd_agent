@@ -442,6 +442,7 @@ export async function replaceDocumentFile(entryId: string, file: File): Promise<
 export async function getDocumentContent(entryId: string) {
   return await apiRequest<{
     entryId: string;
+    updatedAt?: string;
     title: string;
     content: string | null;
     contentType: string;
@@ -515,13 +516,13 @@ export async function moveDocumentEntry(entryId: string, parentId: string | null
 }
 
 /** 更新文档内容（在线编辑） */
-export async function updateDocumentContent(entryId: string, content: string, contentType?: string) {
+export async function updateDocumentContent(entryId: string, content: string, contentType?: string, expectedUpdatedAt?: string) {
   return await apiRequest<{
     updated: boolean; updatedAt?: string; updatedBy?: string; updatedByName?: string;
     knowledgeIndex?: import('@/services/contracts/documentStore').KnowledgeIndexStatus | null;
   }>(
     api.documentStore.entries.content(entryId),
-    { method: 'PUT', body: contentType ? { content, contentType } : { content } },
+    { method: 'PUT', body: { content, contentType, expectedUpdatedAt } },
   );
 }
 
@@ -765,6 +766,7 @@ export async function searchDocStoreShareEntries(token: string, keyword: string,
 export async function getDocStoreShareEntryContent(token: string, entryId: string) {
   return await apiRequest<{
     entryId: string;
+    updatedAt?: string;
     title: string;
     content: string | null;
     contentType: string;

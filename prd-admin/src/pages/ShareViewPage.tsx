@@ -1,3 +1,4 @@
+import { SiteMicroReplace, useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/web-hosting/ReviewSidebarResizeHandle';
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
@@ -339,6 +340,8 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   const review = useHostedReview(reviewFrameRef, readsSingleSite ? data!.sites[0] : null,
     token && readsSingleSite && !data!.sites[0].wrappedAssetType ? { mode: 'share', token, siteId: data.sites[0].id, password: password || undefined } : null,
     () => setShowComments(true), handleOwnerSitePublished, { dualColumn: true, pinOpensDiscussion: isMobile });
+  const textEdit = useSiteTextEdit(review, !!readsSingleSite && data?.sites[0]?.viewerCanEdit === true && !data.sites[0].wrappedAssetType,
+    () => { setShowComments(false); setShowAsk(false); });
   useEffect(() => { if (showComments || review.historical) setShowAsk(false); }, [showComments, review.historical]);
   const pdfDownload = useHostedPdfDownload(review.historical || data?.sites.length !== 1 ? null : { ...data.sites[0], ...review.liveSite },
     token ? { token, password: password || undefined } : undefined, reviewFrameRef);
@@ -1036,12 +1039,14 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               {token && !isMobile && <ReviewToolbarControls review={review} canUpload={liveSite.viewerCanEdit === true}
                 onOpen={() => setShowComments(value => !value)} expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!liveSite.wrappedAssetType} readerLayout
                 />}
+              {textEdit.dialog}
               <SharePageActions site={site} compact menu onSettingsSaved={async () => {
                 if (!token) return;
                 const result = await viewSiteShare(token, password || undefined);
                 if (!result.success) throw new Error('refresh failed');
                 setData(result.data);
               }}>
+              {textEdit.menu}
               {isMobile && token && !liveSite.wrappedAssetType && <ReviewMobileMenuItems review={review} />}
               {token && !liveSite.wrappedAssetType && liveSite.viewerCanEdit === true && <ReviewUploadMenuItem review={review} inputRef={replaceInputRef} />}
               {isMobile && site.viewerIsOwner && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => setRenameOpen(true)}>
@@ -1316,6 +1321,8 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               display: showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
             <AskPanel source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
               title={site.title || data.title || '这个页面'} welcome={data.ask.welcome} openingQuestions={data.ask.openingQuestions ?? []}
+              actions={liveSite.viewerCanEdit && !liveSite.wrappedAssetType && <SiteMicroReplace review={review}
+                siteId={site.id} title={site.title} setAskOpen={setShowAsk} />}
               allowAnonymous={data.ask.allowAnonymous} isMobile={isMobile} onClose={() => setShowAsk(false)} embedded />
           </aside>
         )}

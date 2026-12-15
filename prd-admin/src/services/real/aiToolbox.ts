@@ -699,6 +699,8 @@ export interface TokenInfo {
 export function streamDirectChat(
   options: {
     message: string;
+    readingSkill?: { kind: 'market' | 'quick' | 'toolbox'; id: string };
+    onFollowUps?: (questions: string[]) => void;
     agentKey?: string;
     itemId?: string;
     sessionId?: string;
@@ -730,6 +732,8 @@ export function streamDirectChat(
         headers,
         body: JSON.stringify({
           message: options.message,
+          readingSkill: options.readingSkill,
+          includeFollowUps: options.onFollowUps ? true : undefined,
           agentKey: options.agentKey,
           itemId: options.itemId,
           sessionId: options.sessionId,
@@ -779,6 +783,7 @@ export function streamDirectChat(
                 options.onError?.(data.message || '调用失败');
                 return;
               } else if (currentEvent === 'done') {
+                if (Array.isArray(data.followUps)) options.onFollowUps?.(data.followUps);
                 const tokenInfo: TokenInfo | undefined =
                   data.totalTokens != null
                     ? {
@@ -799,7 +804,8 @@ export function streamDirectChat(
         }
       }
 
-      options.onDone?.();
+      if (options.onFollowUps) options.onError?.('回答中断，请重试。');
+      else options.onDone?.();
     } catch (e) {
       if ((e as Error).name !== 'AbortError') {
         console.error('Direct chat SSE error:', e);

@@ -162,7 +162,9 @@ describe('提问面板的手机端安全区', () => {
 
   it('输入区在手机端补 safe-area-inset-bottom', () => {
     const panel = fs.readFileSync(path.join(dir, 'AskPanel.tsx'), 'utf8');
-    expect(panel).toMatch(/paddingBottom:\s*isMobile\s*\?[^\n]*safe-area-inset-bottom/);
+    expect(panel).toContain('<ContextAsk');
+    const css = fs.readFileSync(path.join(dir, '../../context-ask/contextAsk.css'), 'utf8');
+    expect(css).toMatch(/\.context-ask-input\s*\{[^}]*padding:[^}]*safe-area-inset-bottom/);
   });
 
   it('右下角 launcher 同样补（两处用同一套写法，别只改一处）', () => {

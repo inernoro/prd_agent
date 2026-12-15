@@ -440,7 +440,7 @@ export type DocBrowserProps = {
   /** 当前条目那条在途转录 run；有值时结果区顶部显示三阶段进度而不是手动入口 */
   transcribeRun?: TranscribeStatusRun | null;
   /** 打开当前文档的问答与智能体面板。未提供时只读阅读器不显示入口。 */
-  onReprocess?: (entryId: string) => void;
+  onReprocess?: (entryId: string, selection?: import('../context-ask/MicroReplace').TextSelection) => void;
   /** 音频原文页的问答入口；可预置带时间引用约束的提问。 */
   onAskRecording?: (entryId: string) => void;
   /** 点击"分享"时触发（仅文档条目显示），分享单篇文档 */
@@ -724,7 +724,7 @@ function ContextMenu({
   onRename?: (entry: DocBrowserEntry) => void;
   onGenerateSubtitle?: (entryId: string) => void;
   onTranscribe?: (entryId: string) => void;
-  onReprocess?: (entryId: string) => void;
+  onReprocess?: (entryId: string, selection?: import('../context-ask/MicroReplace').TextSelection) => void;
   onShareEntry?: (entryId: string) => void;
   onReplaceFile?: (entryId: string) => void;
   categories?: string[];
@@ -3953,6 +3953,19 @@ export function DocBrowser({
                       setComposer(snap);
                       clearLiveSelection();
                     } : undefined}
+                    onMicroReplace={selectionAiAvailable && onReprocess ? () => {
+                      const snap = captureSelectionSnapshot();
+                      if (!snap) return;
+                      const body = selectionRawContent ?? '';
+                      const range = resolveSelectionRange(body, snap.sel);
+                      if (!range || !isReplaceSafe(body, range)) {
+                        toast.warning('无法安全定位', '请重新划选不跨越链接的文字。');
+                        return;
+                      }
+                      const offset = frontmatterPrefixOf(preview?.text ?? '', body).length + range.start;
+                      onReprocess(snap.entryId, { offset, text: body.slice(range.start, range.end) });
+                      clearLiveSelection();
+                    } : undefined}
                     onAiRewrite={selectionAiAvailable ? () => {
                       const snap = captureSelectionSnapshot();
                       if (!snap) return;
@@ -4423,6 +4436,7 @@ function SelectionActionPopover({
   selection,
   onAddComment,
   onAiRewrite,
+  onMicroReplace,
   onAiImage,
 }: {
   selection: ContentSelectionInfo;
@@ -4430,11 +4444,13 @@ function SelectionActionPopover({
   onAddComment?: () => void;
   /** 可写 + 文本类条目时提供：划词 AI 改写 */
   onAiRewrite?: () => void;
+  onMicroReplace?: () => void;
   /** 可写 + 文本类条目时提供：为选中内容配图 */
   onAiImage?: () => void;
 }) {
   const actions = [
     onAddComment && { key: 'comment', icon: <MessageSquarePlus size={13} />, label: '评论', onClick: onAddComment },
+    onMicroReplace && { key: 'micro', icon: <MessageCircleQuestion size={13} />, label: '微替换', onClick: onMicroReplace },
     onAiRewrite && { key: 'rewrite', icon: <Sparkles size={13} />, label: 'AI 改写', onClick: onAiRewrite },
     onAiImage && { key: 'image', icon: <ImagePlus size={13} />, label: '配图', onClick: onAiImage },
   ].filter(Boolean) as Array<{ key: string; icon: ReactNode; label: string; onClick: () => void }>;
