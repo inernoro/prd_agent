@@ -285,9 +285,15 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(css).toContain(':not(.font-semibold, .font-bold)');
   });
 
-  it('结构化日志分级识别避免否定句（无异常 / not ready）误判', () => {
+  it('结构化日志分级识别兼容各类栈异常头与无空格中文告警，并避免否定句（无异常 / not ready）误判', () => {
     expect(classifyServiceLogLine('2026-12-16T04:00:00Z INFO 健康检查通过，无异常，0 errors')).toBe('normal');
     expect(classifyServiceLogLine('2026-12-16T04:00:01Z INFO Upstream worker not ready yet')).toBe('normal');
+    expect(classifyServiceLogLine('System.NullReferenceException: Object reference not set to an instance of an object.')).toBe('error');
+    expect(classifyServiceLogLine('java.lang.NullPointerException: boom')).toBe('error');
+    expect(classifyServiceLogLine('Traceback (most recent call last):')).toBe('error');
+    expect(classifyServiceLogLine('Exception in thread "main"')).toBe('error');
+    expect(classifyServiceLogLine('服务启动失败，无警告')).toBe('error');
+    expect(classifyServiceLogLine('出现警告：连接池接近上限')).toBe('warn');
     expect(classifyServiceLogLine('2026-12-16T04:00:02Z WARN [MongoPool] Slow query 684ms')).toBe('warn');
     expect(classifyServiceLogLine('2026-12-16T04:00:03Z ERROR Unhandled exception: Timeout')).toBe('error');
     expect(classifyServiceLogLine('2026-12-16T04:00:04Z INFO Server listening on :5000')).toBe('ok');

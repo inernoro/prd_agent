@@ -7399,39 +7399,32 @@ function ResourceSettingsPanel({ resource, permissions }: { resource: BranchReso
 }
 
 export function classifyServiceLogLine(line: string): 'error' | 'warn' | 'ok' | 'normal' {
-  const hasNegatedEnglishError = /\b(?:no|zero|0|without)\s+(?:errors?|exceptions?|failures?|warnings?)\b/i.test(line);
-  const hasNegatedChineseIssue = /(?:无|未|零|没有|未见|未发现)(?:错误|异常|失败|崩溃|警告)/.test(line);
+  const sanitized = line
+    .replace(/\b(?:no|zero|0|without)\s+(?:errors?|exceptions?|failures?|warnings?|issues?)\b/gi, ' ')
+    .replace(/(?:无|未|零|没有|未见|未发现|免于)(?:任何)?(?:错误|异常|失败|崩溃|警告|超时)/g, ' ');
 
   if (
-    !hasNegatedEnglishError
-    && !hasNegatedChineseIssue
-    && (
-      /\b(?:ERROR|FATAL|PANIC|CRITICAL|SEVERE)\b/i.test(line)
-      || /\blevel=(?:error|fatal|panic)\b/i.test(line)
-      || /\b(?:Unhandled\s+exception|[A-Za-z0-9_.]+Exception:|Traceback\s+\(most recent call last\)|EACCES|EADDRINUSE|ECONNREFUSED|OOMKilled)\b/i.test(line)
-      || /\bstatus[=:\s]+5\d{2}\b|\bHTTP\/[\d.]+"\s+5\d{2}\b/i.test(line)
-      || /(?:^|[\s[\]():：])(?:错误|异常|崩溃|执行失败|启动失败|请求失败)(?=$|[\s[\]():：，。])/u.test(line)
-    )
+    /\b(?:ERROR|FATAL|PANIC|CRITICAL|SEVERE|FAILED|EXCEPTION|UNHANDLED|EACCES|EADDRINUSE|ECONNREFUSED|OOMKILLED|OOM)\b/i.test(sanitized)
+    || /\blevel=(?:error|fatal|panic)\b/i.test(sanitized)
+    || /[A-Za-z0-9_.$]+Exception\b/.test(sanitized)
+    || /\bTraceback\s+\(most recent call last\)/i.test(sanitized)
+    || /\bstatus[=:\s]+5\d{2}\b|\bHTTP\/[\d.]+"\s+5\d{2}\b/i.test(sanitized)
+    || /错误|异常|失败|崩溃/.test(sanitized)
   ) {
     return 'error';
   }
   if (
-    !hasNegatedEnglishError
-    && !hasNegatedChineseIssue
-    && (
-      /\b(?:WARN|WARNING|DEPRECATED)\b/i.test(line)
-      || /\blevel=warn(?:ing)?\b/i.test(line)
-      || /\bstatus[=:\s]+4\d{2}\b|\bHTTP\/[\d.]+"\s+4\d{2}\b/i.test(line)
-      || /(?:^|[\s[\]():：])(?:警告|请求超时|连接超时)(?=$|[\s[\]():：，。])/u.test(line)
-    )
+    /\b(?:WARN|WARNING|DEPRECATED|TIMEOUT)\b/i.test(sanitized)
+    || /\blevel=warn(?:ing)?\b/i.test(sanitized)
+    || /\bstatus[=:\s]+4\d{2}\b|\bHTTP\/[\d.]+"\s+4\d{2}\b/i.test(sanitized)
+    || /警告|超时/.test(sanitized)
   ) {
     return 'warn';
   }
-  const hasNegatedReadiness = /\b(?:not|never|un|non-?|failed\s+to|unable\s+to)\s*(?:ready|listening|started|succeeded|connected|healthy)\b|(?:未|尚未|没有)(?:就绪|启动)/i.test(line);
-  if (
-    !hasNegatedReadiness
-    && /\b(?:listening|ready|started|succeeded|connected|healthy)\b|启动成功|已就绪/i.test(line)
-  ) {
+  const readinessSanitized = sanitized
+    .replace(/\b(?:not|never|un|non-?|failed\s+to|unable\s+to)\s*(?:ready|listening|started|succeeded|connected|healthy)\b/gi, ' ')
+    .replace(/(?:未|尚未|没有)(?:就绪|启动|连接)/g, ' ');
+  if (/\b(?:listening|ready|started|succeeded|connected|healthy)\b|启动成功|已就绪/i.test(readinessSanitized)) {
     return 'ok';
   }
   return 'normal';
@@ -7594,10 +7587,12 @@ export function ServiceLogsPanel({
             >
               {!rawVisibleLogs
                 ? '暂无容器日志。若容器不存在或已被清理，请重新部署该服务。'
-                : onlyIssues && displayedLines.length === 0
-                  ? '当前日志中未检出异常或警告行（再次点击右上角「仅看异常」可恢复全部输出）。'
-                  : trimmedQuery && displayedLines.length === 0
-                    ? '没有匹配当前搜索关键字的容器日志行。'
+                : trimmedQuery && queryFilteredLines.length === 0
+                  ? '没有匹配当前搜索关键字的容器日志行。'
+                  : onlyIssues && displayedLines.length === 0
+                    ? (trimmedQuery
+                        ? '匹配的日志行中未检出异常或警告（再次点击右上角「仅看异常」可查看该关键字的全部匹配行）。'
+                        : '当前日志中未检出异常或警告行（再次点击右上角「仅看异常」可恢复全部输出）。')
                     : displayedLines.map((item, idx) => (
                       <span
                         key={idx}
