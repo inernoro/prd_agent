@@ -135,6 +135,8 @@ function Readout({ title, value }: { title: string; value: ReaderAnswer }) {
   </div>;
 }
 
+class TrialError extends Error {}
+
 function CheckPanel({ draft, onState, onRestore, canRestore, disabled }: Props) {
   const library = useContext(Questions)!;
   const { items, source } = library;
@@ -179,9 +181,9 @@ function CheckPanel({ draft, onState, onRestore, canRestore, disabled }: Props) 
         const read = async (candidate?: ReaderDraft) => {
           setProgress('第 ' + (i + 1) + ' / ' + questions.length + ' 题 · 正在读' + (candidate ? '改稿' : '原文'));
           const result = await readerChecks.run(source, q.id, run.signal, before?.version ?? version, candidate);
-          if (!result.success) throw new Error(result.error?.message || '试问未完成，请重试。');
+          if (!result.success) throw new TrialError(result.error?.message || '试问未完成，请重试。');
           if (result.data.version !== (before?.version ?? version ?? result.data.version)
-              && Date.parse(result.data.version) !== Date.parse(before?.version ?? version ?? '')) throw new Error('原文已更新，请重新打开。');
+              && Date.parse(result.data.version) !== Date.parse(before?.version ?? version ?? '')) throw new TrialError('原文已更新，请重新打开。');
           return result.data;
         };
         try {
@@ -195,7 +197,7 @@ function CheckPanel({ draft, onState, onRestore, canRestore, disabled }: Props) 
         } catch (error) {
           if (!run.signal.aborted) {
             firstIssue = q.id;
-            setRows(prev => ({ ...prev, [q.id]: { before, error: error instanceof Error ? error.message : '请重试这道题。' } }));
+            setRows(prev => ({ ...prev, [q.id]: { before, error: error instanceof TrialError ? error.message : '试问未完成，请稍后重试这道题。' } }));
           }
           break;
         }

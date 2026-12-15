@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReaderBookmark, ReaderChecks, ReaderLibrary } from './ReaderChecks';
 import { readerChecks, type ReaderSource } from '@/services/real/readerChecks';
+import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import { needsReview, readerVerdict, restoreQuote } from './readerResults';
 
 vi.mock('@/services/real/readerChecks', () => ({
@@ -78,6 +79,22 @@ describe('读者试问', () => {
     await click('仅复测这题');
     expect(readerChecks.run).toHaveBeenCalledTimes(3);
     expect(el.textContent).toContain('仍可回答');
+  });
+
+  it('网络异常中止试问并提示重试，不展示原始异常', async () => {
+    vi.mocked(readerChecks.run).mockRejectedValueOnce(new Error('unexpected transport exception'));
+    await act(async () => root.render(<ReaderChecks source={doc} draft={patch} />));
+    await click('开始试问');
+    expect(readerChecks.run).toHaveBeenCalledTimes(1);
+    expect(el.textContent).toContain('稍后重试');
+    expect(el.textContent).not.toContain('transport exception');
+  });
+
+  it('分别提示原文已更新与回答无法核验', () => {
+    const reason = (code: string) => toUserReadableErrorMessage({ code }, { fallbackMessage: '操作未完成', recoveryMessage: '请重试' });
+    expect(reason('READER_VERSION_CHANGED')).toContain('重新打开最新版本');
+    expect(reason('READER_UNVERIFIED')).toContain('核实本次回答');
+    expect(reason('READER_UNAVAILABLE')).toContain('稍后重试');
   });
 
   it('过期、缺证、结论变化与服务失败分开展示', () => {

@@ -57,7 +57,7 @@ public sealed partial class HostedSiteEditsController
             }
         }
         catch (KeyNotFoundException) { return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "找不到可编辑的网页。")); }
-        catch (InvalidOperationException ex) { return Conflict(ApiResponse<object>.Fail("READER_VERSION_CHANGED", ex.Message)); }
+        catch (InvalidOperationException) { return ReaderCheckService.Changed(); }
         return await checks.Run(user, "web/" + siteId, body.QuestionId, AppCallerRegistry.Admin.WebHosting.Ask,
             SiteContentSnapshotService.HtmlToPlainText(html), current.ContentVersion, ct);
     }

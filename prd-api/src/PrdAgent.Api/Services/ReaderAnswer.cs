@@ -21,11 +21,50 @@ public sealed record ReaderAnswer(string Answer, string Quote, bool Supported, s
             var text = answer.GetString()!.Trim();
             var excerpt = quote.GetString()!.Trim();
             if (text.Length is 0 or > 1200 || excerpt.Length > 1000) return null;
-            if (excerpt.Length > 0 && !source.Contains(excerpt, StringComparison.Ordinal)) return null;
+            if (excerpt.Length > 0)
+            {
+                var original = LocateQuote(source, excerpt);
+                if (original == null) return null;
+                excerpt = original;
+            }
             if (supported.GetBoolean() && excerpt.Length == 0) return null;
             return new(text, excerpt, supported.GetBoolean(), model, version);
         }
         catch (JsonException) { return null; }
+    }
+
+    // 数字与汉字间的排版空格容易被模型吞掉。只忽略这种空格，始终展示并补回原文的连续切片。
+    private static string? LocateQuote(string source, string quote)
+    {
+        static bool Han(char c) => c is >= '\u4e00' and <= '\u9fff';
+        static string Compact(string text, List<int>? offsets)
+        {
+            var result = new System.Text.StringBuilder(text.Length);
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (text[i] == ' ' && i > 0 && i + 1 < text.Length &&
+                    ((Han(text[i - 1]) && char.IsAsciiDigit(text[i + 1])) ||
+                     (char.IsAsciiDigit(text[i - 1]) && Han(text[i + 1])))) continue;
+                offsets?.Add(i);
+                result.Append(text[i]);
+            }
+            return result.ToString();
+        }
+
+        var positions = new List<int>(source.Length);
+        var haystack = Compact(source, positions);
+        var needle = Compact(quote, null);
+        var start = haystack.IndexOf(needle, StringComparison.Ordinal);
+        while (start >= 0)
+        {
+            var end = start + needle.Length;
+            // 不能将「130 分钟」中的数字尾部认作「30 分钟」。
+            if (!(char.IsAsciiDigit(needle[0]) && start > 0 && (char.IsAsciiDigit(haystack[start - 1]) || haystack[start - 1] is '.' or '-')) &&
+                !(char.IsAsciiDigit(needle[^1]) && end < haystack.Length && (char.IsAsciiDigit(haystack[end]) || haystack[end] == '.')))
+                return source[positions[start]..(positions[end - 1] + 1)];
+            start = haystack.IndexOf(needle, start + 1, StringComparison.Ordinal);
+        }
+        return null;
     }
 
     public static string? Replace(string text, int offset, string? original, string? replacement)

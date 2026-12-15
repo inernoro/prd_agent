@@ -34,6 +34,17 @@ public class ReaderCheckTests
         Assert.Null(ReaderAnswer.Parse("出错", input, "m", default));
     }
 
+    [Fact]
+    public void QuotesRestoreTheExactSourceWithoutChangingNumbersOrCrossingLines()
+    {
+        const string output = """{"supported":true,"answer":"需观察三十分钟","quote":"连续30分钟。"}""";
+        Assert.Equal("连续 30 分钟。", ReaderAnswer.Parse(output, "观察时间为连续 30 分钟。结束", "m", default)!.Quote);
+        Assert.Null(ReaderAnswer.Parse(output, "连续 3 0 分钟。", "m", default));
+        Assert.Null(ReaderAnswer.Parse(output, "连续 30\n分钟。", "m", default));
+        Assert.Null(ReaderAnswer.Parse(output, "连续 20 分钟。", "m", default));
+        Assert.Null(ReaderAnswer.Parse(output.Replace("连续", ""), "连续 130 分钟。", "m", default));
+    }
+
     [Theory]
     [InlineData("HostedSiteEditsController", AppCallerRegistry.Admin.WebHosting.Ask)]
     [InlineData("DocumentStoreController", AppCallerRegistry.DocumentStoreAgent.Reprocess.Generate)]
