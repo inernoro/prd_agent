@@ -19,6 +19,27 @@ function stopped(code: string, reason = 'access-denied', runs = 1): DeploymentRu
 }
 
 describe('deployment interruption evidence', () => {
+  it('blocks at storage before image verification and trusts only the matching attempt for late failures', () => {
+    const run = stopped('config.storage.contract_required');
+    run.phase = run.failure!.phase = 'storage-preflight';
+    const detail = run.events[0].detail!;
+    detail.runId = 'another';
+    const path = deploymentPath(run)!;
+    expect(path.nodes.map(n => n.state)).toEqual(['received', 'blocked', 'not-started', 'not-started', 'not-started']);
+    expect(path.nodes[1].label).toBe('存储挂载');
+    expect(path.nodes[2].label).toBe('镜像核验');
+    expect(path.service).toBeUndefined();
+    expect(path.evidence).toContain('归属声明');
+    expect(JSON.stringify(path)).not.toContain('private');
+
+    run.phase = run.failure!.phase = 'deploy';
+    Object.assign(detail, { runId: run.id, outcome: 'ready', requiredProfiles: 2, checkpointedProfiles: 1 });
+    const later = deploymentPath(run)!;
+    expect(later.nodes.map(n => n.state)).toEqual(['received', 'observed', 'blocked', 'unknown', 'unknown']);
+    expect(later.evidence).not.toContain('核验已通过');
+    expect(later.service).toBeUndefined();
+  });
+
   it('separates credential failure from a CI verdict and keeps diagnostics independent of owner', () => {
     const path = deploymentPath(stopped('registry.authentication_required'))!;
     expect(path.nodes.map(n => n.state)).toEqual(['received', 'unknown', 'blocked', 'not-started', 'not-started']);
