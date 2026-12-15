@@ -27,6 +27,9 @@ import {
   summarizeCpuProfile,
 } from '../services/cpu-profile.js';
 import { isScopedHuman } from '../services/human-project-access.js';
+import { acceptance } from '../services/ops-acceptance.js';
+import { opsPeriods, type OpsPeriod } from '../shared/ops-history.js';
+import type { OpsHistory } from '../services/ops-history.js';
 import type { ExperienceArchive } from '../services/experience-archive.js';
 import { experienceTrace, parseEvidence, type EvidenceInput } from '../shared/experience-diagnostics.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from '../services/human-auth.js';
@@ -79,12 +82,39 @@ interface BrowserArchive {
   currentBuild(): Promise<string>;
 }
 
-export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive): Router {
+export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
+  operations?: Pick<OpsHistory,'trend' | 'events' | 'visits'>): Router {
   // Limit storage pressure without allowing one noisy tab to exhaust every user's quota.
   const perAccount = new Map<string, number>();
   let minute = 0;
   let total = 0;
   const router = Router();
+
+  router.get('/cds-system/diagnostics/ops-benchmark', (req,res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (denySystemScope(req,res)) return;
+    if (!isHumanSystemOwner(req)) return void res.status(403).json({error:'owner_required'});
+    res.json(acceptance);
+  });
+
+  for (const view of ['trend','events','visits'] as const) {
+    router.get('/cds-system/diagnostics/ops-' + view, async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      if (denySystemScope(req,res)) return;
+      if (!isHumanSystemOwner(req)) return void res.status(403).json({ error: 'owner_required' });
+      const { period, source = 'browser' } = req.query;
+      if (typeof period !== 'string' || !Object.hasOwn(opsPeriods, period) ||
+          (source !== 'browser' && source !== 'automation')) {
+        return void res.status(400).json({ error: 'invalid_window' });
+      }
+      if (!operations) return void res.status(503).json({ error: 'history_unavailable' });
+      try {
+        res.json(await operations[view](period as OpsPeriod, source));
+      } catch {
+        res.status(503).json({ error: 'history_unavailable' });
+      }
+    });
+  }
 
   // No Docker, profiling, log queries or persisted request identities on the operator's read path.
   router.get('/cds-system/diagnostics/operation-hotspots', (req, res) => {

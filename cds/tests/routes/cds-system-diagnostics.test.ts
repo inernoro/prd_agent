@@ -223,6 +223,21 @@ describe('正式浏览器样本收据', () => {
   });
   afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
 
+  it('历史和实测证据只对系统所有者开放，拒绝任意时间范围和数据源',async()=>{
+    const base='/api/cds-system/diagnostics/ops-';
+    for (const view of ['trend','visits','events','benchmark']) {
+      for (const role of ['project','member','unknown','sso','both']) {
+        expect((await call(server,'GET',base+view+'?period=1h',{role})).status).toBe(403);
+      }
+    }
+    const owner={role:'owner'};
+    for(const query of ['period=1h&period=30d','period=__proto__','period=365d','period=1h&source=unknown']){
+      expect((await call(server,'GET',base+'visits?'+query,owner)).status).toBe(400);
+    }
+    expect((await call(server,'GET',base+'trend?period=1h',owner)).status).toBe(503);
+    expect((await call(server,'GET',base+'benchmark',owner)).status).toBe(200);
+  });
+
   it('操作热点仅允许系统所有者读取，拒绝混合身份、重复项目参数，不回传路径和追踪信息', async () => {
     const url = '/api/cds-system/diagnostics/operation-hotspots';
     for (const role of ['project', 'member', 'unknown', 'sso', 'both']) {

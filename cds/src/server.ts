@@ -131,6 +131,7 @@ import { isDrainBlockedPath, selfUpdateDrainBlockReason } from './services/deplo
 import { createCdsSystemConnectionsRouter } from './routes/cds-system-connections.js';
 import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } from './services/connection/pairing-service.js';
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
+import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
@@ -768,7 +769,7 @@ function normalizedPrivateWorkspacePath(value: unknown) {
 }
 
 function requestPathForLogs(req: express.Request, res: express.Response): string {
-  if (res.locals.cdsOperationHotspots) return '/api/cds-system/diagnostics/operation-hotspots';
+  if (res.locals.cdsOperationHotspots) return req.path;
   const raw = req.originalUrl || req.url || '/';
   const planning = normalizedPrivateWorkspacePath(raw);
   if (planning) return planning;
@@ -2556,7 +2557,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
     if (/^\/(?:login|connect-device|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
-    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/operation-hotspots\/?$/i.test(req.path)) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/(?:operation-hotspots|ops-trend|ops-events|ops-visits|ops-benchmark)\/?$/i.test(req.path)) {
       res.locals.cdsOperationHotspots = true;
     }
     if (res.locals.cdsOperationHotspots || /^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
@@ -6006,10 +6007,17 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new ExperienceArchive(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db') : undefined;
   app.locals.browserEvidence = Boolean(archive);
   if (archive) deps.registerResourceShutdown?.(() => archive.close());
+  const operations = !isPreviewInstance() && deps.registerResourceShutdown
+    ? new OpsHistory(() => deps.stateService.getState(), planningMongoUri,
+      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive)) : undefined;
+  if (operations) {
+    operations.start();
+    deps.registerResourceShutdown?.(() => operations.close());
+  }
   app.use('/api', createCdsSystemDiagnosticsRouter(archive && {
     store: archive,
     currentBuild: async () => (await fs.promises.readFile(path.join(installedWebDist, '.build-sha'), 'utf8')).trim(),
-  }));
+  }, operations));
   // 离机备份（R2）配置入口，系统级。先实测再落盘、落盘后热生效，见 routes/cds-system-offsite-backup.ts。
   app.use('/api', createCdsSystemOffsiteBackupRouter());
   app.use('/api', createCdsSystemSealedStorageRouter({
