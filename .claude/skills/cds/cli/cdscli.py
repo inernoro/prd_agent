@@ -5202,14 +5202,19 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             acceptance_plan = {method["id"]: {"applicable": True if method["id"] in required_methods else None}
                                for method in policy["methods"]}
             scaffold_manifest.update(acceptanceMode="objective", acceptancePlan=acceptance_plan,
+                                     demo=[{"screen": "home", "title": args.title, "tip": "核对首画面主要内容与交互状态"}],
+                                     highlights={"why": f"{args.title}首版出稿", "newScreens": ["home"],
+                                                 "changes": [{"kind": "add", "text": f"首版画面：{args.title}", "screens": ["home"]}],
+                                                 "sources": []},
                                      prototypeVersion=1, date=time.strftime("%Y-%m-%d"),
                                      prototype=prototype_entry, rationale="思路.md", checks="checks/result.json",
                                      docs=["交付说明.md"], notes="首稿脚手架，尚无自检结果")
             rationale = f"# {args.title} · 设计思路（V1）\n\n{rationale}"
             guide = (f"# {args.title} · 交付说明（V1）\n\n"
                      "在正式前端壳内挂载页面，使用 prototype-build.mjs 生成原型后打开 `dist/index.html` 核对首画面。\n\n"
-                     "撰写设计思路，按画面补充验收项的预期与覆盖维度，完成验收计划。"
-                     "不适用的手段和未覆盖的维度须说明原因，再将实际自检结果写入 `checks/result.json`。\n")
+                     "把本稿承诺的每一类独立视图、关键弹窗与状态展开进 `screens` 与 `demo`，严禁藏在二次点击后。\n"
+                     "撰写设计思路，按画面补充验收项的预期与覆盖维度，完成验收计划（适用的七种验收方式与逐项检查默认开启，无需额外申明 `ways`，仅不适用或暂停时写明原因），"
+                     "再将实际自检结果写入 `checks/result.json`。\n")
             (directory / "changes").mkdir()
             (directory / "交付说明.md").write_text(guide, encoding="utf-8", newline="\n")
             (directory / "src" / "overrides").mkdir(parents=True)

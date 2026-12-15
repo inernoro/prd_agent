@@ -3293,7 +3293,8 @@ export class DesignWorkspaceService {
       if (entry.frozen !== version.version) conflict('请先定稿要验收的版本');
       if (actor.gitPublishOnly) forbidden('请使用具备验收写权限的项目凭据');
       if (!version.acceptance.length && !designMethodPlanEnabled(version)) conflict('这一版尚未声明验收项');
-      const requestedScope = input.scope ?? (designQuestionPlanEnabled(version) ? 'changed' : undefined);
+      const explicitQuestionPlan = Boolean(version.highlights || version.ways || version.waysOff);
+      const requestedScope = input.scope ?? (explicitQuestionPlan || (designQuestionPlanEnabled(version) && this.deps.acceptanceTasks) ? 'changed' : undefined);
       if (requestedScope !== undefined && requestedScope !== 'all' && requestedScope !== 'changed') return invalidDesign('请选择全部检查项或有变化的检查项');
       if (input.target !== undefined && input.target !== 'installed') return invalidDesign('请选择主用 CDS 或有效的 PR 预览');
       const installed = input.target === 'installed';
