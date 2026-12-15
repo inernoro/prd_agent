@@ -24,7 +24,7 @@ const MIDUO_SSO_STATE_KEY = 'prd-miduo-sso-state';
 const CDS_SSO_ERRORS = new Map([
   ['cancelled', '已取消 CDS 登录，可以重新选择账号。'],
   ['denied', '当前 CDS 账号无法登录 MAP，请选择已绑定且有权访问的账号。'],
-  ['unbound', '此 CDS 账号尚未绑定。请先登录 MAP，在「设置 → 账户管理」中绑定。'],
+  ['unbound', '当前 CDS 账号尚未绑定 MAP 个人账号。'],
   ['expired', 'CDS 登录链接已失效，请重新登录。'],
   ['unavailable', '暂时无法连接 CDS 登录服务，请稍后重试。'],
 ]);
@@ -71,11 +71,15 @@ export default function LoginPage() {
   const [searchParams] = useSearchParams();
   const verifyingBinding = isAuthed && (state?.cdsBindingReauth === true || searchParams.get('cdsBindingReauth') === '1');
   const cdsSsoResult = searchParams.get('cdsSso');
+  // Remember a definitive rejection even after removing the callback query.
+  // Never make the same failed sign-in the primary action again.
+  const [cdsRejection, setCdsRejection] = useState(cdsSsoResult === 'unbound' || cdsSsoResult === 'denied' ? cdsSsoResult : null);
   const cdsLoginRequest = useRef<ReturnType<typeof completeCdsLogin> | null>(null);
   const selectingProjectAccount = useRef(false);
   const [projectAccounts, setProjectAccounts] = useState<HostedProjectAccount[] | null>(null);
   const [cdsEnabled, setCdsEnabled] = useState(false);
   const [cdsPanelBinding, setCdsPanelBinding] = useState(false);
+  const [cdsPreviewBindingCheck, setCdsPreviewBindingCheck] = useState(false);
   const hasEnterpriseCallback = ['ssoProvider', 'token', 'ssoToken', 'miduoToken'].some((key) => searchParams.has(key));
   const returnedFromLogin = useRef(Boolean(cdsSsoResult) || hasEnterpriseCallback);
   const cdsChecked = useRef(searchParams.has('cdsChecked') || returnedFromLogin.current);
@@ -189,6 +193,7 @@ export default function LoginPage() {
         return getCdsHostedLoginStatus(options?.cdsEnabled === true, options?.cdsProjectStatusUrl).then(({ enabled: ready, panelBinding }) => {
           if (!alive) return;
           setCdsPanelBinding(panelBinding);
+          setCdsPreviewBindingCheck(options?.cdsPreviewBindingCheck === true);
           setCanRecheckCds(Boolean(ready && options?.cdsProjectStatusUrl && returnedFromLogin.current));
           if (!ready || !options?.cdsProjectStatusUrl) {
             setCdsEnabled(ready);
@@ -212,6 +217,7 @@ export default function LoginPage() {
           setCanRecheckCds(false);
           setCdsEnabled(false);
           setCdsPanelBinding(false);
+          setCdsPreviewBindingCheck(false);
           setPasswordLoginDisabled(false);
         }
       });
@@ -247,7 +253,8 @@ export default function LoginPage() {
     }
 
     if (cdsSsoResult !== 'complete') {
-      setError(CDS_SSO_ERRORS.get(cdsSsoResult) || 'CDS 登录失败，请重新登录。');
+      if (cdsSsoResult === 'unbound' || cdsSsoResult === 'denied') setCdsRejection(cdsSsoResult);
+      else setError(CDS_SSO_ERRORS.get(cdsSsoResult) || 'CDS 登录失败，请重新登录。');
       stripCdsResult();
       return;
     }
@@ -528,8 +535,10 @@ export default function LoginPage() {
             canSubmit={canSubmit}
             rememberUsername={rememberUsername}
             ssoOptions={ssoOptions}
-            cdsEnabled={cdsEnabled && !verifyingBinding}
+            cdsEnabled={cdsEnabled && !verifyingBinding && cdsSsoResult !== 'complete'}
+            cdsRejection={cdsRejection}
             cdsPanelBinding={cdsPanelBinding}
+            cdsPreviewBindingCheck={cdsPreviewBindingCheck}
             canRecheckCds={canRecheckCds && !verifyingBinding}
             ssoLoading={ssoLoading}
             passwordLoginDisabled={passwordLoginDisabled}
@@ -656,7 +665,9 @@ interface LoginCardProps {
   rememberUsername: boolean;
   ssoOptions: SsoLoginOption[];
   cdsEnabled: boolean;
+  cdsRejection: string | null;
   cdsPanelBinding: boolean;
+  cdsPreviewBindingCheck: boolean;
   canRecheckCds: boolean;
   ssoLoading: boolean;
   passwordLoginDisabled: boolean;
@@ -678,7 +689,9 @@ function LoginCard({
   rememberUsername,
   ssoOptions,
   cdsEnabled,
+  cdsRejection,
   cdsPanelBinding,
+  cdsPreviewBindingCheck,
   canRecheckCds,
   ssoLoading,
   passwordLoginDisabled,
@@ -692,10 +705,29 @@ function LoginCard({
 }: LoginCardProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
-  const panelOwnsCdsLogin = cdsEnabled && cdsPanelBinding && !passwordLoginDisabled;
-  const showCdsLogin = cdsEnabled && !panelOwnsCdsLogin;
-  const hasSso = showCdsLogin || canRecheckCds || ssoOptions.length > 0;
+  const panelOwnsCdsLogin = cdsEnabled && !cdsRejection && cdsPanelBinding && !passwordLoginDisabled;
+  const [panelRejection, setPanelRejection] = useState<string | null>(null);
+  useEffect(() => {
+    if (!panelOwnsCdsLogin) return;
+    // A display hint only. The OIDC callback always verifies the actual account.
+    const update = (event: Event) => {
+      const state = (event as CustomEvent<unknown>).detail;
+      setPanelRejection(state === 'unbound' || state === 'denied' ? state : null);
+    };
+    document.addEventListener('cds:binding-status', update);
+    return () => document.removeEventListener('cds:binding-status', update);
+  }, [panelOwnsCdsLogin]);
+  const reason = cdsRejection || (panelOwnsCdsLogin ? panelRejection : null);
+  const showCdsLogin = cdsEnabled && !cdsRejection && !panelOwnsCdsLogin;
+  const canSwitchCds = cdsEnabled && (!panelOwnsCdsLogin || Boolean(reason));
   const cdsHref = `${api.auth.cdsStart()}?${new URLSearchParams({ returnUrl })}`;
+  const switchCds = canSwitchCds && (
+    <a href={ssoLoading ? undefined : `${cdsHref}&switchAccount=true`} aria-disabled={ssoLoading} className="login-back">
+      切换 CDS 账号
+    </a>
+  );
+  const recovery = !error && reason;
+  const hasSso = showCdsLogin || (canSwitchCds && !recovery) || canRecheckCds || ssoOptions.length > 0;
   const buildSsoHref = (option: SsoLoginOption) => {
     if (!option.baseUrl || !option.appCode || !option.redirectUri) return '#';
     const baseUrl = normalizeAbsoluteHttpUrl(option.baseUrl, true);
@@ -729,7 +761,8 @@ function LoginCard({
     <LoginForm title={onCancelVerification ? '验证当前 MAP 账号' : '登录 MAP'}>
       {passwordLoginDisabled && <p className="cinema-form-description">使用企业单点登录</p>}
       {panelOwnsCdsLogin && !ssoLoading && (
-        <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector />
+        <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector
+          data-cds-binding-check={cdsPreviewBindingCheck ? api.auth.cdsBindingStatus() : undefined} />
       )}
 
       {/* Form */}
@@ -801,6 +834,19 @@ function LoginCard({
           </>
         )}
 
+        {recovery && (
+          <div className="text-center">
+            <p role="status" className="cinema-form-description">
+              {CDS_SSO_ERRORS.get(recovery)}
+              {recovery === 'unbound' && (passwordLoginDisabled
+                ? '请切换到已绑定的 CDS 账号，或联系项目管理员。'
+                : cdsPanelBinding
+                  ? '请先登录 MAP，再到左下角 CDS 浮窗的「快捷登录」选择「绑定当前账号」。'
+                  : '请使用其他方式登录 MAP，或切换到已绑定的 CDS 账号。')}
+            </p>
+            {switchCds}
+          </div>
+        )}
         {error && (
           <div>
             <ErrorBar>{error}</ErrorBar>
@@ -847,16 +893,12 @@ function LoginCard({
                   </a>
                 );
               })}
-              {showCdsLogin && (
-                <a href={ssoLoading ? undefined : `${cdsHref}&switchAccount=true`} aria-disabled={ssoLoading} className="login-back">
-                  切换 CDS 账号
-                </a>
-              )}
+              {!recovery && switchCds}
             </div>
           </div>
         )}
 
-        {passwordLoginDisabled && !hasSso && (
+        {passwordLoginDisabled && !hasSso && !canSwitchCds && (
           <div>
             <ErrorBar>暂时没有可用的登录方式，请联系管理员恢复登录服务。</ErrorBar>
           </div>

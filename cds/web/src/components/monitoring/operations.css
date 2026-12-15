@@ -183,3 +183,42 @@
   .ops-chart {padding-left:63px;padding-right:4px;}
   .ops-mute,.ops-overview .ops-heading span {font-size:12px;}
 }
+
+.ops-pulse {
+  border-inline: 3px solid var(--ops-line); padding: 4px 14px;
+  font-size: 13px; gap: 6px 12px;
+}
+.ops-pulse .ops-heading > button { display:inline-flex; align-items:center; gap:6px; padding:4px; }
+.ops-pulse button:hover:not(:disabled) { color:var(--ops-accent); text-decoration:underline; }
+.ops-pulse [data-attention],.ops-signal[data-attention=true] b { color:hsl(var(--bad)); }
+.ops-signals { scroll-margin-top:12px; }
+.ops-sync {
+  display:flex; gap:6px; align-items:center; font-size:12px; color:var(--ops-muted);
+  line-height:18px; min-height:24px; margin:5px 0 10px;
+}
+.ops-sync svg { flex:none; }
+.ops-signal-grid {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:clamp(10px,1.8vw,32px);
+}
+.ops-signal-group { min-width:0; --trace:var(--ops-plot); }
+.ops-signal-group:nth-child(2) { --trace:hsl(var(--ok-ink)); }
+.ops-signal-group:nth-child(3) { --trace:hsl(var(--group-purple)); }
+.ops-signal-group:nth-child(4) { --trace:var(--ops-accent); }
+.ops-signal-group>.ops-row { border-bottom:1px solid var(--ops-line); padding-bottom:4px; font-size:14px; }
+.ops-signal { padding:9px 0; font-size:13px; }
+.ops-signal .ops-row { gap:2px 8px; }
+.ops-signal b { font-size:16px; font-weight:610; }
+.ops-signal-scale { display:flex; flex-wrap:wrap; justify-content:space-between; color:var(--ops-muted); font-size:11px; }
+.ops-signal-group>.ops-signal-scale { border-top:1px solid var(--ops-line); padding-top:8px; }
+.ops-trace { display:block; width:100%; height:39px; position:relative; cursor:crosshair; color:var(--trace); }
+.ops-signal[data-attention=true] .ops-trace { color:hsl(var(--bad)); }
+.ops-trace>svg { width:100%; height:100%; }
+.ops-trace i { position:absolute; top:0; bottom:0; width:1px; background:var(--ops-ink); pointer-events:none; }
+@media(max-width:1140px) { .ops-signal-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:630px) {
+  .ops-signal-grid { grid-template-columns:minmax(0,1fr); gap:20px; }
+  .ops-pulse { padding:0 6px; }
+  .ops-pulse .ops-heading { gap:4px 8px; }
+  .ops-sync { min-height:54px; }
+}

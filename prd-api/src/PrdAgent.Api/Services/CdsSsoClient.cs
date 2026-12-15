@@ -42,6 +42,45 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
     }
 
     public string Scope => $"{Issuer}|{ClientId}|{RedirectUri}";
+    // Only account links cross previews. Flow cookies, delegation keys and OIDC
+    // audiences continue to use the exact site above.
+    internal string? PreviewBindingScope { get; private set; }
+    internal string? PreviewProjectId { get; private set; }
+    internal IReadOnlyList<string> LegacyBindingScopes { get; private set; } = [];
+
+    private sealed record PreviewBindingSites(string Issuer, string ProjectId, string Database,
+        Dictionary<string, string> Sites);
+
+    private void ReadBindingSites(IConfiguration config)
+    {
+        var project = config["CDS_PROJECT_ID"];
+        var database = config["MongoDB:DatabaseName"];
+        if (IsProjectClient || config["CDS_PREVIEW_SSO_TRUST_GATEWAY"] != "1"
+            || string.IsNullOrWhiteSpace(project) || string.IsNullOrWhiteSpace(database)
+            || project.Contains('|') || database.Contains('|')) return;
+
+        PreviewProjectId = project;
+        PreviewBindingScope = $"{Issuer}|map-preview-bindings-v1|{project}|{database}";
+        var raw = config["CdsSso:PreviewBindingSites"];
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        // Administrator-supplied inventory of pre-migration sites. Never infer
+        // other branches from the request host, a slug prefix or an account name.
+        PreviewBindingSites? catalog;
+        try { catalog = JsonSerializer.Deserialize<PreviewBindingSites>(raw); }
+        catch (JsonException) { return; }
+        if (catalog?.Sites is not { Count: > 0 and <= 256 } || catalog.Issuer != Issuer!.AbsoluteUri
+            || catalog.ProjectId != project || catalog.Database != database) return;
+        var scopes = new List<string>();
+        foreach (var (branch, address) in catalog.Sites)
+        {
+            if (branch.Length is < 1 or > 240 || branch.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
+                || !TryHttps(address, out var origin) || origin!.AbsolutePath != "/"
+                || origin.IdnHost == Issuer.IdnHost)
+                return;
+            scopes.Add($"{Issuer}|cds-site:{branch}|{new Uri(origin, CallbackPath)}");
+        }
+        LegacyBindingScopes = scopes;
+    }
     internal string? LocalAccount(string subject) => _accounts.GetValueOrDefault(subject);
     internal bool HasLocalAccount(string userId) => _accounts.ContainsValue(userId);
 
@@ -58,6 +97,7 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
             throw new InvalidOperationException("CDS SSO needs a trusted HTTPS issuer, a CDS site client ID and the exact MAP callback URL.");
 
         var settings = new CdsSsoSettings(issuer, clientId, redirect);
+        settings.ReadBindingSites(config);
         foreach (var entry in config.GetSection("CdsSso:TrustedProxyIps").GetChildren())
         {
             if (!IPAddress.TryParse(entry.Value, out var peer))
@@ -160,6 +200,25 @@ public sealed class CdsSsoClient
         return new(subject, tokens.AccessToken,
             startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)), identity.PreferredUsername);
     }
+
+    // This one-use lookup never enters the authorization code or token flow.
+    internal async Task<string?> CheckBindingTicketAsync(string ticket, CancellationToken ct)
+    {
+        if (_settings.PreviewBindingScope is null || ticket.Length != 43
+            || ticket.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_')) return null;
+        using var client = _clients.CreateClient(nameof(CdsSsoClient));
+        using var response = await client.PostAsJsonAsync(new Uri(_settings.Issuer!, "/api/hosted-sso/panel/check"), new
+        {
+            ticket, clientId = _settings.ClientId, redirectUri = _settings.RedirectUri!.AbsoluteUri
+        }, ct);
+        if (IsDenied(response.StatusCode)) return null;
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<BindingCheck>(cancellationToken: ct);
+        return result?.Sub is { Length: > 0 and <= 128 } sub
+            && result.ProjectId == _settings.PreviewProjectId ? sub : null;
+    }
+
+    private sealed record BindingCheck(string Sub, string ProjectId);
 
     internal async Task<CdsSsoIdentity?> GetIdentityAsync(string accessToken, CancellationToken ct)
     {

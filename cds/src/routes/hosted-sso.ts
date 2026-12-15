@@ -56,8 +56,9 @@ function panelSessionSite(req: Request, sso: HostedSso): Site | undefined {
   if (site && req.get('origin') === site.origin.origin) return site;
 }
 
-export function protectHostedSsoControlBrowser(authority: URL, resolveSso: () => HostedSso | undefined): RequestHandler {
-  const protect = protectControlBrowser(authority);
+export function protectHostedSsoControlBrowser(authority: URL, resolveSso: () => HostedSso | undefined,
+  verifiedMember?: (req: Request) => boolean, handoffNavigation?: (req: Request) => boolean): RequestHandler {
+  const protect = protectControlBrowser(authority, verifiedMember, handoffNavigation);
   return (req, res, next) => {
     // The registered preview can read only the panel action via CORS. All other
     // requests retain the control-plane origin and cookie boundary.
@@ -189,7 +190,22 @@ export function createHostedSsoRouter(deps: {
     res.set('Access-Control-Allow-Origin', site.origin.origin);
     res.set('Access-Control-Allow-Credentials', 'true');
     const token = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
-    res.json(await sso.panelSession(site, token, () => deps.hasSystemSession?.(req) === true));
+    res.json(await sso.panelSession(site, token, () => deps.hasSystemSession?.(req) === true, req.query.bindingCheck === '1'));
+  })().catch(next); });
+
+  // Back channel only. Do not expose a CDS subject to a browser or accept
+  // a browser cookie, a caller-supplied identity or the production client.
+  router.post('/hosted-sso/panel/check', (req, res, next) => { void (async () => {
+    if (!oidcStore || !primaryHost(req) || req.get('origin') || req.get('cookie') || req.get('sec-fetch-mode')
+      || !req.is('application/json')) { res.sendStatus(403); return; }
+    const site = clientSite(sso, req.body?.clientId);
+    if (!site?.application || site.scope === 'project'
+      || req.body.redirectUri !== new URL(site.application.callbackPath, site.origin).href) {
+      res.sendStatus(403); return;
+    }
+    const result = await sso.consumeBindingCheck(site, req.body.ticket);
+    if (!result) { res.sendStatus(403); return; }
+    res.json(result);
   })().catch(next); });
 
   router.get('/hosted-sso/panel/start', (req, res) => {
