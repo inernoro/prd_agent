@@ -55,7 +55,16 @@ function progress(stage: RecordProgress['stage'], reason: string): RecordProgres
 }
 
 // Aggregate only the checks named by this fact. Unrelated failures still belong to the run result.
-function linkedProgress(items: TraceItem[]): RecordProgress {
+function linkedProgress(all: TraceItem[]): RecordProgress {
+  const active = all.filter(item => item.progress.stage !== 'excluded');
+  if (!active.length) return progress('excluded', '关联的验收项本轮均不适用。');
+  const result = applicableProgress(active);
+  if (active.length === all.length) return result;
+  const skipped = all.filter(item => item.progress.stage === 'excluded').map(item => item.id);
+  return progress(result.stage, result.reason + skipped.join('、') + ' 本轮不适用。');
+}
+
+function applicableProgress(items: TraceItem[]): RecordProgress {
   if (items.length === 1) return items[0].progress;
   const stages = items.map(item => item.progress.stage);
   for (const stage of ['invalid', 'failed'] as const) {
@@ -68,12 +77,11 @@ function linkedProgress(items: TraceItem[]): RecordProgress {
   if (accepted === total) return progress('accepted', `关联的 ${total} 项均通过所有规定画面的检查和独立复验。`);
   if (complete === total) return progress('implemented', `关联的 ${total} 项检查均通过，还有 ${total - accepted} 项待独立复验。`);
   if (complete || stages.includes('partial')) return progress('partial', `关联的 ${total} 项中，${complete} 项已有完整的实现证据。`);
-  if (stages.every(stage => stage === 'excluded')) return progress('excluded', '关联的验收项本轮均不适用。');
   return progress('requested', '本轮还没有与这些验收项对应的程序取证和通过的检查结果。');
 }
 
 // Index a run once, even if many replies refer to the same rule.
-function runEvidence(entry: DesignEntry, version: DesignVersion, run: DesignRun | undefined, participants: ReadonlySet<string>) {
+function runEvidence(entry: DesignEntry, version: DesignVersion, run: DesignRun | undefined, participants?: ReadonlySet<string>) {
   const cells = new Map(run?.cells.map(cell => [cell.itemId + '/' + cell.slot, cell]));
   const program = designProgramEvidenceRequired(version) || !!run?.programEvidence;
   const proof = run && program ? designProgramStatus(version, run) : undefined;
@@ -110,14 +118,16 @@ function runEvidence(entry: DesignEntry, version: DesignVersion, run: DesignRun 
         const { review, by, digest, fixtureDigest } = image.source;
         // A legacy verdict or an image shared by several rules cannot prove this specific check.
         const sameEvidence = review?.digest === digest && review.fixtureDigest === fixtureDigest;
-        if ((review && !sameEvidence) || (cell.commit && cell.commit !== run.commit)
+        // 旧的复验摘要只说明这张新图还需要复验。实现证据本身仍按当前检查核对。
+        if ((cell.commit && cell.commit !== run.commit)
           || (cell.dataset && cell.dataset !== image.source.dataset)) mismatch = true;
         if (cell.capturedBy === 'cds' && cell.commit === run.commit && run.commit && cell.dataset === image.source.dataset
           && cell.imageId === image.image && digest && fixtureDigest && by) {
           checked++;
-          if (run.openedBy && review?.matched && sameEvidence && review.by && !participants.has(review.by)) reviewed++;
+          if (run.openedBy && review?.matched && sameEvidence && review.by && !participants?.has(review.by)) reviewed++;
         }
-        if (!review?.matched || by === review.by || review.by === run.openedBy || !sameEvidence) return { ...evidence, status: '待复验' };
+        if (!review?.matched || !sameEvidence || by === review.by || review.by === run.openedBy ||
+          participants && (!review.by || !run.openedBy || participants.has(review.by))) return { ...evidence, status: '待复验' };
       }
       return { ...evidence, status: '通过' };
     });
@@ -206,7 +216,7 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
     const key = run ?? source.version;
     let evidence = cache.get(key);
     if (!evidence) {
-      evidence = runEvidence(entry, source.version, run, participants);
+      evidence = runEvidence(entry, source.version, run, run === current ? participants : undefined);
       cache.set(key, evidence);
     }
     const items: TraceItem[] = [];

@@ -145,6 +145,28 @@ describe('设计记录的身份、因果与验收', () => {
     await disabled.post(design, '提议', 'disabled', { itemIds: ['A'] });
     expect((await disabled.read())[0].start.trace?.progress?.stage).toBe('excluded');
   });
+  it('不适用的关联项单列，过期复验不否定当前实现，也不算已验收', async () => {
+    const { post, run, read, save, review } = setup({ ...version, acceptanceMode: 'objective',
+      acceptance: [{ ...version.acceptance[0], how: 'measure' }, version.acceptance[1]] });
+    await post(design, '提议', 'mixed', { itemIds: ['A', 'B'] });
+    run.cells = version.acceptance[0].slots.map(slot => ({
+      itemId: 'A', slot, status: 'passed', imageId: slot.split('-')[0], actual: '本轮实测',
+      capturedBy: 'cds', commit: run.commit, dataset: version.demoData!.sha256,
+    }));
+    const trace = async () => (await read())[0].start.trace!;
+    save({ run });
+    expect((await trace()).progress?.stage).toBe('implemented');
+    review();
+    expect(await trace()).toMatchObject({ progress: { stage: 'accepted', reason: expect.stringContaining('B 本轮不适用') },
+      items: [{ progress: { stage: 'accepted' } }, { progress: { stage: 'excluded' } }] });
+    for (const key of ['digest', 'fixtureDigest'] as const) {
+      review();
+      run.programEvidence!['desktop/desktop-light']!.review![key] = 'old';
+      save({ run });
+      expect(await trace()).toMatchObject({ progress: { stage: 'implemented' },
+        items: [{ result: '待复验', progress: { stage: 'implemented' } }, { progress: { stage: 'excluded' } }] });
+    }
+  });
   it('复验通过只证明对应验收项，整轮结果另算，详情与记录摘要一致', async () => {
     const { post, run, review, read, service, save, changeDeployment } = setup();
     await post(design, '提议', 'one', { itemIds: ['A', 'B'] });

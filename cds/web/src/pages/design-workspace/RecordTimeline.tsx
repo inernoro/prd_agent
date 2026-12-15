@@ -34,7 +34,8 @@ function activeProgress(trace: RecordTrace) {
 function TraceSummary({ line, explain = false }: { line: Line; explain?: boolean }) {
   return line.traces?.map(({ fact, trace }) => {
     const progress = activeProgress(trace);
-    const ids = trace.items.map(item => item.id).join('、');
+    const ids = trace.items.filter(item => !progress || progress.stage === 'excluded' || item.progress?.stage !== 'excluded')
+      .map(item => item.id).join('、');
     const owner = trace.owner !== '无' ? ' · ' + trace.owner + '跟进' : '';
     return <span className="rt-trace" key={fact.id}>
       {progress ? <>
