@@ -1276,6 +1276,8 @@ export class DesignBoardService {
                 ? allocateUniqueFrameCode(desiredCode, activeCodePeers)
                 : desiredCode.slice(0, 32);
 
+              const resolvedTemplate =
+                incoming.template ?? (incoming.templateCleared ? undefined : prev.template);
               const prevRenderedSrcDoc = resolveBoardFrameSrcDoc(prev).trim();
               const projectedRenderedSrcDoc = resolveBoardFrameSrcDoc({
                 ...prev,
@@ -1283,8 +1285,9 @@ export class DesignBoardService {
                 title: incoming.title || prev.title,
                 file: incoming.file || prev.file,
               }).trim();
-              const incomingHtmlTrimmed = typeof incoming.html === 'string' ? incoming.html.trim() : '';
-              const templateUnchanged = (incoming.template ?? undefined) === (prev.template ?? undefined);
+              const hasIncomingHtml = typeof incoming.html === 'string';
+              const incomingHtmlTrimmed = hasIncomingHtml ? incoming.html!.trim() : '';
+              const templateUnchanged = (resolvedTemplate ?? undefined) === (prev.template ?? undefined);
               const htmlUnchangedFromExport =
                 Boolean(incomingHtmlTrimmed) &&
                 templateUnchanged &&
@@ -1295,8 +1298,8 @@ export class DesignBoardService {
                   ...incoming,
                   id: prev.id,
                   code: resolvedCode,
-                  template: incoming.template ?? null,
-                  html: htmlUnchangedFromExport ? (prev.html ?? null) : (incoming.html ?? null),
+                  template: resolvedTemplate ?? null,
+                  html: !hasIncomingHtml || htmlUnchangedFromExport ? (prev.html ?? null) : incoming.html,
                 },
                 hitIndex,
                 prev,

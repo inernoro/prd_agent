@@ -1644,5 +1644,79 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         html: `<!doctype html><html><body>${'M'.repeat(490 * 1024)}</body></html>`,
       }),
     ).rejects.toMatchObject({ status: 413, code: 'board_total_size_exceeded' });
+
+    // 12. Round-8 regressions: ZIP with missing frame HTML file or omitted x_cds.template key preserves stored HTML and template without wiping them
+    const legacyZipBoard = await expiryService.create(projectId, writerActor, {
+      title: '缺省模板字段与缺失HTML文件保真校验',
+      frames: [
+        { id: 'lz-tpl', code: '1a', title: '既有模板画面', file: 'tpl.html', template: 'cds-tree' },
+        { id: 'lz-html', code: '1b', title: '既有源码画面', file: 'custom.html', html: '<main>KEEP_STORED_HTML</main>' },
+      ],
+    });
+    const canvasWithoutTemplateOrHtmlFile = JSON.stringify({
+      nodes: [
+        {
+          id: 'lz-tpl',
+          type: 'file',
+          file: 'frames/tpl.html',
+          label: '1a · 既有模板画面（旧版无 template 字段）',
+          x: 40,
+          y: 120,
+          width: 480,
+          height: 400,
+          x_cds: { boardId: legacyZipBoard.board.id, code: '1a', sandbox: 'allow-scripts' },
+        },
+        {
+          id: 'lz-html',
+          type: 'file',
+          file: 'frames/missing-file.html',
+          label: '1b · 既有源码画面（ZIP 未附带 HTML 文件）',
+          x: 560,
+          y: 120,
+          width: 480,
+          height: 400,
+          x_cds: { boardId: legacyZipBoard.board.id, code: '1b', sandbox: 'allow-scripts' },
+        },
+      ],
+      edges: [],
+    });
+    const canvasNameBytes = Buffer.from('board.canvas', 'utf8');
+    const canvasDataBytes = Buffer.from(canvasWithoutTemplateOrHtmlFile, 'utf8');
+    const canvasCrc = crc32(canvasDataBytes);
+    const canvasLoc = Buffer.alloc(30 + canvasNameBytes.length);
+    canvasLoc.writeUInt32LE(0x04034b50, 0);
+    canvasLoc.writeUInt16LE(20, 4);
+    canvasLoc.writeUInt16LE(0x0800, 6);
+    canvasLoc.writeUInt16LE(0, 8);
+    canvasLoc.writeUInt32LE(canvasCrc, 14);
+    canvasLoc.writeUInt32LE(canvasDataBytes.length, 18);
+    canvasLoc.writeUInt32LE(canvasDataBytes.length, 22);
+    canvasLoc.writeUInt16LE(canvasNameBytes.length, 26);
+    canvasNameBytes.copy(canvasLoc, 30);
+    const canvasCen = Buffer.alloc(46 + canvasNameBytes.length);
+    canvasCen.writeUInt32LE(0x02014b50, 0);
+    canvasCen.writeUInt16LE(20, 4);
+    canvasCen.writeUInt16LE(20, 6);
+    canvasCen.writeUInt16LE(0x0800, 8);
+    canvasCen.writeUInt16LE(0, 10);
+    canvasCen.writeUInt32LE(canvasCrc, 16);
+    canvasCen.writeUInt32LE(canvasDataBytes.length, 20);
+    canvasCen.writeUInt32LE(canvasDataBytes.length, 24);
+    canvasCen.writeUInt16LE(canvasNameBytes.length, 28);
+    canvasCen.writeUInt32LE(0, 42);
+    canvasNameBytes.copy(canvasCen, 46);
+    const canvasEocd = Buffer.alloc(22);
+    canvasEocd.writeUInt32LE(0x06054b50, 0);
+    canvasEocd.writeUInt16LE(1, 8);
+    canvasEocd.writeUInt16LE(1, 10);
+    canvasEocd.writeUInt32LE(canvasCen.length, 12);
+    canvasEocd.writeUInt32LE(canvasLoc.length + canvasDataBytes.length, 16);
+    const legacyZipBuf = Buffer.concat([canvasLoc, canvasDataBytes, canvasCen, canvasEocd]);
+    const afterLegacyZip = await expiryService.upsertFrame(projectId, writerActor, legacyZipBoard.board.id, {
+      zipBase64: legacyZipBuf.toString('base64'),
+    });
+    expect(afterLegacyZip.board.frames[0].template).toBe('cds-tree');
+    expect(afterLegacyZip.board.frames[0].html).toBeUndefined();
+    expect(afterLegacyZip.board.frames[1].html).toBe('<main>KEEP_STORED_HTML</main>');
   }, 30_000);
 });

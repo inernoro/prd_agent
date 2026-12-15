@@ -494,99 +494,9 @@ export function DesignBoardCanvas({
     return { minX, minY, maxX, maxY };
   }, [activeBoard.frames, activeBoard.notes]);
 
-  const fitAllFrames = useCallback(
-    (frames = activeBoard.frames, notes = activeBoard.notes) => {
-      const el = stageRef.current;
-      if (!el || !frames.length || window.innerWidth < 768) return;
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 120 || rect.height < 120) return;
-
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const f of frames) {
-        minX = Math.min(minX, f.x);
-        minY = Math.min(minY, f.y);
-        maxX = Math.max(maxX, f.x + f.width);
-        maxY = Math.max(maxY, f.y + f.height + 86);
-      }
-      for (const n of notes ?? []) {
-        minX = Math.min(minX, n.x);
-        minY = Math.min(minY, n.y);
-        maxX = Math.max(maxX, n.x + n.width);
-        maxY = Math.max(maxY, n.y + n.height);
-      }
-      const contentW = Math.max(240, maxX - minX);
-      const contentH = Math.max(240, maxY - minY);
-      const padX = 48;
-      const padTop = embedMode ? 28 : 74;
-      const padBottom = 86;
-      const availW = Math.max(200, rect.width - padX * 2);
-      const availH = Math.max(200, rect.height - padTop - padBottom);
-      const nextZoom = Number(
-        Math.min(1.04, Math.max(0.32, Math.min(availW / contentW, availH / contentH))).toFixed(3),
-      );
-      const centeredX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
-      const centeredY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
-      setZoom(nextZoom);
-      setPan({ x: centeredX, y: centeredY });
-    },
-    [activeBoard.frames, activeBoard.notes, embedMode],
-  );
-
-  const focusSingleFrame = useCallback(
-    (frameId: string) => {
-      const el = stageRef.current;
-      const target = activeBoard.frames.find(f => f.id === frameId);
-      if (!target) return;
-      setSelectedFrameId(frameId);
-      if (!el || window.innerWidth < 768) return;
-      const rect = el.getBoundingClientRect();
-      const padTop = embedMode ? 28 : 72;
-      const padBottom = 84;
-      const availH = Math.max(200, rect.height - padTop - padBottom);
-      const nextZoom = Number(
-        Math.min(1.04, Math.max(0.68, availH / (target.height + 86))).toFixed(3),
-      );
-      setZoom(nextZoom);
-      setPan({
-        x: Math.round(rect.width / 2 - (target.x + target.width / 2) * nextZoom),
-        y: Math.round(padTop + availH / 2 - (target.y + (target.height + 86) / 2) * nextZoom),
-      });
-      announce(`已居中聚焦画框 ${target.code} · ${target.title}`);
-    },
-    [activeBoard.frames, embedMode, announce],
-  );
-
-  useEffect(() => {
-    if (presentMode) return undefined;
-    if (initialFrameCode) {
-      const hit = activeBoard.frames.find(
-        f => f.code.toLowerCase() === initialFrameCode.toLowerCase() || f.id === initialFrameCode,
-      );
-      if (hit) {
-        focusSingleFrame(hit.id);
-        return undefined;
-      }
-    }
-    fitAllFrames(activeBoard.frames, activeBoard.notes);
-    const el = stageRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    let lastW = Math.round(el.getBoundingClientRect().width);
-    const ro = new ResizeObserver(entries => {
-      const w = Math.round(entries[0]?.contentRect.width ?? 0);
-      if (w >= 720 && Math.abs(w - lastW) > 16) {
-        lastW = w;
-        fitAllFrames(activeBoard.frames, activeBoard.notes);
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [activeBoard.id, presentMode, initialFrameCode, fitAllFrames, focusSingleFrame]);
-
   // Keep active drag state & latest gesture inputs in refs so mid-drag state updates
-  // (setPan / onUpdateBoard / setMultiSelectedIds) never reinstall listeners or drop the gesture
+  // (setPan / onUpdateBoard / setMultiSelectedIds) never reinstall listeners, drop gestures,
+  // or trigger automatic viewport re-fitting mid-drag
   const dragStateRef = useRef<
     | { kind: 'pan'; startX: number; startY: number; origX: number; origY: number }
     | {
@@ -636,6 +546,102 @@ export function DesignBoardCanvas({
     multiSelectedIds,
     onUpdateBoard,
   };
+
+  const fitAllFrames = useCallback(
+    (
+      frames: readonly DesignBoardFrame[] = gestureCtxRef.current.activeBoard.frames,
+      notes: readonly DesignBoardNote[] | undefined = gestureCtxRef.current.activeBoard.notes,
+    ) => {
+      const el = stageRef.current;
+      if (!el || !frames.length || window.innerWidth < 768) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 120 || rect.height < 120) return;
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const f of frames) {
+        minX = Math.min(minX, f.x);
+        minY = Math.min(minY, f.y);
+        maxX = Math.max(maxX, f.x + f.width);
+        maxY = Math.max(maxY, f.y + f.height + 86);
+      }
+      for (const n of notes ?? []) {
+        minX = Math.min(minX, n.x);
+        minY = Math.min(minY, n.y);
+        maxX = Math.max(maxX, n.x + n.width);
+        maxY = Math.max(maxY, n.y + n.height);
+      }
+      const contentW = Math.max(240, maxX - minX);
+      const contentH = Math.max(240, maxY - minY);
+      const padX = 48;
+      const padTop = embedMode ? 28 : 74;
+      const padBottom = 86;
+      const availW = Math.max(200, rect.width - padX * 2);
+      const availH = Math.max(200, rect.height - padTop - padBottom);
+      const nextZoom = Number(
+        Math.min(1.04, Math.max(0.32, Math.min(availW / contentW, availH / contentH))).toFixed(3),
+      );
+      const centeredX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
+      const centeredY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
+      setZoom(nextZoom);
+      setPan({ x: centeredX, y: centeredY });
+    },
+    [embedMode],
+  );
+
+  const focusSingleFrame = useCallback(
+    (frameId: string) => {
+      const el = stageRef.current;
+      const target = gestureCtxRef.current.activeBoard.frames.find(f => f.id === frameId);
+      if (!target) return;
+      setSelectedFrameId(frameId);
+      if (!el || window.innerWidth < 768) return;
+      const rect = el.getBoundingClientRect();
+      const padTop = embedMode ? 28 : 72;
+      const padBottom = 84;
+      const availH = Math.max(200, rect.height - padTop - padBottom);
+      const nextZoom = Number(
+        Math.min(1.04, Math.max(0.68, availH / (target.height + 86))).toFixed(3),
+      );
+      setZoom(nextZoom);
+      setPan({
+        x: Math.round(rect.width / 2 - (target.x + target.width / 2) * nextZoom),
+        y: Math.round(padTop + availH / 2 - (target.y + (target.height + 86) / 2) * nextZoom),
+      });
+      announce(`已居中聚焦画框 ${target.code} · ${target.title}`);
+    },
+    [embedMode, announce],
+  );
+
+  useEffect(() => {
+    if (presentMode) return undefined;
+    const currentBoard = gestureCtxRef.current.activeBoard;
+    if (initialFrameCode) {
+      const hit = currentBoard.frames.find(
+        f => f.code.toLowerCase() === initialFrameCode.toLowerCase() || f.id === initialFrameCode,
+      );
+      if (hit) {
+        focusSingleFrame(hit.id);
+        return undefined;
+      }
+    }
+    fitAllFrames(currentBoard.frames, currentBoard.notes);
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    let lastW = Math.round(el.getBoundingClientRect().width);
+    const ro = new ResizeObserver(entries => {
+      const w = Math.round(entries[0]?.contentRect.width ?? 0);
+      if (!dragStateRef.current && w >= 720 && Math.abs(w - lastW) > 16) {
+        lastW = w;
+        const latest = gestureCtxRef.current.activeBoard;
+        fitAllFrames(latest.frames, latest.notes);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeBoard.id, presentMode, initialFrameCode, fitAllFrames, focusSingleFrame]);
 
   // Mouse pan, frame/note batch drag, freeform resize, marquee multi-select & Mac trackpad two-finger pan vs pinch zoom
   useEffect(() => {
@@ -1067,6 +1073,18 @@ export function DesignBoardCanvas({
         return candidate;
       };
 
+      const allocClientCode = (rawCode: string, takenLower: Set<string>): string => {
+        const base = (rawCode || '1a').trim().slice(0, 32) || '1a';
+        if (!takenLower.has(base.toLowerCase())) return base;
+        let seq = 2;
+        while (true) {
+          const suffix = `-${seq}`;
+          const candidate = `${base.slice(0, Math.max(1, 32 - suffix.length))}${suffix}`;
+          if (!takenLower.has(candidate.toLowerCase())) return candidate;
+          seq += 1;
+        }
+      };
+
       if (isSameBoardReimport) {
         const nextFrames = currentBoard.frames.map(f => ({ ...f }));
         const nextNotes = (currentBoard.notes ?? []).map(n => ({ ...n }));
@@ -1108,12 +1126,9 @@ export function DesignBoardCanvas({
                 )
                 .map(f => f.code.toLowerCase()),
             );
-            let nextCode = frame.code?.trim() || prev.code;
-            if (activeCodePeers.has(nextCode.toLowerCase())) {
-              let seq = 2;
-              while (activeCodePeers.has(`${nextCode}-${seq}`.toLowerCase())) seq += 1;
-              nextCode = `${nextCode}-${seq}`;
-            }
+            const nextCode = allocClientCode(frame.code?.trim() || prev.code, activeCodePeers);
+            const resolvedTemplate =
+              frame.template ?? (frame.templateCleared ? undefined : prev.template);
             const prevRendered = resolveBoardFrameSrcDoc(prev).trim();
             const projectedRendered = resolveBoardFrameSrcDoc({
               ...prev,
@@ -1121,12 +1136,13 @@ export function DesignBoardCanvas({
               title: frame.title || prev.title,
               file: frame.file || prev.file,
             }).trim();
-            const incomingTrimmed = typeof frame.html === 'string' ? frame.html.trim() : '';
+            const hasIncomingHtml = typeof frame.html === 'string';
+            const incomingTrimmed = hasIncomingHtml ? frame.html!.trim() : '';
             const htmlUnchanged =
               Boolean(incomingTrimmed) &&
-              (frame.template ?? undefined) === (prev.template ?? undefined) &&
+              (resolvedTemplate ?? undefined) === (prev.template ?? undefined) &&
               (incomingTrimmed === prevRendered || incomingTrimmed === projectedRendered);
-            const preservedHtml = htmlUnchanged ? prev.html : frame.html;
+            const preservedHtml = !hasIncomingHtml || htmlUnchanged ? prev.html : frame.html;
             nextFrames[hitIdx] = {
               id: prev.id,
               code: nextCode,
@@ -1136,7 +1152,7 @@ export function DesignBoardCanvas({
               y: frame.y,
               width: frame.width,
               height: frame.height,
-              ...(frame.template ? { template: frame.template } : {}),
+              ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
               ...(preservedHtml !== undefined ? { html: preservedHtml } : {}),
               ...(prev.votes ? { votes: prev.votes } : {}),
               ...(prev.comments ? { comments: prev.comments } : {}),
@@ -1151,14 +1167,10 @@ export function DesignBoardCanvas({
                 .filter((_, idx) => matchedFrameIndices.has(idx) || !reservedFrameIndicesById.has(idx))
                 .map(f => f.code.toLowerCase()),
             );
-            let nextCode = frame.code;
-            if (activeCodePeers.has(nextCode.toLowerCase())) {
-              let seq = 2;
-              while (activeCodePeers.has(`${frame.code}-${seq}`.toLowerCase())) seq += 1;
-              nextCode = `${frame.code}-${seq}`;
-            }
+            const nextCode = allocClientCode(frame.code, activeCodePeers);
             matchedFrameIndices.add(nextFrames.length);
-            nextFrames.push({ ...frame, id: nextId, code: nextCode });
+            const { templateCleared: _tc, ...cleanIncomingFrame } = frame;
+            nextFrames.push({ ...cleanIncomingFrame, id: nextId, code: nextCode });
             if (!firstTouchedId) firstTouchedId = nextId;
             touched += 1;
           }
@@ -1275,14 +1287,7 @@ export function DesignBoardCanvas({
 
       const relocatedFrames = parsedBundle.frames.map(frame => {
         const nextId = allocId(frame.id, 'frame');
-        let nextCode = frame.code;
-        if (usedCodes.has(nextCode.toLowerCase())) {
-          let seq = 2;
-          while (usedCodes.has(`${frame.code}-${seq}`.toLowerCase())) {
-            seq += 1;
-          }
-          nextCode = `${frame.code}-${seq}`;
-        }
+        const nextCode = allocClientCode(frame.code, usedCodes);
         usedCodes.add(nextCode.toLowerCase());
         const placedX = parsedBundle.isDcHtml
           ? Math.round(frame.x + startXOffset)
@@ -1294,8 +1299,9 @@ export function DesignBoardCanvas({
         if (parsedBundle.isDcHtml) {
           maxX = Math.max(maxX, placedX + frame.width);
         }
+        const { templateCleared: _tc, ...cleanIncomingFrame } = frame;
         return {
-          ...frame,
+          ...cleanIncomingFrame,
           id: nextId,
           code: nextCode,
           x: placedX,
@@ -1896,9 +1902,25 @@ export function DesignBoardCanvas({
     [shareOrigin, projectId],
   );
 
+  const scopedExportBoard = useMemo<DesignBoardEntry>(() => {
+    if (exportScope !== 'frame' || !selectedFrame) return activeBoard;
+    const scopedNotes = (activeBoard.notes ?? []).filter(n => n.linkedFrameId === selectedFrame.id);
+    const allowedIds = new Set<string>([selectedFrame.id, ...scopedNotes.map(n => n.id)]);
+    const scopedEdges = (activeBoard.edges ?? []).filter(
+      e => allowedIds.has(e.fromNode) && allowedIds.has(e.toNode),
+    );
+    return {
+      ...activeBoard,
+      winnerFrameId: activeBoard.winnerFrameId === selectedFrame.id ? selectedFrame.id : undefined,
+      frames: [selectedFrame],
+      notes: scopedNotes.length ? scopedNotes : undefined,
+      edges: scopedEdges.length ? scopedEdges : undefined,
+    };
+  }, [activeBoard, exportScope, selectedFrame]);
+
   const jsonCanvasString = useMemo(
-    () => JSON.stringify(toJsonCanvasDocument(activeBoard), null, 2),
-    [activeBoard],
+    () => JSON.stringify(toJsonCanvasDocument(scopedExportBoard), null, 2),
+    [scopedExportBoard],
   );
 
   const activeShares = useMemo(
@@ -2878,15 +2900,11 @@ export function DesignBoardCanvas({
                       data-testid="download-board-zip-btn"
                       className="ep-button ep-button--primary"
                       onClick={() => {
-                        const targetBoard =
-                          exportScope === 'frame' && selectedFrame
-                            ? { ...activeBoard, frames: [selectedFrame] }
-                            : activeBoard;
                         const fname =
                           exportScope === 'frame' && selectedFrame
                             ? `${activeBoard.id}-${selectedFrame.code}.zip`
                             : `${activeBoard.id}.zip`;
-                        const zipBytes = buildBoardZipBytes(targetBoard);
+                        const zipBytes = buildBoardZipBytes(scopedExportBoard);
                         triggerBinaryDownload(fname, zipBytes, 'application/zip');
                         setStatusMessage(`已导出标准多文件源码包 ${fname}`);
                       }}
@@ -2898,12 +2916,16 @@ export function DesignBoardCanvas({
                       data-testid="download-json-canvas-btn"
                       className="ep-button"
                       onClick={() => {
+                        const fname =
+                          exportScope === 'frame' && selectedFrame
+                            ? `${activeBoard.id}-${selectedFrame.code}.canvas`
+                            : `${activeBoard.id}.canvas`;
                         triggerDownload(
-                          `${activeBoard.id}.canvas`,
+                          fname,
                           jsonCanvasString,
                           'application/json;charset=utf-8',
                         );
-                        setStatusMessage(`已导出 JSON Canvas 1.0 拓扑文件 ${activeBoard.id}.canvas`);
+                        setStatusMessage(`已导出 JSON Canvas 1.0 拓扑文件 ${fname}`);
                       }}
                     >
                       board.canvas
@@ -2914,12 +2936,16 @@ export function DesignBoardCanvas({
                         data-testid="download-w3c-tokens-btn"
                         className="ep-button"
                         onClick={() => {
+                          const fname =
+                            exportScope === 'frame' && selectedFrame
+                              ? `${activeBoard.id}-${selectedFrame.code}.tokens.json`
+                              : `${activeBoard.id}.tokens.json`;
                           triggerDownload(
-                            `${activeBoard.id}.tokens.json`,
-                            JSON.stringify(buildW3cDesignTokensJson(activeBoard), null, 2),
+                            fname,
+                            JSON.stringify(buildW3cDesignTokensJson(scopedExportBoard), null, 2),
                             'application/json;charset=utf-8',
                           );
-                          setStatusMessage(`已导出 W3C DTCG 设计令牌 ${activeBoard.id}.tokens.json`);
+                          setStatusMessage(`已导出 W3C DTCG 设计令牌 ${fname}`);
                         }}
                       >
                         tokens.json

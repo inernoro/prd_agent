@@ -139,7 +139,7 @@ export interface JsonCanvasFileNode {
     boardId: string;
     code: string;
     sandbox: string;
-    template?: DesignBoardTemplateKind;
+    template?: DesignBoardTemplateKind | null;
     winner?: boolean;
     voteCount?: number;
   };
@@ -259,7 +259,7 @@ export function toJsonCanvasDocument(board: DesignBoardEntry): JsonCanvasDocumen
       boardId: board.id,
       code: frame.code,
       sandbox: 'allow-scripts',
-      ...(frame.template ? { template: frame.template } : {}),
+      template: frame.template ?? null,
       ...(board.winnerFrameId === frame.id ? { winner: true } : {}),
       ...(frame.votes?.length ? { voteCount: frame.votes.length } : {}),
     },
@@ -385,8 +385,12 @@ export function applyJsonCanvasDocument(
 
     const frameId = existing?.id ?? rawId;
     if (node.x_cds?.winner === true) detectedWinnerId = frameId;
-    const hasXCds = Boolean(node.x_cds && typeof node.x_cds === 'object');
-    const resolvedTemplate = hasXCds ? node.x_cds.template : existing?.template;
+    const hasExplicitTemplateProp = Boolean(
+      node.x_cds && typeof node.x_cds === 'object' && 'template' in node.x_cds,
+    );
+    const resolvedTemplate = hasExplicitTemplateProp
+      ? node.x_cds.template ?? undefined
+      : existing?.template;
     usedFrameIds.add(frameId);
     const { template: _prevTemplate, ...existingWithoutTemplate } = existing ?? ({} as Partial<DesignBoardFrame>);
     nextFrames.push({
@@ -1247,11 +1251,15 @@ ${framesHtml}
 </html>`;
 }
 
+export type ParsedPortableBoardFrame = DesignBoardFrame & {
+  templateCleared?: boolean;
+};
+
 export interface ParsedPortableBoard {
   sourceBoardId?: string;
   title?: string;
   isDcHtml: boolean;
-  frames: DesignBoardFrame[];
+  frames: ParsedPortableBoardFrame[];
   notes?: DesignBoardNote[];
   edges?: DesignBoardEdge[];
   winnerFrameId?: string;
@@ -1293,7 +1301,7 @@ export function parsePortableDcHtml(
     }
   }
 
-  const parsedFrames: DesignBoardFrame[] = [];
+  const parsedFrames: ParsedPortableBoardFrame[] = [];
   let secMatch: RegExpExecArray | null;
   while ((secMatch = sectionRegex.exec(html)) !== null) {
     const attrs = secMatch[1];
@@ -1334,7 +1342,7 @@ export function parsePortableDcHtml(
       y: Number.isFinite(y) ? Math.round(y) : 28,
       width: Number.isFinite(width) && width >= 200 ? Math.round(width) : 375,
       height: Number.isFinite(height) && height >= 200 ? Math.round(height) : 660,
-      ...(template ? { template } : {}),
+      ...(template ? { template } : { templateCleared: true }),
       html: frameHtml,
     });
   }
@@ -1852,6 +1860,7 @@ export async function parseBoardZipBytes(
       new Set(fileNodeBoardIds.map(id => id.toUpperCase())).size === 1
         ? fileNodeBoardIds[0]
         : undefined;
+    const clearedTemplateIds = new Set<string>();
     const seedFrames: DesignBoardFrame[] = fileNodes.map((n, i) => {
       const cleanBase = (n.file || `frame-${i + 1}.html`).replace(/^frames\//, '');
       const matchedHtml =
@@ -1859,8 +1868,12 @@ export async function parseBoardZipBytes(
       const code = n.x_cds?.code || `1${String.fromCharCode(97 + ((startIndex + i) % 26))}`;
       const label = typeof n.label === 'string' ? n.label : code;
       const title = label.includes('·') ? label.split('·').slice(1).join('·').trim() : label;
+      const frameId = n.id || `frame-${startIndex + i + 1}`;
+      if (n.x_cds && typeof n.x_cds === 'object' && 'template' in n.x_cds && n.x_cds.template === null) {
+        clearedTemplateIds.add(frameId);
+      }
       return {
-        id: n.id || `frame-${startIndex + i + 1}`,
+        id: frameId,
         code,
         title,
         file: cleanBase,
@@ -1886,11 +1899,14 @@ export async function parseBoardZipBytes(
       },
       canvasDoc,
     );
+    const framesWithClearFlag: ParsedPortableBoardFrame[] = applied.frames.map(f =>
+      clearedTemplateIds.has(f.id) ? { ...f, templateCleared: true } : f,
+    );
     return {
       ...(canvasBoardId ? { sourceBoardId: canvasBoardId } : {}),
       title: readmeTitle || fallbackTitle,
       isDcHtml: true,
-      frames: applied.frames,
+      frames: framesWithClearFlag,
       ...(applied.notes?.length ? { notes: applied.notes } : {}),
       ...(applied.edges?.length ? { edges: applied.edges } : {}),
       ...(applied.winnerFrameId ? { winnerFrameId: applied.winnerFrameId } : {}),
