@@ -1234,8 +1234,8 @@
 
 .fw2-radii-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.625rem;
+  grid-template-columns: repeat(auto-fit, minmax(3.25rem, 1fr));
+  gap: 0.5rem;
 }
 
 .fw2-radius-item {
@@ -1243,10 +1243,12 @@
   justify-items: center;
   gap: 0.25rem;
   text-align: center;
+  min-width: 0;
 }
 
 .fw2-radius-box {
-  width: 3.5rem;
+  width: 100%;
+  max-width: 3.5rem;
   height: 2.5rem;
   background: var(--fw-stage-card);
   border: 1.5px solid var(--fw-brand);
@@ -2184,6 +2186,12 @@
 /* ============================================================================
  * 响应式断点（覆盖常规壳体、单板精读与长卷连读；横向全景画板墙 .fw2-board-track 始终保持 84rem 二维桌面构图）
  * ============================================================================ */
+@media (max-width: 1220px) {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-token-duo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 1100px) {
   :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) :is(.fw2-principles-grid, .fw2-shots-hero-grid),
   .fw2-fw-gallery,
@@ -3045,6 +3053,12 @@
   max-width: 24.5rem;
   min-height: 33rem;
   border-radius: 1.375rem;
+}
+
+@media (max-width: 1220px) {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-token-duo {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 1100px) {
