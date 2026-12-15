@@ -67,6 +67,7 @@ export function SiteMicroReplace({ review, siteId, title, setAskOpen, standalone
       const { contentVersion, fragments } = result.data;
       return {
         fragments,
+        reader: { source: { kind: 'web', id: siteId }, version: contentVersion },
         apply: async (fragment, start, end, replacement) => {
           const saved = await publishTextChange(siteId, {
             contentVersion, offset: fragment.offset, original: fragment.text,

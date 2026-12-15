@@ -2240,6 +2240,8 @@ export function ReprocessChatDrawer({
           </div>
         ) : (
           <ContextAsk
+            readerSource={saveSelection && entryId && editableText && !docLoadError && !isShortVideoMode
+              ? { kind: 'doc', id: entryId } : undefined}
             messages={threadMessages}
             scrollRef={scrollRef}
             title={entryTitle}

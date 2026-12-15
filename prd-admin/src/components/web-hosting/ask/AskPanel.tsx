@@ -5,6 +5,7 @@ import { ContextAsk } from '../../context-ask/ContextAsk';
 import { AskExportMenu } from './AskExportMenu';
 import { AskResizeHandle, useAskWidth } from './AskResizeHandle';
 import { clampAskWidth } from './askDockGeometry';
+import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { useAuthStore } from '@/stores/authStore';
 import { ASK_MAX_QUESTION_LENGTH, type ReadingSkill, type AskSource } from './askTypes';
 import { useAskQuota } from './useAskQuota';
@@ -45,6 +46,7 @@ interface Props {
 export default function AskPanel({
   source, title, welcome, openingQuestions, allowAnonymous, onClose, isMobile, embedded, hidden, actions,
 }: Props) {
+  const canWrite = useAuthStore(s => hasEffectivePermission(s.permissions, 'web-pages.write', s.isRoot));
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const { messages, status, phaseMessage, elapsedSeconds, model, gateError, isBusy, ask, retry, cancel, rate } = useAskStream(source);
   const [chatWidth, setChatWidth] = useAskWidth();
@@ -177,6 +179,7 @@ export default function AskPanel({
           minHeight:0 在它内部——flex 子元素默认 min-height 是 auto，内容一多就不肯收缩，
           overflow 没机会触发，输入区会被顶出面板（frontend-modal.md 第 3 条硬约束）。 */}
       <ContextAsk
+        readerSource={actions && canWrite && source.siteId ? { kind: 'web', id: source.siteId } : undefined}
         messages={messages}
         onRate={rate}
         welcome={welcome}

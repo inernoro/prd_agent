@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Clock3, Eye, History, ImagePlus, RefreshCw, RotateCcw, Send, Server, ShieldCheck, Square, WandSparkles, X } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import KnowledgeEntryPicker from '@/components/knowledge/KnowledgeEntryPicker';
+import { ReaderChecks, type CheckState } from '../context-ask/ReaderChecks';
 import SiteEditComposer from './SiteEditComposer';
 import type { HostedSite, HostedSiteRevision } from '@/services/real/webPages';
 import {
@@ -45,6 +46,9 @@ interface Props {
 }
 
 export default function SiteEditPanel({ site, onPublished, focusSection = 'compose', compact = false }: Props) {
+  const [checkState, setCheckState] = useState<CheckState>('idle');
+  const [confirmRevision, setConfirmRevision] = useState('');
+  useEffect(() => { setConfirmRevision(''); }, [checkState]);
   const [activeTab, setActiveTab] = useState<'compose' | 'history'>(focusSection);
   const {
     instruction,
@@ -704,6 +708,10 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
 
             {previewHtml ? (
               <div className="mt-3 overflow-hidden rounded-lg border border-token-subtle">
+              {draftRevisionId && draftRevisionStatus === 'draft' && <div className="px-3">
+                <ReaderChecks key={site.id + draftRevisionId} source={{ kind: 'web', id: site.id }} draft={{ revisionId: draftRevisionId }}
+                  onState={setCheckState} disabled={!!mutatingId} />
+              </div>}
               <div className="flex min-h-12 items-center justify-between gap-2 bg-token-nested px-2.5 py-1.5 text-[11px] text-token-muted">
                 <div className="min-w-0">
                   <span className="flex items-center gap-1 font-medium text-token-primary">
@@ -733,14 +741,19 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                     )}
                     <button
                       type="button"
-                      disabled={mutatingId === draftRevisionId}
-                      onClick={() => void publish(draftRevisionId)}
+                      disabled={mutatingId === draftRevisionId || checkState === 'checking'}
+                      onClick={() => {
+                        if (checkState === 'review' && confirmRevision !== draftRevisionId) { setConfirmRevision(draftRevisionId); return; }
+                        setConfirmRevision('');
+                        void publish(draftRevisionId);
+                      }}
                       className="flex min-h-11 items-center gap-1 rounded-md bg-emerald-600 px-3 font-medium text-white hover:bg-emerald-500 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                     >
                       {mutatingId === draftRevisionId && mutatingAction === 'publish'
                         ? <MapSpinner size={12} />
                         : <Check size={12} />}
-                      {draftRevisionStatus === 'publishing' ? '重试发布' : '确认并发布'}
+                      {draftRevisionStatus === 'publishing' ? '重试发布'
+                        : checkState === 'review' && confirmRevision === draftRevisionId ? '仍然发布' : '确认并发布'}
                     </button>
                   </div>
                 )}

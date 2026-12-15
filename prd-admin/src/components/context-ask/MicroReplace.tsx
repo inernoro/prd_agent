@@ -6,6 +6,9 @@ import { streamDirectChat } from '@/services/real/aiToolbox';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { AskThinking } from '../web-hosting/ask/AskThread';
 import { stripOuterFence } from '../doc-browser/selectionEdit';
+import { ReaderChecks, type CheckState } from './ReaderChecks';
+import type { ReaderSource } from '@/services/real/readerChecks';
+import { restoreQuote } from './readerResults';
 import './microReplace.css';
 
 export type Fragment = { text: string; offset: number };
@@ -13,6 +16,7 @@ export type TextSelection = { text: string; offset: number };
 type Undo = () => Promise<void>;
 export type EditSnapshot = {
   fragments: Fragment[];
+  reader?: { source: ReaderSource; version: string };
   initial?: TextSelection;
   apply: (fragment: Fragment, start: number, end: number, replacement: string) => Promise<Undo>;
 };
@@ -78,6 +82,8 @@ function RewriteProgress({ thinking, writing }: { thinking: string; writing: boo
 
 export function MicroReplace({ title, web, load, pickOnPage, startOpen, standaloneClose, canGenerate, disabled, skill, suspended }: Props) {
   const [open, setOpen] = useState(!!startOpen);
+  const [checkState, setCheckState] = useState<CheckState>('idle');
+  const [confirmRisk, setConfirmRisk] = useState(false);
   const [stage, setStage] = useState<Stage>('list');
   const [snapshot, setSnapshot] = useState<EditSnapshot>();
   const [index, setIndex] = useState(0);
@@ -182,7 +188,10 @@ export function MicroReplace({ title, web, load, pickOnPage, startOpen, standalo
       onError: () => { stop.current = undefined; setBusy(null); setOutput(''); setError('改写未完成，请重试或手动输入。'); },
     });
   };
+  useEffect(() => { setConfirmRisk(false); }, [checkState, replacement, index, stage]);
   const save = async (revert: boolean) => {
+    if (!revert && checkState === 'checking') return;
+    if (!revert && checkState === 'review' && !confirmRisk) { setConfirmRisk(true); return; }
     if (lock.current || busy || !snapshot || (revert ? !undo.current : !changed)) return;
     lock.current = true; setBusy('writing'); setError('');
     try {
@@ -272,14 +281,21 @@ export function MicroReplace({ title, web, load, pickOnPage, startOpen, standalo
                 ? <del data-from={anchor(i)} key={i}>{s.text}</del> : s.type === 'add' ? <ins data-from={anchor(i)} key={i}>{s.text}</ins> : s.text)}</div>
             </>}
           </>}
+          {stage === 'edit' && changed && snapshot?.reader && item && busy !== 'generating' &&
+            <ReaderChecks key={item.offset + ':' + start + ':' + end} source={snapshot.reader.source}
+              draft={{ version: snapshot.reader.version, offset: item.offset, original: item.text,
+                replacement: item.text.slice(0, start) + replacement + item.text.slice(end) }}
+              disabled={!!busy} onState={setCheckState}
+              canRestore={quote => !!restoreQuote(original, replacement, quote)}
+              onRestore={quote => setOutput(restoreQuote(original, replacement, quote) ?? output)} />}
           {error && <div role="alert">{error}</div>}
         </div>
         {stage !== 'list' && <footer>
-          <small>{hasResult ? '已保存到版本记录' : web ? '确认后发布到当前网页' : '只修改高亮的文字'}</small>
+          <small>{confirmRisk ? '试问有待核对的结果，仍要替换吗？' : hasResult ? '已保存到版本记录' : web ? '确认后发布到当前网页' : '只修改高亮的文字'}</small>
           {stage === 'applied' && <button type="button" disabled={!!busy} onClick={() => void save(true)}><Undo2 size={15}/>一键撤回</button>}
           {hasResult ? <button className="primary" disabled={!!busy} onClick={close}>完成</button>
-            : <button className="primary" disabled={!!busy || !changed || replacement.length > 8000} onClick={() => void save(false)}>
-              <Check size={15}/>{busy === 'writing' ? '替换中…' : '确认替换'}</button>}
+            : <button className="primary" disabled={!!busy || checkState === 'checking' || !changed || replacement.length > 8000} onClick={() => void save(false)}>
+              <Check size={15}/>{busy === 'writing' ? '替换中…' : confirmRisk ? '仍然替换' : '确认替换'}</button>}
         </footer>}
       </div>
     </dialog>, document.body)}

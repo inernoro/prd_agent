@@ -9,6 +9,8 @@ import { listToolboxItems } from '@/services/real/aiToolbox';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import AskThread from '../web-hosting/ask/AskThread';
 import type { ReadingSkill } from '../web-hosting/ask/askTypes';
+import type { ReaderSource } from '@/services/real/readerChecks';
+import { ReaderLibrary, ReaderCheckTool } from './ReaderChecks';
 import './contextAsk.css';
 
 export type SkillOption = ReadingSkill & { detail?: string };
@@ -19,6 +21,7 @@ type Props = ComponentProps<typeof AskThread> & {
   hint?: ReactNode;
   beforeInput?: ReactNode;
   actions?: ReactNode;
+  readerSource?: ReaderSource;
   inputId?: string;
   inputLabel?: string;
   sendLabel?: string;
@@ -34,7 +37,7 @@ type Props = ComponentProps<typeof AskThread> & {
 
 /** 阅读问答的公共交互。宿主负责数据源、权限与流式传输，特殊成果物可自行渲染。 */
 export function ContextAsk({
-  draft, onDraft, placeholder, hint, beforeInput, actions, inputId, inputLabel, sendLabel,
+  draft, onDraft, placeholder, hint, beforeInput, actions, readerSource, inputId, inputLabel, sendLabel,
   inputRef, blocked, disableSend, maxLength, skill, onSkill, localSkills, allowMarket = true, ...thread
 }: Props) {
   const internal = useRef<HTMLTextAreaElement>(null);
@@ -64,7 +67,7 @@ export function ContextAsk({
     requestAnimationFrame(() => field.current?.focus());
   };
 
-  return <>
+  return <ReaderLibrary source={readerSource}>
     <AskThread {...thread} />
     <div ref={tools} className="context-ask-input" onKeyDown={e => {
       if (e.key === 'Escape' && trigger) { e.stopPropagation(); setTrigger(null); field.current?.focus(); }
@@ -80,6 +83,7 @@ export function ContextAsk({
         </button>}
         {skill && <button type="button" aria-label="移除技能" disabled={thread.isBusy} onClick={() => choose()}><X size={13} /></button>}
         {actions}
+        <ReaderCheckTool />
       </div>}
       <div className="context-ask-row">
         <textarea ref={field} id={inputId} aria-label={inputLabel ?? placeholder} rows={1}
@@ -100,7 +104,7 @@ export function ContextAsk({
         {maxLength && draft.length >= maxLength - 50 && <span>{draft.length} / {maxLength}</span>}
       </div>
     </div>
-  </>;
+  </ReaderLibrary>;
 }
 
 function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus, allowMarket }: {

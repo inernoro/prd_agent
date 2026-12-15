@@ -5,6 +5,7 @@ import { copyableAskAnswer } from './askAnswerText';
 import type { AskMessage } from './askTypes';
 import './askAnswerFooter.css';
 
+import { ReaderBookmark } from '../../context-ask/ReaderChecks';
 import { contextualQuestions } from '../../context-ask/followUps';
 
 export function AskAnswerFooter({ answer, messages, blocked, onAsk, onRate }: {
@@ -49,6 +50,7 @@ export function AskAnswerFooter({ answer, messages, blocked, onAsk, onRate }: {
         <RotateCw size={14} aria-hidden="true" />
       </button>}
     </div>
+    {lastQuestion && <ReaderBookmark question={lastQuestion}/>}
     {onRate && answer.ratingToken && <div className="ask-answer-rating" role="group" aria-label="评价这条回答">
       <span>{ratingBusy ? '正在保存…' : answer.rating ? `已评 ${answer.rating} 分` : '这个回答怎么样？'}</span>
       <div>{[1, 2, 3, 4, 5].map((value) => <button type="button" key={value} aria-label={`评 ${value} 分`}

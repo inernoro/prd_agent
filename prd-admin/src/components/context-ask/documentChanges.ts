@@ -40,6 +40,7 @@ export async function documentChanges(
   };
   return {
     fragments, initial,
+    reader: { source: { kind: 'doc', id: entryId }, version: updatedAt },
     apply: async (fragment, start, end, replacement) => {
       const a = fragment.offset + start, b = fragment.offset + end;
       if (!isReplaceSafe(body, { start: a - prefix, end: b - prefix }))
