@@ -59,7 +59,7 @@ type Receipt = {
   projectId: string; reused: boolean;
   /** 写反馈不受控制权影响，但控制权已被收回时要让智能体知道。 */
   notice?: string;
-  result: { type: string; designId?: string; version?: number; id?: string; frameworkId?: string; runId?: string;
+  result: { type: string; designId?: string; version?: number; id?: string; frameworkId?: string; targetProjectId?: string; runId?: string;
     state?: DesignSharePreparation['state']; sourceCommit?: string; designKey?: string; planId?: string; artifactId?: string; screenId?: string; slot?: DesignSlot;
     upgradeId?: string; implementedVersion?: number; previousCheck?: string | null;
     replayed?: NonNullable<DesignRun['programCases']>[string] };
@@ -3792,10 +3792,7 @@ export class DesignWorkspaceService {
       changes: { framework: { ...framework, versions: [...framework.versions.slice(0, -1), revision] } } };
   }
 
-  private deleteFramework(input: Record<string, unknown>, { actor, state }: Context): Update {
-    review(actor);
-    designRecord(input, '移除项目框架', ['type', 'requestId', 'frameworkId']);
-    const id = designId(input.frameworkId, '框架编号');
+  private assertFrameworkRemovable(id: string, state: WorkspaceState): DesignFramework {
     const existing = state.frameworks.get(id) ?? missing('当前项目没有该框架');
     if (frameworkInUse(id, undefined, state.designs.values())
       || [...state.designs.values()].some(entry => entry.versions.some(v => v.framework === id))) {
@@ -3804,6 +3801,10 @@ export class DesignWorkspaceService {
     if ([...state.systems.values()].some(sys => sys.framework === id || sys.modules.some(m => m.framework === id))) {
       conflict('当前项目仍有系统或模块默认绑定该框架，请先解绑后再迁移或移除');
     }
+    return existing;
+  }
+
+  private removeFrameworkChanges(id: string, state: WorkspaceState): Changes {
     const governance = state.frameworkGovernance ? structuredClone(state.frameworkGovernance) : undefined;
     let governanceChanged = false;
     if (governance) {
@@ -3821,12 +3822,108 @@ export class DesignWorkspaceService {
       if (governance.proposals.length !== beforeProposals) governanceChanged = true;
     }
     return {
-      result: { type: 'framework.delete', frameworkId: existing.id },
-      changes: {
-        frameworkRemoved: existing.id,
-        ...(governanceChanged && governance ? { frameworkGovernance: governance } : {}),
-      },
+      frameworkRemoved: id,
+      ...(governanceChanged && governance ? { frameworkGovernance: governance } : {}),
     };
+  }
+
+  private deleteFramework(input: Record<string, unknown>, { actor, state }: Context): Update {
+    review(actor);
+    designRecord(input, '移除项目框架', ['type', 'requestId', 'frameworkId']);
+    const id = designId(input.frameworkId, '框架编号');
+    const existing = this.assertFrameworkRemovable(id, state);
+    return {
+      result: { type: 'framework.delete', frameworkId: existing.id },
+      changes: this.removeFrameworkChanges(existing.id, state),
+    };
+  }
+
+  async moveFramework(
+    projectId: string,
+    actor: DesignActor,
+    targetProjectId: string,
+    targetActor: DesignActor,
+    value: unknown,
+  ): Promise<Receipt> {
+    requireProjectRead(actor);
+    write(actor);
+    review(actor);
+    requireProjectRead(targetActor);
+    write(targetActor);
+    review(targetActor);
+
+    const input = designRecord(value, '迁移项目框架', ['type', 'requestId', 'frameworkId', 'targetProjectId']);
+    if (input.type !== 'framework.move') return invalidDesign('请提交框架迁移请求');
+    const requestId = designId(input.requestId, '请求编号');
+    const id = designId(input.frameworkId, '框架编号');
+    if (targetProjectId === projectId) return invalidDesign('目标项目不能与当前项目相同');
+
+    const key = designDigest(JSON.stringify([actor.kind, actor.id, requestId]));
+    const fingerprint = designDigest(stableJson(input));
+
+    const preSource = await this.load(projectId);
+    const former = preSource.requests.get(key);
+    if (former) {
+      if (former.fingerprint !== fingerprint) conflict('同一请求编号已经用于不同的内容');
+      return { projectId, reused: true, result: former.result };
+    }
+    const existing = this.assertFrameworkRemovable(id, preSource);
+
+    // 1. 先在目标项目校验无冲突并原样写入全部修订历史（保留共享 sourceCommit、隐式与显式采用态、自定义扩展板）
+    let targetCommitted = false;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const targetState = await this.load(targetProjectId);
+      const migratedVersions = structuredClone(existing.versions).map(rev => {
+        if (!rev.charter?.example) return rev;
+        const targetEx = targetState.designs.get(rev.charter.example.designId);
+        if (targetEx?.versions.some(v => v.version === rev.charter!.example!.version)) return rev;
+        const { example: _drop, ...restCharter } = rev.charter;
+        return { ...rev, charter: restCharter };
+      });
+      const targetExisting = targetState.frameworks.get(id);
+      if (targetExisting) {
+        if (stableJson(targetExisting.versions) !== stableJson(migratedVersions)) {
+          conflict('目标项目已存在同名框架且修订历史不一致，请先核对后再迁移');
+        }
+        targetCommitted = true;
+        break;
+      }
+      const targetResult = {
+        type: 'framework.move',
+        frameworkId: id,
+        targetProjectId,
+        version: migratedVersions.at(-1)?.version,
+      };
+      const targetKey = designDigest(JSON.stringify(['move-target', projectId, actor.kind, actor.id, requestId]));
+      if (
+        await this.store.append({
+          projectId: targetProjectId,
+          revision: targetState.revision + 1,
+          framework: { id, projectId: targetProjectId, versions: migratedVersions },
+          request: { key: targetKey, fingerprint, result: targetResult },
+        })
+      ) {
+        targetCommitted = true;
+        break;
+      }
+    }
+    if (!targetCommitted) {
+      return rejectPlanning(503, 'design_conflict', '目标项目正在并发更新，请沿用原请求编号重试');
+    }
+
+    // 2. 目标项目确认完整落盘后，再从源项目移除并清理关联治理台账
+    return this.mutate(projectId, actor, requestId, input, ({ state }) => {
+      const srcExisting = this.assertFrameworkRemovable(id, state);
+      return {
+        result: {
+          type: 'framework.move',
+          frameworkId: srcExisting.id,
+          targetProjectId,
+          version: srcExisting.versions.at(-1)?.version,
+        },
+        changes: this.removeFrameworkChanges(srcExisting.id, state),
+      };
+    });
   }
 
   private async framework(type: 'framework.publish' | 'framework.import' | 'framework.extract',

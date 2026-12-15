@@ -57,7 +57,8 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
       '/api',
       createDesignWorkspaceRouter({
         service,
-        resolveAccess: (_req, project) => (project === projectId ? actor : null),
+        resolveAccess: (_req, project) =>
+          project === projectId || project === 'defd4695ab5f' ? actor : null,
       }),
     );
     server = app.listen(0, '127.0.0.1');
@@ -907,14 +908,48 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
       'FW-MAP-ADMIN',
     ]);
 
-    // Remove FW-FIELD-MOBILE from prd-agent workspace after migrating it to IMP
-    const delRes = await postCommand('framework.delete', { frameworkId: 'FW-FIELD-MOBILE' });
-    expect(delRes.status).toBe(201);
+    // Append a custom-board v2 revision on FW-FIELD-MOBILE (reuses sourceCommit!) and adopt it
+    const customV2 = await postCommand('framework.custom.board', {
+      frameworkId: 'FW-FIELD-MOBILE',
+      baseVersion: 1,
+      board: {
+        no: '05',
+        shortTitle: '离线扫码防重',
+        brief: { definition: '现场离线队列', howTo: 'IndexedDB 落盘', costOfViolation: '重发丢单' },
+        sections: [{ id: 'sec-1', kind: 'kv', title: '队列上限', items: [{ label: 'maxQueue', value: '500' }] }],
+      },
+    });
+    expect(customV2.status).toBe(201);
+    expect((await postCommand('framework.adopt', { frameworkId: 'FW-FIELD-MOBILE', version: 2 })).status).toBe(201);
+
+    // Atomically move FW-FIELD-MOBILE (with both v1 and shared-sourceCommit v2 + adopted state) to IMP project defd4695ab5f
+    const moveRes = await postCommand('framework.move', {
+      frameworkId: 'FW-FIELD-MOBILE',
+      targetProjectId: 'defd4695ab5f',
+    });
+    expect(moveRes.status).toBe(201);
 
     const afterWs = await getWorkspace();
     expect(afterWs.frameworks.map(f => f.id).sort()).toEqual(['FW-CDS-UI', 'FW-LLMGW', 'FW-MAP-ADMIN']);
 
-    // Project-scoped canvas switcher for prd-agent (3 frameworks) must NOT leak FW-FIELD-MOBILE
+    const impApiUrl = api.replace(`/projects/${projectId}/design`, '/projects/defd4695ab5f/design');
+    const impWsRes = await fetch(impApiUrl);
+    expect(impWsRes.status).toBe(200);
+    const impWs = (await impWsRes.json()) as DesignWorkspace;
+    expect(impWs.frameworks.map(f => f.id)).toEqual(['FW-FIELD-MOBILE']);
+    expect(impWs.frameworks[0].versions).toHaveLength(2);
+    expect(impWs.frameworks[0].versions[1].adoption).toBeTruthy();
+
+    // Project-scoped canvas switcher for prd-agent (3 frameworks) must NOT leak FW-FIELD-MOBILE even if URL asks for FW-FIELD-MOBILE
+    const foreignUrlCanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-FIELD-MOBILE&mode=canvas`] },
+        createElement(FrameworkFullscreenCanvas, { workspace: afterWs }),
+      ),
+    );
+    expect(foreignUrlCanvasHtml).not.toContain('canvas-sys-FW-FIELD-MOBILE');
+
     const mapCanvasHtml = renderToStaticMarkup(
       createElement(
         MemoryRouter,
@@ -933,13 +968,6 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(mapCanvasHtml).not.toContain('canvas-sys-FW-FIELD-MOBILE');
 
     // Dedicated IMP workspace with only FW-FIELD-MOBILE renders only IMP's framework without MAP/CDS/LLMGW tabs or synergy table
-    const impWs: DesignWorkspace = {
-      ...afterWs,
-      projectId: 'defd4695ab5f',
-      frameworks: beforeWs.frameworks
-        .filter(f => f.id === 'FW-FIELD-MOBILE')
-        .map(f => ({ ...f, projectId: 'defd4695ab5f' })),
-    };
     const impCanvasHtml = renderToStaticMarkup(
       createElement(
         MemoryRouter,
@@ -966,5 +994,24 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     );
     expect(impHubHtml).toContain('fw-card-FW-FIELD-MOBILE');
     expect(impHubHtml).not.toContain('三大系统如何相得益彰');
+
+    // Two-system project (only CDS + MAP, missing LLMGW) must also NOT render the 3-system synergy table
+    const twoSysWs: DesignWorkspace = {
+      ...afterWs,
+      frameworks: afterWs.frameworks.filter(f => f.id !== 'FW-LLMGW'),
+    };
+    const twoSysHubHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&view=frameworks`] },
+        createElement(DesignFrameworkHub, {
+          workspace: twoSysWs,
+          frameworks: twoSysWs.frameworks,
+          designs: [],
+          onSelectFramework: () => {},
+        }),
+      ),
+    );
+    expect(twoSysHubHtml).not.toContain('三大系统如何相得益彰');
   });
 });

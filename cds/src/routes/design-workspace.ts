@@ -126,6 +126,22 @@ export function createDesignWorkspaceRouter(deps: {
     }));
   router.post(`${route}/commands`, authorized, express.json({ limit: '8mb' }),
     handle(async (req, res, projectId, actor) => {
+      if (req.body?.type === 'framework.move') {
+        const selector = planningId(req.body?.targetProjectId, 'targetProjectId');
+        const targetProjectId = deps.resolveProjectId?.(selector) ?? selector;
+        if (deps.knownProjects && !deps.knownProjects().includes(targetProjectId)) {
+          return rejectPlanning(404, 'design_not_found', '目标设计项目不存在或无访问权限');
+        }
+        const targetAccess = await deps.resolveAccess(req, targetProjectId);
+        if (!targetAccess?.permissions.includes('read')) {
+          return rejectPlanning(404, 'design_not_found', '目标设计项目不存在或无访问权限');
+        }
+        const session = req.get('x-cds-design-session');
+        const targetActor = session ? { ...targetAccess, controlSession: session } : targetAccess;
+        const info = await deps.service.moveFramework(projectId, actor, targetProjectId, targetActor, req.body);
+        res.status(info.reused ? 200 : 201).json(info);
+        return;
+      }
       const info = await deps.service.command(projectId, actor, req.body);
       res.status(info.reused ? 200 : 201).json(info);
     }));

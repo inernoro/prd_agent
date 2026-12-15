@@ -4231,9 +4231,6 @@ export function FrameworkFullscreenCanvas({
         framework: fw,
       });
     }
-    if (!map.has(fwId)) {
-      map.set(fwId, { id: fwId, label: shortLabels[fwId] ?? fwId });
-    }
     return [...map.values()];
   }, [workspace, fwId]);
 
@@ -4756,8 +4753,9 @@ export function DesignFrameworkHub({
   }, [frameworks]);
 
   const primaryCanvasTarget = orderedFrameworks[0]?.id ?? 'FW-CDS-UI';
-  const hasCoreEcosystemTrio =
-    orderedFrameworks.filter(f => (PRIMARY_SYSTEM_FRAMEWORK_IDS as readonly string[]).includes(f.id)).length >= 2;
+  const hasCoreEcosystemTrio = PRIMARY_SYSTEM_FRAMEWORK_IDS.every(id =>
+    orderedFrameworks.some(f => f.id === id),
+  );
   const hubHeadingText = hasCoreEcosystemTrio
     ? '设计框架体系总览（MAP 产品平台 · CDS 交付平台 · LLMGW 模型网关）'
     : orderedFrameworks.length > 0
@@ -5883,6 +5881,26 @@ export function DesignFrameworkView({
     navigate(`/design?project=${encodeURIComponent(framework.projectId)}&framework=${encodeURIComponent(framework.id)}${verSuffix}&mode=canvas`);
   };
 
+  const hasHistoricalOrSystemBlocker = useMemo(() => {
+    const allDesigns = workspace?.designs ?? designs;
+    if (allDesigns.some(entry => entry.versions.some(v => v.framework === framework.id))) return true;
+    if (
+      (workspace?.systems ?? []).some(
+        sys => sys.framework === framework.id || sys.modules.some(m => m.framework === framework.id),
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }, [workspace?.designs, workspace?.systems, designs, framework.id]);
+
+  const canMoveFramework = Boolean(
+    used.length === 0 &&
+      !hasHistoricalOrSystemBlocker &&
+      workspace?.permissions.write &&
+      workspace?.permissions.review,
+  );
+
   const openMoveDialog = async () => {
     setMoveError('');
     setMoveOpen(true);
@@ -5906,69 +5924,15 @@ export function DesignFrameworkView({
     setMoveBusy(true);
     setMoveError('');
     try {
-      const targetBase = designPath(moveTargetId);
-      const targetWs = await apiRequest<DesignWorkspace>(targetBase);
-      const targetDesignIds = new Set((targetWs?.designs ?? []).map(d => d.id));
-      const targetExisting = targetWs?.frameworks?.find(f => f.id === framework.id);
-      let expectedVersion = targetExisting?.versions.at(-1)?.version ?? 0;
-      const head = framework.versions.at(-1)!;
-      if (!targetExisting) {
-        for (const rev of framework.versions) {
-          const cleanCharter = rev.charter
-            ? (() => {
-                const { example, ...rest } = rev.charter;
-                return example && targetDesignIds.has(example.designId) ? rev.charter : rest;
-              })()
-            : undefined;
-          const pub = await apiRequest<{ result?: { version?: number } }>(
-            `${targetBase}/frameworks/publish`,
-            {
-              method: 'POST',
-              body: {
-                type: 'framework.publish',
-                requestId: `move-pub-${framework.id}-v${rev.version}-${Date.now()}`,
-                frameworkId: framework.id,
-                expectedVersion,
-                sourceCommit: rev.sourceCommit,
-                title: rev.title,
-                material: rev.material,
-                ...(cleanCharter ? { charter: cleanCharter } : {}),
-                note: rev.note ?? `自项目 ${framework.projectId} 迁移设计标准`,
-              },
-            },
-          );
-          expectedVersion = pub?.result?.version ?? expectedVersion + 1;
-          if (rev.adoption) {
-            await apiRequest(`${targetBase}/commands`, {
-              method: 'POST',
-              body: {
-                type: 'framework.adopt',
-                requestId: `move-adopt-${framework.id}-v${expectedVersion}-${Date.now()}`,
-                frameworkId: framework.id,
-                version: expectedVersion,
-              },
-            });
-          }
-        }
-      } else if (head.adoption && adoptedFrameworkVersion(targetExisting) === undefined && expectedVersion > 0) {
-        await apiRequest(`${targetBase}/commands`, {
-          method: 'POST',
-          body: {
-            type: 'framework.adopt',
-            requestId: `move-adopt-${framework.id}-v${expectedVersion}-${Date.now()}`,
-            frameworkId: framework.id,
-            version: expectedVersion,
-          },
-        });
-      }
-      const removed = await runGuardedFrameworkCommand(command, workspace, 'framework.delete', {
-        frameworkId: framework.id,
+      await apiRequest(`${designPath(framework.projectId)}/commands`, {
+        method: 'POST',
+        body: {
+          type: 'framework.move',
+          requestId: `move-${framework.id}-${Date.now()}`,
+          frameworkId: framework.id,
+          targetProjectId: moveTargetId,
+        },
       });
-      if (!removed) {
-        setMoveError('目标项目已写入框架，但原项目移除未完成，请确认当前项目无稿件引用该框架');
-        setMoveBusy(false);
-        return;
-      }
       setMoveOpen(false);
       setMoveBusy(false);
       navigate(`/design?project=${encodeURIComponent(moveTargetId)}&framework=${encodeURIComponent(framework.id)}&mode=canvas`);
@@ -6120,7 +6084,7 @@ export function DesignFrameworkView({
             生成脚手架
           </button>
 
-          {used.length === 0 && workspace?.permissions.frameworkPublish && (
+          {canMoveFramework && (
             <button
               type="button"
               className="ep-button"
