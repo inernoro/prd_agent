@@ -78,6 +78,7 @@ public class MiduoPlanetSsoController : ControllerBase
         {
             Items = items,
             CdsEnabled = cdsEnabled,
+            CdsPreviewBindingCheck = cdsEnabled && cds.PreviewBindingScope is not null,
             CdsProjectStatusUrl = cdsEnabled && cds.IsProjectClient ? cds.ProjectCheckUrl("ready") : null,
             CdsProjectBrowserReady = cdsEnabled && cds.IsProjectClient && Request.Cookies[CdsSsoSettings.ReadyCookie] == "1",
             PasswordLoginDisabled = options.PasswordLoginDisabled
@@ -634,6 +635,7 @@ public class SsoOptionsResponse
 {
     public List<SsoLoginOption> Items { get; set; } = new();
     public bool CdsEnabled { get; set; }
+    public bool CdsPreviewBindingCheck { get; set; }
     public string? CdsProjectStatusUrl { get; set; }
     public bool CdsProjectBrowserReady { get; set; }
     public bool PasswordLoginDisabled { get; set; }

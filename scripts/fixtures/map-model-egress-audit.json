@@ -292,11 +292,12 @@
     },
     "prd-api/src/PrdAgent.Api/Services/CdsSsoClient.cs": {
       "calls": {
-        "call:CreateClient:2d1ddc61f6bcfba0288342b2": 3,
+        "call:CreateClient:2d1ddc61f6bcfba0288342b2": 4,
+        "call:PostAsJsonAsync:0e36b4deff64f40357cf3d9c": 1,
         "call:PostAsync:3310b7407c651484b8da362d": 1,
         "call:SendAsync:b1e01451f6a1150fcbe007a2": 1
       },
-      "purpose": "仅向管理员配置的 HTTPS CDS 颁发方读取 OIDC 发现文档和签名公钥，交换一次性授权码并核验会话身份。发现的端点须位于同一颁发方，使用受模型出口守卫保护的专用客户端。"
+      "purpose": "仅向管理员配置的 HTTPS CDS 颁发方读取 OIDC 元数据、交换授权码和核验身份。预览绑定预检只向该颁发方的固定路径 /api/hosted-sso/panel/check 提交一次性查询票、客户端标识和已注册回调地址，不提交口令或模型请求。使用受模型出口守卫保护的专用客户端。"
     },
     "prd-api/src/PrdAgent.Api/Services/ContentReprocessProcessor.cs": {
       "calls": {

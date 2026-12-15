@@ -273,17 +273,11 @@ export function HomePage(): JSX.Element {
   }, []);
 
   async function enterConsole() {
-    if (authedRef.current === true) {
-      navigate('/project-list', { viewTransition: true });
-      return;
-    }
-    if (authedRef.current === false) {
-      navigate('/login?redirect=/project-list', { viewTransition: true });
-      return;
-    }
-    const ok = await ensureProbe();
+    const ok = authedRef.current ?? await ensureProbe();
     if (ok) navigate('/project-list', { viewTransition: true });
-    else navigate('/login?redirect=/project-list', { viewTransition: true });
+    // Member login is a server redirect. A client-side route would display
+    // a local form and proxy the password instead of visiting the authority.
+    else window.location.assign('/login?redirect=/project-list');
   }
 
   function openAccessMode() {
@@ -518,7 +512,7 @@ export function HomePage(): JSX.Element {
             <div className="cdsh-footer-col">
               <h4>System</h4>
               <Link to="/task-schedule" viewTransition>Task Schedule</Link>
-              <Link to="/login" viewTransition>Log in</Link>
+              <a href="/login">Log in</a>
             </div>
           </div>
           <div className="cdsh-footer-base">
