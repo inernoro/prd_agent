@@ -799,7 +799,10 @@ export function DesignWorkspacePage() {
         )}
       </>
     );
-    return <FrameworkFullscreenCanvas workspace={workspace} command={command} feedback={canvasFeedback} />;
+    const canvasNode = <FrameworkFullscreenCanvas workspace={workspace} command={command} feedback={canvasFeedback} />;
+    return typeof document !== 'undefined' && document.body
+      ? createPortal(canvasNode, document.body)
+      : canvasNode;
   }
   if (boardEmbed && activeBoard && workspace) {
     const embedNode = (

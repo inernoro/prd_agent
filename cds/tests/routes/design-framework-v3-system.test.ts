@@ -824,4 +824,26 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(latestV2CanvasHtml).toContain('全部 5 板');
     expect(latestV2CanvasHtml).not.toContain('初始顶层扩展板');
   });
+
+  it('portals mode=canvas out of AppShell grid column and isolates per-framework brand tokens and UI Kit showcase specimens', async () => {
+    const pageSource = await readFile(path.resolve('web/src/pages/DesignWorkspacePage.tsx'), 'utf8');
+    const cssSource = await readFile(path.resolve('web/src/pages/design-workspace/design-framework-v2.css'), 'utf8');
+    expect(pageSource).toContain('createPortal(canvasNode, document.body)');
+    const canvasRule = cssSource.match(/\.fw2-canvas-page\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(canvasRule).toContain('position: fixed');
+    expect(canvasRule).toContain('inset: 0');
+    expect(canvasRule).toContain('z-index: 40');
+
+    const mobileCanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/design?project=prd-agent&framework=FW-FIELD-MOBILE&mode=canvas'] },
+        createElement(FrameworkFullscreenCanvas, {}),
+      ),
+    );
+    expect(mobileCanvasHtml).toContain('--fw-brand:#1B3A5C');
+    expect(mobileCanvasHtml).toContain('fw2-phone-trio');
+    expect(mobileCanvasHtml).toContain('data-authentic="true"');
+    expect(mobileCanvasHtml).toContain('fw2-comp-spec-drawer');
+  });
 });
