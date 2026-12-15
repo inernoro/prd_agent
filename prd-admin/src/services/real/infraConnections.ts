@@ -9,6 +9,7 @@ import type { ApiResponse } from '@/types/api';
 export interface InfraConnectionPublicView {
   workspaceOnly?: boolean;
   codeProjectId?: string | null;
+  codeRuntimeProfileId?: string | null;
   id: string;
   partner: string;
   partnerName: string;
@@ -43,6 +44,10 @@ interface CdsAuthorizeStartResp {
   state: string;
   cdsBaseUrl: string;
   expiresAt: string;
+}
+
+export function listCodeProjects() {
+  return apiRequest<ListResp & { configured: boolean }>(api.infraConnections.projects(), { method: 'GET' });
 }
 
 export async function listInfraConnections(): Promise<ApiResponse<ListResp>> {

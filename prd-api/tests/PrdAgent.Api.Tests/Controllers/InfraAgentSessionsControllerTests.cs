@@ -1,3 +1,4 @@
+using ProjectScope = PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService.ProjectScope;
 using CodeProject = PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService.CodeProject;
 using PoolBinding = PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService.PoolBinding;
 using System.Security.Claims;
@@ -16,6 +17,55 @@ namespace PrdAgent.Api.Tests.Controllers;
 
 public class InfraAgentSessionsControllerTests
 {
+    [Theory]
+    [InlineData("GitRef", "codex/other")]
+    [InlineData("GitRepository", "other/repo")]
+    [InlineData("DeveloperUserId", "mallory")]
+    [InlineData("WorkerUrl", "https://another.example.org")]
+    [InlineData("WorkerUrl", "http://worker.example.org")]
+    [InlineData("ProjectId", "shared")]
+    [InlineData("RuntimeProfileId", "shared-profile")]
+    [InlineData("PreviewUrl", "https://another.example.org")]
+    public void DedicatedProject_CannotMigrateToAnotherScopeOrBorrowSharedCredentials(string field, string replacement)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        const string prefix = "InfraConnections:CodeProjects:map:";
+        config[prefix + "Origin"] = "https://cds.example.org";
+        config[prefix + "ProjectId"] = "pool";
+        config[prefix + "CodeProjectId"] = "map";
+        config[prefix + "DeveloperUserId"] = "alice";
+        config[prefix + "GitRepository"] = "org/repo";
+        config[prefix + "GitRef"] = "codex/test";
+        config[prefix + "WorkerUrl"] = "https://worker.example.org";
+        config[prefix + "PreviewUrl"] = "https://preview.example.org";
+        config[prefix + "Name"] = "Dedicated";
+        config[prefix + "RuntimeProfileId"] = "private";
+        var scope = ProjectScope.ForUser(config, "alice").Single();
+        var link = new InfraConnection { Id = scope.Id, PartnerBaseUrl = "https://cds.example.org",
+            CreatedByUserId = "alice", ProjectId = "pool", Status = "active" };
+        var session = new InfraAgentSession { UserId = "alice", ConnectionId = scope.Id, CdsProjectId = "pool",
+            RuntimeProfileId = "private", GitRef = "codex/test", GitRepository = "org/repo",
+            ClientApp = "map-cloud-app", ToolPolicy = InfraAgentToolPolicies.CodeWritableConfirm };
+        void Verify() => InfraAgentSessionService.ValidateProjectSession(config, link, session);
+        Verify();
+        ProjectScope.Find(config, scope.Id, "mallory").ShouldBeNull();
+        session.GitRef = "main";
+        Should.Throw<InfraAgentSessionException>(Verify);
+        session.GitRef = "codex/test";
+        session.RuntimeProfileId = "shared-profile";
+        Should.Throw<InfraAgentSessionException>(Verify);
+        session.RuntimeProfileId = "private";
+        session.UserId = "mallory";
+        Should.Throw<InfraAgentSessionException>(Verify);
+        session.UserId = "alice";
+        Verify();
+        config[prefix + field] = replacement;
+        ProjectScope.Find(config, scope.Id, "alice").ShouldBeNull();
+        Should.Throw<InfraAgentSessionException>(Verify);
+        CodeProject.Resolve(config, link).ShouldBeNull();
+        PoolBinding.Resolve(config, link.PartnerBaseUrl).ExpectedId.ShouldBeNull();
+    }
+
     [Theory]
     [InlineData("prd-admin/index.html", true)]
     [InlineData("src/pages/Card.tsx", true)]

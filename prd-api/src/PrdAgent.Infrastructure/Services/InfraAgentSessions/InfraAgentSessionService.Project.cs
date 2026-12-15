@@ -6,6 +6,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using ProjectScope = PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService.ProjectScope;
 using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
@@ -15,7 +17,27 @@ namespace PrdAgent.Infrastructure.Services.InfraAgentSessions;
 
 public partial class InfraAgentSessionService
 {
-    private const string ProjectConfig = "InfraConnections:DedicatedPool:";
+    private static InfraAgentSessionException ProjectAccessDenied() =>
+        new("project_draft_forbidden", "项目授权或开发配置已变更。草稿已保留，请管理员核对原项目、分支和模型。", 403);
+
+    private string ProjectConfig(InfraAgentSession session) =>
+        !ProjectScope.IsProject(session.ConnectionId) ? ProjectScope.Legacy
+            : ProjectScope.Find(_configuration, session.ConnectionId, session.UserId)?.Prefix ?? throw ProjectAccessDenied();
+
+    internal static void ValidateProjectSession(IConfiguration? config, InfraConnection connection, InfraAgentSession session)
+    {
+        if (!ProjectScope.IsProject(connection.Id)) return;
+        var scope = ProjectScope.Find(config, connection.Id, session.UserId);
+        var project = InfraConnectionService.CodeProject.Resolve(config, connection);
+        if (scope == null || project == null || session.UserId != connection.CreatedByUserId
+            || session.ConnectionId != connection.Id || session.CdsProjectId != connection.ProjectId
+            || session.ClientApp != "map-cloud-app" || session.Runtime != InfraAgentRuntimes.ClaudeSdk
+            || session.RuntimeProfileId != scope.ProfileId || session.ToolPolicy != InfraAgentToolPolicies.CodeWritableConfirm
+            || session.WorkspaceRoot != null || session.HookProfileId != null
+            || session.GitRepository != project.Repo || session.GitRef != project.Ref)
+            throw ProjectAccessDenied();
+    }
+
     private sealed record ProjectBinding(string Session, string Scope, string Repository, string Branch,
         string? Commit = null, string? Digest = null);
     private sealed record DraftFile(string Path, string Text, string Diff);
@@ -26,12 +48,12 @@ public partial class InfraAgentSessionService
 
     private ProjectBinding? BindingFor(InfraAgentSession session, InfraConnection connection, string? remote)
     {
-        if (session.ClientApp != "map-cloud-app" || string.IsNullOrEmpty(_configuration?[ProjectConfig + "WorkerUrl"]))
+        if (session.ClientApp != "map-cloud-app" || string.IsNullOrEmpty(_configuration?[ProjectConfig(session) + "WorkerUrl"]))
             return null;
         var project = InfraConnectionService.CodeProject.Resolve(_configuration, connection);
         if (project == null) return null;
-        if (session.UserId != _configuration![ProjectConfig + "DeveloperUserId"]
-            || session.ConnectionId != _configuration[ProjectConfig + "ConnectionId"]
+        if (session.UserId != _configuration![ProjectConfig(session) + "DeveloperUserId"]
+            || (!ProjectScope.IsProject(session.ConnectionId) && session.ConnectionId != _configuration[ProjectConfig(session) + "ConnectionId"])
             || session.ToolPolicy != InfraAgentToolPolicies.CodeWritableConfirm
             || remote == null || session.GitRepository != project.Repo || session.GitRef != project.Ref
             || !project.Ref.StartsWith("codex/", StringComparison.Ordinal))
@@ -84,8 +106,10 @@ public partial class InfraAgentSessionService
 
     private async Task<string> WorkerCall(InfraAgentSession session, ProjectBinding binding, string action, CancellationToken ct)
     {
-        var origin = SecureOrigin(_configuration![ProjectConfig + "WorkerUrl"]);
-        var credential = _configuration[ProjectConfig + "WorkerToken"];
+        var origin = SecureOrigin(_configuration![ProjectConfig(session) + "WorkerUrl"]);
+        var credential = ProjectScope.IsProject(session.ConnectionId)
+            ? _connections.ReadProjectToken(await GetActiveConnectionAsync(session, ct), worker: true)
+            : _configuration[ProjectScope.Legacy + "WorkerToken"];
         if (credential is not { Length: >= 32 }) throw DraftConflict("编程池未完成配对，请联系管理员。");
         using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "v1/project/" + action));
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
@@ -149,7 +173,7 @@ public partial class InfraAgentSessionService
         if (binding == null) return null;
         if (s.ActiveMessageId != null || s.Status != InfraAgentSessionStatuses.Idle)
             throw DraftConflict("请等待这一轮修改完成，再核对草稿。");
-        var preview = SecureOrigin(_configuration![ProjectConfig + "PreviewUrl"]).AbsoluteUri;
+        var preview = SecureOrigin(_configuration![ProjectConfig(s) + "PreviewUrl"]).AbsoluteUri;
         var draft = await ReadProjectDraft(s, binding, ct);
         var revision = ReviewId(binding, draft);
         ProjectDraftView View(string? commit, string? warning = null) => new(binding.Branch, draft.Base, revision,
@@ -212,7 +236,7 @@ public partial class InfraAgentSessionService
         var outcome = "unconfirmed";
         try
         {
-            if (_configuration![ProjectConfig + "UseGitHubCli"] == "true")
+            if (_configuration![ProjectConfig(session) + "UseGitHubCli"] == "true")
             {
                 var info = new ProcessStartInfo("gh") { UseShellExecute = false, RedirectStandardInput = true,
                     RedirectStandardOutput = true, RedirectStandardError = true };
@@ -229,7 +253,9 @@ public partial class InfraAgentSessionService
             }
             else
             {
-                var token = _configuration[ProjectConfig + "GitHubToken"];
+                var prefix = ProjectConfig(session);
+                var token = _configuration[prefix + "UseProjectGitHubToken"] == "true"
+                    ? _configuration["GITHUB_PAT"] : _configuration[prefix + "GitHubToken"];
                 if (string.IsNullOrEmpty(token)) throw DraftConflict("尚未配置分支提交凭据，草稿已保留。");
                 using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.github.com/graphql");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

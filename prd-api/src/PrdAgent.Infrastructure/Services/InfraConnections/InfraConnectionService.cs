@@ -27,7 +27,7 @@ namespace PrdAgent.Infrastructure.Services.InfraConnections;
 /// - MAP 同步为 CDS 签发永久、最小权限的 defect-agent Key，明文只在服务端回授一次
 /// - 解密失败只返回 null；连接 status 由显式探活更新，避免后台读取产生状态副作用
 /// </summary>
-public class InfraConnectionService : IInfraConnectionService
+public partial class InfraConnectionService : IInfraConnectionService
 {
     public const string HttpClientName = "infra-connection-handshake";
     private const string ProtectorPurpose = "InfraConnection.LongToken.v1";
@@ -695,7 +695,9 @@ public class InfraConnectionService : IInfraConnectionService
         // 运行池只负责执行。旧版 CDS 尚未返回代码来源时，限用管理员显式绑定的应用仓库。
         internal static CodeProject? Resolve(IConfiguration? config, InfraConnection c)
         {
-            const string prefix = "InfraConnections:DedicatedPool:";
+            var prefix = ProjectScope.IsProject(c.Id)
+                ? ProjectScope.Find(config, c.Id, c.CreatedByUserId)?.Prefix : ProjectScope.Legacy;
+            if (prefix == null) return null;
             if (config == null || c.Partner != "cds" || c.WorkspaceOnly || c.Status != "active"
                 || c.ProjectId != config[prefix + "ProjectId"]?.Trim()
                 || NormalizeBaseUrl(c.PartnerBaseUrl) != config[prefix + "Origin"]?.Trim().TrimEnd('/')) return null;
@@ -703,7 +705,7 @@ public class InfraConnectionService : IInfraConnectionService
             var repo = config[prefix + "GitRepository"]?.Trim();
             var gitRef = config[prefix + "GitRef"]?.Trim();
             if (string.IsNullOrEmpty(id) && string.IsNullOrEmpty(repo) && string.IsNullOrEmpty(gitRef)) return null;
-            PoolBinding.Resolve(config, c.PartnerBaseUrl).Verify(c.ProjectId);
+            PoolBinding.Resolve(config, c.PartnerBaseUrl, prefix).Verify(c.ProjectId);
             if (string.IsNullOrEmpty(id) || !System.Text.RegularExpressions.Regex.IsMatch(id, @"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
                 || string.IsNullOrEmpty(repo) || repo.Contains("..") || repo.EndsWith(".git", StringComparison.OrdinalIgnoreCase)
                 || !System.Text.RegularExpressions.Regex.IsMatch(repo, @"^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*$")
@@ -718,9 +720,8 @@ public class InfraConnectionService : IInfraConnectionService
 
     internal sealed record PoolBinding(string DisplayName, string? ExpectedId)
     {
-        public static PoolBinding Resolve(IConfiguration configuration, string endpoint)
+        public static PoolBinding Resolve(IConfiguration configuration, string endpoint, string prefix = ProjectScope.Legacy)
         {
-            const string prefix = "InfraConnections:DedicatedPool:";
             var origin = configuration[prefix + "Origin"]?.Trim().TrimEnd('/');
             var name = configuration[prefix + "Name"]?.Trim();
             var id = configuration[prefix + "ProjectId"]?.Trim();
@@ -749,13 +750,14 @@ public class InfraConnectionService : IInfraConnectionService
         string mapId,
         string mapBaseUrl,
         string mapName,
-        CancellationToken ct)
+        CancellationToken ct,
+        PoolBinding? target = null)
     {
         var client = _httpClientFactory.CreateClient(HttpClientName);
         client.Timeout = TimeSpan.FromSeconds(10);
 
         var url = JoinUrl(payload.CdsBaseUrl!, "/api/cds-system/connections/accept");
-        var pool = PoolBinding.Resolve(_configuration, payload.CdsBaseUrl!);
+        var pool = target ?? PoolBinding.Resolve(_configuration, payload.CdsBaseUrl!);
         var body = new AcceptRequest
         {
             PairingToken = payload.PairingToken!,

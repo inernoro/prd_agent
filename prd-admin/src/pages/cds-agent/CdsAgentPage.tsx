@@ -1,7 +1,7 @@
 import { PageHeader } from '@/components/design/PageHeader';
 import { ProjectDraftReview } from './ProjectDraftReview';
 import { CloudProjectActions, CloudProjectLinks } from './CloudProjectActions';
-import { CLOUD_APP, projectLinks } from './cloudProject';
+import { CLOUD_APP, projectLinks, projectProfile } from './cloudProject';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,7 +11,7 @@ import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { StreamingText } from '@/components/streaming/StreamingText';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import { toast } from '@/lib/toast';
-import { listInfraConnections, type InfraConnectionPublicView } from '@/services/real/infraConnections';
+import { listCodeProjects, listInfraConnections, type InfraConnectionPublicView } from '@/services/real/infraConnections';
 import {
   approveInfraAgentTool,
   archiveInfraAgentSession,
@@ -925,6 +925,9 @@ function summarizeProcessEvents(items: InfraAgentEventView[]): {
 }
 
 export default function CdsAgentPage() {
+  const [codeConnections, setCodeConnections] = useState<InfraConnectionPublicView[] | null>([]);
+  const [projectConnectionError, setProjectConnectionError] = useState('');
+  const [projectProfiles, setProjectProfiles] = useState<InfraAgentRuntimeProfileView[]>([]);
   const [connections, setConnections] = useState<InfraConnectionPublicView[]>([]);
   const [profiles, setProfiles] = useState<InfraAgentRuntimeProfileView[]>([]);
   const [profileTemplates, setProfileTemplates] = useState<InfraAgentRuntimeProfileTemplateView[]>([]);
@@ -1067,7 +1070,9 @@ export default function CdsAgentPage() {
   );
   const activeSessionEffectiveStatus = activeSessionRuntimeState.effectiveStatus;
   const activeSessionTimedOut = activeSessionRuntimeState.timedOut;
-  const activeSessionProfile = activeSession?.runtimeProfileId
+  const cloudConnections = codeConnections ?? connections;
+  const pinnedProfile = cloudProject && codeConnections?.find(item => item.id === activeSession.connectionId)?.codeRuntimeProfileId;
+  const activeSessionProfile = pinnedProfile ? projectProfile(pinnedProfile, projectProfiles) : activeSession?.runtimeProfileId
     ? profiles.find((item) => item.id === activeSession.runtimeProfileId)
       ?? (runtimeStatusDefaultProfile?.id === activeSession.runtimeProfileId ? runtimeStatusDefaultProfile : null)
     : activeProfile;
@@ -1077,19 +1082,21 @@ export default function CdsAgentPage() {
   const liteReviewAvailable = Boolean(runtimeStatus?.liteReviewAvailable);
   const projectReady = Boolean(runtimeStatus?.healthyCount && activeProfile?.runtime === 'claude-sdk'
     && !profileBlockReason(activeProfile) && !profileCompatibilityBlockReason(activeProfile, desiredRuntimeAdapterForProfile));
-  const projectBlocked = cloudProject && (!projectLinks(connections, activeSession) ||
-    connections.some(item => item.id === activeSession.connectionId && item.workspaceOnly) ||
-    !runtimeStatus?.healthyCount || activeSessionProfile?.runtime !== 'claude-sdk' ||
-    !!profileBlockReason(activeSessionProfile) || !!profileCompatibilityBlockReason(activeSessionProfile, desiredRuntimeAdapterForProfile));
+  const projectBlocked = cloudProject && (!projectLinks(cloudConnections, activeSession) ||
+    cloudConnections.some(item => item.id === activeSession.connectionId && item.workspaceOnly) ||
+    (pinnedProfile ? !activeSessionProfile || pinnedProfile !== activeSession.runtimeProfileId
+      : !runtimeStatus?.healthyCount || activeSessionProfile?.runtime !== 'claude-sdk' ||
+        !!profileBlockReason(activeSessionProfile) || !!profileCompatibilityBlockReason(activeSessionProfile, desiredRuntimeAdapterForProfile)));
   const activeProfileBlockReason = liteReviewAvailable
     ? ''
     : profileBlockReason(activeProfile)
       || profileCompatibilityBlockReason(activeProfile, desiredRuntimeAdapterForProfile);
-  const activeSessionProfileBlockReason = !activeSession || liteReviewAvailable
+  const activeSessionProfileBlockReason = !activeSession || pinnedProfile || liteReviewAvailable
     ? ''
     : profileBlockReason(activeSessionProfile)
       || profileCompatibilityBlockReason(activeSessionProfile, desiredRuntimeAdapterForProfile);
-  const activeRuntimePoolBlockReason = runtimePoolBlockReason(runtimeStatus);
+  const sharedPoolBlockReason = runtimePoolBlockReason(runtimeStatus);
+  const activeRuntimePoolBlockReason = pinnedProfile ? '' : sharedPoolBlockReason;
   const canReuseActiveProfileSecret = Boolean(activeProfile?.hasApiKey && !profileDraft.apiKey.trim());
   const canUpdateActiveProfile = Boolean(
     activeProfile
@@ -1103,7 +1110,7 @@ export default function CdsAgentPage() {
   const canCreateSession = Boolean(
     activeConnection
     && !activeProfileBlockReason
-    && !activeRuntimePoolBlockReason,
+    && !sharedPoolBlockReason,
   );
   const canRunActiveSession = Boolean(activeSession && !activeSessionProfileBlockReason && !activeRuntimePoolBlockReason);
   const canStartActiveSession = Boolean(activeSession && !activeSessionTimedOut && !activeSession.manualTakeoverEnabled && canRunActiveSession && canStartFromStatus(activeSessionEffectiveStatus));
@@ -2549,7 +2556,7 @@ export default function CdsAgentPage() {
 
   async function loadAll() {
     const requestedSessionId = readRequestedSessionId();
-    const [connRes, profileRes, profileTemplateRes, adapterCompatibilityRes, adapterMatrixRes, slaDashboardRes, scheduleDashboardRes, governanceDashboardRes, sessionRes, runtimeRes] = await Promise.all([
+    const [connRes, profileRes, profileTemplateRes, adapterCompatibilityRes, adapterMatrixRes, slaDashboardRes, scheduleDashboardRes, governanceDashboardRes, sessionRes, runtimeRes, projectRes] = await Promise.all([
       listInfraConnections(),
       listInfraAgentRuntimeProfiles(),
       listInfraAgentRuntimeProfileTemplates(),
@@ -2560,7 +2567,13 @@ export default function CdsAgentPage() {
       getInfraAgentGovernanceDashboard(),
       listInfraAgentSessions(100),
       getInfraAgentRuntimeStatus(true),
+      listCodeProjects().catch(() => null),
     ]);
+    const projectData = projectRes?.success ? projectRes.data : null;
+    const scoped = projectData?.configured === false ? null : projectData?.items ?? [];
+    setCodeConnections(scoped);
+    setProjectConnectionError(!projectData ? '暂时无法读取项目授权，请刷新重试。'
+      : scoped?.length === 0 ? '开发项目还未配对，请管理员核对项目连接。' : '');
     if (connRes.success) {
       const items = (connRes.data?.items ?? []).filter((item) => item.status !== 'revoked');
       setConnections(items);
@@ -2568,7 +2581,10 @@ export default function CdsAgentPage() {
       if (preferred) setDraft((prev) => ({ ...prev, connectionId: prev.connectionId || preferred.id }));
     }
     if (profileRes.success) {
-      const items = profileRes.data?.items ?? [];
+      const all = profileRes.data?.items ?? [];
+      const pinnedIds = new Set(scoped?.map(item => item.codeRuntimeProfileId));
+      setProjectProfiles(all.filter(profile => pinnedIds.has(profile.id)));
+      const items = all.filter(profile => !pinnedIds.has(profile.id));
       setProfiles(items);
       const preferred = items.find((item) => item.isDefault) ?? items[0];
       if (preferred) setDraft((prev) => ({ ...prev, runtimeProfileId: prev.runtimeProfileId || preferred.id }));
@@ -3885,7 +3901,7 @@ export default function CdsAgentPage() {
 	      </div>
 	    );
 	    const officialPoolReady = Boolean(runtimeStatus && runtimeStatus.instanceCount > 0 && runtimeStatus.healthyCount > 0);
-	    const liteModeActive = Boolean(runtimeStatus?.liteReviewAvailable && !officialPoolReady);
+	    const liteModeActive = Boolean(!cloudProject && runtimeStatus?.liteReviewAvailable && !officialPoolReady);
 	    const simpleComposer = (
 	      <div className="mx-auto w-full max-w-[820px] rounded-2xl p-3 transition focus-within:ring-1 focus-within:ring-[color:var(--border-focus)]" style={{ background: 'var(--nested-block-bg)' }}>
 	        {projectBlocked ? <p role="status" className="mb-2 text-xs text-token-secondary">编程服务暂不可用。请检查授权与模型配置后刷新，原对话会保留。</p> : liteModeActive && (
@@ -4046,7 +4062,8 @@ export default function CdsAgentPage() {
 	                <Plus size={15} />
 	              </button>
 	            </div>
-              <CloudProjectActions connections={connections} profile={activeProfile} ready={projectReady}
+              <CloudProjectActions connections={cloudConnections} profile={activeProfile} ready={projectReady}
+                projectProfiles={projectProfiles} connectionError={projectConnectionError}
                 busy={busy || bootLoading} onSelect={item => {
                   setPrompt('');
                   setSessionQuery('');
@@ -4188,7 +4205,7 @@ export default function CdsAgentPage() {
 	            </div>
 
                 {cloudProject && <div className="flex flex-wrap items-center gap-3 border-b border-token-subtle pb-2">
-                  <CloudProjectLinks connections={connections} session={activeSession} />
+                  <CloudProjectLinks connections={cloudConnections} session={activeSession} />
                   <ProjectDraftReview key={activeSession.id} session={activeSession} />
                   {activeSessionTimedOut && <Button size="sm" disabled={busy} onClick={() => void stopSession()}>停止超时的工作区</Button>}
                   <Button size="sm" variant="ghost" disabled={busy || !activeSession.cdsSessionId} onClick={() => { setRightPanelCollapsed(false); void collectArtifacts(); }}>收集产物</Button>

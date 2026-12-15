@@ -7,6 +7,16 @@ namespace PrdAgent.Core.Interfaces;
 /// </summary>
 public interface IInfraConnectionService
 {
+    // 项目配对与通用实例发现分开存取。旧实现不具备项目权限。
+    bool HasProjectConfiguration(string userId) => false;
+    Task<IReadOnlyList<InfraConnectionPublicView>> ListCodeProjectsAsync(string userId, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<InfraConnectionPublicView>>([]);
+    Task<InfraConnectionPublicView> PairCodeProjectAsync(string key, string userId, string clipboard, string workerToken, CancellationToken ct)
+        => throw new NotSupportedException();
+    Task<InfraConnection?> FindCodeProjectAsync(string id, string userId, CancellationToken ct)
+        => Task.FromResult<InfraConnection?>(null);
+    string? ReadProjectToken(InfraConnection connection, bool worker) => null;
+
     /// <summary>
     /// 用户从 CDS 复制密钥后粘贴：解析剪贴板 → 调对端 accept → 加密落库。
     /// 返回脱敏视图（不含明文 LongToken）。
@@ -77,7 +87,8 @@ public record InfraConnectionPublicView(
     string? LastProbeError,
     DateTime LongTokenExpiresAt,
     bool WorkspaceOnly = false,
-    string? CodeProjectId = null
+    string? CodeProjectId = null,
+    string? CodeRuntimeProfileId = null
 );
 
 public record CdsAuthorizationStartView(

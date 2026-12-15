@@ -5,6 +5,14 @@ export const CLOUD_APP = 'map-cloud-app';
 
 type Connection = Pick<InfraConnectionPublicView, 'id' | 'partner' | 'status' | 'projectId' | 'partnerBaseUrl' | 'workspaceOnly' | 'codeProjectId'>;
 
+type ProjectModel = { id: string; runtime: string; protocol: string; hasApiKey: boolean; baseUrl: string };
+
+// 专用连接只接受已配对的模型，不能借用系统默认配置或只读巡检。
+export function projectProfile<T extends ProjectModel>(id: string | null | undefined, profiles: T[]) {
+  return profiles.find(p => p.id === id && p.runtime === 'claude-sdk'
+    && p.protocol === 'anthropic' && p.hasApiKey && !!p.baseUrl) ?? null;
+}
+
 export function projectOrigin(connection: Connection) {
   if (connection.partner !== 'cds' || connection.status !== 'active' ||
     !/^[\w-][\w.-]*$/.test(connection.projectId)) return null;

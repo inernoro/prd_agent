@@ -5,17 +5,19 @@ import { Dialog } from '@/components/ui/Dialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { InfraConnectionPublicView } from '@/services/real/infraConnections';
 import { createInfraAgentSession, getProjectSource, listArchivedSessions, restoreAgentSession, type InfraAgentSessionView, type InfraAgentRuntimeProfileView } from '@/services/real/infraAgentSessions';
-import { CLOUD_APP, projectLinks, projectOrigin, projectSource } from './cloudProject';
+import { CLOUD_APP, projectLinks, projectOrigin, projectProfile, projectSource } from './cloudProject';
 
 interface Props {
   connections: InfraConnectionPublicView[];
   profile: InfraAgentRuntimeProfileView | null;
+  projectProfiles: InfraAgentRuntimeProfileView[];
+  connectionError: string;
   ready: boolean;
   busy: boolean;
   onSelect: (session: InfraAgentSessionView) => void;
 }
 
-export function CloudProjectActions({ connections, profile, ready, busy, onSelect }: Props) {
+export function CloudProjectActions({ connections, profile: fallback, projectProfiles, connectionError, ready, busy, onSelect }: Props) {
   const projects = connections.filter(projectOrigin);
   const [panel, setPanel] = useState<'create' | 'archive'>();
   const [pending, setPending] = useState(false);
@@ -25,12 +27,14 @@ export function CloudProjectActions({ connections, profile, ready, busy, onSelec
   const [project, setProject] = useState<{ id: string; repo: string; available: boolean }>();
   const [branch, setBranch] = useState('');
   const selected = projects.find(item => item.id === connectionId);
+  const pinned = selected?.codeRuntimeProfileId;
+  const profile = pinned ? projectProfile(pinned, projectProfiles) : fallback;
   const repo = project?.id === connectionId ? project.repo : '';
   const source = projectSource(repo, branch);
-  const unavailable = !projects.length ? '还没有已授权的 CDS 项目。请在基础设施服务中连接项目。'
+  const unavailable = connectionError || (!projects.length ? '还没有已授权的 CDS 项目。请在基础设施服务中连接项目。'
     : selected?.workspaceOnly ? '此连接仅授权了设计工作区，可以在 CDS 查看设计与预览。'
     : project && !project.available ? '此项目暂无可用的编程服务，仍可在 CDS 查看设计与预览。'
-    : !ready || !profile ? '编程服务暂不可用，请检查项目授权和模型配置。只读巡检仍可单独使用。' : '';
+    : (!pinned && !ready) || !profile ? '项目的编程模型暂不可用，请管理员检查模型授权。' : '');
 
   useEffect(() => {
     if (panel !== 'create' || !connectionId || !selected || selected.workspaceOnly) return;
@@ -128,7 +132,7 @@ export function CloudProjectActions({ connections, profile, ready, busy, onSelec
           {repo ? <p className="break-words">项目仓库 · {repo}</p> : selected && !selected.workspaceOnly && !error &&
             <div role="status" className="flex items-center gap-2"><MapSpinner size={16} />正在读取项目仓库</div>}
           {repo && <label className="block">开发分支<input className={field} placeholder="已有分支，例如 feature/signup" value={branch}
-            disabled={pending} onChange={event => setBranch(event.target.value)} /></label>}
+            readOnly={!!pinned} disabled={pending} onChange={event => setBranch(event.target.value)} /></label>}
           {selected && (repo || selected.workspaceOnly) && <div className="flex flex-wrap gap-4 text-token-primary">
             <CloudProjectLinks connections={connections} session={{ connectionId, cdsProjectId: selected.projectId, gitRef: source?.gitRef }} />
           </div>}

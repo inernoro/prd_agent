@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { projectLinks, projectSource } from '../cloudProject';
+import { projectLinks, projectProfile, projectSource } from '../cloudProject';
 
 const connection = { id: 'c', partner: 'cds', projectId: 'app', partnerBaseUrl: 'https://cds.example.com', status: 'active' };
 const session = { connectionId: 'c', cdsProjectId: 'app', gitRef: 'feature/signup' };
 
 describe('轻应用连接', () => {
+  it('只用绑定的项目模型，不借用共享池或其他项目的凭据', () => {
+    const shared = { id: 'shared', runtime: 'claude-sdk', protocol: 'anthropic', hasApiKey: true, baseUrl: 'https://gateway.test' };
+    const own = { ...shared, id: 'own' };
+    expect(projectProfile('own', [shared, own])).toBe(own);
+    expect(projectProfile('own', [shared])).toBeNull();
+    expect(projectProfile('own', [shared, { ...own, hasApiKey: false }])).toBeNull();
+    expect(projectProfile('own', [{ ...own, protocol: 'openai-compatible' }])).toBeNull();
+  });
+
   it('专用运行池只执行任务，设计和预览打开原应用项目', () => {
     const pool = { ...connection, projectId: 'pool', codeProjectId: 'app' };
     const job = { ...session, cdsProjectId: 'pool' };

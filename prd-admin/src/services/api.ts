@@ -893,6 +893,7 @@ export const api = {
 
   // ============ Infra Connections 基础设施连接（剪贴板配对密钥与 CDS 等部署平台建立信任） ============
   infraConnections: {
+    projects: () => '/api/infra-connections/projects',
     list: () => '/api/infra-connections',
     paste: () => '/api/infra-connections/paste',
     cdsAuthorizeStart: () => '/api/infra-connections/cds/authorize/start',

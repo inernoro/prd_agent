@@ -122,9 +122,8 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         string connectionId,
         CancellationToken ct)
     {
-        _ = userId;
-        var connection = await GetActiveConnectionAsync(connectionId, ct);
-        var token = await GetLongTokenAsync(connection.Id, ct);
+        var connection = await GetActiveConnectionAsync(connectionId, userId, ct);
+        var token = await GetLongTokenAsync(connection, ct);
         using var response = await SendCdsJsonAsync(
             HttpMethod.Get,
             connection,
@@ -302,11 +301,16 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                 "CDS 连接 ID 不能为空");
         }
 
-        var connection = await GetActiveConnectionAsync(request.ConnectionId, ct);
+        var connection = await GetActiveConnectionAsync(request.ConnectionId, userId, ct);
 
         var now = DateTime.UtcNow;
         var sessionId = Guid.NewGuid().ToString("N");
         var clientApp = NormalizeOptional(request.ClientApp);
+        if (InfraConnectionService.ProjectScope.IsProject(connection.Id))
+        {
+            if (clientApp != "map-cloud-app" || !string.IsNullOrWhiteSpace(request.PrewarmKey)
+                || !string.IsNullOrWhiteSpace(request.HookProfileId)) throw ProjectAccessDenied();
+        }
         if (clientApp == "map-cloud-app")
         {
             if (connection.Id != request.ConnectionId || connection.Status != "active" || connection.Partner != "cds" || connection.WorkspaceOnly)
@@ -365,6 +369,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             UpdatedAt = now
         };
 
+        ValidateProjectSession(_configuration, connection, session);
         await _db.InfraAgentSessions.InsertOneAsync(session, cancellationToken: ct);
         await AppendStatusEventAsync(
             session.Id,
@@ -426,7 +431,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         }
 
         var connection = await GetActiveConnectionAsync(session, ct);
-        var token = await GetLongTokenAsync(connection.Id, ct);
+        var token = await GetLongTokenAsync(connection, ct);
         var now = DateTime.UtcNow;
         if (ShouldWaitForExistingStartLease(
             session.Status,
@@ -475,6 +480,11 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             var runtimeProfile = await ResolveRuntimeProfileForSessionAsync(userId, session.RuntimeProfileId, ct);
             var runtime = NormalizeRuntime(request.Runtime ?? runtimeProfile?.Runtime ?? session.Runtime);
             var model = NormalizeOptional(request.Model) ?? runtimeProfile?.Model ?? session.Model;
+            if (InfraConnectionService.ProjectScope.IsProject(connection.Id)
+                && (runtime != InfraAgentRuntimes.ClaudeSdk || runtimeProfile == null
+                    || runtimeProfile.Id != session.RuntimeProfileId || runtimeProfile.Runtime != runtime
+                    || runtimeProfile.Model != model || runtimeProfile.Protocol != "anthropic"))
+                throw ProjectAccessDenied();
             var managedLaunch = request.ManagedLaunch;
             if (managedLaunch != null
                 && (!string.Equals(runtime, InfraAgentRuntimes.OpenDesign, StringComparison.Ordinal)
@@ -850,7 +860,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         try
         {
             var connection = await GetActiveConnectionAsync(session, ct);
-            var token = await GetLongTokenAsync(connection.Id, ct);
+            var token = await GetLongTokenAsync(connection, ct);
             cdsItem = await PostMessageToCdsAsync(connection, token, session, request.Content.Trim(), ct);
         }
         catch (CdsMessageDispatchUncertainException)
@@ -1004,7 +1014,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                     currentSession.Status,
                     currentSession.CdsSessionId);
                 currentConnection = await GetActiveConnectionAsync(currentSession, cancellationToken);
-                currentToken = await GetLongTokenAsync(currentConnection.Id, cancellationToken);
+                currentToken = await GetLongTokenAsync(currentConnection, cancellationToken);
                 using var retryResponse = await SendCdsMessageIdempotentlyAsync(
                     currentConnection,
                     currentToken,
@@ -1030,7 +1040,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         if (files == null || files.Count == 0) return false;
 
         var connection = await GetActiveConnectionAsync(session, ct);
-        var token = await GetLongTokenAsync(connection.Id, ct);
+        var token = await GetLongTokenAsync(connection, ct);
         // v1：复用 CDS 现成的 POST /projects/:id/files（写进项目分支 worktree，不改边车镜像）。
         // 探针目的：实测 agent 会话能否读到注入的文件。
         using var response = await SendCdsJsonAsync(
@@ -1094,7 +1104,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                         try
                         {
                             var connection = await GetActiveConnectionAsync(session, retryCt);
-                            var token = await GetLongTokenAsync(connection.Id, retryCt);
+                            var token = await GetLongTokenAsync(connection, retryCt);
                             return await ImportCdsStreamEventsAsync(
                                 connection,
                                 token,
@@ -1559,7 +1569,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                 || !string.IsNullOrWhiteSpace(session.StartAttemptId))
             {
                 connection = await GetActiveConnectionAsync(session, CancellationToken.None);
-                token = await GetLongTokenAsync(connection.Id, CancellationToken.None);
+                token = await GetLongTokenAsync(connection, CancellationToken.None);
             }
             if (!string.IsNullOrWhiteSpace(session.StartAttemptId))
             {
@@ -1925,7 +1935,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         if (session == null) return null;
 
         var connection = await GetActiveConnectionAsync(session, ct);
-        var token = await GetLongTokenAsync(connection.Id, ct);
+        var token = await GetLongTokenAsync(connection, ct);
         var branchId = string.IsNullOrWhiteSpace(request.BranchId)
             ? "prd-agent-main"
             : request.BranchId.Trim();
@@ -2021,7 +2031,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         }
 
         var connection = await GetActiveConnectionAsync(session, ct);
-        var token = await GetLongTokenAsync(connection.Id, ct);
+        var token = await GetLongTokenAsync(connection, ct);
         var branchId = string.IsNullOrWhiteSpace(request.BranchId)
             ? "prd-agent-main"
             : request.BranchId.Trim();
@@ -2297,7 +2307,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         try
         {
             var connection = await GetActiveConnectionAsync(session, ct);
-            var token = await GetLongTokenAsync(connection.Id, ct);
+            var token = await GetLongTokenAsync(connection, ct);
             using var response = await SendCdsJsonAsync(
                 HttpMethod.Get,
                 connection,
@@ -2349,7 +2359,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         }
 
         var connection = await GetActiveConnectionAsync(session, ct);
-        var token = await GetLongTokenAsync(connection.Id, ct);
+        var token = await GetLongTokenAsync(connection, ct);
         using var response = await SendCdsJsonAsync(
             HttpMethod.Post,
             connection,
@@ -2414,8 +2424,11 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             .FirstOrDefaultAsync(ct);
     }
 
-    private async Task<InfraConnection> GetActiveConnectionAsync(string connectionId, CancellationToken ct)
+    private async Task<InfraConnection> GetActiveConnectionAsync(string connectionId, string userId, CancellationToken ct)
     {
+        if (InfraConnectionService.ProjectScope.IsProject(connectionId))
+            return await _connections.FindCodeProjectAsync(connectionId, userId, ct)
+                ?? throw ProjectAccessDenied();
         var connection = await _connections.GetRawAsync(connectionId, ct);
         if (connection == null)
         {
@@ -2461,6 +2474,12 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
 
     private async Task<InfraConnection> GetActiveConnectionAsync(InfraAgentSession session, CancellationToken ct)
     {
+        if (InfraConnectionService.ProjectScope.IsProject(session.ConnectionId))
+        {
+            var dedicated = await GetActiveConnectionAsync(session.ConnectionId, session.UserId, ct);
+            ValidateProjectSession(_configuration, dedicated, session);
+            return dedicated;
+        }
         var connection = await _connections.GetRawAsync(session.ConnectionId, ct);
         if (session.ClientApp == "map-cloud-app")
         {
@@ -2578,11 +2597,13 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             && connection.LongTokenExpiresAt > DateTime.UtcNow;
     }
 
-    private async Task<string> GetLongTokenAsync(string connectionId, CancellationToken ct)
+    private async Task<string> GetLongTokenAsync(InfraConnection connection, CancellationToken ct)
     {
         // 授权一次即可：解密失败（多见于 DataProtection key 轮换/环境重建）不得自动吊销用户的长期授权，
         // 否则一次解密抖动就把「只需授权一次」变成「反复要求重新授权」。与 AgentToolsController 一致用 revokeOnFailure:false。
-        var token = await _connections.TryUnprotectLongTokenAsync(connectionId, ct, revokeOnFailure: false);
+        var token = InfraConnectionService.ProjectScope.IsProject(connection.Id)
+            ? _connections.ReadProjectToken(connection, worker: false)
+            : await _connections.TryUnprotectLongTokenAsync(connection.Id, ct, revokeOnFailure: false);
         if (string.IsNullOrWhiteSpace(token))
         {
             throw new InfraAgentSessionException(
@@ -3619,7 +3640,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         try
         {
             var connection = await GetActiveConnectionAsync(session, ct);
-            var token = await GetLongTokenAsync(connection.Id, ct);
+            var token = await GetLongTokenAsync(connection, ct);
             await ImportCdsStreamEventsAsync(connection, token, session, 0, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
