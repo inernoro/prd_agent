@@ -37,7 +37,7 @@ export function getAgentSetupDesignAccess(selection: AgentSetupSelection): 'publ
 }
 
 export function getAgentSetupMinCliVersion(selection: AgentSetupSelection): string {
-  if (selection.mission && ['system-observability', 'maintenance', 'service-integration', 'agent-access'].includes(selection.mission)) return '0.27.0';
+  if (selection.mission && ['system-observability', 'maintenance', 'service-integration', 'agent-access'].includes(selection.mission)) return '0.27.1';
   // Only onboarding workflows require the local, redacted startup scan.
   if (selection.skills.includes('cds-project-scan') && (!selection.mission ||
       ['projects', 'project-onboarding'].includes(selection.mission))) return '0.26.46';

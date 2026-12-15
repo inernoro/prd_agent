@@ -59,6 +59,7 @@ import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployRe
 import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
 import { diskGuard } from '../services/disk-guard.js';
 import { createJanitorObservationRouter } from './janitor-observation.js';
+import { parkDashboard } from '../services/dashboard-handoff.js';
 import { createSelfUpdateCheckpoint, plannedMasterExitCode, prepareDetachedCdsRestart } from '../services/self-update-handoff.js';
 import { settleMemberAfterStop } from '../services/replica-stop.js';
 import { shellQuote } from '../services/sidecar/sidecar-deployer.js';
@@ -2780,6 +2781,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           throw new Error('CDS 重启最终保存期间出现新的在途分支操作，已取消重启并保留原操作资格。请等待该操作结束后重试。');
         }
         await permit.release();
+        parkDashboard(cdsDir);
         // 原一秒退出期限从本次launch开始计算；不串联新的等待预算。
         setTimeout(() => process.exit(plannedMasterExitCode(input.source)), Math.max(0, deadline - Date.now()));
         setTimeout(() => {
@@ -27906,10 +27908,9 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     const runningContainers = nodes.reduce((sum, n) => sum + (n.runningContainers ?? n.branches.length), 0);
 
     await schedulerService?.refreshMemoryCapacity();
-    const snap = schedulerService?.getSnapshot();
+    const snap = schedulerService?.getHealthSummary();
     const scheduler = snap
-      ? { wired: true, enabled: snap.enabled, maxHotBranches: snap.config.maxHotBranches, idleTTLSeconds: snap.config.idleTTLSeconds,
-        hotCount: snap.hot.length, memoryCapacity: snap.memoryCapacity }
+      ? { wired: true, ...snap }
       : { wired: false, enabled: false, maxHotBranches: 0, idleTTLSeconds: 0, hotCount: 0 };
 
     const projects = stateService.getState().projects || [];
