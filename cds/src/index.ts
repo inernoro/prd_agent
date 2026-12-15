@@ -144,7 +144,7 @@ import { archiveBranchContainerLogs } from './services/container-log-archiver.js
 import { reconcileStaleDeployDispatches, type DeployDispatchReconcileResult } from './services/deploy-dispatch-reconciler.js';
 import { settleMemberAfterStop } from './services/replica-stop.js';
 import { hasYoungActiveLease } from './services/deploy-stuck-reconciler.js';
-import { AsyncStuckDeployReconciler } from './services/async-stuck-deploy-reconciler.js';
+import { AsyncStuckDeployReconciler, stuckDeploySaveHints } from './services/async-stuck-deploy-reconciler.js';
 import { createReleaseGitRunner } from './services/release-git-reader.js';
 import { shouldRetryInterruptedWebhookDispatch, isDeployDispatchRetryEnabled } from './services/deploy-dispatch-retry.js';
 import { ResourceUsageSampler, getObservedRunningContainerNames, forgetConfirmedStoppedContainers } from './services/resource-usage-sampler.js';
@@ -1755,7 +1755,7 @@ function startStaleDeployDispatchReconciler(
     git: createReleaseGitRunner(shell),
     onReconciled: stuck => {
       console.warn(`[deploy-stuck] reconciled ${stuck.length} stuck deploy/lifecycle state(s)`);
-      state.save();
+      state.save(stuckDeploySaveHints(stuck));
     },
   });
   const run = async () => {

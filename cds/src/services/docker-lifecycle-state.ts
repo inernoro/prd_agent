@@ -52,14 +52,13 @@ export function applyDockerStop(stateService: StateService, event: DockerLifecyc
   return { branch, svc, previousStatus, classified, action };
 }
 
-export function saveBranchStop(state: StateService, branch: BranchEntry, source: 'docker-event' | 'scheduler') {
+export function saveBranchStop(state: StateService, branch: BranchEntry, source: 'docker-event' | 'scheduler' | 'local-stop' | 'remote-stop') {
   const hints: StateSaveHint[] = [
     { kind: 'branches', id: branch.id },
     { kind: 'projects', id: branch.projectId },
     { kind: 'activityLogs' },
   ];
-  // Scheduler cooling also archives container logs. Those live in the global
-  // document. The Docker monitor only sets status, counters and stop reasons.
-  if (source === 'scheduler') hints.push({ kind: 'global' });
+  // Only local stops and scheduler cooling archive container logs on this node.
+  if (source === 'scheduler' || source === 'local-stop') hints.push({ kind: 'global' });
   state.save(hints);
 }
