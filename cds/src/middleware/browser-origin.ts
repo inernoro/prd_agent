@@ -1,4 +1,4 @@
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { CDS_BROWSER_COOKIE_NAMES, readBrowserCookie } from '../services/browser-session-cookies.js';
 
 const loginNavigation = /^\/api\/(?:oidc\/auth(?:\/[A-Za-z0-9_-]+)?|hosted-sso\/(?:interaction\/[A-Za-z0-9_-]+|project-session)|auth\/github\/(?:login|callback)|auth\/sso\/start)$/;
@@ -11,7 +11,8 @@ function originOf(value: string | undefined): string | undefined {
 }
 
 /** Hosted sibling pages share SameSite with CDS, but never share its request origin. */
-export function protectControlBrowser(authority: URL): RequestHandler {
+export function protectControlBrowser(authority: URL, verifiedMember?: (req: Request) => boolean,
+  handoffNavigation?: (req: Request) => boolean): RequestHandler {
   return (req, res, next) => {
     if (req.get('x-cds-internal') === '1' && req.get('x-cds-source-host') && req.headers.cookie) {
       // Preview passthrough can carry cookies issued by the project host. Their
@@ -45,8 +46,20 @@ export function protectControlBrowser(authority: URL): RequestHandler {
       && (mode === 'navigate' && req.get('sec-fetch-dest') === 'document' || !mode && !origin);
     const cookieAuth = CDS_BROWSER_COOKIE_NAMES.some(name => readBrowserCookie(req.get('cookie'), name) !== undefined);
     const interactive = cookieAuth || loginMutation.test(req.path);
+    // A signed-in user on a member is checked against the authority on every
+    // request. Only a verified server peer can present that cookie without
+    // browser provenance, and only for the handoff and read-only session checks.
+    const clusterCheck = req.method === 'POST'
+      ? req.path === '/api/cluster/identity/resolve' || req.path === '/api/cluster/identity/exchange'
+      : req.method === 'GET' && (req.path === '/api/auth/status' || req.path === '/api/me');
+    // Node fetch adds Sec-Fetch-Mode: cors even for a back-channel request.
+    if (clusterCheck && !origin && !req.get('referer') && (!mode || mode === 'cors') && !source && !req.get('sec-fetch-dest')
+        && !req.get('x-cds-internal') && verifiedMember?.(req)) {
+      next();
+      return;
+    }
     if ((!external && (!interactive || sameOrigin || (source === 'none' && navigation)))
-      || (navigation && loginNavigation.test(req.path))) {
+      || (navigation && (loginNavigation.test(req.path) || handoffNavigation?.(req)))) {
       next();
       return;
     }

@@ -176,7 +176,7 @@ test.describe('画布', () => {
         const face = el.querySelector(':scope > .emw-planet')?.getBoundingClientRect(), a = { l: r.left - ring, r: r.right + ring, t: Math.min(r.top - ring, face?.top ?? Infinity), b: r.bottom + ring };
         const out = Object.entries({ 左: pane.left - a.l, 右: a.r - pane.right, 上: pane.top - a.t, 下: a.b - pane.bottom }).filter(([, v]) => v > 0.5).map(([side, v]) => `${n} 出${side}边 ${Math.round(v)}`);
         for (const [what, css] of [['操作条', '.emw-bar > div'], ['画布按钮', '.emw-mapbar > button'], ['小地图', '.emw-mini'], ['整理', '.emw-zoom']]) {
-          for (const el of document.querySelectorAll(css)) {
+          for (const el of Array.from(document.querySelectorAll(css))) {
             const q = el.getBoundingClientRect();
             if (q.width && Math.min(a.r, q.right) - Math.max(a.l, q.left) > 0.5 && Math.min(a.b, q.bottom) - Math.max(a.t, q.top) > 0.5) { out.push(`${n} 被${what}压住`); break; }
           }
@@ -429,10 +429,17 @@ for (const [name, viewport] of [
       const cover = session.getByTestId('recent-canvas');
       await expect(chat.getByTestId('recent-question')).toContainText('两篇文章哪里矛盾？');
       await expect(chat.getByTestId('recent-question')).not.toContainText('你能再举个例子吗？');
-      await expect(cover).toContainText('客户分不清两个套餐');
-      await expect(cover).toContainText('先问几个人用');
-      await expect(cover.locator('svg circle')).toHaveCount(3);
-      await expect(cover.locator('img, iframe')).toHaveCount(0);
+      const screenshot = cover.locator('img');
+      await expect(screenshot).toHaveAttribute('alt', '画布方向依次为 问人数的选择器、选完直接给客服看、把差别写成一句话、客服用的两问一答、不用选的套餐', { timeout: 15000 });
+      const image = await screenshot.evaluate(async (img: HTMLImageElement) => {
+        await img.decode();
+        const response = await fetch(img.src);
+        const blob = await response.blob();
+        return { w: img.naturalWidth, h: img.naturalHeight, type: blob.type, bytes: blob.size };
+      });
+      expect(image).toMatchObject({ w: 1280, h: 800, type: 'image/webp' });
+      expect(image.bytes).toBeGreaterThan(5000);
+      await expect(cover.locator('iframe')).toHaveCount(0);
       const works = session.locator('.emw-recent-works');
       await expect(works).toHaveText('网页、海报、方案、知识库条目');
       if (mobile) {
@@ -443,6 +450,9 @@ for (const [name, viewport] of [
       const coverBox = (await cover.boundingBox())!;
       const worksBox = (await works.boundingBox())!;
       expect(worksBox.y).toBeGreaterThan(coverBox.y + coverBox.height);
+      const remove = session.locator('xpath=..').getByRole('button', { name: /^删除/ });
+      const removeBox = (await remove.boundingBox())!;
+      expect(removeBox.y, '删除不压在缩略图上').toBeGreaterThanOrEqual(coverBox.y + coverBox.height);
       if (mobile) await session.tap();
       else await session.click();
       await expect(page.getByTestId('emergence-workbench')).toHaveAttribute('data-session-id', 't-map');
@@ -450,6 +460,28 @@ for (const [name, viewport] of [
         await page.getByTestId('mix-dream').tap();
         await expect(page.getByTestId('dream-go')).toHaveText(/开始想/);
       }
+    });
+
+    test('删除第二张后第五张补位，第一张的截图仍然可见', async ({ page }) => {
+      await installEmergenceFixture(page);
+      const items = Array.from({ length: 5 }, (_, i) => ({
+        id: `t-map-${i}`, title: `画布 ${i}`, directions: 3, nodeCount: 6, quote: '', works: [], updatedAt: '2026-12-04T00:00:00Z',
+      }));
+      await page.route(url => url.pathname === '/api/emergence/trees', route => route.fulfill({
+        status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { items, total: items.length }, error: null }),
+      }));
+      await home(page);
+      const recent = page.getByRole('region', { name: '最近涌现' });
+      const images = recent.getByTestId('recent-canvas').locator('img');
+      await expect(images).toHaveCount(4, { timeout: 20000 });
+      const first = await images.first().getAttribute('src');
+      const second = recent.locator('[data-session="t-map-1"]');
+      if (!mobile) await second.hover();
+      await second.locator('..').getByRole('button', { name: /^删除 / }).click();
+      await page.getByRole('button', { name: '删除', exact: true }).click();
+      await expect(recent.locator('[data-session="t-map-4"] img')).toBeVisible({ timeout: 10000 });
+      await expect(images).toHaveCount(4);
+      await expect(recent.locator('[data-session="t-map-0"] img')).toHaveAttribute('src', first!);
     });
 
     test('取消保留会话，确认删除后刷新仍不显示', async ({ page }) => {

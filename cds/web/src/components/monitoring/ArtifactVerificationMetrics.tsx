@@ -16,6 +16,7 @@ const signalNames: Record<ArtifactVerificationSignal, string> = {
   'pull-never-started': '拉取未启动，名额已归还', 'pull-reservation-pending': '同一镜像的旧预留尚未结清',
   'pull-result-unknown': '本次拉取结果待确认',
   'receipt-unconfirmed': '拉取回执未确认',
+  'registry-no-credentials': '执行器缺少镜像仓库凭据',
 };
 
 const waitReasons: Record<ArtifactWaitReason, string> = {

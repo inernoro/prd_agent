@@ -1,0 +1,20 @@
+/* 原型宿主抽屉与列表校准样式（仅用于离线原型沙箱，对齐 CDS 内置内缩焦点环规范）：
+ *   1. Chromium 中未展开的 <details> 子节点默认靠 UA shadow slot 隐藏而非 display:none，显式设为 display:none 避免窄屏离屏菜单误触发边缘裁切检查；
+ *   2. 宿主 BranchDetailDrawer 顶栏在 85% 全局根字号尺度下有两处 0.625rem（8.5px）辅助小字，校准至 9.5px（>= 9px 可读门槛）；
+ *   3. 抽屉与复制集面板内的键盘 :focus-visible 统一采用与 .cds-project-card-link 相同的内缩 2px 焦点环（outline-offset: -2px），避免被滚动视口或遮罩边沿切掉外圈。 */
+details:not([open]) > :not(summary) {
+  display: none !important;
+}
+
+.cds-branch-detail-drawer [aria-label='部署事实更新时间'],
+.cds-branch-detail-header .text-\[0\.625rem\] {
+  font-size: 9.5px !important;
+}
+
+button[aria-label='关闭分支详情']:focus-visible,
+.cds-branch-detail-drawer :is(button, a, input, select, [tabindex]):focus-visible,
+[data-testid='fullscreen-stage-dialog'] :is(button, a, input, select, [tabindex]):focus-visible {
+  outline: 2px solid hsl(var(--ring)) !important;
+  outline-offset: -2px !important;
+  box-shadow: none !important;
+}

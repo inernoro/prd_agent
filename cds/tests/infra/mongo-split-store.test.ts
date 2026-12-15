@@ -147,6 +147,50 @@ function makeActivityLog(projectId: string, seq: number, at: string): ProjectAct
 }
 
 describe('MongoSplitStateBackingStore', () => {
+  it.each(['full', 'hint'] as const)('yields during large %s diffs without mixing live writes into the frozen batch', async mode => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = emptyState();
+    state.projects = Array.from({ length: 260 }, (_, i) => ({ id: String(i), name: 'before' } as Project));
+    store.save(state, mode === 'hint' ? [{ kind: 'projects' }] : undefined);
+    const tick = new Promise<number>(resolve => setImmediate(() => {
+      state.projects![259].name = 'after';
+      resolve(handle.projects.bulkWrites.length);
+    }));
+    await store.flush();
+    expect(await tick).toBe(0);
+    expect(handle.projects.bulkWrites).toHaveLength(1);
+    expect(handle.projects.docs.get('259')!.doc.name).toBe('before');
+    store.save(state, [{ kind: 'projects' }]);
+    await store.flush();
+    expect(handle.projects.bulkWrites[1]).toHaveLength(1);
+    expect(handle.projects.docs.get('259')!.doc.name).toBe('after');
+  });
+
+  it('leaves the legacy source intact if a split history write fails on the first scoped save', async () => {
+    const handle = new FakeSplitHandle();
+    const at = '2026-07-08T01:00:00.000Z';
+    const state = emptyState();
+    state.selfUpdateHistory = [{ ts: at, branch: 'main', fromSha: 'a', toSha: 'b', trigger: 'manual', status: 'success' }];
+    state.githubWebhookDeliveries = [makeDelivery('legacy-1', at)];
+    state.activityLogs = { p: [makeActivityLog('p', 9, at)] };
+    handle.global.docs.set('global', { _id: 'global', state, updatedAt: 't' });
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    handle.activityLogs.failNextBulkWrite = new Error('unavailable');
+    store.save(store.load()!, [{ kind: 'branches', id: 'other' }]);
+    await expect(store.flush()).rejects.toThrow('unavailable');
+    expect(handle.global.replaceWrites).toHaveLength(0);
+    await store.flush();
+    expect(handle.global.docs.get('global')!.state.activityLogs).toBeUndefined();
+    const cold = new MongoSplitStateBackingStore(handle);
+    await cold.init();
+    expect(cold.load()!.selfUpdateHistory).toMatchObject([{ ts: at }]);
+    expect(cold.load()!.githubWebhookDeliveries).toMatchObject([{ id: 'legacy-1' }]);
+    expect(cold.load()!.activityLogs?.p).toMatchObject([{ id: 'p:9' }]);
+  });
+
   it('records the unscoped caller for a full snapshot and leaves a hinted save partial', async () => {
     const store = new MongoSplitStateBackingStore(new FakeSplitHandle());
     await store.init();
@@ -1242,13 +1286,14 @@ describe('MongoSplitStateBackingStore', () => {
     expect((reloaded.activityLogs?.other || []).map((l) => l.id)).toEqual(['other:1']);
   });
 
-  it('falls back to legacy embedded fields when the split collections are empty', async () => {
+  it.each(['full', 'hint'] as const)('migrates legacy fields before global cleanup on the first %s save', async mode => {
     // 升级首启：旧 global doc 里还嵌着两类日志，新 collection 为空——零迁移脚本，
     // init() 直接回退读 legacy 字段，首次落盘即完成剥离。
     const handle = new FakeSplitHandle();
     const legacyRest = {
       ...emptyState(),
       githubWebhookDeliveries: [makeDelivery('legacy-1', '2026-07-08T01:00:00.000Z')],
+      selfUpdateHistory: [{ ts: '2026-07-08T01:00:00.000Z', branch: 'main', fromSha: 'a', toSha: 'b', trigger: 'manual', status: 'success' }],
       activityLogs: { 'prd-agent': [makeActivityLog('prd-agent', 9, '2026-07-08T01:00:00.000Z')] },
     } as Omit<CdsState, 'projects' | 'branches'>;
     delete (legacyRest as Partial<CdsState>).projects;
@@ -1262,13 +1307,18 @@ describe('MongoSplitStateBackingStore', () => {
     expect((loaded.activityLogs?.['prd-agent'] || []).map((l) => l.id)).toEqual(['prd-agent:9']);
 
     // 首次 save 后：legacy 字段从 global doc 剥离，数据落到 split collection。
-    store.save(structuredClone(loaded));
+    store.save(structuredClone(loaded), mode === 'hint' ? [{ kind: 'branches', id: 'other' }] : undefined);
     await store.flush();
     const global = handle.global.docs.get('global')!.state;
     expect(global.githubWebhookDeliveries).toBeUndefined();
     expect(global.activityLogs).toBeUndefined();
     expect(handle.webhookDeliveries.docs.size).toBe(1);
     expect(handle.activityLogs.docs.size).toBe(1);
+    const cold = new MongoSplitStateBackingStore(handle);
+    await cold.init();
+    expect(cold.load()!.selfUpdateHistory).toMatchObject([{ fromSha: 'a', toSha: 'b' }]);
+    expect(cold.load()!.activityLogs?.['prd-agent']).toMatchObject([{ id: 'prd-agent:9' }]);
+    expect(cold.load()!.githubWebhookDeliveries).toMatchObject([{ id: 'legacy-1' }]);
   });
 
   it('appends one activity log without rewriting the global doc and evicts overflow with deleteOne', async () => {
@@ -1328,6 +1378,46 @@ describe('MongoSplitStateBackingStore', () => {
     handle.branches.bulkWrites = []; handle.deploymentRuns.bulkWrites = [];
     return { handle, store, state };
   }
+
+  it('saves paired projects, rotated connections and schedules without copying unrelated deployment history', async () => {
+    const { handle, state, store } = await hotMutatorFixture();
+    const at = '2026-12-01T12:00:00.000Z';
+    const project = { id: 'shared-one', slug: 'shared-one', name: 'Shared', kind: 'shared-service', createdAt: at, updatedAt: at } as const;
+    const pending = { status: 'pending-pairing', createdAt: at, partnerKind: 'map', name: 'Pair' } as const;
+    const job = { id: 'job', name: 'schedule', projectId: project.id, enabled: true, schedule: { type: 'manual' },
+      timeoutSeconds: 60, retryCount: 0, concurrencyPolicy: 'skip', createdAt: at, updatedAt: at } as const;
+    const snapshot = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      state.addCdsConnection({ ...pending, scopes: [], id: 'next' });
+      state.addProject(project);
+      state.activateCdsConnection('next', { projectId: project.id }, 'partner');
+      state.upsertScheduledJob(job);
+      await state.flush();
+      state.updateProject(project.id, { name: 'Updated' });
+      state.addCdsConnection({ ...pending, scopes: [], id: 'remove' });
+      state.addCdsConnection({ ...pending, scopes: [], id: 'expired', pairingExpiresAt: '2000-01-01T00:00:00Z' });
+      state.upsertScheduledJob({ ...job, id: 'other' });
+      await state.flush();
+      expect(state.gcExpiredPairingConnections()).toEqual(['expired']);
+      expect(state.removeCdsConnection('remove')).toBe(true);
+      expect(state.deleteScheduledJob('other')).toBe(true);
+      await state.flush();
+      expect(snapshot.mock.calls.some(([value]) => value === state.getState())).toBe(false);
+      expect(handle.deploymentRuns.bulkWrites).toHaveLength(0);
+    } finally { snapshot.mockRestore(); }
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    const cold = reopened.load()!;
+    const paired = cold.projects!.find(p => p.id === project.id);
+    expect(paired?.identityHistory).toHaveLength(2);
+    expect(paired?.name).toBe('Updated');
+    expect(cold.cdsConnections?.next).toMatchObject({ status: 'active', projectId: project.id });
+    expect(cold.cdsConnections?.partner.status).toBe('revoked');
+    expect(cold.cdsConnections?.remove).toBeUndefined();
+    expect(cold.cdsConnections?.expired).toBeUndefined();
+    expect(cold.scheduledJobs).toMatchObject([job]);
+    await reopened.close(); await store.close();
+  });
 
   it.each(['deploy-duration', 'release-duration', 'webhook', 'project-key', 'global-key', 'connection', 'monitor', 'legacy-data'])('真实%s调用只保存相关集合且冷读保留结果', async (kind) => {
     const { handle, store, state } = await hotMutatorFixture();

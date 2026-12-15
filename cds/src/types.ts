@@ -1482,6 +1482,8 @@ export interface DeploymentRun {
   profileId?: string;
   environmentAuditIds?: string[];
   executorId?: string;
+  /** 挂接版本改变配置哈希时，保留受理身份供在途镜像保护核对。 */
+  admissionConfigHash?: string;
   configHash?: string;
   startedAt: string;
   updatedAt: string;
@@ -2656,13 +2658,7 @@ export interface CdsState {
   agentRequestHistory?: AgentRequestRecord[];
   /** Agent session idempotency reservations and restart-recovery snapshots, keyed by session id. */
   agentSessionReservations?: Record<string, AgentSessionReservationRecord>;
-  /**
-   * Daemon 启动完成时间戳(ISO),由 index.ts 的 server.listen() 回调写入。
-   * 2026-05-07 用户反馈"在左下角卡了 1 小时"导致的 timing 体系审视
-   * (report.cds.self-update-timing-audit.md):durationMs 只覆盖 process.exit
-   * 之前的后端流程,daemon 重启 + SSE 重连那段沉默时间不在记录里。本字段
-   * 让 recordSelfUpdate 能算出真实"总耗时(含重启)"= daemonReadyAt - update.ts。
-   */
+  /** 当前主控 Dashboard 监听成功时间，不代表浏览器已重连。 */
   daemonReadyAt?: string;
   /**
    * 2026-06-24：系统级「发布(部署)阶段就绪探测下限秒数」默认值（默认 1200）。
@@ -3387,7 +3383,7 @@ export interface AgentSessionReservationRecord {
 }
 
 export interface SelfUpdateRecord {
-  /** ISO timestamp 当事件被记录(预检通过 / 出错时) */
+  /** 记录写入时刻，v2 为旧进程结束计时点（交接或流程终止）。 */
   ts: string;
   /** 目标分支(空字符串=保持当前分支) */
   branch: string;
@@ -3399,13 +3395,20 @@ export interface SelfUpdateRecord {
   trigger: 'manual' | 'force-sync' | 'auto-poll' | 'webhook';
   /** 终态 */
   status: 'success' | 'failed' | 'aborted' | 'deferred';
-  /** 整个流程耗时(ms);失败也填,便于看是「秒挂」还是「磨蹭半天才失败」。
-   *  注意:这只是 process.exit 之前的后端流程时间,**不含 daemon 重启**。 */
+  /** 缺失代表旧口径，不回写历史。v2 区分流程开始、交接和新主控监听三个时刻。 */
+  timingVersion?: 2;
+  /** 由 ts 和同一流程的 durationMs 还原的开始时间。 */
+  startedAt?: string;
+  /** 从开始到 ts 的耗时，含重启前的排空等待。 */
   durationMs?: number;
-  /** 真实总耗时(ms,含 daemon 重启 + SSE 重连)。 = 下一次 daemon ready 时刻
-   *  - 本 record 的 ts。daemon 重启后第一次 recordSelfUpdate 会回填上一条
-   *  success entry 的此字段。比 durationMs 更接近用户体感等待时长。
-   *  2026-05-07 timing 审视新增 (report.cds.self-update-timing-audit)。 */
+  /** 仅交接前的临时成功记录可写。下一次 Dashboard 监听即消费，无法确认时也不重试。 */
+  pendingReady?: true;
+  /** 新进程首次监听 Dashboard 且核对目标 HEAD 后保留的监听时间。 */
+  readyAt?: string;
+  /** 自 ts 至 readyAt 的交接耗时，不含 HEAD 对账和浏览器重连。 */
+  handoffMs?: number;
+  /** v2 为 durationMs + handoffMs，无需重启或失败时等于 durationMs。未知不填。
+   *  旧记录仅表示 ts 至某次 daemon 监听的间隔，不能作为全程耗时。 */
   totalElapsedMs?: number;
   /** 失败/中止时的简短原因(已截断,前端不展开)。
    *  2026-07-30 起这里存的是**中文归因**(diagnosis.cause)而不是外部工具的英文原文；

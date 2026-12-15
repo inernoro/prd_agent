@@ -1,10 +1,29 @@
 import { describe, it, expect } from 'vitest';
-import { runningCommitSha, branchVersionFacts, confirmedRunningRevisionSha } from '../../src/services/running-version.js';
-import type { BranchEntry, DeploymentVersion } from '../../src/types.js';
+import { runningCommitSha, branchVersionFacts, confirmedRunningRevisionSha, matchesServingDeployment } from '../../src/services/running-version.js';
+import type { BranchEntry, DeploymentRun, DeploymentVersion } from '../../src/types.js';
 const A = 'a'.repeat(40), B = 'b'.repeat(40);
 const branch = (extra = {}) => ({ id: 'lab-main', projectId: 'lab', status: 'running', githubCommitSha: B, ciTargetSha: B, ciImageStatus: 'failed', currentVersionId: 'vA', services: { web: { profileId: 'web', status: 'running', deployedImage: `ghcr.io/test/lab:sha-${A}` } }, ...extra }) as unknown as BranchEntry;
 const version = { id: 'vA', projectId: 'lab', branchId: 'lab-main', commitSha: A, profiles: [{ profileId: 'web', artifactImage: 'managed:immutable-A' }] } as DeploymentVersion;
 describe('运行版本只由真实产物证明', () => {
+  it('增量部署按这一轮全部服务的摘要核对，保留服务各自的真实提交', () => {
+    const profiles = ['api', 'admin', 'gateway', 'serve', 'web', 'design'].map(profileId => ({
+      profileId, artifactKind: 'prebuilt-image', reusable: true,
+      artifactImage: `ghcr.io/test/${profileId}:sha-${profileId === 'admin' ? B : A}@sha256:${'c'.repeat(64)}`,
+    }));
+    const run = { id: 'run', branchId: 'lab-main', projectId: 'lab', status: 'running', phase: 'complete',
+      finishedAt: '2026-12-15T09:46:19Z', versionId: 'vB', commitSha: B } as DeploymentRun;
+    const manifest = { ...version, id: 'vB', createdByRunId: run.id, commitSha: B, profiles } as DeploymentVersion;
+    const live = branch({ currentVersionId: 'vB', lastDeploymentRunId: run.id, services: Object.fromEntries(
+      profiles.map(p => [p.profileId, { profileId: p.profileId, status: 'running', deployedImage: p.artifactImage }]),
+    ) });
+    expect(runningCommitSha(live)).toBeUndefined();
+    expect(matchesServingDeployment(live, run, manifest)).toBe(true);
+    expect(matchesServingDeployment(live, { ...run, finishedAt: undefined }, manifest)).toBe(false);
+    expect(matchesServingDeployment(live, run, { ...manifest, branchId: 'another' })).toBe(false);
+    expect(matchesServingDeployment(live, run, { ...manifest, profiles: manifest.profiles.slice(1) })).toBe(false);
+    live.services.api.deployedImage = profiles[0].artifactImage.replace(/c{64}$/, 'd'.repeat(64));
+    expect(matchesServingDeployment(live, run, manifest)).toBe(false);
+  });
   it('同步快照可复核已冻结的源码提交，同时保留旧镜像专用查询语义', () => {
     const b = branch({ services: { web: { profileId: 'web', status: 'running', deployedImage: 'node:22', sourceCommitSha: A } } });
     expect(confirmedRunningRevisionSha(b)).toBe(A); expect(runningCommitSha(b)).toBeUndefined();

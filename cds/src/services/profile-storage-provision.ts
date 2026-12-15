@@ -1,3 +1,4 @@
+import { registryStore } from './registry-access.js';
 import path from 'node:path';
 import { withWritableSourceLayer } from './source-workspace.js';
 import type { BranchEntry, BuildProfile, CacheMount, CdsConfig, IShellExecutor, StorageBinding } from '../types.js';
@@ -78,7 +79,7 @@ export class ProfileStorageProvisionService {
             const preparedShell = { exec: async (command, options) => {
                 fence(); const result = await this.shell.exec(command, { ...options, timeout: Math.min(30000, deadline - Date.now()), beforeStart: fence }); fence(); return result;
             } } as IShellExecutor;
-            await resolveStorageImage(preparedShell, profile.dockerImage, plan, true);
+            await resolveStorageImage(preparedShell, profile.dockerImage, plan, true, registryStore(this.config.repoRoot));
             await allocateStorageBirths({ store: this.store, shell: this.shell, plan, newNames: record.names, target, serviceDigest: storageProvisionDigest(record), operationId, deadline, assertCurrent: fence, publish: () => this.store.publishProfileStorageDurably(record, () => { assertCurrent(); if (Date.now() >= deadline)
                     throw reject(); }) });
             return structuredClone(record);

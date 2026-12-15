@@ -1,6 +1,10 @@
 # 技术栈检测规则
 
-> 被 SKILL.md Phase 2 引用。详细的后端/前端/Monorepo 检测信号和推断规则。
+## 启动依赖线索
+
+`cdscli scan --signals-only` 分开检查源码和 Compose。仓库根已有 `cds-compose.yml` 时以它为准，否则检查常用 Compose 文件。查找 .NET、Java/Kotlin、JavaScript/TypeScript、Python、Go 源文件与常用应用配置中的 Apollo、Nacos、Consul 和 Redis 标记。跳过隐藏目录、测试目录和常见构建产物。单文件读取上限 256 KiB，共 16 MiB、2048 个文件、1024 个目录。超限或读取失败时返回 `partial: true`。
+
+扫描按文本标记查找，注释、未执行的分支或不同子项目可能同时命中。确认消费关系要跟踪目标服务启动代码。若应用从配置中心读取 Redis，先核对配置提供者与命名空间，再决定是否适用下方环境变量示例。
 
 ## 后端检测
 

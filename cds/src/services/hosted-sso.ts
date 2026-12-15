@@ -110,6 +110,9 @@ export function isApplicationPath(value: unknown): value is string {
 
 export class HostedSso {
   private readonly browsers = new ExpiringTokens<BrowserAccounts>(10_000);
+  private readonly bindingChecks = new ExpiringTokens<{
+    id: string; projectId: string; origin: string; revision: string; session: string;
+  }>(5_000);
   private readonly updatingSites = new Set<string>();
   private readonly updatingProjects = new Set<string>();
   private nextBrowserCleanup = 0;
@@ -134,6 +137,17 @@ export class HostedSso {
       if (origin && isCommonSite(this.authority, origin)) origins.push(origin.origin);
     }
     return origins;
+  }
+
+  previewAccessTarget(host: string) {
+    const site = this.siteForHost(host);
+    if (!site || site.scope === 'project') return undefined;
+    const branch = this.state.getBranch(site.id);
+    const project = this.state.getProject(site.projectId);
+    if (!branch || branch.archive || branch.mirror || !project || project.mirror) return undefined;
+    return { id: 'hosted:' + host, projectId: site.projectId, projectName: project.aliasName || project.name,
+      branchId: site.id, branchName: branch.branch, pullRequest: branch.githubPrNumber ?? 0,
+      origin: site.origin.origin, path: '/', deniedUserIds: site.deniedUserIds };
   }
 
   siteForHost(host: string): Site | undefined {
@@ -233,12 +247,13 @@ export class HostedSso {
   async updateProjectPolicy(projectId: string, policy: HostedSsoProjectPolicy): Promise<void> {
     const project = this.state.getProject(projectId);
     if (!project || this.updatingProjects.has(projectId)) throw new Error('site_update_in_progress');
+    const previous = project.hostedSso;
     this.updatingProjects.add(projectId);
     try {
       this.state.updateProject(projectId, { hostedSso: policy });
       await this.state.flush();
     } catch (error) {
-      this.state.updateProject(projectId, { hostedSso: project.hostedSso });
+      this.state.updateProject(projectId, { hostedSso: previous });
       await this.state.flush();
       throw error;
     } finally {
@@ -284,11 +299,37 @@ export class HostedSso {
 
   async authorized(site: Site, token: string | null): Promise<Identity | null> {
     const identity = await this.auth.validateSession(token, { renew: false });
+    return this.authorizedIdentity(site, identity);
+  }
+
+  private authorizedIdentity(site: Site, identity: Identity | null): Identity | null {
     const live = this.site(site.id);
     if (!identity || live?.revision !== site.revision || live.deniedUserIds.includes(identity.user.id)) return null;
     const project = this.state.getProject(site.projectId);
     if (!supportsHumanProjectGrant(project) || !canHumanAccessProject({ cdsUser: identity.user, cdsSession: identity.session }, this.state, site.projectId)) return null;
     return identity;
+  }
+
+  // Only give a registered preview the next action. Never distinguish a
+  // system session from a signed-in account without a project grant.
+  async panelSession(site: Site, token: string | null, hasSystemSession: () => boolean, checkBinding = false) {
+    const identity = await this.auth.validateSession(token, { renew: false });
+    if (this.authorizedIdentity(site, identity)) {
+      if (!checkBinding || !token || site.scope === 'project') return { ready: true };
+      const ticket = this.bindingChecks.issue({ id: site.id, projectId: site.projectId,
+        origin: site.origin.origin, revision: site.revision, session: token }, 30_000);
+      return { ready: true, ticket };
+    }
+    return identity || hasSystemSession() ? { ready: false, switchAccount: true } : { ready: false };
+  }
+
+  // Not a login grant. No access or refresh token is created by this check.
+  async consumeBindingCheck(site: Site, ticket: unknown) {
+    const check = this.bindingChecks.read(ticket, true);
+    if (!check || site.scope === 'project' || site.id !== check.id || site.projectId !== check.projectId
+      || site.revision !== check.revision || site.origin.origin !== check.origin) return;
+    const identity = await this.authorized(site, check.session);
+    if (identity) return { sub: identity.user.id, projectId: site.projectId };
   }
 
   async browser(cookie: string | undefined): Promise<{ accounts: BrowserAccounts; newCookie?: string } | undefined> {
