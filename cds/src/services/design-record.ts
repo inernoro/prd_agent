@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { pendingMilestone, readingChecks, type RecordAction, type RecordFact, type RecordTopic, type RecordTrace } from '../shared/design-record.js';
+import { pendingMilestone, readingChecks, type RecordAction, type RecordFact, type RecordTopic, type RecordTrace, type RecordProgress } from '../shared/design-record.js';
 import { currentDesignRun, designAcceptanceTarget, designProgramEvidenceRequired, type DesignRule, type DesignAuthor, type DesignEntry, type DesignRun, type DesignVersion } from '../shared/design-workspace.js';
 import { designProgramStatus, designVisualKey, designVisualSlots } from '../shared/design-visual.js';
 import { designRuleApplicable } from '../shared/design-methods.js';
@@ -48,10 +48,32 @@ export function readTopics(index?: RecordIndex, topic?: string, summary = false)
   });
 }
 
-type TraceItem = RecordTrace['items'][number];
+type TraceItem = RecordTrace['items'][number] & { progress: RecordProgress };
+
+function progress(stage: RecordProgress['stage'], reason: string): RecordProgress {
+  return { stage, reason };
+}
+
+// Aggregate only the checks named by this fact. Unrelated failures still belong to the run result.
+function linkedProgress(items: TraceItem[]): RecordProgress {
+  if (items.length === 1) return items[0].progress;
+  const stages = items.map(item => item.progress.stage);
+  for (const stage of ['invalid', 'failed'] as const) {
+    const issue = items.find(item => item.progress.stage === stage);
+    if (issue) return progress(stage, issue.id + ' ' + issue.progress.reason);
+  }
+  const total = items.length;
+  const accepted = stages.filter(stage => stage === 'accepted').length;
+  const complete = accepted + stages.filter(stage => stage === 'implemented').length;
+  if (accepted === total) return progress('accepted', `关联的 ${total} 项均通过所有规定画面的检查和独立复验。`);
+  if (complete === total) return progress('implemented', `关联的 ${total} 项检查均通过，还有 ${total - accepted} 项待独立复验。`);
+  if (complete || stages.includes('partial')) return progress('partial', `关联的 ${total} 项中，${complete} 项已有完整的实现证据。`);
+  if (stages.every(stage => stage === 'excluded')) return progress('excluded', '关联的验收项本轮均不适用。');
+  return progress('requested', '本轮还没有与这些验收项对应的程序取证和通过的检查结果。');
+}
 
 // Index a run once, even if many replies refer to the same rule.
-function runEvidence(entry: DesignEntry, version: DesignVersion, run?: DesignRun) {
+function runEvidence(entry: DesignEntry, version: DesignVersion, run: DesignRun | undefined, participants: ReadonlySet<string>) {
   const cells = new Map(run?.cells.map(cell => [cell.itemId + '/' + cell.slot, cell]));
   const program = designProgramEvidenceRequired(version) || !!run?.programEvidence;
   const proof = run && program ? designProgramStatus(version, run) : undefined;
@@ -60,17 +82,25 @@ function runEvidence(entry: DesignEntry, version: DesignVersion, run?: DesignRun
     const prior = items.get(rule.id);
     if (prior) return prior;
     const applicable = designRuleApplicable(version, rule, entry, run);
+    let checked = 0, reviewed = 0;
+    let mismatch = false, failed = false, observed = false;
     const slots = rule.slots.map(slot => {
       if (!applicable) return { slot, status: '本轮不适用' };
-      if (!run) return { slot, status: '待验收' };
+      if (!run) return { slot, status: '未提供实现证据' };
       const cell = cells.get(rule.id + '/' + slot);
       const row = { slot, ...(cell?.actual && { actual: cell.actual }) };
-      if (!cell || cell.status === 'missing') return { ...row, status: '缺证' };
+      if (!cell) return { ...row, status: '缺证' };
+      if (cell.status === 'failed') failed = true;
+      if (cell.imageId || cell.measured || cell.status === 'passed') observed = true;
+      if (cell.status === 'missing') return { ...row, status: '缺证' };
       const screenId = rule.screenId ?? designAcceptanceTarget(version, rule, slot)?.id;
       const image = program && screenId ? verifiedDesignProgramRow(version, run, screenId, slot) : undefined;
       if (proof?.invalid) return { ...row, status: '图证无效' };
       if (program && (!image || image.source.dataset !== (version.demoData?.sha256 ?? image.source.fixtureDigest)
-        || cell.imageId && cell.imageId !== image.image)) return { ...row, status: '缺证' };
+        || cell.imageId && cell.imageId !== image.image)) {
+        if (image) mismatch = true;
+        return { ...row, status: '缺证' };
+      }
       const imageId = image?.image ?? cell.imageId;
       const evidence = { ...row, ...(imageId && { imageId }) };
       if (cell.status === 'failed') return { ...evidence, status: '未通过' };
@@ -78,14 +108,34 @@ function runEvidence(entry: DesignEntry, version: DesignVersion, run?: DesignRun
       if (cell.status !== 'passed') return { ...evidence, status: '待判定' };
       if (image) {
         const { review, by, digest, fixtureDigest } = image.source;
-        if (!review?.matched || by === review.by || review.by === run.openedBy ||
-          review.digest !== digest || review.fixtureDigest !== fixtureDigest) return { ...evidence, status: '待复验' };
+        // A legacy verdict or an image shared by several rules cannot prove this specific check.
+        const sameEvidence = review?.digest === digest && review.fixtureDigest === fixtureDigest;
+        if ((review && !sameEvidence) || (cell.commit && cell.commit !== run.commit)
+          || (cell.dataset && cell.dataset !== image.source.dataset)) mismatch = true;
+        if (cell.capturedBy === 'cds' && cell.commit === run.commit && run.commit && cell.dataset === image.source.dataset
+          && cell.imageId === image.image && digest && fixtureDigest && by) {
+          checked++;
+          if (run.openedBy && review?.matched && sameEvidence && review.by && !participants.has(review.by)) reviewed++;
+        }
+        if (!review?.matched || by === review.by || review.by === run.openedBy || !sameEvidence) return { ...evidence, status: '待复验' };
       }
       return { ...evidence, status: '通过' };
     });
-    const result = ['图证无效', '未通过', '缺证', '待验收', '待判定', '待复验', '本轮不适用']
+    const result = !run && applicable && slots.length ? '待验收' : ['图证无效', '未通过', '缺证', '待判定', '待复验', '本轮不适用']
       .find(status => slots.some(row => row.status === status)) ?? (slots.length ? '通过' : '缺证');
-    const value = { id: rule.id, rule: rule.rule, slots, result };
+    const total = slots.length;
+    function itemProgress(): RecordProgress {
+      if (!applicable) return progress('excluded', '本轮不适用这项检查。');
+      if (!run) return progress('requested', '尚未开始本轮验收，未提供实现证据。');
+      if (proof?.invalid || mismatch) return progress('invalid', '本轮提交、数据、截图或复验结果不一致，请重新取证。');
+      if (failed) return progress('failed', '本轮有画面未通过检查，请修复后重验。');
+      if (!checked && observed) return progress('partial', '已有截图或实测记录，仍需核对本轮程序图证和该项检查结果。');
+      if (!checked) return progress('requested', '本轮还没有这项要求的实现证据。');
+      if (checked < total) return progress('partial', `仅 ${checked}/${total} 个规定画面有本轮程序取证和通过的检查结果。`);
+      if (reviewed < total) return progress('implemented', `${total} 个规定画面均已取证并通过检查，还有 ${total - reviewed} 个待独立复验。`);
+      return progress('accepted', `${total} 个规定画面均已通过检查，独立复验结果一致。`);
+    }
+    const value = { id: rule.id, rule: rule.rule, slots, result, progress: itemProgress() };
     items.set(rule.id, value);
     return value;
   }
@@ -132,12 +182,16 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
   const retired = new Map<string, RecordFact>();
   const milestones = Array.from(context);
   const pending = current && pendingMilestone(milestones, current);
+  const participants = new Set<string>();
+  if (current?.openedBy) participants.add(current.openedBy);
+  for (const row of Object.values(current?.programEvidence ?? {})) if (row) participants.add(row.by);
   for (const row of milestones) {
     const change = row.start.change;
     if (change?.type && change.type !== '调整') {
       const prior = retired.get(change.from);
       if (!prior || Date.parse(prior.at) <= Date.parse(row.start.at)) retired.set(change.from, row.start);
     }
+    if (row.proof && row.proof.round === current?.id) participants.add(row.proof.author.id);
     if (row.proof) handoffs.set(row.start.milestone + '/' + row.proof.round, row);
   }
   const cache = new Map<DesignRun | DesignVersion, ReturnType<typeof runEvidence>>();
@@ -152,7 +206,7 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
     const key = run ?? source.version;
     let evidence = cache.get(key);
     if (!evidence) {
-      evidence = runEvidence(entry, source.version, run);
+      evidence = runEvidence(entry, source.version, run, participants);
       cache.set(key, evidence);
     }
     const items: TraceItem[] = [];
@@ -165,14 +219,20 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
       : entry.upgrade?.id !== fact.round || entry.upgrade.targetVersion !== fact.version || entry.upgrade.status !== 'active';
     // 撤销的是原提议，后来挂在同一话题的独立反馈仍按自己的验收项跟进。
     if (revision) {
-      return { ...fact, trace: { retired: true, owner: '无', result: '原提议已' + revision.change!.type,
+      const excluded = progress('excluded', '原提议已' + revision.change!.type + '，不计入当前进度。');
+      return { ...fact, trace: { retired: true, progress: excluded, owner: '无', result: '原提议已' + revision.change!.type,
         next: '旧方案无需再验。' + revision.lead + (revision.milestone === fact.milestone || revision.version !== fact.version ? ''
           : '。原目标「' + (source.version.goals?.find(goal => goal.id === fact.goal)?.goal || fact.goal) + '」仍按本版要求独立验收。'),
-        items: historical ? items : items.map(({ id, rule }) => ({ id, rule, result: '仅作历史关联', slots: [] })),
+        items: items.map(item => historical ? { ...item, progress: excluded }
+          : { id: item.id, rule: item.rule, result: '仅作历史关联', slots: [], progress: excluded }),
         ...(historical && run && { historical, runId: run.id, commit: run.commit }) } };
     }
     const handoff = run && handoffs.get(fact.milestone + '/' + run.id);
-    return { ...fact, trace: { items, ...traceProgress(items, handoff ?? topic, run, evidence.proof, historical, pending),
+    const review = (handoff ?? topic).review;
+    const override = historical ? progress('excluded', '仅保留原轮证据，不计入当前进度。')
+      : review && review.round === run?.id && !review.matched ? progress('invalid', '本轮独立复验不一致，请重新取证。') : undefined;
+    return { ...fact, trace: { items: override ? items.map(item => ({ ...item, progress: override })) : items,
+      progress: override ?? linkedProgress(items), ...traceProgress(items, handoff ?? topic, run, evidence.proof, historical, pending),
       ...(run && { runId: run.id, commit: run.commit }), ...(historical && { historical }) } };
   }
   return topics.map(topic => {

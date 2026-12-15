@@ -66,6 +66,29 @@ export function roundFacts(version: DesignVersion, run?: DesignRun) {
   return { ...proof, failed, missing, passed, result };
 }
 
+export const slotNames: Record<string, string> = {
+  'phone-light': '手机浅色', 'phone-dark': '手机深色', 'desktop-light': '桌面浅色', 'desktop-dark': '桌面深色',
+};
+
+// 以 CDS 返回的单项判定为准。同一验收项被多条讨论引用时只列一次。
+export function missingChecks(entry: DesignEntry, run?: DesignRun) {
+  const gaps = new Map<string, string>();
+  if (!run) return [];
+  for (const topic of entry.recordTopics ?? []) {
+    for (const fact of topic.facts ?? [topic.start, topic.latest]) {
+      const trace = fact.trace;
+      if (!trace || trace.retired || trace.historical || trace.runId !== run.id ||
+        trace.commit !== run.commit || fact.version !== run.version) continue;
+      for (const item of trace.items) {
+        if (gaps.has(item.id) || !item.progress || !['requested', 'partial'].includes(item.progress.stage)) continue;
+        const slots = item.slots.filter(row => row.status === '缺证').map(row => slotNames[row.slot] ?? row.slot);
+        if (slots.length) gaps.set(item.id, item.id + ' 缺少' + slots.join('、') + '的检查证据');
+      }
+    }
+  }
+  return Array.from(gaps.values());
+}
+
 export function nextStep(entry: DesignEntry, version: DesignVersion, run?: DesignRun) {
   const active = currentDesignRun(entry);
   const { failed, invalid, captured, total, reviewed } = roundFacts(version, run);
@@ -88,15 +111,28 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
   if (invalid || run.verdict === 'failed') return plan('上轮未通过，待重新验收',
     failed ? '同条件重拍与原图证不一致，无法据此判定实现有偏差。请核对设计图重拍和真实页面实拍各自的结果。' : invalid ? '图证来源、构建或数据集不一致。' : '本轮存在未通过的验收项。',
     role, start, '设计', review);
+  const gaps = missingChecks(entry, run);
+  if (gaps.length && run.verdict === 'needs_evidence') {
+    const first = gaps[0] + (gaps.length > 1 ? '，另有 ' + (gaps.length - 1) + ' 项缺证' : '') + '。';
+    return plan('整轮待补证', first + '本轮未签收。', '实现', '补齐缺证项的检查记录',
+      '设计', reviewed === total && total > 0 ? '核对补交结果，汇总复验结论' : '核对补交结果并完成独立复验');
+  }
   if (pending) {
     // 交接按锁定目标推进。即便原提议已替换，标题也只指向仍需交接的目标。
     const goal = version.goals?.find(row => row.id === pending.start.goal);
     const reason = '待交接目标 · ' + (goal?.goal || pending.start.goal);
-    if (pending.proof?.round !== run.id) return plan('待实现交图', reason, '实现', '核对本轮全部图证，提交截图编号', '设计', review);
+    // 已经取证的画面不必重拍。交图与汇总复验结论是另外两次交接。
+    const remaining = total - reviewed;
+    const follow = total === 0 ? '按目标逐项核对' : remaining ? '独立复验剩余 ' + remaining + ' 组画面' : '提交已有的独立复验结论';
+    if (pending.proof?.round !== run.id) {
+      if (total && captured === total) return plan(remaining ? '已取证，待提交编号' : '已复验，待提交编号',
+        '本轮 ' + total + ' 组画面已取证，尚未提交截图编号。' + reason, '实现', '提交本轮截图编号', '设计', follow);
+      return plan('待补齐整轮图证', reason, '实现', '核对本轮全部图证，提交截图编号', '设计', follow);
+    }
     const misses = pending.assessment?.misses;
-    return plan(recordStage(pending, run), misses?.length ? '首次读者未能说明' + misses.join('、') : reason,
+    return plan(!pending.review && total && !remaining ? '待提交复验结论' : recordStage(pending, run), misses?.length ? '首次读者未能说明' + misses.join('、') : reason,
       !pending.review || misses?.length ? '设计' : pending.reading ? '审查' : '首次读者',
-      !pending.review ? review : misses?.length ? '修订后另开一轮' : pending.reading ? '核对原话和路径' : '复述进度并找回依据',
+      !pending.review ? follow : misses?.length ? '修订后另开一轮' : pending.reading ? '核对原话和路径' : '复述进度并找回依据',
       misses?.length ? '新读者' : '负责人', misses?.length ? '重新验证接手' : '核对各项结论后签收');
   }
   if (run.signed) return plan('原轮已签收，部署已变化', '原签收只代表当时的构建。', role, start, '设计', review);

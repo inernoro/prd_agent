@@ -1480,7 +1480,7 @@ describe('已发布的演示、评论和交付布局', () => {
       const continuity = await rows.first().locator('.rt-continuity').innerText();
       expect(continuity).toContain('方案不变');
       expect(continuity).toContain(replacement.lead);
-      const status = '验收项 A-02 · 实现跟进 · 待验收';
+      const status = '验收项 A-02 · 实现跟进';
       expect(await rows.first().locator('.rt-trace-link').innerText()).toContain(status);
       expect(await now.locator('h1').innerText()).toBe('实施中，尚未验收');
       expect(await now.innerText()).toContain('还需核对部署，才能开始验收');
@@ -1489,6 +1489,9 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await followup.innerText()).toContain('回复原提议 · 方案不变');
       expect(await followup.innerText()).toContain(title);
       expect(await followup.innerText()).toContain(status);
+      expect(await followup.locator('[data-stage="requested"]').innerText()).toBe('仅提出验收要求');
+      expect(await followup.innerText()).not.toContain('待验收');
+      expect(await followup.locator('.rt-why').innerText()).toContain('证据');
       expect(await now.innerText()).not.toContain(body);
       await followup.click();
       const original = page.getByRole('dialog', { name: '记录原文' });
@@ -1534,7 +1537,7 @@ describe('已发布的演示、评论和交付布局', () => {
       const detail = page.locator('dialog .rt-trace-detail');
       await detail.waitFor();
       const trace = await detail.innerText();
-      for (const text of ['实现跟进', '核对部署并开始验收', 'A-02', '返回时仍选中原项目', '桌面浅色 · 待验收', '手机浅色 · 待验收']) {
+      for (const text of ['实现跟进', '核对部署并开始验收', 'A-02', '返回时仍选中原项目', '桌面浅色 · 未提供实现证据', '手机浅色 · 未提供实现证据']) {
         expect(trace).toContain(text);
       }
       expect(trace).not.toContain('A-01');
@@ -2035,6 +2038,61 @@ describe('设计的导航与状态', () => {
     expect(followup).not.toContain('rt-trace');
     expect(html).toContain('查看 12/03 08:00 原提议');
     expect(html).toContain('12/03 08:00</time> 原提议的 1 条后续');
+  });
+
+  it('同一验收项的两端通过不能掩盖其他要求缺证，重复引用只列一次', async () => {
+    const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
+    const { attachRecordTraces } = await import('../../src/services/design-record.js');
+    const { missingChecks, nextStep } = await import('../../web/src/pages/design-workspace/record-model');
+    const entry = navigationExample();
+    entry.frozen = 1;
+    const run: DesignRun = { id: 'run', version: 1, target: 'installed', upgradeId: entry.upgrade!.id, commit: 'd'.repeat(40), createdAt: at,
+      previewUrl: 'https://test.invalid', issues: {}, verdict: 'needs_evidence', openedBy: 'opener',
+      cells: (['desktop-light', 'phone-light'] as const).map(slot => ({ slot, status: 'passed', actual: '通过', itemId: 'A-02', imageId: slot })) };
+    entry.runs = [run];
+    entry.recordTopics = attachRecordTraces(entry, entry.recordTopics!);
+    const gaps = missingChecks(entry, run);
+    expect(gaps).toEqual(['A-01 缺少桌面浅色、手机浅色的检查证据']);
+    expect(nextStep(entry, entry.versions[0], run).reason).toContain(gaps[0]);
+    expect(missingChecks(entry, { ...run, id: 'another' })).toEqual([]);
+  });
+
+  it.each([false, true])('整轮已取证后，区分尚未交编号和复验结论（复验 %s）', async reviewed => {
+    const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
+    const { nextStep } = await import('../../web/src/pages/design-workspace/record-model');
+    const entry = navigationExample();
+    const version = entry.versions[0];
+    version.screens = [{ id: 'home', viewport: 'desktop', themes: ['light'], route: '/', name: '首页', impl: '/' }];
+    entry.frozen = version.version;
+    const commit = 'd'.repeat(40);
+    const digests = { digest: 'screen', fixtureDigest: 'dataset' };
+    const run: DesignRun = { id: 'run', version: 1, target: 'installed', upgradeId: entry.upgrade!.id, commit, createdAt: at,
+      previewUrl: 'https://test.invalid', issues: {}, cells: [], verdict: 'needs_evidence', openedBy: 'opener',
+      visual: { 'home/desktop-light': { imageId: 'img', referenceImageId: 'ref', checks: {}, by: 'builder', at, capturedBy: 'cds', commit, dataset: 'dataset' } },
+      programEvidence: { 'home/desktop-light': { ...digests, commit, at, by: 'builder', capturedBy: 'cds', dataset: 'dataset',
+        ...(reviewed && { review: { ...digests, at, by: 'reviewer', matched: true } }) } } };
+    entry.runs = [run];
+    expect(nextStep(entry, version, run)).toMatchObject({
+      headline: reviewed ? '已复验，待提交编号' : '已取证，待提交编号', action: '提交本轮截图编号',
+      after: reviewed ? '提交已有的独立复验结论' : '独立复验剩余 1 组画面',
+    });
+  });
+
+  it.each([['implemented', '已实现，待验收'], ['accepted', '已验收'], ['partial', '证据不全'],
+    ['failed', '验收未通过'], ['invalid', '证据无效']] as const)('首屏单项进度 %s 不被整轮待交图或发言角色覆盖', async (stage, label) => {
+    const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
+    const draft = { ...navigationExample(), projectId };
+    const reply = draft.recordTopics![0].latest;
+    const progress = { stage, reason: '本轮两端检查依据' };
+    reply.trace = { ...reply.trace!, progress, result: '待交图', items: reply.trace!.items.map(item => ({ ...item, progress })) };
+    const html = design(`&design=${draft.id}&version=1&tab=log`, { ...workspace, designs: [draft] });
+    const now = html.split('data-node="-1"')[1].split('</article>')[0];
+    const followup = now.split('rt-followup')[1].split('</button>')[0];
+    expect(followup).toContain('data-stage="' + stage + '"');
+    expect(text(followup)).toContain(label);
+    expect(text(followup)).toContain('本轮两端检查依据');
+    expect(text(followup)).toContain('验收项 A-02');
+    expect(text(followup)).not.toContain('待交图');
   });
 
   it.each([1, 2])('V%i 调整选定方案时仍可从 V1 对照旧提议和后补反馈', async version => {

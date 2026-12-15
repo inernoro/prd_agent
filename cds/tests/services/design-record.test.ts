@@ -72,6 +72,7 @@ describe('设计记录的身份、因果与验收', () => {
     await post(impl, '回复', 'reply', { itemIds: ['B'] });
     const [topic] = await read('first');
     expect(topic.start.trace).toMatchObject({ result: '原提议已' + type, owner: '无', retired: true, items: [{ id: 'A', slots: [] }] });
+    expect(topic.start.trace).toMatchObject({ progress: { stage: 'excluded' }, items: [{ progress: { stage: 'excluded' } }] });
     expect(topic.latest.trace?.items[0].id).toBe('B');
     expect(topic.latest.trace?.retired).toBeUndefined();
     expect((await read('second'))[0].start.trace?.retired).toBeUndefined();
@@ -88,6 +89,62 @@ describe('设计记录的身份、因果与验收', () => {
     expect(topic.facts![1]).toEqual(topic.latest);
     expect((await store.read(project, 0)).at(-1)!.design!.record).not.toHaveProperty('trace');
   });
+  it('按本轮每个端的程序取证、检查和独立复验计算进度，开轮、声明和截图均不足以证明实现', async () => {
+    const { post, read, run, save, review, store } = setup();
+    await post(design, '提议', 'plan', { itemIds: ['A', 'B'] });
+    await post(impl, '回复', 'claim', { itemIds: ['A'], lead: '已全部实现、验收通过' });
+    const trace = async () => (await read())[0].latest.trace!;
+    expect((await trace()).progress?.stage).toBe('requested');
+    run.cells = version.acceptance[0].slots.map(slot => ({
+      itemId: 'A', slot, status: 'unverified', actual: '仅截图', imageId: slot.split('-')[0],
+      capturedBy: 'cds', commit: run.commit, dataset: version.demoData!.sha256,
+    }));
+    save({ run });
+    expect((await trace()).progress?.stage).toBe('partial');
+    run.cells[0].status = 'passed';
+    save({ run });
+    expect((await trace()).progress).toMatchObject({ stage: 'partial', reason: expect.stringContaining('1/2') });
+    run.cells[1].status = 'passed';
+    save({ run });
+    expect((await trace()).progress?.stage).toBe('implemented');
+    for (const actor of [impl.id, run.openedBy!]) {
+      review(true, 2, actor);
+      expect((await trace()).progress?.stage).toBe('implemented');
+    }
+    review();
+    const [topic] = await read('first');
+    expect(topic.latest.trace).toMatchObject({ progress: { stage: 'accepted' }, result: '待交图' });
+    expect(topic.start.trace).toMatchObject({ progress: { stage: 'partial' },
+      items: [{ progress: { stage: 'accepted' } }, { progress: { stage: 'requested' } }] });
+    expect((await store.read(project, 0)).find(row => row.design?.record)?.design?.record).not.toHaveProperty('progress');
+    save({ run: { ...run, id: 'new', cells: [], programEvidence: {} } });
+    const [newRound] = await read();
+    expect(newRound.start.trace).toMatchObject({ runId: 'new', progress: { stage: 'requested' } });
+    expect(newRound.latest.trace).toMatchObject({ historical: true, progress: { stage: 'excluded' },
+      items: [{ progress: { stage: 'excluded' } }] });
+  });
+  it('关联项已记录失败，缺图仍是失败，整轮和验收项的原判定保留', async () => {
+    const { post, run, save, read } = setup();
+    await post(design, '提议', 'plan', { itemIds: ['A'] });
+    run.cells = [{ itemId: 'A', slot: 'phone-light', status: 'failed', actual: '手机端返回错误',
+      capturedBy: 'cds', commit: run.commit, dataset: version.demoData!.sha256 }];
+    save({ run: { ...run, programEvidence: {}, verdict: 'failed' } });
+    expect((await read())[0].start.trace).toMatchObject({ progress: { stage: 'failed' }, result: '本轮未通过',
+      items: [{ result: '缺证', progress: { stage: 'failed' } }] });
+  });
+  it('旧协议仅有手填结果和图号不能证明实现，本轮未启用的检查不计入进度', async () => {
+    const initial = { ...version, demoData: undefined };
+    const { post, run, save, read } = setup(initial);
+    await post(design, '提议', 'plan', { itemIds: ['A'] });
+    run.cells = version.acceptance[0].slots.map(slot => ({
+      itemId: 'A', slot, status: 'passed', imageId: slot.split('-')[0], actual: '通过',
+    }));
+    save({ run: { ...run, programEvidence: undefined, verdict: 'passed' } });
+    expect((await read())[0].start.trace).toMatchObject({ progress: { stage: 'partial' }, items: [{ result: '通过' }] });
+    const disabled = setup({ ...initial, acceptanceMode: 'objective' });
+    await disabled.post(design, '提议', 'disabled', { itemIds: ['A'] });
+    expect((await disabled.read())[0].start.trace?.progress?.stage).toBe('excluded');
+  });
   it('复验通过只证明对应验收项，整轮结果另算，详情与记录摘要一致', async () => {
     const { post, run, review, read, service, save, changeDeployment } = setup();
     await post(design, '提议', 'one', { itemIds: ['A', 'B'] });
@@ -99,22 +156,23 @@ describe('设计记录的身份、因果与验收', () => {
     })));
     run.verdict = 'failed';
     review(true, 1);
-    expect((await read())[0].start.trace?.items[0].result).toBe('待复验');
+    expect((await read())[0].start.trace?.items[0]).toMatchObject({ result: '待复验', progress: { stage: 'implemented' } });
     review();
     const [summary] = await read();
     expect(summary.start.trace).toMatchObject({ owner: '实现', result: '本轮未通过', runId: 'run', commit: run.commit,
-      items: [{ id: 'A', result: '通过' }, { id: 'B', result: '未通过' }] });
+      progress: { stage: 'failed' }, items: [{ id: 'A', result: '通过', progress: { stage: 'accepted' } },
+        { id: 'B', result: '未通过', progress: { stage: 'failed' } }] });
     expect(summary.start.trace?.items[0].slots[1]).toMatchObject({ status: '通过', actual: '实测结果', imageId: 'phone' });
     const [topic] = await read('first');
     expect(topic.facts![0]).toEqual(summary.start);
-    expect(topic.facts![1].trace?.result).toBe('本轮未通过');
+    expect(topic.facts![1].trace).toMatchObject({ result: '本轮未通过', progress: { stage: 'accepted' } });
     save({ version: { ...version, version: 2 } });
     const detail = await service.workspace(project, reader, { designId: id, version: 2, contentOnly: true });
     expect(detail.designs[0].recordTopics![0].start).toEqual(summary.start);
     run.cells.forEach(cell => { cell.status = 'passed'; });
     run.verdict = 'passed';
     save({ run });
-    expect((await read())[0].start.trace).toMatchObject({ owner: '设计', result: '待独立复验' });
+    expect((await read())[0].start.trace).toMatchObject({ owner: '设计', result: '待独立复验', progress: { stage: 'accepted' } });
     save({ run: { ...run, signed: { by: reader.id, at, verdict: 'passed' } } });
     expect((await read())[0].start.trace).toMatchObject({ owner: '无', result: '已签收' });
     changeDeployment();
@@ -128,7 +186,14 @@ describe('设计记录的身份、因果与验收', () => {
       dataset: version.demoData!.sha256, commit: run.commit, capturedBy: 'cds' }];
     review();
     expect((await read())[0].latest.trace?.items[0].slots.map(cell => cell.status)).toEqual(['缺证', '缺证']);
+    expect((await read())[0].latest.trace?.progress?.stage).toBe('invalid');
+    run.cells[0].imageId = 'desktop';
+    run.cells[0].commit = 'other';
+    save({ run });
+    expect((await read())[0].latest.trace?.progress?.stage).toBe('invalid');
+    run.cells[0].commit = run.commit;
     review(false);
+    expect((await read())[0].latest.trace?.progress?.stage).toBe('invalid');
     expect((await read())[0].latest.trace).toMatchObject({ result: '图证无效', items: [{ result: '图证无效' }] });
     save({ run: { ...run, id: 'new', cells: [], programEvidence: {} } });
     save({ run: { ...run, id: 'other', upgradeId: 'old' } });
@@ -136,7 +201,7 @@ describe('设计记录的身份、因果与验收', () => {
     expect(row.start.trace).toMatchObject({ runId: 'new', result: '待补证' });
     expect(row.latest.trace).toMatchObject({ runId: 'run', historical: true, owner: '无' });
   });
-  it.each([{ trace: {} }, { itemIds: [] }, { itemIds: ['A', 'A'] }, { itemIds: ['X'] }, { itemIds: 'A' },
+  it.each([{ trace: {} }, { progress: { stage: 'accepted', reason: '自报通过' } }, { stage: 'accepted' }, { itemIds: [] }, { itemIds: ['A', 'A'] }, { itemIds: ['X'] }, { itemIds: 'A' },
     { owner: '设计' }, { result: '通过' }, { role: '设计' }, { status: '通过' }, { signed: true }, { kind: '签收' }, { version: 2 }, { goal: 'X' },
     { milestone: 'A' }, { round: 'old' }, { parents: ['missing'] }, { parents: ['first'] }, { lead: '' },
     { source: { thread: 'missing', at } }, { change: { from: 'missing', reason: '改动' } }])('拒绝无效提议 %j', async patch => {
@@ -459,8 +524,9 @@ it('公开预览仅演示导航决策，保留迟到原话和整组判据，不�
     expect(root.latest.at > change.start.at).toBe(true);
     expect(root.start.milestone).toBe(milestones(draft.versions[0])[0].milestone);
     expect(draft.runs).toEqual([]);
-    expect(root.latest.trace).toMatchObject({ owner: '实现', result: '待验收', items: [{ id: 'A-02', result: '待验收',
-      slots: [{ slot: 'desktop-light', status: '待验收' }, { slot: 'phone-light', status: '待验收' }] }] });
+    expect(root.latest.trace).toMatchObject({ owner: '实现', result: '待验收', progress: { stage: 'requested' },
+      items: [{ id: 'A-02', result: '待验收', progress: { stage: 'requested' },
+        slots: [{ slot: 'desktop-light', status: '未提供实现证据' }, { slot: 'phone-light', status: '未提供实现证据' }] }] });
     expect(root.latest.trace).not.toHaveProperty('runId');
   } finally {
     server.closeAllConnections();
