@@ -69,13 +69,14 @@ function TraceDetail({ link, entry, open }: {
     (!trace.commit || trace.commit === row.commit));
   const version = entry.versions.find(row => row.version === fact.version);
   const overall = progress && run && version ? nextStep(entry, version, run) : undefined;
+  const owner = overall?.first ?? trace.owner;
   const shots = Object.entries(run?.visual ?? {});
   return <section className="rt-trace-detail">
     {progress && <ProgressDetail progress={progress} />}
     <div className="rt-flow"><b>{trace.historical && '历史记录 · '}V{fact.version} {trace.retired ? '计划变更' : progress ? '整轮进度' : '验收结果'}　{overall?.headline ?? (progress && !trace.runId ? '尚未开始验收' : trace.result)}</b>
-      {trace.owner !== '无' && <span>{trace.owner}跟进</span>}</div>
+      {owner !== '无' && <span>{owner}跟进</span>}</div>
     {overall && <p>{overall.reason}</p>}
-    {trace.next && <p>{trace.retired ? '变更说明' : '下一步'}　{trace.next}</p>}
+    {trace.next && <p>{trace.retired ? '变更说明' : '下一步'}　{overall?.action ?? trace.next}</p>}
     {!trace.items.length && <p>原提议未关联验收项。</p>}
     {trace.items.map(item => <div className="rt-item" key={item.id}>
       <b>{item.id} · {progress && item.progress ? progressNames[item.progress.stage] : item.result}</b>　{item.rule}
@@ -366,7 +367,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
       </article><button className="rt-line" data-future onClick={() => go(active === -2 ? -1 : -2)}>
         {active === -2 ? <><ChevronDown />回到现在</> : <><ArrowUp /><span className="rt-desktop">向上看计划</span><span className="rt-mobile">下拉看计划</span></>}</button></div></div>
       <div className="rt-wrap"><article data-node="-1"><i className="rt-now" /><time>现在</time>
-        <div className="rt-links"><strong><Target />V{version.version} · 整体进度</strong>
+        <div className="rt-links"><strong><Target />V{version.version} · 整体进度{recent && !recent.signed && ' · 未签收'}</strong>
           {(recent || onAccept) && <button data-basis onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />CDS 判定依据<ChevronRight /></button>}</div>
         <h1>{plan.headline}</h1>
         {expanded && all.length ? <button className="rt-next-link" data-next onClick={() => go(-2)}>
@@ -392,7 +393,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           {decision && (followup || !recent || counts.failed > 0) && <p>计划调整原因　{decision.reason}</p>}
           {!followup && summary && <p><b>{version.note?.trim() ? '本版改动' : '改动原因'}　</b>{summary}</p>}
           {recent && <div className="rt-counts">整轮复验<span>{counts.reviewed} 组一致</span>{counts.failed > 0 && <strong>{counts.failed} 组重拍不符</strong>}
-            <span>{counts.missing} 组无结论</span></div>}
+            {counts.missing > 0 && <span>{counts.missing} 组待复验</span>}</div>}
           {latest && latest !== replacement && latest !== tracked && <button className="rt-report" onClick={() => show(latest)}><Role who={latest.who} />{brief(latest.text)}<small>{date(latest.at)}</small><ChevronRight /></button>}
           <button className="rt-next" data-next onClick={() => go(-2)}><b>查看<span>下一步</span></b>
             <span><Role who={plan.first} /><small>{plan.action}</small></span><ArrowRight />
@@ -489,7 +490,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
         {run && <><p>{run.id} · 构建 {run.commit}</p><h3>逐项判定与独立复验</h3>
           <p>本轮已记录 {new Set(run.cells.map(cell => cell.itemId)).size} 个验收项的 {run.cells.length} 条分端检查，其中 {basis.passed} 条通过。</p>
           {missingChecks(entry, run).map(gap => <p key={gap}>{gap}。</p>)}
-          <p>独立复验 {basis.reviewed} 组一致，{basis.failed} 组重拍不符，{basis.missing} 组无结论。</p>
+          <p>独立复验 {basis.reviewed} 组一致，{basis.failed} 组重拍不符，{basis.missing} 组待复验。</p>
           <p>验收按检查项判定，独立复验按画面分组核对同条件的截图。图证一致不代表对应的检查项已通过。首次接手与签收分别记录。</p>
           {entry.recordTopics?.filter(row => row.proof?.round === run.id).map(row => <p key={row.start.id}>{row.start.milestone} ·
             {row.assessment ? row.assessment.misses?.length ? '接手未达标' : '接手达标' : '待核对初读'}</p>)}

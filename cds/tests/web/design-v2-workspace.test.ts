@@ -2052,7 +2052,7 @@ describe('设计的导航与状态', () => {
     entry.runs = [run];
     entry.recordTopics = attachRecordTraces(entry, entry.recordTopics!);
     const gaps = missingChecks(entry, run);
-    expect(gaps).toEqual(['A-01 缺少桌面浅色、手机浅色的检查证据']);
+    expect(gaps).toEqual(['A-01「两个入口都标明工作区名称，等待时保留项目名」缺少桌面浅色、手机浅色的检查证据']);
     expect(nextStep(entry, entry.versions[0], run).reason).toContain(gaps[0]);
     expect(missingChecks(entry, { ...run, id: 'another' })).toEqual([]);
   });

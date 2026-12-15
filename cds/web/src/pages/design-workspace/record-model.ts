@@ -82,7 +82,11 @@ export function missingChecks(entry: DesignEntry, run?: DesignRun) {
       for (const item of trace.items) {
         if (gaps.has(item.id) || !item.progress || !['requested', 'partial'].includes(item.progress.stage)) continue;
         const slots = item.slots.filter(row => row.status === '缺证').map(row => slotNames[row.slot] ?? row.slot);
-        if (slots.length) gaps.set(item.id, item.id + ' 缺少' + slots.join('、') + '的检查证据');
+        if (slots.length) {
+          const rule = item.rule.trim().replace(/[。！？]$/, '');
+          const title = rule.length > 33 ? rule.slice(0, 32) + '…' : rule;
+          gaps.set(item.id, item.id + '「' + title + '」缺少' + slots.join('、') + '的检查证据');
+        }
       }
     }
   }
@@ -114,7 +118,7 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
   const gaps = missingChecks(entry, run);
   if (gaps.length && run.verdict === 'needs_evidence') {
     const first = gaps[0] + (gaps.length > 1 ? '，另有 ' + (gaps.length - 1) + ' 项缺证' : '') + '。';
-    return plan('整轮待补证', first + '本轮未签收。', '实现', '补齐缺证项的检查记录',
+    return plan('整轮待补证', first, '实现', '补齐缺证项的检查记录',
       '设计', reviewed === total && total > 0 ? '核对补交结果，汇总复验结论' : '核对补交结果并完成独立复验');
   }
   if (pending) {
