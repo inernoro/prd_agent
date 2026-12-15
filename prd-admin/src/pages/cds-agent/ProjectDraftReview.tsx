@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
+import { ProjectStudio } from './ProjectStudio';
 import { Button } from '@/components/design/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { reviewProjectDraft, type ProjectDraft, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
 
-export function ProjectDraftReview({ session }: { session: InfraAgentSessionView }) {
+export function ProjectDraftReview({ session, onInsert }: { session: InfraAgentSessionView; onInsert?: (text: string) => void }) {
   const [draft, setDraft] = useState<ProjectDraft | null>(null);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
@@ -47,17 +48,21 @@ export function ProjectDraftReview({ session }: { session: InfraAgentSessionView
     }
   }
 
-  if (!ready) return null;
+  const studio = onInsert && session.status === 'idle' && !session.activeTurnStartedAt
+    ? <ProjectStudio session={session} draft={ready && !error ? draft : null} onInsert={onInsert} /> : null;
+  if (!ready) return studio;
   const reload = <Button size="sm" disabled={posting} onClick={() => setRefresh(n => n + 1)}>刷新草稿</Button>;
   if (draft?.commit && !error) return <>
+    {studio}
     <span className="text-xs text-token-secondary">已提交 {draft.commit.slice(0, 8)} · CDS 自动部署</span>
     {draft.warning && <span role="alert" className="text-xs">{draft.warning}</span>}
     {draft.previewUrl && <a className="text-sm underline" target="_blank" rel="noopener noreferrer" href={draft.previewUrl}>打开在线预览</a>}
     {draft.warning && reload}
   </>;
-  if (!draft?.files.length) return error ? <div className="text-xs" role="alert">{error} {reload}</div> : null;
+  if (!draft?.files.length) return <>{studio}{error && <div className="text-xs" role="alert">{error} {reload}</div>}</>;
   return <>
-    <Button size="sm" variant="primary" onClick={() => setOpen(true)}>查看改动 · {draft.files.length} 个文件</Button>
+    {studio}
+    <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>查看改动 · {draft.files.length} 个文件</Button>
     <span className="text-xs text-token-secondary">草稿已保存，审批前不会提交</span>
     <Dialog open={open} onOpenChange={value => { if (!posting) setOpen(value); }}
       title="核对本次改动"

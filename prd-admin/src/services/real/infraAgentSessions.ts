@@ -1082,7 +1082,7 @@ export interface ProjectDraft {
   branch: string;
   base: string;
   revision: string;
-  files: { path: string; diff: string }[];
+  files: { path: string; diff: string; previewHtml?: string | null }[];
   commit?: string | null;
   previewUrl?: string | null;
   warning?: string | null;

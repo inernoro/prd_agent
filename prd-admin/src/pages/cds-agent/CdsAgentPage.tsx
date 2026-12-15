@@ -977,6 +977,15 @@ export default function CdsAgentPage() {
   const [testingProfile, setTestingProfile] = useState(false);
   const [profileTest, setProfileTest] = useState<string>('');
   const [prompt, setPrompt] = useState('');
+  const projectInput = useRef<HTMLTextAreaElement>(null);
+  const insertCreation = (text: string) => {
+    setPrompt(current => current.trim() ? current + '\n\n' + text : text);
+    requestAnimationFrame(() => {
+      const input = projectInput.current;
+      input?.focus();
+      input?.setSelectionRange(input.value.length, input.value.length);
+    });
+  };
   const [contextDraft, setContextDraft] = useState({
     files: '',
     urls: '',
@@ -3911,7 +3920,7 @@ export default function CdsAgentPage() {
 	            当前为 <strong>Lite 预览模式</strong>：尚未配置 Claude/Anthropic provider，系统改用现有模型做<strong>只读</strong>代码审查（不修改文件、不执行命令、无需审批）。结果为预览级，配置官方 provider 后自动升级为商业级审查。
 	          </div>
 	        )}
-	        <textarea
+	        <textarea ref={projectInput}
 	          value={prompt}
 	          onChange={(e) => setPrompt(e.target.value)}
 	          onKeyDown={(e) => {
@@ -4209,7 +4218,8 @@ export default function CdsAgentPage() {
 
                 {cloudProject && <div className="flex flex-wrap items-center gap-3 border-b border-token-subtle pb-2">
                   <CloudProjectLinks connections={cloudConnections} session={activeSession} />
-                  <ProjectDraftReview key={activeSession.id} session={activeSession} />
+                  <ProjectDraftReview key={activeSession.id} session={activeSession}
+                    onInsert={!projectBlocked && activeSession.connectionId.startsWith('project-') ? insertCreation : undefined} />
                   {activeSessionTimedOut && <Button size="sm" disabled={busy} onClick={() => void stopSession()}>停止超时的工作区</Button>}
                   <Button size="sm" variant="ghost" disabled={busy || !activeSession.cdsSessionId} onClick={() => { setRightPanelCollapsed(false); void collectArtifacts(); }}>收集产物</Button>
                   <Button size="sm" variant="ghost" disabled={busy || activeSessionRuntimeState.isLive || activeSessionTimedOut}

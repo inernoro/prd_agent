@@ -1,0 +1,48 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest';
+import type { QcRun } from '../../quick-creation-agent/types';
+import { creativeId, developmentPrompt, readDraftPage, workBrief } from '../projectCreation';
+
+describe('项目创作交接', () => {
+  const run = {
+    kind: 'web', isOwner: true, title: '夜骑', ask: '保留原来的明暗关系',
+    attachments: [{ kind: 'doc', status: 'ready', excerpt: '原稿' }, { kind: 'image', status: 'ready', excerpt: '图片' },
+      { kind: 'doc', status: 'failed', excerpt: '未读取' }], previewHtml: '<script>private</script>',
+  } as QcRun;
+  it('不带入他人的内容和原始代码', () => {
+    expect(workBrief({ ...run, isOwner: false })).toBe('');
+    expect(workBrief({ ...run, isOwner: undefined })).toBe('');
+    expect(workBrief(run)).toBe('原稿');
+    expect(workBrief({ ...run, sections: [{ title: '路线', body: '桥', anchor: 'a' }] })).toBe('路线\n桥');
+  });
+  it('先使用成片字幕，其次分镜，再回到原稿', () => {
+    const video: QcRun = { ...run, kind: 'video', scenes: [{ index: 1, status: 'ready', title: '开场' }] };
+    expect(workBrief(video)).toBe('开场');
+    expect(workBrief({ ...video, captions: [{ fromSec: 0, toSec: 2, text: '出发' }] })).toBe('出发');
+    expect(workBrief({ ...video, scenes: [] })).toBe('原稿');
+  });
+  it('仅包含用户确认的文字与风格', () => {
+    const message = developmentPrompt(run.title, '版画', '新的文字', '增加选项');
+    expect(message).toMatch(/增加选项[\s\S]+版画[\s\S]+新的文字/);
+    expect(message).not.toMatch(/原稿|private/);
+  });
+  it('忽略非会话编号与额外参数', () => {
+    const id = 'a'.repeat(32);
+    expect(creativeId(id)).toBe(id);
+    expect(creativeId(id + '&run=123')).toBeUndefined();
+    expect(creativeId(null)).toBeUndefined();
+  });
+  it('隔离页面保留样式和可操作控件，提取的文稿排除脚本和控件', () => {
+    const page = readDraftPage('<html><head><title>骑行</title><style>main{color:red}</style></head><body><main><input type="checkbox"><h1>欢迎</h1><button>忽略</button><p>出发</p><script>send()</script></main></body></html>');
+    expect(page.title).toBe('骑行');
+    expect(page.text).toBe('欢迎\n出发');
+    expect(page.documentHtml).toContain('type="checkbox"');
+    expect(page.documentHtml).toContain('main{color:red}');
+    expect(page.documentHtml).toContain("default-src 'none'");
+    expect(page.documentHtml).not.toContain('send()');
+  });
+  it('不接受草稿声明的跳转、外链和内嵌应用', () => {
+    const page = readDraftPage('<meta http-equiv="refresh" content="0;url=/x"><base href="/test"><a href="https://example.org" onclick="x()">链接</a><iframe></iframe><form action="/submit"><input type="file"></form>');
+    expect(page.documentHtml).not.toMatch(/refresh|href=|onclick|example\.org|iframe|action=|type="file"/);
+  });
+});

@@ -5,7 +5,9 @@
  * - 与「视频创作智能体」的区别：那边用生成式视频模型出镜头，这里用文稿 + 配音 + 可复用的模板画面代码。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { creativeId } from '../cds-agent/projectCreation';
+import { useAuthStore } from '@/stores/authStore';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowUp, BookOpen, Check, ChevronDown, ChevronLeft, CircleCheck, ExternalLink, FileText, Globe, LayoutList, Mic, Paperclip, Plus, Send, Video } from 'lucide-react';
 import * as Popover from '@radix-ui/react-popover';
 import { useIsMobile } from '@/hooks/useBreakpoint';
@@ -74,6 +76,9 @@ export function QuickCreationAgentPage() {
   const briefId = params.get('brief');
   const view = params.get('view');
   const filmComparison = params.get('filmComparison') ?? undefined;
+  const projectSession = creativeId(params.get('projectSession'));
+  const locationState = useLocation().state;
+  const projectPath = '/cds-agent?sessionId=' + projectSession;
   const fromHosting = params.get('from') === 'web-pages';
   const fromVideos = params.get('from') === 'videos';
   const requestedTeam = params.get('destTeam');
@@ -135,6 +140,17 @@ export function QuickCreationAgentPage() {
   const [narrationChangeError, setNarrationChangeError] = useState<string>();
   const [attachments, setAttachments] = useState<QcAttachment[]>([]);
   const [ask, setAsk] = useState('');
+  // Consume once on this navigation only. Refreshing a URL must never resubmit a manuscript.
+  useEffect(() => {
+    const script = locationState?.projectScript;
+    if (!projectSession || !script || runId || briefId || view || workId) return;
+    if (script.id === projectSession && script.user === useAuthStore.getState().user?.userId
+      && script.attachment?.id && script.attachment.status === 'ready') {
+      setAttachments([script.attachment]);
+      setKind('video');
+    }
+    setParams(params, { replace: true, state: null });
+  }, [locationState, projectSession, params, setParams, runId, briefId, view, workId]);
   const [plusOpen, setPlusOpen] = useState(false);
   /* 「+」菜单里要开弹窗的选项，等菜单真正卸载后再开：菜单的 Esc 监听还在时，刚打开的弹窗按 Esc 关不掉 */
   const afterPlusClose = useRef<(() => void) | null>(null);
@@ -277,6 +293,7 @@ export function QuickCreationAgentPage() {
 
   const showPage = (target: Record<string, string>, replace = false) => {
     const query = new URLSearchParams(target);
+    if (projectSession) query.set('projectSession', projectSession);
     if (fromHosting) query.set('from', 'web-pages');
     if (fromVideos) query.set('from', 'videos');
     if (destinationTeamId) query.set('destTeam', destinationTeamId);
@@ -606,10 +623,10 @@ export function QuickCreationAgentPage() {
   const backToEmergence = emergenceReturn(handoff?.work.id ?? workId ?? (runId ? run?.emergenceWorkId : null));
   const header = (
     <header className={`flex min-h-14 shrink-0 items-center gap-2 px-2 py-2 md:gap-3 md:px-5 ${runId || view === 'works' ? 'border-b border-token-subtle' : ''}`}>
-      <button type="button" aria-label={backToEmergence ? '回到涌现' : inCreationProject ? '返回快速创作首页' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} title={backToEmergence ? '回到涌现里的这条方向' : undefined} data-testid="qc-back" onClick={() => {
+      <button type="button" aria-label={backToEmergence ? '回到涌现' : inCreationProject ? '返回快速创作首页' : projectSession ? '回到项目对话' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} title={backToEmergence ? '回到涌现里的这条方向' : undefined} data-testid="qc-back" onClick={() => {
         /* 从涌现出来做的短片，回到那条方向，不停在快速创作首页 */
         if (backToEmergence) { clearEmergenceReturn(); navigate(backToEmergence); return; }
-        if (inCreationProject) startNew(); else navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox');
+        if (inCreationProject) startNew(); else if (projectSession) navigate(projectPath); else navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox');
       }} className="qc-icon-btn"><ChevronLeft size={18} /></button>
       <div className="min-w-0 flex-1">
         {runId && <div className="flex items-center gap-2">
@@ -621,6 +638,10 @@ export function QuickCreationAgentPage() {
           {view === 'works' ? '我的作品' : run?.title ?? (runId || chatting || attachments.length ? draftTitle : '快速创作')}
         </div>
       </div>
+      {projectSession && <Button variant="secondary" size="sm" className="max-md:min-h-11" onClick={() =>
+        navigate(run?.isOwner ? projectPath + '&creation=' + encodeURIComponent(run.id) : projectPath)}>
+        {run?.isOwner ? '带回项目' : '回到项目'}
+      </Button>}
       {badge && <span className="hidden md:inline-flex"><Badge variant={badge.variant}>{badge.label}</Badge></span>}
       {view !== 'works' && (
         <Button variant="ghost" size="sm" className="max-md:min-h-11" data-qc="works-link" onClick={() => {
