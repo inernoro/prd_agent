@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Archive, ExternalLink, FolderGit2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
-import { Dialog } from '@/components/ui/Dialog';
+import { ResponsiveDialog as Dialog } from '@/components/ui/ResponsiveDialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { InfraConnectionPublicView } from '@/services/real/infraConnections';
 import { createInfraAgentSession, getProjectSource, listArchivedSessions, restoreAgentSession, type InfraAgentSessionView, type InfraAgentRuntimeProfileView } from '@/services/real/infraAgentSessions';
@@ -119,7 +119,7 @@ export function CloudProjectActions({ connections, profile: fallback, projectPro
       }}><FolderGit2 size={14} />接入轻应用</Button>
       <Button variant="ghost" size="sm" disabled={busy} onClick={openArchive}><Archive size={14} />已归档</Button>
     </div>
-    <Dialog open={!!panel} onOpenChange={open => { if (!open && !pending) setPanel(undefined); }}
+    <Dialog mobileHeight="full" open={!!panel} onOpenChange={open => { if (!open && !pending) setPanel(undefined); }}
       title={panel === 'create' ? '接入轻应用' : '已归档的对话'}
       description={panel === 'create' ? '选择已有项目。发送第一条需求时才会启动工作区。' : '恢复后沿用原对话，发送消息时再连接工作区。'}
       content={<div className="space-y-3 text-sm">

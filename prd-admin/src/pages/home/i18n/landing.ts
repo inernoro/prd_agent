@@ -706,7 +706,7 @@ const zh: TranslationShape = {
       searchWord: '配图',
       countSuffix: '个工具',
       recentLabel: '最近使用',
-      recent: ['视觉创作智能体', '周报智能体', 'CDS Agent'],
+      recent: ['视觉创作智能体', '周报智能体', '项目创作'],
       emptyHint: '搜「配图」，跟配图相关的都浮上来',
       previewTag: '预览',
       beats: [
@@ -731,7 +731,7 @@ const zh: TranslationShape = {
             { name: '缺陷管理智能体', desc: '缺陷提交与跟踪，信息提取、分类、生成报告', icon: 'Bug' },
             { name: 'PR 审查智能体', desc: '用你自己的 GitHub 账号审查任意有权访问的 PR', icon: 'GitPullRequest' },
             { name: '产品评审智能体', desc: '按多个维度过一遍方案，指出漏掉的地方', icon: 'ClipboardCheck' },
-            { name: 'CDS Agent', desc: '远程跑 Claude Code / Codex 类沙箱任务，流式对话', icon: 'Terminal', preview: true },
+            { name: '项目创作', desc: '引用网页与视频，边预览边改项目', icon: 'Terminal', preview: true },
           ],
         },
         {
@@ -1353,7 +1353,7 @@ const en: TranslationShape = {
       searchWord: 'illustrate',
       countSuffix: 'tools',
       recentLabel: 'Recent',
-      recent: ['Visual agent', 'Weekly report agent', 'CDS agent'],
+      recent: ['Visual agent', 'Weekly report agent', 'Project studio'],
       emptyHint: 'Search "illustrate" and everything related floats up',
       previewTag: 'Preview',
       beats: [
@@ -1378,7 +1378,7 @@ const en: TranslationShape = {
             { name: 'Defect agent', desc: 'File and track defects, with extraction, triage and generated reports', icon: 'Bug' },
             { name: 'PR review agent', desc: 'Reviews any PR you can access, using your own GitHub account', icon: 'GitPullRequest' },
             { name: 'Product review agent', desc: 'Checks a proposal from several angles and points out the gaps', icon: 'ClipboardCheck' },
-            { name: 'CDS agent', desc: 'Runs Claude Code / Codex sandbox tasks remotely, streaming', icon: 'Terminal', preview: true },
+            { name: 'Project studio', desc: 'Use a design or video to edit and preview a project', icon: 'Terminal', preview: true },
           ],
         },
         {

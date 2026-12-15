@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import '../quick-creation-agent/quickCreation.css';
 import { Button } from '@/components/design/Button';
 import { Dialog } from '@/components/ui/Dialog';
+import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useAuthStore } from '@/stores/authStore';
 import type { InfraAgentSessionView, ProjectDraft } from '@/services/real/infraAgentSessions';
@@ -48,14 +49,15 @@ export function ProjectStudio({ session, draft, onInsert }: Props) {
 
 type Action = { close: () => void; insert: (text: string) => void; entry: string };
 
-function PagePreview({ file, pages, pick, entry, session, close, insert }: Action & {
+export function PagePreview({ file, pages, pick, entry, session, close, insert, scriptOnly = false }: Action & {
+  scriptOnly?: boolean;
   file: ProjectDraft['files'][number]; pages: ProjectDraft['files']; pick: (i: number) => void; session: InfraAgentSessionView;
 }) {
   const navigate = useNavigate();
   const [phone, setPhone] = useState(false);
   const page = useMemo(() => readDraftPage(file.previewHtml!), [file.previewHtml]);
   const [script, setScript] = useState(page.text);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(scriptOnly);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const title = page.title || file.path.split('/').pop()!;
@@ -71,7 +73,7 @@ function PagePreview({ file, pages, pick, entry, session, close, insert }: Actio
     } catch { setError('没有保存视频稿，请检查网络后重试。'); }
     finally { setPending(false); }
   }
-  return <Dialog open maxWidth={1140} onOpenChange={open => { if (!open && !pending) close(); }}
+  return <ResponsiveDialog mobileHeight="full" open maxWidth={1140} onOpenChange={open => { if (!open && !pending) close(); }}
     title={<span className="max-w-[52vw] truncate">{editing ? '准备视频稿' : title}</span>}
     titleAction={!editing && <Button size="sm" variant="ghost" onClick={() => setPhone(!phone)}>
       {phone ? <Monitor size={15} /> : <Smartphone size={15} />}{phone ? '宽屏' : '手机'}</Button>}
@@ -91,7 +93,7 @@ function PagePreview({ file, pages, pick, entry, session, close, insert }: Actio
       <p className="text-xs text-token-secondary">尚未提交 · 这里可看版式和原生交互。脚本和外部资源请在审批后的分支预览中查看。</p>
     </div>}
     actions={editing ? <>
-      <Button disabled={pending} onClick={() => setEditing(false)}>返回草稿</Button>
+      <Button disabled={pending} onClick={() => scriptOnly ? close() : setEditing(false)}>返回草稿</Button>
       <Button variant="primary" disabled={pending || !script.trim()} onClick={() => void toFilm()}>{pending ? '正在保存' : '去选风格和配音'}</Button>
     </> : <>
       <Button variant="secondary" onClick={() => setEditing(true)}><FilmIcon size={15} />做成视频</Button>

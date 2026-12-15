@@ -21,7 +21,7 @@ const AGENT_CARD_PRESENTATION: Readonly<Record<string, AgentCardPresentation>> =
   'email-agent': { task: '起草流程邮件' },
   'shitu-agent': { task: '解答制度问题' },
   'pr-review': { task: '审查代码变更' },
-  'cds-agent': { task: '运行远程任务' },
+  'cds-agent': { task: '边预览边改项目' },
   'tech-doc-format-agent': { task: '校验技术文档' },
   'emergence-agent': { task: '发现交叉价值' },
   'tapd-bug-agent': { task: '规范提交缺陷' },

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import type { QcRun } from '../../quick-creation-agent/types';
-import { creativeId, developmentPrompt, readDraftPage, workBrief } from '../projectCreation';
+import { creativeId, projectMessage, developmentPrompt, readDraftPage, workBrief } from '../projectCreation';
 
 describe('项目创作交接', () => {
   const run = {
@@ -45,4 +45,13 @@ describe('项目创作交接', () => {
     const page = readDraftPage('<meta http-equiv="refresh" content="0;url=/x"><base href="/test"><a href="https://example.org" onclick="x()">链接</a><iframe></iframe><form action="/submit"><input type="file"></form>');
     expect(page.documentHtml).not.toMatch(/refresh|href=|onclick|example\.org|iframe|action=|type="file"/);
   });
+});
+
+it('只附加作者确认的参考，不替用户决定另建文件或替换页面', () => {
+  const request = '保留现有页面，只改标题';
+  expect(projectMessage(request)).toBe(request);
+  const body = projectMessage(request, { name: '沿江', text: '首站', style: '' });
+  expect(body.startsWith(request)).toBe(true);
+  expect(body).toContain('首站');
+  expect(body).not.toMatch(/新建|独立 HTML|设计/);
 });

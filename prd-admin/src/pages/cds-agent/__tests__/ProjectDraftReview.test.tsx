@@ -1,0 +1,76 @@
+// @vitest-environment jsdom
+import { type ReactNode, act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ProjectDraftReview } from '../ProjectDraftReview';
+import { type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
+import { fail, ok } from '@/types/api';
+
+const inspect = vi.hoisted(() => vi.fn());
+vi.mock('@/services/real/infraAgentSessions', () => ({ reviewProjectDraft: inspect }));
+vi.mock('../ProjectStudio', () => ({ ProjectStudio: () => null }));
+vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => null }));
+vi.mock('@/components/ui/ResponsiveDialog', () => ({
+  ResponsiveDialog: ({ open, actions }: { open: boolean; actions: ReactNode }) => open ? actions : null,
+}));
+
+const session = { id: 'mine', status: 'idle', connectionId: 'project-test', cdsSessionId: 'workspace', updatedAt: 'today' } as InfraAgentSessionView;
+const draft = { branch: 'codex/test', revision: 'first', base: 'initial', files: [{ path: 'index.html', previewHtml: '当前画面', diff: '+当前画面' }] };
+let root: Root;
+let host: HTMLElement;
+const render = (busy = false, current = session) => act(async () => root.render(
+  <ProjectDraftReview busy={busy} session={current}>
+    {state => <div data-verified={state.verified}>{state.draft?.files[0]?.previewHtml}{state.actions}</div>}
+  </ProjectDraftReview>,
+));
+const find = (name: string) => [...host.querySelectorAll('button')].find(el => el.textContent?.includes(name));
+const click = (name: string) => act(async () => { find(name)!.click(); });
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  inspect.mockReset().mockResolvedValue(ok({ item: draft }));
+  host = document.createElement('div');
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+it('正在修改时可看上一版，原审批失效，版本读取失败不会沿用旧页面', async () => {
+  await render();
+  await click('查看改动');
+  expect(find('批准并提交')).toBeDefined();
+  await render(true);
+  expect(host.textContent).toContain('当前画面');
+  expect(host.querySelector('[data-verified="true"]')).toBeNull();
+  expect(find('批准并提交')).toBeUndefined();
+  inspect.mockResolvedValueOnce(fail('forbidden', '无法读取'));
+  await render();
+  expect(host.textContent).not.toContain('当前画面');
+  expect(find('刷新草稿')).toBeDefined();
+  expect(inspect.mock.calls.every(args => args.length === 1)).toBe(true);
+});
+
+it('查看、取消均不提交，提交只能使用亲自核对的版本，并保留画面', async () => {
+  await render();
+  await click('查看改动');
+  await click('继续修改');
+  expect(inspect.mock.calls).toEqual([['mine']]);
+  await click('查看改动');
+  inspect.mockResolvedValueOnce(ok({ item: { ...draft, commit: 'committed', files: [] } }));
+  await click('批准并提交');
+  expect(inspect.mock.calls).toEqual([['mine'], ['mine', 'first']]);
+  expect(host.textContent).toContain('当前画面');
+  expect(host.textContent).toContain('已提交');
+  expect(find('批准并提交')).toBeUndefined();
+});
+
+it('在审阅期间有新版本，必须重开审阅，不能把批准交给另一版', async () => {
+  await render();
+  await click('查看改动');
+  inspect.mockResolvedValueOnce(ok({ item: { ...draft, revision: 'other' } }));
+  await render(false, { ...session, updatedAt: 'tomorrow' });
+  expect(find('批准并提交')).toBeUndefined();
+  expect(inspect.mock.calls).toEqual([['mine'], ['mine']]);
+});

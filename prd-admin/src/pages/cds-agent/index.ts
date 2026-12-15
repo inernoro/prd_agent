@@ -1,1 +1,1 @@
-export { default as CdsAgentPage } from './CdsAgentPage';
+export { CreativeProjectPage as CdsAgentPage } from './CreativeProjectPage';

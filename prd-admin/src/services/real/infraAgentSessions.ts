@@ -722,6 +722,12 @@ export async function listInfraAgentSessions(limit = 50): Promise<ApiResponse<Li
   return await apiRequest<ListResp>(`${api.infraAgentSessions.list()}?limit=${limit}`, { method: 'GET' });
 }
 
+export function getInfraAgentSession(id: string, signal?: AbortSignal): Promise<ApiResponse<ItemResp>> {
+  return apiRequest<ItemResp>(api.infraAgentSessions.byId(encodeURIComponent(id)), {
+    method: 'GET', signal, timeoutMs: 15000,
+  });
+}
+
 export async function getInfraAgentEventSchema(): Promise<ApiResponse<EventSchemaResp>> {
   return await apiRequest<EventSchemaResp>(api.infraAgentSessions.eventSchema(), { method: 'GET' });
 }
@@ -936,10 +942,11 @@ export async function streamInfraAgentEvents(
 export async function listInfraAgentMessages(
   id: string,
   limit = 200,
+  signal?: AbortSignal,
 ): Promise<ApiResponse<MessagesResp>> {
   return await apiRequest<MessagesResp>(
     `${api.infraAgentSessions.messageList(encodeURIComponent(id))}?limit=${limit}`,
-    { method: 'GET' },
+    { method: 'GET', signal, timeoutMs: signal ? 20000 : undefined },
   );
 }
 
