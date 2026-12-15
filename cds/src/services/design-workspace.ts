@@ -61,7 +61,7 @@ type Receipt = {
   projectId: string; reused: boolean;
   /** 写反馈不受控制权影响，但控制权已被收回时要让智能体知道。 */
   notice?: string;
-  result: { type: string; designId?: string; version?: number; id?: string; frameworkId?: string; runId?: string;
+  result: { type: string; designId?: string; version?: number; id?: string; frameworkId?: string; targetProjectId?: string; runId?: string;
     state?: DesignSharePreparation['state']; sourceCommit?: string; designKey?: string; planId?: string; artifactId?: string; screenId?: string; slot?: DesignSlot;
     upgradeId?: string; implementedVersion?: number; previousCheck?: string | null;
     replayed?: NonNullable<DesignRun['programCases']>[string] };
@@ -82,12 +82,13 @@ export type DesignWorkspaceCommit = {
     methodSetting?: { version: number; method: string; setting: DesignMethodSetting }; knownIssue?: DesignKnownIssue;
     question?: { version: number; value: DesignQuestion } };
   framework?: DesignFramework;
+  frameworkRemoved?: string;
   frameworkGovernance?: DesignFrameworkGovernance;
   system?: DesignSystem;
   viewing?: { actorId: string; state: DesignViewerState };
   brief?: { designKey: string; value: DesignRequirement | null };
 };
-type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkGovernance' | 'system' | 'brief' | 'viewing'>;
+type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkRemoved' | 'frameworkGovernance' | 'system' | 'brief' | 'viewing'>;
 type Preview = { commit: string; url: string };
 type WorkspaceState = {
   records: Map<string, RecordIndex>;
@@ -239,6 +240,7 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
   state.requests.set(commit.request.key, commit.request);
   for (const asset of commit.assets ?? []) state.assets.set(asset.id, commit.revision);
   if (commit.framework) state.frameworks.set(commit.framework.id, commit.framework);
+  if (commit.frameworkRemoved) state.frameworks.delete(commit.frameworkRemoved);
   if (commit.frameworkGovernance) state.frameworkGovernance = structuredClone(commit.frameworkGovernance);
   if (commit.system) state.systems.set(commit.system.id, commit.system);
   if (commit.viewing) state.viewers.set(commit.viewing.actorId, commit.viewing.state);
@@ -703,6 +705,7 @@ export class DesignWorkspaceService {
   private readonly coverJobs = new Set<string>();
   private readonly coverRetryAfter = new Map<string, number>();
   private coverQueue = Promise.resolve();
+  private readonly frameworkLocks = new Map<string, Promise<void>>();
 
   constructor(private readonly store: ProjectRevisionStore<DesignWorkspaceCommit>, private readonly deps: {
     readOnlyExample?: (projectId: string) => DesignEntry | undefined;
@@ -894,6 +897,31 @@ export class DesignWorkspaceService {
     if (cached && cached.revision > state.revision) return cached;
     this.latest.set(projectId, state);
     return state;
+  }
+
+  private async withFrameworkLocks<T>(projectIds: readonly string[], fn: () => Promise<T>): Promise<T> {
+    const ordered = [...new Set(projectIds)].sort();
+    const runAt = async (index: number): Promise<T> => {
+      if (index >= ordered.length) return fn();
+      const pid = ordered[index];
+      const prev = this.frameworkLocks.get(pid) ?? Promise.resolve();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const chained = prev.then(() => gate);
+      this.frameworkLocks.set(pid, chained);
+      await prev;
+      try {
+        return await runAt(index + 1);
+      } finally {
+        release();
+        if (this.frameworkLocks.get(pid) === chained) {
+          this.frameworkLocks.delete(pid);
+        }
+      }
+    };
+    return runAt(0);
   }
 
   private async mutate(projectId: string, actor: DesignActor, requestId: string, input: unknown,
@@ -2194,14 +2222,22 @@ export class DesignWorkspaceService {
       requireProjectRead(actor);
       review(actor);
     }
+    if (type.startsWith('framework.')) {
+      return this.withFrameworkLocks([projectId], () =>
+        this.mutate(projectId, actor, requestId, input, async context => {
+          if (type === 'framework.import' || type === 'framework.extract') return this.framework(type, input, context);
+          if (type === 'framework.adopt') return this.adoptFramework(input, context);
+          if (type === 'framework.delete') return this.deleteFramework(input, context);
+          if (type === 'framework.governance.tier' || type === 'framework.governance.bind'
+            || type === 'framework.proposal.create' || type === 'framework.proposal.status'
+            || type === 'framework.custom.board') {
+            return this.frameworkGovernanceCommand(type, input, context);
+          }
+          return invalidDesign('未知的框架命令');
+        }),
+      );
+    }
     const receipt = await this.mutate(projectId, actor, requestId, input, async context => {
-      if (type === 'framework.import' || type === 'framework.extract') return this.framework(type, input, context);
-      if (type === 'framework.adopt') return this.adoptFramework(input, context);
-      if (type === 'framework.governance.tier' || type === 'framework.governance.bind'
-        || type === 'framework.proposal.create' || type === 'framework.proposal.status'
-        || type === 'framework.custom.board') {
-        return this.frameworkGovernanceCommand(type, input, context);
-      }
       const id = designId(input.designId, '稿件编号');
       const entry = context.state.designs.get(id) ?? missing('该稿件不存在');
       if (type.startsWith('comment.')) return this.comment(type, input, context, entry);
@@ -3653,7 +3689,9 @@ export class DesignWorkspaceService {
     const input = designRecord(value, '发布框架');
     if (input.type !== 'framework.publish') return invalidDesign('请提交框架发布请求');
     const requestId = designId(input.requestId, '请求编号');
-    return this.mutate(projectId, actor, requestId, input, context => this.framework('framework.publish', input, context));
+    return this.withFrameworkLocks([projectId], () =>
+      this.mutate(projectId, actor, requestId, input, context => this.framework('framework.publish', input, context)),
+    );
   }
 
   private frameworkGovernanceCommand(
@@ -3888,6 +3926,159 @@ export class DesignWorkspaceService {
       ...(latest.charter ? { charter: { ...latest.charter, status: 'adopted' as const } } : {}) };
     return { result: { type: 'framework.adopt', frameworkId: id, version },
       changes: { framework: { ...framework, versions: [...framework.versions.slice(0, -1), revision] } } };
+  }
+
+  private assertFrameworkRemovable(id: string, state: WorkspaceState): DesignFramework {
+    const existing = state.frameworks.get(id) ?? missing('当前项目没有该框架');
+    if (frameworkInUse(id, undefined, state.designs.values())
+      || [...state.designs.values()].some(entry => entry.versions.some(v => v.framework === id))) {
+      conflict('当前项目仍有设计稿引用该框架，请先解绑后再迁移或移除');
+    }
+    if ([...state.systems.values()].some(sys => sys.framework === id || sys.modules.some(m => m.framework === id))) {
+      conflict('当前项目仍有系统或模块默认绑定该框架，请先解绑后再迁移或移除');
+    }
+    return existing;
+  }
+
+  private removeFrameworkChanges(id: string, state: WorkspaceState): Changes {
+    const governance = state.frameworkGovernance ? structuredClone(state.frameworkGovernance) : undefined;
+    let governanceChanged = false;
+    if (governance) {
+      const beforeBindings = governance.bindings.length;
+      governance.bindings = governance.bindings
+        .filter(b => b.primaryFramework !== id)
+        .map(b => {
+          const nextParallel = b.parallelFrameworks.filter(pf => pf !== id);
+          if (nextParallel.length !== b.parallelFrameworks.length) governanceChanged = true;
+          return { ...b, parallelFrameworks: nextParallel };
+        });
+      if (governance.bindings.length !== beforeBindings) governanceChanged = true;
+      const beforeProposals = governance.proposals.length;
+      governance.proposals = governance.proposals.filter(p => p.frameworkId !== id);
+      if (governance.proposals.length !== beforeProposals) governanceChanged = true;
+    }
+    return {
+      frameworkRemoved: id,
+      ...(governanceChanged && governance ? { frameworkGovernance: governance } : {}),
+    };
+  }
+
+  private deleteFramework(input: Record<string, unknown>, { actor, state }: Context): Update {
+    review(actor);
+    designRecord(input, '移除项目框架', ['type', 'requestId', 'frameworkId']);
+    const id = designId(input.frameworkId, '框架编号');
+    const existing = this.assertFrameworkRemovable(id, state);
+    return {
+      result: { type: 'framework.delete', frameworkId: existing.id },
+      changes: this.removeFrameworkChanges(existing.id, state),
+    };
+  }
+
+  async moveFramework(
+    projectId: string,
+    actor: DesignActor,
+    targetProjectId: string,
+    targetActor: DesignActor,
+    value: unknown,
+  ): Promise<Receipt> {
+    requireProjectRead(actor);
+    write(actor);
+    review(actor);
+    requireProjectRead(targetActor);
+    write(targetActor);
+    review(targetActor);
+
+    const input = designRecord(value, '迁移项目框架', ['type', 'requestId', 'frameworkId', 'targetProjectId']);
+    if (input.type !== 'framework.move') return invalidDesign('请提交框架迁移请求');
+    const requestId = designId(input.requestId, '请求编号');
+    const id = designId(input.frameworkId, '框架编号');
+    if (targetProjectId === projectId) return invalidDesign('目标项目不能与当前项目相同');
+
+    const key = designDigest(JSON.stringify([actor.kind, actor.id, requestId]));
+    const fingerprint = designDigest(stableJson(input));
+
+    return this.withFrameworkLocks([projectId, targetProjectId], async () => {
+      const preSource = await this.load(projectId);
+      const former = preSource.requests.get(key);
+      if (former) {
+        if (former.fingerprint !== fingerprint) conflict('同一请求编号已经用于不同的内容');
+        return { projectId, reused: true, result: former.result };
+      }
+      const existing = this.assertFrameworkRemovable(id, preSource);
+      const sourceVersionsSnapshot = stableJson(existing.versions);
+      const migratedVersions = structuredClone(existing.versions).map(rev => {
+        let nextRev = rev.from
+          ? { ...rev, from: { ...rev.from, projectId: rev.from.projectId ?? projectId } }
+          : rev;
+        if (nextRev.charter?.example) {
+          const { example: _drop, ...restCharter } = nextRev.charter;
+          nextRev = { ...nextRev, charter: restCharter };
+        }
+        return nextRev;
+      });
+      const targetKey = designDigest(
+        JSON.stringify(['move-target', projectId, actor.kind, actor.id, requestId]),
+      );
+
+      // 1. 双项目框架锁保护下，在目标项目校验无同名框架（仅允许同一 requestId 中断重试续接）并写入全部修订历史
+      let targetCommitted = false;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const targetState = await this.load(targetProjectId);
+        const targetExisting = targetState.frameworks.get(id);
+        const priorTargetReq = targetState.requests.get(targetKey);
+        if (priorTargetReq) {
+          if (
+            priorTargetReq.fingerprint !== fingerprint ||
+            !targetExisting ||
+            stableJson(targetExisting.versions) !== stableJson(migratedVersions)
+          ) {
+            conflict('同一迁移请求编号在目标项目状态不一致，请更换请求编号后核对重试');
+          }
+          targetCommitted = true;
+          break;
+        }
+        if (targetExisting) {
+          conflict('目标项目已存在同名框架，请先核对后再迁移');
+        }
+        const targetResult = {
+          type: 'framework.move',
+          frameworkId: id,
+          targetProjectId,
+          version: migratedVersions.at(-1)?.version,
+        };
+        if (
+          await this.store.append({
+            projectId: targetProjectId,
+            revision: targetState.revision + 1,
+            framework: { id, projectId: targetProjectId, versions: migratedVersions },
+            request: { key: targetKey, fingerprint, result: targetResult },
+          })
+        ) {
+          targetCommitted = true;
+          break;
+        }
+      }
+      if (!targetCommitted) {
+        return rejectPlanning(503, 'design_conflict', '目标项目正在并发更新，请沿用原请求编号重试');
+      }
+
+      // 2. 目标项目确认完整落盘且仍持有双项目框架锁期间，从源项目移除并清理关联治理台账
+      return this.mutate(projectId, actor, requestId, input, ({ state }) => {
+        const srcExisting = this.assertFrameworkRemovable(id, state);
+        if (stableJson(srcExisting.versions) !== sourceVersionsSnapshot) {
+          conflict('迁移期间源项目框架版本已发生变化，为防丢失新版本已中止删除源框架，请核对后重试');
+        }
+        return {
+          result: {
+            type: 'framework.move',
+            frameworkId: srcExisting.id,
+            targetProjectId,
+            version: srcExisting.versions.at(-1)?.version,
+          },
+          changes: this.removeFrameworkChanges(srcExisting.id, state),
+        };
+      });
+    });
   }
 
   private async framework(type: 'framework.publish' | 'framework.import' | 'framework.extract',

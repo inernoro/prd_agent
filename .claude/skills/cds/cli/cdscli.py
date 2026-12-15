@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.2"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.3"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1587,6 +1587,7 @@ _OPERATOR_REASONS = {
     "sqlserver_database_exists": "目标数据库已存在，请核对库名和归属，勿重复建库。",
     "sqlserver_target_changed": "目标或凭据已发生变化，请核实原资源，重新申请审批。",
     "sqlserver_execution_failed": "建库结果未知，请先核实数据库是否已存在，勿重复提交。",
+    "host_stats_incomplete": "主机采集不完整，核实缺失项，勿将缺失视为零负载。",
     "shell_exit_nonzero": "命令返回非零退出码，请检查实际影响，勿重复执行。",
     "request_not_found": "未找到原请求，请在原站点用 operator mine 核实，勿重复提交。",
     "unauthorized": "未确认当前凭据，请用 auth inspect --strict 核对原站点与当前项目。",
@@ -1645,6 +1646,29 @@ def _operator_http(method: str, path: str, *, body: Any = None, timeout: float =
                       "verify_result", request_id=request_id)
 
 
+_HOST_SAMPLE_NAMES = ("uptime", "memory", "disk", "load", "topProc", "docker")
+
+
+def _operator_verification(raw, status, code):
+    """Only these non-sensitive fields can cross the receipt boundary."""
+    proof = raw.get("verification")
+    if not isinstance(proof, dict) or status not in ("completed", "failed"):
+        return None
+    if raw["opId"] == "shell.run" and proof.get("kind") == "process_exit":
+        value = proof.get("exitCode")
+        if type(value) is int and abs(value) < 2 ** 53 and (value == 0) == (status == "completed"):
+            return {"kind": "process_exit", "exitCode": value}
+    if raw["opId"] == "host.stats" and proof.get("kind") == "host_samples":
+        count, missing, checked = proof.get("observed"), proof.get("missing"), proof.get("checked")
+        if (type(count) is int and type(checked) is bool and isinstance(missing, list)
+                and len(missing) <= len(_HOST_SAMPLE_NAMES) and count == len(_HOST_SAMPLE_NAMES) - len(missing)
+                and all(name in _HOST_SAMPLE_NAMES for name in missing) and len(set(missing)) == len(missing)
+                and ((not missing and status == "completed") or
+                     (missing and status == "failed" and code == "host_stats_incomplete"))):
+            return {"kind": "host_samples", "observed": count, "missing": missing, "checked": checked}
+    return None
+
+
 def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_id: str | None = None,
                       db: bool = False, history: bool = False) -> dict[str, Any]:
     """统一解释新站脱敏回执与旧站 request。身份、阶段或执行证据冲突时绝不报成功。"""
@@ -1695,6 +1719,19 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
     data = {"id": request_id or expected_id, "opId": op or expected_op, "status": status, "code": code,
             "nextAction": action, "message": message,
             "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
+    if modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"):
+        proof = _operator_verification(raw, status, code)
+        if proof is not None and op == "shell.run" and "result" in legacy:
+            result = legacy["result"]
+            details = result.get("details") if isinstance(result, dict) else None
+            value = details.get("exitCode") if isinstance(details, dict) else None
+            if type(value) is not int or value != proof["exitCode"]:
+                proof = None
+        if proof is not None:
+            data["verification"] = proof
+        elif status == "completed":
+            data.update(status="unknown", code="execution_unknown", nextAction="verify_result",
+                        message="回执与执行证据不一致，请核实结果，禁止重放。", retryable=False)
     for key in ("requestedAt", "updatedAt", "approvedAt", "rejectedAt", "finishedAt"):
         stamp = raw.get(key)
         if isinstance(stamp, str) and re.fullmatch(r"\d{4}-\d\d-\d\d(?:T[0-9:.+-]{5,24}Z?)?", stamp):

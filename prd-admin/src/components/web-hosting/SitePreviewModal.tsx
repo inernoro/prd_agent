@@ -1,3 +1,4 @@
+import { SiteMicroReplace, useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from './ReviewSidebarResizeHandle';
 import RelatedDocumentsBar from './RelatedDocumentsBar';
@@ -15,7 +16,7 @@ import { withAnnotationRuntime } from './useHostedAnnotations';
 import { useHostedPackageReader } from './useHostedPackageReader';
 import { AnnotationModeBar } from './AnnotationModeBar';
 import { useHostedReview } from './useHostedReview';
-import { ReviewBubbleToggle, ReviewToolbarControls } from './ReviewToolbarControls';
+import { ReviewMobileMenuItems, ReviewToolbarControls } from './ReviewToolbarControls';
 import { ReviewUploadMenuItem, ReviewVersionBar } from './ReviewVersionBar';
 import { AnnotationBubble } from './AnnotationBubble';
 import { useIsMobile } from '@/hooks/useBreakpoint';
@@ -94,7 +95,11 @@ export default function SitePreviewModal({
   const [slow, setSlow] = useState(false);
   // 右侧面板同一时刻只开一个：评论与提问互斥，两个都塞进来会把 iframe 挤成窄条
   const [rightPanel, setRightPanel] = useState<'none' | 'comments' | 'ask'>(initialCommentsOpen ? 'comments' : 'none');
+  useEffect(() => {
+    if (review.historical) setRightPanel(panel => panel === 'ask' ? 'none' : panel);
+  }, [review.historical]);
   const showComments = rightPanel === 'comments';
+  const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, () => setRightPanel('none'));
   const reviewSidebar = useReviewSidebarWidth(readerWidth);
   const setShowComments = (next: boolean | ((v: boolean) => boolean)) => {
     const want = typeof next === 'function' ? next(rightPanel === 'comments') : next;
@@ -295,7 +300,9 @@ export default function SitePreviewModal({
             <RelatedDocumentsBar siteId={originalSite.id} variant="toolbar" reviewReader collectionNavigation
               onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
           </div>
-          {!originalSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={canToggleComments} readerToolbar readerStage={iframeRef} inputRef={replaceInputRef} />}
+          {!originalSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={canToggleComments} readerToolbar mobileMenu={isMobile} readerStage={iframeRef} inputRef={replaceInputRef} />}
+          {isMobile && <ReviewReaderTabs discussion={showComments} count={commentCount} asking={rightPanel === 'ask'}
+            documentId={documentPanelId} discussionId={discussionPanelId} onChange={setShowComments} />}
           <div className="review-reader-actions">
             {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
             {siteSupportsAsk(originalSite.wrappedAssetType) && <AskHeaderButton on={askEnabled} active={rightPanel === 'ask'}
@@ -308,7 +315,10 @@ export default function SitePreviewModal({
               }} />}
             {!isMobile && <ReviewToolbarControls review={review} canUpload={canToggleComments} onOpen={() => setShowComments(value => !value)}
               expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!originalSite.wrappedAssetType} readerLayout />}
+            {textEdit.dialog}
             <ShareMoreMenu adaptive>
+              {textEdit.menu}
+              {isMobile && !originalSite.wrappedAssetType && <ReviewMobileMenuItems review={review} />}
               {review.showVersionHistory && isMobile && historyHint && !review.historical && <ReviewHistoryHint menu value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
               {canToggleComments && !originalSite.wrappedAssetType && <ReviewUploadMenuItem review={review} inputRef={replaceInputRef} />}
               {canToggleComments && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => setShowAskConfig(true)}>
@@ -326,9 +336,6 @@ export default function SitePreviewModal({
               <X size={16} />
             </button>
           </div>
-          {isMobile && <ReviewReaderTabs discussion={showComments} count={commentCount}
-            documentId={documentPanelId} discussionId={discussionPanelId} onChange={setShowComments}
-            trailing={!originalSite.wrappedAssetType && <ReviewBubbleToggle annotations={annotations} readerLayout />} />}
         </div>
 
         {/* 主体：iframe + 可选评论面板 */}
@@ -460,13 +467,15 @@ export default function SitePreviewModal({
               流式输出中途切走还会让那次请求无人认领地跑完。 */}
           {askEverOpened && (
             <aside
-              className="absolute inset-0 z-20 flex w-full min-h-0 flex-col sm:static sm:inset-auto sm:z-auto sm:w-[380px] sm:shrink-0 sm:border-l sm:border-token-subtle"
+              className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col sm:w-[380px] sm:shrink-0 sm:border-l sm:border-token-subtle'}
               style={{
                 background: 'var(--bg-elevated)',
                 display: rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
               }}
             >
-              <AskPanelInline siteId={site.id} title={site.title} />
+              <AskPanelInline siteId={site.id} title={site.title}
+                actions={canToggleComments && !site.wrappedAssetType && <SiteMicroReplace review={review} siteId={site.id}
+                  title={site.title} setAskOpen={open => setRightPanel(open ? 'ask' : 'none')} />} />
             </aside>
           )}
 

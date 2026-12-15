@@ -20,7 +20,7 @@ namespace PrdAgent.Api.Controllers.Api;
 [Route("api/web-pages/{siteId}/edits")]
 [Authorize]
 [AdminController("web-pages", AdminPermissionCatalog.WebPagesRead, WritePermission = AdminPermissionCatalog.WebPagesWrite)]
-public sealed class HostedSiteEditsController : ControllerBase
+public sealed partial class HostedSiteEditsController : ControllerBase
 {
     private static readonly TimeSpan RunTtl = TimeSpan.FromHours(24);
     private readonly IHostedSiteService _sites;

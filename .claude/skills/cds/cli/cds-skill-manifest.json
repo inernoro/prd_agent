@@ -1,6 +1,6 @@
 {
   "format": "agent-skills",
-  "version": "0.27.2",
+  "version": "0.27.3",
   "skills": [
     "cds",
     "cds-design",
@@ -11,7 +11,7 @@
     "preview-url"
   ],
   "files": {
-    "cds/SKILL.md": "32a03239f28a423d74e834e9820e9d1eaaea75900581b0a9b86ff5375bdf212c",
+    "cds/SKILL.md": "c6638eb26dc912d8b7afe71a918d1e4b44cc0e3943ac0e47e42649fc7a3d85ab",
     "cds/cli/acceptance/.gitignore": "5875f28fb25c8a9449faa5ebb5100a488f79ea807932fb21fb52ce48fcab1db0",
     "cds/cli/acceptance/build_report_html.py": "332ef0716bfc531f3c815acc783695121fb1a6fe25c5001312b4cd34ff7ce9af",
     "cds/cli/acceptance/cds-harness.mjs": "be6a9af00cb5ae704a6f08f295795d3921d9f860447bf9b5dc207faf2e9cef75",
@@ -19,7 +19,7 @@
     "cds/cli/acceptance/design-browser.mjs": "1d2e474d5d4a6f93e34f78b52bae070b174a5cbb793871bf4be6e475dc997c97",
     "cds/cli/acceptance/driver.template.mjs": "8da890248268ecb8a578cb37bc3e8c645b916487690f7706d59f9965c38e8dd3",
     "cds/cli/acceptance/proxyroute.mjs": "9800de2267fa8c02aa34350c5c1fbc5652caaa77c65d4b789ec865c40022f8fb",
-    "cds/cli/cdscli.py": "af51e298ed5bf0d6588c9d34977308ae79675eef02b99bbce3a90394356cca0b",
+    "cds/cli/cdscli.py": "2f7f3d26c997f30db0fd34589205cdd179c6e21f752bb178a7411deb990065bb",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
     "cds/cli/design-preview-contract.json": "ad2001c40666678216f45c6c9b6fab496a87f34a77f946ac3596ae42aa853a2e",
@@ -32,7 +32,7 @@
     "cds/reference/auth.md": "958f28c4f5eaa60e3b245984cd978110b4969f1baf54fd00ed59ef579fe189bd",
     "cds/reference/design-intake.md": "c44245231530b520b24ef619b6c832e0703bf3ea0fd0e785ff54cd101cc2cede",
     "cds/reference/design-loop.md": "6252999cf0ff53c857117fdf81543972fd65a2ce8d937d9f72fbf5447c93c4e1",
-    "cds/reference/design-record.md": "985a355575c9e57d4ed0582e5f7633fb115f7ed11accb752038de24985c5d410",
+    "cds/reference/design-record.md": "6fd8f150f3223541ba1481be6ae6587b71994714dd4c09deeccff6b6b079be57",
     "cds/reference/diagnose.md": "0b4d1c3957f560c095f3cbca5e43f277e3cc75f92b5573d6833e85a6ce248b78",
     "cds/reference/drop-in.md": "f4cde6d2f3705d3bea763ffc33f01dbafd48e04afdd52da4e29f3eccd98fcbb4",
     "cds/reference/instance-catalog.json": "ba7e9fe58f72fc6eddd2a016ee15ff4cf09d57b588e017d7e99be2f8272fbb92",
@@ -80,7 +80,7 @@
     "cds/tests/test_cdscli_extra_services.py": "0e211964883584e7168db2662668e681287e688cfd1dc5519cb6f75d9e1679ce",
     "cds/tests/test_cdscli_instances.py": "40f93c945eb58974b86ce789830e440d7708534dcc5dd29d08e810a1d2859f87",
     "cds/tests/test_cdscli_load_advice.py": "06a60909ab73da01bfc1f6046370f13056e5cff295fb5d14197d45a57fb8ad62",
-    "cds/tests/test_cdscli_operator.py": "dbb78341095b183fb6a7179026c9a621697a8e8fbd9bdd5f948bf4a7f7b1ec8b",
+    "cds/tests/test_cdscli_operator.py": "503ebff08873c02d871a7b034cde7536a66453e2b4268f27e9a1ef6e98483acb",
     "cds/tests/test_cdscli_planning.py": "f943620a0959eade7a3f002e53a85439442a65f9c723756e3e8a84876382245f",
     "cds/tests/test_cdscli_private_design.py": "0695c17b822d5b8da0ade69a668c6fc5c99acf42134b8ffe88fdbe27db7ddb91",
     "cds/tests/test_cdscli_profile_prebuilt_modes.py": "a269f862607531666f6a667dcd49ce2bbf889e23879851b325b611c3f10dc27b",
@@ -116,5 +116,5 @@
     "cds-release/references/configuration-contract.md": "f25c5b7650f5410780120a56472131dfecd9f3e754d136df4a1706caaf6b572e",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-15T20:58:59.770609+00:00"
+  "generatedAt": "2026-12-15T21:31:23.722090+00:00"
 }

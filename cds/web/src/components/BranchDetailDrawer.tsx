@@ -13,8 +13,9 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { DatabaseExecutionNotice } from '@/components/branch/DatabaseExecutionNotice';
 import { DatabasePassPanel } from '@/components/branch/DatabasePassPanel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Braces, CheckCircle2, Clock, Copy, Database, Eye, EyeOff, ExternalLink, GitBranch, GitPullRequest, HelpCircle, Loader2, Maximize2, Play, PowerOff, RefreshCw, Rocket, RotateCw, Search, Settings, Square, Table2, Terminal, Trash2, X } from 'lucide-react';
+import { AlertCircle, ArrowDownToLine, Braces, CheckCircle2, Clock, Columns2, Copy, Database, Eye, EyeOff, ExternalLink, GitBranch, GitPullRequest, HelpCircle, Loader2, Maximize2, Minimize2, MoreHorizontal, Play, PowerOff, RefreshCw, Rocket, RotateCw, Search, Settings, Square, Table2, Terminal, Trash2, WrapText, Wrench, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
 import { useCanManageConsole, useFocusTrap, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE } from '@/components/layout/AppShell';
 import { apiRequest, apiUrl, ApiError } from '@/lib/api';
 import { githubPullRequestUrl } from '@/lib/github-urls';
@@ -24,7 +25,7 @@ import { useNowTick } from '@/hooks/useNowTick';
 import { statusClass, statusRailClass } from '@/lib/statusStyle';
 import { ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
 import { BranchDrawerSkeleton } from '@/components/branch/BranchDrawerSkeleton';
-import { DRAWER_TAB_BUTTON_CLASS, DRAWER_TAB_NAV_CLASS, drawerTabs, type DrawerTab } from '@/components/branch/drawerTabs';
+import { DRAWER_TAB_BUTTON_CLASS, DRAWER_TAB_NAV_CLASS, drawerTabs, resolveDrawerTabShortcutIndex, type DrawerTab } from '@/components/branch/drawerTabs';
 import { EnvEditor } from '@/pages/cds-settings/EnvEditor';
 import type { DeploymentPath } from '../../../src/shared/deployment-path';
 import { DeploymentFailurePath } from '@/components/deployment/DeploymentFailurePath';
@@ -49,6 +50,8 @@ import { DbProbePanel } from '@/components/branch/DbProbePanel';
 import { IndexCatalogPanel } from '@/components/branch/IndexCatalogPanel';
 import { ReferencesPanel } from '@/components/branch/ReferencesPanel';
 import { RelationCard } from '@/components/branch/RelationCard';
+import { BranchCommitsLedger } from '@/components/branch/BranchCommitsLedger';
+import { BranchServiceMaintenanceBar } from '@/components/branch/BranchServiceMaintenanceBar';
 import { findCurrentDeploymentRunId } from '@/lib/deploymentMeta';
 import { deriveBranchPhases, type PhaseKey } from '@/lib/deploymentPhases';
 import { normalizeContainerLogsForDisplay } from '@/lib/containerLogs';
@@ -112,6 +115,7 @@ interface BranchDetailData {
   ciImageError?: string;
   ciWorkflowRunUrl?: string;
   commitSha?: string;
+  pinnedCommit?: string | null;
   subject?: string;
   githubRepoFullName?: string;
   githubCommitSha?: string;
@@ -546,26 +550,52 @@ const TRIGGER_LOGS_PAGE_SIZE = 20;
 // 免得改了一边忘另一边（predicate-and-wiring-discipline 形状 3）。
 
 
+interface DrawerTabBadge {
+  text: string;
+  tone: 'neutral' | 'ok' | 'warn' | 'bad' | 'info';
+}
+
+const TAB_BADGE_TONE_CLASS: Record<DrawerTabBadge['tone'], string> = {
+  neutral: 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-muted-foreground',
+  ok: 'border-ok/35 bg-ok-soft text-ok',
+  warn: 'border-warn/40 bg-warn-soft text-warn',
+  bad: 'border-destructive/40 bg-destructive/12 text-destructive',
+  info: 'border-info/35 bg-info-soft text-info',
+};
+
 function DrawerTabButton({
   tab,
   active,
+  badge,
+  shortcutHint,
   onClick,
 }: {
   tab: { key: DrawerTab; label: string; planned?: boolean };
   active: boolean;
+  badge?: DrawerTabBadge | null;
+  shortcutHint?: string;
   onClick: () => void;
 }): JSX.Element {
   return (
     <button
       type="button"
+      title={shortcutHint ? `${tab.label} (${shortcutHint})` : undefined}
       className={`${DRAWER_TAB_BUTTON_CLASS} ${
-        active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+        active ? 'font-semibold text-foreground' : 'text-foreground/75 hover:text-foreground'
       }`}
       onClick={onClick}
     >
-      {tab.label}
-      {tab.planned ? <span className="rounded border border-[hsl(var(--hairline))] px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">计划</span> : null}
-      {active ? <span className="absolute inset-x-2 bottom-0 h-px bg-primary" /> : null}
+      <span>{tab.label}</span>
+      {badge ? (
+        <span
+          aria-hidden="true"
+          className={`rounded border px-1.5 py-0.5 font-mono text-[0.625rem] font-semibold leading-none tabular-nums ${TAB_BADGE_TONE_CLASS[badge.tone]}`}
+        >
+          {badge.text}
+        </span>
+      ) : null}
+      {tab.planned ? <span aria-hidden="true" className="rounded border border-[hsl(var(--hairline))] px-1.5 py-0.5 text-[0.625rem] font-medium text-muted-foreground">计划</span> : null}
+      {active ? <span className="absolute inset-x-2 bottom-0 h-0.5 bg-primary" /> : null}
     </button>
   );
 }
@@ -939,6 +969,24 @@ export function BranchDetailDrawer({
   const [activeTab, setActiveTab] = useState<DrawerTab>(initialResourceId ? 'services' : initialTab || 'overview');
   const [configSection, setConfigSection] = useState<ConfigSection>(initialConfigSection || 'variables');
   const [headerRefreshing, setHeaderRefreshing] = useState(false);
+  const [wideMode, setWideMode] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('cds_drawer_wide') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [tempWideForSplit, setTempWideForSplit] = useState(false);
+  const persistWideMode = useCallback((next: boolean) => {
+    setWideMode(next);
+    try {
+      window.localStorage.setItem('cds_drawer_wide', next ? '1' : '0');
+    } catch {
+      // ignore storage quota / privacy mode errors
+    }
+  }, []);
+  const [pendingConfigRestart, setPendingConfigRestart] = useState<string | null>(null);
+  const [maintenanceFocusProfileId, setMaintenanceFocusProfileId] = useState<string | null>(null);
 
   // 只用分支快照解锁页签。每个 GET 独立完成、重试和取消，无关页签不占浏览器连接。
   const scope = useMemo(() => ({ projectId, branchId, canManageConsole }), [projectId, branchId, canManageConsole]);
@@ -1143,8 +1191,19 @@ export function BranchDetailDrawer({
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null);
   const [serviceLogs, setServiceLogs] = useState<ServiceLogsState>({ status: 'idle' });
+  const primaryLogGateRef = useRef(createLatestWinsGate());
+  const [splitLogsOpen, setSplitLogsOpen] = useState(false);
+  const [secondaryLogServiceId, setSecondaryLogServiceId] = useState<string | null>(null);
+  const [secondaryServiceLogs, setSecondaryServiceLogs] = useState<ServiceLogsState>({ status: 'idle' });
+  const secondaryLogGateRef = useRef(createLatestWinsGate());
+  const activeSecondaryLogIdRef = useRef<string | null>(null);
+  const userPickedLogsModeRef = useRef(false);
   const [logQuery, setLogQuery] = useState('');
   const logsSectionRef = useRef<HTMLElement | null>(null);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const skipNextTabScrollResetRef = useRef(false);
+  const lastScrollBranchIdRef = useRef<string | null>(branchId);
+  const [copiedHeaderField, setCopiedHeaderField] = useState<'branch' | 'sha' | null>(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
   // 失败诊断(2026-05-04 UX 优化):分支 status === 'error' 时 lazy-load,显示
   // 错误归类 + 最后 5 行 stderr + 责任归属。
@@ -1288,18 +1347,28 @@ export function BranchDetailDrawer({
   useEffect(() => {
     if (!open || !branchId) return;
     failureAutoSwitchedRef.current = !!initialTab;
+    userPickedLogsModeRef.current = false;
     setActiveTab(initialResourceId ? 'services' : initialTab || 'overview');
     setConfigSection(initialConfigSection || 'variables');
     setLogsMode('system');
     setSelectedBuildLog(null);
     setSelectedServiceId(null);
     setSelectedResourceId(initialResourceId || null);
+    setPendingConfigRestart(null);
+    setMaintenanceFocusProfileId(null);
+    setSplitLogsOpen(false);
+    setTempWideForSplit(false);
+    setSecondaryLogServiceId(null);
+    setSecondaryServiceLogs({ status: 'idle' });
+    secondaryLogGateRef.current.newSession();
+    activeSecondaryLogIdRef.current = null;
     // 2026-05-14 Codex review P2：切到另一分支时必须清空内联容器日志的
     // 用户选择，否则 drawer 复用、且新分支有同名 profileId 时，旧分支选过
     // 的 profile 会粘住，deploymentLogProfileId 不再回退到新分支的
     // errored/running service。
     setSelectedDeploymentLogProfileId(null);
     setServiceLogs({ status: 'idle' });
+    primaryLogGateRef.current.newSession();
     setLogQuery('');
     setShowAllHistory(false);
     setVersionBusyId(null);
@@ -1564,6 +1633,11 @@ export function BranchDetailDrawer({
       const method = action === 'delete' ? 'DELETE' : 'POST';
       // 删分支带上派生库的去向（收敛 3）：默认保留，勾选丢弃的走后端门禁
       await apiRequest(path, extra?.dbs ? { method, body: { dbs: extra.dbs.map((d) => ({ entryId: d.entryId, dbName: d.dbName, action: d.action, ...(d.confirmDbName ? { confirmDbName: d.confirmDbName } : {}) })) } } : { method });
+      // 原地 restart 与 stop 均不会按新环境变量、数据库隔离或容器命令/端口重建容器，
+      // 因此仅在整分支重新部署（deploy）后清除待重部署配置提醒（Codex P2 / Bugbot High）。
+      if (action === 'deploy') {
+        setPendingConfigRestart(null);
+      }
       onToast?.(`${label} 已提交`);
       onActionComplete?.(action);
       if (action === 'delete') {
@@ -1595,6 +1669,7 @@ export function BranchDetailDrawer({
           body: rollback ? { versionId: version.id } : { branchId },
         },
       );
+      setPendingConfigRestart(null);
       onToast?.(`${rollback ? '版本回滚' : '版本重新部署'}已提交${response.runId ? `，runId: ${response.runId}` : ''}`);
       await load();
       onActionComplete?.('deploy');
@@ -1627,6 +1702,7 @@ export function BranchDetailDrawer({
       await apiRequest(`/api/branches/${encodeURIComponent(branchId)}/deploy`, {
         method: 'POST',
       });
+      setPendingConfigRestart(null);
       await load();
       onActionComplete?.('deploy');
     } catch (err) {
@@ -1662,6 +1738,9 @@ export function BranchDetailDrawer({
         : scope === 'shared'
           ? '已切为共享库,重新部署后生效'
           : '已恢复继承项目配置,重新部署后生效');
+      if (branch?.status === 'running') {
+        setPendingConfigRestart('数据库隔离档位已更新，运行中容器需重新部署后切换至新数据库。');
+      }
       await load();
     } catch (err) {
       const message = err instanceof ApiError ? err.message : String(err);
@@ -1673,19 +1752,44 @@ export function BranchDetailDrawer({
 
   const loadServiceLogs = useCallback(async (profileId: string) => {
     if (!branchId) return;
+    const forBranch = branchId;
+    const ticket = primaryLogGateRef.current.begin();
     setSelectedServiceId(profileId);
     setServiceLogs({ status: 'loading', profileId });
     // 复制集成员容器日志（2026-07-25，debt #4 偿还）：选择键形如 `pid::memberId`
     const [pid, memberId] = profileId.split('::');
     try {
-      const res = await apiRequest<{ logs: string }>(`/api/branches/${encodeURIComponent(branchId)}/container-logs`, {
+      const res = await apiRequest<{ logs: string }>(`/api/branches/${encodeURIComponent(forBranch)}/container-logs`, {
         method: 'POST',
         body: memberId ? { profileId: pid, memberId } : { profileId },
       });
+      if (branchIdRef.current !== forBranch || !primaryLogGateRef.current.accept(ticket)) return;
       setServiceLogs({ status: 'ok', profileId, logs: res.logs || '' });
     } catch (err) {
+      if (branchIdRef.current !== forBranch || !primaryLogGateRef.current.accept(ticket)) return;
       const message = err instanceof ApiError ? err.message : String(err);
       setServiceLogs({ status: 'error', profileId, message });
+    }
+  }, [branchId]);
+
+  const loadSecondaryServiceLogs = useCallback(async (profileId: string) => {
+    if (!branchId) return;
+    const forBranch = branchId;
+    const ticket = secondaryLogGateRef.current.begin();
+    setSecondaryLogServiceId(profileId);
+    setSecondaryServiceLogs({ status: 'loading', profileId });
+    const [pid, memberId] = profileId.split('::');
+    try {
+      const res = await apiRequest<{ logs: string }>(`/api/branches/${encodeURIComponent(forBranch)}/container-logs`, {
+        method: 'POST',
+        body: memberId ? { profileId: pid, memberId } : { profileId },
+      });
+      if (branchIdRef.current !== forBranch || !secondaryLogGateRef.current.accept(ticket)) return;
+      setSecondaryServiceLogs({ status: 'ok', profileId, logs: res.logs || '' });
+    } catch (err) {
+      if (branchIdRef.current !== forBranch || !secondaryLogGateRef.current.accept(ticket)) return;
+      const message = err instanceof ApiError ? err.message : String(err);
+      setSecondaryServiceLogs({ status: 'error', profileId, message });
     }
   }, [branchId]);
 
@@ -1699,8 +1803,10 @@ export function BranchDetailDrawer({
           await loadSystemLogs();
         } else if (canManageConsole && logsMode === 'webhook') {
           await loadTriggerLogs();
-        } else if (logsMode === 'container' && selectedServiceId) {
-          await loadServiceLogs(selectedServiceId);
+        } else if (logsMode === 'container') {
+          if (selectedServiceId) await loadServiceLogs(selectedServiceId);
+          const secondaryTarget = secondaryLogServiceId || activeSecondaryLogIdRef.current;
+          if (splitLogsOpen && secondaryTarget) await loadSecondaryServiceLogs(secondaryTarget);
         }
       } else if (activeTab === 'config') {
         await loadEnv();
@@ -1723,12 +1829,15 @@ export function BranchDetailDrawer({
     load,
     loadEnv,
     loadMetrics,
+    loadSecondaryServiceLogs,
     loadServiceLogs,
     loadSystemLogs,
     loadTriggerLogs,
     logsMode,
     onToast,
+    secondaryLogServiceId,
     selectedServiceId,
+    splitLogsOpen,
   ]);
 
   const visibleDeployments = useMemo(() => {
@@ -1884,7 +1993,8 @@ export function BranchDetailDrawer({
       previewUrl: canOpenPreview ? previewUrl : '',
     });
   }, [branch, canOpenPreview, infraServices, previewUrl, resourceProfiles, resourceSnapshot, showingResources, inventory.pending]);
-  const selectedResource = resources.find((resource) => resource.id === selectedResourceId) || resources[0] || null;
+  const defaultResource = resources.find((resource) => resource.kind !== 'app') || resources[0] || null;
+  const selectedResource = (selectedResourceId ? resources.find((resource) => resource.id === selectedResourceId) : null) || defaultResource;
   // 复制集副本日志目标（2026-07-26 用户反馈「副本日志看不了 / 分不清」修复）：
   // 副本选择键形如 `pid::memberId`，在 services 里永远匹配不到——旧代码兜底到
   // services[0]，面板身份校验（state.profileId === service.profileId）失败后直接
@@ -2166,22 +2276,116 @@ export function BranchDetailDrawer({
     }
   }, [branch]);
 
+  const secondaryLogService: ServiceState | null = useMemo(() => {
+    const fallback = services.find((svc) => svc.profileId !== selectedService?.profileId) || services[0] || null;
+    if (!secondaryLogServiceId) return fallback;
+    return services.find((svc) => svc.profileId === secondaryLogServiceId) || fallback;
+  }, [secondaryLogServiceId, selectedService?.profileId, services]);
+  activeSecondaryLogIdRef.current = secondaryLogService?.profileId ?? null;
+  const effectiveWideDrawer = wideMode || (activeTab === 'logs' && logsMode === 'container' && splitLogsOpen && tempWideForSplit);
+  const handleToggleWideDrawer = useCallback(() => {
+    if (effectiveWideDrawer) {
+      setTempWideForSplit(false);
+      if (wideMode) persistWideMode(false);
+    } else {
+      persistWideMode(true);
+    }
+  }, [effectiveWideDrawer, persistWideMode, wideMode]);
+
+  const tabBadges = useMemo<Partial<Record<DrawerTab, DrawerTabBadge>>>(() => {
+    const map: Partial<Record<DrawerTab, DrawerTabBadge>> = {};
+    if (services.length > 0) {
+      const errCount = services.filter((s) => s.status === 'error').length;
+      const upCount = services.filter((s) => s.status === 'running').length;
+      map.overview = errCount > 0
+        ? { text: `${errCount} 异常`, tone: 'bad' }
+        : { text: `${upCount}/${services.length}`, tone: upCount === services.length && branch?.status === 'running' ? 'ok' : 'neutral' };
+    }
+    const replicaMembers = Object.values(branch?.replicaSets ?? {})
+      .filter((rs) => rs?.enabled)
+      .reduce((sum, rs) => sum + (rs.members?.length ?? 0), 0);
+    if (replicaMembers > 0) {
+      map.run = { text: `+${replicaMembers} 副本`, tone: 'info' };
+    } else if (services.length > 0) {
+      map.run = { text: `${services.length}`, tone: 'neutral' };
+    }
+    if (activeDeployment && activeDeployment.status === 'running') {
+      map.deployments = { text: '进行中', tone: 'info' };
+    } else if (branch?.pinnedCommit) {
+      map.deployments = { text: '已锁定', tone: 'warn' };
+    } else if (branch?.runningCommitSha && branch?.targetCommitSha && branch.targetCommitSha !== branch.runningCommitSha) {
+      map.deployments = { text: '待更新', tone: 'info' };
+    }
+    if (branch?.status === 'error' || services.some((s) => s.status === 'error')) {
+      map.logs = { text: '异常', tone: 'bad' };
+    }
+    const isolatedDb = profileState.status === 'ok' && profileState.profiles.some(
+      (p) => (p.override?.dbScope ?? p.effective?.dbScope ?? p.baseline?.dbScope) === 'per-branch',
+    );
+    if (isolatedDb) {
+      map.services = { text: '独立库', tone: 'ok' };
+    } else if (infraServices.length > 0) {
+      map.services = { text: `${infraServices.length}`, tone: 'neutral' };
+    }
+    if (pendingConfigRestart && branch?.status === 'running') {
+      map.config = { text: '待生效', tone: 'warn' };
+    } else if (profileState.status === 'ok') {
+      const ovCount = profileState.profiles.filter((p) => p.hasOverride || p.override).length;
+      if (ovCount > 0) map.config = { text: `${ovCount} 覆写`, tone: 'neutral' };
+    }
+    return map;
+  }, [
+    activeDeployment,
+    branch?.pinnedCommit,
+    branch?.replicaSets,
+    branch?.runningCommitSha,
+    branch?.status,
+    branch?.targetCommitSha,
+    infraServices.length,
+    pendingConfigRestart,
+    profileState,
+    services,
+  ]);
+
   const openContainerLogs = useCallback((profileId?: string) => {
     // 复合键（副本）与普通服务键都接受：优先显式传入，其次保持当前选择
-    const target = profileId || selectedServiceId || selectedService?.profileId;
+    const errored = services.find((svc) => svc.status === 'error')?.profileId;
+    const target = profileId || selectedServiceId || errored || selectedService?.profileId;
+    userPickedLogsModeRef.current = true;
     setLogsMode('container');
     setActiveTab('logs');
     if (target) {
       void loadServiceLogs(target);
     }
-  }, [loadServiceLogs, selectedServiceId, selectedService?.profileId]);
+  }, [loadServiceLogs, selectedService?.profileId, selectedServiceId, services]);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'logs' || userPickedLogsModeRef.current) return;
+    if (services.length === 0) return;
+    const errored = services.find((svc) => svc.status === 'error')?.profileId;
+    const target = selectedServiceId || errored || services[0]?.profileId;
+    if (!target) return;
+    setLogsMode('container');
+    if (serviceLogs.profileId !== target || serviceLogs.status === 'idle') {
+      void loadServiceLogs(target);
+    }
+  }, [activeTab, loadServiceLogs, open, selectedServiceId, serviceLogs.profileId, serviceLogs.status, services]);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'logs' || logsMode !== 'container' || !splitLogsOpen || !secondaryLogService?.profileId) return;
+    if (secondaryServiceLogs.profileId === secondaryLogService.profileId && secondaryServiceLogs.status !== 'idle') return;
+    void loadSecondaryServiceLogs(secondaryLogService.profileId);
+  }, [activeTab, loadSecondaryServiceLogs, logsMode, open, secondaryLogService?.profileId, secondaryServiceLogs.profileId, secondaryServiceLogs.status, splitLogsOpen]);
 
   const openFailureLogs = useCallback((profileId?: string) => {
+    if (activeTab !== 'logs') {
+      skipNextTabScrollResetRef.current = true;
+    }
     openContainerLogs(profileId);
     window.requestAnimationFrame(() => {
       logsSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     });
-  }, [openContainerLogs]);
+  }, [activeTab, openContainerLogs]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -2190,6 +2394,72 @@ export function BranchDetailDrawer({
       delete document.body.dataset.cdsBranchDrawerOpen;
     };
   }, [open]);
+
+  useEffect(() => {
+    const branchChanged = lastScrollBranchIdRef.current !== branchId;
+    lastScrollBranchIdRef.current = branchId;
+    if (branchChanged) {
+      skipNextTabScrollResetRef.current = false;
+      scrollBodyRef.current?.scrollTo({ top: 0 });
+      return;
+    }
+    if (skipNextTabScrollResetRef.current) {
+      skipNextTabScrollResetRef.current = false;
+      window.requestAnimationFrame(() => {
+        logsSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      });
+      return;
+    }
+    scrollBodyRef.current?.scrollTo({ top: 0 });
+  }, [activeTab, branchId]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const idx = resolveDrawerTabShortcutIndex(event, drawerTabs.length);
+      if (idx === null) return;
+      const panel = drawerPanel.current;
+      if (!panel) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && activeEl !== document.body && !panel.contains(activeEl)) {
+        return;
+      }
+      const target = (event.target as HTMLElement | null) ?? activeEl;
+      if (target) {
+        if (
+          target.tagName === 'INPUT'
+          || target.tagName === 'TEXTAREA'
+          || target.tagName === 'SELECT'
+          || target.isContentEditable
+        ) {
+          return;
+        }
+        if (target.closest('[role="menu"], [role="listbox"], [role="alertdialog"]')) {
+          return;
+        }
+        const enclosingDialog = target.closest('[role="dialog"]');
+        if (enclosingDialog && enclosingDialog !== panel.parentElement) {
+          return;
+        }
+      }
+      const nextTab = drawerTabs[idx];
+      if (!nextTab) return;
+      event.preventDefault();
+      if (nextTab.key === 'logs' && activeTab !== 'logs' && branchId) {
+        if (!userPickedLogsModeRef.current && services.length > 0) {
+          const errored = services.find((svc) => svc.status === 'error')?.profileId;
+          const targetSvc = selectedServiceId || errored || services[0]?.profileId;
+          setLogsMode('container');
+          if (targetSvc) void loadServiceLogs(targetSvc);
+        } else if (logsMode === 'system') {
+          beginExperience('system-logs', branchId);
+        }
+      }
+      setActiveTab(nextTab.key);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, branchId, loadServiceLogs, logsMode, open, selectedServiceId, services]);
 
   if (!open || !branchId) return null;
 
@@ -2203,7 +2473,7 @@ export function BranchDetailDrawer({
       />
       <div
         ref={drawerPanel}
-        className="cds-branch-detail-drawer cds-drawer-anim relative z-10 ml-auto flex h-full w-full flex-col bg-[hsl(var(--surface-base))] shadow-2xl md:w-2/3 md:border-l md:border-[hsl(var(--hairline))]"
+        className={`cds-branch-detail-drawer cds-drawer-anim relative z-10 ml-auto flex h-full w-full flex-col bg-[hsl(var(--surface-base))] shadow-2xl ${effectiveWideDrawer ? 'md:w-[min(96vw,90rem)] md:border-l' : 'md:w-2/3 md:border-l'} md:border-[hsl(var(--hairline))]`}
         style={{ minHeight: 0 }}
       >
         {factsUpdatedAt ? <div className="shrink-0 px-4 pt-2 text-right text-[0.625rem] text-muted-foreground" aria-label="部署事实更新时间">事实更新于 {new Date(factsUpdatedAt).toLocaleTimeString('zh-CN')} · 自动刷新</div> : null}
@@ -2213,29 +2483,67 @@ export function BranchDetailDrawer({
             {branch ? (
               <>
                 <span className="text-muted-foreground/60">·</span>
-                <span className="min-w-0 truncate whitespace-nowrap font-mono text-xs">{branch.branch}</span>
+                <button
+                  type="button"
+                  className="inline-flex min-w-0 items-center gap-1 rounded px-1 py-0.5 font-mono text-xs font-semibold text-foreground transition-colors hover:bg-[hsl(var(--surface-sunken))]"
+                  title="点击复制分支名"
+                  onClick={() => {
+                    copyTextToClipboard(branch.branch)
+                      .then(() => {
+                        setCopiedHeaderField('branch');
+                        onToast?.(`已复制分支名：${branch.branch}`);
+                        window.setTimeout(() => setCopiedHeaderField((cur) => (cur === 'branch' ? null : cur)), 1500);
+                      })
+                      .catch(() => {});
+                  }}
+                >
+                  <span className="min-w-0 truncate whitespace-nowrap">{branch.branch}</span>
+                  {copiedHeaderField === 'branch' ? <CheckCircle2 className="h-3 w-3 shrink-0 text-ok" /> : null}
+                </button>
                 {/* 2026-07-25 用户拍板：状态条并入标题行（不重要信息丢弃，不再单独占一格） */}
-                <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[0.625rem] ${statusClass(branch.status)}`}>{statusLabel(branch.status)}</span>
+                <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[0.625rem] font-semibold ${statusClass(branch.status)}`}>{statusLabel(branch.status)}</span>
                 {isDemoBranch(branch) ? (
                   <span
-                    className="shrink-0 rounded border border-warn/40 bg-warn-soft px-1.5 py-0.5 text-[0.625rem] text-warn"
+                    className="shrink-0 rounded border border-warn/40 bg-warn-soft px-1.5 py-0.5 text-[0.625rem] font-medium text-warn"
                     title={branch.notes}
                     data-testid="drawer-demo-badge"
                   >演示数据 · 不会真的{branch.status === 'building' || branch.status === 'starting' ? '构建' : '运行'}</span>
                 ) : null}
                 {branch.mirror ? (
                   <span
-                    className="shrink-0 rounded border border-info/40 bg-info-soft px-1.5 py-0.5 text-[0.625rem] text-info"
+                    className="shrink-0 rounded border border-info/40 bg-info-soft px-1.5 py-0.5 text-[0.625rem] font-medium text-info"
                     title="父实例镜像：这是采集时刻的状态，本实例上没有对应容器；日志、exec、实时 docker stats 在这里都拿不到"
                     data-testid="drawer-mirror-badge"
                   >镜像 · 采集于 {new Date(branch.mirror.capturedAt).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
                 ) : null}
-                <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground">运行 {branch.runningCommitSha?.slice(0, 7) || '未确认'}</span>
+                {branch.runningCommitSha ? (
+                  <button
+                    type="button"
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 font-mono text-xs font-medium text-foreground/80 transition-colors hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
+                    title={`点击复制运行提交号：${branch.runningCommitSha}`}
+                    onClick={() => {
+                      const sha = branch.runningCommitSha;
+                      if (!sha) return;
+                      copyTextToClipboard(sha)
+                        .then(() => {
+                          setCopiedHeaderField('sha');
+                          onToast?.(`已复制运行提交：${sha.slice(0, 7)}`);
+                          window.setTimeout(() => setCopiedHeaderField((cur) => (cur === 'sha' ? null : cur)), 1500);
+                        })
+                        .catch(() => {});
+                    }}
+                  >
+                    <span>运行 {branch.runningCommitSha.slice(0, 7)}</span>
+                    {copiedHeaderField === 'sha' ? <CheckCircle2 className="h-3 w-3 shrink-0 text-ok" /> : null}
+                  </button>
+                ) : (
+                  <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground">运行 未确认</span>
+                )}
                 {(() => {
                   const svcList = Object.values(branch.services || {});
                   if (!svcList.length) return null;
                   const up = svcList.filter((x) => (x as { status?: string }).status === 'running').length;
-                  return <span className="shrink-0 text-[0.6875rem] text-muted-foreground">服务 {up}/{svcList.length}</span>;
+                  return <span className="shrink-0 text-xs font-medium text-foreground/80">服务 {up}/{svcList.length}</span>;
                 })()}
               </>
             ) : null}
@@ -2277,6 +2585,19 @@ export function BranchDetailDrawer({
                 <GitBranch />
               </Button>
             )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="hidden md:inline-flex"
+              onClick={handleToggleWideDrawer}
+              title={effectiveWideDrawer ? '收起为标准三分之二抽屉宽度' : '展开为宽屏工作台（适合拓扑画布、双容器日志对照与数据工作区）'}
+              aria-pressed={effectiveWideDrawer}
+              data-testid="drawer-wide-toggle"
+            >
+              {effectiveWideDrawer ? <Minimize2 /> : <Maximize2 />}
+              {effectiveWideDrawer ? '标准宽' : '宽屏'}
+            </Button>
             <Button asChild variant="ghost" size="sm" title="打开分支详情页">
               <a href={fullPageHref}>
                 <ExternalLink />
@@ -2300,7 +2621,11 @@ export function BranchDetailDrawer({
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto pb-32 sm:pb-24" style={{ overscrollBehavior: 'contain' }}>
+        <div
+          ref={scrollBodyRef}
+          className={`min-h-0 flex-1 overflow-y-auto ${activeTab === 'logs' ? 'pb-0 md:flex md:flex-col md:overflow-hidden' : 'pb-8'}`}
+          style={{ overscrollBehavior: 'contain' }}
+        >
           {/*
                 加载骨架必须是总览的形状（2026-09-17 用户反馈「先出一幅老骨架、三秒后再出一幅更像真实的骨架」）：
                 通用的「四块指标 + 两块内容」和数据到达后的「判断行 / 关系 / 入口 / 曲线」根本不是一个轮廓，
@@ -2310,7 +2635,7 @@ export function BranchDetailDrawer({
               {loading && !branch ? <BranchDrawerSkeleton status={branchStatus} /> : null}
           {error ? <div className="p-5"><ErrorBlock message={error} /></div> : null}
           {branch ? (
-            <div className={activeTab === 'logs' ? 'flex min-h-full flex-col' : undefined}>
+            <div className={activeTab === 'logs' ? 'flex min-h-full flex-col md:h-full md:min-h-0 md:flex-1' : undefined}>
               {!canOpenPreview ? <p role="status" className="px-5 py-3 text-sm text-muted-foreground">{MEMBER_PREVIEW_MODE_NOTICE}</p> : null}
               {/* URL 优先用调用方算好的 previewUrl(simple 模式=simplePreviewUrl,
                   set-default 后真正生效的主域名),缺失才回退 branch.previewUrl。
@@ -2329,7 +2654,7 @@ export function BranchDetailDrawer({
               {/* 说明区（上次停止 / 最近失败 / 服务未运行）只在真有话说时才渲染：
                   运行中、构建中的分支此前也顶着一条空的 py-4 section，页签上方多出一条空带（2026-09-17 用户圈出）。 */}
               {branchNoticeVisible(branch, currentFailureReason) ? (
-              <section className="border-b border-[hsl(var(--hairline))] px-5 py-4">
+              <section className="border-b border-[hsl(var(--hairline))] max-h-[28vh] shrink-0 overflow-y-auto px-5 py-4">
                 {(() => {
                   const origin = branchOriginInsight(branch);
                   const recoveredRuntimeWithoutDeployLog =
@@ -2429,7 +2754,7 @@ export function BranchDetailDrawer({
                               <div className="text-destructive/90">{diag.errorHint}</div>
                             ) : null}
                             {keyLines.length > 0 ? (
-                              <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded border border-destructive/20 bg-[hsl(var(--surface-sunken))] px-2 py-1 font-mono text-[0.625rem] leading-4 text-foreground/85">
+                              <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded border border-destructive/20 bg-[hsl(var(--code-bg))] px-2.5 py-1.5 font-mono text-xs font-medium leading-5 text-[hsl(var(--code-fg))]">
                                 {keyLines.join('\n')}
                               </pre>
                             ) : null}
@@ -2466,10 +2791,17 @@ export function BranchDetailDrawer({
               ) : null}
 
               <nav className={DRAWER_TAB_NAV_CLASS}>
-                {drawerTabs.map((tab) => (
-                  <DrawerTabButton key={tab.key} tab={tab} active={activeTab === tab.key} onClick={() => {
-                    if (tab.key === 'logs' && activeTab !== 'logs' && logsMode === 'system' && branchId) {
-                      beginExperience('system-logs', branchId);
+                {drawerTabs.map((tab, index) => (
+                  <DrawerTabButton key={tab.key} tab={tab} active={activeTab === tab.key} badge={tabBadges[tab.key] ?? null} shortcutHint={`Alt+${index + 1}`} onClick={() => {
+                    if (tab.key === 'logs' && activeTab !== 'logs' && branchId) {
+                      if (!userPickedLogsModeRef.current && services.length > 0) {
+                        const errored = services.find((svc) => svc.status === 'error')?.profileId;
+                        const target = selectedServiceId || errored || services[0]?.profileId;
+                        setLogsMode('container');
+                        if (target) void loadServiceLogs(target);
+                      } else if (logsMode === 'system') {
+                        beginExperience('system-logs', branchId);
+                      }
                     }
                     setActiveTab(tab.key);
                   }} />
@@ -2477,41 +2809,85 @@ export function BranchDetailDrawer({
               </nav>
 
               <div className={activeTab === 'logs' ? 'flex min-h-0 flex-1 flex-col p-5' : 'p-5'}>
+                {pendingConfigRestart && branch.status === 'running' ? (
+                  <div
+                    role="status"
+                    data-testid="pending-config-restart-banner"
+                    className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-xs text-warn"
+                  >
+                    <span className="font-medium">{pendingConfigRestart}</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="default"
+                        disabled={!!currentActionBusy}
+                        onClick={() => void runBranchAction('deploy', '重新部署')}
+                      >
+                        <Play />
+                        重新部署生效
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setPendingConfigRestart(null)}
+                      >
+                        稍后处理
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
                 {Object.keys(readFailures).length > 0 ? <div role="alert" className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-warn/35 bg-warn-soft px-3 py-2 text-sm">
                   <span>{Object.keys(readFailures).join('、')}读取失败，当前结果不完整；未读取到的内容不能视为不存在。</span>
                   <Button variant="outline" size="sm" onClick={() => void load()}>重试读取</Button>
                   <details className="basis-full"><summary className="cursor-pointer">查看读取错误</summary><ul className="mt-2 space-y-1">{Object.entries(readFailures).map(([source, message]) => <li key={source}>{source}：{message}</li>)}</ul></details>
                 </div> : null}
                 {activeTab === 'run' ? (
-                  canManageConsole ? <ReplicaSetPanel
-                    branchId={branch.id}
-                    previewUrl={primaryEntryUrl}
-                    services={branch.services || {}}
-                    infra={infraServices.map((svc) => ({ id: svc.id, name: svc.name, dockerImage: svc.dockerImage, status: svc.status }))}
-                    entries={[
-                      // 入口卡入画布（2026-07-26 用户拍板）：抽屉头部入口卡只留总览，
-                      // 运行画布的入口节点承载同一组公开入口（主应用 + 其他 Web 页面）
-                      ...(primaryEntryUrl ? [{ name: primaryEntry?.name || '主应用', url: primaryEntryUrl }] : []),
-                      ...[...webEntries]
-                        .sort((a, b) => a.name.localeCompare(b.name))
-                        .map((entry) => ({ name: entry.name, url: entry.url })),
-                    ]}
-                    onToast={onToast}
-                    onOpenRelations={() => {
-                      if (onOpenRelations) onOpenRelations(branch.id, false);
-                      else setActiveTab('overview');
-                    }}
-                  /> : <section className="cds-surface-raised cds-hairline px-5 py-8 text-sm text-muted-foreground">
-                    副本管理仅系统所有者可用，请联系所有者配置副本、分流实测或数据库保护。已授权分支的部署、启停和资源只读查看仍可使用。
-                  </section>
+                  <>
+                    {canManageConsole ? <ReplicaSetPanel
+                      branchId={branch.id}
+                      previewUrl={primaryEntryUrl}
+                      services={branch.services || {}}
+                      infra={infraServices.map((svc) => ({ id: svc.id, name: svc.name, dockerImage: svc.dockerImage, status: svc.status }))}
+                      entries={[
+                        // 入口卡入画布（2026-07-26 用户拍板）：抽屉头部入口卡只留总览，
+                        // 运行画布的入口节点承载同一组公开入口（主应用 + 其他 Web 页面）
+                        ...(primaryEntryUrl ? [{ name: primaryEntry?.name || '主应用', url: primaryEntryUrl }] : []),
+                        ...[...webEntries]
+                          .sort((a, b) => a.name.localeCompare(b.name))
+                          .map((entry) => ({ name: entry.name, url: entry.url })),
+                      ]}
+                      onToast={onToast}
+                      onOpenRelations={() => {
+                        if (onOpenRelations) onOpenRelations(branch.id, false);
+                        else setActiveTab('overview');
+                      }}
+                    /> : <section className="cds-surface-raised cds-hairline px-5 py-8 text-sm text-muted-foreground">
+                      副本管理仅系统所有者可用，请联系所有者配置副本、分流实测或数据库保护。已授权分支的部署、启停和资源只读查看仍可使用。
+                    </section>}
+                    {canManageConsole ? <BranchServiceMaintenanceBar
+                      projectId={projectId}
+                      branchId={branch.id}
+                      branchRunning={branch.status === 'running'}
+                      canManageConsole={canManageConsole}
+                      services={branch.services || {}}
+                      focusProfileId={maintenanceFocusProfileId}
+                      onFocusConsumed={() => setMaintenanceFocusProfileId(null)}
+                      onOpenServiceLogs={(pid) => openContainerLogs(pid)}
+                      onBranchRefresh={load}
+                      onConfigMutated={(reason) => setPendingConfigRestart(reason)}
+                      onToast={onToast}
+                    /> : null}
+                  </>
                 ) : null}
                 {activeTab === 'deployments' ? (
                   <div className="space-y-4">
                     {/* 方案 A：构建日志内联在部署页签（一次性记录跟事件走）——点任意
                         部署记录的「日志」在此就地展开，不再跳日志页签 */}
                     {selectedBuildLog ? (
-                      <section className="cds-surface-raised cds-hairline rounded-md border border-[hsl(var(--hairline))]">
-                        <header className="flex items-center gap-2 border-b border-[hsl(var(--hairline))] px-4 py-2.5">
+                      <section className="cds-surface-raised cds-hairline flex max-h-[26rem] flex-col overflow-hidden rounded-md border border-[hsl(var(--hairline))]">
+                        <header className="flex shrink-0 items-center gap-2 border-b border-[hsl(var(--hairline))] px-4 py-2.5">
                           <span className="text-xs font-semibold">构建日志 · {selectedBuildLog.title}</span>
                           {selectedBuildLog.commitSha ? (
                             <span className="rounded border border-[hsl(var(--hairline))] px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">{selectedBuildLog.commitSha.slice(0, 7)}</span>
@@ -2582,6 +2958,19 @@ export function BranchDetailDrawer({
                       currentRunId={findCurrentDeploymentRunId(deploymentRuns, branch)}
                       now={now}
                     /> : <p className="text-sm text-muted-foreground">部署记录尚未确认。</p>}
+                    <BranchCommitsLedger
+                      projectId={projectId}
+                      branchId={branch.id}
+                      canManageConsole={canManageConsole}
+                      runningCommitSha={branch.runningCommitSha}
+                      targetCommitSha={branch.targetCommitSha}
+                      githubCommitSha={branch.githubCommitSha}
+                      pinnedCommit={branch.pinnedCommit}
+                      actionBusy={Boolean(currentActionBusy)}
+                      onChanged={load}
+                      onRedeploy={() => void runBranchAction('deploy', '重新部署')}
+                      onToast={onToast}
+                    />
                     {versions.pending ? <ContentLoading label="读取版本记录" variant="rows" />
                       : canManageConsole && (!readFailures['版本记录'] || deploymentVersions.length > 0) ? <DeploymentVersionLedger
                       versions={deploymentVersions}
@@ -2603,9 +2992,13 @@ export function BranchDetailDrawer({
                             <button
                               key={mode}
                               type="button"
-                              className={`h-8 rounded px-3 text-xs transition-colors ${logsMode === mode ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                              className={`h-8 rounded px-3 text-xs font-medium transition-colors ${logsMode === mode ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground shadow-sm' : 'text-foreground/75 hover:text-foreground'}`}
                               onClick={() => {
+                                userPickedLogsModeRef.current = true;
                                 if (mode === 'container') { openContainerLogs(); return; }
+                                if (mode === 'system' && logsMode !== 'system' && branchId) {
+                                  beginExperience('system-logs', branchId);
+                                }
                                 setLogsMode(mode);
                               }}
                             >
@@ -2614,12 +3007,33 @@ export function BranchDetailDrawer({
                           ))}
                         </div>
                         <div className="flex min-w-0 items-center gap-2">
-                          <input
-                            className="h-8 w-52 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 text-xs outline-none placeholder:text-muted-foreground focus:border-primary"
-                            value={logQuery}
-                            onChange={(event) => setLogQuery(event.target.value)}
-                            placeholder="Filter logs"
-                          />
+                          <div className="relative">
+                            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                            <input
+                              className="h-8 w-56 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] pl-8 pr-7 text-xs font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground focus:border-primary"
+                              value={logQuery}
+                              onChange={(event) => setLogQuery(event.target.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Escape' && logQuery) {
+                                  event.stopPropagation();
+                                  setLogQuery('');
+                                }
+                              }}
+                              placeholder="搜索日志关键字 / 状态码…"
+                              aria-label="搜索日志关键字或状态码"
+                            />
+                            {logQuery ? (
+                              <button
+                                type="button"
+                                className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-[hsl(var(--surface-raised))] hover:text-foreground"
+                                onClick={() => setLogQuery('')}
+                                title="清空搜索条件"
+                                aria-label="清空搜索条件"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            ) : null}
+                          </div>
                           <Button
                             type="button"
                             size="sm"
@@ -2630,6 +3044,9 @@ export function BranchDetailDrawer({
                               if (logsMode === 'http') return void load();
                               const target = selectedServiceId || selectedService?.profileId;
                               if (target) void loadServiceLogs(target);
+                              if (splitLogsOpen && secondaryLogService?.profileId) {
+                                void loadSecondaryServiceLogs(secondaryLogService.profileId);
+                              }
                             }}
                           >
                             <RefreshCw />
@@ -2653,59 +3070,147 @@ export function BranchDetailDrawer({
                       <>
                         {/* 容器选择器：主容器 / 副本容器分两行分组（2026-07-26 用户反馈——
                             此前 10 个 chip 挤一条横滚行，副本排末尾被遮住根本翻不到） */}
-                        <div className="space-y-2 border-b border-[hsl(var(--hairline))] px-4 py-3">
+                        <div className="shrink-0 space-y-2 border-b border-[hsl(var(--hairline))] px-4 py-3">
                           <div className="flex min-w-0 items-center gap-3">
-                            <span className="w-14 shrink-0 font-mono text-[0.625rem] uppercase tracking-wide text-muted-foreground">主容器</span>
+                            <span className="w-14 shrink-0 font-mono text-[0.6875rem] font-semibold uppercase tracking-wide text-foreground/75">主容器</span>
                             <div className="flex min-w-0 flex-1 flex-wrap gap-2">
                               {(services.length > 0 ? services : []).map((svc) => (
                                 <button
                                   key={svc.profileId}
                                   type="button"
-                                  className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-md border px-3 text-xs transition-colors ${
+                                  className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-md border px-3 text-xs font-medium transition-colors ${
                                     !selectedMemberTarget && selectedService?.profileId === svc.profileId
-                                      ? 'border-primary bg-primary/10 text-foreground'
-                                      : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 text-muted-foreground hover:text-foreground'
+                                      ? 'border-primary bg-primary/10 font-semibold text-foreground'
+                                      : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 text-foreground/80 hover:text-foreground'
                                   }`}
                                   onClick={() => openContainerLogs(svc.profileId)}
                                 >
                                   <span className={`h-1.5 w-1.5 rounded-full ${svc.status === 'running' ? 'bg-ok' : svc.status === 'error' ? 'bg-destructive' : 'bg-muted-foreground/40'}`} />
                                   {svc.profileId}
-                                  <span className="font-mono">:{svc.hostPort || '?'}</span>
+                                  <span className="font-mono text-muted-foreground">:{svc.hostPort || '?'}</span>
                                 </button>
                               ))}
                             </div>
+                            {services.length > 1 ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={splitLogsOpen ? 'secondary' : 'outline'}
+                                className={splitLogsOpen ? 'inline-flex' : 'hidden lg:inline-flex'}
+                                title="并排同时观察两个容器的实时标准输出（适合前端 + API 或网关 + 上游联调）"
+                                onClick={() => {
+                                  if (splitLogsOpen) {
+                                    setSplitLogsOpen(false);
+                                    setTempWideForSplit(false);
+                                  } else {
+                                    if (!wideMode) setTempWideForSplit(true);
+                                    setSplitLogsOpen(true);
+                                  }
+                                }}
+                                data-testid="toggle-split-container-logs"
+                              >
+                                <Columns2 />
+                                {splitLogsOpen ? '退出双屏' : '双容器对照'}
+                              </Button>
+                            ) : null}
                             <CopyServiceLogsButton service={selectedLogService} state={filterServiceLogs(serviceLogs, logQuery)} />
                           </div>
                           {memberLogTargets.length > 0 ? (
                             <div className="flex min-w-0 items-center gap-3">
-                              <span className="w-14 shrink-0 font-mono text-[0.625rem] uppercase tracking-wide text-indigo-500 dark:text-indigo-400">副本容器</span>
+                              <span className="w-14 shrink-0 font-mono text-[0.6875rem] font-semibold uppercase tracking-wide text-indigo-500 dark:text-indigo-400">副本容器</span>
                               <div className="flex min-w-0 flex-1 flex-wrap gap-2">
                                 {memberLogTargets.map(({ key, pid, member: m }) => (
                                   <button
                                     key={key}
                                     type="button"
-                                    className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-md border px-3 text-xs transition-colors ${
+                                    className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-md border px-3 text-xs font-medium transition-colors ${
                                       selectedServiceId === key
-                                        ? 'border-indigo-500 bg-indigo-500/10 text-foreground'
-                                        : 'border-indigo-500/40 bg-indigo-500/[.04] text-muted-foreground hover:text-foreground'
+                                        ? 'border-indigo-500 bg-indigo-500/10 font-semibold text-foreground'
+                                        : 'border-indigo-500/40 bg-indigo-500/[.04] text-foreground/80 hover:text-foreground'
                                     }`}
                                     title={`复制集副本容器 ${pid} · ${m.id}`}
                                     onClick={() => openContainerLogs(key)}
                                   >
                                     <span className={`h-1.5 w-1.5 rounded-full ${m.status === 'running' ? 'bg-ok' : m.status === 'error' ? 'bg-destructive' : 'bg-warn'}`} />
                                     {pid} · {m.id}
-                                    <span className="font-mono">:{m.hostPort || '?'}</span>
+                                    <span className="font-mono text-muted-foreground">:{m.hostPort || '?'}</span>
                                   </button>
                                 ))}
                               </div>
                             </div>
                           ) : null}
                         </div>
-                        <ServiceLogsPanel
-                          service={selectedLogService}
-                          state={filterServiceLogs(serviceLogs, logQuery)}
-                          replica={selectedMemberTarget ? { pid: selectedMemberTarget.pid, memberId: selectedMemberTarget.member.id } : undefined}
-                        />
+                        {splitLogsOpen && services.length > 1 ? (
+                          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] lg:grid-cols-2 lg:grid-rows-[auto_minmax(0,1fr)]">
+                            <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-1.5 text-xs lg:col-start-1 lg:row-start-1">
+                              <span className="font-semibold text-foreground/85">基准容器</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {selectedLogService ? (
+                                  <span className="inline-flex items-center gap-1.5 rounded border border-primary/50 bg-primary/10 px-2 py-0.5 font-mono text-[0.6875rem] font-semibold text-foreground">
+                                    <span className={`h-1.5 w-1.5 rounded-full ${selectedLogService.status === 'running' ? 'bg-ok' : selectedLogService.status === 'error' ? 'bg-destructive' : 'bg-muted-foreground/40'}`} />
+                                    {selectedMemberTarget ? `${selectedMemberTarget.pid} · ${selectedMemberTarget.member.id}` : selectedLogService.profileId}
+                                    <span className="text-muted-foreground">:{selectedLogService.hostPort || '?'}</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-muted-foreground">未选择</span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex min-h-0 flex-col overflow-hidden lg:col-start-1 lg:row-start-2">
+                              <ServiceLogsPanel
+                                service={selectedLogService}
+                                state={serviceLogs}
+                                query={logQuery}
+                                replica={selectedMemberTarget ? { pid: selectedMemberTarget.pid, memberId: selectedMemberTarget.member.id } : undefined}
+                              />
+                            </div>
+                            <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-y border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-1.5 text-xs lg:col-start-2 lg:row-start-1 lg:border-l lg:border-t-0">
+                              <span className="font-semibold text-foreground/85">对照容器</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {services.map((svc) => (
+                                  <button
+                                    key={svc.profileId}
+                                    type="button"
+                                    onClick={() => void loadSecondaryServiceLogs(svc.profileId)}
+                                    className={`rounded border px-2 py-0.5 font-mono text-[0.6875rem] font-medium transition-colors ${
+                                      secondaryLogService?.profileId === svc.profileId
+                                        ? 'border-primary bg-primary/10 font-semibold text-foreground'
+                                        : 'border-[hsl(var(--hairline))] text-foreground/75 hover:text-foreground'
+                                    }`}
+                                  >
+                                    {svc.profileId}
+                                  </button>
+                                ))}
+                                <button
+                                  type="button"
+                                  className="ml-1 inline-flex items-center rounded p-0.5 text-muted-foreground hover:text-foreground"
+                                  title="关闭对照容器"
+                                  aria-label="关闭对照容器"
+                                  onClick={() => {
+                                    setSplitLogsOpen(false);
+                                    setTempWideForSplit(false);
+                                  }}
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex min-h-0 flex-col overflow-hidden lg:col-start-2 lg:row-start-2 lg:border-l lg:border-[hsl(var(--hairline))]">
+                              <ServiceLogsPanel
+                                service={secondaryLogService}
+                                state={secondaryServiceLogs}
+                                query={logQuery}
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <ServiceLogsPanel
+                            service={selectedLogService}
+                            state={serviceLogs}
+                            query={logQuery}
+                            replica={selectedMemberTarget ? { pid: selectedMemberTarget.pid, memberId: selectedMemberTarget.member.id } : undefined}
+                          />
+                        )}
                       </>
                     )}
                   </section>
@@ -2725,6 +3230,7 @@ export function BranchDetailDrawer({
                     selectedResource={selectedResource}
                     initialDetailTab={initialResourceDetailTab}
                     onWorkbenchDismiss={resourceWorkbenchDirect ? onClose : undefined}
+                    onOpenDbIsolationSettings={canManageConsole ? () => { setConfigSection('settings'); setActiveTab('config'); } : undefined}
                     serviceLogs={serviceLogs}
                     branchName={branch.branch}
                     onSelect={(resource) => {
@@ -2840,6 +3346,11 @@ export function BranchDetailDrawer({
                     onRefreshMetrics={() => void loadMetrics()}
                     onConfigureEntries={canManageConsole ? () => setWebEntryConfigOpen(true) : undefined}
                     onOpenDeployments={() => setActiveTab('deployments')}
+                    onOpenServiceLogs={(pid) => openContainerLogs(pid)}
+                    onOpenServiceRuntime={canManageConsole ? (pid) => {
+                      setMaintenanceFocusProfileId(pid);
+                      setActiveTab('run');
+                    } : undefined}
                     relationSlot={branchId ? <RelationCard branchId={branchId} variant="row" previewUrl={primaryEntryUrl || undefined} onConfigure={canManageConsole ? () => setActiveTab('config') : undefined} onOpenRuntime={() => setActiveTab('run')} initialExpanded={initialRelationExpanded} onExpandedRestored={onRelationRestoreConsumed} onFullScreen={onOpenRelations ? expanded => onOpenRelations(branchId, expanded) : undefined} /> : null}
                   />
                 ) : null}
@@ -2858,7 +3369,7 @@ export function BranchDetailDrawer({
                         key={key}
                         type="button"
                         title={hint}
-                        className={`h-8 rounded px-3 text-xs transition-colors ${configSection === key ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                        className={`h-8 rounded px-3 text-xs font-medium transition-colors ${configSection === key ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground shadow-sm' : 'text-foreground/75 hover:text-foreground'}`}
                         onClick={() => setConfigSection(key)}
                       >
                         {label}
@@ -2929,7 +3440,12 @@ export function BranchDetailDrawer({
                     projectId={projectId}
                     editorOpen={branchEnvEditorOpen}
                     onToggleEditor={() => { if (canManageConsole) setBranchEnvEditorOpen((current) => !current); }}
-                    onEnvChanged={() => void loadEnv()}
+                    onEnvChanged={() => {
+                      if (branch.status === 'running') {
+                        setPendingConfigRestart('分支环境变量覆盖已更新，运行中容器需重新部署后加载新变量。');
+                      }
+                      void loadEnv();
+                    }}
                     onToast={(message) => onToast?.(message)}
                   />
                 ) : null}
@@ -2955,28 +3471,27 @@ export function BranchDetailDrawer({
                     onRunAction={runBranchAction}
                     onSetProfileDeployMode={setProfileDeployMode}
                     onSetProfileDbScope={setProfileDbScope}
+                    onOpenRuntimeMaintenance={canManageConsole ? () => setActiveTab('run') : undefined}
                     onToast={onToast}
                   />
                 ) : null}
 
-                <div className="mt-5 shrink-0 text-center text-xs text-muted-foreground">
-                  {canManageConsole ? <>需要修改构建配置 / 项目环境变量 / 路由？打开
-                  <a href={`/settings/${encodeURIComponent(projectId)}`} className="ml-1 text-primary hover:underline">项目设置</a>。</> : null}
-                  需要查看分支日志与提交历史？打开
-                  <a href={fullPageHref} className="ml-1 text-primary hover:underline">分支详情页</a>
-                </div>
+                {activeTab === 'config' ? (
+                  <div className="mt-5 shrink-0 text-center text-xs text-muted-foreground">
+                    {canManageConsole ? <>需要修改公共构建配置 / 项目环境变量 / 路由规则？打开
+                    <a href={`/settings/${encodeURIComponent(projectId)}`} className="ml-1 text-primary hover:underline">项目设置</a>。</> : null}
+                    需要独立全页工作区或 Bridge 控制台？打开
+                    <a href={fullPageHref} className="ml-1 text-primary hover:underline">分支详情页</a>
+                  </div>
+                ) : null}
               </div>
             </div>
           ) : null}
         </div>
 
-        {/* Quick action footer。
-            未运行 / 已停止 / 异常时把"重新部署"作为主按钮放在 footer flex-1 位,
-            "打开分支详情页"降级为 outline 副按钮——以前 footer 里只有"完整页面"
-            一个孤零零的橙色大按钮,用户对着停止的分支找不到启动入口
-            (2026-05-07 反馈)。 */}
-        {branch && activeTab !== 'services' ? (
-          <footer className="cds-branch-detail-footer flex items-center gap-2 border-t border-[hsl(var(--hairline))] px-4 py-3">
+        {/* Quick action footer：六个页签全程锁定驻留（0px 跳动，切换数据存储等页签不再消失）。 */}
+        {branch ? (
+          <footer className="cds-branch-detail-footer flex shrink-0 items-center gap-2 border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-4 py-3">
             {(branch.status === 'idle' || branch.status === 'stopped' || branch.status === 'error') ? (
               <>
                 <Button
@@ -3019,7 +3534,7 @@ export function BranchDetailDrawer({
                     releaseDisabled={!canManageConsole || !onRelease}
                   />
                 ) : (
-                  <Button className="flex-[2_1_0]" disabled title={!canOpenPreview ? MEMBER_PREVIEW_MODE_NOTICE : '当前没有可用预览地址'}>
+                  <Button className="cds-branch-detail-footer-primary flex-[2_1_0]" disabled title={!canOpenPreview ? MEMBER_PREVIEW_MODE_NOTICE : '当前没有可用预览地址'}>
                     <Play />
                     {canOpenPreview ? '等待预览页' : '预览暂不可用'}
                   </Button>
@@ -3027,12 +3542,84 @@ export function BranchDetailDrawer({
                 <Button
                   type="button"
                   variant="outline"
-                  className="cds-branch-detail-footer-secondary col-span-2 flex-[1_1_0]"
-                  onClick={() => { setConfigSection('settings'); setActiveTab('config'); }}
+                  className="cds-branch-detail-footer-secondary"
+                  disabled={!!currentActionBusy}
+                  title={latestDeployDurationMs ? `拉取最新代码并重新部署（最近一次耗时 ${formatDuration(latestDeployDurationMs)}）` : '拉取最新代码并重新部署当前分支'}
+                  onClick={() => void runBranchAction('deploy', '重新部署')}
                 >
-                  <Settings />
-                  详细设置
+                  {currentActionBusy === 'deploy' ? <Loader2 className="animate-spin" /> : <Play />}
+                  {currentActionBusy === 'deploy' ? '正在部署…' : '重新部署'}
                 </Button>
+                <div className="cds-branch-detail-footer-secondary flex min-w-0 items-center gap-1.5 sm:contents">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-w-0 flex-1 sm:flex-initial"
+                    onClick={() => { setConfigSection('settings'); setActiveTab('config'); }}
+                  >
+                    <Settings />
+                    详细设置
+                  </Button>
+                  <DropdownMenu
+                    align="end"
+                    trigger={(
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="shrink-0"
+                        disabled={!!currentActionBusy}
+                        title="更多分支操作"
+                        aria-label="更多分支操作"
+                      >
+                        <MoreHorizontal />
+                      </Button>
+                    )}
+                  >
+                    <DropdownLabel>快捷生命周期</DropdownLabel>
+                    <DropdownItem onSelect={() => void runBranchAction('restart', '重新启动')}>
+                      <RefreshCw className="h-4 w-4 text-muted-foreground" />
+                      <span>快速重启（不重建）</span>
+                    </DropdownItem>
+                    <DropdownItem onSelect={() => void runBranchAction('pull', '拉取最新')}>
+                      <GitBranch className="h-4 w-4 text-muted-foreground" />
+                      <span>拉取最新代码</span>
+                    </DropdownItem>
+                    <DropdownDivider />
+                    <DropdownLabel>工作台直达</DropdownLabel>
+                    <DropdownItem onSelect={() => setActiveTab('deployments')}>
+                      <Clock className="h-4 w-4 text-muted-foreground" />
+                      <span>提交锁定与版本回滚</span>
+                    </DropdownItem>
+                    {canManageConsole ? (
+                      <DropdownItem onSelect={() => setActiveTab('run')}>
+                        <Wrench className="h-4 w-4 text-muted-foreground" />
+                        <span>单服务精细操控</span>
+                      </DropdownItem>
+                    ) : null}
+                    <DropdownDivider />
+                    <DropdownItem
+                      disabled={branch.status !== 'running'}
+                      onSelect={() => void runBranchAction('stop', '停止运行')}
+                    >
+                      <PowerOff className="h-4 w-4 text-muted-foreground" />
+                      <span>停止运行</span>
+                    </DropdownItem>
+                    {canManageConsole ? (
+                      <DropdownItem
+                        destructive
+                        onSelect={() => {
+                          setConfigSection('settings');
+                          setActiveTab('config');
+                          setConfirmDelete(true);
+                        }}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        <span>删除分支…</span>
+                      </DropdownItem>
+                    ) : null}
+                  </DropdownMenu>
+                </div>
               </>
             )}
           </footer>
@@ -3697,22 +4284,22 @@ function BuildLogsPanel({ logs, query, selection }: { logs: OperationLog[]; quer
     const time = selection.startedAt ? new Date(selection.startedAt).toLocaleString() : '';
 
     return (
-      <div>
-        <div className="border-b border-[hsl(var(--hairline))] px-4 py-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="shrink-0 border-b border-[hsl(var(--hairline))] px-4 py-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className={`rounded border px-2 py-0.5 text-xs ${statusClass(selection.status)}`}>{statusLabel(selection.status)}</span>
+            <span className={`rounded border px-2 py-0.5 text-xs font-semibold ${statusClass(selection.status)}`}>{statusLabel(selection.status)}</span>
             <span className="min-w-0 truncate text-sm font-semibold">{selection.title}</span>
-            {selection.commitSha ? <span className="font-mono text-xs text-muted-foreground">{selection.commitSha.slice(0, 7)}</span> : null}
+            {selection.commitSha ? <span className="font-mono text-xs font-medium text-muted-foreground">{selection.commitSha.slice(0, 7)}</span> : null}
           </div>
-          <div className="mt-2 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <div className="mt-1.5 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {time ? <span>{time}</span> : null}
             {selection.message ? <span className="min-w-0 truncate">{selection.message}</span> : null}
           </div>
         </div>
-        <div className={DETAIL_LOG_VIEWPORT_CLASS}>
-          <div className="grid grid-cols-[9.375rem_minmax(0,1fr)] border-b border-[hsl(var(--hairline))] px-4 py-2 text-xs font-medium text-muted-foreground">
-            <span>Time</span>
-            <span>Message</span>
+        <div className={`${DETAIL_LOG_VIEWPORT_CLASS} bg-[hsl(var(--code-bg))]`}>
+          <div className="grid grid-cols-[9.375rem_minmax(0,1fr)] border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-4 py-2 text-xs font-semibold text-foreground/80">
+            <span>时间</span>
+            <span>输出内容</span>
           </div>
           {rows.length === 0 ? (
             <div className={DETAIL_LOG_EMPTY_CLASS}>{query ? '没有匹配的构建日志。' : '这条部署还没有日志。'}</div>
@@ -3720,8 +4307,8 @@ function BuildLogsPanel({ logs, query, selection }: { logs: OperationLog[]; quer
             <div className="divide-y divide-[hsl(var(--hairline))]">
               {rows.map((row) => (
                 <div key={row.key} className="grid grid-cols-[9.375rem_minmax(0,1fr)] gap-3 px-4 py-2 text-xs">
-                  <span className="font-mono text-muted-foreground">{time || '-'}</span>
-                  <pre className="min-w-0 whitespace-pre-wrap break-words font-mono leading-5 text-muted-foreground">{row.text}</pre>
+                  <span className="font-mono font-medium text-muted-foreground">{time || '-'}</span>
+                  <pre className="min-w-0 whitespace-pre-wrap break-words font-mono text-xs font-medium leading-[1.45rem] text-[hsl(var(--code-fg))]">{row.text}</pre>
                 </div>
               ))}
             </div>
@@ -3757,12 +4344,12 @@ function BuildLogsPanel({ logs, query, selection }: { logs: OperationLog[]; quer
     <div className={`${DETAIL_LOG_VIEWPORT_CLASS} p-3`}>
       <div className="space-y-2">
         {rows.map((row) => (
-          <div key={row.key} className={`rounded-md border px-3 py-2 ${row.status === 'error' ? 'border-destructive/35 bg-destructive/5' : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45'}`}>
-            <div className="mb-1 flex items-center gap-2 text-[0.6875rem] text-muted-foreground">
-              <span className={`rounded border px-1.5 py-0.5 ${statusClass(row.status)}`}>{statusLabel(row.status)}</span>
+          <div key={row.key} className={`rounded-md border px-3 py-2 ${row.status === 'error' ? 'border-destructive/35 bg-destructive/5' : 'border-[hsl(var(--hairline))] bg-[hsl(var(--code-bg))]'}`}>
+            <div className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <span className={`rounded border px-1.5 py-0.5 font-semibold ${statusClass(row.status)}`}>{statusLabel(row.status)}</span>
               <span>{row.time}</span>
             </div>
-            <pre className="whitespace-pre-wrap font-mono text-[0.6875rem] leading-5 text-muted-foreground">{row.text}</pre>
+            <pre className="whitespace-pre-wrap font-mono text-xs font-medium leading-[1.45rem] text-[hsl(var(--code-fg))]">{row.text}</pre>
           </div>
         ))}
       </div>
@@ -3826,6 +4413,7 @@ function ResourceConsole({
   selectedResource,
   initialDetailTab,
   onWorkbenchDismiss,
+  onOpenDbIsolationSettings,
   serviceLogs,
   branchName,
   onSelect,
@@ -3853,6 +4441,7 @@ function ResourceConsole({
   initialDetailTab?: BranchResourceDetailTab | null;
   /* 直达工作台时由抽屉传入：关掉工作台 = 关掉整个抽屉，退回分支列表。 */
   onWorkbenchDismiss?: () => void;
+  onOpenDbIsolationSettings?: () => void;
   serviceLogs: ServiceLogsState;
   branchName: string;
   onSelect: (resource: BranchResource) => void;
@@ -3864,12 +4453,22 @@ function ResourceConsole({
   onInjectConnection: (resource: BranchResource) => Promise<void>;
   onCopy: (value: string) => Promise<void>;
 }): JSX.Element {
+  const statefulResources = useMemo(
+    () => resources.filter((resource) => resource.kind !== 'app'),
+    [resources],
+  );
+  const [resourceScope, setResourceScope] = useState<'stateful' | 'all'>('stateful');
+  const effectiveScope: 'stateful' | 'all' =
+    statefulResources.length === 0 || selectedResource?.kind === 'app'
+      ? 'all'
+      : resourceScope;
+  const visibleResources = effectiveScope === 'stateful' ? statefulResources : resources;
   const groups = useMemo(() => {
     const order = ['app', 'database', 'cache', 'queue', 'storage', 'service'] as const;
     return order
-      .map((kind) => ({ kind, items: resources.filter((resource) => resource.kind === kind) }))
+      .map((kind) => ({ kind, items: visibleResources.filter((resource) => resource.kind === kind) }))
       .filter((group) => group.items.length > 0);
-  }, [resources]);
+  }, [visibleResources]);
   const [detailTab, setDetailTab] = useState<BranchResourceDetailTab>(() => resourceInitialDetailTab(selectedResource, initialDetailTab));
   // 菜单锚点带屏幕坐标：菜单经 createPortal 挂 body（验收 P1-2：渲染在
   // overflow-x-auto 芯片行内会被裁剪到肉眼不可见，frontend-modal 规则第 2 条）
@@ -3965,10 +4564,54 @@ function ResourceConsole({
   return (
     <section className="cds-surface-raised cds-hairline overflow-hidden">
       <header className="border-b border-[hsl(var(--hairline))] px-5 py-3">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold">资源（{resources.length}）</h3>
-            <p className="mt-1 text-xs text-muted-foreground">先选资源，再在下方完整工作区操作数据、日志、连接和设置。</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold">数据存储（{visibleResources.length}）</h3>
+              {statefulResources.length > 0 ? (
+                <div className="inline-flex rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-0.5 text-[0.6875rem]">
+                  <button
+                    type="button"
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      effectiveScope === 'stateful'
+                        ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                    onClick={() => {
+                      setResourceScope('stateful');
+                      if (selectedResource?.kind === 'app' && statefulResources[0]) {
+                        onSelect(statefulResources[0]);
+                      }
+                    }}
+                  >
+                    存储与中间件 ({statefulResources.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      effectiveScope === 'all'
+                        ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                    onClick={() => setResourceScope('all')}
+                  >
+                    全部含应用 ({resources.length})
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              集中管理数据库、缓存与有状态资源的数据浏览、快照克隆、备份恢复、TCP 通行证与凭据注入；
+              {onOpenDbIsolationSettings ? (
+                <button
+                  type="button"
+                  className="ml-1 text-primary underline-offset-2 hover:underline"
+                  onClick={onOpenDbIsolationSettings}
+                >
+                  调整分支数据库隔离策略
+                </button>
+              ) : null}
+            </p>
           </div>
           {selectedResource ? (
             <div className="flex flex-wrap justify-end gap-2">
@@ -4110,7 +4753,7 @@ function ResourceConsole({
         ) : null}
       </div>
 
-      <div className="min-h-[38.75rem] min-w-0">
+      <div className="min-h-[20rem] min-w-0">
         {selectedResource ? (
           <>
             <div className="flex min-w-0 items-start justify-between gap-3 border-b border-[hsl(var(--hairline))] px-5 py-4">
@@ -4159,11 +4802,11 @@ function ResourceConsole({
                   <button
                     key={key}
                     type="button"
-                    className={`relative h-10 shrink-0 px-3 text-xs transition-colors ${detailTab === key ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                    className={`relative h-10 shrink-0 px-3 text-xs font-medium transition-colors ${detailTab === key ? 'font-semibold text-foreground' : 'text-foreground/75 hover:text-foreground'}`}
                     onClick={() => setDetailTab(key)}
                   >
                     {label}
-                    {detailTab === key ? <span className="absolute inset-x-2 bottom-0 h-px bg-primary" /> : null}
+                    {detailTab === key ? <span className="absolute inset-x-2 bottom-0 h-0.5 bg-primary" /> : null}
                   </button>
                 ))}
               </div>
@@ -6595,7 +7238,7 @@ function ResourceLogsPanel({ resource }: { resource: BranchResource }): JSX.Elem
         </Button>
       </div>
       {logs ? (
-        <pre className="max-h-[26.25rem] overflow-auto rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-3 font-mono text-[0.6875rem] leading-5 text-foreground">
+        <pre className="max-h-[26.25rem] overflow-auto rounded-md border border-[hsl(var(--hairline-strong))]/55 bg-[hsl(var(--code-bg))] px-3 py-3 font-mono text-xs font-medium leading-[1.45rem] text-[hsl(var(--code-fg))]">
           {logs}
         </pre>
       ) : (
@@ -6755,59 +7398,218 @@ function ResourceSettingsPanel({ resource, permissions }: { resource: BranchReso
   );
 }
 
+export function classifyServiceLogLine(line: string): 'error' | 'warn' | 'ok' | 'normal' {
+  const sanitized = line
+    .replace(/\b(?:no|zero|0|without)\s+(?:errors?|exceptions?|failures?|warnings?|issues?)\b/gi, ' ')
+    .replace(/(?:无|未|零|没有|未见|未发现|免于)(?:任何)?(?:错误|异常|失败|崩溃|警告|超时)/g, ' ');
+
+  if (
+    /\b(?:ERROR|FATAL|PANIC|CRITICAL|SEVERE|FAILED|EXCEPTION|UNHANDLED|EACCES|EADDRINUSE|ECONNREFUSED|OOMKILLED|OOM)\b/i.test(sanitized)
+    || /\blevel=(?:error|fatal|panic)\b/i.test(sanitized)
+    || /[A-Za-z0-9_.$]+Exception\b/.test(sanitized)
+    || /\bTraceback\s+\(most recent call last\)/i.test(sanitized)
+    || /\bstatus[=:\s]+5\d{2}\b|\bHTTP\/[\d.]+"\s+5\d{2}\b/i.test(sanitized)
+    || /错误|异常|失败|崩溃/.test(sanitized)
+  ) {
+    return 'error';
+  }
+  if (
+    /\b(?:WARN|WARNING|DEPRECATED|TIMEOUT)\b/i.test(sanitized)
+    || /\blevel=warn(?:ing)?\b/i.test(sanitized)
+    || /\bstatus[=:\s]+4\d{2}\b|\bHTTP\/[\d.]+"\s+4\d{2}\b/i.test(sanitized)
+    || /警告|超时/.test(sanitized)
+  ) {
+    return 'warn';
+  }
+  const readinessSanitized = sanitized
+    .replace(/\b(?:not|never|un|non-?|failed\s+to|unable\s+to)\s*(?:ready|listening|started|succeeded|connected|healthy)\b/gi, ' ')
+    .replace(/(?:未|尚未|没有)(?:就绪|启动|连接)/g, ' ');
+  if (/\b(?:listening|ready|started|succeeded|connected|healthy)\b|启动成功|已就绪/i.test(readinessSanitized)) {
+    return 'ok';
+  }
+  return 'normal';
+}
+
 export function ServiceLogsPanel({
   service,
   state,
+  query = '',
   replica,
 }: {
   service: ServiceState | null;
   state: ServiceLogsState;
+  query?: string;
   /** 副本容器时传入：面板标题亮明身份（2026-07-26 用户反馈「没有清晰的东西证明是副本的日志」） */
   replica?: { pid: string; memberId: string };
 }): JSX.Element {
   const logs = state.status === 'ok' ? (state.logs || '') : '';
   const isCurrent = service && state.profileId === service.profileId;
   const displayLogs = isCurrent ? logs : '';
-  const visibleLogs = normalizeContainerLogsForDisplay(displayLogs);
+  const rawVisibleLogs = normalizeContainerLogsForDisplay(displayLogs);
+  const trimmedQuery = query.trim();
   const serviceLogViewportClass = 'min-h-0 flex-1 overflow-auto';
+  const [onlyIssues, setOnlyIssues] = useState(false);
+  const [wrapLines, setWrapLines] = useState(true);
+  const preRef = useRef<HTMLPreElement | null>(null);
+
+  const parsedLines = useMemo(() => {
+    if (!rawVisibleLogs) return [];
+    return rawVisibleLogs.split(/\r?\n/).map((text) => ({
+      text,
+      tone: classifyServiceLogLine(text),
+    }));
+  }, [rawVisibleLogs]);
+
+  const queryFilteredLines = useMemo(
+    () => (trimmedQuery ? parsedLines.filter((item) => textMatchesQuery(item.text, trimmedQuery)) : parsedLines),
+    [parsedLines, trimmedQuery],
+  );
+
+  const issueLines = useMemo(
+    () => queryFilteredLines.filter((item) => item.tone === 'error' || item.tone === 'warn'),
+    [queryFilteredLines],
+  );
+  const displayedLines = onlyIssues ? issueLines : queryFilteredLines;
+
+  const scrollToLatest = useCallback(() => {
+    const el = preRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  useEffect(() => {
+    setOnlyIssues(false);
+  }, [service?.profileId, replica?.memberId]);
+
+  useEffect(() => {
+    if (state.status !== 'ok' || !isCurrent || !rawVisibleLogs) return;
+    scrollToLatest();
+  }, [isCurrent, rawVisibleLogs, replica?.memberId, scrollToLatest, service?.profileId, state.status]);
 
   if (!service) {
     return <div className={DETAIL_LOG_EMPTY_CLASS}>选择一个服务查看容器日志。</div>;
   }
 
   return (
-    <div className="min-h-0 min-w-0 flex-1 overflow-hidden p-4 pt-3">
-      <div className="flex h-full min-h-0 flex-col rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4 pt-3">
+      <div className="flex h-full min-h-0 flex-1 flex-col rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45">
         <div className="flex min-h-0 flex-1 flex-col px-4 py-3">
-          <div className="mb-2 flex shrink-0 items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className="flex min-w-0 items-center gap-2">
+          <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-foreground/80">
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
               {replica ? (
                 <>
                   <span className="shrink-0 rounded border border-indigo-500/50 bg-indigo-500/10 px-1.5 py-0.5 text-[0.625rem] font-semibold text-indigo-600 dark:text-indigo-400">复制集副本</span>
-                  <span className="truncate">{replica.pid} · <b className="font-mono text-foreground">{replica.memberId}</b> 的容器日志</span>
+                  <span className="truncate font-medium">{replica.pid} · <b className="font-mono font-semibold text-foreground">{replica.memberId}</b> 的容器日志</span>
                 </>
               ) : (
-                <span className="truncate">主容器 <b className="font-mono text-foreground">{service.profileId}</b> 的日志</span>
+                <span className="truncate font-medium">主容器 <b className="font-mono font-semibold text-foreground">{service.profileId}</b> 的日志</span>
+              )}
+              {state.status === 'ok' && isCurrent && parsedLines.length > 0 ? (
+                <span className="rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-muted-foreground">
+                  {onlyIssues
+                    ? `异常 ${displayedLines.length} / ${parsedLines.length} 行`
+                    : trimmedQuery
+                      ? `匹配 ${displayedLines.length} / ${parsedLines.length} 行`
+                      : `共 ${parsedLines.length} 行`}
+                </span>
+              ) : null}
+              {state.status === 'ok' && isCurrent && issueLines.length > 0 ? (
+                <span className="rounded border border-warn/40 bg-warn-soft px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold text-[hsl(var(--warn-ink))]">
+                  检出 {issueLines.length} 条异常/警告
+                </span>
+              ) : null}
+            </span>
+            <span className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {state.status === 'loading' && isCurrent ? (
+                <span className="font-medium text-muted-foreground">读取中...</span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    aria-pressed={onlyIssues}
+                    onClick={() => setOnlyIssues((cur) => !cur)}
+                    disabled={parsedLines.length === 0}
+                    className={`inline-flex h-6 items-center gap-1 rounded border px-2 text-[0.6875rem] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                      onlyIssues
+                        ? 'border-warn/50 bg-warn-soft font-semibold text-[hsl(var(--warn-ink))]'
+                        : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-foreground/75 hover:border-[hsl(var(--hairline-strong))] hover:text-foreground'
+                    }`}
+                    title="只保留包含 ERROR / WARN / 4xx / 5xx / Exception 的日志行"
+                  >
+                    <AlertCircle className="h-3 w-3" />
+                    仅看异常{issueLines.length > 0 ? ` (${issueLines.length})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={wrapLines}
+                    onClick={() => setWrapLines((cur) => !cur)}
+                    disabled={parsedLines.length === 0}
+                    className={`inline-flex h-6 items-center gap-1 rounded border px-2 text-[0.6875rem] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                      wrapLines
+                        ? 'border-primary/45 bg-primary/10 font-semibold text-foreground'
+                        : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-foreground/75 hover:border-[hsl(var(--hairline-strong))] hover:text-foreground'
+                    }`}
+                    title={wrapLines ? '当前自动折行，点击切换为单行横向滚动' : '当前单行横向滚动，点击切换为自动折行'}
+                  >
+                    <WrapText className="h-3 w-3" />
+                    {wrapLines ? '自动折行' : '单行横滚'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={scrollToLatest}
+                    disabled={parsedLines.length === 0}
+                    className="inline-flex h-6 items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2 text-[0.6875rem] font-medium text-foreground/75 transition-colors hover:border-[hsl(var(--hairline-strong))] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+                    title="滚动到最新输出末尾"
+                  >
+                    <ArrowDownToLine className="h-3 w-3" />
+                    跳至最新
+                  </button>
+                </>
               )}
             </span>
-            {state.status === 'loading' && isCurrent ? <span className="shrink-0">读取中...</span> : null}
           </div>
           {service.errorMessage ? (
-            <div className="mb-2 shrink-0 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive">
+            <div className="mb-2 shrink-0 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium leading-5 text-destructive">
               {service.errorMessage}
             </div>
           ) : null}
           {state.status === 'error' && isCurrent ? (
-            <div className={`${serviceLogViewportClass} flex items-center justify-center rounded-md border border-destructive/30 bg-destructive/10 px-3 text-center text-xs leading-5 text-destructive`}>
+            <div className={`${serviceLogViewportClass} flex items-center justify-center rounded-md border border-destructive/30 bg-destructive/10 px-3 text-center text-xs font-medium leading-5 text-destructive`}>
               {state.message}
             </div>
           ) : state.status === 'loading' && isCurrent ? (
-            <div className={`${serviceLogViewportClass} rounded-md border border-[hsl(var(--hairline))] bg-black/35 p-3`}>
+            <div className={`${serviceLogViewportClass} rounded-md border border-[hsl(var(--hairline-strong))]/55 bg-[hsl(var(--code-bg))] p-3`}>
               <ContentLoading label="读取服务日志" variant="log" />
             </div>
           ) : (
-            <pre className={`${serviceLogViewportClass} overflow-auto whitespace-pre-wrap rounded-md border border-[hsl(var(--hairline))] bg-black/35 p-3 font-mono text-[0.6875rem] leading-5 text-muted-foreground`}>
-              {visibleLogs || '暂无容器日志。若容器不存在或已被清理，请重新部署该服务。'}
+            <pre
+              ref={preRef}
+              className={`${serviceLogViewportClass} max-h-[58vh] md:max-h-none ${wrapLines ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'} rounded-md border border-[hsl(var(--hairline-strong))]/55 bg-[hsl(var(--code-bg))] p-3 font-mono text-xs font-medium leading-[1.45rem] text-[hsl(var(--code-fg))]`}
+            >
+              {!rawVisibleLogs
+                ? '暂无容器日志。若容器不存在或已被清理，请重新部署该服务。'
+                : trimmedQuery && queryFilteredLines.length === 0
+                  ? '没有匹配当前搜索关键字的容器日志行。'
+                  : onlyIssues && displayedLines.length === 0
+                    ? (trimmedQuery
+                        ? '匹配的日志行中未检出异常或警告（再次点击右上角「仅看异常」可查看该关键字的全部匹配行）。'
+                        : '当前日志中未检出异常或警告行（再次点击右上角「仅看异常」可恢复全部输出）。')
+                    : displayedLines.map((item, idx) => (
+                      <span
+                        key={idx}
+                        className={
+                          item.tone === 'error'
+                            ? 'font-semibold text-bad'
+                            : item.tone === 'warn'
+                              ? 'font-semibold text-[hsl(var(--warn-ink))]'
+                              : item.tone === 'ok'
+                                ? 'font-semibold text-[hsl(var(--ok-ink))]'
+                                : undefined
+                        }
+                      >
+                        {item.text}
+                        {idx < displayedLines.length - 1 ? '\n' : ''}
+                      </span>
+                    ))}
             </pre>
           )}
         </div>
@@ -6848,7 +7650,7 @@ function CopyServiceLogsButton({
   return (
     <button
       type="button"
-      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] px-2 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 text-xs font-medium text-foreground/80 transition-colors hover:border-[hsl(var(--hairline-strong))] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
       onClick={() => void copyLogs()}
       disabled={!service}
     >
@@ -6859,15 +7661,23 @@ function CopyServiceLogsButton({
 }
 
 function HttpLogsPanel({ events, query }: { events: DrawerActivityEvent[]; query: string }): JSX.Element {
-  const rows = events.filter((event) => textMatchesQuery([
+  const [filter, setFilter] = useState<'all' | 'error' | 'slow'>('all');
+  const matched = events.filter((event) => textMatchesQuery([
     event.method || '',
     event.path || '',
     String(event.status || ''),
     event.label || '',
     event.profileId || '',
   ].join(' '), query));
+  const errorCount = matched.filter((event) => (event.status || 0) >= 400).length;
+  const slowCount = matched.filter((event) => typeof event.duration === 'number' && event.duration >= 500).length;
+  const rows = matched.filter((event) => {
+    if (filter === 'error') return (event.status || 0) >= 400;
+    if (filter === 'slow') return typeof event.duration === 'number' && event.duration >= 500;
+    return true;
+  });
 
-  if (rows.length === 0) {
+  if (matched.length === 0) {
     return (
       <div className={DETAIL_LOG_EMPTY_CLASS}>
         {query ? '没有匹配的 HTTP 访问日志。' : '还没有捕获到这个分支的 HTTP 请求。打开预览后，请求会出现在这里。'}
@@ -6877,33 +7687,59 @@ function HttpLogsPanel({ events, query }: { events: DrawerActivityEvent[]; query
 
   return (
     <div className={`${DETAIL_LOG_VIEWPORT_CLASS} p-3`}>
-      <div className="space-y-2">
-        {rows.map((event, index) => {
-          const ok = (event.status || 0) < 400;
-          const duration = typeof event.duration === 'number'
-            ? event.duration < 1000 ? `${event.duration}ms` : `${(event.duration / 1000).toFixed(1)}s`
-            : '-';
-          return (
-            <div key={`${event.id || index}-${event.ts || ''}`} className="grid grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] items-center gap-2 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-2 text-xs">
-              <span className="font-mono text-muted-foreground">{event.method || '-'}</span>
-              <span className={`rounded border px-1.5 py-0.5 ${ok ? 'border-ok/30 bg-ok-soft text-ok' : 'border-destructive/30 bg-destructive/10 text-destructive'}`}>
-                {event.status || '-'}
-              </span>
-              <span className="min-w-0 truncate font-mono text-muted-foreground" title={event.path || event.label || ''}>
-                {event.label || event.path || '-'}
-              </span>
-              <span className="font-mono text-muted-foreground">{duration}</span>
-              <span className="text-muted-foreground">{event.ts ? new Date(event.ts).toLocaleTimeString() : ''}</span>
-              {!ok && (event.errorSummary || event.requestId) ? (
-                <div className="col-span-5 rounded border border-destructive/25 bg-destructive/10 px-2 py-1 font-mono text-[0.6875rem] leading-5 text-destructive">
-                  {event.errorSummary || '后端未返回错误摘要'}
-                  {event.requestId ? <span className="ml-2 text-destructive/75">requestId={event.requestId}</span> : null}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
+      <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+        {([
+          ['all', `全部请求 (${matched.length})`],
+          ['error', `异常 >=400 (${errorCount})`],
+          ['slow', `慢请求 >=500ms (${slowCount})`],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setFilter(key)}
+            className={`rounded-md border px-2.5 py-1 font-medium transition-colors ${
+              filter === key
+                ? 'border-primary bg-primary/10 font-semibold text-foreground'
+                : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/50 text-foreground/75 hover:text-foreground'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
+      {rows.length === 0 ? (
+        <div className="rounded-md border border-dashed border-[hsl(var(--hairline))] px-4 py-6 text-center text-xs text-muted-foreground">
+          当前筛选条件下没有 HTTP 请求记录。
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {rows.map((event, index) => {
+            const ok = (event.status || 0) < 400;
+            const duration = typeof event.duration === 'number'
+              ? event.duration < 1000 ? `${event.duration}ms` : `${(event.duration / 1000).toFixed(1)}s`
+              : '-';
+            return (
+              <div key={`${event.id || index}-${event.ts || ''}`} className="grid grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] items-center gap-2 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--code-bg))] px-3 py-2 text-xs">
+                <span className="font-mono font-semibold text-foreground/80">{event.method || '-'}</span>
+                <span className={`rounded border px-1.5 py-0.5 font-mono font-semibold ${ok ? 'border-ok/30 bg-ok-soft text-ok' : 'border-destructive/30 bg-destructive/10 text-destructive'}`}>
+                  {event.status || '-'}
+                </span>
+                <span className="min-w-0 truncate font-mono font-medium text-[hsl(var(--code-fg))]" title={event.path || event.label || ''}>
+                  {event.label || event.path || '-'}
+                </span>
+                <span className="font-mono font-medium text-muted-foreground">{duration}</span>
+                <span className="font-medium text-muted-foreground">{event.ts ? new Date(event.ts).toLocaleTimeString() : ''}</span>
+                {!ok && (event.errorSummary || event.requestId) ? (
+                  <div className="col-span-5 rounded border border-destructive/25 bg-destructive/10 px-2 py-1 font-mono text-[0.6875rem] leading-5 text-destructive">
+                    {event.errorSummary || '后端未返回错误摘要'}
+                    {event.requestId ? <span className="ml-2 text-destructive/75">requestId={event.requestId}</span> : null}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -7071,7 +7907,7 @@ export function VariablesPanel({
           {data.total === 0 ? '没有任何变量(连 CDS_HOST 都没?这不太正常,联系管理员)' : '没有匹配的 key'}
         </div>
       ) : (
-        <ul className="divide-y divide-[hsl(var(--hairline))]">
+        <ul className="max-h-[34rem] divide-y divide-[hsl(var(--hairline))] overflow-y-auto">
           {filtered.map((v) => (
             <EnvRow
               key={v.key}
@@ -7246,6 +8082,7 @@ export function SettingsPanel({
   onRunAction,
   onSetProfileDeployMode,
   onSetProfileDbScope,
+  onOpenRuntimeMaintenance,
   onToast,
 }: {
   canManageConsole: boolean;
@@ -7263,6 +8100,7 @@ export function SettingsPanel({
   ) => void;
   onSetProfileDeployMode: (profile: ProfileRow, mode: string) => void;
   onSetProfileDbScope: (profile: ProfileRow, scope: '' | 'shared' | 'per-branch') => void;
+  onOpenRuntimeMaintenance?: () => void;
   onToast?: (message: string) => void;
 }): JSX.Element {
   const [dbChoices, setDbChoices] = useState<BranchDbChoice[]>([]);
@@ -7380,15 +8218,27 @@ export function SettingsPanel({
               );
             })}
             {canManageConsole && profileState.profiles.length > 0 ? (
-              <div className="text-xs text-muted-foreground">
-                数据库隔离的项目默认在
-                <a
-                  href={`/settings/${encodeURIComponent(projectId)}#db-isolation`}
-                  className="mx-1 text-primary underline-offset-2 hover:underline"
-                >
-                  项目设置 → 数据库隔离
-                </a>
-                里改；这里的下拉只是本分支的高级覆盖。
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <div>
+                  数据库隔离的项目默认在
+                  <a
+                    href={`/settings/${encodeURIComponent(projectId)}#db-isolation`}
+                    className="mx-1 text-primary underline-offset-2 hover:underline"
+                  >
+                    项目设置 → 数据库隔离
+                  </a>
+                  里改；这里的下拉只是本分支的高级覆盖。
+                </div>
+                {onOpenRuntimeMaintenance ? (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 font-medium text-primary underline-offset-2 hover:underline"
+                    onClick={onOpenRuntimeMaintenance}
+                  >
+                    <Wrench className="h-3.5 w-3.5" />
+                    覆写启动命令 / 镜像 / 端口 / 单服务重部署
+                  </button>
+                ) : null}
               </div>
             ) : null}
             {profileState.profiles.length > 0 ? (

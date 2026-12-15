@@ -2,7 +2,8 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ReviewToolbarControls } from './ReviewToolbarControls';
+import { ReviewMobileMenuItems, ReviewToolbarControls } from './ReviewToolbarControls';
+import { ReviewReaderTabs } from './ReviewReaderChrome';
 import type { HostedReview } from './useHostedReview';
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => null }));
 vi.mock('./ReviewVersionPreview', () => ({ ReviewVersionPreview: ({ versionId }: { versionId: string }) => <section aria-label="历史版本预览小窗">{versionId}</section> }));
@@ -28,6 +29,34 @@ const find = (label: string) => document.querySelector<HTMLButtonElement>(`butto
 afterEach(async () => { if (root) await act(async () => root.unmount()); container?.remove(); });
 
 describe('hosted review toolbar', () => {
+  it('keeps history and annotation visibility usable from the mobile overflow menu', async () => {
+    container = document.createElement('div'); root = createRoot(container);
+    const setVersionPreview = vi.fn(), hideAllPreviews = vi.fn();
+    const review = {
+      showVersionHistory: true, versions, selected: versions[0], setVersionPreview,
+      annotations: { threads: [{ anchor: {} }], hideAllPreviews },
+    } as unknown as HostedReview;
+    await act(async () => root.render(<ReviewMobileMenuItems review={review} />));
+    const actions = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    expect(actions.map(button => button.textContent)).toEqual(['历史版本 · V2', '隐藏全部气泡']);
+    await act(async () => actions.forEach(button => button.click()));
+    expect(setVersionPreview).toHaveBeenCalledWith({ id: 'v1' });
+    expect(hideAllPreviews).toHaveBeenCalledOnce();
+    await act(async () => root.render(<ReviewMobileMenuItems review={{ ...review, showVersionHistory: false }} />));
+    expect(container.textContent).toBe('隐藏全部气泡');
+  });
+  it('leaves both reader tabs unselected while asking and allows returning to the document', async () => {
+    container = document.createElement('div'); root = createRoot(container);
+    const onChange = vi.fn();
+    await act(async () => root.render(<ReviewReaderTabs documentId="doc" discussionId="talk" count={3}
+      asking discussion={false} onChange={onChange} />));
+    expect(container.querySelector('[aria-selected="true"]')).toBeNull();
+    const tabs = container.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    await act(async () => tabs[0].click());
+    expect(onChange).toHaveBeenCalledWith(false);
+    await act(async () => tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+    expect(onChange).toHaveBeenLastCalledWith(true);
+  });
   it('只保留批注与版本入口，不再提供显示方式菜单', async () => {
     const { onOpen } = await mount();
     expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))

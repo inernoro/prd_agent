@@ -1,3 +1,4 @@
+import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import type { StoredAcceptanceTask } from '../../src/acceptance-types.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,6 +9,8 @@ import { MongoSplitStateBackingStore, type ISplitMongoCollection, type ISplitMon
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
 import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
 import { StateService } from '../../src/services/state.js';
+import { WorktreeService, CURRENT_WORKTREE_LAYOUT_VERSION } from '../../src/services/worktree.js';
+import { reconcileStaleDeployDispatches } from '../../src/services/deploy-dispatch-reconciler.js';
 import { SchedulerService } from '../../src/services/scheduler.js';
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
@@ -248,6 +251,155 @@ describe('MongoSplitStateBackingStore', () => {
         expect(durable.githubWebhookDeliveries).toHaveLength(20);
       } finally { await reopened.close(); }
     } finally { clones.mockRestore(); scheduler.stop(); await store.close(); }
+  });
+
+  it.each(['scoped', 'pending-full'] as const)('boot heat and image claims preserve %s state across reopen', async mode => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    const running: BranchEntry = { id: 'b', projectId: 'prd-agent', branch: 'main', worktreePath: '/unused',
+      status: 'running', createdAt: '2026-07-21T00:00:00.000Z', services: {} };
+    seed.branches = { b: running, cold: { ...running, id: 'cold', branch: 'cold', heatState: 'cold' },
+      idle: { ...running, id: 'idle', branch: 'idle', status: 'idle' }, another: { ...running, id: 'another', branch: 'another' } };
+    seed.deploymentRuns = Object.fromEntries(Array.from({ length: 20 }, (_, i) => {
+      const run = makeRun('kept-' + i, 'cold'); run.events[0].message = 'history'.repeat(1024); return [run.id, run];
+    }));
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-boot-unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const scheduler = new SchedulerService(state, { enabled: true, maxHotBranches: 3,
+      idleTTLSeconds: 900, tickIntervalSeconds: 60, pinnedBranches: [] });
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    const saves = vi.spyOn(state, 'save');
+    try {
+      state.getState().buildProfiles.push({ id: 'web', projectId: 'prd-agent', name: 'web',
+        dockerImage: 'node', workDir: '.', containerPort: 8080 } as CdsState['buildProfiles'][number]);
+      state.getState().infraServices.push({ id: 'db', projectId: 'prd-agent', status: 'running' } as CdsState['infraServices'][number]);
+      if (mode === 'pending-full') state.save();
+      state.save([{ kind: 'global' }]);
+      scheduler.restoreRunningHeat();
+      expect(saves).toHaveBeenLastCalledWith(expect.arrayContaining([
+        { kind: 'branches', id: 'b' }, { kind: 'branches', id: 'another' },
+      ]));
+      saves.mockClear();
+      scheduler.restoreRunningHeat();
+      expect(saves).not.toHaveBeenCalled();
+      state.updateBranchGithubMeta('b', { ciTargetSha: 'a'.repeat(40), ciImageStatus: 'ready' });
+      state.save([{ kind: 'branches', id: 'b' }]);
+      await state.flush();
+      expect(clones.mock.calls.filter(([v]) => v === state.getState())).toHaveLength(mode === 'scoped' ? 0 : 1);
+      clones.mockRestore();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.branches.b).toMatchObject({ heatState: 'hot', ciTargetSha: 'a'.repeat(40), ciImageStatus: 'ready' });
+        expect(durable.branches.b.lastAccessedAt).toBeUndefined();
+        expect(durable.branches.another.heatState).toBe('hot');
+        expect(durable.branches.cold.heatState).toBe('cold');
+        expect(durable.branches.idle.heatState).toBeUndefined();
+        expect(durable.buildProfiles).toContainEqual(expect.objectContaining({ id: 'web' }));
+        expect(durable.infraServices).toContainEqual(expect.objectContaining({ id: 'db', status: 'running' }));
+        expect(Object.keys(durable.deploymentRuns ?? {})).toHaveLength(20);
+        for (const run of Object.values(durable.deploymentRuns ?? {})) expect(run.events[0].message).toBe('history'.repeat(1024));
+      } finally { await reopened.close(); }
+    } finally { saves.mockRestore(); clones.mockRestore(); scheduler.stop(); await store.close(); }
+  });
+
+  it.each([false, true])('执行器注册、心跳、失联和移除只保存关联实体，不吞掉待写全量变更 pending=%s', async pending => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.branches.kept = { id: 'kept', branch: 'kept', worktreePath: '/unused', status: 'idle', services: {},
+      createdAt: '2026-07-21T00:00:00Z', projectId: 'default' };
+    seed.deploymentRuns = { retained: makeRun('retained', 'kept') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-registry-unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const registry = new ExecutorRegistry(state);
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (pending) {
+        state.getState().nextPortIndex = 137;
+        state.save();
+      }
+      const local = registry.registerEmbeddedMaster(9900, 'demo');
+      await state.flush();
+      const node = registry.register({ id: 'remote', host: 'localhost', port: 9901,
+        capacity: { maxBranches: 4, memoryMB: 4096, cpuCores: 2 } });
+      await state.flush();
+      const load = { memoryUsedMB: 13, cpuPercent: 5 };
+      const branches = { kept: { status: 'running', services: {} }, fresh: { status: 'idle', services: {} } };
+      expect(registry.heartbeat(node.id, { load, branches })).toBe(true);
+      await state.flush();
+      expect(handle.branches.docs.get('kept')?.doc.status).toBe('running');
+      expect(handle.branches.docs.get('fresh')?.doc.executorId).toBe(node.id);
+      state.getExecutor(node.id)!.lastHeartbeat = new Date(Date.now() - 3_600_000).toISOString();
+      registry['checkHealth']();
+      await state.flush();
+      expect(handle.global.docs.get('global')?.state.executors?.remote.status).toBe('offline');
+      registry.remove(node.id);
+      await state.flush();
+      expect(clones.mock.calls.filter(([v]) => v === state.getState())).toHaveLength(pending ? 1 : 0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        if (pending) expect(result.nextPortIndex).toBe(137);
+        expect(result.executors?.[local.id]?.role).toBe('embedded');
+        expect(result.executors?.remote).toBeUndefined();
+        expect(result.branches.kept.status).toBe('error');
+        expect(result.branches.fresh.status).toBe('error');
+        expect(result.deploymentRuns?.retained?.id).toBe('retained');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); registry.stopHealthChecks(); await store.close(); }
+  });
+
+  it('persists migration, dispatch recovery, reports and alarm receipts without cloning unrelated history', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-scoped-notifications-'));
+    const base = path.join(dir, 'worktrees'), legacy = path.join(base, 'preview');
+    fs.mkdirSync(legacy, { recursive: true });
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.branches.b = { id: 'b', branch: 'preview', worktreePath: legacy, status: 'idle', services: {},
+      createdAt: '2026-07-21T00:00:00Z', lastDeployDispatchAt: '2026-07-21T00:01:00Z', lastDeployDispatchStatus: 'dispatching' };
+    seed.deploymentRuns = { kept: makeRun('kept', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService(path.join(dir, 'state.json'), dir, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone'), saves = vi.spyOn(state, 'save');
+    try {
+      expect(WorktreeService.migrateStoredLayout(base, state)).toBe(1);
+      await state.flush();
+      saves.mockClear();
+      expect(WorktreeService.migrateStoredLayout(base, state)).toBe(0);
+      expect(saves).not.toHaveBeenCalled();
+      const record = await state.createAcceptanceReportAsync({ title: 'initial', format: 'md', content: 'first' });
+      await state.flush();
+      await state.updateAcceptanceReportAsync(record.id, { title: 'updated', content: 'second' });
+      await state.flush();
+      state.upsertAlarmChannel({ id: 'receipt', name: 'receipt', kind: 'bark', enabled: true, projects: [],
+        events: ['business-down'], createdAt: 1, updatedAt: 2 });
+      await state.flush();
+      expect(reconcileStaleDeployDispatches(state, { now: new Date('2026-07-21T01:00:00Z') })).toHaveLength(1);
+      await state.flush();
+      expect(clones.mock.calls.some(([v]) => v === state.getState())).toBe(false);
+      expect(saves).not.toHaveBeenCalledWith();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.worktreeLayoutVersion).toBe(CURRENT_WORKTREE_LAYOUT_VERSION);
+        expect(durable.branches.b).toMatchObject({ worktreePath: path.join(base, 'default', 'preview'),
+          lastDeployDispatchStatus: 'interrupted' });
+        expect(durable.logs.b.at(-1)?.events[0]?.step).toBe('webhook-dispatch');
+        expect(durable.acceptanceReports).toContainEqual(expect.objectContaining({ id: record.id, title: 'updated' }));
+        expect(durable.alarmChannels?.[0]?.id).toBe('receipt');
+        expect(durable.deploymentRuns?.kept?.id).toBe('kept');
+      } finally { await reopened.close(); }
+    } finally {
+      saves.mockRestore(); clones.mockRestore(); await store.close(); fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   async function acceptedRunFixture() {

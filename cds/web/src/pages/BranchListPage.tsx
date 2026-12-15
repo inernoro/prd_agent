@@ -5,10 +5,9 @@ import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { BranchSearchDropdown } from '@/components/branch/BranchSearchDropdown';
 import { listRemoteBranches, type RemoteBranch } from '@/lib/remoteBranches';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
-import { flushSync } from 'react-dom';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { rememberRelationReturn, relationRestoreForVisit, consumeRelationRestore } from '@/lib/relationReturn';
-import { runSurfaceMotion } from '@/lib/surfaceMotion';
+import { SurfaceCard, findSurfaceCard, useCardDrawer } from '@/components/layout/SurfaceCard';
 import { ArchivedBranchCard, BranchLifecycleControls, type BranchArchiveView } from '@/components/branch/BranchLifecycleControls';
 import { CiImageNotice } from '@/components/branch/CiImageNotice';
 import { ciImageNotice, type CiDiagnosisView, type CiImageNoticeInput } from '@/lib/ci-image-notice';
@@ -62,7 +61,7 @@ import {
   Pencil,
 } from 'lucide-react';
 
-import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE } from '@/components/layout/AppShell';
+import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE, isPaletteShortcut, openCommandPalette } from '@/components/layout/AppShell';
 import { BranchListSkeleton } from '@/components/skeletons/PageSkeletons';
 import type { BranchDeploymentItem, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
 import { DatabaseDirectoryDialog } from '@/components/branch/DatabaseDirectoryDialog';
@@ -88,6 +87,7 @@ import { BranchViewGroupHeader } from '@/components/branch-groups/BranchSubmitte
 import { BranchViewManagerDialog } from '@/components/branch-groups/BranchViewManagerDialog';
 import { BRANCH_VIEW_SOURCES, branchViewGroups, branchViewsStorageKey, defaultBranchViews, groupBranchesByView, readBranchViews, type BranchViewGroup, type BranchViewsSettings } from '@/lib/branchViews';
 import { MonitoringDialog } from '@/components/monitoring/MonitoringDialog';
+import { firstRead } from '@/components/monitoring/firstRead';
 import type { PerfHealth, PerfWarning } from '@/components/monitoring/useMonitoringData';
 import { PreviewActionSplitButton } from '@/components/branch/PreviewActionSplitButton';
 import { buildReleaseEnvironmentTask } from '@/lib/releaseAgentTask';
@@ -131,6 +131,7 @@ import { ErrorBlock, MetricTile } from '@/pages/cds-settings/components';
 import { bottomRightToastStyle } from '@/lib/overlayOffsets';
 
 interface ProjectSummary {
+  branchPreview?: { mode: PreviewModeResponse['mode']; address: CdsConfigResponse };
   id: string;
   slug: string;
   name: string;
@@ -1815,6 +1816,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const refreshVersion = useRef(0);
   const startupRead = useRef<AbortController | null>(null);
+  const supplementalRead = useRef<AbortController | null>(null);
   const pendingSnapshots = useRef(new Set<ReturnType<typeof trackBranchSnapshot>>());
   useExperienceReady('branches', projectId, state.status === 'ok' && state.project.id === projectId,
     state.status === 'error' || state.status === 'unavailable');
@@ -1833,16 +1835,20 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   // 会拖垮主机的状态用户不点开弹窗就永远看不到，「避免静默复发」的目标落空一半。
   // 挂载轻量拉一次即可（弹窗内已有实时链路），旧版无端点/失败一律静默。
   const [perfCriticals, setPerfCriticals] = useState<PerfWarning[]>([]);
+  const healthRead = useMemo(() => firstRead<PerfHealth>(),
+    [relationActor, projectId, canManageConsole, authStatus?.user?.isSystemOwner, authStatus?.user?.authProvider]);
   useEffect(() => {
+    setPerfCriticals([]);
     if (!canManageConsole) return;
-    let cancelled = false;
-    apiRequest<PerfHealth>('/api/cds-system/perf-health')
-      .then((res) => {
-        if (!cancelled) setPerfCriticals((res.warnings || []).filter((w) => w.level === 'critical'));
-      })
-      .catch(() => { /* best-effort */ });
-    return () => { cancelled = true; };
-  }, [canManageConsole]);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
+    const read = apiRequest<PerfHealth>('/api/cds-system/perf-health', {signal:controller.signal});
+    const clear = healthRead.offer(read);
+    read.then((res) => {
+      if (!controller.signal.aborted) setPerfCriticals((res.warnings || []).filter((w) => w.level === 'critical'));
+    }).catch(() => { /* best-effort */ }).finally(() => window.clearTimeout(timeout));
+    return () => { window.clearTimeout(timeout); clear(); controller.abort(); };
+  }, [canManageConsole, healthRead]);
   const [slowHttpState, setSlowHttpState] = useState<SlowHttpState>({ status: 'idle' });
   const [redeployFailedRunning, setRedeployFailedRunning] = useState(false);
   const [cleanupDamagedRunning, setCleanupDamagedRunning] = useState(false);
@@ -2086,6 +2092,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [bulkTagDraft, setBulkTagDraft] = useState('');
   const [bulkTagError, setBulkTagError] = useState('');
   const branchSearchRef = useRef<HTMLDivElement | null>(null);
+  const searchGlobally = () => {
+    setBranchSearchOpen(false);
+    openCommandPalette(manualBranchName);
+  };
   const actionRef = useRef<Record<string, BranchAction>>({});
   const highlightPulseTimerRef = useRef<number | null>(null);
   const previewQueryRef = useRef(new URLSearchParams(window.location.search).get('preview') || '');
@@ -2254,6 +2264,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const refresh = useCallback(async (showLoading = false, forceLive = false, fresh = false) => {
     if (!projectId) return;
     const version = ++refreshVersion.current;
+    supplementalRead.current?.abort();
     const initial = showLoading ? new AbortController() : null;
     if (initial) {
       startupRead.current = initial;
@@ -2265,14 +2276,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
-      const infraRequest = canManageConsole ? apiRequest<{ services: InfraServiceSummary[] }>(infraUrl)
-        .catch(() => null) : null;
-      const [projectResult, branchesResult, previewModeResult, configResult, profilesResult] = await Promise.allSettled([
-        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}`),
+      const [projectResult, branchesResult] = await Promise.allSettled([
+        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}?view=branch-list`),
         apiRequest<BranchesResponse>(branchUrl),
-        apiRequest<PreviewModeResponse>(`/api/projects/${encodeURIComponent(projectId)}/preview-mode`),
-        apiRequest<CdsConfigResponse>('/api/config?view=preview-address'),
-        apiRequest<{ profiles: BuildProfileSummary[] }>(profilesUrl),
       ]);
       if (version !== refreshVersion.current) return;
       const unavailable = projectResult.status === 'rejected' ? projectUnavailable(projectResult.reason) : null;
@@ -2300,12 +2306,18 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const projectWarning = projectResult.status === 'rejected'
         ? `项目元信息暂时不可读，分支列表已降级继续显示。${readableError(projectResult.reason)}`
         : undefined;
-      const previewModeRes = previewModeResult.status === 'fulfilled'
-        ? previewModeResult.value
-        : { mode: 'multi' as const };
-      const config = configResult.status === 'fulfilled' ? configResult.value : {};
-      const buildProfiles = profilesResult.status === 'fulfilled' ? (profilesResult.value.profiles || []) : [];
-      const buildProfilesLoaded = profilesResult.status === 'fulfilled';
+      // A rolling upgrade can serve the previous API to a newer client.
+      let preview = project.branchPreview;
+      if (!preview) {
+        const [mode, address] = await Promise.allSettled([
+          apiRequest<PreviewModeResponse>(`/api/projects/${encodeURIComponent(projectId)}/preview-mode`),
+          apiRequest<CdsConfigResponse>('/api/config?view=preview-address'),
+        ]);
+        if (version !== refreshVersion.current) return;
+        preview = { mode: mode.status === 'fulfilled' ? mode.value.mode : 'multi',
+          address: address.status === 'fulfilled' ? address.value : {} };
+      }
+      const { mode: previewMode, address: config } = preview;
       let needsEmptyRecheck = false;
       pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
@@ -2320,10 +2332,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             branches: [],
             lastKnownGoodBranches: [],
             remoteBranches: [],
-            previewMode: previewModeRes.mode || 'multi',
-            config,
-            buildProfiles,
-            buildProfilesLoaded,
+            previewMode, config,
+            buildProfiles: [],
+            buildProfilesLoaded: false,
             infraServices: [],
             capacity: branchesRes.capacity,
             projectWarning,
@@ -2342,10 +2353,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           project,
           // 保留之前已加载的远程分支(若有),避免主刷新时远程区闪空
           remoteBranches: prev.status === 'ok' ? prev.remoteBranches : [],
-          previewMode: previewModeRes.mode || 'multi',
-          config,
-          buildProfiles,
-          buildProfilesLoaded,
+          previewMode, config,
           infraServices: canManageConsole ? base.infraServices : [],
           capacity: branchesRes.capacity,
           projectWarning: applied.state.projectWarning || projectWarning,
@@ -2356,10 +2364,25 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (initial) window.setTimeout(() => {
         if (!initial.signal.aborted) void refreshLiveBranches(initial.signal);
       }, 0);
-      if (infraRequest) {
-        const infra = await infraRequest;
+      // Neither diagnostic source controls first paint or completion of a
+      // user action. Keep them independent, including on subsequent refreshes.
+      const supplement = new AbortController();
+      supplementalRead.current = supplement;
+      void apiRequest<{ profiles: BuildProfileSummary[] }>(profilesUrl, { signal: supplement.signal }).then(result => {
         if (version !== refreshVersion.current) return;
-        const infraServices = infra?.services || [];
+        if (!Array.isArray(result.profiles)) throw new Error('构建配置返回格式异常');
+        setState(previous => previous.status !== 'ok' ? previous : {
+          ...previous, buildProfiles: result.profiles, buildProfilesLoaded: true,
+        });
+      }).catch(() => {
+        if (version !== refreshVersion.current) return;
+        setState(previous => previous.status !== 'ok' ? previous : {
+          ...previous, buildProfilesLoaded: false,
+        });
+      });
+      if (canManageConsole) void apiRequest<{ services: InfraServiceSummary[] }>(infraUrl, { signal: supplement.signal }).then(infra => {
+        if (version !== refreshVersion.current) return;
+        const infraServices = infra.services || [];
         // 只有 SQL 类型的服务才需要显示 schema.sql 初始化提示。
         const hasSchemafulInfra = infraServices.some(service =>
           /(mysql|mariadb|postgres)/i.test(`${service.dockerImage || ''} ${service.id || ''}`));
@@ -2368,7 +2391,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           if (!infraServices.length && !previous.infraServices.length && !previous.hasSchemafulInfra) return previous;
           return { ...previous, infraServices, hasSchemafulInfra };
         });
-      }
+      }).catch(() => { /* Retain the last successful infrastructure snapshot. */ });
     } catch (err) {
       if (version !== refreshVersion.current) return;
       const message = err instanceof ApiError ? err.message : String(err);
@@ -2400,7 +2423,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   useEffect(() => {
     void refresh(true);
-    return () => { refreshVersion.current++; };
+    return () => { refreshVersion.current++; supplementalRead.current?.abort(); };
   }, [refresh]);
 
   useEffect(() => {
@@ -2412,8 +2435,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   // 主 refresh 完成后再异步拉远程分支,首次用 ?nofetch=true 走 cache
   useEffect(() => {
-    void refreshRemoteBranches(false);
-  }, [refreshRemoteBranches]);
+    if (state.status === 'ok') void refreshRemoteBranches(false);
+  }, [refreshRemoteBranches, state.status]);
 
   const refreshSlowHttp = useCallback(async () => {
     setSlowHttpState((current) => current.status === 'ok' ? current : { status: 'loading' });
@@ -2462,7 +2485,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   // Phase 9.6 — 缺失必填 env 检测(独立于 TODO 占位符模式)
   const [missingRequiredKeys, setMissingRequiredKeys] = useState<string[]>([]);
   useEffect(() => {
-    if (!projectId || !canManageConsole) return;
+    if (!projectId || !canManageConsole || state.status !== 'ok') return;
     let cancelled = false;
     void apiRequest<{
       env: Record<string, string>;
@@ -3187,20 +3210,21 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [readyDrawer, setReadyDrawer] = useState<Awaited<ReturnType<typeof loadBranchDrawer>>['BranchDetailDrawer']>();
   const BranchDetailDrawer = readyDrawer ?? LazyBranchDetailDrawer;
   const drawerRequest = useRef(0);
+  const { open: expandCard, close: collapseCard } = useCardDrawer();
   useEffect(() => () => { drawerRequest.current++; }, [location.key]);
   const showDrawer = useCallback(async (branchId: string, show: () => void) => {
     beginExperience('branch-detail', branchId);
     const request = ++drawerRequest.current;
-    const source = document.querySelector(`[data-branch-card-id="${CSS.escape(branchId)}"]`);
+    const source = findSurfaceCard(`branch:${branchId}`);
     // 加载失败则交给 lazy 的现有错误边界处理；慢网下不冻结整个视图。
     const module = await loadBranchDrawer().catch(() => null);
     if (request !== drawerRequest.current || (source && !source.isConnected)) return;
-    runSurfaceMotion(() => flushSync(() => {
+    expandCard(source, () => {
       if (request !== drawerRequest.current) return;
       if (module) setReadyDrawer(() => module.BranchDetailDrawer);
       show();
-    }), source, false, true);
-  }, []);
+    });
+  }, [expandCard]);
 
   const openBranchDetail = useCallback((branchId: string) => {
     void showDrawer(branchId, () => {
@@ -4216,7 +4240,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         <TopBar
           centerWide
           center={
-            <div ref={branchSearchRef} className="relative w-full">
+            <div ref={branchSearchRef} className="relative w-full" onKeyDown={(event) => {
+              if (!canManageConsole || !isPaletteShortcut(event.nativeEvent)) return;
+              event.preventDefault();
+              searchGlobally();
+            }}>
               <form
                 className="flex min-w-0 items-center gap-1.5"
                 onSubmit={(event) => {
@@ -4227,7 +4255,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   }
                 }}
               >
-                <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3">
+                <div className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] pl-3 pr-1 focus-within:border-ring">
                   <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <input
                     value={manualBranchName}
@@ -4241,15 +4269,17 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                     }}
                     className="h-full min-w-0 flex-1 border-0 bg-transparent font-mono text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-0"
                     role="combobox" aria-haspopup="dialog" aria-autocomplete="list" aria-expanded={branchSearchOpen} aria-controls="branch-search-options"
+                    aria-label="搜索分支、提交或标签"
                     placeholder={canOpenPreview ? '搜索分支 · 粘贴 commit / tag · 回车预览' : '搜索或添加分支 · 粘贴 commit / tag'}
                     autoComplete="off"
                     spellCheck={false}
                   />
+                  <Button type="submit" size="sm" className="h-7 shrink-0 px-2" disabled={!manualBranchName.trim()}>
+                    <ExternalLink />
+                    {canOpenPreview ? '预览' : '添加分支'}
+                  </Button>
+                  <PaletteHint inlineSearch={searchGlobally} />
                 </div>
-                <Button type="submit" size="sm" disabled={!manualBranchName.trim()}>
-                  <ExternalLink />
-                  {canOpenPreview ? '预览' : '添加分支'}
-                </Button>
               </form>
               {branchSearchOpen ? (
                 <BranchSearchDropdown
@@ -4312,37 +4342,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           }
           right={
             <>
-              <PaletteHint />
               <Button variant="outline" size="sm" onClick={() => setDatabaseDirectoryOpen(true)} title="数据库操作面板、连接通行证和备份">
                 <Database />数据库
               </Button>
-              <Button asChild variant="ghost" size="sm" title="同步当前项目数据">
-                <Link to={`/dts?project=${encodeURIComponent(projectId)}`}><Database />数据同步</Link>
-              </Button>
-              <Button asChild variant="ghost" size="sm" title="审查当前项目代码">
-                <Link to={`/code-reviews?project=${encodeURIComponent(projectId)}`}>
-                  <SearchCode />代码审查
-                </Link>
-              </Button>
-              <Button asChild variant="ghost" size="sm" title="项目列表">
-                <Link to="/project-list">
-                  <ArrowLeft />
-                  项目
-                </Link>
-              </Button>
-              {canManageConsole ? <>
-              <Button asChild variant="ghost" size="sm" title="项目设置">
-                <Link to={`/settings/${encodeURIComponent(projectId)}`}>
-                  <Settings />
-                  <span className="md:hidden">项目设置</span>
-                </Link>
-              </Button>
-              <Button asChild variant="ghost" size="sm" title="服务拓扑">
-                <Link to={`/branch-topology?project=${encodeURIComponent(projectId)}`}>
-                  <Network />
-                  <span className="md:hidden">服务拓扑</span>
-                </Link>
-              </Button>
+              {canManageConsole && (failedDeployTargets.length > 0 || redeployFailedRunning) ? (
               <Button
                 variant={failedDeployTargets.length > 0 ? 'outline' : 'ghost'}
                 size="sm"
@@ -4353,10 +4356,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 {redeployFailedRunning ? <Loader2 className="animate-spin" /> : <RotateCw />}
                 一键重部署{failedDeployTargets.length > 0 ? ` ${failedDeployTargets.length}` : ''}
               </Button>
-              <BranchLifecycleControls projectId={projectId} showArchived={showArchived} archivedCount={archivedCount}
-                onToggleArchive={() => { setShowArchived(value => !value); setSelectedBranchIds([]); setActiveTagFilter(null); }}
-                damagedCount={damagedContainerCount} damagedBusy={cleanupDamagedRunning} onDamaged={() => void cleanupDamagedContainers()}
-                onRefresh={async () => { setSelectedBranchIds([]); await refresh(false, false, true); }} onToast={setToast} />
+              ) : null}
+              {canManageConsole ? (
               <Button
                 variant="ghost"
                 size="sm"
@@ -4372,7 +4373,19 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-destructive" aria-hidden />
                 ) : null}
               </Button>
-              </> : null}
+              ) : null}
+              <BranchLifecycleControls projectId={projectId} showArchived={showArchived} archivedCount={archivedCount}
+                onToggleArchive={() => { setShowArchived(value => !value); setSelectedBranchIds([]); setActiveTagFilter(null); }}
+                damagedCount={damagedContainerCount} damagedBusy={cleanupDamagedRunning} onDamaged={() => void cleanupDamagedContainers()}
+                onRefresh={async () => { setSelectedBranchIds([]); await refresh(false, false, true); }} onToast={setToast} canManage={canManageConsole}>
+                <DropdownItem asChild href={`/dts?project=${encodeURIComponent(projectId)}`}><Database />数据同步</DropdownItem>
+                <DropdownItem asChild href={`/code-reviews?project=${encodeURIComponent(projectId)}`}><SearchCode />代码审查</DropdownItem>
+                {canManageConsole ? <>
+                  <DropdownItem asChild href={`/branch-topology?project=${encodeURIComponent(projectId)}`}><Network />服务拓扑</DropdownItem>
+                  <DropdownItem asChild href={`/settings/${encodeURIComponent(projectId)}`}><Settings />项目设置</DropdownItem>
+                </> : null}
+                <DropdownItem asChild href="/project-list"><ArrowLeft />项目列表</DropdownItem>
+              </BranchLifecycleControls>
               {streamState === 'offline' || streamState === 'recovering' ? (
                 <Button
                   variant="ghost"
@@ -4565,7 +4578,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             {branches.length === 0 ? (
               <div className="cds-surface-raised cds-hairline px-8 py-16">
                 <div className="mx-auto flex max-w-md flex-col items-center text-center">
-                  {state.status === 'ok' && state.buildProfiles.length === 0 && canManageConsole ? (
+                  {state.status === 'ok' && state.buildProfilesLoaded && state.buildProfiles.length === 0 && canManageConsole ? (
                     // 波5:项目还没有构建配置(webhook 自动 clone / 建时没勾服务)→
                     // 先引导「检测技术栈」,否则即便建了分支也无从部署。
                     <>
@@ -4591,7 +4604,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       </div>
                       <h2 className="mt-5 text-lg font-semibold">还没有分支</h2>
                       <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
-                        {state.buildProfiles.length === 0 && !canManageConsole
+                        {state.buildProfilesLoaded && state.buildProfiles.length === 0 && !canManageConsole
                           ? '请联系系统所有者完成项目构建配置，再创建分支预览。'
                           : '在顶部搜索框粘贴远程分支名，或在下拉中选择已有远程分支，CDS 会自动创建工作树并打开预览。'}
                       </p>
@@ -4783,8 +4796,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 return target?.status;
               })()}
               onClose={() => {
-                const source = detailDrawerBranchId ? document.querySelector(`[data-branch-card-id="${CSS.escape(detailDrawerBranchId)}"]`) : null;
-                runSurfaceMotion(() => { flushSync(() => { setDetailDrawerBranchId(null); setDetailDrawerResourceFocus(null); }); if (source instanceof HTMLElement && source.isConnected) source.focus({ preventScroll: true }); }, source, true, true);
+                collapseCard(() => { setDetailDrawerBranchId(null); setDetailDrawerResourceFocus(null); });
                 if (returnBranchId) {
                   const next = new URLSearchParams(location.search);
                   for (const key of ['branch', 'branchTab', 'configSection']) next.delete(key);
@@ -4801,6 +4813,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         {state.status === 'ok' ? (
           <MonitoringDialog
             open={opsDrawerOpen}
+            takeHealth={canManageConsole && relationActor ? healthRead.take : undefined}
             onOpenChange={setOpsDrawerOpen}
             projectId={projectId}
             projectName={title}
@@ -6316,7 +6329,8 @@ const BranchCard = memo(function BranchCard({
   ) : null;
 
   return (
-    <article
+    <SurfaceCard
+      surfaceId={`branch:${branch.id}`}
       ref={cardRef}
       data-branch-card-id={branch.id}
       onPointerEnter={warmBranchDrawer}
@@ -7393,7 +7407,7 @@ const BranchCard = memo(function BranchCard({
           ) : null}
         </div>
       </footer>
-    </article>
+    </SurfaceCard>
   );
 });
 

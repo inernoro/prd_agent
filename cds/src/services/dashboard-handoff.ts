@@ -78,6 +78,7 @@ with socket.socket(socket.AF_UNIX) as listener:
                     with open(base+'stat') as f:
                         if f.read().rsplit(') ',1)[1].split()[1] != parent: continue
                     peer.sendmsg([b'L'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,struct.pack('i',3))])
+                    tcp.close()  # peer EOF must follow release of the helper's copy
                     break
                 except OSError:
                     continue
@@ -134,8 +135,13 @@ export async function takeDashboard(cdsDir: string, host: string, port: number):
           const address: Partial<AddressInfo> = {};
           if (handle?.getsockname?.(address) === 0 && address.address === host && address.port === port) {
             finish(handle);
+          } else if (handle) {
+            // An incompatible bind needs the port back. The sender can be
+            // descheduled immediately after sendmsg while it still owns fd 3.
+            // Close our copy now and wait for peer EOF (same bounded timer).
+            handle.close();
+            pipe.onread = () => finish();
           } else {
-            handle?.close();
             finish();
           }
         };

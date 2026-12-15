@@ -168,7 +168,15 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
     } finally { if (mounted.current && operation === identityRef.current) setUploading(false); }
   }, [live, uploading, versions, identity, refresh]);
 
-  return { source, versions, selected, historical, preview, versionPreview, setVersionPreview, previewBaseUrl, site: displaySite, liveSite, annotations, showVersionHistory,
+  const acceptPublished = useCallback((site: HostedSite) => {
+    if (!mounted.current || identity !== identityRef.current || site.id !== live?.id) return;
+    selectionSequence.current++;
+    setOverride(site); setSelectedId(null); setPreview(null); setPendingFocus(null);
+    publishedRef.current?.(site);
+    void refresh();
+  }, [identity, live?.id, refresh]);
+
+  return { acceptPublished, source, versions, selected, historical, preview, versionPreview, setVersionPreview, previewBaseUrl, site: displaySite, liveSite, annotations, showVersionHistory,
     loading: loading || (!selectedId && (metadataBehind || (versionsLoading && !published))), uploading, error, restoreError, selectVersion, upload, restoreVersion, refresh };
 }
 export type HostedReview = ReturnType<typeof useHostedReview>;

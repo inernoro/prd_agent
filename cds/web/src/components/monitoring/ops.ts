@@ -5,9 +5,7 @@ export { opsPeriods, pageLabels } from '../../../../src/shared/ops-history';
 export const kindNames = { update:'主控更新', release:'正式发布', deploy:'预览部署', build:'构建阶段' };
 export const statusNames = { ok:'成功', active:'进行中', failed:'失败', cancelled:'已取消', rollback:'已回滚', unknown:'有记录' };
 export const periods = Object.keys(opsPeriods) as Array<keyof typeof opsPeriods>;
-export const metricNames = { load:'主机负载比', cpu:'CPU 利用率', memory:'内存使用率', lag:'主线程延迟', queued:'构建队列' };
-export type Metric = keyof typeof metricNames;
-export const metricUnits = { load:'%', cpu:'%', memory:'%', lag:' ms', queued:' 项' };
+export { metricNames, metricUnits, type Metric } from './metrics';
 
 // Deployment receipts identify the versions. These notes supply names only, never measured values.
 const notes: Record<string,string> = {

@@ -105,7 +105,7 @@ it('详情让出 HTTP/1.1 后台连接，保留显式刷新，前台按源补读
     await expect.poll(() => count('/api/probe')).toBe(3);
     await run("calls.filter(c => c.path==='/api/probe').at(-1).end('denied',403)");
     await expect.poll(value).toBe('error');
-    await page.locator('.cds-branch-detail-tabs').getByRole('button', { name: '部署', exact: true }).click();
+    await page.locator('.cds-branch-detail-tabs').getByRole('button', { name: '部署与版本', exact: true }).click();
     await expect.poll(() => count('/deployment-runs')).toBe(1);
     expect(await run("calls.filter(c => c.path.includes('/metrics')).every(c => c.signal.aborted)")).toBe(true);
     await run('hide(true); tick()');

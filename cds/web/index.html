@@ -43,7 +43,15 @@
         if (!/^\/(?:project-list|branch-list|branches\/[^/]+|branch-panel(?:\/[^/]+)?)\/?$/.test(location.pathname)) return;
         var direct = window.__CDS_PREVIEW_INSTANCE__ === true || window.__CDS_SAME_ORIGIN_API__ === true ||
           ['', 'localhost', '127.0.0.1', '::1'].includes(location.hostname);
-        ['/api/auth/status', '/api/instance-mode'].forEach(function (endpoint) {
+        var endpoints = ['/api/auth/status', '/api/instance-mode'];
+        // Only exact, canonical project IDs. Never compose API URLs from
+        // arbitrary path segments. No local storage or cross-navigation cache.
+        var branch = /^\/branches\/([a-f0-9]{12}|default)\/?$/.exec(location.pathname);
+        if (branch && !(window.navigator && window.navigator.connection && window.navigator.connection.saveData)) {
+          endpoints.push('/api/projects/' + branch[1] + '?view=branch-list',
+            '/api/branches?project=' + branch[1] + '&view=cards&live=false&fresh=0');
+        }
+        endpoints.forEach(function (endpoint) {
           var hint = document.createElement('link');
           hint.rel = 'preload';
           hint.as = 'fetch';

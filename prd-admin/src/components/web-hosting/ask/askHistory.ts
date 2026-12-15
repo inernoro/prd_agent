@@ -2,15 +2,17 @@ import type { AskMessage } from './askTypes';
 
 /** 与服务端 AskHistoryBudget 一致；显示文本保留，发请求前限制历史体积。 */
 export function buildAskHistory(messages: AskMessage[]) {
-  const recent = messages.filter(message => !message.error && !message.streaming)
-    .map(({ role, content }) => ({ role, content: (role === 'assistant' ? assistantHistoryText(content) : content).trim().slice(0, 2000) }))
-    .filter(message => message.content.length > 0).slice(-8);
-  let used = 0;
   const kept: { role: AskMessage['role']; content: string }[] = [];
-  for (let i = recent.length - 1; i >= 0; i--) {
-    if (used + recent[i].content.length > 6000) break;
-    used += recent[i].content.length;
-    kept.unshift(recent[i]);
+  let used = 0;
+  for (let i = messages.length - 1; i > 0 && kept.length < 8; i--) {
+    const reply = messages[i], question = messages[i - 1];
+    if (reply.role !== 'assistant' || question.role !== 'user' || reply.error || reply.streaming) continue;
+    const q = question.content.trim().slice(0, 2000);
+    const a = assistantHistoryText(reply.content).trim().slice(0, 2000);
+    if (!a || !q) continue;
+    if (used + q.length + a.length > 6000) break;
+    kept.unshift({ role: 'user', content: q }, { role: 'assistant', content: a });
+    used += q.length + a.length;
   }
   return kept;
 }

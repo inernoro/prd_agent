@@ -1,0 +1,32 @@
+.micro-dialog { position:fixed; margin:auto; inset:0; width:min(610px,calc(100vw - 24px)); max-width:none; max-height:90dvh; overflow:visible; border:none; padding:0; background:none; color:var(--text-primary); }
+.micro-dialog::backdrop { background:rgba(var(--backdrop-scrim),.52); backdrop-filter:blur(3px); }
+.micro-panel { display:flex; flex-direction:column; max-height:90dvh; border:1px solid var(--border-subtle); border-radius:var(--radius-card); background:var(--bg-elevated); box-shadow:var(--shadow-glass-drawer); font-size:14px; line-height:1.6; }
+.micro-panel header,.micro-panel footer,.micro-toolbar,.micro-toolbar label,.micro-panel button { display:flex; align-items:center; gap:8px; }
+.micro-panel header,.micro-panel footer { padding:12px 16px; flex:none; border-block-end:1px solid var(--border-faint); }
+.micro-panel footer { border:0; border-block-start:1px solid var(--border-faint); }
+.micro-panel header span,.micro-panel footer small { flex:1; }
+.micro-panel header span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:12px; color:var(--text-muted); }
+.micro-panel button { cursor:pointer; font-size:13px; font-weight:500; color:var(--text-primary); padding:7px 10px; border-radius:var(--radius-item); flex:none; }
+.micro-panel button:hover,.micro-panel footer button { background:var(--bg-tertiary); }
+.micro-panel button:disabled { cursor:default; opacity:.52; }
+.micro-panel button.primary { background:var(--button-primary-bg); color:var(--button-primary-fg); }
+.micro-body { overflow:auto; overscroll-behavior:contain; padding:16px 18px; display:flex; flex-direction:column; gap:10px; }
+.micro-body>* { flex:none; }
+.micro-panel small,.micro-panel summary { font-size:12px; color:var(--text-secondary); }
+.micro-panel summary { cursor:pointer; }
+.micro-panel textarea,.micro-toolbar label { width:100%; padding:9px 12px; border-radius:var(--radius-item); background:var(--bg-secondary); border:1px solid var(--border-subtle); outline:none; resize:vertical; }
+.micro-toolbar label { min-width:0; flex:1; }
+.micro-toolbar input { background:none; flex:1; outline:none; min-width:0; }
+.micro-panel textarea:focus,.micro-toolbar label:focus-within { border-color:var(--accent-primary); }
+.micro-list button { width:100%; text-align:left; font-weight:400; align-items:flex-start; }
+.micro-list small { min-width:28px; font-variant-numeric:tabular-nums; color:var(--text-muted); }
+.micro-list span { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+.micro-location,.micro-diff { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.9; background:var(--bg-secondary); padding:12px 14px; border-radius:var(--radius-control); max-height:23dvh; overflow:auto; }
+.micro-location small { color:var(--text-muted); }
+.micro-location mark { color:inherit; background:rgba(246,185,47,.30); outline:2px solid transparent; border-radius:var(--radius-tag); }
+.micro-diff ins,.micro-diff del { padding:1px 3px; margin:0 1px; border-radius:var(--radius-tag); }
+.micro-diff del { text-decoration:line-through; background:rgba(244,83,89,.2); }
+.micro-diff ins,.micro-flight { text-decoration:none; background:rgba(28,188,126,.24); border-bottom:2px solid var(--accent-fg-success); }
+.micro-flight { display:block; position:fixed; z-index:10; max-width:70vw; padding:2px 6px; border-radius:var(--radius-tag); background:var(--bg-elevated); box-shadow:var(--shadow-glass-floating); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.micro-panel [role=alert] { color:var(--accent-fg-danger); font-size:13px; }
+@media(max-width:767px) { .micro-panel textarea,.micro-panel input { font-size:16px; } .micro-body { padding:12px; } .micro-panel footer { padding:10px; } }

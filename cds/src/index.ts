@@ -2603,7 +2603,8 @@ logStartupStage('auth-store', authStartedAt);
           stateService.updateBuildProfile(bp.id, { deployModes: bp.deployModes });
         }
       }
-      stateService.save();
+      // buildProfiles belongs to the global document. Leave unrelated run history untouched.
+      stateService.save([{ kind: 'global' }]);
       break; // Only process first matching compose file
     } catch { /* skip */ }
   }
@@ -2666,18 +2667,10 @@ const worktreeService = new WorktreeService(shell);
 // so subsequent boots skip the scan. See doc/plan.cds.backlog-matrix.md
 // §FU-04 for the rationale.
 try {
-  const migratedCount = WorktreeService.migrateFlatLayoutIfNeeded({
-    worktreeBase: config.worktreeBase,
-    projectIds: stateService.getProjects().map(p => p.id),
-    branches: stateService.getAllBranches().map(b => ({ id: b.id, projectId: b.projectId, worktreePath: b.worktreePath })),
-    currentVersion: stateService.getWorktreeLayoutVersion(),
-    updateBranchWorktreePath: (branchId, nextPath) => stateService.setBranchWorktreePath(branchId, nextPath),
-    markMigrated: (v) => stateService.setWorktreeLayoutVersion(v),
-  });
+  const migratedCount = WorktreeService.migrateStoredLayout(config.worktreeBase, stateService);
   if (migratedCount > 0) {
     console.log(`  [worktree] FU-04 migration: adopted ${migratedCount} legacy worktree(s) under '${config.worktreeBase}/default/'`);
   }
-  stateService.save();
 } catch (err) {
   console.warn(`  [worktree] FU-04 migration skipped due to error: ${(err as Error).message}`);
 }
@@ -4298,7 +4291,8 @@ janitorService.setRemoveFn(async id => {
       console.warn(`  [infra] Orphan container detected: ${info.containerName} (service.id=${id}). Not managed by current state.`);
     }
 
-    stateService.save();
+    // All infrastructure rows, including same-named services in other projects, live in global.
+    stateService.save([{ kind: 'global' }]);
     if (stateServices.length > 0) {
       const running = stateServices.filter(s => s.status === 'running').length;
       console.log(`  [infra] ${stateServices.length} service(s) configured, ${running} running`);
@@ -4941,12 +4935,7 @@ janitorService.setRemoveFn(async id => {
     dockerEventMonitor.start();
     void systemLogMonitor.start();
     if (schedulerService.isEnabled()) {
-      for (const b of stateService.getAllBranches()) {
-        if (b.heatState === undefined && b.status === 'running') {
-          b.heatState = 'hot';
-        }
-      }
-      stateService.save();
+      schedulerService.restoreRunningHeat();
       schedulerService.start();
     }
     if (config.mode !== 'executor') {

@@ -288,6 +288,9 @@ public class AgentUniverseController : ControllerBase
         if (cap.InvokeMode != AgentInvokeModes.Generation)
             userMessage = PrependHistory(userMessage, request.History);
 
+        var includeFollowUps = request.IncludeFollowUps && cap.InvokeMode == AgentInvokeModes.Chat;
+        var suggestions = new ReadingAnswerStream(includeFollowUps);
+        if (includeFollowUps) userMessage += ReadingAnswerStream.Instruction;
         var context = new AgentExecutionContext
         {
             RunId = Guid.NewGuid().ToString("N"),
@@ -348,7 +351,7 @@ public class AgentUniverseController : ControllerBase
 
                     case AgentChunkType.Text:
                         if (!string.IsNullOrEmpty(chunk.Content))
-                            await WriteSseEventAsync("text", new { content = chunk.Content });
+                            await WriteReadingTextAsync(suggestions.Push(chunk.Content!));
                         break;
 
                     case AgentChunkType.Artifact:
@@ -373,7 +376,8 @@ public class AgentUniverseController : ControllerBase
                 }
             }
 
-            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow });
+            await WriteReadingTextAsync(suggestions.Remaining);
+            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow, followUps = suggestions.Questions() });
         }
         catch (Exception ex)
         {
@@ -420,6 +424,8 @@ public class AgentUniverseController : ControllerBase
         // 文档不塞进历史，而是作为本轮输入的一部分——历史是"聊过什么"，文档是"在看什么"，
         // 混在一起会让长文档在每一轮里重复出现，几轮就把上下文撑爆。
         var userMessage = BuildDocUserMessage(text, request.DocumentContent);
+        var suggestions = new ReadingAnswerStream(request.IncludeFollowUps);
+        if (request.IncludeFollowUps) userMessage += ReadingAnswerStream.Instruction;
         var history = (request.History ?? new List<AgentInvokeHistoryItem>())
             .Where(h => !string.IsNullOrWhiteSpace(h.Content))
             .Select(h => new ChatAgentOneOffMessage(
@@ -445,7 +451,7 @@ public class AgentUniverseController : ControllerBase
                         if (!string.IsNullOrEmpty(delta))
                         {
                             streamedAnyText = true;
-                            await WriteSseEventAsync("text", new { content = delta });
+                            await WriteReadingTextAsync(suggestions.Push(delta!));
                         }
                         break;
 
@@ -456,7 +462,7 @@ public class AgentUniverseController : ControllerBase
                         if (ShouldEmitFinalText(streamedAnyText, finalText))
                         {
                             streamedAnyText = true;
-                            await WriteSseEventAsync("text", new { content = finalText });
+                            await WriteReadingTextAsync(suggestions.Push(finalText!));
                         }
                         break;
 
@@ -485,7 +491,8 @@ public class AgentUniverseController : ControllerBase
                 }
             }
 
-            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow });
+            await WriteReadingTextAsync(suggestions.Remaining);
+            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow, followUps = suggestions.Questions() });
         }
         catch (Exception ex)
         {
@@ -623,6 +630,8 @@ public class AgentUniverseController : ControllerBase
             timestamp = DateTime.UtcNow,
         });
 
+        var suggestions = new ReadingAnswerStream(request.IncludeFollowUps);
+        if (request.IncludeFollowUps) systemPrompt += ReadingAnswerStream.Instruction;
         // 多轮历史：把短气泡历史插在 system 与当前 user 之间，恢复 direct-chat 的多轮上下文
         // （Cursor High / Codex P2：invoke 丢 history）。
         var messages = new JsonArray
@@ -661,9 +670,10 @@ public class AgentUniverseController : ControllerBase
             await foreach (var chunk in _gateway.StreamAsync(gwReq, CancellationToken.None))
             {
                 if (chunk.Type == GatewayChunkType.Text && !string.IsNullOrEmpty(chunk.Content))
-                    await WriteSseEventAsync("text", new { content = chunk.Content });
+                    await WriteReadingTextAsync(suggestions.Push(chunk.Content!));
             }
-            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow });
+            await WriteReadingTextAsync(suggestions.Remaining);
+            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow, followUps = suggestions.Questions() });
         }
         catch (Exception ex)
         {
@@ -705,6 +715,9 @@ public class AgentUniverseController : ControllerBase
         return permissions.Contains(perm) || permissions.Contains(AdminPermissionCatalog.Super);
     }
 
+    private Task WriteReadingTextAsync(string content) =>
+        content.Length == 0 ? Task.CompletedTask : WriteSseEventAsync("text", new { content });
+
     private Task WriteSseEventAsync(string eventName, object data)
         => WriteSseRawAsync(eventName, JsonSerializer.Serialize(data, JsonOptions));
 
@@ -725,6 +738,7 @@ public class AgentUniverseController : ControllerBase
 /// <summary>统一调用信封请求体。</summary>
 public class AgentInvokeRequest
 {
+    public bool IncludeFollowUps { get; set; }
     /// <summary>智能体标识（必填，对应 AgentCapability.AgentKey）。</summary>
     public string AgentKey { get; set; } = string.Empty;
 

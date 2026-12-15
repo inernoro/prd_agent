@@ -1,3 +1,4 @@
+import { SiteMicroReplace, useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/web-hosting/ReviewSidebarResizeHandle';
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
@@ -29,7 +30,7 @@ import { withAnnotationRuntime } from '@/components/web-hosting/useHostedAnnotat
 import { useHostedPackageReader } from '@/components/web-hosting/useHostedPackageReader';
 import { AnnotationModeBar } from '@/components/web-hosting/AnnotationModeBar';
 import { useHostedReview } from '@/components/web-hosting/useHostedReview';
-import { ReviewBubbleToggle, ReviewToolbarControls } from '@/components/web-hosting/ReviewToolbarControls';
+import { ReviewMobileMenuItems, ReviewToolbarControls } from '@/components/web-hosting/ReviewToolbarControls';
 import { ReviewUploadMenuItem, ReviewVersionBar } from '@/components/web-hosting/ReviewVersionBar';
 import { AnnotationBubble } from '@/components/web-hosting/AnnotationBubble';
 import AskPanel from '@/components/web-hosting/ask/AskPanel';
@@ -265,7 +266,6 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   const [showAsk, setShowAsk] = useState(false);
   /** 打开过一次之后只藏不卸：卸载会丢掉对话和进行中的回答（见 AskPanel hidden 注释） */
   const [askEverOpened, setAskEverOpened] = useState(false);
-  useEffect(() => { if (showComments) setShowAsk(false); }, [showComments]);
   const reviewSidebar = useReviewSidebarWidth(readerWidth);
   const [embeddedHtml, setEmbeddedHtml] = useState<{ siteUrl: string; html: string } | null>(null);
   /**
@@ -340,6 +340,9 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   const review = useHostedReview(reviewFrameRef, readsSingleSite ? data!.sites[0] : null,
     token && readsSingleSite && !data!.sites[0].wrappedAssetType ? { mode: 'share', token, siteId: data.sites[0].id, password: password || undefined } : null,
     () => setShowComments(true), handleOwnerSitePublished, { dualColumn: true, pinOpensDiscussion: isMobile });
+  const textEdit = useSiteTextEdit(review, !!readsSingleSite && data?.sites[0]?.viewerCanEdit === true && !data.sites[0].wrappedAssetType,
+    () => { setShowComments(false); setShowAsk(false); });
+  useEffect(() => { if (showComments || review.historical) setShowAsk(false); }, [showComments, review.historical]);
   const pdfDownload = useHostedPdfDownload(review.historical || data?.sites.length !== 1 ? null : { ...data.sites[0], ...review.liveSite },
     token ? { token, password: password || undefined } : undefined, reviewFrameRef);
   const annotations = review.annotations;
@@ -999,10 +1002,10 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               <RelatedDocumentsBar siteId={liveSite.id} variant="toolbar" reviewReader source={{ token, password: password || undefined }}
                 onNavigate={openRelatedDocument} />
             </div>
-            {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar readerStage={reviewFrameRef} inputRef={replaceInputRef} />}
-            {isMobile && token && <ReviewReaderTabs discussion={showComments} count={commentCount}
-              documentId={documentPanelId} discussionId={discussionPanelId} onChange={setShowComments}
-              trailing={!liveSite.wrappedAssetType && <ReviewBubbleToggle annotations={annotations} readerLayout />} />}
+            {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar mobileMenu={isMobile} readerStage={reviewFrameRef} inputRef={replaceInputRef} />}
+            {isMobile && token && <ReviewReaderTabs discussion={showComments} count={commentCount} asking={showAsk}
+              documentId={documentPanelId} discussionId={discussionPanelId}
+              onChange={discussion => { setShowAsk(false); setShowComments(discussion); }} />}
             {/* 常用操作用图标直达；低频操作收进更多，避免挤压网页标题。 */}
             <div className="share-topbar-actions">
               {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
@@ -1036,12 +1039,15 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               {token && !isMobile && <ReviewToolbarControls review={review} canUpload={liveSite.viewerCanEdit === true}
                 onOpen={() => setShowComments(value => !value)} expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!liveSite.wrappedAssetType} readerLayout
                 />}
+              {textEdit.dialog}
               <SharePageActions site={site} compact menu onSettingsSaved={async () => {
                 if (!token) return;
                 const result = await viewSiteShare(token, password || undefined);
                 if (!result.success) throw new Error('refresh failed');
                 setData(result.data);
               }}>
+              {textEdit.menu}
+              {isMobile && token && !liveSite.wrappedAssetType && <ReviewMobileMenuItems review={review} />}
               {token && !liveSite.wrappedAssetType && liveSite.viewerCanEdit === true && <ReviewUploadMenuItem review={review} inputRef={replaceInputRef} />}
               {isMobile && site.viewerIsOwner && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => setRenameOpen(true)}>
                 <Pencil size={15} />修改标题
@@ -1154,7 +1160,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           )}
         </div>
         <div id={documentPanelId} role={isMobile && token ? 'tabpanel' : undefined} aria-labelledby={isMobile && token ? `${documentPanelId}-tab` : undefined}
-          aria-hidden={isMobile && showComments && !isFullscreen ? true : undefined}
+          aria-hidden={isMobile && (showComments || showAsk) && !isFullscreen ? true : undefined}
           className="review-document-stage" style={{ position: 'relative', minHeight: 0, minWidth: 0, gridColumn: 1, gridRow: isFullscreen ? 1 : 2, background: 'var(--review-b-paper)' }}>
           <AnnotationModeBar annotations={annotations} onCancel={() => setShowComments(true)} />
           {pageFullscreen && (
@@ -1315,6 +1321,8 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               display: showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
             <AskPanel source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
               title={site.title || data.title || '这个页面'} welcome={data.ask.welcome} openingQuestions={data.ask.openingQuestions ?? []}
+              actions={liveSite.viewerCanEdit && !liveSite.wrappedAssetType && <SiteMicroReplace review={review}
+                siteId={site.id} title={site.title} setAskOpen={setShowAsk} />}
               allowAnonymous={data.ask.allowAnonymous} isMobile={isMobile} onClose={() => setShowAsk(false)} embedded />
           </aside>
         )}
