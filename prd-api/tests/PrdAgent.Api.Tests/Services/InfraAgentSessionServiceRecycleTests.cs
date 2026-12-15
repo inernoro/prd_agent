@@ -1,0 +1,120 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
+using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.Services.InfraAgentSessions;
+using ProjectScope = PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService.ProjectScope;
+using Xunit;
+
+namespace PrdAgent.Api.Tests.Services;
+
+public class InfraAgentSessionServiceRecycleTests
+{
+    private const string Prefix = "InfraConnections:CodeProjects:map:";
+
+    [Fact]
+    public void TargetRequiresUniqueOwnerAndExplicitScopedDeployCredential()
+    {
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        cfg[Prefix + "DeveloperUserId"] = "person";
+        cfg[Prefix + "CodeProjectId"] = "map";
+        cfg[Prefix + "Name"] = "Dedicated";
+        cfg[Prefix + "ProjectId"] = "dedicated";
+        cfg[Prefix + "Origin"] = "https://cds.example.org";
+        cfg[Prefix + "WorkerUrl"] = "https://worker.example.org";
+        cfg[Prefix + "PreviewUrl"] = "https://preview.example.org";
+        cfg[Prefix + "GitRepository"] = "org/repo";
+        cfg[Prefix + "GitRef"] = "codex/dev";
+        cfg[Prefix + "RuntimeProfileId"] = "code";
+        cfg[Prefix + "PoolBranchId"] = "dedicated-cds-managed-runtime";
+        cfg[Prefix + "PoolProfileId"] = "worker";
+        var session = new InfraAgentSession { UserId = "person", CdsProjectId = "dedicated",
+            ConnectionId = ProjectScope.ForUser(cfg, "person").Single().Id };
+        var key = "cdsp_example_" + new string('a', 32);
+        cfg[ProjectScope.Legacy + "PoolDeployKey"] = key;
+        void Invalid() => Assert.Throws<InfraAgentSessionException>(() => InfraAgentSessionService.RecycleTarget(cfg, session));
+        Invalid();
+        cfg[Prefix + "PoolDeployKey"] = "cdsg_" + new string('a', 32);
+        Invalid();
+        cfg[Prefix + "PoolDeployKey"] = key;
+        Assert.Equal("https://cds.example.org/api/branches/dedicated-cds-managed-runtime",
+            InfraAgentSessionService.RecycleTarget(cfg, session).Branch.AbsoluteUri);
+        session.UserId = "other";
+        Invalid();
+        session.UserId = "person";
+        cfg[Prefix + "PoolProfileId"] = "../shared";
+        Invalid();
+        cfg[Prefix + "PoolProfileId"] = "worker";
+        cfg["InfraConnections:CodeProjects:second:ProjectId"] = session.CdsProjectId;
+        Invalid();
+    }
+
+    [Theory]
+    [InlineData("branch", "projectId", "\"shared\"")]
+    [InlineData("branch", "id", "\"other\"")]
+    [InlineData("branch", "branch", "\"main\"")]
+    [InlineData("branch", "githubCommitSha", "\"abcd\"")]
+    [InlineData("branch", "previewDeployment", "{\"status\":\"building\"}")]
+    [InlineData("services", "other", "{}")]
+    [InlineData("worker", "status", "\"starting\"")]
+    [InlineData("worker", "profileId", "\"other\"")]
+    [InlineData("worker", "pendingRuntime", "{}")]
+    [InlineData("worker", "retainedRuntimes", "[{}]")]
+    [InlineData("worker", "servingRuntime", "{\"containerId\":\"previous\"}")]
+    [InlineData("worker", "containerId", "null")]
+    public void ARunningBranchAloneDoesNotProveRetirement(string where, string field, string value)
+    {
+        var worker = new JsonObject { ["containerId"] = new string('a', 64), ["profileId"] = "worker", ["status"] = "running" };
+        var services = new JsonObject { ["worker"] = worker };
+        var branch = new JsonObject { ["projectId"] = "pool", ["id"] = "branch", ["services"] = services,
+            ["branch"] = "cds-managed-runtime", ["githubCommitSha"] = "cds-managed-runtime", ["status"] = "running" };
+        var root = new JsonObject { ["branch"] = branch };
+        string Inspect() => InfraAgentSessionService.PoolContainer(root.ToJsonString(), "pool", "branch", "worker");
+        Assert.Equal("aaaaaaaaaaaa", Inspect());
+        var target = where switch { "branch" => branch, "services" => services, _ => worker };
+        target[field] = JsonNode.Parse(value);
+        Assert.Throws<InfraAgentSessionException>(() => Inspect());
+    }
+
+    [Fact]
+    public void NewWorkerMustProveOriginalUncommittedDraftAndMountedVolume()
+    {
+        const string old = "aaaaaaaaaaaa", next = "bbbbbbbbbbbb";
+        var previous = new InfraProjectRecovery { Previous = old, Worker = old, Revision = "same" };
+        void Verify(string container = next, string worker = next, bool volume = true, bool busy = false,
+            string state = "completed", string revision = "same", int files = 1) =>
+            InfraAgentSessionService.CheckPoolDraft(container, worker, volume, busy, state, "same", revision, files, previous);
+        Verify();
+        Assert.Throws<InfraAgentSessionException>(() => Verify(container: old, worker: old));
+        Assert.Throws<InfraAgentSessionException>(() => Verify(worker: old));
+        Assert.Throws<InfraAgentSessionException>(() => Verify(volume: false));
+        Assert.Throws<InfraAgentSessionException>(() => Verify(busy: true));
+        Assert.Throws<InfraAgentSessionException>(() => Verify(state: "running"));
+        Assert.Throws<InfraAgentSessionException>(() => Verify(revision: "changed"));
+        Assert.Throws<InfraAgentSessionException>(() => Verify(files: 0));
+        previous.Worker = "aaaaaaaaaaaaaaaa";
+        Assert.Throws<InfraAgentSessionException>(() => Verify(worker: previous.Worker));
+    }
+
+    [Theory]
+    [InlineData("event: complete\ndata: {\"ok\":true}\n\n", true)]
+    [InlineData("event: complete\ndata: {\"ok\":false}\n\n", false)]
+    [InlineData("event: error\ndata: {\"ok\":true}\n\n", false)]
+    [InlineData("event: log\ndata: {\"ok\":true}\n\n", false)]
+    [InlineData("{}", false)]
+    public void DeploymentRequiresTerminalSuccess(string response, bool confirmed)
+    {
+        Assert.Equal(confirmed, InfraAgentSessionService.RecycleCompleted("event: log\ndata: {}\n\n" + response));
+    }
+
+    [Fact]
+    public void StopCannotOverrideActiveReviewOrRecycle()
+    {
+        var filter = InfraAgentSessionService.BuildCdsStopTransitionFilter(new InfraAgentSession(), "person", "id", DateTime.UtcNow);
+        var rendered = filter.Render(new RenderArgs<InfraAgentSession>(
+            BsonSerializer.LookupSerializer<InfraAgentSession>(), BsonSerializer.SerializerRegistry));
+        Assert.Contains("ProjectReviewUntil", rendered.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+}

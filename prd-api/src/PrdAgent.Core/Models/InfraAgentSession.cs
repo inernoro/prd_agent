@@ -21,6 +21,8 @@ public class InfraAgentSession
     public DateTime? ProjectReviewUntil { get; set; }
     public string? ProjectRevision { get; set; }
     public string? ProjectCommit { get; set; }
+    public string? ProjectPreviewPath { get; set; }
+    public InfraProjectRecovery? ProjectRecovery { get; set; }
 
     // 仅旧版专用池重建后的第一条消息需要携带上下文。不会把历史内容存到会话元数据。
     public bool NeedsResumeContext { get; set; }
@@ -150,6 +152,15 @@ public class InfraAgentSession
     public DateTime? StartedAt { get; set; }
 
     public DateTime? StoppedAt { get; set; }
+}
+
+/// <summary>回收前先写入核验依据。Current 为空时只复核原请求，绝不重复部署。</summary>
+public sealed class InfraProjectRecovery
+{
+    public string Previous { get; set; } = string.Empty;
+    public string Worker { get; set; } = string.Empty;
+    public string Revision { get; set; } = string.Empty;
+    public string? Current { get; set; }
 }
 
 public static class InfraAgentRuntimes

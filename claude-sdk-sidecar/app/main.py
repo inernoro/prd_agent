@@ -43,6 +43,7 @@ logging.basicConfig(
 logger = logging.getLogger("sidecar")
 
 from .project_drafts import router as project_router
+from . import project_runs
 
 app = FastAPI(title="Claude Agent SDK Sidecar", version="0.1.0")
 app.include_router(project_router)
@@ -318,7 +319,15 @@ async def _run_stream(req: SidecarRunRequest, request: Request) -> AsyncIterator
                 )))
                 return
             official_adapter = selected_adapter == "claude-agent-sdk"
-            stream = run_official_agent(req, cancel_event=cancel_event) if official_adapter else _legacy_agent_stream(req)
+            if os.environ.get("SIDECAR_PROJECT_TOKEN"):
+                if not official_adapter:
+                    await queue.put(_format_sse(SidecarEvent(
+                        type="error", error_code="project_requires_native_executor",
+                        message="专用编程池仅支持已授权的原生执行器。")))
+                    return
+                stream = project_runs.run(req, cancel_event)
+            else:
+                stream = run_official_agent(req, cancel_event=cancel_event) if official_adapter else _legacy_agent_stream(req)
             if not official_adapter:
                 await queue.put(_format_sse(_legacy_runtime_init_event(req)))
             async for ev in stream:

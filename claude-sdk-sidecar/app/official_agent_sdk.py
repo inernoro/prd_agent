@@ -200,7 +200,22 @@ async def run_official_agent(
         editor = project_drafts.editor_tools(Path(cwd), tool)
         sdk_tooling.mcp_servers["project"] = create_sdk_mcp_server(name="project", version="1.0.0", tools=editor)
         sdk_tooling.map_tool_names.extend("mcp__project__" + t.name for t in editor)
-        env.update({k: "" for k in ("SIDECAR_TOKEN", "SIDECAR_PROJECT_TOKEN", "SIDECAR_GITHUB_TOKEN", "GITHUB_TOKEN")})
+        # Dedicated workers must not inherit shared pool tools, profiles or auth.
+        permission_mode, bare_mode, setting_sources = "default", True, []
+        builtin_disallowed = ["Bash", "Edit", "Write"]
+        extra_args = {"bare": None, "no-session-persistence": None}
+        env.update({k: "" for k in os.environ if k.startswith((
+            "SIDECAR_", "GITHUB_", "GIT_", "ANTHROPIC_", "CLAUDE_", "OPENAI_"
+        )) and k not in env})
+        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        if req.app_caller_code:
+            env["ANTHROPIC_CUSTOM_HEADERS"] = f"X-Gateway-App-Caller: {req.app_caller_code}"
+
+        async def project_permission(name, _args, _context):
+            if name in sdk_tooling.map_tool_names:
+                return PermissionResultAllow()
+            return PermissionResultDeny(message="项目仅允许使用草稿编辑工具。", interrupt=False)
+
         appended_system_prompt += (
             "\nYou can edit this repository ONLY through the project MCP tools. Use project_read, "
             "project_find and project_replace to carry out requested edits. Verify by reading the result. "
@@ -210,7 +225,7 @@ async def run_official_agent(
 
     option_kwargs: dict = dict(
         tools=builtin_allowed,
-        allowed_tools=[*builtin_allowed, *sdk_tooling.map_tool_names],
+        allowed_tools=[] if editing else [*builtin_allowed, *sdk_tooling.map_tool_names],
         disallowed_tools=builtin_disallowed,
         system_prompt={
             "type": "preset",
@@ -224,7 +239,7 @@ async def run_official_agent(
         model=req.model,
         cwd=cwd,
         env=env,
-        can_use_tool=sdk_tooling.can_use_tool,
+        can_use_tool=project_permission if editing else sdk_tooling.can_use_tool,
         setting_sources=setting_sources,
         extra_args=extra_args,
     )
@@ -290,12 +305,15 @@ async def run_official_agent(
 
                 for event in handle_sdk_message(message, ResultMessage, sdk_state, cancelled=cancelled):
                     yield event
+                if editing and isinstance(message, ResultMessage) and getattr(message, "is_error", False):
+                    sdk_state.result_error = "error_during_execution"
     except Exception as ex:
-        logger.exception("official Claude Agent SDK adapter failed run_id=%s", req.run_id)
+        if not editing:
+            logger.exception("official Claude Agent SDK adapter failed run_id=%s", req.run_id)
         yield SidecarEvent(
             type="error",
             error_code="claude_agent_sdk_error",
-            message=str(ex),
+            message="Claude 连接中断，请查看项目草稿后重试。" if editing else str(ex),
         )
         return
     finally:
@@ -312,11 +330,11 @@ async def run_official_agent(
     if cancelled:
         yield SidecarEvent(type="error", error_code="cancelled", message="run cancelled")
         return
-    if sdk_state.result_error:
+    if sdk_state.result_error or (editing and sdk_state.result_metadata.get("subtype") != "success"):
         yield SidecarEvent(
             type="error",
             error_code="claude_agent_sdk_result_error",
-            message=sdk_state.result_error,
+            message="Claude 未完成本轮修改，请确认所选模型和网关可用后重试。" if editing else sdk_state.result_error,
             content={"sdkResult": sdk_state.result_metadata} if sdk_state.result_metadata else None,
         )
         return

@@ -494,7 +494,6 @@ public static class GatewayHttpEndpoints
             }
             var nativeBody = body!;
             var requestId = TrackGatewayRequestId(http);
-            var stream = ReadBool(nativeBody, "stream");
             var model = runtimeGrant is null ? ReadString(nativeBody, "model") : runtimeGrant.Model;
             var pool = runtimeGrant is null ? ResolveCompatModelPoolId(http, nativeBody) : runtimeGrant.ModelPoolId;
             // gw-native 是内部路：MAP 侧代理先剥掉运行时自带的 pin，再按自己冻结的快照盖上去。
@@ -511,17 +510,6 @@ public static class GatewayHttpEndpoints
             var strict = runtimeGrant?.RequireDeclaredParameters ?? ReadProviderRequireParameters(nativeBody);
             var runId = runtimeGrant?.RunId ?? ResolveCompatRunId(http, nativeBody);
             StripGatewayRoutingFields(nativeBody);
-            // provider 是本网关的路由信封，不属于原生 OpenAI JSON；未知选项不可悄悄丢弃。
-            if (nativeBody["provider"] is JsonObject provider)
-            {
-                provider.Remove("require_parameters");
-                if (provider.Count != 0)
-                {
-                    await WriteCompatErrorAsync(http, "原生通道不支持该 provider 选项", "invalid_request_error", "NATIVE_PROVIDER_OPTION_UNSUPPORTED", 400);
-                    return;
-                }
-                nativeBody.Remove("provider");
-            }
             // 图片属于输入能力，不改变已冻结的业务调用方类型；核心能力门会单独校验视觉支持。
             var requestType = runtimeGrant?.ModelType ?? ModelTypes.Chat;
             if (requestType is not (ModelTypes.Chat or ModelTypes.Code))
@@ -555,6 +543,32 @@ public static class GatewayHttpEndpoints
             {
                 await WriteCompatErrorAsync(http, "原生通道需要已授权调用方", "invalid_request_error", "APP_CALLER_REQUIRED", 400);
                 return;
+            }
+            await SendNativeResponsesAsync(http, gateway, accessor, services, ingress, runtimeGrant);
+        });
+
+        static async Task SendNativeResponsesAsync(
+            HttpContext http,
+            PrdAgent.Core.LlmGateway.ILlmGateway gateway,
+            ILLMRequestContextAccessor accessor,
+            IServiceProvider services,
+            GatewayIngressRequest ingress,
+            GatewayRuntimeGrantRecord? runtimeGrant)
+        {
+            var requestId = ingress.RequestId;
+            var nativeBody = ingress.RequestBody;
+            var requestType = ingress.RequestType;
+            var stream = ReadBool(nativeBody, "stream");
+            // provider 是本网关的路由信封，不属于原生 OpenAI JSON；未知选项不可悄悄丢弃。
+            if (nativeBody["provider"] is JsonObject provider)
+            {
+                provider.Remove("require_parameters");
+                if (provider.Count != 0)
+                {
+                    await WriteCompatErrorAsync(http, "原生通道不支持该 provider 选项", "invalid_request_error", "NATIVE_PROVIDER_OPTION_UNSUPPORTED", 400);
+                    return;
+                }
+                nativeBody.Remove("provider");
             }
             var governance = await RecordAndCheckAppCallerGovernanceAsync(http, services, ingress, CancellationToken.None);
             if (await TryWriteGovernanceErrorAsync(http, governance)) return;
@@ -654,10 +668,8 @@ public static class GatewayHttpEndpoints
                         await TerminateStartedNativeResponseAsync(http, outcome);
                 }
             });
-        });
+        }
 
-        // OpenAI Responses 兼容入口。外部仍按 OpenAI 心智传 input / instructions，
-        // 内部统一转成 chat-style GatewayRequest，router、日志、appCaller registry 不分叉。
         // OpenAI 标准的模型清单。对方把 base_url 指过来后，client.models.list() 直接可用。
         //
         // 这一条以前是缺的：四条 POST 兼容入口都有，唯独没有「列一下有哪些模型」，
@@ -741,6 +753,7 @@ public static class GatewayHttpEndpoints
                 "application/json; charset=utf-8");
         });
 
+        // 兼容入口默认走 Chat 转换，只有项目专用票据和显式标记同时存在时保留原始工具流。
         app.MapPost("/v1/responses", async (
             HttpContext http,
             PrdAgent.Core.LlmGateway.ILlmGateway gateway,
@@ -776,6 +789,7 @@ public static class GatewayHttpEndpoints
                 "pinned_platform_id", "pinnedPlatformId", "pinned_model_id", "pinnedModelId");
             var openAiBody = ConvertOpenAiResponsesToChatBody(body);
             var requestType = ContainsOpenAiImageInput(openAiBody) ? ModelTypes.Vision : ModelTypes.Chat;
+            var projectGrant = GetProjectNativeGrant(http);
             var defaultAppCaller = string.Equals(requestType, ModelTypes.Vision, StringComparison.OrdinalIgnoreCase)
                 ? AppCallerRegistry.OpenApi.Proxy.Vision
                 : AppCallerRegistry.OpenApi.Proxy.Chat;
@@ -794,8 +808,8 @@ public static class GatewayHttpEndpoints
                 ExpectedModel = string.IsNullOrWhiteSpace(requestedModel) ? null : requestedModel,
                 PinnedPlatformId = null,
                 PinnedModelId = null,
-                RequestBody = openAiBody,
-                DroppedParameters = droppedParameters,
+                RequestBody = projectGrant is null ? openAiBody : body,
+                DroppedParameters = projectGrant is null ? droppedParameters : new(),
                 Context = new GatewayRequestContext
                 {
                     RequestId = requestId,
@@ -810,6 +824,13 @@ public static class GatewayHttpEndpoints
                 return;
 
             ingress = ApplyTaskSidecarRouting(http, ingress);
+            if (projectGrant is not null)
+            {
+                // task-sidecar 在外部入口中间件已预留一次，不重复按内部设计授权计数。
+                ApplyRuntimeGrantPolicy(body, projectGrant);
+                await SendNativeResponsesAsync(http, gateway, accessor, services, ingress, runtimeGrant: null);
+                return;
+            }
             var governance = await RecordAndCheckAppCallerGovernanceAsync(http, services, ingress, CancellationToken.None);
             if (await TryWriteGovernanceErrorAsync(http, governance)) return;
             var promptPolicy = await GatewayPromptPolicyApplier.ApplyAsync(services, ingress.ToGatewayRequest(stream), CancellationToken.None);
@@ -2245,6 +2266,16 @@ public static class GatewayHttpEndpoints
             || body is not null && RejectClientSuppliedPinnedTarget(http, body) is not null)
             return GatewayTaskAdmissionDecision.Deny("GATEWAY_RUNTIME_GRANT_MODEL_DENIED",
                 "当前任务的模型选择超出已批准范围，已停止调用；请回到任务入口重新选择后发起。");
+        // 在预留次数之前拒绝错误形态，避免丢失工具后看似正常结束。
+        if (GetProjectNativeGrant(http) is not null)
+        {
+            if (PrdAgent.Infrastructure.LlmGateway.LlmGateway.ValidateNativeResponsesBody(body) is { } invalid)
+                return GatewayTaskAdmissionDecision.Deny(invalid.ErrorCode!, invalid.ErrorMessage!, invalid.StatusCode);
+            if (!ReadBool(body!, "stream") || !HasProjectResponseTools(body!)
+                || ContainsOpenAiImageInput(ConvertOpenAiResponsesToChatBody(body!)))
+                return GatewayTaskAdmissionDecision.Deny("PROJECT_RESPONSES_TOOLS_REQUIRED",
+                    "本次编程请求缺少受支持的流式函数工具或执行结果。未开始修改，请核对项目连接后重试。", 400);
+        }
         return GatewayTaskAdmissionDecision.Allow();
     }
 
@@ -4241,6 +4272,31 @@ public static class GatewayHttpEndpoints
         }
 
         return null;
+    }
+
+    private static GatewayRuntimeGrantRecord? GetProjectNativeGrant(HttpContext http)
+    {
+        var grant = GetVerifiedRuntimeGrant(http);
+        return GatewayRuntimeGrantPurposePolicy.IsTaskSidecar(grant)
+            && grant!.AppCallerCode == AppCallerRegistry.InfraAgent.NativeProject.Chat
+            && http.Request.Path.Equals("/v1/responses", StringComparison.OrdinalIgnoreCase)
+            && ResolveHeader(http, "X-MAP-Project-Responses") == "native" ? grant : null;
+    }
+
+    private static bool HasProjectResponseTools(JsonObject body)
+    {
+        static bool Function(JsonNode? item) => item is JsonObject function && ReadString(function, "type") == "function"
+            && !string.IsNullOrWhiteSpace(ReadString(function, "name")) && !function.ContainsKey("function");
+
+        // Codex 同时声明 message_user 等客户端函数组，不能把托管工具或 Chat 嵌套函数带入原生路径。
+        var tools = body["tools"] as JsonArray;
+        if (body["tools"] is not null && (tools is null || tools.Any(tool => !Function(tool)
+            && !(tool is JsonObject group && ReadString(group, "type") == "namespace"
+                 && group["tools"] is JsonArray nested && nested.All(Function)))))
+            return false;
+        return tools?.Any(Function) == true || body["input"] is JsonArray input && input.OfType<JsonObject>().Any(item =>
+            ReadString(item, "type") == "function_call_output" && !string.IsNullOrWhiteSpace(ReadString(item, "call_id"))
+            && item["output"] is not null);
     }
 
     private static JsonObject ConvertOpenAiResponsesToChatBody(JsonObject responsesBody)

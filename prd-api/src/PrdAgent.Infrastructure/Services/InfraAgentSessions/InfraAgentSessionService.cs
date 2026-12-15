@@ -83,8 +83,10 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         AgentRuntime.GatewayReviewRuntimeAdapter? liteReviewAdapter = null,
         PrdAgent.Core.Interfaces.ITaskExecutionCoordinator? taskExecutions = null,
         IConfiguration? configuration = null,
-        PrdAgent.Infrastructure.GitHub.GitHubUserConnectionService? gitHubConnections = null)
+        PrdAgent.Infrastructure.GitHub.GitHubUserConnectionService? gitHubConnections = null,
+        ITaskScopedRuntimeGrantIssuer? nativeGrants = null)
     {
+        _nativeGrants = nativeGrants;
         _gitHubConnections = gitHubConnections;
         _configuration = configuration;
         _taskExecutions = taskExecutions;
@@ -822,6 +824,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         }
 
         var messageRuntimeProfile = await ResolveRuntimeProfileForSessionAsync(userId, session.RuntimeProfileId, ct);
+        var executor = ResolveProjectExecutor(session, request.Executor, messageRuntimeProfile);
         EnsureRuntimeProfileCompatibleOrLiteFallback(
             session.Runtime,
             messageRuntimeProfile,
@@ -842,6 +845,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             id,
             request.Content.Trim(),
             now);
+        outboundMessage.ProjectExecutor = executor;
         await _db.InfraAgentMessages.InsertOneAsync(outboundMessage, cancellationToken: ct);
         var claimedPreviousStatus = session.Status;
         try
@@ -861,6 +865,15 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         JsonElement cdsItem;
         try
         {
+            // 原生客户端只能由已有的后台任务取得单轮授权，HTTP 请求结束不影响执行租约。
+            if (executor != null)
+            {
+                if (string.IsNullOrEmpty(outboundMessage.TaskPermitId) || _nativeGrants == null || IsMapDirectRuntimeFallbackEnabled())
+                    throw DraftConflict("尚未获得本轮项目授权，消息未发出。请刷新项目对话后重试。");
+                await _runtimeJobs.EnqueueAsync(new InfraAgentRuntimeJob(userId, session.Id, outboundMessage.Id,
+                    outboundMessage.Content, DateTime.UtcNow) { TaskPermitId = outboundMessage.TaskPermitId }, CancellationToken.None);
+                return ToView(session);
+            }
             var connection = await GetActiveConnectionAsync(session, ct);
             var token = await GetLongTokenAsync(connection, ct);
             cdsItem = await PostMessageToCdsAsync(connection, token, session, request.Content.Trim(), ct);
@@ -963,7 +976,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                     currentCdsSessionId,
                     content,
                     outboundMessage.Id,
-                    cancellationToken);
+                    cancellationToken, executor);
                 return await ReadCdsItemAsync(postResponse, cancellationToken);
             }
             catch (InfraAgentSessionException ex) when (IsCdsSessionNotFound(ex))
@@ -1024,7 +1037,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                     restartedCdsSessionId,
                     content,
                     outboundMessage.Id,
-                    cancellationToken);
+                    cancellationToken, executor);
                 return await ReadCdsItemAsync(retryResponse, cancellationToken);
             }
         }
@@ -1097,6 +1110,8 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             }
             try
             {
+                if (turn?.ProjectExecutor != null && turn.Status == InfraAgentMessageStatuses.Streaming
+                    && !await DispatchNativeProject(session, turn, ct)) return;
                 var turnStartedAt = session.UpdatedAt;
                 // server-authority：客户端断开不打断 agent 运行。单条 CDS follow SSE 若被网络、代理、
                 // JSON 解析或 Mongo 落库异常截断，则重新读取已持久化 CdsSeq 水位并续订，直至终态。
@@ -2933,7 +2948,8 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             Builders<InfraAgentSession>.Filter.Eq(x => x.CleanupCdsSessionId, snapshot.CleanupCdsSessionId),
             Builders<InfraAgentSession>.Filter.Eq(x => x.CleanupMessageId, snapshot.CleanupMessageId),
             Builders<InfraAgentSession>.Filter.Eq(x => x.CleanupAttemptCount, snapshot.CleanupAttemptCount),
-                Builders<InfraAgentSession>.Filter.Eq(x => x.CleanupNextAttemptAt, snapshot.CleanupNextAttemptAt),
+            Builders<InfraAgentSession>.Filter.Eq(x => x.CleanupNextAttemptAt, snapshot.CleanupNextAttemptAt),
+            Builders<InfraAgentSession>.Filter.Where(x => x.ProjectReviewUntil == null || x.ProjectReviewUntil < now),
             requiresRemoteCleanup,
             leaseAvailable);
     }
@@ -3277,15 +3293,14 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         string cdsSessionId,
         string content,
         string clientMessageId,
-        CancellationToken requestCt)
+        CancellationToken requestCt, string? executor)
     {
         // ActiveMessageId 已在数据库领取，后续确认不能再受浏览器断连影响。所有重试携带
         // 同一 clientMessageId；CDS 只会重放原结果，不会再次启动运行时副作用。
         _ = requestCt;
         using var recoveryCts = new CancellationTokenSource(CdsCreateRecoveryTimeout);
         var projectId = session.CdsProjectId;
-        if (BindingFor(session, connection, cdsSessionId) is { } binding)
-            await WorkerCall(session, binding, "bind", recoveryCts.Token);
+        // 授权摘要必须覆盖恢复后的最终正文。
         // 旧版 CDS 不接收结构化历史。仅同一专用池、同一用户和同一代首次派送可补齐历史。
         // 在重试循环外固定负载，避免相同 clientMessageId 发送不同正文。
         if (session.ClientApp == "map-cloud-app"
@@ -3297,6 +3312,10 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                 && x.Role == InfraAgentMessageRoles.User && x.Status == InfraAgentMessageStatuses.Completed)
                 .AnyAsync(recoveryCts.Token))
             content = AddResumeContext(content, await LoadConversationHistoryAsync(session.Id, recoveryCts.Token));
+        if (BindingFor(session, connection, cdsSessionId) is { } binding)
+            await PrepareProjectTurn(session, binding, executor, content, clientMessageId, recoveryCts.Token);
+        else if (executor != null)
+            throw ProjectAccessDenied();
         for (var attempt = 0; attempt < 3; attempt++)
         {
             try

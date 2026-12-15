@@ -3,7 +3,7 @@ import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import { listCodeProjects } from '@/services/real/infraConnections';
 import {
   getInfraAgentSession, listInfraAgentMessages, sendInfraAgentMessage, startInfraAgentSession,
-  type InfraAgentMessageView, type InfraAgentSessionView as Session,
+  type InfraAgentMessageView, type InfraAgentSessionView as Session, type ProjectExecutor,
 } from '@/services/real/infraAgentSessions';
 import { useAuthStore } from '@/stores/authStore';
 import { resolveSessionRuntimeState } from './cdsAgentReadiness';
@@ -17,7 +17,7 @@ interface Conversation {
   needsRefresh: boolean;
   progress: string;
   error: string;
-  send: (text: string) => Promise<boolean>;
+  send: (text: string, executor?: ProjectExecutor) => Promise<boolean>;
   refresh: () => void;
 }
 
@@ -134,7 +134,7 @@ export function useProjectConversation(id: string, userId: string): Conversation
       }
     }
 
-    async function send(text: string) {
+    async function send(text: string, executor?: ProjectExecutor) {
       const content = text.trim();
       const original = session;
       if (signal.aborted || !content || posting || needsRefresh || !original) return false;
@@ -178,7 +178,7 @@ export function useProjectConversation(id: string, userId: string): Conversation
         }
         update({ progress: '正在发送修改要求' });
         dispatched = true;
-        const sent = await sendInfraAgentMessage(id, content);
+        const sent = await sendInfraAgentMessage(id, content, executor);
         if (!authorized()) return false;
         if (!sent.success || !owns(sent.data?.item) || sent.data.item.clientApp !== CLOUD_APP) {
           error = sent.success ? uncertain : sendError(sent.error);

@@ -1930,6 +1930,17 @@ public static class InfraAgent
         public const string Chat = "infra-agent.runtime::chat";
     }
 
+    public static class NativeProject
+    {
+        [AppCallerMetadata(
+            "项目创作 · 原生编程",
+            "仅在已配对的专用工作区内由原生编程客户端执行本轮修改",
+            ModelTypes = new[] { ModelTypes.Chat },
+            Category = "Infrastructure"
+        )]
+        public const string Chat = "infra-agent.native-project::chat";
+    }
+
     /// <summary>
     /// Lite 只读审查降级路径：当默认 runtime profile 不是 Claude/Anthropic 兼容
     /// （R1 未闭合）时，会话不再硬卡，改走本调用经现有 LLM Gateway 做只读代码审查。

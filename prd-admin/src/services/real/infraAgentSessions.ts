@@ -788,10 +788,12 @@ export async function startInfraAgentSession(id: string): Promise<ApiResponse<It
   });
 }
 
-export async function sendInfraAgentMessage(id: string, content: string): Promise<ApiResponse<ItemResp>> {
+export type ProjectExecutor = 'codex' | 'claude';
+
+export async function sendInfraAgentMessage(id: string, content: string, executor?: ProjectExecutor): Promise<ApiResponse<ItemResp>> {
   return await apiRequest<ItemResp>(api.infraAgentSessions.messages(encodeURIComponent(id)), {
     method: 'POST',
-    body: { content },
+    body: executor ? { content, executor } : { content },
   });
 }
 
@@ -1086,6 +1088,16 @@ export async function testInfraAgentRuntimeProfile(id: string): Promise<ApiRespo
 }
 
 export interface ProjectDraft {
+  executors?: ProjectExecutor[];
+  executor?: ProjectExecutor | null;
+  model?: string | null;
+  executionId?: string | null;
+  executionStatus?: 'running' | 'completed' | 'failed' | null;
+  sdkVersion?: string | null;
+  container?: string | null;
+  volumeMounted?: boolean;
+  canRecycle?: boolean;
+  recovering?: boolean;
   branch: string;
   base: string;
   revision: string;
@@ -1093,6 +1105,12 @@ export interface ProjectDraft {
   commit?: string | null;
   previewUrl?: string | null;
   warning?: string | null;
+}
+
+export function recycleProject(id: string, revision: string) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<{ item: { previous: string; current: string; revision: string } | null }>(
+    url + '/recycle', { method: 'POST', body: { revision }, timeoutMs: 105000 });
 }
 
 export function reviewProjectDraft(id: string, revision?: string) {

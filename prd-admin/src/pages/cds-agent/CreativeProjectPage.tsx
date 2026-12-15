@@ -8,7 +8,7 @@ import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { useAuthStore } from '@/stores/authStore';
-import type { InfraAgentSessionView, ProjectDraft, InfraAgentMessageView } from '@/services/real/infraAgentSessions';
+import type { InfraAgentSessionView, ProjectDraft, InfraAgentMessageView, ProjectExecutor } from '@/services/real/infraAgentSessions';
 import { creativeId, projectMessage, readDraftPage } from './projectCreation';
 import { ProjectDraftReview } from './ProjectDraftReview';
 import { PagePreview } from './ProjectStudio';
@@ -82,6 +82,10 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
   const [script, setScript] = useState(false);
   const [path, setPath] = useState('');
   const [input, setInput] = useState('');
+  const [selected, setSelected] = useState<ProjectExecutor>();
+  const executors = draft?.executors ?? [];
+  const executor = [selected, draft?.executor, ...executors].find((x): x is ProjectExecutor => !!x && executors.includes(x));
+  const names = { codex: 'Codex', claude: 'Claude' };
   const [reference, setReference] = useState<Reference>();
   const [editing, setEditing] = useState<Reference>();
   const [history, setHistory] = useState(false);
@@ -102,7 +106,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
   const canResize = isDesktop && ((tab === 'draft' && page) || (tab === 'source' && source.work?.design));
   const showingChat = isDesktop ? !wide : talk;
   const showingWork = isDesktop || !talk;
-  const locked = chat.busy || posting || chat.loading;
+  const locked = chat.busy || posting || chat.loading || !!draft?.recovering || pending;
   const blocked = chat.needsRefresh || session.toolPolicy !== 'code-writable-confirm' || session.manualTakeoverEnabled;
   const lastMessage = messages[messages.length - 1];
   const earlier = history ? 0 : Math.max(0, messages.map(m => m.role).lastIndexOf('user'));
@@ -142,7 +146,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
     submitting.current = true;
     following.current = true;
     try {
-      if (!await chat.send(text)) return;
+      if (!await chat.send(text, executor)) return;
       setHistory(false);
       setInput('');
       setReference(undefined);
@@ -176,7 +180,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
         {chooseProject}<h1 title={title} className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h1>
         <Button variant="ghost" size="sm" aria-label="刷新对话与草稿" title="刷新对话与草稿" disabled={locked || pending} onClick={reload}><RefreshCw size={15} /></Button>
       </div>}
-      <span className="truncate text-xs text-token-secondary" title={session.title}>{session.gitRepository?.split('/').pop()} · {session.gitRef}</span>
+      <span className="truncate text-xs text-token-secondary" title={session.title}>{session.gitRepository?.split('/').pop()} · {session.gitRef}{executor && ' · 审批前不会提交'}</span>
       <div ref={scroll} className="min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto pb-4 pr-1 pt-2" onScroll={e => {
         const el = e.currentTarget;
         following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64;
@@ -187,6 +191,9 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
           <EmptyState title="从哪一处开始改？" description="直接说出想做的改动，也可以从「我的作品」选一份网页或视频做参考。" />}
       </div>
       {feedback}
+      {verified && draft?.executor && draft.model && <p className="truncate text-xs text-token-secondary" title={draft.sdkVersion ? names[draft.executor] + ' SDK ' + draft.sdkVersion : undefined}>
+        {draft.executionStatus === 'completed' ? '上次完成' : draft.executionStatus === 'failed' ? '上次未完成' : '处理中'} · {names[draft.executor]} · {draft.model}
+      </p>}
       <div className="shrink-0 rounded-2xl bg-token-nested p-3 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[var(--text-secondary)]">
         {reference && <div className="mb-1 flex items-center gap-1">
           <Button size="sm" className="min-w-0" onClick={() => setEditing(reference)} disabled={locked}>
@@ -199,7 +206,10 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
             if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void submit(); }
           }} />
         <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="text-xs text-token-secondary">审批前不会提交</span>
+          {executor ? <div className="min-w-0">
+            <SegmentPills<ProjectExecutor> ariaLabel="本次由谁修改" options={executors.map(value => ({ value, label: names[value] }))}
+              value={executor} onChange={setSelected} />
+          </div> : <span className="text-xs text-token-secondary">审批前不会提交</span>}
           <Button size="sm" variant="primary" className="min-h-9" disabled={locked || blocked || !input.trim()} onClick={() => void submit()}>发送<ArrowUp size={15} /></Button>
         </div>
       </div>

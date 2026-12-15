@@ -8,7 +8,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .schemas import SidecarRunRequest
@@ -67,7 +67,8 @@ def register(binding: Binding):
     if registry.is_symlink():
         raise ValueError("会话注册目录无效。")
     identity = registry / binding.session
-    data = binding.model_dump_json(exclude={"commit", "digest"}).encode()
+    # Explicit allowlist. Never persist prepare's gateway credentials or future options.
+    data = binding.model_dump_json(include={"session", "scope", "repository", "branch"}).encode()
     if identity.exists() and identity.read_bytes() != data:
         raise ValueError("会话已绑定其他工作区。")
     save(identity, data)
@@ -178,11 +179,31 @@ async def replace(root: Path, name: str, before: str, after: str):
         return "已保存到当前对话的持久草稿，尚未提交。"
 
 
-@router.post("/v1/project/{action}")
-async def control(action: str, binding: Binding, authorization: str | None = Header(default=None)):
+def authorize(authorization: str | None):
     token = os.environ.get("SIDECAR_PROJECT_TOKEN", "")
     if len(token) < 32 or not hmac.compare_digest((authorization or "").encode(), ("Bearer " + token).encode()):
         raise HTTPException(403, "项目连接未获授权。")
+
+
+@router.post("/v1/project/prepare")
+async def prepare(request: Request, authorization: str | None = Header(default=None)):
+    from . import project_runs
+    authorize(authorization)
+    # Parse after authentication and never reflect malformed inputs in FastAPI's 422 response.
+    try:
+        binding = project_runs.Prepared.model_validate_json(await request.body())
+    except ValueError:
+        raise HTTPException(422, "本次执行配置不完整，请重新连接项目。") from None
+    try:
+        return project_runs.prepare(binding)
+    except (OSError, ValueError):
+        raise HTTPException(409, "原项目工作区未连接或仍在执行，请刷新后再试。") from None
+
+
+@router.post("/v1/project/{action}")
+async def control(action: str, binding: Binding, authorization: str | None = Header(default=None)):
+    from . import project_runs
+    authorize(authorization)
     try:
         if action == "bind":
             register(binding)
@@ -193,7 +214,9 @@ async def control(action: str, binding: Binding, authorization: str | None = Hea
         async with workspace_lock(root):
             current = await snapshot(root)
             if action == "draft":
-                return current
+                return {**current, **project_runs.receipt(binding.scope)}
+            if project_runs.busy(binding.scope):
+                raise ValueError("仍有修改在执行。")
             sha = binding.commit
             if not sha or not binding.digest:
                 raise ValueError("缺少提交凭据。")

@@ -300,6 +300,12 @@
     ]
   },
   {
+    "code": "infra-agent.native-project::chat",
+    "modelTypes": [
+      "chat"
+    ]
+  },
+  {
     "code": "infra-agent.review-lite::chat",
     "modelTypes": [
       "chat"

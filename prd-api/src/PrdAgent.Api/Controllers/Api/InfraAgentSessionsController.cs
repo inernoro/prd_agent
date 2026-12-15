@@ -1218,6 +1218,20 @@ public class InfraAgentSessionsController : ControllerBase
     [HttpGet("{id}/project-draft")]
     public Task<IActionResult> GetProjectDraft(string id, CancellationToken ct) => ReviewProject(id, null, ct);
 
+    [HttpPost("{id}/project-draft/recycle")]
+    public async Task<IActionResult> RecycleProject(string id, [FromBody] ProjectApproval request, CancellationToken ct)
+    {
+        try
+        {
+            var item = await _service.RecycleProjectAsync(this.GetRequiredUserId(), id, request, ct);
+            return Ok(ApiResponse<object>.Ok(new { item }));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
+    }
+
     [HttpPost("{id}/project-draft/approve")]
     public Task<IActionResult> ApproveProjectDraft(string id, [FromBody] ProjectApproval approval, CancellationToken ct)
         => ReviewProject(id, approval, ct);

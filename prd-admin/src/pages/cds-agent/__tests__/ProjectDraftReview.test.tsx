@@ -7,7 +7,8 @@ import { type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
 import { fail, ok } from '@/types/api';
 
 const inspect = vi.hoisted(() => vi.fn());
-vi.mock('@/services/real/infraAgentSessions', () => ({ reviewProjectDraft: inspect }));
+const recycle = vi.hoisted(() => vi.fn());
+vi.mock('@/services/real/infraAgentSessions', () => ({ reviewProjectDraft: inspect, recycleProject: recycle }));
 vi.mock('../ProjectStudio', () => ({ ProjectStudio: () => null }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => null }));
 vi.mock('@/components/ui/ResponsiveDialog', () => ({
@@ -28,10 +29,34 @@ const click = (name: string) => act(async () => { find(name)!.click(); });
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  recycle.mockReset();
   inspect.mockReset().mockResolvedValue(ok({ item: draft }));
   host = document.createElement('div');
   root = createRoot(host);
 });
+it('回收和核验草稿不会批准提交，成功后读取同一对话', async () => {
+  inspect.mockResolvedValue(ok({ item: { ...draft, canRecycle: true } }));
+  recycle.mockResolvedValue(ok({ item: { revision: draft.revision, previous: 'one', current: 'two' } }));
+  await render();
+  await click('回收容器');
+  expect(recycle).not.toHaveBeenCalled();
+  await click('保留草稿并回收');
+  expect(recycle).toHaveBeenCalledWith('mine', 'first');
+  expect(inspect.mock.calls).toEqual([['mine'], ['mine']]);
+  expect(host.textContent).toContain('容器已更换');
+});
+
+it('核对未完成时不允许批准，容器未变不能宣称已恢复', async () => {
+  inspect.mockResolvedValue(ok({ item: { ...draft, canRecycle: true, recovering: true } }));
+  recycle.mockResolvedValue(ok({ item: { revision: draft.revision, previous: 'one', current: 'one' } }));
+  await render();
+  expect(find('查看改动')).toBeUndefined();
+  await click('核对恢复结果');
+  await click('确认核对');
+  expect(host.textContent).toContain('尚未确认');
+  expect(host.textContent).not.toContain('容器已更换');
+});
+
 afterEach(() => {
   act(() => root.unmount());
   vi.unstubAllGlobals();

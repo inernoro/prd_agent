@@ -1,8 +1,8 @@
 /**
  * 移动端首页（<768px）。
  *
- * 打开手机多半是接着干活，所以顺序是：继续上次 → 常用应用 → 大家最近做的 → 近 7 日 → 别人在做什么 → 更多。
- * 每一段直接铺在页面上，只有「继续上次」和「更多」是一块浅底；没有内容的段落不出现。
+ * 创作与托管 → 继续上次 → 常用应用 → 大家最近做的 → 近 7 日 → 别人在做什么 → 更多。
+ * 创作入口位置固定，最近工作到达时不会把用户正要点的入口挤走。
  * 全部真实数据（useMobileHomeData / BUILTIN_TOOLS），取不到就说取不到，不拿 0 充数。
  */
 import type { ReactNode } from 'react';
@@ -24,11 +24,12 @@ import { ColleagueWorks } from '@/components/showcase/ColleagueWorks';
 import { useColleagueWorks } from '@/components/showcase/useColleagueWorks';
 import { AppGrid, AppIcon } from '@/components/mobile/AppIcon';
 import { accentFor } from '@/lib/agentAccent';
-import { MOBILE_APPS } from '@/lib/mobileEntries';
+import { isMobileCreationTool, MOBILE_APPS, mobileCreationTools, type MobileEntry } from '@/lib/mobileEntries';
 import { resolveMobileCompat } from '@/lib/mobileCompatibility';
 import { transitionThemeMode } from '@/lib/themeTransition';
 import { useTrackedNavigate } from '@/lib/useTrackedNavigate';
 import { VideoShelf } from '@/pages/video-library/VideoShelf';
+import { useAuthStore } from '@/stores/authStore';
 import { useMobileThemeStore, useResolvedThemeMode } from '@/stores/mobileThemeStore';
 import { BUILTIN_TOOLS } from '@/stores/toolboxStore';
 import {
@@ -53,6 +54,10 @@ const MORE_ROWS: Array<{ key: string; title: string; route: string; Icon: Lucide
 export default function MobileHomePage() {
   // 打开智能体一律走带记账的出口，否则手机上的启动不计入「你常用的」
   const openRoute = useTrackedNavigate();
+  const permissions = useAuthStore((s) => s.permissions);
+  const isRoot = useAuthStore((s) => s.isRoot);
+  const creation = mobileCreationTools(BUILTIN_TOOLS, permissions, isRoot);
+  const openApp = (app: MobileEntry) => openRoute(app.route, { id: app.key, agentKey: app.key, name: app.title });
   const data = useMobileHomeData();
   const colleagueWorks = useColleagueWorks(4);
   const setThemeMode = useMobileThemeStore((st) => st.setMode);
@@ -64,6 +69,7 @@ export default function MobileHomePage() {
   const agents = useMemo(
     () => BUILTIN_TOOLS.filter((t) => !t.wip && t.routePath && hasAgentCardArtwork(t.agentKey)
       && resolveMobileCompat(t.routePath)?.level !== 'pc-only'
+      && !isMobileCreationTool(t)
       && !MOBILE_APPS.some((a) => a.route === t.routePath)
       && !MORE_ROWS.some((row) => row.route === t.routePath)).slice(0, 6),
     [],
@@ -89,6 +95,17 @@ export default function MobileHomePage() {
 
   return (
     <div className="mobile-home no-scrollbar">
+      {creation.length > 0 && (
+        <nav className="mx-auto mb-5 flex max-w-[720px] gap-3" aria-label="创作与托管">
+          {creation.map(({ app }) => (
+            <button key={app.key} type="button" data-mobile-entry={app.key} onClick={() => openApp(app)}
+              className="mh-block flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2 text-[15px] font-medium active:opacity-60">
+              <AppIcon Icon={app.Icon} hue={app.hue} size={36} inCard />
+              {app.title}
+            </button>
+          ))}
+        </nav>
+      )}
       {recent.length > 0 && (
         <Section title="继续上次">
           <div className="mh-block">
@@ -115,7 +132,7 @@ export default function MobileHomePage() {
       )}
 
       <Section title="常用应用" headless={recent.length === 0}>
-        <AppGrid items={MOBILE_APPS} onOpen={(app) => openRoute(app.route, { id: app.key, agentKey: app.key, name: app.title })} />
+        <AppGrid items={MOBILE_APPS} onOpen={openApp} />
       </Section>
 
       {/* 自己做过的事上面已经有了；还没有人公开作品时才退回自己的动态 */}

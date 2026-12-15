@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
+import { isMobileCreationTool, mobileCreationTools } from '@/lib/mobileEntries';
+import { useAuthStore } from '@/stores/authStore';
 import { ToolCard } from './components/ToolCard';
 import { ToolDetail } from './components/ToolDetail';
 import { ToolEditor } from './components/ToolEditor';
@@ -83,7 +85,15 @@ export default function AiToolboxPage() {
   } = useToolboxStore(useShallow((s) => ({ view: s.view, pageTab: s.pageTab, category: s.category, searchQuery: s.searchQuery, items: s.items, selectedItem: s.selectedItem, favoriteIds: s.favoriteIds, funcKindFilter: s.funcKindFilter, activeTagFilter: s.activeTagFilter, setPageTab: s.setPageTab, setCategory: s.setCategory, setSearchQuery: s.setSearchQuery, setFuncKindFilter: s.setFuncKindFilter, setActiveTagFilter: s.setActiveTagFilter, loadItems: s.loadItems, startCreate: s.startCreate })));
 
   // 接口返回前先用内置清单：首屏立刻有内容，自建和公开的到了再并进来
-  const items = loadedItems.length > 0 ? loadedItems : BUILTIN_TOOLS;
+  const permissions = useAuthStore((s) => s.permissions);
+  const isRoot = useAuthStore((s) => s.isRoot);
+  const catalog = loadedItems.length > 0 ? loadedItems : BUILTIN_TOOLS;
+  const creation = useMemo(() => isMobile
+    ? mobileCreationTools(catalog, permissions, isRoot).map(({ tool }) => tool)
+    : [], [catalog, permissions, isRoot, isMobile]);
+  const items = useMemo(() => isMobile
+    ? catalog.filter((item) => !isMobileCreationTool(item) || creation.includes(item))
+    : catalog, [catalog, creation, isMobile]);
 
   useEffect(() => {
     loadItems();
@@ -137,16 +147,27 @@ export default function AiToolboxPage() {
     return searchToolboxItems(result, searchQuery);
   }, [items, category, searchQuery, favoriteIds, funcKindFilter, activeTagFilter]);
 
-  // 能直接用的排前面，还在开发的单独一组。搜索时按相关度排，不拆组。
+  // 只在手机默认视图把创作工具前置，仍保留卡片的开发标识、收藏与菜单。
+  const hasActiveFilters = funcKindFilter !== 'all' || !!activeTagFilter || !!searchQuery.trim();
+  const pinCreation = creation.length > 0 && category === 'all' && !hasActiveFilters;
+  const recentItems = useMemo(
+    () => pinCreation ? items.filter((item) => !creation.includes(item)) : items,
+    [pinCreation, items, creation],
+  );
   const groups = useMemo(() => {
-    const ready = filteredItems.filter((item) => !item.wip);
-    const wip = filteredItems.filter((item) => item.wip);
-    if (searchQuery.trim() || ready.length === 0 || wip.length === 0) return [{ key: 'all', title: '', note: '', items: filteredItems }];
+    // 只授权一个入口时用一整行，不让画廊留下半行空白。
+    const pinned = pinCreation ? [{ key: 'creation', title: '创作与托管', note: '', items: creation, mode: creation.length === 1 ? 'list' as const : displayMode }] : [];
+    const rest = pinCreation ? recentItems : filteredItems;
+    if (!rest.length) return pinned;
+    const ready = rest.filter((item) => !item.wip);
+    const wip = rest.filter((item) => item.wip);
+    if (searchQuery.trim() || ready.length === 0 || wip.length === 0) return [...pinned, { key: 'all', title: '', note: '', items: rest, mode: displayMode }];
     return [
-      { key: 'ready', title: '可以直接用', note: '', items: ready },
-      { key: 'wip', title: '开发中', note: '可以打开试用，功能还会变', items: wip },
+      ...pinned,
+      { key: 'ready', title: '可以直接用', note: '', items: ready, mode: displayMode },
+      { key: 'wip', title: '开发中', note: '可以打开试用，功能还会变', items: wip, mode: displayMode },
     ];
-  }, [filteredItems, searchQuery]);
+  }, [filteredItems, searchQuery, pinCreation, creation, recentItems, displayMode]);
 
   // Render based on current view
   if (view === 'detail' && selectedItem) {
@@ -170,7 +191,6 @@ export default function AiToolboxPage() {
     return <BasicCapabilities />;
   }
 
-  const hasActiveFilters = funcKindFilter !== 'all' || !!activeTagFilter || !!searchQuery.trim();
   const resetFilters = () => {
     setFuncKindFilter('all');
     setActiveTagFilter(null);
@@ -220,7 +240,7 @@ export default function AiToolboxPage() {
     <ToolboxPageShell
       pageTab={pageTab}
       onPageTabChange={isMobile ? undefined : setPageTab}
-      contentClassName="overflow-auto"
+      contentClassName={isMobile ? 'flex-none' : 'overflow-auto'}
       className="toolbox-gallery"
       primaryAction={
         <div className={isMobile ? "toolbox-mobile-head" : "toolbox-header-actions"}>
@@ -259,7 +279,7 @@ export default function AiToolboxPage() {
         </div>
       }
     >
-      <TaskDiscovery items={items} recentOnly />
+      <TaskDiscovery items={recentItems} recentOnly />
       {hasActiveFilters && (
         <div className="toolbox-results-heading">
           <div className="toolbox-results-title">
@@ -295,14 +315,14 @@ export default function AiToolboxPage() {
         groups.map((group) => (
           <section key={group.key} className="toolbox-group" aria-label={group.title}>
             {group.title && <h2 className="toolbox-group-heading">{group.title}<span>{group.items.length}</span>{group.note && <small>{group.note}</small>}</h2>}
-            <div className="toolbox-card-grid" data-display-mode={displayMode}>
+            <div className="toolbox-card-grid" data-display-mode={group.mode}>
               {group.items.map((item) => (
                 <ToolCard
                   key={item.id}
                   item={item}
                   source={item.ownership === 'others' ? 'marketplace' : 'mine'}
-                  displayMode={displayMode}
-                  showWip={groups.length === 1}
+                  displayMode={group.mode}
+                  showWip={group.key === 'all' || group.key === 'creation'}
                 />
               ))}
             </div>

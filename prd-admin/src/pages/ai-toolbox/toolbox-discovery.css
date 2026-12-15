@@ -75,17 +75,21 @@
 }
 @media (prefers-reduced-motion: reduce) { .tool-tile-art { transition: none; } }
 @media (max-width: 767px) {
+  /* 搜索、横向筛选和卡片共用一个纵向滚动区域，手指从任意一行起滑都能继续浏览。 */
+  .toolbox-page.toolbox-gallery { overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; }
+  .toolbox-gallery > .toolbox-mobile-head, .toolbox-gallery > .toolbox-filter-bar { flex-shrink: 0; }
   .toolbox-mobile-head { display: flex; gap: 8px; padding: 8px 4px 0; }
   .toolbox-mobile-head .toolbox-discovery-search { flex: 1; width: auto; height: 40px; }
   .toolbox-mobile-head .map-btn { width: 40px; height: 40px; padding: 0; }
-  .toolbox-gallery-toolbar { flex-wrap: nowrap; justify-content: flex-start; gap: 8px; padding: 0 4px; overflow-x: auto; scrollbar-width: none; }
+  .toolbox-gallery-toolbar { flex-wrap: nowrap; justify-content: flex-start; gap: 8px; padding: 0 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   .toolbox-gallery-toolbar > * { flex-shrink: 0; }
+  .toolbox-gallery-toolbar > .surface-choice-group { max-width: none; overflow: visible; }
   .toolbox-gallery-options { margin-left: 0; }
   .toolbox-gallery .toolbox-content { padding: 0 4px 24px; }
-  .toolbox-gallery .toolbox-card-grid { grid-template-columns: 1fr 1fr; gap: 18px 12px; }
-  .tool-tile-art { border-radius: var(--radius-control); aspect-ratio: 16 / 10; }
+  .toolbox-gallery .toolbox-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; }
+  .tool-tile-art { border-radius: var(--radius-control); aspect-ratio: 16 / 10; content-visibility: auto; }
   .tool-tile-body { padding-top: 8px; }
-  .tool-tile-title { font-size: 14px; line-height: 20px; }
+  .tool-tile-title { font-size: 14px; line-height: 20px; flex-wrap: wrap; row-gap: 0; }
   .tool-tile-desc { font-size: 12px; line-height: 17px; }
   /* 手机上长按出菜单，收藏也在里面；窄格子里不再各放一颗按钮，已收藏的仍亮着 */
   .tool-tile-action { width: 32px; height: 32px; }

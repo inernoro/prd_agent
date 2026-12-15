@@ -617,6 +617,147 @@ public class GatewayKeyGateContractTests
         }
     }
 
+    private static GatewayRuntimeGrantRecord ProjectGrant() => new()
+    {
+        Purpose = "task-sidecar", TenantId = "tenant-test", RunId = "project-run", UserId = "trusted-user",
+        AppCallerCode = AppCallerRegistry.InfraAgent.NativeProject.Chat, Model = "native-model", ModelType = ModelTypes.Chat,
+        MaxCalls = 2, ExpiresAt = DateTime.UtcNow.AddMinutes(10),
+    };
+
+    [Fact]
+    public async Task ProjectResponses_PreservesNativeToolRoundsUnderCompatibleRoutingAndAccounting()
+    {
+        const string stream = "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\"{\"}\n\n"
+            + "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\"}\"}\n\n"
+            + "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"name\":\"project_replace\",\"call_id\":\"call_1\",\"arguments\":\"{}\"}}\n\n"
+            + "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"native-model\",\"usage\":{\"input_tokens\":11,\"output_tokens\":7}}}\n\n";
+        var bodies = new List<JsonObject>();
+        var handler = new NativeResponsesHandler(async (request, ct) =>
+        {
+            request.RequestUri!.AbsolutePath.ShouldBe("/v1/responses");
+            request.Headers.Contains("X-MAP-Project-Responses").ShouldBeFalse();
+            bodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject());
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(stream, System.Text.Encoding.UTF8, "text/event-stream"),
+            };
+        });
+        var starts = new List<LlmLogStart>();
+        var dones = new List<LlmLogDone>();
+        var resolver = NativeResponsesResolver();
+        var gateway = NativeResponsesGateway(resolver, handler, NativeResponsesLogWriter(starts, dones).Object);
+        var grant = ProjectGrant();
+        var counter = new CapturingRuntimeGrantCallCounter();
+        var authorizer = new CapturingScopedKeyAuthorizer(scope => scope == "stream:invoke", runtimeGrant: grant);
+        await using var app = BuildHostWithGateway(gateway, keyAuthorizer: authorizer, runtimeGrantCallCounter: counter);
+        await app.StartAsync();
+        try
+        {
+            var client = GatewayAuthorizedTaskFixture.Client(app);
+            var first = JsonNode.Parse("""
+                {"model":"native-model","stream":true,"store":false,"input":"edit","tools":[
+                  {"type":"namespace","name":"message_user","tools":[{"type":"function","name":"request_user_input"}]},
+                  {"type":"function","name":"project_replace","parameters":{"type":"object"}}]}
+                """)!.AsObject();
+            var next = JsonNode.Parse("""
+                {"model":"native-model","stream":true,"store":false,"input":[
+                  {"type":"function_call","call_id":"call_1","name":"project_replace","arguments":"{}"},
+                  {"type":"function_call_output","call_id":"call_1","output":"saved"}]}
+                """)!.AsObject();
+            foreach (var body in new[] { first, next })
+            {
+                using var response = await client.SendAsync(ProjectResponsesRequest(body));
+                response.StatusCode.ShouldBe(HttpStatusCode.OK);
+                (await response.Content.ReadAsStringAsync()).ShouldBe(stream);
+            }
+            authorizer.RequestPath.ShouldBe("/v1/responses");
+            authorizer.AppCallerCode.ShouldBe(grant.AppCallerCode);
+            JsonNode.DeepEquals(bodies[0]["tools"], first["tools"]).ShouldBeTrue();
+            JsonNode.DeepEquals(bodies[1]["input"], next["input"]).ShouldBeTrue();
+            starts.Count.ShouldBe(2);
+            starts.All(x => x.AppCallerCode == grant.AppCallerCode && x.ServiceKeyId == "capturing-key").ShouldBeTrue();
+            dones.Count.ShouldBe(2);
+            dones.All(x => x.Status == "succeeded" && x.EstimatedCost > 0 && x.OutputTokens == 7).ShouldBeTrue();
+            resolver.Verify(x => x.ResolveAsync(grant.AppCallerCode, ModelTypes.Chat, "native-model",
+                null, null, It.IsAny<CancellationToken>()), Times.Exactly(2));
+            counter.CallCount.ShouldBe(2);
+            first["model"] = "outside-scope";
+            using var rejected = await client.SendAsync(ProjectResponsesRequest(first));
+            (await rejected.Content.ReadAsStringAsync()).ShouldContain("GATEWAY_RUNTIME_GRANT_MODEL_DENIED");
+            first["model"] = grant.Model;
+            first["pinned_model_id"] = "forbidden";
+            using var denied = await client.SendAsync(ProjectResponsesRequest(first));
+            (await denied.Content.ReadAsStringAsync()).ShouldContain("GATEWAY_RUNTIME_GRANT_MODEL_DENIED");
+            next["previous_response_id"] = "forbidden";
+            using var stateful = await client.SendAsync(ProjectResponsesRequest(next));
+            stateful.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            (await stateful.Content.ReadAsStringAsync()).ShouldContain("NATIVE_RESPONSES_STATELESS_REQUIRED");
+            counter.CallCount.ShouldBe(2);
+            handler.Count.ShouldBe(2);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    private static HttpRequestMessage ProjectResponsesRequest(JsonObject body)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/v1/responses") { Content = JsonContent.Create(body) };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", GatewayKey);
+        request.Headers.Add("X-Gateway-App-Caller", AppCallerRegistry.InfraAgent.NativeProject.Chat);
+        request.Headers.Add("X-MAP-Project-Responses", "native");
+        return request;
+    }
+
+    [Theory]
+    [InlineData("no-marker", null)]
+    [InlineData("no-grant", null)]
+    [InlineData("other-caller", null)]
+    [InlineData("no-tools", "PROJECT_RESPONSES_TOOLS_REQUIRED")]
+    [InlineData("no-stream", "PROJECT_RESPONSES_TOOLS_REQUIRED")]
+    [InlineData("missing-store", "NATIVE_RESPONSES_STATELESS_REQUIRED")]
+    [InlineData("hosted-tool", "PROJECT_RESPONSES_TOOLS_REQUIRED")]
+    [InlineData("nested-chat-tool", "PROJECT_RESPONSES_TOOLS_REQUIRED")]
+    public async Task ProjectResponses_RejectedBeforeReservationOrUnchangedCompatibleClient(string mode, string? error)
+    {
+        var gateway = new EchoingGateway();
+        var grant = mode == "no-grant" ? null : ProjectGrant();
+        if (mode == "other-caller") grant!.AppCallerCode = AppCallerRegistry.OpenApi.Proxy.Chat;
+        var counter = new CapturingRuntimeGrantCallCounter();
+        var authorizer = new CapturingScopedKeyAuthorizer(_ => true, runtimeGrant: grant);
+        await using var app = BuildHostWithGateway(gateway, keyAuthorizer: authorizer, runtimeGrantCallCounter: counter);
+        await app.StartAsync();
+        try
+        {
+            var client = GatewayAuthorizedTaskFixture.Client(app);
+            var body = JsonNode.Parse("""
+                {"model":"native-model","stream":true,"store":false,"input":"edit","tools":[{"type":"function","name":"project_replace"}]}
+                """)!.AsObject();
+            if (mode == "no-tools") body.Remove("tools");
+            if (mode == "no-stream") body["stream"] = false;
+            if (mode == "missing-store") body.Remove("store");
+            if (mode == "hosted-tool") body["tools"]!.AsArray().Add(new JsonObject { ["type"] = "web_search" });
+            if (mode == "nested-chat-tool") body["tools"] = JsonNode.Parse("""[{"type":"function","function":{"name":"replace"}}]""");
+            using var request = ProjectResponsesRequest(body);
+            if (mode == "no-marker") request.Headers.Remove("X-MAP-Project-Responses");
+            if (mode == "other-caller")
+            {
+                request.Headers.Remove("X-Gateway-App-Caller");
+                request.Headers.Add("X-Gateway-App-Caller", grant!.AppCallerCode);
+            }
+            using var response = await client.SendAsync(request);
+            if (error is not null)
+            {
+                response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+                (await response.Content.ReadAsStringAsync()).ShouldContain(error);
+                gateway.LastRequest.ShouldBeNull();
+                counter.CallCount.ShouldBe(0);
+                return;
+            }
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            gateway.LastRequest!.RequestBody!.ContainsKey("messages").ShouldBeTrue();
+        }
+        finally { await app.StopAsync(); }
+    }
+
     [Fact]
     public async Task NativeResponses_TwoToolRoundsPreserveRawStreamAndTrustedAttribution()
     {

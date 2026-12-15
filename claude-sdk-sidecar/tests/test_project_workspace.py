@@ -1,4 +1,6 @@
 import os
+import asyncio
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -159,3 +161,145 @@ print(meta["workspaceAction"], folder)
         with self.assertRaises(ValueError):
             await d.replace(root, "extra.ts", "missing", "x")
         self.assertEqual(d.read(root, "extra.ts"), "hello")
+
+    async def test_official_codex_then_claude_edit_same_uncommitted_draft_via_loopback_gateway(self):
+        from app import project_drafts as d, project_runs as runs
+        from local_model_gateway import local_gateway
+        b = self.draft_pool()
+        token = "Bearer " + os.environ["SIDECAR_PROJECT_TOKEN"]
+        with local_gateway() as (url, calls):
+            for executor, model, expected in [("codex", "gpt-6.3-astra", "codex draft"),
+                                              ("claude", "claude-sonnet-4-6", "extended draft")]:
+                message = f"edit app.ts using {executor}"
+                prepared = runs.prepare(runs.Prepared(**b.model_dump(), executor=executor, model=model,
+                                                       messageHash=hashlib.sha256(message.encode()).hexdigest(),
+                                                       apiKey="test-only-key", baseUrl=url,
+                                                       appCaller="infra-agent.native-project::chat"))
+                req = SidecarRunRequest(runId=executor, mapSessionId=b.session, timeoutSeconds=20,
+                                        gitRepository=b.repository, gitRef=b.branch,
+                                        model="ignored", profile="ignored", appCallerCode="ignored", builtinTools=["Bash"],
+                                        messages=[dict(role="user", content=message)])
+                events = [ev async for ev in runs.run(req, asyncio.Event())]
+                self.assertEqual(events[-1].type, "done", ([e.type for e in events], events[-1], calls))
+                self.assertNotIn("test-only-key", str(events))
+                self.assertIn("tool_use", [e.type for e in events])
+                result = await d.control("draft", b, token)
+                self.assertEqual(result["executionId"], prepared["executionId"])
+                self.assertEqual(result["executionStatus"], "completed")
+                self.assertEqual(result["files"][0]["text"], expected)
+                self.assertFalse(result["poolBusy"])
+                self.assertTrue(result["volumeMounted"])
+                self.assertEqual(result["executor"], executor)
+                self.assertEqual(result["model"], model)
+                self.assertTrue(result["sdkVersion"])
+                replay = [ev async for ev in runs.run(req, asyncio.Event())]
+                self.assertEqual(replay[-1].error_code, "project_turn_not_authorized")
+                b.session = "cds-agent-" + "2" * 32
+            self.assertGreaterEqual(len(calls), 4)
+            for path, model, tools, key_ok in calls:
+                self.assertTrue(key_ok)
+                if path.endswith("responses"):
+                    self.assertEqual(model, "gpt-6.3-astra")
+                    self.assertIn("project_replace", tools, calls)
+                else:
+                    self.assertEqual(model, "claude-sonnet-4-6")
+                    self.assertIn("mcp__project__project_replace", tools, calls)
+                for tool in ("shell", "exec_command", "apply_patch", "Bash", "Write", "Edit"):
+                    self.assertNotIn(tool, tools)
+
+    async def test_prepare_is_authenticated_and_one_shot_without_secret_echo_or_persistence(self):
+        import httpx
+        from app import main, project_runs as runs
+        from app.schemas import SidecarEvent
+        b = self.draft_pool()
+        key = "local-fixture-provider-secret"
+        auth = {"Authorization": "Bearer " + os.environ["SIDECAR_PROJECT_TOKEN"]}
+        msg = "追加一行\n"
+        data = dict(**b.model_dump(), executor="codex", model="gpt-6.3-astra",
+                    baseUrl="https://example.invalid/gw", apiKey=key,
+                    messageHash=hashlib.sha256(msg.encode()).hexdigest())
+        req = SidecarRunRequest(runId="one", mapSessionId=b.session, gitRepository=b.repository,
+                                gitRef=b.branch, messages=[dict(role="user", content=msg.strip())])
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://worker") as client:
+            path = "/v1/project/prepare"
+            self.assertEqual((await client.post(path, json=data)).status_code, 403)
+            for invalid in ({"executor": "unknown"}, {"apiKey": ""}, {"baseUrl": "https://u:p@example.org"},
+                            {"baseUrl": "http://example.org"}, {"messageHash": "not-a-hash"},
+                            {"appCaller": "wrong\nHeader: key"}, {"appCaller": "x" * 161}):
+                bad = await client.post(path, headers=auth, json={**data, **invalid})
+                self.assertEqual(bad.status_code, 422)
+                self.assertNotIn(key, bad.text)
+            with patch.dict(os.environ, {"SIDECAR_PROJECT_TOKEN": ""}):
+                self.assertEqual((await client.post(path, headers=auth, json=data)).status_code, 403)
+            result = await client.post(path, headers=auth, json=data)
+            self.assertEqual(result.status_code, 200)
+            self.assertNotIn(key, result.text)
+            self.assertEqual(result.json()["messageHash"], data["messageHash"])
+            self.assertEqual((await client.post(path, headers=auth, json=data)).status_code, 409)
+            self.assertTrue(runs.receipt(b.scope)["poolBusy"])
+            wrong = [ev async for ev in runs.run(req, asyncio.Event())]
+            self.assertEqual(wrong[-1].error_code, "project_turn_not_authorized")
+            req.messages[-1].content = msg
+
+            async def failed_run(approved, cancel_event):
+                self.assertEqual(approved.model, data["model"])
+                self.assertEqual(approved.api_key, key)
+                self.assertEqual(approved.app_caller_code, "open-api.proxy::chat")
+                yield SidecarEvent(type="runtime_init")
+                raise RuntimeError(key)
+
+            with patch("app.codex_app_server.run_codex", failed_run), patch.object(main, "SIDECAR_TOKEN", "test"):
+                run = await client.post("/v1/agent/run", json=req.model_dump(by_alias=True),
+                                        headers={"Authorization": "Bearer test"})
+            self.assertIn("project_execution_failed", run.text)
+            self.assertNotIn(key, run.text)
+            self.assertEqual(runs.receipt(b.scope)["executionStatus"], "failed")
+            self.assertFalse(runs.receipt(b.scope)["poolBusy"])
+            for file in (self.volume / ".cds-projects").iterdir():
+                self.assertNotIn(key.encode(), file.read_bytes())
+            # A missing in-memory ticket after a restart must never switch to the legacy executor.
+            prepared = runs.prepare(runs.Prepared(**data))
+            runs._expire(b.scope, prepared["executionId"])
+            stale = [ev async for ev in runs.run(req, asyncio.Event())]
+            self.assertEqual(stale[-1].error_code, "project_turn_not_authorized")
+            self.assertEqual(runs.receipt(b.scope)["executionStatus"], "failed")
+
+    async def test_missing_claude_result_and_cancellation_cannot_complete_the_turn(self):
+        from app import project_runs as runs
+        from app.schemas import SidecarEvent
+        b = self.draft_pool()
+        msg = "改文件"
+        data = runs.Prepared(**b.model_dump(), executor="claude", model="claude-sonnet-4-6",
+                             baseUrl="https://example.invalid", apiKey="test-only-key",
+                             messageHash=hashlib.sha256(msg.encode()).hexdigest())
+        req = SidecarRunRequest(runId="one", mapSessionId=b.session, gitRepository=b.repository,
+                                gitRef=b.branch, messages=[dict(role="user", content=msg)])
+
+        class ClosedClient:
+            def __init__(self, options):
+                self.options = options
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *_):
+                pass
+            async def query(self, prompt):
+                pass
+            async def receive_response(self):
+                for item in ():
+                    yield item
+
+        runs.prepare(data)
+        with patch("claude_agent_sdk.ClaudeSDKClient", ClosedClient):
+            stream = [e async for e in runs.run(req, asyncio.Event())]
+            self.assertEqual(stream[-1].error_code, "claude_agent_sdk_result_error")
+            self.assertEqual(runs.receipt(b.scope)["executionStatus"], "failed")
+
+        async def late_result(request, cancel_event):
+            cancel_event.set()
+            yield SidecarEvent(type="done")
+
+        runs.prepare(data)
+        with patch("app.official_agent_sdk.run_official_agent", late_result):
+            stream = [e async for e in runs.run(req, asyncio.Event())]
+            self.assertEqual(stream[-1].error_code, "cancelled")
+            self.assertEqual(runs.receipt(b.scope)["executionStatus"], "failed")

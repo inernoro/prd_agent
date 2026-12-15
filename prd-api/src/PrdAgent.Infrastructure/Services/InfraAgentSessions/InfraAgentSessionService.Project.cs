@@ -64,7 +64,9 @@ public partial class InfraAgentSessionService
     private sealed record ProjectBinding(string Session, string Scope, string Repository, string Branch,
         string? Commit = null, string? Digest = null);
     private sealed record DraftFile(string Path, string Text, string Diff);
-    private sealed record WorkerDraft(string Base, string Digest, DraftFile[] Files);
+    private sealed record WorkerDraft(string Base, string Digest, DraftFile[] Files,
+        string? Executor = null, string? Model = null, string? ExecutionId = null, string? ExecutionStatus = null,
+        string? SdkVersion = null, string? Container = null, bool VolumeMounted = false, bool? PoolBusy = null);
     private static readonly JsonSerializerOptions ProjectJson = new(JsonSerializerDefaults.Web);
     private static InfraAgentSessionException DraftConflict(string reason) =>
         new("project_draft_conflict", reason, StatusCodes.Status409Conflict);
@@ -100,6 +102,7 @@ public partial class InfraAgentSessionService
     {
         // 只保留返回中允许展示的字段。草稿内容、原始文件、凭证不写入事件。
         string? code = null, revision = null;
+        object? run = null;
         int? count = null;
         try
         {
@@ -108,6 +111,13 @@ public partial class InfraAgentSessionService
             if (root.ValueKind == JsonValueKind.Object)
             {
                 revision = GetString(root, "base");
+                if (GetString(root, "executor") is "codex" or "claude")
+                {
+                    string? Field(string key) => GetString(root, key) is { } value
+                        && Regex.IsMatch(value, @"\A[\w./:-]{1,160}\z") ? value : null;
+                    run = new { executor = Field("executor"), model = Field("model"), id = Field("executionId"),
+                        state = Field("executionStatus"), sdk = Field("sdkVersion"), messageHash = Field("messageHash") };
+                }
                 if (root.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array)
                     count = files.GetArrayLength();
                 if (root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0)
@@ -122,12 +132,13 @@ public partial class InfraAgentSessionService
             status, result, upstreamId, size = Encoding.UTF8.GetByteCount(raw), responseHash = Hash(raw), count,
             revision = Regex.IsMatch(revision ?? "", "^[a-f0-9]{40}$") ? revision : null,
             code = Regex.IsMatch(code ?? "", "^[A-Za-z_]{1,50}$") ? code : null,
-            session.UserId, session.GitRepository, session.GitRef };
+            session.UserId, session.GitRepository, session.GitRef, run };
         await AppendRawEventAsync(session.Id, await NextEventSeqAsync(session.Id, CancellationToken.None),
             InfraAgentEventTypes.Log, JsonSerializer.Serialize(evidence), CancellationToken.None);
     }
 
-    private async Task<string> WorkerCall(InfraAgentSession session, ProjectBinding binding, string action, CancellationToken ct)
+    private async Task<string> WorkerCall(InfraAgentSession session, ProjectBinding binding, string action, CancellationToken ct,
+        object? payload = null)
     {
         var origin = SecureOrigin(_configuration![ProjectConfig(session) + "WorkerUrl"]);
         var credential = ProjectScope.IsProject(session.ConnectionId)
@@ -136,7 +147,7 @@ public partial class InfraAgentSessionService
         if (credential is not { Length: >= 32 }) throw DraftConflict("编程池未完成配对，请联系管理员。");
         using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "v1/project/" + action));
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
-        req.Content = JsonContent.Create(binding);
+        req.Content = JsonContent.Create(payload ?? binding);
         var start = DateTime.UtcNow;
         int? status = null;
         var raw = "";
@@ -152,6 +163,9 @@ public partial class InfraAgentSessionService
             using var doc = JsonDocument.Parse(raw);
             if (action == "bind" && (!doc.RootElement.TryGetProperty("bound", out var ok) || ok.ValueKind != JsonValueKind.True)
                 || action == "published" && GetString(doc.RootElement, "base") != binding.Commit)
+                throw new JsonException();
+            if (action == "prepare" && (payload is not NativeRequest prepared
+                || !MatchesPreparation(doc.RootElement, prepared.Executor, prepared.Model, prepared.MessageHash)))
                 throw new JsonException();
             result = "confirmed";
             return raw;
@@ -200,14 +214,29 @@ public partial class InfraAgentSessionService
         if (binding == null) return null;
         if (s.ActiveMessageId != null || s.Status != InfraAgentSessionStatuses.Idle)
             throw DraftConflict("请等待这一轮修改完成，再核对草稿。");
-        var preview = SecureOrigin(_configuration![ProjectConfig(s) + "PreviewUrl"]).AbsoluteUri;
+        var prefix = ProjectConfig(s);
+        var origin = SecureOrigin(_configuration![prefix + "PreviewUrl"]);
         var draft = await ReadProjectDraft(s, binding, ct);
         var revision = ReviewId(binding, draft);
+        var previewPath = draft.Files.Length == 0 ? s.ProjectPreviewPath : ProjectPagePath(draft.Files.Select(x => x.Path));
+        var preview = ProjectPreview(origin, previewPath);
+        var dedicated = ProjectScope.IsProject(s.ConnectionId);
+        var executors = dedicated && draft.VolumeMounted ? ConfiguredExecutors(_configuration, prefix) : [];
+        var recovering = s.ProjectRecovery is { Current: null };
+        var canRecycle = dedicated && draft.VolumeMounted && draft.PoolBusy is false
+            && (recovering || draft.ExecutionStatus == "completed") && draft.Files.Length > 0 && s.ProjectRecovery?.Current == null
+            && !string.IsNullOrEmpty(_configuration[prefix + "PoolBranchId"])
+            && !string.IsNullOrEmpty(_configuration[prefix + "PoolProfileId"])
+            && !string.IsNullOrEmpty(_configuration[prefix + "PoolDeployKey"]);
         ProjectDraftView View(string? commit, string? warning = null) => new(binding.Branch, draft.Base, revision,
             commit == null ? draft.Files.Select(f => ForReview(f.Path, f.Diff, f.Text)).ToArray() : [],
-            commit, commit != null ? preview : null, warning);
+            commit, commit != null ? preview : null, warning, executors, draft.Executor, draft.Model,
+            draft.ExecutionId, draft.ExecutionStatus, draft.SdkVersion, draft.Container, draft.VolumeMounted,
+            canRecycle, recovering);
         if (approval == null)
             return View(draft.Files.Length == 0 && draft.Base == s.ProjectCommit ? draft.Base : null);
+        if (recovering || draft.PoolBusy == true)
+            throw DraftConflict("正在恢复工作区或修改文件，请稍后刷新草稿再批准。");
         if (draft.Files.Length == 0 || revision != approval.Revision)
             throw DraftConflict("草稿已经变化，请重新核对改动后再批准。");
 
@@ -216,6 +245,7 @@ public partial class InfraAgentSessionService
         var claim = await _db.InfraAgentSessions.UpdateOneAsync(x => x.Id == id && x.UserId == userId
             && x.CdsSessionId == s.CdsSessionId && x.ActiveMessageId == null && !x.IsArchived
             && x.Status == InfraAgentSessionStatuses.Idle && x.LastTurnStartedAt == s.LastTurnStartedAt
+            && (x.ProjectRecovery == null || x.ProjectRecovery.Current != null)
             && (x.ProjectReviewUntil == null || x.ProjectReviewUntil < now),
             Builders<InfraAgentSession>.Update.Set(x => x.ProjectReviewUntil, until), cancellationToken: ct);
         if (claim.ModifiedCount != 1) throw DraftConflict("对话已有新操作，请刷新草稿后再批准。");
@@ -226,7 +256,8 @@ public partial class InfraAgentSessionService
             var commit = s.ProjectCommit != null && s.ProjectRevision == revision
                 ? s.ProjectCommit : await PublishProject(s, binding, draft, revision, timeout.Token);
             await _db.InfraAgentSessions.UpdateOneAsync(x => x.Id == id && x.UserId == userId && x.ProjectReviewUntil == until,
-                Builders<InfraAgentSession>.Update.Set(x => x.ProjectCommit, commit).Set(x => x.ProjectRevision, revision),
+                Builders<InfraAgentSession>.Update.Set(x => x.ProjectCommit, commit).Set(x => x.ProjectRevision, revision)
+                    .Set(x => x.ProjectPreviewPath, previewPath),
                 cancellationToken: CancellationToken.None);
             try
             {
