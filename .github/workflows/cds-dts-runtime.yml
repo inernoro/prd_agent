@@ -16,7 +16,7 @@ on:
 jobs:
   build-test-publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
@@ -44,7 +44,7 @@ jobs:
           pnpm build
       - name: Install the test browser
         working-directory: cds
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Verify types and native adapter guards
         working-directory: cds
         run: |
