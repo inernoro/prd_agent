@@ -12,7 +12,12 @@ import { SkillDetailModal } from './SkillDetailModal';
 import { SkillGlyph } from './SkillGlyph';
 
 /** 市场顶上的两栏：有人推荐什么，大家最近上架了什么。哪一栏没内容就不出现。 */
-export function MarketplaceHighlights({ skills, picks }: { skills: MarketplaceSkill[]; picks: MarketplaceSkillPickDto[] }) {
+export function MarketplaceHighlights({ skills, picks, downloadingId, onDownload }: {
+  skills: MarketplaceSkill[];
+  picks: MarketplaceSkillPickDto[];
+  downloadingId: string | null;
+  onDownload: (id: string) => Promise<void>;
+}) {
   const [opened, setOpened] = useState<MarketplaceSkill | null>(null);
   const [expanded, setExpanded] = useState<'left' | 'recent' | null>(null);
   const previewLimit = useIsMobile() ? 2 : 3;
@@ -85,7 +90,8 @@ export function MarketplaceHighlights({ skills, picks }: { skills: MarketplaceSk
           contentStyle={{ maxHeight: 'min(600px, 85dvh)' }}
           content={expanded === 'left' ? leftRows(left.length) : recentRows(recent.length)} />
       )}
-      {opened && <SkillDetailModal open skill={opened} onClose={() => setOpened(null)} />}
+      {opened && <SkillDetailModal open skill={opened} downloading={downloadingId === opened.id}
+        onDownload={() => onDownload(opened.id)} onClose={() => setOpened(null)} />}
     </div>
   );
 }

@@ -3328,7 +3328,7 @@ public static class GatewayHttpEndpoints
                 TenantRateLimitDecision.Allow(authorization.TenantId),
                 AppCallerRateLimitDecision.Allow(ingress.AppCallerCode, ingress.RequestType),
                 AppCallerBudgetDecision.Allow(ingress.AppCallerCode, ingress.RequestType, 0, 0, hasCostEvidence: false));
-            ApplyGovernanceRateLimitHeaders(http, denied);
+            ApplyGovernanceResponseMetadata(http, denied);
             return denied;
         }
         var inputs = http.Items["llmgw.key.authorization.inputs"] as GatewayAuthorizationInputs;
@@ -3337,7 +3337,7 @@ public static class GatewayHttpEndpoints
         if (identity.Automatic && GatewayConsumptionRetries.ReadRunId(http, authorization, inputs?.IngressProtocol) is { } retryRunId)
             identity = identity with { RetryRunId = retryRunId, RetryServiceKeyId = authorization.KeyId };
         var decision = await CheckAppCallerGovernanceAsync(services, authorization.TenantId, ingress.AppCallerCode, ingress.RequestType, ingress.RequestId, ct, identity);
-        ApplyGovernanceRateLimitHeaders(http, decision);
+        ApplyGovernanceResponseMetadata(http, decision);
         return decision;
     }
 
@@ -3475,8 +3475,11 @@ public static class GatewayHttpEndpoints
                     budget);
 
             var tenantRateLimit = await CheckTenantRateLimitAsync(gatewayData, tenantId, tenantGovernance?.RateLimitPerMinute ?? 0);
-            await safety.ObserveAsync(tenantId, "$tenant", "$aggregate", null, requestId, identity.SourceDeployment,
-                "tenant", "general", 60, tenantRateLimit.WindowStart, tenantRateLimit.Count, tenantRateLimit.LimitPerMinute, ct);
+            if (tenantRateLimit.Rejected && await safety.HasRateReliefAsync(tenantId, "tenant", normalizedAppCallerCode, ct))
+                tenantRateLimit = tenantRateLimit with { Rejected = false };
+            else
+                await safety.ObserveAsync(tenantId, "$tenant", "$aggregate", null, requestId, identity.SourceDeployment,
+                    "tenant", "general", 60, tenantRateLimit.WindowStart, tenantRateLimit.Count, tenantRateLimit.LimitPerMinute, ct);
             if (tenantRateLimit.Rejected)
                 return new AppCallerGovernanceDecision(
                     status,
@@ -3553,8 +3556,11 @@ public static class GatewayHttpEndpoints
             var rateLimit = count > limit
                 ? AppCallerRateLimitDecision.Reject(appCallerCode, requestType, limit, count, windowStart)
                 : AppCallerRateLimitDecision.Allow(appCallerCode, requestType, limit, count, windowStart);
-            await safety.ObserveAsync(tenantId, normalizedAppCallerCode, normalizedRequestType, caller?.TeamId,
-                requestId, identity.SourceDeployment, "app-caller", "general", 60, windowStart, count, limit, ct);
+            if (rateLimit.Rejected && await safety.HasRateReliefAsync(tenantId, "app-caller", normalizedAppCallerCode, ct))
+                rateLimit = rateLimit with { Rejected = false };
+            else
+                await safety.ObserveAsync(tenantId, normalizedAppCallerCode, normalizedRequestType, caller?.TeamId,
+                    requestId, identity.SourceDeployment, "app-caller", "general", 60, windowStart, count, limit, ct);
             return await CompleteAdmissionAsync(rateLimit);
         }
         catch
@@ -3868,8 +3874,13 @@ public static class GatewayHttpEndpoints
         ApplyRetryAfterHeader(http, decision.WindowStart);
     }
 
-    private static void ApplyGovernanceRateLimitHeaders(HttpContext http, AppCallerGovernanceDecision decision)
+    private static void ApplyGovernanceResponseMetadata(HttpContext http, AppCallerGovernanceDecision decision)
     {
+        // Both compatible and native endpoints reach the rejected-request audit
+        // middleware before a provider lifecycle exists. Keep the original cause.
+        if (decision.Status.Rejected || decision.MinimumProtection is { Rejected: true }
+            || decision.Budget.Rejected || decision.TenantRateLimit.Rejected || decision.RateLimit.Rejected)
+            http.Items["llmgw.route.failure-code"] = GovernanceErrorCode(decision);
         if (decision.MinimumProtection is { Rejected: true } minimum)
             GatewayMinimumProtectionCoordinator.ApplyHeaders(http, minimum);
         ApplyScopedRateLimitHeaders(

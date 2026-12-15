@@ -61,7 +61,7 @@ interface ForwarderHandle {
 
 async function startForwarder(
   routeFor: (host: string, path: string) => RouteRecord | null,
-  options: Pick<ProxyHandlerOptions, 'upstreamTimeoutMs' | 'llmUpstreamTimeoutMs'> = {},
+  options: ProxyHandlerOptions = {},
 ): Promise<ForwarderHandle> {
   const proxy = new ProxyHandler({ upstreamTimeoutMs: 500, ...options });
   const sockets: import('node:net').Socket[] = [];
@@ -143,6 +143,44 @@ afterEach(async () => {
   for (const u of upstreams) await u.close();
   upstreams = [];
   forwarders = [];
+});
+
+describe('ProxyHandler — 预览接口文档保护', () => {
+  it.each(['分支路由', '主控回退'])('%s 在请求抵达上游前拦截文档与升级请求', async (mode) => {
+    const arrivals: string[] = [];
+    const upstream = await startUpstream((req, res) => {
+      arrivals.push(req.url!);
+      res.end('fixture');
+    });
+    upstream.server.on('upgrade', (req, socket) => {
+      arrivals.push(req.url!);
+      socket.destroy();
+    });
+    upstreams.push(upstream);
+    const f = await startForwarder((host) => mode === '分支路由'
+      ? { _id: 'preview', branchId: 'demo', host, upstreamPort: upstream.port, weight: 100 }
+      : null, { unknownHostFallbackHost: '127.0.0.1', unknownHostFallbackPort: upstream.port });
+    forwarders.push(f);
+
+    const blocked: Array<{ path: string; method?: string; headers?: http.OutgoingHttpHeaders }> = [
+      { path: '/swagger/index.html' },
+      { path: '/api/swagger/v1/swagger.json', headers: { authorization: 'Bearer invalid', 'x-cds-internal': '1' } },
+      { path: '/openapi.json', method: 'HEAD' },
+      { path: '/swagger/index.html', headers: { connection: 'Upgrade', upgrade: 'websocket' } },
+    ];
+    for (const options of blocked) {
+      const response = await clientReq(f.port, options);
+      expect(response.status, options.path).toBe(404);
+      expect(response.headers['cache-control']).toContain('no-store');
+      expect(response.body).not.toMatch(/fixture|swagger|openapi/i);
+    }
+    expect(arrivals).toEqual([]);
+    const allowed = ['/health', '/api/data?next=/swagger'];
+    for (const path of allowed) {
+      expect(await clientReq(f.port, { path })).toMatchObject({ status: 200, body: 'fixture' });
+    }
+    expect(arrivals).toEqual(allowed);
+  });
 });
 
 describe('ProxyHandler — HTTP 透传', () => {

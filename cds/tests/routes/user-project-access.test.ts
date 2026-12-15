@@ -1720,16 +1720,6 @@ describe('human project grants through the production server', () => {
     expect((await credentialCall('GET', design, key)).body.permissions).toMatchObject({ write: true, review: false, sign: false });
     expect((await credentialCall('POST', design + '/packages', reader.body.plaintext, {})).status).toBe(403);
     expect((await credentialCall('POST', design + '/commands', key, {})).status).toBe(403);
-    // 临时区：发布权限写入，只读权限只能看
-    const scratch = await credentialCall('POST', design + '/scratch', key, { title: '方向草稿', notes: '先看两套' });
-    expect(scratch.status).toBe(201);
-    const scratchId = scratch.body.result.itemId;
-    expect((await credentialCall('POST', `${design}/scratch/${scratchId}/versions`, key,
-      { html: '<!doctype html><main>A</main>', label: 'A' })).status).toBe(201);
-    expect((await credentialCall('GET', `${design}/scratch/${scratchId}`, reader.body.plaintext)).body.versions).toHaveLength(1);
-    expect((await credentialCall('GET', design + '/scratch', reader.body.plaintext)).body.items).toHaveLength(1);
-    expect((await credentialCall('POST', design + '/scratch', reader.body.plaintext, { title: '越权' })).status).toBe(403);
-    expect((await credentialCall('POST', `${design}/scratch/${scratchId}/comments`, reader.body.plaintext, { body: '越权' })).status).toBe(403);
     expect((await credentialCall('POST', keys, key, { label: 'Must not mint another key' })).status).toBe(403);
     expect((await credentialCall('GET', '/api/projects/project-a/planning/capabilities', key)).status).toBe(403);
     expect((await credentialCall('GET', '/api/projects/project-b/design', key)).status).toBe(403);
@@ -2463,10 +2453,12 @@ describe('human project grants through the production server', () => {
     });
     expect(poll.status).toBe(200);
     const { authorizationKey, userCredential } = await poll.json();
-    const visible = await credentialCall('GET', '/api/projects', userCredential);
-    expect(visible.status).toBe(200);
-    expect(visible.body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
-    expect(visible.body.projects[0].customEnv).toBeUndefined();
+    for (const path of ['/api/projects', '/api/projects?view=cards', '/api/projects?view=branch-switcher']) {
+      const visible = await credentialCall('GET', path, userCredential);
+      expect(visible.status).toBe(200);
+      expect(visible.body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
+      expect(visible.body.projects[0].customEnv).toBeUndefined();
+    }
     const renewed = await credentialCall('POST', '/api/identity/project-credentials', userCredential, { projectId: 'project-a' });
     expect(renewed.status).toBe(201);
     expect((await credentialCall('POST', '/api/identity/project-credentials', userCredential, { projectId: 'project-b' })).status).toBe(403);

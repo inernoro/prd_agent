@@ -569,7 +569,7 @@ export function ProjectListPage(): JSX.Element {
     const version = ++refreshVersion.current;
     if (showLoading) setState((previous) => previous.status === 'ok' ? previous : { status: 'loading' });
     try {
-      const projectsRes = await apiRequest<ProjectsResponse>('/api/projects');
+      const projectsRes = await apiRequest<ProjectsResponse>('/api/projects?view=cards');
       if (version !== refreshVersion.current) return;
       const nextProjects = projectsRes.projects || [];
       const lastKnownGood = lastKnownGoodProjectsRef.current;

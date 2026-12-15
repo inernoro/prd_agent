@@ -1,0 +1,44 @@
+{
+ "to": 3,
+ "from": [
+  {
+   "version": 1,
+   "commit": "6a9c2618de826beaa7ed4eae3940d57c9bb4a95c",
+   "files": [
+    "changes/v1-v3/summary.json",
+    "changes/v1-v3/changes.md",
+    "changes/v1-v3/source.diff"
+   ],
+   "acceptance": {
+    "added": 2,
+    "removed": 0,
+    "changed": 12
+   },
+   "screens": {
+    "added": 2,
+    "removed": 0,
+    "changed": 6
+   },
+   "sourceFiles": 7
+  },
+  {
+   "version": 2,
+   "commit": "f2e5a00cd44ada9461f499afd98da5d33b45dc1b",
+   "files": [
+    "changes/v2-v3/summary.json",
+    "changes/v2-v3/changes.md"
+   ],
+   "acceptance": {
+    "added": 1,
+    "removed": 0,
+    "changed": 12
+   },
+   "screens": {
+    "added": 1,
+    "removed": 0,
+    "changed": 7
+   },
+   "sourceFiles": 5
+  }
+ ]
+}

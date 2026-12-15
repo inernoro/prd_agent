@@ -5,7 +5,7 @@ import {
 } from '@/services/real/auth';
 import { useAuthStore } from '@/stores/authStore';
 
-type LinkState = 'ready' | 'reauth' | 'linked' | 'busy' | 'confirm' | 'hidden';
+type LinkState = 'ready' | 'reauth' | 'linked' | 'busy' | 'confirm' | 'hidden' | 'ineligible';
 
 const outcomes: Record<string, string> = {
   cancelled: '已取消账号绑定',
@@ -14,8 +14,8 @@ const outcomes: Record<string, string> = {
   unavailable: '暂时无法绑定，请稍后重试',
 };
 
-function publishLink(state: LinkState, account = '', notice = '', cdsAccount = '') {
-  document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state, account, notice, cdsAccount } }));
+function publishLink(state: LinkState, account = '', notice = '', cdsAccount = '', linked = false) {
+  document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state, account, notice, cdsAccount, linked } }));
 }
 
 /** The preview owns the controls. This adapter handles only the project's authenticated calls. */
@@ -37,20 +37,22 @@ export function HostedAccountLink() {
     const result = query.get('cdsPanelBinding');
     let active = true;
     let busy = false;
-    let current: { state: LinkState; account: string; cdsAccount?: string } = { state: 'hidden', account: '' };
+    let current: { state: LinkState; account: string; cdsAccount?: string; linked?: boolean } = { state: 'hidden', account: '' };
     let probe: Promise<void> | undefined;
 
-    function show() { publishLink(current.state, current.account, notice.current, current.cdsAccount); }
+    function show() { publishLink(current.state, current.account, notice.current, current.cdsAccount, current.linked); }
 
     function refresh() {
       if (probe) return probe;
       probe = getHostedAccountLink().then((response) => {
         if (!active) return;
-        if (!response.success || !response.data.eligible || typeof response.data.account !== 'string') {
+        if (response.success && response.data.eligible === false) {
+          current = { state: 'ineligible', account: '' };
+        } else if (!response.success || !response.data.eligible || typeof response.data.account !== 'string') {
           current = { state: 'hidden', account: '' };
         } else {
           const { verification, linked, account } = response.data;
-          current = { state: verification === 'reauth' ? 'reauth' : linked ? 'linked' : 'ready', account };
+          current = { state: verification === 'reauth' ? 'reauth' : linked ? 'linked' : 'ready', account, linked };
         }
         show();
       }).catch(() => {
@@ -60,7 +62,7 @@ export function HostedAccountLink() {
     }
 
     async function start() {
-      if (busy || current.state === 'hidden' || result) return;
+      if (busy || current.state === 'hidden' || current.state === 'ineligible' || result) return;
       if (current.state === 'reauth') {
         navigate('/login?' + new URLSearchParams({ returnUrl: back }), { state: { cdsBindingReauth: true } });
         return;

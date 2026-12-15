@@ -6,6 +6,7 @@ import type { DesignVisualRow } from './design-visual.js';
 import type { DesignVerdict, DesignCellStatus } from '../services/design-acceptance.js';
 import type { DesignQuestion, DesignQuestionWay } from './design-questions.js';
 import type { AcceptanceJudgeType } from '../acceptance-types.js';
+import type { DesignFrameworkGovernance } from './design-framework-profile.js';
 
 export const designSlots = ['desktop-light', 'desktop-dark', 'phone-light', 'phone-dark'] as const;
 export type DesignSlot = typeof designSlots[number];
@@ -428,6 +429,7 @@ export type DesignWorkspace = {
   coverPending?: boolean;
   requirements?: DesignRequirement[];
   systems?: DesignSystem[];
+  frameworkGovernance?: DesignFrameworkGovernance;
   viewer?: DesignViewerState;
   permissions: { write: boolean; feedback?: boolean; feedbackSupplement?: boolean; frameworkPublish?: boolean; handoffCheck?: boolean; visual?: boolean; review: boolean; sign?: boolean; human?: boolean;
     installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string };

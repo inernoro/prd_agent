@@ -49,6 +49,17 @@ afterEach(async () => {
 });
 
 describe('IsolatedShellExecutor 真实进程', () => {
+  it('操作、清理与部署查询保留槽仍全部预热，不能启用流式按需模式', async () => {
+    for (const config of [
+      { isolatedLane: 'operation' as const, concurrency: 2, reservedCleanup: 1 },
+      { isolatedLane: 'observation' as const, concurrency: 2, reservedDeploymentChecks: 1 },
+    ]) {
+      expect(() => executor({ ...config, onDemandStreams: true })).toThrow('Invalid stream pool');
+      const e = executor(config); await e.start();
+      expect(e.getStats().actors.filter(actor => actor.rss)).toHaveLength(config.concurrency);
+    }
+  });
+
   it('启动诊断保留真实就绪时间并返回独立快照', async () => {
     const e = executor({ concurrency: 1 });
     await e.start();

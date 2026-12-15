@@ -1,9 +1,9 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { operatorOpRegistry } from '../../src/services/operator-console.js';
-import { OperatorApprovalService } from '../../src/services/operator-approval.js';
+import { OperatorApprovalService, OperatorQueueFull } from '../../src/services/operator-approval.js';
 import type { IShellExecutor } from '../../src/types.js';
 import type { StateService } from '../../src/services/state.js';
 
@@ -194,6 +194,92 @@ describe('OperatorApprovalService — session args binding', () => {
       opId: 'shell.run', args: { command: 'b' }, actor: 'ai', callerKey: 'cK_test',
     });
     expect(r4.status).toBe('pending');
+  });
+
+  it('重启后从旧回执恢复未受理和到期记录，明确区分人为拒绝，不推断老版本引擎', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-approval-inbox-'));
+    const storagePath = path.join(dir, 'operator-approvals.json');
+    const init = (target: OperatorApprovalService) => target.init({
+      shell: {} as IShellExecutor, stateService: {} as StateService, repoRoot: dir, storagePath,
+    });
+    try {
+      const old = { opId: 'database.sql', callerKey: 'legacy-agent', args: { sql: 'secret-query' }, requestedAt: new Date().toISOString() };
+      const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+      fs.writeFileSync(storagePath, JSON.stringify({ version: 1, sessions: [], requests: [
+        { ...old, id: 'legacy', status: 'rejected', error: '数据库资源不存在，未执行操作。' },
+        { ...old, id: 'human', status: 'rejected', approvedBy: 'owner', error: 'secret-error' },
+        { ...old, id: 'legacy-human', status: 'rejected', rejectedAt: old.requestedAt, error: 'secret-error' },
+        { ...old, id: 'recently-expired', status: 'pending', requestedAt: hoursAgo(25) },
+        { ...old, id: 'too-old', status: 'pending', requestedAt: hoursAgo(49) },
+        { ...old, id: 'interrupted', status: 'approved' },
+      ] }));
+      init(svc);
+      const blocked = await svc.submitRequest({ opId: 'secret-unknown', actor: 'agent', callerKey: 'private-key' });
+      const restored = new OperatorApprovalService();
+      init(restored);
+      const alerts = restored.listAlerts();
+      const mine = restored.listReceipts('legacy-agent', 20);
+      expect(mine).toHaveLength(6);
+      expect(mine).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'interrupted', status: 'unknown', code: 'execution_unknown', nextAction: 'verify_result', retryable: false }),
+        expect.objectContaining({ id: 'recently-expired', status: 'expired', nextAction: 'request_again', retryable: true }),
+        expect.objectContaining({ id: 'human', status: 'rejected', nextAction: 'stop', retryable: false }),
+        expect.objectContaining({ id: 'legacy-human', status: 'rejected', code: 'rejection_unknown', retryable: false }),
+        expect.objectContaining({ id: 'legacy', status: 'not_accepted', code: 'preflight_failed', retryable: false }),
+      ]));
+      expect(JSON.stringify(mine)).not.toMatch(/secret-|legacy-agent|数据库资源不存在/);
+      expect(restored.listPending()).toEqual([]);
+      expect(alerts).toHaveLength(4);
+      expect(alerts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'legacy', reason: 'preflight_failed' }),
+        expect.objectContaining({ id: 'recently-expired', reason: 'expired' }),
+        expect.objectContaining({ id: 'interrupted', reason: 'execution_failed' }),
+        expect.objectContaining({ id: blocked.id, reason: 'unknown_operation' }),
+      ]));
+      expect(JSON.stringify(alerts)).not.toMatch(/secret-|SQL Server|private-key|数据库资源不存在/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('历史 shell 退出码非零或丢失时不能把已结束当作成功', async () => {
+    const legacy = { opId: 'shell.run', actor: 'agent', callerKey: 'agent', args: { command: 'private-command' } };
+    const failed = await svc.submitRequest(legacy);
+    const unknown = await svc.submitRequest(legacy);
+    Object.assign(failed, { status: 'completed', result: { details: { exitCode: 1, stdout: 'private-output' } } });
+    Object.assign(unknown, { status: 'completed' });
+    const receipts = svc.listReceipts('agent', 20);
+    expect(receipts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: failed.id, status: 'failed', code: 'shell_exit_nonzero', retryable: false }),
+      expect.objectContaining({ id: unknown.id, status: 'unknown', code: 'execution_unknown', retryable: false }),
+    ]));
+    expect(JSON.stringify(receipts)).not.toContain('private-');
+  });
+
+  it('超时计时器尚未触发时也不允许批准已过期的请求', async () => {
+    const pending = await svc.submitRequest({ opId: 'host.stats', actor: 'agent', callerKey: 'agent' });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(pending.requestedAt) + 24 * 3_600_000);
+    try {
+      expect(svc.approve({ requestId: pending.id, scope: 'session', approver: 'owner' })).toBeNull();
+      expect(svc.listSessions()).toEqual([]);
+      expect(svc.listReceipts('agent', 1)[0]).toMatchObject({ id: pending.id, status: 'expired' });
+    } finally { clock.mockRestore(); }
+  });
+
+  it('预检失败不会挤掉待批请求，提醒最多 20 条，满载时不签发无法查询的回执', async () => {
+    const opts = { opId: 'host.stats', actor: 'agent', callerKey: 'burst' };
+    const first = await svc.submitRequest(opts);
+    for (let i = 0; i < 201; i++) await svc.submitRequest({ ...opts, opId: 'missing' });
+    expect(svc.listPending()).toEqual([first]);
+    expect(svc.listAlerts()).toHaveLength(20);
+    for (let i = 1; i < 200; i++) await svc.submitRequest(opts);
+    await expect(svc.submitRequest(opts)).rejects.toThrow(OperatorQueueFull);
+    await expect(svc.submitRequest({ ...opts, opId: 'missing' })).rejects.toThrow(OperatorQueueFull);
+    expect(svc.get(first.id)?.status).toBe('pending');
+    expect(svc.reject({ requestId: first.id, approver: 'owner' })?.status).toBe('rejected');
+    expect(svc.listAlerts()).toEqual([]);
+    const accepted = await svc.submitRequest(opts);
+    expect(svc.get(accepted.id)?.status).toBe('pending');
   });
 
   it('重启后恢复待审批请求与精确参数授权', async () => {

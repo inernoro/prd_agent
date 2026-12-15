@@ -10,10 +10,28 @@ export function canReadApproval(capabilities: ApprovalCapabilities | undefined, 
   return capabilities?.[scope] === true;
 }
 
+export interface OperatorAlert {
+  id: string;
+  opName: string;
+  projectName?: string;
+  requestedAt: string;
+  eventAt: string;
+  reason: 'database_engine_unsupported' | 'preflight_failed' | 'unknown_operation' | 'expired' | 'execution_failed';
+  message: string;
+}
+
+/** Keep request arguments, caller keys and execution output out of the shell and the bell. */
+export interface OperatorInbox {
+  pending: Array<{ id: string; opName: string; requestedAt: string }>;
+  alerts: OperatorAlert[];
+}
+
+export const OPEN_APPROVAL_INBOX = 'cds:approval-inbox:open';
+type ApprovalRead<T> = (signal: AbortSignal) => Promise<T>;
 type RefreshResult<T> = { kind: 'ok'; data: T } | { kind: 'forbidden' };
 
 /** One GET at a time; a 403 stops this component's snapshot/heartbeat/reconnect requests until remounted. */
-export function createApprovalPollingGate<T>(): { run: (read: () => Promise<T>) => Promise<RefreshResult<T>>; runFresh: (read: () => Promise<T>) => Promise<RefreshResult<T>> } {
+export function createApprovalPollingGate<T>(): { run: (read: ApprovalRead<T>) => Promise<RefreshResult<T>>; runFresh: (read: ApprovalRead<T>) => Promise<RefreshResult<T>> } {
   let forbidden = false;
   let inFlight: Promise<RefreshResult<T>> | undefined;
   return {
@@ -25,14 +43,17 @@ export function createApprovalPollingGate<T>(): { run: (read: () => Promise<T>) 
     run(read) {
       if (forbidden) return Promise.resolve({ kind: 'forbidden' });
       if (inFlight) return inFlight;
-      inFlight = Promise.resolve().then(read).then((data): RefreshResult<T> => ({ kind: 'ok', data }))
+      // A stalled GET must not lock out later events, reconnects or user refreshes.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15_000);
+      inFlight = Promise.resolve().then(() => read(controller.signal)).then((data): RefreshResult<T> => ({ kind: 'ok', data }))
         .catch((error: unknown): RefreshResult<T> => {
           if (error instanceof ApiError && error.status === 403) {
             forbidden = true;
             return { kind: 'forbidden' };
           }
           throw error;
-        }).finally(() => { inFlight = undefined; });
+        }).finally(() => { clearTimeout(timer); inFlight = undefined; });
       return inFlight;
     },
   };

@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { generateAuthenticationOptions, verifyAuthenticationResponse, type AuthenticationResponseJSON } from '@simplewebauthn/server';
+import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import type { CdsPasskeyStore } from '../domain/passkey.js';
 import type { AuthService } from './auth-service.js';
 import { ExpiringTokens } from './expiring-tokens.js';
@@ -17,6 +17,7 @@ export function createSystemPasswordApproval(origin: URL, auth: AuthService, sto
 
   return {
     async issue(newPassword: string) {
+      const { generateAuthenticationOptions } = await import('@simplewebauthn/server');
       const options = await generateAuthenticationOptions({
         rpID: origin.hostname,
         userVerification: 'required',
@@ -32,6 +33,7 @@ export function createSystemPasswordApproval(origin: URL, auth: AuthService, sto
       if (!approval || approval.password !== bind(newPassword) || typeof assertion?.id !== 'string' || !ids.has(assertion.id)) return null;
       const key = await store.find(assertion.id);
       if (!key) return null;
+      const { verifyAuthenticationResponse } = await import('@simplewebauthn/server');
       const result = await verifyAuthenticationResponse({
         response: assertion,
         expectedChallenge: approval.challenge,
