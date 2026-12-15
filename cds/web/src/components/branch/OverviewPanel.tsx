@@ -153,9 +153,9 @@ export function presentRuns(present: boolean[]): Array<[number, number]> {
  * 保证任意单调区间绝不过冲、绝不跌破 0 或穿过相邻堆叠层，彻底消除折纸尖角。
  * 返回不含起点 M 的后续 C 指令串（调用方自行拼 M 或 L 起点）。
  */
-function monotoneCubicCommands(xs: number[], ys: number[]): string {
+function monotoneTangents(xs: number[], ys: number[]): number[] {
   const n = xs.length;
-  if (n < 2) return '';
+  if (n < 2) return new Array<number>(n).fill(0);
   const dx: number[] = [];
   const m: number[] = [];
   for (let i = 0; i < n - 1; i += 1) {
@@ -194,9 +194,16 @@ function monotoneCubicCommands(xs: number[], ys: number[]): string {
       }
     }
   }
+  return c1;
+}
+
+function monotoneCubicCommands(xs: number[], ys: number[]): string {
+  const n = xs.length;
+  if (n < 2) return '';
+  const c1 = monotoneTangents(xs, ys);
   const segs: string[] = [];
   for (let i = 0; i < n - 1; i += 1) {
-    const step = dx[i] / 3;
+    const step = (xs[i + 1] - xs[i]) / 3;
     const cx1 = xs[i] + step;
     const cy1 = ys[i] + c1[i] * step;
     const cx2 = xs[i + 1] - step;
@@ -204,6 +211,80 @@ function monotoneCubicCommands(xs: number[], ys: number[]): string {
     segs.push(`C${cx1.toFixed(1)},${cy1.toFixed(1)} ${cx2.toFixed(1)},${cy2.toFixed(1)} ${xs[i + 1].toFixed(1)},${ys[i + 1].toFixed(1)}`);
   }
   return segs.join(' ');
+}
+
+interface StackedBezierSeg {
+  x0: number;
+  cx1: number;
+  cx2: number;
+  x3: number;
+  yt: [number, number, number, number];
+  yb: [number, number, number, number];
+}
+
+/**
+ * 逐层单调三次插值并在 Bernstein 控制点空间累加堆叠。
+ *
+ * 直接对累加后的上沿/下沿各自独立做单调插值时，若上层跌至 0 而下层上升（如 [[10,17,30],[7,0,0]]），
+ * 上下边界切线不同会导致三次曲线交叉、画出倒置伪色带（Codex P2）。
+ * 对每层的非负厚度序列单独求 Fritsch–Carlson 控制点（4 个控制点均 >= 0）后再逐层累加，
+ * 并让回程底边严格复用反转控制点 (P3, P2, P1, P0)，由 Bernstein 基函数非负性可保证
+ * 任意 t in [0,1] 恒有 yTop(t) <= yBottom(t)，厚度为 0 的区间严格退化为零面积重合曲线。
+ */
+function buildStackedRunSegments(
+  values: number[][],
+  s: number,
+  e: number,
+  x: (i: number) => number,
+  y: (v: number) => number,
+  last: number,
+): StackedBezierSeg[][] {
+  const len = e - s + 1;
+  const xs = Array.from({ length: len }, (_, k) => x(s + k));
+  const cumCtrl: Array<[number, number, number, number]> = Array.from(
+    { length: len - 1 },
+    () => [0, 0, 0, 0],
+  );
+  return values.map((row, band) => {
+    const deltas = Array.from({ length: len }, (_, k) => Math.max(0, row[s + k] ?? 0));
+    const slopes = monotoneTangents(xs, deltas);
+    const segs: StackedBezierSeg[] = [];
+    for (let k = 0; k < len - 1; k += 1) {
+      const step = (xs[k + 1] - xs[k]) / 3;
+      const d: [number, number, number, number] = [
+        deltas[k],
+        Math.max(0, deltas[k] + slopes[k] * step),
+        Math.max(0, deltas[k + 1] - slopes[k + 1] * step),
+        deltas[k + 1],
+      ];
+      const prev = cumCtrl[k];
+      const next: [number, number, number, number] = [
+        prev[0] + d[0],
+        prev[1] + d[1],
+        prev[2] + d[2],
+        prev[3] + d[3],
+      ];
+      cumCtrl[k] = next;
+      const yb: [number, number, number, number] = [y(prev[0]), y(prev[1]), y(prev[2]), y(prev[3])];
+      const yt = [0, 1, 2, 3].map((m) => {
+        const rawTop = y(next[m]);
+        const span = Math.max(0, yb[m] - rawTop);
+        if (band === last) return rawTop;
+        return span <= STACK_GAP + 0.6
+          ? Math.min(yb[m], rawTop + span * 0.35)
+          : Math.min(yb[m], rawTop + STACK_GAP);
+      }) as [number, number, number, number];
+      segs.push({
+        x0: xs[k],
+        cx1: xs[k] + step,
+        cx2: xs[k + 1] - step,
+        x3: xs[k + 1],
+        yt,
+        yb,
+      });
+    }
+    return segs;
+  });
 }
 
 export function stackAreas(values: number[][], present: boolean[], max: number, h: number): string[] {
@@ -225,41 +306,47 @@ export function stackAreas(values: number[][], present: boolean[], max: number, 
   const runs = presentRuns(mask);
   const cum = new Array<number>(n).fill(0);
   const last = values.length - 1;
-  return values.map((row, band) => {
-    const subpaths: string[] = [];
-    for (const [s, e] of runs) {
-      // 先按下标把这一段的上下沿算出来（cum 每个下标只累加一次），再决定画在哪些 x 上。
-      const geo: Array<{ yb: number; yt: number }> = [];
-      for (let i = s; i <= e; i += 1) {
+  const subpathsByBand: string[][] = values.map(() => []);
+
+  for (const [s, e] of runs) {
+    if (s === e) {
+      const i = s;
+      const x0 = Math.max(0, x(s) - half);
+      const x1 = Math.min(VB_W, x(s) + half);
+      values.forEach((row, band) => {
         const yBottom = y(cum[i]);
         cum[i] += row[i] ?? 0;
         const rawTop = y(cum[i]);
-        const span = yBottom - rawTop;
-        // 表面色的缝：正常厚度留 STACK_GAP，极薄非零层保留 65% 可见细带而不被一刀削成 0。
+        const span = Math.max(0, yBottom - rawTop);
         const yTop = band === last
           ? rawTop
           : span <= STACK_GAP + 0.6
             ? Math.min(yBottom, rawTop + span * 0.35)
             : Math.min(yBottom, rawTop + STACK_GAP);
-        geo.push({ yb: yBottom, yt: yTop });
-      }
-      if (s === e) {
-        const x0 = Math.max(0, x(s) - half);
-        const x1 = Math.min(VB_W, x(s) + half);
-        const g0 = geo[0];
-        subpaths.push(`M${x0.toFixed(1)},${g0.yt.toFixed(1)} L${x1.toFixed(1)},${g0.yt.toFixed(1)} L${x1.toFixed(1)},${g0.yb.toFixed(1)} L${x0.toFixed(1)},${g0.yb.toFixed(1)} Z`);
-      } else {
-        const xs = Array.from({ length: e - s + 1 }, (_, k) => x(s + k));
-        const topYs = geo.map((g) => g.yt);
-        const revXs = [...xs].reverse();
-        const revBotYs = geo.map((g) => g.yb).reverse();
-        const topCurve = monotoneCubicCommands(xs, topYs);
-        const botCurve = monotoneCubicCommands(revXs, revBotYs);
-        subpaths.push(`M${xs[0].toFixed(1)},${topYs[0].toFixed(1)} ${topCurve} L${revXs[0].toFixed(1)},${revBotYs[0].toFixed(1)} ${botCurve} Z`);
-      }
+        subpathsByBand[band].push(
+          `M${x0.toFixed(1)},${yTop.toFixed(1)} L${x1.toFixed(1)},${yTop.toFixed(1)} L${x1.toFixed(1)},${yBottom.toFixed(1)} L${x0.toFixed(1)},${yBottom.toFixed(1)} Z`,
+        );
+      });
+    } else {
+      const bandSegs = buildStackedRunSegments(values, s, e, x, y, last);
+      bandSegs.forEach((segs, band) => {
+        const first = segs[0];
+        const endSeg = segs[segs.length - 1];
+        const topCmds = segs.map(
+          (g) => `C${g.cx1.toFixed(1)},${g.yt[1].toFixed(1)} ${g.cx2.toFixed(1)},${g.yt[2].toFixed(1)} ${g.x3.toFixed(1)},${g.yt[3].toFixed(1)}`,
+        );
+        const botCmds: string[] = [];
+        for (let k = segs.length - 1; k >= 0; k -= 1) {
+          const g = segs[k];
+          botCmds.push(`C${g.cx2.toFixed(1)},${g.yb[2].toFixed(1)} ${g.cx1.toFixed(1)},${g.yb[1].toFixed(1)} ${g.x0.toFixed(1)},${g.yb[0].toFixed(1)}`);
+        }
+        subpathsByBand[band].push(
+          `M${first.x0.toFixed(1)},${first.yt[0].toFixed(1)} ${topCmds.join(' ')} L${endSeg.x3.toFixed(1)},${endSeg.yb[3].toFixed(1)} ${botCmds.join(' ')} Z`,
+        );
+      });
     }
-    return subpaths.join(' ');
-  });
+  }
+  return subpathsByBand.map((parts) => parts.join(' '));
 }
 
 /** 每层顶边的高亮细色带（纯 fill 几何，不用 stroke，在 preserveAspectRatio="none" 下也不会横向拉伸变形）。 */
@@ -271,42 +358,54 @@ function stackTopRibbons(values: number[][], present: boolean[], max: number, h:
   const half = VB_W / (n - 1) / 2;
   const mask = present.length === n ? present : new Array<boolean>(n).fill(true);
   const runs = presentRuns(mask);
-  const cum = new Array<number>(n).fill(0);
   const last = values.length - 1;
-  return values.map((row, band) => {
-    let hasSignal = false;
-    const subpaths: string[] = [];
-    for (const [s, e] of runs) {
-      const topYs: number[] = [];
-      const lowYs: number[] = [];
-      for (let i = s; i <= e; i += 1) {
-        const yBottom = y(cum[i]);
-        const val = row[i] ?? 0;
-        if (val > max * 0.004) hasSignal = true;
-        cum[i] += val;
-        const rawTop = y(cum[i]);
-        const span = yBottom - rawTop;
+  const subpathsByBand: string[][] = values.map(() => []);
+  const hasSignal = values.map((row) => row.some((v, i) => mask[i] && (v ?? 0) > max * 0.004));
+
+  for (const [s, e] of runs) {
+    if (s === e) {
+      let cum = 0;
+      const x0 = Math.max(0, x(s) - half);
+      const x1 = Math.min(VB_W, x(s) + half);
+      values.forEach((row, band) => {
+        const yBottom = y(cum);
+        cum += Math.max(0, row[s] ?? 0);
+        const rawTop = y(cum);
+        const span = Math.max(0, yBottom - rawTop);
         const yt = band === last
           ? rawTop
           : span <= STACK_GAP + 0.6
             ? Math.min(yBottom, rawTop + span * 0.35)
             : Math.min(yBottom, rawTop + STACK_GAP);
-        topYs.push(yt);
-        lowYs.push(Math.min(yBottom, yt + thickness));
-      }
-      if (s === e) {
-        const x0 = Math.max(0, x(s) - half);
-        const x1 = Math.min(VB_W, x(s) + half);
-        subpaths.push(`M${x0.toFixed(1)},${topYs[0].toFixed(1)} L${x1.toFixed(1)},${topYs[0].toFixed(1)} L${x1.toFixed(1)},${lowYs[0].toFixed(1)} L${x0.toFixed(1)},${lowYs[0].toFixed(1)} Z`);
-      } else {
-        const xs = Array.from({ length: e - s + 1 }, (_, k) => x(s + k));
-        const revXs = [...xs].reverse();
-        const revLow = [...lowYs].reverse();
-        subpaths.push(`M${xs[0].toFixed(1)},${topYs[0].toFixed(1)} ${monotoneCubicCommands(xs, topYs)} L${revXs[0].toFixed(1)},${revLow[0].toFixed(1)} ${monotoneCubicCommands(revXs, revLow)} Z`);
-      }
+        const low = Math.min(yBottom, yt + thickness);
+        subpathsByBand[band].push(
+          `M${x0.toFixed(1)},${yt.toFixed(1)} L${x1.toFixed(1)},${yt.toFixed(1)} L${x1.toFixed(1)},${low.toFixed(1)} L${x0.toFixed(1)},${low.toFixed(1)} Z`,
+        );
+      });
+    } else {
+      const bandSegs = buildStackedRunSegments(values, s, e, x, y, last);
+      bandSegs.forEach((segs, band) => {
+        const first = segs[0];
+        const endSeg = segs[segs.length - 1];
+        const topCmds = segs.map(
+          (g) => `C${g.cx1.toFixed(1)},${g.yt[1].toFixed(1)} ${g.cx2.toFixed(1)},${g.yt[2].toFixed(1)} ${g.x3.toFixed(1)},${g.yt[3].toFixed(1)}`,
+        );
+        const lowCmds: string[] = [];
+        for (let k = segs.length - 1; k >= 0; k -= 1) {
+          const g = segs[k];
+          const l0 = Math.min(g.yb[0], g.yt[0] + thickness);
+          const l1 = Math.min(g.yb[1], g.yt[1] + thickness);
+          const l2 = Math.min(g.yb[2], g.yt[2] + thickness);
+          lowCmds.push(`C${g.cx2.toFixed(1)},${l2.toFixed(1)} ${g.cx1.toFixed(1)},${l1.toFixed(1)} ${g.x0.toFixed(1)},${l0.toFixed(1)}`);
+        }
+        const endLow = Math.min(endSeg.yb[3], endSeg.yt[3] + thickness);
+        subpathsByBand[band].push(
+          `M${first.x0.toFixed(1)},${first.yt[0].toFixed(1)} ${topCmds.join(' ')} L${endSeg.x3.toFixed(1)},${endLow.toFixed(1)} ${lowCmds.join(' ')} Z`,
+        );
+      });
     }
-    return hasSignal ? subpaths.join(' ') : '';
-  });
+  }
+  return subpathsByBand.map((parts, band) => (hasSignal[band] ? parts.join(' ') : ''));
 }
 
 export function areaPath(vals: number[], present: boolean[], max: number, h: number): string {

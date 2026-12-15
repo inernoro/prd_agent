@@ -2077,6 +2077,50 @@ describe('专业遥测升级：平滑时序（默认 1）与服务×时间热力
     expect(sliceRow('api-dense')).toContain('gap-0 sm:gap-px');
   });
 
+  it('stackAreas 在上层归零同时下层爬升时保持上下边界永不交叉（无倒置伪色带）', () => {
+    const paths = stackAreas([[10, 17, 30], [7, 0, 0]], [true, true, true], 100, 100);
+    // 解析第 2 层（[7, 0, 0]）正向顶边与反向底边的三次贝塞尔段落，采样验证 yTop(t) <= yBottom(t) 恒成立
+    const upper = paths[1];
+    const [topPart, botPart] = upper.replace(/ Z$/, '').split(' L');
+    const parseCubics = (part: string): Array<[number, number, number, number]> => {
+      const tokens = part.trim().split(/\s+/);
+      const startY = Number(tokens[0].slice(1).split(',')[1]);
+      const segs: Array<[number, number, number, number]> = [];
+      let prevY = startY;
+      for (let i = 1; i < tokens.length; i += 3) {
+        const c1y = Number(tokens[i].slice(1).split(',')[1]);
+        const c2y = Number(tokens[i + 1].split(',')[1]);
+        const endY = Number(tokens[i + 2].split(',')[1]);
+        segs.push([prevY, c1y, c2y, endY]);
+        prevY = endY;
+      }
+      return segs;
+    };
+    const topSegs = parseCubics(topPart);
+    const botSegsRev = parseCubics(`M${botPart}`);
+    const evalBezier = ([p0, p1, p2, p3]: [number, number, number, number], t: number): number => {
+      const u = 1 - t;
+      return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+    };
+    expect(topSegs).toHaveLength(2);
+    expect(botSegsRev).toHaveLength(2);
+    for (let segIdx = 0; segIdx < 2; segIdx += 1) {
+      const tSeg = topSegs[segIdx];
+      const bSegRev = botSegsRev[1 - segIdx];
+      const bSeg: [number, number, number, number] = [bSegRev[3], bSegRev[2], bSegRev[1], bSegRev[0]];
+      for (let step = 0; step <= 20; step += 1) {
+        const t = step / 20;
+        const yt = evalBezier(tSeg, t);
+        const yb = evalBezier(bSeg, t);
+        expect(yt).toBeLessThanOrEqual(yb + 1e-6);
+        if (segIdx === 1) {
+          // 在 [1, 2] 区间上层两端均为 0，顶边与底边必须严格重合（零伪色带）
+          expect(Math.abs(yb - yt)).toBeLessThanOrEqual(1e-6);
+        }
+      }
+    }
+  });
+
   it('吞吐卡标签带 whitespace-nowrap，窄分栏下「网络」「磁盘」不竖排折成两行', () => {
     const html = renderToStaticMarkup(createElement(OverviewPanel, {
       services: eightServices.slice(0, 2),
