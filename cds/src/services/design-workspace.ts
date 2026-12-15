@@ -677,6 +677,7 @@ export class DesignWorkspaceService {
   private readonly coverJobs = new Set<string>();
   private readonly coverRetryAfter = new Map<string, number>();
   private coverQueue = Promise.resolve();
+  private readonly projectLocks = new Map<string, Promise<void>>();
 
   constructor(private readonly store: ProjectRevisionStore<DesignWorkspaceCommit>, private readonly deps: {
     reviewer?: (projectId: string, actorId: string) => Promise<DesignReviewer | undefined>;
@@ -868,10 +869,42 @@ export class DesignWorkspaceService {
     return state;
   }
 
+  private async withProjectLocks<T>(projectIds: readonly string[], fn: () => Promise<T>): Promise<T> {
+    const ordered = [...new Set(projectIds)].sort();
+    const runAt = async (index: number): Promise<T> => {
+      if (index >= ordered.length) return fn();
+      const pid = ordered[index];
+      const prev = this.projectLocks.get(pid) ?? Promise.resolve();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const chained = prev.then(() => gate);
+      this.projectLocks.set(pid, chained);
+      await prev;
+      try {
+        return await runAt(index + 1);
+      } finally {
+        release();
+        if (this.projectLocks.get(pid) === chained) {
+          this.projectLocks.delete(pid);
+        }
+      }
+    };
+    return runAt(0);
+  }
+
   private async mutate(projectId: string, actor: DesignActor, requestId: string, input: unknown,
     build: (context: Context) => Update | Promise<Update>, authorize = write): Promise<Receipt> {
     requireProjectRead(actor);
     authorize(actor);
+    return this.withProjectLocks([projectId], () =>
+      this.mutateUnlocked(projectId, actor, requestId, input, build),
+    );
+  }
+
+  private async mutateUnlocked(projectId: string, actor: DesignActor, requestId: string, input: unknown,
+    build: (context: Context) => Update | Promise<Update>): Promise<Receipt> {
     const key = designDigest(JSON.stringify([actor.kind, actor.id, requestId]));
     const fingerprint = designDigest(stableJson(input));
     const at = (this.deps.now ?? (() => new Date()))().toISOString();
@@ -3861,72 +3894,89 @@ export class DesignWorkspaceService {
     const key = designDigest(JSON.stringify([actor.kind, actor.id, requestId]));
     const fingerprint = designDigest(stableJson(input));
 
-    const preSource = await this.load(projectId);
-    const former = preSource.requests.get(key);
-    if (former) {
-      if (former.fingerprint !== fingerprint) conflict('同一请求编号已经用于不同的内容');
-      return { projectId, reused: true, result: former.result };
-    }
-    const existing = this.assertFrameworkRemovable(id, preSource);
-    const sourceVersionsSnapshot = stableJson(existing.versions);
+    return this.withProjectLocks([projectId, targetProjectId], async () => {
+      const preSource = await this.load(projectId);
+      const former = preSource.requests.get(key);
+      if (former) {
+        if (former.fingerprint !== fingerprint) conflict('同一请求编号已经用于不同的内容');
+        return { projectId, reused: true, result: former.result };
+      }
+      const existing = this.assertFrameworkRemovable(id, preSource);
+      const sourceVersionsSnapshot = stableJson(existing.versions);
 
-    // 1. 先在目标项目校验无冲突并原样写入全部修订历史（保留共享 sourceCommit、隐式与显式采用态、自定义扩展板）
-    let targetCommitted = false;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const targetState = await this.load(targetProjectId);
-      const migratedVersions = structuredClone(existing.versions).map(rev => {
-        if (!rev.charter?.example) return rev;
-        const targetEx = targetState.designs.get(rev.charter.example.designId);
-        if (targetEx?.versions.some(v => v.version === rev.charter!.example!.version)) return rev;
-        const { example: _drop, ...restCharter } = rev.charter;
-        return { ...rev, charter: restCharter };
-      });
-      const targetExisting = targetState.frameworks.get(id);
-      if (targetExisting) {
-        if (stableJson(targetExisting.versions) !== stableJson(migratedVersions)) {
-          conflict('目标项目已存在同名框架且修订历史不一致，请先核对后再迁移');
+      // 1. 双项目互斥锁保护下，在目标项目校验无冲突（允许中断前缀续传）并原样写入全部修订历史与提取溯源项目
+      let targetCommitted = false;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const targetState = await this.load(targetProjectId);
+        const migratedVersions = structuredClone(existing.versions).map(rev => {
+          let nextRev = rev.from
+            ? { ...rev, from: { ...rev.from, projectId: rev.from.projectId ?? projectId } }
+            : rev;
+          if (nextRev.charter?.example) {
+            const targetEx = targetState.designs.get(nextRev.charter.example.designId);
+            if (!targetEx?.versions.some(v => v.version === nextRev.charter!.example!.version)) {
+              const { example: _drop, ...restCharter } = nextRev.charter;
+              nextRev = { ...nextRev, charter: restCharter };
+            }
+          }
+          return nextRev;
+        });
+        const targetExisting = targetState.frameworks.get(id);
+        if (targetExisting) {
+          const exactMatch = stableJson(targetExisting.versions) === stableJson(migratedVersions);
+          if (exactMatch) {
+            targetCommitted = true;
+            break;
+          }
+          const isPrefixResume =
+            targetExisting.versions.length < migratedVersions.length &&
+            stableJson(targetExisting.versions) ===
+              stableJson(migratedVersions.slice(0, targetExisting.versions.length));
+          if (!isPrefixResume) {
+            conflict('目标项目已存在同名框架且修订历史不一致，请先核对后再迁移');
+          }
         }
-        targetCommitted = true;
-        break;
-      }
-      const targetResult = {
-        type: 'framework.move',
-        frameworkId: id,
-        targetProjectId,
-        version: migratedVersions.at(-1)?.version,
-      };
-      const targetKey = designDigest(JSON.stringify(['move-target', projectId, actor.kind, actor.id, requestId]));
-      if (
-        await this.store.append({
-          projectId: targetProjectId,
-          revision: targetState.revision + 1,
-          framework: { id, projectId: targetProjectId, versions: migratedVersions },
-          request: { key: targetKey, fingerprint, result: targetResult },
-        })
-      ) {
-        targetCommitted = true;
-        break;
-      }
-    }
-    if (!targetCommitted) {
-      return rejectPlanning(503, 'design_conflict', '目标项目正在并发更新，请沿用原请求编号重试');
-    }
-
-    // 2. 目标项目确认完整落盘后，核对源项目快照未发生并发新增版本，再从源项目移除并清理关联治理台账
-    return this.mutate(projectId, actor, requestId, input, ({ state }) => {
-      const srcExisting = this.assertFrameworkRemovable(id, state);
-      if (stableJson(srcExisting.versions) !== sourceVersionsSnapshot) {
-        conflict('迁移期间源项目框架版本已发生变化，为防丢失新版本已中止删除源框架，请核对后重试');
-      }
-      return {
-        result: {
+        const targetResult = {
           type: 'framework.move',
-          frameworkId: srcExisting.id,
+          frameworkId: id,
           targetProjectId,
-          version: srcExisting.versions.at(-1)?.version,
-        },
-        changes: this.removeFrameworkChanges(srcExisting.id, state),
-      };
+          version: migratedVersions.at(-1)?.version,
+        };
+        const targetKey = designDigest(
+          JSON.stringify(['move-target', projectId, actor.kind, actor.id, requestId, migratedVersions.length]),
+        );
+        if (
+          await this.store.append({
+            projectId: targetProjectId,
+            revision: targetState.revision + 1,
+            framework: { id, projectId: targetProjectId, versions: migratedVersions },
+            request: { key: targetKey, fingerprint, result: targetResult },
+          })
+        ) {
+          targetCommitted = true;
+          break;
+        }
+      }
+      if (!targetCommitted) {
+        return rejectPlanning(503, 'design_conflict', '目标项目正在并发更新，请沿用原请求编号重试');
+      }
+
+      // 2. 目标项目确认完整落盘且仍持有双项目锁期间，从源项目移除并清理关联治理台账
+      return this.mutateUnlocked(projectId, actor, requestId, input, ({ state }) => {
+        const srcExisting = this.assertFrameworkRemovable(id, state);
+        if (stableJson(srcExisting.versions) !== sourceVersionsSnapshot) {
+          conflict('迁移期间源项目框架版本已发生变化，为防丢失新版本已中止删除源框架，请核对后重试');
+        }
+        return {
+          result: {
+            type: 'framework.move',
+            frameworkId: srcExisting.id,
+            targetProjectId,
+            version: srcExisting.versions.at(-1)?.version,
+          },
+          changes: this.removeFrameworkChanges(srcExisting.id, state),
+        };
+      });
     });
   }
 

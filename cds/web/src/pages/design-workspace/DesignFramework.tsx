@@ -5514,7 +5514,7 @@ function ProposalsAndHistoryView({
                         {' · '}
                         <Link
                           className="ep-link"
-                          to={`/design?project=${encodeURIComponent(framework.projectId)}&design=${encodeURIComponent(ver.from.designId)}&version=${ver.from.version}`}
+                          to={`/design?project=${encodeURIComponent(ver.from.projectId ?? framework.projectId)}&design=${encodeURIComponent(ver.from.designId)}&version=${ver.from.version}`}
                         >
                           {ver.from.designId} · V{ver.from.version}
                         </Link>
