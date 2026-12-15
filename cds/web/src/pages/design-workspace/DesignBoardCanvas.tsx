@@ -585,55 +585,90 @@ export function DesignBoardCanvas({
     return () => ro.disconnect();
   }, [activeBoard.id, presentMode, initialFrameCode, fitAllFrames, focusSingleFrame]);
 
+  // Keep active drag state & latest gesture inputs in refs so mid-drag state updates
+  // (setPan / onUpdateBoard / setMultiSelectedIds) never reinstall listeners or drop the gesture
+  const dragStateRef = useRef<
+    | { kind: 'pan'; startX: number; startY: number; origX: number; origY: number }
+    | {
+        kind: 'move-nodes';
+        primaryId: string;
+        startX: number;
+        startY: number;
+        frameOrigins: Map<string, { x: number; y: number }>;
+        noteOrigins: Map<string, { x: number; y: number }>;
+      }
+    | {
+        kind: 'resize-frame';
+        frameId: string;
+        startX: number;
+        startY: number;
+        origW: number;
+        origH: number;
+      }
+    | {
+        kind: 'marquee';
+        stageLeft: number;
+        stageTop: number;
+        startX: number;
+        startY: number;
+      }
+    | null
+  >(null);
+  const gestureCtxRef = useRef({
+    toolMode,
+    spaceHeld,
+    pan,
+    zoom,
+    activeBoard,
+    canWrite,
+    embedMode,
+    multiSelectedIds,
+    onUpdateBoard,
+  });
+  gestureCtxRef.current = {
+    toolMode,
+    spaceHeld,
+    pan,
+    zoom,
+    activeBoard,
+    canWrite,
+    embedMode,
+    multiSelectedIds,
+    onUpdateBoard,
+  };
+
   // Mouse pan, frame/note batch drag, freeform resize, marquee multi-select & Mac trackpad two-finger pan vs pinch zoom
   useEffect(() => {
     if (presentMode) return undefined;
     const stage = stageRef.current;
     if (!stage) return undefined;
 
-    let dragState:
-      | { kind: 'pan'; startX: number; startY: number; origX: number; origY: number }
-      | {
-          kind: 'move-nodes';
-          primaryId: string;
-          startX: number;
-          startY: number;
-          frameOrigins: Map<string, { x: number; y: number }>;
-          noteOrigins: Map<string, { x: number; y: number }>;
-        }
-      | {
-          kind: 'resize-frame';
-          frameId: string;
-          startX: number;
-          startY: number;
-          origW: number;
-          origH: number;
-        }
-      | {
-          kind: 'marquee';
-          stageLeft: number;
-          stageTop: number;
-          startX: number;
-          startY: number;
-        }
-      | null = null;
+    const resetDragUi = () => {
+      if (!dragStateRef.current) return;
+      dragStateRef.current = null;
+      setPanning(false);
+      setDraggingFrame(false);
+      setSnapY(null);
+      setMarquee(null);
+    };
 
     const onDown = (event: MouseEvent) => {
       if (window.innerWidth < 768) return;
       const target = event.target as HTMLElement | null;
       if (!target || target.closest('.db-float-bar, .db-minimap-dock')) return;
-      const handActive = toolMode === 'hand' || spaceHeld || event.button === 1;
+      const ctx = gestureCtxRef.current;
+      const handActive = ctx.toolMode === 'hand' || ctx.spaceHeld || event.button === 1;
 
       const resizer = target.closest<HTMLElement>('[data-frame-resize]');
-      if (resizer && canWrite && !embedMode && !handActive && event.button === 0) {
+      if (resizer && ctx.canWrite && !ctx.embedMode && !handActive && event.button === 0) {
         event.preventDefault();
         event.stopPropagation();
         const frameId = resizer.dataset.frameResize!;
-        const frame = activeBoard.frames.find(f => f.id === frameId);
+        const frame = ctx.activeBoard.frames.find(f => f.id === frameId);
         if (!frame) return;
         setSelectedFrameId(frameId);
         setDraggingFrame(true);
-        dragState = {
+        dragStateRef.current = {
           kind: 'resize-frame',
           frameId,
           startX: event.clientX,
@@ -648,10 +683,10 @@ export function DesignBoardCanvas({
       const noteHandle = target.closest<HTMLElement>('[data-note-drag]');
       if (
         (frameHandle || noteHandle) &&
-        canWrite &&
-        !embedMode &&
+        ctx.canWrite &&
+        !ctx.embedMode &&
         !handActive &&
-        toolMode !== 'connect' &&
+        ctx.toolMode !== 'connect' &&
         event.button === 0 &&
         !target.closest('button')
       ) {
@@ -659,21 +694,21 @@ export function DesignBoardCanvas({
         const primaryId = frameHandle ? frameHandle.dataset.frameDrag! : noteHandle!.dataset.noteDrag!;
         if (frameHandle) setSelectedFrameId(primaryId);
         const batchSet =
-          multiSelectedIds.includes(primaryId) && multiSelectedIds.length > 1
-            ? new Set(multiSelectedIds)
+          ctx.multiSelectedIds.includes(primaryId) && ctx.multiSelectedIds.length > 1
+            ? new Set(ctx.multiSelectedIds)
             : new Set([primaryId]);
         const frameOrigins = new Map<string, { x: number; y: number }>();
         const noteOrigins = new Map<string, { x: number; y: number }>();
-        for (const f of activeBoard.frames) {
+        for (const f of ctx.activeBoard.frames) {
           if (batchSet.has(f.id)) frameOrigins.set(f.id, { x: f.x, y: f.y });
         }
-        for (const n of activeBoard.notes ?? []) {
+        for (const n of ctx.activeBoard.notes ?? []) {
           if (batchSet.has(n.id) || (n.linkedFrameId && frameOrigins.has(n.linkedFrameId))) {
             noteOrigins.set(n.id, { x: n.x, y: n.y });
           }
         }
         setDraggingFrame(true);
-        dragState = {
+        dragStateRef.current = {
           kind: 'move-nodes',
           primaryId,
           startX: event.clientX,
@@ -687,19 +722,19 @@ export function DesignBoardCanvas({
       if (handActive) {
         event.preventDefault();
         setPanning(true);
-        dragState = {
+        dragStateRef.current = {
           kind: 'pan',
           startX: event.clientX,
           startY: event.clientY,
-          origX: pan.x,
-          origY: pan.y,
+          origX: ctx.pan.x,
+          origY: ctx.pan.y,
         };
         return;
       }
 
       // Drag on empty dot-grid background in select mode -> Marquee multi-selection!
       if (
-        toolMode === 'select' &&
+        ctx.toolMode === 'select' &&
         event.button === 0 &&
         !target.closest('.db-frame-node, .db-note-card, .db-edge-pill')
       ) {
@@ -709,7 +744,7 @@ export function DesignBoardCanvas({
         const sy = event.clientY - rect.top;
         setMultiSelectedIds([]);
         setMarquee({ x: sx, y: sy, w: 0, h: 0 });
-        dragState = {
+        dragStateRef.current = {
           kind: 'marquee',
           stageLeft: rect.left,
           stageTop: rect.top,
@@ -720,36 +755,40 @@ export function DesignBoardCanvas({
     };
 
     const onMove = (event: MouseEvent) => {
+      const dragState = dragStateRef.current;
       if (!dragState) return;
+      const ctx = gestureCtxRef.current;
       if (dragState.kind === 'pan') {
-        setPan({
+        const nextPan = {
           x: Math.round(dragState.origX + (event.clientX - dragState.startX)),
           y: Math.round(dragState.origY + (event.clientY - dragState.startY)),
-        });
+        };
+        ctx.pan = nextPan;
+        setPan(nextPan);
       } else if (dragState.kind === 'resize-frame') {
         const resizingId = dragState.frameId;
-        const dw = (event.clientX - dragState.startX) / zoom;
-        const dh = (event.clientY - dragState.startY) / zoom;
+        const dw = (event.clientX - dragState.startX) / ctx.zoom;
+        const dh = (event.clientY - dragState.startY) / ctx.zoom;
         const nextW = Math.min(1600, Math.max(280, Math.round(dragState.origW + dw)));
         const nextH = Math.min(1600, Math.max(280, Math.round(dragState.origH + dh)));
-        const nextFrames = activeBoard.frames.map(f =>
+        const nextFrames = ctx.activeBoard.frames.map(f =>
           f.id === resizingId ? { ...f, width: nextW, height: nextH } : f,
         );
-        onUpdateBoard({
-          ...activeBoard,
+        ctx.onUpdateBoard({
+          ...ctx.activeBoard,
           deviceHint: summarizeBoardDeviceHint(nextFrames),
           frames: nextFrames,
         });
       } else if (dragState.kind === 'move-nodes') {
         const movingOrigins = dragState.frameOrigins;
         const movingNoteOrigins = dragState.noteOrigins;
-        let dx = Math.round((event.clientX - dragState.startX) / zoom);
-        let dy = Math.round((event.clientY - dragState.startY) / zoom);
+        let dx = Math.round((event.clientX - dragState.startX) / ctx.zoom);
+        let dy = Math.round((event.clientY - dragState.startY) / ctx.zoom);
         let aligned: number | null = null;
         const primaryOrig = movingOrigins.get(dragState.primaryId);
         if (primaryOrig && movingOrigins.size === 1) {
           const candidateY = primaryOrig.y + dy;
-          for (const sibling of activeBoard.frames) {
+          for (const sibling of ctx.activeBoard.frames) {
             if (sibling.id !== dragState.primaryId && Math.abs(sibling.y - candidateY) < 10) {
               dy = sibling.y - primaryOrig.y;
               aligned = sibling.y;
@@ -758,16 +797,16 @@ export function DesignBoardCanvas({
           }
         }
         setSnapY(aligned);
-        const nextFrames = activeBoard.frames.map(f => {
+        const nextFrames = ctx.activeBoard.frames.map(f => {
           const orig = movingOrigins.get(f.id);
           return orig ? { ...f, x: orig.x + dx, y: orig.y + dy } : f;
         });
-        const nextNotes = activeBoard.notes?.map(n => {
+        const nextNotes = ctx.activeBoard.notes?.map(n => {
           const orig = movingNoteOrigins.get(n.id);
           return orig ? { ...n, x: orig.x + dx, y: orig.y + dy } : n;
         });
-        onUpdateBoard({
-          ...activeBoard,
+        ctx.onUpdateBoard({
+          ...ctx.activeBoard,
           frames: nextFrames,
           ...(nextNotes ? { notes: nextNotes } : {}),
         });
@@ -781,17 +820,17 @@ export function DesignBoardCanvas({
         setMarquee({ x, y, w, h });
 
         if (w > 6 || h > 6) {
-          const wx0 = (x - pan.x) / zoom;
-          const wy0 = (y - pan.y) / zoom;
-          const wx1 = (x + w - pan.x) / zoom;
-          const wy1 = (y + h - pan.y) / zoom;
+          const wx0 = (x - ctx.pan.x) / ctx.zoom;
+          const wy0 = (y - ctx.pan.y) / ctx.zoom;
+          const wx1 = (x + w - ctx.pan.x) / ctx.zoom;
+          const wy1 = (y + h - ctx.pan.y) / ctx.zoom;
           const hits: string[] = [];
-          for (const f of activeBoard.frames) {
+          for (const f of ctx.activeBoard.frames) {
             if (f.x + f.width >= wx0 && f.x <= wx1 && f.y + f.height + 70 >= wy0 && f.y <= wy1) {
               hits.push(f.id);
             }
           }
-          for (const n of activeBoard.notes ?? []) {
+          for (const n of ctx.activeBoard.notes ?? []) {
             if (n.x + n.width >= wx0 && n.x <= wx1 && n.y + n.height >= wy0 && n.y <= wy1) {
               hits.push(n.id);
             }
@@ -802,12 +841,7 @@ export function DesignBoardCanvas({
     };
 
     const onUp = () => {
-      if (!dragState) return;
-      dragState = null;
-      setPanning(false);
-      setDraggingFrame(false);
-      setSnapY(null);
-      setMarquee(null);
+      resetDragUi();
     };
 
     // International Figma / Excalidraw Desktop Trackpad & Wheel Standard:
@@ -816,6 +850,7 @@ export function DesignBoardCanvas({
     const onWheel = (event: WheelEvent) => {
       if (window.innerWidth < 768) return;
       event.preventDefault();
+      const ctx = gestureCtxRef.current;
       const isPinchOrCtrl = event.ctrlKey || event.metaKey;
       const isDiscreteMouseWheel =
         !event.shiftKey && Math.abs(event.deltaX) === 0 && Math.abs(event.deltaY) >= 50;
@@ -825,43 +860,40 @@ export function DesignBoardCanvas({
         const sx = event.clientX - rect.left;
         const sy = event.clientY - rect.top;
         const factor = event.deltaY < 0 ? 1.08 : 0.92;
-        const nextZoom = Number(Math.min(1.5, Math.max(0.38, zoom * factor)).toFixed(3));
-        const wx = (sx - pan.x) / zoom;
-        const wy = (sy - pan.y) / zoom;
+        const nextZoom = Number(Math.min(1.5, Math.max(0.38, ctx.zoom * factor)).toFixed(3));
+        const wx = (sx - ctx.pan.x) / ctx.zoom;
+        const wy = (sy - ctx.pan.y) / ctx.zoom;
+        const nextPan = { x: Math.round(sx - wx * nextZoom), y: Math.round(sy - wy * nextZoom) };
+        ctx.zoom = nextZoom;
+        ctx.pan = nextPan;
         setZoom(nextZoom);
-        setPan({ x: Math.round(sx - wx * nextZoom), y: Math.round(sy - wy * nextZoom) });
+        setPan(nextPan);
       } else {
         const dx = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
         const dy = event.shiftKey && event.deltaX === 0 ? 0 : event.deltaY;
-        setPan(prev => ({
-          x: Math.round(prev.x - dx),
-          y: Math.round(prev.y - dy),
-        }));
+        const nextPan = {
+          x: Math.round(ctx.pan.x - dx),
+          y: Math.round(ctx.pan.y - dy),
+        };
+        ctx.pan = nextPan;
+        setPan(nextPan);
       }
     };
 
     stage.addEventListener('mousedown', onDown);
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
     stage.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       stage.removeEventListener('mousedown', onDown);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
       stage.removeEventListener('wheel', onWheel);
+      resetDragUi();
     };
-  }, [
-    presentMode,
-    toolMode,
-    spaceHeld,
-    pan,
-    zoom,
-    activeBoard,
-    canWrite,
-    embedMode,
-    multiSelectedIds,
-    onUpdateBoard,
-  ]);
+  }, [presentMode, activeBoard.id]);
 
   // International FigJam / Claude Design Keyboard Shortcuts
   useEffect(() => {
@@ -1010,6 +1042,10 @@ export function DesignBoardCanvas({
       if (!parsedBundle.frames.length) {
         return { nextBoard: currentBoard, added: 0 };
       }
+      const isSameBoardReimport = Boolean(
+        parsedBundle.sourceBoardId &&
+          parsedBundle.sourceBoardId.trim().toUpperCase() === currentBoard.id.toUpperCase(),
+      );
       const usedNodeIds = new Set<string>([
         ...currentBoard.frames.map(f => f.id),
         ...(currentBoard.notes ?? []).map(n => n.id),
@@ -1030,6 +1066,102 @@ export function DesignBoardCanvas({
         if (rawId) idMap.set(rawId, candidate);
         return candidate;
       };
+
+      if (isSameBoardReimport) {
+        const nextFrames = currentBoard.frames.map(f => ({ ...f }));
+        const nextNotes = (currentBoard.notes ?? []).map(n => ({ ...n }));
+        const nextEdges = (currentBoard.edges ?? []).map(e => ({ ...e }));
+        let touched = 0;
+        let firstTouchedId: string | undefined;
+
+        for (const frame of parsedBundle.frames) {
+          let hitIdx = frame.id ? nextFrames.findIndex(f => f.id === frame.id) : -1;
+          if (hitIdx < 0 && frame.code) {
+            hitIdx = nextFrames.findIndex(f => f.code.toLowerCase() === frame.code.toLowerCase());
+          }
+          if (hitIdx >= 0) {
+            const prev = nextFrames[hitIdx];
+            if (frame.id) idMap.set(frame.id, prev.id);
+            nextFrames[hitIdx] = {
+              ...prev,
+              ...frame,
+              id: prev.id,
+              code: prev.code,
+            };
+            if (!firstTouchedId) firstTouchedId = prev.id;
+            touched += 1;
+          } else {
+            const nextId = allocId(frame.id, 'frame');
+            let nextCode = frame.code;
+            if (usedCodes.has(nextCode.toLowerCase())) {
+              let seq = 2;
+              while (usedCodes.has(`${frame.code}-${seq}`.toLowerCase())) seq += 1;
+              nextCode = `${frame.code}-${seq}`;
+            }
+            usedCodes.add(nextCode.toLowerCase());
+            nextFrames.push({ ...frame, id: nextId, code: nextCode });
+            if (!firstTouchedId) firstTouchedId = nextId;
+            touched += 1;
+          }
+        }
+        for (const note of parsedBundle.notes ?? []) {
+          const mappedFrameId = note.linkedFrameId ? idMap.get(note.linkedFrameId) ?? note.linkedFrameId : undefined;
+          let noteIdx = note.id ? nextNotes.findIndex(n => n.id === note.id) : -1;
+          if (noteIdx < 0 && mappedFrameId && (!note.id || note.id === `note-${note.linkedFrameId}`)) {
+            noteIdx = nextNotes.findIndex(n => n.linkedFrameId === mappedFrameId);
+          }
+          if (noteIdx >= 0) {
+            const prevNote = nextNotes[noteIdx];
+            if (note.id) idMap.set(note.id, prevNote.id);
+            nextNotes[noteIdx] = {
+              ...prevNote,
+              ...note,
+              id: prevNote.id,
+              ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+            };
+          } else {
+            const nextNoteId = allocId(note.id, 'note');
+            nextNotes.push({
+              ...note,
+              id: nextNoteId,
+              ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+            });
+          }
+        }
+        for (const [idx, edge] of (parsedBundle.edges ?? []).entries()) {
+          const fromNode = idMap.get(edge.fromNode) ?? edge.fromNode;
+          const toNode = idMap.get(edge.toNode) ?? edge.toNode;
+          const edgeIdx = nextEdges.findIndex(
+            e => (edge.id && e.id === edge.id) || (e.fromNode === fromNode && e.toNode === toNode),
+          );
+          if (edgeIdx >= 0) {
+            nextEdges[edgeIdx] = { ...nextEdges[edgeIdx], ...edge, id: nextEdges[edgeIdx].id, fromNode, toNode };
+          } else {
+            let nextEdgeId = edge.id || `edge-${stamp}-${idx + 1}`;
+            let seq = 2;
+            while (usedEdgeIds.has(nextEdgeId)) {
+              nextEdgeId = `${edge.id || 'edge'}-${stamp}-${seq}`;
+              seq += 1;
+            }
+            usedEdgeIds.add(nextEdgeId);
+            nextEdges.push({ ...edge, id: nextEdgeId, fromNode, toNode });
+          }
+        }
+        return {
+          nextBoard: {
+            ...currentBoard,
+            ...(parsedBundle.winnerFrameId &&
+            nextFrames.some(f => f.id === (idMap.get(parsedBundle.winnerFrameId!) ?? parsedBundle.winnerFrameId))
+              ? { winnerFrameId: idMap.get(parsedBundle.winnerFrameId) ?? parsedBundle.winnerFrameId }
+              : {}),
+            frames: nextFrames,
+            ...(nextNotes.length ? { notes: nextNotes } : {}),
+            ...(nextEdges.length ? { edges: nextEdges } : {}),
+          },
+          added: touched,
+          firstFrameId: firstTouchedId,
+        };
+      }
 
       let maxX = Math.max(...currentBoard.frames.map(f => f.x + f.width), 12);
       const baseY = currentBoard.frames[0]?.y ?? 28;

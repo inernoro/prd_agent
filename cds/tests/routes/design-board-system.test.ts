@@ -1369,5 +1369,131 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(upsertedGeneric.board.notes?.[1].linkedFrameId).toBe(upsertedGeneric.board.frames[1].id);
     expect(upsertedGeneric.board.edges?.[0].fromNode).toBe(upsertedGeneric.board.notes?.[1].id);
     expect(upsertedGeneric.board.edges?.[0].toNode).toBe(upsertedGeneric.board.frames[1].id);
+
+    // 10. Round-6 regressions: concurrent cds_board_put_note MCP calls retry via expectedRevision without lost updates, and same-board .dc.html/.zip round-trip re-import updates frames & notes in place (even at 40-frame capacity)
+    const mcpRaceBoard = await boardService.create(projectId, writerActor, {
+      title: 'MCP 并发便签写入校验',
+      frames: [
+        { id: 'mcp-f1', code: '1a', title: '甲', html: '<main>MCP_A</main>' },
+        { id: 'mcp-f2', code: '1b', title: '乙', html: '<main>MCP_B</main>' },
+      ],
+    });
+    const [mcpNoteResA, mcpNoteResB, mcpNoteResC] = await Promise.all([
+      fetch(`${api}/boards-mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'race-a',
+          method: 'tools/call',
+          params: {
+            name: 'cds_board_put_note',
+            arguments: {
+              boardId: mcpRaceBoard.board.id,
+              note: { title: '甲说明', definition: '并发写入甲', linkedFrameId: '1a' },
+              edge: { fromFrameCode: '1a', toFrameCode: '1b', label: '并发演进' },
+            },
+          },
+        }),
+      }),
+      fetch(`${api}/boards-mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'race-b',
+          method: 'tools/call',
+          params: {
+            name: 'cds_board_put_note',
+            arguments: {
+              boardId: mcpRaceBoard.board.id,
+              note: { title: '乙说明', definition: '并发写入乙', linkedFrameId: '1b' },
+            },
+          },
+        }),
+      }),
+      fetch(`${api}/boards-mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'race-c',
+          method: 'tools/call',
+          params: {
+            name: 'cds_board_put_note',
+            arguments: {
+              boardId: mcpRaceBoard.board.id,
+              note: { title: '独立总览便签', definition: '无关联独立便签' },
+            },
+          },
+        }),
+      }),
+    ]);
+    for (const res of [mcpNoteResA, mcpNoteResB, mcpNoteResC]) {
+      expect(res.status).toBe(200);
+      const rpcJson = (await res.json()) as { result?: { isError?: boolean } };
+      expect(rpcJson.result?.isError).toBe(false);
+    }
+    const afterMcpRace = await boardService.get(projectId, writerActor, mcpRaceBoard.board.id);
+    expect(afterMcpRace.notes).toHaveLength(3);
+    expect(afterMcpRace.notes?.map(n => n.title).sort()).toEqual(['乙说明', '独立总览便签', '甲说明']);
+    expect(afterMcpRace.edges).toHaveLength(1);
+    expect(afterMcpRace.edges?.[0].label).toBe('并发演进');
+
+    // Same-board round-trip re-import via .dc.html and .zip updates matching frames/notes in place without duplicating (even at 40-frame cap)
+    const full40Created = await expiryService.create(projectId, writerActor, {
+      title: '四十帧满载往返同步画板',
+      frames: Array.from({ length: 40 }, (_, idx) => ({
+        id: `rt-f-${idx + 1}`,
+        code: `f${idx + 1}`,
+        title: `画面 ${idx + 1}`,
+        html: `<main>ORIG_RT_${idx + 1}</main>`,
+      })),
+      notes: [
+        {
+          id: 'rt-note-1',
+          title: '首帧便签',
+          definition: '初始定义',
+          linkedFrameId: 'rt-f-1',
+          x: 32,
+          y: 20,
+          width: 360,
+          height: 140,
+        },
+      ],
+    });
+    const editedForDc: DesignBoardEntry = {
+      ...full40Created.board,
+      frames: full40Created.board.frames.map((f, idx) =>
+        idx === 0 ? { ...f, title: '画面 1 已离线修订', html: '<main>UPDATED_VIA_DCHTML_1</main>' } : f,
+      ),
+      notes: [{ ...full40Created.board.notes![0], definition: '离线便携文件修订后的定义' }],
+    };
+    const sameBoardDcHtml = toPortableDcHtml(editedForDc);
+    expect(parsePortableDcHtml(sameBoardDcHtml).sourceBoardId).toBe(full40Created.board.id);
+    const reimportedDc = await expiryService.upsertFrame(projectId, writerActor, full40Created.board.id, {
+      dcHtml: sameBoardDcHtml,
+    });
+    expect(reimportedDc.board.frames).toHaveLength(40);
+    expect(reimportedDc.board.frames[0].title).toBe('画面 1 已离线修订');
+    expect(reimportedDc.board.frames[0].html).toContain('UPDATED_VIA_DCHTML_1');
+    expect(reimportedDc.board.notes).toHaveLength(1);
+    expect(reimportedDc.board.notes?.[0].definition).toBe('离线便携文件修订后的定义');
+
+    const editedForZip: DesignBoardEntry = {
+      ...reimportedDc.board,
+      frames: reimportedDc.board.frames.map((f, idx) =>
+        idx === 39 ? { ...f, title: '画面 40 ZIP 同步', html: '<main>UPDATED_VIA_ZIP_40</main>' } : f,
+      ),
+    };
+    const sameBoardZipBytes = buildBoardZipBytes(editedForZip);
+    expect((await parseBoardZipBytes(sameBoardZipBytes)).sourceBoardId).toBe(full40Created.board.id);
+    const reimportedZip = await expiryService.upsertFrame(projectId, writerActor, full40Created.board.id, {
+      zipBase64: Buffer.from(sameBoardZipBytes).toString('base64'),
+    });
+    expect(reimportedZip.board.frames).toHaveLength(40);
+    expect(reimportedZip.board.frames[39].title).toBe('画面 40 ZIP 同步');
+    expect(reimportedZip.board.frames[39].html).toContain('UPDATED_VIA_ZIP_40');
+    expect(reimportedZip.board.notes).toHaveLength(1);
   }, 30_000);
 });

@@ -1242,6 +1242,7 @@ ${framesHtml}
 }
 
 export interface ParsedPortableBoard {
+  sourceBoardId?: string;
   title?: string;
   isDcHtml: boolean;
   frames: DesignBoardFrame[];
@@ -1264,6 +1265,8 @@ export function parsePortableDcHtml(
   const html = String(rawHtml ?? '').trim();
   if (!html) return { isDcHtml: false, frames: [] };
 
+  const boardIdMeta = /<meta\s+name="cds-board-id"\s+content="([^"]*)"/i.exec(html);
+  let sourceBoardId = boardIdMeta ? unescapeHtmlAttr(boardIdMeta[1]).trim() || undefined : undefined;
   const boardTitleMeta = /<meta\s+name="cds-board-title"\s+content="([^"]*)"/i.exec(html);
   const docTitleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
   const docTitle = boardTitleMeta
@@ -1339,6 +1342,13 @@ export function parsePortableDcHtml(
     if (manifestMatch) {
       try {
         const parsedCanvas = JSON.parse(manifestMatch[1]) as Partial<JsonCanvasDocument>;
+        if (!sourceBoardId && Array.isArray(parsedCanvas.nodes)) {
+          const fileNodeBoardId = parsedCanvas.nodes.find(
+            (n): n is JsonCanvasFileNode =>
+              Boolean(n && n.type === 'file' && typeof (n as JsonCanvasFileNode).x_cds?.boardId === 'string'),
+          )?.x_cds?.boardId?.trim();
+          if (fileNodeBoardId) sourceBoardId = fileNodeBoardId;
+        }
         const temp = applyJsonCanvasDocument(
           {
             id: 'BRD-IMPORT',
@@ -1361,6 +1371,7 @@ export function parsePortableDcHtml(
       }
     }
     return {
+      ...(sourceBoardId ? { sourceBoardId } : {}),
       title: docTitle,
       isDcHtml: true,
       frames: parsedFrames,
@@ -1795,10 +1806,14 @@ export async function parseBoardZipBytes(
   }
 
   let readmeTitle: string | undefined;
+  let readmeBoardId: string | undefined;
   for (const [name, body] of textEntries) {
     if (/(?:^|\/)readme\.md$/i.test(name)) {
-      const h1 = /^#\s+(?:BRD-[A-Z0-9-]+\s*·\s*)?(.+)$/m.exec(body);
-      if (h1) readmeTitle = h1[1].trim();
+      const h1 = /^#\s+(?:(BRD-[A-Z0-9-]+)\s*·\s*)?(.+)$/m.exec(body);
+      if (h1) {
+        if (h1[1]) readmeBoardId = h1[1].trim();
+        readmeTitle = h1[2].trim();
+      }
       break;
     }
   }
@@ -1815,6 +1830,9 @@ export async function parseBoardZipBytes(
 
   if (canvasDoc && Array.isArray(canvasDoc.nodes)) {
     const fileNodes = canvasDoc.nodes.filter((n): n is JsonCanvasFileNode => n?.type === 'file');
+    const canvasBoardId =
+      fileNodes.find(n => typeof n.x_cds?.boardId === 'string' && n.x_cds.boardId.trim())?.x_cds?.boardId?.trim() ??
+      readmeBoardId;
     const seedFrames: DesignBoardFrame[] = fileNodes.map((n, i) => {
       const cleanBase = (n.file || `frame-${i + 1}.html`).replace(/^frames\//, '');
       const matchedHtml =
@@ -1849,6 +1867,7 @@ export async function parseBoardZipBytes(
       canvasDoc,
     );
     return {
+      ...(canvasBoardId ? { sourceBoardId: canvasBoardId } : {}),
       title: readmeTitle || fallbackTitle,
       isDcHtml: true,
       frames: applied.frames,
@@ -1859,12 +1878,17 @@ export async function parseBoardZipBytes(
   }
 
   const standaloneFrames: DesignBoardFrame[] = [];
+  const detectedBoardIds = new Set<string>();
+  if (readmeBoardId) detectedBoardIds.add(readmeBoardId);
   for (const [name, body] of textEntries) {
     if (!/\.html?$/i.test(name)) continue;
     const parsed = parsePortableDcHtml(body, name, startIndex + standaloneFrames.length);
+    if (parsed.sourceBoardId) detectedBoardIds.add(parsed.sourceBoardId);
     standaloneFrames.push(...parsed.frames);
   }
+  const soleBoardId = detectedBoardIds.size === 1 ? [...detectedBoardIds][0] : undefined;
   return {
+    ...(soleBoardId ? { sourceBoardId: soleBoardId } : {}),
     title: readmeTitle || fallbackTitle,
     isDcHtml: standaloneFrames.length > 1,
     frames: standaloneFrames,

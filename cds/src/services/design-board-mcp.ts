@@ -1,7 +1,7 @@
 import { buildW3cDesignTokensJson, resolveBoardFrameSrcDoc } from '../shared/design-board.js';
 import type { DesignBoardService } from './design-board.js';
 import type { DesignActor } from './design-workspace.js';
-import { PlanningError } from './engineering-planning-input.js';
+import { PlanningError, rejectPlanning } from './engineering-planning-input.js';
 
 export interface JsonRpcRequest {
   jsonrpc?: string;
@@ -351,83 +351,114 @@ async function executeBoardMcpTool(
   }
 
   if (toolName === 'cds_board_put_note') {
-    const current = await boardService.get(projectId, actor, args.boardId);
-    const nextNotes = [...(current.notes ?? [])];
-    const nextEdges = [...(current.edges ?? [])];
+    const MAX_NOTE_CAS_ATTEMPTS = 8;
+    for (let attempt = 0; attempt < MAX_NOTE_CAS_ATTEMPTS; attempt += 1) {
+      const current = await boardService.get(projectId, actor, args.boardId);
+      const nextNotes = [...(current.notes ?? [])];
+      const nextEdges = [...(current.edges ?? [])];
 
-    if (args.note && typeof args.note === 'object') {
-      const n = args.note as Record<string, unknown>;
-      const linkedSel = typeof n.linkedFrameId === 'string' ? n.linkedFrameId.trim().toLowerCase() : '';
-      const linkedFrame = linkedSel
-        ? current.frames.find(f => f.id.toLowerCase() === linkedSel || f.code.toLowerCase() === linkedSel)
-        : undefined;
-      const noteId =
-        typeof n.id === 'string' && n.id.trim()
-          ? n.id.trim()
-          : linkedFrame
-            ? `note-${linkedFrame.id}`
-            : `note-${nextNotes.length + 1}`;
-      const existingIdx = nextNotes.findIndex(item => item.id === noteId);
-      const height = Number.isFinite(Number(n.height)) ? Math.round(Number(n.height)) : 156;
-      const mergedNote = {
-        ...(existingIdx >= 0 ? nextNotes[existingIdx] : {}),
-        ...n,
-        id: noteId,
-        title: typeof n.title === 'string' ? n.title : '方案说明便签',
-        x: Number.isFinite(Number(n.x))
-          ? Math.round(Number(n.x))
-          : linkedFrame
-            ? linkedFrame.x
-            : 40 + nextNotes.length * 400,
-        y: Number.isFinite(Number(n.y))
-          ? Math.round(Number(n.y))
-          : linkedFrame
-            ? linkedFrame.y - height - 16
-            : -160,
-        width: Number.isFinite(Number(n.width))
-          ? Math.round(Number(n.width))
-          : linkedFrame
-            ? linkedFrame.width
-            : 375,
-        height,
-        ...(linkedFrame ? { linkedFrameId: linkedFrame.id } : {}),
-      };
-      if (existingIdx >= 0) nextNotes[existingIdx] = mergedNote as (typeof nextNotes)[number];
-      else nextNotes.push(mergedNote as (typeof nextNotes)[number]);
-    }
+      if (args.note && typeof args.note === 'object') {
+        const n = args.note as Record<string, unknown>;
+        const linkedSel = typeof n.linkedFrameId === 'string' ? n.linkedFrameId.trim().toLowerCase() : '';
+        const linkedFrame = linkedSel
+          ? current.frames.find(f => f.id.toLowerCase() === linkedSel || f.code.toLowerCase() === linkedSel)
+          : undefined;
+        const explicitId = typeof n.id === 'string' && n.id.trim() ? n.id.trim() : '';
+        let noteId = explicitId;
+        if (!noteId) {
+          if (linkedFrame) {
+            noteId = `note-${linkedFrame.id}`;
+          } else {
+            let seq = nextNotes.length + 1;
+            while (nextNotes.some(item => item.id === `note-${seq}`)) {
+              seq += 1;
+            }
+            noteId = `note-${seq}`;
+          }
+        }
+        const existingIdx = nextNotes.findIndex(item => item.id === noteId);
+        const height = Number.isFinite(Number(n.height)) ? Math.round(Number(n.height)) : 156;
+        const mergedNote = {
+          ...(existingIdx >= 0 ? nextNotes[existingIdx] : {}),
+          ...n,
+          id: noteId,
+          title: typeof n.title === 'string' ? n.title : '方案说明便签',
+          x: Number.isFinite(Number(n.x))
+            ? Math.round(Number(n.x))
+            : linkedFrame
+              ? linkedFrame.x
+              : 40 + nextNotes.length * 400,
+          y: Number.isFinite(Number(n.y))
+            ? Math.round(Number(n.y))
+            : linkedFrame
+              ? linkedFrame.y - height - 16
+              : -160,
+          width: Number.isFinite(Number(n.width))
+            ? Math.round(Number(n.width))
+            : linkedFrame
+              ? linkedFrame.width
+              : 375,
+          height,
+          ...(linkedFrame ? { linkedFrameId: linkedFrame.id } : {}),
+        };
+        if (existingIdx >= 0) nextNotes[existingIdx] = mergedNote as (typeof nextNotes)[number];
+        else nextNotes.push(mergedNote as (typeof nextNotes)[number]);
+      }
 
-    if (args.edge && typeof args.edge === 'object') {
-      const e = args.edge as Record<string, unknown>;
-      const fromCode = String(e.fromFrameCode ?? '').trim().toLowerCase();
-      const toCode = String(e.toFrameCode ?? '').trim().toLowerCase();
-      const fromF = current.frames.find(f => f.code.toLowerCase() === fromCode || f.id.toLowerCase() === fromCode);
-      const toF = current.frames.find(f => f.code.toLowerCase() === toCode || f.id.toLowerCase() === toCode);
-      if (fromF && toF && fromF.id !== toF.id) {
-        const edgeId = `edge-${fromF.code}-${toF.code}`.replace(/[^a-zA-Z0-9_-]/g, '-');
-        if (!nextEdges.some(item => item.fromNode === fromF.id && item.toNode === toF.id)) {
-          nextEdges.push({
-            id: edgeId,
-            fromNode: fromF.id,
-            toNode: toF.id,
-            ...(typeof e.label === 'string' && e.label.trim() ? { label: e.label.trim() } : {}),
-          });
+      if (args.edge && typeof args.edge === 'object') {
+        const e = args.edge as Record<string, unknown>;
+        const fromCode = String(e.fromFrameCode ?? '').trim().toLowerCase();
+        const toCode = String(e.toFrameCode ?? '').trim().toLowerCase();
+        const fromF = current.frames.find(f => f.code.toLowerCase() === fromCode || f.id.toLowerCase() === fromCode);
+        const toF = current.frames.find(f => f.code.toLowerCase() === toCode || f.id.toLowerCase() === toCode);
+        if (fromF && toF && fromF.id !== toF.id) {
+          const edgeId = `edge-${fromF.code}-${toF.code}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+          const existingEdgeIdx = nextEdges.findIndex(
+            item => item.fromNode === fromF.id && item.toNode === toF.id,
+          );
+          const nextLabel = typeof e.label === 'string' && e.label.trim() ? e.label.trim() : undefined;
+          if (existingEdgeIdx >= 0) {
+            if (nextLabel !== undefined) {
+              nextEdges[existingEdgeIdx] = { ...nextEdges[existingEdgeIdx], label: nextLabel };
+            }
+          } else {
+            nextEdges.push({
+              id: edgeId,
+              fromNode: fromF.id,
+              toNode: toF.id,
+              ...(nextLabel ? { label: nextLabel } : {}),
+            });
+          }
         }
       }
-    }
 
-    const updated = await boardService.update(projectId, actor, current.id, {
-      notes: nextNotes,
-      edges: nextEdges,
-    });
-    return JSON.stringify(
-      {
-        boardId: updated.board.id,
-        noteCount: updated.board.notes?.length ?? 0,
-        edgeCount: updated.board.edges?.length ?? 0,
-      },
-      null,
-      2,
-    );
+      try {
+        const updated = await boardService.update(projectId, actor, current.id, {
+          expectedRevision: current.revision ?? 1,
+          notes: nextNotes,
+          edges: nextEdges,
+        });
+        return JSON.stringify(
+          {
+            boardId: updated.board.id,
+            noteCount: updated.board.notes?.length ?? 0,
+            edgeCount: updated.board.edges?.length ?? 0,
+          },
+          null,
+          2,
+        );
+      } catch (err) {
+        if (
+          err instanceof PlanningError &&
+          err.code === 'board_revision_conflict' &&
+          attempt + 1 < MAX_NOTE_CAS_ATTEMPTS
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    return rejectPlanning(409, 'board_revision_conflict', '并发写入画板便签冲突过多，请稍后重试');
   }
 
   if (toolName === 'cds_board_pull_winner') {
