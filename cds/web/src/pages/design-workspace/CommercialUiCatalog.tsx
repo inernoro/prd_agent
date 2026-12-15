@@ -1268,19 +1268,20 @@ export function CommercialUiCatalog({
                       </span>
                       <code>{def.codeName}</code>
                     </h3>
-                    <small>{def.variantsSummary}</small>
                   </div>
 
                   <CommercialSpecimenStage def={def} profile={profile} stageTheme={stageTheme} />
 
-                  <details className="fw2-comp-spec-drawer">
-                    <summary>
-                      <span>严格模式契约与变体边界</span>
-                    </summary>
+                  <dl className="fw2-comp-spec-open" aria-label={`${def.id} 结构化组件契约`}>
                     <div>
-                      <p style={{ margin: 0 }}>{def.contract}</p>
+                      <dt>变体</dt>
+                      <dd>{def.variantsSummary}</dd>
                     </div>
-                  </details>
+                    <div>
+                      <dt>契约</dt>
+                      <dd>{def.contract}</dd>
+                    </div>
+                  </dl>
                 </article>
               ))}
             </div>
