@@ -1,4 +1,5 @@
 /** 主控 HTTP 请求在服务端停留的时间，含异步等待。并发请求会重叠，不能当作 CPU 用量。 */
+import type { LoadContext } from '../shared/ops-history.js';
 interface OperationRow {
   name: string;
   count: number;
@@ -71,8 +72,41 @@ function advance(now: number): void {
   windowStart = next;
 }
 
+// Integral of concurrent in-flight requests per operation. Split long requests
+// at sampling boundaries instead of charging their whole lifetime on finish.
+let sampleStart = origin;
+const occupancy = new Map<Operation, { at:number; busyMs:number; completed:number; failed:number; aborted:number }>();
+function accrue(name: Operation, now:number) {
+  let row=occupancy.get(name);
+  if (!row) {
+    row={ at:sampleStart, busyMs:0, completed:0, failed:0, aborted:0 };
+    occupancy.set(name,row);
+  }
+  row.busyMs += Math.max(0, now-row.at)*(active.get(name) ?? 0);
+  row.at=now;
+  return row;
+}
+
+/** Called only by the background sampler. Dashboard reads never reset counters. */
+export function collectOperationLoad(): Pick<LoadContext,'spanMs'|'actions'> {
+  const now=performance.now();
+  const spanMs=Math.round(Math.max(0,now-sampleStart));
+  const actions: LoadContext['actions']=[];
+  for (const [name,count] of active) {
+    const {busyMs,completed,failed,aborted}=accrue(name,now);
+    if (busyMs || count || completed || aborted) {
+      actions.push({name,busyMs:Math.round(busyMs),active:count,completed,failed,aborted});
+    }
+  }
+  occupancy.clear();
+  sampleStart=now;
+  actions.sort((a,b)=>b.busyMs-a.busyMs || b.active-a.active || b.completed-a.completed);
+  return { spanMs, actions:actions.slice(0,3) };
+}
+
 function begin(name: Operation) {
   const start = performance.now();
+  accrue(name,start);
   active.set(name, (active.get(name) ?? 0) + 1);
   let ended = false;
   // 响应的 finish 与 close 共用一次结算。断开也消耗服务时间，计入总数并另外标记。
@@ -80,6 +114,12 @@ function begin(name: Operation) {
     if (ended) return;
     ended = true;
     const now = performance.now();
+    const cost=accrue(name,now);
+    if (status === undefined) cost.aborted++;
+    else {
+      cost.completed++;
+      if (status>=500 && status<600) cost.failed++;
+    }
     active.set(name, active.get(name)! - 1);
     advance(now - origin);
     let row = current.get(name);
