@@ -10,6 +10,9 @@ const designWrites: Record<string, string> = {
   'brief.claim': '认领了设计需求', 'brief.release': '交回了设计需求', 'brief.reply': '回复了设计需求',
   'control.give': '交出了控制权', 'control.accept': '收到控制权，开始做', 'control.beat': '报到，还在做', 'control.extend': '再要 1 小时', 'control.finish': '做完了这一手', 'control.reclaim': '收回了控制权',
   'handoff.check': '运行了交接检查', 'acceptance.recheck': '独立复验',
+  'framework.governance.tier': '切换了框架约束等级', 'framework.governance.bind': '保存了框架约束绑定',
+  'framework.proposal.create': '提交了框架补充提议', 'framework.proposal.status': '更新了框架提议状态',
+  'framework.custom.board': '更新了特殊框架自定义画板',
 };
 const token = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(value) ? value : undefined;
 

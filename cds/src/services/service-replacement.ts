@@ -32,14 +32,23 @@ export function assertBrowserOnlyStaticConsumers(entry: BranchEntry, profileId: 
   }
 }
 
+// 新分配端口时还修改了 global.nextPortIndex。候选与游标必须在同一次 flush 前声明，
+// 不能依靠调用方在别处恰好做了一次全量保存。复用已预约端口则只需保存分支。
+function saveCandidate(state: StateService, entry: BranchEntry, allocatedPort: boolean): void {
+  const branch = { kind: 'branches' as const, id: entry.id };
+  state.save(allocatedPort ? [branch, { kind: 'global' }] : [branch]);
+}
+
 export function reserveServiceReplacements(options: {
   entry: BranchEntry; profileIds: readonly string[]; state: StateService; portStart: number; operationId?: string;
   staticProfileIds?: readonly string[];
+  liveUsedPorts?: ReadonlySet<number>;
 }): void {
   const { entry, state, profileIds } = options;
   if (!profileIds.length || (profileIds.length === 1 && !entry.services[profileIds[0]]?.servingRuntime)) return;
   const generation = options.operationId || randomUUID().replaceAll('-', '');
   const staticIds = new Set(options.staticProfileIds);
+  let allocatedPort = false;
   if (entry.replacementOperationId !== generation) {
     entry.replacementOperationId = generation;
     entry.replacementNetwork = profileIds.some(id => !staticIds.has(id))
@@ -55,9 +64,10 @@ export function reserveServiceReplacements(options: {
       && service.pendingRuntime.networkName === (isStatic ? undefined : entry.replacementNetwork) && !service.pendingRuntime.creationIssued) continue;
     if (service.pendingRuntime) service.retainedRuntimes = [...(service.retainedRuntimes || []), runtimeRef(service.pendingRuntime)];
     service.pendingRuntime = { containerName: `${service.containerName.slice(0, 92)}-r-${randomUUID().replaceAll('-', '')}`,
-      hostPort: state.allocatePort(options.portStart), networkName: isStatic ? undefined : entry.replacementNetwork, runtimeKind: isStatic ? 'static' : undefined };
+      hostPort: state.allocatePort(options.portStart, options.liveUsedPorts), networkName: isStatic ? undefined : entry.replacementNetwork, runtimeKind: isStatic ? 'static' : undefined };
+    allocatedPort = true;
   }
-  state.save([{ kind: 'branches', id: entry.id }]);
+  saveCandidate(state, entry, allocatedPort);
 }
 
 /** 容器环境解析使用本轮已预约身份，入口仍从原Entry的servingRuntime读取。 */
@@ -134,7 +144,7 @@ export async function prepareServiceReplacement(options: {
       containerName: reserved?.containerName || `${service.containerName.slice(0, 92)}-r-${randomUUID().replaceAll('-', '')}`,
       hostPort: reserved?.hostPort ?? state.allocatePort(options.portStart), status: 'building', runtimeKind: 'static' };
     service.pendingRuntime = runtimeRef(candidate);
-    state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+    saveCandidate(state, entry, reserved?.hostPort == null); await state.flush();
     return candidate;
   }
   const generation = options.operationId || entry.replacementOperationId || randomUUID().replaceAll('-', '');
@@ -146,13 +156,16 @@ export async function prepareServiceReplacement(options: {
   const candidate: ServiceState = { profileId: profile.id, containerName: `${service.containerName.slice(0, 92)}-r-${randomUUID().replaceAll('-', '')}`,
     hostPort: reserved?.hostPort ?? state.allocatePort(options.portStart), status: 'building', networkName: network, ...reserved };
   service.pendingRuntime = runtimeRef(candidate);
-  state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+  saveCandidate(state, entry, reserved?.hostPort == null); await state.flush();
+  assertCurrent?.('after candidate persistence before peer checks');
+  let connectedPeer = false;
   for (const peerProfile of state.getEffectiveProfilesForBranch(entry)) {
     if (peerProfile.id === profile.id) continue;
     const peer = entry.services[peerProfile.id], active = servingRuntime(peer);
     if (peer?.pendingRuntime?.networkName === network || peer?.networkName === network) continue;
     if (!peer || !active || active.networkName === network || active.connectedNetworks?.includes(network)) continue;
     const ownedPeer = await container.inspectOwnedRuntime(entry, peerProfile.id, active);
+    assertCurrent?.('after candidate peer identity');
     if (!ownedPeer) throw new Error('依赖旧服务当前不可用，旧入口保持原版本');
     Object.assign(active, ownedPeer);
     const live = { ...peer, ...ownedPeer };
@@ -160,8 +173,11 @@ export async function prepareServiceReplacement(options: {
     assertCurrent?.('after candidate peer connect');
     active.connectedNetworks = [...(live.connectedNetworks || [])];
     active.aliasNetworks = [...(live.aliasNetworks || [])];
+    connectedPeer = true;
   }
-  state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+  if (connectedPeer) {
+    state.save([{ kind: 'branches', id: entry.id }]); await state.flush();
+  }
   return candidate;
 }
 
@@ -255,12 +271,23 @@ async function retireReplacedRuntimes(options: Parameters<typeof commitServiceRe
     if (publicationIdentity(entry) !== identity) throw new Error('当前服务身份已变化，停止回收旧版本');
   };
   const published = new Map<string, ServiceRuntimeRef | null>();
-  for (const [id, service] of Object.entries(entry.services)) {
+  const serving = Object.entries(entry.services).flatMap(([id, service]) => {
     const active = servingRuntime(service);
-    if (!active) continue;
-    // 以 Docker 的实际别名和连网为准，不能拿持久化的历史拓扑当作可达证明。
-    published.set(id, await container.inspectOwnedRuntime(entry, id, active));
-    check('after retirement serving identity');
+    return active ? [{ id, active }] : [];
+  });
+  // 仅首轮只读盘点使用两个部署核对槽。等同批查询全部结束再判断，不能让超时掩盖归属错误。
+  const batchSize = 2;
+  for (let i = 0; i < serving.length; i += batchSize) {
+    const results = await Promise.allSettled(serving.slice(i, i + batchSize).map(async ({ id, active }) => {
+      check('before retirement serving identity');
+      const runtime = await container.inspectOwnedRuntime(entry, id, active);
+      check('after retirement serving identity');
+      return { id, runtime };
+    }));
+    check('after retirement identity batch');
+    const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+    if (failures.length) throw (failures.find(failure => !isObservationUnknown(failure.reason)) ?? failures[0]).reason;
+    for (const result of results) if (result.status === 'fulfilled') published.set(result.value.id, result.value.runtime);
   }
   const protectedRefs = [...Object.values(entry.services).flatMap(service =>
     [service, service.servingRuntime, service.pendingRuntime]), ...published.values()]
@@ -321,7 +348,7 @@ export async function commitServiceReplacements(options: {
         branch: entry, source: 'deploy-error', profileIds: new Set(profileIds), assertCurrent });
       assertCurrent?.('before failed replacement archive persistence');
       options.onFailureDiagnostics?.(archived.map(snapshot => ({ ...snapshot, source: 'deploy-error', tailLines: 500 })));
-      state.save(); await state.flush();
+      state.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]); await state.flush();
       assertCurrent?.('after failed replacement archive persistence');
       try { await abortUnpublishedServiceReplacements(options); }
       catch (error) {
@@ -361,7 +388,10 @@ export async function commitServiceReplacements(options: {
   // 到这里新版本已经就绪、入口已切换并落盘。后面只是回收旧容器和空网络：查不到状态就原样保留，
   // 下次部署再回收；不能把已经上线的部署改判为失败。删除被拒、归属不符等确定的失败仍然抛出。
   try {
-    await retireReplacedRuntimes(options);
+    if (Object.values(entry.services).some(service => service.retainedRuntimes?.length)) {
+      await retireReplacedRuntimes(options);
+    }
+    assertCurrent?.('before unused replacement network cleanup');
     await container.cleanupUnusedReplacementNetworks(entry, { branchId: entry.id, projectId: entry.projectId,
       operationId: options.operationId, operationGeneration: options.operationGeneration,
       assertCurrent: () => assertCurrent?.('unused replacement network cleanup') });

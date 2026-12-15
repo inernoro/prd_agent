@@ -94,6 +94,7 @@ export class IsolatedShellExecutor implements IShellExecutor {
   private stopping?: Promise<void>;
   private closing?: Promise<void>;
   private readonly concurrency: number;
+  private readonly onDemandStreams: boolean;
   private readonly maxQueued: number;
   private readonly maxBytes: number;
   private readonly processFactory: (owner: string) => ChildProcess;
@@ -109,6 +110,8 @@ export class IsolatedShellExecutor implements IShellExecutor {
     isolatedLane?: 'observation' | 'operation'; defaultTimeoutMs?: number; reservedCleanup?: number; reservedCleanupBytes?: number;
     /** 只留给部署核对查询的执行槽；页面轮询、资源采样和回收盘点用不到。 */
     reservedDeploymentChecks?: number;
+    /** 仅独立流式池按需补齐执行槽，操作与部署核对仍全部预热。 */
+    onDemandStreams?: boolean;
   } = {}) {
     this.concurrency = config.concurrency ?? 2;
     this.maxQueued = config.maxQueued ?? 64;
@@ -122,6 +125,8 @@ export class IsolatedShellExecutor implements IShellExecutor {
     this.reservedDeploymentChecks = config.reservedDeploymentChecks ?? 0;
     if (!Number.isSafeInteger(this.reservedDeploymentChecks) || this.reservedDeploymentChecks < 0 || this.reservedDeploymentChecks >= this.concurrency ||
       (this.reservedDeploymentChecks > 0 && this.isolatedLane !== 'observation')) throw new Error('Invalid deployment check reservation');
+    this.onDemandStreams = config.onDemandStreams === true;
+    if (this.onDemandStreams && (this.isolatedLane !== 'observation' || this.reservedDeploymentChecks > 0)) throw new Error('Invalid stream pool');
     for (const n of [this.concurrency, this.maxQueued, this.maxBytes, this.defaultTimeoutMs]) {
       if (!Number.isSafeInteger(n) || n < 1) throw new Error('Invalid observation executor capacity');
     }
@@ -153,7 +158,7 @@ export class IsolatedShellExecutor implements IShellExecutor {
       child.on('message', (message: any) => this.onMessage(message));
       child.on('error', () => { void this.failPool('process-error'); });
       child.on('exit', () => { if (!this.closed && !this.stopping) void this.failPool('process-exit'); });
-      child.send({ type: 'initialize', concurrency: this.concurrency }, error => { if (error && !this.stopping) void this.failPool('ipc-send'); });
+      child.send({ type: 'initialize', concurrency: this.concurrency, onDemandStreams: this.onDemandStreams }, error => { if (error && !this.stopping) void this.failPool('ipc-send'); });
     } catch { void this.failPool('process-create'); }
     return this.starting;
   }

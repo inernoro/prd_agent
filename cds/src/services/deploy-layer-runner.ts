@@ -20,6 +20,8 @@
  * 整个 run 收敛为 cancelled 而不是 failed）。
  */
 
+import type { TopoLayer } from './topo-sort.js';
+
 export interface RunLayerOptions {
   /**
    * 多个服务同时失败时挑选要向上抛的那个。缺省取第一个。
@@ -52,4 +54,78 @@ export async function runLayerWithSharedAbort<T>(
     .map((r) => r.reason);
   if (errors.length === 0) return;
   throw options.pickError ? options.pickError(errors) : errors[0];
+}
+
+/** 只对已核准的预构建计划开放跨层并行。实际启动仍须经过资源准入和就绪探测。 */
+export async function runDeploymentLayers<T extends { id: string; dependsOn?: string[] }>(
+  layers: TopoLayer<T>[],
+  runOne: (item: T, signal: AbortSignal) => Promise<void>,
+  options: RunLayerOptions & {
+    overlap: boolean;
+    dependencyReady?: (item: T) => boolean;
+    onStart: (layer: TopoLayer<T>, index: number) => Promise<void>;
+    onDone: (layer: TopoLayer<T>, elapsedMs: number) => void;
+  },
+): Promise<void> {
+  const startLayer = async (index: number) => {
+    await options.onStart(layers[index], index);
+    return Date.now();
+  };
+  if (!options.overlap || layers.length < 2) {
+    for (const [index, layer] of layers.entries()) {
+      const started = await startLayer(index);
+      await runLayerWithSharedAbort(layer.items, runOne, options);
+      await options.onDone(layer, Date.now() - started);
+    }
+    return;
+  }
+
+  const controller = new AbortController();
+  const limit = Math.max(...layers.map(layer => layer.items.length));
+  const remaining = layers.map(layer => layer.items.length);
+  const pending = layers.flatMap(({ items }, index) => items.map(item => ({ item, index })));
+  // 层外的基础设施已经确认。服务回调可能记录错误而正常返回，此时下游仍按原来的整层顺序启动。
+  const unfinished = new Set(pending.map(({ item }) => item.id));
+  const unready = new Set<string>();
+  const eligible = ({ item, index }: typeof pending[number]) => {
+    if (item.dependsOn?.some(id => unfinished.has(id))) return false;
+    return !item.dependsOn?.some(id => unready.has(id)) || remaining.slice(0, index).every(n => n === 0);
+  };
+
+  const starts: Promise<number>[] = [];
+  const run = async ({ item, index }: typeof pending[number]) => {
+    const layer = layers[index];
+    // 同层首批服务共同等待进度回调，任何一个也不能提前开跑。
+    const started = await (starts[index] ??= startLayer(index));
+    if (controller.signal.aborted) return;
+    await runOne(item, controller.signal);
+    if (controller.signal.aborted) return;
+    if (options.dependencyReady?.(item) === false) unready.add(item.id);
+    if (remaining[index] === 1) await options.onDone(layer, Date.now() - started);
+    remaining[index]--;
+    unfinished.delete(item.id);
+  };
+
+  // 每次释放名额都按原拓扑顺序选第一项。首错停止派发并唤醒排队者，所有在途回调结束后才交还租约。
+  const active = new Set<Promise<void>>();
+  const errors = new Set<unknown>(); // 同一个 onStart 的拒绝只记一次
+  while (pending.length && !controller.signal.aborted) {
+    const next = active.size < limit ? pending.findIndex(eligible) : -1;
+    if (next < 0) {
+      if (!active.size) throw new Error('部署计划存在未解除的循环依赖');
+      await Promise.race(active);
+      continue;
+    }
+    const [job] = pending.splice(next, 1);
+    const task = run(job).catch(error => {
+      errors.add(error);
+      controller.abort();
+    }).finally(() => active.delete(task));
+    active.add(task);
+  }
+  await Promise.allSettled(active);
+  if (errors.size) {
+    const failures = [...errors];
+    throw options.pickError ? options.pickError(failures) : failures[0];
+  }
 }

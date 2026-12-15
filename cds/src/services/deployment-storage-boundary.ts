@@ -1,4 +1,5 @@
-import type { BuildProfile, InfraService } from '../types.js';
+import { storageDeclarationFailure } from './deployment-failure-classifier.js';
+import type { BuildProfile, DeploymentFailure, InfraService } from '../types.js';
 import path from 'node:path';
 import { assertStorageDeclaration, UnsafeDeploymentStorageError } from './deployment-storage-plan.js';
 import { INFRA_CATALOG } from './infra-catalog.js';
@@ -33,7 +34,13 @@ function assertBindOutsideSources(serviceId: string, hostPath: string, sourceRoo
 /** Deny-only lexical plan check; it does not certify aliases, live FS identity or persistent ownership. */
 export function assertProfileStorageBoundary(profile: BuildProfile, worktreePath: string): void {
   const roots = [sourceNamespace(worktreePath)];
+  if (profile.cacheMounts != null && !Array.isArray(profile.cacheMounts)) {
+    throw new UnsafeDeploymentStorageError(profile.id, 'storage-contract-invalid');
+  }
   for (const mount of profile.cacheMounts || []) {
+    if (!mount || typeof mount.hostPath !== 'string' || typeof mount.containerPath !== 'string') {
+      throw new UnsafeDeploymentStorageError(profile.id, 'storage-contract-invalid');
+    }
     // Docker -v interprets host paths as binds even if our metadata calls them a volume.
     if (mount.kind === 'volume') {
       if (mount.hostPath.includes('/')) throw new UnsafeDeploymentStorageError(profile.id, 'volume-is-host-path');
@@ -47,6 +54,23 @@ export function assertProfileStorageBoundary(profile: BuildProfile, worktreePath
   if (['.cds-data', '.cds-run-data'].some(marker => hasSegment(workDir, marker))
     || isReservedPersistentTarget(target)) {
     throw new UnsafeDeploymentStorageError(profile.id, 'source-data-directory');
+  }
+}
+
+/** Pure negative check for exactly the roles selected for this attempt.
+ * A valid declaration does not authorize a volume. Runtime still checks ownership,
+ * the final plan, mounted paths and image identity against the selected daemon. */
+export function profileStoragePreflightFailure(profiles: readonly BuildProfile[], worktreePath: string): DeploymentFailure | undefined {
+  for (const profile of profiles) {
+    try {
+      assertProfileStorageBoundary(profile, worktreePath);
+    } catch (error) {
+      if (!(error instanceof UnsafeDeploymentStorageError)) throw error;
+      const serviceId = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(profile.id) ? profile.id : undefined;
+      const failure = storageDeclarationFailure(error.reason, 'storage-preflight', serviceId);
+      if (!failure) throw error;
+      return failure;
+    }
   }
 }
 

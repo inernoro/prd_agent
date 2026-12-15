@@ -8,7 +8,7 @@ function startObservationExecutorProcess(): void {
   if (!process.send || !process.connected) return;
   const slots = new Map<number, Slot>();
   const pending: any[] = [];
-  let initialized = false;
+  let concurrency = 0;
   let bootReady = false;
   let closing = false;
   const owner = process.argv[1];
@@ -36,6 +36,12 @@ function startObservationExecutorProcess(): void {
       slot.started = !job.requireAuthorization;
       send({ type: 'assigned', id: job.id, pid: slot.child.pid });
       if (slot.started) slot.child.send({ type: 'exec', id: job.id, command: job.command, options: job.options });
+    }
+    if (bootReady && pending.length && slots.size < concurrency) {
+      // 已经在启动、等登记或重建的空槽都能接下一笔，不能因重复 pump 多建进程。
+      const busy = [...slots.values()].filter(slot => slot.job).length;
+      const target = Math.min(concurrency, busy + pending.length);
+      for (let i = slots.size; i < target; i++) createSlot(i);
     }
   };
   const createSlot = (index: number): void => {
@@ -77,10 +83,11 @@ function startObservationExecutorProcess(): void {
     });
   };
   process.on('message', (message: any) => {
-    if (message.type === 'initialize' && !initialized) {
+    if (message.type === 'initialize' && !concurrency) {
       if (!Number.isInteger(message.concurrency) || message.concurrency < 1 || message.concurrency > 16) { fatal(); return; }
-      initialized = true;
-      for (let i = 0; i < message.concurrency; i++) createSlot(i);
+      concurrency = message.concurrency;
+      const prewarm = message.onDemandStreams === true ? 1 : concurrency;
+      for (let i = 0; i < prewarm; i++) createSlot(i);
       return;
     }
     if (closing) return;

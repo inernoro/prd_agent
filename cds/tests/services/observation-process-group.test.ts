@@ -40,7 +40,20 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => cleanObservationGroup(root.pid!)));
 });
 describe('真实私有进程组回收', () => {
-  it.runIf(process.platform === 'darwin')('仅核查完整私有argv归属，前缀相似的无关进程不被读取或回收', async () => {
+  it.runIf(process.platform === 'linux')('已退出且无后代的组由内核直接确认，不再逐组扫描宿主', async () => {
+    const root = spawn(process.execPath, ['-e', ''], { detached: true, stdio: 'ignore' });
+    await new Promise<void>((resolve, reject) => {
+      root.once('exit', () => resolve());
+      root.once('error', reject);
+    });
+    const signal = vi.spyOn(process, 'kill');
+    try {
+      await cleanObservationGroup(root.pid!);
+      expect(signal.mock.calls.filter(([pid]) => pid === -root.pid!)).toEqual([[-root.pid!, 0]]);
+    } finally { signal.mockRestore(); }
+  });
+
+  it.runIf(process.platform === 'darwin' || process.platform === 'linux')('按完整私有 argv 确认归属，前缀相似的无关进程不被认领或回收', async () => {
     const owner = `cds-observation-${randomBytes(16).toString('hex')}`;
     const launch = (token: string) => {
       const root = spawn(process.execPath, ['-e', 'console.log("ready");setInterval(()=>{},1000)', '--', token],
@@ -53,7 +66,7 @@ describe('真实私有进程组回收', () => {
     })));
     observed.ownerQueryPids.length = 0;
     expect(await findObservationOwners(owner)).toEqual([{ pid: target.pid, group: target.pid }]);
-    expect(observed.ownerQueryPids).toEqual([target.pid]);
+    if (process.platform === 'darwin') expect(observed.ownerQueryPids).toEqual([target.pid]);
     expect(() => process.kill(unrelated.pid!, 0)).not.toThrow();
     expect(await findObservationOwners(`cds-observation-${randomBytes(16).toString('hex')}`)).toEqual([]);
   });

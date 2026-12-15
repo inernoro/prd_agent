@@ -186,6 +186,14 @@ public class BackgroundTaskAdmissionTests
         message.ShouldContain("自动任务");
         message.ShouldNotContain("secret prompt");
         first.ActionUrl!.ShouldContain("request-1");
+        first.ActionLabel.ShouldBe("处理限流");
+        first.ActionUrl!.ShouldContain("&alertId=" + Uri.EscapeDataString(alert["_id"].AsString));
+        first.Title!.ShouldContain("已限流");
+        alert["Scope"] = "tenant";
+        alert["AppCallerCode"] = "$tenant";
+        var tenant = LlmGatewayIncidentWatchdog.BuildConsumptionNotification(alert)!;
+        tenant.Title!.ShouldContain("租户总量");
+        tenant.Message!.ShouldNotContain("$tenant");
     }
 
     private static IConfiguration Configuration(bool grant = false, bool preview = false)

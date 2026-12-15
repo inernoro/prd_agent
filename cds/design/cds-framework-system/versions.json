@@ -1,0 +1,28 @@
+{
+ "design": "DSN-18841FB8",
+ "path": "design/cds-framework-system",
+ "note": "版本登记由程序写入（version-diff.mjs --register）。commit 是发布时的来源提交；tag 只在本地，供 git 计算差异。",
+ "versions": [
+  {
+   "version": 1,
+   "commit": "6a9c2618de826beaa7ed4eae3940d57c9bb4a95c",
+   "tag": "design/DSN-18841FB8/v1",
+   "committedAt": "2026-12-13T00:52:33+08:00",
+   "subject": "feat(design): 新增 CDS 设计框架体系重塑与三级约束治理设计稿 V1"
+  },
+  {
+   "version": 2,
+   "commit": "f2e5a00cd44ada9461f499afd98da5d33b45dc1b",
+   "tag": "design/DSN-18841FB8/v2",
+   "committedAt": "2026-12-13T01:54:59+08:00",
+   "subject": "feat(design): 升级 DSN-18841FB8 V2 新增全屏四画板全景画布并默认收起外层约束机制"
+  },
+  {
+   "version": 3,
+   "commit": "525721ffe5aa9b50dad54f62a538f58235f7b022",
+   "tag": "design/DSN-18841FB8/v3",
+   "committedAt": "2026-12-13T03:19:53+08:00",
+   "subject": "feat(design): 升级 DSN-18841FB8 V3 提炼 MAP/CDS/LLMGW 三大系统框架与全景五画板舞台"
+  }
+ ]
+}

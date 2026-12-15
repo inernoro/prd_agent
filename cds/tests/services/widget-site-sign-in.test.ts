@@ -1,0 +1,194 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import vm from 'node:vm';
+import { buildWidgetScript } from '../../src/widget-script.js';
+
+const projectStatusUrl = '/_cds/api/hosted-sso/panel/status';
+const authoritySessionUrl = 'https://cds.example.test/api/hosted-sso/panel/session';
+const loginEntry = 'https://map.example.test/api/v1/auth/cds/start';
+
+it('only a verified incremental manifest may stand in for a missing uniform commit', () => {
+  const script = buildWidgetScript('owned', 'main');
+  const code = script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery('));
+  const delivery = vm.runInNewContext('(' + code.trim() + ')');
+  const commitSha = 'a'.repeat(40);
+  const run = { commitSha, status: 'running', servingVersionVerified: true };
+  const facts = { githubCommitSha: commitSha, previewDeployment: run };
+  expect(delivery(facts, null, 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
+  expect(delivery(facts, 'b'.repeat(40), 'running').phase).toBe('confirming');
+  expect(delivery(facts, null, 'error').phase).toBe('deploy_failed');
+  expect(delivery({ ...facts, previewDeployment: { ...run, servingVersionVerified: false } }, null, 'running').phase).toBe('confirming');
+  expect(delivery({ ...facts, githubCommitSha: 'b'.repeat(40) }, null, 'running').phase).toBe('pushed');
+});
+
+function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEntry) {
+  vi.useFakeTimers();
+  const script = buildWidgetScript('owned', 'main');
+  const start = script.indexOf('async function readSiteSignInStatus(');
+  const probeStart = start === -1 ? script.indexOf('function checkSiteSignIn(') : start;
+  const end = script.indexOf('function probeProjectAccount()', start);
+  expect(probeStart).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(probeStart);
+  let entry = loginEntry;
+  const state = {
+    API: '/_cds/api', authEntry: () => entry, root: { isConnected: true },
+    location: new URL(pageUrl), CustomEvent,
+    document: { querySelector: () => ({ href: entry, hasAttribute: () => path !== undefined, getAttribute: () => path }),
+      dispatchEvent: vi.fn() },
+    siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInRefresh: false, siteSignInEnabled: false,
+    URL, siteAccountAction: '', siteAccountLogin: '', accountTip: '',
+    fetch, setTimeout, AbortSignal, render: vi.fn(),
+    checkSiteSignIn: (_force?: boolean) => Promise.resolve(),
+  };
+  vm.runInNewContext(script.slice(probeStart, end), state);
+  return { state, setEntry: (next: string) => { entry = next; } };
+}
+
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
+
+it.each(['unbound', 'denied'])('a legacy app does not offer the same rejected login again (%s)', async result => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockResolvedValueOnce(Response.json({ ready: true }));
+  const { state } = client(fetch, undefined, 'https://map.example.test/login?cdsSso=' + result);
+  state.location.search = '';
+  await state.checkSiteSignIn();
+  expect(state.siteSignInEnabled).toBe(false);
+  expect(state.siteAccountAction).toBe('');
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each(['linked', 'unbound', 'denied', 'invalid'])('checks the current preview before enabling login (%s)', async result => {
+  const ticket = 'a'.repeat(43);
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockResolvedValueOnce(Response.json({ ready: true, ticket }))
+    .mockResolvedValueOnce(Response.json({ state: result }));
+  const { state } = client(fetch, '/api/v1/auth/cds/binding/status');
+  await state.checkSiteSignIn();
+  expect(fetch.mock.calls[1]?.[0]).toBe(authoritySessionUrl + '?bindingCheck=1');
+  expect(fetch.mock.calls[2]?.[0]).toBe('https://map.example.test/api/v1/auth/cds/binding/status');
+  expect(fetch.mock.calls[2]?.[1]).toMatchObject({ credentials: 'omit', method: 'POST', redirect: 'error', body: JSON.stringify({ ticket }) });
+  expect(state.siteSignInEnabled).toBe(result === 'linked');
+  expect(state.siteAccountAction).toBe(result === 'invalid' ? 'retry' : '');
+  expect(state.document.dispatchEvent.mock.calls[0][0].detail).toBe(result === 'invalid' ? 'retry' : result);
+});
+
+it.each(['//other.example/path', 'https://other.example/path', '/path?next=1'])('never sends a lookup to %s', async path => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockResolvedValueOnce(Response.json({ ready: true, ticket: 'A'.repeat(43) }));
+  const { state } = client(fetch, path);
+  await state.checkSiteSignIn();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(state.siteSignInEnabled).toBe(false);
+});
+
+it('recovers both checks on the first page and does not duplicate an in-flight check', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response('', { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockRejectedValueOnce(new DOMException('timeout', 'TimeoutError'))
+    .mockResolvedValueOnce(Response.json({ ready: true }));
+  const { state } = client(fetch);
+
+  const initialCheck = state.checkSiteSignIn();
+  await state.checkSiteSignIn();
+  await vi.runAllTimersAsync();
+  await initialCheck;
+
+  expect(fetch.mock.calls.map(([url, init]) => [url, init?.credentials])).toEqual([
+    [projectStatusUrl, 'omit'], [projectStatusUrl, 'omit'],
+    [authoritySessionUrl, 'include'], [authoritySessionUrl, 'include'],
+  ]);
+  expect(new Set(fetch.mock.calls.map(([, init]) => init?.signal)).size).toBe(4);
+  expect(state.siteSignInEnabled).toBe(true);
+  expect(state.render).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('coalesces focus events and ignores a stale ready=%s result', async (stale) => {
+  let finish!: (result: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const site = () => Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl });
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(site()).mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(site()).mockResolvedValueOnce(Response.json({ ready: !stale }));
+  const { state } = client(fetch);
+
+  const first = state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await state.checkSiteSignIn(true);
+  await state.checkSiteSignIn(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  finish(Response.json({ ready: stale }));
+  await first;
+
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(state.siteSignInEnabled).toBe(!stale);
+  expect(state.siteAccountAction).toBe(stale ? 'login' : '');
+  expect(state.render).toHaveBeenCalledOnce();
+});
+
+it('offers a CDS login without enabling one-click for a guest', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockResolvedValueOnce(Response.json({ ready: false }));
+  const { state } = client(fetch);
+
+  await state.checkSiteSignIn();
+  await vi.runAllTimersAsync();
+
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(state.siteSignInEnabled).toBe(false);
+  expect(state.siteAccountAction).toBe('login');
+  expect(state.siteAccountLogin).toBe('https://cds.example.test/login?choose_account=1');
+  expect(state.render).toHaveBeenCalledOnce();
+});
+
+it('offers a switch without binding, then rechecks in the same document', async () => {
+  const site = () => Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl });
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(site)
+    .mockResolvedValueOnce(Response.json({ ready: false, switchAccount: true }))
+    .mockImplementationOnce(site).mockResolvedValueOnce(Response.json({ ready: true }));
+  const { state, setEntry } = client(fetch);
+  setEntry('bind');
+  await state.checkSiteSignIn();
+  expect(state.siteSignInEnabled).toBe(false);
+  expect(state.siteAccountAction).toBe('switch');
+  await state.checkSiteSignIn(true);
+  expect(state.siteSignInEnabled).toBe(true);
+  expect(state.siteAccountAction).toBe('');
+  setEntry('');
+  await state.checkSiteSignIn();
+  expect(state.siteAccountLogin).toBe('');
+  expect(state.siteSignInEnabled).toBe(false);
+});
+
+it.each([{}, { enabled: false }, { enabled: true, sessionCheckUrl: 'javascript:alert(1)' }])(
+  'does not advertise CDS on an unregistered or invalid site %o', async data => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({ enabled: false, ...data }));
+    const { state } = client(fetch);
+    await state.checkSiteSignIn();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(state.siteAccountAction).toBe('');
+    expect(state.siteSignInEnabled).toBe(false);
+  },
+);
+
+it('discards delayed results and stops retries after leaving the login page', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response('', { status: 503 }));
+  const { state, setEntry } = client(fetch);
+  const initialCheck = state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(1);
+  setEntry('');
+  await state.checkSiteSignIn();
+  await vi.runAllTimersAsync();
+  await initialCheck;
+
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(state.siteSignInEnabled).toBe(false);
+  expect(state.render).not.toHaveBeenCalled();
+});

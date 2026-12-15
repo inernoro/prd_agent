@@ -7,7 +7,8 @@ import { apiRequest } from '@/lib/api';
 import { usePlanningRead } from './engineering-planning/planning-ui';
 
 type Info = PreviewLoginContext & {
-  state: 'ready' | 'requested' | 'forbidden'; startUrl?: string; decisionUrl?: string; requestedAt?: string; approver?: string;
+  state: 'ready' | 'requested' | 'forbidden' | 'personal'; startUrl?: string; decisionUrl?: string; requestedAt?: string; approver?: string;
+  review?: string; applicant?: string;
 };
 type AccessRequest = { id: string; projectId: string; branchId: string; subject: string; name: string; note: string; state: 'ready' | 'requested' };
 type NamedOption = { id: string; name: string };
@@ -30,7 +31,7 @@ export function PreviewAccessPage() {
     setBusy('request'); setError('');
     try {
       const response = await apiRequest<{ state: string }>('/api/auth/preview/access', {
-        method: 'POST', body: { client, note: note.trim(), ...(destination ? { path: destination } : {}) },
+        method: 'POST', body: { client, note: note.trim(), review: info?.review, ...(destination ? { path: destination } : {}) },
       });
       setSent(response.state === 'requested');
       setWaiting(response.state === 'requested');
@@ -64,7 +65,13 @@ export function PreviewAccessPage() {
   return <PreviewAccessFrame><article className="pv-card" data-inbox={!accessEntry}>
     {accessEntry ? <>
       <PreviewLabel {...info} />
-      {info?.state === 'ready' && info.startUrl ? <>
+      {info?.state === 'personal' ? <>
+        <h1>请先登录 CDS 个人账号</h1>
+        <p>项目权限只能授予个人。没有账号，请联系 CDS 管理员邀请你加入。</p>
+        <a className="pv-primary" href={'/login?choose_account=1&redirect=' + encodeURIComponent('/preview-access?' + query)}>
+          <ArrowRight />切换个人账号
+        </a>
+      </> : info?.state === 'ready' && info.startUrl ? <>
         <div className="pv-approved" role="status"><CircleCheck /><div>
           <h1>已开通预览访问</h1><p>已取得「{info.project}」的访问权限。</p>
         </div></div>
@@ -77,6 +84,7 @@ export function PreviewAccessPage() {
         <button className="pv-secondary" type="button" onClick={() => update(value => value + 1)}>刷新审批状态</button>
       </> : info ? <>
         <div className="pv-denied"><LockKeyhole /><div><strong>你还没有「{info.project}」的访问权限</strong><p>预览沿用该项目的成员授权。</p></div></div>
+        {info.applicant && <p>申请账号 · {info.applicant}</p>}
         <p>审批人 · {approver}</p>
         <form onSubmit={event => { event.preventDefault(); void request(); }}>
           <button className="pv-primary" disabled={!!busy}><Bell />申请访问</button>
@@ -85,7 +93,9 @@ export function PreviewAccessPage() {
           </details>
         </form>
       </> : access.error ? <p role="alert">{access.error}</p> : <ContentLoading label="正在核对预览访问权限" />}
-      <WhyPreviewLogin decisionUrl={info?.decisionUrl} />
+      {info?.review || info?.state === 'personal'
+        ? <p>项目授权不会自动绑定账号。登录项目后，可在 CDS 浮窗的「快捷登录」中绑定。</p>
+        : <WhyPreviewLogin decisionUrl={info?.decisionUrl} />}
     </> : <>
       <h1>分支预览访问申请</h1>
       {inbox.error ? <p role="alert">{inbox.error}</p> : inbox.loading ? <ContentLoading label="正在读取访问申请" />

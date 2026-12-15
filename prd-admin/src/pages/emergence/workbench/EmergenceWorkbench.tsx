@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, ChevronRight, Download, FilePen, History, Maximize2, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -9,12 +9,14 @@ import { whereOf } from '@/components/emergence/paragraph';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
+import { useAuthStore } from '@/stores/authStore';
 import { useLayoutStore } from '@/stores/layoutStore';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { DirectionMap, DriveChip, ProbeMark } from './DirectionMap';
 import { DirectionPanel } from './DirectionPanel';
-import { HistoryDialog, HistoryGrid } from './HistoryDialog';
+import { HistoryDialog } from './HistoryDialog';
+import { RecentCanvasHistory, type CanvasPreviewCache } from './RecentCanvasHistory';
 import { GatherStage, type GatherPhase } from './GatherStage';
 import { LensRail } from './LensRail';
 import { OriginPanel } from './OriginPanel';
@@ -264,7 +266,9 @@ export function EmergenceWorkbench() {
   /* 地址里写着要打开哪一次，正要去读：不先亮一下首页 */
   const arriving = !session.id && opening === 'idle' && Boolean(params.get('tree'));
   const go = async () => { setHeld(true); await launch(); setHeld(false); };
-  const past = (history ?? []).filter(s => s.id !== session.id);
+  const past = useMemo(() => (history ?? []).filter(s => s.id !== session.id).slice(0, 4), [history, session.id]);
+  const userId = useAuthStore(state => state.user?.userId);
+  const canvasPreviews = useMemo<{ userId?: string; cache: CanvasPreviewCache }>(() => ({ userId, cache: new Map() }), [userId]);
   const picked = session.directions.find(d => d.id === selected), rooted = selected === ORIGIN;
   const pickHistory = (id: string) => { setAllHistory(false); void open(id); };
   const drop = async (item: EmergenceTreeSummary) => {
@@ -304,7 +308,7 @@ export function EmergenceWorkbench() {
         <section className="emw-hero">
           <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} onLaunch={() => void go()} /></div>
         </section>
-        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid row items={past.slice(0, 4)} onOpen={pickHistory} onRemove={item => void drop(item)} /> : <p>做过的涌现会出现在这里。</p>}</section>
+        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <RecentCanvasHistory key={canvasPreviews.userId} cache={canvasPreviews.cache} items={past} onOpen={pickHistory} onRemove={item => void drop(item)} /> : <p>做过的涌现会出现在这里。</p>}</section>
       </div>}
       {mode === 'home' && reading && <SourceReader over />}
 

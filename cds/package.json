@@ -10,6 +10,8 @@
     "dev": "tsx watch src/index.ts",
     "serve": "tsx src/index.ts",
     "build": "tsc && node scripts/copy-runtime-assets.mjs",
+    "brand:sync": "node scripts/export-hole-brand.mjs",
+    "brand:check": "node scripts/export-hole-brand.mjs --check",
     "start": "node dist/index.js",
     "drill:scheduled-jobs": "tsx scripts/scheduled-job-health-drill.ts",
     "drill:r2-mongo": "tsx src/cli/r2-recovery-drill.ts",
