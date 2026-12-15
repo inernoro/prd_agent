@@ -269,7 +269,8 @@ export function createUptimeRouter(deps: {
     // 公开演示实例与限权全局 Key 不得凭摘要读取独立监控的私有数据。
     const viewer = req as Request & { cdsUser?: { isSystemOwner?: boolean }; cdsAccess?: { access: { projects: unknown } } };
     const allowed = scope || (viewer.cdsAccess ? viewer.cdsAccess.access.projects === 'all' : viewer.cdsUser?.isSystemOwner);
-    const view = allowed && req.query.subscribed !== 'true' ? monitorProjection(scope) : Promise.resolve({});
+    const event = typeof req.query.resultEvent === 'string' ? req.query.resultEvent : undefined;
+    const view = allowed && req.query.subscribed !== 'true' ? monitorProjection(scope, undefined, Date.now(), event) : Promise.resolve({});
     void view.then(projection => {
       const summary = { ...raw, targets: selected, overall: tallyTargetSummaries(selected), ...projection };
       if (!scope) {

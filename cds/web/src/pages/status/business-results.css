@@ -106,3 +106,7 @@
   .br-context { white-space: normal; }
   .br-history { margin-inline: -.75rem; }
 }
+.br-event-link { display: flex; align-items: center; gap: .5rem; min-height: 3rem; color: hsl(var(--foreground)); font-size: .94rem; }
+.br-more .br-event-link { color: var(--br-dim); padding: .8rem var(--br-pad); border-top: 1px solid var(--br-rule); }
+.br-event-link strong { margin-left: auto; color: hsl(var(--foreground)); font-weight: 600; }
+.br-event-link:hover, .br-event-link:focus-visible { text-decoration: underline; }

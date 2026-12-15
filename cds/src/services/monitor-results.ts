@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { discoverMonitors, flattenChecks, plainLabel } from './monitor-discovery.js';
-import { resultTitle, type ResultBlock, type ResultReading } from '../shared/monitor-result.js';
+import { recordImpact, failedRequest, type ImpactCursor } from './result-impact.js';
+import { resultTitle, resultReasons, type ResultReason, type ResultIncident, type ResultBlock, type ResultReading } from '../shared/monitor-result.js';
 
 /** 仅测试接收端。业务钩子无法决定探测地址、租户、环境、优先级或投递通道。 */
 export interface ResultSource {
@@ -23,9 +24,11 @@ export interface FinalResult {
   route: 'primary' | 'backup';
   code?: number;
   block?: ResultBlock;
+  reason?: ResultReason;
+  userKey?: string; // 业务侧提供的匿名、稳定标识，不能使用真实姓名或联系方式。
 }
 
-interface Cursor {
+interface Cursor extends ImpactCursor {
   row: ResultReading;
   seq: number;
   recent: [string, number][];
@@ -33,7 +36,7 @@ interface Cursor {
   open: boolean;
   successes: number;
 }
-export type SourceState = { tasks: Cursor[]; samples: number; lastPollAt: number };
+export type SourceState = { tasks: Cursor[]; incidents?: ResultIncident[]; samples: number; lastPollAt: number };
 export type Receipt = NonNullable<ResultReading['event']> & Pick<ResultReading, 'projectId' | 'environment' | 'priority'>;
 
 const windowMs = 300_000;
@@ -52,11 +55,12 @@ function isFinal(r: FinalResult, now: number): boolean {
 
 function resetStreak(c: Cursor): void {
   c.failures = [];
+  c.pending = [];
   c.successes = 0;
 }
 
 /** 仅最终交付参与计数。重读、重试、序号缺口和旧记录都不能凑出连续失败。 */
-function consume(c: Cursor, batch: FinalResult[], now: number, receipts: Receipt[]): void {
+function consume(c: Cursor, batch: FinalResult[], now: number, receipts: Receipt[], incidents: ResultIncident[]): void {
   const row = c.row;
   if (batch.length > 2000 || !batch.every(r => isFinal(r, now))) {
     row.gap = '本次结果缺少有效序号、时间或最终交付状态';
@@ -69,6 +73,7 @@ function consume(c: Cursor, batch: FinalResult[], now: number, receipts: Receipt
   }
   c.recent = c.recent.filter(([, at]) => at >= now - windowMs);
   const seen = new Set(c.recent.map(([id]) => id));
+  const priorFailures = new Set(c.affected?.map(f => f.id));
   for (const r of ordered) {
     if (r.seq <= c.seq) continue;
     if (c.seq && r.seq !== c.seq + 1) {
@@ -83,7 +88,7 @@ function consume(c: Cursor, batch: FinalResult[], now: number, receipts: Receipt
       continue;
     }
     const id = hash(r.id);
-    if (seen.has(id)) continue;
+    if (seen.has(id) || (c.incidentId && priorFailures.has(id))) continue;
     if (seen.size >= 5000) {
       row.gap = '结果超过当前处理上限，暂缓判定';
       resetStreak(c);
@@ -94,6 +99,7 @@ function consume(c: Cursor, batch: FinalResult[], now: number, receipts: Receipt
     if (row.lastAt && at - row.lastAt > windowMs) resetStreak(c);
     row.lastAt = at;
     row.code = r.code;
+    row.reason = r.outcome === 'failed' && r.reason && resultReasons.includes(r.reason) ? r.reason : undefined;
     row.recent = [...(row.recent ?? []), { at, outcome: r.outcome, route: r.route, code: r.code }].slice(-4);
     let change: 'failed' | 'recovered' | undefined;
     if (r.outcome === 'failed') {
@@ -123,7 +129,11 @@ function consume(c: Cursor, batch: FinalResult[], now: number, receipts: Receipt
       } else row.state = 'delivered';
     }
     if (change) {
-      row.event = { id: hash(row.id + '/' + r.seq), at: now, state: change, title: resultTitle(row) };
+      row.event = { id: hash([row.id, r.seq, at, id].join('/')), at: now, state: change, title: resultTitle(row) };
+    }
+    recordImpact(c, row, incidents, r.outcome === 'failed' ? failedRequest(row.id, id, at, r.userKey) : undefined, change);
+    if (change === 'recovered') priorFailures.clear();
+    if (change && row.event) {
       receipts.push({ ...row.event, projectId: row.projectId, environment: row.environment, priority: row.priority });
     }
   }
@@ -132,6 +142,7 @@ function consume(c: Cursor, batch: FinalResult[], now: number, receipts: Receipt
 /** 在同一轮一次性提交所有游标和隔离回执。没有声明、读取失败均保留上一次业务结论。 */
 export function observe(source: ResultSource, previous: SourceState | undefined, doc: unknown, now: number, error?: string) {
   const receipts: Receipt[] = [];
+  const incidents = previous?.incidents ?? [];
   const tasks = new Map((previous?.tasks ?? []).map(c => [c.row.id, c]));
   const touched = new Set<string>();
   function touch(component: string, name: string) {
@@ -170,7 +181,7 @@ export function observe(source: ResultSource, previous: SourceState | undefined,
       if (!plainLabel(item.name) || (tasks.size >= 100 && !tasks.has(taskKey(source, item.componentId)))) continue;
       const c = touch(item.componentId, item.name);
       c.row.guidance = item.guidance;
-      if (Array.isArray(results)) consume(c, results, now, receipts);
+      if (Array.isArray(results)) consume(c, results, now, receipts, incidents);
       else c.row.gap = '没有读到逐笔结果列表';
     }
   }
@@ -185,5 +196,8 @@ export function observe(source: ResultSource, previous: SourceState | undefined,
       c.row.nextAt = now + source.intervalSeconds * 1000;
     }
   }
-  return { state: { samples: (previous?.samples ?? 0) + 1, lastPollAt: now, tasks: [...tasks.values()] }, receipts };
+  // 活跃故障始终保留。旧链接过期后明确报缺失，不借用同一任务最近的事件。
+  const retained = incidents.filter(item => !item.recovery)
+    .concat(incidents.filter(item => item.recovery).sort((a, b) => a.recovery!.at - b.recovery!.at).slice(-50));
+  return { state: { incidents: retained, samples: (previous?.samples ?? 0) + 1, lastPollAt: now, tasks: [...tasks.values()] }, receipts };
 }

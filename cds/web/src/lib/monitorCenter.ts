@@ -196,6 +196,7 @@ export interface AlarmChannelView {
 
 export interface UptimeSummary {
   results?: import('../../../src/shared/monitor-result.js').ResultReading[];
+  resultIncident?: import('../../../src/shared/monitor-result.js').ResultIncident;
   resultsIssue?: string;
   alarm?: AlarmChannelView;
   /** 用户自己配的通知通道状态。不下发 = 不知道，前端不许兜空数组当「一条都没有」。 */

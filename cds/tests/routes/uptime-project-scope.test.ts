@@ -77,6 +77,17 @@ describe('存活监控项目作用域', () => {
       expect((await get(appWith('proj-a'), url + '?subscribed=true')).body.results).toBeUndefined();
       const admin = express().use((req, _res, next) => { Object.assign(req, { cdsUser: { isSystemOwner: true } }); next(); }).use(appWith());
       expect((await get(admin, url)).body.results).toHaveLength(2);
+      const id = 'b'.repeat(32);
+      const event = { taskId: 'proj-b', projectId: 'proj-b', environment: 'staging', failure: { id }, name: '仅项目乙可读' };
+      writeFileSync(join(dir, 'results.json'), JSON.stringify(data.map(row => ({
+        ...row, environment: 'staging', incidents: [event],
+      }))));
+      const linked = url + '?resultEvent=' + id;
+      expect((await get(appWith(), linked)).body.resultIncident).toBeUndefined();
+      expect(JSON.stringify((await get(appWith('proj-a'), linked)).body)).not.toContain('仅项目乙可读');
+      expect(JSON.stringify((await get(admin, url)).body)).not.toContain('仅项目乙可读');
+      expect((await get(appWith('proj-b'), linked)).body.resultIncident).toEqual(event);
+      expect((await get(admin, linked)).body.resultIncident).toEqual(event);
       writeFileSync(join(dir, 'results.json'), '{');
       const broken = await get(admin, url);
       expect(broken.body.resultsIssue).toContain('暂时读不到');

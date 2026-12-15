@@ -37,6 +37,7 @@ import { ARTIFACT_STALL_COMPONENT_ID } from './artifact-verification-stall.js';
 
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
+import { isPreviewInstance } from './preview-instance.js';
 import { isSelfCheckEndpoint, SELF_PROJECT_ID } from './self-monitoring-bootstrap.js';
 import http from 'node:http';
 import path from 'node:path';
@@ -1588,7 +1589,7 @@ export class UptimeMonitorService {
       const id = `${legacy ? 'self' : 'health'}-collection-${createHash('sha256').update(legacy ? first.url! : key).digest('hex').slice(0, 16)}`;
       const targetId = `monitor@${id}`;
       members.forEach(t => { t.collectionTargetId = targetId; });
-      const environment = resolveMonitorEnvironment({ source: 'custom', declared: first.monitor?.environment,
+      const environment = isSelfMetric(first) && isPreviewInstance() ? 'preview' : resolveMonitorEnvironment({ source: 'custom', declared: first.monitor?.environment,
         boundBranchId: first.monitor?.boundBranchId, previewBranchId: first.monitor?.previewBranchId });
       targets.push({ ...first, id: targetId, profileId: id, monitor: undefined, collection: true,
         collectionTargetId: undefined, collectionMembers: members.filter(t => t.active).map(t => ({ id: t.id, name: t.name })),
@@ -2192,7 +2193,10 @@ export class UptimeMonitorService {
     const monitor = source === 'custom'
       ? (this.deps.state.getUptimeMonitors?.() || []).find((m) => m.id === record.profileId)
       : undefined;
-    const environment = record.collectionEnvironment ?? resolveMonitorEnvironment({
+    // 仅本实例的自检使用部署事实。预览控制台仍可观察其他环境的目标。
+    const previewSelf = record.projectId === SELF_PROJECT_ID && monitor?.kind === 'health-json'
+      && isSelfCheckEndpoint(monitor.url || '') && isPreviewInstance();
+    const environment = previewSelf ? 'preview' : record.collectionEnvironment ?? resolveMonitorEnvironment({
       source,
       declared: monitor?.environment,
       // 写入时盖的戳优先；没有戳就当场反查一次（存量监控是在这个字段出现之前

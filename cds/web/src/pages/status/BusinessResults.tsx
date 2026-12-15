@@ -1,5 +1,5 @@
 import { Bell, BellOff, Check, ChevronDown, CircleCheck, CircleX, Clock3, GitBranch, PauseCircle, X } from 'lucide-react';
-import { resultTitle, type ResultReading } from '../../../../src/shared/monitor-result';
+import { resultTitle, resultAction, resultEventPath, type ResultReading } from '../../../../src/shared/monitor-result';
 import { formatClock, type UptimeSummary } from '@/lib/monitorCenter';
 import './business-results.css';
 
@@ -22,10 +22,7 @@ function conclusion(row: ResultReading): [string, string?, string?] {
   if (row.gap) return [`${row.name}暂时没有新结果`, row.gap,
     row.lastAt ? `上次记录　${resultTitle(row)}` : undefined];
   if (row.state === 'failed') {
-    const action = row.block === 'billing' ? '请先补足余额，再重试失败的任务。'
-      : row.block === 'quota' ? '请先增加可用额度，或等额度重置后再试。'
-      : row.block === 'rate_block' ? '请核对限流规则，解除限制后再试。'
-      : row.guidance?.action;
+    const action = resultAction(row, row.guidance);
     return [resultTitle(row), row.guidance?.impact, action];
   }
   if (row.state === 'recovered') return [`${row.name}已恢复`, '原线路已连续两次成功。', '此前失败的任务仍需单独核对。'];
@@ -64,12 +61,13 @@ function Evidence({ row, now, context }: { row: ResultReading; now: number; cont
       <div><strong>{event.title}</strong><div>{context}</div></div>
     </div>}
     <dl>
-      {event && <><dt>上次提醒</dt><dd>{clock(event.at, now)} · {isFailure ? '失败' : '恢复'}提醒仅在测试中记录</dd></>}
+      {event && <><dt>上次提醒</dt><dd>{clock(event.at, now)} · {isFailure ? '失败' : '恢复'}提醒已记录</dd></>}
       <dt>检查目标</dt><dd>{row.guidance?.target || row.name}</dd>
       {row.code && <><dt>最近响应</dt><dd>HTTP {row.code}</dd></>}
       {row.lastSuccessAt && <><dt>最近成功</dt><dd>{clock(row.lastSuccessAt, now)}</dd></>}
       <dt>最近采集</dt><dd>{clock(row.checkedAt, now)}</dd>
     </dl>
+    {event?.hasDetail && <a className="br-event-link" href={resultEventPath(event.id)}>查看事件详情</a>}
   </div>;
 }
 
@@ -109,10 +107,12 @@ function ResultCard({ row, context, now, featured }: { row: ResultReading; conte
       <div className="br-context">{context}</div>
       {content}
     </div>
-    <details className="br-more">
+    {row.event?.hasDetail ? <div className="br-more">
+      <a className="br-event-link" href={resultEventPath(row.event.id)}><Notify size={17} aria-hidden />{receipt}<strong>查看事件详情</strong></a>
+    </div> : <details className="br-more">
       <summary><Notify size={17} aria-hidden />{receipt}<span><span className="br-show">查看详情</span><span className="br-hide">收起详情</span></span><ChevronDown aria-hidden size={16} /></summary>
       {evidence}
-    </details>
+    </details>}
   </article>;
 }
 

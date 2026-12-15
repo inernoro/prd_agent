@@ -119,10 +119,9 @@ function parseGuidance(value: unknown): DiscoveredMonitor['guidance'] {
   const action = plainLabel(g.action, 160);
   const seconds = g.windowSeconds;
   if (!target || !issue || !impact || !action) return;
-  if (seconds === undefined) return { target, issue, impact, action };
-  if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 1 || seconds > 31 * 86400) return;
+  if (seconds !== undefined && (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 1 || seconds > 31 * 86400)) return;
   const readingLabel = plainLabel(g.readingLabel, 24);
-  return { target, issue, impact, action, windowSeconds: seconds, ...(readingLabel ? { readingLabel } : {}) };
+  return { target, issue, impact, action, ...(seconds !== undefined ? { windowSeconds: seconds } : {}), ...(readingLabel ? { readingLabel } : {}) };
 }
 
 /** 把 health+json 的 checks 摊平成 [componentId, check] 列表。三种写法都认，与 findHealthCheck 同口径。 */

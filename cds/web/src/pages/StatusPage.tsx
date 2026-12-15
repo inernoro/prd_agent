@@ -22,6 +22,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { ServiceEventDetail } from './status/ServiceEventDetail';
+import { ResultEventDetail } from './status/ResultEventDetail';
 import { BusinessResults } from './status/BusinessResults';
 import { MonitorCatalog } from './status/BusinessHome';
 import { MonitorWorkspace } from './status/MonitorWorkspace';
@@ -113,15 +115,18 @@ export function StatusPage(): JSX.Element {
   const canManageNotifications = useCanManageConsole();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = readStatusLocation(searchParams);
+  const resultEvent = searchParams.get('resultEvent');
+  const [loadedEvent, setLoadedEvent] = useState<string | null>(null);
   const workspaceEntry = useMemo(() => {
     const targetId = searchParams.get('target');
     const incidentId = searchParams.get('incident');
     if (!targetId || !incidentId) return undefined;
-    return { targetId, incidentId, detectedAt: searchParams.get('detectedAt') ?? undefined };
+    return { targetId, incidentId, reportId: searchParams.get('report') ?? undefined, detectedAt: searchParams.get('detectedAt') ?? undefined };
   }, [searchParams]);
   const [catalogProject, setCatalogProject] = useState<string | null>(null);
   const [environment, setEnvironment] = useState('all');
   const [subscriptionBusy, setSubscriptionBusy] = useState(false);
+  const serviceNotice = !!workspaceEntry && searchParams.get('notice') === '1';
   const [summary, setSummary] = useState<UptimeSummary | null>(null);
   const [incidents, setIncidents] = useState<UptimeIncidentView[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -140,7 +145,7 @@ export function StatusPage(): JSX.Element {
   const [coverageOpen, setCoverageOpen] = useState(false);
   const [addedServices, setAddedServices] = useState<{ key: number; targetIds: string[] }>();
   const [workspacePanel, setWorkspacePanel] = useState<{ panel: 'connect' | 'notify'; targetId?: string } | null>(null);
-  const boardView = location.view;
+  const boardView = resultEvent !== null ? 'home' : location.view;
   const setBoardView = (view: BoardView): void => { setSearchParams(view === 'home' ? {} : { view }); };
   useEffect(() => {
     if (location.targetId) setSelectedId(location.targetId);
@@ -172,12 +177,15 @@ export function StatusPage(): JSX.Element {
     const ticket = readGate.current.begin();
     setRefreshing(true);
     try {
+      const eventQuery = resultEvent === null ? '' : '&resultEvent=' + encodeURIComponent(resultEvent);
       const [next, incidentPayload] = await Promise.all([
-        apiRequest<UptimeSummary>(`/api/uptime/summary?segments=${SEGMENTS}`),
-        apiRequest<{ incidents: UptimeIncidentView[] }>('/api/uptime/incidents?limit=100'),
+        apiRequest<UptimeSummary>(`/api/uptime/summary?segments=${SEGMENTS}${eventQuery}`),
+        resultEvent !== null || serviceNotice ? Promise.resolve({ incidents: [] })
+          : apiRequest<{ incidents: UptimeIncidentView[] }>('/api/uptime/incidents?limit=100'),
       ]);
       if (!mounted.current || !readGate.current.accept(ticket)) return;
       setSummary(next);
+      setLoadedEvent(resultEvent);
       setIncidents(incidentPayload.incidents || []);
       setNow(Date.now());
       setError(null);
@@ -187,7 +195,7 @@ export function StatusPage(): JSX.Element {
       setError(userErrorMessage(err));
       setRefreshing(false);
     }
-  }, []);
+  }, [resultEvent, serviceNotice]);
 
   useEffect(() => {
     void load();
@@ -435,10 +443,25 @@ export function StatusPage(): JSX.Element {
             </div>
           ) : null}
 
-          {phase === 'loading' ? (
+          {phase === 'loading' || (resultEvent !== loadedEvent && !error) ? (
             boardView === 'home' ? <MonitorHomeSkeleton /> : <MonitorCenterSkeleton />
-          ) : phase === 'error' || !summary || !headline ? (
+          ) : phase === 'error' || !summary || !headline || resultEvent !== loadedEvent ? (
             <MonitorCenterErrorCard message={error || '暂时无法读取监控记录'} onRetry={() => void load()} retrying={refreshing} pollSeconds={POLL_INTERVAL_MS / 1000} />
+          ) : resultEvent !== null ? (
+            <div className="monitor-page-content" key={resultEvent}>
+              <ResultEventDetail summary={summary} eventId={resultEvent} now={now} readFailed={!!error}
+                onBack={() => setBoardView('home')} onOpen={id => setSearchParams({ resultEvent: id })} />
+            </div>
+          ) : workspaceEntry && serviceNotice ? (
+            <div className="monitor-page-content" key={JSON.stringify(workspaceEntry)}>
+              <ServiceEventDetail entry={workspaceEntry} target={targets.find(t => t.id === workspaceEntry.targetId)}
+                generatedAt={summary.generatedAt} now={now} readFailed={!!error} onBack={() => setBoardView('home')}
+                onService={() => { const params = new URLSearchParams(searchParams); params.delete('notice'); setSearchParams(params); }} />
+            </div>
+          ) : workspaceEntry && !targets.some(t => t.id === workspaceEntry.targetId) ? (
+            <div className="result-issue" role="status">这条通知关联的监控已移除，或当前账号没有查看权限。
+              <Button variant="outline" onClick={() => setBoardView('home')}>返回监控总览</Button>
+            </div>
           ) : (
             <>
               {proberLiveness(summary)?.stalled || !summary.enabled ? <div role="alert" className="rounded-lg border border-warn/40 bg-warn-soft p-4 text-warn">{summary.enabled ? '检查器未按时更新' : '检查器已关闭'}，下方为最近记录，不能据此确认当前业务正常。请在监控管理中排查检查器。</div> : null}

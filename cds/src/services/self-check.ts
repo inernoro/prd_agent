@@ -533,7 +533,14 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
       status: docker.ok && docker.ms <= DOCKER_PING_MAX_MS ? 'pass' : 'fail',
       output: docker.ok ? `Docker ${docker.detail ?? ''} 响应 ${docker.ms}ms`.trim() : `Docker 打不通：${docker.detail ?? '未知原因'}`,
     },
-    { name: 'CDS · Docker 响应', publicName: '容器管理响应', op: 'lte', value: DOCKER_PING_MAX_MS, failuresToAlarm: 1, severity: 'P0' },
+    {
+      name: 'CDS · Docker 响应', publicName: '容器管理响应', op: 'lte', value: DOCKER_PING_MAX_MS, failuresToAlarm: 1, severity: 'P0',
+      guidance: {
+        target: '容器管理服务', issue: '容器管理服务未能及时响应',
+        impact: '新部署、重启和日志查询可能受阻。现有业务是否可用要看入口检查。',
+        action: '核对 Docker 服务状态、主机负载和连接权限，再复查响应时间。',
+      },
+    },
     time,
   ));
 
@@ -549,7 +556,15 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
         ? `${live} 条通知通道有成功投递的记录`
         : '没有一条通知通道有成功投递的记录 —— 配了但从没发成功过的也不算；现在出问题不确定有没有人会被通知（去演练一次，成功一次就算通）',
     },
-    { name: 'CDS · 通知通道', publicName: '手机通知连接', op: 'gte', value: 1, failuresToAlarm: 1, severity: 'P1' },
+    {
+      name: 'CDS · 通知通道', publicName: '手机通知连接', op: 'gte', value: 1, failuresToAlarm: 1, severity: 'P1',
+      guidance: {
+        target: '通知通道', issue: '还没有通知通道成功送达过提醒',
+        impact: '发生故障时，值班人可能收不到提醒。',
+        action: '打开通知设置，核对接收人和通道，再发送一条测试提醒确认送达。',
+        readingLabel: '有成功记录的通道',
+      },
+    },
     time,
   ));
 

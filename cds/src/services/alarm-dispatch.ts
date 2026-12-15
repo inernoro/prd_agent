@@ -24,6 +24,9 @@
 import { PhoneDispatchQueue, type PhoneItem } from './phone-dispatch-queue.js';
 import { withAlarmDeliveryHistory } from './alarm-delivery-history.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
+import { phoneIncidentUrl } from './monitor-incident-link.js';
+import { buildBarkUrl } from './bark-message.js';
+export { buildBarkUrl, BARK_LEVELS } from './bark-message.js';
 import { MapNotifier, buildNotificationPayload } from './map-notifier.js';
 import { alarmPlaceholders, renderAlarmMessage, renderPhoneMessage } from './alarm-route.js';
 import type { AlarmChannelConfig, AlarmEvent, AlarmMessage } from './alarm-route.js';
@@ -52,11 +55,7 @@ export function configurePhoneDispatch(file: string, history: ServerEventLogSink
 }
 export function phoneDispatchConfigured() { return Boolean(phoneQueue); }
 
-const DEFAULT_BARK_SERVER = 'https://api.day.app';
 const DEFAULT_TIMEOUT_MS = 8000;
-
-/** Bark 支持的时效级别。写别的它会忽略，所以这里先挡住。 */
-export const BARK_LEVELS: ReadonlyArray<string> = ['critical', 'active', 'timeSensitive', 'passive'];
 
 /**
  * 渲染模板。
@@ -76,25 +75,6 @@ export function renderTemplate(
 
 const asIs = (v: string): string => v;
 const jsonEscape = (v: string): string => JSON.stringify(v).slice(1, -1);
-
-export function buildBarkUrl(channel: AlarmChannelConfig, message: AlarmMessage): string {
-  const bark = channel.bark;
-  if (!bark) throw new Error('bark 通道缺少配置');
-  const base = (bark.serverUrl || DEFAULT_BARK_SERVER).trim().replace(/\/+$/, '');
-  const url = new URL(
-    `${base}/${encodeURIComponent(bark.key.trim())}`
-    + `/${encodeURIComponent(message.title)}/${encodeURIComponent(message.body)}`,
-  );
-  url.searchParams.set('group', message.group || bark.group?.trim() || 'CDS 监控');
-  if (bark.sound?.trim()) url.searchParams.set('sound', bark.sound.trim());
-  // 通道未指定时采用事件级别；未确认业务影响的检查异常不升级为紧急打断。
-  const level = bark.level?.trim() || message.level;
-  if (BARK_LEVELS.includes(level)) url.searchParams.set('level', level);
-  if (message.icon) url.searchParams.set('icon', message.icon);
-  if (message.url) url.searchParams.set('url', message.url);
-  if (bark.call) url.searchParams.set('call', '1');
-  return url.toString();
-}
 
 async function httpSend(
   url: string,
@@ -132,7 +112,8 @@ export function independentIncidentUrl(channel: AlarmChannelConfig, event: Alarm
     url.searchParams.set('detectedAt', event.detectedAt);
     // 通知上下文只放片段，不发送给静态托管方，也不写进公开快照。
     const fragment = new URLSearchParams(url.hash.slice(1));
-    fragment.set('notice', JSON.stringify({ detailUrl, targetId: event.targetId, incidentId: event.incidentId, name: event.targetName.slice(0, 120),
+    const destination = detailUrl && channel.kind === 'bark' ? phoneIncidentUrl(detailUrl, event) : detailUrl;
+    fragment.set('notice', JSON.stringify({ detailUrl: destination, targetId: event.targetId, incidentId: event.incidentId, name: event.targetName.slice(0, 120),
       environment: event.environmentLabel, drill: event.drill, finding: event.finding, assessment: event.assessment, count: event.affectedChecks,
       detectedAt: event.detectedAt, recovered: event.kind.endsWith('-recovered') }));
     url.hash = fragment.toString();

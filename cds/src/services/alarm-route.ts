@@ -1,3 +1,4 @@
+import { phoneIncidentUrl } from './monitor-incident-link.js';
 import { alarmNotification } from './notification-report.js';
 import { NOTIFICATION_ENVIRONMENTS, type NotificationFacts } from '../shared/notification-templates.js';
 import { identityLabel, type AlarmIdentity } from './alarm-identity.js';
@@ -247,7 +248,9 @@ export function renderAlarmMessage(event: AlarmEvent, opts: { boardUrl?: string 
 }
 /** 手机锁屏只展示经过模板脱敏的业务首句，环境次之。图标来源只用配置的控制台域名。 */
 export function renderPhoneMessage(event: AlarmEvent, url?: string, consoleUrl?: string): AlarmMessage {
-  const base = renderAlarmMessage(event, { boardUrl: url });
+  // 仅在控制台默认落点是报告时改用原事件。显式配置的独立入口仍优先。
+  const boardUrl = url && url === consoleUrl ? phoneIncidentUrl(url, event) : url;
+  const base = renderAlarmMessage(event, { boardUrl });
   let icon = base.icon;
   if (consoleUrl) {
     try {

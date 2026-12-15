@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { plainLabel } from './services/monitor-discovery.js';
+import { notifyTestReceipt, testDestination } from './services/result-notification.js';
+import { projectResults } from './services/monitor-projection.js';
 import { observe, sourceKey, type Receipt, type ResultSource, type SourceState } from './services/monitor-results.js';
 
 async function readSource(s: ResultSource) {
@@ -42,6 +44,7 @@ async function save(path: string, data: unknown) {
 interface Checkpoint { sources: Record<string, SourceState>; receipts: Receipt[] }
 
 async function main() {
+  const destination = testDestination(process.env);
   const root = process.env.CDS_MONITOR_RUNTIME_DIR;
   if (!root) throw new Error('需要独立工作目录 CDS_MONITOR_RUNTIME_DIR');
   const stateFile = join(root, 'checkpoint.json');
@@ -75,6 +78,7 @@ async function main() {
   }
   const startedAt = Date.now();
   let commit = Promise.resolve();
+  let delivery = Promise.resolve();
   async function run(source: ResultSource) {
     const key = sourceKey(source);
     while (true) {
@@ -83,11 +87,17 @@ async function main() {
       commit = commit.then(async () => {
         const result = observe(source, checkpoint.sources[key], doc, Date.now(), error);
         checkpoint.sources[key] = result.state;
-        // 本地隔离收件箱，与采样位置一并提交。没有外发路径。
+        // 先保存回执和采样位置。进程重启不会再次投递同一批。
         checkpoint.receipts = checkpoint.receipts.concat(result.receipts).slice(-500);
         await save(stateFile, checkpoint);
-        const rows = Object.values(checkpoint.sources).flatMap(s => s.tasks.map(c => c.row));
+        const rows = projectResults(Object.values(checkpoint.sources));
         await save(viewFile, rows);
+        if (destination) for (const receipt of result.receipts) {
+          delivery = delivery.then(async () => {
+            const status = await notifyTestReceipt(receipt, destination);
+            if (status) console.log(JSON.stringify({ event: receipt.id, status }));
+          });
+        }
         console.log(JSON.stringify({ startedAt, source: source.id, at: result.state.lastPollAt, samples: result.state.samples,
           received: result.receipts.length, gaps: result.state.tasks.filter(c => c.row.gap).length }));
       });
