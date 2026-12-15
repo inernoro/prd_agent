@@ -227,7 +227,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
         {pendingUnconfirmed ? <p role="alert" className="text-sm text-destructive">操作结果尚未确认：{actionError || '正在核验服务端实际状态'}。正在重新读取实际状态；确认仍待处理后才能再次决定。<Button type="button" variant="outline" size="sm" className="ml-2" onClick={() => void refresh(true)}>确认实际状态</Button></p> : null}
         <DialogFooter className="flex-wrap gap-2">
           <Button type="button" variant="ghost" onClick={deferPending} disabled={busy}>
-            {requests.length > 1 ? '全部稍后处理' : '稍后处理'}
+            稍后处理
           </Button>
           <Button type="button" variant="outline" onClick={reject} disabled={busy || pendingUnconfirmed}>
             拒绝
