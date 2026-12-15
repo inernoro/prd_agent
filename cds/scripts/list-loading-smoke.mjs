@@ -183,7 +183,9 @@ try {
   await page.setViewportSize({ width: 1360, height: 900 });
   await page.goto(base + '/branches/fixture-project');
   await page.waitForSelector('[aria-busy="true"] .cds-branch-card-grid article');
-  await page.getByRole('link', { name: '项目', exact: true }).click();
+  // The branch toolbar now groups project actions. The project navigation remains
+  // available while data is pending and must navigate without a document reload.
+  await page.locator('a[href="/project-list"]:visible').first().click();
   await page.waitForSelector('article a[href="/branches/fixture-project"]');
   await noEffect();
   console.log('PASS dark390 aligned geometry; reduced motion; rapid SPA switch with no overlay');

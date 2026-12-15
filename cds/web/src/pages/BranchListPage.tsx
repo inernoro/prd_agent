@@ -4768,7 +4768,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               })()}
               onClose={() => {
                 const source = detailDrawerBranchId ? document.querySelector(`[data-branch-card-id="${CSS.escape(detailDrawerBranchId)}"]`) : null;
-                runSurfaceMotion(() => { flushSync(() => { setDetailDrawerBranchId(null); setDetailDrawerResourceFocus(null); }); if (source instanceof HTMLElement && source.isConnected) source.focus({ preventScroll: true }); }, source, true, true);
+                // A URL-opened drawer has no card transition to reverse. Commit the close
+                // synchronously before replacing the search string cancels pending motion.
+                runSurfaceMotion(() => { flushSync(() => { setDetailDrawerBranchId(null); setDetailDrawerResourceFocus(null); }); if (source instanceof HTMLElement && source.isConnected) source.focus({ preventScroll: true }); }, returnBranchId ? null : source, true, true);
                 if (returnBranchId) {
                   const next = new URLSearchParams(location.search);
                   for (const key of ['branch', 'branchTab', 'configSection']) next.delete(key);
