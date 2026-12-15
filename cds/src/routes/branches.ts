@@ -100,6 +100,7 @@ import { SqlConsoleExecutionError, type SqlConsoleResult } from '../services/sql
 import { executeSqlConsole, type SqlConsoleOptions } from '../services/sql-console-executor.js';
 import { RESOURCE_TCP_PROXY_SCRIPT, resourceTcpAccessConfig } from '../services/resource-tcp-access.js';
 import { databaseApprovalBinding } from '../services/database-approval-binding.js';
+import { UnsupportedDatabaseApproval } from '../services/operator-approval.js';
 import { operatorOpRegistry } from '../services/operator-console.js';
 import { explainMissingTable, foreignSchemaRefusal } from '../services/db-error-explain.js';
 import {
@@ -10599,10 +10600,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const branch = stateService.getBranch(String(args?.branchId || ''));
     if (!branch || !args?.projectId || branch.projectId !== args.projectId) throw new Error('项目与分支不匹配，未执行数据库操作。');
     const resource = (await getBranchResourceSnapshot(branch)).find((item) => item.id === args?.resourceId);
-    if (!resource || resource.source !== 'infra' || resource.kind !== 'database') throw new Error('数据库资源不存在，未执行操作。');
+    if (!resource || resource.source !== 'infra') throw new Error('数据库资源不存在，未执行操作。');
+    // The catalog can provision SQL Server even though data management has no T-SQL runner.
+    // The unified resource can therefore still be classified as a generic service.
+    const raw = getUnifiedResourceInternalRaw(resource) as InfraService;
+    if (raw.basePresetId === 'sqlserver' || /(?:^|\/)mssql\/server(?:[:@]|$)/i.test(raw.dockerImage)
+        || resourceWorkbenchRuntimeKey(resource.runtime) === 'sqlserver') throw new UnsupportedDatabaseApproval();
+    if (resource.kind !== 'database') throw new Error('数据库资源不存在，未执行操作。');
     const runtime = resourceRuntimeKey(resource.runtime);
     if (mongo ? runtime !== 'mongodb' : runtime !== 'mysql' && runtime !== 'postgres') throw new Error('数据库类型与审批通道不匹配。');
-    const service = structuredClone(getUnifiedResourceInternalRaw(resource) as InfraService);
+    const service = structuredClone(raw);
     const frozenBranch = structuredClone(branch);
     if (service.status !== 'running' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(service.containerName || '')) throw new Error('数据库实例未运行，请启动后重新申请。');
     const write = mongo ? buildMongoStructuredWrite(mongoJsonObject(args?.write, 'write'), mongoDatabaseForBranch(service, frozenBranch)) : null;

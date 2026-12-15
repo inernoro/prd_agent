@@ -50,7 +50,7 @@ describe('operator-console 人类鉴权门', () => {
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-opc-'));
-    const stateService = new StateService(path.join(tmpDir, 'state.json'));
+    const stateService = new StateService(path.join(tmpDir, 'state.json'), tmpDir);
     const app = express();
     app.use(express.json());
     // 模拟 server.ts 顶层 auth:持久化会话会同时挂 cdsUser + cdsSession。
@@ -116,6 +116,22 @@ describe('operator-console 人类鉴权门', () => {
   it('系统所有者调用 approve(请求不存在)→ 过了鉴权门,落到 404 而非 403', async () => {
     const res = await request(server, 'POST', '/api/cds-system/operator/requests/nope/approve', {}, OWNER);
     expect(res.status).toBe(404);
+  });
+
+  it('信息中心只给所有者返回待批与异常，人工拒绝后不产生预检提醒', async () => {
+    const url = '/api/cds-system/operator/request';
+    const inbox = url + 's?view=inbox';
+    const created = await request(server, 'POST', url, { opId: 'host.stats' });
+    expect(created.status).toBe(202);
+    const id = created.body.request.id;
+    expect((await request(server, 'GET', inbox, undefined, MEMBER)).status).toBe(403);
+    expect((await request(server, 'GET', inbox, undefined, OWNER)).body).toEqual({
+      ok: true, pending: [expect.objectContaining({ id })], alerts: [],
+    });
+    const rejected = await request(server, 'POST', url + 's/' + id + '/reject', {}, OWNER);
+    expect(rejected.body.request).toMatchObject({ status: 'rejected', approvedBy: 'owner' });
+    expect((await request(server, 'GET', inbox, undefined, OWNER)).body).toEqual({ ok: true, pending: [], alerts: [] });
+    expect((await request(server, 'GET', url + 's', undefined, OWNER)).body.recent[0].id).toBe(id);
   });
 
   it('AI 仍可发起待批请求 POST /operator/request(请求入口对 AI 开放)', async () => {
