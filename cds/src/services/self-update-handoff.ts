@@ -2,9 +2,11 @@ import type { spawn } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import type { SelfMaintenanceRuntime, SelfMaintenanceOwner, SelfMaintenanceCheckpoint } from './self-maintenance-runtime.js';
 
-/** 仅已获许可的自更新向直属新版 supervisor 回传 85，其余启动方式保持原来的正常退出码。 */
+/** 已获许可时，systemd 启动脚本可接管三种计划重启，原 supervisor 仍只接管自更新。 */
 export function plannedMasterExitCode(source: string): 0 | 85 {
   const parent = process.ppid;
+  if (parent > 1 && process.env.CDS_SYSTEMD_MASTER_PARENT_PID === String(parent)
+    && ['api.self-update', 'api.self-restart', 'api.self-force-sync'].includes(source)) return 85;
   return source === 'api.self-update' && parent > 1 && process.env.CDS_MASTER_HANDOFF_PARENT_PID === String(parent) ? 85 : 0;
 }
 
