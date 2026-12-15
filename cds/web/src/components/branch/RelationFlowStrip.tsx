@@ -25,6 +25,8 @@ export interface FlowChip {
   sub: string;
   /** 前缀是按名约定兜底出来的（compose 里没声明）：描边用虚线 */
   inferred?: boolean;
+  /** 是否有任意分支服务（含壳服务或简单子域壳）在原始关系图中直接引用该基础设施 */
+  referenced?: boolean;
   problem?: 'warn' | 'bad';
   problemCount?: number;
 }
@@ -119,8 +121,15 @@ export function layoutFlow(payload: RelationPayload, entryHost?: string): FlowMo
   const tail: FlowChip[] = [];
   const tailLinks: FlowLink[] = [];
   const memberIdx = (id: string): number => members.findIndex((c) => c.id === id);
+  const referencedInfra = new Set(graph.edges.filter((e) => e.to.startsWith('infra:')).map((e) => e.to));
   for (const n of graph.nodes.filter((x) => x.kind === 'infra')) {
-    tail.push({ id: n.id, kind: isRedis(n) ? 'r' : 'db', name: n.name || n.id.replace(/^infra:/, ''), sub: '所有分支共用' });
+    tail.push({
+      id: n.id,
+      kind: isRedis(n) ? 'r' : 'db',
+      name: n.name || n.id.replace(/^infra:/, ''),
+      sub: '所有分支共用',
+      referenced: referencedInfra.has(n.id),
+    });
   }
   for (const e of graph.edges) {
     if (!e.to.startsWith('infra:')) continue;
@@ -255,7 +264,7 @@ function partitionTail(model: FlowModel, showAll: boolean): { visibleTail: FlowC
   const linked = new Set(model.tailLinks.map((l) => l.to));
   const keepIdx: number[] = [];
   model.tail.forEach((c, idx) => {
-    if (linked.has(idx) || c.kind === 'ext' || Boolean(c.problem)) keepIdx.push(idx);
+    if (linked.has(idx) || Boolean(c.referenced) || c.kind === 'ext' || Boolean(c.problem)) keepIdx.push(idx);
   });
   // 若全部尾节点都无直接连线，默认保留前 2 个做代表，其余折叠
   const effectiveKeep = keepIdx.length > 0 ? keepIdx : model.tail.map((_, idx) => idx).slice(0, 2);

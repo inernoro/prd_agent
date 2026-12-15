@@ -1988,13 +1988,93 @@ describe('专业遥测升级：平滑时序（默认 1）与服务×时间热力
     expect(rowMatches).toHaveLength(8);
     expect(rowMatches[0]).toBe('api');
     expect(rowMatches[1]).toBe('llmgw-serve');
-    // 已停容器 worker-dead 右栏不端出停机前残值 <b>4.56%</b>，只显示「停止」（历史格子悬停提示仍保留过去采样）
+    // 已停容器 worker-dead 右栏不端出停机前残值 <b>4.56%</b>，只显示「已停止」（历史格子悬停提示仍保留过去采样）
     const deadRowStart = html.indexOf('data-heatmap-service="worker-dead"');
     const deadRowHtml = html.slice(deadRowStart, html.indexOf('</div></div>', deadRowStart) + 20);
-    expect(deadRowHtml).toContain('<span class="font-bold text-bad">停止</span>');
+    expect(deadRowHtml).toContain('<span class="font-bold text-bad">已停止</span>');
     expect(deadRowHtml).not.toContain('<b class="text-foreground">4.56%</b>');
-    // 空桶画成虚线空槽
+    // 空桶画成内描边空槽（零边框占位以适配 375px 移动端 120 桶高密排布），图例保留虚线样式说明
+    expect(html).toContain('data-heatmap-empty="true"');
     expect(html).toContain('border-dashed');
+  });
+
+  it('P95 计算保留合法 0% 采样点，空闲突发序列（96 个 0% + 4 个 20%）不误报 P95 20.0%', () => {
+    const idleBurstySamples = Array.from({ length: 100 }, (_, i) => ({
+      cpuPercent: i >= 96 ? 20 : 0,
+      memUsedBytes: 50_000_000,
+      rxRate: 0,
+      txRate: 0,
+    }));
+    const html = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: [{ profileId: 'api', containerName: 'api-1', status: 'running' }],
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: { api: seedMetricSeries(idleBurstySamples) },
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '无',
+      now: end,
+      windowMinutes: 30,
+      rangeStart: start,
+      rangeEnd: end,
+      onRefreshMetrics: () => {},
+    }));
+    // 100 个有效采样点中第 95 百分位仍是 0%，不应把 4% 的突发尖峰谎报成 P95 20.0%
+    expect(html).not.toContain('P95 20.0%');
+  });
+
+  it('热力矩阵对缺样本运行态显示「—」，对在途与异常状态显示真实状态名，且 120 桶窄屏采用 col-span-2 零溢出轨道', () => {
+    const emptyPt = { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null };
+    const dense120 = Array.from({ length: 120 }, (_, i) => (
+      i % 10 === 0 ? emptyPt : { cpuPercent: 4.2, memUsedBytes: 64_000_000, rxRate: 0, txRate: 0 }
+    ));
+    const empty120 = Array.from({ length: 120 }, () => emptyPt);
+    const html = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: [
+        { profileId: 'api-dense', containerName: 'api-1', status: 'running' },
+        { profileId: 'worker-unsampled', containerName: 'worker-1', status: 'running' },
+        { profileId: 'web-starting', containerName: 'web-1', status: 'starting' },
+        { profileId: 'job-error', containerName: 'job-1', status: 'error' },
+      ],
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: {
+        'api-dense': seedMetricSeries(dense120),
+        'worker-unsampled': seedMetricSeries(empty120),
+        'web-starting': seedMetricSeries(empty120),
+        'job-error': seedMetricSeries(empty120),
+      },
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '无',
+      now: end,
+      windowMinutes: 30,
+      rangeStart: start,
+      rangeEnd: end,
+      initialCpuView: 'heatmap',
+      onRefreshMetrics: () => {},
+    }));
+    const sliceRow = (id: string): string => {
+      const s = html.indexOf(`data-heatmap-service="${id}"`);
+      const next = html.indexOf('data-heatmap-service="', s + 1);
+      const endOfMatrix = html.indexOf('>时间轴</span>', s);
+      return html.slice(s, next > s ? next : (endOfMatrix > s ? endOfMatrix : s + 40_000));
+    };
+    // 1. 尚无实时样本也无历史桶的运行中服务显示「—」，不伪造 0.00% / 0.0
+    const unsampledRow = sliceRow('worker-unsampled');
+    expect(unsampledRow).toContain('>—</span>');
+    expect(unsampledRow).not.toContain('0.00%');
+    // 2. 启动中与异常服务如实显示 STATUS_LABEL，不一刀切写成「已停止」
+    expect(sliceRow('web-starting')).toContain('>启动中</span>');
+    expect(sliceRow('web-starting')).not.toContain('停止');
+    expect(sliceRow('job-error')).toContain('>异常</span>');
+    // 3. 120 桶窄屏采用 col-span-2 满宽轨道 + gap-0 sm:gap-px + ring-inset 零边框下限
+    expect(sliceRow('api-dense')).toContain('col-span-2');
+    expect(sliceRow('api-dense')).toContain('gap-0 sm:gap-px');
   });
 
   it('吞吐卡标签带 whitespace-nowrap，窄分栏下「网络」「磁盘」不竖排折成两行', () => {

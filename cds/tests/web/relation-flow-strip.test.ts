@@ -367,6 +367,20 @@ describe('抽屉宽度紧凑四泳道与未引用存储折叠（2026-12-15）', 
     expect(html).toContain('+3 未引用共享实例');
   });
 
+  it('仅由壳服务或独立子域壳直连的共享存储仍判定为已引用，不会被误折进「未引用共享实例」', () => {
+    const p = payload();
+    p.graph.nodes.push(
+      { id: 'infra:shell-only-db', name: '壳直连专属库', kind: 'infra', dockerImage: 'postgres:16' },
+      { id: 'infra:orphan-cache', name: '真正未引用缓存', kind: 'infra', dockerImage: 'redis:7' },
+    );
+    p.graph.edges.push({ from: 'service:admin-web', to: 'infra:shell-only-db', kind: 'env', label: 'DATABASE_URL' });
+    const m = layoutFlow(p, 'main-prd-agent.miduo.org');
+    const html = renderToStaticMarkup(createElement(RelationFlowStrip, { model: m }));
+    expect(html).toContain('data-node="infra:shell-only-db"');
+    expect(html).not.toContain('data-node="infra:orphan-cache"');
+    expect(html).toContain('+1 未引用共享实例');
+  });
+
   it('关系卡支持「四泳道 / 仅体检」切换并在抽屉中接入「运行台」快捷跳转', () => {
     const card = stripComments(fs.readFileSync(path.join(SRC, 'components/branch/RelationCard.tsx'), 'utf8'));
     expect(card).toContain('data-testid="relation-view-toggle"');
