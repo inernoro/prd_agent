@@ -96,7 +96,7 @@ export function DesignWorkspacePage() {
   const query = { search, group, tag, status, system, module, framework: frameworkFilter };
 
   const projects = usePlanningRead<WorkspaceProjectList>('/api/projects?view=workspace-picker', 0);
-  const demo = projects.data?.workspaceDemoProjectId !== undefined;
+  const publicDemo = projects.data?.workspaceDemoProjectId !== undefined;
   const options = workspaceProjects(projects.data);
   const selector = params.get('project') ?? options[0]?.id ?? '';
   const option = options.find(row => row.id === selector);
@@ -105,14 +105,14 @@ export function DesignWorkspacePage() {
   const selectedVersion = Number(versionParam);
   // The design endpoint resolves the selector and checks access. Start deep-link reads
   // alongside the picker while waiting for its project scope before rendering.
-  const loadPath = !selector || (demo && !option) ? null : draftId
+  const loadPath = !selector || (publicDemo && !option) ? null : draftId
     ? designDetailPath(selector, draftId, Number.isSafeInteger(selectedVersion) && selectedVersion > 0 ? selectedVersion : undefined) + '&view=content'
     : designPath(selector) + '?view=summary';
   const source = usePlanningRead<DesignWorkspace>(loadPath, reload);
-  const alias = usePlanningRead<PlanningProject>(!demo && !option && options.length && selector && source.error
+  const alias = usePlanningRead<PlanningProject>(!publicDemo && !option && options.length && selector && source.error
     ? `/api/projects/${encodeURIComponent(selector)}` : null, reload);
   const resolvedProjectId = source.data?.projectId ?? alias.data?.id;
-  const project = option?.id ?? (demo ? '' : options.find(row => row.id === resolvedProjectId)?.id ?? '');
+  const project = option?.id ?? (publicDemo ? '' : options.find(row => row.id === resolvedProjectId)?.id ?? '');
   const authorized = Boolean(project);
   const workspace = source.data?.projectId === project ? source.data : undefined;
   useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? 'workspace'}`, Boolean(workspace));
@@ -124,6 +124,7 @@ export function DesignWorkspacePage() {
   }, [coverPending, project, loadPath, source.loading, source.error, refreshWorkspace]);
   const permissions = workspace?.permissions;
   const entry = workspace?.designs.find(row => row.id === draftId);
+  const demo = publicDemo || entry?.readOnlyDemo === true;
   const openFeedbackCount = entry?.feedback?.filter(row => row.status !== 'closed').length ?? 0;
   const buildPrompt = entry ? designBuildPrompt(entry) : null;
   const requirementKey = params.get('brief');
@@ -793,7 +794,7 @@ export function DesignWorkspacePage() {
           </>} />
       </>}
     </Workspace>
-    {upload && <DesignUpload project={project} entries={workspace?.designs ?? []} close={() => setUpload(false)}
+    {upload && <DesignUpload project={project} entries={workspace?.designs.filter(row => !row.readOnlyDemo) ?? []} close={() => setUpload(false)}
       onPublished={id => { setUpload(false); refreshWorkspace(); refreshControl(value => value + 1); selectEntry(id); }} />}
     {assignment && <DesignReviewerDialog key={`${project}/${assignment.id}`} project={project} entry={assignment} command={command}
       busy={busy} close={() => setAssignReviewers(undefined)} />}

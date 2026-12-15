@@ -731,6 +731,30 @@ describe('V17 交付工作区', () => {
     expect(design(query + '&tab=delivery&side=off', historyWorkspace)).toContain('data-action="side-open"');
   });
 
+  it('跨版讨论以最新发言首句作标题，旧标题只在原话入口展示并优先读本版说明', () => {
+    const current = { ...historyDraft.versions[1], note: '已增加回到项目的入口',
+      highlights: { ...historyDraft.versions[1].highlights, why: '此前找不到项目' } } as DesignVersion;
+    const feedback = { ...previousFeedback, title: '请复核旧版入口', replies: [
+      { author, at: current.createdAt, body: '关联入口', revision: 2 },
+      { author, at: '2030-01-02T00:00:00.000Z', body: '## 新的说明在设置中。仍需核对原始依据。' },
+    ] };
+    const draft = { ...historyDraft, frozen: 2, versions: [historyDraft.versions[0], current], feedback: [feedback] };
+    const html = design(`&design=${draft.id}&version=2&tab=log`, { ...historyWorkspace, designs: [draft] });
+    expect(html).toContain(current.note);
+    expect(html.match(/新的说明在设置中/g)).toHaveLength(2); // 记录标题与时间导航
+    expect(html).not.toContain('仍需核对原始依据');
+    expect(html).toContain(feedback.title);
+    expect(html).toMatch(/<h2><button[^>]*>V2 · 新的说明在设置中<\/button>/);
+    expect(html).not.toMatch(/<h2><button[^>]*>请复核旧版入口/);
+    const paired = ['画布', '菜单'].map((part, i) => ({ ...feedback, id: 'thread-' + i,
+      replies: [{ author, at: current.createdAt, body: 'V2 已经核对了项目工作区的桌面和手机入口布局及' + part, revision: 2 }] }));
+    const nav = design(`&design=${draft.id}&version=2&tab=log`, { ...historyWorkspace, designs: [{ ...draft, feedback: paired }] })
+      .split('<aside>').at(-1)!;
+    expect(nav).toContain('及画布');
+    expect(nav).toContain('及菜单');
+    expect(nav).not.toContain('V2 · V2');
+  });
+
   it('同版重新实施时，原实施轮次的签收不能代替本轮验收', () => {
     const run: DesignRun = { id: 'run-old', version: 2, target: 'installed', createdAt: at, upgradeId: 'upgrade-one',
       commit: first.sourceCommit, previewUrl: 'https://example.invalid', cells: [], verdict: 'passed', issues: {},
@@ -1349,7 +1373,8 @@ describe('已发布的演示、评论和交付布局', () => {
     const earlier = { ...revision, id: 'earlier', topic: 'other', lead: '调换菜单顺序',
       change: { ...revision.change, type: '调整' as const, reason: '菜单太长' }, at: '2026-03-16T02:00:00.000Z' };
     const extra = { ...start, topic: earlier.topic, kind: '回复' as const, id: 'extra', lead: '补充说明', at: '2026-03-19T00:00:00.000Z' };
-    const reply = { ...start, id: 'later', kind: '回复' as const, lead: '这里还有一条反馈', at: '2026-03-18T01:00:00.000Z' };
+    const reply = { ...start, id: 'later', kind: '回复' as const,
+      author: { ...author, kind: 'impl-agent' as const }, lead: '这里还有一条反馈', at: '2026-03-18T01:00:00.000Z' };
     const input = { ...historyWorkspace, designs: [{ ...historyDraft, recordTopics: [
       { start, latest: reply, facts: [start, reply], count: 2, next: [earlier.topic, revision.topic] },
       { start: earlier, latest: extra, facts: [earlier, extra], count: 2, next: [] },
@@ -1367,7 +1392,26 @@ describe('已发布的演示、评论和交付布局', () => {
       await page.reload();
       await page.locator('.rt').waitFor();
       const oldPlan = page.locator('.rt article').filter({ hasText: '已被替换 · 放在二级菜单' });
-      expect(await oldPlan.innerText()).toContain('补充旧计划 · 原提议 03/16');
+      expect(await oldPlan.locator('h2').innerText()).toBe('实现补充 · ' + reply.lead);
+      expect(await oldPlan.innerText()).toContain('设计原提议 · 03/16');
+      expect(await page.locator('aside [data-jump="1"]').innerText()).toContain('实现补充 · ' + reply.lead);
+      expect(await oldPlan.locator('[data-fork]').innerText()).toContain('03/16 01:00 原提议的 2 条后续');
+      const jump = page.locator('aside [data-jump="1"]');
+      expect(await jump.locator('small').innerText()).toBe('03/18');
+      await page.getByRole('button', { name: '关联 03/16 01:00 原提议' }).first().click();
+      const plan = page.getByRole('dialog', { name: '记录原文' });
+      expect(await plan.innerText()).toContain('03/16 01:00');
+      expect(await plan.innerText()).toContain(start.lead);
+      await plan.getByRole('button', { name: '关闭' }).click();
+      await oldPlan.getByText('查看补充原文').click();
+      const original = page.getByRole('dialog', { name: '记录原文' });
+      expect(await original.innerText()).toContain(reply.lead);
+      expect(await original.innerText()).toContain('补充旧计划 · 原提议 03/16');
+      const ids = original.locator('details');
+      expect(await ids.evaluate(el => el.hasAttribute('open'))).toBe(false);
+      await ids.getByText('查看关联编号').click();
+      for (const label of ['目标', '里程碑', '轮次']) expect(await ids.innerText()).toContain(label);
+      await original.getByRole('button', { name: '关闭' }).click();
       expect(await oldPlan.locator('.rt-diff').innerText()).toContain(revision.lead);
       expect(await page.locator('.rt [data-node="-1"]').innerText()).toContain(revision.change.reason);
       expect(await page.locator('.rt [data-node="-1"]').innerText()).toContain(revision.lead);
@@ -1376,6 +1420,32 @@ describe('已发布的演示、评论和交付布局', () => {
       await page.getByRole('button', { name: '设计说明' }).click();
       await page.getByRole('heading', { name: '设计说明' }).waitFor();
     });
+  }, 20_000);
+
+  it.each(['reduce', 'no-preference'] as const)('时间导航页尾定位 %s 保留点击项，展开和手动滚动后可重新定位', async reducedMotion => {
+    const topics = Array.from({ length: 7 }, (_, i) => {
+      const start = { id: 'proposal-' + i, topic: 'topic-' + i, kind: '提议' as const, version: 2, round: 'demo',
+        author, goal: 'g', milestone: 'm', parents: [], refs: [], lead: '计划 ' + i, at };
+      return { start, latest: start, facts: [start], count: 1, next: [] };
+    });
+    const draft = { ...historyDraft, comments: [], feedback: [], recordTopics: topics };
+    const input = { ...historyWorkspace, designs: [draft] };
+    const css = await layoutStyles(design(`&design=${draft.id}&version=2&tab=log`, input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
+      await applyFixtureStyles(page, css);
+      const scroll = page.locator('.rt-scroll');
+      const last = page.locator('.rt aside [data-jump]').last();
+      await last.click();
+      await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop), { timeout: 4_000 }).toBeLessThanOrEqual(1);
+      await scroll.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect(await last.getAttribute('aria-current')).toBe('true');
+      await scroll.locator('[data-expand]').last().click();
+      expect(await scroll.locator('.rt-reveal').innerText()).toContain('计划 6');
+      await scroll.evaluate(el => { el.scrollTop = 0; });
+      await expect.poll(() => page.locator('.rt aside [aria-current=true]').getAttribute('data-jump')).toBe('-2');
+    }, { viewport: { width: 1280, height: 800 }, reducedMotion });
   }, 20_000);
 
   it('从新版记录查旧版的举证时，加载原版并按原运行打开图证', async () => {
@@ -1418,6 +1488,13 @@ describe('已发布的演示、评论和交付布局', () => {
       await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(50);
       expect(await scroll.evaluate(el => el.clientWidth >= el.scrollWidth)).toBe(true);
       expect(await scroll.innerText()).not.toContain(currentComment.body);
+      if (width === 375) {
+        await page.getByRole('button', { name: '时间导航' }).click();
+        const map = page.getByRole('dialog', { name: '时间导航' });
+        expect(await map.getByText('时间导航', { exact: true }).count()).toBe(1);
+        expect(await map.locator('nav small').first().evaluate(el => getComputedStyle(el).whiteSpace)).toBe('nowrap');
+        await map.getByRole('button', { name: '关闭' }).click();
+      }
       await page.locator('[data-next]').click();
       await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeLessThan(50);
       await page.locator('[data-home]').click();
@@ -1741,6 +1818,42 @@ describe('已发布的演示、评论和交付布局', () => {
 });
 
 describe('设计的导航与状态', () => {
+  it.each([['design-agent', '设计'], ['person', '成员'], [undefined, '']] as const)('迟到补充按结构化身份 %s 展示，忽略称呼与正文中的角色', (kind, label) => {
+    const start = { id: 'plan', topic: 'plan', kind: '提议' as const, version: 2, round: 'demo', author,
+      goal: 'g', milestone: 'm', parents: [], refs: [], lead: '原来方案', at: '2026-12-03T00:00:00Z' };
+    const change = { ...start, id: 'new', topic: 'new', parents: [start.topic], lead: '替换方案',
+      change: { from: start.topic, type: '替换' as const, before: start.lead, reason: '易用' }, at: '2026-12-03T02:00:00Z' };
+    const reply = { ...start, id: 'late', kind: '回复' as const, author: { ...author, label: '实现同事', kind },
+      lead: '实现已经收到，仍需复查。', at: '2026-12-04T03:00:00Z' };
+    const draft = { ...historyDraft, recordTopics: [
+      { start, latest: reply, facts: [start, reply], count: 2, next: [change.topic] },
+      { start: change, latest: change, facts: [change], count: 1, next: [] },
+    ] };
+    const html = design(`&design=${draft.id}&version=2&tab=log`, { ...historyWorkspace, designs: [draft] });
+    const title = label + '补充 · ' + reply.lead;
+    expect(html).toContain('>' + title + '</button></h2>');
+    expect(html.split('<aside>').at(-1)).toContain(title);
+    expect(html).not.toContain('实现补充 · ');
+    expect(html).toContain('关联 12/03 08:00 原提议');
+    expect(html).toContain('12/03 08:00</time> 原提议的 1 条后续');
+  });
+
+  it('已登录的混合设计库只对演示稿显示只读说明与记录，普通稿保留原操作', () => {
+    const example = { ...unbound, readOnlyDemo: true as const };
+    const library = design('', { ...workspace, designs: [bound, example] });
+    expect(library).toContain('发布稿件');
+    expect(library).toContain('打开稿件 ' + unboundTitle);
+    expect(library).toContain('打开稿件 ' + boundTitle);
+    expect(library).not.toContain('大屏查看 ' + unboundTitle);
+    const detail = { ...workspace, designs: [example],
+      permissions: { ...workspace.permissions, review: false, write: false, sign: false, steward: false, feedback: false } };
+    const path = '&design=' + example.id;
+    expect(design(path, detail)).toContain('查看记录');
+    expect(design(path + '&tab=log', detail)).toContain('aria-label="只读演示"');
+    expect(design(path, detail)).not.toContain('aria-label="稿件标签"');
+    expect(design('&design=' + bound.id, workspace)).toContain('aria-label="稿件标签"');
+  });
+
   it('在三个标签下保留旧预览、对比、说明和交付验收入口', () => {
     const tabs = { preview: '交付', diff: '交付', delivery: '交付', accept: '验收', rationale: '交付', spec: '交付', notes: '交付', need: '交付', log: '记录' };
     for (const [legacy, label] of Object.entries(tabs)) {

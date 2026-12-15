@@ -153,7 +153,11 @@
   .dw-workspace--log .dr-views button { padding-inline: 6px; font-size: 12px; }
 }
 
-.rt aside button small { white-space: nowrap; }
+.rt :is(aside, nav) button small { white-space: nowrap; flex: none; }
+.rt :is(aside, nav) .rt-origin { padding: 3px 6px 8px 30px; font-size: 12px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.rt .rt-origin, .rt .rt-fork time { white-space: nowrap; }
+.rt .rt-ids { margin-top: 14px; color: var(--soft); font-size: 13px; }
+.rt .rt-ids summary { cursor: pointer; }
 .dw-workspace--log .rt h2 { font-size: 18px; margin-block: 6px; }
 .dw-workspace--log .rt h3 { font-size: 15px; margin-block: 14px 8px; }
 .dw-workspace--log .rt p { margin-block: 6px 10px; }

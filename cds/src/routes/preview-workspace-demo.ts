@@ -9,7 +9,7 @@ const projectId = PREVIEW_DEMO_PROJECT_ID;
 const designId = 'DSN-preview-navigation';
 const publisher = { id: projectId, label: 'CDS 演示数据' };
 
-function navigationExample(): DesignEntry {
+export function navigationExample(): DesignEntry {
   const startedAt = '2026-12-03T00:00:00.000Z';
   const round = 'UPG-demo-navigation';
   const version: DesignVersion = {

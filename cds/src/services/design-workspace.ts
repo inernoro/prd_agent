@@ -90,6 +90,7 @@ type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | '
 type Preview = { commit: string; url: string };
 type WorkspaceState = {
   records: Map<string, RecordIndex>;
+  acceptanceActors: Map<string, ReadonlySet<string>>;
   revision: number; designs: Map<string, DesignEntry>; frameworks: Map<string, DesignFramework>;
   frameworkGovernance?: DesignFrameworkGovernance;
   requests: Map<string, RequestReceipt>; assets: Map<string, number>;
@@ -250,6 +251,21 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     const design: DesignEntry = previous ? { ...previous, versions: [...previous.versions], comments: [...previous.comments], runs: [...previous.runs] }
       : { id: update.id, projectId: commit.projectId, versions: [], comments: [], runs: [] };
     state.designs.set(update.id, design);
+    // 只索引稳定身份。保留原评审与被替换的填报人，不将初读本身计入。
+    const run = update.run;
+    const ids = [
+      ...Object.values(run?.coverage ?? {}).map(row => row?.by),
+      ...Object.values(run?.regress ?? {}).map(row => row.by),
+      ...Object.values(run?.methodSettings ?? {}).map(row => row?.by?.id),
+      ...Object.values(run?.programEvidence ?? {}).flatMap(row => [row?.by, row?.review?.by]),
+      ...(update.reviewers ?? []).map(row => row.id),
+      ...(update.feedback?.attachments ?? []).map(row => row.author.id),
+      update.knownIssue?.by, update.methodSetting?.setting.by.id,
+    ].filter((id): id is string => Boolean(id));
+    const previousActors = state.acceptanceActors.get(update.id);
+    if (ids.some(id => !previousActors?.has(id))) {
+      state.acceptanceActors.set(update.id, new Set([...(previousActors ?? []), ...ids]));
+    }
     if (update.record) {
       design.recordAt = update.record.at;
       state.records.set(update.id, appendRecord(state.records.get(update.id), update.record));
@@ -683,6 +699,7 @@ export class DesignWorkspaceService {
   private coverQueue = Promise.resolve();
 
   constructor(private readonly store: ProjectRevisionStore<DesignWorkspaceCommit>, private readonly deps: {
+    readOnlyExample?: (projectId: string) => DesignEntry | undefined;
     reviewer?: (projectId: string, actorId: string) => Promise<DesignReviewer | undefined>;
     feedbackAssignees?: (projectId: string) => Promise<DesignAuthor[]>;
     sourcePackage?: (projectId: string, commit: string, sourcePath: string) => Promise<Buffer | undefined>;
@@ -857,6 +874,7 @@ export class DesignWorkspaceService {
     const commits = await this.store.read(projectId, base?.revision ?? 0);
     if (base && !commits.length) return base;
     const state: WorkspaceState = { revision: base?.revision ?? 0, requests: new Map(base?.requests),
+      acceptanceActors: new Map(base?.acceptanceActors),
       records: new Map(base?.records), designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
@@ -916,6 +934,15 @@ export class DesignWorkspaceService {
     requireProjectRead(actor);
     const state = await this.feedbackState(projectId);
     const detail = projection && 'designId' in projection ? projection : undefined;
+    // 仅在已授权的成员读视图追加示例。真实同名稿件优先，示例不进入存储、封面队列或写入流程。
+    const candidate = actor.kind === 'human' && projection ? this.deps.readOnlyExample?.(projectId) : undefined;
+    const example = candidate?.projectId === projectId && !state.designs.has(candidate.id)
+      ? { ...candidate, readOnlyDemo: true as const } : undefined;
+    if (example && detail?.designId === example.id && detail.fromVersion === undefined) {
+      if (detail.version !== undefined) versionOf(example, detail.version);
+      return { projectId, designs: [example], frameworks: [],
+        permissions: { actorId: actor.id, write: false, review: false, sign: false, steward: false } };
+    }
     const entries = detail ? [state.designs.get(detail.designId) ?? missing('该稿件不存在')]
       : [...state.designs.values()].sort((a, b) => b.versions.at(-1)!.createdAt.localeCompare(a.versions.at(-1)!.createdAt));
     let coverPending = false;
@@ -957,13 +984,14 @@ export class DesignWorkspaceService {
       ]);
       extras = { shipping, activity };
     }
-    const designs = structuredClone(visible.map(entry => {
+    const designs: DesignEntry[] = structuredClone(visible.map(entry => {
       const run = signoffs.get(entry.id);
       return { ...entry, ...extras,
         ...(detail && state.records.has(entry.id) ? { recordTopics: readTopics(state.records.get(entry.id)) } : {}),
         control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
         ...(run === undefined ? {} : { currentSignoffRunId: run?.id ?? null }) };
     }));
+    if (example && !detail) designs.push(libraryEntry({ ...example, recordTopics: undefined }));
     const templates = this.deps.acceptanceTasks?.listTemplates(projectId) ?? [];
     const judgeTypes = [...new Map(templates.flatMap(template => template.judgeTypes ?? []).map(type => [type.id, type])).values()];
     const ways = [...designQuestionWays, ...templates.flatMap(template => template.designWay
@@ -1793,6 +1821,7 @@ export class DesignWorkspaceService {
         const fact = prepareRecord(entry, version, state.records.get(id) ?? new Map(), actor, authorIdentity(actor), now, body);
         if (fact.commit && fact.kind !== '回复') await this.requireCurrentPreview(projectId, entry, runOf(entry, fact.round));
         if (fact.kind === '初读') {
+          if (state.acceptanceActors.get(id)?.has(actor.id)) forbidden('请换一位未参与该稿件验收的读者');
           // 检查项的判定与退回保存在验收任务中，未必出现在稿件的图证或讨论里。
           for (const run of entry.runs) {
             if (!run.taskId) continue;

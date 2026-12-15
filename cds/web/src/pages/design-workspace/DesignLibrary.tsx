@@ -75,15 +75,15 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task }: Ca
           aria-label={'打开稿件 ' + version.title} aria-description={action?.label} />}
       {/* V25（用户：「新反馈」看不出是什么意思，也没有结束它的办法，是个无头状态）：去掉「新反馈」角标，只留新稿和新版本 */}
       {unread && <span className="dw-card-new">{unread}</span>}
-      <button className="ep-button dw-card-screen" type="button" aria-label={'大屏查看 ' + version.title}
-        onClick={() => onLarge(entry, version)}><Maximize />大屏</button>
+      {!entry.readOnlyDemo && <button className="ep-button dw-card-screen" type="button" aria-label={'大屏查看 ' + version.title}
+        onClick={() => onLarge(entry, version)}><Maximize />大屏</button>}
     </div>
     <footer>
       <div className="dw-card-heading">
         <Link className="dw-card-title" to={target} title={version.title}>{version.title}</Link>
       </div>
       <div className="dw-card-meta">
-        <span className="dw-status" data-state={status}>{status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
+        <span className="dw-status" data-state={status}>{entry.readOnlyDemo ? '只读演示' : status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
         {held ? <span className="dw-card-ctl" data-state={held.state} data-mine={held.mine || undefined} title={held.title}>{held.text}</span>
           : <time dateTime={version.createdAt}>{designDate(version.createdAt)}</time>}
       </div>

@@ -247,7 +247,7 @@ import {
 } from './services/infra-credential-rotation-runtime.js';
 import { isPreviewInstance } from './services/preview-instance.js';
 import { PREVIEW_DEMO_PROJECT_ID } from './services/preview-instance-seed.js';
-import { createPreviewWorkspaceDemoRouter } from './routes/preview-workspace-demo.js';
+import { createPreviewWorkspaceDemoRouter, navigationExample } from './routes/preview-workspace-demo.js';
 import { loadedPreviewMirrorSummary } from './services/preview-mirror.js';
 import { readBundledCdsCliVersion } from './services/cdscli-version.js';
 import {
@@ -6197,6 +6197,11 @@ export function createServer(deps: ServerDeps): express.Express {
   const pullRequestMerges = createPullRequestMerges({ recorded: (projectId, numbers) => planning.mergedPullRequests(projectId, numbers),
     read: releaseMergeBackReader(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore) });
   designWorkspace = new DesignWorkspaceService(designStore, {
+    readOnlyExample: projectId => {
+      if (projectId !== PREVIEW_DEMO_PROJECT_ID || !isPreviewInstance()) return;
+      const project = deps.stateService.getProject(projectId);
+      return project?.id === projectId && !project.mirror ? navigationExample() : undefined;
+    },
     activity: agentActivity,
     shipping: createDesignShippingLookup({
       merges: pullRequestMerges,

@@ -295,6 +295,7 @@ export function designVersionGap(baseline?: number, implemented?: number): Desig
 }
 
 export type DesignEntry = {
+  readOnlyDemo?: true;
   recordTopics?: import('./design-record.js').RecordTopic[];
   recordAt?: string;
   id: string; projectId: string; designKey?: string; versions: DesignVersion[]; frozen?: number; pullRequest?: number;

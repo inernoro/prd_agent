@@ -1,7 +1,7 @@
 import { AcceptanceError, type AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { once } from 'node:events';
 import express from 'express';
-import { createPreviewWorkspaceDemoRouter } from '../../src/routes/preview-workspace-demo.js';
+import { createPreviewWorkspaceDemoRouter, navigationExample } from '../../src/routes/preview-workspace-demo.js';
 import { describe, expect, it } from 'vitest';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { appendRecord, milestones, readTopics, type RecordIndex } from '../../src/services/design-record.js';
@@ -160,6 +160,48 @@ describe('设计记录的身份、因果与验收', () => {
       reviews: [{ by: reader.id, at, body: '已解决', decision: 'resolved', version: 1 }] } });
     await expect(post(reader, '初读', 'legacy', { path: '原话' })).rejects.toThrow(/换一位/);
   });
+  it.each(['coverage', 'regress', 'known', 'method', 'reviewer', 'attachment'])('换版后仍排除旧参与者 %s，允许同名独立读者', async kind => {
+    const initial: DesignVersion = { ...version, demoData: undefined, acceptanceMode: 'objective', acceptancePlan: { human: { applicable: true } } };
+    const { service, post, run, save, review, read } = setup(initial);
+    const actor = { ...reader, permissions: [...reader.permissions, 'approve' as const] };
+    save({ run: { ...run, programEvidence: undefined, visual: undefined, openedBy: undefined } });
+    const cmd = (who: DesignActor, type: string, requestId: string, fields: Record<string, unknown>) =>
+      service.command(project, who, { type, requestId, designId: id, ...fields });
+    const context = { runId: run.id, commit: run.commit };
+    if (kind === 'coverage') {
+      const data = { ...context, dimension: 'correctness', risk: '入口失效', ruleIds: ['A'] };
+      await cmd(actor, 'acceptance.coverage', 'old', data);
+      await cmd(design, 'acceptance.coverage', 'replace', data);
+    } else if (kind === 'known' || kind === 'regress') {
+      const issue = await cmd(kind === 'known' ? actor : design, 'known.create', 'create', {
+        problem: '入口拥挤', how: '打开项目', check: '标题完整', screenIds: ['desktop'],
+        sources: [{ kind: 'defect', ref: 'DEF-123', count: 2 }],
+      });
+      if (kind === 'regress') await cmd(actor, 'acceptance.regress', 'retest', {
+        ...context, issueId: issue.result.id, status: 'passed', evidence: '标题全部可见',
+      });
+    } else if (kind === 'method') await cmd(actor, 'acceptance.enable', 'enable', { version: 1, method: 'flow' });
+    else if (kind === 'reviewer') {
+      save({ reviewers: [reader] });
+      save({ reviewers: [] });
+    } else save({ feedback: { id: 'discussion', version: 1, category: 'implementation', title: '说明', body: '入口',
+      evidence: [], author: design, createdAt: at, status: 'open', replies: [], decisions: [],
+      attachments: [{ id: 'img', title: '截图', author: reader, at, size: 1, sha256: 'a'.repeat(64) }] } });
+    const next = { ...version, version: 2 };
+    Object.assign(run, { version: 2, id: 'current', upgradeId: 'new' });
+    save({ version: next, run, frozen: 2, upgrade: { id: 'new', targetVersion: 2, status: 'active', startedBy: impl.id, startedAt: at } });
+    const fields = { version: 2, milestone: milestones(next)[0].milestone, round: run.id };
+    await post(design, '提议', 'plan', { ...fields, round: 'new' });
+    await post(impl, '举证', 'proof', fields);
+    review();
+    await post(design, '复验', 'review', { ...fields, refs: [run.id] });
+    const visit = { ...fields, path: '找回原话' };
+    await expect(post(reader, '初读', 'visit', visit)).rejects.toMatchObject({ status: 403 });
+    expect((await read('first'))[0].reading).toBeUndefined();
+    await post({ ...reader, id: 'fresh' }, '初读', 'visit', visit);
+    expect((await read('first'))[0].reading?.author.id).toBe('fresh');
+  });
+
   it('拒绝验收任务的判定人和历史判定人作为独立读者', async () => {
     const tasks = { getTask: (taskId: string) => {
       expect(taskId).toBe('task-1');
@@ -265,4 +307,23 @@ it('公开预览仅演示导航决策，保留迟到原话和整组判据，不�
     server.closeAllConnections();
     server.close();
   }
+});
+
+it('成员设计库保留真实稿件，演示条目不入库，同名时仅保留真实稿件', async () => {
+  const { store } = setup();
+  const example = { ...navigationExample(), projectId: project };
+  const service = new DesignWorkspaceService(store, { readOnlyExample: () => example });
+  const library = await service.workspace(project, reader, { summary: true });
+  expect(library.designs.map(row => row.id)).toEqual([id, example.id]);
+  expect(library.designs[1].readOnlyDemo).toBe(true);
+  expect(library.designs[1].recordTopics).toBeUndefined();
+  expect(library.permissions.write).toBe(true);
+  const real = await service.workspace(project, reader, { designId: id });
+  expect(real.permissions.write).toBe(true);
+  expect(real.designs[0].readOnlyDemo).toBeUndefined();
+  expect((await service.workspace(project, design, { summary: true })).designs.map(row => row.id)).toEqual([id]);
+  expect((await service.workspace(project, reader)).designs.map(row => row.id)).toEqual([id]);
+  const collision = new DesignWorkspaceService(store, { readOnlyExample: () => ({ ...example, id }) });
+  expect((await collision.workspace(project, reader, { summary: true })).designs).toHaveLength(1);
+  expect(await collision.workspace(project, reader, { designId: id })).toEqual(real);
 });
