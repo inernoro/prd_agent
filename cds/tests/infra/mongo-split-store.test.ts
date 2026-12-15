@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { describe, expect, it, vi } from 'vitest';
-import { MongoSplitStateBackingStore, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
+import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
 import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
 import { StateService } from '../../src/services/state.js';
@@ -150,6 +150,116 @@ function makeDelivery(id: string, receivedAt: string): GithubWebhookDelivery {
 function makeActivityLog(projectId: string, seq: number, at: string): ProjectActivityLog {
   return { id: `${projectId}:${seq}`, at, type: 'deploy' } as ProjectActivityLog;
 }
+
+class PatchHandle extends FakeSplitHandle {
+  updates: GlobalUpdate[] = [];
+  waitForUpdate?: Promise<void>;
+  loseReceipt = false;
+
+  async updateGlobal(filter: { _id: string; updatedAt: string }, update: GlobalUpdate): Promise<boolean> {
+    this.updates.push(update);
+    await this.waitForUpdate;
+    const doc = this.global.docs.get(filter._id);
+    if (!doc || doc.updatedAt !== filter.updatedAt) return false;
+    // 按驱动的 BSON 编码读回，禁止路径穿过根字段，也不能把原对象直接留在假库中。
+    const wire = BSON.deserialize(BSON.serialize(update)) as GlobalUpdate;
+    for (const [path, value] of Object.entries(wire.$set)) {
+      if (path === 'updatedAt') doc.updatedAt = String(value);
+      else {
+        expect(path).toMatch(/^state\.[a-zA-Z][a-zA-Z0-9_]*$/);
+        Object.assign(doc.state, { [path.slice(6)]: value });
+      }
+    }
+    for (const path of Object.keys(wire.$unset || {})) Reflect.deleteProperty(doc.state, path.slice(6));
+    if (this.loseReceipt) throw new Error('lost acknowledgement');
+    return true;
+  }
+}
+
+async function globalFixture() {
+  const handle = new PatchHandle();
+  const store = new MongoSplitStateBackingStore(handle);
+  await store.init();
+  const state = emptyState();
+  state.customEnv = { nested: '原值' };
+  state.scheduledJobRuns = [];
+  const save = () => { store.save(state, [{ kind: 'global' }]); return store.flush(); };
+  await save();
+  expect(handle.global.replaceWrites).toHaveLength(1);
+  return { handle, store, state, save, doc: () => handle.global.docs.get('global')! };
+}
+
+describe('global 文档按确认过的根字段写入', () => {
+  it('只发变化字段，删除使用 unset，更新与旧值都不受异步期间的 live 变化影响', async () => {
+    const { handle, state, save, doc } = await globalFixture();
+    await save();
+    expect(handle.updates).toHaveLength(0);
+    state.customEnv.nested = '确认时刻';
+    delete state.scheduledJobRuns;
+    const writing = save();
+    state.customEnv.nested = '未保存';
+    await writing;
+    expect(handle.updates).toEqual([{
+      $set: { 'state.customEnv': { nested: '确认时刻' }, updatedAt: expect.any(String) },
+      $unset: { 'state.scheduledJobRuns': '' },
+    }]);
+    expect(doc().state.customEnv.nested).toBe('确认时刻');
+    expect(Object.hasOwn(doc().state, 'scheduledJobRuns')).toBe(false);
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    const loaded = reopened.load()!;
+    expect(loaded.customEnv.nested).toBe('确认时刻');
+    // 从库中重建的默认值不能直接作为增量基准。
+    loaded.nextPortIndex++;
+    reopened.save(loaded, [{ kind: 'global' }]);
+    await reopened.flush();
+    expect(handle.global.replaceWrites).toHaveLength(2);
+    expect(handle.updates).toHaveLength(1);
+  });
+
+  it('写入在途时连续 flush，从 A 改成 B 又回到 A，必须等待真实落库', async () => {
+    const { handle, state, save, doc } = await globalFixture();
+    let release!: () => void;
+    handle.waitForUpdate = new Promise(resolve => { release = resolve; });
+    state.nextPortIndex = 1;
+    const first = save();
+    expect(handle.updates).toHaveLength(1);
+    state.nextPortIndex = 0;
+    const second = save();
+    release();
+    await Promise.all([first, second]);
+    expect(doc().state.nextPortIndex).toBe(0);
+    expect(handle.global.replaceWrites).toHaveLength(2);
+  });
+
+  it.each(['lost', 'missing', 'stale'])('未确认的 %s 写不能报成功，恢复时即便值回滚也得重新对账', async fault => {
+    const { handle, state, save, doc } = await globalFixture();
+    if (fault === 'lost') handle.loseReceipt = true;
+    if (fault === 'missing') handle.global.docs.clear();
+    if (fault === 'stale') doc().updatedAt = 'other';
+    state.nextPortIndex = 1;
+    await expect(save()).rejects.toThrow(fault === 'lost' ? 'lost acknowledgement' : 'version mismatch');
+    if (fault === 'lost') expect(doc().state.nextPortIndex).toBe(1);
+    handle.loseReceipt = false;
+    state.nextPortIndex = 0;
+    await save();
+    expect(doc().state.nextPortIndex).toBe(0);
+    expect(handle.global.replaceWrites).toHaveLength(2);
+    state.nextPortIndex = 2;
+    await save();
+    expect(doc().state.nextPortIndex).toBe(2);
+    expect(handle.updates).toHaveLength(2);
+  });
+
+  it('字段名不能拼成路径，未知根键回到整份替换', async () => {
+    const { handle, state, save, doc } = await globalFixture();
+    Object.assign(state, { 'customEnv.nested': 'literal' });
+    await save();
+    expect(handle.updates).toHaveLength(0);
+    expect(doc().state.customEnv.nested).toBe('原值');
+    expect(handle.global.replaceWrites).toHaveLength(2);
+  });
+});
 
 describe('MongoSplitStateBackingStore', () => {
   it.each(['full', 'hint'] as const)('yields during large %s diffs without mixing live writes into the frozen batch', async mode => {
@@ -1487,7 +1597,8 @@ describe('MongoSplitStateBackingStore', () => {
     try {
       store.save(state, [{ kind: 'global' }]);
       await store.flush();
-      unchangedPayloadSerializations = stringify.mock.calls.filter(([value]) => value?.customEnv?.PAYLOAD === payload).length;
+      unchangedPayloadSerializations = stringify.mock.calls.filter(([value]) =>
+        value?.PAYLOAD === payload || value?.customEnv?.PAYLOAD === payload || value === payload).length;
     } finally {
       stringify.mockRestore();
     }
@@ -1495,8 +1606,8 @@ describe('MongoSplitStateBackingStore', () => {
     expect(persisted.customEnv.PAYLOAD).toBe(payload);
     expect(Object.keys(persisted.containerLogArchives || {})).toHaveLength(10);
     expect(Buffer.byteLength(JSON.stringify(persisted), 'utf8')).toBeLessThanOrEqual(12 * 1024 * 1024);
-    // One size check for the fixed fields and one canonical serialization for the write.
-    expect(unchangedPayloadSerializations).toBe(2);
+    // 预算检查和落库比较必须复用同一次编码，不管经历了几档历史压缩。
+    expect(unchangedPayloadSerializations).toBe(1);
   });
 
   it('keeps batch receipts and referenced release evidence when diagnostic state is compacted', async () => {
@@ -1894,6 +2005,7 @@ describe('MongoSplitStateBackingStore', () => {
       b: { id: 'b', projectId: 'prd-agent', branch: 'b', worktreePath: '/b', services: {}, status: 'idle', createdAt: 't' },
     };
     state.deploymentRuns = { 'dr-1': makeRun('dr-1', 'a') };
+    state.customEnv = { sentinel: 'global-cache-hit' };
     store.save(state);
     await store.flush();
 
@@ -1908,7 +2020,7 @@ describe('MongoSplitStateBackingStore', () => {
     store.save(again); // 无 hint → 全量快照路径
     await store.flush();
     const cloneArgs = cloneSpy.mock.calls.map((call) => call[0]);
-    const stringifyCalls = stringifySpy.mock.calls.length;
+    const encoded = stringifySpy.mock.calls.map(([value]) => value);
     cloneSpy.mockRestore();
     stringifySpy.mockRestore();
 
@@ -1921,9 +2033,10 @@ describe('MongoSplitStateBackingStore', () => {
     // takeSnapshot 克隆一次 live state；persist 完成后没有第二次全量克隆。
     expect(cloneArgs).toHaveLength(1);
     expect(cloneArgs[0]).toBe(again);
-    // 单侧 stringify：4 个实体（1 project + 2 branches + 1 run）+ global rest
-    // 的 compact 字节检查与 diff 各 1 次 ≈ 6。旧实现双侧 stringify 至少 2 倍。
-    expect(stringifyCalls).toBeLessThanOrEqual(8);
+    // 分根字段计数，键名的转义与数 MB 业务内容不再混算。双侧编码或全局二次编码均应失败。
+    expect(encoded.map(v => v?.run?.id ?? v?.id).filter(Boolean).sort()).toEqual(['a', 'b', 'dr-1', 'prd-agent']);
+    expect(encoded.filter(v => v?.sentinel === 'global-cache-hit')).toHaveLength(1);
+    expect(encoded.some(v => v?.customEnv)).toBe(false);
   });
 
   it('recovers dropped changes with a full resync after a failed partial write', async () => {
