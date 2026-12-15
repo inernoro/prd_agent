@@ -437,7 +437,9 @@ export function LogsView() {
     navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
   };
   const subtab: LogsSubTab = query.get('view') === 'physical' ? 'upstream' : query.get('view') === 'sessions' ? 'sessions' : 'generations';
-  const setSubtab = (value: LogsSubTab) => updateQuery('view', value === 'upstream' ? 'physical' : value === 'sessions' ? 'sessions' : '');
+  const setSubtab = (value: LogsSubTab) => {
+    if (value !== subtab) updateQuery('view', value === 'upstream' ? 'physical' : value === 'sessions' ? 'sessions' : '');
+  };
   const [trendOpen, setTrendOpen] = useState(false);
   const presetKey = ['1d', '7d', '30d'].includes(query.get('range') || '') ? query.get('range')! : '30d';
   const [refreshToken, setRefreshToken] = useState(0);
