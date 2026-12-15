@@ -53,7 +53,7 @@ import rustIconUrl from 'devicon/icons/rust/rust-original.svg';
 import { useCdsEvents } from '@/hooks/useCdsEvents';
 import { useNowTick } from '@/hooks/useNowTick';
 import { readProjectInventoryPreferences, writeProjectInventoryPreferences, type ProjectInventoryPreferences } from '@/lib/projectInventoryPreferences';
-import { AppShell, ProjectListTopBar, Workspace, useCanShowProjectActions } from '@/components/layout/AppShell';
+import { AppShell, PaletteHint, ProjectListTopBar, Workspace, openCommandPalette, useCanShowProjectActions } from '@/components/layout/AppShell';
 import { ProjectListSkeleton } from '@/components/skeletons/PageSkeletons';
 import { ProjectInventorySections } from '@/components/project/ProjectInventorySections';
 import { INITIAL_PROJECT_SELECTION, ProjectInventoryHeader, projectEnvironmentNames, selectInventoryProjects, type ProjectEnvironmentStatus, type ProjectEnvironmentTarget, type ProjectInventorySelection } from '@/components/project/ProjectInventoryHeader';
@@ -877,6 +877,7 @@ export function ProjectListPage(): JSX.Element {
 
         {state.status === 'ok' ? <ProjectInventoryHeader
           projects={projects} selection={inventorySelection} onChange={updateInventorySelection}
+          globalSearch={<PaletteHint inlineSearch={() => openCommandPalette(inventorySelection.query)} />}
           targets={environmentTargets} environmentStatus={environmentStatus} canManageProjects={canManageProjects}
           importOpen={repositoryImportOpen} onImport={() => setRepositoryImportOpen(open => !open)}
           onCreate={() => { setCreateAutoPickRepo(false); setCreateOpen(true); }}

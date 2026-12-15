@@ -1,16 +1,21 @@
 // Run after the Web build. Use the actual console bundle with isolated layout
 // fixtures. No backend, credentials, deployment or network access required.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { isEventStream, resolveFixture } from './fixtures/mobile-layout-fixtures.mjs';
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url));
 const base = 'https://console.invalid';
+const evidence = process.env.CDS_CARD_EVIDENCE;
+if (evidence) mkdirSync(evidence, { recursive: true });
 const browser = await chromium.launch({ headless: true });
+const viewport = { width: 1440, height: 900 };
+const context = await browser.newContext({ viewport, serviceWorkers: 'block',
+  recordVideo: evidence ? { dir: evidence, size: viewport } : undefined });
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const page = await context.newPage();
   page.setDefaultTimeout(6000);
   const errors = [];
   let member = false;
@@ -57,9 +62,27 @@ try {
   const scope = page.getByRole('button', { name: '全局搜索项目、分支和操作' });
   const palette = page.getByRole('dialog', { name: '命令面板' });
   const branch = page.locator('[data-surface-card="branch:fixture-branch-alpha"]');
+  const inventory = page.getByRole('searchbox', { name: '搜索项目或服务' });
+  await inventory.waitFor();
+  if (evidence) await page.screenshot({ path: evidence + '/projects.png' });
+  assert.equal(await page.getByRole('button', { name: '打开命令面板' }).count(), 0);
+  await page.keyboard.press('/');
+  assert.ok(await inventory.evaluate(el => el === document.activeElement));
+  await inventory.fill('fixture');
+  await scope.click();
+  await palette.waitFor();
+  assert.equal(await palette.locator('input').inputValue(), 'fixture');
+  await page.keyboard.press('Escape');
+  await inventory.fill('test');
+  await inventory.press('Control+k');
+  await palette.waitFor();
+  assert.equal(await palette.locator('input').inputValue(), 'test');
+  await page.keyboard.press('Escape');
+  await inventory.clear();
   await project.click();
   await branch.waitFor();
   const original = await expectZoom(1, 'new');
+  if (evidence) await page.screenshot({ path: evidence + '/branches.png' });
   assert.equal(await page.locator('.cds-topbar-actions .cds-palette-hint').count(), 0);
   await search.fill('alpha');
   await page.locator('#branch-search-options').waitFor();
@@ -107,6 +130,10 @@ try {
   assert.equal((await motion()).length, 7);
   member = true;
   await page.reload();
+  await inventory.waitFor();
+  assert.equal(await scope.count(), 0);
+  await inventory.press('Control+k');
+  assert.equal(await palette.count(), 0);
   await project.click();
   await search.waitFor();
   assert.equal(await scope.count(), 0);
@@ -115,5 +142,6 @@ try {
   assert.deepEqual(errors, []);
   console.log('通过：合并搜索、权限、详情往返、窗口变化后退和前进、左栏和减少动效。');
 } finally {
+  await context.close();
   await browser.close();
 }

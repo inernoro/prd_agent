@@ -332,7 +332,6 @@ export function ProjectListTopBar({ canManageProjects, refreshWhileLoading, chil
     left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '项目' }]} />}
     actionsPending={loading && !refreshWhileLoading}
     right={<>
-      <PaletteHint />
       {children ?? <>
         {canManageProjects ? <>
           <Button disabled aria-hidden variant="ghost" size="sm" className={placeholder}><Gauge className="invisible" /><span className="invisible">运维</span></Button>
@@ -435,7 +434,9 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
     const onKey = (event: KeyboardEvent) => {
       if (!event.defaultPrevented && isPaletteShortcut(event)) {
         event.preventDefault();
-        setPaletteQuery((current) => current === null ? '' : null);
+        const source = event.target;
+        const query = source instanceof HTMLInputElement && source.hasAttribute('data-palette-source') ? source.value : '';
+        setPaletteQuery((current) => current === null ? query : null);
       }
     };
     const onCustom = (event: Event) => setPaletteQuery(event instanceof CustomEvent && typeof event.detail === 'string' ? event.detail : '');
