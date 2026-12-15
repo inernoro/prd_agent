@@ -5,6 +5,7 @@ import { download, eventTime, kindNames, metricNames, metricUnits, opsPeriods, p
   type Metric, type OpsEvent, type OpsEvents, type OpsKind, type OpsPeriod, type OpsTrend } from './ops';
 import { historyBase, useOpsRead, type PerfHealth, type ReadResult } from './useMonitoringData';
 import OpsPlot from './OpsPlot';
+import SignalBoard from './SignalBoard';
 
 type Props = {
   live?:ReadResult<PerfHealth>; refresh:number; period:OpsPeriod; owner:boolean; projectId?:string;
@@ -91,7 +92,8 @@ export default function OpsOverview({live,refresh,period,setPeriod,owner,project
   const feed=useRef<HTMLElement>(null);
   const events = useMemo(()=>(list?.value?.events || empty).filter(e=>!scope || e.kind==='update' || e.project===projectId),
     [scope,list?.value,projectId]);
-  const match=events.filter(e=>ids.length?ids.includes(e.id):filter==='all'||e.kind===filter);
+  const selectedIds=useMemo(()=>new Set(ids),[ids]);
+  const match=events.filter(e=>ids.length?selectedIds.has(e.id):filter==='all'||e.kind===filter);
   const data=live?.value, scheduler=data?.scheduler;
   const warnings=[...(data?.warnings || [])].sort((a,b)=>Number(b.level==='critical')-Number(a.level==='critical'));
   const info=trend?.value;
@@ -99,6 +101,12 @@ export default function OpsOverview({live,refresh,period,setPeriod,owner,project
   const peak=points.length ? Math.max(...points.map(p=>p.peak)) : null;
   const projects=new Map(data?.build.map(b=>[b.projectId,b.name]));
   const latest=events.find(e=>e.effective);
+  // A build marker is a phase within a deployment. Never double-count it as another failed task.
+  const tasks=events.filter(e=>e.kind!=='build');
+  const failures=tasks.filter(e=>e.status==='failed' || e.status==='rollback');
+  const active=tasks.filter(e=>e.status==='active');
+  const done=tasks.filter(e=>e.status==='ok');
+  const recent=!trend?.issue && info?.latest && info.to-info.latest.at<=60000 ? info.latest : undefined;
   const reset=()=>{choose([]);more(6);};
   const pick=(rows:OpsEvent[])=>{
     choose(rows.map(r=>r.id)); more(6);
@@ -120,6 +128,21 @@ export default function OpsOverview({live,refresh,period,setPeriod,owner,project
     {live?.issue && <p role="alert">{live.issue}{data?'，以下为上次采样':''}</p>}
     {data?<Snapshot live={data} trend={info} metric={metric} select={select}/>:
       !live?.issue && <div className="ops-pending" role="status">正在读取实时负载…</div>}
+    {owner && <div className="ops-row ops-pulse">
+      <div className="ops-heading">
+        {info && <button className="ops-link" type="button" onClick={()=>document.getElementById('ops-signals')?.scrollIntoView({block:'start'})}>
+          <Activity size={15}/>系统监控</button>}
+        {recent && <span className="ops-mute">主控 {recent.requestRate==null?'—':recent.requestRate+' 次/s'} · 事件流 {recent.streams??'—'} 条</span>}
+        {recent?.serverErrors!=null && recent.serverErrors>0 && <button className="ops-link" data-attention type="button" onClick={()=>show('logs')}>
+          5xx {recent.serverErrors} 次/min · 查日志 <ArrowUpRight size={14}/></button>}
+      </div>
+      {list?.value && <div className="ops-heading">
+        <span className="ops-mute">{scope?'本项目及主控':'全站'} · {opsPeriods[period].label}{list.value.truncated?' · 记录截断':''}{list.issue?' · 上次记录':''}</span>
+        {([['进行中',active],['成功',done],['失败或回滚',failures]] as const).map(([label,items])=>
+          <button type="button" key={label} disabled={!items.length} data-attention={items===failures && items.length>0 || undefined}
+            onClick={()=>pick(items)}>{label} <b>{items.length}</b></button>)}
+      </div>}
+    </div>}
     <div className={'ops-split'+(owner?'':' ops-single')}>
       {owner && <section className="ops-card ops-plot-card">
         <div className="ops-row"><h3><Activity size={17}/>{metricNames[metric]}趋势</h3>
@@ -156,6 +179,7 @@ export default function OpsOverview({live,refresh,period,setPeriod,owner,project
         </section>}
       </div>
     </div>
+    {owner && info && <SignalBoard key={period} trend={info} events={events} pick={pick} show={show} stale={!!trend?.issue}/>}
     {owner && <section tabIndex={-1} ref={feed} className="ops-card">
       <div className="ops-row"><h3>操作记录 · {match.length}</h3>
         <div className="ops-heading">

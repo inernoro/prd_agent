@@ -4,7 +4,8 @@ import type { CdsState } from '../types.js';
 import { selfUpdateCompletionAt } from './state.js';
 import { getEventLoopLag } from './event-loop-lag.js';
 import { buildGateStatus } from './build-gate.js';
-import { opsPeriods, pageLabels, type OpsBucket, type OpsEvent, type OpsEvents,
+import type { SignalSampler } from './ops-signals.js';
+import { signalKeys, minSignals, type OpsSignals, opsPeriods, pageLabels, type OpsBucket, type OpsEvent, type OpsEvents,
   type OpsPeriod, type OpsPoint, type OpsTrend, type OpsVisit, type OpsVisits } from '../shared/ops-history.js';
 
 const minute = 60_000;
@@ -93,7 +94,12 @@ export function summarizePoints(points: OpsPoint[], bucket: number): OpsBucket[]
   return [...groups].map(([at, items]) => {
     const mean = (values: number[]) => rounded(values.reduce((a, b) => a + b, 0) / values.length);
     const cpu = items.flatMap(i => i.cpu ?? []), lag = items.flatMap(i => i.lag ?? []);
-    return { at, count: items.length, load: mean(items.map(i => i.load)), peak: Math.max(...items.map(i => i.load)),
+    const signals: OpsSignals = {};
+    for (const key of signalKeys) {
+      const values = items.flatMap(i => i[key] ?? []);
+      if (values.length) signals[key] = minSignals.has(key) ? Math.min(...values) : Math.max(...values);
+    }
+    return { ...signals, at, count: items.length, load: mean(items.map(i => i.load)), peak: Math.max(...items.map(i => i.load)),
       cpu: cpu.length ? mean(cpu) : null, lag: lag.length ? Math.max(...lag) : null,
       memory: mean(items.map(i => i.memory)), running: Math.max(...items.map(i => i.running)),
       queued: Math.max(...items.map(i => i.queued)) };
@@ -119,6 +125,7 @@ export class OpsHistory {
   private timer?: NodeJS.Timeout;
   private boot?: NodeJS.Timeout;
   private last?: Ticks;
+  private measuring?: Promise<void>;
   private recent: OpsPoint[] = [];
   private pending: OpsPoint[] = [];
   private pendingEvents = new Map<string, OpsEvent>();
@@ -127,7 +134,8 @@ export class OpsHistory {
   private cache = new Map<string, { at: number; work: Promise<unknown> }>();
 
   constructor(private readonly state: () => Readonly<CdsState>, private readonly uri?: string,
-    private readonly database = 'cds_state_db', private readonly browserArchive = true) {}
+    private readonly database = 'cds_state_db', private readonly browserArchive = true,
+    private readonly sampler?: Pick<SignalSampler,'sample'>) {}
 
   start(): void {
     if (this.timer) return;
@@ -160,13 +168,15 @@ export class OpsHistory {
   }
 
   private safeCapture(): void {
-    try { this.capture(); } catch { /* A missing host measurement must never terminate the control plane. */ }
+    if (this.measuring) return;
+    this.measuring = this.capture().catch(() => undefined).finally(() => { this.measuring = undefined; });
   }
 
-  private capture(): void {
+  private async capture(): Promise<void> {
+    const signals = await this.sampler?.sample().catch(() => undefined);
     const now = Date.now();
     const current = ticks();
-    const p = point(now, utilization(this.last,current));
+    const p = { ...signals, ...point(now, utilization(this.last,current)) };
     this.last = current;
     this.recent.push(p);
     if (this.recent.length > 2880) this.recent.shift();
@@ -224,9 +234,11 @@ export class OpsHistory {
           { $match: { _id: { $gte: from, $lte: to } } },
           { $group: { _id: { $subtract: ['$_id', { $mod: ['$_id', bucketMs] }] }, load: { $avg: '$load' },
             peak: { $max: '$load' }, cpu: { $avg: '$cpu' }, memory: { $avg: '$memory' }, lag: { $max: '$lag' },
+            ...Object.fromEntries(signalKeys.map(key => [key, { [minSignals.has(key) ? '$min' : '$max']: '$' + key }])),
             running: { $max: '$running' }, queued: { $max: '$queued' }, count: { $sum: 1 } } },
           { $sort: { _id: 1 } },
-          { $project: { _id: 0, at: '$_id', load: 1, peak: 1, cpu: 1, memory: 1, lag: 1, running: 1, queued: 1, count: 1 } },
+          { $project: { ...Object.fromEntries(signalKeys.map(key => [key, { $ifNull: ['$' + key, '$$REMOVE'] }])),
+            _id: 0, at: '$_id', load: 1, peak: 1, cpu: 1, memory: 1, lag: 1, running: 1, queued: 1, count: 1 } },
         ],{maxTimeMS:3000}).toArray();
         if (this.pending.some(p=>p.at<=to)) {
           const first = this.pending[0];
@@ -278,6 +290,7 @@ export class OpsHistory {
     if (this.timer) clearInterval(this.timer);
     if (this.boot) clearTimeout(this.boot);
     this.timer = undefined;
+    await this.measuring;
     await this.writing;
     await this.opening?.catch(() => undefined);
     await this.client?.close();
