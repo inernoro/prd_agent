@@ -79,6 +79,7 @@ export default function LoginPage() {
   const [projectAccounts, setProjectAccounts] = useState<HostedProjectAccount[] | null>(null);
   const [cdsEnabled, setCdsEnabled] = useState(false);
   const [cdsPanelBinding, setCdsPanelBinding] = useState(false);
+  const [cdsPreviewBindingCheck, setCdsPreviewBindingCheck] = useState(false);
   const hasEnterpriseCallback = ['ssoProvider', 'token', 'ssoToken', 'miduoToken'].some((key) => searchParams.has(key));
   const returnedFromLogin = useRef(Boolean(cdsSsoResult) || hasEnterpriseCallback);
   const cdsChecked = useRef(searchParams.has('cdsChecked') || returnedFromLogin.current);
@@ -192,6 +193,7 @@ export default function LoginPage() {
         return getCdsHostedLoginStatus(options?.cdsEnabled === true, options?.cdsProjectStatusUrl).then(({ enabled: ready, panelBinding }) => {
           if (!alive) return;
           setCdsPanelBinding(panelBinding);
+          setCdsPreviewBindingCheck(options?.cdsPreviewBindingCheck === true);
           setCanRecheckCds(Boolean(ready && options?.cdsProjectStatusUrl && returnedFromLogin.current));
           if (!ready || !options?.cdsProjectStatusUrl) {
             setCdsEnabled(ready);
@@ -215,6 +217,7 @@ export default function LoginPage() {
           setCanRecheckCds(false);
           setCdsEnabled(false);
           setCdsPanelBinding(false);
+          setCdsPreviewBindingCheck(false);
           setPasswordLoginDisabled(false);
         }
       });
@@ -535,6 +538,7 @@ export default function LoginPage() {
             cdsEnabled={cdsEnabled && !verifyingBinding && cdsSsoResult !== 'complete'}
             cdsRejection={cdsRejection}
             cdsPanelBinding={cdsPanelBinding}
+            cdsPreviewBindingCheck={cdsPreviewBindingCheck}
             canRecheckCds={canRecheckCds && !verifyingBinding}
             ssoLoading={ssoLoading}
             passwordLoginDisabled={passwordLoginDisabled}
@@ -663,6 +667,7 @@ interface LoginCardProps {
   cdsEnabled: boolean;
   cdsRejection: string | null;
   cdsPanelBinding: boolean;
+  cdsPreviewBindingCheck: boolean;
   canRecheckCds: boolean;
   ssoLoading: boolean;
   passwordLoginDisabled: boolean;
@@ -686,6 +691,7 @@ function LoginCard({
   cdsEnabled,
   cdsRejection,
   cdsPanelBinding,
+  cdsPreviewBindingCheck,
   canRecheckCds,
   ssoLoading,
   passwordLoginDisabled,
@@ -755,7 +761,8 @@ function LoginCard({
     <LoginForm title={onCancelVerification ? '验证当前 MAP 账号' : '登录 MAP'}>
       {passwordLoginDisabled && <p className="cinema-form-description">使用企业单点登录</p>}
       {panelOwnsCdsLogin && !ssoLoading && (
-        <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector data-cds-binding-check={api.auth.cdsBindingStatus()} />
+        <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector
+          data-cds-binding-check={cdsPreviewBindingCheck ? api.auth.cdsBindingStatus() : undefined} />
       )}
 
       {/* Form */}

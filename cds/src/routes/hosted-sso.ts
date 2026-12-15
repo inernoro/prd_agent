@@ -57,8 +57,8 @@ function panelSessionSite(req: Request, sso: HostedSso): Site | undefined {
 }
 
 export function protectHostedSsoControlBrowser(authority: URL, resolveSso: () => HostedSso | undefined,
-  verifiedMember?: (req: Request) => boolean): RequestHandler {
-  const protect = protectControlBrowser(authority, verifiedMember);
+  verifiedMember?: (req: Request) => boolean, handoffNavigation?: (req: Request) => boolean): RequestHandler {
+  const protect = protectControlBrowser(authority, verifiedMember, handoffNavigation);
   return (req, res, next) => {
     // The registered preview can read only the panel action via CORS. All other
     // requests retain the control-plane origin and cookie boundary.

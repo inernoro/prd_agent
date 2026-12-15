@@ -2550,7 +2550,8 @@ export function createServer(deps: ServerDeps): express.Express {
   });
   let resolvePanelSso: () => HostedSso | undefined = () => undefined;
   if (passkeyOrigin && hostSessionCookies) app.use(protectHostedSsoControlBrowser(passkeyOrigin,
-    () => resolvePanelSso(), request => Boolean(clusterIdentity.memberOf(request))));
+    () => resolvePanelSso(), request => Boolean(clusterIdentity.memberOf(request)),
+    request => clusterIdentity.isHandoffNavigation(request)));
   // SSE 长连接计数（2026-10-08 卡顿复盘，药方第 1 步）：挂在所有路由之前，一处覆盖
   // 全部 text/event-stream 端点；非 SSE 响应只多两个闭包。数据见
   // GET /api/cds-system/diagnostics/main-thread 的 mainThread.sseOpen / sse。

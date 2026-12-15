@@ -101,12 +101,13 @@ describe('登录表单与快速入场', () => {
     const entry = host.querySelector<HTMLAnchorElement>('a[data-cds-login-entry][data-cds-project-account-selector]');
     expect(entry?.getAttribute('href')).toBe('/api/v1/auth/cds/start?returnUrl=%2F');
     expect(entry?.hidden).toBe(hidden);
+    expect(entry?.hasAttribute('data-cds-binding-check')).toBe(false);
     expect(host.textContent?.includes('一键登录')).toBe(!hidden);
     expect(host.textContent?.includes('切换 CDS 账号')).toBe(!hidden);
   });
 
   it('浮窗预检只展示绑定指引，切换到已绑定账号后自动恢复且不触发登录', async () => {
-    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: false, cdsEnabled: true } });
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: false, cdsEnabled: true, cdsPreviewBindingCheck: true } });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ enabled: true, panelBinding: true })));
     await mount();
     expect(host.querySelector('a[data-cds-login-entry]')?.getAttribute('data-cds-binding-check')).toBe('/api/v1/auth/cds/binding/status');

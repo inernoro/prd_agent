@@ -11,7 +11,8 @@ function originOf(value: string | undefined): string | undefined {
 }
 
 /** Hosted sibling pages share SameSite with CDS, but never share its request origin. */
-export function protectControlBrowser(authority: URL, verifiedMember?: (req: Request) => boolean): RequestHandler {
+export function protectControlBrowser(authority: URL, verifiedMember?: (req: Request) => boolean,
+  handoffNavigation?: (req: Request) => boolean): RequestHandler {
   return (req, res, next) => {
     if (req.get('x-cds-internal') === '1' && req.get('x-cds-source-host') && req.headers.cookie) {
       // Preview passthrough can carry cookies issued by the project host. Their
@@ -58,7 +59,7 @@ export function protectControlBrowser(authority: URL, verifiedMember?: (req: Req
       return;
     }
     if ((!external && (!interactive || sameOrigin || (source === 'none' && navigation)))
-      || (navigation && loginNavigation.test(req.path))) {
+      || (navigation && (loginNavigation.test(req.path) || handoffNavigation?.(req)))) {
       next();
       return;
     }
