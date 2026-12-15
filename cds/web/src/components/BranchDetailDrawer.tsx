@@ -973,16 +973,14 @@ export function BranchDetailDrawer({
       return false;
     }
   });
-  const toggleWideMode = useCallback(() => {
-    setWideMode((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('cds_drawer_wide', next ? '1' : '0');
-      } catch {
-        // ignore storage quota / privacy mode errors
-      }
-      return next;
-    });
+  const [tempWideForSplit, setTempWideForSplit] = useState(false);
+  const persistWideMode = useCallback((next: boolean) => {
+    setWideMode(next);
+    try {
+      window.localStorage.setItem('cds_drawer_wide', next ? '1' : '0');
+    } catch {
+      // ignore storage quota / privacy mode errors
+    }
   }, []);
   const [pendingConfigRestart, setPendingConfigRestart] = useState<string | null>(null);
   const [maintenanceFocusProfileId, setMaintenanceFocusProfileId] = useState<string | null>(null);
@@ -1351,6 +1349,7 @@ export function BranchDetailDrawer({
     setPendingConfigRestart(null);
     setMaintenanceFocusProfileId(null);
     setSplitLogsOpen(false);
+    setTempWideForSplit(false);
     setSecondaryLogServiceId(null);
     setSecondaryServiceLogs({ status: 'idle' });
     secondaryLogGateRef.current.newSession();
@@ -2268,7 +2267,15 @@ export function BranchDetailDrawer({
     return services.find((svc) => svc.profileId === secondaryLogServiceId) || fallback;
   }, [secondaryLogServiceId, selectedService?.profileId, services]);
   activeSecondaryLogIdRef.current = secondaryLogService?.profileId ?? null;
-  const effectiveWideDrawer = wideMode || (activeTab === 'logs' && logsMode === 'container' && splitLogsOpen);
+  const effectiveWideDrawer = wideMode || (activeTab === 'logs' && logsMode === 'container' && splitLogsOpen && tempWideForSplit);
+  const handleToggleWideDrawer = useCallback(() => {
+    if (effectiveWideDrawer) {
+      setTempWideForSplit(false);
+      if (wideMode) persistWideMode(false);
+    } else {
+      persistWideMode(true);
+    }
+  }, [effectiveWideDrawer, persistWideMode, wideMode]);
 
   const tabBadges = useMemo<Partial<Record<DrawerTab, DrawerTabBadge>>>(() => {
     const map: Partial<Record<DrawerTab, DrawerTabBadge>> = {};
@@ -2461,13 +2468,13 @@ export function BranchDetailDrawer({
               variant="ghost"
               size="sm"
               className="hidden md:inline-flex"
-              onClick={toggleWideMode}
-              title={wideMode ? '收起为标准三分之二抽屉宽度' : '展开为宽屏工作台（适合拓扑画布、双容器日志对照与数据工作区）'}
-              aria-pressed={wideMode}
+              onClick={handleToggleWideDrawer}
+              title={effectiveWideDrawer ? '收起为标准三分之二抽屉宽度' : '展开为宽屏工作台（适合拓扑画布、双容器日志对照与数据工作区）'}
+              aria-pressed={effectiveWideDrawer}
               data-testid="drawer-wide-toggle"
             >
-              {wideMode ? <Minimize2 /> : <Maximize2 />}
-              {wideMode ? '标准宽' : '宽屏'}
+              {effectiveWideDrawer ? <Minimize2 /> : <Maximize2 />}
+              {effectiveWideDrawer ? '标准宽' : '宽屏'}
             </Button>
             <Button asChild variant="ghost" size="sm" title="打开分支详情页">
               <a href={fullPageHref}>
@@ -2944,7 +2951,15 @@ export function BranchDetailDrawer({
                                 variant={splitLogsOpen ? 'secondary' : 'outline'}
                                 className={splitLogsOpen ? 'inline-flex' : 'hidden lg:inline-flex'}
                                 title="并排同时观察两个容器的实时标准输出（适合前端 + API 或网关 + 上游联调）"
-                                onClick={() => setSplitLogsOpen((prev) => !prev)}
+                                onClick={() => {
+                                  if (splitLogsOpen) {
+                                    setSplitLogsOpen(false);
+                                    setTempWideForSplit(false);
+                                  } else {
+                                    if (!wideMode) setTempWideForSplit(true);
+                                    setSplitLogsOpen(true);
+                                  }
+                                }}
                                 data-testid="toggle-split-container-logs"
                               >
                                 <Columns2 />
@@ -3010,7 +3025,10 @@ export function BranchDetailDrawer({
                                     className="ml-1 inline-flex items-center rounded p-0.5 text-muted-foreground hover:text-foreground"
                                     title="关闭对照容器"
                                     aria-label="关闭对照容器"
-                                    onClick={() => setSplitLogsOpen(false)}
+                                    onClick={() => {
+                                      setSplitLogsOpen(false);
+                                      setTempWideForSplit(false);
+                                    }}
                                   >
                                     <X className="h-3.5 w-3.5" />
                                   </button>

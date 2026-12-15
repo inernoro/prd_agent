@@ -135,6 +135,11 @@ export function mergeRuntimeOverrideFields(
   if (edits.startupSignal.trim()) next.startupSignal = edits.startupSignal.trim();
   else delete next.startupSignal;
 
+  // PUT /profile-overrides/:profileId 仅在请求体省略 subdomain / webEntry 时保留手动入口路由；
+  // 若随整对象回传反而会绕过后端的 body.subdomain === undefined 保留分支导致路由丢失（Bugbot High）。
+  delete next.subdomain;
+  delete next.webEntry;
+
   for (const [k, v] of Object.entries(next)) {
     if (v === undefined || v === null) delete next[k];
   }

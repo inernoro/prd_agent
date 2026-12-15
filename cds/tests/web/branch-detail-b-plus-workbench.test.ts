@@ -106,7 +106,7 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(isSameCommitSha('', 'e34ec02')).toBe(false);
   });
 
-  it('单容器运行时参数覆写保存时完整保留 readinessProbe / resources / dbInit 等非本面板字段', () => {
+  it('单容器运行时参数覆写保存时完整保留 readinessProbe / resources / dbInit 等非本面板字段，并主动省略 subdomain / webEntry 交由后端保留', () => {
     const merged = mergeRuntimeOverrideFields(
       {
         dockerImage: 'old/image:1',
@@ -114,6 +114,8 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
         resources: { memoryMB: 2048, cpus: 2 },
         dbInit: { mode: 'seed' },
         dbScope: 'per-branch',
+        subdomain: 'llmgw',
+        webEntry: { enabled: true, name: 'LLM Gateway' },
       },
       {
         dockerImage: '',
@@ -133,6 +135,8 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
       dbInit: { mode: 'seed' },
       dbScope: 'per-branch',
     });
+    expect('subdomain' in merged).toBe(false);
+    expect('webEntry' in merged).toBe(false);
   });
 
   it('单服务 SSE 重部署严格依据终态事件判定成败，拒绝假阳性成功提示', () => {
