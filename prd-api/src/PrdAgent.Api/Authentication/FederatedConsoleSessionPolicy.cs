@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using PrdAgent.Api.Services;
+using PrdAgent.GatewayTransport;
 
 namespace PrdAgent.Api.Authentication;
 
@@ -19,6 +20,21 @@ public static class FederatedConsoleSessionPolicy
 
     public static bool IsEligibleBrowserSession(ClaimsPrincipal user)
         => IsAdminBrowser(user) && !CdsSsoSessions.IsDelegated(user.FindFirst("sessionKey")?.Value);
+
+    // 仅本预览的模型网关允许受限跳转。绑定、分享、外部控制台仍使用上面的独立登录判据。
+    internal static bool TryGetGatewayAccess(HttpContext http, string? preview, DateTime now, out MapPreviewGrant? grant)
+    {
+        grant = null;
+        var user = http.User;
+        if (IsEligibleBrowserSession(user)) return true;
+        if (!IsAdminBrowser(user) || user.Identity?.IsAuthenticated != true || preview is null
+            || user.FindFirst("isRoot")?.Value == "1"
+            || http.Features.Get<CdsSsoSessions.VerifiedLogin>() is not { } login
+            || login.UserId != user.FindFirst("sub")?.Value || login.ExpiresAt <= now) return false;
+
+        grant = new MapPreviewGrant(login.Id, preview, login.ExpiresAt);
+        return true;
+    }
 
     // Only for the signed-in account's read-only panel. Never use this to issue a ticket or start a link.
     internal static bool CanReadBindingPanel(ClaimsPrincipal user) => IsAdminBrowser(user);

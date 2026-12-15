@@ -102,6 +102,7 @@ var gatewayMongoClient = string.Equals(gatewayMongoConn, mongoConn, StringCompar
     ? mapMongoClient
     : new MongoClient(gatewayMongoConn);
 var mapDatabase = mapMongoClient.GetDatabase(mongoDb);
+var mapPreviewScope = MapPreviewGrant.Scope(config["CDS_PROJECT_ID"], config["CDS_PREVIEW_URL"]);
 var gatewayDatabase = gatewayMongoClient.GetDatabase(gatewayDbName);
 builder.Services.AddSingleton(mapMongoClient);
 builder.Services.AddSingleton(mapDatabase);
@@ -173,6 +174,19 @@ builder.Services
             IssuerSigningKey = gwJwt.SigningKey,
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromMinutes(1),
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                if (context.Principal is not { } user || !GwJwt.IsPreviewSession(user)) return;
+                var now = DateTime.UtcNow;
+                if (mapPreviewScope is null || user.FindFirst(GwJwt.PreviewScopeClaim)?.Value != mapPreviewScope
+                    || context.SecurityToken.ValidTo <= now
+                    || !await MapSsoTicketStore.IsSourceActiveAsync(mapDatabase,
+                        user.FindFirst(GwJwt.PreviewSessionClaim)!.Value, now, context.HttpContext.RequestAborted))
+                    context.Fail("MAP preview session is no longer active");
+            }
         };
     });
 builder.Services.AddAuthorization(options =>
@@ -1087,8 +1101,10 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
     }
 
     var now = DateTime.UtcNow;
-    var ticket = await MapSsoTicketStore.TryClaimAsync(mapSsoTickets, code, now);
-    if (ticket is null)
+    var ticket = await MapSsoTicketStore.TryClaimAsync(mapSsoTickets, code, now, http.RequestAborted, mapPreviewScope);
+    if (ticket is null || !MapSsoTicketStore.TryReadGrant(ticket, mapPreviewScope, now, out var grant)
+        || (grant is not null && !await MapSsoTicketStore.IsSourceActiveAsync(
+            mapDatabase, grant.SessionId, now, http.RequestAborted)))
     {
         await WriteLoginAuditAsync(loginAudits, http, internalTenantId, "map-sso", null, false, "MAP_SSO_REPLAY_OR_EXPIRED");
         return Json(ApiEnvelope<LoginResultDto>.Fail("MAP_SSO_INVALID", "一键登录凭据无效、已过期或已使用"), jsonOptions, 401);
@@ -1120,6 +1136,7 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
 
         var externalSubjectId = $"map:{mapUserId}";
         var gwUser = await users.Find(x => x.IdentityProvider == "map" && x.ExternalSubjectId == externalSubjectId).FirstOrDefaultAsync();
+        var createdHere = false;
 
         // 登录名默认跟 MAP 一致：一键登录进来的人不该被迫记住第二个名字。
         // 取不到（不合法字符集、或已被别人占用）才退回自动名，并在账号页如实说明为什么。
@@ -1156,6 +1173,7 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
             {
                 await users.InsertOneAsync(createdUser);
                 gwUser = createdUser;
+                createdHere = true;
             }
             catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
             {
@@ -1163,7 +1181,7 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
                 if (gwUser is null) throw;
             }
         }
-        else if (preferredUsername is not null
+        else if (grant is null && preferredUsername is not null
                  && !preferredTaken
                  && gwUser.Username.StartsWith(LocalPasswordPolicy.ReservedUsernamePrefix, StringComparison.Ordinal))
         {
@@ -1196,20 +1214,39 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
         // 真实症状（2026-08-28 用户）：「为什么登录总是失效，我都不知道 sso 多少次了」。
         // 根因就是这一行——验收脚本每跑一轮就 SSO 一次，每次都把用户手上的会话打掉。
         // 需要撤销时走改密、禁用、成员变更那几条路径，它们各自有自己的自增，语义正确。
-        gwUser = await users.FindOneAndUpdateAsync(
-            Builders<LlmGwUser>.Filter.Eq(x => x.Id, gwUser.Id),
-            Builders<LlmGwUser>.Update
-                .Set(x => x.DisplayName, mapDisplayName.Length > 0 ? mapDisplayName : mapUsername)
-                // MAP 那边改了名要跟着刷新，否则账号页给的建议值是过期的。
-                .Set(x => x.ExternalUsername, mapUsername)
-                .Set(x => x.IsActive, true)
-                .Set(x => x.MustChangePassword, false)
-                .Set(x => x.DefaultTenantId, tenant.Id)
-                .AddToSet(x => x.TenantIds, tenant.Id)
-                .Set(x => x.LastLoginAt, now)
-                .Set(x => x.UpdatedAt, now),
-            new FindOneAndUpdateOptions<LlmGwUser, LlmGwUser> { ReturnDocument = ReturnDocument.After });
-        if (gwUser is null) throw new InvalidOperationException("MAP_SSO_USER_UPDATE_CONFLICT");
+        // 受限预览跳转不能重启已停用账号、免除改密要求或改写已有租户授权。
+        if (grant is not null)
+        {
+            if (!gwUser.IsActive || gwUser.MustChangePassword || !gwUser.TenantIds.Contains(tenant.Id))
+                return await DenyPreviewAsync();
+        }
+        else
+        {
+            gwUser = await users.FindOneAndUpdateAsync(
+                Builders<LlmGwUser>.Filter.Eq(x => x.Id, gwUser.Id),
+                Builders<LlmGwUser>.Update
+                    .Set(x => x.DisplayName, mapDisplayName.Length > 0 ? mapDisplayName : mapUsername)
+                    // MAP 那边改了名要跟着刷新，否则账号页给的建议值是过期的。
+                    .Set(x => x.ExternalUsername, mapUsername)
+                    .Set(x => x.IsActive, true)
+                    .Set(x => x.MustChangePassword, false)
+                    .Set(x => x.DefaultTenantId, tenant.Id)
+                    .AddToSet(x => x.TenantIds, tenant.Id)
+                    .Set(x => x.LastLoginAt, now)
+                    .Set(x => x.UpdatedAt, now),
+                new FindOneAndUpdateOptions<LlmGwUser, LlmGwUser> { ReturnDocument = ReturnDocument.After });
+            if (gwUser is null) throw new InvalidOperationException("MAP_SSO_USER_UPDATE_CONFLICT");
+        }
+
+        async Task<IResult> DenyPreviewAsync()
+        {
+            await mapSsoTickets.UpdateOneAsync(
+                Builders<BsonDocument>.Filter.Eq("_id", ticket["_id"]),
+                Builders<BsonDocument>.Update.Set("State", "failed").Set("FailureReason", "preview_access_denied"));
+            await WriteLoginAuditAsync(loginAudits, http, tenant.Id, mapUsername, gwUser?.Id, false, "MAP_PREVIEW_DENIED");
+            return Json(ApiEnvelope<LoginResultDto>.Fail("MAP_PREVIEW_DENIED",
+                "当前网关账号或租户授权不可用，请联系管理员核对。"), jsonOptions, 403);
+        }
 
         var membershipFilter = Builders<LlmGwMembership>.Filter.And(
             Builders<LlmGwMembership>.Filter.Eq(x => x.TenantId, tenant.Id),
@@ -1252,7 +1289,15 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
             membershipFilter,
             Builders<LlmGwMembership>.Filter.Eq(x => x.Role, LlmGwTenantRoles.Admin),
             Builders<LlmGwMembership>.Filter.Eq(x => x.Status, "active"));
-        if (membership is null)
+        if (membership is null && grant is not null && !createdHere)
+        {
+            // 已有成员只继承实际角色，不把降权、移除或停用解释为首次开通。
+            membership = await memberships.Find(membershipFilter).FirstOrDefaultAsync();
+            if (membership is null || membership.Status != "active" || !LlmGwTenantRoles.All.Contains(membership.Role)
+                || !TenantOwnerAuthority.IsEffectiveOwner(tenant, membership))
+                return await DenyPreviewAsync();
+        }
+        if (membership is null && grant is null)
         {
             // 一、文档已存在但还没就位：条件更新，只有一个请求能命中。不带 upsert——
             // 谓词里有取反子句，upsert 在不命中时会去插入，那条路要单独走（第二步）。
@@ -1296,7 +1341,13 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
             membershipActive,
             Builders<LlmGwMembership>.Update.Set(x => x.UpdatedAt, now),
             new FindOneAndUpdateOptions<LlmGwMembership, LlmGwMembership> { ReturnDocument = ReturnDocument.After });
+        if (membership is null && grant is not null) return await DenyPreviewAsync();
         if (membership is null) throw new InvalidOperationException("MAP_SSO_MEMBERSHIP_UPDATE_CONFLICT");
+        if (grant is not null && grant.ExpiresAt <= DateTime.UtcNow.AddSeconds(1))
+            return await DenyPreviewAsync();
+
+        var (token, expiresAt) = gwJwt.Issue(gwUser, tenant, membership, mapSsoLifetime,
+            federatedSession: grant is null, previewGrant: grant);
 
         await mapSsoTickets.UpdateOneAsync(
             Builders<BsonDocument>.Filter.And(
@@ -1312,7 +1363,6 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
         // 再次从 MAP 点进来**不吊销**旧会话：登录不是撤销事件，两个撤销计数器
         //（用户 SecurityVersion、成员 Version）在这条路径上都不自增。撤销走改密、
         // 禁用、成员变更那几条，它们各自有自己的自增，语义正确。
-        var (token, expiresAt) = gwJwt.Issue(gwUser, tenant, membership, mapSsoLifetime, federatedSession: true);
         return Json(ApiEnvelope<LoginResultDto>.Ok(new LoginResultDto
         {
             Token = token,
@@ -1510,6 +1560,9 @@ app.MapGet("/gw/auth/failure-health", async (int? windowMinutes, int? threshold)
 // 没人知道旧口令。是否豁免旧口令由 LocalPasswordPolicy 单点判定，写口令仍然只有这一处实现。
 app.MapPost("/gw/auth/change-password", async (HttpContext http, [FromBody] ChangePasswordRequestDto req) =>
 {
+    if (GwJwt.IsPreviewSession(http.User))
+        return Json(ApiEnvelope<ChangePasswordResultDto>.Fail("INDEPENDENT_LOGIN_REQUIRED",
+            "请直接登录 MAP 或网关后再修改网关账号。"), jsonOptions, 403);
     var oldPwd = req.OldPassword ?? "";
     var newPwd = req.NewPassword ?? "";
     var requestedUsername = (req.Username ?? "").Trim();
@@ -1770,6 +1823,7 @@ app.MapGet("/gw/auth/tenants", async (HttpContext http) =>
     var access = TenantAccess.GetRequired(http);
     var user = await users.Find(x => x.Id == access.UserId && x.IsActive).FirstOrDefaultAsync();
     var authorizedTenantIds = user?.TenantIds.Distinct(StringComparer.Ordinal).ToList() ?? new List<string>();
+    if (GwJwt.IsPreviewSession(http.User)) authorizedTenantIds.RemoveAll(id => id != access.TenantId);
     var membershipFilter = Builders<LlmGwMembership>.Filter.And(
         Builders<LlmGwMembership>.Filter.In(x => x.TenantId, authorizedTenantIds),
         Builders<LlmGwMembership>.Filter.Eq(x => x.UserId, access.UserId),
@@ -1796,6 +1850,9 @@ app.MapGet("/gw/auth/tenants", async (HttpContext http) =>
 
 app.MapPost("/gw/auth/switch-tenant", async (HttpContext http, [FromBody] SwitchTenantRequestDto body) =>
 {
+    if (GwJwt.IsPreviewSession(http.User))
+        return Json(ApiEnvelope<LoginResultDto>.Fail("INDEPENDENT_LOGIN_REQUIRED",
+            "预览登录仅限当前租户，请直接登录网关后切换。"), jsonOptions, 403);
     var requestedTenantId = (body.TenantId ?? string.Empty).Trim();
     var userId = http.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
         ?? http.User.FindFirst("sub")?.Value;

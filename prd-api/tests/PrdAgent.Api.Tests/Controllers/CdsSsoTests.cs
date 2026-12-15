@@ -386,6 +386,40 @@ public sealed class CdsSsoTests
             [new Claim("clientType", client), new Claim("sessionKey", key), new Claim("authType", type)], "jwt"));
         Assert.Equal(read, FederatedConsoleSessionPolicy.CanReadBindingPanel(session));
         Assert.Equal(issue, FederatedConsoleSessionPolicy.IsEligibleBrowserSession(session));
+        var http = new DefaultHttpContext { User = session };
+        Assert.Equal(issue, FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", DateTime.UtcNow, out var grant));
+        Assert.Null(grant);
+        if (!read)
+        {
+            ((ClaimsIdentity)session.Identity!).AddClaim(new Claim("sub", "alice"));
+            http.Features.Set(new CdsSsoSessions.VerifiedLogin("fixture", "alice", DateTime.UtcNow.AddMinutes(1)));
+            Assert.False(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", DateTime.UtcNow, out _));
+        }
+    }
+
+    [Fact]
+    public void OnlyTheVerifiedPreviewLoginMayOpenItsGateway()
+    {
+        var now = DateTime.UtcNow;
+        var http = new DefaultHttpContext();
+        var identity = new ClaimsIdentity([
+            new Claim("clientType", "admin"), new Claim("sub", "alice"), new Claim("sessionKey", "cds-fixture")
+        ], "jwt");
+        http.User = new ClaimsPrincipal(identity);
+        Assert.False(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", now, out _));
+        var verified = new CdsSsoSessions.VerifiedLogin(Guid.NewGuid().ToString("N"), "alice", now.AddMinutes(2));
+        http.Features.Set(verified);
+        Assert.False(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, null, now, out _));
+        Assert.False(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", verified.ExpiresAt, out _));
+        Assert.True(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", now, out var grant));
+        Assert.Equal(verified.Id, grant!.SessionId);
+        Assert.Equal(verified.ExpiresAt, grant.ExpiresAt);
+        Assert.False(FederatedConsoleSessionPolicy.IsEligibleBrowserSession(http.User));
+        http.Features.Set(verified with { UserId = "bob" });
+        Assert.False(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", now, out _));
+        http.Features.Set(verified);
+        identity.AddClaim(new Claim("isRoot", "1"));
+        Assert.False(FederatedConsoleSessionPolicy.TryGetGatewayAccess(http, "preview", now, out _));
     }
 
     [Fact]

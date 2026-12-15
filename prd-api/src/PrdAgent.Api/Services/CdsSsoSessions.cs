@@ -64,18 +64,23 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
         return Read(session);
     }
 
-    internal async Task<bool> IsCurrentAsync(string sessionKey, string userId, string? role, CancellationToken ct)
+    // 只在当前请求通过 JWT、站点、绑定和 CDS 在线授权校验之后产生。Id 是库内散列标识。
+    internal sealed record VerifiedLogin(string Id, string UserId, DateTime ExpiresAt);
+
+    internal async Task<VerifiedLogin?> VerifyCurrentAsync(string sessionKey, string userId, string? role,
+        DateTime tokenExpiresAt, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         var id = SessionId(sessionKey);
         var delegation = Read(await _sessions.Find(x => x.Id == id && x.Redeemed && x.ExpiresAt > now).FirstOrDefaultAsync(ct));
-        if (delegation is null || delegation.BindingSession is not null || delegation.LocalAccount != userId) return false;
+        if (delegation is null || delegation.BindingSession is not null || delegation.LocalAccount != userId) return null;
 
         var user = await FindLoginUserAsync(userId, ct);
-        if (user is not null && user.Role.ToString() == role && await IsAuthorizedAsync(delegation, ct)) return true;
+        if (user is not null && user.Role.ToString() == role && await IsAuthorizedAsync(delegation, ct))
+            return new VerifiedLogin(id, userId, tokenExpiresAt < delegation.ExpiresAt ? tokenExpiresAt : delegation.ExpiresAt);
 
         await _sessions.DeleteOneAsync(x => x.Id == id, ct);
-        return false;
+        return null;
     }
 
     internal async Task<bool> IsAuthorizedAsync(CdsSsoDelegation delegation, CancellationToken ct)

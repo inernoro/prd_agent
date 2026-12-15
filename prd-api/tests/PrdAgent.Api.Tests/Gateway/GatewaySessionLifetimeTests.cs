@@ -1,6 +1,8 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Microsoft.IdentityModel.Tokens;
+using MongoDB.Bson;
+using PrdAgent.GatewayTransport;
 using PrdAgent.LlmGw.Auth;
 using PrdAgent.LlmGw.Models;
 using Shouldly;
@@ -16,6 +18,34 @@ public sealed class GatewaySessionLifetimeTests
 {
     private const string Secret = "llmgw-test-secret-at-least-32-bytes-long!!";
     private const string Issuer = "prdagent-llmgw-test";
+
+    [Fact]
+    public void MapPreviewTicket_BelongsToOnePreviewAndCannotBecomeAPasswordSession()
+    {
+        var scope = MapPreviewGrant.Scope("map", "https://alice.example.test/")!;
+        var now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).UtcDateTime;
+        var grant = new MapPreviewGrant(Guid.NewGuid().ToString("N"), scope, now.AddSeconds(45));
+        var ticket = new BsonDocument { { "Purpose", MapSsoTicketStore.Purpose }, { "ExpiresAt", now.AddMinutes(1) }, { "MapIsRoot", false } };
+        MapSsoTicketStore.TryReadGrant(ticket, null, now, out var local).ShouldBeTrue();
+        local.ShouldBeNull();
+        grant.ApplyTo(ticket);
+        ticket["ExpiresAt"].ToUniversalTime().ShouldBe(grant.ExpiresAt);
+        MapSsoTicketStore.TryReadGrant(ticket, null, now, out _).ShouldBeFalse();
+        MapSsoTicketStore.TryReadGrant(ticket, MapPreviewGrant.Scope("map", "https://bob.example.test"), now, out _).ShouldBeFalse();
+        MapSsoTicketStore.TryReadGrant(ticket, scope, grant.ExpiresAt, out _).ShouldBeFalse();
+        MapSsoTicketStore.TryReadGrant(ticket, scope, now, out var parsed).ShouldBeTrue();
+        parsed.ShouldBe(grant);
+        var jwt = new GwJwt(Secret, Issuer);
+        var (token, expires) = jwt.Issue(BuildUser(), BuildTenant(), BuildMembership(), federatedSession: true, previewGrant: parsed);
+        expires.ShouldBe(grant.ExpiresAt);
+        var user = ReadPrincipal(jwt, token);
+        GwJwt.IsPreviewSession(user).ShouldBeTrue();
+        user.FindFirst(GwJwt.FederatedSessionClaim).ShouldBeNull();
+        user.FindFirst(GwJwt.PreviewScopeClaim)!.Value.ShouldBe(scope);
+        jwt.TryRenew(user, now.AddHours(2)).ShouldBeNull();
+        ticket.Remove(MapPreviewGrant.ExpiryField);
+        MapSsoTicketStore.TryReadGrant(ticket, scope, now, out _).ShouldBeFalse();
+    }
 
     private static LlmGwUser BuildUser() => new()
     {
