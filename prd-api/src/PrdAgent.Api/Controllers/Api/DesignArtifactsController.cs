@@ -39,6 +39,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         "open_design_not_ready",
         "open_design_run_failed",
         OpenDesignFailureMessage.NoRouteCode,
+        OpenDesignFailureMessage.ResourceCode,
         "open_design_run_cancelled",
         "open_design_run_timeout",
         "workspace_commit_invalid_response",

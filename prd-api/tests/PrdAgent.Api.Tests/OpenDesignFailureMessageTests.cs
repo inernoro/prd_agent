@@ -58,6 +58,22 @@ public sealed class OpenDesignFailureMessageTests
     }
 
     [Fact]
+    public void WebResourceRejectionReachesTheAuthorWithoutRawDiagnostics()
+    {
+        const string detail = "index.html contains an embedded navigation or document primitive";
+        var error = OpenDesignFailureMessage.Failure(OpenDesignFailureStage.RemoteRun, detail, "design_output_not_self_contained");
+        var diagnostic = Assert.IsType<OpenDesignRemoteDiagnosticException>(error.InnerException);
+        var code = WebPageDesignArtifactLifecycleAdapter.NormalizeFailureCode(diagnostic.ToRuntimeFailure()!.Code);
+        Assert.Equal("design_output_not_self_contained", code);
+        Assert.Contains("资源", error.Message);
+        Assert.DoesNotContain(detail, error.Message);
+        var message = PrdAgent.Api.Controllers.Api.DesignArtifactsController.DescribeQuickCreationFailure(code);
+        Assert.Contains("原稿", message);
+        Assert.Contains("资源引用", message);
+        Assert.DoesNotContain("index.html", message);
+    }
+
+    [Fact]
     public void NewAttemptsMigrateOnlyTheRetiredDesignModel()
     {
         var original = new PrdAgent.Core.Models.DesignArtifactLlmRequestPolicy { Model = "gpt-6.2-sol", ReasoningEffort = "high" };

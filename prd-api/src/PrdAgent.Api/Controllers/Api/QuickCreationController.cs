@@ -28,6 +28,8 @@ public sealed partial class DesignArtifactsController
         {
             "task_request_invalid" => "平台提交的任务未通过执行服务校验，生成还没开始。请联系管理员核对生成设置，处理后可用原稿重试。",
             "design_model_context_invalid" => "上游模型无法读取上一轮的加密上下文。请用原稿重新生成，若再次出现，请联系管理员检查模型线路。",
+            OpenDesignFailureMessage.ResourceCode => "网页未通过交付检查。生成的页面包含不支持的资源引用或嵌入内容，原稿已保存。可用原稿重试，并使用随页面保存的图片。",
+            "open_design_execution_failed" => "设计服务未能交付完整作品，原稿已保存。请用原稿重试，若再次失败，请将任务链接交给管理员。",
             OpenDesignFailureMessage.NoRouteCode => OpenDesignFailureMessage.NoRouteMessage,
             "open_design_run_failed" => "生成服务在执行中报错，未返回具体原因。请将任务链接交给管理员排查，处理后可用原稿重试。",
             _ => GatewayBillingFailure.FromCode(code)?.UserMessage,
@@ -531,7 +533,9 @@ public sealed partial class DesignArtifactsController
         var instruction = film
             ? $"用原版 Lemo-Opuscar 技能把附件稿件做成代码视频。风格：{template.Name}（{template.Id}）。完整读取随任务提供的 {template.PromptRef}，按原样说明执行。使用中文配音和同步字幕。" +
                 (browserFilm ? " 交付方式以随任务提供的 brief/film-delivery.json 为准。" : "交付可播放的 MP4。")
-            : $"把附件稿件做成可阅读的网页。完整读取 {template.PromptRef}，按「{template.Name}」借鉴配色、字体与版式。正文以稿件为准。";
+            : $"把附件稿件做成可阅读的网页。完整读取 {template.PromptRef}，按「{template.Name}」借鉴配色、字体与版式。正文以稿件为准。" +
+              "页面需独立交付。插画可用内联静态 SVG，图片使用单个 img src 指向已打包的本地文件，以 CSS 适应不同屏宽。" +
+              "交付前检查并避免 srcset、srcdoc、ping、formaction、xlink:href、meta http-equiv 和嵌入式文档。";
         if (duration is not null)
             instruction += browserFilm ? " 以配音实测时长确定画面和字幕的时间轴。"
                 : $" 成片目标约 {QuickCreationDuration.Label(duration.TargetSec)}，约 {duration.Scenes} 幕。以配音实测时长确定画面和字幕的时间轴。";

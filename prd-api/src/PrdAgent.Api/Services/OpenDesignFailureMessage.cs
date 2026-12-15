@@ -125,6 +125,9 @@ internal static class OpenDesignFailureMessage
     /// </summary>
     private static readonly (string[] Codes, string Reason, string NextStep)[] KnownRemoteCodes =
     [
+        ([ResourceCode],
+            "生成的网页包含无法随页面一起交付的资源或嵌入内容",
+            "请用原稿重试，并要求只使用页面内的绘图或随页面保存的图片"),
         (["design_reference_visual_unavailable"],
             "这张参考网页缺少可量取的首屏",
             "请换一张参考网页后再生成"),
@@ -173,6 +176,7 @@ internal static class OpenDesignFailureMessage
     /// 构造交给用户的那条异常：Message 是人话，远端原文放进 InnerException。
     /// 有远端原因的抛点一律走这里，不再自己 new InvalidOperationException(Describe(...))。
     /// </summary>
+    internal const string ResourceCode = "design_output_not_self_contained";
     internal const string NoRouteCode = "design_model_route_unavailable";
     internal const string NoRouteMessage = "当前生成模型没有可用的上游服务。请联系管理员检查模型线路，恢复后可用原稿重试。";
 
