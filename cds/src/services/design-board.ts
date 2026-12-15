@@ -583,18 +583,25 @@ function buildBriefPromotionInput(
   rawRequestId: unknown,
 ): PendingBriefPromotion {
   const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
+  const fallbackTitle = `${board.title} · 拍板方案 ${target.code}（${target.title}）`.slice(0, 180).trim();
   const reqTitle =
     typeof rawTitle === 'string' && rawTitle.trim()
       ? planningText(rawTitle, '设计需求标题', 180)
-      : `${board.title} · 拍板方案 ${target.code}（${target.title}）`;
-  const reqBody = [
-    `由自由画板 ${board.id}（${board.title}）拍板选定画框 ${target.code} · ${target.title}（${target.width}×${target.height}，文件 ${target.file}）转入正式结构化设计稿需求。`,
-    `关联画板: ${board.id}`,
-    ...(linkedNote?.definition ? [`方案定义：${linkedNote.definition}`] : []),
-    ...(linkedNote?.approach ? [`实现做法：${linkedNote.approach}`] : []),
-    ...(linkedNote?.tradeoff ? [`已知取舍：${linkedNote.tradeoff}`] : []),
-    `智能体拉取胜出画框源码：cdscli design board pull ${board.id} --frame ${target.code}`,
-  ].join('\n');
+      : planningText(fallbackTitle || board.title.slice(0, 180), '设计需求标题', 180);
+  const reqBody = planningText(
+    [
+      `由自由画板 ${board.id}（${board.title}）拍板选定画框 ${target.code} · ${target.title}（${target.width}×${target.height}，文件 ${target.file}）转入正式结构化设计稿需求。`,
+      `关联画板: ${board.id}`,
+      ...(linkedNote?.definition ? [`方案定义：${linkedNote.definition}`] : []),
+      ...(linkedNote?.approach ? [`实现做法：${linkedNote.approach}`] : []),
+      ...(linkedNote?.tradeoff ? [`已知取舍：${linkedNote.tradeoff}`] : []),
+      `智能体拉取胜出画框源码：cdscli design board pull ${board.id} --frame ${target.code}`,
+    ]
+      .join('\n')
+      .slice(0, 8_000),
+    '设计需求说明',
+    8_000,
+  );
   const trimmedRequestId = typeof rawRequestId === 'string' && rawRequestId.trim() ? rawRequestId.trim() : '';
   const digestSource = trimmedRequestId
     ? `req:${board.id}:${target.id}:${designKey}:${trimmedRequestId}`

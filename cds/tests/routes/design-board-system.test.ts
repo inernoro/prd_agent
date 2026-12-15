@@ -1753,5 +1753,31 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(renderBoardReviewDocumentHtml(freeformNoteBoard, { format: 'pdf' }).html).toContain(
       'FREEFORM_CANVAS_NOTE_BODY_VISIBLE',
     );
+
+    // 14. Promoting a board & frame whose combined titles exceed 180 chars truncates default requirement title cleanly within 180-char contract
+    const longTitleBoard = await boardService.create(projectId, writerActor, {
+      title: '长标题画板'.repeat(24), // 120 chars (within 160-char board title cap)
+      frames: [
+        {
+          code: '1a',
+          title: '长标题探索方案'.repeat(16), // 112 chars (within 160-char frame title cap)
+          html: '<main>LONG_PROMOTE</main>',
+        },
+      ],
+    });
+    const longPromoteRes = await boardService.decideFrame(
+      projectId,
+      writerActor,
+      longTitleBoard.board.id,
+      '1a',
+      { action: 'promote-requirement' },
+    );
+    expect(longPromoteRes.board.promotedDesignKey).toBeTruthy();
+    const afterLongPromoteWs = await workspaceService.workspace(projectId, writerActor);
+    const promotedBrief = afterLongPromoteWs.requirements.find(
+      r => r.designKey === longPromoteRes.board.promotedDesignKey,
+    );
+    expect(promotedBrief).toBeDefined();
+    expect(promotedBrief!.title.length).toBeLessThanOrEqual(180);
   }, 30_000);
 });
