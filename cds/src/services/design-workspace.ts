@@ -677,7 +677,7 @@ export class DesignWorkspaceService {
   private readonly coverJobs = new Set<string>();
   private readonly coverRetryAfter = new Map<string, number>();
   private coverQueue = Promise.resolve();
-  private readonly projectLocks = new Map<string, Promise<void>>();
+  private readonly frameworkLocks = new Map<string, Promise<void>>();
 
   constructor(private readonly store: ProjectRevisionStore<DesignWorkspaceCommit>, private readonly deps: {
     reviewer?: (projectId: string, actorId: string) => Promise<DesignReviewer | undefined>;
@@ -869,25 +869,25 @@ export class DesignWorkspaceService {
     return state;
   }
 
-  private async withProjectLocks<T>(projectIds: readonly string[], fn: () => Promise<T>): Promise<T> {
+  private async withFrameworkLocks<T>(projectIds: readonly string[], fn: () => Promise<T>): Promise<T> {
     const ordered = [...new Set(projectIds)].sort();
     const runAt = async (index: number): Promise<T> => {
       if (index >= ordered.length) return fn();
       const pid = ordered[index];
-      const prev = this.projectLocks.get(pid) ?? Promise.resolve();
+      const prev = this.frameworkLocks.get(pid) ?? Promise.resolve();
       let release!: () => void;
       const gate = new Promise<void>(resolve => {
         release = resolve;
       });
       const chained = prev.then(() => gate);
-      this.projectLocks.set(pid, chained);
+      this.frameworkLocks.set(pid, chained);
       await prev;
       try {
         return await runAt(index + 1);
       } finally {
         release();
-        if (this.projectLocks.get(pid) === chained) {
-          this.projectLocks.delete(pid);
+        if (this.frameworkLocks.get(pid) === chained) {
+          this.frameworkLocks.delete(pid);
         }
       }
     };
@@ -898,13 +898,6 @@ export class DesignWorkspaceService {
     build: (context: Context) => Update | Promise<Update>, authorize = write): Promise<Receipt> {
     requireProjectRead(actor);
     authorize(actor);
-    return this.withProjectLocks([projectId], () =>
-      this.mutateUnlocked(projectId, actor, requestId, input, build),
-    );
-  }
-
-  private async mutateUnlocked(projectId: string, actor: DesignActor, requestId: string, input: unknown,
-    build: (context: Context) => Update | Promise<Update>): Promise<Receipt> {
     const key = designDigest(JSON.stringify([actor.kind, actor.id, requestId]));
     const fingerprint = designDigest(stableJson(input));
     const at = (this.deps.now ?? (() => new Date()))().toISOString();
@@ -2134,15 +2127,22 @@ export class DesignWorkspaceService {
       requireProjectRead(actor);
       review(actor);
     }
+    if (type.startsWith('framework.')) {
+      return this.withFrameworkLocks([projectId], () =>
+        this.mutate(projectId, actor, requestId, input, async context => {
+          if (type === 'framework.import' || type === 'framework.extract') return this.framework(type, input, context);
+          if (type === 'framework.adopt') return this.adoptFramework(input, context);
+          if (type === 'framework.delete') return this.deleteFramework(input, context);
+          if (type === 'framework.governance.tier' || type === 'framework.governance.bind'
+            || type === 'framework.proposal.create' || type === 'framework.proposal.status'
+            || type === 'framework.custom.board') {
+            return this.frameworkGovernanceCommand(type, input, context);
+          }
+          return invalidDesign('未知的框架命令');
+        }),
+      );
+    }
     const receipt = await this.mutate(projectId, actor, requestId, input, async context => {
-      if (type === 'framework.import' || type === 'framework.extract') return this.framework(type, input, context);
-      if (type === 'framework.adopt') return this.adoptFramework(input, context);
-      if (type === 'framework.delete') return this.deleteFramework(input, context);
-      if (type === 'framework.governance.tier' || type === 'framework.governance.bind'
-        || type === 'framework.proposal.create' || type === 'framework.proposal.status'
-        || type === 'framework.custom.board') {
-        return this.frameworkGovernanceCommand(type, input, context);
-      }
       const id = designId(input.designId, '稿件编号');
       const entry = context.state.designs.get(id) ?? missing('该稿件不存在');
       if (type.startsWith('comment.')) return this.comment(type, input, context, entry);
@@ -3588,7 +3588,9 @@ export class DesignWorkspaceService {
     const input = designRecord(value, '发布框架');
     if (input.type !== 'framework.publish') return invalidDesign('请提交框架发布请求');
     const requestId = designId(input.requestId, '请求编号');
-    return this.mutate(projectId, actor, requestId, input, context => this.framework('framework.publish', input, context));
+    return this.withFrameworkLocks([projectId], () =>
+      this.mutate(projectId, actor, requestId, input, context => this.framework('framework.publish', input, context)),
+    );
   }
 
   private frameworkGovernanceCommand(
@@ -3894,7 +3896,7 @@ export class DesignWorkspaceService {
     const key = designDigest(JSON.stringify([actor.kind, actor.id, requestId]));
     const fingerprint = designDigest(stableJson(input));
 
-    return this.withProjectLocks([projectId, targetProjectId], async () => {
+    return this.withFrameworkLocks([projectId, targetProjectId], async () => {
       const preSource = await this.load(projectId);
       const former = preSource.requests.get(key);
       if (former) {
@@ -3903,38 +3905,39 @@ export class DesignWorkspaceService {
       }
       const existing = this.assertFrameworkRemovable(id, preSource);
       const sourceVersionsSnapshot = stableJson(existing.versions);
+      const migratedVersions = structuredClone(existing.versions).map(rev => {
+        let nextRev = rev.from
+          ? { ...rev, from: { ...rev.from, projectId: rev.from.projectId ?? projectId } }
+          : rev;
+        if (nextRev.charter?.example) {
+          const { example: _drop, ...restCharter } = nextRev.charter;
+          nextRev = { ...nextRev, charter: restCharter };
+        }
+        return nextRev;
+      });
+      const targetKey = designDigest(
+        JSON.stringify(['move-target', projectId, actor.kind, actor.id, requestId]),
+      );
 
-      // 1. 双项目互斥锁保护下，在目标项目校验无冲突（允许中断前缀续传）并原样写入全部修订历史与提取溯源项目
+      // 1. 双项目框架锁保护下，在目标项目校验无同名框架（仅允许同一 requestId 中断重试续接）并写入全部修订历史
       let targetCommitted = false;
       for (let attempt = 0; attempt < 8; attempt++) {
         const targetState = await this.load(targetProjectId);
-        const migratedVersions = structuredClone(existing.versions).map(rev => {
-          let nextRev = rev.from
-            ? { ...rev, from: { ...rev.from, projectId: rev.from.projectId ?? projectId } }
-            : rev;
-          if (nextRev.charter?.example) {
-            const targetEx = targetState.designs.get(nextRev.charter.example.designId);
-            if (!targetEx?.versions.some(v => v.version === nextRev.charter!.example!.version)) {
-              const { example: _drop, ...restCharter } = nextRev.charter;
-              nextRev = { ...nextRev, charter: restCharter };
-            }
-          }
-          return nextRev;
-        });
         const targetExisting = targetState.frameworks.get(id);
+        const priorTargetReq = targetState.requests.get(targetKey);
+        if (priorTargetReq) {
+          if (
+            priorTargetReq.fingerprint !== fingerprint ||
+            !targetExisting ||
+            stableJson(targetExisting.versions) !== stableJson(migratedVersions)
+          ) {
+            conflict('同一迁移请求编号在目标项目状态不一致，请更换请求编号后核对重试');
+          }
+          targetCommitted = true;
+          break;
+        }
         if (targetExisting) {
-          const exactMatch = stableJson(targetExisting.versions) === stableJson(migratedVersions);
-          if (exactMatch) {
-            targetCommitted = true;
-            break;
-          }
-          const isPrefixResume =
-            targetExisting.versions.length < migratedVersions.length &&
-            stableJson(targetExisting.versions) ===
-              stableJson(migratedVersions.slice(0, targetExisting.versions.length));
-          if (!isPrefixResume) {
-            conflict('目标项目已存在同名框架且修订历史不一致，请先核对后再迁移');
-          }
+          conflict('目标项目已存在同名框架，请先核对后再迁移');
         }
         const targetResult = {
           type: 'framework.move',
@@ -3942,9 +3945,6 @@ export class DesignWorkspaceService {
           targetProjectId,
           version: migratedVersions.at(-1)?.version,
         };
-        const targetKey = designDigest(
-          JSON.stringify(['move-target', projectId, actor.kind, actor.id, requestId, migratedVersions.length]),
-        );
         if (
           await this.store.append({
             projectId: targetProjectId,
@@ -3961,8 +3961,8 @@ export class DesignWorkspaceService {
         return rejectPlanning(503, 'design_conflict', '目标项目正在并发更新，请沿用原请求编号重试');
       }
 
-      // 2. 目标项目确认完整落盘且仍持有双项目锁期间，从源项目移除并清理关联治理台账
-      return this.mutateUnlocked(projectId, actor, requestId, input, ({ state }) => {
+      // 2. 目标项目确认完整落盘且仍持有双项目框架锁期间，从源项目移除并清理关联治理台账
+      return this.mutate(projectId, actor, requestId, input, ({ state }) => {
         const srcExisting = this.assertFrameworkRemovable(id, state);
         if (stableJson(srcExisting.versions) !== sourceVersionsSnapshot) {
           conflict('迁移期间源项目框架版本已发生变化，为防丢失新版本已中止删除源框架，请核对后重试');
