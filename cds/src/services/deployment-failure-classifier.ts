@@ -1,5 +1,68 @@
 import type { DeploymentFailure, DeploymentRun } from '../types.js';
 
+// Only declaration errors are deterministic. Lack of a daemon, receipt or image
+// identity is not evidence of an invalid mount declaration.
+const storageReasons = new Map([
+  ['storage-bind-pin-required', '服务直接挂载了未经安全确认的宿主机目录'],
+  ['storage-contract-required', '存储卷缺少用途和归属声明'],
+  ['storage-contract-invalid', '存储卷的用途或归属声明无效'],
+  ['storage-policy-invalid', '存储卷的使用策略与声明不符'],
+  ['storage-policy-target', '存储卷的挂载位置或读写权限与策略不符'],
+  ['storage-target-duplicate', '多个挂载使用了同一个容器目录'],
+  ['storage-path-invalid', '存储挂载路径格式无效'],
+  ['volume-is-host-path', '存储卷名称被配置成了宿主机路径'],
+  ['source-cache-overlap', '缓存目录与部署源码目录重叠'],
+  ['source-data-directory', '源码目录与持久数据目录重叠'],
+  ['source-outside-checkout', '源码目录超出了本次检出的范围'],
+  ['storage-source-workspace-overlap', '源码工作区与其他挂载重叠'],
+]);
+
+const storageCode = (reason: string) => 'config.storage.' + reason.replace(/^storage-/, '').replaceAll('-', '_');
+const reasonsByCode = new Map(Array.from(storageReasons.keys(), reason => [storageCode(reason), reason]));
+
+export function storageDeclarationReason(code: string): string | undefined {
+  return reasonsByCode.get(code);
+}
+
+export function storageDeclarationFailureByCode(code: string, phase: string, serviceId?: string): DeploymentFailure | undefined {
+  const reason = storageDeclarationReason(code);
+  return reason ? storageDeclarationFailure(reason, phase, serviceId) : undefined;
+}
+
+export function storageDeclarationFailure(reason: string, phase: string, serviceId?: string): DeploymentFailure | undefined {
+  const condition = storageReasons.get(reason);
+  if (!condition) return;
+  return {
+    code: storageCode(reason),
+    owner: 'config', retryable: false, phase, evidenceRefs: [],
+    serviceId: serviceId && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(serviceId) ? serviceId : undefined,
+    summary: `CDS 已阻止本次部署，${condition}。`,
+    suggestedAction: '请 CDS 管理员与项目管理员核对生效的存储配置。仅移除确认不用的构建缓存声明，保留业务数据并核实存储绑定。修正前请勿重复部署。',
+  };
+}
+
+// Compatibility for the former terminal error format only. Application logs
+// and earlier retries are not evidence that this deployment failed on storage.
+function parseStorageFailure(message: string, phase: string, serviceId?: string) {
+  const match = /^unsafe_deployment_storage: 服务 '([^'\r\n]{1,256})' 的新挂载计划被拒绝 \(([a-z-]+)\)/.exec(message);
+  if (match) return storageDeclarationFailure(match[2], phase, serviceId || (match[1] === 'plan' ? undefined : match[1]));
+}
+
+/** Reinterpret old terminal summaries on read. Never modify the stored run or its evidence. */
+export function deploymentRunForDisplay(run: DeploymentRun): DeploymentRun {
+  if (run.status !== 'failed' || !run.failure) return run;
+  const original = run.failure;
+  const failure = original.code === 'deploy.unknown'
+    ? parseStorageFailure(original.summary, original.phase || run.phase, run.profileId) : original;
+  if (!failure || !storageDeclarationReason(failure.code)) return run;
+  return {
+    ...run,
+    failure: { ...failure, evidenceRefs: original.evidenceRefs },
+    events: run.events.map(event => event.message.includes('unsafe_deployment_storage:')
+      ? { ...event, message: failure.summary } : event),
+  };
+}
+
 interface FailureRule {
   code: string;
   pattern: RegExp;
@@ -96,6 +159,8 @@ export function classifyDeploymentFailure(input: {
   serviceId?: string;
   evidenceRefs?: string[];
 }): DeploymentFailure {
+  const storage = parseStorageFailure(input.message, input.phase, input.serviceId);
+  if (storage) return { ...storage, evidenceRefs: collectEvidenceRefs(input.run, input.evidenceRefs) };
   const eventText = (input.run?.events || [])
     .filter((event) => event.level === 'error' || event.status === 'error')
     .slice(-10)
