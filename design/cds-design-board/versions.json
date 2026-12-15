@@ -44,6 +44,13 @@
    "tag": "design/DSN-245322C6/v6",
    "committedAt": "2026-12-15T03:56:08+08:00",
    "subject": "feat(design): 发布 DSN-245322C6 V6 统一线上沙箱与截图采样同库数据源"
+  },
+  {
+   "version": 7,
+   "commit": "3a4cba24d6756c2e6ca690c669d85a48cf231eda",
+   "tag": "design/DSN-245322C6/v7",
+   "committedAt": "2026-12-15T16:43:41+08:00",
+   "subject": "feat(design): 发布 DSN-245322C6 V7 展开完整 14 屏并启用七维题库式验收清单"
   }
  ]
 }
