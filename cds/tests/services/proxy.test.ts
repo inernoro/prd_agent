@@ -42,6 +42,7 @@ describe('ProxyService', () => {
     await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
     const port = (upstream.address() as { port: number }).port;
     const server = http.createServer((req, res) => {
+      if (req.url?.startsWith('/_cds/assets/')) return proxy.handleRequest(req, res);
       (proxy as any).proxyRequest(req, res, `http://127.0.0.1:${port}`, { branchId: 'owned', branchName: 'owned' });
     });
     try {
@@ -53,8 +54,14 @@ describe('ProxyService', () => {
       expect(response.status).toBe(200);
       expect(forwardedHost).toBe(`127.0.0.1:${address.port}`);
       const body = await response.text();
-      if (inject) expect(body).toContain('data-cds-widget');
-      else expect(body).toBe(original);
+      if (inject) {
+        const src = body.match(/data-cds-widget[^>]+src="([^"]+)"/)?.[1];
+        expect(src).toBeDefined();
+        const asset = await fetch(`http://127.0.0.1:${address.port}${src}`);
+        expect(asset.status).toBe(200);
+        expect(asset.headers.get('cache-control')).toContain('immutable');
+        expect(await asset.text()).toContain('document.currentScript.dataset.branchId');
+      } else expect(body).toBe(original);
     } finally {
       server.closeAllConnections(); upstream.closeAllConnections();
       await Promise.all([new Promise<void>(resolve => server.close(() => resolve())),
@@ -247,6 +254,52 @@ describe('ProxyService', () => {
       stateService.save();
     }
 
+    it('主控预览代理拦截接口文档及升级请求，不转发到运行中的分支', async () => {
+      addBranch('demo', 'running', { api: { profileId: 'api', status: 'running' } });
+      const arrivals: string[] = [];
+      const upstream = http.createServer((req, res) => {
+        arrivals.push(req.url!);
+        res.end('fixture');
+      });
+      upstream.on('upgrade', (req, socket) => {
+        arrivals.push(req.url!);
+        socket.destroy();
+      });
+      const server = http.createServer((req, res) => proxy.handleRequest(req, res));
+      server.on('upgrade', (req, socket, head) => proxy.handleUpgrade(req, socket, head));
+      try {
+        await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+        proxy.setResolveUpstream(() => `http://127.0.0.1:${(upstream.address() as { port: number }).port}`);
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        const headers = { 'x-branch': 'demo' };
+        for (const path of ['/swagger/index.html', '/api/swagger/v1/swagger.json', '/openapi.json']) {
+          const response = await fetch(base + path, { headers, redirect: 'manual' });
+          expect(response.status, path).toBe(404);
+          expect(response.headers.get('cache-control')).toContain('no-store');
+          expect(await response.text()).not.toMatch(/fixture|swagger|openapi/i);
+        }
+        const upgrade = await new Promise<http.IncomingMessage>((resolve, reject) => {
+          http.get(base + '/swagger/index.html', {
+            headers: { ...headers, connection: 'Upgrade', upgrade: 'websocket' },
+          }, resolve).on('error', reject);
+        });
+        upgrade.resume();
+        expect(upgrade.statusCode).toBe(404);
+        expect(upgrade.headers['cache-control']).toContain('no-store');
+        expect(arrivals).toEqual([]);
+        const allowed = ['/health', '/api/data?next=/swagger'];
+        for (const path of allowed) {
+          const response = await fetch(base + path, { headers });
+          expect(response.status).toBe(200);
+          expect(await response.text()).toBe('fixture');
+        }
+        expect(arrivals).toEqual(allowed);
+      } finally {
+        await Promise.all([server, upstream].map(s => new Promise<void>(resolve => s.close(() => resolve()))));
+      }
+    });
+
     it('should serve loading page (HTTP 503 + Retry-After) when branch status is starting', () => {
       addBranch('my-branch', 'starting', {
         admin: { profileId: 'admin', status: 'starting' },
@@ -273,7 +326,7 @@ describe('ProxyService', () => {
       expect(written.body).not.toContain('rings-orbit');
       expect(written.body).not.toContain('class="panel"');
       expect(written.body).toContain('/_cds/waiting-status');
-      expect(written.body).toContain('cds-waiting-gem');
+      expect(written.body).toContain('cds-black-hole');
       expect(written.body).not.toContain('setTimeout(function(){location.reload');
     });
 
@@ -428,11 +481,10 @@ describe('ProxyService', () => {
       const match = htmlWritten.body.match(/data-role="progress-percent">([0-9.]+)%/);
       expect(match).not.toBeNull();
       expect(Number(match![1])).toBeGreaterThan(50);
-      // 等待页保留品牌几何与原版动作，只将中央暗面改为纯黑。
-      expect(htmlWritten.body).toContain('cds-waiting-gem');
-      expect(htmlWritten.body).toContain('cds-waiting-core-black');
-      expect(htmlWritten.body).toContain('43%,47%{opacity:1;fill:#000000;stroke:#000000}');
-      expect(htmlWritten.body).not.toContain('cds-waiting-gem-edge');
+      expect(htmlWritten.body).toContain('cds-black-hole');
+      expect(htmlWritten.body).toContain('href="data:image/png;base64,');
+      expect(htmlWritten.body).toContain('cds-hole-load');
+      expect(htmlWritten.body).not.toContain('cds-gem-story-facet');
       expect(htmlWritten.body).not.toContain('fill="#22d3ee"');
     });
 

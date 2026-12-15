@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CheckRunRunner } from '../../src/services/check-run-runner.js';
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { StateService } from '../../src/services/state.js';
@@ -147,6 +147,48 @@ describe('CheckRunRunner.reconcileStale (周期收敛滞留 in_progress 的 chec
   function afterGrace(): Date {
     return new Date(Date.now() + 4 * 60_000);
   }
+
+  it('仅保存当前检查所在分支，回写失败保留 ID，成功回写后清除并可重载', async () => {
+    const save = vi.spyOn(stateService.getBackingStore(), 'save');
+    const scope = [{ kind: 'branches', id: branch.id }];
+    await runner.ensureOpen(branch);
+    expect(save.mock.calls.map(([, hints]) => hints)).toEqual([scope]);
+    await stateService.flush();
+    const reloaded = new StateService(path.join(tmpDir, 'state.json'));
+    reloaded.load();
+    expect(reloaded.getBranch(branch.id)?.githubCheckRunId).toBe(7);
+
+    save.mockClear();
+    vi.spyOn(githubApp, 'updateCheckRun').mockRejectedValueOnce(new Error('offline'));
+    await runner.finalize(branch, { conclusion: 'success', summary: 'ok' });
+    expect(stateService.getBranch(branch.id)?.githubCheckRunId).toBe(7);
+    expect(save).not.toHaveBeenCalled();
+    await runner.finalize(branch, { conclusion: 'success', summary: 'retry' });
+    expect(save.mock.calls.map(([, hints]) => hints)).toEqual([scope]);
+    await stateService.flush();
+    reloaded.load();
+    expect(reloaded.getBranch(branch.id)?.githubCheckRunId).toBeUndefined();
+  });
+
+  it('重启收尾只批量保存成功清除的旧 ID，保留并发替换结果，空扫描不写', async () => {
+    const save = vi.spyOn(stateService.getBackingStore(), 'save');
+    await runner.reconcileOrphans();
+    expect(save).not.toHaveBeenCalled();
+
+    branch.githubCheckRunId = 7;
+    stateService.addBranch({ ...branch, id: 'b2', branch: 'feat/second', githubCheckRunId: 8 });
+    stateService.addBranch({ ...branch, id: 'b3', branch: 'feat/third', githubCheckRunId: 9 });
+    vi.spyOn(githubApp, 'updateCheckRun').mockImplementationOnce(async () => {
+      stateService.updateBranchGithubMeta(branch.id, { githubCheckRunId: 10 });
+    });
+    await runner.reconcileOrphans();
+    expect(stateService.getBranch(branch.id)?.githubCheckRunId).toBe(10);
+    expect(stateService.getBranch('b2')?.githubCheckRunId).toBeUndefined();
+    expect(stateService.getBranch('b3')?.githubCheckRunId).toBeUndefined();
+    expect(save.mock.calls.map(([, hints]) => hints)).toEqual([
+      [{ kind: 'branches', id: 'b2' }, { kind: 'branches', id: 'b3' }],
+    ]);
+  });
 
   it('run 已 failed 且超过宽限期 → 补收尾为 failure（截图场景：CDS 已失败但 GitHub 一直黄灯）', async () => {
     await runs.begin({ projectId: 'p1', branchId: 'b1', trigger: 'webhook' });

@@ -8,7 +8,7 @@ import { CdsBindingCard } from './CdsBindingCard';
 const auth = vi.hoisted(() => ({
   completeCdsBinding: vi.fn(),
   getCdsBinding: vi.fn(),
-  isCdsHostedLoginReady: vi.fn(),
+  getCdsHostedLoginStatus: vi.fn(),
   startCdsBinding: vi.fn(),
 }));
 vi.mock('@/services/real/auth', () => auth);
@@ -32,7 +32,7 @@ function CurrentQuery() {
   return <output aria-label="当前查询参数">{useLocation().search}</output>;
 }
 
-async function renderReturn(result = 'complete') {
+async function renderReturn(result: string | null = 'complete') {
   const container = document.createElement('div');
   document.body.append(container);
   host = container;
@@ -41,7 +41,7 @@ async function renderReturn(result = 'complete') {
   await act(async () => {
     mounted.render(
       <StrictMode>
-        <MemoryRouter initialEntries={['/settings?tab=account&cdsBinding=' + result]}>
+        <MemoryRouter initialEntries={['/settings?tab=account' + (result ? '&cdsBinding=' + result : '')]}>
           <CdsBindingCard />
           <CurrentQuery />
         </MemoryRouter>
@@ -52,7 +52,7 @@ async function renderReturn(result = 'complete') {
 }
 
 it('在预览状态查询失败时仍仅确认一次回跳交接', async () => {
-  auth.isCdsHostedLoginReady.mockResolvedValue(false);
+  auth.getCdsHostedLoginStatus.mockResolvedValue({ enabled: false, panelBinding: false });
   auth.completeCdsBinding.mockResolvedValue({ success: true, data: { linked: true } });
 
   const container = await renderReturn();
@@ -63,7 +63,7 @@ it('在预览状态查询失败时仍仅确认一次回跳交接', async () => {
 });
 
 it('状态查询失败也会显示回跳验证失效，并保留账户管理选项', async () => {
-  auth.isCdsHostedLoginReady.mockResolvedValue(false);
+  auth.getCdsHostedLoginStatus.mockResolvedValue({ enabled: false, panelBinding: false });
   auth.completeCdsBinding.mockResolvedValue({ success: false, error: { code: 'CDS_BINDING_EXPIRED' } });
 
   const container = await renderReturn();
@@ -73,11 +73,18 @@ it('状态查询失败也会显示回跳验证失效，并保留账户管理选�
 });
 
 it('状态查询失败时仍显示用户取消绑定的结果', async () => {
-  auth.isCdsHostedLoginReady.mockResolvedValue(false);
+  auth.getCdsHostedLoginStatus.mockResolvedValue({ enabled: false, panelBinding: false });
 
   const container = await renderReturn('cancelled');
 
   expect(auth.completeCdsBinding).not.toHaveBeenCalled();
   expect(container.querySelector('[role="status"]')?.textContent).toContain('已取消绑定');
   expect(container.querySelector('[aria-label="当前查询参数"]')?.textContent).toBe('?tab=account');
+});
+
+it('浮窗具备绑定功能时，账户设置不显示重复的绑定入口', async () => {
+  auth.getCdsHostedLoginStatus.mockResolvedValue({ enabled: true, panelBinding: true });
+  const container = await renderReturn(null);
+  expect(container.textContent).not.toContain('绑定 CDS 账号');
+  expect(auth.getCdsBinding).not.toHaveBeenCalled();
 });

@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -39,6 +40,42 @@ def run_command(argv: list[str]) -> tuple[int, str]:
     finally:
         sys.stdout = real_stdout
     return code, buf.getvalue()
+
+
+@pytest.mark.parametrize("project_principal,reused", [("human:member-b", True), ("human:member-a", False), (None, False)])
+def test_connect_verifies_project_key_belongs_to_selected_user(workspace, monkeypatch, project_principal, reused):
+    host = "https://cds.example"
+    original_key = "cdsp_saved"
+    member_key = "cdsp_issued_to_b"
+    user_key = "cdsu_member_b"
+    cdscli._save_local_credentials(host=host, project_id="proj-a", project_key=original_key)
+    monkeypatch.setattr(cdscli, "_load_user_credential", lambda _host: user_key)
+
+    def request(method, path, **kwargs):
+        credential = next(iter(kwargs["extra_headers"].values()))
+        if path == "/api/identity/whoami":
+            assert credential == user_key
+            return 200, {"principal": {"id": "human:member-b"}}, {}
+        if path == "/api/projects/proj-a/access-status?include=project-principal":
+            assert credential == original_key and kwargs["follow_redirects"] is False
+            return 200, {"projectId": "proj-a", "principalId": project_principal}, {}
+        if path == "/api/projects/proj-a":
+            assert reused and credential == original_key
+            return 200, {"id": "proj-a"}, {}
+        if path == "/api/projects/proj-a/access-status":
+            assert not reused and credential == user_key
+            return 200, {"state": "ready"}, {}
+        assert method == "POST" and path == "/api/identity/project-credentials"
+        assert not reused and credential == user_key
+        return 201, {"plaintext": member_key}, {}
+
+    monkeypatch.setattr(cdscli, "_request", request)
+    code, output = run_command(["connect", "--host", host, "--project", "proj-a", "--user-id", "member-b"])
+    assert code == 0, output
+    assert json.loads(output)["data"].get("reused" if reused else "healed") is True
+    saved = json.loads((workspace / ".cds" / "credentials.json").read_text())
+    assert saved["projectKey"] == (original_key if reused else member_key)
+    assert all(key not in output for key in (original_key, member_key, user_key))
 
 
 def test_connect_existing_project_saves_local_credential_without_printing_secret(workspace, monkeypatch):
@@ -510,6 +547,55 @@ def test_display_rename_keeps_original_creation_command_reusable(workspace, monk
     assert context["projectName"] == "Renamed" and context["creationName"] == "Demo"
     assert context["creationSlug"] == "demo"
 
+
+@pytest.mark.parametrize("old_account", [None, "member-a", "member-b"])
+@pytest.mark.parametrize("was_rejected", [False, True])
+def test_interrupted_local_connect_retires_original_ticket_before_starting_again(
+        workspace, monkeypatch, old_account, was_rejected):
+    host = "https://cds.example"
+    repository = "git@github.com:example/original.git"
+    monkeypatch.setattr(cdscli, "_origin_repository", lambda: repository)
+    monkeypatch.setattr(cdscli, "_load_user_credential", lambda _host: "")
+    path = workspace / ".cds/identity-recovery.json"
+    calls = []
+    def request(method, endpoint, **kwargs):
+        calls.append(endpoint)
+        assert kwargs["extra_headers"] == {"X-Poll-Token": "private-poll"}
+        if method == "GET":
+            assert was_rejected and endpoint == "/api/identity-connections/ic_old"
+            return 200, {"status": "rejected"}, {}
+        assert method == "POST" and endpoint == "/api/identity-connections/ic_old/cancel"
+        return (409, {"error": "request_unavailable"}, {}) if was_rejected else (200, {"cancelled": True}, {})
+
+    def start(*_args):
+        assert not path.exists()
+        calls.append("start-new")
+        raise SystemExit(0)
+
+    monkeypatch.setattr(cdscli, "_request", request)
+    monkeypatch.setattr(cdscli, "_new_device_request", start)
+    args = ["connect", "--host", host, "--recover", "--user-id", "member-a"]
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        cdscli._write_private_json(str(path), {
+            "host": host, "repository": cdscli._repository_identity(repository),
+            "requestId": "ic_old", "pollToken": "private-poll", "mode": "local",
+            "listenerPort": listener.getsockname()[1], "expectedAccountId": old_account,
+            "expires": time.time() + 120,
+        })
+        code, output = run_command(args)
+        assert code == 2 and not calls
+        assert "已有接入正在等待确认" in output and "private-poll" not in output
+
+    code, _ = run_command(args)
+    assert code == 0 and not path.exists()
+    expected_calls = ["/api/identity-connections/ic_old/cancel"]
+    if was_rejected:
+        expected_calls.append("/api/identity-connections/ic_old")
+    assert calls == [*expected_calls, "start-new"]
+
+
 @pytest.mark.parametrize('explicit', [True, False, 'empty-ticket'])
 def test_original_identity_recovery_saves_both_credentials_without_user_input(workspace, monkeypatch, explicit):
     monkeypatch.setattr(cdscli, '_USER_CREDENTIALS_PATH', str(workspace / 'private/user.json'))
@@ -546,14 +632,16 @@ def test_original_identity_recovery_saves_both_credentials_without_user_input(wo
     assert calls[-1] == ('POST', '/api/identity-connections/ic_test/ack')
 
 
-def test_identity_recovery_keeps_ticket_until_both_files_saved_and_resumes_without_reapproval(workspace, monkeypatch):
+def test_identity_recovery_keeps_ticket_until_both_files_saved_and_resumes_without_reapproval(workspace, monkeypatch, capsys):
     monkeypatch.setattr(cdscli, '_USER_CREDENTIALS_PATH', str(workspace / 'private/user.json'))
     monkeypatch.setattr(cdscli, '_origin_repository', lambda: 'https://github.com/example/original')
     calls = []
     def request(method, path, **kwargs):
         calls.append((method, path))
         if path == '/api/identity-connections':
-            return 201, {'requestId': 'ic_resume', 'pollToken': 'private-ticket'}, {}
+            return 201, {'requestId': 'ic_resume', 'pollToken': 'private-ticket',
+                         'confirmationCode': 'abcdef0123456789',
+                         'confirmationUrl': 'https://authority.example/connect-device?request=ic_resume'}, {}
         if path.endswith('/ack'): return 200, {'delivered': True}, {}
         if path == '/api/identity-connections/ic_resume':
             return 200, {'status': 'approved', 'projectId': 'project-a', 'authorizationKey': 'cdsp_saved_key', 'userCredential': 'cdsu_saved_identity'}, {}
@@ -570,6 +658,10 @@ def test_identity_recovery_keeps_ticket_until_both_files_saved_and_resumes_witho
     monkeypatch.setattr(cdscli, '_save_local_credentials', save)
     code, output = run_command(['connect', '--host', 'https://cds.example', '--recover'])
     assert code == 0 and 'private-ticket' not in output
+    instructions = capsys.readouterr().err
+    assert 'https://authority.example/connect-device?request=ic_resume' in instructions
+    assert 'abcdef0123456789' in instructions
+    assert 'private-ticket' not in instructions
     assert sum(p == '/api/identity-connections' for _, p in calls) == 1
     assert not ticket.exists()
 

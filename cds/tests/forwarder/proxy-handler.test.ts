@@ -61,7 +61,7 @@ interface ForwarderHandle {
 
 async function startForwarder(
   routeFor: (host: string, path: string) => RouteRecord | null,
-  options: Pick<ProxyHandlerOptions, 'upstreamTimeoutMs' | 'llmUpstreamTimeoutMs'> = {},
+  options: ProxyHandlerOptions = {},
 ): Promise<ForwarderHandle> {
   const proxy = new ProxyHandler({ upstreamTimeoutMs: 500, ...options });
   const sockets: import('node:net').Socket[] = [];
@@ -143,6 +143,44 @@ afterEach(async () => {
   for (const u of upstreams) await u.close();
   upstreams = [];
   forwarders = [];
+});
+
+describe('ProxyHandler — 预览接口文档保护', () => {
+  it.each(['分支路由', '主控回退'])('%s 在请求抵达上游前拦截文档与升级请求', async (mode) => {
+    const arrivals: string[] = [];
+    const upstream = await startUpstream((req, res) => {
+      arrivals.push(req.url!);
+      res.end('fixture');
+    });
+    upstream.server.on('upgrade', (req, socket) => {
+      arrivals.push(req.url!);
+      socket.destroy();
+    });
+    upstreams.push(upstream);
+    const f = await startForwarder((host) => mode === '分支路由'
+      ? { _id: 'preview', branchId: 'demo', host, upstreamPort: upstream.port, weight: 100 }
+      : null, { unknownHostFallbackHost: '127.0.0.1', unknownHostFallbackPort: upstream.port });
+    forwarders.push(f);
+
+    const blocked: Array<{ path: string; method?: string; headers?: http.OutgoingHttpHeaders }> = [
+      { path: '/swagger/index.html' },
+      { path: '/api/swagger/v1/swagger.json', headers: { authorization: 'Bearer invalid', 'x-cds-internal': '1' } },
+      { path: '/openapi.json', method: 'HEAD' },
+      { path: '/swagger/index.html', headers: { connection: 'Upgrade', upgrade: 'websocket' } },
+    ];
+    for (const options of blocked) {
+      const response = await clientReq(f.port, options);
+      expect(response.status, options.path).toBe(404);
+      expect(response.headers['cache-control']).toContain('no-store');
+      expect(response.body).not.toMatch(/fixture|swagger|openapi/i);
+    }
+    expect(arrivals).toEqual([]);
+    const allowed = ['/health', '/api/data?next=/swagger'];
+    for (const path of allowed) {
+      expect(await clientReq(f.port, { path })).toMatchObject({ status: 200, body: 'fixture' });
+    }
+    expect(arrivals).toEqual(allowed);
+  });
 });
 
 describe('ProxyHandler — HTTP 透传', () => {
@@ -367,6 +405,81 @@ describe('ProxyHandler — HTTP 透传', () => {
     expect(idxScript).toBeLessThan(idxBody);
     // content-length 已重算(不应保留原始小值)
     expect(Number(r.headers['content-length'])).toBeGreaterThan(50);
+  });
+
+  it('不同分支共享内容寻址的挂件代码，分支参数只随 HTML 交付', async () => {
+    const u = await startUpstream((_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end('<body>app</body>'); });
+    upstreams.push(u);
+    const f = await startForwarder(host => ({
+      _id: 'web', host, upstreamPort: u.port, weight: 100, branchId: host, branchName: 'branch/' + host,
+    }));
+    forwarders.push(f);
+    const first = await clientReq(f.port, { host: 'feature-a.example' });
+    const second = await clientReq(f.port, { host: 'feature-b.example' });
+    const path = first.body.match(/src="([^"]+)"/)?.[1];
+    expect(path).toMatch(/^\/_cds\/assets\/widget-[a-f0-9]{64}\.js$/);
+    expect(second.body).toContain('src="' + path + '"');
+    expect(first.body).toContain('data-branch-id="feature-a.example"');
+    expect(second.body).toContain('data-branch-name="branch/feature-b.example"');
+    const js = await clientReq(f.port, { path });
+    expect(js.status).toBe(200);
+    expect(js.headers['cache-control']).toContain('immutable');
+    expect(js.body).toContain('document.currentScript.dataset.branchId');
+    expect(js.body).not.toContain('feature-a.example');
+    expect((await clientReq(f.port, { path, method: 'HEAD' })).body).toBe('');
+    const stale = await clientReq(f.port, { path: '/_cds/assets/widget-' + '0'.repeat(64) + '.js' });
+    expect(stale.headers.location).toBe('/_cds/assets/widget-current.js');
+    const fallback = await clientReq(f.port, { path: stale.headers.location });
+    expect(fallback.body).toBe(js.body);
+    expect(fallback.headers['cache-control']).toBe('no-store');
+    const compressed = await clientReq(f.port, { path, method: 'HEAD', headers: { 'Accept-Encoding': 'br;q=0, gzip' } });
+    expect(compressed.headers['content-encoding']).toBe('gzip');
+    expect(compressed.headers.vary).toBe('Accept-Encoding');
+    expect((await clientReq(f.port, { path, headers: { 'Accept-Encoding': '*;q=0' } })).status).toBe(406);
+    expect(stale.headers['cache-control']).toBe('no-store');
+  });
+
+  it.each([
+    ['<base href="https://static.example/">', '', ''],
+    ['<base href="../assets/">', '', ''],
+    ['<meta http-equiv="Content-Security-Policy" content="script-src none">', '', ''],
+    ['', 'content-security-policy', "script-src 'unsafe-inline'"],
+    ['', 'integrity-policy', 'blocked-destinations=(script)'],
+    ['', 'integrity-policy-report-only', 'blocked-destinations=(script)'],
+  ])('应用已有 base、CSP 或 SRI 策略时保留原内联挂件与策略', async (head, header, policy) => {
+    const u = await startUpstream((_req, res) => {
+      if (header) res.setHeader(header, policy);
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<head>' + head + '</head><body></body>');
+    });
+    upstreams.push(u);
+    const f = await startForwarder(host => ({ _id: 'web', host, upstreamPort: u.port, weight: 100, branchId: 'a', branchName: 'a' }));
+    forwarders.push(f);
+    const r = await clientReq(f.port);
+    expect(r.body).toContain('<script data-cds-widget>');
+    expect(r.body).not.toContain('/_cds/assets/widget-');
+    if (header) expect(r.headers[header]).toBe(policy);
+  });
+
+  it('独立分支域上的应用资源每次复验，保留鉴权、切分支和动态配置约束', async () => {
+    const immutable = 'public, max-age=3600, immutable';
+    const u = await startUpstream((req, res) => {
+      res.setHeader('Cache-Control', req.url?.includes('runtime-config') ? 'no-store' : immutable);
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.end('ok');
+    });
+    upstreams.push(u);
+    const f = await startForwarder(host => ({ _id: 'web', host, upstreamPort: u.port, weight: 100, branchId: 'a' }));
+    forwarders.push(f);
+    const path = '/assets/index-837b2d9f.js';
+    for (const asset of [path, '/assets/menu-settings.js', '/assets/index.js']) {
+      expect((await clientReq(f.port, { path: asset })).headers['cache-control']).toBe('no-cache, must-revalidate');
+    }
+    expect((await clientReq(f.port, { path: '/runtime-config.js' })).headers['cache-control']).toBe('no-store');
+    expect((await clientReq(f.port, { path, headers: { Authorization: 'Bearer test' } })).headers['cache-control']).toContain('private');
+    const switched = await clientReq(f.port, { path, headers: { cookie: 'cds_branch=a' } });
+    expect(switched.headers['cache-control']).toContain('no-store');
+    expect(switched.headers.vary).toBe('Accept-Encoding, Cookie');
   });
 
   it.each(['empty', 'script', 'style'])('HTML 子资源 %s 原样透传，避免 srcDoc 混入预览脚本', async (destination) => {

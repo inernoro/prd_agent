@@ -17,6 +17,34 @@ describe('human approval polling', () => {
     expect(await verify).toEqual({ kind: 'ok', data: 'completed-after-write' });
     expect(freshRead).toHaveBeenCalledTimes(1);
   });
+  it('coalesces an event burst after a stale GET while recovering from an unresponsive snapshot', async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = createApprovalPollingGate<string>();
+      const stalled = gate.run(signal => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('timeout')));
+      }));
+      const timeout = expect(stalled).rejects.toThrow('timeout');
+      const read = vi.fn(async () => 'current');
+      const updated = [gate.runFresh(read), gate.runFresh(read), gate.runFresh(read)];
+      await vi.advanceTimersByTimeAsync(15_000);
+      await timeout;
+      for (const result of await Promise.all(updated)) expect(result).toEqual({ kind: 'ok', data: 'current' });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('never upgrades a forbidden response into another request on events or opening the bell', async () => {
+    const read = vi.fn().mockRejectedValue(new ApiError(403, {}, 'Forbidden'));
+    const gate = createApprovalPollingGate<number>();
+    const pending = gate.run(read);
+    const refresh = gate.runFresh(read);
+    expect(await pending).toEqual({ kind: 'forbidden' });
+    expect(await refresh).toEqual({ kind: 'forbidden' });
+    expect(read).toHaveBeenCalledTimes(1);
+  });
   it('does not reopen a deferred request on heartbeat or late refresh, but keeps new requests discoverable', () => {
     const old = { id: 'old' }, fresh = { id: 'new' };
     const deferred = new Set(['old']);

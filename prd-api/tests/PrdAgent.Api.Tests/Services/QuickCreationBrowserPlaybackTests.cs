@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using PrdAgent.Api.Services;
+using PrdAgent.Core.Models;
 using Xunit;
 
 namespace PrdAgent.Api.Tests.Services;
@@ -74,6 +75,59 @@ public sealed class QuickCreationBrowserPlaybackTests
         Assert.Contains("data:image/webp;base64,abcd", html);
         Assert.EndsWith(trailer, html);
         Assert.Equal(trailer, QuickCreationBrowserPlayback.RefreshHostedPlayer(trailer, "data:image/webp;base64,abcd"));
+    }
+
+    [Fact]
+    public void HostedPreviewSuppressesAnExtraLayerForAnOlderFilmWithDrawnCaptions()
+    {
+        var html = Encoding.UTF8.GetString(QuickCreationBrowserPlayback.BuildHostedHtml(
+            "视觉笔记", Encoding.UTF8.GetBytes("""{"version":1,"aac":"AAC","opus":"Opus","scenes":[],"defaultCaptions":true}""")));
+
+        var refreshed = System.Net.WebUtility.HtmlDecode(QuickCreationBrowserPlayback.RefreshHostedPlayer(
+            html, null, suppressCaptionOverlay: !QuickCreationCatalog.ShowCaptionsByDefault("sketchnote")));
+
+        Assert.Contains("film.captionSource ?? (true || film.defaultCaptions===false", refreshed);
+        Assert.Contains("toggle.hidden=!canShowCaptions", refreshed);
+        Assert.Contains("const caption=canShowCaptions?", refreshed);
+        Assert.Contains("film.captionSource ?? (false || film.defaultCaptions===false", System.Net.WebUtility.HtmlDecode(html));
+    }
+
+    [Theory]
+    [InlineData("caption-news", "done", 0, true)]
+    [InlineData("sketchnote", "done", 0, true)]
+    [InlineData("sketchnote", "queued", 0, false)]
+    [InlineData("sketchnote", "done", 1, false)]
+    [InlineData("whiteboard", "done", 0, false)]
+    public void OnlyAnOldExportOfADrawnSubtitleStyleNeedsReExport(string template, string status, int revision, bool expected)
+    {
+        var run = new DesignArtifactRun
+        {
+            QuickCreation = new QuickCreationInput { TemplateId = template },
+            BrowserFilmExport = new QuickCreationBrowserExport { Status = status, CaptionPolicyVersion = revision },
+        };
+        Assert.Equal(expected, QuickCreationExportWorker.NeedsCaptionRefresh(run));
+    }
+
+    [Theory]
+    [InlineData("先想清楚，再让 AI 做图。\nThink it through. Let AI make the graphics.", "先想清楚，再让 AI 做图。")]
+    [InlineData("试试看。\r\nTry it.\r\n接着做。", "试试看。\n接着做。")]
+    [InlineData("The first step\ncomes next.", "The first step\ncomes next.")]
+    [InlineData("让 AI 画图。", "让 AI 画图。")]
+    public void NarrationUsesThePrimarySpokenTextWithoutReadingItsVisualTranslation(string caption, string expected)
+        => Assert.Equal(expected, QuickCreationNarrationService.SpokenCaptionText(caption));
+
+    [Theory]
+    [InlineData("caption-news", false, false, true)]
+    [InlineData("caption-news", true, false, false)]
+    [InlineData("sketchnote", false, false, false)]
+    [InlineData("caption-news", false, true, false)]
+    public void OnlyTheLegacyCaptionNewsTrackWithConsistentGlossesIsShortened(string template, bool declared, bool isolated, bool shortened)
+    {
+        QuickCreationCaption[] captions = [new(1, 2, "先想清楚。\nThink it through."),
+            new(2, 3, isolated ? "接着画图。" : "接着画图。\nThen draw it.")];
+        var track = QuickCreationNarrationService.ReadSpokenCaptionTrack(new QuickCreationInput { TemplateId = template }, declared, captions);
+        var expected = shortened ? new[] { "先想清楚。", "接着画图。" } : captions.Select(cue => cue.Text).ToArray();
+        Assert.Equal(expected, track);
     }
 
     [Fact]

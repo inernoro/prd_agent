@@ -181,7 +181,9 @@ public sealed class GatewayMinimumProtectionCoordinator
                 var counterCaller = scope == "tenant" ? "$tenant" : caller;
                 var counterType = scope == "tenant" ? "$aggregate" : type;
                 var count = await IncrementWindowAsync(tenantId, counterCaller, counterType, scope, origin, seconds, windowStart, ct);
-                var blocked = count > limit;
+                // Count every attempt. An active override takes precedence over a
+                // one-off quota and must never publish a false blocked incident.
+                var blocked = count > limit && !await HasRateReliefAsync(tenantId, scope, caller, ct);
                 if (blocked && GatewayTemporaryQuotaStore.AppliesTo(scope, origin, seconds))
                 {
                     var alertId = Identity("alert", tenantId, counterCaller, counterType, scope, origin, seconds, windowStart) + ":blocked";
@@ -270,6 +272,21 @@ public sealed class GatewayMinimumProtectionCoordinator
         {
             _logger.LogWarning(error, "[GatewaySafety] Could not associate blocked request {RequestId} with retry run", requestId);
         }
+    }
+
+    // Only consult the indexed slots on an actual overage. No process-local cache:
+    // a restore on one console replica must affect the next request on all hosts.
+    internal async Task<bool> HasRateReliefAsync(string tenantId, string scope, string caller, CancellationToken ct)
+    {
+        BsonDocument Slot(string code) => new() { { "TenantId", tenantId }, { "Caller", code } };
+        var keys = new List<BsonDocument> { Slot("") };
+        if (scope == "app-caller" && !string.IsNullOrWhiteSpace(caller))
+            keys.Add(Slot(caller.Trim().ToUpperInvariant()));
+        var where = Builders<BsonDocument>.Filter;
+        var active = where.In("_id", keys) & where.Eq("TenantId", tenantId)
+            & where.Eq("RestoredAt", BsonNull.Value) & where.Gt("ExpiresAt", DateTime.UtcNow);
+        return await _data.Database.GetCollection<BsonDocument>("llmgw_rate_reliefs")
+            .Find(active).AnyAsync(ct);
     }
 
     private async Task<long> IncrementWindowAsync(string tenantId, string caller, string type, string scope, string origin,

@@ -7,7 +7,10 @@ import * as selfCheck from '../../src/services/self-check.js';
 import { buildSelfCheck, readHttpSelfCheckStats, type SelfCheckDeps } from '../../src/services/self-check.js';
 
 const now = Date.parse('2026-10-15T09:00:00Z');
-async function actualProductionReader(store: HttpLogSink & { init(): Promise<void> }) {
+async function actualProductionReader(store: HttpLogSink & { init(): Promise<void> }, diagnostics = {
+  serverEventLogStoreFromEnv: () => ({ init: async () => {} }),
+  agentActivityStoreFromEnv: async () => {},
+}) {
   const source = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
   const file = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true);
   let initializationStart = -1, initializationEnd = -1, reader = '';
@@ -15,7 +18,7 @@ async function actualProductionReader(store: HttpLogSink & { init(): Promise<voi
     if (ts.isVariableStatement(node)) {
       const names = node.declarationList.declarations.map(d => d.name.getText(file));
       if (names.includes('activeHttpLogStore')) initializationStart = node.getStart(file);
-      if (names.includes('localServerEventLogStore')) initializationEnd = node.getStart(file);
+      if (names.includes('offHostAuditConfig')) initializationEnd = node.getStart(file);
     }
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'selfCheckDeps' && node.initializer
       && ts.isObjectLiteralExpression(node.initializer)) {
@@ -26,7 +29,7 @@ async function actualProductionReader(store: HttpLogSink & { init(): Promise<voi
   };
   visit(file);
   expect(initializationStart).toBeGreaterThan(0); expect(initializationEnd).toBeGreaterThan(initializationStart); expect(reader).not.toBe('');
-  const context = { ...selfCheck, httpLogStoreFromEnv: () => store,
+  const context = { ...selfCheck, ...diagnostics, httpLogStoreFromEnv: () => store, performance, logStartupStage: () => {},
     console: { log: () => {}, warn: () => {} }, factory: null as unknown };
   const actualInitialization = source.slice(initializationStart, initializationEnd);
   vm.runInNewContext(ts.transpileModule(`factory = (async () => { ${actualInitialization}\nreturn (${reader}); })();`, {
@@ -107,4 +110,26 @@ it('index实际注入初始化成功标志和同一受测读取函数', () => {
   const index = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
   expect(index).toMatch(/let activeHttpLogStoreReady = false;[\s\S]*?try \{\s*await activeHttpLogStore.init\(\);\s*activeHttpLogStoreReady = true;/);
   expect(index).toContain('httpStats: (sinceMs) => readHttpSelfCheckStats(activeHttpLogStore, activeHttpLogStoreReady, sinceMs)');
+});
+
+
+it('日志和活动存储并行启动，各自失败不覆盖其他存储的就绪状态', async () => {
+  const started: string[] = [];
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const launch = (name: string) => async () => { started.push(name); await wait; };
+  const read = vi.fn(async () => []);
+  const pending = actualProductionReader({ init: launch('http'), record: () => {}, findRecent: read }, {
+    serverEventLogStoreFromEnv: () => ({ init: async () => {
+      await launch('event')();
+      throw new Error('fixture: event log unavailable');
+    } }),
+    agentActivityStoreFromEnv: launch('activity'),
+  });
+  try {
+    expect(started.sort()).toEqual(['activity', 'event', 'http']);
+    expect(read).not.toHaveBeenCalled();
+  } finally { release(); }
+  const result = await doc(await pending);
+  expect(result.checks['api.widget-stream-failures-6h']).toMatchObject({ status: 'pass', observedValue: 0 });
 });

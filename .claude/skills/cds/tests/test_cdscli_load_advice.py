@@ -195,3 +195,46 @@ def test_load_probe_does_not_follow_cross_host_redirect(workspace):
         assert calls == ['/api/host-stats']
     finally:
         server.shutdown(); server.server_close(); thread.join()
+
+
+def test_skill_distinguishes_push_from_preview_site_selection():
+    skills = Path(cli.__file__).resolve().parents[2]
+    for name in ('cds', 'cds-deploy-pipeline'):
+        guide = (skills / name / 'SKILL.md').read_text(encoding='utf-8')
+        assert '高负载只提示，不阻塞 Git 推送' in guide
+        assert '等选择后再写操作' not in guide
+
+
+def test_109_percent_load_pushes_once_before_real_preview_gate(workspace, monkeypatch):
+    """Run a real push to an isolated Git remote. Simulate only the CDS API."""
+    root, _ = workspace
+    remote = root / 'remote.git'
+    def git(*args):
+        return subprocess.check_output(['git', *args], text=True).strip()
+    git('init', '-q', '--bare', str(remote))
+    git('remote', 'set-url', 'origin', str(remote))
+    git('checkout', '-qb', 'feature')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+        'commit', '-qm', 'fixture', '--allow-empty')
+    save('https://primary.example', 'a', 'primary-secret')
+    calls = []
+
+    def request(method, path, **kwargs):
+        assert os.environ['CDS_HOST'] == 'https://primary.example'
+        calls.append((method, path))
+        if path == '/api/host-stats':
+            return 200, {'cpu': {'cores': 1, 'loadAvg1': 1.09, 'loadPercent': 109}}, {}
+        if path == '/api/branches':
+            return 200, {'branches': [{'projectId': 'a', 'id': 'bound', 'branch': 'feature'}]}, {}
+        assert path == '/api/branches/bound/pull'
+        return 503, {'error': 'self_update_draining'}, {}
+
+    monkeypatch.setattr(cli, '_request', request)
+    code, output = run('deploy')
+    assert code == 3
+    assert git('--git-dir', str(remote), 'rev-parse', 'refs/heads/feature') == git('rev-parse', 'HEAD')
+    notice, = json.loads(output)['notices']
+    assert notice['advisoryOnly'] is True and notice['requiresSiteChoice'] is False
+    assert '109%' in notice['message'] and '无需等待选站' in notice['message']
+    assert [path for method, path in calls if method == 'POST'] == ['/api/branches/bound/pull']
+    assert not (root / '.cds/active-instance.json').exists()

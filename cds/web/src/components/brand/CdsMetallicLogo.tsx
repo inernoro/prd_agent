@@ -1,8 +1,4 @@
-/**
- * 兼容层 — 品牌标已从「金属三轨道」换代为「宝石六芒」(状态系统设定 v2)。
- * 旧调用点(rail 头像 / 登录卡 / 各处 CdsLogoLoader)保持 import 路径不变,
- * 内部渲染切换到 CdsGem;新代码请直接 import '@/components/brand/CdsGem'。
- */
+/** 旧组件入口与当前 CDS 黑洞标识共享渲染。 */
 import type { SVGProps } from 'react';
 import { CdsGem, CdsGemLoader } from './CdsGem';
 

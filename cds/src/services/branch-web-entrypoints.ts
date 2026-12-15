@@ -1,3 +1,4 @@
+import { isPrivateApiDocPath } from '../forwarder/private-api-docs.js';
 import type { BranchEntry, BuildProfile, CdsConfig } from '../types.js';
 import { buildPreviewUrlForProject } from './comment-template.js';
 import { resolveEffectiveProfile } from './container.js';
@@ -100,5 +101,5 @@ export function computePublishedBranchWebEntries(
       primary: false,
     });
   }
-  return entries;
+  return entries.filter((item) => !isPrivateApiDocPath(item.url));
 }

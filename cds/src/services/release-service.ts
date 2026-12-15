@@ -283,13 +283,13 @@ const RELEASE_RULES: ReleaseFailureRule[] = [
   {
     code: 'release.ssh.unreachable',
     pattern: /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|ETIMEDOUT|Timed out while waiting for handshake|connect ETIMEDOUT/i,
-    owner: 'external', retryable: true,
+    owner: 'unknown', retryable: true,
     suggestedAction: '确认目标主机在线、SSH 端口与防火墙放行后重试',
   },
   {
     code: 'release.exec.timeout',
     pattern: /发布命令执行超时/,
-    owner: 'code', retryable: true,
+    owner: 'unknown', retryable: true,
     suggestedAction: '登录目标主机确认发布脚本是否卡在交互式输入或外部依赖；必要时拆分脚本或调高 CDS_RELEASE_EXEC_TIMEOUT_MS',
   },
   {
@@ -307,13 +307,13 @@ const RELEASE_RULES: ReleaseFailureRule[] = [
   {
     code: 'release.gateway_verification.failed',
     pattern: /网关发布验证失败/i,
-    owner: 'code', retryable: true,
+    owner: 'unknown', retryable: true,
     suggestedAction: '查看发布记录里的失败组件及部署前状态，确认已恢复运行版本后再重试。',
   },
   {
     code: 'release.healthcheck.failed',
     pattern: /healthcheck (?:HTTP|timeout|failed)|healthcheckUrl must be|static (?:surface|entry)|最终入口探测失败/i,
-    owner: 'code', retryable: true,
+    owner: 'unknown', retryable: true,
     suggestedAction: '确认上线地址返回 200 且入口 JS/CSS 可访问；确认无误前不要重复发布，必要时回滚到上一成功版本',
   },
   {
@@ -360,7 +360,8 @@ export function classifyReleaseFailure(input: {
     phase: input.phase,
     evidenceRefs,
   });
-  return { ...delegated, summary: sanitizeFailureSummary(input.message) };
+  return delegated.code === 'registry.authentication_required'
+    ? delegated : { ...delegated, summary: sanitizeFailureSummary(input.message) };
 }
 
 /**
@@ -758,8 +759,28 @@ export class ReleaseService {
       if (!host) {
         push({ id: 'ssh', label: '目标主机可连接', status: 'fail', message: `服务器凭据不存在: ${target.ssh.privateKeyRef}`, blocking: true });
       } else {
+        const expectedRepository = normalizeRepositoryIdentity(project
+          ? releaseProjectIdentity(project).repository
+          : undefined);
+        const strategyCheck = buildStrategyPreflightCommand(target);
+        const scriptCheck = strategyCheck || (deployScripts.length ? buildScriptCheckCommand(target, deployScripts) : '');
+        // These checks use the same credentials and directory. One successful SSH command
+        // proves connectivity, repository identity (checked below), and the read-only tools check.
+        // generated-static can create a directory, so always run that check on its original path.
+        const batchScriptCheck = strategy.mode !== 'generated-static' && scriptCheck;
+        let repositoryOutput: string | undefined;
         try {
-          await this.sshExec(target, 'echo cds-release-connect-ok');
+          if (expectedRepository && !isLocalProdReleaseCommand(deployCommand)) {
+            const repositoryCheck = buildRemoteRepositoryCheckCommand(target);
+            const command = batchScriptCheck ? `(${repositoryCheck}) && (${batchScriptCheck})` : repositoryCheck;
+            try {
+              repositoryOutput = await this.sshExec(target, command);
+            } catch {
+              // A nonzero compound exit cannot distinguish the connection, repository, and tools.
+              // Repeat the separate probes only on failure to retain their individual diagnostics.
+            }
+          }
+          if (repositoryOutput === undefined) await this.sshExec(target, 'echo cds-release-connect-ok');
           push({ id: 'ssh', label: '目标主机可连接', status: 'pass', message: `fingerprint=${host.sshPrivateKeyFingerprint}`, blocking: false });
         } catch (err) {
           push({ id: 'ssh', label: '目标主机可连接', status: 'fail', message: (err as Error).message, blocking: true });
@@ -775,9 +796,6 @@ export class ReleaseService {
               blocking: false,
             });
           } else {
-            const expectedRepository = normalizeRepositoryIdentity(project
-              ? releaseProjectIdentity(project).repository
-              : undefined);
             if (!expectedRepository) {
               push({
                 id: 'remote-repository',
@@ -788,7 +806,7 @@ export class ReleaseService {
               });
             } else {
               try {
-                const output = await this.sshExec(target, buildRemoteRepositoryCheckCommand(target));
+                const output = repositoryOutput ?? await this.sshExec(target, buildRemoteRepositoryCheckCommand(target));
                 const remoteRepository = parseRemoteRepositoryIdentity(output);
                 if (remoteRepository !== expectedRepository) {
                   push({
@@ -818,7 +836,6 @@ export class ReleaseService {
               }
             }
           }
-          const strategyCheck = buildStrategyPreflightCommand(target);
           if (mapRelease && checks.some((check) => check.id === 'remote-repository' && check.status === 'pass')) {
             try {
               const output = await this.sshExec(target, buildMapReadinessCheck(target));
@@ -834,14 +851,14 @@ export class ReleaseService {
           }
           if (strategyCheck) {
             try {
-              await this.sshExec(target, strategyCheck);
+              if (repositoryOutput === undefined || !batchScriptCheck) await this.sshExec(target, strategyCheck);
               push({ id: 'scripts', label: '动态发布依赖可用', status: 'pass', message: strategy.mode, blocking: false });
             } catch (err) {
               push({ id: 'scripts', label: '动态发布依赖可用', status: 'fail', message: (err as Error).message, blocking: true });
             }
           } else if (deployScripts.length > 0) {
             try {
-              await this.sshExec(target, buildScriptCheckCommand(target, deployScripts));
+              if (repositoryOutput === undefined) await this.sshExec(target, scriptCheck);
               push({ id: 'scripts', label: '发布脚本可执行', status: 'pass', message: deployScripts.join('、'), blocking: false });
             } catch (err) {
               push({ id: 'scripts', label: '发布脚本可执行', status: 'fail', message: (err as Error).message, blocking: true });
