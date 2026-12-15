@@ -23,5 +23,29 @@ export const drawerTabs: Array<{ key: DrawerTab; label: string; planned?: boolea
 ];
 
 /** 页签按钮的样式（骨架期与真实页签共用，保证两帧之间一像素不跳） */
-export const DRAWER_TAB_BUTTON_CLASS = 'relative inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap px-3 text-sm transition-colors';
-export const DRAWER_TAB_NAV_CLASS = 'cds-branch-detail-tabs sticky top-0 z-10 flex gap-1 overflow-x-auto border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-3';
+export const DRAWER_TAB_BUTTON_CLASS = 'relative inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap px-3 text-sm font-medium transition-colors';
+export const DRAWER_TAB_NAV_CLASS = 'cds-branch-detail-tabs sticky top-0 z-10 flex shrink-0 gap-1 overflow-x-auto border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-3';
+
+/**
+ * 解析抽屉页签快捷键（Alt+1..Alt+6）。
+ * 优先按物理键位 `event.code`（`Digit1..Digit9`）匹配，兼容 macOS Option+数字（`event.key` 为特殊符号）
+ * 以及 AZERTY 等需要配合 Shift 输入顶排数字的键盘布局。
+ */
+export function resolveDrawerTabShortcutIndex(
+  event: Pick<KeyboardEvent, 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'code' | 'key'>,
+  tabCount: number = drawerTabs.length,
+): number | null {
+  if (!event.altKey || event.ctrlKey || event.metaKey) return null;
+  const codeMatch = /^Digit([1-9])$/.exec(event.code || '');
+  if (codeMatch) {
+    const idx = Number(codeMatch[1]) - 1;
+    return idx >= 0 && idx < tabCount ? idx : null;
+  }
+  if (event.shiftKey) return null;
+  const keyMatch = /^[1-9]$/.exec(event.key || '');
+  if (keyMatch) {
+    const idx = Number(keyMatch[0]) - 1;
+    return idx >= 0 && idx < tabCount ? idx : null;
+  }
+  return null;
+}

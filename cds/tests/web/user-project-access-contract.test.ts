@@ -101,7 +101,7 @@ describe('human project access UI wiring', () => {
     expect(shell).toContain('if (!useCanManageConsole()) return null;');
     expect(routes).toContain('<Route element={<OwnerConsoleRoute />}>');
     expect(branches).toContain('const canManageConsole = useCanManageConsole();');
-    expect(branches).toContain('canManageConsole ? apiRequest');
+    expect(branches).toContain('if (canManageConsole) void apiRequest<{ services: InfraServiceSummary[] }>(infraUrl,');
     expect(drawer).toContain('showingDeployments && canManageConsole ? `/api/deployment-versions?');
     expect(drawer).toContain('不可变部署版本仅系统所有者可用');
   });
