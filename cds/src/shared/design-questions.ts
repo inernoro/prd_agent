@@ -1,6 +1,6 @@
 import type { DesignEntry, DesignRun, DesignSlot, DesignVersion } from './design-workspace.js';
 import type { AcceptanceCase, AcceptanceCaseResult, AcceptanceComparison, AcceptanceTask, AcceptanceTemplate } from '../acceptance-types.js';
-import { designAcceptanceTarget, designDemoImplementationPath, designSmokeLimits, type DesignSmokeEnvironment } from './design-workspace.js';
+import { designAcceptanceTarget, designDemoImplementationPath, designProgramEvidenceRequired, designSmokeLimits, type DesignSmokeEnvironment } from './design-workspace.js';
 import { designKnownIssues, designCoverage, type DesignDimension } from './design-methods.js';
 import { designComparisonTarget, designVisualKey, designVisualSlots, designVisualStandard } from './design-visual.js';
 import ways from './design-question-ways.json' with { type: 'json' };
@@ -77,6 +77,15 @@ export function designActiveQuestionWays(entry: DesignEntry, version: DesignVers
     if (enabled?.includes(way.id)) return true;
     if (version.waysOff?.some(row => row.id === way.id)) return false;
     if (pinned.has(way.id)) return true;
+    const plan = (version.acceptancePlan as Record<string, { applicable?: boolean; enabled?: boolean } | undefined> | undefined)?.[way.id];
+    if (plan) {
+      if (plan.applicable === false || plan.enabled === false) return false;
+      if (plan.applicable === true) {
+        if (way.id === 'human') return version.acceptance.some(rule => rule.how === 'human');
+        return true;
+      }
+    }
+    if (way.id === 'regress' && designKnownIssues(entry, version, run).length) return true;
     if (way.on === 'default') return true;
     if (way.on === 'needed') return version.acceptance.some(rule => rule.how === 'human');
     return Boolean(way.id === 'flow' && run?.flows?.length);
@@ -128,7 +137,7 @@ export function designQuestions(entry: DesignEntry, version: DesignVersion, run?
     const limit = designSmokeLimits[smokeEnvironment];
     const browser = smokeEnvironment === 'isolated' ? '隔离环境' : '普通浏览器';
     const primary = new Set(version.demo?.map(step => step.screen) ?? []);
-    if (!primary.size && version.screens[0]) primary.add(version.screens[0].id);
+    if (!primary.size) for (const screen of version.screens) primary.add(screen.id);
     const matched = new Set<string>();
     for (const screenId of primary) {
       const screen = screens.get(screenId);
@@ -247,7 +256,8 @@ export function designQuestionCases(entry: DesignEntry, version: DesignVersion, 
   return [...builtin, ...custom];
 }
 
-export const designQuestionPlanEnabled = (version: DesignVersion) => Boolean(version.highlights || version.ways || version.waysOff);
+export const designQuestionPlanEnabled = (version: DesignVersion) =>
+  Boolean(version.highlights || version.ways || version.waysOff || designProgramEvidenceRequired(version));
 
 export function lockedDesignQuestions(task: AcceptanceTask, entry: DesignEntry, version: DesignVersion, run: DesignRun): DesignQuestion[] {
   const legacy = new Map(designQuestions(entry, version, run).map(question => [question.id, question]));

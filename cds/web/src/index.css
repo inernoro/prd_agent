@@ -402,6 +402,8 @@ html select:not([multiple]):not([size]):not(.appearance-none) {
   background-repeat: no-repeat;
   background-position: right 0.625rem center;
   background-size: 1rem 1rem;
+  white-space: nowrap;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 
