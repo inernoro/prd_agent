@@ -2182,11 +2182,10 @@
 }
 
 /* ============================================================================
- * 响应式断点（仅对常规单画板壳体生效；横向全景画板墙 .fw2-board-track 始终保持 84rem 二维桌面构图）
+ * 响应式断点（覆盖常规壳体、单板精读与长卷连读；横向全景画板墙 .fw2-board-track 始终保持 84rem 二维桌面构图）
  * ============================================================================ */
 @media (max-width: 1100px) {
-  .fw2-shell .fw2-principles-grid,
-  .fw2-shell .fw2-shots-hero-grid,
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) :is(.fw2-principles-grid, .fw2-shots-hero-grid),
   .fw2-fw-gallery,
   .fw2-tiers-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2194,22 +2193,17 @@
 }
 
 @media (max-width: 899px) {
-  .fw2-shell .fw2-spec-columns,
-  .fw2-shell .fw2-split-2,
-  .fw2-shell .fw2-home-contract-grid,
-  .fw2-shell .fw2-spec-matrix-2,
-  .fw2-shell .fw2-loose-bento-2,
-  .fw2-shell .fw2-token-duo,
-  .fw2-shell .fw2-skeleton-bento-2,
-  .fw2-shell .fw2-desktop-bento,
-  .fw2-single-track .fw2-spec-columns,
-  .fw2-single-track .fw2-split-2,
-  .fw2-single-track .fw2-home-contract-grid,
-  .fw2-single-track .fw2-spec-matrix-2,
-  .fw2-single-track .fw2-loose-bento-2,
-  .fw2-single-track .fw2-token-duo,
-  .fw2-single-track .fw2-skeleton-bento-2,
-  .fw2-single-track .fw2-desktop-bento {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track)
+    :is(
+      .fw2-spec-columns,
+      .fw2-split-2,
+      .fw2-home-contract-grid,
+      .fw2-spec-matrix-2,
+      .fw2-loose-bento-2,
+      .fw2-token-duo,
+      .fw2-skeleton-bento-2,
+      .fw2-desktop-bento
+    ) {
     grid-template-columns: minmax(0, 1fr);
   }
   .fw2-studio-stage {
@@ -2218,34 +2212,31 @@
 }
 
 @media (max-width: 760px) {
-  .fw2-shell .fw2-principles-grid,
-  .fw2-shell .fw2-comp-grid,
-  .fw2-shell .fw2-states-grid,
-  .fw2-shell .fw2-shots-hero-grid,
-  .fw2-shell .fw2-sticky-brief,
-  .fw2-single-track .fw2-principles-grid,
-  .fw2-single-track .fw2-comp-grid,
-  .fw2-single-track .fw2-states-grid,
-  .fw2-single-track .fw2-shots-hero-grid,
-  .fw2-single-track .fw2-sticky-brief,
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track)
+    :is(
+      .fw2-principles-grid,
+      .fw2-comp-grid,
+      .fw2-states-grid,
+      .fw2-shots-hero-grid,
+      .fw2-sticky-brief,
+      .fw2-arch-cols,
+      .fw2-opt-pair
+    ),
   .fw2-fw-gallery,
-  .fw2-tiers-grid,
-  .fw2-shell .fw2-arch-cols,
-  .fw2-shell .fw2-opt-pair {
+  .fw2-tiers-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .fw2-shell .fw2-color-grid,
-  .fw2-shell .fw2-radii-row,
-  .fw2-shell .fw2-elev-stage {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track)
+    :is(.fw2-color-grid, .fw2-radii-row, .fw2-elev-stage) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .fw2-shell .fw2-icon-grid-32 {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-icon-grid-32 {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-  .fw2-shell .fw2-mockup-frame {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-mockup-frame {
     grid-template-columns: minmax(0, 1fr);
   }
-  .fw2-shell .fw2-mockup-rail {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-mockup-rail {
     display: flex;
     flex-wrap: wrap;
     border-right: 0;
@@ -2591,7 +2582,7 @@
 .fw2-browser-layout {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: 7.75rem minmax(0, 1fr);
+  grid-template-columns: 8.5rem minmax(0, 1fr);
   min-height: 13.75rem;
 }
 
@@ -2602,6 +2593,7 @@
   padding: 0.625rem 0.5rem;
   background: var(--fw-stage-card);
   border-right: 1px solid var(--fw-stage-line);
+  min-width: 0;
 }
 
 .fw2-browser-nav {
@@ -2611,8 +2603,11 @@
   padding: 0.3125rem 0.5rem;
   border-radius: 0.4375rem;
   font-size: 0.75rem;
+  line-height: 1.35;
   color: var(--fw-stage-sub);
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .fw2-browser-nav[data-active='true'] {
@@ -3053,24 +3048,27 @@
 }
 
 @media (max-width: 1100px) {
-  .fw2-shell .fw2-phone-trio {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-phone-trio {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .fw2-shell .fw2-anatomy-grid-5 {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-anatomy-grid-5 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .fw2-shell .fw2-pillar-bento-4 {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-pillar-bento-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 760px) {
-  .fw2-shell .fw2-phone-trio,
-  .fw2-shell .fw2-anatomy-grid-5,
-  .fw2-shell .fw2-pillar-bento-4,
-  .fw2-shell .fw2-browser-layout,
-  .fw2-shell .fw2-browser-cards-grid,
-  .fw2-shell .fw2-loose-guardrails {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track)
+    :is(
+      .fw2-phone-trio,
+      .fw2-anatomy-grid-5,
+      .fw2-pillar-bento-4,
+      .fw2-browser-layout,
+      .fw2-browser-cards-grid,
+      .fw2-loose-guardrails
+    ) {
     grid-template-columns: minmax(0, 1fr);
   }
 }

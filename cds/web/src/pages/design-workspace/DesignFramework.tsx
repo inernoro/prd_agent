@@ -3434,28 +3434,26 @@ function ComponentSpecimenCard({
         )}
       </div>
 
-      <details className="fw2-comp-spec-drawer">
-        <summary>
-          <span>规格与层级约束</span>
-        </summary>
+      <div className="fw2-comp-spec-open" aria-label={`${spec.title} 规格与层级约束`}>
         <div>
-          <p style={{ margin: 0 }}>{spec.rule}</p>
-          {spec.kind === 'button' && spec.buttonData && (
-            <table className="fw2-clean-table" style={{ fontSize: '0.75rem', marginTop: '0.5rem' }}>
-              <tbody>
-                {spec.buttonData.hierarchyRows.map(row => (
-                  <tr key={row.role}>
-                    <td>
-                      <strong>{row.role}</strong>
-                    </td>
-                    <td className="dw-muted">{row.desc}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          <dt>契约</dt>
+          <dd>{spec.rule}</dd>
         </div>
-      </details>
+        {spec.kind === 'button' && spec.buttonData && (
+          <table className="fw2-clean-table" style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>
+            <tbody>
+              {spec.buttonData.hierarchyRows.map(row => (
+                <tr key={row.role}>
+                  <td>
+                    <strong>{row.role}</strong>
+                  </td>
+                  <td className="dw-muted">{row.desc}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </article>
   );
 }
