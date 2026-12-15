@@ -54,6 +54,16 @@ describe('AgentDelegateBar', () => {
     expect(html).not.toContain('请手动挑');
   });
 
+  it('通用体不可用但可以直接向文档提问时，不要求手动选择技能', () => {
+    const html = renderToStaticMarkup(
+      <AgentDelegateBar general={general({ available: false, unavailableReason: '未配置' })}
+        documentChatAvailable toolboxItems={items} onPick={() => {}} />,
+    );
+    expect(html).toContain('可随时 @ 指定');
+    expect(html).not.toContain('请手动挑');
+    expect(html).not.toContain('未配置');
+  });
+
   it('通用体不可用时如实说明原因，并改口要求手动挑', () => {
     const html = renderToStaticMarkup(
       <AgentDelegateBar

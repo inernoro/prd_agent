@@ -2436,13 +2436,13 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         </Button>
       )}
       <span ref={shareAnchorRef} className="inline-flex">
-        <Button variant="secondary" size="xs" onClick={() => setShowShareDialog(v => !v)}>
-          <Share2 size={13} /> 分享
+        <Button variant="secondary" size="xs" onClick={() => setShowShareDialog(v => !v)} title="分享" aria-label="分享" className="@max-[640px]:px-2">
+          <Share2 size={13} /> <span className="@max-[640px]:hidden">分享</span>
         </Button>
       </span>
       {selectedDocEntry && (
-        <Button variant="secondary" size="xs" onClick={() => setShowDesignLauncher(true)} title="用当前文档生成网页或视频">
-          <Wand2 size={13} /> 智能生成
+        <Button variant="secondary" size="xs" onClick={() => setShowDesignLauncher(true)} title="用当前文档生成网页或视频" aria-label="智能生成" className="@max-[560px]:px-2">
+          <Wand2 size={13} /> <span className="@max-[560px]:hidden">智能生成</span>
         </Button>
       )}
     </>

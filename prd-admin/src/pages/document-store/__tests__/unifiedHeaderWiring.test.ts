@@ -14,6 +14,16 @@ describe('知识库库内单行头部', () => {
     expect(page).toMatch(/unifiedHeader=\{isMobile \? undefined : \{/);
   });
 
+  it('桌面和手机共用外露的问答按钮，沿用正文和回调限制，智能生成仍有独立入口', () => {
+    expect(browser).toContain('onReprocess && selectedEntryData && canReprocess(selectedEntryData)');
+    expect(browser).toContain('onReprocess(selectedEntryData.id)');
+    expect(browser.match(/\{askAction\}/g)).toHaveLength(2);
+    expect(browser).not.toContain('label="用智能体加工"');
+    const actions = page.slice(page.indexOf('const readerActions'), page.indexOf('const indexRevision'));
+    expect(actions).toContain('aria-label="智能生成"');
+    expect(actions).toContain('setShowDesignLauncher(true)');
+  });
+
   it('正文上方的文档上下文条与索引状态条只留给手机', () => {
     expect(page).toMatch(/\{isMobile && selectedDocEntry && !readerImmersive && <div className="workspace-context/);
     expect(page).toMatch(/\{isMobile && <KnowledgeIndexStatus /);
