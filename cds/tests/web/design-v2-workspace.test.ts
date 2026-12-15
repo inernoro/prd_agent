@@ -769,7 +769,7 @@ describe('V17 交付工作区', () => {
     expect(log('upgrade-one')).toContain('本轮已签收');
     const restarted = log('upgrade-two');
     expect(restarted).not.toContain('本轮已签收');
-    expect(restarted).toContain('实施已开始，待验收');
+    expect(restarted).toContain('实施中，尚未验收');
   });
 
   it('给定实际签收版本时显示与实施基线的差值，记录默认展示关键决策并可切换版本视图', () => {
@@ -1482,6 +1482,8 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(continuity).toContain(replacement.lead);
       const status = '验收项 A-02 · 实现跟进 · 待验收';
       expect(await rows.first().locator('.rt-trace-link').innerText()).toContain(status);
+      expect(await now.locator('h1').innerText()).toBe('实施中，尚未验收');
+      expect(await now.innerText()).toContain('还需核对部署，才能开始验收');
       const followup = now.locator('.rt-followup');
       expect(await followup.locator('.rt-role').innerText()).toBe('实现');
       expect(await followup.innerText()).toContain('回复原提议 · 方案不变');

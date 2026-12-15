@@ -325,7 +325,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
               <em>{date(replacement.at).slice(0, 5)} 查看变更<ChevronRight /></em>
             </button>
             {followup && <button className="rt-followup" onClick={() => show(followup)}>
-              <span><small><Role who={followup.who} />{date(followup.at).slice(0, 5)} 回复原提议 · 方案不变</small>
+              <span><small>{date(followup.at).slice(0, 5)}<Role who={followup.who} />回复原提议 · 方案不变</small>
                 <strong>{brief(followup.text)}</strong><TraceSummary line={followup} /></span><ChevronRight />
             </button>}
           </div>}
