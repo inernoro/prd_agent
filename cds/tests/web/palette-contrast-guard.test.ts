@@ -188,11 +188,10 @@ describe('状态色只走 token，不再硬编码调色板', () => {
   const NEUTRAL_RATCHET: Record<string, number> = {
     'pages/ProjectListPage.tsx': 19,
     'pages/PreviewPreparingPage.tsx': 14,
-    'components/BranchDetailDrawer.tsx': 11,
+    'components/BranchDetailDrawer.tsx': 9,
     'components/branch/ReplicaSetPanel.tsx': 8,
     'pages/cds-settings/tabs/LoadingPagesTab.tsx': 8,
     'components/GlobalUpdateBadge.tsx': 7,
-    'components/deployment/ActiveDeployment.tsx': 6,
     'pages/ReportsPage.tsx': 3,
     'components/AccessRequestInbox.tsx': 1,
     'components/CommandPalette.tsx': 1,

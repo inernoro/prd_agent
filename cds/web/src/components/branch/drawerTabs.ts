@@ -23,5 +23,5 @@ export const drawerTabs: Array<{ key: DrawerTab; label: string; planned?: boolea
 ];
 
 /** 页签按钮的样式（骨架期与真实页签共用，保证两帧之间一像素不跳） */
-export const DRAWER_TAB_BUTTON_CLASS = 'relative inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap px-3 text-sm transition-colors';
-export const DRAWER_TAB_NAV_CLASS = 'cds-branch-detail-tabs sticky top-0 z-10 flex gap-1 overflow-x-auto border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-3';
+export const DRAWER_TAB_BUTTON_CLASS = 'relative inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap px-3 text-sm font-medium transition-colors';
+export const DRAWER_TAB_NAV_CLASS = 'cds-branch-detail-tabs sticky top-0 z-10 flex shrink-0 gap-1 overflow-x-auto border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-3';
