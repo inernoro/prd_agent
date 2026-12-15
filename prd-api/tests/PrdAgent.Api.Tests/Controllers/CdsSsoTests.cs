@@ -28,6 +28,92 @@ public sealed class CdsSsoTests
     private const string ClientId = "cds-site:map-preview";
     private const string ReturnUri = "https://map.shared.test/api/v1/auth/cds/callback";
 
+    private static IConfiguration Preview(string branch)
+    {
+        var config = Configuration($"https://{branch}.shared.test/api/v1/auth/cds/callback");
+        config["CdsSso:ClientId"] = $"cds-site:map-{branch}";
+        config["CDS_PROJECT_ID"] = "map";
+        config["CDS_PREVIEW_SSO_TRUST_GATEWAY"] = "1";
+        config["MongoDB:DatabaseName"] = "mapdb";
+        config["CdsSso:PreviewBindingSites"] = JsonSerializer.Serialize(new
+        {
+            Issuer, ProjectId = "map", Database = "mapdb",
+            Sites = new Dictionary<string, string> { ["map-preview"] = "https://map.shared.test" }
+        });
+        return config;
+    }
+
+    [Fact]
+    public void PreviewSharesOnlyBindingScopeWithinProjectIssuerAndDatabase()
+    {
+        var a = CdsSsoSettings.Read(Preview("one"));
+        var b = CdsSsoSettings.Read(Preview("two"));
+        Assert.NotNull(a.PreviewBindingScope);
+        Assert.Equal(a.PreviewBindingScope, b.PreviewBindingScope);
+        Assert.NotEqual(a.Scope, b.Scope);
+        Assert.Equal(CdsSsoSettings.Read(Configuration(ReturnUri)).Scope, Assert.Single(a.LegacyBindingScopes));
+        Assert.Null(CdsSsoSettings.Read(Configuration(ReturnUri)).PreviewBindingScope);
+        foreach (var (key, value) in new[] {
+            ("CDS_PROJECT_ID", "other"), ("MongoDB:DatabaseName", "isolated"),
+            ("CdsSso:Issuer", "https://other.shared.test/api/oidc"),
+            ("CDS_PREVIEW_SSO_TRUST_GATEWAY", "0"), ("CdsSso:ClientId", "cds-site:project:map") })
+        {
+            var config = Preview("two");
+            config[key] = value;
+            var isolated = CdsSsoSettings.Read(config);
+            Assert.NotEqual(a.PreviewBindingScope, isolated.PreviewBindingScope);
+            Assert.Empty(isolated.LegacyBindingScopes);
+        }
+        var malformed = Preview("two");
+        malformed["CdsSso:PreviewBindingSites"] = "{";
+        Assert.Empty(CdsSsoSettings.Read(malformed).LegacyBindingScopes);
+    }
+
+    [Fact]
+    public async Task BindingProbeUsesOnlyConfiguredSiteAndRejectsOtherProjects()
+    {
+        var factory = new Mock<IHttpClientFactory>();
+        var calls = 0;
+        var project = "other";
+        factory.Setup(f => f.CreateClient(nameof(CdsSsoClient))).Returns(() => new HttpClient(new FixtureHandler(request =>
+        {
+            calls++;
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("https://cds.shared.test/api/hosted-sso/panel/check", request.RequestUri!.AbsoluteUri);
+            Assert.Null(request.Headers.Authorization);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { sub = "person", projectId = project }),
+                    System.Text.Encoding.UTF8, "application/json")
+            };
+        })));
+        var settings = CdsSsoSettings.Read(Preview("one"));
+        var client = new CdsSsoClient(settings, factory.Object);
+        var proof = new string('A', 43);
+        var ct = CancellationToken.None;
+        var isolated = new CdsSsoClient(CdsSsoSettings.Read(Configuration(ReturnUri)), factory.Object);
+        Assert.Null(await isolated.CheckBindingTicketAsync(proof, ct));
+        Assert.Null(await client.CheckBindingTicketAsync(new string('!', 43), ct));
+        Assert.Equal(0, calls);
+        Assert.Null(await client.CheckBindingTicketAsync(proof, ct));
+        project = "map";
+        Assert.Equal("person", await client.CheckBindingTicketAsync(proof, ct));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public void ConflictingHistoricalPreferencesRequireChoiceUntilUserSetsDefault()
+    {
+        var a = new CdsSsoAccountBinding { Scope = "first", LocalAccount = "a" };
+        var b = new CdsSsoAccountBinding { Scope = "second", LocalAccount = "b" };
+        Assert.Null(CdsSsoSessions.ResolvePreference([], "project").Account);
+        Assert.True(CdsSsoSessions.ResolvePreference([a, b], "project").Choose);
+        var saved = new CdsSsoAccountBinding { Scope = "project", LocalAccount = "b", PreferredAccount = "unknown" };
+        var result = CdsSsoSessions.ResolvePreference([saved, a, b], "project");
+        Assert.False(result.Choose);
+        Assert.Equal("b", result.Account);
+    }
+
     [Fact]
     public void LoginIsOptInAndLimitedToTheConfiguredHost()
     {
@@ -361,12 +447,12 @@ public sealed class CdsSsoTests
         Assert.Equal(CdsSsoSessions.BindingResult.Linked, await sessions.BindAsync(second, ct));
         Assert.Equal(new[] { "map-editor", "map-reviewer" }, await sessions.BoundAccountsAsync(first.Subject, ct));
         Assert.True(await sessions.HasBindingAsync(second.LocalAccount, ct));
-        Assert.Equal(first.LocalAccount, await sessions.ResolveLocalAccountAsync(first.Subject, ct));
+        Assert.Equal(first.LocalAccount, (await sessions.ResolveLoginAsync(first.Subject, ct)).Account);
 
         await sessions.RememberAccountAsync(second.Subject, second.LocalAccount, ct);
-        Assert.Equal(second.LocalAccount, await sessions.ResolveLocalAccountAsync(first.Subject, ct));
+        Assert.Equal(second.LocalAccount, (await sessions.ResolveLoginAsync(first.Subject, ct)).Account);
         await sessions.RememberAccountAsync(second.Subject, "unbound-user", ct);
-        Assert.Equal(second.LocalAccount, await sessions.ResolveLocalAccountAsync(first.Subject, ct));
+        Assert.Equal(second.LocalAccount, (await sessions.ResolveLoginAsync(first.Subject, ct)).Account);
         Assert.True(await sessions.IsAuthorizedAsync(first, ct));
         Assert.False(await sessions.IsAuthorizedAsync(first with { LocalAccount = "unbound-user" }, ct));
         await mongo.Db.Users.InsertManyAsync([
@@ -399,15 +485,30 @@ public sealed class CdsSsoTests
         Assert.Empty(await otherSite.BoundAccountsAsync(first.Subject, ct));
         Assert.Empty(await sessions.BoundAccountsAsync("another-subject", ct));
 
+        var preview = new CdsSsoSessions(CdsSsoSettings.Read(Preview("one")), client, mongo.Db, protection);
+        var sibling = new CdsSsoSessions(CdsSsoSettings.Read(Preview("two")), client, mongo.Db, protection);
+        Assert.Equal(second.LocalAccount, (await preview.ResolveLoginAsync(first.Subject, ct)).Account);
+        Assert.Empty(await preview.BoundAccountsAsync("another-subject", ct));
+        Assert.True(await preview.HasBindingAsync(first.LocalAccount, ct));
+        Assert.Equal(first.LocalAccount, Assert.Single(await preview.BoundLoginUsersAsync(first.Subject, ct)).UserId);
+        await preview.RememberAccountAsync(first.Subject, first.LocalAccount, ct);
+        Assert.Equal(first.LocalAccount, (await sibling.ResolveLoginAsync(first.Subject, ct)).Account);
+        Assert.Equal(second.LocalAccount, (await sessions.ResolveLoginAsync(first.Subject, ct)).Account);
+        Assert.Equal(CdsSsoSessions.BindingResult.Linked, await preview.BindAsync(first with { LocalAccount = "third" }, ct));
+        Assert.Contains("third", await sibling.BoundAccountsAsync(first.Subject, ct));
+        Assert.DoesNotContain("third", await sessions.BoundAccountsAsync(first.Subject, ct));
+
         var pendingKey = CdsSsoSessions.SessionKey("fixture-choice");
         var choice = first with { LocalAccount = "" };
         Assert.True(await sessions.AddAsync(pendingKey, choice, ct));
+        Assert.Null(await preview.RedeemAsync(pendingKey, ct));
         Assert.Equal(choice, await sessions.ReadPendingAsync(pendingKey, ct));
         Assert.Equal(choice, await sessions.RedeemAsync(pendingKey, ct));
         Assert.Null(await sessions.RedeemAsync(pendingKey, ct));
 
         authorized = false;
         Assert.False(await sessions.IsAuthorizedAsync(first, ct));
+        Assert.False(await sibling.IsAuthorizedAsync(first, ct));
     }
 
     private static IConfiguration Configuration(string redirectUri) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
