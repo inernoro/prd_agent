@@ -49,8 +49,8 @@ export function AskAnswerFooter({ answer, messages, blocked, onAsk, onRate }: {
         aria-label="再问一次" title="再次发送上一条问题，会消耗提问额度">
         <RotateCw size={14} aria-hidden="true" />
       </button>}
+      {lastQuestion && <ReaderBookmark question={lastQuestion}/>}
     </div>
-    {lastQuestion && <ReaderBookmark question={lastQuestion}/>}
     {onRate && answer.ratingToken && <div className="ask-answer-rating" role="group" aria-label="评价这条回答">
       <span>{ratingBusy ? '正在保存…' : answer.rating ? `已评 ${answer.rating} 分` : '这个回答怎么样？'}</span>
       <div>{[1, 2, 3, 4, 5].map((value) => <button type="button" key={value} aria-label={`评 ${value} 分`}

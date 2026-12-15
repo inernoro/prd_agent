@@ -1,6 +1,7 @@
 import { MicroReplace, type TextSelection } from '@/components/context-ask/MicroReplace';
 import { documentChanges } from '@/components/context-ask/documentChanges';
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
+import { ReaderCheckTool, ReaderLibrary } from '@/components/context-ask/ReaderChecks';
 import { ContextAsk } from '@/components/context-ask/ContextAsk';
 import type { ReadingSkill } from '@/components/web-hosting/ask/askTypes';
 import { AskExportMenu } from '@/components/web-hosting/ask/AskExportMenu';
@@ -1969,6 +1970,7 @@ export function ReprocessChatDrawer({
     if (skill.kind === 'quick' && kb) pickKbAgent(kb);
     if (skill.kind === 'toolbox' && tool) pickToolbox(tool);
   };
+  const canEditText = editableText && !docLoadError && !isShortVideoMode;
   const modal = (
     <motion.div
       className="surface-backdrop fixed inset-0 z-[1200] flex justify-end"
@@ -2002,6 +2004,7 @@ export function ReprocessChatDrawer({
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <ReaderCheckTool />
             {!isShortVideoMode && messages.length > 0 && <AskExportMenu title={entryTitle} messages={threadMessages} busy={isBusy} />}
             {messages.length > 0 && (
               <button
@@ -2240,8 +2243,6 @@ export function ReprocessChatDrawer({
           </div>
         ) : (
           <ContextAsk
-            readerSource={saveSelection && entryId && editableText && !docLoadError && !isShortVideoMode
-              ? { kind: 'doc', id: entryId } : undefined}
             messages={threadMessages}
             scrollRef={scrollRef}
             title={entryTitle}
@@ -2342,7 +2343,7 @@ export function ReprocessChatDrawer({
             blocked={isBusy || docGateBlocksInput}
             disableSend={loadingAgents || loadingDoc}
             sendLabel={isShortVideoMode ? '解析' : activeCapability?.actionLabel ?? '发送'}
-            actions={saveSelection && entryId && editableText && !docLoadError && !isShortVideoMode &&
+            actions={canEditText && saveSelection && entryId &&
               <MicroReplace title={entryTitle} disabled={isBusy} startOpen={!!initialSelection}
                 canGenerate={canUseToolbox} skill={active?.kind === 'document' ? active.skill : undefined}
                 load={() => documentChanges(entryId, initialSelection, saveSelection, raw => {
@@ -2389,7 +2390,10 @@ export function ReprocessChatDrawer({
     </motion.div>
   );
 
-  return createPortal(modal, document.body);
+  return createPortal(
+    <ReaderLibrary source={saveSelection && entryId ? { kind: 'doc', id: entryId } : undefined} enabled={canEditText}>
+      {modal}
+    </ReaderLibrary>, document.body);
 }
 
 // ── 子组件：dropdown section ──

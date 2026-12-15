@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { ASK_REFUSAL_REGISTRY, resolveAskRefusal } from './askRefusal';
+import { ReaderLibrary, ReaderCheckTool } from '../../context-ask/ReaderChecks';
 import { ContextAsk } from '../../context-ask/ContextAsk';
 import { AskExportMenu } from './AskExportMenu';
 import { AskResizeHandle, useAskWidth } from './AskResizeHandle';
@@ -14,6 +15,7 @@ import { useAskStream } from './useAskStream';
 interface Props {
   source: AskSource;
   actions?: React.ReactNode;
+  canEditSite?: boolean;
   /** 面板标题，通常是站点名 */
   title: string;
   welcome?: string | null;
@@ -44,7 +46,7 @@ interface Props {
  * 而托管内容里 reveal.js 幻灯片恰恰是最常见的形态之一。
  */
 export default function AskPanel({
-  source, title, welcome, openingQuestions, allowAnonymous, onClose, isMobile, embedded, hidden, actions,
+  source, title, welcome, openingQuestions, allowAnonymous, onClose, isMobile, embedded, hidden, actions, canEditSite,
 }: Props) {
   const canWrite = useAuthStore(s => hasEffectivePermission(s.permissions, 'web-pages.write', s.isRoot));
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -86,7 +88,9 @@ export default function AskPanel({
     [ask, isBusy, blocked, skill],
   );
 
+  const author = source.mode === 'site' && canEditSite && canWrite && isAuthenticated;
   return (
+    <ReaderLibrary source={author ? { kind: 'web', id: source.siteId } : undefined}>
     <div
       style={{
         display: hidden ? 'none' : 'flex',
@@ -159,6 +163,7 @@ export default function AskPanel({
             你这小时剩 {quota.visitorRemaining} / {quota.visitorLimit}
           </div>
         )}
+        <ReaderCheckTool />
         <AskExportMenu title={title} messages={messages} busy={isBusy} />
         {!embedded && (
           <button
@@ -179,7 +184,6 @@ export default function AskPanel({
           minHeight:0 在它内部——flex 子元素默认 min-height 是 auto，内容一多就不肯收缩，
           overflow 没机会触发，输入区会被顶出面板（frontend-modal.md 第 3 条硬约束）。 */}
       <ContextAsk
-        readerSource={actions && canWrite && source.siteId ? { kind: 'web', id: source.siteId } : undefined}
         messages={messages}
         onRate={rate}
         welcome={welcome}
@@ -220,5 +224,6 @@ export default function AskPanel({
           : '回答仅依据本页内容' + (isAuthenticated ? ' · @ 或 / 引用技能' : '')}
       />
     </div>
+    </ReaderLibrary>
   );
 }

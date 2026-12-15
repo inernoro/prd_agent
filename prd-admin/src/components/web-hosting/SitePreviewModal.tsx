@@ -474,6 +474,7 @@ export default function SitePreviewModal({
               }}
             >
               <AskPanelInline siteId={site.id} title={site.title}
+                canEditSite={canToggleComments && !site.wrappedAssetType && !review.historical}
                 actions={canToggleComments && !site.wrappedAssetType && <SiteMicroReplace review={review} siteId={site.id}
                   title={site.title} setAskOpen={open => setRightPanel(open ? 'ask' : 'none')} />} />
             </aside>

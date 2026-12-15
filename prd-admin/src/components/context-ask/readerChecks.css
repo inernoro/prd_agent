@@ -1,22 +1,26 @@
-.reader-line,.reader-bookmark button,.reader-dialog button,.reader-checks button,.reader-note,.reader-item .reader-question small {
+.reader-line,.reader-dialog button,.reader-checks button,.reader-note,.reader-item .reader-question small {
   display:flex; align-items:center; gap:6px;
 }
 .reader-line { flex-wrap:wrap; justify-content:space-between; }
-.reader-bookmark { margin-block:3px 6px; }
-.reader-bookmark label { display:block; color:var(--text-secondary); font-size:12px; }
-.reader-bookmark textarea { display:block; width:100%; padding:8px 10px; color:var(--text-primary); margin-block:6px; border-radius:var(--radius-control); background:var(--bg-secondary); resize:vertical; font-size:14px; }
+.reader-collection {
+  flex:none; padding:5px 6px; color:var(--text-secondary); font-size:12px; font-weight:500;
+  border-radius:var(--radius-item); cursor:pointer; white-space:nowrap;
+}
+.reader-collection:hover { color:var(--text-primary); background:var(--bg-tertiary); }
+.ask-answer-toolbar .reader-bookmark[aria-pressed=true] { color:var(--accent-primary); }
+.reader-detail textarea { display:block; width:100%; padding:8px 10px; color:var(--text-primary); margin-block:6px; border-radius:var(--radius-control); background:var(--bg-elevated); resize:vertical; font-size:14px; }
 .reader-dialog { margin:auto; padding:16px; width:min(520px, 94vw); max-height:88dvh; border-radius:var(--radius-panel); background:var(--bg-elevated); color:var(--text-primary); overscroll-behavior:contain; box-shadow:var(--shadow-glass-drawer); }
 .reader-dialog::backdrop { background:rgba(var(--backdrop-scrim),.48); }
 .reader-dialog strong { font-size:15px; font-weight:600; }
 .reader-dialog p { color:var(--text-secondary); font-size:13px; padding:12px 0; }
 .reader-checks { font-size:13px; line-height:1.6; color:var(--text-primary); padding-block:8px; border-top:1px solid var(--border-faint); overflow-wrap:anywhere; }
-.reader-bookmark button,.reader-dialog button,.reader-checks button {
+.reader-dialog button,.reader-checks button {
   min-height:32px; padding:6px 9px; font-size:12px; color:var(--accent-primary); border-radius:var(--radius-item);
   cursor:pointer; font-weight:500; text-align:start;
 }
-.reader-bookmark button:hover,.reader-checks button:hover,.reader-dialog button:hover { background:var(--bg-tertiary); }
-.reader-bookmark button:disabled,.reader-checks button:disabled { opacity:.5; cursor:default; }
-.reader-checks .reader-line button:last-child,.reader-bookmark button { background:var(--bg-secondary); }
+.reader-checks button:hover,.reader-dialog button:hover { background:var(--bg-tertiary); }
+.reader-checks button:disabled { opacity:.5; cursor:default; }
+.reader-checks .reader-line button:last-child { background:var(--bg-secondary); }
 .reader-checks .reader-toggle,.reader-checks .reader-question { color:var(--text-primary); padding-inline:0; font-size:13px; }
 .reader-note,.reader-checks small { color:var(--text-secondary); font-size:12px; }
 .reader-note { margin:6px 0; flex-wrap:wrap; }
@@ -25,14 +29,16 @@
 .reader-item .reader-question small { flex-shrink:0; gap:3px; max-width:40%; }
 .reader-item .reader-question[aria-expanded=true] { font-weight:600; }
 .reader-detail { padding:10px 12px; border-radius:var(--radius-control); background:var(--bg-secondary); margin-bottom:9px; }
+.reader-detail .reader-line:empty { display:none; }
 .reader-detail .reader-line { margin-top:7px; justify-content:flex-end; }
 .reader-detail .reader-line button:last-child { background:var(--bg-elevated); }
 .reader-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 195px),1fr)); gap:14px; }
 .reader-version blockquote { margin:6px 0; padding-left:8px; border-left:2px solid var(--border-subtle); font-size:12px; color:var(--text-secondary); white-space:pre-wrap; }
 .reader-version div { margin-top:4px; }
-.reader-checks .reader-risk,.reader-checks [role=alert],.reader-bookmark [role=alert] { color:var(--semantic-danger-text); }
+.reader-checks .reader-risk,.reader-checks [role=alert],.reader-save-error { color:var(--semantic-danger-text); }
 @media(max-width:767px) {
   .reader-dialog { width:100vw; height:100dvh; max-height:100dvh; max-width:none; border-radius:0; padding: max(14px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom)); }
-  .reader-bookmark button,.reader-dialog button,.reader-checks button { min-height:44px; }
-  .reader-bookmark textarea { font-size:16px; }
+  .reader-dialog button,.reader-checks button { min-height:44px; }
+  .reader-detail textarea { font-size:16px; }
+  .reader-collection { min-height:44px; }
 }
