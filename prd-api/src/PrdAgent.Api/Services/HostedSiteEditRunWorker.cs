@@ -2265,8 +2265,10 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
 
         var queueCandidates = await db.DesignArtifactRuns
             .Find(x => x.DeploymentSlug == DeploymentScope.Current && (x.Status == RunStatuses.Queued
+                       && x.LeaseOwnerId == null && x.CancelRequestedAt == null
                        && x.UpdatedAt <= now - QueueRecoveryDelay
                        && (x.RecoveryEnqueuedAt == null || x.RecoveryEnqueuedAt <= now - RecoveryInterval)))
+            .SortBy(x => x.RecoveryEnqueuedAt).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
             .Limit(100)
             .ToListAsync(ct);
         foreach (var candidate in queueCandidates)
@@ -2274,6 +2276,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             var write = await db.DesignArtifactRuns.UpdateOneAsync(
                 x => x.DeploymentSlug == DeploymentScope.Current && (x.Id == candidate.Id
                      && x.Status == RunStatuses.Queued
+                     && x.LeaseOwnerId == null && x.CancelRequestedAt == null
                      && x.RecoveryEnqueuedAt == candidate.RecoveryEnqueuedAt),
                 Builders<DesignArtifactRun>.Update.Set(x => x.RecoveryEnqueuedAt, now),
                 cancellationToken: CancellationToken.None);

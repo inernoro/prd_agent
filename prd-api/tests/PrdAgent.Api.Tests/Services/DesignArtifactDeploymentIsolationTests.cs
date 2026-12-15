@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
@@ -149,6 +150,75 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     private const string RetiredScope = "project-a::branch-a::revision::revision-retired";
 
     /// <summary>上一版 revision 的执行方已经退出：租约早已到期、没人续租、结果也没落定。</summary>
+    [DesignScopeMongoTheory]
+    [InlineData(DesignArtifactTypes.CodeFilm, DesignArtifactTypes.WebPage)]
+    [InlineData(DesignArtifactTypes.WebPage, DesignArtifactTypes.CodeFilm)]
+    public async Task QuickCreationPause_SharedWorkerAndPrivateDraftSurviveAQueueCancellation(string kind, string otherKind)
+    {
+        var run = Run("queued-quick", RunStatuses.Queued);
+        run.Operation = DesignArtifactOperations.Generate;
+        run.ArtifactType = kind;
+        run.Runtime = DesignArtifactRuntimes.OpenDesign;
+        run.QuickCreation = new QuickCreationInput { Ask = "把第二幕换成水彩", TemplateId = "sketchnote" };
+        var busy = OrphanedGeneration("another-user");
+        busy.UserId = "other";
+        busy.Title = "别人的稿件";
+        busy.ArtifactType = otherKind;
+        busy.LeaseExpiresAt = Now.AddMinutes(3);
+        busy.ExecutionStartedAt = Now.AddMinutes(-1);
+        await InsertAsync(busy, CurrentScope);
+        await InsertAsync(run, CurrentScope);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["DesignRuntime:QuickCreation:Enabled"] = "true",
+        }).Build();
+        var controller = WithUser(new DesignArtifactsController(
+            _db, _events, _queue, Mock.Of<IDesignArtifactProviderCatalog>(), Mock.Of<IDesignKnowledgeSnapshotResolver>(),
+            _gateway, new DesignArtifactCancellationCoordinator(_db, Lifecycle(), _events), config, Mock.Of<IHostedSiteService>()));
+        await using var services = new ServiceCollection().AddMemoryCache().BuildServiceProvider();
+        controller.HttpContext.RequestServices = services;
+        async Task<JsonElement> ReadPayload()
+        {
+            var response = Assert.IsType<OkObjectResult>(await controller.GetQuickCreationRun(run.Id, CancellationToken.None));
+            return JsonSerializer.SerializeToElement(response.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
+        }
+        var pending = await ReadPayload();
+        Assert.True(pending.GetProperty("canPause").GetBoolean());
+        var queue = pending.GetProperty("queue");
+        Assert.True(queue.GetProperty("shared").GetBoolean());
+        Assert.Equal(1, queue.GetProperty("running").GetInt32());
+        Assert.Equal(0, queue.GetProperty("runningItems").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, queue.GetProperty("startInSec").ValueKind);
+        Assert.IsType<NotFoundObjectResult>(await controller.CancelRun(busy.Id));
+        Assert.IsType<OkObjectResult>(await controller.CancelRun(run.Id));
+        var paused = await ReadPayload();
+        Assert.Equal("paused", paused.GetProperty("status").GetString());
+        Assert.False(paused.GetProperty("canPause").GetBoolean());
+        Assert.Equal(run.QuickCreation.Ask, paused.GetProperty("ask").GetString());
+        Assert.Equal("requeue", paused.GetProperty("failure").GetProperty("actions")[0].GetString());
+        Assert.Equal(RunStatuses.Running, (await Read(busy.Id)).Status);
+    }
+
+    [DesignScopeMongoTheory]
+    [InlineData(DesignArtifactTypes.CodeFilm)]
+    [InlineData(DesignArtifactTypes.WebPage)]
+    public async Task QuickCreationPause_RunningTaskWaitsForWorkerAcknowledgement(string kind)
+    {
+        var run = OrphanedGeneration("my-active-quick");
+        run.ArtifactType = kind;
+        run.LeaseExpiresAt = Now.AddMinutes(5);
+        run.QuickCreation = new QuickCreationInput { Ask = "保留开场" };
+        await InsertAsync(run, CurrentScope);
+        var controller = ProductionWiredGenerationController();
+        Assert.IsType<OkObjectResult>(await controller.CancelRun(run.Id));
+        var stopping = await Read(run.Id);
+        Assert.Equal(RunStatuses.Running, stopping.Status);
+        Assert.NotNull(stopping.CancelRequestedAt);
+        Assert.Equal(run.UserId, stopping.CancelRequestedByUserId);
+        Assert.False(DesignArtifactsController.CanRecoverQuickRun(stopping));
+        Assert.Equal("保留开场", stopping.QuickCreation!.Ask);
+    }
+
     private static DesignArtifactRun OrphanedGeneration(string id, bool publicLifecycle = false)
     {
         var run = Run(id, RunStatuses.Running);
