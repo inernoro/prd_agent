@@ -4235,7 +4235,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   }
                 }}
               >
-                <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] pl-3 pr-1.5 focus-within:border-ring">
+                <div className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] pl-3 pr-1 focus-within:border-ring">
                   <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <input
                     value={manualBranchName}
@@ -4254,12 +4254,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                     autoComplete="off"
                     spellCheck={false}
                   />
+                  <Button type="submit" size="sm" className="h-7 shrink-0 px-2" disabled={!manualBranchName.trim()}>
+                    <ExternalLink />
+                    {canOpenPreview ? '预览' : '添加分支'}
+                  </Button>
                   <PaletteHint inlineSearch={searchGlobally} />
                 </div>
-                <Button type="submit" size="sm" disabled={!manualBranchName.trim()}>
-                  <ExternalLink />
-                  {canOpenPreview ? '预览' : '添加分支'}
-                </Button>
               </form>
               {branchSearchOpen ? (
                 <BranchSearchDropdown

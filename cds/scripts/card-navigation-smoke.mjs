@@ -86,6 +86,11 @@ try {
   assert.equal(await page.locator('.cds-topbar-actions .cds-palette-hint').count(), 0);
   await search.fill('alpha');
   await page.locator('#branch-search-options').waitFor();
+  await search.press('Tab');
+  const preview = search.locator('xpath=ancestor::form').locator('button[type="submit"]');
+  assert.ok(await preview.evaluate(el => document.activeElement === el));
+  await preview.press('Tab');
+  assert.ok(await scope.evaluate(el => document.activeElement === el));
   await scope.click();
   await palette.waitFor();
   assert.equal(await palette.locator('input').inputValue(), 'alpha');
