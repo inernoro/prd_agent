@@ -709,6 +709,9 @@ describe('V17 交付工作区', () => {
         expect(await prompt.inputValue()).toBe(expected);
         await prompt.focus();
         expect(await prompt.evaluate((node: HTMLTextAreaElement) => node.selectionStart === 0 && node.selectionEnd === node.textLength)).toBe(true);
+        // 弹窗内容先挂载，再由焦点管理接管键盘。等到首帧就绪后只按一次 Esc。
+        await expect.poll(() => dialog.evaluate(el => el.matches(':focus-within'))).toBe(true);
+        await dialog.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'hidden' });
       }
@@ -940,6 +943,9 @@ describe('V17 交付工作区', () => {
         const dialog = page.getByRole('dialog', { name: new RegExp(screen.name) });
         await dialog.getByRole('img', { name: /对照图 · 稿件/ }).waitFor();
         expect(await dialog.getByRole('button', { name: '叠加' }).isDisabled()).toBe(true);
+        // 弹窗内容先挂载，再由焦点管理接管键盘。等到首帧就绪后只按一次 Esc。
+        await expect.poll(() => dialog.evaluate(el => el.matches(':focus-within'))).toBe(true);
+        await dialog.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'hidden' });
       }
