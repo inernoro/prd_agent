@@ -3868,6 +3868,7 @@ export class DesignWorkspaceService {
       return { projectId, reused: true, result: former.result };
     }
     const existing = this.assertFrameworkRemovable(id, preSource);
+    const sourceVersionsSnapshot = stableJson(existing.versions);
 
     // 1. 先在目标项目校验无冲突并原样写入全部修订历史（保留共享 sourceCommit、隐式与显式采用态、自定义扩展板）
     let targetCommitted = false;
@@ -3911,9 +3912,12 @@ export class DesignWorkspaceService {
       return rejectPlanning(503, 'design_conflict', '目标项目正在并发更新，请沿用原请求编号重试');
     }
 
-    // 2. 目标项目确认完整落盘后，再从源项目移除并清理关联治理台账
+    // 2. 目标项目确认完整落盘后，核对源项目快照未发生并发新增版本，再从源项目移除并清理关联治理台账
     return this.mutate(projectId, actor, requestId, input, ({ state }) => {
       const srcExisting = this.assertFrameworkRemovable(id, state);
+      if (stableJson(srcExisting.versions) !== sourceVersionsSnapshot) {
+        conflict('迁移期间源项目框架版本已发生变化，为防丢失新版本已中止删除源框架，请核对后重试');
+      }
       return {
         result: {
           type: 'framework.move',
