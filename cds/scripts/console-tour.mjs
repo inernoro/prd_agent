@@ -1,0 +1,139 @@
+// Manual CDS CI only. Render the real UI with in-memory examples for design
+// review. No connection to a control plane and no changes to the web build.
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { build } from '../web/node_modules/vite/dist/node/index.js';
+
+const web = fileURLToPath(new URL('../web/', import.meta.url));
+const out = fileURLToPath(new URL('../../work/console-tour/', import.meta.url));
+await mkdir(out, { recursive: true });
+process.chdir(web); // Tailwind resolves its content paths from the web root.
+const entry = join(web, 'review-entry.mjs');
+const output = await build({
+  configFile: false, envFile: false, root: web, publicDir: false, logLevel: 'error',
+  define: { 'process.env.NODE_ENV': '"production"' },
+  esbuild: { jsx: 'automatic' }, resolve: { alias: { '@': join(web, 'src') } },
+  plugins: [{
+    name: 'standalone-review', enforce: 'pre',
+    resolveId(id) { return id === entry ? id : null; },
+    load(id) {
+      if (id === entry) return "import '../scripts/fixtures/console-tour.mjs'; import './src/main.tsx';";
+    },
+    transform(source, id) {
+      // A downloaded file has no server to resolve /branches/*. Preserve
+      // browser back and forward and card transitions using hash history.
+      if (id.endsWith('/components/layout/RouteMotion.tsx'))
+        return source.replace('import { createBrowserHistory,', 'import { createHashHistory as createBrowserHistory,');
+    },
+  }],
+  build: {
+    write: false, target: 'es2022', minify: 'esbuild', cssCodeSplit: false,
+    lib: { entry, name: 'ConsoleReview', formats: ['iife'], fileName: 'demo' },
+    rollupOptions: { output: { inlineDynamicImports: true } },
+  },
+});
+const assets = [output].flat().flatMap(x => x.output);
+const scripts = assets.filter(a => a.type === 'chunk');
+assert.equal(scripts.length, 1);
+const css = assets.filter(a => a.fileName.endsWith('.css')).map(a => Buffer.from(a.source).toString()).join('\n');
+assert(css.includes('.cds-app-shell'));
+const demo = join(out, 'CDS.html');
+const csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src data: blob:; base-uri 'none'; form-action 'none'";
+await writeFile(demo, '<!doctype html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8">'
+  + '<meta http-equiv="Content-Security-Policy" content="' + csp + '"><meta name="viewport" content="width=device-width, initial-scale=1">'
+  + '<title>CDS · 离线界面演示</title><style>' + css.replace(/<\/style/gi, '<\\/style') + '</style></head>'
+  + '<body><div id="root"></div><script>' + scripts[0].code.replace(/<\/script/gi, '<\\/script') + '</script></body></html>');
+const browser = await chromium.launch();
+const url = pathToFileURL(demo).href;
+const errors = [], checks = [];
+const card = '[data-surface-card="project:fixture-project"]';
+const branch = '[data-surface-card="branch:fixture-project-0"]';
+async function open(viewport, mobile = false) {
+  const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, colorScheme: 'light',
+    recordVideo: mobile ? undefined : { dir: out, size: viewport } });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(7000);
+  page.on('pageerror', e => { errors.push(e.message); console.error(e.stack?.slice(0, 450)); });
+  page.on('request', r => { if (/^https?:/.test(r.url())) errors.push('Unexpected external request'); });
+  await page.goto(url);
+  return page;
+}
+async function shot(page, name) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(540);
+  const state = await page.evaluate(() => ({
+    route: location.hash, scheme: document.documentElement.dataset.theme,
+    text: (document.querySelector('.cds-main')?.innerText || '').trim().slice(0, 100),
+    width: innerWidth, overflow: document.documentElement.scrollWidth - innerWidth,
+    columns: document.querySelector('.cds-project-inventory-grid')
+      ? getComputedStyle(document.querySelector('.cds-project-inventory-grid')).gridTemplateColumns.split(' ').length : null,
+  }));
+  checks.push({ name, ...state });
+  console.log(name, JSON.stringify(state));
+  await page.screenshot({ path: join(out, name + '.png') });
+}
+const page = await open({ width: 1600, height: 960 });
+try {
+  await page.locator(card).waitFor();
+  await shot(page, 'projects');
+  await page.locator(card + ' .cds-project-card-link').click();
+  await page.locator(branch).waitFor();
+  await shot(page, 'branches');
+  await page.locator(branch).press('Enter');
+  await page.locator('.cds-branch-detail-drawer').waitFor();
+  await shot(page, 'detail');
+  await page.keyboard.press('Escape');
+  await page.locator('.cds-branch-detail-drawer').waitFor({ state: 'hidden' });
+  await page.goBack();
+  await page.locator(card).waitFor();
+  const rail = page.locator('.cds-rail');
+  for (const theme of ['light', 'dark']) {
+    const suffix = theme === 'dark' ? '-dark' : '';
+    if (suffix) {
+      await rail.locator('.cds-rail-theme-toggle').click();
+      await page.locator('html[data-theme=dark]').waitFor();
+      await page.waitForTimeout(750);
+      await shot(page, 'projects-dark');
+      await page.locator(card + ' .cds-project-card-link').click();
+      await page.locator(branch).waitFor();
+      await shot(page, 'branches-dark');
+      await page.locator(branch).press('Enter');
+      await page.locator('.cds-branch-detail-drawer').waitFor();
+      await shot(page, 'detail-dark');
+      await page.keyboard.press('Escape');
+      await page.locator('.cds-branch-detail-drawer').waitFor({ state: 'hidden' });
+    }
+    for (const route of ['release-center', 'task-schedule', 'reports', 'status', 'code-reviews', 'engineering-planning', 'design', 'cds-settings', 'project-list']) {
+      await rail.locator('a[href^="#/' + route + '"]').first().click();
+      await page.waitForFunction(r => location.hash.startsWith('#/' + r), route);
+      if (route !== 'project-list') await shot(page, route + suffix);
+    }
+  }
+  const mobile = await open({ width: 375, height: 812 }, true);
+  try {
+    await mobile.locator(card).waitFor();
+    await shot(mobile, 'mobile-projects');
+    await mobile.locator('[aria-label="打开导航菜单"]').tap();
+    await mobile.locator('.cds-mobile-drawer').waitFor();
+    await shot(mobile, 'mobile-menu');
+    await mobile.keyboard.press('Escape');
+    await mobile.locator('.cds-mobile-drawer').waitFor({ state: 'hidden' });
+    await mobile.locator(card + ' .cds-project-card-link').tap();
+    await mobile.locator(branch).waitFor();
+    await shot(mobile, 'mobile-branches');
+  } finally { await mobile.context().close(); }
+  assert.equal(checks[0].columns, 5);
+  assert(checks.every(s => s.overflow <= 1));
+  assert.deepEqual(errors, []);
+} catch (err) {
+  console.error(await page.locator('body').innerText().then(s => s.slice(0, 330)));
+  await page.screenshot({ path: join(out, 'diagnostic.png') });
+  throw err;
+} finally {
+  await writeFile(join(out, 'screens.json'), JSON.stringify({ checks, errors }, null, 2));
+  await page.context().close();
+  await browser.close();
+}
