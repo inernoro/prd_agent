@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
-import { deflateSync } from 'node:zlib';
+import { deflateRawSync, deflateSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import type { Server } from 'node:http';
@@ -20,8 +20,11 @@ import { FileProjectRevisionStore } from '../../src/services/project-revision-st
 import {
   applyJsonCanvasDocument,
   attachBoardDesignReferences,
+  buildBoardZipBytes,
   buildW3cDesignTokensJson,
+  parseBoardZipBytes,
   parsePortableDcHtml,
+  renderBoardReviewDocumentHtml,
   sourceBoardIdOfVersion,
   toJsonCanvasDocument,
   toPortableDcHtml,
@@ -1062,5 +1065,130 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(loserReplay.share.id).toBe(winnerResult.share.id);
     const resolvedPublic = await concurrentService.resolvePublicShare(loserReplay.token, [projectId]);
     expect(resolvedPublic.board.id).toBe(raceBoard.board.id);
+
+    // 7. Round-3 regressions: duplicate ZIP filenames preserve distinct HTML, >120KB deflate ZIP decompresses without deadlock, >3600px board snapshot scales without clipping, frame-scoped exports exclude unrelated frames/notes/edges, and expired shares free MAX_BOARD_SHARES quota
+    const dupZipBoard = await concurrentService.create(projectId, writerActor, {
+      title: '同名画框与单帧导出隔离校验',
+      frames: [
+        { code: '1a', title: '甲方案', file: 'index.html', html: '<style>:root{--alpha-color:#112233;}</style><main>ALPHA_UNIQUE_BODY</main>', x: 40, y: 200, width: 480, height: 640 },
+        { code: '1b', title: '乙方案', file: 'index.html', html: '<style>:root{--beta-color:#445566;}</style><main>BETA_UNIQUE_BODY</main>', x: 560, y: 200, width: 480, height: 640 },
+      ],
+      notes: [
+        { id: 'note-alpha', title: '甲说明', definition: '仅关联甲方案', linkedFrameId: '', x: 40, y: 20, width: 480, height: 140 },
+        { id: 'note-beta', title: '乙说明', definition: '仅关联乙方案', linkedFrameId: '', x: 560, y: 20, width: 480, height: 140 },
+      ],
+    });
+    const createdFrames = dupZipBoard.board.frames;
+    const withLinkedNotes = await concurrentService.update(projectId, writerActor, dupZipBoard.board.id, {
+      notes: [
+        { id: 'note-alpha', title: '甲说明', definition: '仅关联甲方案', linkedFrameId: createdFrames[0].id, x: 40, y: 20, width: 480, height: 140 },
+        { id: 'note-beta', title: '乙说明', definition: '仅关联乙方案', linkedFrameId: createdFrames[1].id, x: 560, y: 20, width: 480, height: 140 },
+      ],
+      edges: [{ id: 'edge-ab', fromNode: createdFrames[0].id, toNode: createdFrames[1].id, label: '跳转' }],
+    });
+    const dupZipBytes = buildBoardZipBytes(withLinkedNotes.board);
+    const reimportedDup = await parseBoardZipBytes(dupZipBytes);
+    expect(reimportedDup.frames).toHaveLength(2);
+    expect(reimportedDup.frames[0].html).toContain('ALPHA_UNIQUE_BODY');
+    expect(reimportedDup.frames[1].html).toContain('BETA_UNIQUE_BODY');
+
+    // Frame-scoped canvas, tokens, and zip exports strictly exclude other frames, notes, and cross-frame edges
+    const scopedCanvasExport = await concurrentService.exportBoard(projectId, writerActor, dupZipBoard.board.id, 'canvas', '1a');
+    expect(scopedCanvasExport.content).toContain('甲说明');
+    expect(scopedCanvasExport.content).not.toContain('乙说明');
+    expect(scopedCanvasExport.content).not.toContain('edge-ab');
+
+    const scopedTokensExport = await concurrentService.exportBoard(projectId, writerActor, dupZipBoard.board.id, 'tokens', '1a');
+    expect(scopedTokensExport.content).toContain('#112233');
+    expect(scopedTokensExport.content).not.toContain('#445566');
+
+    const scopedZipExport = await concurrentService.exportBoard(projectId, writerActor, dupZipBoard.board.id, 'zip', '1a');
+    const parsedScopedZip = await parseBoardZipBytes(new Uint8Array(scopedZipExport.bytes!));
+    expect(parsedScopedZip.frames).toHaveLength(1);
+    expect(parsedScopedZip.notes ?? []).toHaveLength(1);
+    expect(parsedScopedZip.notes?.[0].definition).toBe('仅关联甲方案');
+    expect(parsedScopedZip.edges ?? []).toHaveLength(0);
+
+    // >120KB Deflate-compressed ZIP entry parses without stream backpressure deadlock
+    const largeHtml = `<!doctype html><html><body>${'<section>LARGE_DEFLATE_BLOCK_0123456789</section>\n'.repeat(3200)}</body></html>`;
+    const rawLargeBytes = Buffer.from(largeHtml, 'utf8');
+    expect(rawLargeBytes.length).toBeGreaterThan(120 * 1024);
+    const compressedLarge = deflateRawSync(rawLargeBytes);
+    const entryName = Buffer.from('frames/large.html', 'utf8');
+    const crc = crc32(rawLargeBytes);
+    const localHeader = Buffer.alloc(30 + entryName.length);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0x0800, 6);
+    localHeader.writeUInt16LE(8, 8); // method 8 = Deflate
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(compressedLarge.length, 18);
+    localHeader.writeUInt32LE(rawLargeBytes.length, 22);
+    localHeader.writeUInt16LE(entryName.length, 26);
+    entryName.copy(localHeader, 30);
+    const centralHeader = Buffer.alloc(46 + entryName.length);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0x0800, 8);
+    centralHeader.writeUInt16LE(8, 10);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(compressedLarge.length, 20);
+    centralHeader.writeUInt32LE(rawLargeBytes.length, 24);
+    centralHeader.writeUInt16LE(entryName.length, 28);
+    centralHeader.writeUInt32LE(0, 42);
+    entryName.copy(centralHeader, 46);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(centralHeader.length, 12);
+    eocd.writeUInt32LE(localHeader.length + compressedLarge.length, 16);
+    const deflatedZip = Buffer.concat([localHeader, compressedLarge, centralHeader, eocd]);
+    const parsedLarge = await parseBoardZipBytes(new Uint8Array(deflatedZip));
+    expect(parsedLarge.frames).toHaveLength(1);
+    expect(parsedLarge.frames[0].html.length).toBe(largeHtml.length);
+
+    // Oversized >3600px 10-frame board snapshot scales down proportionally to fit 3600px without clipping frame 10
+    const wideBoard: DesignBoardEntry = {
+      ...withLinkedNotes.board,
+      frames: Array.from({ length: 10 }, (_, idx) => ({
+        id: `wf-${idx + 1}`,
+        code: `1${String.fromCharCode(97 + idx)}`,
+        title: `宽画板第${idx + 1}屏`,
+        file: `wf-${idx + 1}.html`,
+        x: 40 + idx * 510,
+        y: 80,
+        width: 480,
+        height: 640,
+        html: `<main>FRAME_${idx + 1}</main>`,
+      })),
+    };
+    const renderedWide = renderBoardReviewDocumentHtml(wideBoard, { background: 'dots' });
+    expect(renderedWide.width).toBe(3600);
+    expect(renderedWide.html).toContain('transform:scale(');
+    expect(renderedWide.html).toContain('FRAME_10');
+
+    // Expired shares do not permanently exhaust MAX_BOARD_SHARES (30)
+    let clockMs = Date.parse('2026-12-15T00:00:00.000Z');
+    const expiryService = new DesignBoardService(new InMemoryBoardRevisionStore(), {
+      now: () => new Date(clockMs),
+    });
+    const expiryBoard = await expiryService.create(projectId, writerActor, {
+      title: '过期分享配额释放校验',
+      frames: [{ code: '1a', title: '主画面', html: '<main>配额校验</main>' }],
+    });
+    for (let i = 0; i < 30; i++) {
+      await expiryService.createShare(projectId, writerActor, expiryBoard.board.id, { expiresInHours: 1 });
+    }
+    await expect(
+      expiryService.createShare(projectId, writerActor, expiryBoard.board.id, { expiresInHours: 1 }),
+    ).rejects.toMatchObject({ status: 422, code: 'board_too_many_shares' });
+    // Advance clock past 1 hour so the 30 shares expire -> creating a new share now succeeds
+    clockMs += 2 * 3600 * 1000;
+    const afterExpiry = await expiryService.createShare(projectId, writerActor, expiryBoard.board.id, {
+      expiresInHours: 24,
+    });
+    expect(afterExpiry.token).toMatch(/^[a-f0-9]{32}$/);
   }, 30_000);
 });

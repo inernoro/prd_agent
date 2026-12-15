@@ -3260,7 +3260,7 @@ export function DesignBoardCreateDialog({
   actorLabel?: string;
   actorId?: string;
   onClose: () => void;
-  onCreated: (board: DesignBoardEntry) => void;
+  onCreated: (board: DesignBoardEntry) => void | Promise<void>;
 }) {
   const [title, setTitle] = useState('MAP 知识库 · 沉浸阅读与目录树双方案画板');
   const firstScope = systems[0]?.modules[0]
@@ -3270,10 +3270,13 @@ export function DesignBoardCreateDialog({
   const [uploadedFrames, setUploadedFrames] = useState<DesignBoardFrame[] | null>(null);
   const [uploadedNotes, setUploadedNotes] = useState<DesignBoardNote[] | undefined>(undefined);
   const [uploadedEdges, setUploadedEdges] = useState<DesignBoardEdge[] | undefined>(undefined);
+  const [submitting, setSubmitting] = useState(false);
+  const [createError, setCreateError] = useState('');
 
   const handleCreateFiles = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
     if (!files || !files.length) return;
+    setCreateError('');
     const collected: DesignBoardFrame[] = [];
     const collectedNotes: DesignBoardNote[] = [];
     const collectedEdges: DesignBoardEdge[] = [];
@@ -3307,7 +3310,7 @@ export function DesignBoardCreateDialog({
     }
   };
 
-  const commitCreate = () => {
+  const commitCreate = async () => {
     const [systemId, moduleId] = scopePair.split('::');
     const scope: DesignModuleRef | undefined =
       systemId && moduleId ? { systemId, moduleId } : undefined;
@@ -3362,7 +3365,15 @@ export function DesignBoardCreateDialog({
       ...(uploadedEdges?.length ? { edges: uploadedEdges } : {}),
       frames,
     };
-    onCreated(created);
+    setSubmitting(true);
+    setCreateError('');
+    try {
+      await onCreated(created);
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : '新建自由画板失败，请检查输入内容后重试');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -3415,20 +3426,30 @@ export function DesignBoardCreateDialog({
               className="sr-only"
               accept=".html,.htm,.dc.html,.zip,text/html,application/zip"
               multiple
-              onChange={event => void handleCreateFiles(event)}
+              onChange={event => {
+                void handleCreateFiles(event).catch(err => {
+                  setCreateError(err instanceof Error ? err.message : '解析导入文件失败，请检查文件格式');
+                });
+              }}
             />
           </label>
+          {createError && (
+            <div className="dw-message ep-error" role="alert" data-testid="new-board-error">
+              {createError}
+            </div>
+          )}
           <footer className="dw-row justify-end gap-2 pt-2">
-            <button type="button" className="ep-button" onClick={onClose}>
+            <button type="button" className="ep-button" disabled={submitting} onClick={onClose}>
               取消
             </button>
             <button
               type="button"
               data-testid="submit-new-board-btn"
               className="ep-button ep-button--primary"
-              onClick={commitCreate}
+              disabled={submitting}
+              onClick={() => void commitCreate()}
             >
-              创建并进入画板
+              {submitting ? '正在创建...' : '创建并进入画板'}
             </button>
           </footer>
         </div>

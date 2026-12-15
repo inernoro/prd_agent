@@ -419,12 +419,33 @@ export function applyJsonCanvasDocument(
 }
 
 export function buildW3cDesignTokensJson(board: DesignBoardEntry): Record<string, unknown> {
+  const frameColors: Record<string, Record<string, { $type: 'color'; $value: string }>> = {};
+  const frameViewports: Record<string, Record<string, { $type: 'dimension'; $value: string }>> = {};
+  for (const frame of board.frames) {
+    const baseKey = frame.code.replace(/[^a-zA-Z0-9_-]/g, '') || frame.id;
+    const frameKey = Object.hasOwn(frameViewports, baseKey) ? `${baseKey}-${frame.id}` : baseKey;
+    frameViewports[frameKey] = {
+      width: { $type: 'dimension', $value: `${Math.round(frame.width)}px` },
+      height: { $type: 'dimension', $value: `${Math.round(frame.height)}px` },
+    };
+    const html = frame.html ?? '';
+    const extracted: Record<string, { $type: 'color'; $value: string }> = {};
+    const varRegex = /--([a-zA-Z0-9_-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\b/g;
+    let match: RegExpExecArray | null;
+    while ((match = varRegex.exec(html)) !== null) {
+      extracted[match[1]] = { $type: 'color', $value: match[2].toLowerCase() };
+    }
+    if (Object.keys(extracted).length > 0) {
+      frameColors[frameKey] = extracted;
+    }
+  }
   return {
     $schema: 'https://tr.designtokens.org/format/',
     meta: {
       boardId: board.id,
       title: board.title,
       exportedAt: board.updatedAt,
+      frameCodes: board.frames.map(f => f.code),
     },
     color: {
       canvas: {
@@ -433,10 +454,12 @@ export function buildW3cDesignTokensJson(board: DesignBoardEntry): Record<string
         boardAccent: { $type: 'color', $value: '#7c3aed' },
         designAccent: { $type: 'color', $value: '#2563eb' },
       },
+      ...(Object.keys(frameColors).length > 0 ? { frames: frameColors } : {}),
     },
     dimension: {
       gridStep: { $type: 'dimension', $value: '24px' },
       frameRadius: { $type: 'dimension', $value: '16px' },
+      ...(Object.keys(frameViewports).length > 0 ? { frames: frameViewports } : {}),
     },
   };
 }
@@ -1530,33 +1553,38 @@ function readU32LE(buf: Uint8Array, offset: number): number {
 export function buildBoardZipBytes(board: DesignBoardEntry): Uint8Array {
   const enc = new TextEncoder();
   const usedFiles = new Set<string>();
+  const normalizedFrames = board.frames.map((frame, idx) => {
+    const clean = frame.file.replace(/^.*[/\\]/, '').replace(/[^a-zA-Z0-9._-]/g, '-') || `frame-${idx + 1}.html`;
+    let uniqueFile = clean;
+    if (usedFiles.has(`frames/${uniqueFile}`)) {
+      let suffix = idx + 1;
+      while (usedFiles.has(`frames/${suffix}-${clean}`)) {
+        suffix += 1;
+      }
+      uniqueFile = `${suffix}-${clean}`;
+    }
+    usedFiles.add(`frames/${uniqueFile}`);
+    return uniqueFile === frame.file ? frame : { ...frame, file: uniqueFile };
+  });
+  const normalizedBoard: DesignBoardEntry = { ...board, frames: normalizedFrames };
   const files: Array<{ name: string; bytes: Uint8Array }> = [
     {
       name: 'board.canvas',
-      bytes: enc.encode(JSON.stringify(toJsonCanvasDocument(board), null, 2) + '\n'),
+      bytes: enc.encode(JSON.stringify(toJsonCanvasDocument(normalizedBoard), null, 2) + '\n'),
     },
     {
       name: 'tokens.json',
-      bytes: enc.encode(JSON.stringify(buildW3cDesignTokensJson(board), null, 2) + '\n'),
+      bytes: enc.encode(JSON.stringify(buildW3cDesignTokensJson(normalizedBoard), null, 2) + '\n'),
     },
     {
       name: 'README.md',
-      bytes: enc.encode(buildBoardReadmeMarkdown(board)),
+      bytes: enc.encode(buildBoardReadmeMarkdown(normalizedBoard)),
     },
-  ];
-
-  board.frames.forEach((frame, idx) => {
-    const clean = frame.file.replace(/^.*[/\\]/, '').replace(/[^a-zA-Z0-9._-]/g, '-') || `frame-${idx + 1}.html`;
-    let rel = `frames/${clean}`;
-    if (usedFiles.has(rel)) {
-      rel = `frames/${idx + 1}-${clean}`;
-    }
-    usedFiles.add(rel);
-    files.push({
-      name: rel,
+    ...normalizedFrames.map(frame => ({
+      name: `frames/${frame.file}`,
       bytes: enc.encode(resolveBoardFrameSrcDoc(frame)),
-    });
-  });
+    })),
+  ];
 
   const localChunks: Uint8Array[] = [];
   const centralChunks: Uint8Array[] = [];
@@ -1635,11 +1663,14 @@ export function buildBoardZipBytes(board: DesignBoardEntry): Uint8Array {
 async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
   if (typeof DecompressionStream !== 'undefined') {
     const ds = new DecompressionStream('deflate-raw');
+    const readPromise = new Response(ds.readable).arrayBuffer();
     const writer = ds.writable.getWriter();
-    await writer.write(compressed as unknown as BufferSource);
-    await writer.close();
-    const res = new Response(ds.readable);
-    return new Uint8Array(await res.arrayBuffer());
+    const writePromise = (async () => {
+      await writer.write(compressed as unknown as BufferSource);
+      await writer.close();
+    })();
+    const [buffer] = await Promise.all([readPromise, writePromise]);
+    return new Uint8Array(buffer);
   }
   throw new Error('当前运行环境不支持 deflate-raw 解压');
 }
@@ -1887,8 +1918,11 @@ export function renderBoardReviewDocumentHtml(
   }
   const pad = 44;
   const headerH = 56;
-  const width = Math.min(3600, Math.max(520, Math.round(maxX - minX + pad * 2)));
-  const height = Math.min(2600, Math.max(480, Math.round(maxY - minY + pad * 2 + headerH)));
+  const naturalWidth = Math.max(520, Math.round(maxX - minX + pad * 2));
+  const naturalHeight = Math.max(480, Math.round(maxY - minY + pad * 2 + headerH));
+  const fitScale = Math.min(1, 3600 / naturalWidth, 2600 / naturalHeight);
+  const width = Math.max(320, Math.round(naturalWidth * fitScale));
+  const height = Math.max(240, Math.round(naturalHeight * fitScale));
   const offsetX = pad - minX;
   const offsetY = pad + headerH - minY;
   const bgCss =
@@ -1920,13 +1954,20 @@ export function renderBoardReviewDocumentHtml(
     })
     .join('\n');
 
+  const scaleCss =
+    fitScale < 1
+      ? `transform:scale(${Number(fitScale.toFixed(6))});transform-origin:0 0;`
+      : '';
+
   return {
     width,
     height,
     html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><style>*{box-sizing:border-box}html,body{margin:0;width:${width}px;height:${height}px;overflow:hidden;${bgCss}font-family:Inter,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#0f172a}</style></head><body>
-      <div style="position:absolute;top:16px;left:24px;padding:6px 14px;border-radius:99px;background:rgba(255,255,255,0.94);border:1px solid rgba(15,23,42,0.12);font-size:13px;font-weight:700;">${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</div>
-      ${notesDom}
-      ${framesDom}
+      <div style="position:relative;width:${naturalWidth}px;height:${naturalHeight}px;${scaleCss}">
+        <div style="position:absolute;top:16px;left:24px;padding:6px 14px;border-radius:99px;background:rgba(255,255,255,0.94);border:1px solid rgba(15,23,42,0.12);font-size:13px;font-weight:700;">${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</div>
+        ${notesDom}
+        ${framesDom}
+      </div>
     </body></html>`,
   };
 }

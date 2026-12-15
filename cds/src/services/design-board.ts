@@ -1405,7 +1405,10 @@ export class DesignBoardService {
         const existing = state.boards.get(boardId);
         if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
         const current = structuredClone(existing!);
-        const activeShares = (current.shares ?? []).filter(s => !s.revokedAt);
+        const nowMs = new Date(now).getTime();
+        const activeShares = (current.shares ?? []).filter(
+          s => !s.revokedAt && new Date(s.expiresAt).getTime() > nowMs,
+        );
         if (activeShares.length >= MAX_BOARD_SHARES) {
           rejectPlanning(422, 'board_too_many_shares', `单张画板最多保留 ${MAX_BOARD_SHARES} 条有效分享链接`);
         }
@@ -1599,24 +1602,43 @@ export class DesignBoardService {
       }
     }
 
+    const suffix = targetFrame ? `-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}` : '';
+    const scopedNotes = targetFrame
+      ? (board.notes ?? []).filter(n => n.linkedFrameId === targetFrame!.id)
+      : board.notes;
+    const scopedNodeIds = targetFrame
+      ? new Set<string>([targetFrame.id, ...(scopedNotes ?? []).map(n => n.id)])
+      : undefined;
+    const scopedEdges =
+      targetFrame && scopedNodeIds
+        ? (board.edges ?? []).filter(e => scopedNodeIds.has(e.fromNode) && scopedNodeIds.has(e.toNode))
+        : board.edges;
+    const scopedBoard: DesignBoardEntry = targetFrame
+      ? {
+          ...board,
+          frames: [targetFrame],
+          notes: scopedNotes?.length ? scopedNotes : undefined,
+          edges: scopedEdges?.length ? scopedEdges : undefined,
+          winnerFrameId: board.winnerFrameId === targetFrame.id ? targetFrame.id : undefined,
+        }
+      : board;
+
     if (format === 'canvas') {
       return {
-        filename: `${board.id}.canvas`,
+        filename: `${board.id}${suffix}.canvas`,
         mime: 'application/json; charset=utf-8',
-        content: JSON.stringify(toJsonCanvasDocument(board), null, 2) + '\n',
+        content: JSON.stringify(toJsonCanvasDocument(scopedBoard), null, 2) + '\n',
       };
     }
     if (format === 'tokens') {
       return {
-        filename: `${board.id}.tokens.json`,
+        filename: `${board.id}${suffix}.tokens.json`,
         mime: 'application/json; charset=utf-8',
-        content: JSON.stringify(buildW3cDesignTokensJson(board), null, 2) + '\n',
+        content: JSON.stringify(buildW3cDesignTokensJson(scopedBoard), null, 2) + '\n',
       };
     }
     if (format === 'zip') {
-      const scopedBoard = targetFrame ? { ...board, frames: [targetFrame] } : board;
       const zipBytes = Buffer.from(buildBoardZipBytes(scopedBoard));
-      const suffix = targetFrame ? `-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}` : '';
       return {
         filename: `${board.id}${suffix}.zip`,
         mime: 'application/zip',
@@ -1626,7 +1648,6 @@ export class DesignBoardService {
     }
     if (format === 'png') {
       const bg = options?.background === 'solid' ? 'solid' : 'dots';
-      const scopedBoard = targetFrame ? { ...board, frames: [targetFrame] } : board;
       const renderer = this.deps.renderSnapshot ?? renderWithOfflineChromium;
       const pngBytes = await renderer(scopedBoard, { format: 'png', background: bg, frameSelector: selector });
       if (!pngBytes) {
@@ -1636,7 +1657,6 @@ export class DesignBoardService {
           '当前环境离线浏览器渲染器暂不可用，无法导出真实画面 PNG 快照；请改用便携 .dc.html 或标准 .zip 导出完整源码包',
         );
       }
-      const suffix = targetFrame ? `-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}` : '';
       return {
         filename: `${board.id}${suffix}-2x.png`,
         mime: 'image/png',
@@ -1645,7 +1665,6 @@ export class DesignBoardService {
       };
     }
     if (format === 'pdf') {
-      const scopedBoard = targetFrame ? { ...board, frames: [targetFrame] } : board;
       const renderer = this.deps.renderSnapshot ?? renderWithOfflineChromium;
       const pdfBytes = await renderer(scopedBoard, { format: 'pdf', background: 'solid', frameSelector: selector });
       if (!pdfBytes) {
@@ -1655,7 +1674,6 @@ export class DesignBoardService {
           '当前环境离线浏览器渲染器暂不可用，无法导出真实画面 PDF 评审讲义；请改用便携 .dc.html 或标准 .zip 导出完整源码包',
         );
       }
-      const suffix = targetFrame ? `-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}` : '';
       return {
         filename: `${board.id}${suffix}-review.pdf`,
         mime: 'application/pdf',
