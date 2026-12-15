@@ -6,7 +6,21 @@ const projectStatusUrl = '/_cds/api/hosted-sso/panel/status';
 const authoritySessionUrl = 'https://cds.example.test/api/hosted-sso/panel/session';
 const loginEntry = 'https://map.example.test/api/v1/auth/cds/start';
 
-function client(fetch: typeof globalThis.fetch, path?: string) {
+it('only a verified incremental manifest may stand in for a missing uniform commit', () => {
+  const script = buildWidgetScript('owned', 'main');
+  const code = script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery('));
+  const delivery = vm.runInNewContext('(' + code.trim() + ')');
+  const commitSha = 'a'.repeat(40);
+  const run = { commitSha, status: 'running', servingVersionVerified: true };
+  const facts = { githubCommitSha: commitSha, previewDeployment: run };
+  expect(delivery(facts, null, 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
+  expect(delivery(facts, 'b'.repeat(40), 'running').phase).toBe('confirming');
+  expect(delivery(facts, null, 'error').phase).toBe('deploy_failed');
+  expect(delivery({ ...facts, previewDeployment: { ...run, servingVersionVerified: false } }, null, 'running').phase).toBe('confirming');
+  expect(delivery({ ...facts, githubCommitSha: 'b'.repeat(40) }, null, 'running').phase).toBe('pushed');
+});
+
+function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEntry) {
   vi.useFakeTimers();
   const script = buildWidgetScript('owned', 'main');
   const start = script.indexOf('async function readSiteSignInStatus(');
@@ -17,7 +31,7 @@ function client(fetch: typeof globalThis.fetch, path?: string) {
   let entry = loginEntry;
   const state = {
     API: '/_cds/api', authEntry: () => entry, root: { isConnected: true },
-    location: new URL(loginEntry), CustomEvent,
+    location: new URL(pageUrl), CustomEvent,
     document: { querySelector: () => ({ href: entry, hasAttribute: () => path !== undefined, getAttribute: () => path }),
       dispatchEvent: vi.fn() },
     siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInRefresh: false, siteSignInEnabled: false,
@@ -32,6 +46,18 @@ function client(fetch: typeof globalThis.fetch, path?: string) {
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+});
+
+it.each(['unbound', 'denied'])('a legacy app does not offer the same rejected login again (%s)', async result => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockResolvedValueOnce(Response.json({ ready: true }));
+  const { state } = client(fetch, undefined, 'https://map.example.test/login?cdsSso=' + result);
+  state.location.search = '';
+  await state.checkSiteSignIn();
+  expect(state.siteSignInEnabled).toBe(false);
+  expect(state.siteAccountAction).toBe('');
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 it.each(['linked', 'unbound', 'denied', 'invalid'])('checks the current preview before enabling login (%s)', async result => {

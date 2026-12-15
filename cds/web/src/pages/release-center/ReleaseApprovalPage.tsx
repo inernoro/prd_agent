@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, Check, ClipboardList, Copy, RotateCw } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace, useCanManageConsole } from '@/components/layout/AppShell';
@@ -100,7 +101,8 @@ function ApprovalInbox({ scope, refresh, onRefresh, opening }: {
         </div>
         {visible.length ? <ul aria-label="审批申请" className="divide-y divide-[hsl(var(--hairline))]">
           {visible.map(record => <li key={record.id}>
-            <Link data-surface-card to={releaseApprovalPath(record.id, scope)} data-approval-row={record.id} className={`${APPROVAL_ROW_CLASS} group hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring`}>
+            <SurfaceCard asChild surfaceId={`approval:${record.id}`}>
+            <Link to={releaseApprovalPath(record.id, scope)} data-approval-row={record.id} className={`${APPROVAL_ROW_CLASS} group hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring`}>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{releaseApprovalTitle(record)}</span>
@@ -120,6 +122,7 @@ function ApprovalInbox({ scope, refresh, onRefresh, opening }: {
                 <span className="sr-only sm:not-sr-only">查看申请</span><ArrowUpRight className="size-4" />
               </span>
             </Link>
+            </SurfaceCard>
           </li>)}
         </ul> : <p className="px-5 py-7 text-sm text-muted-foreground">{filter === 'review' ? '没有需要你审批的申请。' : filter === 'mine' ? '你还没有在此环境发起申请。' : '这个环境还没有审批申请。'}</p>}
       </section> : null}

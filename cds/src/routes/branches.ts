@@ -125,7 +125,7 @@ import { recordMainThreadSection, timeMainThreadSection } from '../services/main
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
-import { branchVersionFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
+import { branchVersionFacts, confirmedRunningRevisionSha, matchesServingDeployment } from '../services/running-version.js';
 import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
 import { canHumanAccessProject, isScopedHuman, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
@@ -4959,6 +4959,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
    */
   function branchForView<T extends BranchEntry>(branch: T): T {
     const run = branch.lastDeploymentRunId ? deploymentRunService?.get(branch.lastDeploymentRunId) : undefined;
+    const version = branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined;
     const failure = run?.failure;
     const target = branch.pinnedCommit || branch.githubCommitSha || branch.ciTargetSha;
     const lastDeploymentCiFailure = run?.status === 'failed' && run.branchId === branch.id
@@ -4976,12 +4977,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       previewDeployment = {
         id: run.id, commitSha: run.commitSha, status: run.status,
+        servingVersionVerified: matchesServingDeployment(branch, run, version),
         phases: Array.from(phases, ([status, at]) => ({ status, at })),
         failure: failure ? { code: failure.code, owner: failure.owner, retryable: failure.retryable, suggestedAction: failure.suggestedAction } : null,
       };
     }
     return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure, previewDeployment,
-      ...branchVersionFacts(branch, branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined) });
+      ...branchVersionFacts(branch, version) });
   }
 
   function isSqlInitInfra(service: InfraService): boolean {

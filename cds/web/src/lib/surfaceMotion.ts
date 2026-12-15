@@ -34,13 +34,14 @@ export function reducedSurfaceMotion(): boolean {
   let stored = false; try { stored = localStorage.getItem('cds.reduce-motion') === 'true'; } catch { /* storage is optional */ }
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches || stored;
 }
-export function runSurfaceMotion(change: () => void | Promise<void>, source: Element | SurfaceRect | null, reverse = false, detail = false): void {
+/** On return the list may not exist until after the navigation has committed. */
+export function runSurfaceMotion(change: () => void | Promise<void>, source: Element | (() => Element | null) | null, reverse = false, detail = false): void {
   const ownGeneration = ++generation;
   const doc = document as MotionDocument, root = document.documentElement;
   active?.skipTransition();
   if (!source || !doc.startViewTransition || root.classList.contains('cds-theme-motion') || reducedSurfaceMotion()) { void change(); return; }
-  const card = source instanceof Element ? elementRect(source) : source;
-  if (!card || !card.w || !card.h) { void change(); return; }
+  const initial = typeof source === 'function' ? null : elementRect(source);
+  if (initial && (!initial.w || !initial.h)) { void change(); return; }
   const target = () => document.querySelector(detail ? '.cds-branch-detail-drawer' : '.cds-main')?.getBoundingClientRect();
   const oldArea = reverse ? target() : null;
   root.classList.add('cds-surface-motion');
@@ -61,13 +62,20 @@ export function runSurfaceMotion(change: () => void | Promise<void>, source: Ele
   void transition.ready.then(() => {
     if (active !== transition || ownGeneration !== generation) return;
     const area = oldArea ?? target();
-    if (!area) return;
+    const returned = typeof source === 'function' ? source() : null;
+    const card = returned ? elementRect(returned) : initial;
+    // Cards to the left of a side drawer are still valid origins.
+    const viewport = detail ? document.querySelector('.cds-main')?.getBoundingClientRect() : area;
+    if (!area || !card || !viewport || card.x >= viewport.right || card.y >= viewport.bottom || card.x + card.w <= viewport.left || card.y + card.h <= viewport.top) {
+      transition.skipTransition();
+      return;
+    }
     const start = cardWindow(card, { x: area.left, y: area.top, w: area.width, h: area.height });
     if (!start) return;
     // Keep the list and navigation still behind the single moving window.
     const frames = [
-      { ...start, opacity: .35, zIndex: 2 },
-      { opacity: 1, offset: reverse ? .7 : .3, zIndex: 2 },
+      { ...start, opacity: 0, zIndex: 2 },
+      { opacity: 1, offset: reverse ? .72 : .28, zIndex: 2 },
       { transform: 'none', clipPath: 'inset(0px 0px round 0px)', opacity: 1, zIndex: 2 },
     ];
     root.animate(reverse ? frames.reverse() : frames, {

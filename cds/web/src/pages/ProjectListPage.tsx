@@ -1,5 +1,6 @@
 import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -78,6 +79,7 @@ import { RepoSharingInline, RepoSharingConfirmBody, type RepoSharing } from '@/c
 
 export interface ProjectSummary {
   id: string;
+  iconData?: string;
   slug: string;
   name: string;
   aliasName?: string;
@@ -1983,9 +1985,11 @@ export function ProjectCard({
   const stateTone = paused ? 'text-muted-foreground' : project.cloneStatus === 'error' ? 'text-bad'
     : !isReady ? 'text-warn' : totalOnline > 0 ? 'text-ok' : 'text-muted-foreground';
   const monogram = (project.slug || project.name || project.id).slice(0, 2).toLocaleUpperCase();
+  const [failedIcon, setFailedIcon] = useState<string>();
 
   return (
-    <article className="cds-project-card cds-cv-auto" data-project-id={project.id} data-paused={paused || undefined} data-pinned={pinned || undefined}>
+    <SurfaceCard surfaceId={`project:${project.id}`} detailHref={projectHref(project)}
+      className="cds-project-card cds-cv-auto" data-project-id={project.id} data-paused={paused || undefined} data-pinned={pinned || undefined}>
       <a data-surface-route href={projectHref(project)}
         onClick={event => {
           if (project.kind !== 'shared-service' && event.button === 0 && !event.metaKey && !event.ctrlKey
@@ -1993,7 +1997,11 @@ export function ProjectCard({
         }}
         aria-label={project.kind === 'shared-service' ? `管理 ${title} 共享服务` : `查看 ${title} 的分支`} className="cds-project-card-link">
         <header className="cds-project-card-heading">
-          <span className="cds-project-monogram" aria-hidden>{monogram}</span>
+          <span className="cds-project-monogram" aria-hidden>
+            {project.iconData && project.iconData !== failedIcon && /^data:image\/(?:svg\+xml|png);base64,/.test(project.iconData)
+              ? <img className="size-7 rounded-md object-contain" alt="" decoding="async" src={project.iconData} onError={() => setFailedIcon(project.iconData)} />
+              : monogram}
+          </span>
           <h2 title={project.description ? `${title} · ${project.description}` : title}>{title}</h2>
           {pinned ? <Pin className="cds-project-pin" aria-label="已置顶" /> : null}
           <span className={`cds-project-state ${stateTone}`}><i aria-hidden />{stateLabel}</span>
@@ -2050,7 +2058,7 @@ export function ProjectCard({
           </DropdownMenu>
         </div>
       ) : null}
-    </article>
+    </SurfaceCard>
   );
 }
 

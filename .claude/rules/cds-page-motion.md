@@ -27,7 +27,8 @@ paths:
 | 页面链接 | [`MotionLink`](../../cds/web/src/components/layout/RouteMotion.tsx) | 新增控制台页面链接优先使用；保留原链接属性与事件处理 |
 | 程序式导航 | [`useSurfaceNavigate`](../../cds/web/src/components/layout/RouteMotion.tsx) | 新增点击跳转、快捷操作等优先使用共享 hook |
 | 页面壳与返回恢复 | 同文件的 `RouteMotion`、`RouteMotionCommit` | 沿用页面壳的挂载，不在每个页面重复挂载；实际页面提交后完成过渡与位置恢复 |
-| 来源与镜头 | [`surfaceMotion.ts`](../../cds/web/src/lib/surfaceMotion.ts) | 复用 `runSurfaceMotion` 和 `cardWindow`。除项目及分支卡片外，在详情来源卡片外层标记 `data-surface-card` |
+| 卡片与抽屉 | [`SurfaceCard`](../../cds/web/src/components/layout/SurfaceCard.tsx) | 卡片使用稳定且唯一的 `surfaceId`，如 `project:${project.id}`。整卡链接使用 `asChild`，多入口卡片用 `detailHref` 指定详情入口。抽屉使用 `useCardDrawer` |
+| 历史与镜头 | [`SurfaceRouter`](../../cds/web/src/components/layout/RouteMotion.tsx) 与 [`surfaceMotion.ts`](../../cds/web/src/lib/surfaceMotion.ts) | 由路由层配对历史记录。退出时恢复滚动后重新定位同一卡片，前进时从当前边界展开。找不到卡片时直接切换 |
 | 公共过渡样式 | [`index.css`](../../cds/web/src/index.css) | 复用 `cds-content`、`cds-detail` 快照层及既有主题隔离规则 |
 | 监控内部层级 | [`MonitorWorkspace.tsx`](../../cds/web/src/pages/status/MonitorWorkspace.tsx) | 保留全局、分类、服务的来源关系，不再外包一层重复的路由动效 |
 

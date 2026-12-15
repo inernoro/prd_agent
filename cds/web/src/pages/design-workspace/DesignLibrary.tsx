@@ -1,5 +1,6 @@
 import { Folder, Grid2X2, Layers, List, Maximize, MessageSquare, Search, X } from 'lucide-react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, DesignFrameworkHub, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFramework';
@@ -66,7 +67,7 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task }: Ca
   const unread = newDesignLabel(entry, viewer);
   const held = controlShort(entry.control);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
-  return <article data-surface-card className="dw-design-card" data-state={status}>
+  return <SurfaceCard surfaceId={`design:${entry.id}`} className="dw-design-card" data-state={status}>
     <div className="dw-thumb">
       <DesignCover projectId={workspace.projectId} version={version} theme={theme} pending={workspace.coverPending} />
       {action && 'open' in action
@@ -96,7 +97,7 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task }: Ca
           : <span className="dw-fw-badge" data-missing>未绑定框架</span>}</span>
       </div>
     </footer>
-  </article>;
+  </SurfaceCard>;
 }
 
 export function DesignLibrary({ workspace, query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command }: {
@@ -294,7 +295,8 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
             <h2>等你处理 <small>{pendingTotal}</small></h2>
             {pendingTotal ? <div className={layout}>
               {pending.map(renderCard)}
-              {pendingBriefs.map(brief => <Link data-surface-card className="dw-design-card dw-brief-card" key={brief.designKey}
+              {pendingBriefs.map(brief => <SurfaceCard asChild key={brief.designKey} surfaceId={`brief:${brief.designKey}`}>
+                <Link className="dw-design-card dw-brief-card"
                 to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}>
                 <span className="dw-thumb">
                   {isNewDesignRequirement(brief, viewer) && <small className="dw-card-new">新需求</small>}
@@ -305,7 +307,8 @@ export function DesignLibrary({ workspace, query, onChange, mode, viewer, framew
                   <div className="dw-card-meta"><span className="dw-status">待出稿</span><time dateTime={brief.sharedAt}>{designDate(brief.sharedAt)}</time></div>
                   <div className="dw-card-provenance"><small>{brief.assignee?.label ?? '等设计方认领'}</small></div>
                 </footer>
-              </Link>)}
+                </Link>
+              </SurfaceCard>)}
             </div> : <p className="dw-muted">没有等你处理的事项。</p>}
           </section>}
           {home && recent.length > 0 && <section aria-label="最近更新"><h2>最近更新</h2>{cardGrid(recent)}</section>}

@@ -827,6 +827,10 @@ ${v13PanelSource}
     return null;
   }
 
+  // Older apps strip the callback error with replaceState right after mount.
+  // A rejected callback may suppress a retry, but can never grant access.
+  var rejectedLoginReturn=typeof location!=='undefined'&&location.pathname==='/login'&&
+    ['unbound','denied'].includes(new URL(location.href).searchParams.get('cdsSso'));
   function bindingCheckPath(entry){
     if(entry==='bind'||typeof document==='undefined')return '';
     var link=document.querySelector('a[data-cds-login-entry][href]');
@@ -853,6 +857,7 @@ ${v13PanelSource}
   async function checkSiteSignIn(force){
     if(!root.isConnected)return;
     var entry=authEntry();
+    if((!entry&&location.pathname!=='/login')||entry==='bind')rejectedLoginReturn=false;
     var changed=entry!==siteLoginEntry;
     if(!changed){
       if(!force||!entry)return;
@@ -887,10 +892,10 @@ ${v13PanelSource}
     siteSignInPending=false;
     if(authEntry()!==entry)return checkSiteSignIn();
     if(siteSignInRefresh)return checkSiteSignIn(true);
-    var enabled=Boolean(session&&session.ready===true&&(!verify||binding==='linked'));
+    var enabled=Boolean(session&&session.ready===true&&(verify?binding==='linked':!rejectedLoginReturn));
     if(verify)document.dispatchEvent(new CustomEvent('cds:binding-status',{detail:binding}));
     // A recovery action never enables login or account binding.
-    var action=binding==='unbound'||binding==='denied'?'':binding==='retry'?'retry':
+    var action=binding==='unbound'||binding==='denied'||(!verify&&rejectedLoginReturn&&session?.ready)?'':binding==='retry'?'retry':
       !authority||enabled?'':!session?'retry':session.switchAccount===true?'switch':'login';
     siteAccountLogin=authority?authority.origin+'/login?choose_account=1':'';
     if(enabled===siteSignInEnabled&&action===siteAccountAction)return;
@@ -1406,6 +1411,11 @@ ${v13PanelSource}
     if(deployment==='preparing'||deployment==='building'||deployment==='starting'||deployment==='verifying'
       ||(dispatch&&['building','starting','restarting'].includes(runtimeStatus)))return stage('deploying','正在部署','正在部署','active');
     if(runtimeStatus==='running'&&runningSha===target)return stage('deployed','部署完成','部署完成','done');
+    if(deployment==='running'&&runtimeStatus==='running'&&!runningSha&&facts.previewDeployment.servingVersionVerified===true){
+      var verified=stage('deployed','部署完成','部署完成','done','服务镜像与本次部署清单一致，未改动的服务沿用已有镜像。');
+      verified.servingVersion=target;
+      return verified;
+    }
     if(deployment==='running'&&runtimeStatus==='error')return stage('deploy_failed','预览运行异常','运行异常','failed','可展开服务日志查看原因。');
     if(deployment==='running')return stage('confirming','部署完成，运行版本待确认','版本待确认','active');
     if(ci==='ready')return stage('await_deploy','CI 构建完成，等待部署','等待部署','active');
@@ -1735,7 +1745,7 @@ ${v13PanelSource}
       v13LastPush=facts.githubCommitSha;
     }
     var stale=branchConnectionState!=='connected'&&branchConnectionState!=='connecting';
-    var visible=stale&&v13VisibleDelivery?v13VisibleDelivery:showV13Delivery({phase:delivery.phase,target:delivery.target,running:runningSha,
+    var visible=stale&&v13VisibleDelivery?v13VisibleDelivery:showV13Delivery({phase:delivery.phase,target:delivery.target,running:runningSha||delivery.servingVersion,
       label:delivery.label,ciLink:delivery.ciLink,message:delivery.message||(facts.githubCommitSha===delivery.target?facts.subject:'')||'',
       runId:facts.previewDeployment?.commitSha===delivery.target?facts.previewDeployment.id:'',
       fast:facts.ciTargetSha===delivery.target&&Boolean(facts.ciImageStatus),
@@ -1779,6 +1789,10 @@ ${v13PanelSource}
         buildStep.className='done';buildStep.textContent='构建';
         deployStep.className='now';deployStep.textContent=phase==='cds_interrupted'?'部署中断':phase==='deploy_cancelled'?'部署取消':'部署失败';
       }
+    }else if(phase==='confirming'){
+      v13Root.querySelector('.cds-head').textContent=visible.label;
+      v13Root.querySelector('.cds-status').textContent='版本待确认';
+      v13Root.querySelector('.cds-sub').textContent='部署已结束，尚未核实全部服务的运行版本。';
     }else if(phase==='await_deploy'){
       v13Root.querySelector('.cds-head').textContent='等待部署';
       v13Root.querySelector('.cds-status').textContent='等待部署';

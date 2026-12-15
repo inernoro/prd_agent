@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { detailCard, isConsoleHref, isSameDocumentFragment } from '../../web/src/components/layout/RouteMotion.js';
+import { detailCard, historyMotion, isConsoleHref, isSameDocumentFragment } from '../../web/src/components/layout/RouteMotion.js';
 import { cardWindow, surfaceCamera, SURFACE_MOTION } from '../../web/src/lib/surfaceMotion.js';
 import { investigationPrompt } from '../../web/src/pages/status/MonitorSampleEvidence.js';
 import type { UptimeTargetSummary } from '../../web/src/lib/monitorCenter.js';
 describe('共享镜头与调查事实', () => {
+  it('同一条历史路径双向关联，同 URL 的新访问和跨层跳转不复用旧卡片', () => {
+    const visits = new Map([
+      ['map', { key: 'projects', url: '/project-list', cardId: 'project:map' }],
+      ['imp', { key: 'other-list', url: '/project-list', cardId: 'project:imp' }],
+    ]);
+    expect(historyMotion(visits, 'projects', 'map')).toEqual({ cardId: 'project:map', reverse: false });
+    expect(historyMotion(visits, 'map', 'projects')).toEqual({ cardId: 'project:map', reverse: true });
+    expect(historyMotion(visits, 'map', 'other-list')).toBeNull();
+    expect(historyMotion(visits, 'imp', 'projects')).toBeNull();
+  });
   it('侧栏、移动菜单、普通链接和无来源刷新都不能触发卡片过渡', () => {
     const card = { closest: (selector: string) => selector === '.cds-main' ? {} : null };
     const source = (rail: boolean, linked: boolean) => ({

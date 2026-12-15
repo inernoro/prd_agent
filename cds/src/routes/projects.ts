@@ -89,6 +89,7 @@ import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId, type HumanAuthContext } from '../services/human-auth.js';
 import { buildAgentKeyCatalog, deriveAgentKeySource, parseRequestedKeyExpiry } from '../services/agent-key-catalog.js';
 import { canHumanAccessProject, isScopedHuman } from '../services/human-project-access.js';
+import { projectIcon } from '../services/project-icon.js';
 import { dtsCredentialAllowed } from '../services/dts-access.js';
 import type { AgentActivityStore } from '../services/agent-activity-store.js';
 
@@ -622,6 +623,7 @@ interface RepoSiblingRef {
 
 interface ProjectSummary extends Project, ProjectStats {
   identityVersion: string;
+  iconData?: string;
   /** 2026-06-23：项目级实时资源占用（CPU/内存/构建频次），由采样器周期写入。 */
   resourceUsage?: ProjectResourceUsage | null;
   /**
@@ -661,7 +663,7 @@ function toCardSummary(project: Project, stats: ProjectStats, usage?: ProjectRes
     mirror: mirror ? { source: mirror.source, capturedAt: mirror.capturedAt } : undefined,
     githubRepoFullName, gitRepoUrl: gitRepoUrl ? _redactUrlUserInfo(gitRepoUrl) : undefined,
     gitDefaultBranch, cloneStatus, cloneError, autoDetectOnClone, paused, pausedAt, pauseReason,
-    identityVersion: projectIdentityVersion(project), ...stats, resourceUsage: usage ?? null,
+    iconData: projectIcon(project), identityVersion: projectIdentityVersion(project), ...stats, resourceUsage: usage ?? null,
   };
 }
 
@@ -726,7 +728,7 @@ function maskProjectSummary<T extends ProjectSummary>(req: unknown, summary: T):
     // Members need card/workbench metadata, not the persisted Project object.
     // A finite projection also keeps future credential fields private by default.
     const keys = [
-      'id', 'slug', 'name', 'aliasName', 'identityVersion', 'description', 'kind', 'legacyFlag',
+      'id', 'slug', 'name', 'aliasName', 'identityVersion', 'iconData', 'description', 'kind', 'legacyFlag',
       'createdAt', 'updatedAt', 'deliveryMode', 'gitRepoUrl', 'githubRepoFullName',
       'gitDefaultBranch', 'defaultBranch', 'cloneStatus', 'resourceChipDisplay',
       'paused', 'pausedAt', 'pauseReason', 'branchCount', 'runningBranchCount',
@@ -1661,6 +1663,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     repoPath: string,
     sendEvent: (event: string, data: unknown) => void,
   ): void {
+    projectIcon({ ...project, repoPath }, true);
     try {
       const existing = stateService.getBuildProfilesForProject(project.id);
       if (existing.length > 0) {

@@ -378,7 +378,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
    * Global Cmd/Ctrl+K → CommandPalette opens. Mounting it here means every
    * page gets the palette for free, regardless of which page added the rail.
    */
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState<string | null>(null);
   const [operatorPendingCount, setOperatorPendingCount] = useState(0);
   const [operatorOpenRequest, setOperatorOpenRequest] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
@@ -433,13 +433,12 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
   useEffect(() => {
     if (!canManageSettings) return;
     const onKey = (event: KeyboardEvent) => {
-      const isAccel = event.metaKey || event.ctrlKey;
-      if (isAccel && (event.key === 'k' || event.key === 'K')) {
+      if (!event.defaultPrevented && isPaletteShortcut(event)) {
         event.preventDefault();
-        setPaletteOpen((current) => !current);
+        setPaletteQuery((current) => current === null ? '' : null);
       }
     };
-    const onCustom = () => setPaletteOpen(true);
+    const onCustom = (event: Event) => setPaletteQuery(event instanceof CustomEvent && typeof event.detail === 'string' ? event.detail : '');
     window.addEventListener('keydown', onKey);
     window.addEventListener('cds:open-palette' as keyof WindowEventMap, onCustom);
     return () => {
@@ -559,7 +558,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
           </div>
         </div>
       )}
-      {canManageSettings ? <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} /> : null}
+      {canManageSettings && paletteQuery !== null ? <CommandPalette open initialQuery={paletteQuery} onClose={() => setPaletteQuery(null)} /> : null}
       {canManageSettings ? <BugReportDialog /> : null}
       {/* 2026-05-28 运维操作审批弹窗,挂全局,任何页面都能弹 */}
       {canPollOperatorApprovals ? <OperatorApprovalModal onCountChange={setOperatorPendingCount} openRequest={operatorOpenRequest} /> : null}
@@ -575,26 +574,29 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
   );
 }
 
-/*
- * PaletteHint — a small "⌘K" affordance for the topbar. Renders the
- * keystroke chip and dispatches the open event when clicked. Pages should
- * render this as the leftmost item in their TopBar `right` slot.
- */
-export function PaletteHint(): JSX.Element | null {
+export function isPaletteShortcut(event: KeyboardEvent): boolean {
+  return !event.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
+}
+
+export function openCommandPalette(query = ''): void {
+  window.dispatchEvent(new CustomEvent('cds:open-palette', { detail: query }));
+}
+
+/** Pages with a search field can embed the global scope in that same field. */
+export function PaletteHint({ inlineSearch }: { inlineSearch?: () => void } = {}): JSX.Element | null {
   if (!useCanManageConsole()) return null;
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform);
-  const open = () => window.dispatchEvent(new Event('cds:open-palette'));
   return (
     <button
       type="button"
-      onClick={open}
+      onClick={inlineSearch ?? (() => openCommandPalette())}
       title="搜索项目 / 分支 / 操作（Cmd/Ctrl + K）"
-      aria-label="打开命令面板"
-      className="cds-palette-hint hidden h-8 items-center gap-2 rounded-md px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
+      aria-label={inlineSearch ? '全局搜索项目、分支和操作' : '打开命令面板'}
+      className={cn('cds-palette-hint items-center rounded-md text-xs text-muted-foreground transition-colors hover:text-foreground',
+        inlineSearch ? 'inline-flex h-7 shrink-0 gap-1.5 px-1 hover:bg-background' : 'hidden h-8 gap-2 px-2.5 sm:inline-flex')}
     >
-      <Search className="h-3.5 w-3.5" />
-      搜索
-      <kbd className="rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-1 font-mono text-[0.625rem]">
+      {inlineSearch ? '全局' : <><Search className="h-3.5 w-3.5" />搜索</>}
+      <kbd className="hidden rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-1 font-mono text-[0.625rem] sm:inline">
         {isMac ? '⌘' : 'Ctrl'} K
       </kbd>
     </button>
