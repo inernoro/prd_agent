@@ -1188,6 +1188,7 @@ export function BranchDetailDrawer({
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null);
   const [serviceLogs, setServiceLogs] = useState<ServiceLogsState>({ status: 'idle' });
+  const primaryLogGateRef = useRef(createLatestWinsGate());
   const [splitLogsOpen, setSplitLogsOpen] = useState(false);
   const [secondaryLogServiceId, setSecondaryLogServiceId] = useState<string | null>(null);
   const [secondaryServiceLogs, setSecondaryServiceLogs] = useState<ServiceLogsState>({ status: 'idle' });
@@ -1360,6 +1361,7 @@ export function BranchDetailDrawer({
     // errored/running service。
     setSelectedDeploymentLogProfileId(null);
     setServiceLogs({ status: 'idle' });
+    primaryLogGateRef.current.newSession();
     setLogQuery('');
     setShowAllHistory(false);
     setVersionBusyId(null);
@@ -1624,9 +1626,9 @@ export function BranchDetailDrawer({
       const method = action === 'delete' ? 'DELETE' : 'POST';
       // 删分支带上派生库的去向（收敛 3）：默认保留，勾选丢弃的走后端门禁
       await apiRequest(path, extra?.dbs ? { method, body: { dbs: extra.dbs.map((d) => ({ entryId: d.entryId, dbName: d.dbName, action: d.action, ...(d.confirmDbName ? { confirmDbName: d.confirmDbName } : {}) })) } } : { method });
-      // 原地 restart 仅重启既有容器，不会把新环境变量、数据库隔离或容器命令/端口重建进容器，
-      // 因此仅在重新部署（deploy）或停止（stop）后清除待重部署配置提醒（Codex P2）。
-      if (action === 'deploy' || action === 'stop') {
+      // 原地 restart 与 stop 均不会按新环境变量、数据库隔离或容器命令/端口重建容器，
+      // 因此仅在整分支重新部署（deploy）后清除待重部署配置提醒（Codex P2 / Bugbot High）。
+      if (action === 'deploy') {
         setPendingConfigRestart(null);
       }
       onToast?.(`${label} 已提交`);
@@ -1660,6 +1662,7 @@ export function BranchDetailDrawer({
           body: rollback ? { versionId: version.id } : { branchId },
         },
       );
+      setPendingConfigRestart(null);
       onToast?.(`${rollback ? '版本回滚' : '版本重新部署'}已提交${response.runId ? `，runId: ${response.runId}` : ''}`);
       await load();
       onActionComplete?.('deploy');
@@ -1692,6 +1695,7 @@ export function BranchDetailDrawer({
       await apiRequest(`/api/branches/${encodeURIComponent(branchId)}/deploy`, {
         method: 'POST',
       });
+      setPendingConfigRestart(null);
       await load();
       onActionComplete?.('deploy');
     } catch (err) {
@@ -1741,17 +1745,21 @@ export function BranchDetailDrawer({
 
   const loadServiceLogs = useCallback(async (profileId: string) => {
     if (!branchId) return;
+    const forBranch = branchId;
+    const ticket = primaryLogGateRef.current.begin();
     setSelectedServiceId(profileId);
     setServiceLogs({ status: 'loading', profileId });
     // 复制集成员容器日志（2026-07-25，debt #4 偿还）：选择键形如 `pid::memberId`
     const [pid, memberId] = profileId.split('::');
     try {
-      const res = await apiRequest<{ logs: string }>(`/api/branches/${encodeURIComponent(branchId)}/container-logs`, {
+      const res = await apiRequest<{ logs: string }>(`/api/branches/${encodeURIComponent(forBranch)}/container-logs`, {
         method: 'POST',
         body: memberId ? { profileId: pid, memberId } : { profileId },
       });
+      if (branchIdRef.current !== forBranch || !primaryLogGateRef.current.accept(ticket)) return;
       setServiceLogs({ status: 'ok', profileId, logs: res.logs || '' });
     } catch (err) {
+      if (branchIdRef.current !== forBranch || !primaryLogGateRef.current.accept(ticket)) return;
       const message = err instanceof ApiError ? err.message : String(err);
       setServiceLogs({ status: 'error', profileId, message });
     }

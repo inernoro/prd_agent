@@ -182,9 +182,10 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     });
   });
 
-  it('配置待生效提示不被原地 restart 误清，且服务焦点请求在消费后即释放', () => {
+  it('配置待生效提示仅在重新部署后清除（不被原地 restart 或 stop 误清），且服务焦点请求在消费后即释放', () => {
     const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
-    expect(drawer).toContain("if (action === 'deploy' || action === 'stop')");
+    expect(drawer).toContain("if (action === 'deploy')");
+    expect(drawer).not.toContain("if (action === 'deploy' || action === 'stop')");
     expect(drawer).toContain('onFocusConsumed={() => setMaintenanceFocusProfileId(null)}');
   });
 });
