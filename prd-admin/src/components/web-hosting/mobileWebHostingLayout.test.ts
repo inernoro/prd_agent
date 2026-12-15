@@ -16,11 +16,16 @@ const changelogBellSource = readFileSync(path.resolve(__dirname, '../changelog/C
 const dialogSource = readFileSync(path.resolve(__dirname, '../ui/Dialog.tsx'), 'utf8');
 
 describe('mobile web hosting layout', () => {
-  it('puts document and discussion on the first share-header row when no contextual controls need a second row', () => {
-    expect(shareSource).toContain('<ReviewReaderTabs discussion={showComments}');
-    expect(reviewStyles).toContain('[data-review-layout="mobile"] .share-topbar.review-reader-toolbar:not(:has(');
-    expect(reviewStyles).toContain('> .review-version-control:not([data-idle]), .related-documents-bar, .review-bubble-toggle');
-    expect(reviewStyles).toMatch(/> \.review-reader-mobile-nav \{ grid-column: 2; grid-row: 1; \}/);
+  it('keeps preview and share headers on one line with or without contextual controls', () => {
+    const toolbar = reviewStyles.match(/\[data-review-layout="mobile"\] \.review-reader-toolbar \{([^}]*)\}/)?.[1];
+    expect(toolbar).toContain('display: flex');
+    expect(toolbar).toContain('flex-wrap: nowrap');
+    expect(toolbar).toContain('height: calc(48px + env(safe-area-inset-top, 0px))');
+    for (const source of [previewSource, shareSource]) {
+      expect(source).toContain('<ReviewReaderTabs discussion={showComments}');
+      expect(source).toContain('mobileMenu={isMobile}');
+      expect(source).toContain('<ReviewMobileMenuItems review={review} />');
+    }
   });
 
   it('keeps the replacement file input outside the collapsed status row', () => {
@@ -33,7 +38,7 @@ describe('mobile web hosting layout', () => {
     expect(previewSource).toContain('review-reader-toolbar');
     expect(previewSource).toContain('review-reader-actions');
     expect(previewSource).toContain('<ShareMoreMenu adaptive>');
-    expect(reviewStyles).toMatch(/grid-column:\s*3; grid-row:\s*1; justify-self:\s*end/);
+    expect(reviewStyles).toMatch(/\.review-reader-actions,\s*[^{}]*\.share-topbar-actions \{[^}]*flex-wrap: nowrap/);
   });
 
   it('gives every preview-header action at least a 44px touch target', () => {

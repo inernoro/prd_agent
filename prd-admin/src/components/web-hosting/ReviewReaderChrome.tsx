@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { Bot, History, MessageCircle } from 'lucide-react';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { UserAvatar } from '@/components/ui/UserAvatar';
@@ -29,7 +29,7 @@ export function reviewReaderTint(tints: [string, string] | null): CSSProperties 
 export function ReviewDiscussionIcon({ count }: { count: number }) {
   return <span className="review-discussion-icon" aria-hidden="true">
     <MessageCircle size={17} />
-    {count > 0 && <span className="review-discussion-badge">{count}</span>}
+    {count > 0 && <span className="review-discussion-badge">{count > 99 ? '99+' : count}</span>}
   </span>;
 }
 
@@ -44,13 +44,13 @@ export function ReviewCommentAvatar({ author, className = 'review-talk-avatar' }
   return <UserAvatar className={className} src={src} loading="lazy" />;
 }
 
-export function ReviewReaderTabs({ discussion, count, documentId, discussionId, onChange, trailing }: {
+export function ReviewReaderTabs({ discussion, count, documentId, discussionId, onChange, asking }: {
   discussion: boolean;
   count: number;
   documentId: string;
   discussionId: string;
   onChange: (discussion: boolean) => void;
-  trailing?: ReactNode;
+  asking?: boolean;
 }) {
   const select = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -60,12 +60,12 @@ export function ReviewReaderTabs({ discussion, count, documentId, discussionId, 
     event.currentTarget.querySelectorAll('button')[Number(next)]?.focus();
   };
   return <div className="review-reader-mobile-nav"><div className="review-reader-tabs" role="tablist" aria-label="审阅视图" onKeyDown={select}>
-    <button id={`${documentId}-tab`} type="button" role="tab" aria-controls={documentId} aria-selected={!discussion}
+    <button id={`${documentId}-tab`} type="button" role="tab" aria-controls={documentId} aria-selected={!discussion && !asking}
       tabIndex={discussion ? -1 : 0} onClick={() => onChange(false)}>正文</button>
     <button id={`${discussionId}-tab`} type="button" role="tab" aria-controls={discussionId} aria-selected={discussion}
       aria-describedby={count > 0 ? `${discussionId}-count` : undefined}
-      tabIndex={discussion ? 0 : -1} onClick={() => onChange(true)}><ReviewDiscussionIcon count={count} />讨论</button>
-  </div>{trailing}{count > 0 && <span id={`${discussionId}-count`} className="sr-only">{count} 条评论</span>}</div>;
+      tabIndex={discussion ? 0 : -1} onClick={() => onChange(true)} aria-label="讨论"><ReviewDiscussionIcon count={count} /><span>讨论</span></button>
+  </div>{count > 0 && <span id={`${discussionId}-count`} className="sr-only">{count} 条评论</span>}</div>;
 }
 
 export type ReviewHistoryHintValue = { id: string; label: string; count: number };

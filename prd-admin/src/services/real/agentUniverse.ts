@@ -171,6 +171,7 @@ export function invokeAgent(options: {
   /** 面板选择的参数（如 { size, model }），透传给真实适配器 */
   parameters?: Record<string, string>;
   history?: AgentInvokeHistoryItem[];
+  onFollowUps?: (questions: string[]) => void;
   onStart?: (info: { agentKey?: string; invokeMode?: string; model?: string; platform?: string }) => void;
   onText: (content: string) => void;
   onThinking?: (content: string) => void;
@@ -203,6 +204,7 @@ export function invokeAgent(options: {
           imageUrls: options.imageUrls,
           parameters: options.parameters,
           history: options.history,
+          includeFollowUps: options.onFollowUps ? true : undefined,
         }),
         signal: abortController.signal,
       });
@@ -280,6 +282,7 @@ export function invokeAgent(options: {
                 options.onError?.(data.message || '调用失败');
                 return;
               } else if (currentEvent === 'done') {
+                if (Array.isArray(data.followUps)) options.onFollowUps?.(data.followUps);
                 const tokenInfo: AgentInvokeTokenInfo | undefined =
                   data.totalTokens != null
                     ? {

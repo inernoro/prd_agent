@@ -6,7 +6,7 @@ import { api } from '@/services/api';
 import { apiRequest } from '@/services/real/apiClient';
 import { buildApiUrl } from '@/services/real/webPages';
 import { useAuthStore } from '@/stores/authStore';
-import type { AskMessage, AskSource, AskStatus } from './askTypes';
+import type { AskMessage, AskSource, AskStatus, ReadingSkill } from './askTypes';
 
 /**
  * 「向我提问」的流式 hook。
@@ -57,12 +57,16 @@ export function useAskStream(source: AskSource) {
   const reset = useCallback(() => {
     abort();
     setMessages([]);
+    setModel(null);
     setStatus('idle');
     setPhaseMessage('');
     setElapsedSeconds(0);
     setGateError(null);
     sessionIdRef.current = null;
   }, [abort]);
+
+  const shareToken = source.mode === 'share' ? source.token : null;
+  useEffect(() => { reset(); }, [reset, source.siteId, shareToken]);
 
   const cancel = useCallback(() => {
     abortRef.current?.abort();
@@ -101,7 +105,7 @@ export function useAskStream(source: AskSource) {
   useDeadline(gateError?.retryAfterMs ?? null, () => setGateError(null));
 
   const ask = useCallback(
-    async (question: string, retryId?: string) => {
+    async (question: string, retryId?: string, skill?: ReadingSkill) => {
       const q = question.trim();
       if (!q || abortRef.current) return;
       const ac = new AbortController();
@@ -114,7 +118,7 @@ export function useAskStream(source: AskSource) {
       const assistant: AskMessage = { id: assistantId, role: 'assistant', content: '', streaming: true };
       setMessages((prev) => retryId
         ? prev.map((message) => message.id === retryId ? assistant : message)
-        : [...prev, { id: `u-${turn}`, role: 'user', content: q }, assistant]);
+        : [...prev, { id: `u-${turn}`, role: 'user', content: q, skill }, assistant]);
       setStatus('connecting');
       setPhaseMessage('正在读取页面内容…');
       setGateError(null);
@@ -135,6 +139,8 @@ export function useAskStream(source: AskSource) {
         question: q,
         sessionId: sessionIdRef.current,
         history,
+        includeFollowUps: true,
+        readingSkill: skill && { kind: skill.kind, id: skill.id },
       };
       if (source.mode === 'share') {
         if (source.siteId) body.siteId = source.siteId;
@@ -233,6 +239,7 @@ export function useAskStream(source: AskSource) {
                 setMessages((prev) =>
                   prev.map((m) => (m.id === assistantId
                     ? { ...m, content: typeof data.text === 'string' ? data.text : m.content, streaming: false,
+                        followUps: Array.isArray(data.followUps) ? data.followUps : undefined,
                         messageId: typeof data.messageId === 'string' ? data.messageId : undefined,
                         ratingToken: typeof data.ratingToken === 'string' ? data.ratingToken : undefined }
                     : m)),
@@ -284,7 +291,7 @@ export function useAskStream(source: AskSource) {
     const assistant = messages.at(-1);
     const question = messages.at(-2);
     if (assistant?.role === 'assistant' && assistant.retryable && question?.role === 'user')
-      return ask(question.content, assistant.id);
+      return ask(question.content, assistant.id, question.skill);
   }, [ask, messages]);
 
   const rate = useCallback(async (answerId: string, rating: number) => {
