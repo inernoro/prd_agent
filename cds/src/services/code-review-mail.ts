@@ -1,4 +1,4 @@
-import nodemailer from 'nodemailer';
+import type nodemailer from 'nodemailer';
 import { redactReviewEvidence, type CodeReviewAudit } from './code-review-audit.js';
 
 export interface CodeReviewMail {
@@ -28,6 +28,7 @@ export function createCodeReviewMail(environment: NodeJS.ProcessEnv | (() => Nod
       const evidence = { operation: 'smtp.deliver_report', url: redact(`smtp://${env.CDS_REVIEW_SMTP_HOST}:${port}`), method: 'SMTP', startedAt: new Date(started).toISOString() };
       let transport: ReturnType<typeof nodemailer.createTransport> | undefined;
       try {
+        const { default: nodemailer } = await import('nodemailer');
         transport = nodemailer.createTransport({
           host: env.CDS_REVIEW_SMTP_HOST, port,
           secure: env.CDS_REVIEW_SMTP_SECURE === 'true' || port === 465,

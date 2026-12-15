@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { createClient, RESP_TYPES } from 'redis';
 import type { DtsActor,DtsConnection,DtsMode,DtsPlan,DtsRedisEntry } from '../shared/dts.js';
 import { compatibleDtsFields,dtsHash,dtsReject } from './dts-policy.js';
 export const REDIS_SHAKE_VERSION='4.7.0';
@@ -7,7 +6,9 @@ function endpoint(c:DtsConnection,uri:string){const u=new URL(uri);if(u.protocol
 const info=(raw:Buffer|string)=>Object.fromEntries(String(raw).split(/\r?\n/).filter(s=>s.includes(':')).map(s=>[s.slice(0,s.indexOf(':')),s.slice(s.indexOf(':')+1)]));
 export async function redisDtsSnapshot(c:DtsConnection,uri:string){
  if(Object.keys(c.contract.fields).length!==1||c.contract.fields._id!=='string'||/session|token|secret|password|credential|auth/i.test(c.collection))dtsReject('redis_scope_not_verified','Redis 仅支持已批准业务 key 前缀，不能同步登录态和凭据命名空间',409);
- const client=createClient({url:endpoint(c,uri),socket:{connectTimeout:5000,reconnectStrategy:false},disableOfflineQueue:true}).withTypeMapping({[RESP_TYPES.BLOB_STRING]:Buffer});
+ const url=endpoint(c,uri);
+ const { createClient, RESP_TYPES } = await import('redis');
+ const client=createClient({url,socket:{connectTimeout:5000,reconnectStrategy:false},disableOfflineQueue:true}).withTypeMapping({[RESP_TYPES.BLOB_STRING]:Buffer});
  client.on('error',()=>undefined);const deadline=setTimeout(()=>client.destroy(),30000);deadline.unref();
  try{
   await client.connect();const clock=await client.sendCommand(['TIME']) as Buffer[];const offsetMs=Number(clock[0])*1000+Math.floor(Number(clock[1])/1000)-Date.now();const server=info(await client.info('server')),cluster=info(await client.info('cluster')),memory=info(await client.info('memory'));
