@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import hashlib
+import importlib.util
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -24,6 +25,7 @@ TEMPLATES = {
 }
 IDENTIFIER = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
 ROUTE = re.compile(r'/v1/sources/([A-Za-z0-9_.-]{1,64})/events(?:/([A-Za-z0-9_.:-]{1,128}))?')
+LITERARY = re.compile(r'/v1/literary/(observe|receipt|take|status)')
 
 
 def channel_revision(channel):
@@ -56,6 +58,12 @@ class PerceptionInbox:
                 source TEXT, id TEXT, payload TEXT NOT NULL, received REAL NOT NULL, status TEXT NOT NULL,
                 PRIMARY KEY (source, id))''')
             db.execute('CREATE INDEX IF NOT EXISTS events_pending ON events(status, received)')
+        self.literary = None
+        if 'literary' in config:
+            spec = importlib.util.spec_from_file_location('perception_literary', Path(__file__).with_name('perception-literary.py'))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self.literary = module.Literary(path, config, CATALOG)
 
     def authorize(self, source, header):
         policy = self.sources.get(source)
@@ -132,16 +140,27 @@ class PerceptionInbox:
 
             def handle_event(self):
                 match = ROUTE.fullmatch(self.path)
-                needs_event_id = self.command == 'GET'
-                if not match or bool(match[2]) != needs_event_id:
+                business = inbox.literary and LITERARY.fullmatch(self.path)
+                read = self.command == 'GET'
+                header = self.headers.get('Authorization', '')
+                if business and (business[1] == 'status') == read:
+                    action = business[1]
+                    role = inbox.literary.authorize(action, header)
+                    authorized = role is not None
+                elif match and bool(match[2]) == read:
+                    source, event_id = match.groups()
+                    authorized = inbox.authorize(source, header)
+                else:
                     self.reply(404, {'error': '未找到事件入口'})
                     return
-                source, event_id = match.groups()
-                if not inbox.authorize(source, self.headers.get('Authorization', '')):
+                if not authorized:
                     self.reply(403, {'error': '来源未授权'})
                     return
                 try:
-                    if self.command == 'GET':
+                    if read and business:
+                        self.reply(200, inbox.literary.status(time.time()))
+                        return
+                    if read:
                         status = inbox.receipt(source, event_id)
                         if status:
                             self.reply(200, {'status': status})
@@ -158,12 +177,18 @@ class PerceptionInbox:
                     raw = self.rfile.read(size)
                     if len(raw) != size:
                         raise ValueError('事件载荷未完整到达')
-                    status = inbox.receive(source, json.loads(raw), time.time())
-                    self.reply(202, {'status': status})
-                except ValueError:
+                    data = json.loads(raw)
+                    now = time.time()
+                    if not business:
+                        self.reply(202, {'status': inbox.receive(source, data, now)})
+                    elif action == 'observe':
+                        self.reply(202, inbox.literary.observe(data, now))
+                    else:
+                        self.reply(200, inbox.literary.feedback(action, role, data, now))
+                except (ValueError, RecursionError):
                     self.reply(400, {'error': '事件格式不符合来源约定'})
                 except FileExistsError:
-                    self.reply(409, {'error': '事件编号已被其他事实使用'})
+                    self.reply(409, {'error': '事故状态或任务编号冲突' if business else '事件编号已被其他事实使用'})
                 except sqlite3.Error:
                     self.reply(503, {'error': '事件尚未持久保存，请重试'})
 

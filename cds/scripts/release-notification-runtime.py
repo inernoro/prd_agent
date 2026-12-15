@@ -10,7 +10,8 @@ import subprocess
 import sys
 
 FILES = ['cds/scripts/independent-monitor.py', 'cds/scripts/independent-alarm-relay.py',
-         'cds/scripts/phone-dispatch.py', 'cds/scripts/perception-inbox.py', 'cds/src/shared/notification-templates.json']
+         'cds/scripts/phone-dispatch.py', 'cds/scripts/perception-inbox.py', 'cds/scripts/perception-literary.py',
+         'cds/src/shared/notification-templates.json']
 UNIT = 'cds-independent-monitor.service'
 LAUNCHER = b"from pathlib import Path\nimport runpy\nrunpy.run_path(str(Path(__file__).parent / 'notification-current/cds/scripts/independent-monitor.py'), run_name='__main__')\n"
 

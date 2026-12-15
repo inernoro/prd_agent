@@ -251,6 +251,16 @@ def tick(config, state, now, dispatcher=None, persist=lambda: None):
             state.pop('pending', None)
 
 
+def flush_phone(dispatcher, literary):
+    now = time.time()
+    if literary:
+        literary.dispatch(dispatcher, now)
+    dispatcher.flush(now, literary.can_send if literary else None)
+    if literary:
+        # 受理结果回写后才接受值班反馈。超时与拒绝都不得盲目重发给同一人。
+        literary.dispatch(dispatcher, time.time())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True)
@@ -288,6 +298,7 @@ def main():
         config['bark'] = cached_channels[0].get('bark', {})
         config['publicUrl'] = cached_channels[0].get('incidentPageUrl') or config['publicUrl']
     last_inspect = 0
+    literary = perception and perception.literary
     while True:
         started = time.time()
         try:
@@ -312,7 +323,7 @@ def main():
             if config.get('cdsBase') and started - last_inspect >= config.get('intervalSeconds', 60):
                 tick(config, state, started, dispatcher, lambda: relay.save(path, state))
                 last_inspect = started
-            dispatcher.flush(started)
+            flush_phone(dispatcher, literary)
             print(json.dumps({'at': iso(started), 'result': 'published', 'incident': bool(state.get('incident'))}), flush=True)
         except Exception as error:
             print(json.dumps({'at': iso(started), 'result': 'failed', 'errorType': type(error).__name__}), flush=True)
@@ -324,6 +335,14 @@ def main():
             os.replace(tmp, path)
         if args.once:
             break
+        # 无新探针样本也要推进实收和接手期限。CDS 轮询仍维持原来的十秒周期。
+        if literary:
+            while time.time() - started < 9:
+                time.sleep(1)
+                try:
+                    flush_phone(dispatcher, literary)
+                except Exception as error:
+                    print(json.dumps({'at': iso(time.time()), 'result': 'failed', 'errorType': type(error).__name__}), flush=True)
         time.sleep(max(1, 10 - (time.time() - started)))
 
 

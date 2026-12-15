@@ -11,23 +11,32 @@ class PhoneDispatch:
     def __init__(self, state, persist, sender):
         self.state, self.persist, self.sender = state, persist, sender
 
-    def submit(self, channel, message, event_id, now, urgent_key=None):
+    def submit(self, channel, message, event_id, now, urgent_key=None, conditional=False):
         bark = channel['bark']
         destination = hashlib.sha256(json.dumps([bark.get('serverUrl', 'https://api.day.app').rstrip('/'), bark['key']], separators=(',', ':')).encode()).hexdigest()
         route = self.state.setdefault('destinations', {}).setdefault(destination, {'pending': {}, 'receipts': {}, 'attempts': []})
         if event_id in route['receipts']:
             return route['receipts'][event_id]['status'] == 'accepted'
-        if event_id not in route['pending']:
-            route['pending'][event_id] = {'channel': channel, 'message': message, 'at': now, 'urgentKey': urgent_key}
+        # 旧版只识别 pending。回退后不能让它盲发已失效的升级与恢复。
+        queue = route.setdefault('conditional', {}) if conditional else route['pending']
+        if event_id not in queue:
+            queue[event_id] = {'channel': channel, 'message': message, 'at': now, 'urgentKey': urgent_key}
             self.persist()
         return None  # 已排队不等于已送达；不能提前给上游成功回执。
 
-    def flush(self, now):
+    def flush(self, now, can_send=None):
         for route in self.state.get('destinations', {}).values():
             route['attempts'] = [at for at in route['attempts'] if now - at < 300]
             route['urgentAttempts'] = [at for at in route.get('urgentAttempts', []) if now - at < 300]
             route['urgentIncidents'] = {key: at for key, at in route.get('urgentIncidents', {}).items() if now - at < 1800}
-            pending = route['pending']
+            # 事故可能已恢复或有人接手。预算等待和进程重启后均需重新确认发送条件。
+            conditional = route.get('conditional', {}) if can_send else {}
+            cancelled = [key for key in conditional if not can_send(key, now)]
+            if cancelled:
+                for key in cancelled:
+                    del conditional[key]
+                self.persist()
+            pending = {**conditional, **route['pending']} if conditional else route['pending']
             if not pending or len(route['attempts']) >= 7:
                 continue
             def fresh(item):
@@ -41,6 +50,9 @@ class PhoneDispatch:
                 and (not route['attempts'] or now - route['attempts'][-1] >= 60))
             if not urgent_ready and not normal_ready:
                 continue
+            # 紧急接手请求要呈现具体失败步骤。其余消息保留原预算，不能被当作已送达。
+            if urgent_ready and ids[0] in conditional:
+                ids = ids[:1]
             items = [pending[i] for i in ids]
             # 新故障排在恢复消息前；不按项目或来源把真正独立的故障过滤掉。
             items.sort(key=lambda i: i['message'].get('level') == 'passive')
@@ -82,7 +94,8 @@ class PhoneDispatch:
                 if key: route['urgentIncidents'].setdefault(key, now)
             for identifier in ids:
                 route['receipts'][identifier] = {'status': 'unconfirmed', 'at': now, 'message': pending[identifier]['message']}
-                del pending[identifier]
+                queue = conditional if identifier in conditional else route['pending']
+                del queue[identifier]
             self.persist()  # 先保存整批意图，发送中断或响应丢失后禁止自动重发。
             try:
                 accepted = self.sender(items[0]['channel'], message) is True

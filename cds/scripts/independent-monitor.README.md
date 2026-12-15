@@ -74,3 +74,38 @@ CDS 手机直发和独立进程均有持久化摘要队列。独立进程内，�
 私有队列文件与原有事件文件必须一起保留；不能在升级或回滚时清空。接收端升级需同时安装手机摘要队列模块，并继续使用唯一进程文件锁。
 
 通知句子与分类统一维护于 `cds/src/shared/notification-templates.json`。独立发送进程复用同一文件，部署脚本时须保留仓库相对目录，不能只复制 Python 文件；更新后先跑 Python 通知回归再重启唯一发送进程。服务端下发结构化通知来源，摘要跨来源时明确显示多环境、多系统。
+
+## MAP 文学创作探针与值班反馈
+
+先在隔离目录运行 `python3 cds/scripts/test-perception-literary.py`。用例启动独立进程和两个本机模拟收件端，自行生成临时令牌。用例无需启动 CDS，也不会读取生产通道。MAP 探针负责创建、生成、保存、回读和清理测试作品。独立进程只接收探针结果，未配置 `perception.literary` 时不开放下列接口。
+
+### 绑定一条旅程
+
+在私有 `perception` 配置内保留 `port`、`sources` 和 `channels`。只运行探针时可将 `sources` 设为空对象。新增的 `literary` 字段按下表配置，时限必须由业务和值班负责人确定。隔离演练参数见测试文件。
+
+| 字段 | 约定 |
+| --- | --- |
+| `environment` | 指定一个已登记的环境。隔离实例使用 `local` 和回环模拟通道。 |
+| `probe.token` | 唯一合成数据源的令牌。与发布来源和所有值班令牌分开，使用 32 至 128 位 URL 安全随机字符。 |
+| `primary`、`backup` | 各绑定独立的 `operator` 值班标识、`token` 和 `channel`。通道引用现有 `channels` 中不同的 Bark 设备。真实渠道使用 HTTPS。 |
+| `limits.confirm`、`limits.completeMs` | 连续异常确认次数、服务端创作总时限。首段写出须小于两秒。浏览器可见进度还须单独验证。 |
+| `limits.receiptSeconds`、`limits.ackSeconds` | 从系统判定起算。缺实收时先转备用，已实收仍无人接手时按更长的接手期限升级。要给备用投递预留时间。 |
+| `limits.maxGap`、`limits.settleSeconds` | 最大采样间隔和恢复观察期，单位秒。过期、缺证、取消或中断都不能证明稳定。 |
+| `limits.mitigationSeconds` | 备用线路连续三次可用额度下降时，以首尾耗用速度估算剩余秒数。预计剩余时间不够处置时提前告警。 |
+
+所有限制均为正整数。状态库校验环境、规则、值班人和设备绑定。令牌可单独轮换。变更绑定前先核对未结事故和队列，新规则在独立私有目录复测，保留原账本，禁止两个发送者并行接管同一目标。
+
+### 上报与接手
+
+使用回环 HTTP 和各自的 Bearer 令牌。POST 只接受不超过 4096 字节的 JSON。返回 403 时检查角色，409 时核对任务冲突、当前事故或接手人，503 时按原编号重试。
+
+| 入口 | 调用方与证据 |
+| --- | --- |
+| `POST /v1/literary/observe` | 探针按采样时间递增提交。传 `request`（32 位小写十六进制脱敏任务号）、`observedMs`（Unix 毫秒）、`attempts`、`generated`、`firstServerWriteMs`、`elapsedMs` 及四个布尔检查项 `textOk`、`outputOk`、`versionOk`、`stateOk`。可附 `cancelled` 或同一备用账户同单位非负整数额度 `free`。禁止附正文、令牌、收件人或告警级别。接受回执表示记录已持久化。 |
+| `GET /v1/literary/status` | 主备值班查看 `current` 和 `previous`，按事故号核对判定依据、失败步骤、建议动作、受理、实收、接手人和恢复。范围 `probe-only` 表示仅有探针证据，客户影响仍未知。 |
+| `POST /v1/literary/receipt` | 收件人确认看到本次故障后，使用本人令牌提交 `incident`。渠道受理、请求超时和结果不明均不能自动登记实收。 |
+| `POST /v1/literary/take` | 已登记实收的值班人提交 `incident` 与 `action`。可选 `switch-route`、`check-capacity`、`check-stream`、`check-storage`、`rollback`、`investigate`。该动作只登记处置决定，实际操作仍走授权流程。 |
+
+`attempts` 使用主路成功 `["primary-ok"]`，或依次提交 `["primary-unavailable","standby-ok"]`、`["primary-unavailable","standby-unavailable"]`。备用按时完成且回读正确时，仅记录切换。生成失败、超时或读回异常须达到确认次数。按首次证据、达到判据、系统判定、收件、接手和复测分别计时。重复任务不能累计异常次数或延长恢复观察期。
+
+未接手时，即使探针不再上报也继续检查升级期限。双路触达共用既有手机预算。稳定恢复仅通知登记过该次故障实收的人，发送前重查状态。待发升级与恢复保留在独立字段，旧进程回退时忽略该字段。升级和回滚均保留原 SQLite 与手机队列。两台 Bark 设备仍可能依赖同一服务，接收进程的同步网络请求和出口预算也可能延迟投递。真实接手时限、备用服务和生产效果须单独验证。
