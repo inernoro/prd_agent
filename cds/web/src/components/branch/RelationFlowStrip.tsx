@@ -231,19 +231,47 @@ function Chip({ chip, index }: { chip: FlowChip; index: number }): JSX.Element {
  */
 function Column({ chips, width, offset = 0 }: { chips: FlowChip[]; width: number; offset?: number }): JSX.Element {
   return (
-    <div className="flex min-w-0 flex-col justify-center" style={{ gap: ROW_GAP, flex: `1 1 ${width}px`, minWidth: width, maxWidth: Math.round(width * 1.6) }}>
+    <div className="flex min-w-0 flex-col justify-center" style={{ gap: ROW_GAP, flex: `1 1 ${width}px`, minWidth: width, maxWidth: Math.round(width * 2.1) }}>
       {chips.map((c, i) => <Chip key={c.id} chip={c} index={offset + i} />)}
     </div>
   );
 }
 
-const W = { entry: 280, shell: 236, member: 236, infra: 176, ext: 248, conn: 56 } as const;
-/** 泳道左右内边距 + 边框（px-4 在 85% 根字号下约 27px，再加 2px 边框，留余量取 32） */
-const LANE_CHROME = 32;
-/** 横排时整行至少要多宽（各列基准宽 + 连接器）。容器比这窄就改竖排，不再横向滚动或裁掉一截 */
+const W = { entry: 138, shell: 132, member: 140, infra: 128, ext: 142, conn: 56 } as const;
+/** 泳道左右内边距 + 边框（px-3.5 在 85% 根字号下约 24px，再加 2px 边框，留余量取 28） */
+const LANE_CHROME = 28;
+/** 横排时整行至少要多宽（各列基准宽 + 连接器）。抽屉桌面宽度（~768px）可直接展示四泳道横排，窄屏自动切竖排 */
 export function flowRowMin(model: FlowModel): number {
   const tailW = model.tail.some((c) => c.kind === 'ext') ? W.ext : W.infra;
   return W.entry + W.conn + W.shell + (model.members.length > 0 ? W.conn + W.member : 0) + (model.tail.length > 0 ? W.conn + tailW : 0);
+}
+
+/**
+ * 过滤未直接引用的项目级共享基础设施（如其他 PR 遗留的临时 Redis / DB 实例），
+ * 默认仅展开有连线、跨项目引用或有问题的尾列节点，避免 6~8 个无关实例把关系卡撑到上千像素高。
+ */
+function partitionTail(model: FlowModel, showAll: boolean): { visibleTail: FlowChip[]; visibleTailLinks: FlowLink[]; hiddenCount: number } {
+  if (model.tail.length === 0) return { visibleTail: [], visibleTailLinks: [], hiddenCount: 0 };
+  const linked = new Set(model.tailLinks.map((l) => l.to));
+  const keepIdx: number[] = [];
+  model.tail.forEach((c, idx) => {
+    if (linked.has(idx) || c.kind === 'ext' || Boolean(c.problem)) keepIdx.push(idx);
+  });
+  // 若全部尾节点都无直接连线，默认保留前 2 个做代表，其余折叠
+  const effectiveKeep = keepIdx.length > 0 ? keepIdx : model.tail.map((_, idx) => idx).slice(0, 2);
+  const hiddenCount = model.tail.length - effectiveKeep.length;
+  if (showAll || hiddenCount <= 0) {
+    return { visibleTail: model.tail, visibleTailLinks: model.tailLinks, hiddenCount };
+  }
+  const indexMap = new Map<number, number>();
+  const visibleTail = effectiveKeep.map((oldIdx, newIdx) => {
+    indexMap.set(oldIdx, newIdx);
+    return model.tail[oldIdx];
+  });
+  const visibleTailLinks = model.tailLinks
+    .filter((l) => indexMap.has(l.to))
+    .map((l) => ({ ...l, to: indexMap.get(l.to)! }));
+  return { visibleTail, visibleTailLinks, hiddenCount };
 }
 
 /**
@@ -256,7 +284,12 @@ export function flowRowMin(model: FlowModel): number {
  */
 export function RelationFlowStrip({ model, className }: { model: FlowModel; className?: string }): JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
-  const rowMin = flowRowMin(model);
+  const [showAllInfra, setShowAllInfra] = useState(false);
+  const { visibleTail, visibleTailLinks, hiddenCount } = partitionTail(model, showAllInfra);
+  const effectiveModel: FlowModel = visibleTail.length === model.tail.length
+    ? model
+    : { ...model, tail: visibleTail, tailLinks: visibleTailLinks };
+  const rowMin = flowRowMin(effectiveModel);
   const [stacked, setStacked] = useState(false);
   useEffect(() => {
     const el = hostRef.current;
@@ -268,35 +301,63 @@ export function RelationFlowStrip({ model, className }: { model: FlowModel; clas
     return () => ro.disconnect();
   }, [rowMin]);
 
-  const tailW = model.tail.some((c) => c.kind === 'ext') ? W.ext : W.infra;
-  const inferredMembers = new Set(model.members.map((c, i) => (c.inferred ? i : -1)).filter((i) => i >= 0));
-  const head = <LaneHead title={`主域名${model.entry.name.includes('.') ? ` · ${model.entry.name}` : ''}`} note="壳承接 /，其余按前缀分流" mono={model.entry.name.includes('.')} />;
-  const laneCls = 'rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-4 pb-4 pt-3.5';
+  const tailW = effectiveModel.tail.some((c) => c.kind === 'ext') ? W.ext : W.infra;
+  const inferredMembers = new Set(effectiveModel.members.map((c, i) => (c.inferred ? i : -1)).filter((i) => i >= 0));
+  const infraToggle = hiddenCount > 0 ? (
+    <button
+      type="button"
+      className="inline-flex h-6 shrink-0 items-center rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] px-2 text-[0.72rem] font-medium text-muted-foreground transition-colors hover:text-foreground"
+      onClick={(e) => { e.stopPropagation(); setShowAllInfra((v) => !v); }}
+      data-testid="relation-toggle-unlinked-infra"
+    >
+      {showAllInfra ? `收起 ${hiddenCount} 个未引用实例` : `+${hiddenCount} 未引用共享实例`}
+    </button>
+  ) : null;
+  const head = <LaneHead title={`主域名${effectiveModel.entry.name.includes('.') ? ` · ${effectiveModel.entry.name}` : ''}`} note="左到右四泳道：网关 → 站点壳 → 前缀与内网 → 存储与引用" mono={effectiveModel.entry.name.includes('.')} action={infraToggle} />;
+  const laneCls = 'rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3.5 pb-4 pt-3.5';
   const laneStyle = { backgroundImage: 'radial-gradient(hsl(var(--hairline)) 1px, transparent 1px)', backgroundSize: '26px 26px' };
 
   const flow = stacked ? (
     <div className={laneCls} style={laneStyle} data-testid="relation-strip-main">
       {head}
-      <StackedFlow model={model} />
+      <StackedFlow model={effectiveModel} />
     </div>
   ) : (
     <div className={`overflow-x-auto ${laneCls}`} style={laneStyle} data-testid="relation-strip-main">
       {head}
-      {/* 内层 w-full + 显式最小宽：装得下就按比例撑满（列会长到 1.6 倍基准宽）。justify-center 配 overflow 会把左端裁掉，所以居中靠 mx-auto */}
-      <div className="mx-auto flex w-full items-center justify-center" style={{ minWidth: rowMin }}>
-        <Column chips={[model.entry]} width={W.entry} />
-        <Connector links={[{ from: 0, to: 0, kind: 'prefix' }]} leftRows={1} rightRows={model.shells.length} width={W.conn} />
-        <Column chips={model.shells} width={W.shell} offset={1} />
-        {model.members.length > 0 ? (
+      {/* 四泳道列头：与下方各列共享相同的弹性宽度与连接器间距，不参与连接器纵向中心计算 */}
+      <div className="mx-auto mb-2 flex w-full items-center justify-center text-[0.72rem] font-semibold tracking-wide text-muted-foreground" style={{ minWidth: rowMin }} aria-hidden>
+        <div style={{ flex: `1 1 ${W.entry}px`, minWidth: W.entry, maxWidth: Math.round(W.entry * 2.1) }} className="px-1">1. 公网网关</div>
+        <div style={{ width: W.conn }} className="shrink-0" />
+        <div style={{ flex: `1 1 ${W.shell}px`, minWidth: W.shell, maxWidth: Math.round(W.shell * 2.1) }} className="px-1">2. 站点入口壳 ({effectiveModel.shells.length})</div>
+        {effectiveModel.members.length > 0 ? (
           <>
-            <Connector links={model.shellLinks} leftRows={model.shells.length} rightRows={model.members.length} dashedFrom={inferredMembers} width={W.conn} />
-            <Column chips={model.members} width={W.member} offset={1 + model.shells.length} />
+            <div style={{ width: W.conn }} className="shrink-0" />
+            <div style={{ flex: `1 1 ${W.member}px`, minWidth: W.member, maxWidth: Math.round(W.member * 2.1) }} className="px-1">3. 前缀与内网 ({effectiveModel.members.length})</div>
           </>
         ) : null}
-        {model.tail.length > 0 ? (
+        {effectiveModel.tail.length > 0 ? (
           <>
-            <Connector links={model.tailLinks} leftRows={Math.max(1, model.members.length)} rightRows={model.tail.length} width={W.conn} />
-            <Column chips={model.tail} width={tailW} offset={1 + model.shells.length + model.members.length} />
+            <div style={{ width: W.conn }} className="shrink-0" />
+            <div style={{ flex: `1 1 ${tailW}px`, minWidth: tailW, maxWidth: Math.round(tailW * 2.1) }} className="px-1">4. 已引用存储 ({effectiveModel.tail.length})</div>
+          </>
+        ) : null}
+      </div>
+      {/* 内层 w-full + 显式最小宽：装得下就按比例撑满。justify-center 配 overflow 会把左端裁掉，所以居中靠 mx-auto */}
+      <div className="mx-auto flex w-full items-center justify-center" style={{ minWidth: rowMin }}>
+        <Column chips={[effectiveModel.entry]} width={W.entry} />
+        <Connector links={[{ from: 0, to: 0, kind: 'prefix' }]} leftRows={1} rightRows={effectiveModel.shells.length} width={W.conn} />
+        <Column chips={effectiveModel.shells} width={W.shell} offset={1} />
+        {effectiveModel.members.length > 0 ? (
+          <>
+            <Connector links={effectiveModel.shellLinks} leftRows={effectiveModel.shells.length} rightRows={effectiveModel.members.length} dashedFrom={inferredMembers} width={W.conn} />
+            <Column chips={effectiveModel.members} width={W.member} offset={1 + effectiveModel.shells.length} />
+          </>
+        ) : null}
+        {effectiveModel.tail.length > 0 ? (
+          <>
+            <Connector links={effectiveModel.tailLinks} leftRows={Math.max(1, effectiveModel.members.length)} rightRows={effectiveModel.tail.length} width={W.conn} />
+            <Column chips={effectiveModel.tail} width={tailW} offset={1 + effectiveModel.shells.length + effectiveModel.members.length} />
           </>
         ) : null}
       </div>
@@ -408,12 +469,15 @@ export function StackedFlow({ model }: { model: FlowModel }): JSX.Element {
   );
 }
 
-function LaneHead({ title, note, mono }: { title: string; note: string; /** 标题里带域名时，域名那段用等宽 */ mono?: boolean }): JSX.Element {
+function LaneHead({ title, note, mono, action }: { title: string; note: string; /** 标题里带域名时，域名那段用等宽 */ mono?: boolean; action?: JSX.Element | null }): JSX.Element {
   const [head, ...rest] = title.split(' · ');
   return (
-    <div className="mb-3 flex min-w-0 items-baseline justify-between gap-4 text-[0.75rem] text-muted-foreground">
+    <div className="mb-2.5 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[0.75rem] text-muted-foreground">
       <span className="min-w-0 truncate font-semibold text-foreground-muted" title={title}>{head}{rest.length ? <> · <span className={mono ? 'font-mono font-medium' : ''}>{rest.join(' · ')}</span></> : null}</span>
-      <span className="hidden shrink-0 sm:inline">{note}</span>
+      <div className="flex items-center gap-2">
+        <span className="hidden shrink-0 lg:inline">{note}</span>
+        {action}
+      </div>
     </div>
   );
 }
