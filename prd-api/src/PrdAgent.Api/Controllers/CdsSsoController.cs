@@ -187,10 +187,12 @@ public sealed class CdsSsoController(
             if (flow.PanelBinding && (string.IsNullOrWhiteSpace(authorization.PreferredUsername)
                 || authorization.PreferredUsername.Length > 120 || authorization.PreferredUsername.Any(char.IsControl)))
                 return Result("unavailable");
-            var local = flow.BindingUser ?? await sessions.ResolveLocalAccountAsync(authorization.Subject, ct);
+            var (local, choose) = flow.BindingUser is null
+                ? await sessions.ResolveLoginAsync(authorization.Subject, ct)
+                : (flow.BindingUser, false);
             if (local is null) return Result("unbound");
             var localUser = await sessions.FindLoginUserAsync(local, ct);
-            if (flow.BindingUser is null && (flow.ChooseProjectAccount || localUser is null))
+            if (flow.BindingUser is null && (choose || flow.ChooseProjectAccount || localUser is null))
             {
                 var candidates = await sessions.BoundLoginUsersAsync(authorization.Subject, ct);
                 // If the saved account can no longer sign in, let the user confirm a different identity.

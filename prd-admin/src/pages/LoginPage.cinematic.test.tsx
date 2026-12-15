@@ -105,6 +105,19 @@ describe('登录表单与快速入场', () => {
     expect(host.textContent?.includes('切换 CDS 账号')).toBe(!hidden);
   });
 
+  it.each(['unbound', 'denied'])('CDS 返回 %s 后撤回无效快捷登录，切换账号保留原目标', async (result) => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: false, cdsEnabled: true } });
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => Response.json({ enabled: true, panelBinding: true })));
+    await mount('/login?cdsSso=' + result + '&returnUrl=%2Fquick-creation-agent');
+    expect(host.querySelector('a[data-cds-login-entry]')).toBeNull();
+    expect(host.querySelector('a[href*="switchAccount=true"]')?.getAttribute('href'))
+      .toBe('/api/v1/auth/cds/start?returnUrl=%2Fquick-creation-agent&switchAccount=true');
+    expect(host.querySelector('input[type="password"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('账户管理');
+    expect(host.textContent?.includes('绑定当前账号')).toBe(result === 'unbound');
+    expect(navigation.navigate).toHaveBeenCalledWith('/login?returnUrl=%2Fquick-creation-agent', { replace: true });
+  });
+
   it('初次打开登录页遇到网关错误后会自动交出浮窗登录入口', async () => {
     vi.useFakeTimers();
     try {
