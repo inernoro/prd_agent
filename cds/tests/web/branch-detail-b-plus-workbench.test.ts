@@ -5,6 +5,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { drawerTabs } from '../../web/src/components/branch/drawerTabs.js';
 import { isSameCommitSha } from '../../web/src/components/branch/BranchCommitsLedger.js';
+import {
+  mergeRuntimeOverrideFields,
+  resolveSingleServiceSseOutcome,
+} from '../../web/src/components/branch/BranchServiceMaintenanceBar.js';
 import { OverviewPanel } from '../../web/src/components/branch/OverviewPanel.js';
 
 const SRC = path.resolve(__dirname, '../../web/src');
@@ -100,5 +104,83 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(isSameCommitSha('e34ec02', 'e34ec02a56cbf6f107ca4489dbd450ee6816b4e8')).toBe(true);
     expect(isSameCommitSha('e34ec02', 'b4a716e')).toBe(false);
     expect(isSameCommitSha('', 'e34ec02')).toBe(false);
+  });
+
+  it('单容器运行时参数覆写保存时完整保留 readinessProbe / resources / dbInit 等非本面板字段', () => {
+    const merged = mergeRuntimeOverrideFields(
+      {
+        dockerImage: 'old/image:1',
+        readinessProbe: { path: '/healthz', timeoutSeconds: 10 },
+        resources: { memoryMB: 2048, cpus: 2 },
+        dbInit: { mode: 'seed' },
+        dbScope: 'per-branch',
+      },
+      {
+        dockerImage: '',
+        command: 'dotnet PrdAgent.Api.dll',
+        containerPort: 8080,
+        pathPrefixes: ['/api/'],
+        startupSignal: 'Now listening on',
+      },
+    );
+    expect(merged).toEqual({
+      command: 'dotnet PrdAgent.Api.dll',
+      containerPort: 8080,
+      pathPrefixes: ['/api/'],
+      startupSignal: 'Now listening on',
+      readinessProbe: { path: '/healthz', timeoutSeconds: 10 },
+      resources: { memoryMB: 2048, cpus: 2 },
+      dbInit: { mode: 'seed' },
+      dbScope: 'per-branch',
+    });
+  });
+
+  it('单服务 SSE 重部署严格依据终态事件判定成败，拒绝假阳性成功提示', () => {
+    expect(resolveSingleServiceSseOutcome([{ event: 'step', data: { title: 'building' } }], 'api')).toEqual({
+      ok: false,
+      message: 'api 部署流在收到终态前中断，请查看容器日志确认状态',
+    });
+    expect(
+      resolveSingleServiceSseOutcome(
+        [{ event: 'complete', data: { ok: false, message: '容器启动超时' } }],
+        'api',
+      ),
+    ).toEqual({
+      ok: false,
+      message: '容器启动超时',
+    });
+    expect(
+      resolveSingleServiceSseOutcome(
+        [{ event: 'error', data: { message: '构建退出码 1' } }],
+        'api',
+      ),
+    ).toEqual({
+      ok: false,
+      message: '构建退出码 1',
+    });
+    expect(
+      resolveSingleServiceSseOutcome(
+        [{ event: 'complete', data: { ok: true, operationStatus: 'merged' } }],
+        'api',
+      ),
+    ).toEqual({
+      ok: true,
+      acceptedStatus: 'merged',
+    });
+    expect(
+      resolveSingleServiceSseOutcome(
+        [{ event: 'complete', data: { ok: true } }],
+        'api',
+      ),
+    ).toEqual({
+      ok: true,
+      acceptedStatus: null,
+    });
+  });
+
+  it('配置待生效提示不被原地 restart 误清，且服务焦点请求在消费后即释放', () => {
+    const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
+    expect(drawer).toContain("if (action === 'deploy' || action === 'stop')");
+    expect(drawer).toContain('onFocusConsumed={() => setMaintenanceFocusProfileId(null)}');
   });
 });

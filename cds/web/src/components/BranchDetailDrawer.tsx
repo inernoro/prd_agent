@@ -1193,6 +1193,8 @@ export function BranchDetailDrawer({
   const [splitLogsOpen, setSplitLogsOpen] = useState(false);
   const [secondaryLogServiceId, setSecondaryLogServiceId] = useState<string | null>(null);
   const [secondaryServiceLogs, setSecondaryServiceLogs] = useState<ServiceLogsState>({ status: 'idle' });
+  const secondaryLogGateRef = useRef(createLatestWinsGate());
+  const activeSecondaryLogIdRef = useRef<string | null>(null);
   const userPickedLogsModeRef = useRef(false);
   const [logQuery, setLogQuery] = useState('');
   const logsSectionRef = useRef<HTMLElement | null>(null);
@@ -1351,6 +1353,8 @@ export function BranchDetailDrawer({
     setSplitLogsOpen(false);
     setSecondaryLogServiceId(null);
     setSecondaryServiceLogs({ status: 'idle' });
+    secondaryLogGateRef.current.newSession();
+    activeSecondaryLogIdRef.current = null;
     // 2026-05-14 Codex review P2：切到另一分支时必须清空内联容器日志的
     // 用户选择，否则 drawer 复用、且新分支有同名 profileId 时，旧分支选过
     // 的 profile 会粘住，deploymentLogProfileId 不再回退到新分支的
@@ -1621,7 +1625,9 @@ export function BranchDetailDrawer({
       const method = action === 'delete' ? 'DELETE' : 'POST';
       // 删分支带上派生库的去向（收敛 3）：默认保留，勾选丢弃的走后端门禁
       await apiRequest(path, extra?.dbs ? { method, body: { dbs: extra.dbs.map((d) => ({ entryId: d.entryId, dbName: d.dbName, action: d.action, ...(d.confirmDbName ? { confirmDbName: d.confirmDbName } : {}) })) } } : { method });
-      if (action === 'deploy' || action === 'restart' || action === 'stop') {
+      // 原地 restart 仅重启既有容器，不会把新环境变量、数据库隔离或容器命令/端口重建进容器，
+      // 因此仅在重新部署（deploy）或停止（stop）后清除待重部署配置提醒（Codex P2）。
+      if (action === 'deploy' || action === 'stop') {
         setPendingConfigRestart(null);
       }
       onToast?.(`${label} 已提交`);
@@ -1754,16 +1760,20 @@ export function BranchDetailDrawer({
 
   const loadSecondaryServiceLogs = useCallback(async (profileId: string) => {
     if (!branchId) return;
+    const forBranch = branchId;
+    const ticket = secondaryLogGateRef.current.begin();
     setSecondaryLogServiceId(profileId);
     setSecondaryServiceLogs({ status: 'loading', profileId });
     const [pid, memberId] = profileId.split('::');
     try {
-      const res = await apiRequest<{ logs: string }>(`/api/branches/${encodeURIComponent(branchId)}/container-logs`, {
+      const res = await apiRequest<{ logs: string }>(`/api/branches/${encodeURIComponent(forBranch)}/container-logs`, {
         method: 'POST',
         body: memberId ? { profileId: pid, memberId } : { profileId },
       });
+      if (branchIdRef.current !== forBranch || !secondaryLogGateRef.current.accept(ticket)) return;
       setSecondaryServiceLogs({ status: 'ok', profileId, logs: res.logs || '' });
     } catch (err) {
+      if (branchIdRef.current !== forBranch || !secondaryLogGateRef.current.accept(ticket)) return;
       const message = err instanceof ApiError ? err.message : String(err);
       setSecondaryServiceLogs({ status: 'error', profileId, message });
     }
@@ -1781,7 +1791,8 @@ export function BranchDetailDrawer({
           await loadTriggerLogs();
         } else if (logsMode === 'container') {
           if (selectedServiceId) await loadServiceLogs(selectedServiceId);
-          if (splitLogsOpen && secondaryLogServiceId) await loadSecondaryServiceLogs(secondaryLogServiceId);
+          const secondaryTarget = secondaryLogServiceId || activeSecondaryLogIdRef.current;
+          if (splitLogsOpen && secondaryTarget) await loadSecondaryServiceLogs(secondaryTarget);
         }
       } else if (activeTab === 'config') {
         await loadEnv();
@@ -2256,6 +2267,8 @@ export function BranchDetailDrawer({
     if (!secondaryLogServiceId) return fallback;
     return services.find((svc) => svc.profileId === secondaryLogServiceId) || fallback;
   }, [secondaryLogServiceId, selectedService?.profileId, services]);
+  activeSecondaryLogIdRef.current = secondaryLogService?.profileId ?? null;
+  const effectiveWideDrawer = wideMode || (activeTab === 'logs' && logsMode === 'container' && splitLogsOpen);
 
   const tabBadges = useMemo<Partial<Record<DrawerTab, DrawerTabBadge>>>(() => {
     const map: Partial<Record<DrawerTab, DrawerTabBadge>> = {};
@@ -2369,7 +2382,7 @@ export function BranchDetailDrawer({
       />
       <div
         ref={drawerPanel}
-        className={`cds-branch-detail-drawer cds-drawer-anim relative z-10 ml-auto flex h-full w-full flex-col bg-[hsl(var(--surface-base))] shadow-2xl ${wideMode ? 'md:w-[min(96vw,90rem)] md:border-l' : 'md:w-2/3 md:border-l'} md:border-[hsl(var(--hairline))]`}
+        className={`cds-branch-detail-drawer cds-drawer-anim relative z-10 ml-auto flex h-full w-full flex-col bg-[hsl(var(--surface-base))] shadow-2xl ${effectiveWideDrawer ? 'md:w-[min(96vw,90rem)] md:border-l' : 'md:w-2/3 md:border-l'} md:border-[hsl(var(--hairline))]`}
         style={{ minHeight: 0 }}
       >
         {factsUpdatedAt ? <div className="shrink-0 px-4 pt-2 text-right text-[0.625rem] text-muted-foreground" aria-label="部署事实更新时间">事实更新于 {new Date(factsUpdatedAt).toLocaleTimeString('zh-CN')} · 自动刷新</div> : null}
@@ -2684,16 +2697,6 @@ export function BranchDetailDrawer({
                       <Button
                         type="button"
                         size="sm"
-                        variant="outline"
-                        disabled={!!currentActionBusy}
-                        onClick={() => void runBranchAction('restart', '重新启动')}
-                      >
-                        <RefreshCw />
-                        快速重启
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
                         variant="ghost"
                         onClick={() => setPendingConfigRestart(null)}
                       >
@@ -2737,6 +2740,7 @@ export function BranchDetailDrawer({
                       canManageConsole={canManageConsole}
                       services={branch.services || {}}
                       focusProfileId={maintenanceFocusProfileId}
+                      onFocusConsumed={() => setMaintenanceFocusProfileId(null)}
                       onOpenServiceLogs={(pid) => openContainerLogs(pid)}
                       onBranchRefresh={load}
                       onConfigMutated={(reason) => setPendingConfigRestart(reason)}
@@ -2886,6 +2890,9 @@ export function BranchDetailDrawer({
                               if (logsMode === 'http') return void load();
                               const target = selectedServiceId || selectedService?.profileId;
                               if (target) void loadServiceLogs(target);
+                              if (splitLogsOpen && secondaryLogService?.profileId) {
+                                void loadSecondaryServiceLogs(secondaryLogService.profileId);
+                              }
                             }}
                           >
                             <RefreshCw />
@@ -2935,12 +2942,9 @@ export function BranchDetailDrawer({
                                 type="button"
                                 size="sm"
                                 variant={splitLogsOpen ? 'secondary' : 'outline'}
-                                className="hidden lg:inline-flex"
+                                className={splitLogsOpen ? 'inline-flex' : 'hidden lg:inline-flex'}
                                 title="并排同时观察两个容器的实时标准输出（适合前端 + API 或网关 + 上游联调）"
-                                onClick={() => {
-                                  if (!wideMode && !splitLogsOpen) toggleWideMode();
-                                  setSplitLogsOpen((prev) => !prev);
-                                }}
+                                onClick={() => setSplitLogsOpen((prev) => !prev)}
                                 data-testid="toggle-split-container-logs"
                               >
                                 <Columns2 />
@@ -3001,6 +3005,15 @@ export function BranchDetailDrawer({
                                       {svc.profileId}
                                     </button>
                                   ))}
+                                  <button
+                                    type="button"
+                                    className="ml-1 inline-flex items-center rounded p-0.5 text-muted-foreground hover:text-foreground"
+                                    title="关闭对照容器"
+                                    aria-label="关闭对照容器"
+                                    onClick={() => setSplitLogsOpen(false)}
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
                                 </div>
                               </div>
                               <ServiceLogsPanel

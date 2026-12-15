@@ -26,6 +26,7 @@ interface ProfileOverridePayload {
   startupSignal?: string;
   dbScope?: 'shared' | 'per-branch';
   notes?: string;
+  [extraKey: string]: unknown;
 }
 
 interface MaintenanceProfileRow {
@@ -101,19 +102,88 @@ function extractSseLine(event: string, data: unknown): string {
   return event;
 }
 
-function compactOverrideFields(override: ProfileOverridePayload): ProfileOverridePayload {
-  const next: ProfileOverridePayload = {};
-  if (override.dockerImage?.trim()) next.dockerImage = override.dockerImage.trim();
-  if (override.command?.trim()) next.command = override.command.trim();
-  if (override.containerWorkDir?.trim()) next.containerWorkDir = override.containerWorkDir.trim();
-  if (typeof override.containerPort === 'number' && override.containerPort > 0) next.containerPort = override.containerPort;
-  if (override.env && Object.keys(override.env).length > 0) next.env = override.env;
-  if (override.pathPrefixes && override.pathPrefixes.length > 0) next.pathPrefixes = override.pathPrefixes;
-  if (override.activeDeployMode !== undefined) next.activeDeployMode = override.activeDeployMode.trim();
-  if (override.startupSignal?.trim()) next.startupSignal = override.startupSignal.trim();
-  if (override.dbScope) next.dbScope = override.dbScope;
-  if (override.notes?.trim()) next.notes = override.notes.trim();
+export interface RuntimeOverrideEdits {
+  dockerImage: string;
+  command: string;
+  containerPort?: number;
+  pathPrefixes: string[];
+  startupSignal: string;
+}
+
+/**
+ * 合并本面板负责的 5 个运行时覆写字段，完整保留 readinessProbe / dbInit / resources /
+ * activeDeployMode / dbScope / env 等本面板未编辑的既有覆写字段（PUT 接口为整对象替换）。
+ */
+export function mergeRuntimeOverrideFields(
+  existing: ProfileOverridePayload | null | undefined,
+  edits: RuntimeOverrideEdits,
+): ProfileOverridePayload {
+  const next: ProfileOverridePayload = { ...(existing || {}) };
+
+  if (edits.dockerImage.trim()) next.dockerImage = edits.dockerImage.trim();
+  else delete next.dockerImage;
+
+  if (edits.command.trim()) next.command = edits.command.trim();
+  else delete next.command;
+
+  if (typeof edits.containerPort === 'number' && edits.containerPort > 0) next.containerPort = edits.containerPort;
+  else delete next.containerPort;
+
+  if (edits.pathPrefixes.length > 0) next.pathPrefixes = edits.pathPrefixes;
+  else delete next.pathPrefixes;
+
+  if (edits.startupSignal.trim()) next.startupSignal = edits.startupSignal.trim();
+  else delete next.startupSignal;
+
+  for (const [k, v] of Object.entries(next)) {
+    if (v === undefined || v === null) delete next[k];
+  }
   return next;
+}
+
+export function resolveSingleServiceSseOutcome(
+  events: Array<{ event: string; data: unknown }>,
+  profileId: string,
+): { ok: true; acceptedStatus: 'merged' | 'joined' | null } | { ok: false; message: string } {
+  let terminal: 'ok' | 'failed' | null = null;
+  let acceptedStatus: 'merged' | 'joined' | null = null;
+  let failureDetail = '';
+
+  for (const { event, data } of events) {
+    if (event === 'error') {
+      terminal = 'failed';
+      const line = extractSseLine(event, data);
+      if (line && line !== 'error') failureDetail = line;
+    } else if (event === 'complete') {
+      const obj = data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+      const explicitNotOk = Boolean(obj && 'ok' in obj && !obj.ok);
+      const opStatus = obj?.operationStatus;
+      if (explicitNotOk || opStatus === 'failed' || opStatus === 'error' || opStatus === 'cancelled') {
+        terminal = 'failed';
+        const line = extractSseLine(event, data);
+        if (line && line !== 'complete') failureDetail = line;
+      } else {
+        terminal = 'ok';
+        if (opStatus === 'merged' || opStatus === 'joined') {
+          acceptedStatus = opStatus;
+        }
+      }
+    }
+  }
+
+  if (terminal === 'failed') {
+    return {
+      ok: false,
+      message: failureDetail || `${profileId} 单服务重部署未通过，请查看诊断输出或容器日志`,
+    };
+  }
+  if (terminal === null) {
+    return {
+      ok: false,
+      message: `${profileId} 部署流在收到终态前中断，请查看容器日志确认状态`,
+    };
+  }
+  return { ok: true, acceptedStatus };
 }
 
 function statusText(status: string): string {
@@ -137,6 +207,7 @@ export function BranchServiceMaintenanceBar({
   canManageConsole,
   services,
   focusProfileId,
+  onFocusConsumed,
   onOpenServiceLogs,
   onBranchRefresh,
   onConfigMutated,
@@ -148,6 +219,7 @@ export function BranchServiceMaintenanceBar({
   canManageConsole: boolean;
   services: Record<string, MaintenanceServiceState>;
   focusProfileId?: string | null;
+  onFocusConsumed?: () => void;
   onOpenServiceLogs?: (profileId: string) => void;
   onBranchRefresh: () => Promise<unknown> | void;
   onConfigMutated?: (reason: string) => void;
@@ -189,14 +261,16 @@ export function BranchServiceMaintenanceBar({
   } | null>(null);
 
   useEffect(() => {
-    if (focusProfileId && allIds.includes(focusProfileId)) {
-      setSelectedId(focusProfileId);
-      return;
-    }
+    if (!focusProfileId || !allIds.includes(focusProfileId)) return;
+    setSelectedId(focusProfileId);
+    onFocusConsumed?.();
+  }, [allIds, focusProfileId, onFocusConsumed]);
+
+  useEffect(() => {
     if (!selectedId || !allIds.includes(selectedId)) {
       setSelectedId(defaultId);
     }
-  }, [allIds, defaultId, focusProfileId, selectedId]);
+  }, [allIds, defaultId, selectedId]);
 
   const selectedService = serviceList.find((item) => item.profileId === selectedId) || null;
   const selectedProfile = profiles.find((item) => item.profileId === selectedId) || null;
@@ -240,11 +314,12 @@ export function BranchServiceMaintenanceBar({
       lines: [],
     });
     try {
-      let acceptedStatus: 'merged' | 'joined' | null = null;
+      const seenEvents: Array<{ event: string; data: unknown }> = [];
       await postSse(
         `/api/branches/${encodeURIComponent(branchId)}/deploy/${encodeURIComponent(profileId)}`,
         {},
         (event, data) => {
+          seenEvents.push({ event, data });
           const line = extractSseLine(event, data);
           if (line) {
             setTaskState((prev) => prev ? {
@@ -252,15 +327,15 @@ export function BranchServiceMaintenanceBar({
               lines: [...prev.lines.slice(-40), line],
             } : prev);
           }
-          if (event === 'complete' && typeof data === 'object' && data !== null) {
-            const opStatus = (data as { operationStatus?: unknown }).operationStatus;
-            if (opStatus === 'merged' || opStatus === 'joined') acceptedStatus = opStatus;
-          }
         },
       );
-      const doneMsg = acceptedStatus === 'joined'
+      const outcome = resolveSingleServiceSseOutcome(seenEvents, profileId);
+      if (!outcome.ok) {
+        throw new Error(outcome.message);
+      }
+      const doneMsg = outcome.acceptedStatus === 'joined'
         ? '同一提交的部署已在进行中，本次请求已并入在途部署'
-        : acceptedStatus === 'merged'
+        : outcome.acceptedStatus === 'merged'
           ? '部署请求已合并，当前部署完成后自动执行'
           : `${profileId} 单服务重部署完成`;
       setTaskState((prev) => ({
@@ -272,7 +347,7 @@ export function BranchServiceMaintenanceBar({
       onToast?.(doneMsg);
       await onBranchRefresh();
     } catch (err) {
-      const message = err instanceof ApiError ? err.message : String(err);
+      const message = err instanceof ApiError ? err.message : err instanceof Error ? err.message : String(err);
       setTaskState((prev) => ({
         kind: 'deploy',
         status: 'error',
@@ -356,35 +431,30 @@ export function BranchServiceMaintenanceBar({
     }
   }, [branchId, canManageConsole, deploySingleService, onBranchRefresh, onToast]);
 
-  const saveRuntimeOverride = useCallback(async () => {
-    if (!canManageConsole || !selectedProfile) return;
+  const saveRuntimeOverride = useCallback(async (): Promise<boolean> => {
+    if (!canManageConsole || !selectedProfile) return false;
     const trimmedPort = draftPort.trim();
     let parsedPort: number | undefined;
     if (trimmedPort) {
       const num = Number.parseInt(trimmedPort, 10);
       if (!Number.isFinite(num) || num <= 0) {
         onToast?.('容器端口覆写必须是正整数');
-        return;
+        return false;
       }
       parsedPort = num;
     }
-    const next: ProfileOverridePayload = { ...(selectedProfile.override || {}) };
-    if (draftImage.trim()) next.dockerImage = draftImage.trim();
-    else delete next.dockerImage;
-    if (draftCommand.trim()) next.command = draftCommand.trim();
-    else delete next.command;
-    if (parsedPort) next.containerPort = parsedPort;
-    else delete next.containerPort;
     const prefixes = draftPrefixes.split(',').map((item) => item.trim()).filter(Boolean);
-    if (prefixes.length > 0) next.pathPrefixes = prefixes;
-    else delete next.pathPrefixes;
-    if (draftSignal.trim()) next.startupSignal = draftSignal.trim();
-    else delete next.startupSignal;
+    const merged = mergeRuntimeOverrideFields(selectedProfile.override, {
+      dockerImage: draftImage,
+      command: draftCommand,
+      containerPort: parsedPort,
+      pathPrefixes: prefixes,
+      startupSignal: draftSignal,
+    });
 
-    const compacted = compactOverrideFields(next);
     setSavingOverride(true);
     try {
-      if (Object.keys(compacted).length === 0) {
+      if (Object.keys(merged).length === 0) {
         await apiRequest(
           `/api/branches/${encodeURIComponent(branchId)}/profile-overrides/${encodeURIComponent(selectedProfile.profileId)}`,
           { method: 'DELETE' },
@@ -392,17 +462,19 @@ export function BranchServiceMaintenanceBar({
       } else {
         await apiRequest(
           `/api/branches/${encodeURIComponent(branchId)}/profile-overrides/${encodeURIComponent(selectedProfile.profileId)}`,
-          { method: 'PUT', body: compacted },
+          { method: 'PUT', body: merged },
         );
       }
       onToast?.(`${selectedProfile.profileId} 单容器覆写已保存，重部署该服务后生效`);
       if (branchRunning) {
-        onConfigMutated?.(`服务 ${selectedProfile.profileId} 的启动参数覆写已保存，需重部署或重启后对运行中容器生效。`);
+        onConfigMutated?.(`服务 ${selectedProfile.profileId} 的启动参数覆写已保存，需重新部署后对运行中容器生效。`);
       }
       await Promise.all([overridesRead.refresh(), onBranchRefresh()]);
+      return true;
     } catch (err) {
       const message = err instanceof ApiError ? err.message : String(err);
       onToast?.(`保存容器覆写失败：${message}`);
+      return false;
     } finally {
       setSavingOverride(false);
     }
@@ -731,7 +803,10 @@ export function BranchServiceMaintenanceBar({
                     variant="outline"
                     disabled={savingOverride || taskBusy}
                     onClick={() => {
-                      void saveRuntimeOverride().then(() => deploySingleService(selectedProfile.profileId));
+                      void (async () => {
+                        const saved = await saveRuntimeOverride();
+                        if (saved) await deploySingleService(selectedProfile.profileId);
+                      })();
                     }}
                   >
                     <Play />
