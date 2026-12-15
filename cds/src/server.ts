@@ -4749,7 +4749,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use((req, _res, next) => {
     const h = trustedClusterIdentity(req) ? undefined : presentedAiAccessKey(req);
     // Even on an open controller receipts and approval grants belong to a verified caller.
-    if (authMode === 'disabled' && h && isOperatorTraffic(req.path) && !isAuthenticatedHuman(req)) {
+    if (authMode === 'disabled' && isOperatorTraffic(req.path) && !isAuthenticatedHuman(req) && !trustedClusterIdentity(req)) {
       const session = resolveAiSession(req, deps.stateService);
       if (session) Object.assign(req, { _aiSession: session });
     }

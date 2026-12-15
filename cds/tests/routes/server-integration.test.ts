@@ -426,6 +426,30 @@ describe('Server route ordering (regression)', () => {
     });
   }
 
+  it('关闭站点登录时运维仍验证已批准的配对令牌，撤销即失效', async () => {
+    vi.stubEnv('CDS_AUTH_MODE', 'disabled');
+    vi.stubEnv('CDS_CACHE_BASE', path.join(tmpDir, 'cache'));
+    try {
+      server = await startServer(buildRealServerWithHttpLogs([]));
+      const url = '/api/cds-system/operator/';
+      const pair = await requestJson(server, 'POST', '/api/ai/request-access', {agentName:'fixture-operator'});
+      const { requestId } = JSON.parse(pair.body);
+      expect((await requestJson(server, 'POST', '/api/ai/approve/'+requestId, {})).status).toBe(200);
+      const { token } = JSON.parse((await request(server, '/api/ai/request-status/'+requestId)).body);
+      expect(token).toBeTruthy();
+      const headers = {'X-CDS-AI-Token':token};
+      expect((await request(server,url+'capabilities',headers)).status).toBe(200);
+      const submitted = await requestJson(server,'POST',url+'request',{opId:'host.stats'},headers);
+      expect(submitted.status).toBe(202);
+      const target = url+'requests/'+JSON.parse(submitted.body).receipt.id;
+      expect((await request(server,target,headers)).status).toBe(200);
+      expect((await request(server,url+'mine',headers)).status).toBe(200);
+      expect((await request(server,target,{'X-CDS-AI-Token':'unknown'})).status).toBe(401);
+      expect((await requestJson(server,'DELETE','/api/ai/sessions/'+requestId,{})).status).toBe(200);
+      expect((await request(server,target,headers)).status).toBe(401);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it.each(['disabled', 'basic'])('运维回执始终跟随真实身份且 HTTP 日志不含操作输入输出 (%s)', async mode => {
     const logs: HttpLogRecord[] = [];
     vi.stubEnv('CDS_AUTH_MODE', mode);
