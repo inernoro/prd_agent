@@ -31,7 +31,8 @@ public sealed partial class DesignArtifactsController
             OpenDesignFailureMessage.ResourceCode => "网页未通过交付检查。生成的页面包含不支持的资源引用或嵌入内容，原稿已保存。可用原稿重试，并使用随页面保存的图片。",
             "open_design_execution_failed" => "设计服务未能交付完整作品，原稿已保存。请用原稿重试，若再次失败，请将任务链接交给管理员。",
             OpenDesignFailureMessage.NoRouteCode => OpenDesignFailureMessage.NoRouteMessage,
-            "open_design_run_failed" => "生成服务在执行中报错，未返回具体原因。请将任务链接交给管理员排查，处理后可用原稿重试。",
+            OpenDesignFailureMessage.GatewayResponseCode => OpenDesignFailureMessage.GatewayResponseMessage,
+            "open_design_run_failed" => "生成服务中途停止，暂未查明原因。可用原稿重试，若再次失败，请将任务链接交给管理员排查。",
             _ => GatewayBillingFailure.FromCode(code)?.UserMessage,
         };
 
@@ -60,7 +61,7 @@ public sealed partial class DesignArtifactsController
     private async Task<string?> LastDesignProviderCodeAsync(DesignArtifactRun run, CancellationToken ct)
     {
         if (run.Status != RunStatuses.Error || (run.RuntimeFailure?.Code ?? run.LifecycleFailureCode)
-            is not (OpenDesignFailureMessage.NoRouteCode or "open_design_run_failed"
+            is not (OpenDesignFailureMessage.NoRouteCode or OpenDesignFailureMessage.GatewayResponseCode or "open_design_run_failed"
                 or "design_output_missing" or "open_design_execution_failed")) return null;
         try
         {

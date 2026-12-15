@@ -57,6 +57,40 @@ public sealed class OpenDesignFailureMessageTests
         Assert.DoesNotContain("上游", OpenDesignFailureMessage.Describe(OpenDesignFailureStage.RemoteRun, "404 Not Found"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GatewayResponseFailureSurvivesDeliveryWithoutGuessingQuota(bool film)
+    {
+        const string payload = """{"code":"open_design_run_failed","message":"reconnecting (unexpected status 502 Bad Gateway: connection error, url: https://example.invalid)"}""";
+        var error = OpenDesignEventTranslator.RemoteFailure(payload, codeFilm: film);
+        var diagnostic = Assert.IsType<OpenDesignRemoteDiagnosticException>(error.InnerException);
+        Assert.Contains("502 Bad Gateway", diagnostic.Diagnostic);
+        var code = diagnostic.ToRuntimeFailure()!.Code;
+        if (!film) code = WebPageDesignArtifactLifecycleAdapter.NormalizeFailureCode(code);
+        Assert.Equal("design_gateway_response_failed", code);
+        var message = PrdAgent.Api.Controllers.Api.DesignArtifactsController.DescribeQuickCreationFailure(code);
+        foreach (var text in new[] { error.Message, message! })
+        {
+            Assert.Contains("连接上游", text);
+            Assert.Contains("重试", text);
+            Assert.DoesNotContain("502", text);
+            Assert.DoesNotContain("invalid", text);
+            Assert.DoesNotContain("额度", text);
+            Assert.DoesNotContain("没有可用", text);
+        }
+    }
+
+    [Theory]
+    [InlineData("open_design_run_failed", "page 502")]
+    [InlineData("design_output_invalid", "unexpected status 502 Bad Gateway")]
+    public void OtherDiagnosticsAreNotGatewayOutages(string code, string reason)
+    {
+        var error = OpenDesignFailureMessage.Failure(OpenDesignFailureStage.RemoteRun, reason, code);
+        var diagnostic = Assert.IsType<OpenDesignRemoteDiagnosticException>(error.InnerException);
+        Assert.Equal(code, diagnostic.ToRuntimeFailure()!.Code);
+    }
+
     [Fact]
     public void WebResourceRejectionReachesTheAuthorWithoutRawDiagnostics()
     {
