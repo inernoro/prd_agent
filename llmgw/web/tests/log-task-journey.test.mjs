@@ -123,6 +123,15 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.match(document.querySelector('#route').textContent, /transaction=row-2/);
     await act(async () => globalThis.__journey.navigate(-1));
     assert.match(document.querySelector('#route').textContent, /requestId=request-2/); assert.doesNotMatch(document.querySelector('#route').textContent, /transaction=/, 'a new manual request search must not inherit the unmatched external replace intent');
+    // A notification targets the alert first. A subsequent explicit lookup targets the request.
+    await act(async () => globalThis.__journey.navigate('/logs?requestId=request-1&alertId=blocked'));
+    assert.doesNotMatch(document.querySelector('#route').textContent, /transaction=/);
+    await act(async () => { const input = document.querySelector('[aria-label="按请求 ID 查找"]'); setter.call(input, 'request-2'); input.dispatchEvent(new dom.window.Event('input', { bubbles: true })); });
+    await act(async () => document.querySelector('form.lg-log-search').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.match(document.querySelector('#route').textContent, /transaction=row-2/);
+    await act(async () => globalThis.__journey.navigate('/logs?requestId=request-1&alertId=blocked'));
+    await click([...document.querySelectorAll('button')].find(el => el.textContent === '上游调用'));
+    assert.doesNotMatch(document.querySelector('#route').textContent, /alertId=/);
     await act(async () => globalThis.__journey.navigate('/logs'));
     await click(document.querySelector('.lg-log-table-row'));
     assert.match(document.querySelector('#route').textContent, /transaction=row-1/);

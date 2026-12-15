@@ -429,6 +429,7 @@ export function LogsView() {
   const updateQuery = (key: string, value: string) => {
     const next = new URLSearchParams(location.search);
     if (value) next.set(key, value); else next.delete(key);
+    if (key === 'requestId' || key === 'view') next.delete('alertId');
     next.delete('transaction'); next.delete('anchor'); next.delete('openRequest');
     if (next.get('liveList') === '1') {
       for (const key of ['from', 'to', 'liveList']) next.delete(key);
