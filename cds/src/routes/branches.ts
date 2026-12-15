@@ -13815,7 +13815,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     if (!dryRun) {
       stateService.updateBranchGithubMeta(id, plan.patch);
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
       branchEvents.emitEvent({
         type: 'branch.updated',
         payload: {
