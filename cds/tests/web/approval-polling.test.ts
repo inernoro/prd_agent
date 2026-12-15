@@ -1,8 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../web/src/lib/api.js';
-import { canReadApproval, createApprovalPollingGate, nextUnseenApproval } from '../../web/src/hooks/approvalPolling.js';
+import { canReadApproval, createApprovalPollingGate, deferApprovalBatch, nextUnseenApproval } from '../../web/src/hooks/approvalPolling.js';
 
 describe('human approval polling', () => {
+  it('收起当前一批后可按编号重开任一笔，心跳不抢焦点，新到申请仍会显示', () => {
+    const a = { id: 'a' }, b = { id: 'b' }, fresh = { id: 'fresh' };
+    const deferred = new Set<string>();
+    const batch = [a, b];
+    expect(nextUnseenApproval(batch, deferred)).toBe(a);
+    deferApprovalBatch(batch, deferred);
+    expect(batch).toEqual([a, b]);
+    expect(nextUnseenApproval([b, a], deferred)).toBeUndefined();
+    expect(nextUnseenApproval([a, b], deferred, 'b')).toBe(b);
+    expect(nextUnseenApproval([fresh, a, b], deferred, 'b')).toBe(b);
+    expect(nextUnseenApproval([a, b, fresh], deferred)).toBe(fresh);
+    expect(nextUnseenApproval([b], deferred)).toBeUndefined();
+  });
+
   it('verifies an unknown write outcome with a new GET after the pre-write snapshot has settled', async () => {
     let finishOld!: (value: string) => void;
     const oldRead = vi.fn(() => new Promise<string>(resolve => { finishOld = resolve; }));
