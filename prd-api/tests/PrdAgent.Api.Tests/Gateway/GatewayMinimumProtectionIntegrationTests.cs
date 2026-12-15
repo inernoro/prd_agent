@@ -287,6 +287,261 @@ public sealed class GatewayMinimumProtectionIntegrationTests
         (await database.Alerts.CountDocumentsAsync(new BsonDocument { { "Kind", "blocked" } })).ShouldBe(1);
     }
 
+    private const string AlertPath = "/gw/logs/consumption-alerts";
+    private const string ReliefPath = AlertPath + "/rate-relief";
+
+    private static async Task<string> StartRelief(HttpClient admin, string alertId, string scope)
+    {
+        var result = await admin.PostAsJsonAsync(ReliefPath, new { alertId, scope, reason = "短期恢复业务" });
+        result.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var response = JsonDocument.Parse(await result.Content.ReadAsStringAsync());
+        var data = response.RootElement.GetProperty("data");
+        (data.GetProperty("expiresAt").GetDateTime() - data.GetProperty("createdAt").GetDateTime())
+            .ShouldBe(TimeSpan.FromMinutes(15));
+        return data.GetProperty("id").GetString()!;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RateRelief_CallerStaysIsolatedAndCountedUntilRestored(bool automatic)
+    {
+        await using var database = await DiagnosticDatabase.CreateAsync();
+        await database.AddCallerAsync(Tenant);
+        await using var console = await Console(database);
+        var admin = console.GetTestClient();
+        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, "admin"));
+        var policy = new Dictionary<string, int> { [automatic ? "AutomaticAppCallerPerHour" : "AppCallerPerHour"] = 1 };
+        await using var first = await Serving(database, policy);
+        await using var second = await Serving(database, policy);
+        var gateway = first.GetTestClient();
+        (await Send(gateway, automatic)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Send(gateway, automatic)).StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        var denied = await database.Alerts.Find(new BsonDocument("Kind", "blocked")).SingleAsync();
+        var alertId = denied["_id"].AsString;
+        var id = await StartRelief(admin, alertId, "app-caller");
+        (await admin.PostAsJsonAsync(ReliefPath, new { alertId, scope = "app-caller", reason = "重复点按" }))
+            .StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Send(second.GetTestClient(), automatic)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Send(gateway, automatic)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        var unchanged = await database.Alerts.Find(new BsonDocument("_id", alertId)).SingleAsync();
+        unchanged["Count"].ToInt64().ShouldBe(2);
+        const string other = "future-business.first::chat";
+        (await Send(gateway, automatic, caller: other)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Send(gateway, automatic, caller: other)).StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        var listed = await admin.GetStringAsync($"{AlertPath}?limit=1&alertId={Uri.EscapeDataString(alertId)}");
+        using var response = JsonDocument.Parse(listed);
+        var data = response.RootElement.GetProperty("data");
+        data.GetProperty("items")[0].GetProperty("id").GetString().ShouldBe(alertId);
+        data.GetProperty("rateReliefs")[0].GetProperty("appCallerCode").GetString().ShouldBe(Caller);
+
+        var remote = console.GetTestClient();
+        remote.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync("another", "admin"));
+        (await remote.GetStringAsync(AlertPath)).ShouldNotContain(id);
+        (await remote.PostAsJsonAsync($"{ReliefPath}/{id}/restore", new { reason = "其他租户" }))
+            .StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await remote.PostAsJsonAsync(ReliefPath, new { alertId, scope = "tenant", reason = "其他租户" }))
+            .StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        remote.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, "viewer"));
+        (await remote.PostAsJsonAsync(ReliefPath, new { alertId, scope = "tenant", reason = "无权限" }))
+            .StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await remote.PostAsJsonAsync($"{ReliefPath}/{id}/restore", new { reason = "无权限" }))
+            .StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        (await admin.PostAsJsonAsync($"{ReliefPath}/{id}/restore", new { reason = "业务恢复" }))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Send(second.GetTestClient(), automatic)).StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        var after = await database.Alerts.Find(new BsonDocument("_id", alertId)).SingleAsync();
+        after["Count"].ToInt64().ShouldBe(5);
+        database.UpstreamCalls.ShouldBe(4);
+        var rejections = await database.RateRejectionsAsync();
+        rejections.Count.ShouldBe(3);
+        rejections.ShouldAllBe(code => code == (automatic ? "AUTOMATIC_CONSUMPTION_LIMITED" : "GATEWAY_SAFETY_LIMITED"));
+        var audits = await database.Data.Database.GetCollection<BsonDocument>("llmgw_operation_audits")
+            .Find(new BsonDocument { { "TargetId", id }, { "Success", true } }).ToListAsync();
+        audits.Count.ShouldBe(2);
+        audits.Select(x => x["Reason"].AsString).ShouldBe(["短期恢复业务", "业务恢复"], ignoreOrder: true);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RateRelief_TenantOnlyOverridesRateChecksAndExpiresWithoutReset(bool explicitRpm)
+    {
+        await using var database = await DiagnosticDatabase.CreateAsync();
+        await using var console = await Console(database);
+        var admin = console.GetTestClient();
+        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, "admin"));
+        await database.AddCallerAsync(Tenant, explicitRpm ? 1 : null);
+        if (explicitRpm)
+            await database.Data.Database.GetCollection<LlmGwTenant>("llmgw_tenants")
+                .UpdateOneAsync(t => t.Id == Tenant, Builders<LlmGwTenant>.Update.Set(t => t.RateLimitPerMinute, 3));
+        await using var app = await Serving(database, new() { ["AppCallerPerHour"] = 1, ["TenantPerHour"] = 3 });
+        var gateway = app.GetTestClient();
+        (await Send(gateway, false)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Send(gateway, false)).StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        var callerAlert = await database.Alerts.Find(new BsonDocument("Kind", "blocked")).SingleAsync();
+        var callerId = await StartRelief(admin, callerAlert["_id"].AsString, "app-caller");
+        (await Send(gateway, false)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Send(gateway, false)).StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        var rejections = await database.RateRejectionsAsync();
+        rejections.ShouldBe(explicitRpm
+            ? new[] { "APP_CALLER_RATE_LIMITED", "TENANT_RATE_LIMITED" }
+            : new[] { "GATEWAY_SAFETY_LIMITED", "GATEWAY_SAFETY_LIMITED" }, ignoreOrder: true);
+        var blocked = await database.Alerts.Find(new BsonDocument { { "Kind", "blocked" }, { "Scope", "tenant" } }).SingleAsync();
+        var alertId = blocked["_id"].AsString;
+        (await admin.PostAsJsonAsync(ReliefPath, new { alertId, scope = "app-caller", reason = "无调用方" }))
+            .StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await admin.PostAsJsonAsync($"{ReliefPath}/{callerId}/restore", new { reason = "切换范围" }))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        var id = await StartRelief(admin, alertId, "tenant");
+        (await Send(gateway, false)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Send(gateway, false, caller: "future-business.first::chat")).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Send(gateway, false, key: "invalid")).IsSuccessStatusCode.ShouldBeFalse();
+        var callers = database.Data.Database.GetCollection<GatewayAppCallerRecord>("llmgw_app_callers");
+        await callers.UpdateOneAsync(r => r.AppCallerCode == Caller, Builders<GatewayAppCallerRecord>.Update.Set(r => r.MonthlyBudgetUsd, 1m));
+        var budget = await Send(gateway, false);
+        (await budget.Content.ReadAsStringAsync()).ShouldContain("APP_CALLER_BUDGET_RESERVATION_UNCONFIGURED");
+        await callers.UpdateOneAsync(r => r.AppCallerCode == Caller, Builders<GatewayAppCallerRecord>.Update.Unset(r => r.MonthlyBudgetUsd));
+        // Force the deadline past without any restore job or reset of the shared counters.
+        var overrides = database.Data.Database.GetCollection<BsonDocument>("llmgw_rate_reliefs");
+        await overrides.UpdateOneAsync(new BsonDocument("ReliefId", id),
+            Builders<BsonDocument>.Update.Set("ExpiresAt", DateTime.UtcNow.AddSeconds(-1)));
+        (await Send(gateway, false)).StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        (await admin.GetStringAsync(AlertPath)).ShouldNotContain(id);
+        var fresh = await StartRelief(admin, alertId, "tenant");
+        (await admin.PostAsJsonAsync($"{ReliefPath}/{id}/restore", new { reason = "旧页面" }))
+            .StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await admin.GetStringAsync(AlertPath)).ShouldContain(fresh);
+        database.UpstreamCalls.ShouldBe(4);
+    }
+
+    [Fact]
+    public async Task RateRelief_OnlyRecentVisibleBlocksCanBeActivatedOnceAcrossReplicas()
+    {
+        await using var database = await DiagnosticDatabase.CreateAsync();
+        await using var first = await Console(database);
+        await using var second = await Console(database);
+        var clients = new[] { first.GetTestClient(), second.GetTestClient() };
+        var token = await database.TokenAsync(Tenant, "admin");
+        foreach (var client in clients)
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        BsonDocument Alert(string id, int days, string kind = "blocked") => new()
+        {
+            { "_id", id }, { "TenantId", Tenant }, { "Status", "open" }, { "Kind", kind },
+            { "Metric", "requests" }, { "Origin", "general" }, { "Scope", "app-caller" },
+            { "AppCallerCode", Caller }, { "RequestType", "chat" },
+            { "CreatedAt", DateTime.UtcNow.AddDays(-days) }, { "UpdatedAt", DateTime.UtcNow.AddDays(-days) },
+            { "WindowStart", DateTime.UtcNow.AddDays(-days) }, { "WindowSeconds", 60 }
+        };
+        await database.Alerts.InsertManyAsync([
+            Alert("recent", 6), Alert("old", 8), Alert("advisory", 1, "warning"),
+            Alert("baseline", 1).Set("Metric", "request_rate_baseline"),
+            Alert("closed", 1).Set("Status", "closed"), Alert("foreign", 1).Set("TenantId", "elsewhere")
+        ]);
+        Task<HttpResponseMessage> Start(int replica, string alertId, string reason = "峰值确认")
+            => clients[replica].PostAsJsonAsync(ReliefPath, new { alertId, scope = "app-caller", reason });
+        foreach (var invisible in new[] { "old", "closed", "foreign" })
+        {
+            (await Start(0, invisible)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+            var filtered = await clients[0].GetStringAsync(AlertPath + "?alertId=" + invisible);
+            filtered.ShouldNotContain($"\"id\":\"{invisible}\"");
+        }
+        (await Start(0, "advisory")).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Start(0, "baseline")).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Start(0, "recent", "   ")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Start(0, "recent", new string('a', 201))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var started = await Task.WhenAll(Start(0, "recent"), Start(1, "recent"));
+        started.Count(r => r.StatusCode == HttpStatusCode.Conflict).ShouldBe(1);
+        using var response = JsonDocument.Parse(await started.Single(r => r.StatusCode == HttpStatusCode.OK).Content.ReadAsStringAsync());
+        var id = response.RootElement.GetProperty("data").GetProperty("id").GetString()!;
+        Task<HttpResponseMessage> Restore(int replica) =>
+            clients[replica].PostAsJsonAsync($"{ReliefPath}/{id}/restore", new { reason = "恢复原限流" });
+        var restored = await Task.WhenAll(Restore(0), Restore(1));
+        restored.Count(r => r.StatusCode == HttpStatusCode.OK).ShouldBe(1);
+        restored.Count(r => r.StatusCode == HttpStatusCode.Conflict).ShouldBe(1);
+        var replacement = await StartRelief(clients[1], "recent", "app-caller");
+        (await Restore(0)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await clients[0].GetStringAsync(AlertPath)).ShouldContain(replacement);
+    }
+
+    [Fact]
+    public async Task RateRelief_AuditFailureCannotDisableProtection()
+    {
+        await using var database = await DiagnosticDatabase.CreateAsync();
+        await using var console = await Console(database);
+        var admin = console.GetTestClient();
+        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, "admin"));
+        await database.Data.Database.CreateCollectionAsync("llmgw_operation_audits",
+            new CreateCollectionOptions<BsonDocument>
+            {
+                Validator = new BsonDocument("$jsonSchema", new BsonDocument("required", new BsonArray { "test-only-required-field" }))
+            });
+        await using var serving = await Serving(database, new() { ["AppCallerPerDay"] = 1 });
+        var gateway = serving.GetTestClient();
+        (await Send(gateway, false)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Send(gateway, false)).StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        var alert = await database.Alerts.Find(new BsonDocument("Kind", "blocked")).SingleAsync();
+        var denied = await admin.PostAsJsonAsync(ReliefPath,
+            new { alertId = alert["_id"].AsString, scope = "tenant", reason = "审计失败" });
+        denied.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        (await Send(gateway, false)).StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        database.UpstreamCalls.ShouldBe(1);
+    }
+
+    [Fact, Trait("Category", "Manual")]
+    public async Task SoakRateReliefWithRealDeadline()
+    {
+        if (Environment.GetEnvironmentVariable("LLMGW_RATE_RELIEF_SOAK") != "1")
+            throw new InvalidOperationException("仅在隔离 Mongo 设置 LLMGW_RATE_RELIEF_SOAK=1 后单独运行，约需 15 分钟。");
+
+        await using var database = await DiagnosticDatabase.CreateAsync();
+        await database.AddCallerAsync(Tenant);
+        await using var console = await Console(database);
+        var admin = console.GetTestClient();
+        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, "admin"));
+        await using var app = await Serving(database, new() { ["AppCallerPerDay"] = 1 });
+        var gateway = app.GetTestClient();
+        var accepted = 0;
+        var rejected = 0;
+        async Task Probe(string stage, HttpStatusCode expected)
+        {
+            using var response = await Send(gateway, false);
+            if (response.StatusCode == HttpStatusCode.OK) accepted++;
+            if (response.StatusCode == HttpStatusCode.TooManyRequests) rejected++;
+            System.Console.WriteLine($"{DateTime.UtcNow:O} {stage} status={(int)response.StatusCode} ok={accepted} blocked={rejected} upstream={database.UpstreamCalls}");
+            response.StatusCode.ShouldBe(expected);
+            database.UpstreamCalls.ShouldBe(accepted);
+        }
+
+        await Probe("initial", HttpStatusCode.OK);
+        await Probe("before", HttpStatusCode.TooManyRequests);
+        var blocked = await database.Alerts.Find(new BsonDocument("Kind", "blocked")).SingleAsync();
+        var alertId = blocked["_id"].AsString;
+        var first = await StartRelief(admin, alertId, "app-caller");
+        await Probe("caller-active", HttpStatusCode.OK);
+        (await admin.PostAsJsonAsync($"{ReliefPath}/{first}/restore", new { reason = "手动恢复验证" }))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        await Probe("restored", HttpStatusCode.TooManyRequests);
+
+        var id = await StartRelief(admin, alertId, "tenant");
+        using var feed = JsonDocument.Parse(await admin.GetStringAsync(AlertPath));
+        var active = feed.RootElement.GetProperty("data").GetProperty("rateReliefs").EnumerateArray()
+            .Single(x => x.GetProperty("id").GetString() == id);
+        var until = active.GetProperty("expiresAt").GetDateTime();
+        System.Console.WriteLine($"UTC deadline={until:O}");
+        while (until - DateTime.UtcNow > TimeSpan.FromSeconds(3))
+        {
+            await Probe("tenant-active", HttpStatusCode.OK);
+            await Task.Delay(TimeSpan.FromMinutes(1));
+        }
+        var remaining = until.AddSeconds(1) - DateTime.UtcNow;
+        if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
+        await Probe("expired", HttpStatusCode.TooManyRequests);
+        (await admin.GetStringAsync(AlertPath)).ShouldNotContain(id);
+    }
+
     [Fact]
     public async Task WarningIsReadableOnlyThroughAuthenticatedTenantAndTeamScope()
     {
@@ -810,6 +1065,12 @@ public sealed class GatewayMinimumProtectionIntegrationTests
         public IMongoCollection<BsonDocument> Alerts => Data.Database.GetCollection<BsonDocument>(GatewayMinimumProtectionCoordinator.AlertsCollection);
         public GwJwt Jwt { get; } = new(new string('x', 64), "phase0-local-test");
         public int UpstreamCalls;
+        public async Task<List<string>> RateRejectionsAsync()
+        {
+            var docs = await Data.Database.GetCollection<BsonDocument>("llmrequestlogs")
+                .Find(new BsonDocument { { "TenantId", Tenant }, { "StatusCode", 429 } }).ToListAsync();
+            return docs.Select(d => d["Error"].AsString).ToList();
+        }
         private readonly MongoClient _client;
         private DiagnosticDatabase(string connection)
         {

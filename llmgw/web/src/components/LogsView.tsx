@@ -41,6 +41,7 @@ import {
   costKindBadgeLabel,
   costKindLabel,
   appDisplayName,
+  gatewayRejection,
   statusBadgeStyle,
   shortModelName,
   userLabel,
@@ -179,7 +180,7 @@ function appDetailsHref(code: string, requestType?: string | null, context: LogT
 
 function LogRowTime({ item, withResult }: { item: LlmLogListItem; withResult: boolean }) {
   const result = deriveLifecycle(item);
-  return <span style={{ color: 'var(--log-text-muted)', whiteSpace: 'nowrap' }} title={fmtDate(item.startedAt)}>{fmtShortTime(item.startedAt)}{withResult ? <span className="lg-log-time-result" style={{ color: item.status === 'failed' ? 'var(--err)' : 'var(--text-secondary)' }}>{item.status ? result.label : '结果未记录'}{item.statusCode != null ? ` · HTTP ${item.statusCode}` : ''}</span> : null}</span>;
+  return <span style={{ color: 'var(--log-text-muted)', whiteSpace: 'nowrap' }} title={fmtDate(item.startedAt)}>{fmtShortTime(item.startedAt)}{withResult ? <span className="lg-log-time-result" style={{ color: item.status === 'failed' ? 'var(--err)' : 'var(--text-secondary)' }}>{gatewayRejection(item)?.label ?? (item.status ? result.label : '结果未记录')}{item.statusCode != null ? ` · HTTP ${item.statusCode}` : ''}</span> : null}</span>;
 }
 
 const alignOf = (a?: ColumnDef['align']): CSSProperties['textAlign'] => (a === 'right' ? 'right' : a === 'center' ? 'center' : 'left');
@@ -857,7 +858,7 @@ export function LogsView() {
 
   useEffect(() => {
     const requestId = filterRequestId.trim();
-    if (!requestId) {
+    if (!requestId || (query.get('alertId') && !query.has('openRequest'))) {
       openedRequestIdRef.current = '';
       return;
     }
@@ -913,6 +914,7 @@ export function LogsView() {
         );
       }
       case 'provider': {
+        if (it.provider === 'gateway-auth') return <span title="gateway-auth">网关拦截</span>;
         const providerName = it.platformName || it.provider || DASH;
         const exchangeProvider = isExchangeProvider(it);
         return (
@@ -936,7 +938,7 @@ export function LogsView() {
       case 'app': {
         const code = it.appCallerCode?.trim();
         const name = appDisplayName(it);
-        const title = [name, code, it.clientCode && `调用身份：${it.clientCode}`, it.environment].filter(Boolean).join(' · ');
+        const title = [name, name !== code && code, it.clientCode && `调用身份：${it.clientCode}`, it.environment].filter(Boolean).join(' · ');
         if (!code) {
           return <span className="lg-log-entity" title={title}><AppEntityIcon app={name} sourceSystem={it.sourceSystem} /><span className="lg-truncate">{name}</span></span>;
         }
@@ -986,7 +988,8 @@ export function LogsView() {
         // quiet = 成功。渲染成普通小字而不是 chip，把 chip 这种「亮起来」的
         // 表达留给真正需要人看一眼的失败与进行中（风格调性原则 4）。
         if (s.quiet) return <span className="tabular" style={{ color: 'var(--text-muted)' }}>{s.label}</span>;
-        return <Chip label={s.label} color={s.color} bg={s.bg} />;
+        const rejection = gatewayRejection(it);
+        return <Chip label={rejection?.label ?? s.label} title={rejection ? 'HTTP 429 · ' + rejection.hint : s.label} color={s.color} bg={s.bg} />;
       }
       case 'usage':
         return <span style={{ color: 'var(--log-text-muted)' }}>{it.requestType || DASH}</span>;
@@ -1245,7 +1248,7 @@ export function LogsView() {
             <ScanSearch size={15} /> 请求排查
           </Link>
         </div>
-        <ConsumptionAlertsPanel refreshToken={refreshToken} />
+        <ConsumptionAlertsPanel key={query.get('alertId')} alertId={query.get('alertId') || undefined} refreshToken={refreshToken} />
       </header>
       <div className="lg-log-views">
         <div className="lg-logs-tabs">
@@ -1305,7 +1308,8 @@ export function LogsView() {
               </select>
               <select aria-label="Provider" value={filterProvider} onChange={(event) => setFilterProvider(event.target.value)}>
                 <option value="">全部 Provider</option>
-                {meta.providers.map((value) => <option key={value} value={value}>{value}</option>)}
+                <option value="gateway-auth">网关拦截</option>
+                {meta.providers.filter(value => value !== 'gateway-auth').map((value) => <option key={value} value={value}>{value}</option>)}
               </select>
               <select aria-label="调用方" value={filterClientCode} onChange={(event) => setFilterClientCode(event.target.value)}>
                 <option value="">全部调用方</option>

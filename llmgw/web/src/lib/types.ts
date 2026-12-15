@@ -1799,6 +1799,21 @@ export type ImageGenSyncHost = {
 
 export type UpsertImageGenConfigRequest = Partial<Omit<ImageGenConfigItem, 'id' | 'updatedAt'>>;
 
+export interface RateRelief {
+  id: string;
+  scope: 'tenant' | 'app-caller';
+  appCallerCode: string | null;
+  reason: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface ConsumptionAlertFeed {
+  items: ConsumptionAlert[];
+  canManageRateRelief?: boolean;
+  rateReliefs?: RateRelief[];
+}
+
 export interface ConsumptionAlert {
   metric?: string;
   baselineAverage?: number | null;

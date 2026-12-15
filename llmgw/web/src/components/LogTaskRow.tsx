@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getLogs } from '@/lib/api';
-import { appDisplayName, DASH, fmtCompact, fmtCost, fmtMs, fmtShortTime, shortModelName, statusBadgeStyle, type ColumnDef } from '@/lib/logsHelpers';
+import { appDisplayName, gatewayRejection, DASH, fmtCompact, fmtCost, fmtMs, fmtShortTime, shortModelName, statusBadgeStyle, type ColumnDef } from '@/lib/logsHelpers';
 import type { LlmLogListItem, LogsListParams, LogTaskSummary } from '@/lib/types';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import { Button, Chip, Spinner } from './ui';
@@ -163,7 +163,7 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
                 </span>
                 <span>{fmtMs(duration)}</span>
                 <span>{item.inputTokens == null && item.outputTokens == null ? DASH : fmtCompact((item.inputTokens ?? 0) + (item.outputTokens ?? 0)) + ' Token'}</span>
-                <span>{status.quiet ? status.label : <Chip label={status.label} color={status.color} bg={status.bg} />}</span>
+                <span>{status.quiet ? status.label : <Chip label={gatewayRejection(item)?.label ?? status.label} title={status.label} color={status.color} bg={status.bg} />}</span>
                 <ChevronRight size={14} />
               </button>
             );

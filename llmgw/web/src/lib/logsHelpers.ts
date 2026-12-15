@@ -177,7 +177,7 @@ export function appDisplayName(item: {
   const displayName = [item.appCallerCodeDisplayName, item.appCallerTitle]
     .map(value => value?.trim())
     .find(value => value && value.toLowerCase() !== code?.toLowerCase());
-  return displayName || (code ? '未命名 App' : DASH);
+  return displayName || code || '未知调用方';
 }
 
 // ── 仅注册后端有真实数据来源的视图 ──
@@ -353,4 +353,23 @@ export function deriveLifecycle(it: {
     return { key: 'sending', label: '发送中', color: '#a5b4fc', bg: 'rgba(165,180,252,0.16)', pulse: true };
   }
   return { key: status || 'unknown', label: status || DASH, color: '#94a3b8', bg: 'rgba(148,163,184,0.14)' };
+}
+
+/** 仅根据网关记录的错误码给出处置建议，不能从 HTTP 429 推断限流范围。 */
+export function gatewayRejection(item: Pick<LlmLogListItem, 'provider' | 'error' | 'statusCode'>) {
+  if (item.provider !== 'gateway-auth' || item.statusCode !== 429) return null;
+  switch (item.error) {
+    case 'APP_CALLER_RATE_LIMITED':
+    case 'TENANT_RATE_LIMITED':
+    case 'GATEWAY_SAFETY_LIMITED':
+    case 'AUTOMATIC_CONSUMPTION_LIMITED':
+      return { label: '已限流', hint: '请求频率超过网关上限。请在请求预警中核对限流范围和恢复时间，管理员可临时放开。' };
+    case 'TASK_PERMIT_EXHAUSTED':
+      return { label: '任务受限', hint: '任务执行次数已达上限或授权已失效。请核对任务范围和授权，放开请求频率无法恢复此任务。' };
+    case 'GATEWAY_KEY_RATE_LIMITED':
+      return { label: '密钥限流', hint: '已达到服务密钥的请求频率上限。请核对密钥配置，调用方和租户放开不影响此限制。' };
+    case 'GATEWAY_REQUEST_REJECTED':
+      return { label: '429', hint: '网关已拒绝请求，原记录未细分原因。请核对同一时间的预警和任务授权。' };
+    default: return null;
+  }
 }

@@ -136,7 +136,6 @@
   padding: 4px 0 !important;
   font-size: var(--fs-secondary);
 }
-.lg-consumption-alerts:not([open]) :is(.lg-alert-prefix, .lg-alert-suffix) { display: none; }
 .lg-consumption-alerts:not([open]) summary { list-style: none; }
 .lg-logs-view .lg-log-summary-strip {
   flex: none;
@@ -237,3 +236,33 @@
   .lg-steps-title { flex-wrap: wrap; gap: 4px; padding: 6px; }
   .lg-steps-title .lg-task-run { order: 3; flex-basis: 100%; }
 }
+
+.lg-alert-scroll {
+  max-height: min(52vh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-secondary);
+}
+.lg-alert-scroll p { margin: 10px 0; color: var(--text-secondary); }
+.lg-alert-scroll ul { margin: 0; padding: 0; list-style: none; }
+.lg-alert-scroll li { border-top: 1px solid var(--border-subtle); padding: 12px; }
+.lg-alert-target { border-left: 3px solid var(--accent); background: var(--bg-elevated); }
+.lg-relief-controls, .lg-relief-controls form, .lg-relief-active {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.lg-relief-active, .lg-relief-controls form {
+  flex-basis: 100%;
+  padding: 12px;
+  margin-top: 8px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+.lg-relief-active strong { color: var(--warn); }
+.lg-relief-controls form > :is(strong, span) { flex-basis: 100%; }
+.lg-relief-controls label { flex: 1 1 240px; display: flex; gap: 8px; align-items: center; }
+.lg-relief-controls input { flex: 1; min-width: 0; }
