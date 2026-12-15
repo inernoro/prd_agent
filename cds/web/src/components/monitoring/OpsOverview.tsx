@@ -1,14 +1,15 @@
 import { useMemo, useRef, useState } from 'react';
-import { Activity, ArrowUpRight, CircleAlert, Cpu, Download, Gauge, Layers, MemoryStick, Timer, TriangleAlert } from 'lucide-react';
+import { Activity, ArrowUpRight, CircleAlert, Download, Timer, TriangleAlert } from 'lucide-react';
 import { clock, duration } from './time';
-import { download, eventTime, kindNames, metricNames, metricUnits, opsPeriods, periods, statusNames, titleOf,
+import { download, eventTime, kindNames, metricNames, opsPeriods, periods, statusNames, titleOf,
   type Metric, type OpsEvent, type OpsEvents, type OpsKind, type OpsPeriod, type OpsTrend } from './ops';
-import { historyBase, useOpsRead, type PerfHealth, type ReadResult } from './useMonitoringData';
+import type { PerfHealth, ReadResult } from './useMonitoringData';
 import OpsPlot from './OpsPlot';
 import SignalBoard from './SignalBoard';
 
 type Props = {
-  live?:ReadResult<PerfHealth>; refresh:number; period:OpsPeriod; owner:boolean; projectId?:string;
+  live?:ReadResult<PerfHealth>; metric:Metric;
+  trend?:ReadResult<OpsTrend>; list?:ReadResult<OpsEvents>; period:OpsPeriod; owner:boolean; projectId?:string;
   setPeriod:(p:OpsPeriod)=>void; show:(tab:string)=>void; verify:(id?:string)=>void;
 };
 const helper = {
@@ -24,35 +25,7 @@ const labels:Record<string,string> = {
   'event-loop-stalled':'主线程卡顿','event-loop-lagging':'主线程延迟偏高',
 };
 const asPercent = (n:number)=>Number(n.toFixed(1))+'%';
-const metricIcons = {load:Gauge, cpu:Cpu, memory:MemoryStick, lag:Activity, queued:Layers};
 const empty:OpsEvent[] = [];
-
-function Snapshot({live,trend,metric,select}:{
-  live:PerfHealth; trend?:OpsTrend; metric:Metric; select:(v:Metric)=>void;
-}) {
-  const {host,buildGate:gate,eventLoop} = live;
-  const latest=trend?.latest;
-  const fresh = latest && trend && trend.to-latest.at<=60_000 ? latest : null;
-  const metrics = {
-    load:[host.loadPercent, host.loadAvg1+' / '+host.cores+' 核'],
-    cpu:[fresh?.cpu, fresh?.cpu!=null ? '最近 30 秒均值' : '等待系统计数'],
-    memory:[host.memPercent, host.totalMB ? ((host.totalMB-(host.freeMB ?? 0))/1024).toFixed(1)+' / '+(host.totalMB/1024).toFixed(1)+' GB':'主机内存'],
-    lag:[eventLoop?.current.samples ? eventLoop.current.p99Ms:null,'事件循环 P99'],
-    queued:[gate?.queued, gate ? '构建中 '+gate.active+' · 并发上限 '+(gate.load.saturated?1:gate.max) : '暂无构建状态'],
-  } as const;
-  return <div className="ops-metrics" data-ops-current>
-    {(Object.keys(metrics) as Metric[]).map(key=>{
-      const [value,detail]=metrics[key], Icon=metricIcons[key];
-      return <button type="button" className="ops-tile" key={key} aria-pressed={metric===key}
-        data-alert={key==='load' && host.loadPercent>=100} onClick={()=>select(key)}>
-        <span><Icon size={15}/>{metricNames[key]}</span>
-        <b>{value==null?'—':Number(value.toFixed(1))}<small>{value!=null && metricUnits[key]}</small></b>
-        <span>{detail}</span>
-        <i><em style={{width:(value==null?0:Math.min(100,value/(key==='queued'?(gate?.max || 1):key==='lag'?500:100)*100))+'%'}}/></i>
-      </button>;
-    })}
-  </div>;
-}
 
 function BuildTable({ data }: {data:PerfHealth['build']}) {
   const [all,setAll]=useState(false);
@@ -81,10 +54,7 @@ function BuildTable({ data }: {data:PerfHealth['build']}) {
   </section>;
 }
 
-export default function OpsOverview({live,refresh,period,setPeriod,owner,projectId,show,verify}:Props) {
-  const trend=useOpsRead<OpsTrend>(owner?historyBase+'trend?period='+period:undefined,refresh,30000);
-  const list=useOpsRead<OpsEvents>(owner?historyBase+'events?period='+period:undefined,refresh,30000);
-  const [metric,select]=useState<Metric>('load');
+export default function OpsOverview({live,metric,trend,list,period,setPeriod,owner,projectId,show,verify}:Props) {
   const [scope,setScope]=useState(false);
   const [filter,setFilter]=useState<OpsKind|'all'>('all');
   const [limit,more]=useState(6);
@@ -99,7 +69,7 @@ export default function OpsOverview({live,refresh,period,setPeriod,owner,project
   const info=trend?.value;
   const points=info?.points || [];
   const peak=points.length ? Math.max(...points.map(p=>p.peak)) : null;
-  const projects=new Map(data?.build.map(b=>[b.projectId,b.name]));
+  const projects=useMemo(()=>new Map(data?.build.map(b=>[b.projectId,b.name])),[data]);
   const latest=events.find(e=>e.effective);
   // A build marker is a phase within a deployment. Never double-count it as another failed task.
   const tasks=events.filter(e=>e.kind!=='build');
@@ -112,22 +82,17 @@ export default function OpsOverview({live,refresh,period,setPeriod,owner,project
     choose(rows.map(r=>r.id)); more(6);
     feed.current?.scrollIntoView({block:'nearest'}); feed.current?.focus({preventScroll:true});
   };
-  return <div className="ops-overview">
-    <div className="ops-row">
-      <div className="ops-heading"><h2>运行概览</h2><span className="ops-mute">全站主机
-        {data && ' · '+new Date(data.generatedAt).toLocaleTimeString('zh-CN',{hour12:false})+' 更新'}</span>
-      </div>
+  return <>
+    {owner && <div className="ops-row">
+      <h3>历史与操作</h3>
       <div className="ops-heading">
-        {owner && <div className="ops-toggle" aria-label="历史范围" role="group">
+        <div className="ops-toggle" aria-label="历史范围" role="group">
           {periods.map(p=><button type="button" key={p} aria-pressed={period===p} onClick={()=>{setPeriod(p);reset();}}>{opsPeriods[p].label}</button>)}
-        </div>}
-        {owner && <button type="button" className="ops-link" disabled={!info && !list?.value} aria-label="导出趋势和操作" title="导出趋势和操作 JSON"
-          onClick={()=>download({period,trend:info,operations:list?.value},'cds-ops')}><Download size={16}/></button>}
+        </div>
+        <button type="button" className="ops-link" disabled={!info && !list?.value} aria-label="导出趋势和操作" title="导出趋势和操作 JSON"
+          onClick={()=>download({period,trend:info,operations:list?.value},'cds-ops')}><Download size={16}/></button>
       </div>
-    </div>
-    {live?.issue && <p role="alert">{live.issue}{data?'，以下为上次采样':''}</p>}
-    {data?<Snapshot live={data} trend={info} metric={metric} select={select}/>:
-      !live?.issue && <div className="ops-pending" role="status">正在读取实时负载…</div>}
+    </div>}
     {owner && <div className="ops-row ops-pulse">
       <div className="ops-heading">
         {info && <button className="ops-link" type="button" onClick={()=>document.getElementById('ops-signals')?.scrollIntoView({block:'start'})}>
@@ -179,7 +144,7 @@ export default function OpsOverview({live,refresh,period,setPeriod,owner,project
         </section>}
       </div>
     </div>
-    {owner && info && <SignalBoard key={period} trend={info} events={events} pick={pick} show={show} stale={!!trend?.issue}/>}
+    {owner && info && <SignalBoard key={period} projects={projects} trend={info} events={events} pick={pick} show={show} stale={!!trend?.issue}/>}
     {owner && <section tabIndex={-1} ref={feed} className="ops-card">
       <div className="ops-row"><h3>操作记录 · {match.length}</h3>
         <div className="ops-heading">
@@ -212,5 +177,5 @@ export default function OpsOverview({live,refresh,period,setPeriod,owner,project
     {data && <footer>主机运行 {data.host.uptimeSeconds?Math.floor(data.host.uptimeSeconds/86400)+' 天 '+Math.floor(data.host.uptimeSeconds/3600)%24+' 小时':'—'}
       {' · '}1 / 5 / 15 分钟平均负载 {data.host.loadAvg1} / {data.host.loadAvg5} / {data.host.loadAvg15}
       {' · '}实时指标每 15 秒刷新，历史每 30 秒采样，时间按浏览器时区显示。</footer>}
-  </div>;
+  </>;
 }

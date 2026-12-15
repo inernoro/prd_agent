@@ -15,11 +15,11 @@ export type DrawerTab = 'overview' | 'run' | 'deployments' | 'services' | 'logs'
 
 export const drawerTabs: Array<{ key: DrawerTab; label: string; planned?: boolean }> = [
   { key: 'overview', label: '总览' },
-  { key: 'run', label: '运行' },
-  { key: 'deployments', label: '部署' },
+  { key: 'run', label: '架构与副本' },
+  { key: 'deployments', label: '部署与版本' },
   { key: 'logs', label: '日志' },
+  { key: 'services', label: '数据存储' },
   { key: 'config', label: '配置' },
-  { key: 'services', label: '资源' },
 ];
 
 /** 页签按钮的样式（骨架期与真实页签共用，保证两帧之间一像素不跳） */

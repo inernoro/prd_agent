@@ -5,12 +5,11 @@ export { opsPeriods, pageLabels } from '../../../../src/shared/ops-history';
 export const kindNames = { update:'主控更新', release:'正式发布', deploy:'预览部署', build:'构建阶段' };
 export const statusNames = { ok:'成功', active:'进行中', failed:'失败', cancelled:'已取消', rollback:'已回滚', unknown:'有记录' };
 export const periods = Object.keys(opsPeriods) as Array<keyof typeof opsPeriods>;
-export const metricNames = { load:'主机负载比', cpu:'CPU 利用率', memory:'内存使用率', lag:'主线程延迟', queued:'构建队列' };
-export type Metric = keyof typeof metricNames;
-export const metricUnits = { load:'%', cpu:'%', memory:'%', lag:' ms', queued:' 项' };
+export { metricNames, metricUnits, type Metric } from './metrics';
 
 // Deployment receipts identify the versions. These notes supply names only, never measured values.
 const notes: Record<string,string> = {
+  '90369be5':'系统监控 19 项指标、智能体回执与建库预检',
   d7561bb6:'归档旧缓存挂载并提前检查存储',
   '288e6a20':'按需启动日志进程及交接计时',
   db454c1b:'分支卡片动效与登录会话修复',

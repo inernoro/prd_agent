@@ -134,7 +134,15 @@ export class SchedulerService {
 
   async readPreviewActivityStatus(): Promise<PreviewActivityStatus | undefined> {
     await this.refreshPreviewActivity();
-    return this.getSnapshot().previewActivity;
+    return this.previewActivityStatus();
+  }
+
+  private previewActivityStatus(): PreviewActivityStatus | undefined {
+    if (!this.activitySource) return;
+    return { status:this.activityUnknown ? 'unknown' : 'ready', reason:this.activityReason,
+      observedAt:this.activityObservedAt, lastUnknownAt:this.activityLastUnknownAt,
+      recoveryGraceRemainingMs:this.activityUnknown && this.activityGraceDeadline !== undefined
+        ? Math.max(0, this.activityGraceDeadline - this.activityMonotonicNow()) : 0 };
   }
 
   private async refreshPreviewActivity(): Promise<boolean> {
@@ -646,6 +654,12 @@ export class SchedulerService {
     return new Set([...this.getHotBranches().map(b => b.id), ...this.reservations].filter(id => id !== exclude));
   }
 
+  /** A health read needs one occupancy pass, no pins, protection details or cold inventory. */
+  getHealthSummary() {
+    return { enabled:this.isEnabled(), maxHotBranches:this.maxHot(), idleTTLSeconds:this.config.idleTTLSeconds,
+      hotCount:this.getHotBranches().length, memoryCapacity:this.memoryCapacityProvider ? this.memoryCapacity : undefined };
+  }
+
   /**
    * Return a serializable snapshot for the Dashboard / API.
    */
@@ -689,10 +703,7 @@ export class SchedulerService {
         if (implicit.protected) rows.push({ slug: branch.id, source: implicit.reason!, active: true, reviewRequired: implicit.reason === 'config-pinned' });
         return rows;
       }),
-      ...(this.activitySource ? { previewActivity: { status: this.activityUnknown ? 'unknown' as const : 'ready' as const,
-        reason: this.activityReason, observedAt: this.activityObservedAt, lastUnknownAt: this.activityLastUnknownAt,
-        recoveryGraceRemainingMs: this.activityUnknown && this.activityGraceDeadline !== undefined
-          ? Math.max(0, this.activityGraceDeadline - this.activityMonotonicNow()) : 0 } } : {}),
+      ...(this.activitySource ? { previewActivity:this.previewActivityStatus() } : {}),
     };
   }
 }
