@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
+import { clickWithPointer, createMobileContext, finalizeVideo, launch } from '../../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs';
 import { build } from '../web/node_modules/vite/dist/node/index.js';
+import { relationFixtures } from './fixtures/relation-fixtures.mjs';
 
 const web = fileURLToPath(new URL('../web/', import.meta.url));
 const out = fileURLToPath(new URL('../../work/console-tour/', import.meta.url));
@@ -14,7 +15,7 @@ process.chdir(web); // Tailwind resolves its content paths from the web root.
 const entry = join(web, 'review-entry.mjs');
 const output = await build({
   configFile: false, envFile: false, root: web, publicDir: false, logLevel: 'error',
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', __REVIEW_GRAPH__: JSON.stringify(relationFixtures().minimal) },
   esbuild: { jsx: 'automatic' }, resolve: { alias: { '@': join(web, 'src') } },
   plugins: [{
     name: 'standalone-review', enforce: 'pre',
@@ -25,6 +26,9 @@ const output = await build({
     transform(source, id) {
       // A downloaded file has no server to resolve /branches/*. Preserve
       // browser back and forward and card transitions using hash history.
+      if (id.endsWith('/lib/previewUrl.ts'))
+        return source.replace('protocol: window.location.protocol, hostname: window.location.hostname',
+          "protocol: 'https:', hostname: 'example.invalid'");
       if (id.endsWith('/components/layout/RouteMotion.tsx'))
         return source.replace('import { createBrowserHistory,', 'import { createHashHistory as createBrowserHistory,');
       // Settings uses an inner fragment. Keep the enclosing file route intact.
@@ -50,15 +54,13 @@ await writeFile(demo, '<!doctype html><html lang="zh-CN" data-theme="light"><hea
   + '<meta http-equiv="Content-Security-Policy" content="' + csp + '"><meta name="viewport" content="width=device-width, initial-scale=1">'
   + '<title>CDS · 离线界面演示</title><style>' + css.replace(/<\/style/gi, '<\\/style') + '</style></head>'
   + '<body><div id="root"></div><script>' + scripts[0].code.replace(/<\/script/gi, '<\\/script') + '</script></body></html>');
-const browser = await chromium.launch();
+const config = { screenshot: { width: 1600, height: 960, deviceScaleFactor: 1 } };
+const { browser, page } = await launch(config, { recordVideoDir: out });
 const url = pathToFileURL(demo).href;
 const errors = [], checks = [];
 const card = '[data-surface-card="project:fixture-project"]';
 const branch = '[data-surface-card="branch:fixture-project-0"]';
-async function open(viewport, mobile = false) {
-  const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, colorScheme: 'light',
-    recordVideo: mobile ? undefined : { dir: out, size: viewport } });
-  const page = await ctx.newPage();
+async function open(page) {
   page.setDefaultTimeout(7000);
   page.on('pageerror', e => { errors.push(e.message); console.error(e.stack?.slice(0, 450)); });
   page.on('request', r => { if (/^https?:/.test(r.url())) errors.push('Unexpected external request to ' + new URL(r.url()).hostname); });
@@ -69,7 +71,6 @@ async function open(viewport, mobile = false) {
     }
   });
   await page.goto(url);
-  return page;
 }
 async function shot(page, name) {
   await page.evaluate(() => document.fonts.ready);
@@ -83,16 +84,18 @@ async function shot(page, name) {
   }));
   checks.push({ name, ...state });
   console.log(name, JSON.stringify(state));
-  await page.screenshot({ path: join(out, name + '.png') });
+  await page.screenshot({ path: join(out, name + '.png'), scale: 'css', style: 'canvas[data-recording-pointer]{visibility:hidden}' });
 }
-const page = await open({ width: 1600, height: 960 });
 try {
+  await open(page);
   await page.locator(card).waitFor();
   await shot(page, 'projects');
-  await page.locator(card + ' .cds-project-card-link').click();
+  await page.locator('.cds-topbar-brand').hover();
+  await page.waitForTimeout(1950);
+  await clickWithPointer(page, page.locator(card + ' .cds-project-card-link'));
   await page.locator(branch).waitFor();
   await shot(page, 'branches');
-  await page.locator(branch).press('Enter');
+  await clickWithPointer(page, page.locator(branch));
   await page.locator('.cds-branch-detail-drawer').waitFor();
   await shot(page, 'detail');
   await page.keyboard.press('Escape');
@@ -103,11 +106,11 @@ try {
   for (const theme of ['light', 'dark']) {
     const suffix = theme === 'dark' ? '-dark' : '';
     if (suffix) {
-      await rail.locator('.cds-rail-theme-toggle').click();
+      await clickWithPointer(page, rail.locator('.cds-rail-theme-toggle'));
       await page.locator('html[data-theme=dark]').waitFor();
       await page.waitForTimeout(750);
       await shot(page, 'projects-dark');
-      await page.locator(card + ' .cds-project-card-link').click();
+      await clickWithPointer(page, page.locator(card + ' .cds-project-card-link'));
       await page.locator(branch).waitFor();
       await shot(page, 'branches-dark');
       await page.locator(branch).press('Enter');
@@ -117,13 +120,27 @@ try {
       await page.locator('.cds-branch-detail-drawer').waitFor({ state: 'hidden' });
     }
     for (const route of ['release-center', 'task-schedule', 'reports', 'status', 'code-reviews', 'engineering-planning', 'design', 'cds-settings', 'project-list']) {
-      await rail.locator('a[href^="#/' + route + '"]').first().click();
+      await clickWithPointer(page, rail.locator('a[href^="#/' + route + '"]').first());
       await page.waitForFunction(r => location.hash.startsWith('#/' + r), route);
       if (route !== 'project-list') await shot(page, route + suffix);
     }
+    await page.locator(card).waitFor();
+    await clickWithPointer(page, page.getByRole('button', { name: '全局搜索项目、分支和操作' }));
+    const search = page.getByRole('dialog', { name: '命令面板' });
+    await search.locator('input').fill('MAP');
+    await shot(page, 'search' + suffix);
+    await page.keyboard.press('Escape');
+    await search.waitFor({ state: 'hidden' });
+    await clickWithPointer(page, rail.locator('.cds-account-trigger'));
+    await page.locator('.cds-account-menu').waitFor();
+    await shot(page, 'account' + suffix);
+    await page.keyboard.press('Escape');
+    await page.locator('.cds-account-menu').waitFor({ state: 'hidden' });
   }
-  const mobile = await open({ width: 375, height: 812 }, true);
+  await finalizeVideo(page, page.context(), out, 'walkthrough');
+  const { page: mobile } = await createMobileContext(browser, config, { viewport: { width: 375, height: 812 }, recordVideoDir: out });
   try {
+    await open(mobile);
     await mobile.locator(card).waitFor();
     await shot(mobile, 'mobile-projects');
     await mobile.locator('[aria-label="打开导航菜单"]:visible').tap();
@@ -134,18 +151,21 @@ try {
     await mobile.locator(card + ' .cds-project-card-link').tap();
     await mobile.locator(branch).waitFor();
     await shot(mobile, 'mobile-branches');
-  } finally { await mobile.context().close(); }
+  } finally { await finalizeVideo(mobile, mobile.context(), out, 'mobile'); }
   assert.equal(checks[0].columns, 5);
   assert.equal(checks.find(s => s.name === 'projects-dark')?.columns, 5);
+  assert(checks.every(s => s.scheme === (s.name.endsWith('-dark') ? 'dark' : 'light')));
   assert(checks.every(s => s.text), 'A screen has no readable content');
   assert(checks.every(s => s.overflow <= 1));
   assert.deepEqual(errors, []);
 } catch (err) {
-  console.error(await page.locator('body').innerText().then(s => s.slice(0, 330)));
-  await page.screenshot({ path: join(out, 'diagnostic.png') });
+  if (!page.isClosed()) {
+    console.error(await page.locator('body').innerText().then(s => s.slice(0, 330)));
+    await page.screenshot({ path: join(out, 'diagnostic.png') });
+  }
   throw err;
 } finally {
   await writeFile(join(out, 'screens.json'), JSON.stringify({ checks, errors }, null, 2));
-  await page.context().close();
+  if (!page.isClosed()) await finalizeVideo(page, page.context(), out, 'walkthrough');
   await browser.close();
 }

@@ -51,10 +51,26 @@ const templates = resolveFixture('/api/branches').branches;
 const branches = projects.flatMap(p => topics.slice(0, p.branchCount).map(([branch, subject], i) => ({
   ...templates[i < p.runningBranchCount ? 0 : (i === 8 ? 1 : 2)],
   id: p.id + '-' + i, projectId: p.id, branch, subject, previewSlug: p.slug + '-' + i,
-  createdAt: ago(2400 + i * 40), lastDeployAt: ago(4 + i * 11), lastPushAt: ago(5 + i * 11),
+  createdAt: ago(2400 + i * 40), lastDeployAt: ago(i === 8 ? 1 : 4 + i * 11), lastPushAt: ago(i === 8 ? 2 : 5 + i * 11),
   commitSha: (6342483 + i * 375181).toString(16).padEnd(40, '0'),
   builder: { name: ['林一', '小安', '季舟', '陈晨'][i % 4] }, tags: !i ? ['主干'] : [],
 })));
+function branchPanel(branch, field) {
+  const base = { branchId: branch.id, branch: branch.branch, projectId: branch.projectId, status: branch.status };
+  if (field === 'service-graph') return { ...__REVIEW_GRAPH__, ...base };
+  const now = Date.now();
+  const services = Object.entries(branch.services).map(([profileId, service], index) => {
+    const points = Array.from({ length: 30 }, (_, i) => ({
+      cpuPercent: 8 + index * 3 + Math.cos(i * .54) * 2.8 + (i === 20 ? 7 : 0),
+      memUsedBytes: (100 + index * 48 + i) * 1048576, rxRate: 4096, txRate: 2048,
+    }));
+    if (field === 'metrics/series') return { profileId, points };
+    return { profileId, containerName: service.containerName, status: service.status,
+      stats: { ...points.at(-1), netRxBytes: 524288, netTxBytes: 81920, blockReadBytes: 0, blockWriteBytes: 0, pids: 4 } };
+  });
+  return { ...base, services, ts: now, runningCount: services.length, totalCount: services.length,
+    after: now - 1800000, before: now, groupSeconds: 60 };
+}
 const reports = topics.slice(0, 7).map(([, title], i) => ({
   id: 'sample-' + i, title: '界面演示 · ' + title, format: 'markdown', sizeBytes: 112, reportType: 'acceptance', createdAt: ago(i * 260 + 42),
   projectId: FIXTURE_PROJECT_ID, branch: branches[i].branch, commitSha: branches[i].commitSha,
@@ -64,6 +80,10 @@ function read(path, params) {
   const projectId = params.get('projectId') || params.get('project');
   const project = projects.find(p => p.id === path.split('/')[3] || p.id === projectId) || projects[0];
   if (path === '/api/projects') return { projects, total: projects.length, canManageProjects: true };
+  if (path === '/api/self-branches') return { branches: ['main'], current: 'main', recommended: 'main' };
+  if (path.endsWith('/index-plan-summaries')) return { summaries: [] };
+  const panel = path.match(/^\/api\/branches\/([^/]+)\/(metrics(?:\/series)?|service-graph)$/);
+  if (panel) return branchPanel(branches.find(b => b.id === panel[1]) || branches[0], panel[2]);
   if (path === '/api/tab-title') return { title: 'CDS · 界面演示' };
   if (path === '/api/instance-catalog' || path === '/cds-instances.json') return { version: 1, instances: [] };
   if (path === '/api/branches') return { ...resolveFixture(path), branches: branches.filter(b => !projectId || b.projectId === project.id) };
@@ -126,7 +146,20 @@ window.fetch = async (input, init = {}) => {
   if (/^\/api\/reports\/sample-\d+\/raw$/.test(path)) return new Response('# 界面演示\n\n此处可查看报告详情。示例内容仅用于检查版面。');
   return Response.json(read(path, url.searchParams));
 };
-window.EventSource = class extends EventTarget { close() {} };
+window.EventSource = class extends EventTarget {
+  constructor(url) {
+    super();
+    if (!String(url).includes('cds-events')) return;
+    const data = { currentBranch: 'main', recommendedBranch: 'main', headSha: branches[0].commitSha,
+      headIso: ago(20), fetchOk: true, remoteAheadCount: 0, localAheadCount: 0, remoteAheadSubjects: [], activeSelfUpdate: null };
+    const publish = () => this.dispatchEvent(new MessageEvent('self.status', {
+      data: JSON.stringify({ type: 'self.status', ts: ago(0), data }),
+    }));
+    queueMicrotask(publish);
+    this.pulse = setInterval(publish, 15000);
+  }
+  close() { clearInterval(this.pulse); }
+};
 window.open = () => null;
 window.addEventListener('click', e => {
   const link = e.target.closest?.('a[href]');
