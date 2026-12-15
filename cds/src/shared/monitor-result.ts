@@ -21,6 +21,8 @@ export interface ResultReading {
   nextAt: number;
   lastAt?: number;
   lastSuccessAt?: number;
+  /** 仅保留去重后的最终交付。旧快照没有这段记录。 */
+  recent?: { at: number; outcome: 'delivered' | 'failed'; route: 'primary' | 'backup'; code?: number }[];
   consecutive: number;
   block?: ResultBlock;
   code?: number;
@@ -42,6 +44,6 @@ export function resultTitle(row: ResultReading): string {
       if (row.block === 'billing') return `${name}因余额不足被拒绝`;
       if (row.block === 'quota') return `${name}因额度用尽被拒绝`;
       if (row.block === 'rate_block') return `${name}被限流，任务无法继续`;
-      return row.consecutive < 3 ? `${name}再次未完成，问题尚未解决` : `${name}连续 ${row.consecutive} 次未完成`;
+      return row.consecutive < 3 ? `${name}再次未完成，问题尚未解决` : `${name}连续 ${row.consecutive} 次失败`;
   }
 }

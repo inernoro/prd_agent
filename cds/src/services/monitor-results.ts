@@ -94,6 +94,7 @@ function consume(c: Cursor, batch: FinalResult[], now: number, receipts: Receipt
     if (row.lastAt && at - row.lastAt > windowMs) resetStreak(c);
     row.lastAt = at;
     row.code = r.code;
+    row.recent = [...(row.recent ?? []), { at, outcome: r.outcome, route: r.route, code: r.code }].slice(-4);
     let change: 'failed' | 'recovered' | undefined;
     if (r.outcome === 'failed') {
       c.successes = 0;

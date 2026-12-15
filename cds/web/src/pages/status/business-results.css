@@ -1,0 +1,108 @@
+.business-results, .result-issue {
+  --br-dim: hsl(var(--muted-foreground));
+  --br-rule: hsl(var(--hairline) / .72);
+  --br-pad: clamp(1rem, 4cqi, 1.75rem);
+  flex: none;
+  min-width: 0;
+  margin-bottom: 1rem;
+  color: hsl(var(--foreground));
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.result-issue, .br-lead, .br-others, .br-compact > .br-brief {
+  border: 1px solid var(--br-rule);
+  border-radius: 1rem;
+  background: hsl(var(--surface-raised));
+  box-shadow: 0 2px 5px hsl(var(--foreground) / .035);
+}
+.result-issue { color: hsl(var(--warn-ink)); padding: 1rem; }
+.business-results [data-state] { --tone: hsl(var(--warn-ink)); }
+.business-results [data-state="failed"] { --tone: hsl(var(--bad)); }
+.business-results :is([data-state="delivered"], [data-state="recovered"]) { --tone: hsl(var(--ok-ink)); }
+.business-results :is([data-state="waiting"], [data-state="watch"]) { --tone: var(--br-dim); }
+.br-body, .br-evidence { padding: var(--br-pad); }
+.br-state, .br-more summary { display: flex; align-items: center; gap: .5rem; }
+.br-state { color: var(--tone); font-weight: 650; }
+.br-state time { margin-left: auto; font-weight: 400; color: var(--br-dim); font-size: .875rem; }
+.business-results .br-lead h2 { font-size: clamp(1.5rem, 4cqi, 1.875rem); letter-spacing: -.02em; line-height: 1.36; font-weight: 700; margin: .8rem 0 .35rem; }
+.br-context { font-size: .9rem; color: var(--br-dim); white-space: pre-wrap; }
+.br-guidance { margin-top: 1.15rem; line-height: 1.65; }
+.br-guidance p { margin: 0; }
+.br-history {
+  list-style: none;
+  margin: 1.4rem -.5rem .25rem;
+  padding: 0;
+  display: flex;
+  font-size: .85rem;
+}
+.br-history li { position: relative; flex: 1; min-width: 0; display: grid; justify-items: center; align-content: start; text-align: center; gap: .2rem; }
+.br-history li:not(:last-child)::before {
+  position: absolute; top: 10px; left: calc(50% + 16px); width: calc(100% - 32px);
+  content: ''; height: 2px; background: var(--br-rule);
+}
+.br-history svg { padding: 3px; border-radius: 50%; background: hsl(var(--ok)); color: hsl(var(--surface-raised)); margin-bottom: .2rem; }
+.br-history [data-outcome="failed"] svg { background: hsl(var(--bad)); }
+.br-history span { font-weight: 550; }
+.br-history time { font-size: .8rem; color: var(--br-dim); }
+.business-results summary { cursor: pointer; list-style: none; }
+.business-results summary::-webkit-details-marker { display: none; }
+.business-results summary:focus-visible { outline: 2px solid hsl(var(--info)); outline-offset: -3px; border-radius: .75rem; }
+.business-results details[open] > summary > svg:last-child { transform: rotate(180deg); }
+.business-results summary > svg:last-child { color: var(--br-dim); }
+.br-more summary { min-height: 3.5rem; color: var(--br-dim); padding: .65rem var(--br-pad); font-size: .9rem; border-top: 1px solid var(--br-rule); }
+.br-more summary > span { margin-left: auto; color: hsl(var(--foreground)); font-weight: 550; }
+.br-more[open] .br-show, .br-more:not([open]) .br-hide { display: none; }
+.br-fold > summary { display: flex; align-items: center; justify-content: space-between; padding: .8rem var(--br-pad); color: var(--br-dim); }
+.br-more summary:hover span, .br-brief summary:hover strong { text-decoration: underline; text-underline-offset: .2rem; }
+.br-evidence { padding-top: 0; font-size: .925rem; }
+.br-receipt { display: flex; gap: .6rem; align-items: start; padding: .9rem 1rem; background: hsl(var(--surface-base)); border-radius: .8rem; margin-bottom: 1rem; }
+.br-receipt svg { color: hsl(var(--ok-ink)); flex: none; margin-top: .11rem; }
+.br-receipt[data-kind="failed"] svg { color: hsl(var(--bad)); }
+.br-receipt div div { color: var(--br-dim); font-size: .875rem; margin-top: .18rem; }
+.br-evidence dl { display: grid; grid-template-columns: auto 1fr; gap: .45rem 1rem; margin: 0; }
+.br-evidence dt { color: var(--br-dim); }
+.br-evidence dd { margin: 0; }
+.br-others { margin-top: 1rem; }
+.business-results .br-others h3 { padding: 1rem var(--br-pad) .25rem; margin: 0; font-size: .9rem; color: var(--br-dim); font-weight: 550; }
+.br-brief + .br-brief { border-top: 1px solid var(--br-rule); }
+.br-brief summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 1rem; align-items: center; gap: .75rem; padding: 1rem var(--br-pad); }
+.br-brief summary > span, .br-brief summary > svg:first-child { color: var(--tone); }
+.br-brief summary > span { font-size: .9rem; }
+.br-brief .br-context { font-size: .83rem; margin-top: .125rem; }
+.br-brief .br-body { padding-top: 0; }
+.br-brief .br-evidence { padding: 1rem 0 0; }
+/* 业务结果与原服务画布共享总览。无结果或从通知直达详情时保留原布局。 */
+.monitor-page-content:has(> .business-results, > .result-issue) { overflow-y: auto; }
+.monitor-page-content > .business-results { padding: .875rem; margin: 0; }
+.status-home-content > .business-results { max-width: 52rem; margin-inline: auto; }
+@media (min-width: 1000px) {
+  .monitor-page-content > .business-results { max-width: 52rem; margin-inline: auto; }
+  .monitor-page-content > .business-results:has(.br-others) {
+    display: grid;
+    max-width: 82rem;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 1rem;
+  }
+  .monitor-page-content .br-lead { grid-row: 1 / span 2; }
+  .monitor-page-content .br-others { margin-top: 0; }
+  .monitor-page-content .br-others + .br-others { align-self: start; }
+  .monitor-page-content .br-others:only-of-type { grid-row: 1 / span 2; }
+}
+@container (max-width: 380px) {
+  .br-brief summary { gap: .5rem; }
+  .br-brief .br-context { white-space: normal; font-size: .8rem; }
+  .br-history { font-size: .8rem; }
+  .br-history time { font-size: .75rem; }
+  .br-more summary { font-size: .85rem; }
+}
+@container (max-width: 310px) {
+  .br-brief summary { grid-template-columns: auto minmax(0, 1fr) 1rem; gap: .25rem .5rem; }
+  .br-brief summary > span { grid-column: 2; }
+  .br-brief summary > svg:last-child { grid-column: 3; grid-row: 1; }
+  .br-context { white-space: normal; }
+  .br-history { margin-inline: -.75rem; }
+}

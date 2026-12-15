@@ -19,9 +19,20 @@ describe('独立进程逐笔判定', () => {
     expect(state.tasks[0].row.consecutive).toBe(1);
     const batch = [result(4), result(3)];
     const first = read(batch, state);
-    expect(first.receipts.map(r => r.title)).toEqual(['生图连续 3 次未完成']);
+    expect(first.receipts.map(r => r.title)).toEqual(['生图连续 3 次失败']);
     expect(read(batch, JSON.parse(JSON.stringify(first.state))).receipts).toHaveLength(0);
     expect(JSON.stringify(first.state)).not.toContain('req1');
+  });
+  it('最近四笔按序展示，只保留交付证据，去重且兼容旧快照', () => {
+    const old = read([result(1)]).state;
+    delete old.tasks[0].row.recent;
+    const { state } = read([result(3), result(2), result(4), result(5),
+      result(6, { outcome: 'delivered', code: 200, route: 'backup' }), result(7, { id: 'req6' })], old);
+    const { recent } = state.tasks[0].row;
+    expect(recent).toEqual([3, 4, 5, 6].map(seq => ({
+      at: result(seq).at * 1000, code: seq === 6 ? 200 : 502,
+      route: seq === 6 ? 'backup' : 'primary', outcome: seq === 6 ? 'delivered' : 'failed',
+    })));
   });
   it.each(['quota', 'billing', 'rate_block'] as const)('确认阻断 %s 首次就报，普通 429 仅记录', block => {
     expect(read([result(1, { code: 429 })]).receipts).toHaveLength(0);
