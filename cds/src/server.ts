@@ -1996,7 +1996,7 @@ function presentedAiAccessKey(req: express.Request): string | undefined {
       })();
 }
 
-function projectKeyAllowsRequest(
+export function projectKeyAllowsRequest(
   req: express.Request,
   key: NonNullable<ReturnType<StateService['findAgentKeyForAuth']>>,
   state: StateService,
@@ -2090,11 +2090,13 @@ function projectKeyAllowsRequest(
       || path === `${route}/artifacts/:artifactId` || path === `${route}/boards` || path === `${route}/boards/:boardId`
       || path === `${route}/boards/:boardId/export`)
       || ((key.designAccess === 'feedback' || key.designAccess === 'publish') && method === 'POST'
-        && (path === `${route}/feedback` || path === `${route}/feedback/attachments`))
+        && (path === `${route}/feedback` || path === `${route}/feedback/attachments` || path === `${route}/boards/:boardId/frames/:frameId/decide`))
       || (key.designAccess === 'publish' && (
         (method === 'POST' && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
-          || path === `${route}/acceptance/recheck` || path === `${route}/boards` || path === `${route}/boards/:boardId/frames`))
+          || path === `${route}/acceptance/recheck` || path === `${route}/boards` || path === `${route}/boards/:boardId/frames`
+          || path === `${route}/boards-mcp` || path === `${route}/boards/:boardId/shares`))
         || ((method === 'PUT' || method === 'DELETE') && path === `${route}/boards/:boardId`)
+        || (method === 'DELETE' && path === `${route}/boards/:boardId/shares/:shareId`)
       ));
   }
   if (/^\/planning(?:\/|$)/.test(suffix)) {
@@ -6416,7 +6418,8 @@ export function createServer(deps: ServerDeps): express.Express {
       'Cache-Control': 'private, no-store, no-transform',
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors *",
+      'Content-Security-Policy':
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors *",
     });
     try {
       const resolved = await designBoards.resolvePublicShare(

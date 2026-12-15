@@ -181,10 +181,28 @@ export function DesignWorkspacePage() {
     if (boardSaveTimer.current) window.clearTimeout(boardSaveTimer.current);
     boardSaveTimer.current = window.setTimeout(() => {
       boardSaveTimer.current = undefined;
-      void apiRequest(`${designPath(project)}/boards/${encodeURIComponent(updated.id)}`, {
-        method: 'PUT',
-        body: updated,
-      }).catch(() => {});
+      void apiRequest<{ projectId: string; board: DesignBoardEntry }>(
+        `${designPath(project)}/boards/${encodeURIComponent(updated.id)}`,
+        {
+          method: 'PUT',
+          body: updated,
+        },
+      )
+        .then(res => {
+          if (res?.board && !boardSaveTimer.current) {
+            setBoardEdits(prev => ({ ...prev, [res.board.id]: res.board }));
+          }
+        })
+        .catch(() => {
+          void apiRequest<{ projectId: string; board: DesignBoardEntry }>(
+            `${designPath(project)}/boards/${encodeURIComponent(updated.id)}`,
+            { headers: { 'x-cds-poll': 'true' } },
+          )
+            .then(latest => {
+              if (latest?.board) setBoardEdits(prev => ({ ...prev, [latest.board.id]: latest.board }));
+            })
+            .catch(() => {});
+        });
     }, 320);
   }, [project]);
 
@@ -245,7 +263,11 @@ export function DesignWorkspacePage() {
         { headers: { 'x-cds-poll': 'true' } },
       )
         .then(res => {
-          if (res?.board && res.board.updatedAt > activeBoard.updatedAt && !boardSaveTimer.current) {
+          if (
+            res?.board &&
+            ((res.board.revision ?? 0) > (activeBoard.revision ?? 0) || res.board.updatedAt > activeBoard.updatedAt) &&
+            !boardSaveTimer.current
+          ) {
             setBoardEdits(prev => ({ ...prev, [res.board.id]: res.board }));
           }
         })

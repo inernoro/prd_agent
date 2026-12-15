@@ -101,6 +101,8 @@ export interface DesignBoardEntry {
   group?: string;
   createdAt: string;
   updatedAt: string;
+  /** 单调递增乐观锁修订号，防止浏览器旧快照覆盖外部智能体新增画框 */
+  revision?: number;
   author: { id: string; label: string };
   defaultLayout: DesignBoardLayoutMode;
   deviceHint: string;
@@ -1064,9 +1066,22 @@ export function toPortableDcHtml(
       : resolveBoardFrameSrcDoc(effectiveFrames[0]);
   }
 
-  const scopedBoard: DesignBoardEntry = { ...board, frames: effectiveFrames };
+  const effectiveFrameIds = new Set(effectiveFrames.map(f => f.id));
+  const effectiveNotes = options?.singleFrameSelector
+    ? (board.notes ?? []).filter(note => note.linkedFrameId && effectiveFrameIds.has(note.linkedFrameId))
+    : board.notes ?? [];
+  const effectiveEdges = options?.singleFrameSelector
+    ? (board.edges ?? []).filter(e => effectiveFrameIds.has(e.fromNode) && effectiveFrameIds.has(e.toNode))
+    : board.edges;
+
+  const scopedBoard: DesignBoardEntry = {
+    ...board,
+    frames: effectiveFrames,
+    notes: effectiveNotes.length ? effectiveNotes : undefined,
+    edges: effectiveEdges?.length ? effectiveEdges : undefined,
+  };
   const manifestJson = JSON.stringify(toJsonCanvasDocument(scopedBoard), null, 2).replace(/<\//g, '<\\/');
-  const notesHtml = (board.notes ?? [])
+  const notesHtml = effectiveNotes
     .map(note => {
       const rows = [
         note.definition ? `<div><strong style="color:#78716c">定义：</strong>${escapeHtmlAttr(note.definition)}</div>` : '',

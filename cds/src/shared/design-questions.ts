@@ -77,7 +77,6 @@ export function designActiveQuestionWays(entry: DesignEntry, version: DesignVers
     if (enabled?.includes(way.id)) return true;
     if (version.waysOff?.some(row => row.id === way.id)) return false;
     if (pinned.has(way.id)) return true;
-    if (way.id === 'regress' && designKnownIssues(entry, version, run).length) return true;
     const plan = (version.acceptancePlan as Record<string, { applicable?: boolean; enabled?: boolean } | undefined> | undefined)?.[way.id];
     if (plan) {
       if (plan.applicable === false || plan.enabled === false) return false;
@@ -86,6 +85,7 @@ export function designActiveQuestionWays(entry: DesignEntry, version: DesignVers
         return true;
       }
     }
+    if (way.id === 'regress' && designKnownIssues(entry, version, run).length) return true;
     if (way.on === 'default') return true;
     if (way.on === 'needed') return version.acceptance.some(rule => rule.how === 'human');
     return Boolean(way.id === 'flow' && run?.flows?.length);

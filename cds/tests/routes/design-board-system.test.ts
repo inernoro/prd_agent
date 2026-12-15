@@ -1,5 +1,6 @@
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import type { Server } from 'node:http';
@@ -10,8 +11,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from '../../src/routes/design-workspace.js';
-import { resolveApiLabel } from '../../src/server.js';
+import { projectKeyAllowsRequest, resolveApiLabel } from '../../src/server.js';
 import { DesignBoardService, type DesignBoardCommit } from '../../src/services/design-board.js';
+import { crc32 } from '../../src/utils/zip.js';
 import { designPngDimensions } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
@@ -83,6 +85,48 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       knownProjects: () => [projectId],
       readDesigns: (pid, actor) => workspaceService.designEntries(pid, actor),
       promoteBrief: (pid, actor, input) => workspaceService.promoteBoardFrameBrief(pid, actor, input),
+      renderSnapshot: async (board, options) => {
+        const htmlDigest = createHash('sha256')
+          .update(board.frames.map(f => `${f.id}:${f.html ?? ''}`).join('|'))
+          .digest();
+        if (options.format === 'pdf') {
+          const text = `%PDF-1.4\n%digest:${htmlDigest.toString('hex')}\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n`;
+          return Buffer.from(text, 'ascii');
+        }
+        const width = 560;
+        const height = 400;
+        const stride = width * 4 + 1;
+        const scan = Buffer.alloc(stride * height);
+        for (let y = 0; y < height; y++) {
+          scan[y * stride] = 0;
+          for (let x = 0; x < width; x++) {
+            const p = y * stride + 1 + x * 4;
+            scan[p] = htmlDigest[(x + y) % 32];
+            scan[p + 1] = options.background === 'dots' ? 240 : 255;
+            scan[p + 2] = htmlDigest[(x * 3 + y) % 32];
+            scan[p + 3] = 255;
+          }
+        }
+        const makeChunk = (type: string, data: Buffer) => {
+          const out = Buffer.alloc(12 + data.length);
+          out.writeUInt32BE(data.length, 0);
+          out.write(type, 4, 4, 'ascii');
+          data.copy(out, 8);
+          out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+          return out;
+        };
+        const ihdr = Buffer.alloc(13);
+        ihdr.writeUInt32BE(width, 0);
+        ihdr.writeUInt32BE(height, 4);
+        ihdr[8] = 8;
+        ihdr[9] = 6;
+        return Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          makeChunk('IHDR', ihdr),
+          makeChunk('IDAT', deflateSync(scan)),
+          makeChunk('IEND', Buffer.alloc(0)),
+        ]);
+      },
     });
     workspaceService = new DesignWorkspaceService(wsStore, {
       boards: boardService,
@@ -848,5 +892,91 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     currentActor = null as unknown as DesignActor;
     const revokedPubRes = await fetch(`${baseOrigin}/api/public/design-boards/${sharePayload.token}`);
     expect(revokedPubRes.status).toBe(410);
+
+    // 5. Review regressions: share idempotent replay keeps token, single-frame dc.html scopes notes, stale snapshot rejected with 409, empty array clears notes/edges, unavailable renderer returns 503, and scoped publish key reaches MCP/decide/shares
+    currentActor = savedActor;
+    const shareReqId = randomUUID();
+    const shareFirst = await (
+      await fetch(`${api}/boards/${boardId}/shares`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId: shareReqId, expiresInHours: 24 }),
+      })
+    ).json();
+    const shareReplay = await (
+      await fetch(`${api}/boards/${boardId}/shares`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId: shareReqId, expiresInHours: 24 }),
+      })
+    ).json();
+    expect(shareReplay.reused).toBe(true);
+    expect(shareReplay.token).toBe(shareFirst.token);
+    expect(shareReplay.sharePath).toBe(`/b/${shareFirst.token}`);
+
+    // Single-frame public share HTML (/b/:token?frame=) only includes notes linked to that frame
+    const boardForSingle = await boardService.get(projectId, writerActor, boardId);
+    const single1aHtml = toPortableDcHtml(boardForSingle, { singleFrameSelector: '1a', readOnlyShare: true });
+    expect(single1aHtml).not.toContain('首屏聚焦今日待处理事项');
+    const single1bHtml = toPortableDcHtml(boardForSingle, { singleFrameSelector: '1b', readOnlyShare: true });
+    expect(single1bHtml).toContain('首屏聚焦今日待处理事项');
+
+    // Stale board snapshot with outdated revision is rejected with 409 instead of deleting concurrent agent frame
+    const staleSnapshot = {
+      ...boardForSingle,
+      revision: (boardForSingle.revision ?? 2) - 1,
+      frames: [boardForSingle.frames[0]],
+    };
+    const stalePut = await fetch(`${api}/boards/${boardId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(staleSnapshot),
+    });
+    expect(stalePut.status).toBe(409);
+    expect((await boardService.get(projectId, writerActor, boardId)).frames).toHaveLength(2);
+
+    // Deleting the last note and last edge via empty arrays persists deletion
+    const latestBoard = await boardService.get(projectId, writerActor, boardId);
+    const clearNotesEdgesRes = await fetch(`${api}/boards/${boardId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...latestBoard, notes: [], edges: [] }),
+    });
+    expect(clearNotesEdgesRes.status).toBe(200);
+    const afterClear = await boardService.get(projectId, writerActor, boardId);
+    expect(afterClear.notes).toBeUndefined();
+    expect(afterClear.edges).toBeUndefined();
+
+    // Unavailable headless renderer returns actionable 503 instead of fabricated placeholder PNG/PDF
+    const noRendererService = new DesignBoardService(boardStore, {
+      renderSnapshot: async () => null,
+    });
+    await expect(
+      noRendererService.exportBoard(projectId, writerActor, boardId, 'png'),
+    ).rejects.toMatchObject({ status: 503, code: 'board_export_renderer_unavailable' });
+    await expect(
+      noRendererService.exportBoard(projectId, writerActor, boardId, 'pdf'),
+    ).rejects.toMatchObject({ status: 503, code: 'board_export_renderer_unavailable' });
+
+    // Non-collaboration scoped design publish key allowlist permits boards-mcp, decide, and shares
+    const mockState = {
+      getProject: (id: string) => (id === projectId ? { id: projectId, agentKeyCollaboration: false } : undefined),
+    } as never;
+    const publishKey = {
+      keyId: 'key-design-pub',
+      projectId,
+      designAccess: 'publish',
+    } as never;
+    for (const [method, reqPath] of [
+      ['POST', `/api/projects/${projectId}/design/boards-mcp`],
+      ['POST', `/api/projects/${projectId}/design/boards/${boardId}/frames/1b/decide`],
+      ['POST', `/api/projects/${projectId}/design/boards/${boardId}/shares`],
+      ['DELETE', `/api/projects/${projectId}/design/boards/${boardId}/shares/BSH-1A2B`],
+    ] as const) {
+      expect(
+        projectKeyAllowsRequest({ method, path: reqPath, query: {} } as never, publishKey, mockState),
+        `${method} ${reqPath}`,
+      ).toBe(true);
+    }
   }, 30_000);
 });

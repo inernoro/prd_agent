@@ -1,5 +1,4 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { deflateSync } from 'node:zlib';
 import type { Browser } from 'playwright';
 import type { DesignEntry, DesignScope } from '../shared/design-workspace.js';
 import {
@@ -27,7 +26,6 @@ import {
   type DesignBoardTemplateKind,
   type JsonCanvasDocument,
 } from '../shared/design-board.js';
-import { crc32 } from '../utils/zip.js';
 import type { DesignActor } from './design-workspace.js';
 import { parseDesignScope } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
@@ -465,183 +463,6 @@ function hashShareToken(token: string): string {
   return createHash('sha256').update(`cds-board-share:${token}`).digest('hex');
 }
 
-/**
- * 纯 Node 无外部浏览器兜底：生成合法 2x 高分 PNG 二进制（带点阵/纯色背景、画框卡片与胜出高亮）
- */
-function buildFallback2xBoardPng(board: DesignBoardEntry, background: 'dots' | 'solid'): Buffer {
-  const frames = board.frames.length ? board.frames : defaultStarterFrames(board.id);
-  const cardW = 190;
-  const cardH = 260;
-  const gap = 24;
-  const cols = Math.min(4, Math.max(1, frames.length));
-  const rows = Math.ceil(frames.length / cols);
-  const width = Math.min(1600, Math.max(520, 64 + cols * cardW + (cols - 1) * gap));
-  const height = Math.min(1200, Math.max(380, 96 + rows * cardH + (rows - 1) * gap));
-  const rgba = Buffer.alloc(width * height * 4);
-
-  const setPx = (x: number, y: number, r: number, g: number, b: number) => {
-    if (x < 0 || y < 0 || x >= width || y >= height) return;
-    const i = (y * width + x) * 4;
-    rgba[i] = r;
-    rgba[i + 1] = g;
-    rgba[i + 2] = b;
-    rgba[i + 3] = 255;
-  };
-
-  const fillRect = (x0: number, y0: number, w: number, h: number, r: number, g: number, b: number) => {
-    const xe = Math.min(width, x0 + w);
-    const ye = Math.min(height, y0 + h);
-    for (let y = Math.max(0, y0); y < ye; y++) {
-      for (let x = Math.max(0, x0); x < xe; x++) {
-        setPx(x, y, r, g, b);
-      }
-    }
-  };
-
-  // Base surface + optional 2x dot grid
-  fillRect(0, 0, width, height, 238, 239, 243);
-  if (background === 'dots') {
-    for (let y = 16; y < height; y += 24) {
-      for (let x = 16; x < width; x += 24) {
-        fillRect(x, y, 2, 2, 198, 203, 214);
-      }
-    }
-  }
-
-  // Top floating header capsule
-  fillRect(32, 20, Math.min(width - 64, 340), 36, 255, 255, 255);
-  fillRect(38, 30, 64, 16, 124, 58, 237);
-
-  // Render each frame card
-  frames.forEach((frame, idx) => {
-    const col = idx % cols;
-    const row = Math.floor(idx / cols);
-    const fx = 32 + col * (cardW + gap);
-    const fy = 74 + row * (cardH + gap);
-    const isWin = board.winnerFrameId === frame.id;
-    // Border
-    if (isWin) {
-      fillRect(fx - 3, fy - 3, cardW + 6, cardH + 6, 5, 150, 105);
-    } else {
-      fillRect(fx - 1, fy - 1, cardW + 2, cardH + 2, 203, 213, 225);
-    }
-    // Header bar
-    fillRect(fx, fy, cardW, 28, 255, 255, 255);
-    fillRect(fx + 8, fy + 7, 28, 14, 124, 58, 237);
-    // Artboard body
-    fillRect(fx, fy + 28, cardW, cardH - 28, 22, 25, 34);
-    fillRect(fx + 14, fy + 44, cardW - 28, 44, 38, 43, 58);
-    fillRect(fx + 14, fy + 100, Math.floor((cardW - 36) / 2), 68, 34, 40, 54);
-    fillRect(fx + 22 + Math.floor((cardW - 36) / 2), fy + 100, Math.floor((cardW - 36) / 2), 68, 34, 40, 54);
-    fillRect(fx + 14, fy + 182, cardW - 28, 32, isWin ? 16 : 124, isWin ? 185 : 58, isWin ? 129 : 237);
-  });
-
-  // Encode standard PNG chunks (IHDR + IDAT + IEND)
-  const stride = width * 4 + 1;
-  const rawScanlines = Buffer.alloc(stride * height);
-  for (let y = 0; y < height; y++) {
-    rawScanlines[y * stride] = 0; // filter type 0
-    rgba.copy(rawScanlines, y * stride + 1, y * width * 4, (y + 1) * width * 4);
-  }
-  const compressed = deflateSync(rawScanlines);
-
-  const makeChunk = (type: string, data: Buffer): Buffer => {
-    const out = Buffer.alloc(12 + data.length);
-    out.writeUInt32BE(data.length, 0);
-    out.write(type, 4, 4, 'ascii');
-    data.copy(out, 8);
-    const crc = crc32(out.subarray(4, 8 + data.length));
-    out.writeUInt32BE(crc, 8 + data.length);
-    return out;
-  };
-
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    makeChunk('IHDR', ihdr),
-    makeChunk('IDAT', compressed),
-    makeChunk('IEND', Buffer.alloc(0)),
-  ]);
-}
-
-function escapePdfAscii(input: string): string {
-  return input
-    .replace(/[^\x20-\x7e]/g, '?')
-    .replace(/\\/g, '\\\\')
-    .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)');
-}
-
-/**
- * 纯 Node 无外部浏览器兜底：生成合法多页 %PDF-1.4 评审讲义（一帧一页 A4 横向）
- */
-function buildFallbackMultiPagePdf(board: DesignBoardEntry, frameSelector?: string): Buffer {
-  const selector = frameSelector?.trim().toLowerCase();
-  const filtered = selector
-    ? board.frames.filter(
-        f => f.id.toLowerCase() === selector || f.code.toLowerCase() === selector || f.file.toLowerCase() === selector,
-      )
-    : board.frames;
-  const frames = filtered.length ? filtered : board.frames;
-
-  // Object 1: Catalog, Object 2: Pages, Objects 3..: (Page, ContentStream) pairs, Last: Font
-  const objects: string[] = [];
-  const pageObjNums: number[] = [];
-  const fontObjNum = 3 + frames.length * 2;
-
-  objects.push('<< /Type /Catalog /Pages 2 0 R >>');
-  objects.push(''); // placeholder for Pages
-
-  frames.forEach((frame, idx) => {
-    const pageNum = 3 + idx * 2;
-    const contentNum = pageNum + 1;
-    pageObjNums.push(pageNum);
-    const isWin = board.winnerFrameId === frame.id;
-    const headerLine = escapePdfAscii(
-      `${board.id} | Frame ${idx + 1}/${frames.length}: ${frame.code} (${frame.file}) [${frame.width}x${frame.height}]${isWin ? ' [WINNER]' : ''}`,
-    );
-    const votesLine = escapePdfAscii(
-      `Votes: ${frame.votes?.length ?? 0} | Comments: ${frame.comments?.length ?? 0} | Updated: ${board.updatedAt}`,
-    );
-    const stream = [
-      '0.95 0.96 0.98 rg 24 24 794 547 re f',
-      isWin ? '0.02 0.59 0.41 RG 2 w 44 64 754 440 re S' : '0.48 0.23 0.93 RG 1.5 w 44 64 754 440 re S',
-      '0.09 0.11 0.16 rg 56 76 730 396 re f',
-      'BT /F1 14 Tf 0.1 0.12 0.18 rg 44 536 Td (' + headerLine + ') Tj ET',
-      'BT /F1 10 Tf 0.35 0.40 0.48 rg 44 516 Td (' + votesLine + ') Tj ET',
-    ].join('\n');
-    objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 ${fontObjNum} 0 R >> >> /Contents ${contentNum} 0 R >>`,
-    );
-    objects.push(`<< /Length ${Buffer.byteLength(stream, 'ascii')} >>\nstream\n${stream}\nendstream`);
-  });
-
-  objects[1] = `<< /Type /Pages /Kids [${pageObjNums.map(n => `${n} 0 R`).join(' ')}] /Count ${pageObjNums.length} >>`;
-  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-
-  let pdf = '%PDF-1.4\n';
-  const offsets: number[] = [0];
-  objects.forEach((body, idx) => {
-    offsets.push(Buffer.byteLength(pdf, 'ascii'));
-    pdf += `${idx + 1} 0 obj\n${body}\nendobj\n`;
-  });
-  const xrefStart = Buffer.byteLength(pdf, 'ascii');
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (let i = 1; i < offsets.length; i++) {
-    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
-  return Buffer.from(pdf, 'ascii');
-}
-
 let sharedChromiumPromise: Promise<Browser | null> | null = null;
 
 async function renderWithOfflineChromium(
@@ -651,7 +472,17 @@ async function renderWithOfflineChromium(
   try {
     if (!sharedChromiumPromise) {
       sharedChromiumPromise = import('playwright')
-        .then(pw => pw.chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] }))
+        .then(async pw => {
+          const launchArgs = ['--no-sandbox', '--disable-dev-shm-usage'];
+          if (process.env.CDS_CHROMIUM_PATH) {
+            return pw.chromium.launch({ headless: true, executablePath: process.env.CDS_CHROMIUM_PATH, args: launchArgs });
+          }
+          try {
+            return await pw.chromium.launch({ headless: true, args: launchArgs });
+          } catch {
+            return pw.chromium.launch({ headless: true, channel: 'chrome', args: launchArgs });
+          }
+        })
         .catch(() => null);
     }
     const browser = await sharedChromiumPromise;
@@ -693,6 +524,7 @@ async function renderWithOfflineChromium(
 
 export class DesignBoardService {
   private readonly cache = new Map<string, BoardProjectState>();
+  private readonly ephemeralShareTokens = new Map<string, string>();
 
   constructor(
     private readonly store: ProjectRevisionStore<DesignBoardCommit> = new InMemoryBoardRevisionStore(),
@@ -964,6 +796,7 @@ export class DesignBoardService {
         ...(group ? { group } : {}),
         createdAt: now,
         updatedAt: now,
+        revision: 1,
         author: { id: actor.id, label: actor.label },
         defaultLayout,
         deviceHint,
@@ -994,6 +827,18 @@ export class DesignBoardService {
       const existing = state.boards.get(boardId);
       if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
       const current = existing!;
+      const currentRev = current.revision ?? 1;
+      const clientRevRaw = body.expectedRevision ?? body.revision;
+      if (clientRevRaw !== undefined && clientRevRaw !== null) {
+        const clientRev = Number(clientRevRaw);
+        if (!Number.isInteger(clientRev) || clientRev !== currentRev) {
+          rejectPlanning(
+            409,
+            'board_revision_conflict',
+            `自由画板 ${boardId} 已由其他成员或智能体更新至修订 v${currentRev}，请同步最新画板后重试`,
+          );
+        }
+      }
       const byId = new Map(current.frames.map(f => [f.id, f]));
       const byCode = new Map(current.frames.map(f => [f.code.toLowerCase(), f]));
       const notesById = new Map((current.notes ?? []).map(n => [n.id, n]));
@@ -1084,6 +929,7 @@ export class DesignBoardService {
         ...(scope ? { scope } : { scope: undefined }),
         ...(group ? { group } : { group: undefined }),
         updatedAt: now,
+        revision: currentRev + 1,
         defaultLayout,
         deviceHint,
         ...(referencedByDesignId ? { referencedByDesignId } : { referencedByDesignId: undefined }),
@@ -1182,6 +1028,7 @@ export class DesignBoardService {
         const updated: DesignBoardEntry = {
           ...current,
           updatedAt: now,
+          revision: (current.revision ?? 1) + 1,
           deviceHint: summarizeBoardDeviceHint(nextFrames),
           ...(nextNotes.length ? { notes: nextNotes } : {}),
           ...(nextEdges.length ? { edges: nextEdges } : {}),
@@ -1271,6 +1118,7 @@ export class DesignBoardService {
       const updated: DesignBoardEntry = {
         ...current,
         updatedAt: now,
+        revision: (current.revision ?? 1) + 1,
         deviceHint: summarizeBoardDeviceHint(nextFrames),
         ...(nextNotes.length ? { notes: nextNotes } : {}),
         ...(nextEdges.length ? { edges: nextEdges } : {}),
@@ -1311,12 +1159,24 @@ export class DesignBoardService {
       requireWrite(actor);
     }
 
+    let pendingBriefPromotion:
+      | {
+          requestId: string;
+          boardId: string;
+          frameCode: string;
+          designKey: string;
+          title: string;
+          requirements: string;
+          scope?: DesignScope;
+        }
+      | undefined;
+
     const receipt = await this.mutate(
       projectId,
       actor,
       body.requestId,
       { op: 'decide', boardId, selector, ...body },
-      async (state, now) => {
+      (state, now) => {
         const existing = state.boards.get(boardId);
         if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
         const current = structuredClone(existing!);
@@ -1384,21 +1244,25 @@ export class DesignBoardService {
             `智能体拉取胜出画框源码：cdscli design board pull ${current.id} --frame ${target.code}`,
           ].join('\n');
 
-          if (this.deps.promoteBrief) {
-            await this.deps.promoteBrief(projectId, actor, {
-              requestId: `bpr-${boardId.toLowerCase()}-${randomUUID().slice(0, 12)}`,
-              boardId: current.id,
-              frameCode: target.code,
-              designKey,
-              title: reqTitle,
-              requirements: reqBody,
-              scope: current.scope,
-            });
-          }
+          const briefRequestId =
+            typeof body.requestId === 'string' && body.requestId.trim()
+              ? `bpr-${body.requestId.trim().slice(0, 64)}`
+              : `bpr-${boardId.toLowerCase()}-${target.id}-${designKey.replace(/[^a-z0-9-]+/gi, '-').slice(0, 36)}`;
+
+          pendingBriefPromotion = {
+            requestId: briefRequestId,
+            boardId: current.id,
+            frameCode: target.code,
+            designKey,
+            title: reqTitle,
+            requirements: reqBody,
+            scope: current.scope,
+          };
           current.promotedDesignKey = designKey;
         }
 
         current.updatedAt = now;
+        current.revision = (current.revision ?? 1) + 1;
         return {
           result: {
             type: `board.frame.${action}`,
@@ -1411,6 +1275,10 @@ export class DesignBoardService {
         };
       },
     );
+
+    if (pendingBriefPromotion && this.deps.promoteBrief) {
+      await this.deps.promoteBrief(projectId, actor, pendingBriefPromotion);
+    }
     return { ...receipt, board: receipt.board! };
   }
 
@@ -1442,6 +1310,10 @@ export class DesignBoardService {
         ? planningText(body.label, '分享备注', 80)
         : undefined;
 
+    const replayKey =
+      typeof body.requestId === 'string' && body.requestId.trim()
+        ? `${projectId}:${actor.id}:${body.requestId.trim()}`
+        : undefined;
     let issuedToken: string | undefined;
     let issuedShare: DesignBoardShareRecord | undefined;
 
@@ -1475,12 +1347,22 @@ export class DesignBoardService {
         issuedShare = { ...record, tokenHash: '' };
         current.shares = [...(current.shares ?? []), record];
         current.updatedAt = now;
+        current.revision = (current.revision ?? 1) + 1;
         return {
           result: { type: 'board.share.create', boardId, shareId },
           board: current,
         };
       },
     );
+
+    if (replayKey && issuedToken) {
+      if (this.ephemeralShareTokens.size >= 256) {
+        const oldest = this.ephemeralShareTokens.keys().next().value;
+        if (oldest) this.ephemeralShareTokens.delete(oldest);
+      }
+      this.ephemeralShareTokens.set(replayKey, issuedToken);
+    }
+    const resolvedToken = issuedToken ?? (replayKey ? this.ephemeralShareTokens.get(replayKey) : undefined);
 
     const safeBoard = receipt.board!;
     const shareOut =
@@ -1498,11 +1380,11 @@ export class DesignBoardService {
       ...receipt,
       board: safeBoard,
       share: shareOut,
-      ...(issuedToken
+      ...(resolvedToken
         ? {
-            token: issuedToken,
-            sharePath: `/b/${issuedToken}`,
-            apiPath: `/api/public/design-boards/${issuedToken}`,
+            token: resolvedToken,
+            sharePath: `/b/${resolvedToken}`,
+            apiPath: `/api/public/design-boards/${resolvedToken}`,
           }
         : {}),
     };
@@ -1535,6 +1417,7 @@ export class DesignBoardService {
         if (!target) rejectPlanning(404, 'board_share_not_found', `未找到分享记录 ${shareId}`);
         target!.revokedAt = target!.revokedAt ?? now;
         current.updatedAt = now;
+        current.revision = (current.revision ?? 1) + 1;
         return {
           result: { type: 'board.share.revoke', boardId, shareId },
           board: current,
@@ -1661,9 +1544,14 @@ export class DesignBoardService {
       const bg = options?.background === 'solid' ? 'solid' : 'dots';
       const scopedBoard = targetFrame ? { ...board, frames: [targetFrame] } : board;
       const renderer = this.deps.renderSnapshot ?? renderWithOfflineChromium;
-      const pngBytes =
-        (await renderer(scopedBoard, { format: 'png', background: bg, frameSelector: selector })) ??
-        buildFallback2xBoardPng(scopedBoard, bg);
+      const pngBytes = await renderer(scopedBoard, { format: 'png', background: bg, frameSelector: selector });
+      if (!pngBytes) {
+        return rejectPlanning(
+          503,
+          'board_export_renderer_unavailable',
+          '当前环境离线浏览器渲染器暂不可用，无法导出真实画面 PNG 快照；请改用便携 .dc.html 或标准 .zip 导出完整源码包',
+        );
+      }
       const suffix = targetFrame ? `-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}` : '';
       return {
         filename: `${board.id}${suffix}-2x.png`,
@@ -1675,9 +1563,14 @@ export class DesignBoardService {
     if (format === 'pdf') {
       const scopedBoard = targetFrame ? { ...board, frames: [targetFrame] } : board;
       const renderer = this.deps.renderSnapshot ?? renderWithOfflineChromium;
-      const pdfBytes =
-        (await renderer(scopedBoard, { format: 'pdf', background: 'solid', frameSelector: selector })) ??
-        buildFallbackMultiPagePdf(scopedBoard, selector);
+      const pdfBytes = await renderer(scopedBoard, { format: 'pdf', background: 'solid', frameSelector: selector });
+      if (!pdfBytes) {
+        return rejectPlanning(
+          503,
+          'board_export_renderer_unavailable',
+          '当前环境离线浏览器渲染器暂不可用，无法导出真实画面 PDF 评审讲义；请改用便携 .dc.html 或标准 .zip 导出完整源码包',
+        );
+      }
       const suffix = targetFrame ? `-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}` : '';
       return {
         filename: `${board.id}${suffix}-review.pdf`,

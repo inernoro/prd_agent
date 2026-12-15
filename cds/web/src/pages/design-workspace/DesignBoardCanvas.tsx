@@ -1213,7 +1213,7 @@ export function DesignBoardCanvas({
     onUpdateBoard({
       ...activeBoard,
       updatedAt: new Date().toISOString(),
-      notes: nextNotes.length ? nextNotes : undefined,
+      notes: nextNotes,
     });
     setEditingNote(null);
     if (panel === 'note') onOpenPanel('');
@@ -1251,7 +1251,7 @@ export function DesignBoardCanvas({
     onUpdateBoard({
       ...activeBoard,
       updatedAt: new Date().toISOString(),
-      edges: nextEdges.length ? nextEdges : undefined,
+      edges: nextEdges,
     });
     setConnectSourceId(null);
     setToolMode('select');
@@ -1264,7 +1264,7 @@ export function DesignBoardCanvas({
     onUpdateBoard({
       ...activeBoard,
       updatedAt: new Date().toISOString(),
-      edges: nextEdges.length ? nextEdges : undefined,
+      edges: nextEdges,
     });
     announce('已移除流程连线');
   };

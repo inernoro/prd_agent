@@ -327,11 +327,15 @@ describe('V37 结构化设计验收任务', () => {
 
     const optedOutByPlan = {
       ...version,
-      acceptancePlan: { ...version.acceptancePlan, flow: { applicable: true, enabled: false, reason: '本轮暂停流程重放' } },
+      acceptancePlan: {
+        ...version.acceptancePlan,
+        flow: { applicable: true, enabled: false, reason: '本轮暂停流程重放' },
+        regress: { applicable: false, reason: '本轮已独立归档旧问题，豁免历史回归' },
+      },
       waysOff: [{ id: 'visual', reason: '本轮仅核对对照图与冒烟' }],
     };
     expect(designActiveQuestionWays(entry, optedOutByPlan).map(way => way.id)).toEqual([
-      'smoke', 'compare', 'regress', 'human', 'mece',
+      'smoke', 'compare', 'human', 'mece',
     ]);
   });
 });
