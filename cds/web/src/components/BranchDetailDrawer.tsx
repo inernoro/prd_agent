@@ -1,5 +1,6 @@
 import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
 import { useDrawerRead } from './useDrawerRead';
+import { useDrawerPolling, type DrawerReadTask } from './useDrawerPolling';
 import { MotionLink } from '@/components/layout/RouteMotion';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { CiImageNotice } from '@/components/branch/CiImageNotice';
@@ -1428,15 +1429,16 @@ export function BranchDetailDrawer({
   //   - mem%(同上)
   //   - rxRate / txRate(后端给累计 bytes,前端 (curr - prev) / (ts - prevTs))
   // 第一次响应没有 prev,rxRate/txRate 入 0(占位避免锯齿状)。
-  const loadMetrics = useCallback(async () => {
+  const readMetrics = useCallback<DrawerReadTask>(async (signal, current) => {
     if (!branchId) return;
+    setMetricsState(s => s.status === 'idle' ? { status: 'loading' } : s);
     const requestForBranch: string = branchId;
     try {
       const raw = await apiRequest<unknown>(
-        `/api/branches/${encodeURIComponent(branchId)}/metrics`,
+        `/api/branches/${encodeURIComponent(branchId)}/metrics`, { signal },
       );
       // 切分支后旧请求可能才 resolve,直接丢弃避免污染新分支 ring buffer
-      if (branchIdRef.current !== requestForBranch) return;
+      if (!current() || branchIdRef.current !== requestForBranch) return;
       if (
         !raw ||
         typeof raw !== 'object' ||
@@ -1474,10 +1476,14 @@ export function BranchDetailDrawer({
       setLiveStats(liveMap);
     } catch (err) {
       // 同样保护:切分支后旧请求 reject 不要写到新 state
-      if (branchIdRef.current !== requestForBranch) return;
+      if (!current() || branchIdRef.current !== requestForBranch) return;
+      if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
+        setLastGoodMetrics(null);
+        setLiveStats({});
+      }
       setMetricsState({ status: 'error', message: describeMetricsFailure(err, '实时指标') });
     }
-  }, [branchId]);
+  }, [branchId, scope]);
 
   /*
    * 图的唯一数据源：服务端分桶的 series（2026-09-02 起）。
@@ -1489,7 +1495,7 @@ export function BranchDetailDrawer({
    * 每 5 秒抖一下。
    */
   const HISTORY_WINDOW_MINUTES = 30;
-  const loadSeries = useCallback(async () => {
+  const loadSeries = useCallback<DrawerReadTask>(async (signal, current) => {
     if (!branchId) return;
     const requestForBranch = branchId;
     const ticket = seriesGateRef.current.begin();
@@ -1499,8 +1505,8 @@ export function BranchDetailDrawer({
         after?: number;
         before?: number;
         services?: Array<{ profileId: string; points?: Array<{ cpuPercent: number | null; memUsedBytes: number | null; rxRate: number | null; txRate: number | null }> }>;
-      }>(`/api/branches/${encodeURIComponent(requestForBranch)}/metrics/series?after=-${HISTORY_WINDOW_MINUTES * 60}&points=120`);
-      if (branchIdRef.current !== requestForBranch) return;
+      }>(`/api/branches/${encodeURIComponent(requestForBranch)}/metrics/series?after=-${HISTORY_WINDOW_MINUTES * 60}&points=120`, { signal });
+      if (!current() || branchIdRef.current !== requestForBranch) return;
       // 换过会话、或比已贴上去的更旧 → 丢弃；慢但仍是最新的照常采用。
       if (!seriesGateRef.current.accept(ticket)) return;
       setSeriesMeta(
@@ -1523,36 +1529,22 @@ export function BranchDetailDrawer({
       setMetricSeries(next);
       setSeriesError(null);
     } catch (err) {
-      if (branchIdRef.current !== requestForBranch) return;
+      if (!current() || branchIdRef.current !== requestForBranch) return;
       // 同上：旧请求的失败不该抹掉新请求刚拿回来的曲线。
       if (!seriesGateRef.current.accept(ticket)) return;
       // 老版本 CDS 没有这个端点也走这里——照样要说出来，否则骨架屏会一直
       // 承诺一条永远不会出现的曲线。面板拿到它就改画「只有实时数字」那一档。
+      if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
+        setMetricSeries({});
+        setSeriesMeta(null);
+      }
       setSeriesError(describeMetricsFailure(err, '指标历史'));
     }
-  }, [branchId]);
+  }, [branchId, scope]);
 
-  useEffect(() => {
-    if (activeTab !== 'overview' || !branchId) return;
-    void loadSeries();
-    const timer = window.setInterval(() => void loadSeries(), 5000);
-    return () => window.clearInterval(timer);
-  }, [activeTab, branchId, loadSeries]);
-
-  useEffect(() => {
-    // 方案 A：指标并入总览（原独立「指标」页签取消）——总览打开时轮询
-    if (activeTab !== 'overview' || !branchId) return;
-    // 立即拉一次,然后每 5s 轮询。docker stats 一次 ~300-800ms,5s 周期足够。
-    // Bugbot PR #524 第七轮反馈:把 loadMetrics 加入 deps,避免未来给
-    // loadMetrics 加新依赖时 setInterval 静默捕获 stale 闭包。loadMetrics 自身
-    // 用 useCallback([branchId]) 记忆,branchId 不变时引用稳定 → 不会循环。
-    // metricsState.status 只在 idle 时一次性切到 loading,branchIdRef 已防止
-    // 切分支后旧 in-flight 请求污染新分支(Round 4 落地)。
-    setMetricsState((s) => (s.status === 'idle' ? { status: 'loading' } : s));
-    void loadMetrics();
-    const timer = window.setInterval(() => void loadMetrics(), 5000);
-    return () => window.clearInterval(timer);
-  }, [activeTab, branchId, loadMetrics]);
+  const pollOverview = open && branchId && activeTab === 'overview';
+  useDrawerPolling(pollOverview ? loadSeries : null, 5_000);
+  const loadMetrics = useDrawerPolling(pollOverview ? readMetrics : null, 5_000);
 
   // Phase C — Settings tab actions(2026-05-04)
   // 直接 reuse 现有 endpoints,不引入新 backend 路径。delete 成功后自动关抽屉,
@@ -6458,7 +6450,7 @@ function ResourceVariablesPanel({ resource }: { resource: BranchResource }): JSX
 function ResourceMetricsPanel({ resource }: { resource: BranchResource }): JSX.Element {
   const [state, setState] = useState<ResourceMetricsState>({ status: 'idle' });
 
-  const loadMetrics = useCallback(async () => {
+  const readMetrics = useCallback<DrawerReadTask>(async (signal, current) => {
     if (!resource.branchId) {
       setState({ status: 'error', message: '资源缺少所属分支，无法读取指标。' });
       return;
@@ -6466,19 +6458,16 @@ function ResourceMetricsPanel({ resource }: { resource: BranchResource }): JSX.E
     setState((current) => current.status === 'ok' ? current : { status: 'loading' });
     try {
       const data = await apiRequest<ResourceMetricsResponse>(
-        `/api/branches/${encodeURIComponent(resource.branchId)}/resources/${encodeURIComponent(resource.id)}/metrics`,
+        `/api/branches/${encodeURIComponent(resource.branchId)}/resources/${encodeURIComponent(resource.id)}/metrics`, { signal },
       );
-      setState({ status: 'ok', data });
+      if (current()) setState({ status: 'ok', data });
     } catch (err) {
+      if (!current()) return;
       setState({ status: 'error', message: err instanceof ApiError ? err.message : String(err) });
     }
   }, [resource.branchId, resource.id]);
 
-  useEffect(() => {
-    void loadMetrics();
-    const timer = window.setInterval(() => void loadMetrics(), 5000);
-    return () => window.clearInterval(timer);
-  }, [loadMetrics]);
+  const loadMetrics = useDrawerPolling(readMetrics, 5_000);
 
   if (state.status === 'idle' || state.status === 'loading') {
     return <ContentLoading label="读取资源指标" variant="panel" />;
