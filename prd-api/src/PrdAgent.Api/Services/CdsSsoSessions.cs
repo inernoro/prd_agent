@@ -111,14 +111,19 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
     internal static (string? Account, bool Choose) ResolvePreference(IReadOnlyList<CdsSsoAccountBinding> links, string primaryScope)
     {
         if (links.Count == 0) return (null, false);
+        static string DefaultFor(CdsSsoAccountBinding link) =>
+            link.PreferredAccount is { } saved && Accounts(link).Contains(saved, StringComparer.Ordinal)
+                ? saved : link.LocalAccount;
+
         var first = links[0];
-        var preferred = first.PreferredAccount is { } saved && Accounts(first).Contains(saved, StringComparer.Ordinal)
-            ? saved : first.LocalAccount;
-        // Independent legacy sites can disagree. Require a choice until the
-        // user has selected a project default rather than choosing by DB order.
-        var ambiguous = first.Scope != primaryScope && links.Skip(1)
-            .Any(other => (other.PreferredAccount ?? other.LocalAccount) != preferred);
-        return (preferred, ambiguous);
+        // Merely linking an additional account creates a project row. It is
+        // not an instruction to replace an existing login preference.
+        if (first.Scope == primaryScope && first.PreferredAccount is { } selected
+            && Accounts(first).Contains(selected, StringComparer.Ordinal))
+            return (selected, false);
+        var start = first.Scope == primaryScope && links.Count > 1 ? 1 : 0;
+        var preferred = DefaultFor(links[start]);
+        return (preferred, links.Skip(start + 1).Any(other => DefaultFor(other) != preferred));
     }
 
     internal async Task<IReadOnlyList<string>> BoundAccountsAsync(string subject, CancellationToken ct)

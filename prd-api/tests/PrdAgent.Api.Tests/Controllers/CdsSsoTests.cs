@@ -108,7 +108,12 @@ public sealed class CdsSsoTests
         var b = new CdsSsoAccountBinding { Scope = "second", LocalAccount = "b" };
         Assert.Null(CdsSsoSessions.ResolvePreference([], "project").Account);
         Assert.True(CdsSsoSessions.ResolvePreference([a, b], "project").Choose);
-        var saved = new CdsSsoAccountBinding { Scope = "project", LocalAccount = "b", PreferredAccount = "unknown" };
+        var added = new CdsSsoAccountBinding { Scope = "project", LocalAccount = "c" };
+        Assert.Equal(("a", false), CdsSsoSessions.ResolvePreference([added, a], "project"));
+        Assert.True(CdsSsoSessions.ResolvePreference([added, a, b], "project").Choose);
+        var stale = new CdsSsoAccountBinding { Scope = "project", LocalAccount = "b", PreferredAccount = "unknown" };
+        Assert.True(CdsSsoSessions.ResolvePreference([stale, a, b], "project").Choose);
+        var saved = new CdsSsoAccountBinding { Scope = "project", LocalAccount = "c", AdditionalAccounts = ["b"], PreferredAccount = "b" };
         var result = CdsSsoSessions.ResolvePreference([saved, a, b], "project");
         Assert.False(result.Choose);
         Assert.Equal("b", result.Account);
