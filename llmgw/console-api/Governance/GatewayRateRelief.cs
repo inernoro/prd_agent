@@ -16,6 +16,36 @@ public static partial class GatewayConsumptionAlertsEndpoint
     private static FilterDefinition<BsonDocument> ActiveReliefs(string tenantId, DateTime now) =>
         Where.Eq("TenantId", tenantId) & Where.Gt("ExpiresAt", now) & Where.Eq("RestoredAt", BsonNull.Value);
 
+    private static BsonDocument ReliefKey(string tenant, string? caller) =>
+        new() { { "TenantId", tenant }, { "Caller", caller?.Trim().ToUpperInvariant() ?? "" } };
+
+    private static async Task<IEnumerable<object>> VisibleReliefsAsync(
+        IMongoDatabase database, string tenant, bool canManage, IReadOnlyList<BsonDocument> alerts,
+        DateTime now, CancellationToken ct)
+    {
+        var slots = database.GetCollection<BsonDocument>(RateReliefCollection);
+        var filter = ActiveReliefs(tenant, now);
+        if (canManage)
+            return (await slots.Find(filter).SortBy(row => row["ExpiresAt"]).ToListAsync(ct)).Select(RateReliefView);
+
+        // Read-only users see coverage for blocked rows on this authorized page only.
+        var blocked = alerts.Where(row => row.GetStringOrEmpty("Kind") == "blocked").ToList();
+        if (blocked.Count == 0) return Array.Empty<object>();
+        var keys = blocked.Where(row => row.GetStringOrEmpty("Scope") == "app-caller")
+            .Select(row => ReliefKey(tenant, row.GetStringOrEmpty("AppCallerCode")))
+            .Append(ReliefKey(tenant, null)).Distinct();
+        var projection = Builders<BsonDocument>.Projection
+            .Include("Scope").Include("AppCallerCode").Include("ExpiresAt").Exclude("_id");
+        var coverage = await slots.Find(filter & Where.In("_id", keys))
+            .SortBy(row => row["ExpiresAt"]).Project(projection).ToListAsync(ct);
+        return coverage.Select(row => new
+        {
+            Scope = row.GetStringOrEmpty("Scope"),
+            AppCallerCode = row.AsNullableString("AppCallerCode"),
+            ExpiresAt = row.AsNullableUtcDateTime("ExpiresAt")
+        });
+    }
+
     private static object RateReliefView(BsonDocument doc) => new
     {
         Id = doc.GetStringOrEmpty("ReliefId"),
@@ -59,7 +89,7 @@ public static partial class GatewayConsumptionAlertsEndpoint
 
             // One slot per tenant/caller, independent of request type and alert window.
             // A stale restore must never affect the next activation of the same slot.
-            var key = new BsonDocument { { "TenantId", access.TenantId }, { "Caller", caller?.ToUpperInvariant() ?? "" } };
+            var key = ReliefKey(access.TenantId, caller);
             var doc = new BsonDocument
             {
                 { "_id", key }, { "TenantId", access.TenantId }, { "ReliefId", Guid.NewGuid().ToString("N") },

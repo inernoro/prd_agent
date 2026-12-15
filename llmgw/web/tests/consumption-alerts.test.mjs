@@ -26,7 +26,8 @@ test('动态增长预警展示历史依据且保留旧固定告警语义', async
       if (id.endsWith('/src/lib/api.ts')) return `
         let rateReliefs = [];
         export async function getConsumptionAlerts(alertId){
-          return {success:true,data:{items:globalThis.__consumptionAlertsFixture,canManageRateRelief:alertId==='actionable',rateReliefs}};
+          return {success:true,data:{items:globalThis.__consumptionAlertsFixture,canManageRateRelief:alertId==='actionable' && !globalThis.__reader,
+            rateReliefs:globalThis.__reader?rateReliefs.map(({scope,appCallerCode,expiresAt})=>({scope,appCallerCode,expiresAt})):rateReliefs}};
         }
         export async function grantRateRelief(alertId,scope,reason){
           if (alertId!=='actionable'||!reason.trim()) throw new Error();
@@ -75,6 +76,14 @@ test('动态增长预警展示历史依据且保留旧固定告警语义', async
     await click('确认放开 15 分钟');
     assert.match(document.querySelector('.lg-relief-active').textContent, /studio::chat/);
     assert.equal(button('放开此调用方'), undefined);
+    globalThis.__reader = true;
+    await act(async () => root.render(React.createElement(ConsumptionAlertsPanel, { key:'viewer', alertId:'actionable', refreshToken: 2 })));
+    assert.match(document.querySelector('summary').textContent, /已临时放开/);
+    assert.doesNotMatch(document.body.textContent, /请联系当前租户|临时恢复业务并观察请求量/);
+    assert.equal(button('提前恢复限流'), undefined);
+    assert.equal(button('放开全系统'), undefined);
+    globalThis.__reader = false;
+    await act(async () => root.render(React.createElement(ConsumptionAlertsPanel, { key:'admin', alertId:'actionable', refreshToken: 3 })));
     await click('提前恢复限流');
     assert.ok(button('放开此调用方'));
     await act(async () => document.querySelector('.lg-alert-target .lg-relief-controls button:last-child').click());
@@ -88,6 +97,7 @@ test('动态增长预警展示历史依据且保留旧固定告警语义', async
     globalThis.window = previous.window;
     globalThis.document = previous.document;
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act;
+    delete globalThis.__reader;
     delete globalThis.__consumptionAlertsFixture;
   }
 });

@@ -342,6 +342,24 @@ public sealed class GatewayMinimumProtectionIntegrationTests
             .StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await remote.PostAsJsonAsync(ReliefPath, new { alertId, scope = "tenant", reason = "其他租户" }))
             .StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        await database.Alerts.UpdateOneAsync(new BsonDocument("_id", alertId),
+            new BsonDocument("$set", new BsonDocument("TeamId", "visible-team")));
+        remote.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, "viewer", "other-team"));
+        using var hidden = JsonDocument.Parse(await remote.GetStringAsync(AlertPath));
+        hidden.RootElement.GetProperty("data").GetProperty("rateReliefs").GetArrayLength().ShouldBe(0);
+        foreach (var role in new[] { "developer", "viewer" })
+        {
+            remote.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, role, "visible-team"));
+            using var reader = JsonDocument.Parse(await remote.GetStringAsync(AlertPath));
+            var feed = reader.RootElement.GetProperty("data");
+            feed.GetProperty("canManageRateRelief").GetBoolean().ShouldBeFalse();
+            feed.GetProperty("items")[0].GetProperty("id").GetString().ShouldBe(alertId);
+            var coverage = feed.GetProperty("rateReliefs").EnumerateArray().Single();
+            coverage.GetProperty("appCallerCode").GetString().ShouldBe(Caller);
+            coverage.GetProperty("expiresAt").GetDateTime().ShouldBeGreaterThan(DateTime.UtcNow);
+            coverage.TryGetProperty("reason", out _).ShouldBeFalse();
+            coverage.TryGetProperty("id", out _).ShouldBeFalse();
+        }
         remote.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, "viewer"));
         (await remote.PostAsJsonAsync(ReliefPath, new { alertId, scope = "tenant", reason = "无权限" }))
             .StatusCode.ShouldBe(HttpStatusCode.Forbidden);
@@ -395,6 +413,14 @@ public sealed class GatewayMinimumProtectionIntegrationTests
         (await admin.PostAsJsonAsync($"{ReliefPath}/{callerId}/restore", new { reason = "切换范围" }))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
         var id = await StartRelief(admin, alertId, "tenant");
+        // A tenant-wide override also covers the viewer's team-scoped caller alert.
+        await database.Alerts.UpdateOneAsync(new BsonDocument("_id", callerAlert["_id"]),
+            new BsonDocument("$set", new BsonDocument("TeamId", "visible-team")));
+        var viewer = console.GetTestClient();
+        viewer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, "viewer", "visible-team"));
+        using var feed = JsonDocument.Parse(await viewer.GetStringAsync(AlertPath));
+        feed.RootElement.GetProperty("data").GetProperty("rateReliefs").EnumerateArray().Single()
+            .GetProperty("scope").GetString().ShouldBe("tenant");
         (await Send(gateway, false)).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await Send(gateway, false, caller: "future-business.first::chat")).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await Send(gateway, false, key: "invalid")).IsSuccessStatusCode.ShouldBeFalse();

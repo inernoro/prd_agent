@@ -75,13 +75,10 @@ public static partial class GatewayConsumptionAlertsEndpoint
                 Retry = retryCounts.GetValueOrDefault(doc.GetStringOrEmpty("_id")),
                 Quota = ReadQuota(doc, now),
             }).ToList();
-            var active = canApprove
-                ? await database.GetCollection<BsonDocument>(RateReliefCollection)
-                    .Find(ActiveReliefs(access.TenantId, now)).SortBy(r => r["ExpiresAt"]).ToListAsync(http.RequestAborted)
-                : [];
+            var active = await VisibleReliefsAsync(database, access.TenantId, canApprove, docs, now, http.RequestAborted);
             return Results.Json(ApiEnvelope<object>.Ok(new
             {
-                Items = items, CanManageRateRelief = canApprove, RateReliefs = active.Select(RateReliefView)
+                Items = items, CanManageRateRelief = canApprove, RateReliefs = active
             }), jsonOptions);
         });
 

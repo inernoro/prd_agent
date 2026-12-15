@@ -124,12 +124,12 @@ export function ConsumptionAlertsPanel({ refreshToken, alertId }: { refreshToken
       {notice && <p role="status">{notice}</p>}
       {targetMissing && <p role="status">通知中的预警已过期或当前账号不可见。以下仅列出可见记录。</p>}
       <div className="lg-alert-scroll" ref={scroll}>
-        {reliefs.map(row => (
-          <div className="lg-relief-active" key={row.id}>
-            <strong>{row.scope === 'tenant' ? '全系统（当前租户）' : row.appCallerCode} · 已临时放开</strong>
-            <span>{localTime(row.expiresAt)} 自动恢复限流 · {row.reason}</span>
-            {feed.canManageRateRelief && <Button size="sm" disabled={busy}
-              onClick={() => void update(() => restoreRateLimit(row.id), '已结束本次放开。其他放开记录仍按各自范围生效。')}>提前恢复限流</Button>}
+        {reliefs.map(({ id, scope, appCallerCode, expiresAt, reason }) => (
+          <div className="lg-relief-active" key={id ?? scope + ":" + appCallerCode}>
+            <strong>{scope === 'tenant' ? '全系统（当前租户）' : appCallerCode} · 已临时放开</strong>
+            <span>{localTime(expiresAt)} 自动恢复限流{reason && ' · ' + reason}</span>
+            {feed.canManageRateRelief && id && <Button size="sm" disabled={busy}
+              onClick={() => void update(() => restoreRateLimit(id), '已结束本次放开。其他放开记录仍按各自范围生效。')}>提前恢复限流</Button>}
           </div>
         ))}
         <p>最近 7 天的请求预警。动态增长仅提示异常，不修改现有限额。放开前请检查近期发布和异常重试。</p>

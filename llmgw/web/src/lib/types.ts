@@ -1800,11 +1800,11 @@ export type ImageGenSyncHost = {
 export type UpsertImageGenConfigRequest = Partial<Omit<ImageGenConfigItem, 'id' | 'updatedAt'>>;
 
 export interface RateRelief {
-  id: string;
+  id?: string;
   scope: 'tenant' | 'app-caller';
   appCallerCode: string | null;
-  reason: string;
-  createdAt: string;
+  reason?: string;
+  createdAt?: string;
   expiresAt: string;
 }
 
