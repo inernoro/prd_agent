@@ -60,6 +60,11 @@ def source(binding: Binding) -> Path:
     return path
 
 
+def _identity(binding: Binding) -> bytes:
+    # Persist only the association. Never include the draft digest, revision or a model credential.
+    return binding.model_dump_json(include={"session", "scope", "repository", "branch"}).encode()
+
+
 def register(binding: Binding):
     path = source(binding)
     registry = volume() / ".cds-projects"
@@ -67,8 +72,7 @@ def register(binding: Binding):
     if registry.is_symlink():
         raise ValueError("会话注册目录无效。")
     identity = registry / binding.session
-    # Explicit allowlist. Never persist prepare's gateway credentials or future options.
-    data = binding.model_dump_json(include={"session", "scope", "repository", "branch"}).encode()
+    data = _identity(binding)
     if identity.exists() and identity.read_bytes() != data:
         raise ValueError("会话已绑定其他工作区。")
     save(identity, data)
@@ -200,6 +204,47 @@ async def prepare(request: Request, authorization: str | None = Header(default=N
         raise HTTPException(409, "原项目工作区未连接或仍在执行，请刷新后再试。") from None
 
 
+async def sync_base(root: Path, binding: Binding, current: dict) -> dict:
+    """Only fast-forward an explicitly reviewed worktree. Never stash or publish the user's edits."""
+    from . import project_runs
+    identity = volume() / ".cds-projects" / binding.session
+    if not identity.is_file() or identity.is_symlink() or identity.read_bytes() != _identity(binding):
+        raise ValueError("原对话已与该工作区断开。")
+    if (binding.commit != current["base"] or binding.digest != current["digest"]
+            or not current["files"] or project_runs.receipt(binding.scope).get("executionStatus") not in ("completed", "failed")):
+        raise ValueError("请重新核对草稿。")
+    repo = parse_github_repository(binding.repository)
+    if (not repo or await run_git(["config", "--local", "--get", "remote.origin.url"], cwd=root) != repo[1]
+            or await run_git(["symbolic-ref", "--short", "HEAD"], cwd=root) != binding.branch):
+        raise ValueError("分支与工作区不匹配。")
+    # Native project tools edit files only. Preserve any external staging and refuse this operation.
+    await run_git(["diff", "--cached", "--quiet", "HEAD", "--"], cwd=root)
+    try:
+        await run_git(["fetch", "--no-tags", "--no-recurse-submodules", "--depth=8",
+                       "origin", "refs/heads/" + binding.branch], cwd=root, env=git_auth_env())
+    except (RuntimeError, OSError):
+        raise HTTPException(503, "无法读取原项目的远端分支。") from None
+    tip = await run_git(["rev-parse", "--verify", "FETCH_HEAD^{commit}"], cwd=root)
+    if tip == binding.commit:
+        return {"base": tip}
+    await run_git(["merge-base", "--is-ancestor", binding.commit, tip], cwd=root)
+    # Git can overwrite ignored files or adopt an identical new file. Reject overlaps explicitly.
+    touched = set((await run_git(["diff", "--no-renames", "--name-only", "-z",
+                                  binding.commit, tip, "--"], cwd=root)).split("\0"))
+    for item in current["files"]:
+        path = Path(item["path"])
+        if item["path"] in touched or any(str(parent / rule) in touched for parent in path.parents
+                                         for rule in (".gitignore", ".gitattributes")):
+            raise ValueError("远端也更新了草稿文件或其跟踪规则。")
+    if project_runs.busy(binding.scope) or await snapshot(root) != current:
+        raise ValueError("同步时工作区已变化。")
+    await run_git(["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", tip], cwd=root)
+    updated = await snapshot(root)
+    if updated["base"] != tip or updated["files"] != current["files"]:
+        raise ValueError("请重新核对当前草稿。")
+    return {"base": tip}
+
+
 @router.post("/v1/project/{action}")
 async def control(action: str, binding: Binding, authorization: str | None = Header(default=None)):
     from . import project_runs
@@ -209,7 +254,7 @@ async def control(action: str, binding: Binding, authorization: str | None = Hea
             register(binding)
             return {"bound": True}
         root = source(binding)
-        if action not in {"draft", "published"} or not (root / ".git").is_dir():
+        if action not in {"draft", "sync-base", "published"} or not (root / ".git").is_dir():
             raise HTTPException(404, "当前对话还没有工作区。")
         async with workspace_lock(root):
             current = await snapshot(root)
@@ -217,6 +262,8 @@ async def control(action: str, binding: Binding, authorization: str | None = Hea
                 return {**current, **project_runs.receipt(binding.scope)}
             if project_runs.busy(binding.scope):
                 raise ValueError("仍有修改在执行。")
+            if action == "sync-base":
+                return await sync_base(root, binding, current)
             sha = binding.commit
             if not sha or not binding.digest:
                 raise ValueError("缺少提交凭据。")

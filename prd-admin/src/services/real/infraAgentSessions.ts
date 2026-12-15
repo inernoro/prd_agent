@@ -1097,6 +1097,7 @@ export interface ProjectDraft {
   container?: string | null;
   volumeMounted?: boolean;
   canRecycle?: boolean;
+  canSyncBase?: boolean;
   recovering?: boolean;
   branch: string;
   base: string;
@@ -1111,6 +1112,13 @@ export function recycleProject(id: string, revision: string) {
   const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
   return apiRequest<{ item: { previous: string; current: string; revision: string } | null }>(
     url + '/recycle', { method: 'POST', body: { revision }, timeoutMs: 105000 });
+}
+
+export function syncProjectDraftBase(id: string, revision: string) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<{ item: ProjectDraft | null }>(url + '/sync-base', {
+    method: 'POST', body: { revision }, timeoutMs: 105000,
+  });
 }
 
 export function reviewProjectDraft(id: string, revision?: string) {

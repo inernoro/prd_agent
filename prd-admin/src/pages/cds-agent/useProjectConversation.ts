@@ -34,7 +34,7 @@ const missingRemote = /^CDS 请求失败[:：]\s*HTTP 404 \[session_not_found\](
 
 const turnErrors = new Map([
   ['project_upstream_key_limit_exceeded', '上游服务的密钥已达到额度上限。请联系管理员核对该线路的额度，恢复后在原对话重试。'],
-  ['project_upstream_unauthorized', '上游服务拒绝了当前线路的授权。请切换工具后发送，或联系管理员核对线路授权。'],
+  ['project_upstream_unauthorized', '上游服务拒绝了这次请求。已有草稿会保留，请联系管理员检查线路授权和密钥额度。'],
   ['project_upstream_payment_required', '上游服务因账单或额度限制拒绝了请求。请联系管理员核对费用，或切换工具后再发送。'],
   ['project_upstream_rate_limited', '上游服务限制了请求频率。请稍后重试，或切换工具后再发送。'],
   ['project_upstream_unavailable', '上游服务暂时不可用。请切换工具或稍后重新发送。'],

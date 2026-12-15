@@ -4,7 +4,7 @@ import { Button } from '@/components/design/Button';
 import { ResponsiveDialog as Dialog } from '@/components/ui/ResponsiveDialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
-import { recycleProject, reviewProjectDraft, type ProjectDraft, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
+import { recycleProject, reviewProjectDraft, syncProjectDraftBase, type ProjectDraft, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
 import { canInspectFailedDraft } from './cloudProject';
 
 export function ProjectDraftReview({ session, onInsert, busy, children }: {
@@ -20,8 +20,11 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   const [recycling, setRecycling] = useState('');
   const [restored, setRestored] = useState<{ revision: string; previous: string; current: string }>();
   const [recycleError, setRecycleError] = useState('');
+  const [syncResult, setSyncResult] = useState('');
+  const reviewGeneration = useRef(0);
   const submitting = useRef(false);
-  const [posting, setPosting] = useState(false);
+  const [operation, setOperation] = useState<'recycle' | 'approve' | 'sync'>();
+  const posting = !!operation;
   const [refresh, setRefresh] = useState(0);
   const [paused, setPaused] = useState(false);
   const failed = session.status === 'failed';
@@ -32,7 +35,11 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   const version = [session.id, session.cdsSessionId, session.status, session.updatedAt, refresh].join('/');
   const pending = ready && loaded !== version;
   const open = !!examined && ready && !pending && examined === draft?.revision;
+  const canSync = draft?.canSyncBase === true && !draft.recovering && !draft.commit
+    && draft.executionStatus !== 'running' && !session.isArchived && !session.manualTakeoverEnabled;
   useEffect(() => {
+    reviewGeneration.current++;
+    setSyncResult('');
     setExamined('');
     setRecycling('');
     if (!ready) {
@@ -73,7 +80,7 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   async function recycle() {
     if (readOnly || !ready || !draft || draft.revision !== recycling || pending || error || submitting.current || !draft.canRecycle) return;
     submitting.current = true;
-    setPosting(true);
+    setOperation('recycle');
     setRecycleError('');
     try {
       const result = await recycleProject(session.id, draft.revision);
@@ -87,16 +94,58 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       setRecycleError('回收结果尚未确认。请稍后核对，未确认前暂停提交。');
     } finally {
       submitting.current = false;
-      setPosting(false);
+      setOperation(undefined);
       setRecycling('');
       setRefresh(n => n + 1);
+    }
+  }
+
+  async function syncBase() {
+    if (!open || !canSync || !draft || submitting.current || error || recycling) return;
+    const generation = reviewGeneration.current;
+    submitting.current = true;
+    setOperation('sync');
+    setSyncResult('');
+    const unconfirmed = '尚未确认分支同步结果。草稿未提交，请刷新草稿再核对。';
+    try {
+      const result = await syncProjectDraftBase(session.id, draft.revision);
+      if (generation !== reviewGeneration.current) return;
+      if (!result.success) {
+        const messages: Record<string, string> = {
+          project_draft_conflict: '分支和草稿的版本有冲突。请刷新草稿，检查分支是否改动了同一文件。',
+          project_draft_forbidden: '项目授权已变更，请核对原项目连接后刷新草稿。',
+          project_branch_unavailable: '暂时无法读取远端分支。请稍后刷新草稿，再同步分支。',
+          project_draft_sync_unconfirmed: unconfirmed,
+        };
+        setError(messages[result.error.code] || toUserReadableErrorMessage(result.error, {
+          fallbackMessage: '尚未确认分支同步结果', recoveryMessage: '请刷新草稿再核对。',
+        }));
+        return;
+      }
+      const item = result.data.item;
+      // 基线变了，旧核对凭据必须失效。同步也不能把未成功的修改变成可批准的版本。
+      if (!item?.base || !item.revision || item.branch !== draft.branch || item.commit || !item.files?.length
+        || (item.base !== draft.base && item.revision === draft.revision)
+        || item.executionStatus !== draft.executionStatus || item.recovering) {
+        setError(unconfirmed);
+        return;
+      }
+      setDraft(item);
+      setExamined('');
+      setSyncResult((item.base === draft.base ? '分支已是最新版本 ' : '已同步到分支版本 ')
+        + item.base.slice(0, 8) + '。草稿未提交，请重新查看改动。');
+    } catch {
+      if (generation === reviewGeneration.current) setError(unconfirmed);
+    } finally {
+      submitting.current = false;
+      setOperation(undefined);
     }
   }
 
   async function approve() {
     if (readOnly || !draft || !open || submitting.current || error || draft.commit || draft.recovering) return;
     submitting.current = true;
-    setPosting(true);
+    setOperation('approve');
     try {
       const result = await reviewProjectDraft(session.id, draft.revision);
       if (!result.success || !result.data?.item?.commit) {
@@ -109,7 +158,7 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       setError('暂时无法确认提交结果，请刷新草稿。');
     } finally {
       submitting.current = false;
-      setPosting(false);
+      setOperation(undefined);
     }
   }
 
@@ -144,6 +193,7 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   if ((error && !open) || !draft?.files.length) return render(<>{studio}{error && <div className="text-xs" role="alert">{error} {reload}</div>}</>);
   return render(<>
     {studio}
+    {syncResult && !open && <span className="w-full text-xs" role="status">{syncResult}</span>}
     {recycleError && <span className="w-full text-xs" role="alert">{recycleError}</span>}
     {draft.recovering && !recycleError && <span className="text-xs">正在等待原草稿恢复，已暂停修改与提交</span>}
     {!readOnly && restored?.revision === draft.revision && !draft.recovering && <span role="status" title={restored.previous + ' → ' + restored.current}>
@@ -163,7 +213,7 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
         <Button disabled={posting} onClick={() => setRecycling('')}>取消</Button>
         <Button variant="primary" disabled={posting} onClick={() => void recycle()}>{draft.recovering ? '确认核对' : '保留草稿并回收'}</Button>
       </div>} />
-    {!draft.recovering && <Button size="sm" variant="secondary" disabled={posting} onClick={() => setExamined(draft.revision)}>查看改动 · {draft.files.length} 个文件</Button>}
+    {!draft.recovering && <Button size="sm" variant="secondary" disabled={posting} onClick={() => { setSyncResult(''); setExamined(draft.revision); }}>查看改动 · {draft.files.length} 个文件</Button>}
     {readOnly && !draft.recovering && <span className="text-xs text-token-secondary">草稿只读，修改成功后可提交</span>}
     {!readOnly && !children && <span className="text-xs text-token-secondary">草稿已保存，审批前不会提交</span>}
     <Dialog open={open} mobileHeight="full" maxWidth={860} onOpenChange={value => { if (!value && !posting) setExamined(''); }}
@@ -171,7 +221,15 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       description={readOnly ? '这是原工作区保留的改动。请回到对话继续修改，成功后再审批或回收容器。'
         : `${session.connectionId.startsWith('project-') ? '用你的 GitHub 账号' : ''}提交到 ${draft.branch} 后将自动触发分支预览。继续修改会保留草稿。`}
       content={<div className="max-h-[52dvh] space-y-3 overflow-y-auto">
-        <p className="text-xs text-token-secondary">基于 {draft.base.slice(0, 8)} · {draft.files.length} 个文件</p>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-token-secondary">
+          <span>基于 {draft.base.slice(0, 8)} · {draft.files.length} 个文件</span>
+          {canSync && <>
+            <Button size="sm" disabled={posting || !!error} onClick={() => void syncBase()}>
+              {operation === 'sync' ? <><MapSpinner size={14} /> 正在同步分支</> : '同步分支'}
+            </Button>
+            <span>只更新分支版本，保留草稿，不提交。</span>
+          </>}
+        </div>
         {draft.files.map(file => <section key={file.path} className="min-w-0">
           <h4 className="mb-1 break-all text-xs font-semibold">{file.path}</h4>
           <pre dir="ltr" className="overflow-x-auto rounded-lg border border-token-subtle p-3 text-xs leading-5">{file.diff.split('\n').map((line, i) =>
@@ -181,9 +239,9 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       actions={<div className="flex w-full flex-wrap items-center justify-end gap-2">
         {error && <p role="alert" className="w-full text-sm">{error}</p>}
         <Button disabled={posting} onClick={() => setExamined('')}>{readOnly ? '关闭' : '继续修改'}</Button>
-        {!readOnly && (error ? reload : <Button variant="primary" disabled={posting} onClick={() => void approve()}>
-          {posting ? <><MapSpinner size={14} /> 正在提交</> : '批准并提交预览'}
-        </Button>)}
+        {error ? reload : !readOnly && <Button variant="primary" disabled={posting} onClick={() => void approve()}>
+          {operation === 'approve' ? <><MapSpinner size={14} /> 正在提交</> : '批准并提交预览'}
+        </Button>}
       </div>} />
   </>);
 }

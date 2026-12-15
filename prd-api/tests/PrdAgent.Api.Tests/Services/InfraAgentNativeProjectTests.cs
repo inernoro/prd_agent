@@ -35,18 +35,8 @@ public class InfraAgentNativeProjectTests
         else Assert.Equal(expected.Value, Service.NativeSessionMissing(session, status, body));
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData(true)]
-    [InlineData(false)]
-    [Trait("Category", "Integration")]
-    public async Task MissingRemoteRebindsExistingProjectBeforeQueueingOnlyTheNewInput(bool? sameRecoveredDraft)
+    private static (IConfiguration, InfraAgentSession, Mock<IInfraConnectionService>) ProjectFixture()
     {
-        var uri = Environment.GetEnvironmentVariable("MAP_NATIVE_PROJECT_TEST_MONGO");
-        Assert.False(string.IsNullOrWhiteSpace(uri), "请指定独占 MongoDB");
-        var db = new MongoDbContext(uri!, "native_rebind_" + Guid.NewGuid().ToString("N"));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-        var ct = timeout.Token;
         const string prefix = "InfraConnections:CodeProjects:map:";
         var cfg = new ConfigurationBuilder().AddInMemoryCollection().Build();
         cfg[prefix + "DeveloperUserId"] = "owner";
@@ -72,10 +62,26 @@ public class InfraAgentNativeProjectTests
         connections.Setup(x => x.FindCodeProjectAsync(connection.Id, "owner", It.IsAny<CancellationToken>())).ReturnsAsync(connection);
         connections.Setup(x => x.ReadProjectToken(connection, false)).Returns("test-token");
         connections.Setup(x => x.ReadProjectToken(connection, true)).Returns(new string('w', 40));
+        return (cfg, session, connections);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "Integration")]
+    public async Task MissingRemoteRebindsExistingProjectBeforeQueueingOnlyTheNewInput(bool? sameRecoveredDraft)
+    {
+        var uri = Environment.GetEnvironmentVariable("MAP_NATIVE_PROJECT_TEST_MONGO");
+        Assert.False(string.IsNullOrWhiteSpace(uri), "请指定独占 MongoDB");
+        var db = new MongoDbContext(uri!, "native_rebind_" + Guid.NewGuid().ToString("N"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var ct = timeout.Token;
+        var (cfg, session, connections) = ProjectFixture();
         var profiles = new Mock<IInfraAgentRuntimeProfileService>();
         profiles.Setup(x => x.ResolveAsync("code", "owner", It.IsAny<CancellationToken>())).ReturnsAsync(
             new InfraAgentRuntimeProfileSecretView("code", "Test", "claude-sdk", "anthropic", "https://gw.example.org",
-                session.Model, 1, 512, 90, "restricted", 30, "test-credential"));
+                session.Model!, 1, 512, 90, "restricted", 30, "test-credential"));
         var jobs = new Mock<IInfraAgentRuntimeJobQueue>();
         var grants = new Mock<ITaskScopedRuntimeGrantIssuer>(MockBehavior.Strict);
         grants.Setup(x => x.PrepareAsync(It.IsAny<SidecarRunRequest>(), It.IsAny<CancellationToken>()))
@@ -122,6 +128,154 @@ public class InfraAgentNativeProjectTests
             }
         }
         finally { await db.Database.Client.DropDatabaseAsync(db.Database.DatabaseNamespace.DatabaseName); }
+    }
+
+    [Fact]
+    public void SyncRequiresAnAvailableDedicatedSessionAndRejectsExtraFields()
+    {
+        var now = DateTime.UtcNow;
+        var (_, session, _) = ProjectFixture();
+        Assert.True(Service.CanSyncSession(session, now));
+        session.Status = InfraAgentSessionStatuses.Failed;
+        Assert.True(Service.CanSyncSession(session, now));
+        foreach (Action<InfraAgentSession> block in new Action<InfraAgentSession>[]
+        {
+            x => x.ConnectionId = "shared", x => x.ActiveMessageId = "busy", x => x.StartAttemptId = "start",
+            x => x.Status = "running", x => x.CurrentRuntimeRunId = "run", x => x.CleanupRequestedAt = now,
+            x => x.ProjectReviewUntil = now.AddMinutes(1), x => x.ProjectRecovery = new() { Current = "checked" },
+            x => x.ProjectRecovery = new(), x => x.ManualTakeoverEnabled = true, x => x.IsArchived = true,
+            x => x.StopLeaseExpiresAt = now.AddSeconds(1), x => x.PendingCdsSessionIds.Add("pending")
+        })
+        {
+            var (_, blocked, _) = ProjectFixture();
+            block(blocked);
+            Assert.False(Service.CanSyncSession(blocked, now));
+        }
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<ProjectBaseSync>("{}", options));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<ProjectBaseSync>(
+            """{"revision":"previous","commit":"remote","branch":"other"}""", options));
+    }
+
+    [Theory]
+    [InlineData("completed", null)]
+    [InlineData("failed", null)]
+    [InlineData("changed", "project_draft_sync_unconfirmed")]
+    [InlineData("wrong-base", "project_draft_sync_unconfirmed")]
+    [InlineData("running", "project_draft_conflict")]
+    [InlineData("busy", "project_draft_conflict")]
+    [InlineData("unmounted", "project_draft_conflict")]
+    [InlineData("pending-publication", "project_draft_conflict")]
+    [InlineData("stale", "project_draft_conflict")]
+    [InlineData("conflict", "project_draft_conflict")]
+    [InlineData("remote", "project_branch_unavailable")]
+    [Trait("Category", "Integration")]
+    public async Task SyncChecksTheOriginalVolumeAndNeverApprovesOrRunsAnExecutor(string scenario, string? expected)
+    {
+        var uri = Environment.GetEnvironmentVariable("MAP_NATIVE_PROJECT_TEST_MONGO");
+        Assert.False(string.IsNullOrWhiteSpace(uri), "请指定独占 MongoDB");
+        var db = new MongoDbContext(uri!, "native_base_" + Guid.NewGuid().ToString("N"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var ct = timeout.Token;
+        var (config, s, connections) = ProjectFixture();
+        if (scenario == "failed") s.Status = InfraAgentSessionStatuses.Failed;
+        using var responder = new SyncResponder(scenario);
+        using var http = new HttpClient(responder);
+        var service = new Service(db, NullLogger<Service>.Instance, connections.Object,
+            Mock.Of<IInfraAgentRuntimeProfileService>(MockBehavior.Strict), null, Mock.Of<IInfraAgentRuntimeJobQueue>(MockBehavior.Strict),
+            Mock.Of<IAgentToolRegistry>(), http, configuration: config, nativeGrants: Mock.Of<ITaskScopedRuntimeGrantIssuer>(MockBehavior.Strict));
+        try
+        {
+            await db.InfraAgentSessions.InsertOneAsync(s, cancellationToken: ct);
+            var old = (await service.ProjectDraftAsync("owner", s.Id, null, ct))!;
+            if (scenario == "pending-publication")
+            {
+                await db.InfraAgentSessions.UpdateOneAsync(x => x.Id == s.Id,
+                    Builders<InfraAgentSession>.Update.Set(x => x.ProjectRevision, old.Revision)
+                        .Set(x => x.ProjectCommit, new string('d', 40)), cancellationToken: ct);
+                old = (await service.ProjectDraftAsync("owner", s.Id, null, ct))!;
+            }
+            Assert.Equal(scenario is not ("busy" or "unmounted" or "running" or "pending-publication"), old.CanSyncBase);
+            var request = new ProjectBaseSync(scenario == "stale" ? new string('a', 64) : old.Revision);
+            Task<ProjectDraftView> Sync() => service.SyncProjectBaseAsync("owner", s.Id, request, ct);
+            await Assert.ThrowsAsync<InfraAgentSessionException>(() => service.SyncProjectBaseAsync("other", s.Id, request, ct));
+            if (expected == null)
+            {
+                responder.DuringSync = async () =>
+                {
+                    await Assert.ThrowsAsync<InfraAgentSessionException>(Sync);
+                    await Assert.ThrowsAsync<InfraAgentSessionException>(() => service.ProjectDraftAsync("owner", s.Id, new(old.Revision), ct));
+                    await Assert.ThrowsAsync<InfraAgentSessionException>(() => service.ArchiveAsync("owner", s.Id, ct));
+                };
+                var fresh = await Sync();
+                Assert.NotEqual(old.Revision, fresh.Revision);
+                Assert.Equal(new string('d', 40), fresh.Base);
+                Assert.Equal(scenario, fresh.ExecutionStatus);
+                Assert.Null(fresh.Commit);
+                Assert.True(fresh.CanSyncBase);
+                Assert.Equal(old.Files, fresh.Files);
+                await Assert.ThrowsAsync<InfraAgentSessionException>(() => service.ProjectDraftAsync("owner", s.Id, new(old.Revision), ct));
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<InfraAgentSessionException>(Sync);
+                Assert.Equal(expected, error.ErrorCode);
+                Assert.Equal(expected == "project_draft_conflict" ? 409 : 503, error.HttpStatus);
+                Assert.DoesNotContain("not-public", error.Message);
+            }
+            var after = await db.InfraAgentSessions.Find(x => x.Id == s.Id).SingleAsync(ct);
+            Assert.Equal(s.Status, after.Status);
+            Assert.Null(after.ProjectReviewUntil);
+            if (scenario != "pending-publication") Assert.Null(after.ProjectCommit);
+            Assert.Equal(old.CanSyncBase && scenario != "stale" ? 1 : 0, responder.Syncs);
+            var events = await db.InfraAgentEvents.Find(x => x.SessionId == s.Id).ToListAsync(ct);
+            Assert.Equal(responder.Syncs, events.Count(e => e.PayloadJson.Contains("worker/sync-base")));
+            Assert.DoesNotContain(events, e => e.PayloadJson.Contains("not-public") || e.PayloadJson.Contains("approval/"));
+        }
+        finally { await db.Database.Client.DropDatabaseAsync(db.Database.DatabaseNamespace.DatabaseName); }
+    }
+
+    private sealed class SyncResponder(string scenario) : HttpMessageHandler
+    {
+        public Func<Task>? DuringSync { get; set; }
+        public int Syncs { get; private set; }
+        private static readonly string Original = new('c', 40);
+        private static readonly string Next = new('d', 40);
+        private static string Digest(string head, string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(head + "\0note.md\0" + text))).ToLowerInvariant();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("worker.example.org", request.RequestUri!.Host);
+            Assert.Equal(HttpMethod.Post, request.Method);
+            if (request.RequestUri.AbsolutePath == "/v1/project/draft")
+            {
+                var source = Syncs == 0 || scenario == "wrong-base" ? Original : Next;
+                var text = scenario == "changed" && Syncs > 0 ? "changed" : "before";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { @base = source, digest = Digest(source, text),
+                        files = new[] { new { path = "note.md", text, diff = "+before" } }, container = "bbbbbbbbbbbb",
+                        volumeMounted = scenario != "unmounted", poolBusy = scenario == "busy",
+                        executionStatus = scenario is "failed" or "running" ? scenario : "completed" })
+                };
+            }
+            Assert.Equal("/v1/project/sync-base", request.RequestUri.AbsolutePath);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var root = body.RootElement;
+            Assert.Equal(6, root.EnumerateObject().Count());
+            Assert.Equal("old", root.GetProperty("session").GetString());
+            Assert.Equal("codex/dev", root.GetProperty("branch").GetString());
+            Assert.Equal("org/repo", root.GetProperty("repository").GetString());
+            Assert.Equal(Original, root.GetProperty("commit").GetString());
+            Assert.Equal(Digest(Original, "before"), root.GetProperty("digest").GetString());
+            if (DuringSync != null) await DuringSync();
+            Syncs++;
+            if (scenario is "conflict" or "remote")
+                return new HttpResponseMessage(scenario == "conflict" ? HttpStatusCode.Conflict : HttpStatusCode.ServiceUnavailable)
+                { Content = JsonContent.Create(new { detail = "not-public" }) };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { @base = Next }) };
+        }
     }
 
     private sealed class NativeReadResponder : HttpMessageHandler

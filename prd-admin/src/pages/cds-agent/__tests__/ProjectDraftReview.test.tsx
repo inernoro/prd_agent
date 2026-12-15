@@ -8,11 +8,18 @@ import { fail, ok } from '@/types/api';
 
 const inspect = vi.hoisted(() => vi.fn());
 const recycle = vi.hoisted(() => vi.fn());
-vi.mock('@/services/real/infraAgentSessions', () => ({ reviewProjectDraft: inspect, recycleProject: recycle }));
+const sync = vi.hoisted(() => vi.fn());
+vi.mock('@/services/real/apiClient', () => ({ apiRequest: sync }));
+vi.mock('@/stores/authStore', () => ({ useAuthStore: {} }));
+vi.mock('@/services/real/infraAgentSessions', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/real/infraAgentSessions')>(),
+  reviewProjectDraft: inspect, recycleProject: recycle,
+}));
 vi.mock('../ProjectStudio', () => ({ ProjectStudio: () => null }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => null }));
 vi.mock('@/components/ui/ResponsiveDialog', () => ({
-  ResponsiveDialog: ({ open, actions }: { open: boolean; actions: ReactNode }) => open ? actions : null,
+  ResponsiveDialog: ({ open, actions, content }: { open: boolean; actions: ReactNode; content: ReactNode }) =>
+    open ? <>{content}{actions}</> : null,
 }));
 
 const session = { id: 'mine', status: 'idle', connectionId: 'project-test', cdsSessionId: 'workspace', updatedAt: 'today' } as InfraAgentSessionView;
@@ -31,6 +38,7 @@ const click = (name: string) => act(async () => { find(name)!.click(); });
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   recycle.mockReset();
+  sync.mockReset();
   inspect.mockReset().mockResolvedValue(ok({ item: draft }));
   host = document.createElement('div');
   root = createRoot(host);
@@ -152,4 +160,106 @@ it('失败后只读核对覆盖三分钟，到期停下仍可手动刷新，离�
   expect(inspect).toHaveBeenCalledTimes(22);
   expect(inspect.mock.calls.every(args => args.length === 1)).toBe(true);
   expect(recycle).not.toHaveBeenCalled();
+});
+
+const syncable = { ...draft, canSyncBase: true, executionStatus: 'completed' };
+const synced = { ...syncable, base: '0123456789abcdef', revision: 'second' };
+
+it('仅有分支同步授权时显示入口，独立同步后必须重开核对，批准只用新版本', async () => {
+  await render();
+  await click('查看改动');
+  expect(find('同步分支')).toBeUndefined();
+  inspect.mockResolvedValue(ok({ item: syncable }));
+  sync.mockResolvedValue(ok({ item: synced }));
+  await render(false, { ...session, updatedAt: 'next' });
+  await click('查看改动');
+  await click('同步分支');
+  expect(sync).toHaveBeenCalledTimes(1);
+  expect(sync).toHaveBeenCalledWith('/api/infra-agent-sessions/mine/project-draft/sync-base',
+    expect.objectContaining({ method: 'POST', body: { revision: 'first' } }));
+  expect(host.textContent).toContain('已同步到分支版本 01234567');
+  expect(host.textContent).toContain('草稿未提交，请重新查看改动');
+  expect(find('批准并提交')).toBeUndefined();
+  expect(inspect.mock.calls).toEqual([['mine'], ['mine']]);
+  await click('查看改动');
+  expect(host.textContent).toContain('基于 01234567');
+  inspect.mockResolvedValueOnce(ok({ item: { ...synced, commit: 'published' } }));
+  await click('批准并提交');
+  expect(inspect.mock.calls.at(-1)).toEqual(['mine', 'second']);
+});
+
+it('失败草稿可同步基线，但不恢复审批和回收权限', async () => {
+  inspect.mockResolvedValue(ok({ item: { ...syncable, executionStatus: 'failed' } }));
+  sync.mockResolvedValue(ok({ item: { ...synced, executionStatus: 'failed', canRecycle: true } }));
+  await render(false, failed);
+  await click('查看改动');
+  await click('同步分支');
+  expect(host.textContent).toContain('已同步到分支版本 01234567');
+  await click('查看改动');
+  expect(find('批准并提交')).toBeUndefined();
+  expect(find('回收容器')).toBeUndefined();
+  expect(host.querySelector('[data-verified="true"]')).toBeNull();
+  expect(inspect.mock.calls).toEqual([['mine']]);
+});
+
+it.each([
+  [fail('project_draft_conflict', 'HTTP 409 secret'), '版本有冲突'],
+  [fail('project_branch_unavailable', 'HTTP 503 secret'), '暂时无法读取远端分支'],
+  [fail('project_draft_sync_unconfirmed', 'HTTP 503 secret'), '尚未确认'],
+  [fail('project_draft_forbidden', 'HTTP 403 secret'), '项目授权已变更'],
+  [ok({ item: { ...synced, revision: 'first' } }), '尚未确认'],
+  [ok({ item: { ...synced, branch: 'other' } }), '尚未确认'],
+  [ok({ item: { ...synced, executionStatus: 'failed' } }), '尚未确认'],
+])('冲突或返回不可信时保留原草稿，刷新前不能提交 %s', async (response, label) => {
+  inspect.mockResolvedValue(ok({ item: syncable }));
+  sync.mockResolvedValue(response);
+  await render();
+  await click('查看改动');
+  await click('同步分支');
+  expect(host.textContent).toContain(label);
+  expect(host.textContent).toContain('当前画面');
+  expect(host.textContent).not.toMatch(/HTTP|secret/);
+  expect(find('批准并提交')).toBeUndefined();
+  expect(find('刷新草稿')).toBeDefined();
+  expect(inspect.mock.calls).toEqual([['mine']]);
+});
+
+it('失败草稿同步未确认，可在核对框里刷新，但不能批准或回收', async () => {
+  inspect.mockResolvedValue(ok({ item: { ...syncable, executionStatus: 'failed' } }));
+  sync.mockRejectedValue(new Error('HTTP 502 secret'));
+  await render(false, failed);
+  await click('查看改动');
+  await click('同步分支');
+  expect(host.textContent).toContain('尚未确认');
+  expect(host.textContent).not.toMatch(/HTTP|secret/);
+  await click('刷新草稿');
+  await click('查看改动');
+  expect(find('同步分支')!.disabled).toBe(false);
+  expect(find('批准并提交')).toBeUndefined();
+  expect(find('回收容器')).toBeUndefined();
+  expect(inspect.mock.calls).toEqual([['mine'], ['mine']]);
+  expect(sync).toHaveBeenCalledTimes(1);
+});
+
+it('同步中阻止连点和并发批准，迟到结果不能覆盖更新后的对话', async () => {
+  inspect.mockResolvedValue(ok({ item: syncable }));
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  sync.mockImplementationOnce(async () => { await wait; return ok({ item: synced }); });
+  await render();
+  await click('查看改动');
+  const button = find('同步分支')!;
+  const approve = find('批准并提交')!;
+  await act(async () => { button.click(); button.click(); approve.click(); });
+  expect(host.textContent).toContain('正在同步分支');
+  expect(host.textContent).not.toContain('正在提交');
+  expect(approve.disabled).toBe(true);
+  expect(sync).toHaveBeenCalledTimes(1);
+  expect(inspect.mock.calls).toEqual([['mine']]);
+  inspect.mockResolvedValue(ok({ item: { ...syncable, base: 'newer', revision: 'third' } }));
+  await render(false, { ...session, updatedAt: 'next' });
+  await act(async () => { finish(); await wait; });
+  await click('查看改动');
+  expect(host.textContent).toContain('基于 newer');
+  expect(host.textContent).not.toContain('01234567');
 });

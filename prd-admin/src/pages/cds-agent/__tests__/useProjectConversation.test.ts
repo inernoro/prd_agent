@@ -120,7 +120,7 @@ it('项目撤销授权后不能用共享池代发', async () => {
 
 it.each([
   ['project_upstream_key_limit_exceeded', '密钥已达到额度上限'],
-  ['project_upstream_unauthorized', '上游服务拒绝了当前线路的授权'],
+  ['project_upstream_unauthorized', '请联系管理员检查线路授权和密钥额度'],
   ['project_upstream_payment_required', '账单或额度'],
   ['project_upstream_rate_limited', '请求频率'],
   ['project_upstream_unavailable', '上游服务暂时不可用'],
@@ -137,6 +137,7 @@ it.each([
   expect(hook.error).toContain(label);
   expect(hook.error).toMatch(/请/);
   expect(hook.error).not.toMatch(/HTTP|secret|sk-|登录|_/);
+  if (code === 'project_upstream_unauthorized') expect(hook.error).not.toMatch(/切换|已达到额度上限|授权失效/);
   expect(posts()).toEqual([]);
   expect(vi.getTimerCount()).toBe(0);
 });

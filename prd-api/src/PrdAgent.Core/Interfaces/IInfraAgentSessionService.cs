@@ -5,15 +5,18 @@ namespace PrdAgent.Core.Interfaces;
 
 public sealed record ProjectFileChange(string Path, string Diff, string? PreviewHtml = null);
 public sealed record ProjectApproval(string Revision);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ProjectBaseSync([property: JsonRequired] string Revision);
 public sealed record ProjectRecycleResult(string Previous, string Current, string Revision);
 public sealed record ProjectDraftView(string Branch, string Base, string Revision, ProjectFileChange[] Files,
     string? Commit, string? PreviewUrl, string? Warning,
     string[]? Executors = null, string? Executor = null, string? Model = null, string? ExecutionId = null,
     string? ExecutionStatus = null, string? SdkVersion = null, string? Container = null,
-    bool VolumeMounted = false, bool CanRecycle = false, bool Recovering = false);
+    bool VolumeMounted = false, bool CanRecycle = false, bool Recovering = false, bool CanSyncBase = false);
 
 public interface IInfraAgentSessionService
 {
+    Task<ProjectDraftView> SyncProjectBaseAsync(string userId, string id, ProjectBaseSync request, CancellationToken ct);
     Task<ProjectRecycleResult?> RecycleProjectAsync(string userId, string id, ProjectApproval request, CancellationToken ct);
     Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct);
 

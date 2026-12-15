@@ -455,6 +455,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             Builders<InfraAgentSession>.Filter.Eq(x => x.UserId, userId),
             Builders<InfraAgentSession>.Filter.Eq(x => x.Status, session.Status),
             Builders<InfraAgentSession>.Filter.Eq(x => x.StartAttemptId, session.StartAttemptId),
+            Builders<InfraAgentSession>.Filter.Where(x => x.ProjectReviewUntil == null || x.ProjectReviewUntil < now),
             Builders<InfraAgentSession>.Filter.Eq(x => x.CleanupRequestedAt, null));
         var startTransition = await _db.InfraAgentSessions.UpdateOneAsync(
             startTransitionFilter,
@@ -1269,10 +1270,11 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             .Set(x => x.ManualTakeoverReason, request.Enabled ? reason : null)
             .Set(x => x.UpdatedAt, now);
 
-        await _db.InfraAgentSessions.UpdateOneAsync(
-            x => x.Id == id && x.UserId == userId,
+        var changed = await _db.InfraAgentSessions.UpdateOneAsync(
+            x => x.Id == id && x.UserId == userId && (x.ProjectReviewUntil == null || x.ProjectReviewUntil < now),
             update,
             cancellationToken: ct);
+        if (changed.MatchedCount != 1) throw DraftConflict("对话正在核对工作区，请稍后再切换接管状态。");
 
         session.ManualTakeoverEnabled = request.Enabled;
         session.ManualTakeoverAt = request.Enabled ? now : null;
@@ -1768,12 +1770,13 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         }
 
         var now = DateTime.UtcNow;
-        await _db.InfraAgentSessions.UpdateOneAsync(
-            x => x.Id == id && x.UserId == userId,
+        var archived = await _db.InfraAgentSessions.UpdateOneAsync(
+            x => x.Id == id && x.UserId == userId && (x.ProjectReviewUntil == null || x.ProjectReviewUntil < now),
             Builders<InfraAgentSession>.Update
                 .Set(x => x.IsArchived, true)
                 .Set(x => x.UpdatedAt, now),
             cancellationToken: ct);
+        if (archived.MatchedCount != 1) throw DraftConflict("对话正在核对工作区，请稍后再归档。");
 
         session.IsArchived = true;
         session.UpdatedAt = now;

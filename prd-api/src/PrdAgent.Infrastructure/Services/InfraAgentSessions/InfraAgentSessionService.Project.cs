@@ -157,10 +157,20 @@ public partial class InfraAgentSessionService
             using var res = await _http.SendAsync(req, ct);
             status = (int)res.StatusCode;
             raw = await res.Content.ReadAsStringAsync(ct);
+            if (action == "sync-base" && !res.IsSuccessStatusCode)
+            {
+                var failure = SyncBaseFailure(status);
+                result = failure.ErrorCode;
+                throw failure;
+            }
             if (!res.IsSuccessStatusCode)
                 throw DraftConflict(status == 409 ? "工作区或版本已变化，请刷新草稿后重试。"
                     : "暂时无法读取原工作区，请等待专用编程池恢复后重试。");
             using var doc = JsonDocument.Parse(raw);
+            if (action == "sync-base" && (doc.RootElement.ValueKind != JsonValueKind.Object
+                || doc.RootElement.TryGetProperty("error", out _)
+                || !Regex.IsMatch(GetString(doc.RootElement, "base") ?? "", @"\A[a-f0-9]{40}\z")))
+                throw new JsonException();
             if (action == "bind" && (!doc.RootElement.TryGetProperty("bound", out var ok) || ok.ValueKind != JsonValueKind.True)
                 || action == "published" && GetString(doc.RootElement, "base") != binding.Commit)
                 throw new JsonException();
@@ -170,9 +180,10 @@ public partial class InfraAgentSessionService
             result = "confirmed";
             return raw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)
         {
             result = ex.GetType().Name;
+            if (action == "sync-base") throw SyncBaseFailure(null);
             throw DraftConflict("编程池暂时无法确认草稿状态，请稍后刷新原对话。");
         }
         finally { await DocumentOperation(session, "worker/" + action, start, status, raw, result); }
@@ -216,6 +227,26 @@ public partial class InfraAgentSessionService
 
     internal static bool CanApproveExecution(string? status) => status is null or "completed";
 
+    private ProjectDraftView DraftView(InfraAgentSession s, ProjectBinding binding, WorkerDraft draft,
+        string? commit, string? preview, string? warning = null)
+    {
+        var prefix = ProjectConfig(s);
+        var dedicated = ProjectScope.IsProject(s.ConnectionId);
+        var executors = dedicated && draft.VolumeMounted ? ConfiguredExecutors(_configuration!, prefix) : [];
+        var recovering = s.ProjectRecovery is { Current: null };
+        var canRecycle = s.Status == InfraAgentSessionStatuses.Idle && dedicated && draft.VolumeMounted && draft.PoolBusy is false
+            && (recovering || draft.ExecutionStatus == "completed") && draft.Files.Length > 0 && s.ProjectRecovery?.Current == null
+            && !string.IsNullOrEmpty(_configuration![prefix + "PoolBranchId"])
+            && !string.IsNullOrEmpty(_configuration[prefix + "PoolProfileId"])
+            && !string.IsNullOrEmpty(_configuration[prefix + "PoolDeployKey"]);
+        var revision = ReviewId(binding, draft);
+        return new(binding.Branch, draft.Base, revision,
+            commit == null ? draft.Files.Select(f => ForReview(f.Path, f.Diff, f.Text)).ToArray() : [],
+            commit, commit != null ? preview : null, warning, executors, draft.Executor, draft.Model,
+            draft.ExecutionId, draft.ExecutionStatus, draft.SdkVersion, draft.Container, draft.VolumeMounted,
+            canRecycle, recovering, commit == null && CanSyncBase(s, draft, revision));
+    }
+
     public async Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct)
     {
         var s = await FindOwnedSessionAsync(userId, id, ct);
@@ -231,24 +262,12 @@ public partial class InfraAgentSessionService
         var revision = ReviewId(binding, draft);
         var previewPath = draft.Files.Length == 0 ? s.ProjectPreviewPath : ProjectPagePath(draft.Files.Select(x => x.Path));
         var preview = ProjectPreview(origin, previewPath);
-        var dedicated = ProjectScope.IsProject(s.ConnectionId);
-        var executors = dedicated && draft.VolumeMounted ? ConfiguredExecutors(_configuration, prefix) : [];
-        var recovering = s.ProjectRecovery is { Current: null };
-        var canRecycle = !failedRead && dedicated && draft.VolumeMounted && draft.PoolBusy is false
-            && (recovering || draft.ExecutionStatus == "completed") && draft.Files.Length > 0 && s.ProjectRecovery?.Current == null
-            && !string.IsNullOrEmpty(_configuration[prefix + "PoolBranchId"])
-            && !string.IsNullOrEmpty(_configuration[prefix + "PoolProfileId"])
-            && !string.IsNullOrEmpty(_configuration[prefix + "PoolDeployKey"]);
-        ProjectDraftView View(string? commit, string? warning = null) => new(binding.Branch, draft.Base, revision,
-            commit == null ? draft.Files.Select(f => ForReview(f.Path, f.Diff, f.Text)).ToArray() : [],
-            commit, commit != null ? preview : null, warning, executors, draft.Executor, draft.Model,
-            draft.ExecutionId, draft.ExecutionStatus, draft.SdkVersion, draft.Container, draft.VolumeMounted,
-            canRecycle, recovering);
+        ProjectDraftView View(string? commit, string? warning = null) => DraftView(s, binding, draft, commit, preview, warning);
         if (approval == null)
             return View(draft.Files.Length == 0 && draft.Base == s.ProjectCommit ? draft.Base : null);
         if (!CanApproveExecution(draft.ExecutionStatus))
             throw DraftConflict("上一轮修改没有完成。请在原对话继续修改，完成后再查看改动并提交。");
-        if (recovering || draft.PoolBusy == true)
+        if (s.ProjectRecovery is { Current: null } || draft.PoolBusy == true)
             throw DraftConflict("正在恢复工作区或修改文件，请稍后刷新草稿再批准。");
         if (draft.Files.Length == 0 || revision != approval.Revision)
             throw DraftConflict("草稿已经变化，请重新核对改动后再批准。");
@@ -257,6 +276,7 @@ public partial class InfraAgentSessionService
         var until = now.AddMinutes(3);
         var claim = await _db.InfraAgentSessions.UpdateOneAsync(x => x.Id == id && x.UserId == userId
             && x.CdsSessionId == s.CdsSessionId && x.ActiveMessageId == null && !x.IsArchived
+            && x.UpdatedAt == s.UpdatedAt && x.ProjectRevision == s.ProjectRevision && x.ProjectCommit == s.ProjectCommit
             && x.Status == InfraAgentSessionStatuses.Idle && x.LastTurnStartedAt == s.LastTurnStartedAt
             && (x.ProjectRecovery == null || x.ProjectRecovery.Current != null)
             && (x.ProjectReviewUntil == null || x.ProjectReviewUntil < now),

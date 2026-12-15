@@ -87,6 +87,106 @@ print(meta["workspaceAction"], folder)
         return d.Binding(session="cds-agent-" + "1" * 32, scope="a" * 64,
                          repository="example/map", branch="codex/draft")
 
+    async def sync_fixture(self):
+        from app import project_drafts as d
+        from app import project_runs as runs
+        b = self.draft_pool()
+        auth = "Bearer " + os.environ["SIDECAR_PROJECT_TOKEN"]
+        await d.control("bind", b, auth)
+        req = SidecarRunRequest(runId="test", mapSessionId=b.session, gitRepository=b.repository, gitRef=b.branch)
+        self.assertTrue(d.attach(req))
+        root = Path((await prepare_git_workspace(req))[0])
+        (root / "app.ts").write_text("第一轮")
+        (root / "riverside.html").write_text("沿河慢骑，过桥推行\n天黑前打开车灯")
+        runs._receipt_path(b.scope).write_text('{"executionStatus":"failed"}')
+        before = await d.snapshot(root)
+        b.commit, b.digest = before["base"], before["digest"]
+        subprocess.run(["git", "checkout", "-q", b.branch], cwd=self.source, check=True)
+        return b, auth, root, before
+
+    def update_source(self, name="login.ts", value="新登录流程"):
+        (self.source / name).write_text(value)
+        subprocess.run(["git", "add", "--", name], cwd=self.source, check=True)
+        subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                        "commit", "-qm", "同步登录流程"], cwd=self.source, check=True)
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.source, text=True).strip()
+
+    async def test_sync_base_follows_remote_merge_without_staging_or_publishing(self):
+        from app import project_drafts as d
+        b, auth, root, before = await self.sync_fixture()
+        subprocess.run(["git", "checkout", "-q", "feature"], cwd=self.source, check=True)
+        self.update_source()
+        subprocess.run(["git", "checkout", "-q", b.branch], cwd=self.source, check=True)
+        subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                        "merge", "-q", "--no-ff", "feature", "-m", "同步主干"], cwd=self.source, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.source, text=True).strip()
+        self.assertEqual(await d.control("sync-base", b, auth), {"base": head})
+        result = await d.control("draft", b, auth)
+        self.assertEqual(result["base"], head)
+        self.assertNotEqual(result["digest"], before["digest"])
+        self.assertEqual(result["files"], before["files"])
+        self.assertEqual(result["executionStatus"], "failed")
+        self.assertTrue((root / "login.ts").is_file())
+        self.assertEqual(subprocess.check_output(["git", "diff", "--cached"], cwd=root), b"")
+        b.commit, b.digest = head, result["digest"]
+        self.assertEqual(await d.control("sync-base", b, auth), {"base": head})
+        self.assertEqual(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.source, text=True).strip(), head)
+
+    async def test_sync_base_preserves_untracked_draft_on_overlap(self):
+        from app import project_drafts as d
+        from fastapi import HTTPException
+        b, auth, root, before = await self.sync_fixture()
+        self.update_source("riverside.html", "其他作者")
+        with self.assertRaises(HTTPException) as error:
+            await d.control("sync-base", b, auth)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(await d.snapshot(root), before)
+
+    async def test_sync_base_rejects_remote_edit_to_tracked_draft(self):
+        from app import project_drafts as d
+        from fastapi import HTTPException
+        b, auth, root, before = await self.sync_fixture()
+        self.update_source("app.ts", "其他作者")
+        with self.assertRaises(HTTPException) as error:
+            await d.control("sync-base", b, auth)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(await d.snapshot(root), before)
+
+    async def test_sync_base_requires_bound_idle_workspace_and_preserves_index(self):
+        from app import project_drafts as d
+        from app import project_runs as runs
+        from fastapi import HTTPException
+        b, auth, root, before = await self.sync_fixture()
+        self.update_source()
+        with self.assertRaises(HTTPException) as foreign:
+            await d.control("sync-base", b.model_copy(update={"session": "cds-agent-" + "2" * 32}), auth)
+        self.assertEqual(foreign.exception.status_code, 409)
+        with patch.object(runs, "busy", return_value=True), self.assertRaises(HTTPException):
+            await d.control("sync-base", b, auth)
+        subprocess.run(["git", "add", "app.ts"], cwd=root, check=True)
+        with self.assertRaises(HTTPException) as staged:
+            await d.control("sync-base", b, auth)
+        self.assertEqual(staged.exception.status_code, 409)
+        self.assertEqual(await d.snapshot(root), before)
+        self.assertEqual(subprocess.check_output(["git", "show", ":app.ts"], cwd=root).decode(), "第一轮")
+
+    async def test_sync_base_rejects_a_stale_snapshot_and_preserves_draft_offline(self):
+        from app import project_drafts as d
+        from fastapi import HTTPException
+        b, auth, root, before = await self.sync_fixture()
+        self.update_source()
+        (root / "app.ts").write_text("新的未提交修改")
+        with self.assertRaises(HTTPException) as changed:
+            await d.control("sync-base", b, auth)
+        self.assertEqual(changed.exception.status_code, 409)
+        self.assertEqual((root / "app.ts").read_text(), "新的未提交修改")
+        (root / "app.ts").write_text("第一轮")
+        self.source.rename(self.root / "offline")
+        with self.assertRaises(HTTPException) as offline:
+            await d.control("sync-base", b, auth)
+        self.assertEqual(offline.exception.status_code, 503)
+        self.assertEqual(await d.snapshot(root), before)
+
     async def test_edit_and_review_survive_new_worker_and_rebound_cds_session(self):
         from app import project_drafts as d
         from app.workspace import _WORKSPACE_LOCKS

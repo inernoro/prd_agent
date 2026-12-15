@@ -139,7 +139,7 @@ public partial class InfraAgentSessionService
                     || x.Status == InfraAgentSessionStatuses.Running || x.Status == InfraAgentSessionStatuses.Creating
                     || x.Status == InfraAgentSessionStatuses.Stopping || x.PendingCdsSessionIds.Count > 0
                     || x.ProjectReviewUntil >= now || x.ProjectRecovery != null && x.ProjectRecovery.Current == null)).AnyAsync(ct))
-            throw DraftConflict("编程池还有其他任务或待核验的容器，请完成后再回收。");
+            throw DraftConflict("编程池还有其他任务或待核验的容器，请完成后再操作。");
     }
 
     public async Task<ProjectRecycleResult?> RecycleProjectAsync(

@@ -105,6 +105,36 @@ public class InfraAgentSessionsControllerTests
     }
 
     [Fact]
+    public async Task SyncBaseReturnsTheCheckedDraftWithoutCallingApproval()
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var request = new ProjectBaseSync(new string('c', 64));
+        var draft = new ProjectDraftView("codex/app", "next", "new", [], null, null, null, CanSyncBase: true);
+        service.Setup(x => x.SyncProjectBaseAsync("owner", "session", request, CancellationToken.None))
+            .ReturnsAsync(draft);
+        var result = await BuildController(service.Object, "owner").SyncProjectBase("session", request, CancellationToken.None);
+        result.ShouldBeOfType<OkObjectResult>();
+        service.Verify(x => x.SyncProjectBaseAsync("owner", "session", request, CancellationToken.None), Times.Once);
+        service.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(409, "project_draft_conflict")]
+    [InlineData(503, "project_branch_unavailable")]
+    [InlineData(null, "project_draft_sync_unconfirmed")]
+    public async Task SyncBaseExplainsConflictAndRemoteReadFailuresSeparately(int? status, string error)
+    {
+        var failure = InfraAgentSessionService.SyncBaseFailure(status);
+        failure.ErrorCode.ShouldBe(error);
+        failure.Message.ShouldContain("刷新");
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var request = new ProjectBaseSync(new string('c', 64));
+        service.Setup(x => x.SyncProjectBaseAsync("owner", "session", request, CancellationToken.None)).ThrowsAsync(failure);
+        var result = await BuildController(service.Object, "owner").SyncProjectBase("session", request, CancellationToken.None);
+        result.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(status ?? 503);
+    }
+
+    [Fact]
     public async Task ReadingDraftDoesNotAuthorizeSubmissionAndStaleApprovalIsRejected()
     {
         var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
