@@ -10,7 +10,7 @@ import {
   resolveSingleServiceSseOutcome,
 } from '../../web/src/components/branch/BranchServiceMaintenanceBar.js';
 import { OverviewPanel } from '../../web/src/components/branch/OverviewPanel.js';
-import { ServiceLogsPanel } from '../../web/src/components/BranchDetailDrawer.js';
+import { classifyServiceLogLine, ServiceLogsPanel } from '../../web/src/components/BranchDetailDrawer.js';
 
 const SRC = path.resolve(__dirname, '../../web/src');
 const read = (rel: string): string => fs.readFileSync(path.join(SRC, rel), 'utf8');
@@ -278,8 +278,18 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
     const css = stripComments(read('index.css'));
     expect(drawer).toContain('skipNextTabScrollResetRef');
+    expect(drawer).toContain('md:grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]');
     expect(drawer).toContain('lg:grid-rows-[auto_minmax(0,1fr)]');
+    expect(drawer).toContain('enclosingDialog !== panel.parentElement');
     expect(css).toContain(':where(.cds-branch-detail-drawer)');
     expect(css).toContain(':not(.font-semibold, .font-bold)');
+  });
+
+  it('结构化日志分级识别避免否定句（无异常 / not ready）误判', () => {
+    expect(classifyServiceLogLine('2026-12-16T04:00:00Z INFO 健康检查通过，无异常，0 errors')).toBe('normal');
+    expect(classifyServiceLogLine('2026-12-16T04:00:01Z INFO Upstream worker not ready yet')).toBe('normal');
+    expect(classifyServiceLogLine('2026-12-16T04:00:02Z WARN [MongoPool] Slow query 684ms')).toBe('warn');
+    expect(classifyServiceLogLine('2026-12-16T04:00:03Z ERROR Unhandled exception: Timeout')).toBe('error');
+    expect(classifyServiceLogLine('2026-12-16T04:00:04Z INFO Server listening on :5000')).toBe('ok');
   });
 });

@@ -2418,15 +2418,29 @@ export function BranchDetailDrawer({
     const onKeyDown = (event: KeyboardEvent) => {
       const idx = resolveDrawerTabShortcutIndex(event, drawerTabs.length);
       if (idx === null) return;
-      const target = event.target as HTMLElement | null;
-      if (
-        target
-        && (target.tagName === 'INPUT'
+      const panel = drawerPanel.current;
+      if (!panel) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && activeEl !== document.body && !panel.contains(activeEl)) {
+        return;
+      }
+      const target = (event.target as HTMLElement | null) ?? activeEl;
+      if (target) {
+        if (
+          target.tagName === 'INPUT'
           || target.tagName === 'TEXTAREA'
           || target.tagName === 'SELECT'
-          || target.isContentEditable)
-      ) {
-        return;
+          || target.isContentEditable
+        ) {
+          return;
+        }
+        if (target.closest('[role="menu"], [role="listbox"], [role="alertdialog"]')) {
+          return;
+        }
+        const enclosingDialog = target.closest('[role="dialog"]');
+        if (enclosingDialog && enclosingDialog !== panel.parentElement) {
+          return;
+        }
       }
       const nextTab = drawerTabs[idx];
       if (!nextTab) return;
@@ -3127,7 +3141,7 @@ export function BranchDetailDrawer({
                           ) : null}
                         </div>
                         {splitLogsOpen && services.length > 1 ? (
-                          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-2 lg:grid-rows-[auto_minmax(0,1fr)]">
+                          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] lg:grid-cols-2 lg:grid-rows-[auto_minmax(0,1fr)]">
                             <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-1.5 text-xs lg:col-start-1 lg:row-start-1">
                               <span className="font-semibold text-foreground/85">基准容器</span>
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -3145,7 +3159,8 @@ export function BranchDetailDrawer({
                             <div className="flex min-h-0 flex-col overflow-hidden lg:col-start-1 lg:row-start-2">
                               <ServiceLogsPanel
                                 service={selectedLogService}
-                                state={filterServiceLogs(serviceLogs, logQuery)}
+                                state={serviceLogs}
+                                query={logQuery}
                                 replica={selectedMemberTarget ? { pid: selectedMemberTarget.pid, memberId: selectedMemberTarget.member.id } : undefined}
                               />
                             </div>
@@ -3183,14 +3198,16 @@ export function BranchDetailDrawer({
                             <div className="flex min-h-0 flex-col overflow-hidden lg:col-start-2 lg:row-start-2 lg:border-l lg:border-[hsl(var(--hairline))]">
                               <ServiceLogsPanel
                                 service={secondaryLogService}
-                                state={filterServiceLogs(secondaryServiceLogs, logQuery)}
+                                state={secondaryServiceLogs}
+                                query={logQuery}
                               />
                             </div>
                           </div>
                         ) : (
                           <ServiceLogsPanel
                             service={selectedLogService}
-                            state={filterServiceLogs(serviceLogs, logQuery)}
+                            state={serviceLogs}
+                            query={logQuery}
                             replica={selectedMemberTarget ? { pid: selectedMemberTarget.pid, memberId: selectedMemberTarget.member.id } : undefined}
                           />
                         )}
@@ -7381,14 +7398,40 @@ function ResourceSettingsPanel({ resource, permissions }: { resource: BranchReso
   );
 }
 
-function classifyServiceLogLine(line: string): 'error' | 'warn' | 'ok' | 'normal' {
-  if (/\b(error|failed|fatal|exception|panic|unhandled|eacces|eaddrinuse|econnrefused|oom)\b|\bstatus[=:\s]+5\d{2}\b|\bHTTP\/[\d.]+"\s+5\d{2}\b|错误|失败|异常|崩溃/i.test(line)) {
+export function classifyServiceLogLine(line: string): 'error' | 'warn' | 'ok' | 'normal' {
+  const hasNegatedEnglishError = /\b(?:no|zero|0|without)\s+(?:errors?|exceptions?|failures?|warnings?)\b/i.test(line);
+  const hasNegatedChineseIssue = /(?:无|未|零|没有|未见|未发现)(?:错误|异常|失败|崩溃|警告)/.test(line);
+
+  if (
+    !hasNegatedEnglishError
+    && !hasNegatedChineseIssue
+    && (
+      /\b(?:ERROR|FATAL|PANIC|CRITICAL|SEVERE)\b/i.test(line)
+      || /\blevel=(?:error|fatal|panic)\b/i.test(line)
+      || /\b(?:Unhandled\s+exception|[A-Za-z0-9_.]+Exception:|Traceback\s+\(most recent call last\)|EACCES|EADDRINUSE|ECONNREFUSED|OOMKilled)\b/i.test(line)
+      || /\bstatus[=:\s]+5\d{2}\b|\bHTTP\/[\d.]+"\s+5\d{2}\b/i.test(line)
+      || /(?:^|[\s[\]():：])(?:错误|异常|崩溃|执行失败|启动失败|请求失败)(?=$|[\s[\]():：，。])/u.test(line)
+    )
+  ) {
     return 'error';
   }
-  if (/\b(warn|warning|deprecated|timeout|retry|slow)\b|\bstatus[=:\s]+4\d{2}\b|\bHTTP\/[\d.]+"\s+4\d{2}\b|警告|超时/i.test(line)) {
+  if (
+    !hasNegatedEnglishError
+    && !hasNegatedChineseIssue
+    && (
+      /\b(?:WARN|WARNING|DEPRECATED)\b/i.test(line)
+      || /\blevel=warn(?:ing)?\b/i.test(line)
+      || /\bstatus[=:\s]+4\d{2}\b|\bHTTP\/[\d.]+"\s+4\d{2}\b/i.test(line)
+      || /(?:^|[\s[\]():：])(?:警告|请求超时|连接超时)(?=$|[\s[\]():：，。])/u.test(line)
+    )
+  ) {
     return 'warn';
   }
-  if (/\b(listening|ready|started|succeeded|connected|healthy)\b|启动成功|已就绪/i.test(line)) {
+  const hasNegatedReadiness = /\b(?:not|never|un|non-?|failed\s+to|unable\s+to)\s*(?:ready|listening|started|succeeded|connected|healthy)\b|(?:未|尚未|没有)(?:就绪|启动)/i.test(line);
+  if (
+    !hasNegatedReadiness
+    && /\b(?:listening|ready|started|succeeded|connected|healthy)\b|启动成功|已就绪/i.test(line)
+  ) {
     return 'ok';
   }
   return 'normal';
@@ -7397,35 +7440,43 @@ function classifyServiceLogLine(line: string): 'error' | 'warn' | 'ok' | 'normal
 export function ServiceLogsPanel({
   service,
   state,
+  query = '',
   replica,
 }: {
   service: ServiceState | null;
   state: ServiceLogsState;
+  query?: string;
   /** 副本容器时传入：面板标题亮明身份（2026-07-26 用户反馈「没有清晰的东西证明是副本的日志」） */
   replica?: { pid: string; memberId: string };
 }): JSX.Element {
   const logs = state.status === 'ok' ? (state.logs || '') : '';
   const isCurrent = service && state.profileId === service.profileId;
   const displayLogs = isCurrent ? logs : '';
-  const visibleLogs = normalizeContainerLogsForDisplay(displayLogs);
+  const rawVisibleLogs = normalizeContainerLogsForDisplay(displayLogs);
+  const trimmedQuery = query.trim();
   const serviceLogViewportClass = 'min-h-0 flex-1 overflow-auto';
   const [onlyIssues, setOnlyIssues] = useState(false);
   const [wrapLines, setWrapLines] = useState(true);
   const preRef = useRef<HTMLPreElement | null>(null);
 
   const parsedLines = useMemo(() => {
-    if (!visibleLogs) return [];
-    return visibleLogs.split(/\r?\n/).map((text) => ({
+    if (!rawVisibleLogs) return [];
+    return rawVisibleLogs.split(/\r?\n/).map((text) => ({
       text,
       tone: classifyServiceLogLine(text),
     }));
-  }, [visibleLogs]);
+  }, [rawVisibleLogs]);
+
+  const queryFilteredLines = useMemo(
+    () => (trimmedQuery ? parsedLines.filter((item) => textMatchesQuery(item.text, trimmedQuery)) : parsedLines),
+    [parsedLines, trimmedQuery],
+  );
 
   const issueLines = useMemo(
-    () => parsedLines.filter((item) => item.tone === 'error' || item.tone === 'warn'),
-    [parsedLines],
+    () => queryFilteredLines.filter((item) => item.tone === 'error' || item.tone === 'warn'),
+    [queryFilteredLines],
   );
-  const displayedLines = onlyIssues ? issueLines : parsedLines;
+  const displayedLines = onlyIssues ? issueLines : queryFilteredLines;
 
   const scrollToLatest = useCallback(() => {
     const el = preRef.current;
@@ -7437,9 +7488,9 @@ export function ServiceLogsPanel({
   }, [service?.profileId, replica?.memberId]);
 
   useEffect(() => {
-    if (state.status !== 'ok' || !isCurrent || !visibleLogs) return;
+    if (state.status !== 'ok' || !isCurrent || !rawVisibleLogs) return;
     scrollToLatest();
-  }, [isCurrent, replica?.memberId, scrollToLatest, service?.profileId, state.status, visibleLogs]);
+  }, [isCurrent, rawVisibleLogs, replica?.memberId, scrollToLatest, service?.profileId, state.status]);
 
   if (!service) {
     return <div className={DETAIL_LOG_EMPTY_CLASS}>选择一个服务查看容器日志。</div>;
@@ -7461,7 +7512,11 @@ export function ServiceLogsPanel({
               )}
               {state.status === 'ok' && isCurrent && parsedLines.length > 0 ? (
                 <span className="rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-muted-foreground">
-                  {onlyIssues ? `异常 ${displayedLines.length} / ${parsedLines.length} 行` : `共 ${parsedLines.length} 行`}
+                  {onlyIssues
+                    ? `异常 ${displayedLines.length} / ${parsedLines.length} 行`
+                    : trimmedQuery
+                      ? `匹配 ${displayedLines.length} / ${parsedLines.length} 行`
+                      : `共 ${parsedLines.length} 行`}
                 </span>
               ) : null}
               {state.status === 'ok' && isCurrent && issueLines.length > 0 ? (
@@ -7537,11 +7592,13 @@ export function ServiceLogsPanel({
               ref={preRef}
               className={`${serviceLogViewportClass} max-h-[58vh] md:max-h-none ${wrapLines ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'} rounded-md border border-[hsl(var(--hairline-strong))]/55 bg-[hsl(var(--code-bg))] p-3 font-mono text-xs font-medium leading-[1.45rem] text-[hsl(var(--code-fg))]`}
             >
-              {!visibleLogs
+              {!rawVisibleLogs
                 ? '暂无容器日志。若容器不存在或已被清理，请重新部署该服务。'
                 : onlyIssues && displayedLines.length === 0
                   ? '当前日志中未检出异常或警告行（再次点击右上角「仅看异常」可恢复全部输出）。'
-                  : displayedLines.map((item, idx) => (
+                  : trimmedQuery && displayedLines.length === 0
+                    ? '没有匹配当前搜索关键字的容器日志行。'
+                    : displayedLines.map((item, idx) => (
                       <span
                         key={idx}
                         className={
