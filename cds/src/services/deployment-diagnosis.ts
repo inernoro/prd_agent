@@ -3,6 +3,7 @@ import type { DeploymentRunService } from './deployment-run.js';
 import type { DeploymentVersionService } from './deployment-version.js';
 import type { DeploymentPath } from '../shared/deployment-path.js';
 import { deploymentPath } from './deployment-path.js';
+import { deploymentRunForDisplay } from './deployment-failure-classifier.js';
 import { redactBodyText } from './http-log-store.js';
 
 export interface DeploymentExplanationFacts {
@@ -54,17 +55,20 @@ export class DeploymentDiagnosisService {
     private readonly provider?: DeploymentExplanationProvider,
   ) {}
 
-  getFacts(runId: string): DeploymentExplanationFacts {
-    const run = this.runService.get(runId);
-    if (!run) throw new Error(`DeploymentRun not found: ${runId}`);
+  private snapshot(runId: string) {
+    const stored = this.runService.get(runId);
+    if (!stored) throw new Error(`DeploymentRun not found: ${runId}`);
+    const run = deploymentRunForDisplay(stored);
     const version = run.versionId ? this.versionService.get(run.versionId) : undefined;
-    return toFacts(run, version);
+    return { run, facts: toFacts(run, version) };
+  }
+
+  getFacts(runId: string): DeploymentExplanationFacts {
+    return this.snapshot(runId).facts;
   }
 
   deterministic(runId: string): DeploymentDiagnosis {
-    const run = this.runService.get(runId);
-    if (!run) throw new Error(`DeploymentRun not found: ${runId}`);
-    const facts = this.getFacts(runId);
+    const { run, facts } = this.snapshot(runId);
     const failure = facts.run.failure;
     const path = deploymentPath(run);
     const actions = failure

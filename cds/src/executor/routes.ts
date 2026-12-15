@@ -12,6 +12,8 @@ import type { CdsConfig, IShellExecutor, BranchEntry, OperationLog, OperationLog
 import { topoSortLayers } from '../services/topo-sort.js';
 import { admittedArtifactProfile, artifactInspectionContext, type ArtifactAdmission } from '../services/artifact-admission.js';
 import { ArtifactVerificationAttempt, artifactVerificationMonitorEnabled } from '../services/artifact-verification-probe.js';
+import { profileStoragePreflightFailure } from '../services/deployment-storage-boundary.js';
+import { storageDeclarationReason } from '../services/deployment-failure-classifier.js';
 import { componentInputComparator } from '../services/prebuilt-reuse.js';
 import { BranchOperationCoordinator, BranchOperationSupersededError, type BranchOperationTrigger } from '../services/branch-operation-coordinator.js';
 import { normalizeProjectProfileDependencies } from '../services/project-profile-dependencies.js';
@@ -33,6 +35,14 @@ export interface ExecutorRouterDeps {
 function confirmedRegistryDenial(result: ArtifactAdmission, target: string): true | undefined {
   return result.state === 'waiting' && result.reason === 'access-denied'
     && result.targetCommitSha === target.toLowerCase() ? true : undefined;
+}
+
+// 旧主控可能未预检。只返回确定性声明错误，实际卷、镜像和运行时身份仍由启动前检查确认。
+function storagePreflightRejection(profiles: BuildProfile[], worktreePath: string) {
+  const failure = profileStoragePreflightFailure(profiles, worktreePath);
+  if (!failure) return;
+  return { code: failure.code, reason: storageDeclarationReason(failure.code), accepted: false,
+    retryable: failure.retryable, message: failure.summary + (failure.suggestedAction || ''), failure };
 }
 
 export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
@@ -116,6 +126,13 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       const qualification = owner ? artifactOwnerGuard(owner.branchId, owner.branchName, owner.projectId, assertRequest) : { assertCurrent: assertRequest, worktree: undefined };
       const { assertCurrent } = qualification;
       assertCurrent();
+      const worktreePath = owner ? stateService.getBranch(owner.branchId)?.worktreePath
+        || WorktreeService.worktreePathFor(config.worktreeBase, owner.projectId, owner.branchId) : config.repoRoot;
+      const rejection = storagePreflightRejection(profiles, worktreePath);
+      if (rejection) {
+        res.status(409).json({ ...rejection, error: rejection.code, targetCommitSha: commitSha.toLowerCase() });
+        return;
+      }
       if (owner) preparation = preparations.beginDeploymentPreparation({ branchId: owner.branchId, projectId: owner.projectId,
         kind: 'deploy', trigger: 'system', commitSha, commitPinned: true, source: 'executor.artifact-preflight' });
       const measurement = owner && measure === true && artifactVerificationMonitorEnabled() ? new ArtifactVerificationAttempt() : undefined;
@@ -256,6 +273,12 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       }
       const { assertCurrent: assertArtifactOwner, worktree: artifactWorktree } = artifactOwnerGuard(branchId, branchName, resolvedProjectId, assertCurrent);
       if (requiresArtifactAdmission) assertArtifactOwner();
+      const rejection = storagePreflightRejection(profilesData,
+        currentEntry?.worktreePath || WorktreeService.worktreePathFor(config.worktreeBase, resolvedProjectId, branchId));
+      if (rejection) {
+        sendEvent('error', { ...rejection, ...remoteOwner, targetCommitSha: target?.toLowerCase() });
+        return;
+      }
       const allowedTriggers: BranchOperationTrigger[] = ['manual', 'webhook', 'auto-lifecycle', 'scheduler', 'janitor', 'system'];
       preparation = preparations.beginDeploymentPreparation({ branchId, projectId: actualProjectId, kind: 'deploy',
         trigger: allowedTriggers.includes(trigger as BranchOperationTrigger) ? trigger as BranchOperationTrigger : 'manual',

@@ -1,9 +1,10 @@
+import { startupTimingSnapshot } from '../services/startup-timing.js';
 import {assertConfigOnlyInfraStorage,planFreshCatalogInfra,assertFreshLegacyVolumesAbsent,type FreshInfraPlan} from '../services/fresh-catalog-storage-plan.js';
 import {ProfileStorageProvisionService,profileStorageBranchIdentity} from '../services/profile-storage-provision.js';
 import { StorageProvisionService,storageProvisionDigest } from '../services/storage-provision.js';
 import {infraStoragePlan,stableStorageVolumeName} from '../services/deployment-storage-plan.js';
 import { UnsafeDeploymentStorageError } from '../services/deployment-storage-plan.js';
-import { assertProfileStorageBoundary } from '../services/deployment-storage-boundary.js';
+import { assertProfileStorageBoundary, profileStoragePreflightFailure } from '../services/deployment-storage-boundary.js';
 import { DOCKER_LOG_LIMIT_FLAGS } from '../services/docker-log-policy.js';
 import { normalizeRestrictedIpv4Allowlist } from '../services/restricted-ipv4-allowlist.js';
 import { createPreviewAddressRouter } from './preview-address.js';
@@ -212,7 +213,7 @@ import { DeploymentRunService, type BeginDeploymentRunInput } from '../services/
 import { DEPLOYMENT_RUN_TERMINAL_STATUSES } from '../services/deployment-run.js';
 import type { DeploymentVersionService } from '../services/deployment-version.js';
 import type { ManagedProjectPlan, ManagedProjectService } from '../services/managed-project.js';
-import { classifyDeploymentFailure } from '../services/deployment-failure-classifier.js';
+import { classifyDeploymentFailure, storageDeclarationFailureByCode, storageDeclarationReason } from '../services/deployment-failure-classifier.js';
 import type { DeploymentFailure, DeploymentRun, DeploymentRunStatus, DeploymentRunTrigger } from '../types.js';
 import {
   buildSecureMongoDockerInvocation,
@@ -895,6 +896,7 @@ async function computeSelfStatusPayload(
     remoteAheadSubjects,
     lastSelfUpdate,
     selfUpdateHistory: history,
+    processStartup: startupTimingSnapshot(),
     activeSelfUpdate,
     webBuildSha,
     webBuildError,
@@ -3237,12 +3239,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
     } finally { if (!retained) release(); }
   }
 
+  class StoragePreflightDenied extends Error {
+    constructor(readonly failure: DeploymentFailure) { super(failure.code); }
+  }
+
   async function inspectArtifactInput(entry: BranchEntry, input: DeploymentInputSnapshot, profileId: string | null | undefined,
     assertCurrent: () => void, explicitTarget?: string, measurement?: ArtifactVerificationAttempt,
     attempt: { fresh?: boolean; roundPulls?: Map<string, string>; registryRunId?: string; replayVersionId?: string } = {}): Promise<ArtifactAdmission> {
     const { fresh, roundPulls, registryRunId, replayVersionId } = attempt;
     const profiles = input.profiles.filter(profile => !profileId || profile.id === profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(input, entry)));
+    // Covers persisted waiters accepted by older versions as well as one-shot requests.
+    const storageFailure = profileStoragePreflightFailure(profiles, entry.worktreePath);
+    if (storageFailure) throw new StoragePreflightDenied(storageFailure);
     const target = input.artifactAdmission!.targetCommitSha;
     const projectId = entry.projectId || 'default', branchName = entry.branch;
     const repoRoot = stateService.getProjectRepoRoot(entry.projectId, config.repoRoot);
@@ -3279,7 +3288,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       signal: AbortSignal.timeout(context.remainingMs()),
     });
     context.remainingMs();
-    if (!response.ok) return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
+    if (!response.ok && response.status !== 409) return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
       reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
     const reader = response.body?.getReader();
     const chunks: Buffer[] = []; let bytes = 0;
@@ -3292,7 +3301,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
         chunks.push(Buffer.from(value));
       }
     } finally { await reader.cancel().catch(() => {}); }
-    const responseBody = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as (ArtifactAdmission & {
+    const payload = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'));
+    if (response.status === 409) {
+      // Never relay arbitrary executor text or mistake transient errors for a permanent rejection.
+      const serviceId = payload?.failure?.serviceId;
+      const failure = payload?.targetCommitSha === target && payload?.retryable === false && payload?.accepted === false
+        && typeof payload?.code === 'string' && payload?.failure?.code === payload.code && typeof serviceId === 'string'
+        && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(serviceId) && profiles.some(p => p.id === serviceId)
+        ? storageDeclarationFailureByCode(payload.code, 'storage-preflight', serviceId) : undefined;
+      if (failure) throw new StoragePreflightDenied(failure);
+      return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
+        reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
+    }
+    const responseBody = payload as (ArtifactAdmission & {
       probe?: unknown; registryDenialConfirmed?: unknown;
     }) | null;
     context.remainingMs();
@@ -3340,13 +3361,17 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const measurement = monitoredRun && new ArtifactVerificationAttempt(Boolean(input.artifactAdmission?.checkedAt));
         let result: ArtifactAdmission | undefined;
         try {
-          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement, { fresh, roundPulls, registryRunId: candidate?.id })
-            .catch((): ArtifactAdmission => {
-              assertCurrent();
-              return { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
-            });
+          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement,
+            { fresh, roundPulls, registryRunId: candidate?.id });
+        } catch (error) {
+          assertCurrent();
+          if (error instanceof StoragePreflightDenied) {
+            await finishWait(error.failure);
+            return input.artifactAdmission!;
+          }
+          result = { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
         } finally {
-          if (monitoredRun && measurement) {
+          if (monitoredRun && measurement && result) {
             const log = measurement.record(serverEventLogStore, monitoredRun, pending.request, result);
             if (result && deploymentRunService?.get(monitoredRun.id)?.status === 'queued') {
               try {
@@ -3431,10 +3456,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
         return result;
 
         async function finishWait(failure: Pick<DeploymentFailure, 'code' | 'owner' | 'summary' | 'suggestedAction'>
-          & { evidenceRefs?: string[] }): Promise<void> {
+          & Partial<Pick<DeploymentFailure, 'evidenceRefs' | 'retryable' | 'phase' | 'serviceId'>>): Promise<void> {
           assertCurrent();
-          if (!run || run.status !== 'queued') return;
-          deploymentRunService!.fail(run.id, { evidenceRefs: [], ...failure, retryable: true, phase: 'artifact-wait-ended' });
+          const run = deploymentRunService?.getForOperation(pending.operationId, pending.generation);
+          if (!run || run.status !== 'queued' || run.commitSha?.toLowerCase() !== input.artifactAdmission?.targetCommitSha) return;
+          deploymentRunService!.fail(run.id, { evidenceRefs: [], retryable: true, phase: 'artifact-wait-ended', ...failure });
           branchOperationCoordinator!.finishArtifactWait(pending, failure.code);
           await stateService.flushDeploymentRun(run.id);
           branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: run.branchId, projectId: run.projectId, patch: {}, ts: nowIso() } });
@@ -3512,10 +3538,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const artifactProfiles = deploymentInput?.profiles.filter(profile => !input.profileId || profile.id === input.profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(deploymentInput!, entry))) || [];
     const requiredArtifacts = artifactProfiles.filter(profile => profile.prebuiltImage && !profile.localArtifact && !profile.managedBuild);
-    let denied: DeploymentFailure | undefined;
+    // Reject before creating a waiter or pulling any image, including mixed source/image graphs.
+    // Replays with a ready admission retain their existing operation and terminal-run handling.
+    let denied = requiredArtifacts.length && !deploymentInput?.artifactAdmission
+      ? profileStoragePreflightFailure(artifactProfiles, entry.worktreePath) : undefined;
     let preflight: ArtifactVerificationAttempt | undefined;
     let preflightStartedAt: number | undefined;
-    if (deploymentInput && requiredArtifacts.length && !deploymentInput.artifactAdmission) {
+    if (!denied && deploymentInput && requiredArtifacts.length && !deploymentInput.artifactAdmission) {
       const target = deploymentInput.targetCommitSha || (input.commitPinned ? input.commitSha : deploymentInput.ciTargetSha || entry.githubCommitSha) || '';
       deploymentInput.artifactAdmission = { state: 'waiting', targetCommitSha: target, checkedAt: '', reason: 'verification-unavailable', artifacts: [] };
       if (/^[0-9a-f]{40}$/i.test(target)) {
@@ -3540,8 +3569,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
           preflight?.finish();
           deploymentInput.artifactAdmission = result;
           if (result.state === 'waiting' && result.reason === 'access-denied') denied = registryAccessFailure(preflight);
-        } catch {
-          deploymentInput.artifactAdmission = { ...deploymentInput.artifactAdmission, state: 'waiting', reason: 'verification-unavailable', artifacts: [] };
+        } catch (error) {
+          if (error instanceof StoragePreflightDenied) denied = error.failure;
+          else deploymentInput.artifactAdmission = { ...deploymentInput.artifactAdmission, state: 'waiting', reason: 'verification-unavailable', artifacts: [] };
         } finally { preparation?.release(); }
       }
     }
@@ -3559,8 +3589,21 @@ export function createBranchRouter(deps: RouterDeps): Router {
         return { started: false, lease: null, run: undefined };
       }
       if (denied) {
+        const storage = denied.phase === 'storage-preflight';
+        const message = `${denied.serviceId ? '服务 ' + denied.serviceId + ' ' : ''}${denied.summary}${storage ? '' : '。'}${denied.suggestedAction}`;
+        if (storage) {
+          try {
+            const requestId = (req as Request & { cdsRequestId?: string }).cdsRequestId;
+            serverEventLogStore?.record({ category: 'system', severity: 'warn', source: 'deployment-storage',
+              action: 'deployment-storage.preflight-rejected', status: 'rejected', message,
+              requestId: typeof requestId === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(requestId) ? requestId : undefined,
+              projectId: entry.projectId || 'default', branchId: entry.id, profileId: denied.serviceId,
+              commitSha: typeof runInput.commitSha === 'string' && /^[a-f0-9]{40}$/.test(runInput.commitSha) ? runInput.commitSha : undefined,
+              details: { code: denied.code, phase: denied.phase, retryable: false } });
+          } catch { /* A diagnostic write cannot change admission. */ }
+        }
         res.status(409).json({ ok: false, operationStatus: 'rejected', error: denied.code,
-          message: `${denied.summary}。${denied.suggestedAction}`, failure: denied });
+          ...(storage && { code: denied.code, reason: storageDeclarationReason(denied.code), retryable: false }), message, failure: denied });
         return { started: false, lease: null, run: undefined };
       }
       // 协调先行：重复和拒绝请求不创建占位记录，也不触发全量状态落盘。

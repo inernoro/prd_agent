@@ -326,6 +326,46 @@ describe('Executor /exec/deploy', () => {
     return { target, imageId, profiles, entry, payload: { branchId: entry.id, branchName: entry.branch, projectId: 'default', commitSha: target, profiles } };
   }
 
+  it.each([
+    ['bind', 'storage-bind-pin-required', 'config.storage.bind_pin_required'],
+    ['volume', 'storage-contract-required', 'config.storage.contract_required'],
+  ])('执行器的预检和部署都在拉取第一张镜像前拒绝不安全的 %s 声明', async (kind, reason, code) => {
+    const f = artifactFixture();
+    const before = structuredClone(f.entry);
+    const source = kind === 'bind' ? '/private/legacy-store' : 'private-documents';
+    const profiles = [f.profiles[0], { ...f.profiles[1], prebuiltImage: false,
+      cacheMounts: [{ kind, hostPath: source, containerPath: '/private-target', readOnly: true }] }];
+    const inspect = vi.spyOn(containerService, 'inspectDeploymentArtifacts');
+    const expected = { accepted: false, retryable: false, code, reason,
+      failure: { code, owner: 'config', serviceId: 'web', phase: 'storage-preflight', retryable: false } };
+    const owner = { branchId: f.entry.id, branchName: f.entry.branch, projectId: 'default' };
+    const preflight = await artifactPost({ profiles, commitSha: f.target, owner, remainingMs: 120_000 });
+    expect(preflight.status).toBe(409);
+    expect(preflight.body).toMatchObject(expected);
+    const deploy = await postSse(server, '/exec/deploy', { ...f.payload, profiles });
+    expect(deploy.status).toBe(200);
+    expect(deploy.events).toMatchObject([{ event: 'error', data: expected }]);
+    for (const response of [preflight.body, deploy.events[0].data]) {
+      expect(response.message).toContain(response.failure.suggestedAction);
+      expect(JSON.stringify(response)).not.toContain(source);
+      expect(JSON.stringify(response)).not.toContain('/private-target');
+    }
+    expect(inspect).not.toHaveBeenCalled();
+    expect(mock.commands).toEqual([]);
+    expect(stateService.getBranch(f.entry.id)).toEqual(before);
+  });
+
+  it('未提供归属的旧执行器预检也拒绝遗留宿主机绑定，不回显非法服务标识', async () => {
+    const profile = { id: 'unsafe/id', dockerImage: 'ghcr.io/owned/api:latest', prebuiltImage: true,
+      cacheMounts: [{ hostPath: '/private/cds-self-pnpm-store', containerPath: '/pnpm/store' }] };
+    const result = await artifactPost({ profiles: [profile], commitSha: 'b'.repeat(40) });
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({ code: 'config.storage.bind_pin_required', retryable: false });
+    expect(JSON.stringify(result.body)).not.toMatch(/unsafe\/id|private|pnpm/);
+    expect(mock.commands).toEqual([]);
+    expect(stateService.getAllBranches()).toEqual([]);
+  });
+
   it.each(['volume', 'bind'])('executor artifact source classification respects %s host dependencies', async kind => {
     const f=artifactFixture();f.profiles.splice(1);
     config.storageInstanceId='fixture-instance';

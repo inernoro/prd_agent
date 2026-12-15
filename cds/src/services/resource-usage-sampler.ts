@@ -3,7 +3,9 @@ import type { StateService } from './state.js';
 import type { BranchEntry } from '../types.js';
 import { summarizeBuildActivity, type BuildActivitySummary } from './build-activity-tracker.js';
 import { recordContainerSample } from './container-metrics-history.js';
-import { serviceRuntimeRefs } from './service-runtime.js';
+import { serviceRuntimeRefs, servingRuntime } from './service-runtime.js';
+import { isLocallyOwned } from './executor-ownership.js';
+import { maskSecrets } from './secret-masker.js';
 
 /**
  * 项目级资源占用采样（2026-06-23）。
@@ -70,6 +72,11 @@ const DEFAULT_INTERVAL_MS = Math.max(
 );
 
 let latest: ResourceUsageSnapshot | null = null;
+// A single frame, not another metrics history. Names stay private for stop invalidation.
+type ServiceSample = { branch: string; service: string; cpuPercent: number; memUsedMB: number };
+type ServiceFrame = Map<string, Map<string, ServiceSample>>;
+const HOTSPOTS_PER_METRIC = 5;
+let serviceFrame: ServiceFrame = new Map();
 let observedRunningNames: ReadonlySet<string> | null = null;
 // 分支额度只信任已知分支身份；完整宿主盘点仍供真实内存与驻留查询使用。
 let observedBranchRunningNames = new Set<string>();
@@ -78,7 +85,10 @@ export function getObservedRunningContainerNames(): ReadonlySet<string> | null {
 
 /** 只由真实停止确认调用；未知或失败停止必须保留盘点。 */
 export function forgetConfirmedStoppedContainers(names: readonly string[]): void {
-  for (const name of names) observedBranchRunningNames.delete(name);
+  for (const name of names) {
+    observedBranchRunningNames.delete(name);
+    for (const project of serviceFrame.values()) if (project.delete(name)) break;
+  }
   if (observedRunningNames) observedRunningNames = new Set([...observedRunningNames].filter(name => !names.includes(name)));
 }
 
@@ -108,7 +118,82 @@ export function getLatestResourceUsage(): ResourceUsageSnapshot | null {
 /** 测试隔离用。 */
 export function __setLatestResourceUsageForTests(snapshot: ResourceUsageSnapshot | null): void {
   latest = snapshot;
+  serviceFrame.clear();
   if (!snapshot) { observedRunningNames = null; observedBranchRunningNames = new Set(); }
+}
+
+/** Only owner-scoped callers should expose these labels. Missing evidence is not a zero measurement. */
+export function getServiceHotspots(projectId: string): {
+  sampledAt: number; intervalMs: number; services: ServiceSample[];
+} | null {
+  if (!latest || !projectId) return null;
+  const { sampledAt, intervalMs } = latest;
+  const age = Date.now() - sampledAt;
+  if (age < 0 || age >= 2 * intervalMs) return null;
+  const project = serviceFrame.get(projectId);
+  if (!project?.size) return null;
+  const services = [...project.values()].sort(byCpu).map(({ branch, service, cpuPercent, memUsedMB }) =>
+    ({ branch, service, cpuPercent: round1(cpuPercent), memUsedMB: Math.round(memUsedMB) }));
+  return { sampledAt, intervalMs, services };
+}
+
+const byCpu = (a: ServiceSample, b: ServiceSample) => b.cpuPercent - a.cpuPercent || b.memUsedMB - a.memUsedMB;
+const byMemory = (a: ServiceSample, b: ServiceSample) => b.memUsedMB - a.memUsedMB || b.cpuPercent - a.cpuPercent;
+
+function safeSampleLabel(label: string): boolean {
+  return typeof label === 'string' && /^[\p{L}\p{N}_.+/-]{1,160}$/u.test(label) && maskSecrets(label) === label;
+}
+
+/** Reuse the sampler's exact frame. A Docker name is not an ownership proof:
+ * reject ambiguous owners and a prior lifecycle with the same name. */
+function collectServiceFrame(branches: BranchEntry[], stats: Map<string, ContainerStatLite>,
+  running: ReadonlySet<string>, inventory?: ReadonlySet<string> | null): ServiceFrame {
+  const frame: ServiceFrame = new Map();
+  if (!stats.size) return frame;
+  const candidates = new Map<string, { projectId: string; sample: ServiceSample } | null>();
+  for (const branch of branches) {
+    if (!isLocallyOwned(branch.executorId) || branch.remoteDeployment || branch.mirror) continue;
+    for (const [id, svc] of Object.entries(branch.services || {})) {
+      const active = servingRuntime(svc);
+      for (const runtime of serviceRuntimeRefs(svc)) {
+        const name = runtime.containerName;
+        const stat = stats.get(name);
+        if (!stat || !running.has(name) || (inventory && !inventory.has(name))) continue;
+        if (candidates.has(name)) { candidates.set(name, null); continue; }
+        candidates.set(name, null);
+        if (runtime.staticWeb || runtime.runtimeKind === 'static' || !branch.projectId || svc.profileId !== id
+          || !safeSampleLabel(branch.branch) || !safeSampleLabel(id)
+          || !Number.isFinite(stat.cpuPercent) || stat.cpuPercent < 0
+          || !Number.isFinite(stat.memUsedBytes) || stat.memUsedBytes < 0) continue;
+        const serving = active?.containerName === name;
+        const expected = serving ? active.containerId ?? runtime.containerId : runtime.containerId;
+        if (expected && stat.id !== expected && !(stat.id && /^[a-f0-9]{12}$/.test(stat.id) && expected.startsWith(stat.id))) continue;
+        // During replacement the service object itself can already describe the
+        // candidate while servingRuntime still pins traffic to the old container.
+        const role = serving ? '' : svc.pendingRuntime?.containerName === name ? ' · 候选'
+          : runtime !== svc ? ' · 保留'
+          : active || ['building', 'starting', 'restarting'].includes(svc.status) ? ' · 候选'
+          : svc.status === 'running' ? '' : ' · 驻留';
+        candidates.set(name, { projectId: branch.projectId, sample: { branch: branch.branch, service: id + role,
+          cpuPercent: stat.cpuPercent, memUsedMB: stat.memUsedBytes / 1048576 } });
+      }
+    }
+  }
+  // Rank before rounding. Keep only the union of both top fives per project,
+  // so CPU-heavy services cannot crowd out a memory hotspot (or another project).
+  const groups = new Map<string, [string, ServiceSample][]>();
+  for (const [name, owner] of candidates) {
+    if (!owner) continue;
+    const rows = groups.get(owner.projectId) ?? [];
+    rows.push([name, owner.sample]);
+    groups.set(owner.projectId, rows);
+  }
+  for (const [projectId, rows] of groups) {
+    const cpu = rows.sort((a, b) => byCpu(a[1], b[1])).slice(0, HOTSPOTS_PER_METRIC);
+    const memory = rows.sort((a, b) => byMemory(a[1], b[1])).slice(0, HOTSPOTS_PER_METRIC);
+    frame.set(projectId, new Map([...cpu, ...memory]));
+  }
+  return frame;
 }
 
 function round1(n: number): number {
@@ -279,6 +364,9 @@ export class ResourceUsageSampler {
         this.intervalMs,
         actualRunningNames,
       );
+      // A stop can be confirmed while docker stats is in flight. Consult the
+      // post-await inventory, not the stale names passed to the provider.
+      serviceFrame = collectServiceFrame(branches, statsByContainer, runningNames, actualRunningNames && observedRunningNames);
       latest = snapshot;
       return snapshot;
     } catch (err) {

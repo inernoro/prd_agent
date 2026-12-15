@@ -29,13 +29,14 @@ services:
 
   api:
     image: mcr.microsoft.com/dotnet/sdk:8.0
-    working_dir: /app
+    working_dir: /repo
     volumes:
-      - ./prd-api:/app
-      - .:/repo:ro
+      # 同一份只读源码快照提供 prd-api 和 changelogs，编译写入容器私有副本。
+      - .:/repo
     ports:
       - "5000"
     command: >-
+      cd prd-api &&
       dotnet restore &&
       dotnet build --no-restore &&
       dotnet run --project src/PrdAgent.Api --urls http://0.0.0.0:5000

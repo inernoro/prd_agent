@@ -8,7 +8,8 @@
  * patterns; transient (Cloudflare-edge) errors are swallowed to keep the last
  * known good snapshot.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useDrawerPolling, type DrawerReadTask } from '../useDrawerPolling';
 
 import { apiRequest, ApiError } from '@/lib/api';
 import { normalizeHostStats, type NormalizedHostStats } from '@/lib/host-stats';
@@ -80,18 +81,17 @@ export function useMonitoringData(enabled: boolean, projectId?: string): {
   reload: () => Promise<void>;
 } {
   const [state, setState] = useState<MonitoringState>({ status: 'loading' });
-  const [activity, setActivity] = useState<MonitoringActivityState>({ status: 'idle' });
-  const projectIdRef = useRef(projectId);
-  projectIdRef.current = projectId;
+  const [activity, setActivity] = useState<{ project: string; result: MonitoringActivityState }>();
 
-  const loadHost = useCallback(async () => {
+  const loadHost = useCallback<DrawerReadTask>(async (signal, current) => {
     try {
       const [clusterRaw, executorsRes, hostRaw, healthRaw] = await Promise.all([
-        apiRequest<ClusterStatus>('/api/cluster/status'),
-        apiRequest<ExecutorsResponse>('/api/executors'),
-        apiRequest<unknown>('/api/host-stats', { headers: { 'X-CDS-Poll': 'true' } }),
-        apiRequest<PerfHealth>('/api/cds-system/perf-health').catch(() => null),
+        apiRequest<ClusterStatus>('/api/cluster/status', { signal }),
+        apiRequest<ExecutorsResponse>('/api/executors', { signal }),
+        apiRequest<unknown>('/api/host-stats', { signal, headers: { 'X-CDS-Poll': 'true' } }),
+        apiRequest<PerfHealth>('/api/cds-system/perf-health', { signal }).catch(() => null),
       ]);
+      if (!current()) return;
       const host = normalizeHostStats(hostRaw);
       if (!host) throw new Error('主机状态返回格式异常');
       const executors = executorsRes.executors || [];
@@ -101,43 +101,31 @@ export function useMonitoringData(enabled: boolean, projectId?: string): {
       );
       setState({ status: 'ok', data: { host, executors, cluster: clusterRaw, totalContainers, health: healthRaw } });
     } catch (err: unknown) {
+      if (!current()) return;
       // transient (Cloudflare 边缘抖动) 静默,保留上次 ok 状态。
       if (err instanceof ApiError && err.transient) return;
       setState({ status: 'error', message: err instanceof ApiError ? err.message : String(err) });
     }
   }, []);
 
-  const loadActivity = useCallback(async () => {
-    const pid = projectIdRef.current;
-    if (!pid) {
-      setActivity({ status: 'idle' });
-      return;
-    }
+  const loadActivity = useCallback<DrawerReadTask>(async (signal, current) => {
+    if (!projectId) return;
     try {
       const res = await apiRequest<{ logs: MonitoringActivityLog[] }>(
-        `/api/projects/${encodeURIComponent(pid)}/activity-logs?limit=50`,
+        `/api/projects/${encodeURIComponent(projectId)}/activity-logs?limit=50`, { signal },
       );
-      setActivity({ status: 'ok', logs: res.logs || [] });
+      if (current()) setActivity({ project: projectId, result: { status: 'ok', logs: res.logs || [] } });
     } catch (err: unknown) {
-      if (err instanceof ApiError && err.transient) return;
-      setActivity({ status: 'error', message: err instanceof ApiError ? err.message : String(err) });
+      if (!current() || (err instanceof ApiError && err.transient)) return;
+      setActivity({ project: projectId, result: { status: 'error', message: err instanceof ApiError ? err.message : String(err) } });
     }
-  }, []);
+  }, [projectId]);
 
+  const refreshHost = useDrawerPolling(enabled ? loadHost : null, POLL_INTERVAL_MS);
+  const refreshActivity = useDrawerPolling(enabled && projectId ? loadActivity : null, POLL_INTERVAL_MS);
   const reload = useCallback(async () => {
-    await Promise.all([loadHost(), loadActivity()]);
-  }, [loadActivity, loadHost]);
+    await Promise.all([refreshHost(), refreshActivity()]);
+  }, [refreshActivity, refreshHost]);
 
-  useEffect(() => {
-    if (!enabled) return;
-    void loadHost();
-    void loadActivity();
-    const timer = window.setInterval(() => {
-      void loadHost();
-      void loadActivity();
-    }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [enabled, loadActivity, loadHost]);
-
-  return { state, activity, reload };
+  return { state, activity: activity && activity.project === projectId ? activity.result : { status: 'idle' }, reload };
 }

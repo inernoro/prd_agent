@@ -44,7 +44,7 @@ jobs:
           pnpm build
       - name: Install the test browser
         working-directory: cds
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Verify types and native adapter guards
         working-directory: cds
         run: |
@@ -61,8 +61,6 @@ jobs:
           build-args: |
             SOURCE_REVISION=${{ github.sha }}
             SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=cds-dts-native
-          cache-to: type=gha,mode=max,scope=cds-dts-native
       - name: Exercise five real services before publishing
         working-directory: cds
         env:

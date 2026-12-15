@@ -9,6 +9,7 @@ function startSupervisor(): void {
   if (!process.send || !process.connected || !/^cds-observation-[a-f0-9]{32}$/.test(owner || '')) return;
   let child: ChildProcess | undefined;
   let concurrency: number | undefined;
+  let onDemandStreams = false;
   let generation = 0;
   let recovering = false;
   let closing = false;
@@ -40,7 +41,7 @@ function startSupervisor(): void {
     });
     current.on('error', () => { void recover(current); });
     current.on('exit', () => { void recover(current); });
-    current.send({ type: 'initialize', concurrency }, error => { if (error) void recover(current); });
+    current.send({ type: 'initialize', concurrency, onDemandStreams }, error => { if (error) void recover(current); });
   };
   const recover = async (current: ChildProcess): Promise<void> => {
     if (closing || recovering || child !== current) return;
@@ -72,6 +73,7 @@ function startSupervisor(): void {
   process.on('message', (message: any) => {
     if (message.type === 'initialize' && concurrency === undefined) {
       if (!Number.isSafeInteger(message.concurrency) || message.concurrency < 1 || message.concurrency > 16) { fail(); return; }
+      onDemandStreams = message.onDemandStreams === true;
       concurrency = message.concurrency; launch(); return;
     }
     if (message.type === 'restart-after-startup-deadline') {

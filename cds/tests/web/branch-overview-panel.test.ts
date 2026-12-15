@@ -91,8 +91,8 @@ describe('图的时间轴只有一个口径（2026-09-02：X 轴在说谎）', (
     const code = stripComments(DRAWER);
     const idx = code.indexOf('metrics/series?after=');
     expect(idx, '找不到 series 请求，选择器过时了').toBeGreaterThan(0);
-    // 该请求所在的 loadSeries 必须被挂进一个 setInterval
-    expect(code).toMatch(/loadSeries[\s\S]{0,400}setInterval\(\(\)\s*=>\s*void\s+loadSeries/);
+    // 共享轮询器负责可见性与单飞，实际时序由 branch-detail-polling.test.ts 验证。
+    expect(code).toContain('useDrawerPolling(pollOverview ? loadSeries : null, 5_000)');
   });
 
   /*
