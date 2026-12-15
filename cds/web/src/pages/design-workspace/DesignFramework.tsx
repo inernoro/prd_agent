@@ -700,7 +700,7 @@ function LiveSystemShellSnapshot({
               <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
                 <strong style={{ fontSize: '0.75rem' }}>{p.topBarBreadcrumb}</strong>
                 <span className="fw2-stag" data-tone="info">
-                  375px
+                  375 × 812
                 </span>
               </div>
               <div style={{ fontWeight: 700, color: 'var(--fw-brand)', fontSize: '0.875rem' }}>12,000 张</div>
@@ -710,7 +710,7 @@ function LiveSystemShellSnapshot({
             </div>
             <div className="fw2-device-card" style={{ padding: '0.4375rem 0.5rem', justifyContent: 'space-between' }}>
               <div style={{ fontSize: '0.75rem', fontWeight: 650 }}>{p.workspaceRows[0]?.title ?? '扫码抽检核验'}</div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--fw-stage-muted)' }}>底部 52px 拇指主栏</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--fw-stage-muted)' }}>底部 3.25rem (52pt) 拇指主栏</div>
               <div className="fw2-btn-row">
                 {profile.palettes.primary.slice(0, 4).map(sw => (
                   <i
@@ -808,7 +808,7 @@ function LiveSystemShellSnapshot({
             <div className="fw2-device-appbar" data-highlighted={activePin === '01' || undefined}>
               <span>{p.topBarBreadcrumb || '标识助手 · 早班工作台'}</span>
               <span className="fw2-stag" data-tone="info">
-                01 顶栏 48px
+                01 顶栏 3rem
               </span>
             </div>
             <div className="fw2-device-body">
@@ -917,7 +917,7 @@ function LiveSystemShellSnapshot({
 
               <div className="fw2-device-card">
                 <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
-                  <span style={{ fontWeight: 600 }}>实收数量步进（48px）</span>
+                  <span style={{ fontWeight: 600 }}>实收数量步进（3rem / 48pt）</span>
                   <div className="fw2-btn-row">
                     <button
                       type="button"
@@ -1127,7 +1127,7 @@ function LiveSystemShellSnapshot({
               Aa 12,840
             </strong>
             <span style={{ fontSize: '0.75rem', color: 'var(--fw-stage-muted)' }}>
-              {profile.typeScale[0]?.sizeWeight ?? '24px / 700'} · 等宽数字对齐
+              {profile.typeScale[0]?.sizeWeight ?? '1.5rem / 700'} · 等宽数字对齐
             </span>
           </div>
         </div>
@@ -2127,7 +2127,7 @@ function Artboard00Home({
 
             <button type="button" className="fw2-pillar-tile" onClick={() => onNavigateTab('states')}>
               <div className="fw2-pillar-art" aria-hidden="true">
-                <span style={{ width: '42%', height: '0.4375rem', borderRadius: '4px', background: 'rgba(148,163,184,0.38)' }} />
+                <span style={{ width: '42%', height: '0.4375rem', borderRadius: '0.25rem', background: 'rgba(148,163,184,0.38)' }} />
                 <span className="fw2-stag" data-tone="warn" style={{ marginLeft: 'auto' }}>
                   409 / 弱网
                 </span>

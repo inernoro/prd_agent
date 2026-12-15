@@ -101,7 +101,7 @@ export const COMMERCIAL_COMPONENT_DEFS: CommercialComponentDef[] = [
     title: '按钮全变体与尺寸阶梯',
     codeName: 'Button',
     variantsSummary: 'Primary / Secondary / Danger / Outline / Disabled / Link · SM 32 / MD 40 / LG 48',
-    contract: '每屏至多 1 枚实心品牌主按钮；触控端最小热区 >= 44px，桌面端 >= 32px，禁用态须附原因提示。',
+    contract: '每屏至多 1 枚实心品牌主按钮；触控端最小热区 >= 2.75rem (44pt)，桌面端 >= 2rem (32pt)，禁用态须附原因提示。',
   },
   {
     id: 'C-02',
@@ -151,7 +151,7 @@ export const COMMERCIAL_COMPONENT_DEFS: CommercialComponentDef[] = [
     title: '应用顶栏与工位上下文条',
     codeName: 'TopAppBar',
     variantsSummary: '系统徽标 + 当前位置面包屑 + 环境/信号状态胶囊',
-    contract: '高度锁死（桌面 34–44px / 移动 48px），顶栏只展示当前位置与关键环境状态，禁止堆砌次级按钮。',
+    contract: '高度锁死（桌面 2.125–2.75rem / 移动 3rem），顶栏只展示当前位置与关键环境状态，禁止堆砌次级按钮。',
   },
   {
     id: 'C-08',
@@ -449,7 +449,7 @@ function CommercialSpecimenStage({
           </div>
           <div className="fw2-btn-row">
             <button type="button" className="fw2-danger-outline-btn" style={{ minHeight: '1.875rem', fontSize: '0.75rem' }}>
-              SM 32px
+              SM 2rem
             </button>
             <button type="button" className="fw2-sec-btn" disabled>
               禁用锁止态
@@ -1042,7 +1042,7 @@ function CommercialSpecimenStage({
               key={p.id}
               type="button"
               className={pillFilter === p.id ? 'fw2-brand-btn' : 'fw2-sec-btn'}
-              style={{ borderRadius: '999px', minHeight: '1.875rem', padding: '0 0.6875rem', fontSize: '0.75rem' }}
+              style={{ borderRadius: '999rem', minHeight: '1.875rem', padding: '0 0.6875rem', fontSize: '0.75rem' }}
               onClick={() => setPillFilter(p.id)}
             >
               {p.label}

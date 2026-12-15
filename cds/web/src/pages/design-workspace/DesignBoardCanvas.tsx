@@ -157,7 +157,7 @@ async function renderBrowser2xBoardPngBlob(
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#1c1917';
-  ctx.font = '700 13px Inter, system-ui, sans-serif';
+  ctx.font = '700 9.75pt Inter, system-ui, sans-serif';
   ctx.fillText(`${board.id} · ${board.title} (2x PNG 评审快照)`, 38, 37);
 
   // Notes
@@ -171,10 +171,10 @@ async function renderBrowser2xBoardPngBlob(
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#1c1917';
-    ctx.font = '700 12px Inter, system-ui, sans-serif';
+    ctx.font = '700 9pt Inter, system-ui, sans-serif';
     ctx.fillText(note.title.slice(0, 34), nx + 12, ny + 22);
     ctx.fillStyle = '#57534e';
-    ctx.font = '500 11px Inter, system-ui, sans-serif';
+    ctx.font = '500 8.25pt Inter, system-ui, sans-serif';
     if (note.definition) ctx.fillText(`定义：${note.definition.slice(0, 38)}`, nx + 12, ny + 44);
     if (note.approach) ctx.fillText(`做法：${note.approach.slice(0, 38)}`, nx + 12, ny + 64);
     if (note.tradeoff) ctx.fillText(`代价：${note.tradeoff.slice(0, 38)}`, nx + 12, ny + 84);
@@ -194,7 +194,7 @@ async function renderBrowser2xBoardPngBlob(
     ctx.stroke();
 
     ctx.fillStyle = '#1c1917';
-    ctx.font = '700 12px Inter, system-ui, sans-serif';
+    ctx.font = '700 9pt Inter, system-ui, sans-serif';
     ctx.fillText(
       `${frame.code} · ${frame.title.slice(0, 22)}${isWin ? ' [已拍板]' : ''}`,
       fx + 10,
@@ -213,10 +213,10 @@ async function renderBrowser2xBoardPngBlob(
     ctx.roundRect(fx + 16, fy + 58, frame.width - 32, 68, 12);
     ctx.fill();
     ctx.fillStyle = '#f4f4f5';
-    ctx.font = '600 13px Inter, system-ui, sans-serif';
+    ctx.font = '600 9.75pt Inter, system-ui, sans-serif';
     ctx.fillText(frame.title.slice(0, 28), fx + 28, fy + 86);
     ctx.fillStyle = '#a1a1aa';
-    ctx.font = '500 11px monospace';
+    ctx.font = '500 8.25pt monospace';
     ctx.fillText(`${frame.file} · ${frame.width}x${frame.height}`, fx + 28, fy + 108);
   }
 
@@ -2025,7 +2025,7 @@ export function DesignBoardCanvas({
         </header>
 
         <div className="db-present-spotlight">
-          <div className="dw-row gap-2">
+          <div className="dw-row gap-2" style={{ flex: 'none' }}>
             <span className="db-frame-code">{selectedFrame.code}</span>
             <strong data-testid="present-active-title">{selectedFrame.title}</strong>
             {activeBoard.winnerFrameId === selectedFrame.id && (
@@ -2039,8 +2039,11 @@ export function DesignBoardCanvas({
             className="db-frame-viewport"
             data-selected="true"
             style={{
-              width: `min(${selectedFrame.width}px, calc(100vw - 44px))`,
-              height: `min(${selectedFrame.height}px, calc(100dvh - 154px))`,
+              width: `${selectedFrame.width}px`,
+              height: `${selectedFrame.height}px`,
+              maxWidth: '100%',
+              flex: '0 1 auto',
+              minHeight: 0,
             }}
           >
             <iframe
@@ -2051,7 +2054,9 @@ export function DesignBoardCanvas({
               srcDoc={resolveBoardFrameSrcDoc(selectedFrame)}
             />
           </div>
-          <small data-testid="present-status-tip">{statusMessage}</small>
+          <small data-testid="present-status-tip" style={{ flex: 'none' }}>
+            {statusMessage}
+          </small>
         </div>
       </main>
     );
@@ -2794,7 +2799,7 @@ export function DesignBoardCanvas({
                   })()}
                 </div>
               )}
-              <div className="db-float-bar" style={{ position: 'static', padding: '4px 6px' }}>
+              <div className="db-float-bar" style={{ position: 'static', padding: '0.25rem 0.375rem' }}>
                 <button
                   type="button"
                   className="db-dock-btn"
@@ -3085,7 +3090,7 @@ export function DesignBoardCanvas({
                     <input
                       type="text"
                       aria-label="分享用途备注"
-                      className="flex-1 min-w-[180px]"
+                      className="flex-1 min-w-[11.25rem]"
                       placeholder="分享备注（如：飞书产品周会评审）"
                       value={shareLabel}
                       onChange={e => setShareLabel(e.target.value)}
