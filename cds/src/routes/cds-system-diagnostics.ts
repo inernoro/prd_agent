@@ -27,7 +27,6 @@ import {
   summarizeCpuProfile,
 } from '../services/cpu-profile.js';
 import { isScopedHuman } from '../services/human-project-access.js';
-import { acceptance } from '../services/ops-acceptance.js';
 import { opsPeriods, type OpsPeriod } from '../shared/ops-history.js';
 import type { OpsHistory } from '../services/ops-history.js';
 import type { ExperienceArchive } from '../services/experience-archive.js';
@@ -89,13 +88,6 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
   let minute = 0;
   let total = 0;
   const router = Router();
-
-  router.get('/cds-system/diagnostics/ops-benchmark', (req,res) => {
-    res.set('Cache-Control', 'private, no-store');
-    if (denySystemScope(req,res)) return;
-    if (!isHumanSystemOwner(req)) return void res.status(403).json({error:'owner_required'});
-    res.json(acceptance);
-  });
 
   for (const view of ['trend','events','visits'] as const) {
     router.get('/cds-system/diagnostics/ops-' + view, async (req, res) => {

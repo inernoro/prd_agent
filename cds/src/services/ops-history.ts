@@ -143,12 +143,13 @@ export class OpsHistory {
     if (this.opening) return this.opening;
     if (!this.uri) throw new Error('History unavailable');
     // Separate, strictly limited pool so long chart ranges cannot queue in front of user writes.
-    const client = this.client = new MongoClient(this.uri, { maxPoolSize: 2,
+    const client = new MongoClient(this.uri, { maxPoolSize: 2,
       serverSelectionTimeoutMS: 2000, connectTimeoutMS: 2000, waitQueueTimeoutMS: 2500,
       socketTimeoutMS: 5000, writeConcern: { w: 'majority', journal: true, wtimeoutMS: 3000 } });
     this.opening = client.connect().then(async () => {
       const db = client.db(this.database);
       await db.collection('cds_ops_events').createIndex({at: -1});
+      this.client = client;
       return db;
     }).catch(async err => {
       this.opening = undefined;
@@ -278,6 +279,9 @@ export class OpsHistory {
     if (this.boot) clearTimeout(this.boot);
     this.timer = undefined;
     await this.writing;
+    await this.opening?.catch(() => undefined);
     await this.client?.close();
+    this.client = undefined;
+    this.opening = undefined;
   }
 }

@@ -1357,6 +1357,9 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /cds-system/perf-health': '运维健康观测',
     'GET /cds-system/diagnostics/main-thread': '主线程诊断',
     'GET /cds-system/diagnostics/operation-hotspots': '查看操作耗时和服务负载',
+    'GET /cds-system/diagnostics/ops-trend': '查看主机负载和构建队列趋势',
+    'GET /cds-system/diagnostics/ops-events': '查看构建、部署和版本更新事件',
+    'GET /cds-system/diagnostics/ops-visits': '查看浏览器分版本耗时',
     'GET /cds-system/diagnostics/browser-evidence': '浏览器观测记录',
     'POST /client-performance': '页面性能观测',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
@@ -2557,7 +2560,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
     if (/^\/(?:login|connect-device|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
-    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/(?:operation-hotspots|ops-trend|ops-events|ops-visits|ops-benchmark)\/?$/i.test(req.path)) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/(?:operation-hotspots|ops-trend|ops-events|ops-visits)\/?$/i.test(req.path)) {
       res.locals.cdsOperationHotspots = true;
     }
     if (res.locals.cdsOperationHotspots || /^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {

@@ -218,6 +218,7 @@ describe('正式浏览器样本收据', () => {
         read: async () => ({ rows: stored }),
       },
     }));
+    app.use((_req, res) => res.status(404).json({ error: "not_found" }));
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>(resolve => server.once('listening', resolve));
   });
@@ -225,7 +226,7 @@ describe('正式浏览器样本收据', () => {
 
   it('历史和实测证据只对系统所有者开放，拒绝任意时间范围和数据源',async()=>{
     const base='/api/cds-system/diagnostics/ops-';
-    for (const view of ['trend','visits','events','benchmark']) {
+    for (const view of ['trend','visits','events']) {
       for (const role of ['project','member','unknown','sso','both']) {
         expect((await call(server,'GET',base+view+'?period=1h',{role})).status).toBe(403);
       }
@@ -235,7 +236,7 @@ describe('正式浏览器样本收据', () => {
       expect((await call(server,'GET',base+'visits?'+query,owner)).status).toBe(400);
     }
     expect((await call(server,'GET',base+'trend?period=1h',owner)).status).toBe(503);
-    expect((await call(server,'GET',base+'benchmark',owner)).status).toBe(200);
+    expect((await call(server,'GET',base+'benchmark',owner)).status).toBe(404);
   });
 
   it('操作热点仅允许系统所有者读取，拒绝混合身份、重复项目参数，不回传路径和追踪信息', async () => {

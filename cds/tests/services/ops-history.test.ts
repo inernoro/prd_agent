@@ -1,7 +1,8 @@
+import { MongoClient, type Db } from 'mongodb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CdsState } from '../../src/types.js';
 import { OpsHistory, operationEvents, summarizePoints, utilization, visitSummary } from '../../src/services/ops-history.js';
-import { acceptance } from '../../src/services/ops-acceptance.js';
+import { acceptance } from '../fixtures/ops-acceptance.js';
 import { comparison, percentile, speed, visitPair, type OpsEvent, type OpsVisit } from '../../web/src/components/monitoring/ops.js';
 import { markers } from '../../web/src/components/monitoring/OpsPlot.js';
 
@@ -74,6 +75,29 @@ describe('运营时间轴的证据边界',()=>{
     expect(percentile([1,3,4,5],.5)).toBe(3.5);
     expect(speed(100,125)).toBe('变慢 25.0%');
     expect(speed(null,1)).toBe('—');
+  });
+  it('连接或初始化失败释放客户端，并发读共享一次重试，关停等待在途连接', async () => {
+    const close = vi.spyOn(MongoClient.prototype, 'close').mockResolvedValue(undefined);
+    const connect = vi.spyOn(MongoClient.prototype, 'connect')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementation(async function(this: MongoClient) { return this; });
+    const index = vi.fn().mockRejectedValueOnce(new Error('index')).mockResolvedValue('at');
+    const db = vi.spyOn(MongoClient.prototype, 'db').mockReturnValue({
+      collection: () => ({createIndex:index, aggregate: () => ({toArray: async () => []})}),
+    } as unknown as Db);
+    try {
+      const store = new OpsHistory(()=>state, 'mongodb://localhost:27017');
+      expect((await store.trend('1h')).persistence).toBe('unavailable');
+      expect((await store.trend('24h')).persistence).toBe('unavailable');
+      expect(close).toHaveBeenCalledTimes(2);
+      const reads = [store.trend('7d'),store.trend('30d')];
+      const shutdown = store.close();
+      expect((await Promise.all(reads)).map(x=>x.persistence)).toEqual(['stored','stored']);
+      await shutdown;
+      expect(connect).toHaveBeenCalledTimes(3);
+      expect(close).toHaveBeenCalledTimes(3);
+      expect(new Set(close.mock.contexts).size).toBe(3);
+    } finally { db.mockRestore(); connect.mockRestore(); close.mockRestore(); }
   });
   it('没有外部数据库仍可读取真实进程快照，关闭停止采样，档案不可用不返伪零',async()=>{
     vi.useFakeTimers();vi.setSystemTime(now);

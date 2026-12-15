@@ -32,7 +32,6 @@ const data={
   'ops-trend':{from:now-3600000,to:now,points,latest:points.at(-1),persistence:'stored',bucketMs:60000},
   'ops-events':{from:now-3600000,to:now,events,persisted:true},
   'ops-visits':{from:now-3600000,to:now,rows:Array.from({length:8},(_,i)=>({route:'branches',origin:'navigation',phase:'ready',at:deployed+(i-3.5)*20000,ms:i<4?600:300,sha:i<4?before:after}))},
-  'ops-benchmark':{before,after,runs:[]},
 };
 try {
   const context=await browser.newContext({viewport:{width:1440,height:960}});
@@ -55,7 +54,7 @@ try {
   const dialog=page.getByRole('dialog',{name:'运维面板'});
   const click=(role,name)=>dialog.getByRole(role,{name,exact:true}).click();
   await dialog.locator('[data-ops-current]').waitFor();
-  assert(!requests.includes('ops-visits')&&!requests.includes('ops-benchmark'));
+  assert(!requests.includes('ops-visits'));
   release();
   await dialog.locator('.ops-lane button').first().waitFor();
   const snap=async(name,theme='light')=>{

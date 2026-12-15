@@ -1,14 +1,10 @@
 import { useState } from 'react';
-import { ArrowRight, ChartNoAxesCombined, Download, GitCommitHorizontal, Monitor } from 'lucide-react';
+import { ArrowRight, ChartNoAxesCombined, Download, GitCommitHorizontal } from 'lucide-react';
 import { historyBase, useOpsRead } from './useMonitoringData';
 import { clock, duration } from './time';
 import { comparison, download, opsPeriods, pageLabels, percentile, periods, speed, summary, titleOf, visitPair,
   type OpsEvent, type OpsEvents, type OpsTrend, type OpsPeriod, type OpsRoute, type OpsVisit, type OpsVisits } from './ops';
 
-interface Experiment {
-  browser: string; before:string; after:string; sha256:string;
-  runs:Array<{side:string; at:string; protocol:string; elapsed:number[]; sha256:string}>;
-}
 type Source = 'browser' | 'automation';
 function Pair({label,before,after,n=3}:{label:string;before:number[];after:number[];n?:number}) {
   const values=[percentile(before,.5),percentile(after,.5)];
@@ -23,32 +19,6 @@ function Pair({label,before,after,n=3}:{label:string;before:number[];after:numbe
       <b>{duration(ms)}</b><small>{(i?after:before).length} 条</small>
     </div>)}
   </div>;
-}
-
-function FixedExperiment({refresh}:{refresh:number}) {
-  const {value:data,issue}=useOpsRead<Experiment>(historyBase+'benchmark',refresh,0) || {};
-  if (!data) return <p>{issue || '正在读取验收记录…'}</p>;
-  return <section className="ops-card">
-    <div className="ops-row">
-      <h3><Monitor size={17}/>历史专项实测 · 三标签查看中断链路</h3>
-      <button type="button" className="ops-link" onClick={()=>download(data,'cds-benchmark')}><Download size={15}/>导出原始耗时</button>
-    </div>
-    <p>2026-12-15 · 正式站 Chromium {data.browser} · {data.before.slice(0,8)} → {data.after.slice(0,8)} · 限制后台轮询与重复请求</p>
-    <div className="ops-pairs">
-      {['HTTP/1.1','HTTP/2'].map(protocol=>{
-        const samples=data.runs.filter(r=>r.protocol===protocol);
-        const side=(key:string)=>samples.filter(r=>r.side===key).flatMap(r=>r.elapsed);
-        return <div key={protocol}>
-          <Pair label={protocol+' · 中位耗时'} before={side('before')} after={side('after')}/>
-          <details><summary>查看逐次耗时和超时记录</summary>
-            {samples.map(r=><p key={r.at}>{r.side==='before'?'更新前':'更新后'} · {clock(Date.parse(r.at))} · {r.elapsed.length?r.elapsed.join(' / ')+' ms':'打开分支超时，未计入中位数'}</p>)}
-          </details>
-        </div>;
-      })}
-    </div>
-    <p>从点击“部署”到展开同一条历史故障并看到诊断内容。每轮 3 个标签，前后台真实切换。负载会变化，单独列出未完成轮次。此记录固定，不随上方筛选变化。</p>
-    <details><summary>证据归档 SHA-256</summary><code className="break-all">{data.sha256}</code></details>
-  </section>;
 }
 
 function Distribution({rows}:{rows:OpsVisit[]}) {
@@ -161,6 +131,5 @@ export default function OpsEvidence({refresh,projectId,initialPeriod,update}:{
         </details>
       </section>
     </div>
-    <FixedExperiment refresh={refresh}/>
   </div>;
 }

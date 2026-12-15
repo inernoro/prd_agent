@@ -1,3 +1,4 @@
+import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { useAnchoredPosition } from '@/components/ui/anchored-popover';
 /*
  * SiteNoticeInbox — 右上角「信息中心」（合并了两条主线，2026-07-30）：
@@ -507,7 +508,7 @@ export function SiteNoticeInbox({
             {unavailable.length > 0 && <div role="status" className="text-xs text-warn">
               {unavailable.join('、')}提醒读取失败，稍后自动重试
             </div>}
-            {loading && <div className="text-xs text-muted-foreground">正在读取更多提醒…</div>}
+            {loading && <ContentLoading label="正在读取更多提醒" variant="inline" />}
             {activeNotices.length === 0 && informationCount === 0 && !operatorInbox?.alerts.length && !loading && !unavailable.length ? (
               <div className="px-4 py-8 text-center text-sm text-muted-foreground">暂无提醒</div>
             ) : activeNotices.length > 0 ? (
