@@ -357,7 +357,7 @@ export function AppShell({ active = 'projects', topbar, children, wide = false }
   const body = (
     <>
       {topbar}
-      <main className={cn('cds-main cds-page-enter', wide ? 'cds-main--wide' : null)}>
+      <main className={cn('cds-main', wide ? 'cds-main--wide' : null)}>
         {children}
         <RouteMotionCommit />
       </main>

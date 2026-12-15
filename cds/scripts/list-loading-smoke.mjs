@@ -117,7 +117,7 @@ try {
   const projectCrumb = page.getByRole('navigation', { name: '面包屑', exact: true }).getByText('项目', { exact: true });
   await projectCrumb.waitFor();
   await page.waitForSelector('[aria-label="加载项目列表"]');
-  await page.locator('main.cds-page-enter [aria-label="加载项目列表"] .cds-project-actions').first().waitFor();
+  await page.locator('main.cds-main [aria-label="加载项目列表"] .cds-project-actions').first().waitFor();
   const projectBefore = await geometry('[aria-busy="true"] .cds-card-grid article');
   await filledPulse();
   await page.screenshot({ path: out + '/projects-skeleton.png' });

@@ -3395,56 +3395,6 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     display: none !important;
   }
 
-  /*
-   * 页面进场微动效:内容区在路由切换后 200ms 内轻微上浮淡入。
-   * 只作用于 <main>(页面级挂载,切页自动重播),外壳(侧栏/顶栏)持久不动 ——
-   * "chrome 稳定、内容过渡"正是大厂控制台的秩序感来源。
-   */
-  @keyframes cds-page-enter {
-    from {
-      opacity: 0;
-      transform: translateY(0.375rem);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-
-  /*
-   * fill-mode 必须是 backwards，不能是 both/forwards。
-   *
-   * 本类挂在 .cds-main 上（AppShell.tsx），而 .cds-main 同时是页面滚动容器
-   * （overflow-y: auto）。这条动画 animates transform，用 forwards 填充时动画
-   * 结束后元素仍处于填充态，Chrome 据此把 .cds-main 当成 position: fixed 的
-   * **包含块**——于是 main 里所有 fixed 浮层（分支详情抽屉等）不再钉在视口上，
-   * 而是跟着内容滚动并被 overflow 裁掉：滚下去之后抽屉只剩下半截。
-   *
-   * 关键点：to 帧是 transform: none，孤立地看「动画结束后没有 transform」，
-   * 所以从代码上完全看不出问题——只有真在滚动容器里滚一次才暴露。
-   *
-   * backwards 只在 delay 阶段应用 from 帧；本动画无 delay，入场观感与 both
-   * 完全一致，但动画结束后不再保留填充态，包含块随之消失。
-   *
-   * 同源事故：AppShell.tsx 里 topbar 的 backdrop-filter 抢走包含块，导致全屏
-   * backdrop 只盖住顶栏（Bugbot #741），修法是 portal 到 body。
-   */
-  .cds-page-enter {
-    animation: cds-page-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
-  }
-
-  /* Aligned list skeletons swap directly to content without a second page entrance. */
-  .cds-page-enter:has(.cds-card-grid),
-  .cds-page-enter:has(.cds-branch-card-grid) {
-    animation: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .cds-page-enter {
-      animation: none;
-    }
-  }
-
   .cds-main {
     /* 横向留白按视口分档：窄屏 16 / 常规 32 / 超宽 48。满铺不等于顶到边，
        2000px 以上还贴着 32px 边会显得局促。
@@ -3774,8 +3724,6 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     min-width: 0;
   }
 
-  /* The chunk skeleton is already visible; replaying main's entrance moves the same layout again. */
-  .cds-page-enter:has(> .cds-project-inventory-workspace) { animation: none; }
   .cds-project-inventory-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.75rem; }
   .cds-project-inventory-title { display: flex; align-items: center; gap: 0.75rem; }
   .cds-project-inventory-title h1 { margin: 0; font-size: 1.75rem; font-weight: 600; letter-spacing: -0.025em; }
@@ -6442,7 +6390,8 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
   }
 }
 
-/* Route snapshots share the monitor camera; native chrome and live fixed layers stay still. */
+/* A detail snapshot must not block a second navigation. */
+:root.cds-surface-motion::view-transition { pointer-events: none; }
 :root.cds-surface-motion .cds-main { view-transition-name: cds-content; }
 .cds-branch-detail-drawer { view-transition-name: cds-detail; }
 :root.cds-surface-motion::view-transition-new(root),
@@ -6457,12 +6406,12 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 :root.cds-surface-motion::view-transition-new(cds-content),
 :root.cds-surface-motion::view-transition-old(cds-detail),
 :root.cds-surface-motion::view-transition-new(cds-detail) { transform-origin: 0 0; }
-.cds-surface-motion .cds-page-enter, .cds-surface-motion .cds-drawer-anim { animation: none !important; }
+.cds-surface-motion .cds-drawer-anim { animation: none !important; }
 [data-cds-surface-entered] { animation: none !important; }
 
 .cds-theme-motion .cds-main, .cds-theme-motion .cds-branch-detail-drawer { view-transition-name: none; }
 
-.cds-reduced-motion .cds-page-enter, .cds-reduced-motion .cds-drawer-anim { animation: none !important; }
+.cds-reduced-motion .cds-drawer-anim { animation: none !important; }
 
 :root.cds-surface-motion::view-transition-old(root) { opacity: 0; z-index: 0; }
 :root.cds-surface-motion::view-transition-new(root) { z-index: 1; }

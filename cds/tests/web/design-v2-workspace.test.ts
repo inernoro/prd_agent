@@ -706,6 +706,9 @@ describe('V17 交付工作区', () => {
         if (trigger === copyFromGuide) await page.getByLabel('更多稿件操作', { exact: true }).click();
         await trigger.click();
         await dialog.getByText(/请选择下方文字手动复制/).waitFor();
+        // Radix registers the active dismissable layer after rendering the portal.
+        // Wait for the window to be interactive without clicking or moving focus.
+        await dialog.click({ trial: true });
         expect(await prompt.inputValue()).toBe(expected);
         await prompt.focus();
         expect(await prompt.evaluate((node: HTMLTextAreaElement) => node.selectionStart === 0 && node.selectionEnd === node.textLength)).toBe(true);
@@ -900,6 +903,7 @@ describe('V17 交付工作区', () => {
         const dialog = page.getByRole('dialog', { name: new RegExp(screen.name) });
         await dialog.getByRole('img', { name: /对照图 · 稿件/ }).waitFor();
         expect(await dialog.getByRole('button', { name: '叠加' }).isDisabled()).toBe(true);
+        await dialog.click({ trial: true });
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'hidden' });
       }
@@ -1082,7 +1086,7 @@ describe('V17 交付工作区', () => {
       await expect.poll(() => stage.locator('header').first().evaluate(node => getComputedStyle(node).opacity)).toBe('1');
       await page.keyboard.press('Escape');
       await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
-      expect(await page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+      await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
     }, { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   }, 25_000);
 
@@ -1475,8 +1479,8 @@ describe('已发布的演示、评论和交付布局', () => {
       await gallery.waitFor();
       await side.locator(`button[data-screen="${next.id}"]`).click();
       await expect.poll(() => gallery.isVisible()).toBe(false);
-      expect(await selected.inputValue()).toBe(next.id);
-      expect(new URL(page.url()).searchParams.get('screen')).toBe(next.id);
+      await expect.poll(() => selected.inputValue()).toBe(next.id);
+      await expect.poll(() => new URL(page.url()).searchParams.get('screen')).toBe(next.id);
     });
   }, 15_000);
 

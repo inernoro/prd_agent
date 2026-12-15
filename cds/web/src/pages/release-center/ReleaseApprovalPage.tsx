@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { MotionLink as Link } from '@/components/layout/RouteMotion';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, Check, ClipboardList, Copy, RotateCw } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace, useCanManageConsole } from '@/components/layout/AppShell';
 import { APPROVAL_DIALOG_BODY_CLASS, APPROVAL_DIALOG_FOOTER_CLASS, APPROVAL_DIALOG_HEADER_CLASS, APPROVAL_DIALOG_WIDTH, APPROVAL_FILTERS_CLASS, APPROVAL_INBOX_CLASS, APPROVAL_ROW_CLASS, APPROVAL_ROWS_CLASS, ReleaseApprovalDetailSkeleton, ReleaseApprovalSkeleton } from '@/components/skeletons/ReleaseApprovalSkeleton';
@@ -99,7 +100,7 @@ function ApprovalInbox({ scope, refresh, onRefresh, opening }: {
         </div>
         {visible.length ? <ul aria-label="审批申请" className="divide-y divide-[hsl(var(--hairline))]">
           {visible.map(record => <li key={record.id}>
-            <Link to={releaseApprovalPath(record.id, scope)} data-approval-row={record.id} className={`${APPROVAL_ROW_CLASS} group hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring`}>
+            <Link data-surface-card to={releaseApprovalPath(record.id, scope)} data-approval-row={record.id} className={`${APPROVAL_ROW_CLASS} group hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring`}>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{releaseApprovalTitle(record)}</span>

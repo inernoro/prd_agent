@@ -4316,33 +4316,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               <Button variant="outline" size="sm" onClick={() => setDatabaseDirectoryOpen(true)} title="数据库操作面板、连接通行证和备份">
                 <Database />数据库
               </Button>
-              <Button asChild variant="ghost" size="sm" title="同步当前项目数据">
-                <Link to={`/dts?project=${encodeURIComponent(projectId)}`}><Database />数据同步</Link>
-              </Button>
-              <Button asChild variant="ghost" size="sm" title="审查当前项目代码">
-                <Link to={`/code-reviews?project=${encodeURIComponent(projectId)}`}>
-                  <SearchCode />代码审查
-                </Link>
-              </Button>
-              <Button asChild variant="ghost" size="sm" title="项目列表">
-                <Link to="/project-list">
-                  <ArrowLeft />
-                  项目
-                </Link>
-              </Button>
-              {canManageConsole ? <>
-              <Button asChild variant="ghost" size="sm" title="项目设置">
-                <Link to={`/settings/${encodeURIComponent(projectId)}`}>
-                  <Settings />
-                  <span className="md:hidden">项目设置</span>
-                </Link>
-              </Button>
-              <Button asChild variant="ghost" size="sm" title="服务拓扑">
-                <Link to={`/branch-topology?project=${encodeURIComponent(projectId)}`}>
-                  <Network />
-                  <span className="md:hidden">服务拓扑</span>
-                </Link>
-              </Button>
+              {canManageConsole && (failedDeployTargets.length > 0 || redeployFailedRunning) ? (
               <Button
                 variant={failedDeployTargets.length > 0 ? 'outline' : 'ghost'}
                 size="sm"
@@ -4353,10 +4327,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 {redeployFailedRunning ? <Loader2 className="animate-spin" /> : <RotateCw />}
                 一键重部署{failedDeployTargets.length > 0 ? ` ${failedDeployTargets.length}` : ''}
               </Button>
-              <BranchLifecycleControls projectId={projectId} showArchived={showArchived} archivedCount={archivedCount}
-                onToggleArchive={() => { setShowArchived(value => !value); setSelectedBranchIds([]); setActiveTagFilter(null); }}
-                damagedCount={damagedContainerCount} damagedBusy={cleanupDamagedRunning} onDamaged={() => void cleanupDamagedContainers()}
-                onRefresh={async () => { setSelectedBranchIds([]); await refresh(false, false, true); }} onToast={setToast} />
+              ) : null}
+              {canManageConsole ? (
               <Button
                 variant="ghost"
                 size="sm"
@@ -4372,7 +4344,19 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-destructive" aria-hidden />
                 ) : null}
               </Button>
-              </> : null}
+              ) : null}
+              <BranchLifecycleControls projectId={projectId} showArchived={showArchived} archivedCount={archivedCount}
+                onToggleArchive={() => { setShowArchived(value => !value); setSelectedBranchIds([]); setActiveTagFilter(null); }}
+                damagedCount={damagedContainerCount} damagedBusy={cleanupDamagedRunning} onDamaged={() => void cleanupDamagedContainers()}
+                onRefresh={async () => { setSelectedBranchIds([]); await refresh(false, false, true); }} onToast={setToast} canManage={canManageConsole}>
+                <DropdownItem asChild href={`/dts?project=${encodeURIComponent(projectId)}`}><Database />数据同步</DropdownItem>
+                <DropdownItem asChild href={`/code-reviews?project=${encodeURIComponent(projectId)}`}><SearchCode />代码审查</DropdownItem>
+                {canManageConsole ? <>
+                  <DropdownItem asChild href={`/branch-topology?project=${encodeURIComponent(projectId)}`}><Network />服务拓扑</DropdownItem>
+                  <DropdownItem asChild href={`/settings/${encodeURIComponent(projectId)}`}><Settings />项目设置</DropdownItem>
+                </> : null}
+                <DropdownItem asChild href="/project-list"><ArrowLeft />项目列表</DropdownItem>
+              </BranchLifecycleControls>
               {streamState === 'offline' || streamState === 'recovering' ? (
                 <Button
                   variant="ghost"
