@@ -21,8 +21,8 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { apiRequest } from '@/lib/api';
-import { useCdsEvents } from '@/hooks/useCdsEvents';
+import { apiRequest, ApiError } from '@/lib/api';
+import { useApprovalWakeup } from '@/hooks/useApprovalWakeup';
 import { createApprovalPollingGate } from '@/hooks/approvalPolling';
 import { readDismissedReceipts, writeDismissedReceipt, receiptBelongsOnPage, receiptProjectId, RECEIPT_DISMISS_EVENT } from '@/lib/onboarding-receipts';
 
@@ -84,7 +84,6 @@ export function AccessRequestInbox({
   placement?: 'inline' | 'floating';
   queue?: 'inbox' | 'all';
 } = {}): JSX.Element | null {
-  const events = useCdsEvents();
   const location = useLocation();
   const [pending, setPending] = useState<AccessRequest[]>([]);
   const [receipts, setReceipts] = useState<AccessRequest[]>([]);
@@ -113,9 +112,11 @@ export function AccessRequestInbox({
     window.dispatchEvent(new CustomEvent(RECEIPT_DISMISS_EVENT, { detail: id }));
   };
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (fresh = false) => {
     try {
-      const result = await refreshGate.run(() => apiRequest<AccessRequestsResponse>(queue === 'all' ? '/api/access-requests?queue=all' : '/api/access-requests'));
+      const read = (signal: AbortSignal) => apiRequest<AccessRequestsResponse>(
+        queue === 'all' ? '/api/access-requests?queue=all' : '/api/access-requests', { signal });
+      const result = await (fresh ? refreshGate.runFresh(read) : refreshGate.run(read));
       if (!mounted.current) return;
       setRefreshError('');
       if (result.kind === 'forbidden') { setPending([]); setReceipts([]); return; }
@@ -126,28 +127,20 @@ export function AccessRequestInbox({
         && Date.now() - Date.parse(r.decidedAt || r.createdAt) < 24 * 60 * 60 * 1000)
         .sort((a, b) => (b.decidedAt || b.createdAt).localeCompare(a.decidedAt || a.createdAt)));
     } catch (error) {
-      if (mounted.current) setRefreshError(error instanceof Error ? error.message : '请求失败，请稍后重试');
+      if (!mounted.current) return;
+      if (error instanceof ApiError && error.status === 401) { setPending([]); setReceipts([]); }
+      setRefreshError(error instanceof Error ? error.message : '请求失败，请稍后重试');
     }
   }, [refreshGate, queue]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
-
-  // 事件驱动:agent 发起新申请 / 批准 / 拒绝后立即 refresh
-  useEffect(() => {
-    if (events.lastAccessRequestEvent) void refresh();
-  }, [events.lastAccessRequestEvent, refresh]);
-
-  // SSE 重连补一次快照，避免离线期间已经创建成功却仍显示等待。
-  useEffect(() => {
-    if (events.connection === 'connected') void refresh();
-  }, [events.connection, refresh]);
+  useApprovalWakeup('access', refresh);
 
   const approve = useCallback(async (reqId: string) => {
     if (busy) return;
     setBusy(reqId);
     try {
       await apiRequest(`/api/access-requests/${encodeURIComponent(reqId)}/approve`, { method: 'POST' });
-      await refresh();
+      await refresh(true);
     } finally {
       setBusy(null);
     }
