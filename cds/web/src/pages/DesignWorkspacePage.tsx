@@ -1,5 +1,6 @@
 import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Plus, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
@@ -168,9 +169,11 @@ export function DesignWorkspacePage() {
   const kindFilter: LibraryKindFilter = kindParam === 'design' || kindParam === 'board' ? kindParam : 'all';
   const boardPresent = Boolean(activeBoard) && params.get('mode') === 'present';
   const boardEmbed = Boolean(activeBoard) && params.get('embed') === '1';
+  const rawBoardPanel = params.get('panel') ?? '';
   const boardPanel: BoardPanelKind =
-    params.get('panel') === 'export' || params.get('panel') === 'share' || params.get('panel') === 'spec'
-      ? (params.get('panel') as BoardPanelKind)
+    rawBoardPanel === 'export' || rawBoardPanel === 'share' || rawBoardPanel === 'spec'
+      || rawBoardPanel === 'note' || rawBoardPanel === 'frame-edit' || rawBoardPanel === 'review'
+      ? rawBoardPanel
       : '';
   const persistBoardUpdate = useCallback((updated: DesignBoardEntry) => {
     setBoardEdits(prev => ({ ...prev, [updated.id]: updated }));
@@ -620,6 +623,14 @@ export function DesignWorkspacePage() {
             已被设计稿 {activeBoard.referencedByDesignId} 引用
           </button>
         )}
+        {!isMobileViewport && activeBoard.promotedDesignKey && (
+          <span
+            data-testid="board-promoted-brief-chip"
+            className="db-topbar-ref"
+          >
+            已转需求 {activeBoard.promotedDesignKey}
+          </span>
+        )}
       </>}
       {draftVisible && entry && version && <><span aria-hidden="true">/</span><span className="dw-crumb-draft" aria-current="page">
         <strong title={version.title}>{version.title}</strong><span className="dw-status" data-state={draftState}>{statusText}</span>
@@ -791,13 +802,19 @@ export function DesignWorkspacePage() {
     return <FrameworkFullscreenCanvas workspace={workspace} command={command} feedback={canvasFeedback} />;
   }
   if (boardEmbed && activeBoard && workspace) {
-    return (
-      <div className="db-embed-shell">
+    const embedNode = (
+      <main
+        className="cds-main db-embed-shell"
+        data-board-screen="embed"
+        data-testid="board-embed-shell"
+        aria-label="画板免登录只读嵌入视图"
+      >
         <DesignBoardCanvas
           projectId={workspace.projectId}
           boards={boards}
           activeBoard={activeBoard}
           initialFrameCode={params.get('frame') ?? undefined}
+          initialMinimapOpen={params.get('minimap') === '1'}
           presentMode={boardPresent}
           embedMode
           canWrite={false}
@@ -810,8 +827,11 @@ export function DesignWorkspacePage() {
           onOpenDesign={designId => selectEntry(designId)}
           onUpdateBoard={() => {}}
         />
-      </div>
+      </main>
     );
+    return typeof document !== 'undefined' && document.body
+      ? createPortal(embedNode, document.body)
+      : embedNode;
   }
   if (activeBoard && boardPresent) {
     return (
@@ -983,13 +1003,15 @@ export function DesignWorkspacePage() {
         boards={boards}
         activeBoard={activeBoard}
         initialFrameCode={params.get('frame') ?? undefined}
+        initialNoteId={params.get('note') ?? undefined}
+        initialMinimapOpen={params.get('minimap') === '1'}
         presentMode={boardPresent}
         canWrite={!demo && Boolean(permissions?.write)}
         actorId={permissions?.actorId ?? 'member'}
         actorLabel={activeBoard.author.id === permissions?.actorId ? activeBoard.author.label : '团队成员'}
         panel={boardPanel}
-        onSelectBoard={nextId => onChange({ board: nextId, frame: '', mode: '', panel: '' })}
-        onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
+        onSelectBoard={nextId => onChange({ board: nextId, frame: '', note: '', minimap: '', mode: '', panel: '' })}
+        onOpenPanel={nextPanel => onChange({ panel: nextPanel, ...(nextPanel ? {} : { note: '' }) }, true)}
         onTogglePresent={(nextPresent, frameCode) =>
           onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
         }
