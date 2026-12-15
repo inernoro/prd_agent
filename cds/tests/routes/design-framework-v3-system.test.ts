@@ -844,7 +844,8 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(mobileCanvasHtml).toContain('--fw-brand:#1B3A5C');
     expect(mobileCanvasHtml).toContain('fw2-phone-trio');
     expect(mobileCanvasHtml).toContain('data-authentic="true"');
-    expect(mobileCanvasHtml).toContain('fw2-comp-spec-drawer');
+    expect(mobileCanvasHtml).toContain('fw2-comp-spec-open');
+    expect(mobileCanvasHtml).not.toContain('<details');
 
     const catalogSource = await readFile(
       path.resolve('web/src/pages/design-workspace/CommercialUiCatalog.tsx'),
