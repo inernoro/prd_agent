@@ -3758,6 +3758,17 @@ case "$CMD" in
     init_cmd
     ;;
   start|daemon|--background|-d)
+    # The systemd owner is already waiting for the outgoing master. The
+    # detached permit process observes its successor. Starting another unit
+    # here would kill both the owner and the parked listening socket.
+    if [ "$CMD" = daemon ] && [ -n "${CDS_RESTART_FROM_MASTER_PID:-}" ] && [ -n "${CDS_SYSTEMD_MASTER_PARENT_PID:-}" ]; then
+      owner="$CDS_SYSTEMD_MASTER_PARENT_PID"
+      retiring="$CDS_RESTART_FROM_MASTER_PID"
+      load_env
+      # Same precedence as the masterPort getter in src/config.ts.
+      mp="${CDS_PORT:-${CDS_LISTEN_PORT:-9900}}"
+      exec node "$SCRIPT_DIR/scripts/wait-supervised-master.mjs" "$SCRIPT_DIR" "$SUPERVISOR_PID_FILE" "$STATE_DIR/systemd-master.child.pid" "$retiring" "$mp" "" "$owner"
+    fi
     load_env
     if should_manage_with_systemd; then
       cds_start_systemd
@@ -3875,6 +3886,32 @@ case "$CMD" in
     # systemd ExecStart 调用本子命令:
     #   ExecStart=/opt/prd_agent/cds/exec_cds.sh master-run
     # 之后改 pnpm 标志、node flag 都改这里,不动 unit。
+    # Keep the systemd MainPID across *permitted* self-updates. One child
+    # at a time, no independent restart loop. Other exits (including a crash
+    # or failed install) still go through the unit's restart policy.
+    if [ -d /proc/self ] && { [ "${SYSTEMD_EXEC_PID:-}" = "$$" ] || { [ "$PPID" = 1 ] && [ -n "${INVOCATION_ID:-}" ]; }; }; then
+      child=""
+      stop_master() {
+        trap '' TERM INT
+        if [ -n "$child" ]; then
+          kill -TERM "$child" 2>/dev/null || true
+          wait "$child" || true
+        fi
+        exit 0
+      }
+      trap stop_master TERM INT
+      CDS_SYSTEMD_MASTER_PARENT_PID="$$" bash "$SCRIPT_DIR/exec_cds.sh" master-run &
+      child=$!
+      rc=0
+      wait "$child" || rc=$?
+      child=""
+      if [ "$rc" -eq 85 ]; then
+        # Reload the new script and its .cds.env, keeping the same parent
+        # that authenticated the parked listener. Never overlap two writers.
+        exec bash "$SCRIPT_DIR/exec_cds.sh" master-run
+      fi
+      exit "$rc"
+    fi
     load_env
     cd "$SCRIPT_DIR" || { err "无法 cd 到 $SCRIPT_DIR"; exit 1; }
     info "[master-run] pnpm install --frozen-lockfile --prefer-offline"
@@ -3897,6 +3934,13 @@ case "$CMD" in
     # 真的变化才重启 forwarder；发布包没有源码时才 fallback 到 dist JS。
     sync_forwarder_if_needed
 
+    if [ "${CDS_SYSTEMD_MASTER_PARENT_PID:-}" = "$PPID" ]; then
+      # A hint only. The probe still checks the parent, executable, start
+      # time and port ownership, including after the HTTP round trip.
+      record="$(mktemp "$STATE_DIR/.unit-child.XXXXXX")"
+      printf '%s\n' "$$" > "$record"
+      mv -f "$record" "$STATE_DIR/systemd-master.child.pid"
+    fi
     info "[master-run] exec node dist/index.js"
     exec node dist/index.js
     ;;
