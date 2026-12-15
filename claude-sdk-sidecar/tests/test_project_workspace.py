@@ -168,7 +168,8 @@ print(meta["workspaceAction"], folder)
         b = self.draft_pool()
         for executor, model in (("codex", "gpt-6.3-astra"), ("claude", "claude-sonnet-4-6")):
             for status, reason in ((402, "payment_required"), (402, "output_budget_exceeded"),
-                                   (401, "unauthorized"), (429, "rate_limited"), (503, "unavailable"),
+                                   (401, "unauthorized"), (403, "unauthorized"), (403, "key_limit_exceeded"),
+                                   (429, "rate_limited"), (503, "unavailable"),
                                    (409 if executor == "codex" else 429, "GATEWAY_RUNTIME_GRANT_EXHAUSTED")):
                 code = reason if reason.startswith("GATEWAY_") else "project_upstream_" + reason
                 with self.subTest(executor=executor, reason=reason), local_gateway(status, code) as (url, calls):

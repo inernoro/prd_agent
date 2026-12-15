@@ -60,6 +60,7 @@ it('核对未完成时不允许批准，容器未变不能宣称已恢复', asyn
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -129,5 +130,26 @@ it('失败时原审批失效，只读查看保留的文件，重连但新轮未�
   expect(find('批准并提交')).toBeUndefined();
   expect(find('回收容器')).toBeUndefined();
   expect(inspect.mock.calls).toEqual([['mine'], ['mine'], ['mine']]);
+  expect(recycle).not.toHaveBeenCalled();
+});
+
+it('失败后只读核对覆盖三分钟，到期停下仍可手动刷新，离开时停止核对', async () => {
+  vi.useFakeTimers();
+  inspect.mockResolvedValue(ok({ item: { ...draft, canRecycle: true, executionStatus: 'running' } }));
+  await render(false, failed);
+  await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+  expect(host.textContent).toContain('正在核对原工作区');
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(host.textContent).toContain('仍未确认');
+  expect(find('回收容器')).toBeUndefined();
+  expect(find('批准并提交')).toBeUndefined();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(inspect).toHaveBeenCalledTimes(21);
+  await click('刷新草稿');
+  expect(host.textContent).toContain('正在核对原工作区');
+  await render(false, { ...failed, isArchived: true });
+  expect(vi.getTimerCount()).toBe(0);
+  expect(inspect).toHaveBeenCalledTimes(22);
+  expect(inspect.mock.calls.every(args => args.length === 1)).toBe(true);
   expect(recycle).not.toHaveBeenCalled();
 });

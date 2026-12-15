@@ -160,6 +160,8 @@ public sealed class InfraProjectRecovery
     public string Previous { get; set; } = string.Empty;
     public string Worker { get; set; } = string.Empty;
     public string Revision { get; set; } = string.Empty;
+    // 仅用于在 CDS 重连后核对回收前的快照，不能替代当前会话的审批。
+    public string? RevisionSessionId { get; set; }
     public string? Current { get; set; }
 }
 

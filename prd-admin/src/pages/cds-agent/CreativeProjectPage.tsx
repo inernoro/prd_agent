@@ -111,6 +111,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
   const showingWork = isDesktop || !talk;
   const locked = chat.busy || posting || chat.loading || !!draft?.recovering || pending;
   const failed = session.status === 'failed' || draft?.executionStatus === 'failed';
+  const checkingDraft = session.status === 'failed' && draft?.executionStatus === 'running' && !pending && !chat.busy;
   const blocked = retryBlocked || chat.needsRefresh || session.toolPolicy !== 'code-writable-confirm' || session.manualTakeoverEnabled;
   const lastMessage = messages[messages.length - 1];
   const earlier = history ? 0 : Math.max(0, messages.map(m => m.role).lastIndexOf('user'));
@@ -169,7 +170,8 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
     {!!showProgress && <div role="status" className="flex items-center gap-2 text-xs text-token-secondary"><MapSpinner size={14} />{showProgress}</div>}
     {chat.error && <div role="alert" className="text-sm">{chat.error}
       {failed && !showingChat && !blocked && executor && <Button size="sm" disabled={locked} onClick={focusChat}>去对话</Button>}
-      <Button size="sm" disabled={locked} onClick={reload}>刷新对话</Button></div>}
+      {!checkingDraft && <Button size="sm" disabled={locked} onClick={reload}>刷新对话</Button>}</div>}
+    {checkingDraft && actions}
   </>;
   // CDS 的预览浮条停在底部导航上方。只在注入浮条时给操作区留出触控空间。
   return <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden [body:has(#cds-v13-widget)_&]:pb-12 max-lg:[&_.map-btn]:min-h-11 max-lg:[&_.surface-segment]:min-h-11 px-2 pb-2 pt-1 text-token-primary lg:flex-row lg:gap-6 lg:px-5 lg:pb-5 lg:pt-3" data-project-desk="">
@@ -196,7 +198,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
         {!lastMessage && !chat.loading && !chat.error &&
           <EmptyState title="从哪一处开始改？" description="直接说出想做的改动，也可以从「我的作品」选一份网页或视频做参考。" />}
       </div>
-      {feedback}
+      {showingChat && feedback}
       {verified && draft?.executor && draft.model && <p className="truncate text-xs text-token-secondary" title={draft.sdkVersion ? names[draft.executor] + ' SDK ' + draft.sdkVersion : undefined}>
         {draft.executionStatus === 'completed' ? '上次完成' : draft.executionStatus === 'failed' ? '上次未完成' : '处理中'} · {names[draft.executor]} · {draft.model}
       </p>}
@@ -228,7 +230,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
           <Button size="sm" variant="ghost" onClick={() => setWide(!wide)}>{wide ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}{wide ? '显示对话' : '放大'}</Button>
         </div>}
       </div>
-      {!isDesktop && feedback}
+      {!showingChat && feedback}
       {tab === 'library' && <WorkLibrary id={workId} entry={entry} select={id => { if (id !== reference?.id) setReference(undefined); changePanel('source', id); }} />}
       {tab === 'source' && (workId ? <SourceCanvas key={workId} source={source} phone={phone} entry={entry} onUse={setEditing} />
         : <EmptyState title="作品链接不完整" action={<Button onClick={() => changePanel('library')}>重新选择</Button>} />)}
@@ -248,7 +250,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
           {page && <span className="flex min-w-0 flex-1 items-center gap-1" title={file.path}>
             <Check size={14} />{failed && !pending && !chat.busy ? '已保留' : !verified ? '上一版' : draft?.commit ? '已审阅' : '未提交'}<span className="hidden truncate md:inline"> · {file.path.split('/').pop()}</span>
           </span>}
-          {actions}
+          {!checkingDraft && actions}
           {page && <Button size="sm" disabled={posting || !verified} onClick={() => setScript(true)}><Clapperboard size={15} />做成视频</Button>}
         </div>
       </div>

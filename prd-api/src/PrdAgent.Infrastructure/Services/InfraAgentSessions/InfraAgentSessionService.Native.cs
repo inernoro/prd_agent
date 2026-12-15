@@ -59,6 +59,74 @@ public partial class InfraAgentSessionService
         return executor;
     }
 
+    internal static bool NativeSessionMissing(InfraAgentSession session, int status, string body)
+    {
+        if (status is 401 or 403)
+            throw DraftConflict("无法读取原项目会话，消息未发送。请管理员核对项目配对和读取权限。");
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                if (status == 404 && !root.TryGetProperty("item", out _)
+                    && root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object
+                    && GetString(error, "code") == "session_not_found") return true;
+                if (status == 200 && !root.TryGetProperty("error", out _)
+                    && root.TryGetProperty("item", out var item) && item.ValueKind == JsonValueKind.Object
+                    && GetString(item, "id") == session.CdsSessionId && GetString(item, "projectId") == session.CdsProjectId
+                    && GetString(item, "clientUser") == session.UserId && GetString(item, "clientApp") == session.ClientApp
+                    && GetString(item, "gitRepository") == session.GitRepository && GetString(item, "gitRef") == session.GitRef
+                    && GetString(item, "status") is "running" or "idle") return false;
+            }
+        }
+        catch (JsonException) { /* 代理错误页和截断的响应均不能证明会话已消失。 */ }
+        throw DraftConflict("暂时无法确认原项目会话，消息未发送。请刷新原对话后重试。");
+    }
+
+    private async Task CheckNativeSessionBeforeSendAsync(InfraAgentSession session, CancellationToken ct)
+    {
+        var remote = RequireDispatchableCdsSessionId(session.Status, session.CdsSessionId);
+        if (session.ActiveMessageId != null || session.IsArchived || session.CleanupRequestedAt != null)
+            throw DraftConflict("原对话正在处理其他操作或已归档。请核对会话状态后再发送。");
+        var connection = await GetActiveConnectionAsync(session, ct);
+        var read = BuildCdsSessionReadRequest(session.CdsProjectId, remote);
+        try
+        {
+            using var response = await SendCdsJsonAsync(read.Method, connection, await GetLongTokenAsync(connection, ct),
+                read.Path, null, ct, allowErrorResponse: true, retryTransport: false);
+            if (!NativeSessionMissing(session, (int)response.StatusCode, await response.Content.ReadAsStringAsync(ct))) return;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException)
+        {
+            throw DraftConflict("无法连接原项目会话，消息未发送。请稍后在原对话重试。");
+        }
+
+        // 仅解除读取时的旧绑定。后续沿用 StartAsync 的创建租约、原工作卷和已完成对话恢复。
+        var now = DateTime.UtcNow;
+        var update = Builders<InfraAgentSession>.Update.Set(x => x.CdsSessionId, null).Set(x => x.Status, InfraAgentSessionStatuses.Idle);
+        var expected = Builders<InfraAgentSession>.Filter.Where(x => x.Id == session.Id && x.UserId == session.UserId
+            && x.ConnectionId == session.ConnectionId && x.CdsProjectId == session.CdsProjectId && x.CdsSessionId == remote
+            && x.GitRepository == session.GitRepository && x.GitRef == session.GitRef && x.Status == session.Status
+            && x.LastTurnStartedAt == session.LastTurnStartedAt && x.ActiveMessageId == null && x.StartAttemptId == null
+            && !x.IsArchived && !x.ManualTakeoverEnabled && x.CleanupRequestedAt == null && x.PendingCdsSessionIds.Count == 0
+            && (x.ProjectReviewUntil == null || x.ProjectReviewUntil < now));
+        if (session.ProjectRecovery is { } recovery)
+        {
+            if (recovery.Current == null) throw RecycleUnconfirmed();
+            expected &= Builders<InfraAgentSession>.Filter.Where(x => x.ProjectRecovery != null
+                && x.ProjectRecovery.Current == recovery.Current && x.ProjectRecovery.Revision == recovery.Revision
+                && x.ProjectRecovery.RevisionSessionId == recovery.RevisionSessionId);
+            if (recovery.RevisionSessionId == null)
+                update = update.Set(x => x.ProjectRecovery!.RevisionSessionId, remote);
+        }
+        else expected &= Builders<InfraAgentSession>.Filter.Eq(x => x.ProjectRecovery, null);
+        var reset = await _db.InfraAgentSessions.UpdateOneAsync(expected, update, cancellationToken: ct);
+        if (reset.ModifiedCount != 1) throw DraftConflict("原项目会话已经变化，消息未发送。请刷新后确认草稿。");
+        session.CdsSessionId = null;
+        session.Status = InfraAgentSessionStatuses.Idle;
+    }
+
     private async Task<bool> DispatchNativeProject(InfraAgentSession session, InfraAgentMessage turn, CancellationToken ct)
     {
         try

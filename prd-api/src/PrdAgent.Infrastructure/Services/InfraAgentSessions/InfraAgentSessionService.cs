@@ -830,6 +830,14 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             messageRuntimeProfile,
             ResolveSidecarRuntimeAdapter());
 
+        // 仅核对用户这次主动发出的原生项目消息。尚未入队或占用专属执行票据，不回放历史待发输入。
+        if (executor != null)
+        {
+            if (string.IsNullOrEmpty(TaskExecutionContext.Current?.PermitId) || _nativeGrants == null || IsMapDirectRuntimeFallbackEnabled())
+                throw DraftConflict("尚未获得本轮项目授权，消息未发出。请刷新项目对话后重试。");
+            if (!string.IsNullOrWhiteSpace(session.CdsSessionId))
+                await CheckNativeSessionBeforeSendAsync(session, ct);
+        }
         if (string.IsNullOrWhiteSpace(session.CdsSessionId)
             && session.Status is InfraAgentSessionStatuses.Idle or InfraAgentSessionStatuses.Creating)
         {
@@ -868,8 +876,6 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             // 原生客户端只能由已有的后台任务取得单轮授权，HTTP 请求结束不影响执行租约。
             if (executor != null)
             {
-                if (string.IsNullOrEmpty(outboundMessage.TaskPermitId) || _nativeGrants == null || IsMapDirectRuntimeFallbackEnabled())
-                    throw DraftConflict("尚未获得本轮项目授权，消息未发出。请刷新项目对话后重试。");
                 await _runtimeJobs.EnqueueAsync(new InfraAgentRuntimeJob(userId, session.Id, outboundMessage.Id,
                     outboundMessage.Content, DateTime.UtcNow) { TaskPermitId = outboundMessage.TaskPermitId }, CancellationToken.None);
                 return ToView(session);
@@ -3212,7 +3218,8 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         object? body,
         CancellationToken ct,
         bool allowErrorResponse = false,
-        string? createAttemptId = null)
+        string? createAttemptId = null,
+        bool retryTransport = true)
     {
         var baseUrl = connection.PartnerBaseUrl.TrimEnd('/');
         // 只对读取和有幂等键的请求重试一次入口返回的非协议 400。业务拒绝、限流和普通写操作不重放。
@@ -3235,7 +3242,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                 var text = await response.Content.ReadAsStringAsync(ct);
                 var status = (int)response.StatusCode;
                 var media = response.Content.Headers.ContentType?.MediaType;
-                var retry = attempt == 0 && CanRepeatCdsTransport(method, keyed, status, media, text);
+                var retry = retryTransport && attempt == 0 && CanRepeatCdsTransport(method, keyed, status, media, text);
                 if (status == 400)
                     _logger.LogWarning("CDS request rejected connection={Id} method={Method} http={Status} media={Media} chars={Chars} sha256={Digest} retry={Retry}",
                         connection.Id, method.Method, status, media, text.Length,
@@ -3316,7 +3323,9 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             await PrepareProjectTurn(session, binding, executor, content, clientMessageId, recoveryCts.Token);
         else if (executor != null)
             throw ProjectAccessDenied();
-        for (var attempt = 0; attempt < 3; attempt++)
+        // 原生单次票据：一旦不能确认 POST 结果，仅跟随原轮事件，不再发第二次。
+        var attempts = executor == null ? 3 : 1;
+        for (var attempt = 0; attempt < attempts; attempt++)
         {
             try
             {
@@ -3326,21 +3335,22 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                     token,
                     $"/api/projects/{Uri.EscapeDataString(projectId)}/agent-sessions/{Uri.EscapeDataString(cdsSessionId)}/messages",
                     new CdsAgentTurn(cdsSessionId, content, clientMessageId),
-                    recoveryCts.Token);
+                    recoveryCts.Token, retryTransport: executor == null);
             }
             catch (InfraAgentSessionException ex) when (IsCdsSessionNotFound(ex))
             {
                 throw;
             }
             catch (InfraAgentSessionException ex) when (
-                ex.Message.Contains("HTTP 5", StringComparison.OrdinalIgnoreCase))
+                executor == null ? ex.Message.Contains("HTTP 5", StringComparison.OrdinalIgnoreCase)
+                    : ex.UpstreamStatus is 408 or >= 500)
             {
-                if (attempt == 2) throw new CdsMessageDispatchUncertainException();
+                if (attempt + 1 == attempts) throw new CdsMessageDispatchUncertainException();
             }
             catch (Exception ex) when (
                 ex is HttpRequestException or IOException or OperationCanceledException)
             {
-                if (attempt == 2) throw new CdsMessageDispatchUncertainException();
+                if (attempt + 1 == attempts) throw new CdsMessageDispatchUncertainException();
             }
 
             await Task.Delay(TimeSpan.FromMilliseconds(100 * (attempt + 1)), CancellationToken.None);

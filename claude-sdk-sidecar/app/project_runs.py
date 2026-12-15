@@ -25,7 +25,9 @@ def provider_failure(status: int, detail: str = "") -> SidecarEvent:
     if status in (409, 429) and "[gateway_runtime_grant_exhausted]" in detail.lower():
         return SidecarEvent(type="error", error_code="gateway_runtime_grant_exhausted",
                             message="本轮授权次数已用完，请核对草稿后在原对话发送新要求。")
-    if status == 402 and "[project_upstream_output_budget_exceeded]" in detail:
+    if status == 403 and "[project_upstream_key_limit_exceeded]" in detail:
+        code, message = "key_limit_exceeded", "上游密钥已达到额度上限，请管理员检查该线路的额度后重试。"
+    elif status == 402 and "[project_upstream_output_budget_exceeded]" in detail:
         code, message = "output_budget_exceeded", "单次输出的预估费用超出上游可用额度，请管理员检查输出上限和余额。"
     elif status == 402:
         code, message = "payment_required", "上游拒绝了本次计费请求，请管理员核对余额和可用额度后重试。"

@@ -23,6 +23,7 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   const submitting = useRef(false);
   const [posting, setPosting] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [paused, setPaused] = useState(false);
   const failed = session.status === 'failed';
   const inspectFailed = canInspectFailedDraft(session);
   const ready = !busy && !!session.cdsSessionId && !session.activeTurnStartedAt && (session.status === 'idle' || inspectFailed);
@@ -41,12 +42,22 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       return;
     }
     let ignore = false;
-    void reviewProjectDraft(session.id).then(result => {
+    // 未送达的单次授权可能在工作区保留 180 秒。只串行读取草稿，不启动会话或重发消息。
+    let timer: number | undefined;
+    let checks = 0;
+    const read = () => reviewProjectDraft(session.id).then(result => {
       if (ignore) return;
       if (result.success) {
         const item = result.data?.item ?? null;
         setDraft(prev => item?.commit && prev?.commit === item.commit && !item.files.length ? { ...item, files: prev.files } : item);
         setError('');
+        if (inspectFailed && item?.executionStatus === 'running') {
+          setPaused(checks >= 20);
+          if (checks < 20) {
+            checks++;
+            timer = window.setTimeout(read, 10_000);
+          }
+        }
       } else {
         setDraft(null);
         setError(result.error?.code === 'project_draft_forbidden'
@@ -55,8 +66,9 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       }
     }).catch(() => { if (!ignore) { setDraft(null); setError('暂时无法读取草稿，请刷新重试。'); } })
       .finally(() => { if (!ignore) setLoaded(version); });
-    return () => { ignore = true; };
-  }, [session.id, version, ready]);
+    void read();
+    return () => { ignore = true; window.clearTimeout(timer); };
+  }, [session.id, version, ready, inspectFailed]);
 
   async function recycle() {
     if (readOnly || !ready || !draft || draft.revision !== recycling || pending || error || submitting.current || !draft.canRecycle) return;
@@ -115,6 +127,13 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   if (!ready) return render(studio);
   if (pending) return render(<span role="status" className="inline-flex items-center gap-2 text-xs"><MapSpinner size={14} />正在核对草稿</span>);
   const reload = <Button size="sm" disabled={posting} onClick={() => { setExamined(''); setRefresh(n => n + 1); }}>刷新草稿</Button>;
+  if (inspectFailed && draft?.executionStatus === 'running') return render(
+    <span role="status" className="inline-flex items-center gap-2 text-xs text-token-secondary">
+      {paused ? '仍未确认上次修改的结果，已暂停发送。请刷新草稿再核对。'
+        : <><MapSpinner size={14} />正在核对原工作区，可能需要约 3 分钟。确认前暂停发送。</>}
+      {reload}
+    </span>,
+  );
   if (draft?.commit && !error) return render(<>
     {studio}
     <span className="text-xs text-token-secondary">已提交 {draft.commit.slice(0, 8)} · CDS 自动部署</span>

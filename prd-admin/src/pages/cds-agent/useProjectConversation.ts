@@ -6,6 +6,7 @@ import {
   type InfraAgentMessageView, type InfraAgentSessionView as Session, type ProjectExecutor,
 } from '@/services/real/infraAgentSessions';
 import { useAuthStore } from '@/stores/authStore';
+import type { ApiError } from '@/types/api';
 import { resolveSessionRuntimeState } from './cdsAgentReadiness';
 import { CLOUD_APP, projectLinks } from './cloudProject';
 
@@ -28,8 +29,11 @@ const empty: Conversation = {
 const unavailable = '无法打开这条对话，请检查账号或重新选择项目。';
 const reconnect = '项目连接或授权已变更，请重新连接原项目后刷新。';
 const uncertain = '尚未确认消息是否送达，请先刷新原对话查看记录，避免重复发送。';
+const lostWorkspace = '上次连接已失效。请先核对草稿，重新发送时会重新连接原工作区。';
+const missingRemote = /^CDS 请求失败[:：]\s*HTTP 404 \[session_not_found\](?:\s|$)/i;
 
 const turnErrors = new Map([
+  ['project_upstream_key_limit_exceeded', '上游服务的密钥已达到额度上限。请联系管理员核对该线路的额度，恢复后在原对话重试。'],
   ['project_upstream_unauthorized', '上游服务拒绝了当前线路的授权。请切换工具后发送，或联系管理员核对线路授权。'],
   ['project_upstream_payment_required', '上游服务因账单或额度限制拒绝了请求。请联系管理员核对费用，或切换工具后再发送。'],
   ['project_upstream_rate_limited', '上游服务限制了请求频率。请稍后重试，或切换工具后再发送。'],
@@ -47,6 +51,7 @@ const turnErrors = new Map([
 function turnError(lastError: Session['lastError']) {
   // 兼容已保存的「执行失败(code)：诊断」和独立错误码。诊断正文不参与展示。
   const value = lastError?.trim() ?? '';
+  if (missingRemote.test(value)) return lostWorkspace;
   const code = value.match(/^[^()\n]*\(([a-z0-9_]+)\)(?=[:：]|$)/i)?.[1] ?? value;
   return turnErrors.get(code.toLowerCase()) ?? '本轮修改未完成，原因尚未确认。请先检查对话和草稿，再发送新的修改要求。';
 }
@@ -76,7 +81,8 @@ function blocked(item: Session, justStarted = false): string {
   return '工作区还没有准备好，请稍后刷新原对话。';
 }
 
-function sendError(error: unknown) {
+function sendError(error: ApiError) {
+  if (error.code.toLowerCase() === 'cds_request_failed' && missingRemote.test(error.message)) return lostWorkspace;
   return toUserReadableErrorMessage(error, {
     fallbackMessage: '尚未确认消息是否送达', recoveryMessage: '请先刷新原对话查看记录，避免重复发送。',
   });

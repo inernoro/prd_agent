@@ -4318,22 +4318,25 @@ public static class GatewayHttpEndpoints
 
     private static (string Code, string Message) ProjectProviderError(int status, byte[] body)
     {
-        if (status == 402)
+        string? detail = null;
+        if (status is 402 or 403)
         {
             try
             {
-                if (JsonNode.Parse(body) is JsonObject root && root["error"] is JsonObject error
-                    && ReadString(error, "message") is { } detail
-                    && (detail.Contains("fewer max_tokens", StringComparison.OrdinalIgnoreCase)
-                        || detail.Contains("requested", StringComparison.OrdinalIgnoreCase)
-                            && detail.Contains("can only afford", StringComparison.OrdinalIgnoreCase)))
-                    return ("project_upstream_output_budget_exceeded", "本次请求按输出上限估算的费用超出上游可用额度，请管理员核对输出上限和余额。");
+                if (JsonNode.Parse(body) is JsonObject root && root["error"] is JsonObject error)
+                    detail = ReadString(error, "message")?.Trim();
             }
             catch (JsonException) { /* 无法确认具体计费原因。 */ }
-            return ("project_upstream_payment_required", "上游拒绝了本次计费请求，请管理员核对余额和可用额度后重试。");
         }
         return status switch
         {
+            403 when detail?.StartsWith("Key limit exceeded", StringComparison.OrdinalIgnoreCase) == true =>
+                ("project_upstream_key_limit_exceeded", "上游模型密钥已达到使用额度上限，请管理员检查该密钥的额度设置后重试。"),
+            402 when detail != null && (detail.Contains("fewer max_tokens", StringComparison.OrdinalIgnoreCase)
+                || detail.Contains("requested", StringComparison.OrdinalIgnoreCase)
+                    && detail.Contains("can only afford", StringComparison.OrdinalIgnoreCase)) =>
+                ("project_upstream_output_budget_exceeded", "本次请求按输出上限估算的费用超出上游可用额度，请管理员核对输出上限和余额。"),
+            402 => ("project_upstream_payment_required", "上游拒绝了本次计费请求，请管理员核对余额和可用额度后重试。"),
             401 or 403 => ("project_upstream_unauthorized", "上游未通过模型授权，请管理员检查连接和访问权限后重试。"),
             429 => ("project_upstream_rate_limited", "上游请求达到限流阈值，请稍后重试。"),
             400 or 422 => ("project_upstream_request_rejected", "上游未接受请求，请检查所选模型是否支持本次操作。"),

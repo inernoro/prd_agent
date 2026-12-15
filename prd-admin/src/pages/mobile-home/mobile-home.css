@@ -1,5 +1,7 @@
 /* 手机首页：一个面，靠留白分段。颜色只取语义变量，深浅由外壳切换。 */
 .mobile-home { height: 100%; min-height: 0; margin: 0 calc(var(--mobile-padding, 10px) * -1); padding: 12px 16px 32px; overflow: auto; overscroll-behavior: contain; color: var(--text-primary); }
+/* 仅 CDS 手机预览有浮条，给它留出独立区域，避免悬在常用应用的名称上。 */
+body:has(> #cds-v13-widget) .mobile-home { max-height: calc(100% - 48px); }
 .mh-section { max-width: 720px; margin: 0 auto 28px; }
 .mh-section:last-child { margin-bottom: 0; }
 .mh-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }

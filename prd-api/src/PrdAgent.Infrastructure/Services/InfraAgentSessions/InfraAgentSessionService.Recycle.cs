@@ -188,7 +188,8 @@ public partial class InfraAgentSessionService
                 CheckPoolDraft(before, draft.Container, draft.VolumeMounted, draft.PoolBusy, draft.ExecutionStatus,
                     request.Revision, ReviewId(binding, draft), draft.Files.Length, null);
                 initial.Token.ThrowIfCancellationRequested();
-                record = new() { Previous = before, Worker = draft.Container!, Revision = request.Revision };
+                record = new() { Previous = before, Worker = draft.Container!, Revision = request.Revision,
+                    RevisionSessionId = binding.Session };
                 await Save(record);
                 // 请求一旦发出，浏览器断开不代表 CDS 停止。只在 CDS 明确拒绝受理时允许再次发起。
                 try { await PoolRequest(s, target, true, timeout.Token); }
@@ -230,8 +231,10 @@ public partial class InfraAgentSessionService
         var draft = await ReadProjectDraft(s, binding, ct);
         // 用户先批准再继续时，工作区应已切换到刚才批准的提交。
         var published = s.ProjectRevision == record.Revision && s.ProjectCommit == draft.Base && draft.Files.Length == 0;
+        // 读取仍使用新会话，仅重算原快照的哈希时还原旧编号，其余范围、文件内容和差异必须相同。
+        var original = binding with { Session = record.RevisionSessionId ?? binding.Session };
         CheckPoolDraft(record.Current, draft.Container, draft.VolumeMounted, draft.PoolBusy, draft.ExecutionStatus,
-            record.Revision, ReviewId(binding, draft), draft.Files.Length, record, published);
+            record.Revision, ReviewId(original, draft), draft.Files.Length, record, published);
         var cleared = await _db.InfraAgentSessions.UpdateOneAsync(x => x.Id == s.Id && x.UserId == s.UserId
             && x.CdsSessionId == binding.Session && x.ActiveMessageId != null && x.ActiveMessageId == s.ActiveMessageId
             && x.ProjectRecovery != null && x.ProjectRecovery.Revision == record.Revision

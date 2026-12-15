@@ -22,6 +22,7 @@ vi.mock('../SourceWork', () => ({ useSourceWork: () => ({}) }));
 
 const id = 'a'.repeat(32);
 const path = '/api/infra-agent-sessions/' + id;
+const missingRemote = 'CDS 请求失败：HTTP 404 [session_not_found] agent session not found';
 const initial = {
   id, userId: 'owner', clientApp: 'map-cloud-app', status: 'idle', connectionId: 'project-abc',
   cdsProjectId: 'pool', gitRef: 'codex/example', gitRepository: 'org/app', runtimeProfileId: 'paired',
@@ -118,6 +119,7 @@ it('项目撤销授权后不能用共享池代发', async () => {
 });
 
 it.each([
+  ['project_upstream_key_limit_exceeded', '密钥已达到额度上限'],
   ['project_upstream_unauthorized', '上游服务拒绝了当前线路的授权'],
   ['project_upstream_payment_required', '账单或额度'],
   ['project_upstream_rate_limited', '请求频率'],
@@ -163,12 +165,16 @@ it('失败后重连到了不同项目，不发送新要求', async () => {
   expect(hook.error).toContain('消息未发送');
 });
 
-it('从原对话重新打开单文件草稿，手动改选 Claude 发送一次，未批准不提交', async () => {
-  current = { ...initial, status: 'failed', lastError: '执行失败(project_upstream_unauthorized)：HTTP 401 secret' };
+it.each([
+  { reason: '执行失败(project_upstream_unauthorized)：HTTP 401 secret', label: '上游服务拒绝', pending: false },
+  { reason: missingRemote, label: '重新连接原工作区', pending: true },
+])('从原对话重新打开单文件草稿，手动改选 Claude 发送一次，未批准不提交 $label', async ({ reason, label, pending }) => {
+  current = { ...initial, status: 'failed', lastError: reason };
+  let checking = pending;
   const normal = request.getMockImplementation()!;
   request.mockImplementation(async (url: string, options: { method: string }) => {
     if (url === path + '/project-draft') return ok({ item: {
-      revision: 'draft', base: 'base', executors: ['codex', 'claude'], executor: 'codex', executionStatus: 'failed',
+      revision: 'draft', base: 'base', executors: ['codex', 'claude'], executor: 'codex', executionStatus: checking ? 'running' : 'failed',
       files: [{ path: 'index.html', previewHtml: '<h1>上一轮草稿</h1>', diff: '+上一轮草稿' }],
     } });
     if (url.startsWith(path + '/messages?')) return ok({ items: [
@@ -182,10 +188,10 @@ it('从原对话重新打开单文件草稿，手动改选 Claude 发送一次�
   }, createElement(CreativeProjectPage))));
   const button = (label: string) => [...host.querySelectorAll('button')].find(el => el.textContent === label)!;
   expect(host.querySelector('iframe')?.srcdoc).toContain('上一轮草稿');
-  expect(host.textContent).toContain('上游服务拒绝');
-  expect(host.textContent).not.toMatch(/HTTP|secret|批准并提交|回收容器/);
+  expect(host.textContent).toContain(label);
+  expect(host.textContent).not.toMatch(/HTTP|secret|session_not_found|agent session|批准并提交|回收容器/);
   expect(button('Codex').getAttribute('aria-pressed')).toBe('true');
-  await act(async () => button('刷新对话').click());
+  await act(async () => button(pending ? '刷新草稿' : '刷新对话').click());
   expect(host.querySelector('iframe')?.srcdoc).toContain('上一轮草稿');
   await act(async () => button('Claude').click());
   expect(button('Claude').getAttribute('aria-pressed')).toBe('true');
@@ -194,10 +200,36 @@ it('从原对话重新打开单文件草稿，手动改选 Claude 发送一次�
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '请只改标题');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  if (pending) {
+    expect(host.textContent?.match(/正在核对原工作区/g)).toHaveLength(1);
+    expect(button('发送').disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(button('发送').disabled).toBe(true);
+    checking = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(host.textContent).not.toContain('正在核对原工作区');
+    expect(vi.getTimerCount()).toBe(0);
+  }
+  expect(button('发送').disabled).toBe(false);
   expect(posts()).toHaveLength(0);
   await act(async () => button('发送').click());
   expect(posts().map(([url]) => url)).toEqual([path + '/start', path + '/messages']);
   expect(posts()[1][1].body).toEqual({ content: '请只改标题', executor: 'claude' });
+});
+
+it('发送时远端工作区连接已失效，提示核对草稿，不把普通未找到误认成工作区失效', async () => {
+  await mount();
+  request.mockResolvedValueOnce(ok({ item: initial }))
+    .mockResolvedValueOnce(ok({ items: [project] }))
+    .mockResolvedValueOnce(fail('cds_request_failed', missingRemote));
+  await act(async () => { expect(await hook.send('改标题', 'codex')).toBe(false); });
+  expect(hook.error).toContain('核对草稿');
+  expect(hook.error).toContain('重新发送时会重新连接原工作区');
+  expect(hook.error).not.toMatch(/HTTP|session_not_found/);
+  current = { ...initial, status: 'failed', lastError: 'HTTP 404 [session_not_found]' };
+  await act(async () => hook.refresh());
+  expect(hook.error).not.toContain('重新连接原工作区');
+  expect(posts()).toHaveLength(1);
 });
 
 it('切换时取消旧请求，旧发送函数不再可用，旧巡检仅返回会话信息', async () => {
