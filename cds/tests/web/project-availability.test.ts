@@ -170,6 +170,13 @@ describe('真实分支页项目读取回调', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(result.current().buildProfiles).toEqual([{ id: 'latest' }]);
   });
+  it('普通成员首读和刷新都不能发出设施请求，构建配置仍正常读取', async () => {
+    const result = await runLoad('refresh', { id: 'current-project', branchPreview: { mode: 'multi', address: {} } });
+    await result.reload();
+    expect(result.requests.filter(url => url.startsWith('/api/build-profiles?'))).toHaveLength(2);
+    expect(result.requests.some(url => url.startsWith('/api/infra?'))).toBe(false);
+    expect(result.current()).toMatchObject({ status: 'ok', infraServices: [], hasSchemafulInfra: false });
+  });
   it('配置失败保持未知，老版本项目响应仍从原接口读取地址和模式', async () => {
     const result = await runLoad('refresh', { id: 'current-project', name: 'test' }, [], false, async () => {
       throw new Error('temporary failure');
