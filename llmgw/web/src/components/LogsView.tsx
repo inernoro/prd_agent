@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { RefreshCw, ChartNoAxesCombined, Search, SlidersHorizontal, ScanSearch } from 'lucide-react';
-import { getLogDetail, getLogs, getLogsMeta, getLogsSessions, getLogsSummary, getLogsTimeseries } from '@/lib/api';
-import type { LlmLogDetail, LlmLogListItem, LogsSummaryData, SessionItem, TimeseriesPoint } from '@/lib/types';
+import { History, RefreshCw, ChartNoAxesCombined, Search, SlidersHorizontal, ScanSearch } from 'lucide-react';
+import { getLogs, getLogsMeta, getLogsSessions, getLogsSummary, getLogsTimeseries } from '@/lib/api';
+import type { LlmLogListItem, LogsSummaryData, SessionItem, TimeseriesPoint } from '@/lib/types';
 import { Button, Card, Chip, SectionLoader, Spinner, TabBar } from './ui';
 import { LogTaskRow } from './LogTaskRow';
 import { MiniBarChart } from './MiniBarChart';
@@ -541,13 +541,6 @@ export function LogsView() {
 
   const selectedLogId = query.get('transaction');
   const anchorId = query.get('anchor');
-  const [anchorDetail, setAnchorDetail] = useState<LlmLogDetail | null>(null);
-  const [anchorError, setAnchorError] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true; setAnchorDetail(null); setAnchorError(null);
-    if (anchorId && !taskNavigation.includes(anchorId) && !loading && !rows.some(item => item.id === anchorId)) getLogDetail(anchorId).then(result => { if (!active) return; if (result.success) setAnchorDetail(result.data); else setAnchorError(result.error?.message || '该请求当前无法读取'); }).catch(() => { if (active) setAnchorError('该请求当前无法读取，请重新打开详情核实。'); });
-    return () => { active = false; };
-  }, [anchorId, loading, rows, taskNavigation]);
   const [tablePreferences, setTablePreferences] = useState(initialTablePreferences);
   const [settingsOpen, setSettingsOpen] = useState<LogsSubTab | null>(null);
   const [settingsTab, setSettingsTab] = useState<'columns' | 'density'>('columns');
@@ -1247,6 +1240,12 @@ export function LogsView() {
           <Link className="lg-secondary-link" to={buildLogTraceHref('', listContext)} title="按业务操作或请求编号排查">
             <ScanSearch size={15} /> 请求排查
           </Link>
+          {anchorId && !selectedLogId && !loading && !taskNavigation.includes(anchorId) && !rows.some(item => item.id === anchorId) && (
+            <Button variant="ghost" size="sm" aria-label="重新打开上次查看的请求" title="重新打开上次查看的请求"
+              onClick={() => openLogDetail(anchorId)}>
+              <History size={15} aria-hidden="true" />
+            </Button>
+          )}
         </div>
         <ConsumptionAlertsPanel key={query.get('alertId')} alertId={query.get('alertId') || undefined} refreshToken={refreshToken} />
       </header>
@@ -1511,12 +1510,6 @@ export function LogsView() {
 
       {showExampleGuide ? <div className="lg-example-guide" role="dialog" aria-modal="true" aria-label="请求记录示例说明"><button className="lg-example-backdrop" type="button" aria-label="关闭示例说明" onClick={() => setShowExampleGuide(false)} /><Card><div className="lg-section-heading"><div><div className="lg-card-kicker">示例说明</div><h2>一条请求记录能回答什么</h2></div><button className="lg-secondary-action" type="button" onClick={() => setShowExampleGuide(false)}>关闭</button></div><div className="lg-example-fields"><div><strong>请求 ID</strong><span>用于从客户端错误定位到这一条调用。</span></div><div><strong>应用与模型</strong><span>说明谁发起请求，以及平台最终选择了哪个模型。</span></div><div><strong>状态与耗时</strong><span>判断调用是否成功、失败发生在哪里、响应用了多久。</span></div><div><strong>Token 与金额口径</strong><span>明确区分实际、估算、未计价和无用量，未知不显示为 0。</span></div></div><p>这只是字段说明，不会在当前租户中写入或伪造示例数据。</p></Card></div> : null}
 
-      {anchorId && !taskNavigation.includes(anchorId) && !loading && !rows.some(item => item.id === anchorId) ? <Card style={{ padding: 12 }}>
-        <strong>刚才查看的请求</strong>
-        <p>{anchorDetail ? `${fmtDate(anchorDetail.startedAt)} · ${anchorDetail.model} · ${anchorDetail.requestId || anchorId}` : anchorError || '正在核实请求…'}</p>
-        <p>该请求不在当前已加载的 {rows.length} 条记录中，原筛选条件已保留。</p>
-        <Button variant="ghost" onClick={() => openLogDetail(anchorId)}>重新打开该请求</Button>
-      </Card> : null}
       {selectedLogId ? (
         <GenerationDetailsDrawer
           logId={selectedLogId}

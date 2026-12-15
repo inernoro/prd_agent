@@ -189,6 +189,15 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
       Date.now = realNow;
     }
 
+    const reopen = '[aria-label="重新打开上次查看的请求"]';
+    await act(async () => globalThis.__journey.navigate('/logs?runId=revisit-run&anchor=outside-page'));
+    assert.ok(!document.body.textContent.includes('刚才查看的请求'));
+    await click(document.querySelector('.lg-logs-heading ' + reopen));
+    const reopened = new URLSearchParams(document.querySelector('#route').textContent.split('?')[1]);
+    assert.equal(reopened.get('transaction'), 'outside-page');
+    assert.equal(reopened.get('runId'), 'revisit-run');
+    await click(document.querySelector('[aria-label="关闭详情"]'));
+
     // The task row should load only scoped children, never open its representative by accident.
     globalThis.__journey.group = true;
     await act(async () => globalThis.__journey.navigate('/logs?runId=sample-run'));
@@ -208,7 +217,7 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     await click(document.querySelectorAll('.lg-task-step')[1]);
     assert.equal(new URLSearchParams(document.querySelector('#route').textContent.split('?')[1]).get('transaction'), globalThis.__journey.rows[1].id);
     await click(document.querySelector('[aria-label="关闭详情"]'));
-    assert.ok(!document.body.textContent.includes('该请求不在当前已加载'));
+    assert.equal(document.querySelector(reopen), null);
     await click(document.querySelector('.lg-task-row'));
     assert.equal(document.querySelectorAll('.lg-task-step').length, 0);
     const usd = { currency: 'USD', amount: 1.1425, providerCount: 10, estimatedCount: 0 };
