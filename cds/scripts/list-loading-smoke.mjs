@@ -117,7 +117,7 @@ try {
   const projectCrumb = page.getByRole('navigation', { name: '面包屑', exact: true }).getByText('项目', { exact: true });
   await projectCrumb.waitFor();
   await page.waitForSelector('[aria-label="加载项目列表"]');
-  await page.locator('main.cds-page-enter [aria-label="加载项目列表"] .cds-project-actions').first().waitFor();
+  await page.locator('main.cds-main [aria-label="加载项目列表"] .cds-project-actions').first().waitFor();
   const projectBefore = await geometry('[aria-busy="true"] .cds-card-grid article');
   await filledPulse();
   await page.screenshot({ path: out + '/projects-skeleton.png' });
@@ -183,7 +183,9 @@ try {
   await page.setViewportSize({ width: 1360, height: 900 });
   await page.goto(base + '/branches/fixture-project');
   await page.waitForSelector('[aria-busy="true"] .cds-branch-card-grid article');
-  await page.getByRole('link', { name: '项目', exact: true }).click();
+  // The branch toolbar now groups project actions. The project navigation remains
+  // available while data is pending and must navigate without a document reload.
+  await page.locator('a[href="/project-list"]:visible').first().click();
   await page.waitForSelector('article a[href="/branches/fixture-project"]');
   await noEffect();
   console.log('PASS dark390 aligned geometry; reduced motion; rapid SPA switch with no overlay');

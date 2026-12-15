@@ -214,7 +214,7 @@ jobs:
 
   # 主干上只有浏览器布局相关输入变化才会自动运行。
   web-smoke:
-    name: Browser Layout Smoke (${{ matrix.part }}/2)
+    name: Browser Layout Smoke (${{ matrix.part }}/3)
     needs: changes
     if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -222,8 +222,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 每条检查只在一份里跑，两份各约五分钟。新增检查放进较短的那份。
-        part: [1, 2]
+        # 分开执行移动布局、浮层与报告、整站导航，避免串行构建挤占检查时间。
+        part: [1, 2, 3]
     defaults:
       run:
         working-directory: cds
@@ -303,6 +303,36 @@ jobs:
       - name: Mobile layout smoke (offline)
         if: matrix.part == 1
         run: pnpm run smoke:mobile-layout:offline
+
+      - name: Project and branch search and card navigation (offline)
+        if: matrix.part == 3
+        env:
+          CDS_CARD_EVIDENCE: ${{ github.workspace }}/work/card-navigation
+        run: |
+          pnpm --dir web typecheck
+          pnpm --dir web build
+          pnpm exec vitest run tests/web/{palette-contrast-guard,page-enter-containing-block,navigation-receipt,surface-motion,theme-ripple,topbar-actions-right}.test.ts
+          pnpm run smoke:card-navigation
+
+      - name: Preserve card navigation evidence
+        if: always() && matrix.part == 3
+        uses: actions/upload-artifact@v4
+        with:
+          name: cds-card-navigation
+          path: work/card-navigation/
+          if-no-files-found: ignore
+
+      - name: Build and browse the standalone UI demo
+        if: matrix.part == 3 && github.event_name == 'workflow_dispatch'
+        run: node scripts/console-tour.mjs
+
+      - name: Preserve the offline demo and screenshots
+        if: always() && matrix.part == 3 && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cds-console-tour
+          path: work/console-tour/
+          if-no-files-found: warn
 
       - name: Report reading and small-data layout regression
         if: matrix.part == 2

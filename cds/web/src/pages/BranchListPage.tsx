@@ -5,10 +5,9 @@ import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { BranchSearchDropdown } from '@/components/branch/BranchSearchDropdown';
 import { listRemoteBranches, type RemoteBranch } from '@/lib/remoteBranches';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
-import { flushSync } from 'react-dom';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { rememberRelationReturn, relationRestoreForVisit, consumeRelationRestore } from '@/lib/relationReturn';
-import { runSurfaceMotion } from '@/lib/surfaceMotion';
+import { SurfaceCard, findSurfaceCard, useCardDrawer } from '@/components/layout/SurfaceCard';
 import { ArchivedBranchCard, BranchLifecycleControls, type BranchArchiveView } from '@/components/branch/BranchLifecycleControls';
 import { CiImageNotice } from '@/components/branch/CiImageNotice';
 import { ciImageNotice, type CiDiagnosisView, type CiImageNoticeInput } from '@/lib/ci-image-notice';
@@ -62,7 +61,7 @@ import {
   Pencil,
 } from 'lucide-react';
 
-import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE } from '@/components/layout/AppShell';
+import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE, isPaletteShortcut, openCommandPalette } from '@/components/layout/AppShell';
 import { BranchListSkeleton } from '@/components/skeletons/PageSkeletons';
 import type { BranchDeploymentItem, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
 import { DatabaseDirectoryDialog } from '@/components/branch/DatabaseDirectoryDialog';
@@ -2093,6 +2092,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [bulkTagDraft, setBulkTagDraft] = useState('');
   const [bulkTagError, setBulkTagError] = useState('');
   const branchSearchRef = useRef<HTMLDivElement | null>(null);
+  const searchGlobally = () => {
+    setBranchSearchOpen(false);
+    openCommandPalette(manualBranchName);
+  };
   const actionRef = useRef<Record<string, BranchAction>>({});
   const highlightPulseTimerRef = useRef<number | null>(null);
   const previewQueryRef = useRef(new URLSearchParams(window.location.search).get('preview') || '');
@@ -3207,20 +3210,21 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [readyDrawer, setReadyDrawer] = useState<Awaited<ReturnType<typeof loadBranchDrawer>>['BranchDetailDrawer']>();
   const BranchDetailDrawer = readyDrawer ?? LazyBranchDetailDrawer;
   const drawerRequest = useRef(0);
+  const { open: expandCard, close: collapseCard } = useCardDrawer();
   useEffect(() => () => { drawerRequest.current++; }, [location.key]);
   const showDrawer = useCallback(async (branchId: string, show: () => void) => {
     beginExperience('branch-detail', branchId);
     const request = ++drawerRequest.current;
-    const source = document.querySelector(`[data-branch-card-id="${CSS.escape(branchId)}"]`);
+    const source = findSurfaceCard(`branch:${branchId}`);
     // 加载失败则交给 lazy 的现有错误边界处理；慢网下不冻结整个视图。
     const module = await loadBranchDrawer().catch(() => null);
     if (request !== drawerRequest.current || (source && !source.isConnected)) return;
-    runSurfaceMotion(() => flushSync(() => {
+    expandCard(source, () => {
       if (request !== drawerRequest.current) return;
       if (module) setReadyDrawer(() => module.BranchDetailDrawer);
       show();
-    }), source, false, true);
-  }, []);
+    });
+  }, [expandCard]);
 
   const openBranchDetail = useCallback((branchId: string) => {
     void showDrawer(branchId, () => {
@@ -4236,7 +4240,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         <TopBar
           centerWide
           center={
-            <div ref={branchSearchRef} className="relative w-full">
+            <div ref={branchSearchRef} className="relative w-full" onKeyDown={(event) => {
+              if (!canManageConsole || !isPaletteShortcut(event.nativeEvent)) return;
+              event.preventDefault();
+              searchGlobally();
+            }}>
               <form
                 className="flex min-w-0 items-center gap-1.5"
                 onSubmit={(event) => {
@@ -4247,7 +4255,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   }
                 }}
               >
-                <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3">
+                <div className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] pl-3 pr-1 focus-within:border-ring">
                   <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <input
                     value={manualBranchName}
@@ -4261,15 +4269,17 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                     }}
                     className="h-full min-w-0 flex-1 border-0 bg-transparent font-mono text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-0"
                     role="combobox" aria-haspopup="dialog" aria-autocomplete="list" aria-expanded={branchSearchOpen} aria-controls="branch-search-options"
+                    aria-label="搜索分支、提交或标签"
                     placeholder={canOpenPreview ? '搜索分支 · 粘贴 commit / tag · 回车预览' : '搜索或添加分支 · 粘贴 commit / tag'}
                     autoComplete="off"
                     spellCheck={false}
                   />
+                  <Button type="submit" size="sm" className="h-7 shrink-0 px-2" disabled={!manualBranchName.trim()}>
+                    <ExternalLink />
+                    {canOpenPreview ? '预览' : '添加分支'}
+                  </Button>
+                  <PaletteHint inlineSearch={searchGlobally} />
                 </div>
-                <Button type="submit" size="sm" disabled={!manualBranchName.trim()}>
-                  <ExternalLink />
-                  {canOpenPreview ? '预览' : '添加分支'}
-                </Button>
               </form>
               {branchSearchOpen ? (
                 <BranchSearchDropdown
@@ -4332,37 +4342,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           }
           right={
             <>
-              <PaletteHint />
               <Button variant="outline" size="sm" onClick={() => setDatabaseDirectoryOpen(true)} title="数据库操作面板、连接通行证和备份">
                 <Database />数据库
               </Button>
-              <Button asChild variant="ghost" size="sm" title="同步当前项目数据">
-                <Link to={`/dts?project=${encodeURIComponent(projectId)}`}><Database />数据同步</Link>
-              </Button>
-              <Button asChild variant="ghost" size="sm" title="审查当前项目代码">
-                <Link to={`/code-reviews?project=${encodeURIComponent(projectId)}`}>
-                  <SearchCode />代码审查
-                </Link>
-              </Button>
-              <Button asChild variant="ghost" size="sm" title="项目列表">
-                <Link to="/project-list">
-                  <ArrowLeft />
-                  项目
-                </Link>
-              </Button>
-              {canManageConsole ? <>
-              <Button asChild variant="ghost" size="sm" title="项目设置">
-                <Link to={`/settings/${encodeURIComponent(projectId)}`}>
-                  <Settings />
-                  <span className="md:hidden">项目设置</span>
-                </Link>
-              </Button>
-              <Button asChild variant="ghost" size="sm" title="服务拓扑">
-                <Link to={`/branch-topology?project=${encodeURIComponent(projectId)}`}>
-                  <Network />
-                  <span className="md:hidden">服务拓扑</span>
-                </Link>
-              </Button>
+              {canManageConsole && (failedDeployTargets.length > 0 || redeployFailedRunning) ? (
               <Button
                 variant={failedDeployTargets.length > 0 ? 'outline' : 'ghost'}
                 size="sm"
@@ -4373,10 +4356,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 {redeployFailedRunning ? <Loader2 className="animate-spin" /> : <RotateCw />}
                 一键重部署{failedDeployTargets.length > 0 ? ` ${failedDeployTargets.length}` : ''}
               </Button>
-              <BranchLifecycleControls projectId={projectId} showArchived={showArchived} archivedCount={archivedCount}
-                onToggleArchive={() => { setShowArchived(value => !value); setSelectedBranchIds([]); setActiveTagFilter(null); }}
-                damagedCount={damagedContainerCount} damagedBusy={cleanupDamagedRunning} onDamaged={() => void cleanupDamagedContainers()}
-                onRefresh={async () => { setSelectedBranchIds([]); await refresh(false, false, true); }} onToast={setToast} />
+              ) : null}
+              {canManageConsole ? (
               <Button
                 variant="ghost"
                 size="sm"
@@ -4392,7 +4373,19 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-destructive" aria-hidden />
                 ) : null}
               </Button>
-              </> : null}
+              ) : null}
+              <BranchLifecycleControls projectId={projectId} showArchived={showArchived} archivedCount={archivedCount}
+                onToggleArchive={() => { setShowArchived(value => !value); setSelectedBranchIds([]); setActiveTagFilter(null); }}
+                damagedCount={damagedContainerCount} damagedBusy={cleanupDamagedRunning} onDamaged={() => void cleanupDamagedContainers()}
+                onRefresh={async () => { setSelectedBranchIds([]); await refresh(false, false, true); }} onToast={setToast} canManage={canManageConsole}>
+                <DropdownItem asChild href={`/dts?project=${encodeURIComponent(projectId)}`}><Database />数据同步</DropdownItem>
+                <DropdownItem asChild href={`/code-reviews?project=${encodeURIComponent(projectId)}`}><SearchCode />代码审查</DropdownItem>
+                {canManageConsole ? <>
+                  <DropdownItem asChild href={`/branch-topology?project=${encodeURIComponent(projectId)}`}><Network />服务拓扑</DropdownItem>
+                  <DropdownItem asChild href={`/settings/${encodeURIComponent(projectId)}`}><Settings />项目设置</DropdownItem>
+                </> : null}
+                <DropdownItem asChild href="/project-list"><ArrowLeft />项目列表</DropdownItem>
+              </BranchLifecycleControls>
               {streamState === 'offline' || streamState === 'recovering' ? (
                 <Button
                   variant="ghost"
@@ -4803,8 +4796,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 return target?.status;
               })()}
               onClose={() => {
-                const source = detailDrawerBranchId ? document.querySelector(`[data-branch-card-id="${CSS.escape(detailDrawerBranchId)}"]`) : null;
-                runSurfaceMotion(() => { flushSync(() => { setDetailDrawerBranchId(null); setDetailDrawerResourceFocus(null); }); if (source instanceof HTMLElement && source.isConnected) source.focus({ preventScroll: true }); }, source, true, true);
+                collapseCard(() => { setDetailDrawerBranchId(null); setDetailDrawerResourceFocus(null); });
                 if (returnBranchId) {
                   const next = new URLSearchParams(location.search);
                   for (const key of ['branch', 'branchTab', 'configSection']) next.delete(key);
@@ -6337,7 +6329,8 @@ const BranchCard = memo(function BranchCard({
   ) : null;
 
   return (
-    <article
+    <SurfaceCard
+      surfaceId={`branch:${branch.id}`}
       ref={cardRef}
       data-branch-card-id={branch.id}
       onPointerEnter={warmBranchDrawer}
@@ -7414,7 +7407,7 @@ const BranchCard = memo(function BranchCard({
           ) : null}
         </div>
       </footer>
-    </article>
+    </SurfaceCard>
   );
 });
 
