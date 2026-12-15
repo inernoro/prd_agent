@@ -2025,7 +2025,7 @@ export function DesignBoardCanvas({
         </header>
 
         <div className="db-present-spotlight">
-          <div className="dw-row gap-2">
+          <div className="dw-row gap-2" style={{ flex: 'none' }}>
             <span className="db-frame-code">{selectedFrame.code}</span>
             <strong data-testid="present-active-title">{selectedFrame.title}</strong>
             {activeBoard.winnerFrameId === selectedFrame.id && (
@@ -2039,8 +2039,11 @@ export function DesignBoardCanvas({
             className="db-frame-viewport"
             data-selected="true"
             style={{
-              width: `min(${selectedFrame.width}px, calc(100vw - 2.75rem))`,
-              height: `min(${selectedFrame.height}px, calc(100dvh - 9.625rem))`,
+              width: `${selectedFrame.width}px`,
+              height: `${selectedFrame.height}px`,
+              maxWidth: '100%',
+              flex: '0 1 auto',
+              minHeight: 0,
             }}
           >
             <iframe
@@ -2051,7 +2054,9 @@ export function DesignBoardCanvas({
               srcDoc={resolveBoardFrameSrcDoc(selectedFrame)}
             />
           </div>
-          <small data-testid="present-status-tip">{statusMessage}</small>
+          <small data-testid="present-status-tip" style={{ flex: 'none' }}>
+            {statusMessage}
+          </small>
         </div>
       </main>
     );
