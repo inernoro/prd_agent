@@ -1067,17 +1067,19 @@ function LiveSystemShellSnapshot({
               </div>
             </div>
 
-            {p.workspaceRows.slice(0, 3).map(row => (
-              <div key={row.title} className="fw2-device-card">
-                <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
-                  <strong>{row.title}</strong>
-                  <span className="fw2-stag" data-tone={row.tone}>
-                    {row.status}
-                  </span>
+            <div className="fw2-browser-cards-grid">
+              {p.workspaceRows.slice(0, 3).map(row => (
+                <div key={row.title} className="fw2-device-card">
+                  <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                    <strong>{row.title}</strong>
+                    <span className="fw2-stag" data-tone={row.tone}>
+                      {row.status}
+                    </span>
+                  </div>
+                  <span style={{ color: 'var(--fw-stage-muted)', fontSize: '0.75rem' }}>{row.meta}</span>
                 </div>
-                <span style={{ color: 'var(--fw-stage-muted)', fontSize: '0.75rem' }}>{row.meta}</span>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -1766,52 +1768,168 @@ function Artboard00Home({
   const selectedAnatomy =
     profile.shellConventions.find(item => item.pin === activePin) ?? profile.shellConventions[0];
 
-  const agentDrawer = (
-    <details
-      className="fw2-clean-drawer"
-      open={Boolean(showAgentFirst)}
+  const agentContractPanel = (
+    <section
+      className="fw2-spec-panel"
       aria-label="智能体机器接入契约"
       data-testid="agent-manifest-card"
     >
-      <summary>
-        <span className="fw2-btn-row">
+      <div className="fw2-sec-head">
+        <div className="fw2-btn-row">
           <Bot size={15} style={{ color: 'var(--fw-brand)' }} />
-          <span>
+          <h3 className="fw2-sec-title">
             给智能体的接入契约（{manifest.frameworkId} v{revision?.version ?? manifest.version}）
-          </span>
+          </h3>
           <span className="fw2-chip" data-ok="true">
             shellMarker: {manifest.shellMarker}
           </span>
-        </span>
-        <span className="fw2-btn-row" onClick={e => e.stopPropagation()}>
-          <button type="button" className="ep-button" onClick={copyScaffold}>
-            <Copy size={13} />
-            {copiedCli ? '已复制口令' : '复制 Agent 脚手架'}
-          </button>
-        </span>
-      </summary>
-      <div className="fw2-clean-drawer-body">
-        <dl className="fw2-field-dl" style={{ paddingTop: '0.5rem' }}>
-          <dt>正式模块</dt>
-          <dd>
-            <code>{manifest.repoModule}</code> · 壳组件 <code>{manifest.shellComponent}</code>
-          </dd>
-          <dt>唯一令牌源</dt>
-          <dd>
-            <code>{manifest.tokensSource}</code>
-          </dd>
-          <dt>权威规则源</dt>
-          <dd>
-            <code>{manifest.rulesSource}</code>
-          </dd>
-          <dt>门禁硬判据</dt>
-          <dd>{manifest.hardGates.join('；')}</dd>
-        </dl>
-        <div className="fw2-agent-cli">
-          <code>{manifest.scaffoldCli}</code>
         </div>
+        <button type="button" className="ep-button" onClick={copyScaffold}>
+          <Copy size={13} />
+          {copiedCli ? '已复制口令' : '复制 Agent 脚手架'}
+        </button>
       </div>
-    </details>
+      <div className="fw2-clean-table-wrap">
+        <table className="fw2-clean-table">
+          <tbody>
+            <tr>
+              <td className="fw2-kv-key">正式模块</td>
+              <td>
+                <code>{manifest.repoModule}</code> · 壳组件 <code>{manifest.shellComponent}</code>
+              </td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">唯一令牌源</td>
+              <td>
+                <code>{manifest.tokensSource}</code>（禁止硬编码私有色值）
+              </td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">权威规则源</td>
+              <td>
+                <code>{manifest.rulesSource}</code>
+              </td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">门禁硬判据</td>
+              <td>{manifest.hardGates.join('；')}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div className="fw2-agent-cli">
+        <code>{manifest.scaffoldCli}</code>
+      </div>
+    </section>
+  );
+
+  const charterPanel = (
+    <section className="fw2-spec-panel" aria-label="框架初衷与适用范围">
+      <div className="fw2-sec-head">
+        <h3 className="fw2-sec-title">设计初衷、适用范围与系统边界（Charter）</h3>
+        <span className="fw2-chip">维护：{charter?.owner ?? profile.charterSummary.owner}</span>
+      </div>
+      <div className="fw2-clean-table-wrap">
+        <table className="fw2-clean-table">
+          <tbody>
+            <tr>
+              <td className="fw2-kv-key">设计初衷</td>
+              <td>{charter?.intent ?? profile.charterSummary.intent}</td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">适用范围</td>
+              <td>
+                {charter
+                  ? [charter.scope.system, charter.scope.modules.join('、')].filter(Boolean).join(' · ')
+                  : profile.charterSummary.scopeText}
+                （维护：{charter?.owner ?? profile.charterSummary.owner}）
+                {framework && charter?.example && (
+                  <>
+                    {' · '}
+                    <Link
+                      className="ep-link"
+                      to={`/design?project=${encodeURIComponent(framework.projectId)}&design=${encodeURIComponent(charter.example.designId)}&version=${charter.example.version}`}
+                    >
+                      示意稿 {charter.example.designId} · V{charter.example.version}
+                      <ArrowUpRight size={14} />
+                    </Link>
+                  </>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">解决什么</td>
+              <td>{(charter?.problems.length ? charter.problems : profile.charterSummary.problems).join('；')}</td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">不解决什么</td>
+              <td className="dw-muted">{(charter?.nonGoals.length ? charter.nonGoals : profile.charterSummary.nonGoals).join('；')}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {!!charter?.ruleSources?.length && (
+        <div className="fw2-clean-table-wrap" role="region" aria-label="规则来源" tabIndex={0}>
+          <table className="fw2-clean-table">
+            <thead>
+              <tr>
+                <th scope="col">规则来源条款</th>
+                <th scope="col">提炼出处</th>
+                <th scope="col">源码或测试依据</th>
+              </tr>
+            </thead>
+            <tbody>
+              {charter.ruleSources.map(row => (
+                <tr key={row.rule}>
+                  <td className="fw2-kv-key">{row.rule}</td>
+                  <td>{row.from}</td>
+                  <td className="dw-muted">
+                    <code>{row.evidence}</code>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {!!charter?.moduleDiffs?.length && (
+        <div className="fw2-clean-table-wrap" role="region" aria-label="模块差异" tabIndex={0}>
+          <table className="fw2-clean-table">
+            <thead>
+              <tr>
+                <th scope="col">模块</th>
+                <th scope="col">与公共框架差异</th>
+                <th scope="col">业务原因</th>
+                <th scope="col">归属结论</th>
+              </tr>
+            </thead>
+            <tbody>
+              {charter.moduleDiffs.map(row => (
+                <tr key={row.module + row.diff}>
+                  <td className="fw2-kv-key">{row.module}</td>
+                  <td>{row.diff}</td>
+                  <td className="dw-muted">{row.reason}</td>
+                  <td>
+                    <span className="dw-fw-status" data-state={row.decision === 'pending' ? 'draft' : 'adopted'}>
+                      {diffDecision[row.decision]}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+
+  const contractBentoRow = (
+    <div className="fw2-home-contract-grid">
+      {agentContractPanel}
+      {charterPanel}
+    </div>
   );
 
   return (
@@ -1833,7 +1951,7 @@ function Artboard00Home({
         <p className="fw2-sheet-lead">{profile.humanRecognitionOneLiner}</p>
       </header>
 
-      {showAgentFirst && agentDrawer}
+      {showAgentFirst && contractBentoRow}
 
       {!rawOnly && (
         <section className="fw2-sec" aria-label="实时更新的系统基准画面截图">
@@ -1906,14 +2024,10 @@ function Artboard00Home({
         />
       )}
 
-      {!rawOnly && (activeTier === 'standard' || activeTier === 'loose') && (
+      {!rawOnly && activeTier === 'standard' && (
         <section className="fw2-sec" aria-label="核心色彩体系基因速览">
           <div className="fw2-sec-head">
-            <h3 className="fw2-sec-title">
-              {activeTier === 'standard'
-                ? '标准色彩体系核心令牌（点击复制，须全员统一遵守）'
-                : '核心品牌色卡基因带（宽松模式锚定主色与表面基调）'}
-            </h3>
+            <h3 className="fw2-sec-title">标准色彩体系核心令牌（点击复制，须全员统一遵守）</h3>
             {copiedColor ? (
               <span className="fw2-chip" data-ok="true">
                 已复制 {copiedColor}
@@ -1956,29 +2070,78 @@ function Artboard00Home({
       )}
 
       {!rawOnly && activeTier === 'loose' && (
-        <section className="fw2-sec" aria-label="宽松模式三条底线劝导">
-          <h3 className="fw2-sec-title">宽松模式 · 三条体验底线（其余组件与版式完全放开自由设计）</h3>
-          <div className="fw2-loose-guardrails">
-            <article className="fw2-guardrail-card">
-              <strong>01 双主题可读对比度底线</strong>
-              <p>继承上方品牌主色与冷/暖中性底色基调；深浅双主题正文对比度不低于 4.5:1，白天浅色模式严禁混入暗黑硬编码块。</p>
-            </article>
-            <article className="fw2-guardrail-card">
-              <strong>02 异常直白说人话与恢复出口</strong>
-              <p>空态、弱网与报错界面给出下一步可点动作，不向用户裸露 HTTP 状态码、堆栈或英文枚举。</p>
-            </article>
-            <article className="fw2-guardrail-card">
-              <strong>03 组件形态与多框架自由权</strong>
-              <p>允许自由创造新组件、局部或整页重构及多系统框架并行混搭；下方外壳与标准画板仅作灵感参考，不做阻断拦截。</p>
-            </article>
-          </div>
-        </section>
+        <div className="fw2-loose-bento-2">
+          <section className="fw2-spec-panel" aria-label="核心色彩体系基因速览">
+            <div className="fw2-sec-head">
+              <h3 className="fw2-sec-title">核心品牌色卡基因带（宽松模式锚定主色与表面基调）</h3>
+              {copiedColor ? (
+                <span className="fw2-chip" data-ok="true">
+                  已复制 {copiedColor}
+                </span>
+              ) : onNavigateTab ? (
+                <button type="button" className="ep-link" onClick={() => onNavigateTab('tokens')}>
+                  查看完整 20 色阶
+                </button>
+              ) : null}
+            </div>
+            <div className="fw2-palette-dna-strip">
+              {[
+                ...profile.palettes.primary.slice(0, 3),
+                ...profile.palettes.neutral.slice(0, 2),
+                ...profile.palettes.semantic.slice(0, 2),
+              ].map(sw => (
+                <button
+                  key={sw.name}
+                  type="button"
+                  className="fw2-dna-swatch"
+                  onClick={() => {
+                    const val = sw.cssVar || sw.lightHex;
+                    setCopiedColor(val);
+                    try {
+                      void navigator.clipboard?.writeText(val);
+                    } catch {
+                      /* ignore */
+                    }
+                  }}
+                >
+                  <span className="fw2-dna-chip" style={{ backgroundColor: sw.lightHex }} />
+                  <span className="fw2-dna-meta">
+                    <strong>{sw.name}</strong>
+                    <code>{sw.lightHex} · {sw.cssVar}</code>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="fw2-spec-panel" aria-label="宽松模式三条底线劝导">
+            <h3 className="fw2-sec-title">宽松模式 · 三条体验底线（其余组件与版式自由设计）</h3>
+            <div className="fw2-loose-guardrails">
+              <article className="fw2-guardrail-card">
+                <strong>01 双主题可读对比度底线</strong>
+                <p>继承品牌主色与冷/暖中性底色基调；深浅双主题正文对比度不低于 4.5:1，白天浅色严禁暗黑硬编码块。</p>
+              </article>
+              <article className="fw2-guardrail-card">
+                <strong>02 异常直白说人话与恢复出口</strong>
+                <p>空态、弱网与报错界面给出下一步可点动作，不向用户裸露 HTTP 状态码、堆栈或英文枚举。</p>
+              </article>
+              <article className="fw2-guardrail-card">
+                <strong>03 组件形态与多框架自由权</strong>
+                <p>允许自由创造新组件、局部重构及多框架并行混搭；下方外壳与标准画板仅作灵感参考，不做阻断拦截。</p>
+              </article>
+            </div>
+          </section>
+        </div>
       )}
 
-      {!rawOnly && activeTier !== 'loose' && (
+      {!rawOnly && (
         <section className="fw2-sec" aria-label="核心外壳与重要元素约定">
           <div className="fw2-sec-head">
-            <h3 className="fw2-sec-title">外壳五要素定位（点击高亮样机区域）</h3>
+            <h3 className="fw2-sec-title">
+              {activeTier === 'loose'
+                ? '外壳五要素定位参考（宽松模式不强制，点击可高亮样机区域）'
+                : '外壳五要素结构化定位（点击高亮样机区域）'}
+            </h3>
             {selectedAnatomy && (
               <span className="fw2-sec-sub">
                 当前定位 <strong>{selectedAnatomy.pin} {selectedAnatomy.element}</strong> · 禁止：{selectedAnatomy.forbidden}
@@ -1997,7 +2160,6 @@ function Artboard00Home({
                   data-active={activePin === item.pin || undefined}
                   onMouseEnter={() => setActivePin(item.pin)}
                   onClick={() => setActivePin(item.pin)}
-                  title={`禁止：${item.forbidden}`}
                 >
                   <div className="fw2-btn-row" style={{ justifyContent: 'space-between', width: '100%' }}>
                     <span className="fw2-pin-badge">{item.pin}</span>
@@ -2007,47 +2169,12 @@ function Artboard00Home({
                   </div>
                   <strong style={{ fontSize: '0.8125rem' }}>{item.element}</strong>
                   <small>{item.spec}</small>
+                  <span className="fw2-anatomy-forbid">禁：{item.forbidden}</span>
                 </button>
               ))}
             </div>
           )}
         </section>
-      )}
-
-      {!rawOnly && activeTier === 'loose' && (
-        <details className="fw2-clean-drawer" aria-label="核心外壳与重要元素约定">
-          <summary>
-            <span>按需参考：外壳五要素定位与标准四画板跳链（宽松模式不强制）</span>
-            <span className="fw2-chip">5 项外壳参考</span>
-          </summary>
-          <div className="fw2-clean-drawer-body">
-            {profile.disabledSections?.['00.shell'] ? (
-              <SectionExemptionBanner sectionKey="00.shell" label="公共外壳五要素" disabledSections={profile.disabledSections} />
-            ) : (
-              <div className="fw2-anatomy-grid-5" style={{ paddingTop: '0.5rem' }}>
-                {profile.shellConventions.map(item => (
-                  <button
-                    key={item.pin}
-                    type="button"
-                    className="fw2-anatomy-tile"
-                    data-active={activePin === item.pin || undefined}
-                    onMouseEnter={() => setActivePin(item.pin)}
-                    onClick={() => setActivePin(item.pin)}
-                  >
-                    <div className="fw2-btn-row" style={{ justifyContent: 'space-between', width: '100%' }}>
-                      <span className="fw2-pin-badge">{item.pin}</span>
-                      <code style={{ fontSize: '0.75rem' }} className="dw-muted">
-                        {item.selectorOrFile.split(' ')[0]}
-                      </code>
-                    </div>
-                    <strong style={{ fontSize: '0.8125rem' }}>{item.element}</strong>
-                    <small>{item.spec}</small>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </details>
       )}
 
       {!rawOnly && standalone && onNavigateTab && activeTier !== 'loose' && (
@@ -2143,156 +2270,28 @@ function Artboard00Home({
         </section>
       )}
 
-      {rawOnly && typeof revision?.material?.skeleton === 'string' && revision.material.skeleton.trim() && (
-        <section className="fw2-sec" aria-label="已登记页面骨架">
-          <h3 className="fw2-sec-title">已登记页面骨架（spec/skeleton.html）</h3>
-          <div className="fw2-skeleton-stage" data-mobile={mobile || undefined}>
-            <iframe
-              className="dw-skeleton-preview"
-              sandbox=""
-              referrerPolicy="no-referrer"
-              title="页面骨架"
-              srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">${revision.material.skeleton}`}
-            />
+      {typeof revision?.material?.skeleton === 'string' && revision.material.skeleton.trim() && (
+        <section className="fw2-spec-panel" aria-label="已登记页面骨架">
+          <div className="fw2-sec-head">
+            <h3 className="fw2-sec-title">已登记页面骨架实时沙盒与源码（spec/skeleton.html）</h3>
+            <span className="fw2-chip">{mobile ? '375×812 比例框' : '桌面比例框'}</span>
           </div>
-          <details className="fw2-clean-drawer">
-            <summary>查看骨架源码</summary>
-            <div className="fw2-clean-drawer-body">
-              <pre className="fw2-custom-code-box">{revision.material.skeleton}</pre>
+          <div className="fw2-skeleton-bento-2">
+            <div className="fw2-skeleton-stage" data-mobile={mobile || undefined}>
+              <iframe
+                className="dw-skeleton-preview"
+                sandbox=""
+                referrerPolicy="no-referrer"
+                title="页面骨架"
+                srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">${revision.material.skeleton}`}
+              />
             </div>
-          </details>
+            <pre className="fw2-custom-code-box">{revision.material.skeleton}</pre>
+          </div>
         </section>
       )}
 
-      <div className="fw2-drawer-stack">
-        {!showAgentFirst && agentDrawer}
-
-        <details className="fw2-clean-drawer" open={rawOnly || undefined} aria-label="框架初衷与适用范围">
-          <summary>
-            <span>设计初衷、适用范围与系统边界（Charter）</span>
-            <span className="fw2-chip">维护：{charter?.owner ?? profile.charterSummary.owner}</span>
-          </summary>
-          <div className="fw2-clean-drawer-body">
-            <div className="fw2-clean-table-wrap">
-              <table className="fw2-clean-table">
-                <tbody>
-                  <tr>
-                    <td className="fw2-kv-key">设计初衷</td>
-                    <td>{charter?.intent ?? profile.charterSummary.intent}</td>
-                  </tr>
-                  <tr>
-                    <td className="fw2-kv-key">适用范围</td>
-                    <td>
-                      {charter
-                        ? [charter.scope.system, charter.scope.modules.join('、')].filter(Boolean).join(' · ')
-                        : profile.charterSummary.scopeText}
-                      （维护：{charter?.owner ?? profile.charterSummary.owner}）
-                      {framework && charter?.example && (
-                        <>
-                          {' · '}
-                          <Link
-                            className="ep-link"
-                            to={`/design?project=${encodeURIComponent(framework.projectId)}&design=${encodeURIComponent(charter.example.designId)}&version=${charter.example.version}`}
-                          >
-                            示意稿 {charter.example.designId} · V{charter.example.version}
-                            <ArrowUpRight size={14} />
-                          </Link>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="fw2-kv-key">解决什么</td>
-                    <td>{(charter?.problems.length ? charter.problems : profile.charterSummary.problems).join('；')}</td>
-                  </tr>
-                  <tr>
-                    <td className="fw2-kv-key">不解决什么</td>
-                    <td className="dw-muted">{(charter?.nonGoals.length ? charter.nonGoals : profile.charterSummary.nonGoals).join('；')}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            {!!charter?.ruleSources?.length && (
-              <div className="fw2-clean-table-wrap" role="region" aria-label="规则来源" tabIndex={0}>
-                <table className="fw2-clean-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">规则来源条款</th>
-                      <th scope="col">提炼出处</th>
-                      <th scope="col">源码或测试依据</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {charter.ruleSources.map(row => (
-                      <tr key={row.rule}>
-                        <td className="fw2-kv-key">{row.rule}</td>
-                        <td>{row.from}</td>
-                        <td className="dw-muted">
-                          <code>{row.evidence}</code>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {!!charter?.moduleDiffs?.length && (
-              <div className="fw2-clean-table-wrap" role="region" aria-label="模块差异" tabIndex={0}>
-                <table className="fw2-clean-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">模块</th>
-                      <th scope="col">与公共框架差异</th>
-                      <th scope="col">业务原因</th>
-                      <th scope="col">归属结论</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {charter.moduleDiffs.map(row => (
-                      <tr key={row.module + row.diff}>
-                        <td className="fw2-kv-key">{row.module}</td>
-                        <td>{row.diff}</td>
-                        <td className="dw-muted">{row.reason}</td>
-                        <td>
-                          <span className="dw-fw-status" data-state={row.decision === 'pending' ? 'draft' : 'adopted'}>
-                            {diffDecision[row.decision]}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </details>
-
-        {!rawOnly && typeof revision?.material?.skeleton === 'string' && revision.material.skeleton.trim() && (
-          <details className="fw2-clean-drawer" aria-label="已登记页面骨架">
-            <summary>
-              <span>已登记页面骨架实时沙盒（spec/skeleton.html）</span>
-              <span className="fw2-chip">{mobile ? '375×812 比例框' : '桌面比例框'}</span>
-            </summary>
-            <div className="fw2-clean-drawer-body">
-              <div className="fw2-skeleton-stage" data-mobile={mobile || undefined}>
-                <iframe
-                  className="dw-skeleton-preview"
-                  sandbox=""
-                  referrerPolicy="no-referrer"
-                  title="页面骨架"
-                  srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">${revision.material.skeleton}`}
-                />
-              </div>
-              <details>
-                <summary>查看骨架源码</summary>
-                <pre className="fw2-custom-code-box">{revision.material.skeleton}</pre>
-              </details>
-            </div>
-          </details>
-        )}
-      </div>
+      {!showAgentFirst && contractBentoRow}
     </div>
   );
 }
@@ -2359,7 +2358,7 @@ function Artboard01Principles({
             <h3 className="fw2-sec-title">{profile.flowTitle}</h3>
             <div className="fw2-flow-chain">
               {profile.flowSteps.map((st, idx) => (
-                <div key={st.step} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem' }}>
+                <div key={st.step} className="fw2-flow-item">
                   <div className="fw2-flow-node" data-highlight={st.highlight || idx === 0 || idx === profile.flowSteps.length - 1 ? 'true' : undefined}>
                     <strong>{st.step}</strong>
                     <span>{st.sub}</span>
@@ -2406,7 +2405,7 @@ function Artboard01Principles({
                     </tr>
                   </thead>
                   <tbody>
-                    {profile.adjustments.slice(0, 5).map(row => (
+                    {profile.adjustments.map(row => (
                       <tr key={row.no}>
                         <td className="dw-muted">
                           {row.no}. {row.before}
@@ -2419,33 +2418,7 @@ function Artboard01Principles({
                   </tbody>
                 </table>
               </div>
-              {profile.adjustments.length > 5 && (
-                <details className="fw2-clean-drawer">
-                  <summary>
-                    <span>展开其余 {profile.adjustments.length - 5} 项规则调整</span>
-                    <span className="fw2-chip">共 {profile.adjustments.length} 项</span>
-                  </summary>
-                  <div className="fw2-clean-drawer-body">
-                    <div className="fw2-clean-table-wrap">
-                      <table className="fw2-clean-table">
-                        <tbody>
-                          {profile.adjustments.slice(5).map(row => (
-                            <tr key={row.no}>
-                              <td className="dw-muted">
-                                {row.no}. {row.before}
-                              </td>
-                              <td>
-                                <strong>{row.after}</strong>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <p className="fw2-footnote">{profile.adjustmentsFootnote}</p>
-                  </div>
-                </details>
-              )}
+              {profile.adjustmentsFootnote && <p className="fw2-footnote">{profile.adjustmentsFootnote}</p>}
             </section>
           </div>
 
@@ -2456,133 +2429,145 @@ function Artboard01Principles({
             <SectionExemptionBanner sectionKey="01.specialMode" label={profile.specialModeTitle} disabledSections={profile.disabledSections} />
           )}
 
-          {/* 次级工程实施细则按需展开，保持画板一眼干净可读 */}
-          <div className="fw2-drawer-grid-2" aria-label="实施细则与底线抽屉组">
-            <details className="fw2-clean-drawer" aria-label="系统术语与界面用语对照">
-              <summary>
-                <span>用语对照：系统术语 → 界面用语</span>
+          {/* 结构化双列工程规范矩阵：全部默认展开平铺，供人类一眼扫读、供智能体精确对齐字段 */}
+          <div className="fw2-spec-matrix-2" aria-label="实施细则与底线结构化矩阵">
+            <section className="fw2-spec-panel" aria-label="系统术语与界面用语对照">
+              <div className="fw2-sec-head">
+                <h3 className="fw2-sec-title">用语对照：系统术语 → 界面用语</h3>
                 <span className="fw2-chip">{profile.terms.length} 组人话映射</span>
-              </summary>
-              <div className="fw2-clean-drawer-body">
-                <div className="fw2-clean-table-wrap">
-                  <table className="fw2-clean-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">系统术语（禁上界面）</th>
-                        <th scope="col">标准界面用语</th>
-                        <th scope="col">补充说明</th>
+              </div>
+              <div className="fw2-clean-table-wrap">
+                <table className="fw2-clean-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">系统术语（禁上界面）</th>
+                      <th scope="col">标准界面用语</th>
+                      <th scope="col">补充说明</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {profile.terms.map(row => (
+                      <tr key={row.systemTerm}>
+                        <td className="dw-muted">{row.systemTerm}</td>
+                        <td>
+                          <strong>{row.uiTerm}</strong>
+                        </td>
+                        <td className="dw-muted">{row.note}</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {profile.terms.map(row => (
-                        <tr key={row.systemTerm}>
-                          <td className="dw-muted">{row.systemTerm}</td>
-                          <td>
-                            <strong>{row.uiTerm}</strong>
-                          </td>
-                          <td className="dw-muted">{row.note}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </details>
+            </section>
 
-            <details className="fw2-clean-drawer" aria-label="可读性底线">
-              <summary>
-                <span>可读性底线（所有页面必须满足）</span>
+            <section className="fw2-spec-panel" aria-label="可读性底线">
+              <div className="fw2-sec-head">
+                <h3 className="fw2-sec-title">可读性底线（所有页面必须满足）</h3>
                 <span className="fw2-chip">{profile.readability.length} 项硬指标</span>
-              </summary>
-              <div className="fw2-clean-drawer-body">
-                <div className="fw2-clean-table-wrap">
-                  <table className="fw2-clean-table">
-                    <tbody>
-                      {profile.readability.map(row => (
-                        <tr key={row.label}>
-                          <td className="fw2-kv-key">{row.label}</td>
-                          <td>{row.spec}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
               </div>
-            </details>
+              <div className="fw2-clean-table-wrap">
+                <table className="fw2-clean-table">
+                  <tbody>
+                    {profile.readability.map(row => (
+                      <tr key={row.label}>
+                        <td className="fw2-kv-key">{row.label}</td>
+                        <td>{row.spec}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
 
             {!profile.disabledSections?.['01.workbench'] && (
-              <details className="fw2-clean-drawer" aria-label="工作台统一入口契约">
-                <summary>
-                  <span>{profile.workbenchTitle}</span>
+              <section className="fw2-spec-panel" aria-label="工作台统一入口契约">
+                <div className="fw2-sec-head">
+                  <h3 className="fw2-sec-title">{profile.workbenchTitle}</h3>
                   <span className="fw2-chip">{profile.workbenchEntries.length} 个区块</span>
-                </summary>
-                <div className="fw2-clean-drawer-body">
-                  <p className="fw2-sec-sub">{profile.workbenchSubtitle}</p>
-                  <div className="fw2-clean-table-wrap">
-                    <table className="fw2-clean-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">模块区块</th>
-                          <th scope="col">结构规则</th>
-                          <th scope="col">本期范围</th>
-                          <th scope="col">下一阶段</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {profile.workbenchEntries.map(row => (
-                          <tr key={row.block}>
-                            <td className="fw2-kv-key">{row.block}</td>
-                            <td>{row.rule}</td>
-                            <td>{row.currentScope}</td>
-                            <td className="dw-muted">{row.nextScope}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
                 </div>
-              </details>
-            )}
-
-            <details className="fw2-clean-drawer" aria-label="提醒不重复规则">
-              <summary>
-                <span>提醒规则：同一件事只提醒一次</span>
-                <span className="fw2-chip">{profile.reminders.length} 处出口</span>
-              </summary>
-              <div className="fw2-clean-drawer-body">
+                <p className="fw2-sec-sub">{profile.workbenchSubtitle}</p>
                 <div className="fw2-clean-table-wrap">
                   <table className="fw2-clean-table">
                     <thead>
                       <tr>
-                        <th scope="col">位置</th>
-                        <th scope="col">放什么</th>
-                        <th scope="col">形式与规则</th>
+                        <th scope="col">模块区块</th>
+                        <th scope="col">结构规则</th>
+                        <th scope="col">本期范围</th>
+                        <th scope="col">下一阶段</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {profile.reminders.map(row => (
-                        <tr key={row.place}>
-                          <td className="fw2-kv-key">{row.place}</td>
-                          <td>{row.content}</td>
-                          <td className="dw-muted">{row.rule}</td>
+                      {profile.workbenchEntries.map(row => (
+                        <tr key={row.block}>
+                          <td className="fw2-kv-key">{row.block}</td>
+                          <td>{row.rule}</td>
+                          <td>{row.currentScope}</td>
+                          <td className="dw-muted">{row.nextScope}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              </div>
-            </details>
+              </section>
+            )}
 
-            <details className="fw2-clean-drawer" aria-label="开发实现统一交互约定">
-              <summary>
-                <span>{profile.conventionsTitle}</span>
+            <section className="fw2-spec-panel" aria-label="提醒不重复规则">
+              <div className="fw2-sec-head">
+                <h3 className="fw2-sec-title">提醒规则：同一件事只提醒一次</h3>
+                <span className="fw2-chip">{profile.reminders.length} 处出口</span>
+              </div>
+              <div className="fw2-clean-table-wrap">
+                <table className="fw2-clean-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">位置</th>
+                      <th scope="col">放什么</th>
+                      <th scope="col">形式与规则</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {profile.reminders.map(row => (
+                      <tr key={row.place}>
+                        <td className="fw2-kv-key">{row.place}</td>
+                        <td>{row.content}</td>
+                        <td className="dw-muted">{row.rule}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="fw2-spec-panel" aria-label="开发实现统一交互约定">
+              <div className="fw2-sec-head">
+                <h3 className="fw2-sec-title">{profile.conventionsTitle}</h3>
                 <span className="fw2-chip">{profile.conventions.length} 条统一约定</span>
-              </summary>
-              <div className="fw2-clean-drawer-body">
+              </div>
+              <div className="fw2-clean-table-wrap">
+                <table className="fw2-clean-table">
+                  <tbody>
+                    {profile.conventions.map(row => (
+                      <tr key={row.label}>
+                        <td className="fw2-kv-key">{row.label}</td>
+                        <td>{row.spec}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {!profile.disabledSections?.['01.specialMode'] && (
+              <section className="fw2-spec-panel" aria-label="特定场景关怀增强模式">
+                <div className="fw2-sec-head">
+                  <h3 className="fw2-sec-title">{profile.specialModeTitle}</h3>
+                  <span className="fw2-chip">{profile.specialModeRows.length} 项增强</span>
+                </div>
+                <p className="fw2-sec-sub">{profile.specialModeSubtitle}</p>
                 <div className="fw2-clean-table-wrap">
                   <table className="fw2-clean-table">
                     <tbody>
-                      {profile.conventions.map(row => (
+                      {profile.specialModeRows.map(row => (
                         <tr key={row.label}>
                           <td className="fw2-kv-key">{row.label}</td>
                           <td>{row.spec}</td>
@@ -2591,45 +2576,19 @@ function Artboard01Principles({
                     </tbody>
                   </table>
                 </div>
-              </div>
-            </details>
-
-            {!profile.disabledSections?.['01.specialMode'] && (
-              <details className="fw2-clean-drawer" aria-label="特定场景关怀增强模式">
-                <summary>
-                  <span>{profile.specialModeTitle}</span>
-                  <span className="fw2-chip">{profile.specialModeRows.length} 项增强</span>
-                </summary>
-                <div className="fw2-clean-drawer-body">
-                  <p className="fw2-sec-sub">{profile.specialModeSubtitle}</p>
-                  <div className="fw2-clean-table-wrap">
-                    <table className="fw2-clean-table">
-                      <tbody>
-                        {profile.specialModeRows.map(row => (
-                          <tr key={row.label}>
-                            <td className="fw2-kv-key">{row.label}</td>
-                            <td>{row.spec}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </details>
+              </section>
             )}
           </div>
         </>
       )}
 
       {!rawOnly && rawRules && (
-        <details className="fw2-clean-drawer">
-          <summary>查看已登记规则原文（spec/rules.md）</summary>
-          <div className="fw2-clean-drawer-body">
-            <div className="dw-markdown">
-              <ReadableNotes source={rawRules} />
-            </div>
+        <section className="fw2-spec-panel" aria-label="已登记规则原文">
+          <h3 className="fw2-sec-title">已登记规则原文（spec/rules.md）</h3>
+          <div className="dw-markdown">
+            <ReadableNotes source={rawRules} />
           </div>
-        </details>
+        </section>
       )}
     </div>
   );
@@ -2909,49 +2868,51 @@ function Artboard02DesignSpec({
 
           {!rawOnly && (
           <>
-          <section className="fw2-sec" aria-label="间距阶梯">
-            <h3 className="fw2-sec-title">间距</h3>
-            <div className="fw2-space-row">
-              {profile.spacingScale.map(sp => {
-                const barHeightRem = Number((Math.max(8, sp * 1.15) / 16).toFixed(4));
-                return (
-                  <div key={sp} className="fw2-space-item">
-                    <span
-                      className="fw2-space-box"
-                      style={{
-                        width: '1.5rem',
-                        height: `${barHeightRem}rem`,
-                        background: 'color-mix(in srgb, var(--fw-brand) 26%, transparent)',
-                        borderTop: '2px solid var(--fw-brand)',
-                      }}
-                    />
-                    <span className="fw2-mono dw-muted" style={{ fontSize: '0.75rem' }}>
-                      {sp}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="fw2-sec-sub">{profile.spacingRule}</p>
-          </section>
+          <div className="fw2-token-duo">
+            <section className="fw2-sec" aria-label="间距阶梯">
+              <h3 className="fw2-sec-title">间距</h3>
+              <div className="fw2-space-row">
+                {profile.spacingScale.map(sp => {
+                  const barHeightRem = Number((Math.max(8, sp * 1.15) / 16).toFixed(4));
+                  return (
+                    <div key={sp} className="fw2-space-item">
+                      <span
+                        className="fw2-space-box"
+                        style={{
+                          width: '1.5rem',
+                          height: `${barHeightRem}rem`,
+                          background: 'color-mix(in srgb, var(--fw-brand) 26%, transparent)',
+                          borderTop: '2px solid var(--fw-brand)',
+                        }}
+                      />
+                      <span className="fw2-mono dw-muted" style={{ fontSize: '0.75rem' }}>
+                        {sp}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="fw2-sec-sub">{profile.spacingRule}</p>
+            </section>
 
-          <section className="fw2-sec" aria-label="圆角规格">
-            <h3 className="fw2-sec-title">圆角</h3>
-            <div className="fw2-radii-row">
-              {profile.radii.map(r => {
-                const radRem = Number((r.radius / 16).toFixed(4));
-                return (
-                  <div key={r.px} className="fw2-radius-item">
-                    <span className="fw2-radius-box" style={{ borderRadius: `${radRem}rem` }} />
-                    <strong style={{ fontSize: '0.7813rem' }}>{r.px}</strong>
-                    <small className="dw-muted" style={{ fontSize: '0.75rem' }}>
-                      {r.target}
-                    </small>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+            <section className="fw2-sec" aria-label="圆角规格">
+              <h3 className="fw2-sec-title">圆角</h3>
+              <div className="fw2-radii-row">
+                {profile.radii.map(r => {
+                  const radRem = Number((r.radius / 16).toFixed(4));
+                  return (
+                    <div key={r.px} className="fw2-radius-item">
+                      <span className="fw2-radius-box" style={{ borderRadius: `${radRem}rem` }} />
+                      <strong style={{ fontSize: '0.7813rem' }}>{r.px}</strong>
+                      <small className="dw-muted" style={{ fontSize: '0.75rem' }}>
+                        {r.target}
+                      </small>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
 
           <section className="fw2-sec" aria-label="阴影与抬升层级">
             <h3 className="fw2-sec-title">表面与阴影</h3>
@@ -2982,29 +2943,34 @@ function Artboard02DesignSpec({
             </div>
           </section>
 
-          <details className="fw2-clean-drawer" aria-label="底层代码组件对应表">
-            <summary>
-              <span>{profile.codeMapTitle}</span>
+          <section className="fw2-spec-panel" aria-label="底层代码组件对应表">
+            <div className="fw2-sec-head">
+              <h3 className="fw2-sec-title">{profile.codeMapTitle}</h3>
               <span className="fw2-chip">{profile.codeMappings.length} 项实现绑定</span>
-            </summary>
-            <div className="fw2-clean-drawer-body">
-              <div className="fw2-clean-table-wrap">
-                <table className="fw2-clean-table">
-                  <tbody>
-                    {profile.codeMappings.map(row => (
-                      <tr key={row.pattern}>
-                        <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{row.pattern}</td>
-                        <td className="fw2-mono" style={{ whiteSpace: 'nowrap' }}>
-                          <code>{row.component}</code>
-                        </td>
-                        <td className="dw-muted">{row.rule}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
             </div>
-          </details>
+            <div className="fw2-clean-table-wrap">
+              <table className="fw2-clean-table">
+                <thead>
+                  <tr>
+                    <th scope="col">界面模式</th>
+                    <th scope="col">标准代码组件</th>
+                    <th scope="col">强制约束规则</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {profile.codeMappings.map(row => (
+                    <tr key={row.pattern}>
+                      <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{row.pattern}</td>
+                      <td className="fw2-mono" style={{ whiteSpace: 'nowrap' }}>
+                        <code>{row.component}</code>
+                      </td>
+                      <td className="dw-muted">{row.rule}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
           </>
           )}
         </div>
@@ -3468,28 +3434,26 @@ function ComponentSpecimenCard({
         )}
       </div>
 
-      <details className="fw2-comp-spec-drawer">
-        <summary>
-          <span>规格与层级约束</span>
-        </summary>
+      <div className="fw2-comp-spec-open" aria-label={`${spec.title} 规格与层级约束`}>
         <div>
-          <p style={{ margin: 0 }}>{spec.rule}</p>
-          {spec.kind === 'button' && spec.buttonData && (
-            <table className="fw2-clean-table" style={{ fontSize: '0.75rem', marginTop: '0.5rem' }}>
-              <tbody>
-                {spec.buttonData.hierarchyRows.map(row => (
-                  <tr key={row.role}>
-                    <td>
-                      <strong>{row.role}</strong>
-                    </td>
-                    <td className="dw-muted">{row.desc}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          <dt>契约</dt>
+          <dd>{spec.rule}</dd>
         </div>
-      </details>
+        {spec.kind === 'button' && spec.buttonData && (
+          <table className="fw2-clean-table" style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>
+            <tbody>
+              {spec.buttonData.hierarchyRows.map(row => (
+                <tr key={row.role}>
+                  <td>
+                    <strong>{row.role}</strong>
+                  </td>
+                  <td className="dw-muted">{row.desc}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </article>
   );
 }
@@ -3618,12 +3582,12 @@ function Artboard03Components({
       )}
 
       {!rawOnly && rawComponents && (
-        <details className="dw-surface">
-          <summary>查看已登记组件规范原文（spec/components.md）</summary>
+        <section className="fw2-spec-panel" aria-label="已登记组件规范原文">
+          <h3 className="fw2-sec-title">已登记组件规范原文（spec/components.md）</h3>
           <div className="dw-markdown">
             <ReadableNotes source={rawComponents} />
           </div>
-        </details>
+        </section>
       )}
     </div>
   );
@@ -3989,7 +3953,7 @@ export function FrameworkFullscreenCanvas({
   const totalBoards = 5 + customBoards.length;
 
   const [viewMode, setViewMode] = useState<'board' | 'single' | 'scroll'>('board');
-  const [boardScale, setBoardScale] = useState<'wall' | 'wide'>('wall');
+  const [boardScale, setBoardScale] = useState<'wall' | 'mid' | 'wide'>('wall');
   const [focusedBoard, setFocusedBoard] = useState<string>('00');
   const [agentFirst, setAgentFirst] = useState(false);
   const [metaGovOpen, setMetaGovOpen] = useState(false);
@@ -4247,7 +4211,15 @@ export function FrameworkFullscreenCanvas({
                 onClick={() => setBoardScale('wall')}
               >
                 <Columns2 size={13} style={{ display: 'inline', marginRight: '0.25rem', verticalAlign: '-2px' }} />
-                适应同屏
+                全景 55%
+              </button>
+              <button
+                type="button"
+                data-testid="canvas-scale-mid"
+                aria-pressed={boardScale === 'mid'}
+                onClick={() => setBoardScale('mid')}
+              >
+                适中 75%
               </button>
               <button
                 type="button"
@@ -4255,7 +4227,7 @@ export function FrameworkFullscreenCanvas({
                 aria-pressed={boardScale === 'wide'}
                 onClick={() => setBoardScale('wide')}
               >
-                100% 宽幅
+                100% 原寸
               </button>
             </div>
           )}
