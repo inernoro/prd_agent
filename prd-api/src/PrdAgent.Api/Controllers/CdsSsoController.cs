@@ -94,6 +94,31 @@ public sealed class CdsSsoController(
 
     private sealed record ProjectCheck(string State, string ReturnUrl);
 
+    public sealed record BindingCheckRequest(string? Ticket);
+
+    [AllowAnonymous]
+    [HttpPost("binding/status")]
+    [RequestSizeLimit(1024)]
+    public async Task<IActionResult> CheckBinding([FromBody] BindingCheckRequest request, CancellationToken ct)
+    {
+        if (settings.PreviewBindingScope is null || !settings.IsForRequest(Request)) return NotFound();
+        if (!IsSameOrigin() || request.Ticket is not { Length: 43 }) return Forbid();
+        try
+        {
+            var subject = await client.CheckBindingTicketAsync(request.Ticket, ct);
+            if (subject is null) return Unauthorized();
+            var linked = await sessions.BoundAccountsAsync(subject, ct);
+            foreach (var id in linked)
+                if (await sessions.FindLoginUserAsync(id, ct) is not null) return Ok(new { state = "linked" });
+            return Ok(new { state = linked.Count == 0 ? "unbound" : "denied" });
+        }
+        catch (Exception ex) when (IsUpstreamFailure(ex, ct))
+        {
+            logger.LogWarning("CDS binding check unavailable ({Reason})", ex.GetBaseException().GetType().Name);
+            return BindingUnavailable();
+        }
+    }
+
     [Authorize]
     [HttpGet("binding")]
     public async Task<IActionResult> Binding(CancellationToken ct, bool panel = false)

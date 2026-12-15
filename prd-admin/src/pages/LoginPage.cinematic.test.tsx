@@ -105,6 +105,21 @@ describe('登录表单与快速入场', () => {
     expect(host.textContent?.includes('切换 CDS 账号')).toBe(!hidden);
   });
 
+  it('浮窗预检只展示绑定指引，切换到已绑定账号后自动恢复且不触发登录', async () => {
+    api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: false, cdsEnabled: true } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ enabled: true, panelBinding: true })));
+    await mount();
+    expect(host.querySelector('a[data-cds-login-entry]')?.getAttribute('data-cds-binding-check')).toBe('/api/v1/auth/cds/binding/status');
+    const report = (detail: string) => act(async () => { document.dispatchEvent(new CustomEvent('cds:binding-status', { detail })); });
+    await report('unbound');
+    expect(host.textContent).toContain('绑定当前账号');
+    expect(host.textContent).toContain('切换 CDS 账号');
+    await report('linked');
+    expect(host.textContent).not.toContain('绑定当前账号');
+    expect(host.textContent).not.toContain('切换 CDS 账号');
+    expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
   it.each(['unbound', 'denied'])('CDS 返回 %s 后撤回无效快捷登录，切换账号保留原目标', async (result) => {
     api.getSsoOptions.mockResolvedValue({ success: true, data: { items: [], passwordLoginDisabled: false, cdsEnabled: true } });
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => Response.json({ enabled: true, panelBinding: true })));

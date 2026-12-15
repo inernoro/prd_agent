@@ -700,8 +700,20 @@ function LoginCard({
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const panelOwnsCdsLogin = cdsEnabled && !cdsRejection && cdsPanelBinding && !passwordLoginDisabled;
+  const [panelRejection, setPanelRejection] = useState<string | null>(null);
+  useEffect(() => {
+    if (!panelOwnsCdsLogin) return;
+    // A display hint only. The OIDC callback always verifies the actual account.
+    const update = (event: Event) => {
+      const state = (event as CustomEvent<unknown>).detail;
+      setPanelRejection(state === 'unbound' || state === 'denied' ? state : null);
+    };
+    document.addEventListener('cds:binding-status', update);
+    return () => document.removeEventListener('cds:binding-status', update);
+  }, [panelOwnsCdsLogin]);
+  const reason = cdsRejection || (panelOwnsCdsLogin ? panelRejection : null);
   const showCdsLogin = cdsEnabled && !cdsRejection && !panelOwnsCdsLogin;
-  const canSwitchCds = cdsEnabled && !panelOwnsCdsLogin;
+  const canSwitchCds = cdsEnabled && (!panelOwnsCdsLogin || Boolean(reason));
   const hasSso = canSwitchCds || canRecheckCds || ssoOptions.length > 0;
   const cdsHref = `${api.auth.cdsStart()}?${new URLSearchParams({ returnUrl })}`;
   const buildSsoHref = (option: SsoLoginOption) => {
@@ -737,7 +749,7 @@ function LoginCard({
     <LoginForm title={onCancelVerification ? '验证当前 MAP 账号' : '登录 MAP'}>
       {passwordLoginDisabled && <p className="cinema-form-description">使用企业单点登录</p>}
       {panelOwnsCdsLogin && !ssoLoading && (
-        <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector />
+        <a hidden href={cdsHref} data-cds-login-entry data-cds-project-account-selector data-cds-binding-check={api.auth.cdsBindingStatus()} />
       )}
 
       {/* Form */}
@@ -809,10 +821,10 @@ function LoginCard({
           </>
         )}
 
-        {!error && cdsRejection && (
+        {!error && reason && (
           <p role="status" className="cinema-form-description">
-            {CDS_SSO_ERRORS.get(cdsRejection)}
-            {cdsRejection === 'unbound' && (passwordLoginDisabled
+            {CDS_SSO_ERRORS.get(reason)}
+            {reason === 'unbound' && (passwordLoginDisabled
               ? '请切换到已绑定的 CDS 账号，或联系项目管理员。'
               : cdsPanelBinding
                 ? '请先用 MAP 个人账号登录，再打开左下角 CDS 浮窗，在「快捷登录」中选择「绑定当前账号」。'

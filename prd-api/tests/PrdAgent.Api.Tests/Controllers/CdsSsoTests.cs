@@ -70,6 +70,38 @@ public sealed class CdsSsoTests
     }
 
     [Fact]
+    public async Task BindingProbeUsesOnlyConfiguredSiteAndRejectsOtherProjects()
+    {
+        var factory = new Mock<IHttpClientFactory>();
+        var calls = 0;
+        var project = "other";
+        factory.Setup(f => f.CreateClient(nameof(CdsSsoClient))).Returns(() => new HttpClient(new FixtureHandler(request =>
+        {
+            calls++;
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("https://cds.shared.test/api/hosted-sso/panel/check", request.RequestUri!.AbsoluteUri);
+            Assert.Null(request.Headers.Authorization);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { sub = "person", projectId = project }),
+                    System.Text.Encoding.UTF8, "application/json")
+            };
+        })));
+        var settings = CdsSsoSettings.Read(Preview("one"));
+        var client = new CdsSsoClient(settings, factory.Object);
+        var proof = new string('A', 43);
+        var ct = CancellationToken.None;
+        var isolated = new CdsSsoClient(CdsSsoSettings.Read(Configuration(ReturnUri)), factory.Object);
+        Assert.Null(await isolated.CheckBindingTicketAsync(proof, ct));
+        Assert.Null(await client.CheckBindingTicketAsync(new string('!', 43), ct));
+        Assert.Equal(0, calls);
+        Assert.Null(await client.CheckBindingTicketAsync(proof, ct));
+        project = "map";
+        Assert.Equal("person", await client.CheckBindingTicketAsync(proof, ct));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
     public void ConflictingHistoricalPreferencesRequireChoiceUntilUserSetsDefault()
     {
         var a = new CdsSsoAccountBinding { Scope = "first", LocalAccount = "a" };

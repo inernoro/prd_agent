@@ -45,6 +45,7 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
     // Only account links cross previews. Flow cookies, delegation keys and OIDC
     // audiences continue to use the exact site above.
     internal string? PreviewBindingScope { get; private set; }
+    internal string? PreviewProjectId { get; private set; }
     internal IReadOnlyList<string> LegacyBindingScopes { get; private set; } = [];
 
     private sealed record PreviewBindingSites(string Issuer, string ProjectId, string Database,
@@ -58,6 +59,7 @@ public sealed record CdsSsoSettings(Uri? Issuer, string ClientId, Uri? RedirectU
             || string.IsNullOrWhiteSpace(project) || string.IsNullOrWhiteSpace(database)
             || project.Contains('|') || database.Contains('|')) return;
 
+        PreviewProjectId = project;
         PreviewBindingScope = $"{Issuer}|map-preview-bindings-v1|{project}|{database}";
         var raw = config["CdsSso:PreviewBindingSites"];
         if (string.IsNullOrWhiteSpace(raw)) return;
@@ -198,6 +200,25 @@ public sealed class CdsSsoClient
         return new(subject, tokens.AccessToken,
             startedAt.AddSeconds(Math.Min(tokens.ExpiresIn, MaxLifetime.TotalSeconds)), identity.PreferredUsername);
     }
+
+    // This one-use lookup never enters the authorization code or token flow.
+    internal async Task<string?> CheckBindingTicketAsync(string ticket, CancellationToken ct)
+    {
+        if (_settings.PreviewBindingScope is null || ticket.Length != 43
+            || ticket.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_')) return null;
+        using var client = _clients.CreateClient(nameof(CdsSsoClient));
+        using var response = await client.PostAsJsonAsync(new Uri(_settings.Issuer!, "/api/hosted-sso/panel/check"), new
+        {
+            ticket, clientId = _settings.ClientId, redirectUri = _settings.RedirectUri!.AbsoluteUri
+        }, ct);
+        if (IsDenied(response.StatusCode)) return null;
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<BindingCheck>(cancellationToken: ct);
+        return result?.Sub is { Length: > 0 and <= 128 } sub
+            && result.ProjectId == _settings.PreviewProjectId ? sub : null;
+    }
+
+    private sealed record BindingCheck(string Sub, string ProjectId);
 
     internal async Task<CdsSsoIdentity?> GetIdentityAsync(string accessToken, CancellationToken ct)
     {
