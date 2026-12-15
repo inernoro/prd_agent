@@ -381,7 +381,9 @@ describe('已受理部署的持久输入与重启恢复', () => {
     const exit = vi.fn((code: number) => { exitCode = code; atExit = mongo.snapshot(); observeExit(); });
     const selfMaintenance = maintenanceRuntime();
     const maintenanceOwner = selfMaintenance.acquire({ source: 'self-update', actor: 'owned-exit-boundary' })!;
+    const parkDashboard = vi.fn();
     const schedule = vm.runInNewContext(code.outputText, {
+      parkDashboard,
       config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, selfMaintenance,
       process: { env, exit }, console: { warn: vi.fn() },
       getRestartWait: () => null, setRestartWait: vi.fn(), endSelfUpdateDrain: vi.fn(),
@@ -443,6 +445,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
       expect(interrupt).toHaveBeenCalledTimes(hasPid ? 1 : 0);
       expect(service.get(run.id)?.status).toBe(preserve || !hasPid ? 'queued' : 'failed');
       expect(exit).toHaveBeenCalledTimes(shouldExit ? 1 : 0);
+      expect(parkDashboard.mock.calls).toEqual(shouldExit ? [[cdsDir]] : []);
       if (!hasPid) {
         expect(blocker.isCurrent()).toBe(true);
         expect(coordinator.hasWaitingOperation(run.operationId!, run.operationGeneration!)).toBe(true);
@@ -553,7 +556,9 @@ describe('已受理部署的持久输入与重启恢复', () => {
       expect(result).toBe(scenario.flush);
       if (scenario.flush !== 'flushed') await writing;
       if (scenario.flush === 'flushed' && scenario.pid) settleAdmissionBlocker(coordinator, blocker);
+      const parkDashboard = vi.fn();
       const schedule = vm.runInNewContext(code.outputText, {
+        parkDashboard,
         config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, selfMaintenance,
         process: { env, exit }, console: { warn: vi.fn() },
         getRestartWait: () => null, setRestartWait: restartWait, endSelfUpdateDrain: releaseGate,
@@ -591,6 +596,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
       if (scenario.pid) { expect(Number.isSafeInteger(pidAtReturn) && pidAtReturn! > 0).toBe(true); expect(closed).toEqual({ code: handedOff ? 0 : 1, signal: null }); expect(errors).toEqual([]); }
       else { expect(pidAtReturn).toBeUndefined(); expect(errors).toEqual(['ENOENT']); }
       expect(outcome === null).toBe(handedOff); expect(exit).not.toHaveBeenCalled();
+      expect(parkDashboard.mock.calls).toEqual(handedOff ? [[cdsDir]] : []);
       if (handedOff) {
         expect(timers).toHaveLength(2); expect(timers[0].ms).toBeGreaterThanOrEqual(0); expect(timers[0].ms).toBeLessThanOrEqual(1000);
         expect(trace.lastIndexOf(`timer:${timers[0].ms}`)).toBeGreaterThan(trace.indexOf('interrupt'));
@@ -713,7 +719,9 @@ describe('已受理部署的持久输入与重启恢复', () => {
     expect(code.diagnostics?.filter(item => item.category === ts.DiagnosticCategory.Error)).toEqual([]);
     const exit = vi.fn();
     const interrupt = vi.spyOn(coordinator, 'interruptAll');
+    const parkDashboard = vi.fn();
     const schedule = vm.runInNewContext(code.outputText, {
+      parkDashboard,
       config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, selfMaintenance,
       process: { env: { PATH: '/usr/bin:/bin', TZ: 'UTC', LANG: 'C' }, exit }, console: { warn: vi.fn() },
       getRestartWait: () => null, setRestartWait: vi.fn(), endSelfUpdateDrain: () => { trace.push('drain-open'); },
@@ -763,7 +771,9 @@ describe('已受理部署的持久输入与重启恢复', () => {
       expect(git('rev-parse', 'HEAD')).toBe(updatedHead);
       expect(fs.existsSync(marker)).toBe(false); expect(exit).not.toHaveBeenCalled();
       expect(maintenanceOwner.restartScheduled).toBe(false); expect(timers).toEqual([]);
-      expect(interrupt).toHaveBeenCalledOnce(); expect(blocker.isCurrent()).toBe(false);
+      expect(interrupt).toHaveBeenCalledOnce();
+      expect(parkDashboard).not.toHaveBeenCalled();
+      expect(blocker.isCurrent()).toBe(false);
       expect(service.get(run.id)?.status).toBe('queued'); expect(service.get(run.id)?.failure).toBeUndefined();
       expect(state.getState().deploymentIntents![run.id]).toEqual(originalIntent);
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).deploymentIntents[run.id]).toEqual(originalIntent);
@@ -798,7 +808,9 @@ describe('已受理部署的持久输入与重启恢复', () => {
     const launch = routes.slice(routes.indexOf('async function scheduleDetachedCdsRestart'), routes.indexOf('async function flushBranchStateBeforeSuccess'));
     expect(launch).toContain('input.preserveQueued === true && permit?.hasChildPid === true');
     expect(launch.indexOf('stateService.flush()')).toBeGreaterThan(launch.indexOf('interruptAll('));
-    expect(launch.indexOf('await permit.release()')).toBeLessThan(launch.indexOf('process.exit(plannedMasterExitCode(input.source))'));
+    expect(launch.indexOf('await permit.release()')).toBeGreaterThan(launch.indexOf('stateService.flush()'));
+    expect(launch.indexOf('parkDashboard(cdsDir)')).toBeGreaterThan(launch.indexOf('await permit.release()'));
+    expect(launch.indexOf('parkDashboard(cdsDir)')).toBeLessThan(launch.indexOf('process.exit(plannedMasterExitCode(input.source))'));
     expect(routes.match(/await scheduleDetachedCdsRestart\(/g)).toHaveLength(3);
     expect(routes.match(/rollback: rollbackCheckpoint/g)).toHaveLength(2);
     const rollbacks = routes.match(/const rollbackCheckpoint = async \(\): Promise<void> => \{[\s\S]*?\n    \};/g);
