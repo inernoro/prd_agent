@@ -133,6 +133,7 @@ import { isDrainBlockedPath, selfUpdateDrainBlockReason } from './services/deplo
 import { createCdsSystemConnectionsRouter } from './routes/cds-system-connections.js';
 import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } from './services/connection/pairing-service.js';
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
+import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
@@ -212,7 +213,7 @@ import { createHumanProjectAccessMiddleware } from './middleware/human-project-a
 import { ARTIFACT_VERIFICATION_SOURCE } from './shared/artifact-verification-metrics.js';
 import { createUserProjectAccessRouter } from './routes/user-project-access.js';
 import { resolveActorFromRequest } from './services/actor-resolver.js';
-import type { StateService } from './services/state.js';
+import { selfUpdateCompletionAt, type StateService } from './services/state.js';
 import type { WorktreeService } from './services/worktree.js';
 import type { ContainerService } from './services/container.js';
 import type { ProxyService } from './services/proxy.js';
@@ -238,6 +239,7 @@ import {
   type HttpRequestKind,
   type HttpLogSink,
 } from './services/http-log-store.js';
+import { beginOperationRequest } from './services/operation-hotspots.js';
 import type { ServerEventLogSink, ServerEventCategory, ServerEventSeverity } from './services/server-event-log-store.js';
 import type { BranchOperationCoordinator } from './services/branch-operation-coordinator.js';
 import { computeBundleFreshness } from './services/bundle-freshness.js';
@@ -769,6 +771,7 @@ function normalizedPrivateWorkspacePath(value: unknown) {
 }
 
 function requestPathForLogs(req: express.Request, res: express.Response): string {
+  if (res.locals.cdsOperationHotspots) return req.path;
   const raw = req.originalUrl || req.url || '/';
   const planning = normalizedPrivateWorkspacePath(raw);
   if (planning) return planning;
@@ -1355,6 +1358,10 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /host-stats': '获取主机状态',
     'GET /cds-system/perf-health': '运维健康观测',
     'GET /cds-system/diagnostics/main-thread': '主线程诊断',
+    'GET /cds-system/diagnostics/operation-hotspots': '查看操作耗时和服务负载',
+    'GET /cds-system/diagnostics/ops-trend': '查看主机负载和构建队列趋势',
+    'GET /cds-system/diagnostics/ops-events': '查看构建、部署和版本更新事件',
+    'GET /cds-system/diagnostics/ops-visits': '查看浏览器分版本耗时',
     'GET /cds-system/diagnostics/browser-evidence': '浏览器观测记录',
     'POST /client-performance': '页面性能观测',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
@@ -2565,12 +2572,17 @@ export function createServer(deps: ServerDeps): express.Express {
   // 全部 text/event-stream 端点；非 SSE 响应只多两个闭包。数据见
   // GET /api/cds-system/diagnostics/main-thread 的 mainThread.sseOpen / sse。
   app.use(sseConnectionTrackerMiddleware);
+  const switchDomain = deps.config.switchDomain?.toLowerCase();
+  const isSwitchHost = (req: express.Request) => switchDomain && (req.headers.host || '').split(':')[0].toLowerCase() === switchDomain;
   // 密封存储初始化端点永远不接收客户端材料。必须在任何 body parser 和认证
   // 之前识别并脱敏；否则畸形或超限 JSON 会在 Express 解析阶段提前失败，
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
     if (/^\/(?:login|connect-device|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
-    if (/^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/(?:operation-hotspots|ops-trend|ops-events|ops-visits)\/?$/i.test(req.path)) {
+      res.locals.cdsOperationHotspots = true;
+    }
+    if (res.locals.cdsOperationHotspots || /^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
       res.locals.cdsSuppressRequestBodyLog = true;
       res.locals.cdsSuppressRequestDetails = true;
       res.locals.cdsSkipHttpLog = true;
@@ -2580,6 +2592,14 @@ export function createServer(deps: ServerDeps): express.Express {
       (res.locals as { cdsSuppressRequestBodyLog?: boolean }).cdsSuppressRequestBodyLog = true;
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails = true;
       (res.locals as { cdsSuppressActivity?: boolean }).cdsSuppressActivity = true;
+    }
+    // 在读请求体前开始，上传中断也能结算。只为白名单动作挂回调，独立于持久日志。
+    if (!res.locals.cdsSuppressRequestDetails && !isSwitchHost(req)) {
+      const finish = beginOperationRequest(req.method, req.path);
+      if (finish) {
+        res.once('finish', function (this: express.Response) { finish(this.statusCode); });
+        res.once('close', finish);
+      }
     }
     next();
   });
@@ -2939,6 +2959,8 @@ export function createServer(deps: ServerDeps): express.Express {
   // Persistent HTTP log for master/dashboard requests. This intentionally
   // writes one Mongo document per request, never an array inside cds_state.
   app.use((req, res, next) => {
+    // 诊断轮询不应进入它所观察的活跃请求、响应采集与落盘流程。
+    if (res.locals.cdsOperationHotspots) return next();
     const suppressRequestDetails = Boolean(
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails,
     );
@@ -3103,11 +3125,9 @@ export function createServer(deps: ServerDeps): express.Express {
   });
 
   // ── Switch domain middleware (before auth) ──
-  const switchDomain = deps.config.switchDomain?.toLowerCase();
   if (switchDomain) {
     app.use((req, res, next) => {
-      const host = (req.headers.host || '').split(':')[0].toLowerCase();
-      if (host === switchDomain) {
+      if (isSwitchHost(req)) {
         deps.proxyService.handleSwitchFromExpress(req, res);
         return;
       }
@@ -3230,6 +3250,8 @@ export function createServer(deps: ServerDeps): express.Express {
   };
   const previewAccess = new PlanningPreviewAccess({
     store: previewAccessStore,
+    hosted: host => isPreviewInstance() || clusterIdentity.getConfig()?.role === 'member'
+      ? undefined : resolvePanelSso()?.previewAccessTarget(host),
     approver: async (projectId, userId) => {
       const user = await authService?.findUserById(userId);
       if (!user || !activeProjectMember(user, projectId)) return undefined;
@@ -5411,7 +5433,11 @@ export function createServer(deps: ServerDeps): express.Express {
       fromSha: record.fromSha,
       toSha: record.toSha,
       status: record.status,
+      timingVersion: record.timingVersion,
+      startedAt: record.startedAt,
       durationMs: record.durationMs,
+      readyAt: record.readyAt,
+      handoffMs: record.handoffMs,
       totalElapsedMs: record.totalElapsedMs,
       updateMode: record.updateMode,
       timings: record.timings,
@@ -6004,10 +6030,17 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new ExperienceArchive(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db') : undefined;
   app.locals.browserEvidence = Boolean(archive);
   if (archive) deps.registerResourceShutdown?.(() => archive.close());
+  const operations = !isPreviewInstance() && deps.registerResourceShutdown
+    ? new OpsHistory(() => deps.stateService.getState(), planningMongoUri,
+      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive)) : undefined;
+  if (operations) {
+    operations.start();
+    deps.registerResourceShutdown?.(() => operations.close());
+  }
   app.use('/api', createCdsSystemDiagnosticsRouter(archive && {
     store: archive,
     currentBuild: async () => (await fs.promises.readFile(path.join(installedWebDist, '.build-sha'), 'utf8')).trim(),
-  }));
+  }, operations));
   // 离机备份（R2）配置入口，系统级。先实测再落盘、落盘后热生效，见 routes/cds-system-offsite-backup.ts。
   app.use('/api', createCdsSystemOffsiteBackupRouter());
   app.use('/api', createCdsSystemSealedStorageRouter({
@@ -6232,7 +6265,7 @@ export function createServer(deps: ServerDeps): express.Express {
       cdsAt: sha => {
         const update = deps.stateService.getSelfUpdateHistory(20)
           .find(row => row.status === 'success' && row.toSha && sha.startsWith(row.toSha.toLowerCase()));
-        return update ? new Date(Date.parse(update.ts) + (update.totalElapsedMs ?? 0)).toISOString() : undefined;
+        return selfUpdateCompletionAt(update);
       },
       production: projectId => readDesignProductionRelease(deps.stateService, projectId),
       applicationRoots: projectId => deps.stateService.getBuildProfiles().filter(profile => profile.projectId === projectId)

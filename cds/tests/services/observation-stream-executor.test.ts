@@ -47,6 +47,54 @@ afterEach(async () => {
 });
 
 describe('独立启动日志执行槽真实进程', () => {
+  it('仅预热一槽，小工厂按并发补齐，满载时显式拒绝且不从 Master 创建进程', async () => {
+    const pool = await streams(3); vi.clearAllMocks();
+    const initial = pool.getStats(); const ready = pool.getLifecycle();
+    expect(initial.actors).toHaveLength(1);
+    const ac = new AbortController(); const started = new Set<string>();
+    const open = (id: string) => pool.exec(`echo ${id}; exec sleep 30`, {
+      signal: ac.signal, timeout: 0, onData: chunk => { started.add(chunk.trim()); },
+    }).catch(error => error.code);
+    const running = [open('one')];
+    try {
+      await until(() => started.has('one'));
+      expect(pool.getStats().actors).toHaveLength(1);
+      running.push(open('two'));
+      await until(() => started.has('two'));
+      expect(pool.getStats().actors).toHaveLength(2);
+      running.push(open('three'));
+      await until(() => started.has('three'));
+      await expect(pool.exec('echo denied', { onData: () => {} })).rejects.toMatchObject({ code: 'capacity' });
+      const full = pool.getStats();
+      expect(full).toMatchObject({ factoryPid: initial.factoryPid, supervisorPid: initial.supervisorPid, active: 3, admitted: 3, queued: 0 });
+      expect(new Set(full.actors.map(actor => actor.pid)).size).toBe(3);
+      expect(pool.getLifecycle()).toEqual(ready);
+      expect(childProcess.spawn).not.toHaveBeenCalled(); expect(childProcess.exec).not.toHaveBeenCalled();
+    } finally { ac.abort(); }
+    expect(await Promise.all(running)).toEqual(['cancelled', 'cancelled', 'cancelled']);
+    expect(pool.getStats()).toMatchObject({ admitted: 0, active: 0, bytes: 0 });
+  });
+
+  it('扩容时已取消的请求不会在新槽就绪后执行，超时仅终止所属流', async () => {
+    const pool = await streams(2); const dir = await directory(); const sentinel = path.join(dir, 'cancelled');
+    const ac = new AbortController(); let entered = false;
+    const running = pool.exec('echo active; exec sleep 30', {
+      signal: ac.signal, timeout: 0, onData: () => { entered = true; },
+    }).catch(error => error.code);
+    try {
+      await until(() => entered);
+      const cancelled = new AbortController();
+      const pending = pool.exec(`touch ${shellQuoteArg(sentinel)}`, { signal: cancelled.signal, onData: () => {} });
+      cancelled.abort();
+      await expect(pending).rejects.toMatchObject({ code: 'cancelled' });
+      expect((await pool.exec('echo ready', { onData: () => {} })).exitCode).toBe(0);
+      await expect(access(sentinel)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(pool.exec('exec sleep 30', { timeout: 100, onData: () => {} })).rejects.toMatchObject({ code: 'deadline' });
+      expect(pool.getStats()).toMatchObject({ active: 1, admitted: 1 });
+    } finally { ac.abort(); }
+    expect(await running).toBe('cancelled');
+  });
+
   it('超过10MiB的实际输出不捕获全文，回调按序消费后才完成且不从Master创建', async () => {
     const pool = await streams(); vi.clearAllMocks();
     let prefix = ''; let received = 0;
@@ -74,15 +122,18 @@ describe('独立启动日志执行槽真实进程', () => {
     })).rejects.toMatchObject({ code: 'unavailable' });
     for (let i = 0; i < 300; i++) { try { await access(marker); break; } catch { await new Promise(r => setTimeout(r, 10)); } }
     await access(marker); expect(pool.getStats().admitted).toBe(1);
+    expect((await pool.exec('echo expand', { onData: () => {} })).exitCode).toBe(0);
+    const expanded = pool.getStats(); expect(expanded.actors).toHaveLength(2);
     process.kill(-before.factoryPid!, 'SIGKILL'); await failed;
     expect(pool.getStats().admitted).toBe(0);
     await until(() => !pool.getStats().unavailable && !!pool.getStats().factoryPid && pool.getStats().factoryPid !== before.factoryPid);
     expect(pool.getStats().supervisorPid).toBe(before.supervisorPid);
+    expect(pool.getStats().actors).toHaveLength(1);
     let observed = '';
     expect((await pool.exec('echo new-stream', { timeout: 5000, onData: chunk => { observed += chunk; } })).exitCode).toBe(0);
     expect(observed.trim()).toBe('new-stream'); expect(pool.getStats().admitted).toBe(0);
     expect((await readFile(executions, 'utf8')).trim()).toBe('once');
-    for (const pid of [before.factoryPid!, ...before.actors.map(actor => actor.pid)]) {
+    for (const pid of [before.factoryPid!, ...expanded.actors.map(actor => actor.pid)]) {
       const state = await new ShellExecutor().exec(`ps -o stat= -p ${pid}`);
       expect(state.stdout.trim()).toMatch(/^(Z.*)?$/);
     }

@@ -284,18 +284,13 @@ export function parseTopology(
           placed.add(m.id);
           return { id: m.id, prefixes: m.prefixes ?? [], viaConvention: Boolean(m.viaConvention) };
         });
-      const title =
-        site.kind === 'main'
-          ? entryHost !== '预览入口未就绪'
-            ? `主站 · ${entryHost}`
-            : '主域名业务集群'
-          : `子站 · ${site.subdomain}`;
+      const title = site.kind === 'main' ? '主站' : `子站 · ${site.subdomain}`;
       const subtitle =
         site.kind === 'main'
           ? site.shellSource === 'convention'
             ? '壳按名兜底 / · 前缀分流'
-            : '壳承接 / · 前缀与专属服务'
-          : '独立子域业务整体';
+            : '壳承接 / · 前缀分流'
+          : '独立子域站点';
       return {
         id: site.id,
         kind: site.kind,
@@ -446,7 +441,7 @@ export function parseTopology(
     .filter((pid) => isWorkerRole(pid))
     .map((pid) => {
       const sub = nodeById.get(pid)?.subdomain;
-      return { id: pid, routeLabel: sub ? `子域 ${sub}` : '异步任务 · 不对外' };
+      return { id: pid, routeLabel: sub ? `子域 ${sub}` : '异步任务' };
     });
   const totalWorkerItems = [...subWorkers, ...internalWorkers];
   const splitWorkerBand = totalWorkerItems.length >= 2 || subWorkers.length > 0;
@@ -461,7 +456,7 @@ export function parseTopology(
     .filter((pid) => !(splitWorkerBand && isWorkerRole(pid)))
     .map((pid) => {
       const sub = nodeById.get(pid)?.subdomain;
-      return { id: pid, routeLabel: sub ? `子域 ${sub}` : '内网 · 跨服务调用' };
+      return { id: pid, routeLabel: sub ? `子域 ${sub}` : '内网服务' };
     });
 
   const clusters: ArchitectureCluster[] = [];
@@ -560,17 +555,29 @@ export function parseTopology(
   const conflictsOf = (pid: string): string[] =>
     orderedSites.flatMap((site) => site.conflicts.filter((c) => c.ids.includes(pid)).map((c) => c.prefix));
 
+  const publicEntryServiceIds = new Set<string>();
+  for (const s of stackedSites) {
+    if (s.shell) publicEntryServiceIds.add(s.shell);
+    for (const m of s.members) publicEntryServiceIds.add(m.id);
+  }
+  for (const it of subsiteServices) publicEntryServiceIds.add(it.id);
+
   const neighborsOf = (target: string): Set<string> => {
     const related = new Set<string>([target]);
     if (target === 'entry') {
-      for (const g of siteGroups) {
-        if (g.shell) related.add(g.shell);
-        for (const m of g.members) related.add(m.id);
+      if (publicEntryServiceIds.size > 0) {
+        for (const sid of publicEntryServiceIds) related.add(sid);
+      } else {
+        for (const c of clusters) {
+          for (const sid of c.allServiceIds) related.add(sid);
+        }
       }
       return related;
     }
-    for (const g of siteGroups) {
-      if (g.shell === target || g.members.some((m) => m.id === target)) related.add('entry');
+    if (publicEntryServiceIds.size > 0) {
+      if (publicEntryServiceIds.has(target)) related.add('entry');
+    } else if (clusters.some((c) => c.allServiceIds.includes(target))) {
+      related.add('entry');
     }
     for (const pe of prefixEdges) {
       if (pe.from === target) related.add(pe.to);
@@ -673,6 +680,8 @@ export interface DirectedBusPath {
   kind: 'entry' | 'prefix' | 'call' | 'data' | 'iso';
   d: string;
   dashed?: boolean;
+  subtleAtRest?: boolean;
+  hiddenAtRest?: boolean;
   animated?: boolean;
   markerEnd?: 'arrow-neutral' | 'arrow-call' | 'arrow-ok' | 'arrow-warn';
   touchNodes: string[];
@@ -701,6 +710,8 @@ export interface ClusterFrameLayout {
   kind: ClusterKind;
   band: 1 | 2;
   rect: LayoutRect;
+  headerRect: LayoutRect;
+  showSubtitle: boolean;
   title: string;
   subtitle: string;
   totalCount: number;
@@ -717,6 +728,7 @@ export interface ServiceCardLayout {
   clusterId: string;
   rect: LayoutRect;
   routeTag?: string;
+  routeTitle?: string;
   routeInferred?: boolean;
   entryLink?: { name: string; url: string };
   rowIdx: number;
@@ -734,6 +746,8 @@ export interface StoreCardLayout {
 
 export interface DataFrameLayout {
   rect: LayoutRect;
+  leftHeaderRect: LayoutRect;
+  isoHeaderRect: LayoutRect;
   leftZoneW: number;
   leftTitle: string;
   leftNote?: string;
@@ -747,6 +761,7 @@ export interface DirectedArchitectureLayout {
   width: number;
   height: number;
   entryBox: LayoutRect;
+  stackGwEntriesBelow: boolean;
   gwEntries: Array<{ name: string; url: string }>;
   clusterFrames: ClusterFrameLayout[];
   serviceCards: Map<string, ServiceCardLayout>;
@@ -814,30 +829,80 @@ export function buildOrthoPath(
   return { d, segments };
 }
 
+/** 生成从左到右（或反向）跨泳道平滑水平三次贝塞尔曲线（端点切线严格水平，确保宽翼箭头水平端正落位），并附带空隙中轴包络线段供 G6/G7 几何守卫校验 */
+function buildLaneCurvePath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  endpoints: string[],
+  midGapX?: number,
+): { d: string; segments: AxisSegment[] } {
+  const rx1 = Math.round(x1 * 10) / 10;
+  const ry1 = Math.round(y1 * 10) / 10;
+  const rx2 = Math.round(x2 * 10) / 10;
+  const ry2 = Math.round(y2 * 10) / 10;
+  const span = Math.abs(rx2 - rx1);
+  const dir = rx2 >= rx1 ? 1 : -1;
+  const dx = Math.max(18, Math.round(span * 0.48 * 10) / 10);
+  const d =
+    Math.abs(ry2 - ry1) <= 1
+      ? `M${rx1} ${ry1} L${rx2} ${ry2}`
+      : `M${rx1} ${ry1} C${Math.round((rx1 + dir * dx) * 10) / 10} ${ry1}, ${Math.round((rx2 - dir * dx) * 10) / 10} ${ry2}, ${rx2} ${ry2}`;
+  const mx =
+    midGapX !== undefined
+      ? Math.round(midGapX * 10) / 10
+      : Math.round(((rx1 + rx2) / 2) * 10) / 10;
+  const polyPts: Array<[number, number]> =
+    Math.abs(ry2 - ry1) <= 1
+      ? [
+          [rx1, ry1],
+          [rx2, ry2],
+        ]
+      : [
+          [rx1, ry1],
+          [mx, ry1],
+          [mx, ry2],
+          [rx2, ry2],
+        ];
+  return { d, segments: buildOrthoPath(polyPts, endpoints).segments };
+}
+
 const ARCH_GEO = {
-  outerMarginX: 24, // 左侧预留 24 单位外侧总线走线走廊（x=11 处走跨层汇聚竖干线，绝不碰任何框）
+  outerMarginX: 24,
   outerTop: 14,
-  outerBottom: 16,
-  entryW: 316,
-  entryH: 52,
-  entryGapY: 36,
-  cardW: 244, // 24 字符长服务名（如 imp-worker-product-batch）单行完整可读零截断
-  cardBaseH: 52,
-  replicaRowH: 29,
-  cardGapX: 20, // 双列中间留足 20 单位中央走线巷道（xAlley = frame.cx）
-  cardGapY: 16, // 行间留足 16 单位水平走线通道，供同行有高副本卡时的侧向绕行
-  tierBusGapY: 32,
-  framePadX: 16,
-  frameHeaderH: 34,
-  framePadB: 18, // 框底留足 18 单位供底排同框回边绕行
-  frameGapX: 22,
-  bandGapY: 36,
-  dataBusGapY: 46,
-  storeCardW: 196,
-  storeCardH: 76,
-  storeGap: 12,
-  isoZoneMinW: 256,
+  outerBottom: 18,
+  entryW: 340,
+  entryH: 58,
+  entryGapY: 44, // 留足 44 单位层间开阔通道，确保宽大箭头完整舒展不被遮挡
+  cardW: 256, // 基础最小卡宽，实际每集群按最长服务名与副标题动态放宽（上限 368）以消除省略号截断
+  cardMaxW: 368,
+  cardBaseH: 58,
+  replicaRowH: 31,
+  cardGapX: 26, // 双列中间留足 26 单位中央走线巷道
+  cardGapY: 26, // 行间留足 26 单位开阔箭头与走线空间
+  tierBusGapY: 36, // 壳 -> 前缀成员 / 专属内网服务之间留足 36 单位垂直箭头空间
+  framePadX: 18,
+  frameHeaderH: 40, // 标题栏 24 单位高 + 下方 12 单位净空隔离带，零穿字
+  framePadB: 18,
+  frameGapX: 26, // 并排集群之间留足 26 单位中央垂直走线走廊
+  bandGapY: 44, // 上下业务层之间留足 44 单位开阔走廊，突出宽箭头流向
+  dataBusGapY: 48, // 服务层与底部数据底座之间留足 48 单位汇聚走廊
+  storeCardW: 236,
+  storeCardH: 84,
+  storeGap: 14,
+  isoZoneMinW: 270,
 } as const;
+
+/** 按自托管 Inter（比例字体 0.585em）与 JetBrains Mono（等宽 0.615em）及中文（1.02em）估算文本宽度（画布内统一采用 14u = 0.875rem 字号保障缩放后 >= 9px 可读） */
+function estimateTextUnits(text: string, fontSizeUnits = 14, mono = false): number {
+  const asciiFactor = mono ? 0.615 : 0.585;
+  let units = 0;
+  for (const ch of text) {
+    units += ch.charCodeAt(0) > 0x7f ? fontSizeUnits * 1.02 : fontSizeUnits * asciiFactor;
+  }
+  return Math.ceil(units);
+}
 
 export interface LayoutArchitectureOptions {
   availWidthUnits?: number;
@@ -983,14 +1048,77 @@ export function layoutDirectedArchitecture(
   const hasIsoFlow = Boolean(options.hasIsoFlow);
   const isoPreview = Boolean(options.isoPreview);
   const entries = options.entries ?? [];
+  const availUnits = options.availWidthUnits && options.availWidthUnits > 0 ? options.availWidthUnits : 1020;
 
-  const cardH = (pid: string): number => G.cardBaseH + Math.max(0, extraRowsOf(pid)) * G.replicaRowH;
+  // 先分配全部公开入口链接，以便在测量每个集群与每张服务卡宽度时将入口按钮文本一并计入，彻底消除省略号截断
+  const allocatedLinks = allocateEntryLinks(topo, entries, options.previewUrl, collapsedSet);
 
-  // 第一步：先在局部坐标系 (0,0) 计算每个集群框的内部卡片摆放与框宽高
+  const measureCardNeed = (
+    pid: string,
+    routeTag?: string,
+  ): {
+    needW: number;
+    row1FixedW: number;
+    row1TextW: number;
+    row2FixedW: number;
+    row2TextW: number;
+  } => {
+    const name = topo.nodeById.get(pid)?.name || pid;
+    const link = allocatedLinks.serviceEntryLink.get(pid);
+    const tagText = link ? routeTag || link.name : routeTag || '';
+    const extraReplicas = extraRowsOf(pid);
+    const hasExtraReplicas = extraReplicas > 0;
+    const replicaPillW = hasExtraReplicas
+      ? estimateTextUnits(`x${Math.max(2, extraReplicas)}`, 14, true) + 18
+      : 0;
+    const actionAreaW = (hasExtraReplicas ? 78 : 52) + replicaPillW;
+    const row1FixedW = 20 + 30 + 6 + 6 + actionAreaW;
+    const row1TextW = estimateTextUnits(name, 14, false);
+    const row2FixedW =
+      20 +
+      10 +
+      estimateTextUnits('单实例', 14, false) +
+      6 +
+      (tagText ? (link ? 18 : 10) : 0) +
+      estimateTextUnits(':49999', 14, true) +
+      6;
+    const row2TextW = tagText ? estimateTextUnits(tagText, 14, true) : 0;
+    return {
+      needW: Math.max(G.cardW, row1FixedW + row1TextW, row2FixedW + row2TextW),
+      row1FixedW,
+      row1TextW,
+      row2FixedW,
+      row2TextW,
+    };
+  };
+
+  const cardH = (pid: string, colW: number, routeTag?: string): number => {
+    const m = measureCardNeed(pid, routeTag);
+    const availRow1TextW = Math.max(48, colW - m.row1FixedW);
+    const availRow2TextW = Math.max(48, colW - m.row2FixedW);
+    const row1ExtraLines = Math.max(0, Math.ceil((m.row1TextW * 1.01) / availRow1TextW) - 1);
+    const row2ExtraLines =
+      m.row2TextW > 0 ? Math.max(0, Math.ceil((m.row2TextW * 1.01) / availRow2TextW) - 1) : 0;
+    return G.cardBaseH + (row1ExtraLines + row2ExtraLines) * 19 + Math.max(0, extraRowsOf(pid)) * G.replicaRowH;
+  };
+
+  const capClusterColW = (desiredColW: number, cols: number): number => {
+    const maxInnerForAvail = availUnits - G.outerMarginX * 2 - G.framePadX * 2;
+    const fitPerCol =
+      cols >= 2
+        ? Math.floor((maxInnerForAvail - (cols - 1) * G.cardGapX) / cols)
+        : maxInnerForAvail;
+    const upper = availUnits < 760 ? Math.max(242, Math.min(G.cardMaxW, fitPerCol)) : G.cardMaxW;
+    return Math.min(upper, Math.max(availUnits < 760 ? Math.min(G.cardW, upper) : G.cardW, desiredColW));
+  };
+
+  // 第一步：在局部坐标系 (0,0) 按真实文案测量并摆放每个集群框的卡片与标题栏
   interface PreparedCluster {
     cluster: ArchitectureCluster;
     w: number;
     h: number;
+    colCardW: number;
+    showSubtitle: boolean;
     collapsible: boolean;
     collapsed: boolean;
     entryLocalX: number;
@@ -1003,6 +1131,7 @@ export function layoutDirectedArchitecture(
       w: number;
       h: number;
       routeTag?: string;
+      routeTitle?: string;
       routeInferred?: boolean;
       rowIdx: number;
       isBottomRow: boolean;
@@ -1014,16 +1143,33 @@ export function layoutDirectedArchitecture(
     attachSpec?: Array<{ pid: string; calledBy: string[] }>;
   }
 
+  const measureHeaderNeed = (c: ArchitectureCluster, collapsible: boolean): { minHdrW: number; fullHdrW: number } => {
+    const cLink = allocatedLinks.clusterEntryLink.get(c.id);
+    const minHdrW =
+      28 +
+      estimateTextUnits(c.title, 14.5) +
+      (cLink ? estimateTextUnits(cLink.name, 14) + 38 : 0) +
+      (collapsible ? 78 : 0) +
+      18;
+    const fullHdrW = minHdrW + (c.subtitle ? estimateTextUnits(`· ${c.subtitle}`, 14) + 14 : 0);
+    return { minHdrW, fullHdrW };
+  };
+
   const prepareCluster = (c: ArchitectureCluster): PreparedCluster => {
     const collapsible = c.allServiceIds.length >= 3;
     const collapsed = collapsible && collapsedSet.has(c.id);
+    const { minHdrW, fullHdrW } = measureHeaderNeed(c, collapsible);
+
     if (collapsed) {
-      const w = G.cardW + G.framePadX * 2;
-      const h = G.frameHeaderH + 46 + G.framePadB;
+      const colCardW = capClusterColW(Math.max(G.cardW, minHdrW - G.framePadX * 2), 1);
+      const w = Math.max(colCardW + G.framePadX * 2, minHdrW);
+      const h = G.frameHeaderH + 48 + G.framePadB;
       return {
         cluster: c,
         w,
         h,
+        colCardW,
+        showSubtitle: w >= fullHdrW,
         collapsible,
         collapsed: true,
         entryLocalX: w / 2,
@@ -1036,21 +1182,37 @@ export function layoutDirectedArchitecture(
     if (c.kind === 'composite-site' && c.site) {
       const s = c.site;
       const maxCols = Math.max(1, s.members.length >= 2 || s.attached.length >= 2 ? 2 : 1);
-      const innerW = maxCols * G.cardW + (maxCols - 1) * G.cardGapX;
-      const w = innerW + G.framePadX * 2;
+      const shellTag =
+        s.kind === 'main' ? (s.shellInferred ? '壳 · 兜底 /' : '壳 · 承接 /') : `子域 ${s.subdomain ?? ''}`;
+      const memberTagOf = (prefixes: string[]): string =>
+        prefixes.length === 0
+          ? '/'
+          : prefixes.length === 1
+            ? prefixes[0]
+            : `${prefixes[0]} +${prefixes.length - 1}`;
+
+      const cardNeeds: number[] = [];
+      if (s.shell) cardNeeds.push(measureCardNeed(s.shell, shellTag).needW);
+      for (const m of s.members) cardNeeds.push(measureCardNeed(m.id, memberTagOf(m.prefixes)).needW);
+      for (const a of s.attached) cardNeeds.push(measureCardNeed(a.id, '专属内网').needW);
+
+      const colCardW = capClusterColW(Math.max(G.cardW, ...cardNeeds), maxCols);
+      const innerW = maxCols * colCardW + (maxCols - 1) * G.cardGapX;
+      const w = Math.max(innerW + G.framePadX * 2, minHdrW);
       let cy = G.frameHeaderH;
       const localCards: PreparedCluster['localCards'] = [];
       let rowCounter = 0;
 
       if (s.shell) {
-        const sh = cardH(s.shell);
+        const sh = cardH(s.shell, colCardW, shellTag);
         localCards.push({
           pid: s.shell,
-          lx: (w - G.cardW) / 2,
+          lx: (w - colCardW) / 2,
           ly: cy,
-          w: G.cardW,
+          w: colCardW,
           h: sh,
-          routeTag: s.kind === 'main' ? (s.shellInferred ? '壳 · 兜底 /' : '壳 · 承接 /') : `子域 ${s.subdomain ?? ''}`,
+          routeTag: shellTag,
+          routeTitle: shellTag,
           routeInferred: s.shellInferred,
           rowIdx: rowCounter,
           isBottomRow: false,
@@ -1066,21 +1228,22 @@ export function layoutDirectedArchitecture(
         for (let i = 0; i < s.members.length; i += cols) {
           const slice = s.members.slice(i, i + cols);
           memberRows.push(slice.map((m) => ({ pid: m.id, prefixes: m.prefixes, viaConvention: m.viaConvention })));
-          if (i > 0) cy += 22; // 第二排起预留中央走廊分叉横槽 + 前缀胶囊空间
-          const rowW = slice.length * G.cardW + (slice.length - 1) * G.cardGapX;
+          if (i > 0) cy += 30; // 多排前缀成员留足 30 单位中央走廊分叉横槽与宽箭头空间
+          const rowW = slice.length * colCardW + (slice.length - 1) * G.cardGapX;
           const startX = (w - rowW) / 2;
           let rowMaxH = 0;
           slice.forEach((m, j) => {
-            const mh = cardH(m.id);
+            const pfxTag = memberTagOf(m.prefixes);
+            const mh = cardH(m.id, colCardW, pfxTag);
             rowMaxH = Math.max(rowMaxH, mh);
-            const pfx = m.prefixes.slice(0, 2).join(' ') + (m.prefixes.length > 2 ? ` +${m.prefixes.length - 2}` : '');
             localCards.push({
               pid: m.id,
-              lx: startX + j * (G.cardW + G.cardGapX),
+              lx: startX + j * (colCardW + G.cardGapX),
               ly: cy,
-              w: G.cardW,
+              w: colCardW,
               h: mh,
-              routeTag: pfx || '/',
+              routeTag: pfxTag,
+              routeTitle: m.prefixes.join('、') || '/',
               routeInferred: m.viaConvention,
               rowIdx: rowCounter,
               isBottomRow: false,
@@ -1097,19 +1260,20 @@ export function layoutDirectedArchitecture(
         for (let i = 0; i < s.attached.length; i += cols) {
           const slice = s.attached.slice(i, i + cols);
           if (i > 0) cy += G.cardGapY;
-          const rowW = slice.length * G.cardW + (slice.length - 1) * G.cardGapX;
+          const rowW = slice.length * colCardW + (slice.length - 1) * G.cardGapX;
           const startX = (w - rowW) / 2;
           let rowMaxH = 0;
           slice.forEach((a, j) => {
-            const ah = cardH(a.id);
+            const ah = cardH(a.id, colCardW, '专属内网');
             rowMaxH = Math.max(rowMaxH, ah);
             localCards.push({
               pid: a.id,
-              lx: startX + j * (G.cardW + G.cardGapX),
+              lx: startX + j * (colCardW + G.cardGapX),
               ly: cy,
-              w: G.cardW,
+              w: colCardW,
               h: ah,
-              routeTag: `专属内网 · 由 ${a.calledBy.join('/')} 调用`,
+              routeTag: '专属内网',
+              routeTitle: a.calledBy.length > 0 ? `专属内网 · 由 ${a.calledBy.join('、')} 调用` : '专属内网',
               rowIdx: rowCounter,
               isBottomRow: false,
             });
@@ -1127,6 +1291,8 @@ export function layoutDirectedArchitecture(
         cluster: c,
         w,
         h,
+        colCardW,
+        showSubtitle: w >= fullHdrW,
         collapsible,
         collapsed: false,
         entryLocalX: w / 2,
@@ -1139,14 +1305,15 @@ export function layoutDirectedArchitecture(
     }
 
     // 网格型集群（独立子域组 / 后台 Worker 组 / 公共内网组）
-    // 当同层左侧已有 2 列宽的主站框时，独立子域组若 <= 3 项采用紧凑单列纵排，使总画布宽度锁在 3 列以内（1440 屏 100% 原生清晰度！）
     const preferSingleColSidecar =
       c.kind === 'subsite-grid' &&
       c.items.length <= 3 &&
       topo.clusters.some((other) => other.kind === 'composite-site' && (other.site?.members.length ?? 0) >= 2);
     const cols = !preferSingleColSidecar && c.items.length >= 2 ? 2 : 1;
-    const innerW = cols * G.cardW + (cols - 1) * G.cardGapX;
-    const w = innerW + G.framePadX * 2;
+    const maxNeed = Math.max(G.cardW, ...c.items.map((it) => measureCardNeed(it.id, it.routeLabel).needW));
+    const colCardW = capClusterColW(maxNeed, cols);
+    const innerW = cols * colCardW + (cols - 1) * G.cardGapX;
+    const w = Math.max(innerW + G.framePadX * 2, minHdrW);
     let cy = G.frameHeaderH;
     const localCards: PreparedCluster['localCards'] = [];
     let rowCounter = 0;
@@ -1154,19 +1321,20 @@ export function layoutDirectedArchitecture(
     for (let i = 0; i < c.items.length; i += cols) {
       const slice = c.items.slice(i, i + cols);
       if (i > 0) cy += G.cardGapY;
-      const rowW = slice.length * G.cardW + (slice.length - 1) * G.cardGapX;
+      const rowW = slice.length * colCardW + (slice.length - 1) * G.cardGapX;
       const startX = (w - rowW) / 2;
       let rowMaxH = 0;
       slice.forEach((item, j) => {
-        const ih = cardH(item.id);
+        const ih = cardH(item.id, colCardW, item.routeLabel);
         rowMaxH = Math.max(rowMaxH, ih);
         localCards.push({
           pid: item.id,
-          lx: startX + j * (G.cardW + G.cardGapX),
+          lx: startX + j * (colCardW + G.cardGapX),
           ly: cy,
-          w: G.cardW,
+          w: colCardW,
           h: ih,
           routeTag: item.routeLabel,
+          routeTitle: item.routeLabel,
           routeInferred: item.inferred,
           rowIdx: rowCounter,
           isBottomRow: false,
@@ -1182,6 +1350,8 @@ export function layoutDirectedArchitecture(
       cluster: c,
       w,
       h: cy + G.framePadB,
+      colCardW,
+      showSubtitle: w >= fullHdrW,
       collapsible,
       collapsed: false,
       entryLocalX: w / 2,
@@ -1195,10 +1365,8 @@ export function layoutDirectedArchitecture(
   const band1List = prepared.filter((p) => p.cluster.band === 1);
   const band2List = prepared.filter((p) => p.cluster.band === 2);
 
-  const availUnits = options.availWidthUnits && options.availWidthUnits > 0 ? options.availWidthUnits : 960;
   const maxFramesPerRow = availUnits < 820 ? 1 : 2;
 
-  // 将同一层的集群框按可用宽度排成 1 或 2 列（窄分屏自动单列纵排，保持 100% 原生清晰字号，不强缩到 75%）
   const packRows = (list: PreparedCluster[]): PreparedCluster[][] => {
     const out: PreparedCluster[][] = [];
     for (let i = 0; i < list.length; i += maxFramesPerRow) {
@@ -1229,18 +1397,1382 @@ export function layoutDirectedArchitecture(
 
   const stackDataVertical = availUnits < 820;
   const storeCols = Math.max(1, Math.min(2, shownInfra.length || 1));
+  const minStoreCardW = availUnits < 700 ? 216 : G.storeCardW;
   const minLeftDataW =
-    shownInfra.length === 0 ? 260 : storeCols * G.storeCardW + (storeCols - 1) * G.storeGap + 32;
+    shownInfra.length === 0 ? 260 : storeCols * minStoreCardW + (storeCols - 1) * G.storeGap + 32;
   const minDataFrameW = stackDataVertical
     ? Math.max(minLeftDataW, G.isoZoneMinW + 32)
-    : minLeftDataW + 16 + G.isoZoneMinW + 32;
+    : minLeftDataW + 18 + G.isoZoneMinW + 32;
 
   const rowTotalW = (row: PreparedCluster[]): number =>
     row.reduce((s, p) => s + p.w, 0) + Math.max(0, row.length - 1) * G.frameGapX;
 
-  const allocatedLinks = allocateEntryLinks(topo, entries, options.previewUrl, collapsedSet);
-  const unclaimedGwCount = allocatedLinks.unclaimedGwEntries.length;
-  const desiredEntryW = unclaimedGwCount > 1 ? 472 : 360;
+  const measureFlexWrapHeight = (
+    items: Array<{ w: number; h: number }>,
+    maxRowW: number,
+    gapX: number,
+    gapY: number,
+  ): number => {
+    if (items.length === 0) return 0;
+    let totalH = 0;
+    let curW = 0;
+    let rowMaxH = 0;
+    for (const it of items) {
+      const w = Math.min(maxRowW, it.w);
+      if (curW === 0) {
+        curW = w;
+        rowMaxH = it.h;
+      } else if (curW + gapX + w <= maxRowW) {
+        curW += gapX + w;
+        rowMaxH = Math.max(rowMaxH, it.h);
+      } else {
+        totalH += rowMaxH + gapY;
+        curW = w;
+        rowMaxH = it.h;
+      }
+    }
+    totalH += rowMaxH;
+    return totalH;
+  };
+
+  const unclaimedGwEntries = allocatedLinks.unclaimedGwEntries;
+  const unclaimedGwCount = unclaimedGwEntries.length;
+
+  // 宽屏与抽屉全景模式（availUnits >= 820）：采用借鉴 Kiali / Datadog 的均衡宽列从左到右四泳道有向图（网关 -> 站点入口 -> 业务 API / Worker -> 数据底座），消除纵向 5 层高塔裁切与瘦长空柱
+  if (availUnits >= 820) {
+    const LANE_PAD_X = 12;
+    const LANE_GAP_12 = 28;
+    const LANE_GAP_23 = 30;
+    const LANE_GAP_DATA = 46;
+    const FRAME_STACK_GAP_Y = 12;
+    const LANE_CARD_GAP_Y = 10;
+    const LANE_CONNECTED_CARD_GAP_Y = 19;
+    const LANE_FRAME_PAD_L = 12;
+    const LANE_FRAME_PAD_B = 12;
+    const LANE_HEADER_H = 38;
+    const MIN_BALANCED_CARD_W = 260;
+    const LANE_MAX_CARD_W = 306;
+
+    const adjacentEdgePairs = new Set<string>();
+    for (const pe of topo.prefixEdges) {
+      adjacentEdgePairs.add(`${pe.from}<->${pe.to}`);
+      adjacentEdgePairs.add(`${pe.to}<->${pe.from}`);
+    }
+    for (const se of topo.svcEdges) {
+      adjacentEdgePairs.add(`${se.from}<->${se.to}`);
+      adjacentEdgePairs.add(`${se.to}<->${se.from}`);
+    }
+
+    interface LaneSpec {
+      id: string;
+      semanticSiteId: string;
+      lane: 2 | 3;
+      kind: ClusterKind;
+      band: 1 | 2;
+      isPublicEntry: boolean;
+      shellInferred: boolean;
+      shellPid?: string;
+      title: string;
+      subtitle: string;
+      collapsible: boolean;
+      collapsed: boolean;
+      totalCount: number;
+      allServiceIds: string[];
+      entryLink?: { name: string; url: string };
+      cards: Array<{
+        pid: string;
+        routeTag?: string;
+        routeTitle?: string;
+        routeInferred?: boolean;
+      }>;
+    }
+
+    const memberTagOf = (prefixes: string[]): string =>
+      prefixes.length === 0
+        ? '/'
+        : prefixes.length === 1
+          ? prefixes[0]
+          : `${prefixes[0]} +${prefixes.length - 1}`;
+
+    const lane2Specs: LaneSpec[] = [];
+    const lane3Specs: LaneSpec[] = [];
+
+    for (const c of topo.clusters) {
+      const cLink = allocatedLinks.clusterEntryLink.get(c.id);
+      if (c.kind === 'composite-site' && c.site) {
+        const s = c.site;
+        const shellTag =
+          s.kind === 'main' ? (s.shellInferred ? '壳 · 兜底 /' : '壳 · 承接 /') : `子域 ${s.subdomain ?? ''}`;
+
+        const frontendCards: LaneSpec['cards'] = [];
+        const backendCards: LaneSpec['cards'] = [];
+
+        if (s.shell) {
+          frontendCards.push({
+            pid: s.shell,
+            routeTag: shellTag,
+            routeTitle: shellTag,
+            routeInferred: s.shellInferred,
+          });
+          for (const m of s.members) {
+            const pfxTag = memberTagOf(m.prefixes);
+            const cardItem = {
+              pid: m.id,
+              routeTag: pfxTag,
+              routeTitle: m.prefixes.join('、') || '/',
+              routeInferred: m.viaConvention,
+            };
+            if (topo.nodeById.get(m.id)?.role === 'web') {
+              frontendCards.push(cardItem);
+            } else {
+              backendCards.push(cardItem);
+            }
+          }
+        } else {
+          for (const m of s.members) {
+            const pfxTag = memberTagOf(m.prefixes);
+            frontendCards.push({
+              pid: m.id,
+              routeTag: pfxTag,
+              routeTitle: m.prefixes.join('、') || '/',
+              routeInferred: m.viaConvention,
+            });
+          }
+        }
+
+        for (const a of s.attached) {
+          backendCards.push({
+            pid: a.id,
+            routeTag: '专属内网',
+            routeTitle: a.calledBy.length > 0 ? `专属内网 · 由 ${a.calledBy.join('、')} 调用` : '专属内网',
+          });
+        }
+
+        if (frontendCards.length > 0) {
+          const fCollapsible = frontendCards.length >= 3;
+          const fCollapsed = fCollapsible && collapsedSet.has(c.id);
+          lane2Specs.push({
+            id: c.id,
+            semanticSiteId: c.id,
+            lane: 2,
+            kind: c.kind,
+            band: 1,
+            isPublicEntry: true,
+            shellInferred: Boolean(s.shellInferred),
+            shellPid: s.shell,
+            title: c.title,
+            subtitle: backendCards.length > 0 ? '站点入口' : c.subtitle,
+            collapsible: fCollapsible,
+            collapsed: fCollapsed,
+            totalCount: frontendCards.length,
+            allServiceIds: frontendCards.map((x) => x.pid),
+            entryLink: cLink,
+            cards: fCollapsed ? [] : frontendCards,
+          });
+        }
+
+        if (backendCards.length > 0) {
+          const bId = frontendCards.length > 0 ? `backend:${c.id}` : c.id;
+          const bCollapsible = backendCards.length >= 3;
+          const bCollapsed = bCollapsible && collapsedSet.has(bId);
+          lane3Specs.push({
+            id: bId,
+            semanticSiteId: c.id,
+            lane: 3,
+            kind: c.kind,
+            band: 2,
+            isPublicEntry: false,
+            shellInferred: false,
+            title: frontendCards.length > 0 ? `${c.title} · 后端服务` : c.title,
+            subtitle: s.members.length > 0 ? '前缀与专属 API' : '专属内网服务',
+            collapsible: bCollapsible,
+            collapsed: bCollapsed,
+            totalCount: backendCards.length,
+            allServiceIds: backendCards.map((x) => x.pid),
+            cards: bCollapsed ? [] : backendCards,
+          });
+        }
+      } else if (c.kind === 'subsite-grid') {
+        const collapsible = c.allServiceIds.length >= 3;
+        const collapsed = collapsible && collapsedSet.has(c.id);
+        lane2Specs.push({
+          id: c.id,
+          semanticSiteId: c.id,
+          lane: 2,
+          kind: c.kind,
+          band: 1,
+          isPublicEntry: true,
+          shellInferred: false,
+          title: c.title,
+          subtitle: c.subtitle,
+          collapsible,
+          collapsed,
+          totalCount: c.allServiceIds.length,
+          allServiceIds: c.allServiceIds,
+          entryLink: cLink,
+          cards: collapsed
+            ? []
+            : c.items.map((it) => ({
+                pid: it.id,
+                routeTag: it.routeLabel,
+                routeTitle: it.routeLabel,
+                routeInferred: it.inferred,
+              })),
+        });
+      } else {
+        const collapsible = c.allServiceIds.length >= 3;
+        const collapsed = collapsible && collapsedSet.has(c.id);
+        lane3Specs.push({
+          id: c.id,
+          semanticSiteId: c.id,
+          lane: 3,
+          kind: c.kind,
+          band: 2,
+          isPublicEntry: false,
+          shellInferred: false,
+          title: c.title,
+          subtitle: c.subtitle,
+          collapsible,
+          collapsed,
+          totalCount: c.allServiceIds.length,
+          allServiceIds: c.allServiceIds,
+          entryLink: cLink,
+          cards: collapsed
+            ? []
+            : c.items.map((it) => ({
+                pid: it.id,
+                routeTag: it.routeLabel,
+                routeTitle: it.routeLabel,
+                routeInferred: it.inferred,
+              })),
+        });
+      }
+    }
+
+    const specHasNonAdjacentIntraEdge = (sp: LaneSpec): boolean => {
+      if (sp.collapsed || sp.cards.length < 3) return false;
+      for (let i = 0; i < sp.cards.length; i += 1) {
+        for (let j = i + 2; j < sp.cards.length; j += 1) {
+          if (adjacentEdgePairs.has(`${sp.cards[i].pid}<->${sp.cards[j].pid}`)) return true;
+        }
+      }
+      return false;
+    };
+    const lane2PadR = lane2Specs.some(specHasNonAdjacentIntraEdge) ? 22 : 12;
+    const lane3PadR = lane3Specs.some(specHasNonAdjacentIntraEdge) ? 22 : 12;
+
+    const measureSpecMinW = (sp: LaneSpec, padR: number): { frameW: number; fullHdrW: number } => {
+      const minHdrW =
+        26 +
+        estimateTextUnits(sp.title, 14.2) +
+        (sp.entryLink ? estimateTextUnits(sp.entryLink.name, 13.8) + 36 : 0) +
+        (sp.collapsible ? 74 : 0) +
+        14;
+      const fullHdrW = minHdrW + (sp.subtitle ? estimateTextUnits(`· ${sp.subtitle}`, 13.8) + 12 : 0);
+      const maxCardW =
+        sp.cards.length > 0
+          ? Math.max(
+              MIN_BALANCED_CARD_W,
+              ...sp.cards.map((item) => Math.min(LANE_MAX_CARD_W, measureCardNeed(item.pid, item.routeTag).needW)),
+            )
+          : MIN_BALANCED_CARD_W;
+      return {
+        frameW: Math.min(336, Math.max(maxCardW + LANE_FRAME_PAD_L + padR, Math.min(336, minHdrW))),
+        fullHdrW,
+      };
+    };
+
+    // 1) 第 1 泳道（公网入口网关）：宽实饱满的横向网关枢纽卡片（宽 274..290），贴合内容高度并垂直居中锚定
+    const hostTextW = Math.max(
+      estimateTextUnits(topo.entryHost, 14.2, true),
+      estimateTextUnits('公网入口网关 · 域名与前缀总分发', 13.8),
+    );
+    const gwPillTextWidths = unclaimedGwEntries.map((e) =>
+      Math.ceil(estimateTextUnits(e.name, 13.8) * 1.05),
+    );
+    const maxRawGwPillW = gwPillTextWidths.length > 0 ? Math.max(...gwPillTextWidths.map((w) => w + 36)) : 0;
+    const lane1W = Math.min(
+      290,
+      Math.max(274, 68 + hostTextW + 18, Math.min(290, maxRawGwPillW + 24)),
+    );
+    const stackGwEntriesBelow = unclaimedGwCount > 0;
+    const entryLeftTextAvailW = Math.max(120, lane1W - 80);
+    const entryHostExtraLines = Math.max(
+      0,
+      Math.ceil((estimateTextUnits(topo.entryHost, 14.2, true) * 1.06) / entryLeftTextAvailW) - 1,
+    );
+    const entrySubExtraLines = Math.max(
+      0,
+      Math.ceil((estimateTextUnits('公网入口网关 · 域名与前缀总分发', 13.8, false) * 1.05) / entryLeftTextAvailW) - 1,
+    );
+    const entryTextWrapH = (entryHostExtraLines + entrySubExtraLines) * 19;
+    const pillContainerAvailW = Math.max(140, lane1W - 24);
+    const gwPillItems = gwPillTextWidths.map((tw) => {
+      const pillTextAvailW = Math.max(48, pillContainerAvailW - 36);
+      const pillExtraLines = Math.max(0, Math.ceil((tw * 1.05) / pillTextAvailW) - 1);
+      return {
+        w: Math.min(pillContainerAvailW, tw + 36),
+        h: 26 + pillExtraLines * 19,
+      };
+    });
+    const gwPillsTotalH = measureFlexWrapHeight(gwPillItems, pillContainerAvailW, 4, 4);
+    const lane1EntryH = stackGwEntriesBelow
+      ? G.entryH + entryTextWrapH + gwPillsTotalH + 14
+      : G.entryH + entryTextWrapH;
+
+    // 2) 第 2 泳道（站点与子域入口）与第 3 泳道（业务 API / 公共内网 / Worker）：列宽上限与 measureSpecMinW 一致对齐（284..336），超长标题自动多行增高绝不截断
+    const lane2Measured = lane2Specs.map((sp) => measureSpecMinW(sp, lane2PadR));
+    const lane3Measured = lane3Specs.map((sp) => measureSpecMinW(sp, lane3PadR));
+    const lane2W =
+      lane2Specs.length > 0
+        ? Math.min(336, Math.max(284, ...lane2Measured.map((m) => m.frameW)))
+        : 0;
+    const lane3W =
+      lane3Specs.length > 0
+        ? Math.min(336, Math.max(292, ...lane3Measured.map((m) => m.frameW)))
+        : 0;
+
+    // 3) 第 4 泳道（共享数据底座 + 统一战线数据库隔离）：饱满单列卡片盒，贴合内容高度垂直居中
+    const leftTitle = hasExplicitRefs
+      ? `共享基础设施 · 已引用 ${topo.referencedInfra.length}`
+      : projectSharedFallback
+        ? `共享基础设施 · 项目共享 ${topo.unreferencedInfra.length}`
+        : '共享基础设施';
+    const rawLeftNote = hasExplicitRefs
+      ? '同项目所有分支共用实例'
+      : projectSharedFallback
+        ? '项目公共环境变量共享'
+        : undefined;
+    const minDataHdrW =
+      estimateTextUnits(leftTitle, 14.2) + (hiddenUnrefCount > 0 ? 96 : 0) + 28;
+    const lane4W = Math.min(324, Math.max(284, G.isoZoneMinW + 22, minDataHdrW));
+    const dataBtnLabel =
+      hiddenUnrefCount > 0
+        ? expandUnref
+          ? `收起 (${hiddenUnrefCount})`
+          : `+${hiddenUnrefCount} 未引用`
+        : '';
+    const dataBtnW = dataBtnLabel ? estimateTextUnits(dataBtnLabel, 13.8) + 28 : 0;
+    const dataTitleAvailW = Math.max(84, lane4W - 24 - (dataBtnW > 0 ? dataBtnW + 8 : 0));
+    const dataHdrExtraLines = Math.max(
+      0,
+      Math.ceil((estimateTextUnits(leftTitle, 14.2) * 1.05) / dataTitleAvailW) - 1,
+    );
+    const dataHdrExtraH = dataHdrExtraLines * 18;
+    const effectiveStoreW = lane4W - 24;
+
+    const storeUsedTextOf = (inf: PanelInfraInfo): string => {
+      const usedBy = topo.infraUsedBy.get(inf.id);
+      if (usedBy && usedBy.length > 0) return `被 ${usedBy.join('、')} 使用`;
+      if (projectSharedFallback) return '所有分支共用（公共环境变量）';
+      return `${inf.id}-vol`;
+    };
+
+    const storeRowHeights = shownInfra.map((inf) => {
+      const innerTextW = Math.max(110, effectiveStoreW - 22);
+      const nameAvailW = Math.max(84, effectiveStoreW - 72);
+      const nameW = estimateTextUnits(inf.name || inf.id, 14, false);
+      const nameExtra = Math.max(0, Math.ceil((nameW * 1.06) / nameAvailW) - 1);
+      const txtW = estimateTextUnits(storeUsedTextOf(inf), 14, false);
+      const usedExtra = Math.max(0, Math.ceil((txtW * 1.06) / innerTextW) - 1);
+      return G.storeCardH + (nameExtra + usedExtra) * 19;
+    });
+    const storesTotalH =
+      shownInfra.length === 0
+        ? 64
+        : storeRowHeights.reduce((s, h) => s + h, 0) + (shownInfra.length - 1) * 12;
+
+    const isoW = lane4W - 24;
+    const computedIsoPreviewH =
+      isoPreview && topo.isoMirrorInfra.length > 0
+        ? topo.isoMirrorInfra.reduce((sum, inf, idx) => {
+            const isoNameAvailW = Math.max(84, isoW - 72);
+            const isoInnerTextW = Math.max(110, isoW - 22);
+            const nameW = estimateTextUnits(inf.name || inf.id, 14, false);
+            const nameExtra = Math.max(0, Math.ceil((nameW * 1.06) / isoNameAvailW) - 1);
+            const usedW = estimateTextUnits(`${inf.id}-iso`, 14, false);
+            const usedExtra = Math.max(0, Math.ceil((usedW * 1.06) / isoInnerTextW) - 1);
+            return sum + G.storeCardH + (nameExtra + usedExtra) * 19 + (idx > 0 ? 8 : 0);
+          }, 0) + 8
+        : 0;
+    const minIsoH = Math.max(98, 90 + (options.isoExtraHeight ?? 0), computedIsoPreviewH);
+    const lane4DataFrameH = 42 + dataHdrExtraH + storesTotalH + 58 + minIsoH + 16;
+
+    // 计算四条泳道的 X 坐标
+    let curLaneX = LANE_PAD_X;
+    const lane1X = curLaneX;
+    curLaneX += lane1W;
+
+    let lane2X = 0;
+    if (lane2W > 0) {
+      curLaneX += LANE_GAP_12;
+      lane2X = curLaneX;
+      curLaneX += lane2W;
+    }
+
+    let lane3X = 0;
+    if (lane3W > 0) {
+      curLaneX += lane2W > 0 ? LANE_GAP_23 : LANE_GAP_12;
+      lane3X = curLaneX;
+      curLaneX += lane3W;
+    }
+
+    curLaneX += LANE_GAP_DATA;
+    const lane4X = curLaneX;
+    const canvasW = lane4X + lane4W + LANE_PAD_X;
+
+    // 预算第 2、3 泳道各集群框精确高度并垂直居中对齐，使四列在视觉上重心齐平、浑然一体
+    const cardGapAfter = (cards: LaneSpec['cards'], rIdx: number): number => {
+      if (rIdx >= cards.length - 1) return 0;
+      return adjacentEdgePairs.has(`${cards[rIdx].pid}<->${cards[rIdx + 1].pid}`)
+        ? LANE_CONNECTED_CARD_GAP_Y
+        : LANE_CARD_GAP_Y;
+    };
+
+    const measureLaneStack = (
+      specs: LaneSpec[],
+      laneWidth: number,
+      padR: number,
+      measured: Array<{ frameW: number; fullHdrW: number }>,
+    ) => {
+      const colW = laneWidth - LANE_FRAME_PAD_L - padR;
+      const items = specs.map((sp, idx) => {
+        const hdrInnerW = Math.max(140, laneWidth - 24);
+        const collapseBtnText = sp.collapsible
+          ? sp.collapsed
+            ? `展开 (${sp.totalCount})`
+            : '压缩'
+          : '';
+        const collapseBtnW = collapseBtnText
+          ? estimateTextUnits(collapseBtnText, 13.8) + 30
+          : 0;
+        const entryPillTextW = sp.entryLink ? estimateTextUnits(sp.entryLink.name, 13.8) : 0;
+        const entryPillW = sp.entryLink
+          ? Math.min(hdrInnerW, Math.ceil(entryPillTextW * 1.05) + 30)
+          : 0;
+        const entryPillExtraLines = sp.entryLink
+          ? Math.max(0, Math.ceil((entryPillTextW * 1.05) / Math.max(48, hdrInnerW - 30)) - 1)
+          : 0;
+        const titleTextW = Math.ceil(estimateTextUnits(sp.title, 14.2) * 1.05);
+        const titleExtraLines = Math.max(0, Math.ceil(titleTextW / hdrInnerW) - 1);
+        const titleBlock = {
+          w: Math.min(hdrInnerW, titleTextW),
+          h: 22 + titleExtraLines * 18,
+        };
+        const controlSubItems: Array<{ w: number; h: number }> = [];
+        if (sp.entryLink) {
+          controlSubItems.push({ w: entryPillW, h: 22 + entryPillExtraLines * 18 });
+        }
+        if (collapseBtnW > 0) {
+          controlSubItems.push({ w: Math.min(hdrInnerW, collapseBtnW), h: 22 });
+        }
+        const hdrItems: Array<{ w: number; h: number }> = [titleBlock];
+        if (controlSubItems.length > 0) {
+          const controlsRawW =
+            controlSubItems.reduce((s, it) => s + it.w, 0) +
+            Math.max(0, controlSubItems.length - 1) * 4;
+          hdrItems.push({
+            w: Math.min(hdrInnerW, controlsRawW),
+            h: measureFlexWrapHeight(controlSubItems, hdrInnerW, 4, 4),
+          });
+        }
+        const hdrH = Math.max(24, measureFlexWrapHeight(hdrItems, hdrInnerW, 6, 4));
+        const hdrExtraH = Math.max(0, hdrH - 24);
+        const headerOffset = LANE_HEADER_H + hdrExtraH;
+        if (sp.collapsed) {
+          return {
+            sp,
+            colW,
+            hdrH,
+            headerOffset,
+            showSubtitle: hdrExtraH === 0 && laneWidth >= measured[idx].fullHdrW,
+            h: headerOffset + 50 + LANE_FRAME_PAD_B,
+            cardHeights: [] as number[],
+          };
+        }
+        const cardHeights = sp.cards.map((c0) => cardH(c0.pid, colW, c0.routeTag));
+        const gapsSum = sp.cards.reduce((sum, _, rIdx) => sum + cardGapAfter(sp.cards, rIdx), 0);
+        const bodyH = cardHeights.reduce((s, h) => s + h, 0) + gapsSum;
+        return {
+          sp,
+          colW,
+          hdrH,
+          headerOffset,
+          showSubtitle: hdrExtraH === 0 && laneWidth >= measured[idx].fullHdrW,
+          h: headerOffset + bodyH + LANE_FRAME_PAD_B,
+          cardHeights,
+        };
+      });
+      const totalH =
+        items.reduce((s, it) => s + it.h, 0) +
+        Math.max(0, items.length - 1) * FRAME_STACK_GAP_Y;
+      return { items, totalH };
+    };
+
+    const stack2 = lane2W > 0 ? measureLaneStack(lane2Specs, lane2W, lane2PadR, lane2Measured) : { items: [], totalH: 0 };
+    const stack3 = lane3W > 0 ? measureLaneStack(lane3Specs, lane3W, lane3PadR, lane3Measured) : { items: [], totalH: 0 };
+
+    const maxInnerH = Math.max(lane1EntryH, stack2.totalH, stack3.totalH, lane4DataFrameH);
+    const totalHeight = G.outerTop + maxInnerH + G.outerBottom;
+    const centerYOffset = (colH: number): number => G.outerTop + Math.round((maxInnerH - colH) / 2);
+
+    const entryBox = makeRect(lane1X, centerYOffset(lane1EntryH), lane1W, lane1EntryH);
+
+    const clusterFrames: ClusterFrameLayout[] = [];
+    const serviceCards = new Map<string, ServiceCardLayout>();
+    const laneOfCluster = new Map<string, 2 | 3>();
+    const specById = new Map<string, LaneSpec>();
+
+    const placeLaneStack = (
+      stack: ReturnType<typeof measureLaneStack>,
+      lx: number,
+      lw: number,
+    ) => {
+      let fy = centerYOffset(stack.totalH);
+      for (const it of stack.items) {
+        const { sp, colW, hdrH, headerOffset, showSubtitle, h, cardHeights } = it;
+        const rect = makeRect(lx, fy, lw, h);
+        const headerRect = makeRect(lx + 12, fy + 6, lw - 24, hdrH);
+        const collapsedRect = sp.collapsed
+          ? makeRect(lx + LANE_FRAME_PAD_L, fy + headerOffset, colW, 50)
+          : undefined;
+        const frame: ClusterFrameLayout = {
+          id: sp.id,
+          kind: sp.kind,
+          band: sp.band,
+          rect,
+          headerRect,
+          showSubtitle,
+          title: sp.title,
+          subtitle: sp.subtitle,
+          totalCount: sp.totalCount,
+          collapsible: sp.collapsible,
+          collapsed: sp.collapsed,
+          collapsedRect,
+          allServiceIds: sp.allServiceIds,
+          entryLink: sp.entryLink,
+          entryLinks: sp.entryLink ? [sp.entryLink] : [],
+        };
+        clusterFrames.push(frame);
+        laneOfCluster.set(sp.id, sp.lane);
+        specById.set(sp.id, sp);
+
+        let cy = fy + headerOffset;
+        sp.cards.forEach((c0, rIdx) => {
+          const ch = cardHeights[rIdx];
+          const crect = makeRect(lx + LANE_FRAME_PAD_L, cy, colW, ch);
+          serviceCards.set(c0.pid, {
+            pid: c0.pid,
+            clusterId: sp.id,
+            rect: crect,
+            routeTag: c0.routeTag,
+            routeTitle: c0.routeTitle,
+            routeInferred: c0.routeInferred,
+            entryLink: allocatedLinks.serviceEntryLink.get(c0.pid),
+            rowIdx: rIdx,
+            rowMinTop: crect.y,
+            rowMaxBottom: crect.bottom,
+            isBottomRowInCluster: rIdx === sp.cards.length - 1,
+          });
+          cy += ch + cardGapAfter(sp.cards, rIdx);
+        });
+
+        fy += h + FRAME_STACK_GAP_Y;
+      }
+    };
+
+    if (lane2W > 0) placeLaneStack(stack2, lane2X, lane2W);
+    if (lane3W > 0) placeLaneStack(stack3, lane3X, lane3W);
+
+    // 放置第 4 泳道（数据底座 + 隔离区上下分块）
+    const dataFrameTop = centerYOffset(lane4DataFrameH);
+    const dataFrameRect = makeRect(lane4X, dataFrameTop, lane4W, lane4DataFrameH);
+    const storeCards: StoreCardLayout[] = [];
+    let storeCurY = dataFrameTop + 42 + dataHdrExtraH;
+    shownInfra.forEach((inf, idx) => {
+      const sh = storeRowHeights[idx];
+      const srect = makeRect(lane4X + 12, storeCurY, effectiveStoreW, sh);
+      storeCards.push({
+        item: inf,
+        rect: srect,
+        referenced: topo.referencedInfra.some((r) => r.id === inf.id),
+        isMainDb: inf.id === topo.mainDbId,
+      });
+      storeCurY += sh + 12;
+    });
+    const storesBottomY =
+      shownInfra.length === 0 ? dataFrameTop + 42 + dataHdrExtraH + 64 : storeCurY - 12;
+    const isoZoneY = storesBottomY + 58;
+    const isoZoneRect = makeRect(lane4X + 12, isoZoneY, isoW, minIsoH);
+    const leftHeaderRect = makeRect(lane4X + 12, dataFrameTop + 8, lane4W - 24, 24 + dataHdrExtraH);
+    const isoHeaderRect = makeRect(isoZoneRect.x, isoZoneRect.y - 28, isoZoneRect.w, 24);
+    const leftHdrNeedWithNote =
+      estimateTextUnits(leftTitle, 14.2) +
+      (rawLeftNote ? estimateTextUnits(`· ${rawLeftNote}`, 13.8) + 14 : 0) +
+      (hiddenUnrefCount > 0 ? 104 : 0) +
+      24;
+
+    const dataFrame: DataFrameLayout = {
+      rect: dataFrameRect,
+      leftHeaderRect,
+      isoHeaderRect,
+      leftZoneW: lane4W - 10,
+      leftTitle,
+      leftNote: lane4W - 28 >= leftHdrNeedWithNote ? rawLeftNote : undefined,
+      projectSharedFallback,
+      hiddenUnrefCount,
+      storeCards,
+      isoZoneRect,
+    };
+
+    // ── 生成从左到右平滑贝塞尔流向线与同列就近直连线（端口排序防交叉、端口错位防箭头碰撞） ──
+    const buses: DirectedBusPath[] = [];
+    const junctions: BusJunction[] = [];
+    const pills: BusPillLabel[] = [];
+
+    const calcPortY = (rect: LayoutRect, idx: number, total: number, step = 7): number => {
+      if (total <= 1) return Math.round(rect.cy * 10) / 10;
+      const offset = (idx - (total - 1) / 2) * step;
+      return Math.round(Math.max(rect.y + 10, Math.min(rect.bottom - 10, rect.cy + offset)) * 10) / 10;
+    };
+
+    // A) 网关 (Lane 1) -> 全部公网站点框 (Lane 2)；纯内网/Worker 分支无公网站点时兜底连向第 3 泳道框，防止网关悬空断联
+    const pubFrames = clusterFrames.filter((f) => specById.get(f.id)?.isPublicEntry);
+    const entryTargetFrames = (
+      pubFrames.length > 0
+        ? pubFrames
+        : clusterFrames.filter((f) => laneOfCluster.get(f.id) === 3)
+    ).sort((a, b) => a.rect.cy - b.rect.cy);
+    if (entryTargetFrames.length > 0) {
+      const midGapEntry = Math.round((entryBox.right + entryTargetFrames[0].rect.x) / 2);
+      const fallbackToBackend = pubFrames.length === 0;
+      entryTargetFrames.forEach((f, idx) => {
+        const sp = specById.get(f.id)!;
+        const shellCard = sp.shellPid ? serviceCards.get(sp.shellPid) : undefined;
+        const firstCard =
+          shellCard ?? (f.allServiceIds.length > 0 ? serviceCards.get(f.allServiceIds[0]) : undefined);
+        const targetY =
+          f.collapsed && f.collapsedRect
+            ? f.collapsedRect.cy
+            : firstCard
+              ? firstCard.rect.cy
+              : f.headerRect.bottom + 36;
+        const sy = calcPortY(entryBox, idx, entryTargetFrames.length, 7);
+        const touch =
+          sp.shellPid && !f.collapsed
+            ? ['entry', sp.shellPid]
+            : ['entry', ...f.allServiceIds];
+        const curve = buildLaneCurvePath(
+          entryBox.right,
+          sy,
+          f.rect.x - 2,
+          targetY,
+          ['entry', f.id],
+          midGapEntry,
+        );
+        buses.push({
+          key: `entry-drop-${idx}`,
+          kind: 'entry',
+          d: curve.d,
+          dashed: fallbackToBackend || sp.shellInferred,
+          markerEnd: 'arrow-neutral',
+          touchNodes: touch,
+          tooltip: fallbackToBackend ? '无公网壳服务 · 网关兜底路由关联' : '公网域名与路由分发',
+          segments: curve.segments,
+        });
+      });
+    }
+
+    // 建立服务 -> 所属框索引
+    const clusterOfService = new Map<string, ClusterFrameLayout>();
+    for (const cf of clusterFrames) {
+      for (const sid of cf.allServiceIds) clusterOfService.set(sid, cf);
+    }
+
+    // 收集全部跨泳道（Lane 2 <-> Lane 3）边与同泳道（Lane 2 内部 / Lane 3 内部）边，统一按 Sugiyama 端口排序避免交叉与箭头撞车
+    interface CrossLaneEdgeTask {
+      key: string;
+      kind: 'prefix' | 'call';
+      fromKey: string;
+      toKey: string;
+      fromRect: LayoutRect;
+      toRect: LayoutRect;
+      forward: boolean; // true: Lane 2 -> Lane 3; false: Lane 3 -> Lane 2
+      dashed: boolean;
+      markerEnd: 'arrow-neutral' | 'arrow-warn' | 'arrow-call';
+      touchNodes: string[];
+      tooltip: string;
+      endpoints: string[];
+    }
+
+    const crossLaneTasks: CrossLaneEdgeTask[] = [];
+    const crossTaskByKey = new Map<string, CrossLaneEdgeTask>();
+    const prefixPairSet = new Set(topo.prefixEdges.map((pe) => `${pe.from}->${pe.to}`));
+
+    interface SameLaneEdgeTask {
+      key: string;
+      kind: 'prefix' | 'call';
+      lane: 2 | 3;
+      cFrom: ClusterFrameLayout;
+      cTo: ClusterFrameLayout;
+      fromKey: string;
+      toKey: string;
+      fromRect: LayoutRect;
+      toRect: LayoutRect;
+      dashed: boolean;
+      markerEnd: 'arrow-neutral' | 'arrow-warn' | 'arrow-call';
+      touchNodes: string[];
+      tooltip: string;
+      endpoints: string[];
+    }
+
+    const sameLaneTasks: SameLaneEdgeTask[] = [];
+    const sameTaskByKey = new Map<string, SameLaneEdgeTask>();
+
+    // B1) 前缀分流边（shell -> member，兼容子框或整站局部压缩态）
+    const pfxCrossByKey = new Map<string, CrossLaneEdgeTask>();
+    const pfxSameByKey = new Map<string, SameLaneEdgeTask>();
+    for (const pe of topo.prefixEdges) {
+      const cFrom = clusterOfService.get(pe.from);
+      const cTo = clusterOfService.get(pe.to);
+      if (!cFrom || !cTo) continue;
+      const shellCard = serviceCards.get(pe.from);
+      const memberCard = serviceCards.get(pe.to);
+      if (cFrom.id === cTo.id && (cFrom.collapsed || !shellCard || !memberCard)) continue;
+      const fromEndpointKey = cFrom.collapsed || !shellCard ? cFrom.id : pe.from;
+      const toEndpointKey = cTo.collapsed || !memberCard ? cTo.id : pe.to;
+      const pfxBusKey = `pfx-${fromEndpointKey}-${toEndpointKey}`;
+      const tooltip = `${pe.from} → ${pe.to}（前缀：${pe.prefixes.join('、') || '/'}）`;
+
+      const existingPfxCross = pfxCrossByKey.get(pfxBusKey);
+      if (existingPfxCross) {
+        if (!existingPfxCross.touchNodes.includes(pe.from)) existingPfxCross.touchNodes.push(pe.from);
+        if (!existingPfxCross.touchNodes.includes(pe.to)) existingPfxCross.touchNodes.push(pe.to);
+        if (!existingPfxCross.tooltip.includes(tooltip)) existingPfxCross.tooltip = `${existingPfxCross.tooltip}；${tooltip}`;
+        if (pe.viaConvention) {
+          existingPfxCross.dashed = true;
+          existingPfxCross.markerEnd = 'arrow-warn';
+        }
+        continue;
+      }
+      const existingPfxSame = pfxSameByKey.get(pfxBusKey);
+      if (existingPfxSame) {
+        if (!existingPfxSame.touchNodes.includes(pe.from)) existingPfxSame.touchNodes.push(pe.from);
+        if (!existingPfxSame.touchNodes.includes(pe.to)) existingPfxSame.touchNodes.push(pe.to);
+        if (!existingPfxSame.tooltip.includes(tooltip)) existingPfxSame.tooltip = `${existingPfxSame.tooltip}；${tooltip}`;
+        if (pe.viaConvention) {
+          existingPfxSame.dashed = true;
+          existingPfxSame.markerEnd = 'arrow-warn';
+        }
+        continue;
+      }
+
+      const fromRect =
+        cFrom.collapsed || !shellCard ? (cFrom.collapsedRect ?? cFrom.rect) : shellCard.rect;
+      const toRect =
+        cTo.collapsed || !memberCard ? (cTo.collapsedRect ?? cTo.rect) : memberCard.rect;
+      const lFrom = laneOfCluster.get(cFrom.id)!;
+      const lTo = laneOfCluster.get(cTo.id)!;
+      const markerEnd = pe.viaConvention ? 'arrow-warn' : 'arrow-neutral';
+      const endpoints = [
+        fromEndpointKey,
+        toEndpointKey,
+        cFrom.id,
+        cTo.id,
+        ...(cFrom.collapsedRect ? [`collapsed:${cFrom.id}`] : []),
+        ...(cTo.collapsedRect ? [`collapsed:${cTo.id}`] : []),
+      ];
+
+      if (lFrom !== lTo) {
+        const task: CrossLaneEdgeTask = {
+          key: pfxBusKey,
+          kind: 'prefix',
+          fromKey: fromEndpointKey,
+          toKey: toEndpointKey,
+          fromRect,
+          toRect,
+          forward: lFrom < lTo,
+          dashed: pe.viaConvention,
+          markerEnd,
+          touchNodes: [pe.from, pe.to],
+          tooltip,
+          endpoints,
+        };
+        crossLaneTasks.push(task);
+        pfxCrossByKey.set(pfxBusKey, task);
+      } else {
+        const task: SameLaneEdgeTask = {
+          key: pfxBusKey,
+          kind: 'prefix',
+          lane: lFrom,
+          cFrom,
+          cTo,
+          fromKey: fromEndpointKey,
+          toKey: toEndpointKey,
+          fromRect,
+          toRect,
+          dashed: pe.viaConvention,
+          markerEnd,
+          touchNodes: [pe.from, pe.to],
+          tooltip,
+          endpoints,
+        };
+        sameLaneTasks.push(task);
+        pfxSameByKey.set(pfxBusKey, task);
+      }
+    }
+
+    // B2) 服务间调用边（svcEdges）
+    const seenIntraCallPairs = new Set<string>();
+    for (const se of topo.svcEdges) {
+      const directKey = `${se.from}->${se.to}`;
+      if (prefixPairSet.has(directKey)) continue;
+      const cFrom = clusterOfService.get(se.from);
+      const cTo = clusterOfService.get(se.to);
+      if (!cFrom || !cTo) continue;
+
+      if (cFrom.id === cTo.id) {
+        if (cFrom.collapsed || seenIntraCallPairs.has(directKey)) continue;
+        seenIntraCallPairs.add(directKey);
+        const fromCard = serviceCards.get(se.from);
+        const toCard = serviceCards.get(se.to);
+        if (!fromCard || !toCard) continue;
+        sameLaneTasks.push({
+          key: `same-cluster-call-${directKey}`,
+          kind: 'call',
+          lane: laneOfCluster.get(cFrom.id)!,
+          cFrom,
+          cTo,
+          fromKey: se.from,
+          toKey: se.to,
+          fromRect: fromCard.rect,
+          toRect: toCard.rect,
+          dashed: false,
+          markerEnd: 'arrow-call',
+          touchNodes: [se.from, se.to],
+          tooltip: `${se.from} → ${se.to}${se.envKeys.length ? `（${se.envKeys.join('、')}）` : ''}`,
+          endpoints: [se.from, se.to, cFrom.id],
+        });
+        continue;
+      }
+
+      const fromCard = serviceCards.get(se.from);
+      const toCard = serviceCards.get(se.to);
+      const fromEndpointKey = cFrom.collapsed || !fromCard ? cFrom.id : se.from;
+      const toEndpointKey = cTo.collapsed || !toCard ? cTo.id : se.to;
+      const pairKey = `${fromEndpointKey}->${toEndpointKey}`;
+      const busKey = `cross-call-${pairKey}`;
+      const nextCallDesc = `${se.from} → ${se.to}${se.envKeys.length ? `（${se.envKeys.join('、')}）` : ''}`;
+
+      const existingCross = crossTaskByKey.get(busKey);
+      if (existingCross) {
+        if (!existingCross.touchNodes.includes(se.from)) existingCross.touchNodes.push(se.from);
+        if (!existingCross.touchNodes.includes(se.to)) existingCross.touchNodes.push(se.to);
+        if (!existingCross.tooltip.includes(nextCallDesc)) {
+          existingCross.tooltip = `${existingCross.tooltip}；${nextCallDesc}`;
+        }
+        continue;
+      }
+      const existingSame = sameTaskByKey.get(busKey);
+      if (existingSame) {
+        if (!existingSame.touchNodes.includes(se.from)) existingSame.touchNodes.push(se.from);
+        if (!existingSame.touchNodes.includes(se.to)) existingSame.touchNodes.push(se.to);
+        if (!existingSame.tooltip.includes(nextCallDesc)) {
+          existingSame.tooltip = `${existingSame.tooltip}；${nextCallDesc}`;
+        }
+        continue;
+      }
+
+      const fromRect =
+        cFrom.collapsed || !fromCard ? (cFrom.collapsedRect ?? cFrom.rect) : fromCard.rect;
+      const toRect =
+        cTo.collapsed || !toCard ? (cTo.collapsedRect ?? cTo.rect) : toCard.rect;
+      const lFrom = laneOfCluster.get(cFrom.id)!;
+      const lTo = laneOfCluster.get(cTo.id)!;
+      const isWorkerCallback = cFrom.kind === 'worker-grid' && cTo.kind !== 'worker-grid';
+      const endpoints = [
+        fromEndpointKey,
+        toEndpointKey,
+        cFrom.id,
+        cTo.id,
+        ...(cFrom.collapsedRect ? [`collapsed:${cFrom.id}`] : []),
+        ...(cTo.collapsedRect ? [`collapsed:${cTo.id}`] : []),
+      ];
+
+      if (lFrom !== lTo) {
+        const task: CrossLaneEdgeTask = {
+          key: busKey,
+          kind: 'call',
+          fromKey: fromEndpointKey,
+          toKey: toEndpointKey,
+          fromRect,
+          toRect,
+          forward: lFrom < lTo,
+          dashed: isWorkerCallback,
+          markerEnd: 'arrow-call',
+          touchNodes: [se.from, se.to],
+          tooltip: nextCallDesc,
+          endpoints,
+        };
+        crossLaneTasks.push(task);
+        crossTaskByKey.set(busKey, task);
+      } else {
+        const task: SameLaneEdgeTask = {
+          key: busKey,
+          kind: 'call',
+          lane: lFrom,
+          cFrom,
+          cTo,
+          fromKey: fromEndpointKey,
+          toKey: toEndpointKey,
+          fromRect,
+          toRect,
+          dashed: isWorkerCallback,
+          markerEnd: 'arrow-call',
+          touchNodes: [se.from, se.to],
+          tooltip: nextCallDesc,
+          endpoints,
+        };
+        sameLaneTasks.push(task);
+        sameTaskByKey.set(busKey, task);
+      }
+    }
+
+    // 统一规划第 2/3 泳道卡片的全部右侧端口（跨泳道边 + 同泳道受阻绕右通道边共享同一套 Sugiyama 端口表，彻底杜绝第 2 泳道右边框端口重叠）
+    const laneObstacles = (ln: 2 | 3): Array<{ key: string; rect: LayoutRect }> => {
+      const obs: Array<{ key: string; rect: LayoutRect }> = [];
+      for (const cf of clusterFrames) {
+        if (laneOfCluster.get(cf.id) !== ln) continue;
+        obs.push({ key: `hdr:${cf.id}`, rect: cf.headerRect });
+        if (cf.collapsed && cf.collapsedRect) {
+          obs.push({ key: cf.id, rect: cf.collapsedRect });
+        } else {
+          for (const sid of cf.allServiceIds) {
+            const sc = serviceCards.get(sid);
+            if (sc) obs.push({ key: sid, rect: sc.rect });
+          }
+        }
+      }
+      return obs;
+    };
+    const obsByLane = { 2: laneObstacles(2), 3: laneObstacles(3) };
+
+    const preparedSameTasks = sameLaneTasks.map((t) => {
+      const minY = Math.min(t.fromRect.bottom, t.toRect.bottom);
+      const maxY = Math.max(t.fromRect.y, t.toRect.y);
+      const midX = Math.round((t.fromRect.cx + t.toRect.cx) / 2);
+      const blockedVertically = obsByLane[t.lane].some((ob) => {
+        if (ob.key === t.fromKey || ob.key === t.toKey) return false;
+        return (
+          ob.rect.bottom > minY + 1 &&
+          ob.rect.y < maxY - 1 &&
+          midX > ob.rect.x - 6 &&
+          midX < ob.rect.right + 6
+        );
+      });
+      return { t, midX, blockedVertically };
+    });
+
+    interface UnifiedPortEntry {
+      portId: string;
+      peerY: number;
+    }
+    const unifiedRightPorts = new Map<string, UnifiedPortEntry[]>();
+    const pushRightPort = (ownerKey: string, portId: string, peerY: number) => {
+      const list = unifiedRightPorts.get(ownerKey) ?? [];
+      list.push({ portId, peerY });
+      unifiedRightPorts.set(ownerKey, list);
+    };
+
+    const leftPortMap = new Map<string, CrossLaneEdgeTask[]>();
+    for (const t of crossLaneTasks) {
+      const rOwner = t.forward ? t.fromKey : t.toKey;
+      const lOwner = t.forward ? t.toKey : t.fromKey;
+      pushRightPort(rOwner, `cross:${t.key}`, t.forward ? t.toRect.cy : t.fromRect.cy);
+      const lList = leftPortMap.get(lOwner) ?? [];
+      lList.push(t);
+      leftPortMap.set(lOwner, lList);
+    }
+    for (const { t, blockedVertically } of preparedSameTasks) {
+      if (!blockedVertically) continue;
+      pushRightPort(t.fromKey, `same-out:${t.key}`, t.toRect.cy);
+      pushRightPort(t.toKey, `same-in:${t.key}`, t.fromRect.cy);
+    }
+
+    for (const list of unifiedRightPorts.values()) {
+      list.sort((a, b) => a.peerY - b.peerY || a.portId.localeCompare(b.portId));
+    }
+    for (const list of leftPortMap.values()) {
+      list.sort((a, b) => (a.forward ? a.fromRect.cy : a.toRect.cy) - (b.forward ? b.fromRect.cy : b.toRect.cy));
+    }
+
+    const resolveRightPortY = (ownerKey: string, portId: string, rect: LayoutRect, step = 6): number => {
+      const list = unifiedRightPorts.get(ownerKey);
+      if (!list || list.length <= 1) return Math.round(rect.cy * 10) / 10;
+      const idx = Math.max(0, list.findIndex((p) => p.portId === portId));
+      return calcPortY(rect, idx, list.length, step);
+    };
+
+    // 渲染跨泳道（Lane 2 <-> Lane 3）平滑 S 曲线，按对端 Y 排序分配独立端口避免箭头碰撞
+    if (crossLaneTasks.length > 0) {
+      const midGap23 = Math.round((lane2X + lane2W + lane3X) / 2);
+      for (const t of crossLaneTasks) {
+        if (t.forward) {
+          const inList = leftPortMap.get(t.toKey)!;
+          const sy = resolveRightPortY(t.fromKey, `cross:${t.key}`, t.fromRect, 6);
+          const ty = calcPortY(t.toRect, inList.indexOf(t), inList.length, 7);
+          const curve = buildLaneCurvePath(
+            t.fromRect.right,
+            sy,
+            t.toRect.x - 2,
+            ty,
+            t.endpoints,
+            midGap23,
+          );
+          buses.push({
+            key: t.key,
+            kind: t.kind,
+            d: curve.d,
+            dashed: t.dashed,
+            markerEnd: t.markerEnd,
+            touchNodes: t.touchNodes,
+            tooltip: t.tooltip,
+            segments: curve.segments,
+          });
+        } else {
+          const outList = leftPortMap.get(t.fromKey)!;
+          const sy = calcPortY(t.fromRect, outList.indexOf(t), outList.length, 6);
+          const ty = resolveRightPortY(t.toKey, `cross:${t.key}`, t.toRect, 7);
+          const curve = buildLaneCurvePath(
+            t.fromRect.x,
+            sy,
+            t.toRect.right + 2,
+            ty,
+            t.endpoints,
+            midGap23,
+          );
+          buses.push({
+            key: t.key,
+            kind: t.kind,
+            d: curve.d,
+            dashed: t.dashed,
+            markerEnd: t.markerEnd,
+            touchNodes: t.touchNodes,
+            tooltip: t.tooltip,
+            segments: curve.segments,
+          });
+        }
+      }
+    }
+
+    // 渲染同泳道调用线：相邻无障碍直接垂直一步直指（19u），跨卡/跨框走右侧独立净空槽（与跨泳道边共享右侧端口表，绝不碰撞）
+    if (preparedSameTasks.length > 0) {
+      const intraSlotCountByFrame = new Map<string, number>();
+      let interLane2Slot = 0;
+      let interLane3Slot = 0;
+
+      for (const { t, midX, blockedVertically } of preparedSameTasks) {
+        let pts: Array<[number, number]>;
+        if (!blockedVertically) {
+          const hasReverse = sameLaneTasks.some(
+            (other) => other.fromKey === t.toKey && other.toKey === t.fromKey,
+          );
+          const goingDown = t.toRect.cy >= t.fromRect.cy;
+          const lineX = midX + (hasReverse ? (goingDown ? -6 : 6) : 0);
+          pts = goingDown
+            ? [
+                [lineX, t.fromRect.bottom],
+                [lineX, t.toRect.y - 2],
+              ]
+            : [
+                [lineX, t.fromRect.y],
+                [lineX, t.toRect.bottom + 2],
+              ];
+        } else if (t.cFrom.id === t.cTo.id) {
+          const slot = intraSlotCountByFrame.get(t.cFrom.id) ?? 0;
+          intraSlotCountByFrame.set(t.cFrom.id, slot + 1);
+          const gx = t.cFrom.rect.right - 6 - (slot % 3) * 4;
+          const sy = resolveRightPortY(t.fromKey, `same-out:${t.key}`, t.fromRect, 7);
+          const ty = resolveRightPortY(t.toKey, `same-in:${t.key}`, t.toRect, 7);
+          pts = [
+            [t.fromRect.right, sy],
+            [gx, sy],
+            [gx, ty],
+            [t.toRect.right + 2, ty],
+          ];
+        } else {
+          const laneRight = t.lane === 3 ? lane3X + lane3W : lane2X + lane2W;
+          const slot = t.lane === 3 ? interLane3Slot++ : interLane2Slot++;
+          const gx = laneRight + 8 + (slot % 4) * 4;
+          const sy = resolveRightPortY(t.fromKey, `same-out:${t.key}`, t.fromRect, 7);
+          const ty = resolveRightPortY(t.toKey, `same-in:${t.key}`, t.toRect, 7);
+          pts = [
+            [t.fromRect.right, sy],
+            [gx, sy],
+            [gx, ty],
+            [t.toRect.right + 2, ty],
+          ];
+        }
+
+        const op = buildOrthoPath(pts, t.endpoints);
+        buses.push({
+          key: t.key,
+          kind: t.kind,
+          d: op.d,
+          dashed: t.dashed,
+          markerEnd: t.markerEnd,
+          touchNodes: t.touchNodes,
+          tooltip: t.tooltip,
+          segments: op.segments,
+        });
+      }
+    }
+
+    // C) 服务泳道 (Lane 3 / Lane 2) -> 数据底座与数据库隔离泳道 (Lane 4)
+    const dbAccessingFrames = clusterFrames.filter((cf) => {
+      if (hasExplicitRefs) {
+        return topo.infraEdges.some((ie) => cf.allServiceIds.includes(ie.from));
+      }
+      if (projectSharedFallback) {
+        return cf.allServiceIds.some(
+          (pid) => topo.nodeById.get(pid)?.role !== 'web' || clusterFrames.length === 1,
+        );
+      }
+      return false;
+    });
+
+    if (dbAccessingFrames.length > 0 && (storeCards.length > 0 || hasIsoFlow)) {
+      const allDbServiceTouch = hasExplicitRefs
+        ? Array.from(new Set(topo.infraEdges.map((e) => e.from)))
+        : dbAccessingFrames.flatMap((c) => c.allServiceIds);
+      const allActiveStores = storeCards.filter((sc) => sc.referenced || projectSharedFallback);
+      const allInfraTouch = [
+        ...allDbServiceTouch,
+        ...allActiveStores.map((s) => `infra:${s.item.id}`),
+      ];
+
+      const sharedInletY =
+        storeCards.length > 0
+          ? Math.round((storeCards[0].rect.y + storeCards[storeCards.length - 1].rect.bottom) / 2)
+          : dataFrameRect.y + 68;
+      const isoInletY = Math.round(isoZoneRect.cy);
+      const frontLane: 2 | 3 = lane3W > 0 ? 3 : 2;
+      const frontLaneRight = lane3W > 0 ? lane3X + lane3W : lane2X + lane2W;
+      const hasRightInterCalls = sameLaneTasks.some(
+        (t) => t.lane === frontLane && t.cFrom.id !== t.cTo.id,
+      );
+      const dataRailX = hasRightInterCalls
+        ? lane4X - 16
+        : Math.round((frontLaneRight + lane4X) / 2);
+      const frontDbFrames = dbAccessingFrames.filter((cf) => laneOfCluster.get(cf.id) === frontLane);
+      const backDbFrames = dbAccessingFrames.filter((cf) => laneOfCluster.get(cf.id) !== frontLane);
+      const usedFeederKeys = new Set<string>();
+
+      const nextFeederKey = (cf: ClusterFrameLayout): string => {
+        const semId = specById.get(cf.id)?.semanticSiteId ?? cf.id;
+        const preferred = `data-feeder-${semId}`;
+        if (!usedFeederKeys.has(preferred)) {
+          usedFeederKeys.add(preferred);
+          return preferred;
+        }
+        const direct = `data-feeder-${cf.id}`;
+        if (!usedFeederKeys.has(direct)) {
+          usedFeederKeys.add(direct);
+          return direct;
+        }
+        const laneScoped = `data-feeder-lane${laneOfCluster.get(cf.id) ?? 2}:${cf.id}`;
+        usedFeederKeys.add(laneScoped);
+        return laneScoped;
+      };
+
+      const feederTouchOf = (cf: ClusterFrameLayout): string[] => {
+        const svcs = hasExplicitRefs
+          ? cf.allServiceIds.filter((pid) => topo.infraEdges.some((e) => e.from === pid))
+          : cf.allServiceIds;
+        const stores = hasExplicitRefs
+          ? Array.from(
+              new Set(
+                topo.infraEdges
+                  .filter((e) => svcs.includes(e.from))
+                  .map((e) => `infra:${e.to}`),
+              ),
+            )
+          : allActiveStores.map((s) => `infra:${s.item.id}`);
+        return [...svcs, ...stores];
+      };
+
+      for (const cf of frontDbFrames) {
+        const targetInY = allActiveStores.length > 0 ? sharedInletY : isoInletY;
+        const ortho = buildOrthoPath(
+          [
+            [cf.rect.right, cf.rect.cy],
+            [dataRailX, cf.rect.cy],
+            [dataRailX, targetInY],
+          ],
+          [cf.id, 'data-foundation'],
+        );
+        buses.push({
+          key: nextFeederKey(cf),
+          kind: 'data',
+          d: ortho.d,
+          dashed: projectSharedFallback,
+          touchNodes: feederTouchOf(cf),
+          tooltip: `${cf.title} → 共享数据底座`,
+          segments: ortho.segments,
+        });
+      }
+
+      if (backDbFrames.length > 0) {
+        const lane3Frames = clusterFrames.filter((f) => laneOfCluster.get(f.id) === 3);
+        const topClearY =
+          lane3Frames.length > 0
+            ? Math.max(6, Math.min(...lane3Frames.map((f) => f.rect.y)) - 12)
+            : G.outerTop;
+        const botClearY =
+          lane3Frames.length > 0
+            ? Math.max(...lane3Frames.map((f) => f.rect.bottom)) + 12
+            : totalHeight - 6;
+        const midGap23 = Math.round((lane2X + lane2W + lane3X) / 2);
+
+        for (const cf of backDbFrames) {
+          const corridorY =
+            Math.abs(cf.rect.cy - topClearY) <= Math.abs(cf.rect.cy - botClearY)
+              ? topClearY
+              : botClearY;
+          const targetInY = allActiveStores.length > 0 ? sharedInletY : isoInletY;
+          const hideBypass = frontDbFrames.length > 0;
+          const tail: Array<[number, number]> = hideBypass
+            ? [[lane4X - 2, targetInY]]
+            : [];
+          const bp = buildOrthoPath(
+            [
+              [cf.rect.right, cf.rect.cy],
+              [midGap23, cf.rect.cy],
+              [midGap23, corridorY],
+              [dataRailX, corridorY],
+              [dataRailX, targetInY],
+              ...tail,
+            ],
+            [cf.id, 'data-foundation'],
+          );
+          buses.push({
+            key: nextFeederKey(cf),
+            kind: 'data',
+            d: bp.d,
+            dashed: projectSharedFallback,
+            hiddenAtRest: hideBypass,
+            markerEnd: hideBypass ? 'arrow-call' : undefined,
+            touchNodes: feederTouchOf(cf),
+            tooltip: `${cf.title} → 共享数据底座`,
+            segments: bp.segments,
+          });
+        }
+      }
+
+      if (allActiveStores.length > 0) {
+        if (
+          frontDbFrames.length >= 2 ||
+          hasIsoFlow ||
+          (frontDbFrames.length === 0 && backDbFrames.length >= 2)
+        ) {
+          junctions.push({
+            x: dataRailX,
+            y: sharedInletY,
+            kind: 'data',
+            touchNodes: allInfraTouch,
+          });
+        }
+        const storeInlet = buildOrthoPath(
+          [
+            [dataRailX, sharedInletY],
+            [lane4X - 2, sharedInletY],
+          ],
+          ['data-foundation'],
+        );
+        buses.push({
+          key: 'data-inlet-shared',
+          kind: 'data',
+          d: storeInlet.d,
+          dashed: projectSharedFallback,
+          markerEnd: 'arrow-call',
+          touchNodes: allInfraTouch,
+          tooltip: hasExplicitRefs
+            ? `${allDbServiceTouch.length} 个服务读写共享基础设施`
+            : '通过项目公共环境变量共享连接',
+          segments: storeInlet.segments,
+        });
+      }
+
+      if (hasIsoFlow) {
+        const isoPts: Array<[number, number]> =
+          allActiveStores.length > 0
+            ? [
+                [dataRailX, sharedInletY],
+                [dataRailX, isoInletY],
+                [lane4X - 2, isoInletY],
+              ]
+            : [
+                [dataRailX, isoInletY],
+                [lane4X - 2, isoInletY],
+              ];
+        const isoBranch = buildOrthoPath(isoPts, ['iso-zone', 'data-foundation']);
+        buses.push({
+          key: 'iso-split-trunk',
+          kind: 'iso',
+          d: isoBranch.d,
+          dashed: isoPreview,
+          animated: true,
+          markerEnd: isoPreview ? 'arrow-warn' : 'arrow-ok',
+          touchNodes: allDbServiceTouch,
+          tooltip: isoPreview
+            ? '待保存预览：保存后实验副本写流量将分流至独立克隆隔离库'
+            : '统一战线已生效：实验副本写流量已定向至右侧独立隔离库',
+          segments: isoBranch.segments,
+        });
+      }
+    }
+
+    const finalHeight = Math.max(
+      totalHeight,
+      ...buses.flatMap((b) => b.segments.map((s) => Math.max(s.y1, s.y2) + 12)),
+    );
+
+    return {
+      width: canvasW,
+      height: finalHeight,
+      entryBox,
+      stackGwEntriesBelow,
+      gwEntries: unclaimedGwEntries,
+      clusterFrames,
+      serviceCards,
+      dataFrame,
+      buses,
+      junctions,
+      pills,
+    };
+  }
+  const hostTextW = Math.max(
+    estimateTextUnits(topo.entryHost, 14.2, true),
+    estimateTextUnits('公网入口网关 · 域名与前缀总分发', 13.8),
+  );
+  const gwPillTextWidths = unclaimedGwEntries.map((e) =>
+    Math.ceil(estimateTextUnits(e.name, 13.8) * 1.05),
+  );
+  const gwPillWidths = gwPillTextWidths.map((tw) => tw + 36);
+  const hasOversizedGwPill = gwPillWidths.some((w) => w > 352);
+  const totalGwPillsSingleRowW =
+    gwPillWidths.reduce((s, w) => s + w, 0) + Math.max(0, gwPillWidths.length - 1) * 4;
+  const rightGwMaxW = 352; // 对应 JSX max-w-[22rem]
+  const rightGwNeed = unclaimedGwCount === 0 ? 0 : Math.min(rightGwMaxW, totalGwPillsSingleRowW);
+  const maxSingleGwPillW = gwPillWidths.length > 0 ? Math.max(...gwPillWidths) : 0;
+  const desiredEntryW = Math.min(
+    720,
+    Math.max(
+      G.entryW,
+      68 + hostTextW + (unclaimedGwCount > 0 && !hasOversizedGwPill ? rightGwNeed + 12 : 0) + 12,
+      hasOversizedGwPill ? maxSingleGwPillW + 24 : 0,
+    ),
+  );
   const maxClustersW = Math.max(
     Math.min(desiredEntryW, availUnits - G.outerMarginX * 2),
     minDataFrameW,
@@ -1249,11 +2781,37 @@ export function layoutDirectedArchitecture(
   );
   const canvasW = maxClustersW + G.outerMarginX * 2;
   const actualEntryW = Math.min(maxClustersW, desiredEntryW);
-  const stackGwEntriesBelow = unclaimedGwCount > 0 && actualEntryW < 432;
-  const gwEntryRows = unclaimedGwCount > 0 ? Math.ceil(unclaimedGwCount / 2) : 0;
+  const stackGwEntriesBelow =
+    unclaimedGwCount > 0 &&
+    (hasOversizedGwPill || actualEntryW < 68 + hostTextW + rightGwNeed + 24);
+  const entryLeftTextAvailW = Math.max(
+    96,
+    actualEntryW - 68 - (stackGwEntriesBelow ? 12 : unclaimedGwCount > 0 ? rightGwNeed + 12 : 12),
+  );
+  const entryHostExtraLines = Math.max(
+    0,
+    Math.ceil((estimateTextUnits(topo.entryHost, 14.2, true) * 1.06) / entryLeftTextAvailW) - 1,
+  );
+  const entrySubExtraLines = Math.max(
+    0,
+    Math.ceil((estimateTextUnits('公网入口网关 · 域名与前缀总分发', 13.8, false) * 1.05) / entryLeftTextAvailW) - 1,
+  );
+  const entryTextWrapH = (entryHostExtraLines + entrySubExtraLines) * 19;
+  const pillContainerAvailW = stackGwEntriesBelow
+    ? Math.max(120, actualEntryW - 24)
+    : rightGwMaxW;
+  const gwPillItems = gwPillTextWidths.map((tw) => {
+    const pillTextAvailW = Math.max(48, pillContainerAvailW - 36);
+    const pillExtraLines = Math.max(0, Math.ceil((tw * 1.05) / pillTextAvailW) - 1);
+    return {
+      w: Math.min(pillContainerAvailW, tw + 36),
+      h: 26 + pillExtraLines * 19,
+    };
+  });
+  const gwPillsTotalH = measureFlexWrapHeight(gwPillItems, pillContainerAvailW, 4, 4);
   const dynamicEntryH = stackGwEntriesBelow
-    ? G.entryH + gwEntryRows * 28 + 4
-    : G.entryH + Math.max(0, gwEntryRows - 1) * 28;
+    ? G.entryH + entryTextWrapH + gwPillsTotalH + 14
+    : G.entryH + Math.max(entryTextWrapH, Math.max(0, gwPillsTotalH - 26));
 
   const entryBox = makeRect((canvasW - actualEntryW) / 2, G.outerTop, actualEntryW, dynamicEntryH);
 
@@ -1261,7 +2819,7 @@ export function layoutDirectedArchitecture(
   const serviceCards = new Map<string, ServiceCardLayout>();
   const preparedById = new Map<string, { prep: PreparedCluster; frame: ClusterFrameLayout; bandRowGlobalIdx: number }>();
 
-  let cursorY = entryBox.bottom + (band1Rows.length > 0 ? G.entryGapY : 20);
+  let cursorY = entryBox.bottom + (band1Rows.length > 0 ? G.entryGapY : 24);
   let globalBandRowIdx = 0;
   const bandRowYBounds: Array<{ top: number; bottom: number; frames: ClusterFrameLayout[] }> = [];
 
@@ -1275,8 +2833,9 @@ export function layoutDirectedArchitecture(
 
       for (const p of row) {
         const rect = makeRect(fx, cursorY, p.w, p.h);
+        const headerRect = makeRect(fx + 14, cursorY + 6, p.w - 28, 22);
         const collapsedRect = p.collapsed
-          ? makeRect(fx + G.framePadX, cursorY + G.frameHeaderH, G.cardW, 46)
+          ? makeRect(fx + G.framePadX, cursorY + G.frameHeaderH, p.w - G.framePadX * 2, 48)
           : undefined;
         const singleClusterLink = allocatedLinks.clusterEntryLink.get(p.cluster.id);
         const frame: ClusterFrameLayout = {
@@ -1284,6 +2843,8 @@ export function layoutDirectedArchitecture(
           kind: p.cluster.kind,
           band: p.cluster.band,
           rect,
+          headerRect,
+          showSubtitle: p.showSubtitle,
           title: p.cluster.title,
           subtitle: p.cluster.subtitle,
           totalCount: p.cluster.allServiceIds.length,
@@ -1317,6 +2878,7 @@ export function layoutDirectedArchitecture(
             clusterId: p.cluster.id,
             rect: makeRect(fx + lc.lx, cursorY + lc.ly, lc.w, lc.h),
             routeTag: lc.routeTag,
+            routeTitle: lc.routeTitle,
             routeInferred: lc.routeInferred,
             entryLink: allocatedLinks.serviceEntryLink.get(lc.pid),
             rowIdx: lc.rowIdx,
@@ -1344,24 +2906,59 @@ export function layoutDirectedArchitecture(
   const dataFrameTop = servicesBottomY + G.dataBusGapY;
   const dataFrameW = canvasW - G.outerMarginX * 2;
   const dataFrameX = G.outerMarginX;
-  const isoW = stackDataVertical ? dataFrameW - 28 : Math.max(G.isoZoneMinW, Math.round(dataFrameW * 0.34));
+  const isoW = stackDataVertical ? dataFrameW - 28 : Math.max(G.isoZoneMinW, Math.round(dataFrameW * 0.35));
   const leftZoneW = stackDataVertical ? dataFrameW - 28 : dataFrameW - isoW - 28;
 
-  const availStoreInnerW = stackDataVertical ? leftZoneW : leftZoneW - 24;
-  const actualStoreCols = Math.max(1, Math.floor((availStoreInnerW + G.storeGap) / (G.storeCardW + G.storeGap)));
+  const availStoreInnerW = stackDataVertical ? leftZoneW : leftZoneW - 20;
+  const actualStoreCols = Math.max(
+    1,
+    Math.min(2, Math.floor((availStoreInnerW + G.storeGap) / (minStoreCardW + G.storeGap))),
+  );
+  // 让存储卡片充分利用左侧数据区宽度（单列最高 340，双列均分最高 310），并按真实调用者文案折行增高，彻底消除截断
+  const effectiveStoreW =
+    shownInfra.length === 0
+      ? minStoreCardW
+      : Math.min(
+          actualStoreCols === 1 ? 340 : 310,
+          Math.max(
+            minStoreCardW,
+            Math.floor((availStoreInnerW - (Math.min(actualStoreCols, shownInfra.length) - 1) * G.storeGap) / Math.min(actualStoreCols, shownInfra.length)),
+          ),
+        );
+
+  const storeUsedTextOf = (inf: PanelInfraInfo): string => {
+    const usedBy = topo.infraUsedBy.get(inf.id);
+    if (usedBy && usedBy.length > 0) return `被 ${usedBy.join('、')} 使用`;
+    if (projectSharedFallback) return '所有分支共用（公共环境变量）';
+    return `${inf.id}-vol`;
+  };
+
   const storeCards: StoreCardLayout[] = [];
-  const storeStartY = dataFrameTop + 42;
-  let storeBottom = storeStartY + 56;
+  const storeStartY = dataFrameTop + 40;
+  let storeCursorY = storeStartY;
+  let storeBottom = storeStartY + 58;
 
   if (shownInfra.length > 0) {
     for (let i = 0; i < shownInfra.length; i += actualStoreCols) {
       const slice = shownInfra.slice(i, i + actualStoreCols);
-      const rowIdx = Math.floor(i / actualStoreCols);
-      const ry = storeStartY + rowIdx * (G.storeCardH + 16);
-      const rw = slice.length * G.storeCardW + (slice.length - 1) * G.storeGap;
+      if (i > 0) storeCursorY += 14;
+      const innerTextW = Math.max(110, effectiveStoreW - 22);
+      const nameAvailW = Math.max(84, effectiveStoreW - 72);
+      const maxExtraLines = Math.max(
+        0,
+        ...slice.map((inf) => {
+          const nameW = estimateTextUnits(inf.name || inf.id, 14, false);
+          const nameExtra = Math.max(0, Math.ceil((nameW * 1.06) / nameAvailW) - 1);
+          const txtW = estimateTextUnits(storeUsedTextOf(inf), 14, false);
+          const usedExtra = Math.max(0, Math.ceil((txtW * 1.06) / innerTextW) - 1);
+          return nameExtra + usedExtra;
+        }),
+      );
+      const rowStoreH = G.storeCardH + maxExtraLines * 19;
+      const rw = slice.length * effectiveStoreW + (slice.length - 1) * G.storeGap;
       const sx = dataFrameX + 14 + Math.max(0, (availStoreInnerW - rw) / 2);
       slice.forEach((inf, j) => {
-        const rect = makeRect(sx + j * (G.storeCardW + G.storeGap), ry, G.storeCardW, G.storeCardH);
+        const rect = makeRect(sx + j * (effectiveStoreW + G.storeGap), storeCursorY, effectiveStoreW, rowStoreH);
         storeCards.push({
           item: inf,
           rect,
@@ -1370,21 +2967,34 @@ export function layoutDirectedArchitecture(
         });
         storeBottom = Math.max(storeBottom, rect.bottom);
       });
+      storeCursorY += rowStoreH;
     }
   }
 
-  const minIsoH = Math.max(92, 82 + (options.isoExtraHeight ?? 0));
-  const isoZoneY = stackDataVertical ? storeBottom + 38 : dataFrameTop + 32;
+  const computedIsoPreviewH =
+    isoPreview && topo.isoMirrorInfra.length > 0
+      ? topo.isoMirrorInfra.reduce((sum, inf, idx) => {
+          const isoNameAvailW = Math.max(84, isoW - 72);
+          const isoInnerTextW = Math.max(110, isoW - 22);
+          const nameW = estimateTextUnits(inf.name || inf.id, 14, false);
+          const nameExtra = Math.max(0, Math.ceil((nameW * 1.06) / isoNameAvailW) - 1);
+          const usedW = estimateTextUnits(`${inf.id}-iso`, 14, false);
+          const usedExtra = Math.max(0, Math.ceil((usedW * 1.06) / isoInnerTextW) - 1);
+          return sum + G.storeCardH + (nameExtra + usedExtra) * 19 + (idx > 0 ? 8 : 0);
+        }, 0) + 8
+      : 0;
+  const minIsoH = Math.max(98, 90 + (options.isoExtraHeight ?? 0), computedIsoPreviewH);
+  const isoZoneY = stackDataVertical ? storeBottom + 60 : dataFrameTop + 40;
   const dataInnerBottom = stackDataVertical
     ? isoZoneY + minIsoH
-    : Math.max(storeBottom, dataFrameTop + 34 + minIsoH);
-  const dataFrameH = dataInnerBottom - dataFrameTop + 14;
+    : Math.max(storeBottom, isoZoneY + minIsoH);
+  const dataFrameH = dataInnerBottom - dataFrameTop + 16;
   const dataFrameRect = makeRect(dataFrameX, dataFrameTop, dataFrameW, dataFrameH);
   const isoZoneRect = makeRect(
     stackDataVertical ? dataFrameX + 14 : dataFrameRect.right - isoW - 14,
     isoZoneY,
     isoW,
-    stackDataVertical ? minIsoH : dataFrameH - 46,
+    stackDataVertical ? minIsoH : dataFrameH - 56,
   );
 
   const leftTitle = hasExplicitRefs
@@ -1392,64 +3002,123 @@ export function layoutDirectedArchitecture(
     : projectSharedFallback
       ? `共享基础设施 · 项目共享 ${topo.unreferencedInfra.length}`
       : '共享基础设施';
+  const rawLeftNote = hasExplicitRefs
+    ? '同项目所有分支共用实例'
+    : projectSharedFallback
+      ? '项目公共环境变量共享'
+      : undefined;
+  const leftHdrNeedWithNote =
+    estimateTextUnits(leftTitle, 14.2) +
+    (rawLeftNote ? estimateTextUnits(`· ${rawLeftNote}`, 13.8) + 14 : 0) +
+    (hiddenUnrefCount > 0 ? 104 : 0) +
+    24;
+
+  const leftHeaderRect = makeRect(dataFrameX + 14, dataFrameTop + 8, leftZoneW - 8, 22);
+  const isoHeaderRect = makeRect(isoZoneRect.x, isoZoneRect.y - 26, isoZoneRect.w, 22);
 
   const dataFrame: DataFrameLayout = {
     rect: dataFrameRect,
+    leftHeaderRect,
+    isoHeaderRect,
     leftZoneW,
     leftTitle,
-    leftNote: hasExplicitRefs ? '同项目所有分支共用实例' : projectSharedFallback ? '项目公共环境变量共享' : undefined,
+    leftNote: leftZoneW >= leftHdrNeedWithNote ? rawLeftNote : undefined,
     projectSharedFallback,
     hiddenUnrefCount,
     storeCards,
     isoZoneRect,
   };
 
-  /* ── 第三步：生成 100% 走通道槽、零穿卡的正交圆角汇聚总线 ── */
+  /* ── 第三步：生成极简中轴有向总线（宽箭头直指边框外缘 -2 单位，零贴墙绕圈、零穿卡、零穿标题文字、线上零悬浮胶囊） ── */
   const buses: DirectedBusPath[] = [];
   const junctions: BusJunction[] = [];
   const pills: BusPillLabel[] = [];
 
-  // 3A. 网关入口分发 T 型主干线（仅在首排公网集群上方水平走廊分发）
+  // 辅助：在中间若干排集群框之间寻找垂直无遮挡的中轴巷道，优先走中轴而非外墙
+  const findClearVerticalChannel = (startRow: number, endRowExclusive: number, preferredX: number): number => {
+    const intermediateFrames: ClusterFrameLayout[] = [];
+    for (let r = startRow; r < endRowExclusive; r += 1) {
+      if (bandRowYBounds[r]) intermediateFrames.push(...bandRowYBounds[r].frames);
+    }
+    const isClear = (x: number): boolean =>
+      intermediateFrames.every((f) => x <= f.rect.x - 9 || x >= f.rect.right + 9);
+
+    if (isClear(preferredX)) return preferredX;
+
+    // 尝试各排并排集群之间的中央间隙
+    const alleyCandidates: number[] = [];
+    for (let r = startRow; r < endRowExclusive; r += 1) {
+      const fs = bandRowYBounds[r]?.frames ?? [];
+      for (let k = 0; k < fs.length - 1; k += 1) {
+        alleyCandidates.push(Math.round((fs[k].rect.right + fs[k + 1].rect.x) / 2));
+      }
+    }
+    alleyCandidates.sort((a, b) => Math.abs(a - preferredX) - Math.abs(b - preferredX));
+    for (const cand of alleyCandidates) {
+      if (isClear(cand)) return cand;
+    }
+
+    // 单列窄屏或跨宽层兜底：紧贴中间排最窄外侧 13 单位走线，左右择近而不横跨整张画布
+    const minLeft = Math.min(...intermediateFrames.map((f) => f.rect.x));
+    const maxRight = Math.max(...intermediateFrames.map((f) => f.rect.right));
+    const leftCand = Math.max(11, minLeft - 13);
+    const rightCand = Math.min(canvasW - 11, maxRight + 13);
+    return Math.abs(leftCand - preferredX) <= Math.abs(rightCand - preferredX) ? leftCand : rightCand;
+  };
+
+  // 3A. 网关入口分发 T 型主干线（直指公网集群框顶边外缘，绝不穿过集群标题文字！）
   const publicFirstRowFrames = (bandRowYBounds[0]?.frames ?? []).filter((f) => {
     const p = preparedById.get(f.id);
     return p?.prep.cluster.isPublicEntry;
   });
 
-  if (publicFirstRowFrames.length > 0) {
-    const yEntryBus = entryBox.bottom + Math.round(G.entryGapY / 2);
-    const allTouch = [
-      'entry',
-      ...publicFirstRowFrames.flatMap((f) => {
-        const p = preparedById.get(f.id)!;
-        return p.prep.entryLandsOnShell ? [p.prep.entryTargetId] : f.allServiceIds;
-      }),
-    ];
+  const lowerPubEntries: Array<{
+    frame: ClusterFrameLayout;
+    chanX: number;
+    corridorY: number;
+    inferred: boolean;
+    touch: string[];
+  }> = [];
+  for (let rIdx = 1; rIdx < bandRowYBounds.length; rIdx += 1) {
+    const pubFrames = bandRowYBounds[rIdx].frames.filter((f) => preparedById.get(f.id)?.prep.cluster.isPublicEntry);
+    if (pubFrames.length === 0) continue;
+    const corridorY = Math.round((bandRowYBounds[rIdx - 1].bottom + bandRowYBounds[rIdx].top) / 2);
+    for (const f of pubFrames) {
+      const p = preparedById.get(f.id)!;
+      const chanX = findClearVerticalChannel(0, rIdx, entryBox.cx);
+      const touch = p.prep.entryLandsOnShell ? ['entry', p.prep.entryTargetId] : ['entry', ...f.allServiceIds];
+      lowerPubEntries.push({
+        frame: f,
+        chanX,
+        corridorY,
+        inferred: Boolean(p.prep.cluster.site?.shellInferred),
+        touch,
+      });
+    }
+  }
 
+  if (publicFirstRowFrames.length > 0 || lowerPubEntries.length > 0) {
+    const yEntryBus = entryBox.bottom + 18;
     const dropTargets = publicFirstRowFrames.map((f) => {
       const p = preparedById.get(f.id)!;
-      if (p.prep.entryLandsOnShell) {
-        const shellCard = serviceCards.get(p.prep.entryTargetId);
-        if (shellCard) {
-          return {
-            x: shellCard.rect.cx,
-            y: shellCard.rect.y,
-            endpoints: ['entry', shellCard.pid],
-            touch: ['entry', shellCard.pid],
-            inferred: Boolean(p.prep.cluster.site?.shellInferred),
-          };
-        }
-      }
       return {
         x: f.rect.cx,
-        y: f.rect.y,
+        y: f.rect.y - 2,
         endpoints: ['entry', f.id],
-        touch: ['entry', ...f.allServiceIds],
-        inferred: false,
+        touch: p.prep.entryLandsOnShell ? ['entry', p.prep.entryTargetId] : ['entry', ...f.allServiceIds],
+        inferred: Boolean(p.prep.cluster.site?.shellInferred),
       };
     });
 
-    // 网关主干竖杆 + 水平分发横梁
-    const xs = [entryBox.cx, ...dropTargets.map((t) => t.x)];
+    const allTouch = Array.from(
+      new Set([
+        'entry',
+        ...dropTargets.flatMap((t) => t.touch),
+        ...lowerPubEntries.flatMap((l) => l.touch),
+      ]),
+    );
+
+    const xs = [entryBox.cx, ...dropTargets.map((t) => t.x), ...lowerPubEntries.map((l) => l.chanX)];
     const minX = Math.min(...xs);
     const maxX = Math.max(...xs);
     const stem = buildOrthoPath(
@@ -1463,7 +3132,6 @@ export function layoutDirectedArchitecture(
       key: 'entry-stem',
       kind: 'entry',
       d: stem.d,
-      animated: true,
       touchNodes: allTouch,
       tooltip: '公网入口流量分发主干',
       segments: stem.segments,
@@ -1498,56 +3166,40 @@ export function layoutDirectedArchitecture(
         kind: 'entry',
         d: drop.d,
         dashed: t.inferred,
-        animated: true,
         markerEnd: 'arrow-neutral',
         touchNodes: t.touch,
         tooltip: '公网域名与路由分发',
         segments: drop.segments,
       });
-      if (dropTargets.length > 1) {
+      if (xs.length > 2) {
         junctions.push({ x: t.x, y: yEntryBus, kind: 'entry', touchNodes: t.touch });
       }
     });
 
-    // 若第二排及以下仍有公网集群（例如窄屏单列纵排或 3+ 公网站点集群），沿左侧 17 单位外走廊接入其顶边走廊
-    for (let rIdx = 1; rIdx < bandRowYBounds.length; rIdx += 1) {
-      const pubFrames = bandRowYBounds[rIdx].frames.filter((f) => preparedById.get(f.id)?.prep.cluster.isPublicEntry);
-      if (pubFrames.length === 0) continue;
-      const rowCorridorY = Math.round((bandRowYBounds[rIdx - 1].bottom + bandRowYBounds[rIdx].top) / 2);
-      const entryOuterX = 17;
-      for (const f of pubFrames) {
-        const p = preparedById.get(f.id)!;
-        const shellCard = p.prep.entryLandsOnShell ? serviceCards.get(p.prep.entryTargetId) : undefined;
-        const tx = shellCard ? shellCard.rect.cx : f.rect.cx;
-        const ty = shellCard ? shellCard.rect.y : f.rect.y;
-        const ep = shellCard ? ['entry', shellCard.pid] : ['entry', f.id];
-        const touch = shellCard ? ['entry', shellCard.pid] : ['entry', ...f.allServiceIds];
-        const sideDrop = buildOrthoPath(
-          [
-            [minX, yEntryBus],
-            [entryOuterX, yEntryBus],
-            [entryOuterX, rowCorridorY],
-            [tx, rowCorridorY],
-            [tx, ty],
-          ],
-          ep,
-        );
-        buses.push({
-          key: `entry-lower-${f.id}`,
-          kind: 'entry',
-          d: sideDrop.d,
-          dashed: Boolean(p.prep.cluster.site?.shellInferred),
-          animated: true,
-          markerEnd: 'arrow-neutral',
-          touchNodes: touch,
-          tooltip: '公网域名与路由分发',
-          segments: sideDrop.segments,
-        });
-      }
+    for (const lp of lowerPubEntries) {
+      const lowerDrop = buildOrthoPath(
+        [
+          [lp.chanX, yEntryBus],
+          [lp.chanX, lp.corridorY],
+          [lp.frame.rect.cx, lp.corridorY],
+          [lp.frame.rect.cx, lp.frame.rect.y - 2],
+        ],
+        ['entry', lp.frame.id],
+      );
+      buses.push({
+        key: `entry-lower-${lp.frame.id}`,
+        kind: 'entry',
+        d: lowerDrop.d,
+        dashed: lp.inferred,
+        markerEnd: 'arrow-neutral',
+        touchNodes: lp.touch,
+        tooltip: '公网域名与路由分发',
+        segments: lowerDrop.segments,
+      });
     }
   }
 
-  // 3B. 各复合业务集群框内：前缀分流树（第一排直落，第二排起走双列中央 20 单位走廊，零穿卡！）
+  // 3B. 各复合业务集群框内：前缀分流树（线上不挂胶囊遮挡箭头，前缀已在卡片内清晰呈现）
   for (const { prep, frame } of preparedById.values()) {
     if (frame.collapsed) continue;
 
@@ -1555,119 +3207,128 @@ export function layoutDirectedArchitecture(
       const shellCard = serviceCards.get(prep.prefixSpec.shellId);
       if (shellCard) {
         const firstMemberRow = prep.prefixSpec.rows[0] ?? [];
-        const firstRowTop = Math.min(...firstMemberRow.map((m) => serviceCards.get(m.pid)?.rect.y ?? shellCard.rect.bottom + 32));
-        const yPrefixBus = Math.round((shellCard.rect.bottom + firstRowTop) / 2);
+        const firstRowTop = Math.min(
+          ...firstMemberRow.map((m) => serviceCards.get(m.pid)?.rect.y ?? shellCard.rect.bottom + G.tierBusGapY),
+        );
+        const yPrefixBus = Math.round((shellCard.rect.bottom + firstRowTop) / 2) - 2;
         const allMemberIds = prep.prefixSpec.rows.flatMap((r) => r.map((m) => m.pid));
 
-        const stem = buildOrthoPath(
-          [
-            [shellCard.rect.cx, shellCard.rect.bottom],
-            [shellCard.rect.cx, yPrefixBus],
-          ],
-          [shellCard.pid],
-        );
-        buses.push({
-          key: `pfx-stem-${frame.id}`,
-          kind: 'prefix',
-          d: stem.d,
-          touchNodes: [shellCard.pid, ...allMemberIds],
-          segments: stem.segments,
-        });
-
-        const row0Xs = [
-          shellCard.rect.cx,
-          ...firstMemberRow.map((m) => serviceCards.get(m.pid)!.rect.cx),
-          ...(prep.prefixSpec.rows.length > 1 ? [frame.rect.cx] : []),
-        ];
-        const rMinX = Math.min(...row0Xs);
-        const rMaxX = Math.max(...row0Xs);
-        if (rMaxX - rMinX > 1) {
-          const rail = buildOrthoPath(
+        // 单列单成员（如 admin -> api）：直接一根干净利落的垂直宽箭头直连！
+        if (prep.prefixSpec.rows.length === 1 && firstMemberRow.length === 1) {
+          const m = firstMemberRow[0];
+          const mc = serviceCards.get(m.pid);
+          if (mc) {
+            const directDrop = buildOrthoPath(
+              [
+                [shellCard.rect.cx, shellCard.rect.bottom],
+                [shellCard.rect.cx, yPrefixBus],
+                [mc.rect.cx, yPrefixBus],
+                [mc.rect.cx, mc.rect.y - 2],
+              ],
+              [shellCard.pid, m.pid],
+            );
+            buses.push({
+              key: `pfx-${shellCard.pid}-${m.pid}`,
+              kind: 'prefix',
+              d: directDrop.d,
+              dashed: m.viaConvention,
+              markerEnd: m.viaConvention ? 'arrow-warn' : 'arrow-neutral',
+              touchNodes: [shellCard.pid, m.pid],
+              tooltip: `${shellCard.pid} → ${m.pid}（前缀：${m.prefixes.join('、') || '/'}）`,
+              segments: directDrop.segments,
+            });
+          }
+        } else {
+          const stem = buildOrthoPath(
             [
-              [rMinX, yPrefixBus],
-              [rMaxX, yPrefixBus],
+              [shellCard.rect.cx, shellCard.rect.bottom],
+              [shellCard.rect.cx, yPrefixBus],
             ],
             [shellCard.pid],
           );
           buses.push({
-            key: `pfx-rail-${frame.id}`,
+            key: `pfx-stem-${frame.id}`,
             kind: 'prefix',
-            d: rail.d,
+            d: stem.d,
             touchNodes: [shellCard.pid, ...allMemberIds],
-            segments: rail.segments,
+            segments: stem.segments,
           });
-          junctions.push({ x: shellCard.rect.cx, y: yPrefixBus, kind: 'prefix', touchNodes: [shellCard.pid, ...allMemberIds] });
-        }
 
-        // 第一排前缀服务直落
-        for (const m of firstMemberRow) {
-          const mc = serviceCards.get(m.pid);
-          if (!mc) continue;
-          const drop = buildOrthoPath(
-            [
-              [mc.rect.cx, yPrefixBus],
-              [mc.rect.cx, mc.rect.y],
-            ],
-            [shellCard.pid, m.pid],
-          );
-          buses.push({
-            key: `pfx-${shellCard.pid}-${m.pid}`,
-            kind: 'prefix',
-            d: drop.d,
-            dashed: m.viaConvention,
-            markerEnd: m.viaConvention ? 'arrow-warn' : 'arrow-neutral',
-            touchNodes: [shellCard.pid, m.pid],
-            tooltip: `${shellCard.pid} → ${m.pid}（前缀：${m.prefixes.join('、') || '/'}）`,
-            segments: drop.segments,
-          });
-          const shortPfx = m.prefixes[0] ? (m.prefixes.length > 1 ? `${m.prefixes[0]} +${m.prefixes.length - 1}` : m.prefixes[0]) : '/';
-          pills.push({
-            key: `pill-pfx-${m.pid}`,
-            x: mc.rect.cx,
-            y: mc.rect.y - 8,
-            text: shortPfx.length > 14 ? `${shortPfx.slice(0, 13)}…` : shortPfx,
-            tone: m.viaConvention ? 'warn' : 'neutral',
-            touchNodes: [shellCard.pid, m.pid],
-          });
-        }
+          const row0Xs = [
+            shellCard.rect.cx,
+            ...firstMemberRow.map((m) => serviceCards.get(m.pid)!.rect.cx),
+            ...(prep.prefixSpec.rows.length > 1 ? [frame.rect.cx] : []),
+          ];
+          const rMinX = Math.min(...row0Xs);
+          const rMaxX = Math.max(...row0Xs);
+          if (rMaxX - rMinX > 1) {
+            const rail = buildOrthoPath(
+              [
+                [rMinX, yPrefixBus],
+                [rMaxX, yPrefixBus],
+              ],
+              [shellCard.pid],
+            );
+            buses.push({
+              key: `pfx-rail-${frame.id}`,
+              kind: 'prefix',
+              d: rail.d,
+              touchNodes: [shellCard.pid, ...allMemberIds],
+              segments: rail.segments,
+            });
+            junctions.push({ x: shellCard.rect.cx, y: yPrefixBus, kind: 'prefix', touchNodes: [shellCard.pid, ...allMemberIds] });
+          }
 
-        // 第二排及更深排：严格走双列中间 20 单位无卡走廊 frame.rect.cx 下潜，再在目标行上方间隙分叉
-        if (prep.prefixSpec.rows.length > 1) {
-          const alleyX = frame.rect.cx;
-          for (let rIdx = 1; rIdx < prep.prefixSpec.rows.length; rIdx += 1) {
-            const row = prep.prefixSpec.rows[rIdx];
-            const rowTop = Math.min(...row.map((m) => serviceCards.get(m.pid)!.rect.y));
-            const yRowRail = rowTop - 13;
-            for (const m of row) {
-              const mc = serviceCards.get(m.pid)!;
-              const branch = buildOrthoPath(
-                [
-                  [alleyX, yPrefixBus],
-                  [alleyX, yRowRail],
-                  [mc.rect.cx, yRowRail],
-                  [mc.rect.cx, mc.rect.y],
-                ],
-                [shellCard.pid, m.pid],
-              );
-              buses.push({
-                key: `pfx-${shellCard.pid}-${m.pid}`,
-                kind: 'prefix',
-                d: branch.d,
-                dashed: m.viaConvention,
-                markerEnd: m.viaConvention ? 'arrow-warn' : 'arrow-neutral',
-                touchNodes: [shellCard.pid, m.pid],
-                tooltip: `${shellCard.pid} → ${m.pid}（前缀：${m.prefixes.join('、') || '/'}）`,
-                segments: branch.segments,
-              });
-              const shortPfx = m.prefixes[0] ? (m.prefixes.length > 1 ? `${m.prefixes[0]} +${m.prefixes.length - 1}` : m.prefixes[0]) : '/';
-              pills.push({
-                key: `pill-pfx-${m.pid}`,
-                x: mc.rect.cx,
-                y: mc.rect.y - 7,
-                text: shortPfx.length > 14 ? `${shortPfx.slice(0, 13)}…` : shortPfx,
-                tone: m.viaConvention ? 'warn' : 'neutral',
-                touchNodes: [shellCard.pid, m.pid],
-              });
+          for (const m of firstMemberRow) {
+            const mc = serviceCards.get(m.pid);
+            if (!mc) continue;
+            const drop = buildOrthoPath(
+              [
+                [mc.rect.cx, yPrefixBus],
+                [mc.rect.cx, mc.rect.y - 2],
+              ],
+              [shellCard.pid, m.pid],
+            );
+            buses.push({
+              key: `pfx-${shellCard.pid}-${m.pid}`,
+              kind: 'prefix',
+              d: drop.d,
+              dashed: m.viaConvention,
+              markerEnd: m.viaConvention ? 'arrow-warn' : 'arrow-neutral',
+              touchNodes: [shellCard.pid, m.pid],
+              tooltip: `${shellCard.pid} → ${m.pid}（前缀：${m.prefixes.join('、') || '/'}）`,
+              segments: drop.segments,
+            });
+          }
+
+          if (prep.prefixSpec.rows.length > 1) {
+            const alleyX = frame.rect.cx;
+            for (let rIdx = 1; rIdx < prep.prefixSpec.rows.length; rIdx += 1) {
+              const row = prep.prefixSpec.rows[rIdx];
+              const rowTop = Math.min(...row.map((m) => serviceCards.get(m.pid)!.rect.y));
+              const yRowRail = rowTop - 15;
+              for (const m of row) {
+                const mc = serviceCards.get(m.pid)!;
+                const branch = buildOrthoPath(
+                  [
+                    [alleyX, yPrefixBus],
+                    [alleyX, yRowRail],
+                    [mc.rect.cx, yRowRail],
+                    [mc.rect.cx, mc.rect.y - 2],
+                  ],
+                  [shellCard.pid, m.pid],
+                );
+                buses.push({
+                  key: `pfx-${shellCard.pid}-${m.pid}`,
+                  kind: 'prefix',
+                  d: branch.d,
+                  dashed: m.viaConvention,
+                  markerEnd: m.viaConvention ? 'arrow-warn' : 'arrow-neutral',
+                  touchNodes: [shellCard.pid, m.pid],
+                  tooltip: `${shellCard.pid} → ${m.pid}（前缀：${m.prefixes.join('、') || '/'}）`,
+                  segments: branch.segments,
+                });
+              }
             }
           }
         }
@@ -1675,7 +3336,7 @@ export function layoutDirectedArchitecture(
     }
   }
 
-  // 3C. 集群内全部服务调用线（含多行专属内网链、网格集群互调、同排互调、环路回边，逐行感知空槽零穿卡）与跨集群调用线
+  // 3C. 集群内服务调用与跨集群调用（相邻排直连或中轴走廊分流，告别框内侧墙盘绕飞线）
   const clusterOfService = new Map<string, ClusterFrameLayout>();
   for (const cf of clusterFrames) {
     for (const sid of cf.allServiceIds) clusterOfService.set(sid, cf);
@@ -1683,6 +3344,7 @@ export function layoutDirectedArchitecture(
   const prefixPairSet = new Set(topo.prefixEdges.map((pe) => `${pe.from}->${pe.to}`));
   const seenClusterCallPairs = new Set<string>();
   const crossBusByPairKey = new Map<string, DirectedBusPath>();
+
   for (const se of topo.svcEdges) {
     const cFrom = clusterOfService.get(se.from);
     const cTo = clusterOfService.get(se.to);
@@ -1699,30 +3361,90 @@ export function layoutDirectedArchitecture(
       const toCard = serviceCards.get(se.to);
       if (!fromCard || !toCard) continue;
 
-      const pts: Array<[number, number]> =
-        toCard.rowIdx === fromCard.rowIdx + 1 && toCard.rowMinTop - fromCard.rowMaxBottom >= 12
-          ? (() => {
-              const yMid = Math.round((fromCard.rowMaxBottom + toCard.rowMinTop) / 2);
-              return [
-                [fromCard.rect.cx, fromCard.rect.bottom],
-                [fromCard.rect.cx, yMid],
-                [toCard.rect.cx, yMid],
-                [toCard.rect.cx, toCard.rect.y],
-              ];
-            })()
-          : (() => {
-              const gx = cFrom.rect.right - 6;
-              const yOut = fromCard.rowMaxBottom + 6;
-              const yIn = toCard.rowMinTop - 6;
-              return [
-                [fromCard.rect.cx, fromCard.rect.bottom],
-                [fromCard.rect.cx, yOut],
-                [gx, yOut],
-                [gx, yIn],
-                [toCard.rect.cx, yIn],
-                [toCard.rect.cx, toCard.rect.y],
-              ];
-            })();
+      const pts: Array<[number, number]> = (() => {
+        // 1) 同框同排调用（如公共内网服务内 design-opendesign -> llmgw-serve）：相邻卡直接水平最短直连，彻底告别下潜绕远墙再回顶的盘绕圈
+        if (toCard.rowIdx === fromCard.rowIdx) {
+          const minCx = Math.min(fromCard.rect.cx, toCard.rect.cx);
+          const maxCx = Math.max(fromCard.rect.cx, toCard.rect.cx);
+          const hasBetweenOnRow = Array.from(serviceCards.values()).some(
+            (other) =>
+              other.clusterId === cFrom.id &&
+              other.pid !== fromCard.pid &&
+              other.pid !== toCard.pid &&
+              other.rowIdx === fromCard.rowIdx &&
+              other.rect.cx > minCx &&
+              other.rect.cx < maxCx,
+          );
+          const hasReverseSameRow = topo.svcEdges.some(
+            (rev) => rev.from === se.to && rev.to === se.from,
+          );
+          const goingRight = toCard.rect.cx > fromCard.rect.cx;
+          if (!hasBetweenOnRow) {
+            const overlapTop = Math.max(fromCard.rect.y + 10, toCard.rect.y + 10);
+            const overlapBottom = Math.min(fromCard.rect.bottom - 10, toCard.rect.bottom - 10);
+            const baseMidY = Math.round((overlapTop + overlapBottom) / 2);
+            const lineY = hasReverseSameRow ? baseMidY + (goingRight ? -5 : 5) : baseMidY;
+            return goingRight
+              ? [
+                  [fromCard.rect.right, lineY],
+                  [toCard.rect.x - 2, lineY],
+                ]
+              : [
+                  [fromCard.rect.x, lineY],
+                  [toCard.rect.right + 2, lineY],
+                ];
+          }
+          const yUnder = fromCard.rowMaxBottom + (hasReverseSameRow && !goingRight ? 12 : 8);
+          return [
+            [fromCard.rect.cx, fromCard.rect.bottom],
+            [fromCard.rect.cx, yUnder],
+            [toCard.rect.cx, yUnder],
+            [toCard.rect.cx, toCard.rect.bottom + 2],
+          ];
+        }
+
+        // 2) 同框相邻下一排调用：直接经两排行间中线垂直落入
+        if (toCard.rowIdx === fromCard.rowIdx + 1 && toCard.rowMinTop - fromCard.rowMaxBottom >= 14) {
+          const yMid = Math.round((fromCard.rowMaxBottom + toCard.rowMinTop) / 2) - 1;
+          return [
+            [fromCard.rect.cx, fromCard.rect.bottom],
+            [fromCard.rect.cx, yMid],
+            [toCard.rect.cx, yMid],
+            [toCard.rect.cx, toCard.rect.y - 2],
+          ];
+        }
+
+        // 3) 同框跨多排或上行回跳：优先走框内无卡中轴巷道，其次选离起止点水平总路程最短的一侧净空槽
+        const minR = Math.min(fromCard.rowIdx, toCard.rowIdx);
+        const maxR = Math.max(fromCard.rowIdx, toCard.rowIdx);
+        const traversedCards = Array.from(serviceCards.values()).filter(
+          (other) =>
+            other.clusterId === cFrom.id &&
+            (toCard.rowIdx > fromCard.rowIdx
+              ? other.rowIdx > minR && other.rowIdx < maxR
+              : other.rowIdx >= minR && other.rowIdx <= maxR),
+        );
+        const candXs = [cFrom.rect.cx, cFrom.rect.x + 7, cFrom.rect.right - 7];
+        const clearXs = candXs.filter((x) =>
+          traversedCards.every((other) => x <= other.rect.x - 6 || x >= other.rect.right + 6),
+        );
+        const bestGx = (clearXs.length > 0 ? clearXs : [cFrom.rect.right - 7]).sort(
+          (a, b) =>
+            Math.abs(a - fromCard.rect.cx) +
+            Math.abs(a - toCard.rect.cx) -
+            (Math.abs(b - fromCard.rect.cx) + Math.abs(b - toCard.rect.cx)),
+        )[0];
+        const yOut = fromCard.rowMaxBottom + 8;
+        const yIn = toCard.rowMinTop - 7;
+        return [
+          [fromCard.rect.cx, fromCard.rect.bottom],
+          [fromCard.rect.cx, yOut],
+          [bestGx, yOut],
+          [bestGx, yIn],
+          [toCard.rect.cx, yIn],
+          [toCard.rect.cx, toCard.rect.y - 2],
+        ];
+      })();
       const sp = buildOrthoPath(pts, [se.from, se.to]);
       buses.push({
         key: `same-cluster-call-${directKey}`,
@@ -1740,7 +3462,6 @@ export function layoutDirectedArchitecture(
     const toMeta = preparedById.get(cTo.id)!;
     const fromCard = serviceCards.get(se.from);
     const toCard = serviceCards.get(se.to);
-    // 两端独立按各自展开/压缩状态决定汇聚粒度：展开端保留具体服务 ID，压缩端收敛到集群 ID，并聚合全部代表节点以便高亮
     const fromEndpointKey = cFrom.collapsed || !fromCard ? cFrom.id : se.from;
     const toEndpointKey = cTo.collapsed || !toCard ? cTo.id : se.to;
     const pairKey = `${fromEndpointKey}->${toEndpointKey}`;
@@ -1755,84 +3476,315 @@ export function layoutDirectedArchitecture(
       continue;
     }
 
-    // 确定源整行下方走廊（基于整排最大高度而非单框高度）与目标整行上方走廊；跨行或上行一律走右侧 11 单位外走廊
     const fromRowIdx = fromMeta.bandRowGlobalIdx;
     const toRowIdx = toMeta.bandRowGlobalIdx;
-    const exitCorridorY =
-      bandRowYBounds[fromRowIdx] && bandRowYBounds[fromRowIdx + 1]
-        ? Math.round((bandRowYBounds[fromRowIdx].bottom + bandRowYBounds[fromRowIdx + 1].top) / 2)
-        : (bandRowYBounds[fromRowIdx]?.bottom ?? cFrom.rect.bottom) + 9;
-    const enterCorridorY =
-      toRowIdx > 0 && bandRowYBounds[toRowIdx - 1]
-        ? Math.round((bandRowYBounds[toRowIdx - 1].bottom + bandRowYBounds[toRowIdx].top) / 2)
-        : bandRowYBounds[0]
-          ? bandRowYBounds[0].top - 9
-          : exitCorridorY;
+    const preferredTargetX = toCard && !cTo.collapsed ? toCard.rect.cx : cTo.rect.cx;
+    const rowFramesOfFrom = bandRowYBounds[fromRowIdx]?.frames ?? [];
 
-    const exitPts: Array<[number, number]> = (() => {
+    const canExitCardSide = (side: 'left' | 'right'): boolean => {
+      if (!fromCard || cFrom.collapsed) return false;
+      return Array.from(serviceCards.values()).every((other) => {
+        if (other.clusterId !== cFrom.id || other.pid === fromCard.pid) return true;
+        const sameRowOrOverlapsY =
+          other.rowIdx === fromCard.rowIdx ||
+          (other.rect.bottom > fromCard.rect.cy - 8 && other.rect.y < fromCard.rect.cy + 8);
+        if (!sameRowOrOverlapsY) return true;
+        return side === 'right'
+          ? other.rect.right <= fromCard.rect.right + 1
+          : other.rect.x >= fromCard.rect.x - 1;
+      });
+    };
+
+    const sideAlleyOfFrom = (
+      side: 'left' | 'right',
+    ): { alleyX: number; isInterior: boolean } => {
+      if (side === 'right') {
+        const rightNeighbors = rowFramesOfFrom
+          .filter((f) => f.id !== cFrom.id && f.rect.x >= cFrom.rect.right)
+          .sort((a, b) => a.rect.x - b.rect.x);
+        if (rightNeighbors.length > 0) {
+          return {
+            alleyX: Math.round((cFrom.rect.right + rightNeighbors[0].rect.x) / 2),
+            isInterior: true,
+          };
+        }
+        return { alleyX: Math.min(canvasW - 11, cFrom.rect.right + 13), isInterior: false };
+      }
+      const leftNeighbors = rowFramesOfFrom
+        .filter((f) => f.id !== cFrom.id && f.rect.right <= cFrom.rect.x)
+        .sort((a, b) => b.rect.right - a.rect.right);
+      if (leftNeighbors.length > 0) {
+        return {
+          alleyX: Math.round((leftNeighbors[0].rect.right + cFrom.rect.x) / 2),
+          isInterior: true,
+        };
+      }
+      return { alleyX: Math.max(11, cFrom.rect.x - 13), isInterior: false };
+    };
+
+    // 出线端口：无遮挡直接从卡片底边垂直落下；若下方有同框卡片遮挡，优先直接侧出至并排集群之间的中央净空巷道或框内双列中轴，彻底消除反方向绕远路再折返
+    const buildExitToY = (
+      targetCorridorY: number,
+      aimX: number,
+      allowSideAlley = true,
+    ): Array<[number, number]> => {
       if (!fromCard || cFrom.collapsed) {
         return [
           [cFrom.rect.cx, cFrom.rect.bottom],
-          [cFrom.rect.cx, exitCorridorY],
+          [cFrom.rect.cx, targetCorridorY],
         ];
       }
-      if (fromCard.isBottomRowInCluster) {
+      const lowerCardsInCluster = Array.from(serviceCards.values()).filter(
+        (other) => other.clusterId === cFrom.id && other.rowIdx > fromCard.rowIdx,
+      );
+      const blockedDirect = lowerCardsInCluster.some(
+        (other) => fromCard.rect.cx > other.rect.x - 6 && fromCard.rect.cx < other.rect.right + 6,
+      );
+      if (!blockedDirect) {
         return [
           [fromCard.rect.cx, fromCard.rect.bottom],
-          [fromCard.rect.cx, exitCorridorY],
+          [fromCard.rect.cx, targetCorridorY],
         ];
       }
-      const gx = cFrom.rect.right - 6;
-      const ySafe = fromCard.rowMaxBottom + 6;
-      return [
-        [fromCard.rect.cx, fromCard.rect.bottom],
-        [fromCard.rect.cx, ySafe],
-        [gx, ySafe],
-        [gx, exitCorridorY],
-      ];
-    })();
 
-    const bridgePts: Array<[number, number]> =
-      Math.abs(exitCorridorY - enterCorridorY) > 2
-        ? [
-            [canvasW - 11, exitCorridorY],
-            [canvasW - 11, enterCorridorY],
-          ]
-        : [];
+      const candidates: Array<{ cost: number; pts: Array<[number, number]> }> = [];
+      const ySafe = fromCard.rowMaxBottom + 8;
 
-    const enterPts: Array<[number, number]> = (() => {
-      if (!toCard || cTo.collapsed) {
-        return [
-          [cTo.rect.cx, enterCorridorY],
-          [cTo.rect.cx, cTo.rect.y],
-        ];
+      if (allowSideAlley) {
+        if (canExitCardSide('right')) {
+          const { alleyX, isInterior } = sideAlleyOfFrom('right');
+          candidates.push({
+            cost:
+              (alleyX - fromCard.rect.right) +
+              Math.abs(aimX - alleyX) +
+              (isInterior ? 0 : 80),
+            pts: [
+              [fromCard.rect.right, fromCard.rect.cy],
+              [alleyX, fromCard.rect.cy],
+              [alleyX, targetCorridorY],
+            ],
+          });
+        }
+        if (canExitCardSide('left')) {
+          const { alleyX, isInterior } = sideAlleyOfFrom('left');
+          candidates.push({
+            cost:
+              (fromCard.rect.x - alleyX) +
+              Math.abs(aimX - alleyX) +
+              (isInterior ? 0 : 80),
+            pts: [
+              [fromCard.rect.x, fromCard.rect.cy],
+              [alleyX, fromCard.rect.cy],
+              [alleyX, targetCorridorY],
+            ],
+          });
+        }
       }
-      if (toRowIdx > fromRowIdx && toCard.rowIdx === 0) {
-        return [
-          [toCard.rect.cx, enterCorridorY],
-          [toCard.rect.cx, toCard.rect.y],
-        ];
+
+      const centerAlleyClear = lowerCardsInCluster.every(
+        (other) => cFrom.rect.cx <= other.rect.x - 6 || cFrom.rect.cx >= other.rect.right + 6,
+      );
+      if (centerAlleyClear) {
+        candidates.push({
+          cost:
+            Math.abs(cFrom.rect.cx - fromCard.rect.cx) +
+            Math.abs(aimX - cFrom.rect.cx) +
+            12,
+          pts: [
+            [fromCard.rect.cx, fromCard.rect.bottom],
+            [fromCard.rect.cx, ySafe],
+            [cFrom.rect.cx, ySafe],
+            [cFrom.rect.cx, targetCorridorY],
+          ],
+        });
       }
-      const gx = cTo.rect.x + 6;
-      return [
-        [gx, enterCorridorY],
-        [gx, toCard.rect.y - 6],
-        [toCard.rect.cx, toCard.rect.y - 6],
-        [toCard.rect.cx, toCard.rect.y],
-      ];
-    })();
+
+      for (const escapeX of [cFrom.rect.x + 7, cFrom.rect.right - 7]) {
+        candidates.push({
+          cost:
+            Math.abs(escapeX - fromCard.rect.cx) +
+            Math.abs(aimX - escapeX) +
+            55,
+          pts: [
+            [fromCard.rect.cx, fromCard.rect.bottom],
+            [fromCard.rect.cx, ySafe],
+            [escapeX, ySafe],
+            [escapeX, targetCorridorY],
+          ],
+        });
+      }
+
+      candidates.sort((a, b) => a.cost - b.cost);
+      return candidates[0].pts;
+    };
+
+    let fullPts: Array<[number, number]>;
+    if (fromRowIdx === toRowIdx) {
+      // 同排并排集群互调：相邻且无侧向遮挡时直接跨中间巷道水平接入，无需下潜绕底；否则走最近净空走廊
+      const goingLeft = cTo.rect.cx < cFrom.rect.cx;
+      const facingSide: 'left' | 'right' = goingLeft ? 'left' : 'right';
+      const targetWallX = goingLeft ? cTo.rect.right + 2 : cTo.rect.x - 2;
+      const alleyOffset = Math.max(12, Math.round(G.frameGapX / 2));
+      const alleyX = goingLeft ? cTo.rect.right + alleyOffset : cTo.rect.x - alleyOffset;
+      const rawTargetY = toCard && !cTo.collapsed ? toCard.rect.cy : cTo.rect.cy;
+      const targetY = Math.max(
+        cTo.rect.y + G.frameHeaderH + 12,
+        Math.min(cTo.rect.bottom - 12, rawTargetY),
+      );
+      const minBetweenX = Math.min(cFrom.rect.right, cTo.rect.right);
+      const maxBetweenX = Math.max(cFrom.rect.x, cTo.rect.x);
+      const intermediateBetweenFrames = rowFramesOfFrom.filter(
+        (f) =>
+          f.id !== cFrom.id &&
+          f.id !== cTo.id &&
+          f.rect.right > minBetweenX + 2 &&
+          f.rect.x < maxBetweenX - 2,
+      );
+
+      if (intermediateBetweenFrames.length === 0 && fromCard && !cFrom.collapsed && canExitCardSide(facingSide)) {
+        const startX = goingLeft ? fromCard.rect.x : fromCard.rect.right;
+        const startY = fromCard.rect.cy;
+        const midGapX = goingLeft
+          ? Math.round((cTo.rect.right + cFrom.rect.x) / 2)
+          : Math.round((cFrom.rect.right + cTo.rect.x) / 2);
+        fullPts =
+          Math.abs(startY - targetY) <= 2
+            ? [
+                [startX, targetY],
+                [targetWallX, targetY],
+              ]
+            : [
+                [startX, startY],
+                [midGapX, startY],
+                [midGapX, targetY],
+                [targetWallX, targetY],
+              ];
+      } else {
+        const maxSpanBottom = Math.max(
+          cFrom.rect.bottom,
+          ...intermediateBetweenFrames.map((f) => f.rect.bottom),
+        );
+        const nextRowTop = bandRowYBounds[fromRowIdx + 1]?.top ?? Number.POSITIVE_INFINITY;
+
+        if (targetY >= maxSpanBottom + 8 && targetY <= nextRowTop - 8) {
+          fullPts = [...buildExitToY(targetY, targetWallX, false), [targetWallX, targetY]];
+        } else {
+          const sameRowUnderY = Math.min(nextRowTop - 10, maxSpanBottom + 10);
+          fullPts = [
+            ...buildExitToY(sameRowUnderY, alleyX, false),
+            [alleyX, sameRowUnderY],
+            [alleyX, targetY],
+            [targetWallX, targetY],
+          ];
+        }
+      }
+    } else {
+      const exitCorridorY =
+        bandRowYBounds[fromRowIdx] && bandRowYBounds[fromRowIdx + 1]
+          ? Math.round((bandRowYBounds[fromRowIdx].bottom + bandRowYBounds[fromRowIdx + 1].top) / 2)
+          : (bandRowYBounds[fromRowIdx]?.bottom ?? cFrom.rect.bottom) + 12;
+      const enterCorridorY =
+        toRowIdx > 0 && bandRowYBounds[toRowIdx - 1]
+          ? Math.round((bandRowYBounds[toRowIdx - 1].bottom + bandRowYBounds[toRowIdx].top) / 2)
+          : bandRowYBounds[0]
+            ? bandRowYBounds[0].top - 10
+            : exitCorridorY;
+
+      const exitPts = buildExitToY(exitCorridorY, preferredTargetX, toRowIdx > fromRowIdx);
+
+      const bridgePts: Array<[number, number]> = (() => {
+        if (Math.abs(exitCorridorY - enterCorridorY) <= 2) return [];
+        const exitEndX = exitPts[exitPts.length - 1][0];
+        if (toRowIdx > fromRowIdx + 1) {
+          const midX = findClearVerticalChannel(
+            fromRowIdx + 1,
+            toRowIdx,
+            Math.round((exitEndX + preferredTargetX) / 2),
+          );
+          if (midX > 10 && midX < canvasW - 10) {
+            return [
+              [midX, exitCorridorY],
+              [midX, enterCorridorY],
+            ];
+          }
+        }
+        const minR = Math.min(fromRowIdx, toRowIdx);
+        const maxR = Math.max(fromRowIdx, toRowIdx);
+        let minLeft = canvasW;
+        let maxRight = 0;
+        for (let r = minR; r <= maxR; r += 1) {
+          for (const f of bandRowYBounds[r]?.frames ?? []) {
+            minLeft = Math.min(minLeft, f.rect.x);
+            maxRight = Math.max(maxRight, f.rect.right);
+          }
+        }
+        const tightLeftX = Math.max(11, minLeft - 13);
+        const tightRightX = Math.min(canvasW - 11, maxRight + 13);
+        const preferSideX =
+          Math.abs(tightLeftX - exitEndX) + Math.abs(preferredTargetX - tightLeftX) <
+          Math.abs(tightRightX - exitEndX) + Math.abs(preferredTargetX - tightRightX)
+            ? tightLeftX
+            : tightRightX;
+        return [
+          [preferSideX, exitCorridorY],
+          [preferSideX, enterCorridorY],
+        ];
+      })();
+
+      // 入线端口：目标位于首排时直指目标集群顶边外缘（对齐目标列中线）；目标在框内下层时选最近净空槽直达，不硬编码绕左墙
+      const enterPts: Array<[number, number]> = (() => {
+        if (!toCard || cTo.collapsed) {
+          return [
+            [cTo.rect.cx, enterCorridorY],
+            [cTo.rect.cx, cTo.rect.y - 2],
+          ];
+        }
+        if (toRowIdx > fromRowIdx && toCard.rowIdx === 0) {
+          return [
+            [toCard.rect.cx, enterCorridorY],
+            [toCard.rect.cx, cTo.rect.y - 2],
+          ];
+        }
+        const incomingX =
+          bridgePts.length > 0 ? bridgePts[bridgePts.length - 1][0] : exitPts[exitPts.length - 1][0];
+        const upperCardsInTarget = Array.from(serviceCards.values()).filter(
+          (other) => other.clusterId === cTo.id && other.rowIdx < toCard.rowIdx,
+        );
+        // 框内下层目标入线：仅从左右 6 单位侧边净空槽进入（避开顶部标题区 headerRect [x+14..right-14]），并选水平总路程最短的一侧
+        const candInXs = [cTo.rect.x + 6, cTo.rect.right - 6].filter((x) =>
+          upperCardsInTarget.every((other) => x <= other.rect.x - 5 || x >= other.rect.right + 5),
+        );
+        const gx = (candInXs.length > 0 ? candInXs : [cTo.rect.x + 6]).sort(
+          (a, b) =>
+            Math.abs(a - incomingX) +
+            2.5 * Math.abs(toCard.rect.cx - a) -
+            (Math.abs(b - incomingX) + 2.5 * Math.abs(toCard.rect.cx - b)),
+        )[0];
+        return [
+          [gx, enterCorridorY],
+          [gx, toCard.rowMinTop - 7],
+          [toCard.rect.cx, toCard.rowMinTop - 7],
+          [toCard.rect.cx, toCard.rect.y - 2],
+        ];
+      })();
+
+      fullPts = [...exitPts, ...bridgePts, ...enterPts];
+    }
 
     const endpoints = [
       fromCard && !cFrom.collapsed ? se.from : cFrom.id,
       toCard && !cTo.collapsed ? se.to : cTo.id,
+      cFrom.id,
+      cTo.id,
       ...(cFrom.collapsedRect ? [`collapsed:${cFrom.id}`] : []),
       ...(cTo.collapsedRect ? [`collapsed:${cTo.id}`] : []),
     ];
-    const cp = buildOrthoPath([...exitPts, ...bridgePts, ...enterPts], endpoints);
+    const cp = buildOrthoPath(fullPts, endpoints);
     const crossBus: DirectedBusPath = {
       key: `cross-call-${pairKey}`,
       kind: 'call',
       d: cp.d,
+      dashed: toRowIdx < fromRowIdx,
       markerEnd: 'arrow-call',
       touchNodes: [se.from, se.to],
       tooltip: nextCallDesc,
@@ -1842,11 +3794,10 @@ export function layoutDirectedArchitecture(
     crossBusByPairKey.set(pairKey, crossBus);
   }
 
-  // 3D. 底部数据底座汇聚总线（各集群汇聚为一根数据主干 -> 落入共享存储区全行，隔离态分流出一根动态隔离主干 -> 落入隔离沙箱！）
-  const yDataBus = servicesBottomY + 21;
+  // 3D. 底部数据底座极简中轴汇聚主干（直指数据底座与隔离区顶边外缘，零贴左墙绕圈、零穿标题文字、零压线胶囊）
+  const yDataBus = servicesBottomY + 20;
   const lastRowIdx = bandRowYBounds.length - 1;
 
-  // 哪些集群需要向数据汇聚总线投递读写连接
   const dbAccessingClusters = clusterFrames.filter((cf) => {
     if (hasExplicitRefs) {
       return topo.infraEdges.some((ie) => cf.allServiceIds.includes(ie.from));
@@ -1861,82 +3812,160 @@ export function layoutDirectedArchitecture(
     const allDbServiceTouch = hasExplicitRefs
       ? Array.from(new Set(topo.infraEdges.map((e) => e.from)))
       : dbAccessingClusters.flatMap((c) => c.allServiceIds);
+    const allActiveStores = storeCards.filter((sc) => sc.referenced || projectSharedFallback);
     const allInfraTouch = [
       ...allDbServiceTouch,
-      ...storeCards.filter((s) => s.referenced || projectSharedFallback).map((s) => `infra:${s.item.id}`),
+      ...allActiveStores.map((s) => `infra:${s.item.id}`),
     ];
 
-    const feederXPoints: number[] = [];
-    const outerLeftSpineX = 11; // 位于 outerMarginX (24) 左侧的纯净无框纵向走线槽
+    const sharedInletX = stackDataVertical
+      ? dataFrameRect.cx
+      : dataFrameRect.x + Math.round(leftZoneW / 2);
+    const isoInletX = stackDataVertical ? dataFrameRect.right - 6 : isoZoneRect.cx;
 
-    for (const cf of dbAccessingClusters) {
+    const bottomRowDbClusters = dbAccessingClusters.filter(
+      (cf) => preparedById.get(cf.id)?.bandRowGlobalIdx === lastRowIdx,
+    );
+    const upperRowDbClusters = dbAccessingClusters.filter(
+      (cf) => (preparedById.get(cf.id)?.bandRowGlobalIdx ?? 0) < lastRowIdx,
+    );
+    const hasBottomRowDbFeeder = bottomRowDbClusters.length > 0;
+    const feederXPoints: number[] = [];
+
+    for (const cf of upperRowDbClusters) {
       const meta = preparedById.get(cf.id)!;
       const clusterDbServices = hasExplicitRefs
         ? cf.allServiceIds.filter((pid) => topo.infraEdges.some((e) => e.from === pid))
         : cf.allServiceIds;
+      const clusterStoreIds = hasExplicitRefs
+        ? Array.from(
+            new Set(
+              topo.infraEdges
+                .filter((e) => clusterDbServices.includes(e.from))
+                .map((e) => `infra:${e.to}`),
+            ),
+          )
+        : allActiveStores.map((s) => `infra:${s.item.id}`);
+      const feederTouch = [...clusterDbServices, ...clusterStoreIds];
 
-      if (meta.bandRowGlobalIdx === lastRowIdx) {
-        // 最底排集群：直接从框底中心垂直落入数据汇聚总线（20 单位纯空白通道）
-        const fp = buildOrthoPath(
-          [
-            [cf.rect.cx, cf.rect.bottom],
-            [cf.rect.cx, yDataBus],
-          ],
-          [cf.id],
-        );
-        buses.push({
-          key: `data-feeder-${cf.id}`,
-          kind: 'data',
-          d: fp.d,
-          dashed: projectSharedFallback,
-          touchNodes: clusterDbServices,
-          tooltip: `${cf.title} → 数据访问汇聚总线`,
-          segments: fp.segments,
-        });
-        feederXPoints.push(cf.rect.cx);
-        junctions.push({ x: cf.rect.cx, y: yDataBus, kind: 'data', touchNodes: clusterDbServices });
-      } else {
-        // 上排集群（下方还有 Band 2 集群）：落入层间水平空槽后走画布左侧 11 单位外走廊直达 yDataBus，绝不穿越 Band 2！
-        const interY = Math.round(
-          (bandRowYBounds[meta.bandRowGlobalIdx].bottom + bandRowYBounds[meta.bandRowGlobalIdx + 1].top) / 2,
-        );
+      const chanX = findClearVerticalChannel(meta.bandRowGlobalIdx + 1, lastRowIdx + 1, cf.rect.cx);
+      const interY = Math.round(
+        (bandRowYBounds[meta.bandRowGlobalIdx].bottom + bandRowYBounds[meta.bandRowGlobalIdx + 1].top) / 2,
+      );
+      const isBypassDetour = hasBottomRowDbFeeder && Math.abs(chanX - cf.rect.cx) > 28;
+
+      if (isBypassDetour) {
+        // 当底层服务集群已汇聚接入数据底座、且上排集群被中间层阻挡需绕外侧走廊时，默认全景隐藏该绕行线以保持画面直爽，点击关联服务或存储时完整高亮追流
+        const landingTail: Array<[number, number]> =
+          allActiveStores.length > 0
+            ? [
+                [sharedInletX, yDataBus],
+                [sharedInletX, dataFrameRect.y - 2],
+              ]
+            : stackDataVertical
+              ? [
+                  [isoInletX, yDataBus],
+                  [isoInletX, isoZoneRect.y - 40],
+                  [isoZoneRect.cx, isoZoneRect.y - 40],
+                  [isoZoneRect.cx, isoHeaderRect.y - 2],
+                ]
+              : [
+                  [isoInletX, yDataBus],
+                  [isoInletX, dataFrameRect.y - 2],
+                ];
         const fp = buildOrthoPath(
           [
             [cf.rect.cx, cf.rect.bottom],
             [cf.rect.cx, interY],
-            [outerLeftSpineX, interY],
-            [outerLeftSpineX, yDataBus],
+            [chanX, interY],
+            [chanX, yDataBus],
+            ...landingTail,
           ],
-          [cf.id],
+          [cf.id, 'data-foundation', 'iso-zone'],
         );
         buses.push({
           key: `data-feeder-${cf.id}`,
           kind: 'data',
           d: fp.d,
           dashed: projectSharedFallback,
-          touchNodes: clusterDbServices,
-          tooltip: `${cf.title} → 数据访问汇聚总线`,
+          hiddenAtRest: true,
+          markerEnd: 'arrow-call',
+          touchNodes: feederTouch,
+          tooltip: `${cf.title} → 共享数据底座`,
           segments: fp.segments,
         });
-        feederXPoints.push(outerLeftSpineX);
-        junctions.push({ x: outerLeftSpineX, y: yDataBus, kind: 'data', touchNodes: clusterDbServices });
+      } else {
+        const pts: Array<[number, number]> =
+          Math.abs(chanX - cf.rect.cx) <= 2
+            ? [
+                [cf.rect.cx, cf.rect.bottom],
+                [cf.rect.cx, yDataBus],
+              ]
+            : [
+                [cf.rect.cx, cf.rect.bottom],
+                [cf.rect.cx, interY],
+                [chanX, interY],
+                [chanX, yDataBus],
+              ];
+        const fp = buildOrthoPath(pts, [cf.id]);
+        buses.push({
+          key: `data-feeder-${cf.id}`,
+          kind: 'data',
+          d: fp.d,
+          dashed: projectSharedFallback,
+          touchNodes: feederTouch,
+          tooltip: `${cf.title} → 共享数据底座`,
+          segments: fp.segments,
+        });
+        feederXPoints.push(chanX);
       }
     }
 
-    const allActiveStores = storeCards.filter((sc) => sc.referenced || projectSharedFallback);
-    const activeRow0Stores = allActiveStores.filter((sc) => sc.rect.y === storeStartY);
-    const activeLowerStores = allActiveStores.filter((sc) => sc.rect.y > storeStartY);
-    const storeTrunkX =
-      activeRow0Stores.length > 0
-        ? Math.round(
-            (activeRow0Stores[0].rect.cx + activeRow0Stores[activeRow0Stores.length - 1].rect.cx) / 2,
-          )
-        : dataFrameRect.x + Math.round(leftZoneW / 2);
+    // 单一底层汇聚且与下方共享基础设施入口直接水平重叠时，直接对齐入口 X 垂直一条直线落下，消除无谓的左右折弯
+    const singleDirectDrop =
+      bottomRowDbClusters.length === 1 &&
+      feederXPoints.length === 0 &&
+      !hasIsoFlow &&
+      allActiveStores.length > 0 &&
+      sharedInletX >= bottomRowDbClusters[0].rect.x + 24 &&
+      sharedInletX <= bottomRowDbClusters[0].rect.right - 24;
 
-    const isoTargetX = stackDataVertical ? dataFrameRect.right - 7 : isoZoneRect.cx;
+    for (const cf of bottomRowDbClusters) {
+      const clusterDbServices = hasExplicitRefs
+        ? cf.allServiceIds.filter((pid) => topo.infraEdges.some((e) => e.from === pid))
+        : cf.allServiceIds;
+      const clusterStoreIds = hasExplicitRefs
+        ? Array.from(
+            new Set(
+              topo.infraEdges
+                .filter((e) => clusterDbServices.includes(e.from))
+                .map((e) => `infra:${e.to}`),
+            ),
+          )
+        : allActiveStores.map((s) => `infra:${s.item.id}`);
+      const dropX = singleDirectDrop ? sharedInletX : cf.rect.cx;
+      const fp = buildOrthoPath(
+        [
+          [dropX, cf.rect.bottom],
+          [dropX, yDataBus],
+        ],
+        [cf.id],
+      );
+      buses.push({
+        key: `data-feeder-${cf.id}`,
+        kind: 'data',
+        d: fp.d,
+        dashed: projectSharedFallback,
+        touchNodes: [...clusterDbServices, ...clusterStoreIds],
+        tooltip: `${cf.title} → 共享数据底座`,
+        segments: fp.segments,
+      });
+      feederXPoints.push(dropX);
+    }
+
     const railXPoints = [...feederXPoints];
-    if (allActiveStores.length > 0) railXPoints.push(storeTrunkX);
-    if (hasIsoFlow) railXPoints.push(isoTargetX);
+    if (allActiveStores.length > 0) railXPoints.push(sharedInletX);
+    if (hasIsoFlow) railXPoints.push(isoInletX);
 
     const busMinX = Math.min(...railXPoints);
     const busMaxX = Math.max(...railXPoints);
@@ -1957,131 +3986,46 @@ export function layoutDirectedArchitecture(
         tooltip: '数据层读写汇聚总线',
         segments: mainBus.segments,
       });
+      for (const fxPt of feederXPoints) {
+        if (railXPoints.length > 2) {
+          junctions.push({ x: fxPt, y: yDataBus, kind: 'data', touchNodes: allInfraTouch });
+        }
+      }
     }
 
-    // 从数据汇聚主干穿入共享基础设施区（首排直落，第二排起贴数据框左侧 6 单位无卡内走廊进入行间隙，全行引用存储零遗漏）
     if (allActiveStores.length > 0) {
-      const yStoreRail = dataFrameTop + 32;
-      const storeLeftGutterX = dataFrameRect.x + 6;
       const storeInlet = buildOrthoPath(
         [
-          [storeTrunkX, yDataBus],
-          [storeTrunkX, yStoreRail],
+          [sharedInletX, yDataBus],
+          [sharedInletX, dataFrameRect.y - 2],
         ],
-        [],
+        ['data-foundation'],
       );
       buses.push({
-        key: 'data-store-inlet',
+        key: 'data-inlet-shared',
         kind: 'data',
         d: storeInlet.d,
         dashed: projectSharedFallback,
+        markerEnd: 'arrow-call',
         touchNodes: allInfraTouch,
+        tooltip: hasExplicitRefs
+          ? `${allDbServiceTouch.length} 个服务读写共享基础设施`
+          : '通过项目公共环境变量共享连接',
         segments: storeInlet.segments,
-      });
-      junctions.push({ x: storeTrunkX, y: yDataBus, kind: 'data', touchNodes: allInfraTouch });
-
-      const railTargets = [
-        storeTrunkX,
-        ...activeRow0Stores.map((s) => s.rect.cx),
-        ...(activeLowerStores.length > 0 ? [storeLeftGutterX] : []),
-      ];
-      const sMinX = Math.min(...railTargets);
-      const sMaxX = Math.max(...railTargets);
-      if (sMaxX - sMinX > 1) {
-        const sRail = buildOrthoPath(
-          [
-            [sMinX, yStoreRail],
-            [sMaxX, yStoreRail],
-          ],
-          [],
-        );
-        buses.push({
-          key: 'data-store-rail',
-          kind: 'data',
-          d: sRail.d,
-          dashed: projectSharedFallback,
-          touchNodes: allInfraTouch,
-          segments: sRail.segments,
-        });
-      }
-
-      for (const sc of activeRow0Stores) {
-        const callers = topo.infraUsedBy.get(sc.item.id) ?? allDbServiceTouch;
-        const touch = [`infra:${sc.item.id}`, ...callers];
-        const drop = buildOrthoPath(
-          [
-            [sc.rect.cx, yStoreRail],
-            [sc.rect.cx, sc.rect.y],
-          ],
-          [`infra:${sc.item.id}`],
-        );
-        buses.push({
-          key: `data-drop-${sc.item.id}`,
-          kind: 'data',
-          d: drop.d,
-          dashed: projectSharedFallback,
-          markerEnd: 'arrow-call',
-          touchNodes: touch,
-          tooltip:
-            topo.infraUsedBy.get(sc.item.id)?.length
-              ? `被 ${topo.infraUsedBy.get(sc.item.id)!.join('、')} 读写`
-              : `${sc.item.name || sc.item.id}（项目共享存储）`,
-          segments: drop.segments,
-        });
-      }
-
-      for (const sc of activeLowerStores) {
-        const callers = topo.infraUsedBy.get(sc.item.id) ?? allDbServiceTouch;
-        const touch = [`infra:${sc.item.id}`, ...callers];
-        const yRowGap = sc.rect.y - 8;
-        const drop = buildOrthoPath(
-          [
-            [storeLeftGutterX, yStoreRail],
-            [storeLeftGutterX, yRowGap],
-            [sc.rect.cx, yRowGap],
-            [sc.rect.cx, sc.rect.y],
-          ],
-          [`infra:${sc.item.id}`],
-        );
-        buses.push({
-          key: `data-drop-${sc.item.id}`,
-          kind: 'data',
-          d: drop.d,
-          dashed: projectSharedFallback,
-          markerEnd: 'arrow-call',
-          touchNodes: touch,
-          tooltip:
-            topo.infraUsedBy.get(sc.item.id)?.length
-              ? `被 ${topo.infraUsedBy.get(sc.item.id)!.join('、')} 读写`
-              : `${sc.item.name || sc.item.id}（项目共享存储）`,
-          segments: drop.segments,
-        });
-      }
-
-      pills.push({
-        key: 'pill-data-converge',
-        x: storeTrunkX,
-        y: yDataBus,
-        text: hasExplicitRefs
-          ? `${allDbServiceTouch.length} 服务汇聚读写`
-          : '项目公共变量共享连接',
-        tone: 'call',
-        touchNodes: allInfraTouch,
       });
     }
 
-    // 隔离态 / 隔离草稿预览态：独立醒目的动态流向总线直指「统一战线数据库隔离」沙箱！
     if (hasIsoFlow) {
       const isoPts: Array<[number, number]> = stackDataVertical
         ? [
-            [isoTargetX, yDataBus],
-            [isoTargetX, isoZoneRect.y - 6],
-            [isoZoneRect.cx, isoZoneRect.y - 6],
-            [isoZoneRect.cx, isoZoneRect.y],
+            [isoInletX, yDataBus],
+            [isoInletX, isoZoneRect.y - 40],
+            [isoZoneRect.cx, isoZoneRect.y - 40],
+            [isoZoneRect.cx, isoHeaderRect.y - 2],
           ]
         : [
-            [isoZoneRect.cx, yDataBus],
-            [isoZoneRect.cx, isoZoneRect.y],
+            [isoInletX, yDataBus],
+            [isoInletX, dataFrameRect.y - 2],
           ];
       const isoDrop = buildOrthoPath(isoPts, ['iso-zone']);
       buses.push({
@@ -2097,14 +4041,6 @@ export function layoutDirectedArchitecture(
           : '统一战线已生效：实验副本写流量已定向至右侧独立隔离库',
         segments: isoDrop.segments,
       });
-      pills.push({
-        key: 'pill-iso-flow',
-        x: stackDataVertical ? isoZoneRect.cx : isoZoneRect.cx,
-        y: stackDataVertical ? isoZoneRect.y - 6 : yDataBus,
-        text: isoPreview ? '副本写流 · 待切隔离库' : '副本写流 · 已切隔离库',
-        tone: isoPreview ? 'warn' : 'ok',
-        touchNodes: allDbServiceTouch,
-      });
     }
   }
 
@@ -2114,6 +4050,7 @@ export function layoutDirectedArchitecture(
     width: canvasW,
     height: totalHeight,
     entryBox,
+    stackGwEntriesBelow,
     gwEntries: allocatedLinks.unclaimedGwEntries,
     clusterFrames,
     serviceCards,
@@ -2287,6 +4224,7 @@ function ServiceCanvasNode({
   relation,
   picking,
   routeTag,
+  routeTitle,
   routeInferred,
   entryLink,
   onSelect,
@@ -2309,6 +4247,7 @@ function ServiceCanvasNode({
   relation: FocusRelation;
   picking: boolean;
   routeTag?: string;
+  routeTitle?: string;
   routeInferred?: boolean;
   entryLink?: { name: string; url: string };
   onSelect: () => void;
@@ -2416,7 +4355,7 @@ function ServiceCanvasNode({
       }}
       className="group flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-[0.6875rem] border-[1.5px] bg-background text-xs transition-[opacity,border-color,box-shadow] duration-150"
     >
-      <div className="flex h-[3.25rem] flex-col justify-center gap-1 px-2.5">
+      <div className="flex min-h-[3.375rem] flex-col justify-center gap-1 px-2.5 py-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <span
             className={`inline-flex h-[1.25rem] min-w-[1.875rem] shrink-0 items-center justify-center rounded-[0.3125rem] px-1 text-xs font-extrabold tracking-wide ${
@@ -2434,13 +4373,13 @@ function ServiceCanvasNode({
             {ROLE_BADGE[role]}
           </span>
 
-          <span className="min-w-0 flex-1 truncate text-xs font-bold leading-tight text-foreground" title={node?.name || pid}>
+          <span className="min-w-0 flex-1 break-all text-xs font-bold leading-snug text-foreground" title={node?.name || pid}>
             {node?.name || pid}
           </span>
 
           {members.length > 0 ? (
             <span
-              className="inline-flex h-4 shrink-0 items-center rounded-full bg-info-soft px-1.5 font-mono text-xs font-bold text-info"
+              className="inline-flex h-5 shrink-0 items-center rounded-full bg-info-soft px-1.5 font-mono text-xs font-bold text-info"
               title={`1 主实例 + ${members.length} 副本`}
             >
               x{1 + members.length}
@@ -2522,13 +4461,13 @@ function ServiceCanvasNode({
                 onClick={(e) => e.stopPropagation()}
                 aria-label={`打开 ${entryLink.name}`}
                 title={`打开 ${entryLink.name}：${entryLink.url}`}
-                className="inline-flex min-w-0 items-center gap-0.5 rounded px-1 font-mono text-xs font-semibold text-[hsl(var(--ok-ink))] underline decoration-ok/50 outline-none transition-colors hover:bg-ok-soft focus-visible:ring-1 focus-visible:ring-primary"
+                className="inline-flex min-w-0 items-center gap-0.5 rounded px-1 font-mono text-xs font-semibold leading-snug text-[hsl(var(--ok-ink))] underline decoration-ok/50 outline-none transition-colors hover:bg-ok-soft focus-visible:ring-1 focus-visible:ring-primary"
               >
-                <span className="truncate">{routeTag || entryLink.name}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{routeTag || entryLink.name}</span>
                 <ExternalLink className="h-2.5 w-2.5 shrink-0" />
               </a>
             ) : routeTag ? (
-              <span className="min-w-0 truncate font-mono text-foreground/80" title={routeTag}>
+              <span className="min-w-0 [overflow-wrap:anywhere] font-mono leading-snug text-foreground/80" title={routeTitle || routeTag}>
                 · {routeTag}
               </span>
             ) : null}
@@ -2765,7 +4704,7 @@ function InfraStoreCard({
               left: toRem(rect.x),
               top: toRem(rect.y),
               width: toRem(rect.w),
-              height: toRem(rect.h),
+              minHeight: toRem(rect.h),
             }
           : undefined),
         opacity: relation === 'dim' ? 0.32 : locked ? 0.72 : 1,
@@ -2817,7 +4756,7 @@ function InfraStoreCard({
             {isRedis ? 'R' : 'DB'}
           </span>
           <span
-            className={`min-w-0 flex-1 truncate pr-5 text-xs font-bold leading-tight ${
+            className={`min-w-0 flex-1 break-words pr-5 text-xs font-bold leading-snug ${
               draftMirror ? 'text-[hsl(var(--warn-ink))]' : 'text-foreground'
             }`}
             title={item.name || item.id}
@@ -2831,13 +4770,13 @@ function InfraStoreCard({
           ) : (
             <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: dotColor }} />
           )}
-          <span className={`truncate ${!draftMirror && isBad && (referenced || projectSharedFallback) ? 'font-semibold text-destructive' : ''}`}>
+          <span className={`leading-snug ${!draftMirror && isBad && (referenced || projectSharedFallback) ? 'font-semibold text-destructive' : ''}`}>
             {subtitle}
           </span>
         </div>
       </div>
       <div
-        className="truncate border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 py-1 text-xs text-muted-foreground"
+        className="whitespace-normal break-words border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 py-1.5 text-xs leading-snug text-muted-foreground"
         title={usedText}
       >
         {usedText}
@@ -3106,7 +5045,7 @@ function StageChrome({
 
       <div className="relative">{children}</div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-4 py-2 text-xs sm:px-5">
+      <div className="mb-px flex flex-wrap items-center gap-2 rounded-b-[inherit] border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-4 py-2 text-xs sm:px-5">
         <Button type="button" size="sm" variant="outline" onClick={() => onRunAudit()}>
           <Database />
           隔离审计
@@ -3292,8 +5231,15 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
       const availH = Math.max(260, activeBox.height - 16);
       return Math.min(1.15, availW / naturalW, availH / naturalH);
     }
-    return Math.min(1, availW / naturalW);
-  }, [activeBox.width, activeBox.height, naturalW, naturalH, fullscreen]);
+    const byW = Math.min(1, availW / naturalW);
+    if (availWidthUnits >= 820 && naturalH > 0) {
+      const winH = typeof window !== 'undefined' ? window.innerHeight : 860;
+      const inlineTargetH = Math.max(380, Math.min(540, winH * 0.54));
+      const byH = Math.max(0.76, inlineTargetH / naturalH);
+      return Math.min(byW, byH);
+    }
+    return byW;
+  }, [activeBox.width, activeBox.height, availWidthUnits, naturalW, naturalH, fullscreen]);
 
   const effectiveScale = zoomPreset === 'fit' ? fitScale : zoomPreset;
 
@@ -3469,7 +5415,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               marginBottom:
                 effectiveScale < 1 ? toRem(-Math.round(layout.height * (1 - effectiveScale))) : undefined,
             }}
-            className="relative shrink-0"
+            className="relative shrink-0 text-sm [&_.text-xs]:text-sm"
           >
             {/* ── SVG 层：集群整体外框 + 数据底座外框 + 正交圆角汇聚有向总线 ── */}
             <svg
@@ -3478,17 +5424,53 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
               aria-hidden
             >
               <defs>
-                <marker id="archArrNeutral" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto">
-                  <path d="M0,0.5 L6.5,3.5 L0,6.5 z" fill="hsl(var(--foreground-muted))" />
+                <marker
+                  id="archArrNeutral"
+                  viewBox="0 0 12 11"
+                  markerWidth="11.5"
+                  markerHeight="10.5"
+                  refX="9.8"
+                  refY="5.5"
+                  orient="auto"
+                  markerUnits="userSpaceOnUse"
+                >
+                  <path d="M 1,1 L 11,5.5 L 1,10 L 3.3,5.5 Z" fill="hsl(var(--foreground-muted))" />
                 </marker>
-                <marker id="archArrCall" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto">
-                  <path d="M0,0.5 L6.5,3.5 L0,6.5 z" fill="hsl(var(--graph-call))" />
+                <marker
+                  id="archArrCall"
+                  viewBox="0 0 12 11"
+                  markerWidth="11.5"
+                  markerHeight="10.5"
+                  refX="9.8"
+                  refY="5.5"
+                  orient="auto"
+                  markerUnits="userSpaceOnUse"
+                >
+                  <path d="M 1,1 L 11,5.5 L 1,10 L 3.3,5.5 Z" fill="hsl(var(--graph-call))" />
                 </marker>
-                <marker id="archArrOk" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto">
-                  <path d="M0,0.5 L6.5,3.5 L0,6.5 z" fill="hsl(var(--ok))" />
+                <marker
+                  id="archArrOk"
+                  viewBox="0 0 12 11"
+                  markerWidth="11.5"
+                  markerHeight="10.5"
+                  refX="9.8"
+                  refY="5.5"
+                  orient="auto"
+                  markerUnits="userSpaceOnUse"
+                >
+                  <path d="M 1,1 L 11,5.5 L 1,10 L 3.3,5.5 Z" fill="hsl(var(--ok))" />
                 </marker>
-                <marker id="archArrWarn" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto">
-                  <path d="M0,0.5 L6.5,3.5 L0,6.5 z" fill="hsl(var(--warn))" />
+                <marker
+                  id="archArrWarn"
+                  viewBox="0 0 12 11"
+                  markerWidth="11.5"
+                  markerHeight="10.5"
+                  refX="9.8"
+                  refY="5.5"
+                  orient="auto"
+                  markerUnits="userSpaceOnUse"
+                >
+                  <path d="M 1,1 L 11,5.5 L 1,10 L 3.3,5.5 Z" fill="hsl(var(--warn))" />
                 </marker>
               </defs>
 
@@ -3535,9 +5517,9 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                 {layout.dataFrame.isoZoneRect.y > layout.dataFrame.rect.y + 60 ? (
                   <line
                     x1={layout.dataFrame.rect.x + 14}
-                    y1={layout.dataFrame.isoZoneRect.y - 30}
+                    y1={layout.dataFrame.isoZoneRect.y - 48}
                     x2={layout.dataFrame.rect.right - 14}
-                    y2={layout.dataFrame.isoZoneRect.y - 30}
+                    y2={layout.dataFrame.isoZoneRect.y - 48}
                     stroke="hsl(var(--hairline))"
                     strokeDasharray="4 4"
                     strokeWidth={1.2}
@@ -3577,10 +5559,25 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                           ? 'url(#archArrNeutral)'
                           : undefined;
                 const dash = b.dashed ? '4 4' : b.animated ? '6 4' : undefined;
+                const isHiddenOnDemand = (b.dashed && b.kind === 'call') || Boolean(b.hiddenAtRest);
+                const busOpacity = isHiddenOnDemand
+                  ? selected
+                    ? active
+                      ? 0.95
+                      : 0
+                    : 0
+                  : selected
+                    ? active
+                      ? 1
+                      : 0.16
+                    : b.subtleAtRest
+                      ? 0.34
+                      : 0.92;
                 return (
                   <g
                     key={b.key}
-                    opacity={selected ? (active ? 1 : 0.16) : b.kind === 'data' ? 0.78 : 0.88}
+                    opacity={busOpacity}
+                    style={{ pointerEvents: busOpacity === 0 ? 'none' : undefined }}
                     data-bus-key={b.key}
                     data-bus-kind={b.kind}
                   >
@@ -3589,7 +5586,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                       d={b.d}
                       fill="none"
                       stroke={stroke}
-                      strokeWidth={selected && active ? 2.1 : b.kind === 'iso' ? 2 : 1.55}
+                      strokeWidth={selected && active ? 2.6 : b.kind === 'iso' ? 2.4 : 2.1}
                       strokeDasharray={dash}
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -3610,9 +5607,9 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                     key={`j-${idx}`}
                     cx={j.x}
                     cy={j.y}
-                    r={2.6}
+                    r={3.1}
                     fill={fill}
-                    opacity={selected ? (active ? 1 : 0.16) : 0.85}
+                    opacity={selected ? (active ? 1 : 0.16) : 0.9}
                   />
                 );
               })}
@@ -3651,7 +5648,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                       x={p.x}
                       y={p.y + 3.2}
                       textAnchor="middle"
-                      fontSize="9.5"
+                      fontSize="11.5"
                       fontWeight="600"
                       fill={textFill}
                       className="font-mono"
@@ -3674,7 +5671,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                 left: toRem(layout.entryBox.x),
                 top: toRem(layout.entryBox.y),
                 width: toRem(layout.entryBox.w),
-                height: toRem(layout.entryBox.h),
+                minHeight: toRem(layout.entryBox.h),
                 opacity: relationOf('entry') === 'dim' ? 0.32 : 1,
                 borderColor:
                   relationOf('entry') === 'self'
@@ -3684,7 +5681,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                       : 'hsl(var(--hairline-strong))',
               }}
               className={`flex cursor-pointer rounded-[0.75rem] border-[1.5px] bg-background px-3 shadow-[var(--shadow-chip)] transition-[opacity,border-color] ${
-                gwEntries.length > 0 && layout.entryBox.w < 432
+                gwEntries.length > 0 && layout.stackGwEntriesBelow
                   ? 'flex-col justify-center gap-1.5 py-2'
                   : 'items-center justify-between gap-2'
               }`}
@@ -3697,18 +5694,18 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                   GW
                 </span>
                 <div className="min-w-0">
-                  <div className="truncate font-mono text-xs font-bold leading-tight text-foreground" title={topo.entryHost}>
+                  <div className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs font-bold leading-snug text-foreground" title={topo.entryHost}>
                     {topo.entryHost}
                   </div>
-                  <div className="truncate text-xs leading-tight text-muted-foreground">
+                  <div className="text-xs leading-snug text-muted-foreground">
                     公网入口网关 · 域名与前缀总分发
                   </div>
                 </div>
               </div>
               {gwEntries.length > 0 ? (
                 <div
-                  className={`flex flex-wrap items-center gap-1 ${
-                    layout.entryBox.w < 432 ? 'justify-start' : 'max-w-[16rem] justify-end'
+                  className={`flex min-w-0 max-w-full flex-wrap items-center gap-1 ${
+                    layout.stackGwEntriesBelow ? 'w-full justify-start' : 'max-w-[22rem] justify-end'
                   }`}
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -3719,9 +5716,9 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                       target="_blank"
                       rel="noreferrer"
                       title={`${e.name}：${e.url}`}
-                      className="inline-flex h-6 max-w-[7.25rem] items-center gap-1 rounded border border-ok/50 bg-ok-soft px-1.5 text-xs font-semibold text-[hsl(var(--ok-ink))] hover:border-ok"
+                      className="inline-flex min-h-[1.5rem] max-w-full items-center gap-1 rounded border border-ok/50 bg-ok-soft px-2 py-0.5 text-xs font-semibold leading-snug text-[hsl(var(--ok-ink))] hover:border-ok"
                     >
-                      <span className="truncate">{e.name}</span>
+                      <span className="min-w-0 break-all">{e.name}</span>
                       <ExternalLink className="h-3 w-3 shrink-0" />
                     </a>
                   ))}
@@ -3739,22 +5736,22 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                   <div
                     style={{
                       position: 'absolute',
-                      left: toRem(cf.rect.x + 12),
-                      top: toRem(cf.rect.y + 6),
-                      width: toRem(cf.rect.w - 24),
-                      height: toRem(24),
+                      left: toRem(cf.headerRect.x),
+                      top: toRem(cf.headerRect.y),
+                      width: toRem(cf.headerRect.w),
+                      minHeight: toRem(cf.headerRect.h),
                     }}
-                    className="flex items-center justify-between gap-1.5 text-xs"
+                    className="flex flex-wrap items-start justify-between gap-x-1.5 gap-y-1 text-xs"
                   >
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate text-xs font-bold text-foreground" title={`${cf.title} · ${cf.subtitle}`}>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="min-w-0 [overflow-wrap:anywhere] text-xs font-bold leading-snug text-foreground" title={`${cf.title} · ${cf.subtitle}`}>
                         {cf.title}
                       </span>
-                      {cf.rect.w >= 420 ? (
-                        <span className="truncate text-xs text-muted-foreground">· {cf.subtitle}</span>
+                      {cf.showSubtitle ? (
+                        <span className="whitespace-nowrap text-xs leading-snug text-muted-foreground">· {cf.subtitle}</span>
                       ) : null}
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
                       {cf.entryLinks.map((lnk) => (
                         <a
                           key={lnk.url}
@@ -3762,9 +5759,9 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                           target="_blank"
                           rel="noreferrer"
                           title={`打开该业务入口：${lnk.url}`}
-                          className="inline-flex h-5 max-w-[7.5rem] items-center gap-1 rounded border border-ok/50 bg-ok-soft px-1.5 text-xs font-semibold text-[hsl(var(--ok-ink))] hover:border-ok"
+                          className="inline-flex min-h-[1.25rem] max-w-full items-center gap-1 rounded border border-ok/50 bg-ok-soft px-1.5 py-0.5 text-xs font-semibold leading-snug text-[hsl(var(--ok-ink))] hover:border-ok"
                         >
-                          <span className="truncate">{lnk.name}</span>
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{lnk.name}</span>
                           <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                         </a>
                       ))}
@@ -3774,7 +5771,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                           data-testid={`toggle-cluster-${cf.id}`}
                           onClick={() => toggleClusterCollapse(cf.id)}
                           title={cf.collapsed ? '展开该集群内的全部容器节点' : '局部压缩该集群为单枚摘要胶囊'}
-                          className="inline-flex h-5 items-center gap-0.5 rounded border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
+                          className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))] px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
                         >
                           {cf.collapsed ? (
                             <>
@@ -3843,6 +5840,7 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
                 relation={relationOf(sc.pid)}
                 picking={pickingFor === sc.pid}
                 routeTag={sc.routeTag}
+                routeTitle={sc.routeTitle}
                 routeInferred={sc.routeInferred}
                 entryLink={sc.entryLink}
                 onSelect={() => toggleSelect(sc.pid)}
@@ -3857,17 +5855,19 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
             <div
               style={{
                 position: 'absolute',
-                left: toRem(layout.dataFrame.rect.x + 14),
-                top: toRem(layout.dataFrame.rect.y + 6),
-                width: toRem(layout.dataFrame.leftZoneW - 8),
-                height: toRem(22),
+                left: toRem(layout.dataFrame.leftHeaderRect.x),
+                top: toRem(layout.dataFrame.leftHeaderRect.y),
+                width: toRem(layout.dataFrame.leftHeaderRect.w),
+                minHeight: toRem(layout.dataFrame.leftHeaderRect.h),
               }}
-              className="flex items-center justify-between gap-2 text-xs"
+              className="flex items-start justify-between gap-2 text-xs"
             >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate font-bold text-foreground">{layout.dataFrame.leftTitle}</span>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <span className="min-w-0 [overflow-wrap:anywhere] font-bold leading-snug text-foreground" title={layout.dataFrame.leftTitle}>
+                  {layout.dataFrame.leftTitle}
+                </span>
                 {layout.dataFrame.leftNote ? (
-                  <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                  <span className="hidden whitespace-nowrap text-xs leading-snug text-muted-foreground sm:inline">
                     · {layout.dataFrame.leftNote}
                   </span>
                 ) : null}
@@ -3925,10 +5925,10 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
             <div
               style={{
                 position: 'absolute',
-                left: toRem(layout.dataFrame.isoZoneRect.x),
-                top: toRem(layout.dataFrame.isoZoneRect.y - 24),
-                width: toRem(layout.dataFrame.isoZoneRect.w),
-                height: toRem(22),
+                left: toRem(layout.dataFrame.isoHeaderRect.x),
+                top: toRem(layout.dataFrame.isoHeaderRect.y),
+                width: toRem(layout.dataFrame.isoHeaderRect.w),
+                height: toRem(layout.dataFrame.isoHeaderRect.h),
               }}
               className="flex items-center justify-between text-xs"
             >

@@ -968,7 +968,7 @@
     {
       "name": "external-cause-first",
       "title": "先说外因，再说内因（External Cause First）",
-      "oneLine": "任何解释「为什么会这样」的输出——日志、报错、告警、排障回复——第一句必须说清是谁的什么动作引起的、要不要紧，程序内部的信号 / 异常 / 函数名只能当附注。",
+      "oneLine": "日志、报错、告警和排障回复先说明已确认的触发动作及影响。原因未知就明说。程序内部的信号、异常和函数名只作诊断附注。",
       "whenHit": "写日志文案、错误提示、告警、诊断结论，或者回答用户那句「它为什么坏了 / 它为什么停了」。",
       "history": "反例（`cds/src/services/docker-lifecycle-classifier.ts` 在 2026-09-09 之前的写法）：\n\n```\nCDS 生命周期操作导致容器停止：cds-cds-self-...-cds-cds-self signal=9；已匹配 CDS 意图\ncds-pre-run-replace：部署前替换同名旧容器（operation=deploy-pre-run-replace\nsource=container.runService requestId=adcf3f7e operationId=op_16ea554a-c24\nactor=ai trigger=manual）\n```\n\n逐条对照就能看出它错在哪：\n\n| 要素 | 这句话给了吗 |\n|---|---|\n| 谁 | 只有半个词 `actor=ai`，混在第 40 个字之后的括号里 |\n| 做了什么 | `operation=deploy-pre-run-replace`——是代码里的枚举名，不是「触发了一次部署」 |\n| 从哪个入口 | 给的是 `source=container.runService`，那是调用它的函数 |\n| 于是怎样 | 「容器停止」是内部事件，用户看到的是「预览短暂断了一下」 |\n| 要不要紧 | 只存在于 `unexpected: false` 字段里，人读到的第一印象是「被 signal 9 杀了」 |\n\n它该长成这样——同样的信息，换一个次序和主语：\n\n```\n分支 cds-acceptance-report-homepage 正在部署（AI Agent 手动触发），CDS 按流程停掉了上一版\n容器：这是替换旧容器的正常步骤，无需处理。\n技术细节：signal=9 · cds-pre-run-replace · op_16ea554a-c24 · req adcf3f7e\n```\n\n同一个文件里的 `external-docker-kill` 分支反而是**做对了**的参照：它明说「没有匹配到\nCDS 停止/删除/重部署意图」，如实交出了「外因未知」，读者立刻知道要去查宿主上的人工操作。\n\n这个文件已按本规则重写（同批提交），八条停止原因逐条改成「外因在前、技术细节在后」，\n并新增了一条守卫：把文案退回旧格式，`docker-lifecycle-classifier.test.ts` 会红。\n\n---"
     },

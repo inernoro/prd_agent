@@ -27,6 +27,12 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     if (id.endsWith('/src/lib/api.ts')) return apiNames.map(name => {
       if (name === 'getLogs') return `export async function getLogs(params) {
         globalThis.__journey.calls.push(params);
+        if (globalThis.__journey.group && params.groupTasks === 'true') {
+          const anchor = { ...globalThis.__journey.rows[0], runId: 'sample-run',
+            taskSummary: globalThis.__journey.summary ?? { count: 2, failed: 1, succeeded: 1, running: 0, missingCost: 1, costUsd: 0.02, tokens: 42, elapsedMs: 1000 } };
+          return { success: true, data: { items: [anchor], total: 1 } };
+        }
+        if (params.taskAnchor) return { success: true, data: { items: globalThis.__journey.rows.slice(0, 2), total: 2 } };
         if (globalThis.__journey.delay && params.status === 'succeeded') return new Promise(resolve => { globalThis.__journey.resolve = resolve; });
         const rows = globalThis.__journey.rows.filter(row =>
           Date.parse(row.startedAt) >= Date.parse(params.from) && Date.parse(row.startedAt) < Date.parse(params.to)
@@ -117,6 +123,17 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
     assert.match(document.querySelector('#route').textContent, /transaction=row-2/);
     await act(async () => globalThis.__journey.navigate(-1));
     assert.match(document.querySelector('#route').textContent, /requestId=request-2/); assert.doesNotMatch(document.querySelector('#route').textContent, /transaction=/, 'a new manual request search must not inherit the unmatched external replace intent');
+    // A notification targets the alert first. A subsequent explicit lookup targets the request.
+    await act(async () => globalThis.__journey.navigate('/logs?requestId=request-1&alertId=blocked'));
+    await click([...document.querySelectorAll('.lg-logs-tabs button')].find(el => el.textContent === '业务请求'));
+    assert.match(document.querySelector('#route').textContent, /alertId=blocked/);
+    assert.doesNotMatch(document.querySelector('#route').textContent, /transaction=/);
+    await act(async () => { const input = document.querySelector('[aria-label="按请求 ID 查找"]'); setter.call(input, 'request-2'); input.dispatchEvent(new dom.window.Event('input', { bubbles: true })); });
+    await act(async () => document.querySelector('form.lg-log-search').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.match(document.querySelector('#route').textContent, /transaction=row-2/);
+    await act(async () => globalThis.__journey.navigate('/logs?requestId=request-1&alertId=blocked'));
+    await click([...document.querySelectorAll('button')].find(el => el.textContent === '上游调用'));
+    assert.doesNotMatch(document.querySelector('#route').textContent, /alertId=/);
     await act(async () => globalThis.__journey.navigate('/logs'));
     await click(document.querySelector('.lg-log-table-row'));
     assert.match(document.querySelector('#route').textContent, /transaction=row-1/);
@@ -183,6 +200,60 @@ test('第二批请求→详情→调用链→返回保留筛选、已加载记�
       Date.now = realNow;
     }
 
+    const reopen = '[aria-label="重新打开上次查看的请求"]';
+    await act(async () => globalThis.__journey.navigate('/logs?runId=revisit-run&anchor=outside-page'));
+    assert.ok(!document.body.textContent.includes('刚才查看的请求'));
+    await click(document.querySelector('.lg-logs-heading ' + reopen));
+    const reopened = new URLSearchParams(document.querySelector('#route').textContent.split('?')[1]);
+    assert.equal(reopened.get('transaction'), 'outside-page');
+    assert.equal(reopened.get('runId'), 'revisit-run');
+    await click(document.querySelector('[aria-label="关闭详情"]'));
+
+    // The task row should load only scoped children, never open its representative by accident.
+    globalThis.__journey.group = true;
+    await act(async () => globalThis.__journey.navigate('/logs?runId=sample-run'));
+    const group = document.querySelector('.lg-task-row');
+    const header = document.querySelector('.lg-log-table-head');
+    assert.equal(group.style.gridTemplateColumns, header.style.gridTemplateColumns);
+    assert.equal(group.querySelector('[data-column="input"]').style.gridColumn, 'span 2');
+    assert.match(group.querySelector('[data-column="cost"]').textContent, /\$|未计价/);
+    assert.match(group.querySelector('[data-column="status"]').textContent, /1 条异常/);
+    assert.match(group.textContent, /2 条请求/);
+    assert.match(group.textContent, /1 条异常/);
+    assert.equal(document.querySelectorAll('.lg-task-step').length, 0);
+    await click(group);
+    assert.equal(globalThis.__journey.calls.at(-1).taskAnchor, globalThis.__journey.rows[0].id);
+    assert.equal(globalThis.__journey.calls.at(-1).runId, 'sample-run');
+    assert.equal(document.querySelectorAll('.lg-task-step').length, 2);
+    await click(document.querySelectorAll('.lg-task-step')[1]);
+    assert.equal(new URLSearchParams(document.querySelector('#route').textContent.split('?')[1]).get('transaction'), globalThis.__journey.rows[1].id);
+    await click(document.querySelector('[aria-label="关闭详情"]'));
+    assert.equal(document.querySelector(reopen), null);
+    await click(document.querySelector('.lg-task-row'));
+    assert.equal(document.querySelectorAll('.lg-task-step').length, 0);
+    const usd = { currency: 'USD', amount: 1.1425, providerCount: 10, estimatedCount: 0 };
+    const summary = { count: 12, failed: 2, succeeded: 10, running: 0, missingCost: 0, noUsageCount: 2,
+      inputTokens: 123, outputTokens: 45, costs: [usd], elapsedMs: 1000 };
+    const showSummary = async (runId, overrides = {}) => {
+      globalThis.__journey.summary = { ...summary, ...overrides };
+      await act(async () => globalThis.__journey.navigate('/logs?runId=' + runId));
+      return document.querySelector('.lg-task-row [data-column="cost"]');
+    };
+    const paid = await showSummary('paid');
+    assert.equal(paid.textContent, '$1.14供应商实际');
+    assert.match(paid.querySelector('[title]').title, /10 条供应商实际，2 条无可计价用量/);
+    assert.equal(document.querySelector('.lg-task-row [data-column="input"]').textContent, '123 tok');
+    assert.equal(document.querySelector('.lg-task-row [data-column="output"]').textContent, '45 tok');
+    const mixed = await showSummary('mixed', { costs: [usd, { currency: null, amount: 2, providerCount: 0, estimatedCount: 1 }], missingCost: 1, noUsageCount: 0 });
+    assert.equal(mixed.textContent, '$1.14供应商实际2.00估算 · 未知币种1 条未计价');
+    const empty = await showSummary('empty', { costs: [], noUsageCount: 12, inputTokens: null, outputTokens: null });
+    assert.match(empty.textContent, /无可计价用量/);
+    assert.doesNotMatch(empty.textContent, /0|未计价/);
+    assert.ok(document.querySelector('.lg-task-row [data-column="output"]'));
+    await click([...document.querySelectorAll('button')].find(node => node.textContent === '逐条'));
+    assert.equal(globalThis.__journey.calls.at(-1).groupTasks, undefined);
+    assert.equal(document.querySelector('.lg-task-row'), null);
+    assert.match(document.querySelector('#route').textContent, /group=none/);
   } finally {
     if (root) await act(async () => root.unmount()); await server.close(); dom.window.close();
     for (const name of names) globalThis[name] = previous[name];

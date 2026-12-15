@@ -649,6 +649,22 @@ function toSummary(project: Project, stats: ProjectStats, usage?: ProjectResourc
   return { ...rest, ...stats, resourceUsage: usage ?? null };
 }
 
+/** 项目卡片只取展示字段，避免每次刷新都复制并序列化环境历史、密钥和 Compose 配置。 */
+function toCardSummary(project: Project, stats: ProjectStats, usage?: ProjectResourceUsage | null): ProjectSummary {
+  const {
+    id, slug, name, aliasName, description, kind, legacyFlag, createdAt, updatedAt, mirror,
+    githubRepoFullName, gitRepoUrl, gitDefaultBranch, cloneStatus, cloneError, autoDetectOnClone,
+    paused, pausedAt, pauseReason,
+  } = project;
+  return {
+    id, slug, name, aliasName, description, kind, legacyFlag, createdAt, updatedAt,
+    mirror: mirror ? { source: mirror.source, capturedAt: mirror.capturedAt } : undefined,
+    githubRepoFullName, gitRepoUrl: gitRepoUrl ? _redactUrlUserInfo(gitRepoUrl) : undefined,
+    gitDefaultBranch, cloneStatus, cloneError, autoDetectOnClone, paused, pausedAt, pauseReason,
+    identityVersion: projectIdentityVersion(project), ...stats, resourceUsage: usage ?? null,
+  };
+}
+
 function projectActivityOrder(
   a: Pick<ProjectSummary, 'legacyFlag' | 'runningServiceCount' | 'lastDeployedAt'>,
   b: Pick<ProjectSummary, 'legacyFlag' | 'runningServiceCount' | 'lastDeployedAt'>,
@@ -1830,6 +1846,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
           ? trustedClusterIdentity(req)!.principalProjects?.includes(project.id) === true
           : hasActiveGrant(grants, principalId, project.id)))
         .filter((project) => !projectIds || projectIds.includes(project.id));
+      // 分支页按项目名称排序，无需扫描分支、计算资源或同仓关系。
+      if (req.query.view === 'branch-switcher') {
+        res.json({ projects: projects.map(({ id, slug, name, aliasName, githubRepoFullName }) => ({
+          id, slug, name, aliasName, githubRepoFullName,
+        })) });
+        return;
+      }
       // A project detail needs one scoped lookup. A list would otherwise scan all
       // branches for each project. Only keep entries for projects visible to this caller.
       const branchesByProject = new Map<string, BranchEntry[]>();
@@ -1854,12 +1877,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         res.json({ projects: options, workspaceDemoProjectId });
         return;
       }
+      const summarize = req.query.view === 'cards' ? toCardSummary : toSummary;
       const usageMap = resourceUsageLookup();
       // SECURITY P1 (2026-05-09): mask customEnv/defaultEnv for non-owners.
       // Static AI_ACCESS_KEY / cdsg_ global key callers get key names but
       // not values. cdsp_ project key (matching) and cookie auth bypass.
       const summaries = projects.map((p) => {
-        const summary = maskProjectSummary(req, toSummary(p, statsFor(p, branchesByProject.get(p.id)), usageMap.get(p.id) || null));
+        const summary = maskProjectSummary(req, summarize(p, statsFor(p, branchesByProject.get(p.id)), usageMap.get(p.id) || null));
         summary.repoSharing = repoSharingFor(req, p);
         return summary;
       });

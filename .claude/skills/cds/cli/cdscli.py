@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.44"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.47"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -983,7 +983,7 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
             candidate.resolve().relative_to(skills_root.resolve())
             contents = candidate.read_bytes() if candidate.is_file() else None
             matches = contents is not None and hashlib.sha256(contents).hexdigest() == digest
-            is_text = relative.name == ".gitignore" or relative.suffix in {".md", ".json", ".py", ".mjs"}
+            is_text = relative.name == ".gitignore" or relative.suffix in {".md", ".json", ".py", ".mjs", ".cjs"}
             if not matches and contents is not None and is_text and b"\r\n" in contents and b"\0" not in contents:
                 canonical = contents.replace(b"\r\n", b"\n")
                 contents.decode("utf-8")
@@ -1541,17 +1541,52 @@ def cmd_branch_status(args: argparse.Namespace) -> None:
     die(f"分支不存在: {args.id}", code=2)
 
 
+def _db_receipt(payload: Any, *, expected_op: str | None = None, expected_id: str | None = None) -> None:
+    """写请求与查询共用回执语义。成功响应不能单独证明已入队或已送达。"""
+    request = payload.get("request") if isinstance(payload, dict) else None
+    if not isinstance(request, dict):
+        request = {}
+    request_id, op, status = request.get("id"), request.get("opId"), request.get("status")
+    if (not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", request_id)
+            or (expected_id is not None and request_id != expected_id)
+            or op not in ("database.sql", "database.mongo") or (expected_op and op != expected_op)
+            or status not in ("pending", "approved", "completed", "failed", "rejected", "expired")
+            or (status in ("pending", "approved", "completed") and payload.get("ok", True) is not True)):
+        die("未能确认数据库请求回执。请先核对 CDS 记录，避免重复提交。", code=3, extra={"approvalState": "unknown"})
+    receipt = {key: request[key] for key in (
+        "id", "opId", "status", "preflightReason", "requestedAt", "approvedAt", "rejectedAt", "finishedAt"
+    ) if key in request}
+    if status == "completed":
+        ok({**receipt, "result": request.get("result")}, note=f"数据库请求 {request_id} 已执行完成")
+    if status == "pending":
+        ok(receipt, note=f"请求 {request_id} 已进入待审批，尚未执行。无法确认通知送达或已读，请用 db status {request_id} 核对。", code=3)
+    if status == "approved":
+        ok(receipt, note=f"请求 {request_id} 已批准，执行结果待确认。请用 db status {request_id} 核对。", code=3)
+    if status == "expired":
+        message = "等待审批已过期，未执行。"
+    elif status == "failed":
+        message = "已批准，执行失败或结果未知。请先核实实际状态，避免重复执行。"
+    elif request.get("approvedBy"):
+        message = "审批人已拒绝，未执行。"
+    elif request.get("preflightReason") or (not request.get("rejectedAt") and request.get("error")):
+        reason = request.get("preflightReason")
+        message = "预检未受理，未进入待审批，未执行。"
+        if reason == "database_engine_unsupported":
+            message += "SQL Server 暂不支持自动执行，需由数据库管理员通过已授权的管理通道核实处理。"
+        elif reason == "unknown_operation":
+            message += "当前 CDS 不支持该操作，请核对版本。"
+        else:
+            message += "请按请求编号核对资源、连接状态和操作内容。"
+    else:
+        message = "请求已被拒绝，无法确定拒绝环节。"
+    die(f"数据库请求 {request_id} {message}", extra={"request": receipt})
+
+
 def cmd_db(args: argparse.Namespace) -> None:
     """复用数据库工作台与具体 SQL 审批，不获取数据库密码或自行提升权限。"""
     if args.db_action == "status":
         payload = _call("GET", f"/api/cds-system/operator/requests/{urllib.parse.quote(args.request_id, safe='')}")
-        request = payload.get("request", {})
-        if request.get("opId") not in ("database.sql", "database.mongo"):
-            die("该请求不是数据库操作", code=2)
-        status = request.get("status")
-        if status in ("failed", "rejected", "expired"):
-            die(request.get("error") or f"数据库请求 {status}", extra={"request": request})
-        ok(request, note="数据库操作已执行" if status == "completed" else "数据库操作尚未执行完成", code=0 if status == "completed" else 3)
+        _db_receipt(payload, expected_id=args.request_id)
     project = args.project
     branch_id = urllib.parse.quote(args.branch, safe="")
     branch = _call("GET", f"/api/branches/{branch_id}").get("branch", {})
@@ -1585,10 +1620,7 @@ def cmd_db(args: argparse.Namespace) -> None:
         payload = _call("POST", "/api/cds-system/operator/request", body={"opId": "database.mongo", "args": {
             "projectId": project, "branchId": args.branch, "resourceId": args.resource, "write": write,
         }})
-        request = payload.get("request", {})
-        if request.get("status") in ("rejected", "failed", "expired"):
-            die(request.get("error") or "MongoDB 请求未获批准", extra={"request": request})
-        ok(request, note="MongoDB 写入已提交审批，尚未执行；批准后用 db status 查询结果", code=3)
+        _db_receipt(payload, expected_op="database.mongo")
     try:
         sql = pathlib.Path(args.sql_file).read_text(encoding="utf-8") if args.sql_file else args.sql
     except (OSError, UnicodeError) as error:
@@ -1602,10 +1634,7 @@ def cmd_db(args: argparse.Namespace) -> None:
             "projectId": project, "branchId": args.branch, "resourceId": args.resource, "sql": sql,
         },
     })
-    request = payload.get("request", {})
-    if request.get("status") == "rejected":
-        die(request.get("error") or "数据库请求被拒绝", extra={"request": request})
-    ok(request, note="写 SQL 已提交 CDS 审批，尚未执行；批准后用 db status 查询结果", code=3)
+    _db_receipt(payload, expected_op="database.sql")
 
 
 def cmd_branch_deploy(args: argparse.Namespace) -> None:
@@ -7832,6 +7861,94 @@ def cmd_init(args: argparse.Namespace) -> None:
     cmd_connect(connect_args)
 
 
+# Presence hints only. Never return captured text, paths, config values or parser errors.
+# Separate source from Compose: a dependency read through a configuration provider
+# may have no corresponding environment variable in the deployment contract.
+_STARTUP_HINTS = {
+    "configProviders": {
+        "apollo": ("addapollo", "ctrip.framework.apollo", "apollo.meta", "apollo:metaserver",
+                   "apollo__metaserver", "apollo_meta", "apollo.bootstrap", "enableapolloconfig"),
+        "nacos": ("addnacos", "nacos.config", "nacos_config", "nacos__serveraddresses"),
+        "consul": ("addconsul", "consul.config", "consul_http_addr"),
+    },
+    "dependencies": {
+        "redis": ("stackexchange.redis", "connectionmultiplexer.connect", "redisconnstr",
+                  "redisconnectionstring", "redis__connectionstring", "redis:connectionstring",
+                  "redis_host", "redis_url", "redis://", "rediss://", "spring.data.redis",
+                  "spring.redis", "redis:"),
+    },
+}
+
+
+def _scan_startup_dependencies(root: str) -> dict[str, Any]:
+    """Bounded local inspection, including projects that already have cds-compose.yml."""
+    found = {scope: {key: set() for key in _STARTUP_HINTS} for scope in ("source", "compose")}
+    partial = False
+    files_read = 0
+    remaining = 16 * 1024 * 1024
+
+    def unreadable(_error: OSError) -> None:
+        nonlocal partial
+        partial = True
+
+    def inspect(path: Path, scope: str) -> None:
+        nonlocal files_read, remaining, partial
+        try:
+            if path.is_symlink() or not path.is_file():
+                partial = True
+                return
+            limit = min(remaining, 256 * 1024)
+            with path.open("rb") as stream:
+                data = stream.read(limit + 1)
+        except OSError as error:
+            unreadable(error)
+            return
+        if len(data) > limit:
+            partial = True
+        text = data[:limit].decode("utf-8", errors="ignore").lower()
+        remaining -= min(limit, len(data))
+        files_read += 1
+        for category, patterns in _STARTUP_HINTS.items():
+            for name, markers in patterns.items():
+                if any(marker in text for marker in markers):
+                    found[scope][category].add(name)
+        # .NET also binds nested JSON options, e.g. Apollo -> MetaServer.
+        if ('"apollo"' in text and '"metaserver"' in text) or (
+                "apollo:" in text and ("metaserver:" in text or "meta:" in text)):
+            found[scope]["configProviders"].add("apollo")
+
+    excluded = {"node_modules", "vendor", "bin", "obj", "target", "dist", "build",
+                "coverage", "tests", "test", "__tests__", "__pycache__", "venv"}
+    source_ext = (".cs", ".csproj", ".deps.json", ".java", ".kt", ".ts", ".js", ".py", ".go")
+    compose = Path(root) / "cds-compose.yml"
+    try:
+        has_contract = compose.exists() or compose.is_symlink()
+    except OSError:
+        has_contract = partial = True
+    if has_contract:
+        inspect(compose, "compose")
+    for index, (directory, dirs, files) in enumerate(os.walk(root, onerror=unreadable)):
+        if index >= 1024 or files_read >= 2048 or not remaining:
+            partial = True
+            break
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.lower() not in excluded
+                         and not d.lower().endswith(".tests"))
+        for name in sorted(files):
+            if files_read >= 2048 or not remaining:
+                partial = True
+                break
+            lower = name.lower()
+            if (not has_contract and lower.startswith(("docker-compose", "compose."))
+                    and lower.endswith((".yaml", ".yml"))):
+                inspect(Path(directory) / name, "compose")
+            elif ((lower.endswith(source_ext) and not lower.endswith((".min.js", ".test.ts", ".test.js")))
+                  or (lower.startswith(("appsettings", "application", "bootstrap"))
+                      and lower.endswith((".json", ".yaml", ".yml", ".properties")))):
+                inspect(Path(directory) / name, "source")
+    result = {scope: {key: sorted(values) for key, values in hints.items()} for scope, hints in found.items()}
+    return {**result, "filesRead": files_read, "partial": partial}
+
+
 def cmd_scan(args: argparse.Namespace) -> None:
     """扫描本地项目结构，输出 cds-compose YAML。
 
@@ -7844,11 +7961,18 @@ def cmd_scan(args: argparse.Namespace) -> None:
 
     --apply-to-cds 直接 POST 到 CDS。
     """
+    signals_only = getattr(args, "signals_only", False)
+    if signals_only and (args.apply_to_cds is not None or args.output is not None or args.force_rescan):
+        die("--signals-only 是只读操作，不能与 --output、--apply-to-cds 或 --force-rescan 同用")
     root = os.path.abspath(args.path or ".")
     if not os.path.isdir(root):
-        die(f"目录不存在: {root}", code=1)
+        die("扫描目录不存在" if signals_only else f"目录不存在: {root}", code=1)
 
-    signals: dict[str, Any] = {"root": root}
+    signals: dict[str, Any] = {"startup": _scan_startup_dependencies(root)}
+    if signals_only:
+        ok({"signals": signals}, note="只读线索，需沿启动代码核对实际依赖与隔离范围")
+        return
+    signals["root"] = root
 
     # 优先级 1: 根目录已有 cds-compose.yml 就直接返回（SSOT）
     # --force-rescan 跳过此步
@@ -14249,6 +14373,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sc = sub.add_parser("scan", help="扫描本地项目 → compose YAML")
     sc.add_argument("path", nargs="?", default=".")
+    sc.add_argument("--signals-only", action="store_true",
+                    help="只读源码与 Compose，只输出启动依赖类别和扫描范围，不输出路径、YAML 或配置值")
     sc.add_argument("--apply-to-cds", metavar="projectId",
                     help="扫描后 POST 到 CDS pending-import")
     sc.add_argument("--output", "-o", help="YAML 写入文件（默认 stdout）")
@@ -14549,7 +14675,7 @@ def main(argv: list[str] | None = None) -> None:
         previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
     else:
-        if func is cmd_design_preview:
+        if func is cmd_design_preview or (func is cmd_scan and args.signals_only):
             func(args)
             return
         if func is cmd_design_workspace and args.host is not None:

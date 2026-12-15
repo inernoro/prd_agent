@@ -151,10 +151,15 @@ export class BranchLifecycleService {
     }
     return { archivedCount: archived.length, archived, skipped: plan.skipped, failed };
   }
+  private setIncompleteSince(branch: BranchEntry, since: string | null): void {
+    if ((branch.incompleteSince ?? null) === since) return;
+    branch.incompleteSince = since;
+    this.options.state.save([{ kind: 'branches', id: branch.id }]);
+  }
   private async persist(branch: BranchEntry, action: 'archived' | 'restored' | 'startup-stopped', reason: string, actor: string): Promise<void> {
     this.options.state.appendActivityLog(branch.projectId, { type: action === 'startup-stopped' ? 'stop' : action === 'archived' ? 'branch-archived' : 'branch-restored',
       branchId: branch.id, branchName: branch.branch, actor, note: reason });
-    this.options.state.save();
+    this.options.state.save([{ kind: 'branches', id: branch.id }, { kind: 'activityLogs' }]);
     await this.options.flush?.();
     this.options.audit?.record({ category: 'container', severity: 'info', source: 'branch-lifecycle',
       action: `branch.lifecycle.${action}`, projectId: branch.projectId, branchId: branch.id, message: reason,
@@ -225,7 +230,7 @@ export class BranchLifecycleService {
           }
           const resident = hasBranchRuntime(branch, this.options.observed());
           if (this.complete(branch)) {
-            if (branch.incompleteSince) { branch.incompleteSince = null; this.options.state.save(); }
+            this.setIncompleteSince(branch, null);
             continue;
           }
           if (resident) {
@@ -235,8 +240,7 @@ export class BranchLifecycleService {
             const incomplete = Date.parse(branch.incompleteSince || '');
             const currentAttempt = Number.isFinite(started) && (!Number.isFinite(ready) || started > ready);
             if (!Number.isFinite(incomplete) || currentAttempt && started > incomplete) {
-              branch.incompleteSince = new Date(currentAttempt ? started : this.now()).toISOString();
-              this.options.state.save();
+              this.setIncompleteSince(branch, new Date(currentAttempt ? started : this.now()).toISOString());
             }
             if (this.now() - Date.parse(branch.incompleteSince || '') >= this.policy.incompleteTimeoutMs) {
               const sha = branch.githubCommitSha;
@@ -259,7 +263,7 @@ export class BranchLifecycleService {
             continue;
           }
           if (this.options.active(branch.id)) continue;
-          if (branch.incompleteSince) { branch.incompleteSince = null; this.options.state.save(); }
+          this.setIncompleteSince(branch, null);
           const anchors = [branch.createdAt, branch.lastPushAt, branch.lastDeployAt, branch.lastStoppedAt, branch.restoredFromArchiveAt]
             .map(v => Date.parse(v || '')).filter(Number.isFinite);
           const anchor = anchors.length ? Math.max(...anchors) : NaN;

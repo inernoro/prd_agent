@@ -55,7 +55,7 @@ elif a[0]=='pull':
  if v.get('pullDelay'):time.sleep(v['pullDelay'])
  if v.get('pullError'):print(v['pullError'],file=sys.stderr);sys.exit(1)
  if v.get('pullImage'):v['images']=[v['pullImage']];p.write_text(json.dumps(v))
- pulled=next((r for r in v['images'] if a[1] in [*r['RepoTags'],*r['RepoDigests']]),None)
+ pulled=next((r for r in v['images'] if a[1] in [*r['RepoTags'],*r['RepoDigests']] or any(a[1]==tag+'@'+d.split('@')[-1] for tag in r['RepoTags'] for d in r['RepoDigests'])),None)
  print('Digest: '+(pulled['RepoDigests'][0].split('@')[-1] if pulled and pulled['RepoDigests'] else ${JSON.stringify(id)}))
 elif a[:2]==['image','ls']:
  if v.get('rejectInventoryList'):sys.exit(1)
@@ -239,7 +239,7 @@ describe('CNB credentials in the governed pull worker', () => {
   });
 });
 
-async function batchFixture() {
+async function batchFixture(taggedDigest = false) {
   const f = fixture();
   const socket = path.join(f.root, 'batch.sock');
   const engine = spawn('python3', ['-c', `
@@ -265,8 +265,8 @@ with socketserver.UnixStreamServer(${JSON.stringify(socket)},Handler) as server:
     // The daemon deliberately returns the tags in the opposite order to the arguments.
     f.values.images = [b, a];
     f.save();
-    const tokens = [first, second].map(image => {
-      const { token } = f.request({ action: 'prepare', image, forceNew: true, nativePull: true, peakBytes: 4096 });
+    const tokens = [taggedDigest ? first + '@' + digest.split('@')[1] : first, second].map(image => {
+      const { token } = f.request({ action: 'prepare', image, forceNew: !image.includes('@'), nativePull: true, peakBytes: 4096 });
       f.request({ action: 'execute-pull', token, image, pullTimeoutMs: 2500 });
       expect(f.request({ action: 'settle-pulls', token, nowMs: Date.now() }).settled[0].outcome).toBe('success');
       return token;
@@ -951,6 +951,86 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     } finally { await f.stop(); }
   }, 15_000);
 
+  it('rechecks deployment digests in one inspect and protects expired pins without a new transfer or ownership', async () => {
+    const f = await batchFixture(true);
+    try {
+      const images = [digest, f.b.RepoDigests[0]];
+      const input = { action: 'reuse-deployment-digests', images };
+      expect(Object.keys(f.reuse(input).images).sort()).toEqual([...images].sort());
+      const later = f.input.nowMs + 700_000;
+      f.request({ action: 'publish', references: [], nowMs: later });
+      const before = f.read();
+      expect(before.pulls).toEqual({});
+      expect(before.settledPulls[f.tokens[0]].image).toBe(f.first + '@' + digest.split('@')[1]);
+      expect(f.reuse({ nowMs: later })).toEqual({ images: {} });
+      const start = f.commands().length;
+      const expected = (row: typeof f.a) => ({ Id: row.Id, RepoDigests: row.RepoDigests, Architecture: 'amd64', Os: 'linux',
+        Config: { Labels: { [f.label]: f.revision } } });
+      const result = f.reuse({ ...input, nowMs: later });
+      expect(result).toEqual({ images: { [digest]: expected(f.a), [images[1]]: expected(f.b) } });
+      expect(f.commands().slice(start)).toEqual([['info', '--format', '{{json .}}'], ['image', 'inspect', ...images]]);
+      const after = f.read();
+      expect(after.images).toEqual(before.images);
+      expect(after.settledPulls).toEqual(before.settledPulls);
+      expect(after.masters['master-a'].references).toEqual(f.input.references);
+      expect(Object.values(after.pulls)).toHaveLength(images.length);
+      expect(Object.values(after.pulls)).toEqual(expect.arrayContaining(images.map((image, i) => expect.objectContaining({
+        image, instanceId: 'master-a', identity: [f.a.Id, f.b.Id][i], reserveBytes: 0, confirmed: true, reuseUntil: later + 600_000,
+      }))));
+      expect(f.reuse({ ...input, nowMs: later + 1 })).toEqual(result);
+      const renewed = f.read();
+      for (const pin of Object.values(after.pulls) as any[]) pin.reuseUntil++;
+      expect(renewed.pulls).toEqual(after.pulls);
+    } finally { await f.stop(); }
+  }, 15_000);
+
+  it('rejects untrusted deployment digest history, later failures and unresolved pulls including tagged aliases', async () => {
+    const f = await batchFixture(true);
+    try {
+      const base = f.read(), token = f.tokens[0], success = base.settledPulls[token];
+      const one = { action: 'reuse-deployment-digests', images: [digest] };
+      for (const opts of [
+        { images: [] }, { images: [digest, digest] }, { images: [success.image] }, { images: [f.first] },
+        { images: Array.from({ length: 17 }, (_, i) => digest.replace('test@', 'test' + i + '@')) },
+        { instanceId: 'other' }, { references: null }, { nowMs: success.startedAt - 1 },
+      ]) expect(f.reuse({ ...one, ...opts })).toEqual({ images: {} });
+      for (const patch of [
+        { daemonId: 'another' }, { instanceId: 'another' }, { reservation: 'wrong' }, { observedId: f.b.Id },
+        { registryDigest: id }, { observation: 'absent' }, { exitCode: 1 }, { outcome: 'missing' }, { executionState: 'timeout' },
+        { reconciledAt: success.completedAt - 1 },
+      ]) {
+        f.restore({ ...base, pulls: {}, settledPulls: { [token]: { ...success, ...patch } } });
+        expect(f.reuse(one)).toEqual({ images: {} });
+      }
+      for (const patch of [
+        { daemonId: 'another' }, { settledPulls: {} },
+        { settledPulls: { ...base.settledPulls, later: { image: digest, outcome: 'missing' } } },
+        { settledPulls: { ...base.settledPulls, later: { image: success.image, outcome: 'access-denied' } } },
+        { settledPulls: { conflict: success, ...base.settledPulls } },
+        ...[digest, success.image, digest.replace('@', ':alias@')].map(image => ({ pulls: {
+          ...base.pulls, pending: { image, instanceId: 'other', nativePull: true, createdAt: now },
+        } })),
+      ]) {
+        f.restore({ ...base, ...patch });
+        expect(f.reuse(one)).toEqual({ images: {} });
+      }
+      const cnb = digest.replace('registry.example/test@', 'docker.cnb.cool/team/app@');
+      f.restore({ ...base, pulls: {}, settledPulls: { [token]: { ...success, image: cnb } } });
+      f.values.images = [{ ...f.a, RepoDigests: [cnb] }]; f.save();
+      expect(f.reuse({ ...one, images: [cnb] })).toEqual({ images: {} });
+      f.restore(base);
+      for (const change of [
+        { Id: f.b.Id }, { Architecture: 'arm64' }, { Os: 'windows' }, { Config: { Labels: { [f.label]: 'abcd' } } },
+        { RepoDigests: [digest, digest] }, { RepoDigests: [digest, 'registry.example/test@' + id] },
+      ]) {
+        f.values.images = [{ ...f.a, ...change }]; f.save();
+        expect(f.reuse(one)).toEqual({ images: {} });
+      }
+      expect(f.read()).toEqual(base);
+      expect(f.commands().every(cmd => cmd[0] === 'info' || cmd[1] === 'inspect')).toBe(true);
+    } finally { await f.stop(); }
+  }, 20_000);
+
   it('does not turn a changed, missing, duplicate or ambiguous Docker result into batch evidence', async () => {
     const f = await batchFixture();
     try {
@@ -1163,6 +1243,20 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
   });
 });
 describe('image cache orchestration and durable status', () => {
+  it('sends deployment digests and current references in one host request within the admission deadline', async () => {
+    const exec = vi.fn<IShellExecutor['exec']>().mockResolvedValue({ exitCode: 0, stdout: '{"images":{}}', stderr: '' });
+    const current = vi.fn();
+    const service = new ImageCacheGovernance({ shell: { exec }, catalog: '/unused', instanceId: 'owned', budgetBytes: 1,
+      protectedReferences: () => ['rollback:protected'] });
+    await expect(service.reuseDeploymentDigests([digest], current, 2_000)).resolves.toEqual({});
+    expect(exec).toHaveBeenCalledOnce();
+    const options = exec.mock.calls[0][1]!;
+    expect(JSON.parse(options.stdin!)).toMatchObject({ action: 'reuse-deployment-digests', images: [digest], references: ['rollback:protected'] });
+    expect(options.timeout).toBeLessThanOrEqual(2_000);
+    expect(options.beforeStart).toBe(current);
+    expect(current).toHaveBeenCalledTimes(2);
+  });
+
   it('publishes the current protected references with the reservation in one native request', async () => {
     const exec = vi.fn<IShellExecutor['exec']>().mockResolvedValue({ exitCode: 0, stdout: '{"token":"fixture"}', stderr: '' });
     const service = new ImageCacheGovernance({ shell: { exec }, catalog: '/unused', instanceId: 'owned', budgetBytes: 1, protectedReferences: () => [digest] });
