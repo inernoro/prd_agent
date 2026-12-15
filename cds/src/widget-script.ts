@@ -827,6 +827,29 @@ ${v13PanelSource}
     return null;
   }
 
+  function bindingCheckPath(entry){
+    if(entry==='bind'||typeof document==='undefined')return '';
+    var link=document.querySelector('a[data-cds-login-entry][href]');
+    if(!link||link.href!==entry||!link.hasAttribute('data-cds-binding-check'))return '';
+    var path=link.getAttribute('data-cds-binding-check');
+    // Only a relative, same-origin check. Never follow redirects with a ticket.
+    return path&&/^\\/[a-zA-Z0-9_-][a-zA-Z0-9_/-]*$/.test(path)?path:null;
+  }
+  async function checkBinding(path,ticket){
+    if(!path||typeof ticket!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(ticket))return 'retry';
+    try{
+      var response=await fetch(new URL(path,location.origin).href,{
+        method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7000),
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:ticket})
+      });
+      if(response.ok){
+        var result=await response.json();
+        if(result&&['linked','unbound','denied'].includes(result.state))return result.state;
+      }
+    }catch(_error){}
+    return 'retry';
+  }
+
   async function checkSiteSignIn(force){
     if(!root.isConnected)return;
     var entry=authEntry();
@@ -855,14 +878,20 @@ ${v13PanelSource}
         if(endpoint.protocol==='https:'&&!endpoint.username&&!endpoint.password&&endpoint.pathname==='/api/hosted-sso/panel/session')authority=endpoint;
       }catch(_invalid){}
     }
+    var path=bindingCheckPath(entry);
+    var verify=path!=='';
+    if(authority&&verify)authority.searchParams.set('bindingCheck','1');
     var session=authority?await readSiteSignInStatus(authority.href,'include','ready',isCurrent):null;
+    var binding=verify&&session&&session.ready===true&&isCurrent()?await checkBinding(path,session.ticket):'';
     if(!root.isConnected||check!==siteSignInCheck)return;
     siteSignInPending=false;
     if(authEntry()!==entry)return checkSiteSignIn();
     if(siteSignInRefresh)return checkSiteSignIn(true);
-    var enabled=Boolean(session&&session.ready===true);
+    var enabled=Boolean(session&&session.ready===true&&(!verify||binding==='linked'));
+    if(verify)document.dispatchEvent(new CustomEvent('cds:binding-status',{detail:binding}));
     // A recovery action never enables login or account binding.
-    var action=!authority||enabled?'':!session?'retry':session.switchAccount===true?'switch':'login';
+    var action=binding==='unbound'||binding==='denied'?'':binding==='retry'?'retry':
+      !authority||enabled?'':!session?'retry':session.switchAccount===true?'switch':'login';
     siteAccountLogin=authority?authority.origin+'/login?choose_account=1':'';
     if(enabled===siteSignInEnabled&&action===siteAccountAction)return;
     siteAccountAction=action;

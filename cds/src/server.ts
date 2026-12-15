@@ -1318,6 +1318,7 @@ export function resolveApiLabel(method: string, path: string): string {
     'POST /auth/passkeys/logout-everywhere': '退出所有站点',
     'GET /hosted-sso/panel/status': '查询项目 CDS 登录',
     'GET /hosted-sso/panel/session': '检查预览登录会话',
+    'POST /hosted-sso/panel/check': '核验绑定查询',
     'GET /hosted-sso/panel/start': '跳转项目登录入口',
     'GET /hosted-sso/project-ready': '查询正式登录',
     'GET /hosted-sso/project-session': '检查项目会话',
