@@ -463,6 +463,10 @@ export function DesignBoardCanvas({
     setConnectSourceId(null);
   }, [activeBoard.id, activeBoard.defaultLayout, initialSelected]);
 
+  useEffect(() => {
+    setLatestShareUrl('');
+  }, [projectId, activeBoard.id]);
+
   const selectedFrame = useMemo(
     () => activeBoard.frames.find(f => f.id === selectedFrameId) ?? activeBoard.frames[0],
     [activeBoard.frames, selectedFrameId],

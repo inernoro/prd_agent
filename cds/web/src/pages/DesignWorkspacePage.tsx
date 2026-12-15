@@ -207,29 +207,85 @@ export function DesignWorkspacePage() {
   ].filter((item, idx, arr) => arr.findIndex(other => other.id === item.id) === idx);
   const summaryBoard = !draftId && boardId ? rawBoards.find(item => item.id === boardId) : undefined;
   const boardsLoaded = Boolean(workspace && (workspace.boards !== undefined || !boardsFallback.loading));
+  const activeBoardKey = project && boardId ? boardStateKey(project, boardId) : '';
+  const cachedActiveEdit = activeBoardKey ? boardEdits[activeBoardKey] : undefined;
+  const cachedActiveIsCurrentFull = Boolean(
+    cachedActiveEdit &&
+      !cachedActiveEdit.frames.some(f => f.htmlOmitted) &&
+      (summaryBoard?.revision === undefined || (cachedActiveEdit.revision ?? 0) >= summaryBoard.revision),
+  );
   const needsFullBoard = Boolean(
-    authorized && !demo && !draftId && boardId && boardsLoaded && (!summaryBoard || summaryBoard.frames.some(f => f.htmlOmitted)),
+    authorized &&
+      !demo &&
+      !draftId &&
+      boardId &&
+      boardsLoaded &&
+      !cachedActiveIsCurrentFull &&
+      (!summaryBoard ||
+        summaryBoard.frames.some(f => f.htmlOmitted) ||
+        (cachedActiveEdit && (summaryBoard.revision ?? 0) > (cachedActiveEdit.revision ?? 0))),
   );
   const boardDetail = usePlanningRead<{ projectId: string; board: DesignBoardEntry }>(
     needsFullBoard ? `${designPath(project)}/boards/${encodeURIComponent(boardId)}` : null,
-    reload,
+    reload + (summaryBoard?.revision ?? 0),
   );
   const hydratedDetail = boardDetail.data?.projectId === project ? boardDetail.data.board : undefined;
   useEffect(() => {
     if (!project) return;
     const candidates = hydratedDetail ? [hydratedDetail, ...rawBoards] : rawBoards;
+    const fullUpdates = new Map<string, DesignBoardEntry>();
+    const staleSummaryKeys = new Set<string>();
     for (const b of candidates) {
       const bKey = boardStateKey(project, b.id);
-      if (
-        typeof b.revision === 'number' &&
+      const isClean =
+        !boardSaveTimersRef.current[bKey] &&
+        !boardSaveInFlightRef.current[bKey] &&
         !dirtyBoardRef.current[bKey] &&
-        !pendingBoardDraftRef.current[bKey]
-      ) {
+        !pendingBoardDraftRef.current[bKey];
+      if (!isClean || typeof b.revision !== 'number') continue;
+      const isFullSnapshot = !b.frames.some(f => f.htmlOmitted);
+      if (isFullSnapshot) {
         const known = latestServerRevisionRef.current[bKey] ?? 0;
-        if (b.revision > known) {
+        if (b.revision >= known && !fullUpdates.has(bKey)) {
           latestServerRevisionRef.current[bKey] = b.revision;
+          fullUpdates.set(bKey, b);
         }
+      } else if (!fullUpdates.has(bKey)) {
+        staleSummaryKeys.add(bKey);
       }
+    }
+    if (fullUpdates.size > 0 || staleSummaryKeys.size > 0) {
+      setBoardEdits(prev => {
+        let mutated = false;
+        const next = { ...prev };
+        for (const [bKey, fullBoard] of fullUpdates) {
+          const existing = prev[bKey];
+          if (
+            existing &&
+            !dirtyBoardRef.current[bKey] &&
+            !pendingBoardDraftRef.current[bKey] &&
+            (fullBoard.revision ?? 0) > (existing.revision ?? 0)
+          ) {
+            next[bKey] = fullBoard;
+            mutated = true;
+          }
+        }
+        for (const bKey of staleSummaryKeys) {
+          const existing = prev[bKey];
+          const summaryItem = candidates.find(item => boardStateKey(project, item.id) === bKey);
+          if (
+            existing &&
+            summaryItem &&
+            !dirtyBoardRef.current[bKey] &&
+            !pendingBoardDraftRef.current[bKey] &&
+            (summaryItem.revision ?? 0) > (existing.revision ?? 0)
+          ) {
+            delete next[bKey];
+            mutated = true;
+          }
+        }
+        return mutated ? next : prev;
+      });
     }
   }, [hydratedDetail, project, rawBoards]);
   const boards: DesignBoardEntry[] = attachBoardDesignReferences(
@@ -237,8 +293,14 @@ export function DesignWorkspacePage() {
       ? [hydratedDetail, ...rawBoards]
       : rawBoards.map(item => (hydratedDetail?.id === item.id ? hydratedDetail : item))
     ).map(item => {
-      const edited = project ? boardEdits[boardStateKey(project, item.id)] : undefined;
-      return edited && edited.projectId === project ? edited : item;
+      const bKey = project ? boardStateKey(project, item.id) : '';
+      const edited = bKey ? boardEdits[bKey] : undefined;
+      if (!edited || edited.projectId !== project) return item;
+      const isDirty = Boolean(dirtyBoardRef.current[bKey] || pendingBoardDraftRef.current[bKey]);
+      if (!isDirty && (item.revision ?? 0) > (edited.revision ?? 0) && !item.frames.some(f => f.htmlOmitted)) {
+        return item;
+      }
+      return edited;
     }),
     workspace?.designs ?? [],
   );
