@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>风从河面来</title>
+<style>
+body{--o:#f45229;--p:#fff3d9;background:var(--p);color:#102e50;font:16px/1.8 sans-serif;margin:4vw auto;width:min(90%,1160px)}
+body:after{content:'';position:fixed;inset:0;pointer-events:none;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.55' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath filter='url(%23n)' opacity='.54' d='M0 0h150v150H0z'/%3E%3C/svg%3E");mix-blend-mode:overlay}
+header,footer{display:flex;justify-content:space-between;border-top:3px solid;padding:10px 0;font:bold 14px monospace;letter-spacing:1px}
+section,main{display:grid;align-items:center;grid-template-columns:42% 58%}h1{font:1000 clamp(68px,8.6vw,116px)/1.04 sans-serif;letter-spacing:-.07em;-webkit-text-stroke:.035em;margin:.25em 0}p{max-width:22em}b,time{color:#c83a18;font:bold 16px monospace}svg{width:100%;fill:currentColor}
+main{counter-reset:s;grid-template-columns:repeat(3,1fr);border-top:2px solid;margin-top:24px}label{text-align:center;cursor:pointer;padding:22px 0}label+label{border-left:1px dashed}label svg{display:block;width:126px;margin:0 auto 14px;transition:.2s}label:hover svg{transform:rotate(-8deg)}input{width:19px;height:19px;vertical-align:middle;accent-color:var(--o)}strong{font-size:21px;display:block}label:has(:checked){counter-increment:s;color:#c83a18}label:has(:checked) svg{transform:rotate(10deg);background:#ffdfba;border-radius:50%}
+footer,details{grid-column:1/-1}footer{align-items:center;flex-wrap:wrap;gap:10px}.progress{display:flex;align-items:center;gap:16px}.progress:before{content:counter(s)' / 3';font-size:22px}button{min-height:46px;padding:0 18px;border:2px solid #123e98;border-radius:6px;background:transparent;color:#123e98;font:bold 16px sans-serif;cursor:pointer}button:is(:hover,:active){background:#123e98;color:var(--p)}button:focus-visible{outline:3px solid #123e98;outline-offset:3px}@media(max-width:480px){.progress{width:100%;justify-content:space-between}}
+details{display:none;text-align:center}main:not(:has(input:not(:checked))) details{display:block}summary{cursor:pointer;background:var(--o);color:#102338;padding:12px;font-weight:bold}details svg{max-width:500px;margin:24px auto}
+@media(max-width:720px){section,main{display:block}h1{font-size:19vw}label{display:block;text-align:left;border-top:1px dashed;min-height:100px}label+label{border-left:none}label svg{float:left;width:96px;margin:0 6vw 0 0}}
+</style>
+<header>北岸绿道 / 骑行护照<span>RIDE № 01</span></header>
+<section><div><b>周日清晨　07:30 — 09:00</b><h1>风从<br>河面来</h1><strong class="ride-safety" style="display:block;color:#c83a18;font-size:.92em;line-height:1.55;white-space:nowrap">沿河慢骑，过桥推行<br>天黑前打开车灯</strong><p>和城市一起醒来。沿着北岸绿道骑行 12 公里，收集三枚印章。带上单车、水和头盔，慢慢骑，慢慢看。</p></div>
+<svg viewBox="0 0 600 420" role="img" aria-label="日出时骑车穿过河湾，远处是河口灯塔">
+<g id="river"><circle cx="396" cy="139" r="115" fill="var(--o)"/>
+<path fill="var(--p)" d="M185 92l216-5-68 6zm167 11 230-7-70 7z"/>
+<path fill="#1162ac" d="M0 196l86-28 50 6 65-23 121 45h278v224H0z"/>
+<path fill="var(--p)" d="M0 196h600v4H0zm0 17q368-19 367 13T78 290L0 268q340-26 336-41T0 222zm600 45Q365 276 235 385l111 23q28-92 254-139zM410 226l151-4-78 6zM205 304l134-24-60 14zm229 36 150-28-39 12z"/>
+<path d="M600 165l-41 3-14 13-65 5-62 19h182zM471 98h52v9h-52zm-1-25 27-21 28 21zm7 3h40v20h-40z"/>
+<path fill="var(--p)" stroke="currentColor" stroke-width="4" d="M482 107h30l10 79h-50zM489 78h16v16h-16z"/><path fill="var(--o)" d="M482 117h30l3 22h-36zm-5 40h40l3 22h-46z"/>
+<path d="M0 309l125 19 475 77v15H0zM72 98q22-3 30 9 7-18 34-20-20 7-32 30zm85-39q14 0 21 8 8-14 24-12-18 7-22 22z"/>
+<g transform="translate(96 281) rotate(9)"><g fill="none" stroke="currentColor" stroke-width="7"><circle r="48"/><circle cx="153" r="48"/><path d="M0 0l48-69L79 0H0l48-69h76L79 0m74 0-37-88h24M31-71h31"/></g>
+<path d="M39-83l30-9 38 28-22 66H63l14-58-37-7zM91-142q2-21 27-15l14 17-10 2-2 18-19 2z"/><path fill="var(--o)" d="M26-86q23-52 66-47l21 30 24 10-5 11-34-7-9-11-24 24z"/></g></g>
+<defs><g id="seal" fill="none" stroke="currentColor"><circle cx="60" cy="60" r="56" stroke-width="5"/><circle cx="60" cy="60" r="48" stroke-width="3" stroke-dasharray="2 4"/></g></defs></svg></section>
+<form><main>
+<label><svg viewBox="0 0 120 120"><use href="#seal"/><path fill="var(--o)" d="M36 37Q60 22 84 37L72 70H48zM32 41L45 70 23 82Q17 58 32 41M88 41L75 70 97 82Q103 58 88 41M23 86l18-9q-2 13-18 9m74 0L79 77q2 13 18 9"/></svg><time>07:30 · 0 KM</time><strong><input type="checkbox"> 旧桥面包房</strong>红砖拱门下集合，领取护照。</label>
+<label><svg viewBox="0 0 120 120"><use href="#seal"/><path d="M20 56l45 5Q49 27 78 27l21 9-21 2q-10 0 4 21 2 17-22 18zM52 75h4v18h-4zm12 0h4v18h-4zM27 95h66v2H27z"/></svg><time>08:10 · 5 KM</time><strong><input type="checkbox"> 芦苇岛</strong>沿木栈道绕过芦苇，找一只白鹭。</label>
+<label><svg viewBox="0 0 120 120"><use href="#seal"/><path d="M41 39l19-15 19 15zm6 4h26v13H47zm1 17h24l7 27H41zM27 90h66v5H27zM20 46l22 2-22 6zm80 0-22 2 22 6z"/></svg><time>09:00 · 12 KM</time><strong><input type="checkbox"> 河口灯塔</strong>到灯塔合影，点亮最后一枚印章。</label>
+<footer><span>集章进度　/　下雨就延期</span><div class="progress"><button type="reset">重新集章</button></div></footer>
+<details><summary>领取纪念海报</summary><svg viewBox="0 0 640 720"><path fill="#ffd497" d="M0 0h640v720H0z"/><text x="30" y="124" font-size="56" font-weight="900">北岸完骑纪念 · 12 KM</text><text x="32" y="166" font-size="26" fill="#123e98">把这段晨光，留给下一次出发。</text><use href="#river" x="20" y="160"/><text x="32" y="664" font-size="36" font-weight="bold">北岸绿道　12 KM　骑行纪念</text></svg></details>
+</main></form></html>
