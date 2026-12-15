@@ -77,6 +77,8 @@
 @media (max-width: 767px) {
   /* 搜索、横向筛选和卡片共用一个纵向滚动区域，手指从任意一行起滑都能继续浏览。 */
   .toolbox-page.toolbox-gallery { overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; }
+  /* 预览浮条下方有固定底栏。收窄滚动视口，使滑动中的卡片菜单不会触发旧浮条反复移位。 */
+  body:has(> #cds-v13-widget) .toolbox-page.toolbox-gallery { max-height: calc(100% - 48px); }
   .toolbox-gallery > .toolbox-mobile-head, .toolbox-gallery > .toolbox-filter-bar { flex-shrink: 0; }
   .toolbox-mobile-head { display: flex; gap: 8px; padding: 8px 4px 0; }
   .toolbox-mobile-head .toolbox-discovery-search { flex: 1; width: auto; height: 40px; }
