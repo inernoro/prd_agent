@@ -5456,14 +5456,19 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             acceptance_plan = {method["id"]: {"applicable": True if method["id"] in required_methods else None}
                                for method in policy["methods"]}
             scaffold_manifest.update(acceptanceMode="objective", acceptancePlan=acceptance_plan,
+                                     demo=[{"screen": "home", "title": args.title, "tip": "核对首画面主要内容与交互状态"}],
+                                     highlights={"why": f"{args.title}首版出稿", "newScreens": ["home"],
+                                                 "changes": [{"kind": "add", "text": f"首版画面：{args.title}", "screens": ["home"]}],
+                                                 "sources": []},
                                      prototypeVersion=1, date=time.strftime("%Y-%m-%d"),
                                      prototype=prototype_entry, rationale="思路.md", checks="checks/result.json",
                                      docs=["交付说明.md"], notes="首稿脚手架，尚无自检结果")
             rationale = f"# {args.title} · 设计思路（V1）\n\n{rationale}"
             guide = (f"# {args.title} · 交付说明（V1）\n\n"
                      "在正式前端壳内挂载页面，使用 prototype-build.mjs 生成原型后打开 `dist/index.html` 核对首画面。\n\n"
-                     "撰写设计思路，按画面补充验收项的预期与覆盖维度，完成验收计划。"
-                     "不适用的手段和未覆盖的维度须说明原因，再将实际自检结果写入 `checks/result.json`。\n")
+                     "把本稿承诺的每一类独立视图、关键弹窗与状态展开进 `screens` 与 `demo`，严禁藏在二次点击后。\n"
+                     "撰写设计思路，按画面补充验收项的预期与覆盖维度，完成验收计划（适用的七种验收方式与逐项检查默认开启，无需额外申明 `ways`，仅不适用或暂停时写明原因），"
+                     "再将实际自检结果写入 `checks/result.json`。\n")
             (directory / "changes").mkdir()
             (directory / "交付说明.md").write_text(guide, encoding="utf-8", newline="\n")
             (directory / "src" / "overrides").mkdir(parents=True)
@@ -5752,6 +5757,238 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
     ok(send(command))
 
 
+def cmd_design_board(args: argparse.Namespace) -> None:
+    bound = os.environ.get("CDS_PROJECT_ID", "").strip()
+    project = (getattr(args, "project", None) or bound).strip()
+    if not project or (not getattr(args, "as_user", None) and os.environ.get("CDS_PROJECT_KEY", "").strip() and bound and project != bound):
+        die("请使用当前绑定的 CDS 项目或有权限的成员账号")
+    base = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design/boards"
+    identity_headers = _human_session_headers(args.as_user) if getattr(args, "as_user", None) else {}
+
+    def board_request(method: str, suffix: str = "", body: Any = None) -> dict:
+        status, result, _ = _request(
+            method,
+            base + suffix,
+            body,
+            timeout=60,
+            extra_headers=identity_headers,
+            follow_redirects=False,
+            fatal_network_errors=False,
+        )
+        if not 200 <= status < 300:
+            message = result.get("message") if isinstance(result, dict) else None
+            die(message or "CDS 暂未确认本次自由画板操作，请检查连接与权限", code=2 if 400 <= status < 500 else 3)
+        if not isinstance(result, dict) or result.get("projectId") != project:
+            die("CDS 返回的自由画板记录不属于当前项目")
+        return result
+
+    def read_text_file(path_str: str, limit: int = 2 * 1024 * 1024) -> tuple[str, str]:
+        target = Path(path_str)
+        try:
+            raw = target.read_bytes()
+        except OSError:
+            die(f"无法读取文件 {path_str}")
+        if len(raw) > limit:
+            die(f"文件 {target.name} 超过 2 MiB 限制")
+        try:
+            return target.name, raw.decode("utf-8")
+        except UnicodeDecodeError:
+            die(f"文件 {target.name} 须为 UTF-8 编码 HTML")
+
+    sub_action = args.board_action
+    if sub_action == "list":
+        res = board_request("GET", "?view=summary" if getattr(args, "summary", False) else "")
+        if _HUMAN:
+            rows = res.get("boards") or []
+            if not rows:
+                print(f"项目 {project} 当前没有自由画板。")
+            for item in rows:
+                print(f"{item.get('id')}\t{len(item.get('frames') or [])} 张画面\t{item.get('updatedAt', '')[:19]}\t{item.get('title')}")
+            return
+        ok(res)
+
+    if sub_action == "show":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        res = board_request("GET", f"/{board_id}")
+        ok(res)
+
+    if sub_action == "create":
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload: dict[str, Any] = {
+            "requestId": req_id,
+            "title": args.title,
+            "defaultLayout": args.layout,
+        }
+        if args.id:
+            payload["id"] = args.id.strip().upper()
+        if args.system or args.module:
+            if not (args.system and args.module):
+                die("指定归属范围时须同时提供 --system 与 --module")
+            payload["scope"] = {"systemId": args.system.strip(), "moduleId": args.module.strip()}
+        if args.group:
+            payload["group"] = args.group.strip()
+        if args.dc_html:
+            fname, content = read_text_file(args.dc_html)
+            payload["dcHtml"] = content
+            payload["fileName"] = fname
+        elif args.zip_file:
+            raw_zip = Path(args.zip_file).read_bytes()
+            if len(raw_zip) > 4 * 1024 * 1024:
+                die("导入的 ZIP 包超过 4 MiB 限制")
+            payload["zipBase64"] = base64.b64encode(raw_zip).decode("ascii")
+        elif args.html:
+            frames = []
+            for idx, item_path in enumerate(args.html):
+                fname, content = read_text_file(item_path)
+                code = f"1{chr(97 + (idx % 26))}"
+                stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I) or code
+                frames.append({
+                    "code": code,
+                    "title": stem,
+                    "file": fname,
+                    "width": args.width or 480,
+                    "height": args.height or 520,
+                    "html": content,
+                })
+            payload["frames"] = frames
+            payload["arrangeLayout"] = True
+        ok(board_request("POST", "", payload))
+
+    if sub_action == "put-frame":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        if args.file.lower().endswith(".zip"):
+            raw_zip = Path(args.file).read_bytes()
+            if len(raw_zip) > 4 * 1024 * 1024:
+                die("导入的 ZIP 包超过 4 MiB 限制")
+            payload = {"requestId": req_id, "zipBase64": base64.b64encode(raw_zip).decode("ascii")}
+        else:
+            fname, content = read_text_file(args.file)
+            is_dc = fname.lower().endswith(".dc.html") or 'data-artboard-id="' in content
+            if is_dc and not args.code:
+                payload = {"requestId": req_id, "dcHtml": content, "file": fname}
+            else:
+                stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
+                note_obj = {}
+                if getattr(args, "definition", None):
+                    note_obj["definition"] = args.definition.strip()
+                if getattr(args, "approach", None):
+                    note_obj["approach"] = args.approach.strip()
+                if getattr(args, "tradeoff", None):
+                    note_obj["tradeoff"] = args.tradeoff.strip()
+                payload = {
+                    "requestId": req_id,
+                    "file": fname,
+                    "html": content,
+                    **({"code": args.code.strip()} if args.code else {}),
+                    **({"title": args.title.strip()} if args.title else {"title": stem}),
+                    **({"width": args.width} if args.width else {}),
+                    **({"height": args.height} if args.height else {}),
+                    **({"x": args.x} if args.x is not None else {}),
+                    **({"y": args.y} if args.y is not None else {}),
+                    **({"connectFrom": args.connect_from.strip()} if getattr(args, "connect_from", None) else {}),
+                    **({"note": note_obj} if note_obj else {}),
+                }
+        ok(board_request("POST", f"/{board_id}/frames", payload))
+
+    if sub_action == "decide":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        frame_sel = urllib.parse.quote(args.frame.strip(), safe="")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload = {
+            "requestId": req_id,
+            "action": args.action,
+            **({"comment": args.comment.strip()} if getattr(args, "comment", None) else {}),
+            **({"designKey": args.design_key.strip()} if getattr(args, "design_key", None) else {}),
+            **({"title": args.title.strip()} if getattr(args, "title", None) else {}),
+        }
+        ok(board_request("POST", f"/{board_id}/frames/{frame_sel}/decide", payload))
+
+    if sub_action == "share":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        if getattr(args, "revoke", None):
+            share_id = urllib.parse.quote(args.revoke.strip().upper(), safe="")
+            ok(board_request("DELETE", f"/{board_id}/shares/{share_id}?requestId=" + urllib.parse.quote(req_id, safe="")))
+        payload = {
+            "requestId": req_id,
+            "expiresInHours": args.expires_hours,
+            **({"label": args.label.strip()} if getattr(args, "label", None) else {}),
+        }
+        ok(board_request("POST", f"/{board_id}/shares", payload))
+
+    if sub_action == "mcp-stdio":
+        mcp_path = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design/boards-mcp"
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                rpc_req = json.loads(line)
+            except ValueError:
+                sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON"}}, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+                continue
+            status, rpc_res, _ = _request(
+                "POST",
+                mcp_path,
+                rpc_req,
+                timeout=60,
+                extra_headers=identity_headers,
+                follow_redirects=False,
+                fatal_network_errors=False,
+            )
+            if status == 202:
+                continue
+            if isinstance(rpc_res, (dict, list)):
+                sys.stdout.write(json.dumps(rpc_res, ensure_ascii=False) + "\n")
+            else:
+                sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rpc_req.get("id") if isinstance(rpc_req, dict) else None, "error": {"code": -32603, "message": f"CDS MCP upstream HTTP {status}"}}, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+        return
+
+    if sub_action in ("pull", "export"):
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        fmt = getattr(args, "format", "dc-html") if sub_action == "export" else "dc-html"
+        query = {"format": fmt}
+        if getattr(args, "frame", None):
+            query["frame"] = args.frame.strip()
+        if getattr(args, "bg", None):
+            query["bg"] = args.bg.strip()
+        res = board_request("GET", f"/{board_id}/export?" + urllib.parse.urlencode(query))
+        out_path = getattr(args, "out", None)
+        if out_path:
+            dest = Path(out_path)
+            if dest.exists() and dest.is_dir():
+                dest = dest / str(res.get("filename") or f"{args.id}.{fmt}")
+            else:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+            if res.get("base64"):
+                raw_bytes = base64.b64decode(str(res["base64"]))
+                dest.write_bytes(raw_bytes)
+                byte_len = len(raw_bytes)
+            else:
+                text_val = str(res.get("content") or "")
+                dest.write_text(text_val, encoding="utf-8")
+                byte_len = len(text_val.encode("utf-8"))
+            ok({
+                "projectId": project,
+                "boardId": res.get("boardId"),
+                "format": res.get("format"),
+                "filename": res.get("filename"),
+                "savedTo": str(dest),
+                "bytes": byte_len,
+            })
+        ok(res)
+
+    if sub_action == "delete":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        ok(board_request("DELETE", f"/{board_id}?requestId=" + urllib.parse.quote(req_id, safe="")))
+
+    die("不支持的自由画板操作")
+
+
 def cmd_design_preview(args: argparse.Namespace) -> None:
     from design_preview import serve
     if not 0 <= args.port <= 65535:
@@ -5770,6 +6007,62 @@ def _register_design_parser(sub: Any) -> None:
     preview.add_argument("--screen", help="画面编号，默认第一张")
     preview.add_argument("--theme", choices=("light", "dark"), default="light")
     preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
+
+    board = design.add_parser("board", help="自由画板（多 HTML 2D 画布、.dc.html / .zip / PNG / PDF / JSON Canvas 1.0 / MCP）")
+    board_sub = board.add_subparsers(dest="board_action", required=True)
+    for b_action in ("list", "show", "create", "put-frame", "decide", "share", "pull", "export", "delete", "mcp-stdio"):
+        b_parser = board_sub.add_parser(b_action)
+        b_parser.set_defaults(func=cmd_design_board)
+        b_parser.add_argument("--project", help="默认使用当前仓库绑定的项目")
+        b_parser.add_argument("--host", help="使用 --workspace-credential 时核对已绑定的 CDS 主机")
+        b_parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
+        if b_action not in ("list", "create", "mcp-stdio"):
+            b_parser.add_argument("id", help="画板编号（如 BRD-9F2A）")
+        if b_action == "list":
+            b_parser.add_argument("--summary", action="store_true", help="仅读取摘要元数据，省去画框内联 HTML")
+        if b_action in ("create", "put-frame", "decide", "share", "delete"):
+            b_parser.add_argument("--request-id")
+        if b_action == "create":
+            b_parser.add_argument("--id", help="可选指定画板编号（如 BRD-9F2A）")
+            b_parser.add_argument("--title", required=True, help="自由画板标题")
+            b_parser.add_argument("--system", help="归属系统编号")
+            b_parser.add_argument("--module", help="归属模块编号")
+            b_parser.add_argument("--group", help="归属文件夹名")
+            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), default="row")
+            b_parser.add_argument("--dc-html", help="从便携多画框 .dc.html 创建整张画板")
+            b_parser.add_argument("--zip", dest="zip_file", help="从标准多文件画板 .zip 包创建整张画板")
+            b_parser.add_argument("--html", action="append", help="挂载一个或多个独立 .html 文件（可重复指定）")
+            b_parser.add_argument("--width", type=int, help="初始画框宽度")
+            b_parser.add_argument("--height", type=int, help="初始画框高度")
+        if b_action == "put-frame":
+            b_parser.add_argument("--file", required=True, help="要推入画板的 .html / .dc.html / .zip 文件路径")
+            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A；同名则更新，否则新增）")
+            b_parser.add_argument("--title", help="画框标题")
+            b_parser.add_argument("--width", type=int)
+            b_parser.add_argument("--height", type=int)
+            b_parser.add_argument("--x", type=int)
+            b_parser.add_argument("--y", type=int)
+            b_parser.add_argument("--definition", help="画框上方方案便签：定义")
+            b_parser.add_argument("--approach", help="画框上方方案便签：做法")
+            b_parser.add_argument("--tradeoff", help="画框上方方案便签：代价")
+            b_parser.add_argument("--connect-from", help="从哪张画框代号拉出一条流程箭头连线")
+        if b_action == "decide":
+            b_parser.add_argument("--frame", required=True, help="目标画框代号或 ID（如 1b）")
+            b_parser.add_argument("--action", choices=("vote", "comment", "select-winner", "promote-requirement"), default="vote")
+            b_parser.add_argument("--comment", help="评审一句话简评")
+            b_parser.add_argument("--design-key", help="转正式设计稿需求时的 designKey（格式 module/draft）")
+            b_parser.add_argument("--title", help="转正式设计稿需求时的需求标题")
+        if b_action == "share":
+            b_parser.add_argument("--expires-hours", type=int, default=168, help="免登录只读分享有效小时数（默认 168=7天）")
+            b_parser.add_argument("--label", help="分享用途备注")
+            b_parser.add_argument("--revoke", help="要吊销的分享编号 BSH-XXXX")
+        if b_action in ("pull", "export"):
+            b_parser.add_argument("--frame", help="可选指定拉取单张画框的代号或 ID（如 1b）")
+            b_parser.add_argument("--out", help="输出文件路径或目录")
+        if b_action == "export":
+            b_parser.add_argument("--format", choices=("dc-html", "canvas", "tokens", "zip", "png", "pdf"), default="dc-html")
+            b_parser.add_argument("--bg", choices=("dots", "solid"), default="dots", help="PNG 导出背景")
+
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
     for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):

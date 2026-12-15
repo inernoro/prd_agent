@@ -109,6 +109,8 @@ def test_scaffold_starts_with_the_v1_gate_layout_and_no_invented_results(workspa
     manifest = json.loads((destination / 'design.json').read_text(encoding='utf-8'))
     assert manifest['project'] == 'fixture' and manifest['title'] == '首稿'
     assert manifest['frameworkVersion'] == 4 and manifest['prototypeVersion'] == 1
+    assert manifest['demo'] == [{'screen': 'home', 'title': '首稿', 'tip': '核对首画面主要内容与交互状态'}]
+    assert manifest['highlights']['newScreens'] == ['home'] and manifest['highlights']['changes'][0]['screens'] == ['home']
     assert len(manifest['date']) == 10 and isinstance(manifest['notes'], str)
     assert [(item['id'], item['ruleId']) for item in manifest['acceptance']] == [('A-01', 'R-01')]
     screen = manifest['screens'][0]
