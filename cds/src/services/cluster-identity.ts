@@ -117,6 +117,27 @@ export class ClusterIdentityService {
     if (fs.existsSync(this.file)) this.config = parseClusterIdentityConfig(JSON.parse(fs.readFileSync(this.file, 'utf8')));
   }
   getConfig() { return this.config; }
+  /** Only the two document redirects produced by the cluster login flow.
+   * Authentication and single-use ticket verification still run downstream. */
+  isHandoffNavigation(req: Request): boolean {
+    const c = this.config;
+    if (!c || req.method !== 'GET' || req.get('sec-fetch-mode') !== 'navigate'
+      || req.get('sec-fetch-dest') !== 'document' || req.get('origin') || req.get('x-cds-internal')) return false;
+    const referrer = req.get('referer');
+    const matches = (peer: string) => !referrer || referrer.startsWith(peer + '/');
+    if (c.role === 'member') {
+      return req.path === '/api/cluster/identity/callback' && matches(c.authorityUrl)
+        && typeof req.query.ticket === 'string' && /^[a-f0-9]{64}$/.test(req.query.ticket);
+    }
+    if (req.path !== '/login' || typeof req.query.redirect !== 'string') return false;
+    const target = req.query.redirect;
+    return c.members.some(member => {
+      const prefix = '/api/cluster/identity/login?node=' + encodeURIComponent(member.nodeId) + '&returnTo=';
+      if (!target.startsWith(prefix) || !matches(member.url)) return false;
+      const returnTo = new URLSearchParams(target.slice(target.indexOf('?') + 1)).get('returnTo');
+      return target === prefix + encodeURIComponent(localReturn(returnTo));
+    });
+  }
   configure(value: unknown): void {
     const config = parseClusterIdentityConfig(value);
     if (this.config && (config.clusterId !== this.config.clusterId || config.nodeId !== this.config.nodeId || config.role !== this.config.role)) {
