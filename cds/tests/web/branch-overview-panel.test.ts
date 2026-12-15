@@ -2121,6 +2121,76 @@ describe('专业遥测升级：平滑时序（默认 1）与服务×时间热力
     }
   });
 
+  it('热力矩阵兼容缺 profileId 服务且实时快照不虚高窗口峰值，时序悬停命中区按半桶首尾 Voronoi 对齐', () => {
+    const emptyPt = { cpuPercent: null, memUsedBytes: null, rxRate: null, txRate: null };
+    const htmlHeat = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: [
+        { profileId: 'api', containerName: 'api-1', status: 'running' },
+        { profileId: 'fresh-worker', containerName: 'fresh-1', status: 'running' },
+        // 合成/旧库缺 profileId 的容错记录
+        { profileId: '' as unknown as string, containerName: 'legacy-sidecar', status: 'running' },
+        { profileId: undefined as unknown as string, containerName: '', status: 'running' },
+      ],
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: {
+        api: seedMetricSeries([
+          { cpuPercent: 6.5, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+          { cpuPercent: 8.0, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+          { cpuPercent: 5.0, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+        ]),
+        'fresh-worker': seedMetricSeries([emptyPt, emptyPt, emptyPt]),
+      },
+      liveStats: {
+        'fresh-worker': { cpuPercent: 45.0, memUsedBytes: 60_000_000 },
+      },
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '无',
+      now: end,
+      windowMinutes: 30,
+      rangeStart: start,
+      rangeEnd: end,
+      initialCpuView: 'heatmap',
+      onRefreshMetrics: () => {},
+    }));
+    // 1. 缺 profileId 时退回 containerName 或 service-N，不崩溃
+    expect(htmlHeat).toContain('data-heatmap-service="legacy-sidecar"');
+    expect(htmlHeat).toContain('data-heatmap-service="service-4"');
+    // 2. fresh-worker 仅有实时 45% 但无历史采样桶：当前显示 45.00%，峰显示 —，且窗口最高峰保持 8.00% 不被虚高到 45.00%
+    expect(htmlHeat).toContain('窗口单服务最高峰 8.00%');
+    expect(htmlHeat).not.toContain('窗口单服务最高峰 45.00%');
+    expect(htmlHeat).toContain('<b class="text-foreground">45.00%</b><span class="text-muted-foreground"> / —</span>');
+
+    // 3. 时序曲线悬停区首尾桶使用 0.5 权重 Voronoi 边界，严格对齐 i / (n - 1) 十字准星
+    const htmlArea = renderToStaticMarkup(createElement(OverviewPanel, {
+      services: [{ profileId: 'api', containerName: 'api-1', status: 'running' }],
+      running: true,
+      branchName: 'main',
+      entries: [],
+      deployments: [],
+      metricSeries: {
+        api: seedMetricSeries([
+          { cpuPercent: 4, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+          { cpuPercent: 8, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+          { cpuPercent: 6, memUsedBytes: 50_000_000, rxRate: 0, txRate: 0 },
+        ]),
+      },
+      metricsReady: true,
+      replicaSummary: '1 个副本',
+      infraSummary: '无',
+      now: end,
+      windowMinutes: 30,
+      rangeStart: start,
+      rangeEnd: end,
+      onRefreshMetrics: () => {},
+    }));
+    expect(htmlArea).toContain('flex:0.5 1 0%');
+    expect(htmlArea).toContain('flex:1 1 0%');
+  });
+
   it('吞吐卡标签带 whitespace-nowrap，窄分栏下「网络」「磁盘」不竖排折成两行', () => {
     const html = renderToStaticMarkup(createElement(OverviewPanel, {
       services: eightServices.slice(0, 2),

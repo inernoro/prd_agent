@@ -1008,7 +1008,8 @@ function CpuPlotInteractiveOverlay({
         {Array.from({ length: n }, (_, idx) => (
           <span
             key={idx}
-            className="h-full flex-1 cursor-crosshair"
+            className="h-full cursor-crosshair"
+            style={{ flex: idx === 0 || idx === n - 1 ? '0.5 1 0%' : '1 1 0%' }}
             onMouseEnter={() => setHoverIdx(idx)}
           />
         ))}
@@ -1043,8 +1044,9 @@ function ServiceLoadHeatmap({
   const [hoverCol, setHoverCol] = useState<number | null>(null);
 
   const rows = useMemo(() => {
-    const built = services.map((sv) => {
-      const ring = metricSeries[sv.profileId];
+    const built = services.map((sv, svcIdx) => {
+      const id = sv.profileId || sv.containerName || `service-${svcIdx + 1}`;
+      const ring = sv.profileId ? metricSeries[sv.profileId] : undefined;
       const vals = ring && ring.cpu.length === sampleCount ? ring.cpu : new Array<number>(sampleCount).fill(0);
       const mask = ring && ring.present.length === sampleCount ? ring.present : new Array<boolean>(sampleCount).fill(false);
       let peak: number | null = null;
@@ -1054,7 +1056,7 @@ function ServiceLoadHeatmap({
           if (peak == null || v > peak) peak = v;
         }
       }
-      const live = liveStats?.[sv.profileId];
+      const live = sv.profileId ? liveStats?.[sv.profileId] : undefined;
       const on = anyRunning && sv.status === 'running';
       const nowValue: number | null = !on ? null : live ? live.cpuPercent : (latestPresent(vals, mask) ?? null);
       const statusLabel = sv.status !== 'running' ? (STATUS_LABEL[sv.status] ?? sv.status) : '未运行';
@@ -1064,8 +1066,9 @@ function ServiceLoadHeatmap({
           ? 'font-semibold text-foreground-muted'
           : 'text-muted-foreground';
       return {
-        id: sv.profileId,
-        color: colorById.get(sv.profileId) ?? OTHER_COLOR,
+        key: `${id}-${svcIdx}`,
+        id,
+        color: (sv.profileId ? colorById.get(sv.profileId) : undefined) ?? OTHER_COLOR,
         vals,
         mask,
         peak,
@@ -1076,14 +1079,20 @@ function ServiceLoadHeatmap({
       };
     });
     return built.sort((a, b) => {
-      const rankA = a.peak ?? a.nowValue ?? -1;
-      const rankB = b.peak ?? b.nowValue ?? -1;
-      return rankB !== rankA ? rankB - rankA : a.id.localeCompare(b.id);
+      const peakA = a.peak ?? -1;
+      const peakB = b.peak ?? -1;
+      if (peakB !== peakA) return peakB - peakA;
+      const nowA = a.nowValue ?? -1;
+      const nowB = b.nowValue ?? -1;
+      return nowB !== nowA ? nowB - nowA : a.id.localeCompare(b.id);
     });
   }, [services, metricSeries, liveStats, anyRunning, sampleCount, colorById]);
 
-  const maxObservedPeak = useMemo(() => Math.max(0, ...rows.map((r) => r.peak ?? r.nowValue ?? 0)), [rows]);
-  const globalPeak = Math.max(1, maxObservedPeak);
+  const maxObservedPeak = useMemo(() => {
+    const peaks = rows.map((r) => r.peak).filter((p): p is number => p != null);
+    return peaks.length > 0 ? Math.max(0, ...peaks) : null;
+  }, [rows]);
+  const globalPeak = Math.max(1, maxObservedPeak ?? 0);
 
   const cellStyle = (val: number): { background: string } => {
     if (val <= 0.005) {
@@ -1120,14 +1129,16 @@ function ServiceLoadHeatmap({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[0.75rem] text-muted-foreground">
         <span>按窗口峰值排序 · 共 {rows.length} 个服务全部展开</span>
         <span className="font-mono tabular-nums text-foreground-muted">
-          {hoverSummary ?? `窗口单服务最高峰 ${maxObservedPeak.toFixed(2)}% · 悬停色格查看分时热度`}
+          {hoverSummary ?? (maxObservedPeak != null
+            ? `窗口单服务最高峰 ${maxObservedPeak.toFixed(2)}% · 悬停色格查看分时热度`
+            : '当前窗口尚无采样峰值 · 悬停色格查看分时热度')}
         </span>
       </div>
 
       <div className="flex flex-col gap-2 sm:gap-1.5">
         {rows.map((r) => (
           <div
-            key={r.id}
+            key={r.key}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 sm:grid-cols-[minmax(6.5rem,10.5rem)_minmax(0,1fr)_6.85rem] sm:gap-2.5"
             data-testid="cpu-heatmap-row"
             data-heatmap-service={r.id}
@@ -1165,12 +1176,12 @@ function ServiceLoadHeatmap({
             <div className="order-2 whitespace-nowrap text-right font-mono text-[0.75rem] tabular-nums sm:order-3">
               {!r.on ? (
                 <span className={r.statusTone}>{r.statusLabel}</span>
-              ) : r.nowValue == null ? (
+              ) : r.nowValue == null && r.peak == null ? (
                 <span className="text-muted-foreground">—</span>
               ) : (
                 <>
-                  <b className="text-foreground">{r.nowValue.toFixed(2)}%</b>
-                  <span className="text-muted-foreground"> / {(r.peak ?? r.nowValue).toFixed(1)}</span>
+                  <b className="text-foreground">{r.nowValue != null ? `${r.nowValue.toFixed(2)}%` : '—'}</b>
+                  <span className="text-muted-foreground"> / {r.peak != null ? r.peak.toFixed(1) : '—'}</span>
                 </>
               )}
             </div>
