@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { PREVIEW_DEMO_PROJECT_ID } from '../services/preview-instance-seed.js';
-import { appendRecord, milestones, readTopics, type RecordIndex } from '../services/design-record.js';
+import { appendRecord, attachRecordTraces, milestones, readTopics, type RecordIndex } from '../services/design-record.js';
 import type { RecordFact } from '../shared/design-record.js';
 import type { DesignEntry, DesignVersion, DesignWorkspace } from '../shared/design-workspace.js';
 import type { PlanningBoard } from '../shared/engineering-planning.js';
@@ -26,7 +26,7 @@ export function navigationExample(): DesignEntry {
   const designer = { id: 'demo-design', kind: 'design-agent' as const, label: '导航设计（演示）' };
   const original = '从项目卡片的更多菜单进入两个工作区';
   const base: RecordFact = { id: 'demo-start', kind: '提议', topic: 'navigation', parents: [], lead: original,
-    version: 1, round, goal: goal.id, milestone: goal.milestone, at: startedAt, author: designer, refs: [] };
+    version: 1, round, itemIds: ['A-01'], goal: goal.id, milestone: goal.milestone, at: startedAt, author: designer, refs: [] };
   const facts: RecordFact[] = [
     base,
     { ...base, id: 'demo-load', topic: 'loading', parents: [base.topic], at: '2026-12-03T01:00:00.000Z',
@@ -34,14 +34,15 @@ export function navigationExample(): DesignEntry {
     { ...base, id: 'demo-change', topic: 'entry', parents: [base.topic], at: '2026-12-03T02:00:00.000Z',
       lead: '把工程规划和设计直接列在项目卡片上',
       change: { type: '替换', from: base.topic, before: original, reason: '首次使用的人找不到更多菜单里的入口。' } },
-    { ...base, id: 'demo-late', kind: '回复', at: '2026-12-04T03:00:00.000Z',
+    { ...base, id: 'demo-late', kind: '回复', itemIds: ['A-02'], at: '2026-12-04T03:00:00.000Z',
       author: { id: 'demo-impl', kind: 'impl-agent', label: '导航实现（演示）' },
       lead: '补充昨天的原计划。手机上也有人漏看更多菜单，改成直达后还要验证能否回到原项目。' },
   ];
   const index = facts.reduce<RecordIndex>(appendRecord, new Map());
-  return { id: designId, projectId, comments: [], runs: [], versions: [version],
+  const entry: DesignEntry = { id: designId, projectId, comments: [], runs: [], versions: [version],
     upgrade: { id: round, targetVersion: 1, status: 'active', startedAt, startedBy: designer.id },
-    recordTopics: readTopics(index), recordAt: facts.at(-1)!.at };
+    recordAt: facts.at(-1)!.at };
+  return { ...entry, recordTopics: attachRecordTraces(entry, readTopics(index)) };
 }
 
 export function createPreviewWorkspaceDemoRouter(enabled: () => boolean): Router {

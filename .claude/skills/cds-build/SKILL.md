@@ -5,7 +5,7 @@ description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实
 
 # 按 CDS 稿件实现
 
-涉及设计记录的提议、交图、复验和接手时，先查 [结构化记录](../cds/reference/design-record.md)。沿用同一工作区身份，用 `design records` 核对服务端回执，按当前角色提交事实。实施反馈线程继续保留验收项和交接说明。
+涉及设计记录的提议、交图、复验和接手时，先查 [结构化记录](../cds/reference/design-record.md)。沿用同一工作区身份，用 `design records` 核对服务端回执，按当前角色提交事实。对可验收的提议或回复用 itemIds 指定本目标下实际涉及的检查项，按话题回读 trace 中的责任角色和结果。已有讨论由设计方用 source 引用原话，未关联时不推断已纳入。
 
 
 ## 1. 接入当前项目

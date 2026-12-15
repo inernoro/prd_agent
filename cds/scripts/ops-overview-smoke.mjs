@@ -18,6 +18,13 @@ const events=['update','deploy','build','release','deploy','deploy','build'].map
   sha:after,from:before,effective:i===0?deployed:undefined,
 }));
 const points=Array.from({length:60},(_,i)=>({at:now-(60-i)*60000,count:2,
+  context:{at:now-(60-i)*60000,spanMs:30000,actions:[
+    {name:'分支部署进度流',active:1,completed:4,failed:0,aborted:0,busyMs:26104},
+    {name:'项目分支列表',active:2,completed:36,failed:0,aborted:0,busyMs:9820},
+    {name:'分支指标',active:0,completed:9,failed:0,aborted:0,busyMs:1570}],
+    containers:{at:now-(60-i)*60000-8500,
+      cpu:{project:'fixture-project',branchId:'b1',service:'service-api',cpuPercent:88+i,memUsedMB:220},
+      memory:{project:'fixture-project',branchId:'b2',service:'analytics-worker',cpuPercent:5,memUsedMB:1440}}},
   load:Math.round(89+Math.sin(i*.36)*23+Math.cos(i*.7)*5-(i>42?30:0)),
   peak:Math.round(96+Math.sin(i*.36)*23+Math.cos(i*.7)*5-(i>42?30:0)),
   ...(i>8?{cpuPressure:10+5*Math.sin(i/5),ioPressure:i%9,memoryPressure:i%7,
@@ -73,9 +80,20 @@ try {
   await board.waitFor();
   assert.equal(await board.locator('.ops-signal').count(),12);
   assert.match(await board.locator('[data-signal=serverErrors]').innerText(),/2 次/);
+  const evidence=board.locator('[data-ops-attribution]');
+  assert.match(await evidence.innerText(),/147%/);
+  assert.equal(await evidence.locator('.ops-cost-row').count(),3);
+  const widths=await evidence.locator('.ops-cost-bar i').evaluateAll(bars=>bars.map(bar=>{
+    const r=bar.getBoundingClientRect(), parent=bar.parentElement.getBoundingClientRect();
+    return r.top>=parent.top && r.bottom<=parent.bottom ? r.width/parent.width : 0;
+  }));
+  assert(widths[0]===1 && widths[1]>0 && widths[1]<1 && widths[2]<widths[1]);
+  assert.equal(await evidence.locator('a').first().getAttribute('href'),'/branch-panel/b1');
   await snap('signals');
   const graph=board.getByRole('button',{name:'等待 CPU时间曲线'});
   await graph.click();
+  assert.match(await evidence.innerText(),/负载峰值现场/);
+  assert.doesNotMatch(await evidence.innerText(),/147%/);
   await graph.press('ArrowLeft');
   assert.equal(await board.locator('.ops-trace i').count(),12);
   await click('button','返回实时');

@@ -4,7 +4,7 @@ import { ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, Clock3, Code2
   GitFork, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
 import type { DesignEntry, DesignRequirement, DesignRun, DesignVersion } from '../../../../src/shared/design-workspace';
 import { designArtifact } from './design-ui';
-import { nextStep, recordGroups, roundFacts, type Group, type Line } from './record-model';
+import { nextStep, recordGroups, roundFacts, type Group, type Line, type TraceLink } from './record-model';
 import './record-timeline.css';
 
 const stamp = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -14,6 +14,47 @@ function Role({ who }: { who: string }) {
   const Icon = who === '设计' ? PenTool : who === '实现' ? Code2 : who === '审查' ? ScanEye : User;
   return <span className="rt-role" data-role={who}><Icon />{who}</span>;
 }
+const slotNames: Record<string, string> = {
+  'phone-light': '手机浅色', 'phone-dark': '手机深色', 'desktop-light': '桌面浅色', 'desktop-dark': '桌面深色',
+};
+
+function TraceSummary({ line }: { line: Line }) {
+  return line.traces?.map(({ fact, trace }) => <span className="rt-trace" key={fact.id}>
+    {trace.historical && '历史 · '}已纳入 {trace.items.map(item => item.id).join('、')}
+    {trace.owner !== '无' && ' · ' + trace.owner + '跟进'} · {trace.result}
+  </span>);
+}
+
+function TraceDetail({ link, entry, open }: {
+  link: TraceLink; entry: DesignEntry; open?: (run: DesignRun, key?: string) => void;
+}) {
+  const { trace, fact } = link;
+  const run = entry.runs.find(row => row.id === trace.runId && row.version === fact.version &&
+    (!trace.commit || trace.commit === row.commit));
+  const shots = Object.entries(run?.visual ?? {});
+  return <section className="rt-trace-detail">
+    <div><b>{trace.historical && '历史记录 · '}V{fact.version} 验收结果　{trace.result}</b>
+      {trace.owner !== '无' && <span>{trace.owner}跟进</span>}</div>
+    {trace.next && <p>下一步　{trace.next}</p>}
+    {trace.items.map(item => <div className="rt-item" key={item.id}>
+      <b>{item.id} · {item.result}</b>　{item.rule}
+      {item.slots.map(cell => {
+        const shot = cell.imageId && shots.find(([key, row]) => key.endsWith('/' + cell.slot) && row?.imageId === cell.imageId);
+        return <div className="rt-cell" key={cell.slot}>
+          <span>{slotNames[cell.slot] ?? cell.slot} · {cell.status}</span>
+          {cell.actual && <span>{cell.actual}</span>}
+          {shot && run && open && <button onClick={() => open(run, shot[0])}><Images />查看图证</button>}
+        </div>;
+      })}
+    </div>)}
+    {run && <div className="rt-links">
+      <span>整轮{run.signed ? '已签收' : '未签收'} · 构建 {run.commit.slice(0, 10)}</span>
+      {open && shots.some(([, row]) => row?.imageId || row?.referenceImageId) &&
+        <button onClick={() => open(run)}><Images />查看同轮图证</button>}
+    </div>}
+  </section>;
+}
+
 function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const el = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -45,7 +86,8 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const [term, setTerm] = useState('');
   const [branch, setBranch] = useState('');
   const [chosen, setChosen] = useState(initialProof);
-  const factRun = msg?.fact && entry.runs.find(r => r.version === msg.version && r.id === msg.fact?.round);
+  const [proofOrigin, setProofOrigin] = useState<{ line: Line; version: number }>();
+  const factRun = !msg?.traces && msg?.fact && entry.runs.find(r => r.version === msg.version && r.id === msg.fact?.round);
   const [proofKey, setProofKey] = useState('');
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [pic, setPic] = useState(0);
@@ -56,10 +98,11 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const graph = (key = '') => { setBranch(key); setPanel('事件关系'); };
   const runs = entry.runs.filter(r => r.version === version.version).reverse();
   const recent = runs[0];
-  const run = runs.find(r => r.id === chosen) ?? recent;
+  const run = chosen ? entry.runs.find(r => r.id === chosen && r.version === (proofOrigin?.version ?? version.version)) : recent;
+  const proofVersion = entry.versions.find(row => row.version === run?.version) ?? version;
   const plan = nextStep(entry, version, recent);
   const counts = roundFacts(version, recent);
-  const basis = roundFacts(version, run);
+  const basis = roundFacts(proofVersion, run);
   const shots = Object.entries(run?.visual ?? {}).filter(([, row]) => row?.imageId || row?.referenceImageId);
   const pair = shots.find(([key]) => key === proofKey) ?? shots.find(([key]) =>
     run?.programEvidence?.[key as keyof NonNullable<DesignRun['programEvidence']>]?.review?.matched === false) ?? shots[0];
@@ -71,11 +114,8 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const replacement = decision?.type === '替换' ? proposalChange : undefined;
   const selectedReview = pair && run?.programEvidence?.[pair[0] as keyof NonNullable<DesignRun['programEvidence']>]?.review;
   const proposals = all.filter(line => line.action === '提议').length;
-  const original = (line: Line) => {
-    const ref = line.fact?.source;
-    return ref && all.find(item => item.original?.slice(2) === ref.thread && item.at === ref.at);
-  };
-  const results = all.filter(line => [line.text, line.author, line.who, 'V' + line.version, line.title, line.action, line.topic]
+  const results = all.filter(line => [line.text, line.author, line.who, 'V' + line.version, line.title, line.action, line.topic,
+    ...line.traces?.flatMap(({ trace }) => [trace.owner, ...trace.items.map(item => item.id)]) ?? []]
     .join(' ').toLowerCase().includes(term.trim().toLowerCase()));
   const node = (n: number) => scroll.current?.querySelector<HTMLElement>('[data-node="' + n + '"]');
   function go(n: number, instant = false) {
@@ -150,7 +190,15 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     go(index);
   }
   function show(line: Line) { if (panel !== '记录原文') setBack(panel); setMsg(line); setPanel('记录原文'); }
-  function openRun(row: DesignRun | undefined, name: string) { setUnavailable([]); setChosen(row?.id); setProofKey(''); setPanel(name); }
+  function openRun(row: DesignRun | undefined, name: string, origin?: Line, key = '') {
+    setProofOrigin(origin && row ? { line: origin, version: row.version } : undefined);
+    setUnavailable([]); setChosen(row?.id); setProofKey(key); setPanel(name);
+  }
+  function showProof(row: DesignRun, key?: string) {
+    // 从验收项查看旧版时也保留所选画面和返回原话的入口。
+    if (msg?.traces || row.version === version.version) openRun(row, '同轮图证', msg, key);
+    else onProofVersion?.(row);
+  }
   // 回复会改变列表顺序，但不会改变原计划被修订的时间。
   const revisions = new Map<string, Group>();
   for (const row of rows) {
@@ -182,8 +230,11 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     const words = Array.from(text || line.action);
     return versionTag + ' · ' + words.slice(0, 52).join('') + (words.length > 52 ? '…' : '');
   };
+  const traceButton = (line: Line) => line.traces && <button className="rt-trace-link" onClick={() => show(line)}>
+    <ShieldCheck /><span><TraceSummary line={line} /></span><ChevronRight />
+  </button>;
   const lineButton = (line: Line) => <button className="rt-row" key={line.id} data-row={line.at} data-index={line.index} onClick={() => show(line)}>
-    <Role who={line.who} /><span>{line.fact?.change && <b>{line.fact.change.type ?? '调整'}原计划 · </b>}{line.fact?.kind === '提议' ? heading(line.topic, brief(line.text)) : brief(line.text)}</span><small>{lateNote(line) && <>{lateNote(line)} · </>}V{line.version} · {date(line.at)}</small><ChevronRight /></button>;
+    <Role who={line.who} /><span>{line.fact?.change && <b>{line.fact.change.type ?? '调整'}原计划 · </b>}{line.fact?.kind === '提议' ? heading(line.topic, brief(line.text)) : brief(line.text)}<TraceSummary line={line} /></span><small>{lateNote(line) && <>{lateNote(line)} · </>}V{line.version} · {date(line.at)}</small><ChevronRight /></button>;
   const timeline = expanded ? all : rows.map(row =>
     !opened.includes(row.key) && !crossVersion(row.lines[0]) && row.decision ? row.decision : row.lines[0]);
   const titleFor = (line: Line) => expanded && !lateNote(line) && !crossVersion(line) && line !== source(topics.get(line.topic)!)
@@ -218,8 +269,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const showChange = (row: Group) => { setMsg(source(row)); setPanel('计划变更'); };
   const label = (key: string) => {
     const [id, slot] = key.split('/');
-    return (version.screens.find(screen => screen.id === id)?.name ?? id) + ' · ' +
-      (slot?.startsWith('phone') ? '手机' : '桌面') + (slot?.endsWith('dark') ? '深色' : '浅色');
+    return (proofVersion.screens.find(screen => screen.id === id)?.name ?? id) + ' · ' + (slotNames[slot] ?? slot);
   };
   return <div className="rt">
     <header className="rt-top"><strong>记录</strong><small>V{version.version}</small>
@@ -278,6 +328,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           <time>{date(line.at).slice(0, 5)}<br />{date(line.at).slice(-5)}</time>
           <small>V{line.version} · {line.author} · {line.action}　<span className="rt-mobile">{date(line.at)}</span></small>
           <h2><button onClick={() => show(line)}>{titleFor(line)}</button></h2>
+          {traceButton(line)}
           {line !== first && <button className="rt-report" onClick={() => locateLine(first)}>
             <span>关联 {date(first.at)} {event ? '原提议' : '原讨论'} · {row.title}</span><ChevronRight /></button>}
           {line.fact?.change && <button className="rt-diff" onClick={() => showChange(row)}>查看计划变更<ChevronRight /></button>}
@@ -291,11 +342,13 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           <time>{date(line.at).slice(0, 5)}<br />{date(line.at).slice(-5)}</time>
           <small>{cross ? '原讨论始于 V' + line.raisedIn : 'V' + line.version + ' · ' + (supplement ? line.author : event ? '提议 · ' + event.start.goal : '原始讨论')}　<span className="rt-mobile">{date(line.at)}</span></small>
           <h2><button aria-expanded={open} onClick={() => change(i)}>{progress(line)}</button></h2>
+          {(supplement || cross || line === first) && traceButton(line)}
           {supplement && <button className="rt-report" onClick={() => show(first)}>
             <span>{first.who}原提议 · {date(first.at)} · {heading(row.key, row.title)}</span><ChevronRight /></button>}
           {revision && <button className="rt-diff" onClick={() => showChange(revision)}>
             <span><b>{supplement ? date(revision.event!.start.at) + ' · ' : '后续'}{revision.event!.start.change!.type ?? '调整'}</b>　{revision.title}</span><ChevronRight /></button>}
           {!supplement && !cross && line.text !== row.title && <button className="rt-report" onClick={() => show(line)}>{brief(line.text)}<ChevronRight /></button>}
+          {!supplement && !cross && line !== first && traceButton(line)}
           {cross && <button className="rt-report" onClick={() => show(source(row))}>查看原话 · {row.title}<ChevronRight /></button>}
           {event?.start.change && <button data-diff className="rt-diff" onClick={() => showChange(row)}>
             <span>原来　{brief(event.start.change.before)}</span><ArrowRight /><b>现在　{brief(event.start.lead)}</b><ChevronRight /></button>}
@@ -323,7 +376,9 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
         {lateNote(msg) && <small>{lateNote(msg)}</small>}
         {progress(msg) === msg.text ? <h3>{msg.text}</h3> : <div className="rt-text">{msg.text}</div>}
         {msg.raisedIn && msg.raisedIn !== msg.version && <p>V{msg.raisedIn} 原讨论 · {msg.title}</p>}
-        {original(msg) && <><h3>所引原话</h3>{lineButton(original(msg)!)}</>}
+        {msg.traces?.map(link => <TraceDetail key={link.fact.id} link={link} entry={entry} open={onProofVersion && showProof} />)}
+        {!msg.traces && (msg.original || msg.action === '回复' || msg.action === '提议') && <p>这条发言尚无明确关联的验收项。</p>}
+        {msg.cited && <><h3>所引原话</h3>{lineButton(msg.cited)}</>}
         {msg.fact && <>
           {msg.fact.path && <p>查找路径　{msg.fact.path}</p>}
           {msg.fact.misses && <p>{msg.fact.misses.length ? '未说明　' + msg.fact.misses.join('、') : '五项接手要求均已核对'}</p>}
@@ -334,10 +389,9 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
         <div className="rt-links">{back && <button onClick={() => setPanel(back)}><CornerUpLeft />返回{back}</button>}
           {msg.original && onOriginal && <button onClick={() => onOriginal(msg.original!, msg.raisedIn ?? msg.version)}>打开原讨论<ChevronRight /></button>}
           {msg.fact && <button onClick={() => locateLine(msg)}>定位到该事件<ChevronRight /></button>}
-          {factRun && onProofVersion && <button onClick={() => factRun.version === version.version
-            ? openRun(factRun, '同轮图证') : onProofVersion(factRun)}>查看同轮图证</button>}</div></>}
+          {factRun && onProofVersion && <button onClick={() => showProof(factRun)}>查看同轮图证</button>}</div></>}
       {panel === 'CDS 判定依据' && <><h2>{basis.result} · {run?.signed ? '已签收' : '未签收'}</h2>
-        <p>{version.framework} {version.frameworkVersion && '第 ' + version.frameworkVersion + ' 版'}</p>
+        <p>{proofVersion.framework} {proofVersion.frameworkVersion && '第 ' + proofVersion.frameworkVersion + ' 版'}</p>
         {run && <><p>{run.id} · 构建 {run.commit}</p><h3>逐项判定与独立复验</h3>
           <p>本轮 {run.cells.length} 项中 {basis.passed} 项通过。独立复验 {basis.reviewed} 组一致，{basis.failed} 组重拍不符，{basis.missing} 组无结论。</p>
           <p>验收按检查项判定，独立复验按画面分组核对同条件的截图。图证一致不代表对应的检查项已通过。首次接手与签收分别记录。</p>
@@ -349,7 +403,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
       {panel === '验收历程' && <>{!runs.length && <p>本版还没有验收记录。</p>}{runs.map(row =>
         <button className="rt-run" key={row.id} onClick={() => openRun(row, 'CDS 判定依据')}>{date(row.createdAt)}
           <small>{row.id} · {row.commit.slice(0, 10)}</small><b>{roundFacts(version, row).result} · {row.signed ? '已签收' : '未签收'}</b></button>)}</>}
-      {panel === '同轮图证' && <><p>{run ? run.id + ' · 构建 ' + run.commit : '本版还没有验收运行。'}</p>
+      {panel === '同轮图证' && <><p>{run ? 'V' + run.version + ' · ' + run.id + ' · 构建 ' + run.commit : '本版还没有验收运行。'}</p>
         {pair ? <><select aria-label="画面和主题" value={pair[0]} onChange={e => setProofKey(e.target.value)}>
           {shots.map(([key]) => <option key={key} value={key}>{label(key)}</option>)}</select>
           <h3>{selectedReview ? selectedReview.matched ? '这组图证复验一致' : '这组图证重拍不符' : '这组图证还没有复验结论'}</h3>
@@ -361,8 +415,11 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
               <img src={src} onError={() => setUnavailable(old => [...old, src])} alt={i ? '实拍' : '设计图'} />{i ? '同轮实拍' : '同轮设计图'}</button> :
             <p key={i}>缺少{i ? '实拍' : '设计图'}</p>)}</div>
           <p>这里对照设计图与真实页面实拍。独立重拍的结果请查判定依据。</p></> : <p>本轮还没有可打开的图证。</p>}
-        <div className="rt-links"><button onClick={() => setPanel('CDS 判定依据')}>判定依据</button>
-          <button onClick={() => setPanel('验收历程')}>查看其他轮次</button></div></>}
+        <div className="rt-links">{proofOrigin && <button onClick={() => { setMsg(proofOrigin.line); setPanel('记录原文'); }}><CornerUpLeft />返回原话</button>}
+          {run && run.version !== version.version
+            ? <button onClick={() => onProofVersion?.(run)}>前往 V{run.version} 查看本轮记录</button>
+            : <><button onClick={() => setPanel('CDS 判定依据')}>判定依据</button>
+              <button onClick={() => setPanel('验收历程')}>查看其他轮次</button></>}</div></>}
       {panel === '查看大图' && <><img src={sources[pic]} alt={pic ? '同轮实拍' : '同轮设计图'} />
         <div className="rt-links">{sources[1 - pic] && <button onClick={() => setPic(1 - pic)}>{pic ? '切到设计图' : '切到实拍'}</button>}
           <button onClick={() => setPanel('同轮图证')}>返回并排对照</button></div></>}

@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { readingChecks, type RecordAction, type RecordFact, type RecordTopic } from '../shared/design-record.js';
-import { currentDesignRun, type DesignAuthor, type DesignEntry, type DesignRun, type DesignVersion } from '../shared/design-workspace.js';
+import { pendingMilestone, readingChecks, type RecordAction, type RecordFact, type RecordTopic, type RecordTrace } from '../shared/design-record.js';
+import { currentDesignRun, designAcceptanceTarget, designProgramEvidenceRequired, type DesignRule, type DesignAuthor, type DesignEntry, type DesignRun, type DesignVersion } from '../shared/design-workspace.js';
 import { designProgramStatus, designVisualKey, designVisualSlots } from '../shared/design-visual.js';
+import { designRuleApplicable } from '../shared/design-methods.js';
+import { verifiedDesignProgramRow } from './design-question-evidence.js';
 import { designDigest, designId, designRecord, invalidDesign } from './design-package.js';
 import { planningText, rejectPlanning } from './engineering-planning-input.js';
 import type { DesignActor } from './design-workspace.js';
@@ -43,6 +45,125 @@ export function readTopics(index?: RecordIndex, topic?: string, summary = false)
     const facts: RecordFact[] = [];
     for (let link: Link | undefined = tail; link; link = link.previous) facts.push(link.fact);
     return { ...row, facts: facts.reverse() };
+  });
+}
+
+type TraceItem = RecordTrace['items'][number];
+
+// Index a run once, even if many replies refer to the same rule.
+function runEvidence(entry: DesignEntry, version: DesignVersion, run?: DesignRun) {
+  const cells = new Map(run?.cells.map(cell => [cell.itemId + '/' + cell.slot, cell]));
+  const program = designProgramEvidenceRequired(version) || !!run?.programEvidence;
+  const proof = run && program ? designProgramStatus(version, run) : undefined;
+  const items = new Map<string, TraceItem>();
+  function item(rule: DesignRule): TraceItem {
+    const prior = items.get(rule.id);
+    if (prior) return prior;
+    const applicable = designRuleApplicable(version, rule, entry, run);
+    const slots = rule.slots.map(slot => {
+      if (!applicable) return { slot, status: '本轮不适用' };
+      if (!run) return { slot, status: '待验收' };
+      const cell = cells.get(rule.id + '/' + slot);
+      const row = { slot, ...(cell?.actual && { actual: cell.actual }) };
+      if (!cell || cell.status === 'missing') return { ...row, status: '缺证' };
+      const screenId = rule.screenId ?? designAcceptanceTarget(version, rule, slot)?.id;
+      const image = program && screenId ? verifiedDesignProgramRow(version, run, screenId, slot) : undefined;
+      if (proof?.invalid) return { ...row, status: '图证无效' };
+      if (program && (!image || image.source.dataset !== (version.demoData?.sha256 ?? image.source.fixtureDigest)
+        || cell.imageId && cell.imageId !== image.image)) return { ...row, status: '缺证' };
+      const imageId = image?.image ?? cell.imageId;
+      const evidence = { ...row, ...(imageId && { imageId }) };
+      if (cell.status === 'failed') return { ...evidence, status: '未通过' };
+      if (!imageId) return { ...row, status: '缺证' };
+      if (cell.status !== 'passed') return { ...evidence, status: '待判定' };
+      if (image) {
+        const { review, by, digest, fixtureDigest } = image.source;
+        if (!review?.matched || by === review.by || review.by === run.openedBy ||
+          review.digest !== digest || review.fixtureDigest !== fixtureDigest) return { ...evidence, status: '待复验' };
+      }
+      return { ...evidence, status: '通过' };
+    });
+    const result = ['图证无效', '未通过', '缺证', '待验收', '待判定', '待复验', '本轮不适用']
+      .find(status => slots.some(row => row.status === status)) ?? (slots.length ? '通过' : '缺证');
+    const value = { id: rule.id, rule: rule.rule, slots, result };
+    items.set(rule.id, value);
+    return value;
+  }
+  return { item, proof };
+}
+
+function traceProgress(items: TraceItem[], topic: RecordTopic, run: DesignRun | undefined,
+  proof: ReturnType<typeof runEvidence>['proof'], historical: boolean, pending?: RecordTopic): Pick<RecordTrace, 'result' | 'owner' | 'next'> {
+  const step = (result: string, owner: string, next: string) => ({ result, owner, next });
+  if (historical) return step(run?.signed ? '原轮已签收' : '历史轮次', '无', '查看原轮记录，当前进度以新一轮为准');
+  if (!run) return step('待验收', '实现', '核对部署并开始验收');
+  const has = (result: string) => items.some(item => item.result === result);
+  if (proof?.invalid || topic.review?.round === run.id && !topic.review.matched) {
+    return step('图证无效', '实现', '核对提交、演示数据和复验差异，重新开轮取证');
+  }
+  if (run.signed) return step(run.signed.verdict === 'conditional' ? '有条件签收' : '已签收', '无', '查看本轮签收记录');
+  const conditional = run.verdict === 'conditional';
+  if (run.verdict === 'failed' || !conditional && has('未通过')) return step('本轮未通过', '实现', '修复未通过的验收项后重新验收');
+  if ((!conditional && has('缺证')) || (proof && proof.captured < proof.total)) return step('待补证', '实现', '补齐本轮所缺画面和主题的截图');
+  if (topic.proof?.round !== run.id) return step('待交图', '实现', '提交本轮全部程序截图编号');
+  if (has('待复验') || proof && proof.reviewed < proof.captured || topic.review?.round !== run.id) {
+    return step('待独立复验', '设计', '逐画面独立复验并记录结论');
+  }
+  if (topic.assessment?.misses?.length) return step('接手未达标', '设计', '修订后另开一轮验证接手情况');
+  if (!topic.reading) return step('待初读', '首次读者', '独立复述进度并找回原证据');
+  if (!topic.assessment) return step('待盲读审查', '审查', '核对初读原话和实际查找路径');
+  if (pending && pending.start.milestone !== topic.start.milestone) {
+    const action = traceProgress([], pending, run, proof, false);
+    return { ...action, next: '请先为其他里程碑完成这一步，' + action.next };
+  }
+  if ((!conditional && has('待判定')) || run.verdict === 'needs_evidence') return step('待判定', '设计', '核对其余验收项与本轮证据');
+  return step(conditional ? '有条件通过，未签收' : '待签收', '负责人', '核对本轮结论并确认签收');
+}
+
+/** Project explicit rule references only. Never write derived state back to the immutable fact index. */
+export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], context: Iterable<RecordTopic> = topics): RecordTopic[] {
+  const current = currentDesignRun(entry);
+  const versions = new Map(entry.versions.map(version => [version.version, {
+    version, rules: new Map(version.acceptance.map(rule => [rule.id, rule])),
+  }]));
+  const runs = new Map(entry.runs.map(run => [run.id, run]));
+  const upgrades = new Map(entry.runs.filter(run => run.upgradeId).map(run => [run.version + '/' + run.upgradeId, run]));
+  const handoffs = new Map<string, RecordTopic>();
+  const milestones = Array.from(context);
+  const pending = current && pendingMilestone(milestones, current);
+  for (const row of milestones) {
+    if (row.proof) handoffs.set(row.start.milestone + '/' + row.proof.round, row);
+  }
+  const cache = new Map<DesignRun | DesignVersion, ReturnType<typeof runEvidence>>();
+  function project(fact: RecordFact, topic: RecordTopic): RecordFact {
+    const source = versions.get(fact.version);
+    if (!fact.itemIds?.length || !source) return fact;
+    const direct = runs.get(fact.round);
+    const run = direct ?? upgrades.get(fact.version + '/' + fact.round);
+    if (run && (run.version !== fact.version || fact.commit && fact.commit !== run.commit)) return fact;
+    const key = run ?? source.version;
+    let evidence = cache.get(key);
+    if (!evidence) {
+      evidence = runEvidence(entry, source.version, run);
+      cache.set(key, evidence);
+    }
+    const items: TraceItem[] = [];
+    for (const id of fact.itemIds) {
+      const rule = source.rules.get(id);
+      if (!rule) return fact;
+      items.push(evidence.item(rule));
+    }
+    const historical = run ? run.id !== current?.id || !!run.signed && entry.currentSignoffRunId !== undefined && entry.currentSignoffRunId !== run.id
+      : entry.upgrade?.id !== fact.round || entry.upgrade.targetVersion !== fact.version || entry.upgrade.status !== 'active';
+    const handoff = run && handoffs.get(fact.milestone + '/' + run.id);
+    return { ...fact, trace: { items, ...traceProgress(items, handoff ?? topic, run, evidence.proof, historical, pending),
+      ...(run && { runId: run.id, commit: run.commit }), ...(historical && { historical }) } };
+  }
+  return topics.map(topic => {
+    const start = project(topic.start, topic);
+    const latest = topic.start === topic.latest ? start : project(topic.latest, topic);
+    const facts = topic.facts?.map(fact => fact === topic.start ? start : fact === topic.latest ? latest : project(fact, topic));
+    return { ...topic, start, latest, ...(facts && { facts }) };
   });
 }
 
@@ -91,7 +212,7 @@ export function prepareRecord(entry: DesignEntry, version: DesignVersion, index:
   const body = designRecord(raw, '记录');
   const kind = body.kind as RecordAction;
   if (!['提议', '回复', '举证', '复验', '初读', '盲读'].includes(kind)) return invalidDesign('请选择有效的记录动作');
-  const extra = kind === '提议' ? ['change', 'source'] : kind === '初读' ? ['path'] : kind === '盲读' ? ['checks'] : [];
+  const extra = kind === '提议' ? ['change', 'source', 'itemIds'] : kind === '回复' ? ['itemIds'] : kind === '初读' ? ['path'] : kind === '盲读' ? ['checks'] : [];
   designRecord(body, '记录', ['goal', 'milestone', 'version', 'round', 'topic', 'parents', 'kind', 'lead', 'refs', 'request', ...extra]);
   designId(body.request, '请求编号');
   const topic = designId(body.topic, '事件'), goal = designId(body.goal, '目标'), milestone = designId(body.milestone, '里程碑');
@@ -106,6 +227,11 @@ export function prepareRecord(entry: DesignEntry, version: DesignVersion, index:
   const active = upgrade?.status === 'active' && upgrade.targetVersion === version.version;
   const fact: RecordFact = { id: 'REC-' + randomUUID(), topic, parents, goal, milestone, round, version: version.version, kind, lead, refs,
     author, at: now, ...(run && { commit: run.commit, dataset: version.demoData?.sha256 }) };
+  if (body.itemIds !== undefined) {
+    const ids = identifiers(body.itemIds, '验收项编号', target.items.length);
+    if (!ids.length || ids.some(id => !target.items.includes(id))) invalidDesign('请至少选择一条属于本版目标的验收项');
+    fact.itemIds = ids;
+  }
   if (kind === '提议') {
     if (actor.designRole === 'impl-agent' || !actor.permissions.includes('write') || (actor.id !== version.publisher.id && actor.designRole !== 'design-agent')) deny('请由设计方提交提议');
     if (!active || (round !== upgrade.id && (!run || run.signed || currentDesignRun(entry)?.id !== round))) conflict('请使用当前实施或验收轮次提出计划');

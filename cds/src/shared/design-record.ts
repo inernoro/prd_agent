@@ -2,10 +2,19 @@ import type { DesignAuthor, DesignRun } from './design-workspace.js';
 
 export const readingChecks = ['进度', '原因', '责任角色', '下一步', '找回原证据'] as const;
 export type RecordAction = '提议' | '回复' | '举证' | '复验' | '初读' | '盲读';
+export type RecordTrace = {
+  items: Array<{ id: string; rule: string; result: string;
+    slots: Array<{ slot: string; status: string; actual?: string; imageId?: string }> }>;
+  owner: string; next: string; result: string;
+  runId?: string; commit?: string; historical?: boolean;
+};
 export type RecordFact = {
   id: string; topic: string; parents: string[]; version: number; goal: string; milestone: string;
   round: string; commit?: string; dataset?: string; kind: RecordAction; at: string;
   author: DesignAuthor; lead: string; refs: string[];
+  itemIds?: string[];
+  /** CDS 在读取时根据验收运行派生，不写入记录。 */
+  trace?: RecordTrace;
   change?: { type?: '调整' | '作废' | '删除' | '替换'; from: string; before: string; reason: string };
   source?: { thread: string; at: string };
   path?: string; misses?: string[]; matched?: boolean;

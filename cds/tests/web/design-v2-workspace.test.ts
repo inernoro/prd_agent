@@ -1447,6 +1447,7 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await rows.first().locator('[data-fork]').innerText()).toContain('2 条后续事件');
       expect(await page.locator('[data-future]').innerText()).toContain(width === 375 ? '下拉看计划' : '向上看计划');
       expect(await rows.first().locator('h2').innerText()).toContain('实现补充 · 回复已替换的提议 · ' + root.latest.lead);
+      expect(await rows.first().locator('.rt-trace-link').innerText()).toContain('已纳入 A-02 · 实现跟进 · 待验收');
       await now.locator('.rt-diff').click();
       const comparison = page.getByRole('dialog', { name: '计划变更' });
       const originals = comparison.locator('.rt-row');
@@ -1464,6 +1465,18 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await children.first().innerText()).toContain('09:00');
       expect(await children.last().innerText()).toContain('10:00');
       expect(await graph.locator('section').first().innerText()).toContain(root.latest.lead);
+      const late = graph.locator('.rt-row').filter({ hasText: root.latest.lead });
+      expect(await late.innerText()).toContain('已纳入 A-02 · 实现跟进 · 待验收');
+      await late.click();
+      const detail = page.locator('dialog .rt-trace-detail');
+      await detail.waitFor();
+      const trace = await detail.innerText();
+      for (const text of ['实现跟进', '核对部署并开始验收', 'A-02', '返回时仍选中原项目', '桌面浅色 · 待验收', '手机浅色 · 待验收']) {
+        expect(trace).toContain(text);
+      }
+      expect(trace).not.toContain('A-01');
+      expect(await page.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.getByText('返回事件关系').click();
       await graph.getByRole('button', { name: '关闭' }).click();
       const nav = page.locator('.rt aside');
       if (width === 375) await page.getByRole('button', { name: '时间导航' }).click();
@@ -1478,6 +1491,8 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await rows.last().locator('h2').innerText()).toContain(root.start.lead);
       expect(await rows.first().locator('h2').innerText()).toContain(root.latest.lead);
       expect(await rows.first().locator('[data-fork]').count()).toBe(0);
+      expect(await rows.first().locator('.rt-trace-link').innerText()).toContain('已纳入 A-02');
+      expect(await rows.last().locator('.rt-trace-link').innerText()).toContain('已纳入 A-01');
       if (width === 375) await page.getByRole('button', { name: '时间导航' }).click();
       await page.getByRole('button', { name: /实现补充.*12\/04 11:00/ }).click();
       await expect.poll(() => scroll.evaluate(el => el.querySelector('[data-node="0"]')!.getBoundingClientRect().top - el.getBoundingClientRect().top),
@@ -1513,6 +1528,45 @@ describe('已发布的演示、评论和交付布局', () => {
       await scroll.evaluate(el => { el.scrollTop = 0; });
       await expect.poll(() => page.locator('.rt aside [aria-current=true]').getAttribute('data-jump')).toBe('-2');
     }, { viewport: { width: 1280, height: 800 }, reducedMotion });
+  }, 20_000);
+
+  it('只有被引用的反馈或评论能追溯验收项，区分单项和签收并回到原轮图证', async () => {
+    const run: DesignRun = { id: 'RUN-cited', version: 1, createdAt: at, commit: first.sourceCommit,
+      previewUrl: 'https://example.invalid', cells: [], verdict: 'passed', issues: {},
+      visual: { 'page/desktop-light': { imageId: 'desktop', checks: {}, by: author.id, at },
+        'page/phone-light': { imageId: 'phone', checks: {}, by: author.id, at } } };
+    const trace = { owner: '负责人', result: '待签收', next: '核对本轮结论', runId: run.id, commit: run.commit,
+      items: [{ id: 'A-03', rule: '保留选中项', result: '通过', slots: [
+        { slot: 'phone-light', status: '通过', actual: '仍选中原项目', imageId: 'phone' },
+      ] }] };
+    const recordTopics = [currentFeedback.id, currentComment.id].map((thread, i) => {
+      const start = { id: 'proposal-' + i, topic: 'topic-' + i, kind: '提议' as const, version: 1, round: 'upgrade',
+        author, goal: 'g', milestone: 'm', parents: [], refs: [], lead: '补充验收条件', at, source: { thread, at }, trace };
+      return { start, latest: start, facts: [start], count: 1, next: [] };
+    });
+    const reply = { author, at: '2026-11-21T00:00:00.000Z', body: '未单独关联的回复' };
+    const draft = { ...historyDraft, recordTopics, comments: [{ ...currentComment, version: 1 }],
+      feedback: [{ ...currentFeedback, version: 1, replies: [reply] }],
+      runs: [run, { ...run, id: 'RUN-newer', visual: undefined }] };
+    await withDesignBrowser(() => ({ ...historyWorkspace, designs: [draft] }), async page => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
+      await page.locator('[data-search]').click();
+      const rows = page.locator('dialog .rt-row');
+      expect(await rows.filter({ hasText: reply.body }).locator('.rt-trace').count()).toBe(0);
+      for (const body of [currentComment.body, currentFeedback.body]) {
+        expect(await rows.filter({ hasText: body }).innerText()).toContain('已纳入 A-03 · 负责人跟进 · 待签收');
+      }
+      await rows.filter({ hasText: currentFeedback.body }).click();
+      const detail = page.locator('dialog .rt-trace-detail');
+      expect(await detail.innerText()).toContain('A-03 · 通过');
+      expect(await detail.innerText()).toContain('整轮未签收');
+      await detail.getByText('查看图证', { exact: true }).click();
+      const proof = page.getByRole('dialog', { name: '同轮图证' });
+      expect(await proof.innerText()).toContain(run.id);
+      expect(await proof.locator('select').inputValue()).toBe('page/phone-light');
+      await proof.getByText('返回原话').click();
+      expect(await page.locator('dialog').innerText()).toContain(currentFeedback.body);
+    });
   }, 20_000);
 
   it('从新版记录查旧版的举证时，加载原版并按原运行打开图证', async () => {

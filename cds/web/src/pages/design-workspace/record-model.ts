@@ -1,9 +1,11 @@
 import { currentDesignRun, designImplementationTargetVersion, type DesignEntry, type DesignRun, type DesignVersion } from '../../../../src/shared/design-workspace';
 import { designProgramStatus } from '../../../../src/shared/design-visual';
-import { pendingMilestone, recordStage, type RecordFact, type RecordTopic } from '../../../../src/shared/design-record';
+import { pendingMilestone, recordStage, type RecordFact, type RecordTopic, type RecordTrace } from '../../../../src/shared/design-record';
 import { collect } from './DesignRecord';
 
+export type TraceLink = { fact: RecordFact; trace: RecordTrace };
 export type Line = {
+  traces?: TraceLink[]; cited?: Line;
   id: string; topic: string; title: string; who: string; author: string; version: number; at: string;
   action: string; text: string; fact?: RecordFact; original?: string; raisedIn?: number; index?: number;
 };
@@ -23,6 +25,12 @@ export function recordGroups(entry: DesignEntry) {
     if (row.extra || ['完结', '重开', '声明处理', '退回'].includes(row.act)) group.decision = group.lines.at(-1);
     groups.set(key, group);
   }
+  // 引用只属于被点名的那次发言。同一条原话可能分别进入多份提议。
+  const originals = new Map<string, Line | null>();
+  for (const group of groups.values()) for (const line of group.lines) {
+    const key = line.topic.slice(2) + '/' + line.at;
+    originals.set(key, originals.has(key) ? null : line);
+  }
   for (const event of entry.recordTopics ?? []) {
     const key = event.start.topic;
     const lines = (event.facts ?? [event.start]).map((fact): Line => ({
@@ -31,6 +39,15 @@ export function recordGroups(entry: DesignEntry) {
       who: fact.kind === '提议' ? '设计' : fact.kind === '举证' ? '实现' : fact.kind === '初读' ? '读者'
         : fact.kind === '复验' || fact.kind === '盲读' ? '审查' : actorRole(fact.author.kind),
     }));
+    for (const line of lines) {
+      const fact = line.fact!;
+      const source = fact.source;
+      if (source) line.cited = originals.get(source.thread + '/' + source.at) ?? undefined;
+      if (!fact.trace?.items.length) continue;
+      const link = { fact, trace: fact.trace };
+      line.traces = [link];
+      if (line.cited) (line.cited.traces ??= []).push(link);
+    }
     groups.set(key, { key, title: title(event.start.lead), lines, event });
   }
   const rows = [...groups.values()].filter(group => group.lines.length);

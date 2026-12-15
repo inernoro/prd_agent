@@ -171,3 +171,20 @@
 .dw-workspace--log .rt .rt-role[data-role="实现"] { color: color-mix(in srgb,hsl(var(--info)) 46%,var(--ink)); }
 .rt article[data-current] > i { border-color: var(--accent); color: var(--accent); background: var(--tint); }
 .rt :is(aside, nav) button[data-jump] small { font-variant-numeric: tabular-nums; }
+
+.rt .rt-trace { display: block; color: var(--accent); font-size: 12.5px; font-weight: 560; overflow-wrap: anywhere; }
+.rt .rt-row .rt-trace { margin-top: 4px; }
+.rt .rt-trace-link { color: var(--accent); padding-block: 5px; max-width: 100%; }
+.rt .rt-trace-link:hover .rt-trace { text-decoration: underline; text-underline-offset: 3px; }
+.rt .rt-trace-detail { margin: 12px 0; padding: 14px 16px; border-radius: 9px; background: var(--tint); font-size: 13px; }
+.rt .rt-trace-detail > div:first-child, .rt .rt-cell { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; }
+.rt .rt-trace-detail > div:first-child, .rt .rt-cell button { color: var(--accent); }
+.rt .rt-trace-detail p { font-size: inherit; }
+.rt .rt-item { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.rt .rt-cell { margin-top: 6px; font-size: 12.5px; color: var(--soft); }
+.rt .rt-cell span:first-child { color: var(--ink); }
+.rt .rt-cell button { align-self: center; }
+@media (max-width: 735px) {
+  .rt .rt-trace-detail { padding: 12px; }
+  .rt .rt-cell { gap: 2px 10px; }
+}

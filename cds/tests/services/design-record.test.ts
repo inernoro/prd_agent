@@ -64,7 +64,68 @@ function setup(initial = version, acceptanceTasks?: AcceptanceTaskService, prior
 }
 
 describe('设计记录的身份、因果与验收', () => {
-  it.each([{ role: '设计' }, { status: '通过' }, { signed: true }, { kind: '签收' }, { version: 2 }, { goal: 'X' },
+  it('只接受属于本版目标的验收项，旧记录不推断，派生结果不落库', async () => {
+    const { post, read, store } = setup({ ...version, acceptance: [...version.acceptance, { ...version.acceptance[0], id: 'X' }] });
+    await post(design, '提议', 'plan');
+    await expect(post(impl, '回复', 'bad', { itemIds: ['X'] })).rejects.toThrow();
+    await expect(post(impl, '举证', 'proof', { itemIds: ['A'] })).rejects.toThrow();
+    await post(impl, '回复', 'reply', { itemIds: ['B'] });
+    const [topic] = await read('first');
+    expect(topic.start.trace).toBeUndefined();
+    expect(topic.latest.trace?.items.map(row => row.id)).toEqual(['B']);
+    expect(topic.facts![1]).toEqual(topic.latest);
+    expect((await store.read(project, 0)).at(-1)!.design!.record).not.toHaveProperty('trace');
+  });
+  it('复验通过只证明对应验收项，整轮结果另算，详情与记录摘要一致', async () => {
+    const { post, run, review, read, service, save, changeDeployment } = setup();
+    await post(design, '提议', 'one', { itemIds: ['A', 'B'] });
+    await post(impl, '回复', 'talk', { itemIds: ['A'] });
+    await post(impl, '举证', 'proof');
+    run.cells = version.acceptance.flatMap(rule => rule.slots.map(slot => ({
+      itemId: rule.id, slot, imageId: slot.split('-')[0], commit: run.commit, capturedBy: 'cds' as const,
+      dataset: version.demoData!.sha256, actual: '实测结果', status: rule.id === 'A' ? 'passed' as const : 'failed' as const,
+    })));
+    run.verdict = 'failed';
+    review(true, 1);
+    expect((await read())[0].start.trace?.items[0].result).toBe('待复验');
+    review();
+    const [summary] = await read();
+    expect(summary.start.trace).toMatchObject({ owner: '实现', result: '本轮未通过', runId: 'run', commit: run.commit,
+      items: [{ id: 'A', result: '通过' }, { id: 'B', result: '未通过' }] });
+    expect(summary.start.trace?.items[0].slots[1]).toMatchObject({ status: '通过', actual: '实测结果', imageId: 'phone' });
+    const [topic] = await read('first');
+    expect(topic.facts![0]).toEqual(summary.start);
+    expect(topic.facts![1].trace?.result).toBe('本轮未通过');
+    save({ version: { ...version, version: 2 } });
+    const detail = await service.workspace(project, reader, { designId: id, version: 2, contentOnly: true });
+    expect(detail.designs[0].recordTopics![0].start).toEqual(summary.start);
+    run.cells.forEach(cell => { cell.status = 'passed'; });
+    run.verdict = 'passed';
+    save({ run });
+    expect((await read())[0].start.trace).toMatchObject({ owner: '设计', result: '待独立复验' });
+    save({ run: { ...run, signed: { by: reader.id, at, verdict: 'passed' } } });
+    expect((await read())[0].start.trace).toMatchObject({ owner: '无', result: '已签收' });
+    changeDeployment();
+    expect((await read())[0].start.trace).toMatchObject({ historical: true, result: '原轮已签收' });
+  });
+  it('缺格、错图、复验不一致不能通过，回复锁定原轮，实施计划跟随同版实施的最新运行', async () => {
+    const { post, run, review, read, save } = setup();
+    await post(design, '提议', 'one', { itemIds: ['A'] });
+    await post(impl, '回复', 'talk', { itemIds: ['A'] });
+    run.cells = [{ itemId: 'A', slot: 'desktop-light', status: 'passed', actual: '桌面', imageId: 'phone',
+      dataset: version.demoData!.sha256, commit: run.commit, capturedBy: 'cds' }];
+    review();
+    expect((await read())[0].latest.trace?.items[0].slots.map(cell => cell.status)).toEqual(['缺证', '缺证']);
+    review(false);
+    expect((await read())[0].latest.trace).toMatchObject({ result: '图证无效', items: [{ result: '图证无效' }] });
+    save({ run: { ...run, id: 'new', cells: [], programEvidence: {} } });
+    save({ run: { ...run, id: 'other', upgradeId: 'old' } });
+    const [row] = await read();
+    expect(row.start.trace).toMatchObject({ runId: 'new', result: '待补证' });
+    expect(row.latest.trace).toMatchObject({ runId: 'run', historical: true, owner: '无' });
+  });
+  it.each([{ trace: {} }, { itemIds: [] }, { itemIds: ['A', 'A'] }, { itemIds: ['X'] }, { itemIds: 'A' },
+    { owner: '设计' }, { result: '通过' }, { role: '设计' }, { status: '通过' }, { signed: true }, { kind: '签收' }, { version: 2 }, { goal: 'X' },
     { milestone: 'A' }, { round: 'old' }, { parents: ['missing'] }, { parents: ['first'] }, { lead: '' },
     { source: { thread: 'missing', at } }, { change: { from: 'missing', reason: '改动' } }])('拒绝无效提议 %j', async patch => {
     const { post, read } = setup();
@@ -260,6 +321,26 @@ describe('设计记录的身份、因果与验收', () => {
       checks: Object.fromEntries(readingChecks.map(k => [k, true])) });
     await expect(post(reader, '初读', 'again', fields[2])).rejects.toThrow(/换一位/);
   });
+  it('关联项保留实际失败，有条件通过仍需等其他里程碑完成再签收', async () => {
+    const initial: DesignVersion = { ...version, goals: ['G', 'G2'].map(id => ({ ...version.goals![0], id })),
+      acceptance: version.acceptance.map(rule => ({ ...rule, priority: 'normal' })) };
+    const { post, review, run, read } = setup(initial);
+    await post(design, '提议', 'plan', { itemIds: ['A'] });
+    await post(impl, '举证', 'proof');
+    run.cells = initial.acceptance.flatMap(rule => rule.slots.map(slot => ({
+      itemId: rule.id, slot, status: 'failed' as const, actual: '已登记', debtId: 'debt',
+      imageId: slot.split('-')[0], capturedBy: 'cds' as const, commit: run.commit, dataset: version.demoData!.sha256,
+    })));
+    run.verdict = 'conditional';
+    review();
+    await post(design, '复验', 'review');
+    const visit = await post(reader, '初读', 'visit', { path: '原话' });
+    expect((await read())[0].start.trace?.owner).toBe('审查');
+    await post(design, '盲读', 'judge', { refs: [visit.result.id], checks: Object.fromEntries(readingChecks.map(k => [k, true])) });
+    expect((await read())[0].start.trace).toMatchObject({ result: '有条件通过，未签收', owner: '负责人', items: [{ result: '未通过' }] });
+    await post(design, '提议', 'other', { topic: 'other', goal: 'G2', milestone: milestones(initial)[1].milestone });
+    expect((await read('first'))[0].start.trace).toMatchObject({ result: '待交图', owner: '实现' });
+  });
   it('换轮后保留原话题的签收结论，新轮仍须独立举证', async () => {
     const { post, review, save, run, read, service } = setup();
     await post(design, '提议', 'plan');
@@ -324,6 +405,9 @@ it('公开预览仅演示导航决策，保留迟到原话和整组判据，不�
     expect(root.latest.at > change.start.at).toBe(true);
     expect(root.start.milestone).toBe(milestones(draft.versions[0])[0].milestone);
     expect(draft.runs).toEqual([]);
+    expect(root.latest.trace).toMatchObject({ owner: '实现', result: '待验收', items: [{ id: 'A-02', result: '待验收',
+      slots: [{ slot: 'desktop-light', status: '待验收' }, { slot: 'phone-light', status: '待验收' }] }] });
+    expect(root.latest.trace).not.toHaveProperty('runId');
   } finally {
     server.closeAllConnections();
     server.close();

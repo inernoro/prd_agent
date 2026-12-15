@@ -1,4 +1,4 @@
-import { appendRecord, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
+import { appendRecord, attachRecordTraces, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
@@ -407,6 +407,11 @@ function implementationVersion(entry: DesignEntry, version: DesignVersion): Desi
     const binding = bindings.get(screen.id);
     return binding ? { ...screen, impl: binding.path, readySelector: binding.readySelector } : screen;
   }) };
+}
+
+function recordSource(entry: DesignEntry, signoff: DesignRun | null | undefined): DesignEntry {
+  return { ...entry, versions: entry.versions.map(version => implementationVersion(entry, version)),
+    currentSignoffRunId: signoff === undefined ? undefined : signoff?.id ?? null };
 }
 
 function designVersionSummary(version: DesignVersion, cover: boolean): DesignVersion {
@@ -989,7 +994,8 @@ export class DesignWorkspaceService {
     const designs: DesignEntry[] = structuredClone(visible.map(entry => {
       const run = signoffs.get(entry.id);
       return { ...entry, ...extras,
-        ...(detail && state.records.has(entry.id) ? { recordTopics: readTopics(state.records.get(entry.id)) } : {}),
+        ...(detail && state.records.has(entry.id) ? { recordTopics:
+          attachRecordTraces(recordSource(entries[0], run), readTopics(state.records.get(entry.id))) } : {}),
         control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
         ...(run === undefined ? {} : { currentSignoffRunId: run?.id ?? null }) };
     }));
@@ -1831,7 +1837,8 @@ export class DesignWorkspaceService {
     const target = designImplementationTargetVersion(entry);
     const version = target && versionOf(entry, target);
     const index = state.records.get(id);
-    const rows = readTopics(index, topic, !topic);
+    const signoff = (await this.currentSignoffs(projectId, [entry])).get(id);
+    const rows = attachRecordTraces(recordSource(entry, signoff), readTopics(index, topic, !topic), index?.values());
     const runsById = new Map(entry.runs.map(item => [item.id, item]));
     return structuredClone({ projectId, designId: id, target, upgrade: entry.upgrade,
       goals: version ? milestones(version) : [], run: run && version ? { id: run.id, commit: run.commit, dataset: version.demoData?.sha256,
