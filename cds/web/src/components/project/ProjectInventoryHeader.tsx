@@ -96,6 +96,7 @@ interface ProjectInventoryHeaderProps {
   onChange: (selection: ProjectInventorySelection) => void;
   targets: readonly ProjectEnvironmentTarget[];
   environmentStatus: ProjectEnvironmentStatus;
+  globalSearch?: ReactNode;
   canManageProjects: boolean;
   importOpen: boolean;
   onImport: () => void;
@@ -103,7 +104,7 @@ interface ProjectInventoryHeaderProps {
   onManageAgentKeys: () => void;
 }
 
-export function ProjectInventoryHeader({ projects, selection, onChange, targets, environmentStatus,
+export function ProjectInventoryHeader({ projects, selection, onChange, targets, environmentStatus, globalSearch,
   canManageProjects, importOpen, onImport, onCreate, onManageAgentKeys }: ProjectInventoryHeaderProps): JSX.Element {
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -132,8 +133,13 @@ export function ProjectInventoryHeader({ projects, selection, onChange, targets,
         {filter.label}<span>{filter.value === 'all' ? projects.length : projects.filter(project => projectInventoryStatus(project) === filter.value).length}</span>
       </button>)}
       tools={<>
-        <label className="cds-project-inventory-search"><Search aria-hidden /><input ref={searchRef} type="search" aria-label="搜索项目或服务"
-          placeholder="搜索项目、服务…" value={selection.query} onChange={event => onChange({ ...selection, query: event.target.value })} /><kbd aria-hidden>/</kbd></label>
+        <div className="cds-project-inventory-search">
+          <Search aria-hidden />
+          <input ref={searchRef} type="search" aria-label="搜索项目或服务" aria-keyshortcuts="/" data-palette-source=""
+            placeholder="搜索项目、服务…" value={selection.query} onChange={event => onChange({ ...selection, query: event.target.value })} />
+          <kbd aria-hidden>/</kbd>
+          {globalSearch}
+        </div>
         <select aria-label="环境筛选" value={selection.environment} disabled={environmentStatus !== 'ready'}
           title="按项目已配置的发布目标环境筛选" onChange={event => onChange({ ...selection, environment: event.target.value })}>
           <option value="all">{environmentStatus === 'loading' ? '读取环境中…' : environmentStatus === 'error' ? '环境读取失败，请刷新' : environmentStatus === 'unavailable' ? '环境筛选不可用' : '全部环境'}</option>

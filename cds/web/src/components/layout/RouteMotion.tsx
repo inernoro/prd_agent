@@ -1,9 +1,12 @@
 import { loadingSceneForPath } from '@/components/skeletons/loadingScenes';
-import { createContext, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
-import { Link as RouterLink, useLocation, useNavigate, useNavigationType, useResolvedPath, type LinkProps, type NavigateFunction, type NavigateOptions, type To } from 'react-router-dom';
+import { createContext, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useRef, startTransition, useState, type ReactNode } from 'react';
+import { createBrowserHistory, createPath } from '@remix-run/router';
+import { cardFocus, findSurfaceCard } from './SurfaceCard';
+import { Router, Link as RouterLink, useLocation, useNavigate, useNavigationType, useResolvedPath, type LinkProps, type NavigateFunction, type NavigateOptions, type To } from 'react-router-dom';
 import { runSurfaceMotion, skipSurfaceMotion, reducedSurfaceMotion } from '@/lib/surfaceMotion';
 
 export const SurfaceOriginContext = createContext<Element | null>(null);
+const HistoryEntryContext = createContext<{ readonly current: { key: string } } | null>(null);
 export function isSameDocumentFragment(href: string, currentHref: string): boolean {
   const current = new URL(currentHref), target = new URL(href, current);
   return (target.hash !== '' || href.endsWith('#')) && target.origin === current.origin
@@ -15,13 +18,19 @@ export function isConsoleHref(href: string): boolean {
   return !!scene && scene.scope !== 'standalone';
 }
 interface ViewPosition { scroll: Array<{ selector: string; top: number; left: number }>; focus?: string; revealFocus?: boolean }
-interface Origin { url: string; key: string; anchor?: string }
-interface Waiter { destination: string; origin?: Origin; finish(): void }
+interface Waiter { key: string; mounted(): void; finish(): void }
 const positions = new Map<string, ViewPosition>();
-const origins = new Map<string, Origin>();
+const origins = new Map<string, CardOrigin>();
 const restoring = new Set<string>();
 let waiter: Waiter | undefined;
 let lastSource: Element | null = null;
+// Only detail cards own a transition. A rail icon or a previously focused
+// button must never become a miniature version of the next workspace.
+export function detailCard(source: Element | null): Element | null {
+  if (!source || source.closest('.cds-rail, .cds-mobile-drawer-panel')) return null;
+  const card = source.closest('[data-surface-card]');
+  return card?.closest('.cds-main') ? card : null;
+}
 export function rememberRouteFocus(key: string, elementId: string): void {
   const saved = positions.get(key) ?? { scroll: [] };
   positions.set(key, { ...saved, focus: '#' + CSS.escape(elementId), revealFocus: true });
@@ -37,9 +46,11 @@ function selectorFor(element: HTMLElement): string {
   return node ? `.cds-main > ${parts.join(' > ')}` : '';
 }
 function anchorFor(source: Element | null): string | undefined {
-  const card = source?.closest<HTMLElement>('[data-project-id],[data-branch-card-id]');
-  if (card?.dataset.projectId) return `[data-project-id="${CSS.escape(card.dataset.projectId)}"] a[href]`;
-  if (card?.dataset.branchCardId) return `[data-branch-card-id="${CSS.escape(card.dataset.branchCardId)}"]`;
+  const card = source?.closest<HTMLElement>('[data-surface-card]');
+  if (card?.dataset.surfaceCard) {
+    const root = `.cds-main [data-surface-card="${CSS.escape(card.dataset.surfaceCard)}"]`;
+    return card.matches('a[href],button,[tabindex]') ? root : root + ' :is(a[href],button,[tabindex])';
+  }
   const link = source?.closest<HTMLAnchorElement>('a[href]');
   return link ? `a[href="${CSS.escape(link.getAttribute('href') || '')}"]` : undefined;
 }
@@ -76,8 +87,104 @@ function restoreVisit(key: string): () => void {
   observer.observe(document.body, { childList: true, subtree: true });
   const timer = window.setTimeout(stop, 15_000);
   window.addEventListener('wheel', stop, true); window.addEventListener('pointerdown', stop, true); window.addEventListener('keydown', stop, true);
-  frame = requestAnimationFrame(restore); return stop;
+  restore(); return stop;
 }
+/** A card owns an edge between two history entries. Equal URLs (different visits)
+ * must not accidentally reuse each other's card or scroll position. */
+export interface CardOrigin { key: string; url: string; cardId: string }
+export function historyMotion(entries: ReadonlyMap<string, CardOrigin>, from: string, to: string) {
+  const back = entries.get(from);
+  if (back?.key === to) return { cardId: back.cardId, reverse: true };
+  const forward = entries.get(to);
+  if (forward?.key === from) return { cardId: forward.cardId, reverse: false };
+  return null;
+}
+
+function awaitPage(key: string, returnCard: string | undefined, commit: () => void) {
+  return new Promise<void>(resolve => {
+    let observer: MutationObserver | undefined;
+    const finish = () => {
+      observer?.disconnect();
+      clearTimeout(timer);
+      if (waiter === own) waiter = undefined;
+      resolve();
+    };
+    const timeout = () => { skipSurfaceMotion(); finish(); };
+    let timer = window.setTimeout(timeout, 1500);
+    const own = { key, finish, mounted() {
+      if (!returnCard) { finish(); return; }
+      // A cold list may mount its skeleton before its cards. Don't animate to a
+      // stale square (or hold the page frozen for a slow or deleted project).
+      const locate = () => {
+        const card = findSurfaceCard(returnCard);
+        if (!card?.getClientRects().length) return;
+        card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        cardFocus(card)?.focus({ preventScroll: true });
+        finish();
+      };
+      clearTimeout(timer);
+      timer = window.setTimeout(timeout, 400);
+      observer = new MutationObserver(locate);
+      observer.observe(document.querySelector('.cds-main') ?? document.body, { childList: true, subtree: true });
+      locate();
+    } };
+    waiter = own;
+    commit();
+  });
+}
+
+/** Same browser history and React transition scheduling as BrowserRouter.
+ * Take the old snapshot BEFORE React renders, including browser Back/Forward.
+ * Never intercept popstate, replay clicks, or insert synthetic history entries. */
+export function SurfaceRouter({ children }: { children: ReactNode }) {
+  const [history] = useState(() => createBrowserHistory({ v5Compat: true }));
+  const [state, setState] = useState(() => ({ action: history.action, location: history.location }));
+  // Browser history advances synchronously, while React can still be showing
+  // the previous list during a lazy load or a pending view transition.
+  const cursor = useRef(state.location);
+  const renderedKey = useRef(state.location.key);
+  useLayoutEffect(() => {
+    renderedKey.current = state.location.key;
+  }, [state.location.key]);
+  useLayoutEffect(() => history.listen(({ action, location: next }) => {
+    const previous = cursor.current;
+    cursor.current = next;
+    const fromRendered = previous.key === renderedKey.current;
+    const source = fromRendered && lastSource?.isConnected ? lastSource : null;
+    lastSource = null;
+    waiter?.finish();
+    const commit = () => startTransition(() => setState({ action, location: next }));
+    const entering = action === 'PUSH' && isConsoleHref(next.pathname) &&
+      (previous.pathname !== next.pathname || previous.search !== next.search) ? detailCard(source) : null;
+    const id = entering?.getAttribute('data-surface-card');
+    const href = entering?.getAttribute('data-surface-href');
+    if (id && (!href || href === createPath(next))) {
+      origins.set(next.key, { key: previous.key, url: createPath(previous), cardId: id });
+      const saved = positions.get(previous.key) ?? { scroll: [] };
+      saved.focus = anchorFor(source);
+      delete saved.revealFocus;
+      positions.set(previous.key, saved);
+    } else if (action === 'REPLACE' && previous.pathname === next.pathname) {
+      // Retain the parent through in-place URL normalization / tab updates.
+      const origin = origins.get(previous.key);
+      if (origin) origins.set(next.key, origin);
+    }
+    if (origins.size > 100) origins.delete(origins.keys().next().value!);
+    const move = action === 'REPLACE' || !fromRendered ? null : historyMotion(origins, previous.key, next.key);
+    if (!move) { skipSurfaceMotion(); commit(); return; }
+    const find = () => findSurfaceCard(move.cardId);
+    runSurfaceMotion(
+      () => awaitPage(next.key, move.reverse ? move.cardId : undefined, commit),
+      move.reverse ? find : entering ?? find(), move.reverse,
+    );
+  }), [history]);
+  return (
+    <HistoryEntryContext.Provider value={cursor}>
+      <Router navigator={history} location={state.location} navigationType={state.action}>{children}</Router>
+    </HistoryEntryContext.Provider>
+  );
+}
+
 /** Mounted by the actual page shell, inside any owner/lazy Suspense boundary. */
 export function RouteMotionCommit(): null {
   const location = useLocation(), type = useNavigationType();
@@ -85,39 +192,28 @@ export function RouteMotionCommit(): null {
   useLayoutEffect(() => {
     const hashOnly = previous.current.pathname === location.pathname && previous.current.search === location.search && previous.current.hash !== location.hash;
     previous.current = location;
-    const current = waiter;
-    if (current?.destination === location.pathname + location.search + location.hash) {
-      if (current.origin) origins.set(location.key, current.origin);
-      current.finish();
-    }
-    return type === 'POP' && !hashOnly ? restoreVisit(location.key) : undefined;
+    const stop = type === 'POP' && !hashOnly ? restoreVisit(location.key) : undefined;
+    if (waiter?.key === location.key) waiter.mounted();
+    return stop;
   }, [location.key, location.pathname, location.search, location.hash, type]);
   return null;
 }
 
 export function useSurfaceNavigate(): NavigateFunction {
   const navigate = useNavigate(), location = useLocation();
+  const cursor = useContext(HistoryEntryContext);
   return useCallback(((to: To | number, options?: NavigateOptions) => {
     if (typeof to === 'number') { navigate(to); return; }
-    // Resolve object and string destinations without dropping state, relative or replace semantics.
-    const raw = typeof to === 'string' ? to : `${to.pathname ?? location.pathname}${to.search ?? ''}${to.hash ?? ''}`;
-    const destination = new URL(raw, window.location.href);
-    if (/^\.\.?($|\/)/.test(raw) || destination.origin !== window.location.origin || destination.pathname === location.pathname || !isConsoleHref(destination.pathname) || !document.querySelector('.cds-main')) { navigate(to, options); return; }
-    const url = destination.pathname + destination.search + destination.hash;
-    const origin = origins.get(location.key);
-    const returning = !options?.replace && options?.state === undefined && origin?.url === url;
-    const source = lastSource?.isConnected ? lastSource : document.activeElement;
-    const anchor = anchorFor(source);
-    const saved = positions.get(location.key) ?? { scroll: [] }; saved.focus = anchor; delete saved.revealFocus; positions.set(location.key, saved);
-    const enterSource = source?.closest('[data-project-id],[data-branch-card-id]') || source;
-    runSurfaceMotion(() => new Promise<void>(resolve => {
-      waiter?.finish();
-      const own: Waiter = { destination: url, origin: returning ? undefined : { url: location.pathname + location.search + location.hash, key: location.key, anchor }, finish: () => { clearTimeout(timer); if (waiter === own) waiter = undefined; resolve(); } };
-      const timer = window.setTimeout(() => { if (waiter === own) { skipSurfaceMotion(); own.finish(); } }, 1500);
-      waiter = own;
-      if (returning) navigate(-1); else navigate(to, options);
-    }), returning && origin?.anchor ? () => document.querySelector(origin.anchor!) : enterSource, returning);
-  }) as NavigateFunction, [navigate, location]);
+    const origin = cursor?.current.key === location.key ? origins.get(location.key) : undefined;
+    const raw = typeof to === 'string' ? to : createPath({ ...to, pathname: to.pathname ?? location.pathname });
+    // Returning via a breadcrumb should behave like Back. Rail links and
+    // explicit state/replace navigations always keep their own semantics.
+    if (origin?.url === raw && !options?.replace && options?.state === undefined &&
+        !lastSource?.closest('.cds-rail, .cds-mobile-drawer-panel')) {
+      lastSource = null;
+      navigate(-1);
+    } else navigate(to, options);
+  }) as NavigateFunction, [navigate, location, cursor]);
 }
 
 /** Preserve React Router Link's real navigation options and caller handlers. */
@@ -143,7 +239,11 @@ export function RouteMotion(): null {
   }, []);
   // 绘制前就换到新页面的监听：新内容变矮会立刻触发滚动事件，晚一帧会把它记到上一页名下。
   useLayoutEffect(() => {
-    const pointer = (event: Event) => { lastSource = event.target instanceof Element ? event.target : null; };
+    const pointer = (event: Event) => {
+      lastSource = event.target instanceof Element ? event.target : null;
+      if (detailCard(lastSource)) window.setTimeout(() => { lastSource = null; }, 0);
+      else lastSource = null;
+    };
     const save = (event: Event) => {
       if (restoring.has(location.key) || !(event.target instanceof HTMLElement)) return;
       const selector = selectorFor(event.target); if (!selector) return;
@@ -159,8 +259,8 @@ export function RouteMotion(): null {
       const url = new URL(link.href); if (url.origin !== window.location.origin || isSameDocumentFragment(link.href, window.location.href) || !isConsoleHref(url.pathname)) return;
       event.preventDefault(); lastSource = link; navigate(url.pathname + url.search + url.hash);
     };
-    document.addEventListener('pointerdown', pointer, true); document.addEventListener('scroll', save, true); document.addEventListener('click', click);
-    return () => { document.removeEventListener('pointerdown', pointer, true); document.removeEventListener('scroll', save, true); document.removeEventListener('click', click); };
+    document.addEventListener('click', pointer, true); document.addEventListener('scroll', save, true); document.addEventListener('click', click);
+    return () => { document.removeEventListener('click', pointer, true); document.removeEventListener('scroll', save, true); document.removeEventListener('click', click); };
   }, [location.key, navigate]);
   return null;
 }
