@@ -1071,56 +1071,140 @@ export function DesignBoardCanvas({
         const nextFrames = currentBoard.frames.map(f => ({ ...f }));
         const nextNotes = (currentBoard.notes ?? []).map(n => ({ ...n }));
         const nextEdges = (currentBoard.edges ?? []).map(e => ({ ...e }));
+        const matchedFrameIndices = new Set<number>();
+        const reservedFrameIndicesById = new Set<number>();
+        for (const inc of parsedBundle.frames) {
+          if (inc.id) {
+            const idxById = nextFrames.findIndex(f => f.id === inc.id);
+            if (idxById >= 0) reservedFrameIndicesById.add(idxById);
+          }
+        }
+        const touchedTargetFrameIds = new Set<string>();
         let touched = 0;
         let firstTouchedId: string | undefined;
 
         for (const frame of parsedBundle.frames) {
-          let hitIdx = frame.id ? nextFrames.findIndex(f => f.id === frame.id) : -1;
+          let hitIdx = frame.id
+            ? nextFrames.findIndex((f, idx) => !matchedFrameIndices.has(idx) && f.id === frame.id)
+            : -1;
           if (hitIdx < 0 && frame.code) {
-            hitIdx = nextFrames.findIndex(f => f.code.toLowerCase() === frame.code.toLowerCase());
+            const lower = frame.code.toLowerCase();
+            hitIdx = nextFrames.findIndex(
+              (f, idx) =>
+                !matchedFrameIndices.has(idx) &&
+                !reservedFrameIndicesById.has(idx) &&
+                f.code.toLowerCase() === lower,
+            );
           }
           if (hitIdx >= 0) {
+            matchedFrameIndices.add(hitIdx);
             const prev = nextFrames[hitIdx];
             if (frame.id) idMap.set(frame.id, prev.id);
-            nextFrames[hitIdx] = {
+            touchedTargetFrameIds.add(prev.id);
+            const activeCodePeers = new Set(
+              nextFrames
+                .filter(
+                  (_, idx) => idx !== hitIdx && (matchedFrameIndices.has(idx) || !reservedFrameIndicesById.has(idx)),
+                )
+                .map(f => f.code.toLowerCase()),
+            );
+            let nextCode = frame.code?.trim() || prev.code;
+            if (activeCodePeers.has(nextCode.toLowerCase())) {
+              let seq = 2;
+              while (activeCodePeers.has(`${nextCode}-${seq}`.toLowerCase())) seq += 1;
+              nextCode = `${nextCode}-${seq}`;
+            }
+            const prevRendered = resolveBoardFrameSrcDoc(prev).trim();
+            const projectedRendered = resolveBoardFrameSrcDoc({
               ...prev,
-              ...frame,
+              code: nextCode,
+              title: frame.title || prev.title,
+              file: frame.file || prev.file,
+            }).trim();
+            const incomingTrimmed = typeof frame.html === 'string' ? frame.html.trim() : '';
+            const htmlUnchanged =
+              Boolean(incomingTrimmed) &&
+              (frame.template ?? undefined) === (prev.template ?? undefined) &&
+              (incomingTrimmed === prevRendered || incomingTrimmed === projectedRendered);
+            const preservedHtml = htmlUnchanged ? prev.html : frame.html;
+            nextFrames[hitIdx] = {
               id: prev.id,
-              code: prev.code,
+              code: nextCode,
+              title: frame.title || prev.title,
+              file: frame.file || prev.file,
+              x: frame.x,
+              y: frame.y,
+              width: frame.width,
+              height: frame.height,
+              ...(frame.template ? { template: frame.template } : {}),
+              ...(preservedHtml !== undefined ? { html: preservedHtml } : {}),
+              ...(prev.votes ? { votes: prev.votes } : {}),
+              ...(prev.comments ? { comments: prev.comments } : {}),
             };
             if (!firstTouchedId) firstTouchedId = prev.id;
             touched += 1;
           } else {
             const nextId = allocId(frame.id, 'frame');
+            touchedTargetFrameIds.add(nextId);
+            const activeCodePeers = new Set(
+              nextFrames
+                .filter((_, idx) => matchedFrameIndices.has(idx) || !reservedFrameIndicesById.has(idx))
+                .map(f => f.code.toLowerCase()),
+            );
             let nextCode = frame.code;
-            if (usedCodes.has(nextCode.toLowerCase())) {
+            if (activeCodePeers.has(nextCode.toLowerCase())) {
               let seq = 2;
-              while (usedCodes.has(`${frame.code}-${seq}`.toLowerCase())) seq += 1;
+              while (activeCodePeers.has(`${frame.code}-${seq}`.toLowerCase())) seq += 1;
               nextCode = `${frame.code}-${seq}`;
             }
-            usedCodes.add(nextCode.toLowerCase());
+            matchedFrameIndices.add(nextFrames.length);
             nextFrames.push({ ...frame, id: nextId, code: nextCode });
             if (!firstTouchedId) firstTouchedId = nextId;
             touched += 1;
           }
         }
+        const matchedNoteIndices = new Set<number>();
+        const reservedNoteIndicesById = new Set<number>();
+        for (const incNote of parsedBundle.notes ?? []) {
+          if (incNote.id) {
+            const idxById = nextNotes.findIndex(n => n.id === incNote.id);
+            if (idxById >= 0) reservedNoteIndicesById.add(idxById);
+          }
+        }
         for (const note of parsedBundle.notes ?? []) {
           const mappedFrameId = note.linkedFrameId ? idMap.get(note.linkedFrameId) ?? note.linkedFrameId : undefined;
-          let noteIdx = note.id ? nextNotes.findIndex(n => n.id === note.id) : -1;
+          let noteIdx = note.id
+            ? nextNotes.findIndex((n, idx) => !matchedNoteIndices.has(idx) && n.id === note.id)
+            : -1;
           if (noteIdx < 0 && mappedFrameId && (!note.id || note.id === `note-${note.linkedFrameId}`)) {
-            noteIdx = nextNotes.findIndex(n => n.linkedFrameId === mappedFrameId);
+            noteIdx = nextNotes.findIndex(
+              (n, idx) =>
+                !matchedNoteIndices.has(idx) &&
+                !reservedNoteIndicesById.has(idx) &&
+                n.linkedFrameId === mappedFrameId,
+            );
           }
           if (noteIdx >= 0) {
+            matchedNoteIndices.add(noteIdx);
             const prevNote = nextNotes[noteIdx];
             if (note.id) idMap.set(note.id, prevNote.id);
             nextNotes[noteIdx] = {
-              ...prevNote,
-              ...note,
               id: prevNote.id,
+              title: note.title,
+              ...(note.definition ? { definition: note.definition } : {}),
+              ...(note.approach ? { approach: note.approach } : {}),
+              ...(note.tradeoff ? { tradeoff: note.tradeoff } : {}),
+              ...(note.text ? { text: note.text } : {}),
+              x: note.x,
+              y: note.y,
+              width: note.width,
+              height: note.height,
+              color: note.color ?? prevNote.color,
               ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
             };
           } else {
             const nextNoteId = allocId(note.id, 'note');
+            matchedNoteIndices.add(nextNotes.length);
             nextNotes.push({
               ...note,
               id: nextNoteId,
@@ -1128,14 +1212,26 @@ export function DesignBoardCanvas({
             });
           }
         }
+        const matchedEdgeIndices = new Set<number>();
         for (const [idx, edge] of (parsedBundle.edges ?? []).entries()) {
           const fromNode = idMap.get(edge.fromNode) ?? edge.fromNode;
           const toNode = idMap.get(edge.toNode) ?? edge.toNode;
-          const edgeIdx = nextEdges.findIndex(
-            e => (edge.id && e.id === edge.id) || (e.fromNode === fromNode && e.toNode === toNode),
-          );
+          let edgeIdx = edge.id
+            ? nextEdges.findIndex((e, eIdx) => !matchedEdgeIndices.has(eIdx) && e.id === edge.id)
+            : -1;
+          if (edgeIdx < 0) {
+            edgeIdx = nextEdges.findIndex(
+              (e, eIdx) => !matchedEdgeIndices.has(eIdx) && e.fromNode === fromNode && e.toNode === toNode,
+            );
+          }
           if (edgeIdx >= 0) {
-            nextEdges[edgeIdx] = { ...nextEdges[edgeIdx], ...edge, id: nextEdges[edgeIdx].id, fromNode, toNode };
+            matchedEdgeIndices.add(edgeIdx);
+            nextEdges[edgeIdx] = {
+              id: nextEdges[edgeIdx].id,
+              fromNode,
+              toNode,
+              ...(edge.label ? { label: edge.label } : {}),
+            };
           } else {
             let nextEdgeId = edge.id || `edge-${stamp}-${idx + 1}`;
             let seq = 2;
@@ -1144,19 +1240,29 @@ export function DesignBoardCanvas({
               seq += 1;
             }
             usedEdgeIds.add(nextEdgeId);
-            nextEdges.push({ ...edge, id: nextEdgeId, fromNode, toNode });
+            matchedEdgeIndices.add(nextEdges.length);
+            nextEdges.push({
+              id: nextEdgeId,
+              fromNode,
+              toNode,
+              ...(edge.label ? { label: edge.label } : {}),
+            });
           }
+        }
+        let nextWinnerFrameId = currentBoard.winnerFrameId;
+        if (parsedBundle.winnerFrameId) {
+          const mappedWinner = idMap.get(parsedBundle.winnerFrameId) ?? parsedBundle.winnerFrameId;
+          if (nextFrames.some(f => f.id === mappedWinner)) nextWinnerFrameId = mappedWinner;
+        } else if (nextWinnerFrameId && touchedTargetFrameIds.has(nextWinnerFrameId)) {
+          nextWinnerFrameId = undefined;
         }
         return {
           nextBoard: {
             ...currentBoard,
-            ...(parsedBundle.winnerFrameId &&
-            nextFrames.some(f => f.id === (idMap.get(parsedBundle.winnerFrameId!) ?? parsedBundle.winnerFrameId))
-              ? { winnerFrameId: idMap.get(parsedBundle.winnerFrameId) ?? parsedBundle.winnerFrameId }
-              : {}),
+            ...(nextWinnerFrameId ? { winnerFrameId: nextWinnerFrameId } : { winnerFrameId: undefined }),
             frames: nextFrames,
-            ...(nextNotes.length ? { notes: nextNotes } : {}),
-            ...(nextEdges.length ? { edges: nextEdges } : {}),
+            ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
+            ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
           },
           added: touched,
           firstFrameId: firstTouchedId,

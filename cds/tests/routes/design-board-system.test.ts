@@ -1494,6 +1494,155 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(reimportedZip.board.frames).toHaveLength(40);
     expect(reimportedZip.board.frames[39].title).toBe('画面 40 ZIP 同步');
     expect(reimportedZip.board.frames[39].html).toContain('UPDATED_VIA_ZIP_40');
+    // Unedited fragment frames (e.g. frame 2) preserve their original fragment HTML source instead of wrapped srcDoc
+    expect(reimportedZip.board.frames[1].html).toBe('<main>ORIG_RT_2</main>');
     expect(reimportedZip.board.notes).toHaveLength(1);
+
+    // 11. Round-7 regressions: >12MiB aggregate board snapshot rejected with 413 before 16MiB BSON cap, canvas-less mixed ZIP not misidentified as same board, code rename + reuse does not overwrite renamed frame, clearing optional fields/template/winner survives round-trip, and unedited template-only frames keep html undefined
+    const round7Board = await expiryService.create(projectId, writerActor, {
+      title: '同源重导入可选字段清空与改名复用校验',
+      frames: [
+        { id: 'r7-tpl', code: '1a', title: '模板画面', template: 'cds-tree' },
+        { id: 'r7-frag', code: '1b', title: '片段画面', html: '<main>R7_FRAGMENT</main>', template: 'cds-lanes' },
+      ],
+      notes: [
+        {
+          id: 'r7-note',
+          title: '待清空可选字段便签',
+          definition: '保留定义',
+          tradeoff: '即将清空的代价',
+          linkedFrameId: 'r7-tpl',
+          x: 32,
+          y: 20,
+          width: 360,
+          height: 140,
+        },
+      ],
+      edges: [{ id: 'r7-edge', fromNode: 'r7-tpl', toNode: 'r7-frag', label: '即将清空的连线标签' }],
+    });
+    await expiryService.decideFrame(projectId, writerActor, round7Board.board.id, '1a', {
+      action: 'select-winner',
+      winner: true,
+    });
+    const beforeClear = await expiryService.get(projectId, writerActor, round7Board.board.id);
+    expect(beforeClear.winnerFrameId).toBe('r7-tpl');
+    expect(beforeClear.frames[0].html).toBeUndefined();
+
+    // Offline edit: rename r7-tpl code 1a -> 1x, add brand-new frame reusing freed code 1a, clear template on r7-frag, clear note.tradeoff & unlink note, clear edge.label, and unset winnerFrameId
+    const offlineEdited: DesignBoardEntry = {
+      ...beforeClear,
+      winnerFrameId: undefined,
+      frames: [
+        { ...beforeClear.frames[0], code: '1x', title: '模板画面已改代号' },
+        { ...beforeClear.frames[1], template: undefined },
+        {
+          id: 'r7-brand-new',
+          code: '1a',
+          title: '复用原 1a 代号的新画面',
+          file: 'new-1a.html',
+          x: 1120,
+          y: 204,
+          width: 480,
+          height: 400,
+          html: '<main>BRAND_NEW_REUSING_1A</main>',
+        },
+      ],
+      notes: [
+        {
+          ...beforeClear.notes![0],
+          tradeoff: undefined,
+          linkedFrameId: undefined,
+        },
+      ],
+      edges: [{ id: 'r7-edge', fromNode: 'r7-tpl', toNode: 'r7-frag' }],
+    };
+    const r7Zip = buildBoardZipBytes(offlineEdited);
+    const afterR7Zip = await expiryService.upsertFrame(projectId, writerActor, round7Board.board.id, {
+      zipBase64: Buffer.from(r7Zip).toString('base64'),
+    });
+    expect(afterR7Zip.board.frames).toHaveLength(3);
+    expect(afterR7Zip.board.frames[0].id).toBe('r7-tpl');
+    expect(afterR7Zip.board.frames[0].code).toBe('1x');
+    expect(afterR7Zip.board.frames[0].title).toBe('模板画面已改代号');
+    // Unedited template-only frame keeps html undefined and template cds-tree
+    expect(afterR7Zip.board.frames[0].html).toBeUndefined();
+    expect(afterR7Zip.board.frames[0].template).toBe('cds-tree');
+    // Cleared template on r7-frag stays cleared
+    expect(afterR7Zip.board.frames[1].template).toBeUndefined();
+    // Newly added frame reusing freed code 1a is appended without overwriting r7-tpl
+    expect(afterR7Zip.board.frames[2].code).toBe('1a');
+    expect(afterR7Zip.board.frames[2].html).toContain('BRAND_NEW_REUSING_1A');
+    // Cleared note.tradeoff, unlinked linkedFrameId, cleared edge.label, and unset winnerFrameId all persist
+    expect(afterR7Zip.board.winnerFrameId).toBeUndefined();
+    expect(afterR7Zip.board.notes?.[0].tradeoff).toBeUndefined();
+    expect(afterR7Zip.board.notes?.[0].linkedFrameId).toBeUndefined();
+    expect(afterR7Zip.board.edges?.[0].label).toBeUndefined();
+
+    // Canvas-less ZIP containing README/dc.html from round7Board plus an unrelated plain HTML file is NOT treated as same-board reimport
+    const mixedFiles: Array<[string, Buffer]> = [
+      ['README.md', Buffer.from(`# ${round7Board.board.id} · 混合无清单包\n`, 'utf8')],
+      ['exported.dc.html', Buffer.from(toPortableDcHtml(afterR7Zip.board), 'utf8')],
+      ['extra.html', Buffer.from('<!doctype html><html><title>独立页面</title><body>EXTRA_PLAIN</body></html>', 'utf8')],
+    ];
+    const mixedLocal: Buffer[] = [];
+    const mixedCentral: Buffer[] = [];
+    let mixedOffset = 0;
+    for (const [name, data] of mixedFiles) {
+      const nb = Buffer.from(name, 'utf8');
+      const c = crc32(data);
+      const loc = Buffer.alloc(30 + nb.length);
+      loc.writeUInt32LE(0x04034b50, 0);
+      loc.writeUInt16LE(20, 4);
+      loc.writeUInt16LE(0x0800, 6);
+      loc.writeUInt16LE(0, 8);
+      loc.writeUInt32LE(c, 14);
+      loc.writeUInt32LE(data.length, 18);
+      loc.writeUInt32LE(data.length, 22);
+      loc.writeUInt16LE(nb.length, 26);
+      nb.copy(loc, 30);
+      const cen = Buffer.alloc(46 + nb.length);
+      cen.writeUInt32LE(0x02014b50, 0);
+      cen.writeUInt16LE(20, 4);
+      cen.writeUInt16LE(20, 6);
+      cen.writeUInt16LE(0x0800, 8);
+      cen.writeUInt16LE(0, 10);
+      cen.writeUInt32LE(c, 16);
+      cen.writeUInt32LE(data.length, 20);
+      cen.writeUInt32LE(data.length, 24);
+      cen.writeUInt16LE(nb.length, 28);
+      cen.writeUInt32LE(mixedOffset, 42);
+      nb.copy(cen, 46);
+      mixedLocal.push(loc, data);
+      mixedCentral.push(cen);
+      mixedOffset += loc.length + data.length;
+    }
+    const mixedCentralSize = mixedCentral.reduce((s, b) => s + b.length, 0);
+    const mixedEocd = Buffer.alloc(22);
+    mixedEocd.writeUInt32LE(0x06054b50, 0);
+    mixedEocd.writeUInt16LE(mixedFiles.length, 8);
+    mixedEocd.writeUInt16LE(mixedFiles.length, 10);
+    mixedEocd.writeUInt32LE(mixedCentralSize, 12);
+    mixedEocd.writeUInt32LE(mixedOffset, 16);
+    const mixedZipBytes = new Uint8Array(Buffer.concat([...mixedLocal, ...mixedCentral, mixedEocd]));
+    const parsedMixedZip = await parseBoardZipBytes(mixedZipBytes);
+    expect(parsedMixedZip.sourceBoardId).toBeUndefined();
+
+    // Aggregate board snapshot exceeding 12 MiB cap is rejected with 413 board_total_size_exceeded before reaching 16 MiB BSON limit
+    const capBoard = await expiryService.create(projectId, writerActor, {
+      title: '单文档聚合体积上限校验',
+      frames: Array.from({ length: 25 }, (_, idx) => ({
+        id: `cap-${idx + 1}`,
+        code: `c${idx + 1}`,
+        title: `接近上限帧 ${idx + 1}`,
+        html: `<!doctype html><html><body>${'M'.repeat(490 * 1024)}</body></html>`,
+      })),
+    });
+    await expect(
+      expiryService.upsertFrame(projectId, writerActor, capBoard.board.id, {
+        code: 'c26',
+        title: '超出12MiB阈值帧',
+        html: `<!doctype html><html><body>${'M'.repeat(490 * 1024)}</body></html>`,
+      }),
+    ).rejects.toMatchObject({ status: 413, code: 'board_total_size_exceeded' });
   }, 30_000);
 });

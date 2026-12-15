@@ -11,6 +11,7 @@ import {
   parseBoardZipBytes,
   parsePortableDcHtml,
   renderBoardReviewDocumentHtml,
+  resolveBoardFrameSrcDoc,
   summarizeBoardDeviceHint,
   toJsonCanvasDocument,
   toPortableDcHtml,
@@ -33,6 +34,7 @@ import type { ProjectRevisionStore } from './project-revision-store.js';
 
 const MAX_BOARD_FRAMES = 40;
 const MAX_BOARD_NOTES = 60;
+const MAX_BOARD_TOTAL_BYTES = 12 * 1024 * 1024;
 const MAX_BOARD_EDGES = 120;
 const MAX_BOARD_SHARES = 30;
 const MAX_FRAME_HTML_BYTES = 512 * 1024;
@@ -230,9 +232,11 @@ function sanitizeFrame(
     : previous?.height ?? 520;
 
   const template =
-    typeof item.template === 'string' && VALID_TEMPLATES.has(item.template as DesignBoardTemplateKind)
-      ? (item.template as DesignBoardTemplateKind)
-      : previous?.template;
+    item.template === null || item.template === ''
+      ? undefined
+      : typeof item.template === 'string' && VALID_TEMPLATES.has(item.template as DesignBoardTemplateKind)
+        ? (item.template as DesignBoardTemplateKind)
+        : previous?.template;
 
   let html: string | undefined;
   if (typeof item.html === 'string') {
@@ -798,6 +802,16 @@ export class DesignBoardService {
 
       const now = this.nowIso();
       const next = await apply(state, now);
+      if (next.board) {
+        const boardJsonBytes = Buffer.byteLength(JSON.stringify(next.board), 'utf8');
+        if (boardJsonBytes > MAX_BOARD_TOTAL_BYTES) {
+          rejectPlanning(
+            413,
+            'board_total_size_exceeded',
+            `单张画板聚合体积超出 ${Math.round(MAX_BOARD_TOTAL_BYTES / (1024 * 1024))} MiB 单文档存储上限，请精简内联资源或拆分至新画板`,
+          );
+        }
+      }
       const commit: DesignBoardCommit = {
         projectId,
         revision: state.revision + 1,
@@ -1222,18 +1236,68 @@ export class DesignBoardService {
         };
 
         if (isSameBoardReimport) {
+          const matchedFrameIndices = new Set<number>();
+          const reservedFrameIndicesById = new Set<number>();
+          for (const inc of parsedBundle.frames) {
+            const incId = typeof inc.id === 'string' ? inc.id.trim() : '';
+            if (incId) {
+              const idxById = nextFrames.findIndex(f => f.id === incId);
+              if (idxById >= 0) reservedFrameIndicesById.add(idxById);
+            }
+          }
+          const touchedTargetFrameIds = new Set<string>();
+
           for (const incoming of parsedBundle.frames) {
             const incomingId = typeof incoming.id === 'string' ? incoming.id.trim() : '';
-            const incomingCodeLower = typeof incoming.code === 'string' ? incoming.code.trim().toLowerCase() : '';
-            let hitIndex = incomingId ? nextFrames.findIndex(f => f.id === incomingId) : -1;
+            const incomingCodeTrimmed = typeof incoming.code === 'string' ? incoming.code.trim() : '';
+            const incomingCodeLower = incomingCodeTrimmed.toLowerCase();
+            let hitIndex = incomingId
+              ? nextFrames.findIndex((f, idx) => !matchedFrameIndices.has(idx) && f.id === incomingId)
+              : -1;
             if (hitIndex < 0 && incomingCodeLower) {
-              hitIndex = nextFrames.findIndex(f => f.code.toLowerCase() === incomingCodeLower);
+              hitIndex = nextFrames.findIndex(
+                (f, idx) =>
+                  !matchedFrameIndices.has(idx) &&
+                  !reservedFrameIndicesById.has(idx) &&
+                  f.code.toLowerCase() === incomingCodeLower,
+              );
             }
             if (hitIndex >= 0) {
+              matchedFrameIndices.add(hitIndex);
               const prev = nextFrames[hitIndex];
               if (incomingId) bundleIdMap.set(incomingId, prev.id);
+              touchedTargetFrameIds.add(prev.id);
+
+              const activeCodePeers = nextFrames.filter(
+                (_, idx) => idx !== hitIndex && (matchedFrameIndices.has(idx) || !reservedFrameIndicesById.has(idx)),
+              );
+              const desiredCode = incomingCodeTrimmed || prev.code;
+              const resolvedCode = activeCodePeers.some(f => f.code.toLowerCase() === desiredCode.toLowerCase())
+                ? allocateUniqueFrameCode(desiredCode, activeCodePeers)
+                : desiredCode.slice(0, 32);
+
+              const prevRenderedSrcDoc = resolveBoardFrameSrcDoc(prev).trim();
+              const projectedRenderedSrcDoc = resolveBoardFrameSrcDoc({
+                ...prev,
+                code: resolvedCode,
+                title: incoming.title || prev.title,
+                file: incoming.file || prev.file,
+              }).trim();
+              const incomingHtmlTrimmed = typeof incoming.html === 'string' ? incoming.html.trim() : '';
+              const templateUnchanged = (incoming.template ?? undefined) === (prev.template ?? undefined);
+              const htmlUnchangedFromExport =
+                Boolean(incomingHtmlTrimmed) &&
+                templateUnchanged &&
+                (incomingHtmlTrimmed === prevRenderedSrcDoc || incomingHtmlTrimmed === projectedRenderedSrcDoc);
+
               const mergedFrame = sanitizeFrame(
-                { ...prev, ...incoming, id: prev.id, code: prev.code },
+                {
+                  ...incoming,
+                  id: prev.id,
+                  code: resolvedCode,
+                  template: incoming.template ?? null,
+                  html: htmlUnchangedFromExport ? (prev.html ?? null) : (incoming.html ?? null),
+                },
                 hitIndex,
                 prev,
               );
@@ -1248,7 +1312,11 @@ export class DesignBoardService {
                 `frame-${nextFrames.length + 1}`,
               );
               if (incomingId) bundleIdMap.set(incomingId, uniqueId);
-              const uniqueCode = allocateUniqueFrameCode(incoming.code, nextFrames);
+              touchedTargetFrameIds.add(uniqueId);
+              const activeCodePeers = nextFrames.filter(
+                (_, idx) => matchedFrameIndices.has(idx) || !reservedFrameIndicesById.has(idx),
+              );
+              const uniqueCode = allocateUniqueFrameCode(incoming.code, activeCodePeers);
               const maxX = nextFrames.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
               const hasExplicitPos = Number.isFinite(incoming.x) && Number.isFinite(incoming.y);
               const positioned = sanitizeFrame(
@@ -1261,33 +1329,55 @@ export class DesignBoardService {
                 },
                 nextFrames.length,
               );
+              matchedFrameIndices.add(nextFrames.length);
               nextFrames.push(positioned);
               lastFrameId = positioned.id;
             }
           }
           if (parsedBundle.notes?.length) {
+            const matchedNoteIndices = new Set<number>();
+            const reservedNoteIndicesById = new Set<number>();
+            for (const incNote of parsedBundle.notes) {
+              const incNoteId = typeof incNote.id === 'string' ? incNote.id.trim() : '';
+              if (incNoteId) {
+                const idxById = nextNotes.findIndex(n => n.id === incNoteId);
+                if (idxById >= 0) reservedNoteIndicesById.add(idxById);
+              }
+            }
             for (const incomingNote of parsedBundle.notes) {
               const incomingNoteId = typeof incomingNote.id === 'string' ? incomingNote.id.trim() : '';
               const mappedFrameId = incomingNote.linkedFrameId
                 ? (bundleIdMap.get(incomingNote.linkedFrameId) ?? incomingNote.linkedFrameId)
                 : undefined;
-              let noteHitIndex = incomingNoteId ? nextNotes.findIndex(n => n.id === incomingNoteId) : -1;
+              let noteHitIndex = incomingNoteId
+                ? nextNotes.findIndex((n, idx) => !matchedNoteIndices.has(idx) && n.id === incomingNoteId)
+                : -1;
               if (
                 noteHitIndex < 0 &&
                 mappedFrameId &&
                 (!incomingNoteId || incomingNoteId === `note-${incomingNote.linkedFrameId}`)
               ) {
-                noteHitIndex = nextNotes.findIndex(n => n.linkedFrameId === mappedFrameId);
+                noteHitIndex = nextNotes.findIndex(
+                  (n, idx) =>
+                    !matchedNoteIndices.has(idx) &&
+                    !reservedNoteIndicesById.has(idx) &&
+                    n.linkedFrameId === mappedFrameId,
+                );
               }
               if (noteHitIndex >= 0) {
+                matchedNoteIndices.add(noteHitIndex);
                 const prevNote = nextNotes[noteHitIndex];
                 if (incomingNoteId) bundleIdMap.set(incomingNoteId, prevNote.id);
                 nextNotes[noteHitIndex] = sanitizeNote(
                   {
-                    ...prevNote,
                     ...incomingNote,
                     id: prevNote.id,
-                    ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+                    definition: incomingNote.definition ?? null,
+                    approach: incomingNote.approach ?? null,
+                    tradeoff: incomingNote.tradeoff ?? null,
+                    text: incomingNote.text ?? null,
+                    color: incomingNote.color ?? prevNote.color,
+                    linkedFrameId: mappedFrameId ?? null,
                   },
                   noteHitIndex,
                   prevNote,
@@ -1298,6 +1388,7 @@ export class DesignBoardService {
                   `note-${nextNotes.length + 1}`,
                 );
                 if (incomingNoteId) bundleIdMap.set(incomingNoteId, uniqueNoteId);
+                matchedNoteIndices.add(nextNotes.length);
                 nextNotes.push(
                   sanitizeNote(
                     {
@@ -1312,21 +1403,28 @@ export class DesignBoardService {
             }
           }
           if (parsedBundle.edges?.length) {
+            const matchedEdgeIndices = new Set<number>();
             const usedEdgeIds = new Set<string>(nextEdges.map(e => e.id));
             for (let idx = 0; idx < parsedBundle.edges.length; idx += 1) {
               const e = parsedBundle.edges[idx];
               const fromNode = bundleIdMap.get(e.fromNode) ?? e.fromNode;
               const toNode = bundleIdMap.get(e.toNode) ?? e.toNode;
-              const edgeHitIndex = nextEdges.findIndex(
-                item => (e.id && item.id === e.id) || (item.fromNode === fromNode && item.toNode === toNode),
-              );
+              let edgeHitIndex = e.id
+                ? nextEdges.findIndex((item, eIdx) => !matchedEdgeIndices.has(eIdx) && item.id === e.id)
+                : -1;
+              if (edgeHitIndex < 0) {
+                edgeHitIndex = nextEdges.findIndex(
+                  (item, eIdx) =>
+                    !matchedEdgeIndices.has(eIdx) && item.fromNode === fromNode && item.toNode === toNode,
+                );
+              }
               if (edgeHitIndex >= 0) {
+                matchedEdgeIndices.add(edgeHitIndex);
                 nextEdges[edgeHitIndex] = {
-                  ...nextEdges[edgeHitIndex],
-                  ...e,
                   id: nextEdges[edgeHitIndex].id,
                   fromNode,
                   toNode,
+                  ...(e.label ? { label: e.label } : {}),
                 };
               } else {
                 const baseEdgeId =
@@ -1340,7 +1438,13 @@ export class DesignBoardService {
                   seq += 1;
                 }
                 usedEdgeIds.add(edgeId);
-                nextEdges.push({ ...e, id: edgeId, fromNode, toNode });
+                matchedEdgeIndices.add(nextEdges.length);
+                nextEdges.push({
+                  id: edgeId,
+                  fromNode,
+                  toNode,
+                  ...(e.label ? { label: e.label } : {}),
+                });
               }
             }
             nextEdges = sanitizeEdges(nextEdges) ?? [];
@@ -1350,6 +1454,8 @@ export class DesignBoardService {
             if (nextFrames.some(f => f.id === mappedWinner)) {
               nextWinnerFrameId = mappedWinner;
             }
+          } else if (nextWinnerFrameId && touchedTargetFrameIds.has(nextWinnerFrameId)) {
+            nextWinnerFrameId = undefined;
           }
         } else {
           for (const incoming of parsedBundle.frames) {
@@ -1414,9 +1520,9 @@ export class DesignBoardService {
           updatedAt: now,
           revision: (current.revision ?? 1) + 1,
           deviceHint: summarizeBoardDeviceHint(nextFrames),
-          ...(nextWinnerFrameId ? { winnerFrameId: nextWinnerFrameId } : {}),
-          ...(nextNotes.length ? { notes: nextNotes } : {}),
-          ...(nextEdges.length ? { edges: nextEdges } : {}),
+          ...(nextWinnerFrameId ? { winnerFrameId: nextWinnerFrameId } : { winnerFrameId: undefined }),
+          ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
+          ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
           frames: nextFrames,
         };
         return {
