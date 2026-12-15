@@ -12,7 +12,7 @@
  *   C2 被截断（省略号）的文字都带悬停提示，且至少还露出 48px
  *   C3 文字没有被挤成窄条：问题卡说明至少 200px 宽；任何 16 字以上的文字块不许被挤到 180px 以下、3 行以上
  *      （后一条不依赖任何标记，旧版组件上照样量得到——「一词一行」就是这么被抓出来的）
- *   C4 关系卡的流向条把每个服务与基础设施都列出来了（不折叠成「N 个服务」）
+ *   C4 关系卡流向条默认列全所有服务与已引用基础设施（绝不折叠服务）；未引用共享实例折叠在「+N 未引用共享实例」后，点开后同样全量可见且零溢出
  *   C5 流向条竖排时，每个共享基础设施 / 跨项目引用都带一行「被谁使用」
  *   S1 展开后的浮层整个落在视口里
  *   S2 关系图没有横向滚动条，图上的卡片互不重叠
@@ -189,11 +189,43 @@ async function runCase(browser, url, fixtureName, payload, viewport, theme) {
     });
     check(cardBox.sw <= cardBox.cw + 1 && cardBox.right <= cardBox.drawerRight + 1 && cardBox.left >= 0, where, `C1 关系卡横向溢出（内容 ${cardBox.sw} / 可见 ${cardBox.cw}）`);
     for (const lane of cardBox.lanes) check(lane.sw <= lane.cw + 1, where, `C1 ${lane.id} 有被裁掉的部分（内容 ${lane.sw} / 可见 ${lane.cw}）`);
-    // C4 流向条列全每个服务与基础设施
+    // C4 流向条默认列全每个服务与已引用基础设施；未引用共享实例可由「+N 未引用共享实例」展开且展开后不溢出
     const stripIds = await card.evaluate((el) => [...el.querySelectorAll('[data-testid="relation-strip"] [data-node]')].map((x) => x.getAttribute('data-node')));
-    const expectStrip = payload.graph.nodes.map((n) => (n.kind === 'service' ? (n.rawId ?? n.id.replace(/^service:/, '')) : n.id));
-    const missingStrip = expectStrip.filter((id) => !stripIds.includes(id));
-    if (payload.graph.nodes.some((n) => n.kind === 'service')) check(missingStrip.length === 0, where, `C4 流向条漏了：${missingStrip.join('、')}`);
+    const referencedInfra = new Set((payload.graph.edges ?? []).filter((e) => typeof e.to === 'string' && e.to.startsWith('infra:')).map((e) => e.to));
+    let unlinkedAllowance = referencedInfra.size === 0 ? 2 : 0;
+    const expectDefault = payload.graph.nodes
+      .filter((n) => {
+        if (n.kind === 'service') return true;
+        if (referencedInfra.has(n.id)) return true;
+        if (unlinkedAllowance > 0) {
+          unlinkedAllowance -= 1;
+          return true;
+        }
+        return false;
+      })
+      .map((n) => (n.kind === 'service' ? (n.rawId ?? n.id.replace(/^service:/, '')) : n.id));
+    const expectAll = payload.graph.nodes.map((n) => (n.kind === 'service' ? (n.rawId ?? n.id.replace(/^service:/, '')) : n.id));
+    const missingDefault = expectDefault.filter((id) => !stripIds.includes(id));
+    if (payload.graph.nodes.some((n) => n.kind === 'service')) {
+      check(missingDefault.length === 0, where, `C4 流向条默认态漏了服务或已引用存储：${missingDefault.join('、')}`);
+      const missingAll = expectAll.filter((id) => !stripIds.includes(id));
+      if (missingAll.length > 0) {
+        const toggleBtn = card.locator('[data-testid="relation-toggle-unlinked-infra"]').first();
+        const hasToggle = await toggleBtn.isVisible();
+        check(hasToggle, where, `C4 折叠了未引用共享实例但缺少展开按钮：${missingAll.join('、')}`);
+        if (hasToggle) {
+          await toggleBtn.click();
+          await page.waitForTimeout(150);
+          const expandedIds = await card.evaluate((el) => [...el.querySelectorAll('[data-testid="relation-strip"] [data-node]')].map((x) => x.getAttribute('data-node')));
+          const stillMissing = expectAll.filter((id) => !expandedIds.includes(id));
+          check(stillMissing.length === 0, where, `C4 展开未引用共享实例后仍漏了：${stillMissing.join('、')}`);
+          const expBox = await card.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+          check(expBox.sw <= expBox.cw + 1, where, `C1 展开未引用共享实例后关系卡横向溢出（内容 ${expBox.sw} / 可见 ${expBox.cw}）`);
+          await toggleBtn.click();
+          await page.waitForTimeout(100);
+        }
+      }
+    }
     // C5 竖排时，每个共享 / 外部 chip 都带一行「谁在用它」，而且这一行看得见（竖排没有连线可依）
     const tailInfo = await card.evaluate((el) => {
       const st = el.querySelector('[data-testid="relation-strip-stacked"]');

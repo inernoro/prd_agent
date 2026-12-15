@@ -2840,7 +2840,7 @@ export function BranchDetailDrawer({
                     onRefreshMetrics={() => void loadMetrics()}
                     onConfigureEntries={canManageConsole ? () => setWebEntryConfigOpen(true) : undefined}
                     onOpenDeployments={() => setActiveTab('deployments')}
-                    relationSlot={branchId ? <RelationCard branchId={branchId} previewUrl={primaryEntryUrl || undefined} onConfigure={canManageConsole ? () => setActiveTab('config') : undefined} variant="row" initialExpanded={initialRelationExpanded} onExpandedRestored={onRelationRestoreConsumed} onFullScreen={onOpenRelations ? expanded => onOpenRelations(branchId, expanded) : undefined} /> : null}
+                    relationSlot={branchId ? <RelationCard branchId={branchId} variant="row" previewUrl={primaryEntryUrl || undefined} onConfigure={canManageConsole ? () => setActiveTab('config') : undefined} onOpenRuntime={() => setActiveTab('run')} initialExpanded={initialRelationExpanded} onExpandedRestored={onRelationRestoreConsumed} onFullScreen={onOpenRelations ? expanded => onOpenRelations(branchId, expanded) : undefined} /> : null}
                   />
                 ) : null}
 

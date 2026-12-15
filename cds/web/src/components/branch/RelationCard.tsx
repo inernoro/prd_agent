@@ -11,7 +11,7 @@ import { useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMoti
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 
-import { Expand, Maximize2, Wrench } from 'lucide-react';
+import { Expand, Layers, Maximize2, Wrench } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { apiRequest, ApiError } from '@/lib/api';
@@ -182,9 +182,10 @@ export function RelationCardSkeleton({ badge = '正在体检', note, variant = '
   );
 }
 
-export function RelationCard({ branchId, previewUrl, onConfigure, variant = 'card', initialExpanded = false, onExpandedRestored, onFullScreen }: { branchId: string; /** 主入口地址：入口 chip 上写域名；没有就写分支名 */ previewUrl?: string; /** 「去配置」的落点（配置页签） */ onConfigure?: () => void; /** row = 指挥台底部的一行（标题、流向条、事实、按钮排成一排）；card = 独立卡片 */ variant?: RelationCardVariant; initialExpanded?: boolean; onExpandedRestored?: () => void; onFullScreen?: (expanded: boolean) => void }): JSX.Element | null {
+export function RelationCard({ branchId, previewUrl, onConfigure, onOpenRuntime, variant = 'card', initialExpanded = false, onExpandedRestored, onFullScreen }: { branchId: string; /** 主入口地址：入口 chip 上写域名；没有就写分支名 */ previewUrl?: string; /** 「去配置」的落点（配置页签） */ onConfigure?: () => void; /** 切到「运行」四泳道容器级操作台 */ onOpenRuntime?: () => void; /** row = 指挥台底部的一行（标题、流向条、事实、按钮排成一排）；card = 独立卡片 */ variant?: RelationCardVariant; initialExpanded?: boolean; onExpandedRestored?: () => void; onFullScreen?: (expanded: boolean) => void }): JSX.Element | null {
   const { state, reload } = useRelationPayload(branchId);
   const [open, setOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<'flow' | 'summary'>('flow');
   const expandButton = useRef<HTMLButtonElement>(null);
   const restoreExpanded = useRef(initialExpanded);
   useEffect(() => {
@@ -246,21 +247,48 @@ export function RelationCard({ branchId, previewUrl, onConfigure, variant = 'car
     : warnings
       ? <span className="inline-flex h-[1.3rem] items-center rounded-full border border-warn/60 bg-warn-soft px-2 text-[0.75rem] font-semibold text-[hsl(var(--warn-ink))]">{warnings} 条警告</span>
       : <span className="inline-flex h-[1.3rem] items-center rounded-full border border-ok/50 bg-ok-soft px-2 text-[0.75rem] font-semibold text-[hsl(var(--ok-ink))]">无问题</span>;
+  const modeSwitch = (
+    <div className="inline-flex rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-0.5 text-[0.75rem]" data-testid="relation-view-toggle" role="group" aria-label="关系显示模式">
+      <button
+        type="button"
+        className={`inline-flex min-h-[2.75rem] items-center rounded px-2.5 py-0.5 font-medium transition-colors sm:min-h-7 ${viewMode === 'flow' ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+        onClick={() => setViewMode('flow')}
+        data-testid="relation-view-flow"
+      >
+        四泳道
+      </button>
+      <button
+        type="button"
+        className={`inline-flex min-h-[2.75rem] items-center rounded px-2.5 py-0.5 font-medium transition-colors sm:min-h-7 ${viewMode === 'summary' ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+        onClick={() => setViewMode('summary')}
+        data-testid="relation-view-summary"
+      >
+        仅体检
+      </button>
+    </div>
+  );
+  const actCls = 'min-h-[3.25rem] sm:min-h-8';
   const body = variant === 'row' ? (
-    /* 行式（分支详情总览，设计稿 01）：标题行放动作，结论句完整显示不截断，其下事实行、两条泳道、问题卡 */
-    <section className={`flex flex-col gap-4 rounded-[0.875rem] border bg-[hsl(var(--surface-raised))] px-[1.375rem] pb-[1.375rem] pt-5 transition-colors duration-150 ${tone}`} data-testid="relation-card" data-variant="row">
-      <div className="flex items-center gap-2.5">
+    /* 行式（分支详情总览，设计稿 01）：标题行放动作，结论句完整显示不截断，其下事实行、四泳道流向（可切仅体检）、问题卡 */
+    <section className={`flex flex-col gap-3 rounded-[0.875rem] border bg-[hsl(var(--surface-raised))] px-[1.375rem] pb-[1.25rem] pt-4 transition-colors duration-150 ${tone}`} data-testid="relation-card" data-variant="row" data-relation-view={viewMode}>
+      <div className="flex flex-wrap items-center gap-2">
         <h2 className="m-0 text-[1.0625rem] font-bold">关系</h2>
         {pill}
         <span className="flex-1" />
-        <Button ref={expandButton} variant="ghost" size="sm" style={{ minHeight: '3.25rem' }} onClick={showExpanded} title="展开查看关系图与需要处理的事项"><Expand />展开</Button>
-        <Button variant="ghost" size="sm" style={{ minHeight: '3.25rem' }} onClick={showFullScreen} title="在独立页面查看完整关系图，可复制链接"><Maximize2 />全屏</Button>
+        {modeSwitch}
+        {onOpenRuntime ? <Button variant="ghost" size="sm" className={actCls} onClick={onOpenRuntime} title="切换到「运行」页签操作四泳道容器架构与数据库隔离"><Layers />运行台</Button> : null}
+        <Button ref={expandButton} variant="ghost" size="sm" className={actCls} onClick={showExpanded} title="展开查看关系图与需要处理的事项"><Expand />展开</Button>
+        <Button variant="ghost" size="sm" className={actCls} onClick={showFullScreen} title="在独立页面查看完整关系图，可复制链接"><Maximize2 />全屏</Button>
       </div>
-      <p className="m-0 text-[0.875rem] leading-[1.7] text-foreground-muted [text-wrap:pretty]">{relationHeadline(data)}</p>
-      <FlowFacts facts={model.facts} />
-      <div className="cursor-pointer" onClick={showExpanded} title="点击展开查看">
-        <RelationFlowStrip model={model} />
+      <div className="flex flex-col gap-1.5">
+        <p className="m-0 text-[0.875rem] leading-[1.65] text-foreground-muted [text-wrap:pretty]">{relationHeadline(data)}</p>
+        <FlowFacts facts={model.facts} />
       </div>
+      {viewMode === 'flow' ? (
+        <div className="cursor-pointer" onClick={showExpanded} title="点击展开查看完整体检与依赖详情">
+          <RelationFlowStrip model={model} />
+        </div>
+      ) : null}
       {actionable.length > 0 ? <FindingsList findings={actionable} onConfigure={onConfigure} layout="grid" /> : null}
     </section>
   ) : shell(tone, (
@@ -268,14 +296,18 @@ export function RelationCard({ branchId, previewUrl, onConfigure, variant = 'car
       <div className="flex flex-wrap items-center gap-2 text-base font-bold">
         关系{pill}
         <span className="flex-1" />
-        <Button ref={expandButton} variant="ghost" size="sm" style={{ minHeight: '3.25rem' }} onClick={showExpanded} title="展开查看关系图与需要处理的事项"><Expand />展开</Button>
-        <Button variant="ghost" size="sm" style={{ minHeight: '3.25rem' }} onClick={showFullScreen} title="在独立页面查看完整关系图，可复制链接"><Maximize2 />全屏</Button>
+        {modeSwitch}
+        {onOpenRuntime ? <Button variant="ghost" size="sm" className={actCls} onClick={onOpenRuntime} title="切换到「运行」页签操作四泳道容器架构与数据库隔离"><Layers />运行台</Button> : null}
+        <Button ref={expandButton} variant="ghost" size="sm" className={actCls} onClick={showExpanded} title="展开查看关系图与需要处理的事项"><Expand />展开</Button>
+        <Button variant="ghost" size="sm" className={actCls} onClick={showFullScreen} title="在独立页面查看完整关系图，可复制链接"><Maximize2 />全屏</Button>
       </div>
       <div className="text-[0.92rem] leading-relaxed text-foreground-muted transition-colors duration-150">{relationHeadline(data)}</div>
       <FlowFacts facts={model.facts} />
-      <div className="cursor-pointer" onClick={showExpanded} title="点击展开查看">
-        <RelationFlowStrip model={model} />
-      </div>
+      {viewMode === 'flow' ? (
+        <div className="cursor-pointer" onClick={showExpanded} title="点击展开查看完整体检与依赖详情">
+          <RelationFlowStrip model={model} />
+        </div>
+      ) : null}
       {actionable.length > 0 ? <FindingsList findings={actionable} onConfigure={onConfigure} layout="grid" /> : null}
     </>
   ));
