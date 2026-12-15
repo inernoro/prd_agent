@@ -151,6 +151,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
   const pendingUnconfirmed = unknownResults.current.has(pending.id);
   const meta = DANGER_META[pending.opDanger] ?? DANGER_META.safe;
   const target = pending.args?.databaseTarget as { runtime?: string; database?: string; port?: number; containerId?: string } | undefined;
+  const createDatabase = pending.opId === 'database.sql' && target?.runtime === 'sqlserver';
   const visibleArgs = pending.args && Object.fromEntries(Object.entries(pending.args).filter(([key]) => key !== 'databaseTarget'));
 
   return (
@@ -200,7 +201,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
               <code className="font-mono">{pending.opId}</code>
             </div>
             {target ? <p className="mt-2 break-words text-xs" role="note">
-              审批目标：{target.runtime} · {target.database} · 端口 {target.port} · 实例 {target.containerId?.slice(0, 12)}
+              {createDatabase ? '仅创建 SQL Server 数据库' : '审批目标 · ' + target.runtime} · {target.database}{target.port ? ' · 端口 ' + target.port : ''} · 实例 {target.containerId?.slice(0, 12)}
             </p> : null}
             {visibleArgs && Object.keys(visibleArgs).length > 0 ? (
               <details className="mt-2" open={pending.opId.startsWith('database.') ? true : undefined}>
@@ -215,7 +216,8 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           <p className="text-xs leading-5 text-muted-foreground">
             关闭仅收起提醒，不会批准或拒绝。可在信息中心重新选择待批请求。<br />
             选择「<strong>允许本次</strong>」只放行这一次请求。<br />
-            选择「<strong>授权 7 天</strong>」仅放行接下来 7 天内同一发起方、同一操作且参数完全相同的请求；更换目标或 SQL 需要重新批准。
+            {createDatabase ? '建库仅限本次。建表、写入数据和开放公网访问均不在本次授权范围内。' :
+              <>选择「<strong>授权 7 天</strong>」仅放行接下来 7 天内同一发起方、同一操作且参数完全相同的请求。更换目标或 SQL 需要重新批准。</>}
           </p>
         </div>
 
@@ -230,14 +232,14 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           <Button type="button" variant="default" onClick={() => approve('once')} disabled={busy || pendingUnconfirmed}>
             允许本次
           </Button>
-          <Button
+          {!createDatabase && <Button
             type="button"
             variant={pending.opDanger === 'destructive' ? 'destructive' : 'default'}
             onClick={() => approve('session')}
             disabled={busy || pendingUnconfirmed}
           >
             授权 7 天
-          </Button>
+          </Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

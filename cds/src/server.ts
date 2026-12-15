@@ -131,6 +131,7 @@ import { isDrainBlockedPath, selfUpdateDrainBlockReason } from './services/deplo
 import { createCdsSystemConnectionsRouter } from './routes/cds-system-connections.js';
 import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } from './services/connection/pairing-service.js';
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
+import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
@@ -774,13 +775,17 @@ function requestPathForLogs(req: express.Request, res: express.Response): string
   const planning = normalizedPrivateWorkspacePath(raw);
   if (planning) return planning;
   if (/^\/api\/cluster\/identity\//i.test(raw)) return raw.split('?')[0];
-  if (isHostedIdentityTraffic(raw)) return raw.split('?')[0];
+  if (isHostedIdentityTraffic(raw) || isOperatorTraffic(raw)) return raw.split('?')[0];
   if (!(res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails) return redactHostedSitePreviewLog(raw);
   return normalizedSealedStoragePath(req.url)
     ?? normalizedSealedStoragePath(raw)
     ?? normalizedDatabasePassCredentialPath(req.url)
     ?? normalizedDatabasePassCredentialPath(raw)
     ?? '/api/cds-system/sealed-storage';
+}
+
+function isOperatorTraffic(path: string): boolean {
+  return /^\/(?:_cds\/)?api\/cds-system\/operator(?:\/|\?|$)/i.test(path);
 }
 
 function isHostedIdentityTraffic(path: string): boolean {
@@ -1273,6 +1278,8 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /self-status/stream': '订阅自更新状态',
     'GET /cds-events': '订阅 CDS 事件流',
     'POST /self-refresh': '触发自更新刷新',
+    'GET /cds-system/operator/capabilities': '查看当前凭据可申请的运维操作',
+    'GET /cds-system/operator/mine': '找回本凭据的运维执行回执',
     'GET /cds-system/operator/ops': '列出运维控制台操作',
     'POST /cds-system/operator/run': '执行运维控制台操作',
     'POST /cds-system/operator/request': '发起运维操作审批请求',
@@ -2569,7 +2576,7 @@ export function createServer(deps: ServerDeps): express.Express {
       res.locals.cdsSkipHttpLog = true;
       res.locals.cdsSuppressActivity = true;
     }
-    if (isAccountCredentialRequest(req) || isSealedStorageRequest(req) || isDatabasePassCredentialRequest(req) || normalizedPrivateWorkspacePath(req.path) || /^\/api\/cluster\/identity\//i.test(req.path)) {
+    if (isOperatorTraffic(req.path) || isAccountCredentialRequest(req) || isSealedStorageRequest(req) || isDatabasePassCredentialRequest(req) || normalizedPrivateWorkspacePath(req.path) || /^\/api\/cluster\/identity\//i.test(req.path)) {
       (res.locals as { cdsSuppressRequestBodyLog?: boolean }).cdsSuppressRequestBodyLog = true;
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails = true;
       (res.locals as { cdsSuppressActivity?: boolean }).cdsSuppressActivity = true;
@@ -2939,6 +2946,7 @@ export function createServer(deps: ServerDeps): express.Express {
 
   // Persistent HTTP log for master/dashboard requests. This intentionally
   // writes one Mongo document per request, never an array inside cds_state.
+  const controlTraffic = new ControlTraffic();
   app.use((req, res, next) => {
     // 诊断轮询不应进入它所观察的活跃请求、响应采集与落盘流程。
     if (res.locals.cdsOperationHotspots) return next();
@@ -2962,6 +2970,9 @@ export function createServer(deps: ServerDeps): express.Express {
       path: requestPathForLogs(req, res),
       headers: req.headers,
     });
+    const isStream = requestKind === 'sse';
+    controlTraffic.open(isStream);
+    let counted = false;
     const activeRequestId = deps.httpLogStore?.beginActive?.({
       layer: 'master',
       requestKind,
@@ -2989,12 +3000,13 @@ export function createServer(deps: ServerDeps): express.Express {
       deps.httpLogStore?.completeActive?.(activeRequestId);
     };
     const scheduleActiveCleanup = () => {
+      if (!counted) { counted = true; controlTraffic.close(isStream); }
       if (activeCompleted || !activeRequestId || activeCleanupTimer) return;
       activeCleanupTimer = setTimeout(completeActiveRequest, 60_000);
       activeCleanupTimer.unref?.();
     };
     const hostedIdentityTraffic = isHostedIdentityTraffic(req.originalUrl || req.url);
-    const suppressPreviewBody = hostedIdentityTraffic || isAccountCredentialRequest(req) || isDatabasePassCredentialRequest(req) || !!normalizedPrivateWorkspacePath(req.path)
+    const suppressPreviewBody = hostedIdentityTraffic || isOperatorTraffic(req.path) || isAccountCredentialRequest(req) || isDatabasePassCredentialRequest(req) || !!normalizedPrivateWorkspacePath(req.path)
       || /^\/api\/cluster\/identity\//i.test(req.path)
       || [req.originalUrl, req.url].some((value) => isHostedSitePreviewRequest(value || '/'));
     const requestCapture = createBodyCapture(suppressPreviewBody ? 0 : undefined, req.headers['content-type']);
@@ -3026,6 +3038,7 @@ export function createServer(deps: ServerDeps): express.Express {
     };
 
     res.once('finish', () => {
+      if (!counted) { counted = true; controlTraffic.close(isStream, res.statusCode); }
       completeActiveRequest();
       // 路由可声明本次请求不值得落 HTTP 日志（2026-09-08：webhook CI 噪声廉价 ack，
       // 每条都写 Mongo 是宿主过载的一部分）。active 表照常收尾。
@@ -4735,6 +4748,11 @@ export function createServer(deps: ServerDeps): express.Express {
   // disabled. Explicit keys still have to be valid on protected APIs.
   app.use((req, _res, next) => {
     const h = trustedClusterIdentity(req) ? undefined : presentedAiAccessKey(req);
+    // Even on an open controller receipts and approval grants belong to a verified caller.
+    if (authMode === 'disabled' && isOperatorTraffic(req.path) && !isAuthenticatedHuman(req) && !trustedClusterIdentity(req)) {
+      const session = resolveAiSession(req, deps.stateService);
+      if (session) Object.assign(req, { _aiSession: session });
+    }
     const rejectInvalidAgentKey = () => authMode === 'disabled' && req.path.startsWith('/api/')
       && !isPublicAccessRequestRoute(req.method, req.path) && !isAuthenticatedHuman(req)
       && resolveAiSession(req, deps.stateService)?.id !== 'static';
@@ -6012,7 +6030,7 @@ export function createServer(deps: ServerDeps): express.Express {
   if (archive) deps.registerResourceShutdown?.(() => archive.close());
   const operations = !isPreviewInstance() && deps.registerResourceShutdown
     ? new OpsHistory(() => deps.stateService.getState(), planningMongoUri,
-      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive)) : undefined;
+      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive), new SignalSampler(deps.config.repoRoot,controlTraffic)) : undefined;
   if (operations) {
     operations.start();
     deps.registerResourceShutdown?.(() => operations.close());

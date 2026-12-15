@@ -20,6 +20,10 @@ const events=['update','deploy','build','release','deploy','deploy','build'].map
 const points=Array.from({length:60},(_,i)=>({at:now-(60-i)*60000,count:2,
   load:Math.round(89+Math.sin(i*.36)*23+Math.cos(i*.7)*5-(i>42?30:0)),
   peak:Math.round(96+Math.sin(i*.36)*23+Math.cos(i*.7)*5-(i>42?30:0)),
+  ...(i>8?{cpuPressure:10+5*Math.sin(i/5),ioPressure:i%9,memoryPressure:i%7,
+    diskFree:103872-153*i,freeRam:17360+Math.cos(i/3)*2300,rxRate:55120+i%5*93200,txRate:551585+62532*Math.sin(i/4),
+    processCpu:72+Math.cos(i/3)*25,rss:420+2*i,heap:270+i%7*12,serverErrors:i%10===9?2:0,requestRate:42+i%4*5,streams:23+i%5,requests:i%7,
+    diskUsed:76+i*.05,readRate:21333+i%4*10022,writeRate:103833+i%8*10033,aborts:i%14===3?2:0}:{}),
   cpu:62,memory:70+i/10,lag:90+i,queued:i%9}));
 const data={
   'perf-health':{generatedAt:new Date(now).toISOString(),host:{loadPercent:125,loadAvg1:22.43,cores:18,memPercent:76,totalMB:96200,freeMB:22000,uptimeSeconds:1879234},
@@ -64,6 +68,23 @@ try {
     if(out)await page.screenshot({path:out+'/'+name+'.png'});
   };
   await snap('performance');
+  await click('button','系统监控');
+  const board=dialog.locator('[data-ops-signals]');
+  await board.waitFor();
+  assert.equal(await board.locator('.ops-signal').count(),12);
+  assert.match(await board.locator('[data-signal=serverErrors]').innerText(),/2 次/);
+  await snap('signals');
+  const graph=board.getByRole('button',{name:'等待 CPU时间曲线'});
+  await graph.click();
+  await graph.press('ArrowLeft');
+  assert.equal(await board.locator('.ops-trace i').count(),12);
+  await click('button','返回实时');
+  await click('button','展开全部指标');
+  assert.equal(await board.locator('.ops-signal').count(),19);
+  assert.match(await board.locator('[data-signal=swapUsed]').innerText(),/暂无样本/);
+  await snap('signals-dark','dark');
+  await click('button','收起指标');
+  await dialog.locator('[data-ops-current]').scrollIntoViewIfNeeded();
   await snap('dark','dark');
   await dialog.locator('[data-kind=update] button[aria-label]').first().click();
   await click('button','查看对比');
@@ -74,6 +95,11 @@ try {
   await click('tab','性能');
   await dialog.locator('.ops-lane button').first().waitFor();
   await snap('mobile');
+  await click('button','系统监控');
+  await snap('signals-mobile');
+  await dialog.locator('.ops-pulse button[data-attention]').last().click();
+  assert.equal(await dialog.locator('.ops-event').count(),1);
+  await click('button','清除事件选择');
   await click('tab','执行器');
   await dialog.getByText('执行器节点',{exact:true}).waitFor();
   await click('button','关闭');
