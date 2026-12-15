@@ -1,3 +1,4 @@
+import { saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
 import { describe, it, expect, vi } from 'vitest';
 import { stopServiceForCooling } from '../../src/services/scheduler-service-stop.js';
 import { ContainerService } from '../../src/services/container.js';
@@ -18,7 +19,7 @@ function actualCoolingCallback(context: Record<string, unknown>): (slug: string)
   visit(file);
   if (!callback) throw new Error('真实调度停止入口缺失');
   const code = ts.transpileModule('globalThis.cool = (' + callback.getText(file) + ');', { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
-  vm.runInNewContext(code, context);
+  vm.runInNewContext(code, Object.assign(context, { saveBranchStop }));
   return context.cool as (slug: string) => Promise<void>;
 }
 
@@ -26,9 +27,9 @@ describe('生产降温回调的真实停止结果', () => {
   function setup(stop: ReturnType<typeof vi.fn>, assertCurrent = vi.fn()) {
     const svc = service(); svc.status = 'running';
     const branch = { id: 'branch', projectId: 'project', branch: 'feature', status: 'running', services: { api: svc }, replicaSets: {} };
-    const released = vi.fn(), completed = vi.fn();
+    const released = vi.fn(), completed = vi.fn(), save = vi.fn();
     const callback = actualCoolingCallback({
-      stateService: { getBranch: () => branch, save: vi.fn(), appendActivityLog: vi.fn(), incrementBranchStat: vi.fn() },
+      stateService: { getBranch: () => branch, save, appendActivityLog: vi.fn(), incrementBranchStat: vi.fn() },
       beginBackgroundBranchOperation: () => ({ operationId: 'owned-operation', assertCurrent }),
       completeBackgroundBranchOperation: completed,
       containerService: { stopRuntimeGroup: stop },
@@ -39,7 +40,7 @@ describe('生产降温回调的真实停止结果', () => {
       config: { scheduler: { idleTTLSeconds: 900 } }, activeServerEventLogStore: undefined,
       console: { log: vi.fn(), warn: vi.fn(), error: vi.fn() }, Date, Math,
     });
-    return { callback, branch, svc, released, completed };
+    return { callback, branch, svc, released, completed, save };
   }
 
   it('生产降温停止失败保留状态和驻留，之后同组确认成功才释放', async () => {
@@ -53,6 +54,11 @@ describe('生产降温回调的真实停止结果', () => {
     await x.callback('branch');
     expect(x.svc.status).toBe('stopped'); expect(x.branch.status).toBe('idle');
     expect(x.released).toHaveBeenCalledWith(['candidate', 'serving']);
+    expect(x.save).toHaveBeenNthCalledWith(1, [{ kind: 'branches', id: 'branch' }]);
+    expect(x.save).toHaveBeenLastCalledWith([
+      { kind: 'branches', id: 'branch' }, { kind: 'projects', id: 'project' },
+      { kind: 'activityLogs' }, { kind: 'global' },
+    ]);
     expect(x.completed).toHaveBeenLastCalledWith(expect.anything(), 'completed');
   });
 

@@ -1,3 +1,4 @@
+import { applyDockerStop, saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import type { StoredAcceptanceTask } from '../../src/acceptance-types.js';
 import fs from 'node:fs';
@@ -304,6 +305,86 @@ describe('MongoSplitStateBackingStore', () => {
         for (const run of Object.values(durable.deploymentRuns ?? {})) expect(run.events[0].message).toBe('history'.repeat(1024));
       } finally { await reopened.close(); }
     } finally { saves.mockRestore(); clones.mockRestore(); scheduler.stop(); await store.close(); }
+  });
+
+  it.each([false, true])('容器停止只持久化所属分支、统计和活动，保留待写全量 pending=%s', async pending => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'main', worktreePath: '/unused',
+      status: 'running', createdAt: '2026-07-21T00:00:00.000Z', services: {
+        api: { profileId: 'api', status: 'running', hostPort: 9051, containerName: 'api-main' },
+        web: { profileId: 'web', status: 'running', hostPort: 9052, containerName: 'web-main' },
+      } };
+    seed.deploymentRuns = { prior: makeRun('prior', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (pending) {
+        state.getState().nextPortIndex = 271;
+        state.save();
+      }
+      const oom = { branchId: 'b', profileId: 'api', containerName: 'api-main', action: 'oom', oomKilled: true, attrs: {} };
+      expect(applyDockerStop(state, { ...oom, containerName: 'stale' })).toBeUndefined();
+      expect(applyDockerStop(state, oom)?.classified.unexpected).toBe(true);
+      expect(applyDockerStop(state, { ...oom, action: 'die' })).toBeUndefined();
+      await state.flush();
+      expect(handle.branches.docs.get('b')?.doc.status).toBe('running');
+      expect(handle.branches.docs.get('b')?.doc.services.web.status).toBe('running');
+      expect(handle.branches.docs.get('b')?.doc.services.api.status).toBe('error');
+      const final = applyDockerStop(state, { ...oom, profileId: 'web', containerName: 'web-main' });
+      expect(final?.branch.status).toBe('error');
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(pending ? 1 : 0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.branches.b).toMatchObject({ status: 'error', stopCount: 2, lastStopReason: final!.classified.reason });
+        expect(result.projects.find(project => project.id === 'prd-agent')?.stopCount).toBe(2);
+        expect(result.activityLogs?.['prd-agent'].filter(row => row.type === 'crash')).toHaveLength(2);
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+        if (pending) expect(result.nextPortIndex).toBe(271);
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it('调度器降温提交分支、统计、活动和容器日志归档，不复制部署历史', async () => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'main', worktreePath: '/unused',
+      status: 'running', createdAt: '2026-07-21T00:00:00.000Z', services: {} };
+    seed.deploymentRuns = { prior: makeRun('prior', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      const branch = state.getBranch('b')!;
+      branch.status = 'idle';
+      state.incrementBranchStat('b', 'stopCount');
+      state.appendActivityLog('prd-agent', { type: 'stop', actor: 'scheduler', branchId: 'b' });
+      state.appendContainerLogArchive('b', { projectId: 'prd-agent', profileId: 'web', source: 'scheduler-stop',
+        masked: true, logs: 'log from cooling' });
+      saveBranchStop(state, branch, 'scheduler');
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.branches.b).toMatchObject({ status: 'idle', stopCount: 1 });
+        expect(result.projects.find(project => project.id === 'prd-agent')?.stopCount).toBe(1);
+        expect(result.activityLogs?.['prd-agent'].at(-1)?.type).toBe('stop');
+        expect(result.containerLogArchives?.b[0].logs).toBe('log from cooling');
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
   });
 
   it.each([false, true])('执行器注册、心跳、失联和移除只保存关联实体，不吞掉待写全量变更 pending=%s', async pending => {
