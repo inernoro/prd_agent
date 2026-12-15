@@ -8,6 +8,7 @@ import os from 'node:os';
 import { DatabasePassService } from '../../src/services/database-pass.js';
 import { createBranchRouter } from '../../src/routes/branches.js';
 import { createOperatorConsoleRouter } from '../../src/routes/operator-console.js';
+import { cdsEventsBus } from '../../src/services/cds-events-bus.js';
 import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { ContainerService } from '../../src/services/container.js';
@@ -907,6 +908,49 @@ describe('resource database access', () => {
     expect(done!.body.request.status).toBe('completed');
     expect(done!.body.request.result.details.output).toContain('1 row affected');
     expect(harness.sqlExecutor).toHaveBeenCalledTimes(1);
+  });
+
+  it('SQL Server 建库未受理时，所有者可补读脱敏提示，未授权者不能触发或读取提示', async () => {
+    const h = makeHarness();
+    tmpDir = h.tmpDir;
+    h.stateService.addInfraService({
+      id: 'sales', projectId: 'prd-agent', name: 'shared', dockerImage: 'mcr.microsoft.com/mssql/server:2022-latest',
+      containerPort: 1433, hostPort: 23143, containerName: 'fixture', status: 'running',
+      env: { MSSQL_SA_PASSWORD: 'private-secret' }, volumes: [],
+    });
+    h.app.use('/api', createOperatorConsoleRouter({ stateService: h.stateService, shell: h.shell, repoRoot: h.tmpDir }));
+    await new Promise<void>(resolve => { server = h.app.listen(0, '127.0.0.1', resolve); });
+    const endpoint = '/api/cds-system/operator/request';
+    const inbox = endpoint + 's?view=inbox';
+    const body = { opId: 'database.sql', args: {
+      projectId: 'prd-agent', branchId: 'main-branch', resourceId: 'infra:sales', sql: 'CREATE DATABASE private_sql_canary',
+    } };
+    const owner = { 'x-test-cookie-auth': '1' };
+    const project = { 'x-test-project-key': '1' };
+    const events: unknown[] = [];
+    const unsubscribe = cdsEventsBus.subscribe(e => { if (e.type.startsWith('operator.')) events.push(e); });
+    try {
+      expect((await request(server!, 'POST', endpoint, body, { 'x-test-project-key': 'other' })).status).toBe(403);
+      expect(events).toEqual([]);
+      const response = await request(server!, 'POST', endpoint, body, project);
+      expect(response.body).toMatchObject({ ok: false, request: {
+        status: 'rejected', preflightReason: 'database_engine_unsupported', error: expect.stringContaining('SQL Server'),
+      } });
+      const id = response.body.request.id;
+      expect(events).toEqual([expect.objectContaining({
+        type: 'operator.request.rejected', data: { requestId: id, reason: 'database_engine_unsupported' },
+      })]);
+      expect((await request(server!, 'GET', inbox, undefined, project)).status).toBe(403);
+      const snapshot = await request(server!, 'GET', inbox, undefined, owner);
+      expect(snapshot.body).toEqual({ ok: true, pending: [], alerts: [expect.objectContaining({
+        id, projectName: 'prd_agent', reason: 'database_engine_unsupported', message: expect.stringContaining('SQL Server'),
+      })] });
+      expect(JSON.stringify([response.body, events, snapshot.body])).not.toMatch(/private-secret|private_sql_canary/);
+      expect((await request(server!, 'POST', endpoint + 's/' + id + '/approve', { scope: 'once' }, owner)).status).toBe(404);
+      expect(h.sqlExecutor).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
   });
 
   it.each(['mysql', 'mongodb'].flatMap(runtime => ['database', 'port', 'password', 'container', 'runtime', 'service'].map(change => ({ runtime, change }))))(

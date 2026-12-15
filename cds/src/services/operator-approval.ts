@@ -48,13 +48,27 @@ function argsHashFor(args: Record<string, unknown> | undefined): string {
   return createHash('sha256').update(canonical).digest('hex');
 }
 
+const alertMessages = {
+  database_engine_unsupported: 'SQL Server 暂不支持自动审批执行。请由数据库管理员通过已授权的管理通道核实并处理。',
+  preflight_failed: '提交前检查未通过。请按请求编号核对资源、连接状态和操作内容，修正后再提交。',
+  unknown_operation: '当前 CDS 不支持这项操作。请核对控制面版本和操作名称。',
+  expired: '请求在 24 小时内未获审批，已过期。仍需操作时，请重新申请。',
+  execution_failed: '已批准的操作执行失败或结果未确认。请先核实实际状态，避免重复执行。',
+} as const;
+type AlertReason = keyof typeof alertMessages;
+type PreflightReason = Exclude<AlertReason, 'expired' | 'execution_failed'>;
+export class UnsupportedDatabaseApproval extends Error {
+  constructor() { super(alertMessages.database_engine_unsupported); }
+}
+export class OperatorQueueFull extends Error {}
+
 export type RequestStatus =
   | 'pending'        // 等待审批
   | 'approved'       // 已批,在跑
   | 'completed'      // 跑完成功
   | 'failed'         // 跑完失败
-  | 'rejected'       // 用户拒绝
-  | 'expired';       // 超时未审批(默认 5min)
+  | 'rejected'       // 预检未受理或审批者拒绝
+  | 'expired';       // 24 小时未审批
 
 export interface PendingRequest {
   id: string;
@@ -71,6 +85,7 @@ export interface PendingRequest {
   approvedAt?: string;
   approvedScope?: 'once' | 'session';
   rejectedAt?: string;
+  preflightReason?: PreflightReason;
   startedAt?: string;
   finishedAt?: string;
   result?: { summary: string; details?: Record<string, unknown> };
@@ -126,10 +141,8 @@ export class OperatorApprovalService {
   }
 
   /**
-   * AI agent 调用入口。三种返回:
-   *   - { status: 'completed', requestId, result } — session 已批,直接执行完成
-   *   - { status: 'pending', requestId } — 等用户审批,bus 已通知 dashboard
-   *   - { status: 'rejected', requestId, error } — caller 已被禁用 / 校验失败
+   * pending 只证明进入待批队列。SSE 为刷新提示，无投递回执。
+   * 已有精确授权可直接进入 approved，预检未受理用 preflightReason 区分人工拒绝。
    */
   async submitRequest(opts: {
     opId: string;
@@ -143,7 +156,7 @@ export class OperatorApprovalService {
       const req: PendingRequest = {
         id: this.genId(),
         opId: opts.opId,
-        opName: opts.opId,
+        opName: '未注册的运维操作',
         opDanger: 'safe',
         args: opts.args,
         requestedBy: opts.actor,
@@ -151,11 +164,10 @@ export class OperatorApprovalService {
         requestedAt: new Date().toISOString(),
         callerKey: opts.callerKey,
         status: 'rejected',
-        error: `op '${opts.opId}' not found`,
+        error: alertMessages.unknown_operation,
         logs: [],
       };
-      this.persist(req);
-      return req;
+      return this.block(req, 'unknown_operation');
     }
 
     const req: PendingRequest = {
@@ -174,10 +186,8 @@ export class OperatorApprovalService {
     try {
       if (op.prepareArgs) req.args = await op.prepareArgs(opts.args);
     } catch (error) {
-      req.status = 'rejected';
       req.error = (error as Error).message;
-      this.persist(req);
-      return req;
+      return this.block(req, error instanceof UnsupportedDatabaseApproval ? 'database_engine_unsupported' : 'preflight_failed');
     }
     this.persist(req);
 
@@ -198,7 +208,7 @@ export class OperatorApprovalService {
       return req;
     }
 
-    publishOperatorEvent('operator.request.created', { request: req });
+    publishOperatorEvent('operator.request.created', { requestId: req.id, request: req });
     this.logEvent('operator.request.created', req, `AI 请求执行 op ${op.id}`);
     // 设 expire 计时器
     setTimeout(() => this.maybeExpire(req.id), REQUEST_TTL_MS + 500).unref?.();
@@ -258,6 +268,25 @@ export class OperatorApprovalService {
     return [...this.requests.values()]
       .filter((r) => r.status === 'pending')
       .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
+  }
+
+  // Owner-only inbox. Never copy SQL, command lines, output or driver errors into an alert.
+  listAlerts() {
+    const since = Date.now() - REQUEST_TTL_MS;
+    return [...this.requests.values()].flatMap(req => {
+      let reason: AlertReason;
+      if (req.status === 'rejected' && !req.approvedBy && (req.preflightReason || (!req.rejectedAt && req.error))) {
+        reason = req.preflightReason ?? 'preflight_failed'; // includes receipts from older controllers
+      } else if (req.status === 'expired') reason = 'expired';
+      else if (req.status === 'failed') reason = 'execution_failed';
+      else return [];
+      const eventAt = req.finishedAt || req.rejectedAt || req.requestedAt;
+      if (!(Date.parse(eventAt) >= since)) return [];
+      const projectId = (req.opId === 'database.sql' || req.opId === 'database.mongo') ? req.args?.projectId : undefined;
+      const projectName = typeof projectId === 'string' ? this.stateService?.getProject?.(projectId)?.name : undefined;
+      return [{ id: req.id, requestedAt: req.requestedAt, eventAt, projectName, reason,
+        opName: operatorOpRegistry.get(req.opId)?.name ?? '未注册的运维操作', message: alertMessages[reason] }];
+    }).sort((a, b) => b.eventAt.localeCompare(a.eventAt)).slice(0, 20);
   }
 
   listRecent(limit = 20): PendingRequest[] {
@@ -355,14 +384,30 @@ export class OperatorApprovalService {
     }
   }
 
+  private block(req: PendingRequest, reason: PreflightReason): PendingRequest {
+    req.status = 'rejected';
+    req.rejectedAt = new Date().toISOString();
+    req.preflightReason = reason;
+    req.error ||= alertMessages[reason];
+    // There is no executable request to approve. Persist only the verified project association.
+    req.args = (req.opId === 'database.sql' || req.opId === 'database.mongo') && typeof req.args?.projectId === 'string'
+      ? { projectId: req.args.projectId } : undefined;
+    this.persist(req);
+    publishOperatorEvent('operator.request.rejected', { requestId: req.id, reason });
+    this.logEvent('operator.request.rejected', req, alertMessages[reason]);
+    return req;
+  }
+
   private persist(req: PendingRequest): void {
-    this.requests.set(req.id, req);
-    // 简单 LRU 清理:超过上限就删最老
-    if (this.requests.size > REQUEST_HISTORY_MAX) {
+    // 已受理请求优先。预检拒绝和其他终态均不能挤掉正在待批或执行的记录。
+    if (!this.requests.has(req.id) && this.requests.size >= REQUEST_HISTORY_MAX) {
       const oldest = [...this.requests.values()]
+        .filter(item => item.status !== 'pending' && item.status !== 'approved')
         .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt))[0];
-      if (oldest) this.requests.delete(oldest.id);
+      if (!oldest) throw new OperatorQueueFull();
+      this.requests.delete(oldest.id);
     }
+    this.requests.set(req.id, req);
     this.persistAll();
   }
 
@@ -370,8 +415,9 @@ export class OperatorApprovalService {
     const req = this.requests.get(requestId);
     if (req && req.status === 'pending') {
       req.status = 'expired';
+      req.finishedAt = new Date().toISOString();
       this.persist(req);
-      this.logEvent('operator.request.expired', req, '5 分钟未审批,自动过期');
+      this.logEvent('operator.request.expired', req, alertMessages.expired);
       publishOperatorEvent('operator.request.rejected', { request: req });
     }
   }
@@ -391,13 +437,14 @@ export class OperatorApprovalService {
         if (!req || typeof req.id !== 'string' || typeof req.requestedAt !== 'string') continue;
         if (req.status === 'approved') {
           req.status = 'failed';
-          req.error = '服务重启后执行状态未知，请重新发起该操作';
+          req.error = '服务重启后执行状态未知，请先核实实际结果，避免重复执行。';
           req.finishedAt = new Date(now).toISOString();
         }
         if (req.status === 'pending') {
           const expiresAt = new Date(req.requestedAt).getTime() + REQUEST_TTL_MS;
           if (!Number.isFinite(expiresAt) || expiresAt <= now) {
             req.status = 'expired';
+            if (Number.isFinite(expiresAt)) req.finishedAt = new Date(expiresAt).toISOString();
           } else {
             setTimeout(() => this.maybeExpire(req.id), expiresAt - now + 500).unref?.();
           }
@@ -453,7 +500,8 @@ export class OperatorApprovalService {
       source: 'operator-approval',
       action,
       message,
-      details: { requestId: req.id, opId: req.opId, actor: req.requestedBy, status: req.status },
+      details: { requestId: req.id, opId: req.preflightReason === 'unknown_operation' ? 'unknown' : req.opId,
+        actor: req.requestedBy, status: req.status, preflightReason: req.preflightReason },
     });
   }
 }
