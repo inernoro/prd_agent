@@ -69,6 +69,10 @@ const USER_MESSAGE_ALLOWLIST = new Map<string, ReadonlySet<string>>([
 ]);
 
 const USER_FACING_CODE_MESSAGES = new Map<string, string>([
+  ['PROJECT_GITHUB_AUTH', 'GitHub 授权失效，未提交。草稿已保留，请重新连接 GitHub 后再批准。'],
+  ['PROJECT_GITHUB_ACCESS', 'GitHub 拒绝了提交，草稿已保留。请检查仓库写入权限和分支保护规则。'],
+  ['PROJECT_GITHUB_LIMIT', 'GitHub 请求过于频繁，草稿已保留。请稍后再批准。'],
+  ['PROJECT_GITHUB_UNCONFIRMED', '尚未确认 GitHub 提交结果。草稿已保留，请先核对分支记录。'],
   ['HOSTED_SITE_HISTORY_UNAVAILABLE', '版本记录暂时无法读取，请刷新重试；若仍失败，请联系管理员检查网页文件。'],
   ['NOT_FOUND', '目标内容不存在或已被删除，请返回后刷新列表。'],
   ['CONTENT_EMPTY', '提交内容为空，请输入内容后重试。'],

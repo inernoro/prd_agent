@@ -82,8 +82,10 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         HttpClient http,
         AgentRuntime.GatewayReviewRuntimeAdapter? liteReviewAdapter = null,
         PrdAgent.Core.Interfaces.ITaskExecutionCoordinator? taskExecutions = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        PrdAgent.Infrastructure.GitHub.GitHubUserConnectionService? gitHubConnections = null)
     {
+        _gitHubConnections = gitHubConnections;
         _configuration = configuration;
         _taskExecutions = taskExecutions;
         _db = db;

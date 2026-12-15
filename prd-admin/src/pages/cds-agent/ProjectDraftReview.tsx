@@ -61,7 +61,7 @@ export function ProjectDraftReview({ session }: { session: InfraAgentSessionView
     <span className="text-xs text-token-secondary">草稿已保存，审批前不会提交</span>
     <Dialog open={open} onOpenChange={value => { if (!posting) setOpen(value); }}
       title="核对本次改动"
-      description={`提交到 ${draft.branch} 后将自动触发分支预览。继续修改会保留草稿。`}
+      description={`${session.connectionId.startsWith('project-') ? '用你的 GitHub 账号' : ''}提交到 ${draft.branch} 后将自动触发分支预览。继续修改会保留草稿。`}
       content={<div className="max-h-[52dvh] space-y-3 overflow-y-auto">
         <p className="text-xs text-token-secondary">基于 {draft.base.slice(0, 8)} · {draft.files.length} 个文件</p>
         {draft.files.map(file => <section key={file.path} className="min-w-0">

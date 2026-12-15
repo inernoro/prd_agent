@@ -136,7 +136,10 @@ export function CloudProjectActions({ connections, profile: fallback, projectPro
           {selected && (repo || selected.workspaceOnly) && <div className="flex flex-wrap gap-4 text-token-primary">
             <CloudProjectLinks connections={connections} session={{ connectionId, cdsProjectId: selected.projectId, gitRef: source?.gitRef }} />
           </div>}
-          {repo && !unavailable && !error && <p className="text-xs text-token-secondary">只读权限可分析代码。续改时会检查原工作区，找不到时暂停。分支预览只显示已部署的版本。</p>}
+          {repo && !unavailable && !error && <p className="text-xs text-token-secondary">{
+            pinned ? '修改先保存为草稿。你核对后批准，系统会用你连接的 GitHub 账号提交到这个分支并生成预览。'
+              : '只读权限可分析代码。续改时会检查原工作区，找不到时暂停。分支预览只显示已部署的版本。'
+          }</p>}
           {unavailable && !error && <p role="status">{unavailable}</p>}
           {repo && branch && !source && <p role="alert">请核对分支名，不要填写访问凭据。</p>}
         </> : pending ? <div role="status"><MapSpinner size={16} />正在读取对话</div> :

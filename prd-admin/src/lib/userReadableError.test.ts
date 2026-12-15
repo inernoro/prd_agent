@@ -7,6 +7,18 @@ const options = {
 };
 
 describe('toUserReadableErrorMessage', () => {
+  it.each([
+    ['PROJECT_GITHUB_AUTH', '重新连接 GitHub'],
+    ['PROJECT_GITHUB_ACCESS', '写入权限'],
+    ['PROJECT_GITHUB_LIMIT', '稍后再批准'],
+    ['PROJECT_GITHUB_UNCONFIRMED', '先核对分支记录'],
+  ])('项目审批失败保留明确原因与恢复动作 %s', (code, recovery) => {
+    const text = toUserReadableErrorMessage({ code, message: 'upstream detail' }, options);
+    expect(text).toContain(recovery);
+    expect(text).toContain('草稿已保留');
+    expect(text).not.toContain('upstream detail');
+  });
+
   it('从标准错误响应中提取用户文案并补充恢复动作', () => {
     const message = toUserReadableErrorMessage(
       '{"success":false,"data":null,"error":{"code":"INVALID_FORMAT","message":"文件内容无法解析"},"traceId":"trace-1"}',

@@ -11,12 +11,35 @@ using ProjectScope = PrdAgent.Infrastructure.Services.InfraConnections.InfraConn
 using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.GitHub;
 using PrdAgent.Infrastructure.Services.InfraConnections;
 
 namespace PrdAgent.Infrastructure.Services.InfraAgentSessions;
 
 public partial class InfraAgentSessionService
 {
+    private readonly GitHubUserConnectionService? _gitHubConnections;
+
+    internal static InfraAgentSessionException PublishFailure(int? status) => status switch
+    {
+        401 => new("PROJECT_GITHUB_AUTH", "GitHub 授权失效，未提交。草稿已保留，请重新连接 GitHub 后再批准。", 409),
+        403 or 404 => new("PROJECT_GITHUB_ACCESS", "GitHub 拒绝了提交，草稿已保留。请检查仓库写入权限和分支保护规则。", 409),
+        429 => new("PROJECT_GITHUB_LIMIT", "GitHub 请求过于频繁，草稿已保留。请稍后再批准。", 429),
+        _ => new("PROJECT_GITHUB_UNCONFIRMED", "尚未确认 GitHub 提交结果。草稿已保留，请先核对分支记录。", 409)
+    };
+
+    private async Task<string> ProjectPublisherToken(InfraAgentSession session, CancellationToken ct)
+    {
+        // 在审批锁内按项目所有者取现有 OAuth 授权。拒绝借用系统凭据、工作容器凭据或其他用户的令牌。
+        if (!ProjectScope.IsProject(session.ConnectionId))
+            return _configuration?[ProjectScope.Legacy + "GitHubToken"]
+                ?? throw DraftConflict("尚未配置分支提交凭据，草稿已保留。");
+        if (_gitHubConnections == null || ProjectScope.Find(_configuration, session.ConnectionId, session.UserId) == null)
+            throw ProjectAccessDenied();
+        try { return await _gitHubConnections.ResolveTokenAsync(session.UserId, ct); }
+        catch (GitHubException) { throw PublishFailure(401); }
+    }
+
     private static InfraAgentSessionException ProjectAccessDenied() =>
         new("project_draft_forbidden", "项目授权或开发配置已变更。草稿已保留，请管理员核对原项目、分支和模型。", 403);
 
@@ -236,7 +259,7 @@ public partial class InfraAgentSessionService
         var outcome = "unconfirmed";
         try
         {
-            if (_configuration![ProjectConfig(session) + "UseGitHubCli"] == "true")
+            if (!ProjectScope.IsProject(session.ConnectionId) && _configuration![ProjectScope.Legacy + "UseGitHubCli"] == "true")
             {
                 var info = new ProcessStartInfo("gh") { UseShellExecute = false, RedirectStandardInput = true,
                     RedirectStandardOutput = true, RedirectStandardError = true };
@@ -253,9 +276,7 @@ public partial class InfraAgentSessionService
             }
             else
             {
-                var prefix = ProjectConfig(session);
-                var token = _configuration[prefix + "UseProjectGitHubToken"] == "true"
-                    ? _configuration["GITHUB_PAT"] : _configuration[prefix + "GitHubToken"];
+                var token = await ProjectPublisherToken(session, ct);
                 if (string.IsNullOrEmpty(token)) throw DraftConflict("尚未配置分支提交凭据，草稿已保留。");
                 using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.github.com/graphql");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -265,25 +286,30 @@ public partial class InfraAgentSessionService
                 status = (int)response.StatusCode;
                 if (response.Headers.TryGetValues("X-GitHub-Request-Id", out var ids)) upstreamId = ids.FirstOrDefault();
                 raw = await response.Content.ReadAsStringAsync(ct);
-                if (!response.IsSuccessStatusCode) throw new HttpRequestException();
+                if (!response.IsSuccessStatusCode) throw PublishFailure(status);
             }
             using var doc = JsonDocument.Parse(raw);
             if (doc.RootElement.TryGetProperty("errors", out var errors) && errors.GetArrayLength() > 0)
             {
                 var type = GetString(errors[0], "type");
-                throw DraftConflict(type == "STALE_DATA" || raw.Contains("expectedHeadOid", StringComparison.OrdinalIgnoreCase)
-                    ? "远端分支已经变化，已停止提交。请先核对最新版本。"
-                    : "GitHub 未接受这次提交，草稿已保留。请检查分支权限和保护规则。");
+                if (type == "STALE_DATA" || raw.Contains("expectedHeadOid", StringComparison.OrdinalIgnoreCase))
+                    throw DraftConflict("远端分支已经变化，已停止提交。请先核对最新版本。");
+                throw PublishFailure(type switch { "FORBIDDEN" or "NOT_FOUND" => 403, "RATE_LIMITED" => 429, _ => null });
             }
             var sha = doc.RootElement.GetProperty("data").GetProperty("createCommitOnBranch").GetProperty("commit").GetProperty("oid").GetString();
             if (sha == null || !Regex.IsMatch(sha, "^[a-f0-9]{40}$")) throw new JsonException();
             outcome = "committed";
             return sha;
         }
-        catch (Exception ex) when (ex is not InfraAgentSessionException)
+        catch (InfraAgentSessionException ex)
+        {
+            outcome = ex.ErrorCode;
+            throw;
+        }
+        catch (Exception ex)
         {
             outcome = ex.GetType().Name;
-            throw DraftConflict("还未确认 GitHub 提交结果。草稿已保留，请先检查分支记录。");
+            throw PublishFailure(null);
         }
         finally { await DocumentOperation(session, "github/createCommitOnBranch", start, status, raw, outcome, upstreamId); }
     }

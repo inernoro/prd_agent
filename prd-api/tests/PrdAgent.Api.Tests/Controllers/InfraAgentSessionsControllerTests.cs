@@ -18,6 +18,19 @@ namespace PrdAgent.Api.Tests.Controllers;
 public class InfraAgentSessionsControllerTests
 {
     [Theory]
+    [InlineData(401, "PROJECT_GITHUB_AUTH")]
+    [InlineData(403, "PROJECT_GITHUB_ACCESS")]
+    [InlineData(429, "PROJECT_GITHUB_LIMIT")]
+    [InlineData(502, "PROJECT_GITHUB_UNCONFIRMED")]
+    [InlineData(null, "PROJECT_GITHUB_UNCONFIRMED")]
+    public void ProjectApproval_SeparatesRejectedCredentialsFromUnknownResults(int? status, string code)
+    {
+        var failure = InfraAgentSessionService.PublishFailure(status);
+        failure.ErrorCode.ShouldBe(code);
+        failure.Message.ShouldContain("草稿已保留");
+    }
+
+    [Theory]
     [InlineData("GitRef", "codex/other")]
     [InlineData("GitRepository", "other/repo")]
     [InlineData("DeveloperUserId", "mallory")]
