@@ -194,7 +194,12 @@ export interface AlarmChannelView {
   missing?: string[];
 }
 
+export type ResultView = Pick<UptimeSummary, 'results' | 'resultsIssue' | 'resultIncident'> & {
+  targets: Pick<UptimeTargetSummary, 'projectId' | 'projectName'>[];
+};
+
 export interface UptimeSummary {
+  monitorReadUntil?: number;
   results?: import('../../../src/shared/monitor-result.js').ResultReading[];
   resultIncident?: import('../../../src/shared/monitor-result.js').ResultIncident;
   resultsIssue?: string;

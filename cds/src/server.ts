@@ -1,3 +1,4 @@
+import { clearReadPermits, forgetPermit, grantMonitorRead, readerSettings } from './services/monitor-read-access.js';
 import type { BranchLifecycleService } from './services/branch-lifecycle.js';
 import { createBranchLifecycleRouter } from './routes/branch-lifecycle.js';
 import { lifecycleStopGate } from './services/branch-lifecycle.js';
@@ -3139,6 +3140,11 @@ export function createServer(deps: ServerDeps): express.Express {
   const publicBaseUrl =
     configuredPublicBaseUrl || `http://localhost:${deps.config.masterPort}`;
   const cookieSecure = publicBaseUrl.startsWith('https://') || hostSessionCookies;
+  const monitorAccess = readerSettings();
+  if (monitorAccess) app.post(['/api/login', '/api/logout', '/api/auth/login', '/api/auth/logout',
+    '/api/auth/sso/logout', '/api/auth/passkeys/logout-everywhere'], (req, res, next) => {
+    void forgetPermit(req, res, monitorAccess).then(() => next(), next);
+  });
   const browserCookieOptions = { cookieSecure, hostSessionCookies };
   // 登录有效期策略（全系统 7 天，用后自动延长）——GitHub / 本地密码会话与 ticket SSO 会话
   // 必须共用同一份，否则 SSO 这条真实登录路径会悄悄短命，用户在同一个 CDS 里体验不一致。
@@ -4265,6 +4271,7 @@ export function createServer(deps: ServerDeps): express.Express {
           (req as any)._cdsCookieAuth = true;
           (req as any)._cdsBasicHumanAuth = true;
           (req as any).cdsUser = legacyAuthUser(cdsUser!, 'basic');
+          if (monitorAccess && req.path === '/api/auth/status') await grantMonitorRead(req, res, monitorAccess);
         } else {
           (req as express.Request & { cdsLegacyMachineAuth?: true }).cdsLegacyMachineAuth = true;
         }
@@ -4421,6 +4428,7 @@ export function createServer(deps: ServerDeps): express.Express {
         }
         cdsPass = newPassword;
         basicSessionGeneration = generation;
+        if (monitorAccess) void clearReadPermits(monitorAccess);
         process.env.CDS_PASSWORD = newPassword;
         process.env.CDS_BASIC_SESSION_GENERATION = generation;
         validToken = makeToken(systemUsername, newPassword);
@@ -4453,6 +4461,7 @@ export function createServer(deps: ServerDeps): express.Express {
         }
         cdsPass = next;
         basicSessionGeneration = generation;
+        if (monitorAccess) void clearReadPermits(monitorAccess);
         process.env.CDS_PASSWORD = next;
         process.env.CDS_BASIC_SESSION_GENERATION = generation;
         validToken = makeToken(cdsUser, next);

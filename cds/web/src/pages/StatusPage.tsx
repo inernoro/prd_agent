@@ -132,6 +132,7 @@ export function StatusPage(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const readGate = useRef(createLatestWinsGate());
+  const readUntil = useRef(0);
   const [now, setNow] = useState(() => Date.now());
   const [filter, setFilter] = useState<TargetFilter>({ query: '', status: 'all', source: 'all' });
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -184,6 +185,7 @@ export function StatusPage(): JSX.Element {
           : apiRequest<{ incidents: UptimeIncidentView[] }>('/api/uptime/incidents?limit=100'),
       ]);
       if (!mounted.current || !readGate.current.accept(ticket)) return;
+      readUntil.current = next.monitorReadUntil ?? 0;
       setSummary(next);
       setLoadedEvent(resultEvent);
       setIncidents(incidentPayload.incidents || []);
@@ -194,6 +196,15 @@ export function StatusPage(): JSX.Element {
       if (!mounted.current || !readGate.current.accept(ticket)) return;
       setError(userErrorMessage(err));
       setRefreshing(false);
+      // 只在原入口确认已有独立页接管时切换。普通接口波动或登录过期不会触发刷新。
+      const address = window.location.href;
+      if (readUntil.current > Date.now() && window.location.pathname === '/status' &&
+          [...new URL(address).searchParams.keys()].every(k => k === 'resultEvent')) {
+        const probe = await fetch(address, { method: 'HEAD', redirect: 'manual', cache: 'no-store',
+          signal: AbortSignal.timeout(6000) }).catch(() => undefined);
+        if (mounted.current && window.location.href === address && probe?.ok &&
+            probe.headers.get('X-CDS-Monitor-Mode') === 'read-only') window.location.reload();
+      }
     }
   }, [resultEvent, serviceNotice]);
 

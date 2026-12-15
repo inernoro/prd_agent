@@ -1,3 +1,4 @@
+import { grantMonitorRead } from '../services/monitor-read-access.js';
 import { monitorProjection } from '../services/monitor-projection.js';
 import { identityForAlarm, type AlarmIdentitySettings } from '../services/alarm-identity.js';
 /**
@@ -271,8 +272,10 @@ export function createUptimeRouter(deps: {
     const allowed = scope || (viewer.cdsAccess ? viewer.cdsAccess.access.projects === 'all' : viewer.cdsUser?.isSystemOwner);
     const event = typeof req.query.resultEvent === 'string' ? req.query.resultEvent : undefined;
     const view = allowed && req.query.subscribed !== 'true' ? monitorProjection(scope, undefined, Date.now(), event) : Promise.resolve({});
-    void view.then(projection => {
-      const summary = { ...raw, targets: selected, overall: tallyTargetSummaries(selected), ...projection };
+    const permit = allowed && !scope && req.query.subscribed !== 'true' ? grantMonitorRead(req, res) : undefined;
+    void Promise.all([view, permit]).then(([projection, readUntil]) => {
+      const summary = { ...raw, targets: selected, overall: tallyTargetSummaries(selected), ...projection,
+        ...(readUntil ? { monitorReadUntil: readUntil } : {}) };
       if (!scope) {
         res.json(withAlarm(summary));
         return;

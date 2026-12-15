@@ -1,6 +1,6 @@
 import { CheckCircle2, ChevronDown, ChevronLeft, CircleX, Clock3, GitBranch, PauseCircle } from 'lucide-react';
 import { resultAction, resultReason, resultTitle, resultEventPath, type ResultImpact, type ResultIncident, type ResultReading } from '../../../../src/shared/monitor-result';
-import type { UptimeSummary } from '@/lib/monitorCenter';
+import type { ResultView } from '@/lib/monitorCenter';
 import './result-event-detail.css';
 
 const time = (at: number, now: number) => {
@@ -54,7 +54,7 @@ function current(incident: ResultIncident, row: ResultReading, gap: string | und
 }
 
 export function ResultEventDetail({ summary, eventId, now, readFailed, onBack, onOpen }: {
-  summary: UptimeSummary; eventId: string; now: number; readFailed?: boolean;
+  summary: ResultView; eventId: string; now: number; readFailed?: boolean;
   onBack: () => void; onOpen?: (id: string) => void;
 }) {
   const incident = summary.resultIncident;
@@ -90,7 +90,7 @@ export function ResultEventDetail({ summary, eventId, now, readFailed, onBack, o
             {impact.users > 0 && impact.anonymous > 0 && <small>另有 {impact.anonymous} 笔未提供用户标识</small>}
             {impact.limited && <small>仅统计有去重记录的请求</small>}
           </dd>
-          <dt>失败原因</dt><dd>{resultReason(lastFailure)}
+          <dt>{gap ? '上次失败原因' : '失败原因'}</dt><dd>{resultReason(lastFailure)}
             {lastFailure.code && <small>最近失败于 {time(lastFailure.at, now)} · HTTP {lastFailure.code}</small>}
           </dd>
           <dt>下一步</dt><dd>{state.action}
@@ -105,7 +105,7 @@ export function ResultEventDetail({ summary, eventId, now, readFailed, onBack, o
         <ol>
           <li><state.icon size={20} aria-hidden /><div><header><b>现在</b><time>{time(row.checkedAt, now)}</time></header>
             <p>{currentEvidence}</p>
-            {!!gap && <small>最后记录　{resultTitle(row)}</small>}
+            {!!gap && <small>最后记录　{row.lastAt ? time(row.lastAt, now) + ' · ' : ''}{resultTitle(row)}</small>}
           </div></li>
           {showRecovery && recovery && <li className="re-ok"><CheckCircle2 size={20} aria-hidden /><div>
             <header><b>原事件恢复</b><time>{time(recovery.at, now)}</time></header><p>原线路连续两次成功</p>

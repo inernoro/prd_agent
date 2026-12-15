@@ -10,6 +10,8 @@
     "dev": "tsx watch src/index.ts",
     "serve": "tsx src/index.ts",
     "build": "tsc && node scripts/copy-runtime-assets.mjs",
+    "build:monitor-kit": "node scripts/build-monitor-reader.mjs --kit",
+    "build:monitor-reader": "node scripts/build-monitor-reader.mjs",
     "brand:sync": "node scripts/export-hole-brand.mjs",
     "brand:check": "node scripts/export-hole-brand.mjs --check",
     "start": "node dist/index.js",

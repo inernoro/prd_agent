@@ -13,7 +13,7 @@ export function projectResults(sources: SourceState[]): ProjectedRow[] {
   }));
 }
 
-export async function monitorProjection(scope: string | null, dir = process.env.CDS_MONITOR_VIEW_DIR, now = Date.now(), event?: string) {
+export async function monitorProjection(scope: string | null, dir = process.env.CDS_MONITOR_VIEW_DIR, now = Date.now(), event?: string, environment?: ResultReading['environment']) {
   if (!dir) return {};
   try {
     const file = join(dir, 'results.json');
@@ -23,7 +23,7 @@ export async function monitorProjection(scope: string | null, dir = process.env.
       throw new Error('snapshot format');
     }
     let resultIncident: ResultIncident | undefined;
-    const results = rows.filter(r => !scope || r.projectId === scope).map(({ incidents, ...row }) => {
+    const results = rows.filter(r => (!scope || r.projectId === scope) && (!environment || r.environment === environment)).map(({ incidents, ...row }) => {
       if (event && /^[0-9a-f]{32}$/.test(event)) {
         resultIncident ??= incidents?.find(i => i.projectId === row.projectId && i.taskId === row.id
           && i.environment === row.environment && (i.failure.id === event || i.recovery?.id === event));

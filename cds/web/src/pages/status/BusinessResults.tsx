@@ -1,6 +1,6 @@
 import { Bell, BellOff, Check, ChevronDown, CircleCheck, CircleX, Clock3, GitBranch, PauseCircle, X } from 'lucide-react';
 import { resultTitle, resultAction, resultEventPath, type ResultReading } from '../../../../src/shared/monitor-result';
-import { formatClock, type UptimeSummary } from '@/lib/monitorCenter';
+import { formatClock, type ResultView } from '@/lib/monitorCenter';
 import './business-results.css';
 
 const states = {
@@ -117,7 +117,7 @@ function ResultCard({ row, context, now, featured }: { row: ResultReading; conte
 }
 
 export function BusinessResults({ summary, now, environment, project }: {
-  summary: UptimeSummary; now: number; environment?: string; project?: string | null;
+  summary: ResultView; now: number; environment?: string; project?: string | null;
 }) {
   if (summary.resultsIssue) return <div role="alert" className="result-issue">{summary.resultsIssue}</div>;
   const rows = summary.results?.filter(r => (!project || project === r.projectId)
