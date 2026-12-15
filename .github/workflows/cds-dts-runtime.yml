@@ -16,7 +16,7 @@ on:
 jobs:
   build-test-publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write
@@ -61,8 +61,6 @@ jobs:
           build-args: |
             SOURCE_REVISION=${{ github.sha }}
             SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=cds-dts-native
-          cache-to: type=gha,mode=max,scope=cds-dts-native
       - name: Exercise five real services before publishing
         working-directory: cds
         env:
