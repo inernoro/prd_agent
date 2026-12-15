@@ -1448,6 +1448,13 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await page.locator('[data-future]').innerText()).toContain(width === 375 ? '下拉看计划' : '向上看计划');
       expect(await rows.first().locator('h2').innerText()).toContain('实现补充 · 回复已替换的提议 · ' + root.latest.lead);
       expect(await rows.first().locator('.rt-trace-link').innerText()).toContain('已纳入 A-02 · 实现跟进 · 待验收');
+      expect(await now.locator('.rt-diff').innerText()).toContain('查看变更');
+      await page.locator('[data-all]').click();
+      expect(await rows.count()).toBe(4);
+      expect(await now.locator('.rt-diff').count()).toBe(0);
+      await expect.poll(() => rows.first().locator('.rt-trace-link').evaluate(el =>
+        el.getBoundingClientRect().bottom <= el.closest('.rt-scroll')!.getBoundingClientRect().bottom)).toBe(true);
+      await page.locator('[data-key]').click();
       await now.locator('.rt-diff').click();
       const comparison = page.getByRole('dialog', { name: '计划变更' });
       const originals = comparison.locator('.rt-row');

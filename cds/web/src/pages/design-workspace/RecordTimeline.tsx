@@ -296,18 +296,23 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
       <div className="rt-wrap"><article data-node="-1"><i className="rt-now" /><time>现在</time>
         <div className="rt-links"><strong><Target />V{version.version} · {recent ? '逐屏验收' : '实施进度'}</strong>
           {(recent || onAccept) && <button data-basis onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />CDS 判定依据<ChevronRight /></button>}</div>
-        <h1>{plan.headline}</h1><p>{plan.reason}</p>
-        {replacement && decision && <button className="rt-diff" onClick={() => showChange(topics.get(replacement.topic)!)}>
-          <span>原来　{brief(decision.before)}</span><ArrowRight /><b>现在　{brief(replacement.text)}</b><ChevronRight /></button>}
-        {decision && (!recent || counts.failed > 0) && <p>计划调整原因　{decision.reason}</p>}
-        {summary && <p><b>{version.note?.trim() ? '本版改动' : '改动原因'}　</b>{summary}</p>}
-        {recent && <div className="rt-counts">独立复验<span>{counts.reviewed} 组一致</span><strong>{counts.failed} 组重拍不符</strong>
-          <span>{counts.missing} 组无结论</span></div>}
-        {proposals > 0 && <small>{all.length - proposals} 条发言 · {proposals} 条提议</small>}
-        {latest && latest !== replacement && <button className="rt-report" onClick={() => show(latest)}><Role who={latest.who} />{brief(latest.text)}<small>{date(latest.at)}</small><ChevronRight /></button>}
-        <button className="rt-next" data-next onClick={() => go(-2)}><b>查看<span>下一步</span></b>
-          <span><Role who={plan.first} /><small>{plan.action}</small></span><ArrowRight />
-          <span><Role who={plan.next} /><small>{plan.after}</small></span><ChevronRight /></button>
+        <h1>{plan.headline}</h1>
+        {expanded && all.length ? <button className="rt-next-link" data-next onClick={() => go(-2)}>
+          <Role who={plan.first} />{plan.action}<ChevronRight />
+        </button> : <>
+          <p>{plan.reason}</p>
+          {replacement && decision && <button className="rt-diff rt-compare" onClick={() => showChange(topics.get(replacement.topic)!)}>
+            <span>原来　{brief(decision.before)}</span><ArrowRight /><b>现在　{brief(replacement.text)}</b><em>查看变更<ChevronRight /></em></button>}
+          {decision && (!recent || counts.failed > 0) && <p>计划调整原因　{decision.reason}</p>}
+          {summary && <p><b>{version.note?.trim() ? '本版改动' : '改动原因'}　</b>{summary}</p>}
+          {recent && <div className="rt-counts">独立复验<span>{counts.reviewed} 组一致</span><strong>{counts.failed} 组重拍不符</strong>
+            <span>{counts.missing} 组无结论</span></div>}
+          {proposals > 0 && <small>{all.length - proposals} 条发言 · {proposals} 条提议</small>}
+          {latest && latest !== replacement && <button className="rt-report" onClick={() => show(latest)}><Role who={latest.who} />{brief(latest.text)}<small>{date(latest.at)}</small><ChevronRight /></button>}
+          <button className="rt-next" data-next onClick={() => go(-2)}><b>查看<span>下一步</span></b>
+            <span><Role who={plan.first} /><small>{plan.action}</small></span><ArrowRight />
+            <span><Role who={plan.next} /><small>{plan.after}</small></span><ChevronRight /></button>
+        </>}
         <div className="rt-links">
           {(recent || onAccept) && <><button data-proof onClick={() => openRun(recent, '同轮图证')}><Images />设计图与实拍</button>
           <button onClick={() => setPanel('验收历程')}><Layers />{runs.length} 轮验收</button></>}
