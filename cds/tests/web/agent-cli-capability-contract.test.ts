@@ -18,6 +18,42 @@ function help(...args: string[]): string {
 }
 
 describe('CDS Agent CLI 能力契约', () => {
+  it('数据库回执需匹配请求，区分预检、人工拒绝、送达未确认和实际执行结果', () => {
+    const script = `
+import contextlib, importlib.util, io, json, sys
+spec = importlib.util.spec_from_file_location('cli', sys.argv[1])
+cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cli)
+def check(payload, code, message):
+    output = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(output):
+            cli._db_receipt(payload, expected_id='r1', expected_op='database.sql')
+    except SystemExit as e:
+        assert e.code == code, (payload, e.code)
+    else:
+        raise AssertionError(payload)
+    result = json.loads(output.getvalue())
+    assert message in (result.get('error') or result.get('note')), result
+    assert 'secret' not in output.getvalue()
+def receipt(status, **fields):
+    return {'request': dict({'opId':'database.sql', 'id':'r1', 'status':status, 'args':{'sql':'secret'}}, **fields)}
+for invalid in (None, {}, receipt('pending', id='r2'), receipt('pending', opId='database.mongo'), dict(receipt('pending'), ok=False)):
+    check(invalid, 3, '未能确认')
+check(receipt('rejected', preflightReason='database_engine_unsupported', error='secret'), 1, 'SQL Server')
+check(receipt('rejected', error='secret'), 1, '预检未受理')
+check(receipt('rejected', approvedBy='owner'), 1, '审批人已拒绝')
+check(receipt('rejected', rejectedAt='2026-12-15', error='secret'), 1, '无法确定拒绝环节')
+check(receipt('pending'), 3, '无法确认通知送达')
+check(receipt('approved'), 3, '已批准')
+check(receipt('completed'), 0, '已执行完成')
+check(receipt('expired'), 1, '已过期')
+check(receipt('failed'), 1, '结果未知')
+`;
+    const run = spawnSync('python3', ['-B', '-c', script, cliPath], { encoding: 'utf8' });
+    expect(run.status, run.stderr).toBe(0);
+  });
+
   it('MongoDB CLI 绑定项目、数据库和结构化输入，待批退出 3，拒绝错库和任意动作', () => {
     expect(help('db', 'mongo-write')).toContain('--input-file');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-mongo-cli-'));

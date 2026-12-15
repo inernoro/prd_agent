@@ -1,10 +1,4 @@
 import { Router, type Request, type Response, type RequestHandler } from 'express';
-import {
-  generateAuthenticationOptions,
-  generateRegistrationOptions,
-  verifyAuthenticationResponse,
-  verifyRegistrationResponse,
-} from '@simplewebauthn/server';
 import type { CdsSession, CdsUser } from '../domain/auth.js';
 import type { CdsPasskeyStore } from '../domain/passkey.js';
 import type { AuthService } from '../services/auth-service.js';
@@ -117,6 +111,7 @@ export function createPasskeyRouter({ origin, auth, store, enabled, ownerVerific
     if (!verified) return;
     const { user, session } = verified;
     const keys = await store.list(user.id);
+    const { generateRegistrationOptions } = await import('@simplewebauthn/server');
     const options = await generateRegistrationOptions({
       rpName: 'CDS', rpID: origin.hostname,
       userID: new TextEncoder().encode(user.id), userName: user.username || user.githubLogin,
@@ -136,6 +131,7 @@ export function createPasskeyRouter({ origin, auth, store, enabled, ownerVerific
       res.status(403).json({ error: '登录账号已切换，请重新发起绑定。' });
       return;
     }
+    const { verifyRegistrationResponse } = await import('@simplewebauthn/server');
     const result = await verifyRegistrationResponse({
       response: req.body, expectedChallenge: challenge.value,
       expectedOrigin: origin.origin, expectedRPID: origin.hostname, requireUserVerification: true,
@@ -162,6 +158,7 @@ export function createPasskeyRouter({ origin, auth, store, enabled, ownerVerific
       res.status(401).json({ error: '登录状态已失效，请重新登录。' });
       return;
     }
+    const { generateAuthenticationOptions } = await import('@simplewebauthn/server');
     const options = await generateAuthenticationOptions({
       rpID: origin.hostname, userVerification: 'required', timeout: CHALLENGE_TTL_MS,
       ...(verified ? { allowCredentials: (await store.list(verified.user.id)).map(key => ({ id: key.id, transports: key.transports })) } : {}),
@@ -193,6 +190,7 @@ export function createPasskeyRouter({ origin, auth, store, enabled, ownerVerific
     }
     const userHandle = req.body?.response?.userHandle;
     if (userHandle != null && userHandle !== Buffer.from(key.userId).toString('base64url')) return invalid();
+    const { verifyAuthenticationResponse } = await import('@simplewebauthn/server');
     const result = await verifyAuthenticationResponse({
       response: req.body, expectedChallenge: challenge.value,
       expectedOrigin: origin.origin, expectedRPID: origin.hostname, requireUserVerification: true,

@@ -8225,6 +8225,7 @@ a:focus-visible {
   }
 
   .lg-log-table-head,
+  .lg-logs-view .lg-task-row,
   .lg-log-table-row {
     column-gap: 8px;
     padding-right: 10px;
@@ -8232,6 +8233,7 @@ a:focus-visible {
   }
 
   .lg-log-table-head > div:first-child,
+  .lg-logs-view .lg-task-row > [data-column="date"],
   .lg-log-table-row > div:first-child {
     left: 10px;
     isolation: isolate;

@@ -12,6 +12,7 @@
 - [分支](#分支)
 - [日志与诊断](#日志与诊断)
 - [基础设施](#基础设施)
+- [运维申请与本人回执](#运维申请与本人回执)
 - [环境变量（scope 感知）](#环境变量scope-感知)
 - [Agent Key](#agent-key)
 - [自更新](#自更新)
@@ -35,6 +36,7 @@
 | 分支 | `/api/branches*` | 部署 / 拉取 / 停止 / 删除 |
 | 诊断 | `/api/branches/:id/container-*` | 容器日志 / exec / env |
 | 基础设施 | `/api/infra*` | MongoDB / Redis 等 |
+| 运维申请 | `/api/cds-system/operator/*` | 可申请动作与本人回执 |
 | 环境变量 | `/api/env*` | scope 感知 _global / projectId |
 | Agent Key | `/api/projects/:id/agent-keys`, `/api/global-agent-keys` | 签发 / 吊销 |
 | 自更新 | `/api/self-*` | 切 CDS 自身分支 |
@@ -141,6 +143,19 @@
 | POST | `/api/infra/:id/restart` | 重启 |
 | GET | `/api/infra/:id/logs` | 日志 |
 | GET | `/api/infra/:id/health` | 健康 |
+
+## 运维申请与本人回执
+
+| 方法 | 路径 | CLI 等价 |
+|------|------|----------|
+| GET | `/api/cds-system/operator/capabilities` | `operator capabilities` |
+| POST | `/api/cds-system/operator/request` | `operator request <opId> --args-file <私有参数文件.json> --wait 60`、`db execute`、`db mongo-write` |
+| GET | `/api/cds-system/operator/requests/:id` | `operator status <id>`、`operator wait <id> --timeout 60`。数据库也支持 `db status` 和 `db wait` |
+| GET | `/api/cds-system/operator/mine?limit=20` | `operator mine --limit 20`，取本人最近 1 至 100 笔回执 |
+
+按当前凭据的 `ops[].requestable` 和参数清单选择操作。文件只含参数对象，CLI 组装 `{opId,args}`。数据库用目标项目凭据，绑定项目、分支、资源和具体操作。SQL Server 仅允许受支持的托管实例单次审批建库。
+
+HTTP 受理与业务执行分开判断。CLI 从服务端 `receipt` 提取安全字段，旧版从 `request` 判断。仅 `completed` 报执行成功。待批和执行中继续按编号查询，回执不明时查本人记录，勿重放。详细恢复动作见[授权运维与审批回执](../SKILL.md#授权运维与审批回执)。机器无审批权限。
 
 ## 环境变量（scope 感知）
 

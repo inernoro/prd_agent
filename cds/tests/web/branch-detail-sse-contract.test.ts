@@ -12,9 +12,10 @@ describe('BranchDetailPage SSE contract', () => {
     expect(source).toContain('branch: branchId, live: String(forceLive)');
     expect(source).toContain('&branch=${encodeURIComponent(branchStreamBranchId)}');
     const drawer = fs.readFileSync(path.resolve(process.cwd(), 'web/src/components/BranchDetailDrawer.tsx'), 'utf8');
-    const read = '/api/branches?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&live=false';
-    expect(drawer.split(read)).toHaveLength(3);
-    expect(drawer.split('canManageConsole ? apiRequest<{ versions: DeploymentVersionSummary[] }>')).toHaveLength(3);
+    expect(drawer).toContain('project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}');
+    expect(drawer).toContain('query ? `/api/branches?${query}&live=false` : null, 2_000');
+    expect(drawer.match(/\/api\/deployment-versions\?/g)).toHaveLength(1);
+    expect(drawer).toContain('showingDeployments && canManageConsole ? `/api/deployment-versions?${query}&limit=10` : null, 2_000');
   });
 
   it('keeps detail stream parsing safe and avoids reconnecting on every state mutation', () => {

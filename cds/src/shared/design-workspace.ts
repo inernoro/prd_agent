@@ -7,6 +7,7 @@ import type { DesignVerdict, DesignCellStatus } from '../services/design-accepta
 import type { DesignQuestion, DesignQuestionWay } from './design-questions.js';
 import type { AcceptanceJudgeType } from '../acceptance-types.js';
 import type { DesignFrameworkGovernance } from './design-framework-profile.js';
+import type { DesignBoardEntry } from './design-board.js';
 
 export const designSlots = ['desktop-light', 'desktop-dark', 'phone-light', 'phone-dark'] as const;
 export type DesignSlot = typeof designSlots[number];
@@ -390,6 +391,7 @@ export type DesignIntake = {
     versionHistory?: Array<{ version: number; sourceCommit: string }>;
   }>;
   frameworks: Array<{ id: string; title: string; latestVersion: number; adoptedVersion?: number }>;
+  boards?: Array<{ id: string; title: string; frameCount: number; updatedAt: string; scope?: DesignScope }>;
 };
 export type DesignReadMark = { version: number; feedbackAt?: string; recordAt?: string };
 export type DesignViewerState = {
@@ -431,6 +433,7 @@ export type DesignWorkspace = {
   ways?: DesignQuestionWay[];
   judgeTypes?: AcceptanceJudgeType[];
   projectId: string; designs: DesignEntry[]; frameworks: DesignFramework[];
+  boards?: DesignBoardEntry[];
   coverPending?: boolean;
   requirements?: DesignRequirement[];
   systems?: DesignSystem[];

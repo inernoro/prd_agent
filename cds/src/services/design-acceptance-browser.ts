@@ -151,7 +151,7 @@ async function readDemoFixtures(page: Page, project: string): Promise<FixtureSna
     };
     const paths = ['/api/auth/status', '/api/auth/public-status', '/api/instance-mode',
       '/api/cluster/identity/status', '/api/self-status', '/api/projects', '/api/design-review-notices',
-      '/api/preview-access/notices', '/cds-instances.json', base, base + '/reviewers', base + '/intake'];
+      '/api/preview-access/notices', '/cds-instances.json', base, base + '/reviewers', base + '/intake', base + '/boards'];
     const responses = (await Promise.all(paths.map(async path => [path, await reader.read(path)] as [string, unknown])))
       .filter(([, value]) => value !== undefined);
     const artifacts = (window as { __CDS_ARTIFACTS__?: Record<string, string> }).__CDS_ARTIFACTS__ ?? {};

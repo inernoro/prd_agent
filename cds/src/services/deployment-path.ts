@@ -2,15 +2,28 @@ import type { DeploymentRun } from '../types.js';
 import type { DeploymentPath } from '../shared/deployment-path.js';
 import { readArtifactVerificationProbe } from './artifact-verification-probe.js';
 import { ARTIFACT_STALL_FAILURE } from './artifact-verification-stall.js';
+import { storageDeclarationFailureByCode } from './deployment-failure-classifier.js';
 
 type Finding = Pick<DeploymentPath, 'title' | 'handler' | 'evidence' | 'actions'> & {
-  stop: 'build' | 'image' | 'start' | 'health' | 'execution';
+  stop: 'build' | 'image' | 'storage' | 'start' | 'health' | 'execution';
 };
 
 function identify(run: DeploymentRun, last: DeploymentRun['events'][number] | undefined): Finding {
   const code = run.failure!.code;
   const reason = last?.detail?.reason;
   const wait = code === ARTIFACT_STALL_FAILURE || code === 'deployment.artifact_wait_timeout';
+  const storage = storageDeclarationFailureByCode(code, run.phase);
+  if (storage) {
+    const detail = last?.detail;
+    const total = detail?.requiredProfiles;
+    const verified = detail?.outcome === 'ready' && typeof total === 'number' && Number.isSafeInteger(total)
+      && total > 0 && total === detail.checkpointedProfiles;
+    return {
+      stop: 'storage', title: '存储挂载安全检查未通过', handler: 'CDS 管理员与项目管理员',
+      evidence: (verified ? `镜像核验已通过（${total}/${total}）。` : '') + storage.summary,
+      actions: storage.suggestedAction ? [storage.suggestedAction] : [],
+    };
+  }
   // Historical events do not contain the raw Docker message. Never infer an
   // authentication failure from a retry count, a failed pull or owner alone.
   if (code === 'registry.authentication_required' || code === 'registry.access_denied') {
@@ -93,7 +106,8 @@ function identifier(value: unknown): string | undefined {
 export function deploymentPath(run: DeploymentRun): DeploymentPath | undefined {
   if (run.status !== 'failed' || !run.failure) return;
   const preflight = run.failure.phase === 'artifact-wait-ended' || run.phase === 'artifact-wait-ended';
-  const attempts = preflight ? run.events.filter(e => e.phase === 'artifact-check' && e.detail?.runId === run.id) : [];
+  const attempts = preflight || run.failure.code.startsWith('config.storage.')
+    ? run.events.filter(e => e.phase === 'artifact-check' && e.detail?.runId === run.id) : [];
   const last = attempts.at(-1);
   const { stop, ...finding } = identify(run, last);
   let pulls = 0, succeeded = 0;
@@ -108,21 +122,25 @@ export function deploymentPath(run: DeploymentRun): DeploymentPath | undefined {
   // A later failure does not establish that every earlier operation ran.
   // In particular, reaching a registry is not proof of CI success.
   const nodes: DeploymentPath['nodes'] = [{ label: 'CDS 受理', state: 'received' }];
-  const steps = [
-    ['build', preflight ? '上游构建' : '应用构建'],
-    [stop === 'execution' ? 'execution' : 'image', stop === 'execution' ? '部署执行' : '镜像核验'],
-    ['start', '应用启动'], ['health', '健康检查'],
+  const storagePreflight = stop === 'storage' && (run.failure.phase || run.phase) === 'storage-preflight';
+  const beforeStartup = preflight || storagePreflight;
+  const checks = [
+    stop === 'storage' ? ['storage', '存储挂载'] : ['build', preflight ? '上游构建' : '应用构建'],
+    stop === 'execution' ? ['execution', '部署执行'] : ['image', '镜像核验'],
   ];
-  for (const [key, label] of steps) {
-    const notStarted = preflight && (key === 'start' || key === 'health' || (key === 'image' && stop === 'build' && !attempts.length));
+  // Historical deployments and resumed waiters may have already checked an image.
+  if (stop === 'storage' && (!storagePreflight || attempts.length)) checks.reverse();
+  for (const [key, label] of [...checks, ['start', '应用启动'], ['health', '健康检查']]) {
+    const notStarted = beforeStartup && (key === 'start' || key === 'health'
+      || (key === 'image' && (stop === 'build' || storagePreflight) && !attempts.length));
     nodes.push({ label, state: key === stop ? 'blocked' : notStarted ? 'not-started'
       : key === 'image' && attempts.length ? 'observed' : 'unknown' });
   }
   const profiles = last?.detail?.profileIds;
   return {
     ...finding, nodes,
-    impact: preflight ? '本次部署未进入应用启动，也未切换流量。' : '本次部署未完成，请在运行页核对当前服务。',
-    service: identifier(run.failure.serviceId) || identifier(Array.isArray(profiles) && profiles.length === 1 ? profiles[0] : run.profileId),
+    impact: beforeStartup ? '本次部署未进入应用启动，也未切换流量。' : '本次部署未完成，请在运行页核对当前服务。',
+    service: identifier(run.failure.serviceId) || identifier(stop !== 'storage' && Array.isArray(profiles) && profiles.length === 1 ? profiles[0] : run.profileId),
     executor: identifier(last?.detail?.executorId) || identifier(run.executorId),
     eventSeq: last?.seq,
   };

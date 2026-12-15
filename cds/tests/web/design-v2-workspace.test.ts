@@ -1122,7 +1122,7 @@ describe('V17 交付工作区', () => {
       await expect.poll(() => stage.locator('header').first().evaluate(node => getComputedStyle(node).opacity)).toBe('1');
       await page.keyboard.press('Escape');
       await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
-      expect(await page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+      await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
     }, { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   }, 25_000);
 
@@ -1666,7 +1666,7 @@ describe('已发布的演示、评论和交付布局', () => {
       await gallery.waitFor();
       await side.locator(`button[data-screen="${next.id}"]`).click();
       await expect.poll(() => gallery.isVisible()).toBe(false);
-      expect(await selected.inputValue()).toBe(next.id);
+      await expect.poll(() => selected.inputValue()).toBe(next.id);
       expect(new URL(page.url()).searchParams.get('screen')).toBe(next.id);
     });
   }, 15_000);

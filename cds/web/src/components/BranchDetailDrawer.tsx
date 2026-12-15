@@ -1,5 +1,6 @@
 import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
-import { partialRead } from '@/lib/partialRead';
+import { useDrawerRead } from './useDrawerRead';
+import { useDrawerPolling, type DrawerReadTask } from './useDrawerPolling';
 import { MotionLink } from '@/components/layout/RouteMotion';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { CiImageNotice } from '@/components/branch/CiImageNotice';
@@ -935,27 +936,62 @@ export function BranchDetailDrawer({
   // BranchListPage 顶层 1s tick 供给（那个 tick 会整页重渲染，已删）。
   // 抽屉打开期间才滴答，驱动「进行中部署」的实时耗时显示。
   const now = useNowTick(open);
-  const [branch, setBranch] = useState<BranchDetailData | null>(null);
-  const [entryAliases, setEntryAliases] = useState<WebEntryCollectionLike<WebEntryUrl>>({});
+  const [activeTab, setActiveTab] = useState<DrawerTab>(initialResourceId ? 'services' : initialTab || 'overview');
+  const [configSection, setConfigSection] = useState<ConfigSection>(initialConfigSection || 'variables');
+  const [headerRefreshing, setHeaderRefreshing] = useState(false);
+
+  // 只用分支快照解锁页签。每个 GET 独立完成、重试和取消，无关页签不占浏览器连接。
+  const scope = useMemo(() => ({ projectId, branchId, canManageConsole }), [projectId, branchId, canManageConsole]);
+  const query = open && branchId ? `project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}` : null;
+  const base = open && branchId ? `/api/branches/${encodeURIComponent(branchId)}` : null;
+  const snapshot = useDrawerRead<{ branches: BranchDetailData[] }>(scope, query ? `/api/branches?${query}&live=false` : null, 2_000);
+  const branch = snapshot.data?.branches?.find(item => item.id === branchId) ?? null;
+  const loading = snapshot.pending;
+  const error = snapshot.error || (snapshot.data && !branch ? 'branch_not_found' : '');
+  const factsUpdatedAt = snapshot.updatedAt;
+  const showingDeployments = Boolean(branch && query && activeTab === 'deployments');
+  const showingResources = Boolean(base && activeTab === 'services');
+  const showingOverview = activeTab === 'overview' || activeTab === 'run';
+  const history = useDrawerRead<{ logs: OperationLog[] }>(scope,
+    base && (activeTab === 'overview' || showingDeployments) ? `${base}/logs` : null, 2_000);
+  const runs = useDrawerRead<{ runs: DeploymentRunSummary[] }>(scope,
+    showingDeployments ? `/api/deployment-runs?${query}&limit=10` : null, 2_000);
+  const versions = useDrawerRead<{ versions: DeploymentVersionSummary[] }>(scope,
+    showingDeployments && canManageConsole ? `/api/deployment-versions?${query}&limit=10` : null, 2_000);
+  const profiles = useDrawerRead<{ profiles: ProfileRow[] }>(scope,
+    base && (showingResources || (activeTab === 'config' && configSection === 'settings')) ? `${base}/profile-overrides` : null);
+  const infra = useDrawerRead<{ services: BranchResourceInfraInput[] }>(scope,
+    base && canManageConsole && (showingOverview || showingResources) ? `/api/infra?project=${encodeURIComponent(projectId)}&live=false` : null);
+  const inventory = useDrawerRead<{ resources: BranchResource[] }>(scope,
+    showingResources ? `${base}/resources?live=false` : null);
+  const aliases = useDrawerRead<WebEntryCollectionLike<WebEntryUrl>>(scope,
+    base && showingOverview && canOpenPreview ? `${base}/subdomain-aliases` : null);
+  const logs = history.data?.logs ?? [];
+  const deploymentRuns = runs.data?.runs ?? [];
+  const deploymentVersions = versions.data?.versions ?? [];
+  const infraServices = infra.data?.services ?? [];
+  const resourceSnapshot = inventory.data?.resources ?? [];
+  const profileState = useMemo<ProfileOverridesState>(() => {
+    if (profiles.error) return { status: 'error', message: profiles.error };
+    if (profiles.data) return { status: 'ok', profiles: profiles.data.profiles || [] };
+    return { status: profiles.pending ? 'loading' : 'idle' };
+  }, [profiles.error, profiles.data, profiles.pending]);
+  const readFailures: Record<string, string> = {};
+  for (const [source, failure] of Object.entries({
+    部署日志: history.error, 部署记录: runs.error, 版本记录: versions.error, 分支配置: profiles.error,
+    基础设施: infra.error, 资源清单: inventory.error, 预览入口: aliases.error,
+  })) {
+    if (failure) readFailures[source] = failure;
+  }
+
   const { primaryEntry, primaryEntryUrl, webEntries } = useMemo(
     () => canOpenPreview ? resolveWebEntryPresentation(
       previewMode,
       previewUrl || branch?.previewUrl || '',
-      entryAliases,
+      aliases.data || {},
     ) : { primaryEntry: null, primaryEntryUrl: '', webEntries: [] as WebEntryUrl[] },
-    [branch?.previewUrl, canOpenPreview, entryAliases, previewMode, previewUrl],
+    [branch?.previewUrl, canOpenPreview, aliases.data, previewMode, previewUrl],
   );
-  const [logs, setLogs] = useState<OperationLog[]>([]);
-  const [deploymentRuns, setDeploymentRuns] = useState<DeploymentRunSummary[]>([]);
-  const [deploymentVersions, setDeploymentVersions] = useState<DeploymentVersionSummary[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [headerRefreshing, setHeaderRefreshing] = useState(false);
-  const [error, setError] = useState('');
-  const [readFailures, setReadFailures] = useState<Record<string, string>>({});
-  // 2026-07-26 用户拍板：总览承载入口卡就必须坐第一号位——打开抽屉默认总览（仪表盘）
-  const [activeTab, setActiveTab] = useState<DrawerTab>('overview');
-  // 方案 A：配置页签内三分区（生效变量 / 配置检查器 / 分支设置）
-  const [configSection, setConfigSection] = useState<ConfigSection>('variables');
   // Phase A — Variables tab(2026-05-04)
   const [envState, setEnvState] = useState<EffectiveEnvState>({ status: 'idle' });
   // 已 reveal 的 secret 明文 cache:key → 明文。server-side redaction 之后,
@@ -971,7 +1007,6 @@ export function BranchDetailDrawer({
     const params = new URLSearchParams(window.location.search); params.delete('configureAddress');
     window.history.replaceState(null, '', `${window.location.pathname}${params.size ? `?${params}` : ''}`);
   }, [branchId]);
-  const [systemLogsState, setSystemLogsState] = useState<SystemLogsState>({ status: 'idle' });
   // Phase B — Metrics tab(2026-05-04)
   const [metricsState, setMetricsState] = useState<MetricsState>({ status: 'idle' });
   /**
@@ -1010,9 +1045,6 @@ export function BranchDetailDrawer({
   // 过 updater 检查 → 用同一 offset 发两次请求、同页追加两次。这个 ref
   // 同步置位，是真正的去重闸门。
   const triggerLogsLoadMoreInFlightRef = useRef(false);
-  const [profileState, setProfileState] = useState<ProfileOverridesState>({ status: 'idle' });
-  const [infraServices, setInfraServices] = useState<BranchResourceInfraInput[]>([]);
-  const [resourceSnapshot, setResourceSnapshot] = useState<BranchResource[]>([]);
   const [modeSavingProfileId, setModeSavingProfileId] = useState<string | null>(null);
   // ring buffer keyed by profileId,内存级,关抽屉就丢(metrics 是观测,不是审计)
   const [metricSeries, setMetricSeries] = useState<Record<string, MetricSeries>>({});
@@ -1097,6 +1129,12 @@ export function BranchDetailDrawer({
   const currentActionBusy = actionBusy?.branchId === branchId ? actionBusy.action : null;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [logsMode, setLogsMode] = useState<LogsMode>('system');
+  const activity = useDrawerRead<{ logs: BranchActivityLog[] }>(scope,
+    base && branch && activeTab === 'logs' && logsMode === 'system' ? `${base}/activity-logs?limit=100` : null);
+  const loadSystemLogs = activity.refresh;
+  const systemLogsState: SystemLogsState = activity.error ? { status: 'error', message: activity.error }
+    : activity.data ? { status: 'ok', logs: Array.isArray(activity.data.logs) ? activity.data.logs : [] }
+    : { status: activity.pending ? 'loading' : 'idle' };
   useExperienceReady('branch-detail', open && branchId ? branchId : null,
     !loading && branch?.id === branchId && Boolean(branch), Boolean(error));
   useExperienceReady('system-logs', open && branchId && activeTab === 'logs' && logsMode === 'system' ? branchId : null,
@@ -1122,57 +1160,12 @@ export function BranchDetailDrawer({
   } | null>(null);
   const [copiedFailurePrompt, setCopiedFailurePrompt] = useState(false);
 
-  const [factsUpdatedAt, setFactsUpdatedAt] = useState<number | null>(null);
-  const factsGateRef = useRef(createLatestWinsGate());
-  const sectionGateRef = useRef(createLatestWinsGate());
-  const load = useCallback(async (silent = false) => {
-    if (!branchId) return;
-    const ticket = factsGateRef.current.begin();
-    const sectionTicket = sectionGateRef.current.begin();
-    if (!silent) setLoading(true);
-    setError('');
-    const failures: Record<string, string> = {};
-    const read = <T,>(source: string, request: Promise<T>) => partialRead(source, request, failures);
-    try {
-      const [branchesRes, logsRes, runsRes, versionsRes, profilesRes, infraRes, resourcesRes, aliasesRes] = await Promise.all([
-        apiRequest<{ branches: BranchDetailData[] }>(`/api/branches?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&live=false`),
-        read('部署日志', apiRequest<{ logs: OperationLog[] }>(`/api/branches/${encodeURIComponent(branchId)}/logs`)),
-        read('部署记录', apiRequest<{ runs: DeploymentRunSummary[] }>(`/api/deployment-runs?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&limit=10`)),
-        read('版本记录', canManageConsole ? apiRequest<{ versions: DeploymentVersionSummary[] }>(`/api/deployment-versions?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&limit=10`) : Promise.resolve({ versions: [] })),
-        read('分支配置', apiRequest<{ profiles: ProfileRow[] }>(`/api/branches/${encodeURIComponent(branchId)}/profile-overrides`)),
-        read('基础设施', canManageConsole ? apiRequest<{ services: BranchResourceInfraInput[] }>(`/api/infra?project=${encodeURIComponent(projectId)}&live=false`) : Promise.resolve({ services: [] })),
-        read('资源清单', apiRequest<{ resources: BranchResource[] }>(`/api/branches/${encodeURIComponent(branchId)}/resources?live=false`)),
-        apiRequest<{ primaryEntry?: WebEntryUrl; webEntries?: WebEntryUrl[]; gatewayUrls?: WebEntryUrl[] }>(`/api/branches/${encodeURIComponent(branchId)}/subdomain-aliases`)
-          .catch((): { primaryEntry?: WebEntryUrl; webEntries: WebEntryUrl[]; gatewayUrls?: WebEntryUrl[] } => ({ webEntries: [] })),
-      ]);
-      if (branchIdRef.current !== branchId) return;
-      const acceptFacts = factsGateRef.current.accept(ticket);
-      const found = (branchesRes.branches || []).find((b) => b.id === branchId);
-      if (acceptFacts && !found) {
-        setError('branch_not_found');
-        setBranch(null);
-      } else if (acceptFacts && found) {
-        setBranch(found);
-      }
-      if (acceptFacts) {
-        setFactsUpdatedAt(Date.now());
-        if (logsRes) setLogs(logsRes.logs || []);
-        if (runsRes) setDeploymentRuns(runsRes.runs || []);
-        if (versionsRes) setDeploymentVersions(versionsRes.versions || []);
-      }
-      if (!sectionGateRef.current.accept(sectionTicket)) return;
-      setReadFailures(failures);
-      if (profilesRes) setProfileState({ status: 'ok', profiles: profilesRes.profiles || [] });
-      else setProfileState(current => current.status === 'ok' ? current : { status: 'error', message: failures['分支配置'] || '分支配置尚未确认，请重试读取。' });
-      if (infraRes) setInfraServices(infraRes.services || []);
-      if (resourcesRes) setResourceSnapshot(resourcesRes.resources || found?.resources || []);
-      setEntryAliases(aliasesRes);
-    } catch (err) {
-      if (branchIdRef.current === branchId && factsGateRef.current.accept(ticket)) setError(err instanceof ApiError ? err.message : String(err));
-    } finally {
-      if (branchIdRef.current === branchId) setLoading(false);
-    }
-  }, [branchId, projectId, canManageConsole]);
+  // 写后刷新仍等到对应数据落定，界面无需等最慢的请求才展示已就绪的部分。
+  const load = useCallback(() => Promise.all([
+    snapshot.refresh(), history.refresh(), runs.refresh(), versions.refresh(),
+    profiles.refresh(), infra.refresh(), inventory.refresh(), aliases.refresh(),
+  ]), [snapshot.refresh, history.refresh, runs.refresh, versions.refresh,
+    profiles.refresh, infra.refresh, inventory.refresh, aliases.refresh]);
 
   const loadTriggerLogs = useCallback(async () => {
     if (!canManageConsole || !branchId) return;
@@ -1217,23 +1210,6 @@ export function BranchDetailDrawer({
       setTriggerLogsState({ status: 'error', message: err instanceof ApiError ? err.message : String(err) });
     }
   }, [branch?.branch, branch?.githubRepoFullName, branchId, canManageConsole]);
-
-  const loadSystemLogs = useCallback(async () => {
-    if (!branchId) return;
-    const requestForBranch = branchId;
-    setSystemLogsState({ status: 'loading' });
-    try {
-      const raw = await apiRequest<{ logs?: BranchActivityLog[] }>(
-        `/api/branches/${encodeURIComponent(branchId)}/activity-logs?limit=100`,
-      );
-      // 切到别的分支后，慢响应不得覆盖新分支的时间线（Codex P1）。
-      if (branchIdRef.current !== requestForBranch) return;
-      setSystemLogsState({ status: 'ok', logs: Array.isArray(raw?.logs) ? raw.logs : [] });
-    } catch (err) {
-      if (branchIdRef.current !== requestForBranch) return;
-      setSystemLogsState({ status: 'error', message: err instanceof ApiError ? err.message : String(err) });
-    }
-  }, [branchId]);
 
   /**
    * 2026-05-14: 加载下一页 webhook 日志。state 必须已经是 ok，把后端返回的下一段
@@ -1311,10 +1287,6 @@ export function BranchDetailDrawer({
   const failureAutoSwitchedRef = useRef(false);
   useEffect(() => {
     if (!open || !branchId) return;
-    factsGateRef.current.newSession();
-    sectionGateRef.current.newSession();
-    setFactsUpdatedAt(null);
-    setReadFailures({});
     failureAutoSwitchedRef.current = !!initialTab;
     setActiveTab(initialResourceId ? 'services' : initialTab || 'overview');
     setConfigSection(initialConfigSection || 'variables');
@@ -1330,13 +1302,8 @@ export function BranchDetailDrawer({
     setServiceLogs({ status: 'idle' });
     setLogQuery('');
     setShowAllHistory(false);
-    setDeploymentRuns([]);
-    setDeploymentVersions([]);
     setVersionBusyId(null);
     setEnvState({ status: 'idle' });
-    setProfileState({ status: 'loading' });
-    setInfraServices([]);
-    setResourceSnapshot([]);
     setModeSavingProfileId(null);
     setRevealedValues(new Map());
     setEnvQuery('');
@@ -1345,9 +1312,6 @@ export function BranchDetailDrawer({
     setLastGoodMetrics(null);
     setTriggerLogsState({ status: 'idle' });
     setCopiedFailurePrompt(false);
-    // Codex review P1：切换分支必须重置系统日志状态，否则 status 仍是 'ok'
-    // 时 effect 不会重新拉取，UI 会把上一个分支的生命周期事件错挂到新分支。
-    setSystemLogsState({ status: 'idle' });
     setMetricSeries({});
     setLiveStats({});
     setSeriesError(null);
@@ -1355,38 +1319,7 @@ export function BranchDetailDrawer({
     seriesGateRef.current.newSession();
     lastMetricsTsRef.current = 0;
     lastMetricsByServiceRef.current = {};
-    void load();
-  }, [open, branchId, load, initialTab, initialConfigSection]);
-
-  useEffect(() => {
-    if (!open || !branchId || !projectId) return;
-    let cancelled = false;
-    let inFlight = false;
-    const refreshFacts = async (): Promise<void> => {
-      if (inFlight) return;
-      inFlight = true;
-      const ticket = factsGateRef.current.begin();
-      try {
-        const [branches, runs, versions, history] = await Promise.all([
-          apiRequest<{ branches: BranchDetailData[] }>(`/api/branches?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&live=false`),
-          apiRequest<{ runs: DeploymentRunSummary[] }>(`/api/deployment-runs?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&limit=10`),
-          canManageConsole ? apiRequest<{ versions: DeploymentVersionSummary[] }>(`/api/deployment-versions?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&limit=10`) : Promise.resolve({ versions: [] }),
-          apiRequest<{ logs: OperationLog[] }>(`/api/branches/${encodeURIComponent(branchId)}/logs`),
-        ]);
-        if (cancelled || branchIdRef.current !== branchId || !factsGateRef.current.accept(ticket)) return;
-        const current = branches.branches.find(b => b.id === branchId);
-        if (current) setBranch(current);
-        setFactsUpdatedAt(Date.now());
-        setDeploymentRuns(runs.runs || []);
-        setDeploymentVersions(versions.versions || []);
-        setLogs(history.logs || []);
-      } catch {
-        // 短暂失败保留最近事实，下一轮自动恢复。
-      } finally { inFlight = false; }
-    };
-    const timer = window.setInterval(() => void refreshFacts(), 2_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [branchId, canManageConsole, open, projectId]);
+  }, [open, branchId, canManageConsole, initialTab, initialConfigSection]);
 
   useEffect(() => {
     if (!open || !initialResourceId) return;
@@ -1484,10 +1417,7 @@ export function BranchDetailDrawer({
     if (canManageConsole && logsMode === 'webhook' && triggerLogsState.status === 'idle') {
       void loadTriggerLogs();
     }
-    if (logsMode === 'system' && systemLogsState.status === 'idle') {
-      void loadSystemLogs();
-    }
-  }, [activeTab, logsMode, branch, canManageConsole, loadTriggerLogs, triggerLogsState.status, loadSystemLogs, systemLogsState.status]);
+  }, [activeTab, logsMode, branch, canManageConsole, loadTriggerLogs, triggerLogsState.status]);
 
   useEffect(() => {
     if (!canManageConsole && logsMode === 'webhook') setLogsMode('system');
@@ -1499,15 +1429,16 @@ export function BranchDetailDrawer({
   //   - mem%(同上)
   //   - rxRate / txRate(后端给累计 bytes,前端 (curr - prev) / (ts - prevTs))
   // 第一次响应没有 prev,rxRate/txRate 入 0(占位避免锯齿状)。
-  const loadMetrics = useCallback(async () => {
+  const readMetrics = useCallback<DrawerReadTask>(async (signal, current) => {
     if (!branchId) return;
+    setMetricsState(s => s.status === 'idle' ? { status: 'loading' } : s);
     const requestForBranch: string = branchId;
     try {
       const raw = await apiRequest<unknown>(
-        `/api/branches/${encodeURIComponent(branchId)}/metrics`,
+        `/api/branches/${encodeURIComponent(branchId)}/metrics`, { signal },
       );
       // 切分支后旧请求可能才 resolve,直接丢弃避免污染新分支 ring buffer
-      if (branchIdRef.current !== requestForBranch) return;
+      if (!current() || branchIdRef.current !== requestForBranch) return;
       if (
         !raw ||
         typeof raw !== 'object' ||
@@ -1545,10 +1476,14 @@ export function BranchDetailDrawer({
       setLiveStats(liveMap);
     } catch (err) {
       // 同样保护:切分支后旧请求 reject 不要写到新 state
-      if (branchIdRef.current !== requestForBranch) return;
+      if (!current() || branchIdRef.current !== requestForBranch) return;
+      if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
+        setLastGoodMetrics(null);
+        setLiveStats({});
+      }
       setMetricsState({ status: 'error', message: describeMetricsFailure(err, '实时指标') });
     }
-  }, [branchId]);
+  }, [branchId, scope]);
 
   /*
    * 图的唯一数据源：服务端分桶的 series（2026-09-02 起）。
@@ -1560,7 +1495,7 @@ export function BranchDetailDrawer({
    * 每 5 秒抖一下。
    */
   const HISTORY_WINDOW_MINUTES = 30;
-  const loadSeries = useCallback(async () => {
+  const loadSeries = useCallback<DrawerReadTask>(async (signal, current) => {
     if (!branchId) return;
     const requestForBranch = branchId;
     const ticket = seriesGateRef.current.begin();
@@ -1570,8 +1505,8 @@ export function BranchDetailDrawer({
         after?: number;
         before?: number;
         services?: Array<{ profileId: string; points?: Array<{ cpuPercent: number | null; memUsedBytes: number | null; rxRate: number | null; txRate: number | null }> }>;
-      }>(`/api/branches/${encodeURIComponent(requestForBranch)}/metrics/series?after=-${HISTORY_WINDOW_MINUTES * 60}&points=120`);
-      if (branchIdRef.current !== requestForBranch) return;
+      }>(`/api/branches/${encodeURIComponent(requestForBranch)}/metrics/series?after=-${HISTORY_WINDOW_MINUTES * 60}&points=120`, { signal });
+      if (!current() || branchIdRef.current !== requestForBranch) return;
       // 换过会话、或比已贴上去的更旧 → 丢弃；慢但仍是最新的照常采用。
       if (!seriesGateRef.current.accept(ticket)) return;
       setSeriesMeta(
@@ -1594,36 +1529,22 @@ export function BranchDetailDrawer({
       setMetricSeries(next);
       setSeriesError(null);
     } catch (err) {
-      if (branchIdRef.current !== requestForBranch) return;
+      if (!current() || branchIdRef.current !== requestForBranch) return;
       // 同上：旧请求的失败不该抹掉新请求刚拿回来的曲线。
       if (!seriesGateRef.current.accept(ticket)) return;
       // 老版本 CDS 没有这个端点也走这里——照样要说出来，否则骨架屏会一直
       // 承诺一条永远不会出现的曲线。面板拿到它就改画「只有实时数字」那一档。
+      if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
+        setMetricSeries({});
+        setSeriesMeta(null);
+      }
       setSeriesError(describeMetricsFailure(err, '指标历史'));
     }
-  }, [branchId]);
+  }, [branchId, scope]);
 
-  useEffect(() => {
-    if (activeTab !== 'overview' || !branchId) return;
-    void loadSeries();
-    const timer = window.setInterval(() => void loadSeries(), 5000);
-    return () => window.clearInterval(timer);
-  }, [activeTab, branchId, loadSeries]);
-
-  useEffect(() => {
-    // 方案 A：指标并入总览（原独立「指标」页签取消）——总览打开时轮询
-    if (activeTab !== 'overview' || !branchId) return;
-    // 立即拉一次,然后每 5s 轮询。docker stats 一次 ~300-800ms,5s 周期足够。
-    // Bugbot PR #524 第七轮反馈:把 loadMetrics 加入 deps,避免未来给
-    // loadMetrics 加新依赖时 setInterval 静默捕获 stale 闭包。loadMetrics 自身
-    // 用 useCallback([branchId]) 记忆,branchId 不变时引用稳定 → 不会循环。
-    // metricsState.status 只在 idle 时一次性切到 loading,branchIdRef 已防止
-    // 切分支后旧 in-flight 请求污染新分支(Round 4 落地)。
-    setMetricsState((s) => (s.status === 'idle' ? { status: 'loading' } : s));
-    void loadMetrics();
-    const timer = window.setInterval(() => void loadMetrics(), 5000);
-    return () => window.clearInterval(timer);
-  }, [activeTab, branchId, loadMetrics]);
+  const pollOverview = open && branchId && activeTab === 'overview';
+  useDrawerPolling(pollOverview ? loadSeries : null, 5_000);
+  const loadMetrics = useDrawerPolling(pollOverview ? readMetrics : null, 5_000);
 
   // Phase C — Settings tab actions(2026-05-04)
   // 直接 reuse 现有 endpoints,不引入新 backend 路径。delete 成功后自动关抽屉,
@@ -1662,7 +1583,7 @@ export function BranchDetailDrawer({
   }, [branchId, onToast, onActionComplete, onClose, load]);
 
   const deployVersion = useCallback(async (version: DeploymentVersionSummary, rollback: boolean): Promise<void> => {
-    if (!branchId) return;
+    if (!branchId || !canManageConsole || error || versions.error || versionBusyId) return;
     setVersionBusyId(version.id);
     try {
       const response = await apiRequest<{ runId?: string }>(
@@ -1683,7 +1604,7 @@ export function BranchDetailDrawer({
     } finally {
       setVersionBusyId(null);
     }
-  }, [branchId, load, onActionComplete, onToast]);
+  }, [branchId, canManageConsole, error, versions.error, versionBusyId, load, onActionComplete, onToast]);
 
   const setProfileDeployMode = useCallback(async (profile: ProfileRow, mode: string): Promise<void> => {
     if (!canManageConsole || !branchId) return;
@@ -1772,7 +1693,7 @@ export function BranchDetailDrawer({
     if (!branchId || headerRefreshing) return;
     setHeaderRefreshing(true);
     try {
-      await load();
+      const facts = load();
       if (activeTab === 'logs') {
         if (logsMode === 'system') {
           await loadSystemLogs();
@@ -1786,6 +1707,7 @@ export function BranchDetailDrawer({
       } else if (activeTab === 'overview') {
         await loadMetrics();
       }
+      await facts;
       onToast?.('已刷新当前分支面板');
     } catch (err) {
       const message = err instanceof ApiError ? err.message : String(err);
@@ -1835,8 +1757,8 @@ export function BranchDetailDrawer({
   }, [branch?.replicaSets]);
 
   const overviewInfraSummary = useMemo(() => (
-    infraServices.length === 0 ? '无' : infraServices.map((svc) => svc.name).join(' · ')
-  ), [infraServices]);
+    infra.pending ? '读取中' : infra.error ? '尚未确认' : infraServices.length === 0 ? '无' : infraServices.map((svc) => svc.name).join(' · ')
+  ), [infraServices, infra.pending, infra.error]);
 
   const combinedDeployments = useMemo<BranchDeploymentItem[]>(() => {
     if (!branchId) return visibleDeployments;
@@ -1950,7 +1872,7 @@ export function BranchDetailDrawer({
       : []
   ), [profileState]);
   const resources = useMemo<BranchResource[]>(() => {
-    if (!branch) return [];
+    if (!branch || !showingResources || inventory.pending) return [];
     if (resourceSnapshot.length > 0) return resourceSnapshot;
     if (branch.resources && branch.resources.length > 0) return branch.resources;
     return buildBranchResources({
@@ -1961,7 +1883,7 @@ export function BranchDetailDrawer({
       infraServices,
       previewUrl: canOpenPreview ? previewUrl : '',
     });
-  }, [branch, canOpenPreview, infraServices, previewUrl, resourceProfiles, resourceSnapshot]);
+  }, [branch, canOpenPreview, infraServices, previewUrl, resourceProfiles, resourceSnapshot, showingResources, inventory.pending]);
   const selectedResource = resources.find((resource) => resource.id === selectedResourceId) || resources[0] || null;
   // 复制集副本日志目标（2026-07-26 用户反馈「副本日志看不了 / 分不清」修复）：
   // 副本选择键形如 `pid::memberId`，在 services 里永远匹配不到——旧代码兜底到
@@ -2557,7 +2479,7 @@ export function BranchDetailDrawer({
               <div className={activeTab === 'logs' ? 'flex min-h-0 flex-1 flex-col p-5' : 'p-5'}>
                 {Object.keys(readFailures).length > 0 ? <div role="alert" className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-warn/35 bg-warn-soft px-3 py-2 text-sm">
                   <span>{Object.keys(readFailures).join('、')}读取失败，当前结果不完整；未读取到的内容不能视为不存在。</span>
-                  <Button variant="outline" size="sm" onClick={() => void load(true)}>重试读取</Button>
+                  <Button variant="outline" size="sm" onClick={() => void load()}>重试读取</Button>
                   <details className="basis-full"><summary className="cursor-pointer">查看读取错误</summary><ul className="mt-2 space-y-1">{Object.entries(readFailures).map(([source, message]) => <li key={source}>{source}：{message}</li>)}</ul></details>
                 </div> : null}
                 {activeTab === 'run' ? (
@@ -2608,7 +2530,8 @@ export function BranchDetailDrawer({
                     ) : null}
                     {/* 2026-07-26 用户拍板：部署子模块（进行中/历史部署卡，含分阶段容器日志）
                         置顶——放在部署记录与版本账本之上 */}
-                    {!activeDeployment && historyDeployments.length === 0 ? (
+                    {history.pending || runs.pending ? <ContentLoading label="读取部署记录" variant="rows" /> : null}
+                    {!history.pending && !runs.pending && !activeDeployment && historyDeployments.length === 0 && deploymentRuns.length === 0 ? (
                       <section className="cds-surface-raised cds-hairline rounded-md border border-dashed border-[hsl(var(--hairline))] px-4 py-8 text-center text-sm text-muted-foreground">
                         {readFailures['部署日志'] || readFailures['部署记录'] ? '部署记录读取不完整，请重试读取；不能据此判断是否已有部署。' : '还没有构建记录。点击部署后，构建计划和日志会出现在这里。'}
                       </section>
@@ -2659,10 +2582,12 @@ export function BranchDetailDrawer({
                       currentRunId={findCurrentDeploymentRunId(deploymentRuns, branch)}
                       now={now}
                     /> : <p className="text-sm text-muted-foreground">部署记录尚未确认。</p>}
-                    {canManageConsole && (!readFailures['版本记录'] || deploymentVersions.length > 0) ? <DeploymentVersionLedger
+                    {versions.pending ? <ContentLoading label="读取版本记录" variant="rows" />
+                      : canManageConsole && (!readFailures['版本记录'] || deploymentVersions.length > 0) ? <DeploymentVersionLedger
                       versions={deploymentVersions}
                       currentVersionId={branch.currentVersionId}
                       busyVersionId={versionBusyId}
+                      disabled={Boolean(error || versions.error)}
                       onDeploy={(version, rollback) => void deployVersion(version, rollback)}
                     /> : <p className="px-1 text-sm text-muted-foreground">{canManageConsole ? '版本记录尚未确认。' : '不可变部署版本仅系统所有者可用；你仍可部署此分支并查看上方运行历史。'}</p>}
                   </div>
@@ -2787,7 +2712,9 @@ export function BranchDetailDrawer({
                 ) : null}
 
                 {activeTab === 'services' ? (
-                  <ResourceConsole
+                  inventory.pending || (!resourceSnapshot.length && !branch.resources?.length && (profiles.pending || infra.pending))
+                    ? <ContentLoading label="读取资源清单" variant="rows" />
+                    : <ResourceConsole
                     resources={resources}
                     readIncomplete={!!(readFailures['资源清单'] || readFailures['基础设施'])}
                     replicaProfileIds={replicaProfileIds}
@@ -2890,6 +2817,7 @@ export function BranchDetailDrawer({
                     lastDeployAt={branch.lastDeployAt}
                     deployDurationMs={latestDeployDurationMs}
                     entries={overviewEntries}
+                    entryReadStatus={aliases.pending ? 'loading' : aliases.error ? 'error' : undefined}
                     deployments={overviewDeployments}
                     metricSeries={metricSeries}
                     liveStats={liveStats}
@@ -2912,7 +2840,7 @@ export function BranchDetailDrawer({
                     onRefreshMetrics={() => void loadMetrics()}
                     onConfigureEntries={canManageConsole ? () => setWebEntryConfigOpen(true) : undefined}
                     onOpenDeployments={() => setActiveTab('deployments')}
-                    relationSlot={branchId ? <RelationCard branchId={branchId} previewUrl={primaryEntryUrl || undefined} onConfigure={canManageConsole ? () => setActiveTab('config') : undefined} variant="row" initialExpanded={initialRelationExpanded} onExpandedRestored={onRelationRestoreConsumed} onFullScreen={onOpenRelations ? expanded => onOpenRelations(branchId, expanded) : undefined} /> : null}
+                    relationSlot={branchId ? <RelationCard branchId={branchId} variant="row" previewUrl={primaryEntryUrl || undefined} onConfigure={canManageConsole ? () => setActiveTab('config') : undefined} onOpenRuntime={() => setActiveTab('run')} initialExpanded={initialRelationExpanded} onExpandedRestored={onRelationRestoreConsumed} onFullScreen={onOpenRelations ? expanded => onOpenRelations(branchId, expanded) : undefined} /> : null}
                   />
                 ) : null}
 
@@ -3131,11 +3059,13 @@ function DeploymentVersionLedger({
   versions,
   currentVersionId,
   busyVersionId,
+  disabled,
   onDeploy,
 }: {
   versions: DeploymentVersionSummary[];
   currentVersionId?: string;
   busyVersionId: string | null;
+  disabled: boolean;
   onDeploy: (version: DeploymentVersionSummary, rollback: boolean) => void;
 }): JSX.Element | null {
   if (versions.length === 0) return null;
@@ -3179,7 +3109,7 @@ function DeploymentVersionLedger({
                   variant="outline"
                   size="sm"
                   className="mt-3"
-                  disabled={busyVersionId !== null}
+                  disabled={disabled || busyVersionId !== null}
                   onClick={() => onDeploy(version, !isCurrent)}
                 >
                   {busy ? <Loader2 className="animate-spin" /> : <RotateCw />}
@@ -6520,7 +6450,7 @@ function ResourceVariablesPanel({ resource }: { resource: BranchResource }): JSX
 function ResourceMetricsPanel({ resource }: { resource: BranchResource }): JSX.Element {
   const [state, setState] = useState<ResourceMetricsState>({ status: 'idle' });
 
-  const loadMetrics = useCallback(async () => {
+  const readMetrics = useCallback<DrawerReadTask>(async (signal, current) => {
     if (!resource.branchId) {
       setState({ status: 'error', message: '资源缺少所属分支，无法读取指标。' });
       return;
@@ -6528,19 +6458,16 @@ function ResourceMetricsPanel({ resource }: { resource: BranchResource }): JSX.E
     setState((current) => current.status === 'ok' ? current : { status: 'loading' });
     try {
       const data = await apiRequest<ResourceMetricsResponse>(
-        `/api/branches/${encodeURIComponent(resource.branchId)}/resources/${encodeURIComponent(resource.id)}/metrics`,
+        `/api/branches/${encodeURIComponent(resource.branchId)}/resources/${encodeURIComponent(resource.id)}/metrics`, { signal },
       );
-      setState({ status: 'ok', data });
+      if (current()) setState({ status: 'ok', data });
     } catch (err) {
+      if (!current()) return;
       setState({ status: 'error', message: err instanceof ApiError ? err.message : String(err) });
     }
   }, [resource.branchId, resource.id]);
 
-  useEffect(() => {
-    void loadMetrics();
-    const timer = window.setInterval(() => void loadMetrics(), 5000);
-    return () => window.clearInterval(timer);
-  }, [loadMetrics]);
+  const loadMetrics = useDrawerPolling(readMetrics, 5_000);
 
   if (state.status === 'idle' || state.status === 'loading') {
     return <ContentLoading label="读取资源指标" variant="panel" />;

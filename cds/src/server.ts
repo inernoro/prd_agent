@@ -76,8 +76,10 @@ import { planningDecisionHref, planningPreviewDecisionSubject } from './shared/e
 import type { PlanningPullRequestPreview } from './shared/engineering-planning.js';
 import { hasActiveGrant } from './services/identity.js';
 
-import { rejectPlanning } from './services/engineering-planning-input.js';
+import { PlanningError, rejectPlanning } from './services/engineering-planning-input.js';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from './routes/design-workspace.js';
+import { DesignBoardService, type DesignBoardCommit } from './services/design-board.js';
+import { toPortableDcHtml } from './shared/design-board.js';
 import { DesignWorkspaceService, type DesignWorkspaceCommit } from './services/design-workspace.js';
 import { createDesignFrameworkBrowser, createDesignReferenceBrowser } from './services/design-framework-browser.js';
 import { createDesignAcceptanceContainer, createDesignCoverContainer, createDesignHandoffContainer, createDesignReferenceContainer } from './services/design-cover-container.js';
@@ -131,6 +133,8 @@ import { isDrainBlockedPath, selfUpdateDrainBlockReason } from './services/deplo
 import { createCdsSystemConnectionsRouter } from './routes/cds-system-connections.js';
 import { CLUSTER_MAP_SCOPES, clusterMapOrigin, sha256Hex, type PairingMember } from './services/connection/pairing-service.js';
 import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
+import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
+import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
@@ -210,7 +214,7 @@ import { createHumanProjectAccessMiddleware } from './middleware/human-project-a
 import { ARTIFACT_VERIFICATION_SOURCE } from './shared/artifact-verification-metrics.js';
 import { createUserProjectAccessRouter } from './routes/user-project-access.js';
 import { resolveActorFromRequest } from './services/actor-resolver.js';
-import type { StateService } from './services/state.js';
+import { selfUpdateCompletionAt, type StateService } from './services/state.js';
 import type { WorktreeService } from './services/worktree.js';
 import type { ContainerService } from './services/container.js';
 import type { ProxyService } from './services/proxy.js';
@@ -236,6 +240,7 @@ import {
   type HttpRequestKind,
   type HttpLogSink,
 } from './services/http-log-store.js';
+import { beginOperationRequest } from './services/operation-hotspots.js';
 import type { ServerEventLogSink, ServerEventCategory, ServerEventSeverity } from './services/server-event-log-store.js';
 import type { BranchOperationCoordinator } from './services/branch-operation-coordinator.js';
 import { computeBundleFreshness } from './services/bundle-freshness.js';
@@ -767,17 +772,22 @@ function normalizedPrivateWorkspacePath(value: unknown) {
 }
 
 function requestPathForLogs(req: express.Request, res: express.Response): string {
+  if (res.locals.cdsOperationHotspots) return req.path;
   const raw = req.originalUrl || req.url || '/';
   const planning = normalizedPrivateWorkspacePath(raw);
   if (planning) return planning;
   if (/^\/api\/cluster\/identity\//i.test(raw)) return raw.split('?')[0];
-  if (isHostedIdentityTraffic(raw)) return raw.split('?')[0];
+  if (isHostedIdentityTraffic(raw) || isOperatorTraffic(raw)) return raw.split('?')[0];
   if (!(res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails) return redactHostedSitePreviewLog(raw);
   return normalizedSealedStoragePath(req.url)
     ?? normalizedSealedStoragePath(raw)
     ?? normalizedDatabasePassCredentialPath(req.url)
     ?? normalizedDatabasePassCredentialPath(raw)
     ?? '/api/cds-system/sealed-storage';
+}
+
+function isOperatorTraffic(path: string): boolean {
+  return /^\/(?:_cds\/)?api\/cds-system\/operator(?:\/|\?|$)/i.test(path);
 }
 
 function isHostedIdentityTraffic(path: string): boolean {
@@ -1270,6 +1280,8 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /self-status/stream': '订阅自更新状态',
     'GET /cds-events': '订阅 CDS 事件流',
     'POST /self-refresh': '触发自更新刷新',
+    'GET /cds-system/operator/capabilities': '查看当前凭据可申请的运维操作',
+    'GET /cds-system/operator/mine': '找回本凭据的运维执行回执',
     'GET /cds-system/operator/ops': '列出运维控制台操作',
     'POST /cds-system/operator/run': '执行运维控制台操作',
     'POST /cds-system/operator/request': '发起运维操作审批请求',
@@ -1318,6 +1330,7 @@ export function resolveApiLabel(method: string, path: string): string {
     'POST /auth/passkeys/logout-everywhere': '退出所有站点',
     'GET /hosted-sso/panel/status': '查询项目 CDS 登录',
     'GET /hosted-sso/panel/session': '检查预览登录会话',
+    'POST /hosted-sso/panel/check': '核验绑定查询',
     'GET /hosted-sso/panel/start': '跳转项目登录入口',
     'GET /hosted-sso/project-ready': '查询正式登录',
     'GET /hosted-sso/project-session': '检查项目会话',
@@ -1353,6 +1366,10 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /host-stats': '获取主机状态',
     'GET /cds-system/perf-health': '运维健康观测',
     'GET /cds-system/diagnostics/main-thread': '主线程诊断',
+    'GET /cds-system/diagnostics/operation-hotspots': '查看操作耗时和服务负载',
+    'GET /cds-system/diagnostics/ops-trend': '查看主机负载和构建队列趋势',
+    'GET /cds-system/diagnostics/ops-events': '查看构建、部署和版本更新事件',
+    'GET /cds-system/diagnostics/ops-visits': '查看浏览器分版本耗时',
     'GET /cds-system/diagnostics/browser-evidence': '浏览器观测记录',
     'POST /client-performance': '页面性能观测',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
@@ -1466,6 +1483,18 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/projects\/[^/]+\/design\/feedback$/, '保存实施反馈'],
     [/^POST \/projects\/[^/]+\/design\/feedback\/attachments$/, '保存实施反馈对照图'],
     [/^POST \/projects\/[^/]+\/design\/shares\/[^/]+\/handoff$/, '交接稿件分享'],
+    [/^GET \/projects\/[^/]+\/design\/boards$/, '列出自由画板'],
+    [/^POST \/projects\/[^/]+\/design\/boards$/, '创建自由画板'],
+    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+$/, '读取自由画板'],
+    [/^PUT \/projects\/[^/]+\/design\/boards\/[^/]+$/, '更新自由画板'],
+    [/^DELETE \/projects\/[^/]+\/design\/boards\/[^/]+$/, '删除自由画板'],
+    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/frames$/, '写入画板画面'],
+    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/frames\/[^/]+\/decide$/, '拍板画板方案'],
+    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/shares$/, '创建画板分享'],
+    [/^DELETE \/projects\/[^/]+\/design\/boards\/[^/]+\/shares\/[^/]+$/, '吊销画板分享'],
+    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+\/export$/, '导出自由画板'],
+    [/^POST \/projects\/[^/]+\/design\/boards-mcp$/, '调用画板 MCP'],
+    [/^GET \/public\/design-boards\/[^/]+$/, '访问公开画板'],
     [/^GET \/projects\/[^/]+\/planning\/changes$/, '读取配置变更'],
     [/^GET \/projects\/[^/]+\/planning\/preview\/[^/]+$/, '核对预览访问'],
     [/^GET \/auth\/preview\/access$/, '查看分支预览访问状态'],
@@ -1950,6 +1979,8 @@ function isPublicAccessRequestRoute(method: string, path: string): boolean {
   // 载荷由 public-status-board 白名单构造。只放行读取，不放行开关。
   // 与 middleware/github-auth.ts 的 PUBLIC_PATHS 保持同步。
   if (method === 'GET' && /^\/api\/public\/status\/[a-f0-9]{32}$/.test(path)) return true;
+  if (method === 'GET' && /^\/api\/public\/design-boards\/[a-f0-9]{32}$/.test(path)) return true;
+  if (method === 'GET' && /^\/b\/[a-f0-9]{32}$/.test(path)) return true;
   // CDS 自检（2026-09-16）：CDS 用监控自发现协议监控自己，探测器从本机回环打这条。
   // 出参只有数字与结论，不含地址、凭据、持有者身份。与 github-auth.ts PUBLIC_PATHS 保持同步。
   if (method === 'GET' && path === '/api/self-check') return true;
@@ -1973,7 +2004,7 @@ function presentedAiAccessKey(req: express.Request): string | undefined {
       })();
 }
 
-function projectKeyAllowsRequest(
+export function projectKeyAllowsRequest(
   req: express.Request,
   key: NonNullable<ReturnType<StateService['findAgentKeyForAuth']>>,
   state: StateService,
@@ -2064,12 +2095,17 @@ function projectKeyAllowsRequest(
     const route = '/api/projects/:projectId/design';
     const path = normalizedDesignPath(url);
     return read && (path === route || path === `${route}/intake` || path === `${route}/diff` || path === `${route}/installed`
-      || path === `${route}/artifacts/:artifactId`)
+      || path === `${route}/artifacts/:artifactId` || path === `${route}/boards` || path === `${route}/boards/:boardId`
+      || path === `${route}/boards/:boardId/export`)
       || ((key.designAccess === 'feedback' || key.designAccess === 'publish') && method === 'POST'
-        && (path === `${route}/feedback` || path === `${route}/feedback/attachments`))
-      || (key.designAccess === 'publish' && method === 'POST'
-        && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
-          || path === `${route}/acceptance/recheck`));
+        && (path === `${route}/feedback` || path === `${route}/feedback/attachments` || path === `${route}/boards/:boardId/frames/:frameId/decide`))
+      || (key.designAccess === 'publish' && (
+        (method === 'POST' && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
+          || path === `${route}/acceptance/recheck` || path === `${route}/boards` || path === `${route}/boards/:boardId/frames`
+          || path === `${route}/boards-mcp` || path === `${route}/boards/:boardId/shares`))
+        || ((method === 'PUT' || method === 'DELETE') && path === `${route}/boards/:boardId`)
+        || (method === 'DELETE' && path === `${route}/boards/:boardId/shares/:shareId`)
+      ));
   }
   if (/^\/planning(?:\/|$)/.test(suffix)) {
     const path = normalizedPlanningPath(url);
@@ -2541,26 +2577,41 @@ export function createServer(deps: ServerDeps): express.Express {
     next();
   });
   let resolvePanelSso: () => HostedSso | undefined = () => undefined;
-  if (passkeyOrigin && hostSessionCookies) app.use(protectHostedSsoControlBrowser(passkeyOrigin, () => resolvePanelSso()));
+  if (passkeyOrigin && hostSessionCookies) app.use(protectHostedSsoControlBrowser(passkeyOrigin,
+    () => resolvePanelSso(), request => Boolean(clusterIdentity.memberOf(request)),
+    request => clusterIdentity.isHandoffNavigation(request)));
   // SSE 长连接计数（2026-10-08 卡顿复盘，药方第 1 步）：挂在所有路由之前，一处覆盖
   // 全部 text/event-stream 端点；非 SSE 响应只多两个闭包。数据见
   // GET /api/cds-system/diagnostics/main-thread 的 mainThread.sseOpen / sse。
   app.use(sseConnectionTrackerMiddleware);
+  const switchDomain = deps.config.switchDomain?.toLowerCase();
+  const isSwitchHost = (req: express.Request) => switchDomain && (req.headers.host || '').split(':')[0].toLowerCase() === switchDomain;
   // 密封存储初始化端点永远不接收客户端材料。必须在任何 body parser 和认证
   // 之前识别并脱敏；否则畸形或超限 JSON 会在 Express 解析阶段提前失败，
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
     if (/^\/(?:login|connect-device|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
-    if (/^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/(?:operation-hotspots|ops-trend|ops-events|ops-visits)\/?$/i.test(req.path)) {
+      res.locals.cdsOperationHotspots = true;
+    }
+    if (res.locals.cdsOperationHotspots || /^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
       res.locals.cdsSuppressRequestBodyLog = true;
       res.locals.cdsSuppressRequestDetails = true;
       res.locals.cdsSkipHttpLog = true;
       res.locals.cdsSuppressActivity = true;
     }
-    if (isAccountCredentialRequest(req) || isSealedStorageRequest(req) || isDatabasePassCredentialRequest(req) || normalizedPrivateWorkspacePath(req.path) || /^\/api\/cluster\/identity\//i.test(req.path)) {
+    if (isOperatorTraffic(req.path) || isAccountCredentialRequest(req) || isSealedStorageRequest(req) || isDatabasePassCredentialRequest(req) || normalizedPrivateWorkspacePath(req.path) || /^\/api\/cluster\/identity\//i.test(req.path)) {
       (res.locals as { cdsSuppressRequestBodyLog?: boolean }).cdsSuppressRequestBodyLog = true;
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails = true;
       (res.locals as { cdsSuppressActivity?: boolean }).cdsSuppressActivity = true;
+    }
+    // 在读请求体前开始，上传中断也能结算。只为白名单动作挂回调，独立于持久日志。
+    if (!res.locals.cdsSuppressRequestDetails && !isSwitchHost(req)) {
+      const finish = beginOperationRequest(req.method, req.path);
+      if (finish) {
+        res.once('finish', function (this: express.Response) { finish(this.statusCode); });
+        res.once('close', finish);
+      }
     }
     next();
   });
@@ -2919,7 +2970,10 @@ export function createServer(deps: ServerDeps): express.Express {
 
   // Persistent HTTP log for master/dashboard requests. This intentionally
   // writes one Mongo document per request, never an array inside cds_state.
+  const controlTraffic = new ControlTraffic();
   app.use((req, res, next) => {
+    // 诊断轮询不应进入它所观察的活跃请求、响应采集与落盘流程。
+    if (res.locals.cdsOperationHotspots) return next();
     const suppressRequestDetails = Boolean(
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails,
     );
@@ -2940,6 +2994,9 @@ export function createServer(deps: ServerDeps): express.Express {
       path: requestPathForLogs(req, res),
       headers: req.headers,
     });
+    const isStream = requestKind === 'sse';
+    controlTraffic.open(isStream);
+    let counted = false;
     const activeRequestId = deps.httpLogStore?.beginActive?.({
       layer: 'master',
       requestKind,
@@ -2967,12 +3024,13 @@ export function createServer(deps: ServerDeps): express.Express {
       deps.httpLogStore?.completeActive?.(activeRequestId);
     };
     const scheduleActiveCleanup = () => {
+      if (!counted) { counted = true; controlTraffic.close(isStream); }
       if (activeCompleted || !activeRequestId || activeCleanupTimer) return;
       activeCleanupTimer = setTimeout(completeActiveRequest, 60_000);
       activeCleanupTimer.unref?.();
     };
     const hostedIdentityTraffic = isHostedIdentityTraffic(req.originalUrl || req.url);
-    const suppressPreviewBody = hostedIdentityTraffic || isAccountCredentialRequest(req) || isDatabasePassCredentialRequest(req) || !!normalizedPrivateWorkspacePath(req.path)
+    const suppressPreviewBody = hostedIdentityTraffic || isOperatorTraffic(req.path) || isAccountCredentialRequest(req) || isDatabasePassCredentialRequest(req) || !!normalizedPrivateWorkspacePath(req.path)
       || /^\/api\/cluster\/identity\//i.test(req.path)
       || [req.originalUrl, req.url].some((value) => isHostedSitePreviewRequest(value || '/'));
     const requestCapture = createBodyCapture(suppressPreviewBody ? 0 : undefined, req.headers['content-type']);
@@ -3004,6 +3062,7 @@ export function createServer(deps: ServerDeps): express.Express {
     };
 
     res.once('finish', () => {
+      if (!counted) { counted = true; controlTraffic.close(isStream, res.statusCode); }
       completeActiveRequest();
       // 路由可声明本次请求不值得落 HTTP 日志（2026-09-08：webhook CI 噪声廉价 ack，
       // 每条都写 Mongo 是宿主过载的一部分）。active 表照常收尾。
@@ -3084,11 +3143,9 @@ export function createServer(deps: ServerDeps): express.Express {
   });
 
   // ── Switch domain middleware (before auth) ──
-  const switchDomain = deps.config.switchDomain?.toLowerCase();
   if (switchDomain) {
     app.use((req, res, next) => {
-      const host = (req.headers.host || '').split(':')[0].toLowerCase();
-      if (host === switchDomain) {
+      if (isSwitchHost(req)) {
         deps.proxyService.handleSwitchFromExpress(req, res);
         return;
       }
@@ -3712,8 +3769,9 @@ export function createServer(deps: ServerDeps): express.Express {
       if (req.method === 'POST' && req.path === '/api/github/webhook') return next();
       // E6 验收报告匿名分享：`/r/:token` 由 token 自鉴权（不可枚举随机串），公开只读。
       if (req.method === 'GET' && /^\/r\/[^/]+$/.test(req.path)) return next();
-      // 公开状态页 `/s/:token`：同款 token 自鉴权，公开只读的 SPA 入口。
+      // 公开状态页 `/s/:token` 与自由画板免登录只读分享 `/b/:token`：token 自鉴权，公开只读。
       if (req.method === 'GET' && /^\/s\/[a-f0-9]{32}$/.test(req.path)) return next();
+      if (req.method === 'GET' && /^\/b\/[a-f0-9]{32}$/.test(req.path)) return next();
       // 验收报告图片资源：name 为内容寻址 sha256+扩展名（不可枚举），公开只读，
       // 供跨源（如 MAP 知识库）渲染报告时直接加载正文里的截图。
       if (req.method === 'GET' && req.path.startsWith('/api/reports/assets/')) return next();
@@ -4715,6 +4773,11 @@ export function createServer(deps: ServerDeps): express.Express {
   // disabled. Explicit keys still have to be valid on protected APIs.
   app.use((req, _res, next) => {
     const h = trustedClusterIdentity(req) ? undefined : presentedAiAccessKey(req);
+    // Even on an open controller receipts and approval grants belong to a verified caller.
+    if (authMode === 'disabled' && isOperatorTraffic(req.path) && !isAuthenticatedHuman(req) && !trustedClusterIdentity(req)) {
+      const session = resolveAiSession(req, deps.stateService);
+      if (session) Object.assign(req, { _aiSession: session });
+    }
     const rejectInvalidAgentKey = () => authMode === 'disabled' && req.path.startsWith('/api/')
       && !isPublicAccessRequestRoute(req.method, req.path) && !isAuthenticatedHuman(req)
       && resolveAiSession(req, deps.stateService)?.id !== 'static';
@@ -5393,7 +5456,11 @@ export function createServer(deps: ServerDeps): express.Express {
       fromSha: record.fromSha,
       toSha: record.toSha,
       status: record.status,
+      timingVersion: record.timingVersion,
+      startedAt: record.startedAt,
       durationMs: record.durationMs,
+      readyAt: record.readyAt,
+      handoffMs: record.handoffMs,
       totalElapsedMs: record.totalElapsedMs,
       updateMode: record.updateMode,
       timings: record.timings,
@@ -5986,10 +6053,17 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new ExperienceArchive(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db') : undefined;
   app.locals.browserEvidence = Boolean(archive);
   if (archive) deps.registerResourceShutdown?.(() => archive.close());
+  const operations = !isPreviewInstance() && deps.registerResourceShutdown
+    ? new OpsHistory(() => deps.stateService.getState(), planningMongoUri,
+      process.env.CDS_MONGO_DB || 'cds_state_db', Boolean(archive), new SignalSampler(deps.config.repoRoot,controlTraffic)) : undefined;
+  if (operations) {
+    operations.start();
+    deps.registerResourceShutdown?.(() => operations.close());
+  }
   app.use('/api', createCdsSystemDiagnosticsRouter(archive && {
     store: archive,
     currentBuild: async () => (await fs.promises.readFile(path.join(installedWebDist, '.build-sha'), 'utf8')).trim(),
-  }));
+  }, operations));
   // 离机备份（R2）配置入口，系统级。先实测再落盘、落盘后热生效，见 routes/cds-system-offsite-backup.ts。
   app.use('/api', createCdsSystemOffsiteBackupRouter());
   app.use('/api', createCdsSystemSealedStorageRouter({
@@ -6181,6 +6255,15 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new MongoProjectRevisionStore<DesignWorkspaceCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_workspace_commits')
     : new FileProjectRevisionStore<DesignWorkspaceCommit>(path.join(
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-workspace'));
+  const designBoardStore: ProjectRevisionStore<DesignBoardCommit> = planningMongoUri
+    ? new MongoProjectRevisionStore<DesignBoardCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_board_commits')
+    : new FileProjectRevisionStore<DesignBoardCommit>(path.join(
+      path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-boards'));
+  const designBoards = new DesignBoardService(designBoardStore, {
+    readDesigns: (projectId, actor) => designWorkspace.designEntries(projectId, actor),
+    knownProjects: () => deps.stateService.getProjects().map(project => project.id),
+    promoteBrief: (projectId, actor, input) => designWorkspace.promoteBoardFrameBrief(projectId, actor, input),
+  });
   const installedWebDist = path.join(deps.config.repoRoot, 'cds', 'web', 'dist');
   const isolatedDesignBrowser = !isPreviewInstance() && clusterIdentity.getConfig()?.role !== 'member'
     && fs.existsSync(path.join(installedWebDist, '.build-sha'));
@@ -6197,6 +6280,7 @@ export function createServer(deps: ServerDeps): express.Express {
   const pullRequestMerges = createPullRequestMerges({ recorded: (projectId, numbers) => planning.mergedPullRequests(projectId, numbers),
     read: releaseMergeBackReader(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore) });
   designWorkspace = new DesignWorkspaceService(designStore, {
+    boards: designBoards,
     readOnlyExample: projectId => {
       if (projectId !== PREVIEW_DEMO_PROJECT_ID || !isPreviewInstance()) return;
       const project = deps.stateService.getProject(projectId);
@@ -6209,7 +6293,7 @@ export function createServer(deps: ServerDeps): express.Express {
       cdsAt: sha => {
         const update = deps.stateService.getSelfUpdateHistory(20)
           .find(row => row.status === 'success' && row.toSha && sha.startsWith(row.toSha.toLowerCase()));
-        return update ? new Date(Date.parse(update.ts) + (update.totalElapsedMs ?? 0)).toISOString() : undefined;
+        return selfUpdateCompletionAt(update);
       },
       production: projectId => readDesignProductionRelease(deps.stateService, projectId),
       applicationRoots: projectId => deps.stateService.getBuildProfiles().filter(profile => profile.projectId === projectId)
@@ -6337,6 +6421,8 @@ export function createServer(deps: ServerDeps): express.Express {
   const designShareHandoff = isPreviewInstance() ? undefined : designShareHandoffConfig(publicBaseUrl, process.env);
   app.use('/api', createDesignWorkspaceRouter({
     service: designWorkspace,
+    boards: designBoards,
+    knownProjects: () => deps.stateService.getProjects().map(project => project.id),
     resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
     mapShareHandoff: () => designShareHandoff,
     reviewCandidates: async projectId => (await projectMemberDirectory(projectId))
@@ -6352,6 +6438,42 @@ export function createServer(deps: ServerDeps): express.Express {
         feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true } : null;
     },
   }));
+  // 免登录只读签名分享与飞书/外部文档嵌入入口 `/b/:token`（不携带管理台会话，允许跨源 iframe 嵌入）
+  app.get('/b/:token', async (req, res) => {
+    res.set({
+      'Cache-Control': 'private, no-store, no-transform',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy':
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors *",
+    });
+    try {
+      const resolved = await designBoards.resolvePublicShare(
+        req.params.token,
+        deps.stateService.getProjects().map(project => project.id),
+      );
+      const frame = typeof req.query.frame === 'string' && req.query.frame.trim() ? req.query.frame.trim() : undefined;
+      res
+        .status(200)
+        .type('text/html; charset=utf-8')
+        .send(
+          toPortableDcHtml(resolved.board, {
+            readOnlyShare: true,
+            expiresAt: resolved.share.expiresAt,
+            ...(frame ? { singleFrameSelector: frame } : {}),
+          }),
+        );
+    } catch (error) {
+      const status = error instanceof PlanningError ? error.status : 404;
+      const msg = error instanceof PlanningError ? error.message : '未找到对应的公开自由画板分享链接';
+      res
+        .status(status)
+        .type('text/html; charset=utf-8')
+        .send(
+          `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><title>分享链接不可用</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#f4f5f8;color:#0f172a;font-family:Inter,system-ui,sans-serif;"><div style="padding:24px 28px;border-radius:16px;background:#fff;border:1px solid rgba(15,23,42,0.12);max-width:440px;text-align:center;"><h1 style="font-size:16px;margin:0 0 8px;">画板分享链接不可用</h1><p style="font-size:13px;color:#475569;margin:0;">${msg.replace(/[<>&"]/g, '')}</p></div></body></html>`,
+        );
+    }
+  });
   app.get('/api/auth/design/notices', async (req, res) => {
     res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' });
     res.locals.cdsSkipHttpLog = true;
@@ -6386,7 +6508,7 @@ export function createServer(deps: ServerDeps): express.Express {
     });
     try {
       await Promise.race([deadline, stopPlanningSweep().then(async () => {
-        await Promise.all([planningStore.close?.(), designStore.close?.(), previewAccessStore.close?.()]);
+        await Promise.all([planningStore.close?.(), designStore.close?.(), designBoardStore.close?.(), previewAccessStore.close?.()]);
       })]);
     } finally {
       clearTimeout(timer);

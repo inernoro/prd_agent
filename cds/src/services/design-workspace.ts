@@ -39,6 +39,7 @@ import {
 } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import type { ProjectRevisionAsset, ProjectRevisionStore } from './project-revision-store.js';
+import type { DesignBoardService } from './design-board.js';
 import {
   BUILTIN_FRAMEWORK_PROFILES,
   DEFAULT_ACTIVE_GOVERNANCE_TIER,
@@ -721,6 +722,7 @@ export class DesignWorkspaceService {
     activity?: Pick<AgentActivityStore, 'latest' | 'forDesign'>;
     /** 这些 PR 合并了没有、主站部署的提交包含它们没有。没返回的 PR、为空的 included 都表示查不到。 */
     shipping?: (projectId: string, pullRequests: number[], installed?: Preview) => Promise<DesignShippingFacts>;
+    boards?: DesignBoardService;
     now?: () => Date;
   } = {}) {}
 
@@ -996,7 +998,14 @@ export class DesignWorkspaceService {
     const judgeTypes = [...new Map(templates.flatMap(template => template.judgeTypes ?? []).map(type => [type.id, type])).values()];
     const ways = [...designQuestionWays, ...templates.flatMap(template => template.designWay
       ? [{ ...template.designWay, questionCount: template.cases.filter(item => item.environments.includes('cds')).length }] : [])];
+    const boards = !detail && this.deps.boards
+      ? await this.deps.boards.list(projectId, actor, {
+          summary: Boolean(projection && 'summary' in projection),
+          designs: [...state.designs.values()],
+        })
+      : undefined;
     return { projectId, designs, frameworks: structuredClone([...state.frameworks.values()]),
+      ...(boards?.length ? { boards } : {}),
       ...(ways.length ? { ways } : {}), ...(judgeTypes.length ? { judgeTypes } : {}),
       ...(coverPending ? { coverPending: true } : {}),
       requirements: visibleRequirements(state),
@@ -1119,7 +1128,30 @@ export class DesignWorkspaceService {
         return { id: frame.id, title: latest.title, latestVersion: latest.version,
           ...(adoptedVersion ? { adoptedVersion } : {}) };
       }),
+      ...(this.deps.boards
+        ? await this.deps.boards
+            .list(projectId, actor, { summary: true, designs: [...state.designs.values()] })
+            .then(rows =>
+              rows.length
+                ? {
+                    boards: rows.map(b => ({
+                      id: b.id,
+                      title: b.title,
+                      frameCount: b.frames.length,
+                      updatedAt: b.updatedAt,
+                      ...(b.scope ? { scope: structuredClone(b.scope) } : {}),
+                    })),
+                  }
+                : {},
+            )
+        : {}),
     };
+  }
+
+  async designEntries(projectId: string, actor: DesignActor): Promise<DesignEntry[]> {
+    requireProjectRead(actor);
+    const state = await this.load(projectId);
+    return [...state.designs.values()];
   }
 
   async viewed(projectId: string, actor: DesignActor, value: unknown) {
@@ -2443,6 +2475,60 @@ export class DesignWorkspaceService {
     return issueDesignShareHandoff(config, binding, projectId, id, preparation, designDigest(prototype.bytes));
   }
 
+  async promoteBoardFrameBrief(
+    projectId: string,
+    actor: DesignActor,
+    input: {
+      requestId: string;
+      boardId: string;
+      frameCode: string;
+      designKey: string;
+      title: string;
+      requirements: string;
+      scope?: DesignScope;
+    },
+  ): Promise<Receipt> {
+    const requestId = designId(input.requestId, '请求编号');
+    const designKey = designIntakeKey(input.designKey);
+    const boardId = designId(input.boardId, '画板编号');
+    const frameCode = planningText(input.frameCode, '画框代号', 32);
+    const title = planningText(input.title, '设计需求标题', 180);
+    const requirements = planningText(input.requirements, '设计需求说明', 8_000);
+    return this.mutate(projectId, actor, requestId, { op: 'board.promoteBrief', ...input }, ({ state, now }) => {
+      const prior = state.requirements.get(designKey);
+      const nextVersion = (prior?.planVersion ?? 0) + 1;
+      let validScope: DesignScope | undefined = input.scope ?? prior?.scope;
+      if (validScope && state.systems.size > 0) {
+        const sys = state.systems.get(validScope.systemId);
+        if (!sys || !sys.modules.some(m => m.id === validScope!.moduleId)) {
+          validScope = undefined;
+        }
+      }
+      const value: DesignRequirement = {
+        designKey,
+        planId: boardId,
+        planVersion: nextVersion,
+        proposalId: `BPR-${boardId}-${frameCode.replace(/[^A-Za-z0-9_-]/g, '') || 'WIN'}`,
+        title,
+        requirements,
+        sharedAt: now,
+        owner: prior?.owner ?? identity(actor),
+        ...(prior?.assignee ? { assignee: prior.assignee } : {}),
+        ...(prior?.replies ? { replies: prior.replies } : {}),
+        ...(validScope ? { scope: validScope } : {}),
+      };
+      return {
+        result: {
+          type: 'brief.promote_from_board',
+          designKey,
+          planId: boardId,
+          version: nextVersion,
+        },
+        changes: { brief: { designKey, value } },
+      };
+    });
+  }
+
   private comment(type: string, input: Record<string, unknown>, { actor, now }: Context, entry: DesignEntry): Update {
     let comment: DesignComment;
     if (type === 'comment.create') {
@@ -3291,7 +3377,8 @@ export class DesignWorkspaceService {
       if (entry.frozen !== version.version) conflict('请先定稿要验收的版本');
       if (actor.gitPublishOnly) forbidden('请使用具备验收写权限的项目凭据');
       if (!version.acceptance.length && !designMethodPlanEnabled(version)) conflict('这一版尚未声明验收项');
-      const requestedScope = input.scope ?? (designQuestionPlanEnabled(version) ? 'changed' : undefined);
+      const explicitQuestionPlan = Boolean(version.highlights || version.ways || version.waysOff);
+      const requestedScope = input.scope ?? (explicitQuestionPlan || (designQuestionPlanEnabled(version) && this.deps.acceptanceTasks) ? 'changed' : undefined);
       if (requestedScope !== undefined && requestedScope !== 'all' && requestedScope !== 'changed') return invalidDesign('请选择全部检查项或有变化的检查项');
       if (input.target !== undefined && input.target !== 'installed') return invalidDesign('请选择主用 CDS 或有效的 PR 预览');
       const installed = input.target === 'installed';

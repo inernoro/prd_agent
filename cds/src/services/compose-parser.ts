@@ -12,6 +12,7 @@
  */
 
 import fs from 'node:fs';
+import { deployModeImage } from './deploy-mode-image.js';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import type { InfraService, InfraVolume, InfraHealthCheck, BuildProfile, CacheMount, RoutingRule, DeployModeOverride, ResourceLimits, WebEntryConfig, ServiceRole, StorageBinding, StaticWebConfig } from '../types.js';
@@ -108,6 +109,7 @@ interface ComposeFile {
     label?: string;
     command?: string;
     image?: string;
+    dockerImage?: string;
     env?: Record<string, string>;
     /** 2026-06-23 极速版：预构建镜像模式（跳过 source mount,docker pull + run）。 */
     prebuilt?: boolean;
@@ -695,7 +697,7 @@ function parseStandardCompose(doc: ComposeFile): CdsComposeConfig {
         parsed[modeId] = {
           label: mode.label || modeId,
           command: mode.command,
-          dockerImage: mode.image,
+          dockerImage: deployModeImage(mode, true),
           env: mode.env,
           ...(mode.staticWeb !== undefined ? { staticWeb: parseStaticWeb(mode.staticWeb) } : {}),
           ...(mode.prebuilt !== undefined ? { prebuilt: mode.prebuilt === true || (mode.prebuilt as unknown) === 'true' } : {}),
@@ -941,11 +943,12 @@ export function toCdsCompose(
     if (p.deployModes && Object.keys(p.deployModes).length > 0) {
       const modes: Record<string, DeployModeYaml> = {};
       for (const [modeId, mode] of Object.entries(p.deployModes)) {
+        const image = deployModeImage(mode, true);
         modes[modeId] = {
           label: mode.label,
           ...(mode.staticWeb ? { staticWeb: mode.staticWeb } : {}),
           ...(mode.command ? { command: mode.command } : {}),
-          ...(mode.dockerImage ? { image: mode.dockerImage } : {}),
+          ...(image ? { image } : {}),
           ...(mode.env ? { env: mode.env } : {}),
           ...(mode.prebuilt ? { prebuilt: true } : {}),
           ...(mode.containerPort !== undefined ? { containerPort: mode.containerPort } : {}),
