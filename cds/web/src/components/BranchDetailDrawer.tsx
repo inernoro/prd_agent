@@ -3416,7 +3416,7 @@ export function BranchDetailDrawer({
                         title="更多分支操作"
                         aria-label="更多分支操作"
                       >
-                        <MoreHorizontal className="h-5 w-5" />
+                        <MoreHorizontal />
                       </Button>
                     )}
                   >
