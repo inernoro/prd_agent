@@ -53,10 +53,10 @@ const branches = projects.flatMap(p => topics.slice(0, p.branchCount).map(([bran
   id: p.id + '-' + i, projectId: p.id, branch, subject, previewSlug: p.slug + '-' + i,
   createdAt: ago(2400 + i * 40), lastDeployAt: ago(4 + i * 11), lastPushAt: ago(5 + i * 11),
   commitSha: (6342483 + i * 375181).toString(16).padEnd(40, '0'),
-  builder: { name: ['Lin', 'Alex', 'Taylor', 'Chen'][i % 4] }, tags: !i ? ['主干'] : [],
+  builder: { name: ['林一', '小安', '季舟', '陈晨'][i % 4] }, tags: !i ? ['主干'] : [],
 })));
 const reports = topics.slice(0, 7).map(([, title], i) => ({
-  id: 'sample-' + i, title: '界面演示 · ' + title, format: 'markdown', createdAt: ago(i * 260 + 42),
+  id: 'sample-' + i, title: '界面演示 · ' + title, format: 'markdown', sizeBytes: 112, reportType: 'acceptance', createdAt: ago(i * 260 + 42),
   projectId: FIXTURE_PROJECT_ID, branch: branches[i].branch, commitSha: branches[i].commitSha,
   folderId: null, verdict: i === 3 ? 'fail' : 'pass', defectCounts: { p0: 0, p1: i === 3 ? 1 : 0, p2: 0 },
 }));
@@ -71,6 +71,33 @@ function read(path, params) {
   if (/^\/api\/branches\/[^/]+$/.test(path)) return branches.find(b => b.id === path.split('/')[3]) || branches[0];
   if (path === '/api/reports') return { reports: reports.filter(r => !projectId || r.projectId === projectId) };
   if (path === '/api/report-folders') return { folders: [] };
+  if (path === '/api/cds-system/connections') return { connections: [] };
+  if (path === '/api/acceptance/templates') return { templates: [] };
+  if (path === '/api/acceptance/tasks') return { tasks: [] };
+  if (path === '/api/acceptance/matrix') return { tasks: [], rows: [] };
+  if (path === '/api/uptime/incidents') return { incidents: [] };
+  if (path === '/api/uptime/summary') {
+    const time = Date.now();
+    const targets = projects.slice(0, 5).map((p, i) => ({
+      id: 'api-' + p.id, projectId: p.id, projectName: p.name, name: p.name + ' · 服务检查',
+      branchId: p.id + '-0', profileId: 'api', probeKind: 'http', source: 'custom',
+      environment: 'staging', environmentLabel: '演示环境', subscribed: true, overviewIncluded: true, functional: true,
+      status: 'up', lastSample: { t: time, up: true, ms: 20 + i, code: 200 }, buckets: [],
+      availability24h: 1, availability7d: 1, avgLatencyMs24h: 20 + i, sampleCount24h: 96,
+      statusSince: time - 86400000, incidentCount: 0, openIncidentSince: null,
+      intervalSeconds: 30, timeoutMs: 5000, probeDescription: '演示接口状态',
+    }));
+    return { enabled: true, generatedAt: time, intervalSeconds: 30, timeoutMs: 5000, failureThreshold: 3,
+      firstDataEtaSeconds: 30, lastCycleAt: time, overall: { total: 5, up: 5, down: 0, paused: 0, unknown: 0, ok: true }, targets };
+  }
+  if (path === '/api/code-reviews') {
+    const tasks = reports.map((item, i) => ({ id: 'review-' + i, title: topics[i][1], projectId: item.projectId,
+      sourceType: 'github', sourceName: 'demo-' + i, branchName: item.branch, status: 'completed', phase: 'completed',
+      progress: { totalFiles: 8, scannedFiles: 8 }, createdAt: item.createdAt, updatedAt: item.createdAt,
+      delivery: { status: 'not_requested' }, findingsSummary: item.defectCounts, reportId: item.id }));
+    return { ...resolveFixture(path), tasks, totals: { source: tasks.length, report: 0, all: tasks.length },
+      historyCount: tasks.length, page: { offset: 0, limit: 10, total: tasks.length, nextOffset: null } };
+  }
   const now = new Date(), days = Number(params.get('days') || 7);
   if (path === '/api/reports/overview') return { overview: buildReportsOverview(reports, [], { to: now, days }) };
   if (path === '/api/reports/pipeline') return {

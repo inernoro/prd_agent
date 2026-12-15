@@ -27,6 +27,10 @@ const output = await build({
       // browser back and forward and card transitions using hash history.
       if (id.endsWith('/components/layout/RouteMotion.tsx'))
         return source.replace('import { createBrowserHistory,', 'import { createHashHistory as createBrowserHistory,');
+      // Settings uses an inner fragment. Keep the enclosing file route intact.
+      if (id.endsWith('/pages/CdsSettingsPage.tsx'))
+        return source.replace("window.location.hash.replace(/^#/, '')", "window.location.hash.split('#')[2] || ''")
+          .replace('`#${activeTab}`', "window.location.hash.split('#').slice(0, 2).join('#') + '#' + activeTab");
     },
   }],
   build: {
@@ -57,13 +61,19 @@ async function open(viewport, mobile = false) {
   const page = await ctx.newPage();
   page.setDefaultTimeout(7000);
   page.on('pageerror', e => { errors.push(e.message); console.error(e.stack?.slice(0, 450)); });
-  page.on('request', r => { if (/^https?:/.test(r.url())) errors.push('Unexpected external request'); });
+  page.on('request', r => { if (/^https?:/.test(r.url())) errors.push('Unexpected external request to ' + new URL(r.url()).hostname); });
+  page.on('console', m => {
+    if (m.type() === 'error' && m.text().includes('[cds-dashboard] render failed')) {
+      errors.push(m.text().slice(0, 300));
+      console.error(m.text().slice(0, 300));
+    }
+  });
   await page.goto(url);
   return page;
 }
 async function shot(page, name) {
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(540);
+  await page.waitForTimeout(780);
   const state = await page.evaluate(() => ({
     route: location.hash, scheme: document.documentElement.dataset.theme,
     text: (document.querySelector('.cds-main')?.innerText || '').trim().slice(0, 100),
@@ -116,16 +126,18 @@ try {
   try {
     await mobile.locator(card).waitFor();
     await shot(mobile, 'mobile-projects');
-    await mobile.locator('[aria-label="打开导航菜单"]').tap();
-    await mobile.locator('.cds-mobile-drawer').waitFor();
+    await mobile.locator('[aria-label="打开导航菜单"]:visible').tap();
+    await mobile.locator('.cds-mobile-drawer.is-open[aria-hidden="false"]').waitFor();
     await shot(mobile, 'mobile-menu');
     await mobile.keyboard.press('Escape');
-    await mobile.locator('.cds-mobile-drawer').waitFor({ state: 'hidden' });
+    await mobile.locator('.cds-mobile-drawer[aria-hidden="true"]:not(.is-open)').waitFor({ state: 'attached' });
     await mobile.locator(card + ' .cds-project-card-link').tap();
     await mobile.locator(branch).waitFor();
     await shot(mobile, 'mobile-branches');
   } finally { await mobile.context().close(); }
   assert.equal(checks[0].columns, 5);
+  assert.equal(checks.find(s => s.name === 'projects-dark')?.columns, 5);
+  assert(checks.every(s => s.text), 'A screen has no readable content');
   assert(checks.every(s => s.overflow <= 1));
   assert.deepEqual(errors, []);
 } catch (err) {
