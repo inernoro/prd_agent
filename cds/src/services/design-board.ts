@@ -1,0 +1,2099 @@
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import type { Browser } from 'playwright';
+import type { DesignEntry, DesignScope } from '../shared/design-workspace.js';
+import {
+  alignNotesToFrames,
+  applyJsonCanvasDocument,
+  arrangeBoardFrames,
+  attachBoardDesignReferences,
+  buildBoardZipBytes,
+  buildW3cDesignTokensJson,
+  parseBoardZipBytes,
+  parsePortableDcHtml,
+  renderBoardReviewDocumentHtml,
+  resolveBoardFrameSrcDoc,
+  summarizeBoardDeviceHint,
+  toJsonCanvasDocument,
+  toPortableDcHtml,
+  type DesignBoardEdge,
+  type DesignBoardEntry,
+  type DesignBoardFrame,
+  type DesignBoardFrameComment,
+  type DesignBoardFrameVote,
+  type DesignBoardLayoutMode,
+  type DesignBoardNote,
+  type DesignBoardNoteColor,
+  type DesignBoardShareRecord,
+  type DesignBoardTemplateKind,
+  type JsonCanvasDocument,
+} from '../shared/design-board.js';
+import type { DesignActor } from './design-workspace.js';
+import { parseDesignScope } from './design-package.js';
+import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
+import type { ProjectRevisionStore } from './project-revision-store.js';
+
+const MAX_BOARD_FRAMES = 40;
+const MAX_BOARD_NOTES = 60;
+const MAX_BOARD_TOTAL_BYTES = 12 * 1024 * 1024;
+const MAX_BOARD_EDGES = 120;
+const MAX_BOARD_SHARES = 30;
+const MAX_FRAME_HTML_BYTES = 512 * 1024;
+const VALID_TEMPLATES = new Set<DesignBoardTemplateKind>([
+  'mob-1a',
+  'mob-1b',
+  'mob-1c',
+  'mob-1d',
+  'mob-1e',
+  'gw-split',
+  'gw-matrix',
+  'cds-tree',
+  'cds-table',
+  'cds-lanes',
+]);
+const VALID_NOTE_COLORS = new Set<DesignBoardNoteColor>(['neutral', 'violet', 'amber', 'emerald']);
+const SECRET_LEAK_PATTERN =
+  /(?:\bAI_ACCESS_KEY\s*=\s*\S+|\bcds[pu]_[A-Za-z0-9_-]{12,}|\bghp_[A-Za-z0-9]{20,}|\bsk-(?:ant|proj)-[A-Za-z0-9_-]{16,})/i;
+
+export type DesignBoardExportFormat = 'dc-html' | 'canvas' | 'tokens' | 'zip' | 'png' | 'pdf';
+
+export type DesignBoardReceiptResult = {
+  type: string;
+  boardId: string;
+  frameId?: string;
+  frameCount?: number;
+  shareId?: string;
+  designKey?: string;
+};
+
+type PendingBriefPromotion = {
+  requestId: string;
+  boardId: string;
+  frameCode: string;
+  designKey: string;
+  title: string;
+  requirements: string;
+  scope?: DesignScope;
+};
+
+type RequestReceipt = {
+  key: string;
+  fingerprint: string;
+  result: DesignBoardReceiptResult;
+  pendingBriefPromotion?: PendingBriefPromotion;
+};
+
+export type DesignBoardCommit = {
+  projectId: string;
+  revision: number;
+  request: RequestReceipt;
+  board?: DesignBoardEntry;
+  deletedBoardId?: string;
+};
+
+type BoardProjectState = {
+  revision: number;
+  boards: Map<string, DesignBoardEntry>;
+  requests: Map<string, RequestReceipt>;
+};
+
+export class InMemoryBoardRevisionStore implements ProjectRevisionStore<DesignBoardCommit> {
+  private readonly history = new Map<string, DesignBoardCommit[]>();
+
+  async read(projectId: string, after: number): Promise<DesignBoardCommit[]> {
+    return (this.history.get(projectId) ?? [])
+      .filter(row => row.revision > after)
+      .map(row => structuredClone(row));
+  }
+
+  async append(commit: DesignBoardCommit): Promise<boolean> {
+    const list = this.history.get(commit.projectId) ?? [];
+    if (list.some(row => row.revision === commit.revision)) return false;
+    list.push(structuredClone(commit));
+    list.sort((a, b) => a.revision - b.revision);
+    this.history.set(commit.projectId, list);
+    return true;
+  }
+}
+
+function requireRead(actor: DesignActor) {
+  if (!actor?.permissions.includes('read')) {
+    rejectPlanning(404, 'design_not_found', '没有可访问的设计项目');
+  }
+}
+
+function requireWrite(actor: DesignActor) {
+  requireRead(actor);
+  if (!actor.permissions.includes('write')) {
+    rejectPlanning(403, 'design_write_required', '当前凭据没有画板写入权限');
+  }
+}
+
+export function normalizeBoardId(value: unknown, label = '画板编号'): string {
+  if (typeof value !== 'string') {
+    rejectPlanning(400, 'invalid_board_id', `请提供有效的${label}`);
+  }
+  const trimmed = value.trim().toUpperCase();
+  if (!/^BRD-[A-Z0-9]{4,16}$/.test(trimmed)) {
+    rejectPlanning(400, 'invalid_board_id', `${label}格式须为 BRD-XXXX`);
+  }
+  return trimmed;
+}
+
+function generateBoardId(existing: ReadonlyMap<string, unknown>): string {
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const candidate = `BRD-${randomBytes(3).toString('hex').toUpperCase().slice(0, 6)}`;
+    if (!existing.has(candidate)) return candidate;
+  }
+  return `BRD-${randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+}
+
+function sanitizeLayoutMode(value: unknown, fallback: DesignBoardLayoutMode = 'row'): DesignBoardLayoutMode {
+  return value === 'row' || value === 'grid' || value === 'freeform' ? value : fallback;
+}
+
+function checkNoSecretInHtml(html: string) {
+  if (SECRET_LEAK_PATTERN.test(html)) {
+    rejectPlanning(422, 'board_secret_rejected', '画板 HTML 不得包含访问密钥或私有令牌');
+  }
+}
+
+function sanitizeVotes(raw: unknown, fallback?: DesignBoardFrameVote[]): DesignBoardFrameVote[] | undefined {
+  if (raw === undefined) return fallback ? structuredClone(fallback) : undefined;
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: DesignBoardFrameVote[] = [];
+  for (const item of raw.slice(0, 100)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const actorId = typeof obj.actorId === 'string' && obj.actorId.trim() ? obj.actorId.trim().slice(0, 120) : '';
+    if (!actorId || seen.has(actorId)) continue;
+    seen.add(actorId);
+    const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 64) : actorId;
+    const votedAt = typeof obj.votedAt === 'string' && obj.votedAt.trim() ? obj.votedAt.trim().slice(0, 40) : new Date().toISOString();
+    out.push({ actorId, label, votedAt });
+  }
+  return out.length ? out : undefined;
+}
+
+function sanitizeComments(raw: unknown, fallback?: DesignBoardFrameComment[]): DesignBoardFrameComment[] | undefined {
+  if (raw === undefined) return fallback ? structuredClone(fallback) : undefined;
+  if (!Array.isArray(raw)) return undefined;
+  const out: DesignBoardFrameComment[] = [];
+  for (const item of raw.slice(0, 60)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const body = typeof obj.body === 'string' ? obj.body.trim().slice(0, 400) : '';
+    if (!body) continue;
+    checkNoSecretInHtml(body);
+    const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : `BFC-${randomUUID().slice(0, 8)}`;
+    const actorId = typeof obj.actorId === 'string' && obj.actorId.trim() ? obj.actorId.trim().slice(0, 120) : 'member';
+    const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 64) : actorId;
+    const createdAt =
+      typeof obj.createdAt === 'string' && obj.createdAt.trim() ? obj.createdAt.trim().slice(0, 40) : new Date().toISOString();
+    out.push({ id, actorId, label, body, createdAt });
+  }
+  return out.length ? out : undefined;
+}
+
+function sanitizeFrame(
+  raw: unknown,
+  index: number,
+  previous?: DesignBoardFrame,
+): DesignBoardFrame {
+  if (!raw || typeof raw !== 'object') {
+    rejectPlanning(400, 'invalid_board_frame', `第 ${index + 1} 张画框格式无效`);
+  }
+  const item = raw as Record<string, unknown>;
+  const code =
+    typeof item.code === 'string' && item.code.trim()
+      ? item.code.trim().slice(0, 32)
+      : previous?.code ?? `1${String.fromCharCode(97 + (index % 26))}`;
+  const idRaw =
+    typeof item.id === 'string' && item.id.trim()
+      ? item.id.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64)
+      : previous?.id ?? `frame-${index + 1}-${code.replace(/[^a-zA-Z0-9_-]/g, '') || index + 1}`;
+  const title =
+    typeof item.title === 'string' && item.title.trim()
+      ? planningText(item.title, '画框标题', 160)
+      : previous?.title ?? `${code} 画面`;
+  const rawFile =
+    typeof item.file === 'string' && item.file.trim()
+      ? item.file.trim().replace(/^.*[/\\]/, '').replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 96)
+      : previous?.file ?? `${code}.html`;
+  const file = /\.(?:dc\.)?html?$/i.test(rawFile) ? rawFile : `${rawFile}.html`;
+
+  const x = Number.isFinite(Number(item.x)) ? Math.round(Number(item.x)) : previous?.x ?? 32 + index * 400;
+  const y = Number.isFinite(Number(item.y)) ? Math.round(Number(item.y)) : previous?.y ?? 24;
+  const width = Number.isFinite(Number(item.width))
+    ? Math.min(2560, Math.max(200, Math.round(Number(item.width))))
+    : previous?.width ?? 375;
+  const height = Number.isFinite(Number(item.height))
+    ? Math.min(2400, Math.max(200, Math.round(Number(item.height))))
+    : previous?.height ?? 520;
+
+  const template =
+    item.template === null || item.template === ''
+      ? undefined
+      : typeof item.template === 'string' && VALID_TEMPLATES.has(item.template as DesignBoardTemplateKind)
+        ? (item.template as DesignBoardTemplateKind)
+        : previous?.template;
+
+  let html: string | undefined;
+  if (typeof item.html === 'string') {
+    const bytes = Buffer.byteLength(item.html, 'utf8');
+    if (bytes > MAX_FRAME_HTML_BYTES) {
+      rejectPlanning(413, 'board_frame_too_large', `画框 ${code} HTML 超过 512 KiB 限制`);
+    }
+    checkNoSecretInHtml(item.html);
+    html = item.html;
+  } else if (item.html === null) {
+    html = undefined;
+  } else {
+    html = previous?.html;
+  }
+
+  const votes = sanitizeVotes(item.votes, previous?.votes);
+  const comments = sanitizeComments(item.comments, previous?.comments);
+
+  return {
+    id: idRaw,
+    code,
+    title,
+    file,
+    x: Math.max(-8000, Math.min(16000, x)),
+    y: Math.max(-8000, Math.min(16000, y)),
+    width,
+    height,
+    ...(template ? { template } : {}),
+    ...(html !== undefined ? { html } : {}),
+    ...(votes ? { votes } : {}),
+    ...(comments ? { comments } : {}),
+  };
+}
+
+function sanitizeNote(raw: unknown, index: number, previous?: DesignBoardNote): DesignBoardNote {
+  if (!raw || typeof raw !== 'object') {
+    rejectPlanning(400, 'invalid_board_note', `第 ${index + 1} 张方案便签格式无效`);
+  }
+  const item = raw as Record<string, unknown>;
+  const id =
+    typeof item.id === 'string' && item.id.trim()
+      ? item.id.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64)
+      : previous?.id ?? `note-${index + 1}-${randomBytes(2).toString('hex')}`;
+  const title =
+    typeof item.title === 'string' && item.title.trim()
+      ? planningText(item.title, '便签标题', 140)
+      : previous?.title ?? `方案说明 ${index + 1}`;
+  const optText = (val: unknown, fallback: string | undefined, max: number) => {
+    if (val === null || val === '') return undefined;
+    if (typeof val === 'string' && val.trim()) {
+      const t = val.trim().slice(0, max);
+      checkNoSecretInHtml(t);
+      return t;
+    }
+    return fallback;
+  };
+  const definition = optText(item.definition, previous?.definition, 400);
+  const approach = optText(item.approach, previous?.approach, 400);
+  const tradeoff = optText(item.tradeoff, previous?.tradeoff, 400);
+  const text = optText(item.text, previous?.text, 1000);
+  const x = Number.isFinite(Number(item.x)) ? Math.round(Number(item.x)) : previous?.x ?? 40 + index * 400;
+  const y = Number.isFinite(Number(item.y)) ? Math.round(Number(item.y)) : previous?.y ?? -160;
+  const width = Number.isFinite(Number(item.width))
+    ? Math.min(1200, Math.max(180, Math.round(Number(item.width))))
+    : previous?.width ?? 375;
+  const height = Number.isFinite(Number(item.height))
+    ? Math.min(900, Math.max(88, Math.round(Number(item.height))))
+    : previous?.height ?? 156;
+  const color =
+    typeof item.color === 'string' && VALID_NOTE_COLORS.has(item.color as DesignBoardNoteColor)
+      ? (item.color as DesignBoardNoteColor)
+      : previous?.color ?? 'neutral';
+  const linkedFrameId =
+    item.linkedFrameId === null || item.linkedFrameId === ''
+      ? undefined
+      : typeof item.linkedFrameId === 'string' && item.linkedFrameId.trim()
+        ? item.linkedFrameId.trim().slice(0, 64)
+        : previous?.linkedFrameId;
+
+  return {
+    id,
+    title,
+    ...(definition ? { definition } : {}),
+    ...(approach ? { approach } : {}),
+    ...(tradeoff ? { tradeoff } : {}),
+    ...(text ? { text } : {}),
+    x: Math.max(-8000, Math.min(16000, x)),
+    y: Math.max(-8000, Math.min(16000, y)),
+    width,
+    height,
+    color,
+    ...(linkedFrameId ? { linkedFrameId } : {}),
+  };
+}
+
+function sanitizeEdges(raw: unknown, fallback?: DesignBoardEdge[]): DesignBoardEdge[] | undefined {
+  if (raw === undefined) return fallback ? structuredClone(fallback) : undefined;
+  if (raw === null) return undefined;
+  if (!Array.isArray(raw)) {
+    rejectPlanning(400, 'invalid_board_edges', '画板连线列表格式无效');
+  }
+  if (raw.length > MAX_BOARD_EDGES) {
+    rejectPlanning(422, 'board_too_many_edges', `单张画板最多支持 ${MAX_BOARD_EDGES} 条流程连线`);
+  }
+  const out: DesignBoardEdge[] = [];
+  raw.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const obj = item as Record<string, unknown>;
+    const fromNode = typeof obj.fromNode === 'string' ? obj.fromNode.trim().slice(0, 64) : '';
+    const toNode = typeof obj.toNode === 'string' ? obj.toNode.trim().slice(0, 64) : '';
+    if (!fromNode || !toNode || fromNode === toNode) return;
+    const id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64)
+        : `edge-${idx + 1}-${fromNode.slice(0, 12)}-${toNode.slice(0, 12)}`;
+    const label =
+      typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 64) : undefined;
+    out.push({ id, fromNode, toNode, ...(label ? { label } : {}) });
+  });
+  return out.length ? out : undefined;
+}
+
+function summarizeBoardForLibrary(board: DesignBoardEntry): DesignBoardEntry {
+  return {
+    ...board,
+    ...(board.shares?.length
+      ? {
+          shares: board.shares.map(s => ({
+            id: s.id,
+            tokenHash: '',
+            tokenPrefix: s.tokenPrefix,
+            ...(s.label ? { label: s.label } : {}),
+            createdAt: s.createdAt,
+            expiresAt: s.expiresAt,
+            createdBy: s.createdBy,
+            ...(s.revokedAt ? { revokedAt: s.revokedAt } : {}),
+          })),
+        }
+      : {}),
+    frames: board.frames.map(frame => {
+      if (!frame.html) return { ...frame };
+      const htmlBytes = Buffer.byteLength(frame.html, 'utf8');
+      const { html: _omitted, ...rest } = frame;
+      return {
+        ...rest,
+        htmlBytes,
+        htmlOmitted: true,
+      };
+    }),
+  };
+}
+
+function sanitizeBoardForClient(board: DesignBoardEntry): DesignBoardEntry {
+  const clone = structuredClone(board);
+  if (clone.shares) {
+    clone.shares = clone.shares.map(s => ({
+      ...s,
+      tokenHash: '',
+    }));
+  }
+  return clone;
+}
+
+function sanitizeBoardForPublicShare(board: DesignBoardEntry): DesignBoardEntry {
+  return {
+    id: board.id,
+    projectId: board.projectId,
+    title: board.title,
+    createdAt: board.createdAt,
+    updatedAt: board.updatedAt,
+    author: { id: 'shared', label: board.author.label },
+    defaultLayout: board.defaultLayout,
+    deviceHint: board.deviceHint,
+    ...(board.winnerFrameId ? { winnerFrameId: board.winnerFrameId } : {}),
+    ...(board.notes?.length ? { notes: structuredClone(board.notes) } : {}),
+    ...(board.edges?.length ? { edges: structuredClone(board.edges) } : {}),
+    frames: board.frames.map(f => ({
+      id: f.id,
+      code: f.code,
+      title: f.title,
+      file: f.file,
+      x: f.x,
+      y: f.y,
+      width: f.width,
+      height: f.height,
+      ...(f.template ? { template: f.template } : {}),
+      ...(f.html ? { html: f.html } : {}),
+      ...(f.votes?.length
+        ? { votes: f.votes.map((v, idx) => ({ actorId: `voter-${idx + 1}`, label: v.label, votedAt: v.votedAt })) }
+        : {}),
+      ...(f.comments?.length
+        ? {
+            comments: f.comments.map((c, idx) => ({
+              id: c.id,
+              actorId: `reviewer-${idx + 1}`,
+              label: c.label,
+              body: c.body,
+              createdAt: c.createdAt,
+            })),
+          }
+        : {}),
+    })),
+  };
+}
+
+function defaultStarterFrames(boardId: string): DesignBoardFrame[] {
+  const prefix = boardId.toLowerCase();
+  return [
+    {
+      id: `${prefix}-a`,
+      code: '方案 A',
+      title: '方向一：基准主方案',
+      file: 'direction-a.html',
+      x: 32,
+      y: 204,
+      width: 480,
+      height: 400,
+      template: 'cds-tree',
+    },
+    {
+      id: `${prefix}-b`,
+      code: '方案 B',
+      title: '方向二：对照探索方案',
+      file: 'direction-b.html',
+      x: 540,
+      y: 204,
+      width: 480,
+      height: 400,
+      template: 'cds-lanes',
+    },
+  ];
+}
+
+function fingerprintPayload(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value ?? {})).digest('hex');
+}
+
+function hashShareToken(token: string): string {
+  return createHash('sha256').update(`cds-board-share:${token}`).digest('hex');
+}
+
+let sharedChromiumPromise: Promise<Browser | null> | null = null;
+
+async function renderWithOfflineChromium(
+  board: DesignBoardEntry,
+  options: { format: 'png' | 'pdf'; background: 'dots' | 'solid'; frameSelector?: string },
+): Promise<Buffer | null> {
+  try {
+    if (!sharedChromiumPromise) {
+      sharedChromiumPromise = import('playwright')
+        .then(async pw => {
+          const launchArgs = ['--no-sandbox', '--disable-dev-shm-usage'];
+          if (process.env.CDS_CHROMIUM_PATH) {
+            return pw.chromium.launch({ headless: true, executablePath: process.env.CDS_CHROMIUM_PATH, args: launchArgs });
+          }
+          try {
+            return await pw.chromium.launch({ headless: true, args: launchArgs });
+          } catch {
+            return pw.chromium.launch({ headless: true, channel: 'chrome', args: launchArgs });
+          }
+        })
+        .catch(() => null);
+    }
+    const browser = await sharedChromiumPromise;
+    if (!browser || !browser.isConnected()) {
+      sharedChromiumPromise = null;
+      return null;
+    }
+    const rendered = renderBoardReviewDocumentHtml(board, options);
+    const context = await browser.newContext({
+      viewport: { width: rendered.width, height: rendered.height },
+      deviceScaleFactor: options.format === 'png' ? 2 : 1,
+    });
+    try {
+      // Hard SSRF & external network block inside snapshot context
+      await context.route('**/*', route => route.abort());
+      const page = await context.newPage();
+      await page.setContent(rendered.html, { waitUntil: 'load', timeout: 8_000 });
+      await page.waitForTimeout(80);
+      if (options.format === 'pdf') {
+        const pdfBytes = await page.pdf({
+          format: 'A4',
+          landscape: true,
+          printBackground: true,
+        });
+        return Buffer.from(pdfBytes);
+      }
+      const pngBytes = await page.screenshot({
+        type: 'png',
+        fullPage: true,
+      });
+      return Buffer.from(pngBytes);
+    } finally {
+      await context.close().catch(() => {});
+    }
+  } catch {
+    return null;
+  }
+}
+
+const DESIGN_INTAKE_KEY_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function normalizeIntakeSegment(raw: string, fallback: string, maxLength?: number): string {
+  let slug = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (maxLength && slug.length > maxLength) {
+    slug = slug.slice(0, maxLength).replace(/-+$/g, '');
+  }
+  return slug || fallback;
+}
+
+function composePromotedDesignKey(
+  board: DesignBoardEntry,
+  target: DesignBoardFrame,
+  explicitKey: unknown,
+): string {
+  if (typeof explicitKey === 'string' && explicitKey.trim()) {
+    const candidate = explicitKey.trim().toLowerCase();
+    if (candidate.length > 129 || !DESIGN_INTAKE_KEY_PATTERN.test(candidate)) {
+      rejectPlanning(400, 'invalid_design_key', '设计接入标识须使用 module/draft 形式的小写字母、数字和连字符');
+    }
+    return candidate;
+  }
+  const moduleSlug = normalizeIntakeSegment(board.scope?.moduleId || 'design-board', 'design-board', 64);
+  const boardSlug = normalizeIntakeSegment(board.id, 'board', 28);
+  const frameSlug =
+    normalizeIntakeSegment(target.code, '', 18) ||
+    normalizeIntakeSegment(target.id, 'frame', 18);
+  const draftSlug = normalizeIntakeSegment(`${boardSlug}-${frameSlug}`, boardSlug, 48);
+  const composed = `${moduleSlug}/${draftSlug}`;
+  if (composed.length > 129 || !DESIGN_INTAKE_KEY_PATTERN.test(composed)) {
+    rejectPlanning(400, 'invalid_design_key', '设计接入标识须使用 module/draft 形式的小写字母、数字和连字符');
+  }
+  return composed;
+}
+
+function buildBriefPromotionInput(
+  board: DesignBoardEntry,
+  target: DesignBoardFrame,
+  designKey: string,
+  rawTitle: unknown,
+  rawRequestId: unknown,
+): PendingBriefPromotion {
+  const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
+  const fallbackTitle = `${board.title} · 拍板方案 ${target.code}（${target.title}）`.slice(0, 180).trim();
+  const reqTitle =
+    typeof rawTitle === 'string' && rawTitle.trim()
+      ? planningText(rawTitle, '设计需求标题', 180)
+      : planningText(fallbackTitle || board.title.slice(0, 180), '设计需求标题', 180);
+  const reqBody = planningText(
+    [
+      `由自由画板 ${board.id}（${board.title}）拍板选定画框 ${target.code} · ${target.title}（${target.width}×${target.height}，文件 ${target.file}）转入正式结构化设计稿需求。`,
+      `关联画板: ${board.id}`,
+      ...(linkedNote?.definition ? [`方案定义：${linkedNote.definition}`] : []),
+      ...(linkedNote?.approach ? [`实现做法：${linkedNote.approach}`] : []),
+      ...(linkedNote?.tradeoff ? [`已知取舍：${linkedNote.tradeoff}`] : []),
+      `智能体拉取胜出画框源码：cdscli design board pull ${board.id} --frame ${target.code}`,
+    ]
+      .join('\n')
+      .slice(0, 8_000),
+    '设计需求说明',
+    8_000,
+  );
+  const trimmedRequestId = typeof rawRequestId === 'string' && rawRequestId.trim() ? rawRequestId.trim() : '';
+  const digestSource = trimmedRequestId
+    ? `req:${board.id}:${target.id}:${designKey}:${trimmedRequestId}`
+    : `rev:${board.id}:${target.id}:${designKey}:${board.revision ?? 1}`;
+  const briefRequestId = `bpr-${createHash('sha256').update(digestSource).digest('hex').slice(0, 32)}`;
+  return {
+    requestId: briefRequestId,
+    boardId: board.id,
+    frameCode: target.code,
+    designKey,
+    title: reqTitle,
+    requirements: reqBody,
+    scope: board.scope,
+  };
+}
+
+function allocateUniqueFrameCode(rawCode: string, existingFrames: readonly DesignBoardFrame[]): string {
+  const trimmed = rawCode.trim().slice(0, 32) || '1a';
+  if (!existingFrames.some(f => f.code.toLowerCase() === trimmed.toLowerCase())) {
+    return trimmed;
+  }
+  let n = 2;
+  while (true) {
+    const suffix = `-${n}`;
+    const candidate = `${trimmed.slice(0, Math.max(1, 32 - suffix.length))}${suffix}`;
+    if (!existingFrames.some(f => f.code.toLowerCase() === candidate.toLowerCase())) {
+      return candidate;
+    }
+    n += 1;
+  }
+}
+
+function sanitizeAppliedCanvasResult(
+  applied: ReturnType<typeof applyJsonCanvasDocument>,
+  prevFrames: readonly DesignBoardFrame[],
+  prevNotes: readonly DesignBoardNote[] | undefined,
+): {
+  frames: DesignBoardFrame[];
+  notes?: DesignBoardNote[];
+  edges?: DesignBoardEdge[];
+  winnerFrameId?: string;
+} {
+  if (applied.frames.length > MAX_BOARD_FRAMES) {
+    rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+  }
+  const idMap = new Map<string, string>();
+  const usedNodeIds = new Set<string>();
+  const prevFramesById = new Map(prevFrames.map(f => [f.id, f]));
+  const frames = applied.frames.map((item, idx) => {
+    const sanitized = sanitizeFrame(item, idx, prevFramesById.get(item.id));
+    let finalId = sanitized.id;
+    let seq = 2;
+    while (usedNodeIds.has(finalId)) {
+      const suffix = `-${seq}`;
+      finalId = `${sanitized.id.slice(0, Math.max(1, 48 - suffix.length))}${suffix}`;
+      seq += 1;
+    }
+    usedNodeIds.add(finalId);
+    if (item.id) idMap.set(item.id, finalId);
+    return finalId === sanitized.id ? sanitized : { ...sanitized, id: finalId };
+  });
+
+  const resolveMappedId = (rawRef: string) =>
+    idMap.get(rawRef) ?? idMap.get(rawRef.replace(/[^a-zA-Z0-9_-]/g, '-')) ?? rawRef;
+
+  let notes: DesignBoardNote[] | undefined;
+  if (applied.notes) {
+    if (applied.notes.length > MAX_BOARD_NOTES) {
+      rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+    }
+    const prevNotesById = new Map((prevNotes ?? []).map(n => [n.id, n]));
+    notes = applied.notes.map((n, idx) => {
+      const sanitized = sanitizeNote(n, idx, prevNotesById.get(n.id));
+      let finalId = sanitized.id;
+      let seq = 2;
+      while (usedNodeIds.has(finalId)) {
+        const suffix = `-${seq}`;
+        finalId = `${sanitized.id.slice(0, Math.max(1, 48 - suffix.length))}${suffix}`;
+        seq += 1;
+      }
+      usedNodeIds.add(finalId);
+      if (n.id) idMap.set(n.id, finalId);
+      const mappedFrameId = sanitized.linkedFrameId ? resolveMappedId(sanitized.linkedFrameId) : undefined;
+      return {
+        ...sanitized,
+        id: finalId,
+        ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+      };
+    });
+  }
+
+  const remappedRawEdges = applied.edges?.map(e => ({
+    ...e,
+    fromNode: resolveMappedId(e.fromNode),
+    toNode: resolveMappedId(e.toNode),
+  }));
+  const edges = sanitizeEdges(remappedRawEdges);
+  const winnerFrameId = applied.winnerFrameId ? resolveMappedId(applied.winnerFrameId) : undefined;
+  return { frames, notes, edges, winnerFrameId };
+}
+
+export class DesignBoardService {
+  private readonly cache = new Map<string, BoardProjectState>();
+  private readonly ephemeralShareSecret = randomBytes(32);
+
+  constructor(
+    private readonly store: ProjectRevisionStore<DesignBoardCommit> = new InMemoryBoardRevisionStore(),
+    private readonly deps: {
+      now?: () => Date;
+      readDesigns?: (projectId: string, actor: DesignActor) => Promise<DesignEntry[]>;
+      knownProjects?: () => string[];
+      promoteBrief?: (
+        projectId: string,
+        actor: DesignActor,
+        input: {
+          requestId: string;
+          boardId: string;
+          frameCode: string;
+          designKey: string;
+          title: string;
+          requirements: string;
+          scope?: DesignScope;
+        },
+      ) => Promise<unknown>;
+      renderSnapshot?: (
+        board: DesignBoardEntry,
+        options: { format: 'png' | 'pdf'; background: 'dots' | 'solid'; frameSelector?: string },
+      ) => Promise<Buffer | null>;
+    } = {},
+  ) {}
+
+  private nowIso(): string {
+    return (this.deps.now ?? (() => new Date()))().toISOString();
+  }
+
+  private async load(projectId: string): Promise<BoardProjectState> {
+    let state = this.cache.get(projectId);
+    if (!state) {
+      state = {
+        revision: 0,
+        boards: new Map(),
+        requests: new Map(),
+      };
+    }
+    const commits = await this.store.read(projectId, state.revision);
+    for (const commit of commits) {
+      state.revision = commit.revision;
+      if (commit.request?.key) state.requests.set(commit.request.key, commit.request);
+      if (commit.deletedBoardId) {
+        state.boards.delete(commit.deletedBoardId);
+      } else if (commit.board) {
+        state.boards.set(commit.board.id, structuredClone(commit.board));
+      }
+    }
+    this.cache.set(projectId, state);
+    return state;
+  }
+
+  private async mutate(
+    projectId: string,
+    actor: DesignActor,
+    rawRequestId: unknown,
+    payload: unknown,
+    apply: (state: BoardProjectState, now: string) => Promise<{
+      result: DesignBoardReceiptResult;
+      board?: DesignBoardEntry;
+      deletedBoardId?: string;
+      pendingBriefPromotion?: PendingBriefPromotion;
+    }> | {
+      result: DesignBoardReceiptResult;
+      board?: DesignBoardEntry;
+      deletedBoardId?: string;
+      pendingBriefPromotion?: PendingBriefPromotion;
+    },
+  ): Promise<{
+    projectId: string;
+    reused: boolean;
+    board?: DesignBoardEntry;
+    result: DesignBoardReceiptResult;
+    pendingBriefPromotion?: PendingBriefPromotion;
+  }> {
+    const requestId =
+      typeof rawRequestId === 'string' && rawRequestId.trim()
+        ? rawRequestId.trim().slice(0, 120)
+        : randomUUID();
+    const requestKey = `${actor.id}:${requestId}`;
+    const fingerprint = fingerprintPayload(payload);
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const state = await this.load(projectId);
+      const prior = state.requests.get(requestKey);
+      if (prior) {
+        if (prior.fingerprint !== fingerprint) {
+          rejectPlanning(409, 'board_request_conflict', '同一 requestId 不能用于不同画板写入参数');
+        }
+        const savedBoard = state.boards.get(prior.result.boardId);
+        return {
+          projectId,
+          reused: true,
+          ...(savedBoard ? { board: sanitizeBoardForClient(savedBoard) } : {}),
+          result: prior.result,
+          ...(prior.pendingBriefPromotion ? { pendingBriefPromotion: prior.pendingBriefPromotion } : {}),
+        };
+      }
+
+      const now = this.nowIso();
+      const next = await apply(state, now);
+      if (next.board) {
+        const boardJsonBytes = Buffer.byteLength(JSON.stringify(next.board), 'utf8');
+        if (boardJsonBytes > MAX_BOARD_TOTAL_BYTES) {
+          rejectPlanning(
+            413,
+            'board_total_size_exceeded',
+            `单张画板聚合体积超出 ${Math.round(MAX_BOARD_TOTAL_BYTES / (1024 * 1024))} MiB 单文档存储上限，请精简内联资源或拆分至新画板`,
+          );
+        }
+      }
+      const commit: DesignBoardCommit = {
+        projectId,
+        revision: state.revision + 1,
+        request: {
+          key: requestKey,
+          fingerprint,
+          result: next.result,
+          ...(next.pendingBriefPromotion ? { pendingBriefPromotion: next.pendingBriefPromotion } : {}),
+        },
+        ...(next.board ? { board: next.board } : {}),
+        ...(next.deletedBoardId ? { deletedBoardId: next.deletedBoardId } : {}),
+      };
+      if (await this.store.append(commit)) {
+        await this.load(projectId);
+        return {
+          projectId,
+          reused: false,
+          ...(next.board ? { board: sanitizeBoardForClient(next.board) } : {}),
+          result: next.result,
+          ...(next.pendingBriefPromotion ? { pendingBriefPromotion: next.pendingBriefPromotion } : {}),
+        };
+      }
+    }
+    throw new PlanningError(503, 'board_busy', '自由画板写入繁忙，请沿用原 requestId 重试');
+  }
+
+  async list(
+    projectId: string,
+    actor: DesignActor,
+    options?: { summary?: boolean; designs?: readonly DesignEntry[] },
+  ): Promise<DesignBoardEntry[]> {
+    requireRead(actor);
+    const state = await this.load(projectId);
+    const ordered = [...state.boards.values()]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+      .map(board => (options?.summary ? summarizeBoardForLibrary(board) : sanitizeBoardForClient(board)));
+    const designs =
+      options?.designs ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
+    return attachBoardDesignReferences(ordered, designs);
+  }
+
+  async get(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    designs?: readonly DesignEntry[],
+  ): Promise<DesignBoardEntry> {
+    requireRead(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const state = await this.load(projectId);
+    const found = state.boards.get(boardId);
+    if (!found) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+    const knownDesigns =
+      designs ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
+    return attachBoardDesignReferences([sanitizeBoardForClient(found!)], knownDesigns)[0];
+  }
+
+  async create(
+    projectId: string,
+    actor: DesignActor,
+    input: unknown,
+  ): Promise<{ projectId: string; reused: boolean; board: DesignBoardEntry; result: DesignBoardReceiptResult }> {
+    requireWrite(actor);
+    const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    let zipParsed: Awaited<ReturnType<typeof parseBoardZipBytes>> | undefined;
+    if (typeof body.zipBase64 === 'string' && body.zipBase64.trim()) {
+      const zipBuf = Buffer.from(body.zipBase64.trim(), 'base64');
+      if (zipBuf.length > 4 * 1024 * 1024) {
+        rejectPlanning(413, 'board_zip_too_large', '导入的画板 ZIP 包不得超过 4 MiB');
+      }
+      try {
+        zipParsed = await parseBoardZipBytes(new Uint8Array(zipBuf));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.startsWith('ZIP_UNCOMPRESSED_TOO_LARGE:') || msg.startsWith('ZIP_TOO_MANY_ENTRIES:')) {
+          rejectPlanning(413, 'board_zip_too_large', '导入的画板 ZIP 包解压后体积或条目数超出安全上限');
+        }
+        rejectPlanning(400, 'invalid_board_zip', msg || '无法解析导入的画板 ZIP 包');
+      }
+      for (const f of zipParsed!.frames) {
+        if (f.html) checkNoSecretInHtml(f.html);
+      }
+    }
+
+    const receipt = await this.mutate(projectId, actor, body.requestId, body, (state, now) => {
+      const requestedId = typeof body.id === 'string' && body.id.trim() ? normalizeBoardId(body.id) : undefined;
+      if (requestedId && state.boards.has(requestedId)) {
+        rejectPlanning(409, 'board_already_exists', `自由画板 ${requestedId} 已存在`);
+      }
+      const id = requestedId ?? generateBoardId(state.boards);
+
+      let importedFrames: DesignBoardFrame[] | undefined = zipParsed?.frames;
+      let importedTitle: string | undefined = zipParsed?.title;
+      let importedNotes: DesignBoardNote[] | undefined = zipParsed?.notes;
+      let importedEdges: DesignBoardEdge[] | undefined = zipParsed?.edges;
+      let importedWinnerId: string | undefined = zipParsed?.winnerFrameId;
+
+      if (!importedFrames && typeof body.dcHtml === 'string' && body.dcHtml.trim()) {
+        checkNoSecretInHtml(body.dcHtml);
+        const parsed = parsePortableDcHtml(
+          body.dcHtml,
+          typeof body.fileName === 'string' ? body.fileName : `${id}.dc.html`,
+        );
+        importedFrames = parsed.frames;
+        importedTitle = parsed.title;
+        importedNotes = parsed.notes;
+        importedEdges = parsed.edges;
+        importedWinnerId = parsed.winnerFrameId;
+      }
+
+      const title =
+        typeof body.title === 'string' && body.title.trim()
+          ? planningText(body.title, '画板标题', 180)
+          : importedTitle
+            ? planningText(importedTitle, '画板标题', 180)
+            : '未命名自由画板';
+      const scope: DesignScope | undefined = body.scope !== undefined ? parseDesignScope(body.scope) : undefined;
+      const group =
+        typeof body.group === 'string' && body.group.trim()
+          ? planningText(body.group, '画板文件夹', 100)
+          : undefined;
+      const defaultLayout = sanitizeLayoutMode(body.defaultLayout, 'row');
+
+      const rawFrames = Array.isArray(body.frames)
+        ? body.frames
+        : importedFrames ?? defaultStarterFrames(id);
+      if (rawFrames.length > MAX_BOARD_FRAMES) {
+        rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+      }
+      let frames = rawFrames.map((item, idx) => sanitizeFrame(item, idx));
+
+      let notes: DesignBoardNote[] | undefined;
+      const rawNotes = Array.isArray(body.notes) ? body.notes : importedNotes;
+      if (rawNotes) {
+        if (rawNotes.length > MAX_BOARD_NOTES) {
+          rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+        }
+        notes = rawNotes.map((n, idx) => sanitizeNote(n, idx));
+      }
+      let edges = sanitizeEdges(body.edges !== undefined ? body.edges : importedEdges);
+
+      if (body.canvas && typeof body.canvas === 'object') {
+        const tempBoard: DesignBoardEntry = {
+          id,
+          projectId,
+          title,
+          createdAt: now,
+          updatedAt: now,
+          author: { id: actor.id, label: actor.label },
+          defaultLayout,
+          deviceHint: '',
+          ...(notes ? { notes } : {}),
+          ...(edges ? { edges } : {}),
+          frames,
+        };
+        const applied = applyJsonCanvasDocument(tempBoard, body.canvas as Partial<JsonCanvasDocument>);
+        const cleanCanvas = sanitizeAppliedCanvasResult(applied, frames, notes);
+        frames = cleanCanvas.frames;
+        notes = cleanCanvas.notes;
+        edges = cleanCanvas.edges;
+        if (cleanCanvas.winnerFrameId) importedWinnerId = cleanCanvas.winnerFrameId;
+      }
+      if (body.arrangeLayout === true) {
+        const hasLinked = Boolean(notes?.some(n => n.linkedFrameId));
+        frames = arrangeBoardFrames(frames, defaultLayout, hasLinked);
+        notes = alignNotesToFrames(frames, notes);
+      }
+
+      const winnerCandidate =
+        typeof body.winnerFrameId === 'string' && body.winnerFrameId.trim()
+          ? body.winnerFrameId.trim()
+          : importedWinnerId;
+      const winnerFrameId =
+        winnerCandidate && frames.some(f => f.id === winnerCandidate) ? winnerCandidate : undefined;
+
+      const deviceHint =
+        typeof body.deviceHint === 'string' && body.deviceHint.trim()
+          ? planningText(body.deviceHint, '设备摘要', 80)
+          : summarizeBoardDeviceHint(frames);
+      const referencedByDesignId =
+        typeof body.referencedByDesignId === 'string' && /^DSN-[A-Z0-9-]+$/i.test(body.referencedByDesignId.trim())
+          ? body.referencedByDesignId.trim().toUpperCase()
+          : undefined;
+
+      const board: DesignBoardEntry = {
+        id,
+        projectId,
+        title,
+        ...(scope ? { scope } : {}),
+        ...(group ? { group } : {}),
+        createdAt: now,
+        updatedAt: now,
+        revision: 1,
+        author: { id: actor.id, label: actor.label },
+        defaultLayout,
+        deviceHint,
+        ...(referencedByDesignId ? { referencedByDesignId } : {}),
+        ...(winnerFrameId ? { winnerFrameId } : {}),
+        ...(notes?.length ? { notes } : {}),
+        ...(edges?.length ? { edges } : {}),
+        frames,
+      };
+      return {
+        result: { type: 'board.create', boardId: id, frameCount: frames.length },
+        board,
+      };
+    });
+    return { ...receipt, board: receipt.board! };
+  }
+
+  async update(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    input: unknown,
+  ): Promise<{ projectId: string; reused: boolean; board: DesignBoardEntry; result: DesignBoardReceiptResult }> {
+    requireWrite(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    const receipt = await this.mutate(projectId, actor, body.requestId, { boardId, ...body }, (state, now) => {
+      const existing = state.boards.get(boardId);
+      if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+      const current = existing!;
+      const currentRev = current.revision ?? 1;
+      const clientRevRaw = body.expectedRevision ?? body.revision;
+      if (clientRevRaw !== undefined && clientRevRaw !== null) {
+        const clientRev = Number(clientRevRaw);
+        if (!Number.isInteger(clientRev) || clientRev !== currentRev) {
+          rejectPlanning(
+            409,
+            'board_revision_conflict',
+            `自由画板 ${boardId} 已由其他成员或智能体更新至修订 v${currentRev}，请同步最新画板后重试`,
+          );
+        }
+      }
+      const byId = new Map(current.frames.map(f => [f.id, f]));
+      const byCode = new Map(current.frames.map(f => [f.code.toLowerCase(), f]));
+      const notesById = new Map((current.notes ?? []).map(n => [n.id, n]));
+
+      const title =
+        typeof body.title === 'string' && body.title.trim()
+          ? planningText(body.title, '画板标题', 180)
+          : current.title;
+      const scope =
+        body.scope === null
+          ? undefined
+          : body.scope !== undefined
+            ? parseDesignScope(body.scope)
+            : current.scope;
+      const group =
+        body.group === null
+          ? undefined
+          : typeof body.group === 'string' && body.group.trim()
+            ? planningText(body.group, '画板文件夹', 100)
+            : current.group;
+      const defaultLayout = sanitizeLayoutMode(body.defaultLayout, current.defaultLayout);
+
+      let frames = current.frames;
+      if (Array.isArray(body.frames)) {
+        if (body.frames.length > MAX_BOARD_FRAMES) {
+          rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+        }
+        frames = body.frames.map((raw, idx) => {
+          const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+          const prev =
+            (typeof obj.id === 'string' ? byId.get(obj.id) : undefined) ??
+            (typeof obj.code === 'string' ? byCode.get(obj.code.toLowerCase()) : undefined);
+          return sanitizeFrame(raw, idx, prev);
+        });
+      }
+
+      let notes = current.notes;
+      if (body.notes === null) {
+        notes = undefined;
+      } else if (Array.isArray(body.notes)) {
+        if (body.notes.length > MAX_BOARD_NOTES) {
+          rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+        }
+        notes = body.notes.map((raw, idx) => {
+          const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+          const prev = typeof obj.id === 'string' ? notesById.get(obj.id) : undefined;
+          return sanitizeNote(raw, idx, prev);
+        });
+      }
+
+      let edges = sanitizeEdges(body.edges, current.edges);
+      let winnerFrameId =
+        body.winnerFrameId === null || body.winnerFrameId === ''
+          ? undefined
+          : typeof body.winnerFrameId === 'string'
+            ? body.winnerFrameId.trim()
+            : current.winnerFrameId;
+
+      if (body.canvas && typeof body.canvas === 'object') {
+        const applied = applyJsonCanvasDocument(
+          { ...current, frames, notes, edges },
+          body.canvas as Partial<JsonCanvasDocument>,
+        );
+        const cleanCanvas = sanitizeAppliedCanvasResult(applied, frames, notes);
+        frames = cleanCanvas.frames;
+        notes = cleanCanvas.notes;
+        edges = cleanCanvas.edges;
+        if (cleanCanvas.winnerFrameId) winnerFrameId = cleanCanvas.winnerFrameId;
+      }
+
+      if (winnerFrameId && !frames.some(f => f.id === winnerFrameId)) {
+        winnerFrameId = undefined;
+      }
+
+      const deviceHint =
+        typeof body.deviceHint === 'string' && body.deviceHint.trim()
+          ? planningText(body.deviceHint, '设备摘要', 80)
+          : summarizeBoardDeviceHint(frames);
+      const referencedByDesignId =
+        body.referencedByDesignId === null
+          ? undefined
+          : typeof body.referencedByDesignId === 'string' && /^DSN-[A-Z0-9-]+$/i.test(body.referencedByDesignId.trim())
+            ? body.referencedByDesignId.trim().toUpperCase()
+            : current.referencedByDesignId;
+
+      const updated: DesignBoardEntry = {
+        ...current,
+        title,
+        ...(scope ? { scope } : { scope: undefined }),
+        ...(group ? { group } : { group: undefined }),
+        updatedAt: now,
+        revision: currentRev + 1,
+        defaultLayout,
+        deviceHint,
+        ...(referencedByDesignId ? { referencedByDesignId } : { referencedByDesignId: undefined }),
+        ...(winnerFrameId ? { winnerFrameId } : { winnerFrameId: undefined }),
+        ...(notes?.length ? { notes } : { notes: undefined }),
+        ...(edges?.length ? { edges } : { edges: undefined }),
+        frames,
+      };
+      return {
+        result: { type: 'board.update', boardId, frameCount: frames.length },
+        board: updated,
+      };
+    });
+    return { ...receipt, board: receipt.board! };
+  }
+
+  async upsertFrame(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    input: unknown,
+  ): Promise<{ projectId: string; reused: boolean; board: DesignBoardEntry; result: DesignBoardReceiptResult }> {
+    requireWrite(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+
+    let zipParsed: Awaited<ReturnType<typeof parseBoardZipBytes>> | undefined;
+    if (typeof body.zipBase64 === 'string' && body.zipBase64.trim()) {
+      const zipBuf = Buffer.from(body.zipBase64.trim(), 'base64');
+      if (zipBuf.length > 4 * 1024 * 1024) {
+        rejectPlanning(413, 'board_zip_too_large', '导入的画板 ZIP 包不得超过 4 MiB');
+      }
+      try {
+        zipParsed = await parseBoardZipBytes(new Uint8Array(zipBuf));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.startsWith('ZIP_UNCOMPRESSED_TOO_LARGE:') || msg.startsWith('ZIP_TOO_MANY_ENTRIES:')) {
+          rejectPlanning(413, 'board_zip_too_large', '导入的画板 ZIP 包解压后体积或条目数超出安全上限');
+        }
+        rejectPlanning(400, 'invalid_board_zip', msg || '无法解析导入的画板 ZIP 包');
+      }
+      for (const f of zipParsed!.frames) {
+        if (f.html) checkNoSecretInHtml(f.html);
+      }
+    }
+
+    const receipt = await this.mutate(projectId, actor, body.requestId, { boardId, op: 'frame', ...body }, (state, now) => {
+      const existing = state.boards.get(boardId);
+      if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+      const current = existing!;
+      const nextFrames = current.frames.map(f => structuredClone(f));
+      let nextNotes = (current.notes ?? []).map(n => structuredClone(n));
+      let nextEdges = (current.edges ?? []).map(e => structuredClone(e));
+
+      const parsedBundle =
+        zipParsed ??
+        (typeof body.dcHtml === 'string' && body.dcHtml.trim()
+          ? (() => {
+              checkNoSecretInHtml(body.dcHtml);
+              return parsePortableDcHtml(
+                body.dcHtml,
+                typeof body.file === 'string' ? body.file : 'imported.dc.html',
+                nextFrames.length,
+              );
+            })()
+          : undefined);
+
+      if (parsedBundle) {
+        let lastFrameId = nextFrames.at(-1)?.id;
+        let nextWinnerFrameId = current.winnerFrameId;
+        const isSameBoardReimport =
+          body.mode !== 'append' &&
+          Boolean(
+            parsedBundle.sourceBoardId &&
+              parsedBundle.sourceBoardId.trim().toUpperCase() === current.id.toUpperCase(),
+          );
+        const usedNodeIds = new Set<string>([...nextFrames.map(f => f.id), ...nextNotes.map(n => n.id)]);
+        const bundleIdMap = new Map<string, string>();
+        const allocateUniqueNodeId = (preferred: string, fallbackPrefix: string) => {
+          const base = preferred.replace(/[^A-Za-z0-9_-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || fallbackPrefix;
+          if (!usedNodeIds.has(base)) {
+            usedNodeIds.add(base);
+            return base;
+          }
+          let n = 2;
+          while (true) {
+            const suffix = `-${n}`;
+            const candidate = `${base.slice(0, Math.max(1, 48 - suffix.length))}${suffix}`;
+            if (!usedNodeIds.has(candidate)) {
+              usedNodeIds.add(candidate);
+              return candidate;
+            }
+            n += 1;
+          }
+        };
+
+        if (isSameBoardReimport) {
+          const matchedFrameIndices = new Set<number>();
+          const reservedFrameIndicesById = new Set<number>();
+          for (const inc of parsedBundle.frames) {
+            const incId = typeof inc.id === 'string' ? inc.id.trim() : '';
+            if (incId) {
+              const idxById = nextFrames.findIndex(f => f.id === incId);
+              if (idxById >= 0) reservedFrameIndicesById.add(idxById);
+            }
+          }
+          const touchedTargetFrameIds = new Set<string>();
+
+          for (const incoming of parsedBundle.frames) {
+            const incomingId = typeof incoming.id === 'string' ? incoming.id.trim() : '';
+            const incomingCodeTrimmed = typeof incoming.code === 'string' ? incoming.code.trim() : '';
+            const incomingCodeLower = incomingCodeTrimmed.toLowerCase();
+            let hitIndex = incomingId
+              ? nextFrames.findIndex((f, idx) => !matchedFrameIndices.has(idx) && f.id === incomingId)
+              : -1;
+            if (hitIndex < 0 && incomingCodeLower) {
+              hitIndex = nextFrames.findIndex(
+                (f, idx) =>
+                  !matchedFrameIndices.has(idx) &&
+                  !reservedFrameIndicesById.has(idx) &&
+                  f.code.toLowerCase() === incomingCodeLower,
+              );
+            }
+            if (hitIndex >= 0) {
+              matchedFrameIndices.add(hitIndex);
+              const prev = nextFrames[hitIndex];
+              if (incomingId) bundleIdMap.set(incomingId, prev.id);
+              touchedTargetFrameIds.add(prev.id);
+
+              const activeCodePeers = nextFrames.filter(
+                (_, idx) => idx !== hitIndex && (matchedFrameIndices.has(idx) || !reservedFrameIndicesById.has(idx)),
+              );
+              const desiredCode = incomingCodeTrimmed || prev.code;
+              const resolvedCode = activeCodePeers.some(f => f.code.toLowerCase() === desiredCode.toLowerCase())
+                ? allocateUniqueFrameCode(desiredCode, activeCodePeers)
+                : desiredCode.slice(0, 32);
+
+              const resolvedTemplate =
+                incoming.template ?? (incoming.templateCleared ? undefined : prev.template);
+              const prevRenderedSrcDoc = resolveBoardFrameSrcDoc(prev).trim();
+              const projectedRenderedSrcDoc = resolveBoardFrameSrcDoc({
+                ...prev,
+                code: resolvedCode,
+                title: incoming.title || prev.title,
+                file: incoming.file || prev.file,
+              }).trim();
+              const hasIncomingHtml = typeof incoming.html === 'string';
+              const incomingHtmlTrimmed = hasIncomingHtml ? incoming.html!.trim() : '';
+              const templateUnchanged = (resolvedTemplate ?? undefined) === (prev.template ?? undefined);
+              const htmlUnchangedFromExport =
+                Boolean(incomingHtmlTrimmed) &&
+                templateUnchanged &&
+                (incomingHtmlTrimmed === prevRenderedSrcDoc || incomingHtmlTrimmed === projectedRenderedSrcDoc);
+
+              const mergedFrame = sanitizeFrame(
+                {
+                  ...incoming,
+                  id: prev.id,
+                  code: resolvedCode,
+                  template: resolvedTemplate ?? null,
+                  html: !hasIncomingHtml || htmlUnchangedFromExport ? (prev.html ?? null) : incoming.html,
+                },
+                hitIndex,
+                prev,
+              );
+              nextFrames[hitIndex] = mergedFrame;
+              lastFrameId = mergedFrame.id;
+            } else {
+              if (nextFrames.length >= MAX_BOARD_FRAMES) {
+                rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+              }
+              const uniqueId = allocateUniqueNodeId(
+                incomingId || `frame-${nextFrames.length + 1}`,
+                `frame-${nextFrames.length + 1}`,
+              );
+              if (incomingId) bundleIdMap.set(incomingId, uniqueId);
+              touchedTargetFrameIds.add(uniqueId);
+              const activeCodePeers = nextFrames.filter(
+                (_, idx) => matchedFrameIndices.has(idx) || !reservedFrameIndicesById.has(idx),
+              );
+              const uniqueCode = allocateUniqueFrameCode(incoming.code, activeCodePeers);
+              const maxX = nextFrames.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
+              const hasExplicitPos = Number.isFinite(incoming.x) && Number.isFinite(incoming.y);
+              const positioned = sanitizeFrame(
+                {
+                  ...incoming,
+                  id: uniqueId,
+                  code: uniqueCode,
+                  x: hasExplicitPos ? incoming.x : nextFrames.length ? maxX + 24 : 32,
+                  y: hasExplicitPos ? incoming.y : nextFrames[0]?.y ?? 24,
+                },
+                nextFrames.length,
+              );
+              matchedFrameIndices.add(nextFrames.length);
+              nextFrames.push(positioned);
+              lastFrameId = positioned.id;
+            }
+          }
+          if (parsedBundle.notes?.length) {
+            const matchedNoteIndices = new Set<number>();
+            const reservedNoteIndicesById = new Set<number>();
+            for (const incNote of parsedBundle.notes) {
+              const incNoteId = typeof incNote.id === 'string' ? incNote.id.trim() : '';
+              if (incNoteId) {
+                const idxById = nextNotes.findIndex(n => n.id === incNoteId);
+                if (idxById >= 0) reservedNoteIndicesById.add(idxById);
+              }
+            }
+            for (const incomingNote of parsedBundle.notes) {
+              const incomingNoteId = typeof incomingNote.id === 'string' ? incomingNote.id.trim() : '';
+              const mappedFrameId = incomingNote.linkedFrameId
+                ? (bundleIdMap.get(incomingNote.linkedFrameId) ?? incomingNote.linkedFrameId)
+                : undefined;
+              let noteHitIndex = incomingNoteId
+                ? nextNotes.findIndex((n, idx) => !matchedNoteIndices.has(idx) && n.id === incomingNoteId)
+                : -1;
+              if (
+                noteHitIndex < 0 &&
+                mappedFrameId &&
+                (!incomingNoteId || incomingNoteId === `note-${incomingNote.linkedFrameId}`)
+              ) {
+                noteHitIndex = nextNotes.findIndex(
+                  (n, idx) =>
+                    !matchedNoteIndices.has(idx) &&
+                    !reservedNoteIndicesById.has(idx) &&
+                    n.linkedFrameId === mappedFrameId,
+                );
+              }
+              if (noteHitIndex >= 0) {
+                matchedNoteIndices.add(noteHitIndex);
+                const prevNote = nextNotes[noteHitIndex];
+                if (incomingNoteId) bundleIdMap.set(incomingNoteId, prevNote.id);
+                nextNotes[noteHitIndex] = sanitizeNote(
+                  {
+                    ...incomingNote,
+                    id: prevNote.id,
+                    definition: incomingNote.definition ?? null,
+                    approach: incomingNote.approach ?? null,
+                    tradeoff: incomingNote.tradeoff ?? null,
+                    text: incomingNote.text ?? null,
+                    color: incomingNote.color ?? prevNote.color,
+                    linkedFrameId: mappedFrameId ?? null,
+                  },
+                  noteHitIndex,
+                  prevNote,
+                );
+              } else if (nextNotes.length < MAX_BOARD_NOTES) {
+                const uniqueNoteId = allocateUniqueNodeId(
+                  incomingNoteId || `note-${nextNotes.length + 1}`,
+                  `note-${nextNotes.length + 1}`,
+                );
+                if (incomingNoteId) bundleIdMap.set(incomingNoteId, uniqueNoteId);
+                matchedNoteIndices.add(nextNotes.length);
+                nextNotes.push(
+                  sanitizeNote(
+                    {
+                      ...incomingNote,
+                      id: uniqueNoteId,
+                      ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+                    },
+                    nextNotes.length,
+                  ),
+                );
+              }
+            }
+          }
+          if (parsedBundle.edges?.length) {
+            const matchedEdgeIndices = new Set<number>();
+            const usedEdgeIds = new Set<string>(nextEdges.map(e => e.id));
+            for (let idx = 0; idx < parsedBundle.edges.length; idx += 1) {
+              const e = parsedBundle.edges[idx];
+              const fromNode = bundleIdMap.get(e.fromNode) ?? e.fromNode;
+              const toNode = bundleIdMap.get(e.toNode) ?? e.toNode;
+              let edgeHitIndex = e.id
+                ? nextEdges.findIndex((item, eIdx) => !matchedEdgeIndices.has(eIdx) && item.id === e.id)
+                : -1;
+              if (edgeHitIndex < 0) {
+                edgeHitIndex = nextEdges.findIndex(
+                  (item, eIdx) =>
+                    !matchedEdgeIndices.has(eIdx) && item.fromNode === fromNode && item.toNode === toNode,
+                );
+              }
+              if (edgeHitIndex >= 0) {
+                matchedEdgeIndices.add(edgeHitIndex);
+                nextEdges[edgeHitIndex] = {
+                  id: nextEdges[edgeHitIndex].id,
+                  fromNode,
+                  toNode,
+                  ...(e.label ? { label: e.label } : {}),
+                };
+              } else {
+                const baseEdgeId =
+                  (e.id || `edge-${nextEdges.length + idx + 1}`).replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40) ||
+                  `edge-${idx + 1}`;
+                let edgeId = baseEdgeId;
+                let seq = 2;
+                while (usedEdgeIds.has(edgeId)) {
+                  const suffix = `-${seq}`;
+                  edgeId = `${baseEdgeId.slice(0, Math.max(1, 48 - suffix.length))}${suffix}`;
+                  seq += 1;
+                }
+                usedEdgeIds.add(edgeId);
+                matchedEdgeIndices.add(nextEdges.length);
+                nextEdges.push({
+                  id: edgeId,
+                  fromNode,
+                  toNode,
+                  ...(e.label ? { label: e.label } : {}),
+                });
+              }
+            }
+            nextEdges = sanitizeEdges(nextEdges) ?? [];
+          }
+          if (parsedBundle.winnerFrameId) {
+            const mappedWinner = bundleIdMap.get(parsedBundle.winnerFrameId) ?? parsedBundle.winnerFrameId;
+            if (nextFrames.some(f => f.id === mappedWinner)) {
+              nextWinnerFrameId = mappedWinner;
+            }
+          } else if (nextWinnerFrameId && touchedTargetFrameIds.has(nextWinnerFrameId)) {
+            nextWinnerFrameId = undefined;
+          }
+        } else {
+          for (const incoming of parsedBundle.frames) {
+            if (nextFrames.length >= MAX_BOARD_FRAMES) {
+              rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+            }
+            const uniqueId = allocateUniqueNodeId(incoming.id || `frame-${nextFrames.length + 1}`, `frame-${nextFrames.length + 1}`);
+            if (incoming.id) bundleIdMap.set(incoming.id, uniqueId);
+            const uniqueCode = allocateUniqueFrameCode(incoming.code, nextFrames);
+            const maxX = nextFrames.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
+            const positioned = sanitizeFrame(
+              { ...incoming, id: uniqueId, code: uniqueCode, x: nextFrames.length ? maxX + 24 : 32, y: nextFrames[0]?.y ?? 24 },
+              nextFrames.length,
+            );
+            nextFrames.push(positioned);
+            lastFrameId = positioned.id;
+          }
+          if (parsedBundle.notes?.length) {
+            for (const incomingNote of parsedBundle.notes) {
+              if (nextNotes.length >= MAX_BOARD_NOTES) break;
+              const uniqueNoteId = allocateUniqueNodeId(incomingNote.id || `note-${nextNotes.length + 1}`, `note-${nextNotes.length + 1}`);
+              if (incomingNote.id) bundleIdMap.set(incomingNote.id, uniqueNoteId);
+              const mappedFrameId = incomingNote.linkedFrameId
+                ? (bundleIdMap.get(incomingNote.linkedFrameId) ?? incomingNote.linkedFrameId)
+                : undefined;
+              nextNotes.push(
+                sanitizeNote(
+                  {
+                    ...incomingNote,
+                    id: uniqueNoteId,
+                    ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+                  },
+                  nextNotes.length,
+                ),
+              );
+            }
+          }
+          if (parsedBundle.edges?.length) {
+            const usedEdgeIds = new Set<string>(nextEdges.map(e => e.id));
+            const remappedEdges = parsedBundle.edges.map((e, idx) => {
+              const baseEdgeId = (e.id || `edge-${nextEdges.length + idx + 1}`).replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40) || `edge-${idx + 1}`;
+              let edgeId = baseEdgeId;
+              let seq = 2;
+              while (usedEdgeIds.has(edgeId)) {
+                const suffix = `-${seq}`;
+                edgeId = `${baseEdgeId.slice(0, Math.max(1, 48 - suffix.length))}${suffix}`;
+                seq += 1;
+              }
+              usedEdgeIds.add(edgeId);
+              return {
+                ...e,
+                id: edgeId,
+                fromNode: bundleIdMap.get(e.fromNode) ?? e.fromNode,
+                toNode: bundleIdMap.get(e.toNode) ?? e.toNode,
+              };
+            });
+            nextEdges = sanitizeEdges([...nextEdges, ...remappedEdges]) ?? [];
+          }
+        }
+        const updated: DesignBoardEntry = {
+          ...current,
+          updatedAt: now,
+          revision: (current.revision ?? 1) + 1,
+          deviceHint: summarizeBoardDeviceHint(nextFrames),
+          ...(nextWinnerFrameId ? { winnerFrameId: nextWinnerFrameId } : { winnerFrameId: undefined }),
+          ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
+          ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
+          frames: nextFrames,
+        };
+        return {
+          result: { type: 'board.frame.upsert', boardId, frameId: lastFrameId, frameCount: nextFrames.length },
+          board: updated,
+        };
+      }
+
+      const codeKey = typeof body.code === 'string' ? body.code.trim().toLowerCase() : '';
+      const idKey = typeof body.id === 'string' ? body.id.trim() : '';
+      const hitIndex = nextFrames.findIndex(
+        f => (idKey && f.id === idKey) || (codeKey && f.code.toLowerCase() === codeKey),
+      );
+      let targetFrame: DesignBoardFrame;
+      if (hitIndex >= 0) {
+        targetFrame = sanitizeFrame({ ...nextFrames[hitIndex], ...body }, hitIndex, nextFrames[hitIndex]);
+        nextFrames[hitIndex] = targetFrame;
+      } else {
+        if (nextFrames.length >= MAX_BOARD_FRAMES) {
+          rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+        }
+        const maxX = nextFrames.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
+        const defaultWidth = current.frames[0]?.width ?? 375;
+        const defaultHeight = current.frames[0]?.height ?? 520;
+        targetFrame = sanitizeFrame(
+          {
+            width: defaultWidth,
+            height: defaultHeight,
+            ...body,
+            x: body.x !== undefined ? body.x : nextFrames.length ? maxX + 28 : 40,
+            y: body.y !== undefined ? body.y : nextFrames[0]?.y ?? (body.note ? 204 : 28),
+          },
+          nextFrames.length,
+        );
+        nextFrames.push(targetFrame);
+      }
+
+      // Optional Claude-Design-style companion sticky note positioned right above the frame
+      if (body.note && typeof body.note === 'object') {
+        const noteObj = body.note as Record<string, unknown>;
+        const existingNoteIdx = nextNotes.findIndex(n => n.linkedFrameId === targetFrame.id);
+        const noteHeight = Number.isFinite(Number(noteObj.height)) ? Math.round(Number(noteObj.height)) : 156;
+        const rawNote = {
+          ...noteObj,
+          title:
+            typeof noteObj.title === 'string' && noteObj.title.trim()
+              ? noteObj.title
+              : `${targetFrame.code} · ${targetFrame.title}`,
+          x: targetFrame.x,
+          y: targetFrame.y - noteHeight - 16,
+          width: targetFrame.width,
+          height: noteHeight,
+          linkedFrameId: targetFrame.id,
+        };
+        if (existingNoteIdx >= 0) {
+          nextNotes[existingNoteIdx] = sanitizeNote(rawNote, existingNoteIdx, nextNotes[existingNoteIdx]);
+        } else if (nextNotes.length < MAX_BOARD_NOTES) {
+          nextNotes.push(sanitizeNote(rawNote, nextNotes.length));
+        }
+      }
+
+      if (typeof body.connectFrom === 'string' && body.connectFrom.trim()) {
+        const fromSel = body.connectFrom.trim().toLowerCase();
+        const sourceFrame = nextFrames.find(
+          f => f.id.toLowerCase() === fromSel || f.code.toLowerCase() === fromSel,
+        );
+        if (sourceFrame && sourceFrame.id !== targetFrame.id) {
+          const exists = nextEdges.some(
+            e => e.fromNode === sourceFrame.id && e.toNode === targetFrame.id,
+          );
+          if (!exists && nextEdges.length < MAX_BOARD_EDGES) {
+            nextEdges.push({
+              id: `edge-${sourceFrame.code}-${targetFrame.code}`.replace(/[^a-zA-Z0-9_-]/g, '-'),
+              fromNode: sourceFrame.id,
+              toNode: targetFrame.id,
+              ...(typeof body.edgeLabel === 'string' && body.edgeLabel.trim()
+                ? { label: body.edgeLabel.trim().slice(0, 48) }
+                : {}),
+            });
+          }
+        }
+      }
+
+      const updated: DesignBoardEntry = {
+        ...current,
+        updatedAt: now,
+        revision: (current.revision ?? 1) + 1,
+        deviceHint: summarizeBoardDeviceHint(nextFrames),
+        ...(nextNotes.length ? { notes: nextNotes } : {}),
+        ...(nextEdges.length ? { edges: nextEdges } : {}),
+        frames: nextFrames,
+      };
+      return {
+        result: { type: 'board.frame.upsert', boardId, frameId: targetFrame.id, frameCount: nextFrames.length },
+        board: updated,
+      };
+    });
+    return { ...receipt, board: receipt.board! };
+  }
+
+  async decideFrame(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    rawFrameSelector: unknown,
+    input: unknown,
+  ): Promise<{
+    projectId: string;
+    reused: boolean;
+    board: DesignBoardEntry;
+    result: DesignBoardReceiptResult;
+  }> {
+    requireRead(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const selector =
+      typeof rawFrameSelector === 'string' && rawFrameSelector.trim()
+        ? rawFrameSelector.trim()
+        : rejectPlanning(400, 'invalid_board_frame', '请指定要投票或拍板的画框代号');
+    const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    const action = typeof body.action === 'string' ? body.action.trim() : 'vote';
+    if (!['vote', 'comment', 'select-winner', 'promote-requirement'].includes(action)) {
+      rejectPlanning(400, 'invalid_board_decision', '画框决策动作须为 vote、comment、select-winner 或 promote-requirement');
+    }
+    if (action === 'select-winner' || action === 'promote-requirement') {
+      requireWrite(actor);
+    }
+
+    const receipt = await this.mutate(
+      projectId,
+      actor,
+      body.requestId,
+      { op: 'decide', boardId, selector, ...body },
+      (state, now) => {
+        const existing = state.boards.get(boardId);
+        if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+        const current = structuredClone(existing!);
+        const frame = current.frames.find(
+          f => f.id.toLowerCase() === selector.toLowerCase() || f.code.toLowerCase() === selector.toLowerCase(),
+        );
+        if (!frame) rejectPlanning(404, 'board_frame_not_found', `画板 ${boardId} 中未找到画框 ${selector}`);
+        const target = frame!;
+
+        if (action === 'vote') {
+          const votes = [...(target.votes ?? [])];
+          const existingIdx = votes.findIndex(v => v.actorId === actor.id);
+          if (existingIdx >= 0 && body.vote !== true) {
+            votes.splice(existingIdx, 1);
+          } else if (existingIdx < 0 && body.vote !== false) {
+            votes.push({ actorId: actor.id, label: actor.label, votedAt: now });
+          }
+          target.votes = votes.length ? votes : undefined;
+        }
+
+        if (typeof body.comment === 'string' && body.comment.trim()) {
+          const commentText = planningText(body.comment, '画框简评', 400);
+          checkNoSecretInHtml(commentText);
+          target.comments = [
+            ...(target.comments ?? []),
+            {
+              id: `BFC-${randomUUID().slice(0, 8)}`,
+              actorId: actor.id,
+              label: actor.label,
+              body: commentText,
+              createdAt: now,
+            },
+          ].slice(-60);
+        } else if (action === 'comment') {
+          rejectPlanning(400, 'invalid_board_comment', '请填写画框评审简评内容');
+        }
+
+        if (action === 'select-winner') {
+          current.winnerFrameId = body.winner === false ? undefined : target.id;
+        }
+
+        let designKey: string | undefined;
+        let briefPromotion: PendingBriefPromotion | undefined;
+        if (action === 'promote-requirement') {
+          current.winnerFrameId = target.id;
+          designKey = composePromotedDesignKey(current, target, body.designKey);
+          briefPromotion = buildBriefPromotionInput(current, target, designKey, body.title, body.requestId);
+          current.promotedDesignKey = designKey;
+        }
+
+        current.updatedAt = now;
+        current.revision = (current.revision ?? 1) + 1;
+        return {
+          result: {
+            type: `board.frame.${action}`,
+            boardId,
+            frameId: target.id,
+            frameCount: current.frames.length,
+            ...(designKey ? { designKey } : {}),
+          },
+          board: current,
+          ...(briefPromotion ? { pendingBriefPromotion: briefPromotion } : {}),
+        };
+      },
+    );
+
+    if (action === 'promote-requirement' && this.deps.promoteBrief) {
+      let promotion = receipt.pendingBriefPromotion;
+      if (!promotion && receipt.board) {
+        const targetFrame = receipt.board.frames.find(
+          f =>
+            f.id === receipt.result.frameId ||
+            f.id.toLowerCase() === selector.toLowerCase() ||
+            f.code.toLowerCase() === selector.toLowerCase(),
+        );
+        const resolvedKey = receipt.result.designKey ?? receipt.board.promotedDesignKey;
+        if (targetFrame && resolvedKey) {
+          promotion = buildBriefPromotionInput(receipt.board, targetFrame, resolvedKey, body.title, body.requestId);
+        }
+      }
+      if (promotion) {
+        await this.deps.promoteBrief(projectId, actor, promotion);
+      }
+    }
+    return {
+      projectId: receipt.projectId,
+      reused: receipt.reused,
+      board: receipt.board!,
+      result: receipt.result,
+    };
+  }
+
+  async createShare(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    input: unknown,
+  ): Promise<{
+    projectId: string;
+    reused: boolean;
+    board: DesignBoardEntry;
+    share: DesignBoardShareRecord;
+    token?: string;
+    sharePath?: string;
+    apiPath?: string;
+    result: DesignBoardReceiptResult;
+  }> {
+    requireWrite(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    const rawHours = body.expiresInHours !== undefined ? Number(body.expiresInHours) : 168;
+    if (!Number.isFinite(rawHours) || rawHours < 1 || rawHours > 24 * 90) {
+      rejectPlanning(400, 'invalid_share_expiry', '免登录分享有效期须在 1 至 2160 小时（90 天）之间');
+    }
+    const expiresInHours = Math.round(rawHours);
+    const label =
+      typeof body.label === 'string' && body.label.trim()
+        ? planningText(body.label, '分享备注', 80)
+        : undefined;
+
+    const trimmedRequestId =
+      typeof body.requestId === 'string' && body.requestId.trim()
+        ? body.requestId.trim().slice(0, 120)
+        : undefined;
+    const replayKey = trimmedRequestId ? `${projectId}:${actor.id}:${trimmedRequestId}` : undefined;
+    const deterministicToken = replayKey
+      ? createHmac('sha256', this.ephemeralShareSecret).update(replayKey).digest('hex').slice(0, 32)
+      : undefined;
+    let committedAttemptToken: string | undefined;
+    let committedAttemptShare: DesignBoardShareRecord | undefined;
+
+    const receipt = await this.mutate(
+      projectId,
+      actor,
+      body.requestId,
+      { op: 'share.create', boardId, expiresInHours, label },
+      (state, now) => {
+        const existing = state.boards.get(boardId);
+        if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+        const current = structuredClone(existing!);
+        const nowMs = new Date(now).getTime();
+        const activeShares = (current.shares ?? []).filter(
+          s => !s.revokedAt && new Date(s.expiresAt).getTime() > nowMs,
+        );
+        if (activeShares.length >= MAX_BOARD_SHARES) {
+          rejectPlanning(422, 'board_too_many_shares', `单张画板最多保留 ${MAX_BOARD_SHARES} 条有效分享链接`);
+        }
+
+        const token = deterministicToken ?? randomBytes(16).toString('hex');
+        const shareId = deterministicToken
+          ? `BSH-${createHmac('sha256', this.ephemeralShareSecret).update(`id:${replayKey}`).digest('hex').slice(0, 8).toUpperCase()}`
+          : `BSH-${randomBytes(4).toString('hex').toUpperCase()}`;
+        const expiresAt = new Date(new Date(now).getTime() + expiresInHours * 3600 * 1000).toISOString();
+        const record: DesignBoardShareRecord = {
+          id: shareId,
+          tokenHash: hashShareToken(token),
+          tokenPrefix: token.slice(0, 8),
+          ...(label ? { label } : {}),
+          createdAt: now,
+          expiresAt,
+          createdBy: { id: actor.id, label: actor.label },
+        };
+        committedAttemptToken = token;
+        committedAttemptShare = { ...record, tokenHash: '' };
+        current.shares = [...(current.shares ?? []), record];
+        current.updatedAt = now;
+        current.revision = (current.revision ?? 1) + 1;
+        return {
+          result: { type: 'board.share.create', boardId, shareId },
+          board: current,
+        };
+      },
+    );
+
+    const rawStoredShare = this.cache
+      .get(projectId)
+      ?.boards.get(boardId)
+      ?.shares?.find(s => s.id === receipt.result.shareId);
+    const candidateToken = receipt.reused ? deterministicToken : committedAttemptToken;
+    const resolvedToken =
+      candidateToken && rawStoredShare && rawStoredShare.tokenHash === hashShareToken(candidateToken)
+        ? candidateToken
+        : undefined;
+
+    const safeBoard = receipt.board!;
+    const shareOut =
+      (!receipt.reused ? committedAttemptShare : undefined) ??
+      safeBoard.shares?.find(s => s.id === receipt.result.shareId) ?? {
+        id: receipt.result.shareId ?? 'BSH-REUSED',
+        tokenHash: '',
+        tokenPrefix: '',
+        createdAt: safeBoard.updatedAt,
+        expiresAt: safeBoard.updatedAt,
+        createdBy: { id: actor.id, label: actor.label },
+      };
+
+    return {
+      projectId: receipt.projectId,
+      reused: receipt.reused,
+      board: safeBoard,
+      share: shareOut,
+      result: receipt.result,
+      ...(resolvedToken
+        ? {
+            token: resolvedToken,
+            sharePath: `/b/${resolvedToken}`,
+            apiPath: `/api/public/design-boards/${resolvedToken}`,
+          }
+        : {}),
+    };
+  }
+
+  async revokeShare(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    rawShareId: unknown,
+    rawRequestId?: unknown,
+  ): Promise<{ projectId: string; reused: boolean; board: DesignBoardEntry; result: DesignBoardReceiptResult }> {
+    requireWrite(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const shareId =
+      typeof rawShareId === 'string' && /^BSH-[A-Z0-9_-]{4,32}$/i.test(rawShareId.trim())
+        ? rawShareId.trim().toUpperCase()
+        : rejectPlanning(400, 'invalid_share_id', '请提供有效的分享链接编号 BSH-XXXX');
+
+    const receipt = await this.mutate(
+      projectId,
+      actor,
+      rawRequestId,
+      { op: 'share.revoke', boardId, shareId },
+      (state, now) => {
+        const existing = state.boards.get(boardId);
+        if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+        const current = structuredClone(existing!);
+        const target = (current.shares ?? []).find(s => s.id.toUpperCase() === shareId);
+        if (!target) rejectPlanning(404, 'board_share_not_found', `未找到分享记录 ${shareId}`);
+        target!.revokedAt = target!.revokedAt ?? now;
+        current.updatedAt = now;
+        current.revision = (current.revision ?? 1) + 1;
+        return {
+          result: { type: 'board.share.revoke', boardId, shareId },
+          board: current,
+        };
+      },
+    );
+    return { ...receipt, board: receipt.board! };
+  }
+
+  async resolvePublicShare(
+    rawToken: unknown,
+    extraProjectIds: readonly string[] = [],
+  ): Promise<{
+    projectId: string;
+    board: DesignBoardEntry;
+    share: { id: string; expiresAt: string; label?: string };
+  }> {
+    if (typeof rawToken !== 'string' || !/^[a-f0-9]{32}$/.test(rawToken.trim())) {
+      rejectPlanning(404, 'board_share_not_found', '未找到对应的公开自由画板分享链接');
+    }
+    const token = rawToken.trim();
+    const targetHash = hashShareToken(token);
+    const now = this.nowIso();
+
+    const candidateProjects = new Set<string>([
+      ...this.cache.keys(),
+      ...(this.deps.knownProjects?.() ?? []),
+      ...extraProjectIds,
+    ]);
+
+    for (const pid of candidateProjects) {
+      const state = await this.load(pid);
+      for (const board of state.boards.values()) {
+        const hit = (board.shares ?? []).find(s => s.tokenHash === targetHash);
+        if (!hit) continue;
+        if (hit.revokedAt || hit.expiresAt <= now) {
+          rejectPlanning(410, 'board_share_expired', '此画板分享链接已过期或已被创建者吊销');
+        }
+        return {
+          projectId: pid,
+          board: sanitizeBoardForPublicShare(board),
+          share: {
+            id: hit.id,
+            expiresAt: hit.expiresAt,
+            ...(hit.label ? { label: hit.label } : {}),
+          },
+        };
+      }
+    }
+    return rejectPlanning(404, 'board_share_not_found', '未找到对应的公开自由画板分享链接');
+  }
+
+  async remove(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    rawRequestId?: unknown,
+  ): Promise<{ projectId: string; reused: boolean; result: DesignBoardReceiptResult }> {
+    requireWrite(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const receipt = await this.mutate(projectId, actor, rawRequestId, { op: 'delete', boardId }, state => {
+      const existing = state.boards.get(boardId);
+      if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+      if (!actor.steward && existing!.author.id !== actor.id) {
+        rejectPlanning(403, 'board_owner_required', '只有画板创建者或系统所有者可以删除该画板');
+      }
+      return {
+        result: { type: 'board.delete', boardId },
+        deletedBoardId: boardId,
+      };
+    });
+    return { projectId: receipt.projectId, reused: receipt.reused, result: receipt.result };
+  }
+
+  async exportBoard(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    format: DesignBoardExportFormat = 'dc-html',
+    frameSelector?: string,
+    options?: { background?: 'dots' | 'solid' },
+  ): Promise<{ filename: string; mime: string; content?: string; bytes?: Buffer; base64?: string }> {
+    const board = await this.get(projectId, actor, rawBoardId);
+    const selector = frameSelector?.trim();
+    let targetFrame: DesignBoardFrame | undefined;
+    if (selector) {
+      targetFrame = board.frames.find(
+        f =>
+          f.id.toLowerCase() === selector.toLowerCase() ||
+          f.code.toLowerCase() === selector.toLowerCase() ||
+          f.file.toLowerCase() === selector.toLowerCase(),
+      );
+      if (!targetFrame) {
+        rejectPlanning(404, 'board_frame_not_found', `画板 ${board.id} 中未找到画框 ${selector}`);
+      }
+    }
+
+    const suffix = targetFrame ? `-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}` : '';
+    const scopedNotes = targetFrame
+      ? (board.notes ?? []).filter(n => n.linkedFrameId === targetFrame!.id)
+      : board.notes;
+    const scopedNodeIds = targetFrame
+      ? new Set<string>([targetFrame.id, ...(scopedNotes ?? []).map(n => n.id)])
+      : undefined;
+    const scopedEdges =
+      targetFrame && scopedNodeIds
+        ? (board.edges ?? []).filter(e => scopedNodeIds.has(e.fromNode) && scopedNodeIds.has(e.toNode))
+        : board.edges;
+    const scopedBoard: DesignBoardEntry = targetFrame
+      ? {
+          ...board,
+          frames: [targetFrame],
+          notes: scopedNotes?.length ? scopedNotes : undefined,
+          edges: scopedEdges?.length ? scopedEdges : undefined,
+          winnerFrameId: board.winnerFrameId === targetFrame.id ? targetFrame.id : undefined,
+        }
+      : board;
+
+    if (format === 'canvas') {
+      return {
+        filename: `${board.id}${suffix}.canvas`,
+        mime: 'application/json; charset=utf-8',
+        content: JSON.stringify(toJsonCanvasDocument(scopedBoard), null, 2) + '\n',
+      };
+    }
+    if (format === 'tokens') {
+      return {
+        filename: `${board.id}${suffix}.tokens.json`,
+        mime: 'application/json; charset=utf-8',
+        content: JSON.stringify(buildW3cDesignTokensJson(scopedBoard), null, 2) + '\n',
+      };
+    }
+    if (format === 'zip') {
+      const zipBytes = Buffer.from(buildBoardZipBytes(scopedBoard));
+      return {
+        filename: `${board.id}${suffix}.zip`,
+        mime: 'application/zip',
+        bytes: zipBytes,
+        base64: zipBytes.toString('base64'),
+      };
+    }
+    if (format === 'png') {
+      const bg = options?.background === 'solid' ? 'solid' : 'dots';
+      const renderer = this.deps.renderSnapshot ?? renderWithOfflineChromium;
+      const pngBytes = await renderer(scopedBoard, { format: 'png', background: bg, frameSelector: selector });
+      if (!pngBytes) {
+        return rejectPlanning(
+          503,
+          'board_export_renderer_unavailable',
+          '当前环境离线浏览器渲染器暂不可用，无法导出真实画面 PNG 快照；请改用便携 .dc.html 或标准 .zip 导出完整源码包',
+        );
+      }
+      return {
+        filename: `${board.id}${suffix}-2x.png`,
+        mime: 'image/png',
+        bytes: pngBytes,
+        base64: pngBytes.toString('base64'),
+      };
+    }
+    if (format === 'pdf') {
+      const renderer = this.deps.renderSnapshot ?? renderWithOfflineChromium;
+      const pdfBytes = await renderer(scopedBoard, { format: 'pdf', background: 'solid', frameSelector: selector });
+      if (!pdfBytes) {
+        return rejectPlanning(
+          503,
+          'board_export_renderer_unavailable',
+          '当前环境离线浏览器渲染器暂不可用，无法导出真实画面 PDF 评审讲义；请改用便携 .dc.html 或标准 .zip 导出完整源码包',
+        );
+      }
+      return {
+        filename: `${board.id}${suffix}-review.pdf`,
+        mime: 'application/pdf',
+        bytes: pdfBytes,
+        base64: pdfBytes.toString('base64'),
+      };
+    }
+
+    if (targetFrame) {
+      return {
+        filename: `${board.id}-${targetFrame.code.replace(/[^a-zA-Z0-9_-]/g, '') || targetFrame.id}.html`,
+        mime: 'text/html; charset=utf-8',
+        content: toPortableDcHtml(board, { singleFrameSelector: targetFrame.id }),
+      };
+    }
+    return {
+      filename: `${board.id}.dc.html`,
+      mime: 'text/html; charset=utf-8',
+      content: toPortableDcHtml(board),
+    };
+  }
+}

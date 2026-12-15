@@ -1,5 +1,5 @@
 /* 内置四套权威设计框架全量五画板结构化档案汇总入口
- * - FW-CDS-UI (v4): CDS 自动交付平台
+ * - FW-CDS-UI (v5): CDS 自动交付平台
  * - FW-MAP-ADMIN (v4): MAP 产品工作台
  * - FW-LLMGW (v1): LLMGW 统一模型网关
  * - FW-FIELD-MOBILE (v1): 标识助手 · 移动端现场作业框架

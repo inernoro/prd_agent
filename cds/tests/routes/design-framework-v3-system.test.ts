@@ -115,7 +115,10 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
       expect(p.id).toBe(id);
 
       // 00 Home
-      expect(p.shellConventions.map(s => s.pin)).toEqual(['01', '02', '03', '04', '05']);
+      expect(p.shellConventions.length).toBeGreaterThanOrEqual(5);
+      expect(p.shellConventions.map(s => s.pin)).toEqual(
+        Array.from({ length: p.shellConventions.length }, (_, idx) => String(idx + 1).padStart(2, '0')),
+      );
       expect(p.agentManifest.shellMarker.length).toBeGreaterThan(2);
       expect(p.agentManifest.hardGates.length).toBeGreaterThanOrEqual(4);
       expect(p.charterSummary.intent.length).toBeGreaterThan(10);
@@ -820,5 +823,66 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     );
     expect(latestV2CanvasHtml).toContain('全部 5 板');
     expect(latestV2CanvasHtml).not.toContain('初始顶层扩展板');
+  });
+
+  it('portals mode=canvas out of AppShell grid column and isolates per-framework brand tokens and UI Kit showcase specimens', async () => {
+    const pageSource = await readFile(path.resolve('web/src/pages/DesignWorkspacePage.tsx'), 'utf8');
+    const cssSource = await readFile(path.resolve('web/src/pages/design-workspace/design-framework-v2.css'), 'utf8');
+    expect(pageSource).toContain('createPortal(canvasNode, document.body)');
+    const canvasRule = cssSource.match(/\.fw2-canvas-page\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(canvasRule).toContain('position: fixed');
+    expect(canvasRule).toContain('inset: 0');
+    expect(canvasRule).toContain('z-index: 40');
+
+    const mobileCanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/design?project=prd-agent&framework=FW-FIELD-MOBILE&mode=canvas'] },
+        createElement(FrameworkFullscreenCanvas, {}),
+      ),
+    );
+    expect(mobileCanvasHtml).toContain('--fw-brand:#1B3A5C');
+    expect(mobileCanvasHtml).toContain('fw2-phone-trio');
+    expect(mobileCanvasHtml).toContain('data-authentic="true"');
+    expect(mobileCanvasHtml).toContain('fw2-comp-spec-drawer');
+
+    const catalogSource = await readFile(
+      path.resolve('web/src/pages/design-workspace/CommercialUiCatalog.tsx'),
+      'utf8',
+    );
+    expect(EMOJI_OR_CIRCLED_RE.test(catalogSource)).toBe(false);
+    expect(FORBIDDEN_DARK_HEX_IN_WEB_RE.test(catalogSource)).toBe(false);
+
+    // Strict tier: enumerates all 36 commercial UI components across 6 sold-UI-Kit categories (C-01..C-36)
+    const strictCanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/design?project=prd-agent&framework=FW-FIELD-MOBILE&mode=canvas&tier=strict'] },
+        createElement(FrameworkFullscreenCanvas, {}),
+      ),
+    );
+    expect(strictCanvasHtml).toContain('约束机制 · 当前【严格】');
+    expect(strictCanvasHtml).toContain('data-testid="strict-commercial-catalog"');
+    for (let i = 1; i <= 36; i += 1) {
+      const id = `C-${String(i).padStart(2, '0')}`;
+      expect(strictCanvasHtml).toContain(`data-commercial-id="${id}"`);
+    }
+
+    // Standard tier: locks color system + 14 reference-pack components + 10 universal states
+    const standardCanvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/design?project=prd-agent&framework=FW-FIELD-MOBILE&mode=canvas&tier=standard'] },
+        createElement(FrameworkFullscreenCanvas, {}),
+      ),
+    );
+    expect(standardCanvasHtml).toContain('约束机制 · 当前【标准】');
+    expect(standardCanvasHtml).toContain('标准色彩体系核心令牌');
+    expect(standardCanvasHtml).toContain('标准核心组件规范（14 项参照基准）');
+    expect(standardCanvasHtml).not.toContain('data-testid="strict-commercial-catalog"');
+
+    // Loose tier: distills to essential hero + brand color DNA + 3 non-negotiable guardrails + 6 seed components
+    expect(mobileCanvasHtml).toContain('宽松模式 · 三条体验底线');
+    expect(mobileCanvasHtml).toContain('展开标准 14 项参考');
   });
 });
