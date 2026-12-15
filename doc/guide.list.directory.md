@@ -104,6 +104,7 @@
 - [CDS FU-02 MapAuthStore（Mongo 后端） · 设计](./design.cds.fu-02-auth-store-mongo.md) `design.cds.fu-02-auth-store-mongo`
 - [CDS 生命周期原子性 · 架构设计（对账收敛取代命令式级联） · 设计](./design.cds.lifecycle-atomicity.md) `design.cds.lifecycle-atomicity`
 - [CDS 托管交付契约 · 设计](./design.cds.managed-delivery.md) `design.cds.managed-delivery`
+- [CDS 监控中心与独立监控服务 · 设计](./design.cds.monitor.runtime.md) `design.cds.monitor.runtime`
 - [CDS 多项目 · 设计](./design.cds.multi-project.md) `design.cds.multi-project`
 - [CDS 项目接入与配置收敛设计 · 设计](./design.cds.onboarding.md) `design.cds.onboarding`
 - [MyCDS 外网通行证 · 设计](./design.cds.public.pass.md) `design.cds.public.pass`
@@ -350,6 +351,7 @@
 - [录音交付页设计稿还原工程](./plan.prd-admin.recording-design-restoration.md) `plan.prd-admin.recording-design-restoration`
 - [CDS 基础设施加固 · 计划](./plan.cds.infra-hardening.md) `plan.cds.infra-hardening`
 - [CDS 本地多用户认证解耦 · 计划](./plan.cds.local-multi-user-auth.md) `plan.cds.local-multi-user-auth`
+- [CDS 监控独立运行与业务提醒 · 计划](./plan.cds.monitor.runtime.md) `plan.cds.monitor.runtime`
 - [CDS 监控订阅、环境与调查证据 · 计划](./plan.cds.monitor.subscriptions.md) `plan.cds.monitor.subscriptions`
 - [CDS 监控工作区按完整设计还原 · 计划](./plan.cds.monitor-workspace-v2.md) `plan.cds.monitor-workspace-v2`
 - [CDS 一仓多项目与身份层 · 计划](./plan.cds.multi-project-identity.md) `plan.cds.multi-project-identity`
