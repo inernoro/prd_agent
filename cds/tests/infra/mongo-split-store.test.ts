@@ -307,6 +307,40 @@ describe('MongoSplitStateBackingStore', () => {
     } finally { saves.mockRestore(); clones.mockRestore(); scheduler.stop(); await store.close(); }
   });
 
+  it.each([false, true])('分支移除记录只更新全局字段，保留别名、历史及待写全量 pending=%s', async pending => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.deploymentRuns = { prior: makeRun('prior', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (pending) {
+        state.getState().nextPortIndex = 271;
+        state.save();
+      }
+      const removed = { previewSlug: 'app-test', branch: 'test', branchId: 'b', projectId: 'proj',
+        reason: 'merged' as const, removedAt: '2026-12-15T00:00:00.000Z', prNumber: 42 };
+      state.recordRemovedBranch(removed);
+      state.recordRemovedBranch({ ...removed, branchId: 'canonical', removedAt: '2026-12-15T00:00:01.000Z' });
+      state.recordRemovedBranch({ ...removed, reason: 'abandoned', removedAt: '2026-12-15T00:00:02.000Z' });
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(pending ? 1 : 0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.removedBranches?.['app-test']).toMatchObject({
+          branchId: 'b', aliases: ['canonical'], prNumber: 42, reason: 'merged',
+        });
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+        if (pending) expect(result.nextPortIndex).toBe(271);
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
   it.each([false, true])('容器停止只持久化所属分支、统计和活动，保留待写全量 pending=%s', async pending => {
     const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
     await store.init();
