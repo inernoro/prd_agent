@@ -37,3 +37,69 @@ test('concurrent native submissions spawn once and a confirmed stop remains term
   assert.equal((await call('/stop-job',{jobId:123})).status,200);assert.equal((await(await call('/job-info/123')).json()).jobStatus,'CANCELED');
  }finally{worker.kill('SIGTERM');await events.once(worker,'exit');await fs.rm(root,{recursive:true,force:true});}
 });
+
+test('smoke requires readiness and only exports a verified owned log without ripgrep', {skip:process.platform!=='linux'}, async t => {
+ const fs=await import('node:fs'), os=await import('node:os'), path=await import('node:path'), cp=await import('node:child_process');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'dts-smoke-test-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ // No host Docker, network clients, package manager or rg on this PATH.
+ for(const name of ['chmod','mv','rm','seq']) fs.symlinkSync('/usr/bin/'+name,path.join(root,name));
+ const fixture=`
+ mktemp() { echo "$WORK"; }
+ curl() { echo '{"projectVersion":"3.0.0","cdsDtsAdapters":{"redis-shake":"4.7.0","rabbitmq-definitions":"1"}}'; }
+ node() { "$NODE" "$@"; }
+ sleep() { if [[ "$1" == 1 ]]; then echo waiting >> "$WORK/actions"; /bin/sleep 0.005; fi; }
+ grep() {
+  if [[ "$CASE" == scan-error && "$*" == *'.engine.raw' || "$CASE" == ready-error && "$*" == *'interface-server.log' ]]; then return 2; fi
+  /usr/bin/grep "$@"
+ }
+ docker() {
+  case "$1" in
+   inspect)
+    if [[ "$2" != -f ]]; then [[ "$CASE" == existing ]]; return; fi
+    if [[ "$CASE" == foreign && "$4" == cds-dts-engine-ci ]]; then echo other; else echo "$DTS_SMOKE_TAG"; fi ;;
+   run) for arg in "$@"; do case "$arg" in DTS_ENGINE_PASSWORD=*|MYSQL_ROOT_PASSWORD=*) echo "$arg" >> "$WORK/inputs";; esac; done ;;
+   exec) [[ "$CASE" != unready-services ]] ;;
+   logs)
+    echo logs >> "$WORK/actions"
+    case "$CASE" in
+     leak-engine|failed-leak) /usr/bin/grep '^DTS_ENGINE_PASSWORD=' "$WORK/inputs" ;;
+     leak-db) /usr/bin/grep '^MYSQL_ROOT_PASSWORD=' "$WORK/inputs" ;;
+     logs-error) echo 'unverified partial data'; return 1 ;;
+     *) echo 'safe snapshot' ;;
+    esac ;;
+   rm) echo "removed $3" >> "$WORK/actions" ;;
+   *) return 99 ;;
+  esac
+ }
+ pnpm() {
+  echo "$3" >> "$WORK/actions"
+  if [[ "$3" == scripts/dts-interface-drill.ts ]]; then
+   if [[ "$CASE" == unready-interface ]]; then echo 'Waiting for Local DTS interface fixture ready'; else echo 'Local DTS interface fixture ready on loopback 18886'; fi
+   exec /bin/sleep 10
+  fi
+  if [[ "$CASE" == failed-* ]]; then return 42; fi
+ }
+ source "$SCRIPT"
+ `;
+ for(const scenario of ['ok','leak-engine','leak-db','logs-error','scan-error','ready-error','unready-services','unready-interface','failed-drill','failed-leak','existing','foreign']){
+  const work=path.join(root,scenario);fs.mkdirSync(work);fs.writeFileSync(path.join(work,'actions'),'');
+  const env={PATH:root,WORK:work,CASE:scenario,NODE:process.execPath,SCRIPT:new URL('./smoke.sh',import.meta.url).pathname,DTS_RUNTIME_IMAGE:'fixture'};
+  const run=cp.spawnSync('/bin/bash',['-c',fixture],{env,encoding:'utf8',timeout:5000});
+  assert.equal(run.status,scenario==='ok'?0:scenario.startsWith('failed-')?42:1,scenario);
+  assert.equal(run.stdout.includes('drills passed'),scenario==='ok',scenario);
+  assert.doesNotMatch(run.stdout+run.stderr,/disposable/);
+  const actions=fs.readFileSync(path.join(work,'actions'),'utf8');
+  const owned=!['existing','foreign'].includes(scenario);
+  assert.equal((actions.match(/^logs$/gm)||[]).length,owned?1:0,scenario);
+  assert.equal(actions.includes('removed cds-dts-engine-ci'),owned,scenario);
+  assert.equal(actions.includes('dts-interface-smoke.ts'),!['existing','unready-services','unready-interface','ready-error','failed-drill','failed-leak'].includes(scenario),scenario);
+  if(scenario==='ok') assert.ok((actions.match(/^waiting$/gm)||[]).length<60);
+  if(scenario==='ready-error') assert.doesNotMatch(actions,/waiting/);
+  if(scenario==='unready-services') assert.doesNotMatch(actions,/drill\.ts/);
+  const log=path.join(work,'engine.log');
+  if(owned&&!['leak-engine','leak-db','failed-leak','logs-error','scan-error'].includes(scenario)) assert.equal(fs.readFileSync(log,'utf8'),'safe snapshot\n');
+  else assert.ok(!fs.existsSync(log),scenario);
+  assert.ok(!fs.existsSync(path.join(work,'.engine.raw')),scenario);
+ }
+});
