@@ -160,7 +160,7 @@ describe('设计记录的身份、因果与验收', () => {
       reviews: [{ by: reader.id, at, body: '已解决', decision: 'resolved', version: 1 }] } });
     await expect(post(reader, '初读', 'legacy', { path: '原话' })).rejects.toThrow(/换一位/);
   });
-  it.each(['coverage', 'regress', 'known', 'method', 'reviewer', 'attachment'])('换版后仍排除旧参与者 %s，允许同名独立读者', async kind => {
+  it.each(['coverage', 'regress', 'known', 'method', 'reviewer', 'attachment', 'upgrade'])('换版后仍排除旧参与者 %s，允许同名独立读者', async kind => {
     const initial: DesignVersion = { ...version, demoData: undefined, acceptanceMode: 'objective', acceptancePlan: { human: { applicable: true } } };
     const { service, post, run, save, review, read } = setup(initial);
     const actor = { ...reader, permissions: [...reader.permissions, 'approve' as const] };
@@ -180,6 +180,8 @@ describe('设计记录的身份、因果与验收', () => {
       if (kind === 'regress') await cmd(actor, 'acceptance.regress', 'retest', {
         ...context, issueId: issue.result.id, status: 'passed', evidence: '标题全部可见',
       });
+    } else if (kind === 'upgrade') {
+      save({ upgrade: { id: 'earlier', targetVersion: 1, status: 'active', startedBy: reader.id, startedAt: at } });
     } else if (kind === 'method') await cmd(actor, 'acceptance.enable', 'enable', { version: 1, method: 'flow' });
     else if (kind === 'reviewer') {
       save({ reviewers: [reader] });
@@ -257,6 +259,25 @@ describe('设计记录的身份、因果与验收', () => {
     await post(design, '盲读', 'judge', { topic: 'G', refs: [first.result.id],
       checks: Object.fromEntries(readingChecks.map(k => [k, true])) });
     await expect(post(reader, '初读', 'again', fields[2])).rejects.toThrow(/换一位/);
+  });
+  it('换轮后保留原话题的签收结论，新轮仍须独立举证', async () => {
+    const { post, review, save, run, read, service } = setup();
+    await post(design, '提议', 'plan');
+    await post(impl, '举证', 'proof');
+    review();
+    await post(design, '复验', 'review');
+    const first = await post(reader, '初读', 'visit', { path: '原话' });
+    await post(design, '盲读', 'judge', { refs: [first.result.id], checks: Object.fromEntries(readingChecks.map(k => [k, true])) });
+    save({ run: { ...run, signed: { by: 'approver', at, verdict: 'passed' } } });
+    save({ run: { ...run, id: 'new' } });
+    const result = await service.records(project, reader, id);
+    expect(result.run?.id).toBe('new');
+    expect(result.topics[0].stage).toBe('接手达标，已签收');
+    expect((await read('first'))[0].stage).toBe('接手达标，已签收');
+    await expect(service.command(project, reader, { type: 'acceptance.sign', requestId: 'sign', designId: id, runId: 'new' }))
+      .rejects.toThrow(/里程碑/);
+    save({ run: { ...run, version: 2 } });
+    expect((await read('first'))[0].stage).toBe('待实现交图');
   });
   it('锁定里程碑后跳过举证、换轮和同目标另起话题均不能绕过签收', async () => {
     const { post, service, save, run } = setup();

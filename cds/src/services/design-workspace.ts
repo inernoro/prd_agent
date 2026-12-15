@@ -261,7 +261,7 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
       ...Object.values(run?.programEvidence ?? {}).flatMap(row => [row?.by, row?.review?.by]),
       ...(update.reviewers ?? []).map(row => row.id),
       ...(update.feedback?.attachments ?? []).map(row => row.author.id),
-      update.knownIssue?.by, update.methodSetting?.setting.by.id,
+      update.upgrade?.startedBy, update.knownIssue?.by, update.methodSetting?.setting.by.id,
     ].filter((id): id is string => Boolean(id));
     const previousActors = state.acceptanceActors.get(update.id);
     if (ids.some(id => !previousActors?.has(id))) {
@@ -1832,10 +1832,14 @@ export class DesignWorkspaceService {
     const version = target && versionOf(entry, target);
     const index = state.records.get(id);
     const rows = readTopics(index, topic, !topic);
+    const runsById = new Map(entry.runs.map(item => [item.id, item]));
     return structuredClone({ projectId, designId: id, target, upgrade: entry.upgrade,
       goals: version ? milestones(version) : [], run: run && version ? { id: run.id, commit: run.commit, dataset: version.demoData?.sha256,
         images: proofRows(version, run).map(({ key, shot, proof }) => ({ key, imageId: shot?.imageId, matched: proof?.review?.matched })) } : undefined,
-      topics: rows.map(row => ({ ...row, stage: recordStage(row, run) })) });
+      topics: rows.map(row => {
+        const proofRun = row.proof && runsById.get(row.proof.round);
+        return { ...row, stage: recordStage(row, proofRun?.version === row.start.version ? proofRun : undefined) };
+      }) });
   }
 
   async feedback(projectId: string, actor: DesignActor, value: unknown): Promise<Receipt> {
