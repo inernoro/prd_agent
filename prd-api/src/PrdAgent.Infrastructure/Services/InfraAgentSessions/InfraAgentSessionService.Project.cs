@@ -169,6 +169,10 @@ public partial class InfraAgentSessionService
         && !path.Split('/').Any(part => part.Length == 0 || part.StartsWith('.') || part is "node_modules" or "bin" or "obj")
         && !path.StartsWith("scripts/", StringComparison.Ordinal);
 
+    // 只在原会话所有者已经获准核对的同一份草稿中提供页面，不从差异反推源码。
+    internal static ProjectFileChange ForReview(string path, string diff, string text) =>
+        new(path, diff, path.EndsWith(".html", StringComparison.Ordinal) && IsReviewableProjectFile(path) ? text : null);
+
     private async Task<WorkerDraft> ReadProjectDraft(InfraAgentSession s, ProjectBinding binding, CancellationToken ct)
     {
         var raw = await WorkerCall(s, binding, "draft", ct);
@@ -200,7 +204,7 @@ public partial class InfraAgentSessionService
         var draft = await ReadProjectDraft(s, binding, ct);
         var revision = ReviewId(binding, draft);
         ProjectDraftView View(string? commit, string? warning = null) => new(binding.Branch, draft.Base, revision,
-            commit == null ? draft.Files.Select(f => new ProjectFileChange(f.Path, f.Diff)).ToArray() : [],
+            commit == null ? draft.Files.Select(f => ForReview(f.Path, f.Diff, f.Text)).ToArray() : [],
             commit, commit != null ? preview : null, warning);
         if (approval == null)
             return View(draft.Files.Length == 0 && draft.Base == s.ProjectCommit ? draft.Base : null);

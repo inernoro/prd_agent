@@ -42,6 +42,13 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
 {
     internal DesignArtifactLlmRequestPolicy? Policy { get; init; }
 
+    internal const string QuickCreationDefaultModel = "gpt-6.3-astra";
+
+    // 迁移仅影响新建和重做的设计任务，历史记录保留当时实际使用的型号。
+    internal static string? CurrentDesignModel(string? model) =>
+        string.Equals(model?.Trim(), "gpt-6.2-sol", StringComparison.OrdinalIgnoreCase)
+            ? QuickCreationDefaultModel : model;
+
     internal static DesignArtifactLlmRequestPolicy CaptureForNewRun(IConfiguration configuration)
     {
         var section = configuration.GetSection("DesignArtifactRuntime:RequestPolicy");
@@ -57,6 +64,12 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
             return parsed;
         }
         var model = Resolve(configuration);
+        if (CurrentDesignModel(model.Model) != model.Model)
+        {
+            if (model.ModelPoolId != null || Text(section["PinnedModelId"]) != null || Text(section["PinnedPlatformId"]) != null)
+                throw new DesignArtifactModelUnavailableException();
+            model = model with { Model = QuickCreationDefaultModel };
+        }
         var strictText = section["RequireDeclaredParameters"];
         if (strictText != null && !bool.TryParse(strictText, out _)) throw InvalidPolicy();
         var snapshot = new DesignArtifactLlmRequestPolicy
@@ -84,6 +97,7 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
         var pools = await resolver.GetAvailablePoolsAsync(caller, ModelTypes.Chat, ct);
         return pools
             .Where(pool => pool.ResolutionType == "LogicalModel" && !string.IsNullOrWhiteSpace(pool.Code)
+                && CurrentDesignModel(pool.Code) == pool.Code
                 && pool.Models.Any(model => model.SupportsNativeResponses))
             .ToArray();
     }
@@ -97,7 +111,7 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
         string? configuredDefault = null)
     {
         var policy = CaptureForNewRun(configuration);
-        var selectedId = string.IsNullOrWhiteSpace(modelOptionId) ? null : modelOptionId;
+        var selectedId = string.IsNullOrWhiteSpace(modelOptionId) ? null : CurrentDesignModel(modelOptionId);
         if (resolver is null && selectedId is null && string.IsNullOrWhiteSpace(configuredDefault)) return policy;
         if (resolver is null || selectedId is { Length: > 200 })
             throw new DesignArtifactModelUnavailableException();
@@ -105,10 +119,10 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
         var caller = WebPageCaller(operation);
         if (selectedId is null && !string.IsNullOrWhiteSpace(configuredDefault))
         {
-            var route = await resolver.ResolveMetadataAsync(caller, ModelTypes.Chat, configuredDefault, ct: ct);
+            var route = await resolver.ResolveMetadataAsync(caller, ModelTypes.Chat, CurrentDesignModel(configuredDefault), ct: ct);
             if (!route.Success || string.IsNullOrWhiteSpace(route.LogicalModelPublicId))
                 throw new DesignArtifactModelUnavailableException();
-            selectedId = route.LogicalModelPublicId;
+            selectedId = CurrentDesignModel(route.LogicalModelPublicId);
         }
 
         var pools = await ListWebPagePoolsAsync(resolver, caller, ct);
@@ -246,7 +260,7 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
 internal sealed record DesignArtifactModelOption(string Id, string Label);
 
 internal sealed class DesignArtifactModelUnavailableException()
-    : Exception("所选模型目前无法生成网页，请重新选择模型后发送")
+    : Exception("当前模型暂时无法生成网页。请改选可用模型，或联系管理员检查模型线路和访问权限")
 {
     public const string Code = "DESIGN_MODEL_UNAVAILABLE";
 }

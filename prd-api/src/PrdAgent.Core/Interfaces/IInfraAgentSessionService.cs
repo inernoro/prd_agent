@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace PrdAgent.Core.Interfaces;
 
-public sealed record ProjectFileChange(string Path, string Diff);
+public sealed record ProjectFileChange(string Path, string Diff, string? PreviewHtml = null);
 public sealed record ProjectApproval(string Revision);
 public sealed record ProjectDraftView(string Branch, string Base, string Revision, ProjectFileChange[] Files,
     string? Commit, string? PreviewUrl, string? Warning);

@@ -92,6 +92,18 @@ public class InfraAgentSessionsControllerTests
     public void ProjectDraft_RestrictsFileChangesToReviewableSource(string path, bool expected)
         => InfraAgentSessionService.IsReviewableProjectFile(path).ShouldBe(expected);
 
+    [Theory]
+    [InlineData("public/event.html", true)]
+    [InlineData("src/app.ts", false)]
+    [InlineData("public/event.html.js", false)]
+    [InlineData("../outside.html", false)]
+    public void PreviewUsesTheReviewedHtmlOnly(string path, bool show)
+    {
+        var file = InfraAgentSessionService.ForReview(path, "-old\n+new", "<main>new</main>");
+        file.Diff.ShouldBe("-old\n+new");
+        file.PreviewHtml.ShouldBe(show ? "<main>new</main>" : null);
+    }
+
     [Fact]
     public async Task ReadingDraftDoesNotAuthorizeSubmissionAndStaleApprovalIsRejected()
     {
