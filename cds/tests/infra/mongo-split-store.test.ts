@@ -1,3 +1,4 @@
+import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import type { StoredAcceptanceTask } from '../../src/acceptance-types.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -303,6 +304,55 @@ describe('MongoSplitStateBackingStore', () => {
         for (const run of Object.values(durable.deploymentRuns ?? {})) expect(run.events[0].message).toBe('history'.repeat(1024));
       } finally { await reopened.close(); }
     } finally { saves.mockRestore(); clones.mockRestore(); scheduler.stop(); await store.close(); }
+  });
+
+  it.each([false, true])('执行器注册、心跳、失联和移除只保存关联实体，不吞掉待写全量变更 pending=%s', async pending => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.branches.kept = { id: 'kept', branch: 'kept', worktreePath: '/unused', status: 'idle', services: {},
+      createdAt: '2026-07-21T00:00:00Z', projectId: 'default' };
+    seed.deploymentRuns = { retained: makeRun('retained', 'kept') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-registry-unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const registry = new ExecutorRegistry(state);
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (pending) {
+        state.getState().nextPortIndex = 137;
+        state.save();
+      }
+      const local = registry.registerEmbeddedMaster(9900, 'demo');
+      await state.flush();
+      const node = registry.register({ id: 'remote', host: 'localhost', port: 9901,
+        capacity: { maxBranches: 4, memoryMB: 4096, cpuCores: 2 } });
+      await state.flush();
+      const load = { memoryUsedMB: 13, cpuPercent: 5 };
+      const branches = { kept: { status: 'running', services: {} }, fresh: { status: 'idle', services: {} } };
+      expect(registry.heartbeat(node.id, { load, branches })).toBe(true);
+      await state.flush();
+      expect(handle.branches.docs.get('kept')?.doc.status).toBe('running');
+      expect(handle.branches.docs.get('fresh')?.doc.executorId).toBe(node.id);
+      state.getExecutor(node.id)!.lastHeartbeat = new Date(Date.now() - 3_600_000).toISOString();
+      registry['checkHealth']();
+      await state.flush();
+      expect(handle.global.docs.get('global')?.state.executors?.remote.status).toBe('offline');
+      registry.remove(node.id);
+      await state.flush();
+      expect(clones.mock.calls.filter(([v]) => v === state.getState())).toHaveLength(pending ? 1 : 0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        if (pending) expect(result.nextPortIndex).toBe(137);
+        expect(result.executors?.[local.id]?.role).toBe('embedded');
+        expect(result.executors?.remote).toBeUndefined();
+        expect(result.branches.kept.status).toBe('error');
+        expect(result.branches.fresh.status).toBe('error');
+        expect(result.deploymentRuns?.retained?.id).toBe('retained');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); registry.stopHealthChecks(); await store.close(); }
   });
 
   it('persists migration, dispatch recovery, reports and alarm receipts without cloning unrelated history', async () => {
