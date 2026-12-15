@@ -16,6 +16,9 @@ public interface IInfraConnectionService
     Task<InfraConnection?> FindCodeProjectAsync(string id, string userId, CancellationToken ct)
         => Task.FromResult<InfraConnection?>(null);
     string? ReadProjectToken(InfraConnection connection, bool worker) => null;
+    string? ReadPoolGrant(InfraConnection connection) => null;
+    Task<bool> SetPoolGrantAsync(InfraConnection connection, string? key, CancellationToken ct)
+        => Task.FromResult(false);
 
     /// <summary>
     /// 用户从 CDS 复制密钥后粘贴：解析剪贴板 → 调对端 accept → 加密落库。

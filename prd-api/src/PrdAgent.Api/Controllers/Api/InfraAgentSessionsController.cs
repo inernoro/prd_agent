@@ -3,9 +3,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using System.Diagnostics;
+using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
+using PrdAgent.Core.Security;
 
 namespace PrdAgent.Api.Controllers.Api;
 
@@ -1225,6 +1227,38 @@ public class InfraAgentSessionsController : ControllerBase
         {
             var item = await _service.SyncProjectBaseAsync(this.GetRequiredUserId(), id, request, ct);
             return Ok(ApiResponse<object>.Ok(new { item }));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
+    }
+
+    public sealed class ProjectPoolPermission
+    {
+        public required string DeploymentKey { get; init; }
+    }
+
+    [HttpPut("project-pool-access/{id}")]
+    [RequestSizeLimit(2048)]
+    public Task<IActionResult> GrantPoolAccess(string id, [FromBody] ProjectPoolPermission request,
+        [FromServices] IAdminPermissionService permissions, CancellationToken ct)
+        => ChangePoolAccess(id, request.DeploymentKey ?? "", permissions, ct);
+
+    [HttpDelete("project-pool-access/{id}")]
+    public Task<IActionResult> RemovePoolAccess(string id, [FromServices] IAdminPermissionService permissions, CancellationToken ct)
+        => ChangePoolAccess(id, null, permissions, ct);
+
+    private async Task<IActionResult> ChangePoolAccess(string id, string? key, IAdminPermissionService permissions, CancellationToken ct)
+    {
+        if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+        var userId = this.GetRequiredUserId();
+        var grants = await permissions.GetEffectivePermissionsAsync(userId, User.HasClaim("isRoot", "1"), ct);
+        if (!grants.Contains(AdminPermissionCatalog.Super)) return Forbid();
+        try
+        {
+            await _service.SetProjectPoolAccessAsync(userId, id, key, ct);
+            return Ok(ApiResponse<object>.Ok(new { enabled = key != null }));
         }
         catch (InfraAgentSessionException ex)
         {

@@ -62,7 +62,8 @@ public partial class InfraAgentSessionService
     }
 
     private sealed record ProjectBinding(string Session, string Scope, string Repository, string Branch,
-        string? Commit = null, string? Digest = null);
+        string? Commit = null, string? Digest = null,
+        [property: System.Text.Json.Serialization.JsonIgnore] bool HasPoolAccess = false);
     private sealed record DraftFile(string Path, string Text, string Diff);
     private sealed record WorkerDraft(string Base, string Digest, DraftFile[] Files,
         string? Executor = null, string? Model = null, string? ExecutionId = null, string? ExecutionStatus = null,
@@ -86,7 +87,8 @@ public partial class InfraAgentSessionService
                 "此对话没有该开发分支的修改权限。请使用原连接和已授权的分支。", 403);
         var scope = Hash(JsonSerializer.Serialize(new[] { connection.Id, project.Id, session.UserId,
             session.Id, project.Repo, project.Ref }));
-        return new(remote, scope, project.Repo, project.Ref);
+        return new(remote, scope, project.Repo, project.Ref, HasPoolAccess:
+            ProjectScope.IsProject(connection.Id) && !string.IsNullOrEmpty(_connections.ReadPoolGrant(connection)));
     }
 
     private static string Hash(string content) =>
@@ -238,7 +240,7 @@ public partial class InfraAgentSessionService
             && (recovering || draft.ExecutionStatus == "completed") && draft.Files.Length > 0 && s.ProjectRecovery?.Current == null
             && !string.IsNullOrEmpty(_configuration![prefix + "PoolBranchId"])
             && !string.IsNullOrEmpty(_configuration[prefix + "PoolProfileId"])
-            && !string.IsNullOrEmpty(_configuration[prefix + "PoolDeployKey"]);
+            && (binding.HasPoolAccess || !string.IsNullOrEmpty(_configuration[prefix + "PoolDeployKey"]));
         var revision = ReviewId(binding, draft);
         return new(binding.Branch, draft.Base, revision,
             commit == null ? draft.Files.Select(f => ForReview(f.Path, f.Diff, f.Text)).ToArray() : [],

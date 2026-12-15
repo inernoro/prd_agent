@@ -72,19 +72,61 @@ public partial class InfraConnectionService
         return c != null && CodeProject.Resolve(_configuration, c) != null ? c : null;
     }
 
-    private sealed record Credentials(string Cds, string Worker);
+    private sealed record PoolGrant(string Branch, string Profile, string Key);
+    private sealed record Credentials(string Cds, string Worker, PoolGrant? Deployment = null);
 
-    public string? ReadProjectToken(InfraConnection connection, bool worker)
+    private Credentials? ReadCredentials(InfraConnection connection)
     {
         if (ProjectScope.Find(_configuration, connection.Id, connection.CreatedByUserId) == null) return null;
         try
         {
-            var pair = JsonSerializer.Deserialize<Credentials>(
+            return JsonSerializer.Deserialize<Credentials>(
                 _protector.CreateProtector(connection.Id).Unprotect(connection.LongTokenEncrypted));
-            return worker ? pair?.Worker : pair?.Cds;
         }
         catch (CryptographicException) { return null; }
         catch (JsonException) { return null; }
+    }
+
+    public string? ReadProjectToken(InfraConnection connection, bool worker)
+    {
+        var pair = ReadCredentials(connection);
+        return worker ? pair?.Worker : pair?.Cds;
+    }
+
+    // 配对标识绑定了账号、站点、项目和仓库。再绑定具体容器服务，切换部署目标时不能沿用授权。
+    public string? ReadPoolGrant(InfraConnection connection)
+    {
+        var prefix = ProjectScope.Find(_configuration, connection.Id, connection.CreatedByUserId)?.Prefix;
+        if (prefix == null || connection.ProjectId != _configuration[prefix + "ProjectId"]) return null;
+        var grant = ReadCredentials(connection)?.Deployment;
+        return grant != null && grant.Branch == _configuration[prefix + "PoolBranchId"]
+            && grant.Profile == _configuration[prefix + "PoolProfileId"] ? grant.Key : null;
+    }
+
+    internal string? ProtectPoolGrant(InfraConnection connection, string? key)
+    {
+        var prefix = ProjectScope.Find(_configuration, connection.Id, connection.CreatedByUserId)?.Prefix;
+        if (prefix == null || connection.ProjectId != _configuration[prefix + "ProjectId"]
+            || ReadCredentials(connection) is not { } pair) return null;
+        var branch = _configuration[prefix + "PoolBranchId"];
+        var profile = _configuration[prefix + "PoolProfileId"];
+        if (key != null && (string.IsNullOrEmpty(branch) || string.IsNullOrEmpty(profile))) return null;
+        var grant = key == null ? null : new PoolGrant(branch!, profile!, key);
+        return _protector.CreateProtector(connection.Id)
+            .Protect(JsonSerializer.Serialize(pair with { Deployment = grant }));
+    }
+
+    public async Task<bool> SetPoolGrantAsync(InfraConnection connection, string? key, CancellationToken ct)
+    {
+        if (ProtectPoolGrant(connection, key) is not { } encrypted) return false;
+        // 原配对或授权已经变化时拒绝覆盖，撤销仅删除部署权限，保留对话和工作区配对。
+        var result = await ProjectConnections.UpdateOneAsync(c => c.Id == connection.Id
+            && c.CreatedByUserId == connection.CreatedByUserId && c.ProjectId == connection.ProjectId
+            && c.Status == "active" && c.LongTokenExpiresAt > DateTime.UtcNow
+            && c.LongTokenEncrypted == connection.LongTokenEncrypted,
+            Builders<InfraConnection>.Update.Set(c => c.LongTokenEncrypted, encrypted)
+                .Set(c => c.UpdatedAt, DateTime.UtcNow), cancellationToken: ct);
+        return result.MatchedCount == 1;
     }
 
     public async Task<InfraConnectionPublicView> PairCodeProjectAsync(string key, string userId, string clipboard,

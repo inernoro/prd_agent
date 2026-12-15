@@ -13,14 +13,15 @@ namespace PrdAgent.Infrastructure.Services.InfraAgentSessions;
 public partial class InfraAgentSessionService
 {
     // 部署凭证只来自当前用户已配对的项目。浏览器只提交自己看到的草稿版本。
-    internal static (Uri Branch, string Profile, string Key) RecycleTarget(IConfiguration? config, InfraAgentSession session)
+    internal static (Uri Branch, string Profile, string Key) RecycleTarget(IConfiguration? config, InfraAgentSession session,
+        string? pairedKey = null)
     {
         var prefix = ProjectScope.Find(config, session.ConnectionId, session.UserId)?.Prefix;
         if (config == null || prefix == null || session.CdsProjectId != config[prefix + "ProjectId"])
             throw ProjectAccessDenied();
         var branch = config[prefix + "PoolBranchId"];
         var profile = config[prefix + "PoolProfileId"];
-        var key = config[prefix + "PoolDeployKey"];
+        var key = pairedKey ?? config[prefix + "PoolDeployKey"];
         if (!Regex.IsMatch(branch ?? "", @"\A[A-Za-z0-9_-]{1,180}\z")
             || !Regex.IsMatch(profile ?? "", @"\A[A-Za-z0-9_-]{1,180}\z")
             || !Regex.IsMatch(key ?? "", @"\Acdsp_[a-zA-Z0-9._-]{32,180}\z"))
@@ -142,13 +143,32 @@ public partial class InfraAgentSessionService
             throw DraftConflict("编程池还有其他任务或待核验的容器，请完成后再操作。");
     }
 
+    public async Task SetProjectPoolAccessAsync(string userId, string id, string? key, CancellationToken ct)
+    {
+        var s = await FindOwnedSessionAsync(userId, id, ct);
+        if (s == null || !ProjectScope.IsProject(s.ConnectionId) || s.ClientApp != "map-cloud-app")
+            throw ProjectAccessDenied();
+        var connection = await GetActiveConnectionAsync(s, ct);
+        if (!string.IsNullOrEmpty(_configuration![ProjectConfig(s) + "PoolDeployKey"]))
+            throw DraftConflict("这个项目已有部署配置，请在原配置处管理回收权限。");
+        if (key != null)
+        {
+            var target = RecycleTarget(_configuration, s, key);
+            await CheckExclusivePoolAsync(s, ct);
+            // 仅核验项目归属和当前实例，不发起部署。实际回收时会重新检查独占、草稿与工作卷。
+            await PoolRequest(s, target, false, ct);
+        }
+        if (!await _connections.SetPoolGrantAsync(connection, key, ct))
+            throw DraftConflict("原项目配对已变化，未修改回收权限。请重新打开原对话后再试。");
+    }
+
     public async Task<ProjectRecycleResult?> RecycleProjectAsync(
         string userId, string id, ProjectApproval request, CancellationToken ct)
     {
         var snapshot = await FindOwnedSessionAsync(userId, id, ct);
         if (snapshot == null || snapshot.ClientApp != "map-cloud-app" || snapshot.IsArchived || snapshot.CdsSessionId == null)
             return null;
-        var target = RecycleTarget(_configuration, snapshot);
+        if (!ProjectScope.IsProject(snapshot.ConnectionId)) throw ProjectAccessDenied();
         var now = DateTime.UtcNow;
         var until = now.AddMinutes(3);
         var updates = Builders<InfraAgentSession>.Update;
@@ -175,7 +195,9 @@ public partial class InfraAgentSessionService
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             using var initial = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-            var binding = BindingFor(s, await GetActiveConnectionAsync(s, initial.Token), s.CdsSessionId)
+            var connection = await GetActiveConnectionAsync(s, initial.Token);
+            var target = RecycleTarget(_configuration, s, _connections.ReadPoolGrant(connection));
+            var binding = BindingFor(s, connection, s.CdsSessionId)
                 ?? throw ProjectAccessDenied();
             if (s.ProjectRevision == request.Revision || s.ProjectRecovery != null && s.ProjectRecovery.Revision != request.Revision)
                 throw DraftConflict("这不是当前未提交的草稿，请刷新原对话后核对版本。");

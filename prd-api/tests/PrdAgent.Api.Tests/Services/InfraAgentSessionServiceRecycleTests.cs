@@ -1,5 +1,12 @@
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
+using Moq;
+using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Infrastructure.Services.InfraConnections;
+using System.Security.Claims;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
@@ -14,8 +21,7 @@ public class InfraAgentSessionServiceRecycleTests
 {
     private const string Prefix = "InfraConnections:CodeProjects:map:";
 
-    [Fact]
-    public void TargetRequiresUniqueOwnerAndExplicitScopedDeployCredential()
+    private static IConfiguration ProjectConfiguration()
     {
         var cfg = new ConfigurationBuilder().AddInMemoryCollection().Build();
         cfg[Prefix + "DeveloperUserId"] = "person";
@@ -30,12 +36,67 @@ public class InfraAgentSessionServiceRecycleTests
         cfg[Prefix + "RuntimeProfileId"] = "code";
         cfg[Prefix + "PoolBranchId"] = "dedicated-cds-managed-runtime";
         cfg[Prefix + "PoolProfileId"] = "worker";
+        return cfg;
+    }
+
+    [Fact]
+    public void EncryptedPermissionStaysBoundToOriginalServiceAndRevocationPreservesBothTokens()
+    {
+        var cfg = ProjectConfiguration();
+        var dp = new EphemeralDataProtectionProvider();
+        var id = ProjectScope.ForUser(cfg, "person").Single().Id;
+        var connection = new InfraConnection { Id = id, CreatedByUserId = "person", ProjectId = "dedicated",
+            LongTokenEncrypted = dp.CreateProtector("InfraConnection.LongToken.v1").CreateProtector(id)
+                .Protect("""{"Cds":"cluster","Worker":"editor"}""") };
+        var service = new InfraConnectionService(null!, dp, null!, null!, cfg, null!, null!);
+        Assert.Null(service.ReadPoolGrant(connection));
+        var key = "cdsp_example_" + new string('a', 32);
+        connection.LongTokenEncrypted = service.ProtectPoolGrant(connection, key)!;
+        Assert.DoesNotContain(key, connection.LongTokenEncrypted);
+        Assert.Equal(key, service.ReadPoolGrant(connection));
+        cfg[Prefix + "PoolProfileId"] = "another";
+        Assert.Null(service.ReadPoolGrant(connection));
+        cfg[Prefix + "PoolProfileId"] = "worker";
+        connection.LongTokenEncrypted = service.ProtectPoolGrant(connection, null)!;
+        Assert.Null(service.ReadPoolGrant(connection));
+        Assert.Equal("cluster", service.ReadProjectToken(connection, false));
+        Assert.Equal("editor", service.ReadProjectToken(connection, true));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task PoolPermissionRejectsNonAdminsAndSyntheticSessions(bool admin, bool synthetic)
+    {
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var permissions = new Mock<IAdminPermissionService>();
+        permissions.Setup(x => x.GetEffectivePermissionsAsync("person", false, default))
+            .ReturnsAsync(admin ? new[] { "super" } : Array.Empty<string>());
+        var identity = new ClaimsIdentity(new Claim[] { new("sub", "person"), new("clientType", "admin"),
+            new("sessionKey", "local-test") }, "test");
+        if (synthetic) identity.AddClaim(new Claim("authType", "synthetic-test"));
+        var controller = new InfraAgentSessionsController(sessions.Object)
+        {
+            ControllerContext = new() { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) } }
+        };
+        Assert.IsType<ForbidResult>(await controller.GrantPoolAccess("session", new() { DeploymentKey = "fake" }, permissions.Object, default));
+        Assert.IsType<ForbidResult>(await controller.RemovePoolAccess("session", permissions.Object, default));
+        sessions.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void TargetRequiresUniqueOwnerAndExplicitScopedDeployCredential()
+    {
+        var cfg = ProjectConfiguration();
         var session = new InfraAgentSession { UserId = "person", CdsProjectId = "dedicated",
             ConnectionId = ProjectScope.ForUser(cfg, "person").Single().Id };
         var key = "cdsp_example_" + new string('a', 32);
         cfg[ProjectScope.Legacy + "PoolDeployKey"] = key;
         void Invalid() => Assert.Throws<InfraAgentSessionException>(() => InfraAgentSessionService.RecycleTarget(cfg, session));
         Invalid();
+        Assert.Equal("worker", InfraAgentSessionService.RecycleTarget(cfg, session, key).Profile);
+        Assert.Throws<InfraAgentSessionException>(() => InfraAgentSessionService.RecycleTarget(cfg, session, "cdsg_" + new string('a', 32)));
+        Assert.Throws<InfraAgentSessionException>(() => InfraAgentSessionService.RecycleTarget(cfg, session, key + "\n"));
         cfg[Prefix + "PoolDeployKey"] = "cdsg_" + new string('a', 32);
         Invalid();
         cfg[Prefix + "PoolDeployKey"] = key;
@@ -43,6 +104,7 @@ public class InfraAgentSessionServiceRecycleTests
             InfraAgentSessionService.RecycleTarget(cfg, session).Branch.AbsoluteUri);
         session.UserId = "other";
         Invalid();
+        Assert.Throws<InfraAgentSessionException>(() => InfraAgentSessionService.RecycleTarget(cfg, session, key));
         session.UserId = "person";
         cfg[Prefix + "PoolProfileId"] = "../shared";
         Invalid();
