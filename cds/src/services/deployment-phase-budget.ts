@@ -452,7 +452,7 @@ export async function restoreDeploymentMemoryReservations(
   const budget = options.budget || deploymentPhaseBudget;
   const candidates: Array<{ branch: BranchEntry; profileId: string; runtime: ServiceRuntimeRef; memoryMB: number }> = [];
   for (const branch of branches) {
-    const hints = new Map(profiles(branch).map(profile => [profile.id, profile.resources?.memoryMB || 512]));
+    let hints: Map<string, number> | undefined;
     for (const service of Object.values(branch.services)) for (const runtime of serviceRuntimeRefs(service)) {
       if (runtime.staticWeb || runtime.runtimeKind === 'static') continue;
       const serving = service.servingRuntime;
@@ -460,7 +460,10 @@ export async function restoreDeploymentMemoryReservations(
         && serving.containerName === runtime.containerName && serving.containerId === runtime.containerId) continue;
       const incomplete = runtime.creationIssued && (runtime === service ? service.status !== 'running'
         : runtime === service.pendingRuntime || !runtime.containerId);
-      if (incomplete) candidates.push({ branch, profileId: service.profileId, runtime, memoryMB: hints.get(service.profileId) || 512 });
+      if (!incomplete) continue;
+      // Materialize the effective profile set once and only for branches with unresolved reservations.
+      hints ??= new Map(profiles(branch).map(profile => [profile.id, profile.resources?.memoryMB || 512]));
+      candidates.push({ branch, profileId: service.profileId, runtime, memoryMB: hints.get(service.profileId) || 512 });
     }
   }
   const ids = [...new Set(candidates.map(item => item.runtime.containerId).filter((id): id is string => !!id && CONTAINER_ID.test(id)))];

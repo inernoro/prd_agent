@@ -11,6 +11,7 @@ export const metricUnits = { load:'%', cpu:'%', memory:'%', lag:' ms', queued:' 
 
 // Deployment receipts identify the versions. These notes supply names only, never measured values.
 const notes: Record<string,string> = {
+  '90369be5':'系统监控 19 项指标、智能体回执与建库预检',
   d7561bb6:'归档旧缓存挂载并提前检查存储',
   '288e6a20':'按需启动日志进程及交接计时',
   db454c1b:'分支卡片动效与登录会话修复',

@@ -1,3 +1,4 @@
+import { registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
 import { logStartupStage } from './services/startup-timing.js';
 import { notificationFunction } from './shared/notification-templates.js';
 import { HOLE_ICON } from './loading-pages/gem.js';
@@ -5990,7 +5991,8 @@ function listenWithRetry(
   port: number,
   label: string,
   onSuccess: () => void,
-  opts: { force?: boolean; optional?: boolean; onServer?: (server: http.Server) => void } = {},
+  opts: { force?: boolean; optional?: boolean; onServer?: (server: http.Server) => void;
+    handoff?: { bind: ReturnType<typeof currentListenDecision>; listener: Awaited<ReturnType<typeof takeDashboard>> } } = {},
 ) {
   // 2026-05-28 keepalive 匹配修复 — nginx upstream `keepalive_timeout` 默认 60s,
   // Node `http.Server.keepAliveTimeout` 默认 **5s**。
@@ -6026,16 +6028,19 @@ function listenWithRetry(
   // 集群角色（executor / 已注册远端成员）自动放开——那种部署里别的机器确实要连过来。
   // 不给 host 参数时 Node 绑全部网卡，等于把控制面裸端口挂公网、绕过 nginx。
   const listenStartedAt = performance.now();
-  const bind = currentListenDecision();
+  const bind = opts.handoff?.bind ?? currentListenDecision();
   const doListen = (attempt: number) => {
     if (listening) return; // retry scheduled before success became visible
-    const s = server.listen(port, bind.host, () => {
+    const inherited = attempt === 0 && opts.handoff?.listener;
+    const ready = () => {
+      if (inherited) logStartupStage('dashboard-adopted', listenStartedAt);
       listening = true;
       // 监听地址永远不该靠猜：直连裸端口失败时，这一行就是答案。
       console.log(`  ${label}: ${describeListenDecision(bind)}`);
       logStartupStage(`${label.toLowerCase()}-listening`, listenStartedAt);
       onSuccess();
-    });
+    };
+    const s = inherited ? server.listen(inherited, ready) : server.listen(port, bind.host, ready);
     // 2026-05-28: 给所有 listenWithRetry 的 server 统一应用 keepalive 超时,
     // 解决 nginx idle pool 比 Node 长导致的 stale-socket 50% 失败。
     applyKeepAliveTimings(s as http.Server);
@@ -6198,6 +6203,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
   }, { optional: true });
 } else {
   // ── Standalone or Scheduler mode: start dashboard + proxy ──
+  const bind = currentListenDecision();
+  const listener = await takeDashboard(path.join(config.repoRoot, 'cds'), bind.host, config.masterPort);
   listenWithRetry(app, config.masterPort, 'Dashboard', () => {
     // 只以 Dashboard 成功监听为交接终点，Worker、Executor 端口就绪不能代替主控。
     try { stateService.recordDaemonReady(); }
@@ -6213,7 +6220,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     console.log(`  State store: ${stateStorageLabel()}`);
     console.log(`  Repo root:  ${config.repoRoot}`);
     console.log('');
-  }, { force: true, onServer: (server) => { dashboardHttpServer = server; } });
+  }, { force: true, handoff: { bind, listener }, onServer: (server) => { dashboardHttpServer = server; registerDashboard(server); } });
 
   // ── Bridge activity tracking ──
   bridgeService.onActivity((branchId, action) => {

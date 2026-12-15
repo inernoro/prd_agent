@@ -99,7 +99,7 @@ export default function OpsOverview({live,refresh,period,setPeriod,owner,project
   const info=trend?.value;
   const points=info?.points || [];
   const peak=points.length ? Math.max(...points.map(p=>p.peak)) : null;
-  const projects=new Map(data?.build.map(b=>[b.projectId,b.name]));
+  const projects=useMemo(()=>new Map(data?.build.map(b=>[b.projectId,b.name])),[data]);
   const latest=events.find(e=>e.effective);
   // A build marker is a phase within a deployment. Never double-count it as another failed task.
   const tasks=events.filter(e=>e.kind!=='build');
@@ -179,7 +179,7 @@ export default function OpsOverview({live,refresh,period,setPeriod,owner,project
         </section>}
       </div>
     </div>
-    {owner && info && <SignalBoard key={period} trend={info} events={events} pick={pick} show={show} stale={!!trend?.issue}/>}
+    {owner && info && <SignalBoard key={period} projects={projects} trend={info} events={events} pick={pick} show={show} stale={!!trend?.issue}/>}
     {owner && <section tabIndex={-1} ref={feed} className="ops-card">
       <div className="ops-row"><h3>操作记录 · {match.length}</h3>
         <div className="ops-heading">

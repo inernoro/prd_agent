@@ -2,6 +2,8 @@ import * as os from 'node:os';
 import { MongoClient, type Db } from 'mongodb';
 import type { CdsState } from '../types.js';
 import { selfUpdateCompletionAt } from './state.js';
+import { collectOperationLoad } from './operation-hotspots.js';
+import { collectServiceLoad } from './resource-usage-sampler.js';
 import { getEventLoopLag } from './event-loop-lag.js';
 import { buildGateStatus } from './build-gate.js';
 import type { SignalSampler } from './ops-signals.js';
@@ -99,7 +101,8 @@ export function summarizePoints(points: OpsPoint[], bucket: number): OpsBucket[]
       const values = items.flatMap(i => i[key] ?? []);
       if (values.length) signals[key] = minSignals.has(key) ? Math.min(...values) : Math.max(...values);
     }
-    return { ...signals, at, count: items.length, load: mean(items.map(i => i.load)), peak: Math.max(...items.map(i => i.load)),
+    const peakPoint=items.reduce((a,b)=>b.load>a.load || (b.load===a.load && b.at>a.at) ? b : a);
+    return { ...signals, context:peakPoint.context, at, count: items.length, load: mean(items.map(i => i.load)), peak: Math.max(...items.map(i => i.load)),
       cpu: cpu.length ? mean(cpu) : null, lag: lag.length ? Math.max(...lag) : null,
       memory: mean(items.map(i => i.memory)), running: Math.max(...items.map(i => i.running)),
       queued: Math.max(...items.map(i => i.queued)) };
@@ -176,7 +179,8 @@ export class OpsHistory {
     const signals = await this.sampler?.sample().catch(() => undefined);
     const now = Date.now();
     const current = ticks();
-    const p = { ...signals, ...point(now, utilization(this.last,current)) };
+    const p = { ...signals, ...point(now, utilization(this.last,current)),
+      context:{at:now,...collectOperationLoad(),containers:collectServiceLoad(now)} };
     this.last = current;
     this.recent.push(p);
     if (this.recent.length > 2880) this.recent.shift();
@@ -233,11 +237,15 @@ export class OpsHistory {
         const points = await db.collection('cds_ops_points').aggregate<OpsBucket>([
           { $match: { _id: { $gte: from, $lte: to } } },
           { $group: { _id: { $subtract: ['$_id', { $mod: ['$_id', bucketMs] }] }, load: { $avg: '$load' },
+            // BSON object comparison is ordered by fields. Keep the exact peak frame,
+            // latest timestamp wins ties. Works without $top on pre-5.2 Mongo.
+            peakFrame: { $max: { load:'$load', at:'$_id', context:{ $ifNull:['$context',null] } } },
             peak: { $max: '$load' }, cpu: { $avg: '$cpu' }, memory: { $avg: '$memory' }, lag: { $max: '$lag' },
             ...Object.fromEntries(signalKeys.map(key => [key, { [minSignals.has(key) ? '$min' : '$max']: '$' + key }])),
             running: { $max: '$running' }, queued: { $max: '$queued' }, count: { $sum: 1 } } },
           { $sort: { _id: 1 } },
           { $project: { ...Object.fromEntries(signalKeys.map(key => [key, { $ifNull: ['$' + key, '$$REMOVE'] }])),
+            context: { $ifNull: ['$peakFrame.context', '$$REMOVE'] },
             _id: 0, at: '$_id', load: 1, peak: 1, cpu: 1, memory: 1, lag: 1, running: 1, queued: 1, count: 1 } },
         ],{maxTimeMS:3000}).toArray();
         if (this.pending.some(p=>p.at<=to)) {

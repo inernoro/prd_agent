@@ -3,6 +3,7 @@ import type { BranchEntry } from '../../src/types.js';
 import type { StateService } from '../../src/services/state.js';
 import {
   ResourceUsageSampler, __setLatestResourceUsageForTests, forgetConfirmedStoppedContainers,
+  collectServiceLoad,
   getLatestResourceUsage, getServiceHotspots,
 } from '../../src/services/resource-usage-sampler.js';
 
@@ -30,6 +31,22 @@ function sample(branches: BranchEntry[], rows: Record<string, ReturnType<typeof 
 afterEach(() => {
   vi.restoreAllMocks();
   __setLatestResourceUsageForTests(null);
+});
+
+it('负载峰值按真实采样分别保留两个项目的 CPU 和内存大户，过期清空',async()=>{
+  const {sampler,provider}=sample([branch('p1','hidden-one'),branch('p2','hidden-two')],
+    {'hidden-one':stat(100.48,6),'hidden-two':stat(10,520)});
+  const frame=await sampler.sampleOnce();
+  const at=frame!.sampledAt;
+  expect(collectServiceLoad(at)).toEqual({at,
+    cpu:{project:'p1',branchId:'p1-main',service:'api',cpuPercent:100.5,memUsedMB:6},
+    memory:{project:'p2',branchId:'p2-main',service:'api',cpuPercent:10,memUsedMB:520},
+  });
+  expect(collectServiceLoad(at-1)).toBeUndefined();
+  expect(collectServiceLoad(at+60000)).toBeUndefined();
+  expect(provider.getServiceStats).toHaveBeenCalledTimes(1);
+  forgetConfirmedStoppedContainers(['hidden-one']);
+  expect(collectServiceLoad(at)?.cpu.project).toBe('p2');
 });
 
 describe('service hotspots from the shared resource sampler', () => {
