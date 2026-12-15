@@ -1415,6 +1415,28 @@ public sealed class HostedSiteEditsControllerTests
     }
 
     [Fact]
+    public async Task ChangeText_PrepareOnly_KeepsSourceLineageWithoutPublishing()
+    {
+        var version = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
+        var site = new HostedSite { Id = "site", OwnerUserId = "owner", ContentVersion = version, Visibility = "public" };
+        var entry = new HostedSiteEditableEntry(site, "<p>before</p>", version);
+        var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
+        sites.Setup(x => x.GetEditableEntryHtmlAsync("site", "owner", CancellationToken.None)).ReturnsAsync(entry);
+        var revisions = new Mock<IHostedSiteRevisionService>(MockBehavior.Strict);
+        var parent = new HostedSiteRevision { Id = "published", KnowledgeEntryIds = ["private-doc"] };
+        revisions.Setup(x => x.EnsureCurrentSnapshotAsync("site", "owner", entry, CancellationToken.None)).ReturnsAsync(parent);
+        revisions.Setup(x => x.CreateDraftAsync("site", "owner", "<p>after</p>", "微替换", "text-change",
+            It.IsAny<string>(), parent.Id, parent.KnowledgeEntryIds, version, CancellationToken.None))
+            .ReturnsAsync(new HostedSiteRevision { Id = "draft-to-inspect" });
+        var controller = BuildController(NewLazyDb(), "owner", sites.Object, revisions: revisions.Object);
+        var result = Assert.IsType<OkObjectResult>(await controller.ChangeText("site",
+            new SiteTextChange(version, 3, "before", "after", null, PrepareOnly: true)));
+        Assert.Contains("draft-to-inspect", JsonSerializer.Serialize(result.Value));
+        revisions.Verify(x => x.PublishAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task ChangeText_BlocksStaleUndoAndRestoresExactParent()
     {
         var prior = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);

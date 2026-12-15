@@ -175,7 +175,7 @@ export default function AskThread({
   );
 }
 
-function AskThinking({ text, streaming }: { text: string; streaming: boolean }) {
+export function AskThinking({ text, streaming }: { text: string; streaming: boolean }) {
   const windowRef = useRef<HTMLDivElement>(null);
   const followsEnd = useRef(true);
   useLayoutEffect(() => {

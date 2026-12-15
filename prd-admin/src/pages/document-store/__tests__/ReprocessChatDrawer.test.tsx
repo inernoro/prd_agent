@@ -21,6 +21,11 @@ vi.mock('@/services', () => ({
 vi.mock('@/services/real/aiToolbox', () => ({
   streamDirectChat: api.chat, listToolboxItems: async () => ({ success: true, data: { items: [] } }),
 }));
+vi.mock('@/services/real/marketplaceSkills', () => ({
+  listMarketplaceSkillsReal: async () => ({ success: true, data: { items: [
+    { id: 'market-review', title: '交付核对', kind: 'skill', hasSkillMd: true },
+  ] } }),
+}));
 vi.mock('@/services/real/agentUniverse', () => ({
   invokeAgent: api.invoke,
   listAgentCapabilities: async () => ({ success: true, data: {
@@ -71,6 +76,26 @@ describe('问问 AI', () => {
     await act(async () => button('核心结论').click());
     await act(async () => button('发送').click());
     expect(api.chat.mock.calls[0][0].message).toMatch(/指出潜在风险[\s\S]*下周五提交方案/);
+  });
+  it('重开文档继续使用临时技能，移除后不再恢复', async () => {
+    await mount();
+    await act(async () => button('引用技能').click());
+    await act(async () => button('海鲜市场').click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    await act(async () => button('交付核对').click());
+    const key = 'reprocess-chat-drawer:history:entry';
+    expect(JSON.parse(sessionStorage.getItem(key)!).activeRef).toEqual({
+      kind: 'document', skill: { kind: 'market', id: 'market-review', label: '交付核对' },
+    });
+    await act(async () => root.unmount());
+    await mount({ general: true });
+    expect(document.querySelector('[aria-label="选择问答技能"]')?.textContent).toBe('交付核对');
+    await act(async () => button('核心结论').click());
+    await act(async () => button('发送').click());
+    expect(api.chat.mock.calls[0][0].readingSkill).toEqual({ id: 'market-review', kind: 'market' });
+    await act(async () => api.chat.mock.calls[0][0].onDone());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="移除技能"]')!.click());
+    expect(JSON.parse(sessionStorage.getItem(key)!).activeRef).toEqual({ kind: 'general' });
   });
   it('通用体可用时仍通过原有接口传递正文', async () => {
     await mount({ general: true });

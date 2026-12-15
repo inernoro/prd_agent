@@ -2187,10 +2187,13 @@ export function getSiteTextFragments(siteId: string) {
     api.webPages.textFragments(siteId), { method: 'GET' });
 }
 
-export function changeSiteText(siteId: string, body: { contentVersion: string } & (
+export function prepareSiteTextChange(siteId: string, body: { contentVersion: string } & (
   { offset: number; original: string; replacement: string } | { undoRevisionId: string }
 )) {
-  return apiRequest<HostedSiteRevisionMutation>(api.webPages.textChange(siteId), { method: 'POST', body });
+  // 更新期间旧版服务会直接返回已发布版本，不可重复发布。
+  return apiRequest<{ draftRevisionId: string } | HostedSiteRevisionMutation>(api.webPages.textChange(siteId), {
+    method: 'POST', body: { ...body, prepareOnly: true },
+  });
 }
 
 export async function rollbackHostedSiteRevision(

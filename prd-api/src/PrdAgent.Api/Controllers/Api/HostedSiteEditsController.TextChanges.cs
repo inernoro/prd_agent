@@ -6,7 +6,8 @@ using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Controllers.Api;
 
-public sealed record SiteTextChange(DateTime ContentVersion, int Offset, string? Original, string? Replacement, string? UndoRevisionId);
+public sealed record SiteTextChange(DateTime ContentVersion, int Offset, string? Original, string? Replacement,
+    string? UndoRevisionId, bool PrepareOnly = false);
 internal sealed record SiteTextFragment(int Offset, int Length, string Text);
 
 /// <summary>用 HTML 分词器的源坐标切片，不重排入口文档或覆盖相邻同名文本。</summary>
@@ -103,6 +104,9 @@ public sealed partial class HostedSiteEditsController
             var draft = await _revisions.CreateDraftAsync(siteId, userId, html, undo ? "撤回微替换" : "微替换",
                 undo ? "text-change-undo" : "text-change", Guid.NewGuid().ToString("N"), parent.Id,
                 parent.KnowledgeEntryIds, current.ContentVersion, ct);
+            // 新客户端先检查这份草稿的资料来源，再走原有版本发布接口。旧客户端仍受同一发布检查约束。
+            if (patch.PrepareOnly)
+                return Ok(ApiResponse<object>.Ok(new { draftRevisionId = draft.Id }));
             return await PublishRevision(siteId, draft.Id);
         }
         catch (KeyNotFoundException) { return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "找不到可编辑的网页。")); }

@@ -131,6 +131,7 @@ const MAX_PERSISTED_ENTRIES = 30;
 type PersistedChatState = {
   messages: ChatMessage[];
   activeRef?:
+    | { kind: 'document'; skill: { kind: 'market'; id: string; label: string } }
     | { kind: 'toolbox'; itemId: string }
     | { kind: 'kbAgent'; key: string }
     | { kind: 'shortVideoTool' }
@@ -976,7 +977,12 @@ export function ReprocessChatDrawer({
           && (activeRun.messages || []).slice().reverse().find((m) => m.role === 'user')?.templateKey);
         if (persistedSnapshot.activeRef && !workerSetActive) {
           const ref = persistedSnapshot.activeRef;
-          if (ref.kind === 'toolbox') {
+          if (ref.kind === 'document' && documentChatAvailable && ref.skill?.kind === 'market'
+            && typeof ref.skill.id === 'string' && ref.skill.id.trim()
+            && typeof ref.skill.label === 'string' && ref.skill.label.trim()) {
+            // 只恢复这段对话的引用。每次请求仍由服务端按当前账号重新检查技能可见性。
+            setActive({ kind: 'document', skill: { kind: 'market', id: ref.skill.id, label: ref.skill.label } });
+          } else if (ref.kind === 'toolbox') {
             const tb = ordered.find((t) => t.id === ref.itemId)
               ?? userOwnedToolbox.find((t) => t.id === ref.itemId);
             if (tb) setActive({ kind: 'toolbox', item: tb });
@@ -1051,7 +1057,9 @@ export function ReprocessChatDrawer({
           ? { kind: 'shortVideoTool' }
           : active?.kind === 'general'
             ? { kind: 'general' }
-            : undefined;
+            : active?.kind === 'document' && active.skill?.kind === 'market'
+              ? { kind: 'document', skill: { kind: 'market', id: active.skill.id, label: active.skill.label } }
+              : undefined;
     // 单纯打开普通问答不会产生空会话。用户主动从已保存的技能切回默认时仍需清除选择。
     if (!sanitized.length && !activeRef && !pendingVisualUrl && !loadPersistedChat(conversationKey)?.activeRef) return;
     savePersistedChat(conversationKey, { messages: sanitized, activeRef });
