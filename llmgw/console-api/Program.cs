@@ -2770,7 +2770,8 @@ app.MapGet("/gw/logs", async (
             filter = await LogTaskQuery.MembersAsync(logs, filter, taskAnchor!, http.RequestAborted);
         else
         {
-            var grouped = await LogTaskQuery.PageAsync(logs, filter, p, ps, MapListItem, http.RequestAborted);
+            var grouped = await LogTaskQuery.PageAsync(logs, filter, p, ps, MapListItem, http.RequestAborted,
+                visible => LogAppCallerNames.FillMissingAsync(http, visible, gatewayDatabase, mapDatabase, internalTenantId));
             return Json(ApiEnvelope<LogsListData>.Ok(grouped), jsonOptions);
         }
     }

@@ -26,7 +26,8 @@ public static class LogTaskQuery
 
     public static async Task<LogsListData> PageAsync(IMongoCollection<BsonDocument> logs,
         FilterDefinition<BsonDocument> filter, int page, int size,
-        Func<BsonDocument, LlmLogListItem> map, CancellationToken ct)
+        Func<BsonDocument, LlmLogListItem> map, CancellationToken ct,
+        Func<IReadOnlyList<BsonDocument>, Task>? fillCallerNames = null)
     {
         var key = new BsonDocument(Scope.Select(k => new BsonElement(k,
             new BsonDocument("$ifNull", new BsonArray { "$" + k, BsonNull.Value }))));
@@ -127,7 +128,9 @@ public static class LogTaskQuery
             Total = result["total"].AsBsonArray.FirstOrDefault()?["n"].ToInt64() ?? 0 };
         if (rows.Count == 0) return data;
         var ids = Builders<BsonDocument>.Filter.In("_id", rows.Select(row => row["Anchor"]));
-        var docs = (await logs.Find(filter & ids).ToListAsync(ct)).ToDictionary(d => d["_id"]);
+        var visible = await logs.Find(filter & ids).ToListAsync(ct);
+        if (fillCallerNames is not null) await fillCallerNames(visible);
+        var docs = visible.ToDictionary(d => d["_id"]);
         foreach (var row in rows)
         {
             if (!docs.TryGetValue(row["Anchor"], out var doc)) continue;

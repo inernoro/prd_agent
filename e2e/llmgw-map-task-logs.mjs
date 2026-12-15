@@ -57,11 +57,18 @@ try {
         RequestId: 'request-' + i, AppCallerCode: 'creation.' + i,
         Operation: i === 7 ? 'status' : 'invoke', Status: i === 2 ? 'failed' : 'succeeded',
         StartedAt: new Date(t), EndedAt: new Date(t + 2000), DurationMs: 2000,
-        InputTokens: 500, OutputTokens: 1000, EstimatedCostUsd: NumberDecimal('0.004'),
+        InputTokens: 500, OutputTokens: 1000, EstimatedCostUsd: NumberDecimal('0.099'),
+        EstimatedCost: i === 2 ? null : NumberDecimal('0.004'), EstimatedCostCurrency: 'USD',
+        ProviderReportedCost: i === 0 ? NumberDecimal('0.007') : null, ProviderCostCurrency: 'USD',
         CostStatus: i === 2 ? 'stale_currency' : 'priced'
       };
     });
-    db.getSiblingDB('llm_gateway').llmrequestlogs.insertMany(rows);
+    const gateway = db.getSiblingDB('llm_gateway');
+    gateway.llmrequestlogs.insertMany(rows);
+    gateway.llmgw_app_callers.insertMany([0, 5].map(i => ({
+      _id: 'caller' + i, AppCallerCode: 'creation.' + i, RequestType: 'chat',
+      TenantId: 'tenant_map_internal', Title: '快速创作 ' + i,
+    })));
   `);
   assert.equal((await read('')).total, 63);
   const page = await read('groupTasks=true');
@@ -71,7 +78,12 @@ try {
   assert.equal(task.failed, 1);
   assert.equal(task.tokens, 7500);
   assert.equal(task.missingCost, 1);
-  assert.equal(task.costUsd, 0.016);
+  assert.equal(task.costUsd, 0.019);
+  assert.deepEqual(task.costs, [{ currency: 'USD', amount: 0.019, providerCount: 1, estimatedCount: 3 }]);
+  for (const i of [0, 5]) {
+    const row = page.items.find(item => item.id === 'entry' + i);
+    assert.equal(row.appCallerCodeDisplayName, '快速创作 ' + i);
+  }
   assert.equal(task.elapsedMs, 6000);
   assert.equal((await read('taskAnchor=entry6')).total, 0);
   assert.equal((await read('taskAnchor=entry8')).total, 0);
