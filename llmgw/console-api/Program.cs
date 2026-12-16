@@ -114,6 +114,7 @@ async Task AuditPreviewCheck(HttpContext http, string stage, BsonDocument eviden
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
     evidence["Stage"] = stage;
     evidence["Preview"] = mapPreviewScope;
+    evidence["RequestId"] = http.TraceIdentifier;
     await operationAudits.InsertOneAsync(new BsonDocument
     {
         { "_id", Guid.NewGuid().ToString("N") }, { "TenantId", internalTenantId },

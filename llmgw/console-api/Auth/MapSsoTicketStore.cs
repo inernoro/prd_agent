@@ -100,10 +100,12 @@ public static class MapSsoTicketStore
             { "StartedAt", DateTime.UtcNow }, { "Method", "POST" }, { "Target", url.AbsoluteUri },
             { "Attempt", 1 }, { "Received", false }, { "Outcome", "transport-error" },
         };
+        var active = false;
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(proof.Value) };
             using var result = await (client ?? Source).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            active = result.StatusCode == HttpStatusCode.NoContent;
             evidence["Received"] = true;
             evidence["Status"] = (int)result.StatusCode;
             evidence["Outcome"] = result.StatusCode switch
@@ -133,9 +135,15 @@ public static class MapSsoTicketStore
         {
             evidence["FinishedAt"] = DateTime.UtcNow;
             evidence["DurationMs"] = (long)System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            await audit(evidence);
+            // Persist the observation independently. A storage failure must
+            // neither grant access nor change a successful MAP response.
+            try { await audit(evidence); }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[LlmGw] preview audit unavailable ({ex.GetType().Name}) {evidence.ToJson()}");
+            }
         }
         ct.ThrowIfCancellationRequested();
-        return evidence["Outcome"].AsString == "active";
+        return active;
     }
 }

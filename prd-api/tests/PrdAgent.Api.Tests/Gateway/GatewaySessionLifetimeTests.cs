@@ -112,6 +112,18 @@ public sealed class GatewaySessionLifetimeTests
         foreach (var row in evidence) row.ToString().ShouldNotContain("fixture");
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.NoContent, true)]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    public async Task AuditTimeoutDoesNotChangeMapDecision(HttpStatusCode response, bool expected)
+    {
+        using var client = new HttpClient(new SourceHandler { Response = response });
+        var ticket = new BsonDocument(MapPreviewGrant.CheckField, "fixture");
+        var accepted = await MapSsoTicketStore.CheckSourceAsync(ticket, new Uri("https://preview.example.test/"),
+            default, _ => throw new TaskCanceledException(), client);
+        accepted.ShouldBe(expected);
+    }
+
     private static LlmGwUser BuildUser() => new()
     {
         Id = "user-1",
