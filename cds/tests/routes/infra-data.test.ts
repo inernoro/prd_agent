@@ -111,6 +111,24 @@ describe('infra-data buildInfraDataExec', () => {
     expect(ex.stdin.endsWith('SCAN 0 COUNT 100')).toBe(true);
   });
 
+  it('redis: passes --user when REDIS_USERNAME or CDS_REDIS_USER is configured (--aclfile mode)', () => {
+    const acl = buildInfraDataExec(
+      svc('redis:7-alpine', { REDIS_USERNAME: 'prdagent_redis', REDIS_PASSWORD: 'acl-secret-pw' }),
+      'schema',
+      '',
+    );
+    expect(acl.argv).toEqual(expect.arrayContaining(['redis-cli', '--user', 'prdagent_redis']));
+    expect(JSON.stringify(acl.argv)).not.toContain('acl-secret-pw');
+    expect(acl.secretValues).toEqual(['acl-secret-pw']);
+
+    const defaultUser = buildInfraDataExec(
+      svc('redis:7-alpine', { REDIS_USERNAME: 'default', REDIS_PASSWORD: 'default-pw' }),
+      'query',
+      'PING',
+    );
+    expect(defaultUser.argv).not.toContain('--user');
+  });
+
   it('clickhouse uses --multiquery + credentials', () => {
     const ex = buildInfraDataExec(svc('clickhouse/clickhouse-server:24-alpine', { CLICKHOUSE_USER: 'app', CLICKHOUSE_PASSWORD: 'cpw', CLICKHOUSE_DB: 'app' }), 'init-sql', 'CREATE TABLE t (a Int32) ENGINE=Memory;');
     expect(ex.argv).toContain('clickhouse-client');

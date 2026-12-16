@@ -177,9 +177,12 @@ export function buildInfraDataExec(
     };
   }
   if (kind === 'redis') {
-    // REDISCLI_AUTH 在容器内由 stdin 解码，不进入 docker argv / 进度日志。
-    const pw = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || extractRedisCommandPassword(svc.command, cdsVars) || '';
-    const invocation = buildSecureRedisDockerInvocation(c, [], pw);
+    // REDISCLI_AUTH 在容器内由 stdin 解码，不进入 docker argv / 进度日志；启用 ACL 用户（--aclfile）时同步携带 --user。
+    const prefix = svc.id.toUpperCase().replace(/-/g, '_');
+    const rawUser = (env.REDIS_USERNAME || env.REDIS_USER || cdsVars?.[`CDS_${prefix}_USER`] || (svc.id === 'redis' ? cdsVars?.CDS_REDIS_USER : '') || '').trim();
+    const cliArgs = rawUser && rawUser !== 'default' ? ['--user', rawUser] : [];
+    const pw = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || cdsVars?.[`CDS_${prefix}_PASSWORD`] || (svc.id === 'redis' ? cdsVars?.CDS_REDIS_PASSWORD : '') || extractRedisCommandPassword(svc.command, cdsVars) || '';
+    const invocation = buildSecureRedisDockerInvocation(c, cliArgs, pw);
     return {
       kind,
       argv: invocation.argv,

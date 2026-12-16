@@ -7913,11 +7913,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return '';
   }
 
-  function redisPassword(service: InfraService, branch?: BranchEntry): string {
+  function redisCredentials(service: InfraService, branch?: BranchEntry): { user: string; password: string } {
     const projectId = service.projectId || branch?.projectId || 'default';
     const env = resolvedInfraEnv(service, branch);
-    const direct = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
-    if (direct) return direct;
     const vars = branch ? getMergedEnv(projectId, branch.id) : getMergedEnv(projectId);
     if (branch) {
       const foreignKeys = foreignBranchDbEnvKeys(stateService.getCustomEnvScope(branch.id), service.id);
@@ -7929,13 +7927,36 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
       }
     }
+    const prefix = service.id.toUpperCase().replace(/-/g, '_');
+    const isPrimaryRedis = service.id === 'redis' || service.basePresetId === 'redis' || service.containerName === 'cds-infra-redis';
+
+    const rawUser = (
+      env.REDIS_USERNAME
+      || env.REDIS_USER
+      || vars[`CDS_${prefix}_USER`]
+      || (isPrimaryRedis ? vars.CDS_REDIS_USER : '')
+      || ''
+    ).trim();
+    const user = rawUser && rawUser !== 'default' ? rawUser : '';
+
+    const directPw = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
+    if (directPw) return { user, password: directPw };
+
+    const prefixPw = vars[`CDS_${prefix}_PASSWORD`] || '';
+    if (prefixPw) return { user, password: prefixPw };
+
     const fromCmd = extractRedisCommandPassword(service.command, vars);
-    if (fromCmd) return fromCmd;
-    if (service.id === 'redis' || service.basePresetId === 'redis' || service.containerName === 'cds-infra-redis') {
+    if (fromCmd) return { user, password: fromCmd };
+
+    if (isPrimaryRedis) {
       const fromVars = vars.CDS_REDIS_PASSWORD || vars.REDIS_PASSWORD || extractPasswordFromRedisConnectionVars(vars, service);
-      if (fromVars) return fromVars;
+      if (fromVars) return { user, password: fromVars };
     }
-    return extractPasswordFromRedisConnectionVars(vars, service);
+    return { user, password: extractPasswordFromRedisConnectionVars(vars, service) };
+  }
+
+  function redisPassword(service: InfraService, branch?: BranchEntry): string {
+    return redisCredentials(service, branch).password;
   }
 
   function mongoDatabaseForBranch(service: InfraService, branch: BranchEntry): string {
@@ -8217,36 +8238,62 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return { collection, verb, isWrite: false, script: `JSON.stringify((${withoutTrailing}))` };
   }
 
-  const inspectedRedisPasswords = new Map<string, string>();
+  const inspectedRedisCredentials = new Map<string, { user: string; password: string }>();
   const REDIS_NON_PAYLOAD_VERBS = new Set([
     'SCAN', 'TYPE', 'TTL', 'PTTL', 'DBSIZE', 'LLEN', 'SCARD', 'ZCARD', 'HLEN', 'XLEN', 'PING', 'INFO', 'MEMORY',
   ]);
 
-  async function inspectLiveRedisContainerPassword(containerName: string, forceRefresh = false): Promise<string> {
-    if (!containerName || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(containerName)) return '';
-    if (!forceRefresh && inspectedRedisPasswords.has(containerName)) {
-      return inspectedRedisPasswords.get(containerName) || '';
+  async function inspectLiveRedisContainerCredentials(
+    containerName: string,
+    forceRefresh = false,
+  ): Promise<{ user: string; password: string }> {
+    if (!containerName || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(containerName)) {
+      return { user: '', password: '' };
+    }
+    if (!forceRefresh && inspectedRedisCredentials.has(containerName)) {
+      return inspectedRedisCredentials.get(containerName) || { user: '', password: '' };
     }
     try {
       const res = await shell.exec(
-        `docker inspect --format '{{json .Config.Cmd}}' ${routeShellQuote(containerName)}`,
+        `docker inspect --format '{{json .Config}}' ${routeShellQuote(containerName)}`,
         { timeout: 5_000 },
       );
       if (res.exitCode !== 0 || !res.stdout) {
-        if (forceRefresh) inspectedRedisPasswords.delete(containerName);
-        return '';
+        if (forceRefresh) inspectedRedisCredentials.delete(containerName);
+        return { user: '', password: '' };
       }
-      const parsed = JSON.parse(res.stdout.trim()) as unknown;
-      const pw = Array.isArray(parsed)
-        ? extractRedisCommandPassword(parsed.map((x) => String(x)))
-        : typeof parsed === 'string'
-          ? extractRedisCommandPassword(parsed)
+      const parsed = JSON.parse(res.stdout.trim()) as {
+        Env?: unknown;
+        Cmd?: unknown;
+        Entrypoint?: unknown;
+      } | null;
+      const envMap: Record<string, string> = {};
+      if (Array.isArray(parsed?.Env)) {
+        for (const entry of parsed!.Env) {
+          const text = String(entry || '');
+          const eq = text.indexOf('=');
+          if (eq > 0) envMap[text.slice(0, eq)] = text.slice(eq + 1);
+        }
+      }
+      const rawUser = (envMap.REDIS_USERNAME || envMap.REDIS_USER || '').trim();
+      const user = rawUser && rawUser !== 'default' ? rawUser : '';
+      const cmdPw = Array.isArray(parsed?.Cmd)
+        ? extractRedisCommandPassword(parsed!.Cmd.map((x) => String(x)), envMap)
+        : typeof parsed?.Cmd === 'string'
+          ? extractRedisCommandPassword(parsed.Cmd, envMap)
           : '';
-      if (pw) inspectedRedisPasswords.set(containerName, pw);
-      else inspectedRedisPasswords.delete(containerName);
-      return pw;
+      const entryPw = Array.isArray(parsed?.Entrypoint)
+        ? extractRedisCommandPassword(parsed!.Entrypoint.map((x) => String(x)), envMap)
+        : typeof parsed?.Entrypoint === 'string'
+          ? extractRedisCommandPassword(parsed.Entrypoint, envMap)
+          : '';
+      const password = envMap.REDIS_PASSWORD || envMap.REDIS_PASS || envMap.REDISCLI_AUTH || cmdPw || entryPw || '';
+      const creds = { user, password };
+      if (password || user) inspectedRedisCredentials.set(containerName, creds);
+      else inspectedRedisCredentials.delete(containerName);
+      return creds;
     } catch {
-      return '';
+      return { user: '', password: '' };
     }
   }
 
@@ -8257,26 +8304,35 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const containerName = service.containerName || '';
     const verb = String(args[0] || '').toUpperCase();
     const isNonPayloadCommand = REDIS_NON_PAYLOAD_VERBS.has(verb);
-    const configuredPw = redisPassword(service, branch);
-    let password = configuredPw || inspectedRedisPasswords.get(containerName) || '';
-    const executeOnce = async (pw: string) => {
-      const invocation = buildSecureRedisDockerInvocation(containerName, ['--raw', ...args], pw);
+    const configured = redisCredentials(service, branch);
+    const cached = inspectedRedisCredentials.get(containerName);
+    let user = configured.user || cached?.user || '';
+    let password = configured.password || cached?.password || '';
+    const executeOnce = async (u: string, pw: string) => {
+      const cliArgs = u ? ['--user', u, '--raw', ...args] : ['--raw', ...args];
+      const invocation = buildSecureRedisDockerInvocation(containerName, cliArgs, pw);
       return shell.exec(
         invocationShellCommand(invocation),
         { timeout: timeoutMs, stdin: invocation.stdinPrefix },
       );
     };
-    let result = await executeOnce(password);
+    let result = await executeOnce(user, password);
     if (
-      !configuredPw
-      && containerName
+      containerName
       && isNonPayloadCommand
       && /^(?:NOAUTH|WRONGPASS|ERR invalid password|ERR operation not permitted)\b/i.test((result.stdout || result.stderr || '').trim())
     ) {
-      const livePw = await inspectLiveRedisContainerPassword(containerName, true);
-      if (livePw && livePw !== password) {
-        password = livePw;
-        result = await executeOnce(password);
+      const live = await inspectLiveRedisContainerCredentials(containerName, true);
+      const nextUser = live.user || user;
+      const nextPw = live.password || password;
+      if (nextPw && (nextPw !== password || nextUser !== user)) {
+        user = nextUser;
+        password = nextPw;
+        result = await executeOnce(user, password);
+      } else if (user && /^(?:WRONGPASS)\b/i.test((result.stdout || result.stderr || '').trim())) {
+        // 若容器实际未启用该 ACL 用户名而仅启用了默认口令，回退 default 再试一次
+        user = '';
+        result = await executeOnce('', password);
       }
     }
     const output = maskTextSecrets((result.stdout || '').trim(), [password]);
@@ -10013,8 +10069,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return `mongodb://${auth}${host}:${port}/${encodeURIComponent(database)}${authSource}`;
     }
     if (runtime === 'redis') {
-      const password = branchEnv.REDIS_PASSWORD || redisPassword(service, branch) || '';
-      return password ? `redis://:${encodeURIComponent(password)}@${host}:${port}` : `redis://${host}:${port}`;
+      const creds = redisCredentials(service, branch);
+      const user = (branchEnv.REDIS_USERNAME || branchEnv.REDIS_USER || creds.user || '').trim();
+      const password = branchEnv.REDIS_PASSWORD || creds.password || '';
+      const userPart = user && user !== 'default' ? encodeURIComponent(user) : '';
+      return password ? `redis://${userPart}:${encodeURIComponent(password)}@${host}:${port}` : `redis://${host}:${port}`;
     }
     return `${host}:${port}`;
   }
