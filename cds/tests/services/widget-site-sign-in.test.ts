@@ -35,6 +35,50 @@ it('only a verified incremental manifest may stand in for a missing uniform comm
   expect(delivery({ ...facts, githubCommitSha: 'b'.repeat(40) }, null, 'running').phase).toBe('pushed');
 });
 
+it('V13 用已核实的部署版本确认完成，同时保留镜像来源', () => {
+  const script = buildWidgetScript('owned', 'main');
+  const commitSha = 'a'.repeat(40), runningSha = 'b'.repeat(40);
+  const manifest = { commitSha, verifiedImageSha: runningSha };
+  const update = vi.fn();
+  const render = vm.runInNewContext([
+    script.slice(script.indexOf('function shortSha('), script.indexOf('function syncLabelText(')),
+    script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery(')),
+    script.slice(script.indexOf('function renderV13('), script.indexOf('    syncAccountPanel();', script.indexOf('function renderV13('))) + '}',
+    "(facts, sha) => renderV13(getPreviewDelivery(facts, sha, 'running'), facts, sha)",
+  ].join('\n'), {
+    projectId: 'demo', BRANCH_NAME: 'main', deliveryFacts: {}, branchConnectionState: 'connected',
+    v13Panel: { update }, v13Payload: '', v13LastPush: commitSha, v13DeployNotice: '', v13PushNotice: '',
+    v13Log: '', siteSignInEnabled: false, loginEntry: () => null, syncV13Log: vi.fn(),
+    v13PhaseTiming: () => ({}), showV13Delivery: (candidate: unknown) => candidate,
+  });
+  const facts = { githubCommitSha: commitSha, ciTargetSha: commitSha, ciImageStatus: 'ready' };
+  const panel = script.indexOf('function mountCdsPanel(');
+  const start = script.indexOf('function update(next) {', panel);
+  const updateTitle = vm.runInNewContext(`
+    let loaded, s, label;
+    const root = { dataset: {}, toggleAttribute() {}, style: { setProperty() {} } };
+    ${script.slice(script.indexOf('const STAGE =', panel), script.indexOf('const RING =', panel))}
+    const $ = () => ({}), set = () => {};
+    ${script.slice(start, script.indexOf("set('.cds-sub'", start))}
+      return label;
+    }
+    update
+  `);
+  render(facts, runningSha);
+  expect(updateTitle(update.mock.lastCall?.[0])).toBe('部署中');
+  for (const proof of [{ verifiedServingManifest: manifest },
+    { previewDeployment: { ...manifest, status: 'running', servingVersionVerified: true } }]) {
+    render({ ...facts, ...proof }, runningSha);
+    expect(updateTitle(update.mock.lastCall?.[0])).toBe('部署完成');
+    expect(update.mock.lastCall?.[0]).toMatchObject({ stage: 'deployed', running: { sha: 'aaaaaaa' },
+      target: { sha: 'aaaaaaa', msg: expect.stringContaining('bbbbbbb') } });
+    render({ ...facts, ...proof }, 'c'.repeat(40));
+    expect(update.mock.lastCall?.[0].running.sha).toBe('ccccccc');
+  }
+  render(facts, commitSha);
+  expect(updateTitle(update.mock.lastCall?.[0])).toBe('新版本已上线');
+});
+
 function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEntry) {
   vi.useFakeTimers();
   const script = buildWidgetScript('owned', 'main');
