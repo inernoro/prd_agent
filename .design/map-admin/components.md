@@ -22,7 +22,7 @@
 | 状态小标 | `Badge` | components/design/Badge.tsx |
 | 排序、卡片尺寸这类偶尔才改的 | `ToolbarPopover` 加 `ListDisplayOptions` | components/design/ |
 | 页面里的一段内容 | `GlassCard` 不加参数：没有底、没有边，直接写在纸面上；里面再放一层就是一块浅底 | components/design/GlassCard.tsx |
-| 可以独立拿走的一张卡 | `GlassCard interactive`（能点、能拖），弹窗和浮层加 `floating` | components/design/GlassCard.tsx |
+| 知识库等可操作内容卡 | `GlassCard interactive` 和 `Surface variant="interactive"` 共用无描边底色。保留卡片间的留白，选中和拖放时才强调边缘。弹窗和浮层加 `floating` | components/design/GlassCard.tsx |
 | 弹窗、手机底部面板 | `Dialog`、`BottomSheet`、`ResponsiveDialog` | components/ui/ |
 | 加载 | `MapSpinner`、`MapSectionLoader` | components/ui/VideoLoader.tsx |
 | 轻提示 | `toast` | lib/toast |

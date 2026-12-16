@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-/** 纸张皮肤的两条底线（.design/map-admin/rules.md R-29、R-30）。 */
+/** 纸张皮肤（.design/map-admin/rules.md R-11、R-29、R-30）。 */
 
 const SRC = resolve(process.cwd(), 'src');
 /** 保留自己样子的品牌页、海报、画布和已隐藏的旧页面，见设计标准第五节 */
@@ -15,6 +15,18 @@ const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true 
 });
 
 describe('纸张皮肤', () => {
+  it('普通内容卡只换底色，悬停和按下都没有亮边、光晕和位移', () => {
+    const css = readFileSync(resolve(SRC, 'styles/surface.css'), 'utf8');
+    const base = css.match(/\.surface-interactive\s*\{([^}]+)\}/)?.[1];
+    expect(base).toContain('border: 1px solid transparent');
+    expect(base).toContain('box-shadow: none');
+    for (const state of ['hover', 'active']) {
+      const rule = css.split(`.surface-interactive:${state} {`)[1]?.split('}')[0];
+      expect(rule).toContain('background-color:');
+      expect(rule).not.toMatch(/border|shadow|transform|outline/);
+    }
+  });
+
   it('圆角只用六档，不写像素', () => {
     const offenders: string[] = [];
     let scanned = 0;

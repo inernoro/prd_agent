@@ -4503,7 +4503,7 @@ export function DocumentStorePage() {
               className="h-10 px-3 rounded-lg inline-flex items-center gap-1.5 shrink-0"
               style={{
                 background: mobileFilterCount > 0 ? 'var(--selection-bg)' : 'var(--bg-input)',
-                border: `1px solid ${mobileFilterCount > 0 ? 'var(--selection-border)' : 'var(--border-subtle)'}`,
+                border: `1px solid ${mobileFilterCount > 0 ? 'var(--selection-border)' : 'transparent'}`,
                 color: mobileFilterCount > 0 ? 'var(--selection-text)' : 'var(--text-primary)',
               }}
             >

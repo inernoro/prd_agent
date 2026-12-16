@@ -1,13 +1,31 @@
 /* 山野手作。外壳仅在标准移动首页生效，弹层通过 Portal 继承根级主题。 */
 .mh-shell, .mh-sheet {
+  /* 仅首页和它的弹层使用 MAP 配色，保留「我的」与通知页的共用样式。 */
+  --mh-bg: var(--bg-base);
+  --mh-paper: var(--dialog-surface);
+  --mh-ink: var(--text-primary);
+  --mh-muted: var(--text-muted);
+  --mh-hair: var(--border-subtle);
+  --mh-accent: var(--accent-primary);
+  --mh-ash: var(--bg-secondary);
+  --mh-soft: var(--selection-bg);
+  --mh-sand: color-mix(in srgb, var(--mh-paper) 95%, var(--accent-primary));
+  --mh-title: var(--text-primary);
+  --mh-meta: var(--text-muted);
+  --mh-cta: var(--button-primary-bg);
+  --mh-on-cta: var(--button-primary-fg);
+  --mh-ai: var(--accent-primary);
+  --mh-plus: var(--button-primary-bg);
+  --mh-plus-ink: var(--button-primary-fg);
+  --mh-plus-shadow: inset 0 1px 2px color-mix(in srgb, var(--mh-plus-ink) 21%, transparent), 0 3px 6px color-mix(in srgb, var(--mh-plus) 15%, transparent);
   background: var(--mh-bg);
   color: var(--mh-ink);
   font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 .mh-shell {
   --mobile-tab-height: 61px;
-  --mobile-tab-bg: var(--mh-bg);
-  --mobile-tab-border: none;
+  --mobile-tab-bg: var(--mh-paper);
+  --mobile-tab-border: 1px solid var(--mh-hair);
   --mobile-tab-highlight: transparent;
   --mobile-tab-active: var(--mh-accent);
   --mobile-tab-idle: var(--mh-muted);
@@ -19,14 +37,6 @@
 .mh-shell > header { --text-primary: var(--mh-ink); --text-secondary: var(--mh-ink); }
 .mh-unread { position: absolute; top: 10px; right: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--mh-plus); box-shadow: 0 0 0 2px var(--mh-bg); }
 .mh-shell nav.entry-shell-chrome { padding-inline: 5px; }
-/* 让滚动内容在底栏前淡出，不占用按钮的点击区域。 */
-.mh-shell nav.entry-shell-chrome::before {
-  content: "";
-  position: absolute;
-  inset: -12px 0 100%;
-  background: linear-gradient(transparent, var(--mh-bg));
-  pointer-events: none;
-}
 .mobile-home {
   height: 100%;
   min-height: 0;
@@ -38,7 +48,8 @@
 .mh-section:first-child { margin-top: 0; }
 .mh-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 55px; }
 .mh-section:first-child .mh-heading { height: 51px; }
-.mh-heading h2, .mh-grip h2 { margin: 0; font-size: 19px; line-height: 28px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
+.mh-heading h2 { margin: 0; font-size: 19px; line-height: 28px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
+.mh-shell .mh-heading h2, .mh-grip h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 680; font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
 .mh-heading button, .mh-create-heading button, .mh-link { display: flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; gap: 2px; color: var(--mh-muted); font-size: 13px; }
 .mh-block { border-radius: var(--radius-panel); background: var(--mh-paper); box-shadow: var(--mh-shadow); }
 .mh-work {
@@ -53,7 +64,6 @@
   font-weight: 400;
   text-align: left;
   background: var(--mh-sand);
-  box-shadow: none;
   color: var(--mh-title);
 }
 .mh-work img {
@@ -91,11 +101,11 @@
 .mh-check, .mh-badge { position: absolute; top: -3px; right: calc(50% - 33px); display: grid; place-items: center; height: 21px; min-width: 21px; background: var(--mh-paper); border-radius: var(--radius-panel); box-shadow: 0 0 0 2px var(--mh-bg), inset 0 0 0 1px var(--mh-hair); }
 .mh-app[aria-pressed=true] .mh-check, .mh-badge { color: var(--mh-paper); background: var(--mh-accent); }
 .mh-badge { padding: 0 4px; font-size: 11px; }
-.mh-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-inline: -8px; padding-block: 6px 9px; background: transparent; box-shadow: none; }
-/* 每组七根柱共宽 60px，和上方四列应用的中线对齐，整列仍可点。 */
-.mh-stats button { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding-left: max(8px, 50% - 30px); }
+.mh-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 17px 3px; }
+.mh-stats button { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding-left: 13px; }
+.mh-stats button + button::before { content: ""; position: absolute; inset: 5px auto 4px 0; width: 1px; background: var(--mh-hair); }
 .mh-stats small, .mh-row-meta { font-size: 12px; line-height: 17px; color: var(--mh-muted); }
-.mh-stats strong { font-size: 21px; line-height: 24px; letter-spacing: -.75px; font-weight: 650; }
+.mh-stats strong { font-size: 21px; line-height: 24px; letter-spacing: -.75px; font-weight: 700; }
 .mh-bars { display: flex; align-items: flex-end; gap: 3px; height: 25px; margin-top: 3px; }
 .mh-bars i { width: 6px; background: var(--mh-color); border-radius: 2px; opacity: .65; }
 .mh-bars i:last-child { opacity: 1; }
@@ -105,7 +115,7 @@
 :is(.mh-plot, .mh-stats button)[data-metric="3"] { --mh-color: var(--mh-token); }
 .mh-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 62px; padding: 10px 2px; text-align: left; }
 .mh-block:has(> .mh-row) { padding: 3px 13px; }
-.mh-block > .mh-row + .mh-row { border-top: 1px solid var(--mh-hair); }
+:is(.mh-shell, .mh-block) .mh-row + .mh-row { border-top: 1px solid var(--mh-hair); }
 .mh-row-title { min-width: 0; font-size: 15px; font-weight: 580; line-height: 21px; }
 .mh-row-meta { margin-top: 4px; }
 .mh-row > svg { color: var(--mh-muted); flex: none; }
@@ -115,7 +125,7 @@
 .mh-shelf > button { flex: 0 0 156px; min-width: 0; text-align: left; }
 .mh-shelf-art { position: relative; display: block; aspect-ratio: 16 / 10; margin-bottom: 8px; overflow: hidden; border-radius: var(--radius-control); background: var(--media-card-base); }
 
-.mh-overlay { position: fixed; inset: 0; z-index: 2000; background: var(--mh-scrim); touch-action: none; }
+.mh-overlay { position: fixed; inset: 0; z-index: 2000; background: var(--modal-overlay); touch-action: none; }
 .mh-sheet {
   position: fixed;
   inset: auto 0 0;
@@ -146,7 +156,7 @@
 .mh-link { width: 100%; margin-top: 6px; }
 .mh-chips { display: flex; gap: 7px; }
 .mh-chips button { flex: 1; min-height: 44px; font-size: 14px; background: var(--mh-ash); border-radius: var(--radius-control); }
-.mh-chips button[aria-pressed=true] { background: var(--mh-soft); color: var(--mh-accent); box-shadow: inset 0 0 0 1px currentColor; font-weight: 600; }
+.mh-chips button[aria-pressed=true] { background: var(--mh-soft); color: var(--selection-text); box-shadow: inset 0 0 0 1px currentColor; font-weight: 600; }
 .mh-plot { display: flex; min-height: 183px; padding: 12px 10px; }
 .mh-plot button { display: flex; flex: 1; min-width: 0; flex-direction: column; align-items: center; justify-content: flex-end; gap: 7px; font-size: 12px; }
 .mh-plot span { background: var(--mh-color); opacity: .68; width: 17px; border-radius: var(--radius-tag); }
@@ -179,12 +189,14 @@
   .mh-section:first-child .mh-heading { height: 45px; }
   .mh-work { min-height: 128px; }
   .mobile-home .mh-grid { row-gap: 13px; }
+  .mh-stats { padding-block: 12px; }
 }
 @media (max-height: 705px) {
   .mh-section { margin-top: 6px; }
   .mh-heading { height: 44px; }
   .mh-work { min-height: 118px; }
   .mobile-home .mh-grid { row-gap: 11px; }
+  .mh-stats { padding-block: 10px; }
 }
 @media (max-height: 681px) {
   .mh-section:has(.mh-stats) + .mh-section { margin-top: 35px; }
@@ -194,21 +206,14 @@
   .mh-work { padding-inline: 12px; }
   .mh-work b { font-size: 17px; }
   .mh-work small, .mh-content .mh-app { font-size: 11px; }
-  .mh-stats button { padding-left: max(8px, 50% - 24px); }
+  .mh-stats button { padding-left: 8px; }
   .mh-stats strong { font-size: 18px; }
   .mh-bars { gap: 2px; }
   .mh-bars i { width: 5px; }
   .mh-plot button { font-size: 10px; }
 }
-/* 短屏把用量数字和趋势一起留在底栏上方，保留完整的应用点击区。 */
+
+/* 个人页和通知页也使用 mh-section，保留它们原有的短屏行距。 */
 @media (max-height: 600px) {
-  .mobile-home { --mh-size: 40px; }
-  .mh-section { margin-top: 0; }
-  .mh-work { min-height: 102px; padding-block: 6px; }
-  .mh-work b { margin-top: 3px; }
-  .mh-pill { margin-top: 8px; }
-  .mobile-home .mh-grid { row-gap: 7px; }
-  .mobile-home .mh-app { gap: 4px; }
-  .mh-stats { padding-top: 2px; }
-  .mh-stats button { gap: 2px; }
+  .app-aurora .mobile-home .mh-section { margin-top: 0; }
 }

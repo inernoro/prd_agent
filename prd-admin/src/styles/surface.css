@@ -12,7 +12,7 @@
    .surface-raised 突出展示卡片（KPI、Hero）          ✓     强      —
    .surface-inset  嵌套内面板（card 内二级分区）      —     内陷    —
    .surface-row    列表/表格行                        —     —      背景+微影
-   .surface-interactive  可点击卡片                   —     —      上浮+光晕
+   .surface-interactive  可点击卡片                   —     —      底色变化
 
    用法:
      <div className="surface rounded-[16px] p-4">       主容器
@@ -2203,57 +2203,32 @@ button.list-row:focus-visible {
   border-left: 2px solid hsl(var(--primary));
 }
 
-/* ── .surface-interactive — 可点击卡片（上浮 + 光晕） ── */
+/* 山野：内容卡用明度和留白分组。透明边保留原有尺寸，给选中和拖放留出位置。 */
 .surface-interactive {
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-              border-color 0.25s ease,
-              box-shadow 0.3s ease;
+  isolation: isolate;
+  background-color: var(--glass-bg-start);
+  border: 1px solid transparent;
+  box-shadow: none;
+  transition: background-color 160ms ease, opacity 160ms ease;
+}
+.surface.surface-interactive::before,
+.surface.surface-interactive::after {
+  content: none;
 }
 
-.surface-interactive:hover {
-  transform: translateY(-3px);
-  border-color: var(--card-accent-border, rgba(255, 255, 255, 0.15)) !important;
-  box-shadow:
-    0 12px 40px -12px var(--card-accent-glow, rgba(0, 0, 0, 0.5)),
-    0 4px 16px -4px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.08) !important;
+@media (hover: hover) {
+  .surface-interactive:hover {
+    background-color: color-mix(in srgb, var(--glass-bg-start) 96%, var(--text-primary));
+  }
 }
-
 .surface-interactive:active {
-  transform: translateY(-1px);
-  transition-duration: 0.1s;
+  background-color: color-mix(in srgb, var(--glass-bg-start) 92%, var(--text-primary));
 }
-
-/* ── .glass-card-interactive — GlassCard 组件专用 (保留兼容) ── */
-.glass-card-interactive {
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-              border-color 0.25s ease,
-              box-shadow 0.3s ease !important;
-}
-
-.glass-card-interactive:hover {
-  transform: translateY(-3px);
-  border-color: var(--card-accent-border, rgba(255, 255, 255, 0.15)) !important;
-  box-shadow:
-    0 12px 40px -12px var(--card-accent-glow, rgba(0, 0, 0, 0.5)),
-    0 4px 16px -4px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.08) !important;
-}
-
-.glass-card-interactive:active {
-  transform: translateY(-1px);
-  transition-duration: 0.1s;
-}
-
-/* ── 知识库卡片（.kb-store-card）──
-   2026-07-16 起素色/玻璃由系统级界面材质统一接管（data-material，见 legacy.css）：
-   素色下 GlassCard 全站走纯平实底 + 安静 hover，知识库不再特例化，
-   本区仅保留置顶落点闪烁动画。 */
 
 /* ── 置顶/取消置顶的落点提示 ──
    配合卡片 FLIP 位移动画：动完在落点处外圈琥珀描边 1.6s 渐隐，一眼看到它挪去了哪。
-   用 outline 而非 box-shadow——底表面的 box-shadow 带 !important，动画层压不过。 */
-.kb-card-flash {
+   键盘导航时优先显示焦点。 */
+.kb-card-flash:not(:focus-visible) {
   outline: 2px solid transparent;
   outline-offset: 3px;
   animation: kbCardFlash 1.6s ease-out 1;
