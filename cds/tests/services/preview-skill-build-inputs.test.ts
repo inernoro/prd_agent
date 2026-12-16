@@ -310,3 +310,11 @@ describe('parallel build and promotion gates', () => {
     },
   );
 });
+
+it('builds both CDS runtime images with the same Docker Official Image independently of Hub', () => {
+  for (const file of ['Dockerfile.preview', 'Dockerfile.design-cover']) {
+    const input = fs.readFileSync(path.join(repoRoot, 'cds', file), 'utf8');
+    expect(input.match(/^ARG CDS_NODE_BASE=(.+)$/m)?.[1]).toBe('public.ecr.aws/docker/library/node:20-slim');
+    expect(input.match(/^FROM (.+)$/m)?.[1]).toBe('${CDS_NODE_BASE}');
+  }
+});
